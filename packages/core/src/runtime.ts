@@ -30,11 +30,13 @@ import { canRecordQuota } from "./quota-engine.ts";
 import {
   LocalConfigSchema,
   QuotaStateSnapshotSchema,
+  UiLocaleSchema,
   type AccountRuntimeMode,
   type LeaseAction,
   type LocalConfig,
   type OutboundAuditEntry,
   type QuotaStateSnapshot,
+  type UiLocale,
 } from "./schemas.ts";
 import {
   enrollDeviceWithFamilyHub,
@@ -70,6 +72,7 @@ export interface FamilyControlRuntimeOptions {
 }
 
 export interface PolicyUpdatePatch {
+  readonly locale?: UiLocale;
   readonly zeroCreditBurnEnabled?: boolean;
   readonly economyAutopilotEnabled?: boolean;
   readonly autoDowngradeSwarmModel?: boolean;
@@ -90,6 +93,7 @@ export interface PolicyUpdatePatch {
 function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
+    locale: config.locale,
     updatedAtMs: Date.now(),
     lsVersion: null,
     mode: config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only",
@@ -192,7 +196,14 @@ export class FamilyControlRuntime {
   public async getSnapshot(): Promise<QuotaStateSnapshot> {
     if (fs.existsSync(this.snapshotPath)) {
       try {
-        const raw = JSON.parse(fs.readFileSync(this.snapshotPath, "utf8"));
+        const raw = JSON.parse(fs.readFileSync(this.snapshotPath, "utf8")) as Record<
+          string,
+          unknown
+        >;
+        if (raw && typeof raw === "object" && raw.locale === undefined) {
+          const cfg = this.loadOrCreateConfig();
+          return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
+        }
         return QuotaStateSnapshotSchema.parse(raw);
       } catch {
         // Rebuild clean snapshot below
@@ -494,6 +505,7 @@ export class FamilyControlRuntime {
 
     const updatedSnapshot: QuotaStateSnapshot = {
       schemaVersion: 2,
+      locale: config.locale,
       updatedAtMs: nowMs,
       lsVersion,
       mode,
@@ -554,8 +566,14 @@ export class FamilyControlRuntime {
       patch.switchTier3ExperimentalEnabled ??
       config.experimentalLocalColdVaultSwap;
 
+    const nextLocale: UiLocale =
+      patch.locale !== undefined
+        ? UiLocaleSchema.parse(patch.locale)
+        : config.locale;
+
     const updatedConfig: LocalConfig = LocalConfigSchema.parse({
       ...config,
+      locale: nextLocale,
       zeroCreditBurnEnabled:
         patch.zeroCreditBurnEnabled ?? config.zeroCreditBurnEnabled,
       economyAutopilotEnabled: nextEconomyEnabled,
@@ -577,6 +595,7 @@ export class FamilyControlRuntime {
     const snap = await this.getSnapshot();
     return this.saveSnapshot({
       ...snap,
+      locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
       economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
@@ -650,15 +669,19 @@ export class FamilyControlRuntime {
 
   public async checkSwitchSafety(opts?: {
     needConcurrentDualOpen?: boolean;
+    locale?: UiLocale;
   }): Promise<SwitchSafetyCheckResult> {
+    const config = this.loadOrCreateConfig();
     const lsOpts = this.getLsOptions();
     const conn = await discoverLocalLanguageServer(lsOpts);
     const snap = await this.getSnapshot();
+    const locale: UiLocale = opts?.locale ?? snap.locale ?? config.locale ?? "zh-CN";
     return checkWindowsAccountSwitchSafety({
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: snap.peerActiveLeases,
       needConcurrentDualOpen: opts?.needConcurrentDualOpen,
+      locale,
     });
   }
 
@@ -667,9 +690,11 @@ export class FamilyControlRuntime {
     extraPpm: number;
     reason?: string;
     dryRun?: boolean;
+    locale?: UiLocale;
   }): Promise<{ requested: boolean; grantId?: string; message: string }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
+    const isEn = (input.locale ?? snap.locale ?? config.locale ?? "zh-CN") === "en";
     const cryptoMat = await this.loadCryptoMaterial(config);
 
     if (
@@ -680,7 +705,9 @@ export class FamilyControlRuntime {
     ) {
       return {
         requested: false,
-        message: "当前处于纯本地离线模式或个人非家庭号直通态，无需申请家庭池提额。",
+        message: isEn
+          ? "Currently in Air-Gapped Local Mode or Personal Non-Family Bypass; no family pool override is needed."
+          : "当前处于纯本地离线模式或个人非家庭号直通态，无需申请家庭池提额。",
       };
     }
 
@@ -711,8 +738,12 @@ export class FamilyControlRuntime {
       requested: res.requested,
       grantId: res.grantId,
       message: res.requested
-        ? "已通过 E2EE 加密提交本周期临时加额申请，管理员批准后将在 100ms 内实时解封。"
-        : "已生成 Dry-Run 提额报文预览（未发送至网络）。",
+        ? isEn
+          ? "Submitted E2EE temporary quota override request. Once approved by the family admin, limits unlock in <100ms."
+          : "已通过 E2EE 加密提交本周期临时加额申请，管理员批准后将在 100ms 内实时解封。"
+        : isEn
+          ? "Generated Dry-Run override packet preview (0 bytes sent over network)."
+          : "已生成 Dry-Run 提额报文预览（未发送至网络）。",
     };
   }
 

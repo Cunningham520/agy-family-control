@@ -525,8 +525,10 @@ function parseQuotaStateSnapshotFast(rawText) {
     });
   }
   const rawCredits = obj.credits && typeof obj.credits === "object" && !Array.isArray(obj.credits) ? obj.credits : null;
+  const locale = obj.locale === "en" ? "en" : "zh-CN";
   return {
     schemaVersion: 2,
+    locale,
     updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
     lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
     mode: rawMode,

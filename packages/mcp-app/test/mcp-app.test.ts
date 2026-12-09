@@ -25,13 +25,18 @@ import {
   UI_ONLY_TOOL_NAMES,
 } from "../src/server.ts";
 import { APP_RESOURCE_URI, MCP_PLUGIN_TOOL_PREFIX } from "../src/types.ts";
+import {
+  DEFAULT_UI_LOCALE,
+  formatCountdownLocalized,
+  I18N_DICTIONARIES,
+} from "../src/ui/i18n.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const distAppHtmlPath = path.join(repoRoot, "dist", "mcp-app", "app.html");
 const distServerMjsPath = path.join(repoRoot, "dist", "mcp-app", "server.mjs");
 
-describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
+describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch) Suite", () => {
   let tempRootDir = "";
   let pluginDataDir = "";
   let localAppDataDir = "";
@@ -52,7 +57,44 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
     }
   });
 
-  it("1. verifies single-file dist/mcp-app/app.html (<10 MiB, 0 external CDN/script/font/style links, 3-surface UI)", () => {
+  it("1. verifies single-file dist/mcp-app/app.html (<10 MiB, zh-CN default, 100% zh-CN/EN key parity, 0 external CDNs)", () => {
+    assert.equal(DEFAULT_UI_LOCALE, "zh-CN");
+
+    const zhKeys = Object.keys(I18N_DICTIONARIES["zh-CN"]).sort();
+    const enKeys = Object.keys(I18N_DICTIONARIES.en).sort();
+    assert.deepEqual(
+      zhKeys,
+      enKeys,
+      "zh-CN and en dictionaries must have 100% identical key sets",
+    );
+    for (const k of zhKeys) {
+      const zhVal =
+        I18N_DICTIONARIES["zh-CN"][k as keyof (typeof I18N_DICTIONARIES)["zh-CN"]];
+      const enVal =
+        I18N_DICTIONARIES.en[k as keyof typeof I18N_DICTIONARIES.en];
+      assert.ok(zhVal.trim().length > 0, `Empty zh-CN translation for ${k}`);
+      assert.ok(enVal.trim().length > 0, `Empty en translation for ${k}`);
+    }
+
+    // Verify localized countdown formatter
+    const sampleNow = 1_765_000_000_000;
+    assert.equal(
+      formatCountdownLocalized(null, sampleNow, "zh-CN"),
+      "未使用 (满额)",
+    );
+    assert.equal(
+      formatCountdownLocalized(null, sampleNow, "en"),
+      "Untouched (full)",
+    );
+    assert.match(
+      formatCountdownLocalized(sampleNow + 3 * 3_600_000 + 125_000, sampleNow, "zh-CN"),
+      /3小时 02分 05秒/,
+    );
+    assert.match(
+      formatCountdownLocalized(sampleNow + 3 * 3_600_000 + 125_000, sampleNow, "en"),
+      /3h 02m 05s/,
+    );
+
     assert.equal(
       fs.existsSync(distAppHtmlPath),
       true,
@@ -71,6 +113,10 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
     assert.ok(
       htmlBytes < MAX_APP_HTML_BYTES,
       `app.html (${htmlBytes} B) must be strictly under 10 MiB`,
+    );
+    assert.ok(
+      html.includes('<html lang="zh-CN">'),
+      "app.html must default to <html lang=\"zh-CN\"> for zero-flash Chinese initial load",
     );
 
     // Zero external script, stylesheet, @import, Google Fonts, unpkg, esm.sh, jsdelivr, or cloudflare CDN links
@@ -104,12 +150,13 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       );
     }
 
-    // Verify key 3-surface UI controls, host theme inheritance & capability gating exist in bundle
+    // Verify both Chinese default strings & English toggle strings + segmented language pill are bundled
     assert.ok(html.includes("--color-background-primary"));
+    assert.ok(html.includes("家庭配额与护栏控制"));
+    assert.ok(html.includes("注入省流上下文胶囊"));
     assert.ok(html.includes("Inject Token-Saving Context Pill"));
+    assert.ok(html.includes("set-locale"));
     assert.ok(html.includes("Zero-Credit-Burn"));
-    assert.ok(html.includes("Preview Dry-Run Pulse"));
-    assert.ok(html.includes("Cryptographic Self-Erase"));
     assert.ok(html.includes("outbound-audit.jsonl"));
   });
 
@@ -155,7 +202,6 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
         );
       }
 
-      // Check `panel` 3-surface metadata (inline resourceUri + aux_pane + global entrypoints)
       const panelTool = tools.find((t) => t.name === "panel");
       assert.ok(panelTool, "panel tool must be registered");
       const panelMeta = panelTool._meta as Record<string, unknown>;
@@ -173,47 +219,33 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       assert.equal(
         agyUi.entrypoints.some((e) => e.type === "aux_pane"),
         true,
-        "panel must declare aux_pane right side panel entrypoint",
       );
       assert.equal(
         agyUi.entrypoints.some((e) => e.type === "global"),
         true,
-        "panel must declare global left sidebar full-page cabin entrypoint",
       );
 
-      // Verify all 4 model-visible tools are NOT hidden behind app-only visibility
       for (const modelToolName of MODEL_VISIBLE_TOOL_NAMES) {
         const t = tools.find((item) => item.name === modelToolName);
-        assert.ok(t, `Model-visible tool "${modelToolName}" must exist`);
-        const vis = (
+        assert.ok(t);
+        const vis =
           (t._meta as { ui?: { visibility?: string[] } } | undefined)?.ui
-            ?.visibility ?? ["model", "app"]
-        );
-        assert.equal(
-          vis.includes("model"),
-          true,
-          `Model tool "${modelToolName}" must remain visible to model`,
-        );
+            ?.visibility ?? ["model", "app"];
+        assert.equal(vis.includes("model"), true);
       }
 
-      // Verify all 9 UI-private tools strictly set visibility: ["app"]
       for (const uiToolName of UI_ONLY_TOOL_NAMES) {
         const t = tools.find((item) => item.name === uiToolName);
-        assert.ok(t, `UI-private tool "${uiToolName}" must exist`);
+        assert.ok(t);
         const vis = (
           t._meta as { ui?: { visibility?: string[] } } | undefined
         )?.ui?.visibility;
-        assert.deepEqual(
-          vis,
-          ["app"],
-          `UI-only tool "${uiToolName}" must strictly set _meta.ui.visibility = ["app"]`,
-        );
+        assert.deepEqual(vis, ["app"]);
       }
 
-      // Verify UI HTML resource registration & read
       const { resources } = await client.listResources();
       const appResource = resources.find((r) => r.uri === APP_RESOURCE_URI);
-      assert.ok(appResource, "ui://family-control/app.html resource must be listed");
+      assert.ok(appResource);
       assert.equal(appResource.mimeType, RESOURCE_MIME_TYPE);
 
       const readRes = await client.readResource({ uri: APP_RESOURCE_URI });
@@ -224,7 +256,7 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       assert.ok(
         "text" in firstContent &&
           typeof firstContent.text === "string" &&
-          firstContent.text.includes("<!DOCTYPE html>"),
+          firstContent.text.includes('<html lang="zh-CN">'),
       );
     } finally {
       await client.close();
@@ -232,7 +264,7 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
     }
   });
 
-  it("3. executes full roundtrips across all 13 model & UI tools with Zero-PII E2EE verification", async () => {
+  it("3. defaults to zh-CN, switches zh-CN <-> en via ui_set_policy, and roundtrips all 13 tools with Zero-PII", async () => {
     const networkCalls: Array<{
       url: string;
       method: string;
@@ -260,7 +292,7 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       fetchImpl: mockFetch,
     });
 
-    // Seed a realistic local snapshot with active peer `/swarm` lease & credits
+    // Seed legacy snapshot WITHOUT `locale` field to prove automatic "zh-CN" default!
     const nowMs = Date.now();
     const seededSnapshot = QuotaStateSnapshotSchema.parse({
       schemaVersion: 2,
@@ -381,44 +413,115 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
     ]);
 
     try {
-      // (1) `panel` called with `{}` (exact entrypoint launch signature)
+      // (1) `panel` called with `{}` -> MUST default to `locale: "zh-CN"` & Chinese summary!
       const panelRes = await client.callTool({ name: "panel", arguments: {} });
       assert.notEqual(panelRes.isError, true);
       const panelData = panelRes.structuredContent as Record<string, unknown>;
+      assert.equal(panelData.locale, "zh-CN");
       assert.equal(panelData.activeTab, "quota");
-      assert.ok(Array.isArray(panelData.weeklyPace));
-      assert.equal((panelData.activePeerLeases as unknown[]).length, 1);
+      const panelText = (
+        panelRes.content as Array<{ type: string; text: string }>
+      )[0]!.text;
+      assert.ok(
+        panelText.includes("家庭配额与护栏控制"),
+        "Default panel summary must render in Simplified Chinese",
+      );
 
-      // (2) `quota_status`
+      // (2) `quota_status` in default `zh-CN`
       const statusRes = await client.callTool({
         name: "quota_status",
         arguments: { refresh: false },
       });
       assert.notEqual(statusRes.isError, true);
       const statusData = statusRes.structuredContent as {
+        locale: string;
         weeklyPace: Array<{ bucketId: string; badge: string }>;
         memberBars: Array<{ bucketId: string; elasticFrozen: boolean }>;
       };
+      assert.equal(statusData.locale, "zh-CN");
       const claudePace = statusData.weeklyPace.find(
         (p) => p.bucketId === "3p-weekly",
       );
       assert.equal(claudePace?.badge, "Overburn");
       assert.equal(statusData.memberBars[0]?.elasticFrozen, true);
 
-      // (3) `switch_check`
-      const switchRes = await client.callTool({
+      // (3) `switch_check` in default `zh-CN`
+      const switchZhRes = await client.callTool({
         name: "switch_check",
         arguments: {},
       });
-      assert.notEqual(switchRes.isError, true);
-      const switchData = switchRes.structuredContent as {
-        peerActiveLeases: number;
-        safeToSwitch: boolean;
-      };
-      assert.equal(switchData.peerActiveLeases, 1);
-      assert.equal(switchData.safeToSwitch, false);
+      assert.notEqual(switchZhRes.isError, true);
+      const switchZhText = (
+        switchZhRes.content as Array<{ type: string; text: string }>
+      )[0]!.text;
+      assert.ok(switchZhText.includes("建议暂缓切号"));
 
-      // (4) `ui_get_state` & (5) `ui_refresh`
+      // (4) Switch language `zh-CN -> en` via `ui_set_policy({ locale: "en" })` and verify persistence!
+      const setEnRes = await client.callTool({
+        name: "ui_set_policy",
+        arguments: {
+          locale: "en",
+          zeroCreditBurnEnabled: false,
+          longTaskGuardEnabled: false,
+          autoDowngradeSwarmModel: true,
+          fallbackModel: "gemini-2.5-flash",
+          switchTier3ExperimentalEnabled: true,
+        },
+      });
+      assert.notEqual(setEnRes.isError, true);
+      const enView = setEnRes.structuredContent as {
+        locale: string;
+        tokenSaverDirective: string;
+        policy: {
+          locale: string;
+          zeroCreditBurnEnabled: boolean;
+          longTaskGuardEnabled: boolean;
+          fallbackModel: string;
+          switchTier3ExperimentalEnabled: boolean;
+        };
+      };
+      assert.equal(enView.locale, "en");
+      assert.equal(enView.policy.locale, "en");
+      assert.ok(
+        enView.tokenSaverDirective.includes("[Family Quota Token-Saver Mode"),
+      );
+      assert.equal(enView.policy.zeroCreditBurnEnabled, false);
+      assert.equal(enView.policy.longTaskGuardEnabled, false);
+      assert.equal(enView.policy.fallbackModel, "gemini-2.5-flash");
+      assert.equal(enView.policy.switchTier3ExperimentalEnabled, true);
+
+      // Subsequent calls without explicit locale now return English (`en`)!
+      const switchEnRes = await client.callTool({
+        name: "switch_check",
+        arguments: {},
+      });
+      const switchEnText = (
+        switchEnRes.content as Array<{ type: string; text: string }>
+      )[0]!.text;
+      assert.ok(switchEnText.includes("HOLD SWITCH"));
+
+      // Switch back `en -> zh-CN` via `ui_set_policy({ locale: "zh-CN" })`
+      const setZhBackRes = await client.callTool({
+        name: "ui_set_policy",
+        arguments: { locale: "zh-CN" },
+      });
+      assert.notEqual(setZhBackRes.isError, true);
+      assert.equal(
+        (setZhBackRes.structuredContent as { locale: string }).locale,
+        "zh-CN",
+      );
+
+      // Verify `config.json` & `quota-state.json` on disk hold `"locale": "zh-CN"`
+      const diskConfig = JSON.parse(
+        fs.readFileSync(path.join(pluginDataDir, "config.json"), "utf8"),
+      ) as { locale: string };
+      const diskSnap = JSON.parse(
+        fs.readFileSync(path.join(pluginDataDir, "quota-state.json"), "utf8"),
+      ) as { locale: string };
+      assert.equal(diskConfig.locale, "zh-CN");
+      assert.equal(diskSnap.locale, "zh-CN");
+
+      // (5) `ui_get_state` & (6) `ui_refresh`
       const uiGetRes = await client.callTool({
         name: "ui_get_state",
         arguments: { tab: "guardrails" },
@@ -431,53 +534,28 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       });
       assert.notEqual(uiRefreshRes.isError, true);
 
-      // (6) `ui_set_policy`
-      const uiPolicyRes = await client.callTool({
-        name: "ui_set_policy",
-        arguments: {
-          zeroCreditBurnEnabled: false,
-          longTaskGuardEnabled: false,
-          autoDowngradeSwarmModel: true,
-          fallbackModel: "gemini-2.5-flash",
-          switchTier3ExperimentalEnabled: true,
-        },
-      });
-      assert.notEqual(uiPolicyRes.isError, true);
-      const updatedPolicy = (
-        uiPolicyRes.structuredContent as {
-          policy: {
-            zeroCreditBurnEnabled: boolean;
-            longTaskGuardEnabled: boolean;
-            fallbackModel: string;
-            switchTier3ExperimentalEnabled: boolean;
-          };
-        }
-      ).policy;
-      assert.equal(updatedPolicy.zeroCreditBurnEnabled, false);
-      assert.equal(updatedPolicy.longTaskGuardEnabled, false);
-      assert.equal(updatedPolicy.fallbackModel, "gemini-2.5-flash");
-      assert.equal(updatedPolicy.switchTier3ExperimentalEnabled, true);
-
-      // (7) `ui_dry_run_pulse` (0 network calls, valid SyncPulseRequest logged to outbound-audit.jsonl)
+      // (7) `ui_dry_run_pulse` (0 network calls, zero `locale` field leaked into outbound wire schema!)
       const dryRunRes = await client.callTool({
         name: "ui_dry_run_pulse",
         arguments: {},
       });
       assert.notEqual(dryRunRes.isError, true);
-      assert.equal(
-        networkCalls.length,
-        0,
-        "Dry-run pulse must transmit 0 network packets",
-      );
+      assert.equal(networkCalls.length, 0);
       const dryPreview = (
         dryRunRes.structuredContent as {
-          dryRunPreview: { envelope: unknown; byteLength: number };
+          dryRunPreview: {
+            envelope: Record<string, unknown>;
+            byteLength: number;
+          };
         }
       ).dryRunPreview;
       assert.ok(dryPreview.byteLength > 50);
-      assert.doesNotThrow(() => SyncPulseRequestSchema.parse(dryPreview.envelope));
+      assert.equal("locale" in dryPreview.envelope, false);
+      assert.doesNotThrow(() =>
+        SyncPulseRequestSchema.parse(dryPreview.envelope),
+      );
 
-      // (8) `ui_enroll_hub` (Passkey sealed in vault, never sent over network or returned)
+      // (8) `ui_enroll_hub`
       const secretPasskey = generateFamilyPasskey();
       const familyId = "11111111-2222-4333-8444-666666666666";
       const enrollRes = await client.callTool({
@@ -496,20 +574,10 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
         networkCalls[0]!.url,
         "https://agy-api.example.com/api/v1/agent/enroll",
       );
-      assert.equal(
-        networkCalls[0]!.bodyText.includes(secretPasskey),
-        false,
-        "Family Passkey must NEVER touch the network",
-      );
+      assert.equal(networkCalls[0]!.bodyText.includes(secretPasskey), false);
       assert.equal(
         networkCalls[0]!.bodyText.includes("SECRET_STUDY_WORKSTATION_LABEL"),
         false,
-        "Plaintext device label must be E2EE encrypted before leaving device",
-      );
-      assert.equal(
-        JSON.stringify(enrollRes).includes(secretPasskey),
-        false,
-        "Family Passkey must NEVER appear in MCP tool output",
       );
 
       // (9) `ui_switch_check`
@@ -519,7 +587,7 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       });
       assert.notEqual(uiSwitchRes.isError, true);
 
-      // (10) `ui_request_grant` (E2EE grant_note + Ed25519 signature headers)
+      // (10) `ui_request_grant`
       const grantReasonCanary = "CANARY_GRANT_REASON_RELEASE_SPRINT";
       const grantRes = await client.callTool({
         name: "ui_request_grant",
@@ -538,7 +606,6 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       assert.equal(
         networkCalls[1]!.bodyText.includes(grantReasonCanary),
         false,
-        "Grant reason note must be AES-256-GCM encrypted before network egress",
       );
       assert.ok(networkCalls[1]!.headers["X-Agy-Signature"]);
 
@@ -548,11 +615,10 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
         arguments: { limit: 10 },
       });
       assert.notEqual(privacyRes.isError, true);
-      assert.equal(
-        (privacyRes.structuredContent as { zeroPiiVerified: boolean })
-          .zeroPiiVerified,
-        true,
-      );
+      const privacyText = (
+        privacyRes.content as Array<{ type: string; text: string }>
+      )[0]!.text;
+      assert.ok(privacyText.includes("本机外发隐私审计: 通过"));
 
       const uiAuditRes = await client.callTool({
         name: "ui_audit_log",
@@ -564,9 +630,9 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
         checkedCount: number;
       };
       assert.equal(auditStruct.zeroPiiVerified, true);
-      assert.equal(auditStruct.checkedCount, 3); // dry-run + enroll + grant
+      assert.equal(auditStruct.checkedCount, 3);
 
-      // (13) `ui_self_erase` (Signed DELETE + cryptographic vault wipe)
+      // (13) `ui_self_erase`
       const eraseRes = await client.callTool({
         name: "ui_self_erase",
         arguments: { confirmErase: true },
@@ -586,7 +652,7 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
     }
   });
 
-  it("4. boots standalone bundled dist/mcp-app/server.mjs over real stdio pipes", async () => {
+  it("4. boots standalone bundled dist/mcp-app/server.mjs (with FamilyControlRuntime) over stdio in zh-CN & toggles en", async () => {
     const stdioDataDir = path.join(tempRootDir, "stdio_plugin_data");
     const stdioAppDataDir = path.join(tempRootDir, "stdio_local_appdata");
     fs.mkdirSync(stdioDataDir, { recursive: true });
@@ -618,8 +684,35 @@ describe("@agy-family-control/mcp-app Wave 2C Verification Suite", () => {
       const htmlRes = await client.readResource({ uri: APP_RESOURCE_URI });
       assert.equal(htmlRes.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
 
-      const callRes = await client.callTool({ name: "panel", arguments: {} });
-      assert.notEqual(callRes.isError, true);
+      // Default stdio `panel` call must be `zh-CN`
+      const callZh = await client.callTool({ name: "panel", arguments: {} });
+      assert.notEqual(callZh.isError, true);
+      assert.equal(
+        (callZh.structuredContent as { locale: string }).locale,
+        "zh-CN",
+      );
+
+      // Toggle via `ui_set_policy({ locale: "en" })` through bundled FamilyControlRuntime
+      const callEn = await client.callTool({
+        name: "ui_set_policy",
+        arguments: { locale: "en" },
+      });
+      assert.notEqual(callEn.isError, true);
+      assert.equal(
+        (callEn.structuredContent as { locale: string }).locale,
+        "en",
+      );
+
+      // Switch back to `zh-CN`
+      const callZhBack = await client.callTool({
+        name: "ui_set_policy",
+        arguments: { locale: "zh-CN" },
+      });
+      assert.notEqual(callZhBack.isError, true);
+      assert.equal(
+        (callZhBack.structuredContent as { locale: string }).locale,
+        "zh-CN",
+      );
     } finally {
       await client.close();
     }

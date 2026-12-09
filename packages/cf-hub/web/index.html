@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
-  <title>Family Quota &amp; Guardrail Hub · Zero-Knowledge Console</title>
+  <title>家庭配额与护栏中心 · 零知识管理控制台</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%2338bdf8' stroke-width='5' stroke-dasharray='96 32'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%2334d399' stroke-width='5' stroke-dasharray='52 18'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/app.css" />
   <script type="module" src="/app.js"></script>
@@ -19,16 +19,17 @@
       </svg>
       <div>
         <h1 class="topbar__title">agy-family-control</h1>
-        <p class="topbar__subtitle">Zero-Knowledge Family &amp; Small-Team Quota Hub</p>
+        <p class="topbar__subtitle" data-i18n="brandSubtitle">零知识家庭与小团队配额协同中心</p>
       </div>
     </div>
     <div class="topbar__actions">
-      <span id="mode-badge" class="pill pill--muted">Connecting…</span>
-      <span id="vault-badge" class="pill pill--warn">Vault Locked (Ciphertext View)</span>
-      <button id="btn-clear-admin-token" type="button" class="btn btn--ghost is-hidden">Sign Out Token</button>
-      <button id="btn-toggle-demo" type="button" class="btn btn--ghost">Demo Preview</button>
-      <button id="btn-toggle-theme" type="button" class="btn btn--ghost" aria-label="Toggle color theme">Theme</button>
-      <button id="btn-refresh" type="button" class="btn btn--secondary">Refresh</button>
+      <span id="mode-badge" class="pill pill--muted">连接中…</span>
+      <span id="vault-badge" class="pill pill--warn">未解锁密钥箱（密文视图）</span>
+      <button id="btn-clear-admin-token" type="button" class="btn btn--ghost is-hidden" data-i18n="btnSignOutToken">退出令牌</button>
+      <button id="btn-toggle-demo" type="button" class="btn btn--ghost" data-i18n="btnDemoPreview">离线演示</button>
+      <button id="btn-toggle-lang" type="button" class="btn btn--secondary" aria-label="切换语言 / Switch Language">中文 / EN</button>
+      <button id="btn-toggle-theme" type="button" class="btn btn--ghost" data-i18n="btnTheme" data-i18n-aria-label="btnThemeAria" aria-label="切换亮色或暗色主题">主题</button>
+      <button id="btn-refresh" type="button" class="btn btn--secondary" data-i18n="btnRefresh">刷新</button>
     </div>
   </header>
 
@@ -39,52 +40,52 @@
     <section id="admin-auth-card" class="card card--accent is-hidden" aria-labelledby="admin-auth-heading">
       <div class="card__header">
         <div>
-          <h2 id="admin-auth-heading" class="card__title">Admin Access Token Unlock (Dual-Mode Zero-Trust)</h2>
-          <p class="card__desc">Cloudflare Access edge JWT was not detected on this request. Enter your self-hosted <code>DASHBOARD_ADMIN_TOKEN</code> (kept strictly in tab <code>sessionStorage</code>, never in cookies or URL query) or explore the offline interactive demo.</p>
+          <h2 id="admin-auth-heading" class="card__title" data-i18n="adminAuthTitle">管理员访问令牌解锁（双模零信任）</h2>
+          <p class="card__desc" data-i18n="adminAuthDesc">当前请求未检测到 Cloudflare Access 边缘 JWT。请输入自托管 DASHBOARD_ADMIN_TOKEN（仅保存在当前标签页 sessionStorage，绝不写入 Cookie 或 URL 参数），或一键体验离线交互演示。</p>
         </div>
-        <button id="btn-auth-open-demo" type="button" class="btn btn--secondary">Open Offline Demo (?demo=1)</button>
+        <button id="btn-auth-open-demo" type="button" class="btn btn--secondary" data-i18n="btnOpenDemo">打开离线演示 (?demo=1)</button>
       </div>
       <form id="form-admin-token" class="keyring-form" autocomplete="off">
         <label class="field field--grow">
-          <span class="field__label">Dashboard Admin Token (<code>X-Agy-Admin-Token</code>)</span>
-          <input id="input-admin-token" type="password" class="input input--mono" placeholder="Paste high-entropy DASHBOARD_ADMIN_TOKEN…" autocomplete="off" spellcheck="false" />
+          <span class="field__label" data-i18n="adminTokenLabel">控制台管理员令牌 (X-Agy-Admin-Token)</span>
+          <input id="input-admin-token" type="password" class="input input--mono" data-i18n-placeholder="adminTokenPlaceholder" placeholder="粘贴高熵 DASHBOARD_ADMIN_TOKEN…" autocomplete="off" spellcheck="false" />
         </label>
         <div class="keyring-form__btns">
-          <button id="btn-toggle-admin-token-vis" type="button" class="btn btn--ghost">Show</button>
-          <button type="submit" class="btn btn--primary">Unlock Dashboard</button>
+          <button id="btn-toggle-admin-token-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
+          <button type="submit" class="btn btn--primary" data-i18n="btnUnlockDashboard">解锁控制台</button>
         </div>
       </form>
     </section>
 
     <section id="drift-banner" class="banner banner--warn is-hidden" role="alert">
-      <strong>Unattributed Shared-Pool Drift Notice:</strong>
-      <span>Official shared-pool remaining fraction dropped across 2+ consecutive 5-minute windows with &lt;25% attributed device usage. Verify whether a family member added a new computer without enrolling the plugin or whether upstream settlement was delayed.</span>
+      <strong data-i18n="driftTitle">共享池未归因消耗差额提醒：</strong>
+      <span data-i18n="driftDesc">连续 2 个以上 5 分钟窗口检测到官方共享池余量下跌，但已绑定设备上报消耗占比不足 25%。请核查是否有家庭成员新增电脑漏装插件，或官方结算存在延迟。</span>
     </section>
 
     <!-- Zero-Knowledge E2EE Keyring Bar (Memory-Only WebCrypto) -->
     <section class="card keyring-card" aria-labelledby="keyring-heading">
       <div class="card__header">
         <div>
-          <h2 id="keyring-heading" class="card__title">Local WebCrypto E2EE Keyring (RAM-Only · Never Transmitted)</h2>
-          <p class="card__desc">PBKDF2-HMAC-SHA256 (600,000 iter) → HKDF-SHA256 → AES-256-GCM with 6-category AAD binding. Your Family Passkey never leaves browser memory.</p>
+          <h2 id="keyring-heading" class="card__title" data-i18n="keyringTitle">本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 永不外传）</h2>
+          <p class="card__desc" data-i18n="keyringDesc">PBKDF2-HMAC-SHA256（600,000 次迭代）→ HKDF-SHA256 → AES-256-GCM（6 类严格 AAD 上下文绑定）。您的家庭共享口令永远不会离开浏览器内存。</p>
         </div>
         <div class="btn-row">
-          <button id="btn-generate-passkey" type="button" class="btn btn--ghost">Generate New 256-bit Passkey</button>
-          <button id="btn-lock-vault" type="button" class="btn btn--ghost is-hidden">Lock &amp; Zeroize RAM</button>
+          <button id="btn-generate-passkey" type="button" class="btn btn--ghost" data-i18n="btnGenPasskey">生成全新 256 位口令</button>
+          <button id="btn-lock-vault" type="button" class="btn btn--ghost is-hidden" data-i18n="btnLockVault">锁定并擦除内存</button>
         </div>
       </div>
       <form id="form-unlock-vault" class="keyring-form" autocomplete="off">
         <label class="field">
-          <span class="field__label">Family ID</span>
+          <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
           <input id="input-family-id" type="text" class="input input--mono" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
         </label>
         <label class="field field--grow">
-          <span class="field__label">Family Passkey</span>
+          <span class="field__label" data-i18n="passkeyLabel">家庭共享口令 (Family Passkey)</span>
           <input id="input-passkey" type="password" class="input input--mono" placeholder="agy-fam-v1-…" autocomplete="off" spellcheck="false" />
         </label>
         <div class="keyring-form__btns">
-          <button id="btn-toggle-passkey-vis" type="button" class="btn btn--ghost">Show</button>
-          <button id="btn-unlock-vault" type="submit" class="btn btn--primary">Derive Keys &amp; Decrypt</button>
+          <button id="btn-toggle-passkey-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
+          <button id="btn-unlock-vault" type="submit" class="btn btn--primary" data-i18n="btnUnlockVault">派生密钥并本地解密</button>
         </div>
       </form>
     </section>
@@ -93,30 +94,50 @@
     <section id="bootstrap-card" class="card card--accent is-hidden" aria-labelledby="bootstrap-heading">
       <div class="card__header">
         <div>
-          <h2 id="bootstrap-heading" class="card__title">First-Run Self-Hosted Hub Initialization</h2>
-          <p class="card__desc">No family group exists in D1 yet. Initialize your zero-knowledge family group using your locally derived blind ID.</p>
+          <h2 id="bootstrap-heading" class="card__title" data-i18n="bootTitle">首次自建家庭中心初始化</h2>
+          <p class="card__desc" data-i18n="bootDesc">当前 D1 数据库尚未创建家庭组。请使用浏览器本地派生的盲化 ID 完成零知识家庭组初始化。</p>
         </div>
       </div>
       <form id="form-bootstrap" class="grid-form">
         <label class="field">
-          <span class="field__label">Your Antigravity Account Email (hashed locally with K_blind, never sent)</span>
+          <span class="field__label" data-i18n="bootEmailLabel">您的 Antigravity 账号邮箱（仅在本地用 K_blind 计算盲化哈希，绝不上传）</span>
           <input id="boot-admin-email" type="email" class="input" placeholder="admin@example.com" required />
         </label>
         <label class="field">
-          <span class="field__label">Admin Display Nickname (E2EE encrypted locally)</span>
-          <input id="boot-admin-nickname" type="text" class="input" placeholder="Admin (Lead)" maxlength="48" required />
+          <span class="field__label" data-i18n="bootNickLabel">管理员显示昵称（浏览器本地端到端加密）</span>
+          <input id="boot-admin-nickname" type="text" class="input" data-i18n-placeholder="bootNickPlaceholder" placeholder="管理员（主账号）" maxlength="48" required />
         </label>
         <label class="field">
-          <span class="field__label">Privacy Mode</span>
+          <span class="field__label" data-i18n="bootPrivacyLabel">隐私模式</span>
           <select id="boot-privacy-mode" class="input">
-            <option value="e2ee_strict">E2EE Strict (Recommended · Encrypted model &amp; member metadata)</option>
-            <option value="pseudonymous_standard">Pseudonymous Standard (Small-team aggregate model reporting)</option>
+            <option value="e2ee_strict" data-i18n="bootPrivacyStrict">严格端到端加密（推荐 · 加密模型明细与成员备注）</option>
+            <option value="pseudonymous_standard" data-i18n="bootPrivacyStd">匿名哈希标准模式（适合小团队模型聚合统计）</option>
           </select>
         </label>
         <div class="field field--end">
-          <button type="submit" class="btn btn--primary">Bootstrap Family Hub</button>
+          <button type="submit" class="btn btn--primary" data-i18n="btnBootstrap">初始化家庭中心</button>
         </div>
       </form>
+    </section>
+
+    <!-- KPI Summary Strip -->
+    <section class="kpi-grid" aria-label="KPI">
+      <div class="kpi-card">
+        <span class="kpi-label" data-i18n="kpiTodayCost">今日预聚合等效消耗</span>
+        <strong id="kpi-today-cost" class="kpi-value">$0.00</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label" data-i18n="kpiTodaySteps">今日总步数 / Token</span>
+        <strong id="kpi-today-steps" class="kpi-value">0 步 · 0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label" data-i18n="kpiMembersCount">授权成员 / 已绑设备</span>
+        <strong id="kpi-members-devices" class="kpi-value">0 / 0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label" data-i18n="kpiPendingGrants">待审批临时提额单</span>
+        <strong id="kpi-pending-grants" class="kpi-value">0</strong>
+      </div>
     </section>
 
     <!-- Multi-Bucket Live Gauges + Active Cooperative Leases -->
@@ -124,10 +145,10 @@
       <article class="card" aria-labelledby="buckets-heading">
         <div class="card__header">
           <div>
-            <h2 id="buckets-heading" class="card__title">Shared Pool Multi-Bucket Telemetry</h2>
-            <p class="card__desc">Dynamic 5h &amp; 7d bucket remaining fractions, elastic freeze status (&lt;20%), and today's pre-aggregated usage.</p>
+            <h2 id="buckets-heading" class="card__title" data-i18n="bucketsTitle">共享池多桶实时遥测</h2>
+            <p class="card__desc" data-i18n="bucketsDesc">动态展示 5h 与 7d 配额池剩余比例、公共弹性池冻结状态（&lt;20%）与精确重置倒计时。</p>
           </div>
-          <span id="policy-rev-pill" class="pill pill--muted">Policy rev #1</span>
+          <span id="policy-rev-pill" class="pill pill--muted">策略版本 #1</span>
         </div>
         <div id="bucket-gauges" class="gauge-grid"></div>
       </article>
@@ -135,26 +156,26 @@
       <article class="card" aria-labelledby="leases-heading">
         <div class="card__header">
           <div>
-            <h2 id="leases-heading" class="card__title">180s Cooperative Swarm &amp; Goal Leases</h2>
-            <p class="card__desc">Self-healing anti-collision leases. Account IDs and start times are omitted by protocol to preserve intra-family privacy.</p>
+            <h2 id="leases-heading" class="card__title" data-i18n="leasesTitle">180 秒防撞车协同租约 (Swarm &amp; Goal)</h2>
+            <p class="card__desc" data-i18n="leasesDesc">自愈型高负载防撞车锁。协议层自动隐去账号 ID 与启动时间，严格保护家庭成员作息隐私。</p>
           </div>
-          <span id="leases-count-pill" class="pill pill--ok">0 Active</span>
+          <span id="leases-count-pill" class="pill pill--ok">0 个活跃</span>
         </div>
         <div id="leases-list" class="stack-list"></div>
 
         <div class="divider"></div>
         <div class="enroll-box">
           <div>
-            <h3 class="subhead">15-Minute One-Time Device Enrollment Code</h3>
-            <p class="muted-small">Server stores SHA-256 only. Device binds via Ed25519 SPKI public key with zero shared secrets.</p>
+            <h3 class="subhead" data-i18n="enrollTitle">15 分钟一次性设备绑定码</h3>
+            <p class="muted-small" data-i18n="enrollDesc">服务端仅存 SHA-256 哈希。客户端通过 Ed25519 非对称公钥完成绑定，零共享密钥留存。</p>
           </div>
-          <button id="btn-issue-enroll" type="button" class="btn btn--primary">Generate 15m Code</button>
+          <button id="btn-issue-enroll" type="button" class="btn btn--primary" data-i18n="btnIssueEnroll">生成 15 分钟绑定码</button>
         </div>
         <div id="enroll-output" class="code-callout is-hidden">
           <code id="enroll-code-text" class="mono-code"></code>
           <div class="code-callout__meta">
             <span id="enroll-expiry-text"></span>
-            <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm">Copy Code</button>
+            <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制绑定码</button>
           </div>
         </div>
       </article>
@@ -164,35 +185,35 @@
     <section class="card" aria-labelledby="grants-heading">
       <div class="card__header">
         <div>
-          <h2 id="grants-heading" class="card__title">Window-Scoped Temporary Quota Grants</h2>
-          <p class="card__desc">Grants apply strictly to a single official <code>windowResetAtMs</code> cycle and push <code>POLICY_UPDATED</code> over hibernated WebSockets immediately.</p>
+          <h2 id="grants-heading" class="card__title" data-i18n="grantsTitle">单窗口周期临时提额审批</h2>
+          <p class="card__desc" data-i18n="grantsDesc">临时加额仅在当前官方重置窗口内有效（到期自动清零），审批通过后经休眠态 WebSocket 在 100ms 内实时解封。</p>
         </div>
-        <button id="btn-open-grant-form" type="button" class="btn btn--secondary">+ New Grant Request</button>
+        <button id="btn-open-grant-form" type="button" class="btn btn--secondary" data-i18n="btnNewGrant">+ 发起提额申请</button>
       </div>
 
       <form id="form-request-grant" class="grid-form subpanel is-hidden">
         <label class="field">
-          <span class="field__label">Member Blind ID (64-hex)</span>
-          <input id="grant-blind-id" type="text" class="input input--mono" placeholder="Select or paste 64-hex blind ID" required />
+          <span class="field__label" data-i18n="grantBlindIdLabel">成员盲化 ID（64 位十六进制）</span>
+          <input id="grant-blind-id" type="text" class="input input--mono" data-i18n-placeholder="grantBlindIdPlaceholder" placeholder="输入或粘贴 64 位盲化哈希 ID" required />
         </label>
         <label class="field">
-          <span class="field__label">Bucket ID</span>
+          <span class="field__label" data-i18n="grantBucketLabel">配额池 ID</span>
           <input id="grant-bucket-id" type="text" class="input input--mono" value="3p-5h" required />
         </label>
         <label class="field">
-          <span class="field__label">Window Reset UTC ms</span>
+          <span class="field__label" data-i18n="grantResetLabel">当前窗口重置毫秒时间戳 (UTC)</span>
           <input id="grant-reset-ms" type="number" class="input input--mono" required />
         </label>
         <label class="field">
-          <span class="field__label">Extra Quota (%)</span>
+          <span class="field__label" data-i18n="grantExtraPctLabel">申请额外配额比例 (%)</span>
           <input id="grant-extra-pct" type="number" min="1" max="100" value="15" class="input" required />
         </label>
         <label class="field field--span2">
-          <span class="field__label">Reason Note (E2EE encrypted with grant_note AAD)</span>
-          <input id="grant-reason-note" type="text" class="input" placeholder="Finishing release PR verification tests" maxlength="120" />
+          <span class="field__label" data-i18n="grantReasonLabel">申请原因备注（使用 grant_note AAD 本地加密）</span>
+          <input id="grant-reason-note" type="text" class="input" data-i18n-placeholder="grantReasonPlaceholder" placeholder="例如：正在收尾发版前全量回归测试" maxlength="120" />
         </label>
         <div class="field field--end">
-          <button type="submit" class="btn btn--primary">Submit Grant</button>
+          <button type="submit" class="btn btn--primary" data-i18n="btnSubmitGrant">提交提额申请</button>
         </div>
       </form>
 
@@ -203,48 +224,48 @@
     <section class="card" aria-labelledby="members-heading">
       <div class="card__header">
         <div>
-          <h2 id="members-heading" class="card__title">“6-Choose-N” Blind Member Authorization &amp; Elastic Pool Policies</h2>
-          <p class="card__desc">Configure guaranteed floors, shared elastic burst ceilings, and 0-PPM restricted slots without storing a single email address in D1.</p>
+          <h2 id="members-heading" class="card__title" data-i18n="membersTitle">“6 选 N”盲化成员授权与公共弹性池策略</h2>
+          <p class="card__desc" data-i18n="membersDesc">按盲化账号精细配置个人保底配额、公共弹性借用上限与 0 配额受限号位，D1 全表零邮箱存储。</p>
         </div>
-        <button id="btn-toggle-add-member" type="button" class="btn btn--secondary">+ Authorize / Restrict Slot</button>
+        <button id="btn-toggle-add-member" type="button" class="btn btn--secondary" data-i18n="btnAddMember">+ 授权 / 限制成员槽位</button>
       </div>
 
       <form id="form-add-member" class="grid-form subpanel is-hidden">
         <label class="field">
-          <span class="field__label">Member Email (hashed locally in browser via K_blind → 64-hex blind ID)</span>
+          <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地用 K_blind 派生 64 位盲化 ID）</span>
           <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
         </label>
         <label class="field">
-          <span class="field__label">Or Pre-Computed 64-Hex Blind ID</span>
-          <input id="member-blind-id" type="text" class="input input--mono" placeholder="Auto-filled from email when vault unlocked" />
+          <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
+          <input id="member-blind-id" type="text" class="input input--mono" data-i18n-placeholder="memberBlindIdPlaceholder" placeholder="解锁密钥箱后输入邮箱将自动填充" />
         </label>
         <label class="field">
-          <span class="field__label">Nickname (E2EE member_profile AAD)</span>
-          <input id="member-nickname" type="text" class="input" placeholder="Member Nickname" maxlength="48" />
+          <span class="field__label" data-i18n="memberNickLabel">成员昵称备注（member_profile AAD 加密）</span>
+          <input id="member-nickname" type="text" class="input" data-i18n-placeholder="memberNickPlaceholder" placeholder="例如：小李（后端开发）" maxlength="48" />
         </label>
         <label class="field">
-          <span class="field__label">Access Policy</span>
+          <span class="field__label" data-i18n="memberPolicyLabel">访问授权策略</span>
           <select id="member-access-policy" class="input">
-            <option value="authorized">Authorized (Guaranteed Floor + Elastic Burst)</option>
-            <option value="restricted">Restricted (0 PPM · PreInvocation 0-Token Block)</option>
+            <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底配额 + 公共弹性共享池）</option>
+            <option value="restricted" data-i18n="memberPolicyRestOpt">受限号位（0 PPM · PreInvocation 0-Token 原位拦截）</option>
           </select>
         </label>
         <label class="field">
-          <span class="field__label">Role</span>
+          <span class="field__label" data-i18n="memberRoleLabel">成员角色</span>
           <select id="member-role" class="input">
-            <option value="member">Member</option>
-            <option value="admin">Admin</option>
+            <option value="member" data-i18n="roleMemberOpt">普通成员 (Member)</option>
+            <option value="admin" data-i18n="roleAdminOpt">管理员 (Admin)</option>
           </select>
         </label>
         <label class="field">
-          <span class="field__label">Allocated Floor (%) / Burst Max (%) for 3p-5h</span>
+          <span class="field__label" data-i18n="memberFloorBurstLabel">3p-5h 保底比例 (%) / 含弹性上限 (%)</span>
           <div class="inline-pair">
             <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input" />
             <input id="member-burst-pct" type="number" min="0" max="100" value="50" class="input" />
           </div>
         </label>
         <div class="field field--end">
-          <button type="submit" class="btn btn--primary">Save Member &amp; Policy</button>
+          <button type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与策略</button>
         </div>
       </form>
 
@@ -252,11 +273,11 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>Member (E2EE Decrypted / Blind ID)</th>
-              <th>Role &amp; Policy</th>
-              <th>Bucket Floors &amp; Burst Ceilings</th>
-              <th>Today Pre-Aggregated Usage</th>
-              <th>Quick Policy Tune</th>
+              <th data-i18n="thMember">成员（本地解密昵称 / 盲化 ID）</th>
+              <th data-i18n="thRolePolicy">角色与授权状态</th>
+              <th data-i18n="thFloorBurst">保底额度与弹性上限</th>
+              <th data-i18n="thTodayUsage">今日预聚合用量</th>
+              <th data-i18n="thQuickTune">快捷策略调优</th>
             </tr>
           </thead>
           <tbody id="members-tbody"></tbody>
@@ -264,7 +285,7 @@
       </div>
 
       <div class="divider"></div>
-      <h3 class="subhead">Enrolled Ed25519 Devices (Zero Hostnames · Zero IPs)</h3>
+      <h3 class="subhead" data-i18n="devicesSubhead">已注册 Ed25519 设备（零主机名 · 零公网 IP）</h3>
       <div id="devices-list" class="chip-grid"></div>
     </section>
 
@@ -273,10 +294,10 @@
       <article class="card" aria-labelledby="trends-heading">
         <div class="card__header">
           <div>
-            <h2 id="trends-heading" class="card__title">30-Day Daily Rollup Trend (<code>usage_rollups_daily</code>)</h2>
-            <p class="card__desc">100% read from pre-aggregated daily rollups (&lt;1,000 D1 rows_read budget; 0 full-table event scans).</p>
+            <h2 id="trends-heading" class="card__title" data-i18n="trendsTitle">30 天日预聚合趋势 (usage_rollups_daily)</h2>
+            <p class="card__desc" data-i18n="trendsDesc">100% 读取日预聚合卷表（单次加载 D1 总读行 &lt;1,000 行，零明细全表扫描）。</p>
           </div>
-          <span id="trends-total-pill" class="pill pill--muted">$0.00 · 0 steps</span>
+          <span id="trends-total-pill" class="pill pill--muted">$0.00 · 0 步</span>
         </div>
         <div id="trends-chart-host" class="svg-chart-host"></div>
       </article>
@@ -284,17 +305,42 @@
       <article class="card" aria-labelledby="models-heading">
         <div class="card__header">
           <div>
-            <h2 id="models-heading" class="card__title">E2EE Model Breakdown &amp; 30-Day Member Share</h2>
-            <p class="card__desc">Decrypted locally in browser RAM using <code>rollup_detail</code> AAD binding (<code>account_blind_id:bucket_id | YYYY-MM-DD</code>).</p>
+            <h2 id="models-heading" class="card__title" data-i18n="modelsTitle">端到端加密模型分布与 30 天成员占比</h2>
+            <p class="card__desc" data-i18n="modelsDesc">浏览器本地通过 rollup_detail AAD（盲化账号:配额池 | YYYY-MM-DD）认证解密渲染。</p>
           </div>
         </div>
         <div id="models-breakdown-host" class="stack-list"></div>
       </article>
     </section>
+
+    <!-- Paginated Audited Usage Events Table (LIMIT 25) -->
+    <section class="card" aria-labelledby="events-heading">
+      <div class="card__header">
+        <div>
+          <h2 id="events-heading" class="card__title" data-i18n="eventsTitle">最近同步事件对账明细（按需分页 LIMIT 25）</h2>
+          <p class="card__desc" data-i18n="eventsDesc">分钟级时间粒度脱敏，支持使用 event_detail AAD 在浏览器本地解密单步模型与 Token 明细。</p>
+        </div>
+        <button id="btn-load-events" type="button" class="btn btn--ghost btn--sm" data-i18n="btnLoadEvents">加载最近 25 条事件</button>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th data-i18n="thEvTime">发生时间（分钟级）</th>
+              <th data-i18n="thEvMember">归属成员</th>
+              <th data-i18n="thEvBucket">配额池</th>
+              <th data-i18n="thEvTokensCost">Token / 等效消耗</th>
+              <th data-i18n="thEvDetail">本地 E2EE 解密详情 / 状态</th>
+            </tr>
+          </thead>
+          <tbody id="events-tbody"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
-    <span>agy-family-control · Zero-Knowledge Self-Hosted Hub · Strict CSP (<code>default-src 'none'</code>, zero third-party requests)</span>
+    <span data-i18n="footerNote">agy-family-control · 零知识自托管配额协同中心 · 锁死级同源 CSP（default-src 'none'，零第三方请求）</span>
   </footer>
 </body>
 </html>

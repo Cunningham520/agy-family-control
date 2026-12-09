@@ -7,6 +7,9 @@ import type {
   QuotaStateSnapshot,
   SyncPulseRequest,
 } from "@agy-family-control/core";
+import type { UiLocale } from "./ui/i18n.ts";
+
+export type { UiLocale };
 
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
@@ -14,6 +17,7 @@ export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
 export type PanelTabId = "quota" | "guardrails" | "switch" | "privacy";
 
 export interface LocalPolicyPatch {
+  locale?: UiLocale;
   zeroCreditBurnEnabled?: boolean;
   longTaskGuardEnabled?: boolean;
   autoDowngradeSwarmModel?: boolean;
@@ -77,7 +81,7 @@ export interface RuntimeAdapter {
   refreshNow(opts?: { dryRunSync?: boolean }): Promise<QuotaStateSnapshot>;
   updateLocalPolicy(patch: LocalPolicyPatch): Promise<QuotaStateSnapshot>;
   enrollFamilyHub(input: EnrollFamilyHubInput): Promise<EnrollFamilyHubResult>;
-  checkSwitchSafety(): Promise<SwitchSafetyReport>;
+  checkSwitchSafety(opts?: { locale?: UiLocale }): Promise<SwitchSafetyReport>;
   requestQuotaOverride(
     input: RequestQuotaOverrideInput,
   ): Promise<RequestQuotaOverrideResult>;
@@ -121,6 +125,7 @@ export interface UiBudgetFloorBarView {
 }
 
 export interface UiPolicyStateView {
+  locale: UiLocale;
   zeroCreditBurnEnabled: boolean;
   longTaskGuardEnabled: boolean;
   swarmPreflightMinRemainingPpm: number;
@@ -142,6 +147,7 @@ export interface UiHubStatusView {
 
 export interface UiAppViewState {
   serverTimeMs: number;
+  locale: UiLocale;
   activeTab: PanelTabId;
   snapshot: QuotaStateSnapshot;
   policy: UiPolicyStateView;

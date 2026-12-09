@@ -64,8 +64,10 @@ function assertStrictProtoJsonKeys(obj: unknown): void {
 }
 
 function buildSnapshot(overrides: Partial<QuotaStateSnapshot> = {}): QuotaStateSnapshot {
+  const { locale: overrideLocale, ...restOverrides } = overrides;
   return {
     schemaVersion: 2,
+    locale: overrideLocale === "en" ? "en" : "zh-CN",
     updatedAtMs: NOW_MS - 5_000,
     lsVersion: "2.39.0",
     mode: "authorized_family",
@@ -141,7 +143,7 @@ function buildSnapshot(overrides: Partial<QuotaStateSnapshot> = {}): QuotaStateS
       },
     ],
     peerActiveLeases: [],
-    ...overrides,
+    ...restOverrides,
   };
 }
 

@@ -39,6 +39,7 @@ async function buildUiSingleFileHtml() {
       platform: "browser",
       format: "iife",
       target: ["es2022"],
+      charset: "utf8",
       minify: true,
       legalComments: "none",
       write: false,
@@ -72,12 +73,12 @@ async function buildUiSingleFileHtml() {
   }
 
   const html = `<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <title>Family Quota &amp; Guardrail Control</title>
+  <title>家庭配额与护栏控制 · Family Control</title>
   <style id="fc-app-inline-styles">${inlineCss}</style>
 </head>
 <body>
@@ -111,6 +112,7 @@ async function buildMcpServerEsm() {
     platform: "node",
     format: "esm",
     target: ["node22"],
+    charset: "utf8",
     minify: false,
     keepNames: true,
     legalComments: "none",

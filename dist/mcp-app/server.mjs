@@ -598,8 +598,8 @@ var init_util = __esm({
     __name(isPlainObject, "isPlainObject");
     __name(numKeys, "numKeys");
     getParsedType2 = /* @__PURE__ */ __name((data) => {
-      const t = typeof data;
-      switch (t) {
+      const t2 = typeof data;
+      switch (t2) {
         case "undefined":
           return "undefined";
         case "string":
@@ -638,7 +638,7 @@ var init_util = __esm({
           }
           return "object";
         default:
-          throw new Error(`Unknown data type: ${t}`);
+          throw new Error(`Unknown data type: ${t2}`);
       }
     }, "getParsedType");
     propertyKeyTypes = /* @__PURE__ */ new Set(["string", "number", "symbol"]);
@@ -800,9 +800,9 @@ function prettifyError(error40) {
   const lines = [];
   const issues = [...error40.issues].sort((a, b) => a.path.length - b.path.length);
   for (const issue2 of issues) {
-    lines.push(`\u2716 ${issue2.message}`);
+    lines.push(`✖ ${issue2.message}`);
     if (issue2.path?.length)
-      lines.push(`  \u2192 at ${toDotPath(issue2.path)}`);
+      lines.push(`  → at ${toDotPath(issue2.path)}`);
   }
   return lines.join("\n");
 }
@@ -2582,11 +2582,11 @@ var init_schemas = __esm({
         const unrecognized = [];
         const keySet = value.keySet;
         const _catchall = catchall._zod;
-        const t = _catchall.def.type;
+        const t2 = _catchall.def.type;
         for (const key of Object.keys(input)) {
           if (keySet.has(key))
             continue;
-          if (t === "never") {
+          if (t2 === "never") {
             unrecognized.push(key);
             continue;
           }
@@ -3297,18 +3297,18 @@ var init_ar = __esm({
     init_util();
     error = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u062D\u0631\u0641", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
-        file: { unit: "\u0628\u0627\u064A\u062A", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
-        array: { unit: "\u0639\u0646\u0635\u0631", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
-        set: { unit: "\u0639\u0646\u0635\u0631", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" }
+        string: { unit: "حرف", verb: "أن يحوي" },
+        file: { unit: "بايت", verb: "أن يحوي" },
+        array: { unit: "عنصر", verb: "أن يحوي" },
+        set: { unit: "عنصر", verb: "أن يحوي" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -3324,13 +3324,13 @@ var init_ar = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0645\u062F\u062E\u0644",
-        email: "\u0628\u0631\u064A\u062F \u0625\u0644\u0643\u062A\u0631\u0648\u0646\u064A",
-        url: "\u0631\u0627\u0628\u0637",
-        emoji: "\u0625\u064A\u0645\u0648\u062C\u064A",
+        regex: "مدخل",
+        email: "بريد إلكتروني",
+        url: "رابط",
+        emoji: "إيموجي",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -3341,68 +3341,68 @@ var init_ar = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u062A\u0627\u0631\u064A\u062E \u0648\u0648\u0642\u062A \u0628\u0645\u0639\u064A\u0627\u0631 ISO",
-        date: "\u062A\u0627\u0631\u064A\u062E \u0628\u0645\u0639\u064A\u0627\u0631 ISO",
-        time: "\u0648\u0642\u062A \u0628\u0645\u0639\u064A\u0627\u0631 ISO",
-        duration: "\u0645\u062F\u0629 \u0628\u0645\u0639\u064A\u0627\u0631 ISO",
-        ipv4: "\u0639\u0646\u0648\u0627\u0646 IPv4",
-        ipv6: "\u0639\u0646\u0648\u0627\u0646 IPv6",
-        cidrv4: "\u0645\u062F\u0649 \u0639\u0646\u0627\u0648\u064A\u0646 \u0628\u0635\u064A\u063A\u0629 IPv4",
-        cidrv6: "\u0645\u062F\u0649 \u0639\u0646\u0627\u0648\u064A\u0646 \u0628\u0635\u064A\u063A\u0629 IPv6",
-        base64: "\u0646\u064E\u0635 \u0628\u062A\u0631\u0645\u064A\u0632 base64-encoded",
-        base64url: "\u0646\u064E\u0635 \u0628\u062A\u0631\u0645\u064A\u0632 base64url-encoded",
-        json_string: "\u0646\u064E\u0635 \u0639\u0644\u0649 \u0647\u064A\u0626\u0629 JSON",
-        e164: "\u0631\u0642\u0645 \u0647\u0627\u062A\u0641 \u0628\u0645\u0639\u064A\u0627\u0631 E.164",
+        datetime: "تاريخ ووقت بمعيار ISO",
+        date: "تاريخ بمعيار ISO",
+        time: "وقت بمعيار ISO",
+        duration: "مدة بمعيار ISO",
+        ipv4: "عنوان IPv4",
+        ipv6: "عنوان IPv6",
+        cidrv4: "مدى عناوين بصيغة IPv4",
+        cidrv6: "مدى عناوين بصيغة IPv6",
+        base64: "نَص بترميز base64-encoded",
+        base64url: "نَص بترميز base64url-encoded",
+        json_string: "نَص على هيئة JSON",
+        e164: "رقم هاتف بمعيار E.164",
         jwt: "JWT",
-        template_literal: "\u0645\u062F\u062E\u0644"
+        template_literal: "مدخل"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0645\u062F\u062E\u0644\u0627\u062A \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644\u0629: \u064A\u0641\u062A\u0631\u0636 \u0625\u062F\u062E\u0627\u0644 ${issue2.expected}\u060C \u0648\u0644\u0643\u0646 \u062A\u0645 \u0625\u062F\u062E\u0627\u0644 ${parsedType4(issue2.input)}`;
+            return `مدخلات غير مقبولة: يفترض إدخال ${issue2.expected}، ولكن تم إدخال ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u0645\u062F\u062E\u0644\u0627\u062A \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644\u0629: \u064A\u0641\u062A\u0631\u0636 \u0625\u062F\u062E\u0627\u0644 ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u0627\u062E\u062A\u064A\u0627\u0631 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644: \u064A\u062A\u0648\u0642\u0639 \u0627\u0646\u062A\u0642\u0627\u0621 \u0623\u062D\u062F \u0647\u0630\u0647 \u0627\u0644\u062E\u064A\u0627\u0631\u0627\u062A: ${joinValues(issue2.values, "|")}`;
+              return `مدخلات غير مقبولة: يفترض إدخال ${stringifyPrimitive(issue2.values[0])}`;
+            return `اختيار غير مقبول: يتوقع انتقاء أحد هذه الخيارات: ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return ` \u0623\u0643\u0628\u0631 \u0645\u0646 \u0627\u0644\u0644\u0627\u0632\u0645: \u064A\u0641\u062A\u0631\u0636 \u0623\u0646 \u062A\u0643\u0648\u0646 ${issue2.origin ?? "\u0627\u0644\u0642\u064A\u0645\u0629"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "\u0639\u0646\u0635\u0631"}`;
-            return `\u0623\u0643\u0628\u0631 \u0645\u0646 \u0627\u0644\u0644\u0627\u0632\u0645: \u064A\u0641\u062A\u0631\u0636 \u0623\u0646 \u062A\u0643\u0648\u0646 ${issue2.origin ?? "\u0627\u0644\u0642\u064A\u0645\u0629"} ${adj} ${issue2.maximum.toString()}`;
+              return ` أكبر من اللازم: يفترض أن تكون ${issue2.origin ?? "القيمة"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "عنصر"}`;
+            return `أكبر من اللازم: يفترض أن تكون ${issue2.origin ?? "القيمة"} ${adj} ${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0623\u0635\u063A\u0631 \u0645\u0646 \u0627\u0644\u0644\u0627\u0632\u0645: \u064A\u0641\u062A\u0631\u0636 \u0644\u0640 ${issue2.origin} \u0623\u0646 \u064A\u0643\u0648\u0646 ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+              return `أصغر من اللازم: يفترض لـ ${issue2.origin} أن يكون ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u0623\u0635\u063A\u0631 \u0645\u0646 \u0627\u0644\u0644\u0627\u0632\u0645: \u064A\u0641\u062A\u0631\u0636 \u0644\u0640 ${issue2.origin} \u0623\u0646 \u064A\u0643\u0648\u0646 ${adj} ${issue2.minimum.toString()}`;
+            return `أصغر من اللازم: يفترض لـ ${issue2.origin} أن يكون ${adj} ${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u0646\u064E\u0635 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644: \u064A\u062C\u0628 \u0623\u0646 \u064A\u0628\u062F\u0623 \u0628\u0640 "${issue2.prefix}"`;
+              return `نَص غير مقبول: يجب أن يبدأ بـ "${issue2.prefix}"`;
             if (_issue.format === "ends_with")
-              return `\u0646\u064E\u0635 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644: \u064A\u062C\u0628 \u0623\u0646 \u064A\u0646\u062A\u0647\u064A \u0628\u0640 "${_issue.suffix}"`;
+              return `نَص غير مقبول: يجب أن ينتهي بـ "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u0646\u064E\u0635 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644: \u064A\u062C\u0628 \u0623\u0646 \u064A\u062A\u0636\u0645\u0651\u064E\u0646 "${_issue.includes}"`;
+              return `نَص غير مقبول: يجب أن يتضمَّن "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u0646\u064E\u0635 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644: \u064A\u062C\u0628 \u0623\u0646 \u064A\u0637\u0627\u0628\u0642 \u0627\u0644\u0646\u0645\u0637 ${_issue.pattern}`;
-            return `${Nouns[_issue.format] ?? issue2.format} \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644`;
+              return `نَص غير مقبول: يجب أن يطابق النمط ${_issue.pattern}`;
+            return `${Nouns[_issue.format] ?? issue2.format} غير مقبول`;
           }
           case "not_multiple_of":
-            return `\u0631\u0642\u0645 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644: \u064A\u062C\u0628 \u0623\u0646 \u064A\u0643\u0648\u0646 \u0645\u0646 \u0645\u0636\u0627\u0639\u0641\u0627\u062A ${issue2.divisor}`;
+            return `رقم غير مقبول: يجب أن يكون من مضاعفات ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `\u0645\u0639\u0631\u0641${issue2.keys.length > 1 ? "\u0627\u062A" : ""} \u063A\u0631\u064A\u0628${issue2.keys.length > 1 ? "\u0629" : ""}: ${joinValues(issue2.keys, "\u060C ")}`;
+            return `معرف${issue2.keys.length > 1 ? "ات" : ""} غريب${issue2.keys.length > 1 ? "ة" : ""}: ${joinValues(issue2.keys, "، ")}`;
           case "invalid_key":
-            return `\u0645\u0639\u0631\u0641 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644 \u0641\u064A ${issue2.origin}`;
+            return `معرف غير مقبول في ${issue2.origin}`;
           case "invalid_union":
-            return "\u0645\u062F\u062E\u0644 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644";
+            return "مدخل غير مقبول";
           case "invalid_element":
-            return `\u0645\u062F\u062E\u0644 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644 \u0641\u064A ${issue2.origin}`;
+            return `مدخل غير مقبول في ${issue2.origin}`;
           default:
-            return "\u0645\u062F\u062E\u0644 \u063A\u064A\u0631 \u0645\u0642\u0628\u0648\u0644";
+            return "مدخل غير مقبول";
         }
       };
     }, "error");
@@ -3422,18 +3422,18 @@ var init_az = __esm({
     init_util();
     error2 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "simvol", verb: "olmal\u0131d\u0131r" },
-        file: { unit: "bayt", verb: "olmal\u0131d\u0131r" },
-        array: { unit: "element", verb: "olmal\u0131d\u0131r" },
-        set: { unit: "element", verb: "olmal\u0131d\u0131r" }
+        string: { unit: "simvol", verb: "olmalıdır" },
+        file: { unit: "bayt", verb: "olmalıdır" },
+        array: { unit: "element", verb: "olmalıdır" },
+        set: { unit: "element", verb: "olmalıdır" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -3449,7 +3449,7 @@ var init_az = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "input",
@@ -3484,49 +3484,49 @@ var init_az = __esm({
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Yanl\u0131\u015F d\u0259y\u0259r: g\xF6zl\u0259nil\u0259n ${issue2.expected}, daxil olan ${parsedType4(issue2.input)}`;
+            return `Yanlış dəyər: gözlənilən ${issue2.expected}, daxil olan ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Yanl\u0131\u015F d\u0259y\u0259r: g\xF6zl\u0259nil\u0259n ${stringifyPrimitive(issue2.values[0])}`;
-            return `Yanl\u0131\u015F se\xE7im: a\u015Fa\u011F\u0131dak\u0131lardan biri olmal\u0131d\u0131r: ${joinValues(issue2.values, "|")}`;
+              return `Yanlış dəyər: gözlənilən ${stringifyPrimitive(issue2.values[0])}`;
+            return `Yanlış seçim: aşağıdakılardan biri olmalıdır: ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\xC7ox b\xF6y\xFCk: g\xF6zl\u0259nil\u0259n ${issue2.origin ?? "d\u0259y\u0259r"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
-            return `\xC7ox b\xF6y\xFCk: g\xF6zl\u0259nil\u0259n ${issue2.origin ?? "d\u0259y\u0259r"} ${adj}${issue2.maximum.toString()}`;
+              return `Çox böyük: gözlənilən ${issue2.origin ?? "dəyər"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
+            return `Çox böyük: gözlənilən ${issue2.origin ?? "dəyər"} ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\xC7ox ki\xE7ik: g\xF6zl\u0259nil\u0259n ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
-            return `\xC7ox ki\xE7ik: g\xF6zl\u0259nil\u0259n ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+              return `Çox kiçik: gözlənilən ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+            return `Çox kiçik: gözlənilən ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Yanl\u0131\u015F m\u0259tn: "${_issue.prefix}" il\u0259 ba\u015Flamal\u0131d\u0131r`;
+              return `Yanlış mətn: "${_issue.prefix}" ilə başlamalıdır`;
             if (_issue.format === "ends_with")
-              return `Yanl\u0131\u015F m\u0259tn: "${_issue.suffix}" il\u0259 bitm\u0259lidir`;
+              return `Yanlış mətn: "${_issue.suffix}" ilə bitməlidir`;
             if (_issue.format === "includes")
-              return `Yanl\u0131\u015F m\u0259tn: "${_issue.includes}" daxil olmal\u0131d\u0131r`;
+              return `Yanlış mətn: "${_issue.includes}" daxil olmalıdır`;
             if (_issue.format === "regex")
-              return `Yanl\u0131\u015F m\u0259tn: ${_issue.pattern} \u015Fablonuna uy\u011Fun olmal\u0131d\u0131r`;
-            return `Yanl\u0131\u015F ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Yanlış mətn: ${_issue.pattern} şablonuna uyğun olmalıdır`;
+            return `Yanlış ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Yanl\u0131\u015F \u0259d\u0259d: ${issue2.divisor} il\u0259 b\xF6l\xFCn\u0259 bil\u0259n olmal\u0131d\u0131r`;
+            return `Yanlış ədəd: ${issue2.divisor} ilə bölünə bilən olmalıdır`;
           case "unrecognized_keys":
-            return `Tan\u0131nmayan a\xE7ar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `Tanınmayan açar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `${issue2.origin} daxilind\u0259 yanl\u0131\u015F a\xE7ar`;
+            return `${issue2.origin} daxilində yanlış açar`;
           case "invalid_union":
-            return "Yanl\u0131\u015F d\u0259y\u0259r";
+            return "Yanlış dəyər";
           case "invalid_element":
-            return `${issue2.origin} daxilind\u0259 yanl\u0131\u015F d\u0259y\u0259r`;
+            return `${issue2.origin} daxilində yanlış dəyər`;
           default:
-            return `Yanl\u0131\u015F d\u0259y\u0259r`;
+            return `Yanlış dəyər`;
         }
       };
     }, "error");
@@ -3564,35 +3564,35 @@ var init_be = __esm({
       const Sizable = {
         string: {
           unit: {
-            one: "\u0441\u0456\u043C\u0432\u0430\u043B",
-            few: "\u0441\u0456\u043C\u0432\u0430\u043B\u044B",
-            many: "\u0441\u0456\u043C\u0432\u0430\u043B\u0430\u045E"
+            one: "сімвал",
+            few: "сімвалы",
+            many: "сімвалаў"
           },
-          verb: "\u043C\u0435\u0446\u044C"
+          verb: "мець"
         },
         array: {
           unit: {
-            one: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442",
-            few: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u044B",
-            many: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u0430\u045E"
+            one: "элемент",
+            few: "элементы",
+            many: "элементаў"
           },
-          verb: "\u043C\u0435\u0446\u044C"
+          verb: "мець"
         },
         set: {
           unit: {
-            one: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442",
-            few: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u044B",
-            many: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u0430\u045E"
+            one: "элемент",
+            few: "элементы",
+            many: "элементаў"
           },
-          verb: "\u043C\u0435\u0446\u044C"
+          verb: "мець"
         },
         file: {
           unit: {
-            one: "\u0431\u0430\u0439\u0442",
-            few: "\u0431\u0430\u0439\u0442\u044B",
-            many: "\u0431\u0430\u0439\u0442\u0430\u045E"
+            one: "байт",
+            few: "байты",
+            many: "байтаў"
           },
-          verb: "\u043C\u0435\u0446\u044C"
+          verb: "мець"
         }
       };
       function getSizing(origin) {
@@ -3600,14 +3600,14 @@ var init_be = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u043B\u0456\u043A";
+            return Number.isNaN(data) ? "NaN" : "лік";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u043C\u0430\u0441\u0456\u045E";
+              return "масіў";
             }
             if (data === null) {
               return "null";
@@ -3617,13 +3617,13 @@ var init_be = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0443\u0432\u043E\u0434",
-        email: "email \u0430\u0434\u0440\u0430\u0441",
+        regex: "увод",
+        email: "email адрас",
         url: "URL",
-        emoji: "\u044D\u043C\u043E\u0434\u0437\u0456",
+        emoji: "эмодзі",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -3634,38 +3634,38 @@ var init_be = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO \u0434\u0430\u0442\u0430 \u0456 \u0447\u0430\u0441",
-        date: "ISO \u0434\u0430\u0442\u0430",
-        time: "ISO \u0447\u0430\u0441",
-        duration: "ISO \u043F\u0440\u0430\u0446\u044F\u0433\u043B\u0430\u0441\u0446\u044C",
-        ipv4: "IPv4 \u0430\u0434\u0440\u0430\u0441",
-        ipv6: "IPv6 \u0430\u0434\u0440\u0430\u0441",
-        cidrv4: "IPv4 \u0434\u044B\u044F\u043F\u0430\u0437\u043E\u043D",
-        cidrv6: "IPv6 \u0434\u044B\u044F\u043F\u0430\u0437\u043E\u043D",
-        base64: "\u0440\u0430\u0434\u043E\u043A \u0443 \u0444\u0430\u0440\u043C\u0430\u0446\u0435 base64",
-        base64url: "\u0440\u0430\u0434\u043E\u043A \u0443 \u0444\u0430\u0440\u043C\u0430\u0446\u0435 base64url",
-        json_string: "JSON \u0440\u0430\u0434\u043E\u043A",
-        e164: "\u043D\u0443\u043C\u0430\u0440 E.164",
+        datetime: "ISO дата і час",
+        date: "ISO дата",
+        time: "ISO час",
+        duration: "ISO працягласць",
+        ipv4: "IPv4 адрас",
+        ipv6: "IPv6 адрас",
+        cidrv4: "IPv4 дыяпазон",
+        cidrv6: "IPv6 дыяпазон",
+        base64: "радок у фармаце base64",
+        base64url: "радок у фармаце base64url",
+        json_string: "JSON радок",
+        e164: "нумар E.164",
         jwt: "JWT",
-        template_literal: "\u0443\u0432\u043E\u0434"
+        template_literal: "увод"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u045E\u0432\u043E\u0434: \u0447\u0430\u043A\u0430\u045E\u0441\u044F ${issue2.expected}, \u0430\u0442\u0440\u044B\u043C\u0430\u043D\u0430 ${parsedType4(issue2.input)}`;
+            return `Няправільны ўвод: чакаўся ${issue2.expected}, атрымана ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u045E\u0432\u043E\u0434: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u0432\u0430\u0440\u044B\u044F\u043D\u0442: \u0447\u0430\u043A\u0430\u045E\u0441\u044F \u0430\u0434\u0437\u0456\u043D \u0437 ${joinValues(issue2.values, "|")}`;
+              return `Няправільны ўвод: чакалася ${stringifyPrimitive(issue2.values[0])}`;
+            return `Няправільны варыянт: чакаўся адзін з ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const maxValue = Number(issue2.maximum);
               const unit = getBelarusianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u0432\u044F\u043B\u0456\u043A\u0456: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u044D\u043D\u043D\u0435"} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 ${sizing.verb} ${adj}${issue2.maximum.toString()} ${unit}`;
+              return `Занадта вялікі: чакалася, што ${issue2.origin ?? "значэнне"} павінна ${sizing.verb} ${adj}${issue2.maximum.toString()} ${unit}`;
             }
-            return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u0432\u044F\u043B\u0456\u043A\u0456: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u044D\u043D\u043D\u0435"} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 \u0431\u044B\u0446\u044C ${adj}${issue2.maximum.toString()}`;
+            return `Занадта вялікі: чакалася, што ${issue2.origin ?? "значэнне"} павінна быць ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
@@ -3673,34 +3673,34 @@ var init_be = __esm({
             if (sizing) {
               const minValue = Number(issue2.minimum);
               const unit = getBelarusianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u043C\u0430\u043B\u044B: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 ${sizing.verb} ${adj}${issue2.minimum.toString()} ${unit}`;
+              return `Занадта малы: чакалася, што ${issue2.origin} павінна ${sizing.verb} ${adj}${issue2.minimum.toString()} ${unit}`;
             }
-            return `\u0417\u0430\u043D\u0430\u0434\u0442\u0430 \u043C\u0430\u043B\u044B: \u0447\u0430\u043A\u0430\u043B\u0430\u0441\u044F, \u0448\u0442\u043E ${issue2.origin} \u043F\u0430\u0432\u0456\u043D\u043D\u0430 \u0431\u044B\u0446\u044C ${adj}${issue2.minimum.toString()}`;
+            return `Занадта малы: чакалася, што ${issue2.origin} павінна быць ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u0440\u0430\u0434\u043E\u043A: \u043F\u0430\u0432\u0456\u043D\u0435\u043D \u043F\u0430\u0447\u044B\u043D\u0430\u0446\u0446\u0430 \u0437 "${_issue.prefix}"`;
+              return `Няправільны радок: павінен пачынацца з "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u0440\u0430\u0434\u043E\u043A: \u043F\u0430\u0432\u0456\u043D\u0435\u043D \u0437\u0430\u043A\u0430\u043D\u0447\u0432\u0430\u0446\u0446\u0430 \u043D\u0430 "${_issue.suffix}"`;
+              return `Няправільны радок: павінен заканчвацца на "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u0440\u0430\u0434\u043E\u043A: \u043F\u0430\u0432\u0456\u043D\u0435\u043D \u0437\u043C\u044F\u0448\u0447\u0430\u0446\u044C "${_issue.includes}"`;
+              return `Няправільны радок: павінен змяшчаць "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u0440\u0430\u0434\u043E\u043A: \u043F\u0430\u0432\u0456\u043D\u0435\u043D \u0430\u0434\u043F\u0430\u0432\u044F\u0434\u0430\u0446\u044C \u0448\u0430\u0431\u043B\u043E\u043D\u0443 ${_issue.pattern}`;
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Няправільны радок: павінен адпавядаць шаблону ${_issue.pattern}`;
+            return `Няправільны ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u043B\u0456\u043A: \u043F\u0430\u0432\u0456\u043D\u0435\u043D \u0431\u044B\u0446\u044C \u043A\u0440\u0430\u0442\u043D\u044B\u043C ${issue2.divisor}`;
+            return `Няправільны лік: павінен быць кратным ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `\u041D\u0435\u0440\u0430\u0441\u043F\u0430\u0437\u043D\u0430\u043D\u044B ${issue2.keys.length > 1 ? "\u043A\u043B\u044E\u0447\u044B" : "\u043A\u043B\u044E\u0447"}: ${joinValues(issue2.keys, ", ")}`;
+            return `Нераспазнаны ${issue2.keys.length > 1 ? "ключы" : "ключ"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u043A\u043B\u044E\u0447 \u0443 ${issue2.origin}`;
+            return `Няправільны ключ у ${issue2.origin}`;
           case "invalid_union":
-            return "\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u045E\u0432\u043E\u0434";
+            return "Няправільны ўвод";
           case "invalid_element":
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u0430\u0435 \u0437\u043D\u0430\u0447\u044D\u043D\u043D\u0435 \u045E ${issue2.origin}`;
+            return `Няправільнае значэнне ў ${issue2.origin}`;
           default:
-            return `\u041D\u044F\u043F\u0440\u0430\u0432\u0456\u043B\u044C\u043D\u044B \u045E\u0432\u043E\u0434`;
+            return `Няправільны ўвод`;
         }
       };
     }, "error");
@@ -3720,7 +3720,7 @@ var init_ca = __esm({
     init_util();
     error4 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "car\xE0cters", verb: "contenir" },
+        string: { unit: "caràcters", verb: "contenir" },
         file: { unit: "bytes", verb: "contenir" },
         array: { unit: "elements", verb: "contenir" },
         set: { unit: "elements", verb: "contenir" }
@@ -3730,8 +3730,8 @@ var init_ca = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -3747,11 +3747,11 @@ var init_ca = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "entrada",
-        email: "adre\xE7a electr\xF2nica",
+        email: "adreça electrònica",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -3768,67 +3768,67 @@ var init_ca = __esm({
         date: "data ISO",
         time: "hora ISO",
         duration: "durada ISO",
-        ipv4: "adre\xE7a IPv4",
-        ipv6: "adre\xE7a IPv6",
+        ipv4: "adreça IPv4",
+        ipv6: "adreça IPv6",
         cidrv4: "rang IPv4",
         cidrv6: "rang IPv6",
         base64: "cadena codificada en base64",
         base64url: "cadena codificada en base64url",
         json_string: "cadena JSON",
-        e164: "n\xFAmero E.164",
+        e164: "número E.164",
         jwt: "JWT",
         template_literal: "entrada"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Tipus inv\xE0lid: s'esperava ${issue2.expected}, s'ha rebut ${parsedType4(issue2.input)}`;
+            return `Tipus invàlid: s'esperava ${issue2.expected}, s'ha rebut ${parsedType4(issue2.input)}`;
           // return `Tipus invàlid: s'esperava ${issue.expected}, s'ha rebut ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Valor inv\xE0lid: s'esperava ${stringifyPrimitive(issue2.values[0])}`;
-            return `Opci\xF3 inv\xE0lida: s'esperava una de ${joinValues(issue2.values, " o ")}`;
+              return `Valor invàlid: s'esperava ${stringifyPrimitive(issue2.values[0])}`;
+            return `Opció invàlida: s'esperava una de ${joinValues(issue2.values, " o ")}`;
           case "too_big": {
-            const adj = issue2.inclusive ? "com a m\xE0xim" : "menys de";
+            const adj = issue2.inclusive ? "com a màxim" : "menys de";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Massa gran: s'esperava que ${issue2.origin ?? "el valor"} contingu\xE9s ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
+              return `Massa gran: s'esperava que ${issue2.origin ?? "el valor"} contingués ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
             return `Massa gran: s'esperava que ${issue2.origin ?? "el valor"} fos ${adj} ${issue2.maximum.toString()}`;
           }
           case "too_small": {
-            const adj = issue2.inclusive ? "com a m\xEDnim" : "m\xE9s de";
+            const adj = issue2.inclusive ? "com a mínim" : "més de";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Massa petit: s'esperava que ${issue2.origin} contingu\xE9s ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Massa petit: s'esperava que ${issue2.origin} contingués ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
             }
             return `Massa petit: s'esperava que ${issue2.origin} fos ${adj} ${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `Format inv\xE0lid: ha de comen\xE7ar amb "${_issue.prefix}"`;
+              return `Format invàlid: ha de començar amb "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `Format inv\xE0lid: ha d'acabar amb "${_issue.suffix}"`;
+              return `Format invàlid: ha d'acabar amb "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Format inv\xE0lid: ha d'incloure "${_issue.includes}"`;
+              return `Format invàlid: ha d'incloure "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Format inv\xE0lid: ha de coincidir amb el patr\xF3 ${_issue.pattern}`;
-            return `Format inv\xE0lid per a ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Format invàlid: ha de coincidir amb el patró ${_issue.pattern}`;
+            return `Format invàlid per a ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `N\xFAmero inv\xE0lid: ha de ser m\xFAltiple de ${issue2.divisor}`;
+            return `Número invàlid: ha de ser múltiple de ${issue2.divisor}`;
           case "unrecognized_keys":
             return `Clau${issue2.keys.length > 1 ? "s" : ""} no reconeguda${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Clau inv\xE0lida a ${issue2.origin}`;
+            return `Clau invàlida a ${issue2.origin}`;
           case "invalid_union":
-            return "Entrada inv\xE0lida";
+            return "Entrada invàlida";
           // Could also be "Tipus d'unió invàlid" but "Entrada invàlida" is more general
           case "invalid_element":
-            return `Element inv\xE0lid a ${issue2.origin}`;
+            return `Element invàlid a ${issue2.origin}`;
           default:
-            return `Entrada inv\xE0lida`;
+            return `Entrada invàlida`;
         }
       };
     }, "error");
@@ -3848,23 +3848,23 @@ var init_cs = __esm({
     init_util();
     error5 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "znak\u016F", verb: "m\xEDt" },
-        file: { unit: "bajt\u016F", verb: "m\xEDt" },
-        array: { unit: "prvk\u016F", verb: "m\xEDt" },
-        set: { unit: "prvk\u016F", verb: "m\xEDt" }
+        string: { unit: "znaků", verb: "mít" },
+        file: { unit: "bajtů", verb: "mít" },
+        array: { unit: "prvků", verb: "mít" },
+        set: { unit: "prvků", verb: "mít" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u010D\xEDslo";
+            return Number.isNaN(data) ? "NaN" : "číslo";
           }
           case "string": {
-            return "\u0159et\u011Bzec";
+            return "řetězec";
           }
           case "boolean": {
             return "boolean";
@@ -3893,11 +3893,11 @@ var init_cs = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "regul\xE1rn\xED v\xFDraz",
-        email: "e-mailov\xE1 adresa",
+        regex: "regulární výraz",
+        email: "e-mailová adresa",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -3910,69 +3910,69 @@ var init_cs = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "datum a \u010Das ve form\xE1tu ISO",
-        date: "datum ve form\xE1tu ISO",
-        time: "\u010Das ve form\xE1tu ISO",
-        duration: "doba trv\xE1n\xED ISO",
+        datetime: "datum a čas ve formátu ISO",
+        date: "datum ve formátu ISO",
+        time: "čas ve formátu ISO",
+        duration: "doba trvání ISO",
         ipv4: "IPv4 adresa",
         ipv6: "IPv6 adresa",
         cidrv4: "rozsah IPv4",
         cidrv6: "rozsah IPv6",
-        base64: "\u0159et\u011Bzec zak\xF3dovan\xFD ve form\xE1tu base64",
-        base64url: "\u0159et\u011Bzec zak\xF3dovan\xFD ve form\xE1tu base64url",
-        json_string: "\u0159et\u011Bzec ve form\xE1tu JSON",
-        e164: "\u010D\xEDslo E.164",
+        base64: "řetězec zakódovaný ve formátu base64",
+        base64url: "řetězec zakódovaný ve formátu base64url",
+        json_string: "řetězec ve formátu JSON",
+        e164: "číslo E.164",
         jwt: "JWT",
         template_literal: "vstup"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Neplatn\xFD vstup: o\u010Dek\xE1v\xE1no ${issue2.expected}, obdr\u017Eeno ${parsedType4(issue2.input)}`;
+            return `Neplatný vstup: očekáváno ${issue2.expected}, obdrženo ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Neplatn\xFD vstup: o\u010Dek\xE1v\xE1no ${stringifyPrimitive(issue2.values[0])}`;
-            return `Neplatn\xE1 mo\u017Enost: o\u010Dek\xE1v\xE1na jedna z hodnot ${joinValues(issue2.values, "|")}`;
+              return `Neplatný vstup: očekáváno ${stringifyPrimitive(issue2.values[0])}`;
+            return `Neplatná možnost: očekávána jedna z hodnot ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Hodnota je p\u0159\xEDli\u0161 velk\xE1: ${issue2.origin ?? "hodnota"} mus\xED m\xEDt ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "prvk\u016F"}`;
+              return `Hodnota je příliš velká: ${issue2.origin ?? "hodnota"} musí mít ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "prvků"}`;
             }
-            return `Hodnota je p\u0159\xEDli\u0161 velk\xE1: ${issue2.origin ?? "hodnota"} mus\xED b\xFDt ${adj}${issue2.maximum.toString()}`;
+            return `Hodnota je příliš velká: ${issue2.origin ?? "hodnota"} musí být ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Hodnota je p\u0159\xEDli\u0161 mal\xE1: ${issue2.origin ?? "hodnota"} mus\xED m\xEDt ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "prvk\u016F"}`;
+              return `Hodnota je příliš malá: ${issue2.origin ?? "hodnota"} musí mít ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "prvků"}`;
             }
-            return `Hodnota je p\u0159\xEDli\u0161 mal\xE1: ${issue2.origin ?? "hodnota"} mus\xED b\xFDt ${adj}${issue2.minimum.toString()}`;
+            return `Hodnota je příliš malá: ${issue2.origin ?? "hodnota"} musí být ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Neplatn\xFD \u0159et\u011Bzec: mus\xED za\u010D\xEDnat na "${_issue.prefix}"`;
+              return `Neplatný řetězec: musí začínat na "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Neplatn\xFD \u0159et\u011Bzec: mus\xED kon\u010Dit na "${_issue.suffix}"`;
+              return `Neplatný řetězec: musí končit na "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Neplatn\xFD \u0159et\u011Bzec: mus\xED obsahovat "${_issue.includes}"`;
+              return `Neplatný řetězec: musí obsahovat "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Neplatn\xFD \u0159et\u011Bzec: mus\xED odpov\xEDdat vzoru ${_issue.pattern}`;
-            return `Neplatn\xFD form\xE1t ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Neplatný řetězec: musí odpovídat vzoru ${_issue.pattern}`;
+            return `Neplatný formát ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Neplatn\xE9 \u010D\xEDslo: mus\xED b\xFDt n\xE1sobkem ${issue2.divisor}`;
+            return `Neplatné číslo: musí být násobkem ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `Nezn\xE1m\xE9 kl\xED\u010De: ${joinValues(issue2.keys, ", ")}`;
+            return `Neznámé klíče: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Neplatn\xFD kl\xED\u010D v ${issue2.origin}`;
+            return `Neplatný klíč v ${issue2.origin}`;
           case "invalid_union":
-            return "Neplatn\xFD vstup";
+            return "Neplatný vstup";
           case "invalid_element":
-            return `Neplatn\xE1 hodnota v ${issue2.origin}`;
+            return `Neplatná hodnota v ${issue2.origin}`;
           default:
-            return `Neplatn\xFD vstup`;
+            return `Neplatný vstup`;
         }
       };
     }, "error");
@@ -4002,8 +4002,8 @@ var init_de = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "Zahl";
           }
@@ -4019,7 +4019,7 @@ var init_de = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "Eingabe",
@@ -4054,17 +4054,17 @@ var init_de = __esm({
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Ung\xFCltige Eingabe: erwartet ${issue2.expected}, erhalten ${parsedType4(issue2.input)}`;
+            return `Ungültige Eingabe: erwartet ${issue2.expected}, erhalten ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Ung\xFCltige Eingabe: erwartet ${stringifyPrimitive(issue2.values[0])}`;
-            return `Ung\xFCltige Option: erwartet eine von ${joinValues(issue2.values, "|")}`;
+              return `Ungültige Eingabe: erwartet ${stringifyPrimitive(issue2.values[0])}`;
+            return `Ungültige Option: erwartet eine von ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Zu gro\xDF: erwartet, dass ${issue2.origin ?? "Wert"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "Elemente"} hat`;
-            return `Zu gro\xDF: erwartet, dass ${issue2.origin ?? "Wert"} ${adj}${issue2.maximum.toString()} ist`;
+              return `Zu groß: erwartet, dass ${issue2.origin ?? "Wert"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "Elemente"} hat`;
+            return `Zu groß: erwartet, dass ${issue2.origin ?? "Wert"} ${adj}${issue2.maximum.toString()} ist`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
@@ -4077,27 +4077,27 @@ var init_de = __esm({
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Ung\xFCltiger String: muss mit "${_issue.prefix}" beginnen`;
+              return `Ungültiger String: muss mit "${_issue.prefix}" beginnen`;
             if (_issue.format === "ends_with")
-              return `Ung\xFCltiger String: muss mit "${_issue.suffix}" enden`;
+              return `Ungültiger String: muss mit "${_issue.suffix}" enden`;
             if (_issue.format === "includes")
-              return `Ung\xFCltiger String: muss "${_issue.includes}" enthalten`;
+              return `Ungültiger String: muss "${_issue.includes}" enthalten`;
             if (_issue.format === "regex")
-              return `Ung\xFCltiger String: muss dem Muster ${_issue.pattern} entsprechen`;
-            return `Ung\xFCltig: ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Ungültiger String: muss dem Muster ${_issue.pattern} entsprechen`;
+            return `Ungültig: ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Ung\xFCltige Zahl: muss ein Vielfaches von ${issue2.divisor} sein`;
+            return `Ungültige Zahl: muss ein Vielfaches von ${issue2.divisor} sein`;
           case "unrecognized_keys":
-            return `${issue2.keys.length > 1 ? "Unbekannte Schl\xFCssel" : "Unbekannter Schl\xFCssel"}: ${joinValues(issue2.keys, ", ")}`;
+            return `${issue2.keys.length > 1 ? "Unbekannte Schlüssel" : "Unbekannter Schlüssel"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Ung\xFCltiger Schl\xFCssel in ${issue2.origin}`;
+            return `Ungültiger Schlüssel in ${issue2.origin}`;
           case "invalid_union":
-            return "Ung\xFCltige Eingabe";
+            return "Ungültige Eingabe";
           case "invalid_element":
-            return `Ung\xFCltiger Wert in ${issue2.origin}`;
+            return `Ungültiger Wert in ${issue2.origin}`;
           default:
-            return `Ung\xFCltige Eingabe`;
+            return `Ungültige Eingabe`;
         }
       };
     }, "error");
@@ -4116,8 +4116,8 @@ var init_en = __esm({
   "../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v4/locales/en.js"() {
     init_util();
     parsedType = /* @__PURE__ */ __name((data) => {
-      const t = typeof data;
-      switch (t) {
+      const t2 = typeof data;
+      switch (t2) {
         case "number": {
           return Number.isNaN(data) ? "NaN" : "number";
         }
@@ -4133,7 +4133,7 @@ var init_en = __esm({
           }
         }
       }
-      return t;
+      return t2;
     }, "parsedType");
     error7 = /* @__PURE__ */ __name(() => {
       const Sizable = {
@@ -4242,8 +4242,8 @@ var init_eo = __esm({
   "../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v4/locales/eo.js"() {
     init_util();
     parsedType2 = /* @__PURE__ */ __name((data) => {
-      const t = typeof data;
-      switch (t) {
+      const t2 = typeof data;
+      switch (t2) {
         case "number": {
           return Number.isNaN(data) ? "NaN" : "nombro";
         }
@@ -4259,7 +4259,7 @@ var init_eo = __esm({
           }
         }
       }
-      return t;
+      return t2;
     }, "parsedType");
     error8 = /* @__PURE__ */ __name(() => {
       const Sizable = {
@@ -4276,7 +4276,7 @@ var init_eo = __esm({
         regex: "enigo",
         email: "retadreso",
         url: "URL",
-        emoji: "emo\u011Dio",
+        emoji: "emoĝio",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -4290,7 +4290,7 @@ var init_eo = __esm({
         datetime: "ISO-datotempo",
         date: "ISO-dato",
         time: "ISO-tempo",
-        duration: "ISO-da\u016Dro",
+        duration: "ISO-daŭro",
         ipv4: "IPv4-adreso",
         ipv6: "IPv6-adreso",
         cidrv4: "IPv4-rango",
@@ -4305,32 +4305,32 @@ var init_eo = __esm({
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Nevalida enigo: atendi\u011Dis ${issue2.expected}, ricevi\u011Dis ${parsedType2(issue2.input)}`;
+            return `Nevalida enigo: atendiĝis ${issue2.expected}, riceviĝis ${parsedType2(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Nevalida enigo: atendi\u011Dis ${stringifyPrimitive(issue2.values[0])}`;
-            return `Nevalida opcio: atendi\u011Dis unu el ${joinValues(issue2.values, "|")}`;
+              return `Nevalida enigo: atendiĝis ${stringifyPrimitive(issue2.values[0])}`;
+            return `Nevalida opcio: atendiĝis unu el ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Tro granda: atendi\u011Dis ke ${issue2.origin ?? "valoro"} havu ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementojn"}`;
-            return `Tro granda: atendi\u011Dis ke ${issue2.origin ?? "valoro"} havu ${adj}${issue2.maximum.toString()}`;
+              return `Tro granda: atendiĝis ke ${issue2.origin ?? "valoro"} havu ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementojn"}`;
+            return `Tro granda: atendiĝis ke ${issue2.origin ?? "valoro"} havu ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Tro malgranda: atendi\u011Dis ke ${issue2.origin} havu ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Tro malgranda: atendiĝis ke ${issue2.origin} havu ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `Tro malgranda: atendi\u011Dis ke ${issue2.origin} estu ${adj}${issue2.minimum.toString()}`;
+            return `Tro malgranda: atendiĝis ke ${issue2.origin} estu ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Nevalida karaktraro: devas komenci\u011Di per "${_issue.prefix}"`;
+              return `Nevalida karaktraro: devas komenciĝi per "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Nevalida karaktraro: devas fini\u011Di per "${_issue.suffix}"`;
+              return `Nevalida karaktraro: devas finiĝi per "${_issue.suffix}"`;
             if (_issue.format === "includes")
               return `Nevalida karaktraro: devas inkluzivi "${_issue.includes}"`;
             if (_issue.format === "regex")
@@ -4340,9 +4340,9 @@ var init_eo = __esm({
           case "not_multiple_of":
             return `Nevalida nombro: devas esti oblo de ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `Nekonata${issue2.keys.length > 1 ? "j" : ""} \u015Dlosilo${issue2.keys.length > 1 ? "j" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `Nekonata${issue2.keys.length > 1 ? "j" : ""} ŝlosilo${issue2.keys.length > 1 ? "j" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Nevalida \u015Dlosilo en ${issue2.origin}`;
+            return `Nevalida ŝlosilo en ${issue2.origin}`;
           case "invalid_union":
             return "Nevalida enigo";
           case "invalid_element":
@@ -4378,10 +4378,10 @@ var init_es = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "n\xFAmero";
+            return Number.isNaN(data) ? "NaN" : "número";
           }
           case "object": {
             if (Array.isArray(data)) {
@@ -4395,11 +4395,11 @@ var init_es = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "entrada",
-        email: "direcci\xF3n de correo electr\xF3nico",
+        email: "dirección de correo electrónico",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -4415,27 +4415,27 @@ var init_es = __esm({
         datetime: "fecha y hora ISO",
         date: "fecha ISO",
         time: "hora ISO",
-        duration: "duraci\xF3n ISO",
-        ipv4: "direcci\xF3n IPv4",
-        ipv6: "direcci\xF3n IPv6",
+        duration: "duración ISO",
+        ipv4: "dirección IPv4",
+        ipv6: "dirección IPv6",
         cidrv4: "rango IPv4",
         cidrv6: "rango IPv6",
         base64: "cadena codificada en base64",
         base64url: "URL codificada en base64",
         json_string: "cadena JSON",
-        e164: "n\xFAmero E.164",
+        e164: "número E.164",
         jwt: "JWT",
         template_literal: "entrada"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Entrada inv\xE1lida: se esperaba ${issue2.expected}, recibido ${parsedType4(issue2.input)}`;
+            return `Entrada inválida: se esperaba ${issue2.expected}, recibido ${parsedType4(issue2.input)}`;
           // return `Entrada inválida: se esperaba ${issue.expected}, recibido ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Entrada inv\xE1lida: se esperaba ${stringifyPrimitive(issue2.values[0])}`;
-            return `Opci\xF3n inv\xE1lida: se esperaba una de ${joinValues(issue2.values, "|")}`;
+              return `Entrada inválida: se esperaba ${stringifyPrimitive(issue2.values[0])}`;
+            return `Opción inválida: se esperaba una de ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
@@ -4447,34 +4447,34 @@ var init_es = __esm({
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Demasiado peque\xF1o: se esperaba que ${issue2.origin} tuviera ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Demasiado pequeño: se esperaba que ${issue2.origin} tuviera ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `Demasiado peque\xF1o: se esperaba que ${issue2.origin} fuera ${adj}${issue2.minimum.toString()}`;
+            return `Demasiado pequeño: se esperaba que ${issue2.origin} fuera ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Cadena inv\xE1lida: debe comenzar con "${_issue.prefix}"`;
+              return `Cadena inválida: debe comenzar con "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Cadena inv\xE1lida: debe terminar en "${_issue.suffix}"`;
+              return `Cadena inválida: debe terminar en "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Cadena inv\xE1lida: debe incluir "${_issue.includes}"`;
+              return `Cadena inválida: debe incluir "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Cadena inv\xE1lida: debe coincidir con el patr\xF3n ${_issue.pattern}`;
-            return `Inv\xE1lido ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Cadena inválida: debe coincidir con el patrón ${_issue.pattern}`;
+            return `Inválido ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `N\xFAmero inv\xE1lido: debe ser m\xFAltiplo de ${issue2.divisor}`;
+            return `Número inválido: debe ser múltiplo de ${issue2.divisor}`;
           case "unrecognized_keys":
             return `Llave${issue2.keys.length > 1 ? "s" : ""} desconocida${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Llave inv\xE1lida en ${issue2.origin}`;
+            return `Llave inválida en ${issue2.origin}`;
           case "invalid_union":
-            return "Entrada inv\xE1lida";
+            return "Entrada inválida";
           case "invalid_element":
-            return `Valor inv\xE1lido en ${issue2.origin}`;
+            return `Valor inválido en ${issue2.origin}`;
           default:
-            return `Entrada inv\xE1lida`;
+            return `Entrada inválida`;
         }
       };
     }, "error");
@@ -4494,24 +4494,24 @@ var init_fa = __esm({
     init_util();
     error10 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u06A9\u0627\u0631\u0627\u06A9\u062A\u0631", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
-        file: { unit: "\u0628\u0627\u06CC\u062A", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
-        array: { unit: "\u0622\u06CC\u062A\u0645", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
-        set: { unit: "\u0622\u06CC\u062A\u0645", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" }
+        string: { unit: "کاراکتر", verb: "داشته باشد" },
+        file: { unit: "بایت", verb: "داشته باشد" },
+        array: { unit: "آیتم", verb: "داشته باشد" },
+        set: { unit: "آیتم", verb: "داشته باشد" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0639\u062F\u062F";
+            return Number.isNaN(data) ? "NaN" : "عدد";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u0622\u0631\u0627\u06CC\u0647";
+              return "آرایه";
             }
             if (data === null) {
               return "null";
@@ -4521,13 +4521,13 @@ var init_fa = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0648\u0631\u0648\u062F\u06CC",
-        email: "\u0622\u062F\u0631\u0633 \u0627\u06CC\u0645\u06CC\u0644",
+        regex: "ورودی",
+        email: "آدرس ایمیل",
         url: "URL",
-        emoji: "\u0627\u06CC\u0645\u0648\u062C\u06CC",
+        emoji: "ایموجی",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -4538,74 +4538,74 @@ var init_fa = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u062A\u0627\u0631\u06CC\u062E \u0648 \u0632\u0645\u0627\u0646 \u0627\u06CC\u0632\u0648",
-        date: "\u062A\u0627\u0631\u06CC\u062E \u0627\u06CC\u0632\u0648",
-        time: "\u0632\u0645\u0627\u0646 \u0627\u06CC\u0632\u0648",
-        duration: "\u0645\u062F\u062A \u0632\u0645\u0627\u0646 \u0627\u06CC\u0632\u0648",
-        ipv4: "IPv4 \u0622\u062F\u0631\u0633",
-        ipv6: "IPv6 \u0622\u062F\u0631\u0633",
-        cidrv4: "IPv4 \u062F\u0627\u0645\u0646\u0647",
-        cidrv6: "IPv6 \u062F\u0627\u0645\u0646\u0647",
-        base64: "base64-encoded \u0631\u0634\u062A\u0647",
-        base64url: "base64url-encoded \u0631\u0634\u062A\u0647",
-        json_string: "JSON \u0631\u0634\u062A\u0647",
-        e164: "E.164 \u0639\u062F\u062F",
+        datetime: "تاریخ و زمان ایزو",
+        date: "تاریخ ایزو",
+        time: "زمان ایزو",
+        duration: "مدت زمان ایزو",
+        ipv4: "IPv4 آدرس",
+        ipv6: "IPv6 آدرس",
+        cidrv4: "IPv4 دامنه",
+        cidrv6: "IPv6 دامنه",
+        base64: "base64-encoded رشته",
+        base64url: "base64url-encoded رشته",
+        json_string: "JSON رشته",
+        e164: "E.164 عدد",
         jwt: "JWT",
-        template_literal: "\u0648\u0631\u0648\u062F\u06CC"
+        template_literal: "ورودی"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0648\u0631\u0648\u062F\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0645\u06CC\u200C\u0628\u0627\u06CC\u0633\u062A ${issue2.expected} \u0645\u06CC\u200C\u0628\u0648\u062F\u060C ${parsedType4(issue2.input)} \u062F\u0631\u06CC\u0627\u0641\u062A \u0634\u062F`;
+            return `ورودی نامعتبر: می‌بایست ${issue2.expected} می‌بود، ${parsedType4(issue2.input)} دریافت شد`;
           case "invalid_value":
             if (issue2.values.length === 1) {
-              return `\u0648\u0631\u0648\u062F\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0645\u06CC\u200C\u0628\u0627\u06CC\u0633\u062A ${stringifyPrimitive(issue2.values[0])} \u0645\u06CC\u200C\u0628\u0648\u062F`;
+              return `ورودی نامعتبر: می‌بایست ${stringifyPrimitive(issue2.values[0])} می‌بود`;
             }
-            return `\u06AF\u0632\u06CC\u0646\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0645\u06CC\u200C\u0628\u0627\u06CC\u0633\u062A \u06CC\u06A9\u06CC \u0627\u0632 ${joinValues(issue2.values, "|")} \u0645\u06CC\u200C\u0628\u0648\u062F`;
+            return `گزینه نامعتبر: می‌بایست یکی از ${joinValues(issue2.values, "|")} می‌بود`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u062E\u06CC\u0644\u06CC \u0628\u0632\u0631\u06AF: ${issue2.origin ?? "\u0645\u0642\u062F\u0627\u0631"} \u0628\u0627\u06CC\u062F ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u0639\u0646\u0635\u0631"} \u0628\u0627\u0634\u062F`;
+              return `خیلی بزرگ: ${issue2.origin ?? "مقدار"} باید ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "عنصر"} باشد`;
             }
-            return `\u062E\u06CC\u0644\u06CC \u0628\u0632\u0631\u06AF: ${issue2.origin ?? "\u0645\u0642\u062F\u0627\u0631"} \u0628\u0627\u06CC\u062F ${adj}${issue2.maximum.toString()} \u0628\u0627\u0634\u062F`;
+            return `خیلی بزرگ: ${issue2.origin ?? "مقدار"} باید ${adj}${issue2.maximum.toString()} باشد`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u062E\u06CC\u0644\u06CC \u06A9\u0648\u0686\u06A9: ${issue2.origin} \u0628\u0627\u06CC\u062F ${adj}${issue2.minimum.toString()} ${sizing.unit} \u0628\u0627\u0634\u062F`;
+              return `خیلی کوچک: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} ${sizing.unit} باشد`;
             }
-            return `\u062E\u06CC\u0644\u06CC \u06A9\u0648\u0686\u06A9: ${issue2.origin} \u0628\u0627\u06CC\u062F ${adj}${issue2.minimum.toString()} \u0628\u0627\u0634\u062F`;
+            return `خیلی کوچک: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} باشد`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u0631\u0634\u062A\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0628\u0627\u06CC\u062F \u0628\u0627 "${_issue.prefix}" \u0634\u0631\u0648\u0639 \u0634\u0648\u062F`;
+              return `رشته نامعتبر: باید با "${_issue.prefix}" شروع شود`;
             }
             if (_issue.format === "ends_with") {
-              return `\u0631\u0634\u062A\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0628\u0627\u06CC\u062F \u0628\u0627 "${_issue.suffix}" \u062A\u0645\u0627\u0645 \u0634\u0648\u062F`;
+              return `رشته نامعتبر: باید با "${_issue.suffix}" تمام شود`;
             }
             if (_issue.format === "includes") {
-              return `\u0631\u0634\u062A\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0628\u0627\u06CC\u062F \u0634\u0627\u0645\u0644 "${_issue.includes}" \u0628\u0627\u0634\u062F`;
+              return `رشته نامعتبر: باید شامل "${_issue.includes}" باشد`;
             }
             if (_issue.format === "regex") {
-              return `\u0631\u0634\u062A\u0647 \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0628\u0627\u06CC\u062F \u0628\u0627 \u0627\u0644\u06AF\u0648\u06CC ${_issue.pattern} \u0645\u0637\u0627\u0628\u0642\u062A \u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F`;
+              return `رشته نامعتبر: باید با الگوی ${_issue.pattern} مطابقت داشته باشد`;
             }
-            return `${Nouns[_issue.format] ?? issue2.format} \u0646\u0627\u0645\u0639\u062A\u0628\u0631`;
+            return `${Nouns[_issue.format] ?? issue2.format} نامعتبر`;
           }
           case "not_multiple_of":
-            return `\u0639\u062F\u062F \u0646\u0627\u0645\u0639\u062A\u0628\u0631: \u0628\u0627\u06CC\u062F \u0645\u0636\u0631\u0628 ${issue2.divisor} \u0628\u0627\u0634\u062F`;
+            return `عدد نامعتبر: باید مضرب ${issue2.divisor} باشد`;
           case "unrecognized_keys":
-            return `\u06A9\u0644\u06CC\u062F${issue2.keys.length > 1 ? "\u0647\u0627\u06CC" : ""} \u0646\u0627\u0634\u0646\u0627\u0633: ${joinValues(issue2.keys, ", ")}`;
+            return `کلید${issue2.keys.length > 1 ? "های" : ""} ناشناس: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u06A9\u0644\u06CC\u062F \u0646\u0627\u0634\u0646\u0627\u0633 \u062F\u0631 ${issue2.origin}`;
+            return `کلید ناشناس در ${issue2.origin}`;
           case "invalid_union":
-            return `\u0648\u0631\u0648\u062F\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631`;
+            return `ورودی نامعتبر`;
           case "invalid_element":
-            return `\u0645\u0642\u062F\u0627\u0631 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u062F\u0631 ${issue2.origin}`;
+            return `مقدار نامعتبر در ${issue2.origin}`;
           default:
-            return `\u0648\u0631\u0648\u062F\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631`;
+            return `ورودی نامعتبر`;
         }
       };
     }, "error");
@@ -4625,22 +4625,22 @@ var init_fi = __esm({
     init_util();
     error11 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "merkki\xE4", subject: "merkkijonon" },
+        string: { unit: "merkkiä", subject: "merkkijonon" },
         file: { unit: "tavua", subject: "tiedoston" },
         array: { unit: "alkiota", subject: "listan" },
         set: { unit: "alkiota", subject: "joukon" },
         number: { unit: "", subject: "luvun" },
         bigint: { unit: "", subject: "suuren kokonaisluvun" },
         int: { unit: "", subject: "kokonaisluvun" },
-        date: { unit: "", subject: "p\xE4iv\xE4m\xE4\xE4r\xE4n" }
+        date: { unit: "", subject: "päivämäärän" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -4656,11 +4656,11 @@ var init_fi = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "s\xE4\xE4nn\xF6llinen lauseke",
-        email: "s\xE4hk\xF6postiosoite",
+        regex: "säännöllinen lauseke",
+        email: "sähköpostiosoite",
         url: "URL-osoite",
         emoji: "emoji",
         uuid: "UUID",
@@ -4674,7 +4674,7 @@ var init_fi = __esm({
         xid: "XID",
         ksuid: "KSUID",
         datetime: "ISO-aikaleima",
-        date: "ISO-p\xE4iv\xE4m\xE4\xE4r\xE4",
+        date: "ISO-päivämäärä",
         time: "ISO-aika",
         duration: "ISO-kesto",
         ipv4: "IPv4-osoite",
@@ -4694,39 +4694,39 @@ var init_fi = __esm({
             return `Virheellinen tyyppi: odotettiin ${issue2.expected}, oli ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Virheellinen sy\xF6te: t\xE4ytyy olla ${stringifyPrimitive(issue2.values[0])}`;
-            return `Virheellinen valinta: t\xE4ytyy olla yksi seuraavista: ${joinValues(issue2.values, "|")}`;
+              return `Virheellinen syöte: täytyy olla ${stringifyPrimitive(issue2.values[0])}`;
+            return `Virheellinen valinta: täytyy olla yksi seuraavista: ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Liian suuri: ${sizing.subject} t\xE4ytyy olla ${adj}${issue2.maximum.toString()} ${sizing.unit}`.trim();
+              return `Liian suuri: ${sizing.subject} täytyy olla ${adj}${issue2.maximum.toString()} ${sizing.unit}`.trim();
             }
-            return `Liian suuri: arvon t\xE4ytyy olla ${adj}${issue2.maximum.toString()}`;
+            return `Liian suuri: arvon täytyy olla ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Liian pieni: ${sizing.subject} t\xE4ytyy olla ${adj}${issue2.minimum.toString()} ${sizing.unit}`.trim();
+              return `Liian pieni: ${sizing.subject} täytyy olla ${adj}${issue2.minimum.toString()} ${sizing.unit}`.trim();
             }
-            return `Liian pieni: arvon t\xE4ytyy olla ${adj}${issue2.minimum.toString()}`;
+            return `Liian pieni: arvon täytyy olla ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Virheellinen sy\xF6te: t\xE4ytyy alkaa "${_issue.prefix}"`;
+              return `Virheellinen syöte: täytyy alkaa "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Virheellinen sy\xF6te: t\xE4ytyy loppua "${_issue.suffix}"`;
+              return `Virheellinen syöte: täytyy loppua "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Virheellinen sy\xF6te: t\xE4ytyy sis\xE4lt\xE4\xE4 "${_issue.includes}"`;
+              return `Virheellinen syöte: täytyy sisältää "${_issue.includes}"`;
             if (_issue.format === "regex") {
-              return `Virheellinen sy\xF6te: t\xE4ytyy vastata s\xE4\xE4nn\xF6llist\xE4 lauseketta ${_issue.pattern}`;
+              return `Virheellinen syöte: täytyy vastata säännöllistä lauseketta ${_issue.pattern}`;
             }
             return `Virheellinen ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Virheellinen luku: t\xE4ytyy olla luvun ${issue2.divisor} monikerta`;
+            return `Virheellinen luku: täytyy olla luvun ${issue2.divisor} monikerta`;
           case "unrecognized_keys":
             return `${issue2.keys.length > 1 ? "Tuntemattomat avaimet" : "Tuntematon avain"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
@@ -4736,7 +4736,7 @@ var init_fi = __esm({
           case "invalid_element":
             return "Virheellinen arvo joukossa";
           default:
-            return `Virheellinen sy\xF6te`;
+            return `Virheellinen syöte`;
         }
       };
     }, "error");
@@ -4756,18 +4756,18 @@ var init_fr = __esm({
     init_util();
     error12 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "caract\xE8res", verb: "avoir" },
+        string: { unit: "caractères", verb: "avoir" },
         file: { unit: "octets", verb: "avoir" },
-        array: { unit: "\xE9l\xE9ments", verb: "avoir" },
-        set: { unit: "\xE9l\xE9ments", verb: "avoir" }
+        array: { unit: "éléments", verb: "avoir" },
+        set: { unit: "éléments", verb: "avoir" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "nombre";
           }
@@ -4783,10 +4783,10 @@ var init_fr = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "entr\xE9e",
+        regex: "entrée",
         email: "adresse e-mail",
         url: "URL",
         emoji: "emoji",
@@ -4803,32 +4803,32 @@ var init_fr = __esm({
         datetime: "date et heure ISO",
         date: "date ISO",
         time: "heure ISO",
-        duration: "dur\xE9e ISO",
+        duration: "durée ISO",
         ipv4: "adresse IPv4",
         ipv6: "adresse IPv6",
         cidrv4: "plage IPv4",
         cidrv6: "plage IPv6",
-        base64: "cha\xEEne encod\xE9e en base64",
-        base64url: "cha\xEEne encod\xE9e en base64url",
-        json_string: "cha\xEEne JSON",
-        e164: "num\xE9ro E.164",
+        base64: "chaîne encodée en base64",
+        base64url: "chaîne encodée en base64url",
+        json_string: "chaîne JSON",
+        e164: "numéro E.164",
         jwt: "JWT",
-        template_literal: "entr\xE9e"
+        template_literal: "entrée"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Entr\xE9e invalide : ${issue2.expected} attendu, ${parsedType4(issue2.input)} re\xE7u`;
+            return `Entrée invalide : ${issue2.expected} attendu, ${parsedType4(issue2.input)} reçu`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Entr\xE9e invalide : ${stringifyPrimitive(issue2.values[0])} attendu`;
+              return `Entrée invalide : ${stringifyPrimitive(issue2.values[0])} attendu`;
             return `Option invalide : une valeur parmi ${joinValues(issue2.values, "|")} attendue`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Trop grand : ${issue2.origin ?? "valeur"} doit ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\xE9l\xE9ment(s)"}`;
-            return `Trop grand : ${issue2.origin ?? "valeur"} doit \xEAtre ${adj}${issue2.maximum.toString()}`;
+              return `Trop grand : ${issue2.origin ?? "valeur"} doit ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "élément(s)"}`;
+            return `Trop grand : ${issue2.origin ?? "valeur"} doit être ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
@@ -4836,32 +4836,32 @@ var init_fr = __esm({
             if (sizing) {
               return `Trop petit : ${issue2.origin} doit ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `Trop petit : ${issue2.origin} doit \xEAtre ${adj}${issue2.minimum.toString()}`;
+            return `Trop petit : ${issue2.origin} doit être ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Cha\xEEne invalide : doit commencer par "${_issue.prefix}"`;
+              return `Chaîne invalide : doit commencer par "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Cha\xEEne invalide : doit se terminer par "${_issue.suffix}"`;
+              return `Chaîne invalide : doit se terminer par "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Cha\xEEne invalide : doit inclure "${_issue.includes}"`;
+              return `Chaîne invalide : doit inclure "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Cha\xEEne invalide : doit correspondre au mod\xE8le ${_issue.pattern}`;
+              return `Chaîne invalide : doit correspondre au modèle ${_issue.pattern}`;
             return `${Nouns[_issue.format] ?? issue2.format} invalide`;
           }
           case "not_multiple_of":
-            return `Nombre invalide : doit \xEAtre un multiple de ${issue2.divisor}`;
+            return `Nombre invalide : doit être un multiple de ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `Cl\xE9${issue2.keys.length > 1 ? "s" : ""} non reconnue${issue2.keys.length > 1 ? "s" : ""} : ${joinValues(issue2.keys, ", ")}`;
+            return `Clé${issue2.keys.length > 1 ? "s" : ""} non reconnue${issue2.keys.length > 1 ? "s" : ""} : ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Cl\xE9 invalide dans ${issue2.origin}`;
+            return `Clé invalide dans ${issue2.origin}`;
           case "invalid_union":
-            return "Entr\xE9e invalide";
+            return "Entrée invalide";
           case "invalid_element":
             return `Valeur invalide dans ${issue2.origin}`;
           default:
-            return `Entr\xE9e invalide`;
+            return `Entrée invalide`;
         }
       };
     }, "error");
@@ -4881,18 +4881,18 @@ var init_fr_CA = __esm({
     init_util();
     error13 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "caract\xE8res", verb: "avoir" },
+        string: { unit: "caractères", verb: "avoir" },
         file: { unit: "octets", verb: "avoir" },
-        array: { unit: "\xE9l\xE9ments", verb: "avoir" },
-        set: { unit: "\xE9l\xE9ments", verb: "avoir" }
+        array: { unit: "éléments", verb: "avoir" },
+        set: { unit: "éléments", verb: "avoir" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -4908,10 +4908,10 @@ var init_fr_CA = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "entr\xE9e",
+        regex: "entrée",
         email: "adresse courriel",
         url: "URL",
         emoji: "emoji",
@@ -4928,35 +4928,35 @@ var init_fr_CA = __esm({
         datetime: "date-heure ISO",
         date: "date ISO",
         time: "heure ISO",
-        duration: "dur\xE9e ISO",
+        duration: "durée ISO",
         ipv4: "adresse IPv4",
         ipv6: "adresse IPv6",
         cidrv4: "plage IPv4",
         cidrv6: "plage IPv6",
-        base64: "cha\xEEne encod\xE9e en base64",
-        base64url: "cha\xEEne encod\xE9e en base64url",
-        json_string: "cha\xEEne JSON",
-        e164: "num\xE9ro E.164",
+        base64: "chaîne encodée en base64",
+        base64url: "chaîne encodée en base64url",
+        json_string: "chaîne JSON",
+        e164: "numéro E.164",
         jwt: "JWT",
-        template_literal: "entr\xE9e"
+        template_literal: "entrée"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Entr\xE9e invalide : attendu ${issue2.expected}, re\xE7u ${parsedType4(issue2.input)}`;
+            return `Entrée invalide : attendu ${issue2.expected}, reçu ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Entr\xE9e invalide : attendu ${stringifyPrimitive(issue2.values[0])}`;
+              return `Entrée invalide : attendu ${stringifyPrimitive(issue2.values[0])}`;
             return `Option invalide : attendu l'une des valeurs suivantes ${joinValues(issue2.values, "|")}`;
           case "too_big": {
-            const adj = issue2.inclusive ? "\u2264" : "<";
+            const adj = issue2.inclusive ? "≤" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
               return `Trop grand : attendu que ${issue2.origin ?? "la valeur"} ait ${adj}${issue2.maximum.toString()} ${sizing.unit}`;
             return `Trop grand : attendu que ${issue2.origin ?? "la valeur"} soit ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
-            const adj = issue2.inclusive ? "\u2265" : ">";
+            const adj = issue2.inclusive ? "≥" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               return `Trop petit : attendu que ${issue2.origin} ait ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
@@ -4966,28 +4966,28 @@ var init_fr_CA = __esm({
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `Cha\xEEne invalide : doit commencer par "${_issue.prefix}"`;
+              return `Chaîne invalide : doit commencer par "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `Cha\xEEne invalide : doit se terminer par "${_issue.suffix}"`;
+              return `Chaîne invalide : doit se terminer par "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Cha\xEEne invalide : doit inclure "${_issue.includes}"`;
+              return `Chaîne invalide : doit inclure "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Cha\xEEne invalide : doit correspondre au motif ${_issue.pattern}`;
+              return `Chaîne invalide : doit correspondre au motif ${_issue.pattern}`;
             return `${Nouns[_issue.format] ?? issue2.format} invalide`;
           }
           case "not_multiple_of":
-            return `Nombre invalide : doit \xEAtre un multiple de ${issue2.divisor}`;
+            return `Nombre invalide : doit être un multiple de ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `Cl\xE9${issue2.keys.length > 1 ? "s" : ""} non reconnue${issue2.keys.length > 1 ? "s" : ""} : ${joinValues(issue2.keys, ", ")}`;
+            return `Clé${issue2.keys.length > 1 ? "s" : ""} non reconnue${issue2.keys.length > 1 ? "s" : ""} : ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Cl\xE9 invalide dans ${issue2.origin}`;
+            return `Clé invalide dans ${issue2.origin}`;
           case "invalid_union":
-            return "Entr\xE9e invalide";
+            return "Entrée invalide";
           case "invalid_element":
             return `Valeur invalide dans ${issue2.origin}`;
           default:
-            return `Entr\xE9e invalide`;
+            return `Entrée invalide`;
         }
       };
     }, "error");
@@ -5007,18 +5007,18 @@ var init_he = __esm({
     init_util();
     error14 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u05D0\u05D5\u05EA\u05D9\u05D5\u05EA", verb: "\u05DC\u05DB\u05DC\u05D5\u05DC" },
-        file: { unit: "\u05D1\u05D9\u05D9\u05D8\u05D9\u05DD", verb: "\u05DC\u05DB\u05DC\u05D5\u05DC" },
-        array: { unit: "\u05E4\u05E8\u05D9\u05D8\u05D9\u05DD", verb: "\u05DC\u05DB\u05DC\u05D5\u05DC" },
-        set: { unit: "\u05E4\u05E8\u05D9\u05D8\u05D9\u05DD", verb: "\u05DC\u05DB\u05DC\u05D5\u05DC" }
+        string: { unit: "אותיות", verb: "לכלול" },
+        file: { unit: "בייטים", verb: "לכלול" },
+        array: { unit: "פריטים", verb: "לכלול" },
+        set: { unit: "פריטים", verb: "לכלול" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -5034,13 +5034,13 @@ var init_he = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u05E7\u05DC\u05D8",
-        email: "\u05DB\u05EA\u05D5\u05D1\u05EA \u05D0\u05D9\u05DE\u05D9\u05D9\u05DC",
-        url: "\u05DB\u05EA\u05D5\u05D1\u05EA \u05E8\u05E9\u05EA",
-        emoji: "\u05D0\u05D9\u05DE\u05D5\u05D2'\u05D9",
+        regex: "קלט",
+        email: "כתובת אימייל",
+        url: "כתובת רשת",
+        emoji: "אימוג'י",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -5051,69 +5051,69 @@ var init_he = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u05EA\u05D0\u05E8\u05D9\u05DA \u05D5\u05D6\u05DE\u05DF ISO",
-        date: "\u05EA\u05D0\u05E8\u05D9\u05DA ISO",
-        time: "\u05D6\u05DE\u05DF ISO",
-        duration: "\u05DE\u05E9\u05DA \u05D6\u05DE\u05DF ISO",
-        ipv4: "\u05DB\u05EA\u05D5\u05D1\u05EA IPv4",
-        ipv6: "\u05DB\u05EA\u05D5\u05D1\u05EA IPv6",
-        cidrv4: "\u05D8\u05D5\u05D5\u05D7 IPv4",
-        cidrv6: "\u05D8\u05D5\u05D5\u05D7 IPv6",
-        base64: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA \u05D1\u05D1\u05E1\u05D9\u05E1 64",
-        base64url: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA \u05D1\u05D1\u05E1\u05D9\u05E1 64 \u05DC\u05DB\u05EA\u05D5\u05D1\u05D5\u05EA \u05E8\u05E9\u05EA",
-        json_string: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA JSON",
-        e164: "\u05DE\u05E1\u05E4\u05E8 E.164",
+        datetime: "תאריך וזמן ISO",
+        date: "תאריך ISO",
+        time: "זמן ISO",
+        duration: "משך זמן ISO",
+        ipv4: "כתובת IPv4",
+        ipv6: "כתובת IPv6",
+        cidrv4: "טווח IPv4",
+        cidrv6: "טווח IPv6",
+        base64: "מחרוזת בבסיס 64",
+        base64url: "מחרוזת בבסיס 64 לכתובות רשת",
+        json_string: "מחרוזת JSON",
+        e164: "מספר E.164",
         jwt: "JWT",
-        template_literal: "\u05E7\u05DC\u05D8"
+        template_literal: "קלט"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF: \u05E6\u05E8\u05D9\u05DA ${issue2.expected}, \u05D4\u05EA\u05E7\u05D1\u05DC ${parsedType4(issue2.input)}`;
+            return `קלט לא תקין: צריך ${issue2.expected}, התקבל ${parsedType4(issue2.input)}`;
           // return `Invalid input: expected ${issue.expected}, received ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF: \u05E6\u05E8\u05D9\u05DA ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF: \u05E6\u05E8\u05D9\u05DA \u05D0\u05D7\u05EA \u05DE\u05D4\u05D0\u05E4\u05E9\u05E8\u05D5\u05D9\u05D5\u05EA  ${joinValues(issue2.values, "|")}`;
+              return `קלט לא תקין: צריך ${stringifyPrimitive(issue2.values[0])}`;
+            return `קלט לא תקין: צריך אחת מהאפשרויות  ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u05D2\u05D3\u05D5\u05DC \u05DE\u05D3\u05D9: ${issue2.origin ?? "value"} \u05E6\u05E8\u05D9\u05DA \u05DC\u05D4\u05D9\u05D5\u05EA ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
-            return `\u05D2\u05D3\u05D5\u05DC \u05DE\u05D3\u05D9: ${issue2.origin ?? "value"} \u05E6\u05E8\u05D9\u05DA \u05DC\u05D4\u05D9\u05D5\u05EA ${adj}${issue2.maximum.toString()}`;
+              return `גדול מדי: ${issue2.origin ?? "value"} צריך להיות ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"}`;
+            return `גדול מדי: ${issue2.origin ?? "value"} צריך להיות ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u05E7\u05D8\u05DF \u05DE\u05D3\u05D9: ${issue2.origin} \u05E6\u05E8\u05D9\u05DA \u05DC\u05D4\u05D9\u05D5\u05EA ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `קטן מדי: ${issue2.origin} צריך להיות ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u05E7\u05D8\u05DF \u05DE\u05D3\u05D9: ${issue2.origin} \u05E6\u05E8\u05D9\u05DA \u05DC\u05D4\u05D9\u05D5\u05EA ${adj}${issue2.minimum.toString()}`;
+            return `קטן מדי: ${issue2.origin} צריך להיות ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05E0\u05D4: \u05D7\u05D9\u05D9\u05D1\u05EA \u05DC\u05D4\u05EA\u05D7\u05D9\u05DC \u05D1"${_issue.prefix}"`;
+              return `מחרוזת לא תקינה: חייבת להתחיל ב"${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05E0\u05D4: \u05D7\u05D9\u05D9\u05D1\u05EA \u05DC\u05D4\u05E1\u05EA\u05D9\u05D9\u05DD \u05D1 "${_issue.suffix}"`;
+              return `מחרוזת לא תקינה: חייבת להסתיים ב "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05E0\u05D4: \u05D7\u05D9\u05D9\u05D1\u05EA \u05DC\u05DB\u05DC\u05D5\u05DC "${_issue.includes}"`;
+              return `מחרוזת לא תקינה: חייבת לכלול "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05E0\u05D4: \u05D7\u05D9\u05D9\u05D1\u05EA \u05DC\u05D4\u05EA\u05D0\u05D9\u05DD \u05DC\u05EA\u05D1\u05E0\u05D9\u05EA ${_issue.pattern}`;
-            return `${Nouns[_issue.format] ?? issue2.format} \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF`;
+              return `מחרוזת לא תקינה: חייבת להתאים לתבנית ${_issue.pattern}`;
+            return `${Nouns[_issue.format] ?? issue2.format} לא תקין`;
           }
           case "not_multiple_of":
-            return `\u05DE\u05E1\u05E4\u05E8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF: \u05D7\u05D9\u05D9\u05D1 \u05DC\u05D4\u05D9\u05D5\u05EA \u05DE\u05DB\u05E4\u05DC\u05D4 \u05E9\u05DC ${issue2.divisor}`;
+            return `מספר לא תקין: חייב להיות מכפלה של ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `\u05DE\u05E4\u05EA\u05D7${issue2.keys.length > 1 ? "\u05D5\u05EA" : ""} \u05DC\u05D0 \u05DE\u05D6\u05D5\u05D4${issue2.keys.length > 1 ? "\u05D9\u05DD" : "\u05D4"}: ${joinValues(issue2.keys, ", ")}`;
+            return `מפתח${issue2.keys.length > 1 ? "ות" : ""} לא מזוה${issue2.keys.length > 1 ? "ים" : "ה"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u05DE\u05E4\u05EA\u05D7 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF \u05D1${issue2.origin}`;
+            return `מפתח לא תקין ב${issue2.origin}`;
           case "invalid_union":
-            return "\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF";
+            return "קלט לא תקין";
           case "invalid_element":
-            return `\u05E2\u05E8\u05DA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF \u05D1${issue2.origin}`;
+            return `ערך לא תקין ב${issue2.origin}`;
           default:
-            return `\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF`;
+            return `קלט לא תקין`;
         }
       };
     }, "error");
@@ -5143,14 +5143,14 @@ var init_hu = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "sz\xE1m";
+            return Number.isNaN(data) ? "NaN" : "szám";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "t\xF6mb";
+              return "tömb";
             }
             if (data === null) {
               return "null";
@@ -5160,11 +5160,11 @@ var init_hu = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "bemenet",
-        email: "email c\xEDm",
+        email: "email cím",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -5177,69 +5177,69 @@ var init_hu = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO id\u0151b\xE9lyeg",
-        date: "ISO d\xE1tum",
-        time: "ISO id\u0151",
-        duration: "ISO id\u0151intervallum",
-        ipv4: "IPv4 c\xEDm",
-        ipv6: "IPv6 c\xEDm",
-        cidrv4: "IPv4 tartom\xE1ny",
-        cidrv6: "IPv6 tartom\xE1ny",
-        base64: "base64-k\xF3dolt string",
-        base64url: "base64url-k\xF3dolt string",
+        datetime: "ISO időbélyeg",
+        date: "ISO dátum",
+        time: "ISO idő",
+        duration: "ISO időintervallum",
+        ipv4: "IPv4 cím",
+        ipv6: "IPv6 cím",
+        cidrv4: "IPv4 tartomány",
+        cidrv6: "IPv6 tartomány",
+        base64: "base64-kódolt string",
+        base64url: "base64url-kódolt string",
         json_string: "JSON string",
-        e164: "E.164 sz\xE1m",
+        e164: "E.164 szám",
         jwt: "JWT",
         template_literal: "bemenet"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\xC9rv\xE9nytelen bemenet: a v\xE1rt \xE9rt\xE9k ${issue2.expected}, a kapott \xE9rt\xE9k ${parsedType4(issue2.input)}`;
+            return `Érvénytelen bemenet: a várt érték ${issue2.expected}, a kapott érték ${parsedType4(issue2.input)}`;
           // return `Invalid input: expected ${issue.expected}, received ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\xC9rv\xE9nytelen bemenet: a v\xE1rt \xE9rt\xE9k ${stringifyPrimitive(issue2.values[0])}`;
-            return `\xC9rv\xE9nytelen opci\xF3: valamelyik \xE9rt\xE9k v\xE1rt ${joinValues(issue2.values, "|")}`;
+              return `Érvénytelen bemenet: a várt érték ${stringifyPrimitive(issue2.values[0])}`;
+            return `Érvénytelen opció: valamelyik érték várt ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `T\xFAl nagy: ${issue2.origin ?? "\xE9rt\xE9k"} m\xE9rete t\xFAl nagy ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elem"}`;
-            return `T\xFAl nagy: a bemeneti \xE9rt\xE9k ${issue2.origin ?? "\xE9rt\xE9k"} t\xFAl nagy: ${adj}${issue2.maximum.toString()}`;
+              return `Túl nagy: ${issue2.origin ?? "érték"} mérete túl nagy ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elem"}`;
+            return `Túl nagy: a bemeneti érték ${issue2.origin ?? "érték"} túl nagy: ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `T\xFAl kicsi: a bemeneti \xE9rt\xE9k ${issue2.origin} m\xE9rete t\xFAl kicsi ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Túl kicsi: a bemeneti érték ${issue2.origin} mérete túl kicsi ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `T\xFAl kicsi: a bemeneti \xE9rt\xE9k ${issue2.origin} t\xFAl kicsi ${adj}${issue2.minimum.toString()}`;
+            return `Túl kicsi: a bemeneti érték ${issue2.origin} túl kicsi ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\xC9rv\xE9nytelen string: "${_issue.prefix}" \xE9rt\xE9kkel kell kezd\u0151dnie`;
+              return `Érvénytelen string: "${_issue.prefix}" értékkel kell kezdődnie`;
             if (_issue.format === "ends_with")
-              return `\xC9rv\xE9nytelen string: "${_issue.suffix}" \xE9rt\xE9kkel kell v\xE9gz\u0151dnie`;
+              return `Érvénytelen string: "${_issue.suffix}" értékkel kell végződnie`;
             if (_issue.format === "includes")
-              return `\xC9rv\xE9nytelen string: "${_issue.includes}" \xE9rt\xE9ket kell tartalmaznia`;
+              return `Érvénytelen string: "${_issue.includes}" értéket kell tartalmaznia`;
             if (_issue.format === "regex")
-              return `\xC9rv\xE9nytelen string: ${_issue.pattern} mint\xE1nak kell megfelelnie`;
-            return `\xC9rv\xE9nytelen ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Érvénytelen string: ${_issue.pattern} mintának kell megfelelnie`;
+            return `Érvénytelen ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\xC9rv\xE9nytelen sz\xE1m: ${issue2.divisor} t\xF6bbsz\xF6r\xF6s\xE9nek kell lennie`;
+            return `Érvénytelen szám: ${issue2.divisor} többszörösének kell lennie`;
           case "unrecognized_keys":
             return `Ismeretlen kulcs${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\xC9rv\xE9nytelen kulcs ${issue2.origin}`;
+            return `Érvénytelen kulcs ${issue2.origin}`;
           case "invalid_union":
-            return "\xC9rv\xE9nytelen bemenet";
+            return "Érvénytelen bemenet";
           case "invalid_element":
-            return `\xC9rv\xE9nytelen \xE9rt\xE9k: ${issue2.origin}`;
+            return `Érvénytelen érték: ${issue2.origin}`;
           default:
-            return `\xC9rv\xE9nytelen bemenet`;
+            return `Érvénytelen bemenet`;
         }
       };
     }, "error");
@@ -5269,8 +5269,8 @@ var init_id = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -5286,7 +5286,7 @@ var init_id = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "input",
@@ -5394,8 +5394,8 @@ var init_it = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "numero";
           }
@@ -5411,7 +5411,7 @@ var init_it = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "input",
@@ -5510,24 +5510,24 @@ var init_ja = __esm({
     init_util();
     error18 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u6587\u5B57", verb: "\u3067\u3042\u308B" },
-        file: { unit: "\u30D0\u30A4\u30C8", verb: "\u3067\u3042\u308B" },
-        array: { unit: "\u8981\u7D20", verb: "\u3067\u3042\u308B" },
-        set: { unit: "\u8981\u7D20", verb: "\u3067\u3042\u308B" }
+        string: { unit: "文字", verb: "である" },
+        file: { unit: "バイト", verb: "である" },
+        array: { unit: "要素", verb: "である" },
+        set: { unit: "要素", verb: "である" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u6570\u5024";
+            return Number.isNaN(data) ? "NaN" : "数値";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u914D\u5217";
+              return "配列";
             }
             if (data === null) {
               return "null";
@@ -5537,13 +5537,13 @@ var init_ja = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u5165\u529B\u5024",
-        email: "\u30E1\u30FC\u30EB\u30A2\u30C9\u30EC\u30B9",
+        regex: "入力値",
+        email: "メールアドレス",
         url: "URL",
-        emoji: "\u7D75\u6587\u5B57",
+        emoji: "絵文字",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -5554,67 +5554,67 @@ var init_ja = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO\u65E5\u6642",
-        date: "ISO\u65E5\u4ED8",
-        time: "ISO\u6642\u523B",
-        duration: "ISO\u671F\u9593",
-        ipv4: "IPv4\u30A2\u30C9\u30EC\u30B9",
-        ipv6: "IPv6\u30A2\u30C9\u30EC\u30B9",
-        cidrv4: "IPv4\u7BC4\u56F2",
-        cidrv6: "IPv6\u7BC4\u56F2",
-        base64: "base64\u30A8\u30F3\u30B3\u30FC\u30C9\u6587\u5B57\u5217",
-        base64url: "base64url\u30A8\u30F3\u30B3\u30FC\u30C9\u6587\u5B57\u5217",
-        json_string: "JSON\u6587\u5B57\u5217",
-        e164: "E.164\u756A\u53F7",
+        datetime: "ISO日時",
+        date: "ISO日付",
+        time: "ISO時刻",
+        duration: "ISO期間",
+        ipv4: "IPv4アドレス",
+        ipv6: "IPv6アドレス",
+        cidrv4: "IPv4範囲",
+        cidrv6: "IPv6範囲",
+        base64: "base64エンコード文字列",
+        base64url: "base64urlエンコード文字列",
+        json_string: "JSON文字列",
+        e164: "E.164番号",
         jwt: "JWT",
-        template_literal: "\u5165\u529B\u5024"
+        template_literal: "入力値"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u7121\u52B9\u306A\u5165\u529B: ${issue2.expected}\u304C\u671F\u5F85\u3055\u308C\u307E\u3057\u305F\u304C\u3001${parsedType4(issue2.input)}\u304C\u5165\u529B\u3055\u308C\u307E\u3057\u305F`;
+            return `無効な入力: ${issue2.expected}が期待されましたが、${parsedType4(issue2.input)}が入力されました`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u7121\u52B9\u306A\u5165\u529B: ${stringifyPrimitive(issue2.values[0])}\u304C\u671F\u5F85\u3055\u308C\u307E\u3057\u305F`;
-            return `\u7121\u52B9\u306A\u9078\u629E: ${joinValues(issue2.values, "\u3001")}\u306E\u3044\u305A\u308C\u304B\u3067\u3042\u308B\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+              return `無効な入力: ${stringifyPrimitive(issue2.values[0])}が期待されました`;
+            return `無効な選択: ${joinValues(issue2.values, "、")}のいずれかである必要があります`;
           case "too_big": {
-            const adj = issue2.inclusive ? "\u4EE5\u4E0B\u3067\u3042\u308B" : "\u3088\u308A\u5C0F\u3055\u3044";
+            const adj = issue2.inclusive ? "以下である" : "より小さい";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u5927\u304D\u3059\u304E\u308B\u5024: ${issue2.origin ?? "\u5024"}\u306F${issue2.maximum.toString()}${sizing.unit ?? "\u8981\u7D20"}${adj}\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
-            return `\u5927\u304D\u3059\u304E\u308B\u5024: ${issue2.origin ?? "\u5024"}\u306F${issue2.maximum.toString()}${adj}\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+              return `大きすぎる値: ${issue2.origin ?? "値"}は${issue2.maximum.toString()}${sizing.unit ?? "要素"}${adj}必要があります`;
+            return `大きすぎる値: ${issue2.origin ?? "値"}は${issue2.maximum.toString()}${adj}必要があります`;
           }
           case "too_small": {
-            const adj = issue2.inclusive ? "\u4EE5\u4E0A\u3067\u3042\u308B" : "\u3088\u308A\u5927\u304D\u3044";
+            const adj = issue2.inclusive ? "以上である" : "より大きい";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u5C0F\u3055\u3059\u304E\u308B\u5024: ${issue2.origin}\u306F${issue2.minimum.toString()}${sizing.unit}${adj}\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
-            return `\u5C0F\u3055\u3059\u304E\u308B\u5024: ${issue2.origin}\u306F${issue2.minimum.toString()}${adj}\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+              return `小さすぎる値: ${issue2.origin}は${issue2.minimum.toString()}${sizing.unit}${adj}必要があります`;
+            return `小さすぎる値: ${issue2.origin}は${issue2.minimum.toString()}${adj}必要があります`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u7121\u52B9\u306A\u6587\u5B57\u5217: "${_issue.prefix}"\u3067\u59CB\u307E\u308B\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+              return `無効な文字列: "${_issue.prefix}"で始まる必要があります`;
             if (_issue.format === "ends_with")
-              return `\u7121\u52B9\u306A\u6587\u5B57\u5217: "${_issue.suffix}"\u3067\u7D42\u308F\u308B\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+              return `無効な文字列: "${_issue.suffix}"で終わる必要があります`;
             if (_issue.format === "includes")
-              return `\u7121\u52B9\u306A\u6587\u5B57\u5217: "${_issue.includes}"\u3092\u542B\u3080\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+              return `無効な文字列: "${_issue.includes}"を含む必要があります`;
             if (_issue.format === "regex")
-              return `\u7121\u52B9\u306A\u6587\u5B57\u5217: \u30D1\u30BF\u30FC\u30F3${_issue.pattern}\u306B\u4E00\u81F4\u3059\u308B\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
-            return `\u7121\u52B9\u306A${Nouns[_issue.format] ?? issue2.format}`;
+              return `無効な文字列: パターン${_issue.pattern}に一致する必要があります`;
+            return `無効な${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u7121\u52B9\u306A\u6570\u5024: ${issue2.divisor}\u306E\u500D\u6570\u3067\u3042\u308B\u5FC5\u8981\u304C\u3042\u308A\u307E\u3059`;
+            return `無効な数値: ${issue2.divisor}の倍数である必要があります`;
           case "unrecognized_keys":
-            return `\u8A8D\u8B58\u3055\u308C\u3066\u3044\u306A\u3044\u30AD\u30FC${issue2.keys.length > 1 ? "\u7FA4" : ""}: ${joinValues(issue2.keys, "\u3001")}`;
+            return `認識されていないキー${issue2.keys.length > 1 ? "群" : ""}: ${joinValues(issue2.keys, "、")}`;
           case "invalid_key":
-            return `${issue2.origin}\u5185\u306E\u7121\u52B9\u306A\u30AD\u30FC`;
+            return `${issue2.origin}内の無効なキー`;
           case "invalid_union":
-            return "\u7121\u52B9\u306A\u5165\u529B";
+            return "無効な入力";
           case "invalid_element":
-            return `${issue2.origin}\u5185\u306E\u7121\u52B9\u306A\u5024`;
+            return `${issue2.origin}内の無効な値`;
           default:
-            return `\u7121\u52B9\u306A\u5165\u529B`;
+            return `無効な入力`;
         }
       };
     }, "error");
@@ -5634,40 +5634,40 @@ var init_kh = __esm({
     init_util();
     error19 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u178F\u17BD\u17A2\u1780\u17D2\u179F\u179A", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
-        file: { unit: "\u1794\u17C3", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
-        array: { unit: "\u1792\u17B6\u178F\u17BB", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
-        set: { unit: "\u1792\u17B6\u178F\u17BB", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" }
+        string: { unit: "តួអក្សរ", verb: "គួរមាន" },
+        file: { unit: "បៃ", verb: "គួរមាន" },
+        array: { unit: "ធាតុ", verb: "គួរមាន" },
+        set: { unit: "ធាតុ", verb: "គួរមាន" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "\u1798\u17B7\u1793\u1798\u17C2\u1793\u1787\u17B6\u179B\u17C1\u1781 (NaN)" : "\u179B\u17C1\u1781";
+            return Number.isNaN(data) ? "មិនមែនជាលេខ (NaN)" : "លេខ";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u17A2\u17B6\u179A\u17C1 (Array)";
+              return "អារេ (Array)";
             }
             if (data === null) {
-              return "\u1782\u17D2\u1798\u17B6\u1793\u178F\u1798\u17D2\u179B\u17C3 (null)";
+              return "គ្មានតម្លៃ (null)";
             }
             if (Object.getPrototypeOf(data) !== Object.prototype && data.constructor) {
               return data.constructor.name;
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1794\u1789\u17D2\u1785\u17BC\u179B",
-        email: "\u17A2\u17B6\u179F\u1799\u178A\u17D2\u178B\u17B6\u1793\u17A2\u17CA\u17B8\u1798\u17C2\u179B",
+        regex: "ទិន្នន័យបញ្ចូល",
+        email: "អាសយដ្ឋានអ៊ីមែល",
         url: "URL",
-        emoji: "\u179F\u1789\u17D2\u1789\u17B6\u17A2\u17B6\u179A\u1798\u17D2\u1798\u178E\u17CD",
+        emoji: "សញ្ញាអារម្មណ៍",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -5678,69 +5678,69 @@ var init_kh = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u1780\u17B6\u179B\u1794\u179A\u17B7\u1785\u17D2\u1786\u17C1\u1791 \u1793\u17B7\u1784\u1798\u17C9\u17C4\u1784 ISO",
-        date: "\u1780\u17B6\u179B\u1794\u179A\u17B7\u1785\u17D2\u1786\u17C1\u1791 ISO",
-        time: "\u1798\u17C9\u17C4\u1784 ISO",
-        duration: "\u179A\u1799\u17C8\u1796\u17C1\u179B ISO",
-        ipv4: "\u17A2\u17B6\u179F\u1799\u178A\u17D2\u178B\u17B6\u1793 IPv4",
-        ipv6: "\u17A2\u17B6\u179F\u1799\u178A\u17D2\u178B\u17B6\u1793 IPv6",
-        cidrv4: "\u178A\u17C2\u1793\u17A2\u17B6\u179F\u1799\u178A\u17D2\u178B\u17B6\u1793 IPv4",
-        cidrv6: "\u178A\u17C2\u1793\u17A2\u17B6\u179F\u1799\u178A\u17D2\u178B\u17B6\u1793 IPv6",
-        base64: "\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A\u17A2\u17CA\u17B7\u1780\u17BC\u178A base64",
-        base64url: "\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A\u17A2\u17CA\u17B7\u1780\u17BC\u178A base64url",
-        json_string: "\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A JSON",
-        e164: "\u179B\u17C1\u1781 E.164",
+        datetime: "កាលបរិច្ឆេទ និងម៉ោង ISO",
+        date: "កាលបរិច្ឆេទ ISO",
+        time: "ម៉ោង ISO",
+        duration: "រយៈពេល ISO",
+        ipv4: "អាសយដ្ឋាន IPv4",
+        ipv6: "អាសយដ្ឋាន IPv6",
+        cidrv4: "ដែនអាសយដ្ឋាន IPv4",
+        cidrv6: "ដែនអាសយដ្ឋាន IPv6",
+        base64: "ខ្សែអក្សរអ៊ិកូដ base64",
+        base64url: "ខ្សែអក្សរអ៊ិកូដ base64url",
+        json_string: "ខ្សែអក្សរ JSON",
+        e164: "លេខ E.164",
         jwt: "JWT",
-        template_literal: "\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1794\u1789\u17D2\u1785\u17BC\u179B"
+        template_literal: "ទិន្នន័យបញ្ចូល"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1794\u1789\u17D2\u1785\u17BC\u179B\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1780\u17B6\u179A ${issue2.expected} \u1794\u17C9\u17BB\u1793\u17D2\u178F\u17C2\u1791\u1791\u17BD\u179B\u1794\u17B6\u1793 ${parsedType4(issue2.input)}`;
+            return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ ${issue2.expected} ប៉ុន្តែទទួលបាន ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1794\u1789\u17D2\u1785\u17BC\u179B\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1780\u17B6\u179A ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u1787\u1798\u17D2\u179A\u17BE\u179F\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1787\u17B6\u1798\u17BD\u1799\u1780\u17D2\u1793\u17BB\u1784\u1785\u17C6\u178E\u17C4\u1798 ${joinValues(issue2.values, "|")}`;
+              return `ទិន្នន័យបញ្ចូលមិនត្រឹមត្រូវ៖ ត្រូវការ ${stringifyPrimitive(issue2.values[0])}`;
+            return `ជម្រើសមិនត្រឹមត្រូវ៖ ត្រូវជាមួយក្នុងចំណោម ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u1792\u17C6\u1796\u17C1\u1780\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1780\u17B6\u179A ${issue2.origin ?? "\u178F\u1798\u17D2\u179B\u17C3"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "\u1792\u17B6\u178F\u17BB"}`;
-            return `\u1792\u17C6\u1796\u17C1\u1780\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1780\u17B6\u179A ${issue2.origin ?? "\u178F\u1798\u17D2\u179B\u17C3"} ${adj} ${issue2.maximum.toString()}`;
+              return `ធំពេក៖ ត្រូវការ ${issue2.origin ?? "តម្លៃ"} ${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "ធាតុ"}`;
+            return `ធំពេក៖ ត្រូវការ ${issue2.origin ?? "តម្លៃ"} ${adj} ${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u178F\u17BC\u1785\u1796\u17C1\u1780\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1780\u17B6\u179A ${issue2.origin} ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+              return `តូចពេក៖ ត្រូវការ ${issue2.origin} ${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u178F\u17BC\u1785\u1796\u17C1\u1780\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1780\u17B6\u179A ${issue2.origin} ${adj} ${issue2.minimum.toString()}`;
+            return `តូចពេក៖ ត្រូវការ ${issue2.origin} ${adj} ${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1785\u17B6\u1794\u17CB\u1795\u17D2\u178F\u17BE\u1798\u178A\u17C4\u1799 "${_issue.prefix}"`;
+              return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវចាប់ផ្តើមដោយ "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1794\u1789\u17D2\u1785\u1794\u17CB\u178A\u17C4\u1799 "${_issue.suffix}"`;
+              return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវបញ្ចប់ដោយ "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u1798\u17B6\u1793 "${_issue.includes}"`;
+              return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវមាន "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u1781\u17D2\u179F\u17C2\u17A2\u1780\u17D2\u179F\u179A\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u178F\u17C2\u1795\u17D2\u1782\u17BC\u1795\u17D2\u1782\u1784\u1793\u17B9\u1784\u1791\u1798\u17D2\u179A\u1784\u17CB\u178A\u17C2\u179B\u1794\u17B6\u1793\u1780\u17C6\u178E\u178F\u17CB ${_issue.pattern}`;
-            return `\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 ${Nouns[_issue.format] ?? issue2.format}`;
+              return `ខ្សែអក្សរមិនត្រឹមត្រូវ៖ ត្រូវតែផ្គូផ្គងនឹងទម្រង់ដែលបានកំណត់ ${_issue.pattern}`;
+            return `មិនត្រឹមត្រូវ៖ ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u179B\u17C1\u1781\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u17D6 \u178F\u17D2\u179A\u17BC\u179C\u178F\u17C2\u1787\u17B6\u1796\u17A0\u17BB\u1782\u17BB\u178E\u1793\u17C3 ${issue2.divisor}`;
+            return `លេខមិនត្រឹមត្រូវ៖ ត្រូវតែជាពហុគុណនៃ ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `\u179A\u1780\u1783\u17BE\u1789\u179F\u17C4\u1798\u17B7\u1793\u179F\u17D2\u1782\u17B6\u179B\u17CB\u17D6 ${joinValues(issue2.keys, ", ")}`;
+            return `រកឃើញសោមិនស្គាល់៖ ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u179F\u17C4\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u1793\u17C5\u1780\u17D2\u1793\u17BB\u1784 ${issue2.origin}`;
+            return `សោមិនត្រឹមត្រូវនៅក្នុង ${issue2.origin}`;
           case "invalid_union":
-            return `\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C`;
+            return `ទិន្នន័យមិនត្រឹមត្រូវ`;
           case "invalid_element":
-            return `\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C\u1793\u17C5\u1780\u17D2\u1793\u17BB\u1784 ${issue2.origin}`;
+            return `ទិន្នន័យមិនត្រឹមត្រូវនៅក្នុង ${issue2.origin}`;
           default:
-            return `\u1791\u17B7\u1793\u17D2\u1793\u1793\u17D0\u1799\u1798\u17B7\u1793\u178F\u17D2\u179A\u17B9\u1798\u178F\u17D2\u179A\u17BC\u179C`;
+            return `ទិន្នន័យមិនត្រឹមត្រូវ`;
         }
       };
     }, "error");
@@ -5760,18 +5760,18 @@ var init_ko = __esm({
     init_util();
     error20 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\uBB38\uC790", verb: "to have" },
-        file: { unit: "\uBC14\uC774\uD2B8", verb: "to have" },
-        array: { unit: "\uAC1C", verb: "to have" },
-        set: { unit: "\uAC1C", verb: "to have" }
+        string: { unit: "문자", verb: "to have" },
+        file: { unit: "바이트", verb: "to have" },
+        array: { unit: "개", verb: "to have" },
+        set: { unit: "개", verb: "to have" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -5787,13 +5787,13 @@ var init_ko = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\uC785\uB825",
-        email: "\uC774\uBA54\uC77C \uC8FC\uC18C",
+        regex: "입력",
+        email: "이메일 주소",
         url: "URL",
-        emoji: "\uC774\uBAA8\uC9C0",
+        emoji: "이모지",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -5804,73 +5804,73 @@ var init_ko = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO \uB0A0\uC9DC\uC2DC\uAC04",
-        date: "ISO \uB0A0\uC9DC",
-        time: "ISO \uC2DC\uAC04",
-        duration: "ISO \uAE30\uAC04",
-        ipv4: "IPv4 \uC8FC\uC18C",
-        ipv6: "IPv6 \uC8FC\uC18C",
-        cidrv4: "IPv4 \uBC94\uC704",
-        cidrv6: "IPv6 \uBC94\uC704",
-        base64: "base64 \uC778\uCF54\uB529 \uBB38\uC790\uC5F4",
-        base64url: "base64url \uC778\uCF54\uB529 \uBB38\uC790\uC5F4",
-        json_string: "JSON \uBB38\uC790\uC5F4",
-        e164: "E.164 \uBC88\uD638",
+        datetime: "ISO 날짜시간",
+        date: "ISO 날짜",
+        time: "ISO 시간",
+        duration: "ISO 기간",
+        ipv4: "IPv4 주소",
+        ipv6: "IPv6 주소",
+        cidrv4: "IPv4 범위",
+        cidrv6: "IPv6 범위",
+        base64: "base64 인코딩 문자열",
+        base64url: "base64url 인코딩 문자열",
+        json_string: "JSON 문자열",
+        e164: "E.164 번호",
         jwt: "JWT",
-        template_literal: "\uC785\uB825"
+        template_literal: "입력"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\uC798\uBABB\uB41C \uC785\uB825: \uC608\uC0C1 \uD0C0\uC785\uC740 ${issue2.expected}, \uBC1B\uC740 \uD0C0\uC785\uC740 ${parsedType4(issue2.input)}\uC785\uB2C8\uB2E4`;
+            return `잘못된 입력: 예상 타입은 ${issue2.expected}, 받은 타입은 ${parsedType4(issue2.input)}입니다`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\uC798\uBABB\uB41C \uC785\uB825: \uAC12\uC740 ${stringifyPrimitive(issue2.values[0])} \uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4`;
-            return `\uC798\uBABB\uB41C \uC635\uC158: ${joinValues(issue2.values, "\uB610\uB294 ")} \uC911 \uD558\uB098\uC5EC\uC57C \uD569\uB2C8\uB2E4`;
+              return `잘못된 입력: 값은 ${stringifyPrimitive(issue2.values[0])} 이어야 합니다`;
+            return `잘못된 옵션: ${joinValues(issue2.values, "또는 ")} 중 하나여야 합니다`;
           case "too_big": {
-            const adj = issue2.inclusive ? "\uC774\uD558" : "\uBBF8\uB9CC";
-            const suffix = adj === "\uBBF8\uB9CC" ? "\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4" : "\uC5EC\uC57C \uD569\uB2C8\uB2E4";
+            const adj = issue2.inclusive ? "이하" : "미만";
+            const suffix = adj === "미만" ? "이어야 합니다" : "여야 합니다";
             const sizing = getSizing(issue2.origin);
-            const unit = sizing?.unit ?? "\uC694\uC18C";
+            const unit = sizing?.unit ?? "요소";
             if (sizing)
-              return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uD07D\uB2C8\uB2E4: ${issue2.maximum.toString()}${unit} ${adj}${suffix}`;
-            return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uD07D\uB2C8\uB2E4: ${issue2.maximum.toString()} ${adj}${suffix}`;
+              return `${issue2.origin ?? "값"}이 너무 큽니다: ${issue2.maximum.toString()}${unit} ${adj}${suffix}`;
+            return `${issue2.origin ?? "값"}이 너무 큽니다: ${issue2.maximum.toString()} ${adj}${suffix}`;
           }
           case "too_small": {
-            const adj = issue2.inclusive ? "\uC774\uC0C1" : "\uCD08\uACFC";
-            const suffix = adj === "\uC774\uC0C1" ? "\uC774\uC5B4\uC57C \uD569\uB2C8\uB2E4" : "\uC5EC\uC57C \uD569\uB2C8\uB2E4";
+            const adj = issue2.inclusive ? "이상" : "초과";
+            const suffix = adj === "이상" ? "이어야 합니다" : "여야 합니다";
             const sizing = getSizing(issue2.origin);
-            const unit = sizing?.unit ?? "\uC694\uC18C";
+            const unit = sizing?.unit ?? "요소";
             if (sizing) {
-              return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uC791\uC2B5\uB2C8\uB2E4: ${issue2.minimum.toString()}${unit} ${adj}${suffix}`;
+              return `${issue2.origin ?? "값"}이 너무 작습니다: ${issue2.minimum.toString()}${unit} ${adj}${suffix}`;
             }
-            return `${issue2.origin ?? "\uAC12"}\uC774 \uB108\uBB34 \uC791\uC2B5\uB2C8\uB2E4: ${issue2.minimum.toString()} ${adj}${suffix}`;
+            return `${issue2.origin ?? "값"}이 너무 작습니다: ${issue2.minimum.toString()} ${adj}${suffix}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\uC798\uBABB\uB41C \uBB38\uC790\uC5F4: "${_issue.prefix}"(\uC73C)\uB85C \uC2DC\uC791\uD574\uC57C \uD569\uB2C8\uB2E4`;
+              return `잘못된 문자열: "${_issue.prefix}"(으)로 시작해야 합니다`;
             }
             if (_issue.format === "ends_with")
-              return `\uC798\uBABB\uB41C \uBB38\uC790\uC5F4: "${_issue.suffix}"(\uC73C)\uB85C \uB05D\uB098\uC57C \uD569\uB2C8\uB2E4`;
+              return `잘못된 문자열: "${_issue.suffix}"(으)로 끝나야 합니다`;
             if (_issue.format === "includes")
-              return `\uC798\uBABB\uB41C \uBB38\uC790\uC5F4: "${_issue.includes}"\uC744(\uB97C) \uD3EC\uD568\uD574\uC57C \uD569\uB2C8\uB2E4`;
+              return `잘못된 문자열: "${_issue.includes}"을(를) 포함해야 합니다`;
             if (_issue.format === "regex")
-              return `\uC798\uBABB\uB41C \uBB38\uC790\uC5F4: \uC815\uADDC\uC2DD ${_issue.pattern} \uD328\uD134\uACFC \uC77C\uCE58\uD574\uC57C \uD569\uB2C8\uB2E4`;
-            return `\uC798\uBABB\uB41C ${Nouns[_issue.format] ?? issue2.format}`;
+              return `잘못된 문자열: 정규식 ${_issue.pattern} 패턴과 일치해야 합니다`;
+            return `잘못된 ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\uC798\uBABB\uB41C \uC22B\uC790: ${issue2.divisor}\uC758 \uBC30\uC218\uC5EC\uC57C \uD569\uB2C8\uB2E4`;
+            return `잘못된 숫자: ${issue2.divisor}의 배수여야 합니다`;
           case "unrecognized_keys":
-            return `\uC778\uC2DD\uD560 \uC218 \uC5C6\uB294 \uD0A4: ${joinValues(issue2.keys, ", ")}`;
+            return `인식할 수 없는 키: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\uC798\uBABB\uB41C \uD0A4: ${issue2.origin}`;
+            return `잘못된 키: ${issue2.origin}`;
           case "invalid_union":
-            return `\uC798\uBABB\uB41C \uC785\uB825`;
+            return `잘못된 입력`;
           case "invalid_element":
-            return `\uC798\uBABB\uB41C \uAC12: ${issue2.origin}`;
+            return `잘못된 값: ${issue2.origin}`;
           default:
-            return `\uC798\uBABB\uB41C \uC785\uB825`;
+            return `잘못된 입력`;
         }
       };
     }, "error");
@@ -5890,24 +5890,24 @@ var init_mk = __esm({
     init_util();
     error21 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u0437\u043D\u0430\u0446\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
-        file: { unit: "\u0431\u0430\u0458\u0442\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
-        array: { unit: "\u0441\u0442\u0430\u0432\u043A\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
-        set: { unit: "\u0441\u0442\u0430\u0432\u043A\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" }
+        string: { unit: "знаци", verb: "да имаат" },
+        file: { unit: "бајти", verb: "да имаат" },
+        array: { unit: "ставки", verb: "да имаат" },
+        set: { unit: "ставки", verb: "да имаат" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0431\u0440\u043E\u0458";
+            return Number.isNaN(data) ? "NaN" : "број";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u043D\u0438\u0437\u0430";
+              return "низа";
             }
             if (data === null) {
               return "null";
@@ -5917,13 +5917,13 @@ var init_mk = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0432\u043D\u0435\u0441",
-        email: "\u0430\u0434\u0440\u0435\u0441\u0430 \u043D\u0430 \u0435-\u043F\u043E\u0448\u0442\u0430",
+        regex: "внес",
+        email: "адреса на е-пошта",
         url: "URL",
-        emoji: "\u0435\u043C\u043E\u045F\u0438",
+        emoji: "емоџи",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -5934,70 +5934,70 @@ var init_mk = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO \u0434\u0430\u0442\u0443\u043C \u0438 \u0432\u0440\u0435\u043C\u0435",
-        date: "ISO \u0434\u0430\u0442\u0443\u043C",
-        time: "ISO \u0432\u0440\u0435\u043C\u0435",
-        duration: "ISO \u0432\u0440\u0435\u043C\u0435\u0442\u0440\u0430\u0435\u045A\u0435",
-        ipv4: "IPv4 \u0430\u0434\u0440\u0435\u0441\u0430",
-        ipv6: "IPv6 \u0430\u0434\u0440\u0435\u0441\u0430",
-        cidrv4: "IPv4 \u043E\u043F\u0441\u0435\u0433",
-        cidrv6: "IPv6 \u043E\u043F\u0441\u0435\u0433",
-        base64: "base64-\u0435\u043D\u043A\u043E\u0434\u0438\u0440\u0430\u043D\u0430 \u043D\u0438\u0437\u0430",
-        base64url: "base64url-\u0435\u043D\u043A\u043E\u0434\u0438\u0440\u0430\u043D\u0430 \u043D\u0438\u0437\u0430",
-        json_string: "JSON \u043D\u0438\u0437\u0430",
-        e164: "E.164 \u0431\u0440\u043E\u0458",
+        datetime: "ISO датум и време",
+        date: "ISO датум",
+        time: "ISO време",
+        duration: "ISO времетраење",
+        ipv4: "IPv4 адреса",
+        ipv6: "IPv6 адреса",
+        cidrv4: "IPv4 опсег",
+        cidrv6: "IPv6 опсег",
+        base64: "base64-енкодирана низа",
+        base64url: "base64url-енкодирана низа",
+        json_string: "JSON низа",
+        e164: "E.164 број",
         jwt: "JWT",
-        template_literal: "\u0432\u043D\u0435\u0441"
+        template_literal: "внес"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0413\u0440\u0435\u0448\u0435\u043D \u0432\u043D\u0435\u0441: \u0441\u0435 \u043E\u0447\u0435\u043A\u0443\u0432\u0430 ${issue2.expected}, \u043F\u0440\u0438\u043C\u0435\u043D\u043E ${parsedType4(issue2.input)}`;
+            return `Грешен внес: се очекува ${issue2.expected}, примено ${parsedType4(issue2.input)}`;
           // return `Invalid input: expected ${issue.expected}, received ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
               return `Invalid input: expected ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u0413\u0440\u0435\u0448\u0430\u043D\u0430 \u043E\u043F\u0446\u0438\u0458\u0430: \u0441\u0435 \u043E\u0447\u0435\u043A\u0443\u0432\u0430 \u0435\u0434\u043D\u0430 ${joinValues(issue2.values, "|")}`;
+            return `Грешана опција: се очекува една ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u041F\u0440\u0435\u043C\u043D\u043E\u0433\u0443 \u0433\u043E\u043B\u0435\u043C: \u0441\u0435 \u043E\u0447\u0435\u043A\u0443\u0432\u0430 ${issue2.origin ?? "\u0432\u0440\u0435\u0434\u043D\u043E\u0441\u0442\u0430"} \u0434\u0430 \u0438\u043C\u0430 ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u0435\u043B\u0435\u043C\u0435\u043D\u0442\u0438"}`;
-            return `\u041F\u0440\u0435\u043C\u043D\u043E\u0433\u0443 \u0433\u043E\u043B\u0435\u043C: \u0441\u0435 \u043E\u0447\u0435\u043A\u0443\u0432\u0430 ${issue2.origin ?? "\u0432\u0440\u0435\u0434\u043D\u043E\u0441\u0442\u0430"} \u0434\u0430 \u0431\u0438\u0434\u0435 ${adj}${issue2.maximum.toString()}`;
+              return `Премногу голем: се очекува ${issue2.origin ?? "вредноста"} да има ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "елементи"}`;
+            return `Премногу голем: се очекува ${issue2.origin ?? "вредноста"} да биде ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u041F\u0440\u0435\u043C\u043D\u043E\u0433\u0443 \u043C\u0430\u043B: \u0441\u0435 \u043E\u0447\u0435\u043A\u0443\u0432\u0430 ${issue2.origin} \u0434\u0430 \u0438\u043C\u0430 ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Премногу мал: се очекува ${issue2.origin} да има ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u041F\u0440\u0435\u043C\u043D\u043E\u0433\u0443 \u043C\u0430\u043B: \u0441\u0435 \u043E\u0447\u0435\u043A\u0443\u0432\u0430 ${issue2.origin} \u0434\u0430 \u0431\u0438\u0434\u0435 ${adj}${issue2.minimum.toString()}`;
+            return `Премногу мал: се очекува ${issue2.origin} да биде ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u041D\u0435\u0432\u0430\u0436\u0435\u0447\u043A\u0430 \u043D\u0438\u0437\u0430: \u043C\u043E\u0440\u0430 \u0434\u0430 \u0437\u0430\u043F\u043E\u0447\u043D\u0443\u0432\u0430 \u0441\u043E "${_issue.prefix}"`;
+              return `Неважечка низа: мора да започнува со "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `\u041D\u0435\u0432\u0430\u0436\u0435\u0447\u043A\u0430 \u043D\u0438\u0437\u0430: \u043C\u043E\u0440\u0430 \u0434\u0430 \u0437\u0430\u0432\u0440\u0448\u0443\u0432\u0430 \u0441\u043E "${_issue.suffix}"`;
+              return `Неважечка низа: мора да завршува со "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u041D\u0435\u0432\u0430\u0436\u0435\u0447\u043A\u0430 \u043D\u0438\u0437\u0430: \u043C\u043E\u0440\u0430 \u0434\u0430 \u0432\u043A\u043B\u0443\u0447\u0443\u0432\u0430 "${_issue.includes}"`;
+              return `Неважечка низа: мора да вклучува "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u041D\u0435\u0432\u0430\u0436\u0435\u0447\u043A\u0430 \u043D\u0438\u0437\u0430: \u043C\u043E\u0440\u0430 \u0434\u0430 \u043E\u0434\u0433\u043E\u0430\u0440\u0430 \u043D\u0430 \u043F\u0430\u0442\u0435\u0440\u043D\u043E\u0442 ${_issue.pattern}`;
+              return `Неважечка низа: мора да одгоара на патернот ${_issue.pattern}`;
             return `Invalid ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u0413\u0440\u0435\u0448\u0435\u043D \u0431\u0440\u043E\u0458: \u043C\u043E\u0440\u0430 \u0434\u0430 \u0431\u0438\u0434\u0435 \u0434\u0435\u043B\u0438\u0432 \u0441\u043E ${issue2.divisor}`;
+            return `Грешен број: мора да биде делив со ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `${issue2.keys.length > 1 ? "\u041D\u0435\u043F\u0440\u0435\u043F\u043E\u0437\u043D\u0430\u0435\u043D\u0438 \u043A\u043B\u0443\u0447\u0435\u0432\u0438" : "\u041D\u0435\u043F\u0440\u0435\u043F\u043E\u0437\u043D\u0430\u0435\u043D \u043A\u043B\u0443\u0447"}: ${joinValues(issue2.keys, ", ")}`;
+            return `${issue2.keys.length > 1 ? "Непрепознаени клучеви" : "Непрепознаен клуч"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u0413\u0440\u0435\u0448\u0435\u043D \u043A\u043B\u0443\u0447 \u0432\u043E ${issue2.origin}`;
+            return `Грешен клуч во ${issue2.origin}`;
           case "invalid_union":
-            return "\u0413\u0440\u0435\u0448\u0435\u043D \u0432\u043D\u0435\u0441";
+            return "Грешен внес";
           case "invalid_element":
-            return `\u0413\u0440\u0435\u0448\u043D\u0430 \u0432\u0440\u0435\u0434\u043D\u043E\u0441\u0442 \u0432\u043E ${issue2.origin}`;
+            return `Грешна вредност во ${issue2.origin}`;
           default:
-            return `\u0413\u0440\u0435\u0448\u0435\u043D \u0432\u043D\u0435\u0441`;
+            return `Грешен внес`;
         }
       };
     }, "error");
@@ -6027,8 +6027,8 @@ var init_ms = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "nombor";
           }
@@ -6044,7 +6044,7 @@ var init_ms = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "input",
@@ -6152,8 +6152,8 @@ var init_nl = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "getal";
           }
@@ -6169,7 +6169,7 @@ var init_nl = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "invoer",
@@ -6208,7 +6208,7 @@ var init_nl = __esm({
           case "invalid_value":
             if (issue2.values.length === 1)
               return `Ongeldige invoer: verwacht ${stringifyPrimitive(issue2.values[0])}`;
-            return `Ongeldige optie: verwacht \xE9\xE9n van ${joinValues(issue2.values, "|")}`;
+            return `Ongeldige optie: verwacht één van ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
@@ -6268,18 +6268,18 @@ var init_no = __esm({
     init_util();
     error24 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "tegn", verb: "\xE5 ha" },
-        file: { unit: "bytes", verb: "\xE5 ha" },
-        array: { unit: "elementer", verb: "\xE5 inneholde" },
-        set: { unit: "elementer", verb: "\xE5 inneholde" }
+        string: { unit: "tegn", verb: "å ha" },
+        file: { unit: "bytes", verb: "å ha" },
+        array: { unit: "elementer", verb: "å inneholde" },
+        set: { unit: "elementer", verb: "å inneholde" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "tall";
           }
@@ -6295,7 +6295,7 @@ var init_no = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "input",
@@ -6316,8 +6316,8 @@ var init_no = __esm({
         date: "ISO-dato",
         time: "ISO-klokkeslett",
         duration: "ISO-varighet",
-        ipv4: "IPv4-omr\xE5de",
-        ipv6: "IPv6-omr\xE5de",
+        ipv4: "IPv4-område",
+        ipv6: "IPv6-område",
         cidrv4: "IPv4-spekter",
         cidrv6: "IPv6-spekter",
         base64: "base64-enkodet streng",
@@ -6339,35 +6339,35 @@ var init_no = __esm({
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `For stor(t): forventet ${issue2.origin ?? "value"} til \xE5 ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementer"}`;
-            return `For stor(t): forventet ${issue2.origin ?? "value"} til \xE5 ha ${adj}${issue2.maximum.toString()}`;
+              return `For stor(t): forventet ${issue2.origin ?? "value"} til å ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementer"}`;
+            return `For stor(t): forventet ${issue2.origin ?? "value"} til å ha ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `For lite(n): forventet ${issue2.origin} til \xE5 ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `For lite(n): forventet ${issue2.origin} til å ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `For lite(n): forventet ${issue2.origin} til \xE5 ha ${adj}${issue2.minimum.toString()}`;
+            return `For lite(n): forventet ${issue2.origin} til å ha ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Ugyldig streng: m\xE5 starte med "${_issue.prefix}"`;
+              return `Ugyldig streng: må starte med "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Ugyldig streng: m\xE5 ende med "${_issue.suffix}"`;
+              return `Ugyldig streng: må ende med "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Ugyldig streng: m\xE5 inneholde "${_issue.includes}"`;
+              return `Ugyldig streng: må inneholde "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Ugyldig streng: m\xE5 matche m\xF8nsteret ${_issue.pattern}`;
+              return `Ugyldig streng: må matche mønsteret ${_issue.pattern}`;
             return `Ugyldig ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Ugyldig tall: m\xE5 v\xE6re et multiplum av ${issue2.divisor}`;
+            return `Ugyldig tall: må være et multiplum av ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `${issue2.keys.length > 1 ? "Ukjente n\xF8kler" : "Ukjent n\xF8kkel"}: ${joinValues(issue2.keys, ", ")}`;
+            return `${issue2.keys.length > 1 ? "Ukjente nøkler" : "Ukjent nøkkel"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Ugyldig n\xF8kkel i ${issue2.origin}`;
+            return `Ugyldig nøkkel i ${issue2.origin}`;
           case "invalid_union":
             return "Ugyldig input";
           case "invalid_element":
@@ -6393,18 +6393,18 @@ var init_ota = __esm({
     init_util();
     error25 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "harf", verb: "olmal\u0131d\u0131r" },
-        file: { unit: "bayt", verb: "olmal\u0131d\u0131r" },
-        array: { unit: "unsur", verb: "olmal\u0131d\u0131r" },
-        set: { unit: "unsur", verb: "olmal\u0131d\u0131r" }
+        string: { unit: "harf", verb: "olmalıdır" },
+        file: { unit: "bayt", verb: "olmalıdır" },
+        array: { unit: "unsur", verb: "olmalıdır" },
+        set: { unit: "unsur", verb: "olmalıdır" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "numara";
           }
@@ -6420,11 +6420,11 @@ var init_ota = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "giren",
-        email: "epostag\xE2h",
+        email: "epostagâh",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -6437,69 +6437,69 @@ var init_ota = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO heng\xE2m\u0131",
+        datetime: "ISO hengâmı",
         date: "ISO tarihi",
-        time: "ISO zaman\u0131",
-        duration: "ISO m\xFCddeti",
-        ipv4: "IPv4 ni\u015F\xE2n\u0131",
-        ipv6: "IPv6 ni\u015F\xE2n\u0131",
+        time: "ISO zamanı",
+        duration: "ISO müddeti",
+        ipv4: "IPv4 nişânı",
+        ipv6: "IPv6 nişânı",
         cidrv4: "IPv4 menzili",
         cidrv6: "IPv6 menzili",
-        base64: "base64-\u015Fifreli metin",
-        base64url: "base64url-\u015Fifreli metin",
+        base64: "base64-şifreli metin",
+        base64url: "base64url-şifreli metin",
         json_string: "JSON metin",
-        e164: "E.164 say\u0131s\u0131",
+        e164: "E.164 sayısı",
         jwt: "JWT",
         template_literal: "giren"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `F\xE2sit giren: umulan ${issue2.expected}, al\u0131nan ${parsedType4(issue2.input)}`;
+            return `Fâsit giren: umulan ${issue2.expected}, alınan ${parsedType4(issue2.input)}`;
           // return `Fâsit giren: umulan ${issue.expected}, alınan ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `F\xE2sit giren: umulan ${stringifyPrimitive(issue2.values[0])}`;
-            return `F\xE2sit tercih: m\xFBteberler ${joinValues(issue2.values, "|")}`;
+              return `Fâsit giren: umulan ${stringifyPrimitive(issue2.values[0])}`;
+            return `Fâsit tercih: mûteberler ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Fazla b\xFCy\xFCk: ${issue2.origin ?? "value"}, ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"} sahip olmal\u0131yd\u0131.`;
-            return `Fazla b\xFCy\xFCk: ${issue2.origin ?? "value"}, ${adj}${issue2.maximum.toString()} olmal\u0131yd\u0131.`;
+              return `Fazla büyük: ${issue2.origin ?? "value"}, ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elements"} sahip olmalıydı.`;
+            return `Fazla büyük: ${issue2.origin ?? "value"}, ${adj}${issue2.maximum.toString()} olmalıydı.`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Fazla k\xFC\xE7\xFCk: ${issue2.origin}, ${adj}${issue2.minimum.toString()} ${sizing.unit} sahip olmal\u0131yd\u0131.`;
+              return `Fazla küçük: ${issue2.origin}, ${adj}${issue2.minimum.toString()} ${sizing.unit} sahip olmalıydı.`;
             }
-            return `Fazla k\xFC\xE7\xFCk: ${issue2.origin}, ${adj}${issue2.minimum.toString()} olmal\u0131yd\u0131.`;
+            return `Fazla küçük: ${issue2.origin}, ${adj}${issue2.minimum.toString()} olmalıydı.`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `F\xE2sit metin: "${_issue.prefix}" ile ba\u015Flamal\u0131.`;
+              return `Fâsit metin: "${_issue.prefix}" ile başlamalı.`;
             if (_issue.format === "ends_with")
-              return `F\xE2sit metin: "${_issue.suffix}" ile bitmeli.`;
+              return `Fâsit metin: "${_issue.suffix}" ile bitmeli.`;
             if (_issue.format === "includes")
-              return `F\xE2sit metin: "${_issue.includes}" ihtiv\xE2 etmeli.`;
+              return `Fâsit metin: "${_issue.includes}" ihtivâ etmeli.`;
             if (_issue.format === "regex")
-              return `F\xE2sit metin: ${_issue.pattern} nak\u015F\u0131na uymal\u0131.`;
-            return `F\xE2sit ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Fâsit metin: ${_issue.pattern} nakşına uymalı.`;
+            return `Fâsit ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `F\xE2sit say\u0131: ${issue2.divisor} kat\u0131 olmal\u0131yd\u0131.`;
+            return `Fâsit sayı: ${issue2.divisor} katı olmalıydı.`;
           case "unrecognized_keys":
-            return `Tan\u0131nmayan anahtar ${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `Tanınmayan anahtar ${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `${issue2.origin} i\xE7in tan\u0131nmayan anahtar var.`;
+            return `${issue2.origin} için tanınmayan anahtar var.`;
           case "invalid_union":
-            return "Giren tan\u0131namad\u0131.";
+            return "Giren tanınamadı.";
           case "invalid_element":
-            return `${issue2.origin} i\xE7in tan\u0131nmayan k\u0131ymet var.`;
+            return `${issue2.origin} için tanınmayan kıymet var.`;
           default:
-            return `K\u0131ymet tan\u0131namad\u0131.`;
+            return `Kıymet tanınamadı.`;
         }
       };
     }, "error");
@@ -6519,24 +6519,24 @@ var init_ps = __esm({
     init_util();
     error26 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" },
-        file: { unit: "\u0628\u0627\u06CC\u067C\u0633", verb: "\u0648\u0644\u0631\u064A" },
-        array: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" },
-        set: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" }
+        string: { unit: "توکي", verb: "ولري" },
+        file: { unit: "بایټس", verb: "ولري" },
+        array: { unit: "توکي", verb: "ولري" },
+        set: { unit: "توکي", verb: "ولري" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0639\u062F\u062F";
+            return Number.isNaN(data) ? "NaN" : "عدد";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u0627\u0631\u06D0";
+              return "ارې";
             }
             if (data === null) {
               return "null";
@@ -6546,13 +6546,13 @@ var init_ps = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0648\u0631\u0648\u062F\u064A",
-        email: "\u0628\u0631\u06CC\u069A\u0646\u0627\u0644\u06CC\u06A9",
-        url: "\u06CC\u0648 \u0622\u0631 \u0627\u0644",
-        emoji: "\u0627\u06CC\u0645\u0648\u062C\u064A",
+        regex: "ورودي",
+        email: "بریښنالیک",
+        url: "یو آر ال",
+        emoji: "ایموجي",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -6563,74 +6563,74 @@ var init_ps = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u0646\u06CC\u067C\u0647 \u0627\u0648 \u0648\u062E\u062A",
-        date: "\u0646\u06D0\u067C\u0647",
-        time: "\u0648\u062E\u062A",
-        duration: "\u0645\u0648\u062F\u0647",
-        ipv4: "\u062F IPv4 \u067E\u062A\u0647",
-        ipv6: "\u062F IPv6 \u067E\u062A\u0647",
-        cidrv4: "\u062F IPv4 \u0633\u0627\u062D\u0647",
-        cidrv6: "\u062F IPv6 \u0633\u0627\u062D\u0647",
-        base64: "base64-encoded \u0645\u062A\u0646",
-        base64url: "base64url-encoded \u0645\u062A\u0646",
-        json_string: "JSON \u0645\u062A\u0646",
-        e164: "\u062F E.164 \u0634\u0645\u06D0\u0631\u0647",
+        datetime: "نیټه او وخت",
+        date: "نېټه",
+        time: "وخت",
+        duration: "موده",
+        ipv4: "د IPv4 پته",
+        ipv6: "د IPv6 پته",
+        cidrv4: "د IPv4 ساحه",
+        cidrv6: "د IPv6 ساحه",
+        base64: "base64-encoded متن",
+        base64url: "base64url-encoded متن",
+        json_string: "JSON متن",
+        e164: "د E.164 شمېره",
         jwt: "JWT",
-        template_literal: "\u0648\u0631\u0648\u062F\u064A"
+        template_literal: "ورودي"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0646\u0627\u0633\u0645 \u0648\u0631\u0648\u062F\u064A: \u0628\u0627\u06CC\u062F ${issue2.expected} \u0648\u0627\u06CC, \u0645\u06AB\u0631 ${parsedType4(issue2.input)} \u062A\u0631\u0644\u0627\u0633\u0647 \u0634\u0648`;
+            return `ناسم ورودي: باید ${issue2.expected} وای, مګر ${parsedType4(issue2.input)} ترلاسه شو`;
           case "invalid_value":
             if (issue2.values.length === 1) {
-              return `\u0646\u0627\u0633\u0645 \u0648\u0631\u0648\u062F\u064A: \u0628\u0627\u06CC\u062F ${stringifyPrimitive(issue2.values[0])} \u0648\u0627\u06CC`;
+              return `ناسم ورودي: باید ${stringifyPrimitive(issue2.values[0])} وای`;
             }
-            return `\u0646\u0627\u0633\u0645 \u0627\u0646\u062A\u062E\u0627\u0628: \u0628\u0627\u06CC\u062F \u06CC\u0648 \u0644\u0647 ${joinValues(issue2.values, "|")} \u0685\u062E\u0647 \u0648\u0627\u06CC`;
+            return `ناسم انتخاب: باید یو له ${joinValues(issue2.values, "|")} څخه وای`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0689\u06CC\u0631 \u0644\u0648\u06CC: ${issue2.origin ?? "\u0627\u0631\u0632\u069A\u062A"} \u0628\u0627\u06CC\u062F ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u0639\u0646\u0635\u0631\u0648\u0646\u0647"} \u0648\u0644\u0631\u064A`;
+              return `ډیر لوی: ${issue2.origin ?? "ارزښت"} باید ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "عنصرونه"} ولري`;
             }
-            return `\u0689\u06CC\u0631 \u0644\u0648\u06CC: ${issue2.origin ?? "\u0627\u0631\u0632\u069A\u062A"} \u0628\u0627\u06CC\u062F ${adj}${issue2.maximum.toString()} \u0648\u064A`;
+            return `ډیر لوی: ${issue2.origin ?? "ارزښت"} باید ${adj}${issue2.maximum.toString()} وي`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0689\u06CC\u0631 \u06A9\u0648\u0686\u0646\u06CC: ${issue2.origin} \u0628\u0627\u06CC\u062F ${adj}${issue2.minimum.toString()} ${sizing.unit} \u0648\u0644\u0631\u064A`;
+              return `ډیر کوچنی: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} ${sizing.unit} ولري`;
             }
-            return `\u0689\u06CC\u0631 \u06A9\u0648\u0686\u0646\u06CC: ${issue2.origin} \u0628\u0627\u06CC\u062F ${adj}${issue2.minimum.toString()} \u0648\u064A`;
+            return `ډیر کوچنی: ${issue2.origin} باید ${adj}${issue2.minimum.toString()} وي`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u0646\u0627\u0633\u0645 \u0645\u062A\u0646: \u0628\u0627\u06CC\u062F \u062F "${_issue.prefix}" \u0633\u0631\u0647 \u067E\u06CC\u0644 \u0634\u064A`;
+              return `ناسم متن: باید د "${_issue.prefix}" سره پیل شي`;
             }
             if (_issue.format === "ends_with") {
-              return `\u0646\u0627\u0633\u0645 \u0645\u062A\u0646: \u0628\u0627\u06CC\u062F \u062F "${_issue.suffix}" \u0633\u0631\u0647 \u067E\u0627\u06CC \u062A\u0647 \u0648\u0631\u0633\u064A\u0696\u064A`;
+              return `ناسم متن: باید د "${_issue.suffix}" سره پای ته ورسيږي`;
             }
             if (_issue.format === "includes") {
-              return `\u0646\u0627\u0633\u0645 \u0645\u062A\u0646: \u0628\u0627\u06CC\u062F "${_issue.includes}" \u0648\u0644\u0631\u064A`;
+              return `ناسم متن: باید "${_issue.includes}" ولري`;
             }
             if (_issue.format === "regex") {
-              return `\u0646\u0627\u0633\u0645 \u0645\u062A\u0646: \u0628\u0627\u06CC\u062F \u062F ${_issue.pattern} \u0633\u0631\u0647 \u0645\u0637\u0627\u0628\u0642\u062A \u0648\u0644\u0631\u064A`;
+              return `ناسم متن: باید د ${_issue.pattern} سره مطابقت ولري`;
             }
-            return `${Nouns[_issue.format] ?? issue2.format} \u0646\u0627\u0633\u0645 \u062F\u06CC`;
+            return `${Nouns[_issue.format] ?? issue2.format} ناسم دی`;
           }
           case "not_multiple_of":
-            return `\u0646\u0627\u0633\u0645 \u0639\u062F\u062F: \u0628\u0627\u06CC\u062F \u062F ${issue2.divisor} \u0645\u0636\u0631\u0628 \u0648\u064A`;
+            return `ناسم عدد: باید د ${issue2.divisor} مضرب وي`;
           case "unrecognized_keys":
-            return `\u0646\u0627\u0633\u0645 ${issue2.keys.length > 1 ? "\u06A9\u0644\u06CC\u0689\u0648\u0646\u0647" : "\u06A9\u0644\u06CC\u0689"}: ${joinValues(issue2.keys, ", ")}`;
+            return `ناسم ${issue2.keys.length > 1 ? "کلیډونه" : "کلیډ"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u0646\u0627\u0633\u0645 \u06A9\u0644\u06CC\u0689 \u067E\u0647 ${issue2.origin} \u06A9\u06D0`;
+            return `ناسم کلیډ په ${issue2.origin} کې`;
           case "invalid_union":
-            return `\u0646\u0627\u0633\u0645\u0647 \u0648\u0631\u0648\u062F\u064A`;
+            return `ناسمه ورودي`;
           case "invalid_element":
-            return `\u0646\u0627\u0633\u0645 \u0639\u0646\u0635\u0631 \u067E\u0647 ${issue2.origin} \u06A9\u06D0`;
+            return `ناسم عنصر په ${issue2.origin} کې`;
           default:
-            return `\u0646\u0627\u0633\u0645\u0647 \u0648\u0631\u0648\u062F\u064A`;
+            return `ناسمه ورودي`;
         }
       };
     }, "error");
@@ -6650,18 +6650,18 @@ var init_pl = __esm({
     init_util();
     error27 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "znak\xF3w", verb: "mie\u0107" },
-        file: { unit: "bajt\xF3w", verb: "mie\u0107" },
-        array: { unit: "element\xF3w", verb: "mie\u0107" },
-        set: { unit: "element\xF3w", verb: "mie\u0107" }
+        string: { unit: "znaków", verb: "mieć" },
+        file: { unit: "bajtów", verb: "mieć" },
+        array: { unit: "elementów", verb: "mieć" },
+        set: { unit: "elementów", verb: "mieć" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "liczba";
           }
@@ -6677,10 +6677,10 @@ var init_pl = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "wyra\u017Cenie",
+        regex: "wyrażenie",
         email: "adres email",
         url: "URL",
         emoji: "emoji",
@@ -6702,61 +6702,61 @@ var init_pl = __esm({
         ipv6: "adres IPv6",
         cidrv4: "zakres IPv4",
         cidrv6: "zakres IPv6",
-        base64: "ci\u0105g znak\xF3w zakodowany w formacie base64",
-        base64url: "ci\u0105g znak\xF3w zakodowany w formacie base64url",
-        json_string: "ci\u0105g znak\xF3w w formacie JSON",
+        base64: "ciąg znaków zakodowany w formacie base64",
+        base64url: "ciąg znaków zakodowany w formacie base64url",
+        json_string: "ciąg znaków w formacie JSON",
         e164: "liczba E.164",
         jwt: "JWT",
-        template_literal: "wej\u015Bcie"
+        template_literal: "wejście"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Nieprawid\u0142owe dane wej\u015Bciowe: oczekiwano ${issue2.expected}, otrzymano ${parsedType4(issue2.input)}`;
+            return `Nieprawidłowe dane wejściowe: oczekiwano ${issue2.expected}, otrzymano ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Nieprawid\u0142owe dane wej\u015Bciowe: oczekiwano ${stringifyPrimitive(issue2.values[0])}`;
-            return `Nieprawid\u0142owa opcja: oczekiwano jednej z warto\u015Bci ${joinValues(issue2.values, "|")}`;
+              return `Nieprawidłowe dane wejściowe: oczekiwano ${stringifyPrimitive(issue2.values[0])}`;
+            return `Nieprawidłowa opcja: oczekiwano jednej z wartości ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Za du\u017Ca warto\u015B\u0107: oczekiwano, \u017Ce ${issue2.origin ?? "warto\u015B\u0107"} b\u0119dzie mie\u0107 ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element\xF3w"}`;
+              return `Za duża wartość: oczekiwano, że ${issue2.origin ?? "wartość"} będzie mieć ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementów"}`;
             }
-            return `Zbyt du\u017C(y/a/e): oczekiwano, \u017Ce ${issue2.origin ?? "warto\u015B\u0107"} b\u0119dzie wynosi\u0107 ${adj}${issue2.maximum.toString()}`;
+            return `Zbyt duż(y/a/e): oczekiwano, że ${issue2.origin ?? "wartość"} będzie wynosić ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Za ma\u0142a warto\u015B\u0107: oczekiwano, \u017Ce ${issue2.origin ?? "warto\u015B\u0107"} b\u0119dzie mie\u0107 ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "element\xF3w"}`;
+              return `Za mała wartość: oczekiwano, że ${issue2.origin ?? "wartość"} będzie mieć ${adj}${issue2.minimum.toString()} ${sizing.unit ?? "elementów"}`;
             }
-            return `Zbyt ma\u0142(y/a/e): oczekiwano, \u017Ce ${issue2.origin ?? "warto\u015B\u0107"} b\u0119dzie wynosi\u0107 ${adj}${issue2.minimum.toString()}`;
+            return `Zbyt mał(y/a/e): oczekiwano, że ${issue2.origin ?? "wartość"} będzie wynosić ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Nieprawid\u0142owy ci\u0105g znak\xF3w: musi zaczyna\u0107 si\u0119 od "${_issue.prefix}"`;
+              return `Nieprawidłowy ciąg znaków: musi zaczynać się od "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Nieprawid\u0142owy ci\u0105g znak\xF3w: musi ko\u0144czy\u0107 si\u0119 na "${_issue.suffix}"`;
+              return `Nieprawidłowy ciąg znaków: musi kończyć się na "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Nieprawid\u0142owy ci\u0105g znak\xF3w: musi zawiera\u0107 "${_issue.includes}"`;
+              return `Nieprawidłowy ciąg znaków: musi zawierać "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Nieprawid\u0142owy ci\u0105g znak\xF3w: musi odpowiada\u0107 wzorcowi ${_issue.pattern}`;
-            return `Nieprawid\u0142ow(y/a/e) ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Nieprawidłowy ciąg znaków: musi odpowiadać wzorcowi ${_issue.pattern}`;
+            return `Nieprawidłow(y/a/e) ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Nieprawid\u0142owa liczba: musi by\u0107 wielokrotno\u015Bci\u0105 ${issue2.divisor}`;
+            return `Nieprawidłowa liczba: musi być wielokrotnością ${issue2.divisor}`;
           case "unrecognized_keys":
             return `Nierozpoznane klucze${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Nieprawid\u0142owy klucz w ${issue2.origin}`;
+            return `Nieprawidłowy klucz w ${issue2.origin}`;
           case "invalid_union":
-            return "Nieprawid\u0142owe dane wej\u015Bciowe";
+            return "Nieprawidłowe dane wejściowe";
           case "invalid_element":
-            return `Nieprawid\u0142owa warto\u015B\u0107 w ${issue2.origin}`;
+            return `Nieprawidłowa wartość w ${issue2.origin}`;
           default:
-            return `Nieprawid\u0142owe dane wej\u015Bciowe`;
+            return `Nieprawidłowe dane wejściowe`;
         }
       };
     }, "error");
@@ -6786,10 +6786,10 @@ var init_pt = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "n\xFAmero";
+            return Number.isNaN(data) ? "NaN" : "número";
           }
           case "object": {
             if (Array.isArray(data)) {
@@ -6803,11 +6803,11 @@ var init_pt = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "padr\xE3o",
-        email: "endere\xE7o de e-mail",
+        regex: "padrão",
+        email: "endereço de e-mail",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -6823,26 +6823,26 @@ var init_pt = __esm({
         datetime: "data e hora ISO",
         date: "data ISO",
         time: "hora ISO",
-        duration: "dura\xE7\xE3o ISO",
-        ipv4: "endere\xE7o IPv4",
-        ipv6: "endere\xE7o IPv6",
+        duration: "duração ISO",
+        ipv4: "endereço IPv4",
+        ipv6: "endereço IPv6",
         cidrv4: "faixa de IPv4",
         cidrv6: "faixa de IPv6",
         base64: "texto codificado em base64",
         base64url: "URL codificada em base64",
         json_string: "texto JSON",
-        e164: "n\xFAmero E.164",
+        e164: "número E.164",
         jwt: "JWT",
         template_literal: "entrada"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Tipo inv\xE1lido: esperado ${issue2.expected}, recebido ${parsedType4(issue2.input)}`;
+            return `Tipo inválido: esperado ${issue2.expected}, recebido ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Entrada inv\xE1lida: esperado ${stringifyPrimitive(issue2.values[0])}`;
-            return `Op\xE7\xE3o inv\xE1lida: esperada uma das ${joinValues(issue2.values, "|")}`;
+              return `Entrada inválida: esperado ${stringifyPrimitive(issue2.values[0])}`;
+            return `Opção inválida: esperada uma das ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
@@ -6861,27 +6861,27 @@ var init_pt = __esm({
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Texto inv\xE1lido: deve come\xE7ar com "${_issue.prefix}"`;
+              return `Texto inválido: deve começar com "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Texto inv\xE1lido: deve terminar com "${_issue.suffix}"`;
+              return `Texto inválido: deve terminar com "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Texto inv\xE1lido: deve incluir "${_issue.includes}"`;
+              return `Texto inválido: deve incluir "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Texto inv\xE1lido: deve corresponder ao padr\xE3o ${_issue.pattern}`;
-            return `${Nouns[_issue.format] ?? issue2.format} inv\xE1lido`;
+              return `Texto inválido: deve corresponder ao padrão ${_issue.pattern}`;
+            return `${Nouns[_issue.format] ?? issue2.format} inválido`;
           }
           case "not_multiple_of":
-            return `N\xFAmero inv\xE1lido: deve ser m\xFAltiplo de ${issue2.divisor}`;
+            return `Número inválido: deve ser múltiplo de ${issue2.divisor}`;
           case "unrecognized_keys":
             return `Chave${issue2.keys.length > 1 ? "s" : ""} desconhecida${issue2.keys.length > 1 ? "s" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Chave inv\xE1lida em ${issue2.origin}`;
+            return `Chave inválida em ${issue2.origin}`;
           case "invalid_union":
-            return "Entrada inv\xE1lida";
+            return "Entrada inválida";
           case "invalid_element":
-            return `Valor inv\xE1lido em ${issue2.origin}`;
+            return `Valor inválido em ${issue2.origin}`;
           default:
-            return `Campo inv\xE1lido`;
+            return `Campo inválido`;
         }
       };
     }, "error");
@@ -6919,35 +6919,35 @@ var init_ru = __esm({
       const Sizable = {
         string: {
           unit: {
-            one: "\u0441\u0438\u043C\u0432\u043E\u043B",
-            few: "\u0441\u0438\u043C\u0432\u043E\u043B\u0430",
-            many: "\u0441\u0438\u043C\u0432\u043E\u043B\u043E\u0432"
+            one: "символ",
+            few: "символа",
+            many: "символов"
           },
-          verb: "\u0438\u043C\u0435\u0442\u044C"
+          verb: "иметь"
         },
         file: {
           unit: {
-            one: "\u0431\u0430\u0439\u0442",
-            few: "\u0431\u0430\u0439\u0442\u0430",
-            many: "\u0431\u0430\u0439\u0442"
+            one: "байт",
+            few: "байта",
+            many: "байт"
           },
-          verb: "\u0438\u043C\u0435\u0442\u044C"
+          verb: "иметь"
         },
         array: {
           unit: {
-            one: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442",
-            few: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u0430",
-            many: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u043E\u0432"
+            one: "элемент",
+            few: "элемента",
+            many: "элементов"
           },
-          verb: "\u0438\u043C\u0435\u0442\u044C"
+          verb: "иметь"
         },
         set: {
           unit: {
-            one: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442",
-            few: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u0430",
-            many: "\u044D\u043B\u0435\u043C\u0435\u043D\u0442\u043E\u0432"
+            one: "элемент",
+            few: "элемента",
+            many: "элементов"
           },
-          verb: "\u0438\u043C\u0435\u0442\u044C"
+          verb: "иметь"
         }
       };
       function getSizing(origin) {
@@ -6955,14 +6955,14 @@ var init_ru = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0447\u0438\u0441\u043B\u043E";
+            return Number.isNaN(data) ? "NaN" : "число";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u043C\u0430\u0441\u0441\u0438\u0432";
+              return "массив";
             }
             if (data === null) {
               return "null";
@@ -6972,13 +6972,13 @@ var init_ru = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0432\u0432\u043E\u0434",
-        email: "email \u0430\u0434\u0440\u0435\u0441",
+        regex: "ввод",
+        email: "email адрес",
         url: "URL",
-        emoji: "\u044D\u043C\u043E\u0434\u0437\u0438",
+        emoji: "эмодзи",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -6989,38 +6989,38 @@ var init_ru = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO \u0434\u0430\u0442\u0430 \u0438 \u0432\u0440\u0435\u043C\u044F",
-        date: "ISO \u0434\u0430\u0442\u0430",
-        time: "ISO \u0432\u0440\u0435\u043C\u044F",
-        duration: "ISO \u0434\u043B\u0438\u0442\u0435\u043B\u044C\u043D\u043E\u0441\u0442\u044C",
-        ipv4: "IPv4 \u0430\u0434\u0440\u0435\u0441",
-        ipv6: "IPv6 \u0430\u0434\u0440\u0435\u0441",
-        cidrv4: "IPv4 \u0434\u0438\u0430\u043F\u0430\u0437\u043E\u043D",
-        cidrv6: "IPv6 \u0434\u0438\u0430\u043F\u0430\u0437\u043E\u043D",
-        base64: "\u0441\u0442\u0440\u043E\u043A\u0430 \u0432 \u0444\u043E\u0440\u043C\u0430\u0442\u0435 base64",
-        base64url: "\u0441\u0442\u0440\u043E\u043A\u0430 \u0432 \u0444\u043E\u0440\u043C\u0430\u0442\u0435 base64url",
-        json_string: "JSON \u0441\u0442\u0440\u043E\u043A\u0430",
-        e164: "\u043D\u043E\u043C\u0435\u0440 E.164",
+        datetime: "ISO дата и время",
+        date: "ISO дата",
+        time: "ISO время",
+        duration: "ISO длительность",
+        ipv4: "IPv4 адрес",
+        ipv6: "IPv6 адрес",
+        cidrv4: "IPv4 диапазон",
+        cidrv6: "IPv6 диапазон",
+        base64: "строка в формате base64",
+        base64url: "строка в формате base64url",
+        json_string: "JSON строка",
+        e164: "номер E.164",
         jwt: "JWT",
-        template_literal: "\u0432\u0432\u043E\u0434"
+        template_literal: "ввод"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0439 \u0432\u0432\u043E\u0434: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C ${issue2.expected}, \u043F\u043E\u043B\u0443\u0447\u0435\u043D\u043E ${parsedType4(issue2.input)}`;
+            return `Неверный ввод: ожидалось ${issue2.expected}, получено ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0439 \u0432\u0432\u043E\u0434: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0439 \u0432\u0430\u0440\u0438\u0430\u043D\u0442: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0434\u043D\u043E \u0438\u0437 ${joinValues(issue2.values, "|")}`;
+              return `Неверный ввод: ожидалось ${stringifyPrimitive(issue2.values[0])}`;
+            return `Неверный вариант: ожидалось одно из ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
               const maxValue = Number(issue2.maximum);
               const unit = getRussianPlural(maxValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u0431\u043E\u043B\u044C\u0448\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435"} \u0431\u0443\u0434\u0435\u0442 \u0438\u043C\u0435\u0442\u044C ${adj}${issue2.maximum.toString()} ${unit}`;
+              return `Слишком большое значение: ожидалось, что ${issue2.origin ?? "значение"} будет иметь ${adj}${issue2.maximum.toString()} ${unit}`;
             }
-            return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u0431\u043E\u043B\u044C\u0448\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435"} \u0431\u0443\u0434\u0435\u0442 ${adj}${issue2.maximum.toString()}`;
+            return `Слишком большое значение: ожидалось, что ${issue2.origin ?? "значение"} будет ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
@@ -7028,34 +7028,34 @@ var init_ru = __esm({
             if (sizing) {
               const minValue = Number(issue2.minimum);
               const unit = getRussianPlural(minValue, sizing.unit.one, sizing.unit.few, sizing.unit.many);
-              return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u0430\u043B\u0435\u043D\u044C\u043A\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin} \u0431\u0443\u0434\u0435\u0442 \u0438\u043C\u0435\u0442\u044C ${adj}${issue2.minimum.toString()} ${unit}`;
+              return `Слишком маленькое значение: ожидалось, что ${issue2.origin} будет иметь ${adj}${issue2.minimum.toString()} ${unit}`;
             }
-            return `\u0421\u043B\u0438\u0448\u043A\u043E\u043C \u043C\u0430\u043B\u0435\u043D\u044C\u043A\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435: \u043E\u0436\u0438\u0434\u0430\u043B\u043E\u0441\u044C, \u0447\u0442\u043E ${issue2.origin} \u0431\u0443\u0434\u0435\u0442 ${adj}${issue2.minimum.toString()}`;
+            return `Слишком маленькое значение: ожидалось, что ${issue2.origin} будет ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u041D\u0435\u0432\u0435\u0440\u043D\u0430\u044F \u0441\u0442\u0440\u043E\u043A\u0430: \u0434\u043E\u043B\u0436\u043D\u0430 \u043D\u0430\u0447\u0438\u043D\u0430\u0442\u044C\u0441\u044F \u0441 "${_issue.prefix}"`;
+              return `Неверная строка: должна начинаться с "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `\u041D\u0435\u0432\u0435\u0440\u043D\u0430\u044F \u0441\u0442\u0440\u043E\u043A\u0430: \u0434\u043E\u043B\u0436\u043D\u0430 \u0437\u0430\u043A\u0430\u043D\u0447\u0438\u0432\u0430\u0442\u044C\u0441\u044F \u043D\u0430 "${_issue.suffix}"`;
+              return `Неверная строка: должна заканчиваться на "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u041D\u0435\u0432\u0435\u0440\u043D\u0430\u044F \u0441\u0442\u0440\u043E\u043A\u0430: \u0434\u043E\u043B\u0436\u043D\u0430 \u0441\u043E\u0434\u0435\u0440\u0436\u0430\u0442\u044C "${_issue.includes}"`;
+              return `Неверная строка: должна содержать "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u041D\u0435\u0432\u0435\u0440\u043D\u0430\u044F \u0441\u0442\u0440\u043E\u043A\u0430: \u0434\u043E\u043B\u0436\u043D\u0430 \u0441\u043E\u043E\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u043E\u0432\u0430\u0442\u044C \u0448\u0430\u0431\u043B\u043E\u043D\u0443 ${_issue.pattern}`;
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0439 ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Неверная строка: должна соответствовать шаблону ${_issue.pattern}`;
+            return `Неверный ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u043E\u0435 \u0447\u0438\u0441\u043B\u043E: \u0434\u043E\u043B\u0436\u043D\u043E \u0431\u044B\u0442\u044C \u043A\u0440\u0430\u0442\u043D\u044B\u043C ${issue2.divisor}`;
+            return `Неверное число: должно быть кратным ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `\u041D\u0435\u0440\u0430\u0441\u043F\u043E\u0437\u043D\u0430\u043D\u043D${issue2.keys.length > 1 ? "\u044B\u0435" : "\u044B\u0439"} \u043A\u043B\u044E\u0447${issue2.keys.length > 1 ? "\u0438" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `Нераспознанн${issue2.keys.length > 1 ? "ые" : "ый"} ключ${issue2.keys.length > 1 ? "и" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0439 \u043A\u043B\u044E\u0447 \u0432 ${issue2.origin}`;
+            return `Неверный ключ в ${issue2.origin}`;
           case "invalid_union":
-            return "\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0435 \u0432\u0445\u043E\u0434\u043D\u044B\u0435 \u0434\u0430\u043D\u043D\u044B\u0435";
+            return "Неверные входные данные";
           case "invalid_element":
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435 \u0432 ${issue2.origin}`;
+            return `Неверное значение в ${issue2.origin}`;
           default:
-            return `\u041D\u0435\u0432\u0435\u0440\u043D\u044B\u0435 \u0432\u0445\u043E\u0434\u043D\u044B\u0435 \u0434\u0430\u043D\u043D\u044B\u0435`;
+            return `Неверные входные данные`;
         }
       };
     }, "error");
@@ -7085,10 +7085,10 @@ var init_sl = __esm({
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0161tevilo";
+            return Number.isNaN(data) ? "NaN" : "število";
           }
           case "object": {
             if (Array.isArray(data)) {
@@ -7102,11 +7102,11 @@ var init_sl = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
         regex: "vnos",
-        email: "e-po\u0161tni naslov",
+        email: "e-poštni naslov",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -7119,9 +7119,9 @@ var init_sl = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO datum in \u010Das",
+        datetime: "ISO datum in čas",
         date: "ISO datum",
-        time: "ISO \u010Das",
+        time: "ISO čas",
         duration: "ISO trajanje",
         ipv4: "IPv4 naslov",
         ipv6: "IPv6 naslov",
@@ -7130,40 +7130,40 @@ var init_sl = __esm({
         base64: "base64 kodiran niz",
         base64url: "base64url kodiran niz",
         json_string: "JSON niz",
-        e164: "E.164 \u0161tevilka",
+        e164: "E.164 številka",
         jwt: "JWT",
         template_literal: "vnos"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Neveljaven vnos: pri\u010Dakovano ${issue2.expected}, prejeto ${parsedType4(issue2.input)}`;
+            return `Neveljaven vnos: pričakovano ${issue2.expected}, prejeto ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Neveljaven vnos: pri\u010Dakovano ${stringifyPrimitive(issue2.values[0])}`;
-            return `Neveljavna mo\u017Enost: pri\u010Dakovano eno izmed ${joinValues(issue2.values, "|")}`;
+              return `Neveljaven vnos: pričakovano ${stringifyPrimitive(issue2.values[0])}`;
+            return `Neveljavna možnost: pričakovano eno izmed ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Preveliko: pri\u010Dakovano, da bo ${issue2.origin ?? "vrednost"} imelo ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementov"}`;
-            return `Preveliko: pri\u010Dakovano, da bo ${issue2.origin ?? "vrednost"} ${adj}${issue2.maximum.toString()}`;
+              return `Preveliko: pričakovano, da bo ${issue2.origin ?? "vrednost"} imelo ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "elementov"}`;
+            return `Preveliko: pričakovano, da bo ${issue2.origin ?? "vrednost"} ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Premajhno: pri\u010Dakovano, da bo ${issue2.origin} imelo ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Premajhno: pričakovano, da bo ${issue2.origin} imelo ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `Premajhno: pri\u010Dakovano, da bo ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+            return `Premajhno: pričakovano, da bo ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `Neveljaven niz: mora se za\u010Deti z "${_issue.prefix}"`;
+              return `Neveljaven niz: mora se začeti z "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `Neveljaven niz: mora se kon\u010Dati z "${_issue.suffix}"`;
+              return `Neveljaven niz: mora se končati z "${_issue.suffix}"`;
             if (_issue.format === "includes")
               return `Neveljaven niz: mora vsebovati "${_issue.includes}"`;
             if (_issue.format === "regex")
@@ -7171,11 +7171,11 @@ var init_sl = __esm({
             return `Neveljaven ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Neveljavno \u0161tevilo: mora biti ve\u010Dkratnik ${issue2.divisor}`;
+            return `Neveljavno število: mora biti večkratnik ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `Neprepoznan${issue2.keys.length > 1 ? "i klju\u010Di" : " klju\u010D"}: ${joinValues(issue2.keys, ", ")}`;
+            return `Neprepoznan${issue2.keys.length > 1 ? "i ključi" : " ključ"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Neveljaven klju\u010D v ${issue2.origin}`;
+            return `Neveljaven ključ v ${issue2.origin}`;
           case "invalid_union":
             return "Neveljaven vnos";
           case "invalid_element":
@@ -7203,16 +7203,16 @@ var init_sv = __esm({
       const Sizable = {
         string: { unit: "tecken", verb: "att ha" },
         file: { unit: "bytes", verb: "att ha" },
-        array: { unit: "objekt", verb: "att inneh\xE5lla" },
-        set: { unit: "objekt", verb: "att inneh\xE5lla" }
+        array: { unit: "objekt", verb: "att innehålla" },
+        set: { unit: "objekt", verb: "att innehålla" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "antal";
           }
@@ -7228,10 +7228,10 @@ var init_sv = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "regulj\xE4rt uttryck",
+        regex: "reguljärt uttryck",
         email: "e-postadress",
         url: "URL",
         emoji: "emoji",
@@ -7253,9 +7253,9 @@ var init_sv = __esm({
         ipv6: "IPv6-intervall",
         cidrv4: "IPv4-spektrum",
         cidrv6: "IPv6-spektrum",
-        base64: "base64-kodad str\xE4ng",
-        base64url: "base64url-kodad str\xE4ng",
-        json_string: "JSON-str\xE4ng",
+        base64: "base64-kodad sträng",
+        base64url: "base64url-kodad sträng",
+        json_string: "JSON-sträng",
         e164: "E.164-nummer",
         jwt: "JWT",
         template_literal: "mall-literal"
@@ -7263,50 +7263,50 @@ var init_sv = __esm({
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Ogiltig inmatning: f\xF6rv\xE4ntat ${issue2.expected}, fick ${parsedType4(issue2.input)}`;
+            return `Ogiltig inmatning: förväntat ${issue2.expected}, fick ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Ogiltig inmatning: f\xF6rv\xE4ntat ${stringifyPrimitive(issue2.values[0])}`;
-            return `Ogiltigt val: f\xF6rv\xE4ntade en av ${joinValues(issue2.values, "|")}`;
+              return `Ogiltig inmatning: förväntat ${stringifyPrimitive(issue2.values[0])}`;
+            return `Ogiltigt val: förväntade en av ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `F\xF6r stor(t): f\xF6rv\xE4ntade ${issue2.origin ?? "v\xE4rdet"} att ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
+              return `För stor(t): förväntade ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "element"}`;
             }
-            return `F\xF6r stor(t): f\xF6rv\xE4ntat ${issue2.origin ?? "v\xE4rdet"} att ha ${adj}${issue2.maximum.toString()}`;
+            return `För stor(t): förväntat ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `F\xF6r lite(t): f\xF6rv\xE4ntade ${issue2.origin ?? "v\xE4rdet"} att ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `För lite(t): förväntade ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `F\xF6r lite(t): f\xF6rv\xE4ntade ${issue2.origin ?? "v\xE4rdet"} att ha ${adj}${issue2.minimum.toString()}`;
+            return `För lite(t): förväntade ${issue2.origin ?? "värdet"} att ha ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `Ogiltig str\xE4ng: m\xE5ste b\xF6rja med "${_issue.prefix}"`;
+              return `Ogiltig sträng: måste börja med "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `Ogiltig str\xE4ng: m\xE5ste sluta med "${_issue.suffix}"`;
+              return `Ogiltig sträng: måste sluta med "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Ogiltig str\xE4ng: m\xE5ste inneh\xE5lla "${_issue.includes}"`;
+              return `Ogiltig sträng: måste innehålla "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Ogiltig str\xE4ng: m\xE5ste matcha m\xF6nstret "${_issue.pattern}"`;
+              return `Ogiltig sträng: måste matcha mönstret "${_issue.pattern}"`;
             return `Ogiltig(t) ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Ogiltigt tal: m\xE5ste vara en multipel av ${issue2.divisor}`;
+            return `Ogiltigt tal: måste vara en multipel av ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `${issue2.keys.length > 1 ? "Ok\xE4nda nycklar" : "Ok\xE4nd nyckel"}: ${joinValues(issue2.keys, ", ")}`;
+            return `${issue2.keys.length > 1 ? "Okända nycklar" : "Okänd nyckel"}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Ogiltig nyckel i ${issue2.origin ?? "v\xE4rdet"}`;
+            return `Ogiltig nyckel i ${issue2.origin ?? "värdet"}`;
           case "invalid_union":
             return "Ogiltig input";
           case "invalid_element":
-            return `Ogiltigt v\xE4rde i ${issue2.origin ?? "v\xE4rdet"}`;
+            return `Ogiltigt värde i ${issue2.origin ?? "värdet"}`;
           default:
             return `Ogiltig input`;
         }
@@ -7328,38 +7328,38 @@ var init_ta = __esm({
     init_util();
     error32 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u0B8E\u0BB4\u0BC1\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
-        file: { unit: "\u0BAA\u0BC8\u0B9F\u0BCD\u0B9F\u0BC1\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
-        array: { unit: "\u0B89\u0BB1\u0BC1\u0BAA\u0BCD\u0BAA\u0BC1\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
-        set: { unit: "\u0B89\u0BB1\u0BC1\u0BAA\u0BCD\u0BAA\u0BC1\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" }
+        string: { unit: "எழுத்துக்கள்", verb: "கொண்டிருக்க வேண்டும்" },
+        file: { unit: "பைட்டுகள்", verb: "கொண்டிருக்க வேண்டும்" },
+        array: { unit: "உறுப்புகள்", verb: "கொண்டிருக்க வேண்டும்" },
+        set: { unit: "உறுப்புகள்", verb: "கொண்டிருக்க வேண்டும்" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "\u0B8E\u0BA3\u0BCD \u0B85\u0BB2\u0BCD\u0BB2\u0BBE\u0BA4\u0BA4\u0BC1" : "\u0B8E\u0BA3\u0BCD";
+            return Number.isNaN(data) ? "எண் அல்லாதது" : "எண்";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u0B85\u0BA3\u0BBF";
+              return "அணி";
             }
             if (data === null) {
-              return "\u0BB5\u0BC6\u0BB1\u0BC1\u0BAE\u0BC8";
+              return "வெறுமை";
             }
             if (Object.getPrototypeOf(data) !== Object.prototype && data.constructor) {
               return data.constructor.name;
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0B89\u0BB3\u0BCD\u0BB3\u0BC0\u0B9F\u0BC1",
-        email: "\u0BAE\u0BBF\u0BA9\u0BCD\u0BA9\u0B9E\u0BCD\u0B9A\u0BB2\u0BCD \u0BAE\u0BC1\u0B95\u0BB5\u0BB0\u0BBF",
+        regex: "உள்ளீடு",
+        email: "மின்னஞ்சல் முகவரி",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -7372,69 +7372,69 @@ var init_ta = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO \u0BA4\u0BC7\u0BA4\u0BBF \u0BA8\u0BC7\u0BB0\u0BAE\u0BCD",
-        date: "ISO \u0BA4\u0BC7\u0BA4\u0BBF",
-        time: "ISO \u0BA8\u0BC7\u0BB0\u0BAE\u0BCD",
-        duration: "ISO \u0B95\u0BBE\u0BB2 \u0B85\u0BB3\u0BB5\u0BC1",
-        ipv4: "IPv4 \u0BAE\u0BC1\u0B95\u0BB5\u0BB0\u0BBF",
-        ipv6: "IPv6 \u0BAE\u0BC1\u0B95\u0BB5\u0BB0\u0BBF",
-        cidrv4: "IPv4 \u0BB5\u0BB0\u0BAE\u0BCD\u0BAA\u0BC1",
-        cidrv6: "IPv6 \u0BB5\u0BB0\u0BAE\u0BCD\u0BAA\u0BC1",
-        base64: "base64-encoded \u0B9A\u0BB0\u0BAE\u0BCD",
-        base64url: "base64url-encoded \u0B9A\u0BB0\u0BAE\u0BCD",
-        json_string: "JSON \u0B9A\u0BB0\u0BAE\u0BCD",
-        e164: "E.164 \u0B8E\u0BA3\u0BCD",
+        datetime: "ISO தேதி நேரம்",
+        date: "ISO தேதி",
+        time: "ISO நேரம்",
+        duration: "ISO கால அளவு",
+        ipv4: "IPv4 முகவரி",
+        ipv6: "IPv6 முகவரி",
+        cidrv4: "IPv4 வரம்பு",
+        cidrv6: "IPv6 வரம்பு",
+        base64: "base64-encoded சரம்",
+        base64url: "base64url-encoded சரம்",
+        json_string: "JSON சரம்",
+        e164: "E.164 எண்",
         jwt: "JWT",
         template_literal: "input"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B89\u0BB3\u0BCD\u0BB3\u0BC0\u0B9F\u0BC1: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${issue2.expected}, \u0BAA\u0BC6\u0BB1\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${parsedType4(issue2.input)}`;
+            return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது ${issue2.expected}, பெறப்பட்டது ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B89\u0BB3\u0BCD\u0BB3\u0BC0\u0B9F\u0BC1: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0BB5\u0BBF\u0BB0\u0BC1\u0BAA\u0BCD\u0BAA\u0BAE\u0BCD: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${joinValues(issue2.values, "|")} \u0B87\u0BB2\u0BCD \u0B92\u0BA9\u0BCD\u0BB1\u0BC1`;
+              return `தவறான உள்ளீடு: எதிர்பார்க்கப்பட்டது ${stringifyPrimitive(issue2.values[0])}`;
+            return `தவறான விருப்பம்: எதிர்பார்க்கப்பட்டது ${joinValues(issue2.values, "|")} இல் ஒன்று`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0BAE\u0BBF\u0B95 \u0BAA\u0BC6\u0BB0\u0BBF\u0BAF\u0BA4\u0BC1: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${issue2.origin ?? "\u0BAE\u0BA4\u0BBF\u0BAA\u0BCD\u0BAA\u0BC1"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u0B89\u0BB1\u0BC1\u0BAA\u0BCD\u0BAA\u0BC1\u0B95\u0BB3\u0BCD"} \u0B86\u0B95 \u0B87\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+              return `மிக பெரியது: எதிர்பார்க்கப்பட்டது ${issue2.origin ?? "மதிப்பு"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "உறுப்புகள்"} ஆக இருக்க வேண்டும்`;
             }
-            return `\u0BAE\u0BBF\u0B95 \u0BAA\u0BC6\u0BB0\u0BBF\u0BAF\u0BA4\u0BC1: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${issue2.origin ?? "\u0BAE\u0BA4\u0BBF\u0BAA\u0BCD\u0BAA\u0BC1"} ${adj}${issue2.maximum.toString()} \u0B86\u0B95 \u0B87\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+            return `மிக பெரியது: எதிர்பார்க்கப்பட்டது ${issue2.origin ?? "மதிப்பு"} ${adj}${issue2.maximum.toString()} ஆக இருக்க வேண்டும்`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0BAE\u0BBF\u0B95\u0B9A\u0BCD \u0B9A\u0BBF\u0BB1\u0BBF\u0BAF\u0BA4\u0BC1: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} \u0B86\u0B95 \u0B87\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+              return `மிகச் சிறியது: எதிர்பார்க்கப்பட்டது ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit} ஆக இருக்க வேண்டும்`;
             }
-            return `\u0BAE\u0BBF\u0B95\u0B9A\u0BCD \u0B9A\u0BBF\u0BB1\u0BBF\u0BAF\u0BA4\u0BC1: \u0B8E\u0BA4\u0BBF\u0BB0\u0BCD\u0BAA\u0BBE\u0BB0\u0BCD\u0B95\u0BCD\u0B95\u0BAA\u0BCD\u0BAA\u0B9F\u0BCD\u0B9F\u0BA4\u0BC1 ${issue2.origin} ${adj}${issue2.minimum.toString()} \u0B86\u0B95 \u0B87\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+            return `மிகச் சிறியது: எதிர்பார்க்கப்பட்டது ${issue2.origin} ${adj}${issue2.minimum.toString()} ஆக இருக்க வேண்டும்`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B9A\u0BB0\u0BAE\u0BCD: "${_issue.prefix}" \u0B87\u0BB2\u0BCD \u0BA4\u0BCA\u0B9F\u0B99\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+              return `தவறான சரம்: "${_issue.prefix}" இல் தொடங்க வேண்டும்`;
             if (_issue.format === "ends_with")
-              return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B9A\u0BB0\u0BAE\u0BCD: "${_issue.suffix}" \u0B87\u0BB2\u0BCD \u0BAE\u0BC1\u0B9F\u0BBF\u0BB5\u0B9F\u0BC8\u0BAF \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+              return `தவறான சரம்: "${_issue.suffix}" இல் முடிவடைய வேண்டும்`;
             if (_issue.format === "includes")
-              return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B9A\u0BB0\u0BAE\u0BCD: "${_issue.includes}" \u0B90 \u0B89\u0BB3\u0BCD\u0BB3\u0B9F\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+              return `தவறான சரம்: "${_issue.includes}" ஐ உள்ளடக்க வேண்டும்`;
             if (_issue.format === "regex")
-              return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B9A\u0BB0\u0BAE\u0BCD: ${_issue.pattern} \u0BAE\u0BC1\u0BB1\u0BC8\u0BAA\u0BBE\u0B9F\u0BCD\u0B9F\u0BC1\u0B9F\u0BA9\u0BCD \u0BAA\u0BCA\u0BB0\u0BC1\u0BA8\u0BCD\u0BA4 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
-            return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 ${Nouns[_issue.format] ?? issue2.format}`;
+              return `தவறான சரம்: ${_issue.pattern} முறைபாட்டுடன் பொருந்த வேண்டும்`;
+            return `தவறான ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B8E\u0BA3\u0BCD: ${issue2.divisor} \u0B87\u0BA9\u0BCD \u0BAA\u0BB2\u0BAE\u0BBE\u0B95 \u0B87\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD`;
+            return `தவறான எண்: ${issue2.divisor} இன் பலமாக இருக்க வேண்டும்`;
           case "unrecognized_keys":
-            return `\u0B85\u0B9F\u0BC8\u0BAF\u0BBE\u0BB3\u0BAE\u0BCD \u0BA4\u0BC6\u0BB0\u0BBF\u0BAF\u0BBE\u0BA4 \u0BB5\u0BBF\u0B9A\u0BC8${issue2.keys.length > 1 ? "\u0B95\u0BB3\u0BCD" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `அடையாளம் தெரியாத விசை${issue2.keys.length > 1 ? "கள்" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `${issue2.origin} \u0B87\u0BB2\u0BCD \u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0BB5\u0BBF\u0B9A\u0BC8`;
+            return `${issue2.origin} இல் தவறான விசை`;
           case "invalid_union":
-            return "\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B89\u0BB3\u0BCD\u0BB3\u0BC0\u0B9F\u0BC1";
+            return "தவறான உள்ளீடு";
           case "invalid_element":
-            return `${issue2.origin} \u0B87\u0BB2\u0BCD \u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0BAE\u0BA4\u0BBF\u0BAA\u0BCD\u0BAA\u0BC1`;
+            return `${issue2.origin} இல் தவறான மதிப்பு`;
           default:
-            return `\u0BA4\u0BB5\u0BB1\u0BBE\u0BA9 \u0B89\u0BB3\u0BCD\u0BB3\u0BC0\u0B9F\u0BC1`;
+            return `தவறான உள்ளீடு`;
         }
       };
     }, "error");
@@ -7454,40 +7454,40 @@ var init_th = __esm({
     init_util();
     error33 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
-        file: { unit: "\u0E44\u0E1A\u0E15\u0E4C", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
-        array: { unit: "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
-        set: { unit: "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" }
+        string: { unit: "ตัวอักษร", verb: "ควรมี" },
+        file: { unit: "ไบต์", verb: "ควรมี" },
+        array: { unit: "รายการ", verb: "ควรมี" },
+        set: { unit: "รายการ", verb: "ควรมี" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "\u0E44\u0E21\u0E48\u0E43\u0E0A\u0E48\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02 (NaN)" : "\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02";
+            return Number.isNaN(data) ? "ไม่ใช่ตัวเลข (NaN)" : "ตัวเลข";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u0E2D\u0E32\u0E23\u0E4C\u0E40\u0E23\u0E22\u0E4C (Array)";
+              return "อาร์เรย์ (Array)";
             }
             if (data === null) {
-              return "\u0E44\u0E21\u0E48\u0E21\u0E35\u0E04\u0E48\u0E32 (null)";
+              return "ไม่มีค่า (null)";
             }
             if (Object.getPrototypeOf(data) !== Object.prototype && data.constructor) {
               return data.constructor.name;
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1B\u0E49\u0E2D\u0E19",
-        email: "\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48\u0E2D\u0E35\u0E40\u0E21\u0E25",
+        regex: "ข้อมูลที่ป้อน",
+        email: "ที่อยู่อีเมล",
         url: "URL",
-        emoji: "\u0E2D\u0E34\u0E42\u0E21\u0E08\u0E34",
+        emoji: "อิโมจิ",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -7498,69 +7498,69 @@ var init_th = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E40\u0E27\u0E25\u0E32\u0E41\u0E1A\u0E1A ISO",
-        date: "\u0E27\u0E31\u0E19\u0E17\u0E35\u0E48\u0E41\u0E1A\u0E1A ISO",
-        time: "\u0E40\u0E27\u0E25\u0E32\u0E41\u0E1A\u0E1A ISO",
-        duration: "\u0E0A\u0E48\u0E27\u0E07\u0E40\u0E27\u0E25\u0E32\u0E41\u0E1A\u0E1A ISO",
-        ipv4: "\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48 IPv4",
-        ipv6: "\u0E17\u0E35\u0E48\u0E2D\u0E22\u0E39\u0E48 IPv6",
-        cidrv4: "\u0E0A\u0E48\u0E27\u0E07 IP \u0E41\u0E1A\u0E1A IPv4",
-        cidrv6: "\u0E0A\u0E48\u0E27\u0E07 IP \u0E41\u0E1A\u0E1A IPv6",
-        base64: "\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E41\u0E1A\u0E1A Base64",
-        base64url: "\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E41\u0E1A\u0E1A Base64 \u0E2A\u0E33\u0E2B\u0E23\u0E31\u0E1A URL",
-        json_string: "\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E41\u0E1A\u0E1A JSON",
-        e164: "\u0E40\u0E1A\u0E2D\u0E23\u0E4C\u0E42\u0E17\u0E23\u0E28\u0E31\u0E1E\u0E17\u0E4C\u0E23\u0E30\u0E2B\u0E27\u0E48\u0E32\u0E07\u0E1B\u0E23\u0E30\u0E40\u0E17\u0E28 (E.164)",
-        jwt: "\u0E42\u0E17\u0E40\u0E04\u0E19 JWT",
-        template_literal: "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E17\u0E35\u0E48\u0E1B\u0E49\u0E2D\u0E19"
+        datetime: "วันที่เวลาแบบ ISO",
+        date: "วันที่แบบ ISO",
+        time: "เวลาแบบ ISO",
+        duration: "ช่วงเวลาแบบ ISO",
+        ipv4: "ที่อยู่ IPv4",
+        ipv6: "ที่อยู่ IPv6",
+        cidrv4: "ช่วง IP แบบ IPv4",
+        cidrv6: "ช่วง IP แบบ IPv6",
+        base64: "ข้อความแบบ Base64",
+        base64url: "ข้อความแบบ Base64 สำหรับ URL",
+        json_string: "ข้อความแบบ JSON",
+        e164: "เบอร์โทรศัพท์ระหว่างประเทศ (E.164)",
+        jwt: "โทเคน JWT",
+        template_literal: "ข้อมูลที่ป้อน"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0E1B\u0E23\u0E30\u0E40\u0E20\u0E17\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E04\u0E27\u0E23\u0E40\u0E1B\u0E47\u0E19 ${issue2.expected} \u0E41\u0E15\u0E48\u0E44\u0E14\u0E49\u0E23\u0E31\u0E1A ${parsedType4(issue2.input)}`;
+            return `ประเภทข้อมูลไม่ถูกต้อง: ควรเป็น ${issue2.expected} แต่ได้รับ ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u0E04\u0E48\u0E32\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E04\u0E27\u0E23\u0E40\u0E1B\u0E47\u0E19 ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u0E15\u0E31\u0E27\u0E40\u0E25\u0E37\u0E2D\u0E01\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E04\u0E27\u0E23\u0E40\u0E1B\u0E47\u0E19\u0E2B\u0E19\u0E36\u0E48\u0E07\u0E43\u0E19 ${joinValues(issue2.values, "|")}`;
+              return `ค่าไม่ถูกต้อง: ควรเป็น ${stringifyPrimitive(issue2.values[0])}`;
+            return `ตัวเลือกไม่ถูกต้อง: ควรเป็นหนึ่งใน ${joinValues(issue2.values, "|")}`;
           case "too_big": {
-            const adj = issue2.inclusive ? "\u0E44\u0E21\u0E48\u0E40\u0E01\u0E34\u0E19" : "\u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32";
+            const adj = issue2.inclusive ? "ไม่เกิน" : "น้อยกว่า";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u0E40\u0E01\u0E34\u0E19\u0E01\u0E33\u0E2B\u0E19\u0E14: ${issue2.origin ?? "\u0E04\u0E48\u0E32"} \u0E04\u0E27\u0E23\u0E21\u0E35${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "\u0E23\u0E32\u0E22\u0E01\u0E32\u0E23"}`;
-            return `\u0E40\u0E01\u0E34\u0E19\u0E01\u0E33\u0E2B\u0E19\u0E14: ${issue2.origin ?? "\u0E04\u0E48\u0E32"} \u0E04\u0E27\u0E23\u0E21\u0E35${adj} ${issue2.maximum.toString()}`;
+              return `เกินกำหนด: ${issue2.origin ?? "ค่า"} ควรมี${adj} ${issue2.maximum.toString()} ${sizing.unit ?? "รายการ"}`;
+            return `เกินกำหนด: ${issue2.origin ?? "ค่า"} ควรมี${adj} ${issue2.maximum.toString()}`;
           }
           case "too_small": {
-            const adj = issue2.inclusive ? "\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E19\u0E49\u0E2D\u0E22" : "\u0E21\u0E32\u0E01\u0E01\u0E27\u0E48\u0E32";
+            const adj = issue2.inclusive ? "อย่างน้อย" : "มากกว่า";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32\u0E01\u0E33\u0E2B\u0E19\u0E14: ${issue2.origin} \u0E04\u0E27\u0E23\u0E21\u0E35${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
+              return `น้อยกว่ากำหนด: ${issue2.origin} ควรมี${adj} ${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u0E19\u0E49\u0E2D\u0E22\u0E01\u0E27\u0E48\u0E32\u0E01\u0E33\u0E2B\u0E19\u0E14: ${issue2.origin} \u0E04\u0E27\u0E23\u0E21\u0E35${adj} ${issue2.minimum.toString()}`;
+            return `น้อยกว่ากำหนด: ${issue2.origin} ควรมี${adj} ${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E15\u0E49\u0E2D\u0E07\u0E02\u0E36\u0E49\u0E19\u0E15\u0E49\u0E19\u0E14\u0E49\u0E27\u0E22 "${_issue.prefix}"`;
+              return `รูปแบบไม่ถูกต้อง: ข้อความต้องขึ้นต้นด้วย "${_issue.prefix}"`;
             }
             if (_issue.format === "ends_with")
-              return `\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E15\u0E49\u0E2D\u0E07\u0E25\u0E07\u0E17\u0E49\u0E32\u0E22\u0E14\u0E49\u0E27\u0E22 "${_issue.suffix}"`;
+              return `รูปแบบไม่ถูกต้อง: ข้อความต้องลงท้ายด้วย "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21\u0E15\u0E49\u0E2D\u0E07\u0E21\u0E35 "${_issue.includes}" \u0E2D\u0E22\u0E39\u0E48\u0E43\u0E19\u0E02\u0E49\u0E2D\u0E04\u0E27\u0E32\u0E21`;
+              return `รูปแบบไม่ถูกต้อง: ข้อความต้องมี "${_issue.includes}" อยู่ในข้อความ`;
             if (_issue.format === "regex")
-              return `\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E15\u0E49\u0E2D\u0E07\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E17\u0E35\u0E48\u0E01\u0E33\u0E2B\u0E19\u0E14 ${_issue.pattern}`;
-            return `\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: ${Nouns[_issue.format] ?? issue2.format}`;
+              return `รูปแบบไม่ถูกต้อง: ต้องตรงกับรูปแบบที่กำหนด ${_issue.pattern}`;
+            return `รูปแบบไม่ถูกต้อง: ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u0E15\u0E31\u0E27\u0E40\u0E25\u0E02\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E15\u0E49\u0E2D\u0E07\u0E40\u0E1B\u0E47\u0E19\u0E08\u0E33\u0E19\u0E27\u0E19\u0E17\u0E35\u0E48\u0E2B\u0E32\u0E23\u0E14\u0E49\u0E27\u0E22 ${issue2.divisor} \u0E44\u0E14\u0E49\u0E25\u0E07\u0E15\u0E31\u0E27`;
+            return `ตัวเลขไม่ถูกต้อง: ต้องเป็นจำนวนที่หารด้วย ${issue2.divisor} ได้ลงตัว`;
           case "unrecognized_keys":
-            return `\u0E1E\u0E1A\u0E04\u0E35\u0E22\u0E4C\u0E17\u0E35\u0E48\u0E44\u0E21\u0E48\u0E23\u0E39\u0E49\u0E08\u0E31\u0E01: ${joinValues(issue2.keys, ", ")}`;
+            return `พบคีย์ที่ไม่รู้จัก: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u0E04\u0E35\u0E22\u0E4C\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E43\u0E19 ${issue2.origin}`;
+            return `คีย์ไม่ถูกต้องใน ${issue2.origin}`;
           case "invalid_union":
-            return "\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07: \u0E44\u0E21\u0E48\u0E15\u0E23\u0E07\u0E01\u0E31\u0E1A\u0E23\u0E39\u0E1B\u0E41\u0E1A\u0E1A\u0E22\u0E39\u0E40\u0E19\u0E35\u0E22\u0E19\u0E17\u0E35\u0E48\u0E01\u0E33\u0E2B\u0E19\u0E14\u0E44\u0E27\u0E49";
+            return "ข้อมูลไม่ถูกต้อง: ไม่ตรงกับรูปแบบยูเนียนที่กำหนดไว้";
           case "invalid_element":
-            return `\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07\u0E43\u0E19 ${issue2.origin}`;
+            return `ข้อมูลไม่ถูกต้องใน ${issue2.origin}`;
           default:
-            return `\u0E02\u0E49\u0E2D\u0E21\u0E39\u0E25\u0E44\u0E21\u0E48\u0E16\u0E39\u0E01\u0E15\u0E49\u0E2D\u0E07`;
+            return `ข้อมูลไม่ถูกต้อง`;
         }
       };
     }, "error");
@@ -7579,8 +7579,8 @@ var init_tr = __esm({
   "../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v4/locales/tr.js"() {
     init_util();
     parsedType3 = /* @__PURE__ */ __name((data) => {
-      const t = typeof data;
-      switch (t) {
+      const t2 = typeof data;
+      switch (t2) {
         case "number": {
           return Number.isNaN(data) ? "NaN" : "number";
         }
@@ -7596,14 +7596,14 @@ var init_tr = __esm({
           }
         }
       }
-      return t;
+      return t2;
     }, "parsedType");
     error34 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "karakter", verb: "olmal\u0131" },
-        file: { unit: "bayt", verb: "olmal\u0131" },
-        array: { unit: "\xF6\u011Fe", verb: "olmal\u0131" },
-        set: { unit: "\xF6\u011Fe", verb: "olmal\u0131" }
+        string: { unit: "karakter", verb: "olmalı" },
+        file: { unit: "bayt", verb: "olmalı" },
+        array: { unit: "öğe", verb: "olmalı" },
+        set: { unit: "öğe", verb: "olmalı" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
@@ -7627,64 +7627,64 @@ var init_tr = __esm({
         datetime: "ISO tarih ve saat",
         date: "ISO tarih",
         time: "ISO saat",
-        duration: "ISO s\xFCre",
+        duration: "ISO süre",
         ipv4: "IPv4 adresi",
         ipv6: "IPv6 adresi",
-        cidrv4: "IPv4 aral\u0131\u011F\u0131",
-        cidrv6: "IPv6 aral\u0131\u011F\u0131",
-        base64: "base64 ile \u015Fifrelenmi\u015F metin",
-        base64url: "base64url ile \u015Fifrelenmi\u015F metin",
+        cidrv4: "IPv4 aralığı",
+        cidrv6: "IPv6 aralığı",
+        base64: "base64 ile şifrelenmiş metin",
+        base64url: "base64url ile şifrelenmiş metin",
         json_string: "JSON dizesi",
-        e164: "E.164 say\u0131s\u0131",
+        e164: "E.164 sayısı",
         jwt: "JWT",
-        template_literal: "\u015Eablon dizesi"
+        template_literal: "Şablon dizesi"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `Ge\xE7ersiz de\u011Fer: beklenen ${issue2.expected}, al\u0131nan ${parsedType3(issue2.input)}`;
+            return `Geçersiz değer: beklenen ${issue2.expected}, alınan ${parsedType3(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `Ge\xE7ersiz de\u011Fer: beklenen ${stringifyPrimitive(issue2.values[0])}`;
-            return `Ge\xE7ersiz se\xE7enek: a\u015Fa\u011F\u0131dakilerden biri olmal\u0131: ${joinValues(issue2.values, "|")}`;
+              return `Geçersiz değer: beklenen ${stringifyPrimitive(issue2.values[0])}`;
+            return `Geçersiz seçenek: aşağıdakilerden biri olmalı: ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\xC7ok b\xFCy\xFCk: beklenen ${issue2.origin ?? "de\u011Fer"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\xF6\u011Fe"}`;
-            return `\xC7ok b\xFCy\xFCk: beklenen ${issue2.origin ?? "de\u011Fer"} ${adj}${issue2.maximum.toString()}`;
+              return `Çok büyük: beklenen ${issue2.origin ?? "değer"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "öğe"}`;
+            return `Çok büyük: beklenen ${issue2.origin ?? "değer"} ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\xC7ok k\xFC\xE7\xFCk: beklenen ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
-            return `\xC7ok k\xFC\xE7\xFCk: beklenen ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+              return `Çok küçük: beklenen ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+            return `Çok küçük: beklenen ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Ge\xE7ersiz metin: "${_issue.prefix}" ile ba\u015Flamal\u0131`;
+              return `Geçersiz metin: "${_issue.prefix}" ile başlamalı`;
             if (_issue.format === "ends_with")
-              return `Ge\xE7ersiz metin: "${_issue.suffix}" ile bitmeli`;
+              return `Geçersiz metin: "${_issue.suffix}" ile bitmeli`;
             if (_issue.format === "includes")
-              return `Ge\xE7ersiz metin: "${_issue.includes}" i\xE7ermeli`;
+              return `Geçersiz metin: "${_issue.includes}" içermeli`;
             if (_issue.format === "regex")
-              return `Ge\xE7ersiz metin: ${_issue.pattern} desenine uymal\u0131`;
-            return `Ge\xE7ersiz ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Geçersiz metin: ${_issue.pattern} desenine uymalı`;
+            return `Geçersiz ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `Ge\xE7ersiz say\u0131: ${issue2.divisor} ile tam b\xF6l\xFCnebilmeli`;
+            return `Geçersiz sayı: ${issue2.divisor} ile tam bölünebilmeli`;
           case "unrecognized_keys":
-            return `Tan\u0131nmayan anahtar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `Tanınmayan anahtar${issue2.keys.length > 1 ? "lar" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `${issue2.origin} i\xE7inde ge\xE7ersiz anahtar`;
+            return `${issue2.origin} içinde geçersiz anahtar`;
           case "invalid_union":
-            return "Ge\xE7ersiz de\u011Fer";
+            return "Geçersiz değer";
           case "invalid_element":
-            return `${issue2.origin} i\xE7inde ge\xE7ersiz de\u011Fer`;
+            return `${issue2.origin} içinde geçersiz değer`;
           default:
-            return `Ge\xE7ersiz de\u011Fer`;
+            return `Geçersiz değer`;
         }
       };
     }, "error");
@@ -7704,24 +7704,24 @@ var init_ua = __esm({
     init_util();
     error35 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
-        file: { unit: "\u0431\u0430\u0439\u0442\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
-        array: { unit: "\u0435\u043B\u0435\u043C\u0435\u043D\u0442\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
-        set: { unit: "\u0435\u043B\u0435\u043C\u0435\u043D\u0442\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" }
+        string: { unit: "символів", verb: "матиме" },
+        file: { unit: "байтів", verb: "матиме" },
+        array: { unit: "елементів", verb: "матиме" },
+        set: { unit: "елементів", verb: "матиме" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0447\u0438\u0441\u043B\u043E";
+            return Number.isNaN(data) ? "NaN" : "число";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u043C\u0430\u0441\u0438\u0432";
+              return "масив";
             }
             if (data === null) {
               return "null";
@@ -7731,13 +7731,13 @@ var init_ua = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0432\u0445\u0456\u0434\u043D\u0456 \u0434\u0430\u043D\u0456",
-        email: "\u0430\u0434\u0440\u0435\u0441\u0430 \u0435\u043B\u0435\u043A\u0442\u0440\u043E\u043D\u043D\u043E\u0457 \u043F\u043E\u0448\u0442\u0438",
+        regex: "вхідні дані",
+        email: "адреса електронної пошти",
         url: "URL",
-        emoji: "\u0435\u043C\u043E\u0434\u0437\u0456",
+        emoji: "емодзі",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -7748,69 +7748,69 @@ var init_ua = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "\u0434\u0430\u0442\u0430 \u0442\u0430 \u0447\u0430\u0441 ISO",
-        date: "\u0434\u0430\u0442\u0430 ISO",
-        time: "\u0447\u0430\u0441 ISO",
-        duration: "\u0442\u0440\u0438\u0432\u0430\u043B\u0456\u0441\u0442\u044C ISO",
-        ipv4: "\u0430\u0434\u0440\u0435\u0441\u0430 IPv4",
-        ipv6: "\u0430\u0434\u0440\u0435\u0441\u0430 IPv6",
-        cidrv4: "\u0434\u0456\u0430\u043F\u0430\u0437\u043E\u043D IPv4",
-        cidrv6: "\u0434\u0456\u0430\u043F\u0430\u0437\u043E\u043D IPv6",
-        base64: "\u0440\u044F\u0434\u043E\u043A \u0443 \u043A\u043E\u0434\u0443\u0432\u0430\u043D\u043D\u0456 base64",
-        base64url: "\u0440\u044F\u0434\u043E\u043A \u0443 \u043A\u043E\u0434\u0443\u0432\u0430\u043D\u043D\u0456 base64url",
-        json_string: "\u0440\u044F\u0434\u043E\u043A JSON",
-        e164: "\u043D\u043E\u043C\u0435\u0440 E.164",
+        datetime: "дата та час ISO",
+        date: "дата ISO",
+        time: "час ISO",
+        duration: "тривалість ISO",
+        ipv4: "адреса IPv4",
+        ipv6: "адреса IPv6",
+        cidrv4: "діапазон IPv4",
+        cidrv6: "діапазон IPv6",
+        base64: "рядок у кодуванні base64",
+        base64url: "рядок у кодуванні base64url",
+        json_string: "рядок JSON",
+        e164: "номер E.164",
         jwt: "JWT",
-        template_literal: "\u0432\u0445\u0456\u0434\u043D\u0456 \u0434\u0430\u043D\u0456"
+        template_literal: "вхідні дані"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0456 \u0432\u0445\u0456\u0434\u043D\u0456 \u0434\u0430\u043D\u0456: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F ${issue2.expected}, \u043E\u0442\u0440\u0438\u043C\u0430\u043D\u043E ${parsedType4(issue2.input)}`;
+            return `Неправильні вхідні дані: очікується ${issue2.expected}, отримано ${parsedType4(issue2.input)}`;
           // return `Неправильні вхідні дані: очікується ${issue.expected}, отримано ${util.getParsedType(issue.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0456 \u0432\u0445\u0456\u0434\u043D\u0456 \u0434\u0430\u043D\u0456: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0430 \u043E\u043F\u0446\u0456\u044F: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F \u043E\u0434\u043D\u0435 \u0437 ${joinValues(issue2.values, "|")}`;
+              return `Неправильні вхідні дані: очікується ${stringifyPrimitive(issue2.values[0])}`;
+            return `Неправильна опція: очікується одне з ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u0417\u0430\u043D\u0430\u0434\u0442\u043E \u0432\u0435\u043B\u0438\u043A\u0435: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F, \u0449\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u043D\u044F"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u0435\u043B\u0435\u043C\u0435\u043D\u0442\u0456\u0432"}`;
-            return `\u0417\u0430\u043D\u0430\u0434\u0442\u043E \u0432\u0435\u043B\u0438\u043A\u0435: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F, \u0449\u043E ${issue2.origin ?? "\u0437\u043D\u0430\u0447\u0435\u043D\u043D\u044F"} \u0431\u0443\u0434\u0435 ${adj}${issue2.maximum.toString()}`;
+              return `Занадто велике: очікується, що ${issue2.origin ?? "значення"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "елементів"}`;
+            return `Занадто велике: очікується, що ${issue2.origin ?? "значення"} буде ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0417\u0430\u043D\u0430\u0434\u0442\u043E \u043C\u0430\u043B\u0435: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F, \u0449\u043E ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Занадто мале: очікується, що ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u0417\u0430\u043D\u0430\u0434\u0442\u043E \u043C\u0430\u043B\u0435: \u043E\u0447\u0456\u043A\u0443\u0454\u0442\u044C\u0441\u044F, \u0449\u043E ${issue2.origin} \u0431\u0443\u0434\u0435 ${adj}${issue2.minimum.toString()}`;
+            return `Занадто мале: очікується, що ${issue2.origin} буде ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0438\u0439 \u0440\u044F\u0434\u043E\u043A: \u043F\u043E\u0432\u0438\u043D\u0435\u043D \u043F\u043E\u0447\u0438\u043D\u0430\u0442\u0438\u0441\u044F \u0437 "${_issue.prefix}"`;
+              return `Неправильний рядок: повинен починатися з "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0438\u0439 \u0440\u044F\u0434\u043E\u043A: \u043F\u043E\u0432\u0438\u043D\u0435\u043D \u0437\u0430\u043A\u0456\u043D\u0447\u0443\u0432\u0430\u0442\u0438\u0441\u044F \u043D\u0430 "${_issue.suffix}"`;
+              return `Неправильний рядок: повинен закінчуватися на "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0438\u0439 \u0440\u044F\u0434\u043E\u043A: \u043F\u043E\u0432\u0438\u043D\u0435\u043D \u043C\u0456\u0441\u0442\u0438\u0442\u0438 "${_issue.includes}"`;
+              return `Неправильний рядок: повинен містити "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0438\u0439 \u0440\u044F\u0434\u043E\u043A: \u043F\u043E\u0432\u0438\u043D\u0435\u043D \u0432\u0456\u0434\u043F\u043E\u0432\u0456\u0434\u0430\u0442\u0438 \u0448\u0430\u0431\u043B\u043E\u043D\u0443 ${_issue.pattern}`;
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0438\u0439 ${Nouns[_issue.format] ?? issue2.format}`;
+              return `Неправильний рядок: повинен відповідати шаблону ${_issue.pattern}`;
+            return `Неправильний ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0435 \u0447\u0438\u0441\u043B\u043E: \u043F\u043E\u0432\u0438\u043D\u043D\u043E \u0431\u0443\u0442\u0438 \u043A\u0440\u0430\u0442\u043D\u0438\u043C ${issue2.divisor}`;
+            return `Неправильне число: повинно бути кратним ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `\u041D\u0435\u0440\u043E\u0437\u043F\u0456\u0437\u043D\u0430\u043D\u0438\u0439 \u043A\u043B\u044E\u0447${issue2.keys.length > 1 ? "\u0456" : ""}: ${joinValues(issue2.keys, ", ")}`;
+            return `Нерозпізнаний ключ${issue2.keys.length > 1 ? "і" : ""}: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0438\u0439 \u043A\u043B\u044E\u0447 \u0443 ${issue2.origin}`;
+            return `Неправильний ключ у ${issue2.origin}`;
           case "invalid_union":
-            return "\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0456 \u0432\u0445\u0456\u0434\u043D\u0456 \u0434\u0430\u043D\u0456";
+            return "Неправильні вхідні дані";
           case "invalid_element":
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u043D\u044F \u0443 ${issue2.origin}`;
+            return `Неправильне значення у ${issue2.origin}`;
           default:
-            return `\u041D\u0435\u043F\u0440\u0430\u0432\u0438\u043B\u044C\u043D\u0456 \u0432\u0445\u0456\u0434\u043D\u0456 \u0434\u0430\u043D\u0456`;
+            return `Неправильні вхідні дані`;
         }
       };
     }, "error");
@@ -7830,113 +7830,113 @@ var init_ur = __esm({
     init_util();
     error36 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u062D\u0631\u0648\u0641", verb: "\u06C1\u0648\u0646\u0627" },
-        file: { unit: "\u0628\u0627\u0626\u0679\u0633", verb: "\u06C1\u0648\u0646\u0627" },
-        array: { unit: "\u0622\u0626\u0679\u0645\u0632", verb: "\u06C1\u0648\u0646\u0627" },
-        set: { unit: "\u0622\u0626\u0679\u0645\u0632", verb: "\u06C1\u0648\u0646\u0627" }
+        string: { unit: "حروف", verb: "ہونا" },
+        file: { unit: "بائٹس", verb: "ہونا" },
+        array: { unit: "آئٹمز", verb: "ہونا" },
+        set: { unit: "آئٹمز", verb: "ہونا" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "\u0646\u0645\u0628\u0631";
+            return Number.isNaN(data) ? "NaN" : "نمبر";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u0622\u0631\u06D2";
+              return "آرے";
             }
             if (data === null) {
-              return "\u0646\u0644";
+              return "نل";
             }
             if (Object.getPrototypeOf(data) !== Object.prototype && data.constructor) {
               return data.constructor.name;
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0627\u0646 \u067E\u0679",
-        email: "\u0627\u06CC \u0645\u06CC\u0644 \u0627\u06CC\u0688\u0631\u06CC\u0633",
-        url: "\u06CC\u0648 \u0622\u0631 \u0627\u06CC\u0644",
-        emoji: "\u0627\u06CC\u0645\u0648\u062C\u06CC",
-        uuid: "\u06CC\u0648 \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC",
-        uuidv4: "\u06CC\u0648 \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC \u0648\u06CC 4",
-        uuidv6: "\u06CC\u0648 \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC \u0648\u06CC 6",
-        nanoid: "\u0646\u06CC\u0646\u0648 \u0622\u0626\u06CC \u0688\u06CC",
-        guid: "\u062C\u06CC \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC",
-        cuid: "\u0633\u06CC \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC",
-        cuid2: "\u0633\u06CC \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC 2",
-        ulid: "\u06CC\u0648 \u0627\u06CC\u0644 \u0622\u0626\u06CC \u0688\u06CC",
-        xid: "\u0627\u06CC\u06A9\u0633 \u0622\u0626\u06CC \u0688\u06CC",
-        ksuid: "\u06A9\u06D2 \u0627\u06CC\u0633 \u06CC\u0648 \u0622\u0626\u06CC \u0688\u06CC",
-        datetime: "\u0622\u0626\u06CC \u0627\u06CC\u0633 \u0627\u0648 \u0688\u06CC\u0679 \u0679\u0627\u0626\u0645",
-        date: "\u0622\u0626\u06CC \u0627\u06CC\u0633 \u0627\u0648 \u062A\u0627\u0631\u06CC\u062E",
-        time: "\u0622\u0626\u06CC \u0627\u06CC\u0633 \u0627\u0648 \u0648\u0642\u062A",
-        duration: "\u0622\u0626\u06CC \u0627\u06CC\u0633 \u0627\u0648 \u0645\u062F\u062A",
-        ipv4: "\u0622\u0626\u06CC \u067E\u06CC \u0648\u06CC 4 \u0627\u06CC\u0688\u0631\u06CC\u0633",
-        ipv6: "\u0622\u0626\u06CC \u067E\u06CC \u0648\u06CC 6 \u0627\u06CC\u0688\u0631\u06CC\u0633",
-        cidrv4: "\u0622\u0626\u06CC \u067E\u06CC \u0648\u06CC 4 \u0631\u06CC\u0646\u062C",
-        cidrv6: "\u0622\u0626\u06CC \u067E\u06CC \u0648\u06CC 6 \u0631\u06CC\u0646\u062C",
-        base64: "\u0628\u06CC\u0633 64 \u0627\u0646 \u06A9\u0648\u0688\u0688 \u0633\u0679\u0631\u0646\u06AF",
-        base64url: "\u0628\u06CC\u0633 64 \u06CC\u0648 \u0622\u0631 \u0627\u06CC\u0644 \u0627\u0646 \u06A9\u0648\u0688\u0688 \u0633\u0679\u0631\u0646\u06AF",
-        json_string: "\u062C\u06D2 \u0627\u06CC\u0633 \u0627\u0648 \u0627\u06CC\u0646 \u0633\u0679\u0631\u0646\u06AF",
-        e164: "\u0627\u06CC 164 \u0646\u0645\u0628\u0631",
-        jwt: "\u062C\u06D2 \u0688\u0628\u0644\u06CC\u0648 \u0679\u06CC",
-        template_literal: "\u0627\u0646 \u067E\u0679"
+        regex: "ان پٹ",
+        email: "ای میل ایڈریس",
+        url: "یو آر ایل",
+        emoji: "ایموجی",
+        uuid: "یو یو آئی ڈی",
+        uuidv4: "یو یو آئی ڈی وی 4",
+        uuidv6: "یو یو آئی ڈی وی 6",
+        nanoid: "نینو آئی ڈی",
+        guid: "جی یو آئی ڈی",
+        cuid: "سی یو آئی ڈی",
+        cuid2: "سی یو آئی ڈی 2",
+        ulid: "یو ایل آئی ڈی",
+        xid: "ایکس آئی ڈی",
+        ksuid: "کے ایس یو آئی ڈی",
+        datetime: "آئی ایس او ڈیٹ ٹائم",
+        date: "آئی ایس او تاریخ",
+        time: "آئی ایس او وقت",
+        duration: "آئی ایس او مدت",
+        ipv4: "آئی پی وی 4 ایڈریس",
+        ipv6: "آئی پی وی 6 ایڈریس",
+        cidrv4: "آئی پی وی 4 رینج",
+        cidrv6: "آئی پی وی 6 رینج",
+        base64: "بیس 64 ان کوڈڈ سٹرنگ",
+        base64url: "بیس 64 یو آر ایل ان کوڈڈ سٹرنگ",
+        json_string: "جے ایس او این سٹرنگ",
+        e164: "ای 164 نمبر",
+        jwt: "جے ڈبلیو ٹی",
+        template_literal: "ان پٹ"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u063A\u0644\u0637 \u0627\u0646 \u067E\u0679: ${issue2.expected} \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u0627\u060C ${parsedType4(issue2.input)} \u0645\u0648\u0635\u0648\u0644 \u06C1\u0648\u0627`;
+            return `غلط ان پٹ: ${issue2.expected} متوقع تھا، ${parsedType4(issue2.input)} موصول ہوا`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u063A\u0644\u0637 \u0627\u0646 \u067E\u0679: ${stringifyPrimitive(issue2.values[0])} \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u0627`;
-            return `\u063A\u0644\u0637 \u0622\u067E\u0634\u0646: ${joinValues(issue2.values, "|")} \u0645\u06CC\u06BA \u0633\u06D2 \u0627\u06CC\u06A9 \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u0627`;
+              return `غلط ان پٹ: ${stringifyPrimitive(issue2.values[0])} متوقع تھا`;
+            return `غلط آپشن: ${joinValues(issue2.values, "|")} میں سے ایک متوقع تھا`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u0628\u06C1\u062A \u0628\u0691\u0627: ${issue2.origin ?? "\u0648\u06CC\u0644\u06CC\u0648"} \u06A9\u06D2 ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u0639\u0646\u0627\u0635\u0631"} \u06C1\u0648\u0646\u06D2 \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u06D2`;
-            return `\u0628\u06C1\u062A \u0628\u0691\u0627: ${issue2.origin ?? "\u0648\u06CC\u0644\u06CC\u0648"} \u06A9\u0627 ${adj}${issue2.maximum.toString()} \u06C1\u0648\u0646\u0627 \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u0627`;
+              return `بہت بڑا: ${issue2.origin ?? "ویلیو"} کے ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "عناصر"} ہونے متوقع تھے`;
+            return `بہت بڑا: ${issue2.origin ?? "ویلیو"} کا ${adj}${issue2.maximum.toString()} ہونا متوقع تھا`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u0628\u06C1\u062A \u0686\u06BE\u0648\u0679\u0627: ${issue2.origin} \u06A9\u06D2 ${adj}${issue2.minimum.toString()} ${sizing.unit} \u06C1\u0648\u0646\u06D2 \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u06D2`;
+              return `بہت چھوٹا: ${issue2.origin} کے ${adj}${issue2.minimum.toString()} ${sizing.unit} ہونے متوقع تھے`;
             }
-            return `\u0628\u06C1\u062A \u0686\u06BE\u0648\u0679\u0627: ${issue2.origin} \u06A9\u0627 ${adj}${issue2.minimum.toString()} \u06C1\u0648\u0646\u0627 \u0645\u062A\u0648\u0642\u0639 \u062A\u06BE\u0627`;
+            return `بہت چھوٹا: ${issue2.origin} کا ${adj}${issue2.minimum.toString()} ہونا متوقع تھا`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u063A\u0644\u0637 \u0633\u0679\u0631\u0646\u06AF: "${_issue.prefix}" \u0633\u06D2 \u0634\u0631\u0648\u0639 \u06C1\u0648\u0646\u0627 \u0686\u0627\u06C1\u06CC\u06D2`;
+              return `غلط سٹرنگ: "${_issue.prefix}" سے شروع ہونا چاہیے`;
             }
             if (_issue.format === "ends_with")
-              return `\u063A\u0644\u0637 \u0633\u0679\u0631\u0646\u06AF: "${_issue.suffix}" \u067E\u0631 \u062E\u062A\u0645 \u06C1\u0648\u0646\u0627 \u0686\u0627\u06C1\u06CC\u06D2`;
+              return `غلط سٹرنگ: "${_issue.suffix}" پر ختم ہونا چاہیے`;
             if (_issue.format === "includes")
-              return `\u063A\u0644\u0637 \u0633\u0679\u0631\u0646\u06AF: "${_issue.includes}" \u0634\u0627\u0645\u0644 \u06C1\u0648\u0646\u0627 \u0686\u0627\u06C1\u06CC\u06D2`;
+              return `غلط سٹرنگ: "${_issue.includes}" شامل ہونا چاہیے`;
             if (_issue.format === "regex")
-              return `\u063A\u0644\u0637 \u0633\u0679\u0631\u0646\u06AF: \u067E\u06CC\u0679\u0631\u0646 ${_issue.pattern} \u0633\u06D2 \u0645\u06CC\u0686 \u06C1\u0648\u0646\u0627 \u0686\u0627\u06C1\u06CC\u06D2`;
-            return `\u063A\u0644\u0637 ${Nouns[_issue.format] ?? issue2.format}`;
+              return `غلط سٹرنگ: پیٹرن ${_issue.pattern} سے میچ ہونا چاہیے`;
+            return `غلط ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u063A\u0644\u0637 \u0646\u0645\u0628\u0631: ${issue2.divisor} \u06A9\u0627 \u0645\u0636\u0627\u0639\u0641 \u06C1\u0648\u0646\u0627 \u0686\u0627\u06C1\u06CC\u06D2`;
+            return `غلط نمبر: ${issue2.divisor} کا مضاعف ہونا چاہیے`;
           case "unrecognized_keys":
-            return `\u063A\u06CC\u0631 \u062A\u0633\u0644\u06CC\u0645 \u0634\u062F\u06C1 \u06A9\u06CC${issue2.keys.length > 1 ? "\u0632" : ""}: ${joinValues(issue2.keys, "\u060C ")}`;
+            return `غیر تسلیم شدہ کی${issue2.keys.length > 1 ? "ز" : ""}: ${joinValues(issue2.keys, "، ")}`;
           case "invalid_key":
-            return `${issue2.origin} \u0645\u06CC\u06BA \u063A\u0644\u0637 \u06A9\u06CC`;
+            return `${issue2.origin} میں غلط کی`;
           case "invalid_union":
-            return "\u063A\u0644\u0637 \u0627\u0646 \u067E\u0679";
+            return "غلط ان پٹ";
           case "invalid_element":
-            return `${issue2.origin} \u0645\u06CC\u06BA \u063A\u0644\u0637 \u0648\u06CC\u0644\u06CC\u0648`;
+            return `${issue2.origin} میں غلط ویلیو`;
           default:
-            return `\u063A\u0644\u0637 \u0627\u0646 \u067E\u0679`;
+            return `غلط ان پٹ`;
         }
       };
     }, "error");
@@ -7956,24 +7956,24 @@ var init_vi = __esm({
     init_util();
     error37 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "k\xFD t\u1EF1", verb: "c\xF3" },
-        file: { unit: "byte", verb: "c\xF3" },
-        array: { unit: "ph\u1EA7n t\u1EED", verb: "c\xF3" },
-        set: { unit: "ph\u1EA7n t\u1EED", verb: "c\xF3" }
+        string: { unit: "ký tự", verb: "có" },
+        file: { unit: "byte", verb: "có" },
+        array: { unit: "phần tử", verb: "có" },
+        set: { unit: "phần tử", verb: "có" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "NaN" : "s\u1ED1";
+            return Number.isNaN(data) ? "NaN" : "số";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "m\u1EA3ng";
+              return "mảng";
             }
             if (data === null) {
               return "null";
@@ -7983,11 +7983,11 @@ var init_vi = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u0111\u1EA7u v\xE0o",
-        email: "\u0111\u1ECBa ch\u1EC9 email",
+        regex: "đầu vào",
+        email: "địa chỉ email",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -8000,68 +8000,68 @@ var init_vi = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ng\xE0y gi\u1EDD ISO",
-        date: "ng\xE0y ISO",
-        time: "gi\u1EDD ISO",
-        duration: "kho\u1EA3ng th\u1EDDi gian ISO",
-        ipv4: "\u0111\u1ECBa ch\u1EC9 IPv4",
-        ipv6: "\u0111\u1ECBa ch\u1EC9 IPv6",
-        cidrv4: "d\u1EA3i IPv4",
-        cidrv6: "d\u1EA3i IPv6",
-        base64: "chu\u1ED7i m\xE3 h\xF3a base64",
-        base64url: "chu\u1ED7i m\xE3 h\xF3a base64url",
-        json_string: "chu\u1ED7i JSON",
-        e164: "s\u1ED1 E.164",
+        datetime: "ngày giờ ISO",
+        date: "ngày ISO",
+        time: "giờ ISO",
+        duration: "khoảng thời gian ISO",
+        ipv4: "địa chỉ IPv4",
+        ipv6: "địa chỉ IPv6",
+        cidrv4: "dải IPv4",
+        cidrv6: "dải IPv6",
+        base64: "chuỗi mã hóa base64",
+        base64url: "chuỗi mã hóa base64url",
+        json_string: "chuỗi JSON",
+        e164: "số E.164",
         jwt: "JWT",
-        template_literal: "\u0111\u1EA7u v\xE0o"
+        template_literal: "đầu vào"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u0110\u1EA7u v\xE0o kh\xF4ng h\u1EE3p l\u1EC7: mong \u0111\u1EE3i ${issue2.expected}, nh\u1EADn \u0111\u01B0\u1EE3c ${parsedType4(issue2.input)}`;
+            return `Đầu vào không hợp lệ: mong đợi ${issue2.expected}, nhận được ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u0110\u1EA7u v\xE0o kh\xF4ng h\u1EE3p l\u1EC7: mong \u0111\u1EE3i ${stringifyPrimitive(issue2.values[0])}`;
-            return `T\xF9y ch\u1ECDn kh\xF4ng h\u1EE3p l\u1EC7: mong \u0111\u1EE3i m\u1ED9t trong c\xE1c gi\xE1 tr\u1ECB ${joinValues(issue2.values, "|")}`;
+              return `Đầu vào không hợp lệ: mong đợi ${stringifyPrimitive(issue2.values[0])}`;
+            return `Tùy chọn không hợp lệ: mong đợi một trong các giá trị ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `Qu\xE1 l\u1EDBn: mong \u0111\u1EE3i ${issue2.origin ?? "gi\xE1 tr\u1ECB"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "ph\u1EA7n t\u1EED"}`;
-            return `Qu\xE1 l\u1EDBn: mong \u0111\u1EE3i ${issue2.origin ?? "gi\xE1 tr\u1ECB"} ${adj}${issue2.maximum.toString()}`;
+              return `Quá lớn: mong đợi ${issue2.origin ?? "giá trị"} ${sizing.verb} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "phần tử"}`;
+            return `Quá lớn: mong đợi ${issue2.origin ?? "giá trị"} ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `Qu\xE1 nh\u1ECF: mong \u0111\u1EE3i ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `Quá nhỏ: mong đợi ${issue2.origin} ${sizing.verb} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `Qu\xE1 nh\u1ECF: mong \u0111\u1EE3i ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+            return `Quá nhỏ: mong đợi ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `Chu\u1ED7i kh\xF4ng h\u1EE3p l\u1EC7: ph\u1EA3i b\u1EAFt \u0111\u1EA7u b\u1EB1ng "${_issue.prefix}"`;
+              return `Chuỗi không hợp lệ: phải bắt đầu bằng "${_issue.prefix}"`;
             if (_issue.format === "ends_with")
-              return `Chu\u1ED7i kh\xF4ng h\u1EE3p l\u1EC7: ph\u1EA3i k\u1EBFt th\xFAc b\u1EB1ng "${_issue.suffix}"`;
+              return `Chuỗi không hợp lệ: phải kết thúc bằng "${_issue.suffix}"`;
             if (_issue.format === "includes")
-              return `Chu\u1ED7i kh\xF4ng h\u1EE3p l\u1EC7: ph\u1EA3i bao g\u1ED3m "${_issue.includes}"`;
+              return `Chuỗi không hợp lệ: phải bao gồm "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `Chu\u1ED7i kh\xF4ng h\u1EE3p l\u1EC7: ph\u1EA3i kh\u1EDBp v\u1EDBi m\u1EABu ${_issue.pattern}`;
-            return `${Nouns[_issue.format] ?? issue2.format} kh\xF4ng h\u1EE3p l\u1EC7`;
+              return `Chuỗi không hợp lệ: phải khớp với mẫu ${_issue.pattern}`;
+            return `${Nouns[_issue.format] ?? issue2.format} không hợp lệ`;
           }
           case "not_multiple_of":
-            return `S\u1ED1 kh\xF4ng h\u1EE3p l\u1EC7: ph\u1EA3i l\xE0 b\u1ED9i s\u1ED1 c\u1EE7a ${issue2.divisor}`;
+            return `Số không hợp lệ: phải là bội số của ${issue2.divisor}`;
           case "unrecognized_keys":
-            return `Kh\xF3a kh\xF4ng \u0111\u01B0\u1EE3c nh\u1EADn d\u1EA1ng: ${joinValues(issue2.keys, ", ")}`;
+            return `Khóa không được nhận dạng: ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `Kh\xF3a kh\xF4ng h\u1EE3p l\u1EC7 trong ${issue2.origin}`;
+            return `Khóa không hợp lệ trong ${issue2.origin}`;
           case "invalid_union":
-            return "\u0110\u1EA7u v\xE0o kh\xF4ng h\u1EE3p l\u1EC7";
+            return "Đầu vào không hợp lệ";
           case "invalid_element":
-            return `Gi\xE1 tr\u1ECB kh\xF4ng h\u1EE3p l\u1EC7 trong ${issue2.origin}`;
+            return `Giá trị không hợp lệ trong ${issue2.origin}`;
           default:
-            return `\u0110\u1EA7u v\xE0o kh\xF4ng h\u1EE3p l\u1EC7`;
+            return `Đầu vào không hợp lệ`;
         }
       };
     }, "error");
@@ -8081,40 +8081,40 @@ var init_zh_CN = __esm({
     init_util();
     error38 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u5B57\u7B26", verb: "\u5305\u542B" },
-        file: { unit: "\u5B57\u8282", verb: "\u5305\u542B" },
-        array: { unit: "\u9879", verb: "\u5305\u542B" },
-        set: { unit: "\u9879", verb: "\u5305\u542B" }
+        string: { unit: "字符", verb: "包含" },
+        file: { unit: "字节", verb: "包含" },
+        array: { unit: "项", verb: "包含" },
+        set: { unit: "项", verb: "包含" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
-            return Number.isNaN(data) ? "\u975E\u6570\u5B57(NaN)" : "\u6570\u5B57";
+            return Number.isNaN(data) ? "非数字(NaN)" : "数字";
           }
           case "object": {
             if (Array.isArray(data)) {
-              return "\u6570\u7EC4";
+              return "数组";
             }
             if (data === null) {
-              return "\u7A7A\u503C(null)";
+              return "空值(null)";
             }
             if (Object.getPrototypeOf(data) !== Object.prototype && data.constructor) {
               return data.constructor.name;
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u8F93\u5165",
-        email: "\u7535\u5B50\u90AE\u4EF6",
+        regex: "输入",
+        email: "电子邮件",
         url: "URL",
-        emoji: "\u8868\u60C5\u7B26\u53F7",
+        emoji: "表情符号",
         uuid: "UUID",
         uuidv4: "UUIDv4",
         uuidv6: "UUIDv6",
@@ -8125,68 +8125,68 @@ var init_zh_CN = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO\u65E5\u671F\u65F6\u95F4",
-        date: "ISO\u65E5\u671F",
-        time: "ISO\u65F6\u95F4",
-        duration: "ISO\u65F6\u957F",
-        ipv4: "IPv4\u5730\u5740",
-        ipv6: "IPv6\u5730\u5740",
-        cidrv4: "IPv4\u7F51\u6BB5",
-        cidrv6: "IPv6\u7F51\u6BB5",
-        base64: "base64\u7F16\u7801\u5B57\u7B26\u4E32",
-        base64url: "base64url\u7F16\u7801\u5B57\u7B26\u4E32",
-        json_string: "JSON\u5B57\u7B26\u4E32",
-        e164: "E.164\u53F7\u7801",
+        datetime: "ISO日期时间",
+        date: "ISO日期",
+        time: "ISO时间",
+        duration: "ISO时长",
+        ipv4: "IPv4地址",
+        ipv6: "IPv6地址",
+        cidrv4: "IPv4网段",
+        cidrv6: "IPv6网段",
+        base64: "base64编码字符串",
+        base64url: "base64url编码字符串",
+        json_string: "JSON字符串",
+        e164: "E.164号码",
         jwt: "JWT",
-        template_literal: "\u8F93\u5165"
+        template_literal: "输入"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u65E0\u6548\u8F93\u5165\uFF1A\u671F\u671B ${issue2.expected}\uFF0C\u5B9E\u9645\u63A5\u6536 ${parsedType4(issue2.input)}`;
+            return `无效输入：期望 ${issue2.expected}，实际接收 ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u65E0\u6548\u8F93\u5165\uFF1A\u671F\u671B ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u65E0\u6548\u9009\u9879\uFF1A\u671F\u671B\u4EE5\u4E0B\u4E4B\u4E00 ${joinValues(issue2.values, "|")}`;
+              return `无效输入：期望 ${stringifyPrimitive(issue2.values[0])}`;
+            return `无效选项：期望以下之一 ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u6570\u503C\u8FC7\u5927\uFF1A\u671F\u671B ${issue2.origin ?? "\u503C"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u4E2A\u5143\u7D20"}`;
-            return `\u6570\u503C\u8FC7\u5927\uFF1A\u671F\u671B ${issue2.origin ?? "\u503C"} ${adj}${issue2.maximum.toString()}`;
+              return `数值过大：期望 ${issue2.origin ?? "值"} ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "个元素"}`;
+            return `数值过大：期望 ${issue2.origin ?? "值"} ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u6570\u503C\u8FC7\u5C0F\uFF1A\u671F\u671B ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `数值过小：期望 ${issue2.origin} ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u6570\u503C\u8FC7\u5C0F\uFF1A\u671F\u671B ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
+            return `数值过小：期望 ${issue2.origin} ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with")
-              return `\u65E0\u6548\u5B57\u7B26\u4E32\uFF1A\u5FC5\u987B\u4EE5 "${_issue.prefix}" \u5F00\u5934`;
+              return `无效字符串：必须以 "${_issue.prefix}" 开头`;
             if (_issue.format === "ends_with")
-              return `\u65E0\u6548\u5B57\u7B26\u4E32\uFF1A\u5FC5\u987B\u4EE5 "${_issue.suffix}" \u7ED3\u5C3E`;
+              return `无效字符串：必须以 "${_issue.suffix}" 结尾`;
             if (_issue.format === "includes")
-              return `\u65E0\u6548\u5B57\u7B26\u4E32\uFF1A\u5FC5\u987B\u5305\u542B "${_issue.includes}"`;
+              return `无效字符串：必须包含 "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u65E0\u6548\u5B57\u7B26\u4E32\uFF1A\u5FC5\u987B\u6EE1\u8DB3\u6B63\u5219\u8868\u8FBE\u5F0F ${_issue.pattern}`;
-            return `\u65E0\u6548${Nouns[_issue.format] ?? issue2.format}`;
+              return `无效字符串：必须满足正则表达式 ${_issue.pattern}`;
+            return `无效${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u65E0\u6548\u6570\u5B57\uFF1A\u5FC5\u987B\u662F ${issue2.divisor} \u7684\u500D\u6570`;
+            return `无效数字：必须是 ${issue2.divisor} 的倍数`;
           case "unrecognized_keys":
-            return `\u51FA\u73B0\u672A\u77E5\u7684\u952E(key): ${joinValues(issue2.keys, ", ")}`;
+            return `出现未知的键(key): ${joinValues(issue2.keys, ", ")}`;
           case "invalid_key":
-            return `${issue2.origin} \u4E2D\u7684\u952E(key)\u65E0\u6548`;
+            return `${issue2.origin} 中的键(key)无效`;
           case "invalid_union":
-            return "\u65E0\u6548\u8F93\u5165";
+            return "无效输入";
           case "invalid_element":
-            return `${issue2.origin} \u4E2D\u5305\u542B\u65E0\u6548\u503C(value)`;
+            return `${issue2.origin} 中包含无效值(value)`;
           default:
-            return `\u65E0\u6548\u8F93\u5165`;
+            return `无效输入`;
         }
       };
     }, "error");
@@ -8206,18 +8206,18 @@ var init_zh_TW = __esm({
     init_util();
     error39 = /* @__PURE__ */ __name(() => {
       const Sizable = {
-        string: { unit: "\u5B57\u5143", verb: "\u64C1\u6709" },
-        file: { unit: "\u4F4D\u5143\u7D44", verb: "\u64C1\u6709" },
-        array: { unit: "\u9805\u76EE", verb: "\u64C1\u6709" },
-        set: { unit: "\u9805\u76EE", verb: "\u64C1\u6709" }
+        string: { unit: "字元", verb: "擁有" },
+        file: { unit: "位元組", verb: "擁有" },
+        array: { unit: "項目", verb: "擁有" },
+        set: { unit: "項目", verb: "擁有" }
       };
       function getSizing(origin) {
         return Sizable[origin] ?? null;
       }
       __name(getSizing, "getSizing");
       const parsedType4 = /* @__PURE__ */ __name((data) => {
-        const t = typeof data;
-        switch (t) {
+        const t2 = typeof data;
+        switch (t2) {
           case "number": {
             return Number.isNaN(data) ? "NaN" : "number";
           }
@@ -8233,11 +8233,11 @@ var init_zh_TW = __esm({
             }
           }
         }
-        return t;
+        return t2;
       }, "parsedType");
       const Nouns = {
-        regex: "\u8F38\u5165",
-        email: "\u90F5\u4EF6\u5730\u5740",
+        regex: "輸入",
+        email: "郵件地址",
         url: "URL",
         emoji: "emoji",
         uuid: "UUID",
@@ -8250,69 +8250,69 @@ var init_zh_TW = __esm({
         ulid: "ULID",
         xid: "XID",
         ksuid: "KSUID",
-        datetime: "ISO \u65E5\u671F\u6642\u9593",
-        date: "ISO \u65E5\u671F",
-        time: "ISO \u6642\u9593",
-        duration: "ISO \u671F\u9593",
-        ipv4: "IPv4 \u4F4D\u5740",
-        ipv6: "IPv6 \u4F4D\u5740",
-        cidrv4: "IPv4 \u7BC4\u570D",
-        cidrv6: "IPv6 \u7BC4\u570D",
-        base64: "base64 \u7DE8\u78BC\u5B57\u4E32",
-        base64url: "base64url \u7DE8\u78BC\u5B57\u4E32",
-        json_string: "JSON \u5B57\u4E32",
-        e164: "E.164 \u6578\u503C",
+        datetime: "ISO 日期時間",
+        date: "ISO 日期",
+        time: "ISO 時間",
+        duration: "ISO 期間",
+        ipv4: "IPv4 位址",
+        ipv6: "IPv6 位址",
+        cidrv4: "IPv4 範圍",
+        cidrv6: "IPv6 範圍",
+        base64: "base64 編碼字串",
+        base64url: "base64url 編碼字串",
+        json_string: "JSON 字串",
+        e164: "E.164 數值",
         jwt: "JWT",
-        template_literal: "\u8F38\u5165"
+        template_literal: "輸入"
       };
       return (issue2) => {
         switch (issue2.code) {
           case "invalid_type":
-            return `\u7121\u6548\u7684\u8F38\u5165\u503C\uFF1A\u9810\u671F\u70BA ${issue2.expected}\uFF0C\u4F46\u6536\u5230 ${parsedType4(issue2.input)}`;
+            return `無效的輸入值：預期為 ${issue2.expected}，但收到 ${parsedType4(issue2.input)}`;
           case "invalid_value":
             if (issue2.values.length === 1)
-              return `\u7121\u6548\u7684\u8F38\u5165\u503C\uFF1A\u9810\u671F\u70BA ${stringifyPrimitive(issue2.values[0])}`;
-            return `\u7121\u6548\u7684\u9078\u9805\uFF1A\u9810\u671F\u70BA\u4EE5\u4E0B\u5176\u4E2D\u4E4B\u4E00 ${joinValues(issue2.values, "|")}`;
+              return `無效的輸入值：預期為 ${stringifyPrimitive(issue2.values[0])}`;
+            return `無效的選項：預期為以下其中之一 ${joinValues(issue2.values, "|")}`;
           case "too_big": {
             const adj = issue2.inclusive ? "<=" : "<";
             const sizing = getSizing(issue2.origin);
             if (sizing)
-              return `\u6578\u503C\u904E\u5927\uFF1A\u9810\u671F ${issue2.origin ?? "\u503C"} \u61C9\u70BA ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "\u500B\u5143\u7D20"}`;
-            return `\u6578\u503C\u904E\u5927\uFF1A\u9810\u671F ${issue2.origin ?? "\u503C"} \u61C9\u70BA ${adj}${issue2.maximum.toString()}`;
+              return `數值過大：預期 ${issue2.origin ?? "值"} 應為 ${adj}${issue2.maximum.toString()} ${sizing.unit ?? "個元素"}`;
+            return `數值過大：預期 ${issue2.origin ?? "值"} 應為 ${adj}${issue2.maximum.toString()}`;
           }
           case "too_small": {
             const adj = issue2.inclusive ? ">=" : ">";
             const sizing = getSizing(issue2.origin);
             if (sizing) {
-              return `\u6578\u503C\u904E\u5C0F\uFF1A\u9810\u671F ${issue2.origin} \u61C9\u70BA ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
+              return `數值過小：預期 ${issue2.origin} 應為 ${adj}${issue2.minimum.toString()} ${sizing.unit}`;
             }
-            return `\u6578\u503C\u904E\u5C0F\uFF1A\u9810\u671F ${issue2.origin} \u61C9\u70BA ${adj}${issue2.minimum.toString()}`;
+            return `數值過小：預期 ${issue2.origin} 應為 ${adj}${issue2.minimum.toString()}`;
           }
           case "invalid_format": {
             const _issue = issue2;
             if (_issue.format === "starts_with") {
-              return `\u7121\u6548\u7684\u5B57\u4E32\uFF1A\u5FC5\u9808\u4EE5 "${_issue.prefix}" \u958B\u982D`;
+              return `無效的字串：必須以 "${_issue.prefix}" 開頭`;
             }
             if (_issue.format === "ends_with")
-              return `\u7121\u6548\u7684\u5B57\u4E32\uFF1A\u5FC5\u9808\u4EE5 "${_issue.suffix}" \u7D50\u5C3E`;
+              return `無效的字串：必須以 "${_issue.suffix}" 結尾`;
             if (_issue.format === "includes")
-              return `\u7121\u6548\u7684\u5B57\u4E32\uFF1A\u5FC5\u9808\u5305\u542B "${_issue.includes}"`;
+              return `無效的字串：必須包含 "${_issue.includes}"`;
             if (_issue.format === "regex")
-              return `\u7121\u6548\u7684\u5B57\u4E32\uFF1A\u5FC5\u9808\u7B26\u5408\u683C\u5F0F ${_issue.pattern}`;
-            return `\u7121\u6548\u7684 ${Nouns[_issue.format] ?? issue2.format}`;
+              return `無效的字串：必須符合格式 ${_issue.pattern}`;
+            return `無效的 ${Nouns[_issue.format] ?? issue2.format}`;
           }
           case "not_multiple_of":
-            return `\u7121\u6548\u7684\u6578\u5B57\uFF1A\u5FC5\u9808\u70BA ${issue2.divisor} \u7684\u500D\u6578`;
+            return `無效的數字：必須為 ${issue2.divisor} 的倍數`;
           case "unrecognized_keys":
-            return `\u7121\u6CD5\u8B58\u5225\u7684\u9375\u503C${issue2.keys.length > 1 ? "\u5011" : ""}\uFF1A${joinValues(issue2.keys, "\u3001")}`;
+            return `無法識別的鍵值${issue2.keys.length > 1 ? "們" : ""}：${joinValues(issue2.keys, "、")}`;
           case "invalid_key":
-            return `${issue2.origin} \u4E2D\u6709\u7121\u6548\u7684\u9375\u503C`;
+            return `${issue2.origin} 中有無效的鍵值`;
           case "invalid_union":
-            return "\u7121\u6548\u7684\u8F38\u5165\u503C";
+            return "無效的輸入值";
           case "invalid_element":
-            return `${issue2.origin} \u4E2D\u6709\u7121\u6548\u7684\u503C`;
+            return `${issue2.origin} 中有無效的值`;
           default:
-            return `\u7121\u6548\u7684\u8F38\u5165\u503C`;
+            return `無效的輸入值`;
         }
       };
     }, "error");
@@ -13685,7 +13685,7 @@ var require_dataType = __commonJS({
     exports.coerceAndCheckDataType = coerceAndCheckDataType;
     var COERCIBLE = /* @__PURE__ */ new Set(["string", "number", "integer", "boolean", "null"]);
     function coerceToTypes(types, coerceTypes) {
-      return coerceTypes ? types.filter((t) => COERCIBLE.has(t) || coerceTypes === "array" && t === "array") : [];
+      return coerceTypes ? types.filter((t2) => COERCIBLE.has(t2) || coerceTypes === "array" && t2 === "array") : [];
     }
     __name(coerceToTypes, "coerceToTypes");
     function coerceData(it, types, coerceTo) {
@@ -13696,9 +13696,9 @@ var require_dataType = __commonJS({
         gen.if((0, codegen_1._)`${dataType} == 'object' && Array.isArray(${data}) && ${data}.length == 1`, () => gen.assign(data, (0, codegen_1._)`${data}[0]`).assign(dataType, (0, codegen_1._)`typeof ${data}`).if(checkDataTypes(types, data, opts.strictNumbers), () => gen.assign(coerced, data)));
       }
       gen.if((0, codegen_1._)`${coerced} !== undefined`);
-      for (const t of coerceTo) {
-        if (COERCIBLE.has(t) || t === "array" && opts.coerceTypes === "array") {
-          coerceSpecificType(t);
+      for (const t2 of coerceTo) {
+        if (COERCIBLE.has(t2) || t2 === "array" && opts.coerceTypes === "array") {
+          coerceSpecificType(t2);
         }
       }
       gen.else();
@@ -13708,8 +13708,8 @@ var require_dataType = __commonJS({
         gen.assign(data, coerced);
         assignParentData(it, coerced);
       });
-      function coerceSpecificType(t) {
-        switch (t) {
+      function coerceSpecificType(t2) {
+        switch (t2) {
           case "string":
             gen.elseIf((0, codegen_1._)`${dataType} == "number" || ${dataType} == "boolean"`).assign(coerced, (0, codegen_1._)`"" + ${data}`).elseIf((0, codegen_1._)`${data} === null`).assign(coerced, (0, codegen_1._)`""`);
             return;
@@ -13786,8 +13786,8 @@ var require_dataType = __commonJS({
       }
       if (types.number)
         delete types.integer;
-      for (const t in types)
-        cond = (0, codegen_1.and)(cond, checkDataType(t, data, strictNums, correct));
+      for (const t2 in types)
+        cond = (0, codegen_1.and)(cond, checkDataType(t2, data, strictNums, correct));
       return cond;
     }
     __name(checkDataTypes, "checkDataTypes");
@@ -14776,9 +14776,9 @@ var require_validate = __commonJS({
         it.dataTypes = types;
         return;
       }
-      types.forEach((t) => {
-        if (!includesType(it.dataTypes, t)) {
-          strictTypesError(it, `type "${t}" not allowed by context "${it.dataTypes.join(",")}"`);
+      types.forEach((t2) => {
+        if (!includesType(it.dataTypes, t2)) {
+          strictTypesError(it, `type "${t2}" not allowed by context "${it.dataTypes.join(",")}"`);
         }
       });
       narrowSchemaTypes(it, types);
@@ -14796,7 +14796,7 @@ var require_validate = __commonJS({
         const rule = rules[keyword];
         if (typeof rule == "object" && (0, applicability_1.shouldUseRule)(it.schema, rule)) {
           const { type } = rule.definition;
-          if (type.length && !type.some((t) => hasApplicableType(ts, t))) {
+          if (type.length && !type.some((t2) => hasApplicableType(ts, t2))) {
             strictTypesError(it, `missing type "${type.join(",")}" for keyword "${keyword}"`);
           }
         }
@@ -14807,16 +14807,16 @@ var require_validate = __commonJS({
       return schTs.includes(kwdT) || kwdT === "number" && schTs.includes("integer");
     }
     __name(hasApplicableType, "hasApplicableType");
-    function includesType(ts, t) {
-      return ts.includes(t) || t === "integer" && ts.includes("number");
+    function includesType(ts, t2) {
+      return ts.includes(t2) || t2 === "integer" && ts.includes("number");
     }
     __name(includesType, "includesType");
     function narrowSchemaTypes(it, withTypes) {
       const ts = [];
-      for (const t of it.dataTypes) {
-        if (includesType(withTypes, t))
-          ts.push(t);
-        else if (withTypes.includes("integer") && t === "number")
+      for (const t2 of it.dataTypes) {
+        if (includesType(withTypes, t2))
+          ts.push(t2);
+        else if (withTypes.includes("integer") && t2 === "number")
           ts.push("integer");
       }
       it.dataTypes = ts;
@@ -16967,7 +16967,7 @@ var require_core = __commonJS({
           type: (0, dataType_1.getJSONTypes)(def.type),
           schemaType: (0, dataType_1.getJSONTypes)(def.schemaType)
         };
-        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k2) => addRule.call(this, k2, definition) : (k2) => definition.type.forEach((t) => addRule.call(this, k2, definition, t)));
+        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k2) => addRule.call(this, k2, definition) : (k2) => definition.type.forEach((t2) => addRule.call(this, k2, definition, t2)));
         return this;
       }
       getKeyword(keyword) {
@@ -17174,7 +17174,7 @@ var require_core = __commonJS({
       if (dataType && post)
         throw new Error('keyword with "post" flag cannot have "type"');
       const { RULES } = this;
-      let ruleGroup = post ? RULES.post : RULES.rules.find(({ type: t }) => t === dataType);
+      let ruleGroup = post ? RULES.post : RULES.rules.find(({ type: t2 }) => t2 === dataType);
       if (!ruleGroup) {
         ruleGroup = { type: dataType, rules: [] };
         RULES.rules.push(ruleGroup);
@@ -17741,7 +17741,7 @@ var require_uniqueItems = __commonJS({
         }
         __name(validateUniqueItems, "validateUniqueItems");
         function canOptimize() {
-          return itemTypes.length > 0 && !itemTypes.some((t) => t === "object" || t === "array");
+          return itemTypes.length > 0 && !itemTypes.some((t2) => t2 === "object" || t2 === "array");
         }
         __name(canOptimize, "canOptimize");
         function loopN(i, j2) {
@@ -19877,8 +19877,8 @@ var ZodParsedType = util.arrayToEnum([
   "set"
 ]);
 var getParsedType = /* @__PURE__ */ __name((data) => {
-  const t = typeof data;
-  switch (t) {
+  const t2 = typeof data;
+  switch (t2) {
     case "undefined":
       return ZodParsedType.undefined;
     case "string":
@@ -26950,12 +26950,12 @@ var zodToJsonSchema = /* @__PURE__ */ __name((schema, options) => {
 }, "zodToJsonSchema");
 
 // ../../node_modules/.pnpm/@modelcontextprotocol+sdk@1.32.2_zod@3.25.76/node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-json-schema-compat.js
-function mapMiniTarget(t) {
-  if (!t)
+function mapMiniTarget(t2) {
+  if (!t2)
     return "draft-7";
-  if (t === "jsonSchema7" || t === "draft-7")
+  if (t2 === "jsonSchema7" || t2 === "draft-7")
     return "draft-7";
-  if (t === "jsonSchema2019-09" || t === "draft-2020-12")
+  if (t2 === "jsonSchema2019-09" || t2 === "draft-2020-12")
     return "draft-2020-12";
   return "draft-7";
 }
@@ -28013,7 +28013,7 @@ var JQ = external_exports2.object({ method: external_exports2.literal("ui/notifi
 var Y = external_exports2.object({ connectDomains: external_exports2.array(external_exports2.string()).optional().describe(`Origins for network requests (fetch/XHR/WebSocket).
 
 - Maps to CSP \`connect-src\` directive
-- Empty or omitted \u2192 no network connections (secure default)`), resourceDomains: external_exports2.array(external_exports2.string()).optional().describe("Origins for static resources (images, scripts, stylesheets, fonts, media).\n\n- Maps to CSP `img-src`, `script-src`, `style-src`, `font-src`, `media-src` directives\n- Wildcard subdomains supported: `https://*.example.com`\n- Empty or omitted \u2192 no network resources (secure default)"), frameDomains: external_exports2.array(external_exports2.string()).optional().describe("Origins for nested iframes.\n\n- Maps to CSP `frame-src` directive\n- Empty or omitted \u2192 no nested iframes allowed (`frame-src 'none'`)"), baseUriDomains: external_exports2.array(external_exports2.string()).optional().describe("Allowed base URIs for the document.\n\n- Maps to CSP `base-uri` directive\n- Empty or omitted \u2192 only same origin allowed (`base-uri 'self'`)") });
+- Empty or omitted → no network connections (secure default)`), resourceDomains: external_exports2.array(external_exports2.string()).optional().describe("Origins for static resources (images, scripts, stylesheets, fonts, media).\n\n- Maps to CSP `img-src`, `script-src`, `style-src`, `font-src`, `media-src` directives\n- Wildcard subdomains supported: `https://*.example.com`\n- Empty or omitted → no network resources (secure default)"), frameDomains: external_exports2.array(external_exports2.string()).optional().describe("Origins for nested iframes.\n\n- Maps to CSP `frame-src` directive\n- Empty or omitted → no nested iframes allowed (`frame-src 'none'`)"), baseUriDomains: external_exports2.array(external_exports2.string()).optional().describe("Allowed base URIs for the document.\n\n- Maps to CSP `base-uri` directive\n- Empty or omitted → only same origin allowed (`base-uri 'self'`)") });
 var j = external_exports2.object({ camera: external_exports2.object({}).optional().describe("Request camera access.\n\nMaps to Permission Policy `camera` feature."), microphone: external_exports2.object({}).optional().describe("Request microphone access.\n\nMaps to Permission Policy `microphone` feature."), geolocation: external_exports2.object({}).optional().describe("Request geolocation access.\n\nMaps to Permission Policy `geolocation` feature."), clipboardWrite: external_exports2.object({}).optional().describe("Request clipboard write access.\n\nMaps to Permission Policy `clipboard-write` feature.") });
 var XQ = external_exports2.object({ method: external_exports2.literal("ui/notifications/size-changed"), params: external_exports2.object({ width: external_exports2.number().optional().describe("New width in pixels."), height: external_exports2.number().optional().describe("New height in pixels.") }) });
 var H = external_exports2.object({ method: external_exports2.literal("ui/notifications/tool-input"), params: external_exports2.object({ arguments: external_exports2.record(external_exports2.string(), external_exports2.unknown().describe("Complete tool call arguments as key-value pairs.")).optional().describe("Complete tool call arguments as key-value pairs.") }) });
@@ -28050,7 +28050,7 @@ var GQ = external_exports2.object({ resourceUri: external_exports2.string().opti
 - "model": Tool visible to and callable by the agent
 - "app": Tool callable by the app from this server only`), csp: external_exports2.never().optional(), permissions: external_exports2.never().optional() });
 var dQ = external_exports2.object({ mimeTypes: external_exports2.array(external_exports2.string()).optional().describe('Array of supported MIME types for UI resources.\nMust include `"text/html;profile=mcp-app"` for MCP Apps support.') });
-var KQ = external_exports2.object({ method: external_exports2.literal("ui/download-file"), params: external_exports2.object({ contents: external_exports2.array(external_exports2.union([EmbeddedResourceSchema, ResourceLinkSchema])).describe("Resource contents to download \u2014 embedded (inline data) or linked (host fetches). Uses standard MCP resource types.") }) });
+var KQ = external_exports2.object({ method: external_exports2.literal("ui/download-file"), params: external_exports2.object({ contents: external_exports2.array(external_exports2.union([EmbeddedResourceSchema, ResourceLinkSchema])).describe("Resource contents to download — embedded (inline data) or linked (host fetches). Uses standard MCP resource types.") }) });
 var NQ = external_exports2.object({ method: external_exports2.literal("ui/message"), params: external_exports2.object({ role: external_exports2.literal("user").describe('Message role, currently only "user" is supported.'), content: external_exports2.array(ContentBlockSchema).describe("Message content blocks (text, image, etc.).") }) });
 var YQ = external_exports2.object({ method: external_exports2.literal("ui/notifications/sandbox-resource-ready"), params: external_exports2.object({ html: external_exports2.string().describe("HTML content to load into the inner iframe."), sandbox: external_exports2.string().optional().describe("Optional override for the inner iframe's sandbox attribute."), csp: Y.optional().describe("CSP configuration from resource metadata."), permissions: j.optional().describe("Sandbox permissions from resource metadata.") }) });
 var U = external_exports2.object({ method: external_exports2.literal("ui/notifications/tool-result"), params: CallToolResultSchema.describe("Standard MCP tool execution result.") });
@@ -29201,7 +29201,7 @@ var McpServer = class {
     return createCompletionResult(suggestions);
   }
   async handleResourceCompletion(request, ref) {
-    const template = Object.values(this._registeredResourceTemplates).find((t) => t.resourceTemplate.uriTemplate.toString() === ref.uri);
+    const template = Object.values(this._registeredResourceTemplates).find((t2) => t2.resourceTemplate.uriTemplate.toString() === ref.uri);
     if (!template) {
       if (this._registeredResources[ref.uri]) {
         return EMPTY_COMPLETION_RESULT;
@@ -29860,6 +29860,7 @@ var PrivacyModeSchema = external_exports.enum([
   "e2ee_strict",
   "pseudonymous_standard"
 ]);
+var UiLocaleSchema = external_exports.enum(["zh-CN", "en"]).default("zh-CN");
 var AccountRuntimeModeSchema = external_exports.enum([
   "local_only",
   "signed_out",
@@ -29991,6 +29992,7 @@ var AiCreditsSnapshotSchema = strictObject2({
 });
 var QuotaStateSnapshotSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
+  locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
   lsVersion: external_exports.string().nullable(),
   mode: AccountRuntimeModeSchema,
@@ -30015,6 +30017,7 @@ var QuotaStateSnapshotSchema = strictObject2({
 });
 var LocalConfigSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
+  locale: UiLocaleSchema,
   deviceId: UuidV4Schema,
   familyId: UuidV4Schema.nullable().default(null),
   hubApiBaseUrl: external_exports.string().url().nullable().default(null),
@@ -33535,6 +33538,7 @@ import fs7 from "node:fs";
 import path7 from "node:path";
 async function checkWindowsAccountSwitchSafety(params) {
   const nowMs = params?.nowMs ?? Date.now();
+  const isEn = params?.locale === "en";
   const activity = await inspectActiveConversationsAndSwarmTree({
     conn: params?.conn,
     lsOptions: params?.lsOptions
@@ -33545,32 +33549,43 @@ async function checkWindowsAccountSwitchSafety(params) {
   const activePeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs).length;
   const blockers = [];
   if (activeTop > 0) {
-    blockers.push(`\u672C\u673A\u4ECD\u6709 ${activeTop} \u4E2A\u4E3B\u5BF9\u8BDD\u5904\u4E8E\u8FD0\u884C\u6001 (RUN_STATE_RUNNING)\uFF0C\u8BF7\u7B49\u5F85\u5F53\u524D\u56DE\u590D\u6536\u5C3E\u540E\u518D\u5207\u53F7\u3002`);
+    blockers.push(isEn ? `${activeTop} top-level conversation(s) are still running locally (RUN_STATE_RUNNING). Wait for active replies to finish before switching accounts.` : `本机仍有 ${activeTop} 个主对话处于运行态 (RUN_STATE_RUNNING)，请等待当前回复收尾后再切号。`);
   }
   if (activeChildren > 0) {
-    blockers.push(`\u672C\u673A\u4ECD\u6709 ${activeChildren} \u4E2A\u5B50\u4EE3\u7406 / Swarm Worker \u6B63\u5728\u540E\u53F0\u6267\u884C\uFF0C\u5F3A\u884C\u5207\u53F7\u4F1A\u5BFC\u81F4\u4EFB\u52A1\u4E2D\u65AD\u4E0E\u51ED\u636E\u4E32\u53F7\u3002`);
+    blockers.push(isEn ? `${activeChildren} subagent / Swarm worker(s) are still running in the background. Switching now would interrupt tasks and risk credential collision.` : `本机仍有 ${activeChildren} 个子代理 / Swarm Worker 正在后台执行，强行切号会导致任务中断与凭据串号。`);
   }
   if (activeLocks > 0) {
-    blockers.push(`\u68C0\u6D4B\u5230 ${activeLocks} \u4E2A\u6D3B\u8DC3\u4F1A\u8BDD\u5360\u7528\u9501 (presence/*.lock)\uFF0C\u8BF7\u5148\u7ED3\u675F\u6D3B\u8DC3\u4EFB\u52A1\u3002`);
+    blockers.push(isEn ? `Detected ${activeLocks} active session presence lock(s) (presence/*.lock). Finish active tasks before switching.` : `检测到 ${activeLocks} 个活跃会话占用锁 (presence/*.lock)，请先结束活跃任务。`);
   }
   if (activePeers > 0) {
-    blockers.push(`\u5BB6\u5EAD\u5171\u4EAB\u6C60\u5F53\u524D\u6709 ${activePeers} \u4E2A\u4ED6\u4EBA\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\u79DF\u7EA6 (/swarm \u6216 /goal) \u6B63\u5728\u8FD0\u884C\uFF0C\u5207\u5165\u8BE5\u5171\u4EAB\u53F7\u6613\u5F15\u53D1 429 \u649E\u8F66\uFF08\u82E5\u5207\u5F80\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u5219\u4E0D\u53D7\u5F71\u54CD\uFF09\u3002`);
+    blockers.push(isEn ? `${activePeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into that shared account may trigger HTTP 429 contention (switching to a personal non-family account is unaffected).` : `家庭共享池当前有 ${activePeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，切入该共享号易引发 429 撞车（若切往您的个人非家庭号则不受影响）。`);
   }
   const localIdle = activeTop === 0 && activeChildren === 0 && activeLocks === 0;
   const safeToSwitch = localIdle;
   const tier1Ready = localIdle;
   const recommendedTier = params?.needConcurrentDualOpen ? 2 : 1;
-  const steps = params?.needConcurrentDualOpen ? [
-    "\u3010Tier 2 \u771F\u5E76\u53D1\u53CC\u5F00\u6307\u5F15\u3011Windows \u4E0B\u4E3B\u8D26\u53F7\u51ED\u636E\u4F4D\u4E8E\u5F53\u524D\u7CFB\u7EDF\u7528\u6237\u5168\u5C40 Win32 CredMan \u56FA\u5B9A\u952E gemini:antigravity\uFF0C\u5207\u52FF\u5728\u540C\u4E00 Windows \u7528\u6237\u4E0B\u7528 --user-data-dir \u53CC\u5F00\u4E0D\u540C\u8D26\u53F7\uFF01",
-    "\u65B9\u6848 A\uFF1A\u521B\u5EFA\u72EC\u7ACB\u7684 Windows \u672C\u5730\u7CFB\u7EDF\u8D26\u6237\uFF08\u4F7F\u7528 Windows \u5FEB\u901F\u7528\u6237\u5207\u6362\uFF09\uFF0C\u5B9E\u73B0\u5185\u6838\u4E0E\u51ED\u636E\u7BA1\u7406\u5668 100% \u7269\u7406\u9694\u79BB\u3002",
-    "\u65B9\u6848 B\uFF1A\u5728\u72EC\u7ACB WSL2 Linux \u53D1\u884C\u7248\u5185\u767B\u5F55\u5E76\u8FD0\u884C agy CLI \u627F\u8F7D\u4E2A\u4EBA\u53F7\u4EFB\u52A1\uFF0C\u4E0E Windows \u684C\u9762\u5BB6\u5EAD\u53F7\u4E92\u4E0D\u5E72\u6270\u3002"
-  ] : localIdle ? [
-    "1. \u9884\u68C0\u5DF2\u901A\u8FC7\uFF08\u672C\u673A\u4E3B\u5BF9\u8BDD\u3001Swarm \u5B50\u4EE3\u7406\u4E0E\u6587\u4EF6\u9501\u5168\u90E8\u7A7A\u95F2\uFF09\u3002",
-    "2. \u5728 Antigravity \u53F3\u4E0A\u89D2\u8D26\u6237\u8BBE\u7F6E\u4E2D\u70B9\u51FB\u539F\u751F\u300CSign Out\uFF08\u9000\u51FA\u767B\u5F55\uFF09\u300D\u3002",
-    "3. \u901A\u8FC7\u81EA\u52A8\u5F39\u51FA\u7684\u7CFB\u7EDF\u9ED8\u8BA4\u6D4F\u89C8\u5668\u5B8C\u6210\u76EE\u6807 Google \u8D26\u53F7\u5B98\u65B9 OAuth \u767B\u5F55\u3002",
-    "4. \u82E5\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF0C\u63D2\u4EF6\u68C0\u6D4B\u5230\u65B0\u8EAB\u4EFD\u540E\u5C06 0 \u79D2\u7269\u7406\u65AD\u5F00\u5BB6\u5EAD\u4E91\u8FDE\u63A5\u5E76\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF08Bypass\uFF09\u3002"
+  const steps = params?.needConcurrentDualOpen ? isEn ? [
+    "[Tier 2 Concurrent Dual-Account Guide] On Windows, the primary OAuth token is stored in OS-user-scoped Win32 Credential Manager under fixed key gemini:antigravity. Never dual-open different accounts under the same Windows user via --user-data-dir alone!",
+    "Option A: Create a separate local Windows OS user account (using Windows Fast User Switching) for 100% kernel and Credential Manager isolation.",
+    "Option B: Sign in and run agy CLI inside a separate WSL2 Linux distribution for your personal account without affecting the Windows desktop family account."
   ] : [
-    "\u8BF7\u5148\u7B49\u5F85\u4E0A\u65B9\u5217\u51FA\u7684\u8FD0\u884C\u4E2D\u5BF9\u8BDD\u6216 Swarm \u5B50\u4EE3\u7406\u81EA\u7136\u505C\u673A\uFF08Stop\uFF09\uFF0C\u91CD\u65B0\u8FD0\u884C\u9884\u68C0\u5168\u7EFF\u540E\u518D\u6267\u884C\u539F\u751F\u767B\u51FA/\u91CD\u767B\u3002"
+    "【Tier 2 真并发双开指引】Windows 下主账号凭据位于当前系统用户全局 Win32 CredMan 固定键 gemini:antigravity，切勿在同一 Windows 用户下用 --user-data-dir 双开不同账号！",
+    "方案 A：创建独立的 Windows 本地系统账户（使用 Windows 快速用户切换），实现内核与凭据管理器 100% 物理隔离。",
+    "方案 B：在独立 WSL2 Linux 发行版内登录并运行 agy CLI 承载个人号任务，与 Windows 桌面家庭号互不干扰。"
+  ] : localIdle ? isEn ? [
+    "1. Preflight passed (top-level conversations, Swarm workers, and presence locks are all idle).",
+    '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
+    "3. Complete official Google OAuth sign-in for the target account in your system browser.",
+    "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode."
+  ] : [
+    "1. 预检已通过（本机主对话、Swarm 子代理与文件锁全部空闲）。",
+    "2. 在 Antigravity 右上角账户设置中点击原生「Sign Out（退出登录）」。",
+    "3. 通过自动弹出的系统默认浏览器完成目标 Google 账号官方 OAuth 登录。",
+    "4. 若切换至个人非家庭账号，插件检测到新身份后将 0 秒物理断开家庭云连接并进入无限制直通模式（Bypass）。"
+  ] : isEn ? [
+    "Wait for the active conversations or Swarm workers listed above to reach Stop, re-run preflight until green, and then perform official Sign-Out / Sign-In."
+  ] : [
+    "请先等待上方列出的运行中对话或 Swarm 子代理自然停机（Stop），重新运行预检全绿后再执行原生登出/重登。"
   ];
   return {
     safeToSwitch,
@@ -33943,6 +33958,7 @@ import path8 from "node:path";
 function createInitialQuotaSnapshot(config2) {
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
+    locale: config2.locale,
     updatedAtMs: Date.now(),
     lsVersion: null,
     mode: config2.familyId && config2.hubApiBaseUrl ? "signed_out" : "local_only",
@@ -34034,6 +34050,10 @@ var FamilyControlRuntime = class {
     if (fs8.existsSync(this.snapshotPath)) {
       try {
         const raw = JSON.parse(fs8.readFileSync(this.snapshotPath, "utf8"));
+        if (raw && typeof raw === "object" && raw.locale === void 0) {
+          const cfg = this.loadOrCreateConfig();
+          return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
+        }
         return QuotaStateSnapshotSchema.parse(raw);
       } catch {
       }
@@ -34252,6 +34272,7 @@ var FamilyControlRuntime = class {
     }
     const updatedSnapshot = {
       schemaVersion: 2,
+      locale: config2.locale,
       updatedAtMs: nowMs,
       lsVersion,
       mode,
@@ -34282,8 +34303,10 @@ var FamilyControlRuntime = class {
     const nextEconomyModel = patch.economyTargetModel ?? patch.fallbackModel ?? config2.economyTargetModel;
     const nextSwarmMinPpm = patch.swarmPreflightMinRemainingPpm ?? (patch.longTaskGuardEnabled === false ? 0 : patch.longTaskGuardEnabled === true && config2.swarmPreflightMinRemainingPpm === 0 ? 2e5 : config2.swarmPreflightMinRemainingPpm);
     const nextTier3 = patch.experimentalLocalColdVaultSwap ?? patch.switchTier3ExperimentalEnabled ?? config2.experimentalLocalColdVaultSwap;
+    const nextLocale = patch.locale !== void 0 ? UiLocaleSchema.parse(patch.locale) : config2.locale;
     const updatedConfig = LocalConfigSchema.parse({
       ...config2,
+      locale: nextLocale,
       zeroCreditBurnEnabled: patch.zeroCreditBurnEnabled ?? config2.zeroCreditBurnEnabled,
       economyAutopilotEnabled: nextEconomyEnabled,
       economyTargetModel: nextEconomyModel,
@@ -34300,6 +34323,7 @@ var FamilyControlRuntime = class {
     const snap = await this.getSnapshot();
     return this.saveSnapshot({
       ...snap,
+      locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
       economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
@@ -34354,24 +34378,28 @@ var FamilyControlRuntime = class {
     }
   }
   async checkSwitchSafety(opts) {
+    const config2 = this.loadOrCreateConfig();
     const lsOpts = this.getLsOptions();
     const conn = await discoverLocalLanguageServer(lsOpts);
     const snap = await this.getSnapshot();
+    const locale = opts?.locale ?? snap.locale ?? config2.locale ?? "zh-CN";
     return checkWindowsAccountSwitchSafety({
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: snap.peerActiveLeases,
-      needConcurrentDualOpen: opts?.needConcurrentDualOpen
+      needConcurrentDualOpen: opts?.needConcurrentDualOpen,
+      locale
     });
   }
   async requestQuotaOverride(input) {
     const config2 = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
+    const isEn = (input.locale ?? snap.locale ?? config2.locale ?? "zh-CN") === "en";
     const cryptoMat = await this.loadCryptoMaterial(config2);
     if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode === "local_only" || snap.mode === "personal_bypass") {
       return {
         requested: false,
-        message: "\u5F53\u524D\u5904\u4E8E\u7EAF\u672C\u5730\u79BB\u7EBF\u6A21\u5F0F\u6216\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u76F4\u901A\u6001\uFF0C\u65E0\u9700\u7533\u8BF7\u5BB6\u5EAD\u6C60\u63D0\u989D\u3002"
+        message: isEn ? "Currently in Air-Gapped Local Mode or Personal Non-Family Bypass; no family pool override is needed." : "当前处于纯本地离线模式或个人非家庭号直通态，无需申请家庭池提额。"
       };
     }
     const targetBucket = snap.buckets.find((b) => b.bucketId === input.bucketId);
@@ -34391,7 +34419,7 @@ var FamilyControlRuntime = class {
     return {
       requested: res.requested,
       grantId: res.grantId,
-      message: res.requested ? "\u5DF2\u901A\u8FC7 E2EE \u52A0\u5BC6\u63D0\u4EA4\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u7533\u8BF7\uFF0C\u7BA1\u7406\u5458\u6279\u51C6\u540E\u5C06\u5728 100ms \u5185\u5B9E\u65F6\u89E3\u5C01\u3002" : "\u5DF2\u751F\u6210 Dry-Run \u63D0\u989D\u62A5\u6587\u9884\u89C8\uFF08\u672A\u53D1\u9001\u81F3\u7F51\u7EDC\uFF09\u3002"
+      message: res.requested ? isEn ? "Submitted E2EE temporary quota override request. Once approved by the family admin, limits unlock in <100ms." : "已通过 E2EE 加密提交本周期临时加额申请，管理员批准后将在 100ms 内实时解封。" : isEn ? "Generated Dry-Run override packet preview (0 bytes sent over network)." : "已生成 Dry-Run 提额报文预览（未发送至网络）。"
     };
   }
   async readOutboundAuditLog(limit = 50) {
@@ -34452,12 +34480,489 @@ import { randomUUID as randomUUID3 } from "node:crypto";
 import fs9 from "node:fs";
 import os5 from "node:os";
 import path9 from "node:path";
+
+// src/ui/i18n.ts
+var DEFAULT_UI_LOCALE = "zh-CN";
+function normalizeUiLocale(raw) {
+  if (raw === "en" || raw === "en-US" || raw === "en-GB") {
+    return "en";
+  }
+  return "zh-CN";
+}
+__name(normalizeUiLocale, "normalizeUiLocale");
+var ZH_CN_MESSAGES = {
+  // Header & Chrome
+  app_title: "家庭配额与护栏控制",
+  updated_prefix: "更新于",
+  btn_refresh: "刷新",
+  btn_refreshing: "刷新中...",
+  btn_refresh_title: "立即刷新本地配额采样与家庭租约状态",
+  btn_dismiss: "关闭",
+  lang_switch_aria: "切换界面语言 (中文 / English)",
+  lang_zh_title: "切换为简体中文（默认）",
+  lang_en_title: "Switch interface to English",
+  // Mode Badges
+  mode_local_only: "纯本地离线模式",
+  mode_family_e2ee: "家庭端到端加密协同",
+  mode_personal_bypass: "私人号静默直通",
+  mode_restricted: "受限零配额",
+  mode_signed_out: "未登录待机",
+  // Navigation Tabs (Long & Short for compact aux_pane)
+  tab_quota_long: "实时配额",
+  tab_quota_short: "配额",
+  tab_guardrails_long: "预算护栏",
+  tab_guardrails_short: "护栏",
+  tab_switch_long: "合规切号",
+  tab_switch_short: "切号",
+  tab_privacy_long: "隐私与云同步",
+  tab_privacy_short: "隐私",
+  // Tab 1: Live Quota & Pace
+  lease_alert_title: "检测到家庭共享池活跃高负载租约",
+  lease_alert_badge: "防撞车预警",
+  lease_kind_swarm: "/swarm 群智并发",
+  lease_kind_goal: "/goal 自动长循环",
+  lease_expires_in: "租约剩余",
+  lease_burn_per_min: "/分钟",
+  lease_alert_hint: "家庭组其他设备正在共享池运行重型任务。建议暂缓在同一模型池并发启动多代理 /swarm，避免触发 429 限流。",
+  pool_gemini_title: "Gemini 模型池 (5h & 7d)",
+  pool_gemini_desc: "Gemini 2.5 Pro 与 Flash 家庭共享配额桶",
+  pool_claude_title: "Claude 与第三方模型池 (5h & 7d)",
+  pool_claude_desc: "Claude Sonnet / Opus 及第三方模型共享配额桶",
+  pool_extra_title: "其他动态模型配额桶",
+  pace_prefix: "7天领航:",
+  pace_ahead: "余量充裕",
+  pace_on_track: "匀速正常",
+  pace_overburn: "消耗过快",
+  pace_tip_ahead: "当前消耗低于 7 天线性进度，余量充裕，可正常开展开发任务。",
+  pace_tip_on_track: "消耗速度与 7 天周期基本同步，保持当前节奏即可平稳过渡到重置日。",
+  pace_tip_overburn: "消耗速度明显快于 7 天线性预算，建议挂载下方「省流胶囊」或切换充裕模型池。",
+  window_5h_label: "5小时窗口",
+  window_7d_label: "7天周窗口",
+  window_generic_label: "周期",
+  pct_left_suffix: "剩余",
+  resets_in_label: "距重置",
+  likely_reset_label: "窗口已到点",
+  daily_allowance_label: "日均可用",
+  per_day_suffix: "/天",
+  countdown_untouched: "未使用 (满额)",
+  countdown_elapsed: "已到重置点 · 待 RPC 确认",
+  floor_bar_title: "6 选 N 成员子预算与公共弹性池",
+  floor_frozen_badge: "弹性池已冻结 (总池 <20%)",
+  floor_ceiling_prefix: "当前上限",
+  floor_my_used_prefix: "我的已用:",
+  floor_of_cap_suffix: "占个人上限",
+  floor_guaranteed_prefix: "保底",
+  floor_burst_prefix: "弹性上限",
+  floor_grant_suffix: "临时加额",
+  swarm_ctx_card_title: "本机会话与 Swarm 全树上下文概览",
+  swarm_ctx_tokens_label: "当前活跃上下文窗口",
+  swarm_ctx_cache_label: "前缀缓存命中率",
+  swarm_ctx_leases_label: "家庭活跃协同租约",
+  swarm_ctx_idle_val: "无活跃重型租约",
+  swarm_ctx_not_sampled: "待采样",
+  autopilot_card_title: "7 天匀速领航与一键省流胶囊",
+  autopilot_card_desc: "当共享池趋紧时，可向下一条对话消息挂载零污染「省流上下文胶囊」，引导模型精准按行读取并收敛子代理开销。",
+  surface_chat_active: "当前对话表面可挂载",
+  surface_global_inactive: "全局侧边栏舱 (无活跃对话)",
+  pace_used_vs_elapsed: "已消耗 {used}% · 周进度 {elapsed}% ({delta}%)",
+  pace_proj_days: "预计可用 {days} 天",
+  pace_steady_label: "节奏平稳",
+  btn_inject_pill: "注入省流上下文胶囊",
+  btn_update_pill: "更新省流上下文胶囊",
+  btn_clear_pill: "清除胶囊",
+  pill_ui_label: "家庭配额：省流护航模式",
+  pill_tooltip_enabled: "向当前对话的下一条用户消息挂载精简省流引导胶囊",
+  pill_tooltip_disabled_global: "全局侧边栏视图无绑定活跃对话；请在对话内联卡片或右侧常驻面板中打开以注入省流胶囊",
+  pill_helper_enabled: "将以可视化标签胶囊附加至您的下一条消息，不污染历史轨迹。",
+  pill_helper_disabled: "全局舱视图下已安全禁用（无关联会话上下文，零异常抛出）。",
+  // Tab 2: Guardrails & AI Credits Lock
+  guard_card_title: "0-Token 生命周期护栏与付费 AI Credits 硬锁",
+  guard_card_desc: "在每轮对话起点 (invocationNum === 0) 以 <20ms 本地热路径同步执行，绝不中途打断正在写文件的工具链。",
+  guard_credits_locked: "付费积分已锁定保护",
+  guard_credits_unlocked: "付费积分锁已关闭",
+  guard_tier_label: "当前账号等级:",
+  guard_tier_standard: "标准版",
+  guard_credits_summary: "Prompt 积分: {prompt} · Flow 积分: {flow}",
+  guard_sw_zero_credit_title: "付费 AI Credits 防扣硬锁 (Zero-Credit-Burn)",
+  guard_sw_zero_credit_hint: "当免费配额桶剩余不足 ≤ 1% 时立即触发 0-Token 安全拦截，防止系统静默回退扣减账户付费 Prompt / Flow Credits。",
+  guard_sw_preflight_title: "/goal 与 /swarm 低配额启动预检 (<20%)",
+  guard_sw_preflight_hint: "当目标 5h 模型池可用余量低于 {pct}% 时拦截新建无人值守长任务，避免运行中途遭遇 429 断流。",
+  guard_sw_downgrade_title: "子代理自动降档省流 (PreToolUse Overwrite)",
+  guard_sw_downgrade_hint: "当共享配额进入省流区间 (剩余 ≤ {pct}%) 时，自动通过原生 overwrite.model 将派生的子代理无感切换为经济主力模型。",
+  guard_fallback_label: "自动降档目标模型 (PreToolUse overwrite.model)",
+  guard_thresholds_strip: "四级护栏水位：80% 零上下文温和提醒 · 95% 冲刺收尾预警 · 100% 新轮次起点 0-Token 拦截 · 105% 长循环硬保险丝",
+  grant_card_title: "一键申请本周期临时提额",
+  grant_card_desc: "向家庭管理员申请当前重置窗口内的单次弹性加额；可选备注在出境前由本机 AES-256-GCM 端到端加密 (grant_note AAD)。",
+  grant_bucket_label: "目标配额桶",
+  grant_ppm_label: "申请临时追加额度",
+  grant_opt_10: "+10% 窗口加额 (100,000 PPM)",
+  grant_opt_20: "+20% 窗口加额 (200,000 PPM)",
+  grant_opt_35: "+35% 冲刺加额 (350,000 PPM)",
+  grant_opt_50: "+50% 发版应急加额 (500,000 PPM)",
+  grant_reason_label: "致家庭管理员的可选备注 (出境前本地端到端加密)",
+  grant_reason_placeholder: "例如：今晚 18:00 前需跑完里程碑集成回归测试",
+  btn_submit_grant: "申请本周期临时提额",
+  // Tab 3: Windows Compliant Account Switch (Tier 1-3)
+  switch_card_title: "Windows 合规切号四项实时安全预检",
+  switch_card_desc: "联合核验顶层活跃会话、Swarm/子代理子会话树、本地会话文件锁与家庭租约，配合 canRecordQuota 杜绝跨账号串账。",
+  switch_badge_safe: "可安全切号",
+  switch_badge_hold: "建议暂缓 · 推荐方案 T{tier}",
+  btn_recheck: "重新检测",
+  check_top_conv: "顶层会话全部空闲",
+  check_top_conv_detail: "运行中顶层会话 (RUN_STATE_RUNNING) = {n}",
+  check_child_conv: "Swarm/子代理子会话空闲",
+  check_child_conv_detail: "运行中子代理/群智会话 = {n}",
+  check_presence_lock: "本地会话文件锁已释放",
+  check_presence_lock_detail: "活跃 presence/*.lock 文件锁 = {n}",
+  check_family_lease: "家庭共享池无他人重型租约",
+  check_family_lease_detail: "家庭同伴活跃 /swarm 租约 = {n}",
+  check_status_clear: "空闲就绪",
+  check_status_busy: "忙碌中",
+  switch_blockers_title: "当前切号阻塞项提示",
+  tier1_title: "方案一 (Tier 1) · 官方安全登出重登向导",
+  tier1_badge: "首选推荐",
+  tier1_desc: "零文件篡改、零封号风险。确认上方四项指标均为「空闲就绪」后，在 Antigravity 官方账户菜单点击 Sign Out 并重新登录目标账号。若切入非家庭组个人账号，插件将在 0 秒内自动进入「私人号静默直通」（0 网络发包、0 账单归集）。",
+  tier2_title: "方案二 (Tier 2) · Windows 独立系统账户 / WSL2 真并发双开",
+  tier2_badge: "真并发零冲突",
+  tier2_desc: "需要家庭共享号与个人账号同时在线工作？请使用第二个 Windows 10/11 本地系统用户（Win + L 快速切换）或独立 WSL2 发行版环境，使两侧拥有物理隔离的 %APPDATA%、state.vscdb 与 Language Server 守护进程。",
+  tier3_title: "方案三 (Tier 3) · 纯本地全进程排空冷切说明（默认锁定关闭）",
+  tier3_desc: "在 Antigravity.exe 或 language_server_windows_x64.exe 存活期间热替换 state.vscdb 或浏览器凭据会导致 SQLite WAL 损坏与跨账号配额串账（Chimera 状态）。任何冷归档操作均强制要求 tasklist === 0 全进程排空。",
+  tier3_unlocked: "已解锁",
+  tier3_locked: "默认锁定",
+  tier3_sw_title: "启用 Tier 3 全进程排空冷备份校验开关",
+  tier3_sw_hint: "日常使用请保持关闭；即使开启，只要检测到任一 Antigravity 进程存活也会自动拒绝冷切换。",
+  // Tab 4: Zero-Knowledge Sync & Privacy Audit
+  privacy_card_title: "四层零知识同步态势与 Win32 DPAPI 本机保险箱",
+  privacy_card_desc: "提示词正文、代码 Diff、工作区路径、明文/半掩码邮箱、OAuth 令牌、系统用户名、IP 与原始会话 UUID 均由 12 类禁传闭合 Zod Schema 物理阻断。",
+  privacy_zero_pii_ok: "12/12 类零隐私外泄已验证",
+  privacy_zero_pii_fail: "审计告警",
+  privacy_sync_mode_label: "当前同步运行模式",
+  privacy_sync_mode_cloud: "Cloudflare 端到端加密中心",
+  privacy_sync_mode_local: "纯本地离线隔离 (0 字节出境)",
+  privacy_hub_origin_label: "同步中心域名:",
+  privacy_hub_none: "未配置 (纯离线)",
+  privacy_family_label: "家庭组:",
+  privacy_not_enrolled: "未绑定",
+  privacy_identity_label: "不可逆盲化身份与设备标识",
+  privacy_blind_id_label: "盲化账号 ID:",
+  privacy_local_only_val: "仅限本机",
+  privacy_device_label: "设备标识:",
+  enroll_card_title: "Cloudflare 零知识家庭中心绑定向导 (E2EE)",
+  enroll_card_desc: "家庭共享口令仅在本机经 PBKDF2-HMAC-SHA256 (600,000 次迭代) 派生子密钥并封存至 Windows 凭据管理器 / CurrentUser DPAPI，绝不发往网络。",
+  enroll_endpoint_label: "Agent 同步接口地址 (仅限 HTTPS)",
+  enroll_family_label: "家庭组 UUID (Family ID)",
+  enroll_passkey_label: "家庭共享口令 (本机 DPAPI 封存 · 永不出境)",
+  btn_show: "显示",
+  btn_hide: "隐藏",
+  enroll_code_label: "15 分钟一次性设备绑定码",
+  enroll_code_placeholder: "家庭管理员生成的一次性绑定码",
+  enroll_device_label: "可选设备友好备注 (出境前本地 AES-256-GCM 加密)",
+  enroll_device_placeholder: "例如：书房台式开发机",
+  btn_dry_run: "零网络试运行预览 (Dry-Run)",
+  btn_enroll_submit: "封存 DPAPI 密钥并绑定设备",
+  dry_run_title: "试运行外发报文预览 (POST {path} · {bytes} 字节 · 实际网络发送 0 字节)",
+  dry_run_badge: "严格闭合 Schema 已通过",
+  audit_card_title: "本机外发隐私审计日志检视器 (outbound-audit.jsonl)",
+  audit_card_desc: "每一条真实外发或试运行报文均透明记录于 %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl（累计 {bytes} 字节）。",
+  btn_reload_audit: "刷新日志",
+  audit_empty_hint: "当前尚无任何外发报文记录（100% 纯本地离线运行）。您可点击上方「零网络试运行预览 (Dry-Run)」检视精确的闭合外发信封格式。",
+  audit_tag_dry_run: "试运行 (0 网络外发)",
+  erase_card_title: "一键远端抹除并退出家庭组 (密码学粉碎)",
+  erase_card_desc: "使用本机 Ed25519 私钥签名发送 DELETE /api/v1/agent/self-erase 原子清除云端设备记录，并彻底销毁本机 Win32 CredMan / DPAPI 根密钥，对历史密文实现不可逆密码学粉碎。",
+  btn_arm_erase: "一键远端抹除并退出家庭组...",
+  btn_confirm_erase: "确认永久密码学粉碎并退出家庭组",
+  btn_cancel: "取消",
+  erase_footer_hint: "执行后插件将立即回到 100% 纯本地离线隔离模式。",
+  // Toasts & Status Feedback
+  toast_cancelled: "操作已取消: {reason}",
+  toast_standalone_preview: "当前处于独立预览模式 —— 请在 Antigravity 内打开面板以调用实时本地 MCP 工具。",
+  toast_tool_error: "服务端工具返回错误。",
+  toast_tool_failed: "工具调用失败: {msg}",
+  toast_pill_need_chat: "省流上下文胶囊需要绑定活跃会话（全局侧边栏舱内不可用）。",
+  toast_pill_cleared: "已从下一条对话消息移除省流上下文胶囊。",
+  toast_pill_attached: "已将「省流上下文胶囊」挂载至您的下一条对话消息。",
+  toast_pill_error: "更新模型上下文失败: {msg}",
+  toast_refreshed: "实时配额与护栏快照已刷新。",
+  toast_policy_updated: "已保存本地护栏策略 ({key})。",
+  toast_model_updated: "已将子代理自动降档目标模型更新为 {model}。",
+  toast_switch_checked: "已完成 Windows 合规切号四项实时预检。",
+  toast_dry_run_ok: "已生成零网络试运行脉冲报文预览（实际发送 0 字节）。",
+  toast_audit_reloaded: "已重新加载本机 outbound-audit.jsonl 审计记录。",
+  toast_erase_ok: "密码学粉碎已完成：本机 Win32 CredMan/DPAPI 密钥已销毁，已切回纯本地离线模式。",
+  toast_enrolled_ok: "已成功绑定 Cloudflare 零知识家庭中心，子密钥已安全封存于 Win32 DPAPI。"
+};
+var EN_MESSAGES = {
+  // Header & Chrome
+  app_title: "Family Quota & Guardrail Control",
+  updated_prefix: "Updated",
+  btn_refresh: "Refresh",
+  btn_refreshing: "Refreshing...",
+  btn_refresh_title: "Refresh local quota sample and family lease telemetry",
+  btn_dismiss: "Dismiss",
+  lang_switch_aria: "Switch interface language (中文 / English)",
+  lang_zh_title: "切换为简体中文（默认）",
+  lang_en_title: "Switch interface to English",
+  // Mode Badges
+  mode_local_only: "Air-Gapped Local",
+  mode_family_e2ee: "Family E2EE Synced",
+  mode_personal_bypass: "Personal Bypass (Silent)",
+  mode_restricted: "Restricted (0 Quota)",
+  mode_signed_out: "Signed Out (Standby)",
+  // Navigation Tabs
+  tab_quota_long: "Live Quota",
+  tab_quota_short: "Quota",
+  tab_guardrails_long: "Guardrails",
+  tab_guardrails_short: "Guards",
+  tab_switch_long: "Account Switch",
+  tab_switch_short: "Switch",
+  tab_privacy_long: "Sync & Privacy",
+  tab_privacy_short: "Privacy",
+  // Tab 1: Live Quota & Pace
+  lease_alert_title: "Active Family Shared Pool Lease Detected",
+  lease_alert_badge: "Anti-Collision Advisory",
+  lease_kind_swarm: "/swarm fan-out",
+  lease_kind_goal: "/goal loop",
+  lease_expires_in: "expires in",
+  lease_burn_per_min: "/min",
+  lease_alert_hint: "Another family device is running a high-load workload on this shared pool. Avoid launching concurrent multi-agent /swarm runs on the same pool to prevent 429 rate-limiting.",
+  pool_gemini_title: "Gemini Pool (5h & 7d)",
+  pool_gemini_desc: "Gemini 2.5 Pro & Flash shared family buckets",
+  pool_claude_title: "Claude & 3P Pool (5h & 7d)",
+  pool_claude_desc: "Claude Sonnet / Opus & third-party model buckets",
+  pool_extra_title: "Additional Dynamic Model Buckets",
+  pace_prefix: "7d Pace:",
+  pace_ahead: "Ahead",
+  pace_on_track: "On Track",
+  pace_overburn: "Overburn",
+  pace_tip_ahead: "Consumption is well below the 7-day linear schedule with healthy buffer.",
+  pace_tip_on_track: "Consumption matches the 7-day linear schedule; current pace is sustainable.",
+  pace_tip_overburn: "Burning faster than the 7-day linear schedule; consider attaching the Token-Saver Pill.",
+  window_5h_label: "5h Window",
+  window_7d_label: "7d Window",
+  window_generic_label: "Window",
+  pct_left_suffix: "left",
+  resets_in_label: "Resets in",
+  likely_reset_label: "Likely Reset",
+  daily_allowance_label: "Allowance",
+  per_day_suffix: "/day",
+  countdown_untouched: "Untouched (full)",
+  countdown_elapsed: "Window elapsed · awaiting RPC",
+  floor_bar_title: "6-Choose-N Member Sub-Budget",
+  floor_frozen_badge: "Elastic Frozen (<20% Pool)",
+  floor_ceiling_prefix: "Ceiling",
+  floor_my_used_prefix: "My Used:",
+  floor_of_cap_suffix: "of my cap",
+  floor_guaranteed_prefix: "Floor",
+  floor_burst_prefix: "Burst",
+  floor_grant_suffix: "grant",
+  swarm_ctx_card_title: "Local Session & Swarm Full-Tree Context Summary",
+  swarm_ctx_tokens_label: "Active Local Context Tokens",
+  swarm_ctx_cache_label: "Prefix Cache Hit Ratio",
+  swarm_ctx_leases_label: "Active Family Shared Leases",
+  swarm_ctx_idle_val: "0 active heavy leases",
+  swarm_ctx_not_sampled: "Pending sample",
+  autopilot_card_title: "7-Day Weekly Pace Autopilot & Token-Saver Context Pill",
+  autopilot_card_desc: "Attach a zero-pollution token-saving steering pill to your next user turn when shared family pools tighten.",
+  surface_chat_active: "Conversation Surface Active",
+  surface_global_inactive: "Global / Non-Chat Surface",
+  pace_used_vs_elapsed: "Used {used}% vs {elapsed}% week elapsed ({delta}%)",
+  pace_proj_days: "Proj. {days}d left",
+  pace_steady_label: "Steady",
+  btn_inject_pill: "Inject Token-Saving Context Pill",
+  btn_update_pill: "Update Token-Saving Context Pill",
+  btn_clear_pill: "Clear Pill",
+  pill_ui_label: "Family Quota: Token-Saver Mode",
+  pill_tooltip_enabled: "Attach surgical token-saving guidance pill to your next chat turn",
+  pill_tooltip_disabled_global: "Unavailable in Global Sidebar Cabin (open panel inside an active conversation or right side pane to attach a context pill)",
+  pill_helper_enabled: "Attaches cleanly as a labeled pill on your next prompt without polluting trajectory.",
+  pill_helper_disabled: "Disabled cleanly in Global View (no active conversation context, zero throws).",
+  // Tab 2: Guardrails & AI Credits Lock
+  guard_card_title: "0-Token Lifecycle Guardrails & Paid AI Credits Lock",
+  guard_card_desc: "Enforced synchronously in <20ms at turn start (invocationNum === 0) without interrupting mid-turn file edits.",
+  guard_credits_locked: "AI Credits Protected",
+  guard_credits_unlocked: "Credits Lock Off",
+  guard_tier_label: "Detected Account Tier:",
+  guard_tier_standard: "Standard",
+  guard_credits_summary: "Prompt Credits: {prompt} · Flow Credits: {flow}",
+  guard_sw_zero_credit_title: "Zero-Credit-Burn (Protect Paid Prompt / Flow Credits)",
+  guard_sw_zero_credit_hint: "Automatically triggers a 0-Token circuit-breaker when free model pool drops to <= 1%, preventing silent fallback charges against paid AI Credits.",
+  guard_sw_preflight_title: "/goal & /swarm <20% Low-Quota Preflight Block",
+  guard_sw_preflight_hint: "Blocks launching new heavy autonomous loops when remaining 5h pool is below {pct}%, preventing mid-run 429 stalls.",
+  guard_sw_downgrade_title: "Automatic PreToolUse Subagent / Swarm Model Downgrade",
+  guard_sw_downgrade_hint: "Uses native overwrite.model when shared budget enters the economy band (<= {pct}% left).",
+  guard_fallback_label: "Economy Fallback Target Model (PreToolUse overwrite.model)",
+  guard_thresholds_strip: "4-Stage Guardrail Bands: 80% 0-Context Advisory · 95% Sprint Warning · 100% Turn-Start 0-Token Gate · 105% Runaway Loop Hard Fuse",
+  grant_card_title: "1-Click Temporary Quota Override Request",
+  grant_card_desc: "Request a single-window burst boost from your family admin. Optional note is AES-256-GCM E2EE encrypted locally (grant_note AAD).",
+  grant_bucket_label: "Target Quota Bucket",
+  grant_ppm_label: "Requested Extra Allowance",
+  grant_opt_10: "+10% Window Boost (100,000 PPM)",
+  grant_opt_20: "+20% Window Boost (200,000 PPM)",
+  grant_opt_35: "+35% Sprint Boost (350,000 PPM)",
+  grant_opt_50: "+50% Release Boost (500,000 PPM)",
+  grant_reason_label: "Optional E2EE Note for Family Admin (Encrypted Before Egress)",
+  grant_reason_placeholder: "e.g. Finishing milestone release test run before 18:00",
+  btn_submit_grant: "Request Temporary Quota Override",
+  // Tab 3: Windows Compliant Account Switch (Tier 1-3)
+  switch_card_title: "Live Account Switch Pre-Flight Checklist",
+  switch_card_desc: "Verifies top-level conversations, Swarm/Subagent child trees, presence locks, and canRecordQuota anti-Chimera guard.",
+  switch_badge_safe: "SAFE TO SWITCH",
+  switch_badge_hold: "HOLD · TIER {tier}",
+  btn_recheck: "Re-Check",
+  check_top_conv: "Top Conversations Idle",
+  check_top_conv_detail: "RUN_STATE_RUNNING = {n}",
+  check_child_conv: "Swarm / Subagent Children Idle",
+  check_child_conv_detail: "Active child workers = {n}",
+  check_presence_lock: "Presence Locks Clear",
+  check_presence_lock_detail: "Active presence/*.lock = {n}",
+  check_family_lease: "Family Shared Lease Clear",
+  check_family_lease_detail: "Peer /swarm leases = {n}",
+  check_status_clear: "CLEAR",
+  check_status_busy: "BUSY",
+  switch_blockers_title: "Active Pre-Flight Blockers",
+  tier1_title: "Tier 1 · Official Sign-Out / Sign-In Guide",
+  tier1_badge: "Recommended",
+  tier1_desc: "Zero file tampering. Once all 4 pre-flight indicators read CLEAR, sign out from Antigravity's official Account menu and sign in with your target account. Non-family personal accounts enter 0-second Personal Bypass (0 network packets, 0 quota attribution).",
+  tier2_title: "Tier 2 · Windows OS User / WSL2 Isolation",
+  tier2_badge: "Concurrent Safe",
+  tier2_desc: "Need family and personal accounts running simultaneously? Use a second Windows 10/11 Local OS User Account (Win + L Fast User Switching) or an isolated WSL2 distro so each instance owns a physically separate %APPDATA%, state.vscdb, and Language Server daemon.",
+  tier3_title: "Tier 3 · Cold Process-Drained Vault Notice (Locked by Default)",
+  tier3_desc: "Hot-swapping state.vscdb or Chromium session cookies while Antigravity.exe or language_server_windows_x64.exe is alive corrupts SQLite WAL and causes Chimera cross-account quota misattribution. Cold offline archival requires tasklist === 0.",
+  tier3_unlocked: "Unlocked",
+  tier3_locked: "Locked",
+  tier3_sw_title: "Enable Tier 3 Cold-Only Process-Drained Vault Check",
+  tier3_sw_hint: "Keep OFF for daily usage. Even when unlocked, any live Antigravity process strictly aborts cold vault operations.",
+  // Tab 4: Zero-Knowledge Sync & Privacy Audit
+  privacy_card_title: "Zero-Knowledge Sync Posture & Win32 DPAPI Vault",
+  privacy_card_desc: "Prompts, code diffs, file paths, raw/masked emails, OAuth tokens, OS usernames, IPs, and raw session UUIDs are physically blocked by 12-category closed Zod schemas.",
+  privacy_zero_pii_ok: "12/12 Zero-PII Verified",
+  privacy_zero_pii_fail: "Audit Alert",
+  privacy_sync_mode_label: "Current Sync Mode",
+  privacy_sync_mode_cloud: "Cloudflare E2EE Hub",
+  privacy_sync_mode_local: "Air-Gapped Local (0 Egress)",
+  privacy_hub_origin_label: "Hub Origin:",
+  privacy_hub_none: "none (offline)",
+  privacy_family_label: "Family:",
+  privacy_not_enrolled: "not enrolled",
+  privacy_identity_label: "Blinded Identity & Device",
+  privacy_blind_id_label: "Blind ID:",
+  privacy_local_only_val: "local-only",
+  privacy_device_label: "Device:",
+  enroll_card_title: "Cloudflare E2EE Family Hub Enrollment Wizard",
+  enroll_card_desc: "Family Passkey derives K_blind / K_e2ee / K_sess locally via PBKDF2-HMAC-SHA256 (600,000 iter) and seals exclusively in Windows Credential Manager / CurrentUser DPAPI.",
+  enroll_endpoint_label: "Agent Sync HTTPS Endpoint",
+  enroll_family_label: "Family Group UUID",
+  enroll_passkey_label: "Family Passkey (DPAPI-Sealed · Never Transmitted)",
+  btn_show: "Show",
+  btn_hide: "Hide",
+  enroll_code_label: "15-Minute One-Time Enrollment Code",
+  enroll_code_placeholder: "One-time admin enrollment code",
+  enroll_device_label: "Optional Friendly Device Label (AES-256-GCM Encrypted Locally)",
+  enroll_device_placeholder: "e.g. Study Room Workstation",
+  btn_dry_run: "Preview Dry-Run Pulse (0 Network Bytes)",
+  btn_enroll_submit: "Seal DPAPI Vault & Enroll Device",
+  dry_run_title: "Dry-Run Envelope Preview (POST {path} · {bytes} bytes · 0 bytes sent)",
+  dry_run_badge: "Strict Schema Passed",
+  audit_card_title: "Live outbound-audit.jsonl Packet Inspector",
+  audit_card_desc: "Every outbound or dry-run packet is logged to %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl ({bytes} bytes total).",
+  btn_reload_audit: "Reload Log",
+  audit_empty_hint: '0 outbound packets recorded yet (100% Air-Gapped). Click "Preview Dry-Run Pulse" above to inspect an exact wire envelope.',
+  audit_tag_dry_run: "DRY-RUN (0 NET)",
+  erase_card_title: "Cryptographic Self-Erase & Leave Family",
+  erase_card_desc: "Sends an Ed25519-signed DELETE /api/v1/agent/self-erase to purge remote device records and permanently destroys local Win32 CredMan / DPAPI keys (cryptographic erasure).",
+  btn_arm_erase: "Cryptographic Self-Erase & Leave Family...",
+  btn_confirm_erase: "Confirm Permanent Cryptographic Self-Erase",
+  btn_cancel: "Cancel",
+  erase_footer_hint: "Returns plugin immediately to Air-Gapped Local Mode.",
+  // Toasts & Status Feedback
+  toast_cancelled: "Operation cancelled: {reason}",
+  toast_standalone_preview: "Standalone preview active — open inside Antigravity to execute live MCP server tools.",
+  toast_tool_error: "Server tool returned an error.",
+  toast_tool_failed: "Tool call failed: {msg}",
+  toast_pill_need_chat: "Context pills require an active conversation (unavailable in Global Sidebar Cabin).",
+  toast_pill_cleared: "Cleared Token-Saving Context Pill from next message.",
+  toast_pill_attached: "Attached Token-Saving Context Pill to your next conversation message.",
+  toast_pill_error: "Unable to update model context: {msg}",
+  toast_refreshed: "Quota & guardrail snapshot refreshed.",
+  toast_policy_updated: "Updated guardrail setting ({key}).",
+  toast_model_updated: "Updated PreToolUse auto-downgrade target model to {model}.",
+  toast_switch_checked: "Completed live Windows switch safety check.",
+  toast_dry_run_ok: "Generated verified Dry-Run pulse envelope (0 network bytes transmitted).",
+  toast_audit_reloaded: "Reloaded local outbound-audit.jsonl entries.",
+  toast_erase_ok: "Cryptographic Self-Erase complete: local Win32 CredMan/DPAPI keys destroyed & returned to Air-Gapped Local Mode.",
+  toast_enrolled_ok: "Enrolled with Cloudflare E2EE Hub. Subkeys sealed in Win32 CredMan/DPAPI."
+};
+var I18N_DICTIONARIES = {
+  "zh-CN": ZH_CN_MESSAGES,
+  en: EN_MESSAGES
+};
+function t(locale, key, params) {
+  const dict = I18N_DICTIONARIES[locale] ?? ZH_CN_MESSAGES;
+  const template = dict[key] ?? ZH_CN_MESSAGES[key];
+  if (!params) {
+    return template;
+  }
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, k2) => {
+    const val = params[k2];
+    return val === void 0 ? `{${k2}}` : String(val);
+  });
+}
+__name(t, "t");
+function formatCountdownLocalized(resetAtMs, nowMs, locale) {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
+    return t(locale, "countdown_untouched");
+  }
+  const diffMs = resetAtMs - nowMs;
+  if (diffMs <= 0) {
+    return t(locale, "countdown_elapsed");
+  }
+  const totalSec = Math.floor(diffMs / 1e3);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor(totalSec % 86400 / 3600);
+  const mins = Math.floor(totalSec % 3600 / 60);
+  const secs = totalSec % 60;
+  if (locale === "zh-CN") {
+    if (days > 0) {
+      return `${days}天 ${hours}小时 ${mins}分`;
+    }
+    if (hours > 0) {
+      return `${hours}小时 ${String(mins).padStart(2, "0")}分 ${String(secs).padStart(2, "0")}秒`;
+    }
+    return `${mins}分 ${String(secs).padStart(2, "0")}秒`;
+  }
+  if (days > 0) {
+    return `${days}d ${hours}h ${mins}m`;
+  }
+  if (hours > 0) {
+    return `${hours}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+  }
+  return `${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+__name(formatCountdownLocalized, "formatCountdownLocalized");
+function localizePaceBadge(badge, locale) {
+  if (badge === "Overburn") {
+    return t(locale, "pace_overburn");
+  }
+  if (badge === "Ahead") {
+    return t(locale, "pace_ahead");
+  }
+  return t(locale, "pace_on_track");
+}
+__name(localizePaceBadge, "localizePaceBadge");
+
+// src/runtime-adapter.ts
 var DEFAULT_PLACEHOLDER_BLIND_ID = "0".repeat(64);
 var DEFAULT_DRY_RUN_FAMILY_ID = "00000000-0000-4000-8000-000000000000";
 function resolveRuntimeDirectories(opts, env = process.env) {
   const home = os5.homedir();
   const pluginDataDir = path9.resolve(
-    opts?.pluginDataDir || env.AGY_FC_PLUGIN_DATA || env.PLUGIN_DATA || path9.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control")
+    opts?.pluginDataDir || env.AGY_FC_PLUGIN_DATA || env.PLUGIN_DATA || path9.join(
+      home,
+      ".gemini",
+      "antigravity",
+      "plugin_data",
+      "agy-family-control"
+    )
   );
   const localAppDataDir = path9.resolve(
     opts?.localAppDataDir || env.LOCALAPPDATA || path9.join(home, "AppData", "Local")
@@ -34471,6 +34976,53 @@ function resolveRuntimeDirectories(opts, env = process.env) {
   return { pluginDataDir, localAppDataDir, auditFilePath };
 }
 __name(resolveRuntimeDirectories, "resolveRuntimeDirectories");
+function readPersistedLocaleFallback(pluginDataDir) {
+  for (const filename of ["config.json", "quota-state.json", "ui-locale.json"]) {
+    const p2 = path9.join(pluginDataDir, filename);
+    if (!fs9.existsSync(p2)) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(
+        withWindowsFsRetrySync(() => fs9.readFileSync(p2, "utf8"))
+      );
+      if (parsed.locale === "zh-CN" || parsed.locale === "en") {
+        return parsed.locale;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+__name(readPersistedLocaleFallback, "readPersistedLocaleFallback");
+function resolveEffectiveLocale(params) {
+  if (params.explicitLocale) {
+    return normalizeUiLocale(params.explicitLocale);
+  }
+  const snapLocale = params.snapshot?.locale;
+  if (snapLocale === "zh-CN" || snapLocale === "en") {
+    return snapLocale;
+  }
+  const cfgLocale = params.config?.locale;
+  if (cfgLocale === "zh-CN" || cfgLocale === "en") {
+    return cfgLocale;
+  }
+  return readPersistedLocaleFallback(params.pluginDataDir) ?? DEFAULT_UI_LOCALE;
+}
+__name(resolveEffectiveLocale, "resolveEffectiveLocale");
+function parseConfigWithOptionalLocale(candidate, locale) {
+  const withLocale = LocalConfigSchema.safeParse({
+    ...candidate,
+    locale
+  });
+  if (withLocale.success) {
+    return withLocale.data;
+  }
+  const withoutLocale = { ...candidate };
+  delete withoutLocale.locale;
+  return LocalConfigSchema.parse(withoutLocale);
+}
+__name(parseConfigWithOptionalLocale, "parseConfigWithOptionalLocale");
 function loadOrCreateLocalConfig(pluginDataDir) {
   const configPath = path9.join(pluginDataDir, "config.json");
   if (fs9.existsSync(configPath)) {
@@ -34478,14 +35030,18 @@ function loadOrCreateLocalConfig(pluginDataDir) {
       const raw = JSON.parse(
         withWindowsFsRetrySync(() => fs9.readFileSync(configPath, "utf8"))
       );
-      return LocalConfigSchema.parse(raw);
+      const loc = normalizeUiLocale(raw.locale ?? DEFAULT_UI_LOCALE);
+      return parseConfigWithOptionalLocale(raw, loc);
     } catch {
     }
   }
-  const fresh = LocalConfigSchema.parse({
-    schemaVersion: 2,
-    deviceId: randomUUID3()
-  });
+  const fresh = parseConfigWithOptionalLocale(
+    {
+      schemaVersion: 2,
+      deviceId: randomUUID3()
+    },
+    DEFAULT_UI_LOCALE
+  );
   ensureDirSync(pluginDataDir);
   atomicWriteFileSync(configPath, JSON.stringify(fresh, null, 2));
   return fresh;
@@ -34616,9 +35172,15 @@ __name(verifyAuditEntriesZeroPii, "verifyAuditEntriesZeroPii");
 async function buildUiAppViewState(params) {
   const nowMs = Date.now();
   const config2 = loadOrCreateLocalConfig(params.pluginDataDir);
-  const [snapshot, switchSafety, auditLog] = await Promise.all([
-    params.snapshotOverride ? Promise.resolve(params.snapshotOverride) : params.runtime.getSnapshot(),
-    params.runtime.checkSwitchSafety(),
+  const snapshot = params.snapshotOverride ? params.snapshotOverride : await params.runtime.getSnapshot();
+  const locale = resolveEffectiveLocale({
+    pluginDataDir: params.pluginDataDir,
+    snapshot,
+    config: config2,
+    explicitLocale: params.explicitLocale
+  });
+  const [switchSafety, auditLog] = await Promise.all([
+    params.runtime.checkSwitchSafety({ locale }),
     params.runtime.readOutboundAuditLog(20)
   ]);
   const weeklyBuckets = snapshot.buckets.filter(
@@ -34679,6 +35241,7 @@ async function buildUiAppViewState(params) {
     (l) => l.expiresAtMs > nowMs
   );
   const policy = {
+    locale,
     zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
     longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
     swarmPreflightMinRemainingPpm: snapshot.swarmPreflightMinRemainingPpm,
@@ -34707,9 +35270,14 @@ async function buildUiAppViewState(params) {
   };
   const piiCheck = verifyAuditEntriesZeroPii(auditLog.entries);
   const tightest5h = [...snapshot.buckets].filter((b) => b.window === "5h").sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
-  const tightPct = tightest5h ? `${(tightest5h.remainingPpm / 1e4).toFixed(1)}% (${tightest5h.bucketId})` : "shared family budget active";
-  const tokenSaverDirective = [
-    `[Family Quota Token-Saver Mode \u2014 ${tightPct} remaining]`,
+  const tokenSaverDirective = locale === "zh-CN" ? [
+    `[家庭配额省流护航模式 — ${tightest5h ? `${tightest5h.bucketId} 剩余 ${(tightest5h.remainingPpm / 1e4).toFixed(1)}%` : "家庭共享池保护已启用"}]`,
+    "请优先采用高性价比、低 Token 开销的执行方式以节约家庭共享配额：",
+    "1) 优先按精确行号区间读取文件，合并同一轮并行工具调用；",
+    "2) 非必要不派生大规模多代理并发扇出，回复保持精炼直击重点；",
+    `3) 遵守付费积分硬锁 (${snapshot.zeroCreditBurnEnabled ? "已开启" : "已关闭"}) 与省流主力模型 (${snapshot.economyTargetModel})。`
+  ].join(" ") : [
+    `[Family Quota Token-Saver Mode — ${tightest5h ? `${(tightest5h.remainingPpm / 1e4).toFixed(1)}% (${tightest5h.bucketId}) remaining` : "shared family budget active"}]`,
     "Keep edits and reads surgical to conserve shared family pool quota:",
     "1) Read targeted line ranges instead of whole files; batch parallel tool calls.",
     "2) Avoid spawning multi-agent fan-outs unless strictly necessary; prefer concise responses.",
@@ -34717,6 +35285,7 @@ async function buildUiAppViewState(params) {
   ].join(" ");
   return {
     serverTimeMs: nowMs,
+    locale,
     activeTab: params.activeTab ?? "quota",
     snapshot,
     policy,
@@ -34762,6 +35331,7 @@ var UI_ONLY_TOOL_NAMES = [
   "ui_self_erase"
 ];
 var PanelTabSchema = external_exports.enum(["quota", "guardrails", "switch", "privacy"]);
+var UiLocaleParamSchema = external_exports.enum(["zh-CN", "en"]);
 function resolveAppHtmlPath(opts, env = process.env) {
   const candidates = [];
   if (opts?.appHtmlPath) {
@@ -34813,40 +35383,54 @@ function readValidatedAppHtml(htmlPath) {
   return html;
 }
 __name(readValidatedAppHtml, "readValidatedAppHtml");
-function formatCountdownShort(resetAtMs, nowMs) {
-  if (resetAtMs === null) {
-    return "untouched";
-  }
-  const diffSec = Math.max(0, Math.floor((resetAtMs - nowMs) / 1e3));
-  if (diffSec === 0) {
-    return "resetting";
-  }
-  const days = Math.floor(diffSec / 86400);
-  const hours = Math.floor(diffSec % 86400 / 3600);
-  const mins = Math.floor(diffSec % 3600 / 60);
-  if (days > 0) {
-    return `${days}d ${hours}h`;
-  }
-  if (hours > 0) {
-    return `${hours}h ${mins}m`;
-  }
-  return `${mins}m`;
-}
-__name(formatCountdownShort, "formatCountdownShort");
 function summarizeQuotaText(view) {
+  const locale = view.locale;
+  const isZh = locale === "zh-CN";
   const lines = [];
-  const modeLabel = view.snapshot.mode === "personal_bypass" ? "Personal Bypass (0-byte Air-Gap)" : view.hub.enrolled ? "Enrolled Family E2EE Hub" : "Air-Gapped Local Mode";
+  const modeLabel = view.snapshot.mode === "personal_bypass" ? isZh ? "私人号静默直通 (0 字节出境)" : "Personal Bypass (0-byte Air-Gap)" : view.hub.enrolled ? isZh ? "家庭端到端加密协同中心" : "Enrolled Family E2EE Hub" : isZh ? "纯本地离线模式" : "Air-Gapped Local Mode";
+  if (isZh) {
+    lines.push(
+      `家庭配额与护栏控制 [${modeLabel}] | 付费 AI Credits 防扣硬锁: ${view.policy.zeroCreditBurnEnabled ? "已开启 (LOCKED)" : "已关闭 (OFF)"}`
+    );
+    for (const b of view.snapshot.buckets) {
+      const pct = (b.remainingPpm / 1e4).toFixed(1);
+      const timer = formatCountdownLocalized(
+        b.resetAtMs,
+        view.serverTimeMs,
+        locale
+      );
+      lines.push(`- ${b.bucketId} (${b.window}): 剩余 ${pct}% (重置状态: ${timer})`);
+    }
+    if (view.weeklyPace.length > 0) {
+      const paceParts = view.weeklyPace.map(
+        (p2) => `${p2.bucketId}: ${localizePaceBadge(p2.badge, locale)} (日均可用 ${p2.dailyBudgetPct.toFixed(1)}%/天)`
+      );
+      lines.push(`7 天匀速领航: ${paceParts.join(" | ")}`);
+    }
+    if (view.activePeerLeases.length > 0) {
+      lines.push(
+        `家庭活跃高负载租约 (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${l.bucketId} [${l.workloadKind}]`).join(", ")}`
+      );
+    } else {
+      lines.push("家庭活跃高负载租约: 0 (无 /swarm 或 /goal 并发撞车)");
+    }
+    return lines.join("\n");
+  }
   lines.push(
     `Family Quota Control [${modeLabel}] | Zero-Credit-Burn: ${view.policy.zeroCreditBurnEnabled ? "LOCKED (ON)" : "OFF"}`
   );
   for (const b of view.snapshot.buckets) {
     const pct = (b.remainingPpm / 1e4).toFixed(1);
-    const timer = formatCountdownShort(b.resetAtMs, view.serverTimeMs);
-    lines.push(`- ${b.bucketId} (${b.window}): ${pct}% left (resets in ${timer})`);
+    const timer = formatCountdownLocalized(
+      b.resetAtMs,
+      view.serverTimeMs,
+      locale
+    );
+    lines.push(`- ${b.bucketId} (${b.window}): ${pct}% left (reset: ${timer})`);
   }
   if (view.weeklyPace.length > 0) {
     const paceParts = view.weeklyPace.map(
-      (p2) => `${p2.bucketId}: ${p2.badge} (${p2.dailyBudgetPct.toFixed(1)}%/day left)`
+      (p2) => `${p2.bucketId}: ${localizePaceBadge(p2.badge, locale)} (${p2.dailyBudgetPct.toFixed(1)}%/day left)`
     );
     lines.push(`Weekly Pace Autopilot: ${paceParts.join(" | ")}`);
   }
@@ -34884,10 +35468,23 @@ async function createFamilyControlMcpServer(options) {
   const dirs = resolveRuntimeDirectories(options);
   const runtime = options?.runtime ?? await createDefaultRuntimeAdapter(options);
   const appHtmlPath = resolveAppHtmlPath(options);
+  async function currentLocale(explicit) {
+    if (explicit) {
+      return explicit;
+    }
+    const config2 = loadOrCreateLocalConfig(dirs.pluginDataDir);
+    const snap = await runtime.getSnapshot();
+    return resolveEffectiveLocale({
+      pluginDataDir: dirs.pluginDataDir,
+      snapshot: snap,
+      config: config2
+    });
+  }
+  __name(currentLocale, "currentLocale");
   const server = new McpServer(
     {
       name: "agy-family-control-fc",
-      version: "0.1.0"
+      version: "0.1.2"
     },
     {
       capabilities: {
@@ -34898,10 +35495,10 @@ async function createFamilyControlMcpServer(options) {
   );
   N3(
     server,
-    "Family Quota & Guardrail Control",
+    "家庭配额与护栏控制 (Family Control)",
     APP_RESOURCE_URI,
     {
-      description: "3-surface theme-adaptive Family Quota, AI Credits Lock, Compliant Account Switch & Zero-Knowledge Privacy Audit panel",
+      description: "三面一体主题自适应家庭配额、7天匀速领航、付费 AI Credits 硬锁、合规切号与零知识隐私审计面板 (zh-CN / EN)",
       mimeType: p,
       _meta: {
         ui: {
@@ -34943,13 +35540,16 @@ async function createFamilyControlMcpServer(options) {
     server,
     "panel",
     {
-      title: "Family Quota & Guardrail Control",
-      description: "Open the interactive Family Quota, Weekly Pace Autopilot, AI Credits Lock, Compliant Account Switch, and Zero-Knowledge Privacy Audit panel.",
+      title: "家庭配额控制面板 (Family Quota)",
+      description: "打开家庭配额与护栏控制交互面板（默认中文，支持中文/英文自由切换；含实时配额环、7天匀速领航、付费积分锁、合规切号向导与隐私审计）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
-          "Initial section to open: quota, guardrails, switch, or privacy"
+          "初始打开标签页: quota (实时配额), guardrails (预算护栏), switch (合规切号), privacy (隐私与云同步)"
         ),
-        refresh: external_exports.boolean().optional().describe("Refresh local quota telemetry before rendering")
+        refresh: external_exports.boolean().optional().describe("渲染前是否立即刷新本地配额采样"),
+        locale: UiLocaleParamSchema.optional().describe(
+          "可选界面语言覆盖: zh-CN (默认中文) 或 en (English)"
+        )
       },
       _meta: {
         ui: {
@@ -34958,19 +35558,23 @@ async function createFamilyControlMcpServer(options) {
         },
         "com.google.antigravity/ui": {
           entrypoints: [
-            { type: "aux_pane", title: "Family Quota" },
-            { type: "global", title: "Family Quota Control" }
+            { type: "aux_pane", title: "家庭配额" },
+            { type: "global", title: "家庭配额控制" }
           ]
         }
       }
     },
     async (args) => {
       try {
+        if (args?.locale) {
+          await runtime.updateLocalPolicy({ locale: args.locale });
+        }
         const snapshotOverride = args?.refresh ? await runtime.refreshNow() : void 0;
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: args?.tab ?? "quota",
+          explicitLocale: args?.locale,
           snapshotOverride
         });
         return toStructuredToolResult(
@@ -34985,10 +35589,11 @@ async function createFamilyControlMcpServer(options) {
   server.registerTool(
     "quota_status",
     {
-      title: "Family Quota Status",
-      description: "Return a concise summary of 5h and 7d bucket quotas, 7-day weekly pace autopilot, paid AI Credits lock status, and active peer /swarm leases.",
+      title: "家庭配额实时状态 (Quota Status)",
+      description: "返回 5h 与 7d 模型池实时余量、7天匀速领航状态、付费 AI Credits 硬锁状态及家庭同伴活跃 /swarm 租约摘要。",
       inputSchema: {
-        refresh: external_exports.boolean().optional().describe("Refresh local quota sample first")
+        refresh: external_exports.boolean().optional().describe("查询前是否立即刷新本地配额采样"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
       }
     },
     async (args) => {
@@ -34997,10 +35602,12 @@ async function createFamilyControlMcpServer(options) {
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          explicitLocale: args?.locale,
           snapshotOverride
         });
         return toStructuredToolResult(summarizeQuotaText(view), {
           serverTimeMs: view.serverTimeMs,
+          locale: view.locale,
           mode: view.snapshot.mode,
           zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
           longTaskGuardEnabled: view.policy.longTaskGuardEnabled,
@@ -35026,16 +35633,28 @@ async function createFamilyControlMcpServer(options) {
   server.registerTool(
     "switch_check",
     {
-      title: "Account Switch Safety Check",
-      description: "Run Windows Tier 1-3 compliant Antigravity account switch preflight (top conversations idle, subagent/swarm children idle, presence locks clear, peer leases).",
-      inputSchema: {}
+      title: "合规切号安全预检 (Switch Check)",
+      description: "执行 Windows Tier 1-3 合规切号四项实时预检（顶层会话空闲、Swarm/子代理子会话空闲、本地文件锁释放、家庭共享池租约检查）。",
+      inputSchema: {
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
+      }
     },
-    async () => {
+    async (args) => {
       try {
-        const report = await runtime.checkSwitchSafety();
-        const headline = report.safeToSwitch ? `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)` : `HOLD SWITCH \u2014 Active activity detected (Recommended: Tier ${report.recommendedTier})`;
-        const detailLines = [
-          headline,
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const report = await runtime.checkSwitchSafety({ locale: loc });
+        const detailLines = isZh ? [
+          report.safeToSwitch ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）` : `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）`,
+          `- 运行中顶层会话数: ${report.activeLocalConversations}`,
+          `- 运行中 Swarm/子代理子会话数: ${report.activeChildConversations}`,
+          `- 活跃本地会话文件锁: ${report.activePresenceLocks}`,
+          `- 家庭共享池同伴重型租约: ${report.peerActiveLeases}`,
+          ...report.blockers.length > 0 ? [`阻塞提示: ${report.blockers.join(" | ")}`] : [],
+          "操作指引:",
+          ...report.steps.map((s) => `  ${s}`)
+        ] : [
+          report.safeToSwitch ? `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)` : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`,
           `- Top Conversations Running: ${report.activeLocalConversations}`,
           `- Swarm/Subagent Children Running: ${report.activeChildConversations}`,
           `- Active Presence Locks: ${report.activePresenceLocks}`,
@@ -35044,10 +35663,10 @@ async function createFamilyControlMcpServer(options) {
           "Steps:",
           ...report.steps.map((s) => `  ${s}`)
         ];
-        return toStructuredToolResult(
-          detailLines.join("\n"),
-          report
-        );
+        return toStructuredToolResult(detailLines.join("\n"), {
+          locale: loc,
+          ...report
+        });
       } catch (err) {
         return toErrorToolResult(err);
       }
@@ -35056,24 +35675,33 @@ async function createFamilyControlMcpServer(options) {
   server.registerTool(
     "privacy_audit",
     {
-      title: "Zero-PII Outbound Privacy Audit",
-      description: "Inspect recent local outbound-audit.jsonl entries and verify 12-category Zero-PII compliance.",
+      title: "本机外发隐私审计 (Privacy Audit)",
+      description: "检视本机 outbound-audit.jsonl 最近外发报文并验证 12 类零隐私外泄合规状态。",
       inputSchema: {
-        limit: external_exports.number().int().min(1).max(100).optional().describe("Maximum recent audit entries to inspect (default 20)")
+        limit: external_exports.number().int().min(1).max(100).optional().describe("最多检视最近条数（默认 20）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
       }
     },
     async (args) => {
       try {
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
         const limit = args?.limit ?? 20;
         const audit = await runtime.readOutboundAuditLog(limit);
         const check2 = verifyAuditEntriesZeroPii(audit.entries);
-        const summaryText = [
+        const summaryText = isZh ? [
+          `本机外发隐私审计: ${check2.verified ? "通过 (12/12 类敏感隐私零外泄)" : "检测到违规字段"}`,
+          `- 审计日志路径: ${AUDIT_PATH_DISPLAY_LABEL}`,
+          `- 已核验记录条数: ${check2.checkedCount} (日志总字节: ${audit.totalBytes} B)`,
+          ...check2.violationDetail ? [`- 异常详情: ${check2.violationDetail}`] : []
+        ].join("\n") : [
           `Outbound Privacy Audit: ${check2.verified ? "PASS (0 PII across 12 forbidden categories)" : "VIOLATION DETECTED"}`,
           `- Audit Log Location: ${AUDIT_PATH_DISPLAY_LABEL}`,
           `- Inspected Entries: ${check2.checkedCount} (Total Log Size: ${audit.totalBytes} bytes)`,
           ...check2.violationDetail ? [`- Violation: ${check2.violationDetail}`] : []
         ].join("\n");
         return toStructuredToolResult(summaryText, {
+          locale: loc,
           zeroPiiVerified: check2.verified,
           checkedCount: check2.checkedCount,
           totalBytes: audit.totalBytes,
@@ -35097,7 +35725,8 @@ async function createFamilyControlMcpServer(options) {
       title: "UI Get State",
       description: "Load current Family Control UI view state.",
       inputSchema: {
-        tab: PanelTabSchema.optional()
+        tab: PanelTabSchema.optional(),
+        locale: UiLocaleParamSchema.optional()
       },
       _meta: APP_ONLY_META
     },
@@ -35106,7 +35735,8 @@ async function createFamilyControlMcpServer(options) {
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: args?.tab ?? "quota"
+          activeTab: args?.tab ?? "quota",
+          explicitLocale: args?.locale
         });
         return toStructuredToolResult(
           "ok",
@@ -35124,7 +35754,8 @@ async function createFamilyControlMcpServer(options) {
       title: "UI Refresh Telemetry",
       description: "Force an immediate local quota refresh.",
       inputSchema: {
-        tab: PanelTabSchema.optional()
+        tab: PanelTabSchema.optional(),
+        locale: UiLocaleParamSchema.optional()
       },
       _meta: APP_ONLY_META
     },
@@ -35135,6 +35766,7 @@ async function createFamilyControlMcpServer(options) {
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: args?.tab ?? "quota",
+          explicitLocale: args?.locale,
           snapshotOverride: snap
         });
         return toStructuredToolResult(
@@ -35150,9 +35782,10 @@ async function createFamilyControlMcpServer(options) {
     server,
     "ui_set_policy",
     {
-      title: "UI Update Guardrail Policy",
-      description: "Persist local guardrail, AI Credits lock, and model downgrade settings.",
+      title: "UI Update Guardrail & Language Policy",
+      description: "Persist local language (zh-CN / en), guardrail, AI Credits lock, and model downgrade settings.",
       inputSchema: {
+        locale: UiLocaleParamSchema.optional(),
         zeroCreditBurnEnabled: external_exports.boolean().optional(),
         longTaskGuardEnabled: external_exports.boolean().optional(),
         autoDowngradeSwarmModel: external_exports.boolean().optional(),
@@ -35165,6 +35798,7 @@ async function createFamilyControlMcpServer(options) {
     async (args) => {
       try {
         const snap = await runtime.updateLocalPolicy({
+          locale: args?.locale,
           zeroCreditBurnEnabled: args?.zeroCreditBurnEnabled,
           longTaskGuardEnabled: args?.longTaskGuardEnabled,
           autoDowngradeSwarmModel: args?.autoDowngradeSwarmModel,
@@ -35175,6 +35809,7 @@ async function createFamilyControlMcpServer(options) {
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: args?.tab ?? "guardrails",
+          explicitLocale: args?.locale,
           snapshotOverride: snap
         });
         return toStructuredToolResult(
@@ -35230,16 +35865,20 @@ async function createFamilyControlMcpServer(options) {
     {
       title: "UI Switch Safety Check",
       description: "Run live Tier 1-3 compliant switch preflight from the UI.",
-      inputSchema: {},
+      inputSchema: {
+        locale: UiLocaleParamSchema.optional()
+      },
       _meta: APP_ONLY_META
     },
-    async () => {
+    async (args) => {
       try {
-        const switchSafety = await runtime.checkSwitchSafety();
+        const loc = await currentLocale(args?.locale);
+        const switchSafety = await runtime.checkSwitchSafety({ locale: loc });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: "switch"
+          activeTab: "switch",
+          explicitLocale: loc
         });
         return toStructuredToolResult("checked", {
           switchSafety,
@@ -35410,8 +36049,10 @@ var isDirectEntrypoint = (() => {
 if (isDirectEntrypoint) {
   startStdioMcpServer().catch((err) => {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[agy-family-control/mcp-app] Fatal startup error: ${msg}
-`);
+    process.stderr.write(
+      `[agy-family-control/mcp-app] Fatal startup error: ${msg}
+`
+    );
     process.exitCode = 1;
   });
 }

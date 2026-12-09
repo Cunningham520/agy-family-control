@@ -4074,6 +4074,7 @@ var PrivacyModeSchema = external_exports.enum([
   "e2ee_strict",
   "pseudonymous_standard"
 ]);
+var UiLocaleSchema = external_exports.enum(["zh-CN", "en"]).default("zh-CN");
 var AccountRuntimeModeSchema = external_exports.enum([
   "local_only",
   "signed_out",
@@ -4205,6 +4206,7 @@ var AiCreditsSnapshotSchema = strictObject({
 });
 var QuotaStateSnapshotSchema = strictObject({
   schemaVersion: external_exports.literal(2),
+  locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
   lsVersion: external_exports.string().nullable(),
   mode: AccountRuntimeModeSchema,
@@ -4229,6 +4231,7 @@ var QuotaStateSnapshotSchema = strictObject({
 });
 var LocalConfigSchema = strictObject({
   schemaVersion: external_exports.literal(2),
+  locale: UiLocaleSchema,
   deviceId: UuidV4Schema,
   familyId: UuidV4Schema.nullable().default(null),
   hubApiBaseUrl: external_exports.string().url().nullable().default(null),
@@ -7549,6 +7552,7 @@ import fs7 from "node:fs";
 import path7 from "node:path";
 async function checkWindowsAccountSwitchSafety(params) {
   const nowMs = params?.nowMs ?? Date.now();
+  const isEn = params?.locale === "en";
   const activity = await inspectActiveConversationsAndSwarmTree({
     conn: params?.conn,
     lsOptions: params?.lsOptions
@@ -7559,30 +7563,41 @@ async function checkWindowsAccountSwitchSafety(params) {
   const activePeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs).length;
   const blockers = [];
   if (activeTop > 0) {
-    blockers.push(`\u672C\u673A\u4ECD\u6709 ${activeTop} \u4E2A\u4E3B\u5BF9\u8BDD\u5904\u4E8E\u8FD0\u884C\u6001 (RUN_STATE_RUNNING)\uFF0C\u8BF7\u7B49\u5F85\u5F53\u524D\u56DE\u590D\u6536\u5C3E\u540E\u518D\u5207\u53F7\u3002`);
+    blockers.push(isEn ? `${activeTop} top-level conversation(s) are still running locally (RUN_STATE_RUNNING). Wait for active replies to finish before switching accounts.` : `\u672C\u673A\u4ECD\u6709 ${activeTop} \u4E2A\u4E3B\u5BF9\u8BDD\u5904\u4E8E\u8FD0\u884C\u6001 (RUN_STATE_RUNNING)\uFF0C\u8BF7\u7B49\u5F85\u5F53\u524D\u56DE\u590D\u6536\u5C3E\u540E\u518D\u5207\u53F7\u3002`);
   }
   if (activeChildren > 0) {
-    blockers.push(`\u672C\u673A\u4ECD\u6709 ${activeChildren} \u4E2A\u5B50\u4EE3\u7406 / Swarm Worker \u6B63\u5728\u540E\u53F0\u6267\u884C\uFF0C\u5F3A\u884C\u5207\u53F7\u4F1A\u5BFC\u81F4\u4EFB\u52A1\u4E2D\u65AD\u4E0E\u51ED\u636E\u4E32\u53F7\u3002`);
+    blockers.push(isEn ? `${activeChildren} subagent / Swarm worker(s) are still running in the background. Switching now would interrupt tasks and risk credential collision.` : `\u672C\u673A\u4ECD\u6709 ${activeChildren} \u4E2A\u5B50\u4EE3\u7406 / Swarm Worker \u6B63\u5728\u540E\u53F0\u6267\u884C\uFF0C\u5F3A\u884C\u5207\u53F7\u4F1A\u5BFC\u81F4\u4EFB\u52A1\u4E2D\u65AD\u4E0E\u51ED\u636E\u4E32\u53F7\u3002`);
   }
   if (activeLocks > 0) {
-    blockers.push(`\u68C0\u6D4B\u5230 ${activeLocks} \u4E2A\u6D3B\u8DC3\u4F1A\u8BDD\u5360\u7528\u9501 (presence/*.lock)\uFF0C\u8BF7\u5148\u7ED3\u675F\u6D3B\u8DC3\u4EFB\u52A1\u3002`);
+    blockers.push(isEn ? `Detected ${activeLocks} active session presence lock(s) (presence/*.lock). Finish active tasks before switching.` : `\u68C0\u6D4B\u5230 ${activeLocks} \u4E2A\u6D3B\u8DC3\u4F1A\u8BDD\u5360\u7528\u9501 (presence/*.lock)\uFF0C\u8BF7\u5148\u7ED3\u675F\u6D3B\u8DC3\u4EFB\u52A1\u3002`);
   }
   if (activePeers > 0) {
-    blockers.push(`\u5BB6\u5EAD\u5171\u4EAB\u6C60\u5F53\u524D\u6709 ${activePeers} \u4E2A\u4ED6\u4EBA\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\u79DF\u7EA6 (/swarm \u6216 /goal) \u6B63\u5728\u8FD0\u884C\uFF0C\u5207\u5165\u8BE5\u5171\u4EAB\u53F7\u6613\u5F15\u53D1 429 \u649E\u8F66\uFF08\u82E5\u5207\u5F80\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u5219\u4E0D\u53D7\u5F71\u54CD\uFF09\u3002`);
+    blockers.push(isEn ? `${activePeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into that shared account may trigger HTTP 429 contention (switching to a personal non-family account is unaffected).` : `\u5BB6\u5EAD\u5171\u4EAB\u6C60\u5F53\u524D\u6709 ${activePeers} \u4E2A\u4ED6\u4EBA\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\u79DF\u7EA6 (/swarm \u6216 /goal) \u6B63\u5728\u8FD0\u884C\uFF0C\u5207\u5165\u8BE5\u5171\u4EAB\u53F7\u6613\u5F15\u53D1 429 \u649E\u8F66\uFF08\u82E5\u5207\u5F80\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u5219\u4E0D\u53D7\u5F71\u54CD\uFF09\u3002`);
   }
   const localIdle = activeTop === 0 && activeChildren === 0 && activeLocks === 0;
   const safeToSwitch = localIdle;
   const tier1Ready = localIdle;
   const recommendedTier = params?.needConcurrentDualOpen ? 2 : 1;
-  const steps = params?.needConcurrentDualOpen ? [
+  const steps = params?.needConcurrentDualOpen ? isEn ? [
+    "[Tier 2 Concurrent Dual-Account Guide] On Windows, the primary OAuth token is stored in OS-user-scoped Win32 Credential Manager under fixed key gemini:antigravity. Never dual-open different accounts under the same Windows user via --user-data-dir alone!",
+    "Option A: Create a separate local Windows OS user account (using Windows Fast User Switching) for 100% kernel and Credential Manager isolation.",
+    "Option B: Sign in and run agy CLI inside a separate WSL2 Linux distribution for your personal account without affecting the Windows desktop family account."
+  ] : [
     "\u3010Tier 2 \u771F\u5E76\u53D1\u53CC\u5F00\u6307\u5F15\u3011Windows \u4E0B\u4E3B\u8D26\u53F7\u51ED\u636E\u4F4D\u4E8E\u5F53\u524D\u7CFB\u7EDF\u7528\u6237\u5168\u5C40 Win32 CredMan \u56FA\u5B9A\u952E gemini:antigravity\uFF0C\u5207\u52FF\u5728\u540C\u4E00 Windows \u7528\u6237\u4E0B\u7528 --user-data-dir \u53CC\u5F00\u4E0D\u540C\u8D26\u53F7\uFF01",
     "\u65B9\u6848 A\uFF1A\u521B\u5EFA\u72EC\u7ACB\u7684 Windows \u672C\u5730\u7CFB\u7EDF\u8D26\u6237\uFF08\u4F7F\u7528 Windows \u5FEB\u901F\u7528\u6237\u5207\u6362\uFF09\uFF0C\u5B9E\u73B0\u5185\u6838\u4E0E\u51ED\u636E\u7BA1\u7406\u5668 100% \u7269\u7406\u9694\u79BB\u3002",
     "\u65B9\u6848 B\uFF1A\u5728\u72EC\u7ACB WSL2 Linux \u53D1\u884C\u7248\u5185\u767B\u5F55\u5E76\u8FD0\u884C agy CLI \u627F\u8F7D\u4E2A\u4EBA\u53F7\u4EFB\u52A1\uFF0C\u4E0E Windows \u684C\u9762\u5BB6\u5EAD\u53F7\u4E92\u4E0D\u5E72\u6270\u3002"
-  ] : localIdle ? [
+  ] : localIdle ? isEn ? [
+    "1. Preflight passed (top-level conversations, Swarm workers, and presence locks are all idle).",
+    '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
+    "3. Complete official Google OAuth sign-in for the target account in your system browser.",
+    "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode."
+  ] : [
     "1. \u9884\u68C0\u5DF2\u901A\u8FC7\uFF08\u672C\u673A\u4E3B\u5BF9\u8BDD\u3001Swarm \u5B50\u4EE3\u7406\u4E0E\u6587\u4EF6\u9501\u5168\u90E8\u7A7A\u95F2\uFF09\u3002",
     "2. \u5728 Antigravity \u53F3\u4E0A\u89D2\u8D26\u6237\u8BBE\u7F6E\u4E2D\u70B9\u51FB\u539F\u751F\u300CSign Out\uFF08\u9000\u51FA\u767B\u5F55\uFF09\u300D\u3002",
     "3. \u901A\u8FC7\u81EA\u52A8\u5F39\u51FA\u7684\u7CFB\u7EDF\u9ED8\u8BA4\u6D4F\u89C8\u5668\u5B8C\u6210\u76EE\u6807 Google \u8D26\u53F7\u5B98\u65B9 OAuth \u767B\u5F55\u3002",
     "4. \u82E5\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF0C\u63D2\u4EF6\u68C0\u6D4B\u5230\u65B0\u8EAB\u4EFD\u540E\u5C06 0 \u79D2\u7269\u7406\u65AD\u5F00\u5BB6\u5EAD\u4E91\u8FDE\u63A5\u5E76\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF08Bypass\uFF09\u3002"
+  ] : isEn ? [
+    "Wait for the active conversations or Swarm workers listed above to reach Stop, re-run preflight until green, and then perform official Sign-Out / Sign-In."
   ] : [
     "\u8BF7\u5148\u7B49\u5F85\u4E0A\u65B9\u5217\u51FA\u7684\u8FD0\u884C\u4E2D\u5BF9\u8BDD\u6216 Swarm \u5B50\u4EE3\u7406\u81EA\u7136\u505C\u673A\uFF08Stop\uFF09\uFF0C\u91CD\u65B0\u8FD0\u884C\u9884\u68C0\u5168\u7EFF\u540E\u518D\u6267\u884C\u539F\u751F\u767B\u51FA/\u91CD\u767B\u3002"
   ];
@@ -7948,6 +7963,7 @@ import path8 from "node:path";
 function createInitialQuotaSnapshot(config) {
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
+    locale: config.locale,
     updatedAtMs: Date.now(),
     lsVersion: null,
     mode: config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only",
@@ -8035,6 +8051,10 @@ var FamilyControlRuntime = class {
     if (fs8.existsSync(this.snapshotPath)) {
       try {
         const raw = JSON.parse(fs8.readFileSync(this.snapshotPath, "utf8"));
+        if (raw && typeof raw === "object" && raw.locale === void 0) {
+          const cfg = this.loadOrCreateConfig();
+          return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
+        }
         return QuotaStateSnapshotSchema.parse(raw);
       } catch {
       }
@@ -8253,6 +8273,7 @@ var FamilyControlRuntime = class {
     }
     const updatedSnapshot = {
       schemaVersion: 2,
+      locale: config.locale,
       updatedAtMs: nowMs,
       lsVersion,
       mode,
@@ -8283,8 +8304,10 @@ var FamilyControlRuntime = class {
     const nextEconomyModel = patch.economyTargetModel ?? patch.fallbackModel ?? config.economyTargetModel;
     const nextSwarmMinPpm = patch.swarmPreflightMinRemainingPpm ?? (patch.longTaskGuardEnabled === false ? 0 : patch.longTaskGuardEnabled === true && config.swarmPreflightMinRemainingPpm === 0 ? 2e5 : config.swarmPreflightMinRemainingPpm);
     const nextTier3 = patch.experimentalLocalColdVaultSwap ?? patch.switchTier3ExperimentalEnabled ?? config.experimentalLocalColdVaultSwap;
+    const nextLocale = patch.locale !== void 0 ? UiLocaleSchema.parse(patch.locale) : config.locale;
     const updatedConfig = LocalConfigSchema.parse({
       ...config,
+      locale: nextLocale,
       zeroCreditBurnEnabled: patch.zeroCreditBurnEnabled ?? config.zeroCreditBurnEnabled,
       economyAutopilotEnabled: nextEconomyEnabled,
       economyTargetModel: nextEconomyModel,
@@ -8301,6 +8324,7 @@ var FamilyControlRuntime = class {
     const snap = await this.getSnapshot();
     return this.saveSnapshot({
       ...snap,
+      locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
       economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
@@ -8355,24 +8379,28 @@ var FamilyControlRuntime = class {
     }
   }
   async checkSwitchSafety(opts) {
+    const config = this.loadOrCreateConfig();
     const lsOpts = this.getLsOptions();
     const conn = await discoverLocalLanguageServer(lsOpts);
     const snap = await this.getSnapshot();
+    const locale = opts?.locale ?? snap.locale ?? config.locale ?? "zh-CN";
     return checkWindowsAccountSwitchSafety({
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: snap.peerActiveLeases,
-      needConcurrentDualOpen: opts?.needConcurrentDualOpen
+      needConcurrentDualOpen: opts?.needConcurrentDualOpen,
+      locale
     });
   }
   async requestQuotaOverride(input) {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
+    const isEn = (input.locale ?? snap.locale ?? config.locale ?? "zh-CN") === "en";
     const cryptoMat = await this.loadCryptoMaterial(config);
     if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode === "local_only" || snap.mode === "personal_bypass") {
       return {
         requested: false,
-        message: "\u5F53\u524D\u5904\u4E8E\u7EAF\u672C\u5730\u79BB\u7EBF\u6A21\u5F0F\u6216\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u76F4\u901A\u6001\uFF0C\u65E0\u9700\u7533\u8BF7\u5BB6\u5EAD\u6C60\u63D0\u989D\u3002"
+        message: isEn ? "Currently in Air-Gapped Local Mode or Personal Non-Family Bypass; no family pool override is needed." : "\u5F53\u524D\u5904\u4E8E\u7EAF\u672C\u5730\u79BB\u7EBF\u6A21\u5F0F\u6216\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u76F4\u901A\u6001\uFF0C\u65E0\u9700\u7533\u8BF7\u5BB6\u5EAD\u6C60\u63D0\u989D\u3002"
       };
     }
     const targetBucket = snap.buckets.find((b) => b.bucketId === input.bucketId);
@@ -8392,7 +8420,7 @@ var FamilyControlRuntime = class {
     return {
       requested: res.requested,
       grantId: res.grantId,
-      message: res.requested ? "\u5DF2\u901A\u8FC7 E2EE \u52A0\u5BC6\u63D0\u4EA4\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u7533\u8BF7\uFF0C\u7BA1\u7406\u5458\u6279\u51C6\u540E\u5C06\u5728 100ms \u5185\u5B9E\u65F6\u89E3\u5C01\u3002" : "\u5DF2\u751F\u6210 Dry-Run \u63D0\u989D\u62A5\u6587\u9884\u89C8\uFF08\u672A\u53D1\u9001\u81F3\u7F51\u7EDC\uFF09\u3002"
+      message: res.requested ? isEn ? "Submitted E2EE temporary quota override request. Once approved by the family admin, limits unlock in <100ms." : "\u5DF2\u901A\u8FC7 E2EE \u52A0\u5BC6\u63D0\u4EA4\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u7533\u8BF7\uFF0C\u7BA1\u7406\u5458\u6279\u51C6\u540E\u5C06\u5728 100ms \u5185\u5B9E\u65F6\u89E3\u5C01\u3002" : isEn ? "Generated Dry-Run override packet preview (0 bytes sent over network)." : "\u5DF2\u751F\u6210 Dry-Run \u63D0\u989D\u62A5\u6587\u9884\u89C8\uFF08\u672A\u53D1\u9001\u81F3\u7F51\u7EDC\uFF09\u3002"
     };
   }
   async readOutboundAuditLog(limit = 50) {
@@ -9040,8 +9068,10 @@ function parseQuotaStateSnapshotFast(rawText) {
     });
   }
   const rawCredits = obj.credits && typeof obj.credits === "object" && !Array.isArray(obj.credits) ? obj.credits : null;
+  const locale = obj.locale === "en" ? "en" : "zh-CN";
   return {
     schemaVersion: 2,
+    locale,
     updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
     lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
     mode: rawMode,
@@ -9843,6 +9873,7 @@ async function runFallbackLocalQuotaRefresh(pluginDataDir, env) {
     buckets: buckets.length > 0 ? buckets : existing.buckets
   } : {
     schemaVersion: 2,
+    locale: "zh-CN",
     updatedAtMs: nowMs,
     lsVersion: ls.lsVersion,
     mode: "local_only",

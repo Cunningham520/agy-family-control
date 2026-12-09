@@ -46,10 +46,12 @@ import type {
   UiAppViewState,
   UiBudgetFloorBarView,
   UiHubStatusView,
+  UiLocale,
   UiPaceBadge,
   UiPolicyStateView,
   UiWeeklyPaceView,
 } from "./types.ts";
+import { DEFAULT_UI_LOCALE, normalizeUiLocale } from "./ui/i18n.ts";
 
 export interface RuntimeAdapterOptions {
   pluginDataDir?: string;
@@ -71,7 +73,13 @@ export function resolveRuntimeDirectories(
     opts?.pluginDataDir ||
       env.AGY_FC_PLUGIN_DATA ||
       env.PLUGIN_DATA ||
-      path.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control"),
+      path.join(
+        home,
+        ".gemini",
+        "antigravity",
+        "plugin_data",
+        "agy-family-control",
+      ),
   );
   const localAppDataDir = path.resolve(
     opts?.localAppDataDir ||
@@ -87,106 +95,187 @@ export function resolveRuntimeDirectories(
   return { pluginDataDir, localAppDataDir, auditFilePath };
 }
 
+function readPersistedLocaleFallback(pluginDataDir: string): UiLocale | null {
+  for (const filename of ["config.json", "quota-state.json", "ui-locale.json"]) {
+    const p = path.join(pluginDataDir, filename);
+    if (!fs.existsSync(p)) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(
+        withWindowsFsRetrySync(() => fs.readFileSync(p, "utf8")),
+      ) as { locale?: unknown };
+      if (parsed.locale === "zh-CN" || parsed.locale === "en") {
+        return parsed.locale;
+      }
+    } catch {
+      // Ignore malformed json
+    }
+  }
+  return null;
+}
+
+export function resolveEffectiveLocale(params: {
+  pluginDataDir: string;
+  snapshot?: QuotaStateSnapshot | null;
+  config?: LocalConfig | null;
+  explicitLocale?: UiLocale;
+}): UiLocale {
+  if (params.explicitLocale) {
+    return normalizeUiLocale(params.explicitLocale);
+  }
+  const snapLocale = (params.snapshot as { locale?: unknown } | null | undefined)
+    ?.locale;
+  if (snapLocale === "zh-CN" || snapLocale === "en") {
+    return snapLocale;
+  }
+  const cfgLocale = (params.config as { locale?: unknown } | null | undefined)
+    ?.locale;
+  if (cfgLocale === "zh-CN" || cfgLocale === "en") {
+    return cfgLocale;
+  }
+  return readPersistedLocaleFallback(params.pluginDataDir) ?? DEFAULT_UI_LOCALE;
+}
+
+function parseSnapshotWithOptionalLocale(
+  candidate: Record<string, unknown>,
+  locale: UiLocale,
+): QuotaStateSnapshot {
+  const withLocale = QuotaStateSnapshotSchema.safeParse({
+    ...candidate,
+    locale,
+  });
+  if (withLocale.success) {
+    return withLocale.data;
+  }
+  const withoutLocale = { ...candidate };
+  delete withoutLocale.locale;
+  return QuotaStateSnapshotSchema.parse(withoutLocale);
+}
+
+function parseConfigWithOptionalLocale(
+  candidate: Record<string, unknown>,
+  locale: UiLocale,
+): LocalConfig {
+  const withLocale = LocalConfigSchema.safeParse({
+    ...candidate,
+    locale,
+  });
+  if (withLocale.success) {
+    return withLocale.data;
+  }
+  const withoutLocale = { ...candidate };
+  delete withoutLocale.locale;
+  return LocalConfigSchema.parse(withoutLocale);
+}
+
 export function createDefaultQuotaSnapshot(
   config: LocalConfig,
   nowMs: number = Date.now(),
+  locale: UiLocale = DEFAULT_UI_LOCALE,
 ): QuotaStateSnapshot {
   const fiveHoursLater = nowMs + 5 * 3_600_000;
   const fiveDaysLater = nowMs + 5 * 86_400_000;
-  return QuotaStateSnapshotSchema.parse({
-    schemaVersion: 2,
-    updatedAtMs: nowMs,
-    lsVersion: null,
-    mode: config.familyId && config.hubApiBaseUrl ? "authorized_family" : "local_only",
-    activeAccountBlindId: null,
-    confirmedAccountFingerprint: null,
-    pendingSwitch: false,
-    zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-    economyAutopilotEnabled: config.economyAutopilotEnabled,
-    economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
-    economyTargetModel: config.economyTargetModel,
-    swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
-    softWarn80Ppm: config.softWarn80Ppm,
-    sprintWarn95Ppm: config.sprintWarn95Ppm,
-    hardBlock100Ppm: config.hardBlock100Ppm,
-    runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
-    credits: null,
-    buckets: [
-      {
-        bucketId: "gemini-5h",
-        displayName: "Gemini Pro & Flash (5h)",
-        groupName: "Gemini",
-        window: "5h",
-        remainingFraction: 1,
-        remainingPpm: PPM_SCALE,
-        resetTimeIso: new Date(fiveHoursLater).toISOString(),
-        resetAtMs: fiveHoursLater,
-        untouched: true,
-        likelyReset: false,
-      },
-      {
-        bucketId: "gemini-weekly",
-        displayName: "Gemini Pro & Flash (7d)",
-        groupName: "Gemini",
-        window: "7d",
-        remainingFraction: 1,
-        remainingPpm: PPM_SCALE,
-        resetTimeIso: new Date(fiveDaysLater).toISOString(),
-        resetAtMs: fiveDaysLater,
-        untouched: true,
-        likelyReset: false,
-      },
-      {
-        bucketId: "3p-5h",
-        displayName: "Claude & 3P Models (5h)",
-        groupName: "Claude / 3P",
-        window: "5h",
-        remainingFraction: 1,
-        remainingPpm: PPM_SCALE,
-        resetTimeIso: new Date(fiveHoursLater).toISOString(),
-        resetAtMs: fiveHoursLater,
-        untouched: true,
-        likelyReset: false,
-      },
-      {
-        bucketId: "3p-weekly",
-        displayName: "Claude & 3P Models (7d)",
-        groupName: "Claude / 3P",
-        window: "7d",
-        remainingFraction: 1,
-        remainingPpm: PPM_SCALE,
-        resetTimeIso: new Date(fiveDaysLater).toISOString(),
-        resetAtMs: fiveDaysLater,
-        untouched: true,
-        likelyReset: false,
-      },
-    ],
-    myBucketBudgets: [
-      {
-        bucketId: "gemini-5h",
-        windowResetAtMs: fiveHoursLater,
-        allocatedPpm: 250_000,
-        burstMaxPpm: 500_000,
-        approvedExtraPpm: 0,
-        myUsedPpm: 0,
-        poolOfficialRemainingPpm: PPM_SCALE,
-        elasticFrozen: false,
-        hardBlockEnabled: true,
-      },
-      {
-        bucketId: "3p-5h",
-        windowResetAtMs: fiveHoursLater,
-        allocatedPpm: 250_000,
-        burstMaxPpm: 500_000,
-        approvedExtraPpm: 0,
-        myUsedPpm: 0,
-        poolOfficialRemainingPpm: PPM_SCALE,
-        elasticFrozen: false,
-        hardBlockEnabled: true,
-      },
-    ],
-    peerActiveLeases: [],
-  });
+  return parseSnapshotWithOptionalLocale(
+    {
+      schemaVersion: 2,
+      updatedAtMs: nowMs,
+      lsVersion: null,
+      mode:
+        config.familyId && config.hubApiBaseUrl
+          ? "authorized_family"
+          : "local_only",
+      activeAccountBlindId: null,
+      confirmedAccountFingerprint: null,
+      pendingSwitch: false,
+      zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+      economyAutopilotEnabled: config.economyAutopilotEnabled,
+      economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
+      economyTargetModel: config.economyTargetModel,
+      swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
+      softWarn80Ppm: config.softWarn80Ppm,
+      sprintWarn95Ppm: config.sprintWarn95Ppm,
+      hardBlock100Ppm: config.hardBlock100Ppm,
+      runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      credits: null,
+      buckets: [
+        {
+          bucketId: "gemini-5h",
+          displayName: "Gemini Pro & Flash (5h)",
+          groupName: "Gemini",
+          window: "5h",
+          remainingFraction: 1,
+          remainingPpm: PPM_SCALE,
+          resetTimeIso: new Date(fiveHoursLater).toISOString(),
+          resetAtMs: fiveHoursLater,
+          untouched: true,
+          likelyReset: false,
+        },
+        {
+          bucketId: "gemini-weekly",
+          displayName: "Gemini Pro & Flash (7d)",
+          groupName: "Gemini",
+          window: "7d",
+          remainingFraction: 1,
+          remainingPpm: PPM_SCALE,
+          resetTimeIso: new Date(fiveDaysLater).toISOString(),
+          resetAtMs: fiveDaysLater,
+          untouched: true,
+          likelyReset: false,
+        },
+        {
+          bucketId: "3p-5h",
+          displayName: "Claude & 3P Models (5h)",
+          groupName: "Claude / 3P",
+          window: "5h",
+          remainingFraction: 1,
+          remainingPpm: PPM_SCALE,
+          resetTimeIso: new Date(fiveHoursLater).toISOString(),
+          resetAtMs: fiveHoursLater,
+          untouched: true,
+          likelyReset: false,
+        },
+        {
+          bucketId: "3p-weekly",
+          displayName: "Claude & 3P Models (7d)",
+          groupName: "Claude / 3P",
+          window: "7d",
+          remainingFraction: 1,
+          remainingPpm: PPM_SCALE,
+          resetTimeIso: new Date(fiveDaysLater).toISOString(),
+          resetAtMs: fiveDaysLater,
+          untouched: true,
+          likelyReset: false,
+        },
+      ],
+      myBucketBudgets: [
+        {
+          bucketId: "gemini-5h",
+          windowResetAtMs: fiveHoursLater,
+          allocatedPpm: 250_000,
+          burstMaxPpm: 500_000,
+          approvedExtraPpm: 0,
+          myUsedPpm: 0,
+          poolOfficialRemainingPpm: PPM_SCALE,
+          elasticFrozen: false,
+          hardBlockEnabled: true,
+        },
+        {
+          bucketId: "3p-5h",
+          windowResetAtMs: fiveHoursLater,
+          allocatedPpm: 250_000,
+          burstMaxPpm: 500_000,
+          approvedExtraPpm: 0,
+          myUsedPpm: 0,
+          poolOfficialRemainingPpm: PPM_SCALE,
+          elasticFrozen: false,
+          hardBlockEnabled: true,
+        },
+      ],
+      peerActiveLeases: [],
+    },
+    locale,
+  );
 }
 
 export function loadOrCreateLocalConfig(pluginDataDir: string): LocalConfig {
@@ -195,16 +284,20 @@ export function loadOrCreateLocalConfig(pluginDataDir: string): LocalConfig {
     try {
       const raw = JSON.parse(
         withWindowsFsRetrySync(() => fs.readFileSync(configPath, "utf8")),
-      ) as unknown;
-      return LocalConfigSchema.parse(raw);
+      ) as Record<string, unknown>;
+      const loc = normalizeUiLocale(raw.locale ?? DEFAULT_UI_LOCALE);
+      return parseConfigWithOptionalLocale(raw, loc);
     } catch {
       // Recover safely if config was corrupted
     }
   }
-  const fresh = LocalConfigSchema.parse({
-    schemaVersion: 2,
-    deviceId: randomUUID(),
-  });
+  const fresh = parseConfigWithOptionalLocale(
+    {
+      schemaVersion: 2,
+      deviceId: randomUUID(),
+    },
+    DEFAULT_UI_LOCALE,
+  );
   ensureDirSync(pluginDataDir);
   atomicWriteFileSync(configPath, JSON.stringify(fresh, null, 2));
   return fresh;
@@ -213,17 +306,29 @@ export function loadOrCreateLocalConfig(pluginDataDir: string): LocalConfig {
 export function saveLocalConfig(
   pluginDataDir: string,
   config: LocalConfig,
+  locale?: UiLocale,
 ): LocalConfig {
-  const validated = LocalConfigSchema.parse(config);
+  const effectiveLocale =
+    locale ??
+    normalizeUiLocale((config as { locale?: unknown }).locale ?? DEFAULT_UI_LOCALE);
+  const validated = parseConfigWithOptionalLocale(
+    config as unknown as Record<string, unknown>,
+    effectiveLocale,
+  );
   const configPath = path.join(pluginDataDir, "config.json");
   atomicWriteFileSync(configPath, JSON.stringify(validated, null, 2));
+  if (!("locale" in (validated as Record<string, unknown>))) {
+    atomicWriteFileSync(
+      path.join(pluginDataDir, "ui-locale.json"),
+      JSON.stringify({ locale: effectiveLocale }, null, 2),
+    );
+  }
   return validated;
 }
 
 /**
  * Self-contained local RuntimeAdapter fallback reading/writing `${PLUGIN_DATA}/quota-state.json`
- * and `${PLUGIN_DATA}/config.json` directly when `@agy-family-control/core` `FamilyControlRuntime`
- * is either not yet built or running in isolated test/air-gapped mode.
+ * and `${PLUGIN_DATA}/config.json` directly for isolated unit tests and air-gapped operation.
  */
 export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   public readonly pluginDataDir: string;
@@ -249,19 +354,24 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
 
   public async getSnapshot(): Promise<QuotaStateSnapshot> {
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    const currentLocale = resolveEffectiveLocale({
+      pluginDataDir: this.pluginDataDir,
+      config,
+    });
     if (fs.existsSync(this.quotaStatePath)) {
       try {
         const raw = JSON.parse(
           withWindowsFsRetrySync(() =>
             fs.readFileSync(this.quotaStatePath, "utf8"),
           ),
-        ) as unknown;
-        return QuotaStateSnapshotSchema.parse(raw);
+        ) as Record<string, unknown>;
+        const loc = normalizeUiLocale(raw.locale ?? currentLocale);
+        return parseSnapshotWithOptionalLocale(raw, loc);
       } catch {
         // Fall through to fresh snapshot
       }
     }
-    const initial = createDefaultQuotaSnapshot(config);
+    const initial = createDefaultQuotaSnapshot(config, Date.now(), currentLocale);
     atomicWriteFileSync(this.quotaStatePath, JSON.stringify(initial, null, 2));
     return initial;
   }
@@ -271,16 +381,24 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   }): Promise<QuotaStateSnapshot> {
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
     const prev = await this.getSnapshot();
-    const nowMs = Date.now();
-    const next: QuotaStateSnapshot = QuotaStateSnapshotSchema.parse({
-      ...prev,
-      updatedAtMs: nowMs,
-      zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: config.economyAutopilotEnabled,
-      economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
-      economyTargetModel: config.economyTargetModel,
-      swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
+    const locale = resolveEffectiveLocale({
+      pluginDataDir: this.pluginDataDir,
+      snapshot: prev,
+      config,
     });
+    const nowMs = Date.now();
+    const next: QuotaStateSnapshot = parseSnapshotWithOptionalLocale(
+      {
+        ...(prev as unknown as Record<string, unknown>),
+        updatedAtMs: nowMs,
+        zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+        economyAutopilotEnabled: config.economyAutopilotEnabled,
+        economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
+        economyTargetModel: config.economyTargetModel,
+        swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
+      },
+      locale,
+    );
     atomicWriteFileSync(this.quotaStatePath, JSON.stringify(next, null, 2));
 
     if (opts?.dryRunSync) {
@@ -305,6 +423,12 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   ): Promise<QuotaStateSnapshot> {
     const currentConfig = loadOrCreateLocalConfig(this.pluginDataDir);
     const currentSnap = await this.getSnapshot();
+    const nextLocale = resolveEffectiveLocale({
+      pluginDataDir: this.pluginDataDir,
+      snapshot: currentSnap,
+      config: currentConfig,
+      explicitLocale: patch.locale,
+    });
 
     const nextZeroCredit =
       patch.zeroCreditBurnEnabled ?? currentConfig.zeroCreditBurnEnabled;
@@ -312,7 +436,10 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       patch.longTaskGuardEnabled === undefined
         ? currentConfig.swarmPreflightMinRemainingPpm
         : patch.longTaskGuardEnabled
-          ? Math.max(200_000, currentConfig.swarmPreflightMinRemainingPpm || 200_000)
+          ? Math.max(
+              200_000,
+              currentConfig.swarmPreflightMinRemainingPpm || 200_000,
+            )
           : 0;
     const nextAutoDowngrade =
       patch.autoDowngradeSwarmModel ?? currentConfig.economyAutopilotEnabled;
@@ -324,23 +451,31 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       patch.switchTier3ExperimentalEnabled ??
       currentConfig.experimentalLocalColdVaultSwap;
 
-    const updatedConfig = saveLocalConfig(this.pluginDataDir, {
-      ...currentConfig,
-      zeroCreditBurnEnabled: nextZeroCredit,
-      swarmPreflightMinRemainingPpm: nextPreflightPpm,
-      economyAutopilotEnabled: nextAutoDowngrade,
-      economyTargetModel: nextFallbackModel,
-      experimentalLocalColdVaultSwap: nextTier3,
-    });
+    const updatedConfig = saveLocalConfig(
+      this.pluginDataDir,
+      {
+        ...currentConfig,
+        zeroCreditBurnEnabled: nextZeroCredit,
+        swarmPreflightMinRemainingPpm: nextPreflightPpm,
+        economyAutopilotEnabled: nextAutoDowngrade,
+        economyTargetModel: nextFallbackModel,
+        experimentalLocalColdVaultSwap: nextTier3,
+      },
+      nextLocale,
+    );
 
-    const updatedSnap = QuotaStateSnapshotSchema.parse({
-      ...currentSnap,
-      updatedAtMs: Date.now(),
-      zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
-      swarmPreflightMinRemainingPpm: updatedConfig.swarmPreflightMinRemainingPpm,
-      economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
-      economyTargetModel: updatedConfig.economyTargetModel,
-    });
+    const updatedSnap = parseSnapshotWithOptionalLocale(
+      {
+        ...(currentSnap as unknown as Record<string, unknown>),
+        updatedAtMs: Date.now(),
+        zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
+        swarmPreflightMinRemainingPpm:
+          updatedConfig.swarmPreflightMinRemainingPpm,
+        economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
+        economyTargetModel: updatedConfig.economyTargetModel,
+      },
+      nextLocale,
+    );
     atomicWriteFileSync(
       this.quotaStatePath,
       JSON.stringify(updatedSnap, null, 2),
@@ -352,6 +487,12 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     input: EnrollFamilyHubInput,
   ): Promise<EnrollFamilyHubResult> {
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    const snap = await this.getSnapshot();
+    const locale = resolveEffectiveLocale({
+      pluginDataDir: this.pluginDataDir,
+      snapshot: snap,
+      config,
+    });
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
 
@@ -401,18 +542,24 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
         throw new Error(`Hub enrollment rejected (HTTP ${code})`);
       }
 
-      saveLocalConfig(this.pluginDataDir, {
-        ...config,
-        familyId,
-        hubApiBaseUrl: endpointUrl,
-      });
+      saveLocalConfig(
+        this.pluginDataDir,
+        {
+          ...config,
+          familyId,
+          hubApiBaseUrl: endpointUrl,
+        },
+        locale,
+      );
 
-      const snap = await this.getSnapshot();
-      const updatedSnap = QuotaStateSnapshotSchema.parse({
-        ...snap,
-        updatedAtMs: Date.now(),
-        mode: snap.mode === "local_only" ? "authorized_family" : snap.mode,
-      });
+      const updatedSnap = parseSnapshotWithOptionalLocale(
+        {
+          ...(snap as unknown as Record<string, unknown>),
+          updatedAtMs: Date.now(),
+          mode: snap.mode === "local_only" ? "authorized_family" : snap.mode,
+        },
+        locale,
+      );
       atomicWriteFileSync(
         this.quotaStatePath,
         JSON.stringify(updatedSnap, null, 2),
@@ -425,8 +572,19 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     }
   }
 
-  public async checkSwitchSafety(): Promise<SwitchSafetyReport> {
+  public async checkSwitchSafety(opts?: {
+    locale?: UiLocale;
+  }): Promise<SwitchSafetyReport> {
+    const config = loadOrCreateLocalConfig(this.pluginDataDir);
     const snap = await this.getSnapshot();
+    const locale = resolveEffectiveLocale({
+      pluginDataDir: this.pluginDataDir,
+      snapshot: snap,
+      config,
+      explicitLocale: opts?.locale,
+    });
+    const isZh = locale === "zh-CN";
+
     const nowMs = Date.now();
     const presenceDir = path.join(
       os.homedir(),
@@ -452,17 +610,23 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     const blockers: string[] = [];
     if (snap.pendingSwitch) {
       blockers.push(
-        "Account transition is currently pending identity confirmation (canRecordQuota guard active).",
+        isZh
+          ? "当前正处于账号身份切换确认过渡期（canRecordQuota 防串账保护已开启）。"
+          : "Account transition is currently pending identity confirmation (canRecordQuota guard active).",
       );
     }
     if (activePresenceLocks > 0) {
       blockers.push(
-        `${activePresenceLocks} active Antigravity session presence lock(s) detected; wait for running turns to settle.`,
+        isZh
+          ? `检测到 ${activePresenceLocks} 个活跃 Antigravity 本地会话文件锁，请等待运行中的回复收尾结束。`
+          : `${activePresenceLocks} active Antigravity session presence lock(s) detected; wait for running turns to settle.`,
       );
     }
     if (peerActiveLeases > 0) {
       blockers.push(
-        `${peerActiveLeases} active family shared /swarm or /goal lease(s) currently running on this pool.`,
+        isZh
+          ? `检测到家庭共享池正有 ${peerActiveLeases} 个活跃 /swarm 或 /goal 重型租约运行中。`
+          : `${peerActiveLeases} active family shared /swarm or /goal lease(s) currently running on this pool.`,
       );
     }
 
@@ -471,16 +635,28 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     const recommendedTier: 1 | 2 | 3 = safeToSwitch ? 1 : 2;
 
     const steps: string[] = safeToSwitch
-      ? [
-          "1. Confirm all editor tabs have finished streaming and Stop hook synced the latest turn.",
-          "2. Open Antigravity Account menu -> click official Sign Out, then Sign In with your target Google account.",
-          "3. If switching to a personal non-family account, agy-family-control enters 0-second Personal Bypass (0 network bytes).",
-        ]
-      : [
-          "1. Wait for active agent turns / presence locks to clear before signing out in this Windows session.",
-          "2. Need both accounts active simultaneously? Use Tier 2: switch to a second Windows 10/11 OS local user account (Win + L) or separate WSL2 profile.",
-          "3. Never hot-swap state.vscdb or Chromium cookies while Antigravity.exe or language_server_windows_x64.exe is running.",
-        ];
+      ? isZh
+        ? [
+            "1. 确认所有编辑器对话标签页已停止流式输出，且 Stop 后台钩子已完成本轮增量同步。",
+            "2. 打开 Antigravity 官方账号菜单 -> 点击 Sign Out 退出登录，随后使用目标 Google 账号重新登录。",
+            "3. 若切入非家庭组个人账号，插件将在 0 秒内自动进入「私人号静默直通」（0 网络发包、0 配额归集）。",
+          ]
+        : [
+            "1. Confirm all editor tabs have finished streaming and Stop hook synced the latest turn.",
+            "2. Open Antigravity Account menu -> click official Sign Out, then Sign In with your target Google account.",
+            "3. If switching to a personal non-family account, agy-family-control enters 0-second Personal Bypass (0 network bytes).",
+          ]
+      : isZh
+        ? [
+            "1. 请先等待当前运行中的代理轮次与会话文件锁释放，再在本系统账户内执行登出切号。",
+            "2. 若需家庭号与个人号同时并发在线：请采用方案二（Tier 2），使用第二个 Windows 10/11 本地系统账户（Win + L）或独立 WSL2 环境。",
+            "3. 切勿在 Antigravity.exe 或 language_server_windows_x64.exe 存活时热替换 state.vscdb 或浏览器 Cookie。",
+          ]
+        : [
+            "1. Wait for active agent turns / presence locks to clear before signing out in this Windows session.",
+            "2. Need both accounts active simultaneously? Use Tier 2: switch to a second Windows 10/11 OS local user account (Win + L) or separate WSL2 profile.",
+            "3. Never hot-swap state.vscdb or Chromium cookies while Antigravity.exe or language_server_windows_x64.exe is running.",
+          ];
 
     return {
       safeToSwitch,
@@ -500,6 +676,12 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   ): Promise<RequestQuotaOverrideResult> {
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
     const snap = await this.getSnapshot();
+    const isZh =
+      resolveEffectiveLocale({
+        pluginDataDir: this.pluginDataDir,
+        snapshot: snap,
+        config,
+      }) === "zh-CN";
     const grantId = randomUUID();
     const nowMs = Date.now();
     const targetBucket = snap.buckets.find((b) => b.bucketId === input.bucketId);
@@ -508,8 +690,9 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     if (!config.familyId || !config.hubApiBaseUrl) {
       return {
         requested: false,
-        message:
-          "Currently in Air-Gapped Local Mode. Enroll in a Family E2EE Hub first to submit remote quota override requests.",
+        message: isZh
+          ? "当前处于纯本地离线模式；请先绑定家庭零知识协同中心后再提交远程临时提额申请。"
+          : "Currently in Air-Gapped Local Mode. Enroll in a Family E2EE Hub first to submit remote quota override requests.",
       };
     }
 
@@ -519,8 +702,9 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     if (!vaultSecrets) {
       return {
         requested: false,
-        message:
-          "Local Win32 DPAPI family vault key not found. Please re-enroll this device.",
+        message: isZh
+          ? "未找到本机 Win32 DPAPI 家庭密钥保险箱记录，请重新绑定当前设备。"
+          : "Local Win32 DPAPI family vault key not found. Please re-enroll this device.",
       };
     }
 
@@ -579,17 +763,23 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       });
 
       if (!res.response || !res.response.ok) {
+        const statusStr = res.response ? String(res.response.status) : "offline";
         return {
           requested: false,
           grantId,
-          message: `Hub returned HTTP ${res.response ? res.response.status : "offline"} when submitting grant request.`,
+          message: isZh
+            ? `提交临时提额申请失败（服务端返回 HTTP ${statusStr}）。`
+            : `Hub returned HTTP ${statusStr} when submitting grant request.`,
         };
       }
 
+      const pctStr = (input.extraPpm / 10_000).toFixed(0);
       return {
         requested: true,
         grantId,
-        message: `Submitted E2EE temporary override (+${(input.extraPpm / 10_000).toFixed(0)}%) for ${input.bucketId}.`,
+        message: isZh
+          ? `已通过端到端加密提交 ${input.bucketId} 本周期临时提额申请 (+${pctStr}%)，管理员批准后即刻生效。`
+          : `Submitted E2EE temporary override (+${pctStr}%) for ${input.bucketId}.`,
       };
     } finally {
       subkeys.zeroizeMasterKey();
@@ -623,6 +813,12 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
 
   public async selfEraseAndLeaveFamily(): Promise<SelfEraseResult> {
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    const currentSnap = await this.getSnapshot();
+    const locale = resolveEffectiveLocale({
+      pluginDataDir: this.pluginDataDir,
+      snapshot: currentSnap,
+      config,
+    });
     let remoteErased = false;
     let localVaultCleared = false;
 
@@ -657,26 +853,32 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       localVaultCleared = this.vaultProvider.deleteFamilyVault(config.familyId);
     }
 
-    const clearedConfig = saveLocalConfig(this.pluginDataDir, {
-      ...config,
-      familyId: null,
-      hubApiBaseUrl: null,
-      dashboardBaseUrl: null,
-    });
-    const currentSnap = await this.getSnapshot();
-    const airGappedSnap = QuotaStateSnapshotSchema.parse({
-      ...currentSnap,
-      updatedAtMs: Date.now(),
-      mode: "local_only",
-      activeAccountBlindId: null,
-      confirmedAccountFingerprint: null,
-      peerActiveLeases: [],
-    });
+    saveLocalConfig(
+      this.pluginDataDir,
+      {
+        ...config,
+        familyId: null,
+        hubApiBaseUrl: null,
+        dashboardBaseUrl: null,
+      },
+      locale,
+    );
+
+    const airGappedSnap = parseSnapshotWithOptionalLocale(
+      {
+        ...(currentSnap as unknown as Record<string, unknown>),
+        updatedAtMs: Date.now(),
+        mode: "local_only",
+        activeAccountBlindId: null,
+        confirmedAccountFingerprint: null,
+        peerActiveLeases: [],
+      },
+      locale,
+    );
     atomicWriteFileSync(
       this.quotaStatePath,
       JSON.stringify(airGappedSnap, null, 2),
     );
-    void clearedConfig;
 
     return { remoteErased, localVaultCleared };
   }
@@ -696,7 +898,7 @@ export async function createDefaultRuntimeAdapter(
     vaultProvider: opts?.vaultProvider,
     fetchImpl: opts?.fetchImpl,
     allowLocalhostHttp: opts?.allowLocalhostHttp,
-  });
+  }) as unknown as RuntimeAdapter;
 }
 
 // ============================================================================
@@ -758,7 +960,6 @@ export async function generateDryRunPreview(params: {
     };
   }
 
-  // When runtime is in Air-Gapped Local Mode and skipped writing an audit entry, record a verified dry-run preview
   const nowMs = Date.now();
   const envelope = buildDryRunPulseEnvelope(snapshot, config, nowMs);
   const serialized = JSON.stringify(envelope);
@@ -840,16 +1041,25 @@ export async function buildUiAppViewState(params: {
   runtime: RuntimeAdapter;
   pluginDataDir: string;
   activeTab?: PanelTabId;
+  explicitLocale?: UiLocale;
   dryRunPreview?: UiAppViewState["dryRunPreview"];
   snapshotOverride?: QuotaStateSnapshot;
 }): Promise<UiAppViewState> {
   const nowMs = Date.now();
   const config = loadOrCreateLocalConfig(params.pluginDataDir);
-  const [snapshot, switchSafety, auditLog] = await Promise.all([
-    params.snapshotOverride
-      ? Promise.resolve(params.snapshotOverride)
-      : params.runtime.getSnapshot(),
-    params.runtime.checkSwitchSafety(),
+  const snapshot = params.snapshotOverride
+    ? params.snapshotOverride
+    : await params.runtime.getSnapshot();
+
+  const locale = resolveEffectiveLocale({
+    pluginDataDir: params.pluginDataDir,
+    snapshot,
+    config,
+    explicitLocale: params.explicitLocale,
+  });
+
+  const [switchSafety, auditLog] = await Promise.all([
+    params.runtime.checkSwitchSafety({ locale }),
     params.runtime.readOutboundAuditLog(20),
   ]);
 
@@ -919,6 +1129,7 @@ export async function buildUiAppViewState(params: {
   );
 
   const policy: UiPolicyStateView = {
+    locale,
     zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
     longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
     swarmPreflightMinRemainingPpm: snapshot.swarmPreflightMinRemainingPpm,
@@ -940,7 +1151,10 @@ export async function buildUiAppViewState(params: {
   const enrolled = Boolean(config.familyId && endpointOrigin);
   const hub: UiHubStatusView = {
     enrolled,
-    airGapped: !enrolled || snapshot.mode === "personal_bypass" || snapshot.mode === "local_only",
+    airGapped:
+      !enrolled ||
+      snapshot.mode === "personal_bypass" ||
+      snapshot.mode === "local_only",
     privacyMode: config.privacyMode,
     endpointOrigin,
     familyIdMasked: maskUuidShort(config.familyId),
@@ -955,20 +1169,27 @@ export async function buildUiAppViewState(params: {
   const tightest5h = [...snapshot.buckets]
     .filter((b) => b.window === "5h")
     .sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
-  const tightPct = tightest5h
-    ? `${(tightest5h.remainingPpm / 10_000).toFixed(1)}% (${tightest5h.bucketId})`
-    : "shared family budget active";
 
-  const tokenSaverDirective = [
-    `[Family Quota Token-Saver Mode — ${tightPct} remaining]`,
-    "Keep edits and reads surgical to conserve shared family pool quota:",
-    "1) Read targeted line ranges instead of whole files; batch parallel tool calls.",
-    "2) Avoid spawning multi-agent fan-outs unless strictly necessary; prefer concise responses.",
-    `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and fallback model (${snapshot.economyTargetModel}).`,
-  ].join(" ");
+  const tokenSaverDirective =
+    locale === "zh-CN"
+      ? [
+          `[家庭配额省流护航模式 — ${tightest5h ? `${tightest5h.bucketId} 剩余 ${(tightest5h.remainingPpm / 10_000).toFixed(1)}%` : "家庭共享池保护已启用"}]`,
+          "请优先采用高性价比、低 Token 开销的执行方式以节约家庭共享配额：",
+          "1) 优先按精确行号区间读取文件，合并同一轮并行工具调用；",
+          "2) 非必要不派生大规模多代理并发扇出，回复保持精炼直击重点；",
+          `3) 遵守付费积分硬锁 (${snapshot.zeroCreditBurnEnabled ? "已开启" : "已关闭"}) 与省流主力模型 (${snapshot.economyTargetModel})。`,
+        ].join(" ")
+      : [
+          `[Family Quota Token-Saver Mode — ${tightest5h ? `${(tightest5h.remainingPpm / 10_000).toFixed(1)}% (${tightest5h.bucketId}) remaining` : "shared family budget active"}]`,
+          "Keep edits and reads surgical to conserve shared family pool quota:",
+          "1) Read targeted line ranges instead of whole files; batch parallel tool calls.",
+          "2) Avoid spawning multi-agent fan-outs unless strictly necessary; prefer concise responses.",
+          `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and fallback model (${snapshot.economyTargetModel}).`,
+        ].join(" ");
 
   return {
     serverTimeMs: nowMs,
+    locale,
     activeTab: params.activeTab ?? "quota",
     snapshot,
     policy,

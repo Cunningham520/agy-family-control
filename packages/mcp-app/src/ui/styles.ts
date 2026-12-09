@@ -181,6 +181,42 @@ html, body {
   flex-wrap: wrap;
 }
 
+/* Segmented Language Switch Pill (中文 | EN) */
+.fc-lang-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--fc-bg-tertiary);
+  border: 1px solid var(--fc-border-primary);
+  gap: 2px;
+}
+
+.fc-lang-opt {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--fc-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.fc-lang-opt:hover {
+  color: var(--fc-text-primary);
+}
+
+.fc-lang-opt[aria-pressed="true"] {
+  background: var(--fc-bg-primary);
+  color: var(--fc-text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
 /* Badges */
 .fc-badge {
   display: inline-flex;

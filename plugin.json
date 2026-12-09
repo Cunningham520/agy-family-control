@@ -1,12 +1,12 @@
 {
   "name": "agy-family-control",
-  "displayName": "Family Quota & Guardrail Control",
-  "version": "0.1.0",
-  "description": "Windows-native zero-knowledge family & small-team quota monitor, 0-token budget circuit breaker, AI Credits lock, and compliant account switch assistant.",
+  "displayName": "家庭配额与护栏控制 (Family Control)",
+  "version": "0.1.2",
+  "description": "面向 Windows 的零知识家庭与小团队配额协同监控、0-Token 预算熔断护栏、付费 AI Credits 防扣硬锁与合规切号助手 (Windows-native zero-knowledge family quota & guardrail control).",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Show our family 5h and 7d quota status and remaining daily pace",
-    "Run pre-flight safety check before switching my Antigravity account",
-    "Inspect my local outbound privacy audit log and active Swarm leases"
+    "查看家庭组 5h 与 7d 实时配额余量及 7 天匀速领航状态",
+    "切换 Antigravity 账号前执行本地会话与家庭租约安全预检",
+    "打开家庭配额控制面板并检查本机外发隐私审计日志"
   ]
 }

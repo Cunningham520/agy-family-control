@@ -19,11 +19,15 @@ import {
   FamilyControlRuntime,
   generateFamilyPasskey,
   InMemoryVaultProvider,
+  LocalConfigSchema,
   LocalStateDatabase,
+  QuotaStateSnapshotSchema,
   runDetachedSync,
   safeRemoveRecursiveSync,
   scanBrainDirectoryIncremental,
   scanTranscriptIncremental,
+  SyncPulseRequestSchema,
+  UiLocaleSchema,
   verifyTier3ColdSwapEligibility,
 } from "../src/index.ts";
 
@@ -869,6 +873,113 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
       assert.equal(erased.localVaultCleared, true);
       assert.equal(selfEraseCalls, 1);
       assert.equal(vault.loadFamilyVault(familyId), null);
+    } finally {
+      runtime.close();
+      safeRemoveRecursiveSync(tmpRoot);
+    }
+  });
+});
+
+describe("4. Bilingual Locale (zh-CN Default + zh-CN/en Toggle & Wire Isolation)", () => {
+  it("defaults legacy config.json & quota-state.json without locale to zh-CN, switches cleanly to en and back, and blocks locale from SyncPulseRequestSchema", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-fc-i18n-"));
+    const pluginDataDir = path.join(tmpRoot, "plugin_data");
+    const homeDir = path.join(tmpRoot, "home");
+    fs.mkdirSync(pluginDataDir, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+
+    // Write legacy v2 config.json without `locale` field
+    const legacyDeviceId = randomUUID();
+    fs.writeFileSync(
+      path.join(pluginDataDir, "config.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        deviceId: legacyDeviceId,
+      }),
+      "utf8",
+    );
+
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir: path.join(tmpRoot, "localappdata"),
+      userHomeDir: homeDir,
+      appDataDir: path.join(tmpRoot, "appdata"),
+      vaultProvider: new InMemoryVaultProvider(),
+      fetchImpl: async () => new Response("not_found", { status: 404 }),
+    });
+
+    try {
+      assert.equal(UiLocaleSchema.parse(undefined), "zh-CN");
+      const loadedCfg = LocalConfigSchema.parse({
+        schemaVersion: 2,
+        deviceId: legacyDeviceId,
+      });
+      assert.equal(loadedCfg.locale, "zh-CN");
+
+      const initialSnap = await runtime.getSnapshot();
+      assert.equal(initialSnap.locale, "zh-CN");
+      assert.equal(QuotaStateSnapshotSchema.parse({ ...initialSnap }).locale, "zh-CN");
+
+      const zhSwitch = await runtime.checkSwitchSafety();
+      assert.ok(
+        zhSwitch.steps.some((s) => s.includes("预检已通过")),
+        "Expected Chinese default switch steps",
+      );
+
+      // Switch to English via updateLocalPolicy({ locale: "en" })
+      const enSnap = await runtime.updateLocalPolicy({ locale: "en" });
+      assert.equal(enSnap.locale, "en");
+      assert.equal(runtime.loadOrCreateConfig().locale, "en");
+
+      const diskSnapEn = JSON.parse(
+        fs.readFileSync(path.join(pluginDataDir, "quota-state.json"), "utf8"),
+      ) as { locale?: string };
+      assert.equal(diskSnapEn.locale, "en");
+
+      const enSwitch = await runtime.checkSwitchSafety();
+      assert.ok(
+        enSwitch.steps.some((s) => s.includes("Preflight passed")),
+        "Expected English switch steps after switching locale to en",
+      );
+
+      const enTier2 = await runtime.checkSwitchSafety({
+        needConcurrentDualOpen: true,
+      });
+      assert.ok(
+        enTier2.steps[0]?.includes("Tier 2 Concurrent Dual-Account Guide"),
+      );
+
+      const enTier3Disabled = verifyTier3ColdSwapEligibility({
+        experimentalLocalColdVaultSwap: false,
+        lastSwitchAtMs: 0,
+        locale: "en",
+      });
+      assert.ok(enTier3Disabled.reason.includes("disabled by default"));
+
+      const enOverrideMsg = await runtime.requestQuotaOverride({
+        bucketId: "3p-5h",
+        extraPpm: 100_000,
+      });
+      assert.ok(enOverrideMsg.message.includes("Air-Gapped Local Mode"));
+
+      // Toggle back to zh-CN
+      const backZh = await runtime.updateLocalPolicy({ locale: "zh-CN" });
+      assert.equal(backZh.locale, "zh-CN");
+      assert.equal(runtime.loadOrCreateConfig().locale, "zh-CN");
+
+      // Outbound cloud SyncPulseRequestSchema MUST reject `locale` strictly
+      assert.throws(() =>
+        SyncPulseRequestSchema.parse({
+          schemaVersion: 2,
+          locale: "zh-CN",
+          familyId: "00000000-0000-4000-8000-000000000001",
+          activeAccountBlindId: "a".repeat(64),
+          knownPolicyRevision: 0,
+          quotaSample: null,
+          leaseAction: { op: "none" },
+          eventsBatch: [],
+        }),
+      );
     } finally {
       runtime.close();
       safeRemoveRecursiveSync(tmpRoot);

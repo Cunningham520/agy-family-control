@@ -2417,4 +2417,94 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
       accountBlindId: adminBlind,
     });
   });
+
+  it("10. verifies Simplified Chinese (zh-CN) zero-flash default, btn-toggle-lang, and 100% zh-CN/en i18n dictionary & DOM attribute parity", async () => {
+    const diskHtml = readFileSync(WEB_INDEX_HTML_PATH, "utf8");
+    assert.equal(diskHtml, DASHBOARD_HTML);
+    assert.match(DASHBOARD_HTML, /<html\s+lang="zh-CN"/);
+    assert.ok(
+      DASHBOARD_HTML.includes(
+        "<title>家庭配额与护栏中心 · 零知识管理控制台</title>",
+      ),
+    );
+    assert.ok(DASHBOARD_HTML.includes('id="btn-toggle-lang"'));
+    assert.equal(/<style\b/i.test(DASHBOARD_HTML), false);
+    assert.equal(/\sstyle\s*=/i.test(DASHBOARD_HTML), false);
+    assert.equal(/\son[a-z]+\s*=/i.test(DASHBOARD_HTML), false);
+
+    const appModuleUrl = `data:text/javascript;base64,${Buffer.from(DASHBOARD_JS, "utf8").toString("base64")}`;
+    const spaMod = (await import(appModuleUrl)) as {
+      I18N: {
+        "zh-CN": Record<string, string>;
+        en: Record<string, string>;
+      };
+      resolveInitialLocale: () => string;
+      t: (key: string, lang?: string) => string;
+    };
+
+    assert.equal(spaMod.resolveInitialLocale(), "zh-CN");
+
+    const zhKeys = Object.keys(spaMod.I18N["zh-CN"]).sort();
+    const enKeys = Object.keys(spaMod.I18N.en).sort();
+    assert.ok(zhKeys.length >= 100, `Expected >=100 i18n keys, got ${zhKeys.length}`);
+    assert.deepEqual(
+      zhKeys,
+      enKeys,
+      "zh-CN and en dictionaries must have 100% identical key sets",
+    );
+
+    for (const k of zhKeys) {
+      assert.equal(
+        typeof spaMod.I18N["zh-CN"][k],
+        "string",
+        `Missing zh-CN string for ${k}`,
+      );
+      assert.equal(
+        typeof spaMod.I18N.en[k],
+        "string",
+        `Missing en string for ${k}`,
+      );
+      if (k !== "relInMinutesPrefix") {
+        assert.ok(
+          spaMod.I18N["zh-CN"][k]!.length > 0,
+          `Empty zh-CN string for ${k}`,
+        );
+        assert.ok(
+          spaMod.I18N.en[k]!.length > 0,
+          `Empty en string for ${k}`,
+        );
+      }
+    }
+
+    // Verify EVERY data-i18n* attribute in DASHBOARD_HTML exists in both zh-CN and en dictionaries!
+    const attrRegex =
+      /\bdata-i18n(?:-(?:placeholder|aria-label|title))?="([^"]+)"/g;
+    let match: RegExpExecArray | null;
+    let boundAttrCount = 0;
+    while ((match = attrRegex.exec(DASHBOARD_HTML)) !== null) {
+      const i18nKey = match[1]!;
+      boundAttrCount += 1;
+      assert.ok(
+        i18nKey in spaMod.I18N["zh-CN"],
+        `DOM data-i18n key "${i18nKey}" missing from I18N["zh-CN"]`,
+      );
+      assert.ok(
+        i18nKey in spaMod.I18N.en,
+        `DOM data-i18n key "${i18nKey}" missing from I18N["en"]`,
+      );
+    }
+    assert.ok(
+      boundAttrCount >= 55,
+      `Expected >=55 data-i18n bindings in HTML, got ${boundAttrCount}`,
+    );
+
+    assert.equal(
+      spaMod.t("docTitle", "zh-CN"),
+      "家庭配额与护栏中心 · 零知识管理控制台",
+    );
+    assert.equal(
+      spaMod.t("docTitle", "en"),
+      "Family Quota & Guardrail Hub · Zero-Knowledge Console",
+    );
+  });
 });

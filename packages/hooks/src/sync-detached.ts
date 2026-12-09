@@ -221,6 +221,7 @@ async function runFallbackLocalQuotaRefresh(
       }
     : {
         schemaVersion: 2,
+        locale: "zh-CN",
         updatedAtMs: nowMs,
         lsVersion: ls.lsVersion,
         mode: "local_only",

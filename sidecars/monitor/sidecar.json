@@ -7,19 +7,19 @@
     "NODE_USE_ENV_PROXY": "0"
   },
   "restart_policy": "always",
-  "display_name": "Family Quota Panel",
-  "description": "Live zero-polling family quota status bar and tab battery monitor reading local quota-state.json.",
+  "display_name": "家庭配额面板",
+  "description": "实时零轮询家庭与小团队配额电量栏及动态标签页余量监控（默认简体中文，支持中英自由切换）。",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": false
   },
   "ui_config": {
-    "display_name": "Family Quota Panel",
+    "display_name": "家庭配额面板",
     "views": [
       {
         "path": "/",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
-        "title": "Family Quota"
+        "title": "家庭配额"
       }
     ]
   }

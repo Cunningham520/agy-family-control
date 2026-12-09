@@ -334,8 +334,11 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       ? (obj.credits as Record<string, unknown>)
       : null;
 
+  const locale: "zh-CN" | "en" = obj.locale === "en" ? "en" : "zh-CN";
+
   return {
     schemaVersion: 2,
+    locale,
     updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
     lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
     mode: rawMode as AccountRuntimeMode,

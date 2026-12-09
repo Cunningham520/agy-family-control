@@ -3,20 +3,29 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
-
-type HostCapabilities = ReturnType<App["getHostCapabilities"]>;
 import type {
   LocalQuotaBucketState,
   OutboundAuditEntry,
   PanelTabId,
   UiAppViewState,
   UiBudgetFloorBarView,
+  UiLocale,
   UiWeeklyPaceView,
 } from "../types.ts";
+import {
+  DEFAULT_UI_LOCALE,
+  formatCountdownLocalized,
+  localizePaceBadge,
+  normalizeUiLocale,
+  t,
+  UI_LOCALE_STORAGE_KEY,
+} from "./i18n.ts";
 import { APP_CSS } from "./styles.ts";
 
+type HostCapabilities = ReturnType<App["getHostCapabilities"]>;
+
 // ============================================================================
-// Safe HTML Escaping & Formatting Helpers (Zero innerHTML XSS)
+// Safe HTML Escaping & Storage Helpers (Zero innerHTML XSS)
 // ============================================================================
 
 function escapeHtml(raw: unknown): string {
@@ -29,29 +38,24 @@ function escapeHtml(raw: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-function formatCountdownLive(
-  resetAtMs: number | null,
-  nowMs: number = Date.now(),
-): string {
-  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
-    return "Untouched (full)";
+function readStoredLocale(): UiLocale {
+  try {
+    const raw = window.localStorage.getItem(UI_LOCALE_STORAGE_KEY);
+    if (raw === "zh-CN" || raw === "en") {
+      return raw;
+    }
+  } catch {
+    // Sandboxed iframe origin may restrict localStorage — default strictly to zh-CN
   }
-  const diffMs = resetAtMs - nowMs;
-  if (diffMs <= 0) {
-    return "Window elapsed · awaiting RPC";
+  return DEFAULT_UI_LOCALE;
+}
+
+function writeStoredLocale(locale: UiLocale): void {
+  try {
+    window.localStorage.setItem(UI_LOCALE_STORAGE_KEY, locale);
+  } catch {
+    // Ignore storage restriction in opaque iframe sandbox
   }
-  const totalSec = Math.floor(diffMs / 1000);
-  const days = Math.floor(totalSec / 86_400);
-  const hours = Math.floor((totalSec % 86_400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (days > 0) {
-    return `${days}d ${hours}h ${mins}m`;
-  }
-  if (hours > 0) {
-    return `${hours}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
-  }
-  return `${mins}m ${String(secs).padStart(2, "0")}s`;
 }
 
 function colorForRemainingPct(pct: number): string {
@@ -64,15 +68,46 @@ function colorForRemainingPct(pct: number): string {
   return "var(--fc-emerald)";
 }
 
-function createInitialOfflineViewState(): UiAppViewState {
+function buildOfflineSwitchSteps(safeToSwitch: boolean, locale: UiLocale): string[] {
+  if (locale === "zh-CN") {
+    return safeToSwitch
+      ? [
+          "1. 确认所有编辑器对话标签页已结束流式输出，且 Stop 后台钩子已完成增量同步。",
+          "2. 打开 Antigravity 官方账号菜单 -> 点击 Sign Out 退出登录，随后使用目标 Google 账号重新登录。",
+          "3. 若切入非家庭组个人账号，插件将在 0 秒内自动进入「私人号静默直通」（0 网络发包、0 配额归集）。",
+        ]
+      : [
+          "1. 请先等待当前运行中的代理回复与本地文件锁释放，再在当前系统账户内登出切号。",
+          "2. 若需家庭号与个人号同时在线：请采用方案二（Tier 2），使用第二个 Windows 10/11 本地系统用户（Win + L）或独立 WSL2 环境。",
+          "3. 切勿在 Antigravity.exe 或 language_server_windows_x64.exe 存活时热替换 state.vscdb 或浏览器 Cookie。",
+        ];
+  }
+  return safeToSwitch
+    ? [
+        "1. Confirm all editor tabs have finished streaming and Stop hook synced the latest turn.",
+        "2. Open Antigravity Account menu -> click official Sign Out, then Sign In with your target Google account.",
+        "3. If switching to a personal non-family account, agy-family-control enters 0-second Personal Bypass (0 network bytes).",
+      ]
+    : [
+        "1. Wait for active agent turns / presence locks to clear before signing out in this Windows session.",
+        "2. Need both accounts active simultaneously? Use Tier 2: switch to a second Windows 10/11 OS local user account (Win + L) or separate WSL2 profile.",
+        "3. Never hot-swap state.vscdb or Chromium cookies while Antigravity.exe or language_server_windows_x64.exe is running.",
+      ];
+}
+
+function createInitialOfflineViewState(
+  locale: UiLocale = DEFAULT_UI_LOCALE,
+): UiAppViewState {
   const nowMs = Date.now();
   const fiveHours = nowMs + 5 * 3_600_000;
   const fiveDays = nowMs + 5 * 86_400_000;
   return {
     serverTimeMs: nowMs,
+    locale,
     activeTab: "quota",
     snapshot: {
       schemaVersion: 2,
+      locale,
       updatedAtMs: nowMs,
       lsVersion: null,
       mode: "local_only",
@@ -166,6 +201,7 @@ function createInitialOfflineViewState(): UiAppViewState {
       peerActiveLeases: [],
     },
     policy: {
+      locale,
       zeroCreditBurnEnabled: true,
       longTaskGuardEnabled: true,
       swarmPreflightMinRemainingPpm: 200_000,
@@ -213,7 +249,34 @@ function createInitialOfflineViewState(): UiAppViewState {
         willExhaustEarly: false,
       },
     ],
-    memberBars: [],
+    memberBars: [
+      {
+        bucketId: "gemini-5h",
+        allocatedPct: 25,
+        burstMaxPct: 50,
+        approvedExtraPct: 0,
+        effectiveCeilingPct: 50,
+        myUsedOfPoolPct: 0,
+        utilizationOfCeilingPct: 0,
+        poolOfficialRemainingPct: 100,
+        elasticFrozen: false,
+        hardBlockEnabled: true,
+        windowResetAtMs: fiveHours,
+      },
+      {
+        bucketId: "3p-5h",
+        allocatedPct: 25,
+        burstMaxPct: 50,
+        approvedExtraPct: 0,
+        myUsedOfPoolPct: 0,
+        effectiveCeilingPct: 50,
+        utilizationOfCeilingPct: 0,
+        poolOfficialRemainingPct: 100,
+        elasticFrozen: false,
+        hardBlockEnabled: true,
+        windowResetAtMs: fiveHours,
+      },
+    ],
     activePeerLeases: [],
     switchSafety: {
       safeToSwitch: true,
@@ -224,10 +287,7 @@ function createInitialOfflineViewState(): UiAppViewState {
       peerActiveLeases: 0,
       blockers: [],
       recommendedTier: 1,
-      steps: [
-        "1. Verify all active conversations have finished streaming.",
-        "2. Sign Out via official Antigravity account menu, then Sign In to target Google account.",
-      ],
+      steps: buildOfflineSwitchSteps(true, locale),
     },
     auditSummary: {
       entryCount: 0,
@@ -237,7 +297,9 @@ function createInitialOfflineViewState(): UiAppViewState {
     },
     dryRunPreview: null,
     tokenSaverDirective:
-      "[Family Quota Token-Saver Mode] Prefer surgical line-range reads, batch tool calls, and concise output to conserve shared family pool budget.",
+      locale === "zh-CN"
+        ? "[家庭配额省流护航模式] 请优先按精确行号读取文件、合并并行工具调用并保持精炼输出，以节约家庭共享配额。"
+        : "[Family Quota Token-Saver Mode] Prefer surgical line-range reads, batch tool calls, and concise output to conserve shared family pool budget.",
   };
 }
 
@@ -248,6 +310,7 @@ function createInitialOfflineViewState(): UiAppViewState {
 function renderDualQuotaRingSvg(
   fiveHourPct: number,
   weeklyPct: number,
+  locale: UiLocale,
 ): string {
   const clamp5h = Math.min(100, Math.max(0, fiveHourPct));
   const clamp7d = Math.min(100, Math.max(0, weeklyPct));
@@ -262,8 +325,13 @@ function renderDualQuotaRingSvg(
   const outerColor = colorForRemainingPct(clamp5h);
   const innerColor = colorForRemainingPct(clamp7d);
 
+  const ariaLabel =
+    locale === "zh-CN"
+      ? `5小时窗口剩余 ${clamp5h.toFixed(0)}%, 7天窗口剩余 ${clamp7d.toFixed(0)}%`
+      : `5h ${clamp5h.toFixed(0)}% remaining, 7d ${clamp7d.toFixed(0)}% remaining`;
+
   return `
-    <div class="fc-ring-svg-wrap" role="img" aria-label="5h ${clamp5h.toFixed(0)}% remaining, 7d ${clamp7d.toFixed(0)}% remaining">
+    <div class="fc-ring-svg-wrap" role="img" aria-label="${escapeHtml(ariaLabel)}">
       <svg width="96" height="96" viewBox="0 0 96 96">
         <circle cx="48" cy="48" r="${outerR}" fill="none" stroke="var(--fc-bg-tertiary)" stroke-width="7" />
         <circle
@@ -308,27 +376,42 @@ function renderDualQuotaRingSvg(
 class FamilyControlUiController {
   private readonly app: App;
   private readonly rootEl: HTMLElement;
-  private view: UiAppViewState = createInitialOfflineViewState();
+  private locale: UiLocale;
+  private view: UiAppViewState;
   private activeTab: PanelTabId = "quota";
   private connected = false;
   private hostCaps: HostCapabilities;
   private busyAction: string | null = null;
-  private statusToast: { kind: "info" | "success" | "warning" | "danger"; text: string } | null = null;
+  private statusToast: {
+    kind: "info" | "success" | "warning" | "danger";
+    text: string;
+  } | null = null;
   private pillAttached = false;
   private selfEraseArmed = false;
   private showPasskeyPlain = false;
   private receivedInitialResult = false;
+  private userExplicitlySwitchedLocale = false;
 
   constructor(rootEl: HTMLElement) {
     this.rootEl = rootEl;
+    // Strictly default to "zh-CN" unless user previously chose "en"
+    this.locale = readStoredLocale();
+    this.view = createInitialOfflineViewState(this.locale);
+    this.syncDocumentLanguage();
+
     this.app = new App(
       {
-        name: "Family Quota & Guardrail Control",
-        version: "0.1.0",
+        name: "家庭配额与护栏控制 (Family Control)",
+        version: "0.1.2",
       },
       {},
       { autoResize: true },
     );
+  }
+
+  private syncDocumentLanguage(): void {
+    document.documentElement.lang = this.locale;
+    document.title = t(this.locale, "app_title");
   }
 
   public async init(): Promise<void> {
@@ -344,6 +427,11 @@ class FamilyControlUiController {
         tabArg === "privacy"
       ) {
         this.activeTab = tabArg;
+      }
+      const locArg = params.arguments?.locale;
+      if (locArg === "zh-CN" || locArg === "en") {
+        this.applyLocaleLocalOnly(locArg, false);
+      } else {
         this.render();
       }
     };
@@ -358,7 +446,10 @@ class FamilyControlUiController {
     this.app.ontoolcancelled = (params) => {
       this.busyAction = null;
       if (params.reason) {
-        this.setToast("warning", `Operation cancelled: ${params.reason}`);
+        this.setToast(
+          "warning",
+          t(this.locale, "toast_cancelled", { reason: params.reason }),
+        );
       }
       this.render();
     };
@@ -377,7 +468,11 @@ class FamilyControlUiController {
     this.startCountdownTicker();
 
     // Connect to host iframe bridge when embedded inside Antigravity
-    if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+    if (
+      typeof window !== "undefined" &&
+      window.parent &&
+      window.parent !== window
+    ) {
       try {
         await this.app.connect();
         this.connected = true;
@@ -416,15 +511,95 @@ class FamilyControlUiController {
   private startCountdownTicker(): void {
     setInterval(() => {
       const nowMs = Date.now();
-      const timerNodes = this.rootEl.querySelectorAll<HTMLElement>("[data-reset-ms]");
+      const timerNodes =
+        this.rootEl.querySelectorAll<HTMLElement>("[data-reset-ms]");
       timerNodes.forEach((node) => {
         const raw = node.getAttribute("data-reset-ms");
         const ms = raw && raw.length > 0 ? Number(raw) : Number.NaN;
         node.textContent = Number.isFinite(ms)
-          ? formatCountdownLive(ms, nowMs)
-          : "Untouched (full)";
+          ? formatCountdownLocalized(ms, nowMs, this.locale)
+          : t(this.locale, "countdown_untouched");
       });
     }, 1000);
+  }
+
+  private captureFormDrafts(): Map<string, string> {
+    const drafts = new Map<string, string>();
+    const controls = this.rootEl.querySelectorAll<
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+    >("input[id], select[id], textarea[id]");
+    controls.forEach((el) => {
+      if (el.id) {
+        drafts.set(el.id, el.value);
+      }
+    });
+    return drafts;
+  }
+
+  private restoreFormDrafts(drafts: Map<string, string>): void {
+    if (drafts.size === 0) {
+      return;
+    }
+    drafts.forEach((val, id) => {
+      const el = this.rootEl.querySelector<
+        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+      >(`#${id}`);
+      if (el && val !== "") {
+        el.value = val;
+      }
+    });
+  }
+
+  private applyLocaleLocalOnly(
+    nextLocale: UiLocale,
+    persistServer: boolean,
+  ): void {
+    const normalized = normalizeUiLocale(nextLocale);
+    this.locale = normalized;
+    this.userExplicitlySwitchedLocale = true;
+    writeStoredLocale(normalized);
+    this.syncDocumentLanguage();
+
+    // Immediately update local view state so 0ms re-render reflects the chosen language across all tabs
+    this.view = {
+      ...this.view,
+      locale: normalized,
+      policy: {
+        ...this.view.policy,
+        locale: normalized,
+      },
+      switchSafety: !this.receivedInitialResult
+        ? {
+            ...this.view.switchSafety,
+            steps: buildOfflineSwitchSteps(
+              this.view.switchSafety.safeToSwitch,
+              normalized,
+            ),
+          }
+        : this.view.switchSafety,
+    };
+    this.render(true);
+
+    if (persistServer && this.connected && this.hostCaps?.serverTools) {
+      void this.app
+        .callServerTool({
+          name: "ui_set_policy",
+          arguments: {
+            locale: normalized,
+            tab: this.activeTab,
+          },
+        })
+        .then((res) => {
+          if (!res.isError && res.structuredContent) {
+            this.ingestServerState(
+              res.structuredContent as Record<string, unknown>,
+            );
+          }
+        })
+        .catch(() => {
+          // Local UI switch already succeeded cleanly
+        });
+    }
   }
 
   private ingestServerState(payload: Record<string, unknown>): void {
@@ -436,20 +611,34 @@ class FamilyControlUiController {
           : null;
 
     if (candidateState) {
+      const serverLocale = normalizeUiLocale(
+        candidateState.locale ??
+          candidateState.policy?.locale ??
+          (candidateState.snapshot as { locale?: unknown })?.locale ??
+          DEFAULT_UI_LOCALE,
+      );
+
+      if (!this.userExplicitlySwitchedLocale || serverLocale === this.locale) {
+        this.locale = serverLocale;
+        writeStoredLocale(serverLocale);
+        this.syncDocumentLanguage();
+      }
+
       const prevDryRun = this.view.dryRunPreview;
       this.view = {
         ...candidateState,
+        locale: this.locale,
         dryRunPreview: candidateState.dryRunPreview ?? prevDryRun ?? null,
       };
       if (
-        !this.receivedInitialResult &&
         candidateState.activeTab &&
-        candidateState.activeTab !== this.activeTab
+        candidateState.activeTab !== this.activeTab &&
+        !this.busyAction
       ) {
         this.activeTab = candidateState.activeTab;
       }
     }
-    this.render();
+    this.render(true);
   }
 
   private setToast(
@@ -466,17 +655,14 @@ class FamilyControlUiController {
   ): Promise<Record<string, unknown> | null> {
     if (!this.connected || !this.hostCaps?.serverTools) {
       if (!silent) {
-        this.setToast(
-          "warning",
-          "Standalone preview active — open inside Antigravity to execute live MCP server tools.",
-        );
-        this.render();
+        this.setToast("warning", t(this.locale, "toast_standalone_preview"));
+        this.render(true);
       }
       return null;
     }
 
     this.busyAction = toolName;
-    this.render();
+    this.render(true);
     try {
       const res = await this.app.callServerTool({
         name: toolName,
@@ -486,42 +672,45 @@ class FamilyControlUiController {
       if (res.isError) {
         const errMsg =
           (res.structuredContent?.message as string | undefined) ??
-          "Server tool returned an error.";
+          t(this.locale, "toast_tool_error");
         this.setToast("danger", errMsg);
-        this.render();
+        this.render(true);
         return null;
       }
-      const structured = (res.structuredContent ?? {}) as Record<string, unknown>;
+      const structured = (res.structuredContent ?? {}) as Record<
+        string,
+        unknown
+      >;
       this.ingestServerState(structured);
       return structured;
     } catch (err) {
       this.busyAction = null;
       const msg = err instanceof Error ? err.message : String(err);
       if (!silent) {
-        this.setToast("danger", `Tool call failed: ${msg}`);
+        this.setToast(
+          "danger",
+          t(this.locale, "toast_tool_failed", { msg }),
+        );
       }
-      this.render();
+      this.render(true);
       return null;
     }
   }
 
   private async handleInjectTokenSaverPill(clear = false): Promise<void> {
     if (!this.connected || !this.hostCaps?.updateModelContext) {
-      this.setToast(
-        "info",
-        "Context pills require an active conversation (unavailable in Global Sidebar Cabin).",
-      );
-      this.render();
+      this.setToast("info", t(this.locale, "toast_pill_need_chat"));
+      this.render(true);
       return;
     }
 
     this.busyAction = "context_pill";
-    this.render();
+    this.render(true);
     try {
       if (clear) {
         await this.app.updateModelContext({ content: [] });
         this.pillAttached = false;
-        this.setToast("info", "Cleared Token-Saving Context Pill from next message.");
+        this.setToast("info", t(this.locale, "toast_pill_cleared"));
       } else {
         await this.app.updateModelContext({
           content: [
@@ -530,24 +719,21 @@ class FamilyControlUiController {
               text: this.view.tokenSaverDirective,
               _meta: {
                 "com.google.antigravity/ui": {
-                  label: "Family Quota: Token-Saver Mode",
+                  label: t(this.locale, "pill_ui_label"),
                 },
               },
             },
           ],
         });
         this.pillAttached = true;
-        this.setToast(
-          "success",
-          "Attached Token-Saving Context Pill to your next conversation message.",
-        );
+        this.setToast("success", t(this.locale, "toast_pill_attached"));
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.setToast("danger", `Unable to update model context: ${msg}`);
+      this.setToast("danger", t(this.locale, "toast_pill_error", { msg }));
     } finally {
       this.busyAction = null;
-      this.render();
+      this.render(true);
     }
   }
 
@@ -564,31 +750,40 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "set-locale") {
+        const nextLoc = target.getAttribute("data-locale");
+        if (nextLoc === "zh-CN" || nextLoc === "en") {
+          this.applyLocaleLocalOnly(nextLoc, true);
+        }
+        return;
+      }
+
       if (action === "switch-tab") {
         const tab = target.getAttribute("data-tab") as PanelTabId | null;
         if (tab) {
           this.activeTab = tab;
           this.selfEraseArmed = false;
-          this.render();
+          this.render(false);
         }
         return;
       }
 
       if (action === "dismiss-toast") {
         this.statusToast = null;
-        this.render();
+        this.render(true);
         return;
       }
 
       if (action === "refresh") {
-        void this.callUiTool("ui_refresh", { tab: this.activeTab }).then(
-          (res) => {
-            if (res) {
-              this.setToast("success", "Quota & guardrail snapshot refreshed.");
-              this.render();
-            }
-          },
-        );
+        void this.callUiTool("ui_refresh", {
+          tab: this.activeTab,
+          locale: this.locale,
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_refreshed"));
+            this.render(true);
+          }
+        });
         return;
       }
 
@@ -612,23 +807,29 @@ class FamilyControlUiController {
         );
         void this.callUiTool("ui_set_policy", {
           [key]: !current,
+          locale: this.locale,
           tab: this.activeTab,
         }).then((res) => {
           if (res) {
-            this.setToast("success", `Updated guardrail setting (${key}).`);
-            this.render();
+            this.setToast(
+              "success",
+              t(this.locale, "toast_policy_updated", { key }),
+            );
+            this.render(true);
           }
         });
         return;
       }
 
       if (action === "run-switch-check") {
-        void this.callUiTool("ui_switch_check", {}).then((res) => {
-          if (res) {
-            this.setToast("info", "Completed live Windows switch safety check.");
-            this.render();
-          }
-        });
+        void this.callUiTool("ui_switch_check", { locale: this.locale }).then(
+          (res) => {
+            if (res) {
+              this.setToast("info", t(this.locale, "toast_switch_checked"));
+              this.render(true);
+            }
+          },
+        );
         return;
       }
 
@@ -639,7 +840,9 @@ class FamilyControlUiController {
         );
         if (input) {
           input.type = this.showPasskeyPlain ? "text" : "password";
-          target.textContent = this.showPasskeyPlain ? "Hide" : "Show";
+          target.textContent = this.showPasskeyPlain
+            ? t(this.locale, "btn_hide")
+            : t(this.locale, "btn_show");
         }
         return;
       }
@@ -649,13 +852,11 @@ class FamilyControlUiController {
           if (res?.dryRunPreview) {
             this.view = {
               ...this.view,
-              dryRunPreview: res.dryRunPreview as UiAppViewState["dryRunPreview"],
+              dryRunPreview:
+                res.dryRunPreview as UiAppViewState["dryRunPreview"],
             };
-            this.setToast(
-              "success",
-              "Generated verified Dry-Run pulse envelope (0 network bytes transmitted).",
-            );
-            this.render();
+            this.setToast("success", t(this.locale, "toast_dry_run_ok"));
+            this.render(true);
           }
         });
         return;
@@ -673,8 +874,8 @@ class FamilyControlUiController {
                 recentEntries: (res.entries as OutboundAuditEntry[]) ?? [],
               },
             };
-            this.setToast("info", "Reloaded local outbound-audit.jsonl entries.");
-            this.render();
+            this.setToast("info", t(this.locale, "toast_audit_reloaded"));
+            this.render(true);
           }
         });
         return;
@@ -682,7 +883,7 @@ class FamilyControlUiController {
 
       if (action === "arm-self-erase") {
         this.selfEraseArmed = !this.selfEraseArmed;
-        this.render();
+        this.render(true);
         return;
       }
 
@@ -691,11 +892,8 @@ class FamilyControlUiController {
         void this.callUiTool("ui_self_erase", { confirmErase: true }).then(
           (res) => {
             if (res) {
-              this.setToast(
-                "success",
-                "Cryptographic Self-Erase complete: local Win32 CredMan/DPAPI keys destroyed & returned to Air-Gapped Local Mode.",
-              );
-              this.render();
+              this.setToast("success", t(this.locale, "toast_erase_ok"));
+              this.render(false);
             }
           },
         );
@@ -709,14 +907,15 @@ class FamilyControlUiController {
         const modelVal = (target as HTMLSelectElement).value;
         void this.callUiTool("ui_set_policy", {
           fallbackModel: modelVal,
+          locale: this.locale,
           tab: "guardrails",
         }).then((res) => {
           if (res) {
             this.setToast(
               "success",
-              `Updated PreToolUse auto-downgrade target model to ${modelVal}.`,
+              t(this.locale, "toast_model_updated", { model: modelVal }),
             );
-            this.render();
+            this.render(true);
           }
         });
       }
@@ -730,12 +929,13 @@ class FamilyControlUiController {
       ev.preventDefault();
 
       if (form.id === "fc-grant-form") {
-        const bucketId =
-          (form.querySelector<HTMLSelectElement>("#fc-grant-bucket")?.value ??
-            "3p-5h").trim();
+        const bucketId = (
+          form.querySelector<HTMLSelectElement>("#fc-grant-bucket")?.value ??
+          "3p-5h"
+        ).trim();
         const extraPpm = Number(
           form.querySelector<HTMLSelectElement>("#fc-grant-ppm")?.value ??
-            "150000",
+            "200000",
         );
         const reasonInput =
           form.querySelector<HTMLInputElement>("#fc-grant-reason");
@@ -751,7 +951,7 @@ class FamilyControlUiController {
               message: string;
             };
             this.setToast(gr.requested ? "success" : "warning", gr.message);
-            this.render();
+            this.render(false);
           }
         });
         return;
@@ -789,11 +989,8 @@ class FamilyControlUiController {
           deviceLabel,
         }).then((res) => {
           if (res?.enrollment) {
-            this.setToast(
-              "success",
-              "Enrolled with Cloudflare E2EE Hub. Subkeys sealed in Win32 CredMan/DPAPI.",
-            );
-            this.render();
+            this.setToast("success", t(this.locale, "toast_enrolled_ok"));
+            this.render(false);
           }
         });
       }
@@ -801,21 +998,48 @@ class FamilyControlUiController {
   }
 
   // ==========================================================================
-  // Section Renderers
+  // Section Renderers (100% Bilingual zh-CN / EN)
   // ==========================================================================
 
   private renderModeBadge(): string {
     const mode = this.view.snapshot.mode;
     if (mode === "personal_bypass") {
-      return `<span class="fc-badge fc-badge-info"><span class="fc-dot"></span>Personal Bypass · 0-Byte Air-Gap</span>`;
+      return `<span class="fc-badge fc-badge-info"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_personal_bypass"))}</span>`;
     }
     if (mode === "restricted_family") {
-      return `<span class="fc-badge fc-badge-danger"><span class="fc-dot"></span>Restricted 0-Quota Account</span>`;
+      return `<span class="fc-badge fc-badge-danger"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_restricted"))}</span>`;
+    }
+    if (mode === "signed_out") {
+      return `<span class="fc-badge fc-badge-neutral"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_signed_out"))}</span>`;
     }
     if (this.view.hub.enrolled) {
-      return `<span class="fc-badge fc-badge-success"><span class="fc-dot"></span>E2EE Family Hub Synced</span>`;
+      return `<span class="fc-badge fc-badge-success"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_family_e2ee"))}</span>`;
     }
-    return `<span class="fc-badge fc-badge-neutral"><span class="fc-dot"></span>Air-Gapped Local Mode</span>`;
+    return `<span class="fc-badge fc-badge-neutral"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_local_only"))}</span>`;
+  }
+
+  private renderLanguageTogglePill(): string {
+    const isZh = this.locale === "zh-CN";
+    return `
+      <div class="fc-lang-pill" role="group" aria-label="${escapeHtml(t(this.locale, "lang_switch_aria"))}">
+        <button
+          type="button"
+          class="fc-lang-opt"
+          data-action="set-locale"
+          data-locale="zh-CN"
+          aria-pressed="${isZh ? "true" : "false"}"
+          title="${escapeHtml(t(this.locale, "lang_zh_title"))}"
+        >中文</button>
+        <button
+          type="button"
+          class="fc-lang-opt"
+          data-action="set-locale"
+          data-locale="en"
+          aria-pressed="${!isZh ? "true" : "false"}"
+          title="${escapeHtml(t(this.locale, "lang_en_title"))}"
+        >EN</button>
+      </div>
+    `;
   }
 
   private renderPeerLeaseAlertBanner(): string {
@@ -823,24 +1047,31 @@ class FamilyControlUiController {
     if (leases.length === 0) {
       return "";
     }
+    const nowMs = Date.now();
     const items = leases
       .map((l) => {
         const burnPctMin = (l.estBurnPpmPerMin / 10_000).toFixed(2);
-        const expText = formatCountdownLive(l.expiresAtMs);
+        const expText = formatCountdownLocalized(
+          l.expiresAtMs,
+          nowMs,
+          this.locale,
+        );
         const kindLabel =
-          l.workloadKind === "heavy_swarm" ? "/swarm fan-out" : "/goal loop";
-        return `<strong>${escapeHtml(l.bucketId)}</strong> (${escapeHtml(kindLabel)} · ~${burnPctMin}%/min · lease expires in <span data-reset-ms="${l.expiresAtMs}">${escapeHtml(expText)}</span>)`;
+          l.workloadKind === "heavy_swarm"
+            ? t(this.locale, "lease_kind_swarm")
+            : t(this.locale, "lease_kind_goal");
+        return `<strong>${escapeHtml(l.bucketId)}</strong> (${escapeHtml(kindLabel)} · ~${burnPctMin}%${escapeHtml(t(this.locale, "lease_burn_per_min"))} · ${escapeHtml(t(this.locale, "lease_expires_in"))} <span data-reset-ms="${l.expiresAtMs}">${escapeHtml(expText)}</span>)`;
       })
       .join(" · ");
 
     return `
       <div class="fc-banner fc-banner-warning" role="alert">
         <div class="fc-banner-title">
-          <span>Active Family Shared Pool Lease Detected (${leases.length})</span>
-          <span class="fc-badge fc-badge-warning">Anti-Collision Advisory</span>
+          <span>${escapeHtml(t(this.locale, "lease_alert_title"))} (${leases.length})</span>
+          <span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "lease_alert_badge"))}</span>
         </div>
         <div class="fc-banner-body">
-          Another family device is running a high-load workload on ${items}. Avoid launching concurrent multi-agent <code>/swarm</code> runs on the same pool to prevent 429 rate-limiting.
+          ${items}<br/>${escapeHtml(t(this.locale, "lease_alert_hint"))}
         </div>
       </div>
     `;
@@ -858,6 +1089,7 @@ class FamilyControlUiController {
     pace: UiWeeklyPaceView | undefined;
     floorBar: UiBudgetFloorBarView | undefined;
   }): string {
+    const nowMs = Date.now();
     const pct5h = params.fiveHour
       ? Number((params.fiveHour.remainingPpm / 10_000).toFixed(1))
       : 100;
@@ -865,13 +1097,20 @@ class FamilyControlUiController {
       ? Number((params.weekly.remainingPpm / 10_000).toFixed(1))
       : 100;
 
+    const rawBadge = params.pace?.badge ?? "Ahead";
     const paceBadgeClass =
-      params.pace?.badge === "Overburn"
+      rawBadge === "Overburn"
         ? "fc-badge-danger"
-        : params.pace?.badge === "Ahead"
+        : rawBadge === "Ahead"
           ? "fc-badge-success"
           : "fc-badge-info";
-    const paceLabel = params.pace?.badge ?? "Ahead";
+    const paceLabel = localizePaceBadge(rawBadge, this.locale);
+    const paceTip =
+      rawBadge === "Overburn"
+        ? t(this.locale, "pace_tip_overburn")
+        : rawBadge === "Ahead"
+          ? t(this.locale, "pace_tip_ahead")
+          : t(this.locale, "pace_tip_on_track");
 
     const reset5hMs = params.fiveHour?.resetAtMs ?? null;
     const reset7dMs = params.weekly?.resetAtMs ?? null;
@@ -887,33 +1126,33 @@ class FamilyControlUiController {
             <h3 class="fc-card-title">${escapeHtml(params.poolTitle)}</h3>
             <p class="fc-card-desc">${escapeHtml(params.poolDesc)}</p>
           </div>
-          <span class="fc-badge ${paceBadgeClass}" title="7-Day Weekly Pace Autopilot">
-            7d Pace: ${escapeHtml(paceLabel)}
+          <span class="fc-badge ${paceBadgeClass}" title="${escapeHtml(paceTip)}">
+            ${escapeHtml(t(this.locale, "pace_prefix"))} ${escapeHtml(paceLabel)}
           </span>
         </div>
 
         <div class="fc-ring-layout">
-          ${renderDualQuotaRingSvg(pct5h, pct7d)}
+          ${renderDualQuotaRingSvg(pct5h, pct7d, this.locale)}
           <div class="fc-ring-metrics">
             <div class="fc-metric-row">
               <div class="fc-metric-top">
-                <span>5h Window (${escapeHtml(params.fiveHour?.bucketId ?? "5h")})</span>
-                <span>${pct5h.toFixed(1)}% left</span>
+                <span>${escapeHtml(t(this.locale, "window_5h_label"))} (${escapeHtml(params.fiveHour?.bucketId ?? "5h")})</span>
+                <span>${pct5h.toFixed(1)}% ${escapeHtml(t(this.locale, "pct_left_suffix"))}</span>
               </div>
               <div class="fc-metric-bottom">
-                <span>${params.fiveHour?.likelyReset ? "Likely Reset" : "Resets in"}</span>
-                <span data-reset-ms="${reset5hMs ?? ""}">${escapeHtml(formatCountdownLive(reset5hMs))}</span>
+                <span>${escapeHtml(params.fiveHour?.likelyReset ? t(this.locale, "likely_reset_label") : t(this.locale, "resets_in_label"))}</span>
+                <span data-reset-ms="${reset5hMs ?? ""}">${escapeHtml(formatCountdownLocalized(reset5hMs, nowMs, this.locale))}</span>
               </div>
             </div>
 
             <div class="fc-metric-row">
               <div class="fc-metric-top">
-                <span>7d Window (${escapeHtml(params.weekly?.bucketId ?? "7d")})</span>
-                <span>${pct7d.toFixed(1)}% left</span>
+                <span>${escapeHtml(t(this.locale, "window_7d_label"))} (${escapeHtml(params.weekly?.bucketId ?? "7d")})</span>
+                <span>${pct7d.toFixed(1)}% ${escapeHtml(t(this.locale, "pct_left_suffix"))}</span>
               </div>
               <div class="fc-metric-bottom">
-                <span>Allowance: ${params.pace ? `${params.pace.dailyBudgetPct.toFixed(1)}%/day` : "14.3%/day"}</span>
-                <span data-reset-ms="${reset7dMs ?? ""}">${escapeHtml(formatCountdownLive(reset7dMs))}</span>
+                <span>${escapeHtml(t(this.locale, "daily_allowance_label"))}: ${params.pace ? `${params.pace.dailyBudgetPct.toFixed(1)}%${escapeHtml(t(this.locale, "per_day_suffix"))}` : `14.3%${escapeHtml(t(this.locale, "per_day_suffix"))}`}</span>
+                <span data-reset-ms="${reset7dMs ?? ""}">${escapeHtml(formatCountdownLocalized(reset7dMs, nowMs, this.locale))}</span>
               </div>
             </div>
           </div>
@@ -941,14 +1180,14 @@ class FamilyControlUiController {
     return `
       <div class="fc-floor-bar-wrap">
         <div class="fc-metric-top">
-          <span>6-Choose-N Member Sub-Budget</span>
+          <span>${escapeHtml(t(this.locale, "floor_bar_title"))}</span>
           ${
             bar.elasticFrozen
-              ? `<span class="fc-badge fc-badge-warning">Elastic Frozen (&lt;20% Pool)</span>`
-              : `<span class="fc-badge fc-badge-neutral">Ceiling ${bar.effectiveCeilingPct.toFixed(0)}%</span>`
+              ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "floor_frozen_badge"))}</span>`
+              : `<span class="fc-badge fc-badge-neutral">${escapeHtml(t(this.locale, "floor_ceiling_prefix"))} ${bar.effectiveCeilingPct.toFixed(0)}%</span>`
           }
         </div>
-        <div class="fc-bar-track" title="Guaranteed Floor: ${bar.allocatedPct}% | Elastic Burst Ceiling: ${bar.burstMaxPct}%">
+        <div class="fc-bar-track" title="${escapeHtml(t(this.locale, "floor_guaranteed_prefix"))}: ${bar.allocatedPct}% | ${escapeHtml(t(this.locale, "floor_burst_prefix"))}: ${bar.burstMaxPct}%">
           ${
             !bar.elasticFrozen && elasticWidth > 0
               ? `<div class="fc-bar-elastic-zone" style="left:${floorLeft}%;width:${elasticWidth}%;"></div>`
@@ -958,14 +1197,15 @@ class FamilyControlUiController {
           <div class="fc-bar-fill" style="width:${fillWidth}%;background:${fillColor};"></div>
         </div>
         <div class="fc-bar-legend">
-          <span>My Used: <strong>${bar.myUsedOfPoolPct.toFixed(1)}%</strong> (${bar.utilizationOfCeilingPct.toFixed(0)}% of my cap)</span>
-          <span>Floor ${bar.allocatedPct.toFixed(0)}% · Burst ${bar.burstMaxPct.toFixed(0)}%${bar.approvedExtraPct > 0 ? ` (+${bar.approvedExtraPct.toFixed(0)}% grant)` : ""}</span>
+          <span>${escapeHtml(t(this.locale, "floor_my_used_prefix"))} <strong>${bar.myUsedOfPoolPct.toFixed(1)}%</strong> (${bar.utilizationOfCeilingPct.toFixed(0)}% ${escapeHtml(t(this.locale, "floor_of_cap_suffix"))})</span>
+          <span>${escapeHtml(t(this.locale, "floor_guaranteed_prefix"))} ${bar.allocatedPct.toFixed(0)}% · ${escapeHtml(t(this.locale, "floor_burst_prefix"))} ${bar.burstMaxPct.toFixed(0)}%${bar.approvedExtraPct > 0 ? ` (+${bar.approvedExtraPct.toFixed(0)}% ${escapeHtml(t(this.locale, "floor_grant_suffix"))})` : ""}</span>
         </div>
       </div>
     `;
   }
 
   private renderTabQuota(): string {
+    const nowMs = Date.now();
     const gemini5h = this.findBucket("gemini-5h");
     const gemini7d = this.findBucket("gemini-weekly");
     const claude5h = this.findBucket("3p-5h");
@@ -996,15 +1236,26 @@ class FamilyControlUiController {
       this.connected && this.hostCaps?.updateModelContext,
     );
     const pillDisabledTitle = canAttachContextPill
-      ? "Attach surgical token-saving guidance pill to your next chat turn"
-      : "Unavailable in Global Sidebar Cabin (open panel inside an active conversation or right side pane to attach a context pill)";
+      ? t(this.locale, "pill_tooltip_enabled")
+      : t(this.locale, "pill_tooltip_disabled_global");
+
+    const ctxTokens = this.view.snapshot.activeLocalContextTokens;
+    const cacheRatio = this.view.snapshot.activeLocalCacheHitRatio;
+    const ctxTokensText =
+      typeof ctxTokens === "number"
+        ? `${(ctxTokens / 1000).toFixed(1)}k tokens`
+        : t(this.locale, "swarm_ctx_not_sampled");
+    const cacheRatioText =
+      typeof cacheRatio === "number"
+        ? `${(cacheRatio * 100).toFixed(0)}%`
+        : t(this.locale, "swarm_ctx_not_sampled");
 
     const extraBucketsHtml =
       extraBuckets.length > 0
         ? `
         <section class="fc-card">
           <div class="fc-card-header">
-            <h3 class="fc-card-title">Additional Model Buckets (${extraBuckets.length})</h3>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "pool_extra_title"))} (${extraBuckets.length})</h3>
           </div>
           <div class="fc-grid-2">
             ${extraBuckets
@@ -1014,11 +1265,11 @@ class FamilyControlUiController {
                   <div class="fc-metric-row">
                     <div class="fc-metric-top">
                       <span>${escapeHtml(b.displayName)} (<code>${escapeHtml(b.bucketId)}</code>)</span>
-                      <span>${pct}% left</span>
+                      <span>${pct}% ${escapeHtml(t(this.locale, "pct_left_suffix"))}</span>
                     </div>
                     <div class="fc-metric-bottom">
-                      <span>Window: ${escapeHtml(b.window)}</span>
-                      <span data-reset-ms="${b.resetAtMs ?? ""}">${escapeHtml(formatCountdownLive(b.resetAtMs))}</span>
+                      <span>${escapeHtml(t(this.locale, "window_generic_label"))}: ${escapeHtml(b.window)}</span>
+                      <span data-reset-ms="${b.resetAtMs ?? ""}">${escapeHtml(formatCountdownLocalized(b.resetAtMs, nowMs, this.locale))}</span>
                     </div>
                   </div>
                 `;
@@ -1034,16 +1285,16 @@ class FamilyControlUiController {
 
       <div class="fc-grid-2">
         ${this.renderPoolRingCard({
-          poolTitle: "Gemini Pool (5h & 7d)",
-          poolDesc: "Gemini 2.5 Pro & Flash family buckets",
+          poolTitle: t(this.locale, "pool_gemini_title"),
+          poolDesc: t(this.locale, "pool_gemini_desc"),
           fiveHour: gemini5h,
           weekly: gemini7d,
           pace: geminiPace,
           floorBar: geminiBar,
         })}
         ${this.renderPoolRingCard({
-          poolTitle: "Claude & 3P Pool (5h & 7d)",
-          poolDesc: "Claude Sonnet / Opus & third-party model buckets",
+          poolTitle: t(this.locale, "pool_claude_title"),
+          poolDesc: t(this.locale, "pool_claude_desc"),
           fiveHour: claude5h,
           weekly: claude7d,
           pace: claudePace,
@@ -1055,16 +1306,46 @@ class FamilyControlUiController {
 
       <section class="fc-card">
         <div class="fc-card-header">
+          <h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_ctx_card_title"))}</h3>
+        </div>
+        <div class="fc-grid-2">
+          <div class="fc-metric-row">
+            <div class="fc-metric-top">
+              <span>${escapeHtml(t(this.locale, "swarm_ctx_tokens_label"))}</span>
+              <span class="fc-mono">${escapeHtml(ctxTokensText)}</span>
+            </div>
+            <div class="fc-metric-bottom">
+              <span>${escapeHtml(t(this.locale, "swarm_ctx_cache_label"))}</span>
+              <span class="fc-mono">${escapeHtml(cacheRatioText)}</span>
+            </div>
+          </div>
+          <div class="fc-metric-row">
+            <div class="fc-metric-top">
+              <span>${escapeHtml(t(this.locale, "swarm_ctx_leases_label"))}</span>
+              <span>${
+                this.view.activePeerLeases.length > 0
+                  ? `${this.view.activePeerLeases.length}`
+                  : escapeHtml(t(this.locale, "swarm_ctx_idle_val"))
+              }</span>
+            </div>
+            <div class="fc-metric-bottom">
+              <span>Zero-Credit-Burn</span>
+              <span>${this.view.policy.zeroCreditBurnEnabled ? "ON" : "OFF"}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="fc-card">
+        <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">7-Day Weekly Pace Autopilot &amp; Token-Saver Context Pill</h3>
-            <p class="fc-card-desc">
-              Attach a zero-pollution token-saving steering pill to your next user turn when shared family pools tighten.
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "autopilot_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "autopilot_card_desc"))}</p>
           </div>
           ${
             canAttachContextPill
-              ? `<span class="fc-badge fc-badge-success">Conversation Surface Active</span>`
-              : `<span class="fc-badge fc-badge-neutral">Global / Non-Chat Surface</span>`
+              ? `<span class="fc-badge fc-badge-success">${escapeHtml(t(this.locale, "surface_chat_active"))}</span>`
+              : `<span class="fc-badge fc-badge-neutral">${escapeHtml(t(this.locale, "surface_global_inactive"))}</span>`
           }
         </div>
 
@@ -1078,15 +1359,32 @@ class FamilyControlUiController {
                   : p.badge === "Ahead"
                     ? "fc-badge-success"
                     : "fc-badge-info";
+              const paceTip =
+                p.badge === "Overburn"
+                  ? t(this.locale, "pace_tip_overburn")
+                  : p.badge === "Ahead"
+                    ? t(this.locale, "pace_tip_ahead")
+                    : t(this.locale, "pace_tip_on_track");
+              const statsLine = t(this.locale, "pace_used_vs_elapsed", {
+                used: p.usedPct.toFixed(1),
+                elapsed: p.elapsedPct.toFixed(1),
+                delta: `${deltaSign}${p.paceDeltaPct.toFixed(1)}`,
+              });
+              const projLine =
+                p.projectedDaysLeft !== null
+                  ? t(this.locale, "pace_proj_days", {
+                      days: p.projectedDaysLeft.toFixed(1),
+                    })
+                  : t(this.locale, "pace_steady_label");
               return `
-                <div class="fc-metric-row">
+                <div class="fc-metric-row" title="${escapeHtml(paceTip)}">
                   <div class="fc-metric-top">
                     <span>${escapeHtml(p.displayName)}</span>
-                    <span class="fc-badge ${badgeCls}">${escapeHtml(p.badge)}</span>
+                    <span class="fc-badge ${badgeCls}">${escapeHtml(localizePaceBadge(p.badge, this.locale))}</span>
                   </div>
                   <div class="fc-metric-bottom">
-                    <span>Used ${p.usedPct.toFixed(1)}% vs ${p.elapsedPct.toFixed(1)}% week elapsed (${deltaSign}${p.paceDeltaPct.toFixed(1)}%)</span>
-                    <span>${p.projectedDaysLeft !== null ? `Proj. ${p.projectedDaysLeft.toFixed(1)}d` : "Steady"}</span>
+                    <span>${escapeHtml(statsLine)}</span>
+                    <span>${escapeHtml(projLine)}</span>
                   </div>
                 </div>
               `;
@@ -1103,20 +1401,24 @@ class FamilyControlUiController {
               ${canAttachContextPill && this.busyAction !== "context_pill" ? "" : "disabled"}
               title="${escapeHtml(pillDisabledTitle)}"
             >
-              ${this.pillAttached ? "Update Token-Saving Context Pill" : "Inject Token-Saving Context Pill"}
+              ${escapeHtml(
+                this.pillAttached
+                  ? t(this.locale, "btn_update_pill")
+                  : t(this.locale, "btn_inject_pill"),
+              )}
             </button>
             ${
               canAttachContextPill && this.pillAttached
-                ? `<button type="button" class="fc-btn fc-btn-sm" data-action="clear-pill">Clear Pill</button>`
+                ? `<button type="button" class="fc-btn fc-btn-sm" data-action="clear-pill">${escapeHtml(t(this.locale, "btn_clear_pill"))}</button>`
                 : ""
             }
           </div>
           <span style="font-size:11px;color:var(--fc-text-secondary);">
-            ${
+            ${escapeHtml(
               canAttachContextPill
-                ? "Attaches cleanly as a labeled pill on your next prompt."
-                : "Disabled cleanly in Global View (no active conversation context)."
-            }
+                ? t(this.locale, "pill_helper_enabled")
+                : t(this.locale, "pill_helper_disabled"),
+            )}
           </span>
         </div>
       </section>
@@ -1140,17 +1442,26 @@ class FamilyControlUiController {
       modelChoices.unshift(p.fallbackModel);
     }
 
+    const preflightPct = (
+      p.swarmPreflightMinRemainingPpm > 0
+        ? p.swarmPreflightMinRemainingPpm / 10_000
+        : 20
+    ).toFixed(0);
+    const economyPct = (p.economyAutoActivateBelowPpm / 10_000).toFixed(0);
+
     return `
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">0-Token Lifecycle Guardrails &amp; Paid AI Credits Lock</h3>
-            <p class="fc-card-desc">
-              Enforced synchronously in <code>&lt;20ms</code> at turn start (<code>invocationNum === 0</code>) without interrupting mid-turn file edits.
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "guard_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "guard_card_desc"))}</p>
           </div>
           <span class="fc-badge ${p.zeroCreditBurnEnabled ? "fc-badge-success" : "fc-badge-warning"}">
-            ${p.zeroCreditBurnEnabled ? "AI Credits Protected" : "Credits Lock Off"}
+            ${escapeHtml(
+              p.zeroCreditBurnEnabled
+                ? t(this.locale, "guard_credits_locked")
+                : t(this.locale, "guard_credits_unlocked"),
+            )}
           </span>
         </div>
 
@@ -1159,8 +1470,13 @@ class FamilyControlUiController {
             ? `
           <div class="fc-metric-row">
             <div class="fc-metric-top">
-              <span>Detected Account Tier: ${escapeHtml(credits.userTierName ?? credits.userTierId ?? "Standard")}</span>
-              <span>Prompt Credits: ${credits.availablePromptCredits ?? "N/A"} · Flow Credits: ${credits.availableFlowCredits ?? "N/A"}</span>
+              <span>${escapeHtml(t(this.locale, "guard_tier_label"))} ${escapeHtml(credits.userTierName ?? credits.userTierId ?? t(this.locale, "guard_tier_standard"))}</span>
+              <span>${escapeHtml(
+                t(this.locale, "guard_credits_summary", {
+                  prompt: credits.availablePromptCredits ?? "N/A",
+                  flow: credits.availableFlowCredits ?? "N/A",
+                }),
+              )}</span>
             </div>
           </div>
         `
@@ -1169,17 +1485,15 @@ class FamilyControlUiController {
 
         <div class="fc-switch-row">
           <div class="fc-switch-info">
-            <span class="fc-switch-label">Zero-Credit-Burn (Protect Paid Prompt / Flow Credits)</span>
-            <span class="fc-switch-hint">
-              Automatically triggers a 0-Token circuit-breaker when free model pool drops to &le; 1%, preventing silent fallback charges against paid AI Credits.
-            </span>
+            <span class="fc-switch-label">${escapeHtml(t(this.locale, "guard_sw_zero_credit_title"))}</span>
+            <span class="fc-switch-hint">${escapeHtml(t(this.locale, "guard_sw_zero_credit_hint"))}</span>
           </div>
           <button
             type="button"
             role="switch"
             class="fc-toggle"
             aria-checked="${p.zeroCreditBurnEnabled ? "true" : "false"}"
-            aria-label="Toggle Zero-Credit-Burn"
+            aria-label="${escapeHtml(t(this.locale, "guard_sw_zero_credit_title"))}"
             data-action="toggle-policy"
             data-policy-key="zeroCreditBurnEnabled"
           ></button>
@@ -1187,17 +1501,15 @@ class FamilyControlUiController {
 
         <div class="fc-switch-row">
           <div class="fc-switch-info">
-            <span class="fc-switch-label"><code>/goal</code> &amp; <code>/swarm</code> &lt;20% Low-Quota Preflight Block</span>
-            <span class="fc-switch-hint">
-              Blocks launching new heavy autonomous loops when remaining 5h pool is below ${(p.swarmPreflightMinRemainingPpm > 0 ? p.swarmPreflightMinRemainingPpm / 10_000 : 20).toFixed(0)}%, preventing mid-run 429 stalls.
-            </span>
+            <span class="fc-switch-label">${escapeHtml(t(this.locale, "guard_sw_preflight_title"))}</span>
+            <span class="fc-switch-hint">${escapeHtml(t(this.locale, "guard_sw_preflight_hint", { pct: preflightPct }))}</span>
           </div>
           <button
             type="button"
             role="switch"
             class="fc-toggle"
             aria-checked="${p.longTaskGuardEnabled ? "true" : "false"}"
-            aria-label="Toggle Long Task Preflight Guard"
+            aria-label="${escapeHtml(t(this.locale, "guard_sw_preflight_title"))}"
             data-action="toggle-policy"
             data-policy-key="longTaskGuardEnabled"
           ></button>
@@ -1205,24 +1517,22 @@ class FamilyControlUiController {
 
         <div class="fc-switch-row">
           <div class="fc-switch-info">
-            <span class="fc-switch-label">Automatic <code>PreToolUse</code> Subagent / Swarm Model Downgrade</span>
-            <span class="fc-switch-hint">
-              Uses native <code>overwrite.model</code> when shared budget enters the economy band (&le; ${(p.economyAutoActivateBelowPpm / 10_000).toFixed(0)}% left).
-            </span>
+            <span class="fc-switch-label">${escapeHtml(t(this.locale, "guard_sw_downgrade_title"))}</span>
+            <span class="fc-switch-hint">${escapeHtml(t(this.locale, "guard_sw_downgrade_hint", { pct: economyPct }))}</span>
           </div>
           <button
             type="button"
             role="switch"
             class="fc-toggle"
             aria-checked="${p.autoDowngradeSwarmModel ? "true" : "false"}"
-            aria-label="Toggle Auto Downgrade Swarm Model"
+            aria-label="${escapeHtml(t(this.locale, "guard_sw_downgrade_title"))}"
             data-action="toggle-policy"
             data-policy-key="autoDowngradeSwarmModel"
           ></button>
         </div>
 
         <div class="fc-field">
-          <label class="fc-label" for="fc-fallback-model-select">Economy Fallback Target Model (<code>PreToolUse</code> <code>overwrite</code>)</label>
+          <label class="fc-label" for="fc-fallback-model-select">${escapeHtml(t(this.locale, "guard_fallback_label"))}</label>
           <select id="fc-fallback-model-select" class="fc-select fc-mono">
             ${modelChoices
               .map(
@@ -1232,21 +1542,23 @@ class FamilyControlUiController {
               .join("")}
           </select>
         </div>
+
+        <div style="font-size:11px;color:var(--fc-text-secondary);">
+          ${escapeHtml(t(this.locale, "guard_thresholds_strip"))}
+        </div>
       </section>
 
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">1-Click Temporary Quota Override Request</h3>
-            <p class="fc-card-desc">
-              Request an single-window burst boost from your family admin. Optional note is AES-256-GCM E2EE encrypted locally (<code>grant_note</code> AAD).
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "grant_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "grant_card_desc"))}</p>
           </div>
         </div>
 
         <form id="fc-grant-form" class="fc-form-grid">
           <div class="fc-field">
-            <label class="fc-label" for="fc-grant-bucket">Target Quota Bucket</label>
+            <label class="fc-label" for="fc-grant-bucket">${escapeHtml(t(this.locale, "grant_bucket_label"))}</label>
             <select id="fc-grant-bucket" class="fc-select fc-mono">
               ${bucketOptions
                 .map(
@@ -1258,23 +1570,23 @@ class FamilyControlUiController {
           </div>
 
           <div class="fc-field">
-            <label class="fc-label" for="fc-grant-ppm">Requested Extra Allowance</label>
+            <label class="fc-label" for="fc-grant-ppm">${escapeHtml(t(this.locale, "grant_ppm_label"))}</label>
             <select id="fc-grant-ppm" class="fc-select">
-              <option value="100000">+10% Window Boost (100,000 PPM)</option>
-              <option value="200000" selected>+20% Window Boost (200,000 PPM)</option>
-              <option value="350000">+35% Sprint Boost (350,000 PPM)</option>
-              <option value="500000">+50% Full Release Boost (500,000 PPM)</option>
+              <option value="100000">${escapeHtml(t(this.locale, "grant_opt_10"))}</option>
+              <option value="200000" selected>${escapeHtml(t(this.locale, "grant_opt_20"))}</option>
+              <option value="350000">${escapeHtml(t(this.locale, "grant_opt_35"))}</option>
+              <option value="500000">${escapeHtml(t(this.locale, "grant_opt_50"))}</option>
             </select>
           </div>
 
           <div class="fc-field fc-field-full">
-            <label class="fc-label" for="fc-grant-reason">Optional E2EE Note for Family Admin (Encrypted Before Egress)</label>
+            <label class="fc-label" for="fc-grant-reason">${escapeHtml(t(this.locale, "grant_reason_label"))}</label>
             <input
               id="fc-grant-reason"
               type="text"
               maxlength="240"
               class="fc-input"
-              placeholder="e.g. Finishing milestone release test run before 18:00"
+              placeholder="${escapeHtml(t(this.locale, "grant_reason_placeholder"))}"
             />
           </div>
 
@@ -1284,7 +1596,7 @@ class FamilyControlUiController {
               class="fc-btn fc-btn-primary"
               ${this.busyAction === "ui_request_grant" ? "disabled" : ""}
             >
-              Request Temporary Quota Override
+              ${escapeHtml(t(this.locale, "btn_submit_grant"))}
             </button>
           </div>
         </form>
@@ -1300,7 +1612,7 @@ class FamilyControlUiController {
           <div style="font-size:10.5px;color:var(--fc-text-secondary);">${escapeHtml(detail)}</div>
         </div>
         <span class="fc-badge ${ok ? "fc-badge-success" : "fc-badge-warning"}">
-          ${ok ? "CLEAR" : "BUSY"}
+          ${escapeHtml(ok ? t(this.locale, "check_status_clear") : t(this.locale, "check_status_busy"))}
         </span>
       </div>
     `;
@@ -1317,14 +1629,18 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">Live Account Switch Pre-Flight Checklist</h3>
-            <p class="fc-card-desc">
-              Verifies top-level conversations, Swarm/Subagent child trees, presence locks, and <code>canRecordQuota</code> anti-Chimera guard.
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "switch_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "switch_card_desc"))}</p>
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
             <span class="fc-badge ${s.safeToSwitch ? "fc-badge-success" : "fc-badge-warning"}">
-              ${s.safeToSwitch ? "SAFE TO SWITCH" : `HOLD · TIER ${s.recommendedTier}`}
+              ${escapeHtml(
+                s.safeToSwitch
+                  ? t(this.locale, "switch_badge_safe")
+                  : t(this.locale, "switch_badge_hold", {
+                      tier: s.recommendedTier,
+                    }),
+              )}
             </span>
             <button
               type="button"
@@ -1332,31 +1648,39 @@ class FamilyControlUiController {
               data-action="run-switch-check"
               ${this.busyAction === "ui_switch_check" ? "disabled" : ""}
             >
-              Re-Check
+              ${escapeHtml(t(this.locale, "btn_recheck"))}
             </button>
           </div>
         </div>
 
         <div class="fc-check-list">
           ${this.renderCheckRow(
-            "Top Conversations Idle",
+            t(this.locale, "check_top_conv"),
             topIdle,
-            `RUN_STATE_RUNNING = ${s.activeLocalConversations}`,
+            t(this.locale, "check_top_conv_detail", {
+              n: s.activeLocalConversations,
+            }),
           )}
           ${this.renderCheckRow(
-            "Swarm / Subagent Children Idle",
+            t(this.locale, "check_child_conv"),
             childrenIdle,
-            `Active child workers = ${s.activeChildConversations}`,
+            t(this.locale, "check_child_conv_detail", {
+              n: s.activeChildConversations,
+            }),
           )}
           ${this.renderCheckRow(
-            "Presence Locks Clear",
+            t(this.locale, "check_presence_lock"),
             locksClear,
-            `Active presence/*.lock = ${s.activePresenceLocks}`,
+            t(this.locale, "check_presence_lock_detail", {
+              n: s.activePresenceLocks,
+            }),
           )}
           ${this.renderCheckRow(
-            "Family Shared Lease Clear",
+            t(this.locale, "check_family_lease"),
             leaseClear,
-            `Peer /swarm leases = ${s.peerActiveLeases}`,
+            t(this.locale, "check_family_lease_detail", {
+              n: s.peerActiveLeases,
+            }),
           )}
         </div>
 
@@ -1364,7 +1688,7 @@ class FamilyControlUiController {
           s.blockers.length > 0
             ? `
           <div class="fc-banner fc-banner-warning">
-            <div class="fc-banner-title">Active Pre-Flight Blockers</div>
+            <div class="fc-banner-title">${escapeHtml(t(this.locale, "switch_blockers_title"))}</div>
             <div class="fc-banner-body">${s.blockers.map((b) => escapeHtml(b)).join("<br/>")}</div>
           </div>
         `
@@ -1379,49 +1703,47 @@ class FamilyControlUiController {
       <div class="fc-grid-2">
         <section class="fc-card">
           <div class="fc-card-header">
-            <h3 class="fc-card-title">Tier 1 · Official Sign-Out / Sign-In</h3>
-            <span class="fc-badge fc-badge-success">Recommended</span>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "tier1_title"))}</h3>
+            <span class="fc-badge fc-badge-success">${escapeHtml(t(this.locale, "tier1_badge"))}</span>
           </div>
-          <p class="fc-card-desc">
-            Zero file tampering. Once all 4 pre-flight indicators read <strong>CLEAR</strong>, sign out from Antigravity's official Account menu and sign in with your personal or secondary Google account. Non-family personal accounts enter <strong>0-second Personal Bypass</strong> (0 network packets, 0 quota attribution).
-          </p>
+          <p class="fc-card-desc">${escapeHtml(t(this.locale, "tier1_desc"))}</p>
         </section>
 
         <section class="fc-card">
           <div class="fc-card-header">
-            <h3 class="fc-card-title">Tier 2 · Windows OS User / WSL2 Isolation</h3>
-            <span class="fc-badge fc-badge-info">Concurrent Safe</span>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "tier2_title"))}</h3>
+            <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "tier2_badge"))}</span>
           </div>
-          <p class="fc-card-desc">
-            Need family and personal accounts running simultaneously? Use a second Windows 10/11 Local OS User Account (<code>Win + L</code> Fast User Switching) or an isolated WSL2 distro so each instance owns a physically separate <code>%APPDATA%</code>, <code>state.vscdb</code>, and Language Server daemon.
-          </p>
+          <p class="fc-card-desc">${escapeHtml(t(this.locale, "tier2_desc"))}</p>
         </section>
       </div>
 
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">Tier 3 · Experimental Cold Vault Notice (Locked by Default)</h3>
-            <p class="fc-card-desc">
-              Hot-swapping <code>state.vscdb</code> or Chromium session cookies while <code>Antigravity.exe</code> or <code>language_server_windows_x64.exe</code> is alive corrupts SQLite WAL and causes Chimera cross-account quota misattribution. Cold offline archival requires <code>tasklist === 0</code>.
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "tier3_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "tier3_desc"))}</p>
           </div>
           <span class="fc-badge ${this.view.policy.switchTier3ExperimentalEnabled ? "fc-badge-warning" : "fc-badge-neutral"}">
-            ${this.view.policy.switchTier3ExperimentalEnabled ? "Unlocked" : "Locked"}
+            ${escapeHtml(
+              this.view.policy.switchTier3ExperimentalEnabled
+                ? t(this.locale, "tier3_unlocked")
+                : t(this.locale, "tier3_locked"),
+            )}
           </span>
         </div>
 
         <div class="fc-switch-row">
           <div class="fc-switch-info">
-            <span class="fc-switch-label">Enable Tier 3 Cold-Only Process-Drained Vault Check</span>
-            <span class="fc-switch-hint">Keep OFF for daily usage. Even when unlocked, any live Antigravity process strictly aborts cold vault operations.</span>
+            <span class="fc-switch-label">${escapeHtml(t(this.locale, "tier3_sw_title"))}</span>
+            <span class="fc-switch-hint">${escapeHtml(t(this.locale, "tier3_sw_hint"))}</span>
           </div>
           <button
             type="button"
             role="switch"
             class="fc-toggle"
             aria-checked="${this.view.policy.switchTier3ExperimentalEnabled ? "true" : "false"}"
-            aria-label="Toggle Experimental Tier 3 Cold Vault"
+            aria-label="${escapeHtml(t(this.locale, "tier3_sw_title"))}"
             data-action="toggle-policy"
             data-policy-key="switchTier3ExperimentalEnabled"
           ></button>
@@ -1439,36 +1761,42 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">Zero-Knowledge Sync Posture &amp; Win32 DPAPI Vault</h3>
-            <p class="fc-card-desc">
-              Prompts, code diffs, file paths, raw/masked emails, OAuth tokens, OS usernames, IPs, and raw session UUIDs are physically blocked by 12-category closed Zod schemas.
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "privacy_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "privacy_card_desc"))}</p>
           </div>
           <span class="fc-badge ${audit.zeroPiiVerified ? "fc-badge-success" : "fc-badge-danger"}">
-            ${audit.zeroPiiVerified ? "12/12 Zero-PII Verified" : "Audit Alert"}
+            ${escapeHtml(
+              audit.zeroPiiVerified
+                ? t(this.locale, "privacy_zero_pii_ok")
+                : t(this.locale, "privacy_zero_pii_fail"),
+            )}
           </span>
         </div>
 
         <div class="fc-grid-2">
           <div class="fc-metric-row">
             <div class="fc-metric-top">
-              <span>Current Sync Mode</span>
-              <span>${hub.enrolled ? "Cloudflare E2EE Hub" : "Air-Gapped Local (0 Egress)"}</span>
+              <span>${escapeHtml(t(this.locale, "privacy_sync_mode_label"))}</span>
+              <span>${escapeHtml(
+                hub.enrolled
+                  ? t(this.locale, "privacy_sync_mode_cloud")
+                  : t(this.locale, "privacy_sync_mode_local"),
+              )}</span>
             </div>
             <div class="fc-metric-bottom">
-              <span>Hub Origin: <code>${escapeHtml(hub.endpointOrigin ?? "none (offline)")}</code></span>
-              <span>Family: <code>${escapeHtml(hub.familyIdMasked ?? "not enrolled")}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_hub_origin_label"))} <code>${escapeHtml(hub.endpointOrigin ?? t(this.locale, "privacy_hub_none"))}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_family_label"))} <code>${escapeHtml(hub.familyIdMasked ?? t(this.locale, "privacy_not_enrolled"))}</code></span>
             </div>
           </div>
 
           <div class="fc-metric-row">
             <div class="fc-metric-top">
-              <span>Blinded Identity &amp; Device</span>
+              <span>${escapeHtml(t(this.locale, "privacy_identity_label"))}</span>
               <span><code>${escapeHtml(hub.privacyMode)}</code></span>
             </div>
             <div class="fc-metric-bottom">
-              <span>Blind ID: <code>${escapeHtml(hub.accountBlindShort ?? "local-only")}</code></span>
-              <span>Device: <code>${escapeHtml(hub.deviceIdMasked)}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_blind_id_label"))} <code>${escapeHtml(hub.accountBlindShort ?? t(this.locale, "privacy_local_only_val"))}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_device_label"))} <code>${escapeHtml(hub.deviceIdMasked)}</code></span>
             </div>
           </div>
         </div>
@@ -1477,16 +1805,14 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">Cloudflare E2EE Family Hub Enrollment Wizard</h3>
-            <p class="fc-card-desc">
-              <code>Family Passkey</code> derives <code>K_blind</code> / <code>K_e2ee</code> / <code>K_sess</code> locally via PBKDF2-HMAC-SHA256 (600,000 iter) and seals exclusively in Windows Credential Manager / CurrentUser DPAPI.
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "enroll_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "enroll_card_desc"))}</p>
           </div>
         </div>
 
         <form id="fc-enroll-form" class="fc-form-grid" autocomplete="off">
           <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-endpoint">Agent Sync HTTPS Endpoint</label>
+            <label class="fc-label" for="fc-enroll-endpoint">${escapeHtml(t(this.locale, "enroll_endpoint_label"))}</label>
             <input
               id="fc-enroll-endpoint"
               type="url"
@@ -1498,7 +1824,7 @@ class FamilyControlUiController {
           </div>
 
           <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-family">Family Group UUID</label>
+            <label class="fc-label" for="fc-enroll-family">${escapeHtml(t(this.locale, "enroll_family_label"))}</label>
             <input
               id="fc-enroll-family"
               type="text"
@@ -1509,40 +1835,40 @@ class FamilyControlUiController {
           </div>
 
           <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-passkey">Family Passkey (DPAPI-Sealed · Never Transmitted)</label>
+            <label class="fc-label" for="fc-enroll-passkey">${escapeHtml(t(this.locale, "enroll_passkey_label"))}</label>
             <div style="display:flex;gap:6px;">
               <input
                 id="fc-enroll-passkey"
-                type="password"
+                type="${this.showPasskeyPlain ? "text" : "password"}"
                 required
                 minlength="12"
                 class="fc-input fc-mono"
                 placeholder="agy-fam-v1-..."
               />
-              <button type="button" class="fc-btn fc-btn-sm" data-action="toggle-passkey-vis">Show</button>
+              <button type="button" class="fc-btn fc-btn-sm" data-action="toggle-passkey-vis">${escapeHtml(this.showPasskeyPlain ? t(this.locale, "btn_hide") : t(this.locale, "btn_show"))}</button>
             </div>
           </div>
 
           <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-code">15-Minute One-Time Enrollment Code</label>
+            <label class="fc-label" for="fc-enroll-code">${escapeHtml(t(this.locale, "enroll_code_label"))}</label>
             <input
               id="fc-enroll-code"
               type="text"
               required
               minlength="12"
               class="fc-input fc-mono"
-              placeholder="One-time admin enrollment code"
+              placeholder="${escapeHtml(t(this.locale, "enroll_code_placeholder"))}"
             />
           </div>
 
           <div class="fc-field fc-field-full">
-            <label class="fc-label" for="fc-enroll-label">Optional Friendly Device Label (AES-256-GCM Encrypted Locally)</label>
+            <label class="fc-label" for="fc-enroll-label">${escapeHtml(t(this.locale, "enroll_device_label"))}</label>
             <input
               id="fc-enroll-label"
               type="text"
               maxlength="64"
               class="fc-input"
-              placeholder="e.g. Study Room Workstation"
+              placeholder="${escapeHtml(t(this.locale, "enroll_device_placeholder"))}"
             />
           </div>
 
@@ -1553,14 +1879,14 @@ class FamilyControlUiController {
               data-action="dry-run-pulse"
               ${this.busyAction === "ui_dry_run_pulse" ? "disabled" : ""}
             >
-              Preview Dry-Run Pulse (0 Network Bytes)
+              ${escapeHtml(t(this.locale, "btn_dry_run"))}
             </button>
             <button
               type="submit"
               class="fc-btn fc-btn-primary"
               ${this.busyAction === "ui_enroll_hub" ? "disabled" : ""}
             >
-              Seal DPAPI Vault &amp; Enroll Device
+              ${escapeHtml(t(this.locale, "btn_enroll_submit"))}
             </button>
           </div>
         </form>
@@ -1570,8 +1896,13 @@ class FamilyControlUiController {
             ? `
           <div style="display:flex;flex-direction:column;gap:5px;">
             <div class="fc-metric-top">
-              <span>Dry-Run Envelope Preview (<code>POST ${escapeHtml(dryRun.endpointPath)}</code> · ${dryRun.byteLength} bytes · 0 bytes sent)</span>
-              <span class="fc-badge fc-badge-info">Strict Schema Passed</span>
+              <span>${escapeHtml(
+                t(this.locale, "dry_run_title", {
+                  path: dryRun.endpointPath,
+                  bytes: dryRun.byteLength,
+                }),
+              )}</span>
+              <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "dry_run_badge"))}</span>
             </div>
             <pre class="fc-code-box">${escapeHtml(JSON.stringify(dryRun.envelope, null, 2))}</pre>
           </div>
@@ -1583,10 +1914,8 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">Live <code>outbound-audit.jsonl</code> Packet Inspector</h3>
-            <p class="fc-card-desc">
-              Every outbound or dry-run packet is logged to <code>%LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl</code> (${audit.totalBytes} bytes total).
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "audit_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "audit_card_desc", { bytes: audit.totalBytes }))}</p>
           </div>
           <button
             type="button"
@@ -1594,13 +1923,13 @@ class FamilyControlUiController {
             data-action="refresh-audit"
             ${this.busyAction === "ui_audit_log" ? "disabled" : ""}
           >
-            Reload Log
+            ${escapeHtml(t(this.locale, "btn_reload_audit"))}
           </button>
         </div>
 
         ${
           audit.recentEntries.length === 0
-            ? `<div class="fc-metric-row"><span style="color:var(--fc-text-secondary);">0 outbound packets recorded yet (100% Air-Gapped). Click "Preview Dry-Run Pulse" above to inspect an exact wire envelope.</span></div>`
+            ? `<div class="fc-metric-row"><span style="color:var(--fc-text-secondary);">${escapeHtml(t(this.locale, "audit_empty_hint"))}</span></div>`
             : `<div style="display:flex;flex-direction:column;gap:6px;">
                 ${audit.recentEntries
                   .map((entry) => {
@@ -1610,7 +1939,7 @@ class FamilyControlUiController {
                         <summary class="fc-audit-summary">
                           <span><code>${escapeHtml(entry.method)} ${escapeHtml(entry.endpointPath)}</code> · ${entry.byteLength} B</span>
                           <span class="fc-badge ${entry.dryRun ? "fc-badge-info" : "fc-badge-success"}">
-                            ${entry.dryRun ? "DRY-RUN (0 NET)" : `HTTP ${entry.statusCode ?? "ERR"}`} · ${escapeHtml(tsIso.slice(11, 19))}Z
+                            ${entry.dryRun ? escapeHtml(t(this.locale, "audit_tag_dry_run")) : `HTTP ${entry.statusCode ?? "ERR"}`} · ${escapeHtml(tsIso.slice(11, 19))}Z
                           </span>
                         </summary>
                         <pre class="fc-code-box" style="margin-top:6px;">${escapeHtml(JSON.stringify(entry.payload, null, 2))}</pre>
@@ -1625,16 +1954,14 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-header">
           <div>
-            <h3 class="fc-card-title">Cryptographic Self-Erase &amp; Leave Family</h3>
-            <p class="fc-card-desc">
-              Sends an Ed25519-signed <code>DELETE /api/v1/agent/self-erase</code> to purge remote device records and permanently destroys local Win32 CredMan / DPAPI keys (cryptographic erasure).
-            </p>
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "erase_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "erase_card_desc"))}</p>
           </div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           ${
             !this.selfEraseArmed
-              ? `<button type="button" class="fc-btn fc-btn-danger" data-action="arm-self-erase">Cryptographic Self-Erase &amp; Leave Family...</button>`
+              ? `<button type="button" class="fc-btn fc-btn-danger" data-action="arm-self-erase">${escapeHtml(t(this.locale, "btn_arm_erase"))}</button>`
               : `
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <button
@@ -1643,19 +1970,21 @@ class FamilyControlUiController {
                     data-action="confirm-self-erase"
                     ${this.busyAction === "ui_self_erase" ? "disabled" : ""}
                   >
-                    Confirm Permanent Cryptographic Self-Erase
+                    ${escapeHtml(t(this.locale, "btn_confirm_erase"))}
                   </button>
-                  <button type="button" class="fc-btn fc-btn-sm" data-action="arm-self-erase">Cancel</button>
+                  <button type="button" class="fc-btn fc-btn-sm" data-action="arm-self-erase">${escapeHtml(t(this.locale, "btn_cancel"))}</button>
                 </div>
               `
           }
-          <span style="font-size:11px;color:var(--fc-text-secondary);">Returns plugin immediately to Air-Gapped Local Mode.</span>
+          <span style="font-size:11px;color:var(--fc-text-secondary);">${escapeHtml(t(this.locale, "erase_footer_hint"))}</span>
         </div>
       </section>
     `;
   }
 
-  public render(): void {
+  public render(preserveFormDrafts = true): void {
+    const drafts = preserveFormDrafts ? this.captureFormDrafts() : null;
+
     const updatedIso = new Date(this.view.snapshot.updatedAtMs)
       .toISOString()
       .slice(11, 19);
@@ -1665,7 +1994,7 @@ class FamilyControlUiController {
         <div class="fc-banner fc-banner-${this.statusToast.kind}" role="status">
           <div class="fc-banner-title">
             <span>${escapeHtml(this.statusToast.text)}</span>
-            <button type="button" class="fc-btn fc-btn-sm" data-action="dismiss-toast">Dismiss</button>
+            <button type="button" class="fc-btn fc-btn-sm" data-action="dismiss-toast">${escapeHtml(t(this.locale, "btn_dismiss"))}</button>
           </div>
         </div>
       `
@@ -1698,9 +2027,9 @@ class FamilyControlUiController {
               </svg>
             </span>
             <div class="fc-brand-titles">
-              <span class="fc-title">Family Quota &amp; Guardrail Control</span>
+              <span class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</span>
               <span class="fc-subtitle">
-                <span>Updated ${escapeHtml(updatedIso)}Z</span>
+                <span>${escapeHtml(t(this.locale, "updated_prefix"))} ${escapeHtml(updatedIso)}Z</span>
                 ${this.view.snapshot.lsVersion ? `<span>· LS v${escapeHtml(this.view.snapshot.lsVersion)}</span>` : ""}
               </span>
             </div>
@@ -1708,14 +2037,19 @@ class FamilyControlUiController {
 
           <div class="fc-header-actions">
             ${this.renderModeBadge()}
+            ${this.renderLanguageTogglePill()}
             <button
               type="button"
               class="fc-btn fc-btn-sm"
               data-action="refresh"
               ${this.busyAction === "ui_refresh" ? "disabled" : ""}
-              title="Refresh local quota &amp; lease telemetry"
+              title="${escapeHtml(t(this.locale, "btn_refresh_title"))}"
             >
-              ${this.busyAction === "ui_refresh" ? "Refreshing..." : "Refresh"}
+              ${escapeHtml(
+                this.busyAction === "ui_refresh"
+                  ? t(this.locale, "btn_refreshing")
+                  : t(this.locale, "btn_refresh"),
+              )}
             </button>
           </div>
         </header>
@@ -1729,8 +2063,8 @@ class FamilyControlUiController {
             data-action="switch-tab"
             data-tab="quota"
           >
-            <span class="fc-tab-label-long">Live Quota &amp; Pace</span>
-            <span class="fc-tab-label-short">Quota</span>
+            <span class="fc-tab-label-long">${escapeHtml(t(this.locale, "tab_quota_long"))}</span>
+            <span class="fc-tab-label-short">${escapeHtml(t(this.locale, "tab_quota_short"))}</span>
           </button>
           <button
             type="button"
@@ -1740,8 +2074,8 @@ class FamilyControlUiController {
             data-action="switch-tab"
             data-tab="guardrails"
           >
-            <span class="fc-tab-label-long">Guardrails &amp; Credits</span>
-            <span class="fc-tab-label-short">Guards</span>
+            <span class="fc-tab-label-long">${escapeHtml(t(this.locale, "tab_guardrails_long"))}</span>
+            <span class="fc-tab-label-short">${escapeHtml(t(this.locale, "tab_guardrails_short"))}</span>
           </button>
           <button
             type="button"
@@ -1751,8 +2085,8 @@ class FamilyControlUiController {
             data-action="switch-tab"
             data-tab="switch"
           >
-            <span class="fc-tab-label-long">Account Switch (T1–T3)</span>
-            <span class="fc-tab-label-short">Switch</span>
+            <span class="fc-tab-label-long">${escapeHtml(t(this.locale, "tab_switch_long"))}</span>
+            <span class="fc-tab-label-short">${escapeHtml(t(this.locale, "tab_switch_short"))}</span>
           </button>
           <button
             type="button"
@@ -1762,8 +2096,8 @@ class FamilyControlUiController {
             data-action="switch-tab"
             data-tab="privacy"
           >
-            <span class="fc-tab-label-long">E2EE Sync &amp; Audit</span>
-            <span class="fc-tab-label-short">Privacy</span>
+            <span class="fc-tab-label-long">${escapeHtml(t(this.locale, "tab_privacy_long"))}</span>
+            <span class="fc-tab-label-short">${escapeHtml(t(this.locale, "tab_privacy_short"))}</span>
           </button>
         </nav>
 
@@ -1774,6 +2108,10 @@ class FamilyControlUiController {
         </main>
       </div>
     `;
+
+    if (drafts) {
+      this.restoreFormDrafts(drafts);
+    }
   }
 }
 

@@ -19,6 +19,8 @@ import {
   buildUiAppViewState,
   createDefaultRuntimeAdapter,
   generateDryRunPreview,
+  loadOrCreateLocalConfig,
+  resolveEffectiveLocale,
   resolveRuntimeDirectories,
   verifyAuditEntriesZeroPii,
   type RuntimeAdapterOptions,
@@ -29,7 +31,12 @@ import {
   type PanelTabId,
   type RuntimeAdapter,
   type UiAppViewState,
+  type UiLocale,
 } from "./types.ts";
+import {
+  formatCountdownLocalized,
+  localizePaceBadge,
+} from "./ui/i18n.ts";
 
 export const MAX_APP_HTML_BYTES = 10 * 1024 * 1024; // 10 MiB Antigravity MCP App cap
 export const AUDIT_PATH_DISPLAY_LABEL =
@@ -55,6 +62,7 @@ export const UI_ONLY_TOOL_NAMES = [
 ] as const;
 
 const PanelTabSchema = z.enum(["quota", "guardrails", "switch", "privacy"]);
+const UiLocaleParamSchema = z.enum(["zh-CN", "en"]);
 
 export interface CreateFamilyControlMcpServerOptions
   extends RuntimeAdapterOptions {
@@ -123,53 +131,75 @@ export function readValidatedAppHtml(htmlPath: string): string {
   return html;
 }
 
-function formatCountdownShort(resetAtMs: number | null, nowMs: number): string {
-  if (resetAtMs === null) {
-    return "untouched";
-  }
-  const diffSec = Math.max(0, Math.floor((resetAtMs - nowMs) / 1000));
-  if (diffSec === 0) {
-    return "resetting";
-  }
-  const days = Math.floor(diffSec / 86_400);
-  const hours = Math.floor((diffSec % 86_400) / 3600);
-  const mins = Math.floor((diffSec % 3600) / 60);
-  if (days > 0) {
-    return `${days}d ${hours}h`;
-  }
-  if (hours > 0) {
-    return `${hours}h ${mins}m`;
-  }
-  return `${mins}m`;
-}
-
 function summarizeQuotaText(view: UiAppViewState): string {
+  const locale = view.locale;
+  const isZh = locale === "zh-CN";
   const lines: string[] = [];
+
   const modeLabel =
     view.snapshot.mode === "personal_bypass"
-      ? "Personal Bypass (0-byte Air-Gap)"
+      ? isZh
+        ? "私人号静默直通 (0 字节出境)"
+        : "Personal Bypass (0-byte Air-Gap)"
       : view.hub.enrolled
-        ? "Enrolled Family E2EE Hub"
-        : "Air-Gapped Local Mode";
+        ? isZh
+          ? "家庭端到端加密协同中心"
+          : "Enrolled Family E2EE Hub"
+        : isZh
+          ? "纯本地离线模式"
+          : "Air-Gapped Local Mode";
+
+  if (isZh) {
+    lines.push(
+      `家庭配额与护栏控制 [${modeLabel}] | 付费 AI Credits 防扣硬锁: ${view.policy.zeroCreditBurnEnabled ? "已开启 (LOCKED)" : "已关闭 (OFF)"}`,
+    );
+    for (const b of view.snapshot.buckets) {
+      const pct = (b.remainingPpm / 10_000).toFixed(1);
+      const timer = formatCountdownLocalized(
+        b.resetAtMs,
+        view.serverTimeMs,
+        locale,
+      );
+      lines.push(`- ${b.bucketId} (${b.window}): 剩余 ${pct}% (重置状态: ${timer})`);
+    }
+    if (view.weeklyPace.length > 0) {
+      const paceParts = view.weeklyPace.map(
+        (p) =>
+          `${p.bucketId}: ${localizePaceBadge(p.badge, locale)} (日均可用 ${p.dailyBudgetPct.toFixed(1)}%/天)`,
+      );
+      lines.push(`7 天匀速领航: ${paceParts.join(" | ")}`);
+    }
+    if (view.activePeerLeases.length > 0) {
+      lines.push(
+        `家庭活跃高负载租约 (${view.activePeerLeases.length}): ${view.activePeerLeases
+          .map((l) => `${l.bucketId} [${l.workloadKind}]`)
+          .join(", ")}`,
+      );
+    } else {
+      lines.push("家庭活跃高负载租约: 0 (无 /swarm 或 /goal 并发撞车)");
+    }
+    return lines.join("\n");
+  }
 
   lines.push(
     `Family Quota Control [${modeLabel}] | Zero-Credit-Burn: ${view.policy.zeroCreditBurnEnabled ? "LOCKED (ON)" : "OFF"}`,
   );
-
   for (const b of view.snapshot.buckets) {
     const pct = (b.remainingPpm / 10_000).toFixed(1);
-    const timer = formatCountdownShort(b.resetAtMs, view.serverTimeMs);
-    lines.push(`- ${b.bucketId} (${b.window}): ${pct}% left (resets in ${timer})`);
+    const timer = formatCountdownLocalized(
+      b.resetAtMs,
+      view.serverTimeMs,
+      locale,
+    );
+    lines.push(`- ${b.bucketId} (${b.window}): ${pct}% left (reset: ${timer})`);
   }
-
   if (view.weeklyPace.length > 0) {
     const paceParts = view.weeklyPace.map(
       (p) =>
-        `${p.bucketId}: ${p.badge} (${p.dailyBudgetPct.toFixed(1)}%/day left)`,
+        `${p.bucketId}: ${localizePaceBadge(p.badge, locale)} (${p.dailyBudgetPct.toFixed(1)}%/day left)`,
     );
     lines.push(`Weekly Pace Autopilot: ${paceParts.join(" | ")}`);
   }
-
   if (view.activePeerLeases.length > 0) {
     lines.push(
       `Peer Active Leases (${view.activePeerLeases.length}): ${view.activePeerLeases
@@ -179,7 +209,6 @@ function summarizeQuotaText(view: UiAppViewState): string {
   } else {
     lines.push("Peer Active Leases: 0 (no /swarm or /goal collision)");
   }
-
   return lines.join("\n");
 }
 
@@ -223,10 +252,23 @@ export async function createFamilyControlMcpServer(
     options?.runtime ?? (await createDefaultRuntimeAdapter(options));
   const appHtmlPath = resolveAppHtmlPath(options);
 
+  async function currentLocale(explicit?: UiLocale): Promise<UiLocale> {
+    if (explicit) {
+      return explicit;
+    }
+    const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+    const snap = await runtime.getSnapshot();
+    return resolveEffectiveLocale({
+      pluginDataDir: dirs.pluginDataDir,
+      snapshot: snap,
+      config,
+    });
+  }
+
   const server = new McpServer(
     {
       name: "agy-family-control-fc",
-      version: "0.1.0",
+      version: "0.1.2",
     },
     {
       capabilities: {
@@ -241,11 +283,11 @@ export async function createFamilyControlMcpServer(
   // --------------------------------------------------------------------------
   registerAppResource(
     server,
-    "Family Quota & Guardrail Control",
+    "家庭配额与护栏控制 (Family Control)",
     APP_RESOURCE_URI,
     {
       description:
-        "3-surface theme-adaptive Family Quota, AI Credits Lock, Compliant Account Switch & Zero-Knowledge Privacy Audit panel",
+        "三面一体主题自适应家庭配额、7天匀速领航、付费 AI Credits 硬锁、合规切号与零知识隐私审计面板 (zh-CN / EN)",
       mimeType: RESOURCE_MIME_TYPE,
       _meta: {
         ui: {
@@ -293,17 +335,20 @@ export async function createFamilyControlMcpServer(
     server,
     "panel",
     {
-      title: "Family Quota & Guardrail Control",
+      title: "家庭配额控制面板 (Family Quota)",
       description:
-        "Open the interactive Family Quota, Weekly Pace Autopilot, AI Credits Lock, Compliant Account Switch, and Zero-Knowledge Privacy Audit panel.",
+        "打开家庭配额与护栏控制交互面板（默认中文，支持中文/英文自由切换；含实时配额环、7天匀速领航、付费积分锁、合规切号向导与隐私审计）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
-          "Initial section to open: quota, guardrails, switch, or privacy",
+          "初始打开标签页: quota (实时配额), guardrails (预算护栏), switch (合规切号), privacy (隐私与云同步)",
         ),
         refresh: z
           .boolean()
           .optional()
-          .describe("Refresh local quota telemetry before rendering"),
+          .describe("渲染前是否立即刷新本地配额采样"),
+        locale: UiLocaleParamSchema.optional().describe(
+          "可选界面语言覆盖: zh-CN (默认中文) 或 en (English)",
+        ),
       },
       _meta: {
         ui: {
@@ -312,14 +357,17 @@ export async function createFamilyControlMcpServer(
         },
         "com.google.antigravity/ui": {
           entrypoints: [
-            { type: "aux_pane", title: "Family Quota" },
-            { type: "global", title: "Family Quota Control" },
+            { type: "aux_pane", title: "家庭配额" },
+            { type: "global", title: "家庭配额控制" },
           ],
         },
       },
     },
     async (args) => {
       try {
+        if (args?.locale) {
+          await runtime.updateLocalPolicy({ locale: args.locale });
+        }
         const snapshotOverride = args?.refresh
           ? await runtime.refreshNow()
           : undefined;
@@ -327,6 +375,7 @@ export async function createFamilyControlMcpServer(
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: (args?.tab as PanelTabId | undefined) ?? "quota",
+          explicitLocale: args?.locale,
           snapshotOverride,
         });
         return toStructuredToolResult(
@@ -343,14 +392,15 @@ export async function createFamilyControlMcpServer(
   server.registerTool(
     "quota_status",
     {
-      title: "Family Quota Status",
+      title: "家庭配额实时状态 (Quota Status)",
       description:
-        "Return a concise summary of 5h and 7d bucket quotas, 7-day weekly pace autopilot, paid AI Credits lock status, and active peer /swarm leases.",
+        "返回 5h 与 7d 模型池实时余量、7天匀速领航状态、付费 AI Credits 硬锁状态及家庭同伴活跃 /swarm 租约摘要。",
       inputSchema: {
         refresh: z
           .boolean()
           .optional()
-          .describe("Refresh local quota sample first"),
+          .describe("查询前是否立即刷新本地配额采样"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
       },
     },
     async (args) => {
@@ -361,10 +411,12 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          explicitLocale: args?.locale,
           snapshotOverride,
         });
         return toStructuredToolResult(summarizeQuotaText(view), {
           serverTimeMs: view.serverTimeMs,
+          locale: view.locale,
           mode: view.snapshot.mode,
           zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
           longTaskGuardEnabled: view.policy.longTaskGuardEnabled,
@@ -392,33 +444,53 @@ export async function createFamilyControlMcpServer(
   server.registerTool(
     "switch_check",
     {
-      title: "Account Switch Safety Check",
+      title: "合规切号安全预检 (Switch Check)",
       description:
-        "Run Windows Tier 1-3 compliant Antigravity account switch preflight (top conversations idle, subagent/swarm children idle, presence locks clear, peer leases).",
-      inputSchema: {},
+        "执行 Windows Tier 1-3 合规切号四项实时预检（顶层会话空闲、Swarm/子代理子会话空闲、本地文件锁释放、家庭共享池租约检查）。",
+      inputSchema: {
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
+      },
     },
-    async () => {
+    async (args) => {
       try {
-        const report = await runtime.checkSwitchSafety();
-        const headline = report.safeToSwitch
-          ? `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)`
-          : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`;
-        const detailLines = [
-          headline,
-          `- Top Conversations Running: ${report.activeLocalConversations}`,
-          `- Swarm/Subagent Children Running: ${report.activeChildConversations}`,
-          `- Active Presence Locks: ${report.activePresenceLocks}`,
-          `- Peer Shared Pool Leases: ${report.peerActiveLeases}`,
-          ...(report.blockers.length > 0
-            ? [`Blockers: ${report.blockers.join(" | ")}`]
-            : []),
-          "Steps:",
-          ...report.steps.map((s) => `  ${s}`),
-        ];
-        return toStructuredToolResult(
-          detailLines.join("\n"),
-          report as unknown as Record<string, unknown>,
-        );
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const report = await runtime.checkSwitchSafety({ locale: loc });
+
+        const detailLines = isZh
+          ? [
+              report.safeToSwitch
+                ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）`
+                : `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）`,
+              `- 运行中顶层会话数: ${report.activeLocalConversations}`,
+              `- 运行中 Swarm/子代理子会话数: ${report.activeChildConversations}`,
+              `- 活跃本地会话文件锁: ${report.activePresenceLocks}`,
+              `- 家庭共享池同伴重型租约: ${report.peerActiveLeases}`,
+              ...(report.blockers.length > 0
+                ? [`阻塞提示: ${report.blockers.join(" | ")}`]
+                : []),
+              "操作指引:",
+              ...report.steps.map((s) => `  ${s}`),
+            ]
+          : [
+              report.safeToSwitch
+                ? `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)`
+                : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`,
+              `- Top Conversations Running: ${report.activeLocalConversations}`,
+              `- Swarm/Subagent Children Running: ${report.activeChildConversations}`,
+              `- Active Presence Locks: ${report.activePresenceLocks}`,
+              `- Peer Shared Pool Leases: ${report.peerActiveLeases}`,
+              ...(report.blockers.length > 0
+                ? [`Blockers: ${report.blockers.join(" | ")}`]
+                : []),
+              "Steps:",
+              ...report.steps.map((s) => `  ${s}`),
+            ];
+
+        return toStructuredToolResult(detailLines.join("\n"), {
+          locale: loc,
+          ...(report as unknown as Record<string, unknown>),
+        });
       } catch (err) {
         return toErrorToolResult(err);
       }
@@ -429,9 +501,9 @@ export async function createFamilyControlMcpServer(
   server.registerTool(
     "privacy_audit",
     {
-      title: "Zero-PII Outbound Privacy Audit",
+      title: "本机外发隐私审计 (Privacy Audit)",
       description:
-        "Inspect recent local outbound-audit.jsonl entries and verify 12-category Zero-PII compliance.",
+        "检视本机 outbound-audit.jsonl 最近外发报文并验证 12 类零隐私外泄合规状态。",
       inputSchema: {
         limit: z
           .number()
@@ -439,24 +511,38 @@ export async function createFamilyControlMcpServer(
           .min(1)
           .max(100)
           .optional()
-          .describe("Maximum recent audit entries to inspect (default 20)"),
+          .describe("最多检视最近条数（默认 20）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
       },
     },
     async (args) => {
       try {
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
         const limit = args?.limit ?? 20;
         const audit = await runtime.readOutboundAuditLog(limit);
         const check = verifyAuditEntriesZeroPii(audit.entries);
-        const summaryText = [
-          `Outbound Privacy Audit: ${check.verified ? "PASS (0 PII across 12 forbidden categories)" : "VIOLATION DETECTED"}`,
-          `- Audit Log Location: ${AUDIT_PATH_DISPLAY_LABEL}`,
-          `- Inspected Entries: ${check.checkedCount} (Total Log Size: ${audit.totalBytes} bytes)`,
-          ...(check.violationDetail
-            ? [`- Violation: ${check.violationDetail}`]
-            : []),
-        ].join("\n");
+
+        const summaryText = isZh
+          ? [
+              `本机外发隐私审计: ${check.verified ? "通过 (12/12 类敏感隐私零外泄)" : "检测到违规字段"}`,
+              `- 审计日志路径: ${AUDIT_PATH_DISPLAY_LABEL}`,
+              `- 已核验记录条数: ${check.checkedCount} (日志总字节: ${audit.totalBytes} B)`,
+              ...(check.violationDetail
+                ? [`- 异常详情: ${check.violationDetail}`]
+                : []),
+            ].join("\n")
+          : [
+              `Outbound Privacy Audit: ${check.verified ? "PASS (0 PII across 12 forbidden categories)" : "VIOLATION DETECTED"}`,
+              `- Audit Log Location: ${AUDIT_PATH_DISPLAY_LABEL}`,
+              `- Inspected Entries: ${check.checkedCount} (Total Log Size: ${audit.totalBytes} bytes)`,
+              ...(check.violationDetail
+                ? [`- Violation: ${check.violationDetail}`]
+                : []),
+            ].join("\n");
 
         return toStructuredToolResult(summaryText, {
+          locale: loc,
           zeroPiiVerified: check.verified,
           checkedCount: check.checkedCount,
           totalBytes: audit.totalBytes,
@@ -486,6 +572,7 @@ export async function createFamilyControlMcpServer(
       description: "Load current Family Control UI view state.",
       inputSchema: {
         tab: PanelTabSchema.optional(),
+        locale: UiLocaleParamSchema.optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -495,6 +582,7 @@ export async function createFamilyControlMcpServer(
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: args?.tab ?? "quota",
+          explicitLocale: args?.locale,
         });
         return toStructuredToolResult(
           "ok",
@@ -514,6 +602,7 @@ export async function createFamilyControlMcpServer(
       description: "Force an immediate local quota refresh.",
       inputSchema: {
         tab: PanelTabSchema.optional(),
+        locale: UiLocaleParamSchema.optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -524,6 +613,7 @@ export async function createFamilyControlMcpServer(
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: args?.tab ?? "quota",
+          explicitLocale: args?.locale,
           snapshotOverride: snap,
         });
         return toStructuredToolResult(
@@ -540,9 +630,11 @@ export async function createFamilyControlMcpServer(
     server,
     "ui_set_policy",
     {
-      title: "UI Update Guardrail Policy",
-      description: "Persist local guardrail, AI Credits lock, and model downgrade settings.",
+      title: "UI Update Guardrail & Language Policy",
+      description:
+        "Persist local language (zh-CN / en), guardrail, AI Credits lock, and model downgrade settings.",
       inputSchema: {
+        locale: UiLocaleParamSchema.optional(),
         zeroCreditBurnEnabled: z.boolean().optional(),
         longTaskGuardEnabled: z.boolean().optional(),
         autoDowngradeSwarmModel: z.boolean().optional(),
@@ -555,6 +647,7 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const snap = await runtime.updateLocalPolicy({
+          locale: args?.locale,
           zeroCreditBurnEnabled: args?.zeroCreditBurnEnabled,
           longTaskGuardEnabled: args?.longTaskGuardEnabled,
           autoDowngradeSwarmModel: args?.autoDowngradeSwarmModel,
@@ -565,6 +658,7 @@ export async function createFamilyControlMcpServer(
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: args?.tab ?? "guardrails",
+          explicitLocale: args?.locale,
           snapshotOverride: snap,
         });
         return toStructuredToolResult(
@@ -623,16 +717,20 @@ export async function createFamilyControlMcpServer(
     {
       title: "UI Switch Safety Check",
       description: "Run live Tier 1-3 compliant switch preflight from the UI.",
-      inputSchema: {},
+      inputSchema: {
+        locale: UiLocaleParamSchema.optional(),
+      },
       _meta: APP_ONLY_META,
     },
-    async () => {
+    async (args) => {
       try {
-        const switchSafety = await runtime.checkSwitchSafety();
+        const loc = await currentLocale(args?.locale);
+        const switchSafety = await runtime.checkSwitchSafety({ locale: loc });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
           activeTab: "switch",
+          explicitLocale: loc,
         });
         return toStructuredToolResult("checked", {
           switchSafety,
@@ -652,7 +750,8 @@ export async function createFamilyControlMcpServer(
     "ui_request_grant",
     {
       title: "UI Request Temporary Quota Override",
-      description: "Submit an E2EE temporary quota override request for the current window.",
+      description:
+        "Submit an E2EE temporary quota override request for the current window.",
       inputSchema: {
         bucketId: BucketIdSchema,
         extraPpm: z.number().int().min(10_000).max(1_000_000),
@@ -687,7 +786,8 @@ export async function createFamilyControlMcpServer(
     "ui_audit_log",
     {
       title: "UI Read Outbound Audit Log",
-      description: "Read recent outbound-audit.jsonl packets for transparency inspection.",
+      description:
+        "Read recent outbound-audit.jsonl packets for transparency inspection.",
       inputSchema: {
         limit: z.number().int().min(1).max(100).optional(),
       },
@@ -818,7 +918,9 @@ const isDirectEntrypoint = (() => {
 if (isDirectEntrypoint) {
   startStdioMcpServer().catch((err) => {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[agy-family-control/mcp-app] Fatal startup error: ${msg}\n`);
+    process.stderr.write(
+      `[agy-family-control/mcp-app] Fatal startup error: ${msg}\n`,
+    );
     process.exitCode = 1;
   });
 }

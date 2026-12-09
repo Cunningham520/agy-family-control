@@ -6,7 +6,7 @@ import {
   type LocalLsConnection,
   type LsClientOptions,
 } from "./ls-client.ts";
-import type { ActiveLease } from "./schemas.ts";
+import type { ActiveLease, UiLocale } from "./schemas.ts";
 
 export const SWITCH_COOLDOWN_MS = 120_000; // 120s mandatory anti-automation cooldown (`docs/02` §2.2)
 
@@ -33,8 +33,10 @@ export async function checkWindowsAccountSwitchSafety(params?: {
   peerActiveLeases?: readonly ActiveLease[];
   needConcurrentDualOpen?: boolean;
   nowMs?: number;
+  locale?: UiLocale;
 }): Promise<SwitchSafetyCheckResult> {
   const nowMs = params?.nowMs ?? Date.now();
+  const isEn = params?.locale === "en";
   const activity = await inspectActiveConversationsAndSwarmTree({
     conn: params?.conn,
     lsOptions: params?.lsOptions,
@@ -50,22 +52,30 @@ export async function checkWindowsAccountSwitchSafety(params?: {
   const blockers: string[] = [];
   if (activeTop > 0) {
     blockers.push(
-      `本机仍有 ${activeTop} 个主对话处于运行态 (RUN_STATE_RUNNING)，请等待当前回复收尾后再切号。`,
+      isEn
+        ? `${activeTop} top-level conversation(s) are still running locally (RUN_STATE_RUNNING). Wait for active replies to finish before switching accounts.`
+        : `本机仍有 ${activeTop} 个主对话处于运行态 (RUN_STATE_RUNNING)，请等待当前回复收尾后再切号。`,
     );
   }
   if (activeChildren > 0) {
     blockers.push(
-      `本机仍有 ${activeChildren} 个子代理 / Swarm Worker 正在后台执行，强行切号会导致任务中断与凭据串号。`,
+      isEn
+        ? `${activeChildren} subagent / Swarm worker(s) are still running in the background. Switching now would interrupt tasks and risk credential collision.`
+        : `本机仍有 ${activeChildren} 个子代理 / Swarm Worker 正在后台执行，强行切号会导致任务中断与凭据串号。`,
     );
   }
   if (activeLocks > 0) {
     blockers.push(
-      `检测到 ${activeLocks} 个活跃会话占用锁 (presence/*.lock)，请先结束活跃任务。`,
+      isEn
+        ? `Detected ${activeLocks} active session presence lock(s) (presence/*.lock). Finish active tasks before switching.`
+        : `检测到 ${activeLocks} 个活跃会话占用锁 (presence/*.lock)，请先结束活跃任务。`,
     );
   }
   if (activePeers > 0) {
     blockers.push(
-      `家庭共享池当前有 ${activePeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，切入该共享号易引发 429 撞车（若切往您的个人非家庭号则不受影响）。`,
+      isEn
+        ? `${activePeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into that shared account may trigger HTTP 429 contention (switching to a personal non-family account is unaffected).`
+        : `家庭共享池当前有 ${activePeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，切入该共享号易引发 429 撞车（若切往您的个人非家庭号则不受影响）。`,
     );
   }
 
@@ -76,21 +86,38 @@ export async function checkWindowsAccountSwitchSafety(params?: {
   const recommendedTier: 1 | 2 | 3 = params?.needConcurrentDualOpen ? 2 : 1;
 
   const steps: string[] = params?.needConcurrentDualOpen
-    ? [
-        "【Tier 2 真并发双开指引】Windows 下主账号凭据位于当前系统用户全局 Win32 CredMan 固定键 gemini:antigravity，切勿在同一 Windows 用户下用 --user-data-dir 双开不同账号！",
-        "方案 A：创建独立的 Windows 本地系统账户（使用 Windows 快速用户切换），实现内核与凭据管理器 100% 物理隔离。",
-        "方案 B：在独立 WSL2 Linux 发行版内登录并运行 agy CLI 承载个人号任务，与 Windows 桌面家庭号互不干扰。",
-      ]
-    : localIdle
+    ? isEn
       ? [
-          "1. 预检已通过（本机主对话、Swarm 子代理与文件锁全部空闲）。",
-          "2. 在 Antigravity 右上角账户设置中点击原生「Sign Out（退出登录）」。",
-          "3. 通过自动弹出的系统默认浏览器完成目标 Google 账号官方 OAuth 登录。",
-          "4. 若切换至个人非家庭账号，插件检测到新身份后将 0 秒物理断开家庭云连接并进入无限制直通模式（Bypass）。",
+          "[Tier 2 Concurrent Dual-Account Guide] On Windows, the primary OAuth token is stored in OS-user-scoped Win32 Credential Manager under fixed key gemini:antigravity. Never dual-open different accounts under the same Windows user via --user-data-dir alone!",
+          "Option A: Create a separate local Windows OS user account (using Windows Fast User Switching) for 100% kernel and Credential Manager isolation.",
+          "Option B: Sign in and run agy CLI inside a separate WSL2 Linux distribution for your personal account without affecting the Windows desktop family account.",
         ]
       : [
-          "请先等待上方列出的运行中对话或 Swarm 子代理自然停机（Stop），重新运行预检全绿后再执行原生登出/重登。",
-        ];
+          "【Tier 2 真并发双开指引】Windows 下主账号凭据位于当前系统用户全局 Win32 CredMan 固定键 gemini:antigravity，切勿在同一 Windows 用户下用 --user-data-dir 双开不同账号！",
+          "方案 A：创建独立的 Windows 本地系统账户（使用 Windows 快速用户切换），实现内核与凭据管理器 100% 物理隔离。",
+          "方案 B：在独立 WSL2 Linux 发行版内登录并运行 agy CLI 承载个人号任务，与 Windows 桌面家庭号互不干扰。",
+        ]
+    : localIdle
+      ? isEn
+        ? [
+            "1. Preflight passed (top-level conversations, Swarm workers, and presence locks are all idle).",
+            '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
+            "3. Complete official Google OAuth sign-in for the target account in your system browser.",
+            "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode.",
+          ]
+        : [
+            "1. 预检已通过（本机主对话、Swarm 子代理与文件锁全部空闲）。",
+            "2. 在 Antigravity 右上角账户设置中点击原生「Sign Out（退出登录）」。",
+            "3. 通过自动弹出的系统默认浏览器完成目标 Google 账号官方 OAuth 登录。",
+            "4. 若切换至个人非家庭账号，插件检测到新身份后将 0 秒物理断开家庭云连接并进入无限制直通模式（Bypass）。",
+          ]
+      : isEn
+        ? [
+            "Wait for the active conversations or Swarm workers listed above to reach Stop, re-run preflight until green, and then perform official Sign-Out / Sign-In.",
+          ]
+        : [
+            "请先等待上方列出的运行中对话或 Swarm 子代理自然停机（Stop），重新运行预检全绿后再执行原生登出/重登。",
+          ];
 
   return {
     safeToSwitch,
@@ -146,13 +173,16 @@ export function verifyTier3ColdSwapEligibility(params: {
   lastSwitchAtMs: number;
   nowMs?: number;
   tasklistCsvOverride?: string;
+  locale?: UiLocale;
 }): Tier3ProcessDrainCheckResult {
+  const isEn = params.locale === "en";
   if (!params.experimentalLocalColdVaultSwap) {
     return {
       drained: false,
       runningTargetProcesses: [],
-      reason:
-        "Tier 3 本地冷切实验开关默认严格关闭（请使用 100% 官方安全的 Tier 1 原生重登向导或 Tier 2 独立系统账户）。",
+      reason: isEn
+        ? "Tier 3 experimental local cold swap is disabled by default (use 100% official Tier 1 Sign-Out/In wizard or Tier 2 separate Windows OS user)."
+        : "Tier 3 本地冷切实验开关默认严格关闭（请使用 100% 官方安全的 Tier 1 原生重登向导或 Tier 2 独立系统账户）。",
     };
   }
 
@@ -167,7 +197,9 @@ export function verifyTier3ColdSwapEligibility(params: {
     return {
       drained: false,
       runningTargetProcesses: [],
-      reason: `处于 120 秒防风控切号冷却期，请等待 ${waitSec} 秒后再试。`,
+      reason: isEn
+        ? `Within 120s anti-automation switch cooldown. Please wait ${waitSec}s before retrying.`
+        : `处于 120 秒防风控切号冷却期，请等待 ${waitSec} 秒后再试。`,
     };
   }
 
@@ -177,7 +209,9 @@ export function verifyTier3ColdSwapEligibility(params: {
       return {
         drained: false,
         runningTargetProcesses: [],
-        reason: "Tier 3 进程排空校验仅支持 Windows 平台。",
+        reason: isEn
+          ? "Tier 3 process drain verification is only supported on Windows."
+          : "Tier 3 进程排空校验仅支持 Windows 平台。",
       };
     }
     const sysRoot = process.env.SystemRoot || "C:\\Windows";
@@ -194,7 +228,9 @@ export function verifyTier3ColdSwapEligibility(params: {
       return {
         drained: false,
         runningTargetProcesses: [],
-        reason: "Fail-Closed 中止：无法可靠执行 tasklist.exe 核验进程排空状态。",
+        reason: isEn
+          ? "Fail-Closed abort: unable to execute tasklist.exe reliably to verify process drain."
+          : "Fail-Closed 中止：无法可靠执行 tasklist.exe 核验进程排空状态。",
       };
     }
     csvText = res.stdout;
@@ -202,16 +238,21 @@ export function verifyTier3ColdSwapEligibility(params: {
 
   const matches = parseTasklistCsvForAntigravityProcesses(csvText);
   if (matches.length > 0) {
+    const procList = [...new Set(matches)].join(", ");
     return {
       drained: false,
       runningTargetProcesses: matches,
-      reason: `Fail-Closed 中止：检测到仍有存活宿主或守护进程 (${[...new Set(matches)].join(", ")})，严禁在进程未 100% 退出前触碰系统凭据！`,
+      reason: isEn
+        ? `Fail-Closed abort: live Antigravity host/daemon process(es) detected (${procList}). Never touch system credentials before 100% process exit!`
+        : `Fail-Closed 中止：检测到仍有存活宿主或守护进程 (${procList})，严禁在进程未 100% 退出前触碰系统凭据！`,
     };
   }
 
   return {
     drained: true,
     runningTargetProcesses: [],
-    reason: "已确认全部 Antigravity / language_server / agy 进程排空归零。",
+    reason: isEn
+      ? "Confirmed all Antigravity / language_server / agy processes have exited."
+      : "已确认全部 Antigravity / language_server / agy 进程排空归零。",
   };
 }

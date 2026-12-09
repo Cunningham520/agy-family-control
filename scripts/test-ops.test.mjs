@@ -266,16 +266,18 @@ test('check-oss-clean catches all 6 categories of dirty OSS violations', (t) => 
   assert.equal(ownerLeakedOutside.ok, false, 'Owner domain in docs/02 must fail even with --allow-owner-runbook');
 });
 
-test('sidecars/monitor/main.mjs reads quota-state.json locally and degrades gracefully without sidecar_sdk', async (t) => {
+test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en switching, and degrades gracefully without sidecar_sdk', async (t) => {
   const dataDir = makeTempDir('agy-fc-sidecar-');
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
 
-  // 1. Missing quota-state.json -> Standby
+  // 1. Missing quota-state.json -> Chinese Standby by default + English via locale override
   const missingSummary = readQuotaStateSummary({ statePath: join(dataDir, 'quota-state.json') });
   assert.equal(missingSummary.status, 'standby');
-  assert.equal(missingSummary.tabTitle, 'Family Quota · Standby');
+  assert.equal(missingSummary.locale, 'zh-CN');
+  assert.equal(missingSummary.tabTitle, '家庭配额 · 待机');
+  assert.equal(formatTabTitle(missingSummary, 'en'), 'Family Quota · Standby');
 
-  // 2. Active multi-bucket quota-state.json -> Live battery percentage
+  // 2. Active multi-bucket quota-state.json -> Live Chinese battery percentage by default
   const statePath = join(dataDir, 'quota-state.json');
   writeFileSync(
     statePath,
@@ -294,19 +296,29 @@ test('sidecars/monitor/main.mjs reads quota-state.json locally and degrades grac
   );
   const liveSummary = readQuotaStateSummary({ statePath });
   assert.equal(liveSummary.status, 'ok');
+  assert.equal(liveSummary.locale, 'zh-CN');
   assert.equal(liveSummary.primaryPercent, 68);
   assert.equal(liveSummary.peerLeaseCount, 1);
-  assert.equal(liveSummary.tabTitle, 'Family Quota · 68%');
+  assert.equal(liveSummary.tabTitle, '家庭配额 · 68%');
+  assert.equal(liveSummary.tabTitleEn, 'Family Quota · 68%');
 
-  // 3. Personal Bypass mode -> Air-gapped Bypass title
+  // 3. Personal Bypass mode -> Air-gapped Bypass title in zh-CN & en
   writeFileSync(statePath, JSON.stringify({ personalBypass: true }), 'utf8');
   const bypassSummary = readQuotaStateSummary({ statePath });
   assert.equal(bypassSummary.personalBypass, true);
-  assert.equal(formatTabTitle(bypassSummary), 'Family Quota · Bypass');
+  assert.equal(formatTabTitle(bypassSummary), '家庭配额 · 直通');
+  assert.equal(formatTabTitle(bypassSummary, 'en'), 'Family Quota · Bypass');
 
-  // 4. Fallback HTTP server serves HTML & /api/quota-status on loopback without sidecar_sdk
-  const html = renderMonitorHtml();
-  assert.ok(html.includes('setTabTitle'), 'Expected sidecar HTML to invoke setTabTitle');
+  // 4. Fallback HTTP server serves Chinese HTML by default & switches zh-CN <-> en via POST /api/lang
+  const htmlZh = renderMonitorHtml();
+  assert.ok(htmlZh.includes('<html lang="zh-CN">'), 'Expected default sidecar HTML lang="zh-CN"');
+  assert.ok(htmlZh.includes('家庭配额监控'), 'Expected Chinese default header title');
+  assert.ok(htmlZh.includes('id="lang-toggle"'), 'Expected bilingual toggle button in header');
+  assert.ok(htmlZh.includes('setTabTitle'), 'Expected sidecar HTML to invoke setTabTitle');
+
+  const htmlEn = renderMonitorHtml({ locale: 'en' });
+  assert.ok(htmlEn.includes('<html lang="en">'), 'Expected English sidecar HTML when locale="en"');
+  assert.ok(htmlEn.includes('Family Quota Monitor'));
 
   const noopHandle = await startMonitorSidecar({
     argv: ['--data-dir', dataDir],
@@ -324,34 +336,74 @@ test('sidecars/monitor/main.mjs reads quota-state.json locally and degrades grac
     'utf8'
   );
 
+  // Pick a non-blocked high loopback port to avoid undici restricted port numbers
   const httpHandle = await startMonitorSidecar({
     argv: ['--data-dir', dataDir],
     env: {
       PLUGIN_DATA: dataDir,
       ANTIGRAVITY_SIDECAR_UI_TOKEN: 'unit-test-sidecar-token',
     },
-    listenPort: 0,
+    listenPort: 54879,
   });
   t.after(async () => {
     await httpHandle.close();
   });
   assert.equal(httpHandle.mode, 'fallback_http');
-  assert.ok(httpHandle.port > 0);
+  assert.equal(httpHandle.port, 54879);
 
   const pageRes = await fetch(`http://127.0.0.1:${httpHandle.port}/`);
   assert.equal(pageRes.status, 200);
   const pageText = await pageRes.text();
-  assert.ok(pageText.includes('Family Quota Monitor'));
+  assert.ok(pageText.includes('家庭配额监控'));
 
   const unauthRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status`);
   assert.equal(unauthRes.status, 401);
 
-  const authRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status`, {
+  const unauthLangRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/lang`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ locale: 'en' }),
+  });
+  assert.equal(unauthLangRes.status, 401);
+
+  const authResZh = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status`, {
     headers: { 'X-Sidecar-Token': 'unit-test-sidecar-token' },
   });
-  assert.equal(authRes.status, 200);
-  const authBody = await authRes.json();
-  assert.equal(authBody.tabTitle, 'Family Quota · 68%');
+  assert.equal(authResZh.status, 200);
+  const authBodyZh = await authResZh.json();
+  assert.equal(authBodyZh.locale, 'zh-CN');
+  assert.equal(authBodyZh.tabTitle, '家庭配额 · 68%');
+
+  // Switch sidecar locale to English via POST /api/lang
+  const switchEnRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/lang`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Sidecar-Token': 'unit-test-sidecar-token',
+    },
+    body: JSON.stringify({ locale: 'en' }),
+  });
+  assert.equal(switchEnRes.status, 200);
+  const switchEnBody = await switchEnRes.json();
+  assert.equal(switchEnBody.locale, 'en');
+  assert.equal(switchEnBody.tabTitle, 'Family Quota · 68%');
+
+  const authResEn = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status`, {
+    headers: { 'X-Sidecar-Token': 'unit-test-sidecar-token' },
+  });
+  assert.equal((await authResEn.json()).tabTitle, 'Family Quota · 68%');
+
+  // Switch back to Simplified Chinese
+  const switchZhRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/lang`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Sidecar-Token': 'unit-test-sidecar-token',
+    },
+    body: JSON.stringify({ locale: 'zh-CN' }),
+  });
+  assert.equal(switchZhRes.status, 200);
+  assert.equal((await switchZhRes.json()).tabTitle, '家庭配额 · 68%');
 });
 
 test('install.ps1 (-DryRun & Unicode -TargetDir) and uninstall.ps1 (-PurgeData) work cleanly with zero .lnk tampering', (t) => {

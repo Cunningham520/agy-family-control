@@ -66,6 +66,9 @@ export const PrivacyModeSchema = z.enum([
 ]);
 export type PrivacyMode = z.infer<typeof PrivacyModeSchema>;
 
+export const UiLocaleSchema = z.enum(["zh-CN", "en"]).default("zh-CN");
+export type UiLocale = z.infer<typeof UiLocaleSchema>;
+
 /**
  * Strictly local-only runtime account state. NEVER transmitted to cloud!
  */
@@ -248,6 +251,7 @@ export type AiCreditsSnapshot = z.infer<typeof AiCreditsSnapshotSchema>;
 
 export const QuotaStateSnapshotSchema = strictObject({
   schemaVersion: z.literal(2),
+  locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
   lsVersion: z.string().nullable(),
   mode: AccountRuntimeModeSchema,
@@ -274,6 +278,7 @@ export type QuotaStateSnapshot = z.infer<typeof QuotaStateSnapshotSchema>;
 
 export const LocalConfigSchema = strictObject({
   schemaVersion: z.literal(2),
+  locale: UiLocaleSchema,
   deviceId: UuidV4Schema,
   familyId: UuidV4Schema.nullable().default(null),
   hubApiBaseUrl: z.string().url().nullable().default(null),
