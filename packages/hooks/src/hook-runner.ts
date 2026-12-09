@@ -18,6 +18,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  formatBucketTitle,
+  formatDualResetTime,
+  isFlowBucket,
+} from "@agy-family-control/core/src/bucket-labels.ts";
+import {
   classifyModelBucketGroup,
   defaultFiveHourBucketForGroup,
 } from "@agy-family-control/core/src/pricing-catalog.ts";
@@ -44,9 +49,6 @@ const MAX_STDIN_BYTES = 256 * 1024;
 const SESSION_WARMUP_STALE_MS = 60_000;
 const POST_INVOCATION_REFRESH_STALE_MS = 30_000;
 const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
-
-const ECONOMY_STEERING_PROMPT =
-  "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
 
 export type SupportedHookEventName =
   | "SessionStart"
@@ -239,7 +241,7 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       continue;
     }
     const b = item as Record<string, unknown>;
-    if (typeof b.bucketId !== "string" || b.bucketId.length < 2) {
+    if (typeof b.bucketId !== "string" || b.bucketId.length < 2 || isFlowBucket(b.bucketId)) {
       continue;
     }
     const remainingPpm =
@@ -347,7 +349,7 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
     pendingSwitch: Boolean(obj.pendingSwitch),
     zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
-    economyAutopilotEnabled: obj.economyAutopilotEnabled !== false,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm:
       typeof obj.economyAutoActivateBelowPpm === "number" ? obj.economyAutoActivateBelowPpm : 150_000,
     economyTargetModel:
@@ -361,6 +363,11 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1_000_000,
     runawayLoopHardCapPpm:
       typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 1_050_000,
+    composerHudEnabled: obj.composerHudEnabled !== false,
+    composerLocalStatsEnabled: obj.composerLocalStatsEnabled !== false,
+    composerCoexistCompact: obj.composerCoexistCompact !== false,
+    sidebarAccountSwitcherEnabled: obj.sidebarAccountSwitcherEnabled !== false,
+    votePopupEnabled: obj.votePopupEnabled !== false,
     credits: rawCredits
       ? {
           userTierId: typeof rawCredits.userTierId === "string" ? rawCredits.userTierId : null,
@@ -369,23 +376,20 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
             typeof rawCredits.availablePromptCredits === "number"
               ? rawCredits.availablePromptCredits
               : null,
-          availableFlowCredits:
-            typeof rawCredits.availableFlowCredits === "number"
-              ? rawCredits.availableFlowCredits
-              : null,
+          availableFlowCredits: null,
           monthlyPromptCredits:
             typeof rawCredits.monthlyPromptCredits === "number"
               ? rawCredits.monthlyPromptCredits
               : null,
-          monthlyFlowCredits:
-            typeof rawCredits.monthlyFlowCredits === "number"
-              ? rawCredits.monthlyFlowCredits
-              : null,
+          monthlyFlowCredits: null,
         }
       : null,
     buckets,
     myBucketBudgets,
     peerActiveLeases,
+    ...(Array.isArray(obj.reconciliation) ? { reconciliation: obj.reconciliation as QuotaStateSnapshot["reconciliation"] } : {}),
+    ...(Array.isArray(obj.pendingGrants) ? { pendingGrants: obj.pendingGrants as QuotaStateSnapshot["pendingGrants"] } : {}),
+    ...(typeof obj.unreadChatCount === "number" ? { unreadChatCount: obj.unreadChatCount } : {}),
     ...(typeof obj.activeLocalContextTokens === "number"
       ? { activeLocalContextTokens: obj.activeLocalContextTokens }
       : {}),
@@ -510,17 +514,19 @@ function filterAndRecordDebouncedBands(params: {
   return newlyTriggered;
 }
 
-function formatResetCountdownHint(resetAtMs: number | null, nowMs: number): string {
-  if (resetAtMs === null || resetAtMs <= nowMs) {
-    return "即将自动重置";
+function formatResetCountdownHint(
+  resetAtMs: number | null,
+  nowMs: number,
+  locale: "zh-CN" | "en",
+): string {
+  if (resetAtMs === null) {
+    return locale === "en" ? "Awaiting reset window" : "即将自动重置";
   }
-  const diffMin = Math.max(1, Math.ceil((resetAtMs - nowMs) / 60_000));
-  if (diffMin < 60) {
-    return `距重置还有 ${diffMin} 分钟`;
-  }
-  const hours = Math.floor(diffMin / 60);
-  const mins = diffMin % 60;
-  return mins > 0 ? `距重置还有 ${hours} 小时 ${mins} 分钟` : `距重置还有 ${hours} 小时`;
+  return formatDualResetTime(resetAtMs, nowMs, locale).combined;
+}
+
+function wrapParenthetical(text: string, locale: "zh-CN" | "en"): string {
+  return locale === "en" ? ` (${text})` : `（${text}）`;
 }
 
 function buildTerminationMessage(
@@ -528,20 +534,35 @@ function buildTerminationMessage(
   targetBucketId: string,
   resetAtMs: number | null,
   nowMs: number,
+  locale: "zh-CN" | "en",
 ): string {
-  const resetHint = formatResetCountdownHint(resetAtMs, nowMs);
-  if (baseMessage && baseMessage.includes("出路")) {
-    return `${baseMessage}（${resetHint}）`;
+  const isEn = locale === "en";
+  const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  if (baseMessage && (baseMessage.includes("出路") || baseMessage.includes("Options to continue:"))) {
+    return `${baseMessage}${wrapParenthetical(resetHint, locale)}`;
   }
   const header =
-    baseMessage ??
-    `🛑 [家庭配额护栏 · 0-Token 安全拦截] 当前家庭共享账号在 ${targetBucketId} 窗口的子预算已达上限（${resetHint}）。`;
+    baseMessage
+      ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}`
+      : isEn
+        ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).`
+        : `🟣 [家庭配额触顶锁定 · 0-Token 安全拦截] 当前 ${bucketLabel} 的个人限额已达上限（${resetHint}）。`;
+  if (isEn) {
+    return (
+      `${header}\n\n` +
+      "Choose any option in the Family Quota side panel to continue:\n" +
+      "1. Request a single-window temporary override vote (>50% approval from eligible family members unlocks immediately);\n" +
+      "2. Switch cleanly to a personal non-family account (instant zero-network bypass);\n" +
+      "3. Wait for this window to reset automatically."
+    );
+  }
   return (
     `${header}\n\n` +
     "您可通过右侧「家庭配额」面板任选以下出路立即恢复工作：\n" +
-    "1. 合规切换至个人非家庭账号（0 秒进入物理断连直通模式）；\n" +
-    "2. 一键向家庭管理员申请本周期临时加额；\n" +
-    "3. 改用当前仍有余量的其他模型池或等待自动重置。"
+    "1. 一键发起「单窗口临时提额申请」（说明用途，超过半数有权限的家庭成员同意后秒级开放限额）；\n" +
+    "2. 合规切换至个人非家庭账号（0 秒进入物理断连直通模式）；\n" +
+    "3. 等待本窗口自动重置。"
   );
 }
 
@@ -594,6 +615,7 @@ function computeEffectiveRemainingForModel(
   targetBucketId: string;
   effectiveRemainingPpm: number;
   officialRemainingPpm: number | null;
+  resetAtMs: number | null;
   bucketGroup: "gemini" | "3p" | "argon";
 } {
   const bucketGroup = classifyModelBucketGroup(modelName);
@@ -632,6 +654,7 @@ function computeEffectiveRemainingForModel(
     targetBucketId,
     effectiveRemainingPpm,
     officialRemainingPpm,
+    resetAtMs: activeBucket?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null,
     bucketGroup,
   };
 }
@@ -686,7 +709,10 @@ function handleSessionStart(params: {
       nowMs,
     });
     if (fired.has("session_peer_lease")) {
-      const bucketsText = [...new Set(activeHeavyPeerLeases.map((l) => l.bucketId))].join(", ");
+      const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
+      const bucketsText = [
+        ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle(l.bucketId, locale, "full"))),
+      ].join(locale === "en" ? ", " : "、");
       return {
         injectSteps: [
           {
@@ -694,8 +720,10 @@ function handleSessionStart(params: {
               systemMessage: "",
               metadata: {
                 user_markdown:
-                  `🟠 **家庭共享号忙碌提示**：当前其他家庭成员正在 \`${bucketsText}\` 运行高负载任务（\`/swarm\` 或 \`/goal\`）。` +
-                  "建议错峰并发或查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。",
+                  locale === "en"
+                    ? `🟠 **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or check the [Family Quota Panel](sidecar://agy-family-control/monitor/).`
+                    : `🟠 **家庭共享号忙碌提示**：当前其他家庭成员正在 **${bucketsText}** 运行高负载任务（\`/swarm\` 或 \`/goal\`）。` +
+                      "建议错峰并发或查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。",
               },
             },
           },
@@ -734,6 +762,8 @@ function handlePreInvocation(params: {
     return {};
   }
 
+  const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
+
   // Branch A: 0-Token Gentle Circuit-Breaker on Turn Start (or Runaway >= 105% Fuse at >= 10 loops)
   if (decision.action === "block_terminate") {
     if (
@@ -750,6 +780,7 @@ function handlePreInvocation(params: {
                 decision.targetBucketId,
                 decision.resetAtMs,
                 nowMs,
+                locale,
               ),
             },
           },
@@ -767,15 +798,20 @@ function handlePreInvocation(params: {
 
   const candidateBands: string[] = [];
   if (decision.action === "warn_95_sprint") {
-    candidateBands.push("warn_95");
+    candidateBands.push("warn_l5");
   } else if (decision.action === "warn_80_advisory") {
-    candidateBands.push("warn_80");
+    candidateBands.push("warn_l4");
+  } else if (decision.action === "warn_l3_notice") {
+    candidateBands.push("warn_l3");
   }
   if (decision.peerCollisionLeases.length > 0) {
     candidateBands.push("peer_lease");
   }
-  if (state.economyAutopilotEnabled && decision.shouldInjectEconomySteering) {
-    candidateBands.push("economy_steering");
+  const activeDriftAlert = (state.reconciliation ?? []).find(
+    (r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop",
+  );
+  if (activeDriftAlert) {
+    candidateBands.push("drift_alert");
   }
 
   const allClearNow = candidateBands.length === 0;
@@ -793,39 +829,37 @@ function handlePreInvocation(params: {
   }
 
   const markdownSegments: string[] = [];
-  if (newlyTriggered.has("warn_95") && decision.userMessage) {
-    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
-    markdownSegments.push(`${decision.userMessage}（${resetHint}）`);
-  } else if (newlyTriggered.has("warn_80") && decision.userMessage) {
-    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
-    markdownSegments.push(`${decision.userMessage}（${resetHint}）`);
+  if (
+    (newlyTriggered.has("warn_l5") ||
+      newlyTriggered.has("warn_l4") ||
+      newlyTriggered.has("warn_l3")) &&
+    decision.userMessage
+  ) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
+    markdownSegments.push(`${decision.userMessage}${wrapParenthetical(resetHint, locale)}`);
   }
 
   if (newlyTriggered.has("peer_lease")) {
+    const targetLabel = formatBucketTitle(decision.targetBucketId, locale, "full");
     markdownSegments.push(
-      `🟠 **协同租约防撞车提醒**：共享池 \`${decision.targetBucketId}\` 正有其他家庭成员持有活跃高负载租约（\`/swarm\` / \`/goal\`），并发大任务可能触发 429 限流。`,
+      locale === "en"
+        ? `🟠 **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.`
+        : `🟠 **协同租约防撞车提醒**：共享池 **${targetLabel}** 正有其他家庭成员持有活跃高负载租约（\`/swarm\` / \`/goal\`），并发大任务可能触发 429 限流。`,
     );
   }
 
-  const systemPromptText = newlyTriggered.has("economy_steering")
-    ? ECONOMY_STEERING_PROMPT
-    : "";
-  const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
+  if (newlyTriggered.has("drift_alert") && activeDriftAlert) {
+    const driftLabel = formatBucketTitle(activeDriftAlert.bucketId, locale, "full");
+    markdownSegments.push(
+      locale === "en"
+        ? `🚨 **Family Quota Reconciliation Alert (${driftLabel})**: Official usage is **${activeDriftAlert.officialUsedPct.toFixed(1)}%**, while enrolled devices reported **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%** (**${activeDriftAlert.unattributedGapPct.toFixed(1)}%** unattributed gap). Check the web dashboard for investigation.`
+        : `🚨 **家庭配额防偷跑对账告警（${driftLabel}）**：官方实际已耗 **${activeDriftAlert.officialUsedPct.toFixed(1)}%**，已装载插件成员合计上报 **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%**，存在 **${activeDriftAlert.unattributedGapPct.toFixed(1)}%** 未归因消耗，疑似存在未装插件成员或拼车偷跑，请前往网页控制台排查！`,
+    );
+  }
 
+  const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
   // Strict lsVersion < 2.38 downgrade: NEVER emit `metadata.user_markdown` or `additionalContext`!
   if (!canRenderUserMarkdown) {
-    if (systemPromptText.length > 0) {
-      return {
-        injectSteps: [
-          {
-            systemMessage: {
-              systemMessage: systemPromptText,
-            },
-          },
-        ],
-        terminationBehavior: "",
-      };
-    }
     return {};
   }
 
@@ -834,23 +868,10 @@ function handlePreInvocation(params: {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: systemPromptText,
+            systemMessage: "",
             metadata: {
               user_markdown: markdownSegments.join("\n\n"),
             },
-          },
-        },
-      ],
-      terminationBehavior: "",
-    };
-  }
-
-  if (systemPromptText.length > 0) {
-    return {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: systemPromptText,
           },
         },
       ],
@@ -900,14 +921,20 @@ function handlePreToolUse(params: {
       ? args.model.trim()
       : input.modelName ?? null;
 
-  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm } =
+  const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
+  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm, resetAtMs } =
     computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+  const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
 
   // Hard block if account is restricted 0-quota or Zero-Credit-Burn lock is active
   if (state.mode === "restricted_family") {
     return {
       decision: "deny",
-      reason: "当前家庭共享账号处于受限 0 配额状态，已拦截子代理/群智派生。",
+      reason:
+        locale === "en"
+          ? "This shared family account is restricted (0 quota); subagent/swarm spawning is blocked."
+          : "当前家庭共享账号处于受限 0 配额状态，已拦截子代理/群智派生。",
     };
   }
   if (
@@ -917,7 +944,10 @@ function handlePreToolUse(params: {
   ) {
     return {
       decision: "deny",
-      reason: `免费配额池 (${targetBucketId}) 剩余不足 1%，已触发付费 AI Credits 防扣硬锁，禁止派生子代理。`,
+      reason:
+        locale === "en"
+          ? `Antigravity free pool (${bucketLabel}) has less than 1% remaining (${resetHint}). Paid AI Credits protection lock engaged; subagent spawning is blocked.`
+          : `Antigravity 免费配额池（${bucketLabel}）剩余不足 1%（${resetHint}），已触发付费 AI Credits 防扣硬锁，禁止派生子代理。`,
     };
   }
 
@@ -932,31 +962,8 @@ function handlePreToolUse(params: {
     fanOutCount = 2;
   }
 
-  const fallbackModel = state.economyTargetModel;
-  const supportsModelArg = toolName === "swarm" || toolName === "invoke_subagent";
-  const fallbackPool = computeEffectiveRemainingForModel(state, fallbackModel, nowMs);
-  const alreadyOnFallback =
-    typeof requestedModel === "string" &&
-    requestedModel.toLowerCase() === fallbackModel.toLowerCase();
-
-  // Branch A: Economy Autopilot seamless `overwrite` model downgrade when target pool is tight
-  // and fallback pool has healthier remaining headroom (> 25%)
-  if (
-    supportsModelArg &&
-    state.economyAutopilotEnabled &&
-    !alreadyOnFallback &&
-    effectiveRemainingPpm <= state.economyAutoActivateBelowPpm &&
-    fallbackPool.effectiveRemainingPpm > Math.max(250_000, effectiveRemainingPpm)
-  ) {
-    return {
-      decision: "allow",
-      overwrite: {
-        model: fallbackModel,
-      },
-    };
-  }
-
-  // Branch B: High-risk multi-worker fan-out confirmation (`decision: "ask"`) when budget < 25%
+  // Strictly alert-only: NEVER auto-downgrade models (`overwrite.model` permanently removed!)
+  // High-risk multi-worker fan-out usage alert confirmation (`decision: "ask"`) when budget < 25%
   if (
     effectiveRemainingPpm < 250_000 &&
     (fanOutCount >= 2 || effectiveRemainingPpm < 120_000)
@@ -966,7 +973,10 @@ function handlePreToolUse(params: {
     const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
     return {
       decision: "ask",
-      reason: `当前家庭 ${targetBucketId} 子预算仅剩 ${remPct}%，本次操作将并发派生 ${fanOutCount} 个子代理，预计消耗约 ${estLow}%~${estHigh}% 配额。是否确认继续？`,
+      reason:
+        locale === "en"
+          ? `🟠 [Antigravity Quota Alert] ${bucketLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%–${estHigh}% quota (this plugin never auto-downgrades your model). Continue?`
+          : `🟠 [Antigravity 用量警醒] 当前家庭 ${bucketLabel} 可用限额仅剩 ${remPct}%（${resetHint}），本次操作将并发派生 ${fanOutCount} 个子代理，预计消耗约 ${estLow}%~${estHigh}% 配额（插件绝不自动降档您的模型）。是否确认继续？`,
     };
   }
 
@@ -1023,13 +1033,18 @@ function handlePostInvocation(params: {
     (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" ||
       decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")
   ) {
+    const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
+    const bucketLabel = formatBucketTitle(decision.targetBucketId, locale, "full");
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     return {
       injectSteps: [
         {
           errorMessage: {
-            userMessage:
-              decision.userMessage ??
-              `🛑 [长循环硬缓冲保险丝触发] 当前无人值守循环已穿透 ${decision.targetBucketId} 安全上限，已自动安全停机。`,
+            userMessage: decision.userMessage
+              ? `${decision.userMessage}${decision.resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}`
+              : locale === "en"
+                ? `🟣 [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.`
+                : `🟣 [长循环硬缓冲保险丝触发] 当前无人值守循环已穿透 ${bucketLabel} 安全上限（${resetHint}），已自动安全停机。`,
           },
         },
       ],

@@ -6,14 +6,26 @@ import {
   checkWindowsAccountSwitchSafety,
   type SwitchSafetyCheckResult,
 } from "./account-guard.ts";
+import { upsertLocalAccountProfile } from "./account-profiles.ts";
+import { isFlowBucket } from "./bucket-labels.ts";
 import {
+  decryptE2eeBlob,
+  deriveChatRoomKey,
   deriveDevicePseudonymKey,
   deriveFamilyKeys,
   deriveSubkeysFromMasterKey,
+  encryptE2eeBlob,
   generateDeviceEd25519KeyPair,
   importEd25519PrivateKeyFromPkcs8,
+  sealForOwnerPublicKey,
   sha256Bytes,
 } from "./crypto-e2ee.ts";
+import {
+  collectLocalSessionTelemetry,
+  readLocalSessionTelemetry,
+  saveLocalSessionTelemetry,
+  type LocalSessionTelemetrySnapshot,
+} from "./local-session-telemetry.ts";
 import {
   discoverLocalLanguageServer,
   getUserStatusAndBlindIdentity,
@@ -35,15 +47,27 @@ import {
   type LeaseAction,
   type LocalConfig,
   type OutboundAuditEntry,
+  type OwnerSealedModelItem,
+  type PendingGrantSummary,
   type QuotaStateSnapshot,
+  type ReconciliationBucketStatus,
   type UiLocale,
 } from "./schemas.ts";
 import {
+  createAgentChatRoom,
   enrollDeviceWithFamilyHub,
   FamilyHibernatingWsClient,
+  fetchAgentChatMessages,
+  fetchAgentChatRooms,
+  fetchAgentGrants,
+  issueAgentWebHandoff,
+  sendAgentChatMessage,
+  sendAgentGrantVote,
   sendQuotaOverrideRequest,
   sendSignedSelfErase,
   sendStatelessSyncPulse,
+  type RemoteChatMessageRecord,
+  type RemoteChatRoomSummary,
   type SyncTransportContext,
 } from "./sync-client.ts";
 import {
@@ -81,6 +105,11 @@ export interface PolicyUpdatePatch {
   readonly economyAutoActivateBelowPpm?: number;
   readonly swarmPreflightMinRemainingPpm?: number;
   readonly longTaskGuardEnabled?: boolean;
+  readonly composerHudEnabled?: boolean;
+  readonly composerLocalStatsEnabled?: boolean;
+  readonly composerCoexistCompact?: boolean;
+  readonly sidebarAccountSwitcherEnabled?: boolean;
+  readonly votePopupEnabled?: boolean;
   readonly experimentalLocalColdVaultSwap?: boolean;
   readonly switchTier3ExperimentalEnabled?: boolean;
   readonly personalAccountBlindIds?: string[];
@@ -101,7 +130,7 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
     zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-    economyAutopilotEnabled: config.economyAutopilotEnabled,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
     economyTargetModel: config.economyTargetModel,
     swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
@@ -109,10 +138,18 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
     sprintWarn95Ppm: config.sprintWarn95Ppm,
     hardBlock100Ppm: config.hardBlock100Ppm,
     runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+    composerHudEnabled: config.composerHudEnabled,
+    composerLocalStatsEnabled: config.composerLocalStatsEnabled,
+    composerCoexistCompact: config.composerCoexistCompact,
+    sidebarAccountSwitcherEnabled: config.sidebarAccountSwitcherEnabled,
+    votePopupEnabled: config.votePopupEnabled,
     credits: null,
     buckets: [],
     myBucketBudgets: [],
     peerActiveLeases: [],
+    reconciliation: [],
+    pendingGrants: [],
+    unreadChatCount: 0,
   });
 }
 
@@ -124,6 +161,7 @@ export class FamilyControlRuntime {
   public readonly pluginDataDir: string;
   public readonly configPath: string;
   public readonly snapshotPath: string;
+  public readonly accountProfilesPath: string;
   public readonly auditFilePath: string;
   private readonly opts: FamilyControlRuntimeOptions;
   private readonly vault: VaultProvider;
@@ -137,6 +175,7 @@ export class FamilyControlRuntime {
     ensureDirSync(this.pluginDataDir);
     this.configPath = path.join(this.pluginDataDir, "config.json");
     this.snapshotPath = path.join(this.pluginDataDir, "quota-state.json");
+    this.accountProfilesPath = path.join(this.pluginDataDir, "account-profiles.json");
 
     const env = options.env ?? process.env;
     const effectiveEnv = options.localAppDataDir
@@ -224,6 +263,7 @@ export class FamilyControlRuntime {
   private async loadCryptoMaterial(config: LocalConfig): Promise<{
     kBlind: Awaited<ReturnType<typeof deriveSubkeysFromMasterKey>>["kBlind"] | null;
     kE2ee: Awaited<ReturnType<typeof deriveSubkeysFromMasterKey>>["kE2ee"] | null;
+    kChatBase: Awaited<ReturnType<typeof deriveSubkeysFromMasterKey>>["kChatBase"] | null;
     devicePseudonymKey: Awaited<ReturnType<typeof deriveDevicePseudonymKey>>;
     syncCtx: SyncTransportContext | null;
   }> {
@@ -259,6 +299,7 @@ export class FamilyControlRuntime {
         return {
           kBlind: derived.kBlind,
           kE2ee: derived.kE2ee,
+          kChatBase: derived.kChatBase,
           devicePseudonymKey,
           syncCtx,
         };
@@ -282,9 +323,76 @@ export class FamilyControlRuntime {
     return {
       kBlind: null,
       kE2ee: null,
+      kChatBase: null,
       devicePseudonymKey,
       syncCtx: null,
     };
+  }
+
+  /**
+   * Builds owner-only ECDH P-256 sealed per-model usage summaries (`s1.*`) from local_hourly_rollups.
+   * Contains ONLY model names + token/cost aggregates — ZERO prompts, ZERO timestamps, ZERO paths.
+   */
+  private async buildOwnerSealedModelBlobs(params: {
+    stateDb: LocalStateDatabase;
+    familyId: string;
+    accountBlindId: string;
+    adminPublicKeySpkiB64: string;
+    nowMs: number;
+  }): Promise<OwnerSealedModelItem[]> {
+    const dayKey = new Date(params.nowMs).toISOString().slice(0, 10);
+    const dayStartMs = Date.parse(`${dayKey}T00:00:00.000Z`);
+    const rows = params.stateDb.db
+      .prepare(
+        `SELECT bucket_id, model_normalized, SUM(steps_count) AS steps, SUM(total_tokens) AS tokens, SUM(cost_micro_usd) AS cost
+         FROM local_hourly_rollups
+         WHERE account_blind_id = ? AND hour_key_ms >= ?
+         GROUP BY bucket_id, model_normalized`,
+      )
+      .all(params.accountBlindId, dayStartMs) as Array<{
+      bucket_id: string;
+      model_normalized: string;
+      steps: number;
+      tokens: number;
+      cost: number;
+    }>;
+
+    const byBucket = new Map<
+      string,
+      Record<string, { steps: number; totalTokens: number; costMicroUsd: number }>
+    >();
+    for (const r of rows) {
+      if (!r.bucket_id || isFlowBucket(r.bucket_id)) continue;
+      const map = byBucket.get(r.bucket_id) ?? {};
+      map[r.model_normalized] = {
+        steps: Number(r.steps) || 0,
+        totalTokens: Number(r.tokens) || 0,
+        costMicroUsd: Number(r.cost) || 0,
+      };
+      byBucket.set(r.bucket_id, map);
+    }
+
+    const out: OwnerSealedModelItem[] = [];
+    for (const [bucketId, models] of byBucket.entries()) {
+      const sealedModelBlob = await sealForOwnerPublicKey(
+        params.adminPublicKeySpkiB64,
+        { models },
+        {
+          familyId: params.familyId,
+          recordType: "owner_model_summary",
+          accountBlindId: params.accountBlindId,
+          bucketId,
+          scopeKey: dayKey,
+        },
+      );
+      out.push({
+        scopeType: "daily",
+        scopeKey: dayKey,
+        bucketId,
+        sealedModelBlob,
+      });
+    }
+    return out;
   }
 
   /**
@@ -313,6 +421,8 @@ export class FamilyControlRuntime {
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
+    let localProfileEmail: string | null = null;
+    let localProfileDisplayName: string | null = null;
 
     if (conn) {
       try {
@@ -320,6 +430,10 @@ export class FamilyControlRuntime {
           kBlind: cryptoMat.kBlind,
           personalAccountBlindIds: config.personalAccountBlindIds,
           lsOptions: lsOpts,
+          onLocalIdentityResolved: (identity) => {
+            localProfileEmail = identity.email;
+            localProfileDisplayName = identity.displayName;
+          },
         });
         credits = userStatus.credits;
 
@@ -455,6 +569,23 @@ export class FamilyControlRuntime {
 
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
+    let reconciliation: ReconciliationBucketStatus[] = prevSnapshot.reconciliation ?? [];
+    let pendingGrants: PendingGrantSummary[] = prevSnapshot.pendingGrants ?? [];
+    let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+
+    // Refresh STRICTLY LOCAL-ONLY Context Window & Session Speed telemetry (NEVER uploaded!)
+    try {
+      const localTel = collectLocalSessionTelemetry({
+        conversationId: opts?.conversationId ?? null,
+        userHomeDir: this.opts.userHomeDir,
+        nowMs,
+      });
+      if (localTel) {
+        saveLocalSessionTelemetry(this.pluginDataDir, localTel);
+      }
+    } catch {
+      // Non-fatal local UI enhancement
+    }
 
     // Cloud Sync Pulse (strictly skipped with 0 network calls in personal_bypass / local_only / signed_out!)
     if (
@@ -464,6 +595,25 @@ export class FamilyControlRuntime {
       !pendingSwitch
     ) {
       try {
+        let ownerSealedModelBlobs: OwnerSealedModelItem[] = [];
+        if (
+          mode === "authorized_family" &&
+          config.adminPublicKeySpkiB64 &&
+          config.familyId
+        ) {
+          try {
+            ownerSealedModelBlobs = await this.buildOwnerSealedModelBlobs({
+              stateDb,
+              familyId: config.familyId,
+              accountBlindId: activeAccountBlindId,
+              adminPublicKeySpkiB64: config.adminPublicKeySpkiB64,
+              nowMs,
+            });
+          } catch {
+            ownerSealedModelBlobs = [];
+          }
+        }
+
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
@@ -471,6 +621,7 @@ export class FamilyControlRuntime {
           knownPolicyRevision: this.knownPolicyRevision,
           buckets,
           leaseAction: opts?.leaseAction ?? { op: "none" },
+          ownerSealedModelBlobs,
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs,
@@ -482,6 +633,9 @@ export class FamilyControlRuntime {
             mode = "personal_bypass";
             myBucketBudgets = [];
             peerActiveLeases = [];
+            reconciliation = [];
+            pendingGrants = [];
+            unreadChatCount = 0;
             this.wsClient.disconnect();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else {
@@ -492,6 +646,24 @@ export class FamilyControlRuntime {
                 : "authorized_family";
             myBucketBudgets = pulseOut.response.myBucketBudgets;
             peerActiveLeases = pulseOut.response.peerActiveLeases;
+            if (Array.isArray(pulseOut.response.reconciliation)) {
+              reconciliation = pulseOut.response.reconciliation;
+            }
+            if (Array.isArray(pulseOut.response.pendingGrants)) {
+              pendingGrants = pulseOut.response.pendingGrants;
+            }
+            if (typeof pulseOut.response.unreadChatCount === "number") {
+              unreadChatCount = pulseOut.response.unreadChatCount;
+            }
+            if (
+              pulseOut.response.adminPublicKeySpkiB64 &&
+              pulseOut.response.adminPublicKeySpkiB64 !== config.adminPublicKeySpkiB64
+            ) {
+              this.saveConfig({
+                ...config,
+                adminPublicKeySpkiB64: pulseOut.response.adminPublicKeySpkiB64,
+              });
+            }
           }
         }
       } catch {
@@ -500,7 +672,37 @@ export class FamilyControlRuntime {
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
       peerActiveLeases = [];
+      reconciliation = [];
+      pendingGrants = [];
+      unreadChatCount = 0;
       this.wsClient.disconnect();
+    }
+
+    // Strictly LOCAL-ONLY multi-account profile cache (NEVER uploaded, zero OAuth tokens/secrets!)
+    if (localProfileEmail && !pendingSwitch) {
+      try {
+        upsertLocalAccountProfile(
+          this.accountProfilesPath,
+          {
+            email: localProfileEmail,
+            displayName: localProfileDisplayName,
+            planTier: credits?.userTierName ?? credits?.userTierId ?? "",
+            isFamilyAccount:
+              mode === "authorized_family" || mode === "restricted_family",
+            mode,
+            needsRelogin: false,
+            buckets: buckets.map((b) => ({
+              bucketId: b.bucketId,
+              window: b.window,
+              remainingPpm: b.remainingPpm,
+              resetAtMs: b.resetAtMs,
+            })),
+          },
+          nowMs,
+        );
+      } catch {
+        // Non-fatal local account display cache update
+      }
     }
 
     const updatedSnapshot: QuotaStateSnapshot = {
@@ -514,7 +716,7 @@ export class FamilyControlRuntime {
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
       zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: config.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
       economyTargetModel: config.economyTargetModel,
       swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
@@ -522,10 +724,18 @@ export class FamilyControlRuntime {
       sprintWarn95Ppm: config.sprintWarn95Ppm,
       hardBlock100Ppm: config.hardBlock100Ppm,
       runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      composerHudEnabled: config.composerHudEnabled,
+      composerLocalStatsEnabled: config.composerLocalStatsEnabled,
+      composerCoexistCompact: config.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: config.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: config.votePopupEnabled,
       credits,
       buckets,
       myBucketBudgets,
       peerActiveLeases,
+      reconciliation,
+      pendingGrants,
+      unreadChatCount,
       ...(activeLocalContextTokens !== undefined
         ? { activeLocalContextTokens }
         : {}),
@@ -576,11 +786,23 @@ export class FamilyControlRuntime {
       locale: nextLocale,
       zeroCreditBurnEnabled:
         patch.zeroCreditBurnEnabled ?? config.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: nextEconomyEnabled,
+      // v2.0 permanently disables automatic model downgrade
+      economyAutopilotEnabled: false,
       economyTargetModel: nextEconomyModel,
       economyAutoActivateBelowPpm:
         patch.economyAutoActivateBelowPpm ?? config.economyAutoActivateBelowPpm,
       swarmPreflightMinRemainingPpm: nextSwarmMinPpm,
+      composerHudEnabled:
+        patch.composerHudEnabled ?? config.composerHudEnabled,
+      composerLocalStatsEnabled:
+        patch.composerLocalStatsEnabled ?? config.composerLocalStatsEnabled,
+      composerCoexistCompact:
+        patch.composerCoexistCompact ?? config.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled:
+        patch.sidebarAccountSwitcherEnabled ??
+        config.sidebarAccountSwitcherEnabled,
+      votePopupEnabled:
+        patch.votePopupEnabled ?? config.votePopupEnabled,
       experimentalLocalColdVaultSwap: nextTier3,
       personalAccountBlindIds:
         patch.personalAccountBlindIds ?? config.personalAccountBlindIds,
@@ -598,11 +820,16 @@ export class FamilyControlRuntime {
       locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyTargetModel: updatedConfig.economyTargetModel,
       economyAutoActivateBelowPpm: updatedConfig.economyAutoActivateBelowPpm,
       swarmPreflightMinRemainingPpm:
         updatedConfig.swarmPreflightMinRemainingPpm,
+      composerHudEnabled: updatedConfig.composerHudEnabled,
+      composerLocalStatsEnabled: updatedConfig.composerLocalStatsEnabled,
+      composerCoexistCompact: updatedConfig.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: updatedConfig.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: updatedConfig.votePopupEnabled,
       softWarn80Ppm: updatedConfig.softWarn80Ppm,
       sprintWarn95Ppm: updatedConfig.sprintWarn95Ppm,
       hardBlock100Ppm: updatedConfig.hardBlock100Ppm,
@@ -739,11 +966,313 @@ export class FamilyControlRuntime {
       grantId: res.grantId,
       message: res.requested
         ? isEn
-          ? "Submitted E2EE temporary quota override request. Once approved by the family admin, limits unlock in <100ms."
-          : "已通过 E2EE 加密提交本周期临时加额申请，管理员批准后将在 100ms 内实时解封。"
+          ? "Submitted E2EE temporary quota override request. Once >50% of authorized family members approve, limits unlock immediately."
+          : "已通过 E2EE 加密提交本周期临时提额申请，超过半数有权限的家庭成员同意后将立即开放限额。"
         : isEn
           ? "Generated Dry-Run override packet preview (0 bytes sent over network)."
           : "已生成 Dry-Run 提额报文预览（未发送至网络）。",
+    };
+  }
+
+  public getLocalSessionTelemetry(conversationId?: string | null): LocalSessionTelemetrySnapshot | null {
+    const fresh = collectLocalSessionTelemetry({
+      conversationId: conversationId ?? null,
+      userHomeDir: this.opts.userHomeDir,
+    });
+    if (fresh) {
+      saveLocalSessionTelemetry(this.pluginDataDir, fresh);
+      return fresh;
+    }
+    return readLocalSessionTelemetry(this.pluginDataDir);
+  }
+
+  public async listGrantsDecrypted(): Promise<
+    Array<PendingGrantSummary & { reasonText: string | null }>
+  > {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (
+      !cryptoMat.syncCtx ||
+      !snap.activeAccountBlindId ||
+      snap.mode !== "authorized_family" ||
+      !config.familyId
+    ) {
+      return [];
+    }
+    const grants = await fetchAgentGrants({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId,
+    });
+    const out: Array<PendingGrantSummary & { reasonText: string | null }> = [];
+    for (const g of grants) {
+      let reasonText: string | null = null;
+      if (g.e2eeReasonBlob && cryptoMat.kE2ee) {
+        try {
+          const dec = await decryptE2eeBlob<{ reason?: string }>(
+            cryptoMat.kE2ee,
+            g.e2eeReasonBlob,
+            {
+              familyId: config.familyId,
+              recordType: "grant_note",
+              grantId: g.grantId,
+              accountBlindId: g.accountBlindId,
+              windowResetAtMs: g.windowResetAtMs,
+            },
+          );
+          reasonText = typeof dec.reason === "string" ? dec.reason : null;
+        } catch {
+          reasonText = null;
+        }
+      }
+      out.push({ ...g, reasonText });
+    }
+    this.saveSnapshot({ ...snap, pendingGrants: grants, updatedAtMs: Date.now() });
+    return out;
+  }
+
+  public async voteOnGrant(input: {
+    grantId: string;
+    vote: "approve" | "reject";
+  }): Promise<{
+    ok: boolean;
+    grantId: string;
+    status: string;
+    approveCount: number;
+    rejectCount: number;
+    requiredApprovals: number;
+    eligibleVoterCount: number;
+  }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can vote on quota overrides");
+    }
+    const res = await sendAgentGrantVote({
+      ctx: cryptoMat.syncCtx,
+      grantId: input.grantId,
+      voterAccountBlindId: snap.activeAccountBlindId,
+      vote: input.vote,
+    });
+    await this.refreshNow().catch(() => {});
+    return res;
+  }
+
+  public async listChatRoomsDecrypted(): Promise<{
+    rooms: Array<RemoteChatRoomSummary & { roomName: string }>;
+    familyMembers: Array<{
+      accountBlindId: string;
+      accessPolicy: "authorized" | "restricted";
+      nickname: string;
+    }>;
+  }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || !config.familyId) {
+      return { rooms: [], familyMembers: [] };
+    }
+    const raw = await fetchAgentChatRooms({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId,
+    });
+
+    const rooms: Array<RemoteChatRoomSummary & { roomName: string }> = [];
+    for (const r of raw.rooms) {
+      let roomName = r.isDefaultFamilyRoom ? "家庭总群" : `群聊 ${r.roomId.slice(0, 6)}`;
+      if (cryptoMat.kE2ee && r.e2eeRoomNameBlob) {
+        try {
+          const dec = await decryptE2eeBlob<{ name?: string }>(
+            cryptoMat.kE2ee,
+            r.e2eeRoomNameBlob,
+            {
+              familyId: config.familyId,
+              recordType: "chat_room_name",
+              roomId: r.roomId,
+              keyVersion: r.keyVersion,
+            },
+          );
+          if (dec.name) roomName = dec.name;
+        } catch {
+          // Keep fallback
+        }
+      }
+      rooms.push({ ...r, roomName });
+    }
+
+    const familyMembers: Array<{
+      accountBlindId: string;
+      accessPolicy: "authorized" | "restricted";
+      nickname: string;
+    }> = [];
+    for (const m of raw.familyMembers) {
+      let nickname = `成员 ${m.accountBlindId.slice(0, 6)}`;
+      if (cryptoMat.kE2ee && m.e2eeProfileBlob) {
+        try {
+          const dec = await decryptE2eeBlob<{ nickname?: string }>(
+            cryptoMat.kE2ee,
+            m.e2eeProfileBlob,
+            {
+              familyId: config.familyId,
+              recordType: "member_profile",
+              accountBlindId: m.accountBlindId,
+            },
+          );
+          if (dec.nickname) nickname = dec.nickname;
+        } catch {
+          // Keep fallback
+        }
+      }
+      familyMembers.push({
+        accountBlindId: m.accountBlindId,
+        accessPolicy: m.accessPolicy,
+        nickname,
+      });
+    }
+
+    return { rooms, familyMembers };
+  }
+
+  public async createChatRoomEncrypted(input: {
+    roomName: string;
+    memberAccountBlindIds: string[];
+  }): Promise<{ ok: boolean; roomId: string }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !cryptoMat.kE2ee || !snap.activeAccountBlindId || !config.familyId) {
+      throw new Error("Family hub enrollment required to create group chat");
+    }
+    const members = Array.from(
+      new Set([snap.activeAccountBlindId, ...input.memberAccountBlindIds]),
+    );
+    if (members.length > 6) {
+      throw new Error("Group chat supports at most 6 family members");
+    }
+    const roomId = randomUUID();
+    const e2eeRoomNameBlob = await encryptE2eeBlob(
+      cryptoMat.kE2ee,
+      { name: input.roomName.trim().slice(0, 48) || "家庭群聊" },
+      {
+        familyId: config.familyId,
+        recordType: "chat_room_name",
+        roomId,
+        keyVersion: 1,
+      },
+    );
+    return createAgentChatRoom({
+      ctx: cryptoMat.syncCtx,
+      roomId,
+      creatorAccountBlindId: snap.activeAccountBlindId,
+      e2eeRoomNameBlob,
+      memberAccountBlindIds: members,
+    });
+  }
+
+  public async listChatMessagesDecrypted(
+    roomId: string,
+    keyVersion = 1,
+    limit = 50,
+  ): Promise<Array<RemoteChatMessageRecord & { text: string }>> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
+      return [];
+    }
+    const raw = await fetchAgentChatMessages({
+      ctx: cryptoMat.syncCtx,
+      roomId,
+      accountBlindId: snap.activeAccountBlindId,
+      limit,
+    });
+    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
+    const out: Array<RemoteChatMessageRecord & { text: string }> = [];
+    for (const m of raw) {
+      let text = "[已加密消息]";
+      try {
+        const dec = await decryptE2eeBlob<{ text?: string }>(roomKey, m.e2eeBodyBlob, {
+          familyId: config.familyId,
+          recordType: "chat_msg",
+          roomId: m.roomId,
+          msgId: m.msgId,
+          sentAtMs: m.sentAtMs,
+        });
+        if (typeof dec.text === "string") text = dec.text;
+      } catch {
+        // Fallback if rotated keyVersion differs
+      }
+      out.push({ ...m, text });
+    }
+    return out;
+  }
+
+  public async sendChatMessageEncrypted(input: {
+    roomId: string;
+    text: string;
+    msgKind?: "text" | "quota_card" | "grant_ref";
+    keyVersion?: number;
+  }): Promise<{ ok: boolean; msgId: string }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
+      throw new Error("Family hub enrollment required to send chat message");
+    }
+    const cleanText = input.text.trim().slice(0, 500);
+    if (!cleanText) {
+      throw new Error("Message text cannot be empty");
+    }
+    const msgId = randomUUID();
+    const sentAtMs = Date.now();
+    const roomKey = await deriveChatRoomKey(
+      cryptoMat.kChatBase,
+      input.roomId,
+      input.keyVersion ?? 1,
+    );
+    const e2eeBodyBlob = await encryptE2eeBlob(
+      roomKey,
+      { text: cleanText },
+      {
+        familyId: config.familyId,
+        recordType: "chat_msg",
+        roomId: input.roomId,
+        msgId,
+        sentAtMs,
+      },
+    );
+    return sendAgentChatMessage({
+      ctx: cryptoMat.syncCtx,
+      roomId: input.roomId,
+      msgId,
+      senderAccountBlindId: snap.activeAccountBlindId,
+      msgKind: input.msgKind ?? "text",
+      e2eeBodyBlob,
+      sentAtMs,
+    });
+  }
+
+  public async issueWebHandoffLink(): Promise<{ url: string; expiresAtMs: number }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId) {
+      throw new Error("Family hub enrollment required");
+    }
+    const issued = await issueAgentWebHandoff({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId,
+    });
+    const base = (
+      config.dashboardBaseUrl ||
+      config.hubApiBaseUrl?.replace("://agy-api.", "://agy.") ||
+      "https://agy.example.com"
+    ).replace(/\/+$/, "");
+    // Use URL fragment (`#handoff=...`) so the token is NEVER sent in server query logs or Referer!
+    return {
+      url: `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config.familyId ?? "")}`,
+      expiresAtMs: issued.expiresAtMs,
     };
   }
 

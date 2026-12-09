@@ -1,4 +1,10 @@
-import { utcDayKeyFromMs } from "./d1-storage.ts";
+import {
+  getFamilyV2Keys,
+  listGrantsWithVotes,
+  markMemberPluginInstalled,
+  upsertOwnerSealedModelBlobs,
+  utcDayKeyFromMs,
+} from "./d1-storage.ts";
 import {
   DEVICE_FLUSH_TOUCH_INTERVAL_MS,
   DO_FLUSH_INTERVAL_MS,
@@ -8,6 +14,8 @@ import {
   type MyBucketBudgetView,
   NONCE_TTL_MS,
   type PeerActiveLeaseView,
+  type PendingGrantSummary,
+  type ReconciliationBucketStatus,
   type SyncPulseRequest,
   type SyncPulseResponse,
   getNowMs,
@@ -40,7 +48,9 @@ interface CachedFamilyPolicySnapshot {
   members: Map<string, CachedMemberMeta>;
   policies: Map<string, CachedBucketPolicy>; // key: "<accountBlindId>|<bucketId>"
   approvedGrants: CachedGrant[];
+  pendingGrants: PendingGrantSummary[];
   poolFullMicroUsd: Map<string, number>; // key: "<bucketId>"
+  adminPublicKeySpkiB64: string | null;
 }
 
 const DEFAULT_allocatedPpm = 250_000;
@@ -68,11 +78,23 @@ export interface InternalEraseDeviceRequest {
 export interface InternalPolicyNotifyRequest {
   familyId: string;
   policyRevision: number;
-  reason: "policy_updated" | "grant_decided" | "member_updated";
+  reason:
+    | "policy_updated"
+    | "grant_decided"
+    | "member_updated"
+    | "v2_keys_updated"
+    | "grant_created"
+    | "grant_voted";
   grantId?: string;
   accountBlindId?: string;
   bucketId?: string;
   extraPpm?: number;
+}
+
+export interface InternalBroadcastRequest {
+  familyId: string;
+  frame: Record<string, unknown>;
+  reloadPolicy?: boolean;
 }
 
 /**
@@ -193,6 +215,28 @@ export class FamilyHubDO implements DurableObject {
       )
     `);
 
+    // 6. Real-time Anti-Carpool Pool Reconciliation state (ghost-drop & unattributed drift tracker)
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS pool_reconciliation_state (
+        bucket_id               TEXT PRIMARY KEY,
+        window_reset_at_ms      INTEGER NOT NULL DEFAULT 0,
+        last_official_rem_ppm   INTEGER NOT NULL DEFAULT 1000000,
+        last_reported_total_ppm INTEGER NOT NULL DEFAULT 0,
+        ghost_drop_ppm          INTEGER NOT NULL DEFAULT 0,
+        drift_streak            INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms           INTEGER NOT NULL
+      )
+    `);
+
+    // 7. Live installed-plugin seat pulse tracker (zero timestamps exposed to members)
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS member_activity_live (
+        account_blind_id        TEXT PRIMARY KEY,
+        device_id               TEXT NOT NULL,
+        last_pulse_at_ms        INTEGER NOT NULL
+      )
+    `);
+
     this.schemaReady = true;
   }
 
@@ -258,60 +302,73 @@ export class FamilyHubDO implements DurableObject {
       return this.cachedPolicy;
     }
 
-    const [familyRow, membersRes, policiesRes, grantsRes, calibrationsRes] =
-      await Promise.all([
-        this.env.DB.prepare(
-          `SELECT family_id, policy_revision FROM families WHERE family_id = ?`,
-        )
-          .bind(familyId)
-          .first<{ family_id: string; policy_revision: number }>(),
-        this.env.DB.prepare(
-          `SELECT account_blind_id, role, access_policy
-           FROM family_accounts
-           WHERE family_id = ?`,
-        )
-          .bind(familyId)
-          .all<{
-            account_blind_id: string;
-            role: "admin" | "member";
-            access_policy: "authorized" | "restricted";
-          }>(),
-        this.env.DB.prepare(
-          `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                  elastic_freeze_floor_ppm, hard_block_enabled
-           FROM member_quota_policies
-           WHERE family_id = ?`,
-        )
-          .bind(familyId)
-          .all<{
-            account_blind_id: string;
-            bucket_id: string;
-            allocated_ppm: number;
-            burst_max_ppm: number;
-            elastic_freeze_floor_ppm: number;
-            hard_block_enabled: number;
-          }>(),
-        this.env.DB.prepare(
-          `SELECT grant_id, account_blind_id, bucket_id, window_reset_at_ms, extra_ppm
-           FROM quota_override_grants
-           WHERE family_id = ? AND status = 'approved'`,
-        )
-          .bind(familyId)
-          .all<{
-            grant_id: string;
-            account_blind_id: string;
-            bucket_id: string;
-            window_reset_at_ms: number;
-            extra_ppm: number;
-          }>(),
-        this.env.DB.prepare(
-          `SELECT bucket_id, median_full_pool_micro_usd
-           FROM pool_calibrations
-           WHERE family_id = ?`,
-        )
-          .bind(familyId)
-          .all<{ bucket_id: string; median_full_pool_micro_usd: number }>(),
-      ]);
+    const [
+      familyRow,
+      membersRes,
+      policiesRes,
+      grantsRes,
+      calibrationsRes,
+      v2KeysRow,
+      pendingGrantsList,
+    ] = await Promise.all([
+      this.env.DB.prepare(
+        `SELECT family_id, policy_revision FROM families WHERE family_id = ?`,
+      )
+        .bind(familyId)
+        .first<{ family_id: string; policy_revision: number }>(),
+      this.env.DB.prepare(
+        `SELECT account_blind_id, role, access_policy
+         FROM family_accounts
+         WHERE family_id = ?`,
+      )
+        .bind(familyId)
+        .all<{
+          account_blind_id: string;
+          role: "admin" | "member";
+          access_policy: "authorized" | "restricted";
+        }>(),
+      this.env.DB.prepare(
+        `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                elastic_freeze_floor_ppm, hard_block_enabled
+         FROM member_quota_policies
+         WHERE family_id = ?`,
+      )
+        .bind(familyId)
+        .all<{
+          account_blind_id: string;
+          bucket_id: string;
+          allocated_ppm: number;
+          burst_max_ppm: number;
+          elastic_freeze_floor_ppm: number;
+          hard_block_enabled: number;
+        }>(),
+      this.env.DB.prepare(
+        `SELECT grant_id, account_blind_id, bucket_id, window_reset_at_ms, extra_ppm
+         FROM quota_override_grants
+         WHERE family_id = ? AND status = 'approved'`,
+      )
+        .bind(familyId)
+        .all<{
+          grant_id: string;
+          account_blind_id: string;
+          bucket_id: string;
+          window_reset_at_ms: number;
+          extra_ppm: number;
+        }>(),
+      this.env.DB.prepare(
+        `SELECT bucket_id, median_full_pool_micro_usd
+         FROM pool_calibrations
+         WHERE family_id = ?`,
+      )
+        .bind(familyId)
+        .all<{ bucket_id: string; median_full_pool_micro_usd: number }>(),
+      getFamilyV2Keys(this.env.DB, familyId),
+      listGrantsWithVotes(this.env.DB, {
+        familyId,
+        pendingOnly: true,
+        nowMs: getNowMs(this.env),
+      }).catch(() => [] as PendingGrantSummary[]),
+    ]);
 
     const members = new Map<string, CachedMemberMeta>();
     for (const m of membersRes.results ?? []) {
@@ -355,7 +412,9 @@ export class FamilyHubDO implements DurableObject {
       members,
       policies,
       approvedGrants,
+      pendingGrants: pendingGrantsList,
       poolFullMicroUsd,
+      adminPublicKeySpkiB64: v2KeysRow?.admin_public_key_spki_b64 ?? null,
     };
     this.cachedPolicy = snapshot;
     return snapshot;
@@ -487,6 +546,201 @@ export class FamilyHubDO implements DurableObject {
     }
   }
 
+  private broadcastGenericFrame(frame: Record<string, unknown>): void {
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length === 0) return;
+    const raw = JSON.stringify(frame);
+    for (const ws of sockets) {
+      try {
+        ws.send(raw);
+      } catch {
+        // Ignore stale socket send error
+      }
+    }
+  }
+
+  private computeReconciliationStatuses(
+    nowMs: number,
+    policySnap: CachedFamilyPolicySnapshot | null,
+    updateGhostTracker = false,
+  ): ReconciliationBucketStatus[] {
+    const sql = this.ctx.storage.sql;
+    const allLiveRows = sql
+      .exec<{
+        account_blind_id: string;
+        bucket_id: string;
+        window_reset_at_ms: number;
+        used_estimated_ppm: number;
+        official_rem_ppm: number | null;
+        updated_at_ms: number;
+      }>(
+        `SELECT account_blind_id, bucket_id, window_reset_at_ms,
+                used_estimated_ppm, official_rem_ppm, updated_at_ms
+         FROM window_ledger_live`,
+      )
+      .toArray();
+
+    const monitoredRows = sql
+      .exec<{ account_blind_id: string; last_pulse_at_ms: number }>(
+        `SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live`,
+      )
+      .toArray();
+    const monitoredSet = new Set(monitoredRows.map((r) => r.account_blind_id));
+    let unmonitoredCount = 0;
+    if (policySnap) {
+      for (const m of policySnap.members.values()) {
+        if (!monitoredSet.has(m.accountBlindId)) {
+          unmonitoredCount += 1;
+        }
+      }
+    }
+
+    const byBucket = new Map<
+      string,
+      Array<{
+        account_blind_id: string;
+        window_reset_at_ms: number;
+        used_estimated_ppm: number;
+        official_rem_ppm: number | null;
+        updated_at_ms: number;
+      }>
+    >();
+    for (const row of allLiveRows) {
+      if (row.bucket_id.toLowerCase().includes("flow")) continue;
+      const list = byBucket.get(row.bucket_id) ?? [];
+      list.push(row);
+      byBucket.set(row.bucket_id, list);
+    }
+
+    const results: ReconciliationBucketStatus[] = [];
+    for (const [bucketId, rows] of Array.from(byBucket.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    )) {
+      let currentWindow = 0;
+      let latestOfficialRemPpm: number | null = null;
+      let latestOfficialTs = -1;
+      for (const r of rows) {
+        if (r.window_reset_at_ms > currentWindow) {
+          currentWindow = r.window_reset_at_ms;
+        }
+        if (r.official_rem_ppm !== null && r.updated_at_ms > latestOfficialTs) {
+          latestOfficialTs = r.updated_at_ms;
+          latestOfficialRemPpm = r.official_rem_ppm;
+        }
+      }
+      if (latestOfficialRemPpm === null) continue;
+
+      let reportedTotalPpm = 0;
+      for (const r of rows) {
+        if (r.window_reset_at_ms === currentWindow) {
+          reportedTotalPpm += r.used_estimated_ppm;
+        }
+      }
+
+      const prevState = sql
+        .exec<{
+          window_reset_at_ms: number;
+          last_official_rem_ppm: number;
+          last_reported_total_ppm: number;
+          ghost_drop_ppm: number;
+          drift_streak: number;
+        }>(
+          `SELECT window_reset_at_ms, last_official_rem_ppm, last_reported_total_ppm,
+                  ghost_drop_ppm, drift_streak
+           FROM pool_reconciliation_state
+           WHERE bucket_id = ?`,
+          bucketId,
+        )
+        .toArray()[0];
+
+      let ghostDropPpm = prevState?.ghost_drop_ppm ?? 0;
+      let driftStreak = prevState?.drift_streak ?? 0;
+
+      if (updateGhostTracker) {
+        if (!prevState || currentWindow > prevState.window_reset_at_ms) {
+          ghostDropPpm = 0;
+          driftStreak = 0;
+        } else {
+          const officialDropPpm = Math.max(
+            0,
+            prevState.last_official_rem_ppm - latestOfficialRemPpm,
+          );
+          const reportedGrowthPpm = Math.max(
+            0,
+            reportedTotalPpm - prevState.last_reported_total_ppm,
+          );
+          // Ghost drop: official quota dropped >= 5% while all installed plugins reported 0 growth
+          if (officialDropPpm >= 50_000 && reportedGrowthPpm === 0) {
+            ghostDropPpm = Math.min(1_000_000, ghostDropPpm + officialDropPpm);
+          }
+          const rawOfficialUsedPpm = Math.max(0, 1_000_000 - latestOfficialRemPpm);
+          const rawGapPpm = Math.max(0, rawOfficialUsedPpm - reportedTotalPpm);
+          if (rawGapPpm >= 120_000) {
+            driftStreak += 1;
+          } else if (rawGapPpm < 60_000) {
+            driftStreak = 0;
+          }
+        }
+
+        sql.exec(
+          `INSERT INTO pool_reconciliation_state (
+             bucket_id, window_reset_at_ms, last_official_rem_ppm,
+             last_reported_total_ppm, ghost_drop_ppm, drift_streak, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(bucket_id) DO UPDATE SET
+             window_reset_at_ms = excluded.window_reset_at_ms,
+             last_official_rem_ppm = excluded.last_official_rem_ppm,
+             last_reported_total_ppm = excluded.last_reported_total_ppm,
+             ghost_drop_ppm = excluded.ghost_drop_ppm,
+             drift_streak = excluded.drift_streak,
+             updated_at_ms = excluded.updated_at_ms`,
+          bucketId,
+          currentWindow,
+          latestOfficialRemPpm,
+          reportedTotalPpm,
+          ghostDropPpm,
+          driftStreak,
+          nowMs,
+        );
+      }
+
+      const officialUsedPct = Math.round(
+        (Math.max(0, Math.min(1_000_000, 1_000_000 - latestOfficialRemPpm)) /
+          10_000) *
+          10,
+      ) / 10;
+      const reportedTotalUsedPct =
+        Math.round((Math.min(2_000_000, reportedTotalPpm) / 10_000) * 10) / 10;
+      const unattributedGapPct =
+        Math.round(Math.max(0, officialUsedPct - reportedTotalUsedPct) * 10) / 10;
+      const ghostDropPct = Math.round((ghostDropPpm / 10_000) * 10) / 10;
+
+      let status: ReconciliationBucketStatus["status"] = "reconciled";
+      if (ghostDropPct >= 5) {
+        status = "alert_ghost_drop";
+      } else if (
+        unattributedGapPct >= 12 ||
+        (unattributedGapPct >= 8 && unmonitoredCount > 0)
+      ) {
+        status = "alert_unattributed";
+      } else if (unattributedGapPct >= 6) {
+        status = "minor_drift";
+      }
+
+      results.push({
+        bucketId,
+        officialUsedPct,
+        reportedTotalUsedPct,
+        unattributedGapPct,
+        ghostDropPct,
+        status,
+        suspectCount: unmonitoredCount,
+      });
+    }
+
+    return results;
+  }
+
   /**
    * Schedules next `alarm()` ONLY when pending D1 flush rows OR active leases exist.
    * When neither exists, registers no alarm so idle DO enters 100% 0-cost deep hibernation!
@@ -576,6 +830,18 @@ export class FamilyHubDO implements DurableObject {
     const ack = { inserted: 0, updated: 0, unchanged: 0 };
 
     this.ctx.storage.transactionSync(() => {
+      // 0. Record active plugin heartbeat for this family seat (in-DO SQLite)
+      sql.exec(
+        `INSERT INTO member_activity_live (account_blind_id, device_id, last_pulse_at_ms)
+         VALUES (?, ?, ?)
+         ON CONFLICT(account_blind_id) DO UPDATE SET
+           device_id = excluded.device_id,
+           last_pulse_at_ms = excluded.last_pulse_at_ms`,
+        pulse.activeAccountBlindId,
+        envelope.deviceId,
+        nowMs,
+      );
+
       // 1. Reclaim expired leases first
       const expiredCount =
         sql
@@ -589,9 +855,10 @@ export class FamilyHubDO implements DurableObject {
         leaseChanged = true;
       }
 
-      // 2. Apply official quotaSample to `window_ledger_live` (only for authorized accounts)
+      // 2. Apply official quotaSample to `window_ledger_live` (only for authorized accounts; strip Flow buckets)
       if (pulse.quotaSample && activeMember.accessPolicy === "authorized") {
         for (const b of pulse.quotaSample.buckets) {
+          if (b.bucketId.toLowerCase().includes("flow")) continue;
           const existing = sql
             .exec<{
               window_reset_at_ms: number;
@@ -938,6 +1205,37 @@ export class FamilyHubDO implements DurableObject {
       this.broadcastLeaseUpdated(nowMs);
     }
 
+    // Touch D1 `family_member_identities` (`plugin_installed = 1`) only on first seen or >=15m interval
+    const lastMemberTouchKey = `mem_touch:${pulse.activeAccountBlindId}`;
+    const lastMemberTouch =
+      (await this.ctx.storage.get<number>(lastMemberTouchKey)) ?? 0;
+    if (
+      lastMemberTouch === 0 ||
+      nowMs - lastMemberTouch >= DEVICE_FLUSH_TOUCH_INTERVAL_MS
+    ) {
+      await markMemberPluginInstalled(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        deviceId: envelope.deviceId,
+        nowMs,
+      });
+      await this.ctx.storage.put(lastMemberTouchKey, nowMs);
+    }
+
+    // Persist Owner-only ECDH P-256 Sealed-Box model summaries when supplied
+    if (
+      pulse.ownerSealedModelBlobs &&
+      pulse.ownerSealedModelBlobs.length > 0 &&
+      activeMember.accessPolicy === "authorized"
+    ) {
+      await upsertOwnerSealedModelBlobs(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        items: pulse.ownerSealedModelBlobs,
+        nowMs,
+      });
+    }
+
     await this.scheduleNextAlarmIfNeeded(nowMs);
 
     const myBucketBudgets = this.computeMyBucketBudgets(
@@ -949,6 +1247,32 @@ export class FamilyHubDO implements DurableObject {
       envelope.deviceId,
       nowMs,
     );
+    const reconciliation = this.computeReconciliationStatuses(
+      nowMs,
+      policySnap,
+      Boolean(pulse.quotaSample),
+    );
+    if (
+      reconciliation.some(
+        (r) =>
+          r.status === "alert_unattributed" || r.status === "alert_ghost_drop",
+      )
+    ) {
+      this.broadcastGenericFrame({
+        type: "RECONCILIATION_ALERT",
+        serverTimeMs: nowMs,
+        reconciliation,
+      });
+    }
+
+    const activePendingGrants =
+      activeMember.accessPolicy === "authorized"
+        ? policySnap.pendingGrants.filter(
+            (g) =>
+              g.status === "pending" &&
+              (g.expiresAtMs == null || g.expiresAtMs > nowMs),
+          )
+        : [];
 
     return {
       status: 200,
@@ -960,6 +1284,9 @@ export class FamilyHubDO implements DurableObject {
         ack,
         myBucketBudgets,
         peerActiveLeases,
+        adminPublicKeySpkiB64: policySnap.adminPublicKeySpkiB64,
+        reconciliation,
+        pendingGrants: activePendingGrants,
       },
     };
   }
@@ -1071,11 +1398,13 @@ export class FamilyHubDO implements DurableObject {
     // Collect every discovered bucketId across live ledger and member's configured policies
     const bucketIds = new Set<string>();
     for (const r of allLiveRows) {
-      bucketIds.add(r.bucket_id);
+      if (!r.bucket_id.toLowerCase().includes("flow")) {
+        bucketIds.add(r.bucket_id);
+      }
     }
     for (const key of policySnap.policies.keys()) {
       const [memberId, bId] = key.split("|");
-      if (memberId === accountBlindId && bId) {
+      if (memberId === accountBlindId && bId && !bId.toLowerCase().includes("flow")) {
         bucketIds.add(bId);
       }
     }
@@ -1625,6 +1954,64 @@ export class FamilyHubDO implements DurableObject {
       return Response.json({ ok: true, serverTimeMs: nowMs }, { status: 200 });
     }
 
+    if (request.method === "POST" && url.pathname === "/internal/broadcast") {
+      const payload = (await request.json()) as InternalBroadcastRequest;
+      await this.rememberFamilyId(payload.familyId);
+      if (payload.reloadPolicy) {
+        await this.loadPolicySnapshot(payload.familyId, true);
+      }
+      this.broadcastGenericFrame({
+        serverTimeMs: nowMs,
+        ...payload.frame,
+      });
+      return Response.json({ ok: true, serverTimeMs: nowMs }, { status: 200 });
+    }
+
+    if (request.method === "GET" && url.pathname === "/internal/dashboard-ws") {
+      const familyId = request.headers.get("X-Internal-Family-Id") ?? "";
+      const role = request.headers.get("X-Internal-Viewer-Role") ?? "member";
+      if (!familyId) {
+        return Response.json(
+          { error: "missing_internal_headers", serverTimeMs: nowMs },
+          { status: 400 },
+        );
+      }
+      await this.rememberFamilyId(familyId);
+      if (typeof WebSocketPair === "undefined") {
+        return Response.json(
+          { error: "websocket_runtime_unavailable", serverTimeMs: nowMs },
+          { status: 501 },
+        );
+      }
+      const pair = new WebSocketPair();
+      const clientWs = pair[0];
+      const serverWs = pair[1];
+      this.ctx.acceptWebSocket(serverWs, [
+        `family:${familyId}`,
+        `dashboard:${role}`,
+      ]);
+      serverWs.send(
+        JSON.stringify({
+          type: "CONNECTED",
+          serverTimeMs: nowMs,
+          peerActiveLeases: this.listPeerLeasesForDevice(null, nowMs),
+        }),
+      );
+      try {
+        return new Response(null, {
+          status: 101,
+          webSocket: clientWs,
+        });
+      } catch {
+        const carrier = new Response(null, { status: 200 });
+        Object.defineProperty(carrier, "webSocket", {
+          value: clientWs,
+          enumerable: true,
+        });
+        return carrier;
+      }
+    }
+
     if (request.method === "GET" && url.pathname === "/internal/live-state") {
       const sql = this.ctx.storage.sql;
       sql.exec(`DELETE FROM active_leases WHERE expires_at_ms <= ?`, nowMs);
@@ -1644,20 +2031,40 @@ export class FamilyHubDO implements DurableObject {
         sql
           .exec<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM pending_d1_flush`)
           .toArray()[0]?.cnt ?? 0;
+      const memberActivityLive = sql
+        .exec<{ account_blind_id: string; device_id: string; last_pulse_at_ms: number }>(
+          `SELECT account_blind_id, device_id, last_pulse_at_ms FROM member_activity_live`,
+        )
+        .toArray();
+      const familyId = await this.resolveFamilyId();
+      const policySnap = familyId
+        ? await this.loadPolicySnapshot(familyId, false).catch(() => null)
+        : null;
+      const reconciliation = this.computeReconciliationStatuses(
+        nowMs,
+        policySnap,
+        false,
+      );
 
       return Response.json(
         {
           serverTimeMs: nowMs,
-          liveLedger: liveLedger.map((r) => ({
-            accountBlindId: r.account_blind_id,
-            bucketId: r.bucket_id,
-            windowResetAtMs: r.window_reset_at_ms,
-            usedCostMicroUsd: r.used_cost_micro_usd,
-            usedEstimatedPpm: r.used_estimated_ppm,
-            officialRemPpm: r.official_rem_ppm,
-            updatedAtMs: r.updated_at_ms,
-          })),
+          liveLedger: liveLedger
+            .filter((r) => !r.bucket_id.toLowerCase().includes("flow"))
+            .map((r) => ({
+              accountBlindId: r.account_blind_id,
+              bucketId: r.bucket_id,
+              windowResetAtMs: r.window_reset_at_ms,
+              usedCostMicroUsd: r.used_cost_micro_usd,
+              usedEstimatedPpm: r.used_estimated_ppm,
+              officialRemPpm: r.official_rem_ppm,
+              updatedAtMs: r.updated_at_ms,
+            })),
           activeLeases,
+          reconciliation,
+          installedMemberBlindIds: memberActivityLive.map(
+            (m) => m.account_blind_id,
+          ),
           pendingFlushCount,
           connectedSocketsCount: this.ctx.getWebSockets().length,
         },

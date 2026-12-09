@@ -71,6 +71,9 @@ function stageValidPluginFixture(baseDir) {
     join('assets', 'logo.svg'),
     join('sidecars', 'monitor', 'sidecar.json'),
     join('sidecars', 'monitor', 'main.mjs'),
+    join('sidecars', 'monitor', 'composer-hud-client.js'),
+    join('sidecars', 'monitor', 'composer-hud-bridge.mjs'),
+    join('sidecars', 'monitor', 'win32-vote-popup.mjs'),
     join('skills', 'family-control', 'SKILL.md'),
   ]) {
     const dest = join(baseDir, rel);
@@ -301,6 +304,10 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   assert.equal(liveSummary.peerLeaseCount, 1);
   assert.equal(liveSummary.tabTitle, '家庭配额 · 68%');
   assert.equal(liveSummary.tabTitleEn, 'Family Quota · 68%');
+  assert.equal('aiCreditsFlow' in liveSummary, false, 'v2.0 must never expose Flow credits');
+  assert.equal(liveSummary.settings.composerHudEnabled, true);
+  assert.equal(liveSummary.settings.composerLocalStatsEnabled, true);
+  assert.equal(liveSummary.settings.votePopupEnabled, true);
 
   // 3. Personal Bypass mode -> Air-gapped Bypass title in zh-CN & en
   writeFileSync(statePath, JSON.stringify({ personalBypass: true }), 'utf8');
@@ -404,6 +411,31 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   });
   assert.equal(switchZhRes.status, 200);
   assert.equal((await switchZhRes.json()).tabTitle, '家庭配额 · 68%');
+
+  // Toggle Composer HUD & Local Stats via POST /api/settings (default ON -> OFF -> ON)
+  const toggleOffRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/settings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Sidecar-Token': 'unit-test-sidecar-token',
+    },
+    body: JSON.stringify({ composerHudEnabled: false, composerLocalStatsEnabled: false }),
+  });
+  assert.equal(toggleOffRes.status, 200);
+  const toggleOffBody = await toggleOffRes.json();
+  assert.equal(toggleOffBody.settings.composerHudEnabled, false);
+  assert.equal(toggleOffBody.settings.composerLocalStatsEnabled, false);
+
+  const toggleOnRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/settings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Sidecar-Token': 'unit-test-sidecar-token',
+    },
+    body: JSON.stringify({ composerHudEnabled: true, composerLocalStatsEnabled: true }),
+  });
+  assert.equal(toggleOnRes.status, 200);
+  assert.equal((await toggleOnRes.json()).settings.composerHudEnabled, true);
 });
 
 test('install.ps1 (-DryRun & Unicode -TargetDir) and uninstall.ps1 (-PurgeData) work cleanly with zero .lnk tampering', (t) => {
@@ -484,6 +516,9 @@ test('install.ps1 (-DryRun & Unicode -TargetDir) and uninstall.ps1 (-PurgeData) 
     join('dist', 'mcp-app', 'server.mjs'),
     join('sidecars', 'monitor', 'sidecar.json'),
     join('sidecars', 'monitor', 'main.mjs'),
+    join('sidecars', 'monitor', 'composer-hud-client.js'),
+    join('sidecars', 'monitor', 'composer-hud-bridge.mjs'),
+    join('sidecars', 'monitor', 'win32-vote-popup.mjs'),
     join('skills', 'family-control', 'SKILL.md'),
     'LICENSE',
     'PRIVACY.md',

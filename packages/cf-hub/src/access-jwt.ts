@@ -154,6 +154,8 @@ export interface AuthenticatedDashboardMember {
   familyId: string;
   accountBlindId: string;
   role: "admin" | "member";
+  accessPolicy: "authorized" | "restricted" | null;
+  authScope: "cloudflare_access_jwt" | "admin_token" | "owner_key" | "family_key";
   loginHashHex: string;
 }
 
@@ -166,7 +168,11 @@ export type DashboardAuthOutcome =
   | {
       ok: true;
       principal: AuthenticatedDashboardMember | BootstrapAdminCandidate;
-      authMode: "cloudflare_access_jwt" | "admin_token";
+      authMode:
+        | "cloudflare_access_jwt"
+        | "admin_token"
+        | "owner_key"
+        | "family_key";
     }
   | {
       ok: false;
@@ -176,6 +182,8 @@ export type DashboardAuthOutcome =
         | "missing_access_jwt"
         | "admin_token_required"
         | "invalid_admin_token"
+        | "invalid_family_key_proof"
+        | "invalid_owner_key_proof"
         | "invalid_access_jwt"
         | "access_aud_mismatch"
         | "access_jwt_expired"
@@ -221,21 +229,32 @@ export async function authenticateDashboardAccessRequest(
     };
   }
 
+  const jwtAssertion =
+    request.headers.get("Cf-Access-Jwt-Assertion")?.trim() ?? "";
+  const providedAdminToken =
+    request.headers.get("X-Agy-Admin-Token")?.trim() ?? "";
+  const providedOwnerProof =
+    request.headers.get("X-Agy-Owner-Proof")?.trim().toLowerCase() ?? "";
+  const providedFamilyProof =
+    request.headers.get("X-Agy-Family-Proof")?.trim().toLowerCase() ?? "";
+  const providedMemberSession =
+    request.headers.get("X-Agy-Member-Session")?.trim() ?? "";
+
   const accessConfigured = isCloudflareAccessJwtConfigured(env);
   const adminTokenConfigured = isDashboardAdminTokenConfigured(env);
 
-  if (!accessConfigured && !adminTokenConfigured) {
+  if (
+    !accessConfigured &&
+    !adminTokenConfigured &&
+    !providedOwnerProof &&
+    !providedFamilyProof
+  ) {
     return {
       ok: false,
       status: 500,
       errorCode: "server_misconfigured",
     };
   }
-
-  const jwtAssertion =
-    request.headers.get("Cf-Access-Jwt-Assertion")?.trim() ?? "";
-  const providedAdminToken =
-    request.headers.get("X-Agy-Admin-Token")?.trim() ?? "";
 
   // --------------------------------------------------------------------------
   // Mode 1: Cloudflare Access Edge RS256 JWT
@@ -440,6 +459,8 @@ export async function authenticateDashboardAccessRequest(
           familyId: accountRow.family_id,
           accountBlindId: accountRow.account_blind_id,
           role: accountRow.role,
+          accessPolicy: accountRow.access_policy,
+          authScope: "cloudflare_access_jwt",
           loginHashHex,
         },
       };
@@ -519,6 +540,8 @@ export async function authenticateDashboardAccessRequest(
           familyId: directRow.family_id,
           accountBlindId: directRow.account_blind_id,
           role: "admin",
+          accessPolicy: "authorized",
+          authScope: "admin_token",
           loginHashHex,
         },
       };
@@ -542,6 +565,8 @@ export async function authenticateDashboardAccessRequest(
           familyId: existingAdmin.family_id,
           accountBlindId: existingAdmin.account_blind_id,
           role: "admin",
+          accessPolicy: "authorized",
+          authScope: "admin_token",
           loginHashHex,
         },
       };
@@ -569,6 +594,169 @@ export async function authenticateDashboardAccessRequest(
     };
   }
 
+  // --------------------------------------------------------------------------
+  // Mode 3: Owner Master Key Zero-Knowledge Proof (`X-Agy-Owner-Proof`)
+  // --------------------------------------------------------------------------
+  if (providedOwnerProof) {
+    if (!/^[0-9a-f]{64}$/.test(providedOwnerProof)) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "invalid_owner_key_proof",
+      };
+    }
+    const ownerHashBytes = await hmacSha256Bytes(
+      pepper,
+      `v2-owner:${providedOwnerProof}`,
+    );
+    const ownerHashHex = bytesToHex(ownerHashBytes);
+    let keyRow: { family_id: string; owner_auth_hash: string } | null = null;
+    try {
+      keyRow = await env.DB.prepare(
+        `SELECT family_id, owner_auth_hash
+         FROM family_v2_keys
+         WHERE owner_auth_hash = ?
+         LIMIT 1`,
+      )
+        .bind(ownerHashHex)
+        .first<{ family_id: string; owner_auth_hash: string }>();
+    } catch {
+      keyRow = null;
+    }
+
+    if (!keyRow) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "invalid_owner_key_proof",
+      };
+    }
+    const storedBytes = hexToBytes(keyRow.owner_auth_hash);
+    if (!storedBytes || !timingSafeEqualBytes(ownerHashBytes, storedBytes)) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "invalid_owner_key_proof",
+      };
+    }
+
+    const adminRow = await env.DB.prepare(
+      `SELECT account_blind_id
+       FROM family_accounts
+       WHERE family_id = ? AND role = 'admin'
+       ORDER BY updated_at_ms ASC
+       LIMIT 1`,
+    )
+      .bind(keyRow.family_id)
+      .first<{ account_blind_id: string }>();
+
+    return {
+      ok: true,
+      authMode: "owner_key",
+      principal: {
+        kind: "member",
+        familyId: keyRow.family_id,
+        accountBlindId: adminRow?.account_blind_id ?? "",
+        role: "admin",
+        accessPolicy: "authorized",
+        authScope: "owner_key",
+        loginHashHex: ownerHashHex,
+      },
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // Mode 4: Family Shared Key Zero-Knowledge Proof (`X-Agy-Family-Proof`)
+  // --------------------------------------------------------------------------
+  if (providedFamilyProof) {
+    if (!/^[0-9a-f]{64}$/.test(providedFamilyProof)) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "invalid_family_key_proof",
+      };
+    }
+    const memberHashBytes = await hmacSha256Bytes(
+      pepper,
+      `v2-member:${providedFamilyProof}`,
+    );
+    const memberHashHex = bytesToHex(memberHashBytes);
+    let keyRow: { family_id: string; member_auth_hash: string } | null = null;
+    try {
+      keyRow = await env.DB.prepare(
+        `SELECT family_id, member_auth_hash
+         FROM family_v2_keys
+         WHERE member_auth_hash = ?
+         LIMIT 1`,
+      )
+        .bind(memberHashHex)
+        .first<{ family_id: string; member_auth_hash: string }>();
+    } catch {
+      keyRow = null;
+    }
+
+    if (!keyRow) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "invalid_family_key_proof",
+      };
+    }
+    const storedBytes = hexToBytes(keyRow.member_auth_hash);
+    if (!storedBytes || !timingSafeEqualBytes(memberHashBytes, storedBytes)) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "invalid_family_key_proof",
+      };
+    }
+
+    let boundAccountBlindId = "";
+    let boundAccessPolicy: "authorized" | "restricted" | null = null;
+    if (providedMemberSession) {
+      const nowMs = getNowMs(env);
+      const sessHash = await hmacSha256Hex(
+        pepper,
+        `web-sess:${providedMemberSession}`,
+      );
+      try {
+        const sessRow = await env.DB.prepare(
+          `SELECT s.account_blind_id, a.access_policy
+           FROM web_member_sessions s
+           JOIN family_accounts a
+             ON a.family_id = s.family_id AND a.account_blind_id = s.account_blind_id
+           WHERE s.session_hash = ? AND s.family_id = ? AND s.expires_at_ms > ?
+           LIMIT 1`,
+        )
+          .bind(sessHash, keyRow.family_id, nowMs)
+          .first<{
+            account_blind_id: string;
+            access_policy: "authorized" | "restricted";
+          }>();
+        if (sessRow) {
+          boundAccountBlindId = sessRow.account_blind_id;
+          boundAccessPolicy = sessRow.access_policy;
+        }
+      } catch {
+        // Ignore if v2 session table unavailable
+      }
+    }
+
+    return {
+      ok: true,
+      authMode: "family_key",
+      principal: {
+        kind: "member",
+        familyId: keyRow.family_id,
+        accountBlindId: boundAccountBlindId,
+        role: "member",
+        accessPolicy: boundAccessPolicy,
+        authScope: "family_key",
+        loginHashHex: memberHashHex,
+      },
+    };
+  }
+
   return {
     ok: false,
     status: 401,
@@ -585,4 +773,38 @@ export async function computeAccessLoginHashHex(
 ): Promise<string> {
   const bytes = await hmacSha256Bytes(pepper, rawEmail.trim().toLowerCase());
   return bytesToHex(bytes);
+}
+
+export async function computeV2KeyAuthHashHex(
+  pepper: string,
+  kind: "member" | "owner",
+  proofHex: string,
+): Promise<string> {
+  return await hmacSha256Hex(pepper, `v2-${kind}:${proofHex.trim().toLowerCase()}`);
+}
+
+export async function computeMemberPinHashHex(
+  pepper: string,
+  familyId: string,
+  accountBlindId: string,
+  pin: string,
+): Promise<string> {
+  return await hmacSha256Hex(
+    pepper,
+    `v2-pin:${familyId.toLowerCase()}:${accountBlindId.toLowerCase()}:${pin.trim()}`,
+  );
+}
+
+export async function computeWebSessionHashHex(
+  pepper: string,
+  rawSessionToken: string,
+): Promise<string> {
+  return await hmacSha256Hex(pepper, `web-sess:${rawSessionToken.trim()}`);
+}
+
+export async function computeWebHandoffHashHex(
+  pepper: string,
+  rawHandoffToken: string,
+): Promise<string> {
+  return await hmacSha256Hex(pepper, `web-handoff:${rawHandoffToken.trim()}`);
 }

@@ -64,6 +64,26 @@ export const E2eeCiphertextSchema = z
     "Expected v1.<iv_b64url>.<ct_tag_b64url> AES-256-GCM envelope",
   );
 
+/**
+ * s1.<ephPubRaw65_b64url>.<iv12_b64url>.<ct_tag_b64url>
+ * Owner-only ECDH P-256 + HKDF-SHA256 + AES-256-GCM Sealed Box.
+ */
+export const OwnerSealedBlobSchema = z
+  .string()
+  .max(32_768)
+  .regex(
+    /^s1\.[A-Za-z0-9_-]{40,220}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/,
+    "Expected s1.<ephPub_b64url>.<iv_b64url>.<ct_tag_b64url> sealed envelope",
+  );
+
+export const MAX_FAMILY_SEATS = 6;
+export const MAX_CHAT_ROOM_MEMBERS = 6;
+export const MAX_CHAT_MESSAGES_PER_ROOM = 200;
+export const CHAT_RETENTION_MS = 14 * 24 * 60 * 60_000;
+export const GRANT_VOTE_TIMEOUT_MS = 30 * 60_000;
+export const WEB_HANDOFF_TTL_MS = 5 * 60_000;
+export const WEB_MEMBER_SESSION_TTL_MS = 12 * 60 * 60_000;
+
 export const PricingStatusSchema = z.enum(["priced", "provisional_priced"]);
 export const WorkloadKindSchema = z.enum([
   "interactive",
@@ -124,6 +144,11 @@ const FORBIDDEN_WIRE_KEYS = new Set([
   "activeaccountmode",
   "familypasskey",
   "passkey",
+  "ownerkey",
+  "ownermasterkey",
+  "adminprivatekey",
+  "contextcategories",
+  "localsessiontelemetry",
 ]);
 
 export function findForbiddenWireKey(
@@ -280,6 +305,17 @@ export const RollupBreakdownUpdateSchema = z
   })
   .strict();
 
+export const OwnerSealedModelItemSchema = z
+  .object({
+    scopeType: z.enum(["window", "daily"]),
+    scopeKey: z.string().min(1).max(64),
+    bucketId: BucketIdSchema,
+    sealedModelBlob: OwnerSealedBlobSchema,
+  })
+  .strict();
+
+export type OwnerSealedModelItem = z.infer<typeof OwnerSealedModelItemSchema>;
+
 export const SyncPulseRequestSchema = z
   .object({
     schemaVersion: z.literal(2),
@@ -290,10 +326,80 @@ export const SyncPulseRequestSchema = z
     leaseAction: LeaseActionSchema.optional(),
     eventsBatch: z.array(OutboundUsageEventSchema).max(200).default([]),
     rollupBreakdowns: z.array(RollupBreakdownUpdateSchema).max(32).optional(),
+    ownerSealedModelBlobs: z.array(OwnerSealedModelItemSchema).max(32).optional(),
   })
   .strict();
 
 export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
+
+export interface ReconciliationBucketStatus {
+  bucketId: string;
+  officialUsedPct: number;
+  reportedTotalUsedPct: number;
+  unattributedGapPct: number;
+  ghostDropPct: number;
+  status:
+    | "reconciled"
+    | "minor_drift"
+    | "alert_unattributed"
+    | "alert_ghost_drop";
+  suspectCount: number;
+}
+
+export interface PendingGrantSummary {
+  grantId: string;
+  accountBlindId: string;
+  bucketId: string;
+  windowResetAtMs: number;
+  extraPpm: number;
+  status: "pending" | "approved" | "rejected" | "expired";
+  e2eeReasonBlob: string | null;
+  approveCount: number;
+  rejectCount: number;
+  requiredApprovals: number;
+  eligibleVoterCount: number;
+  myVote?: "approve" | "reject" | null;
+  expiresAtMs?: number | null;
+  createdAtMs: number;
+}
+
+export const AgentGrantVoteRequestSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    grantId: UuidLikeSchema,
+    voterAccountBlindId: Hex64Schema,
+    vote: z.enum(["approve", "reject"]),
+  })
+  .strict();
+
+export const AgentChatRoomCreateSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    roomId: UuidLikeSchema,
+    creatorAccountBlindId: Hex64Schema,
+    e2eeRoomNameBlob: E2eeCiphertextSchema,
+    memberAccountBlindIds: z.array(Hex64Schema).min(1).max(MAX_CHAT_ROOM_MEMBERS),
+  })
+  .strict();
+
+export const AgentChatMessageCreateSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    roomId: UuidLikeSchema,
+    msgId: UuidLikeSchema,
+    senderAccountBlindId: Hex64Schema,
+    msgKind: z.enum(["text", "quota_card", "grant_ref"]).default("text"),
+    e2eeBodyBlob: E2eeCiphertextSchema,
+    sentAtMs: z.number().int().min(0),
+  })
+  .strict();
+
+export const AgentWebHandoffRequestSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    accountBlindId: Hex64Schema,
+  })
+  .strict();
 
 export interface MyBucketBudgetView {
   bucketId: string;
@@ -337,6 +443,10 @@ export type SyncPulseResponse =
       };
       myBucketBudgets: MyBucketBudgetView[];
       peerActiveLeases: PeerActiveLeaseView[];
+      adminPublicKeySpkiB64?: string | null;
+      reconciliation?: ReconciliationBucketStatus[];
+      pendingGrants?: PendingGrantSummary[];
+      unreadChatCount?: number;
     };
 
 // ============================================================================
@@ -414,10 +524,76 @@ export const DashboardGrantDecisionSchema = z
   })
   .strict();
 
+export const DashboardGrantVoteSchema = z
+  .object({
+    op: z.literal("vote"),
+    grantId: UuidLikeSchema,
+    vote: z.enum(["approve", "reject"]),
+  })
+  .strict();
+
 export const DashboardGrantActionSchema = z.discriminatedUnion("op", [
   DashboardGrantCreateSchema,
   DashboardGrantDecisionSchema,
+  DashboardGrantVoteSchema,
 ]);
+
+export const DashboardV2KeysSetupSchema = z
+  .object({
+    memberAuthProofHex: Hex64Schema,
+    ownerAuthProofHex: Hex64Schema,
+    adminPublicKeySpkiB64: z.string().min(32).max(512),
+    wrappedAdminPrivateKeyBlob: E2eeCiphertextSchema,
+    wrappedFamilyKeyForOwnerBlob: E2eeCiphertextSchema,
+    keyVersion: z.number().int().min(1).max(1000).default(1),
+  })
+  .strict();
+
+export const DashboardMemberPinSetSchema = z
+  .object({
+    accountBlindId: Hex64Schema,
+    memberPin: z.string().regex(/^\d{6}$/, "Expected 6-digit numeric PIN"),
+  })
+  .strict();
+
+export const DashboardSeatClaimSchema = z
+  .object({
+    accountBlindId: Hex64Schema,
+    memberPin: z.string().regex(/^\d{6}$/, "Expected 6-digit numeric PIN"),
+  })
+  .strict();
+
+export const DashboardHandoffRedeemSchema = z
+  .object({
+    handoffToken: z.string().min(16).max(256),
+  })
+  .strict();
+
+export const DashboardChatRoomCreateSchema = z
+  .object({
+    roomId: UuidLikeSchema.optional(),
+    e2eeRoomNameBlob: E2eeCiphertextSchema,
+    memberAccountBlindIds: z.array(Hex64Schema).min(1).max(MAX_CHAT_ROOM_MEMBERS),
+    isDefaultFamilyRoom: z.boolean().optional(),
+  })
+  .strict();
+
+export const DashboardChatRoomMembersUpdateSchema = z
+  .object({
+    roomId: UuidLikeSchema,
+    op: z.enum(["add", "remove"]),
+    accountBlindId: Hex64Schema,
+  })
+  .strict();
+
+export const DashboardChatMessageCreateSchema = z
+  .object({
+    roomId: UuidLikeSchema,
+    msgId: UuidLikeSchema.optional(),
+    msgKind: z.enum(["text", "quota_card", "grant_ref"]).default("text"),
+    e2eeBodyBlob: E2eeCiphertextSchema,
+  })
+  .strict();
 
 // ============================================================================
 // Pure WebCrypto Encoding & Constant-Time Primitives (Workers + Node 24)

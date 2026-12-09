@@ -4,14 +4,21 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  deriveLocalProfileKey,
+  encodeGenMetadataBlob,
+  readLocalAccountProfiles,
+  upsertLocalAccountProfile,
+} from "@agy-family-control/core";
 import type { QuotaStateSnapshot } from "@agy-family-control/core/src/schemas.ts";
 
 import {
@@ -75,7 +82,7 @@ function buildSnapshot(overrides: Partial<QuotaStateSnapshot> = {}): QuotaStateS
     confirmedAccountFingerprint: SAMPLE_BLIND_ID,
     pendingSwitch: false,
     zeroCreditBurnEnabled: true,
-    economyAutopilotEnabled: true,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: 150_000,
     economyTargetModel: "gemini-2.5-pro",
     swarmPreflightMinRemainingPpm: 200_000,
@@ -83,13 +90,18 @@ function buildSnapshot(overrides: Partial<QuotaStateSnapshot> = {}): QuotaStateS
     sprintWarn95Ppm: 950_000,
     hardBlock100Ppm: 1_000_000,
     runawayLoopHardCapPpm: 1_050_000,
+    composerHudEnabled: true,
+    composerLocalStatsEnabled: true,
+    composerCoexistCompact: true,
+    sidebarAccountSwitcherEnabled: true,
+    votePopupEnabled: true,
     credits: {
       userTierId: "pro",
       userTierName: "Pro",
       availablePromptCredits: 500,
-      availableFlowCredits: 250,
+      availableFlowCredits: null,
       monthlyPromptCredits: 500,
-      monthlyFlowCredits: 250,
+      monthlyFlowCredits: null,
     },
     buckets: [
       {
@@ -357,13 +369,12 @@ test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or add
   assertStrictProtoJsonKeys(oldNoEco);
   assert.deepEqual(oldNoEco, {});
 
-  // Case B: lsVersion 2.35.0 with economy steering active -> plain systemMessage WITHOUT metadata
+  // Case B: lsVersion 2.35.0 never injects auto-downgrade or user_markdown metadata
   fs.writeFileSync(
     path.join(sandbox, "quota-state.json"),
     JSON.stringify(
       buildSnapshot({
         lsVersion: "2.35.0",
-        economyAutopilotEnabled: true,
         myBucketBudgets: sprintBudget,
       }),
     ),
@@ -380,21 +391,18 @@ test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or add
     nowMs: NOW_MS,
   });
   assertStrictProtoJsonKeys(oldWithEco);
-  assert.equal(oldWithEco.injectSteps?.length, 1);
-  assert.equal(oldWithEco.injectSteps?.[0]?.systemMessage?.metadata, undefined);
-  assert.ok((oldWithEco.injectSteps?.[0]?.systemMessage?.systemMessage ?? "").includes("Quota Guard"));
+  assert.deepEqual(oldWithEco, {});
 
-  // Case C: lsVersion 2.38.0 -> emits metadata.user_markdown (with empty systemMessage when economy off)
+  // Case C: lsVersion 2.38.0 -> emits 0-Token metadata.user_markdown (L4/L5 alert) with empty systemMessage
   fs.writeFileSync(
     path.join(sandbox, "quota-state.json"),
     JSON.stringify(
       buildSnapshot({
         lsVersion: "2.38.0",
-        economyAutopilotEnabled: false,
         myBucketBudgets: [
           {
             ...sprintBudget[0]!,
-            myUsedPpm: 210_000, // 84% -> warn_80_advisory (no forced sprint steering)
+            myUsedPpm: 210_000, // 84% -> L5 critical alert
           },
         ],
       }),
@@ -515,7 +523,7 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
     nowMs: NOW_MS,
   });
   assert.equal(creditLockOut.terminationBehavior, "terminate");
-  assert.ok(creditLockOut.injectSteps?.[0]?.errorMessage?.userMessage.includes("Zero-Credit-Burn"));
+  assert.ok(creditLockOut.injectSteps?.[0]?.errorMessage?.userMessage.includes("免费池见底保护"));
 
   fs.writeFileSync(
     path.join(dataDir, "quota-state.json"),
@@ -553,13 +561,12 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
   assert.equal(swarmPreflightOut.terminationBehavior, "terminate");
   assert.ok(swarmPreflightOut.injectSteps?.[0]?.errorMessage?.userMessage.includes("/swarm"));
 
-  // 3. Per-conversation debounce in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`
+  // 3. Per-conversation debounce across L4 (72%) -> L5 (96.8%) in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`
   const convId = "33333333-4444-4555-8666-777777777774";
   fs.writeFileSync(
     path.join(dataDir, "quota-state.json"),
     JSON.stringify(
       buildSnapshot({
-        economyAutopilotEnabled: false,
         myBucketBudgets: [
           {
             bucketId: "3p-5h",
@@ -567,7 +574,7 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
             allocatedPpm: 250_000,
             burstMaxPpm: 250_000,
             approvedExtraPpm: 0,
-            myUsedPpm: 210_000, // 84% -> warn_80
+            myUsedPpm: 180_000, // 72% -> L4 Warning
             poolOfficialRemainingPpm: 500_000,
             elasticFrozen: false,
             hardBlockEnabled: true,
@@ -578,31 +585,30 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
     "utf8",
   );
 
-  const firstWarn80 = await executeHookEvent({
+  const firstWarnL4 = await executeHookEvent({
     eventName: "PreInvocation",
     input: { conversationId: convId, invocationNum: 0, modelName: "claude-opus-4-6", artifactDirectoryPath: artifactDir },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
   });
-  assert.equal(firstWarn80.injectSteps?.length, 1);
+  assert.equal(firstWarnL4.injectSteps?.length, 1);
 
   const notifiedFile = path.join(artifactDir, "scratch", ".agy-fc-notified.json");
   assert.equal(fs.existsSync(notifiedFile), true, "Expected scratch/.agy-fc-notified.json to be written");
 
-  const secondWarn80 = await executeHookEvent({
+  const secondWarnL4 = await executeHookEvent({
     eventName: "PreInvocation",
     input: { conversationId: convId, invocationNum: 0, modelName: "claude-opus-4-6", artifactDirectoryPath: artifactDir },
     pluginDataDir: dataDir,
     nowMs: NOW_MS + 1_000,
   });
-  assert.deepEqual(secondWarn80, {}, "Same threshold band in same conversation must be debounced");
+  assert.deepEqual(secondWarnL4, {}, "Same threshold band in same conversation must be debounced");
 
-  // Escalate to 96% -> warn_95 fires ONCE
+  // Escalate to 96.8% -> L5 fires ONCE
   fs.writeFileSync(
     path.join(dataDir, "quota-state.json"),
     JSON.stringify(
       buildSnapshot({
-        economyAutopilotEnabled: false,
         myBucketBudgets: [
           {
             bucketId: "3p-5h",
@@ -610,7 +616,7 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
             allocatedPpm: 250_000,
             burstMaxPpm: 250_000,
             approvedExtraPpm: 0,
-            myUsedPpm: 242_000, // 96.8% -> warn_95
+            myUsedPpm: 242_000, // 96.8% -> L5 Critical
             poolOfficialRemainingPpm: 500_000,
             elasticFrozen: false,
             hardBlockEnabled: true,
@@ -620,18 +626,18 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
     ),
     "utf8",
   );
-  const firstWarn95 = await executeHookEvent({
+  const firstWarnL5 = await executeHookEvent({
     eventName: "PreInvocation",
     input: { conversationId: convId, invocationNum: 0, modelName: "claude-opus-4-6", artifactDirectoryPath: artifactDir },
     pluginDataDir: dataDir,
     nowMs: NOW_MS + 2_000,
   });
   assert.ok(
-    firstWarn95.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown.includes("96.8%"),
-    "Escalating from 80% band to 95% band must fire sprint warning once",
+    firstWarnL5.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown.includes("96.8%"),
+    "Escalating from L4 band to L5 band must fire critical alert once",
   );
 
-  // Drop back to healthy 20% -> clears debounce record
+  // Drop back to healthy L2 -> clears debounce record
   fs.writeFileSync(
     path.join(dataDir, "quota-state.json"),
     JSON.stringify(buildSnapshot()),
@@ -648,18 +654,15 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
   assert.equal(clearedStore[convId], undefined, "Expected debounce entry to clear once condition recovers");
 });
 
-test("PreToolUse (`swarm|invoke_subagent|run_workflow`) `overwrite` auto-downgrade & `ask` fan-out confirmation", async (t) => {
+test("PreToolUse (`swarm|invoke_subagent|run_workflow`) NEVER auto-downgrades model; emits usage alert `ask` only", async (t) => {
   const dataDir = makeTempSandbox("agy-fc-hook-pretool-");
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
-  // 1. Economy Autopilot `overwrite` downgrade when 3p-5h <= 15% and gemini-5h is abundant (92%)
+  // 1. Even when 3p-5h is 12% and gemini-5h is 92%, v2.0 MUST NOT overwrite model (asks confirmation instead!)
   fs.writeFileSync(
     path.join(dataDir, "quota-state.json"),
     JSON.stringify(
       buildSnapshot({
-        economyAutopilotEnabled: true,
-        economyAutoActivateBelowPpm: 150_000,
-        economyTargetModel: "gemini-2.5-pro",
         buckets: [
           {
             bucketId: "3p-5h",
@@ -692,7 +695,7 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) `overwrite` auto-downgra
     "utf8",
   );
 
-  const overwriteOut = await executeHookEvent({
+  const noOverwriteOut = await executeHookEvent({
     eventName: "PreToolUse",
     input: {
       conversationId: "44444444-5555-4666-8777-888888888881",
@@ -711,13 +714,10 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) `overwrite` auto-downgra
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
   });
-  assertStrictProtoJsonKeys(overwriteOut);
-  assert.deepEqual(overwriteOut, {
-    decision: "allow",
-    overwrite: {
-      model: "gemini-2.5-pro",
-    },
-  });
+  assertStrictProtoJsonKeys(noOverwriteOut);
+  assert.equal(noOverwriteOut.overwrite, undefined, "v2.0 must NEVER auto-downgrade model via overwrite");
+  assert.equal(noOverwriteOut.decision, "ask");
+  assert.ok((noOverwriteOut.reason ?? "").includes("绝不自动降档"));
 
   // Read-only swarm `status` call, missing state, corrupt state, and personal_bypass MUST all emit explicit `decision: "allow"`
   const statusOut = await executeHookEvent({
@@ -855,8 +855,16 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
   assertStrictProtoJsonKeys(sessionOut);
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0]?.reason, "session_start");
+  const sessionMarkdown =
+    sessionOut.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
   assert.ok(
-    sessionOut.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown.includes("3p-5h"),
+    sessionMarkdown.includes("Claude / GPT 第三方模型 · 5小时限额"),
+    `Expected readable bilingual bucket title in SessionStart markdown, got: ${sessionMarkdown}`,
+  );
+  assert.equal(
+    sessionMarkdown.includes("3p-5h"),
+    false,
+    `Raw bucket ID 3p-5h must not appear in user-visible markdown: ${sessionMarkdown}`,
   );
 
   // 2. PostInvocation: normal invocationNum < 10 returns `{}`, runaway invocationNum >= 10 piercing 105% terminates!
@@ -1049,4 +1057,233 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
     true,
     "Bundled sync-detached.mjs CLI subprocess must create quota-state.json",
   );
+});
+
+test("v0.3.0 hooks emit readable bucket titles + dual reset times and expose sync-detached bridge actions", async (t) => {
+  const sandbox = makeTempSandbox("agy-fc-v030-hooks-");
+  const dataDir = path.join(sandbox, "plugin-data");
+  const homeDir = path.join(sandbox, "home");
+  const appDataDir = path.join(sandbox, "appdata");
+  const convDir = path.join(homeDir, ".gemini", "antigravity", "conversations");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(convDir, { recursive: true });
+  fs.mkdirSync(path.join(appDataDir, "Antigravity"), { recursive: true });
+  t.after(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+
+  // 1. PreInvocation warning uses readable bucket label + dual reset time (contains HH:mm) with zero raw IDs
+  fs.writeFileSync(
+    path.join(dataDir, "quota-state.json"),
+    JSON.stringify(
+      buildSnapshot({
+        myBucketBudgets: [
+          {
+            bucketId: "3p-5h",
+            windowResetAtMs: RESET_5H_MS,
+            allocatedPpm: 250_000,
+            burstMaxPpm: 250_000,
+            approvedExtraPpm: 0,
+            myUsedPpm: 215_000, // 86% -> L5
+            poolOfficialRemainingPpm: 500_000,
+            elasticFrozen: false,
+            hardBlockEnabled: true,
+          },
+        ],
+      }),
+    ),
+    "utf8",
+  );
+  const warnOut = await executeHookEvent({
+    eventName: "PreInvocation",
+    input: {
+      conversationId: "66666666-7777-4888-8999-000000000001",
+      invocationNum: 0,
+      modelName: "claude-opus-4-6",
+    },
+    pluginDataDir: dataDir,
+    nowMs: NOW_MS,
+  });
+  const warnMd = warnOut.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
+  assert.ok(warnMd.includes("Claude / GPT 第三方模型 · 5小时限额"));
+  assert.equal(warnMd.includes("3p-5h"), false);
+  assert.match(warnMd, /\d{2}:\d{2}/, "Expected exact clock reset time in dual reset formatting");
+
+  // 2. Seed two local profiles & exercise set-account-alias / remove-account-profile / switch-preflight via bundled CLI
+  const profilesPath = path.join(dataDir, "account-profiles.json");
+  const activeKey = deriveLocalProfileKey("active@example.com");
+  const inactiveKey = deriveLocalProfileKey("backup@example.org");
+  upsertLocalAccountProfile(profilesPath, { email: "backup@example.org", buckets: [] }, NOW_MS);
+  upsertLocalAccountProfile(profilesPath, { email: "active@example.com", buckets: [] }, NOW_MS + 1_000);
+
+  const baseEnv = {
+    ...process.env,
+    PLUGIN_DATA: dataDir,
+    USERPROFILE: homeDir,
+    APPDATA: appDataDir,
+    ANTIGRAVITY_LS_ADDRESS: "",
+    ANTIGRAVITY_CSRF_TOKEN: "",
+  };
+
+  const aliasRes = spawnSync(
+    process.execPath,
+    [BUNDLED_SYNC_DETACHED, "--action", "set-account-alias", inactiveKey, "  Backup Slot  "],
+    { cwd: REPO_ROOT, encoding: "utf8", shell: false, windowsHide: true, env: baseEnv },
+  );
+  assert.equal(aliasRes.status, 0);
+  assert.equal(JSON.parse(aliasRes.stdout.trim()).ok, true);
+  assert.equal(
+    readLocalAccountProfiles(profilesPath).profiles.find((p) => p.profileKey === inactiveKey)?.alias,
+    "Backup Slot",
+  );
+
+  // Removing active profile is refused cleanly
+  const removeActiveRes = spawnSync(
+    process.execPath,
+    [BUNDLED_SYNC_DETACHED, "--action", "remove-account-profile", activeKey],
+    { cwd: REPO_ROOT, encoding: "utf8", shell: false, windowsHide: true, env: baseEnv },
+  );
+  assert.equal(removeActiveRes.status, 0);
+  assert.equal(JSON.parse(removeActiveRes.stdout.trim()).ok, false);
+  assert.equal(readLocalAccountProfiles(profilesPath).profiles.length, 2);
+
+  // Removing inactive profile succeeds
+  const removeInactiveRes = spawnSync(
+    process.execPath,
+    [BUNDLED_SYNC_DETACHED, "--action", "remove-account-profile", inactiveKey],
+    { cwd: REPO_ROOT, encoding: "utf8", shell: false, windowsHide: true, env: baseEnv },
+  );
+  assert.equal(removeInactiveRes.status, 0);
+  assert.equal(JSON.parse(removeInactiveRes.stdout.trim()).ok, true);
+  assert.equal(readLocalAccountProfiles(profilesPath).profiles.length, 1);
+
+  // switch-preflight writes switch-preflight.json atomically with checkedAtMs
+  const preflightRes = spawnSync(
+    process.execPath,
+    [BUNDLED_SYNC_DETACHED, "--action", "switch-preflight"],
+    { cwd: REPO_ROOT, encoding: "utf8", shell: false, windowsHide: true, env: baseEnv },
+  );
+  assert.equal(preflightRes.status, 0);
+  const preflightFile = path.join(dataDir, "switch-preflight.json");
+  assert.equal(fs.existsSync(preflightFile), true);
+  const preflightJson = JSON.parse(fs.readFileSync(preflightFile, "utf8")) as {
+    safeToSwitch: boolean;
+    checkedAtMs: number;
+  };
+  assert.equal(preflightJson.safeToSwitch, true);
+  assert.equal(typeof preflightJson.checkedAtMs, "number");
+
+  // 3. refresh-telemetry writes local-session-telemetry.json (with byConversation) & refreshes account-profiles.json from LS RPC
+  const convId = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
+  const convDb = new DatabaseSync(path.join(convDir, `${convId}.db`), { open: true });
+  convDb.exec(`
+    CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);
+    CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);
+  `);
+  const blob = encodeGenMetadataBlob({ baseModel: "gemini-4-neon", tieredModel: "gemini-4-neon" });
+  convDb.prepare("INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)").run(1, blob, blob.byteLength);
+  convDb.prepare("INSERT INTO steps (idx, step_type, metadata) VALUES (?, ?, ?)").run(1, 1, null);
+  convDb.close();
+
+  fs.writeFileSync(
+    path.join(appDataDir, "Antigravity", "app_storage.json"),
+    JSON.stringify({ "agy.onboarding.lastLoginUsername": "synced@example.com" }),
+    "utf8",
+  );
+
+  const mockLs = http.createServer((req, res) => {
+    if (req.url === "/healthz") {
+      res.writeHead(200);
+      res.end("ok");
+      return;
+    }
+    if (req.url?.endsWith("/GetUserStatus")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          userStatus: {
+            name: "Synced Dev",
+            email: "synced@example.com",
+            userTier: { id: "pro", name: "Pro" },
+          },
+        }),
+      );
+      return;
+    }
+    if (req.url?.endsWith("/RetrieveUserQuotaSummary")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          response: {
+            groups: [
+              {
+                groupName: "Gemini",
+                buckets: [
+                  { bucketId: "gemini-5h", window: "5h", remainingFraction: 0.85 },
+                  { bucketId: "flow-monthly", window: "30d", remainingFraction: 0.5 },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => mockLs.listen(0, "127.0.0.1", () => resolve()));
+  t.after(() => mockLs.close());
+  const addr = mockLs.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+
+  const refreshRes = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        [BUNDLED_SYNC_DETACHED, "--action", "refresh-telemetry"],
+        {
+          cwd: REPO_ROOT,
+          shell: false,
+          windowsHide: true,
+          env: {
+            ...baseEnv,
+            ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${port}`,
+            ANTIGRAVITY_CSRF_TOKEN: "mock-csrf-v030",
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d: Buffer) => {
+        stdout += d.toString("utf8");
+      });
+      child.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString("utf8");
+      });
+      child.on("error", reject);
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+    },
+  );
+  assert.equal(refreshRes.status, 0, `refresh-telemetry failed: ${refreshRes.stderr}`);
+  const refreshJson = JSON.parse(refreshRes.stdout.trim()) as {
+    ok: boolean;
+    conversationCount: number;
+    profileUpdated: boolean;
+  };
+  assert.equal(refreshJson.ok, true);
+  assert.equal(refreshJson.conversationCount, 1);
+  assert.equal(refreshJson.profileUpdated, true);
+
+  const telFile = JSON.parse(
+    fs.readFileSync(path.join(dataDir, "local-session-telemetry.json"), "utf8"),
+  ) as { conversationId: string; byConversation?: Record<string, { actualModel: string }> };
+  assert.equal(telFile.conversationId, convId);
+  assert.equal(telFile.byConversation?.[convId]?.actualModel, "gemini-4-neon");
+
+  const updatedProfiles = readLocalAccountProfiles(profilesPath);
+  const syncedKey = deriveLocalProfileKey("synced@example.com");
+  assert.equal(updatedProfiles.activeProfileKey, syncedKey);
+  const syncedProfile = updatedProfiles.profiles.find((p) => p.profileKey === syncedKey);
+  assert.equal(syncedProfile?.buckets.length, 1);
+  assert.equal(syncedProfile?.buckets[0]?.bucketId, "gemini-5h");
 });

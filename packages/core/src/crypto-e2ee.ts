@@ -40,7 +40,8 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
-  return new Uint8Array(Buffer.from(b64, "base64"));
+  const std = b64.trim().replace(/-/g, "+").replace(/_/g, "/");
+  return new Uint8Array(Buffer.from(std, "base64"));
 }
 
 /**
@@ -115,6 +116,10 @@ export interface DerivedFamilyKeys {
   readonly kE2ee: webcrypto.CryptoKey;
   /** HMAC-SHA256 key for `device_pseudonym_key` derivation (`info = "agy-fc/v1/session-domain"`). */
   readonly kSess: webcrypto.CryptoKey;
+  /** Deterministic 64-hex Web login proof derived locally from Family Key (`info = "agy-fc/v2/member-web-auth"`). Raw passkey never leaves device! */
+  readonly memberAuthProofHex: string;
+  /** HMAC-SHA256 base key for E2EE family group chat rooms (`info = "agy-fc/v2/family-chat"`). */
+  readonly kChatBase: webcrypto.CryptoKey;
   zeroizeMasterKey(): void;
 }
 
@@ -140,7 +145,7 @@ export async function deriveSubkeysFromMasterKey(
     ["deriveBits", "deriveKey"],
   );
 
-  const [kBlind, kE2ee, kSess] = await Promise.all([
+  const [kBlind, kE2ee, kSess, memberAuthBits, kChatBase] = await Promise.all([
     subtle.deriveKey(
       {
         name: "HKDF",
@@ -177,7 +182,31 @@ export async function deriveSubkeysFromMasterKey(
       false,
       ["sign", "verify"],
     ),
+    subtle.deriveBits(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt,
+        info: textEncoder.encode("agy-fc/v2/member-web-auth"),
+      },
+      hkdfBaseKey,
+      256,
+    ),
+    subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt,
+        info: textEncoder.encode("agy-fc/v2/family-chat"),
+      },
+      hkdfBaseKey,
+      { name: "HMAC", hash: "SHA-256", length: 256 },
+      false,
+      ["sign"],
+    ),
   ]);
+
+  const memberAuthProofHex = bytesToHex(new Uint8Array(memberAuthBits));
 
   return {
     familyId: normalizedFamilyId,
@@ -185,6 +214,8 @@ export async function deriveSubkeysFromMasterKey(
     kBlind,
     kE2ee,
     kSess,
+    memberAuthProofHex,
+    kChatBase,
     zeroizeMasterKey() {
       zeroizeBytes(masterCopy);
     },
@@ -392,6 +423,26 @@ export type E2eeAadContext =
       grantId: string;
       accountBlindId: string;
       windowResetAtMs: number;
+    }
+  | {
+      familyId: string;
+      recordType: "chat_room_name";
+      roomId: string;
+      keyVersion: number;
+    }
+  | {
+      familyId: string;
+      recordType: "chat_msg";
+      roomId: string;
+      msgId: string;
+      sentAtMs: number;
+    }
+  | {
+      familyId: string;
+      recordType: "owner_model_summary";
+      accountBlindId: string;
+      bucketId: string;
+      scopeKey: string;
     };
 
 export function resolveAadComponents(ctx: E2eeAadContext): {
@@ -443,6 +494,27 @@ export function resolveAadComponents(ctx: E2eeAadContext): {
         recordType: ctx.recordType,
         subjectId: `${ctx.grantId.toLowerCase()}:${ctx.accountBlindId.toLowerCase()}`,
         timeScope: String(ctx.windowResetAtMs),
+      };
+    case "chat_room_name":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: ctx.roomId.toLowerCase(),
+        timeScope: String(ctx.keyVersion),
+      };
+    case "chat_msg":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}`,
+        timeScope: String(ctx.sentAtMs),
+      };
+    case "owner_model_summary":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
+        timeScope: ctx.scopeKey,
       };
   }
 }
@@ -751,5 +823,348 @@ export async function verifyCanonicalRequest(params: {
     return { valid: true, canonicalString, bodySha256Hex };
   } catch {
     return { valid: false, reason: "invalid_signature" };
+  }
+}
+
+// ============================================================================
+// Layer 5 (v2.0): Dual-Key Owner Master Key + ECDH P-256 Sealed-Box E2EE
+// Guarantees mathematically that ONLY the Family Owner (holding Owner Master Key)
+// can decrypt per-account model usage; neither Cloudflare nor regular members can!
+// ============================================================================
+
+export function generateOwnerMasterKey(): string {
+  const entropy = new Uint8Array(32);
+  webcrypto.getRandomValues(entropy);
+  const encoded = bytesToBase64Url(entropy);
+  zeroizeBytes(entropy);
+  return `agy-own-v2-${encoded}`;
+}
+
+export interface DerivedOwnerKeys {
+  readonly familyId: string;
+  readonly ownerAuthProofHex: string;
+  readonly kOwnerWrap: webcrypto.CryptoKey;
+}
+
+export async function deriveOwnerKeys(
+  ownerMasterKey: string,
+  familyId: string,
+  iterations: number = PBKDF2_ITERATIONS,
+): Promise<DerivedOwnerKeys> {
+  const trimmed = ownerMasterKey.trim();
+  if (trimmed.length < 12) {
+    throw new Error("Owner Master Key must be at least 12 characters");
+  }
+  const normalizedFamilyId = familyId.trim().toLowerCase();
+  const salt = await sha256Bytes(`agy-fc-owner-salt-v2:${normalizedFamilyId}`);
+  const keyBytes = textEncoder.encode(trimmed);
+
+  try {
+    const baseKey = await subtle.importKey("raw", keyBytes, "PBKDF2", false, [
+      "deriveBits",
+    ]);
+    const masterBits = await subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+      baseKey,
+      256,
+    );
+    const masterRaw = new Uint8Array(masterBits);
+    try {
+      const hkdfKey = await subtle.importKey(
+        "raw",
+        masterRaw,
+        "HKDF",
+        false,
+        ["deriveBits", "deriveKey"],
+      );
+      const [authBits, kOwnerWrap] = await Promise.all([
+        subtle.deriveBits(
+          {
+            name: "HKDF",
+            hash: "SHA-256",
+            salt,
+            info: textEncoder.encode("agy-fc/v2/owner-web-auth"),
+          },
+          hkdfKey,
+          256,
+        ),
+        subtle.deriveKey(
+          {
+            name: "HKDF",
+            hash: "SHA-256",
+            salt,
+            info: textEncoder.encode("agy-fc/v2/owner-wrap"),
+          },
+          hkdfKey,
+          { name: "AES-GCM", length: 256 },
+          false,
+          ["encrypt", "decrypt"],
+        ),
+      ]);
+      return {
+        familyId: normalizedFamilyId,
+        ownerAuthProofHex: bytesToHex(new Uint8Array(authBits)),
+        kOwnerWrap,
+      };
+    } finally {
+      zeroizeBytes(masterRaw);
+    }
+  } finally {
+    zeroizeBytes(keyBytes);
+  }
+}
+
+export interface GeneratedOwnerAsymmetricKeyPair {
+  readonly publicKeySpkiB64: string;
+  readonly privateKeyPkcs8Bytes: Uint8Array;
+  readonly publicKey: webcrypto.CryptoKey;
+  readonly privateKey: webcrypto.CryptoKey;
+  zeroizePrivateKey(): void;
+}
+
+export async function generateOwnerAsymmetricKeyPair(): Promise<GeneratedOwnerAsymmetricKeyPair> {
+  const kp = (await subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  )) as webcrypto.CryptoKeyPair;
+
+  const [spkiBuf, pkcs8Buf] = await Promise.all([
+    subtle.exportKey("spki", kp.publicKey),
+    subtle.exportKey("pkcs8", kp.privateKey),
+  ]);
+  const pkcs8Bytes = new Uint8Array(pkcs8Buf);
+  return {
+    publicKeySpkiB64: bytesToBase64(new Uint8Array(spkiBuf)),
+    privateKeyPkcs8Bytes: pkcs8Bytes,
+    publicKey: kp.publicKey,
+    privateKey: kp.privateKey,
+    zeroizePrivateKey() {
+      zeroizeBytes(pkcs8Bytes);
+    },
+  };
+}
+
+export async function wrapSecretWithOwnerKey(
+  kOwnerWrap: webcrypto.CryptoKey,
+  plaintextObj: unknown,
+  purpose: "owner_ecdh_priv" | "owner_family_key",
+  familyId: string,
+): Promise<string> {
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const aad = textEncoder.encode(
+    `agy-fc-owner-wrap-v2|${familyId.trim().toLowerCase()}|${purpose}`,
+  );
+  const plain = textEncoder.encode(JSON.stringify(plaintextObj));
+  try {
+    const ct = await subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+      kOwnerWrap,
+      plain,
+    );
+    return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ct))}`;
+  } finally {
+    zeroizeBytes(plain);
+  }
+}
+
+export async function unwrapSecretWithOwnerKey<T = unknown>(
+  kOwnerWrap: webcrypto.CryptoKey,
+  wrappedBlob: string,
+  purpose: "owner_ecdh_priv" | "owner_family_key",
+  familyId: string,
+): Promise<T> {
+  const parts = wrappedBlob.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") {
+    throw new Error("Malformed wrapped owner secret blob");
+  }
+  const iv = base64UrlToBytes(parts[1]!);
+  const ct = base64UrlToBytes(parts[2]!);
+  const aad = textEncoder.encode(
+    `agy-fc-owner-wrap-v2|${familyId.trim().toLowerCase()}|${purpose}`,
+  );
+  const plainBuf = await subtle.decrypt(
+    { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+    kOwnerWrap,
+    ct,
+  );
+  const plain = new Uint8Array(plainBuf);
+  try {
+    return JSON.parse(textDecoder.decode(plain)) as T;
+  } finally {
+    zeroizeBytes(plain);
+  }
+}
+
+/**
+ * Seals a JSON payload to the Family Owner's ECDH P-256 public key (`s1.<ephemSpkiB64Url>.<ivB64Url>.<ctTagB64Url>`).
+ * Even members holding Family Passkey CANNOT decrypt this ciphertext!
+ */
+export async function sealForOwnerPublicKey(
+  ownerPublicKeySpkiB64: string,
+  payload: unknown,
+  aadContext: E2eeAadContext,
+): Promise<string> {
+  const ownerPubBytes = base64ToBytes(ownerPublicKeySpkiB64.trim());
+  const ownerPubKey = await subtle.importKey(
+    "spki",
+    ownerPubBytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+
+  const ephemeral = (await subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  )) as webcrypto.CryptoKeyPair;
+
+  const ephemSpkiBytes = new Uint8Array(
+    await subtle.exportKey("spki", ephemeral.publicKey),
+  );
+  const sharedBits = new Uint8Array(
+    await subtle.deriveBits(
+      { name: "ECDH", public: ownerPubKey },
+      ephemeral.privateKey,
+      256,
+    ),
+  );
+
+  const aadStr = buildE2eeAadString(aadContext);
+  const aadBytes = textEncoder.encode(aadStr);
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const plaintextBytes = textEncoder.encode(JSON.stringify(payload));
+
+  try {
+    const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+      "deriveKey",
+    ]);
+    const aesKey = await subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: ephemSpkiBytes,
+        info: textEncoder.encode("agy-fc/v2/owner-sealed-box"),
+      },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"],
+    );
+    const ctBuf = await subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aadBytes, tagLength: 128 },
+      aesKey,
+      plaintextBytes,
+    );
+    return `s1.${bytesToBase64Url(ephemSpkiBytes)}.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ctBuf))}`;
+  } finally {
+    zeroizeBytes(sharedBits);
+    zeroizeBytes(plaintextBytes);
+  }
+}
+
+export async function importOwnerEcdhPrivateKeyFromPkcs8(
+  pkcs8Bytes: Uint8Array,
+): Promise<webcrypto.CryptoKey> {
+  return subtle.importKey(
+    "pkcs8",
+    pkcs8Bytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    ["deriveBits"],
+  );
+}
+
+/**
+ * Unseals an `s1.*` Owner-Only Sealed-Box envelope using the Owner's ECDH P-256 private key.
+ */
+export async function unsealWithOwnerPrivateKey<T = unknown>(
+  ownerPrivateKey: webcrypto.CryptoKey,
+  sealedBlob: string,
+  aadContext: E2eeAadContext,
+): Promise<T> {
+  const parts = sealedBlob.split(".");
+  if (parts.length !== 4 || parts[0] !== "s1") {
+    throw new Error("Unsupported or malformed s1 owner-sealed envelope");
+  }
+  const ephemSpkiBytes = base64UrlToBytes(parts[1]!);
+  const iv = base64UrlToBytes(parts[2]!);
+  const ctAndTag = base64UrlToBytes(parts[3]!);
+  if (iv.byteLength !== 12 || ctAndTag.byteLength < 16) {
+    throw new Error("Malformed s1 IV or GCM tag");
+  }
+
+  const ephemPubKey = await subtle.importKey(
+    "spki",
+    ephemSpkiBytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const sharedBits = new Uint8Array(
+    await subtle.deriveBits(
+      { name: "ECDH", public: ephemPubKey },
+      ownerPrivateKey,
+      256,
+    ),
+  );
+  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
+
+  try {
+    const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+      "deriveKey",
+    ]);
+    const aesKey = await subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: ephemSpkiBytes,
+        info: textEncoder.encode("agy-fc/v2/owner-sealed-box"),
+      },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"],
+    );
+    const plainBuf = await subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData: aadBytes, tagLength: 128 },
+      aesKey,
+      ctAndTag,
+    );
+    const plainBytes = new Uint8Array(plainBuf);
+    try {
+      return JSON.parse(textDecoder.decode(plainBytes)) as T;
+    } finally {
+      zeroizeBytes(plainBytes);
+    }
+  } finally {
+    zeroizeBytes(sharedBits);
+  }
+}
+
+/**
+ * Derives a room-scoped AES-256-GCM key for 6-member E2EE family group chat (`keyVersion` supports rotation on member removal).
+ */
+export async function deriveChatRoomKey(
+  kChatBase: webcrypto.CryptoKey,
+  roomId: string,
+  keyVersion = 1,
+): Promise<webcrypto.CryptoKey> {
+  const sig = await subtle.sign(
+    "HMAC",
+    kChatBase,
+    textEncoder.encode(`agy-fc-chat-room-v2:${roomId.trim().toLowerCase()}:v${keyVersion}`),
+  );
+  const raw = new Uint8Array(sig);
+  try {
+    return await subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+  } finally {
+    zeroizeBytes(raw);
   }
 }

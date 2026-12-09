@@ -8,33 +8,61 @@ import {
   verifyAgentEd25519Request,
 } from "./auth-ed25519.ts";
 import {
-  type QuotaOverrideGrantRow,
+  castMajorityGrantVote,
+  claimWebMemberSessionWithPin,
   consumeEnrollmentCodeAndRegisterDevice,
+  createChatRoomInD1,
+  createMajorityGrant,
   eraseDeviceFromD1,
+  getFamilyV2Keys,
+  insertChatMessageAndPrune,
   issueOneTimeEnrollmentCode,
+  issueWebHandoffToken,
+  listChatMessagesInD1,
+  listChatRoomsForAccount,
+  listGrantsWithVotes,
   lookupEnrolledDevice,
   queryDashboardEventsPage,
   queryDashboardMembers,
   queryDashboardSummary,
   queryDashboardTrends30d,
+  queryOwnerSealedModels,
+  redeemWebHandoffToken,
+  setMemberPinHash,
+  updateChatRoomMemberInD1,
+  upsertFamilyV2Keys,
 } from "./d1-storage.ts";
 import {
   FamilyHubDO,
+  type InternalBroadcastRequest,
   type InternalEraseDeviceRequest,
   type InternalPolicyNotifyRequest,
   type InternalPulseEnvelope,
 } from "./family-hub-do.ts";
 import {
+  AgentChatMessageCreateSchema,
+  AgentChatRoomCreateSchema,
   AgentEnrollRequestSchema,
   AgentGrantRequestSchema,
+  AgentGrantVoteRequestSchema,
+  AgentWebHandoffRequestSchema,
   DashboardBootstrapRequestSchema,
+  DashboardChatMessageCreateSchema,
+  DashboardChatRoomCreateSchema,
+  DashboardChatRoomMembersUpdateSchema,
   DashboardDeviceActionSchema,
   DashboardGrantActionSchema,
+  DashboardHandoffRedeemSchema,
+  DashboardMemberPinSetSchema,
   DashboardMemberUpsertSchema,
   DashboardPoliciesUpsertSchema,
+  DashboardSeatClaimSchema,
+  DashboardV2KeysSetupSchema,
   type Env,
   MAX_AGENT_BODY_BYTES,
+  MAX_FAMILY_SEATS,
   SyncPulseRequestSchema,
+  base64OrUrlToBytes,
   findForbiddenWireKey,
   getNowMs,
   hmacSha256Hex,
@@ -205,6 +233,18 @@ async function notifyDoPolicyUpdated(
 ): Promise<void> {
   const stub = getFamilyHubStub(env, payload.familyId);
   await stub.fetch("https://do.internal/internal/notify-policy-updated", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function broadcastDoEvent(
+  env: Env,
+  payload: InternalBroadcastRequest,
+): Promise<void> {
+  const stub = getFamilyHubStub(env, payload.familyId);
+  await stub.fetch("https://do.internal/internal/broadcast", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -516,34 +556,421 @@ async function handleAgentApiHost(
     }
 
     const grantId = validated.data.grantId.trim().toLowerCase();
-    await env.DB.prepare(
-      `INSERT INTO quota_override_grants (
-         grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
-         extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)`,
-    )
-      .bind(
-        grantId,
-        auth.device.family_id,
-        validated.data.accountBlindId,
-        validated.data.bucketId,
-        validated.data.windowResetAtMs,
-        validated.data.requestedExtraPpm,
-        validated.data.e2eeReasonBlob ?? null,
-        nowMs,
-      )
-      .run();
+    const createdGrant = await createMajorityGrant(env.DB, {
+      grantId,
+      familyId: auth.device.family_id,
+      accountBlindId: validated.data.accountBlindId,
+      bucketId: validated.data.bucketId,
+      windowResetAtMs: validated.data.windowResetAtMs,
+      extraPpm: validated.data.requestedExtraPpm,
+      e2eeReasonBlob: validated.data.e2eeReasonBlob ?? null,
+      nowMs,
+    });
+
+    await broadcastDoEvent(env, {
+      familyId: auth.device.family_id,
+      reloadPolicy: true,
+      frame: {
+        type: "GRANT_REQUEST_CREATED",
+        grant: createdGrant,
+      },
+    });
 
     return agentJson(
       {
         ok: true,
         requested: true,
         grantId,
-        status: "pending",
+        status: createdGrant.status,
+        approveCount: createdGrant.approveCount,
+        requiredApprovals: createdGrant.requiredApprovals,
+        eligibleVoterCount: createdGrant.eligibleVoterCount,
         serverTimeMs: nowMs,
       },
       201,
     );
+  }
+
+  // 4b. Signed democratic majority vote on grant: `POST /api/v1/agent/grant-vote`
+  if (method === "POST" && path === "/api/v1/agent/grant-vote") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentGrantVoteRequestSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson({ error: "invalid_vote_payload", serverTimeMs: nowMs }, 400);
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const stub = getFamilyHubStub(env, auth.device.family_id);
+    const nonceResp = await stub.fetch("https://do.internal/internal/check-nonce", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        familyId: auth.device.family_id,
+        deviceId: auth.device.device_id,
+        nonce: auth.nonce,
+      }),
+    });
+    if (!nonceResp.ok) {
+      return new Response(await nonceResp.text(), {
+        status: nonceResp.status,
+        headers: buildAgentHeaders(),
+      });
+    }
+
+    const voteRes = await castMajorityGrantVote(env.DB, {
+      familyId: auth.device.family_id,
+      grantId: validated.data.grantId.trim().toLowerCase(),
+      voterAccountBlindId: validated.data.voterAccountBlindId,
+      vote: validated.data.vote,
+      nowMs,
+    });
+    if (!voteRes.ok) {
+      return agentJson(
+        { error: voteRes.errorCode, serverTimeMs: nowMs },
+        voteRes.status,
+      );
+    }
+
+    if (voteRes.newlyDecided) {
+      await broadcastDoEvent(env, {
+        familyId: auth.device.family_id,
+        reloadPolicy: true,
+        frame: {
+          type: "GRANT_DECIDED",
+          grant: voteRes.grant,
+        },
+      });
+      if (voteRes.newlyDecided === "approved" && voteRes.policyRevision !== null) {
+        await notifyDoPolicyUpdated(env, {
+          familyId: auth.device.family_id,
+          policyRevision: voteRes.policyRevision,
+          reason: "grant_decided",
+          grantId: voteRes.grant.grantId,
+          accountBlindId: voteRes.grant.accountBlindId,
+          bucketId: voteRes.grant.bucketId,
+          extraPpm: voteRes.grant.extraPpm,
+        });
+      }
+    } else {
+      await broadcastDoEvent(env, {
+        familyId: auth.device.family_id,
+        reloadPolicy: true,
+        frame: {
+          type: "GRANT_VOTE_UPDATED",
+          grant: voteRes.grant,
+        },
+      });
+    }
+
+    return agentJson({
+      ok: true,
+      grantId: voteRes.grant.grantId,
+      status: voteRes.grant.status,
+      approveCount: voteRes.grant.approveCount,
+      rejectCount: voteRes.grant.rejectCount,
+      requiredApprovals: voteRes.grant.requiredApprovals,
+      eligibleVoterCount: voteRes.grant.eligibleVoterCount,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 4c. Authorized member grants list: `GET /api/v1/agent/grants`
+  if (method === "GET" && path === "/api/v1/agent/grants") {
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: new Uint8Array(0),
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
+      .trim()
+      .toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
+      return agentJson({ error: "invalid_account_blind_id", serverTimeMs: nowMs }, 400);
+    }
+    const acct = await env.DB.prepare(
+      `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+    )
+      .bind(auth.device.family_id, accountBlindId)
+      .first<{ access_policy: "authorized" | "restricted" }>();
+    if (!acct || acct.access_policy !== "authorized") {
+      return agentJson({ error: "account_not_authorized", serverTimeMs: nowMs }, 403);
+    }
+    const grants = await listGrantsWithVotes(env.DB, {
+      familyId: auth.device.family_id,
+      viewerAccountBlindId: accountBlindId,
+      pendingOnly: false,
+      nowMs,
+    });
+    return agentJson({ serverTimeMs: nowMs, grants });
+  }
+
+  // 4d. Standalone <=6-member E2EE Family Group Chat (Agent API)
+  if (method === "GET" && path === "/api/v1/agent/chat/rooms") {
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: new Uint8Array(0),
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
+      .trim()
+      .toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
+      return agentJson({ error: "invalid_account_blind_id", serverTimeMs: nowMs }, 400);
+    }
+    const acct = await env.DB.prepare(
+      `SELECT role FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+    )
+      .bind(auth.device.family_id, accountBlindId)
+      .first<{ role: "admin" | "member" }>();
+    if (!acct) {
+      return agentJson({ error: "account_not_in_family", serverTimeMs: nowMs }, 403);
+    }
+    const payload = await listChatRoomsForAccount(env.DB, {
+      familyId: auth.device.family_id,
+      accountBlindId,
+      isAdmin: acct.role === "admin",
+    });
+    return agentJson({ serverTimeMs: nowMs, ...payload });
+  }
+
+  if (method === "POST" && path === "/api/v1/agent/chat/rooms") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentChatRoomCreateSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson({ error: "invalid_chat_room_payload", serverTimeMs: nowMs }, 400);
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const res = await createChatRoomInD1(env.DB, {
+      familyId: auth.device.family_id,
+      roomId: validated.data.roomId.trim().toLowerCase(),
+      creatorAccountBlindId: validated.data.creatorAccountBlindId,
+      e2eeRoomNameBlob: validated.data.e2eeRoomNameBlob,
+      memberAccountBlindIds: validated.data.memberAccountBlindIds,
+      nowMs,
+    });
+    if (!res.ok) {
+      return agentJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    return agentJson(
+      { ok: true, roomId: res.roomId, serverTimeMs: nowMs },
+      201,
+    );
+  }
+
+  if (method === "GET" && path === "/api/v1/agent/chat/messages") {
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: new Uint8Array(0),
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const roomId = (url.searchParams.get("roomId") ?? "").trim().toLowerCase();
+    const accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
+      .trim()
+      .toLowerCase();
+    const limit = Number(url.searchParams.get("limit") ?? "50");
+    if (!roomId || !/^[0-9a-f]{64}$/.test(accountBlindId)) {
+      return agentJson({ error: "invalid_chat_query", serverTimeMs: nowMs }, 400);
+    }
+    const res = await listChatMessagesInD1(env.DB, {
+      familyId: auth.device.family_id,
+      roomId,
+      viewerAccountBlindId: accountBlindId,
+      isAdmin: false,
+      limit: Number.isFinite(limit) ? limit : 50,
+    });
+    if (!res.ok) {
+      return agentJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    return agentJson({ serverTimeMs: nowMs, messages: res.messages });
+  }
+
+  if (method === "POST" && path === "/api/v1/agent/chat/messages") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const allowed = await checkEphemeralRateLimit(
+      env.AGENT_RATE_LIMITER,
+      request,
+      env,
+      `chat:${auth.device.device_id}`,
+    );
+    if (!allowed) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentChatMessageCreateSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson({ error: "invalid_chat_message_payload", serverTimeMs: nowMs }, 400);
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const msgId = validated.data.msgId.trim().toLowerCase();
+    const roomId = validated.data.roomId.trim().toLowerCase();
+    const res = await insertChatMessageAndPrune(env.DB, {
+      familyId: auth.device.family_id,
+      roomId,
+      msgId,
+      senderAccountBlindId: validated.data.senderAccountBlindId,
+      msgKind: validated.data.msgKind,
+      e2eeBodyBlob: validated.data.e2eeBodyBlob,
+      sentAtMs: validated.data.sentAtMs,
+      nowMs,
+    });
+    if (!res.ok) {
+      return agentJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await broadcastDoEvent(env, {
+      familyId: auth.device.family_id,
+      frame: {
+        type: "CHAT_MESSAGE_CREATED",
+        roomId,
+        message: {
+          msgId,
+          roomId,
+          senderAccountBlindId: validated.data.senderAccountBlindId,
+          msgKind: validated.data.msgKind,
+          e2eeBodyBlob: validated.data.e2eeBodyBlob,
+          sentAtMs: validated.data.sentAtMs,
+        },
+      },
+    });
+    return agentJson({ ok: true, msgId, serverTimeMs: nowMs }, 201);
+  }
+
+  // 4e. Single-use 5-min Plugin -> Web handoff token: `POST /api/v1/agent/web-handoff`
+  if (method === "POST" && path === "/api/v1/agent/web-handoff") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentWebHandoffRequestSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson({ error: "invalid_handoff_payload", serverTimeMs: nowMs }, 400);
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const acct = await env.DB.prepare(
+      `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+    )
+      .bind(auth.device.family_id, validated.data.accountBlindId)
+      .first<{ account_blind_id: string }>();
+    if (!acct) {
+      return agentJson({ error: "account_not_in_family", serverTimeMs: nowMs }, 403);
+    }
+    const issued = await issueWebHandoffToken(env.DB, env.SERVER_ACCESS_PEPPER, {
+      familyId: auth.device.family_id,
+      accountBlindId: validated.data.accountBlindId,
+      nowMs,
+    });
+    return agentJson({ ...issued, serverTimeMs: nowMs });
   }
 
   // 5. One-click cryptographic erasure: `DELETE /api/v1/agent/self-erase`
@@ -711,6 +1138,85 @@ async function handleDashboardHost(
     });
   }
 
+  // Public zero-PII family identifier endpoint so browsers can derive PBKDF2 Dual-Key proofs locally
+  if (method === "GET" && path === "/api/v1/dashboard/family-info") {
+    const fam = await env.DB.prepare(
+      `SELECT family_id FROM families LIMIT 1`,
+    ).first<{ family_id: string }>();
+    if (!fam) {
+      return dashboardJson({
+        needsBootstrap: true,
+        familyId: null,
+        v2KeysConfigured: false,
+        keyVersion: 0,
+        serverTimeMs: nowMs,
+      });
+    }
+    const v2Keys = await getFamilyV2Keys(env.DB, fam.family_id);
+    return dashboardJson({
+      needsBootstrap: false,
+      familyId: fam.family_id,
+      v2KeysConfigured: Boolean(v2Keys),
+      keyVersion: v2Keys?.key_version ?? 0,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // Dashboard live WebSocket (`GET /api/v1/dashboard/ws`) using Sec-WebSocket-Protocol proof
+  if (method === "GET" && path === "/api/v1/dashboard/ws") {
+    const upgrade = request.headers.get("Upgrade")?.toLowerCase();
+    if (upgrade !== "websocket") {
+      return dashboardJson(
+        { error: "websocket_upgrade_required", serverTimeMs: nowMs },
+        426,
+      );
+    }
+    const syntheticHeaders = new Headers(request.headers);
+    const protoRaw = request.headers.get("Sec-WebSocket-Protocol") ?? "";
+    for (const part of protoRaw.split(",").map((s) => s.trim())) {
+      if (part.startsWith("proof.")) {
+        const bytes = base64OrUrlToBytes(part.slice(6));
+        if (bytes) {
+          try {
+            const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+              k?: string;
+              v?: string;
+              s?: string;
+            };
+            if (parsed.k === "family" && parsed.v) {
+              syntheticHeaders.set("X-Agy-Family-Proof", parsed.v);
+            } else if (parsed.k === "owner" && parsed.v) {
+              syntheticHeaders.set("X-Agy-Owner-Proof", parsed.v);
+            } else if (parsed.k === "admin" && parsed.v) {
+              syntheticHeaders.set("X-Agy-Admin-Token", parsed.v);
+            }
+            if (parsed.s) {
+              syntheticHeaders.set("X-Agy-Member-Session", parsed.s);
+            }
+          } catch {
+            // Ignore malformed subprotocol token
+          }
+        }
+      }
+    }
+    const wsAuth = await authenticateDashboardAccessRequest(
+      new Request(request.url, { headers: syntheticHeaders }),
+      env,
+    );
+    if (!wsAuth.ok || wsAuth.principal.kind !== "member") {
+      return dashboardJson({ error: "unauthorized", serverTimeMs: nowMs }, 401);
+    }
+    const stub = getFamilyHubStub(env, wsAuth.principal.familyId);
+    return await stub.fetch("https://do.internal/internal/dashboard-ws", {
+      method: "GET",
+      headers: {
+        Upgrade: "websocket",
+        "X-Internal-Family-Id": wsAuth.principal.familyId,
+        "X-Internal-Viewer-Role": wsAuth.principal.role,
+      },
+    });
+  }
+
   // Enforce Dual-Mode Zero-Trust Auth (Cloudflare Access RS256 JWT OR DASHBOARD_ADMIN_TOKEN) on ALL API routes
   const accessAuth = await authenticateDashboardAccessRequest(request, env);
   if (!accessAuth.ok) {
@@ -838,11 +1344,57 @@ async function handleDashboardHost(
   // 1. `GET /api/v1/dashboard/summary`
   if (method === "GET" && path === "/api/v1/dashboard/summary") {
     const stub = getFamilyHubStub(env, member.familyId);
-    const [d1Summary, doLiveResp] = await Promise.all([
+    const [d1Summary, doLiveResp, v2Keys] = await Promise.all([
       queryDashboardSummary(env.DB, member.familyId, nowMs),
       stub.fetch("https://do.internal/internal/live-state", { method: "GET" }),
+      getFamilyV2Keys(env.DB, member.familyId),
     ]);
-    const liveState = doLiveResp.ok ? await doLiveResp.json() : null;
+    const liveStateRaw = (
+      doLiveResp.ok ? await doLiveResp.json() : null
+    ) as Record<string, unknown> | null;
+
+    if (member.role !== "admin") {
+      // STRICT MEMBER PRIVACY VIEW: current-moment overall usage snapshot + reconciliation ONLY!
+      // Scrub per-seat timestamps (`updatedAtMs`) & hide non-authorized pending grants.
+      const sanitizedLiveLedger = Array.isArray(liveStateRaw?.liveLedger)
+        ? (liveStateRaw!.liveLedger as Array<Record<string, unknown>>).map(
+            (r) => ({
+              accountBlindId: r.accountBlindId,
+              bucketId: r.bucketId,
+              windowResetAtMs: r.windowResetAtMs,
+              usedEstimatedPpm: r.usedEstimatedPpm,
+              officialRemPpm: r.officialRemPpm,
+            }),
+          )
+        : [];
+      return dashboardJson({
+        needsBootstrap: false,
+        serverTimeMs: nowMs,
+        viewer: {
+          accountBlindId: member.accountBlindId,
+          role: member.role,
+          accessPolicy: member.accessPolicy,
+          authScope: member.authScope,
+        },
+        family: d1Summary.family,
+        v2KeysConfigured: Boolean(v2Keys),
+        todayKey: d1Summary.todayKey,
+        todayTotals: d1Summary.todayTotals,
+        calibrations: d1Summary.calibrations,
+        pendingGrants:
+          member.accessPolicy === "authorized" ? d1Summary.pendingGrants : [],
+        liveState: liveStateRaw
+          ? {
+              serverTimeMs: liveStateRaw.serverTimeMs,
+              liveLedger: sanitizedLiveLedger,
+              activeLeases: liveStateRaw.activeLeases ?? [],
+              reconciliation: liveStateRaw.reconciliation ?? [],
+              installedMemberBlindIds:
+                liveStateRaw.installedMemberBlindIds ?? [],
+            }
+          : null,
+      });
+    }
 
     return dashboardJson({
       needsBootstrap: false,
@@ -851,13 +1403,24 @@ async function handleDashboardHost(
         accountBlindId: member.accountBlindId,
         role: member.role,
       },
+      v2KeysConfigured: Boolean(v2Keys),
+      wrappedFamilyKeyForOwnerBlob:
+        member.authScope === "owner_key"
+          ? v2Keys?.wrapped_family_key_for_owner_blob ?? null
+          : undefined,
       ...d1Summary,
-      liveState,
+      liveState: liveStateRaw,
     });
   }
 
-  // 2. `GET /api/v1/dashboard/trends` (100% from `usage_rollups_daily`!)
+  // 2. `GET /api/v1/dashboard/trends` (Owner / Admin ONLY — members cannot inspect history!)
   if (method === "GET" && path === "/api/v1/dashboard/trends") {
+    if (member.role !== "admin") {
+      return dashboardJson(
+        { error: "owner_key_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
     const daysParam = Number(url.searchParams.get("days") ?? "30");
     const trends = await queryDashboardTrends30d(
       env.DB,
@@ -871,13 +1434,31 @@ async function handleDashboardHost(
     });
   }
 
-  // 3. `GET /api/v1/dashboard/members`
+  // 3. `GET /api/v1/dashboard/members` (6-seat Permission x Plugin Installed Matrix)
   if (method === "GET" && path === "/api/v1/dashboard/members") {
     const membersPayload = await queryDashboardMembers(
       env.DB,
       member.familyId,
       nowMs,
     );
+    if (member.role !== "admin") {
+      return dashboardJson({
+        serverTimeMs: nowMs,
+        todayKey: membersPayload.todayKey,
+        members: membersPayload.members.map((m) => ({
+          accountBlindId: m.accountBlindId,
+          role: m.role,
+          accessPolicy: m.accessPolicy,
+          hasPin: m.hasPin,
+          pluginInstalled: m.pluginInstalled,
+          activeStatus: m.activeStatus,
+          e2eeProfileBlob: m.e2eeProfileBlob,
+          policies: m.policies,
+          todayUsage: m.todayUsage,
+        })),
+        devices: [],
+      });
+    }
     return dashboardJson({
       serverTimeMs: nowMs,
       ...membersPayload,
@@ -901,6 +1482,26 @@ async function handleDashboardHost(
     }
 
     const d = parsed.data;
+
+    // Enforce Google Family hard 6-seat cap when adding a brand new member slot
+    const existingMember = await env.DB.prepare(
+      `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+    )
+      .bind(member.familyId, d.accountBlindId)
+      .first<{ account_blind_id: string }>();
+    if (!existingMember) {
+      const cntRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM family_accounts WHERE family_id = ?`,
+      )
+        .bind(member.familyId)
+        .first<{ cnt: number }>();
+      if (Number(cntRow?.cnt ?? 0) >= MAX_FAMILY_SEATS) {
+        return dashboardJson(
+          { error: "family_seat_limit_exceeded", serverTimeMs: nowMs },
+          400,
+        );
+      }
+    }
     let nextLoginHash: string | null | undefined = undefined;
     if (d.accessPolicy === "restricted" || d.clearWebLogin) {
       nextLoginHash = null;
@@ -1107,32 +1708,33 @@ async function handleDashboardHost(
     });
   }
 
-  // 8. `GET|POST /api/v1/dashboard/grants` (Window-scoped temporary quota grants)
+  // 8. `GET|POST /api/v1/dashboard/grants` (Window-scoped democratic majority voting)
   if (method === "GET" && path === "/api/v1/dashboard/grants") {
-    const res = await env.DB.prepare(
-      `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
-              extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-       FROM quota_override_grants
-       WHERE family_id = ?
-       ORDER BY created_at_ms DESC
-       LIMIT 50`,
-    )
-      .bind(member.familyId)
-      .all<QuotaOverrideGrantRow>();
-
+    if (member.role !== "admin") {
+      if (member.accessPolicy === "restricted") {
+        return dashboardJson(
+          { error: "account_not_authorized", serverTimeMs: nowMs },
+          403,
+        );
+      }
+      if (!member.accountBlindId || member.accessPolicy !== "authorized") {
+        return dashboardJson({
+          serverTimeMs: nowMs,
+          requiresAuthorizedSeatClaim: true,
+          grants: [],
+        });
+      }
+    }
+    const grants = await listGrantsWithVotes(env.DB, {
+      familyId: member.familyId,
+      viewerAccountBlindId: member.accountBlindId || null,
+      pendingOnly: false,
+      nowMs,
+    });
     return dashboardJson({
       serverTimeMs: nowMs,
-      grants: (res.results ?? []).map((g) => ({
-        grantId: g.grant_id,
-        accountBlindId: g.account_blind_id,
-        bucketId: g.bucket_id,
-        windowResetAtMs: g.window_reset_at_ms,
-        extraPpm: g.extra_ppm,
-        status: g.status,
-        e2eeReasonBlob: g.e2ee_reason_blob,
-        createdAtMs: g.created_at_ms,
-        decidedAtMs: g.decided_at_ms,
-      })),
+      requiresAuthorizedSeatClaim: false,
+      grants,
     });
   }
 
@@ -1146,41 +1748,120 @@ async function handleDashboardHost(
     }
 
     if (parsed.data.op === "request") {
-      if (
-        member.role !== "admin" &&
-        parsed.data.accountBlindId !== member.accountBlindId
-      ) {
-        return dashboardJson(
-          { error: "cannot_request_grant_for_other_member", serverTimeMs: nowMs },
-          403,
-        );
+      if (member.role !== "admin") {
+        if (member.accessPolicy !== "authorized" || !member.accountBlindId) {
+          return dashboardJson(
+            { error: "account_not_authorized", serverTimeMs: nowMs },
+            403,
+          );
+        }
+        if (parsed.data.accountBlindId !== member.accountBlindId) {
+          return dashboardJson(
+            { error: "cannot_request_grant_for_other_member", serverTimeMs: nowMs },
+            403,
+          );
+        }
       }
-      const grantId = parsed.data.grantId ?? crypto.randomUUID();
-      await env.DB.prepare(
-        `INSERT INTO quota_override_grants (
-           grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
-           extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)`,
-      )
-        .bind(
-          grantId,
-          member.familyId,
-          parsed.data.accountBlindId,
-          parsed.data.bucketId,
-          parsed.data.windowResetAtMs,
-          parsed.data.extraPpm,
-          parsed.data.e2eeReasonBlob ?? null,
-          nowMs,
-        )
-        .run();
+      const grantId = (parsed.data.grantId ?? crypto.randomUUID()).toLowerCase();
+      const created = await createMajorityGrant(env.DB, {
+        grantId,
+        familyId: member.familyId,
+        accountBlindId: parsed.data.accountBlindId,
+        bucketId: parsed.data.bucketId,
+        windowResetAtMs: parsed.data.windowResetAtMs,
+        extraPpm: parsed.data.extraPpm,
+        e2eeReasonBlob: parsed.data.e2eeReasonBlob ?? null,
+        nowMs,
+      });
+
+      await broadcastDoEvent(env, {
+        familyId: member.familyId,
+        reloadPolicy: true,
+        frame: {
+          type: "GRANT_REQUEST_CREATED",
+          grant: created,
+        },
+      });
 
       return dashboardJson(
-        { ok: true, grantId, status: "pending", serverTimeMs: nowMs },
+        {
+          ok: true,
+          grantId,
+          status: created.status,
+          approveCount: created.approveCount,
+          requiredApprovals: created.requiredApprovals,
+          eligibleVoterCount: created.eligibleVoterCount,
+          serverTimeMs: nowMs,
+        },
         201,
       );
     }
 
-    // `op === "decide"` -> Admin only! Immediately pushes `POLICY_UPDATED` via WebSocket!
+    if (parsed.data.op === "vote") {
+      if (
+        member.role !== "admin" &&
+        (member.accessPolicy !== "authorized" || !member.accountBlindId)
+      ) {
+        return dashboardJson(
+          { error: "account_not_authorized", serverTimeMs: nowMs },
+          403,
+        );
+      }
+      if (!member.accountBlindId) {
+        return dashboardJson(
+          { error: "seat_claim_required", serverTimeMs: nowMs },
+          403,
+        );
+      }
+      const voteRes = await castMajorityGrantVote(env.DB, {
+        familyId: member.familyId,
+        grantId: parsed.data.grantId.toLowerCase(),
+        voterAccountBlindId: member.accountBlindId,
+        vote: parsed.data.vote,
+        nowMs,
+      });
+      if (!voteRes.ok) {
+        return dashboardJson(
+          { error: voteRes.errorCode, serverTimeMs: nowMs },
+          voteRes.status,
+        );
+      }
+      if (voteRes.newlyDecided) {
+        await broadcastDoEvent(env, {
+          familyId: member.familyId,
+          reloadPolicy: true,
+          frame: { type: "GRANT_DECIDED", grant: voteRes.grant },
+        });
+        if (
+          voteRes.newlyDecided === "approved" &&
+          voteRes.policyRevision !== null
+        ) {
+          await notifyDoPolicyUpdated(env, {
+            familyId: member.familyId,
+            policyRevision: voteRes.policyRevision,
+            reason: "grant_decided",
+            grantId: voteRes.grant.grantId,
+            accountBlindId: voteRes.grant.accountBlindId,
+            bucketId: voteRes.grant.bucketId,
+            extraPpm: voteRes.grant.extraPpm,
+          });
+        }
+      } else {
+        await broadcastDoEvent(env, {
+          familyId: member.familyId,
+          reloadPolicy: true,
+          frame: { type: "GRANT_VOTE_UPDATED", grant: voteRes.grant },
+        });
+      }
+      return dashboardJson({
+        ok: true,
+        grant: voteRes.grant,
+        policyRevision: voteRes.policyRevision,
+        serverTimeMs: nowMs,
+      });
+    }
+
+    // `op === "decide"` -> Admin direct decision (legacy compatibility)
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
     }
@@ -1238,8 +1919,14 @@ async function handleDashboardHost(
     });
   }
 
-  // 9. `GET /api/v1/dashboard/events` (Paginated LIMIT 25 audit endpoint)
+  // 9. `GET /api/v1/dashboard/events` (Owner / Admin ONLY — members blocked!)
   if (method === "GET" && path === "/api/v1/dashboard/events") {
+    if (member.role !== "admin") {
+      return dashboardJson(
+        { error: "owner_key_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
     const beforeParam = url.searchParams.get("beforeMinuteMs");
     const limitParam = Number(url.searchParams.get("limit") ?? "25");
     const beforeMs =
@@ -1256,6 +1943,272 @@ async function handleDashboardHost(
       serverTimeMs: nowMs,
       ...page,
     });
+  }
+
+  // 10. `POST /api/v1/dashboard/v2-keys` (Admin / Owner sets up Dual-Key + ECDH P-256)
+  if (method === "POST" && path === "/api/v1/dashboard/v2-keys") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardV2KeysSetupSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_v2_keys_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    await upsertFamilyV2Keys(env.DB, env.SERVER_ACCESS_PEPPER, {
+      familyId: member.familyId,
+      ...parsed.data,
+      nowMs,
+    });
+    const revRow = await env.DB.prepare(
+      `SELECT policy_revision FROM families WHERE family_id = ?`,
+    )
+      .bind(member.familyId)
+      .first<{ policy_revision: number }>();
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: revRow?.policy_revision ?? 1,
+      reason: "v2_keys_updated",
+    });
+    return dashboardJson({
+      ok: true,
+      keyVersion: parsed.data.keyVersion,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 11. `GET /api/v1/dashboard/owner/models` (STRICT Owner / Admin ONLY!)
+  if (method === "GET" && path === "/api/v1/dashboard/owner/models") {
+    if (member.role !== "admin") {
+      return dashboardJson(
+        { error: "owner_key_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const scopeParam = url.searchParams.get("scope");
+    const scopeType =
+      scopeParam === "window" || scopeParam === "daily" ? scopeParam : undefined;
+    const modelsData = await queryOwnerSealedModels(
+      env.DB,
+      member.familyId,
+      scopeType,
+    );
+    return dashboardJson({
+      serverTimeMs: nowMs,
+      ...modelsData,
+    });
+  }
+
+  // 12. `POST /api/v1/dashboard/member-pin` (Admin sets 6-digit personal Web PIN for a seat)
+  if (method === "POST" && path === "/api/v1/dashboard/member-pin") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardMemberPinSetSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson({ error: "invalid_pin_payload", serverTimeMs: nowMs }, 400);
+    }
+    await setMemberPinHash(env.DB, env.SERVER_ACCESS_PEPPER, {
+      familyId: member.familyId,
+      accountBlindId: parsed.data.accountBlindId,
+      memberPin: parsed.data.memberPin,
+      nowMs,
+    });
+    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+  }
+
+  // 13. `POST /api/v1/dashboard/seat-claim` (Member claims seat with 6-digit PIN)
+  if (method === "POST" && path === "/api/v1/dashboard/seat-claim") {
+    const parsed = DashboardSeatClaimSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson({ error: "invalid_claim_payload", serverTimeMs: nowMs }, 400);
+    }
+    const claimRes = await claimWebMemberSessionWithPin(
+      env.DB,
+      env.SERVER_ACCESS_PEPPER,
+      {
+        familyId: member.familyId,
+        accountBlindId: parsed.data.accountBlindId,
+        memberPin: parsed.data.memberPin,
+        nowMs,
+      },
+    );
+    if (!claimRes.ok) {
+      return dashboardJson(
+        { error: claimRes.errorCode, serverTimeMs: nowMs },
+        claimRes.status,
+      );
+    }
+    return dashboardJson({ ...claimRes, serverTimeMs: nowMs });
+  }
+
+  // 14. `POST /api/v1/dashboard/handoff/redeem` (Redeem 5-min Plugin -> Web handoff token)
+  if (method === "POST" && path === "/api/v1/dashboard/handoff/redeem") {
+    const parsed = DashboardHandoffRedeemSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson({ error: "invalid_handoff_payload", serverTimeMs: nowMs }, 400);
+    }
+    const redeemRes = await redeemWebHandoffToken(
+      env.DB,
+      env.SERVER_ACCESS_PEPPER,
+      {
+        familyId: member.familyId,
+        handoffToken: parsed.data.handoffToken,
+        nowMs,
+      },
+    );
+    if (!redeemRes.ok) {
+      return dashboardJson(
+        { error: redeemRes.errorCode, serverTimeMs: nowMs },
+        redeemRes.status,
+      );
+    }
+    return dashboardJson({ ...redeemRes, serverTimeMs: nowMs });
+  }
+
+  // 15. Standalone <=6-member E2EE Family Group Chat (Dashboard API)
+  if (method === "GET" && path === "/api/v1/dashboard/chat/rooms") {
+    const data = await listChatRoomsForAccount(env.DB, {
+      familyId: member.familyId,
+      accountBlindId: member.accountBlindId || null,
+      isAdmin: member.role === "admin",
+    });
+    return dashboardJson({ serverTimeMs: nowMs, ...data });
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/chat/rooms") {
+    if (!member.accountBlindId) {
+      return dashboardJson(
+        { error: "seat_claim_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const parsed = DashboardChatRoomCreateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_chat_room_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const roomId = (parsed.data.roomId ?? crypto.randomUUID()).toLowerCase();
+    const res = await createChatRoomInD1(env.DB, {
+      familyId: member.familyId,
+      roomId,
+      creatorAccountBlindId: member.accountBlindId,
+      e2eeRoomNameBlob: parsed.data.e2eeRoomNameBlob,
+      memberAccountBlindIds: parsed.data.memberAccountBlindIds,
+      isDefaultFamilyRoom: parsed.data.isDefaultFamilyRoom,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    return dashboardJson(
+      {
+        ok: true,
+        roomId: res.roomId,
+        memberAccountBlindIds: res.memberAccountBlindIds,
+        serverTimeMs: nowMs,
+      },
+      201,
+    );
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/chat/rooms/members") {
+    if (!member.accountBlindId) {
+      return dashboardJson(
+        { error: "seat_claim_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const parsed =
+      DashboardChatRoomMembersUpdateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_chat_member_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const res = await updateChatRoomMemberInD1(env.DB, {
+      familyId: member.familyId,
+      roomId: parsed.data.roomId.toLowerCase(),
+      op: parsed.data.op,
+      accountBlindId: parsed.data.accountBlindId,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+  }
+
+  if (method === "GET" && path === "/api/v1/dashboard/chat/messages") {
+    const roomId = (url.searchParams.get("roomId") ?? "").trim().toLowerCase();
+    const limit = Number(url.searchParams.get("limit") ?? "50");
+    if (!roomId) {
+      return dashboardJson({ error: "room_id_required", serverTimeMs: nowMs }, 400);
+    }
+    const res = await listChatMessagesInD1(env.DB, {
+      familyId: member.familyId,
+      roomId,
+      viewerAccountBlindId: member.accountBlindId || null,
+      isAdmin: member.role === "admin",
+      limit: Number.isFinite(limit) ? limit : 50,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    return dashboardJson({ serverTimeMs: nowMs, messages: res.messages });
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/chat/messages") {
+    if (!member.accountBlindId) {
+      return dashboardJson(
+        { error: "seat_claim_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const parsed =
+      DashboardChatMessageCreateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_chat_message_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const msgId = (parsed.data.msgId ?? crypto.randomUUID()).toLowerCase();
+    const roomId = parsed.data.roomId.toLowerCase();
+    const res = await insertChatMessageAndPrune(env.DB, {
+      familyId: member.familyId,
+      roomId,
+      msgId,
+      senderAccountBlindId: member.accountBlindId,
+      msgKind: parsed.data.msgKind,
+      e2eeBodyBlob: parsed.data.e2eeBodyBlob,
+      sentAtMs: nowMs,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      frame: {
+        type: "CHAT_MESSAGE_CREATED",
+        roomId,
+        message: {
+          msgId,
+          roomId,
+          senderAccountBlindId: member.accountBlindId,
+          msgKind: parsed.data.msgKind,
+          e2eeBodyBlob: parsed.data.e2eeBodyBlob,
+          sentAtMs: nowMs,
+        },
+      },
+    });
+    return dashboardJson({ ok: true, msgId, serverTimeMs: nowMs }, 201);
   }
 
   return dashboardJson({ error: "not_found" }, 404);

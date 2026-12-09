@@ -34,6 +34,11 @@ const MIGRATION_SQL_PATH = resolve(
   "migrations",
   "0001_init.sql",
 );
+const MIGRATION_V2_SQL_PATH = resolve(
+  PACKAGE_ROOT,
+  "migrations",
+  "0002_v2_family_upgrade.sql",
+);
 const WEB_INDEX_HTML_PATH = resolve(PACKAGE_ROOT, "web", "index.html");
 const SETUP_PS1_PATH = resolve(REPO_ROOT, "scripts", "setup-cloudflare.ps1");
 
@@ -556,10 +561,13 @@ class MockFamilyHubNamespace {
 // Cryptographic Test Helpers (RS256 Access JWT & Ed25519 Signed Requests)
 // ============================================================================
 
-async function createTestHarness() {
+async function createTestHarness(opts?: { includeV2Migration?: boolean }) {
   clearJwksCacheForTests();
   const migrationSql = readFileSync(MIGRATION_SQL_PATH, "utf8");
-  const d1 = new MockD1Database(migrationSql);
+  const migrationV2Sql = opts?.includeV2Migration
+    ? "\n" + readFileSync(MIGRATION_V2_SQL_PATH, "utf8")
+    : "";
+  const d1 = new MockD1Database(migrationSql + migrationV2Sql);
   const doNs = new MockFamilyHubNamespace();
 
   let currentNowMs = 1_765_272_000_000; // Fixed deterministic epoch
@@ -2506,5 +2514,602 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
       spaMod.t("docTitle", "en"),
       "Family Quota & Guardrail Hub · Zero-Knowledge Console",
     );
+  });
+
+  it("11. verifies v2.0 Dual-Key zero-knowledge role segregation, ECDH Owner Sealed-Box, 6-seat cap, anti-carpool ghost-drop, majority voting, and 6-member E2EE chat", async () => {
+    const coreCrypto = await import("../../core/src/crypto-e2ee.ts");
+    const h = await createTestHarness({ includeV2Migration: true });
+
+    // 1. Verify ZERO forbidden PII columns across ALL v1 + v2 tables
+    const allTables = h.d1.sqlite
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+      )
+      .all() as Array<{ name: string }>;
+    for (const { name } of allTables) {
+      const cols = h.d1.sqlite
+        .prepare(`PRAGMA table_info("${name}")`)
+        .all() as Array<{ name: string }>;
+      for (const col of cols) {
+        assert.equal(
+          /email|ip_addr|client_ip|remote_ip|hostname|prompt|code_text/i.test(col.name),
+          false,
+          `Forbidden PII column ${col.name} found in ${name}`,
+        );
+      }
+    }
+
+    const adminJwt = await h.signAccessJwt({ email: "owner@example.com" });
+    const familyId = "00000000-0000-4000-8000-000000002026";
+    const familyKey = coreCrypto.generateFamilyPasskey();
+    const ownerKey = coreCrypto.generateOwnerMasterKey();
+    const [famKeys, ownKeys, ownerEcdh] = await Promise.all([
+      coreCrypto.deriveFamilyKeys(familyKey, familyId),
+      coreCrypto.deriveOwnerKeys(ownerKey, familyId),
+      coreCrypto.generateOwnerAsymmetricKeyPair(),
+    ]);
+
+    const seatEmails = [
+      "owner@example.com",
+      "member2@example.com",
+      "member3@example.com",
+      "member4@example.com",
+      "member5@example.com",
+      "restricted6@example.com",
+    ];
+    const seatBlinds = await Promise.all(
+      seatEmails.map((em) => coreCrypto.computeAccountBlindId(famKeys.kBlind, em)),
+    );
+    const [ownerBlind, m2Blind, m3Blind, m4Blind, m5Blind, rest6Blind] = seatBlinds as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+
+    // Bootstrap family with Owner
+    const bootResp = await worker.fetch(
+      new Request("https://agy.example.com/api/v1/dashboard/bootstrap", {
+        method: "POST",
+        headers: {
+          Host: "agy.example.com",
+          "Cf-Access-Jwt-Assertion": adminJwt,
+          "X-Requested-With": "agy-fc-dashboard",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          familyId,
+          adminAccountBlindId: ownerBlind,
+          privacyMode: "e2ee_strict",
+        }),
+      }),
+      h.env,
+    );
+    assert.equal(bootResp.status, 201);
+
+    // Setup Dual Keys (Family Key + Owner Master Key + ECDH P-256 public/wrapped-private key)
+    const [wrappedPriv, wrappedFam] = await Promise.all([
+      coreCrypto.wrapSecretWithOwnerKey(
+        ownKeys.kOwnerWrap,
+        { pkcs8B64: Buffer.from(ownerEcdh.privateKeyPkcs8Bytes).toString("base64url") },
+        "owner_ecdh_priv",
+        familyId,
+      ),
+      coreCrypto.wrapSecretWithOwnerKey(
+        ownKeys.kOwnerWrap,
+        { familyKey },
+        "owner_family_key",
+        familyId,
+      ),
+    ]);
+
+    const v2KeysResp = await worker.fetch(
+      new Request("https://agy.example.com/api/v1/dashboard/v2-keys", {
+        method: "POST",
+        headers: {
+          Host: "agy.example.com",
+          "Cf-Access-Jwt-Assertion": adminJwt,
+          "X-Requested-With": "agy-fc-dashboard",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          memberAuthProofHex: famKeys.memberAuthProofHex,
+          ownerAuthProofHex: ownKeys.ownerAuthProofHex,
+          adminPublicKeySpkiB64: ownerEcdh.publicKeySpkiB64,
+          wrappedAdminPrivateKeyBlob: wrappedPriv,
+          wrappedFamilyKeyForOwnerBlob: wrappedFam,
+          keyVersion: 1,
+        }),
+      }),
+      h.env,
+    );
+    assert.equal(v2KeysResp.status, 200);
+
+    // Add seats 2..5 (authorized) & seat 6 (restricted) -> total 6 seats
+    for (let i = 1; i < 6; i++) {
+      const mResp = await worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/members", {
+          method: "POST",
+          headers: {
+            Host: "agy.example.com",
+            "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex,
+            "X-Requested-With": "agy-fc-dashboard",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            accountBlindId: seatBlinds[i]!,
+            role: "member",
+            accessPolicy: i < 5 ? "authorized" : "restricted",
+          }),
+        }),
+        h.env,
+      );
+      assert.equal(mResp.status, 200);
+    }
+
+    // Attempt to add a 7th seat -> MUST be rejected with 400 family_seat_limit_exceeded!
+    const seat7Blind = await coreCrypto.computeAccountBlindId(
+      famKeys.kBlind,
+      "seventh@example.com",
+    );
+    const seat7Resp = await worker.fetch(
+      new Request("https://agy.example.com/api/v1/dashboard/members", {
+        method: "POST",
+        headers: {
+          Host: "agy.example.com",
+          "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex,
+          "X-Requested-With": "agy-fc-dashboard",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          accountBlindId: seat7Blind,
+          role: "member",
+          accessPolicy: "authorized",
+        }),
+      }),
+      h.env,
+    );
+    assert.equal(seat7Resp.status, 400);
+
+    // 2. Enroll Device & upload Owner-Sealed model summary + trigger Ghost Drop Reconciliation!
+    const codeResp = await worker.fetch(
+      new Request("https://agy.example.com/api/v1/dashboard/enroll-code", {
+        method: "POST",
+        headers: {
+          Host: "agy.example.com",
+          "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex,
+          "X-Requested-With": "agy-fc-dashboard",
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      h.env,
+    );
+    const { enrollmentCode } = (await codeResp.json()) as { enrollmentCode: string };
+    const dev = await h.generateDeviceIdentity("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0001");
+    await worker.fetch(
+      new Request("https://agy-api.example.com/api/v1/agent/enroll", {
+        method: "POST",
+        headers: { Host: "agy-api.example.com", "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enrollmentCode,
+          deviceId: dev.deviceId,
+          publicKeySpkiB64: dev.publicKeySpkiB64,
+        }),
+      }),
+      h.env,
+    );
+
+    const resetMs = h.getNowMs() + 14_400_000;
+    const sealedModelBlob = await coreCrypto.sealForOwnerPublicKey(
+      ownerEcdh.publicKeySpkiB64,
+      { models: { "claude-opus-4-6": { costMicroUsd: 420_000, steps: 9 } } },
+      {
+        familyId,
+        recordType: "owner_model_summary",
+        accountBlindId: m2Blind,
+        bucketId: "3p-5h",
+        scopeKey: String(resetMs),
+      },
+    );
+
+    // Pulse 1: official rem 90%
+    const p1 = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/sync/pulse",
+      bodyObj: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: m2Blind,
+        knownPolicyRevision: 1,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "3p-5h", remainingPpm: 900_000, resetAtMs: resetMs }],
+        },
+        eventsBatch: [],
+        ownerSealedModelBlobs: [
+          { scopeType: "window", scopeKey: String(resetMs), bucketId: "3p-5h", sealedModelBlob },
+        ],
+      },
+    });
+    assert.equal(p1.status, 200);
+    const p1Json = (await p1.json()) as {
+      adminPublicKeySpkiB64: string;
+      reconciliation: Array<{ status: string }>;
+    };
+    assert.equal(p1Json.adminPublicKeySpkiB64, ownerEcdh.publicKeySpkiB64);
+
+    // Pulse 2: official rem drops from 90% -> 72% (18% drop) with ZERO local steps -> MUST trigger alert_ghost_drop!
+    h.advanceTimeMs(60_000);
+    const p2 = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/sync/pulse",
+      bodyObj: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: m2Blind,
+        knownPolicyRevision: 1,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "3p-5h", remainingPpm: 720_000, resetAtMs: resetMs }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const p2Json = (await p2.json()) as {
+      reconciliation: Array<{ status: string; ghostDropPct: number }>;
+    };
+    assert.equal(p2Json.reconciliation[0]?.status, "alert_ghost_drop");
+    assert.ok((p2Json.reconciliation[0]?.ghostDropPct ?? 0) >= 18);
+
+    // 3. Verify STRICT Member vs Owner isolation on Web API!
+    // Member holding Family Key can view /summary & /members (no timestamps/models),
+    // but gets 403 owner_key_required on /trends, /events, /owner/models!
+    const [memSum, memMembers, memTrends, memEvents, memModels] = await Promise.all([
+      worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/summary", {
+          headers: { Host: "agy.example.com", "X-Agy-Family-Proof": famKeys.memberAuthProofHex },
+        }),
+        h.env,
+      ),
+      worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/members", {
+          headers: { Host: "agy.example.com", "X-Agy-Family-Proof": famKeys.memberAuthProofHex },
+        }),
+        h.env,
+      ),
+      worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/trends", {
+          headers: { Host: "agy.example.com", "X-Agy-Family-Proof": famKeys.memberAuthProofHex },
+        }),
+        h.env,
+      ),
+      worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/events", {
+          headers: { Host: "agy.example.com", "X-Agy-Family-Proof": famKeys.memberAuthProofHex },
+        }),
+        h.env,
+      ),
+      worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/owner/models", {
+          headers: { Host: "agy.example.com", "X-Agy-Family-Proof": famKeys.memberAuthProofHex },
+        }),
+        h.env,
+      ),
+    ]);
+    assert.equal(memSum.status, 200);
+    assert.equal(memMembers.status, 200);
+    assert.equal(memTrends.status, 403);
+    assert.equal(memEvents.status, 403);
+    assert.equal(memModels.status, 403);
+
+    const memMembersJson = (await memMembers.json()) as {
+      members: Array<{ accountBlindId: string; pluginInstalled: boolean }>;
+    };
+    const m2Row = memMembersJson.members.find((m) => m.accountBlindId === m2Blind);
+    const m3Row = memMembersJson.members.find((m) => m.accountBlindId === m3Blind);
+    assert.equal(m2Row?.pluginInstalled, true);
+    assert.equal(m3Row?.pluginInstalled, false);
+
+    // Owner holding Owner Master Key CAN fetch /owner/models & unseal ECDH P-256 blob!
+    const ownModelsResp = await worker.fetch(
+      new Request("https://agy.example.com/api/v1/dashboard/owner/models", {
+        headers: { Host: "agy.example.com", "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex },
+      }),
+      h.env,
+    );
+    assert.equal(ownModelsResp.status, 200);
+    const ownModelsJson = (await ownModelsResp.json()) as {
+      items: Array<{ sealedModelBlob: string; accountBlindId: string; bucketId: string; scopeKey: string }>;
+    };
+    assert.equal(ownModelsJson.items.length, 1);
+    const unsealed = await coreCrypto.unsealWithOwnerPrivateKey<{
+      models: Record<string, { costMicroUsd: number; steps: number }>;
+    }>(ownerEcdh.privateKey, ownModelsJson.items[0]!.sealedModelBlob, {
+      familyId,
+      recordType: "owner_model_summary",
+      accountBlindId: m2Blind,
+      bucketId: "3p-5h",
+      scopeKey: String(resetMs),
+    });
+    assert.equal(unsealed?.models["claude-opus-4-6"]?.steps, 9);
+
+    // 4. Verify Democratic Majority Voting (5 authorized seats -> requires floor(5/2)+1 = 3 approvals!)
+    const grantId = "99999999-aaaa-4bbb-8ccc-dddddddd0001";
+    const reqGrant = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/grant-request",
+      bodyObj: {
+        grantId,
+        familyId,
+        accountBlindId: m2Blind,
+        bucketId: "3p-5h",
+        windowResetAtMs: resetMs,
+        requestedExtraPpm: 150_000,
+        e2eeReasonBlob: null,
+      },
+    });
+    assert.equal(reqGrant.status, 201);
+    const reqGrantJson = (await reqGrant.json()) as {
+      status: string;
+      approveCount: number;
+      requiredApprovals: number;
+      eligibleVoterCount: number;
+    };
+    assert.equal(reqGrantJson.status, "pending");
+    assert.equal(reqGrantJson.eligibleVoterCount, 5);
+    assert.equal(reqGrantJson.requiredApprovals, 3);
+    assert.equal(reqGrantJson.approveCount, 1); // Requester auto-voted approve
+
+    // Restricted seat #6 MUST be forbidden (403) from viewing or voting!
+    const restVote = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/grant-vote",
+      bodyObj: { familyId, grantId, voterAccountBlindId: rest6Blind, vote: "approve" },
+    });
+    assert.equal(restVote.status, 403);
+
+    // Duplicate vote by requester m2 MUST NOT inflate approveCount beyond 1!
+    const dupVote = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/grant-vote",
+      bodyObj: { familyId, grantId, voterAccountBlindId: m2Blind, vote: "approve" },
+    });
+    assert.equal(dupVote.status, 200);
+    assert.equal(((await dupVote.json()) as { approveCount: number }).approveCount, 1);
+
+    // Member 3 approves -> 2/3 (still pending!)
+    const voteM3 = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/grant-vote",
+      bodyObj: { familyId, grantId, voterAccountBlindId: m3Blind, vote: "approve" },
+    });
+    assert.equal(((await voteM3.json()) as { status: string }).status, "pending");
+
+    // Member 4 approves -> 3/3 (STRICT MAJORITY REACHED -> IMMEDIATELY APPROVED!)
+    const voteM4 = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/grant-vote",
+      bodyObj: { familyId, grantId, voterAccountBlindId: m4Blind, vote: "approve" },
+    });
+    const voteM4Json = (await voteM4.json()) as { status: string; approveCount: number };
+    assert.equal(voteM4Json.status, "approved");
+    assert.equal(voteM4Json.approveCount, 3);
+
+    // 5. Verify Standalone <=6-Member E2EE Group Chat + Plugin->Web Handoff
+    const roomId = "77777777-aaaa-4bbb-8ccc-dddddddd0001";
+    const roomNameBlob = await coreCrypto.encryptE2eeBlob(
+      famKeys.kE2ee,
+      { name: "Family 6-Seat Chat" },
+      { familyId, recordType: "chat_room_name", roomId, keyVersion: 1 },
+    );
+    const createRoomResp = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/chat/rooms",
+      bodyObj: {
+        familyId,
+        roomId,
+        creatorAccountBlindId: m2Blind,
+        e2eeRoomNameBlob: roomNameBlob,
+        memberAccountBlindIds: seatBlinds, // Exactly 6 members -> OK!
+      },
+    });
+    assert.equal(createRoomResp.status, 201);
+
+    // Send E2EE message from plugin, read from Web Dashboard via handoff session!
+    const handoffResp = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/web-handoff",
+      bodyObj: { familyId, accountBlindId: m2Blind },
+    });
+    assert.equal(handoffResp.status, 200);
+    const { handoffToken } = (await handoffResp.json()) as { handoffToken: string };
+
+    const redeemResp = await worker.fetch(
+      new Request("https://agy.example.com/api/v1/dashboard/handoff/redeem", {
+        method: "POST",
+        headers: {
+          Host: "agy.example.com",
+          "X-Agy-Family-Proof": famKeys.memberAuthProofHex,
+          "X-Requested-With": "agy-fc-dashboard",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ handoffToken }),
+      }),
+      h.env,
+    );
+    assert.equal(redeemResp.status, 200);
+    const { sessionToken } = (await redeemResp.json()) as { sessionToken: string };
+
+    const msgId = "88888888-aaaa-4bbb-8ccc-dddddddd0001";
+    const sentAtMs = h.getNowMs();
+    const roomKey = await coreCrypto.deriveChatRoomKey(famKeys.kChatBase, roomId, 1);
+    const msgBlob = await coreCrypto.encryptE2eeBlob(
+      roomKey,
+      { text: "Hello from plugin to web!" },
+      { familyId, recordType: "chat_msg", roomId, msgId, sentAtMs },
+    );
+    const sendMsgResp = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/agent/chat/messages",
+      bodyObj: {
+        familyId,
+        roomId,
+        msgId,
+        senderAccountBlindId: m2Blind,
+        msgKind: "text",
+        e2eeBodyBlob: msgBlob,
+        sentAtMs,
+      },
+    });
+    assert.equal(sendMsgResp.status, 201);
+
+    const webMsgsResp = await worker.fetch(
+      new Request(
+        `https://agy.example.com/api/v1/dashboard/chat/messages?roomId=${roomId}`,
+        {
+          headers: {
+            Host: "agy.example.com",
+            "X-Agy-Family-Proof": famKeys.memberAuthProofHex,
+            "X-Agy-Member-Session": sessionToken,
+          },
+        },
+      ),
+      h.env,
+    );
+    assert.equal(webMsgsResp.status, 200);
+    const webMsgsJson = (await webMsgsResp.json()) as {
+      messages: Array<{ msgId: string; e2eeBodyBlob: string }>;
+    };
+    assert.equal(webMsgsJson.messages.length, 1);
+    assert.equal(webMsgsJson.messages[0]?.msgId, msgId);
+  });
+
+  it("12. verifies Direction 1 Slate Instrument SPA invariants: zero visible raw bucket IDs, strict CSP safety, embedded emblem, bilingual formatters, and titanium logo.svg", async () => {
+    const rawBucketRe = /\b(?:3p-5h|3p-weekly|gemini-5h|gemini-weekly)\b/i;
+    const uiEmojiRe = /[\u{1F7E2}\u{1F7E1}\u{1F534}\u{2705}\u{274C}\u{1F4CA}\u{26A0}]/u;
+
+    // 1. Embedded CNC titanium JPEG emblem, zero external URLs, zero inline scripts/styles/handlers
+    assert.ok(DASHBOARD_HTML.includes('src="data:image/jpeg;base64,'));
+    assert.equal(/<(?:link|script|img)\b[^>]*\b(?:href|src)\s*=\s*["']https?:/i.test(DASHBOARD_HTML), false);
+    assert.equal(/<script\b(?![^>]*\bsrc="\/app\.js")/i.test(DASHBOARD_HTML), false);
+    assert.equal(/<style\b|\sstyle\s*=|\son[a-z]+\s*=/i.test(DASHBOARD_HTML), false);
+    assert.equal(/\.innerHTML\b|setAttribute\(\s*["']style["']|\.style\./i.test(DASHBOARD_JS), false);
+    assert.equal(/url\(\s*["']?https?:/i.test(DASHBOARD_CSS), false);
+
+    // 2. Strip HTML tags (retaining visible text nodes only) -> zero raw canonical bucket IDs & zero UI emoji chrome
+    const visibleHtmlText = DASHBOARD_HTML
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<[^>]+>/g, " ");
+    assert.equal(
+      rawBucketRe.test(visibleHtmlText),
+      false,
+      "Visible DASHBOARD_HTML text must not expose raw canonical bucket IDs",
+    );
+    assert.equal(
+      uiEmojiRe.test(visibleHtmlText),
+      false,
+      "Visible DASHBOARD_HTML text must not use raw emoji chrome",
+    );
+
+    // 3. Grant bucket selector is a <select> submitting canonical values
+    const selectMatch = DASHBOARD_HTML.match(/<select\b[^>]*id="grant-bucket-id"[^>]*>([\s\S]*?)<\/select>/);
+    assert.ok(selectMatch, "Expected <select id=\"grant-bucket-id\">");
+    for (const canonical of ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]) {
+      assert.ok(
+        selectMatch[1]!.includes(`value="${canonical}"`),
+        `Missing canonical option value="${canonical}" in #grant-bucket-id`,
+      );
+    }
+
+    // 4. All essential backend-wired & layout DOM IDs remain intact
+    for (const id of [
+      "telemetry-host",
+      "mode-badge",
+      "vault-badge",
+      "admin-auth-card",
+      "form-family-key-login",
+      "form-owner-key-login",
+      "form-admin-token",
+      "form-unlock-vault",
+      "v2-keys-setup-panel",
+      "btn-generate-passkey",
+      "btn-open-v2-keys",
+      "btn-lock-vault",
+      "bucket-gauges",
+      "reconciliation-card",
+      "kpi-today-cost",
+      "kpi-today-steps",
+      "kpi-members-devices",
+      "kpi-pending-grants",
+      "leases-list",
+      "admin-enroll-wrap",
+      "members-tbody",
+      "devices-list",
+      "form-add-member",
+      "grants-list",
+      "form-request-grant",
+      "grant-bucket-id",
+      "grant-reset-ms",
+      "grant-reset-display",
+      "chat-card",
+      "owner-only-section",
+      "owner-events-section",
+      "owner-member-locked",
+      "btn-toggle-lang",
+      "btn-toggle-theme",
+      "btn-toggle-demo",
+      "btn-privacy-blur",
+      "rail-vote-count",
+    ]) {
+      assert.ok(DASHBOARD_HTML.includes(`id="${id}"`), `Missing DOM element id="${id}"`);
+    }
+
+    // 5. Direction 1 dark & light color tokens
+    assert.ok(DASHBOARD_CSS.includes("#0C0E12"));
+    assert.ok(DASHBOARD_CSS.includes("#2DD4BF"));
+    assert.ok(DASHBOARD_CSS.includes('html[data-theme="light"]'));
+    assert.ok(DASHBOARD_CSS.includes("#F2F4F7"));
+    assert.ok(DASHBOARD_CSS.includes("#0D9488"));
+
+    // 6. Bilingual I18N dictionaries contain zero raw bucket IDs & zero emoji chrome, and formatters humanize cleanly
+    const appModuleUrl = `data:text/javascript;base64,${Buffer.from(DASHBOARD_JS, "utf8").toString("base64")}`;
+    const spaMod = (await import(appModuleUrl)) as {
+      I18N: Record<"zh-CN" | "en", Record<string, string>>;
+      formatBucketFullLabel: (id: string, lang?: string) => string;
+      formatBucketShortLabel: (id: string, lang?: string) => string;
+      formatResetWallClock: (targetMs: number, nowMs: number, lang?: string) => string;
+    };
+
+    for (const lang of ["zh-CN", "en"] as const) {
+      for (const [k, v] of Object.entries(spaMod.I18N[lang])) {
+        assert.equal(rawBucketRe.test(v), false, `I18N["${lang}"].${k} leaked raw bucket ID: ${v}`);
+        assert.equal(uiEmojiRe.test(v), false, `I18N["${lang}"].${k} contains emoji chrome: ${v}`);
+      }
+      for (const id of ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]) {
+        const full = spaMod.formatBucketFullLabel(id, lang);
+        const short = spaMod.formatBucketShortLabel(id, lang);
+        assert.ok(full.length >= 6);
+        assert.ok(short.length >= 6);
+        assert.equal(rawBucketRe.test(full), false, `formatBucketFullLabel leaked ${id}: ${full}`);
+        assert.equal(rawBucketRe.test(short), false, `formatBucketShortLabel leaked ${id}: ${short}`);
+      }
+    }
+
+    const baseLocal = new Date(2026, 11, 9, 10, 0, 0).getTime();
+    assert.match(spaMod.formatResetWallClock(baseLocal + 3 * 3_600_000, baseLocal, "zh-CN"), /^今日 \d{2}:\d{2}$/);
+    assert.match(spaMod.formatResetWallClock(baseLocal + 20 * 3_600_000, baseLocal, "zh-CN"), /^次日 \d{2}:\d{2}$/);
+    assert.match(spaMod.formatResetWallClock(baseLocal + 96 * 3_600_000, baseLocal, "en"), /^[A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}$/);
+
+    // 7. assets/logo.svg pure vector 128x128 titanium emblem with safe margin & zero external URLs
+    const logoSvg = readFileSync(resolve(REPO_ROOT, "assets", "logo.svg"), "utf8");
+    assert.ok(logoSvg.includes('viewBox="0 0 128 128"'));
+    assert.ok(logoSvg.includes('x="14" y="14" width="100" height="100"'));
+    assert.ok(logoSvg.includes("prefers-color-scheme: dark"));
+    assert.match(logoSvg, /#2dd4bf/i);
+    assert.match(logoSvg, /#0d9488/i);
+    assert.equal(/https?:\/\/|<script\b/i.test(logoSvg.replace("http://www.w3.org/2000/svg", "")), false);
   });
 });

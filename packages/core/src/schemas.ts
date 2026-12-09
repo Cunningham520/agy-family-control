@@ -39,6 +39,28 @@ export const E2eeCipherBlobSchema = z
     "Invalid AES-256-GCM v1 E2EE blob format",
   );
 
+/**
+ * Format: s1.<ephemeral P-256 SPKI b64url>.<12-byte IV b64url (16 chars)>.<ciphertext + 16-byte GCM tag b64url>
+ * Asymmetric ECDH P-256 + AES-256-GCM sealed envelope decryptable ONLY by the Family Owner's private key.
+ */
+export const OwnerSealedBlobSchema = z
+  .string()
+  .max(32_768)
+  .regex(
+    /^s1\.[A-Za-z0-9_-]{40,220}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/,
+    "Invalid s1 owner-sealed ECDH+AES-256-GCM envelope format",
+  );
+
+export const QuotaAlertTierIdSchema = z.enum([
+  "L1_ABUNDANT",
+  "L2_STEADY",
+  "L3_NOTICE",
+  "L4_WARNING",
+  "L5_CRITICAL",
+  "L6_LOCKED",
+]);
+export type QuotaAlertTierId = z.infer<typeof QuotaAlertTierIdSchema>;
+
 export const PpmIntSchema = z.number().int().min(0).max(1_000_000);
 export const ExtendedPpmIntSchema = z.number().int().min(0).max(2_000_000);
 export const NonNegativeSafeIntSchema = z
@@ -88,6 +110,9 @@ export const E2eeRecordTypeSchema = z.enum([
   "rollup_detail",
   "lease_hint",
   "grant_note",
+  "chat_room_name",
+  "chat_msg",
+  "owner_model_summary",
 ]);
 export type E2eeRecordType = z.infer<typeof E2eeRecordTypeSchema>;
 
@@ -146,6 +171,14 @@ export const OutboundUsageEventSchema = strictObject({
 });
 export type OutboundUsageEvent = z.infer<typeof OutboundUsageEventSchema>;
 
+export const OwnerSealedModelItemSchema = strictObject({
+  scopeType: z.enum(["window", "daily"]),
+  scopeKey: z.string().min(1).max(64),
+  bucketId: BucketIdSchema,
+  sealedModelBlob: OwnerSealedBlobSchema,
+});
+export type OwnerSealedModelItem = z.infer<typeof OwnerSealedModelItemSchema>;
+
 export const SyncPulseRequestSchema = strictObject({
   schemaVersion: z.literal(2),
   familyId: UuidV4Schema,
@@ -154,6 +187,7 @@ export const SyncPulseRequestSchema = strictObject({
   quotaSample: QuotaSampleEnvelopeSchema.nullable(),
   leaseAction: LeaseActionSchema,
   eventsBatch: z.array(OutboundUsageEventSchema).max(100),
+  ownerSealedModelBlobs: z.array(OwnerSealedModelItemSchema).max(32).optional(),
 });
 export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
 
@@ -179,6 +213,42 @@ export const SyncPulseAckSchema = strictObject({
 });
 export type SyncPulseAck = z.infer<typeof SyncPulseAckSchema>;
 
+export const ReconciliationBucketStatusSchema = strictObject({
+  bucketId: BucketIdSchema,
+  officialUsedPct: z.number().min(0).max(100),
+  reportedTotalUsedPct: z.number().min(0).max(200),
+  unattributedGapPct: z.number().min(0).max(100),
+  ghostDropPct: z.number().min(0).max(100).default(0),
+  status: z.enum([
+    "reconciled",
+    "minor_drift",
+    "alert_unattributed",
+    "alert_ghost_drop",
+  ]),
+  suspectCount: NonNegativeSafeIntSchema.default(0),
+});
+export type ReconciliationBucketStatus = z.infer<
+  typeof ReconciliationBucketStatusSchema
+>;
+
+export const PendingGrantSummarySchema = strictObject({
+  grantId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  extraPpm: PpmIntSchema,
+  status: z.enum(["pending", "approved", "rejected", "expired"]),
+  e2eeReasonBlob: E2eeCipherBlobSchema.nullable().optional(),
+  approveCount: NonNegativeSafeIntSchema.default(0),
+  rejectCount: NonNegativeSafeIntSchema.default(0),
+  requiredApprovals: NonNegativeSafeIntSchema.default(1),
+  eligibleVoterCount: NonNegativeSafeIntSchema.default(1),
+  myVote: z.enum(["approve", "reject"]).nullable().optional(),
+  expiresAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  createdAtMs: NonNegativeSafeIntSchema,
+});
+export type PendingGrantSummary = z.infer<typeof PendingGrantSummarySchema>;
+
 export const SyncPulseMatchedResponseSchema = strictObject({
   serverTimeMs: NonNegativeSafeIntSchema,
   accountMatched: z.literal(true),
@@ -187,6 +257,10 @@ export const SyncPulseMatchedResponseSchema = strictObject({
   ack: SyncPulseAckSchema,
   myBucketBudgets: z.array(MemberBucketBudgetViewSchema),
   peerActiveLeases: z.array(ActiveLeaseSchema),
+  adminPublicKeySpkiB64: z.string().min(32).max(512).nullable().optional(),
+  reconciliation: z.array(ReconciliationBucketStatusSchema).optional(),
+  pendingGrants: z.array(PendingGrantSummarySchema).optional(),
+  unreadChatCount: NonNegativeSafeIntSchema.optional(),
 });
 
 export const SyncPulseUnmatchedResponseSchema = strictObject({
@@ -221,6 +295,44 @@ export type QuotaOverrideRequestOutbound = z.infer<
   typeof QuotaOverrideRequestOutboundSchema
 >;
 
+export const AgentGrantVoteRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  grantId: UuidV4Schema,
+  voterAccountBlindId: Hex64Schema,
+  vote: z.enum(["approve", "reject"]),
+});
+export type AgentGrantVoteRequest = z.infer<typeof AgentGrantVoteRequestSchema>;
+
+export const AgentChatRoomCreateSchema = strictObject({
+  familyId: UuidV4Schema,
+  roomId: UuidV4Schema,
+  creatorAccountBlindId: Hex64Schema,
+  e2eeRoomNameBlob: E2eeCipherBlobSchema,
+  memberAccountBlindIds: z.array(Hex64Schema).min(1).max(6),
+});
+export type AgentChatRoomCreate = z.infer<typeof AgentChatRoomCreateSchema>;
+
+export const AgentChatMessageCreateSchema = strictObject({
+  familyId: UuidV4Schema,
+  roomId: UuidV4Schema,
+  msgId: UuidV4Schema,
+  senderAccountBlindId: Hex64Schema,
+  msgKind: z.enum(["text", "quota_card", "grant_ref"]).default("text"),
+  e2eeBodyBlob: E2eeCipherBlobSchema,
+  sentAtMs: NonNegativeSafeIntSchema,
+});
+export type AgentChatMessageCreate = z.infer<
+  typeof AgentChatMessageCreateSchema
+>;
+
+export const AgentWebHandoffRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+});
+export type AgentWebHandoffRequest = z.infer<
+  typeof AgentWebHandoffRequestSchema
+>;
+
 // ============================================================================
 // Local Runtime Schemas (${PLUGIN_DATA}/quota-state.json & config.json)
 // ============================================================================
@@ -243,9 +355,9 @@ export const AiCreditsSnapshotSchema = strictObject({
   userTierId: z.string().nullable(),
   userTierName: z.string().nullable(),
   availablePromptCredits: z.number().nullable(),
-  availableFlowCredits: z.number().nullable(),
+  availableFlowCredits: z.number().nullable().optional().default(null),
   monthlyPromptCredits: z.number().nullable(),
-  monthlyFlowCredits: z.number().nullable(),
+  monthlyFlowCredits: z.number().nullable().optional().default(null),
 });
 export type AiCreditsSnapshot = z.infer<typeof AiCreditsSnapshotSchema>;
 
@@ -259,18 +371,26 @@ export const QuotaStateSnapshotSchema = strictObject({
   confirmedAccountFingerprint: Hex64Schema.nullable(),
   pendingSwitch: z.boolean(),
   zeroCreditBurnEnabled: z.boolean(),
-  economyAutopilotEnabled: z.boolean(),
-  economyAutoActivateBelowPpm: PpmIntSchema,
-  economyTargetModel: z.string().min(1).max(128),
+  economyAutopilotEnabled: z.boolean().default(false),
+  economyAutoActivateBelowPpm: PpmIntSchema.default(150_000),
+  economyTargetModel: z.string().min(1).max(128).default("gemini-2.5-pro"),
   swarmPreflightMinRemainingPpm: PpmIntSchema,
   softWarn80Ppm: PpmIntSchema,
   sprintWarn95Ppm: PpmIntSchema,
   hardBlock100Ppm: ExtendedPpmIntSchema,
   runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  composerHudEnabled: z.boolean().default(true),
+  composerLocalStatsEnabled: z.boolean().default(true),
+  composerCoexistCompact: z.boolean().default(true),
+  sidebarAccountSwitcherEnabled: z.boolean().default(true),
+  votePopupEnabled: z.boolean().default(true),
   credits: AiCreditsSnapshotSchema.nullable(),
   buckets: z.array(LocalQuotaBucketStateSchema),
   myBucketBudgets: z.array(MemberBucketBudgetViewSchema),
   peerActiveLeases: z.array(ActiveLeaseSchema),
+  reconciliation: z.array(ReconciliationBucketStatusSchema).optional(),
+  pendingGrants: z.array(PendingGrantSummarySchema).optional(),
+  unreadChatCount: NonNegativeSafeIntSchema.optional(),
   activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
   activeLocalCacheHitRatio: z.number().min(0).max(1).optional(),
 });
@@ -285,8 +405,10 @@ export const LocalConfigSchema = strictObject({
   dashboardBaseUrl: z.string().url().nullable().default(null),
   privacyMode: PrivacyModeSchema.default("e2ee_strict"),
   personalAccountBlindIds: z.array(Hex64Schema).max(32).default([]),
+  adminPublicKeySpkiB64: z.string().min(32).max(512).nullable().default(null),
   zeroCreditBurnEnabled: z.boolean().default(true),
-  economyAutopilotEnabled: z.boolean().default(true),
+  /** Deprecated v1 flag — v2.0 NEVER auto-downgrades models; kept only for clean config migration. */
+  economyAutopilotEnabled: z.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(150_000),
   economyTargetModel: z.string().min(1).max(128).default("gemini-2.5-pro"),
   swarmPreflightMinRemainingPpm: PpmIntSchema.default(200_000),
@@ -294,6 +416,11 @@ export const LocalConfigSchema = strictObject({
   sprintWarn95Ppm: PpmIntSchema.default(950_000),
   hardBlock100Ppm: ExtendedPpmIntSchema.default(1_000_000),
   runawayLoopHardCapPpm: ExtendedPpmIntSchema.default(1_050_000),
+  composerHudEnabled: z.boolean().default(true),
+  composerLocalStatsEnabled: z.boolean().default(true),
+  composerCoexistCompact: z.boolean().default(true),
+  sidebarAccountSwitcherEnabled: z.boolean().default(true),
+  votePopupEnabled: z.boolean().default(true),
   experimentalLocalColdVaultSwap: z.boolean().default(false),
 });
 export type LocalConfig = z.infer<typeof LocalConfigSchema>;
@@ -412,7 +539,13 @@ const FORBIDDEN_KEY_CATEGORY_MAP: Readonly<
   credentialblob: "07_OAUTH_OR_SECRET_TOKEN",
   passkey: "07_OAUTH_OR_SECRET_TOKEN",
   familypasskey: "07_OAUTH_OR_SECRET_TOKEN",
+  ownerkey: "07_OAUTH_OR_SECRET_TOKEN",
+  ownermasterkey: "07_OAUTH_OR_SECRET_TOKEN",
+  adminprivatekey: "07_OAUTH_OR_SECRET_TOKEN",
   privatekey: "07_OAUTH_OR_SECRET_TOKEN",
+  // Local-only session context/speed telemetry MUST NEVER be uploaded
+  contextcategories: "02_AI_RESPONSE_THINKING",
+  localsessiontelemetry: "02_AI_RESPONSE_THINKING",
   // 08: Cookies & WebView Session
   cookie: "08_COOKIE_WEBVIEW_STATE",
   cookies: "08_COOKIE_WEBVIEW_STATE",

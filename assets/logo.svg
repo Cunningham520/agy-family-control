@@ -1,72 +1,130 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="Family Quota and Guardrail Control Logo">
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="Family Quota Control Titanium Gauge Emblem">
   <style>
     :root {
-      --shield-fill: rgba(15, 23, 42, 0.08);
-      --shield-stroke: #1e293b;
-      --track-stroke: rgba(100, 116, 139, 0.28);
-      --ring-5h: #10b981;
-      --ring-7d: #0ea5e9;
-      --node-core: #4f46e5;
-      --node-peer: #0284c7;
-      --link-stroke: #334155;
-      --node-border: #ffffff;
+      --body-top: #f1f5f9;
+      --body-mid: #dde3ec;
+      --body-bot: #c5cedb;
+      --bevel-outer: #64748b;
+      --bevel-inner: rgba(255, 255, 255, 0.85);
+      --well-top: #d4dce7;
+      --well-bot: #e7ecf3;
+      --well-rim: rgba(15, 23, 42, 0.16);
+      --track-groove: rgba(15, 23, 42, 0.14);
+      --tick-mark: rgba(15, 23, 42, 0.34);
+      --arc-outer-a: #0d9488;
+      --arc-outer-b: #14b8a6;
+      --arc-inner-a: #334155;
+      --arc-inner-b: #64748b;
+      --hub-ring: #475569;
+      --hub-top: #f8fafc;
+      --hub-bot: #94a3b8;
+      --hub-dot: #0d9488;
+      --screw: rgba(51, 65, 85, 0.32);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --shield-fill: rgba(30, 41, 59, 0.72);
-        --shield-stroke: #cbd5e1;
-        --track-stroke: rgba(148, 163, 184, 0.25);
-        --ring-5h: #34d399;
-        --ring-7d: #38bdf8;
-        --node-core: #818cf8;
-        --node-peer: #38bdf8;
-        --link-stroke: #94a3b8;
-        --node-border: #0f172a;
+        --body-top: #323946;
+        --body-mid: #1d222b;
+        --body-bot: #11151b;
+        --bevel-outer: #525d70;
+        --bevel-inner: rgba(238, 241, 246, 0.18);
+        --well-top: #0b0e13;
+        --well-bot: #171c24;
+        --well-rim: rgba(255, 255, 255, 0.12);
+        --track-groove: rgba(203, 213, 225, 0.12);
+        --tick-mark: rgba(203, 213, 225, 0.34);
+        --arc-outer-a: #2dd4bf;
+        --arc-outer-b: #0d9488;
+        --arc-inner-a: #e2e8f0;
+        --arc-inner-b: #94a3b8;
+        --hub-ring: #64748b;
+        --hub-top: #e2e8f0;
+        --hub-bot: #475569;
+        --hub-dot: #2dd4bf;
+        --screw: rgba(203, 213, 225, 0.28);
       }
     }
+    .housing { fill: url(#ti-body); stroke: var(--bevel-outer); }
+    .chamfer { stroke: var(--bevel-inner); }
+    .well { fill: url(#ti-well); stroke: var(--well-rim); }
+    .groove { stroke: var(--track-groove); }
+    .tick { stroke: var(--tick-mark); }
+    .arc-outer { stroke: url(#teal-arc); }
+    .arc-inner { stroke: url(#silver-arc); }
+    .hub { fill: url(#node-metal); stroke: var(--hub-ring); }
+    .hub-core { fill: var(--hub-dot); }
+    .screw { fill: var(--screw); }
   </style>
+  <defs>
+    <linearGradient id="ti-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--body-top)" />
+      <stop offset="48%" stop-color="var(--body-mid)" />
+      <stop offset="100%" stop-color="var(--body-bot)" />
+    </linearGradient>
+    <linearGradient id="ti-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--well-top)" />
+      <stop offset="100%" stop-color="var(--well-bot)" />
+    </linearGradient>
+    <linearGradient id="teal-arc" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--arc-outer-a)" />
+      <stop offset="100%" stop-color="var(--arc-outer-b)" />
+    </linearGradient>
+    <linearGradient id="silver-arc" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--arc-inner-a)" />
+      <stop offset="100%" stop-color="var(--arc-inner-b)" />
+    </linearGradient>
+    <linearGradient id="node-metal" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="var(--hub-top)" />
+      <stop offset="100%" stop-color="var(--hub-bot)" />
+    </linearGradient>
+  </defs>
 
-  <!-- ~10% outer safe margin baked in (bounds: x 18..110, y 14..114) -->
-  <path
-    d="M64 14L108 30V61C108 87.5 89.4 106.8 64 114C38.6 106.8 20 87.5 20 61V30L64 14Z"
-    fill="var(--shield-fill)"
-    stroke="var(--shield-stroke)"
-    stroke-width="4.5"
-    stroke-linejoin="round"
-  />
+  <!-- ~11% outer safe margin baked in (bounds: x 14..114, y 14..114) -->
+  <rect class="housing" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
+  <rect class="chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
 
-  <!-- Outer Quota Ring (5-Hour Rolling Window) -->
-  <circle cx="64" cy="63" r="28" stroke="var(--track-stroke)" stroke-width="5.5" />
+  <!-- Subtle corner CNC registration pin marks -->
+  <circle class="screw" cx="27" cy="27" r="1.8" />
+  <circle class="screw" cx="101" cy="27" r="1.8" />
+  <circle class="screw" cx="27" cy="101" r="1.8" />
+  <circle class="screw" cx="101" cy="101" r="1.8" />
+
+  <!-- Recessed optical instrument chamber -->
+  <circle class="well" cx="64" cy="64" r="39" stroke-width="1.2" />
+
+  <!-- Cardinal hairline reticle index marks -->
+  <line class="tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
+  <line class="tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
+  <line class="tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
+  <line class="tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
+
+  <!-- Outer concentric orbital gauge track & interrupted brushed teal-emerald arc (r=30, C≈188.5) -->
+  <circle class="groove" cx="64" cy="64" r="30" stroke-width="6.5" />
   <circle
+    class="arc-outer"
     cx="64"
-    cy="63"
-    r="28"
-    stroke="var(--ring-5h)"
-    stroke-width="5.5"
+    cy="64"
+    r="30"
+    stroke-width="6.5"
     stroke-linecap="round"
-    stroke-dasharray="126 176"
-    transform="rotate(-90 64 63)"
+    stroke-dasharray="98 18 46 27"
+    transform="rotate(-128 64 64)"
   />
 
-  <!-- Inner Quota Ring (7-Day Weekly Pace Window) -->
-  <circle cx="64" cy="63" r="19" stroke="var(--track-stroke)" stroke-width="4.5" />
+  <!-- Inner concentric orbital gauge track & interrupted brushed cool-silver arc (r=19.5, C≈122.5) -->
+  <circle class="groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
   <circle
+    class="arc-inner"
     cx="64"
-    cy="63"
-    r="19"
-    stroke="var(--ring-7d)"
-    stroke-width="4.5"
+    cy="64"
+    r="19.5"
+    stroke-width="5.2"
     stroke-linecap="round"
-    stroke-dasharray="92 120"
-    transform="rotate(-90 64 63)"
+    stroke-dasharray="58 14 28 23"
+    transform="rotate(42 64 64)"
   />
 
-  <!-- Cooperative Family Nodes Motif -->
-  <line x1="64" y1="54" x2="56" y2="69" stroke="var(--link-stroke)" stroke-width="2.5" stroke-linecap="round" />
-  <line x1="64" y1="54" x2="72" y2="69" stroke="var(--link-stroke)" stroke-width="2.5" stroke-linecap="round" />
-  <line x1="56" y1="69" x2="72" y2="69" stroke="var(--link-stroke)" stroke-width="2.5" stroke-linecap="round" />
-
-  <circle cx="64" cy="54" r="4.8" fill="var(--node-core)" stroke="var(--node-border)" stroke-width="1.8" />
-  <circle cx="56" cy="69" r="4.2" fill="var(--node-peer)" stroke="var(--node-border)" stroke-width="1.8" />
-  <circle cx="72" cy="69" r="4.2" fill="var(--node-peer)" stroke="var(--node-border)" stroke-width="1.8" />
+  <!-- Centered precision metallic optical node -->
+  <circle class="hub" cx="64" cy="64" r="8.8" stroke-width="1.6" />
+  <circle class="hub-core" cx="64" cy="64" r="3.4" />
 </svg>

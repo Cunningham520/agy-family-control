@@ -20,6 +20,7 @@ import {
   PPM_SCALE,
   QuotaOverrideRequestOutboundSchema,
   QuotaStateSnapshotSchema,
+  readLocalSessionTelemetry,
   readRecentOutboundAuditEntries,
   recordOutboundAudit,
   signCanonicalRequest,
@@ -27,6 +28,7 @@ import {
   weeklyPaceSummary,
   withWindowsFsRetrySync,
   type LocalConfig,
+  type LocalSessionTelemetrySnapshot,
   type OutboundAuditEntry,
   type QuotaStateSnapshot,
   type SyncPulseRequest,
@@ -35,6 +37,9 @@ import {
 import type {
   EnrollFamilyHubInput,
   EnrollFamilyHubResult,
+  LocalAccountProfile,
+  LocalAccountProfilesStore,
+  LocalAccountQuotaSlot,
   LocalPolicyPatch,
   OutboundAuditLogReport,
   PanelTabId,
@@ -51,7 +56,11 @@ import type {
   UiPolicyStateView,
   UiWeeklyPaceView,
 } from "./types.ts";
-import { DEFAULT_UI_LOCALE, normalizeUiLocale } from "./ui/i18n.ts";
+import {
+  DEFAULT_UI_LOCALE,
+  formatBucketLabel,
+  normalizeUiLocale,
+} from "./ui/i18n.ts";
 
 export interface RuntimeAdapterOptions {
   pluginDataDir?: string;
@@ -137,18 +146,272 @@ export function resolveEffectiveLocale(params: {
   return readPersistedLocaleFallback(params.pluginDataDir) ?? DEFAULT_UI_LOCALE;
 }
 
+const PROFILE_KEY_RE = /^[a-f0-9]{8,64}$/i;
+const EXTENDED_UI_PREFS_FILE = "ui-prefs.json";
+const ACCOUNT_PROFILES_FILE = "account-profiles.json";
+
+export interface ExtendedUiPrefs {
+  composerCoexistCompact: boolean;
+  sidebarAccountSwitcherEnabled: boolean;
+}
+
+function readRawJsonObject(filePath: string): Record<string, unknown> | null {
+  if (!fs.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      withWindowsFsRetrySync(() => fs.readFileSync(filePath, "utf8")),
+    );
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readExtendedUiPrefs(pluginDataDir: string): ExtendedUiPrefs {
+  let composerCoexistCompact: boolean | undefined;
+  let sidebarAccountSwitcherEnabled: boolean | undefined;
+  for (const filename of ["quota-state.json", "config.json", EXTENDED_UI_PREFS_FILE]) {
+    const raw = readRawJsonObject(path.join(pluginDataDir, filename));
+    if (!raw) continue;
+    if (
+      composerCoexistCompact === undefined &&
+      typeof raw.composerCoexistCompact === "boolean"
+    ) {
+      composerCoexistCompact = raw.composerCoexistCompact;
+    }
+    if (
+      sidebarAccountSwitcherEnabled === undefined &&
+      typeof raw.sidebarAccountSwitcherEnabled === "boolean"
+    ) {
+      sidebarAccountSwitcherEnabled = raw.sidebarAccountSwitcherEnabled;
+    }
+  }
+  return {
+    composerCoexistCompact: composerCoexistCompact ?? true,
+    sidebarAccountSwitcherEnabled: sidebarAccountSwitcherEnabled ?? true,
+  };
+}
+
+export function persistExtendedUiPrefs(
+  pluginDataDir: string,
+  patch: Partial<ExtendedUiPrefs>,
+): ExtendedUiPrefs {
+  const prev = readExtendedUiPrefs(pluginDataDir);
+  const next: ExtendedUiPrefs = {
+    composerCoexistCompact:
+      typeof patch.composerCoexistCompact === "boolean"
+        ? patch.composerCoexistCompact
+        : prev.composerCoexistCompact,
+    sidebarAccountSwitcherEnabled:
+      typeof patch.sidebarAccountSwitcherEnabled === "boolean"
+        ? patch.sidebarAccountSwitcherEnabled
+        : prev.sidebarAccountSwitcherEnabled,
+  };
+  if (
+    patch.composerCoexistCompact === undefined &&
+    patch.sidebarAccountSwitcherEnabled === undefined
+  ) {
+    return next;
+  }
+
+  ensureDirSync(pluginDataDir);
+  let persistedInPrimary = true;
+
+  const configPath = path.join(pluginDataDir, "config.json");
+  const rawConfig = readRawJsonObject(configPath);
+  if (rawConfig) {
+    const candidate = { ...rawConfig, ...next };
+    const checked = LocalConfigSchema.safeParse(candidate);
+    if (checked.success) {
+      atomicWriteFileSync(configPath, JSON.stringify(checked.data, null, 2));
+    } else {
+      persistedInPrimary = false;
+    }
+  } else {
+    persistedInPrimary = false;
+  }
+
+  const snapPath = path.join(pluginDataDir, "quota-state.json");
+  const rawSnap = readRawJsonObject(snapPath);
+  if (rawSnap) {
+    const candidate = { ...rawSnap, ...next };
+    const checked = QuotaStateSnapshotSchema.safeParse(candidate);
+    if (checked.success) {
+      atomicWriteFileSync(snapPath, JSON.stringify(checked.data, null, 2));
+    } else {
+      persistedInPrimary = false;
+    }
+  }
+
+  if (!persistedInPrimary) {
+    atomicWriteFileSync(
+      path.join(pluginDataDir, EXTENDED_UI_PREFS_FILE),
+      JSON.stringify(next, null, 2),
+    );
+  }
+  return next;
+}
+
+function sanitizeAccountSlot(raw: unknown): LocalAccountQuotaSlot | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const bucketId = typeof obj.bucketId === "string" ? obj.bucketId.trim() : "";
+  if (!bucketId || bucketId.toLowerCase().includes("flow")) {
+    return null;
+  }
+  const winRaw = obj.window;
+  const window: "5h" | "weekly" | "other" =
+    winRaw === "5h" || winRaw === "weekly" || winRaw === "other"
+      ? winRaw
+      : bucketId.endsWith("-5h")
+        ? "5h"
+        : bucketId.includes("weekly") || bucketId.endsWith("-7d")
+          ? "weekly"
+          : "other";
+  const remNum = Number(obj.remainingPpm);
+  const remainingPpm = Number.isFinite(remNum)
+    ? Math.max(0, Math.min(PPM_SCALE, Math.round(remNum)))
+    : PPM_SCALE;
+  const resetAtMs =
+    typeof obj.resetAtMs === "number" && Number.isFinite(obj.resetAtMs)
+      ? Math.max(0, Math.round(obj.resetAtMs))
+      : null;
+  return { bucketId, window, remainingPpm, resetAtMs };
+}
+
+function sanitizeAccountProfile(raw: unknown): LocalAccountProfile | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const profileKey =
+    typeof obj.profileKey === "string" ? obj.profileKey.trim() : "";
+  if (!PROFILE_KEY_RE.test(profileKey)) {
+    return null;
+  }
+  const bucketsRaw = Array.isArray(obj.buckets) ? obj.buckets : [];
+  const buckets: LocalAccountQuotaSlot[] = [];
+  for (const item of bucketsRaw) {
+    const slot = sanitizeAccountSlot(item);
+    if (slot) buckets.push(slot);
+  }
+  return {
+    profileKey,
+    displayName:
+      typeof obj.displayName === "string" ? obj.displayName.slice(0, 120) : "",
+    email: typeof obj.email === "string" ? obj.email.slice(0, 200) : "",
+    planTier:
+      typeof obj.planTier === "string" ? obj.planTier.slice(0, 64) : "",
+    alias: typeof obj.alias === "string" ? obj.alias.trim().slice(0, 32) : "",
+    isFamilyAccount: Boolean(obj.isFamilyAccount),
+    mode: typeof obj.mode === "string" ? obj.mode.slice(0, 48) : "local_only",
+    needsRelogin: Boolean(obj.needsRelogin),
+    syncedAtMs:
+      typeof obj.syncedAtMs === "number" && Number.isFinite(obj.syncedAtMs)
+        ? Math.max(0, Math.round(obj.syncedAtMs))
+        : 0,
+    buckets,
+  };
+}
+
+/**
+ * Safely parses strictly local-only `${PLUGIN_DATA}/account-profiles.json`.
+ * Never reads or returns OAuth tokens, cookies, or Flow buckets.
+ */
+export function readLocalAccountProfilesSafe(
+  pluginDataDir: string,
+): LocalAccountProfilesStore | null {
+  const filePath = path.join(pluginDataDir, ACCOUNT_PROFILES_FILE);
+  const raw = readRawJsonObject(filePath);
+  if (!raw || !Array.isArray(raw.profiles)) {
+    return null;
+  }
+  const profiles: LocalAccountProfile[] = [];
+  for (const entry of raw.profiles.slice(0, 16)) {
+    const clean = sanitizeAccountProfile(entry);
+    if (clean) profiles.push(clean);
+  }
+  const activeProfileKey =
+    typeof raw.activeProfileKey === "string" &&
+    PROFILE_KEY_RE.test(raw.activeProfileKey.trim())
+      ? raw.activeProfileKey.trim()
+      : null;
+  const updatedAtMs =
+    typeof raw.updatedAtMs === "number" && Number.isFinite(raw.updatedAtMs)
+      ? Math.max(0, Math.round(raw.updatedAtMs))
+      : 0;
+  return {
+    version: 1,
+    activeProfileKey,
+    updatedAtMs,
+    profiles,
+  };
+}
+
+export function setLocalAccountAliasSafe(
+  pluginDataDir: string,
+  profileKey: string,
+  alias: string,
+): LocalAccountProfilesStore {
+  const cleanKey = profileKey.trim();
+  if (!PROFILE_KEY_RE.test(cleanKey)) {
+    throw new Error("Invalid local account profile key.");
+  }
+  const store = readLocalAccountProfilesSafe(pluginDataDir);
+  if (!store) {
+    throw new Error("No local cached account profiles found.");
+  }
+  const cleanAlias = alias.trim().slice(0, 32);
+  let matched = false;
+  const nextProfiles = store.profiles.map((profile) => {
+    if (profile.profileKey !== cleanKey) {
+      return profile;
+    }
+    matched = true;
+    return { ...profile, alias: cleanAlias };
+  });
+  if (!matched) {
+    throw new Error("Account profile not found in local cache.");
+  }
+  const updated: LocalAccountProfilesStore = {
+    version: 1,
+    activeProfileKey: store.activeProfileKey,
+    updatedAtMs: Date.now(),
+    profiles: nextProfiles,
+  };
+  ensureDirSync(pluginDataDir);
+  atomicWriteFileSync(
+    path.join(pluginDataDir, ACCOUNT_PROFILES_FILE),
+    JSON.stringify(updated, null, 2),
+  );
+  return updated;
+}
+
 function parseSnapshotWithOptionalLocale(
   candidate: Record<string, unknown>,
   locale: UiLocale,
 ): QuotaStateSnapshot {
-  const withLocale = QuotaStateSnapshotSchema.safeParse({
+  const withAll = QuotaStateSnapshotSchema.safeParse({
     ...candidate,
     locale,
   });
+  if (withAll.success) {
+    return withAll.data;
+  }
+  const strippedUi: Record<string, unknown> = { ...candidate, locale };
+  delete strippedUi.composerCoexistCompact;
+  delete strippedUi.sidebarAccountSwitcherEnabled;
+  const withLocale = QuotaStateSnapshotSchema.safeParse(strippedUi);
   if (withLocale.success) {
     return withLocale.data;
   }
-  const withoutLocale = { ...candidate };
+  const withoutLocale: Record<string, unknown> = { ...strippedUi };
   delete withoutLocale.locale;
   return QuotaStateSnapshotSchema.parse(withoutLocale);
 }
@@ -157,14 +420,21 @@ function parseConfigWithOptionalLocale(
   candidate: Record<string, unknown>,
   locale: UiLocale,
 ): LocalConfig {
-  const withLocale = LocalConfigSchema.safeParse({
+  const withAll = LocalConfigSchema.safeParse({
     ...candidate,
     locale,
   });
+  if (withAll.success) {
+    return withAll.data;
+  }
+  const strippedUi: Record<string, unknown> = { ...candidate, locale };
+  delete strippedUi.composerCoexistCompact;
+  delete strippedUi.sidebarAccountSwitcherEnabled;
+  const withLocale = LocalConfigSchema.safeParse(strippedUi);
   if (withLocale.success) {
     return withLocale.data;
   }
-  const withoutLocale = { ...candidate };
+  const withoutLocale: Record<string, unknown> = { ...strippedUi };
   delete withoutLocale.locale;
   return LocalConfigSchema.parse(withoutLocale);
 }
@@ -189,7 +459,7 @@ export function createDefaultQuotaSnapshot(
       confirmedAccountFingerprint: null,
       pendingSwitch: false,
       zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: config.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
       economyTargetModel: config.economyTargetModel,
       swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
@@ -197,11 +467,19 @@ export function createDefaultQuotaSnapshot(
       sprintWarn95Ppm: config.sprintWarn95Ppm,
       hardBlock100Ppm: config.hardBlock100Ppm,
       runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      composerHudEnabled: config.composerHudEnabled ?? true,
+      composerCoexistCompact:
+        (config as unknown as Partial<ExtendedUiPrefs>).composerCoexistCompact ?? true,
+      composerLocalStatsEnabled: config.composerLocalStatsEnabled ?? true,
+      sidebarAccountSwitcherEnabled:
+        (config as unknown as Partial<ExtendedUiPrefs>).sidebarAccountSwitcherEnabled ??
+        true,
+      votePopupEnabled: config.votePopupEnabled ?? true,
       credits: null,
       buckets: [
         {
           bucketId: "gemini-5h",
-          displayName: "Gemini Pro & Flash (5h)",
+          displayName: formatBucketLabel("gemini-5h", locale),
           groupName: "Gemini",
           window: "5h",
           remainingFraction: 1,
@@ -213,7 +491,7 @@ export function createDefaultQuotaSnapshot(
         },
         {
           bucketId: "gemini-weekly",
-          displayName: "Gemini Pro & Flash (7d)",
+          displayName: formatBucketLabel("gemini-weekly", locale),
           groupName: "Gemini",
           window: "7d",
           remainingFraction: 1,
@@ -225,8 +503,8 @@ export function createDefaultQuotaSnapshot(
         },
         {
           bucketId: "3p-5h",
-          displayName: "Claude & 3P Models (5h)",
-          groupName: "Claude / 3P",
+          displayName: formatBucketLabel("3p-5h", locale),
+          groupName: "Claude / GPT",
           window: "5h",
           remainingFraction: 1,
           remainingPpm: PPM_SCALE,
@@ -237,8 +515,8 @@ export function createDefaultQuotaSnapshot(
         },
         {
           bucketId: "3p-weekly",
-          displayName: "Claude & 3P Models (7d)",
-          groupName: "Claude / 3P",
+          displayName: formatBucketLabel("3p-weekly", locale),
+          groupName: "Claude / GPT",
           window: "7d",
           remainingFraction: 1,
           remainingPpm: PPM_SCALE,
@@ -387,15 +665,21 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       config,
     });
     const nowMs = Date.now();
+    const extPrefs = readExtendedUiPrefs(this.pluginDataDir);
     const next: QuotaStateSnapshot = parseSnapshotWithOptionalLocale(
       {
         ...(prev as unknown as Record<string, unknown>),
         updatedAtMs: nowMs,
         zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-        economyAutopilotEnabled: config.economyAutopilotEnabled,
+        economyAutopilotEnabled: false,
         economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
         economyTargetModel: config.economyTargetModel,
         swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
+        composerHudEnabled: config.composerHudEnabled ?? true,
+        composerCoexistCompact: extPrefs.composerCoexistCompact,
+        composerLocalStatsEnabled: config.composerLocalStatsEnabled ?? true,
+        sidebarAccountSwitcherEnabled: extPrefs.sidebarAccountSwitcherEnabled,
+        votePopupEnabled: config.votePopupEnabled ?? true,
       },
       locale,
     );
@@ -441,12 +725,26 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
               currentConfig.swarmPreflightMinRemainingPpm || 200_000,
             )
           : 0;
-    const nextAutoDowngrade =
-      patch.autoDowngradeSwarmModel ?? currentConfig.economyAutopilotEnabled;
+    // v2.0: Auto model downgrade is permanently disabled; pure 6-tier alerts only
+    const nextAutoDowngrade = false;
     const nextFallbackModel =
       patch.fallbackModel && patch.fallbackModel.trim().length > 0
         ? patch.fallbackModel.trim().slice(0, 128)
         : currentConfig.economyTargetModel;
+    const extPrefs = readExtendedUiPrefs(this.pluginDataDir);
+    const nextCoexist =
+      patch.composerCoexistCompact ?? extPrefs.composerCoexistCompact;
+    const nextSidebarSwitcher =
+      patch.sidebarAccountSwitcherEnabled ??
+      extPrefs.sidebarAccountSwitcherEnabled;
+    const nextComposerHud =
+      patch.composerHudEnabled ?? currentConfig.composerHudEnabled ?? true;
+    const nextComposerLocalStats =
+      patch.composerLocalStatsEnabled ??
+      currentConfig.composerLocalStatsEnabled ??
+      true;
+    const nextVotePopup =
+      patch.votePopupEnabled ?? currentConfig.votePopupEnabled ?? true;
     const nextTier3 =
       patch.switchTier3ExperimentalEnabled ??
       currentConfig.experimentalLocalColdVaultSwap;
@@ -459,8 +757,13 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
         swarmPreflightMinRemainingPpm: nextPreflightPpm,
         economyAutopilotEnabled: nextAutoDowngrade,
         economyTargetModel: nextFallbackModel,
+        composerHudEnabled: nextComposerHud,
+        composerCoexistCompact: nextCoexist,
+        composerLocalStatsEnabled: nextComposerLocalStats,
+        sidebarAccountSwitcherEnabled: nextSidebarSwitcher,
+        votePopupEnabled: nextVotePopup,
         experimentalLocalColdVaultSwap: nextTier3,
-      },
+      } as LocalConfig,
       nextLocale,
     );
 
@@ -471,8 +774,13 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
         zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
         swarmPreflightMinRemainingPpm:
           updatedConfig.swarmPreflightMinRemainingPpm,
-        economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
+        economyAutopilotEnabled: false,
         economyTargetModel: updatedConfig.economyTargetModel,
+        composerHudEnabled: updatedConfig.composerHudEnabled,
+        composerCoexistCompact: nextCoexist,
+        composerLocalStatsEnabled: updatedConfig.composerLocalStatsEnabled,
+        sidebarAccountSwitcherEnabled: nextSidebarSwitcher,
+        votePopupEnabled: updatedConfig.votePopupEnabled,
       },
       nextLocale,
     );
@@ -480,6 +788,10 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       this.quotaStatePath,
       JSON.stringify(updatedSnap, null, 2),
     );
+    persistExtendedUiPrefs(this.pluginDataDir, {
+      composerCoexistCompact: nextCoexist,
+      sidebarAccountSwitcherEnabled: nextSidebarSwitcher,
+    });
     return updatedSnap;
   }
 
@@ -774,12 +1086,16 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       }
 
       const pctStr = (input.extraPpm / 10_000).toFixed(0);
+      const bucketLabel = formatBucketLabel(
+        input.bucketId,
+        isZh ? "zh-CN" : "en",
+      );
       return {
         requested: true,
         grantId,
         message: isZh
-          ? `已通过端到端加密提交 ${input.bucketId} 本周期临时提额申请 (+${pctStr}%)，管理员批准后即刻生效。`
-          : `Submitted E2EE temporary override (+${pctStr}%) for ${input.bucketId}.`,
+          ? `已通过端到端加密提交「${bucketLabel}」本周期临时提额申请 (+${pctStr}%)，过半同意后即刻生效。`
+          : `Submitted E2EE temporary override (+${pctStr}%) for ${bucketLabel}.`,
       };
     } finally {
       subkeys.zeroizeMasterKey();
@@ -881,6 +1197,63 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     );
 
     return { remoteErased, localVaultCleared };
+  }
+
+  public getLocalSessionTelemetry(): LocalSessionTelemetrySnapshot | null {
+    return readLocalSessionTelemetry(this.pluginDataDir);
+  }
+
+  public async listGrantsDecrypted() {
+    const snap = await this.getSnapshot();
+    return (snap.pendingGrants ?? []).map((g) => ({
+      ...g,
+      decryptedReason: null,
+    }));
+  }
+
+  public async voteOnGrant(grantId: string, vote: "approve" | "reject") {
+    return {
+      ok: true,
+      grantId,
+      status: vote === "approve" ? "pending" : "pending",
+      approveCount: vote === "approve" ? 1 : 0,
+      rejectCount: vote === "reject" ? 1 : 0,
+      requiredApprovals: 2,
+      eligibleVoterCount: 2,
+    };
+  }
+
+  public async listChatRoomsDecrypted() {
+    return { rooms: [], familyMembers: [] };
+  }
+
+  public async createChatRoomEncrypted(_input: {
+    roomName: string;
+    memberAccountBlindIds: string[];
+  }): Promise<{ ok: boolean; roomId: string }> {
+    throw new Error("Enroll in a Family E2EE Hub first to create group chat rooms.");
+  }
+
+  public async listChatMessagesDecrypted() {
+    return [];
+  }
+
+  public async sendChatMessageEncrypted(_input: {
+    roomId: string;
+    text: string;
+    msgKind?: "text" | "quota_card" | "grant_ref";
+    keyVersion?: number;
+  }): Promise<{ ok: boolean; msgId: string }> {
+    throw new Error("Enroll in a Family E2EE Hub first to send group chat messages.");
+  }
+
+  public async issueWebHandoffLink() {
+    const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    return {
+      handoffToken: "",
+      expiresAtMs: Date.now(),
+      dashboardUrl: config.dashboardBaseUrl ?? null,
+    };
   }
 }
 
@@ -1063,7 +1436,10 @@ export async function buildUiAppViewState(params: {
     params.runtime.readOutboundAuditLog(20),
   ]);
 
-  const weeklyBuckets = snapshot.buckets.filter(
+  const nonFlowBuckets = snapshot.buckets.filter(
+    (b) => !b.bucketId.toLowerCase().includes("flow"),
+  );
+  const weeklyBuckets = nonFlowBuckets.filter(
     (b) => b.window === "7d" || b.bucketId.includes("weekly"),
   );
   const weeklyPace: UiWeeklyPaceView[] = weeklyBuckets.map((b) => {
@@ -1074,7 +1450,7 @@ export async function buildUiAppViewState(params: {
     });
     return {
       bucketId: b.bucketId,
-      displayName: b.displayName,
+      displayName: formatBucketLabel(b.bucketId, locale),
       badge: mapWeeklyPaceBadge(pace.status, pace.willExhaustEarly),
       rawStatus: pace.status,
       remainingPct: Number((pace.remainingFraction * 100).toFixed(1)),
@@ -1091,11 +1467,10 @@ export async function buildUiAppViewState(params: {
     };
   });
 
-  const memberBars: UiBudgetFloorBarView[] = snapshot.myBucketBudgets.map(
-    (mb) => {
-      const liveBucket = snapshot.buckets.find(
-        (b) => b.bucketId === mb.bucketId,
-      );
+  const memberBars: UiBudgetFloorBarView[] = snapshot.myBucketBudgets
+    .filter((mb) => !mb.bucketId.toLowerCase().includes("flow"))
+    .map((mb) => {
+      const liveBucket = nonFlowBuckets.find((b) => b.bucketId === mb.bucketId);
       const poolRem =
         mb.poolOfficialRemainingPpm ?? liveBucket?.remainingPpm ?? null;
       const eff = computeEffectiveMemberBudget({
@@ -1121,21 +1496,33 @@ export async function buildUiAppViewState(params: {
         hardBlockEnabled: mb.hardBlockEnabled,
         windowResetAtMs: mb.windowResetAtMs,
       };
-    },
-  );
+    });
 
   const activePeerLeases = snapshot.peerActiveLeases.filter(
-    (l) => l.expiresAtMs > nowMs,
+    (l) => !l.bucketId.toLowerCase().includes("flow") && l.expiresAtMs > nowMs,
   );
 
+  const extPrefs = readExtendedUiPrefs(params.pluginDataDir);
   const policy: UiPolicyStateView = {
     locale,
     zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
     longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
     swarmPreflightMinRemainingPpm: snapshot.swarmPreflightMinRemainingPpm,
-    autoDowngradeSwarmModel: snapshot.economyAutopilotEnabled,
+    autoDowngradeSwarmModel: false,
     fallbackModel: snapshot.economyTargetModel,
     economyAutoActivateBelowPpm: snapshot.economyAutoActivateBelowPpm,
+    composerHudEnabled: snapshot.composerHudEnabled ?? config.composerHudEnabled ?? true,
+    composerCoexistCompact:
+      (snapshot as unknown as Partial<ExtendedUiPrefs>).composerCoexistCompact ??
+      (config as unknown as Partial<ExtendedUiPrefs>).composerCoexistCompact ??
+      extPrefs.composerCoexistCompact,
+    composerLocalStatsEnabled:
+      snapshot.composerLocalStatsEnabled ?? config.composerLocalStatsEnabled ?? true,
+    sidebarAccountSwitcherEnabled:
+      (snapshot as unknown as Partial<ExtendedUiPrefs>).sidebarAccountSwitcherEnabled ??
+      (config as unknown as Partial<ExtendedUiPrefs>).sidebarAccountSwitcherEnabled ??
+      extPrefs.sidebarAccountSwitcherEnabled,
+    votePopupEnabled: snapshot.votePopupEnabled ?? config.votePopupEnabled ?? true,
     switchTier3ExperimentalEnabled: config.experimentalLocalColdVaultSwap,
   };
 
@@ -1166,37 +1553,58 @@ export async function buildUiAppViewState(params: {
 
   const piiCheck = verifyAuditEntriesZeroPii(auditLog.entries);
 
-  const tightest5h = [...snapshot.buckets]
+  const tightest5h = [...nonFlowBuckets]
     .filter((b) => b.window === "5h")
     .sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+
+  const tightestLabel = tightest5h
+    ? formatBucketLabel(tightest5h.bucketId, locale, true)
+    : "";
 
   const tokenSaverDirective =
     locale === "zh-CN"
       ? [
-          `[家庭配额省流护航模式 — ${tightest5h ? `${tightest5h.bucketId} 剩余 ${(tightest5h.remainingPpm / 10_000).toFixed(1)}%` : "家庭共享池保护已启用"}]`,
-          "请优先采用高性价比、低 Token 开销的执行方式以节约家庭共享配额：",
+          `[家庭配额省流护航模式 — ${tightest5h ? `${tightestLabel} 剩余 ${(tightest5h.remainingPpm / 10_000).toFixed(1)}%` : "家庭共享池保护已启用"}]`,
+          "请优先采用低 Token 开销的执行方式以节约家庭共享配额：",
           "1) 优先按精确行号区间读取文件，合并同一轮并行工具调用；",
           "2) 非必要不派生大规模多代理并发扇出，回复保持精炼直击重点；",
-          `3) 遵守付费积分硬锁 (${snapshot.zeroCreditBurnEnabled ? "已开启" : "已关闭"}) 与省流主力模型 (${snapshot.economyTargetModel})。`,
+          `3) 遵守防超额硬锁 (${snapshot.zeroCreditBurnEnabled ? "已开启" : "已关闭"}) 与 6 档多色用量警醒。`,
         ].join(" ")
       : [
-          `[Family Quota Token-Saver Mode — ${tightest5h ? `${(tightest5h.remainingPpm / 10_000).toFixed(1)}% (${tightest5h.bucketId}) remaining` : "shared family budget active"}]`,
+          `[Family Quota Token-Saver Mode — ${tightest5h ? `${tightestLabel} ${(tightest5h.remainingPpm / 10_000).toFixed(1)}% remaining` : "shared family budget active"}]`,
           "Keep edits and reads surgical to conserve shared family pool quota:",
           "1) Read targeted line ranges instead of whole files; batch parallel tool calls.",
           "2) Avoid spawning multi-agent fan-outs unless strictly necessary; prefer concise responses.",
-          `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and fallback model (${snapshot.economyTargetModel}).`,
+          `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and 6-tier color usage alerts.`,
         ].join(" ");
+
+  const localTelemetry =
+    params.runtime.getLocalSessionTelemetry?.() ??
+    readLocalSessionTelemetry(params.pluginDataDir);
+  const accountProfiles = readLocalAccountProfilesSafe(params.pluginDataDir);
 
   return {
     serverTimeMs: nowMs,
     locale,
     activeTab: params.activeTab ?? "quota",
-    snapshot,
+    snapshot: {
+      ...snapshot,
+      buckets: nonFlowBuckets,
+      credits: null,
+    },
     policy,
     hub,
     weeklyPace,
     memberBars,
     activePeerLeases,
+    reconciliation: (snapshot.reconciliation ?? []).filter(
+      (r) => !r.bucketId.toLowerCase().includes("flow"),
+    ),
+    pendingGrants: (snapshot.pendingGrants ?? []).filter(
+      (g) => !g.bucketId.toLowerCase().includes("flow"),
+    ),
+    localTelemetry,
+    accountProfiles,
     switchSafety,
     auditSummary: {
       entryCount: auditLog.entries.length,

@@ -15,7 +15,21 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runDetachedSync } from "@agy-family-control/core";
+import {
+  canRecordQuota,
+  checkWindowsAccountSwitchSafety,
+  collectLocalSessionTelemetry,
+  discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
+  FamilyControlRuntime,
+  getUserStatusAndBlindIdentity,
+  removeLocalAccountProfile,
+  retrieveUserQuotaSummary,
+  runDetachedSync,
+  saveLocalSessionTelemetry,
+  setLocalAccountAlias,
+  upsertLocalAccountProfile,
+  type LsClientOptions,
+} from "@agy-family-control/core";
 import {
   normalizeOfficialQuotaBuckets,
   type RawLsQuotaSummaryLike,
@@ -30,6 +44,97 @@ import {
 
 const WORKER_MAX_LIFETIME_MS = 25_000;
 const LS_RPC_TIMEOUT_MS = 350;
+
+function resolveWorkerUserHomeDir(env: NodeJS.ProcessEnv): string {
+  return (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim()) || os.homedir();
+}
+
+function readExistingSnapshotFast(pluginDataDir: string): QuotaStateSnapshot | null {
+  const statePath = path.join(pluginDataDir, "quota-state.json");
+  if (!fs.existsSync(statePath)) {
+    return null;
+  }
+  try {
+    return parseQuotaStateSnapshotFast(fs.readFileSync(statePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function buildWorkerLsOptions(env: NodeJS.ProcessEnv): LsClientOptions {
+  const userHomeDir = resolveWorkerUserHomeDir(env);
+  const appDataDir =
+    typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined;
+  const localAppDataDir =
+    typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
+      ? env.LOCALAPPDATA.trim()
+      : undefined;
+  return {
+    env,
+    userHomeDir,
+    ...(appDataDir ? { appDataDir } : {}),
+    ...(localAppDataDir ? { localAppDataDir } : {}),
+    rpcTimeoutMs: LS_RPC_TIMEOUT_MS,
+  };
+}
+
+async function refreshLocalAccountProfileFromLs(
+  pluginDataDir: string,
+  env: NodeJS.ProcessEnv,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  try {
+    const lsOpts = buildWorkerLsOptions(env);
+    const conn = await discoverCoreLocalLanguageServer(lsOpts);
+    if (!conn) {
+      return false;
+    }
+    let email: string | null = null;
+    let displayName: string | null = null;
+    const status = await getUserStatusAndBlindIdentity(conn, {
+      lsOptions: lsOpts,
+      onLocalIdentityResolved: (identity) => {
+        email = identity.email;
+        displayName = identity.displayName;
+      },
+    });
+    if (!status.signedIn || !email) {
+      return false;
+    }
+    const safeToRecord = canRecordQuota({
+      pendingSwitch: false,
+      lsAccountBlindId: status.localIdentityFingerprint,
+      confirmedStorageAccountBlindId: status.storageConfirmedFingerprint,
+    });
+    if (!safeToRecord) {
+      return false;
+    }
+    const existing = readExistingSnapshotFast(pluginDataDir);
+    const mode = existing?.mode ?? "local_only";
+    const buckets = await retrieveUserQuotaSummary(conn, { ...lsOpts, nowMs });
+    upsertLocalAccountProfile(
+      path.join(pluginDataDir, "account-profiles.json"),
+      {
+        email,
+        displayName,
+        planTier: status.credits.userTierName ?? status.credits.userTierId ?? "",
+        isFamilyAccount: mode === "authorized_family" || mode === "restricted_family",
+        mode,
+        needsRelogin: false,
+        buckets: buckets.map((b) => ({
+          bucketId: b.bucketId,
+          window: b.window,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+        })),
+      },
+      nowMs,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface DetachedWorkerOptions {
   readonly pluginDataDir?: string;
@@ -154,6 +259,8 @@ async function defaultLoadCoreRuntime(): Promise<{
   runDetachedSync?: (opts: {
     pluginDataDir: string;
     localAppDataDir?: string;
+    userHomeDir?: string;
+    appDataDir?: string;
     transcriptPath?: string;
     conversationId?: string;
   }) => Promise<unknown>;
@@ -164,16 +271,10 @@ async function defaultLoadCoreRuntime(): Promise<{
 async function runFallbackLocalQuotaRefresh(
   pluginDataDir: string,
   env: NodeJS.ProcessEnv,
+  conversationId?: string,
 ): Promise<{ mode: "fallback_bypass_skip" | "fallback_ls_updated" | "fallback_noop" }> {
   const statePath = path.join(pluginDataDir, "quota-state.json");
-  let existing: QuotaStateSnapshot | null = null;
-  if (fs.existsSync(statePath)) {
-    try {
-      existing = parseQuotaStateSnapshotFast(fs.readFileSync(statePath, "utf8"));
-    } catch {
-      existing = null;
-    }
-  }
+  const existing = readExistingSnapshotFast(pluginDataDir);
 
   // Strict privacy rule: zero background sampling while in personal_bypass mode
   if (existing?.mode === "personal_bypass") {
@@ -229,7 +330,7 @@ async function runFallbackLocalQuotaRefresh(
         confirmedAccountFingerprint: null,
         pendingSwitch: false,
         zeroCreditBurnEnabled: true,
-        economyAutopilotEnabled: true,
+        economyAutopilotEnabled: false,
         economyAutoActivateBelowPpm: 150_000,
         economyTargetModel: "gemini-2.5-pro",
         swarmPreflightMinRemainingPpm: 200_000,
@@ -237,6 +338,11 @@ async function runFallbackLocalQuotaRefresh(
         sprintWarn95Ppm: 950_000,
         hardBlock100Ppm: 1_000_000,
         runawayLoopHardCapPpm: 1_050_000,
+        composerHudEnabled: true,
+        composerLocalStatsEnabled: true,
+        composerCoexistCompact: true,
+        sidebarAccountSwitcherEnabled: true,
+        votePopupEnabled: true,
         credits: null,
         buckets,
         myBucketBudgets: [],
@@ -244,6 +350,22 @@ async function runFallbackLocalQuotaRefresh(
       };
 
   atomicWriteFileSync(statePath, JSON.stringify(nextSnapshot, null, 2));
+
+  // Best-effort strictly local-only telemetry (including `byConversation`) and account profile cache refresh
+  try {
+    const telemetry = collectLocalSessionTelemetry({
+      conversationId: conversationId ?? null,
+      userHomeDir: resolveWorkerUserHomeDir(env),
+      nowMs,
+    });
+    if (telemetry) {
+      saveLocalSessionTelemetry(pluginDataDir, telemetry);
+    }
+  } catch {
+    // Non-fatal
+  }
+  await refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs);
+
   return { mode: "fallback_ls_updated" };
 }
 
@@ -265,20 +387,180 @@ export async function executeDetachedSyncWorker(
     const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
     const coreMod = await loader();
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
-      await coreMod.runDetachedSync({
+      const userHomeDir = resolveWorkerUserHomeDir(env);
+      const appDataDir =
+        typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined;
+      await (
+        coreMod.runDetachedSync as (opts: {
+          pluginDataDir: string;
+          localAppDataDir?: string;
+          userHomeDir?: string;
+          appDataDir?: string;
+          transcriptPath?: string;
+          conversationId?: string;
+        }) => Promise<unknown>
+      )({
         pluginDataDir,
         ...(localAppDataDir ? { localAppDataDir } : {}),
+        ...(userHomeDir !== os.homedir() ? { userHomeDir } : {}),
+        ...(appDataDir ? { appDataDir } : {}),
         ...(options.transcriptPath ? { transcriptPath: options.transcriptPath } : {}),
         ...(options.conversationId ? { conversationId: options.conversationId } : {}),
       });
       return { delegatedToCore: true, status: "core_sync_completed" };
     }
 
-    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env);
+    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env, options.conversationId);
     return { delegatedToCore: false, status: fb.mode };
   } catch {
     return { delegatedToCore: false, status: "swallowed_error" };
   }
+}
+
+/**
+ * Executes explicit CLI `--action <name> [...args]` bridge commands used by local sidecar / UI scripts.
+ */
+export async function executeDetachedAction(
+  actionArgs: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Record<string, unknown>> {
+  const action = (actionArgs[0] ?? "").trim();
+  const pluginDataDir = resolveHookPluginDataDir(env);
+  const userHomeDir = resolveWorkerUserHomeDir(env);
+  const appDataDir =
+    typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined;
+  const localAppDataDir =
+    typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
+      ? env.LOCALAPPDATA.trim()
+      : undefined;
+  const profilesPath = path.join(pluginDataDir, "account-profiles.json");
+
+  if (action === "refresh-telemetry") {
+    const conversationId = (actionArgs[1] ?? "").trim() || null;
+    const nowMs = Date.now();
+    const telemetry = collectLocalSessionTelemetry({
+      conversationId,
+      userHomeDir,
+      nowMs,
+    });
+    if (telemetry) {
+      saveLocalSessionTelemetry(pluginDataDir, telemetry);
+    }
+    const profileUpdated = await refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs);
+    return {
+      ok: Boolean(telemetry),
+      conversationCount: telemetry?.byConversation
+        ? Object.keys(telemetry.byConversation).length
+        : 0,
+      profileUpdated,
+    };
+  }
+
+  if (action === "switch-preflight") {
+    const lsOpts = buildWorkerLsOptions(env);
+    const conn = await discoverCoreLocalLanguageServer(lsOpts);
+    const existing = readExistingSnapshotFast(pluginDataDir);
+    const locale = existing?.locale === "en" ? "en" : "zh-CN";
+    const result = await checkWindowsAccountSwitchSafety({
+      conn,
+      lsOptions: lsOpts,
+      peerActiveLeases: existing?.peerActiveLeases,
+      locale,
+    });
+    const payload = { ...result, checkedAtMs: Date.now() };
+    atomicWriteFileSync(
+      path.join(pluginDataDir, "switch-preflight.json"),
+      JSON.stringify(payload, null, 2),
+    );
+    return { ok: true, ...payload };
+  }
+
+  if (action === "set-account-alias") {
+    const profileKey = (actionArgs[1] ?? "").trim();
+    if (!profileKey) {
+      return { ok: false, error: "profileKey is required" };
+    }
+    const alias = actionArgs.slice(2).join(" ");
+    const store = setLocalAccountAlias(profilesPath, profileKey, alias);
+    return {
+      ok: true,
+      profileKey: profileKey.toLowerCase(),
+      activeProfileKey: store.activeProfileKey,
+      count: store.profiles.length,
+    };
+  }
+
+  if (action === "remove-account-profile") {
+    const profileKey = (actionArgs[1] ?? "").trim();
+    if (!profileKey) {
+      return { ok: false, error: "profileKey is required" };
+    }
+    const force = actionArgs[2] === "--force";
+    const store = removeLocalAccountProfile(profilesPath, profileKey, { force });
+    return {
+      ok: true,
+      profileKey: profileKey.toLowerCase(),
+      activeProfileKey: store.activeProfileKey,
+      count: store.profiles.length,
+    };
+  }
+
+  if (action === "vote-grant") {
+    const grantId = actionArgs[1] ?? "";
+    const vote = actionArgs[2] === "reject" ? "reject" : "approve";
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env,
+    });
+    try {
+      return await runtime.voteOnGrant({ grantId, vote });
+    } finally {
+      runtime.close();
+    }
+  }
+
+  if (action === "request-grant") {
+    const bucketId = actionArgs[1] ?? "3p-5h";
+    const extraPpm = Number.parseInt(actionArgs[2] ?? "200000", 10) || 200_000;
+    const reason = actionArgs[3] ? actionArgs.slice(3).join(" ").slice(0, 200) : undefined;
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env,
+    });
+    try {
+      return await runtime.requestQuotaOverride({ bucketId, extraPpm, reason });
+    } finally {
+      runtime.close();
+    }
+  }
+
+  if (action === "list-grants") {
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env,
+    });
+    try {
+      const grants = await runtime.listGrantsDecrypted();
+      atomicWriteFileSync(
+        path.join(pluginDataDir, "local-grants-view.json"),
+        JSON.stringify({ updatedAtMs: Date.now(), grants }, null, 2),
+      );
+      return { ok: true, count: grants.length };
+    } finally {
+      runtime.close();
+    }
+  }
+
+  return { ok: false, error: `unknown_action:${action}` };
 }
 
 const isDirectCliExecution = (() => {
@@ -304,14 +586,25 @@ if (isDirectCliExecution) {
   }, WORKER_MAX_LIFETIME_MS);
   safetyTimer.unref?.();
 
-  const transcriptPath = process.argv[2] ?? "";
-  const conversationId = process.argv[3] ?? "";
-
+  const arg2 = process.argv[2] ?? "";
   try {
-    await executeDetachedSyncWorker({
-      transcriptPath: transcriptPath || undefined,
-      conversationId: conversationId || undefined,
-    });
+    if (arg2 === "--action") {
+      const result = await executeDetachedAction(process.argv.slice(3), process.env);
+      process.stdout.write(JSON.stringify(result) + "\n");
+    } else {
+      const transcriptPath = arg2;
+      const conversationId = process.argv[3] ?? "";
+      await executeDetachedSyncWorker({
+        transcriptPath: transcriptPath || undefined,
+        conversationId: conversationId || undefined,
+      });
+    }
+  } catch (err) {
+    if (arg2 === "--action") {
+      process.stdout.write(
+        JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "action_failed" }) + "\n",
+      );
+    }
   } finally {
     clearTimeout(safetyTimer);
     process.exitCode = 0;

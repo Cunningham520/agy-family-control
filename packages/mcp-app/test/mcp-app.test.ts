@@ -27,7 +27,9 @@ import {
 import { APP_RESOURCE_URI, MCP_PLUGIN_TOOL_PREFIX } from "../src/types.ts";
 import {
   DEFAULT_UI_LOCALE,
+  formatBucketLabel,
   formatCountdownLocalized,
+  formatExactResetLocalized,
   I18N_DICTIONARIES,
 } from "../src/ui/i18n.ts";
 
@@ -95,6 +97,36 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       /3h 02m 05s/,
     );
 
+    // Verify human-readable bilingual bucket names & exact local reset helper
+    assert.equal(
+      formatBucketLabel("gemini-5h", "zh-CN"),
+      "Gemini 模型 · 5小时限额",
+    );
+    assert.equal(
+      formatBucketLabel("3p-weekly", "zh-CN"),
+      "Claude / GPT 第三方模型 · 周限额（7天滚动）",
+    );
+    assert.equal(
+      formatBucketLabel("3p-5h", "en"),
+      "Claude / GPT · 5-Hour Limit",
+    );
+    assert.equal(formatBucketLabel("3p-5h", "zh-CN", true), "Claude/GPT 5小时");
+    assert.equal(formatBucketLabel("argon-weekly", "zh-CN"), "前沿实验模型 · 周限额（7天滚动）");
+    assert.equal(formatExactResetLocalized(null, sampleNow, "zh-CN"), "");
+    const localMidday = new Date(2026, 11, 10, 12, 0, 0).getTime();
+    assert.equal(
+      formatExactResetLocalized(new Date(2026, 11, 10, 18, 30, 0).getTime(), localMidday, "zh-CN"),
+      "今日 18:30",
+    );
+    assert.equal(
+      formatExactResetLocalized(new Date(2026, 11, 11, 2, 35, 0).getTime(), localMidday, "zh-CN"),
+      "次日 02:35",
+    );
+    assert.equal(
+      formatExactResetLocalized(new Date(2026, 11, 11, 2, 35, 0).getTime(), localMidday, "en"),
+      "Tomorrow 02:35",
+    );
+
     assert.equal(
       fs.existsSync(distAppHtmlPath),
       true,
@@ -111,8 +143,8 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
 
     assert.ok(htmlBytes > 10_000, "app.html should contain full bundled UI");
     assert.ok(
-      htmlBytes < MAX_APP_HTML_BYTES,
-      `app.html (${htmlBytes} B) must be strictly under 10 MiB`,
+      htmlBytes < 512 * 1024 && htmlBytes < MAX_APP_HTML_BYTES,
+      `app.html (${htmlBytes} B) must be strictly under 0.5 MiB`,
     );
     assert.ok(
       html.includes('<html lang="zh-CN">'),
@@ -158,6 +190,20 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
     assert.ok(html.includes("set-locale"));
     assert.ok(html.includes("Zero-Credit-Burn"));
     assert.ok(html.includes("outbound-audit.jsonl"));
+    // Verify Slate Instrument Direction 1 tokens, tick-bar classes, embedded dark CNC emblem, and zero raw emoji chrome
+    assert.ok(html.includes("#0C0E12"));
+    assert.ok(html.includes("#2DD4BF"));
+    assert.ok(html.includes("tick-track"));
+    assert.ok(html.includes("tick-seg"));
+    assert.ok(html.includes("data:image/jpeg;base64,"));
+    assert.ok(html.includes("Gemini 4 Neon"));
+    for (const forbiddenEmoji of ["✅", "❌", "📊", "🟢", "⚠"]) {
+      assert.equal(
+        html.includes(forbiddenEmoji),
+        false,
+        `app.html must not contain raw emoji chrome "${forbiddenEmoji}"`,
+      );
+    }
   });
 
   it("2. registers UI resource, <=46-char namespaced tools, 3-surface entrypoints, and strict visibility:['app'] isolation", async () => {
@@ -426,6 +472,15 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
         panelText.includes("家庭配额与护栏控制"),
         "Default panel summary must render in Simplified Chinese",
       );
+      assert.ok(panelText.includes("Gemini 模型 · 5小时限额"));
+      assert.ok(panelText.includes("Claude / GPT 第三方模型 · 5小时限额"));
+      for (const rawId of ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]) {
+        assert.equal(
+          panelText.includes(rawId),
+          false,
+          `Human-readable panel text must not expose raw bucketId "${rawId}"`,
+        );
+      }
 
       // (2) `quota_status` in default `zh-CN`
       const statusRes = await client.callTool({
@@ -456,7 +511,7 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       )[0]!.text;
       assert.ok(switchZhText.includes("建议暂缓切号"));
 
-      // (4) Switch language `zh-CN -> en` via `ui_set_policy({ locale: "en" })` and verify persistence!
+      // (4) Switch language `zh-CN -> en` via `ui_set_policy({ locale: "en" })` and verify v2.0 switches!
       const setEnRes = await client.callTool({
         name: "ui_set_policy",
         arguments: {
@@ -464,7 +519,11 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
           zeroCreditBurnEnabled: false,
           longTaskGuardEnabled: false,
           autoDowngradeSwarmModel: true,
-          fallbackModel: "gemini-2.5-flash",
+          composerHudEnabled: false,
+          composerCoexistCompact: false,
+          composerLocalStatsEnabled: false,
+          sidebarAccountSwitcherEnabled: false,
+          votePopupEnabled: false,
           switchTier3ExperimentalEnabled: true,
         },
       });
@@ -472,23 +531,134 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       const enView = setEnRes.structuredContent as {
         locale: string;
         tokenSaverDirective: string;
+        snapshot: { credits: unknown };
         policy: {
           locale: string;
           zeroCreditBurnEnabled: boolean;
           longTaskGuardEnabled: boolean;
-          fallbackModel: string;
+          autoDowngradeSwarmModel: boolean;
+          composerHudEnabled: boolean;
+          composerCoexistCompact: boolean;
+          composerLocalStatsEnabled: boolean;
+          sidebarAccountSwitcherEnabled: boolean;
+          votePopupEnabled: boolean;
           switchTier3ExperimentalEnabled: boolean;
         };
       };
       assert.equal(enView.locale, "en");
       assert.equal(enView.policy.locale, "en");
+      assert.equal(enView.snapshot.credits, null, "Flow/AI credits must be stripped in v2.0");
       assert.ok(
         enView.tokenSaverDirective.includes("[Family Quota Token-Saver Mode"),
       );
+      assert.equal(enView.tokenSaverDirective.includes("3p-5h"), false);
       assert.equal(enView.policy.zeroCreditBurnEnabled, false);
       assert.equal(enView.policy.longTaskGuardEnabled, false);
-      assert.equal(enView.policy.fallbackModel, "gemini-2.5-flash");
+      assert.equal(
+        enView.policy.autoDowngradeSwarmModel,
+        false,
+        "Auto-downgrade model must remain permanently disabled in v2.0",
+      );
+      assert.equal(enView.policy.composerHudEnabled, false);
+      assert.equal(enView.policy.composerCoexistCompact, false);
+      assert.equal(enView.policy.composerLocalStatsEnabled, false);
+      assert.equal(enView.policy.sidebarAccountSwitcherEnabled, false);
+      assert.equal(enView.policy.votePopupEnabled, false);
       assert.equal(enView.policy.switchTier3ExperimentalEnabled, true);
+
+      // Re-enable HUD defaults
+      await client.callTool({
+        name: "ui_set_policy",
+        arguments: {
+          composerHudEnabled: true,
+          composerCoexistCompact: true,
+          composerLocalStatsEnabled: true,
+          sidebarAccountSwitcherEnabled: true,
+          votePopupEnabled: true,
+        },
+      });
+
+      // Verify local-only account profiles load in ui_get_state, rename via ui_set_alias,
+      // and strip plaintext email from model-visible `panel` response.
+      atomicWriteFileSync(
+        path.join(pluginDataDir, "account-profiles.json"),
+        JSON.stringify(
+          {
+            version: 1,
+            activeProfileKey: "a1b2c3d4e5f60718",
+            updatedAtMs: nowMs,
+            profiles: [
+              {
+                profileKey: "a1b2c3d4e5f60718",
+                displayName: "Alex Lin",
+                email: "alex.lin@example.com",
+                planTier: "AI Ultra",
+                alias: "Primary",
+                isFamilyAccount: true,
+                mode: "authorized_family",
+                needsRelogin: false,
+                syncedAtMs: nowMs,
+                buckets: [
+                  { bucketId: "gemini-5h", window: "5h", remainingPpm: 800_000, resetAtMs: nowMs + 3_600_000 },
+                  { bucketId: "flow-credits", window: "other", remainingPpm: 500_000, resetAtMs: null },
+                ],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      );
+      const aliasRes = await client.callTool({
+        name: "ui_set_alias",
+        arguments: { profileKey: "a1b2c3d4e5f60718", alias: "主开发机" },
+      });
+      assert.notEqual(aliasRes.isError, true);
+      const aliasStruct = aliasRes.structuredContent as {
+        accountProfiles: {
+          profiles: Array<{ alias: string; email: string; buckets: Array<{ bucketId: string }> }>;
+        };
+      };
+      assert.equal(aliasStruct.accountProfiles.profiles[0]?.alias, "主开发机");
+      assert.equal(aliasStruct.accountProfiles.profiles[0]?.email, "alex.lin@example.com");
+      assert.equal(aliasStruct.accountProfiles.profiles[0]?.buckets.length, 1);
+
+      const panelAfterProfile = await client.callTool({ name: "panel", arguments: {} });
+      assert.equal(
+        JSON.stringify(panelAfterProfile.structuredContent).includes("alex.lin@example.com"),
+        false,
+        "Model-visible panel structuredContent must never include raw email addresses",
+      );
+
+      // Verify v2.0 local-only stats, majority grants, chat rooms & handoff tools
+      const localStatsRes = await client.callTool({
+        name: "ui_local_stats",
+        arguments: {},
+      });
+      assert.notEqual(localStatsRes.isError, true);
+      const listGrantsRes = await client.callTool({
+        name: "ui_list_grants",
+        arguments: {},
+      });
+      assert.notEqual(listGrantsRes.isError, true);
+      const voteRes = await client.callTool({
+        name: "ui_vote_grant",
+        arguments: {
+          grantId: "11111111-2222-4333-8444-555555555555",
+          vote: "approve",
+        },
+      });
+      assert.notEqual(voteRes.isError, true);
+      const chatRoomsRes = await client.callTool({
+        name: "ui_chat_rooms",
+        arguments: {},
+      });
+      assert.notEqual(chatRoomsRes.isError, true);
+      const handoffRes = await client.callTool({
+        name: "ui_web_handoff",
+        arguments: {},
+      });
+      assert.notEqual(handoffRes.isError, true);
 
       // Subsequent calls without explicit locale now return English (`en`)!
       const switchEnRes = await client.callTool({

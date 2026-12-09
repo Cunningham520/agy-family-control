@@ -6,6 +6,373 @@ import os from "node:os";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
 
+// ../core/src/bucket-labels.ts
+var KNOWN_BUCKETS = {
+  "gemini-5h": {
+    bucketId: "gemini-5h",
+    group: "gemini",
+    windowKind: "5h",
+    titleZh: "Gemini \u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    titleEn: "Gemini \xB7 5-Hour Limit",
+    shortZh: "Gemini 5\u5C0F\u65F6",
+    shortEn: "Gemini 5h",
+    windowZh: "5\u5C0F\u65F6\u9650\u989D",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Gemini 4 Neon\u3001Gemini Pro\u3001Flash \u7B49 Google \u6A21\u578B",
+    modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+  },
+  "gemini-weekly": {
+    bucketId: "gemini-weekly",
+    group: "gemini",
+    windowKind: "weekly",
+    titleZh: "Gemini \u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    titleEn: "Gemini \xB7 Weekly Limit (7d Rolling)",
+    shortZh: "Gemini \u5468\u9650\u989D",
+    shortEn: "Gemini Weekly",
+    windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Gemini 4 Neon\u3001Gemini Pro\u3001Flash \u7B49 Google \u6A21\u578B",
+    modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+  },
+  "3p-5h": {
+    bucketId: "3p-5h",
+    group: "3p",
+    windowKind: "5h",
+    titleZh: "Claude / GPT \u7B2C\u4E09\u65B9\u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    titleEn: "Claude / GPT \xB7 5-Hour Limit",
+    shortZh: "Claude/GPT 5\u5C0F\u65F6",
+    shortEn: "Claude/GPT 5h",
+    windowZh: "5\u5C0F\u65F6\u9650\u989D",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Claude Opus / Sonnet\u3001GPT \u7B49\u7B2C\u4E09\u65B9\u6A21\u578B",
+    modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+  },
+  "3p-weekly": {
+    bucketId: "3p-weekly",
+    group: "3p",
+    windowKind: "weekly",
+    titleZh: "Claude / GPT \u7B2C\u4E09\u65B9\u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    titleEn: "Claude / GPT \xB7 Weekly Limit (7d Rolling)",
+    shortZh: "Claude/GPT \u5468\u9650\u989D",
+    shortEn: "Claude/GPT Weekly",
+    windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Claude Opus / Sonnet\u3001GPT \u7B49\u7B2C\u4E09\u65B9\u6A21\u578B",
+    modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+  },
+  "argon-5h": {
+    bucketId: "argon-5h",
+    group: "argon",
+    windowKind: "5h",
+    titleZh: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    titleEn: "Frontier Experimental \xB7 5-Hour Limit",
+    shortZh: "\u5B9E\u9A8C\u6A21\u578B 5\u5C0F\u65F6",
+    shortEn: "Experimental 5h",
+    windowZh: "5\u5C0F\u65F6\u9650\u989D",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    modelsEn: "Argon & frontier experimental models"
+  },
+  "argon-weekly": {
+    bucketId: "argon-weekly",
+    group: "argon",
+    windowKind: "weekly",
+    titleZh: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    titleEn: "Frontier Experimental \xB7 Weekly Limit (7d Rolling)",
+    shortZh: "\u5B9E\u9A8C\u6A21\u578B \u5468\u9650\u989D",
+    shortEn: "Experimental Weekly",
+    windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    modelsEn: "Argon & frontier experimental models"
+  }
+};
+var WINDOW_LABELS = {
+  "5h": {
+    fullZh: "5\u5C0F\u65F6\u9650\u989D",
+    fullEn: "5-Hour Limit",
+    shortZh: "5\u5C0F\u65F6",
+    shortEn: "5h"
+  },
+  weekly: {
+    fullZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    fullEn: "Weekly Limit (7d Rolling)",
+    shortZh: "\u5468\u9650\u989D",
+    shortEn: "Weekly"
+  },
+  other: {
+    fullZh: "\u914D\u989D\u9650\u989D",
+    fullEn: "Quota Limit",
+    shortZh: "\u9650\u989D",
+    shortEn: "Limit"
+  }
+};
+var UPPERCASE_TOKENS = /* @__PURE__ */ new Set(["gpt", "ai", "oss", "llm", "api"]);
+var EN_MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+var DAY_MS = 864e5;
+function formatSlugTokens(slug) {
+  return slug.split(/[._-]+/).map((part) => part.trim()).filter((part) => part.length > 0 && part !== "3p").map((part) => {
+    const lower = part.toLowerCase();
+    if (UPPERCASE_TOKENS.has(lower)) {
+      return lower.toUpperCase();
+    }
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  }).join(" ");
+}
+function detectBucketGroup(normalized) {
+  if (normalized.includes("gemini")) {
+    return "gemini";
+  }
+  if (normalized.includes("argon")) {
+    return "argon";
+  }
+  if (/^(?:3p|claude|gpt|openai|anthropic)(?:$|[._-])/.test(normalized)) {
+    return "3p";
+  }
+  return "other";
+}
+function detectWindowKind(normalized) {
+  if (/(?:^|[._-])(?:5h|5hr|5-hour|hourly)(?:$|[._-])/.test(normalized)) {
+    return "5h";
+  }
+  if (/(?:^|[._-])(?:weekly|week|7d)(?:$|[._-])/.test(normalized)) {
+    return "weekly";
+  }
+  return "other";
+}
+function isFlowBucket(bucketId) {
+  if (typeof bucketId !== "string") {
+    return false;
+  }
+  return bucketId.trim().toLowerCase().includes("flow");
+}
+function describeBucket(bucketId) {
+  const normalized = typeof bucketId === "string" ? bucketId.trim().toLowerCase() : "";
+  const known = KNOWN_BUCKETS[normalized];
+  if (known) {
+    return known;
+  }
+  const group = detectBucketGroup(normalized);
+  const windowKind = detectWindowKind(normalized);
+  const win = WINDOW_LABELS[windowKind];
+  const withoutPrefix = normalized.replace(/^3p(?:[._-]+|$)/, "");
+  const withoutWindow = withoutPrefix.replace(
+    /(?:^|[._-]+)(?:5h|5hr|5-hour|hourly|weekly|week|7d)(?=$|[._-]+)/g,
+    ""
+  );
+  const readableBase = formatSlugTokens(withoutWindow);
+  if (group === "gemini") {
+    const labelEn = readableBase ? /^gemini\b/i.test(readableBase) ? readableBase : `Gemini ${readableBase}` : "Gemini";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelEn} \u6A21\u578B \xB7 ${win.fullZh}`,
+      titleEn: `${labelEn} \xB7 ${win.fullEn}`,
+      shortZh: `${labelEn} ${win.shortZh}`,
+      shortEn: `${labelEn} ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Gemini 4 Neon\u3001Gemini Pro\u3001Flash \u7B49 Google \u6A21\u578B",
+      modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+    };
+  }
+  if (group === "3p") {
+    const labelZh = readableBase ? `${readableBase} \u7B2C\u4E09\u65B9\u6A21\u578B` : "Claude / GPT \u7B2C\u4E09\u65B9\u6A21\u578B";
+    const shortBaseZh = readableBase || "Claude/GPT";
+    const labelEn = readableBase || "Claude / GPT";
+    const shortBaseEn = readableBase || "Claude/GPT";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelZh} \xB7 ${win.fullZh}`,
+      titleEn: `${labelEn} \xB7 ${win.fullEn}`,
+      shortZh: `${shortBaseZh} ${win.shortZh}`,
+      shortEn: `${shortBaseEn} ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Claude Opus / Sonnet\u3001GPT \u7B49\u7B2C\u4E09\u65B9\u6A21\u578B",
+      modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+    };
+  }
+  if (group === "argon") {
+    const suffix = readableBase.replace(/^argon\s*/i, "").trim();
+    const labelZh = suffix ? `\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B (${suffix})` : "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B";
+    const labelEn = suffix ? `Frontier Experimental (${suffix})` : "Frontier Experimental";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelZh} \xB7 ${win.fullZh}`,
+      titleEn: `${labelEn} \xB7 ${win.fullEn}`,
+      shortZh: `\u5B9E\u9A8C\u6A21\u578B ${win.shortZh}`,
+      shortEn: `Experimental ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+      modelsEn: "Argon & frontier experimental models"
+    };
+  }
+  const genericZh = readableBase ? `${readableBase} \u6A21\u578B` : "\u6A21\u578B\u914D\u989D\u6C60";
+  const genericShortZh = readableBase || "\u6A21\u578B\u6C60";
+  const genericEn = readableBase || "Model Pool";
+  return {
+    bucketId: normalized,
+    group: "other",
+    windowKind,
+    titleZh: `${genericZh} \xB7 ${win.fullZh}`,
+    titleEn: `${genericEn} \xB7 ${win.fullEn}`,
+    shortZh: `${genericShortZh} ${win.shortZh}`,
+    shortEn: `${genericEn} ${win.shortEn}`,
+    windowZh: win.fullZh,
+    windowEn: win.fullEn,
+    modelsZh: readableBase ? `${readableBase} \u7CFB\u5217\u6A21\u578B` : "Antigravity \u52A8\u6001\u914D\u989D\u6C60\u6A21\u578B",
+    modelsEn: readableBase ? `${readableBase} models` : "Antigravity dynamic quota pool models"
+  };
+}
+function formatBucketTitle(bucketId, locale, variant = "full") {
+  const meta = describeBucket(bucketId);
+  if (locale === "en") {
+    return variant === "short" ? meta.shortEn : meta.titleEn;
+  }
+  return variant === "short" ? meta.shortZh : meta.titleZh;
+}
+function getCalendarParts(epochMs, timeZone) {
+  const date = new Date(epochMs);
+  if (!Number.isFinite(date.getTime())) {
+    return null;
+  }
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+      }).formatToParts(date);
+      const map = /* @__PURE__ */ new Map();
+      for (const p of parts) {
+        if (p.type !== "literal") {
+          map.set(p.type, Number.parseInt(p.value, 10));
+        }
+      }
+      const year = map.get("year");
+      const month = map.get("month");
+      const day = map.get("day");
+      const rawHour = map.get("hour");
+      const minute = map.get("minute");
+      if (year !== void 0 && month !== void 0 && day !== void 0 && rawHour !== void 0 && minute !== void 0) {
+        return { year, month, day, hour: rawHour === 24 ? 0 : rawHour, minute };
+      }
+    } catch {
+    }
+  }
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    hour: date.getHours(),
+    minute: date.getMinutes()
+  };
+}
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+function formatExactResetTime(resetAtMs, nowMs, locale, timeZone) {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs) || !Number.isFinite(nowMs)) {
+    return "";
+  }
+  const target = getCalendarParts(resetAtMs, timeZone);
+  const current = getCalendarParts(nowMs, timeZone);
+  if (!target || !current) {
+    return "";
+  }
+  const targetDayUtc = Date.UTC(target.year, target.month - 1, target.day);
+  const currentDayUtc = Date.UTC(current.year, current.month - 1, current.day);
+  const dayDiff = Math.round((targetDayUtc - currentDayUtc) / DAY_MS);
+  const clock = `${pad2(target.hour)}:${pad2(target.minute)}`;
+  if (locale === "en") {
+    if (dayDiff === 0) return `Today ${clock}`;
+    if (dayDiff === 1) return `Tomorrow ${clock}`;
+    const monthLabel = EN_MONTH_SHORT[target.month - 1] ?? String(target.month);
+    return `${monthLabel} ${target.day} ${clock}`;
+  }
+  if (dayDiff === 0) return `\u4ECA\u65E5 ${clock}`;
+  if (dayDiff === 1) return `\u6B21\u65E5 ${clock}`;
+  return `${target.month}\u6708${target.day}\u65E5 ${clock}`;
+}
+function formatDualResetTime(resetAtMs, nowMs, locale, timeZone) {
+  const isEn = locale === "en";
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
+    const label = isEn ? "Untouched (full)" : "\u6EE1\u989D\u672A\u4F7F\u7528";
+    return {
+      countdown: label,
+      exact: "",
+      combined: label,
+      elapsed: false,
+      untouched: true
+    };
+  }
+  const exact = formatExactResetTime(resetAtMs, nowMs, locale, timeZone);
+  const diffMs = resetAtMs - nowMs;
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    const countdown2 = isEn ? "Reset due" : "\u5DF2\u5230\u91CD\u7F6E\u70B9";
+    return {
+      countdown: countdown2,
+      exact,
+      combined: exact ? isEn ? `${countdown2} (${exact})` : `${countdown2}\uFF08${exact}\uFF09` : countdown2,
+      elapsed: true,
+      untouched: false
+    };
+  }
+  const totalMin = Math.max(1, Math.ceil(diffMs / 6e4));
+  let countdown;
+  if (totalMin < 60) {
+    countdown = isEn ? `Resets in ${totalMin}m` : `${totalMin}\u5206\u949F\u540E\u91CD\u7F6E`;
+  } else if (totalMin < 24 * 60) {
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (isEn) {
+      countdown = mins > 0 ? `Resets in ${hours}h ${mins}m` : `Resets in ${hours}h`;
+    } else {
+      countdown = mins > 0 ? `${hours}\u5C0F\u65F6 ${mins}\u5206\u540E\u91CD\u7F6E` : `${hours}\u5C0F\u65F6\u540E\u91CD\u7F6E`;
+    }
+  } else {
+    const days = Math.floor(totalMin / (24 * 60));
+    const hours = Math.floor(totalMin % (24 * 60) / 60);
+    if (isEn) {
+      countdown = hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`;
+    } else {
+      countdown = hours > 0 ? `${days}\u5929 ${hours}\u5C0F\u65F6\u540E\u91CD\u7F6E` : `${days}\u5929\u540E\u91CD\u7F6E`;
+    }
+  }
+  const combined = exact ? isEn ? `${countdown} (${exact})` : `${countdown}\uFF08${exact}\uFF09` : countdown;
+  return {
+    countdown,
+    exact,
+    combined,
+    elapsed: false,
+    untouched: false
+  };
+}
+
 // ../core/src/pricing-catalog.ts
 var MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 function classifyModelBucketGroup(rawModel) {
@@ -32,6 +399,88 @@ function defaultFiveHourBucketForGroup(group) {
 // ../core/src/quota-engine.ts
 var PPM_SCALE = 1e6;
 var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+var QUOTA_ALERT_TIERS = {
+  L1_ABUNDANT: {
+    tier: "L1_ABUNDANT",
+    levelNum: 1,
+    colorHex: "#10B981",
+    bgTint: "rgba(16, 185, 129, 0.14)",
+    emoji: "\u{1F7E2}",
+    labelZh: "\u5145\u88D5",
+    labelEn: "Abundant",
+    shortHintZh: "\u989D\u5EA6\u5145\u88D5\uFF0C\u653E\u5FC3\u4F7F\u7528",
+    shortHintEn: "Plenty of quota available"
+  },
+  L2_STEADY: {
+    tier: "L2_STEADY",
+    levelNum: 2,
+    colorHex: "#0EA5E9",
+    bgTint: "rgba(14, 165, 233, 0.14)",
+    emoji: "\u{1F535}",
+    labelZh: "\u5E73\u7A33",
+    labelEn: "Steady",
+    shortHintZh: "\u8282\u594F\u5E73\u7A33\uFF0C\u6B63\u5E38\u63A8\u8FDB",
+    shortHintEn: "Steady healthy pace"
+  },
+  L3_NOTICE: {
+    tier: "L3_NOTICE",
+    levelNum: 3,
+    colorHex: "#EAB308",
+    bgTint: "rgba(234, 179, 8, 0.16)",
+    emoji: "\u{1F7E1}",
+    labelZh: "\u7559\u610F",
+    labelEn: "Notice",
+    shortHintZh: "\u5DF2\u8FC7\u534A\u7A0B\uFF0C\u7559\u610F\u957F\u4EFB\u52A1\u4E0E\u5E76\u53D1",
+    shortHintEn: "Past midpoint; watch concurrency"
+  },
+  L4_WARNING: {
+    tier: "L4_WARNING",
+    levelNum: 4,
+    colorHex: "#F97316",
+    bgTint: "rgba(249, 115, 22, 0.16)",
+    emoji: "\u{1F7E0}",
+    labelZh: "\u8B66\u6212",
+    labelEn: "Warning",
+    shortHintZh: "\u8FDB\u5165\u8B66\u6212\u533A\uFF0C\u5EFA\u8BAE\u9519\u5CF0\u6216\u7CBE\u7B80\u8C03\u7528",
+    shortHintEn: "Approaching limit; pace carefully"
+  },
+  L5_CRITICAL: {
+    tier: "L5_CRITICAL",
+    levelNum: 5,
+    colorHex: "#EF4444",
+    bgTint: "rgba(239, 68, 68, 0.18)",
+    emoji: "\u{1F534}",
+    labelZh: "\u5371\u6025",
+    labelEn: "Critical",
+    shortHintZh: "\u5373\u5C06\u89E6\u9876\uFF01\u53EF\u63D0\u524D\u53D1\u8D77\u4E34\u65F6\u63D0\u989D\u5BA1\u6279",
+    shortHintEn: "Critically low! Request temporary override if needed"
+  },
+  L6_LOCKED: {
+    tier: "L6_LOCKED",
+    levelNum: 6,
+    colorHex: "#BE123C",
+    bgTint: "rgba(190, 18, 60, 0.22)",
+    emoji: "\u{1F7E3}",
+    labelZh: "\u89E6\u9876\u9501\u5B9A",
+    labelEn: "Locked",
+    shortHintZh: "\u5DF2\u8FBE\u9650\u989D\uFF0C\u53EF\u7533\u8BF7\u5BB6\u5EAD\u6295\u7968\u4E34\u65F6\u63D0\u989D",
+    shortHintEn: "Limit reached; request family override vote"
+  }
+};
+function classifyQuotaAlertTier(params) {
+  if (params.hardLocked) {
+    return QUOTA_ALERT_TIERS.L6_LOCKED;
+  }
+  const memberUsedPct = typeof params.utilizationPpm === "number" && Number.isFinite(params.utilizationPpm) ? Math.max(0, params.utilizationPpm / 1e4) : 0;
+  const poolUsedPct = typeof params.officialRemainingPpm === "number" && Number.isFinite(params.officialRemainingPpm) ? Math.max(0, (PPM_SCALE - params.officialRemainingPpm) / 1e4) : 0;
+  const effectiveUsedPct = Math.max(memberUsedPct, poolUsedPct);
+  if (effectiveUsedPct >= 100) return QUOTA_ALERT_TIERS.L6_LOCKED;
+  if (effectiveUsedPct >= 81) return QUOTA_ALERT_TIERS.L5_CRITICAL;
+  if (effectiveUsedPct >= 66) return QUOTA_ALERT_TIERS.L4_WARNING;
+  if (effectiveUsedPct >= 46) return QUOTA_ALERT_TIERS.L3_NOTICE;
+  if (effectiveUsedPct >= 21) return QUOTA_ALERT_TIERS.L2_STEADY;
+  return QUOTA_ALERT_TIERS.L1_ABUNDANT;
+}
 function computeEffectiveMemberBudget(params) {
   const freezeFloor = params.elasticFreezeFloorPpm ?? 2e5;
   const approvedExtra = Math.max(0, params.approvedExtraPpm ?? 0);
@@ -78,6 +527,7 @@ function evaluateTurnGuardrail(params) {
     return {
       action: "allow_silent_bypass",
       reasonCode: "PERSONAL_BYPASS",
+      alertTier: QUOTA_ALERT_TIERS.L1_ABUNDANT,
       targetBucketId: "none",
       utilizationPpm: 0,
       officialRemainingPpm: null,
@@ -89,6 +539,9 @@ function evaluateTurnGuardrail(params) {
     };
   }
   const { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId } = selectTargetBucketsForModel(state, params.modelName);
+  const locale = state.locale === "en" ? "en" : "zh-CN";
+  const isEn = locale === "en";
+  const targetLabel = formatBucketTitle(targetBucketId, locale, "full");
   const activeFiveHour = fiveHourBucket && !(fiveHourBucket.resetAtMs !== null && fiveHourBucket.resetAtMs <= nowMs) ? fiveHourBucket : void 0;
   const activeWeekly = weeklyBucket && !(weeklyBucket.resetAtMs !== null && weeklyBucket.resetAtMs <= nowMs) ? weeklyBucket : void 0;
   const officialRemainingPpm = activeFiveHour?.remainingPpm ?? null;
@@ -97,11 +550,12 @@ function evaluateTurnGuardrail(params) {
     (l) => l.bucketId === targetBucketId && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
   );
   const contextBloatWarning = (state.activeLocalContextTokens ?? 0) > 15e4 && (state.activeLocalCacheHitRatio ?? 1) < 0.5;
-  const shouldInjectEconomySteering = state.economyAutopilotEnabled && officialRemainingPpm !== null && officialRemainingPpm <= state.economyAutoActivateBelowPpm;
+  const shouldInjectEconomySteering = false;
   if (state.mode === "restricted_family") {
     return {
       action: "block_terminate",
       reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm: PPM_SCALE,
       officialRemainingPpm,
@@ -109,16 +563,18 @@ function evaluateTurnGuardrail(params) {
       peerCollisionLeases,
       contextBloatWarning,
       shouldInjectEconomySteering: false,
-      userMessage: "\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u767B\u5F55\u7684\u5BB6\u5EAD\u7EC4\u8D26\u53F7\u672A\u5F00\u901A\u5171\u4EAB\u914D\u989D\u6743\u9650\uFF080 PPM\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4F7F\u7528\u5408\u89C4\u5207\u53F7\u5411\u5BFC\u5207\u6362\u81F3\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF08\u5207\u6362\u540E 0 \u79D2\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF09\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u7BA1\u7406\u5458\u5F00\u901A\u6388\u6743\u3002"
+      userMessage: isEn ? "\u{1F7E3} [Family Quota Guard \xB7 0-Token Block] This shared family account does not have Antigravity access enabled (0 PPM). Use the compliant switch guide in the side panel to switch to your personal account (instant zero-network bypass), or ask your family owner to enable access." : "\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u767B\u5F55\u7684\u5BB6\u5EAD\u7EC4\u8D26\u53F7\u672A\u5F00\u901A Antigravity \u5171\u4EAB\u4F7F\u7528\u6743\u9650\uFF080 PPM\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4F7F\u7528\u5408\u89C4\u5207\u53F7\u5411\u5BFC\u5207\u6362\u81F3\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF08\u5207\u6362\u540E 0 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u4E3B\u53F7\u5F00\u901A\u6743\u9650\u3002"
     };
   }
   const fiveHourExhausted = activeFiveHour !== void 0 && activeFiveHour.remainingPpm <= 1e4;
   const weeklyExhausted = activeWeekly !== void 0 && activeWeekly.remainingPpm <= 1e4;
   if (state.zeroCreditBurnEnabled && (fiveHourExhausted || weeklyExhausted)) {
     const exhaustedId = fiveHourExhausted ? activeFiveHour.bucketId : activeWeekly.bucketId;
+    const exhaustedLabel = formatBucketTitle(exhaustedId, locale, "full");
     return {
       action: "block_terminate",
       reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId: exhaustedId,
       utilizationPpm: PPM_SCALE,
       officialRemainingPpm: fiveHourExhausted ? activeFiveHour.remainingPpm : activeWeekly.remainingPpm,
@@ -126,7 +582,7 @@ function evaluateTurnGuardrail(params) {
       peerCollisionLeases,
       contextBloatWarning,
       shouldInjectEconomySteering: false,
-      userMessage: `\u{1F6D1} [\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501 \xB7 0-Token \u4FDD\u62A4\u62E6\u622A] \u68C0\u6D4B\u5230\u514D\u8D39\u914D\u989D\u6C60 (${exhaustedId}) \u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u300C\u4E25\u7981\u6D88\u8017\u4ED8\u8D39\u79EF\u5206 (Zero-Credit-Burn)\u300D\u5B89\u5168\u9501\uFF0C\u4E3A\u60A8\u5B88\u4F4F\u8D26\u6237 Prompt/Flow Credits \u4F59\u989D\uFF01\u8BF7\u6539\u7528\u4ECD\u6709\u4F59\u91CF\u7684\u5176\u4ED6\u6A21\u578B\u6C60\u3001\u5408\u89C4\u5207\u6362\u5907\u7528\u8D26\u53F7\u6216\u7B49\u5F85\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
+      userMessage: isEn ? `\u{1F7E3} [Antigravity Free-Pool Guard \xB7 0-Token Block] ${exhaustedLabel} has less than 1% remaining. Protection lock is engaged to prevent unintended extra credit burn. Wait for automatic reset or request a temporary override vote in the side panel.` : `\u{1F7E3} [Antigravity \u514D\u8D39\u6C60\u89C1\u5E95\u4FDD\u62A4 \xB7 0-Token \u62E6\u622A] \u68C0\u6D4B\u5230 Antigravity \u914D\u989D\u6C60\uFF08${exhaustedLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u4FDD\u62A4\u9501\u9632\u6B62\u4EA7\u751F\u989D\u5916\u8D85\u989D\u6263\u8D39\uFF01\u8BF7\u7B49\u5F85\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\uFF0C\u6216\u5728\u53F3\u4FA7\u9762\u677F\u53D1\u8D77\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\u6295\u7968\u3002`
     };
   }
   let utilizationPpm = officialRemainingPpm !== null ? PPM_SCALE - officialRemainingPpm : 0;
@@ -142,6 +598,11 @@ function evaluateTurnGuardrail(params) {
     utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
     hardBlockEnabled = memberBudget.hardBlockEnabled;
   }
+  const alertTier = classifyQuotaAlertTier({
+    utilizationPpm,
+    officialRemainingPpm,
+    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm
+  });
   const isHeavyIntent = invocationNum === 0 && typeof params.lastUserInput === "string" && HEAVY_INTENT_RE.test(params.lastUserInput);
   const effectiveRemainingPpm = Math.max(0, PPM_SCALE - utilizationPpm);
   if (isHeavyIntent && effectiveRemainingPpm < state.swarmPreflightMinRemainingPpm) {
@@ -149,14 +610,15 @@ function evaluateTurnGuardrail(params) {
     return {
       action: "block_terminate",
       reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
-      userMessage: `\u{1F6D1} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u9884\u68C0 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetBucketId} \u53EF\u7528\u9884\u7B97\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u89E6\u53D1 429 \u65AD\u6D41\u3002\u5EFA\u8BAE\u5148\u5207\u6362\u7A7A\u95F2\u5907\u7528\u53F7\u3001\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E3} [Heavy-Task Preflight Alert \xB7 0-Token Block] ${targetLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.` : `\u{1F7E3} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u8B66\u9192 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u8D85\u989D\u3002\u8BF7\u53D1\u8D77\u5BB6\u5EAD\u6295\u7968\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\uFF0C\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
     };
   }
   if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
@@ -164,6 +626,7 @@ function evaluateTurnGuardrail(params) {
       return {
         action: "block_terminate",
         reasonCode: "BUDGET_100_TURN_START",
+        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
         targetBucketId,
         utilizationPpm,
         officialRemainingPpm,
@@ -171,13 +634,14 @@ function evaluateTurnGuardrail(params) {
         peerCollisionLeases,
         contextBloatWarning,
         shouldInjectEconomySteering: false,
-        userMessage: `\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5728 ${targetBucketId} \u7A97\u53E3\u7684\u5B50\u9884\u7B97\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4E09\u5927\u51FA\u8DEF\u6062\u590D\u5DE5\u4F5C\uFF1A\u2460 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2461 \u4E00\u952E\u5411\u7BA1\u7406\u5458\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\uFF1B\u2462 \u6539\u7528\u5176\u4ED6\u5145\u88D5\u6A21\u578B\u6C60\u6216\u7B49\u5F85\u81EA\u52A8\u91CD\u7F6E\u3002`
+        userMessage: isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${targetLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u89E6\u9876\u9501\u5B9A \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\uFF1A\u2460 \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u5373\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B\u2461 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2462 \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
       };
     }
     if (utilizationPpm >= state.runawayLoopHardCapPpm) {
       return {
         action: "block_terminate",
         reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
+        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
         targetBucketId,
         utilizationPpm,
         officialRemainingPpm,
@@ -185,63 +649,83 @@ function evaluateTurnGuardrail(params) {
         peerCollisionLeases,
         contextBloatWarning,
         shouldInjectEconomySteering: false,
-        userMessage: `\u{1F6D1} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${targetBucketId} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
+        userMessage: isEn ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${targetLabel} (${(utilizationPpm / 1e4).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${targetLabel} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
       };
     }
     return {
       action: "allow_mid_turn_finish",
       reasonCode: "BUDGET_100_TURN_START",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
+      shouldInjectEconomySteering: false,
       userMessage: null
     };
   }
-  if (utilizationPpm >= state.sprintWarn95Ppm) {
+  if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
     const usedPct = (utilizationPpm / 1e4).toFixed(1);
     return {
       action: "warn_95_sprint",
       reasonCode: "BUDGET_95_SPRINT",
+      alertTier: QUOTA_ALERT_TIERS.L5_CRITICAL,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
-      userMessage: `\u26A0\uFE0F **\u5BB6\u5EAD\u914D\u989D\u51B2\u523A\u63D0\u9192\uFF08${targetBucketId} \u5DF2\u7528 ${usedPct}%\uFF09**\uFF1A\u672C\u8F6E\u6536\u5C3E\u5DE5\u4F5C\u4E0D\u53D7\u5F71\u54CD\uFF0C\u5EFA\u8BAE\u5F00\u542F\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/) \u7684\u300C\u7701\u6D41\u80F6\u56CA\u300D\u6216\u51C6\u5907\u5207\u6362\u5907\u7528\u53F7\u3002`
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F534} **[L5 Critical \xB7 ${targetLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the [Family Quota Panel](sidecar://agy-family-control/monitor/) or coordinate in family chat before launching heavy work.` : `\u{1F534} **[L5 \u5371\u6025\u8B66\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u9650\u989D\u5373\u5C06\u89E6\u9876\uFF01\u5982\u9700\u7EE7\u7EED\u5927\u4EFB\u52A1\uFF0C\u5EFA\u8BAE\u63D0\u524D\u5728 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/) \u53D1\u8D77\u300C\u4E34\u65F6\u63D0\u989D\u6295\u7968\u300D\u6216\u5728\u5BB6\u5EAD\u7FA4\u804A\u534F\u5546\u9519\u5CF0\u3002`
     };
   }
-  if (utilizationPpm >= state.softWarn80Ppm) {
+  if (alertTier.tier === "L4_WARNING" || utilizationPpm >= state.softWarn80Ppm) {
     const usedPct = (utilizationPpm / 1e4).toFixed(1);
-    const bloatTip = contextBloatWarning ? " \u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 150k Token \u4E14\u7F13\u5B58\u547D\u4E2D\u7387\u8F83\u4F4E\uFF0C\u5EFA\u8BAE\u6267\u884C `/compact` \u6216\u65B0\u5EFA\u4F1A\u8BDD\u7701\u6D41\u3002" : "";
+    const bloatTip = contextBloatWarning ? isEn ? " (Local telemetry detected >150k step context with low cache hit ratio; consider `/compact`.)" : "\uFF08\u672C\u5730\u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 150k \u4E14\u7F13\u5B58\u547D\u4E2D\u504F\u4F4E\uFF0C\u53EF\u8003\u8651 `/compact`\uFF09" : "";
     return {
       action: "warn_80_advisory",
       reasonCode: "BUDGET_80_ADVISORY",
+      alertTier: QUOTA_ALERT_TIERS.L4_WARNING,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering,
-      userMessage: `\u{1F4A1} **\u5BB6\u5EAD\u914D\u989D\u6E29\u548C\u63D0\u9192\uFF08${targetBucketId} \u5DF2\u7528 ${usedPct}%\uFF09**\uFF1A\u5171\u4EAB\u5B50\u9884\u7B97\u5DF2\u8FDB\u5165\u540E 20% \u533A\u95F4\u3002${bloatTip}`
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E0} **[L4 Warning \xB7 ${targetLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}` : `\u{1F7E0} **[L4 \u8B66\u6212\u63D0\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1A\u5DF2\u8FDB\u5165 Antigravity \u914D\u989D\u8B66\u6212\u533A\u95F4\uFF0C\u8BF7\u6CE8\u610F\u63A7\u5236\u5E76\u53D1\u4E0E\u957F\u5FAA\u73AF\u8282\u594F\u3002${bloatTip}`
+    };
+  }
+  if (alertTier.tier === "L3_NOTICE") {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    return {
+      action: "warn_l3_notice",
+      reasonCode: "BUDGET_L3_NOTICE",
+      alertTier: QUOTA_ALERT_TIERS.L3_NOTICE,
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E1} **[L3 Notice \xB7 ${targetLabel} ${usedPct}% used]**: Past midpoint for this Antigravity window. Watch live status indicators in the composer.` : `\u{1F7E1} **[L3 \u7559\u610F\u63D0\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u914D\u989D\u5DF2\u8FC7\u534A\u7A0B\uFF0C\u53EF\u968F\u65F6\u5728\u8F93\u5165\u6846\u67E5\u770B\u5B9E\u65F6\u8272\u6807\u6C34\u4F4D\u3002`
     };
   }
   return {
     action: "allow",
     reasonCode: "OK",
+    alertTier,
     targetBucketId,
     utilizationPpm,
     officialRemainingPpm,
     resetAtMs,
     peerCollisionLeases,
     contextBloatWarning,
-    shouldInjectEconomySteering,
+    shouldInjectEconomySteering: false,
     userMessage: null
   };
 }
@@ -383,7 +867,6 @@ var MAX_STDIN_BYTES = 256 * 1024;
 var SESSION_WARMUP_STALE_MS = 6e4;
 var POST_INVOCATION_REFRESH_STALE_MS = 3e4;
 var RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
-var ECONOMY_STEERING_PROMPT = "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
 function defaultPassThroughOutput(eventName) {
   const normalized = typeof eventName === "string" ? eventName.trim() : "";
   if (normalized === "PreToolUse" || normalized === "Stop") {
@@ -462,7 +945,7 @@ function parseQuotaStateSnapshotFast(rawText) {
       continue;
     }
     const b = item;
-    if (typeof b.bucketId !== "string" || b.bucketId.length < 2) {
+    if (typeof b.bucketId !== "string" || b.bucketId.length < 2 || isFlowBucket(b.bucketId)) {
       continue;
     }
     const remainingPpm = typeof b.remainingPpm === "number" && Number.isFinite(b.remainingPpm) ? Math.max(0, Math.min(PPM_SCALE, Math.round(b.remainingPpm))) : typeof b.remainingFraction === "number" && Number.isFinite(b.remainingFraction) ? Math.max(0, Math.min(PPM_SCALE, Math.round(b.remainingFraction * PPM_SCALE))) : null;
@@ -536,7 +1019,7 @@ function parseQuotaStateSnapshotFast(rawText) {
     confirmedAccountFingerprint: typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
     pendingSwitch: Boolean(obj.pendingSwitch),
     zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
-    economyAutopilotEnabled: obj.economyAutopilotEnabled !== false,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: typeof obj.economyAutoActivateBelowPpm === "number" ? obj.economyAutoActivateBelowPpm : 15e4,
     economyTargetModel: typeof obj.economyTargetModel === "string" && obj.economyTargetModel.trim() ? obj.economyTargetModel.trim() : "gemini-2.5-pro",
     swarmPreflightMinRemainingPpm: typeof obj.swarmPreflightMinRemainingPpm === "number" ? obj.swarmPreflightMinRemainingPpm : 2e5,
@@ -544,17 +1027,25 @@ function parseQuotaStateSnapshotFast(rawText) {
     sprintWarn95Ppm: typeof obj.sprintWarn95Ppm === "number" ? obj.sprintWarn95Ppm : 95e4,
     hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1e6,
     runawayLoopHardCapPpm: typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 105e4,
+    composerHudEnabled: obj.composerHudEnabled !== false,
+    composerLocalStatsEnabled: obj.composerLocalStatsEnabled !== false,
+    composerCoexistCompact: obj.composerCoexistCompact !== false,
+    sidebarAccountSwitcherEnabled: obj.sidebarAccountSwitcherEnabled !== false,
+    votePopupEnabled: obj.votePopupEnabled !== false,
     credits: rawCredits ? {
       userTierId: typeof rawCredits.userTierId === "string" ? rawCredits.userTierId : null,
       userTierName: typeof rawCredits.userTierName === "string" ? rawCredits.userTierName : null,
       availablePromptCredits: typeof rawCredits.availablePromptCredits === "number" ? rawCredits.availablePromptCredits : null,
-      availableFlowCredits: typeof rawCredits.availableFlowCredits === "number" ? rawCredits.availableFlowCredits : null,
+      availableFlowCredits: null,
       monthlyPromptCredits: typeof rawCredits.monthlyPromptCredits === "number" ? rawCredits.monthlyPromptCredits : null,
-      monthlyFlowCredits: typeof rawCredits.monthlyFlowCredits === "number" ? rawCredits.monthlyFlowCredits : null
+      monthlyFlowCredits: null
     } : null,
     buckets,
     myBucketBudgets,
     peerActiveLeases,
+    ...Array.isArray(obj.reconciliation) ? { reconciliation: obj.reconciliation } : {},
+    ...Array.isArray(obj.pendingGrants) ? { pendingGrants: obj.pendingGrants } : {},
+    ...typeof obj.unreadChatCount === "number" ? { unreadChatCount: obj.unreadChatCount } : {},
     ...typeof obj.activeLocalContextTokens === "number" ? { activeLocalContextTokens: obj.activeLocalContextTokens } : {},
     ...typeof obj.activeLocalCacheHitRatio === "number" ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio } : {}
   };
@@ -640,30 +1131,37 @@ function filterAndRecordDebouncedBands(params) {
   }
   return newlyTriggered;
 }
-function formatResetCountdownHint(resetAtMs, nowMs) {
-  if (resetAtMs === null || resetAtMs <= nowMs) {
-    return "\u5373\u5C06\u81EA\u52A8\u91CD\u7F6E";
+function formatResetCountdownHint(resetAtMs, nowMs, locale) {
+  if (resetAtMs === null) {
+    return locale === "en" ? "Awaiting reset window" : "\u5373\u5C06\u81EA\u52A8\u91CD\u7F6E";
   }
-  const diffMin = Math.max(1, Math.ceil((resetAtMs - nowMs) / 6e4));
-  if (diffMin < 60) {
-    return `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${diffMin} \u5206\u949F`;
-  }
-  const hours = Math.floor(diffMin / 60);
-  const mins = diffMin % 60;
-  return mins > 0 ? `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${hours} \u5C0F\u65F6 ${mins} \u5206\u949F` : `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${hours} \u5C0F\u65F6`;
+  return formatDualResetTime(resetAtMs, nowMs, locale).combined;
 }
-function buildTerminationMessage(baseMessage, targetBucketId, resetAtMs, nowMs) {
-  const resetHint = formatResetCountdownHint(resetAtMs, nowMs);
-  if (baseMessage && baseMessage.includes("\u51FA\u8DEF")) {
-    return `${baseMessage}\uFF08${resetHint}\uFF09`;
+function wrapParenthetical(text, locale) {
+  return locale === "en" ? ` (${text})` : `\uFF08${text}\uFF09`;
+}
+function buildTerminationMessage(baseMessage, targetBucketId, resetAtMs, nowMs, locale) {
+  const isEn = locale === "en";
+  const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  if (baseMessage && (baseMessage.includes("\u51FA\u8DEF") || baseMessage.includes("Options to continue:"))) {
+    return `${baseMessage}${wrapParenthetical(resetHint, locale)}`;
   }
-  const header = baseMessage ?? `\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5728 ${targetBucketId} \u7A97\u53E3\u7684\u5B50\u9884\u7B97\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
+  const header = baseMessage ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u89E6\u9876\u9501\u5B9A \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D ${bucketLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
+  if (isEn) {
+    return `${header}
+
+Choose any option in the Family Quota side panel to continue:
+1. Request a single-window temporary override vote (>50% approval from eligible family members unlocks immediately);
+2. Switch cleanly to a personal non-family account (instant zero-network bypass);
+3. Wait for this window to reset automatically.`;
+  }
   return `${header}
 
 \u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\u5DE5\u4F5C\uFF1A
-1. \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF1B
-2. \u4E00\u952E\u5411\u5BB6\u5EAD\u7BA1\u7406\u5458\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\uFF1B
-3. \u6539\u7528\u5F53\u524D\u4ECD\u6709\u4F59\u91CF\u7684\u5176\u4ED6\u6A21\u578B\u6C60\u6216\u7B49\u5F85\u81EA\u52A8\u91CD\u7F6E\u3002`;
+1. \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8BF4\u660E\u7528\u9014\uFF0C\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u7684\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u540E\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B
+2. \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF1B
+3. \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`;
 }
 function spawnDetachedSyncWorker(req, env, customSpawner) {
   if (customSpawner) {
@@ -728,6 +1226,7 @@ function computeEffectiveRemainingForModel(state, modelName, nowMs) {
     targetBucketId,
     effectiveRemainingPpm,
     officialRemainingPpm,
+    resetAtMs: activeBucket?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null,
     bucketGroup
   };
 }
@@ -765,14 +1264,17 @@ function handleSessionStart(params) {
       nowMs
     });
     if (fired.has("session_peer_lease")) {
-      const bucketsText = [...new Set(activeHeavyPeerLeases.map((l) => l.bucketId))].join(", ");
+      const locale = state.locale === "en" ? "en" : "zh-CN";
+      const bucketsText = [
+        ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle(l.bucketId, locale, "full")))
+      ].join(locale === "en" ? ", " : "\u3001");
       return {
         injectSteps: [
           {
             systemMessage: {
               systemMessage: "",
               metadata: {
-                user_markdown: `\u{1F7E0} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 \`${bucketsText}\` \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002`
+                user_markdown: locale === "en" ? `\u{1F7E0} **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or check the [Family Quota Panel](sidecar://agy-family-control/monitor/).` : `\u{1F7E0} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 **${bucketsText}** \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002`
               }
             }
           }
@@ -798,6 +1300,7 @@ function handlePreInvocation(params) {
   if (decision.action === "allow_silent_bypass") {
     return {};
   }
+  const locale = state.locale === "en" ? "en" : "zh-CN";
   if (decision.action === "block_terminate") {
     if (invocationNum === 0 || invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS && decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE") {
       return {
@@ -808,7 +1311,8 @@ function handlePreInvocation(params) {
                 decision.userMessage,
                 decision.targetBucketId,
                 decision.resetAtMs,
-                nowMs
+                nowMs,
+                locale
               )
             }
           }
@@ -823,15 +1327,20 @@ function handlePreInvocation(params) {
   }
   const candidateBands = [];
   if (decision.action === "warn_95_sprint") {
-    candidateBands.push("warn_95");
+    candidateBands.push("warn_l5");
   } else if (decision.action === "warn_80_advisory") {
-    candidateBands.push("warn_80");
+    candidateBands.push("warn_l4");
+  } else if (decision.action === "warn_l3_notice") {
+    candidateBands.push("warn_l3");
   }
   if (decision.peerCollisionLeases.length > 0) {
     candidateBands.push("peer_lease");
   }
-  if (state.economyAutopilotEnabled && decision.shouldInjectEconomySteering) {
-    candidateBands.push("economy_steering");
+  const activeDriftAlert = (state.reconciliation ?? []).find(
+    (r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop"
+  );
+  if (activeDriftAlert) {
+    candidateBands.push("drift_alert");
   }
   const allClearNow = candidateBands.length === 0;
   const newlyTriggered = filterAndRecordDebouncedBands({
@@ -846,33 +1355,24 @@ function handlePreInvocation(params) {
     return {};
   }
   const markdownSegments = [];
-  if (newlyTriggered.has("warn_95") && decision.userMessage) {
-    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
-    markdownSegments.push(`${decision.userMessage}\uFF08${resetHint}\uFF09`);
-  } else if (newlyTriggered.has("warn_80") && decision.userMessage) {
-    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
-    markdownSegments.push(`${decision.userMessage}\uFF08${resetHint}\uFF09`);
+  if ((newlyTriggered.has("warn_l5") || newlyTriggered.has("warn_l4") || newlyTriggered.has("warn_l3")) && decision.userMessage) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
+    markdownSegments.push(`${decision.userMessage}${wrapParenthetical(resetHint, locale)}`);
   }
   if (newlyTriggered.has("peer_lease")) {
+    const targetLabel = formatBucketTitle(decision.targetBucketId, locale, "full");
     markdownSegments.push(
-      `\u{1F7E0} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 \`${decision.targetBucketId}\` \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
+      locale === "en" ? `\u{1F7E0} **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.` : `\u{1F7E0} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 **${targetLabel}** \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
     );
   }
-  const systemPromptText = newlyTriggered.has("economy_steering") ? ECONOMY_STEERING_PROMPT : "";
+  if (newlyTriggered.has("drift_alert") && activeDriftAlert) {
+    const driftLabel = formatBucketTitle(activeDriftAlert.bucketId, locale, "full");
+    markdownSegments.push(
+      locale === "en" ? `\u{1F6A8} **Family Quota Reconciliation Alert (${driftLabel})**: Official usage is **${activeDriftAlert.officialUsedPct.toFixed(1)}%**, while enrolled devices reported **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%** (**${activeDriftAlert.unattributedGapPct.toFixed(1)}%** unattributed gap). Check the web dashboard for investigation.` : `\u{1F6A8} **\u5BB6\u5EAD\u914D\u989D\u9632\u5077\u8DD1\u5BF9\u8D26\u544A\u8B66\uFF08${driftLabel}\uFF09**\uFF1A\u5B98\u65B9\u5B9E\u9645\u5DF2\u8017 **${activeDriftAlert.officialUsedPct.toFixed(1)}%**\uFF0C\u5DF2\u88C5\u8F7D\u63D2\u4EF6\u6210\u5458\u5408\u8BA1\u4E0A\u62A5 **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%**\uFF0C\u5B58\u5728 **${activeDriftAlert.unattributedGapPct.toFixed(1)}%** \u672A\u5F52\u56E0\u6D88\u8017\uFF0C\u7591\u4F3C\u5B58\u5728\u672A\u88C5\u63D2\u4EF6\u6210\u5458\u6216\u62FC\u8F66\u5077\u8DD1\uFF0C\u8BF7\u524D\u5F80\u7F51\u9875\u63A7\u5236\u53F0\u6392\u67E5\uFF01`
+    );
+  }
   const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
   if (!canRenderUserMarkdown) {
-    if (systemPromptText.length > 0) {
-      return {
-        injectSteps: [
-          {
-            systemMessage: {
-              systemMessage: systemPromptText
-            }
-          }
-        ],
-        terminationBehavior: ""
-      };
-    }
     return {};
   }
   if (markdownSegments.length > 0) {
@@ -880,22 +1380,10 @@ function handlePreInvocation(params) {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: systemPromptText,
+            systemMessage: "",
             metadata: {
               user_markdown: markdownSegments.join("\n\n")
             }
-          }
-        }
-      ],
-      terminationBehavior: ""
-    };
-  }
-  if (systemPromptText.length > 0) {
-    return {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: systemPromptText
           }
         }
       ],
@@ -921,17 +1409,20 @@ function handlePreToolUse(params) {
     }
   }
   const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
-  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm } = computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+  const locale = state.locale === "en" ? "en" : "zh-CN";
+  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm, resetAtMs } = computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+  const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
   if (state.mode === "restricted_family") {
     return {
       decision: "deny",
-      reason: "\u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F\u3002"
+      reason: locale === "en" ? "This shared family account is restricted (0 quota); subagent/swarm spawning is blocked." : "\u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F\u3002"
     };
   }
   if (state.zeroCreditBurnEnabled && officialRemainingPpm !== null && officialRemainingPpm <= 1e4) {
     return {
       decision: "deny",
-      reason: `\u514D\u8D39\u914D\u989D\u6C60 (${targetBucketId}) \u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62\u6D3E\u751F\u5B50\u4EE3\u7406\u3002`
+      reason: locale === "en" ? `Antigravity free pool (${bucketLabel}) has less than 1% remaining (${resetHint}). Paid AI Credits protection lock engaged; subagent spawning is blocked.` : `Antigravity \u514D\u8D39\u914D\u989D\u6C60\uFF08${bucketLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62\u6D3E\u751F\u5B50\u4EE3\u7406\u3002`
     };
   }
   let fanOutCount = 1;
@@ -944,25 +1435,13 @@ function handlePreToolUse(params) {
   } else if (toolName === "run_workflow") {
     fanOutCount = 2;
   }
-  const fallbackModel = state.economyTargetModel;
-  const supportsModelArg = toolName === "swarm" || toolName === "invoke_subagent";
-  const fallbackPool = computeEffectiveRemainingForModel(state, fallbackModel, nowMs);
-  const alreadyOnFallback = typeof requestedModel === "string" && requestedModel.toLowerCase() === fallbackModel.toLowerCase();
-  if (supportsModelArg && state.economyAutopilotEnabled && !alreadyOnFallback && effectiveRemainingPpm <= state.economyAutoActivateBelowPpm && fallbackPool.effectiveRemainingPpm > Math.max(25e4, effectiveRemainingPpm)) {
-    return {
-      decision: "allow",
-      overwrite: {
-        model: fallbackModel
-      }
-    };
-  }
   if (effectiveRemainingPpm < 25e4 && (fanOutCount >= 2 || effectiveRemainingPpm < 12e4)) {
     const remPct = (effectiveRemainingPpm / 1e4).toFixed(0);
     const estLow = Math.min(90, Math.max(4, fanOutCount * 4));
     const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
     return {
       decision: "ask",
-      reason: `\u5F53\u524D\u5BB6\u5EAD ${targetBucketId} \u5B50\u9884\u7B97\u4EC5\u5269 ${remPct}%\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
+      reason: locale === "en" ? `\u{1F7E0} [Antigravity Quota Alert] ${bucketLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%\u2013${estHigh}% quota (this plugin never auto-downgrades your model). Continue?` : `\u{1F7E0} [Antigravity \u7528\u91CF\u8B66\u9192] \u5F53\u524D\u5BB6\u5EAD ${bucketLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${remPct}%\uFF08${resetHint}\uFF09\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\uFF08\u63D2\u4EF6\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\u60A8\u7684\u6A21\u578B\uFF09\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
     };
   }
   return { decision: "allow" };
@@ -996,11 +1475,14 @@ function handlePostInvocation(params) {
     nowMs
   });
   if (decision.action === "block_terminate" && (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" || decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")) {
+    const locale = state.locale === "en" ? "en" : "zh-CN";
+    const bucketLabel = formatBucketTitle(decision.targetBucketId, locale, "full");
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     return {
       injectSteps: [
         {
           errorMessage: {
-            userMessage: decision.userMessage ?? `\u{1F6D1} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${decision.targetBucketId} \u5B89\u5168\u4E0A\u9650\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
+            userMessage: decision.userMessage ? `${decision.userMessage}${decision.resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : locale === "en" ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${bucketLabel} \u5B89\u5168\u4E0A\u9650\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
           }
         }
       ],

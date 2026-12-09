@@ -5,9 +5,9 @@ var __export = (target, all) => {
 };
 
 // src/sync-detached.ts
-import fs11 from "node:fs";
-import os6 from "node:os";
-import path11 from "node:path";
+import fs13 from "node:fs";
+import os7 from "node:os";
+import path12 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
@@ -488,8 +488,8 @@ function getErrorMap() {
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path12, errorMaps, issueData } = params;
-  const fullPath = [...path12, ...issueData.path || []];
+  const { data, path: path13, errorMaps, issueData } = params;
+  const fullPath = [...path13, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -605,11 +605,11 @@ var errorUtil;
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path12, key) {
+  constructor(parent, value, path13, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path12;
+    this._path = path13;
     this._key = key;
   }
   get path() {
@@ -4060,6 +4060,15 @@ var Hex64Schema = external_exports.string().regex(/^[0-9a-f]{64}$/, "Expected lo
 var BucketIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9._-]{1,47}$/, "Bucket ID must be a normalized identifier (2-48 lowercase alphanumeric/._- chars)");
 var DayKeyUtcSchema = external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected UTC YYYY-MM-DD day key");
 var E2eeCipherBlobSchema = external_exports.string().regex(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/, "Invalid AES-256-GCM v1 E2EE blob format");
+var OwnerSealedBlobSchema = external_exports.string().max(32768).regex(/^s1\.[A-Za-z0-9_-]{40,220}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/, "Invalid s1 owner-sealed ECDH+AES-256-GCM envelope format");
+var QuotaAlertTierIdSchema = external_exports.enum([
+  "L1_ABUNDANT",
+  "L2_STEADY",
+  "L3_NOTICE",
+  "L4_WARNING",
+  "L5_CRITICAL",
+  "L6_LOCKED"
+]);
 var PpmIntSchema = external_exports.number().int().min(0).max(1e6);
 var ExtendedPpmIntSchema = external_exports.number().int().min(0).max(2e6);
 var NonNegativeSafeIntSchema = external_exports.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -4088,7 +4097,10 @@ var E2eeRecordTypeSchema = external_exports.enum([
   "event_detail",
   "rollup_detail",
   "lease_hint",
-  "grant_note"
+  "grant_note",
+  "chat_room_name",
+  "chat_msg",
+  "owner_model_summary"
 ]);
 var QuotaBucketSampleItemSchema = strictObject({
   bucketId: BucketIdSchema,
@@ -4127,6 +4139,12 @@ var OutboundUsageEventSchema = strictObject({
   e2eeDetailBlob: E2eeCipherBlobSchema.nullable(),
   payloadHash: Hex64Schema
 });
+var OwnerSealedModelItemSchema = strictObject({
+  scopeType: external_exports.enum(["window", "daily"]),
+  scopeKey: external_exports.string().min(1).max(64),
+  bucketId: BucketIdSchema,
+  sealedModelBlob: OwnerSealedBlobSchema
+});
 var SyncPulseRequestSchema = strictObject({
   schemaVersion: external_exports.literal(2),
   familyId: UuidV4Schema,
@@ -4134,7 +4152,8 @@ var SyncPulseRequestSchema = strictObject({
   knownPolicyRevision: NonNegativeSafeIntSchema,
   quotaSample: QuotaSampleEnvelopeSchema.nullable(),
   leaseAction: LeaseActionSchema,
-  eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100)
+  eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100),
+  ownerSealedModelBlobs: external_exports.array(OwnerSealedModelItemSchema).max(32).optional()
 });
 var MemberBucketBudgetViewSchema = strictObject({
   bucketId: BucketIdSchema,
@@ -4152,6 +4171,36 @@ var SyncPulseAckSchema = strictObject({
   updated: NonNegativeSafeIntSchema,
   unchanged: NonNegativeSafeIntSchema
 });
+var ReconciliationBucketStatusSchema = strictObject({
+  bucketId: BucketIdSchema,
+  officialUsedPct: external_exports.number().min(0).max(100),
+  reportedTotalUsedPct: external_exports.number().min(0).max(200),
+  unattributedGapPct: external_exports.number().min(0).max(100),
+  ghostDropPct: external_exports.number().min(0).max(100).default(0),
+  status: external_exports.enum([
+    "reconciled",
+    "minor_drift",
+    "alert_unattributed",
+    "alert_ghost_drop"
+  ]),
+  suspectCount: NonNegativeSafeIntSchema.default(0)
+});
+var PendingGrantSummarySchema = strictObject({
+  grantId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  extraPpm: PpmIntSchema,
+  status: external_exports.enum(["pending", "approved", "rejected", "expired"]),
+  e2eeReasonBlob: E2eeCipherBlobSchema.nullable().optional(),
+  approveCount: NonNegativeSafeIntSchema.default(0),
+  rejectCount: NonNegativeSafeIntSchema.default(0),
+  requiredApprovals: NonNegativeSafeIntSchema.default(1),
+  eligibleVoterCount: NonNegativeSafeIntSchema.default(1),
+  myVote: external_exports.enum(["approve", "reject"]).nullable().optional(),
+  expiresAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  createdAtMs: NonNegativeSafeIntSchema
+});
 var SyncPulseMatchedResponseSchema = strictObject({
   serverTimeMs: NonNegativeSafeIntSchema,
   accountMatched: external_exports.literal(true),
@@ -4159,7 +4208,11 @@ var SyncPulseMatchedResponseSchema = strictObject({
   policyRevision: NonNegativeSafeIntSchema,
   ack: SyncPulseAckSchema,
   myBucketBudgets: external_exports.array(MemberBucketBudgetViewSchema),
-  peerActiveLeases: external_exports.array(ActiveLeaseSchema)
+  peerActiveLeases: external_exports.array(ActiveLeaseSchema),
+  adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().optional(),
+  reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
+  pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
+  unreadChatCount: NonNegativeSafeIntSchema.optional()
 });
 var SyncPulseUnmatchedResponseSchema = strictObject({
   serverTimeMs: NonNegativeSafeIntSchema,
@@ -4184,6 +4237,32 @@ var QuotaOverrideRequestOutboundSchema = strictObject({
   requestedExtraPpm: external_exports.number().int().min(1e4).max(1e6),
   e2eeReasonBlob: E2eeCipherBlobSchema.nullable()
 });
+var AgentGrantVoteRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  grantId: UuidV4Schema,
+  voterAccountBlindId: Hex64Schema,
+  vote: external_exports.enum(["approve", "reject"])
+});
+var AgentChatRoomCreateSchema = strictObject({
+  familyId: UuidV4Schema,
+  roomId: UuidV4Schema,
+  creatorAccountBlindId: Hex64Schema,
+  e2eeRoomNameBlob: E2eeCipherBlobSchema,
+  memberAccountBlindIds: external_exports.array(Hex64Schema).min(1).max(6)
+});
+var AgentChatMessageCreateSchema = strictObject({
+  familyId: UuidV4Schema,
+  roomId: UuidV4Schema,
+  msgId: UuidV4Schema,
+  senderAccountBlindId: Hex64Schema,
+  msgKind: external_exports.enum(["text", "quota_card", "grant_ref"]).default("text"),
+  e2eeBodyBlob: E2eeCipherBlobSchema,
+  sentAtMs: NonNegativeSafeIntSchema
+});
+var AgentWebHandoffRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  accountBlindId: Hex64Schema
+});
 var LocalQuotaBucketStateSchema = strictObject({
   bucketId: BucketIdSchema,
   displayName: external_exports.string().min(1).max(120),
@@ -4200,9 +4279,9 @@ var AiCreditsSnapshotSchema = strictObject({
   userTierId: external_exports.string().nullable(),
   userTierName: external_exports.string().nullable(),
   availablePromptCredits: external_exports.number().nullable(),
-  availableFlowCredits: external_exports.number().nullable(),
+  availableFlowCredits: external_exports.number().nullable().optional().default(null),
   monthlyPromptCredits: external_exports.number().nullable(),
-  monthlyFlowCredits: external_exports.number().nullable()
+  monthlyFlowCredits: external_exports.number().nullable().optional().default(null)
 });
 var QuotaStateSnapshotSchema = strictObject({
   schemaVersion: external_exports.literal(2),
@@ -4214,18 +4293,26 @@ var QuotaStateSnapshotSchema = strictObject({
   confirmedAccountFingerprint: Hex64Schema.nullable(),
   pendingSwitch: external_exports.boolean(),
   zeroCreditBurnEnabled: external_exports.boolean(),
-  economyAutopilotEnabled: external_exports.boolean(),
-  economyAutoActivateBelowPpm: PpmIntSchema,
-  economyTargetModel: external_exports.string().min(1).max(128),
+  economyAutopilotEnabled: external_exports.boolean().default(false),
+  economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
+  economyTargetModel: external_exports.string().min(1).max(128).default("gemini-2.5-pro"),
   swarmPreflightMinRemainingPpm: PpmIntSchema,
   softWarn80Ppm: PpmIntSchema,
   sprintWarn95Ppm: PpmIntSchema,
   hardBlock100Ppm: ExtendedPpmIntSchema,
   runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  composerHudEnabled: external_exports.boolean().default(true),
+  composerLocalStatsEnabled: external_exports.boolean().default(true),
+  composerCoexistCompact: external_exports.boolean().default(true),
+  sidebarAccountSwitcherEnabled: external_exports.boolean().default(true),
+  votePopupEnabled: external_exports.boolean().default(true),
   credits: AiCreditsSnapshotSchema.nullable(),
   buckets: external_exports.array(LocalQuotaBucketStateSchema),
   myBucketBudgets: external_exports.array(MemberBucketBudgetViewSchema),
   peerActiveLeases: external_exports.array(ActiveLeaseSchema),
+  reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
+  pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
+  unreadChatCount: NonNegativeSafeIntSchema.optional(),
   activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
   activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional()
 });
@@ -4238,8 +4325,10 @@ var LocalConfigSchema = strictObject({
   dashboardBaseUrl: external_exports.string().url().nullable().default(null),
   privacyMode: PrivacyModeSchema.default("e2ee_strict"),
   personalAccountBlindIds: external_exports.array(Hex64Schema).max(32).default([]),
+  adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().default(null),
   zeroCreditBurnEnabled: external_exports.boolean().default(true),
-  economyAutopilotEnabled: external_exports.boolean().default(true),
+  /** Deprecated v1 flag — v2.0 NEVER auto-downgrades models; kept only for clean config migration. */
+  economyAutopilotEnabled: external_exports.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
   economyTargetModel: external_exports.string().min(1).max(128).default("gemini-2.5-pro"),
   swarmPreflightMinRemainingPpm: PpmIntSchema.default(2e5),
@@ -4247,6 +4336,11 @@ var LocalConfigSchema = strictObject({
   sprintWarn95Ppm: PpmIntSchema.default(95e4),
   hardBlock100Ppm: ExtendedPpmIntSchema.default(1e6),
   runawayLoopHardCapPpm: ExtendedPpmIntSchema.default(105e4),
+  composerHudEnabled: external_exports.boolean().default(true),
+  composerLocalStatsEnabled: external_exports.boolean().default(true),
+  composerCoexistCompact: external_exports.boolean().default(true),
+  sidebarAccountSwitcherEnabled: external_exports.boolean().default(true),
+  votePopupEnabled: external_exports.boolean().default(true),
   experimentalLocalColdVaultSwap: external_exports.boolean().default(false)
 });
 var OutboundAuditEntrySchema = strictObject({
@@ -4335,7 +4429,13 @@ var FORBIDDEN_KEY_CATEGORY_MAP = {
   credentialblob: "07_OAUTH_OR_SECRET_TOKEN",
   passkey: "07_OAUTH_OR_SECRET_TOKEN",
   familypasskey: "07_OAUTH_OR_SECRET_TOKEN",
+  ownerkey: "07_OAUTH_OR_SECRET_TOKEN",
+  ownermasterkey: "07_OAUTH_OR_SECRET_TOKEN",
+  adminprivatekey: "07_OAUTH_OR_SECRET_TOKEN",
   privatekey: "07_OAUTH_OR_SECRET_TOKEN",
+  // Local-only session context/speed telemetry MUST NEVER be uploaded
+  contextcategories: "02_AI_RESPONSE_THINKING",
+  localsessiontelemetry: "02_AI_RESPONSE_THINKING",
   // 08: Cookies & WebView Session
   cookie: "08_COOKIE_WEBVIEW_STATE",
   cookies: "08_COOKIE_WEBVIEW_STATE",
@@ -4450,8 +4550,18 @@ function bytesToHex(bytes) {
 function bytesToBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
+function base64UrlToBytes(b64url) {
+  if (!/^[A-Za-z0-9_-]+$/.test(b64url)) {
+    throw new Error("Invalid base64url string");
+  }
+  return new Uint8Array(Buffer.from(b64url, "base64url"));
+}
 function bytesToBase64(bytes) {
   return Buffer.from(bytes).toString("base64");
+}
+function base64ToBytes(b64) {
+  const std = b64.trim().replace(/-/g, "+").replace(/_/g, "/");
+  return new Uint8Array(Buffer.from(std, "base64"));
 }
 function zeroizeBytes(buf) {
   if (buf) {
@@ -4491,7 +4601,7 @@ async function deriveSubkeysFromMasterKey(kMasterRaw, familyId) {
   const salt = await computeFamilyKdfSalt(normalizedFamilyId);
   const masterCopy = new Uint8Array(kMasterRaw);
   const hkdfBaseKey = await subtle.importKey("raw", masterCopy, "HKDF", false, ["deriveBits", "deriveKey"]);
-  const [kBlind, kE2ee, kSess] = await Promise.all([
+  const [kBlind, kE2ee, kSess, memberAuthBits, kChatBase] = await Promise.all([
     subtle.deriveKey({
       name: "HKDF",
       hash: "SHA-256",
@@ -4509,14 +4619,29 @@ async function deriveSubkeysFromMasterKey(kMasterRaw, familyId) {
       hash: "SHA-256",
       salt,
       info: textEncoder.encode("agy-fc/v1/session-domain")
-    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"])
+    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"]),
+    subtle.deriveBits({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v2/member-web-auth")
+    }, hkdfBaseKey, 256),
+    subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v2/family-chat")
+    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"])
   ]);
+  const memberAuthProofHex = bytesToHex(new Uint8Array(memberAuthBits));
   return {
     familyId: normalizedFamilyId,
     kMasterRaw: masterCopy,
     kBlind,
     kE2ee,
     kSess,
+    memberAuthProofHex,
+    kChatBase,
     zeroizeMasterKey() {
       zeroizeBytes(masterCopy);
     }
@@ -4653,6 +4778,27 @@ function resolveAadComponents(ctx) {
         subjectId: `${ctx.grantId.toLowerCase()}:${ctx.accountBlindId.toLowerCase()}`,
         timeScope: String(ctx.windowResetAtMs)
       };
+    case "chat_room_name":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: ctx.roomId.toLowerCase(),
+        timeScope: String(ctx.keyVersion)
+      };
+    case "chat_msg":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}`,
+        timeScope: String(ctx.sentAtMs)
+      };
+    case "owner_model_summary":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
+        timeScope: ctx.scopeKey
+      };
   }
 }
 function buildE2eeAadString(ctx) {
@@ -4674,6 +4820,30 @@ async function encryptE2eeBlob(kE2ee, payload, aadContext) {
     return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(cipherBuf))}`;
   } finally {
     zeroizeBytes(plaintextBytes);
+  }
+}
+async function decryptE2eeBlob(kE2ee, cipherBlob, aadContext) {
+  const parts = cipherBlob.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") {
+    throw new Error("Unsupported or malformed E2EE blob version");
+  }
+  const iv = base64UrlToBytes(parts[1]);
+  const cipherAndTag = base64UrlToBytes(parts[2]);
+  if (iv.byteLength !== 12 || cipherAndTag.byteLength < 16) {
+    throw new Error("Malformed E2EE IV or authentication tag length");
+  }
+  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
+  const plainBuf = await subtle.decrypt({
+    name: "AES-GCM",
+    iv,
+    additionalData: aadBytes,
+    tagLength: 128
+  }, kE2ee, cipherAndTag);
+  const plainBytes = new Uint8Array(plainBuf);
+  try {
+    return JSON.parse(textDecoder.decode(plainBytes));
+  } finally {
+    zeroizeBytes(plainBytes);
   }
 }
 async function generateDeviceEd25519KeyPair() {
@@ -4742,6 +4912,46 @@ async function signCanonicalRequest(params) {
     bodySha256Hex,
     canonicalString
   };
+}
+async function sealForOwnerPublicKey(ownerPublicKeySpkiB64, payload, aadContext) {
+  const ownerPubBytes = base64ToBytes(ownerPublicKeySpkiB64.trim());
+  const ownerPubKey = await subtle.importKey("spki", ownerPubBytes, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ephemeral = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const ephemSpkiBytes = new Uint8Array(await subtle.exportKey("spki", ephemeral.publicKey));
+  const sharedBits = new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: ownerPubKey }, ephemeral.privateKey, 256));
+  const aadStr = buildE2eeAadString(aadContext);
+  const aadBytes = textEncoder.encode(aadStr);
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const plaintextBytes = textEncoder.encode(JSON.stringify(payload));
+  try {
+    const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+      "deriveKey"
+    ]);
+    const aesKey = await subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: ephemSpkiBytes,
+      info: textEncoder.encode("agy-fc/v2/owner-sealed-box")
+    }, hkdfKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    const ctBuf = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: aadBytes, tagLength: 128 }, aesKey, plaintextBytes);
+    return `s1.${bytesToBase64Url(ephemSpkiBytes)}.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ctBuf))}`;
+  } finally {
+    zeroizeBytes(sharedBits);
+    zeroizeBytes(plaintextBytes);
+  }
+}
+async function deriveChatRoomKey(kChatBase, roomId, keyVersion = 1) {
+  const sig = await subtle.sign("HMAC", kChatBase, textEncoder.encode(`agy-fc-chat-room-v2:${roomId.trim().toLowerCase()}:v${keyVersion}`));
+  const raw = new Uint8Array(sig);
+  try {
+    return await subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt"
+    ]);
+  } finally {
+    zeroizeBytes(raw);
+  }
 }
 
 // ../core/dist/win32-dpapi.js
@@ -5276,6 +5486,14 @@ function safeRemoveRecursiveSync(targetPath) {
   }
 }
 
+// ../core/dist/bucket-labels.js
+function isFlowBucket(bucketId) {
+  if (typeof bucketId !== "string") {
+    return false;
+  }
+  return bucketId.trim().toLowerCase().includes("flow");
+}
+
 // ../core/dist/pricing-catalog.js
 var ONE_MILLION_BIG = 1000000n;
 var HALF_MILLION_BIG = 500000n;
@@ -5331,6 +5549,36 @@ var DEFAULT_PRICE_CATALOG = [
     outMicroPer1M: 12e6,
     cacheReadMicroPer1M: 5e5,
     cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gemini-4-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e5,
+    outMicroPer1M: 3e6,
+    cacheReadMicroPer1M: 1e5,
+    cacheWriteMicroPer1M: 5e5
+  },
+  {
+    modelPattern: "gemini-4-pro",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2e6,
+    outMicroPer1M: 12e6,
+    cacheReadMicroPer1M: 5e5,
+    cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gemini-4-neon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 25e5,
+    outMicroPer1M: 15e6,
+    cacheReadMicroPer1M: 625e3,
+    cacheWriteMicroPer1M: 3125e3
   },
   {
     modelPattern: "orchestrator",
@@ -5443,6 +5691,26 @@ var DEFAULT_PRICE_CATALOG = [
     outMicroPer1M: 1e7,
     cacheReadMicroPer1M: 125e4,
     cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gpt-5-mini",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 25e4,
+    outMicroPer1M: 2e6,
+    cacheReadMicroPer1M: 25e3,
+    cacheWriteMicroPer1M: 25e4
+  },
+  {
+    modelPattern: "gpt-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 125e4,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 125e3,
+    cacheWriteMicroPer1M: 125e4
   },
   {
     modelPattern: "gpt-oss-120b",
@@ -5587,7 +5855,7 @@ function normalizeOfficialQuotaBuckets(raw, nowMs = Date.now()) {
     for (const b of buckets) {
       const rawId = b.bucketId ?? b.bucket_id ?? "";
       const bucketId = sanitizeBucketId(rawId);
-      if (bucketId.length < 2 || seenIds.has(bucketId)) {
+      if (bucketId.length < 2 || seenIds.has(bucketId) || isFlowBucket(bucketId)) {
         continue;
       }
       const rawFrac = b.remainingFraction ?? b.remaining_fraction ?? 1;
@@ -5997,6 +6265,196 @@ function decodeGenMetadataBlob(blob) {
     thinkingTokens
   };
 }
+var KNOWN_AGY_MODEL_ENUMS = /* @__PURE__ */ new Map([
+  [342, "GPT-OSS 120B (Medium)"],
+  [1016, "Gemini 3.1 Pro (High)"],
+  [1026, "Claude Opus 4.6 (Thinking)"],
+  [1035, "Claude Sonnet 4.6 (Thinking)"],
+  [1071, "Gemini 3.6 Flash (High)"],
+  [1132, "Gemini 3.5 Flash (High)"],
+  [1298, "Gemini 3.7 Flash"],
+  [1318, "Gemini 3.8 Flash (High)"],
+  [1319, "Gemini 3.8 Flash (Medium)"],
+  [1320, "Gemini 3.8 Flash"],
+  [1401, "Claude Opus 5.5 (Medium)"],
+  [1402, "Claude Opus 5.5 (High)"],
+  [1417, "Gemini 4 Argon (High)"],
+  [1418, "Gemini 4 Argon (Medium)"],
+  [1419, "Gemini 4 Argon (Low)"],
+  [1427, "Gemini 4 Carbon (High)"],
+  [1437, "Gemini 4 Carbon (Medium)"],
+  [1525, "Gemini 4 Hydrogen (High)"],
+  [1526, "Gemini 4 Hydrogen (Medium)"],
+  [1527, "Gemini 4 Hydrogen (Low)"],
+  [1528, "Gemini 4 Hydrogen (XHigh)"],
+  [1530, "Gemini 4 Hydrogen (High)"],
+  [1531, "Gemini 4 Hydrogen (XHigh)"],
+  [1532, "Gemini 4 Neon (High)"],
+  [1533, "Gemini 4 Neon (Medium)"],
+  [1535, "Gemini 4 Neon (XHigh)"],
+  [1537, "Orchestrator (Neon)"],
+  [1667, "Orchestrator (Carbon)"],
+  [1668, "Orchestrator (Argon)"],
+  [1669, "Gemini 4 Hydrogen (Orchestrator)"]
+]);
+function decodeProtoUtf8Safe(bytes) {
+  if (!bytes || bytes.byteLength === 0)
+    return "";
+  try {
+    return textDecoder2.decode(bytes).trim();
+  } catch {
+    return "";
+  }
+}
+function decodeProtoDurationMs(bytes) {
+  if (!bytes || bytes.byteLength === 0)
+    return null;
+  const f = scanProtoFields(bytes, 8);
+  if (!f)
+    return null;
+  let seconds = 0;
+  let nanos = 0;
+  for (const field of f) {
+    if (field.tag === 1 && field.varintValue !== void 0) {
+      seconds = Number(BigInt.asIntN(64, field.varintValue));
+    } else if (field.tag === 2 && field.varintValue !== void 0) {
+      nanos = Number(BigInt.asIntN(64, field.varintValue));
+    }
+  }
+  const ms = seconds * 1e3 + nanos / 1e6;
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+}
+function decodeFullGenerationMetrics(blob) {
+  if (!blob || blob.byteLength === 0)
+    return null;
+  const topFields = scanProtoFields(blob, 512);
+  if (!topFields)
+    return null;
+  const chatField = topFields.find((f) => f.tag === 1 && f.bytesValue);
+  if (!chatField?.bytesValue)
+    return null;
+  const chatFields = scanProtoFields(chatField.bytesValue, 512);
+  if (!chatFields)
+    return null;
+  let modelEnum = 0;
+  let tieredModel = "";
+  let responseModel = "";
+  let ttftMs = null;
+  let streamingMs = null;
+  let usageBytes;
+  let startBytes;
+  for (const cf of chatFields) {
+    if (cf.tag === 3 && cf.varintValue !== void 0) {
+      modelEnum = toSafeNonNegativeInt(cf.varintValue) ?? 0;
+    } else if (cf.tag === 4 && cf.bytesValue) {
+      usageBytes = cf.bytesValue;
+    } else if (cf.tag === 9 && cf.bytesValue) {
+      startBytes = cf.bytesValue;
+    } else if (cf.tag === 11 && cf.bytesValue) {
+      ttftMs = decodeProtoDurationMs(cf.bytesValue);
+    } else if (cf.tag === 12 && cf.bytesValue) {
+      streamingMs = decodeProtoDurationMs(cf.bytesValue);
+    } else if (cf.tag === 19 && cf.bytesValue) {
+      responseModel = decodeProtoUtf8Safe(cf.bytesValue);
+    } else if (cf.tag === 21 && cf.bytesValue) {
+      tieredModel = decodeProtoUtf8Safe(cf.bytesValue);
+    }
+  }
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let thinkingTokens = 0;
+  let responseTokens = 0;
+  if (usageBytes) {
+    const usageFields = scanProtoFields(usageBytes, 64);
+    if (usageFields) {
+      for (const uf of usageFields) {
+        if (uf.tag === 2 && uf.varintValue !== void 0) {
+          inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 3 && uf.varintValue !== void 0) {
+          outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 5 && uf.varintValue !== void 0) {
+          cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 9 && uf.varintValue !== void 0) {
+          thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 10 && uf.varintValue !== void 0) {
+          responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        }
+      }
+    }
+  }
+  let context = null;
+  if (startBytes) {
+    const startFields = scanProtoFields(startBytes, 128);
+    const ctxBytes = startFields?.find((f) => f.tag === 10 && f.bytesValue)?.bytesValue;
+    if (ctxBytes) {
+      const ctxFields = scanProtoFields(ctxBytes, 128);
+      if (ctxFields) {
+        let usedTokens = 0;
+        let maxTokens = 0;
+        let breakdownBytes;
+        for (const f of ctxFields) {
+          if (f.tag === 1 && f.varintValue !== void 0) {
+            usedTokens = toSafeNonNegativeInt(f.varintValue) ?? 0;
+          } else if (f.tag === 3 && f.bytesValue) {
+            breakdownBytes = f.bytesValue;
+          } else if (f.tag === 4 && f.varintValue !== void 0) {
+            maxTokens = toSafeNonNegativeInt(f.varintValue) ?? 0;
+          }
+        }
+        if (maxTokens > 0) {
+          const categories = [];
+          if (breakdownBytes) {
+            const bdFields = scanProtoFields(breakdownBytes, 128);
+            for (const bf of bdFields ?? []) {
+              if (bf.tag !== 1 || !bf.bytesValue)
+                continue;
+              const grpFields = scanProtoFields(bf.bytesValue, 128);
+              if (!grpFields)
+                continue;
+              let label = "";
+              let tokens = 0;
+              const children = [];
+              for (const gf of grpFields) {
+                if (gf.tag === 1 && gf.bytesValue) {
+                  label = decodeProtoUtf8Safe(gf.bytesValue);
+                } else if (gf.tag === 4 && gf.varintValue !== void 0) {
+                  tokens = toSafeNonNegativeInt(gf.varintValue) ?? 0;
+                } else if (gf.tag === 5 && gf.bytesValue) {
+                  const cf = scanProtoFields(gf.bytesValue, 32);
+                  if (cf) {
+                    const cLabel = decodeProtoUtf8Safe(cf.find((x) => x.tag === 1 && x.bytesValue)?.bytesValue);
+                    const cTok = toSafeNonNegativeInt(cf.find((x) => x.tag === 3 && x.varintValue !== void 0)?.varintValue) ?? 0;
+                    if (cLabel || cTok > 0) {
+                      children.push({ label: cLabel, tokens: cTok });
+                    }
+                  }
+                }
+              }
+              if (label || tokens > 0) {
+                categories.push({ label, tokens, children });
+              }
+            }
+          }
+          context = { usedTokens, maxTokens, categories };
+        }
+      }
+    }
+  }
+  const modelName = tieredModel || responseModel || KNOWN_AGY_MODEL_ENUMS.get(modelEnum) || "unknown";
+  return {
+    modelName,
+    responseModel: responseModel || modelName,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    thinkingTokens,
+    responseTokens,
+    ttftMs,
+    streamingMs,
+    context
+  };
+}
 function decodeStepGenMetadataIndex(blob) {
   const topFields = scanProtoFields(blob);
   if (!topFields) {
@@ -6289,14 +6747,330 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
   };
 }
 
-// ../core/dist/ls-client.js
-import { spawn } from "node:child_process";
+// ../core/dist/local-session-telemetry.js
 import fs5 from "node:fs";
 import os3 from "node:os";
 import path5 from "node:path";
-function resolveAntigravityRootDir(opts) {
+var MAX_TELEMETRY_CONVERSATIONS = 12;
+var CATEGORY_MAP = [
+  { match: /message|chat|history|user|turn/i, key: "messages", labelZh: "\u6D88\u606F", labelEn: "Messages", colorHex: "#2563EB" },
+  { match: /system\s*prompt|instruction|preamble/i, key: "system_prompt", labelZh: "\u7CFB\u7EDF\u63D0\u793A", labelEn: "System Prompt", colorHex: "#EA580C" },
+  { match: /system\s*tool|builtin.*tool|tool\s*decl/i, key: "system_tools", labelZh: "\u7CFB\u7EDF\u5DE5\u5177", labelEn: "System Tools", colorHex: "#10B981" },
+  { match: /skill/i, key: "skills", labelZh: "\u6280\u80FD", labelEn: "Skills", colorHex: "#78716C" },
+  { match: /rule|agents\.md|gemini\.md/i, key: "rules", labelZh: "\u89C4\u5219", labelEn: "Rules", colorHex: "#64748B" },
+  { match: /subagent|agent|swarm/i, key: "subagents", labelZh: "\u5B50\u667A\u80FD\u4F53", labelEn: "Subagents", colorHex: "#3B82F6" },
+  { match: /plugin/i, key: "plugins", labelZh: "\u63D2\u4EF6", labelEn: "Plugins", colorHex: "#8B5CF6" },
+  { match: /mcp/i, key: "mcp_tools", labelZh: "MCP \u5DE5\u5177", labelEn: "MCP Tools", colorHex: "#6B7280" }
+];
+var FALLBACK_COLORS = [
+  "#2563EB",
+  "#EA580C",
+  "#10B981",
+  "#78716C",
+  "#64748B",
+  "#3B82F6",
+  "#8B5CF6",
+  "#06B6D4"
+];
+function localizeCategory(rawLabel, idx) {
+  for (const entry of CATEGORY_MAP) {
+    if (entry.match.test(rawLabel)) {
+      return entry;
+    }
+  }
+  const clean = rawLabel.trim() || `Category ${idx + 1}`;
+  return {
+    key: `cat_${idx}`,
+    labelZh: clean,
+    labelEn: clean,
+    colorHex: FALLBACK_COLORS[idx % FALLBACK_COLORS.length]
+  };
+}
+function toUint8Array2(val) {
+  if (val instanceof Uint8Array)
+    return val;
+  if (Buffer.isBuffer(val))
+    return new Uint8Array(val);
+  return null;
+}
+function listRecentConversationDbs(conversationsDir, preferredConversationId) {
+  if (!fs5.existsSync(conversationsDir)) {
+    return [];
+  }
+  const candidates = [];
+  const seen = /* @__PURE__ */ new Set();
+  try {
+    for (const ent of fs5.readdirSync(conversationsDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.endsWith(".db"))
+        continue;
+      const conversationId = ent.name.slice(0, -3);
+      if (!conversationId)
+        continue;
+      const fullPath = path5.join(conversationsDir, ent.name);
+      let mtimeMs = 0;
+      try {
+        const st = fs5.statSync(fullPath);
+        mtimeMs = st.mtimeMs;
+        const walPath = `${fullPath}-wal`;
+        if (fs5.existsSync(walPath)) {
+          const wst = fs5.statSync(walPath);
+          if (wst.mtimeMs > mtimeMs)
+            mtimeMs = wst.mtimeMs;
+        }
+      } catch {
+        continue;
+      }
+      seen.add(conversationId);
+      candidates.push({ conversationId, dbPath: fullPath, mtimeMs });
+    }
+  } catch {
+    return [];
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (preferredConversationId && /^[A-Za-z0-9_-]{8,128}$/.test(preferredConversationId)) {
+    const existingIdx = candidates.findIndex((c) => c.conversationId === preferredConversationId);
+    if (existingIdx > 0) {
+      const [preferred] = candidates.splice(existingIdx, 1);
+      if (preferred) {
+        candidates.unshift(preferred);
+      }
+    } else if (existingIdx === -1 && !seen.has(preferredConversationId)) {
+      const direct = path5.join(conversationsDir, `${preferredConversationId}.db`);
+      if (fs5.existsSync(direct)) {
+        candidates.unshift({
+          conversationId: preferredConversationId,
+          dbPath: direct,
+          mtimeMs: Date.now()
+        });
+      }
+    }
+  }
+  return candidates;
+}
+function collectSingleConversationTelemetry(target, nowMs) {
+  try {
+    return openReadOnlyDatabase(target.dbPath, (db) => {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name ?? "")));
+      let turnsCount = 0;
+      let stepsCount = 0;
+      if (tables.has("steps")) {
+        const stepRows = db.prepare("SELECT step_type FROM steps").all();
+        stepsCount = stepRows.length;
+        for (const r of stepRows) {
+          if (r.step_type === 1)
+            turnsCount += 1;
+        }
+      }
+      if (!tables.has("gen_metadata")) {
+        return null;
+      }
+      const genRows = db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").all();
+      if (genRows.length === 0) {
+        return null;
+      }
+      let actualModel = "unknown";
+      let cumulativeTokens = 0;
+      let totalCostMicroUsd = 0;
+      let totalInputAll = 0;
+      let totalCacheReadAll = 0;
+      let modelTimeMs = 0;
+      let streamOutSum = 0;
+      let streamDurSum = 0;
+      let peakSpeedTps = 0;
+      let latestSpeedTps = null;
+      let latestOutputTokens = 0;
+      let latestTtftMs = null;
+      let firstTokenLatencyMs = null;
+      let latestContext = null;
+      let latestInputTokens = 0;
+      let latestCacheReadTokens = 0;
+      const seriesAll = [];
+      for (let i = 0; i < genRows.length; i++) {
+        const bytes = toUint8Array2(genRows[i]?.data);
+        if (!bytes)
+          continue;
+        const m = decodeFullGenerationMetrics(bytes);
+        if (!m)
+          continue;
+        if (m.modelName && m.modelName !== "unknown") {
+          actualModel = m.responseModel || m.modelName;
+        }
+        const inTok = m.inputTokens;
+        const crTok = m.cacheReadTokens;
+        const outTok = m.outputTokens;
+        const stepTotal = inTok + crTok + outTok;
+        cumulativeTokens += stepTotal;
+        totalInputAll += inTok + crTok;
+        totalCacheReadAll += crTok;
+        latestInputTokens = inTok;
+        latestCacheReadTokens = crTok;
+        latestOutputTokens = outTok;
+        if (m.context) {
+          latestContext = m.context;
+        }
+        const priced = priceTokenUsage({
+          model: m.modelName,
+          usage: {
+            inputTokens: inTok,
+            outputTokens: outTok,
+            cacheReadTokens: crTok,
+            thinkingTokens: m.thinkingTokens,
+            thinkingAlreadyInOutput: true
+          },
+          occurredAtMs: nowMs
+        });
+        totalCostMicroUsd += priced.costMicroUsd;
+        const ttft = m.ttftMs;
+        const streamMs = m.streamingMs;
+        if (ttft !== null) {
+          if (firstTokenLatencyMs === null)
+            firstTokenLatencyMs = ttft;
+          latestTtftMs = ttft;
+        }
+        const durMs = (ttft ?? 0) + (streamMs ?? 0);
+        if (durMs > 0) {
+          modelTimeMs += durMs;
+        }
+        const effectiveOut = Math.max(outTok, m.responseTokens);
+        const speedDur = streamMs && streamMs > 100 ? streamMs : durMs;
+        let tps = 0;
+        if (effectiveOut > 0 && speedDur > 50) {
+          tps = Number((effectiveOut * 1e3 / speedDur).toFixed(1));
+          if (tps > peakSpeedTps)
+            peakSpeedTps = tps;
+          latestSpeedTps = tps;
+          streamOutSum += effectiveOut;
+          streamDurSum += speedDur;
+        }
+        const stepPromptTotal = inTok + crTok;
+        const stepCachePct = stepPromptTotal > 0 ? Number((crTok / stepPromptTotal * 100).toFixed(1)) : 0;
+        seriesAll.push({
+          index: seriesAll.length + 1,
+          tps,
+          cacheHitPct: stepCachePct,
+          outputTokens: effectiveOut,
+          ttftMs: ttft,
+          streaming: Boolean(streamMs && streamMs > 0)
+        });
+      }
+      const avgSpeedTps = streamDurSum > 0 ? Number((streamOutSum * 1e3 / streamDurSum).toFixed(1)) : latestSpeedTps;
+      const cacheHitPct = totalInputAll > 0 ? Number((totalCacheReadAll / totalInputAll * 100).toFixed(1)) : 0;
+      let contextWindow = null;
+      if (latestContext && latestContext.maxTokens > 0) {
+        const maxTokens = latestContext.maxTokens;
+        const usedTokens = Math.min(maxTokens, latestContext.usedTokens);
+        const remainingTokens = Math.max(0, maxTokens - usedTokens);
+        const usedPct = Number((usedTokens / maxTokens * 100).toFixed(1));
+        const remainingPct = Number(Math.max(0, 100 - usedPct).toFixed(1));
+        const categories = latestContext.categories.filter((c) => c.tokens > 0).map((c, idx) => {
+          const meta = localizeCategory(c.label, idx);
+          return {
+            key: meta.key,
+            labelZh: meta.labelZh,
+            labelEn: meta.labelEn,
+            colorHex: meta.colorHex,
+            tokens: c.tokens,
+            pct: Number((c.tokens / maxTokens * 100).toFixed(1))
+          };
+        });
+        const promptSum = latestInputTokens + latestCacheReadTokens;
+        const cacheReusePct = promptSum > 0 ? Number((latestCacheReadTokens / promptSum * 100).toFixed(1)) : 0;
+        const newInputPct = promptSum > 0 ? Number(Math.max(0, 100 - cacheReusePct).toFixed(1)) : 0;
+        contextWindow = {
+          usedTokens,
+          maxTokens,
+          usedPct,
+          remainingTokens,
+          remainingPct,
+          categories,
+          cacheReuseTokens: latestCacheReadTokens,
+          cacheReusePct,
+          newInputTokens: latestInputTokens,
+          newInputPct
+        };
+      }
+      return {
+        localOnly: true,
+        updatedAtMs: nowMs,
+        conversationId: target.conversationId,
+        actualModel,
+        turnsCount: Math.max(1, turnsCount),
+        stepsCount: Math.max(stepsCount, genRows.length),
+        cumulativeTokens,
+        apiReferenceCostUsd: Number((totalCostMicroUsd / 1e6).toFixed(2)),
+        avgSpeedTps,
+        peakSpeedTps: peakSpeedTps > 0 ? peakSpeedTps : null,
+        latestSpeedTps,
+        cacheHitPct,
+        modelTimeMs,
+        toolTimeMs: 0,
+        firstTokenLatencyMs,
+        latestOutputTokens,
+        latestTtftMs,
+        recentSeries: seriesAll.slice(-16),
+        contextWindow
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+function collectLocalSessionTelemetry(opts) {
+  const nowMs = opts?.nowMs ?? Date.now();
   const home = opts?.userHomeDir ?? os3.homedir();
-  return path5.join(home, ".gemini", "antigravity");
+  const limit = Math.max(1, Math.min(24, Math.floor(opts?.maxConversations ?? MAX_TELEMETRY_CONVERSATIONS)));
+  const conversationsDir = path5.join(home, ".gemini", "antigravity", "conversations");
+  const candidates = listRecentConversationDbs(conversationsDir, opts?.conversationId);
+  if (candidates.length === 0) {
+    return null;
+  }
+  const maxScan = Math.max(limit * 2, 24);
+  const byConversation = {};
+  let primary = null;
+  let collectedCount = 0;
+  for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
+    const candidate = candidates[i];
+    const item = collectSingleConversationTelemetry(candidate, nowMs);
+    if (!item) {
+      continue;
+    }
+    byConversation[candidate.conversationId] = item;
+    if (!primary) {
+      primary = item;
+    }
+    collectedCount += 1;
+  }
+  if (!primary) {
+    return null;
+  }
+  return {
+    ...primary,
+    byConversation
+  };
+}
+function saveLocalSessionTelemetry(pluginDataDir, telemetry) {
+  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
+  atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
+}
+function readLocalSessionTelemetry(pluginDataDir) {
+  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
+  if (!fs5.existsSync(outPath))
+    return null;
+  try {
+    return JSON.parse(fs5.readFileSync(outPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+// ../core/dist/ls-client.js
+import { spawn } from "node:child_process";
+import fs6 from "node:fs";
+import os4 from "node:os";
+import path6 from "node:path";
+function resolveAntigravityRootDir(opts) {
+  const home = opts?.userHomeDir ?? os4.homedir();
+  return path6.join(home, ".gemini", "antigravity");
 }
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) {
@@ -6347,15 +7121,15 @@ async function discoverLocalLanguageServer(opts) {
       };
     }
   }
-  const daemonDir = path5.join(resolveAntigravityRootDir(opts), "daemon");
-  if (!fs5.existsSync(daemonDir)) {
+  const daemonDir = path6.join(resolveAntigravityRootDir(opts), "daemon");
+  if (!fs6.existsSync(daemonDir)) {
     return null;
   }
   let hubFiles = [];
   try {
-    hubFiles = fs5.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
-      const fullPath = path5.join(daemonDir, name);
-      const stat = fs5.statSync(fullPath);
+    hubFiles = fs6.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
+      const fullPath = path6.join(daemonDir, name);
+      const stat = fs6.statSync(fullPath);
       return { fullPath, mtimeMs: stat.mtimeMs };
     }).sort((a, b) => b.mtimeMs - a.mtimeMs);
   } catch {
@@ -6363,7 +7137,7 @@ async function discoverLocalLanguageServer(opts) {
   }
   for (const hf of hubFiles) {
     try {
-      const parsed = JSON.parse(fs5.readFileSync(hf.fullPath, "utf8"));
+      const parsed = JSON.parse(fs6.readFileSync(hf.fullPath, "utf8"));
       if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || typeof parsed.csrfToken !== "string" || !parsed.csrfToken) {
         continue;
       }
@@ -6387,23 +7161,23 @@ async function discoverLocalLanguageServer(opts) {
 }
 function resolveAgyCliExecutable(opts) {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os3.homedir();
-  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path5.join(home, "AppData", "Local");
+  const home = opts?.userHomeDir ?? os4.homedir();
+  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path6.join(home, "AppData", "Local");
   const binName = process.platform === "win32" ? "agy.exe" : "agy";
   const candidates = [];
   if (env.PATH) {
-    for (const dir of env.PATH.split(path5.delimiter)) {
+    for (const dir of env.PATH.split(path6.delimiter)) {
       const trimmed = dir.trim();
       if (trimmed) {
-        candidates.push(path5.join(trimmed, binName));
+        candidates.push(path6.join(trimmed, binName));
       }
     }
   }
-  candidates.push(path5.join(localAppData, "agy", "bin", binName));
-  candidates.push(path5.join(home, ".gemini", "antigravity-cli", binName));
+  candidates.push(path6.join(localAppData, "agy", "bin", binName));
+  candidates.push(path6.join(home, ".gemini", "antigravity-cli", binName));
   for (const cand of candidates) {
     try {
-      if (fs5.existsSync(cand) && fs5.statSync(cand).isFile()) {
+      if (fs6.existsSync(cand) && fs6.statSync(cand).isFile()) {
         return cand;
       }
     } catch {
@@ -6507,14 +7281,14 @@ async function retrieveUserQuotaSummary(conn, opts) {
 }
 async function readAppStorageAccountFingerprint(opts) {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os3.homedir();
-  const appData = opts?.appDataDir ?? env.APPDATA ?? path5.join(home, "AppData", "Roaming");
-  const storagePath = path5.join(appData, "Antigravity", "app_storage.json");
-  if (!fs5.existsSync(storagePath)) {
+  const home = opts?.userHomeDir ?? os4.homedir();
+  const appData = opts?.appDataDir ?? env.APPDATA ?? path6.join(home, "AppData", "Roaming");
+  const storagePath = path6.join(appData, "Antigravity", "app_storage.json");
+  if (!fs6.existsSync(storagePath)) {
     return null;
   }
   try {
-    const parsed = JSON.parse(fs5.readFileSync(storagePath, "utf8"));
+    const parsed = JSON.parse(fs6.readFileSync(storagePath, "utf8"));
     const rawUser = (typeof parsed["agy.onboarding.lastLoginUsername"] === "string" ? parsed["agy.onboarding.lastLoginUsername"] : null) ?? (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string" ? parsed["jetski.onboarding.lastLoginUsername"] : null);
     if (!rawUser || !rawUser.includes("@")) {
       return null;
@@ -6542,9 +7316,9 @@ async function getUserStatusAndBlindIdentity(conn, params) {
     userTierId: us?.userTier?.id ?? null,
     userTierName: us?.userTier?.name ?? null,
     availablePromptCredits: typeof us?.planStatus?.availablePromptCredits === "number" ? us.planStatus.availablePromptCredits : null,
-    availableFlowCredits: typeof us?.planStatus?.availableFlowCredits === "number" ? us.planStatus.availableFlowCredits : null,
+    availableFlowCredits: null,
     monthlyPromptCredits: typeof us?.planStatus?.planInfo?.monthlyPromptCredits === "number" ? us.planStatus.planInfo.monthlyPromptCredits : null,
-    monthlyFlowCredits: typeof us?.planStatus?.planInfo?.monthlyFlowCredits === "number" ? us.planStatus.planInfo.monthlyFlowCredits : null
+    monthlyFlowCredits: null
   };
   const modelCount = Array.isArray(us?.cascadeModelConfigData?.clientModelConfigs) ? us.cascadeModelConfigData.clientModelConfigs.length : 0;
   const storageConfirmedFingerprint = await readAppStorageAccountFingerprint(params?.lsOptions);
@@ -6569,6 +7343,15 @@ async function getUserStatusAndBlindIdentity(conn, params) {
   const accountBlindId = params?.kBlind ? await computeAccountBlindId(params.kBlind, us.email) : localIdentityFingerprint;
   const personalSet = new Set((params?.personalAccountBlindIds ?? []).map((id) => id.toLowerCase()));
   const isPreRegisteredPersonalBypass = personalSet.has(accountBlindId.toLowerCase()) || personalSet.has(localIdentityFingerprint.toLowerCase());
+  if (params?.onLocalIdentityResolved) {
+    try {
+      params.onLocalIdentityResolved({
+        email: us.email.trim().toLowerCase(),
+        displayName: typeof us.name === "string" && us.name.trim().length > 0 ? us.name.trim() : null
+      });
+    } catch {
+    }
+  }
   return {
     signedIn: true,
     accountBlindId,
@@ -6581,22 +7364,22 @@ async function getUserStatusAndBlindIdentity(conn, params) {
 }
 function scanSwarmMembersJsonFiles(brainDir, parentMap) {
   const discoveredChildIds = /* @__PURE__ */ new Set();
-  if (!fs5.existsSync(brainDir)) {
+  if (!fs6.existsSync(brainDir)) {
     return discoveredChildIds;
   }
   try {
-    const entries = fs5.readdirSync(brainDir, { withFileTypes: true });
+    const entries = fs6.readdirSync(brainDir, { withFileTypes: true });
     for (const ent of entries) {
       if (!ent.isDirectory()) {
         continue;
       }
       const rootConvId = ent.name;
-      const membersPath = path5.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
-      if (!fs5.existsSync(membersPath)) {
+      const membersPath = path6.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
+      if (!fs6.existsSync(membersPath)) {
         continue;
       }
       try {
-        const parsed = JSON.parse(fs5.readFileSync(membersPath, "utf8"));
+        const parsed = JSON.parse(fs6.readFileSync(membersPath, "utf8"));
         const list = Array.isArray(parsed) ? parsed : parsed.members ?? [];
         for (const m of list) {
           const childId = m.conversationId ?? m.sessionId ?? m.id;
@@ -6614,9 +7397,9 @@ function scanSwarmMembersJsonFiles(brainDir, parentMap) {
 }
 async function inspectActiveConversationsAndSwarmTree(params) {
   const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
-  const brainDir = path5.join(agyRoot, "brain");
-  const presenceDir = path5.join(agyRoot, "presence");
-  const summariesDbPath = path5.join(agyRoot, "conversation_summaries.db");
+  const brainDir = path6.join(agyRoot, "brain");
+  const presenceDir = path6.join(agyRoot, "presence");
+  const summariesDbPath = path6.join(agyRoot, "conversation_summaries.db");
   const summariesSnap = readConversationSummariesIndex(summariesDbPath);
   const parentMap = new Map(summariesSnap.parentByConversationId);
   const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
@@ -6719,9 +7502,9 @@ async function inspectActiveConversationsAndSwarmTree(params) {
     }
   }
   const activePresenceLockFiles = [];
-  if (fs5.existsSync(presenceDir)) {
+  if (fs6.existsSync(presenceDir)) {
     try {
-      for (const name of fs5.readdirSync(presenceDir)) {
+      for (const name of fs6.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
           activePresenceLockFiles.push(name);
         }
@@ -6753,8 +7536,8 @@ async function inspectActiveConversationsAndSwarmTree(params) {
 
 // ../core/dist/transcript-scanner.js
 import { createHash } from "node:crypto";
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1e3;
 var HEAD_HASH_BYTES = 4096;
@@ -6762,7 +7545,7 @@ function fastSha256Hex(input) {
   return createHash("sha256").update(input).digest("hex");
 }
 function canonicalPathHash(filePath) {
-  const norm = path6.resolve(filePath).replace(/\\/g, "/").toLowerCase();
+  const norm = path7.resolve(filePath).replace(/\\/g, "/").toLowerCase();
   return fastSha256Hex(norm);
 }
 function inferSessionIdFromTranscriptPath(transcriptPath) {
@@ -6771,7 +7554,7 @@ function inferSessionIdFromTranscriptPath(transcriptPath) {
   if (brainMatch?.[1]) {
     return brainMatch[1];
   }
-  return path6.basename(path6.dirname(transcriptPath));
+  return path7.basename(path7.dirname(transcriptPath));
 }
 function extractModelSelectionFromUserInput(row) {
   if (typeof row.model === "string" && row.model.trim().length > 0) {
@@ -6815,7 +7598,7 @@ var LocalStateDatabase = class {
   db;
   constructor(pluginDataDir) {
     ensureDirSync(pluginDataDir);
-    this.dbPath = path6.join(pluginDataDir, "local-state.db");
+    this.dbPath = path7.join(pluginDataDir, "local-state.db");
     this.db = new DatabaseSync2(this.dbPath, { open: true });
     this.initSchema();
   }
@@ -7037,8 +7820,8 @@ var LocalStateDatabase = class {
   }
 };
 async function scanTranscriptIncremental(params) {
-  const resolvedPath = path6.resolve(params.transcriptPath);
-  if (!fs6.existsSync(resolvedPath)) {
+  const resolvedPath = path7.resolve(params.transcriptPath);
+  if (!fs7.existsSync(resolvedPath)) {
     return {
       skippedO1: true,
       fullRescanned: false,
@@ -7050,7 +7833,7 @@ async function scanTranscriptIncremental(params) {
       activeCacheHitRatio: 1
     };
   }
-  const stat = fs6.statSync(resolvedPath);
+  const stat = fs7.statSync(resolvedPath);
   const fileLen = stat.size;
   const mtimeMs = Math.trunc(stat.mtimeMs);
   const pHash = canonicalPathHash(resolvedPath);
@@ -7084,7 +7867,7 @@ async function scanTranscriptIncremental(params) {
   const sessionId = params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
   const rootSessionId = params.rootSessionId ?? params.rootByConversationId?.get(sessionId) ?? sessionId;
   const oldStepDigests = existingCp ? JSON.parse(existingCp.step_digests_json) : {};
-  const fd = fs6.openSync(resolvedPath, "r");
+  const fd = fs7.openSync(resolvedPath, "r");
   let headSha256 = "";
   let fullRescanned = false;
   let readStartOffset = 0;
@@ -7094,7 +7877,7 @@ async function scanTranscriptIncremental(params) {
     const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
     const headBuf = Buffer.allocUnsafe(headLen);
     if (headLen > 0) {
-      fs6.readSync(fd, headBuf, 0, headLen, 0);
+      fs7.readSync(fd, headBuf, 0, headLen, 0);
       headSha256 = fastSha256Hex(headBuf);
     }
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
@@ -7113,7 +7896,7 @@ async function scanTranscriptIncremental(params) {
     tailBuffer = Buffer.allocUnsafe(bytesToRead);
     let totalRead = 0;
     while (totalRead < bytesToRead) {
-      const n = fs6.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
+      const n = fs7.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
       if (n <= 0) {
         break;
       }
@@ -7123,7 +7906,7 @@ async function scanTranscriptIncremental(params) {
       tailBuffer = tailBuffer.subarray(0, totalRead);
     }
   } finally {
-    fs6.closeSync(fd);
+    fs7.closeSync(fd);
   }
   const parsedStepsInBatch = /* @__PURE__ */ new Map();
   let safeOffsetInBuf = 0;
@@ -7191,18 +7974,18 @@ async function scanTranscriptIncremental(params) {
   const newSafeNewlineOffset = readStartOffset + safeOffsetInBuf;
   let checkpointHeadSha256 = headSha256;
   if (newSafeNewlineOffset < HEAD_HASH_BYTES) {
-    const fdHead = fs6.openSync(resolvedPath, "r");
+    const fdHead = fs7.openSync(resolvedPath, "r");
     try {
       const hLen = Math.min(HEAD_HASH_BYTES, newSafeNewlineOffset);
       const hBuf = Buffer.allocUnsafe(hLen);
       if (hLen > 0) {
-        fs6.readSync(fdHead, hBuf, 0, hLen, 0);
+        fs7.readSync(fdHead, hBuf, 0, hLen, 0);
         checkpointHeadSha256 = fastSha256Hex(hBuf);
       } else {
         checkpointHeadSha256 = "";
       }
     } finally {
-      fs6.closeSync(fdHead);
+      fs7.closeSync(fdHead);
     }
   }
   const sqliteCal = (parsedStepsInBatch.size > 0 || fullRescanned) && params.sessionSqliteDbPath ? calibrateSessionFromSqlite(params.sessionSqliteDbPath, params.sqliteBatchBudget) : null;
@@ -7478,12 +8261,12 @@ async function scanBrainDirectoryIncremental(params) {
   let latestContextTokens = 0;
   let latestCacheHitRatio = 1;
   for (const brainDir of params.brainRootDirs) {
-    if (!fs6.existsSync(brainDir)) {
+    if (!fs7.existsSync(brainDir)) {
       continue;
     }
     let dirEntries;
     try {
-      dirEntries = fs6.readdirSync(brainDir, { withFileTypes: true });
+      dirEntries = fs7.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -7495,16 +8278,16 @@ async function scanBrainDirectoryIncremental(params) {
       if (seenSessions.has(sessionId)) {
         continue;
       }
-      const logsDir = path6.join(brainDir, sessionId, ".system_generated", "logs");
-      const fullJsonl = path6.join(logsDir, "transcript_full.jsonl");
-      const compactJsonl = path6.join(logsDir, "transcript.jsonl");
-      const transcriptPath = fs6.existsSync(fullJsonl) ? fullJsonl : fs6.existsSync(compactJsonl) ? compactJsonl : null;
+      const logsDir = path7.join(brainDir, sessionId, ".system_generated", "logs");
+      const fullJsonl = path7.join(logsDir, "transcript_full.jsonl");
+      const compactJsonl = path7.join(logsDir, "transcript.jsonl");
+      const transcriptPath = fs7.existsSync(fullJsonl) ? fullJsonl : fs7.existsSync(compactJsonl) ? compactJsonl : null;
       if (!transcriptPath) {
         continue;
       }
       seenSessions.add(sessionId);
       totalSessionsChecked++;
-      const sessionSqliteDbPath = params.conversationsDbDir ? path6.join(params.conversationsDbDir, `${sessionId}.db`) : null;
+      const sessionSqliteDbPath = params.conversationsDbDir ? path7.join(params.conversationsDbDir, `${sessionId}.db`) : null;
       const res = await scanTranscriptIncremental({
         stateDb: params.stateDb,
         transcriptPath,
@@ -7548,8 +8331,8 @@ async function scanBrainDirectoryIncremental(params) {
 
 // ../core/dist/account-guard.js
 import { spawnSync as spawnSync2 } from "node:child_process";
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 async function checkWindowsAccountSwitchSafety(params) {
   const nowMs = params?.nowMs ?? Date.now();
   const isEn = params?.locale === "en";
@@ -7612,6 +8395,256 @@ async function checkWindowsAccountSwitchSafety(params) {
     recommendedTier,
     steps
   };
+}
+
+// ../core/dist/account-profiles.js
+import { createHash as createHash2 } from "node:crypto";
+import fs9 from "node:fs";
+var MAX_LOCAL_ACCOUNT_PROFILES = 16;
+var MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
+var MAX_PROFILE_STORE_BYTES = 256 * 1024;
+var PPM_FULL = 1e6;
+function createEmptyStore() {
+  return {
+    version: 1,
+    activeProfileKey: null,
+    updatedAtMs: 0,
+    profiles: []
+  };
+}
+function clampPpm(value) {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(PPM_FULL, Math.round(value)));
+}
+function normalizeEpochMs(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return 0;
+  }
+  return Math.round(value);
+}
+function normalizeResetAtMs(value) {
+  if (value === null || value === void 0) {
+    return null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return Math.round(value);
+}
+function normalizeSlotWindow(rawWindow, bucketId) {
+  const w = typeof rawWindow === "string" ? rawWindow.trim().toLowerCase() : "";
+  if (w === "5h" || w === "5hr" || w === "5-hour") {
+    return "5h";
+  }
+  if (w === "weekly" || w === "7d" || w === "week") {
+    return "weekly";
+  }
+  if (w === "other") {
+    return "other";
+  }
+  if (bucketId.includes("5h")) {
+    return "5h";
+  }
+  if (bucketId.includes("weekly") || bucketId.includes("7d")) {
+    return "weekly";
+  }
+  return "other";
+}
+function sanitizeAlias(rawAlias) {
+  return rawAlias.trim().slice(0, MAX_LOCAL_ACCOUNT_ALIAS_LENGTH);
+}
+function sanitizeQuotaSlots(rawBuckets) {
+  if (!Array.isArray(rawBuckets)) {
+    return [];
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of rawBuckets) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const slot = item;
+    const rawId = typeof slot.bucketId === "string" ? slot.bucketId.trim().toLowerCase() : "";
+    if (rawId.length < 2 || seen.has(rawId) || isFlowBucket(rawId)) {
+      continue;
+    }
+    if (typeof slot.remainingPpm !== "number" || !Number.isFinite(slot.remainingPpm)) {
+      continue;
+    }
+    seen.add(rawId);
+    out.push({
+      bucketId: rawId.slice(0, 48),
+      window: normalizeSlotWindow(slot.window, rawId),
+      remainingPpm: clampPpm(slot.remainingPpm),
+      resetAtMs: normalizeResetAtMs(slot.resetAtMs)
+    });
+  }
+  return out;
+}
+function sanitizeStoredProfile(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw;
+  const email = typeof obj.email === "string" ? obj.email.trim().toLowerCase() : "";
+  if (!email || !email.includes("@")) {
+    return null;
+  }
+  const profileKey = deriveLocalProfileKey(email);
+  const fallbackName = email.split("@")[0] || email;
+  const displayName = typeof obj.displayName === "string" && obj.displayName.trim().length > 0 ? obj.displayName.trim().slice(0, 64) : fallbackName.slice(0, 64);
+  const planTier = typeof obj.planTier === "string" ? obj.planTier.trim().slice(0, 64) : "";
+  const alias = typeof obj.alias === "string" ? sanitizeAlias(obj.alias) : "";
+  const mode = typeof obj.mode === "string" && obj.mode.trim().length > 0 ? obj.mode.trim().slice(0, 32) : "local_only";
+  return {
+    profileKey,
+    displayName,
+    email,
+    planTier,
+    alias,
+    isFamilyAccount: Boolean(obj.isFamilyAccount),
+    mode,
+    needsRelogin: Boolean(obj.needsRelogin),
+    syncedAtMs: normalizeEpochMs(obj.syncedAtMs),
+    buckets: sanitizeQuotaSlots(obj.buckets)
+  };
+}
+function writeStoreAtomic(filePath, store) {
+  atomicWriteFileSync(filePath, JSON.stringify(store, null, 2));
+}
+function deriveLocalProfileKey(email) {
+  return createHash2("sha256").update(email.trim().toLowerCase(), "utf8").digest("hex").slice(0, 16);
+}
+function readLocalAccountProfiles(filePath) {
+  if (!fs9.existsSync(filePath)) {
+    return createEmptyStore();
+  }
+  try {
+    const stat = fs9.statSync(filePath);
+    if (!stat.isFile() || stat.size > MAX_PROFILE_STORE_BYTES) {
+      return createEmptyStore();
+    }
+    const parsed = JSON.parse(fs9.readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return createEmptyStore();
+    }
+    const obj = parsed;
+    if (obj.version !== 1 || !Array.isArray(obj.profiles)) {
+      return createEmptyStore();
+    }
+    const profiles = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const rawItem of obj.profiles) {
+      const clean = sanitizeStoredProfile(rawItem);
+      if (!clean || seen.has(clean.profileKey)) {
+        continue;
+      }
+      seen.add(clean.profileKey);
+      profiles.push(clean);
+      if (profiles.length >= MAX_LOCAL_ACCOUNT_PROFILES) {
+        break;
+      }
+    }
+    const rawActive = typeof obj.activeProfileKey === "string" ? obj.activeProfileKey.trim().toLowerCase() : null;
+    const activeProfileKey = rawActive && seen.has(rawActive) ? rawActive : null;
+    return {
+      version: 1,
+      activeProfileKey,
+      updatedAtMs: normalizeEpochMs(obj.updatedAtMs),
+      profiles
+    };
+  } catch {
+    return createEmptyStore();
+  }
+}
+function upsertLocalAccountProfile(filePath, input, nowMs = Date.now()) {
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!email || !email.includes("@")) {
+    throw new Error("Valid email address is required for local account profile cache");
+  }
+  const ts = normalizeEpochMs(nowMs);
+  const store = readLocalAccountProfiles(filePath);
+  const profileKey = deriveLocalProfileKey(email);
+  const existing = store.profiles.find((p) => p.profileKey === profileKey);
+  const fallbackName = email.split("@")[0] || email;
+  const displayName = typeof input.displayName === "string" && input.displayName.trim().length > 0 ? input.displayName.trim().slice(0, 64) : existing?.displayName ?? fallbackName.slice(0, 64);
+  const planTier = typeof input.planTier === "string" && input.planTier.trim().length > 0 ? input.planTier.trim().slice(0, 64) : input.planTier === "" ? "" : existing?.planTier ?? "";
+  const alias = input.alias !== void 0 ? sanitizeAlias(input.alias) : existing?.alias ?? "";
+  const mode = typeof input.mode === "string" && input.mode.trim().length > 0 ? input.mode.trim().slice(0, 32) : existing?.mode ?? "local_only";
+  const nextProfile = {
+    profileKey,
+    displayName,
+    email,
+    planTier,
+    alias,
+    isFamilyAccount: input.isFamilyAccount ?? existing?.isFamilyAccount ?? false,
+    mode,
+    needsRelogin: input.needsRelogin ?? false,
+    syncedAtMs: ts,
+    buckets: sanitizeQuotaSlots(input.buckets)
+  };
+  const nextActiveKey = input.setActive === false ? store.activeProfileKey : profileKey;
+  const merged = [
+    nextProfile,
+    ...store.profiles.filter((p) => p.profileKey !== profileKey)
+  ].sort((a, b) => {
+    if (b.syncedAtMs !== a.syncedAtMs) {
+      return b.syncedAtMs - a.syncedAtMs;
+    }
+    return a.profileKey === nextActiveKey ? -1 : b.profileKey === nextActiveKey ? 1 : 0;
+  });
+  let capped = merged.slice(0, MAX_LOCAL_ACCOUNT_PROFILES);
+  if (nextActiveKey && !capped.some((p) => p.profileKey === nextActiveKey)) {
+    const activeItem = merged.find((p) => p.profileKey === nextActiveKey);
+    if (activeItem) {
+      capped = [...capped.slice(0, MAX_LOCAL_ACCOUNT_PROFILES - 1), activeItem];
+    }
+  }
+  const nextStore = {
+    version: 1,
+    activeProfileKey: nextActiveKey && capped.some((p) => p.profileKey === nextActiveKey) ? nextActiveKey : null,
+    updatedAtMs: ts,
+    profiles: capped
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return nextStore;
+}
+function setLocalAccountAlias(filePath, profileKey, alias, nowMs = Date.now()) {
+  const normalizedKey = profileKey.trim().toLowerCase();
+  const store = readLocalAccountProfiles(filePath);
+  if (!normalizedKey || !store.profiles.some((p) => p.profileKey === normalizedKey)) {
+    return store;
+  }
+  const cleanAlias = sanitizeAlias(alias);
+  const nextStore = {
+    version: 1,
+    activeProfileKey: store.activeProfileKey,
+    updatedAtMs: normalizeEpochMs(nowMs),
+    profiles: store.profiles.map((p) => p.profileKey === normalizedKey ? { ...p, alias: cleanAlias } : p)
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return nextStore;
+}
+function removeLocalAccountProfile(filePath, profileKey, opts) {
+  const normalizedKey = profileKey.trim().toLowerCase();
+  const store = readLocalAccountProfiles(filePath);
+  if (!normalizedKey || !store.profiles.some((p) => p.profileKey === normalizedKey)) {
+    return store;
+  }
+  if (store.activeProfileKey === normalizedKey && opts?.force !== true) {
+    throw new Error("Cannot remove the currently active local account profile");
+  }
+  const nextProfiles = store.profiles.filter((p) => p.profileKey !== normalizedKey);
+  const nextStore = {
+    version: 1,
+    activeProfileKey: store.activeProfileKey === normalizedKey ? null : store.activeProfileKey,
+    updatedAtMs: normalizeEpochMs(opts?.nowMs ?? Date.now()),
+    profiles: nextProfiles
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return nextStore;
 }
 
 // ../core/dist/sync-client.js
@@ -7688,7 +8721,8 @@ async function sendStatelessSyncPulse(params) {
     knownPolicyRevision: params.knownPolicyRevision,
     quotaSample,
     leaseAction: params.leaseAction ?? { op: "none" },
-    eventsBatch: queuedBatch.map((q) => q.event)
+    eventsBatch: queuedBatch.map((q) => q.event),
+    ...params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0 ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] } : {}
   });
   const rawBodyJson = JSON.stringify(pulseBody);
   const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/sync/pulse");
@@ -7829,6 +8863,218 @@ async function sendSignedSelfErase(params) {
     statusCode: res.response?.status ?? null
   };
 }
+async function sendAgentGrantVote(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload = AgentGrantVoteRequestSchema.parse({
+    familyId: params.ctx.familyId,
+    grantId: params.grantId,
+    voterAccountBlindId: params.voterAccountBlindId,
+    vote: params.vote
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-vote");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentGrantVoteRequestSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Grant vote failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+async function fetchAgentGrants(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const queryPath = `/api/v1/agent/grants?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch grants failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  const body = await res.response.json();
+  return (body.grants ?? []).map((g) => PendingGrantSummarySchema.parse(g));
+}
+async function fetchAgentChatRooms(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch chat rooms failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+async function createAgentChatRoom(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload = AgentChatRoomCreateSchema.parse({
+    familyId: params.ctx.familyId,
+    roomId: params.roomId,
+    creatorAccountBlindId: params.creatorAccountBlindId,
+    e2eeRoomNameBlob: params.e2eeRoomNameBlob,
+    memberAccountBlindIds: params.memberAccountBlindIds
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/rooms");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentChatRoomCreateSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Create chat room failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+async function fetchAgentChatMessages(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const lim = Math.min(100, Math.max(1, params.limit ?? 50));
+  const queryPath = `/api/v1/agent/chat/messages?roomId=${encodeURIComponent(params.roomId)}&accountBlindId=${encodeURIComponent(params.accountBlindId)}&limit=${lim}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch chat messages failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  const body = await res.response.json();
+  return body.messages ?? [];
+}
+async function sendAgentChatMessage(params) {
+  const sentAtMs = params.sentAtMs ?? Date.now();
+  const payload = AgentChatMessageCreateSchema.parse({
+    familyId: params.ctx.familyId,
+    roomId: params.roomId,
+    msgId: params.msgId,
+    senderAccountBlindId: params.senderAccountBlindId,
+    msgKind: params.msgKind ?? "text",
+    e2eeBodyBlob: params.e2eeBodyBlob,
+    sentAtMs
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/messages");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: sentAtMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentChatMessageCreateSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Send chat message failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+async function issueAgentWebHandoff(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload = AgentWebHandoffRequestSchema.parse({
+    familyId: params.ctx.familyId,
+    accountBlindId: params.accountBlindId
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/web-handoff");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentWebHandoffRequestSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Issue web handoff failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
 var FamilyHibernatingWsClient = class {
   ws = null;
   keepaliveTimer = null;
@@ -7913,6 +9159,18 @@ var FamilyHibernatingWsClient = class {
                 policyRevision: msg.policyRevision,
                 myBucketBudgets: budgets
               });
+            } else if ((msg.type === "GRANT_REQUEST_CREATED" || msg.type === "GRANT_VOTE_UPDATED" || msg.type === "GRANT_DECIDED") && msg.grant) {
+              callbacks.onGrantEvent?.({
+                eventType: msg.type,
+                grant: PendingGrantSummarySchema.parse(msg.grant)
+              });
+            } else if (msg.type === "CHAT_MESSAGE_CREATED" && typeof msg.roomId === "string" && msg.message) {
+              callbacks.onChatMessage?.({
+                roomId: msg.roomId,
+                message: msg.message
+              });
+            } else if (msg.type === "RECONCILIATION_ALERT" && Array.isArray(msg.reconciliation)) {
+              callbacks.onReconciliationAlert?.(msg.reconciliation.map((r) => ReconciliationBucketStatusSchema.parse(r)));
             }
           } catch {
           }
@@ -7957,9 +9215,9 @@ var FamilyHibernatingWsClient = class {
 
 // ../core/dist/runtime.js
 import { randomUUID as randomUUID2 } from "node:crypto";
-import fs8 from "node:fs";
-import os4 from "node:os";
-import path8 from "node:path";
+import fs10 from "node:fs";
+import os5 from "node:os";
+import path9 from "node:path";
 function createInitialQuotaSnapshot(config) {
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
@@ -7971,7 +9229,7 @@ function createInitialQuotaSnapshot(config) {
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
     zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-    economyAutopilotEnabled: config.economyAutopilotEnabled,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
     economyTargetModel: config.economyTargetModel,
     swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
@@ -7979,16 +9237,25 @@ function createInitialQuotaSnapshot(config) {
     sprintWarn95Ppm: config.sprintWarn95Ppm,
     hardBlock100Ppm: config.hardBlock100Ppm,
     runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+    composerHudEnabled: config.composerHudEnabled,
+    composerLocalStatsEnabled: config.composerLocalStatsEnabled,
+    composerCoexistCompact: config.composerCoexistCompact,
+    sidebarAccountSwitcherEnabled: config.sidebarAccountSwitcherEnabled,
+    votePopupEnabled: config.votePopupEnabled,
     credits: null,
     buckets: [],
     myBucketBudgets: [],
-    peerActiveLeases: []
+    peerActiveLeases: [],
+    reconciliation: [],
+    pendingGrants: [],
+    unreadChatCount: 0
   });
 }
 var FamilyControlRuntime = class {
   pluginDataDir;
   configPath;
   snapshotPath;
+  accountProfilesPath;
   auditFilePath;
   opts;
   vault;
@@ -7997,10 +9264,11 @@ var FamilyControlRuntime = class {
   knownPolicyRevision = 0;
   constructor(options) {
     this.opts = options;
-    this.pluginDataDir = path8.resolve(options.pluginDataDir);
+    this.pluginDataDir = path9.resolve(options.pluginDataDir);
     ensureDirSync(this.pluginDataDir);
-    this.configPath = path8.join(this.pluginDataDir, "config.json");
-    this.snapshotPath = path8.join(this.pluginDataDir, "quota-state.json");
+    this.configPath = path9.join(this.pluginDataDir, "config.json");
+    this.snapshotPath = path9.join(this.pluginDataDir, "quota-state.json");
+    this.accountProfilesPath = path9.join(this.pluginDataDir, "account-profiles.json");
     const env = options.env ?? process.env;
     const effectiveEnv = options.localAppDataDir ? { ...env, LOCALAPPDATA: options.localAppDataDir } : env;
     this.auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv);
@@ -8029,9 +9297,9 @@ var FamilyControlRuntime = class {
     };
   }
   loadOrCreateConfig() {
-    if (fs8.existsSync(this.configPath)) {
+    if (fs10.existsSync(this.configPath)) {
       try {
-        const raw = JSON.parse(fs8.readFileSync(this.configPath, "utf8"));
+        const raw = JSON.parse(fs10.readFileSync(this.configPath, "utf8"));
         return LocalConfigSchema.parse(raw);
       } catch {
       }
@@ -8048,9 +9316,9 @@ var FamilyControlRuntime = class {
     atomicWriteFileSync(this.configPath, JSON.stringify(validated, null, 2));
   }
   async getSnapshot() {
-    if (fs8.existsSync(this.snapshotPath)) {
+    if (fs10.existsSync(this.snapshotPath)) {
       try {
-        const raw = JSON.parse(fs8.readFileSync(this.snapshotPath, "utf8"));
+        const raw = JSON.parse(fs10.readFileSync(this.snapshotPath, "utf8"));
         if (raw && typeof raw === "object" && raw.locale === void 0) {
           const cfg = this.loadOrCreateConfig();
           return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
@@ -8090,6 +9358,7 @@ var FamilyControlRuntime = class {
         return {
           kBlind: derived.kBlind,
           kE2ee: derived.kE2ee,
+          kChatBase: derived.kChatBase,
           devicePseudonymKey: devicePseudonymKey2,
           syncCtx
         };
@@ -8102,9 +9371,51 @@ var FamilyControlRuntime = class {
     return {
       kBlind: null,
       kE2ee: null,
+      kChatBase: null,
       devicePseudonymKey,
       syncCtx: null
     };
+  }
+  /**
+   * Builds owner-only ECDH P-256 sealed per-model usage summaries (`s1.*`) from local_hourly_rollups.
+   * Contains ONLY model names + token/cost aggregates — ZERO prompts, ZERO timestamps, ZERO paths.
+   */
+  async buildOwnerSealedModelBlobs(params) {
+    const dayKey = new Date(params.nowMs).toISOString().slice(0, 10);
+    const dayStartMs = Date.parse(`${dayKey}T00:00:00.000Z`);
+    const rows = params.stateDb.db.prepare(`SELECT bucket_id, model_normalized, SUM(steps_count) AS steps, SUM(total_tokens) AS tokens, SUM(cost_micro_usd) AS cost
+         FROM local_hourly_rollups
+         WHERE account_blind_id = ? AND hour_key_ms >= ?
+         GROUP BY bucket_id, model_normalized`).all(params.accountBlindId, dayStartMs);
+    const byBucket = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      if (!r.bucket_id || isFlowBucket(r.bucket_id))
+        continue;
+      const map = byBucket.get(r.bucket_id) ?? {};
+      map[r.model_normalized] = {
+        steps: Number(r.steps) || 0,
+        totalTokens: Number(r.tokens) || 0,
+        costMicroUsd: Number(r.cost) || 0
+      };
+      byBucket.set(r.bucket_id, map);
+    }
+    const out = [];
+    for (const [bucketId, models] of byBucket.entries()) {
+      const sealedModelBlob = await sealForOwnerPublicKey(params.adminPublicKeySpkiB64, { models }, {
+        familyId: params.familyId,
+        recordType: "owner_model_summary",
+        accountBlindId: params.accountBlindId,
+        bucketId,
+        scopeKey: dayKey
+      });
+      out.push({
+        scopeType: "daily",
+        scopeKey: dayKey,
+        bucketId,
+        sealedModelBlob
+      });
+    }
+    return out;
   }
   /**
    * Executes a full non-blocking local LS quota probe, incremental transcript scan, atomic `quota-state.json` write,
@@ -8125,12 +9436,18 @@ var FamilyControlRuntime = class {
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
+    let localProfileEmail = null;
+    let localProfileDisplayName = null;
     if (conn) {
       try {
         const userStatus = await getUserStatusAndBlindIdentity(conn, {
           kBlind: cryptoMat.kBlind,
           personalAccountBlindIds: config.personalAccountBlindIds,
-          lsOptions: lsOpts
+          lsOptions: lsOpts,
+          onLocalIdentityResolved: (identity) => {
+            localProfileEmail = identity.email;
+            localProfileDisplayName = identity.displayName;
+          }
         });
         credits = userStatus.credits;
         if (!userStatus.signedIn || !userStatus.accountBlindId) {
@@ -8187,18 +9504,18 @@ var FamilyControlRuntime = class {
       lsOptions: lsOpts
     });
     const fallbackAccountOrBypass = mode === "authorized_family" && activeAccountBlindId && !pendingSwitch ? activeAccountBlindId : "local_bypass";
-    const home = this.opts.userHomeDir ?? os4.homedir();
-    const conversationsDbDir = path8.join(home, ".gemini", "antigravity", "conversations");
+    const home = this.opts.userHomeDir ?? os5.homedir();
+    const conversationsDbDir = path9.join(home, ".gemini", "antigravity", "conversations");
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
-    if (opts?.transcriptPath && fs8.existsSync(opts.transcriptPath)) {
+    if (opts?.transcriptPath && fs10.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
       const singleRes = await scanTranscriptIncremental({
         stateDb,
         transcriptPath: opts.transcriptPath,
         sessionId: sid,
         rootByConversationId: swarmTopo.rootByConversationId,
-        sessionSqliteDbPath: sid ? path8.join(conversationsDbDir, `${sid}.db`) : null,
+        sessionSqliteDbPath: sid ? path9.join(conversationsDbDir, `${sid}.db`) : null,
         fallbackAccountOrBypass,
         familyId: config.familyId,
         privacyMode: config.privacyMode,
@@ -8213,9 +9530,9 @@ var FamilyControlRuntime = class {
       }
     } else {
       const brainRoots = [
-        path8.join(home, ".gemini", "antigravity", "brain"),
-        path8.join(home, ".gemini", "antigravity-cli", "brain"),
-        path8.join(home, ".gemini", "antigravity-ide", "brain")
+        path9.join(home, ".gemini", "antigravity", "brain"),
+        path9.join(home, ".gemini", "antigravity-cli", "brain"),
+        path9.join(home, ".gemini", "antigravity-ide", "brain")
       ];
       const dirRes = await scanBrainDirectoryIncremental({
         stateDb,
@@ -8237,8 +9554,36 @@ var FamilyControlRuntime = class {
     }
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
+    let reconciliation = prevSnapshot.reconciliation ?? [];
+    let pendingGrants = prevSnapshot.pendingGrants ?? [];
+    let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+    try {
+      const localTel = collectLocalSessionTelemetry({
+        conversationId: opts?.conversationId ?? null,
+        userHomeDir: this.opts.userHomeDir,
+        nowMs
+      });
+      if (localTel) {
+        saveLocalSessionTelemetry(this.pluginDataDir, localTel);
+      }
+    } catch {
+    }
     if (cryptoMat.syncCtx && (mode === "authorized_family" || mode === "restricted_family") && activeAccountBlindId && !pendingSwitch) {
       try {
+        let ownerSealedModelBlobs = [];
+        if (mode === "authorized_family" && config.adminPublicKeySpkiB64 && config.familyId) {
+          try {
+            ownerSealedModelBlobs = await this.buildOwnerSealedModelBlobs({
+              stateDb,
+              familyId: config.familyId,
+              accountBlindId: activeAccountBlindId,
+              adminPublicKeySpkiB64: config.adminPublicKeySpkiB64,
+              nowMs
+            });
+          } catch {
+            ownerSealedModelBlobs = [];
+          }
+        }
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
@@ -8246,6 +9591,7 @@ var FamilyControlRuntime = class {
           knownPolicyRevision: this.knownPolicyRevision,
           buckets,
           leaseAction: opts?.leaseAction ?? { op: "none" },
+          ownerSealedModelBlobs,
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs
@@ -8255,6 +9601,9 @@ var FamilyControlRuntime = class {
             mode = "personal_bypass";
             myBucketBudgets = [];
             peerActiveLeases = [];
+            reconciliation = [];
+            pendingGrants = [];
+            unreadChatCount = 0;
             this.wsClient.disconnect();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else {
@@ -8262,6 +9611,21 @@ var FamilyControlRuntime = class {
             mode = pulseOut.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
             myBucketBudgets = pulseOut.response.myBucketBudgets;
             peerActiveLeases = pulseOut.response.peerActiveLeases;
+            if (Array.isArray(pulseOut.response.reconciliation)) {
+              reconciliation = pulseOut.response.reconciliation;
+            }
+            if (Array.isArray(pulseOut.response.pendingGrants)) {
+              pendingGrants = pulseOut.response.pendingGrants;
+            }
+            if (typeof pulseOut.response.unreadChatCount === "number") {
+              unreadChatCount = pulseOut.response.unreadChatCount;
+            }
+            if (pulseOut.response.adminPublicKeySpkiB64 && pulseOut.response.adminPublicKeySpkiB64 !== config.adminPublicKeySpkiB64) {
+              this.saveConfig({
+                ...config,
+                adminPublicKeySpkiB64: pulseOut.response.adminPublicKeySpkiB64
+              });
+            }
           }
         }
       } catch {
@@ -8269,7 +9633,29 @@ var FamilyControlRuntime = class {
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
       peerActiveLeases = [];
+      reconciliation = [];
+      pendingGrants = [];
+      unreadChatCount = 0;
       this.wsClient.disconnect();
+    }
+    if (localProfileEmail && !pendingSwitch) {
+      try {
+        upsertLocalAccountProfile(this.accountProfilesPath, {
+          email: localProfileEmail,
+          displayName: localProfileDisplayName,
+          planTier: credits?.userTierName ?? credits?.userTierId ?? "",
+          isFamilyAccount: mode === "authorized_family" || mode === "restricted_family",
+          mode,
+          needsRelogin: false,
+          buckets: buckets.map((b) => ({
+            bucketId: b.bucketId,
+            window: b.window,
+            remainingPpm: b.remainingPpm,
+            resetAtMs: b.resetAtMs
+          }))
+        }, nowMs);
+      } catch {
+      }
     }
     const updatedSnapshot = {
       schemaVersion: 2,
@@ -8281,7 +9667,7 @@ var FamilyControlRuntime = class {
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
       zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: config.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
       economyTargetModel: config.economyTargetModel,
       swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
@@ -8289,10 +9675,18 @@ var FamilyControlRuntime = class {
       sprintWarn95Ppm: config.sprintWarn95Ppm,
       hardBlock100Ppm: config.hardBlock100Ppm,
       runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      composerHudEnabled: config.composerHudEnabled,
+      composerLocalStatsEnabled: config.composerLocalStatsEnabled,
+      composerCoexistCompact: config.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: config.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: config.votePopupEnabled,
       credits,
       buckets,
       myBucketBudgets,
       peerActiveLeases,
+      reconciliation,
+      pendingGrants,
+      unreadChatCount,
       ...activeLocalContextTokens !== void 0 ? { activeLocalContextTokens } : {},
       ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {}
     };
@@ -8309,10 +9703,16 @@ var FamilyControlRuntime = class {
       ...config,
       locale: nextLocale,
       zeroCreditBurnEnabled: patch.zeroCreditBurnEnabled ?? config.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: nextEconomyEnabled,
+      // v2.0 permanently disables automatic model downgrade
+      economyAutopilotEnabled: false,
       economyTargetModel: nextEconomyModel,
       economyAutoActivateBelowPpm: patch.economyAutoActivateBelowPpm ?? config.economyAutoActivateBelowPpm,
       swarmPreflightMinRemainingPpm: nextSwarmMinPpm,
+      composerHudEnabled: patch.composerHudEnabled ?? config.composerHudEnabled,
+      composerLocalStatsEnabled: patch.composerLocalStatsEnabled ?? config.composerLocalStatsEnabled,
+      composerCoexistCompact: patch.composerCoexistCompact ?? config.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled ?? config.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: patch.votePopupEnabled ?? config.votePopupEnabled,
       experimentalLocalColdVaultSwap: nextTier3,
       personalAccountBlindIds: patch.personalAccountBlindIds ?? config.personalAccountBlindIds,
       softWarn80Ppm: patch.softWarn80Ppm ?? config.softWarn80Ppm,
@@ -8327,10 +9727,15 @@ var FamilyControlRuntime = class {
       locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyTargetModel: updatedConfig.economyTargetModel,
       economyAutoActivateBelowPpm: updatedConfig.economyAutoActivateBelowPpm,
       swarmPreflightMinRemainingPpm: updatedConfig.swarmPreflightMinRemainingPpm,
+      composerHudEnabled: updatedConfig.composerHudEnabled,
+      composerLocalStatsEnabled: updatedConfig.composerLocalStatsEnabled,
+      composerCoexistCompact: updatedConfig.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: updatedConfig.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: updatedConfig.votePopupEnabled,
       softWarn80Ppm: updatedConfig.softWarn80Ppm,
       sprintWarn95Ppm: updatedConfig.sprintWarn95Ppm,
       hardBlock100Ppm: updatedConfig.hardBlock100Ppm,
@@ -8420,7 +9825,227 @@ var FamilyControlRuntime = class {
     return {
       requested: res.requested,
       grantId: res.grantId,
-      message: res.requested ? isEn ? "Submitted E2EE temporary quota override request. Once approved by the family admin, limits unlock in <100ms." : "\u5DF2\u901A\u8FC7 E2EE \u52A0\u5BC6\u63D0\u4EA4\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u7533\u8BF7\uFF0C\u7BA1\u7406\u5458\u6279\u51C6\u540E\u5C06\u5728 100ms \u5185\u5B9E\u65F6\u89E3\u5C01\u3002" : isEn ? "Generated Dry-Run override packet preview (0 bytes sent over network)." : "\u5DF2\u751F\u6210 Dry-Run \u63D0\u989D\u62A5\u6587\u9884\u89C8\uFF08\u672A\u53D1\u9001\u81F3\u7F51\u7EDC\uFF09\u3002"
+      message: res.requested ? isEn ? "Submitted E2EE temporary quota override request. Once >50% of authorized family members approve, limits unlock immediately." : "\u5DF2\u901A\u8FC7 E2EE \u52A0\u5BC6\u63D0\u4EA4\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\uFF0C\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u7684\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u540E\u5C06\u7ACB\u5373\u5F00\u653E\u9650\u989D\u3002" : isEn ? "Generated Dry-Run override packet preview (0 bytes sent over network)." : "\u5DF2\u751F\u6210 Dry-Run \u63D0\u989D\u62A5\u6587\u9884\u89C8\uFF08\u672A\u53D1\u9001\u81F3\u7F51\u7EDC\uFF09\u3002"
+    };
+  }
+  getLocalSessionTelemetry(conversationId) {
+    const fresh = collectLocalSessionTelemetry({
+      conversationId: conversationId ?? null,
+      userHomeDir: this.opts.userHomeDir
+    });
+    if (fresh) {
+      saveLocalSessionTelemetry(this.pluginDataDir, fresh);
+      return fresh;
+    }
+    return readLocalSessionTelemetry(this.pluginDataDir);
+  }
+  async listGrantsDecrypted() {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family" || !config.familyId) {
+      return [];
+    }
+    const grants = await fetchAgentGrants({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId
+    });
+    const out = [];
+    for (const g of grants) {
+      let reasonText = null;
+      if (g.e2eeReasonBlob && cryptoMat.kE2ee) {
+        try {
+          const dec = await decryptE2eeBlob(cryptoMat.kE2ee, g.e2eeReasonBlob, {
+            familyId: config.familyId,
+            recordType: "grant_note",
+            grantId: g.grantId,
+            accountBlindId: g.accountBlindId,
+            windowResetAtMs: g.windowResetAtMs
+          });
+          reasonText = typeof dec.reason === "string" ? dec.reason : null;
+        } catch {
+          reasonText = null;
+        }
+      }
+      out.push({ ...g, reasonText });
+    }
+    this.saveSnapshot({ ...snap, pendingGrants: grants, updatedAtMs: Date.now() });
+    return out;
+  }
+  async voteOnGrant(input) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can vote on quota overrides");
+    }
+    const res = await sendAgentGrantVote({
+      ctx: cryptoMat.syncCtx,
+      grantId: input.grantId,
+      voterAccountBlindId: snap.activeAccountBlindId,
+      vote: input.vote
+    });
+    await this.refreshNow().catch(() => {
+    });
+    return res;
+  }
+  async listChatRoomsDecrypted() {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || !config.familyId) {
+      return { rooms: [], familyMembers: [] };
+    }
+    const raw = await fetchAgentChatRooms({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId
+    });
+    const rooms = [];
+    for (const r of raw.rooms) {
+      let roomName = r.isDefaultFamilyRoom ? "\u5BB6\u5EAD\u603B\u7FA4" : `\u7FA4\u804A ${r.roomId.slice(0, 6)}`;
+      if (cryptoMat.kE2ee && r.e2eeRoomNameBlob) {
+        try {
+          const dec = await decryptE2eeBlob(cryptoMat.kE2ee, r.e2eeRoomNameBlob, {
+            familyId: config.familyId,
+            recordType: "chat_room_name",
+            roomId: r.roomId,
+            keyVersion: r.keyVersion
+          });
+          if (dec.name)
+            roomName = dec.name;
+        } catch {
+        }
+      }
+      rooms.push({ ...r, roomName });
+    }
+    const familyMembers = [];
+    for (const m of raw.familyMembers) {
+      let nickname = `\u6210\u5458 ${m.accountBlindId.slice(0, 6)}`;
+      if (cryptoMat.kE2ee && m.e2eeProfileBlob) {
+        try {
+          const dec = await decryptE2eeBlob(cryptoMat.kE2ee, m.e2eeProfileBlob, {
+            familyId: config.familyId,
+            recordType: "member_profile",
+            accountBlindId: m.accountBlindId
+          });
+          if (dec.nickname)
+            nickname = dec.nickname;
+        } catch {
+        }
+      }
+      familyMembers.push({
+        accountBlindId: m.accountBlindId,
+        accessPolicy: m.accessPolicy,
+        nickname
+      });
+    }
+    return { rooms, familyMembers };
+  }
+  async createChatRoomEncrypted(input) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !cryptoMat.kE2ee || !snap.activeAccountBlindId || !config.familyId) {
+      throw new Error("Family hub enrollment required to create group chat");
+    }
+    const members = Array.from(/* @__PURE__ */ new Set([snap.activeAccountBlindId, ...input.memberAccountBlindIds]));
+    if (members.length > 6) {
+      throw new Error("Group chat supports at most 6 family members");
+    }
+    const roomId = randomUUID2();
+    const e2eeRoomNameBlob = await encryptE2eeBlob(cryptoMat.kE2ee, { name: input.roomName.trim().slice(0, 48) || "\u5BB6\u5EAD\u7FA4\u804A" }, {
+      familyId: config.familyId,
+      recordType: "chat_room_name",
+      roomId,
+      keyVersion: 1
+    });
+    return createAgentChatRoom({
+      ctx: cryptoMat.syncCtx,
+      roomId,
+      creatorAccountBlindId: snap.activeAccountBlindId,
+      e2eeRoomNameBlob,
+      memberAccountBlindIds: members
+    });
+  }
+  async listChatMessagesDecrypted(roomId, keyVersion = 1, limit = 50) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
+      return [];
+    }
+    const raw = await fetchAgentChatMessages({
+      ctx: cryptoMat.syncCtx,
+      roomId,
+      accountBlindId: snap.activeAccountBlindId,
+      limit
+    });
+    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
+    const out = [];
+    for (const m of raw) {
+      let text = "[\u5DF2\u52A0\u5BC6\u6D88\u606F]";
+      try {
+        const dec = await decryptE2eeBlob(roomKey, m.e2eeBodyBlob, {
+          familyId: config.familyId,
+          recordType: "chat_msg",
+          roomId: m.roomId,
+          msgId: m.msgId,
+          sentAtMs: m.sentAtMs
+        });
+        if (typeof dec.text === "string")
+          text = dec.text;
+      } catch {
+      }
+      out.push({ ...m, text });
+    }
+    return out;
+  }
+  async sendChatMessageEncrypted(input) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
+      throw new Error("Family hub enrollment required to send chat message");
+    }
+    const cleanText = input.text.trim().slice(0, 500);
+    if (!cleanText) {
+      throw new Error("Message text cannot be empty");
+    }
+    const msgId = randomUUID2();
+    const sentAtMs = Date.now();
+    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, input.roomId, input.keyVersion ?? 1);
+    const e2eeBodyBlob = await encryptE2eeBlob(roomKey, { text: cleanText }, {
+      familyId: config.familyId,
+      recordType: "chat_msg",
+      roomId: input.roomId,
+      msgId,
+      sentAtMs
+    });
+    return sendAgentChatMessage({
+      ctx: cryptoMat.syncCtx,
+      roomId: input.roomId,
+      msgId,
+      senderAccountBlindId: snap.activeAccountBlindId,
+      msgKind: input.msgKind ?? "text",
+      e2eeBodyBlob,
+      sentAtMs
+    });
+  }
+  async issueWebHandoffLink() {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId) {
+      throw new Error("Family hub enrollment required");
+    }
+    const issued = await issueAgentWebHandoff({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId
+    });
+    const base = (config.dashboardBaseUrl || config.hubApiBaseUrl?.replace("://agy-api.", "://agy.") || "https://agy.example.com").replace(/\/+$/, "");
+    return {
+      url: `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config.familyId ?? "")}`,
+      expiresAtMs: issued.expiresAtMs
     };
   }
   async readOutboundAuditLog(limit = 50) {
@@ -8431,9 +10056,9 @@ var FamilyControlRuntime = class {
     const backupPath = `${this.auditFilePath.replace(/\.jsonl$/i, "")}.1.jsonl`;
     let totalBytes = 0;
     for (const p of [this.auditFilePath, backupPath]) {
-      if (fs8.existsSync(p)) {
+      if (fs10.existsSync(p)) {
         try {
-          totalBytes += fs8.statSync(p).size;
+          totalBytes += fs10.statSync(p).size;
         } catch {
         }
       }
@@ -8496,6 +10121,373 @@ async function runDetachedSync(opts) {
   }
 }
 
+// ../core/src/bucket-labels.ts
+var KNOWN_BUCKETS = {
+  "gemini-5h": {
+    bucketId: "gemini-5h",
+    group: "gemini",
+    windowKind: "5h",
+    titleZh: "Gemini \u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    titleEn: "Gemini \xB7 5-Hour Limit",
+    shortZh: "Gemini 5\u5C0F\u65F6",
+    shortEn: "Gemini 5h",
+    windowZh: "5\u5C0F\u65F6\u9650\u989D",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Gemini 4 Neon\u3001Gemini Pro\u3001Flash \u7B49 Google \u6A21\u578B",
+    modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+  },
+  "gemini-weekly": {
+    bucketId: "gemini-weekly",
+    group: "gemini",
+    windowKind: "weekly",
+    titleZh: "Gemini \u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    titleEn: "Gemini \xB7 Weekly Limit (7d Rolling)",
+    shortZh: "Gemini \u5468\u9650\u989D",
+    shortEn: "Gemini Weekly",
+    windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Gemini 4 Neon\u3001Gemini Pro\u3001Flash \u7B49 Google \u6A21\u578B",
+    modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+  },
+  "3p-5h": {
+    bucketId: "3p-5h",
+    group: "3p",
+    windowKind: "5h",
+    titleZh: "Claude / GPT \u7B2C\u4E09\u65B9\u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    titleEn: "Claude / GPT \xB7 5-Hour Limit",
+    shortZh: "Claude/GPT 5\u5C0F\u65F6",
+    shortEn: "Claude/GPT 5h",
+    windowZh: "5\u5C0F\u65F6\u9650\u989D",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Claude Opus / Sonnet\u3001GPT \u7B49\u7B2C\u4E09\u65B9\u6A21\u578B",
+    modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+  },
+  "3p-weekly": {
+    bucketId: "3p-weekly",
+    group: "3p",
+    windowKind: "weekly",
+    titleZh: "Claude / GPT \u7B2C\u4E09\u65B9\u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    titleEn: "Claude / GPT \xB7 Weekly Limit (7d Rolling)",
+    shortZh: "Claude/GPT \u5468\u9650\u989D",
+    shortEn: "Claude/GPT Weekly",
+    windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Claude Opus / Sonnet\u3001GPT \u7B49\u7B2C\u4E09\u65B9\u6A21\u578B",
+    modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+  },
+  "argon-5h": {
+    bucketId: "argon-5h",
+    group: "argon",
+    windowKind: "5h",
+    titleZh: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    titleEn: "Frontier Experimental \xB7 5-Hour Limit",
+    shortZh: "\u5B9E\u9A8C\u6A21\u578B 5\u5C0F\u65F6",
+    shortEn: "Experimental 5h",
+    windowZh: "5\u5C0F\u65F6\u9650\u989D",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    modelsEn: "Argon & frontier experimental models"
+  },
+  "argon-weekly": {
+    bucketId: "argon-weekly",
+    group: "argon",
+    windowKind: "weekly",
+    titleZh: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    titleEn: "Frontier Experimental \xB7 Weekly Limit (7d Rolling)",
+    shortZh: "\u5B9E\u9A8C\u6A21\u578B \u5468\u9650\u989D",
+    shortEn: "Experimental Weekly",
+    windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    modelsEn: "Argon & frontier experimental models"
+  }
+};
+var WINDOW_LABELS = {
+  "5h": {
+    fullZh: "5\u5C0F\u65F6\u9650\u989D",
+    fullEn: "5-Hour Limit",
+    shortZh: "5\u5C0F\u65F6",
+    shortEn: "5h"
+  },
+  weekly: {
+    fullZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    fullEn: "Weekly Limit (7d Rolling)",
+    shortZh: "\u5468\u9650\u989D",
+    shortEn: "Weekly"
+  },
+  other: {
+    fullZh: "\u914D\u989D\u9650\u989D",
+    fullEn: "Quota Limit",
+    shortZh: "\u9650\u989D",
+    shortEn: "Limit"
+  }
+};
+var UPPERCASE_TOKENS = /* @__PURE__ */ new Set(["gpt", "ai", "oss", "llm", "api"]);
+var EN_MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+var DAY_MS = 864e5;
+function formatSlugTokens(slug) {
+  return slug.split(/[._-]+/).map((part) => part.trim()).filter((part) => part.length > 0 && part !== "3p").map((part) => {
+    const lower = part.toLowerCase();
+    if (UPPERCASE_TOKENS.has(lower)) {
+      return lower.toUpperCase();
+    }
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  }).join(" ");
+}
+function detectBucketGroup(normalized) {
+  if (normalized.includes("gemini")) {
+    return "gemini";
+  }
+  if (normalized.includes("argon")) {
+    return "argon";
+  }
+  if (/^(?:3p|claude|gpt|openai|anthropic)(?:$|[._-])/.test(normalized)) {
+    return "3p";
+  }
+  return "other";
+}
+function detectWindowKind(normalized) {
+  if (/(?:^|[._-])(?:5h|5hr|5-hour|hourly)(?:$|[._-])/.test(normalized)) {
+    return "5h";
+  }
+  if (/(?:^|[._-])(?:weekly|week|7d)(?:$|[._-])/.test(normalized)) {
+    return "weekly";
+  }
+  return "other";
+}
+function isFlowBucket2(bucketId) {
+  if (typeof bucketId !== "string") {
+    return false;
+  }
+  return bucketId.trim().toLowerCase().includes("flow");
+}
+function describeBucket(bucketId) {
+  const normalized = typeof bucketId === "string" ? bucketId.trim().toLowerCase() : "";
+  const known = KNOWN_BUCKETS[normalized];
+  if (known) {
+    return known;
+  }
+  const group = detectBucketGroup(normalized);
+  const windowKind = detectWindowKind(normalized);
+  const win = WINDOW_LABELS[windowKind];
+  const withoutPrefix = normalized.replace(/^3p(?:[._-]+|$)/, "");
+  const withoutWindow = withoutPrefix.replace(
+    /(?:^|[._-]+)(?:5h|5hr|5-hour|hourly|weekly|week|7d)(?=$|[._-]+)/g,
+    ""
+  );
+  const readableBase = formatSlugTokens(withoutWindow);
+  if (group === "gemini") {
+    const labelEn = readableBase ? /^gemini\b/i.test(readableBase) ? readableBase : `Gemini ${readableBase}` : "Gemini";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelEn} \u6A21\u578B \xB7 ${win.fullZh}`,
+      titleEn: `${labelEn} \xB7 ${win.fullEn}`,
+      shortZh: `${labelEn} ${win.shortZh}`,
+      shortEn: `${labelEn} ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Gemini 4 Neon\u3001Gemini Pro\u3001Flash \u7B49 Google \u6A21\u578B",
+      modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+    };
+  }
+  if (group === "3p") {
+    const labelZh = readableBase ? `${readableBase} \u7B2C\u4E09\u65B9\u6A21\u578B` : "Claude / GPT \u7B2C\u4E09\u65B9\u6A21\u578B";
+    const shortBaseZh = readableBase || "Claude/GPT";
+    const labelEn = readableBase || "Claude / GPT";
+    const shortBaseEn = readableBase || "Claude/GPT";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelZh} \xB7 ${win.fullZh}`,
+      titleEn: `${labelEn} \xB7 ${win.fullEn}`,
+      shortZh: `${shortBaseZh} ${win.shortZh}`,
+      shortEn: `${shortBaseEn} ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Claude Opus / Sonnet\u3001GPT \u7B49\u7B2C\u4E09\u65B9\u6A21\u578B",
+      modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+    };
+  }
+  if (group === "argon") {
+    const suffix = readableBase.replace(/^argon\s*/i, "").trim();
+    const labelZh = suffix ? `\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B (${suffix})` : "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B";
+    const labelEn = suffix ? `Frontier Experimental (${suffix})` : "Frontier Experimental";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelZh} \xB7 ${win.fullZh}`,
+      titleEn: `${labelEn} \xB7 ${win.fullEn}`,
+      shortZh: `\u5B9E\u9A8C\u6A21\u578B ${win.shortZh}`,
+      shortEn: `Experimental ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+      modelsEn: "Argon & frontier experimental models"
+    };
+  }
+  const genericZh = readableBase ? `${readableBase} \u6A21\u578B` : "\u6A21\u578B\u914D\u989D\u6C60";
+  const genericShortZh = readableBase || "\u6A21\u578B\u6C60";
+  const genericEn = readableBase || "Model Pool";
+  return {
+    bucketId: normalized,
+    group: "other",
+    windowKind,
+    titleZh: `${genericZh} \xB7 ${win.fullZh}`,
+    titleEn: `${genericEn} \xB7 ${win.fullEn}`,
+    shortZh: `${genericShortZh} ${win.shortZh}`,
+    shortEn: `${genericEn} ${win.shortEn}`,
+    windowZh: win.fullZh,
+    windowEn: win.fullEn,
+    modelsZh: readableBase ? `${readableBase} \u7CFB\u5217\u6A21\u578B` : "Antigravity \u52A8\u6001\u914D\u989D\u6C60\u6A21\u578B",
+    modelsEn: readableBase ? `${readableBase} models` : "Antigravity dynamic quota pool models"
+  };
+}
+function formatBucketTitle2(bucketId, locale, variant = "full") {
+  const meta = describeBucket(bucketId);
+  if (locale === "en") {
+    return variant === "short" ? meta.shortEn : meta.titleEn;
+  }
+  return variant === "short" ? meta.shortZh : meta.titleZh;
+}
+function getCalendarParts(epochMs, timeZone) {
+  const date = new Date(epochMs);
+  if (!Number.isFinite(date.getTime())) {
+    return null;
+  }
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+      }).formatToParts(date);
+      const map = /* @__PURE__ */ new Map();
+      for (const p of parts) {
+        if (p.type !== "literal") {
+          map.set(p.type, Number.parseInt(p.value, 10));
+        }
+      }
+      const year = map.get("year");
+      const month = map.get("month");
+      const day = map.get("day");
+      const rawHour = map.get("hour");
+      const minute = map.get("minute");
+      if (year !== void 0 && month !== void 0 && day !== void 0 && rawHour !== void 0 && minute !== void 0) {
+        return { year, month, day, hour: rawHour === 24 ? 0 : rawHour, minute };
+      }
+    } catch {
+    }
+  }
+  return {
+    year: date.getFullYear(),
+    month: date.getMonth() + 1,
+    day: date.getDate(),
+    hour: date.getHours(),
+    minute: date.getMinutes()
+  };
+}
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+function formatExactResetTime(resetAtMs, nowMs, locale, timeZone) {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs) || !Number.isFinite(nowMs)) {
+    return "";
+  }
+  const target = getCalendarParts(resetAtMs, timeZone);
+  const current = getCalendarParts(nowMs, timeZone);
+  if (!target || !current) {
+    return "";
+  }
+  const targetDayUtc = Date.UTC(target.year, target.month - 1, target.day);
+  const currentDayUtc = Date.UTC(current.year, current.month - 1, current.day);
+  const dayDiff = Math.round((targetDayUtc - currentDayUtc) / DAY_MS);
+  const clock = `${pad2(target.hour)}:${pad2(target.minute)}`;
+  if (locale === "en") {
+    if (dayDiff === 0) return `Today ${clock}`;
+    if (dayDiff === 1) return `Tomorrow ${clock}`;
+    const monthLabel = EN_MONTH_SHORT[target.month - 1] ?? String(target.month);
+    return `${monthLabel} ${target.day} ${clock}`;
+  }
+  if (dayDiff === 0) return `\u4ECA\u65E5 ${clock}`;
+  if (dayDiff === 1) return `\u6B21\u65E5 ${clock}`;
+  return `${target.month}\u6708${target.day}\u65E5 ${clock}`;
+}
+function formatDualResetTime(resetAtMs, nowMs, locale, timeZone) {
+  const isEn = locale === "en";
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
+    const label = isEn ? "Untouched (full)" : "\u6EE1\u989D\u672A\u4F7F\u7528";
+    return {
+      countdown: label,
+      exact: "",
+      combined: label,
+      elapsed: false,
+      untouched: true
+    };
+  }
+  const exact = formatExactResetTime(resetAtMs, nowMs, locale, timeZone);
+  const diffMs = resetAtMs - nowMs;
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    const countdown2 = isEn ? "Reset due" : "\u5DF2\u5230\u91CD\u7F6E\u70B9";
+    return {
+      countdown: countdown2,
+      exact,
+      combined: exact ? isEn ? `${countdown2} (${exact})` : `${countdown2}\uFF08${exact}\uFF09` : countdown2,
+      elapsed: true,
+      untouched: false
+    };
+  }
+  const totalMin = Math.max(1, Math.ceil(diffMs / 6e4));
+  let countdown;
+  if (totalMin < 60) {
+    countdown = isEn ? `Resets in ${totalMin}m` : `${totalMin}\u5206\u949F\u540E\u91CD\u7F6E`;
+  } else if (totalMin < 24 * 60) {
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (isEn) {
+      countdown = mins > 0 ? `Resets in ${hours}h ${mins}m` : `Resets in ${hours}h`;
+    } else {
+      countdown = mins > 0 ? `${hours}\u5C0F\u65F6 ${mins}\u5206\u540E\u91CD\u7F6E` : `${hours}\u5C0F\u65F6\u540E\u91CD\u7F6E`;
+    }
+  } else {
+    const days = Math.floor(totalMin / (24 * 60));
+    const hours = Math.floor(totalMin % (24 * 60) / 60);
+    if (isEn) {
+      countdown = hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`;
+    } else {
+      countdown = hours > 0 ? `${days}\u5929 ${hours}\u5C0F\u65F6\u540E\u91CD\u7F6E` : `${days}\u5929\u540E\u91CD\u7F6E`;
+    }
+  }
+  const combined = exact ? isEn ? `${countdown} (${exact})` : `${countdown}\uFF08${exact}\uFF09` : countdown;
+  return {
+    countdown,
+    exact,
+    combined,
+    elapsed: false,
+    untouched: false
+  };
+}
+
 // ../core/src/pricing-catalog.ts
 var MAX_SAFE_BIG2 = BigInt(Number.MAX_SAFE_INTEGER);
 function classifyModelBucketGroup2(rawModel) {
@@ -8522,6 +10514,88 @@ function defaultFiveHourBucketForGroup2(group) {
 // ../core/src/quota-engine.ts
 var PPM_SCALE2 = 1e6;
 var SEVEN_DAYS_MS2 = 7 * 24 * 60 * 60 * 1e3;
+var QUOTA_ALERT_TIERS = {
+  L1_ABUNDANT: {
+    tier: "L1_ABUNDANT",
+    levelNum: 1,
+    colorHex: "#10B981",
+    bgTint: "rgba(16, 185, 129, 0.14)",
+    emoji: "\u{1F7E2}",
+    labelZh: "\u5145\u88D5",
+    labelEn: "Abundant",
+    shortHintZh: "\u989D\u5EA6\u5145\u88D5\uFF0C\u653E\u5FC3\u4F7F\u7528",
+    shortHintEn: "Plenty of quota available"
+  },
+  L2_STEADY: {
+    tier: "L2_STEADY",
+    levelNum: 2,
+    colorHex: "#0EA5E9",
+    bgTint: "rgba(14, 165, 233, 0.14)",
+    emoji: "\u{1F535}",
+    labelZh: "\u5E73\u7A33",
+    labelEn: "Steady",
+    shortHintZh: "\u8282\u594F\u5E73\u7A33\uFF0C\u6B63\u5E38\u63A8\u8FDB",
+    shortHintEn: "Steady healthy pace"
+  },
+  L3_NOTICE: {
+    tier: "L3_NOTICE",
+    levelNum: 3,
+    colorHex: "#EAB308",
+    bgTint: "rgba(234, 179, 8, 0.16)",
+    emoji: "\u{1F7E1}",
+    labelZh: "\u7559\u610F",
+    labelEn: "Notice",
+    shortHintZh: "\u5DF2\u8FC7\u534A\u7A0B\uFF0C\u7559\u610F\u957F\u4EFB\u52A1\u4E0E\u5E76\u53D1",
+    shortHintEn: "Past midpoint; watch concurrency"
+  },
+  L4_WARNING: {
+    tier: "L4_WARNING",
+    levelNum: 4,
+    colorHex: "#F97316",
+    bgTint: "rgba(249, 115, 22, 0.16)",
+    emoji: "\u{1F7E0}",
+    labelZh: "\u8B66\u6212",
+    labelEn: "Warning",
+    shortHintZh: "\u8FDB\u5165\u8B66\u6212\u533A\uFF0C\u5EFA\u8BAE\u9519\u5CF0\u6216\u7CBE\u7B80\u8C03\u7528",
+    shortHintEn: "Approaching limit; pace carefully"
+  },
+  L5_CRITICAL: {
+    tier: "L5_CRITICAL",
+    levelNum: 5,
+    colorHex: "#EF4444",
+    bgTint: "rgba(239, 68, 68, 0.18)",
+    emoji: "\u{1F534}",
+    labelZh: "\u5371\u6025",
+    labelEn: "Critical",
+    shortHintZh: "\u5373\u5C06\u89E6\u9876\uFF01\u53EF\u63D0\u524D\u53D1\u8D77\u4E34\u65F6\u63D0\u989D\u5BA1\u6279",
+    shortHintEn: "Critically low! Request temporary override if needed"
+  },
+  L6_LOCKED: {
+    tier: "L6_LOCKED",
+    levelNum: 6,
+    colorHex: "#BE123C",
+    bgTint: "rgba(190, 18, 60, 0.22)",
+    emoji: "\u{1F7E3}",
+    labelZh: "\u89E6\u9876\u9501\u5B9A",
+    labelEn: "Locked",
+    shortHintZh: "\u5DF2\u8FBE\u9650\u989D\uFF0C\u53EF\u7533\u8BF7\u5BB6\u5EAD\u6295\u7968\u4E34\u65F6\u63D0\u989D",
+    shortHintEn: "Limit reached; request family override vote"
+  }
+};
+function classifyQuotaAlertTier(params) {
+  if (params.hardLocked) {
+    return QUOTA_ALERT_TIERS.L6_LOCKED;
+  }
+  const memberUsedPct = typeof params.utilizationPpm === "number" && Number.isFinite(params.utilizationPpm) ? Math.max(0, params.utilizationPpm / 1e4) : 0;
+  const poolUsedPct = typeof params.officialRemainingPpm === "number" && Number.isFinite(params.officialRemainingPpm) ? Math.max(0, (PPM_SCALE2 - params.officialRemainingPpm) / 1e4) : 0;
+  const effectiveUsedPct = Math.max(memberUsedPct, poolUsedPct);
+  if (effectiveUsedPct >= 100) return QUOTA_ALERT_TIERS.L6_LOCKED;
+  if (effectiveUsedPct >= 81) return QUOTA_ALERT_TIERS.L5_CRITICAL;
+  if (effectiveUsedPct >= 66) return QUOTA_ALERT_TIERS.L4_WARNING;
+  if (effectiveUsedPct >= 46) return QUOTA_ALERT_TIERS.L3_NOTICE;
+  if (effectiveUsedPct >= 21) return QUOTA_ALERT_TIERS.L2_STEADY;
+  return QUOTA_ALERT_TIERS.L1_ABUNDANT;
+}
 function sanitizeBucketId2(rawId) {
   return rawId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 48);
 }
@@ -8535,7 +10609,7 @@ function normalizeOfficialQuotaBuckets2(raw, nowMs = Date.now()) {
     for (const b of buckets) {
       const rawId = b.bucketId ?? b.bucket_id ?? "";
       const bucketId = sanitizeBucketId2(rawId);
-      if (bucketId.length < 2 || seenIds.has(bucketId)) {
+      if (bucketId.length < 2 || seenIds.has(bucketId) || isFlowBucket2(bucketId)) {
         continue;
       }
       const rawFrac = b.remainingFraction ?? b.remaining_fraction ?? 1;
@@ -8615,6 +10689,7 @@ function evaluateTurnGuardrail(params) {
     return {
       action: "allow_silent_bypass",
       reasonCode: "PERSONAL_BYPASS",
+      alertTier: QUOTA_ALERT_TIERS.L1_ABUNDANT,
       targetBucketId: "none",
       utilizationPpm: 0,
       officialRemainingPpm: null,
@@ -8626,6 +10701,9 @@ function evaluateTurnGuardrail(params) {
     };
   }
   const { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId } = selectTargetBucketsForModel(state, params.modelName);
+  const locale = state.locale === "en" ? "en" : "zh-CN";
+  const isEn = locale === "en";
+  const targetLabel = formatBucketTitle2(targetBucketId, locale, "full");
   const activeFiveHour = fiveHourBucket && !(fiveHourBucket.resetAtMs !== null && fiveHourBucket.resetAtMs <= nowMs) ? fiveHourBucket : void 0;
   const activeWeekly = weeklyBucket && !(weeklyBucket.resetAtMs !== null && weeklyBucket.resetAtMs <= nowMs) ? weeklyBucket : void 0;
   const officialRemainingPpm = activeFiveHour?.remainingPpm ?? null;
@@ -8634,11 +10712,12 @@ function evaluateTurnGuardrail(params) {
     (l) => l.bucketId === targetBucketId && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
   );
   const contextBloatWarning = (state.activeLocalContextTokens ?? 0) > 15e4 && (state.activeLocalCacheHitRatio ?? 1) < 0.5;
-  const shouldInjectEconomySteering = state.economyAutopilotEnabled && officialRemainingPpm !== null && officialRemainingPpm <= state.economyAutoActivateBelowPpm;
+  const shouldInjectEconomySteering = false;
   if (state.mode === "restricted_family") {
     return {
       action: "block_terminate",
       reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm: PPM_SCALE2,
       officialRemainingPpm,
@@ -8646,16 +10725,18 @@ function evaluateTurnGuardrail(params) {
       peerCollisionLeases,
       contextBloatWarning,
       shouldInjectEconomySteering: false,
-      userMessage: "\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u767B\u5F55\u7684\u5BB6\u5EAD\u7EC4\u8D26\u53F7\u672A\u5F00\u901A\u5171\u4EAB\u914D\u989D\u6743\u9650\uFF080 PPM\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4F7F\u7528\u5408\u89C4\u5207\u53F7\u5411\u5BFC\u5207\u6362\u81F3\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF08\u5207\u6362\u540E 0 \u79D2\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF09\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u7BA1\u7406\u5458\u5F00\u901A\u6388\u6743\u3002"
+      userMessage: isEn ? "\u{1F7E3} [Family Quota Guard \xB7 0-Token Block] This shared family account does not have Antigravity access enabled (0 PPM). Use the compliant switch guide in the side panel to switch to your personal account (instant zero-network bypass), or ask your family owner to enable access." : "\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u767B\u5F55\u7684\u5BB6\u5EAD\u7EC4\u8D26\u53F7\u672A\u5F00\u901A Antigravity \u5171\u4EAB\u4F7F\u7528\u6743\u9650\uFF080 PPM\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4F7F\u7528\u5408\u89C4\u5207\u53F7\u5411\u5BFC\u5207\u6362\u81F3\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF08\u5207\u6362\u540E 0 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u4E3B\u53F7\u5F00\u901A\u6743\u9650\u3002"
     };
   }
   const fiveHourExhausted = activeFiveHour !== void 0 && activeFiveHour.remainingPpm <= 1e4;
   const weeklyExhausted = activeWeekly !== void 0 && activeWeekly.remainingPpm <= 1e4;
   if (state.zeroCreditBurnEnabled && (fiveHourExhausted || weeklyExhausted)) {
     const exhaustedId = fiveHourExhausted ? activeFiveHour.bucketId : activeWeekly.bucketId;
+    const exhaustedLabel = formatBucketTitle2(exhaustedId, locale, "full");
     return {
       action: "block_terminate",
       reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId: exhaustedId,
       utilizationPpm: PPM_SCALE2,
       officialRemainingPpm: fiveHourExhausted ? activeFiveHour.remainingPpm : activeWeekly.remainingPpm,
@@ -8663,7 +10744,7 @@ function evaluateTurnGuardrail(params) {
       peerCollisionLeases,
       contextBloatWarning,
       shouldInjectEconomySteering: false,
-      userMessage: `\u{1F6D1} [\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501 \xB7 0-Token \u4FDD\u62A4\u62E6\u622A] \u68C0\u6D4B\u5230\u514D\u8D39\u914D\u989D\u6C60 (${exhaustedId}) \u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u300C\u4E25\u7981\u6D88\u8017\u4ED8\u8D39\u79EF\u5206 (Zero-Credit-Burn)\u300D\u5B89\u5168\u9501\uFF0C\u4E3A\u60A8\u5B88\u4F4F\u8D26\u6237 Prompt/Flow Credits \u4F59\u989D\uFF01\u8BF7\u6539\u7528\u4ECD\u6709\u4F59\u91CF\u7684\u5176\u4ED6\u6A21\u578B\u6C60\u3001\u5408\u89C4\u5207\u6362\u5907\u7528\u8D26\u53F7\u6216\u7B49\u5F85\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
+      userMessage: isEn ? `\u{1F7E3} [Antigravity Free-Pool Guard \xB7 0-Token Block] ${exhaustedLabel} has less than 1% remaining. Protection lock is engaged to prevent unintended extra credit burn. Wait for automatic reset or request a temporary override vote in the side panel.` : `\u{1F7E3} [Antigravity \u514D\u8D39\u6C60\u89C1\u5E95\u4FDD\u62A4 \xB7 0-Token \u62E6\u622A] \u68C0\u6D4B\u5230 Antigravity \u914D\u989D\u6C60\uFF08${exhaustedLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u4FDD\u62A4\u9501\u9632\u6B62\u4EA7\u751F\u989D\u5916\u8D85\u989D\u6263\u8D39\uFF01\u8BF7\u7B49\u5F85\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\uFF0C\u6216\u5728\u53F3\u4FA7\u9762\u677F\u53D1\u8D77\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\u6295\u7968\u3002`
     };
   }
   let utilizationPpm = officialRemainingPpm !== null ? PPM_SCALE2 - officialRemainingPpm : 0;
@@ -8679,6 +10760,11 @@ function evaluateTurnGuardrail(params) {
     utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
     hardBlockEnabled = memberBudget.hardBlockEnabled;
   }
+  const alertTier = classifyQuotaAlertTier({
+    utilizationPpm,
+    officialRemainingPpm,
+    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm
+  });
   const isHeavyIntent = invocationNum === 0 && typeof params.lastUserInput === "string" && HEAVY_INTENT_RE.test(params.lastUserInput);
   const effectiveRemainingPpm = Math.max(0, PPM_SCALE2 - utilizationPpm);
   if (isHeavyIntent && effectiveRemainingPpm < state.swarmPreflightMinRemainingPpm) {
@@ -8686,14 +10772,15 @@ function evaluateTurnGuardrail(params) {
     return {
       action: "block_terminate",
       reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
-      userMessage: `\u{1F6D1} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u9884\u68C0 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetBucketId} \u53EF\u7528\u9884\u7B97\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u89E6\u53D1 429 \u65AD\u6D41\u3002\u5EFA\u8BAE\u5148\u5207\u6362\u7A7A\u95F2\u5907\u7528\u53F7\u3001\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E3} [Heavy-Task Preflight Alert \xB7 0-Token Block] ${targetLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.` : `\u{1F7E3} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u8B66\u9192 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u8D85\u989D\u3002\u8BF7\u53D1\u8D77\u5BB6\u5EAD\u6295\u7968\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\uFF0C\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
     };
   }
   if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
@@ -8701,6 +10788,7 @@ function evaluateTurnGuardrail(params) {
       return {
         action: "block_terminate",
         reasonCode: "BUDGET_100_TURN_START",
+        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
         targetBucketId,
         utilizationPpm,
         officialRemainingPpm,
@@ -8708,13 +10796,14 @@ function evaluateTurnGuardrail(params) {
         peerCollisionLeases,
         contextBloatWarning,
         shouldInjectEconomySteering: false,
-        userMessage: `\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5728 ${targetBucketId} \u7A97\u53E3\u7684\u5B50\u9884\u7B97\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4E09\u5927\u51FA\u8DEF\u6062\u590D\u5DE5\u4F5C\uFF1A\u2460 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2461 \u4E00\u952E\u5411\u7BA1\u7406\u5458\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\uFF1B\u2462 \u6539\u7528\u5176\u4ED6\u5145\u88D5\u6A21\u578B\u6C60\u6216\u7B49\u5F85\u81EA\u52A8\u91CD\u7F6E\u3002`
+        userMessage: isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${targetLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u89E6\u9876\u9501\u5B9A \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\uFF1A\u2460 \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u5373\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B\u2461 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2462 \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
       };
     }
     if (utilizationPpm >= state.runawayLoopHardCapPpm) {
       return {
         action: "block_terminate",
         reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
+        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
         targetBucketId,
         utilizationPpm,
         officialRemainingPpm,
@@ -8722,72 +10811,92 @@ function evaluateTurnGuardrail(params) {
         peerCollisionLeases,
         contextBloatWarning,
         shouldInjectEconomySteering: false,
-        userMessage: `\u{1F6D1} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${targetBucketId} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
+        userMessage: isEn ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${targetLabel} (${(utilizationPpm / 1e4).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${targetLabel} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
       };
     }
     return {
       action: "allow_mid_turn_finish",
       reasonCode: "BUDGET_100_TURN_START",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
+      shouldInjectEconomySteering: false,
       userMessage: null
     };
   }
-  if (utilizationPpm >= state.sprintWarn95Ppm) {
+  if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
     const usedPct = (utilizationPpm / 1e4).toFixed(1);
     return {
       action: "warn_95_sprint",
       reasonCode: "BUDGET_95_SPRINT",
+      alertTier: QUOTA_ALERT_TIERS.L5_CRITICAL,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
-      userMessage: `\u26A0\uFE0F **\u5BB6\u5EAD\u914D\u989D\u51B2\u523A\u63D0\u9192\uFF08${targetBucketId} \u5DF2\u7528 ${usedPct}%\uFF09**\uFF1A\u672C\u8F6E\u6536\u5C3E\u5DE5\u4F5C\u4E0D\u53D7\u5F71\u54CD\uFF0C\u5EFA\u8BAE\u5F00\u542F\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/) \u7684\u300C\u7701\u6D41\u80F6\u56CA\u300D\u6216\u51C6\u5907\u5207\u6362\u5907\u7528\u53F7\u3002`
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F534} **[L5 Critical \xB7 ${targetLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the [Family Quota Panel](sidecar://agy-family-control/monitor/) or coordinate in family chat before launching heavy work.` : `\u{1F534} **[L5 \u5371\u6025\u8B66\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u9650\u989D\u5373\u5C06\u89E6\u9876\uFF01\u5982\u9700\u7EE7\u7EED\u5927\u4EFB\u52A1\uFF0C\u5EFA\u8BAE\u63D0\u524D\u5728 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/) \u53D1\u8D77\u300C\u4E34\u65F6\u63D0\u989D\u6295\u7968\u300D\u6216\u5728\u5BB6\u5EAD\u7FA4\u804A\u534F\u5546\u9519\u5CF0\u3002`
     };
   }
-  if (utilizationPpm >= state.softWarn80Ppm) {
+  if (alertTier.tier === "L4_WARNING" || utilizationPpm >= state.softWarn80Ppm) {
     const usedPct = (utilizationPpm / 1e4).toFixed(1);
-    const bloatTip = contextBloatWarning ? " \u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 150k Token \u4E14\u7F13\u5B58\u547D\u4E2D\u7387\u8F83\u4F4E\uFF0C\u5EFA\u8BAE\u6267\u884C `/compact` \u6216\u65B0\u5EFA\u4F1A\u8BDD\u7701\u6D41\u3002" : "";
+    const bloatTip = contextBloatWarning ? isEn ? " (Local telemetry detected >150k step context with low cache hit ratio; consider `/compact`.)" : "\uFF08\u672C\u5730\u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 150k \u4E14\u7F13\u5B58\u547D\u4E2D\u504F\u4F4E\uFF0C\u53EF\u8003\u8651 `/compact`\uFF09" : "";
     return {
       action: "warn_80_advisory",
       reasonCode: "BUDGET_80_ADVISORY",
+      alertTier: QUOTA_ALERT_TIERS.L4_WARNING,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering,
-      userMessage: `\u{1F4A1} **\u5BB6\u5EAD\u914D\u989D\u6E29\u548C\u63D0\u9192\uFF08${targetBucketId} \u5DF2\u7528 ${usedPct}%\uFF09**\uFF1A\u5171\u4EAB\u5B50\u9884\u7B97\u5DF2\u8FDB\u5165\u540E 20% \u533A\u95F4\u3002${bloatTip}`
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E0} **[L4 Warning \xB7 ${targetLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}` : `\u{1F7E0} **[L4 \u8B66\u6212\u63D0\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1A\u5DF2\u8FDB\u5165 Antigravity \u914D\u989D\u8B66\u6212\u533A\u95F4\uFF0C\u8BF7\u6CE8\u610F\u63A7\u5236\u5E76\u53D1\u4E0E\u957F\u5FAA\u73AF\u8282\u594F\u3002${bloatTip}`
+    };
+  }
+  if (alertTier.tier === "L3_NOTICE") {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    return {
+      action: "warn_l3_notice",
+      reasonCode: "BUDGET_L3_NOTICE",
+      alertTier: QUOTA_ALERT_TIERS.L3_NOTICE,
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E1} **[L3 Notice \xB7 ${targetLabel} ${usedPct}% used]**: Past midpoint for this Antigravity window. Watch live status indicators in the composer.` : `\u{1F7E1} **[L3 \u7559\u610F\u63D0\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u914D\u989D\u5DF2\u8FC7\u534A\u7A0B\uFF0C\u53EF\u968F\u65F6\u5728\u8F93\u5165\u6846\u67E5\u770B\u5B9E\u65F6\u8272\u6807\u6C34\u4F4D\u3002`
     };
   }
   return {
     action: "allow",
     reasonCode: "OK",
+    alertTier,
     targetBucketId,
     utilizationPpm,
     officialRemainingPpm,
     resetAtMs,
     peerCollisionLeases,
     contextBloatWarning,
-    shouldInjectEconomySteering,
+    shouldInjectEconomySteering: false,
     userMessage: null
   };
 }
 
 // ../core/src/win32-fs-safe.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
-import fs9 from "node:fs";
+import fs11 from "node:fs";
 import fsp2 from "node:fs/promises";
-import path9 from "node:path";
+import path10 from "node:path";
 var WIN32_FS_RETRY_DELAYS_MS2 = [15, 30, 60, 120];
 var TRANSIENT_FS_CODES2 = /* @__PURE__ */ new Set([
   "EPERM",
@@ -8826,43 +10935,43 @@ function withWindowsFsRetrySync2(operation, delaysMs = WIN32_FS_RETRY_DELAYS_MS2
   throw lastErr;
 }
 function ensureDirSync2(dirPath) {
-  if (fs9.existsSync(dirPath)) {
+  if (fs11.existsSync(dirPath)) {
     return;
   }
   withWindowsFsRetrySync2(() => {
-    fs9.mkdirSync(dirPath, { recursive: true });
+    fs11.mkdirSync(dirPath, { recursive: true });
   });
 }
 function atomicWriteFileSync2(targetPath, content) {
-  const resolvedTarget = path9.resolve(targetPath);
-  const parentDir = path9.dirname(resolvedTarget);
+  const resolvedTarget = path10.resolve(targetPath);
+  const parentDir = path10.dirname(resolvedTarget);
   ensureDirSync2(parentDir);
   const randHex = randomBytes2(6).toString("hex");
-  const tempPath = path9.join(
+  const tempPath = path10.join(
     parentDir,
-    `.${path9.basename(resolvedTarget)}.tmp-${process.pid}-${randHex}`
+    `.${path10.basename(resolvedTarget)}.tmp-${process.pid}-${randHex}`
   );
   try {
     const fd = withWindowsFsRetrySync2(
-      () => fs9.openSync(tempPath, fs9.constants.O_CREAT | fs9.constants.O_EXCL | fs9.constants.O_WRONLY, 384)
+      () => fs11.openSync(tempPath, fs11.constants.O_CREAT | fs11.constants.O_EXCL | fs11.constants.O_WRONLY, 384)
     );
     try {
       if (typeof content === "string") {
-        fs9.writeFileSync(fd, content, { encoding: "utf8" });
+        fs11.writeFileSync(fd, content, { encoding: "utf8" });
       } else {
-        fs9.writeFileSync(fd, content);
+        fs11.writeFileSync(fd, content);
       }
-      fs9.fsyncSync(fd);
+      fs11.fsyncSync(fd);
     } finally {
-      fs9.closeSync(fd);
+      fs11.closeSync(fd);
     }
     withWindowsFsRetrySync2(() => {
-      fs9.renameSync(tempPath, resolvedTarget);
+      fs11.renameSync(tempPath, resolvedTarget);
     });
   } catch (err) {
     try {
-      if (fs9.existsSync(tempPath)) {
-        withWindowsFsRetrySync2(() => fs9.unlinkSync(tempPath));
+      if (fs11.existsSync(tempPath)) {
+        withWindowsFsRetrySync2(() => fs11.unlinkSync(tempPath));
       }
     } catch {
     }
@@ -8881,33 +10990,33 @@ function resolveSafeNodeExecutable(options) {
   const env = options?.envOverride ?? process.env;
   const currentExec = options?.execPathOverride ?? process.execPath;
   const asciiCandidates = [];
-  if (currentExec && /node(?:\.exe)?$/i.test(path9.basename(currentExec)) && !/\.(?:cmd|bat)$/i.test(currentExec) && isPureAscii(currentExec)) {
+  if (currentExec && /node(?:\.exe)?$/i.test(path10.basename(currentExec)) && !/\.(?:cmd|bat)$/i.test(currentExec) && isPureAscii(currentExec)) {
     asciiCandidates.push(currentExec);
   }
   const progFiles = env.ProgramFiles || "C:\\Program Files";
-  asciiCandidates.push(path9.join(progFiles, "nodejs", "node.exe"));
+  asciiCandidates.push(path10.join(progFiles, "nodejs", "node.exe"));
   const progFilesX86 = env["ProgramFiles(x86)"];
   if (progFilesX86) {
-    asciiCandidates.push(path9.join(progFilesX86, "nodejs", "node.exe"));
+    asciiCandidates.push(path10.join(progFilesX86, "nodejs", "node.exe"));
   }
   if (env.PATH) {
-    for (const dir of env.PATH.split(path9.delimiter)) {
+    for (const dir of env.PATH.split(path10.delimiter)) {
       const trimmed = dir.trim();
       if (!trimmed) {
         continue;
       }
-      const candidate = path9.join(trimmed, process.platform === "win32" ? "node.exe" : "node");
+      const candidate = path10.join(trimmed, process.platform === "win32" ? "node.exe" : "node");
       if (isPureAscii(candidate)) {
         asciiCandidates.push(candidate);
       }
     }
   }
   for (const cand of asciiCandidates) {
-    if (!/\.(?:cmd|bat)$/i.test(cand) && fs9.existsSync(cand)) {
+    if (!/\.(?:cmd|bat)$/i.test(cand) && fs11.existsSync(cand)) {
       return cand;
     }
   }
-  if (currentExec && !/\.(?:cmd|bat)$/i.test(currentExec) && fs9.existsSync(currentExec)) {
+  if (currentExec && !/\.(?:cmd|bat)$/i.test(currentExec) && fs11.existsSync(currentExec)) {
     return currentExec;
   }
   return process.platform === "win32" ? "node.exe" : "node";
@@ -8915,10 +11024,10 @@ function resolveSafeNodeExecutable(options) {
 
 // src/hook-runner.ts
 import { spawn as spawn2 } from "node:child_process";
-import fs10 from "node:fs";
+import fs12 from "node:fs";
 import fsp3 from "node:fs/promises";
-import os5 from "node:os";
-import path10 from "node:path";
+import os6 from "node:os";
+import path11 from "node:path";
 import { fileURLToPath } from "node:url";
 var HOOK_INTERNAL_TIMEOUT_MS = 120;
 var MAX_STATE_FILE_BYTES = 64 * 1024;
@@ -8926,7 +11035,6 @@ var MAX_STDIN_BYTES = 256 * 1024;
 var SESSION_WARMUP_STALE_MS = 6e4;
 var POST_INVOCATION_REFRESH_STALE_MS = 3e4;
 var RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
-var ECONOMY_STEERING_PROMPT = "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
 function defaultPassThroughOutput(eventName) {
   const normalized = typeof eventName === "string" ? eventName.trim() : "";
   if (normalized === "PreToolUse" || normalized === "Stop") {
@@ -8941,8 +11049,8 @@ function resolveHookPluginDataDir(env = process.env) {
       return c.trim();
     }
   }
-  const home = (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0 ? env.USERPROFILE.trim() : "") || os5.homedir();
-  return path10.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
+  const home = (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0 ? env.USERPROFILE.trim() : "") || os6.homedir();
+  return path11.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
 }
 function resolveHookPluginRootDir(env = process.env) {
   const candidates = [env.PLUGIN_ROOT, env.AGY_FC_PLUGIN_ROOT];
@@ -9005,7 +11113,7 @@ function parseQuotaStateSnapshotFast(rawText) {
       continue;
     }
     const b = item;
-    if (typeof b.bucketId !== "string" || b.bucketId.length < 2) {
+    if (typeof b.bucketId !== "string" || b.bucketId.length < 2 || isFlowBucket2(b.bucketId)) {
       continue;
     }
     const remainingPpm = typeof b.remainingPpm === "number" && Number.isFinite(b.remainingPpm) ? Math.max(0, Math.min(PPM_SCALE2, Math.round(b.remainingPpm))) : typeof b.remainingFraction === "number" && Number.isFinite(b.remainingFraction) ? Math.max(0, Math.min(PPM_SCALE2, Math.round(b.remainingFraction * PPM_SCALE2))) : null;
@@ -9079,7 +11187,7 @@ function parseQuotaStateSnapshotFast(rawText) {
     confirmedAccountFingerprint: typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
     pendingSwitch: Boolean(obj.pendingSwitch),
     zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
-    economyAutopilotEnabled: obj.economyAutopilotEnabled !== false,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: typeof obj.economyAutoActivateBelowPpm === "number" ? obj.economyAutoActivateBelowPpm : 15e4,
     economyTargetModel: typeof obj.economyTargetModel === "string" && obj.economyTargetModel.trim() ? obj.economyTargetModel.trim() : "gemini-2.5-pro",
     swarmPreflightMinRemainingPpm: typeof obj.swarmPreflightMinRemainingPpm === "number" ? obj.swarmPreflightMinRemainingPpm : 2e5,
@@ -9087,17 +11195,25 @@ function parseQuotaStateSnapshotFast(rawText) {
     sprintWarn95Ppm: typeof obj.sprintWarn95Ppm === "number" ? obj.sprintWarn95Ppm : 95e4,
     hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1e6,
     runawayLoopHardCapPpm: typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 105e4,
+    composerHudEnabled: obj.composerHudEnabled !== false,
+    composerLocalStatsEnabled: obj.composerLocalStatsEnabled !== false,
+    composerCoexistCompact: obj.composerCoexistCompact !== false,
+    sidebarAccountSwitcherEnabled: obj.sidebarAccountSwitcherEnabled !== false,
+    votePopupEnabled: obj.votePopupEnabled !== false,
     credits: rawCredits ? {
       userTierId: typeof rawCredits.userTierId === "string" ? rawCredits.userTierId : null,
       userTierName: typeof rawCredits.userTierName === "string" ? rawCredits.userTierName : null,
       availablePromptCredits: typeof rawCredits.availablePromptCredits === "number" ? rawCredits.availablePromptCredits : null,
-      availableFlowCredits: typeof rawCredits.availableFlowCredits === "number" ? rawCredits.availableFlowCredits : null,
+      availableFlowCredits: null,
       monthlyPromptCredits: typeof rawCredits.monthlyPromptCredits === "number" ? rawCredits.monthlyPromptCredits : null,
-      monthlyFlowCredits: typeof rawCredits.monthlyFlowCredits === "number" ? rawCredits.monthlyFlowCredits : null
+      monthlyFlowCredits: null
     } : null,
     buckets,
     myBucketBudgets,
     peerActiveLeases,
+    ...Array.isArray(obj.reconciliation) ? { reconciliation: obj.reconciliation } : {},
+    ...Array.isArray(obj.pendingGrants) ? { pendingGrants: obj.pendingGrants } : {},
+    ...typeof obj.unreadChatCount === "number" ? { unreadChatCount: obj.unreadChatCount } : {},
     ...typeof obj.activeLocalContextTokens === "number" ? { activeLocalContextTokens: obj.activeLocalContextTokens } : {},
     ...typeof obj.activeLocalCacheHitRatio === "number" ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio } : {}
   };
@@ -9121,14 +11237,14 @@ function resolveNotifiedFilePath(artifactDirectoryPath) {
   if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath.trim().length === 0) {
     return null;
   }
-  return path10.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
+  return path11.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
 }
 function readNotifiedStore(notifiedPath) {
   try {
-    if (!fs10.existsSync(notifiedPath)) {
+    if (!fs12.existsSync(notifiedPath)) {
       return {};
     }
-    const raw = fs10.readFileSync(notifiedPath, "utf8");
+    const raw = fs12.readFileSync(notifiedPath, "utf8");
     if (!raw || raw.length > 64 * 1024) {
       return {};
     }
@@ -9183,30 +11299,37 @@ function filterAndRecordDebouncedBands(params) {
   }
   return newlyTriggered;
 }
-function formatResetCountdownHint(resetAtMs, nowMs) {
-  if (resetAtMs === null || resetAtMs <= nowMs) {
-    return "\u5373\u5C06\u81EA\u52A8\u91CD\u7F6E";
+function formatResetCountdownHint(resetAtMs, nowMs, locale) {
+  if (resetAtMs === null) {
+    return locale === "en" ? "Awaiting reset window" : "\u5373\u5C06\u81EA\u52A8\u91CD\u7F6E";
   }
-  const diffMin = Math.max(1, Math.ceil((resetAtMs - nowMs) / 6e4));
-  if (diffMin < 60) {
-    return `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${diffMin} \u5206\u949F`;
-  }
-  const hours = Math.floor(diffMin / 60);
-  const mins = diffMin % 60;
-  return mins > 0 ? `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${hours} \u5C0F\u65F6 ${mins} \u5206\u949F` : `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${hours} \u5C0F\u65F6`;
+  return formatDualResetTime(resetAtMs, nowMs, locale).combined;
 }
-function buildTerminationMessage(baseMessage, targetBucketId, resetAtMs, nowMs) {
-  const resetHint = formatResetCountdownHint(resetAtMs, nowMs);
-  if (baseMessage && baseMessage.includes("\u51FA\u8DEF")) {
-    return `${baseMessage}\uFF08${resetHint}\uFF09`;
+function wrapParenthetical(text, locale) {
+  return locale === "en" ? ` (${text})` : `\uFF08${text}\uFF09`;
+}
+function buildTerminationMessage(baseMessage, targetBucketId, resetAtMs, nowMs, locale) {
+  const isEn = locale === "en";
+  const bucketLabel = formatBucketTitle2(targetBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  if (baseMessage && (baseMessage.includes("\u51FA\u8DEF") || baseMessage.includes("Options to continue:"))) {
+    return `${baseMessage}${wrapParenthetical(resetHint, locale)}`;
   }
-  const header = baseMessage ?? `\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5728 ${targetBucketId} \u7A97\u53E3\u7684\u5B50\u9884\u7B97\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
+  const header = baseMessage ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u89E6\u9876\u9501\u5B9A \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D ${bucketLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
+  if (isEn) {
+    return `${header}
+
+Choose any option in the Family Quota side panel to continue:
+1. Request a single-window temporary override vote (>50% approval from eligible family members unlocks immediately);
+2. Switch cleanly to a personal non-family account (instant zero-network bypass);
+3. Wait for this window to reset automatically.`;
+  }
   return `${header}
 
 \u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\u5DE5\u4F5C\uFF1A
-1. \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF1B
-2. \u4E00\u952E\u5411\u5BB6\u5EAD\u7BA1\u7406\u5458\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\uFF1B
-3. \u6539\u7528\u5F53\u524D\u4ECD\u6709\u4F59\u91CF\u7684\u5176\u4ED6\u6A21\u578B\u6C60\u6216\u7B49\u5F85\u81EA\u52A8\u91CD\u7F6E\u3002`;
+1. \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8BF4\u660E\u7528\u9014\uFF0C\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u7684\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u540E\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B
+2. \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF1B
+3. \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`;
 }
 function spawnDetachedSyncWorker(req, env, customSpawner) {
   if (customSpawner) {
@@ -9217,8 +11340,8 @@ function spawnDetachedSyncWorker(req, env, customSpawner) {
     return;
   }
   try {
-    const syncScriptPath = path10.resolve(req.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
-    if (!fs10.existsSync(syncScriptPath)) {
+    const syncScriptPath = path11.resolve(req.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
+    if (!fs12.existsSync(syncScriptPath)) {
       return;
     }
     const nodeExe = resolveSafeNodeExecutable({ envOverride: env });
@@ -9271,6 +11394,7 @@ function computeEffectiveRemainingForModel(state, modelName, nowMs) {
     targetBucketId,
     effectiveRemainingPpm,
     officialRemainingPpm,
+    resetAtMs: activeBucket?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null,
     bucketGroup
   };
 }
@@ -9308,14 +11432,17 @@ function handleSessionStart(params) {
       nowMs
     });
     if (fired.has("session_peer_lease")) {
-      const bucketsText = [...new Set(activeHeavyPeerLeases.map((l) => l.bucketId))].join(", ");
+      const locale = state.locale === "en" ? "en" : "zh-CN";
+      const bucketsText = [
+        ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle2(l.bucketId, locale, "full")))
+      ].join(locale === "en" ? ", " : "\u3001");
       return {
         injectSteps: [
           {
             systemMessage: {
               systemMessage: "",
               metadata: {
-                user_markdown: `\u{1F7E0} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 \`${bucketsText}\` \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002`
+                user_markdown: locale === "en" ? `\u{1F7E0} **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or check the [Family Quota Panel](sidecar://agy-family-control/monitor/).` : `\u{1F7E0} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 **${bucketsText}** \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002`
               }
             }
           }
@@ -9341,6 +11468,7 @@ function handlePreInvocation(params) {
   if (decision.action === "allow_silent_bypass") {
     return {};
   }
+  const locale = state.locale === "en" ? "en" : "zh-CN";
   if (decision.action === "block_terminate") {
     if (invocationNum === 0 || invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS && decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE") {
       return {
@@ -9351,7 +11479,8 @@ function handlePreInvocation(params) {
                 decision.userMessage,
                 decision.targetBucketId,
                 decision.resetAtMs,
-                nowMs
+                nowMs,
+                locale
               )
             }
           }
@@ -9366,15 +11495,20 @@ function handlePreInvocation(params) {
   }
   const candidateBands = [];
   if (decision.action === "warn_95_sprint") {
-    candidateBands.push("warn_95");
+    candidateBands.push("warn_l5");
   } else if (decision.action === "warn_80_advisory") {
-    candidateBands.push("warn_80");
+    candidateBands.push("warn_l4");
+  } else if (decision.action === "warn_l3_notice") {
+    candidateBands.push("warn_l3");
   }
   if (decision.peerCollisionLeases.length > 0) {
     candidateBands.push("peer_lease");
   }
-  if (state.economyAutopilotEnabled && decision.shouldInjectEconomySteering) {
-    candidateBands.push("economy_steering");
+  const activeDriftAlert = (state.reconciliation ?? []).find(
+    (r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop"
+  );
+  if (activeDriftAlert) {
+    candidateBands.push("drift_alert");
   }
   const allClearNow = candidateBands.length === 0;
   const newlyTriggered = filterAndRecordDebouncedBands({
@@ -9389,33 +11523,24 @@ function handlePreInvocation(params) {
     return {};
   }
   const markdownSegments = [];
-  if (newlyTriggered.has("warn_95") && decision.userMessage) {
-    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
-    markdownSegments.push(`${decision.userMessage}\uFF08${resetHint}\uFF09`);
-  } else if (newlyTriggered.has("warn_80") && decision.userMessage) {
-    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
-    markdownSegments.push(`${decision.userMessage}\uFF08${resetHint}\uFF09`);
+  if ((newlyTriggered.has("warn_l5") || newlyTriggered.has("warn_l4") || newlyTriggered.has("warn_l3")) && decision.userMessage) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
+    markdownSegments.push(`${decision.userMessage}${wrapParenthetical(resetHint, locale)}`);
   }
   if (newlyTriggered.has("peer_lease")) {
+    const targetLabel = formatBucketTitle2(decision.targetBucketId, locale, "full");
     markdownSegments.push(
-      `\u{1F7E0} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 \`${decision.targetBucketId}\` \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
+      locale === "en" ? `\u{1F7E0} **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.` : `\u{1F7E0} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 **${targetLabel}** \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
     );
   }
-  const systemPromptText = newlyTriggered.has("economy_steering") ? ECONOMY_STEERING_PROMPT : "";
+  if (newlyTriggered.has("drift_alert") && activeDriftAlert) {
+    const driftLabel = formatBucketTitle2(activeDriftAlert.bucketId, locale, "full");
+    markdownSegments.push(
+      locale === "en" ? `\u{1F6A8} **Family Quota Reconciliation Alert (${driftLabel})**: Official usage is **${activeDriftAlert.officialUsedPct.toFixed(1)}%**, while enrolled devices reported **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%** (**${activeDriftAlert.unattributedGapPct.toFixed(1)}%** unattributed gap). Check the web dashboard for investigation.` : `\u{1F6A8} **\u5BB6\u5EAD\u914D\u989D\u9632\u5077\u8DD1\u5BF9\u8D26\u544A\u8B66\uFF08${driftLabel}\uFF09**\uFF1A\u5B98\u65B9\u5B9E\u9645\u5DF2\u8017 **${activeDriftAlert.officialUsedPct.toFixed(1)}%**\uFF0C\u5DF2\u88C5\u8F7D\u63D2\u4EF6\u6210\u5458\u5408\u8BA1\u4E0A\u62A5 **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%**\uFF0C\u5B58\u5728 **${activeDriftAlert.unattributedGapPct.toFixed(1)}%** \u672A\u5F52\u56E0\u6D88\u8017\uFF0C\u7591\u4F3C\u5B58\u5728\u672A\u88C5\u63D2\u4EF6\u6210\u5458\u6216\u62FC\u8F66\u5077\u8DD1\uFF0C\u8BF7\u524D\u5F80\u7F51\u9875\u63A7\u5236\u53F0\u6392\u67E5\uFF01`
+    );
+  }
   const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
   if (!canRenderUserMarkdown) {
-    if (systemPromptText.length > 0) {
-      return {
-        injectSteps: [
-          {
-            systemMessage: {
-              systemMessage: systemPromptText
-            }
-          }
-        ],
-        terminationBehavior: ""
-      };
-    }
     return {};
   }
   if (markdownSegments.length > 0) {
@@ -9423,22 +11548,10 @@ function handlePreInvocation(params) {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: systemPromptText,
+            systemMessage: "",
             metadata: {
               user_markdown: markdownSegments.join("\n\n")
             }
-          }
-        }
-      ],
-      terminationBehavior: ""
-    };
-  }
-  if (systemPromptText.length > 0) {
-    return {
-      injectSteps: [
-        {
-          systemMessage: {
-            systemMessage: systemPromptText
           }
         }
       ],
@@ -9464,17 +11577,20 @@ function handlePreToolUse(params) {
     }
   }
   const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
-  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm } = computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+  const locale = state.locale === "en" ? "en" : "zh-CN";
+  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm, resetAtMs } = computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+  const bucketLabel = formatBucketTitle2(targetBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
   if (state.mode === "restricted_family") {
     return {
       decision: "deny",
-      reason: "\u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F\u3002"
+      reason: locale === "en" ? "This shared family account is restricted (0 quota); subagent/swarm spawning is blocked." : "\u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F\u3002"
     };
   }
   if (state.zeroCreditBurnEnabled && officialRemainingPpm !== null && officialRemainingPpm <= 1e4) {
     return {
       decision: "deny",
-      reason: `\u514D\u8D39\u914D\u989D\u6C60 (${targetBucketId}) \u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62\u6D3E\u751F\u5B50\u4EE3\u7406\u3002`
+      reason: locale === "en" ? `Antigravity free pool (${bucketLabel}) has less than 1% remaining (${resetHint}). Paid AI Credits protection lock engaged; subagent spawning is blocked.` : `Antigravity \u514D\u8D39\u914D\u989D\u6C60\uFF08${bucketLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62\u6D3E\u751F\u5B50\u4EE3\u7406\u3002`
     };
   }
   let fanOutCount = 1;
@@ -9487,25 +11603,13 @@ function handlePreToolUse(params) {
   } else if (toolName === "run_workflow") {
     fanOutCount = 2;
   }
-  const fallbackModel = state.economyTargetModel;
-  const supportsModelArg = toolName === "swarm" || toolName === "invoke_subagent";
-  const fallbackPool = computeEffectiveRemainingForModel(state, fallbackModel, nowMs);
-  const alreadyOnFallback = typeof requestedModel === "string" && requestedModel.toLowerCase() === fallbackModel.toLowerCase();
-  if (supportsModelArg && state.economyAutopilotEnabled && !alreadyOnFallback && effectiveRemainingPpm <= state.economyAutoActivateBelowPpm && fallbackPool.effectiveRemainingPpm > Math.max(25e4, effectiveRemainingPpm)) {
-    return {
-      decision: "allow",
-      overwrite: {
-        model: fallbackModel
-      }
-    };
-  }
   if (effectiveRemainingPpm < 25e4 && (fanOutCount >= 2 || effectiveRemainingPpm < 12e4)) {
     const remPct = (effectiveRemainingPpm / 1e4).toFixed(0);
     const estLow = Math.min(90, Math.max(4, fanOutCount * 4));
     const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
     return {
       decision: "ask",
-      reason: `\u5F53\u524D\u5BB6\u5EAD ${targetBucketId} \u5B50\u9884\u7B97\u4EC5\u5269 ${remPct}%\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
+      reason: locale === "en" ? `\u{1F7E0} [Antigravity Quota Alert] ${bucketLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%\u2013${estHigh}% quota (this plugin never auto-downgrades your model). Continue?` : `\u{1F7E0} [Antigravity \u7528\u91CF\u8B66\u9192] \u5F53\u524D\u5BB6\u5EAD ${bucketLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${remPct}%\uFF08${resetHint}\uFF09\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\uFF08\u63D2\u4EF6\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\u60A8\u7684\u6A21\u578B\uFF09\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
     };
   }
   return { decision: "allow" };
@@ -9539,11 +11643,14 @@ function handlePostInvocation(params) {
     nowMs
   });
   if (decision.action === "block_terminate" && (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" || decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")) {
+    const locale = state.locale === "en" ? "en" : "zh-CN";
+    const bucketLabel = formatBucketTitle2(decision.targetBucketId, locale, "full");
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     return {
       injectSteps: [
         {
           errorMessage: {
-            userMessage: decision.userMessage ?? `\u{1F6D1} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${decision.targetBucketId} \u5B89\u5168\u4E0A\u9650\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
+            userMessage: decision.userMessage ? `${decision.userMessage}${decision.resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : locale === "en" ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${bucketLabel} \u5B89\u5168\u4E0A\u9650\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
           }
         }
       ],
@@ -9575,7 +11682,7 @@ async function executeHookEvent(options) {
   const nowMs = options.nowMs ?? Date.now();
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
   const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
-  const stateFilePath = path10.join(pluginDataDir, "quota-state.json");
+  const stateFilePath = path11.join(pluginDataDir, "quota-state.json");
   const reader = options.readStateFileAsync ?? ((p) => defaultReadStateFileAsync(p, env));
   const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
   const failOpenPayload = defaultPassThroughOutput(initialEventName);
@@ -9736,9 +11843,9 @@ var isDirectCliExecution = (() => {
     return false;
   }
   const normalize = (p) => {
-    let resolved = path10.resolve(p);
+    let resolved = path11.resolve(p);
     try {
-      resolved = fs10.realpathSync(resolved);
+      resolved = fs12.realpathSync(resolved);
     } catch {
     }
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -9752,6 +11859,85 @@ if (isDirectCliExecution) {
 // src/sync-detached.ts
 var WORKER_MAX_LIFETIME_MS = 25e3;
 var LS_RPC_TIMEOUT_MS = 350;
+function resolveWorkerUserHomeDir(env) {
+  return typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os7.homedir();
+}
+function readExistingSnapshotFast(pluginDataDir) {
+  const statePath = path12.join(pluginDataDir, "quota-state.json");
+  if (!fs13.existsSync(statePath)) {
+    return null;
+  }
+  try {
+    return parseQuotaStateSnapshotFast(fs13.readFileSync(statePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function buildWorkerLsOptions(env) {
+  const userHomeDir = resolveWorkerUserHomeDir(env);
+  const appDataDir = typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0;
+  const localAppDataDir = typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0;
+  return {
+    env,
+    userHomeDir,
+    ...appDataDir ? { appDataDir } : {},
+    ...localAppDataDir ? { localAppDataDir } : {},
+    rpcTimeoutMs: LS_RPC_TIMEOUT_MS
+  };
+}
+async function refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs = Date.now()) {
+  try {
+    const lsOpts = buildWorkerLsOptions(env);
+    const conn = await discoverLocalLanguageServer(lsOpts);
+    if (!conn) {
+      return false;
+    }
+    let email = null;
+    let displayName = null;
+    const status = await getUserStatusAndBlindIdentity(conn, {
+      lsOptions: lsOpts,
+      onLocalIdentityResolved: (identity) => {
+        email = identity.email;
+        displayName = identity.displayName;
+      }
+    });
+    if (!status.signedIn || !email) {
+      return false;
+    }
+    const safeToRecord = canRecordQuota({
+      pendingSwitch: false,
+      lsAccountBlindId: status.localIdentityFingerprint,
+      confirmedStorageAccountBlindId: status.storageConfirmedFingerprint
+    });
+    if (!safeToRecord) {
+      return false;
+    }
+    const existing = readExistingSnapshotFast(pluginDataDir);
+    const mode = existing?.mode ?? "local_only";
+    const buckets = await retrieveUserQuotaSummary(conn, { ...lsOpts, nowMs });
+    upsertLocalAccountProfile(
+      path12.join(pluginDataDir, "account-profiles.json"),
+      {
+        email,
+        displayName,
+        planTier: status.credits.userTierName ?? status.credits.userTierId ?? "",
+        isFamilyAccount: mode === "authorized_family" || mode === "restricted_family",
+        mode,
+        needsRelogin: false,
+        buckets: buckets.map((b) => ({
+          bucketId: b.bucketId,
+          window: b.window,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs
+        }))
+      },
+      nowMs
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) {
     return false;
@@ -9774,18 +11960,18 @@ async function discoverLocalLanguageServer2(env) {
       lsVersion: null
     };
   }
-  const home = typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os6.homedir();
-  const daemonDir = path11.join(home, ".gemini", "antigravity", "daemon");
-  if (!fs11.existsSync(daemonDir)) {
+  const home = typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os7.homedir();
+  const daemonDir = path12.join(home, ".gemini", "antigravity", "daemon");
+  if (!fs13.existsSync(daemonDir)) {
     return null;
   }
   let entries = [];
   try {
-    for (const name of fs11.readdirSync(daemonDir)) {
+    for (const name of fs13.readdirSync(daemonDir)) {
       if (!/^hub_\d+\.json$/i.test(name)) continue;
-      const fullPath = path11.join(daemonDir, name);
+      const fullPath = path12.join(daemonDir, name);
       try {
-        const st = fs11.statSync(fullPath);
+        const st = fs13.statSync(fullPath);
         if (st.isFile() && st.size <= 16 * 1024) {
           entries.push({ fullPath, mtimeMs: st.mtimeMs });
         }
@@ -9798,7 +11984,7 @@ async function discoverLocalLanguageServer2(env) {
   entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
   for (const item of entries) {
     try {
-      const parsed = JSON.parse(fs11.readFileSync(item.fullPath, "utf8"));
+      const parsed = JSON.parse(fs13.readFileSync(item.fullPath, "utf8"));
       if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || parsed.httpPort <= 0 || parsed.httpPort > 65535 || typeof parsed.csrfToken !== "string" || !parsed.csrfToken.trim()) {
         continue;
       }
@@ -9826,16 +12012,9 @@ async function discoverLocalLanguageServer2(env) {
 async function defaultLoadCoreRuntime() {
   return { runDetachedSync };
 }
-async function runFallbackLocalQuotaRefresh(pluginDataDir, env) {
-  const statePath = path11.join(pluginDataDir, "quota-state.json");
-  let existing = null;
-  if (fs11.existsSync(statePath)) {
-    try {
-      existing = parseQuotaStateSnapshotFast(fs11.readFileSync(statePath, "utf8"));
-    } catch {
-      existing = null;
-    }
-  }
+async function runFallbackLocalQuotaRefresh(pluginDataDir, env, conversationId) {
+  const statePath = path12.join(pluginDataDir, "quota-state.json");
+  const existing = readExistingSnapshotFast(pluginDataDir);
   if (existing?.mode === "personal_bypass") {
     return { mode: "fallback_bypass_skip" };
   }
@@ -9881,7 +12060,7 @@ async function runFallbackLocalQuotaRefresh(pluginDataDir, env) {
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
     zeroCreditBurnEnabled: true,
-    economyAutopilotEnabled: true,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: 15e4,
     economyTargetModel: "gemini-2.5-pro",
     swarmPreflightMinRemainingPpm: 2e5,
@@ -9889,12 +12068,29 @@ async function runFallbackLocalQuotaRefresh(pluginDataDir, env) {
     sprintWarn95Ppm: 95e4,
     hardBlock100Ppm: 1e6,
     runawayLoopHardCapPpm: 105e4,
+    composerHudEnabled: true,
+    composerLocalStatsEnabled: true,
+    composerCoexistCompact: true,
+    sidebarAccountSwitcherEnabled: true,
+    votePopupEnabled: true,
     credits: null,
     buckets,
     myBucketBudgets: [],
     peerActiveLeases: []
   };
   atomicWriteFileSync2(statePath, JSON.stringify(nextSnapshot, null, 2));
+  try {
+    const telemetry = collectLocalSessionTelemetry({
+      conversationId: conversationId ?? null,
+      userHomeDir: resolveWorkerUserHomeDir(env),
+      nowMs
+    });
+    if (telemetry) {
+      saveLocalSessionTelemetry(pluginDataDir, telemetry);
+    }
+  } catch {
+  }
+  await refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs);
   return { mode: "fallback_ls_updated" };
 }
 async function executeDetachedSyncWorker(options = {}) {
@@ -9905,19 +12101,148 @@ async function executeDetachedSyncWorker(options = {}) {
     const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
     const coreMod = await loader();
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
+      const userHomeDir = resolveWorkerUserHomeDir(env);
+      const appDataDir = typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0;
       await coreMod.runDetachedSync({
         pluginDataDir,
         ...localAppDataDir ? { localAppDataDir } : {},
+        ...userHomeDir !== os7.homedir() ? { userHomeDir } : {},
+        ...appDataDir ? { appDataDir } : {},
         ...options.transcriptPath ? { transcriptPath: options.transcriptPath } : {},
         ...options.conversationId ? { conversationId: options.conversationId } : {}
       });
       return { delegatedToCore: true, status: "core_sync_completed" };
     }
-    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env);
+    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env, options.conversationId);
     return { delegatedToCore: false, status: fb.mode };
   } catch {
     return { delegatedToCore: false, status: "swallowed_error" };
   }
+}
+async function executeDetachedAction(actionArgs, env = process.env) {
+  const action = (actionArgs[0] ?? "").trim();
+  const pluginDataDir = resolveHookPluginDataDir(env);
+  const userHomeDir = resolveWorkerUserHomeDir(env);
+  const appDataDir = typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0;
+  const localAppDataDir = typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0;
+  const profilesPath = path12.join(pluginDataDir, "account-profiles.json");
+  if (action === "refresh-telemetry") {
+    const conversationId = (actionArgs[1] ?? "").trim() || null;
+    const nowMs = Date.now();
+    const telemetry = collectLocalSessionTelemetry({
+      conversationId,
+      userHomeDir,
+      nowMs
+    });
+    if (telemetry) {
+      saveLocalSessionTelemetry(pluginDataDir, telemetry);
+    }
+    const profileUpdated = await refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs);
+    return {
+      ok: Boolean(telemetry),
+      conversationCount: telemetry?.byConversation ? Object.keys(telemetry.byConversation).length : 0,
+      profileUpdated
+    };
+  }
+  if (action === "switch-preflight") {
+    const lsOpts = buildWorkerLsOptions(env);
+    const conn = await discoverLocalLanguageServer(lsOpts);
+    const existing = readExistingSnapshotFast(pluginDataDir);
+    const locale = existing?.locale === "en" ? "en" : "zh-CN";
+    const result = await checkWindowsAccountSwitchSafety({
+      conn,
+      lsOptions: lsOpts,
+      peerActiveLeases: existing?.peerActiveLeases,
+      locale
+    });
+    const payload = { ...result, checkedAtMs: Date.now() };
+    atomicWriteFileSync2(
+      path12.join(pluginDataDir, "switch-preflight.json"),
+      JSON.stringify(payload, null, 2)
+    );
+    return { ok: true, ...payload };
+  }
+  if (action === "set-account-alias") {
+    const profileKey = (actionArgs[1] ?? "").trim();
+    if (!profileKey) {
+      return { ok: false, error: "profileKey is required" };
+    }
+    const alias = actionArgs.slice(2).join(" ");
+    const store = setLocalAccountAlias(profilesPath, profileKey, alias);
+    return {
+      ok: true,
+      profileKey: profileKey.toLowerCase(),
+      activeProfileKey: store.activeProfileKey,
+      count: store.profiles.length
+    };
+  }
+  if (action === "remove-account-profile") {
+    const profileKey = (actionArgs[1] ?? "").trim();
+    if (!profileKey) {
+      return { ok: false, error: "profileKey is required" };
+    }
+    const force = actionArgs[2] === "--force";
+    const store = removeLocalAccountProfile(profilesPath, profileKey, { force });
+    return {
+      ok: true,
+      profileKey: profileKey.toLowerCase(),
+      activeProfileKey: store.activeProfileKey,
+      count: store.profiles.length
+    };
+  }
+  if (action === "vote-grant") {
+    const grantId = actionArgs[1] ?? "";
+    const vote = actionArgs[2] === "reject" ? "reject" : "approve";
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env
+    });
+    try {
+      return await runtime.voteOnGrant({ grantId, vote });
+    } finally {
+      runtime.close();
+    }
+  }
+  if (action === "request-grant") {
+    const bucketId = actionArgs[1] ?? "3p-5h";
+    const extraPpm = Number.parseInt(actionArgs[2] ?? "200000", 10) || 2e5;
+    const reason = actionArgs[3] ? actionArgs.slice(3).join(" ").slice(0, 200) : void 0;
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env
+    });
+    try {
+      return await runtime.requestQuotaOverride({ bucketId, extraPpm, reason });
+    } finally {
+      runtime.close();
+    }
+  }
+  if (action === "list-grants") {
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env
+    });
+    try {
+      const grants = await runtime.listGrantsDecrypted();
+      atomicWriteFileSync2(
+        path12.join(pluginDataDir, "local-grants-view.json"),
+        JSON.stringify({ updatedAtMs: Date.now(), grants }, null, 2)
+      );
+      return { ok: true, count: grants.length };
+    } finally {
+      runtime.close();
+    }
+  }
+  return { ok: false, error: `unknown_action:${action}` };
 }
 var isDirectCliExecution2 = (() => {
   const entryArg = process.argv[1];
@@ -9925,9 +12250,9 @@ var isDirectCliExecution2 = (() => {
     return false;
   }
   const normalize = (p) => {
-    let resolved = path11.resolve(p);
+    let resolved = path12.resolve(p);
     try {
-      resolved = fs11.realpathSync(resolved);
+      resolved = fs13.realpathSync(resolved);
     } catch {
     }
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -9939,18 +12264,31 @@ if (isDirectCliExecution2) {
     process.exit(0);
   }, WORKER_MAX_LIFETIME_MS);
   safetyTimer.unref?.();
-  const transcriptPath = process.argv[2] ?? "";
-  const conversationId = process.argv[3] ?? "";
+  const arg2 = process.argv[2] ?? "";
   try {
-    await executeDetachedSyncWorker({
-      transcriptPath: transcriptPath || void 0,
-      conversationId: conversationId || void 0
-    });
+    if (arg2 === "--action") {
+      const result = await executeDetachedAction(process.argv.slice(3), process.env);
+      process.stdout.write(JSON.stringify(result) + "\n");
+    } else {
+      const transcriptPath = arg2;
+      const conversationId = process.argv[3] ?? "";
+      await executeDetachedSyncWorker({
+        transcriptPath: transcriptPath || void 0,
+        conversationId: conversationId || void 0
+      });
+    }
+  } catch (err) {
+    if (arg2 === "--action") {
+      process.stdout.write(
+        JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "action_failed" }) + "\n"
+      );
+    }
   } finally {
     clearTimeout(safetyTimer);
     process.exitCode = 0;
   }
 }
 export {
+  executeDetachedAction,
   executeDetachedSyncWorker
 };

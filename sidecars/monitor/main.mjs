@@ -14,8 +14,10 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { startComposerHudBridge } from './composer-hud-bridge.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
@@ -83,12 +85,69 @@ export function resolveQuotaStatePath(options = {}) {
   return join(resolvePluginDataDir(options), 'quota-state.json');
 }
 
-function readStoredConfigLocale(statePath) {
+function readStoredConfig(statePath) {
   try {
     const configPath = join(dirname(statePath), 'config.json');
-    if (!existsSync(configPath)) return null;
+    if (!existsSync(configPath)) return {};
     const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
-    return normalizeLocale(parsed?.locale);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readStoredConfigLocale(statePath) {
+  return normalizeLocale(readStoredConfig(statePath)?.locale);
+}
+
+const HUD_SETTING_KEYS = [
+  'composerHudEnabled',
+  'composerLocalStatsEnabled',
+  'composerCoexistCompact',
+  'sidebarAccountSwitcherEnabled',
+  'votePopupEnabled',
+];
+
+function readHudSettings(statePath, parsedState = null) {
+  const cfg = readStoredConfig(statePath);
+  const pick = (key) => {
+    if (typeof cfg?.[key] === 'boolean') return cfg[key];
+    if (typeof parsedState?.[key] === 'boolean') return parsedState[key];
+    return true;
+  };
+  return {
+    composerHudEnabled: pick('composerHudEnabled'),
+    composerLocalStatsEnabled: pick('composerLocalStatsEnabled'),
+    composerCoexistCompact: pick('composerCoexistCompact'),
+    sidebarAccountSwitcherEnabled: pick('sidebarAccountSwitcherEnabled'),
+    votePopupEnabled: pick('votePopupEnabled'),
+  };
+}
+
+function persistSettingsPatch(statePath, patch) {
+  if (!patch || typeof patch !== 'object') return;
+  const dir = dirname(statePath);
+  const configPath = join(dir, 'config.json');
+  for (const key of HUD_SETTING_KEYS) {
+    if (typeof patch[key] === 'boolean') {
+      if (!existsSync(configPath)) {
+        try {
+          writeFileSync(configPath, JSON.stringify({ [key]: patch[key] }, null, 2), 'utf8');
+        } catch {
+          // Ignore
+        }
+      } else {
+        atomicPatchJsonField(configPath, key, patch[key]);
+      }
+      atomicPatchJsonField(statePath, key, patch[key]);
+    }
+  }
+}
+
+function readLocalJsonSafe(filePath) {
+  if (!existsSync(filePath)) return null;
+  try {
+    return JSON.parse(readFileSync(filePath, 'utf8'));
   } catch {
     return null;
   }
@@ -174,6 +233,8 @@ function normalizeBuckets(rawState, nowMs) {
   for (const item of rawBuckets) {
     if (!item || typeof item !== 'object') continue;
     const bucketId = typeof item.bucketId === 'string' && item.bucketId.trim() ? item.bucketId.trim() : 'unknown';
+    // v2.0 strictly tracks Antigravity buckets only — never Flow credits
+    if (bucketId.toLowerCase().includes('flow')) continue;
     const remainingPercent = extractPercent(item);
     if (remainingPercent === null) continue;
     const resetAtMs = normalizeResetMs(item);
@@ -254,8 +315,8 @@ export function readQuotaStateSummary({
       primaryBucketId: null,
       primaryPercent: null,
       peerLeaseCount: 0,
-      aiCreditsPrompt: null,
-      aiCreditsFlow: null,
+      reconciliationAlert: false,
+      settings: readHudSettings(statePath),
       updatedAtMs: null,
       buckets: [],
     };
@@ -267,6 +328,7 @@ export function readQuotaStateSummary({
     const parsed = JSON.parse(rawText);
     const resolvedLocale =
       normalizeLocale(locale) || normalizeLocale(parsed?.locale) || configLocale || DEFAULT_LOCALE;
+    const settings = readHudSettings(statePath, parsed);
 
     const personalBypass = Boolean(
       parsed?.personalBypass === true ||
@@ -284,8 +346,8 @@ export function readQuotaStateSummary({
         primaryBucketId: null,
         primaryPercent: null,
         peerLeaseCount: 0,
-        aiCreditsPrompt: null,
-        aiCreditsFlow: null,
+        reconciliationAlert: false,
+        settings,
         updatedAtMs: typeof parsed?.updatedAtMs === 'number' ? parsed.updatedAtMs : null,
         buckets: [],
       };
@@ -317,16 +379,9 @@ export function readQuotaStateSummary({
       ? parsed.peerActiveLeases.filter((l) => l && (typeof l.expiresAtMs !== 'number' || l.expiresAtMs > nowMs))
       : [];
 
-    const creditsObj =
-      parsed?.credits && typeof parsed.credits === 'object'
-        ? parsed.credits
-        : parsed?.aiCredits && typeof parsed.aiCredits === 'object'
-          ? parsed.aiCredits
-          : parsed;
-    const aiCreditsPrompt =
-      typeof creditsObj?.availablePromptCredits === 'number' ? creditsObj.availablePromptCredits : null;
-    const aiCreditsFlow =
-      typeof creditsObj?.availableFlowCredits === 'number' ? creditsObj.availableFlowCredits : null;
+    const reconciliationAlert = Array.isArray(parsed?.reconciliation)
+      ? parsed.reconciliation.some((r) => r && (r.status === 'alert_unattributed' || r.status === 'alert_ghost_drop'))
+      : false;
 
     const updatedAtMs =
       typeof parsed?.updatedAtMs === 'number'
@@ -350,8 +405,8 @@ export function readQuotaStateSummary({
       primaryBucketId: primaryBucket ? primaryBucket.bucketId : null,
       primaryPercent: primaryBucket ? primaryBucket.remainingPercent : null,
       peerLeaseCount: peerLeases.length,
-      aiCreditsPrompt,
-      aiCreditsFlow,
+      reconciliationAlert,
+      settings,
       updatedAtMs,
       buckets,
     };
@@ -366,8 +421,8 @@ export function readQuotaStateSummary({
       primaryBucketId: null,
       primaryPercent: null,
       peerLeaseCount: 0,
-      aiCreditsPrompt: null,
-      aiCreditsFlow: null,
+      reconciliationAlert: false,
+      settings: readHudSettings(statePath),
       updatedAtMs: null,
       buckets: [],
     };
@@ -437,21 +492,61 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
   <script src="/preload.js"></script>
   <style>
     :root {
-      color-scheme: light dark;
+      color-scheme: dark light;
+      --si-ground: #0C0E12;
+      --si-surface: #13161C;
+      --si-elevated: #1A1E26;
+      --si-well: #0D1015;
+      --si-border: rgba(255, 255, 255, 0.09);
+      --si-border-strong: rgba(255, 255, 255, 0.18);
+      --si-inset: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+      --si-ink: #EEF1F6;
+      --si-ink-2: #A4AEBE;
+      --si-ink-meta: #8B95A6;
+      --si-accent: #2DD4BF;
+      --si-accent-dim: rgba(45, 212, 191, 0.12);
+      --si-accent-border: rgba(45, 212, 191, 0.36);
+      --si-tick-off: rgba(255, 255, 255, 0.09);
+      --si-l1: #10B981;
+      --si-l2: #0EA5E9;
+      --si-l3: #EAB308;
+      --si-l4: #F97316;
+      --si-l5: #EF4444;
+      --si-l6: #BE123C;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --si-ground: #F2F4F7;
+        --si-surface: #FFFFFF;
+        --si-elevated: #E8ECF2;
+        --si-well: #F6F8FA;
+        --si-border: rgba(15, 23, 42, 0.11);
+        --si-border-strong: rgba(15, 23, 42, 0.22);
+        --si-inset: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+        --si-ink: #11151C;
+        --si-ink-2: #475161;
+        --si-ink-meta: #606B7D;
+        --si-accent: #0D9488;
+        --si-accent-dim: rgba(13, 148, 136, 0.10);
+        --si-accent-border: rgba(13, 148, 136, 0.34);
+        --si-tick-off: rgba(15, 23, 42, 0.11);
+      }
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body {
       margin: 0;
-      padding: 14px;
-      background: var(--background, var(--color-background-primary, #fafafa));
-      color: var(--foreground, var(--color-text-primary, #1f2328));
-      font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", Roboto, sans-serif;
+      padding: 12px;
+      background: var(--si-ground);
+      color: var(--si-ink);
+      font: 13px/1.48 "PingFang SC", "Microsoft YaHei UI", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
     .panel {
-      border: 1px solid var(--border, var(--color-border-primary, rgba(127, 127, 127, 0.24)));
-      background: var(--card, var(--color-background-secondary, rgba(127, 127, 127, 0.05)));
-      border-radius: 12px;
+      border: 1px solid var(--si-border);
+      background: var(--si-surface);
+      box-shadow: var(--si-inset);
+      border-radius: 10px;
       padding: 14px;
       display: flex;
       flex-direction: column;
@@ -462,6 +557,8 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--si-border);
     }
     .title-wrap {
       display: flex;
@@ -476,48 +573,78 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       flex-shrink: 0;
     }
     .dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
-      background: #10b981;
+      background: var(--si-l1);
       flex-shrink: 0;
     }
-    .dot[data-level="warn"] { background: #f59e0b; }
-    .dot[data-level="crit"] { background: #ef4444; }
-    .dot[data-level="idle"] { background: #64748b; }
+    .dot[data-level="l1"] { background: var(--si-l1); }
+    .dot[data-level="l2"] { background: var(--si-l2); }
+    .dot[data-level="l3"] { background: var(--si-l3); }
+    .dot[data-level="l4"] { background: var(--si-l4); }
+    .dot[data-level="l5"] { background: var(--si-l5); }
+    .dot[data-level="l6"] { background: var(--si-l6); }
+    .dot[data-level="idle"] { background: #64748B; }
     h1 {
       margin: 0;
-      font-size: 13px;
+      font-size: 13.5px;
       font-weight: 600;
+      letter-spacing: -0.015em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .pill {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
-      color: var(--muted-foreground, #64748b);
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 0 7px;
+      border-radius: 4px;
+      border: 1px solid var(--si-border);
+      background: var(--si-well);
+      color: var(--si-ink-2);
       white-space: nowrap;
+    }
+    .pill[data-tone="family"] {
+      border-color: var(--si-accent-border);
+      background: var(--si-accent-dim);
+      color: var(--si-accent);
+    }
+    .pill[data-tone="warn"] {
+      border-color: rgba(249, 115, 22, 0.38);
+      background: rgba(249, 115, 22, 0.12);
+      color: #F97316;
     }
     .lang-btn {
       appearance: none;
-      border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
-      background: rgba(127, 127, 127, 0.1);
-      color: var(--foreground, var(--color-text-primary, #1f2328));
-      border-radius: 999px;
-      padding: 2px 8px;
+      height: 22px;
+      border: 1px solid var(--si-border-strong);
+      background: var(--si-elevated);
+      color: var(--si-ink);
+      border-radius: 4px;
+      padding: 0 8px;
       font: inherit;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: background 120ms ease;
+      transition: border-color 120ms ease, background 120ms ease;
     }
     .lang-btn:hover {
-      background: rgba(127, 127, 127, 0.2);
+      border-color: var(--si-accent-border);
+      color: var(--si-accent);
+    }
+    .hero-well {
+      background: var(--si-well);
+      border: 1px solid var(--si-border);
+      border-radius: 8px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
     .hero-battery {
       display: flex;
@@ -526,68 +653,162 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       gap: 8px;
     }
     .hero-pct {
-      font-size: 24px;
+      font-size: 26px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
-      letter-spacing: -0.02em;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+    .hero-tier {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--si-border);
+      background: var(--si-surface);
+      color: var(--si-ink-2);
     }
     .hero-sub {
-      font-size: 11.5px;
-      color: var(--muted-foreground, #64748b);
-      text-align: right;
+      font-size: 12px;
+      color: var(--si-ink-2);
+    }
+    .hero-note {
+      font-size: 12px;
+      color: var(--si-ink-meta);
     }
     .bucket-list {
       display: flex;
       flex-direction: column;
-      gap: 9px;
+      gap: 8px;
     }
-    .bucket-row {
+    .bucket-card {
+      background: var(--si-well);
+      border: 1px solid var(--si-border);
+      border-radius: 6px;
+      padding: 9px 10px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
-    }
-    .bucket-meta {
-      display: flex;
-      justify-content: space-between;
       gap: 6px;
-      font-size: 11.5px;
-      font-variant-numeric: tabular-nums;
+    }
+    .bucket-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
     }
     .bucket-name {
-      font-weight: 500;
-    }
-    .bucket-reset {
-      color: var(--muted-foreground, #64748b);
+      font-weight: 600;
+      color: var(--si-ink);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .bar-track {
+    .bucket-tier-tag {
+      font-size: 12px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .tick-track {
+      display: grid;
+      grid-template-columns: repeat(16, minmax(0, 1fr));
+      gap: 2.5px;
+      padding: 2.5px;
+      border-radius: 4px;
+      background: var(--si-surface);
+      border: 1px solid var(--si-border);
+    }
+    .tick-seg {
       height: 7px;
-      border-radius: 999px;
-      background: rgba(127, 127, 127, 0.18);
+      border-radius: 1.5px;
+      background: var(--si-tick-off);
+    }
+    .tick-seg.on[data-level="l1"] { background: var(--si-l1); }
+    .tick-seg.on[data-level="l2"] { background: var(--si-l2); }
+    .tick-seg.on[data-level="l3"] { background: var(--si-l3); }
+    .tick-seg.on[data-level="l4"] { background: var(--si-l4); }
+    .tick-seg.on[data-level="l5"] { background: var(--si-l5); }
+    .tick-seg.on[data-level="l6"] { background: var(--si-l6); }
+    .bucket-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--si-ink-meta);
+    }
+    .bucket-usage {
+      color: var(--si-ink-2);
+      white-space: nowrap;
+    }
+    .bucket-reset {
+      text-align: right;
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: #10b981;
-      transition: width 180ms ease;
+    .hud-toggles {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      border-top: 1px solid var(--si-border);
+      padding-top: 10px;
+      font-size: 12px;
     }
-    .bar-fill[data-level="warn"] { background: #f59e0b; }
-    .bar-fill[data-level="crit"] { background: #ef4444; }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--si-ink-2);
+      cursor: pointer;
+    }
+    .toggle-row:hover { color: var(--si-ink); }
+    .toggle-row input {
+      accent-color: var(--si-accent);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
     .flags {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      font-size: 11px;
-      color: var(--muted-foreground, #64748b);
-      border-top: 1px solid var(--border, rgba(127, 127, 127, 0.18));
+      font-size: 12px;
+      color: var(--si-ink-meta);
+      border-top: 1px solid var(--si-border);
       padding-top: 10px;
     }
     .flag-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       padding: 2px 7px;
-      border-radius: 6px;
-      background: rgba(127, 127, 127, 0.1);
+      border-radius: 4px;
+      border: 1px solid var(--si-border);
+      background: var(--si-well);
+      color: var(--si-ink-2);
     }
+    .flag-item.alert {
+      border-color: rgba(239, 68, 68, 0.4);
+      background: rgba(239, 68, 68, 0.12);
+      color: #EF4444;
+    }
+    .flag-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--si-accent);
+      flex-shrink: 0;
+    }
+    .flag-item.alert .flag-dot { background: #EF4444; }
   </style>
 </head>
 <body>
@@ -603,18 +824,54 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       </div>
     </div>
 
-    <div class="hero-battery">
-      <span class="hero-pct" id="hero-pct">--%</span>
+    <div class="hero-well">
+      <div class="hero-battery">
+        <span class="hero-pct" id="hero-pct">--%</span>
+        <span class="hero-tier" id="hero-tier" hidden></span>
+      </div>
       <span class="hero-sub" id="hero-sub">${isEn ? 'Waiting for local quota snapshot' : '等待本地配额快照就绪'}</span>
+      <span class="hero-note" id="hero-note">${isEn ? 'Excludes Flow credits / No auto-downgrade' : '不含 Flow 积分 / 不自动降档'}</span>
     </div>
 
     <div class="bucket-list" id="bucket-list"></div>
+
+    <div class="hud-toggles" id="hud-toggles">
+      <label class="toggle-row">
+        <span id="lbl-hud">${isEn ? 'Composer Input Quota HUD' : '输入框 6 档配额显示'}</span>
+        <input type="checkbox" id="chk-hud" checked />
+      </label>
+      <label class="toggle-row">
+        <span id="lbl-coexist">${isEn ? 'Compact When Coexisting with Powertools' : '与 agy-powertools 共存时精简显示'}</span>
+        <input type="checkbox" id="chk-coexist" checked />
+      </label>
+      <label class="toggle-row">
+        <span id="lbl-local-stats">${isEn ? 'Local Context & Speed (Never Uploaded)' : '本地上下文与速率（绝不上传）'}</span>
+        <input type="checkbox" id="chk-local-stats" checked />
+      </label>
+      <label class="toggle-row">
+        <span id="lbl-sidebar-switcher">${isEn ? 'Sidebar Floating Account Switcher' : '左下角悬浮账号切换入口'}</span>
+        <input type="checkbox" id="chk-sidebar-switcher" checked />
+      </label>
+      <label class="toggle-row">
+        <span id="lbl-vote-popup">${isEn ? 'Majority-Vote Override Popup' : '家庭提额表决弹窗提醒'}</span>
+        <input type="checkbox" id="chk-vote-popup" checked />
+      </label>
+    </div>
 
     <div class="flags" id="flags-box"></div>
   </section>
 
   <script>
     (function () {
+      const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const TIER_META = {
+        l1: { code: 'L1', color: '#10B981', zh: '充裕', en: 'Plenty' },
+        l2: { code: 'L2', color: '#0EA5E9', zh: '平稳', en: 'Steady' },
+        l3: { code: 'L3', color: '#EAB308', zh: '注意', en: 'Notice' },
+        l4: { code: 'L4', color: '#F97316', zh: '警醒', en: 'Warning' },
+        l5: { code: 'L5', color: '#EF4444', zh: '临界', en: 'Critical' },
+        l6: { code: 'L6', color: '#BE123C', zh: '已锁定', en: 'Locked' }
+      };
       const COPY = {
         'zh-CN': {
           docTitle: '家庭配额',
@@ -623,34 +880,47 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           toggleTitle: 'Switch to English (切换为英文)',
           modeStandby: '本地待机',
           modeBypass: '私人号直通',
-          modeFamily: '家庭加密协同',
+          modeFamily: '家庭协同',
           modeRestricted: '受限零配额',
-          modeLocal: '纯本地离线',
+          modeLocal: '本地离线',
           heroBypassVal: '直通',
           heroBypassSub: '私人非家庭号物理断连 · 零采集 · 零同步',
           heroStandbySub: '本地配额快照尚未生成',
-          heroPrimaryPrefix: '当前主控窗口：',
-          heroAllHealthy: '全部配额窗口状态健康',
-          untouched: '未使用 (满额)',
-          resetDue: '即将重置',
+          heroPrimaryPrefix: '当前主控：',
+          heroAllHealthy: '全部 Antigravity 配额窗口状态正常',
+          heroNote: '不含 Flow 积分 / 不自动降档',
+          usageFmt: function (rem, used, est) { return '余 ' + (est ? '≈' : '') + rem + '% / 用 ' + used + '%'; },
+          untouched: '满额未使用',
+          resetDue: '已到重置点',
           likelyReset: '预计已重置',
-          minToReset: function (m) { return m + ' 分钟后重置'; },
-          hourMin: function (h, m) { return h + '小时 ' + m + '分'; },
-          dayHour: function (d, h) { return d + '天 ' + h + '小时'; },
+          todayPrefix: '今日 ',
+          tomorrowPrefix: '次日 ',
+          dateFmt: function (m, d, hm) { return m + '月' + d + '日 ' + hm; },
+          minToReset: function (m) { return m + '分钟后'; },
+          hourMin: function (h, m) { return h + '小时 ' + m + '分后'; },
+          dayHour: function (d, h) { return d + '天 ' + h + '小时后'; },
           flagDisconnected: '云同步已物理断开',
           flagZeroPolling: '零外网轮询',
           flagCreditsLocked: '付费积分防扣硬锁已触发',
-          flagCreditsReady: '零付费积分保护已就绪',
+          flagCreditsReady: '6 档色标守护中（不自动降档）',
           flagPeerLeases: function (n) { return n + ' 个同伴重型租约运行中'; },
-          flagPromptCredits: function (n) { return '可用提示积分：' + n; },
-          flagFlowCredits: function (n) { return '工作流积分：' + n; },
+          flagDriftAlert: '检测到未上报用量差额（请核对 6 席矩阵）',
+          lblHud: '输入框 6 档配额显示',
+          lblCoexist: '与 agy-powertools 共存时精简显示',
+          lblLocalStats: '本地上下文与速率（绝不上传）',
+          lblSidebarSwitcher: '左下角悬浮账号切换入口',
+          lblVotePopup: '家庭提额表决弹窗提醒',
+          genericPool: 'Antigravity 配额池',
+          thirdPartyPrefix: '第三方模型 ',
+          win5hSuffix: '（5小时限额）',
+          winWeeklySuffix: '（周限额，7天滚动）',
           bucketNames: {
-            '3p-5h': 'Claude / GPT (5小时)',
-            '3p-weekly': 'Claude / GPT (7天周池)',
-            'gemini-5h': 'Gemini 模型池 (5小时)',
-            'gemini-weekly': 'Gemini 模型池 (7天周池)',
-            'argon-5h': 'Argon 专项池 (5小时)',
-            'argon-weekly': 'Argon 专项池 (7天周池)'
+            '3p-5h': 'Claude / GPT 第三方模型（5小时限额）',
+            '3p-weekly': 'Claude / GPT 第三方模型（周限额，7天滚动）',
+            'gemini-5h': 'Gemini 模型（5小时限额）',
+            'gemini-weekly': 'Gemini 模型（周限额，7天滚动）',
+            'argon-5h': '前沿实验模型（5小时限额）',
+            'argon-weekly': '前沿实验模型（周限额，7天滚动）'
           }
         },
         'en': {
@@ -658,39 +928,101 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           panelTitle: 'Family Quota Monitor',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
-          modeStandby: 'Local Standby',
+          modeStandby: 'Standby',
           modeBypass: 'Personal Bypass',
           modeFamily: 'Family E2EE',
           modeRestricted: 'Restricted (0%)',
-          modeLocal: 'Local Air-Gapped',
+          modeLocal: 'Local Offline',
           heroBypassVal: 'Bypass',
-          heroBypassSub: 'Air-gapped personal account · zero collection & zero sync',
-          heroStandbySub: 'Local quota-state.json not generated yet',
-          heroPrimaryPrefix: 'Primary window: ',
-          heroAllHealthy: 'All tracked windows healthy',
-          untouched: 'Untouched',
+          heroBypassSub: 'Air-gapped personal account · 0 bytes collected or synced',
+          heroStandbySub: 'Local quota snapshot not generated yet',
+          heroPrimaryPrefix: 'Primary: ',
+          heroAllHealthy: 'All Antigravity quota windows healthy',
+          heroNote: 'Excludes Flow credits / No auto-downgrade',
+          usageFmt: function (rem, used, est) { return (est ? '≈' : '') + rem + '% left / ' + used + '% used'; },
+          untouched: 'Untouched (full)',
           resetDue: 'Reset due',
           likelyReset: 'Likely reset',
-          minToReset: function (m) { return m + 'm to reset'; },
+          todayPrefix: 'Today ',
+          tomorrowPrefix: 'Tomorrow ',
+          dateFmt: function (m, d, hm) { return MONTHS_EN[m - 1] + ' ' + d + ' ' + hm; },
+          minToReset: function (m) { return m + 'm'; },
           hourMin: function (h, m) { return h + 'h ' + m + 'm'; },
           dayHour: function (d, h) { return d + 'd ' + h + 'h'; },
           flagDisconnected: 'Cloud Sync Disconnected',
           flagZeroPolling: 'Zero External Polling',
           flagCreditsLocked: 'AI Credits Hard-Lock Active',
-          flagCreditsReady: 'Zero-Credit-Burn Ready',
+          flagCreditsReady: '6-Tier Guard Active (No Auto-Downgrade)',
           flagPeerLeases: function (n) { return n + ' Peer Lease(s) Active'; },
-          flagPromptCredits: function (n) { return 'Prompt Credits: ' + n; },
-          flagFlowCredits: function (n) { return 'Flow Credits: ' + n; },
+          flagDriftAlert: 'Unattributed pool gap detected',
+          lblHud: 'Composer Input Quota HUD',
+          lblCoexist: 'Compact When Coexisting with Powertools',
+          lblLocalStats: 'Local Context & Speed (Never Uploaded)',
+          lblSidebarSwitcher: 'Sidebar Floating Account Switcher',
+          lblVotePopup: 'Majority-Vote Override Popup',
+          genericPool: 'Antigravity Quota Pool',
+          thirdPartyPrefix: 'Third-Party ',
+          win5hSuffix: ' (5-Hour Limit)',
+          winWeeklySuffix: ' (Weekly Limit, 7d)',
           bucketNames: {
-            '3p-5h': 'Claude & GPT (5h)',
-            '3p-weekly': 'Claude & GPT (7d)',
-            'gemini-5h': 'Gemini Pool (5h)',
-            'gemini-weekly': 'Gemini Pool (7d)',
-            'argon-5h': 'Argon Pool (5h)',
-            'argon-weekly': 'Argon Pool (7d)'
+            '3p-5h': 'Claude / GPT · 5-Hour Limit',
+            '3p-weekly': 'Claude / GPT · Weekly Limit (7d Rolling)',
+            'gemini-5h': 'Gemini · 5-Hour Limit',
+            'gemini-weekly': 'Gemini · Weekly Limit (7d Rolling)',
+            'argon-5h': 'Frontier Lab · 5-Hour Limit',
+            'argon-weekly': 'Frontier Lab · Weekly Limit (7d Rolling)'
           }
         }
       };
+
+      function pad2(n) {
+        return n < 10 ? '0' + n : String(n);
+      }
+
+      function formatBucketLabel(bucketId, t) {
+        const key = String(bucketId || '').trim().toLowerCase();
+        if (t.bucketNames[key]) return t.bucketNames[key];
+        const isWeekly = key.endsWith('-weekly') || key.endsWith('-7d');
+        const is5h = key.endsWith('-5h');
+        const cleaned = key
+          .replace(/^3p[-_]?/, t.thirdPartyPrefix)
+          .replace(/-(5h|weekly|7d)$/, '')
+          .trim();
+        const base = cleaned || t.genericPool;
+        if (isWeekly) return base + t.winWeeklySuffix;
+        if (is5h) return base + t.win5hSuffix;
+        return base;
+      }
+
+      function formatExactClock(resetAtMs, nowMs, t) {
+        const target = new Date(resetAtMs);
+        const now = new Date(nowMs);
+        const hm = pad2(target.getHours()) + ':' + pad2(target.getMinutes());
+        const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const startTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+        const dayDiff = Math.round((startTarget - startToday) / 86400000);
+        if (dayDiff === 0) return t.todayPrefix + hm;
+        if (dayDiff === 1) return t.tomorrowPrefix + hm;
+        return t.dateFmt(target.getMonth() + 1, target.getDate(), hm);
+      }
+
+      function formatDualReset(resetAtMs, likelyReset, t) {
+        if (typeof resetAtMs !== 'number' || resetAtMs <= 0) return likelyReset ? t.likelyReset : t.untouched;
+        const nowMs = Date.now();
+        const diffMs = resetAtMs - nowMs;
+        if (diffMs <= 0) return t.likelyReset;
+        const diffMin = Math.max(1, Math.round(diffMs / 60000));
+        let cd = '';
+        if (diffMin < 60) {
+          cd = t.minToReset(diffMin);
+        } else {
+          const hrs = Math.floor(diffMin / 60);
+          const mins = diffMin % 60;
+          if (hrs < 24) cd = t.hourMin(hrs, pad2(mins));
+          else cd = t.dayHour(Math.floor(hrs / 24), hrs % 24);
+        }
+        return cd + ' · ' + formatExactClock(resetAtMs, nowMs, t);
+      }
 
       function readSavedLocale() {
         try {
@@ -715,26 +1047,31 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       const modeEl = document.getElementById('mode-pill');
       const langBtnEl = document.getElementById('lang-toggle');
       const heroPctEl = document.getElementById('hero-pct');
+      const heroTierEl = document.getElementById('hero-tier');
       const heroSubEl = document.getElementById('hero-sub');
+      const heroNoteEl = document.getElementById('hero-note');
       const listEl = document.getElementById('bucket-list');
       const flagsEl = document.getElementById('flags-box');
+      const lblHudEl = document.getElementById('lbl-hud');
+      const lblCoexistEl = document.getElementById('lbl-coexist');
+      const lblLocalStatsEl = document.getElementById('lbl-local-stats');
+      const lblSidebarSwitcherEl = document.getElementById('lbl-sidebar-switcher');
+      const lblVotePopupEl = document.getElementById('lbl-vote-popup');
+      const chkHudEl = document.getElementById('chk-hud');
+      const chkCoexistEl = document.getElementById('chk-coexist');
+      const chkLocalStatsEl = document.getElementById('chk-local-stats');
+      const chkSidebarSwitcherEl = document.getElementById('chk-sidebar-switcher');
+      const chkVotePopupEl = document.getElementById('chk-vote-popup');
 
       function levelForPercent(pct, locked) {
-        if (locked || pct <= 5) return 'crit';
-        if (pct <= 20) return 'warn';
-        return 'ok';
-      }
-
-      function formatRemainingTime(resetAtMs, t) {
-        if (typeof resetAtMs !== 'number' || resetAtMs <= 0) return t.untouched;
-        const diffMin = Math.round((resetAtMs - Date.now()) / 60000);
-        if (diffMin <= 0) return t.resetDue;
-        if (diffMin < 60) return t.minToReset(diffMin);
-        const hrs = Math.floor(diffMin / 60);
-        const mins = diffMin % 60;
-        if (hrs < 24) return t.hourMin(hrs, mins);
-        const days = Math.floor(hrs / 24);
-        return t.dayHour(days, hrs % 24);
+        if (locked) return 'l6';
+        const used = Math.max(0, Math.min(100, 100 - (typeof pct === 'number' ? pct : 100)));
+        if (used >= 100) return 'l6';
+        if (used >= 95) return 'l5';
+        if (used >= 85) return 'l4';
+        if (used >= 70) return 'l3';
+        if (used >= 50) return 'l2';
+        return 'l1';
       }
 
       function setHostTabTitle(title) {
@@ -762,36 +1099,59 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       }
 
       function renderBucketRow(bucket, t) {
-        const row = document.createElement('div');
-        row.className = 'bucket-row';
+        const estimated = Boolean(bucket.likelyReset || (typeof bucket.resetAtMs === 'number' && bucket.resetAtMs > 0 && bucket.resetAtMs <= Date.now()));
+        const rem = estimated ? 100 : Math.max(0, Math.min(100, Math.round(bucket.remainingPercent)));
+        const used = Math.max(0, 100 - rem);
+        const level = levelForPercent(rem, false);
+        const tier = TIER_META[level];
 
-        const meta = document.createElement('div');
-        meta.className = 'bucket-meta';
+        const card = document.createElement('div');
+        card.className = 'bucket-card';
 
-        const localizedName = t.bucketNames[bucket.bucketId] || bucket.displayName || bucket.bucketId;
+        const head = document.createElement('div');
+        head.className = 'bucket-head';
+
         const nameSpan = document.createElement('span');
         nameSpan.className = 'bucket-name';
-        nameSpan.textContent = localizedName + ' (' + bucket.remainingPercent + '%)';
+        nameSpan.textContent = formatBucketLabel(bucket.bucketId, t);
+
+        const tierSpan = document.createElement('span');
+        tierSpan.className = 'bucket-tier-tag';
+        tierSpan.style.color = tier.color;
+        tierSpan.textContent = tier.code + ' ' + (currentLang === 'en' ? tier.en : tier.zh);
+
+        head.appendChild(nameSpan);
+        head.appendChild(tierSpan);
+
+        const track = document.createElement('div');
+        track.className = 'tick-track';
+        let lit = Math.round((rem / 100) * 16);
+        if (rem > 0 && lit === 0) lit = 1;
+        for (let i = 0; i < 16; i++) {
+          const seg = document.createElement('span');
+          seg.className = i < lit ? 'tick-seg on' : 'tick-seg';
+          if (i < lit) seg.dataset.level = level;
+          track.appendChild(seg);
+        }
+
+        const foot = document.createElement('div');
+        foot.className = 'bucket-foot';
+
+        const usageSpan = document.createElement('span');
+        usageSpan.className = 'bucket-usage';
+        usageSpan.textContent = t.usageFmt(rem, used, estimated);
 
         const resetSpan = document.createElement('span');
         resetSpan.className = 'bucket-reset';
-        resetSpan.textContent = bucket.likelyReset ? t.likelyReset : formatRemainingTime(bucket.resetAtMs, t);
+        resetSpan.textContent = formatDualReset(bucket.resetAtMs, estimated, t);
 
-        meta.appendChild(nameSpan);
-        meta.appendChild(resetSpan);
+        foot.appendChild(usageSpan);
+        foot.appendChild(resetSpan);
 
-        const track = document.createElement('div');
-        track.className = 'bar-track';
-
-        const fill = document.createElement('div');
-        fill.className = 'bar-fill';
-        fill.dataset.level = levelForPercent(bucket.remainingPercent, false);
-        fill.style.width = Math.max(0, Math.min(100, bucket.remainingPercent)) + '%';
-
-        track.appendChild(fill);
-        row.appendChild(meta);
-        row.appendChild(track);
-        return row;
+        card.appendChild(head);
+        card.appendChild(track);
+        card.appendChild(foot);
+        return card;
       }
 
       function computeTabTitleForLang(data, lang, t) {
@@ -799,6 +1159,16 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         if (lang === 'en' && typeof data.tabTitleEn === 'string') return data.tabTitleEn;
         if (lang === 'zh-CN' && typeof data.tabTitleZh === 'string') return data.tabTitleZh;
         return data.tabTitle || t.docTitle;
+      }
+
+      function appendFlag(text, isAlert) {
+        const item = document.createElement('span');
+        item.className = isAlert ? 'flag-item alert' : 'flag-item';
+        const d = document.createElement('span');
+        d.className = 'flag-dot';
+        item.appendChild(d);
+        item.appendChild(document.createTextNode(text));
+        flagsEl.appendChild(item);
       }
 
       function render(data) {
@@ -811,8 +1181,21 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         panelTitleEl.textContent = t.panelTitle;
         langBtnEl.textContent = t.toggleBtn;
         langBtnEl.title = t.toggleTitle;
+        heroNoteEl.textContent = t.heroNote;
+        lblHudEl.textContent = t.lblHud;
+        lblCoexistEl.textContent = t.lblCoexist;
+        lblLocalStatsEl.textContent = t.lblLocalStats;
+        lblSidebarSwitcherEl.textContent = t.lblSidebarSwitcher;
+        lblVotePopupEl.textContent = t.lblVotePopup;
 
         if (!data) return;
+        if (data.settings) {
+          chkHudEl.checked = data.settings.composerHudEnabled !== false;
+          chkCoexistEl.checked = data.settings.composerCoexistCompact !== false;
+          chkLocalStatsEl.checked = data.settings.composerLocalStatsEnabled !== false;
+          chkSidebarSwitcherEl.checked = data.settings.sidebarAccountSwitcherEnabled !== false;
+          chkVotePopupEl.checked = data.settings.votePopupEnabled !== false;
+        }
 
         setHostTabTitle(computeTabTitleForLang(data, currentLang, t));
         listEl.replaceChildren();
@@ -820,70 +1203,99 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
         if (data.personalBypass) {
           dotEl.dataset.level = 'idle';
+          modeEl.dataset.tone = '';
           modeEl.textContent = t.modeBypass;
           heroPctEl.textContent = t.heroBypassVal;
+          heroPctEl.style.color = '';
+          heroTierEl.hidden = true;
           heroSubEl.textContent = t.heroBypassSub;
-          const badge = document.createElement('span');
-          badge.className = 'flag-item';
-          badge.textContent = t.flagDisconnected;
-          flagsEl.appendChild(badge);
+          appendFlag(t.flagDisconnected, false);
           return;
         }
 
         if (data.status === 'standby') {
           dotEl.dataset.level = 'idle';
+          modeEl.dataset.tone = '';
           modeEl.textContent = t.modeStandby;
           heroPctEl.textContent = '--%';
+          heroPctEl.style.color = '';
+          heroTierEl.hidden = true;
           heroSubEl.textContent = t.heroStandbySub;
-          const badge = document.createElement('span');
-          badge.className = 'flag-item';
-          badge.textContent = t.flagZeroPolling;
-          flagsEl.appendChild(badge);
+          appendFlag(t.flagZeroPolling, false);
           return;
         }
 
         const pct = typeof data.primaryPercent === 'number' ? data.primaryPercent : 100;
         const level = levelForPercent(pct, data.zeroCreditBurnLocked);
+        const tier = TIER_META[level];
         dotEl.dataset.level = level;
+        const isFamily = data.mode === 'authorized_family' || data.mode === 'family_synced';
+        modeEl.dataset.tone = data.mode === 'restricted_family' ? 'warn' : isFamily ? 'family' : '';
         modeEl.textContent =
           data.mode === 'restricted_family'
             ? t.modeRestricted
-            : data.mode === 'authorized_family' || data.mode === 'family_synced'
+            : isFamily
               ? t.modeFamily
               : t.modeLocal;
         heroPctEl.textContent = pct + '%';
-        const primaryLabel = data.primaryBucketId ? (t.bucketNames[data.primaryBucketId] || data.primaryBucketId) : '';
+        heroPctEl.style.color = tier.color;
+        heroTierEl.hidden = false;
+        heroTierEl.textContent = tier.code + ' · ' + (currentLang === 'en' ? tier.en : tier.zh);
+        heroTierEl.style.color = tier.color;
+        heroTierEl.style.borderColor = tier.color;
+        const primaryLabel = data.primaryBucketId ? formatBucketLabel(data.primaryBucketId, t) : '';
         heroSubEl.textContent = primaryLabel
           ? t.heroPrimaryPrefix + primaryLabel
           : t.heroAllHealthy;
 
-        const buckets = Array.isArray(data.buckets) ? data.buckets : [];
+        const buckets = Array.isArray(data.buckets)
+          ? data.buckets.filter(function (b) { return b && String(b.bucketId || '').toLowerCase().indexOf('flow') === -1; })
+          : [];
         for (const b of buckets) {
           listEl.appendChild(renderBucketRow(b, t));
         }
 
-        const flagTexts = [];
         if (data.zeroCreditBurnLocked) {
-          flagTexts.push(t.flagCreditsLocked);
+          appendFlag(t.flagCreditsLocked, true);
         } else {
-          flagTexts.push(t.flagCreditsReady);
+          appendFlag(t.flagCreditsReady, false);
         }
         if (typeof data.peerLeaseCount === 'number' && data.peerLeaseCount > 0) {
-          flagTexts.push(t.flagPeerLeases(data.peerLeaseCount));
+          appendFlag(t.flagPeerLeases(data.peerLeaseCount), false);
         }
-        if (typeof data.aiCreditsPrompt === 'number') {
-          flagTexts.push(t.flagPromptCredits(data.aiCreditsPrompt));
-        }
-        if (typeof data.aiCreditsFlow === 'number') {
-          flagTexts.push(t.flagFlowCredits(data.aiCreditsFlow));
-        }
-        for (const text of flagTexts) {
-          const item = document.createElement('span');
-          item.className = 'flag-item';
-          item.textContent = text;
-          flagsEl.appendChild(item);
+        if (data.reconciliationAlert) {
+          appendFlag(t.flagDriftAlert, true);
         }
       }
+
+      async function postSettingsPatch(patch) {
+        try {
+          const fetcher = getFetcher();
+          await fetcher('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch)
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      chkHudEl.addEventListener('change', function () {
+        void postSettingsPatch({ composerHudEnabled: chkHudEl.checked });
+      });
+      chkCoexistEl.addEventListener('change', function () {
+        void postSettingsPatch({ composerCoexistCompact: chkCoexistEl.checked });
+      });
+      chkLocalStatsEl.addEventListener('change', function () {
+        void postSettingsPatch({ composerLocalStatsEnabled: chkLocalStatsEl.checked });
+      });
+      chkSidebarSwitcherEl.addEventListener('change', function () {
+        void postSettingsPatch({ sidebarAccountSwitcherEnabled: chkSidebarSwitcherEl.checked });
+      });
+      chkVotePopupEl.addEventListener('change', function () {
+        void postSettingsPatch({ votePopupEnabled: chkVotePopupEl.checked });
+      });
 
       langBtnEl.addEventListener('click', async function () {
         const nextLang = currentLang === 'zh-CN' ? 'en' : 'zh-CN';
@@ -945,8 +1357,10 @@ export async function startMonitorSidecar({
   argv = process.argv.slice(2),
   env = process.env,
   listenPort = undefined,
+  enableComposerHud = undefined,
 } = {}) {
   const cli = parseSidecarArgs(argv);
+  const pluginDataDir = resolvePluginDataDir({ dataDir: cli.dataDir, env });
   const statePath = resolveQuotaStatePath({ dataDir: cli.dataDir, env });
   const envPort = Number.parseInt(String(env.ANTIGRAVITY_SIDECAR_WEB_PORT || ''), 10);
   const hasExplicitListenPort = Number.isInteger(listenPort) && listenPort >= 0 && listenPort <= 65535;
@@ -955,6 +1369,47 @@ export async function startMonitorSidecar({
     : cli.port || (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : -1);
 
   let runtimeLocaleOverride = null;
+  let hudBridge = null;
+
+  function buildHudPayload() {
+    const summary = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+    const rawState = readLocalJsonSafe(statePath) || {};
+    const localTelemetry = readLocalJsonSafe(join(pluginDataDir, 'local-session-telemetry.json'));
+    const accountProfiles = readLocalJsonSafe(join(pluginDataDir, 'account-profiles.json'));
+    const switchPreflight = readLocalJsonSafe(join(pluginDataDir, 'switch-preflight.json'));
+    const grantsView = readLocalJsonSafe(join(pluginDataDir, 'local-grants-view.json'));
+    const pendingGrants = Array.isArray(grantsView?.grants)
+      ? grantsView.grants
+      : Array.isArray(rawState?.pendingGrants)
+        ? rawState.pendingGrants
+        : [];
+    const reconciliation = Array.isArray(rawState?.reconciliation) ? rawState.reconciliation : [];
+    return {
+      locale: summary.locale,
+      settings: summary.settings || readHudSettings(statePath, rawState),
+      summary,
+      localTelemetry,
+      accountProfiles,
+      switchPreflight,
+      pendingGrants,
+      reconciliation,
+    };
+  }
+
+  function maybeStartHudBridge(defaultShouldStart) {
+    const shouldStart = typeof enableComposerHud === 'boolean' ? enableComposerHud : defaultShouldStart;
+    if (!shouldStart) return;
+    const pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    hudBridge = startComposerHudBridge({
+      pluginDataDir,
+      pluginRootDir,
+      env,
+      getHudPayload: buildHudPayload,
+      onSettingsPatch: (patch) => {
+        persistSettingsPatch(statePath, patch);
+      },
+    });
+  }
 
   // Attempt official sidecar_sdk first when all Desktop host env vars are present
   if (!hasExplicitListenPort && env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN && env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
@@ -980,15 +1435,30 @@ export async function startMonitorSidecar({
           runtimeLocaleOverride = next;
           persistLocalePreference(statePath, next);
           const summary = readQuotaStateSummary({ statePath, locale: next });
+          hudBridge?.pushNow();
           return { ok: true, locale: summary.locale, tabTitle: summary.tabTitle };
         },
         'POST'
       );
+      app.api(
+        '/api/settings',
+        (data) => {
+          persistSettingsPatch(statePath, data);
+          const summary = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+          hudBridge?.pushNow();
+          return { ok: true, settings: summary.settings };
+        },
+        'POST'
+      );
       const server = await app.run();
+      maybeStartHudBridge(true);
       return {
         mode: 'sidecar_sdk',
         port: server.address()?.port ?? port,
-        close: () => app.close(),
+        close: () => {
+          hudBridge?.stop();
+          return app.close();
+        },
       };
     }
   }
@@ -1044,8 +1514,28 @@ export async function startMonitorSidecar({
         runtimeLocaleOverride = next;
         persistLocalePreference(statePath, next);
         const summary = readQuotaStateSummary({ statePath, locale: next });
+        hudBridge?.pushNow();
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, locale: summary.locale, tabTitle: summary.tabTitle }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'invalid_request' }));
+      }
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/settings') {
+      if (!verifySidecarToken(req, url, cleanToken)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        persistSettingsPatch(statePath, body);
+        const summary = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+        hudBridge?.pushNow();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, settings: summary.settings }));
       } catch {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'invalid_request' }));
@@ -1056,15 +1546,19 @@ export async function startMonitorSidecar({
     res.end('Not found');
   });
 
-  return new Promise((resolve, reject) => {
+  return new Promise((resolveServer, reject) => {
     server.once('error', reject);
     server.listen(port, BIND_HOST, () => {
       const addr = server.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : port;
-      resolve({
+      maybeStartHudBridge(!hasExplicitListenPort);
+      resolveServer({
         mode: 'fallback_http',
         port: boundPort,
-        close: () => new Promise((done) => server.close(() => done())),
+        close: () => {
+          hudBridge?.stop();
+          return new Promise((done) => server.close(() => done()));
+        },
       });
     });
   });

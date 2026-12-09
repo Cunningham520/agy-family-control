@@ -1,7 +1,7 @@
 ---
 name: family-control
 description: >-
-  查询家庭组与小团队 Antigravity 实时配额余量（5h 滚动窗口与 7d 匀速领航、付费 AI Credits 防扣硬锁、活跃 Swarm 租约）、执行 Windows 合规切号安全预检、审阅本机零知识外发隐私审计日志及配置每周配额效率汇总。支持中英双语（默认简体中文，可一键自由切换中文 / EN）。Use when the user asks in Chinese or English about remaining quota, daily burn pace, switching accounts safely, outbound privacy audit, or weekly family usage reports.
+  查询家庭组与小团队 Antigravity 实时配额余量（6 档多色告警、不自动降档、不统计 Flow 额度、防拼车账实对账）、配置输入框配额与仅本地上下文/速率显示、发起或参与过半民主临时提额表决、使用 6 人端到端加密家庭群聊、执行 Windows 合规切号预检及审阅本机零知识外发隐私审计日志。支持中英双语（默认简体中文，可一键自由切换中文 / EN）。Use when the user asks in Chinese or English about Antigravity quota, 6-tier usage alerts, composer HUD settings, majority-vote quota overrides, E2EE family chat, safe account switching, or outbound privacy audits.
 ---
 
 # 家庭配额与护栏控制 (`family-control` · 默认中文 / Bilingual `zh-CN` & `EN`)
@@ -14,10 +14,11 @@ When the user asks about remaining 5-hour or 7-day quota, daily burn pace, AI Cr
 
 1. Call the `agy-family-control` MCP server tools (`mcp_agy-family-control_fc_quota_status` or `mcp_agy-family-control_fc_panel` exposed by server key `fc`).
 2. Summarize the key operational signals concisely in the user's language (defaulting to Simplified Chinese):
-   - **5 小时滚动窗口** (`3p-5h`, `gemini-5h`, etc.): remaining percentage, allocated vs. burst sub-budget, and exact reset countdown.
+   - **5 小时与 7 天滚动窗口** (use human-readable bilingual labels such as Gemini 模型 / Claude & GPT 第三方模型 — never display raw internal bucket keys to users): remaining / used percentage, allocated vs. burst sub-budget, relative reset countdown, and exact local reset clock/date.
    - **7 天周配额匀速领航** (`weeklyPaceSummary`): current pace status (`untouched`, `early`, `steady`, `fast`, or `surplus`), safe daily budget fraction, and projected days left before reset.
-   - **付费 AI Credits 防扣硬锁 (`Zero-Credit-Burn`)**: confirm whether paid `availablePromptCredits` / `availableFlowCredits` anti-deduction lock is active before any bucket hits `0%`.
-   - **防撞车协同租约**: highlight any active peer `heavy_goal` or `heavy_swarm` leases on the shared account so the user avoids `429 RESOURCE_EXHAUSTED` collisions.
+   - **6 档多色用量告警（绝不自动降档模型）**：严格按 `L1 充裕 (0-49% 绿) → L2 正常 (50-69% 蓝) → L3 注意 (70-84% 黄) → L4 预警 (85-94% 橙) → L5 告警 (95-99% 红) → L6 已锁定 (100% 玫红)` 提醒，**仅统计 Antigravity 配额，不展示 Flow 额度**，并支持防拼车账实差额对账告警。
+   - **输入框底栏行内读数与左下角合规账号切换器**：默认在输入框底栏模型选择器旁以无厚框线行内读数显示当前池余量与**按 `conversationId` 映射、仅留存本机绝不上传**的上下文窗口及 `tok/s` 速率（与 `agy-powertools` 共存时自动紧凑模式隐藏重复上下文/速率）；左下角悬浮双栏账号切换器基于仅本地零凭据 `account-profiles.json` 快照，支持 `5小时 / 周限额` 切换、仅看 Gemini、防窥打码与 4 项实时切号安全预检。
+   - **双秘钥零知识网页与过半表决 / 6 人群聊**：家庭共享秘钥可查看当前时刻整体用量、6 席权限与插件装载矩阵及防拼车对账（严格隐藏模型与时段）；主号管理员秘钥额外使用非对称密钥解密各账号模型用量汇总；临时提额申请仅限有 Antigravity 权限成员在网页与本地弹窗同步表决（过半同意即开放），且支持最多 6 人的独立端到端加密家庭群聊。
 
 ## 2. 打开三面一体原生面板与中英一键切换 (Surfacing Bilingual Native UI Views)
 

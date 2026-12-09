@@ -10,18 +10,31 @@ import {
 } from "./outbound-auditor.ts";
 import {
   ActiveLeaseSchema,
+  AgentChatMessageCreateSchema,
+  AgentChatRoomCreateSchema,
+  AgentGrantVoteRequestSchema,
+  AgentWebHandoffRequestSchema,
   DeviceEnrollRequestSchema,
   MemberBucketBudgetViewSchema,
+  PendingGrantSummarySchema,
   QuotaOverrideRequestOutboundSchema,
+  ReconciliationBucketStatusSchema,
   SyncPulseRequestSchema,
   SyncPulseResponseSchema,
   type AccountRuntimeMode,
   type ActiveLease,
+  type AgentChatMessageCreate,
+  type AgentChatRoomCreate,
+  type AgentGrantVoteRequest,
+  type AgentWebHandoffRequest,
   type DeviceEnrollRequest,
   type LeaseAction,
   type LocalQuotaBucketState,
   type MemberBucketBudgetView,
+  type OwnerSealedModelItem,
+  type PendingGrantSummary,
   type QuotaOverrideRequestOutbound,
+  type ReconciliationBucketStatus,
   type SyncPulseRequest,
   type SyncPulseResponse,
 } from "./schemas.ts";
@@ -137,6 +150,7 @@ export async function sendStatelessSyncPulse(params: {
   knownPolicyRevision: number;
   buckets: readonly LocalQuotaBucketState[];
   leaseAction?: LeaseAction;
+  ownerSealedModelBlobs?: readonly OwnerSealedModelItem[];
   stateDb: LocalStateDatabase;
   dryRun?: boolean;
   nowMs?: number;
@@ -187,6 +201,9 @@ export async function sendStatelessSyncPulse(params: {
     quotaSample,
     leaseAction: params.leaseAction ?? { op: "none" },
     eventsBatch: queuedBatch.map((q) => q.event),
+    ...(params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0
+      ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] }
+      : {}),
   });
 
   const rawBodyJson = JSON.stringify(pulseBody);
@@ -394,6 +411,329 @@ export async function sendSignedSelfErase(params: {
 }
 
 // ============================================================================
+// v2.0 Signed Agent APIs: Majority-Vote Grants, 6-Member E2EE Chat & Web Handoff
+// ============================================================================
+
+export async function sendAgentGrantVote(params: {
+  ctx: SyncTransportContext;
+  grantId: string;
+  voterAccountBlindId: string;
+  vote: "approve" | "reject";
+  nowMs?: number;
+}): Promise<{
+  ok: boolean;
+  grantId: string;
+  status: string;
+  approveCount: number;
+  rejectCount: number;
+  requiredApprovals: number;
+  eligibleVoterCount: number;
+}> {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload: AgentGrantVoteRequest = AgentGrantVoteRequestSchema.parse({
+    familyId: params.ctx.familyId,
+    grantId: params.grantId,
+    voterAccountBlindId: params.voterAccountBlindId,
+    vote: params.vote,
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(
+    params.ctx.hubApiBaseUrl,
+    "/api/v1/agent/grant-vote",
+  );
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentGrantVoteRequestSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Grant vote failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return (await res.response.json()) as {
+    ok: boolean;
+    grantId: string;
+    status: string;
+    approveCount: number;
+    rejectCount: number;
+    requiredApprovals: number;
+    eligibleVoterCount: number;
+  };
+}
+
+export async function fetchAgentGrants(params: {
+  ctx: SyncTransportContext;
+  accountBlindId: string;
+  nowMs?: number;
+}): Promise<PendingGrantSummary[]> {
+  const nowMs = params.nowMs ?? Date.now();
+  const queryPath = `/api/v1/agent/grants?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch grants failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  const body = (await res.response.json()) as { grants?: unknown[] };
+  return (body.grants ?? []).map((g) => PendingGrantSummarySchema.parse(g));
+}
+
+export interface RemoteChatRoomSummary {
+  readonly roomId: string;
+  readonly e2eeRoomNameBlob: string;
+  readonly creatorAccountBlindId: string;
+  readonly keyVersion: number;
+  readonly isDefaultFamilyRoom: boolean;
+  readonly memberAccountBlindIds: string[];
+  readonly createdAtMs: number;
+}
+
+export interface RemoteChatMessageRecord {
+  readonly msgId: string;
+  readonly roomId: string;
+  readonly senderAccountBlindId: string;
+  readonly msgKind: "text" | "quota_card" | "grant_ref";
+  readonly e2eeBodyBlob: string;
+  readonly sentAtMs: number;
+}
+
+export async function fetchAgentChatRooms(params: {
+  ctx: SyncTransportContext;
+  accountBlindId: string;
+  nowMs?: number;
+}): Promise<{
+  rooms: RemoteChatRoomSummary[];
+  familyMembers: Array<{
+    accountBlindId: string;
+    accessPolicy: "authorized" | "restricted";
+    e2eeProfileBlob: string | null;
+  }>;
+}> {
+  const nowMs = params.nowMs ?? Date.now();
+  const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch chat rooms failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return (await res.response.json()) as {
+    rooms: RemoteChatRoomSummary[];
+    familyMembers: Array<{
+      accountBlindId: string;
+      accessPolicy: "authorized" | "restricted";
+      e2eeProfileBlob: string | null;
+    }>;
+  };
+}
+
+export async function createAgentChatRoom(params: {
+  ctx: SyncTransportContext;
+  roomId: string;
+  creatorAccountBlindId: string;
+  e2eeRoomNameBlob: string;
+  memberAccountBlindIds: string[];
+  nowMs?: number;
+}): Promise<{ ok: boolean; roomId: string }> {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload: AgentChatRoomCreate = AgentChatRoomCreateSchema.parse({
+    familyId: params.ctx.familyId,
+    roomId: params.roomId,
+    creatorAccountBlindId: params.creatorAccountBlindId,
+    e2eeRoomNameBlob: params.e2eeRoomNameBlob,
+    memberAccountBlindIds: params.memberAccountBlindIds,
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(
+    params.ctx.hubApiBaseUrl,
+    "/api/v1/agent/chat/rooms",
+  );
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentChatRoomCreateSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Create chat room failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return (await res.response.json()) as { ok: boolean; roomId: string };
+}
+
+export async function fetchAgentChatMessages(params: {
+  ctx: SyncTransportContext;
+  roomId: string;
+  accountBlindId: string;
+  limit?: number;
+  nowMs?: number;
+}): Promise<RemoteChatMessageRecord[]> {
+  const nowMs = params.nowMs ?? Date.now();
+  const lim = Math.min(100, Math.max(1, params.limit ?? 50));
+  const queryPath = `/api/v1/agent/chat/messages?roomId=${encodeURIComponent(params.roomId)}&accountBlindId=${encodeURIComponent(params.accountBlindId)}&limit=${lim}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch chat messages failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  const body = (await res.response.json()) as { messages?: RemoteChatMessageRecord[] };
+  return body.messages ?? [];
+}
+
+export async function sendAgentChatMessage(params: {
+  ctx: SyncTransportContext;
+  roomId: string;
+  msgId: string;
+  senderAccountBlindId: string;
+  msgKind?: "text" | "quota_card" | "grant_ref";
+  e2eeBodyBlob: string;
+  sentAtMs?: number;
+}): Promise<{ ok: boolean; msgId: string }> {
+  const sentAtMs = params.sentAtMs ?? Date.now();
+  const payload: AgentChatMessageCreate = AgentChatMessageCreateSchema.parse({
+    familyId: params.ctx.familyId,
+    roomId: params.roomId,
+    msgId: params.msgId,
+    senderAccountBlindId: params.senderAccountBlindId,
+    msgKind: params.msgKind ?? "text",
+    e2eeBodyBlob: params.e2eeBodyBlob,
+    sentAtMs,
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(
+    params.ctx.hubApiBaseUrl,
+    "/api/v1/agent/chat/messages",
+  );
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: sentAtMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentChatMessageCreateSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Send chat message failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return (await res.response.json()) as { ok: boolean; msgId: string };
+}
+
+export async function issueAgentWebHandoff(params: {
+  ctx: SyncTransportContext;
+  accountBlindId: string;
+  nowMs?: number;
+}): Promise<{ handoffToken: string; expiresAtMs: number }> {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload: AgentWebHandoffRequest = AgentWebHandoffRequestSchema.parse({
+    familyId: params.ctx.familyId,
+    accountBlindId: params.accountBlindId,
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(
+    params.ctx.hubApiBaseUrl,
+    "/api/v1/agent/web-handoff",
+  );
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs,
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentWebHandoffRequestSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl,
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Issue web handoff failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return (await res.response.json()) as { handoffToken: string; expiresAtMs: number };
+}
+
+// ============================================================================
 // Turbo Gear: On-Demand Hibernating WebSocket Client (`/api/v1/sync/ws`)
 // Activated ONLY while live Family Dashboard is open OR holding `/swarm`/`/goal` lease!
 // ============================================================================
@@ -404,6 +744,15 @@ export interface HibernatingWsPushCallbacks {
     policyRevision: number;
     myBucketBudgets?: MemberBucketBudgetView[];
   }) => void;
+  onGrantEvent?: (data: {
+    eventType: "GRANT_REQUEST_CREATED" | "GRANT_VOTE_UPDATED" | "GRANT_DECIDED";
+    grant: PendingGrantSummary;
+  }) => void;
+  onChatMessage?: (data: {
+    roomId: string;
+    message: RemoteChatMessageRecord;
+  }) => void;
+  onReconciliationAlert?: (reconciliation: ReconciliationBucketStatus[]) => void;
   onDisconnect?: () => void;
 }
 
@@ -519,6 +868,10 @@ export class FamilyHibernatingWsClient {
               peerActiveLeases?: unknown[];
               policyRevision?: number;
               myBucketBudgets?: unknown[];
+              grant?: unknown;
+              roomId?: string;
+              message?: RemoteChatMessageRecord;
+              reconciliation?: unknown[];
             };
             if (
               msg.type === "LEASE_UPDATED" &&
@@ -541,6 +894,34 @@ export class FamilyHibernatingWsClient {
                 policyRevision: msg.policyRevision,
                 myBucketBudgets: budgets,
               });
+            } else if (
+              (msg.type === "GRANT_REQUEST_CREATED" ||
+                msg.type === "GRANT_VOTE_UPDATED" ||
+                msg.type === "GRANT_DECIDED") &&
+              msg.grant
+            ) {
+              callbacks.onGrantEvent?.({
+                eventType: msg.type,
+                grant: PendingGrantSummarySchema.parse(msg.grant),
+              });
+            } else if (
+              msg.type === "CHAT_MESSAGE_CREATED" &&
+              typeof msg.roomId === "string" &&
+              msg.message
+            ) {
+              callbacks.onChatMessage?.({
+                roomId: msg.roomId,
+                message: msg.message,
+              });
+            } else if (
+              msg.type === "RECONCILIATION_ALERT" &&
+              Array.isArray(msg.reconciliation)
+            ) {
+              callbacks.onReconciliationAlert?.(
+                msg.reconciliation.map((r) =>
+                  ReconciliationBucketStatusSchema.parse(r),
+                ),
+              );
             }
           } catch {
             // Ignore malformed push frame

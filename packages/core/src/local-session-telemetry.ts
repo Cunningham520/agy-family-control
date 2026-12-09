@@ -1,0 +1,484 @@
+/**
+ * Strictly LOCAL-ONLY Session Context Window & Throughput Telemetry Collector.
+ *
+ * PRIVACY INVARIANT (HARD BOUNDARY):
+ *   - All data computed here stays 100% on the local Windows machine in
+ *     `${PLUGIN_DATA}/local-session-telemetry.json`.
+ *   - NEVER transmitted to Cloudflare, NEVER logged to `outbound-audit.jsonl`,
+ *     and physically blocked by `FORBIDDEN_KEY_CATEGORY_MAP` in `schemas.ts`.
+ *
+ * Uses lock-free `openReadOnlyDatabase` (`immutable=1` / `%TEMP%` WAL snapshot)
+ * so Antigravity's live Go `language_server` SQLite writes are never blocked.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { priceTokenUsage } from "./pricing-catalog.ts";
+import { decodeFullGenerationMetrics } from "./protobuf-lite.ts";
+import { openReadOnlyDatabase } from "./sqlite-calibrator.ts";
+import { atomicWriteFileSync } from "./win32-fs-safe.ts";
+
+export interface LocalContextCategoryDisplay {
+  readonly key: string;
+  readonly labelZh: string;
+  readonly labelEn: string;
+  readonly colorHex: string;
+  readonly tokens: number;
+  readonly pct: number;
+}
+
+export interface LocalThroughputPoint {
+  readonly index: number;
+  readonly tps: number;
+  readonly cacheHitPct: number;
+  readonly outputTokens: number;
+  readonly ttftMs: number | null;
+  readonly streaming: boolean;
+}
+
+export const MAX_TELEMETRY_CONVERSATIONS = 12;
+
+export interface LocalSessionTelemetrySnapshot {
+  readonly localOnly: true;
+  readonly updatedAtMs: number;
+  readonly conversationId: string | null;
+  readonly actualModel: string;
+  readonly turnsCount: number;
+  readonly stepsCount: number;
+  readonly cumulativeTokens: number;
+  readonly apiReferenceCostUsd: number;
+  readonly avgSpeedTps: number | null;
+  readonly peakSpeedTps: number | null;
+  readonly latestSpeedTps: number | null;
+  readonly cacheHitPct: number;
+  readonly modelTimeMs: number;
+  readonly toolTimeMs: number;
+  readonly firstTokenLatencyMs: number | null;
+  readonly latestOutputTokens: number;
+  readonly latestTtftMs: number | null;
+  readonly recentSeries: readonly LocalThroughputPoint[];
+  readonly contextWindow: {
+    readonly usedTokens: number;
+    readonly maxTokens: number;
+    readonly usedPct: number;
+    readonly remainingTokens: number;
+    readonly remainingPct: number;
+    readonly categories: readonly LocalContextCategoryDisplay[];
+    readonly cacheReuseTokens: number;
+    readonly cacheReusePct: number;
+    readonly newInputTokens: number;
+    readonly newInputPct: number;
+  } | null;
+  /** Per-conversation snapshots for up to the 12 most recently modified active conversations, keyed by conversation UUID. */
+  readonly byConversation?: Readonly<
+    Record<string, Omit<LocalSessionTelemetrySnapshot, "byConversation">>
+  >;
+}
+
+export type LocalConversationTelemetrySnapshot = Omit<
+  LocalSessionTelemetrySnapshot,
+  "byConversation"
+>;
+export type LocalSessionTelemetry = LocalSessionTelemetrySnapshot;
+
+const CATEGORY_MAP: ReadonlyArray<{
+  match: RegExp;
+  key: string;
+  labelZh: string;
+  labelEn: string;
+  colorHex: string;
+}> = [
+  { match: /message|chat|history|user|turn/i, key: "messages", labelZh: "消息", labelEn: "Messages", colorHex: "#2563EB" },
+  { match: /system\s*prompt|instruction|preamble/i, key: "system_prompt", labelZh: "系统提示", labelEn: "System Prompt", colorHex: "#EA580C" },
+  { match: /system\s*tool|builtin.*tool|tool\s*decl/i, key: "system_tools", labelZh: "系统工具", labelEn: "System Tools", colorHex: "#10B981" },
+  { match: /skill/i, key: "skills", labelZh: "技能", labelEn: "Skills", colorHex: "#78716C" },
+  { match: /rule|agents\.md|gemini\.md/i, key: "rules", labelZh: "规则", labelEn: "Rules", colorHex: "#64748B" },
+  { match: /subagent|agent|swarm/i, key: "subagents", labelZh: "子智能体", labelEn: "Subagents", colorHex: "#3B82F6" },
+  { match: /plugin/i, key: "plugins", labelZh: "插件", labelEn: "Plugins", colorHex: "#8B5CF6" },
+  { match: /mcp/i, key: "mcp_tools", labelZh: "MCP 工具", labelEn: "MCP Tools", colorHex: "#6B7280" },
+];
+
+const FALLBACK_COLORS = [
+  "#2563EB",
+  "#EA580C",
+  "#10B981",
+  "#78716C",
+  "#64748B",
+  "#3B82F6",
+  "#8B5CF6",
+  "#06B6D4",
+];
+
+function localizeCategory(rawLabel: string, idx: number): {
+  key: string;
+  labelZh: string;
+  labelEn: string;
+  colorHex: string;
+} {
+  for (const entry of CATEGORY_MAP) {
+    if (entry.match.test(rawLabel)) {
+      return entry;
+    }
+  }
+  const clean = rawLabel.trim() || `Category ${idx + 1}`;
+  return {
+    key: `cat_${idx}`,
+    labelZh: clean,
+    labelEn: clean,
+    colorHex: FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!,
+  };
+}
+
+function toUint8Array(val: unknown): Uint8Array | null {
+  if (val instanceof Uint8Array) return val;
+  if (Buffer.isBuffer(val)) return new Uint8Array(val);
+  return null;
+}
+
+function listRecentConversationDbs(
+  conversationsDir: string,
+  preferredConversationId?: string | null,
+): Array<{ conversationId: string; dbPath: string; mtimeMs: number }> {
+  if (!fs.existsSync(conversationsDir)) {
+    return [];
+  }
+  const candidates: Array<{ conversationId: string; dbPath: string; mtimeMs: number }> = [];
+  const seen = new Set<string>();
+  try {
+    for (const ent of fs.readdirSync(conversationsDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.endsWith(".db")) continue;
+      const conversationId = ent.name.slice(0, -3);
+      if (!conversationId) continue;
+      const fullPath = path.join(conversationsDir, ent.name);
+      let mtimeMs = 0;
+      try {
+        const st = fs.statSync(fullPath);
+        mtimeMs = st.mtimeMs;
+        const walPath = `${fullPath}-wal`;
+        if (fs.existsSync(walPath)) {
+          const wst = fs.statSync(walPath);
+          if (wst.mtimeMs > mtimeMs) mtimeMs = wst.mtimeMs;
+        }
+      } catch {
+        continue;
+      }
+      seen.add(conversationId);
+      candidates.push({ conversationId, dbPath: fullPath, mtimeMs });
+    }
+  } catch {
+    return [];
+  }
+
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  if (preferredConversationId && /^[A-Za-z0-9_-]{8,128}$/.test(preferredConversationId)) {
+    const existingIdx = candidates.findIndex(
+      (c) => c.conversationId === preferredConversationId,
+    );
+    if (existingIdx > 0) {
+      const [preferred] = candidates.splice(existingIdx, 1);
+      if (preferred) {
+        candidates.unshift(preferred);
+      }
+    } else if (existingIdx === -1 && !seen.has(preferredConversationId)) {
+      const direct = path.join(conversationsDir, `${preferredConversationId}.db`);
+      if (fs.existsSync(direct)) {
+        candidates.unshift({
+          conversationId: preferredConversationId,
+          dbPath: direct,
+          mtimeMs: Date.now(),
+        });
+      }
+    }
+  }
+
+  return candidates;
+}
+
+function collectSingleConversationTelemetry(
+  target: { conversationId: string; dbPath: string },
+  nowMs: number,
+): LocalConversationTelemetrySnapshot | null {
+  try {
+    return openReadOnlyDatabase(target.dbPath, (db) => {
+      const tables = new Set(
+        (
+          db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .all() as Array<{ name?: string }>
+        ).map((r) => String(r.name ?? "")),
+      );
+
+      let turnsCount = 0;
+      let stepsCount = 0;
+      if (tables.has("steps")) {
+        const stepRows = db
+          .prepare("SELECT step_type FROM steps")
+          .all() as Array<{ step_type?: number }>;
+        stepsCount = stepRows.length;
+        for (const r of stepRows) {
+          // step_type === 1 is USER_INPUT in Antigravity trajectories
+          if (r.step_type === 1) turnsCount += 1;
+        }
+      }
+
+      if (!tables.has("gen_metadata")) {
+        return null;
+      }
+
+      const genRows = db
+        .prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC")
+        .all() as Array<{ idx?: number; data?: unknown }>;
+
+      if (genRows.length === 0) {
+        return null;
+      }
+
+      let actualModel = "unknown";
+      let cumulativeTokens = 0;
+      let totalCostMicroUsd = 0;
+      let totalInputAll = 0;
+      let totalCacheReadAll = 0;
+      let modelTimeMs = 0;
+      let streamOutSum = 0;
+      let streamDurSum = 0;
+      let peakSpeedTps = 0;
+      let latestSpeedTps: number | null = null;
+      let latestOutputTokens = 0;
+      let latestTtftMs: number | null = null;
+      let firstTokenLatencyMs: number | null = null;
+
+      let latestContext: NonNullable<ReturnType<typeof decodeFullGenerationMetrics>>["context"] =
+        null;
+      let latestInputTokens = 0;
+      let latestCacheReadTokens = 0;
+      const seriesAll: LocalThroughputPoint[] = [];
+
+      for (let i = 0; i < genRows.length; i++) {
+        const bytes = toUint8Array(genRows[i]?.data);
+        if (!bytes) continue;
+        const m = decodeFullGenerationMetrics(bytes);
+        if (!m) continue;
+
+        if (m.modelName && m.modelName !== "unknown") {
+          actualModel = m.responseModel || m.modelName;
+        }
+
+        const inTok = m.inputTokens;
+        const crTok = m.cacheReadTokens;
+        const outTok = m.outputTokens;
+        const stepTotal = inTok + crTok + outTok;
+        cumulativeTokens += stepTotal;
+        totalInputAll += inTok + crTok;
+        totalCacheReadAll += crTok;
+
+        latestInputTokens = inTok;
+        latestCacheReadTokens = crTok;
+        latestOutputTokens = outTok;
+        if (m.context) {
+          latestContext = m.context;
+        }
+
+        const priced = priceTokenUsage({
+          model: m.modelName,
+          usage: {
+            inputTokens: inTok,
+            outputTokens: outTok,
+            cacheReadTokens: crTok,
+            thinkingTokens: m.thinkingTokens,
+            thinkingAlreadyInOutput: true,
+          },
+          occurredAtMs: nowMs,
+        });
+        totalCostMicroUsd += priced.costMicroUsd;
+
+        const ttft = m.ttftMs;
+        const streamMs = m.streamingMs;
+        if (ttft !== null) {
+          if (firstTokenLatencyMs === null) firstTokenLatencyMs = ttft;
+          latestTtftMs = ttft;
+        }
+        const durMs = (ttft ?? 0) + (streamMs ?? 0);
+        if (durMs > 0) {
+          modelTimeMs += durMs;
+        }
+
+        const effectiveOut = Math.max(outTok, m.responseTokens);
+        const speedDur = streamMs && streamMs > 100 ? streamMs : durMs;
+        let tps = 0;
+        if (effectiveOut > 0 && speedDur > 50) {
+          tps = Number(((effectiveOut * 1000) / speedDur).toFixed(1));
+          if (tps > peakSpeedTps) peakSpeedTps = tps;
+          latestSpeedTps = tps;
+          streamOutSum += effectiveOut;
+          streamDurSum += speedDur;
+        }
+
+        const stepPromptTotal = inTok + crTok;
+        const stepCachePct =
+          stepPromptTotal > 0 ? Number(((crTok / stepPromptTotal) * 100).toFixed(1)) : 0;
+
+        seriesAll.push({
+          index: seriesAll.length + 1,
+          tps,
+          cacheHitPct: stepCachePct,
+          outputTokens: effectiveOut,
+          ttftMs: ttft,
+          streaming: Boolean(streamMs && streamMs > 0),
+        });
+      }
+
+      const avgSpeedTps =
+        streamDurSum > 0
+          ? Number(((streamOutSum * 1000) / streamDurSum).toFixed(1))
+          : latestSpeedTps;
+      const cacheHitPct =
+        totalInputAll > 0
+          ? Number(((totalCacheReadAll / totalInputAll) * 100).toFixed(1))
+          : 0;
+
+      let contextWindow: LocalSessionTelemetrySnapshot["contextWindow"] = null;
+      if (latestContext && latestContext.maxTokens > 0) {
+        const maxTokens = latestContext.maxTokens;
+        const usedTokens = Math.min(maxTokens, latestContext.usedTokens);
+        const remainingTokens = Math.max(0, maxTokens - usedTokens);
+        const usedPct = Number(((usedTokens / maxTokens) * 100).toFixed(1));
+        const remainingPct = Number(Math.max(0, 100 - usedPct).toFixed(1));
+
+        const categories: LocalContextCategoryDisplay[] = latestContext.categories
+          .filter((c) => c.tokens > 0)
+          .map((c, idx) => {
+            const meta = localizeCategory(c.label, idx);
+            return {
+              key: meta.key,
+              labelZh: meta.labelZh,
+              labelEn: meta.labelEn,
+              colorHex: meta.colorHex,
+              tokens: c.tokens,
+              pct: Number(((c.tokens / maxTokens) * 100).toFixed(1)),
+            };
+          });
+
+        const promptSum = latestInputTokens + latestCacheReadTokens;
+        const cacheReusePct =
+          promptSum > 0
+            ? Number(((latestCacheReadTokens / promptSum) * 100).toFixed(1))
+            : 0;
+        const newInputPct =
+          promptSum > 0 ? Number(Math.max(0, 100 - cacheReusePct).toFixed(1)) : 0;
+
+        contextWindow = {
+          usedTokens,
+          maxTokens,
+          usedPct,
+          remainingTokens,
+          remainingPct,
+          categories,
+          cacheReuseTokens: latestCacheReadTokens,
+          cacheReusePct,
+          newInputTokens: latestInputTokens,
+          newInputPct,
+        };
+      }
+
+      return {
+        localOnly: true,
+        updatedAtMs: nowMs,
+        conversationId: target.conversationId,
+        actualModel,
+        turnsCount: Math.max(1, turnsCount),
+        stepsCount: Math.max(stepsCount, genRows.length),
+        cumulativeTokens,
+        apiReferenceCostUsd: Number((totalCostMicroUsd / 1_000_000).toFixed(2)),
+        avgSpeedTps,
+        peakSpeedTps: peakSpeedTps > 0 ? peakSpeedTps : null,
+        latestSpeedTps,
+        cacheHitPct,
+        modelTimeMs,
+        toolTimeMs: 0,
+        firstTokenLatencyMs,
+        latestOutputTokens,
+        latestTtftMs,
+        recentSeries: seriesAll.slice(-16),
+        contextWindow,
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lock-freely inspects up to the 12 most recently modified active Antigravity session SQLite DBs
+ * to produce the strictly local-only Context Window & Session Speed snapshot (plus `byConversation`)
+ * for multi-window / multi-tab Composer HUD instances.
+ */
+export function collectLocalSessionTelemetry(opts?: {
+  conversationId?: string | null;
+  userHomeDir?: string;
+  nowMs?: number;
+  maxConversations?: number;
+}): LocalSessionTelemetrySnapshot | null {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const home = opts?.userHomeDir ?? os.homedir();
+  const limit = Math.max(
+    1,
+    Math.min(
+      24,
+      Math.floor(opts?.maxConversations ?? MAX_TELEMETRY_CONVERSATIONS),
+    ),
+  );
+  const conversationsDir = path.join(home, ".gemini", "antigravity", "conversations");
+  const candidates = listRecentConversationDbs(conversationsDir, opts?.conversationId);
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const maxScan = Math.max(limit * 2, 24);
+  const byConversation: Record<string, LocalConversationTelemetrySnapshot> = {};
+  let primary: LocalConversationTelemetrySnapshot | null = null;
+  let collectedCount = 0;
+
+  for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
+    const candidate = candidates[i]!;
+    const item = collectSingleConversationTelemetry(candidate, nowMs);
+    if (!item) {
+      continue;
+    }
+    byConversation[candidate.conversationId] = item;
+    if (!primary) {
+      primary = item;
+    }
+    collectedCount += 1;
+  }
+
+  if (!primary) {
+    return null;
+  }
+
+  return {
+    ...primary,
+    byConversation,
+  };
+}
+
+export function saveLocalSessionTelemetry(
+  pluginDataDir: string,
+  telemetry: LocalSessionTelemetrySnapshot,
+): void {
+  const outPath = path.join(pluginDataDir, "local-session-telemetry.json");
+  atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
+}
+
+export function readLocalSessionTelemetry(
+  pluginDataDir: string,
+): LocalSessionTelemetrySnapshot | null {
+  const outPath = path.join(pluginDataDir, "local-session-telemetry.json");
+  if (!fs.existsSync(outPath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(outPath, "utf8")) as LocalSessionTelemetrySnapshot;
+  } catch {
+    return null;
+  }
+}

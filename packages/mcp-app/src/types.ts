@@ -2,9 +2,12 @@ import type {
   ActiveLease,
   LocalConfig,
   LocalQuotaBucketState,
+  LocalSessionTelemetrySnapshot,
   MemberBucketBudgetView,
   OutboundAuditEntry,
+  PendingGrantSummary,
   QuotaStateSnapshot,
+  ReconciliationBucketStatus,
   SyncPulseRequest,
 } from "@agy-family-control/core";
 import type { UiLocale } from "./ui/i18n.ts";
@@ -14,14 +17,51 @@ export type { UiLocale };
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
 
-export type PanelTabId = "quota" | "guardrails" | "switch" | "privacy";
+export type PanelTabId = "quota" | "guardrails" | "chat" | "switch" | "privacy";
+
+/**
+ * Strictly local-only multi-account cached quota slot (`${PLUGIN_DATA}/account-profiles.json`).
+ * Never transmitted over the network; contains zero OAuth tokens or credentials.
+ */
+export interface LocalAccountQuotaSlot {
+  readonly bucketId: string;
+  readonly window: "5h" | "weekly" | "other";
+  readonly remainingPpm: number;
+  readonly resetAtMs: number | null;
+}
+
+export interface LocalAccountProfile {
+  readonly profileKey: string;
+  readonly displayName: string;
+  readonly email: string;
+  readonly planTier: string;
+  readonly alias: string;
+  readonly isFamilyAccount: boolean;
+  readonly mode: string;
+  readonly needsRelogin: boolean;
+  readonly syncedAtMs: number;
+  readonly buckets: readonly LocalAccountQuotaSlot[];
+}
+
+export interface LocalAccountProfilesStore {
+  readonly version: 1;
+  readonly activeProfileKey: string | null;
+  readonly updatedAtMs: number;
+  readonly profiles: readonly LocalAccountProfile[];
+}
 
 export interface LocalPolicyPatch {
   locale?: UiLocale;
   zeroCreditBurnEnabled?: boolean;
   longTaskGuardEnabled?: boolean;
+  /** Deprecated legacy flag — auto model downgrade remains permanently disabled. */
   autoDowngradeSwarmModel?: boolean;
   fallbackModel?: string;
+  composerHudEnabled?: boolean;
+  composerCoexistCompact?: boolean;
+  composerLocalStatsEnabled?: boolean;
+  sidebarAccountSwitcherEnabled?: boolean;
+  votePopupEnabled?: boolean;
   switchTier3ExperimentalEnabled?: boolean;
 }
 
@@ -87,6 +127,67 @@ export interface RuntimeAdapter {
   ): Promise<RequestQuotaOverrideResult>;
   readOutboundAuditLog(limit?: number): Promise<OutboundAuditLogReport>;
   selfEraseAndLeaveFamily(): Promise<SelfEraseResult>;
+  getLocalSessionTelemetry?(): LocalSessionTelemetrySnapshot | null;
+  listGrantsDecrypted?(): Promise<
+    Array<PendingGrantSummary & { decryptedReason: string | null }>
+  >;
+  voteOnGrant?(
+    grantId: string,
+    vote: "approve" | "reject",
+  ): Promise<{
+    ok: boolean;
+    grantId: string;
+    status: string;
+    approveCount: number;
+    rejectCount: number;
+    requiredApprovals: number;
+    eligibleVoterCount: number;
+  }>;
+  listChatRoomsDecrypted?(): Promise<{
+    rooms: Array<{
+      roomId: string;
+      roomName: string;
+      creatorAccountBlindId: string;
+      keyVersion: number;
+      isDefaultFamilyRoom: boolean;
+      memberAccountBlindIds: string[];
+      createdAtMs: number;
+    }>;
+    familyMembers: Array<{
+      accountBlindId: string;
+      nickname: string;
+      accessPolicy: "authorized" | "restricted";
+    }>;
+  }>;
+  createChatRoomEncrypted?(input: {
+    roomName: string;
+    memberAccountBlindIds: string[];
+  }): Promise<{ ok: boolean; roomId: string }>;
+  listChatMessagesDecrypted?(
+    roomId: string,
+    keyVersion?: number,
+    limit?: number,
+  ): Promise<
+    Array<{
+      msgId: string;
+      roomId: string;
+      senderAccountBlindId: string;
+      msgKind: "text" | "quota_card" | "grant_ref";
+      text: string;
+      sentAtMs: number;
+    }>
+  >;
+  sendChatMessageEncrypted?(input: {
+    roomId: string;
+    text: string;
+    msgKind?: "text" | "quota_card" | "grant_ref";
+    keyVersion?: number;
+  }): Promise<{ ok: boolean; msgId: string }>;
+  issueWebHandoffLink?(): Promise<{
+    handoffToken: string;
+    expiresAtMs: number;
+    dashboardUrl: string | null;
+  }>;
 }
 
 // ============================================================================
@@ -132,6 +233,11 @@ export interface UiPolicyStateView {
   autoDowngradeSwarmModel: boolean;
   fallbackModel: string;
   economyAutoActivateBelowPpm: number;
+  composerHudEnabled: boolean;
+  composerCoexistCompact: boolean;
+  composerLocalStatsEnabled: boolean;
+  sidebarAccountSwitcherEnabled: boolean;
+  votePopupEnabled: boolean;
   switchTier3ExperimentalEnabled: boolean;
 }
 
@@ -155,6 +261,10 @@ export interface UiAppViewState {
   weeklyPace: UiWeeklyPaceView[];
   memberBars: UiBudgetFloorBarView[];
   activePeerLeases: ActiveLease[];
+  reconciliation: ReconciliationBucketStatus[];
+  pendingGrants: PendingGrantSummary[];
+  localTelemetry: LocalSessionTelemetrySnapshot | null;
+  accountProfiles: LocalAccountProfilesStore | null;
   switchSafety: SwitchSafetyReport;
   auditSummary: {
     entryCount: number;
@@ -175,8 +285,11 @@ export type {
   ActiveLease,
   LocalConfig,
   LocalQuotaBucketState,
+  LocalSessionTelemetrySnapshot,
   MemberBucketBudgetView,
   OutboundAuditEntry,
+  PendingGrantSummary,
   QuotaStateSnapshot,
+  ReconciliationBucketStatus,
   SyncPulseRequest,
 };

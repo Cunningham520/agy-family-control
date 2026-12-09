@@ -13,6 +13,7 @@ import {
   auditedFetch,
   buildDpapiEntropyBytes,
   canRecordQuota,
+  classifyQuotaAlertTier,
   computeAccountBlindId,
   computeEffectiveMemberBudget,
   computeIdempotentEventId,
@@ -20,14 +21,19 @@ import {
   computePseudonymousSessionKey,
   decryptE2eeBlob,
   DEFAULT_PRICE_CATALOG,
+  deriveChatRoomKey,
   deriveDevicePseudonymKey,
   deriveFamilyKeys,
+  deriveOwnerKeys,
   deriveSubkeysFromMasterKey,
   EMPTY_BODY_SHA256_HEX,
   encryptE2eeBlob,
   evaluateTurnGuardrail,
   generateDeviceEd25519KeyPair,
   generateFamilyPasskey,
+  generateOwnerAsymmetricKeyPair,
+  generateOwnerMasterKey,
+  importOwnerEcdhPrivateKeyFromPkcs8,
   InMemoryVaultProvider,
   normalizeOfficialQuotaBuckets,
   priceTokenUsage,
@@ -37,12 +43,16 @@ import {
   resolveSafeNodeExecutable,
   safeCopyFileSync,
   safeRemoveRecursiveSync,
+  sealForOwnerPublicKey,
   signCanonicalRequest,
   SyncPulseRequestSchema,
+  unsealWithOwnerPrivateKey,
+  unwrapSecretWithOwnerKey,
   verifyCanonicalRequest,
   weeklyPaceSummary,
   Win32DpapiVaultProvider,
   withWindowsFsRetrySync,
+  wrapSecretWithOwnerKey,
   type QuotaStateSnapshot,
   type SyncPulseRequest,
 } from "../src/index.ts";
@@ -891,5 +901,129 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
     } finally {
       safeRemoveRecursiveSync(tempDir);
     }
+  });
+});
+
+describe("5. v2.0 Dual-Key Owner Sealed-Box, 6-Tier Alerts, Flow Stripping & E2EE Chat", () => {
+  it("isolates per-model usage via ECDH P-256 Owner Sealed-Box and verifies 6-tier alerts + chat room E2EE", async () => {
+    const familyId = "11111111-2222-4333-8444-555555555555";
+    const famKey = generateFamilyPasskey();
+    const ownerKey = generateOwnerMasterKey();
+
+    const famDerived = await deriveFamilyKeys(famKey, familyId, 10_000);
+    const ownerDerived = await deriveOwnerKeys(ownerKey, familyId, 10_000);
+    assert.equal(famDerived.memberAuthProofHex.length, 64);
+    assert.equal(ownerDerived.ownerAuthProofHex.length, 64);
+    assert.notEqual(famDerived.memberAuthProofHex, ownerDerived.ownerAuthProofHex);
+
+    // Owner generates ECDH P-256 keypair & wraps private key + family key
+    const kp = await generateOwnerAsymmetricKeyPair();
+    const wrappedPriv = await wrapSecretWithOwnerKey(
+      ownerDerived.kOwnerWrap,
+      { pkcs8B64: Buffer.from(kp.privateKeyPkcs8Bytes).toString("base64") },
+      "owner_ecdh_priv",
+      familyId,
+    );
+    const wrappedFamKey = await wrapSecretWithOwnerKey(
+      ownerDerived.kOwnerWrap,
+      { familyPasskey: famKey },
+      "owner_family_key",
+      familyId,
+    );
+
+    const unwrappedPriv = await unwrapSecretWithOwnerKey<{ pkcs8B64: string }>(
+      ownerDerived.kOwnerWrap,
+      wrappedPriv,
+      "owner_ecdh_priv",
+      familyId,
+    );
+    const unwrappedFam = await unwrapSecretWithOwnerKey<{ familyPasskey: string }>(
+      ownerDerived.kOwnerWrap,
+      wrappedFamKey,
+      "owner_family_key",
+      familyId,
+    );
+    assert.equal(unwrappedFam.familyPasskey, famKey);
+
+    const restoredOwnerPriv = await importOwnerEcdhPrivateKeyFromPkcs8(
+      new Uint8Array(Buffer.from(unwrappedPriv.pkcs8B64, "base64")),
+    );
+
+    // Member device seals model breakdown exclusively to Owner public key
+    const blindId = await computeAccountBlindId(famDerived.kBlind, "member1@example.com");
+    const aad = {
+      familyId,
+      recordType: "owner_model_summary" as const,
+      accountBlindId: blindId,
+      bucketId: "3p-5h",
+      scopeKey: "2026-12-09",
+    };
+    const sealed = await sealForOwnerPublicKey(
+      kp.publicKeySpkiB64,
+      { models: { "claude-opus-4-6": { steps: 12, totalTokens: 420_000, costMicroUsd: 950_000 } } },
+      aad,
+    );
+    assert.ok(sealed.startsWith("s1."));
+
+    // Owner decrypts cleanly
+    const dec = await unsealWithOwnerPrivateKey<{ models: Record<string, { steps: number }> }>(
+      restoredOwnerPriv,
+      sealed,
+      aad,
+    );
+    assert.equal(dec.models["claude-opus-4-6"]!.steps, 12);
+
+    // Another unrelated keypair CANNOT decrypt!
+    const attackerKp = await generateOwnerAsymmetricKeyPair();
+    await assert.rejects(() => unsealWithOwnerPrivateKey(attackerKp.privateKey, sealed, aad));
+    // Tampering AAD fails!
+    await assert.rejects(() =>
+      unsealWithOwnerPrivateKey(restoredOwnerPriv, sealed, { ...aad, scopeKey: "2026-12-10" }),
+    );
+    kp.zeroizePrivateKey();
+    attackerKp.zeroizePrivateKey();
+
+    // 6-tier alert scale verification
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 900_000 }).tier, "L1_ABUNDANT");
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 700_000 }).tier, "L2_STEADY");
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 450_000 }).tier, "L3_NOTICE");
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 250_000 }).tier, "L4_WARNING");
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 120_000 }).tier, "L5_CRITICAL");
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 0 }).tier, "L6_LOCKED");
+
+    // Flow buckets stripped from normalization
+    const filtered = normalizeOfficialQuotaBuckets({
+      response: {
+        groups: [
+          {
+            groupName: "Mixed",
+            buckets: [
+              { bucketId: "3p-5h", remainingFraction: 0.7 },
+              { bucketId: "flow-credits-monthly", remainingFraction: 0.9 },
+            ],
+          },
+        ],
+      },
+    });
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0]!.bucketId, "3p-5h");
+
+    // Group chat room E2EE key derivation & AAD binding
+    const roomId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const msgId = "12345678-1234-4123-8123-123456789abc";
+    const roomKeyV1 = await deriveChatRoomKey(famDerived.kChatBase, roomId, 1);
+    const roomKeyV2 = await deriveChatRoomKey(famDerived.kChatBase, roomId, 2);
+    const chatAad = { familyId, recordType: "chat_msg" as const, roomId, msgId, sentAtMs: 1_765_272_000_000 };
+    const chatBlob = await encryptE2eeBlob(roomKeyV1, { text: "准备跑测试，大家现在有用吗？" }, chatAad);
+    const chatDec = await decryptE2eeBlob<{ text: string }>(roomKeyV1, chatBlob, chatAad);
+    assert.equal(chatDec.text, "准备跑测试，大家现在有用吗？");
+    await assert.rejects(() => decryptE2eeBlob(roomKeyV2, chatBlob, chatAad));
+
+    // Local session telemetry forbidden from outbound
+    assert.throws(
+      () => assertZeroForbiddenOutboundData({ localSessionTelemetry: { usedPct: 59.7 } }),
+      PrivacyPolicyViolationError,
+    );
+    famDerived.zeroizeMasterKey();
   });
 });

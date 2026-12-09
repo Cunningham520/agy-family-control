@@ -30,3 +30,6 @@ outbound-audit*.jsonl
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local HTML visual design demos (kept locally, not tracked)
+design-demos/

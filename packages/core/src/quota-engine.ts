@@ -1,3 +1,4 @@
+import { formatBucketTitle, isFlowBucket } from "./bucket-labels.ts";
 import {
   classifyModelBucketGroup,
   defaultFiveHourBucketForGroup,
@@ -6,11 +7,128 @@ import type {
   ActiveLease,
   LocalQuotaBucketState,
   MemberBucketBudgetView,
+  QuotaAlertTierId,
   QuotaStateSnapshot,
 } from "./schemas.ts";
 
 export const PPM_SCALE = 1_000_000;
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+// ============================================================================
+// 0. 6-Tier Multi-Color Antigravity Quota Alert Scale (Unified Across All UIs)
+// ============================================================================
+
+export interface QuotaAlertTierInfo {
+  readonly tier: QuotaAlertTierId;
+  readonly levelNum: 1 | 2 | 3 | 4 | 5 | 6;
+  readonly colorHex: string;
+  readonly bgTint: string;
+  readonly emoji: string;
+  readonly labelZh: string;
+  readonly labelEn: string;
+  readonly shortHintZh: string;
+  readonly shortHintEn: string;
+}
+
+export const QUOTA_ALERT_TIERS: Readonly<Record<QuotaAlertTierId, QuotaAlertTierInfo>> = {
+  L1_ABUNDANT: {
+    tier: "L1_ABUNDANT",
+    levelNum: 1,
+    colorHex: "#10B981",
+    bgTint: "rgba(16, 185, 129, 0.14)",
+    emoji: "🟢",
+    labelZh: "充裕",
+    labelEn: "Abundant",
+    shortHintZh: "额度充裕，放心使用",
+    shortHintEn: "Plenty of quota available",
+  },
+  L2_STEADY: {
+    tier: "L2_STEADY",
+    levelNum: 2,
+    colorHex: "#0EA5E9",
+    bgTint: "rgba(14, 165, 233, 0.14)",
+    emoji: "🔵",
+    labelZh: "平稳",
+    labelEn: "Steady",
+    shortHintZh: "节奏平稳，正常推进",
+    shortHintEn: "Steady healthy pace",
+  },
+  L3_NOTICE: {
+    tier: "L3_NOTICE",
+    levelNum: 3,
+    colorHex: "#EAB308",
+    bgTint: "rgba(234, 179, 8, 0.16)",
+    emoji: "🟡",
+    labelZh: "留意",
+    labelEn: "Notice",
+    shortHintZh: "已过半程，留意长任务与并发",
+    shortHintEn: "Past midpoint; watch concurrency",
+  },
+  L4_WARNING: {
+    tier: "L4_WARNING",
+    levelNum: 4,
+    colorHex: "#F97316",
+    bgTint: "rgba(249, 115, 22, 0.16)",
+    emoji: "🟠",
+    labelZh: "警戒",
+    labelEn: "Warning",
+    shortHintZh: "进入警戒区，建议错峰或精简调用",
+    shortHintEn: "Approaching limit; pace carefully",
+  },
+  L5_CRITICAL: {
+    tier: "L5_CRITICAL",
+    levelNum: 5,
+    colorHex: "#EF4444",
+    bgTint: "rgba(239, 68, 68, 0.18)",
+    emoji: "🔴",
+    labelZh: "危急",
+    labelEn: "Critical",
+    shortHintZh: "即将触顶！可提前发起临时提额审批",
+    shortHintEn: "Critically low! Request temporary override if needed",
+  },
+  L6_LOCKED: {
+    tier: "L6_LOCKED",
+    levelNum: 6,
+    colorHex: "#BE123C",
+    bgTint: "rgba(190, 18, 60, 0.22)",
+    emoji: "🟣",
+    labelZh: "触顶锁定",
+    labelEn: "Locked",
+    shortHintZh: "已达限额，可申请家庭投票临时提额",
+    shortHintEn: "Limit reached; request family override vote",
+  },
+};
+
+/**
+ * Classifies Antigravity quota usage into the 6-tier semantic color alert system.
+ * Takes the tighter of `utilizationPpm` (personal limit used) and `1 - officialRemainingPpm` (pool used).
+ */
+export function classifyQuotaAlertTier(params: {
+  utilizationPpm?: number | null;
+  officialRemainingPpm?: number | null;
+  hardLocked?: boolean;
+}): QuotaAlertTierInfo {
+  if (params.hardLocked) {
+    return QUOTA_ALERT_TIERS.L6_LOCKED;
+  }
+  const memberUsedPct =
+    typeof params.utilizationPpm === "number" && Number.isFinite(params.utilizationPpm)
+      ? Math.max(0, params.utilizationPpm / 10_000)
+      : 0;
+  const poolUsedPct =
+    typeof params.officialRemainingPpm === "number" &&
+    Number.isFinite(params.officialRemainingPpm)
+      ? Math.max(0, (PPM_SCALE - params.officialRemainingPpm) / 10_000)
+      : 0;
+  const effectiveUsedPct = Math.max(memberUsedPct, poolUsedPct);
+
+  if (effectiveUsedPct >= 100) return QUOTA_ALERT_TIERS.L6_LOCKED;
+  if (effectiveUsedPct >= 81) return QUOTA_ALERT_TIERS.L5_CRITICAL;
+  if (effectiveUsedPct >= 66) return QUOTA_ALERT_TIERS.L4_WARNING;
+  if (effectiveUsedPct >= 46) return QUOTA_ALERT_TIERS.L3_NOTICE;
+  if (effectiveUsedPct >= 21) return QUOTA_ALERT_TIERS.L2_STEADY;
+  return QUOTA_ALERT_TIERS.L1_ABUNDANT;
+}
 
 // ============================================================================
 // 1. Dynamic Multi-Bucket Normalization & `likelyReset` Immutable Snapshot Rule
@@ -84,7 +202,8 @@ export function normalizeOfficialQuotaBuckets(
         (b as { bucket_id?: string }).bucket_id ??
         "";
       const bucketId = sanitizeBucketId(rawId);
-      if (bucketId.length < 2 || seenIds.has(bucketId)) {
+      // Strictly tracks Antigravity model quota pools only — ignore any Flow credit buckets
+      if (bucketId.length < 2 || seenIds.has(bucketId) || isFlowBucket(bucketId)) {
         continue;
       }
 
@@ -382,6 +501,7 @@ export type GuardrailAction =
   | "allow_silent_bypass"
   | "allow"
   | "allow_mid_turn_finish"
+  | "warn_l3_notice"
   | "warn_80_advisory"
   | "warn_95_sprint"
   | "block_terminate";
@@ -392,6 +512,7 @@ export type GuardrailReasonCode =
   | "RESTRICTED_ZERO_QUOTA_ACCOUNT"
   | "ZERO_CREDIT_BURN_HARD_LOCK"
   | "HEAVY_TASK_LOW_QUOTA_PREFLIGHT"
+  | "BUDGET_L3_NOTICE"
   | "BUDGET_80_ADVISORY"
   | "BUDGET_95_SPRINT"
   | "BUDGET_100_TURN_START"
@@ -400,12 +521,14 @@ export type GuardrailReasonCode =
 export interface TurnGuardrailDecision {
   readonly action: GuardrailAction;
   readonly reasonCode: GuardrailReasonCode;
+  readonly alertTier: QuotaAlertTierInfo;
   readonly targetBucketId: string;
   readonly utilizationPpm: number;
   readonly officialRemainingPpm: number | null;
   readonly resetAtMs: number | null;
   readonly peerCollisionLeases: ActiveLease[];
   readonly contextBloatWarning: boolean;
+  /** Always `false` in v2.0: auto-downgrade is permanently removed; pure multi-tier usage alerts only. */
   readonly shouldInjectEconomySteering: boolean;
   readonly userMessage: string | null;
 }
@@ -469,6 +592,7 @@ export function evaluateTurnGuardrail(params: {
     return {
       action: "allow_silent_bypass",
       reasonCode: "PERSONAL_BYPASS",
+      alertTier: QUOTA_ALERT_TIERS.L1_ABUNDANT,
       targetBucketId: "none",
       utilizationPpm: 0,
       officialRemainingPpm: null,
@@ -482,6 +606,9 @@ export function evaluateTurnGuardrail(params: {
 
   const { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId } =
     selectTargetBucketsForModel(state, params.modelName);
+  const locale = state.locale === "en" ? "en" : "zh-CN";
+  const isEn = locale === "en";
+  const targetLabel = formatBucketTitle(targetBucketId, locale, "full");
 
   const activeFiveHour =
     fiveHourBucket &&
@@ -508,16 +635,15 @@ export function evaluateTurnGuardrail(params: {
     (state.activeLocalContextTokens ?? 0) > 150_000 &&
     (state.activeLocalCacheHitRatio ?? 1) < 0.5;
 
-  const shouldInjectEconomySteering =
-    state.economyAutopilotEnabled &&
-    officialRemainingPpm !== null &&
-    officialRemainingPpm <= state.economyAutoActivateBelowPpm;
+  // v2.0 NEVER auto-downgrades models or forces steering prompts — pure usage alerts only
+  const shouldInjectEconomySteering = false;
 
   // 1. Restricted 0-quota family account -> immediate 0-Token block
   if (state.mode === "restricted_family") {
     return {
       action: "block_terminate",
       reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm: PPM_SCALE,
       officialRemainingPpm,
@@ -525,12 +651,13 @@ export function evaluateTurnGuardrail(params: {
       peerCollisionLeases,
       contextBloatWarning,
       shouldInjectEconomySteering: false,
-      userMessage:
-        "🛑 [家庭配额护栏 · 0-Token 安全拦截] 当前登录的家庭组账号未开通共享配额权限（0 PPM）。请在右侧「家庭配额」面板使用合规切号向导切换至您的个人非家庭账号（切换后 0 秒进入无限制直通模式），或联系家庭管理员开通授权。",
+      userMessage: isEn
+        ? "🟣 [Family Quota Guard · 0-Token Block] This shared family account does not have Antigravity access enabled (0 PPM). Use the compliant switch guide in the side panel to switch to your personal account (instant zero-network bypass), or ask your family owner to enable access."
+        : "🟣 [家庭配额护栏 · 0-Token 安全拦截] 当前登录的家庭组账号未开通 Antigravity 共享使用权限（0 PPM）。请在右侧「家庭配额」面板使用合规切号向导切换至您的个人非家庭账号（切换后 0 秒进入物理断连直通模式），或联系家庭主号开通权限。",
     };
   }
 
-  // 2. Zero-Credit-Burn Paid AI Credits Anti-Deduction Hard Lock (`remainingFraction <= 0.01` = `<= 10,000 PPM`)
+  // 2. Zero-Credit-Burn Antigravity Free Pool Anti-Deduction Hard Lock (`remainingFraction <= 0.01` = `<= 10,000 PPM`)
   const fiveHourExhausted =
     activeFiveHour !== undefined && activeFiveHour.remainingPpm <= 10_000;
   const weeklyExhausted =
@@ -540,9 +667,11 @@ export function evaluateTurnGuardrail(params: {
     const exhaustedId = fiveHourExhausted
       ? activeFiveHour!.bucketId
       : activeWeekly!.bucketId;
+    const exhaustedLabel = formatBucketTitle(exhaustedId, locale, "full");
     return {
       action: "block_terminate",
       reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId: exhaustedId,
       utilizationPpm: PPM_SCALE,
       officialRemainingPpm: fiveHourExhausted
@@ -554,7 +683,9 @@ export function evaluateTurnGuardrail(params: {
       peerCollisionLeases,
       contextBloatWarning,
       shouldInjectEconomySteering: false,
-      userMessage: `🛑 [付费 AI Credits 防扣硬锁 · 0-Token 保护拦截] 检测到免费配额池 (${exhaustedId}) 剩余不足 1%，已触发「严禁消耗付费积分 (Zero-Credit-Burn)」安全锁，为您守住账户 Prompt/Flow Credits 余额！请改用仍有余量的其他模型池、合规切换备用账号或等待窗口自动重置。`,
+      userMessage: isEn
+        ? `🟣 [Antigravity Free-Pool Guard · 0-Token Block] ${exhaustedLabel} has less than 1% remaining. Protection lock is engaged to prevent unintended extra credit burn. Wait for automatic reset or request a temporary override vote in the side panel.`
+        : `🟣 [Antigravity 免费池见底保护 · 0-Token 拦截] 检测到 Antigravity 配额池（${exhaustedLabel}）剩余不足 1%，已触发保护锁防止产生额外超额扣费！请等待窗口自动重置，或在右侧面板发起本周期临时提额投票。`,
     };
   }
 
@@ -576,6 +707,12 @@ export function evaluateTurnGuardrail(params: {
     hardBlockEnabled = memberBudget.hardBlockEnabled;
   }
 
+  const alertTier = classifyQuotaAlertTier({
+    utilizationPpm,
+    officialRemainingPpm,
+    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm,
+  });
+
   // 3. `/goal` & `/swarm` Preflight Check on Turn Start (`invocationNum === 0`)
   const isHeavyIntent =
     invocationNum === 0 &&
@@ -591,23 +728,27 @@ export function evaluateTurnGuardrail(params: {
     return {
       action: "block_terminate",
       reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
-      userMessage: `🛑 [长任务启动前配额预检 · 0-Token 拦截] 当前 ${targetBucketId} 可用预算仅剩 ${pctLeft}%（低于长任务安全水位 ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}%），此时启动 /swarm 或 /goal 极易中途触发 429 断流。建议先切换空闲备用号、申请本周期临时加额或等待窗口重置。`,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🟣 [Heavy-Task Preflight Alert · 0-Token Block] ${targetLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.`
+        : `🟣 [长任务启动前配额警醒 · 0-Token 拦截] 当前 ${targetLabel} 可用限额仅剩 ${pctLeft}%（低于长任务安全水位 ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}%），此时启动 /swarm 或 /goal 极易中途超额。请发起家庭投票申请本周期临时提额，或等待窗口重置。`,
     };
   }
 
-  // 4. 100% Soft/Hard Dual-Gate Circuit Breaker
+  // 4. L6 100% Soft/Hard Dual-Gate Circuit Breaker
   if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
     if (invocationNum === 0) {
       return {
         action: "block_terminate",
         reasonCode: "BUDGET_100_TURN_START",
+        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
         targetBucketId,
         utilizationPpm,
         officialRemainingPpm,
@@ -615,7 +756,9 @@ export function evaluateTurnGuardrail(params: {
         peerCollisionLeases,
         contextBloatWarning,
         shouldInjectEconomySteering: false,
-        userMessage: `🛑 [家庭配额护栏 · 0-Token 安全拦截] 当前家庭共享账号在 ${targetBucketId} 窗口的子预算已达 100%。您可通过右侧「家庭配额」面板任选三大出路恢复工作：① 合规切换至个人非家庭账号（0 秒直通）；② 一键向管理员申请本周期临时加额；③ 改用其他充裕模型池或等待自动重置。`,
+        userMessage: isEn
+          ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${targetLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.`
+          : `🟣 [家庭配额触顶锁定 · 0-Token 拦截] 当前 ${targetLabel} 的个人限额已达 100%。您可通过以下出路立即恢复：① 一键发起「单窗口临时提额申请」（超过半数有权限家庭成员同意即秒级开放限额）；② 合规切换至个人非家庭账号（0 秒直通）；③ 等待本窗口自动重置。`,
       };
     }
 
@@ -624,6 +767,7 @@ export function evaluateTurnGuardrail(params: {
       return {
         action: "block_terminate",
         reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
+        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
         targetBucketId,
         utilizationPpm,
         officialRemainingPpm,
@@ -631,71 +775,103 @@ export function evaluateTurnGuardrail(params: {
         peerCollisionLeases,
         contextBloatWarning,
         shouldInjectEconomySteering: false,
-        userMessage: `🛑 [长循环硬缓冲保险丝触发] 当前无人值守循环已超出 ${targetBucketId} 硬缓冲上限 (${(utilizationPpm / 10_000).toFixed(1)}%)，已安全停机保护家庭共享池。当前代码与会话进度已完整保存。`,
+        userMessage: isEn
+          ? `🟣 [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${targetLabel} (${(utilizationPpm / 10_000).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.`
+          : `🟣 [长循环硬缓冲保险丝触发] 当前无人值守循环已超出 ${targetLabel} 硬缓冲上限 (${(utilizationPpm / 10_000).toFixed(1)}%)，已安全停机保护家庭共享池。当前代码与会话进度已完整保存。`,
       };
     }
 
     return {
       action: "allow_mid_turn_finish",
       reasonCode: "BUDGET_100_TURN_START",
+      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
+      shouldInjectEconomySteering: false,
       userMessage: null,
     };
   }
 
-  // 5. 95% Sprint Guard
-  if (utilizationPpm >= state.sprintWarn95Ppm) {
+  // 5. L5 Critical Alert (>= 81% used or >= sprintWarn95Ppm)
+  if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
     const usedPct = (utilizationPpm / 10_000).toFixed(1);
     return {
       action: "warn_95_sprint",
       reasonCode: "BUDGET_95_SPRINT",
+      alertTier: QUOTA_ALERT_TIERS.L5_CRITICAL,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering: true,
-      userMessage: `⚠️ **家庭配额冲刺提醒（${targetBucketId} 已用 ${usedPct}%）**：本轮收尾工作不受影响，建议开启右侧 [家庭配额面板](sidecar://agy-family-control/monitor/) 的「省流胶囊」或准备切换备用号。`,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🔴 **[L5 Critical · ${targetLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the [Family Quota Panel](sidecar://agy-family-control/monitor/) or coordinate in family chat before launching heavy work.`
+        : `🔴 **[L5 危急警醒 · ${targetLabel} 已用 ${usedPct}%]**：Antigravity 本窗口限额即将触顶！如需继续大任务，建议提前在 [家庭配额面板](sidecar://agy-family-control/monitor/) 发起「临时提额投票」或在家庭群聊协商错峰。`,
     };
   }
 
-  // 6. 80% Gentle Advisory
-  if (utilizationPpm >= state.softWarn80Ppm) {
+  // 6. L4 Warning Alert (>= 66% used or >= softWarn80Ppm)
+  if (alertTier.tier === "L4_WARNING" || utilizationPpm >= state.softWarn80Ppm) {
     const usedPct = (utilizationPpm / 10_000).toFixed(1);
     const bloatTip = contextBloatWarning
-      ? " 检测到当前会话单步上下文超过 150k Token 且缓存命中率较低，建议执行 `/compact` 或新建会话省流。"
+      ? isEn
+        ? " (Local telemetry detected >150k step context with low cache hit ratio; consider `/compact`.)"
+        : "（本地检测到当前会话单步上下文超过 150k 且缓存命中偏低，可考虑 `/compact`）"
       : "";
     return {
       action: "warn_80_advisory",
       reasonCode: "BUDGET_80_ADVISORY",
+      alertTier: QUOTA_ALERT_TIERS.L4_WARNING,
       targetBucketId,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
-      shouldInjectEconomySteering,
-      userMessage: `💡 **家庭配额温和提醒（${targetBucketId} 已用 ${usedPct}%）**：共享子预算已进入后 20% 区间。${bloatTip}`,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🟠 **[L4 Warning · ${targetLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}`
+        : `🟠 **[L4 警戒提醒 · ${targetLabel} 已用 ${usedPct}%]**：已进入 Antigravity 配额警戒区间，请注意控制并发与长循环节奏。${bloatTip}`,
+    };
+  }
+
+  // 7. L3 Notice Alert (46% ~ 65% used)
+  if (alertTier.tier === "L3_NOTICE") {
+    const usedPct = (utilizationPpm / 10_000).toFixed(1);
+    return {
+      action: "warn_l3_notice",
+      reasonCode: "BUDGET_L3_NOTICE",
+      alertTier: QUOTA_ALERT_TIERS.L3_NOTICE,
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🟡 **[L3 Notice · ${targetLabel} ${usedPct}% used]**: Past midpoint for this Antigravity window. Watch live status indicators in the composer.`
+        : `🟡 **[L3 留意提醒 · ${targetLabel} 已用 ${usedPct}%]**：Antigravity 本窗口配额已过半程，可随时在输入框查看实时色标水位。`,
     };
   }
 
   return {
     action: "allow",
     reasonCode: "OK",
+    alertTier,
     targetBucketId,
     utilizationPpm,
     officialRemainingPpm,
     resetAtMs,
     peerCollisionLeases,
     contextBloatWarning,
-    shouldInjectEconomySteering,
+    shouldInjectEconomySteering: false,
     userMessage: null,
   };
 }

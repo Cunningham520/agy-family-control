@@ -250,10 +250,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path11) {
-  if (!path11)
+function getElementAtPath(obj, path12) {
+  if (!path12)
     return obj;
-  return path11.reduce((acc, key) => acc?.[key], obj);
+  return path12.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -502,11 +502,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path12, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path11);
+    iss.path.unshift(path12);
     return iss;
   });
 }
@@ -739,7 +739,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = /* @__PURE__ */ __name((error41, path11 = []) => {
+  const processError = /* @__PURE__ */ __name((error41, path12 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -749,7 +749,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path12, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -779,9 +779,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path11) {
+function toDotPath(path12) {
   const segs = [];
-  for (const seg of path11) {
+  for (const seg of path12) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -15524,8 +15524,8 @@ var require_utils = __commonJS({
       return ind;
     }
     __name(findToken, "findToken");
-    function removeDotSegments(path11) {
-      let input = path11;
+    function removeDotSegments(path12) {
+      let input = path12;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -15600,11 +15600,11 @@ var require_utils = __commonJS({
       return output.join("");
     }
     __name(removeDotSegments, "removeDotSegments");
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/") {
-        return removeDotSegments(path11);
+    function removeDotSegmentsRelative(path12) {
+      if (path12 === "" || path12[0] === "/") {
+        return removeDotSegments(path12);
       }
-      const segments = path11.split("/");
+      const segments = path12.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -15985,8 +15985,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
+        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -19650,12 +19650,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f2;
     };
-    function addFormats(ajv, list, fs11, exportName) {
+    function addFormats(ajv, list, fs13, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f2 of list)
-        ajv.addFormat(f2, fs11[f2]);
+        ajv.addFormat(f2, fs13[f2]);
     }
     __name(addFormats, "addFormats");
     module.exports = exports = formatsPlugin;
@@ -19665,9 +19665,10 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import fs10 from "node:fs";
-import path10 from "node:path";
-import { fileURLToPath } from "node:url";
+import fs12 from "node:fs";
+import os7 from "node:os";
+import path11 from "node:path";
+import { fileURLToPath, pathToFileURL as pathToFileURL2 } from "node:url";
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
 var external_exports = {};
@@ -20155,8 +20156,8 @@ __name(getErrorMap, "getErrorMap");
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = /* @__PURE__ */ __name((params) => {
-  const { data, path: path11, errorMaps, issueData } = params;
-  const fullPath = [...path11, ...issueData.path || []];
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -20279,11 +20280,11 @@ var ParseInputLazyPath = class {
   static {
     __name(this, "ParseInputLazyPath");
   }
-  constructor(parent, value, path11, key) {
+  constructor(parent, value, path12, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path11;
+    this._path = path12;
     this._key = key;
   }
   get path() {
@@ -24002,11 +24003,11 @@ function normalizeObjectSchema(schema) {
   return void 0;
 }
 __name(normalizeObjectSchema, "normalizeObjectSchema");
-function getDotPath(path11) {
-  if (path11.length === 0) {
+function getDotPath(path12) {
+  if (path12.length === 0) {
     return "object root";
   }
-  return path11.reduce((acc, seg, index) => {
+  return path12.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -29846,6 +29847,15 @@ var Hex64Schema = external_exports.string().regex(/^[0-9a-f]{64}$/, "Expected lo
 var BucketIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9._-]{1,47}$/, "Bucket ID must be a normalized identifier (2-48 lowercase alphanumeric/._- chars)");
 var DayKeyUtcSchema = external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected UTC YYYY-MM-DD day key");
 var E2eeCipherBlobSchema = external_exports.string().regex(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/, "Invalid AES-256-GCM v1 E2EE blob format");
+var OwnerSealedBlobSchema = external_exports.string().max(32768).regex(/^s1\.[A-Za-z0-9_-]{40,220}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/, "Invalid s1 owner-sealed ECDH+AES-256-GCM envelope format");
+var QuotaAlertTierIdSchema = external_exports.enum([
+  "L1_ABUNDANT",
+  "L2_STEADY",
+  "L3_NOTICE",
+  "L4_WARNING",
+  "L5_CRITICAL",
+  "L6_LOCKED"
+]);
 var PpmIntSchema = external_exports.number().int().min(0).max(1e6);
 var ExtendedPpmIntSchema = external_exports.number().int().min(0).max(2e6);
 var NonNegativeSafeIntSchema = external_exports.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -29874,7 +29884,10 @@ var E2eeRecordTypeSchema = external_exports.enum([
   "event_detail",
   "rollup_detail",
   "lease_hint",
-  "grant_note"
+  "grant_note",
+  "chat_room_name",
+  "chat_msg",
+  "owner_model_summary"
 ]);
 var QuotaBucketSampleItemSchema = strictObject2({
   bucketId: BucketIdSchema,
@@ -29913,6 +29926,12 @@ var OutboundUsageEventSchema = strictObject2({
   e2eeDetailBlob: E2eeCipherBlobSchema.nullable(),
   payloadHash: Hex64Schema
 });
+var OwnerSealedModelItemSchema = strictObject2({
+  scopeType: external_exports.enum(["window", "daily"]),
+  scopeKey: external_exports.string().min(1).max(64),
+  bucketId: BucketIdSchema,
+  sealedModelBlob: OwnerSealedBlobSchema
+});
 var SyncPulseRequestSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
   familyId: UuidV4Schema,
@@ -29920,7 +29939,8 @@ var SyncPulseRequestSchema = strictObject2({
   knownPolicyRevision: NonNegativeSafeIntSchema,
   quotaSample: QuotaSampleEnvelopeSchema.nullable(),
   leaseAction: LeaseActionSchema,
-  eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100)
+  eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100),
+  ownerSealedModelBlobs: external_exports.array(OwnerSealedModelItemSchema).max(32).optional()
 });
 var MemberBucketBudgetViewSchema = strictObject2({
   bucketId: BucketIdSchema,
@@ -29938,6 +29958,36 @@ var SyncPulseAckSchema = strictObject2({
   updated: NonNegativeSafeIntSchema,
   unchanged: NonNegativeSafeIntSchema
 });
+var ReconciliationBucketStatusSchema = strictObject2({
+  bucketId: BucketIdSchema,
+  officialUsedPct: external_exports.number().min(0).max(100),
+  reportedTotalUsedPct: external_exports.number().min(0).max(200),
+  unattributedGapPct: external_exports.number().min(0).max(100),
+  ghostDropPct: external_exports.number().min(0).max(100).default(0),
+  status: external_exports.enum([
+    "reconciled",
+    "minor_drift",
+    "alert_unattributed",
+    "alert_ghost_drop"
+  ]),
+  suspectCount: NonNegativeSafeIntSchema.default(0)
+});
+var PendingGrantSummarySchema = strictObject2({
+  grantId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  extraPpm: PpmIntSchema,
+  status: external_exports.enum(["pending", "approved", "rejected", "expired"]),
+  e2eeReasonBlob: E2eeCipherBlobSchema.nullable().optional(),
+  approveCount: NonNegativeSafeIntSchema.default(0),
+  rejectCount: NonNegativeSafeIntSchema.default(0),
+  requiredApprovals: NonNegativeSafeIntSchema.default(1),
+  eligibleVoterCount: NonNegativeSafeIntSchema.default(1),
+  myVote: external_exports.enum(["approve", "reject"]).nullable().optional(),
+  expiresAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  createdAtMs: NonNegativeSafeIntSchema
+});
 var SyncPulseMatchedResponseSchema = strictObject2({
   serverTimeMs: NonNegativeSafeIntSchema,
   accountMatched: external_exports.literal(true),
@@ -29945,7 +29995,11 @@ var SyncPulseMatchedResponseSchema = strictObject2({
   policyRevision: NonNegativeSafeIntSchema,
   ack: SyncPulseAckSchema,
   myBucketBudgets: external_exports.array(MemberBucketBudgetViewSchema),
-  peerActiveLeases: external_exports.array(ActiveLeaseSchema)
+  peerActiveLeases: external_exports.array(ActiveLeaseSchema),
+  adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().optional(),
+  reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
+  pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
+  unreadChatCount: NonNegativeSafeIntSchema.optional()
 });
 var SyncPulseUnmatchedResponseSchema = strictObject2({
   serverTimeMs: NonNegativeSafeIntSchema,
@@ -29970,6 +30024,32 @@ var QuotaOverrideRequestOutboundSchema = strictObject2({
   requestedExtraPpm: external_exports.number().int().min(1e4).max(1e6),
   e2eeReasonBlob: E2eeCipherBlobSchema.nullable()
 });
+var AgentGrantVoteRequestSchema = strictObject2({
+  familyId: UuidV4Schema,
+  grantId: UuidV4Schema,
+  voterAccountBlindId: Hex64Schema,
+  vote: external_exports.enum(["approve", "reject"])
+});
+var AgentChatRoomCreateSchema = strictObject2({
+  familyId: UuidV4Schema,
+  roomId: UuidV4Schema,
+  creatorAccountBlindId: Hex64Schema,
+  e2eeRoomNameBlob: E2eeCipherBlobSchema,
+  memberAccountBlindIds: external_exports.array(Hex64Schema).min(1).max(6)
+});
+var AgentChatMessageCreateSchema = strictObject2({
+  familyId: UuidV4Schema,
+  roomId: UuidV4Schema,
+  msgId: UuidV4Schema,
+  senderAccountBlindId: Hex64Schema,
+  msgKind: external_exports.enum(["text", "quota_card", "grant_ref"]).default("text"),
+  e2eeBodyBlob: E2eeCipherBlobSchema,
+  sentAtMs: NonNegativeSafeIntSchema
+});
+var AgentWebHandoffRequestSchema = strictObject2({
+  familyId: UuidV4Schema,
+  accountBlindId: Hex64Schema
+});
 var LocalQuotaBucketStateSchema = strictObject2({
   bucketId: BucketIdSchema,
   displayName: external_exports.string().min(1).max(120),
@@ -29986,9 +30066,9 @@ var AiCreditsSnapshotSchema = strictObject2({
   userTierId: external_exports.string().nullable(),
   userTierName: external_exports.string().nullable(),
   availablePromptCredits: external_exports.number().nullable(),
-  availableFlowCredits: external_exports.number().nullable(),
+  availableFlowCredits: external_exports.number().nullable().optional().default(null),
   monthlyPromptCredits: external_exports.number().nullable(),
-  monthlyFlowCredits: external_exports.number().nullable()
+  monthlyFlowCredits: external_exports.number().nullable().optional().default(null)
 });
 var QuotaStateSnapshotSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
@@ -30000,18 +30080,26 @@ var QuotaStateSnapshotSchema = strictObject2({
   confirmedAccountFingerprint: Hex64Schema.nullable(),
   pendingSwitch: external_exports.boolean(),
   zeroCreditBurnEnabled: external_exports.boolean(),
-  economyAutopilotEnabled: external_exports.boolean(),
-  economyAutoActivateBelowPpm: PpmIntSchema,
-  economyTargetModel: external_exports.string().min(1).max(128),
+  economyAutopilotEnabled: external_exports.boolean().default(false),
+  economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
+  economyTargetModel: external_exports.string().min(1).max(128).default("gemini-2.5-pro"),
   swarmPreflightMinRemainingPpm: PpmIntSchema,
   softWarn80Ppm: PpmIntSchema,
   sprintWarn95Ppm: PpmIntSchema,
   hardBlock100Ppm: ExtendedPpmIntSchema,
   runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  composerHudEnabled: external_exports.boolean().default(true),
+  composerLocalStatsEnabled: external_exports.boolean().default(true),
+  composerCoexistCompact: external_exports.boolean().default(true),
+  sidebarAccountSwitcherEnabled: external_exports.boolean().default(true),
+  votePopupEnabled: external_exports.boolean().default(true),
   credits: AiCreditsSnapshotSchema.nullable(),
   buckets: external_exports.array(LocalQuotaBucketStateSchema),
   myBucketBudgets: external_exports.array(MemberBucketBudgetViewSchema),
   peerActiveLeases: external_exports.array(ActiveLeaseSchema),
+  reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
+  pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
+  unreadChatCount: NonNegativeSafeIntSchema.optional(),
   activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
   activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional()
 });
@@ -30024,8 +30112,10 @@ var LocalConfigSchema = strictObject2({
   dashboardBaseUrl: external_exports.string().url().nullable().default(null),
   privacyMode: PrivacyModeSchema.default("e2ee_strict"),
   personalAccountBlindIds: external_exports.array(Hex64Schema).max(32).default([]),
+  adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().default(null),
   zeroCreditBurnEnabled: external_exports.boolean().default(true),
-  economyAutopilotEnabled: external_exports.boolean().default(true),
+  /** Deprecated v1 flag — v2.0 NEVER auto-downgrades models; kept only for clean config migration. */
+  economyAutopilotEnabled: external_exports.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
   economyTargetModel: external_exports.string().min(1).max(128).default("gemini-2.5-pro"),
   swarmPreflightMinRemainingPpm: PpmIntSchema.default(2e5),
@@ -30033,6 +30123,11 @@ var LocalConfigSchema = strictObject2({
   sprintWarn95Ppm: PpmIntSchema.default(95e4),
   hardBlock100Ppm: ExtendedPpmIntSchema.default(1e6),
   runawayLoopHardCapPpm: ExtendedPpmIntSchema.default(105e4),
+  composerHudEnabled: external_exports.boolean().default(true),
+  composerLocalStatsEnabled: external_exports.boolean().default(true),
+  composerCoexistCompact: external_exports.boolean().default(true),
+  sidebarAccountSwitcherEnabled: external_exports.boolean().default(true),
+  votePopupEnabled: external_exports.boolean().default(true),
   experimentalLocalColdVaultSwap: external_exports.boolean().default(false)
 });
 var OutboundAuditEntrySchema = strictObject2({
@@ -30124,7 +30219,13 @@ var FORBIDDEN_KEY_CATEGORY_MAP = {
   credentialblob: "07_OAUTH_OR_SECRET_TOKEN",
   passkey: "07_OAUTH_OR_SECRET_TOKEN",
   familypasskey: "07_OAUTH_OR_SECRET_TOKEN",
+  ownerkey: "07_OAUTH_OR_SECRET_TOKEN",
+  ownermasterkey: "07_OAUTH_OR_SECRET_TOKEN",
+  adminprivatekey: "07_OAUTH_OR_SECRET_TOKEN",
   privatekey: "07_OAUTH_OR_SECRET_TOKEN",
+  // Local-only session context/speed telemetry MUST NEVER be uploaded
+  contextcategories: "02_AI_RESPONSE_THINKING",
+  localsessiontelemetry: "02_AI_RESPONSE_THINKING",
   // 08: Cookies & WebView Session
   cookie: "08_COOKIE_WEBVIEW_STATE",
   cookies: "08_COOKIE_WEBVIEW_STATE",
@@ -30265,10 +30366,22 @@ function bytesToBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 __name(bytesToBase64Url, "bytesToBase64Url");
+function base64UrlToBytes(b64url) {
+  if (!/^[A-Za-z0-9_-]+$/.test(b64url)) {
+    throw new Error("Invalid base64url string");
+  }
+  return new Uint8Array(Buffer.from(b64url, "base64url"));
+}
+__name(base64UrlToBytes, "base64UrlToBytes");
 function bytesToBase64(bytes) {
   return Buffer.from(bytes).toString("base64");
 }
 __name(bytesToBase64, "bytesToBase64");
+function base64ToBytes(b64) {
+  const std = b64.trim().replace(/-/g, "+").replace(/_/g, "/");
+  return new Uint8Array(Buffer.from(std, "base64"));
+}
+__name(base64ToBytes, "base64ToBytes");
 function zeroizeBytes(buf) {
   if (buf) {
     buf.fill(0);
@@ -30313,7 +30426,7 @@ async function deriveSubkeysFromMasterKey(kMasterRaw, familyId) {
   const salt = await computeFamilyKdfSalt(normalizedFamilyId);
   const masterCopy = new Uint8Array(kMasterRaw);
   const hkdfBaseKey = await subtle.importKey("raw", masterCopy, "HKDF", false, ["deriveBits", "deriveKey"]);
-  const [kBlind, kE2ee, kSess] = await Promise.all([
+  const [kBlind, kE2ee, kSess, memberAuthBits, kChatBase] = await Promise.all([
     subtle.deriveKey({
       name: "HKDF",
       hash: "SHA-256",
@@ -30331,14 +30444,29 @@ async function deriveSubkeysFromMasterKey(kMasterRaw, familyId) {
       hash: "SHA-256",
       salt,
       info: textEncoder.encode("agy-fc/v1/session-domain")
-    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"])
+    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"]),
+    subtle.deriveBits({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v2/member-web-auth")
+    }, hkdfBaseKey, 256),
+    subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v2/family-chat")
+    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"])
   ]);
+  const memberAuthProofHex = bytesToHex(new Uint8Array(memberAuthBits));
   return {
     familyId: normalizedFamilyId,
     kMasterRaw: masterCopy,
     kBlind,
     kE2ee,
     kSess,
+    memberAuthProofHex,
+    kChatBase,
     zeroizeMasterKey() {
       zeroizeBytes(masterCopy);
     }
@@ -30482,6 +30610,27 @@ function resolveAadComponents(ctx) {
         subjectId: `${ctx.grantId.toLowerCase()}:${ctx.accountBlindId.toLowerCase()}`,
         timeScope: String(ctx.windowResetAtMs)
       };
+    case "chat_room_name":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: ctx.roomId.toLowerCase(),
+        timeScope: String(ctx.keyVersion)
+      };
+    case "chat_msg":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}`,
+        timeScope: String(ctx.sentAtMs)
+      };
+    case "owner_model_summary":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
+        timeScope: ctx.scopeKey
+      };
   }
 }
 __name(resolveAadComponents, "resolveAadComponents");
@@ -30508,6 +30657,31 @@ async function encryptE2eeBlob(kE2ee, payload, aadContext) {
   }
 }
 __name(encryptE2eeBlob, "encryptE2eeBlob");
+async function decryptE2eeBlob(kE2ee, cipherBlob, aadContext) {
+  const parts = cipherBlob.split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") {
+    throw new Error("Unsupported or malformed E2EE blob version");
+  }
+  const iv = base64UrlToBytes(parts[1]);
+  const cipherAndTag = base64UrlToBytes(parts[2]);
+  if (iv.byteLength !== 12 || cipherAndTag.byteLength < 16) {
+    throw new Error("Malformed E2EE IV or authentication tag length");
+  }
+  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
+  const plainBuf = await subtle.decrypt({
+    name: "AES-GCM",
+    iv,
+    additionalData: aadBytes,
+    tagLength: 128
+  }, kE2ee, cipherAndTag);
+  const plainBytes = new Uint8Array(plainBuf);
+  try {
+    return JSON.parse(textDecoder.decode(plainBytes));
+  } finally {
+    zeroizeBytes(plainBytes);
+  }
+}
+__name(decryptE2eeBlob, "decryptE2eeBlob");
 async function generateDeviceEd25519KeyPair() {
   const kp = await subtle.generateKey("Ed25519", true, [
     "sign",
@@ -30580,6 +30754,48 @@ async function signCanonicalRequest(params) {
   };
 }
 __name(signCanonicalRequest, "signCanonicalRequest");
+async function sealForOwnerPublicKey(ownerPublicKeySpkiB64, payload, aadContext) {
+  const ownerPubBytes = base64ToBytes(ownerPublicKeySpkiB64.trim());
+  const ownerPubKey = await subtle.importKey("spki", ownerPubBytes, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const ephemeral = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const ephemSpkiBytes = new Uint8Array(await subtle.exportKey("spki", ephemeral.publicKey));
+  const sharedBits = new Uint8Array(await subtle.deriveBits({ name: "ECDH", public: ownerPubKey }, ephemeral.privateKey, 256));
+  const aadStr = buildE2eeAadString(aadContext);
+  const aadBytes = textEncoder.encode(aadStr);
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const plaintextBytes = textEncoder.encode(JSON.stringify(payload));
+  try {
+    const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+      "deriveKey"
+    ]);
+    const aesKey = await subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: ephemSpkiBytes,
+      info: textEncoder.encode("agy-fc/v2/owner-sealed-box")
+    }, hkdfKey, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    const ctBuf = await subtle.encrypt({ name: "AES-GCM", iv, additionalData: aadBytes, tagLength: 128 }, aesKey, plaintextBytes);
+    return `s1.${bytesToBase64Url(ephemSpkiBytes)}.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ctBuf))}`;
+  } finally {
+    zeroizeBytes(sharedBits);
+    zeroizeBytes(plaintextBytes);
+  }
+}
+__name(sealForOwnerPublicKey, "sealForOwnerPublicKey");
+async function deriveChatRoomKey(kChatBase, roomId, keyVersion = 1) {
+  const sig = await subtle.sign("HMAC", kChatBase, textEncoder.encode(`agy-fc-chat-room-v2:${roomId.trim().toLowerCase()}:v${keyVersion}`));
+  const raw = new Uint8Array(sig);
+  try {
+    return await subtle.importKey("raw", raw, { name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt"
+    ]);
+  } finally {
+    zeroizeBytes(raw);
+  }
+}
+__name(deriveChatRoomKey, "deriveChatRoomKey");
 
 // ../core/dist/win32-dpapi.js
 import { spawnSync } from "node:child_process";
@@ -31132,6 +31348,15 @@ function safeRemoveRecursiveSync(targetPath) {
 }
 __name(safeRemoveRecursiveSync, "safeRemoveRecursiveSync");
 
+// ../core/dist/bucket-labels.js
+function isFlowBucket(bucketId) {
+  if (typeof bucketId !== "string") {
+    return false;
+  }
+  return bucketId.trim().toLowerCase().includes("flow");
+}
+__name(isFlowBucket, "isFlowBucket");
+
 // ../core/dist/pricing-catalog.js
 var ONE_MILLION_BIG = 1000000n;
 var HALF_MILLION_BIG = 500000n;
@@ -31187,6 +31412,36 @@ var DEFAULT_PRICE_CATALOG = [
     outMicroPer1M: 12e6,
     cacheReadMicroPer1M: 5e5,
     cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gemini-4-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e5,
+    outMicroPer1M: 3e6,
+    cacheReadMicroPer1M: 1e5,
+    cacheWriteMicroPer1M: 5e5
+  },
+  {
+    modelPattern: "gemini-4-pro",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2e6,
+    outMicroPer1M: 12e6,
+    cacheReadMicroPer1M: 5e5,
+    cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gemini-4-neon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 25e5,
+    outMicroPer1M: 15e6,
+    cacheReadMicroPer1M: 625e3,
+    cacheWriteMicroPer1M: 3125e3
   },
   {
     modelPattern: "orchestrator",
@@ -31299,6 +31554,26 @@ var DEFAULT_PRICE_CATALOG = [
     outMicroPer1M: 1e7,
     cacheReadMicroPer1M: 125e4,
     cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gpt-5-mini",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 25e4,
+    outMicroPer1M: 2e6,
+    cacheReadMicroPer1M: 25e3,
+    cacheWriteMicroPer1M: 25e4
+  },
+  {
+    modelPattern: "gpt-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 125e4,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 125e3,
+    cacheWriteMicroPer1M: 125e4
   },
   {
     modelPattern: "gpt-oss-120b",
@@ -31450,7 +31725,7 @@ function normalizeOfficialQuotaBuckets(raw, nowMs = Date.now()) {
     for (const b of buckets) {
       const rawId = b.bucketId ?? b.bucket_id ?? "";
       const bucketId = sanitizeBucketId(rawId);
-      if (bucketId.length < 2 || seenIds.has(bucketId)) {
+      if (bucketId.length < 2 || seenIds.has(bucketId) || isFlowBucket(bucketId)) {
         continue;
       }
       const rawFrac = b.remainingFraction ?? b.remaining_fraction ?? 1;
@@ -31949,6 +32224,199 @@ function decodeGenMetadataBlob(blob) {
   };
 }
 __name(decodeGenMetadataBlob, "decodeGenMetadataBlob");
+var KNOWN_AGY_MODEL_ENUMS = /* @__PURE__ */ new Map([
+  [342, "GPT-OSS 120B (Medium)"],
+  [1016, "Gemini 3.1 Pro (High)"],
+  [1026, "Claude Opus 4.6 (Thinking)"],
+  [1035, "Claude Sonnet 4.6 (Thinking)"],
+  [1071, "Gemini 3.6 Flash (High)"],
+  [1132, "Gemini 3.5 Flash (High)"],
+  [1298, "Gemini 3.7 Flash"],
+  [1318, "Gemini 3.8 Flash (High)"],
+  [1319, "Gemini 3.8 Flash (Medium)"],
+  [1320, "Gemini 3.8 Flash"],
+  [1401, "Claude Opus 5.5 (Medium)"],
+  [1402, "Claude Opus 5.5 (High)"],
+  [1417, "Gemini 4 Argon (High)"],
+  [1418, "Gemini 4 Argon (Medium)"],
+  [1419, "Gemini 4 Argon (Low)"],
+  [1427, "Gemini 4 Carbon (High)"],
+  [1437, "Gemini 4 Carbon (Medium)"],
+  [1525, "Gemini 4 Hydrogen (High)"],
+  [1526, "Gemini 4 Hydrogen (Medium)"],
+  [1527, "Gemini 4 Hydrogen (Low)"],
+  [1528, "Gemini 4 Hydrogen (XHigh)"],
+  [1530, "Gemini 4 Hydrogen (High)"],
+  [1531, "Gemini 4 Hydrogen (XHigh)"],
+  [1532, "Gemini 4 Neon (High)"],
+  [1533, "Gemini 4 Neon (Medium)"],
+  [1535, "Gemini 4 Neon (XHigh)"],
+  [1537, "Orchestrator (Neon)"],
+  [1667, "Orchestrator (Carbon)"],
+  [1668, "Orchestrator (Argon)"],
+  [1669, "Gemini 4 Hydrogen (Orchestrator)"]
+]);
+function decodeProtoUtf8Safe(bytes) {
+  if (!bytes || bytes.byteLength === 0)
+    return "";
+  try {
+    return textDecoder2.decode(bytes).trim();
+  } catch {
+    return "";
+  }
+}
+__name(decodeProtoUtf8Safe, "decodeProtoUtf8Safe");
+function decodeProtoDurationMs(bytes) {
+  if (!bytes || bytes.byteLength === 0)
+    return null;
+  const f2 = scanProtoFields(bytes, 8);
+  if (!f2)
+    return null;
+  let seconds = 0;
+  let nanos = 0;
+  for (const field of f2) {
+    if (field.tag === 1 && field.varintValue !== void 0) {
+      seconds = Number(BigInt.asIntN(64, field.varintValue));
+    } else if (field.tag === 2 && field.varintValue !== void 0) {
+      nanos = Number(BigInt.asIntN(64, field.varintValue));
+    }
+  }
+  const ms = seconds * 1e3 + nanos / 1e6;
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms) : null;
+}
+__name(decodeProtoDurationMs, "decodeProtoDurationMs");
+function decodeFullGenerationMetrics(blob) {
+  if (!blob || blob.byteLength === 0)
+    return null;
+  const topFields = scanProtoFields(blob, 512);
+  if (!topFields)
+    return null;
+  const chatField = topFields.find((f2) => f2.tag === 1 && f2.bytesValue);
+  if (!chatField?.bytesValue)
+    return null;
+  const chatFields = scanProtoFields(chatField.bytesValue, 512);
+  if (!chatFields)
+    return null;
+  let modelEnum = 0;
+  let tieredModel = "";
+  let responseModel = "";
+  let ttftMs = null;
+  let streamingMs = null;
+  let usageBytes;
+  let startBytes;
+  for (const cf of chatFields) {
+    if (cf.tag === 3 && cf.varintValue !== void 0) {
+      modelEnum = toSafeNonNegativeInt(cf.varintValue) ?? 0;
+    } else if (cf.tag === 4 && cf.bytesValue) {
+      usageBytes = cf.bytesValue;
+    } else if (cf.tag === 9 && cf.bytesValue) {
+      startBytes = cf.bytesValue;
+    } else if (cf.tag === 11 && cf.bytesValue) {
+      ttftMs = decodeProtoDurationMs(cf.bytesValue);
+    } else if (cf.tag === 12 && cf.bytesValue) {
+      streamingMs = decodeProtoDurationMs(cf.bytesValue);
+    } else if (cf.tag === 19 && cf.bytesValue) {
+      responseModel = decodeProtoUtf8Safe(cf.bytesValue);
+    } else if (cf.tag === 21 && cf.bytesValue) {
+      tieredModel = decodeProtoUtf8Safe(cf.bytesValue);
+    }
+  }
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let thinkingTokens = 0;
+  let responseTokens = 0;
+  if (usageBytes) {
+    const usageFields = scanProtoFields(usageBytes, 64);
+    if (usageFields) {
+      for (const uf of usageFields) {
+        if (uf.tag === 2 && uf.varintValue !== void 0) {
+          inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 3 && uf.varintValue !== void 0) {
+          outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 5 && uf.varintValue !== void 0) {
+          cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 9 && uf.varintValue !== void 0) {
+          thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (uf.tag === 10 && uf.varintValue !== void 0) {
+          responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        }
+      }
+    }
+  }
+  let context = null;
+  if (startBytes) {
+    const startFields = scanProtoFields(startBytes, 128);
+    const ctxBytes = startFields?.find((f2) => f2.tag === 10 && f2.bytesValue)?.bytesValue;
+    if (ctxBytes) {
+      const ctxFields = scanProtoFields(ctxBytes, 128);
+      if (ctxFields) {
+        let usedTokens = 0;
+        let maxTokens = 0;
+        let breakdownBytes;
+        for (const f2 of ctxFields) {
+          if (f2.tag === 1 && f2.varintValue !== void 0) {
+            usedTokens = toSafeNonNegativeInt(f2.varintValue) ?? 0;
+          } else if (f2.tag === 3 && f2.bytesValue) {
+            breakdownBytes = f2.bytesValue;
+          } else if (f2.tag === 4 && f2.varintValue !== void 0) {
+            maxTokens = toSafeNonNegativeInt(f2.varintValue) ?? 0;
+          }
+        }
+        if (maxTokens > 0) {
+          const categories = [];
+          if (breakdownBytes) {
+            const bdFields = scanProtoFields(breakdownBytes, 128);
+            for (const bf of bdFields ?? []) {
+              if (bf.tag !== 1 || !bf.bytesValue)
+                continue;
+              const grpFields = scanProtoFields(bf.bytesValue, 128);
+              if (!grpFields)
+                continue;
+              let label = "";
+              let tokens = 0;
+              const children = [];
+              for (const gf of grpFields) {
+                if (gf.tag === 1 && gf.bytesValue) {
+                  label = decodeProtoUtf8Safe(gf.bytesValue);
+                } else if (gf.tag === 4 && gf.varintValue !== void 0) {
+                  tokens = toSafeNonNegativeInt(gf.varintValue) ?? 0;
+                } else if (gf.tag === 5 && gf.bytesValue) {
+                  const cf = scanProtoFields(gf.bytesValue, 32);
+                  if (cf) {
+                    const cLabel = decodeProtoUtf8Safe(cf.find((x) => x.tag === 1 && x.bytesValue)?.bytesValue);
+                    const cTok = toSafeNonNegativeInt(cf.find((x) => x.tag === 3 && x.varintValue !== void 0)?.varintValue) ?? 0;
+                    if (cLabel || cTok > 0) {
+                      children.push({ label: cLabel, tokens: cTok });
+                    }
+                  }
+                }
+              }
+              if (label || tokens > 0) {
+                categories.push({ label, tokens, children });
+              }
+            }
+          }
+          context = { usedTokens, maxTokens, categories };
+        }
+      }
+    }
+  }
+  const modelName = tieredModel || responseModel || KNOWN_AGY_MODEL_ENUMS.get(modelEnum) || "unknown";
+  return {
+    modelName,
+    responseModel: responseModel || modelName,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    thinkingTokens,
+    responseTokens,
+    ttftMs,
+    streamingMs,
+    context
+  };
+}
+__name(decodeFullGenerationMetrics, "decodeFullGenerationMetrics");
 function decodeStepGenMetadataIndex(blob) {
   const topFields = scanProtoFields(blob);
   if (!topFields) {
@@ -32251,14 +32719,337 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
 }
 __name(readConversationSummariesIndex, "readConversationSummariesIndex");
 
-// ../core/dist/ls-client.js
-import { spawn } from "node:child_process";
+// ../core/dist/local-session-telemetry.js
 import fs5 from "node:fs";
 import os3 from "node:os";
 import path5 from "node:path";
-function resolveAntigravityRootDir(opts) {
+var MAX_TELEMETRY_CONVERSATIONS = 12;
+var CATEGORY_MAP = [
+  { match: /message|chat|history|user|turn/i, key: "messages", labelZh: "消息", labelEn: "Messages", colorHex: "#2563EB" },
+  { match: /system\s*prompt|instruction|preamble/i, key: "system_prompt", labelZh: "系统提示", labelEn: "System Prompt", colorHex: "#EA580C" },
+  { match: /system\s*tool|builtin.*tool|tool\s*decl/i, key: "system_tools", labelZh: "系统工具", labelEn: "System Tools", colorHex: "#10B981" },
+  { match: /skill/i, key: "skills", labelZh: "技能", labelEn: "Skills", colorHex: "#78716C" },
+  { match: /rule|agents\.md|gemini\.md/i, key: "rules", labelZh: "规则", labelEn: "Rules", colorHex: "#64748B" },
+  { match: /subagent|agent|swarm/i, key: "subagents", labelZh: "子智能体", labelEn: "Subagents", colorHex: "#3B82F6" },
+  { match: /plugin/i, key: "plugins", labelZh: "插件", labelEn: "Plugins", colorHex: "#8B5CF6" },
+  { match: /mcp/i, key: "mcp_tools", labelZh: "MCP 工具", labelEn: "MCP Tools", colorHex: "#6B7280" }
+];
+var FALLBACK_COLORS = [
+  "#2563EB",
+  "#EA580C",
+  "#10B981",
+  "#78716C",
+  "#64748B",
+  "#3B82F6",
+  "#8B5CF6",
+  "#06B6D4"
+];
+function localizeCategory(rawLabel, idx) {
+  for (const entry of CATEGORY_MAP) {
+    if (entry.match.test(rawLabel)) {
+      return entry;
+    }
+  }
+  const clean = rawLabel.trim() || `Category ${idx + 1}`;
+  return {
+    key: `cat_${idx}`,
+    labelZh: clean,
+    labelEn: clean,
+    colorHex: FALLBACK_COLORS[idx % FALLBACK_COLORS.length]
+  };
+}
+__name(localizeCategory, "localizeCategory");
+function toUint8Array2(val) {
+  if (val instanceof Uint8Array)
+    return val;
+  if (Buffer.isBuffer(val))
+    return new Uint8Array(val);
+  return null;
+}
+__name(toUint8Array2, "toUint8Array");
+function listRecentConversationDbs(conversationsDir, preferredConversationId) {
+  if (!fs5.existsSync(conversationsDir)) {
+    return [];
+  }
+  const candidates = [];
+  const seen = /* @__PURE__ */ new Set();
+  try {
+    for (const ent of fs5.readdirSync(conversationsDir, { withFileTypes: true })) {
+      if (!ent.isFile() || !ent.name.endsWith(".db"))
+        continue;
+      const conversationId = ent.name.slice(0, -3);
+      if (!conversationId)
+        continue;
+      const fullPath = path5.join(conversationsDir, ent.name);
+      let mtimeMs = 0;
+      try {
+        const st = fs5.statSync(fullPath);
+        mtimeMs = st.mtimeMs;
+        const walPath = `${fullPath}-wal`;
+        if (fs5.existsSync(walPath)) {
+          const wst = fs5.statSync(walPath);
+          if (wst.mtimeMs > mtimeMs)
+            mtimeMs = wst.mtimeMs;
+        }
+      } catch {
+        continue;
+      }
+      seen.add(conversationId);
+      candidates.push({ conversationId, dbPath: fullPath, mtimeMs });
+    }
+  } catch {
+    return [];
+  }
+  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  if (preferredConversationId && /^[A-Za-z0-9_-]{8,128}$/.test(preferredConversationId)) {
+    const existingIdx = candidates.findIndex((c) => c.conversationId === preferredConversationId);
+    if (existingIdx > 0) {
+      const [preferred] = candidates.splice(existingIdx, 1);
+      if (preferred) {
+        candidates.unshift(preferred);
+      }
+    } else if (existingIdx === -1 && !seen.has(preferredConversationId)) {
+      const direct = path5.join(conversationsDir, `${preferredConversationId}.db`);
+      if (fs5.existsSync(direct)) {
+        candidates.unshift({
+          conversationId: preferredConversationId,
+          dbPath: direct,
+          mtimeMs: Date.now()
+        });
+      }
+    }
+  }
+  return candidates;
+}
+__name(listRecentConversationDbs, "listRecentConversationDbs");
+function collectSingleConversationTelemetry(target, nowMs) {
+  try {
+    return openReadOnlyDatabase(target.dbPath, (db) => {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r2) => String(r2.name ?? "")));
+      let turnsCount = 0;
+      let stepsCount = 0;
+      if (tables.has("steps")) {
+        const stepRows = db.prepare("SELECT step_type FROM steps").all();
+        stepsCount = stepRows.length;
+        for (const r2 of stepRows) {
+          if (r2.step_type === 1)
+            turnsCount += 1;
+        }
+      }
+      if (!tables.has("gen_metadata")) {
+        return null;
+      }
+      const genRows = db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").all();
+      if (genRows.length === 0) {
+        return null;
+      }
+      let actualModel = "unknown";
+      let cumulativeTokens = 0;
+      let totalCostMicroUsd = 0;
+      let totalInputAll = 0;
+      let totalCacheReadAll = 0;
+      let modelTimeMs = 0;
+      let streamOutSum = 0;
+      let streamDurSum = 0;
+      let peakSpeedTps = 0;
+      let latestSpeedTps = null;
+      let latestOutputTokens = 0;
+      let latestTtftMs = null;
+      let firstTokenLatencyMs = null;
+      let latestContext = null;
+      let latestInputTokens = 0;
+      let latestCacheReadTokens = 0;
+      const seriesAll = [];
+      for (let i = 0; i < genRows.length; i++) {
+        const bytes = toUint8Array2(genRows[i]?.data);
+        if (!bytes)
+          continue;
+        const m2 = decodeFullGenerationMetrics(bytes);
+        if (!m2)
+          continue;
+        if (m2.modelName && m2.modelName !== "unknown") {
+          actualModel = m2.responseModel || m2.modelName;
+        }
+        const inTok = m2.inputTokens;
+        const crTok = m2.cacheReadTokens;
+        const outTok = m2.outputTokens;
+        const stepTotal = inTok + crTok + outTok;
+        cumulativeTokens += stepTotal;
+        totalInputAll += inTok + crTok;
+        totalCacheReadAll += crTok;
+        latestInputTokens = inTok;
+        latestCacheReadTokens = crTok;
+        latestOutputTokens = outTok;
+        if (m2.context) {
+          latestContext = m2.context;
+        }
+        const priced = priceTokenUsage({
+          model: m2.modelName,
+          usage: {
+            inputTokens: inTok,
+            outputTokens: outTok,
+            cacheReadTokens: crTok,
+            thinkingTokens: m2.thinkingTokens,
+            thinkingAlreadyInOutput: true
+          },
+          occurredAtMs: nowMs
+        });
+        totalCostMicroUsd += priced.costMicroUsd;
+        const ttft = m2.ttftMs;
+        const streamMs = m2.streamingMs;
+        if (ttft !== null) {
+          if (firstTokenLatencyMs === null)
+            firstTokenLatencyMs = ttft;
+          latestTtftMs = ttft;
+        }
+        const durMs = (ttft ?? 0) + (streamMs ?? 0);
+        if (durMs > 0) {
+          modelTimeMs += durMs;
+        }
+        const effectiveOut = Math.max(outTok, m2.responseTokens);
+        const speedDur = streamMs && streamMs > 100 ? streamMs : durMs;
+        let tps = 0;
+        if (effectiveOut > 0 && speedDur > 50) {
+          tps = Number((effectiveOut * 1e3 / speedDur).toFixed(1));
+          if (tps > peakSpeedTps)
+            peakSpeedTps = tps;
+          latestSpeedTps = tps;
+          streamOutSum += effectiveOut;
+          streamDurSum += speedDur;
+        }
+        const stepPromptTotal = inTok + crTok;
+        const stepCachePct = stepPromptTotal > 0 ? Number((crTok / stepPromptTotal * 100).toFixed(1)) : 0;
+        seriesAll.push({
+          index: seriesAll.length + 1,
+          tps,
+          cacheHitPct: stepCachePct,
+          outputTokens: effectiveOut,
+          ttftMs: ttft,
+          streaming: Boolean(streamMs && streamMs > 0)
+        });
+      }
+      const avgSpeedTps = streamDurSum > 0 ? Number((streamOutSum * 1e3 / streamDurSum).toFixed(1)) : latestSpeedTps;
+      const cacheHitPct = totalInputAll > 0 ? Number((totalCacheReadAll / totalInputAll * 100).toFixed(1)) : 0;
+      let contextWindow = null;
+      if (latestContext && latestContext.maxTokens > 0) {
+        const maxTokens = latestContext.maxTokens;
+        const usedTokens = Math.min(maxTokens, latestContext.usedTokens);
+        const remainingTokens = Math.max(0, maxTokens - usedTokens);
+        const usedPct = Number((usedTokens / maxTokens * 100).toFixed(1));
+        const remainingPct = Number(Math.max(0, 100 - usedPct).toFixed(1));
+        const categories = latestContext.categories.filter((c) => c.tokens > 0).map((c, idx) => {
+          const meta = localizeCategory(c.label, idx);
+          return {
+            key: meta.key,
+            labelZh: meta.labelZh,
+            labelEn: meta.labelEn,
+            colorHex: meta.colorHex,
+            tokens: c.tokens,
+            pct: Number((c.tokens / maxTokens * 100).toFixed(1))
+          };
+        });
+        const promptSum = latestInputTokens + latestCacheReadTokens;
+        const cacheReusePct = promptSum > 0 ? Number((latestCacheReadTokens / promptSum * 100).toFixed(1)) : 0;
+        const newInputPct = promptSum > 0 ? Number(Math.max(0, 100 - cacheReusePct).toFixed(1)) : 0;
+        contextWindow = {
+          usedTokens,
+          maxTokens,
+          usedPct,
+          remainingTokens,
+          remainingPct,
+          categories,
+          cacheReuseTokens: latestCacheReadTokens,
+          cacheReusePct,
+          newInputTokens: latestInputTokens,
+          newInputPct
+        };
+      }
+      return {
+        localOnly: true,
+        updatedAtMs: nowMs,
+        conversationId: target.conversationId,
+        actualModel,
+        turnsCount: Math.max(1, turnsCount),
+        stepsCount: Math.max(stepsCount, genRows.length),
+        cumulativeTokens,
+        apiReferenceCostUsd: Number((totalCostMicroUsd / 1e6).toFixed(2)),
+        avgSpeedTps,
+        peakSpeedTps: peakSpeedTps > 0 ? peakSpeedTps : null,
+        latestSpeedTps,
+        cacheHitPct,
+        modelTimeMs,
+        toolTimeMs: 0,
+        firstTokenLatencyMs,
+        latestOutputTokens,
+        latestTtftMs,
+        recentSeries: seriesAll.slice(-16),
+        contextWindow
+      };
+    });
+  } catch {
+    return null;
+  }
+}
+__name(collectSingleConversationTelemetry, "collectSingleConversationTelemetry");
+function collectLocalSessionTelemetry(opts) {
+  const nowMs = opts?.nowMs ?? Date.now();
   const home = opts?.userHomeDir ?? os3.homedir();
-  return path5.join(home, ".gemini", "antigravity");
+  const limit = Math.max(1, Math.min(24, Math.floor(opts?.maxConversations ?? MAX_TELEMETRY_CONVERSATIONS)));
+  const conversationsDir = path5.join(home, ".gemini", "antigravity", "conversations");
+  const candidates = listRecentConversationDbs(conversationsDir, opts?.conversationId);
+  if (candidates.length === 0) {
+    return null;
+  }
+  const maxScan = Math.max(limit * 2, 24);
+  const byConversation = {};
+  let primary = null;
+  let collectedCount = 0;
+  for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
+    const candidate = candidates[i];
+    const item = collectSingleConversationTelemetry(candidate, nowMs);
+    if (!item) {
+      continue;
+    }
+    byConversation[candidate.conversationId] = item;
+    if (!primary) {
+      primary = item;
+    }
+    collectedCount += 1;
+  }
+  if (!primary) {
+    return null;
+  }
+  return {
+    ...primary,
+    byConversation
+  };
+}
+__name(collectLocalSessionTelemetry, "collectLocalSessionTelemetry");
+function saveLocalSessionTelemetry(pluginDataDir, telemetry) {
+  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
+  atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
+}
+__name(saveLocalSessionTelemetry, "saveLocalSessionTelemetry");
+function readLocalSessionTelemetry(pluginDataDir) {
+  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
+  if (!fs5.existsSync(outPath))
+    return null;
+  try {
+    return JSON.parse(fs5.readFileSync(outPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+__name(readLocalSessionTelemetry, "readLocalSessionTelemetry");
+
+// ../core/dist/ls-client.js
+import { spawn } from "node:child_process";
+import fs6 from "node:fs";
+import os4 from "node:os";
+import path6 from "node:path";
+function resolveAntigravityRootDir(opts) {
+  const home = opts?.userHomeDir ?? os4.homedir();
+  return path6.join(home, ".gemini", "antigravity");
 }
 __name(resolveAntigravityRootDir, "resolveAntigravityRootDir");
 function isPidAlive(pid) {
@@ -32313,15 +33104,15 @@ async function discoverLocalLanguageServer(opts) {
       };
     }
   }
-  const daemonDir = path5.join(resolveAntigravityRootDir(opts), "daemon");
-  if (!fs5.existsSync(daemonDir)) {
+  const daemonDir = path6.join(resolveAntigravityRootDir(opts), "daemon");
+  if (!fs6.existsSync(daemonDir)) {
     return null;
   }
   let hubFiles = [];
   try {
-    hubFiles = fs5.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
-      const fullPath = path5.join(daemonDir, name);
-      const stat = fs5.statSync(fullPath);
+    hubFiles = fs6.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
+      const fullPath = path6.join(daemonDir, name);
+      const stat = fs6.statSync(fullPath);
       return { fullPath, mtimeMs: stat.mtimeMs };
     }).sort((a, b) => b.mtimeMs - a.mtimeMs);
   } catch {
@@ -32329,7 +33120,7 @@ async function discoverLocalLanguageServer(opts) {
   }
   for (const hf of hubFiles) {
     try {
-      const parsed = JSON.parse(fs5.readFileSync(hf.fullPath, "utf8"));
+      const parsed = JSON.parse(fs6.readFileSync(hf.fullPath, "utf8"));
       if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || typeof parsed.csrfToken !== "string" || !parsed.csrfToken) {
         continue;
       }
@@ -32354,23 +33145,23 @@ async function discoverLocalLanguageServer(opts) {
 __name(discoverLocalLanguageServer, "discoverLocalLanguageServer");
 function resolveAgyCliExecutable(opts) {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os3.homedir();
-  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path5.join(home, "AppData", "Local");
+  const home = opts?.userHomeDir ?? os4.homedir();
+  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path6.join(home, "AppData", "Local");
   const binName = process.platform === "win32" ? "agy.exe" : "agy";
   const candidates = [];
   if (env.PATH) {
-    for (const dir of env.PATH.split(path5.delimiter)) {
+    for (const dir of env.PATH.split(path6.delimiter)) {
       const trimmed = dir.trim();
       if (trimmed) {
-        candidates.push(path5.join(trimmed, binName));
+        candidates.push(path6.join(trimmed, binName));
       }
     }
   }
-  candidates.push(path5.join(localAppData, "agy", "bin", binName));
-  candidates.push(path5.join(home, ".gemini", "antigravity-cli", binName));
+  candidates.push(path6.join(localAppData, "agy", "bin", binName));
+  candidates.push(path6.join(home, ".gemini", "antigravity-cli", binName));
   for (const cand of candidates) {
     try {
-      if (fs5.existsSync(cand) && fs5.statSync(cand).isFile()) {
+      if (fs6.existsSync(cand) && fs6.statSync(cand).isFile()) {
         return cand;
       }
     } catch {
@@ -32478,14 +33269,14 @@ async function retrieveUserQuotaSummary(conn, opts) {
 __name(retrieveUserQuotaSummary, "retrieveUserQuotaSummary");
 async function readAppStorageAccountFingerprint(opts) {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os3.homedir();
-  const appData = opts?.appDataDir ?? env.APPDATA ?? path5.join(home, "AppData", "Roaming");
-  const storagePath = path5.join(appData, "Antigravity", "app_storage.json");
-  if (!fs5.existsSync(storagePath)) {
+  const home = opts?.userHomeDir ?? os4.homedir();
+  const appData = opts?.appDataDir ?? env.APPDATA ?? path6.join(home, "AppData", "Roaming");
+  const storagePath = path6.join(appData, "Antigravity", "app_storage.json");
+  if (!fs6.existsSync(storagePath)) {
     return null;
   }
   try {
-    const parsed = JSON.parse(fs5.readFileSync(storagePath, "utf8"));
+    const parsed = JSON.parse(fs6.readFileSync(storagePath, "utf8"));
     const rawUser = (typeof parsed["agy.onboarding.lastLoginUsername"] === "string" ? parsed["agy.onboarding.lastLoginUsername"] : null) ?? (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string" ? parsed["jetski.onboarding.lastLoginUsername"] : null);
     if (!rawUser || !rawUser.includes("@")) {
       return null;
@@ -32514,9 +33305,9 @@ async function getUserStatusAndBlindIdentity(conn, params) {
     userTierId: us?.userTier?.id ?? null,
     userTierName: us?.userTier?.name ?? null,
     availablePromptCredits: typeof us?.planStatus?.availablePromptCredits === "number" ? us.planStatus.availablePromptCredits : null,
-    availableFlowCredits: typeof us?.planStatus?.availableFlowCredits === "number" ? us.planStatus.availableFlowCredits : null,
+    availableFlowCredits: null,
     monthlyPromptCredits: typeof us?.planStatus?.planInfo?.monthlyPromptCredits === "number" ? us.planStatus.planInfo.monthlyPromptCredits : null,
-    monthlyFlowCredits: typeof us?.planStatus?.planInfo?.monthlyFlowCredits === "number" ? us.planStatus.planInfo.monthlyFlowCredits : null
+    monthlyFlowCredits: null
   };
   const modelCount = Array.isArray(us?.cascadeModelConfigData?.clientModelConfigs) ? us.cascadeModelConfigData.clientModelConfigs.length : 0;
   const storageConfirmedFingerprint = await readAppStorageAccountFingerprint(params?.lsOptions);
@@ -32541,6 +33332,15 @@ async function getUserStatusAndBlindIdentity(conn, params) {
   const accountBlindId = params?.kBlind ? await computeAccountBlindId(params.kBlind, us.email) : localIdentityFingerprint;
   const personalSet = new Set((params?.personalAccountBlindIds ?? []).map((id) => id.toLowerCase()));
   const isPreRegisteredPersonalBypass = personalSet.has(accountBlindId.toLowerCase()) || personalSet.has(localIdentityFingerprint.toLowerCase());
+  if (params?.onLocalIdentityResolved) {
+    try {
+      params.onLocalIdentityResolved({
+        email: us.email.trim().toLowerCase(),
+        displayName: typeof us.name === "string" && us.name.trim().length > 0 ? us.name.trim() : null
+      });
+    } catch {
+    }
+  }
   return {
     signedIn: true,
     accountBlindId,
@@ -32554,22 +33354,22 @@ async function getUserStatusAndBlindIdentity(conn, params) {
 __name(getUserStatusAndBlindIdentity, "getUserStatusAndBlindIdentity");
 function scanSwarmMembersJsonFiles(brainDir, parentMap) {
   const discoveredChildIds = /* @__PURE__ */ new Set();
-  if (!fs5.existsSync(brainDir)) {
+  if (!fs6.existsSync(brainDir)) {
     return discoveredChildIds;
   }
   try {
-    const entries = fs5.readdirSync(brainDir, { withFileTypes: true });
+    const entries = fs6.readdirSync(brainDir, { withFileTypes: true });
     for (const ent of entries) {
       if (!ent.isDirectory()) {
         continue;
       }
       const rootConvId = ent.name;
-      const membersPath = path5.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
-      if (!fs5.existsSync(membersPath)) {
+      const membersPath = path6.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
+      if (!fs6.existsSync(membersPath)) {
         continue;
       }
       try {
-        const parsed = JSON.parse(fs5.readFileSync(membersPath, "utf8"));
+        const parsed = JSON.parse(fs6.readFileSync(membersPath, "utf8"));
         const list = Array.isArray(parsed) ? parsed : parsed.members ?? [];
         for (const m2 of list) {
           const childId = m2.conversationId ?? m2.sessionId ?? m2.id;
@@ -32588,9 +33388,9 @@ function scanSwarmMembersJsonFiles(brainDir, parentMap) {
 __name(scanSwarmMembersJsonFiles, "scanSwarmMembersJsonFiles");
 async function inspectActiveConversationsAndSwarmTree(params) {
   const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
-  const brainDir = path5.join(agyRoot, "brain");
-  const presenceDir = path5.join(agyRoot, "presence");
-  const summariesDbPath = path5.join(agyRoot, "conversation_summaries.db");
+  const brainDir = path6.join(agyRoot, "brain");
+  const presenceDir = path6.join(agyRoot, "presence");
+  const summariesDbPath = path6.join(agyRoot, "conversation_summaries.db");
   const summariesSnap = readConversationSummariesIndex(summariesDbPath);
   const parentMap = new Map(summariesSnap.parentByConversationId);
   const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
@@ -32693,9 +33493,9 @@ async function inspectActiveConversationsAndSwarmTree(params) {
     }
   }
   const activePresenceLockFiles = [];
-  if (fs5.existsSync(presenceDir)) {
+  if (fs6.existsSync(presenceDir)) {
     try {
-      for (const name of fs5.readdirSync(presenceDir)) {
+      for (const name of fs6.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
           activePresenceLockFiles.push(name);
         }
@@ -32728,8 +33528,8 @@ __name(inspectActiveConversationsAndSwarmTree, "inspectActiveConversationsAndSwa
 
 // ../core/dist/transcript-scanner.js
 import { createHash } from "node:crypto";
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1e3;
 var HEAD_HASH_BYTES = 4096;
@@ -32738,7 +33538,7 @@ function fastSha256Hex(input) {
 }
 __name(fastSha256Hex, "fastSha256Hex");
 function canonicalPathHash(filePath) {
-  const norm = path6.resolve(filePath).replace(/\\/g, "/").toLowerCase();
+  const norm = path7.resolve(filePath).replace(/\\/g, "/").toLowerCase();
   return fastSha256Hex(norm);
 }
 __name(canonicalPathHash, "canonicalPathHash");
@@ -32748,7 +33548,7 @@ function inferSessionIdFromTranscriptPath(transcriptPath) {
   if (brainMatch?.[1]) {
     return brainMatch[1];
   }
-  return path6.basename(path6.dirname(transcriptPath));
+  return path7.basename(path7.dirname(transcriptPath));
 }
 __name(inferSessionIdFromTranscriptPath, "inferSessionIdFromTranscriptPath");
 function extractModelSelectionFromUserInput(row) {
@@ -32799,7 +33599,7 @@ var LocalStateDatabase = class {
   db;
   constructor(pluginDataDir) {
     ensureDirSync(pluginDataDir);
-    this.dbPath = path6.join(pluginDataDir, "local-state.db");
+    this.dbPath = path7.join(pluginDataDir, "local-state.db");
     this.db = new DatabaseSync2(this.dbPath, { open: true });
     this.initSchema();
   }
@@ -33021,8 +33821,8 @@ var LocalStateDatabase = class {
   }
 };
 async function scanTranscriptIncremental(params) {
-  const resolvedPath = path6.resolve(params.transcriptPath);
-  if (!fs6.existsSync(resolvedPath)) {
+  const resolvedPath = path7.resolve(params.transcriptPath);
+  if (!fs7.existsSync(resolvedPath)) {
     return {
       skippedO1: true,
       fullRescanned: false,
@@ -33034,7 +33834,7 @@ async function scanTranscriptIncremental(params) {
       activeCacheHitRatio: 1
     };
   }
-  const stat = fs6.statSync(resolvedPath);
+  const stat = fs7.statSync(resolvedPath);
   const fileLen = stat.size;
   const mtimeMs = Math.trunc(stat.mtimeMs);
   const pHash = canonicalPathHash(resolvedPath);
@@ -33068,7 +33868,7 @@ async function scanTranscriptIncremental(params) {
   const sessionId = params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
   const rootSessionId = params.rootSessionId ?? params.rootByConversationId?.get(sessionId) ?? sessionId;
   const oldStepDigests = existingCp ? JSON.parse(existingCp.step_digests_json) : {};
-  const fd = fs6.openSync(resolvedPath, "r");
+  const fd = fs7.openSync(resolvedPath, "r");
   let headSha256 = "";
   let fullRescanned = false;
   let readStartOffset = 0;
@@ -33078,7 +33878,7 @@ async function scanTranscriptIncremental(params) {
     const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
     const headBuf = Buffer.allocUnsafe(headLen);
     if (headLen > 0) {
-      fs6.readSync(fd, headBuf, 0, headLen, 0);
+      fs7.readSync(fd, headBuf, 0, headLen, 0);
       headSha256 = fastSha256Hex(headBuf);
     }
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
@@ -33097,7 +33897,7 @@ async function scanTranscriptIncremental(params) {
     tailBuffer = Buffer.allocUnsafe(bytesToRead);
     let totalRead = 0;
     while (totalRead < bytesToRead) {
-      const n = fs6.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
+      const n = fs7.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
       if (n <= 0) {
         break;
       }
@@ -33107,7 +33907,7 @@ async function scanTranscriptIncremental(params) {
       tailBuffer = tailBuffer.subarray(0, totalRead);
     }
   } finally {
-    fs6.closeSync(fd);
+    fs7.closeSync(fd);
   }
   const parsedStepsInBatch = /* @__PURE__ */ new Map();
   let safeOffsetInBuf = 0;
@@ -33175,18 +33975,18 @@ async function scanTranscriptIncremental(params) {
   const newSafeNewlineOffset = readStartOffset + safeOffsetInBuf;
   let checkpointHeadSha256 = headSha256;
   if (newSafeNewlineOffset < HEAD_HASH_BYTES) {
-    const fdHead = fs6.openSync(resolvedPath, "r");
+    const fdHead = fs7.openSync(resolvedPath, "r");
     try {
       const hLen = Math.min(HEAD_HASH_BYTES, newSafeNewlineOffset);
       const hBuf = Buffer.allocUnsafe(hLen);
       if (hLen > 0) {
-        fs6.readSync(fdHead, hBuf, 0, hLen, 0);
+        fs7.readSync(fdHead, hBuf, 0, hLen, 0);
         checkpointHeadSha256 = fastSha256Hex(hBuf);
       } else {
         checkpointHeadSha256 = "";
       }
     } finally {
-      fs6.closeSync(fdHead);
+      fs7.closeSync(fdHead);
     }
   }
   const sqliteCal = (parsedStepsInBatch.size > 0 || fullRescanned) && params.sessionSqliteDbPath ? calibrateSessionFromSqlite(params.sessionSqliteDbPath, params.sqliteBatchBudget) : null;
@@ -33463,12 +34263,12 @@ async function scanBrainDirectoryIncremental(params) {
   let latestContextTokens = 0;
   let latestCacheHitRatio = 1;
   for (const brainDir of params.brainRootDirs) {
-    if (!fs6.existsSync(brainDir)) {
+    if (!fs7.existsSync(brainDir)) {
       continue;
     }
     let dirEntries;
     try {
-      dirEntries = fs6.readdirSync(brainDir, { withFileTypes: true });
+      dirEntries = fs7.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -33480,16 +34280,16 @@ async function scanBrainDirectoryIncremental(params) {
       if (seenSessions.has(sessionId)) {
         continue;
       }
-      const logsDir = path6.join(brainDir, sessionId, ".system_generated", "logs");
-      const fullJsonl = path6.join(logsDir, "transcript_full.jsonl");
-      const compactJsonl = path6.join(logsDir, "transcript.jsonl");
-      const transcriptPath = fs6.existsSync(fullJsonl) ? fullJsonl : fs6.existsSync(compactJsonl) ? compactJsonl : null;
+      const logsDir = path7.join(brainDir, sessionId, ".system_generated", "logs");
+      const fullJsonl = path7.join(logsDir, "transcript_full.jsonl");
+      const compactJsonl = path7.join(logsDir, "transcript.jsonl");
+      const transcriptPath = fs7.existsSync(fullJsonl) ? fullJsonl : fs7.existsSync(compactJsonl) ? compactJsonl : null;
       if (!transcriptPath) {
         continue;
       }
       seenSessions.add(sessionId);
       totalSessionsChecked++;
-      const sessionSqliteDbPath = params.conversationsDbDir ? path6.join(params.conversationsDbDir, `${sessionId}.db`) : null;
+      const sessionSqliteDbPath = params.conversationsDbDir ? path7.join(params.conversationsDbDir, `${sessionId}.db`) : null;
       const res = await scanTranscriptIncremental({
         stateDb: params.stateDb,
         transcriptPath,
@@ -33534,8 +34334,8 @@ __name(scanBrainDirectoryIncremental, "scanBrainDirectoryIncremental");
 
 // ../core/dist/account-guard.js
 import { spawnSync as spawnSync2 } from "node:child_process";
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 async function checkWindowsAccountSwitchSafety(params) {
   const nowMs = params?.nowMs ?? Date.now();
   const isEn = params?.locale === "en";
@@ -33600,6 +34400,233 @@ async function checkWindowsAccountSwitchSafety(params) {
   };
 }
 __name(checkWindowsAccountSwitchSafety, "checkWindowsAccountSwitchSafety");
+
+// ../core/dist/account-profiles.js
+import { createHash as createHash2 } from "node:crypto";
+import fs9 from "node:fs";
+var MAX_LOCAL_ACCOUNT_PROFILES = 16;
+var MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
+var MAX_PROFILE_STORE_BYTES = 256 * 1024;
+var PPM_FULL = 1e6;
+function createEmptyStore() {
+  return {
+    version: 1,
+    activeProfileKey: null,
+    updatedAtMs: 0,
+    profiles: []
+  };
+}
+__name(createEmptyStore, "createEmptyStore");
+function clampPpm(value) {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(PPM_FULL, Math.round(value)));
+}
+__name(clampPpm, "clampPpm");
+function normalizeEpochMs(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return 0;
+  }
+  return Math.round(value);
+}
+__name(normalizeEpochMs, "normalizeEpochMs");
+function normalizeResetAtMs(value) {
+  if (value === null || value === void 0) {
+    return null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return Math.round(value);
+}
+__name(normalizeResetAtMs, "normalizeResetAtMs");
+function normalizeSlotWindow(rawWindow, bucketId) {
+  const w2 = typeof rawWindow === "string" ? rawWindow.trim().toLowerCase() : "";
+  if (w2 === "5h" || w2 === "5hr" || w2 === "5-hour") {
+    return "5h";
+  }
+  if (w2 === "weekly" || w2 === "7d" || w2 === "week") {
+    return "weekly";
+  }
+  if (w2 === "other") {
+    return "other";
+  }
+  if (bucketId.includes("5h")) {
+    return "5h";
+  }
+  if (bucketId.includes("weekly") || bucketId.includes("7d")) {
+    return "weekly";
+  }
+  return "other";
+}
+__name(normalizeSlotWindow, "normalizeSlotWindow");
+function sanitizeAlias(rawAlias) {
+  return rawAlias.trim().slice(0, MAX_LOCAL_ACCOUNT_ALIAS_LENGTH);
+}
+__name(sanitizeAlias, "sanitizeAlias");
+function sanitizeQuotaSlots(rawBuckets) {
+  if (!Array.isArray(rawBuckets)) {
+    return [];
+  }
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const item of rawBuckets) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const slot = item;
+    const rawId = typeof slot.bucketId === "string" ? slot.bucketId.trim().toLowerCase() : "";
+    if (rawId.length < 2 || seen.has(rawId) || isFlowBucket(rawId)) {
+      continue;
+    }
+    if (typeof slot.remainingPpm !== "number" || !Number.isFinite(slot.remainingPpm)) {
+      continue;
+    }
+    seen.add(rawId);
+    out.push({
+      bucketId: rawId.slice(0, 48),
+      window: normalizeSlotWindow(slot.window, rawId),
+      remainingPpm: clampPpm(slot.remainingPpm),
+      resetAtMs: normalizeResetAtMs(slot.resetAtMs)
+    });
+  }
+  return out;
+}
+__name(sanitizeQuotaSlots, "sanitizeQuotaSlots");
+function sanitizeStoredProfile(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw;
+  const email3 = typeof obj.email === "string" ? obj.email.trim().toLowerCase() : "";
+  if (!email3 || !email3.includes("@")) {
+    return null;
+  }
+  const profileKey = deriveLocalProfileKey(email3);
+  const fallbackName = email3.split("@")[0] || email3;
+  const displayName = typeof obj.displayName === "string" && obj.displayName.trim().length > 0 ? obj.displayName.trim().slice(0, 64) : fallbackName.slice(0, 64);
+  const planTier = typeof obj.planTier === "string" ? obj.planTier.trim().slice(0, 64) : "";
+  const alias = typeof obj.alias === "string" ? sanitizeAlias(obj.alias) : "";
+  const mode = typeof obj.mode === "string" && obj.mode.trim().length > 0 ? obj.mode.trim().slice(0, 32) : "local_only";
+  return {
+    profileKey,
+    displayName,
+    email: email3,
+    planTier,
+    alias,
+    isFamilyAccount: Boolean(obj.isFamilyAccount),
+    mode,
+    needsRelogin: Boolean(obj.needsRelogin),
+    syncedAtMs: normalizeEpochMs(obj.syncedAtMs),
+    buckets: sanitizeQuotaSlots(obj.buckets)
+  };
+}
+__name(sanitizeStoredProfile, "sanitizeStoredProfile");
+function writeStoreAtomic(filePath, store) {
+  atomicWriteFileSync(filePath, JSON.stringify(store, null, 2));
+}
+__name(writeStoreAtomic, "writeStoreAtomic");
+function deriveLocalProfileKey(email3) {
+  return createHash2("sha256").update(email3.trim().toLowerCase(), "utf8").digest("hex").slice(0, 16);
+}
+__name(deriveLocalProfileKey, "deriveLocalProfileKey");
+function readLocalAccountProfiles(filePath) {
+  if (!fs9.existsSync(filePath)) {
+    return createEmptyStore();
+  }
+  try {
+    const stat = fs9.statSync(filePath);
+    if (!stat.isFile() || stat.size > MAX_PROFILE_STORE_BYTES) {
+      return createEmptyStore();
+    }
+    const parsed = JSON.parse(fs9.readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return createEmptyStore();
+    }
+    const obj = parsed;
+    if (obj.version !== 1 || !Array.isArray(obj.profiles)) {
+      return createEmptyStore();
+    }
+    const profiles = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const rawItem of obj.profiles) {
+      const clean = sanitizeStoredProfile(rawItem);
+      if (!clean || seen.has(clean.profileKey)) {
+        continue;
+      }
+      seen.add(clean.profileKey);
+      profiles.push(clean);
+      if (profiles.length >= MAX_LOCAL_ACCOUNT_PROFILES) {
+        break;
+      }
+    }
+    const rawActive = typeof obj.activeProfileKey === "string" ? obj.activeProfileKey.trim().toLowerCase() : null;
+    const activeProfileKey = rawActive && seen.has(rawActive) ? rawActive : null;
+    return {
+      version: 1,
+      activeProfileKey,
+      updatedAtMs: normalizeEpochMs(obj.updatedAtMs),
+      profiles
+    };
+  } catch {
+    return createEmptyStore();
+  }
+}
+__name(readLocalAccountProfiles, "readLocalAccountProfiles");
+function upsertLocalAccountProfile(filePath, input, nowMs = Date.now()) {
+  const email3 = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!email3 || !email3.includes("@")) {
+    throw new Error("Valid email address is required for local account profile cache");
+  }
+  const ts = normalizeEpochMs(nowMs);
+  const store = readLocalAccountProfiles(filePath);
+  const profileKey = deriveLocalProfileKey(email3);
+  const existing = store.profiles.find((p2) => p2.profileKey === profileKey);
+  const fallbackName = email3.split("@")[0] || email3;
+  const displayName = typeof input.displayName === "string" && input.displayName.trim().length > 0 ? input.displayName.trim().slice(0, 64) : existing?.displayName ?? fallbackName.slice(0, 64);
+  const planTier = typeof input.planTier === "string" && input.planTier.trim().length > 0 ? input.planTier.trim().slice(0, 64) : input.planTier === "" ? "" : existing?.planTier ?? "";
+  const alias = input.alias !== void 0 ? sanitizeAlias(input.alias) : existing?.alias ?? "";
+  const mode = typeof input.mode === "string" && input.mode.trim().length > 0 ? input.mode.trim().slice(0, 32) : existing?.mode ?? "local_only";
+  const nextProfile = {
+    profileKey,
+    displayName,
+    email: email3,
+    planTier,
+    alias,
+    isFamilyAccount: input.isFamilyAccount ?? existing?.isFamilyAccount ?? false,
+    mode,
+    needsRelogin: input.needsRelogin ?? false,
+    syncedAtMs: ts,
+    buckets: sanitizeQuotaSlots(input.buckets)
+  };
+  const nextActiveKey = input.setActive === false ? store.activeProfileKey : profileKey;
+  const merged = [
+    nextProfile,
+    ...store.profiles.filter((p2) => p2.profileKey !== profileKey)
+  ].sort((a, b) => {
+    if (b.syncedAtMs !== a.syncedAtMs) {
+      return b.syncedAtMs - a.syncedAtMs;
+    }
+    return a.profileKey === nextActiveKey ? -1 : b.profileKey === nextActiveKey ? 1 : 0;
+  });
+  let capped = merged.slice(0, MAX_LOCAL_ACCOUNT_PROFILES);
+  if (nextActiveKey && !capped.some((p2) => p2.profileKey === nextActiveKey)) {
+    const activeItem = merged.find((p2) => p2.profileKey === nextActiveKey);
+    if (activeItem) {
+      capped = [...capped.slice(0, MAX_LOCAL_ACCOUNT_PROFILES - 1), activeItem];
+    }
+  }
+  const nextStore = {
+    version: 1,
+    activeProfileKey: nextActiveKey && capped.some((p2) => p2.profileKey === nextActiveKey) ? nextActiveKey : null,
+    updatedAtMs: ts,
+    profiles: capped
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return nextStore;
+}
+__name(upsertLocalAccountProfile, "upsertLocalAccountProfile");
 
 // ../core/dist/sync-client.js
 function buildApiUrl(baseUrl, apiPath) {
@@ -33677,7 +34704,8 @@ async function sendStatelessSyncPulse(params) {
     knownPolicyRevision: params.knownPolicyRevision,
     quotaSample,
     leaseAction: params.leaseAction ?? { op: "none" },
-    eventsBatch: queuedBatch.map((q) => q.event)
+    eventsBatch: queuedBatch.map((q) => q.event),
+    ...params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0 ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] } : {}
   });
   const rawBodyJson = JSON.stringify(pulseBody);
   const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/sync/pulse");
@@ -33821,6 +34849,225 @@ async function sendSignedSelfErase(params) {
   };
 }
 __name(sendSignedSelfErase, "sendSignedSelfErase");
+async function sendAgentGrantVote(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload = AgentGrantVoteRequestSchema.parse({
+    familyId: params.ctx.familyId,
+    grantId: params.grantId,
+    voterAccountBlindId: params.voterAccountBlindId,
+    vote: params.vote
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-vote");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentGrantVoteRequestSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Grant vote failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+__name(sendAgentGrantVote, "sendAgentGrantVote");
+async function fetchAgentGrants(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const queryPath = `/api/v1/agent/grants?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch grants failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  const body = await res.response.json();
+  return (body.grants ?? []).map((g) => PendingGrantSummarySchema.parse(g));
+}
+__name(fetchAgentGrants, "fetchAgentGrants");
+async function fetchAgentChatRooms(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch chat rooms failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+__name(fetchAgentChatRooms, "fetchAgentChatRooms");
+async function createAgentChatRoom(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload = AgentChatRoomCreateSchema.parse({
+    familyId: params.ctx.familyId,
+    roomId: params.roomId,
+    creatorAccountBlindId: params.creatorAccountBlindId,
+    e2eeRoomNameBlob: params.e2eeRoomNameBlob,
+    memberAccountBlindIds: params.memberAccountBlindIds
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/rooms");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentChatRoomCreateSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Create chat room failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+__name(createAgentChatRoom, "createAgentChatRoom");
+async function fetchAgentChatMessages(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const lim = Math.min(100, Math.max(1, params.limit ?? 50));
+  const queryPath = `/api/v1/agent/chat/messages?roomId=${encodeURIComponent(params.roomId)}&accountBlindId=${encodeURIComponent(params.accountBlindId)}&limit=${lim}`;
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "GET",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "GET",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Fetch chat messages failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  const body = await res.response.json();
+  return body.messages ?? [];
+}
+__name(fetchAgentChatMessages, "fetchAgentChatMessages");
+async function sendAgentChatMessage(params) {
+  const sentAtMs = params.sentAtMs ?? Date.now();
+  const payload = AgentChatMessageCreateSchema.parse({
+    familyId: params.ctx.familyId,
+    roomId: params.roomId,
+    msgId: params.msgId,
+    senderAccountBlindId: params.senderAccountBlindId,
+    msgKind: params.msgKind ?? "text",
+    e2eeBodyBlob: params.e2eeBodyBlob,
+    sentAtMs
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/messages");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: sentAtMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentChatMessageCreateSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Send chat message failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+__name(sendAgentChatMessage, "sendAgentChatMessage");
+async function issueAgentWebHandoff(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload = AgentWebHandoffRequestSchema.parse({
+    familyId: params.ctx.familyId,
+    accountBlindId: params.accountBlindId
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/web-handoff");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: AgentWebHandoffRequestSchema,
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Issue web handoff failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return await res.response.json();
+}
+__name(issueAgentWebHandoff, "issueAgentWebHandoff");
 var FamilyHibernatingWsClient = class {
   static {
     __name(this, "FamilyHibernatingWsClient");
@@ -33908,6 +35155,18 @@ var FamilyHibernatingWsClient = class {
                 policyRevision: msg.policyRevision,
                 myBucketBudgets: budgets
               });
+            } else if ((msg.type === "GRANT_REQUEST_CREATED" || msg.type === "GRANT_VOTE_UPDATED" || msg.type === "GRANT_DECIDED") && msg.grant) {
+              callbacks.onGrantEvent?.({
+                eventType: msg.type,
+                grant: PendingGrantSummarySchema.parse(msg.grant)
+              });
+            } else if (msg.type === "CHAT_MESSAGE_CREATED" && typeof msg.roomId === "string" && msg.message) {
+              callbacks.onChatMessage?.({
+                roomId: msg.roomId,
+                message: msg.message
+              });
+            } else if (msg.type === "RECONCILIATION_ALERT" && Array.isArray(msg.reconciliation)) {
+              callbacks.onReconciliationAlert?.(msg.reconciliation.map((r2) => ReconciliationBucketStatusSchema.parse(r2)));
             }
           } catch {
           }
@@ -33952,9 +35211,9 @@ var FamilyHibernatingWsClient = class {
 
 // ../core/dist/runtime.js
 import { randomUUID as randomUUID2 } from "node:crypto";
-import fs8 from "node:fs";
-import os4 from "node:os";
-import path8 from "node:path";
+import fs10 from "node:fs";
+import os5 from "node:os";
+import path9 from "node:path";
 function createInitialQuotaSnapshot(config2) {
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
@@ -33966,7 +35225,7 @@ function createInitialQuotaSnapshot(config2) {
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
     zeroCreditBurnEnabled: config2.zeroCreditBurnEnabled,
-    economyAutopilotEnabled: config2.economyAutopilotEnabled,
+    economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config2.economyAutoActivateBelowPpm,
     economyTargetModel: config2.economyTargetModel,
     swarmPreflightMinRemainingPpm: config2.swarmPreflightMinRemainingPpm,
@@ -33974,10 +35233,18 @@ function createInitialQuotaSnapshot(config2) {
     sprintWarn95Ppm: config2.sprintWarn95Ppm,
     hardBlock100Ppm: config2.hardBlock100Ppm,
     runawayLoopHardCapPpm: config2.runawayLoopHardCapPpm,
+    composerHudEnabled: config2.composerHudEnabled,
+    composerLocalStatsEnabled: config2.composerLocalStatsEnabled,
+    composerCoexistCompact: config2.composerCoexistCompact,
+    sidebarAccountSwitcherEnabled: config2.sidebarAccountSwitcherEnabled,
+    votePopupEnabled: config2.votePopupEnabled,
     credits: null,
     buckets: [],
     myBucketBudgets: [],
-    peerActiveLeases: []
+    peerActiveLeases: [],
+    reconciliation: [],
+    pendingGrants: [],
+    unreadChatCount: 0
   });
 }
 __name(createInitialQuotaSnapshot, "createInitialQuotaSnapshot");
@@ -33988,6 +35255,7 @@ var FamilyControlRuntime = class {
   pluginDataDir;
   configPath;
   snapshotPath;
+  accountProfilesPath;
   auditFilePath;
   opts;
   vault;
@@ -33996,10 +35264,11 @@ var FamilyControlRuntime = class {
   knownPolicyRevision = 0;
   constructor(options) {
     this.opts = options;
-    this.pluginDataDir = path8.resolve(options.pluginDataDir);
+    this.pluginDataDir = path9.resolve(options.pluginDataDir);
     ensureDirSync(this.pluginDataDir);
-    this.configPath = path8.join(this.pluginDataDir, "config.json");
-    this.snapshotPath = path8.join(this.pluginDataDir, "quota-state.json");
+    this.configPath = path9.join(this.pluginDataDir, "config.json");
+    this.snapshotPath = path9.join(this.pluginDataDir, "quota-state.json");
+    this.accountProfilesPath = path9.join(this.pluginDataDir, "account-profiles.json");
     const env = options.env ?? process.env;
     const effectiveEnv = options.localAppDataDir ? { ...env, LOCALAPPDATA: options.localAppDataDir } : env;
     this.auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv);
@@ -34028,9 +35297,9 @@ var FamilyControlRuntime = class {
     };
   }
   loadOrCreateConfig() {
-    if (fs8.existsSync(this.configPath)) {
+    if (fs10.existsSync(this.configPath)) {
       try {
-        const raw = JSON.parse(fs8.readFileSync(this.configPath, "utf8"));
+        const raw = JSON.parse(fs10.readFileSync(this.configPath, "utf8"));
         return LocalConfigSchema.parse(raw);
       } catch {
       }
@@ -34047,9 +35316,9 @@ var FamilyControlRuntime = class {
     atomicWriteFileSync(this.configPath, JSON.stringify(validated, null, 2));
   }
   async getSnapshot() {
-    if (fs8.existsSync(this.snapshotPath)) {
+    if (fs10.existsSync(this.snapshotPath)) {
       try {
-        const raw = JSON.parse(fs8.readFileSync(this.snapshotPath, "utf8"));
+        const raw = JSON.parse(fs10.readFileSync(this.snapshotPath, "utf8"));
         if (raw && typeof raw === "object" && raw.locale === void 0) {
           const cfg = this.loadOrCreateConfig();
           return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
@@ -34089,6 +35358,7 @@ var FamilyControlRuntime = class {
         return {
           kBlind: derived.kBlind,
           kE2ee: derived.kE2ee,
+          kChatBase: derived.kChatBase,
           devicePseudonymKey: devicePseudonymKey2,
           syncCtx
         };
@@ -34101,9 +35371,51 @@ var FamilyControlRuntime = class {
     return {
       kBlind: null,
       kE2ee: null,
+      kChatBase: null,
       devicePseudonymKey,
       syncCtx: null
     };
+  }
+  /**
+   * Builds owner-only ECDH P-256 sealed per-model usage summaries (`s1.*`) from local_hourly_rollups.
+   * Contains ONLY model names + token/cost aggregates — ZERO prompts, ZERO timestamps, ZERO paths.
+   */
+  async buildOwnerSealedModelBlobs(params) {
+    const dayKey = new Date(params.nowMs).toISOString().slice(0, 10);
+    const dayStartMs = Date.parse(`${dayKey}T00:00:00.000Z`);
+    const rows = params.stateDb.db.prepare(`SELECT bucket_id, model_normalized, SUM(steps_count) AS steps, SUM(total_tokens) AS tokens, SUM(cost_micro_usd) AS cost
+         FROM local_hourly_rollups
+         WHERE account_blind_id = ? AND hour_key_ms >= ?
+         GROUP BY bucket_id, model_normalized`).all(params.accountBlindId, dayStartMs);
+    const byBucket = /* @__PURE__ */ new Map();
+    for (const r2 of rows) {
+      if (!r2.bucket_id || isFlowBucket(r2.bucket_id))
+        continue;
+      const map2 = byBucket.get(r2.bucket_id) ?? {};
+      map2[r2.model_normalized] = {
+        steps: Number(r2.steps) || 0,
+        totalTokens: Number(r2.tokens) || 0,
+        costMicroUsd: Number(r2.cost) || 0
+      };
+      byBucket.set(r2.bucket_id, map2);
+    }
+    const out = [];
+    for (const [bucketId, models] of byBucket.entries()) {
+      const sealedModelBlob = await sealForOwnerPublicKey(params.adminPublicKeySpkiB64, { models }, {
+        familyId: params.familyId,
+        recordType: "owner_model_summary",
+        accountBlindId: params.accountBlindId,
+        bucketId,
+        scopeKey: dayKey
+      });
+      out.push({
+        scopeType: "daily",
+        scopeKey: dayKey,
+        bucketId,
+        sealedModelBlob
+      });
+    }
+    return out;
   }
   /**
    * Executes a full non-blocking local LS quota probe, incremental transcript scan, atomic `quota-state.json` write,
@@ -34124,12 +35436,18 @@ var FamilyControlRuntime = class {
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
+    let localProfileEmail = null;
+    let localProfileDisplayName = null;
     if (conn) {
       try {
         const userStatus = await getUserStatusAndBlindIdentity(conn, {
           kBlind: cryptoMat.kBlind,
           personalAccountBlindIds: config2.personalAccountBlindIds,
-          lsOptions: lsOpts
+          lsOptions: lsOpts,
+          onLocalIdentityResolved: /* @__PURE__ */ __name((identity) => {
+            localProfileEmail = identity.email;
+            localProfileDisplayName = identity.displayName;
+          }, "onLocalIdentityResolved")
         });
         credits = userStatus.credits;
         if (!userStatus.signedIn || !userStatus.accountBlindId) {
@@ -34186,18 +35504,18 @@ var FamilyControlRuntime = class {
       lsOptions: lsOpts
     });
     const fallbackAccountOrBypass = mode === "authorized_family" && activeAccountBlindId && !pendingSwitch ? activeAccountBlindId : "local_bypass";
-    const home = this.opts.userHomeDir ?? os4.homedir();
-    const conversationsDbDir = path8.join(home, ".gemini", "antigravity", "conversations");
+    const home = this.opts.userHomeDir ?? os5.homedir();
+    const conversationsDbDir = path9.join(home, ".gemini", "antigravity", "conversations");
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
-    if (opts?.transcriptPath && fs8.existsSync(opts.transcriptPath)) {
+    if (opts?.transcriptPath && fs10.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
       const singleRes = await scanTranscriptIncremental({
         stateDb,
         transcriptPath: opts.transcriptPath,
         sessionId: sid,
         rootByConversationId: swarmTopo.rootByConversationId,
-        sessionSqliteDbPath: sid ? path8.join(conversationsDbDir, `${sid}.db`) : null,
+        sessionSqliteDbPath: sid ? path9.join(conversationsDbDir, `${sid}.db`) : null,
         fallbackAccountOrBypass,
         familyId: config2.familyId,
         privacyMode: config2.privacyMode,
@@ -34212,9 +35530,9 @@ var FamilyControlRuntime = class {
       }
     } else {
       const brainRoots = [
-        path8.join(home, ".gemini", "antigravity", "brain"),
-        path8.join(home, ".gemini", "antigravity-cli", "brain"),
-        path8.join(home, ".gemini", "antigravity-ide", "brain")
+        path9.join(home, ".gemini", "antigravity", "brain"),
+        path9.join(home, ".gemini", "antigravity-cli", "brain"),
+        path9.join(home, ".gemini", "antigravity-ide", "brain")
       ];
       const dirRes = await scanBrainDirectoryIncremental({
         stateDb,
@@ -34236,8 +35554,36 @@ var FamilyControlRuntime = class {
     }
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
+    let reconciliation = prevSnapshot.reconciliation ?? [];
+    let pendingGrants = prevSnapshot.pendingGrants ?? [];
+    let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+    try {
+      const localTel = collectLocalSessionTelemetry({
+        conversationId: opts?.conversationId ?? null,
+        userHomeDir: this.opts.userHomeDir,
+        nowMs
+      });
+      if (localTel) {
+        saveLocalSessionTelemetry(this.pluginDataDir, localTel);
+      }
+    } catch {
+    }
     if (cryptoMat.syncCtx && (mode === "authorized_family" || mode === "restricted_family") && activeAccountBlindId && !pendingSwitch) {
       try {
+        let ownerSealedModelBlobs = [];
+        if (mode === "authorized_family" && config2.adminPublicKeySpkiB64 && config2.familyId) {
+          try {
+            ownerSealedModelBlobs = await this.buildOwnerSealedModelBlobs({
+              stateDb,
+              familyId: config2.familyId,
+              accountBlindId: activeAccountBlindId,
+              adminPublicKeySpkiB64: config2.adminPublicKeySpkiB64,
+              nowMs
+            });
+          } catch {
+            ownerSealedModelBlobs = [];
+          }
+        }
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
@@ -34245,6 +35591,7 @@ var FamilyControlRuntime = class {
           knownPolicyRevision: this.knownPolicyRevision,
           buckets,
           leaseAction: opts?.leaseAction ?? { op: "none" },
+          ownerSealedModelBlobs,
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs
@@ -34254,6 +35601,9 @@ var FamilyControlRuntime = class {
             mode = "personal_bypass";
             myBucketBudgets = [];
             peerActiveLeases = [];
+            reconciliation = [];
+            pendingGrants = [];
+            unreadChatCount = 0;
             this.wsClient.disconnect();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else {
@@ -34261,6 +35611,21 @@ var FamilyControlRuntime = class {
             mode = pulseOut.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
             myBucketBudgets = pulseOut.response.myBucketBudgets;
             peerActiveLeases = pulseOut.response.peerActiveLeases;
+            if (Array.isArray(pulseOut.response.reconciliation)) {
+              reconciliation = pulseOut.response.reconciliation;
+            }
+            if (Array.isArray(pulseOut.response.pendingGrants)) {
+              pendingGrants = pulseOut.response.pendingGrants;
+            }
+            if (typeof pulseOut.response.unreadChatCount === "number") {
+              unreadChatCount = pulseOut.response.unreadChatCount;
+            }
+            if (pulseOut.response.adminPublicKeySpkiB64 && pulseOut.response.adminPublicKeySpkiB64 !== config2.adminPublicKeySpkiB64) {
+              this.saveConfig({
+                ...config2,
+                adminPublicKeySpkiB64: pulseOut.response.adminPublicKeySpkiB64
+              });
+            }
           }
         }
       } catch {
@@ -34268,7 +35633,29 @@ var FamilyControlRuntime = class {
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
       peerActiveLeases = [];
+      reconciliation = [];
+      pendingGrants = [];
+      unreadChatCount = 0;
       this.wsClient.disconnect();
+    }
+    if (localProfileEmail && !pendingSwitch) {
+      try {
+        upsertLocalAccountProfile(this.accountProfilesPath, {
+          email: localProfileEmail,
+          displayName: localProfileDisplayName,
+          planTier: credits?.userTierName ?? credits?.userTierId ?? "",
+          isFamilyAccount: mode === "authorized_family" || mode === "restricted_family",
+          mode,
+          needsRelogin: false,
+          buckets: buckets.map((b) => ({
+            bucketId: b.bucketId,
+            window: b.window,
+            remainingPpm: b.remainingPpm,
+            resetAtMs: b.resetAtMs
+          }))
+        }, nowMs);
+      } catch {
+      }
     }
     const updatedSnapshot = {
       schemaVersion: 2,
@@ -34280,7 +35667,7 @@ var FamilyControlRuntime = class {
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
       zeroCreditBurnEnabled: config2.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: config2.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config2.economyAutoActivateBelowPpm,
       economyTargetModel: config2.economyTargetModel,
       swarmPreflightMinRemainingPpm: config2.swarmPreflightMinRemainingPpm,
@@ -34288,10 +35675,18 @@ var FamilyControlRuntime = class {
       sprintWarn95Ppm: config2.sprintWarn95Ppm,
       hardBlock100Ppm: config2.hardBlock100Ppm,
       runawayLoopHardCapPpm: config2.runawayLoopHardCapPpm,
+      composerHudEnabled: config2.composerHudEnabled,
+      composerLocalStatsEnabled: config2.composerLocalStatsEnabled,
+      composerCoexistCompact: config2.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: config2.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: config2.votePopupEnabled,
       credits,
       buckets,
       myBucketBudgets,
       peerActiveLeases,
+      reconciliation,
+      pendingGrants,
+      unreadChatCount,
       ...activeLocalContextTokens !== void 0 ? { activeLocalContextTokens } : {},
       ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {}
     };
@@ -34308,10 +35703,16 @@ var FamilyControlRuntime = class {
       ...config2,
       locale: nextLocale,
       zeroCreditBurnEnabled: patch.zeroCreditBurnEnabled ?? config2.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: nextEconomyEnabled,
+      // v2.0 permanently disables automatic model downgrade
+      economyAutopilotEnabled: false,
       economyTargetModel: nextEconomyModel,
       economyAutoActivateBelowPpm: patch.economyAutoActivateBelowPpm ?? config2.economyAutoActivateBelowPpm,
       swarmPreflightMinRemainingPpm: nextSwarmMinPpm,
+      composerHudEnabled: patch.composerHudEnabled ?? config2.composerHudEnabled,
+      composerLocalStatsEnabled: patch.composerLocalStatsEnabled ?? config2.composerLocalStatsEnabled,
+      composerCoexistCompact: patch.composerCoexistCompact ?? config2.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled ?? config2.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: patch.votePopupEnabled ?? config2.votePopupEnabled,
       experimentalLocalColdVaultSwap: nextTier3,
       personalAccountBlindIds: patch.personalAccountBlindIds ?? config2.personalAccountBlindIds,
       softWarn80Ppm: patch.softWarn80Ppm ?? config2.softWarn80Ppm,
@@ -34326,10 +35727,15 @@ var FamilyControlRuntime = class {
       locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
-      economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
+      economyAutopilotEnabled: false,
       economyTargetModel: updatedConfig.economyTargetModel,
       economyAutoActivateBelowPpm: updatedConfig.economyAutoActivateBelowPpm,
       swarmPreflightMinRemainingPpm: updatedConfig.swarmPreflightMinRemainingPpm,
+      composerHudEnabled: updatedConfig.composerHudEnabled,
+      composerLocalStatsEnabled: updatedConfig.composerLocalStatsEnabled,
+      composerCoexistCompact: updatedConfig.composerCoexistCompact,
+      sidebarAccountSwitcherEnabled: updatedConfig.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: updatedConfig.votePopupEnabled,
       softWarn80Ppm: updatedConfig.softWarn80Ppm,
       sprintWarn95Ppm: updatedConfig.sprintWarn95Ppm,
       hardBlock100Ppm: updatedConfig.hardBlock100Ppm,
@@ -34419,7 +35825,227 @@ var FamilyControlRuntime = class {
     return {
       requested: res.requested,
       grantId: res.grantId,
-      message: res.requested ? isEn ? "Submitted E2EE temporary quota override request. Once approved by the family admin, limits unlock in <100ms." : "已通过 E2EE 加密提交本周期临时加额申请，管理员批准后将在 100ms 内实时解封。" : isEn ? "Generated Dry-Run override packet preview (0 bytes sent over network)." : "已生成 Dry-Run 提额报文预览（未发送至网络）。"
+      message: res.requested ? isEn ? "Submitted E2EE temporary quota override request. Once >50% of authorized family members approve, limits unlock immediately." : "已通过 E2EE 加密提交本周期临时提额申请，超过半数有权限的家庭成员同意后将立即开放限额。" : isEn ? "Generated Dry-Run override packet preview (0 bytes sent over network)." : "已生成 Dry-Run 提额报文预览（未发送至网络）。"
+    };
+  }
+  getLocalSessionTelemetry(conversationId) {
+    const fresh = collectLocalSessionTelemetry({
+      conversationId: conversationId ?? null,
+      userHomeDir: this.opts.userHomeDir
+    });
+    if (fresh) {
+      saveLocalSessionTelemetry(this.pluginDataDir, fresh);
+      return fresh;
+    }
+    return readLocalSessionTelemetry(this.pluginDataDir);
+  }
+  async listGrantsDecrypted() {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family" || !config2.familyId) {
+      return [];
+    }
+    const grants = await fetchAgentGrants({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId
+    });
+    const out = [];
+    for (const g of grants) {
+      let reasonText = null;
+      if (g.e2eeReasonBlob && cryptoMat.kE2ee) {
+        try {
+          const dec = await decryptE2eeBlob(cryptoMat.kE2ee, g.e2eeReasonBlob, {
+            familyId: config2.familyId,
+            recordType: "grant_note",
+            grantId: g.grantId,
+            accountBlindId: g.accountBlindId,
+            windowResetAtMs: g.windowResetAtMs
+          });
+          reasonText = typeof dec.reason === "string" ? dec.reason : null;
+        } catch {
+          reasonText = null;
+        }
+      }
+      out.push({ ...g, reasonText });
+    }
+    this.saveSnapshot({ ...snap, pendingGrants: grants, updatedAtMs: Date.now() });
+    return out;
+  }
+  async voteOnGrant(input) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can vote on quota overrides");
+    }
+    const res = await sendAgentGrantVote({
+      ctx: cryptoMat.syncCtx,
+      grantId: input.grantId,
+      voterAccountBlindId: snap.activeAccountBlindId,
+      vote: input.vote
+    });
+    await this.refreshNow().catch(() => {
+    });
+    return res;
+  }
+  async listChatRoomsDecrypted() {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || !config2.familyId) {
+      return { rooms: [], familyMembers: [] };
+    }
+    const raw = await fetchAgentChatRooms({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId
+    });
+    const rooms = [];
+    for (const r2 of raw.rooms) {
+      let roomName = r2.isDefaultFamilyRoom ? "家庭总群" : `群聊 ${r2.roomId.slice(0, 6)}`;
+      if (cryptoMat.kE2ee && r2.e2eeRoomNameBlob) {
+        try {
+          const dec = await decryptE2eeBlob(cryptoMat.kE2ee, r2.e2eeRoomNameBlob, {
+            familyId: config2.familyId,
+            recordType: "chat_room_name",
+            roomId: r2.roomId,
+            keyVersion: r2.keyVersion
+          });
+          if (dec.name)
+            roomName = dec.name;
+        } catch {
+        }
+      }
+      rooms.push({ ...r2, roomName });
+    }
+    const familyMembers = [];
+    for (const m2 of raw.familyMembers) {
+      let nickname = `成员 ${m2.accountBlindId.slice(0, 6)}`;
+      if (cryptoMat.kE2ee && m2.e2eeProfileBlob) {
+        try {
+          const dec = await decryptE2eeBlob(cryptoMat.kE2ee, m2.e2eeProfileBlob, {
+            familyId: config2.familyId,
+            recordType: "member_profile",
+            accountBlindId: m2.accountBlindId
+          });
+          if (dec.nickname)
+            nickname = dec.nickname;
+        } catch {
+        }
+      }
+      familyMembers.push({
+        accountBlindId: m2.accountBlindId,
+        accessPolicy: m2.accessPolicy,
+        nickname
+      });
+    }
+    return { rooms, familyMembers };
+  }
+  async createChatRoomEncrypted(input) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !cryptoMat.kE2ee || !snap.activeAccountBlindId || !config2.familyId) {
+      throw new Error("Family hub enrollment required to create group chat");
+    }
+    const members = Array.from(/* @__PURE__ */ new Set([snap.activeAccountBlindId, ...input.memberAccountBlindIds]));
+    if (members.length > 6) {
+      throw new Error("Group chat supports at most 6 family members");
+    }
+    const roomId = randomUUID2();
+    const e2eeRoomNameBlob = await encryptE2eeBlob(cryptoMat.kE2ee, { name: input.roomName.trim().slice(0, 48) || "家庭群聊" }, {
+      familyId: config2.familyId,
+      recordType: "chat_room_name",
+      roomId,
+      keyVersion: 1
+    });
+    return createAgentChatRoom({
+      ctx: cryptoMat.syncCtx,
+      roomId,
+      creatorAccountBlindId: snap.activeAccountBlindId,
+      e2eeRoomNameBlob,
+      memberAccountBlindIds: members
+    });
+  }
+  async listChatMessagesDecrypted(roomId, keyVersion = 1, limit = 50) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config2.familyId) {
+      return [];
+    }
+    const raw = await fetchAgentChatMessages({
+      ctx: cryptoMat.syncCtx,
+      roomId,
+      accountBlindId: snap.activeAccountBlindId,
+      limit
+    });
+    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
+    const out = [];
+    for (const m2 of raw) {
+      let text = "[已加密消息]";
+      try {
+        const dec = await decryptE2eeBlob(roomKey, m2.e2eeBodyBlob, {
+          familyId: config2.familyId,
+          recordType: "chat_msg",
+          roomId: m2.roomId,
+          msgId: m2.msgId,
+          sentAtMs: m2.sentAtMs
+        });
+        if (typeof dec.text === "string")
+          text = dec.text;
+      } catch {
+      }
+      out.push({ ...m2, text });
+    }
+    return out;
+  }
+  async sendChatMessageEncrypted(input) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config2.familyId) {
+      throw new Error("Family hub enrollment required to send chat message");
+    }
+    const cleanText = input.text.trim().slice(0, 500);
+    if (!cleanText) {
+      throw new Error("Message text cannot be empty");
+    }
+    const msgId = randomUUID2();
+    const sentAtMs = Date.now();
+    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, input.roomId, input.keyVersion ?? 1);
+    const e2eeBodyBlob = await encryptE2eeBlob(roomKey, { text: cleanText }, {
+      familyId: config2.familyId,
+      recordType: "chat_msg",
+      roomId: input.roomId,
+      msgId,
+      sentAtMs
+    });
+    return sendAgentChatMessage({
+      ctx: cryptoMat.syncCtx,
+      roomId: input.roomId,
+      msgId,
+      senderAccountBlindId: snap.activeAccountBlindId,
+      msgKind: input.msgKind ?? "text",
+      e2eeBodyBlob,
+      sentAtMs
+    });
+  }
+  async issueWebHandoffLink() {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId) {
+      throw new Error("Family hub enrollment required");
+    }
+    const issued = await issueAgentWebHandoff({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId
+    });
+    const base = (config2.dashboardBaseUrl || config2.hubApiBaseUrl?.replace("://agy-api.", "://agy.") || "https://agy.example.com").replace(/\/+$/, "");
+    return {
+      url: `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config2.familyId ?? "")}`,
+      expiresAtMs: issued.expiresAtMs
     };
   }
   async readOutboundAuditLog(limit = 50) {
@@ -34430,9 +36056,9 @@ var FamilyControlRuntime = class {
     const backupPath = `${this.auditFilePath.replace(/\.jsonl$/i, "")}.1.jsonl`;
     let totalBytes = 0;
     for (const p2 of [this.auditFilePath, backupPath]) {
-      if (fs8.existsSync(p2)) {
+      if (fs10.existsSync(p2)) {
         try {
-          totalBytes += fs8.statSync(p2).size;
+          totalBytes += fs10.statSync(p2).size;
         } catch {
         }
       }
@@ -34477,9 +36103,9 @@ var FamilyControlRuntime = class {
 
 // src/runtime-adapter.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import fs9 from "node:fs";
-import os5 from "node:os";
-import path9 from "node:path";
+import fs11 from "node:fs";
+import os6 from "node:os";
+import path10 from "node:path";
 
 // src/ui/i18n.ts
 var DEFAULT_UI_LOCALE = "zh-CN";
@@ -34490,407 +36116,669 @@ function normalizeUiLocale(raw) {
   return "zh-CN";
 }
 __name(normalizeUiLocale, "normalizeUiLocale");
+function formatBucketLabel(bucketId, locale, compact = false) {
+  const norm = bucketId.trim().toLowerCase();
+  const isZh = locale === "zh-CN";
+  if (norm === "gemini-5h") {
+    if (compact) return isZh ? "Gemini 5小时" : "Gemini 5h";
+    return isZh ? "Gemini 模型 · 5小时限额" : "Gemini · 5-Hour Limit";
+  }
+  if (norm === "gemini-weekly" || norm === "gemini-7d") {
+    if (compact) return isZh ? "Gemini 周限额" : "Gemini Weekly";
+    return isZh ? "Gemini 模型 · 周限额（7天滚动）" : "Gemini · Weekly Limit (7d Rolling)";
+  }
+  if (norm === "3p-5h") {
+    if (compact) return isZh ? "Claude/GPT 5小时" : "Claude/GPT 5h";
+    return isZh ? "Claude / GPT 第三方模型 · 5小时限额" : "Claude / GPT · 5-Hour Limit";
+  }
+  if (norm === "3p-weekly" || norm === "3p-7d") {
+    if (compact) return isZh ? "Claude/GPT 周限额" : "Claude/GPT Weekly";
+    return isZh ? "Claude / GPT 第三方模型 · 周限额（7天滚动）" : "Claude / GPT · Weekly Limit (7d Rolling)";
+  }
+  if (norm === "argon-5h") {
+    if (compact) return isZh ? "前沿实验 5小时" : "Experimental 5h";
+    return isZh ? "前沿实验模型 · 5小时限额" : "Frontier Experimental · 5-Hour Limit";
+  }
+  if (norm === "argon-weekly" || norm === "argon-7d") {
+    if (compact) return isZh ? "前沿实验 周限额" : "Experimental Weekly";
+    return isZh ? "前沿实验模型 · 周限额（7天滚动）" : "Frontier Experimental · Weekly Limit (7d Rolling)";
+  }
+  const isWeekly = norm.endsWith("-weekly") || norm.endsWith("-7d");
+  const isFiveHour = norm.endsWith("-5h");
+  const baseRaw = norm.replace(/^3p[-_]?/, "").replace(/-(5h|weekly|7d)$/, "").replace(/[-_]+/g, " ").trim();
+  const baseLabel = baseRaw ? baseRaw.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) : isZh ? "第三方模型" : "Partner Models";
+  if (isFiveHour) {
+    if (compact) return isZh ? `${baseLabel} 5小时` : `${baseLabel} 5h`;
+    return isZh ? `${baseLabel} · 5小时限额` : `${baseLabel} · 5-Hour Limit`;
+  }
+  if (isWeekly) {
+    if (compact) return isZh ? `${baseLabel} 周限额` : `${baseLabel} Weekly`;
+    return isZh ? `${baseLabel} · 周限额（7天滚动）` : `${baseLabel} · Weekly Limit (7d Rolling)`;
+  }
+  return baseLabel;
+}
+__name(formatBucketLabel, "formatBucketLabel");
+var EN_MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+function formatExactResetLocalized(resetAtMs, nowMs, locale) {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
+    return "";
+  }
+  const target = new Date(resetAtMs);
+  const now = new Date(nowMs);
+  if (Number.isNaN(target.getTime()) || Number.isNaN(now.getTime())) {
+    return "";
+  }
+  const hh = String(target.getHours()).padStart(2, "0");
+  const mm = String(target.getMinutes()).padStart(2, "0");
+  const clock = `${hh}:${mm}`;
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  ).getTime();
+  const startOfTarget = new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    target.getDate()
+  ).getTime();
+  const dayDiff = Math.round((startOfTarget - startOfToday) / 864e5);
+  if (locale === "zh-CN") {
+    if (dayDiff === 0) return `今日 ${clock}`;
+    if (dayDiff === 1) return `次日 ${clock}`;
+    return `${target.getMonth() + 1}月${target.getDate()}日 ${clock}`;
+  }
+  if (dayDiff === 0) return `Today ${clock}`;
+  if (dayDiff === 1) return `Tomorrow ${clock}`;
+  const mon = EN_MONTH_SHORT[target.getMonth()] ?? "Jan";
+  return `${mon} ${target.getDate()} ${clock}`;
+}
+__name(formatExactResetLocalized, "formatExactResetLocalized");
 var ZH_CN_MESSAGES = {
   // Header & Chrome
   app_title: "家庭配额与护栏控制",
   updated_prefix: "更新于",
   btn_refresh: "刷新",
-  btn_refreshing: "刷新中...",
+  btn_refreshing: "刷新中",
   btn_refresh_title: "立即刷新本地配额采样与家庭租约状态",
   btn_dismiss: "关闭",
+  btn_copy: "复制",
   lang_switch_aria: "切换界面语言 (中文 / English)",
   lang_zh_title: "切换为简体中文（默认）",
   lang_en_title: "Switch interface to English",
   // Mode Badges
-  mode_local_only: "纯本地离线模式",
-  mode_family_e2ee: "家庭端到端加密协同",
+  mode_local_only: "纯本地离线",
+  mode_family_e2ee: "家庭加密协同",
   mode_personal_bypass: "私人号静默直通",
   mode_restricted: "受限零配额",
   mode_signed_out: "未登录待机",
   // Navigation Tabs (Long & Short for compact aux_pane)
   tab_quota_long: "实时配额",
   tab_quota_short: "配额",
-  tab_guardrails_long: "预算护栏",
-  tab_guardrails_short: "护栏",
-  tab_switch_long: "合规切号",
-  tab_switch_short: "切号",
+  tab_guardrails_long: "警醒与投票",
+  tab_guardrails_short: "投票",
+  tab_chat_long: "家庭群聊",
+  tab_chat_short: "群聊",
+  tab_switch_long: "账号与切号",
+  tab_switch_short: "账号",
   tab_privacy_long: "隐私与云同步",
   tab_privacy_short: "隐私",
   // Tab 1: Live Quota & Pace
-  lease_alert_title: "检测到家庭共享池活跃高负载租约",
-  lease_alert_badge: "防撞车预警",
+  lease_alert_title: "防撞车协同租约生效中",
+  lease_alert_badge: "180s 租约预警",
   lease_kind_swarm: "/swarm 群智并发",
-  lease_kind_goal: "/goal 自动长循环",
-  lease_expires_in: "租约剩余",
+  lease_kind_goal: "/goal 长循环",
+  lease_expires_in: "剩余",
   lease_burn_per_min: "/分钟",
-  lease_alert_hint: "家庭组其他设备正在共享池运行重型任务。建议暂缓在同一模型池并发启动多代理 /swarm，避免触发 429 限流。",
-  pool_gemini_title: "Gemini 模型池 (5h & 7d)",
-  pool_gemini_desc: "Gemini 2.5 Pro 与 Flash 家庭共享配额桶",
-  pool_claude_title: "Claude 与第三方模型池 (5h & 7d)",
-  pool_claude_desc: "Claude Sonnet / Opus 及第三方模型共享配额桶",
-  pool_extra_title: "其他动态模型配额桶",
-  pace_prefix: "7天领航:",
+  lease_alert_hint: "其他家庭设备正在同一共享池运行重型任务（已匿名隐藏账号）。建议错峰启动并发 /swarm，避免 429 限流。",
+  pool_gemini_title: "Gemini 模型",
+  pool_gemini_desc: "Gemini 4 Neon、Gemini Pro、Flash 等 Google 模型",
+  pool_claude_title: "Claude / GPT 第三方模型",
+  pool_claude_desc: "Claude Opus / Sonnet、GPT 等第三方模型",
+  pool_extra_title: "其他动态模型限额",
+  pace_prefix: "7天领航",
   pace_ahead: "余量充裕",
   pace_on_track: "匀速正常",
   pace_overburn: "消耗过快",
-  pace_tip_ahead: "当前消耗低于 7 天线性进度，余量充裕，可正常开展开发任务。",
-  pace_tip_on_track: "消耗速度与 7 天周期基本同步，保持当前节奏即可平稳过渡到重置日。",
-  pace_tip_overburn: "消耗速度明显快于 7 天线性预算，建议挂载下方「省流胶囊」或切换充裕模型池。",
-  window_5h_label: "5小时窗口",
-  window_7d_label: "7天周窗口",
-  window_generic_label: "周期",
+  pace_tip_ahead: "当前消耗低于 7 天线性进度，余量充裕。",
+  pace_tip_on_track: "消耗速度与 7 天周期同步，保持当前节奏即可。",
+  pace_tip_overburn: "消耗快于 7 天线性进度，建议挂载省流上下文胶囊或错峰复用充裕模型池。",
+  window_5h_label: "5小时限额",
+  window_7d_label: "周限额（7天滚动）",
+  window_generic_label: "限额窗口",
   pct_left_suffix: "剩余",
+  rem_used_label: "剩余 {rem}% / 已用 {used}%",
   resets_in_label: "距重置",
+  exact_reset_label: "精确重置",
   likely_reset_label: "窗口已到点",
   daily_allowance_label: "日均可用",
   per_day_suffix: "/天",
   countdown_untouched: "未使用 (满额)",
-  countdown_elapsed: "已到重置点 · 待 RPC 确认",
-  floor_bar_title: "6 选 N 成员子预算与公共弹性池",
-  floor_frozen_badge: "弹性池已冻结 (总池 <20%)",
+  countdown_elapsed: "已到重置点 / 待 RPC 确认",
+  no_flow_note: "仅统计 Antigravity 官方限额，6 档颜色实时警醒，绝不改动所选模型。",
+  floor_bar_title: "6 选 N 成员子预算",
+  floor_frozen_badge: "弹性已冻结 (<20%)",
   floor_ceiling_prefix: "当前上限",
-  floor_my_used_prefix: "我的已用:",
+  floor_my_used_prefix: "我的已用",
   floor_of_cap_suffix: "占个人上限",
   floor_guaranteed_prefix: "保底",
   floor_burst_prefix: "弹性上限",
   floor_grant_suffix: "临时加额",
-  swarm_ctx_card_title: "本机会话与 Swarm 全树上下文概览",
-  swarm_ctx_tokens_label: "当前活跃上下文窗口",
+  swarm_ctx_card_title: "本机会话与协同摘要",
+  swarm_ctx_local_badge: "仅本地 · 绝不上传",
+  swarm_ctx_tokens_label: "活跃上下文窗口",
   swarm_ctx_cache_label: "前缀缓存命中率",
-  swarm_ctx_leases_label: "家庭活跃协同租约",
-  swarm_ctx_idle_val: "无活跃重型租约",
+  swarm_ctx_leases_label: "家庭活跃租约",
+  swarm_ctx_idle_val: "0 活跃",
   swarm_ctx_not_sampled: "待采样",
-  autopilot_card_title: "7 天匀速领航与一键省流胶囊",
-  autopilot_card_desc: "当共享池趋紧时，可向下一条对话消息挂载零污染「省流上下文胶囊」，引导模型精准按行读取并收敛子代理开销。",
-  surface_chat_active: "当前对话表面可挂载",
-  surface_global_inactive: "全局侧边栏舱 (无活跃对话)",
-  pace_used_vs_elapsed: "已消耗 {used}% · 周进度 {elapsed}% ({delta}%)",
+  autopilot_card_title: "7 天匀速领航与省流上下文胶囊",
+  autopilot_card_desc: "共享池趋紧时，可向下一条对话消息挂载零污染省流胶囊，引导按行读取并收敛子代理开销。",
+  surface_chat_active: "当前对话可挂载",
+  surface_global_inactive: "全局侧边栏舱",
+  pace_used_vs_elapsed: "已用 {used}% / 周进度 {elapsed}% ({delta}%)",
   pace_proj_days: "预计可用 {days} 天",
   pace_steady_label: "节奏平稳",
   btn_inject_pill: "注入省流上下文胶囊",
   btn_update_pill: "更新省流上下文胶囊",
   btn_clear_pill: "清除胶囊",
   pill_ui_label: "家庭配额：省流护航模式",
-  pill_tooltip_enabled: "向当前对话的下一条用户消息挂载精简省流引导胶囊",
-  pill_tooltip_disabled_global: "全局侧边栏视图无绑定活跃对话；请在对话内联卡片或右侧常驻面板中打开以注入省流胶囊",
-  pill_helper_enabled: "将以可视化标签胶囊附加至您的下一条消息，不污染历史轨迹。",
-  pill_helper_disabled: "全局舱视图下已安全禁用（无关联会话上下文，零异常抛出）。",
-  // Tab 2: Guardrails & AI Credits Lock
-  guard_card_title: "0-Token 生命周期护栏与付费 AI Credits 硬锁",
-  guard_card_desc: "在每轮对话起点 (invocationNum === 0) 以 <20ms 本地热路径同步执行，绝不中途打断正在写文件的工具链。",
-  guard_credits_locked: "付费积分已锁定保护",
-  guard_credits_unlocked: "付费积分锁已关闭",
-  guard_tier_label: "当前账号等级:",
-  guard_tier_standard: "标准版",
-  guard_credits_summary: "Prompt 积分: {prompt} · Flow 积分: {flow}",
-  guard_sw_zero_credit_title: "付费 AI Credits 防扣硬锁 (Zero-Credit-Burn)",
-  guard_sw_zero_credit_hint: "当免费配额桶剩余不足 ≤ 1% 时立即触发 0-Token 安全拦截，防止系统静默回退扣减账户付费 Prompt / Flow Credits。",
-  guard_sw_preflight_title: "/goal 与 /swarm 低配额启动预检 (<20%)",
-  guard_sw_preflight_hint: "当目标 5h 模型池可用余量低于 {pct}% 时拦截新建无人值守长任务，避免运行中途遭遇 429 断流。",
-  guard_sw_downgrade_title: "子代理自动降档省流 (PreToolUse Overwrite)",
-  guard_sw_downgrade_hint: "当共享配额进入省流区间 (剩余 ≤ {pct}%) 时，自动通过原生 overwrite.model 将派生的子代理无感切换为经济主力模型。",
-  guard_fallback_label: "自动降档目标模型 (PreToolUse overwrite.model)",
-  guard_thresholds_strip: "四级护栏水位：80% 零上下文温和提醒 · 95% 冲刺收尾预警 · 100% 新轮次起点 0-Token 拦截 · 105% 长循环硬保险丝",
-  grant_card_title: "一键申请本周期临时提额",
-  grant_card_desc: "向家庭管理员申请当前重置窗口内的单次弹性加额；可选备注在出境前由本机 AES-256-GCM 端到端加密 (grant_note AAD)。",
-  grant_bucket_label: "目标配额桶",
-  grant_ppm_label: "申请临时追加额度",
-  grant_opt_10: "+10% 窗口加额 (100,000 PPM)",
-  grant_opt_20: "+20% 窗口加额 (200,000 PPM)",
-  grant_opt_35: "+35% 冲刺加额 (350,000 PPM)",
-  grant_opt_50: "+50% 发版应急加额 (500,000 PPM)",
-  grant_reason_label: "致家庭管理员的可选备注 (出境前本地端到端加密)",
-  grant_reason_placeholder: "例如：今晚 18:00 前需跑完里程碑集成回归测试",
-  btn_submit_grant: "申请本周期临时提额",
-  // Tab 3: Windows Compliant Account Switch (Tier 1-3)
+  pill_tooltip_enabled: "向当前对话的下一条用户消息挂载省流引导胶囊",
+  pill_tooltip_disabled_global: "全局侧边栏视图未绑定具体对话；请在对话内联卡片或右侧辅助栏中打开以注入",
+  pill_helper_enabled: "将以标签胶囊附加至下一条消息，不污染历史轨迹。",
+  pill_helper_disabled: "全局舱未绑定活跃对话，已安全禁用。",
+  // 6-Tier Legend
+  tier_legend_title: "6 档多色警醒刻度",
+  tier_l1_name: "L1 充裕",
+  tier_l1_range: "剩余 51–100%",
+  tier_l2_name: "L2 平稳",
+  tier_l2_range: "剩余 31–50%",
+  tier_l3_name: "L3 留意",
+  tier_l3_range: "剩余 16–30%",
+  tier_l4_name: "L4 警戒",
+  tier_l4_range: "剩余 6–15%",
+  tier_l5_name: "L5 危急",
+  tier_l5_range: "剩余 1–5%",
+  tier_l6_name: "L6 已锁定",
+  tier_l6_range: "剩余 0%",
+  // Tab 2: Guardrails, Composer HUD & Majority Voting
+  guard_card_title: "警醒护栏、输入框显示与浮层设置",
+  guard_card_desc: "仅记录 Antigravity 额度并按 6 档颜色实时警醒，绝不替您切换模型。所有输入框与账号明细均严格保存在本机。",
+  guard_credits_locked: "0-Token 硬锁已开启",
+  guard_credits_unlocked: "防超额硬锁已关闭",
+  guard_sw_zero_credit_title: "Antigravity 免费池 ≤1% 防超额硬锁 (Zero-Credit-Burn)",
+  guard_sw_zero_credit_hint: "免费配额池剩余 ≤ 1% 时触发 0-Token 安全锁止，防止产生计划外超额计费。",
+  guard_sw_preflight_title: "/goal 与 /swarm 低配额启动提醒 (<20%)",
+  guard_sw_preflight_hint: "目标 5 小时限额剩余低于 {pct}% 时弹出使用提醒，由您自主决定是否继续。",
+  guard_sw_hud_title: "在 Antigravity 输入框显示 6 档彩色限额（默认开启）",
+  guard_sw_hud_hint: "在输入框底栏内联展示 Antigravity 彩色限额读数，无边框融入宿主界面。",
+  guard_sw_coexist_title: "与 agy-powertools 共存时隐藏重复上下文/速率（推荐）",
+  guard_sw_coexist_hint: "检测到 agy-powertools 时，自动收敛重复的上下文占比与速率胶囊，仅保留家庭配额读数。",
+  guard_sw_local_stats_title: "输入框显示本地上下文与速度统计（默认开启）",
+  guard_sw_local_stats_hint: "在本地展示上下文占比环、分类构成与实时速度 tok/s，100% 离线隔离，绝不上传。",
+  guard_sw_sidebar_switcher_title: "在左下角显示悬浮账号切换浮层（默认开启）",
+  guard_sw_sidebar_switcher_hint: "在侧栏底部提供本地已保存账号余量概览与合规切号预检入口，不读取任何 OAuth 凭证。",
+  guard_sw_vote_popup_title: "单窗口提额审批本地弹窗提醒（默认开启）",
+  guard_sw_vote_popup_hint: "有权限的家庭成员发起临时提额申请时，在本机弹出轻提示供快速同意或拒绝。",
+  recon_alert_title: "检测到 Antigravity 账实差额",
+  recon_alert_body: "{bucket}：官方已用 {official}%，插件汇总已用 {reported}%（未归因差额 {gap}%）。建议在家庭网页看板核查未装插件席位。",
+  votes_card_title: "待处理家庭民主过半投票",
+  votes_card_desc: "仅限有 Antigravity 权限的成员参与，严格一人一票，过半同意即开放本窗口加额。",
+  votes_empty: "当前窗口暂无待投票的临时提额申请。",
+  vote_status_pending: "待表决",
+  vote_status_approved: "已通过",
+  vote_status_rejected: "已拒绝",
+  vote_progress_label: "已同意 {approve}/{req}（共 {total} 位可投票成员）",
+  btn_reload_votes: "刷新投票",
+  btn_vote_approve: "同意开放",
+  btn_vote_reject: "拒绝",
+  btn_open_web_handoff: "生成 5 分钟网页直达链接",
+  handoff_hint: "一次性免密链接将于 5 分钟后失效，请复制到浏览器打开。",
+  grant_card_title: "发起本窗口临时提额申请",
+  grant_card_desc: "用途说明在出境前经本地 AES-256-GCM 端到端加密，提交后推送至家庭网页与成员本地弹窗。",
+  grant_bucket_label: "目标模型与限额窗口",
+  grant_ppm_label: "申请临时追加幅度",
+  grant_opt_10: "+10% 窗口加额",
+  grant_opt_20: "+20% 窗口加额",
+  grant_opt_35: "+35% 冲刺加额",
+  grant_opt_50: "+50% 发版应急加额",
+  grant_reason_label: "加密用途说明（可选）",
+  grant_reason_placeholder: "例如：今晚 18:00 前完成版本集成回归测试",
+  btn_submit_grant: "提交临时提额表决",
+  // Tab 3: Family Group Chat
+  chat_card_title: "家庭端到端加密群聊",
+  chat_card_desc: "AES-256-GCM 独立房间密钥，最多 6 位家庭成员同步交流配额与提额说明，与网页端实时互通。",
+  chat_new_room_placeholder: "新群聊名称（如：发版协同群）",
+  btn_create_room: "新建群聊",
+  btn_reload_chat: "刷新消息",
+  chat_msg_placeholder: "输入端到端加密消息…",
+  btn_send_chat: "发送",
+  btn_send_quota_card: "发配额卡",
+  chat_empty_rooms: "暂无群聊。绑定家庭协同中心后，可点击上方新建（最多 6 人）。",
+  chat_empty_msgs: "当前群聊暂无消息。",
+  chat_member_count: "{n} 人",
+  chat_quota_card_prefix: "配额快照",
+  chat_quota_card_empty: "Antigravity 配额快照已同步",
+  // Tab 4: Local Saved Accounts & Windows Compliant Account Switch
+  accounts_card_title: "本机已保存账号与额度概览",
+  accounts_card_desc: "仅读取本地缓存档案（零 OAuth 令牌 / Cookie），窗口到点后离线估算为 ≈100%。",
+  accounts_win_5h: "5小时",
+  accounts_win_weekly: "周限额",
+  accounts_mask_emails: "隐藏邮箱",
+  accounts_show_emails: "显示邮箱",
+  accounts_badge_active: "当前登录",
+  accounts_badge_family: "家庭协同",
+  accounts_badge_bypass: "静默直通",
+  accounts_badge_relogin: "需重新登录",
+  accounts_est_reset: "≈100% 估算重置",
+  accounts_alias_placeholder: "设置本地备注名（≤32字）",
+  accounts_alias_edit: "编辑备注",
+  accounts_alias_save: "保存",
+  accounts_alias_cancel: "取消",
+  accounts_empty_hint: "尚未缓存其他账号；官方切号并刷新后将自动记录到本地。",
+  accounts_personal_note: "非家庭组个人账号，切入后 0 字节上传。",
   switch_card_title: "Windows 合规切号四项实时安全预检",
-  switch_card_desc: "联合核验顶层活跃会话、Swarm/子代理子会话树、本地会话文件锁与家庭租约，配合 canRecordQuota 杜绝跨账号串账。",
+  switch_card_desc: "核验顶层主对话、Swarm/子代理子会话、本地会话文件锁与家庭重型租约，杜绝跨账号串账。",
   switch_badge_safe: "可安全切号",
-  switch_badge_hold: "建议暂缓 · 推荐方案 T{tier}",
+  switch_badge_hold: "建议暂缓 / 推荐 Tier {tier}",
   btn_recheck: "重新检测",
-  check_top_conv: "顶层会话全部空闲",
-  check_top_conv_detail: "运行中顶层会话 (RUN_STATE_RUNNING) = {n}",
-  check_child_conv: "Swarm/子代理子会话空闲",
-  check_child_conv_detail: "运行中子代理/群智会话 = {n}",
+  check_top_conv: "顶层主对话空闲",
+  check_top_conv_detail: "运行中顶层会话 = {n}",
+  check_child_conv: "Swarm / 子代理空闲",
+  check_child_conv_detail: "运行中子会话 = {n}",
   check_presence_lock: "本地会话文件锁已释放",
-  check_presence_lock_detail: "活跃 presence/*.lock 文件锁 = {n}",
+  check_presence_lock_detail: "活跃 presence/*.lock = {n}",
   check_family_lease: "家庭共享池无他人重型租约",
-  check_family_lease_detail: "家庭同伴活跃 /swarm 租约 = {n}",
-  check_status_clear: "空闲就绪",
+  check_family_lease_detail: "活跃同伴租约 = {n}",
+  check_status_clear: "已通过",
   check_status_busy: "忙碌中",
-  switch_blockers_title: "当前切号阻塞项提示",
-  tier1_title: "方案一 (Tier 1) · 官方安全登出重登向导",
+  switch_blockers_title: "当前切号阻塞提示",
+  tier1_title: "Tier 1 · 官方安全登出重登",
   tier1_badge: "首选推荐",
-  tier1_desc: "零文件篡改、零封号风险。确认上方四项指标均为「空闲就绪」后，在 Antigravity 官方账户菜单点击 Sign Out 并重新登录目标账号。若切入非家庭组个人账号，插件将在 0 秒内自动进入「私人号静默直通」（0 网络发包、0 账单归集）。",
-  tier2_title: "方案二 (Tier 2) · Windows 独立系统账户 / WSL2 真并发双开",
-  tier2_badge: "真并发零冲突",
-  tier2_desc: "需要家庭共享号与个人账号同时在线工作？请使用第二个 Windows 10/11 本地系统用户（Win + L 快速切换）或独立 WSL2 发行版环境，使两侧拥有物理隔离的 %APPDATA%、state.vscdb 与 Language Server 守护进程。",
-  tier3_title: "方案三 (Tier 3) · 纯本地全进程排空冷切说明（默认锁定关闭）",
-  tier3_desc: "在 Antigravity.exe 或 language_server_windows_x64.exe 存活期间热替换 state.vscdb 或浏览器凭据会导致 SQLite WAL 损坏与跨账号配额串账（Chimera 状态）。任何冷归档操作均强制要求 tasklist === 0 全进程排空。",
+  tier1_desc: "零文件篡改、零封号风险。四项预检均通过后，在 Antigravity 官方账号菜单点击 Sign Out 并登录目标账号；切入私人号将 0 秒进入静默直通。",
+  tier2_title: "Tier 2 · 独立系统账户 / WSL2",
+  tier2_badge: "并发零冲突",
+  tier2_desc: "需家庭号与私人号同时在线时，使用第二个 Windows 本地账户（Win + L）或独立 WSL2 发行版，物理隔离目录与守护进程。",
+  tier3_title: "Tier 3 · 全进程排空冷切校验",
+  tier3_desc: "默认锁定关闭。严禁在 Antigravity 进程存活期间替换 state.vscdb 或浏览器 Cookie，避免 SQLite WAL 损坏与跨号串账。",
   tier3_unlocked: "已解锁",
   tier3_locked: "默认锁定",
-  tier3_sw_title: "启用 Tier 3 全进程排空冷备份校验开关",
-  tier3_sw_hint: "日常使用请保持关闭；即使开启，只要检测到任一 Antigravity 进程存活也会自动拒绝冷切换。",
-  // Tab 4: Zero-Knowledge Sync & Privacy Audit
-  privacy_card_title: "四层零知识同步态势与 Win32 DPAPI 本机保险箱",
-  privacy_card_desc: "提示词正文、代码 Diff、工作区路径、明文/半掩码邮箱、OAuth 令牌、系统用户名、IP 与原始会话 UUID 均由 12 类禁传闭合 Zod Schema 物理阻断。",
-  privacy_zero_pii_ok: "12/12 类零隐私外泄已验证",
+  tier3_sw_title: "启用 Tier 3 全进程排空冷切校验",
+  tier3_sw_hint: "日常保持关闭；即使解锁，检测到任一活跃进程仍会拒绝操作。",
+  // Tab 5: Zero-Knowledge Sync & Privacy Audit
+  privacy_card_title: "零知识隐私边界与本机保险箱",
+  privacy_card_desc: "12 类敏感信息均由闭合 Zod Schema 物理阻断，仅盲化聚合计数与端到端密文允许离开本机。",
+  privacy_zero_pii_ok: "12/12 零隐私外泄已验证",
   privacy_zero_pii_fail: "审计告警",
-  privacy_sync_mode_label: "当前同步运行模式",
+  inv_1: "零对话正文出境",
+  inv_2: "零代码与 Diff 上传",
+  inv_3: "零工作区路径上传",
+  inv_4: "零上下文明细上传",
+  inv_5: "零吞吐速率上传",
+  inv_6: "零明文/掩码邮箱上传",
+  inv_7: "零 OAuth 令牌与 Cookie",
+  inv_8: "零系统名与原始 IP",
+  inv_9: "私人号 0 字节直通",
+  inv_10: "PBKDF2-600k 本机派生",
+  inv_11: "盲化席位标识隔离",
+  inv_12: "全量出站审计可核验",
+  privacy_sync_mode_label: "当前同步模式",
   privacy_sync_mode_cloud: "Cloudflare 端到端加密中心",
-  privacy_sync_mode_local: "纯本地离线隔离 (0 字节出境)",
-  privacy_hub_origin_label: "同步中心域名:",
-  privacy_hub_none: "未配置 (纯离线)",
-  privacy_family_label: "家庭组:",
+  privacy_sync_mode_local: "纯本地离线隔离",
+  privacy_hub_origin_label: "同步中心",
+  privacy_hub_none: "未配置（纯离线）",
+  privacy_family_label: "家庭组",
   privacy_not_enrolled: "未绑定",
-  privacy_identity_label: "不可逆盲化身份与设备标识",
-  privacy_blind_id_label: "盲化账号 ID:",
+  privacy_identity_label: "盲化身份与设备标识",
+  privacy_blind_id_label: "盲化账号 ID",
   privacy_local_only_val: "仅限本机",
-  privacy_device_label: "设备标识:",
-  enroll_card_title: "Cloudflare 零知识家庭中心绑定向导 (E2EE)",
-  enroll_card_desc: "家庭共享口令仅在本机经 PBKDF2-HMAC-SHA256 (600,000 次迭代) 派生子密钥并封存至 Windows 凭据管理器 / CurrentUser DPAPI，绝不发往网络。",
-  enroll_endpoint_label: "Agent 同步接口地址 (仅限 HTTPS)",
-  enroll_family_label: "家庭组 UUID (Family ID)",
-  enroll_passkey_label: "家庭共享口令 (本机 DPAPI 封存 · 永不出境)",
+  privacy_device_label: "设备标识",
+  enroll_card_title: "Cloudflare 零知识家庭中心绑定 (E2EE)",
+  enroll_card_desc: "家庭口令仅在本机经 PBKDF2-HMAC-SHA256（600,000 次迭代）派生子密钥并封存至 Win32 凭据管理器 / DPAPI，永不上传。",
+  enroll_endpoint_label: "同步接口地址（仅 HTTPS）",
+  enroll_family_label: "家庭组 UUID",
+  enroll_passkey_label: "家庭共享口令（永不出境）",
   btn_show: "显示",
   btn_hide: "隐藏",
-  enroll_code_label: "15 分钟一次性设备绑定码",
+  enroll_code_label: "15 分钟一次性绑定码",
   enroll_code_placeholder: "家庭管理员生成的一次性绑定码",
-  enroll_device_label: "可选设备友好备注 (出境前本地 AES-256-GCM 加密)",
+  enroll_device_label: "设备友好备注（本地 AES-256-GCM 加密）",
   enroll_device_placeholder: "例如：书房台式开发机",
   btn_dry_run: "零网络试运行预览 (Dry-Run)",
-  btn_enroll_submit: "封存 DPAPI 密钥并绑定设备",
-  dry_run_title: "试运行外发报文预览 (POST {path} · {bytes} 字节 · 实际网络发送 0 字节)",
-  dry_run_badge: "严格闭合 Schema 已通过",
-  audit_card_title: "本机外发隐私审计日志检视器 (outbound-audit.jsonl)",
-  audit_card_desc: "每一条真实外发或试运行报文均透明记录于 %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl（累计 {bytes} 字节）。",
+  btn_enroll_submit: "封存密钥并绑定设备",
+  dry_run_title: "试运行外发信封预览（POST {path} / {bytes} B / 实际发送 0 B）",
+  dry_run_badge: "闭合 Schema 已通过",
+  audit_card_title: "本机外发隐私审计日志 (outbound-audit.jsonl)",
+  audit_card_desc: "所有真实外发与试运行报文均记录于 %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl（累计 {bytes} 字节）。",
   btn_reload_audit: "刷新日志",
-  audit_empty_hint: "当前尚无任何外发报文记录（100% 纯本地离线运行）。您可点击上方「零网络试运行预览 (Dry-Run)」检视精确的闭合外发信封格式。",
-  audit_tag_dry_run: "试运行 (0 网络外发)",
-  erase_card_title: "一键远端抹除并退出家庭组 (密码学粉碎)",
-  erase_card_desc: "使用本机 Ed25519 私钥签名发送 DELETE /api/v1/agent/self-erase 原子清除云端设备记录，并彻底销毁本机 Win32 CredMan / DPAPI 根密钥，对历史密文实现不可逆密码学粉碎。",
-  btn_arm_erase: "一键远端抹除并退出家庭组...",
-  btn_confirm_erase: "确认永久密码学粉碎并退出家庭组",
+  audit_empty_hint: "当前尚无任何外发记录（100% 纯本地离线）。可点击上方「零网络试运行预览」查看严格闭合的外发信封结构。",
+  audit_tag_dry_run: "试运行 0B",
+  erase_card_title: "远端抹除并退出家庭组（密码学粉碎）",
+  erase_card_desc: "使用本机 Ed25519 私钥签名清除云端设备记录，并销毁本机 Win32 DPAPI 根密钥，使历史密文不可逆失效。",
+  btn_arm_erase: "远端抹除并退出家庭组…",
+  btn_confirm_erase: "确认永久粉碎密钥并退出",
   btn_cancel: "取消",
-  erase_footer_hint: "执行后插件将立即回到 100% 纯本地离线隔离模式。",
+  erase_footer_hint: "执行后立即返回纯本地离线模式。",
   // Toasts & Status Feedback
-  toast_cancelled: "操作已取消: {reason}",
-  toast_standalone_preview: "当前处于独立预览模式 —— 请在 Antigravity 内打开面板以调用实时本地 MCP 工具。",
+  toast_cancelled: "操作已取消：{reason}",
+  toast_standalone_preview: "当前处于独立预览模式，已在本地模拟状态；请在 Antigravity 内打开以连接实时 MCP 工具。",
+  toast_standalone_readonly: "当前处于独立预览模式，请在 Antigravity 内打开面板以执行实时服务端调用。",
   toast_tool_error: "服务端工具返回错误。",
-  toast_tool_failed: "工具调用失败: {msg}",
-  toast_pill_need_chat: "省流上下文胶囊需要绑定活跃会话（全局侧边栏舱内不可用）。",
-  toast_pill_cleared: "已从下一条对话消息移除省流上下文胶囊。",
-  toast_pill_attached: "已将「省流上下文胶囊」挂载至您的下一条对话消息。",
-  toast_pill_error: "更新模型上下文失败: {msg}",
+  toast_tool_failed: "工具调用失败：{msg}",
+  toast_pill_need_chat: "省流上下文胶囊需要绑定活跃对话（全局侧边栏舱内不可用）。",
+  toast_pill_cleared: "已清除省流上下文胶囊。",
+  toast_pill_attached: "已将省流上下文胶囊挂载至下一条对话消息。",
+  toast_pill_error: "更新模型上下文失败：{msg}",
   toast_refreshed: "实时配额与护栏快照已刷新。",
-  toast_policy_updated: "已保存本地护栏策略 ({key})。",
-  toast_model_updated: "已将子代理自动降档目标模型更新为 {model}。",
+  toast_policy_updated: "已保存本机策略设置。",
+  toast_alias_saved: "已更新本地账号备注名。",
+  toast_copied: "已复制到剪贴板。",
   toast_switch_checked: "已完成 Windows 合规切号四项实时预检。",
-  toast_dry_run_ok: "已生成零网络试运行脉冲报文预览（实际发送 0 字节）。",
-  toast_audit_reloaded: "已重新加载本机 outbound-audit.jsonl 审计记录。",
-  toast_erase_ok: "密码学粉碎已完成：本机 Win32 CredMan/DPAPI 密钥已销毁，已切回纯本地离线模式。",
-  toast_enrolled_ok: "已成功绑定 Cloudflare 零知识家庭中心，子密钥已安全封存于 Win32 DPAPI。"
+  toast_dry_run_ok: "已生成零网络试运行脉冲信封（实际发送 0 字节）。",
+  toast_audit_reloaded: "已刷新本机外发审计日志。",
+  toast_erase_ok: "密码学粉碎完成，已切回纯本地离线模式。",
+  toast_enrolled_ok: "已成功绑定 Cloudflare 零知识家庭中心。",
+  toast_vote_ok: "已提交签名投票：{status}（{approve}/{req}）。",
+  toast_chat_sent: "端到端加密消息已发送。",
+  toast_handoff_ok: "已生成 5 分钟一次性网页直达链接。"
 };
 var EN_MESSAGES = {
   // Header & Chrome
   app_title: "Family Quota & Guardrail Control",
   updated_prefix: "Updated",
   btn_refresh: "Refresh",
-  btn_refreshing: "Refreshing...",
+  btn_refreshing: "Refreshing",
   btn_refresh_title: "Refresh local quota sample and family lease telemetry",
   btn_dismiss: "Dismiss",
+  btn_copy: "Copy",
   lang_switch_aria: "Switch interface language (中文 / English)",
   lang_zh_title: "切换为简体中文（默认）",
   lang_en_title: "Switch interface to English",
   // Mode Badges
-  mode_local_only: "Air-Gapped Local",
-  mode_family_e2ee: "Family E2EE Synced",
-  mode_personal_bypass: "Personal Bypass (Silent)",
-  mode_restricted: "Restricted (0 Quota)",
-  mode_signed_out: "Signed Out (Standby)",
+  mode_local_only: "Local Air-Gapped",
+  mode_family_e2ee: "Family E2EE Sync",
+  mode_personal_bypass: "Personal Bypass",
+  mode_restricted: "Restricted",
+  mode_signed_out: "Signed Out",
   // Navigation Tabs
   tab_quota_long: "Live Quota",
   tab_quota_short: "Quota",
-  tab_guardrails_long: "Guardrails",
-  tab_guardrails_short: "Guards",
-  tab_switch_long: "Account Switch",
-  tab_switch_short: "Switch",
+  tab_guardrails_long: "Alerts & Votes",
+  tab_guardrails_short: "Votes",
+  tab_chat_long: "Group Chat",
+  tab_chat_short: "Chat",
+  tab_switch_long: "Accounts & Switch",
+  tab_switch_short: "Accts",
   tab_privacy_long: "Sync & Privacy",
   tab_privacy_short: "Privacy",
   // Tab 1: Live Quota & Pace
-  lease_alert_title: "Active Family Shared Pool Lease Detected",
-  lease_alert_badge: "Anti-Collision Advisory",
+  lease_alert_title: "Active Anti-Collision Pool Lease",
+  lease_alert_badge: "180s Lease Alert",
   lease_kind_swarm: "/swarm fan-out",
   lease_kind_goal: "/goal loop",
-  lease_expires_in: "expires in",
+  lease_expires_in: "left",
   lease_burn_per_min: "/min",
-  lease_alert_hint: "Another family device is running a high-load workload on this shared pool. Avoid launching concurrent multi-agent /swarm runs on the same pool to prevent 429 rate-limiting.",
-  pool_gemini_title: "Gemini Pool (5h & 7d)",
-  pool_gemini_desc: "Gemini 2.5 Pro & Flash shared family buckets",
-  pool_claude_title: "Claude & 3P Pool (5h & 7d)",
-  pool_claude_desc: "Claude Sonnet / Opus & third-party model buckets",
-  pool_extra_title: "Additional Dynamic Model Buckets",
-  pace_prefix: "7d Pace:",
+  lease_alert_hint: "Another family device is running a heavy workload on this shared pool (account identity hidden). Stagger concurrent /swarm launches to avoid 429 limits.",
+  pool_gemini_title: "Gemini Models",
+  pool_gemini_desc: "Gemini 4 Neon, Gemini Pro, Flash & Google models",
+  pool_claude_title: "Claude / GPT Third-Party Models",
+  pool_claude_desc: "Claude Opus / Sonnet, GPT & third-party models",
+  pool_extra_title: "Additional Dynamic Model Limits",
+  pace_prefix: "7d Pace",
   pace_ahead: "Ahead",
   pace_on_track: "On Track",
   pace_overburn: "Overburn",
-  pace_tip_ahead: "Consumption is well below the 7-day linear schedule with healthy buffer.",
-  pace_tip_on_track: "Consumption matches the 7-day linear schedule; current pace is sustainable.",
-  pace_tip_overburn: "Burning faster than the 7-day linear schedule; consider attaching the Token-Saver Pill.",
-  window_5h_label: "5h Window",
-  window_7d_label: "7d Window",
-  window_generic_label: "Window",
+  pace_tip_ahead: "Usage is below the 7-day linear schedule with comfortable margin.",
+  pace_tip_on_track: "Usage tracks closely with the 7-day rolling schedule.",
+  pace_tip_overburn: "Usage is faster than the 7-day linear pace; consider attaching the Token-Saver Pill.",
+  window_5h_label: "5-Hour Limit",
+  window_7d_label: "Weekly Limit (7d Rolling)",
+  window_generic_label: "Limit Window",
   pct_left_suffix: "left",
+  rem_used_label: "{rem}% left / {used}% used",
   resets_in_label: "Resets in",
-  likely_reset_label: "Likely Reset",
-  daily_allowance_label: "Allowance",
+  exact_reset_label: "Resets at",
+  likely_reset_label: "Window Elapsed",
+  daily_allowance_label: "Daily allowance",
   per_day_suffix: "/day",
   countdown_untouched: "Untouched (full)",
-  countdown_elapsed: "Window elapsed · awaiting RPC",
+  countdown_elapsed: "Reset due / awaiting RPC",
+  no_flow_note: "Tracks Antigravity quota only with 6-tier color alerts; never alters your selected model.",
   floor_bar_title: "6-Choose-N Member Sub-Budget",
-  floor_frozen_badge: "Elastic Frozen (<20% Pool)",
+  floor_frozen_badge: "Elastic Frozen (<20%)",
   floor_ceiling_prefix: "Ceiling",
-  floor_my_used_prefix: "My Used:",
-  floor_of_cap_suffix: "of my cap",
+  floor_my_used_prefix: "My used",
+  floor_of_cap_suffix: "of cap",
   floor_guaranteed_prefix: "Floor",
-  floor_burst_prefix: "Burst",
+  floor_burst_prefix: "Burst cap",
   floor_grant_suffix: "grant",
-  swarm_ctx_card_title: "Local Session & Swarm Full-Tree Context Summary",
-  swarm_ctx_tokens_label: "Active Local Context Tokens",
+  swarm_ctx_card_title: "Local Session & Coordination Summary",
+  swarm_ctx_local_badge: "Local Only · 0 Egress",
+  swarm_ctx_tokens_label: "Active Context Window",
   swarm_ctx_cache_label: "Prefix Cache Hit Ratio",
-  swarm_ctx_leases_label: "Active Family Shared Leases",
-  swarm_ctx_idle_val: "0 active heavy leases",
-  swarm_ctx_not_sampled: "Pending sample",
-  autopilot_card_title: "7-Day Weekly Pace Autopilot & Token-Saver Context Pill",
-  autopilot_card_desc: "Attach a zero-pollution token-saving steering pill to your next user turn when shared family pools tighten.",
-  surface_chat_active: "Conversation Surface Active",
-  surface_global_inactive: "Global / Non-Chat Surface",
-  pace_used_vs_elapsed: "Used {used}% vs {elapsed}% week elapsed ({delta}%)",
+  swarm_ctx_leases_label: "Active Family Leases",
+  swarm_ctx_idle_val: "0 active",
+  swarm_ctx_not_sampled: "Pending",
+  autopilot_card_title: "7-Day Pace Autopilot & Token-Saver Context Pill",
+  autopilot_card_desc: "Attach a zero-pollution steering pill to your next prompt when shared family pools tighten.",
+  surface_chat_active: "Chat Surface Active",
+  surface_global_inactive: "Global Sidebar Cabin",
+  pace_used_vs_elapsed: "Used {used}% / {elapsed}% elapsed ({delta}%)",
   pace_proj_days: "Proj. {days}d left",
   pace_steady_label: "Steady",
   btn_inject_pill: "Inject Token-Saving Context Pill",
   btn_update_pill: "Update Token-Saving Context Pill",
   btn_clear_pill: "Clear Pill",
   pill_ui_label: "Family Quota: Token-Saver Mode",
-  pill_tooltip_enabled: "Attach surgical token-saving guidance pill to your next chat turn",
-  pill_tooltip_disabled_global: "Unavailable in Global Sidebar Cabin (open panel inside an active conversation or right side pane to attach a context pill)",
-  pill_helper_enabled: "Attaches cleanly as a labeled pill on your next prompt without polluting trajectory.",
-  pill_helper_disabled: "Disabled cleanly in Global View (no active conversation context, zero throws).",
-  // Tab 2: Guardrails & AI Credits Lock
-  guard_card_title: "0-Token Lifecycle Guardrails & Paid AI Credits Lock",
-  guard_card_desc: "Enforced synchronously in <20ms at turn start (invocationNum === 0) without interrupting mid-turn file edits.",
-  guard_credits_locked: "AI Credits Protected",
-  guard_credits_unlocked: "Credits Lock Off",
-  guard_tier_label: "Detected Account Tier:",
-  guard_tier_standard: "Standard",
-  guard_credits_summary: "Prompt Credits: {prompt} · Flow Credits: {flow}",
-  guard_sw_zero_credit_title: "Zero-Credit-Burn (Protect Paid Prompt / Flow Credits)",
-  guard_sw_zero_credit_hint: "Automatically triggers a 0-Token circuit-breaker when free model pool drops to <= 1%, preventing silent fallback charges against paid AI Credits.",
-  guard_sw_preflight_title: "/goal & /swarm <20% Low-Quota Preflight Block",
-  guard_sw_preflight_hint: "Blocks launching new heavy autonomous loops when remaining 5h pool is below {pct}%, preventing mid-run 429 stalls.",
-  guard_sw_downgrade_title: "Automatic PreToolUse Subagent / Swarm Model Downgrade",
-  guard_sw_downgrade_hint: "Uses native overwrite.model when shared budget enters the economy band (<= {pct}% left).",
-  guard_fallback_label: "Economy Fallback Target Model (PreToolUse overwrite.model)",
-  guard_thresholds_strip: "4-Stage Guardrail Bands: 80% 0-Context Advisory · 95% Sprint Warning · 100% Turn-Start 0-Token Gate · 105% Runaway Loop Hard Fuse",
-  grant_card_title: "1-Click Temporary Quota Override Request",
-  grant_card_desc: "Request a single-window burst boost from your family admin. Optional note is AES-256-GCM E2EE encrypted locally (grant_note AAD).",
-  grant_bucket_label: "Target Quota Bucket",
-  grant_ppm_label: "Requested Extra Allowance",
-  grant_opt_10: "+10% Window Boost (100,000 PPM)",
-  grant_opt_20: "+20% Window Boost (200,000 PPM)",
-  grant_opt_35: "+35% Sprint Boost (350,000 PPM)",
-  grant_opt_50: "+50% Release Boost (500,000 PPM)",
-  grant_reason_label: "Optional E2EE Note for Family Admin (Encrypted Before Egress)",
-  grant_reason_placeholder: "e.g. Finishing milestone release test run before 18:00",
-  btn_submit_grant: "Request Temporary Quota Override",
-  // Tab 3: Windows Compliant Account Switch (Tier 1-3)
-  switch_card_title: "Live Account Switch Pre-Flight Checklist",
-  switch_card_desc: "Verifies top-level conversations, Swarm/Subagent child trees, presence locks, and canRecordQuota anti-Chimera guard.",
-  switch_badge_safe: "SAFE TO SWITCH",
-  switch_badge_hold: "HOLD · TIER {tier}",
+  pill_tooltip_enabled: "Attach concise token-saving guidance pill to your next turn",
+  pill_tooltip_disabled_global: "Unavailable in Global Sidebar Cabin; open inside a conversation or right side pane to attach",
+  pill_helper_enabled: "Attaches as a labeled pill on your next prompt without polluting trajectory.",
+  pill_helper_disabled: "No bound conversation in Global View; disabled cleanly.",
+  // 6-Tier Legend
+  tier_legend_title: "6-Tier Color Alert Scale",
+  tier_l1_name: "L1 Plenty",
+  tier_l1_range: "51–100% left",
+  tier_l2_name: "L2 Steady",
+  tier_l2_range: "31–50% left",
+  tier_l3_name: "L3 Notice",
+  tier_l3_range: "16–30% left",
+  tier_l4_name: "L4 Warning",
+  tier_l4_range: "6–15% left",
+  tier_l5_name: "L5 Critical",
+  tier_l5_range: "1–5% left",
+  tier_l6_name: "L6 Locked",
+  tier_l6_range: "0% left",
+  // Tab 2: Guardrails, Composer HUD & Majority Voting
+  guard_card_title: "Alerts, Composer HUD & Switcher Controls",
+  guard_card_desc: "Monitors Antigravity quota only using the 6-tier color scale and never changes your chosen model. Composer and account details remain strictly on-device.",
+  guard_credits_locked: "0-Token Lock ON",
+  guard_credits_unlocked: "Hard Lock OFF",
+  guard_sw_zero_credit_title: "Zero-Credit-Burn Hard Lock (<=1% Free Pool)",
+  guard_sw_zero_credit_hint: "Engages a 0-Token safety lock at <= 1% remaining free quota to prevent accidental overage charges.",
+  guard_sw_preflight_title: "/goal & /swarm Low-Quota Advisory (<20%)",
+  guard_sw_preflight_hint: "Shows an advisory notice when the target 5-hour limit falls below {pct}% remaining.",
+  guard_sw_hud_title: "Show 6-Tier Quota Readout in Composer (Default ON)",
+  guard_sw_hud_hint: "Renders a borderless inline colored Antigravity quota readout inside the composer footer bar.",
+  guard_sw_coexist_title: "Hide Duplicate Context/Speed Alongside agy-powertools (Recommended)",
+  guard_sw_coexist_hint: "When agy-powertools is detected in the composer, hides duplicate context and throughput pills.",
+  guard_sw_local_stats_title: "Show Local Context Ring & Speed in Composer (Default ON)",
+  guard_sw_local_stats_hint: "Displays context window ratio, breakdown, and live tok/s strictly on-device with 0 bytes uploaded.",
+  guard_sw_sidebar_switcher_title: "Show Bottom-Left Floating Account Switcher (Default ON)",
+  guard_sw_sidebar_switcher_hint: "Places a cached local balance & compliant pre-flight switcher popover at the bottom-left sidebar (reads zero OAuth tokens).",
+  guard_sw_vote_popup_title: "Local Popup for Override Votes (Default ON)",
+  guard_sw_vote_popup_hint: "Shows a lightweight Approve/Reject dialog whenever an authorized member requests a temporary boost.",
+  recon_alert_title: "Antigravity Reconciliation Gap Detected",
+  recon_alert_body: "{bucket}: Official used {official}% vs plugins reported {reported}% ({gap}% unattributed). Check unmonitored seats on the Web Dashboard.",
+  votes_card_title: "Pending Majority Override Votes",
+  votes_card_desc: "Authorized members only; strict 1-person-1-vote majority unlocks the extra allowance for the current window.",
+  votes_empty: "No pending temporary override votes in this window.",
+  vote_status_pending: "Pending",
+  vote_status_approved: "Approved",
+  vote_status_rejected: "Rejected",
+  vote_progress_label: "{approve}/{req} approvals ({total} eligible voters)",
+  btn_reload_votes: "Refresh Votes",
+  btn_vote_approve: "Approve",
+  btn_vote_reject: "Reject",
+  btn_open_web_handoff: "Generate 5-Min Web Link",
+  handoff_hint: "Single-use passwordless link expires in 5 minutes; copy and open in your browser.",
+  grant_card_title: "Request Single-Window Temporary Override",
+  grant_card_desc: "Notes are encrypted locally with AES-256-GCM before egress and sent to authorized members for majority voting.",
+  grant_bucket_label: "Target Model & Limit Window",
+  grant_ppm_label: "Requested Boost",
+  grant_opt_10: "+10% Window Boost",
+  grant_opt_20: "+20% Window Boost",
+  grant_opt_35: "+35% Sprint Boost",
+  grant_opt_50: "+50% Release Boost",
+  grant_reason_label: "Encrypted Purpose Note (Optional)",
+  grant_reason_placeholder: "e.g. Completing milestone integration regression run before 18:00",
+  btn_submit_grant: "Submit Override Request",
+  // Tab 3: Family Group Chat
+  chat_card_title: "E2EE Family Group Chat",
+  chat_card_desc: "AES-256-GCM room keys shared among up to 6 family members, synced in real time with the Web Dashboard.",
+  chat_new_room_placeholder: "New room name (e.g. Release Squad)",
+  btn_create_room: "New Room",
+  btn_reload_chat: "Refresh",
+  chat_msg_placeholder: "Type an end-to-end encrypted message…",
+  btn_send_chat: "Send",
+  btn_send_quota_card: "Share Quota",
+  chat_empty_rooms: "No chat rooms yet. Enroll in a Family Hub and create one (max 6 members).",
+  chat_empty_msgs: "No messages in this room yet.",
+  chat_member_count: "{n} members",
+  chat_quota_card_prefix: "Quota Snapshot",
+  chat_quota_card_empty: "Antigravity quota snapshot synced",
+  // Tab 4: Local Saved Accounts & Windows Compliant Account Switch
+  accounts_card_title: "Saved Local Accounts & Quota Overview",
+  accounts_card_desc: "Reads strictly local cached profiles (zero OAuth tokens or cookies); elapsed windows estimate ≈100%.",
+  accounts_win_5h: "5-Hour",
+  accounts_win_weekly: "Weekly",
+  accounts_mask_emails: "Mask Emails",
+  accounts_show_emails: "Show Emails",
+  accounts_badge_active: "Active",
+  accounts_badge_family: "Family Sync",
+  accounts_badge_bypass: "Silent Bypass",
+  accounts_badge_relogin: "Relogin Needed",
+  accounts_est_reset: "≈100% est. reset",
+  accounts_alias_placeholder: "Local alias (max 32 chars)",
+  accounts_alias_edit: "Edit alias",
+  accounts_alias_save: "Save",
+  accounts_alias_cancel: "Cancel",
+  accounts_empty_hint: "No additional cached accounts yet. Official switches are captured locally after refresh.",
+  accounts_personal_note: "Non-family personal account; 0 bytes uploaded while active.",
+  switch_card_title: "Windows Compliant Switch Safety Pre-Flight",
+  switch_card_desc: "Verifies top conversations, Swarm/subagent child trees, presence locks, and peer leases to prevent cross-account bleed.",
+  switch_badge_safe: "Safe to Switch",
+  switch_badge_hold: "Hold / Tier {tier}",
   btn_recheck: "Re-Check",
   check_top_conv: "Top Conversations Idle",
-  check_top_conv_detail: "RUN_STATE_RUNNING = {n}",
-  check_child_conv: "Swarm / Subagent Children Idle",
-  check_child_conv_detail: "Active child workers = {n}",
+  check_top_conv_detail: "Running top conversations = {n}",
+  check_child_conv: "Swarm / Subagent Idle",
+  check_child_conv_detail: "Running child sessions = {n}",
   check_presence_lock: "Presence Locks Clear",
   check_presence_lock_detail: "Active presence/*.lock = {n}",
-  check_family_lease: "Family Shared Lease Clear",
-  check_family_lease_detail: "Peer /swarm leases = {n}",
-  check_status_clear: "CLEAR",
-  check_status_busy: "BUSY",
+  check_family_lease: "No Peer Heavy Leases",
+  check_family_lease_detail: "Active peer leases = {n}",
+  check_status_clear: "Clear",
+  check_status_busy: "Busy",
   switch_blockers_title: "Active Pre-Flight Blockers",
-  tier1_title: "Tier 1 · Official Sign-Out / Sign-In Guide",
+  tier1_title: "Tier 1 · Official Sign-Out / Sign-In",
   tier1_badge: "Recommended",
-  tier1_desc: "Zero file tampering. Once all 4 pre-flight indicators read CLEAR, sign out from Antigravity's official Account menu and sign in with your target account. Non-family personal accounts enter 0-second Personal Bypass (0 network packets, 0 quota attribution).",
-  tier2_title: "Tier 2 · Windows OS User / WSL2 Isolation",
+  tier1_desc: "Zero file tampering. Once all 4 checks read Clear, use Antigravity's official Account menu to sign out and back in. Personal accounts enter 0-second Silent Bypass.",
+  tier2_title: "Tier 2 · Separate OS User / WSL2",
   tier2_badge: "Concurrent Safe",
-  tier2_desc: "Need family and personal accounts running simultaneously? Use a second Windows 10/11 Local OS User Account (Win + L Fast User Switching) or an isolated WSL2 distro so each instance owns a physically separate %APPDATA%, state.vscdb, and Language Server daemon.",
-  tier3_title: "Tier 3 · Cold Process-Drained Vault Notice (Locked by Default)",
-  tier3_desc: "Hot-swapping state.vscdb or Chromium session cookies while Antigravity.exe or language_server_windows_x64.exe is alive corrupts SQLite WAL and causes Chimera cross-account quota misattribution. Cold offline archival requires tasklist === 0.",
+  tier2_desc: "Need family and personal accounts online at once? Use a second Windows local user (Win + L) or separate WSL2 distro for isolated state and daemon processes.",
+  tier3_title: "Tier 3 · Process-Drained Cold Check",
+  tier3_desc: "Locked off by default. Never swap state.vscdb or browser cookies while Antigravity processes are live; doing so corrupts SQLite WAL and mixes quotas.",
   tier3_unlocked: "Unlocked",
   tier3_locked: "Locked",
-  tier3_sw_title: "Enable Tier 3 Cold-Only Process-Drained Vault Check",
-  tier3_sw_hint: "Keep OFF for daily usage. Even when unlocked, any live Antigravity process strictly aborts cold vault operations.",
-  // Tab 4: Zero-Knowledge Sync & Privacy Audit
-  privacy_card_title: "Zero-Knowledge Sync Posture & Win32 DPAPI Vault",
-  privacy_card_desc: "Prompts, code diffs, file paths, raw/masked emails, OAuth tokens, OS usernames, IPs, and raw session UUIDs are physically blocked by 12-category closed Zod schemas.",
+  tier3_sw_title: "Enable Tier 3 Process-Drained Cold Vault Check",
+  tier3_sw_hint: "Keep OFF for daily usage. Any live Antigravity process strictly aborts cold operations.",
+  // Tab 5: Zero-Knowledge Sync & Privacy Audit
+  privacy_card_title: "Zero-Knowledge Privacy Boundary & Vault",
+  privacy_card_desc: "Closed Zod schemas block all 12 sensitive data categories before egress; only blinded aggregate counters and ciphertext leave your device.",
   privacy_zero_pii_ok: "12/12 Zero-PII Verified",
   privacy_zero_pii_fail: "Audit Alert",
-  privacy_sync_mode_label: "Current Sync Mode",
+  inv_1: "Zero prompts uploaded",
+  inv_2: "Zero code or diffs",
+  inv_3: "Zero workspace paths",
+  inv_4: "Zero context details",
+  inv_5: "Zero token speed metrics",
+  inv_6: "Zero raw/masked emails",
+  inv_7: "Zero OAuth tokens/cookies",
+  inv_8: "Zero OS user or raw IP",
+  inv_9: "0-byte personal bypass",
+  inv_10: "PBKDF2-600k local KDF",
+  inv_11: "Blinded seat identity",
+  inv_12: "Full egress audit log",
+  privacy_sync_mode_label: "Sync Mode",
   privacy_sync_mode_cloud: "Cloudflare E2EE Hub",
-  privacy_sync_mode_local: "Air-Gapped Local (0 Egress)",
-  privacy_hub_origin_label: "Hub Origin:",
+  privacy_sync_mode_local: "Local Air-Gapped",
+  privacy_hub_origin_label: "Hub Origin",
   privacy_hub_none: "none (offline)",
-  privacy_family_label: "Family:",
+  privacy_family_label: "Family",
   privacy_not_enrolled: "not enrolled",
   privacy_identity_label: "Blinded Identity & Device",
-  privacy_blind_id_label: "Blind ID:",
+  privacy_blind_id_label: "Blind ID",
   privacy_local_only_val: "local-only",
-  privacy_device_label: "Device:",
-  enroll_card_title: "Cloudflare E2EE Family Hub Enrollment Wizard",
-  enroll_card_desc: "Family Passkey derives K_blind / K_e2ee / K_sess locally via PBKDF2-HMAC-SHA256 (600,000 iter) and seals exclusively in Windows Credential Manager / CurrentUser DPAPI.",
+  privacy_device_label: "Device",
+  enroll_card_title: "Cloudflare E2EE Family Hub Enrollment",
+  enroll_card_desc: "Your passkey derives subkeys locally via PBKDF2-HMAC-SHA256 (600,000 iter) and seals exclusively in Win32 Credential Manager / DPAPI.",
   enroll_endpoint_label: "Agent Sync HTTPS Endpoint",
   enroll_family_label: "Family Group UUID",
-  enroll_passkey_label: "Family Passkey (DPAPI-Sealed · Never Transmitted)",
+  enroll_passkey_label: "Family Passkey (Never Transmitted)",
   btn_show: "Show",
   btn_hide: "Hide",
   enroll_code_label: "15-Minute One-Time Enrollment Code",
   enroll_code_placeholder: "One-time admin enrollment code",
-  enroll_device_label: "Optional Friendly Device Label (AES-256-GCM Encrypted Locally)",
+  enroll_device_label: "Friendly Device Label (AES-256-GCM Local)",
   enroll_device_placeholder: "e.g. Study Room Workstation",
-  btn_dry_run: "Preview Dry-Run Pulse (0 Network Bytes)",
-  btn_enroll_submit: "Seal DPAPI Vault & Enroll Device",
-  dry_run_title: "Dry-Run Envelope Preview (POST {path} · {bytes} bytes · 0 bytes sent)",
+  btn_dry_run: "Preview Dry-Run Pulse (0 Bytes)",
+  btn_enroll_submit: "Seal Vault & Enroll Device",
+  dry_run_title: "Dry-Run Envelope Preview (POST {path} / {bytes} B / 0 B sent)",
   dry_run_badge: "Strict Schema Passed",
-  audit_card_title: "Live outbound-audit.jsonl Packet Inspector",
-  audit_card_desc: "Every outbound or dry-run packet is logged to %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl ({bytes} bytes total).",
+  audit_card_title: "Outbound Privacy Audit Log (outbound-audit.jsonl)",
+  audit_card_desc: "Every live or dry-run packet is logged to %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl ({bytes} bytes total).",
   btn_reload_audit: "Reload Log",
-  audit_empty_hint: '0 outbound packets recorded yet (100% Air-Gapped). Click "Preview Dry-Run Pulse" above to inspect an exact wire envelope.',
-  audit_tag_dry_run: "DRY-RUN (0 NET)",
+  audit_empty_hint: '0 outbound packets recorded yet (100% air-gapped). Click "Preview Dry-Run Pulse" above to inspect the closed envelope schema.',
+  audit_tag_dry_run: "DRY-RUN 0B",
   erase_card_title: "Cryptographic Self-Erase & Leave Family",
-  erase_card_desc: "Sends an Ed25519-signed DELETE /api/v1/agent/self-erase to purge remote device records and permanently destroys local Win32 CredMan / DPAPI keys (cryptographic erasure).",
-  btn_arm_erase: "Cryptographic Self-Erase & Leave Family...",
-  btn_confirm_erase: "Confirm Permanent Cryptographic Self-Erase",
+  erase_card_desc: "Sends an Ed25519-signed delete request to purge the remote device record and permanently destroys local Win32 DPAPI root keys.",
+  btn_arm_erase: "Cryptographic Self-Erase & Leave…",
+  btn_confirm_erase: "Confirm Permanent Key Shred & Leave",
   btn_cancel: "Cancel",
-  erase_footer_hint: "Returns plugin immediately to Air-Gapped Local Mode.",
+  erase_footer_hint: "Immediately returns the plugin to Air-Gapped Local Mode.",
   // Toasts & Status Feedback
   toast_cancelled: "Operation cancelled: {reason}",
-  toast_standalone_preview: "Standalone preview active — open inside Antigravity to execute live MCP server tools.",
+  toast_standalone_preview: "Standalone preview updated locally; open inside Antigravity for live MCP tools.",
+  toast_standalone_readonly: "Standalone preview active; open inside Antigravity to run live server tools.",
   toast_tool_error: "Server tool returned an error.",
   toast_tool_failed: "Tool call failed: {msg}",
   toast_pill_need_chat: "Context pills require an active conversation (unavailable in Global Sidebar Cabin).",
-  toast_pill_cleared: "Cleared Token-Saving Context Pill from next message.",
-  toast_pill_attached: "Attached Token-Saving Context Pill to your next conversation message.",
+  toast_pill_cleared: "Cleared Token-Saving Context Pill.",
+  toast_pill_attached: "Attached Token-Saving Context Pill to your next message.",
   toast_pill_error: "Unable to update model context: {msg}",
-  toast_refreshed: "Quota & guardrail snapshot refreshed.",
-  toast_policy_updated: "Updated guardrail setting ({key}).",
-  toast_model_updated: "Updated PreToolUse auto-downgrade target model to {model}.",
-  toast_switch_checked: "Completed live Windows switch safety check.",
-  toast_dry_run_ok: "Generated verified Dry-Run pulse envelope (0 network bytes transmitted).",
-  toast_audit_reloaded: "Reloaded local outbound-audit.jsonl entries.",
-  toast_erase_ok: "Cryptographic Self-Erase complete: local Win32 CredMan/DPAPI keys destroyed & returned to Air-Gapped Local Mode.",
-  toast_enrolled_ok: "Enrolled with Cloudflare E2EE Hub. Subkeys sealed in Win32 CredMan/DPAPI."
+  toast_refreshed: "Quota and guardrail snapshot refreshed.",
+  toast_policy_updated: "Local policy preference saved.",
+  toast_alias_saved: "Local account alias updated.",
+  toast_copied: "Copied to clipboard.",
+  toast_switch_checked: "Completed Windows switch safety pre-flight.",
+  toast_dry_run_ok: "Generated verified Dry-Run pulse envelope (0 network bytes sent).",
+  toast_audit_reloaded: "Reloaded local outbound-audit.jsonl log.",
+  toast_erase_ok: "Cryptographic Self-Erase complete; returned to local air-gapped mode.",
+  toast_enrolled_ok: "Enrolled with Cloudflare E2EE Family Hub.",
+  toast_vote_ok: "Signed vote recorded: {status} ({approve}/{req}).",
+  toast_chat_sent: "End-to-end encrypted message sent.",
+  toast_handoff_ok: "Generated 5-minute single-use Web Dashboard link."
 };
 var I18N_DICTIONARIES = {
   "zh-CN": ZH_CN_MESSAGES,
@@ -34954,9 +36842,9 @@ __name(localizePaceBadge, "localizePaceBadge");
 var DEFAULT_PLACEHOLDER_BLIND_ID = "0".repeat(64);
 var DEFAULT_DRY_RUN_FAMILY_ID = "00000000-0000-4000-8000-000000000000";
 function resolveRuntimeDirectories(opts, env = process.env) {
-  const home = os5.homedir();
-  const pluginDataDir = path9.resolve(
-    opts?.pluginDataDir || env.AGY_FC_PLUGIN_DATA || env.PLUGIN_DATA || path9.join(
+  const home = os6.homedir();
+  const pluginDataDir = path10.resolve(
+    opts?.pluginDataDir || env.AGY_FC_PLUGIN_DATA || env.PLUGIN_DATA || path10.join(
       home,
       ".gemini",
       "antigravity",
@@ -34964,10 +36852,10 @@ function resolveRuntimeDirectories(opts, env = process.env) {
       "agy-family-control"
     )
   );
-  const localAppDataDir = path9.resolve(
-    opts?.localAppDataDir || env.LOCALAPPDATA || path9.join(home, "AppData", "Local")
+  const localAppDataDir = path10.resolve(
+    opts?.localAppDataDir || env.LOCALAPPDATA || path10.join(home, "AppData", "Local")
   );
-  const auditFilePath = path9.join(
+  const auditFilePath = path10.join(
     localAppDataDir,
     "agy-family-control",
     "audit",
@@ -34978,13 +36866,13 @@ function resolveRuntimeDirectories(opts, env = process.env) {
 __name(resolveRuntimeDirectories, "resolveRuntimeDirectories");
 function readPersistedLocaleFallback(pluginDataDir) {
   for (const filename of ["config.json", "quota-state.json", "ui-locale.json"]) {
-    const p2 = path9.join(pluginDataDir, filename);
-    if (!fs9.existsSync(p2)) {
+    const p2 = path10.join(pluginDataDir, filename);
+    if (!fs11.existsSync(p2)) {
       continue;
     }
     try {
       const parsed = JSON.parse(
-        withWindowsFsRetrySync(() => fs9.readFileSync(p2, "utf8"))
+        withWindowsFsRetrySync(() => fs11.readFileSync(p2, "utf8"))
       );
       if (parsed.locale === "zh-CN" || parsed.locale === "en") {
         return parsed.locale;
@@ -35010,25 +36898,214 @@ function resolveEffectiveLocale(params) {
   return readPersistedLocaleFallback(params.pluginDataDir) ?? DEFAULT_UI_LOCALE;
 }
 __name(resolveEffectiveLocale, "resolveEffectiveLocale");
+var PROFILE_KEY_RE = /^[a-f0-9]{8,64}$/i;
+var EXTENDED_UI_PREFS_FILE = "ui-prefs.json";
+var ACCOUNT_PROFILES_FILE = "account-profiles.json";
+function readRawJsonObject(filePath) {
+  if (!fs11.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      withWindowsFsRetrySync(() => fs11.readFileSync(filePath, "utf8"))
+    );
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+__name(readRawJsonObject, "readRawJsonObject");
+function readExtendedUiPrefs(pluginDataDir) {
+  let composerCoexistCompact;
+  let sidebarAccountSwitcherEnabled;
+  for (const filename of ["quota-state.json", "config.json", EXTENDED_UI_PREFS_FILE]) {
+    const raw = readRawJsonObject(path10.join(pluginDataDir, filename));
+    if (!raw) continue;
+    if (composerCoexistCompact === void 0 && typeof raw.composerCoexistCompact === "boolean") {
+      composerCoexistCompact = raw.composerCoexistCompact;
+    }
+    if (sidebarAccountSwitcherEnabled === void 0 && typeof raw.sidebarAccountSwitcherEnabled === "boolean") {
+      sidebarAccountSwitcherEnabled = raw.sidebarAccountSwitcherEnabled;
+    }
+  }
+  return {
+    composerCoexistCompact: composerCoexistCompact ?? true,
+    sidebarAccountSwitcherEnabled: sidebarAccountSwitcherEnabled ?? true
+  };
+}
+__name(readExtendedUiPrefs, "readExtendedUiPrefs");
+function persistExtendedUiPrefs(pluginDataDir, patch) {
+  const prev = readExtendedUiPrefs(pluginDataDir);
+  const next = {
+    composerCoexistCompact: typeof patch.composerCoexistCompact === "boolean" ? patch.composerCoexistCompact : prev.composerCoexistCompact,
+    sidebarAccountSwitcherEnabled: typeof patch.sidebarAccountSwitcherEnabled === "boolean" ? patch.sidebarAccountSwitcherEnabled : prev.sidebarAccountSwitcherEnabled
+  };
+  if (patch.composerCoexistCompact === void 0 && patch.sidebarAccountSwitcherEnabled === void 0) {
+    return next;
+  }
+  ensureDirSync(pluginDataDir);
+  let persistedInPrimary = true;
+  const configPath = path10.join(pluginDataDir, "config.json");
+  const rawConfig = readRawJsonObject(configPath);
+  if (rawConfig) {
+    const candidate = { ...rawConfig, ...next };
+    const checked = LocalConfigSchema.safeParse(candidate);
+    if (checked.success) {
+      atomicWriteFileSync(configPath, JSON.stringify(checked.data, null, 2));
+    } else {
+      persistedInPrimary = false;
+    }
+  } else {
+    persistedInPrimary = false;
+  }
+  const snapPath = path10.join(pluginDataDir, "quota-state.json");
+  const rawSnap = readRawJsonObject(snapPath);
+  if (rawSnap) {
+    const candidate = { ...rawSnap, ...next };
+    const checked = QuotaStateSnapshotSchema.safeParse(candidate);
+    if (checked.success) {
+      atomicWriteFileSync(snapPath, JSON.stringify(checked.data, null, 2));
+    } else {
+      persistedInPrimary = false;
+    }
+  }
+  if (!persistedInPrimary) {
+    atomicWriteFileSync(
+      path10.join(pluginDataDir, EXTENDED_UI_PREFS_FILE),
+      JSON.stringify(next, null, 2)
+    );
+  }
+  return next;
+}
+__name(persistExtendedUiPrefs, "persistExtendedUiPrefs");
+function sanitizeAccountSlot(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw;
+  const bucketId = typeof obj.bucketId === "string" ? obj.bucketId.trim() : "";
+  if (!bucketId || bucketId.toLowerCase().includes("flow")) {
+    return null;
+  }
+  const winRaw = obj.window;
+  const window2 = winRaw === "5h" || winRaw === "weekly" || winRaw === "other" ? winRaw : bucketId.endsWith("-5h") ? "5h" : bucketId.includes("weekly") || bucketId.endsWith("-7d") ? "weekly" : "other";
+  const remNum = Number(obj.remainingPpm);
+  const remainingPpm = Number.isFinite(remNum) ? Math.max(0, Math.min(PPM_SCALE, Math.round(remNum))) : PPM_SCALE;
+  const resetAtMs = typeof obj.resetAtMs === "number" && Number.isFinite(obj.resetAtMs) ? Math.max(0, Math.round(obj.resetAtMs)) : null;
+  return { bucketId, window: window2, remainingPpm, resetAtMs };
+}
+__name(sanitizeAccountSlot, "sanitizeAccountSlot");
+function sanitizeAccountProfile(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw;
+  const profileKey = typeof obj.profileKey === "string" ? obj.profileKey.trim() : "";
+  if (!PROFILE_KEY_RE.test(profileKey)) {
+    return null;
+  }
+  const bucketsRaw = Array.isArray(obj.buckets) ? obj.buckets : [];
+  const buckets = [];
+  for (const item of bucketsRaw) {
+    const slot = sanitizeAccountSlot(item);
+    if (slot) buckets.push(slot);
+  }
+  return {
+    profileKey,
+    displayName: typeof obj.displayName === "string" ? obj.displayName.slice(0, 120) : "",
+    email: typeof obj.email === "string" ? obj.email.slice(0, 200) : "",
+    planTier: typeof obj.planTier === "string" ? obj.planTier.slice(0, 64) : "",
+    alias: typeof obj.alias === "string" ? obj.alias.trim().slice(0, 32) : "",
+    isFamilyAccount: Boolean(obj.isFamilyAccount),
+    mode: typeof obj.mode === "string" ? obj.mode.slice(0, 48) : "local_only",
+    needsRelogin: Boolean(obj.needsRelogin),
+    syncedAtMs: typeof obj.syncedAtMs === "number" && Number.isFinite(obj.syncedAtMs) ? Math.max(0, Math.round(obj.syncedAtMs)) : 0,
+    buckets
+  };
+}
+__name(sanitizeAccountProfile, "sanitizeAccountProfile");
+function readLocalAccountProfilesSafe(pluginDataDir) {
+  const filePath = path10.join(pluginDataDir, ACCOUNT_PROFILES_FILE);
+  const raw = readRawJsonObject(filePath);
+  if (!raw || !Array.isArray(raw.profiles)) {
+    return null;
+  }
+  const profiles = [];
+  for (const entry of raw.profiles.slice(0, 16)) {
+    const clean = sanitizeAccountProfile(entry);
+    if (clean) profiles.push(clean);
+  }
+  const activeProfileKey = typeof raw.activeProfileKey === "string" && PROFILE_KEY_RE.test(raw.activeProfileKey.trim()) ? raw.activeProfileKey.trim() : null;
+  const updatedAtMs = typeof raw.updatedAtMs === "number" && Number.isFinite(raw.updatedAtMs) ? Math.max(0, Math.round(raw.updatedAtMs)) : 0;
+  return {
+    version: 1,
+    activeProfileKey,
+    updatedAtMs,
+    profiles
+  };
+}
+__name(readLocalAccountProfilesSafe, "readLocalAccountProfilesSafe");
+function setLocalAccountAliasSafe(pluginDataDir, profileKey, alias) {
+  const cleanKey = profileKey.trim();
+  if (!PROFILE_KEY_RE.test(cleanKey)) {
+    throw new Error("Invalid local account profile key.");
+  }
+  const store = readLocalAccountProfilesSafe(pluginDataDir);
+  if (!store) {
+    throw new Error("No local cached account profiles found.");
+  }
+  const cleanAlias = alias.trim().slice(0, 32);
+  let matched = false;
+  const nextProfiles = store.profiles.map((profile) => {
+    if (profile.profileKey !== cleanKey) {
+      return profile;
+    }
+    matched = true;
+    return { ...profile, alias: cleanAlias };
+  });
+  if (!matched) {
+    throw new Error("Account profile not found in local cache.");
+  }
+  const updated = {
+    version: 1,
+    activeProfileKey: store.activeProfileKey,
+    updatedAtMs: Date.now(),
+    profiles: nextProfiles
+  };
+  ensureDirSync(pluginDataDir);
+  atomicWriteFileSync(
+    path10.join(pluginDataDir, ACCOUNT_PROFILES_FILE),
+    JSON.stringify(updated, null, 2)
+  );
+  return updated;
+}
+__name(setLocalAccountAliasSafe, "setLocalAccountAliasSafe");
 function parseConfigWithOptionalLocale(candidate, locale) {
-  const withLocale = LocalConfigSchema.safeParse({
+  const withAll = LocalConfigSchema.safeParse({
     ...candidate,
     locale
   });
+  if (withAll.success) {
+    return withAll.data;
+  }
+  const strippedUi = { ...candidate, locale };
+  delete strippedUi.composerCoexistCompact;
+  delete strippedUi.sidebarAccountSwitcherEnabled;
+  const withLocale = LocalConfigSchema.safeParse(strippedUi);
   if (withLocale.success) {
     return withLocale.data;
   }
-  const withoutLocale = { ...candidate };
+  const withoutLocale = { ...strippedUi };
   delete withoutLocale.locale;
   return LocalConfigSchema.parse(withoutLocale);
 }
 __name(parseConfigWithOptionalLocale, "parseConfigWithOptionalLocale");
 function loadOrCreateLocalConfig(pluginDataDir) {
-  const configPath = path9.join(pluginDataDir, "config.json");
-  if (fs9.existsSync(configPath)) {
+  const configPath = path10.join(pluginDataDir, "config.json");
+  if (fs11.existsSync(configPath)) {
     try {
       const raw = JSON.parse(
-        withWindowsFsRetrySync(() => fs9.readFileSync(configPath, "utf8"))
+        withWindowsFsRetrySync(() => fs11.readFileSync(configPath, "utf8"))
       );
       const loc = normalizeUiLocale(raw.locale ?? DEFAULT_UI_LOCALE);
       return parseConfigWithOptionalLocale(raw, loc);
@@ -35183,7 +37260,10 @@ async function buildUiAppViewState(params) {
     params.runtime.checkSwitchSafety({ locale }),
     params.runtime.readOutboundAuditLog(20)
   ]);
-  const weeklyBuckets = snapshot.buckets.filter(
+  const nonFlowBuckets = snapshot.buckets.filter(
+    (b) => !b.bucketId.toLowerCase().includes("flow")
+  );
+  const weeklyBuckets = nonFlowBuckets.filter(
     (b) => b.window === "7d" || b.bucketId.includes("weekly")
   );
   const weeklyPace = weeklyBuckets.map((b) => {
@@ -35194,7 +37274,7 @@ async function buildUiAppViewState(params) {
     });
     return {
       bucketId: b.bucketId,
-      displayName: b.displayName,
+      displayName: formatBucketLabel(b.bucketId, locale),
       badge: mapWeeklyPaceBadge(pace.status, pace.willExhaustEarly),
       rawStatus: pace.status,
       remainingPct: Number((pace.remainingFraction * 100).toFixed(1)),
@@ -35207,47 +37287,49 @@ async function buildUiAppViewState(params) {
       willExhaustEarly: pace.willExhaustEarly
     };
   });
-  const memberBars = snapshot.myBucketBudgets.map(
-    (mb) => {
-      const liveBucket = snapshot.buckets.find(
-        (b) => b.bucketId === mb.bucketId
-      );
-      const poolRem = mb.poolOfficialRemainingPpm ?? liveBucket?.remainingPpm ?? null;
-      const eff = computeEffectiveMemberBudget({
-        allocatedPpm: mb.allocatedPpm,
-        burstMaxPpm: mb.burstMaxPpm,
-        approvedExtraPpm: mb.approvedExtraPpm,
-        myUsedPpm: mb.myUsedPpm,
-        poolOfficialRemainingPpm: poolRem
-      });
-      return {
-        bucketId: mb.bucketId,
-        allocatedPct: Number((mb.allocatedPpm / 1e4).toFixed(1)),
-        burstMaxPct: Number((mb.burstMaxPpm / 1e4).toFixed(1)),
-        approvedExtraPct: Number((mb.approvedExtraPpm / 1e4).toFixed(1)),
-        effectiveCeilingPct: Number((eff.effectiveCeilingPpm / 1e4).toFixed(1)),
-        myUsedOfPoolPct: Number((mb.myUsedPpm / 1e4).toFixed(1)),
-        utilizationOfCeilingPct: Number(
-          (eff.utilizationPpm / 1e4).toFixed(1)
-        ),
-        poolOfficialRemainingPct: poolRem !== null ? Number((poolRem / 1e4).toFixed(1)) : null,
-        elasticFrozen: eff.elasticFrozen || mb.elasticFrozen,
-        hardBlockEnabled: mb.hardBlockEnabled,
-        windowResetAtMs: mb.windowResetAtMs
-      };
-    }
-  );
+  const memberBars = snapshot.myBucketBudgets.filter((mb) => !mb.bucketId.toLowerCase().includes("flow")).map((mb) => {
+    const liveBucket = nonFlowBuckets.find((b) => b.bucketId === mb.bucketId);
+    const poolRem = mb.poolOfficialRemainingPpm ?? liveBucket?.remainingPpm ?? null;
+    const eff = computeEffectiveMemberBudget({
+      allocatedPpm: mb.allocatedPpm,
+      burstMaxPpm: mb.burstMaxPpm,
+      approvedExtraPpm: mb.approvedExtraPpm,
+      myUsedPpm: mb.myUsedPpm,
+      poolOfficialRemainingPpm: poolRem
+    });
+    return {
+      bucketId: mb.bucketId,
+      allocatedPct: Number((mb.allocatedPpm / 1e4).toFixed(1)),
+      burstMaxPct: Number((mb.burstMaxPpm / 1e4).toFixed(1)),
+      approvedExtraPct: Number((mb.approvedExtraPpm / 1e4).toFixed(1)),
+      effectiveCeilingPct: Number((eff.effectiveCeilingPpm / 1e4).toFixed(1)),
+      myUsedOfPoolPct: Number((mb.myUsedPpm / 1e4).toFixed(1)),
+      utilizationOfCeilingPct: Number(
+        (eff.utilizationPpm / 1e4).toFixed(1)
+      ),
+      poolOfficialRemainingPct: poolRem !== null ? Number((poolRem / 1e4).toFixed(1)) : null,
+      elasticFrozen: eff.elasticFrozen || mb.elasticFrozen,
+      hardBlockEnabled: mb.hardBlockEnabled,
+      windowResetAtMs: mb.windowResetAtMs
+    };
+  });
   const activePeerLeases = snapshot.peerActiveLeases.filter(
-    (l) => l.expiresAtMs > nowMs
+    (l) => !l.bucketId.toLowerCase().includes("flow") && l.expiresAtMs > nowMs
   );
+  const extPrefs = readExtendedUiPrefs(params.pluginDataDir);
   const policy = {
     locale,
     zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
     longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
     swarmPreflightMinRemainingPpm: snapshot.swarmPreflightMinRemainingPpm,
-    autoDowngradeSwarmModel: snapshot.economyAutopilotEnabled,
+    autoDowngradeSwarmModel: false,
     fallbackModel: snapshot.economyTargetModel,
     economyAutoActivateBelowPpm: snapshot.economyAutoActivateBelowPpm,
+    composerHudEnabled: snapshot.composerHudEnabled ?? config2.composerHudEnabled ?? true,
+    composerCoexistCompact: snapshot.composerCoexistCompact ?? config2.composerCoexistCompact ?? extPrefs.composerCoexistCompact,
+    composerLocalStatsEnabled: snapshot.composerLocalStatsEnabled ?? config2.composerLocalStatsEnabled ?? true,
+    sidebarAccountSwitcherEnabled: snapshot.sidebarAccountSwitcherEnabled ?? config2.sidebarAccountSwitcherEnabled ?? extPrefs.sidebarAccountSwitcherEnabled,
+    votePopupEnabled: snapshot.votePopupEnabled ?? config2.votePopupEnabled ?? true,
     switchTier3ExperimentalEnabled: config2.experimentalLocalColdVaultSwap
   };
   let endpointOrigin = null;
@@ -35269,30 +37351,45 @@ async function buildUiAppViewState(params) {
     accountBlindShort: snapshot.activeAccountBlindId ? `${snapshot.activeAccountBlindId.slice(0, 10)}...${snapshot.activeAccountBlindId.slice(-6)}` : null
   };
   const piiCheck = verifyAuditEntriesZeroPii(auditLog.entries);
-  const tightest5h = [...snapshot.buckets].filter((b) => b.window === "5h").sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+  const tightest5h = [...nonFlowBuckets].filter((b) => b.window === "5h").sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+  const tightestLabel = tightest5h ? formatBucketLabel(tightest5h.bucketId, locale, true) : "";
   const tokenSaverDirective = locale === "zh-CN" ? [
-    `[家庭配额省流护航模式 — ${tightest5h ? `${tightest5h.bucketId} 剩余 ${(tightest5h.remainingPpm / 1e4).toFixed(1)}%` : "家庭共享池保护已启用"}]`,
-    "请优先采用高性价比、低 Token 开销的执行方式以节约家庭共享配额：",
+    `[家庭配额省流护航模式 — ${tightest5h ? `${tightestLabel} 剩余 ${(tightest5h.remainingPpm / 1e4).toFixed(1)}%` : "家庭共享池保护已启用"}]`,
+    "请优先采用低 Token 开销的执行方式以节约家庭共享配额：",
     "1) 优先按精确行号区间读取文件，合并同一轮并行工具调用；",
     "2) 非必要不派生大规模多代理并发扇出，回复保持精炼直击重点；",
-    `3) 遵守付费积分硬锁 (${snapshot.zeroCreditBurnEnabled ? "已开启" : "已关闭"}) 与省流主力模型 (${snapshot.economyTargetModel})。`
+    `3) 遵守防超额硬锁 (${snapshot.zeroCreditBurnEnabled ? "已开启" : "已关闭"}) 与 6 档多色用量警醒。`
   ].join(" ") : [
-    `[Family Quota Token-Saver Mode — ${tightest5h ? `${(tightest5h.remainingPpm / 1e4).toFixed(1)}% (${tightest5h.bucketId}) remaining` : "shared family budget active"}]`,
+    `[Family Quota Token-Saver Mode — ${tightest5h ? `${tightestLabel} ${(tightest5h.remainingPpm / 1e4).toFixed(1)}% remaining` : "shared family budget active"}]`,
     "Keep edits and reads surgical to conserve shared family pool quota:",
     "1) Read targeted line ranges instead of whole files; batch parallel tool calls.",
     "2) Avoid spawning multi-agent fan-outs unless strictly necessary; prefer concise responses.",
-    `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and fallback model (${snapshot.economyTargetModel}).`
+    `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and 6-tier color usage alerts.`
   ].join(" ");
+  const localTelemetry = params.runtime.getLocalSessionTelemetry?.() ?? readLocalSessionTelemetry(params.pluginDataDir);
+  const accountProfiles = readLocalAccountProfilesSafe(params.pluginDataDir);
   return {
     serverTimeMs: nowMs,
     locale,
     activeTab: params.activeTab ?? "quota",
-    snapshot,
+    snapshot: {
+      ...snapshot,
+      buckets: nonFlowBuckets,
+      credits: null
+    },
     policy,
     hub,
     weeklyPace,
     memberBars,
     activePeerLeases,
+    reconciliation: (snapshot.reconciliation ?? []).filter(
+      (r2) => !r2.bucketId.toLowerCase().includes("flow")
+    ),
+    pendingGrants: (snapshot.pendingGrants ?? []).filter(
+      (g) => !g.bucketId.toLowerCase().includes("flow")
+    ),
+    localTelemetry,
+    accountProfiles,
     switchSafety,
     auditSummary: {
       entryCount: auditLog.entries.length,
@@ -35323,41 +37420,56 @@ var UI_ONLY_TOOL_NAMES = [
   "ui_get_state",
   "ui_refresh",
   "ui_set_policy",
+  "ui_set_alias",
   "ui_enroll_hub",
   "ui_switch_check",
   "ui_request_grant",
+  "ui_list_grants",
+  "ui_vote_grant",
+  "ui_chat_rooms",
+  "ui_chat_create",
+  "ui_chat_msgs",
+  "ui_chat_send",
+  "ui_web_handoff",
+  "ui_local_stats",
   "ui_audit_log",
   "ui_dry_run_pulse",
   "ui_self_erase"
 ];
-var PanelTabSchema = external_exports.enum(["quota", "guardrails", "switch", "privacy"]);
+var PanelTabSchema = external_exports.enum([
+  "quota",
+  "guardrails",
+  "chat",
+  "switch",
+  "privacy"
+]);
 var UiLocaleParamSchema = external_exports.enum(["zh-CN", "en"]);
 function resolveAppHtmlPath(opts, env = process.env) {
   const candidates = [];
   if (opts?.appHtmlPath) {
-    candidates.push(path10.resolve(opts.appHtmlPath));
+    candidates.push(path11.resolve(opts.appHtmlPath));
   }
   if (env.AGY_FC_APP_HTML) {
-    candidates.push(path10.resolve(env.AGY_FC_APP_HTML));
+    candidates.push(path11.resolve(env.AGY_FC_APP_HTML));
   }
   if (opts?.pluginRootDir) {
     candidates.push(
-      path10.resolve(opts.pluginRootDir, "dist", "mcp-app", "app.html")
+      path11.resolve(opts.pluginRootDir, "dist", "mcp-app", "app.html")
     );
   }
   if (env.AGY_FC_PLUGIN_ROOT) {
     candidates.push(
-      path10.resolve(env.AGY_FC_PLUGIN_ROOT, "dist", "mcp-app", "app.html")
+      path11.resolve(env.AGY_FC_PLUGIN_ROOT, "dist", "mcp-app", "app.html")
     );
   }
-  const selfDir = path10.dirname(fileURLToPath(import.meta.url));
+  const selfDir = path11.dirname(fileURLToPath(import.meta.url));
   candidates.push(
-    path10.resolve(selfDir, "app.html"),
-    path10.resolve(selfDir, "..", "..", "dist", "mcp-app", "app.html"),
-    path10.resolve(selfDir, "..", "..", "..", "dist", "mcp-app", "app.html")
+    path11.resolve(selfDir, "app.html"),
+    path11.resolve(selfDir, "..", "..", "dist", "mcp-app", "app.html"),
+    path11.resolve(selfDir, "..", "..", "..", "dist", "mcp-app", "app.html")
   );
   for (const candidate of candidates) {
-    if (fs10.existsSync(candidate)) {
+    if (fs12.existsSync(candidate)) {
       return candidate;
     }
   }
@@ -35365,12 +37477,12 @@ function resolveAppHtmlPath(opts, env = process.env) {
 }
 __name(resolveAppHtmlPath, "resolveAppHtmlPath");
 function readValidatedAppHtml(htmlPath) {
-  if (!fs10.existsSync(htmlPath)) {
+  if (!fs12.existsSync(htmlPath)) {
     throw new Error(
-      `MCP App UI bundle not found at "${path10.basename(htmlPath)}". Run build.mjs first.`
+      `MCP App UI bundle not found at "${path11.basename(htmlPath)}". Run build.mjs first.`
     );
   }
-  const html = fs10.readFileSync(htmlPath, "utf8");
+  const html = fs12.readFileSync(htmlPath, "utf8");
   const byteLength = Buffer.byteLength(html, "utf8");
   if (byteLength === 0) {
     throw new Error("MCP App UI HTML document is empty");
@@ -35390,26 +37502,34 @@ function summarizeQuotaText(view) {
   const modeLabel = view.snapshot.mode === "personal_bypass" ? isZh ? "私人号静默直通 (0 字节出境)" : "Personal Bypass (0-byte Air-Gap)" : view.hub.enrolled ? isZh ? "家庭端到端加密协同中心" : "Enrolled Family E2EE Hub" : isZh ? "纯本地离线模式" : "Air-Gapped Local Mode";
   if (isZh) {
     lines.push(
-      `家庭配额与护栏控制 [${modeLabel}] | 付费 AI Credits 防扣硬锁: ${view.policy.zeroCreditBurnEnabled ? "已开启 (LOCKED)" : "已关闭 (OFF)"}`
+      `家庭配额与护栏控制 [${modeLabel}] | 防超额硬锁: ${view.policy.zeroCreditBurnEnabled ? "已开启" : "已关闭"}`
     );
     for (const b of view.snapshot.buckets) {
       const pct = (b.remainingPpm / 1e4).toFixed(1);
+      const usedPct = Math.max(0, 100 - b.remainingPpm / 1e4).toFixed(1);
+      const label = formatBucketLabel(b.bucketId, locale);
       const timer = formatCountdownLocalized(
         b.resetAtMs,
         view.serverTimeMs,
         locale
       );
-      lines.push(`- ${b.bucketId} (${b.window}): 剩余 ${pct}% (重置状态: ${timer})`);
+      const exact = formatExactResetLocalized(
+        b.resetAtMs,
+        view.serverTimeMs,
+        locale
+      );
+      const resetNote = exact ? `${timer} / 精确重置 ${exact}` : timer;
+      lines.push(`- ${label}: 剩余 ${pct}% / 已用 ${usedPct}% (${resetNote})`);
     }
     if (view.weeklyPace.length > 0) {
       const paceParts = view.weeklyPace.map(
-        (p2) => `${p2.bucketId}: ${localizePaceBadge(p2.badge, locale)} (日均可用 ${p2.dailyBudgetPct.toFixed(1)}%/天)`
+        (p2) => `${formatBucketLabel(p2.bucketId, locale, true)}: ${localizePaceBadge(p2.badge, locale)} (日均可用 ${p2.dailyBudgetPct.toFixed(1)}%/天)`
       );
       lines.push(`7 天匀速领航: ${paceParts.join(" | ")}`);
     }
     if (view.activePeerLeases.length > 0) {
       lines.push(
-        `家庭活跃高负载租约 (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${l.bucketId} [${l.workloadKind}]`).join(", ")}`
+        `家庭活跃高负载租约 (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`).join(", ")}`
       );
     } else {
       lines.push("家庭活跃高负载租约: 0 (无 /swarm 或 /goal 并发撞车)");
@@ -35417,26 +37537,34 @@ function summarizeQuotaText(view) {
     return lines.join("\n");
   }
   lines.push(
-    `Family Quota Control [${modeLabel}] | Zero-Credit-Burn: ${view.policy.zeroCreditBurnEnabled ? "LOCKED (ON)" : "OFF"}`
+    `Family Quota Control [${modeLabel}] | Zero-Credit-Burn: ${view.policy.zeroCreditBurnEnabled ? "ON" : "OFF"}`
   );
   for (const b of view.snapshot.buckets) {
     const pct = (b.remainingPpm / 1e4).toFixed(1);
+    const usedPct = Math.max(0, 100 - b.remainingPpm / 1e4).toFixed(1);
+    const label = formatBucketLabel(b.bucketId, locale);
     const timer = formatCountdownLocalized(
       b.resetAtMs,
       view.serverTimeMs,
       locale
     );
-    lines.push(`- ${b.bucketId} (${b.window}): ${pct}% left (reset: ${timer})`);
+    const exact = formatExactResetLocalized(
+      b.resetAtMs,
+      view.serverTimeMs,
+      locale
+    );
+    const resetNote = exact ? `${timer} / resets at ${exact}` : timer;
+    lines.push(`- ${label}: ${pct}% left / ${usedPct}% used (${resetNote})`);
   }
   if (view.weeklyPace.length > 0) {
     const paceParts = view.weeklyPace.map(
-      (p2) => `${p2.bucketId}: ${localizePaceBadge(p2.badge, locale)} (${p2.dailyBudgetPct.toFixed(1)}%/day left)`
+      (p2) => `${formatBucketLabel(p2.bucketId, locale, true)}: ${localizePaceBadge(p2.badge, locale)} (${p2.dailyBudgetPct.toFixed(1)}%/day left)`
     );
     lines.push(`Weekly Pace Autopilot: ${paceParts.join(" | ")}`);
   }
   if (view.activePeerLeases.length > 0) {
     lines.push(
-      `Peer Active Leases (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${l.bucketId} [${l.workloadKind}]`).join(", ")}`
+      `Peer Active Leases (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`).join(", ")}`
     );
   } else {
     lines.push("Peer Active Leases: 0 (no /swarm or /goal collision)");
@@ -35452,6 +37580,20 @@ function toStructuredToolResult(text, structured) {
   };
 }
 __name(toStructuredToolResult, "toStructuredToolResult");
+function toAppViewToolResult(text, structured) {
+  const safeStructured = stripForbiddenKeysRecursive(structured);
+  if ("accountProfiles" in structured) {
+    safeStructured.accountProfiles = structured.accountProfiles;
+  }
+  if (structured.state && typeof structured.state === "object" && "accountProfiles" in structured.state && safeStructured.state && typeof safeStructured.state === "object") {
+    safeStructured.state.accountProfiles = structured.state.accountProfiles;
+  }
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: safeStructured
+  };
+}
+__name(toAppViewToolResult, "toAppViewToolResult");
 function toErrorToolResult(err) {
   const msg = err instanceof Error ? err.message : String(err);
   return {
@@ -35484,7 +37626,7 @@ async function createFamilyControlMcpServer(options) {
   const server = new McpServer(
     {
       name: "agy-family-control-fc",
-      version: "0.1.2"
+      version: "0.2.0"
     },
     {
       capabilities: {
@@ -35541,10 +37683,10 @@ async function createFamilyControlMcpServer(options) {
     "panel",
     {
       title: "家庭配额控制面板 (Family Quota)",
-      description: "打开家庭配额与护栏控制交互面板（默认中文，支持中文/英文自由切换；含实时配额环、7天匀速领航、付费积分锁、合规切号向导与隐私审计）。",
+      description: "打开家庭配额与护栏控制交互面板（默认中文，支持中文/英文自由切换；含双窗口 20 段刻度条、7天匀速领航、防超额硬锁、本地账号与合规切号预检及零知识隐私审计）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
-          "初始打开标签页: quota (实时配额), guardrails (预算护栏), switch (合规切号), privacy (隐私与云同步)"
+          "初始打开标签页: quota (实时配额), guardrails (警醒与投票), chat (家庭群聊), switch (账号与切号), privacy (隐私与云同步)"
         ),
         refresh: external_exports.boolean().optional().describe("渲染前是否立即刷新本地配额采样"),
         locale: UiLocaleParamSchema.optional().describe(
@@ -35590,7 +37732,7 @@ async function createFamilyControlMcpServer(options) {
     "quota_status",
     {
       title: "家庭配额实时状态 (Quota Status)",
-      description: "返回 5h 与 7d 模型池实时余量、7天匀速领航状态、付费 AI Credits 硬锁状态及家庭同伴活跃 /swarm 租约摘要。",
+      description: "返回 5 小时与 7 天滚动模型池实时余量、精确重置时间、7天匀速领航状态、防超额硬锁及家庭同伴活跃 /swarm 租约摘要。",
       inputSchema: {
         refresh: external_exports.boolean().optional().describe("查询前是否立即刷新本地配额采样"),
         locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
@@ -35738,7 +37880,7 @@ async function createFamilyControlMcpServer(options) {
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale
         });
-        return toStructuredToolResult(
+        return toAppViewToolResult(
           "ok",
           view
         );
@@ -35769,7 +37911,7 @@ async function createFamilyControlMcpServer(options) {
           explicitLocale: args?.locale,
           snapshotOverride: snap
         });
-        return toStructuredToolResult(
+        return toAppViewToolResult(
           "refreshed",
           view
         );
@@ -35782,14 +37924,19 @@ async function createFamilyControlMcpServer(options) {
     server,
     "ui_set_policy",
     {
-      title: "UI Update Guardrail & Language Policy",
-      description: "Persist local language (zh-CN / en), guardrail, AI Credits lock, and model downgrade settings.",
+      title: "UI Update Guardrail, HUD & Language Policy",
+      description: "Persist local language (zh-CN / en), Composer HUD, coexist mode, sidebar account switcher, vote popup, and alert guardrails.",
       inputSchema: {
         locale: UiLocaleParamSchema.optional(),
         zeroCreditBurnEnabled: external_exports.boolean().optional(),
         longTaskGuardEnabled: external_exports.boolean().optional(),
         autoDowngradeSwarmModel: external_exports.boolean().optional(),
         fallbackModel: external_exports.string().min(1).max(128).optional(),
+        composerHudEnabled: external_exports.boolean().optional(),
+        composerCoexistCompact: external_exports.boolean().optional(),
+        composerLocalStatsEnabled: external_exports.boolean().optional(),
+        sidebarAccountSwitcherEnabled: external_exports.boolean().optional(),
+        votePopupEnabled: external_exports.boolean().optional(),
         switchTier3ExperimentalEnabled: external_exports.boolean().optional(),
         tab: PanelTabSchema.optional()
       },
@@ -35803,7 +37950,16 @@ async function createFamilyControlMcpServer(options) {
           longTaskGuardEnabled: args?.longTaskGuardEnabled,
           autoDowngradeSwarmModel: args?.autoDowngradeSwarmModel,
           fallbackModel: args?.fallbackModel,
+          composerHudEnabled: args?.composerHudEnabled,
+          composerCoexistCompact: args?.composerCoexistCompact,
+          composerLocalStatsEnabled: args?.composerLocalStatsEnabled,
+          sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled,
+          votePopupEnabled: args?.votePopupEnabled,
           switchTier3ExperimentalEnabled: args?.switchTier3ExperimentalEnabled
+        });
+        const extPrefs = persistExtendedUiPrefs(dirs.pluginDataDir, {
+          composerCoexistCompact: args?.composerCoexistCompact,
+          sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled
         });
         const view = await buildUiAppViewState({
           runtime,
@@ -35812,10 +37968,49 @@ async function createFamilyControlMcpServer(options) {
           explicitLocale: args?.locale,
           snapshotOverride: snap
         });
-        return toStructuredToolResult(
+        view.policy.composerCoexistCompact = extPrefs.composerCoexistCompact;
+        view.policy.sidebarAccountSwitcherEnabled = extPrefs.sidebarAccountSwitcherEnabled;
+        options?.onPolicyUpdated?.();
+        return toAppViewToolResult(
           "policy_updated",
           view
         );
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_set_alias",
+    {
+      title: "UI Set Local Account Alias",
+      description: "Save a friendly local-only alias label (<=32 chars) for a cached account profile on disk.",
+      inputSchema: {
+        profileKey: external_exports.string().regex(/^[a-f0-9]{8,64}$/i),
+        alias: external_exports.string().max(32)
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const accountProfiles = setLocalAccountAliasSafe(
+          dirs.pluginDataDir,
+          args.profileKey,
+          args.alias
+        );
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          activeTab: "switch"
+        });
+        state.accountProfiles = accountProfiles;
+        options?.onPolicyUpdated?.();
+        return toAppViewToolResult("alias_updated", {
+          ok: true,
+          accountProfiles,
+          state
+        });
       } catch (err) {
         return toErrorToolResult(err);
       }
@@ -35850,7 +38045,7 @@ async function createFamilyControlMcpServer(options) {
           pluginDataDir: dirs.pluginDataDir,
           activeTab: "privacy"
         });
-        return toStructuredToolResult("enrolled", {
+        return toAppViewToolResult("enrolled", {
           enrollment,
           state
         });
@@ -35880,7 +38075,7 @@ async function createFamilyControlMcpServer(options) {
           activeTab: "switch",
           explicitLocale: loc
         });
-        return toStructuredToolResult("checked", {
+        return toAppViewToolResult("checked", {
           switchSafety,
           state: {
             ...state,
@@ -35920,6 +38115,205 @@ async function createFamilyControlMcpServer(options) {
         return toStructuredToolResult(grantResult.message, {
           grantResult,
           state
+        });
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_list_grants",
+    {
+      title: "UI List Majority-Vote Override Grants",
+      description: "Fetch decrypted pending/recent quota override grants for authorized family members.",
+      inputSchema: {},
+      _meta: APP_ONLY_META
+    },
+    async () => {
+      try {
+        const grants = await runtime.listGrantsDecrypted?.() ?? [];
+        return toStructuredToolResult("grants_loaded", { grants });
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_vote_grant",
+    {
+      title: "UI Vote on Quota Override Grant",
+      description: "Cast a signed 1-person-1-vote approve/reject decision on a pending family override grant.",
+      inputSchema: {
+        grantId: UuidV4Schema,
+        vote: external_exports.enum(["approve", "reject"])
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        if (!runtime.voteOnGrant) {
+          throw new Error("Vote transport unavailable in current adapter");
+        }
+        const voteResult = await runtime.voteOnGrant(args.grantId, args.vote);
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          activeTab: "guardrails"
+        });
+        return toStructuredToolResult("voted", { voteResult, state });
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_chat_rooms",
+    {
+      title: "UI List 6-Member E2EE Chat Rooms",
+      description: "Fetch decrypted family E2EE group chat rooms and family seat roster.",
+      inputSchema: {},
+      _meta: APP_ONLY_META
+    },
+    async () => {
+      try {
+        const data = await runtime.listChatRoomsDecrypted?.() ?? {
+          rooms: [],
+          familyMembers: []
+        };
+        return toStructuredToolResult("chat_rooms_loaded", data);
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_chat_create",
+    {
+      title: "UI Create E2EE Group Chat Room",
+      description: "Create a standalone E2EE group chat room inviting up to 6 family members.",
+      inputSchema: {
+        roomName: external_exports.string().min(1).max(64),
+        memberAccountBlindIds: external_exports.array(external_exports.string().regex(/^[0-9a-f]{64}$/)).min(1).max(6)
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        if (!runtime.createChatRoomEncrypted) {
+          throw new Error("Group chat unavailable in air-gapped local mode");
+        }
+        const res = await runtime.createChatRoomEncrypted({
+          roomName: args.roomName,
+          memberAccountBlindIds: args.memberAccountBlindIds
+        });
+        return toStructuredToolResult("chat_room_created", res);
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_chat_msgs",
+    {
+      title: "UI List E2EE Chat Messages",
+      description: "Fetch and locally decrypt messages for a family E2EE group chat room.",
+      inputSchema: {
+        roomId: UuidV4Schema,
+        keyVersion: external_exports.number().int().min(1).max(1e3).optional(),
+        limit: external_exports.number().int().min(1).max(100).optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const messages = await runtime.listChatMessagesDecrypted?.(
+          args.roomId,
+          args.keyVersion ?? 1,
+          args.limit ?? 50
+        ) ?? [];
+        return {
+          content: [{ type: "text", text: "chat_messages_loaded" }],
+          structuredContent: { messages }
+        };
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_chat_send",
+    {
+      title: "UI Send E2EE Chat Message",
+      description: "Encrypt and send a message to a 6-member E2EE family group chat room.",
+      inputSchema: {
+        roomId: UuidV4Schema,
+        text: external_exports.string().min(1).max(1500),
+        msgKind: external_exports.enum(["text", "quota_card", "grant_ref"]).optional(),
+        keyVersion: external_exports.number().int().min(1).max(1e3).optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        if (!runtime.sendChatMessageEncrypted) {
+          throw new Error("Group chat unavailable in air-gapped local mode");
+        }
+        const res = await runtime.sendChatMessageEncrypted({
+          roomId: args.roomId,
+          text: args.text,
+          msgKind: args.msgKind,
+          keyVersion: args.keyVersion
+        });
+        return toStructuredToolResult("chat_sent", res);
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_web_handoff",
+    {
+      title: "UI Issue Web Dashboard Handoff Link",
+      description: "Generate a single-use 5-minute handoff URL to open the Family Web Dashboard with bound seat identity.",
+      inputSchema: {},
+      _meta: APP_ONLY_META
+    },
+    async () => {
+      try {
+        const res = await runtime.issueWebHandoffLink?.() ?? {
+          handoffToken: "",
+          expiresAtMs: Date.now(),
+          dashboardUrl: null
+        };
+        return toStructuredToolResult("handoff_issued", res);
+      } catch (err) {
+        return toErrorToolResult(err);
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_local_stats",
+    {
+      title: "UI Read Local-Only Session Stats",
+      description: "Read local-only context window & speed stats (never uploaded to any server).",
+      inputSchema: {},
+      _meta: APP_ONLY_META
+    },
+    async () => {
+      try {
+        const telemetry = runtime.getLocalSessionTelemetry?.() ?? null;
+        return toStructuredToolResult("local_stats_loaded", {
+          localOnly: true,
+          neverUploaded: true,
+          telemetry
         });
       } catch (err) {
         return toErrorToolResult(err);
@@ -36004,7 +38398,7 @@ async function createFamilyControlMcpServer(options) {
           pluginDataDir: dirs.pluginDataDir,
           activeTab: "privacy"
         });
-        return toStructuredToolResult("erased", {
+        return toAppViewToolResult("erased", {
           eraseResult,
           state
         });
@@ -36031,7 +38425,105 @@ async function createFamilyControlMcpServer(options) {
 }
 __name(createFamilyControlMcpServer, "createFamilyControlMcpServer");
 async function startStdioMcpServer(options) {
-  const { server } = await createFamilyControlMcpServer(options);
+  let hudBridge = null;
+  const created = await createFamilyControlMcpServer({
+    ...options,
+    onPolicyUpdated: /* @__PURE__ */ __name(() => {
+      options?.onPolicyUpdated?.();
+      hudBridge?.pushNow?.();
+    }, "onPolicyUpdated")
+  });
+  const { server, runtime, pluginDataDir } = created;
+  const tmpNorm = path11.resolve(os7.tmpdir()).toLowerCase();
+  const dataNorm = path11.resolve(pluginDataDir).toLowerCase();
+  const isTempTest = dataNorm.startsWith(tmpNorm);
+  if (!isTempTest && process.env.AGY_FC_DISABLE_COMPOSER_HUD !== "1") {
+    const pluginRoot = path11.resolve(
+      options?.pluginRootDir || process.env.AGY_FC_PLUGIN_ROOT || path11.join(path11.dirname(fileURLToPath(import.meta.url)), "..", "..")
+    );
+    const bridgePath = path11.join(pluginRoot, "sidecars", "monitor", "composer-hud-bridge.mjs");
+    const sidecarMainPath = path11.join(pluginRoot, "sidecars", "monitor", "main.mjs");
+    if (fs12.existsSync(bridgePath) && fs12.existsSync(sidecarMainPath)) {
+      try {
+        const [bridgeMod, sidecarMod] = await Promise.all([
+          import(pathToFileURL2(bridgePath).href),
+          import(pathToFileURL2(sidecarMainPath).href)
+        ]);
+        if (typeof bridgeMod.startComposerHudBridge === "function") {
+          const statePath = path11.join(pluginDataDir, "quota-state.json");
+          const readJsonSafe = /* @__PURE__ */ __name((p2) => {
+            if (!fs12.existsSync(p2)) return null;
+            try {
+              return JSON.parse(fs12.readFileSync(p2, "utf8"));
+            } catch {
+              return null;
+            }
+          }, "readJsonSafe");
+          hudBridge = bridgeMod.startComposerHudBridge({
+            pluginDataDir,
+            pluginRootDir: pluginRoot,
+            getHudPayload: /* @__PURE__ */ __name(() => {
+              const summary = sidecarMod.readQuotaStateSummary?.({ statePath }) ?? null;
+              const rawState = readJsonSafe(statePath) ?? {};
+              const localTelemetry = readJsonSafe(
+                path11.join(pluginDataDir, "local-session-telemetry.json")
+              );
+              const grantsView = readJsonSafe(
+                path11.join(pluginDataDir, "local-grants-view.json")
+              );
+              const pendingGrants = Array.isArray(grantsView?.grants) ? grantsView.grants : Array.isArray(rawState.pendingGrants) ? rawState.pendingGrants : [];
+              const reconciliation = Array.isArray(rawState.reconciliation) ? rawState.reconciliation : [];
+              const extPrefs = readExtendedUiPrefs(pluginDataDir);
+              const baseSettings = summary?.settings ?? {};
+              const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
+              const switchPreflight = readJsonSafe(
+                path11.join(pluginDataDir, "switch-preflight.json")
+              );
+              return {
+                locale: summary?.locale ?? "zh-CN",
+                settings: {
+                  composerHudEnabled: true,
+                  composerLocalStatsEnabled: true,
+                  votePopupEnabled: true,
+                  ...baseSettings,
+                  composerCoexistCompact: typeof baseSettings.composerCoexistCompact === "boolean" ? baseSettings.composerCoexistCompact : extPrefs.composerCoexistCompact,
+                  sidebarAccountSwitcherEnabled: typeof baseSettings.sidebarAccountSwitcherEnabled === "boolean" ? baseSettings.sidebarAccountSwitcherEnabled : extPrefs.sidebarAccountSwitcherEnabled
+                },
+                summary,
+                localTelemetry,
+                accountProfiles,
+                switchPreflight,
+                pendingGrants,
+                reconciliation
+              };
+            }, "getHudPayload"),
+            onSettingsPatch: /* @__PURE__ */ __name((patch) => {
+              const extPatch = {
+                ...typeof patch.composerCoexistCompact === "boolean" ? { composerCoexistCompact: patch.composerCoexistCompact } : {},
+                ...typeof patch.sidebarAccountSwitcherEnabled === "boolean" ? {
+                  sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled
+                } : {}
+              };
+              void runtime.updateLocalPolicy({
+                ...typeof patch.composerHudEnabled === "boolean" ? { composerHudEnabled: patch.composerHudEnabled } : {},
+                ...extPatch,
+                ...typeof patch.composerLocalStatsEnabled === "boolean" ? { composerLocalStatsEnabled: patch.composerLocalStatsEnabled } : {},
+                ...typeof patch.votePopupEnabled === "boolean" ? { votePopupEnabled: patch.votePopupEnabled } : {}
+              }).then(() => {
+                persistExtendedUiPrefs(pluginDataDir, extPatch);
+                hudBridge?.pushNow?.();
+              }).catch(() => {
+              });
+            }, "onSettingsPatch")
+          });
+          process.once("exit", () => {
+            hudBridge?.stop?.();
+          });
+        }
+      } catch {
+      }
+    }
+  }
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
@@ -36041,7 +38533,7 @@ var isDirectEntrypoint = (() => {
     return false;
   }
   try {
-    return path10.resolve(fileURLToPath(import.meta.url)).toLowerCase() === path10.resolve(process.argv[1]).toLowerCase();
+    return path11.resolve(fileURLToPath(import.meta.url)).toLowerCase() === path11.resolve(process.argv[1]).toLowerCase();
   } catch {
     return false;
   }

@@ -339,6 +339,7 @@ export interface BlindedUserStatusResult {
 
 interface RawGetUserStatusResponse {
   userStatus?: {
+    name?: string;
     email?: string;
     userTier?: {
       id?: string;
@@ -416,6 +417,11 @@ export async function getUserStatusAndBlindIdentity(
     kBlind?: webcrypto.CryptoKey | null;
     personalAccountBlindIds?: readonly string[];
     lsOptions?: LsClientOptions;
+    /** Strictly local-only transient callback (e.g. updating local `account-profiles.json`). Never sent to cloud. */
+    onLocalIdentityResolved?: (identity: {
+      readonly email: string;
+      readonly displayName: string | null;
+    }) => void;
   },
 ): Promise<BlindedUserStatusResult> {
   const raw = await callConnectJsonRpc<RawGetUserStatusResponse>({
@@ -427,6 +433,7 @@ export async function getUserStatusAndBlindIdentity(
   });
 
   const us = raw.userStatus;
+  // v2.0 strictly records Antigravity quota only — Flow Credits are never collected or displayed
   const credits: AiCreditsSnapshot = {
     userTierId: us?.userTier?.id ?? null,
     userTierName: us?.userTier?.name ?? null,
@@ -434,18 +441,12 @@ export async function getUserStatusAndBlindIdentity(
       typeof us?.planStatus?.availablePromptCredits === "number"
         ? us.planStatus.availablePromptCredits
         : null,
-    availableFlowCredits:
-      typeof us?.planStatus?.availableFlowCredits === "number"
-        ? us.planStatus.availableFlowCredits
-        : null,
+    availableFlowCredits: null,
     monthlyPromptCredits:
       typeof us?.planStatus?.planInfo?.monthlyPromptCredits === "number"
         ? us.planStatus.planInfo.monthlyPromptCredits
         : null,
-    monthlyFlowCredits:
-      typeof us?.planStatus?.planInfo?.monthlyFlowCredits === "number"
-        ? us.planStatus.planInfo.monthlyFlowCredits
-        : null,
+    monthlyFlowCredits: null,
   };
 
   const modelCount = Array.isArray(
@@ -491,6 +492,20 @@ export async function getUserStatusAndBlindIdentity(
   const isPreRegisteredPersonalBypass =
     personalSet.has(accountBlindId.toLowerCase()) ||
     personalSet.has(localIdentityFingerprint.toLowerCase());
+
+  if (params?.onLocalIdentityResolved) {
+    try {
+      params.onLocalIdentityResolved({
+        email: us.email.trim().toLowerCase(),
+        displayName:
+          typeof us.name === "string" && us.name.trim().length > 0
+            ? us.name.trim()
+            : null,
+      });
+    } catch {
+      // Non-fatal local identity listener failure
+    }
+  }
 
   return {
     signedIn: true,
