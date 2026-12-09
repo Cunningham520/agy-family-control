@@ -4,13 +4,13 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// packages/hooks/src/sync-detached.ts
+// src/sync-detached.ts
 import fs11 from "node:fs";
 import os6 from "node:os";
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
   BRAND: () => BRAND,
@@ -122,7 +122,7 @@ __export(external_exports, {
   void: () => voidType
 });
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/util.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
   util2.assertEqual = (_) => {
@@ -256,7 +256,7 @@ var getParsedType = (data) => {
   }
 };
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/ZodError.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/ZodError.js
 var ZodIssueCode = util.arrayToEnum([
   "invalid_type",
   "invalid_literal",
@@ -374,7 +374,7 @@ ZodError.create = (issues) => {
   return error;
 };
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/locales/en.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/locales/en.js
 var errorMap = (issue, _ctx) => {
   let message;
   switch (issue.code) {
@@ -477,7 +477,7 @@ var errorMap = (issue, _ctx) => {
 };
 var en_default = errorMap;
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/errors.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/errors.js
 var overrideErrorMap = en_default;
 function setErrorMap(map) {
   overrideErrorMap = map;
@@ -486,7 +486,7 @@ function getErrorMap() {
   return overrideErrorMap;
 }
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
   const { data, path: path12, errorMaps, issueData } = params;
   const fullPath = [...path12, ...issueData.path || []];
@@ -596,14 +596,14 @@ var isDirty = (x) => x.status === "dirty";
 var isValid = (x) => x.status === "valid";
 var isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/errorUtil.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/errorUtil.js
 var errorUtil;
 (function(errorUtil2) {
   errorUtil2.errToObj = (message) => typeof message === "string" ? { message } : message || {};
   errorUtil2.toString = (message) => typeof message === "string" ? message : message?.message;
 })(errorUtil || (errorUtil = {}));
 
-// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
+// ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
   constructor(parent, value, path12, key) {
     this._cachedPath = [];
@@ -4051,7 +4051,7 @@ var coerce = {
 };
 var NEVER = INVALID;
 
-// packages/core/dist/schemas.js
+// ../core/dist/schemas.js
 function strictObject(shape) {
   return external_exports.object(shape).strict();
 }
@@ -4434,7 +4434,7 @@ function assertZeroForbiddenOutboundData(value, fieldPath = "$", seen = /* @__PU
   }
 }
 
-// packages/core/dist/crypto-e2ee.js
+// ../core/dist/crypto-e2ee.js
 import { webcrypto } from "node:crypto";
 var subtle = webcrypto.subtle;
 var textEncoder = new TextEncoder();
@@ -4741,7 +4741,7 @@ async function signCanonicalRequest(params) {
   };
 }
 
-// packages/core/dist/win32-dpapi.js
+// ../core/dist/win32-dpapi.js
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -5150,7 +5150,7 @@ function getDefaultVaultProvider() {
   return defaultVaultProvider;
 }
 
-// packages/core/dist/win32-fs-safe.js
+// ../core/dist/win32-fs-safe.js
 import { randomBytes } from "node:crypto";
 import fs2 from "node:fs";
 import fsp from "node:fs/promises";
@@ -5273,7 +5273,7 @@ function safeRemoveRecursiveSync(targetPath) {
   }
 }
 
-// packages/core/dist/pricing-catalog.js
+// ../core/dist/pricing-catalog.js
 var ONE_MILLION_BIG = 1000000n;
 var HALF_MILLION_BIG = 500000n;
 var MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
@@ -5568,7 +5568,7 @@ function priceTokenUsage(params) {
   };
 }
 
-// packages/core/dist/quota-engine.js
+// ../core/dist/quota-engine.js
 var PPM_SCALE = 1e6;
 var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
 function sanitizeBucketId(rawId) {
@@ -5625,7 +5625,7 @@ function canRecordQuota(params) {
   return params.lsAccountBlindId.toLowerCase() === params.confirmedStorageAccountBlindId.toLowerCase();
 }
 
-// packages/core/dist/outbound-auditor.js
+// ../core/dist/outbound-auditor.js
 import fs3 from "node:fs";
 import os from "node:os";
 import path3 from "node:path";
@@ -5823,7 +5823,7 @@ async function auditedFetch(params) {
   }
 }
 
-// packages/core/dist/protobuf-lite.js
+// ../core/dist/protobuf-lite.js
 var textDecoder2 = new TextDecoder("utf-8", { fatal: true });
 var textEncoder3 = new TextEncoder();
 function readProtoVarint(buf, offset) {
@@ -6039,7 +6039,7 @@ function decodeCompactionCheckpointTokens(blob) {
   return tokens;
 }
 
-// packages/core/dist/sqlite-calibrator.js
+// ../core/dist/sqlite-calibrator.js
 import { randomUUID } from "node:crypto";
 import fs4 from "node:fs";
 import os2 from "node:os";
@@ -6286,7 +6286,7 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
   };
 }
 
-// packages/core/dist/ls-client.js
+// ../core/dist/ls-client.js
 import { spawn } from "node:child_process";
 import fs5 from "node:fs";
 import os3 from "node:os";
@@ -6748,7 +6748,7 @@ async function inspectActiveConversationsAndSwarmTree(params) {
   };
 }
 
-// packages/core/dist/transcript-scanner.js
+// ../core/dist/transcript-scanner.js
 import { createHash } from "node:crypto";
 import fs6 from "node:fs";
 import path6 from "node:path";
@@ -7543,7 +7543,7 @@ async function scanBrainDirectoryIncremental(params) {
   };
 }
 
-// packages/core/dist/account-guard.js
+// ../core/dist/account-guard.js
 import { spawnSync as spawnSync2 } from "node:child_process";
 import fs7 from "node:fs";
 import path7 from "node:path";
@@ -7599,7 +7599,7 @@ async function checkWindowsAccountSwitchSafety(params) {
   };
 }
 
-// packages/core/dist/sync-client.js
+// ../core/dist/sync-client.js
 function buildApiUrl(baseUrl, apiPath) {
   const cleanBase = baseUrl.trim().replace(/\/+$/, "");
   const cleanPath = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
@@ -7940,7 +7940,7 @@ var FamilyHibernatingWsClient = class {
   }
 };
 
-// packages/core/dist/runtime.js
+// ../core/dist/runtime.js
 import { randomUUID as randomUUID2 } from "node:crypto";
 import fs8 from "node:fs";
 import os4 from "node:os";
@@ -8468,7 +8468,7 @@ async function runDetachedSync(opts) {
   }
 }
 
-// packages/core/src/pricing-catalog.ts
+// ../core/src/pricing-catalog.ts
 var MAX_SAFE_BIG2 = BigInt(Number.MAX_SAFE_INTEGER);
 function classifyModelBucketGroup2(rawModel) {
   const norm = (rawModel ?? "").trim().toLowerCase();
@@ -8491,7 +8491,7 @@ function defaultFiveHourBucketForGroup2(group) {
   }
 }
 
-// packages/core/src/quota-engine.ts
+// ../core/src/quota-engine.ts
 var PPM_SCALE2 = 1e6;
 var SEVEN_DAYS_MS2 = 7 * 24 * 60 * 60 * 1e3;
 function sanitizeBucketId2(rawId) {
@@ -8755,7 +8755,7 @@ function evaluateTurnGuardrail(params) {
   };
 }
 
-// packages/core/src/win32-fs-safe.ts
+// ../core/src/win32-fs-safe.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
 import fs9 from "node:fs";
 import fsp2 from "node:fs/promises";
@@ -8885,7 +8885,7 @@ function resolveSafeNodeExecutable(options) {
   return process.platform === "win32" ? "node.exe" : "node";
 }
 
-// packages/hooks/src/hook-runner.ts
+// src/hook-runner.ts
 import { spawn as spawn2 } from "node:child_process";
 import fs10 from "node:fs";
 import fsp3 from "node:fs/promises";
@@ -8899,6 +8899,13 @@ var SESSION_WARMUP_STALE_MS = 6e4;
 var POST_INVOCATION_REFRESH_STALE_MS = 3e4;
 var RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 var ECONOMY_STEERING_PROMPT = "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
+function defaultPassThroughOutput(eventName) {
+  const normalized = typeof eventName === "string" ? eventName.trim() : "";
+  if (normalized === "PreToolUse" || normalized === "Stop") {
+    return { decision: "allow" };
+  }
+  return {};
+}
 function resolveHookPluginDataDir(env = process.env) {
   const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
   for (const c of candidates) {
@@ -9413,17 +9420,17 @@ function handlePreInvocation(params) {
 function handlePreToolUse(params) {
   const { input, state, nowMs } = params;
   if (!state || state.mode === "personal_bypass") {
-    return {};
+    return { decision: "allow" };
   }
   const toolName = input.toolCall?.name;
   if (toolName !== "swarm" && toolName !== "invoke_subagent" && toolName !== "run_workflow") {
-    return {};
+    return { decision: "allow" };
   }
   const args = input.toolCall?.args && typeof input.toolCall.args === "object" && !Array.isArray(input.toolCall.args) ? input.toolCall.args : {};
   if (toolName === "swarm") {
     const action = typeof args.action === "string" ? args.action : "";
     if (action !== "add" && action !== "model") {
-      return {};
+      return { decision: "allow" };
     }
   }
   const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
@@ -9471,7 +9478,7 @@ function handlePreToolUse(params) {
       reason: `\u5F53\u524D\u5BB6\u5EAD ${targetBucketId} \u5B50\u9884\u7B97\u4EC5\u5269 ${remPct}%\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
     };
   }
-  return {};
+  return { decision: "allow" };
 }
 function handlePostInvocation(params) {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
@@ -9530,7 +9537,7 @@ function handleStop(params) {
       onSpawnDetached
     );
   }
-  return {};
+  return { decision: "allow" };
 }
 async function executeHookEvent(options) {
   const env = options.env ?? process.env;
@@ -9540,9 +9547,11 @@ async function executeHookEvent(options) {
   const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
   const stateFilePath = path10.join(pluginDataDir, "quota-state.json");
   const reader = options.readStateFileAsync ?? ((p) => defaultReadStateFileAsync(p, env));
+  const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
+  const failOpenPayload = defaultPassThroughOutput(initialEventName);
   let timerHandle;
   const timeoutFallback = new Promise((resolve) => {
-    timerHandle = setTimeout(() => resolve({}), timeoutMs);
+    timerHandle = setTimeout(() => resolve(failOpenPayload), timeoutMs);
     timerHandle.unref?.();
   });
   const evaluationTask = (async () => {
@@ -9592,13 +9601,13 @@ async function executeHookEvent(options) {
           onSpawnDetached: options.onSpawnDetached
         });
       default:
-        return {};
+        return defaultPassThroughOutput(eventName);
     }
-  })().catch(() => ({}));
+  })().catch(() => failOpenPayload);
   try {
     return await Promise.race([evaluationTask, timeoutFallback]);
   } catch {
-    return {};
+    return failOpenPayload;
   } finally {
     if (timerHandle !== void 0) {
       clearTimeout(timerHandle);
@@ -9637,15 +9646,17 @@ function readStdinWithLimit(maxBytes) {
   });
 }
 async function runCliMain() {
+  const cliEventArg = (process.argv[2] ?? "").trim();
+  let currentEventName = cliEventArg;
   let finalized = false;
   const finishAndExitZero = (payload) => {
     if (!finalized) {
       finalized = true;
-      let serialized = "{}";
+      const effectivePayload = payload ?? defaultPassThroughOutput(currentEventName);
+      let serialized = JSON.stringify(defaultPassThroughOutput(currentEventName));
       try {
-        serialized = JSON.stringify(payload ?? {});
+        serialized = JSON.stringify(effectivePayload);
       } catch {
-        serialized = "{}";
       }
       try {
         process.stdout.write(`${serialized}
@@ -9655,14 +9666,13 @@ async function runCliMain() {
     }
     process.exit(0);
   };
-  process.on("uncaughtException", () => finishAndExitZero({}));
-  process.on("unhandledRejection", () => finishAndExitZero({}));
+  process.on("uncaughtException", () => finishAndExitZero());
+  process.on("unhandledRejection", () => finishAndExitZero());
   const hardDeadline = setTimeout(() => {
-    finishAndExitZero({});
+    finishAndExitZero();
   }, HOOK_INTERNAL_TIMEOUT_MS);
   hardDeadline.unref?.();
   try {
-    const cliEventArg = process.argv[2] ?? "";
     const rawStdin = await readStdinWithLimit(MAX_STDIN_BYTES);
     let parsedInput = {};
     if (rawStdin.trim().length > 0) {
@@ -9670,21 +9680,24 @@ async function runCliMain() {
         const candidate = JSON.parse(rawStdin);
         if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
           parsedInput = candidate;
+          if (!currentEventName && typeof parsedInput.hookEventName === "string") {
+            currentEventName = parsedInput.hookEventName.trim();
+          }
         }
       } catch {
         clearTimeout(hardDeadline);
-        finishAndExitZero({});
+        finishAndExitZero();
       }
     }
     const result = await executeHookEvent({
-      eventName: cliEventArg || parsedInput.hookEventName || "",
+      eventName: currentEventName,
       input: parsedInput
     });
     clearTimeout(hardDeadline);
     finishAndExitZero(result);
   } catch {
     clearTimeout(hardDeadline);
-    finishAndExitZero({});
+    finishAndExitZero();
   }
 }
 var isDirectCliExecution = (() => {
@@ -9706,7 +9719,7 @@ if (isDirectCliExecution) {
   void runCliMain();
 }
 
-// packages/hooks/src/sync-detached.ts
+// src/sync-detached.ts
 var WORKER_MAX_LIFETIME_MS = 25e3;
 var LS_RPC_TIMEOUT_MS = 350;
 function isProcessAlive(pid) {

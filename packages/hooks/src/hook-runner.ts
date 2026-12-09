@@ -132,6 +132,22 @@ interface ConversationNotifiedRecord {
 type NotifiedStoreMap = Record<string, ConversationNotifiedRecord>;
 
 /**
+ * Returns the strict fail-open / pass-through ProtoJSON payload for a given hook event.
+ * Per `hooks.md` (§1 line 221 & §6 line 464), `PreToolUse` and `Stop` require an explicit
+ * non-empty `decision` string (`"allow"`), whereas `SessionStart`, `PreInvocation`, and
+ * `PostInvocation` accept `{}`.
+ */
+export function defaultPassThroughOutput(
+  eventName: string | null | undefined,
+): HookProtoJsonOutput {
+  const normalized = typeof eventName === "string" ? eventName.trim() : "";
+  if (normalized === "PreToolUse" || normalized === "Stop") {
+    return { decision: "allow" };
+  }
+  return {};
+}
+
+/**
  * Resolves `${PLUGIN_DATA}` directory consistently across Hook, MCP Server, and Sidecar environments.
  */
 export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -849,7 +865,7 @@ function handlePreToolUse(params: {
 }): HookProtoJsonOutput {
   const { input, state, nowMs } = params;
   if (!state || state.mode === "personal_bypass") {
-    return {};
+    return { decision: "allow" };
   }
 
   const toolName = input.toolCall?.name;
@@ -858,7 +874,7 @@ function handlePreToolUse(params: {
     toolName !== "invoke_subagent" &&
     toolName !== "run_workflow"
   ) {
-    return {};
+    return { decision: "allow" };
   }
 
   const args =
@@ -872,7 +888,7 @@ function handlePreToolUse(params: {
   if (toolName === "swarm") {
     const action = typeof args.action === "string" ? args.action : "";
     if (action !== "add" && action !== "model") {
-      return {};
+      return { decision: "allow" };
     }
   }
 
@@ -951,7 +967,7 @@ function handlePreToolUse(params: {
     };
   }
 
-  return {};
+  return { decision: "allow" };
 }
 
 function handlePostInvocation(params: {
@@ -1045,8 +1061,8 @@ function handleStop(params: {
     );
   }
 
-  // Stop hook NEVER blocks IDE idle transition
-  return {};
+  // Stop hook NEVER blocks IDE idle transition (`hooks.md` §6: any non-"continue" decision allows stop)
+  return { decision: "allow" };
 }
 
 /**
@@ -1064,10 +1080,12 @@ export async function executeHookEvent(
   const stateFilePath = path.join(pluginDataDir, "quota-state.json");
   const reader =
     options.readStateFileAsync ?? ((p: string) => defaultReadStateFileAsync(p, env));
+  const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
+  const failOpenPayload = defaultPassThroughOutput(initialEventName);
 
   let timerHandle: ReturnType<typeof setTimeout> | undefined;
   const timeoutFallback = new Promise<HookProtoJsonOutput>((resolve) => {
-    timerHandle = setTimeout(() => resolve({}), timeoutMs);
+    timerHandle = setTimeout(() => resolve(failOpenPayload), timeoutMs);
     timerHandle.unref?.();
   });
 
@@ -1119,14 +1137,14 @@ export async function executeHookEvent(
           onSpawnDetached: options.onSpawnDetached,
         });
       default:
-        return {};
+        return defaultPassThroughOutput(eventName);
     }
-  })().catch((): HookProtoJsonOutput => ({}));
+  })().catch((): HookProtoJsonOutput => failOpenPayload);
 
   try {
     return await Promise.race([evaluationTask, timeoutFallback]);
   } catch {
-    return {};
+    return failOpenPayload;
   } finally {
     if (timerHandle !== undefined) {
       clearTimeout(timerHandle);
@@ -1168,15 +1186,19 @@ function readStdinWithLimit(maxBytes: number): Promise<string> {
 }
 
 async function runCliMain(): Promise<void> {
+  const cliEventArg = (process.argv[2] ?? "").trim();
+  let currentEventName = cliEventArg;
   let finalized = false;
-  const finishAndExitZero = (payload: HookProtoJsonOutput): never => {
+
+  const finishAndExitZero = (payload?: HookProtoJsonOutput): never => {
     if (!finalized) {
       finalized = true;
-      let serialized = "{}";
+      const effectivePayload = payload ?? defaultPassThroughOutput(currentEventName);
+      let serialized = JSON.stringify(defaultPassThroughOutput(currentEventName));
       try {
-        serialized = JSON.stringify(payload ?? {});
+        serialized = JSON.stringify(effectivePayload);
       } catch {
-        serialized = "{}";
+        // Keep safe event-aware pass-through fallback
       }
       try {
         process.stdout.write(`${serialized}\n`);
@@ -1187,17 +1209,16 @@ async function runCliMain(): Promise<void> {
     process.exit(0);
   };
 
-  process.on("uncaughtException", () => finishAndExitZero({}));
-  process.on("unhandledRejection", () => finishAndExitZero({}));
+  process.on("uncaughtException", () => finishAndExitZero());
+  process.on("unhandledRejection", () => finishAndExitZero());
 
   // Hard 120ms process-level safety timer (`<150ms` total budget guarantee)
   const hardDeadline = setTimeout(() => {
-    finishAndExitZero({});
+    finishAndExitZero();
   }, HOOK_INTERNAL_TIMEOUT_MS);
   hardDeadline.unref?.();
 
   try {
-    const cliEventArg = process.argv[2] ?? "";
     const rawStdin = await readStdinWithLimit(MAX_STDIN_BYTES);
     let parsedInput: HookStdinPayload = {};
     if (rawStdin.trim().length > 0) {
@@ -1205,23 +1226,26 @@ async function runCliMain(): Promise<void> {
         const candidate = JSON.parse(rawStdin) as unknown;
         if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
           parsedInput = candidate as HookStdinPayload;
+          if (!currentEventName && typeof parsedInput.hookEventName === "string") {
+            currentEventName = parsedInput.hookEventName.trim();
+          }
         }
       } catch {
-        // Corrupt stdin -> Fail-Open empty object
+        // Corrupt stdin -> Fail-Open event-aware pass-through object
         clearTimeout(hardDeadline);
-        finishAndExitZero({});
+        finishAndExitZero();
       }
     }
 
     const result = await executeHookEvent({
-      eventName: cliEventArg || parsedInput.hookEventName || "",
+      eventName: currentEventName,
       input: parsedInput,
     });
     clearTimeout(hardDeadline);
     finishAndExitZero(result);
   } catch {
     clearTimeout(hardDeadline);
-    finishAndExitZero({});
+    finishAndExitZero();
   }
 }
 

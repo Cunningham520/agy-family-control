@@ -178,7 +178,7 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
   assert.equal(corruptRes.stderr.trim(), "", `Expected zero stderr warnings, got: ${corruptRes.stderr}`);
   assert.deepEqual(JSON.parse(corruptRes.stdout.trim()), {});
 
-  // 2. Malformed stdin JSON -> exit 0 + `{}`
+  // 2. Malformed stdin JSON -> exit 0 + `{}` on PreInvocation, and `{"decision":"allow"}` on PreToolUse & Stop!
   const badStdinRes = spawnSync(
     process.execPath,
     [BUNDLED_HOOK_RUNNER, "PreInvocation"],
@@ -192,6 +192,45 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
   );
   assert.equal(badStdinRes.status, 0);
   assert.deepEqual(JSON.parse(badStdinRes.stdout.trim()), {});
+
+  for (const requiredDecisionEvent of ["PreToolUse", "Stop"] as const) {
+    const corruptDecisionCli = spawnSync(
+      process.execPath,
+      [BUNDLED_HOOK_RUNNER, requiredDecisionEvent],
+      {
+        input: "{malformed-stdin",
+        encoding: "utf8",
+        shell: false,
+        windowsHide: true,
+        env: { ...process.env, PLUGIN_DATA: dataDir, AGY_FC_DISABLE_DETACHED_SPAWN: "1" },
+      },
+    );
+    assert.equal(corruptDecisionCli.status, 0);
+    assert.deepEqual(
+      JSON.parse(corruptDecisionCli.stdout.trim()),
+      { decision: "allow" },
+      `${requiredDecisionEvent} must NEVER emit empty {} (must emit explicit decision: "allow")`,
+    );
+
+    const hungDecisionOut = await executeHookEvent({
+      eventName: requiredDecisionEvent,
+      input: {
+        conversationId: "11111111-2222-4333-8444-555555555555",
+        toolCall: { id: "t1", name: "swarm", args: { action: "status" } },
+      },
+      pluginDataDir: dataDir,
+      timeoutMs: HOOK_INTERNAL_TIMEOUT_MS,
+      readStateFileAsync: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return JSON.stringify(buildSnapshot());
+      },
+    });
+    assert.deepEqual(
+      hungDecisionOut,
+      { decision: "allow" },
+      `${requiredDecisionEvent} 120ms timeout fail-open must emit explicit decision: "allow"`,
+    );
+  }
 
   // 3. Simulated 500ms hung disk read -> internal 120ms deadline trips in < 150ms!
   const t0 = performance.now();
@@ -678,7 +717,7 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) `overwrite` auto-downgra
     },
   });
 
-  // Read-only swarm `status` call must pass through untouched
+  // Read-only swarm `status` call, missing state, corrupt state, and personal_bypass MUST all emit explicit `decision: "allow"`
   const statusOut = await executeHookEvent({
     eventName: "PreToolUse",
     input: {
@@ -693,7 +732,36 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) `overwrite` auto-downgra
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
   });
-  assert.deepEqual(statusOut, {});
+  assert.deepEqual(statusOut, { decision: "allow" });
+
+  const missingStateToolOut = await executeHookEvent({
+    eventName: "PreToolUse",
+    input: {
+      conversationId: "44444444-5555-4666-8777-888888888881",
+      stepIdx: 14,
+      toolCall: { id: "toolu_missing", name: "swarm", args: { action: "add", name: "w" } },
+    },
+    pluginDataDir: path.join(dataDir, "nonexistent-dir"),
+    nowMs: NOW_MS,
+  });
+  assert.deepEqual(missingStateToolOut, { decision: "allow" });
+
+  fs.writeFileSync(
+    path.join(dataDir, "quota-state.json"),
+    JSON.stringify(buildSnapshot({ mode: "personal_bypass" })),
+    "utf8",
+  );
+  const bypassToolOut = await executeHookEvent({
+    eventName: "PreToolUse",
+    input: {
+      conversationId: "44444444-5555-4666-8777-888888888881",
+      stepIdx: 15,
+      toolCall: { id: "toolu_bypass", name: "invoke_subagent", args: { name: "helper" } },
+    },
+    pluginDataDir: dataDir,
+    nowMs: NOW_MS,
+  });
+  assert.deepEqual(bypassToolOut, { decision: "allow" });
 
   // 2. High-risk fan-out `decision: "ask"` when remaining budget is 22% (above 15% auto-downgrade threshold, below 25% fan-out warning)
   fs.writeFileSync(
@@ -829,7 +897,7 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
   assertStrictProtoJsonKeys(postRunaway);
   assert.equal(postRunaway.terminationBehavior, "terminate");
 
-  // 3. Stop hook: spawns detached sync ONLY when `fullyIdle === true` and NOT `personal_bypass`
+  // 3. Stop hook: ALWAYS emits `decision: "allow"` and spawns detached sync ONLY when `fullyIdle === true` and NOT `personal_bypass`
   spawned.length = 0;
   const stopBusy = await executeHookEvent({
     eventName: "Stop",
@@ -842,7 +910,7 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
     nowMs: NOW_MS,
     onSpawnDetached: (req) => spawned.push(req),
   });
-  assert.deepEqual(stopBusy, {});
+  assert.deepEqual(stopBusy, { decision: "allow" });
   assert.equal(spawned.length, 0);
 
   const stopIdle = await executeHookEvent({
@@ -856,7 +924,7 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
     nowMs: NOW_MS,
     onSpawnDetached: (req) => spawned.push(req),
   });
-  assert.deepEqual(stopIdle, {});
+  assert.deepEqual(stopIdle, { decision: "allow" });
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0]?.reason, "stop_idle");
 

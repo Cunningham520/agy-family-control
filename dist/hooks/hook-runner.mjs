@@ -1,4 +1,4 @@
-// packages/hooks/src/hook-runner.ts
+// src/hook-runner.ts
 import { spawn } from "node:child_process";
 import fs2 from "node:fs";
 import fsp2 from "node:fs/promises";
@@ -6,7 +6,7 @@ import os from "node:os";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
 
-// packages/core/src/pricing-catalog.ts
+// ../core/src/pricing-catalog.ts
 var MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 function classifyModelBucketGroup(rawModel) {
   const norm = (rawModel ?? "").trim().toLowerCase();
@@ -29,7 +29,7 @@ function defaultFiveHourBucketForGroup(group) {
   }
 }
 
-// packages/core/src/quota-engine.ts
+// ../core/src/quota-engine.ts
 var PPM_SCALE = 1e6;
 var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
 function computeEffectiveMemberBudget(params) {
@@ -246,7 +246,7 @@ function evaluateTurnGuardrail(params) {
   };
 }
 
-// packages/core/src/win32-fs-safe.ts
+// ../core/src/win32-fs-safe.ts
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -376,7 +376,7 @@ function resolveSafeNodeExecutable(options) {
   return process.platform === "win32" ? "node.exe" : "node";
 }
 
-// packages/hooks/src/hook-runner.ts
+// src/hook-runner.ts
 var HOOK_INTERNAL_TIMEOUT_MS = 120;
 var MAX_STATE_FILE_BYTES = 64 * 1024;
 var MAX_STDIN_BYTES = 256 * 1024;
@@ -384,6 +384,13 @@ var SESSION_WARMUP_STALE_MS = 6e4;
 var POST_INVOCATION_REFRESH_STALE_MS = 3e4;
 var RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 var ECONOMY_STEERING_PROMPT = "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
+function defaultPassThroughOutput(eventName) {
+  const normalized = typeof eventName === "string" ? eventName.trim() : "";
+  if (normalized === "PreToolUse" || normalized === "Stop") {
+    return { decision: "allow" };
+  }
+  return {};
+}
 function resolveHookPluginDataDir(env = process.env) {
   const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
   for (const c of candidates) {
@@ -898,17 +905,17 @@ function handlePreInvocation(params) {
 function handlePreToolUse(params) {
   const { input, state, nowMs } = params;
   if (!state || state.mode === "personal_bypass") {
-    return {};
+    return { decision: "allow" };
   }
   const toolName = input.toolCall?.name;
   if (toolName !== "swarm" && toolName !== "invoke_subagent" && toolName !== "run_workflow") {
-    return {};
+    return { decision: "allow" };
   }
   const args = input.toolCall?.args && typeof input.toolCall.args === "object" && !Array.isArray(input.toolCall.args) ? input.toolCall.args : {};
   if (toolName === "swarm") {
     const action = typeof args.action === "string" ? args.action : "";
     if (action !== "add" && action !== "model") {
-      return {};
+      return { decision: "allow" };
     }
   }
   const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
@@ -956,7 +963,7 @@ function handlePreToolUse(params) {
       reason: `\u5F53\u524D\u5BB6\u5EAD ${targetBucketId} \u5B50\u9884\u7B97\u4EC5\u5269 ${remPct}%\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
     };
   }
-  return {};
+  return { decision: "allow" };
 }
 function handlePostInvocation(params) {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
@@ -1015,7 +1022,7 @@ function handleStop(params) {
       onSpawnDetached
     );
   }
-  return {};
+  return { decision: "allow" };
 }
 async function executeHookEvent(options) {
   const env = options.env ?? process.env;
@@ -1025,9 +1032,11 @@ async function executeHookEvent(options) {
   const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
   const stateFilePath = path2.join(pluginDataDir, "quota-state.json");
   const reader = options.readStateFileAsync ?? ((p) => defaultReadStateFileAsync(p, env));
+  const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
+  const failOpenPayload = defaultPassThroughOutput(initialEventName);
   let timerHandle;
   const timeoutFallback = new Promise((resolve) => {
-    timerHandle = setTimeout(() => resolve({}), timeoutMs);
+    timerHandle = setTimeout(() => resolve(failOpenPayload), timeoutMs);
     timerHandle.unref?.();
   });
   const evaluationTask = (async () => {
@@ -1077,13 +1086,13 @@ async function executeHookEvent(options) {
           onSpawnDetached: options.onSpawnDetached
         });
       default:
-        return {};
+        return defaultPassThroughOutput(eventName);
     }
-  })().catch(() => ({}));
+  })().catch(() => failOpenPayload);
   try {
     return await Promise.race([evaluationTask, timeoutFallback]);
   } catch {
-    return {};
+    return failOpenPayload;
   } finally {
     if (timerHandle !== void 0) {
       clearTimeout(timerHandle);
@@ -1122,15 +1131,17 @@ function readStdinWithLimit(maxBytes) {
   });
 }
 async function runCliMain() {
+  const cliEventArg = (process.argv[2] ?? "").trim();
+  let currentEventName = cliEventArg;
   let finalized = false;
   const finishAndExitZero = (payload) => {
     if (!finalized) {
       finalized = true;
-      let serialized = "{}";
+      const effectivePayload = payload ?? defaultPassThroughOutput(currentEventName);
+      let serialized = JSON.stringify(defaultPassThroughOutput(currentEventName));
       try {
-        serialized = JSON.stringify(payload ?? {});
+        serialized = JSON.stringify(effectivePayload);
       } catch {
-        serialized = "{}";
       }
       try {
         process.stdout.write(`${serialized}
@@ -1140,14 +1151,13 @@ async function runCliMain() {
     }
     process.exit(0);
   };
-  process.on("uncaughtException", () => finishAndExitZero({}));
-  process.on("unhandledRejection", () => finishAndExitZero({}));
+  process.on("uncaughtException", () => finishAndExitZero());
+  process.on("unhandledRejection", () => finishAndExitZero());
   const hardDeadline = setTimeout(() => {
-    finishAndExitZero({});
+    finishAndExitZero();
   }, HOOK_INTERNAL_TIMEOUT_MS);
   hardDeadline.unref?.();
   try {
-    const cliEventArg = process.argv[2] ?? "";
     const rawStdin = await readStdinWithLimit(MAX_STDIN_BYTES);
     let parsedInput = {};
     if (rawStdin.trim().length > 0) {
@@ -1155,21 +1165,24 @@ async function runCliMain() {
         const candidate = JSON.parse(rawStdin);
         if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
           parsedInput = candidate;
+          if (!currentEventName && typeof parsedInput.hookEventName === "string") {
+            currentEventName = parsedInput.hookEventName.trim();
+          }
         }
       } catch {
         clearTimeout(hardDeadline);
-        finishAndExitZero({});
+        finishAndExitZero();
       }
     }
     const result = await executeHookEvent({
-      eventName: cliEventArg || parsedInput.hookEventName || "",
+      eventName: currentEventName,
       input: parsedInput
     });
     clearTimeout(hardDeadline);
     finishAndExitZero(result);
   } catch {
     clearTimeout(hardDeadline);
-    finishAndExitZero({});
+    finishAndExitZero();
   }
 }
 var isDirectCliExecution = (() => {
@@ -1192,6 +1205,7 @@ if (isDirectCliExecution) {
 }
 export {
   HOOK_INTERNAL_TIMEOUT_MS,
+  defaultPassThroughOutput,
   executeHookEvent,
   parseQuotaStateSnapshotFast,
   resolveHookPluginDataDir,
