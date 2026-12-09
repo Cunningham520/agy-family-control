@@ -2,25 +2,45 @@ import { formatBucketTitle, isFlowBucket } from "./bucket-labels.ts";
 import {
   classifyModelBucketGroup,
   defaultFiveHourBucketForGroup,
+  defaultWeeklyBucketForGroup,
+  resolveEffectiveContextWindow,
 } from "./pricing-catalog.ts";
 import type {
   ActiveLease,
+  BucketBurnRateSummary,
+  GeminiFallbackHint,
   LocalQuotaBucketState,
   MemberBucketBudgetView,
+  QuietHoursConfig,
   QuotaAlertTierId,
   QuotaStateSnapshot,
+  SpikeAlertState,
+  UiLocale,
 } from "./schemas.ts";
 
 export const PPM_SCALE = 1_000_000;
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+export const HARD_LOCK_CLOCK_GRACE_MS = 5 * 60 * 1000; // 5m grace so fast local clocks never unlock hard locks before fresh RPC
 
 // ============================================================================
-// 0. 6-Tier Multi-Color Antigravity Quota Alert Scale (Unified Across All UIs)
+// 0. Unified 6-Tier Quota Alert Single Source of Truth (v0.4.0)
+// Thresholds (usedPct): L1 <50, L2 50-69, L3 70-84, L4 85-94, L5 95-99, L6 >=100
 // ============================================================================
+
+export const QUOTA_TIER_THRESHOLDS = Object.freeze({
+  L1_MAX_EXCLUSIVE: 50,
+  L2_MIN: 50,
+  L3_MIN: 70,
+  L4_MIN: 85,
+  L5_MIN: 95,
+  L6_MIN: 100,
+} as const);
 
 export interface QuotaAlertTierInfo {
   readonly tier: QuotaAlertTierId;
   readonly levelNum: 1 | 2 | 3 | 4 | 5 | 6;
+  readonly minUsedPct: number;
+  readonly maxUsedPct: number | null;
   readonly colorHex: string;
   readonly bgTint: string;
   readonly emoji: string;
@@ -28,56 +48,68 @@ export interface QuotaAlertTierInfo {
   readonly labelEn: string;
   readonly shortHintZh: string;
   readonly shortHintEn: string;
+  /** True when official remaining <= 1% (10,000 PPM) or unexpected Prompt Credits drop occurred. */
+  readonly creditHardLockActive?: boolean;
 }
 
 export const QUOTA_ALERT_TIERS: Readonly<Record<QuotaAlertTierId, QuotaAlertTierInfo>> = {
   L1_ABUNDANT: {
     tier: "L1_ABUNDANT",
     levelNum: 1,
+    minUsedPct: 0,
+    maxUsedPct: 49,
     colorHex: "#10B981",
     bgTint: "rgba(16, 185, 129, 0.14)",
     emoji: "🟢",
     labelZh: "充裕",
-    labelEn: "Abundant",
+    labelEn: "Plenty",
     shortHintZh: "额度充裕，放心使用",
     shortHintEn: "Plenty of quota available",
   },
   L2_STEADY: {
     tier: "L2_STEADY",
     levelNum: 2,
+    minUsedPct: 50,
+    maxUsedPct: 69,
     colorHex: "#0EA5E9",
     bgTint: "rgba(14, 165, 233, 0.14)",
     emoji: "🔵",
-    labelZh: "平稳",
-    labelEn: "Steady",
-    shortHintZh: "节奏平稳，正常推进",
-    shortHintEn: "Steady healthy pace",
+    labelZh: "正常",
+    labelEn: "Normal",
+    shortHintZh: "节奏正常，平稳推进",
+    shortHintEn: "Normal healthy pace",
   },
   L3_NOTICE: {
     tier: "L3_NOTICE",
     levelNum: 3,
+    minUsedPct: 70,
+    maxUsedPct: 84,
     colorHex: "#EAB308",
     bgTint: "rgba(234, 179, 8, 0.16)",
     emoji: "🟡",
-    labelZh: "留意",
+    labelZh: "注意",
     labelEn: "Notice",
-    shortHintZh: "已过半程，留意长任务与并发",
-    shortHintEn: "Past midpoint; watch concurrency",
+    shortHintZh: "已用过七成，注意长任务与并发",
+    shortHintEn: "Over 70% used; watch concurrency",
   },
   L4_WARNING: {
     tier: "L4_WARNING",
     levelNum: 4,
+    minUsedPct: 85,
+    maxUsedPct: 94,
     colorHex: "#F97316",
     bgTint: "rgba(249, 115, 22, 0.16)",
     emoji: "🟠",
-    labelZh: "警戒",
+    labelZh: "预警",
     labelEn: "Warning",
-    shortHintZh: "进入警戒区，建议错峰或精简调用",
+    shortHintZh: "进入预警区，建议错峰或精简调用",
     shortHintEn: "Approaching limit; pace carefully",
   },
   L5_CRITICAL: {
     tier: "L5_CRITICAL",
     levelNum: 5,
+    minUsedPct: 95,
+    maxUsedPct: 99,
     colorHex: "#EF4444",
     bgTint: "rgba(239, 68, 68, 0.18)",
     emoji: "🔴",
@@ -89,10 +121,12 @@ export const QUOTA_ALERT_TIERS: Readonly<Record<QuotaAlertTierId, QuotaAlertTier
   L6_LOCKED: {
     tier: "L6_LOCKED",
     levelNum: 6,
+    minUsedPct: 100,
+    maxUsedPct: null,
     colorHex: "#BE123C",
     bgTint: "rgba(190, 18, 60, 0.22)",
     emoji: "🟣",
-    labelZh: "触顶锁定",
+    labelZh: "已锁定",
     labelEn: "Locked",
     shortHintZh: "已达限额，可申请家庭投票临时提额",
     shortHintEn: "Limit reached; request family override vote",
@@ -100,17 +134,42 @@ export const QUOTA_ALERT_TIERS: Readonly<Record<QuotaAlertTierId, QuotaAlertTier
 };
 
 /**
- * Classifies Antigravity quota usage into the 6-tier semantic color alert system.
- * Takes the tighter of `utilizationPpm` (personal limit used) and `1 - officialRemainingPpm` (pool used).
+ * Single Source of Truth spec exported for all downstream surfaces (`hooks`, `mcp-app`, `sidecars`, `web`).
+ */
+export const QUOTA_TIER_SPEC = Object.freeze({
+  version: "0.4.0",
+  thresholds: QUOTA_TIER_THRESHOLDS,
+  creditHardLockRemainingPpm: 10_000,
+  orderedTiers: Object.freeze([
+    QUOTA_ALERT_TIERS.L1_ABUNDANT,
+    QUOTA_ALERT_TIERS.L2_STEADY,
+    QUOTA_ALERT_TIERS.L3_NOTICE,
+    QUOTA_ALERT_TIERS.L4_WARNING,
+    QUOTA_ALERT_TIERS.L5_CRITICAL,
+    QUOTA_ALERT_TIERS.L6_LOCKED,
+  ] as const),
+  byId: QUOTA_ALERT_TIERS,
+});
+
+export function formatQuotaTierLabel(
+  tierId: QuotaAlertTierId,
+  locale: UiLocale = "zh-CN",
+): string {
+  const info = QUOTA_ALERT_TIERS[tierId];
+  return locale === "en" ? info.labelEn : info.labelZh;
+}
+
+/**
+ * Classifies Antigravity quota usage into the unified 6-tier alert scale (`50/70/85/95/100%`):
+ * - `remainingPpm <= 10_000` (1%) stays `L5_CRITICAL` unless `hardLocked === true` or `effectiveUsedPct >= 100`,
+ *   and always exposes `creditHardLockActive: boolean` so UIs can show the Zero-Credit-Burn protection badge.
  */
 export function classifyQuotaAlertTier(params: {
   utilizationPpm?: number | null;
   officialRemainingPpm?: number | null;
   hardLocked?: boolean;
-}): QuotaAlertTierInfo {
-  if (params.hardLocked) {
-    return QUOTA_ALERT_TIERS.L6_LOCKED;
-  }
+  promptCreditsUnexpectedDrop?: boolean;
+}): QuotaAlertTierInfo & { readonly creditHardLockActive: boolean } {
   const memberUsedPct =
     typeof params.utilizationPpm === "number" && Number.isFinite(params.utilizationPpm)
       ? Math.max(0, params.utilizationPpm / 10_000)
@@ -121,13 +180,31 @@ export function classifyQuotaAlertTier(params: {
       ? Math.max(0, (PPM_SCALE - params.officialRemainingPpm) / 10_000)
       : 0;
   const effectiveUsedPct = Math.max(memberUsedPct, poolUsedPct);
+  const creditHardLockActive =
+    Boolean(params.promptCreditsUnexpectedDrop) ||
+    (typeof params.officialRemainingPpm === "number" &&
+      Number.isFinite(params.officialRemainingPpm) &&
+      params.officialRemainingPpm <= 10_000);
 
-  if (effectiveUsedPct >= 100) return QUOTA_ALERT_TIERS.L6_LOCKED;
-  if (effectiveUsedPct >= 81) return QUOTA_ALERT_TIERS.L5_CRITICAL;
-  if (effectiveUsedPct >= 66) return QUOTA_ALERT_TIERS.L4_WARNING;
-  if (effectiveUsedPct >= 46) return QUOTA_ALERT_TIERS.L3_NOTICE;
-  if (effectiveUsedPct >= 21) return QUOTA_ALERT_TIERS.L2_STEADY;
-  return QUOTA_ALERT_TIERS.L1_ABUNDANT;
+  let base: QuotaAlertTierInfo;
+  if (params.hardLocked || effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L6_MIN) {
+    base = QUOTA_ALERT_TIERS.L6_LOCKED;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L5_MIN) {
+    base = QUOTA_ALERT_TIERS.L5_CRITICAL;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L4_MIN) {
+    base = QUOTA_ALERT_TIERS.L4_WARNING;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L3_MIN) {
+    base = QUOTA_ALERT_TIERS.L3_NOTICE;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L2_MIN) {
+    base = QUOTA_ALERT_TIERS.L2_STEADY;
+  } else {
+    base = QUOTA_ALERT_TIERS.L1_ABUNDANT;
+  }
+
+  return {
+    ...base,
+    creditHardLockActive,
+  };
 }
 
 // ============================================================================
@@ -374,6 +451,10 @@ export function weeklyPaceSummary(params: {
   remainingPpm: number;
   resetAtMs: number | null;
   nowMs?: number;
+  /** Optional recent 24h burn fraction (`0..1`) for EWMA-smoothed projection (`B-42`). */
+  recent24hBurnFraction?: number | null;
+  /** Optional weekday/weekend weight multiplier (e.g. 1.2 on workdays, 0.7 on weekends). */
+  weekdayWeight?: number | null;
 }): WeeklyPaceSummary {
   const nowMs = params.nowMs ?? Date.now();
   const remainingFraction = Math.min(
@@ -405,13 +486,28 @@ export function weeklyPaceSummary(params: {
     Math.max(0, (nowMs - cycleStartMs) / SEVEN_DAYS_MS),
   );
   const paceDeltaFraction = usedFraction - elapsedFraction;
+  const weight =
+    typeof params.weekdayWeight === "number" &&
+    Number.isFinite(params.weekdayWeight) &&
+    params.weekdayWeight > 0.2 &&
+    params.weekdayWeight < 3
+      ? params.weekdayWeight
+      : 1;
   const dailyBudgetFraction =
-    daysUntilReset > 0.05 ? remainingFraction / daysUntilReset : remainingFraction;
+    daysUntilReset > 0.05
+      ? Math.min(1, (remainingFraction / daysUntilReset) * weight)
+      : remainingFraction;
 
   const elapsedDays = elapsedFraction * 7;
-  const avgDailyBurn = elapsedDays > 0.05 ? usedFraction / elapsedDays : 0;
+  const fullCycleAvgDailyBurn = elapsedDays > 0.05 ? usedFraction / elapsedDays : 0;
+  const effectiveDailyBurn =
+    typeof params.recent24hBurnFraction === "number" &&
+    Number.isFinite(params.recent24hBurnFraction) &&
+    params.recent24hBurnFraction >= 0
+      ? fullCycleAvgDailyBurn * 0.4 + params.recent24hBurnFraction * 0.6
+      : fullCycleAvgDailyBurn;
   const projectedDaysLeft =
-    avgDailyBurn > 0.001 ? remainingFraction / avgDailyBurn : null;
+    effectiveDailyBurn > 0.001 ? remainingFraction / effectiveDailyBurn : null;
   const willExhaustEarly =
     projectedDaysLeft !== null && projectedDaysLeft < daysUntilReset - 0.5;
 
@@ -442,6 +538,194 @@ export function weeklyPaceSummary(params: {
 }
 
 // ============================================================================
+// 3.5 EWMA Burn-Rate / Runway ETA, Binding Bucket, Gemini Fallback & 10m Spike
+// ============================================================================
+
+export interface BurnRateSamplePoint {
+  readonly sampledAtMs: number;
+  readonly remainingPpm: number;
+  readonly resetAtMs: number | null;
+}
+
+/**
+ * Computes 15m/1h EWMA burn rate (`estBurnPpmPerMin`) and projected exhaustion timestamp (`Runway ETA`, `B-42`).
+ */
+export function computeBucketBurnRateEwma(params: {
+  bucketId: string;
+  samples: readonly BurnRateSamplePoint[];
+  currentRemainingPpm: number;
+  resetAtMs: number | null;
+  nowMs?: number;
+}): BucketBurnRateSummary {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowStartMs = nowMs - 60 * 60_000;
+  const recent = params.samples
+    .filter((s) => s.sampledAtMs >= windowStartMs && s.sampledAtMs <= nowMs)
+    .sort((a, b) => a.sampledAtMs - b.sampledAtMs);
+
+  let ewmaPpmPerMin = 0;
+  let validIntervals = 0;
+
+  for (let i = 1; i < recent.length; i++) {
+    const prev = recent[i - 1]!;
+    const curr = recent[i]!;
+    const dtMin = (curr.sampledAtMs - prev.sampledAtMs) / 60_000;
+    if (dtMin < 0.25) continue;
+    // Reset jump -> restart EWMA cleanly
+    if (curr.remainingPpm - prev.remainingPpm >= 100_000) {
+      ewmaPpmPerMin = 0;
+      validIntervals = 0;
+      continue;
+    }
+    const drop = Math.max(0, prev.remainingPpm - curr.remainingPpm);
+    const rate = drop / dtMin;
+    // Shorter decay alpha for recent 15m samples vs 15..60m samples
+    const ageMin = (nowMs - curr.sampledAtMs) / 60_000;
+    const alpha = ageMin <= 15 ? 0.55 : 0.3;
+    ewmaPpmPerMin =
+      validIntervals === 0 ? rate : alpha * rate + (1 - alpha) * ewmaPpmPerMin;
+    validIntervals += 1;
+  }
+
+  const roundedRate = Number(Math.max(0, ewmaPpmPerMin).toFixed(2));
+  const minutesToExhaust =
+    roundedRate >= 50
+      ? Number((Math.max(0, params.currentRemainingPpm) / roundedRate).toFixed(1))
+      : null;
+  const projectedExhaustAtMs =
+    minutesToExhaust !== null
+      ? Math.round(nowMs + minutesToExhaust * 60_000)
+      : null;
+  const willExhaustBeforeReset =
+    projectedExhaustAtMs !== null &&
+    params.resetAtMs !== null &&
+    params.resetAtMs > nowMs &&
+    projectedExhaustAtMs < params.resetAtMs;
+
+  return {
+    bucketId: params.bucketId,
+    estBurnPpmPerMin: roundedRate,
+    projectedExhaustAtMs,
+    minutesToExhaust,
+    willExhaustBeforeReset,
+    sampleCount: recent.length,
+  };
+}
+
+/**
+ * 10-minute rolling ΔPPM spike detector (`B-34`): detects runaway loops or prompt-cache collapse snowballs.
+ */
+export function detectShortWindowSpike(params: {
+  bucketId: string;
+  samples: readonly BurnRateSamplePoint[];
+  nowMs?: number;
+  windowMinutes?: number;
+  thresholdPpm?: number;
+}): SpikeAlertState | null {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowMinutes = Math.max(1, Math.min(60, params.windowMinutes ?? 10));
+  const thresholdPpm = params.thresholdPpm ?? 200_000; // >= 20% drop in 10 minutes
+  const cutoffMs = nowMs - windowMinutes * 60_000;
+  const inWindow = params.samples
+    .filter((s) => s.sampledAtMs >= cutoffMs && s.sampledAtMs <= nowMs)
+    .sort((a, b) => a.sampledAtMs - b.sampledAtMs);
+  if (inWindow.length < 2) {
+    return null;
+  }
+
+  let peakPpm = inWindow[0]!.remainingPpm;
+  let maxDropPpm = 0;
+  for (let i = 1; i < inWindow.length; i++) {
+    const curr = inWindow[i]!;
+    if (curr.remainingPpm - inWindow[i - 1]!.remainingPpm >= 100_000) {
+      // Window reset jump -> reset peak tracking
+      peakPpm = curr.remainingPpm;
+      continue;
+    }
+    if (curr.remainingPpm > peakPpm) {
+      peakPpm = curr.remainingPpm;
+    }
+    const drop = Math.max(0, peakPpm - curr.remainingPpm);
+    if (drop > maxDropPpm) {
+      maxDropPpm = drop;
+    }
+  }
+
+  if (maxDropPpm < thresholdPpm) {
+    return null;
+  }
+  return {
+    active: true,
+    bucketId: params.bucketId,
+    deltaPpm: Math.min(PPM_SCALE, Math.round(maxDropPpm)),
+    windowMinutes,
+    detectedAtMs: nowMs,
+  };
+}
+
+/**
+ * Identifies the true binding bottleneck bucket (5h vs weekly) and produces a pure advisory
+ * Gemini fallback hint when Claude/GPT 3P bucket is low (`<25%`) while Gemini is healthy (`>=60%`).
+ */
+export function computeBindingBucketAndFallbackHint(
+  buckets: readonly LocalQuotaBucketState[],
+  nowMs: number = Date.now(),
+): {
+  readonly bindingBucketId: string | null;
+  readonly geminiFallbackHint: GeminiFallbackHint | null;
+} {
+  const active = buckets.filter(
+    (b) => !isFlowBucket(b.bucketId) && !(b.resetAtMs !== null && b.resetAtMs + HARD_LOCK_CLOCK_GRACE_MS < nowMs && b.remainingPpm > 10_000),
+  );
+  if (active.length === 0) {
+    return { bindingBucketId: null, geminiFallbackHint: null };
+  }
+
+  // Binding bucket = lowest remainingPpm; tie-break weekly before 5h (longer lock pain!)
+  const sorted = [...active].sort((a, b) => {
+    if (a.remainingPpm !== b.remainingPpm) {
+      return a.remainingPpm - b.remainingPpm;
+    }
+    const aWeekly = a.window === "7d" || a.bucketId.includes("weekly") ? 0 : 1;
+    const bWeekly = b.window === "7d" || b.bucketId.includes("weekly") ? 0 : 1;
+    return aWeekly - bWeekly;
+  });
+  const bindingBucketId = sorted[0]?.bucketId ?? null;
+
+  const thirdPartyCandidates = active.filter(
+    (b) => b.bucketId.startsWith("3p"),
+  );
+  const geminiCandidates = active.filter(
+    (b) => b.bucketId.startsWith("gemini"),
+  );
+
+  let geminiFallbackHint: GeminiFallbackHint | null = null;
+  if (thirdPartyCandidates.length > 0 && geminiCandidates.length > 0) {
+    const tightest3p = [...thirdPartyCandidates].sort(
+      (a, b) => a.remainingPpm - b.remainingPpm,
+    )[0]!;
+    const tightestGemini = [...geminiCandidates].sort(
+      (a, b) => a.remainingPpm - b.remainingPpm,
+    )[0]!;
+    const tpPct = Number((tightest3p.remainingPpm / 10_000).toFixed(1));
+    const gemPct = Number((tightestGemini.remainingPpm / 10_000).toFixed(1));
+    if (tpPct < 25 && gemPct >= 60) {
+      geminiFallbackHint = {
+        recommended: true,
+        thirdPartyBucketId: tightest3p.bucketId,
+        geminiBucketId: tightestGemini.bucketId,
+        thirdPartyRemainingPct: tpPct,
+        geminiRemainingPct: gemPct,
+        reasonZh: `Claude/GPT 池（${tightest3p.bucketId}）仅剩 ${tpPct}%，而 Gemini 池仍余 ${gemPct}%，可手动切至 Gemini 模型继续工作（绝不自动降档）。`,
+        reasonEn: `Claude/GPT pool (${tightest3p.bucketId}) is low at ${tpPct}% while Gemini has ${gemPct}% left—you may switch manually to a Gemini model (never auto-downgraded).`,
+      };
+    }
+  }
+
+  return { bindingBucketId, geminiFallbackHint };
+}
+
+// ============================================================================
 // 4. 6-Choose-N Guaranteed Floor + Elastic Pool & `<20%` Freeze Calculator
 // ============================================================================
 
@@ -460,12 +744,15 @@ export function computeEffectiveMemberBudget(params: {
   myUsedPpm: number;
   poolOfficialRemainingPpm: number | null;
   elasticFreezeFloorPpm?: number;
+  /** Respect server-computed `elasticFrozen` flag alongside local floor threshold (`B-21`). */
+  serverElasticFrozen?: boolean;
 }): EffectiveBudgetCalculation {
   const freezeFloor = params.elasticFreezeFloorPpm ?? 200_000; // <20% freezes shared elastic borrowing
   const approvedExtra = Math.max(0, params.approvedExtraPpm ?? 0);
-  const elasticFrozen =
+  const localFrozen =
     params.poolOfficialRemainingPpm !== null &&
     params.poolOfficialRemainingPpm < freezeFloor;
+  const elasticFrozen = Boolean(params.serverElasticFrozen) || localFrozen;
 
   let baseCeiling: number;
   if (params.allocatedPpm <= 0) {
@@ -511,7 +798,9 @@ export type GuardrailReasonCode =
   | "PERSONAL_BYPASS"
   | "RESTRICTED_ZERO_QUOTA_ACCOUNT"
   | "ZERO_CREDIT_BURN_HARD_LOCK"
+  | "PROMPT_CREDITS_DROP_LOCK"
   | "HEAVY_TASK_LOW_QUOTA_PREFLIGHT"
+  | "QUIET_HOURS_CAP_REACHED"
   | "BUDGET_L3_NOTICE"
   | "BUDGET_80_ADVISORY"
   | "BUDGET_95_SPRINT"
@@ -521,19 +810,37 @@ export type GuardrailReasonCode =
 export interface TurnGuardrailDecision {
   readonly action: GuardrailAction;
   readonly reasonCode: GuardrailReasonCode;
-  readonly alertTier: QuotaAlertTierInfo;
+  readonly alertTier: QuotaAlertTierInfo & { readonly creditHardLockActive?: boolean };
   readonly targetBucketId: string;
+  /** True bottleneck bucket across 5h and weekly windows (`B-21`). */
+  readonly bindingBucketId: string;
+  readonly creditHardLockActive: boolean;
   readonly utilizationPpm: number;
   readonly officialRemainingPpm: number | null;
   readonly resetAtMs: number | null;
   readonly peerCollisionLeases: ActiveLease[];
   readonly contextBloatWarning: boolean;
-  /** Always `false` in v2.0: auto-downgrade is permanently removed; pure multi-tier usage alerts only. */
+  readonly geminiFallbackHint: GeminiFallbackHint | null;
+  /** Always `false` in v2.0+: auto-downgrade is permanently removed; pure multi-tier usage alerts only. */
   readonly shouldInjectEconomySteering: boolean;
   readonly userMessage: string | null;
 }
 
 const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
+
+function isWithinQuietHours(
+  quietHours: QuietHoursConfig | undefined,
+  nowMs: number,
+): boolean {
+  if (!quietHours?.enabled) return false;
+  const hour = new Date(nowMs).getHours();
+  if (quietHours.startHour === quietHours.endHour) return true;
+  if (quietHours.startHour < quietHours.endHour) {
+    return hour >= quietHours.startHour && hour < quietHours.endHour;
+  }
+  // Overnight wrap (e.g. 23:00 -> 08:00)
+  return hour >= quietHours.startHour || hour < quietHours.endHour;
+}
 
 function selectTargetBucketsForModel(
   state: QuotaStateSnapshot,
@@ -541,13 +848,14 @@ function selectTargetBucketsForModel(
 ): {
   fiveHourBucket: LocalQuotaBucketState | undefined;
   weeklyBucket: LocalQuotaBucketState | undefined;
-  memberBudget: MemberBucketBudgetView | undefined;
+  fiveHourMemberBudget: MemberBucketBudgetView | undefined;
+  weeklyMemberBudget: MemberBucketBudgetView | undefined;
   targetBucketId: string;
+  weeklyBucketId: string;
 } {
   const group = classifyModelBucketGroup(modelName);
   const preferred5hId = defaultFiveHourBucketForGroup(group);
-  const preferredWeeklyId =
-    group === "gemini" ? "gemini-weekly" : "3p-weekly";
+  const preferredWeeklyId = defaultWeeklyBucketForGroup(group);
 
   const fiveHourBucket =
     state.buckets.find((b) => b.bucketId === preferred5hId) ??
@@ -558,25 +866,60 @@ function selectTargetBucketsForModel(
       ? state.buckets.find((b) => b.bucketId === "3p-5h")
       : undefined);
 
-  const weeklyBucket = state.buckets.find(
-    (b) => b.bucketId === preferredWeeklyId,
-  );
+  const weeklyBucket =
+    state.buckets.find((b) => b.bucketId === preferredWeeklyId) ??
+    state.buckets.find(
+      (b) => b.bucketId.startsWith(group) && (b.window === "7d" || b.bucketId.includes("weekly")),
+    ) ??
+    (group === "argon"
+      ? state.buckets.find((b) => b.bucketId === "3p-weekly")
+      : undefined);
 
   const targetBucketId = fiveHourBucket?.bucketId ?? preferred5hId;
-  const memberBudget = state.myBucketBudgets.find(
+  const weeklyBucketId = weeklyBucket?.bucketId ?? preferredWeeklyId;
+  const fiveHourMemberBudget = state.myBucketBudgets.find(
     (mb) => mb.bucketId === targetBucketId,
   );
+  const weeklyMemberBudget = state.myBucketBudgets.find(
+    (mb) => mb.bucketId === weeklyBucketId,
+  );
 
-  return { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId };
+  return {
+    fiveHourBucket,
+    weeklyBucket,
+    fiveHourMemberBudget,
+    weeklyMemberBudget,
+    targetBucketId,
+    weeklyBucketId,
+  };
+}
+
+function isBucketStillEnforceable(
+  bucket: LocalQuotaBucketState | undefined,
+  snapshotUpdatedAtMs: number,
+  nowMs: number,
+): boolean {
+  if (!bucket) return false;
+  if (bucket.resetAtMs === null) return true;
+  if (bucket.resetAtMs > nowMs) return true;
+  // `B-21`: NEVER auto-unlock an exhausted hard-lock bucket solely because local PC clock passed `resetAtMs`!
+  // Hold enforcement until a fresh RPC after `resetAtMs` confirms reset OR past clock-skew grace window.
+  if (bucket.remainingPpm <= 10_000) {
+    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 10_000;
+    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS;
+    return !(rpcConfirmedAfterReset && pastGrace);
+  }
+  return false;
 }
 
 /**
- * Evaluates `PreInvocation` / `PostInvocation` quota guardrails in `<1ms` purely from local `QuotaStateSnapshot` (`docs/02` §2.4 & `docs/03` §2.2):
+ * Evaluates `PreInvocation` / `PostInvocation` quota guardrails in `<1ms` purely from local `QuotaStateSnapshot`:
  * - Enforces `PersonalBypass` silent pass-through
  * - Enforces `Restricted` 0-quota gentle 0-Token termination
- * - Enforces `Zero-Credit-Burn` Paid AI Credits anti-deduction hard lock (`remainingFraction <= 0.01`)
- * - Enforces `/goal` & `/swarm` low-quota preflight at `invocationNum === 0`
- * - Enforces 80% / 95% / 100% Turn-start soft gate & 105% runaway-loop fuse without breaking mid-turn file edits!
+ * - Enforces `Zero-Credit-Burn` hard lock on <=1% free pool OR unexpected `availablePromptCredits` drop (`B-22`)
+ * - Evaluates BOTH 5h AND weekly member budgets (`Math.max`), respecting `elasticFreezeFloorPpm` & server `elasticFrozen` (`B-21`)
+ * - Accounts for local `inFlightReservedPpm` & optional `quietHours` cap (`B-34`)
+ * - Exposes explicit `bindingBucketId` and non-intrusive `geminiFallbackHint`
  */
 export function evaluateTurnGuardrail(params: {
   state: QuotaStateSnapshot;
@@ -587,55 +930,73 @@ export function evaluateTurnGuardrail(params: {
 }): TurnGuardrailDecision {
   const { state, invocationNum } = params;
   const nowMs = params.nowMs ?? Date.now();
+  const snapshotQuotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
 
   if (state.mode === "personal_bypass") {
     return {
       action: "allow_silent_bypass",
       reasonCode: "PERSONAL_BYPASS",
-      alertTier: QUOTA_ALERT_TIERS.L1_ABUNDANT,
+      alertTier: { ...QUOTA_ALERT_TIERS.L1_ABUNDANT, creditHardLockActive: false },
       targetBucketId: "none",
+      bindingBucketId: "none",
+      creditHardLockActive: false,
       utilizationPpm: 0,
       officialRemainingPpm: null,
       resetAtMs: null,
       peerCollisionLeases: [],
       contextBloatWarning: false,
+      geminiFallbackHint: null,
       shouldInjectEconomySteering: false,
       userMessage: null,
     };
   }
 
-  const { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId } =
-    selectTargetBucketsForModel(state, params.modelName);
+  const {
+    fiveHourBucket,
+    weeklyBucket,
+    fiveHourMemberBudget,
+    weeklyMemberBudget,
+    targetBucketId,
+    weeklyBucketId,
+  } = selectTargetBucketsForModel(state, params.modelName);
   const locale = state.locale === "en" ? "en" : "zh-CN";
   const isEn = locale === "en";
-  const targetLabel = formatBucketTitle(targetBucketId, locale, "full");
 
-  const activeFiveHour =
-    fiveHourBucket &&
-    !(fiveHourBucket.resetAtMs !== null && fiveHourBucket.resetAtMs <= nowMs)
-      ? fiveHourBucket
-      : undefined;
-  const activeWeekly =
-    weeklyBucket &&
-    !(weeklyBucket.resetAtMs !== null && weeklyBucket.resetAtMs <= nowMs)
-      ? weeklyBucket
-      : undefined;
+  const activeFiveHour = isBucketStillEnforceable(
+    fiveHourBucket,
+    snapshotQuotaTs,
+    nowMs,
+  )
+    ? fiveHourBucket
+    : undefined;
+  const activeWeekly = isBucketStillEnforceable(
+    weeklyBucket,
+    snapshotQuotaTs,
+    nowMs,
+  )
+    ? weeklyBucket
+    : undefined;
 
-  const officialRemainingPpm = activeFiveHour?.remainingPpm ?? null;
-  const resetAtMs = activeFiveHour?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null;
+  const { geminiFallbackHint } = computeBindingBucketAndFallbackHint(
+    state.buckets,
+    nowMs,
+  );
 
+  // Exclude user's own other device leases (`isOwnOtherDevice`) from peer collision warnings (`B-27`)
   const peerCollisionLeases = state.peerActiveLeases.filter(
     (l) =>
-      l.bucketId === targetBucketId &&
+      !l.isOwnOtherDevice &&
+      (l.bucketId === targetBucketId || l.bucketId === weeklyBucketId) &&
       l.expiresAtMs > nowMs &&
       (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"),
   );
 
+  const ctxWindow = resolveEffectiveContextWindow(params.modelName);
   const contextBloatWarning =
-    (state.activeLocalContextTokens ?? 0) > 150_000 &&
+    (state.activeLocalContextTokens ?? 0) > ctxWindow.bloatThresholdTokens &&
     (state.activeLocalCacheHitRatio ?? 1) < 0.5;
 
-  // v2.0 NEVER auto-downgrades models or forces steering prompts — pure usage alerts only
+  // v2.0+ NEVER auto-downgrades models or forces steering prompts — pure usage alerts only
   const shouldInjectEconomySteering = false;
 
   // 1. Restricted 0-quota family account -> immediate 0-Token block
@@ -643,13 +1004,16 @@ export function evaluateTurnGuardrail(params: {
     return {
       action: "block_terminate",
       reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: false },
       targetBucketId,
+      bindingBucketId: targetBucketId,
+      creditHardLockActive: false,
       utilizationPpm: PPM_SCALE,
-      officialRemainingPpm,
-      resetAtMs,
+      officialRemainingPpm: activeFiveHour?.remainingPpm ?? null,
+      resetAtMs: activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? null,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
         ? "🟣 [Family Quota Guard · 0-Token Block] This shared family account does not have Antigravity access enabled (0 PPM). Use the compliant switch guide in the side panel to switch to your personal account (instant zero-network bypass), or ask your family owner to enable access."
@@ -657,31 +1021,52 @@ export function evaluateTurnGuardrail(params: {
     };
   }
 
-  // 2. Zero-Credit-Burn Antigravity Free Pool Anti-Deduction Hard Lock (`remainingFraction <= 0.01` = `<= 10,000 PPM`)
+  // 2a. Paid Prompt Credits Unexpected Drop Hard Lock (`B-22`)
+  if (state.zeroCreditBurnEnabled && state.promptCreditsUnexpectedDrop) {
+    const label = formatBucketTitle(targetBucketId, locale, "full");
+    return {
+      action: "block_terminate",
+      reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: true },
+      targetBucketId,
+      bindingBucketId: targetBucketId,
+      creditHardLockActive: true,
+      utilizationPpm: PPM_SCALE,
+      officialRemainingPpm: activeFiveHour?.remainingPpm ?? null,
+      resetAtMs: activeFiveHour?.resetAtMs ?? activeWeekly?.resetAtMs ?? null,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🟣 [Paid Prompt Credits Drop Lock · 0-Token Block] Detected an unexpected drop in shared Prompt Credits while using ${label}. Protection hard lock engaged immediately—verify AI Credit Overages is set to 'Never' before resuming.`
+        : `🟣 [付费 AI Credits 非预期扣减硬锁 · 0-Token 拦截] 检测到共享 Prompt Credits 余额发生非预期下跌（${label}）！已立即触发最高优硬锁防止继续扣费，请检查 Antigravity 的 AI Credit Overages 是否设为 Never 后再恢复。`,
+    };
+  }
+
+  // 2b. Zero-Credit-Burn Antigravity Free Pool Anti-Deduction Hard Lock (`remainingFraction <= 0.01` = `<= 10,000 PPM`)
   const fiveHourExhausted =
     activeFiveHour !== undefined && activeFiveHour.remainingPpm <= 10_000;
   const weeklyExhausted =
     activeWeekly !== undefined && activeWeekly.remainingPpm <= 10_000;
 
   if (state.zeroCreditBurnEnabled && (fiveHourExhausted || weeklyExhausted)) {
-    const exhaustedId = fiveHourExhausted
-      ? activeFiveHour!.bucketId
-      : activeWeekly!.bucketId;
+    const exhaustedBucket = weeklyExhausted ? activeWeekly! : activeFiveHour!;
+    const exhaustedId = exhaustedBucket.bucketId;
     const exhaustedLabel = formatBucketTitle(exhaustedId, locale, "full");
     return {
       action: "block_terminate",
       reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: true },
       targetBucketId: exhaustedId,
+      bindingBucketId: exhaustedId,
+      creditHardLockActive: true,
       utilizationPpm: PPM_SCALE,
-      officialRemainingPpm: fiveHourExhausted
-        ? activeFiveHour!.remainingPpm
-        : activeWeekly!.remainingPpm,
-      resetAtMs: fiveHourExhausted
-        ? activeFiveHour!.resetAtMs
-        : activeWeekly!.resetAtMs,
+      officialRemainingPpm: exhaustedBucket.remainingPpm,
+      resetAtMs: exhaustedBucket.resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
         ? `🟣 [Antigravity Free-Pool Guard · 0-Token Block] ${exhaustedLabel} has less than 1% remaining. Protection lock is engaged to prevent unintended extra credit burn. Wait for automatic reset or request a temporary override vote in the side panel.`
@@ -689,31 +1074,110 @@ export function evaluateTurnGuardrail(params: {
     };
   }
 
-  // Compute effective utilization (strictest of member sub-budget vs official pool usage)
-  let utilizationPpm =
-    officialRemainingPpm !== null ? PPM_SCALE - officialRemainingPpm : 0;
-  let hardBlockEnabled = true;
+  // Evaluate BOTH 5h and weekly official pools + member budgets (`Math.max`, `B-21`)
+  const inFlightReserve = Math.max(0, state.inFlightReservedPpm ?? 0);
+  const fiveHourOfficialUtil =
+    activeFiveHour !== undefined
+      ? PPM_SCALE - activeFiveHour.remainingPpm
+      : 0;
+  const weeklyOfficialUtil =
+    activeWeekly !== undefined
+      ? PPM_SCALE - activeWeekly.remainingPpm
+      : 0;
 
-  if (memberBudget && memberBudget.windowResetAtMs > nowMs) {
-    const eff = computeEffectiveMemberBudget({
-      allocatedPpm: memberBudget.allocatedPpm,
-      burstMaxPpm: memberBudget.burstMaxPpm,
-      approvedExtraPpm: memberBudget.approvedExtraPpm,
-      myUsedPpm: memberBudget.myUsedPpm,
+  let fiveHourUtil = fiveHourOfficialUtil;
+  let weeklyUtil = weeklyOfficialUtil;
+  let fiveHourHardBlock = true;
+  let weeklyHardBlock = true;
+
+  if (fiveHourMemberBudget && fiveHourMemberBudget.windowResetAtMs > nowMs) {
+    const eff5h = computeEffectiveMemberBudget({
+      allocatedPpm: fiveHourMemberBudget.allocatedPpm,
+      burstMaxPpm: fiveHourMemberBudget.burstMaxPpm,
+      approvedExtraPpm: fiveHourMemberBudget.approvedExtraPpm,
+      myUsedPpm: fiveHourMemberBudget.myUsedPpm,
       poolOfficialRemainingPpm:
-        memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm,
+        fiveHourMemberBudget.poolOfficialRemainingPpm ??
+        activeFiveHour?.remainingPpm ??
+        null,
+      elasticFreezeFloorPpm: fiveHourMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: fiveHourMemberBudget.elasticFrozen,
     });
-    utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
-    hardBlockEnabled = memberBudget.hardBlockEnabled;
+    fiveHourUtil = Math.max(fiveHourUtil, eff5h.utilizationPpm);
+    fiveHourHardBlock = fiveHourMemberBudget.hardBlockEnabled;
   }
+
+  if (weeklyMemberBudget && weeklyMemberBudget.windowResetAtMs > nowMs) {
+    const effWk = computeEffectiveMemberBudget({
+      allocatedPpm: weeklyMemberBudget.allocatedPpm,
+      burstMaxPpm: weeklyMemberBudget.burstMaxPpm,
+      approvedExtraPpm: weeklyMemberBudget.approvedExtraPpm,
+      myUsedPpm: weeklyMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm:
+        weeklyMemberBudget.poolOfficialRemainingPpm ??
+        activeWeekly?.remainingPpm ??
+        null,
+      elasticFreezeFloorPpm: weeklyMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: weeklyMemberBudget.elasticFrozen,
+    });
+    weeklyUtil = Math.max(weeklyUtil, effWk.utilizationPpm);
+    weeklyHardBlock = weeklyMemberBudget.hardBlockEnabled;
+  }
+
+  const weeklyIsBinding =
+    weeklyUtil > fiveHourUtil &&
+    (activeWeekly !== undefined || weeklyMemberBudget !== undefined);
+  const bindingBucketId = weeklyIsBinding ? weeklyBucketId : targetBucketId;
+  const bindingLabel = formatBucketTitle(bindingBucketId, locale, "full");
+  const officialRemainingPpm = weeklyIsBinding
+    ? (activeWeekly?.remainingPpm ?? activeFiveHour?.remainingPpm ?? null)
+    : (activeFiveHour?.remainingPpm ?? activeWeekly?.remainingPpm ?? null);
+  const resetAtMs = weeklyIsBinding
+    ? (activeWeekly?.resetAtMs ?? weeklyMemberBudget?.windowResetAtMs ?? activeFiveHour?.resetAtMs ?? null)
+    : (activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? activeWeekly?.resetAtMs ?? null);
+
+  const utilizationPpm = Math.min(
+    2_000_000,
+    Math.max(fiveHourUtil, weeklyUtil) + inFlightReserve,
+  );
+  const hardBlockEnabled = weeklyIsBinding ? weeklyHardBlock : fiveHourHardBlock;
 
   const alertTier = classifyQuotaAlertTier({
     utilizationPpm,
     officialRemainingPpm,
     hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm,
+    promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop,
   });
 
-  // 3. `/goal` & `/swarm` Preflight Check on Turn Start (`invocationNum === 0`)
+  // 3a. Quiet-Hours Soft Budget Cap (`B-34`)
+  if (
+    invocationNum === 0 &&
+    isWithinQuietHours(state.quietHours, nowMs) &&
+    state.quietHours &&
+    utilizationPpm >= state.quietHours.maxUtilizationPpm
+  ) {
+    const capPct = (state.quietHours.maxUtilizationPpm / 10_000).toFixed(0);
+    return {
+      action: "block_terminate",
+      reasonCode: "QUIET_HOURS_CAP_REACHED",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🟣 [Quiet-Hours Budget Cap · 0-Token Block] ${bindingLabel} reached the configured quiet-hours limit (${capPct}%). Adjust quiet hours in settings or resume during normal hours.`
+        : `🟣 [夜间静默配额帽 · 0-Token 拦截] 当前 ${bindingLabel} 已触达已配置的夜间静默预算上限（${capPct}%），避免无人值守任务耗尽共享池。可在面板调整夜间配额帽或等待白天恢复。`,
+    };
+  }
+
+  // 3b. `/goal` & `/swarm` Preflight Check on Turn Start (`invocationNum === 0`)
   const isHeavyIntent =
     invocationNum === 0 &&
     typeof params.lastUserInput === "string" &&
@@ -728,17 +1192,20 @@ export function evaluateTurnGuardrail(params: {
     return {
       action: "block_terminate",
       reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
-        ? `🟣 [Heavy-Task Preflight Alert · 0-Token Block] ${targetLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.`
-        : `🟣 [长任务启动前配额警醒 · 0-Token 拦截] 当前 ${targetLabel} 可用限额仅剩 ${pctLeft}%（低于长任务安全水位 ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}%），此时启动 /swarm 或 /goal 极易中途超额。请发起家庭投票申请本周期临时提额，或等待窗口重置。`,
+        ? `🟣 [Heavy-Task Preflight Alert · 0-Token Block] ${bindingLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.`
+        : `🟣 [长任务启动前配额警醒 · 0-Token 拦截] 当前 ${bindingLabel} 可用限额仅剩 ${pctLeft}%（低于长任务安全水位 ${(state.swarmPreflightMinRemainingPpm / 10_000).toFixed(0)}%），此时启动 /swarm 或 /goal 极易中途超额。请发起家庭投票申请本周期临时提额，或等待窗口重置。`,
     };
   }
 
@@ -748,17 +1215,20 @@ export function evaluateTurnGuardrail(params: {
       return {
         action: "block_terminate",
         reasonCode: "BUDGET_100_TURN_START",
-        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-        targetBucketId,
+        alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+        targetBucketId: bindingBucketId,
+        bindingBucketId,
+        creditHardLockActive: alertTier.creditHardLockActive,
         utilizationPpm,
         officialRemainingPpm,
         resetAtMs,
         peerCollisionLeases,
         contextBloatWarning,
+        geminiFallbackHint,
         shouldInjectEconomySteering: false,
         userMessage: isEn
-          ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${targetLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.`
-          : `🟣 [家庭配额触顶锁定 · 0-Token 拦截] 当前 ${targetLabel} 的个人限额已达 100%。您可通过以下出路立即恢复：① 一键发起「单窗口临时提额申请」（超过半数有权限家庭成员同意即秒级开放限额）；② 合规切换至个人非家庭账号（0 秒直通）；③ 等待本窗口自动重置。`,
+          ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${bindingLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.`
+          : `🟣 [家庭配额已锁定 · 0-Token 拦截] 当前 ${bindingLabel} 的个人限额已达 100%。您可通过以下出路立即恢复：① 一键发起「单窗口临时提额申请」（超过半数有权限家庭成员同意即秒级开放限额）；② 合规切换至个人非家庭账号（0 秒直通）；③ 等待本窗口自动重置。`,
       };
     }
 
@@ -767,97 +1237,122 @@ export function evaluateTurnGuardrail(params: {
       return {
         action: "block_terminate",
         reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
-        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-        targetBucketId,
+        alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+        targetBucketId: bindingBucketId,
+        bindingBucketId,
+        creditHardLockActive: alertTier.creditHardLockActive,
         utilizationPpm,
         officialRemainingPpm,
         resetAtMs,
         peerCollisionLeases,
         contextBloatWarning,
+        geminiFallbackHint,
         shouldInjectEconomySteering: false,
         userMessage: isEn
-          ? `🟣 [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${targetLabel} (${(utilizationPpm / 10_000).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.`
-          : `🟣 [长循环硬缓冲保险丝触发] 当前无人值守循环已超出 ${targetLabel} 硬缓冲上限 (${(utilizationPpm / 10_000).toFixed(1)}%)，已安全停机保护家庭共享池。当前代码与会话进度已完整保存。`,
+          ? `🟣 [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${bindingLabel} (${(utilizationPpm / 10_000).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.`
+          : `🟣 [长循环硬缓冲保险丝触发] 当前无人值守循环已超出 ${bindingLabel} 硬缓冲上限 (${(utilizationPpm / 10_000).toFixed(1)}%)，已安全停机保护家庭共享池。当前代码与会话进度已完整保存。`,
       };
     }
 
     return {
       action: "allow_mid_turn_finish",
       reasonCode: "BUDGET_100_TURN_START",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: null,
     };
   }
 
-  // 5. L5 Critical Alert (>= 81% used or >= sprintWarn95Ppm)
+  // 5. L5 Critical Alert (>= 95% used or >= sprintWarn95Ppm)
   if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
     const usedPct = (utilizationPpm / 10_000).toFixed(1);
+    const fallbackNote = geminiFallbackHint
+      ? isEn
+        ? ` ${geminiFallbackHint.reasonEn}`
+        : ` ${geminiFallbackHint.reasonZh}`
+      : "";
     return {
       action: "warn_95_sprint",
       reasonCode: "BUDGET_95_SPRINT",
-      alertTier: QUOTA_ALERT_TIERS.L5_CRITICAL,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS.L5_CRITICAL, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
-        ? `🔴 **[L5 Critical · ${targetLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the [Family Quota Panel](sidecar://agy-family-control/monitor/) or coordinate in family chat before launching heavy work.`
-        : `🔴 **[L5 危急警醒 · ${targetLabel} 已用 ${usedPct}%]**：Antigravity 本窗口限额即将触顶！如需继续大任务，建议提前在 [家庭配额面板](sidecar://agy-family-control/monitor/) 发起「临时提额投票」或在家庭群聊协商错峰。`,
+        ? `🔴 **[L5 Critical · ${bindingLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the panel or coordinate in family chat before launching heavy work.${fallbackNote}`
+        : `🔴 **[L5 危急警醒 · ${bindingLabel} 已用 ${usedPct}%]**：Antigravity 本窗口限额即将触顶！如需继续大任务，建议提前在家庭配额面板发起「临时提额投票」或在家庭群聊协商错峰。${fallbackNote}`,
     };
   }
 
-  // 6. L4 Warning Alert (>= 66% used or >= softWarn80Ppm)
+  // 6. L4 Warning Alert (>= 85% used or >= softWarn80Ppm)
   if (alertTier.tier === "L4_WARNING" || utilizationPpm >= state.softWarn80Ppm) {
     const usedPct = (utilizationPpm / 10_000).toFixed(1);
     const bloatTip = contextBloatWarning
       ? isEn
-        ? " (Local telemetry detected >150k step context with low cache hit ratio; consider `/compact`.)"
-        : "（本地检测到当前会话单步上下文超过 150k 且缓存命中偏低，可考虑 `/compact`）"
+        ? ` (Local telemetry detected >${Math.round(ctxWindow.bloatThresholdTokens / 1000)}k step context with low cache hit ratio; consider \`/compact\`.)`
+        : `（本地检测到当前会话单步上下文超过 ${Math.round(ctxWindow.bloatThresholdTokens / 1000)}k 且缓存命中偏低，可考虑 \`/compact\`）`
+      : "";
+    const fallbackNote = geminiFallbackHint
+      ? isEn
+        ? ` ${geminiFallbackHint.reasonEn}`
+        : ` ${geminiFallbackHint.reasonZh}`
       : "";
     return {
       action: "warn_80_advisory",
       reasonCode: "BUDGET_80_ADVISORY",
-      alertTier: QUOTA_ALERT_TIERS.L4_WARNING,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS.L4_WARNING, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
-        ? `🟠 **[L4 Warning · ${targetLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}`
-        : `🟠 **[L4 警戒提醒 · ${targetLabel} 已用 ${usedPct}%]**：已进入 Antigravity 配额警戒区间，请注意控制并发与长循环节奏。${bloatTip}`,
+        ? `🟠 **[L4 Warning · ${bindingLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}${fallbackNote}`
+        : `🟠 **[L4 预警提醒 · ${bindingLabel} 已用 ${usedPct}%]**：已进入 Antigravity 配额预警区间，请注意控制并发与长循环节奏。${bloatTip}${fallbackNote}`,
     };
   }
 
-  // 7. L3 Notice Alert (46% ~ 65% used)
+  // 7. L3 Notice Alert (70% ~ 84% used)
   if (alertTier.tier === "L3_NOTICE") {
     const usedPct = (utilizationPpm / 10_000).toFixed(1);
     return {
       action: "warn_l3_notice",
       reasonCode: "BUDGET_L3_NOTICE",
-      alertTier: QUOTA_ALERT_TIERS.L3_NOTICE,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS.L3_NOTICE, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
-        ? `🟡 **[L3 Notice · ${targetLabel} ${usedPct}% used]**: Past midpoint for this Antigravity window. Watch live status indicators in the composer.`
-        : `🟡 **[L3 留意提醒 · ${targetLabel} 已用 ${usedPct}%]**：Antigravity 本窗口配额已过半程，可随时在输入框查看实时色标水位。`,
+        ? `🟡 **[L3 Notice · ${bindingLabel} ${usedPct}% used]**: Over 70% used for this Antigravity window. Watch live status indicators in the composer.`
+        : `🟡 **[L3 注意提醒 · ${bindingLabel} 已用 ${usedPct}%]**：Antigravity 本窗口配额已用过七成，可随时在输入框查看实时色标水位。`,
     };
   }
 
@@ -865,12 +1360,15 @@ export function evaluateTurnGuardrail(params: {
     action: "allow",
     reasonCode: "OK",
     alertTier,
-    targetBucketId,
+    targetBucketId: bindingBucketId,
+    bindingBucketId,
+    creditHardLockActive: alertTier.creditHardLockActive,
     utilizationPpm,
     officialRemainingPpm,
     resetAtMs,
     peerCollisionLeases,
     contextBloatWarning,
+    geminiFallbackHint,
     shouldInjectEconomySteering: false,
     userMessage: null,
   };

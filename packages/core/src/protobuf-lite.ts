@@ -1,5 +1,75 @@
+import type { LsSchemaHealth } from "./schemas.ts";
+
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 const textEncoder = new TextEncoder();
+
+// Verified Antigravity `ChatModelMetadata.usage` wire tags (`B-11` / `D-10`)
+const KNOWN_USAGE_WIRE_TAGS = new Set([2, 3, 5, 6, 9, 10, 13]);
+
+class LsSchemaHealthTracker {
+  private unknownTagCount = 0;
+  private readonly unknownTagSet = new Set<number>();
+  private fallbackStreak = 0;
+  private totalDecoded = 0;
+  private lastUpdatedAtMs = 0;
+
+  public recordDecoded(unknownTags: readonly number[], nowMs = Date.now()): void {
+    this.totalDecoded += 1;
+    this.fallbackStreak = 0;
+    this.lastUpdatedAtMs = nowMs;
+    for (const tag of unknownTags) {
+      this.unknownTagCount += 1;
+      if (this.unknownTagSet.size < 16) {
+        this.unknownTagSet.add(tag);
+      }
+    }
+  }
+
+  public recordFallback(nowMs = Date.now()): void {
+    this.fallbackStreak += 1;
+    this.lastUpdatedAtMs = nowMs;
+  }
+
+  public snapshot(): LsSchemaHealth {
+    const status: LsSchemaHealth["status"] =
+      this.unknownTagCount >= 3 || this.fallbackStreak >= 5
+        ? "drift_detected"
+        : this.unknownTagCount > 0 || this.fallbackStreak >= 2
+          ? "degraded"
+          : "ok";
+    return {
+      status,
+      unknownTagCount: this.unknownTagCount,
+      unknownTagsSample: [...this.unknownTagSet].sort((a, b) => a - b),
+      fallbackStreak: this.fallbackStreak,
+      totalDecoded: this.totalDecoded,
+      lastUpdatedAtMs: this.lastUpdatedAtMs,
+    };
+  }
+
+  public reset(): void {
+    this.unknownTagCount = 0;
+    this.unknownTagSet.clear();
+    this.fallbackStreak = 0;
+    this.totalDecoded = 0;
+    this.lastUpdatedAtMs = 0;
+  }
+}
+
+const globalLsSchemaHealthTracker = new LsSchemaHealthTracker();
+
+export function getGlobalLsSchemaHealth(): LsSchemaHealth {
+  return globalLsSchemaHealthTracker.snapshot();
+}
+
+export function resetGlobalLsSchemaHealth(): void {
+  globalLsSchemaHealthTracker.reset();
+}
+
+export function recordLsSchemaFallback(nowMs: number = Date.now()): LsSchemaHealth {
+  globalLsSchemaHealthTracker.recordFallback(nowMs);
+  return globalLsSchemaHealthTracker.snapshot();
+}
 
 export interface ProtoField {
   readonly tag: number;
@@ -136,14 +206,26 @@ export interface DecodedGenMetadata {
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
   readonly cacheReadTokens: number | null;
+  readonly apiProvider: number | null;
   readonly thinkingTokens: number | null;
+  readonly responseTokens: number | null;
+  readonly serviceTier: string | null;
+  readonly unknownUsageTags: readonly number[];
 }
 
 /**
- * Decodes Antigravity `gen_metadata.data` (`CortexStepGeneratorMetadata`) binary Protobuf blob (`audit/01` §1.2 & `audit/02` §1.3):
- * - Extracts `modelName` from nested `field 1 -> field 21 (tiered model_id)` or `field 1 -> field 19 (base model)`
- * - Extracts token usage (`inputTokens`, `outputTokens`, `cacheReadTokens`, and standalone `thinkingTokens`) from
- *   nested usage submessages (`field 1` / `field 2` / `field 3`) without retaining any prompt/response strings!
+ * Decodes Antigravity `gen_metadata.data` (`CortexStepGeneratorMetadata`) binary Protobuf blob (`B-11` verified mapping):
+ * - `field 1 (chat_model)`:
+ *   - `tag 3` = `modelEnum` (fallback when string model IDs absent)
+ *   - `tag 19` = `baseModel`, `tag 21` = `tieredModel`
+ *   - `tag 4 (usage)`:
+ *     - `tag 2` = `inputTokens`
+ *     - `tag 3` = `outputTokens`
+ *     - `tag 5` = `cacheReadTokens` (NEVER mapped to `thinkingTokens`!)
+ *     - `tag 6` = `apiProvider`
+ *     - `tag 9` = `thinkingTokens`
+ *     - `tag 10` = `responseTokens`
+ *     - `tag 13` = `serviceTier` (UTF-8 string — does NOT abort decoding!)
  */
 export function decodeGenMetadataBlob(blob: Uint8Array): DecodedGenMetadata {
   const empty: DecodedGenMetadata = {
@@ -151,77 +233,109 @@ export function decodeGenMetadataBlob(blob: Uint8Array): DecodedGenMetadata {
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
+    apiProvider: null,
     thinkingTokens: null,
+    responseTokens: null,
+    serviceTier: null,
+    unknownUsageTags: [],
   };
   if (!blob || blob.byteLength === 0) {
+    globalLsSchemaHealthTracker.recordFallback();
     return empty;
   }
 
-  const topFields = scanProtoFields(blob);
+  const topFields = scanProtoFields(blob, 512);
   if (!topFields) {
+    globalLsSchemaHealthTracker.recordFallback();
     return empty;
   }
 
   let tieredModel: string | null = null;
   let baseModel: string | null = null;
+  let modelEnum = 0;
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
   let cacheReadTokens: number | null = null;
+  let apiProvider: number | null = null;
   let thinkingTokens: number | null = null;
+  let responseTokens: number | null = null;
+  let serviceTier: string | null = null;
+  const unknownUsageTags: number[] = [];
 
   for (const tf of topFields) {
     if (tf.tag === 1 && tf.bytesValue) {
-      const subFields = scanProtoFields(tf.bytesValue);
+      const subFields = scanProtoFields(tf.bytesValue, 512);
       if (subFields) {
         for (const sf of subFields) {
-          if (sf.tag === 21 && sf.bytesValue) {
+          if (sf.tag === 3 && sf.varintValue !== undefined) {
+            modelEnum = toSafeNonNegativeInt(sf.varintValue) ?? modelEnum;
+          } else if (sf.tag === 21 && sf.bytesValue) {
             tieredModel = tryDecodeModelString(sf.bytesValue) ?? tieredModel;
           } else if (sf.tag === 19 && sf.bytesValue) {
             baseModel = tryDecodeModelString(sf.bytesValue) ?? baseModel;
-          } else if (sf.tag === 1 && sf.varintValue !== undefined) {
-            inputTokens = toSafeNonNegativeInt(sf.varintValue) ?? inputTokens;
-          } else if (sf.tag === 2 && sf.varintValue !== undefined) {
-            outputTokens = toSafeNonNegativeInt(sf.varintValue) ?? outputTokens;
-          } else if (sf.tag === 5 && sf.varintValue !== undefined) {
-            thinkingTokens =
-              toSafeNonNegativeInt(sf.varintValue) ?? thinkingTokens;
-          } else if (sf.tag === 6 && sf.varintValue !== undefined) {
-            cacheReadTokens =
-              toSafeNonNegativeInt(sf.varintValue) ?? cacheReadTokens;
-          } else if (sf.wireType === 2 && sf.bytesValue) {
-            // Check nested token usage submessage (e.g. tag 3 / tag 4 usage stats)
-            const usageSub = scanProtoFields(sf.bytesValue);
-            if (usageSub && usageSub.every((u) => u.wireType === 0)) {
+          } else if (sf.tag === 4 && sf.wireType === 2 && sf.bytesValue) {
+            const usageSub = scanProtoFields(sf.bytesValue, 64);
+            if (usageSub) {
               for (const uf of usageSub) {
-                if (uf.tag === 1) {
+                if (uf.tag === 2 && uf.varintValue !== undefined) {
                   inputTokens =
                     toSafeNonNegativeInt(uf.varintValue) ?? inputTokens;
-                } else if (uf.tag === 2) {
+                } else if (uf.tag === 3 && uf.varintValue !== undefined) {
                   outputTokens =
                     toSafeNonNegativeInt(uf.varintValue) ?? outputTokens;
-                } else if (uf.tag === 4 || uf.tag === 5) {
-                  thinkingTokens =
-                    toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
-                } else if (uf.tag === 3 || uf.tag === 6) {
+                } else if (uf.tag === 5 && uf.varintValue !== undefined) {
                   cacheReadTokens =
                     toSafeNonNegativeInt(uf.varintValue) ?? cacheReadTokens;
+                } else if (uf.tag === 6 && uf.varintValue !== undefined) {
+                  apiProvider =
+                    toSafeNonNegativeInt(uf.varintValue) ?? apiProvider;
+                } else if (uf.tag === 9 && uf.varintValue !== undefined) {
+                  thinkingTokens =
+                    toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
+                } else if (uf.tag === 10 && uf.varintValue !== undefined) {
+                  responseTokens =
+                    toSafeNonNegativeInt(uf.varintValue) ?? responseTokens;
+                } else if (uf.tag === 13 && uf.wireType === 2 && uf.bytesValue) {
+                  const decodedTier = decodeProtoUtf8Safe(uf.bytesValue);
+                  if (decodedTier) {
+                    serviceTier = decodedTier;
+                  }
+                } else if (!KNOWN_USAGE_WIRE_TAGS.has(uf.tag)) {
+                  unknownUsageTags.push(uf.tag);
                 }
               }
             }
           }
         }
       }
-    } else if (tf.tag === 5 && tf.varintValue !== undefined) {
-      thinkingTokens = toSafeNonNegativeInt(tf.varintValue) ?? thinkingTokens;
     }
   }
 
+  const resolvedModel =
+    tieredModel ?? baseModel ?? KNOWN_AGY_MODEL_ENUMS.get(modelEnum) ?? null;
+
+  if (
+    resolvedModel === null &&
+    inputTokens === null &&
+    outputTokens === null &&
+    cacheReadTokens === null &&
+    thinkingTokens === null
+  ) {
+    globalLsSchemaHealthTracker.recordFallback();
+  } else {
+    globalLsSchemaHealthTracker.recordDecoded(unknownUsageTags);
+  }
+
   return {
-    modelName: tieredModel ?? baseModel,
+    modelName: resolvedModel,
     inputTokens,
     outputTokens,
     cacheReadTokens,
+    apiProvider,
     thinkingTokens,
+    responseTokens,
+    serviceTier,
+    unknownUsageTags,
   };
 }
 
@@ -364,6 +478,7 @@ export function decodeFullGenerationMetrics(
   if (usageBytes) {
     const usageFields = scanProtoFields(usageBytes, 64);
     if (usageFields) {
+      const unknownTags: number[] = [];
       for (const uf of usageFields) {
         if (uf.tag === 2 && uf.varintValue !== undefined) {
           inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
@@ -375,8 +490,11 @@ export function decodeFullGenerationMetrics(
           thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
         } else if (uf.tag === 10 && uf.varintValue !== undefined) {
           responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (!KNOWN_USAGE_WIRE_TAGS.has(uf.tag)) {
+          unknownTags.push(uf.tag);
         }
       }
+      globalLsSchemaHealthTracker.recordDecoded(unknownTags);
     }
   }
 
@@ -566,33 +684,56 @@ export function encodeGenMetadataBlob(input: {
   tieredModel?: string;
   inputTokens?: number;
   outputTokens?: number;
-  thinkingTokens?: number;
   cacheReadTokens?: number;
+  apiProvider?: number;
+  thinkingTokens?: number;
+  responseTokens?: number;
+  serviceTier?: string;
+  unknownUsageTags?: ReadonlyArray<{ tag: number; value: number }>;
 }): Uint8Array {
-  const innerParts: Uint8Array[] = [];
+  const usageParts: Uint8Array[] = [];
   if (input.inputTokens !== undefined) {
-    innerParts.push(encodeVarintField(1, input.inputTokens));
+    usageParts.push(encodeVarintField(2, input.inputTokens));
   }
   if (input.outputTokens !== undefined) {
-    innerParts.push(encodeVarintField(2, input.outputTokens));
-  }
-  if (input.thinkingTokens !== undefined) {
-    innerParts.push(encodeVarintField(5, input.thinkingTokens));
+    usageParts.push(encodeVarintField(3, input.outputTokens));
   }
   if (input.cacheReadTokens !== undefined) {
-    innerParts.push(encodeVarintField(6, input.cacheReadTokens));
+    usageParts.push(encodeVarintField(5, input.cacheReadTokens));
+  }
+  if (input.apiProvider !== undefined) {
+    usageParts.push(encodeVarintField(6, input.apiProvider));
+  }
+  if (input.thinkingTokens !== undefined) {
+    usageParts.push(encodeVarintField(9, input.thinkingTokens));
+  }
+  if (input.responseTokens !== undefined) {
+    usageParts.push(encodeVarintField(10, input.responseTokens));
+  }
+  if (input.serviceTier !== undefined && input.serviceTier.length > 0) {
+    usageParts.push(
+      encodeLengthDelimitedField(13, textEncoder.encode(input.serviceTier)),
+    );
+  }
+  for (const extra of input.unknownUsageTags ?? []) {
+    usageParts.push(encodeVarintField(extra.tag, extra.value));
+  }
+
+  const chatParts: Uint8Array[] = [];
+  if (usageParts.length > 0) {
+    chatParts.push(encodeLengthDelimitedField(4, concatUint8Arrays(usageParts)));
   }
   if (input.baseModel) {
-    innerParts.push(
+    chatParts.push(
       encodeLengthDelimitedField(19, textEncoder.encode(input.baseModel)),
     );
   }
   if (input.tieredModel) {
-    innerParts.push(
+    chatParts.push(
       encodeLengthDelimitedField(21, textEncoder.encode(input.tieredModel)),
     );
   }
-  return encodeLengthDelimitedField(1, concatUint8Arrays(innerParts));
+  return encodeLengthDelimitedField(1, concatUint8Arrays(chatParts));
 }
 
 export function encodeStepGenIndexMetadataBlob(genIdx: number): Uint8Array {

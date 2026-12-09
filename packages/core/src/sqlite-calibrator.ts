@@ -8,7 +8,9 @@ import {
   decodeCompactionCheckpointTokens,
   decodeGenMetadataBlob,
   decodeStepGenMetadataIndex,
+  getGlobalLsSchemaHealth,
 } from "./protobuf-lite.ts";
+import type { LsSchemaHealth } from "./schemas.ts";
 import {
   ensureDirSync,
   safeCopyFileSync,
@@ -174,12 +176,16 @@ export function openReadOnlyDatabase<T>(
 
 export interface SessionSqliteCalibrationResult {
   readonly calibrated: boolean;
-  /** Map of `stepIndex -> standalone thinkingTokens` extracted from `gen_metadata`. */
+  /** Map of `stepIndex -> thinkingTokens` extracted strictly from verified Protobuf `usage` tag 9 (`B-11`). */
   readonly stepThinkingTokens: ReadonlyMap<number, number>;
+  /** Map of `stepIndex -> true` when `outputTokens` already includes `thinkingTokens` (prevents double-billing). */
+  readonly stepThinkingAlreadyInOutput: ReadonlyMap<number, boolean>;
   /** Map of `stepIndex -> fallback modelName` extracted from `gen_metadata` (`field 1 -> 21 / 19`). */
   readonly stepModels: ReadonlyMap<number, string>;
   /** Sum of hidden background compaction tokens (`steps` `step_type = 23`). */
   readonly compactionTokensTotal: number;
+  /** Latest Protobuf wire schema drift health snapshot (`D-10`). */
+  readonly schemaHealth?: LsSchemaHealth;
 }
 
 function toUint8Array(val: unknown): Uint8Array | null {
@@ -204,8 +210,10 @@ export function calibrateSessionFromSqlite(
   const emptyResult: SessionSqliteCalibrationResult = {
     calibrated: false,
     stepThinkingTokens: new Map(),
+    stepThinkingAlreadyInOutput: new Map(),
     stepModels: new Map(),
     compactionTokensTotal: 0,
+    schemaHealth: getGlobalLsSchemaHealth(),
   };
 
   if (!fs.existsSync(sessionDbPath)) {
@@ -225,7 +233,11 @@ export function calibrateSessionFromSqlite(
 
         const genByIdx = new Map<
           number,
-          { modelName: string | null; thinkingTokens: number | null }
+          {
+            modelName: string | null;
+            thinkingTokens: number | null;
+            thinkingAlreadyInOutput: boolean;
+          }
         >();
 
         if (tableNames.has("gen_metadata")) {
@@ -241,14 +253,24 @@ export function calibrateSessionFromSqlite(
               continue;
             }
             const decoded = decodeGenMetadataBlob(bytes);
+            const think = decoded.thinkingTokens ?? 0;
+            const outTok = decoded.outputTokens ?? 0;
+            const respTok = decoded.responseTokens ?? 0;
+            // If outputTokens already covers both thinkingTokens and responseTokens, NEVER double-bill thinking!
+            const thinkingAlreadyInOutput =
+              think > 0 &&
+              respTok > 0 &&
+              outTok >= think + respTok;
             genByIdx.set(row.idx, {
               modelName: decoded.modelName,
               thinkingTokens: decoded.thinkingTokens,
+              thinkingAlreadyInOutput,
             });
           }
         }
 
         const stepThinkingTokens = new Map<number, number>();
+        const stepThinkingAlreadyInOutput = new Map<number, boolean>();
         const stepModels = new Map<number, string>();
         let compactionTokensTotal = 0;
 
@@ -280,6 +302,10 @@ export function calibrateSessionFromSqlite(
                   gen.thinkingTokens > 0
                 ) {
                   stepThinkingTokens.set(stepIdx, gen.thinkingTokens);
+                  stepThinkingAlreadyInOutput.set(
+                    stepIdx,
+                    gen.thinkingAlreadyInOutput,
+                  );
                 }
                 if (gen.modelName) {
                   stepModels.set(stepIdx, gen.modelName);
@@ -297,6 +323,7 @@ export function calibrateSessionFromSqlite(
             gen.thinkingTokens > 0
           ) {
             stepThinkingTokens.set(gIdx, gen.thinkingTokens);
+            stepThinkingAlreadyInOutput.set(gIdx, gen.thinkingAlreadyInOutput);
           }
           if (!stepModels.has(gIdx) && gen.modelName) {
             stepModels.set(gIdx, gen.modelName);
@@ -306,8 +333,10 @@ export function calibrateSessionFromSqlite(
         return {
           calibrated: true,
           stepThinkingTokens,
+          stepThinkingAlreadyInOutput,
           stepModels,
           compactionTokensTotal,
+          schemaHealth: getGlobalLsSchemaHealth(),
         };
       },
       batchBudget,

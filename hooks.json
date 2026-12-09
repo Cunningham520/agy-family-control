@@ -16,11 +16,23 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "swarm|invoke_subagent|run_workflow",
+        "matcher": "swarm|invoke_subagent|run_workflow|schedule",
         "hooks": [
           {
             "type": "command",
             "command": "node ./dist/hooks/hook-runner.mjs PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "swarm|invoke_subagent|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/hooks/hook-runner.mjs PostToolUse",
             "timeout": 5
           }
         ]

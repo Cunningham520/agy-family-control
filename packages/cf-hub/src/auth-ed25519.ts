@@ -70,6 +70,7 @@ export interface EnrolledDeviceRecord {
   public_key_spki_b64: string;
   status: "active" | "revoked";
   last_flushed_at_ms: number;
+  bound_account_blind_id?: string | null;
 }
 
 export type AgentAuthResult =
@@ -81,6 +82,7 @@ export type AgentAuthResult =
       bodyBytes: Uint8Array;
       bodySha256Hex: string;
       requestedWsSubprotocol: string | null;
+      requestedAccountBlindId: string | null;
     }
   | {
       ok: false;
@@ -101,6 +103,7 @@ function extractWebSocketSubprotocolAuth(secWsProtocolHeader: string | null): {
     t: string;
     n: string;
     s: string;
+    a: string | null;
   } | null;
 } {
   if (!secWsProtocolHeader) {
@@ -147,13 +150,15 @@ function extractWebSocketSubprotocolAuth(secWsProtocolHeader: string | null): {
           : "";
     const n = typeof parsed.n === "string" ? parsed.n.trim() : "";
     const s = typeof parsed.s === "string" ? parsed.s.trim() : "";
+    const aRaw = typeof parsed.a === "string" ? parsed.a.trim().toLowerCase() : "";
+    const a = /^[0-9a-f]{64}$/.test(aRaw) ? aRaw : null;
 
     if (!d || !t || !n || !s) {
       return { requestedWsSubprotocol, authEnvelope: null };
     }
     return {
       requestedWsSubprotocol,
-      authEnvelope: { d, t, n, s },
+      authEnvelope: { d, t, n, s, a },
     };
   } catch {
     return { requestedWsSubprotocol, authEnvelope: null };
@@ -321,5 +326,6 @@ export async function verifyAgentEd25519Request(params: {
     bodyBytes: rawBodyBytes,
     bodySha256Hex,
     requestedWsSubprotocol: wsProtoInfo.requestedWsSubprotocol,
+    requestedAccountBlindId: wsProtoInfo.authEnvelope?.a ?? null,
   };
 }

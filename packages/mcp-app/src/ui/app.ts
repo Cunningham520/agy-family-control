@@ -3,19 +3,27 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
-import type {
-  LocalAccountProfile,
-  LocalAccountProfilesStore,
-  LocalAccountQuotaSlot,
-  LocalQuotaBucketState,
-  OutboundAuditEntry,
-  PanelTabId,
-  UiAppViewState,
-  UiBudgetFloorBarView,
-  UiLocale,
-  UiWeeklyPaceView,
+import {
+  APP_VERSION,
+  QUOTA_CURRENT_RESOURCE_URI,
+  type DecryptedGrantItem,
+  type HealthDoctorReport,
+  type LocalAccountProfile,
+  type LocalAccountProfilesStore,
+  type LocalAccountQuotaSlot,
+  type LocalQuotaBucketState,
+  type OutboundAuditEntry,
+  type PanelTabId,
+  type SlotQueueItem,
+  type SwarmTreeRollupView,
+  type SwitchTargetMode,
+  type UiAppViewState,
+  type UiBudgetFloorBarView,
+  type UiLocale,
+  type UiThemeOverride,
+  type UiWeeklyPaceView,
 } from "../types.ts";
-import { EMBLEM_DARK_DATA_URI } from "./emblem.ts";
+import { EMBLEM_ADAPTIVE_SVG } from "./emblem.ts";
 import {
   DEFAULT_UI_LOCALE,
   formatBucketLabel,
@@ -28,7 +36,13 @@ import {
   t,
   UI_LOCALE_STORAGE_KEY,
 } from "./i18n.ts";
-import { APP_CSS } from "./styles.ts";
+
+const PASSTHROUGH_RESULT_SCHEMA = {
+  safeParse: (data: unknown) => ({
+    success: true as const,
+    data: (data ?? {}) as { isError?: boolean },
+  }),
+};
 
 type HostCapabilities = ReturnType<App["getHostCapabilities"]>;
 type AccountWindowKey = "5h" | "weekly";
@@ -36,6 +50,7 @@ type AccountWindowKey = "5h" | "weekly";
 interface LoadedGrantItem {
   grantId: string;
   accountBlindId: string;
+  requesterAccountBlindId?: string;
   bucketId: string;
   extraPpm: number;
   status: string;
@@ -43,7 +58,11 @@ interface LoadedGrantItem {
   rejectCount: number;
   requiredApprovals: number;
   eligibleVoterCount: number;
+  bucketOfficialRemainingPpm?: number | null;
+  expiresAtMs?: number | null;
+  quorumMode?: "all" | "active_24h" | "online";
   myVote?: string | null;
+  reasonText?: string | null;
   decryptedReason?: string | null;
 }
 
@@ -52,6 +71,7 @@ interface ChatRoomItem {
   roomName: string;
   keyVersion: number;
   memberAccountBlindIds: string[];
+  unreadCount?: number;
 }
 
 interface ChatFamilyMemberItem {
@@ -68,6 +88,27 @@ interface ChatMessageItem {
   text: string;
   sentAtMs: number;
 }
+
+interface DiskScanState {
+  totalBytes: number;
+  conversationsBytes: number;
+  brainBytes: number;
+  thresholdBytes: number;
+  exceedsThreshold: boolean;
+  staleDays: number;
+  totalConversationsCount: number;
+  staleCount: number;
+  staleTotalBytes: number;
+  staleConversationIds: string[];
+}
+
+interface ActiveReminder {
+  key: string;
+  label: string;
+  targetMs: number;
+}
+
+const MAX_CHAT_CHARS = 1000;
 
 // ============================================================================
 // Safe HTML Escaping, Formatting & Inline Monochrome SVG Icons
@@ -107,14 +148,97 @@ function formatClockHm(tsMs: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+function formatLocalDateTime(tsMs: number): string {
+  const d = new Date(tsMs);
+  if (Number.isNaN(d.getTime())) return "--";
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
+
+function formatBytesHuman(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const gib = 1024 * 1024 * 1024;
+  const mib = 1024 * 1024;
+  const kib = 1024;
+  if (bytes >= gib) return `${(bytes / gib).toFixed(2)} GiB`;
+  if (bytes >= mib) return `${(bytes / mib).toFixed(1)} MiB`;
+  if (bytes >= kib) return `${(bytes / kib).toFixed(1)} KiB`;
+  return `${Math.round(bytes)} B`;
+}
+
 function isFlowBucketId(bucketId: string): boolean {
   return bucketId.toLowerCase().includes("flow");
+}
+
+function isGeminiBucketId(bucketId: string): boolean {
+  return bucketId.toLowerCase().startsWith("gemini");
 }
 
 function initialMonogram(name: string): string {
   const clean = name.trim();
   if (!clean) return "A";
   return Array.from(clean)[0]!.toUpperCase();
+}
+
+function computeLocalLifecycleStatus(
+  joinDateIso: string | null,
+  paidThroughIso: string | null,
+  nowMs: number,
+  locale: UiLocale,
+): { cooldownMsg: string | null; renewalMsg: string | null; renewalKind: "ok" | "warning" | "danger" } {
+  let cooldownMsg: string | null = null;
+  let renewalMsg: string | null = null;
+  let renewalKind: "ok" | "warning" | "danger" = "ok";
+
+  if (joinDateIso && /^\d{4}-\d{2}-\d{2}$/.test(joinDateIso)) {
+    const join = new Date(`${joinDateIso}T00:00:00`);
+    if (!Number.isNaN(join.getTime())) {
+      const unlock = new Date(join.getTime());
+      unlock.setFullYear(unlock.getFullYear() + 1);
+      const diffDays = Math.ceil((unlock.getTime() - nowMs) / 86_400_000);
+      if (diffDays > 0) {
+        const unlockStr = `${unlock.getFullYear()}-${String(unlock.getMonth() + 1).padStart(2, "0")}-${String(unlock.getDate()).padStart(2, "0")}`;
+        cooldownMsg = t(locale, "covenant_cooldown_active", {
+          days: diffDays,
+          date: unlockStr,
+        });
+      } else {
+        cooldownMsg = t(locale, "covenant_cooldown_clear");
+      }
+    }
+  }
+
+  if (paidThroughIso && /^\d{4}-\d{2}-\d{2}$/.test(paidThroughIso)) {
+    const paid = new Date(`${paidThroughIso}T23:59:59`);
+    if (!Number.isNaN(paid.getTime())) {
+      const diffDays = Math.ceil((paid.getTime() - nowMs) / 86_400_000);
+      if (diffDays < 0) {
+        renewalKind = "danger";
+        renewalMsg = t(locale, "covenant_renewal_overdue", {
+          date: paidThroughIso,
+          days: Math.abs(diffDays),
+        });
+      } else if (diffDays <= 7) {
+        renewalKind = "warning";
+        renewalMsg = t(locale, "covenant_renewal_due", {
+          date: paidThroughIso,
+          days: diffDays,
+        });
+      } else {
+        renewalKind = "ok";
+        renewalMsg = t(locale, "covenant_renewal_ok", {
+          date: paidThroughIso,
+          days: diffDays,
+        });
+      }
+    }
+  }
+
+  return { cooldownMsg, renewalMsg, renewalKind };
 }
 
 type IconName =
@@ -132,7 +256,14 @@ type IconName =
   | "lock"
   | "link"
   | "plus"
-  | "clock";
+  | "clock"
+  | "bell"
+  | "sun"
+  | "moon"
+  | "trash"
+  | "external"
+  | "activity"
+  | "archive";
 
 function fcIcon(name: IconName, size = 14): string {
   let body = "";
@@ -193,18 +324,51 @@ function fcIcon(name: IconName, size = 14): string {
     case "clock":
       body = '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>';
       break;
+    case "bell":
+      body =
+        '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>';
+      break;
+    case "sun":
+      body =
+        '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>';
+      break;
+    case "moon":
+      body = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+      break;
+    case "trash":
+      body =
+        '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>';
+      break;
+    case "external":
+      body =
+        '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>';
+      break;
+    case "activity":
+      body = '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>';
+      break;
+    case "archive":
+      body =
+        '<polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/>';
+      break;
   }
   return `<svg class="fc-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
 function renderTickBar(
-  remainingPct: number,
+  remainingPct: number | null,
   color: string,
   ariaLabel: string,
   compact = false,
 ): string {
-  const clamped = Math.min(100, Math.max(0, remainingPct));
   const total = 20;
+  if (remainingPct === null || !Number.isFinite(remainingPct)) {
+    let emptySegs = "";
+    for (let i = 0; i < total; i++) {
+      emptySegs += '<span class="tick-seg"></span>';
+    }
+    return `<div class="tick-track${compact ? " tick-track-sm" : ""}" role="img" aria-label="${escapeHtml(ariaLabel)}">${emptySegs}</div>`;
+  }
+  const clamped = Math.min(100, Math.max(0, remainingPct));
   const filled =
     clamped <= 0 ? 0 : Math.max(1, Math.min(total, Math.round((clamped / 100) * total)));
   let segments = "";
@@ -220,8 +384,8 @@ function renderTickBar(
 function readStoredLocale(): UiLocale {
   try {
     const raw = window.localStorage.getItem(UI_LOCALE_STORAGE_KEY);
-    if (raw === "zh-CN" || raw === "en") {
-      return raw;
+    if (raw) {
+      return normalizeUiLocale(raw);
     }
   } catch {
     // Sandboxed iframe origin may restrict localStorage — default strictly to zh-CN
@@ -348,10 +512,11 @@ function createInitialPreviewViewState(
   const g7d = nowMs + 3 * 86_400_000 + 14 * 3_600_000;
   const c5h = nowMs + 3 * 3_600_000 + 3 * 60_000;
   const c7d = nowMs + 5 * 86_400_000 + 8 * 3_600_000;
-
   const isPreview = standalone;
+  const isZh = locale === "zh-CN";
 
   return {
+    appVersion: APP_VERSION,
     serverTimeMs: nowMs,
     locale,
     activeTab: "quota",
@@ -378,83 +543,123 @@ function createInitialPreviewViewState(
       composerLocalStatsEnabled: true,
       sidebarAccountSwitcherEnabled: true,
       votePopupEnabled: true,
+      reportingPaused: false,
+      quietHours: { enabled: false, startHour: 23, endHour: 8, maxUtilizationPpm: 600_000 },
       activeLocalContextTokens: isPreview ? 48_200 : undefined,
       activeLocalCacheHitRatio: isPreview ? 0.78 : undefined,
-      credits: null,
-      buckets: [
-        {
-          bucketId: "gemini-5h",
-          displayName: formatBucketLabel("gemini-5h", locale),
-          groupName: "Gemini",
-          window: "5h",
-          remainingFraction: isPreview ? 0.86 : 1,
-          remainingPpm: isPreview ? 860_000 : 1_000_000,
-          resetTimeIso: new Date(g5h).toISOString(),
-          resetAtMs: g5h,
-          untouched: !isPreview,
-          likelyReset: false,
-        },
-        {
-          bucketId: "gemini-weekly",
-          displayName: formatBucketLabel("gemini-weekly", locale),
-          groupName: "Gemini",
-          window: "7d",
-          remainingFraction: isPreview ? 0.74 : 1,
-          remainingPpm: isPreview ? 740_000 : 1_000_000,
-          resetTimeIso: new Date(g7d).toISOString(),
-          resetAtMs: g7d,
-          untouched: !isPreview,
-          likelyReset: false,
-        },
-        {
-          bucketId: "3p-5h",
-          displayName: formatBucketLabel("3p-5h", locale),
-          groupName: "Claude / GPT",
-          window: "5h",
-          remainingFraction: isPreview ? 0.42 : 1,
-          remainingPpm: isPreview ? 420_000 : 1_000_000,
-          resetTimeIso: new Date(c5h).toISOString(),
-          resetAtMs: c5h,
-          untouched: !isPreview,
-          likelyReset: false,
-        },
-        {
-          bucketId: "3p-weekly",
-          displayName: formatBucketLabel("3p-weekly", locale),
-          groupName: "Claude / GPT",
-          window: "7d",
-          remainingFraction: isPreview ? 0.31 : 1,
-          remainingPpm: isPreview ? 310_000 : 1_000_000,
-          resetTimeIso: new Date(c7d).toISOString(),
-          resetAtMs: c7d,
-          untouched: !isPreview,
-          likelyReset: false,
-        },
-      ],
-      myBucketBudgets: [
-        {
-          bucketId: "gemini-5h",
-          windowResetAtMs: g5h,
-          allocatedPpm: 250_000,
-          burstMaxPpm: 500_000,
-          approvedExtraPpm: 0,
-          myUsedPpm: isPreview ? 110_000 : 0,
-          poolOfficialRemainingPpm: isPreview ? 860_000 : 1_000_000,
-          elasticFrozen: false,
-          hardBlockEnabled: true,
-        },
-        {
-          bucketId: "3p-5h",
-          windowResetAtMs: c5h,
-          allocatedPpm: 250_000,
-          burstMaxPpm: 500_000,
-          approvedExtraPpm: 0,
-          myUsedPpm: isPreview ? 220_000 : 0,
-          poolOfficialRemainingPpm: isPreview ? 420_000 : 1_000_000,
-          elasticFrozen: false,
-          hardBlockEnabled: true,
-        },
-      ],
+      credits: isPreview
+        ? {
+            userTierId: "ultra",
+            userTierName: "Google AI Ultra",
+            availablePromptCredits: 920,
+            availableFlowCredits: null,
+            monthlyPromptCredits: 1000,
+            monthlyFlowCredits: null,
+          }
+        : null,
+      bindingBucketId: isPreview ? "3p-weekly" : null,
+      burnRateByBucket: isPreview
+        ? {
+            "3p-5h": {
+              bucketId: "3p-5h",
+              estBurnPpmPerMin: 5_200,
+              projectedExhaustAtMs: nowMs + 81 * 60_000,
+              minutesToExhaust: 80.8,
+              willExhaustBeforeReset: true,
+              sampleCount: 6,
+            },
+          }
+        : {},
+      geminiFallbackHint: isPreview
+        ? {
+            recommended: false,
+            thirdPartyBucketId: "3p-5h",
+            geminiBucketId: "gemini-5h",
+            thirdPartyRemainingPct: 42,
+            geminiRemainingPct: 86,
+            reasonZh: "当前 Claude / GPT 仍可正常使用，Gemini 池余量充裕。",
+            reasonEn: "Claude / GPT remains usable while Gemini pool is plentiful.",
+          }
+        : null,
+      // When NOT standalone, start with empty buckets so we NEVER display fake 100% full bars (`U07`)!
+      buckets: isPreview
+        ? [
+            {
+              bucketId: "gemini-5h",
+              displayName: formatBucketLabel("gemini-5h", locale),
+              groupName: "Gemini",
+              window: "5h",
+              remainingFraction: 0.86,
+              remainingPpm: 860_000,
+              resetTimeIso: new Date(g5h).toISOString(),
+              resetAtMs: g5h,
+              untouched: false,
+              likelyReset: false,
+            },
+            {
+              bucketId: "gemini-weekly",
+              displayName: formatBucketLabel("gemini-weekly", locale),
+              groupName: "Gemini",
+              window: "7d",
+              remainingFraction: 0.74,
+              remainingPpm: 740_000,
+              resetTimeIso: new Date(g7d).toISOString(),
+              resetAtMs: g7d,
+              untouched: false,
+              likelyReset: false,
+            },
+            {
+              bucketId: "3p-5h",
+              displayName: formatBucketLabel("3p-5h", locale),
+              groupName: "Claude / GPT",
+              window: "5h",
+              remainingFraction: 0.42,
+              remainingPpm: 420_000,
+              resetTimeIso: new Date(c5h).toISOString(),
+              resetAtMs: c5h,
+              untouched: false,
+              likelyReset: false,
+            },
+            {
+              bucketId: "3p-weekly",
+              displayName: formatBucketLabel("3p-weekly", locale),
+              groupName: "Claude / GPT",
+              window: "7d",
+              remainingFraction: 0.31,
+              remainingPpm: 310_000,
+              resetTimeIso: new Date(c7d).toISOString(),
+              resetAtMs: c7d,
+              untouched: false,
+              likelyReset: false,
+            },
+          ]
+        : [],
+      myBucketBudgets: isPreview
+        ? [
+            {
+              bucketId: "gemini-5h",
+              windowResetAtMs: g5h,
+              allocatedPpm: 250_000,
+              burstMaxPpm: 500_000,
+              approvedExtraPpm: 0,
+              myUsedPpm: 110_000,
+              poolOfficialRemainingPpm: 860_000,
+              elasticFrozen: false,
+              hardBlockEnabled: true,
+            },
+            {
+              bucketId: "3p-5h",
+              windowResetAtMs: c5h,
+              allocatedPpm: 250_000,
+              burstMaxPpm: 500_000,
+              approvedExtraPpm: 0,
+              myUsedPpm: 220_000,
+              poolOfficialRemainingPpm: 420_000,
+              elasticFrozen: false,
+              hardBlockEnabled: true,
+            },
+          ]
+        : [],
       peerActiveLeases: isPreview
         ? [
             {
@@ -464,6 +669,27 @@ function createInitialPreviewViewState(
               estBurnPpmPerMin: 6_500,
               expiresAtMs: nowMs + 134_000,
               e2eeHintBlob: null,
+            },
+          ]
+        : [],
+      slotQueue: [],
+      swarmTreeRollups: isPreview
+        ? [
+            {
+              rootSessionKey: "root-swarm-01",
+              stepsCount: 18,
+              totalTokens: 142_000,
+              thinkingTokens: 36_000,
+              compactionTokens: 12_000,
+              costMicroUsd: 1_850_000,
+            },
+            {
+              rootSessionKey: "root-goal-02",
+              stepsCount: 9,
+              totalTokens: 64_500,
+              thinkingTokens: 11_000,
+              compactionTokens: 0,
+              costMicroUsd: 620_000,
             },
           ]
         : [],
@@ -482,6 +708,11 @@ function createInitialPreviewViewState(
       sidebarAccountSwitcherEnabled: true,
       votePopupEnabled: true,
       switchTier3ExperimentalEnabled: false,
+      reportingPaused: false,
+      quietHours: { enabled: false, startHour: 23, endHour: 8, maxUtilizationPpm: 600_000 },
+      privacyBlurEnabled: false,
+      cnyRate: 7.25,
+      themeOverride: "auto",
     },
     hub: isPreview
       ? {
@@ -489,77 +720,85 @@ function createInitialPreviewViewState(
           airGapped: false,
           privacyMode: "e2ee_strict",
           endpointOrigin: "https://agy-api.example.com",
+          dashboardOrigin: "https://agy.example.com",
           familyIdMasked: "4f8c2a10...9e3b",
           deviceIdMasked: "7d91b204...c41a",
           accountBlindShort: "8c31f0a92d...41be7c",
+          realtimeWsConnected: true,
         }
       : {
           enrolled: false,
           airGapped: true,
           privacyMode: "e2ee_strict",
           endpointOrigin: null,
+          dashboardOrigin: null,
           familyIdMasked: null,
           deviceIdMasked: "local-airgap",
           accountBlindShort: null,
+          realtimeWsConnected: false,
         },
-    weeklyPace: [
-      {
-        bucketId: "gemini-weekly",
-        displayName: formatBucketLabel("gemini-weekly", locale),
-        badge: "Ahead",
-        rawStatus: isPreview ? "surplus" : "untouched",
-        remainingPct: isPreview ? 74 : 100,
-        usedPct: isPreview ? 26 : 0,
-        elapsedPct: isPreview ? 48.8 : 0,
-        paceDeltaPct: isPreview ? -22.8 : 0,
-        daysUntilReset: isPreview ? 3.58 : 7,
-        dailyBudgetPct: isPreview ? 20.7 : 14.3,
-        projectedDaysLeft: isPreview ? 10.2 : null,
-        willExhaustEarly: false,
-      },
-      {
-        bucketId: "3p-weekly",
-        displayName: formatBucketLabel("3p-weekly", locale),
-        badge: isPreview ? "Overburn" : "Ahead",
-        rawStatus: isPreview ? "fast" : "untouched",
-        remainingPct: isPreview ? 31 : 100,
-        usedPct: isPreview ? 69 : 0,
-        elapsedPct: isPreview ? 23.8 : 0,
-        paceDeltaPct: isPreview ? 45.2 : 0,
-        daysUntilReset: isPreview ? 5.33 : 7,
-        dailyBudgetPct: isPreview ? 5.8 : 14.3,
-        projectedDaysLeft: isPreview ? 1.1 : null,
-        willExhaustEarly: isPreview,
-      },
-    ],
-    memberBars: [
-      {
-        bucketId: "gemini-5h",
-        allocatedPct: 25,
-        burstMaxPct: 50,
-        approvedExtraPct: 0,
-        effectiveCeilingPct: 50,
-        myUsedOfPoolPct: isPreview ? 11 : 0,
-        utilizationOfCeilingPct: isPreview ? 22 : 0,
-        poolOfficialRemainingPct: isPreview ? 86 : 100,
-        elasticFrozen: false,
-        hardBlockEnabled: true,
-        windowResetAtMs: g5h,
-      },
-      {
-        bucketId: "3p-5h",
-        allocatedPct: 25,
-        burstMaxPct: 50,
-        approvedExtraPct: 0,
-        effectiveCeilingPct: 50,
-        myUsedOfPoolPct: isPreview ? 22 : 0,
-        utilizationOfCeilingPct: isPreview ? 44 : 0,
-        poolOfficialRemainingPct: isPreview ? 42 : 100,
-        elasticFrozen: false,
-        hardBlockEnabled: true,
-        windowResetAtMs: c5h,
-      },
-    ],
+    weeklyPace: isPreview
+      ? [
+          {
+            bucketId: "gemini-weekly",
+            displayName: formatBucketLabel("gemini-weekly", locale),
+            badge: "Ahead",
+            rawStatus: "surplus",
+            remainingPct: 74,
+            usedPct: 26,
+            elapsedPct: 48.8,
+            paceDeltaPct: -22.8,
+            daysUntilReset: 3.58,
+            dailyBudgetPct: 20.7,
+            projectedDaysLeft: 10.2,
+            willExhaustEarly: false,
+          },
+          {
+            bucketId: "3p-weekly",
+            displayName: formatBucketLabel("3p-weekly", locale),
+            badge: "Overburn",
+            rawStatus: "fast",
+            remainingPct: 31,
+            usedPct: 69,
+            elapsedPct: 23.8,
+            paceDeltaPct: 45.2,
+            daysUntilReset: 5.33,
+            dailyBudgetPct: 5.8,
+            projectedDaysLeft: 1.1,
+            willExhaustEarly: true,
+          },
+        ]
+      : [],
+    memberBars: isPreview
+      ? [
+          {
+            bucketId: "gemini-5h",
+            allocatedPct: 25,
+            burstMaxPct: 50,
+            approvedExtraPct: 0,
+            effectiveCeilingPct: 50,
+            myUsedOfPoolPct: 11,
+            utilizationOfCeilingPct: 22,
+            poolOfficialRemainingPct: 86,
+            elasticFrozen: false,
+            hardBlockEnabled: true,
+            windowResetAtMs: g5h,
+          },
+          {
+            bucketId: "3p-5h",
+            allocatedPct: 25,
+            burstMaxPct: 50,
+            approvedExtraPct: 0,
+            effectiveCeilingPct: 50,
+            myUsedOfPoolPct: 22,
+            utilizationOfCeilingPct: 44,
+            poolOfficialRemainingPct: 42,
+            elasticFrozen: false,
+            hardBlockEnabled: true,
+            windowResetAtMs: c5h,
+          },
+        ]
+      : [],
     activePeerLeases: isPreview
       ? [
           {
@@ -572,13 +811,125 @@ function createInitialPreviewViewState(
           },
         ]
       : [],
+    slotQueue: [],
     reconciliation: [],
     pendingGrants: [],
+    swarmTreeRollups: isPreview
+      ? [
+          {
+            rootSessionKey: "root-swarm-01",
+            stepsCount: 18,
+            totalTokens: 142_000,
+            thinkingTokens: 36_000,
+            compactionTokens: 12_000,
+            costMicroUsd: 1_850_000,
+          },
+          {
+            rootSessionKey: "root-goal-02",
+            stepsCount: 9,
+            totalTokens: 64_500,
+            thinkingTokens: 11_000,
+            compactionTokens: 0,
+            costMicroUsd: 620_000,
+          },
+        ]
+      : [],
+    cacheSavings: isPreview
+      ? {
+          usd: 0.42,
+          cny: 3.05,
+          cnyRate: 7.25,
+          usdText: "$0.42",
+          cnyText: "¥3.05",
+          combined: "$0.42 / ¥3.05",
+          cacheReadTokens: 186_000,
+        }
+      : null,
+    safetyStats: {
+      total429Count: 0,
+      sirFlashLiteCount: 0,
+      severeInternalRisksAgyCount: 0,
+      toolSafetyTriggeredCount: 0,
+      rateLimitedClassifierCount: 0,
+      lastEventAtMs: null,
+    },
+    sidecarHud: {
+      sidecarAlive: isPreview,
+      sidecarVersion: isPreview ? APP_VERSION : null,
+      sidecarHeartbeatMs: isPreview ? nowMs - 8_000 : null,
+      hudAttached: isPreview,
+      activeTargets: isPreview ? 1 : 0,
+      realtimeWsConnected: isPreview,
+    },
+    syncErrorLocalized: null,
+    covenant: {
+      version: 1,
+      updatedAtMs: nowMs,
+      suggestedOverageSetting: "never",
+      rules: isZh
+        ? [
+            "软治理优先：遇共享池紧张时先私聊协商或登记排麦，群内仅发中性提醒、绝不点名指责。",
+            "错峰并发：启动大型 /swarm 或 /goal 前先看余量与 180 秒并发租约，避免相互触发 429。",
+            "零隐私出境：绝不上传对话正文、代码、工作区路径或邮箱，私人账号 0 秒静默直通。",
+            "冷静期透明：牢记 Google 家庭组 12 个月换组冷却限制，到期续费与退出提前沟通。",
+          ]
+        : [
+            "Soft-governance first: coordinate privately or reserve a slot before heavy runs; keep group notices neutral with zero public shaming.",
+            "Stagger heavy workloads: check remaining quota and active 180s peer leases before launching /swarm or /goal.",
+            "Zero-PII boundary: never upload prompts, code, workspace paths, or emails; personal accounts stay in 0-byte Silent Bypass.",
+            "Lifecycle clarity: track the 12-month Google Play family cooldown and communicate renewals ahead of time.",
+          ],
+      budgetNotes: isZh
+        ? "建议将 AI Credit Overages 设为 Never，防止免费池见底后触发非预期付费积分消耗。"
+        : "Keep AI Credit Overages set to Never to prevent unintended paid credit charges.",
+      quietHoursNote: isZh
+        ? "夜间静默时段默认仅温和提醒，不强制中断紧急修复。"
+        : "Quiet hours default to gentle reminders without abruptly breaking urgent fixes.",
+    },
+    softDiplomacyTemplates: isZh
+      ? [
+          {
+            id: "high_burn_private",
+            channelScope: "private_first",
+            title: "温和私聊协调",
+            body: "你好～看到共享池余量偏紧，我这边有个任务想评估下时间窗口，方便大致说下你这轮大概还要多久吗？",
+          },
+          {
+            id: "slot_handover_group",
+            channelScope: "group_neutral",
+            title: "群内错峰提醒",
+            body: "大家好，共享池当前进入预警区，建议重型 /swarm 任务先在面板里排麦错峰或临时切 Gemini 池，感谢配合～",
+          },
+        ]
+      : [
+          {
+            id: "high_burn_private",
+            channelScope: "private_first",
+            title: "Private Check-In",
+            body: "Hi! Noticed the shared pool is getting low—mind sharing roughly how much longer your current run needs so I can stagger mine?",
+          },
+          {
+            id: "slot_handover_group",
+            channelScope: "group_neutral",
+            title: "Neutral Group Note",
+            body: "Heads up everyone: the shared pool is entering warning range. Please reserve a slot for heavy /swarm runs or use Gemini in the meantime!",
+          },
+        ],
+    lifecyclePrefs: {
+      joinDateIso: null,
+      paidThroughIso: null,
+      costShareAmount: null,
+      currency: "CNY",
+    },
     localTelemetry: null,
     accountProfiles: isPreview ? createPreviewAccountProfiles(nowMs, locale) : null,
     switchSafety: {
+      status: "safe",
       safeToSwitch: true,
       tier1Ready: true,
+      lsReachable: true,
+      storageUnverified: false,
+      targetMode: "family",
       activeLocalConversations: 0,
       activeChildConversations: 0,
       activePresenceLocks: 0,
@@ -587,6 +938,7 @@ function createInitialPreviewViewState(
       recommendedTier: 1,
       steps: buildOfflineSwitchSteps(true, locale),
     },
+    auditFileUri: null,
     auditSummary: {
       entryCount: 0,
       totalBytes: 0,
@@ -594,18 +946,19 @@ function createInitialPreviewViewState(
       recentEntries: [],
     },
     dryRunPreview: null,
-    tokenSaverDirective:
-      locale === "zh-CN"
-        ? `[家庭配额省流护航模式 — ${formatBucketLabel("3p-5h", locale, true)}] 请优先按精确行号读取文件、合并并行工具调用并保持精炼输出，以节约家庭共享配额。`
-        : `[Family Quota Token-Saver Mode — ${formatBucketLabel("3p-5h", locale, true)}] Prefer surgical line-range reads, batch tool calls, and concise output to conserve shared family budget.`,
+    tokenSaverDirective: isZh
+      ? `[家庭配额省流护航模式 — ${formatBucketLabel("3p-5h", locale, true)}] 请优先按精确行号读取文件、合并并行工具调用并保持精炼输出，以节约家庭共享配额。`
+      : `[Family Quota Token-Saver Mode — ${formatBucketLabel("3p-5h", locale, true)}] Prefer surgical line-range reads, batch tool calls, and concise output to conserve shared family budget.`,
   };
 }
 
 function createPreviewGrants(locale: UiLocale): LoadedGrantItem[] {
+  const nowMs = Date.now();
   return [
     {
       grantId: "22222222-3333-4444-8555-666666666666",
       accountBlindId: "b".repeat(64),
+      requesterAccountBlindId: "b".repeat(64),
       bucketId: "3p-5h",
       extraPpm: 200_000,
       status: "pending",
@@ -613,7 +966,14 @@ function createPreviewGrants(locale: UiLocale): LoadedGrantItem[] {
       rejectCount: 0,
       requiredApprovals: 3,
       eligibleVoterCount: 5,
+      bucketOfficialRemainingPpm: 420_000,
+      expiresAtMs: nowMs + 2 * 3_600_000,
+      quorumMode: "active_24h",
       myVote: null,
+      reasonText:
+        locale === "zh-CN"
+          ? "需要完成发布前的集成回归验证，预计 40 分钟内收尾。"
+          : "Finishing pre-release integration regression run; wrapping up within 40 minutes.",
       decryptedReason:
         locale === "zh-CN"
           ? "需要完成发布前的集成回归验证，预计 40 分钟内收尾。"
@@ -692,17 +1052,24 @@ class FamilyControlUiController {
   private view: UiAppViewState;
   private activeTab: PanelTabId = "quota";
   private accountWindow: AccountWindowKey = "5h";
+  private accountGeminiOnly = false;
+  private switchTargetMode: SwitchTargetMode = "family";
   private maskEmails = true;
   private editingAliasKey: string | null = null;
+  private removeProfileArmedKey: string | null = null;
+  private tier3UnlockArmed = false;
   private connected = false;
+  private hostTheme: "light" | "dark" | null = null;
   private hostCaps: HostCapabilities;
   private busyAction: string | null = null;
   private statusToast: {
     kind: "info" | "success" | "warning" | "danger";
     text: string;
   } | null = null;
+  private copyFallbackText: string | null = null;
   private pillAttached = false;
   private selfEraseArmed = false;
+  private selfEraseRetainedForRetry = false;
   private showPasskeyPlain = false;
   private receivedInitialResult = false;
   private hydratedPrivateProfiles = false;
@@ -712,7 +1079,15 @@ class FamilyControlUiController {
   private chatFamilyMembers: ChatFamilyMemberItem[] = [];
   private activeChatRoomId = "";
   private chatMessages: ChatMessageItem[] = [];
+  private chatDraftLength = 0;
   private lastHandoffUrl: string | null = null;
+  private lastHandoffExpiresAtMs: number | null = null;
+  private pendingEnrollDashboardUrl: string | null = null;
+  private joinPackageWarning: string | null = null;
+  private connectionTestSummary: { reachable: boolean; message: string } | null = null;
+  private healthDoctorReport: HealthDoctorReport | null = null;
+  private diskScan: DiskScanState | null = null;
+  private reminders = new Map<string, ActiveReminder>();
 
   constructor(rootEl: HTMLElement) {
     this.rootEl = rootEl;
@@ -733,7 +1108,7 @@ class FamilyControlUiController {
     this.app = new App(
       {
         name: "家庭配额与护栏控制 (Family Control)",
-        version: "0.3.0",
+        version: APP_VERSION,
       },
       {},
       { autoResize: true },
@@ -743,6 +1118,19 @@ class FamilyControlUiController {
   private syncDocumentLanguage(): void {
     document.documentElement.lang = this.locale;
     document.title = t(this.locale, "app_title");
+  }
+
+  private applyEffectiveTheme(): void {
+    const override = this.view.policy.themeOverride ?? "auto";
+    if (override === "light" || override === "dark") {
+      applyDocumentTheme(override);
+      return;
+    }
+    if (this.hostTheme === "light" || this.hostTheme === "dark") {
+      applyDocumentTheme(this.hostTheme);
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
   }
 
   public async init(): Promise<void> {
@@ -761,8 +1149,8 @@ class FamilyControlUiController {
         this.activeTab = tabArg;
       }
       const locArg = params.arguments?.locale;
-      if (locArg === "zh-CN" || locArg === "en") {
-        this.applyLocaleLocalOnly(locArg, false);
+      if (typeof locArg === "string") {
+        this.applyLocaleLocalOnly(normalizeUiLocale(locArg), false);
       } else {
         this.render();
       }
@@ -772,6 +1160,15 @@ class FamilyControlUiController {
       this.receivedInitialResult = true;
       if (result.structuredContent) {
         this.ingestServerState(result.structuredContent as Record<string, unknown>);
+      }
+      // `B-28`: Model-visible `panel` strips `accountProfiles` completely; immediately
+      // hydrate private UI state via `ui_get_state` so top bar & Switch tab have profiles!
+      if (
+        !this.hydratedPrivateProfiles &&
+        this.connected &&
+        this.hostCaps?.serverTools
+      ) {
+        void this.callUiTool("ui_get_state", { tab: this.activeTab }, true);
       }
     };
 
@@ -787,8 +1184,9 @@ class FamilyControlUiController {
     };
 
     this.app.onhostcontextchanged = (ctx) => {
-      if (ctx.theme) {
-        applyDocumentTheme(ctx.theme);
+      if (ctx.theme === "light" || ctx.theme === "dark") {
+        this.hostTheme = ctx.theme;
+        this.applyEffectiveTheme();
       }
       if (ctx.styles?.variables) {
         applyHostStyleVariables(ctx.styles.variables);
@@ -800,38 +1198,39 @@ class FamilyControlUiController {
     this.startCountdownTicker();
 
     if (!this.isStandalone) {
-      try {
-        await this.app.connect();
-        this.connected = true;
-        this.hostCaps = this.app.getHostCapabilities();
-        const hostCtx = this.app.getHostContext();
-        if (hostCtx?.theme) {
-          applyDocumentTheme(hostCtx.theme);
-        }
-        if (hostCtx?.styles?.variables) {
-          applyHostStyleVariables(hostCtx.styles.variables);
-        }
-        this.render();
+      await this.connectToHost();
+    }
+  }
 
-        setTimeout(() => {
-          if (!this.receivedInitialResult && this.hostCaps?.serverTools) {
-            void this.callUiTool("ui_get_state", { tab: this.activeTab }, true);
-          }
-        }, 120);
-      } catch {
-        this.connected = false;
-        this.render();
+  private async connectToHost(): Promise<void> {
+    try {
+      await this.app.connect();
+      this.connected = true;
+      this.hostCaps = this.app.getHostCapabilities();
+      const hostCtx = this.app.getHostContext();
+      if (hostCtx?.theme === "light" || hostCtx?.theme === "dark") {
+        this.hostTheme = hostCtx.theme;
       }
+      this.applyEffectiveTheme();
+      if (hostCtx?.styles?.variables) {
+        applyHostStyleVariables(hostCtx.styles.variables);
+      }
+      this.render();
+
+      setTimeout(() => {
+        if (!this.receivedInitialResult && this.hostCaps?.serverTools) {
+          void this.callUiTool("ui_get_state", { tab: this.activeTab }, true);
+        }
+      }, 120);
+    } catch {
+      this.connected = false;
+      this.render();
     }
   }
 
   private ensureInlineStyleMounted(): void {
-    if (!document.getElementById("fc-app-inline-styles")) {
-      const styleEl = document.createElement("style");
-      styleEl.id = "fc-app-inline-styles";
-      styleEl.textContent = APP_CSS;
-      document.head.appendChild(styleEl);
-    }
+    // Primary stylesheet (`APP_CSS`) is pre-inlined into `<style id="fc-app-inline-styles">` by `build.mjs`
+    // for zero-FOUC rendering and zero CSS duplication inside the JS bundle.
   }
 
   private startCountdownTicker(): void {
@@ -863,6 +1262,28 @@ class FamilyControlUiController {
             : "";
           node.textContent = exact ? `${t(this.locale, "exact_reset_label")} ${exact}` : "";
         });
+
+      // Check armed reset / lease reminders (`U29`)
+      let firedAny = false;
+      for (const [key, rem] of this.reminders.entries()) {
+        if (rem.targetMs <= nowMs) {
+          this.reminders.delete(key);
+          this.setToast("info", t(this.locale, "reminder_fired_toast", { label: rem.label }));
+          firedAny = true;
+          try {
+            if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+              new Notification(t(this.locale, "app_title"), {
+                body: t(this.locale, "reminder_fired_toast", { label: rem.label }),
+              });
+            }
+          } catch {
+            // Sandboxed iframe may disallow Web Notifications
+          }
+        }
+      }
+      if (firedAny) {
+        this.render(true);
+      }
     }, 1000);
   }
 
@@ -873,7 +1294,7 @@ class FamilyControlUiController {
     >("input[id], select[id], textarea[id]");
     controls.forEach((el) => {
       if (el.id) {
-        drafts.set(el.id, el.value);
+        drafts.set(el.id, el.type === "checkbox" ? String((el as HTMLInputElement).checked) : el.value);
       }
     });
     return drafts;
@@ -885,10 +1306,57 @@ class FamilyControlUiController {
       const el = this.rootEl.querySelector<
         HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
       >(`#${CSS.escape(id)}`);
-      if (el && val !== "") {
+      if (!el) return;
+      if (el instanceof HTMLInputElement && el.type === "checkbox") {
+        el.checked = val === "true";
+      } else if (val !== "") {
         el.value = val;
       }
     });
+  }
+
+  private scrollChatFeedToBottom(): void {
+    const feed = this.rootEl.querySelector<HTMLElement>(".fc-chat-feed");
+    if (feed) {
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+
+  private async copyTextWithFallback(text: string, successToast?: string): Promise<void> {
+    const trimmed = text;
+    if (!trimmed) return;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(trimmed);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = trimmed;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      this.copyFallbackText = null;
+      this.setToast("success", successToast ?? t(this.locale, "toast_copied"));
+    } else {
+      this.copyFallbackText = trimmed;
+      this.setToast("warning", t(this.locale, "toast_copy_failed"));
+    }
+    this.render(true);
   }
 
   private applyLocaleLocalOnly(nextLocale: UiLocale, persistServer: boolean): void {
@@ -975,26 +1443,50 @@ class FamilyControlUiController {
 
       const prevDryRun = this.view.dryRunPreview;
       const incomingProfiles =
-        candidateState.accountProfiles !== undefined
+        candidateState.accountProfiles !== undefined &&
+        candidateState.accountProfiles !== null
           ? candidateState.accountProfiles
           : this.view.accountProfiles ?? null;
 
-      if (incomingProfiles?.profiles.some((p) => typeof p.email === "string" && p.email.length > 0)) {
+      if (
+        incomingProfiles &&
+        (incomingProfiles.profiles.length > 0 ||
+          incomingProfiles.profiles.some(
+            (p) => typeof p.email === "string" && p.email.length > 0,
+          ))
+      ) {
         this.hydratedPrivateProfiles = true;
       }
 
       this.view = {
+        ...this.view,
         ...candidateState,
+        appVersion: candidateState.appVersion ?? APP_VERSION,
         locale: this.locale,
         policy: {
+          ...this.view.policy,
           ...candidateState.policy,
           composerCoexistCompact: candidateState.policy.composerCoexistCompact ?? true,
           sidebarAccountSwitcherEnabled:
             candidateState.policy.sidebarAccountSwitcherEnabled ?? true,
+          reportingPaused: Boolean(candidateState.policy.reportingPaused),
+          privacyBlurEnabled: Boolean(candidateState.policy.privacyBlurEnabled),
+          themeOverride: candidateState.policy.themeOverride ?? this.view.policy.themeOverride ?? "auto",
+          quietHours: candidateState.policy.quietHours ?? this.view.policy.quietHours,
         },
         accountProfiles: incomingProfiles,
+        slotQueue: candidateState.slotQueue ?? this.view.slotQueue ?? [],
+        swarmTreeRollups: candidateState.swarmTreeRollups ?? this.view.swarmTreeRollups ?? [],
+        cacheSavings: candidateState.cacheSavings ?? this.view.cacheSavings ?? null,
+        safetyStats: candidateState.safetyStats ?? this.view.safetyStats,
+        sidecarHud: candidateState.sidecarHud ?? this.view.sidecarHud,
+        covenant: candidateState.covenant ?? this.view.covenant,
+        softDiplomacyTemplates:
+          candidateState.softDiplomacyTemplates ?? this.view.softDiplomacyTemplates,
+        lifecyclePrefs: candidateState.lifecyclePrefs ?? this.view.lifecyclePrefs,
         dryRunPreview: candidateState.dryRunPreview ?? prevDryRun ?? null,
       };
+      this.applyEffectiveTheme();
       if (
         candidateState.activeTab &&
         candidateState.activeTab !== this.activeTab &&
@@ -1020,7 +1512,12 @@ class FamilyControlUiController {
   ): Promise<Record<string, unknown> | null> {
     if (!this.connected || !this.hostCaps?.serverTools) {
       if (!silent) {
-        this.setToast("info", t(this.locale, "toast_standalone_readonly"));
+        this.setToast(
+          this.isStandalone ? "info" : "danger",
+          this.isStandalone
+            ? t(this.locale, "toast_standalone_readonly")
+            : t(this.locale, "toast_disconnected_error"),
+        );
         this.render(true);
       }
       return null;
@@ -1035,10 +1532,18 @@ class FamilyControlUiController {
       });
       this.busyAction = null;
       if (res.isError) {
-        const errMsg =
-          (res.structuredContent?.message as string | undefined) ??
-          t(this.locale, "toast_tool_error");
-        this.setToast("danger", errMsg);
+        const sc = res.structuredContent as Record<string, unknown> | undefined;
+        const localizedMsg =
+          typeof sc?.message === "string" && sc.message.length > 0
+            ? sc.message
+            : typeof sc?.title === "string" && sc.title.length > 0
+              ? sc.title
+              : t(this.locale, "toast_tool_error");
+        const hint =
+          typeof sc?.actionHint === "string" && sc.actionHint.length > 0
+            ? ` ${sc.actionHint}`
+            : "";
+        this.setToast("danger", `${localizedMsg}${hint}`);
         this.render(true);
         return null;
       }
@@ -1053,6 +1558,39 @@ class FamilyControlUiController {
       }
       this.render(true);
       return null;
+    }
+  }
+
+  private async autoLoadGrants(silent = true): Promise<void> {
+    if (!this.connected || !this.hostCaps?.serverTools) return;
+    const res = await this.callUiTool("ui_list_grants", {}, silent);
+    if (res && Array.isArray(res.grants)) {
+      this.loadedGrants = res.grants as DecryptedGrantItem[];
+      this.render(true);
+    }
+  }
+
+  private async autoLoadChat(silent = true): Promise<void> {
+    if (!this.connected || !this.hostCaps?.serverTools) return;
+    const res = await this.callUiTool("ui_chat_rooms", {}, silent);
+    if (res) {
+      this.chatRooms = (res.rooms as ChatRoomItem[]) ?? [];
+      this.chatFamilyMembers = (res.familyMembers as ChatFamilyMemberItem[]) ?? [];
+      if (!this.activeChatRoomId && this.chatRooms[0]) {
+        this.activeChatRoomId = this.chatRooms[0].roomId;
+      }
+      if (this.activeChatRoomId) {
+        const mr = await this.callUiTool(
+          "ui_chat_msgs",
+          { roomId: this.activeChatRoomId },
+          true,
+        );
+        if (mr && Array.isArray(mr.messages)) {
+          this.chatMessages = mr.messages as ChatMessageItem[];
+        }
+      }
+      this.render(true);
+      this.scrollChatFeedToBottom();
     }
   }
 
@@ -1082,6 +1620,16 @@ class FamilyControlUiController {
                 },
               },
             },
+            {
+              type: "resource_link",
+              uri: QUOTA_CURRENT_RESOURCE_URI,
+              name: "current-quota.json",
+              title:
+                this.locale === "zh-CN"
+                  ? "实时家庭配额只读快照 (family-control://quota/current)"
+                  : "Live Family Quota Snapshot (family-control://quota/current)",
+              mimeType: "application/json",
+            },
           ],
         });
         this.pillAttached = true;
@@ -1092,6 +1640,105 @@ class FamilyControlUiController {
       this.setToast("danger", t(this.locale, "toast_pill_error", { msg }));
     } finally {
       this.busyAction = null;
+      this.render(true);
+    }
+  }
+
+  private async handleSendCompact(): Promise<void> {
+    if (!this.connected || !this.hostCaps?.message) return;
+    try {
+      const res = await this.app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: "/compact" }],
+      });
+      if (!res?.isError) {
+        this.setToast("success", t(this.locale, "toast_compact_sent"));
+      } else {
+        this.setToast("warning", t(this.locale, "toast_tool_error"));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setToast("danger", t(this.locale, "toast_tool_failed", { msg }));
+    }
+    this.render(true);
+  }
+
+  private async handleSendWeeklyReport(): Promise<void> {
+    if (!this.connected || !this.hostCaps?.message) return;
+    const prompt =
+      this.locale === "zh-CN"
+        ? "请读取 family-control://quota/current 并调用 quota_status 与 swarm_cost_summary，生成一份精炼的零隐私家庭配额周报（含各池余量、7 天匀速评估、Swarm 成本摘要与下周错峰建议，禁止包含任何邮箱或本地路径）。"
+        : "Read family-control://quota/current and call quota_status + swarm_cost_summary to draft a concise Zero-PII family weekly quota report (pool balances, 7d pace, Swarm cost summary, staggering tips; zero emails or local paths).";
+    try {
+      const params = {
+        role: "user" as const,
+        content: [{ type: "text" as const, text: prompt }],
+        _meta: {
+          "com.google.antigravity/message": {
+            target: "new",
+          },
+        },
+      };
+      const res = await this.app.sendMessage(
+        params as Parameters<App["sendMessage"]>[0],
+      );
+      if (!res?.isError) {
+        this.setToast("success", t(this.locale, "toast_weekly_report_sent"));
+      } else {
+        this.setToast("warning", t(this.locale, "toast_tool_error"));
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setToast("danger", t(this.locale, "toast_tool_failed", { msg }));
+    }
+    this.render(true);
+  }
+
+  private async handleOpenExternalLink(url: string): Promise<void> {
+    if (!url) return;
+    if (this.connected && this.hostCaps?.openLinks) {
+      try {
+        const res = await this.app.openLink({ url });
+        if (!res?.isError) return;
+      } catch {
+        // Fallback below
+      }
+    }
+    await this.copyTextWithFallback(url);
+  }
+
+  private async handleOpenAuditInSidePane(): Promise<void> {
+    const uri = this.view.auditFileUri;
+    if (!uri || !this.connected) {
+      this.setToast("info", t(this.locale, "audit_open_pane_fallback"));
+      this.render(true);
+      return;
+    }
+    try {
+      const reqClient = this.app as unknown as {
+        request?: (
+          req: { method: string; params: Record<string, unknown> },
+          schema: unknown,
+        ) => Promise<{ isError?: boolean }>;
+      };
+      if (typeof reqClient.request !== "function") {
+        this.setToast("info", t(this.locale, "audit_open_pane_fallback"));
+        this.render(true);
+        return;
+      }
+      const res = await reqClient.request(
+        {
+          method: "com.google.antigravity/toggle-aux-pane",
+          params: { tabType: "fileView", uri },
+        },
+        PASSTHROUGH_RESULT_SCHEMA,
+      );
+      if (res?.isError) {
+        this.setToast("info", t(this.locale, "audit_open_pane_fallback"));
+        this.render(true);
+      }
+    } catch {
+      this.setToast("info", t(this.locale, "audit_open_pane_fallback"));
       this.render(true);
     }
   }
@@ -1118,6 +1765,24 @@ class FamilyControlUiController {
   }
 
   private bindDelegatedEvents(): void {
+    this.rootEl.addEventListener("input", (ev) => {
+      const el = ev.target as HTMLElement | null;
+      if (el instanceof HTMLInputElement && el.id === "fc-chat-msg-input") {
+        this.chatDraftLength = el.value.length;
+        const counter = this.rootEl.querySelector<HTMLElement>("#fc-chat-char-counter");
+        if (counter) {
+          counter.textContent = t(this.locale, "chat_char_count", {
+            used: this.chatDraftLength,
+            max: MAX_CHAT_CHARS,
+          });
+          counter.classList.toggle(
+            "fc-char-counter-warn",
+            this.chatDraftLength >= Math.floor(MAX_CHAT_CHARS * 0.9),
+          );
+        }
+      }
+    });
+
     this.rootEl.addEventListener("click", (ev) => {
       const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
         "[data-action]",
@@ -1134,14 +1799,63 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "cycle-theme") {
+        const cur = this.view.policy.themeOverride ?? "auto";
+        const next: UiThemeOverride =
+          cur === "auto" ? "dark" : cur === "dark" ? "light" : "auto";
+        this.view = {
+          ...this.view,
+          policy: { ...this.view.policy, themeOverride: next },
+        };
+        this.applyEffectiveTheme();
+        this.render(true);
+        if (this.connected && this.hostCaps?.serverTools) {
+          void this.callUiTool(
+            "ui_set_policy",
+            { themeOverride: next, tab: this.activeTab },
+            true,
+          );
+        }
+        return;
+      }
+
+      if (action === "toggle-privacy-blur") {
+        const nextBlur = !this.view.policy.privacyBlurEnabled;
+        this.view = {
+          ...this.view,
+          policy: { ...this.view.policy, privacyBlurEnabled: nextBlur },
+        };
+        this.render(true);
+        if (this.connected && this.hostCaps?.serverTools) {
+          void this.callUiTool(
+            "ui_set_policy",
+            { privacyBlurEnabled: nextBlur, tab: this.activeTab },
+            true,
+          );
+        }
+        return;
+      }
+
+      if (action === "retry-connect") {
+        void this.connectToHost();
+        return;
+      }
+
       if (action === "switch-tab") {
         const tab = target.getAttribute("data-tab") as PanelTabId | null;
         if (tab) {
           this.activeTab = tab;
           this.selfEraseArmed = false;
           this.editingAliasKey = null;
+          this.removeProfileArmedKey = null;
+          this.tier3UnlockArmed = false;
           this.render(false);
-          if (
+          if (tab === "guardrails") {
+            void this.autoLoadGrants(true);
+          } else if (tab === "chat") {
+            void this.autoLoadChat(true);
+            this.scrollChatFeedToBottom();
+          } else if (
             tab === "switch" &&
             this.connected &&
             this.hostCaps?.serverTools &&
@@ -1158,6 +1872,27 @@ class FamilyControlUiController {
         if (win === "5h" || win === "weekly") {
           this.accountWindow = win;
           this.render(true);
+        }
+        return;
+      }
+
+      if (action === "toggle-acct-gemini-only") {
+        this.accountGeminiOnly = !this.accountGeminiOnly;
+        this.render(true);
+        return;
+      }
+
+      if (action === "set-switch-target") {
+        const mode = target.getAttribute("data-target-mode");
+        if (mode === "family" || mode === "personal") {
+          this.switchTargetMode = mode;
+          this.render(true);
+          if (this.connected && this.hostCaps?.serverTools) {
+            void this.callUiTool("ui_switch_check", {
+              targetMode: mode,
+              locale: this.locale,
+            });
+          }
         }
         return;
       }
@@ -1186,21 +1921,101 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "arm-remove-profile") {
+        const key = target.getAttribute("data-profile-key");
+        this.removeProfileArmedKey = this.removeProfileArmedKey === key ? null : key;
+        this.render(true);
+        return;
+      }
+
+      if (action === "confirm-remove-profile") {
+        const key = target.getAttribute("data-profile-key");
+        if (!key) return;
+        this.removeProfileArmedKey = null;
+        if (!this.connected) {
+          if (this.view.accountProfiles) {
+            this.view = {
+              ...this.view,
+              accountProfiles: {
+                ...this.view.accountProfiles,
+                profiles: this.view.accountProfiles.profiles.filter(
+                  (p) => p.profileKey !== key,
+                ),
+              },
+            };
+          }
+          this.setToast("info", t(this.locale, "toast_profile_removed"));
+          this.render(true);
+          return;
+        }
+        void this.callUiTool("ui_remove_profile", {
+          profileKey: key,
+          confirmRemove: true,
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_profile_removed"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "arm-tier3") {
+        this.tier3UnlockArmed = !this.tier3UnlockArmed;
+        this.render(true);
+        return;
+      }
+
+      if (action === "confirm-tier3-unlock" || action === "lock-tier3") {
+        const nextVal = action === "confirm-tier3-unlock";
+        this.tier3UnlockArmed = false;
+        if (!this.connected) {
+          this.view = {
+            ...this.view,
+            policy: {
+              ...this.view.policy,
+              switchTier3ExperimentalEnabled: nextVal,
+            },
+          };
+          this.setToast("info", t(this.locale, "toast_standalone_preview"));
+          this.render(true);
+          return;
+        }
+        void this.callUiTool("ui_set_policy", {
+          switchTier3ExperimentalEnabled: nextVal,
+          locale: this.locale,
+          tab: "switch",
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_policy_updated"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
       if (action === "dismiss-toast") {
         this.statusToast = null;
         this.render(true);
         return;
       }
 
+      if (action === "dismiss-copy-fallback") {
+        this.copyFallbackText = null;
+        this.render(true);
+        return;
+      }
+
       if (action === "refresh") {
+        // `U07`: NEVER fake updatedAtMs or green toast when disconnected!
         if (!this.connected) {
-          this.view = {
-            ...this.view,
-            serverTimeMs: Date.now(),
-            snapshot: { ...this.view.snapshot, updatedAtMs: Date.now() },
-          };
-          this.setToast("success", t(this.locale, "toast_refreshed"));
-          this.render(true);
+          if (this.isStandalone) {
+            this.setToast("info", t(this.locale, "toast_standalone_preview"));
+            this.render(true);
+          } else {
+            this.setToast("danger", t(this.locale, "toast_disconnected_error"));
+            this.render(true);
+          }
           return;
         }
         void this.callUiTool("ui_refresh", {
@@ -1215,6 +2030,42 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "copy-status-card") {
+        if (!this.connected) {
+          const text = this.buildShareQuotaCardText();
+          void this.copyTextWithFallback(text, t(this.locale, "status_card_copied"));
+          return;
+        }
+        void this.callUiTool("ui_copy_status_card", { locale: this.locale }).then((res) => {
+          if (res && typeof res.text === "string") {
+            void this.copyTextWithFallback(res.text, t(this.locale, "status_card_copied"));
+          }
+        });
+        return;
+      }
+
+      if (action === "arm-reminder") {
+        const key = target.getAttribute("data-rem-key") || "";
+        const label = target.getAttribute("data-rem-label") || "";
+        const targetMs = Number(target.getAttribute("data-rem-ms") || "");
+        if (!key || !Number.isFinite(targetMs) || targetMs <= Date.now()) return;
+        if (this.reminders.has(key)) {
+          this.reminders.delete(key);
+        } else {
+          this.reminders.set(key, { key, label, targetMs });
+          this.setToast("info", t(this.locale, "reminder_armed_toast", { label }));
+          try {
+            if (typeof Notification !== "undefined" && Notification.permission === "default") {
+              void Notification.requestPermission();
+            }
+          } catch {
+            // Ignore in strict sandbox
+          }
+        }
+        this.render(true);
+        return;
+      }
+
       if (action === "inject-pill") {
         void this.handleInjectTokenSaverPill(false);
         return;
@@ -1222,6 +2073,115 @@ class FamilyControlUiController {
 
       if (action === "clear-pill") {
         void this.handleInjectTokenSaverPill(true);
+        return;
+      }
+
+      if (action === "send-compact") {
+        void this.handleSendCompact();
+        return;
+      }
+
+      if (action === "send-weekly-report") {
+        void this.handleSendWeeklyReport();
+        return;
+      }
+
+      if (action === "reload-swarm-trees") {
+        void this.callUiTool("ui_swarm_tree_rollups", { limit: 10 }).then((res) => {
+          if (res && Array.isArray(res.rollups)) {
+            this.view = {
+              ...this.view,
+              swarmTreeRollups: res.rollups as SwarmTreeRollupView[],
+            };
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "reload-safety-stats") {
+        void this.callUiTool("ui_safety_stats", {}).then((res) => {
+          if (res?.safetyStats) {
+            this.view = {
+              ...this.view,
+              safetyStats: res.safetyStats as UiAppViewState["safetyStats"],
+              cacheSavings:
+                (res.cacheSavings as UiAppViewState["cacheSavings"]) ??
+                this.view.cacheSavings,
+            };
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "reload-slot-queue") {
+        void this.callUiTool("ui_slot_queue_list", {}).then((res) => {
+          if (res && Array.isArray(res.slotQueue)) {
+            this.view = {
+              ...this.view,
+              slotQueue: res.slotQueue as SlotQueueItem[],
+            };
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "release-slot") {
+        const bucketId = target.getAttribute("data-bucket-id") || "3p-5h";
+        void this.callUiTool("ui_slot_queue_action", {
+          op: "release",
+          bucketId,
+          workloadKind: "heavy_swarm",
+        }).then((res) => {
+          if (res) {
+            this.setToast("info", t(this.locale, "toast_slot_released"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "request-grace") {
+        const bucketId = target.getAttribute("data-bucket-id") || "3p-5h";
+        const leaseId = target.getAttribute("data-lease-id") || undefined;
+        void this.callUiTool("ui_slot_queue_action", {
+          op: "request_grace",
+          bucketId,
+          workloadKind: "heavy_swarm",
+          targetLeaseId: leaseId,
+          graceSeconds: 180,
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_grace_sent"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "toggle-reporting-paused") {
+        const nextPaused = !this.view.policy.reportingPaused;
+        if (!this.connected) {
+          this.view = {
+            ...this.view,
+            policy: { ...this.view.policy, reportingPaused: nextPaused },
+            snapshot: { ...this.view.snapshot, reportingPaused: nextPaused },
+          };
+          this.setToast("info", t(this.locale, "toast_standalone_preview"));
+          this.render(true);
+          return;
+        }
+        void this.callUiTool("ui_toggle_reporting_paused", {
+          paused: nextPaused,
+          tab: this.activeTab,
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_policy_updated"));
+            this.render(true);
+          }
+        });
         return;
       }
 
@@ -1262,14 +2222,15 @@ class FamilyControlUiController {
           this.render(true);
           return;
         }
-        void this.callUiTool("ui_switch_check", { locale: this.locale }).then(
-          (res) => {
-            if (res) {
-              this.setToast("info", t(this.locale, "toast_switch_checked"));
-              this.render(true);
-            }
-          },
-        );
+        void this.callUiTool("ui_switch_check", {
+          targetMode: this.switchTargetMode,
+          locale: this.locale,
+        }).then((res) => {
+          if (res) {
+            this.setToast("info", t(this.locale, "toast_switch_checked"));
+            this.render(true);
+          }
+        });
         return;
       }
 
@@ -1284,6 +2245,58 @@ class FamilyControlUiController {
             ? t(this.locale, "btn_hide")
             : t(this.locale, "btn_show");
         }
+        return;
+      }
+
+      if (action === "parse-join-pkg" || action === "test-hub-connection") {
+        const rawJoin =
+          this.rootEl.querySelector<HTMLInputElement>("#fc-join-pkg-input")?.value.trim() ??
+          "";
+        const endpointInput =
+          this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-endpoint")?.value.trim() ??
+          "";
+        const testConnection = action === "test-hub-connection";
+        if (!rawJoin && !endpointInput) return;
+
+        void this.callUiTool("ui_parse_join_package", {
+          raw: rawJoin || undefined,
+          endpointUrl: !rawJoin && endpointInput ? endpointInput : undefined,
+          testConnection,
+          locale: this.locale,
+        }).then((res) => {
+          if (!res) return;
+          const parsed = res.parsed as {
+            endpointUrl?: string;
+            familyId?: string;
+            enrollmentCode?: string;
+            dashboardUrl?: string;
+          } | null;
+          this.joinPackageWarning =
+            typeof res.warning === "string" ? res.warning : null;
+          if (parsed) {
+            const epEl = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-endpoint");
+            const famEl = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-family");
+            const codeEl = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-code");
+            if (epEl && parsed.endpointUrl) epEl.value = parsed.endpointUrl;
+            if (famEl && parsed.familyId) famEl.value = parsed.familyId;
+            if (codeEl && parsed.enrollmentCode) codeEl.value = parsed.enrollmentCode;
+            this.pendingEnrollDashboardUrl = parsed.dashboardUrl ?? null;
+          }
+          const ct = res.connectionTest as {
+            reachable: boolean;
+            message: string;
+          } | null;
+          if (ct) {
+            this.connectionTestSummary = {
+              reachable: ct.reachable,
+              message: ct.message,
+            };
+            this.setToast(ct.reachable ? "success" : "warning", ct.message);
+          } else if (parsed) {
+            this.setToast("success", t(this.locale, "toast_join_parsed"));
+          }
+          this.render(true);
+        });
         return;
       }
 
@@ -1336,11 +2349,73 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "run-health-doctor") {
+        void this.callUiTool("ui_health_doctor", {
+          checkCloud: true,
+          locale: this.locale,
+        }).then((res) => {
+          if (res?.report) {
+            this.healthDoctorReport = res.report as HealthDoctorReport;
+            if (res.sidecarHud) {
+              this.view = {
+                ...this.view,
+                sidecarHud: res.sidecarHud as UiAppViewState["sidecarHud"],
+              };
+            }
+            this.setToast("success", t(this.locale, "toast_doctor_done"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "copy-diag-json") {
+        if (this.healthDoctorReport?.redactedDiagnosticsJson) {
+          void this.copyTextWithFallback(
+            this.healthDoctorReport.redactedDiagnosticsJson,
+          );
+        }
+        return;
+      }
+
+      if (action === "scan-disk-cleanup") {
+        void this.callUiTool("ui_disk_cleanup_scan", { staleDays: 30 }).then((res) => {
+          if (res && typeof res.totalBytes === "number") {
+            this.diskScan = res as unknown as DiskScanState;
+            this.setToast("info", t(this.locale, "toast_disk_scanned"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "archive-stale-convs") {
+        void this.callUiTool("ui_archive_old_conversations", {
+          staleDays: 30,
+          conversationIds: this.diskScan?.staleConversationIds.slice(0, 30),
+        }).then((res) => {
+          if (res) {
+            this.setToast(
+              "success",
+              this.locale === "zh-CN"
+                ? `已可逆归档 ${String(res.archivedCount ?? 0)}/${String(res.processedCount ?? 0)} 个旧会话（未删除任何数据）。`
+                : `Reversibly archived ${String(res.archivedCount ?? 0)}/${String(res.processedCount ?? 0)} stale conversations.`,
+            );
+            this.render(true);
+          }
+        });
+        return;
+      }
+
       if (action === "refresh-audit") {
         void this.callUiTool("ui_audit_log", { limit: 25 }).then((res) => {
           if (res) {
             this.view = {
               ...this.view,
+              auditFileUri:
+                typeof res.auditFileUri === "string"
+                  ? res.auditFileUri
+                  : this.view.auditFileUri,
               auditSummary: {
                 entryCount: Array.isArray(res.entries) ? res.entries.length : 0,
                 totalBytes: Number(res.totalBytes ?? 0),
@@ -1355,13 +2430,19 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "open-audit-pane") {
+        void this.handleOpenAuditInSidePane();
+        return;
+      }
+
+      if (action === "copy-audit-json") {
+        const payload = JSON.stringify(this.view.auditSummary.recentEntries, null, 2);
+        void this.copyTextWithFallback(payload);
+        return;
+      }
+
       if (action === "reload-votes") {
-        void this.callUiTool("ui_list_grants", {}).then((res) => {
-          if (res && Array.isArray(res.grants)) {
-            this.loadedGrants = res.grants as LoadedGrantItem[];
-            this.render(true);
-          }
-        });
+        void this.autoLoadGrants(false);
         return;
       }
 
@@ -1401,12 +2482,30 @@ class FamilyControlUiController {
                 req: vr.requiredApprovals,
               }),
             );
-            void this.callUiTool("ui_list_grants", {}, true).then((lr) => {
-              if (lr && Array.isArray(lr.grants)) {
-                this.loadedGrants = lr.grants as LoadedGrantItem[];
-              }
-              this.render(true);
-            });
+            void this.autoLoadGrants(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "withdraw-grant") {
+        const grantId = target.getAttribute("data-grant-id");
+        if (!grantId) return;
+        if (!this.connected) {
+          this.loadedGrants = this.loadedGrants.map((g) =>
+            g.grantId === grantId ? { ...g, status: "withdrawn" } : g,
+          );
+          this.setToast("info", t(this.locale, "toast_grant_withdrawn"));
+          this.render(true);
+          return;
+        }
+        void this.callUiTool("ui_withdraw_grant", { grantId }).then((res) => {
+          if (res) {
+            if (Array.isArray(res.grants)) {
+              this.loadedGrants = res.grants as DecryptedGrantItem[];
+            }
+            this.setToast("success", t(this.locale, "toast_grant_withdrawn"));
+            this.render(true);
           }
         });
         return;
@@ -1415,58 +2514,56 @@ class FamilyControlUiController {
       if (action === "issue-web-handoff") {
         if (!this.connected) {
           this.lastHandoffUrl = "https://agy.example.com/#handoff=preview-5m-token";
+          this.lastHandoffExpiresAtMs = Date.now() + 300_000;
           this.setToast("success", t(this.locale, "toast_handoff_ok"));
           this.render(true);
           return;
         }
         void this.callUiTool("ui_web_handoff", {}).then((res) => {
-          if (res && typeof res.dashboardUrl === "string" && res.dashboardUrl) {
-            const tok = typeof res.handoffToken === "string" ? res.handoffToken : "";
-            this.lastHandoffUrl = tok
-              ? `${res.dashboardUrl.replace(/\/+$/, "")}/#handoff=${tok}`
-              : res.dashboardUrl;
+          if (!res) return;
+          // `B-05` + `U04`: Prefer canonical `res.url`; fallback to `dashboardUrl + #handoff=...`
+          const directUrl =
+            typeof res.url === "string" && res.url.length > 0 ? res.url : null;
+          const dashUrl =
+            typeof res.dashboardUrl === "string" && res.dashboardUrl.length > 0
+              ? res.dashboardUrl
+              : null;
+          const tok = typeof res.handoffToken === "string" ? res.handoffToken : "";
+          this.lastHandoffUrl =
+            directUrl ??
+            (dashUrl
+              ? tok
+                ? `${dashUrl.replace(/\/+$/, "")}/#handoff=${tok}`
+                : dashUrl
+              : null);
+          this.lastHandoffExpiresAtMs =
+            typeof res.expiresAtMs === "number" ? res.expiresAtMs : Date.now() + 300_000;
+          if (this.lastHandoffUrl) {
             this.setToast("success", t(this.locale, "toast_handoff_ok"));
-            this.render(true);
+          } else {
+            this.setToast("warning", t(this.locale, "toast_tool_error"));
           }
+          this.render(true);
         });
         return;
       }
 
+      if (action === "open-handoff") {
+        if (this.lastHandoffUrl) {
+          void this.handleOpenExternalLink(this.lastHandoffUrl);
+        }
+        return;
+      }
+
       if (action === "copy-handoff") {
-        if (this.lastHandoffUrl && navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(this.lastHandoffUrl).then(() => {
-            this.setToast("success", t(this.locale, "toast_copied"));
-            this.render(true);
-          });
+        if (this.lastHandoffUrl) {
+          void this.copyTextWithFallback(this.lastHandoffUrl);
         }
         return;
       }
 
       if (action === "reload-chat") {
-        void this.callUiTool("ui_chat_rooms", {}).then((res) => {
-          if (res) {
-            this.chatRooms = (res.rooms as ChatRoomItem[]) ?? [];
-            this.chatFamilyMembers =
-              (res.familyMembers as ChatFamilyMemberItem[]) ?? [];
-            if (!this.activeChatRoomId && this.chatRooms[0]) {
-              this.activeChatRoomId = this.chatRooms[0].roomId;
-            }
-            if (this.activeChatRoomId) {
-              void this.callUiTool(
-                "ui_chat_msgs",
-                { roomId: this.activeChatRoomId },
-                true,
-              ).then((mr) => {
-                if (mr && Array.isArray(mr.messages)) {
-                  this.chatMessages = mr.messages as ChatMessageItem[];
-                }
-                this.render(true);
-              });
-            } else {
-              this.render(true);
-            }
-          }
-        });
+        void this.autoLoadChat(false);
         return;
       }
 
@@ -1476,6 +2573,7 @@ class FamilyControlUiController {
         this.activeChatRoomId = rid;
         if (!this.connected) {
           this.render(true);
+          this.scrollChatFeedToBottom();
           return;
         }
         void this.callUiTool("ui_chat_msgs", { roomId: rid }).then((mr) => {
@@ -1483,7 +2581,27 @@ class FamilyControlUiController {
             this.chatMessages = mr.messages as ChatMessageItem[];
           }
           this.render(true);
+          this.scrollChatFeedToBottom();
         });
+        return;
+      }
+
+      if (action === "insert-diplomacy") {
+        const idx = Number(target.getAttribute("data-tpl-idx") ?? "-1");
+        const tpl = this.view.softDiplomacyTemplates[idx];
+        const msgIn = this.rootEl.querySelector<HTMLInputElement>("#fc-chat-msg-input");
+        if (tpl && msgIn) {
+          msgIn.value = tpl.body.slice(0, MAX_CHAT_CHARS);
+          this.chatDraftLength = msgIn.value.length;
+          msgIn.focus();
+          const counter = this.rootEl.querySelector<HTMLElement>("#fc-chat-char-counter");
+          if (counter) {
+            counter.textContent = t(this.locale, "chat_char_count", {
+              used: this.chatDraftLength,
+              max: MAX_CHAT_CHARS,
+            });
+          }
+        }
         return;
       }
 
@@ -1504,6 +2622,7 @@ class FamilyControlUiController {
           ];
           this.setToast("success", t(this.locale, "toast_chat_sent"));
           this.render(true);
+          this.scrollChatFeedToBottom();
           return;
         }
         void this.callUiTool("ui_chat_send", {
@@ -1522,6 +2641,7 @@ class FamilyControlUiController {
                 this.chatMessages = mr.messages as ChatMessageItem[];
               }
               this.render(true);
+              this.scrollChatFeedToBottom();
             });
           }
         });
@@ -1534,16 +2654,28 @@ class FamilyControlUiController {
         return;
       }
 
-      if (action === "confirm-self-erase") {
+      if (action === "confirm-self-erase" || action === "force-local-erase") {
+        const forceLocalOnly = action === "force-local-erase";
         this.selfEraseArmed = false;
-        void this.callUiTool("ui_self_erase", { confirmErase: true }).then(
-          (res) => {
-            if (res) {
-              this.setToast("success", t(this.locale, "toast_erase_ok"));
-              this.render(false);
-            }
-          },
-        );
+        void this.callUiTool("ui_self_erase", {
+          confirmErase: true,
+          ...(forceLocalOnly ? { forceLocalOnly: true } : {}),
+        }).then((res) => {
+          if (!res) return;
+          const er = res.eraseResult as {
+            remoteErased?: boolean;
+            localVaultCleared?: boolean;
+            retainedLocalVaultForRetry?: boolean;
+          } | undefined;
+          if (er?.retainedLocalVaultForRetry) {
+            this.selfEraseRetainedForRetry = true;
+            this.setToast("warning", t(this.locale, "erase_retry_warning"));
+          } else {
+            this.selfEraseRetainedForRetry = false;
+            this.setToast("success", t(this.locale, "toast_erase_ok"));
+          }
+          this.render(false);
+        });
       }
     });
 
@@ -1551,6 +2683,129 @@ class FamilyControlUiController {
       const form = ev.target as HTMLFormElement | null;
       if (!form) return;
       ev.preventDefault();
+
+      if (form.id === "fc-slot-reserve-form") {
+        const bucketId =
+          form.querySelector<HTMLSelectElement>("#fc-slot-bucket")?.value ?? "3p-5h";
+        const durationMinutes = Number(
+          form.querySelector<HTMLSelectElement>("#fc-slot-duration")?.value ?? "30",
+        );
+        void this.callUiTool("ui_slot_queue_action", {
+          op: "reserve",
+          bucketId,
+          workloadKind: "heavy_swarm",
+          durationMinutes,
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_slot_reserved"));
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (form.id === "fc-thresholds-form") {
+        const pctRaw = Number(
+          form.querySelector<HTMLInputElement>("#fc-preflight-pct")?.value ?? "20",
+        );
+        const clampedPct = Math.min(50, Math.max(0, Math.round(pctRaw)));
+        const quietEnabled = Boolean(
+          form.querySelector<HTMLInputElement>("#fc-quiet-enabled")?.checked,
+        );
+        const startHour = Math.min(
+          23,
+          Math.max(
+            0,
+            Math.round(
+              Number(form.querySelector<HTMLInputElement>("#fc-quiet-start")?.value ?? "23"),
+            ),
+          ),
+        );
+        const endHour = Math.min(
+          23,
+          Math.max(
+            0,
+            Math.round(
+              Number(form.querySelector<HTMLInputElement>("#fc-quiet-end")?.value ?? "7"),
+            ),
+          ),
+        );
+        const maxCapPct = Math.min(
+          100,
+          Math.max(
+            10,
+            Math.round(
+              Number(form.querySelector<HTMLInputElement>("#fc-quiet-cap")?.value ?? "60"),
+            ),
+          ),
+        );
+
+        const patch = {
+          swarmPreflightMinRemainingPpm: clampedPct * 10_000,
+          quietHours: {
+            enabled: quietEnabled,
+            startHour,
+            endHour,
+            maxUtilizationPpm: maxCapPct * 10_000,
+          },
+          locale: this.locale,
+          tab: "guardrails" as const,
+        };
+        if (!this.connected) {
+          this.view = {
+            ...this.view,
+            policy: {
+              ...this.view.policy,
+              swarmPreflightMinRemainingPpm: patch.swarmPreflightMinRemainingPpm,
+              quietHours: patch.quietHours,
+            },
+          };
+          this.setToast("info", t(this.locale, "toast_standalone_preview"));
+          this.render(false);
+          return;
+        }
+        void this.callUiTool("ui_set_policy", patch).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_policy_updated"));
+            this.render(false);
+          }
+        });
+        return;
+      }
+
+      if (form.id === "fc-lifecycle-form") {
+        const joinDateIso =
+          form.querySelector<HTMLInputElement>("#fc-join-date")?.value.trim() || null;
+        const paidThroughIso =
+          form.querySelector<HTMLInputElement>("#fc-paid-through")?.value.trim() || null;
+        const costRaw =
+          form.querySelector<HTMLInputElement>("#fc-cost-share")?.value.trim() ?? "";
+        const costShareAmount =
+          costRaw.length > 0 && Number.isFinite(Number(costRaw)) ? Number(costRaw) : null;
+
+        const lifecyclePrefs = {
+          joinDateIso,
+          paidThroughIso,
+          costShareAmount,
+          currency: this.view.lifecyclePrefs.currency || "CNY",
+        };
+        if (!this.connected) {
+          this.view = { ...this.view, lifecyclePrefs };
+          this.setToast("info", t(this.locale, "toast_standalone_preview"));
+          this.render(false);
+          return;
+        }
+        void this.callUiTool("ui_set_policy", {
+          lifecyclePrefs,
+          tab: "guardrails",
+        }).then((res) => {
+          if (res) {
+            this.setToast("success", t(this.locale, "toast_policy_updated"));
+            this.render(false);
+          }
+        });
+        return;
+      }
 
       if (form.id === "fc-alias-form") {
         const profileKey = form.getAttribute("data-profile-key") || "";
@@ -1609,14 +2864,7 @@ class FamilyControlUiController {
           if (res?.roomId) {
             this.activeChatRoomId = String(res.roomId);
             if (nameIn) nameIn.value = "";
-            void this.callUiTool("ui_chat_rooms", {}, true).then((rr) => {
-              if (rr) {
-                this.chatRooms = (rr.rooms as ChatRoomItem[]) ?? [];
-                this.chatFamilyMembers =
-                  (rr.familyMembers as ChatFamilyMemberItem[]) ?? [];
-              }
-              this.render(true);
-            });
+            void this.autoLoadChat(true);
           }
         });
         return;
@@ -1626,8 +2874,9 @@ class FamilyControlUiController {
         const msgIn = form.querySelector<HTMLInputElement>("#fc-chat-msg-input");
         const text = msgIn?.value.trim() || "";
         if (!this.activeChatRoomId || !text) return;
-        if (msgIn) msgIn.value = "";
         if (!this.connected) {
+          if (msgIn) msgIn.value = "";
+          this.chatDraftLength = 0;
           this.chatMessages = [
             ...this.chatMessages,
             {
@@ -1640,14 +2889,21 @@ class FamilyControlUiController {
             },
           ];
           this.render(true);
+          this.scrollChatFeedToBottom();
           return;
         }
+        // `U26`: Preserve draft if send fails; clear ONLY AFTER `ui_chat_send` succeeds!
         void this.callUiTool("ui_chat_send", {
           roomId: this.activeChatRoomId,
           text,
           msgKind: "text",
         }).then((res) => {
           if (res) {
+            const currentIn = this.rootEl.querySelector<HTMLInputElement>(
+              "#fc-chat-msg-input",
+            );
+            if (currentIn) currentIn.value = "";
+            this.chatDraftLength = 0;
             this.setToast("success", t(this.locale, "toast_chat_sent"));
             void this.callUiTool(
               "ui_chat_msgs",
@@ -1658,6 +2914,7 @@ class FamilyControlUiController {
                 this.chatMessages = mr.messages as ChatMessageItem[];
               }
               this.render(true);
+              this.scrollChatFeedToBottom();
             });
           }
         });
@@ -1677,7 +2934,9 @@ class FamilyControlUiController {
           this.loadedGrants = [
             {
               grantId: `preview-grant-${Date.now()}`,
-              accountBlindId: "a".repeat(64),
+              accountBlindId: this.view.snapshot.activeAccountBlindId ?? "a".repeat(64),
+              requesterAccountBlindId:
+                this.view.snapshot.activeAccountBlindId ?? "a".repeat(64),
               bucketId,
               extraPpm,
               status: "pending",
@@ -1685,6 +2944,7 @@ class FamilyControlUiController {
               rejectCount: 0,
               requiredApprovals: 3,
               eligibleVoterCount: 5,
+              reasonText: reason ?? null,
               decryptedReason: reason ?? null,
             },
             ...this.loadedGrants,
@@ -1701,6 +2961,8 @@ class FamilyControlUiController {
           if (res?.grantResult) {
             const gr = res.grantResult as { requested: boolean; message: string };
             this.setToast(gr.requested ? "success" : "warning", gr.message);
+            // `U12`: Automatically refresh grant list right after submitting!
+            void this.autoLoadGrants(true);
             this.render(false);
           }
         });
@@ -1723,19 +2985,23 @@ class FamilyControlUiController {
           form.querySelector<HTMLInputElement>("#fc-enroll-label")?.value.trim() ||
           undefined;
 
-        if (passkeyInput) {
-          passkeyInput.value = "";
-        }
-        this.showPasskeyPlain = false;
-
+        // `U05`: Do NOT wipe `familyPasskey` until enrollment succeeds!
         void this.callUiTool("ui_enroll_hub", {
           endpointUrl,
           familyId,
           familyPasskey,
           enrollmentCode,
           deviceLabel,
+          ...(this.pendingEnrollDashboardUrl
+            ? { dashboardUrl: this.pendingEnrollDashboardUrl }
+            : {}),
         }).then((res) => {
           if (res?.enrollment) {
+            const pk = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-passkey");
+            if (pk) pk.value = "";
+            this.showPasskeyPlain = false;
+            this.pendingEnrollDashboardUrl = null;
+            this.joinPackageWarning = null;
             this.setToast("success", t(this.locale, "toast_enrolled_ok"));
             this.render(false);
           }
@@ -1751,18 +3017,40 @@ class FamilyControlUiController {
   private localizeVoteStatus(status: string): string {
     if (status === "approved") return t(this.locale, "vote_status_approved");
     if (status === "rejected") return t(this.locale, "vote_status_rejected");
+    if (status === "withdrawn") return t(this.locale, "vote_status_withdrawn");
     return t(this.locale, "vote_status_pending");
   }
 
+  private localizeQuorumMode(mode?: string): string {
+    if (mode === "online") return t(this.locale, "vote_quorum_online");
+    if (mode === "active_24h") return t(this.locale, "vote_quorum_active_24h");
+    return t(this.locale, "vote_quorum_all");
+  }
+
   private getVisibleGrants(): LoadedGrantItem[] {
-    const raw =
+    const raw: LoadedGrantItem[] =
       this.loadedGrants.length > 0
         ? this.loadedGrants
         : (this.view.pendingGrants ?? []).map((g) => ({
             ...g,
+            requesterAccountBlindId: g.accountBlindId,
+            reasonText: null,
             decryptedReason: null,
           }));
     return raw.filter((g) => !isFlowBucketId(g.bucketId));
+  }
+
+  private resolveActiveAccountBadge(): string {
+    const isPersonal = this.view.snapshot.mode === "personal_bypass";
+    const store = this.view.accountProfiles;
+    const activeProfile =
+      store?.profiles.find((p) => p.profileKey === store.activeProfileKey) ?? null;
+    const alias = activeProfile?.alias?.trim() || activeProfile?.displayName?.trim() || "";
+    const tag = isPersonal
+      ? t(this.locale, "acct_badge_personal")
+      : t(this.locale, "acct_badge_family");
+    const cls = isPersonal ? "fc-badge-info" : "fc-badge-accent";
+    return `<span class="fc-badge ${cls}"><span class="fc-dot"></span>[${escapeHtml(tag)}]${alias ? ` <span class="fc-blur-target">${escapeHtml(alias)}</span>` : ""}</span>`;
   }
 
   private renderModeBadge(): string {
@@ -1777,7 +3065,9 @@ class FamilyControlUiController {
       return `<span class="fc-badge fc-badge-neutral"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_signed_out"))}</span>`;
     }
     if (this.view.hub.enrolled) {
-      return `<span class="fc-badge fc-badge-accent"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_family_e2ee"))}</span>`;
+      const wsLive =
+        this.view.hub.realtimeWsConnected || this.view.sidecarHud?.realtimeWsConnected;
+      return `<span class="fc-badge fc-badge-accent"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_family_e2ee"))}${wsLive ? ` · ${escapeHtml(t(this.locale, "ws_live_badge"))}` : ""}</span>`;
     }
     return `<span class="fc-badge fc-badge-neutral"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_local_only"))}</span>`;
   }
@@ -1836,6 +3126,41 @@ class FamilyControlUiController {
     `;
   }
 
+  private renderSpikeAndFallbackBanners(): string {
+    const parts: string[] = [];
+    const spike = this.view.snapshot.spikeAlert;
+    if (spike?.active && spike.bucketId) {
+      parts.push(`
+        <div class="fc-banner fc-banner-warning" role="alert">
+          <div class="fc-banner-top">
+            <span class="fc-banner-title">${fcIcon("activity", 15)}${escapeHtml(t(this.locale, "spike_alert_title"))}</span>
+          </div>
+          <div class="fc-banner-body">${escapeHtml(
+            t(this.locale, "spike_alert_body", {
+              bucket: formatBucketLabel(spike.bucketId, this.locale, true),
+              pct: (spike.deltaPpm / 10_000).toFixed(1),
+            }),
+          )}</div>
+        </div>
+      `);
+    }
+    const hint = this.view.snapshot.geminiFallbackHint;
+    if (hint?.recommended) {
+      parts.push(`
+        <div class="fc-banner fc-banner-info" role="status">
+          <div class="fc-banner-top">
+            <span class="fc-banner-title">${fcIcon("layers", 15)}${escapeHtml(t(this.locale, "gemini_fallback_title"))}</span>
+            <span class="fc-badge fc-badge-info fc-mono">${escapeHtml(formatBucketLabel(hint.geminiBucketId, this.locale, true))}</span>
+          </div>
+          <div class="fc-banner-body">${escapeHtml(
+            this.locale === "zh-CN" ? hint.reasonZh : hint.reasonEn,
+          )}</div>
+        </div>
+      `);
+    }
+    return parts.join("");
+  }
+
   private renderPeerLeaseAlertBanner(): string {
     const leases = (this.view.activePeerLeases || []).filter(
       (l) => !isFlowBucketId(l.bucketId),
@@ -1849,14 +3174,26 @@ class FamilyControlUiController {
         const kindLabel =
           l.workloadKind === "heavy_swarm"
             ? t(this.locale, "lease_kind_swarm")
-            : t(this.locale, "lease_kind_goal");
+            : l.workloadKind === "heavy_goal"
+              ? t(this.locale, "lease_kind_goal")
+              : t(this.locale, "lease_kind_interactive");
         const bucketLabel = formatBucketLabel(l.bucketId, this.locale);
+        const remKey = `lease:${l.leaseId}`;
+        const armed = this.reminders.has(remKey);
         return `
           <div class="fc-lease-row">
             <span><strong>${escapeHtml(bucketLabel)}</strong> (${escapeHtml(kindLabel)})</span>
-            <span class="fc-badge fc-badge-warning fc-mono">
-              ${fcIcon("clock", 12)}~${escapeHtml(burnPctMin)}%${escapeHtml(t(this.locale, "lease_burn_per_min"))} / <span data-reset-ms="${l.expiresAtMs}">${escapeHtml(expText)}</span>
-            </span>
+            <div class="fc-row-actions">
+              <span class="fc-badge fc-badge-warning fc-mono">
+                ${fcIcon("clock", 12)}~${escapeHtml(burnPctMin)}%${escapeHtml(t(this.locale, "lease_burn_per_min"))} / <span data-reset-ms="${l.expiresAtMs}">${escapeHtml(expText)}</span>
+              </span>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="arm-reminder" data-rem-key="${escapeHtml(remKey)}" data-rem-label="${escapeHtml(bucketLabel)}" data-rem-ms="${l.expiresAtMs}">
+                ${fcIcon("bell", 12)}${escapeHtml(armed ? t(this.locale, "btn_remind_armed") : t(this.locale, "btn_remind_lease"))}
+              </button>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="request-grace" data-bucket-id="${escapeHtml(l.bucketId)}" data-lease-id="${escapeHtml(l.leaseId)}">
+                ${escapeHtml(t(this.locale, "btn_request_grace"))}
+              </button>
+            </div>
           </div>
         `;
       })
@@ -1883,6 +3220,31 @@ class FamilyControlUiController {
     );
   }
 
+  private renderBurnStrip(bucketId: string | undefined): string {
+    if (!bucketId) return "";
+    const burn = this.view.snapshot.burnRateByBucket?.[bucketId];
+    if (!burn) return "";
+    const pctPerMin = burn.estBurnPpmPerMin / 10_000;
+    const rateText = `${pctPerMin.toFixed(2)}%${t(this.locale, "lease_burn_per_min")}`;
+    let etaText = t(this.locale, "burn_idle_label");
+    if (burn.minutesToExhaust !== null && Number.isFinite(burn.minutesToExhaust)) {
+      etaText =
+        burn.minutesToExhaust >= 120
+          ? t(this.locale, "burn_eta_hours", {
+              h: (burn.minutesToExhaust / 60).toFixed(1),
+            })
+          : t(this.locale, "burn_eta_mins", {
+              m: Math.max(1, Math.round(burn.minutesToExhaust)),
+            });
+    }
+    return `
+      <div class="fc-burn-strip fc-mono">
+        <span>${escapeHtml(t(this.locale, "burn_rate_prefix"))}: <strong>${escapeHtml(rateText)}</strong></span>
+        <span>${escapeHtml(t(this.locale, "burn_eta_prefix"))}: <strong>${escapeHtml(etaText)}</strong></span>
+      </div>
+    `;
+  }
+
   private renderPoolCard(params: {
     poolTitle: string;
     poolDesc: string;
@@ -1892,18 +3254,27 @@ class FamilyControlUiController {
     floorBar: UiBudgetFloorBarView | undefined;
   }): string {
     const nowMs = Date.now();
+    const bindingId = this.view.snapshot.bindingBucketId ?? null;
+    const is5hBinding = Boolean(params.fiveHour && bindingId === params.fiveHour.bucketId);
+    const is7dBinding = Boolean(params.weekly && bindingId === params.weekly.bucketId);
+    const isCardBinding = is5hBinding || is7dBinding;
+
+    // `U07`: NEVER fake 100% green bar for unsampled / missing buckets!
     const pct5h = params.fiveHour
       ? Math.min(100, Math.max(0, params.fiveHour.remainingPpm / 10_000))
-      : 100;
-    const used5h = 100 - pct5h;
+      : null;
     const pct7d = params.weekly
       ? Math.min(100, Math.max(0, params.weekly.remainingPpm / 10_000))
-      : 100;
-    const used7d = 100 - pct7d;
+      : null;
 
-    const tier5h = getAlertTierMeta(pct5h, this.locale);
-    const tier7d = getAlertTierMeta(pct7d, this.locale);
-    const worstTier = tier5h.level >= tier7d.level ? tier5h : tier7d;
+    const tier5h = pct5h !== null ? getAlertTierMeta(pct5h, this.locale) : null;
+    const tier7d = pct7d !== null ? getAlertTierMeta(pct7d, this.locale) : null;
+    const worstTier =
+      tier5h && tier7d
+        ? tier5h.level >= tier7d.level
+          ? tier5h
+          : tier7d
+        : tier5h ?? tier7d;
 
     const reset5hMs = params.fiveHour?.resetAtMs ?? null;
     const reset7dMs = params.weekly?.resetAtMs ?? null;
@@ -1922,81 +3293,305 @@ class FamilyControlUiController {
       rawBadge === "Overburn"
         ? "background:var(--warn-bg);border-color:var(--warn-border);color:var(--warn-ink);"
         : "";
-    const dailyPct = params.pace ? params.pace.dailyBudgetPct.toFixed(1) : "14.3";
+    const dailyPct = params.pace ? params.pace.dailyBudgetPct.toFixed(1) : "--";
 
-    const rem5hStr = formatPctCompact(pct5h);
-    const used5hStr = formatPctCompact(used5h);
-    const rem7dStr = formatPctCompact(pct7d);
-    const used7dStr = formatPctCompact(used7d);
-    const suffix5h =
-      this.locale === "zh-CN"
-        ? `剩余 / 已用 ${used5hStr}%`
-        : `left / ${used5hStr}% used`;
-    const suffix7d =
-      this.locale === "zh-CN"
-        ? `剩余 / 已用 ${used7dStr}%`
-        : `left / ${used7dStr}% used`;
+    const renderReadout = (pct: number | null): string => {
+      if (pct === null) {
+        return `<span class="fc-badge fc-badge-neutral fc-mono">${escapeHtml(t(this.locale, "unsampled_pct_label"))}</span>`;
+      }
+      const remStr = formatPctCompact(pct);
+      const usedStr = formatPctCompact(100 - pct);
+      const suffix =
+        this.locale === "zh-CN"
+          ? `剩余 / 已用 ${usedStr}%`
+          : `left / ${usedStr}% used`;
+      return `<span class="fc-pct-readout"><span class="fc-pct-hero">${escapeHtml(remStr)}%</span><span>${escapeHtml(suffix)}</span></span>`;
+    };
+
+    const renderRemindBtn = (bucket: LocalQuotaBucketState | undefined, resetMs: number | null): string => {
+      if (!bucket || !resetMs || resetMs <= nowMs) return "";
+      const remKey = `reset:${bucket.bucketId}`;
+      const armed = this.reminders.has(remKey);
+      const lbl = formatBucketLabel(bucket.bucketId, this.locale, true);
+      return `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="arm-reminder" data-rem-key="${escapeHtml(remKey)}" data-rem-label="${escapeHtml(lbl)}" data-rem-ms="${resetMs}">${fcIcon("bell", 12)}${escapeHtml(armed ? t(this.locale, "btn_remind_armed") : t(this.locale, "btn_remind_reset"))}</button>`;
+    };
 
     const floorHtml = params.floorBar
       ? this.renderFloorBarBlock(params.floorBar)
       : "";
 
     return `
-      <section class="fc-card">
+      <section class="fc-card${isCardBinding ? " fc-card-binding" : ""}">
         <div class="fc-card-head">
           <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(params.poolTitle)}</h3>
+            <h3 class="fc-card-title">
+              ${escapeHtml(params.poolTitle)}
+              ${isCardBinding ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}
+            </h3>
             <p class="fc-meta-note">${escapeHtml(params.poolDesc)}</p>
           </div>
-          <span class="fc-tier-badge">
-            <span class="fc-dot" style="color:${escapeHtml(worstTier.color)};"></span>
-            ${escapeHtml(worstTier.label)}
-          </span>
+          ${
+            worstTier
+              ? `<span class="fc-tier-badge"><span class="fc-dot" style="color:${escapeHtml(worstTier.color)};"></span>${escapeHtml(worstTier.label)}</span>`
+              : `<span class="fc-badge fc-badge-neutral">${escapeHtml(t(this.locale, "unsampled_pct_label"))}</span>`
+          }
         </div>
 
         <div class="fc-window-block">
           <div class="fc-line-split">
-            <span class="fc-window-name">${escapeHtml(t(this.locale, "window_5h_label"))}</span>
-            <span class="fc-pct-readout">
-              <span class="fc-pct-hero">${escapeHtml(rem5hStr)}%</span>
-              <span>${escapeHtml(suffix5h)}</span>
+            <span class="fc-window-name">
+              ${escapeHtml(t(this.locale, "window_5h_label"))}
+              ${is5hBinding ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}
             </span>
+            ${renderReadout(pct5h)}
           </div>
           ${renderTickBar(
             pct5h,
-            tier5h.color,
-            `${params.poolTitle} ${t(this.locale, "window_5h_label")} ${rem5hStr}%`,
+            tier5h?.color ?? "var(--tick-off)",
+            `${params.poolTitle} ${t(this.locale, "window_5h_label")}`,
           )}
           <div class="fc-reset-line">
-            <span data-reset-short-ms="${reset5hMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(reset5hMs, nowMs, this.locale))}</span>
-            <span class="fc-mono" data-reset-exact-ms="${reset5hMs ?? ""}">${exact5h ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact5h}`) : ""}</span>
+            ${
+              pct5h === null
+                ? `<span>${escapeHtml(t(this.locale, "unsampled_hint"))}</span>`
+                : `<span data-reset-short-ms="${reset5hMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(reset5hMs, nowMs, this.locale))}</span>`
+            }
+            <div class="fc-row-actions">
+              <span class="fc-mono" data-reset-exact-ms="${reset5hMs ?? ""}">${exact5h ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact5h}`) : ""}</span>
+              ${renderRemindBtn(params.fiveHour, reset5hMs)}
+            </div>
           </div>
+          ${this.renderBurnStrip(params.fiveHour?.bucketId)}
         </div>
 
         <div class="fc-window-block fc-window-divider">
           <div class="fc-line-split">
-            <span class="fc-window-name">${escapeHtml(t(this.locale, "window_7d_label"))}</span>
-            <span class="fc-pct-readout">
-              <span class="fc-pct-hero">${escapeHtml(rem7dStr)}%</span>
-              <span>${escapeHtml(suffix7d)}</span>
+            <span class="fc-window-name">
+              ${escapeHtml(t(this.locale, "window_7d_label"))}
+              ${is7dBinding ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}
             </span>
+            ${renderReadout(pct7d)}
           </div>
           ${renderTickBar(
             pct7d,
-            tier7d.color,
-            `${params.poolTitle} ${t(this.locale, "window_7d_label")} ${rem7dStr}%`,
+            tier7d?.color ?? "var(--tick-off)",
+            `${params.poolTitle} ${t(this.locale, "window_7d_label")}`,
           )}
           <div class="fc-reset-line">
-            <span data-reset-short-ms="${reset7dMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(reset7dMs, nowMs, this.locale))}</span>
-            <span class="fc-mono" data-reset-exact-ms="${reset7dMs ?? ""}">${exact7d ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact7d}`) : ""}</span>
+            ${
+              pct7d === null
+                ? `<span>${escapeHtml(t(this.locale, "unsampled_hint"))}</span>`
+                : `<span data-reset-short-ms="${reset7dMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(reset7dMs, nowMs, this.locale))}</span>`
+            }
+            <div class="fc-row-actions">
+              <span class="fc-mono" data-reset-exact-ms="${reset7dMs ?? ""}">${exact7d ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact7d}`) : ""}</span>
+              ${renderRemindBtn(params.weekly, reset7dMs)}
+            </div>
           </div>
-          <div class="fc-pace-strip" style="${paceStyle}" title="${escapeHtml(paceTip)}">
-            <span>${escapeHtml(t(this.locale, "pace_prefix"))}：<strong>${escapeHtml(paceLabel)}</strong></span>
-            <span class="fc-mono">${escapeHtml(t(this.locale, "daily_allowance_label"))} <strong>${escapeHtml(dailyPct)}%${escapeHtml(t(this.locale, "per_day_suffix"))}</strong></span>
-          </div>
+          ${
+            params.pace
+              ? `<div class="fc-pace-strip" style="${paceStyle}" title="${escapeHtml(paceTip)}">
+                   <span>${escapeHtml(t(this.locale, "pace_prefix"))}：<strong>${escapeHtml(paceLabel)}</strong></span>
+                   <span class="fc-mono">${escapeHtml(t(this.locale, "daily_allowance_label"))} <strong>${escapeHtml(dailyPct)}%${escapeHtml(t(this.locale, "per_day_suffix"))}</strong></span>
+                 </div>`
+              : ""
+          }
         </div>
 
         ${floorHtml}
+      </section>
+    `;
+  }
+
+  private renderPromptCreditsCard(): string {
+    const credits = this.view.snapshot.credits;
+    const dropAlert = Boolean(this.view.snapshot.promptCreditsUnexpectedDrop);
+    const hasPromptCredits =
+      credits !== null &&
+      (credits.availablePromptCredits !== null ||
+        credits.monthlyPromptCredits !== null);
+
+    const avail = credits?.availablePromptCredits;
+    const monthly = credits?.monthlyPromptCredits;
+    const pct =
+      typeof avail === "number" && typeof monthly === "number" && monthly > 0
+        ? Math.min(100, Math.max(0, (avail / monthly) * 100))
+        : null;
+    const tier = pct !== null ? getAlertTierMeta(pct, this.locale, dropAlert) : null;
+
+    return `
+      <section class="fc-card${dropAlert ? " fc-card-danger" : ""}">
+        <div class="fc-card-head">
+          <div class="fc-card-titles">
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "credits_card_title"))}</h3>
+            <p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_card_desc"))}</p>
+          </div>
+          ${
+            credits?.userTierName
+              ? `<span class="fc-badge fc-badge-info">${escapeHtml(credits.userTierName)}</span>`
+              : ""
+          }
+        </div>
+
+        ${
+          dropAlert
+            ? `<div class="fc-banner fc-banner-danger" role="alert">
+                 <div class="fc-banner-top">
+                   <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "credits_drop_alert_title"))}</span>
+                 </div>
+                 <div class="fc-banner-body">${escapeHtml(t(this.locale, "credits_drop_alert_body"))}</div>
+               </div>`
+            : ""
+        }
+
+        ${
+          hasPromptCredits
+            ? `<div class="fc-grid-3">
+                 <div class="fc-stat-cell">
+                   <span class="fc-stat-label">${escapeHtml(t(this.locale, "credits_available_label"))}</span>
+                   <span class="fc-stat-val fc-mono">${avail !== null && avail !== undefined ? escapeHtml(String(avail)) : "--"}</span>
+                 </div>
+                 <div class="fc-stat-cell">
+                   <span class="fc-stat-label">${escapeHtml(t(this.locale, "credits_monthly_label"))}</span>
+                   <span class="fc-stat-val fc-mono">${monthly !== null && monthly !== undefined ? escapeHtml(String(monthly)) : "--"}</span>
+                 </div>
+                 <div class="fc-stat-cell">
+                   <span class="fc-stat-label">${escapeHtml(t(this.locale, "credits_tier_label"))}</span>
+                   <span class="fc-stat-val">${escapeHtml(credits?.userTierName ?? credits?.userTierId ?? "--")}</span>
+                 </div>
+               </div>
+               ${pct !== null ? renderTickBar(pct, tier?.color ?? "var(--l2)", "Prompt Credits", true) : ""}`
+            : `<p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_not_available"))}</p>`
+        }
+        <p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_flow_excluded_note"))}</p>
+      </section>
+    `;
+  }
+
+  private renderSwarmTreeSvgCard(): string {
+    const rollups = this.view.swarmTreeRollups ?? [];
+    const cnyRate = this.view.policy.cnyRate ?? 7.25;
+    const maxTokens = Math.max(1, ...rollups.map((r) => r.totalTokens));
+    const barW = 280;
+    const rowH = 34;
+    const svgH = Math.max(40, rollups.length * rowH + 8);
+
+    const svgRows = rollups
+      .slice(0, 8)
+      .map((r, idx) => {
+        const y = idx * rowH + 6;
+        const totalW = Math.max(4, Math.round((r.totalTokens / maxTokens) * barW));
+        const thinkW = Math.min(
+          totalW,
+          Math.round((r.thinkingTokens / Math.max(1, r.totalTokens)) * totalW),
+        );
+        const compactW = Math.min(
+          totalW - thinkW,
+          Math.round((r.compactionTokens / Math.max(1, r.totalTokens)) * totalW),
+        );
+        const baseW = Math.max(0, totalW - thinkW - compactW);
+        const usd = r.costMicroUsd / 1_000_000;
+        const cny = usd * cnyRate;
+        const label = `${r.rootSessionKey.slice(0, 10)} · ${t(this.locale, "swarm_tree_steps", { n: r.stepsCount })}`;
+        const rightMeta = `${(r.totalTokens / 1000).toFixed(1)}k · $${usd.toFixed(2)} / ¥${cny.toFixed(2)}`;
+        return `
+          <g transform="translate(0, ${y})">
+            <text x="0" y="10" fill="var(--ink-2)" font-size="11" font-family="var(--fc-font-mono)">${escapeHtml(label)}</text>
+            <text x="460" y="10" text-anchor="end" fill="var(--ink)" font-size="11" font-family="var(--fc-font-mono)">${escapeHtml(rightMeta)}</text>
+            <rect x="0" y="15" width="${barW}" height="10" rx="3" fill="var(--tick-off)" />
+            <rect x="0" y="15" width="${baseW}" height="10" rx="3" fill="var(--accent)" />
+            ${thinkW > 0 ? `<rect x="${baseW}" y="15" width="${thinkW}" height="10" rx="2" fill="var(--l2)" />` : ""}
+            ${compactW > 0 ? `<rect x="${baseW + thinkW}" y="15" width="${compactW}" height="10" rx="2" fill="var(--l4)" />` : ""}
+            <text x="${barW + 8}" y="23" fill="var(--ink-meta)" font-size="10" font-family="var(--fc-font-mono)">${escapeHtml(t(this.locale, "swarm_tree_thinking", { k: (r.thinkingTokens / 1000).toFixed(1) }))} · ${escapeHtml(t(this.locale, "swarm_tree_compaction", { k: (r.compactionTokens / 1000).toFixed(1) }))}</text>
+          </g>
+        `;
+      })
+      .join("");
+
+    return `
+      <section class="fc-card">
+        <div class="fc-card-head">
+          <div class="fc-card-titles">
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_tree_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "swarm_tree_card_desc"))}</p>
+          </div>
+          <button type="button" class="fc-btn fc-btn-sm" data-action="reload-swarm-trees">
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_swarm_trees"))}
+          </button>
+        </div>
+        ${
+          rollups.length === 0
+            ? `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "swarm_tree_empty"))}</span></div>`
+            : `<svg class="fc-svg-chart" viewBox="0 0 465 ${svgH}" role="img" aria-label="${escapeHtml(t(this.locale, "swarm_tree_card_title"))}">${svgRows}</svg>`
+        }
+      </section>
+    `;
+  }
+
+  private renderSlotQueueCard(): string {
+    const queue = this.view.slotQueue ?? [];
+    const nowMs = Date.now();
+    const bucketOptions = ["3p-5h", "gemini-5h", "3p-weekly", "gemini-weekly"];
+
+    return `
+      <section class="fc-card">
+        <div class="fc-card-head">
+          <div class="fc-card-titles">
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "slot_queue_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "slot_queue_card_desc"))}</p>
+          </div>
+          <button type="button" class="fc-btn fc-btn-sm" data-action="reload-slot-queue">
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_slot_reload"))}
+          </button>
+        </div>
+
+        <form id="fc-slot-reserve-form" class="fc-row-actions">
+          <select id="fc-slot-bucket" class="fc-select fc-input-sm" style="width:auto;min-width:150px;" aria-label="${escapeHtml(t(this.locale, "slot_queue_bucket_label"))}">
+            ${bucketOptions
+              .map(
+                (id) =>
+                  `<option value="${escapeHtml(id)}">${escapeHtml(formatBucketLabel(id, this.locale, true))}</option>`,
+              )
+              .join("")}
+          </select>
+          <select id="fc-slot-duration" class="fc-select fc-input-sm" style="width:auto;min-width:105px;" aria-label="${escapeHtml(t(this.locale, "slot_queue_duration_label"))}">
+            <option value="15">${escapeHtml(t(this.locale, "slot_queue_dur_15"))}</option>
+            <option value="30" selected>${escapeHtml(t(this.locale, "slot_queue_dur_30"))}</option>
+            <option value="60">${escapeHtml(t(this.locale, "slot_queue_dur_60"))}</option>
+          </select>
+          <button type="submit" class="fc-btn fc-btn-primary fc-btn-sm">
+            ${fcIcon("clock", 13)}${escapeHtml(t(this.locale, "btn_slot_reserve"))}
+          </button>
+        </form>
+
+        ${
+          queue.length === 0
+            ? `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "slot_queue_empty"))}</span></div>`
+            : `<div class="fc-switch-list">
+                 ${queue
+                   .map(
+                     (item) => `
+                     <div class="fc-check-item">
+                       <div style="min-width:0;">
+                         <div class="fc-check-title">
+                           ${escapeHtml(formatBucketLabel(item.bucketId, this.locale, true))}
+                           ${item.isOwn ? `<span class="fc-badge fc-badge-accent">${escapeHtml(t(this.locale, "slot_queue_own_badge"))}</span>` : ""}
+                         </div>
+                         <div class="fc-check-detail fc-mono">
+                           <span data-reset-ms="${item.reservedUntilMs}">${escapeHtml(formatCountdownLocalized(item.reservedUntilMs, nowMs, this.locale))}</span>
+                         </div>
+                       </div>
+                       ${
+                         item.isOwn
+                           ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="release-slot" data-bucket-id="${escapeHtml(item.bucketId)}">${escapeHtml(t(this.locale, "btn_slot_release"))}</button>`
+                           : `<span class="fc-badge fc-badge-neutral">${escapeHtml(item.workloadKind)}</span>`
+                       }
+                     </div>
+                   `,
+                   )
+                   .join("")}
+               </div>`
+        }
       </section>
     `;
   }
@@ -2070,6 +3665,10 @@ class FamilyControlUiController {
     const canAttachContextPill = Boolean(
       this.connected && this.hostCaps?.updateModelContext,
     );
+    // Gate `app.sendMessage()` strictly by `hostCaps?.message` (hidden in global view!)
+    const canSendMessage = Boolean(this.connected && this.hostCaps?.message);
+    const isGlobalLikeSurface = !canSendMessage;
+
     const pillDisabledTitle = canAttachContextPill
       ? t(this.locale, "pill_tooltip_enabled")
       : t(this.locale, "pill_tooltip_disabled_global");
@@ -2077,6 +3676,7 @@ class FamilyControlUiController {
     const ctxTokens =
       this.view.snapshot.activeLocalContextTokens ??
       this.view.localTelemetry?.contextWindow?.usedTokens;
+    const isHeavyContext = typeof ctxTokens === "number" && ctxTokens >= 120_000;
     const cachePct =
       typeof this.view.snapshot.activeLocalCacheHitRatio === "number" &&
       Number.isFinite(this.view.snapshot.activeLocalCacheHitRatio)
@@ -2096,6 +3696,22 @@ class FamilyControlUiController {
     const leaseCount = (this.view.activePeerLeases || []).filter(
       (l) => !isFlowBucketId(l.bucketId),
     ).length;
+
+    const savingsText =
+      this.view.cacheSavings?.combined ?? t(this.locale, "swarm_ctx_not_sampled");
+    const ss = this.view.safetyStats;
+    const totalSafetyEvents =
+      (ss?.sirFlashLiteCount ?? 0) +
+      (ss?.severeInternalRisksAgyCount ?? 0) +
+      (ss?.toolSafetyTriggeredCount ?? 0) +
+      (ss?.rateLimitedClassifierCount ?? 0);
+    const safetyText =
+      (ss?.total429Count ?? 0) === 0 && totalSafetyEvents === 0
+        ? t(this.locale, "swarm_ctx_safety_clear")
+        : t(this.locale, "swarm_ctx_safety_detail", {
+            c429: ss?.total429Count ?? 0,
+            csafe: totalSafetyEvents,
+          });
 
     const extraBucketsHtml =
       extraBuckets.length > 0
@@ -2139,7 +3755,15 @@ class FamilyControlUiController {
 
     return `
       ${this.renderReconciliationBanner()}
+      ${this.renderSpikeAndFallbackBanners()}
       ${this.renderPeerLeaseAlertBanner()}
+
+      <div class="fc-row-between">
+        <span class="fc-meta-note">${escapeHtml(t(this.locale, "no_flow_note"))}</span>
+        <button type="button" class="fc-btn fc-btn-sm" data-action="copy-status-card">
+          ${fcIcon("copy", 13)}${escapeHtml(t(this.locale, "btn_copy_status_card"))}
+        </button>
+      </div>
 
       <div class="fc-grid-2">
         ${this.renderPoolCard({
@@ -2162,12 +3786,19 @@ class FamilyControlUiController {
 
       ${extraBucketsHtml}
 
+      ${this.renderPromptCreditsCard()}
+
       <section class="fc-card">
         <div class="fc-card-head">
           <h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_ctx_card_title"))}</h3>
-          <span class="fc-badge fc-badge-neutral">${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "swarm_ctx_local_badge"))}</span>
+          <div class="fc-row-actions">
+            <span class="fc-badge fc-badge-neutral">${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "swarm_ctx_local_badge"))}</span>
+            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="reload-safety-stats">
+              ${fcIcon("refresh", 12)}
+            </button>
+          </div>
         </div>
-        <div class="fc-grid-3">
+        <div class="fc-grid-5">
           <div class="fc-stat-cell">
             <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_tokens_label"))}</span>
             <span class="fc-stat-val fc-mono">${escapeHtml(ctxTokensText)}</span>
@@ -2180,8 +3811,15 @@ class FamilyControlUiController {
             <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_leases_label"))}</span>
             <span class="fc-stat-val fc-mono">${leaseCount > 0 ? String(leaseCount) : escapeHtml(t(this.locale, "swarm_ctx_idle_val"))}</span>
           </div>
+          <div class="fc-stat-cell">
+            <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_savings_label"))}</span>
+            <span class="fc-stat-val fc-mono">${escapeHtml(savingsText)}</span>
+          </div>
+          <div class="fc-stat-cell">
+            <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_safety_label"))}</span>
+            <span class="fc-stat-val fc-mono" style="font-size:13px;">${escapeHtml(safetyText)}</span>
+          </div>
         </div>
-        <p class="fc-meta-note">${escapeHtml(t(this.locale, "no_flow_note"))}</p>
       </section>
 
       <section class="fc-card">
@@ -2199,48 +3837,52 @@ class FamilyControlUiController {
           </span>
         </div>
 
-        <div class="fc-grid-2">
-          ${visiblePace
-            .map((p) => {
-              const deltaSign = p.paceDeltaPct > 0 ? "+" : "";
-              const badgeCls =
-                p.badge === "Overburn"
-                  ? "fc-badge-warning"
-                  : p.badge === "Ahead"
-                    ? "fc-badge-success"
-                    : "fc-badge-info";
-              const paceTip =
-                p.badge === "Overburn"
-                  ? t(this.locale, "pace_tip_overburn")
-                  : p.badge === "Ahead"
-                    ? t(this.locale, "pace_tip_ahead")
-                    : t(this.locale, "pace_tip_on_track");
-              const statsLine = t(this.locale, "pace_used_vs_elapsed", {
-                used: p.usedPct.toFixed(1),
-                elapsed: p.elapsedPct.toFixed(1),
-                delta: `${deltaSign}${p.paceDeltaPct.toFixed(1)}`,
-              });
-              const projLine =
-                p.projectedDaysLeft !== null
-                  ? t(this.locale, "pace_proj_days", {
-                      days: p.projectedDaysLeft.toFixed(1),
-                    })
-                  : t(this.locale, "pace_steady_label");
-              return `
-                <div class="fc-well-row" title="${escapeHtml(paceTip)}">
-                  <div class="fc-row-between">
-                    <span class="fc-window-name">${escapeHtml(formatBucketLabel(p.bucketId, this.locale, true))}</span>
-                    <span class="fc-badge ${badgeCls}">${escapeHtml(localizePaceBadge(p.badge, this.locale))}</span>
-                  </div>
-                  <div class="fc-reset-line">
-                    <span>${escapeHtml(statsLine)}</span>
-                    <span class="fc-mono">${escapeHtml(projLine)}</span>
-                  </div>
-                </div>
-              `;
-            })
-            .join("")}
-        </div>
+        ${
+          visiblePace.length > 0
+            ? `<div class="fc-grid-2">
+                ${visiblePace
+                  .map((p) => {
+                    const deltaSign = p.paceDeltaPct > 0 ? "+" : "";
+                    const badgeCls =
+                      p.badge === "Overburn"
+                        ? "fc-badge-warning"
+                        : p.badge === "Ahead"
+                          ? "fc-badge-success"
+                          : "fc-badge-info";
+                    const paceTip =
+                      p.badge === "Overburn"
+                        ? t(this.locale, "pace_tip_overburn")
+                        : p.badge === "Ahead"
+                          ? t(this.locale, "pace_tip_ahead")
+                          : t(this.locale, "pace_tip_on_track");
+                    const statsLine = t(this.locale, "pace_used_vs_elapsed", {
+                      used: p.usedPct.toFixed(1),
+                      elapsed: p.elapsedPct.toFixed(1),
+                      delta: `${deltaSign}${p.paceDeltaPct.toFixed(1)}`,
+                    });
+                    const projLine =
+                      p.projectedDaysLeft !== null
+                        ? t(this.locale, "pace_proj_days", {
+                            days: p.projectedDaysLeft.toFixed(1),
+                          })
+                        : t(this.locale, "pace_steady_label");
+                    return `
+                      <div class="fc-well-row" title="${escapeHtml(paceTip)}">
+                        <div class="fc-row-between">
+                          <span class="fc-window-name">${escapeHtml(formatBucketLabel(p.bucketId, this.locale, true))}</span>
+                          <span class="fc-badge ${badgeCls}">${escapeHtml(localizePaceBadge(p.badge, this.locale))}</span>
+                        </div>
+                        <div class="fc-reset-line">
+                          <span>${escapeHtml(statsLine)}</span>
+                          <span class="fc-mono">${escapeHtml(projLine)}</span>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>`
+            : ""
+        }
 
         <div class="fc-row-between">
           <div class="fc-row-actions">
@@ -2263,6 +3905,16 @@ class FamilyControlUiController {
                 ? `<button type="button" class="fc-btn fc-btn-sm" data-action="clear-pill">${escapeHtml(t(this.locale, "btn_clear_pill"))}</button>`
                 : ""
             }
+            ${
+              canSendMessage
+                ? `<button type="button" class="fc-btn ${isHeavyContext ? "fc-btn-primary" : ""}" data-action="send-compact">
+                     ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_compact"))}
+                   </button>
+                   <button type="button" class="fc-btn" data-action="send-weekly-report">
+                     ${fcIcon("activity", 13)}${escapeHtml(t(this.locale, "btn_send_weekly_report"))}
+                   </button>`
+                : ""
+            }
           </div>
           <span class="fc-meta-note">
             ${escapeHtml(
@@ -2273,6 +3925,8 @@ class FamilyControlUiController {
           </span>
         </div>
       </section>
+
+      ${isGlobalLikeSurface ? `<div class="fc-grid-2">${this.renderSwarmTreeSvgCard()}${this.renderSlotQueueCard()}</div>` : this.renderSlotQueueCard()}
     `;
   }
 
@@ -2281,6 +3935,7 @@ class FamilyControlUiController {
     checked: boolean,
     label: string,
     hint: string,
+    customAction = "toggle-policy",
   ): string {
     return `
       <div class="fc-switch-row">
@@ -2294,7 +3949,7 @@ class FamilyControlUiController {
           class="fc-toggle"
           aria-checked="${checked ? "true" : "false"}"
           aria-label="${escapeHtml(label)}"
-          data-action="toggle-policy"
+          data-action="${escapeHtml(customAction)}"
           data-policy-key="${escapeHtml(policyKey)}"
         ></button>
       </div>
@@ -2303,6 +3958,7 @@ class FamilyControlUiController {
 
   private renderTabGuardrails(): string {
     const p = this.view.policy;
+    const nowMs = Date.now();
     const rawBuckets = this.view.snapshot.buckets
       .filter((b) => !isFlowBucketId(b.bucketId))
       .map((b) => b.bucketId);
@@ -2311,13 +3967,18 @@ class FamilyControlUiController {
         ? rawBuckets
         : ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"];
 
-    const preflightPct = (
+    const preflightPct = Math.round(
       p.swarmPreflightMinRemainingPpm > 0
         ? p.swarmPreflightMinRemainingPpm / 10_000
-        : 20
-    ).toFixed(0);
+        : 20,
+    );
 
     const grantsToShow = this.getVisibleGrants();
+    const memberNickMap = new Map(
+      this.chatFamilyMembers.map((m) => [m.accountBlindId, m.nickname]),
+    );
+    const myBlindId = this.view.snapshot.activeAccountBlindId ?? null;
+
     const tiers: Array<{ color: string; nameKey: Parameters<typeof t>[1]; rangeKey: Parameters<typeof t>[1] }> = [
       { color: "#10B981", nameKey: "tier_l1_name", rangeKey: "tier_l1_range" },
       { color: "#0EA5E9", nameKey: "tier_l2_name", rangeKey: "tier_l2_range" },
@@ -2326,6 +3987,15 @@ class FamilyControlUiController {
       { color: "#EF4444", nameKey: "tier_l5_name", rangeKey: "tier_l5_range" },
       { color: "#BE123C", nameKey: "tier_l6_name", rangeKey: "tier_l6_range" },
     ];
+
+    const lifecycleStatus = computeLocalLifecycleStatus(
+      this.view.lifecyclePrefs.joinDateIso,
+      this.view.lifecyclePrefs.paidThroughIso,
+      nowMs,
+      this.locale,
+    );
+
+    const canOpenLinks = Boolean(this.connected && this.hostCaps?.openLinks);
 
     return `
       ${this.renderReconciliationBanner()}
@@ -2378,6 +4048,13 @@ class FamilyControlUiController {
             t(this.locale, "guard_sw_preflight_hint", { pct: preflightPct }),
           )}
           ${this.renderPolicySwitchRow(
+            "reportingPaused",
+            p.reportingPaused,
+            t(this.locale, "guard_sw_reporting_pause_title"),
+            t(this.locale, "guard_sw_reporting_pause_hint"),
+            "toggle-reporting-paused",
+          )}
+          ${this.renderPolicySwitchRow(
             "composerHudEnabled",
             p.composerHudEnabled,
             t(this.locale, "guard_sw_hud_title"),
@@ -2408,6 +4085,37 @@ class FamilyControlUiController {
             t(this.locale, "guard_sw_vote_popup_hint"),
           )}
         </div>
+
+        <form id="fc-thresholds-form" class="fc-well-row" style="gap:10px;">
+          <div class="fc-row-between">
+            <strong style="font-size:13px;">${escapeHtml(t(this.locale, "guard_thresholds_title"))}</strong>
+            <label class="fc-member-check">
+              <input id="fc-quiet-enabled" type="checkbox" ${p.quietHours?.enabled ? "checked" : ""} />
+              <span>${escapeHtml(t(this.locale, "guard_quiet_enabled_label"))}</span>
+            </label>
+          </div>
+          <div class="fc-form-grid">
+            <div class="fc-field">
+              <label class="fc-label" for="fc-preflight-pct">${escapeHtml(t(this.locale, "guard_preflight_pct_label"))}</label>
+              <input id="fc-preflight-pct" type="number" min="0" max="50" step="1" class="fc-input fc-input-sm fc-mono" value="${preflightPct}" />
+            </div>
+            <div class="fc-field">
+              <label class="fc-label" for="fc-quiet-cap">${escapeHtml(t(this.locale, "guard_quiet_cap_label"))}</label>
+              <input id="fc-quiet-cap" type="number" min="10" max="100" step="5" class="fc-input fc-input-sm fc-mono" value="${Math.round((p.quietHours?.maxUtilizationPpm ?? 600_000) / 10_000)}" />
+            </div>
+            <div class="fc-field">
+              <label class="fc-label" for="fc-quiet-start">${escapeHtml(t(this.locale, "guard_quiet_start_label"))}</label>
+              <input id="fc-quiet-start" type="number" min="0" max="23" step="1" class="fc-input fc-input-sm fc-mono" value="${p.quietHours?.startHour ?? 23}" />
+            </div>
+            <div class="fc-field">
+              <label class="fc-label" for="fc-quiet-end">${escapeHtml(t(this.locale, "guard_quiet_end_label"))}</label>
+              <input id="fc-quiet-end" type="number" min="0" max="23" step="1" class="fc-input fc-input-sm fc-mono" value="${p.quietHours?.endHour ?? 7}" />
+            </div>
+          </div>
+          <div class="fc-row-actions" style="justify-content:flex-end;">
+            <button type="submit" class="fc-btn fc-btn-sm fc-btn-primary">${escapeHtml(t(this.locale, "btn_save_thresholds"))}</button>
+          </div>
+        </form>
       </section>
 
       <div class="fc-grid-2">
@@ -2434,21 +4142,60 @@ class FamilyControlUiController {
                         ? "fc-badge-success"
                         : g.status === "rejected"
                           ? "fc-badge-danger"
-                          : "fc-badge-warning";
+                          : g.status === "withdrawn"
+                            ? "fc-badge-neutral"
+                            : "fc-badge-warning";
+                    const reqBlind = g.requesterAccountBlindId ?? g.accountBlindId;
+                    const requesterName =
+                      memberNickMap.get(reqBlind) ?? `${reqBlind.slice(0, 8)}…`;
+                    const isMine = Boolean(myBlindId && reqBlind === myBlindId);
+                    const snapBucket = this.findBucket(g.bucketId);
+                    const poolRemPpm =
+                      typeof g.bucketOfficialRemainingPpm === "number"
+                        ? g.bucketOfficialRemainingPpm
+                        : snapBucket?.remainingPpm ?? null;
+                    const poolRemText =
+                      poolRemPpm !== null
+                        ? `${formatPctCompact(poolRemPpm / 10_000)}%`
+                        : "--";
+                    const reasonText = g.reasonText ?? g.decryptedReason ?? null;
+                    const voted = g.myVote === "approve" || g.myVote === "reject";
+
                     return `
                       <div class="fc-well-row">
                         <div class="fc-row-between">
                           <span class="fc-window-name">${escapeHtml(formatBucketLabel(g.bucketId, this.locale))} <strong class="fc-mono" style="color:var(--accent-text);">+${(g.extraPpm / 10_000).toFixed(0)}%</strong></span>
                           <span class="fc-badge ${statusCls}">${escapeHtml(this.localizeVoteStatus(g.status))}</span>
                         </div>
-                        ${g.decryptedReason ? `<p class="fc-card-desc">${escapeHtml(g.decryptedReason)}</p>` : ""}
+                        <div class="fc-reset-line">
+                          <span>${escapeHtml(t(this.locale, "vote_requester_label"))}: <strong class="fc-blur-target">${escapeHtml(requesterName)}</strong></span>
+                          <span class="fc-mono">${escapeHtml(t(this.locale, "vote_pool_rem_label"))}: <strong>${escapeHtml(poolRemText)}</strong></span>
+                        </div>
+                        <div class="fc-reset-line">
+                          <span>${escapeHtml(t(this.locale, "vote_quorum_label"))}: ${escapeHtml(this.localizeQuorumMode(g.quorumMode))}</span>
+                          ${
+                            typeof g.expiresAtMs === "number"
+                              ? `<span class="fc-mono">${escapeHtml(t(this.locale, "vote_expires_prefix"))}: <span data-reset-short-ms="${g.expiresAtMs}">${escapeHtml(formatCountdownShortLocalized(g.expiresAtMs, nowMs, this.locale))}</span></span>`
+                              : ""
+                          }
+                        </div>
+                        ${reasonText ? `<p class="fc-card-desc fc-blur-target">${escapeHtml(reasonText)}</p>` : ""}
                         <div class="fc-vote-bar"><div class="fc-vote-bar-fill" style="width:${pct}%;"></div></div>
-                        <div class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "vote_progress_label", { approve: g.approveCount, req, total: g.eligibleVoterCount }))}</div>
+                        <div class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "vote_progress_label", { approve: g.approveCount, req, reject: g.rejectCount, total: g.eligibleVoterCount }))}</div>
                         ${
                           g.status === "pending"
                             ? `<div class="fc-row-actions" style="padding-top:4px;">
-                                 <button type="button" class="fc-btn fc-btn-primary fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="approve">${fcIcon("check", 13)}${escapeHtml(t(this.locale, "btn_vote_approve"))}</button>
-                                 <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="reject">${fcIcon("x", 13)}${escapeHtml(t(this.locale, "btn_vote_reject"))}</button>
+                                 ${
+                                   voted
+                                     ? `<span class="fc-badge ${g.myVote === "approve" ? "fc-badge-success" : "fc-badge-danger"}">${fcIcon("lock", 12)}${escapeHtml(g.myVote === "approve" ? t(this.locale, "vote_already_voted_approve") : t(this.locale, "vote_already_voted_reject"))}</span>`
+                                     : `<button type="button" class="fc-btn fc-btn-primary fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="approve">${fcIcon("check", 13)}${escapeHtml(t(this.locale, "btn_vote_approve"))}</button>
+                                        <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="reject">${fcIcon("x", 13)}${escapeHtml(t(this.locale, "btn_vote_reject"))}</button>`
+                                 }
+                                 ${
+                                   isMine
+                                     ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="withdraw-grant" data-grant-id="${escapeHtml(g.grantId)}">${escapeHtml(t(this.locale, "btn_vote_withdraw"))}</button>`
+                                     : ""
+                                 }
                                </div>`
                             : ""
                         }
@@ -2468,8 +4215,15 @@ class FamilyControlUiController {
             ${
               this.lastHandoffUrl
                 ? `<div class="fc-handoff-bay">
-                     <span class="fc-handoff-url">${escapeHtml(this.lastHandoffUrl)}</span>
-                     <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="copy-handoff">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy"))}</button>
+                     <a class="fc-handoff-link fc-blur-target" href="${escapeHtml(this.lastHandoffUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t(this.locale, "handoff_link_title"))}">${escapeHtml(this.lastHandoffUrl)}</a>
+                     <div class="fc-row-actions">
+                       ${
+                         canOpenLinks
+                           ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="open-handoff">${fcIcon("external", 12)}${escapeHtml(t(this.locale, "btn_open"))}</button>`
+                           : ""
+                       }
+                       <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="copy-handoff">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy"))}</button>
+                     </div>
                    </div>`
                 : ""
             }
@@ -2530,6 +4284,58 @@ class FamilyControlUiController {
           </form>
         </section>
       </div>
+
+      <section class="fc-card">
+        <div class="fc-card-head">
+          <div class="fc-card-titles">
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "covenant_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "covenant_card_desc"))}</p>
+          </div>
+          <span class="fc-badge fc-badge-accent">${fcIcon("shield", 12)}Overages: ${escapeHtml(this.view.covenant.suggestedOverageSetting)}</span>
+        </div>
+
+        <ol class="fc-steps-list">
+          ${this.view.covenant.rules.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}
+        </ol>
+        ${this.view.covenant.budgetNotes ? `<p class="fc-meta-note">${escapeHtml(this.view.covenant.budgetNotes)}</p>` : ""}
+
+        <form id="fc-lifecycle-form" class="fc-well-row" style="gap:10px;">
+          <div class="fc-grid-3">
+            <div class="fc-field">
+              <label class="fc-label" for="fc-join-date">${escapeHtml(t(this.locale, "covenant_join_date_label"))}</label>
+              <input id="fc-join-date" type="date" class="fc-input fc-input-sm fc-mono" value="${escapeHtml(this.view.lifecyclePrefs.joinDateIso ?? "")}" />
+            </div>
+            <div class="fc-field">
+              <label class="fc-label" for="fc-paid-through">${escapeHtml(t(this.locale, "covenant_paid_through_label"))}</label>
+              <input id="fc-paid-through" type="date" class="fc-input fc-input-sm fc-mono" value="${escapeHtml(this.view.lifecyclePrefs.paidThroughIso ?? "")}" />
+            </div>
+            <div class="fc-field">
+              <label class="fc-label" for="fc-cost-share">${escapeHtml(t(this.locale, "covenant_cost_share_label"))} (${escapeHtml(this.view.lifecyclePrefs.currency || "CNY")})</label>
+              <input id="fc-cost-share" type="number" min="0" step="0.5" class="fc-input fc-input-sm fc-mono" value="${this.view.lifecyclePrefs.costShareAmount ?? ""}" placeholder="35" />
+            </div>
+          </div>
+          <div class="fc-row-between">
+            <div class="fc-row-actions">
+              ${
+                lifecycleStatus.cooldownMsg
+                  ? `<span class="fc-badge fc-badge-info">${escapeHtml(lifecycleStatus.cooldownMsg)}</span>`
+                  : ""
+              }
+              ${
+                lifecycleStatus.renewalMsg
+                  ? `<span class="fc-badge ${lifecycleStatus.renewalKind === "danger" ? "fc-badge-danger" : lifecycleStatus.renewalKind === "warning" ? "fc-badge-warning" : "fc-badge-success"}">${escapeHtml(lifecycleStatus.renewalMsg)}</span>`
+                  : ""
+              }
+              ${
+                !lifecycleStatus.cooldownMsg && !lifecycleStatus.renewalMsg
+                  ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "covenant_empty_dates"))}</span>`
+                  : ""
+              }
+            </div>
+            <button type="submit" class="fc-btn fc-btn-sm">${escapeHtml(t(this.locale, "btn_save_lifecycle"))}</button>
+          </div>
+        </form>
+      </section>
     `;
   }
 
@@ -2562,7 +4368,10 @@ class FamilyControlUiController {
                       class="fc-btn fc-btn-sm ${rm.roomId === this.activeChatRoomId ? "fc-btn-primary" : "fc-btn-ghost"}"
                       data-action="select-chat-room"
                       data-room-id="${escapeHtml(rm.roomId)}"
-                    >${escapeHtml(rm.roomName)} (${escapeHtml(t(this.locale, "chat_member_count", { n: rm.memberAccountBlindIds.length }))})</button>
+                    >
+                      <span class="fc-blur-target">${escapeHtml(rm.roomName)}</span> (${escapeHtml(t(this.locale, "chat_member_count", { n: rm.memberAccountBlindIds.length }))})
+                      ${rm.unreadCount && rm.unreadCount > 0 ? `<span class="fc-count-chip fc-count-chip-info">${rm.unreadCount}</span>` : ""}
+                    </button>
                   `,
                   )
                   .join("")
@@ -2591,7 +4400,7 @@ class FamilyControlUiController {
                       (fm) => `
                       <label class="fc-member-check">
                         <input type="checkbox" class="fc-chat-cb" value="${escapeHtml(fm.accountBlindId)}" checked />
-                        <span>${escapeHtml(fm.nickname)}</span>
+                        <span class="fc-blur-target">${escapeHtml(fm.nickname)}</span>
                       </label>
                     `,
                     )
@@ -2615,10 +4424,10 @@ class FamilyControlUiController {
                     return `
                       <div class="fc-chat-msg${isCard ? " fc-chat-msg-card" : ""}">
                         <div class="fc-chat-meta">
-                          <strong style="color:var(--ink);">${escapeHtml(sender)}</strong>
+                          <strong class="fc-blur-target" style="color:var(--ink);">${escapeHtml(sender)}</strong>
                           <span class="fc-mono">${escapeHtml(formatClockHm(m.sentAtMs))}</span>
                         </div>
-                        <div class="fc-chat-text">${escapeHtml(m.text)}</div>
+                        <div class="fc-chat-text fc-blur-target">${escapeHtml(m.text)}</div>
                       </div>
                     `;
                   })
@@ -2626,20 +4435,48 @@ class FamilyControlUiController {
           }
         </div>
 
-        <form id="fc-chat-send-form" class="fc-chat-compose">
-          <input
-            id="fc-chat-msg-input"
-            type="text"
-            maxlength="1000"
-            class="fc-input"
-            placeholder="${escapeHtml(t(this.locale, "chat_msg_placeholder"))}"
-          />
-          <button type="button" class="fc-btn fc-btn-sm" data-action="chat-share-quota">
-            ${fcIcon("layers", 13)}${escapeHtml(t(this.locale, "btn_send_quota_card"))}
-          </button>
-          <button type="submit" class="fc-btn fc-btn-primary fc-btn-sm">
-            ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_chat"))}
-          </button>
+        ${
+          this.view.softDiplomacyTemplates.length > 0
+            ? `<div class="fc-well-row" style="gap:6px;">
+                 <span class="fc-meta-note">${escapeHtml(t(this.locale, "chat_diplomacy_title"))}</span>
+                 <div class="fc-diplomacy-rail">
+                   ${this.view.softDiplomacyTemplates
+                     .map(
+                       (tpl, idx) => `
+                       <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="insert-diplomacy" data-tpl-idx="${idx}" title="${escapeHtml(tpl.body)}">
+                         <span class="fc-badge ${tpl.channelScope === "private_first" ? "fc-badge-info" : "fc-badge-accent"}">${escapeHtml(tpl.channelScope === "private_first" ? t(this.locale, "chat_diplomacy_private") : t(this.locale, "chat_diplomacy_group"))}</span>
+                         ${escapeHtml(tpl.title)}
+                       </button>
+                     `,
+                     )
+                     .join("")}
+                 </div>
+               </div>`
+            : ""
+        }
+
+        <form id="fc-chat-send-form" style="display:flex;flex-direction:column;gap:6px;">
+          <div class="fc-chat-compose">
+            <input
+              id="fc-chat-msg-input"
+              type="text"
+              maxlength="${MAX_CHAT_CHARS}"
+              class="fc-input"
+              placeholder="${escapeHtml(t(this.locale, "chat_msg_placeholder"))}"
+            />
+            <button type="button" class="fc-btn fc-btn-sm" data-action="chat-share-quota">
+              ${fcIcon("layers", 13)}${escapeHtml(t(this.locale, "btn_send_quota_card"))}
+            </button>
+            <button type="submit" class="fc-btn fc-btn-primary fc-btn-sm" ${this.busyAction === "ui_chat_send" ? "disabled" : ""}>
+              ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_chat"))}
+            </button>
+          </div>
+          <div class="fc-row-between">
+            <span class="fc-meta-note">AES-256-GCM E2EE</span>
+            <span id="fc-chat-char-counter" class="fc-char-counter${this.chatDraftLength >= 900 ? " fc-char-counter-warn" : ""}">
+              ${escapeHtml(t(this.locale, "chat_char_count", { used: this.chatDraftLength, max: MAX_CHAT_CHARS }))}
+            </span>
+          </div>
         </form>
       </section>
     `;
@@ -2689,7 +4526,8 @@ class FamilyControlUiController {
     nowMs: number,
     allowEdit: boolean,
   ): string {
-    const primaryTitle = profile.alias.trim() || profile.displayName.trim() || profile.profileKey.slice(0, 8);
+    const primaryTitle =
+      profile.alias.trim() || profile.displayName.trim() || profile.profileKey.slice(0, 8);
     const emailRaw = (profile.email || "").trim();
     const emailShown = emailRaw
       ? this.maskEmails
@@ -2702,12 +4540,15 @@ class FamilyControlUiController {
     const matchingSlots = profile.buckets.filter(
       (b) =>
         !isFlowBucketId(b.bucketId) &&
+        (!this.accountGeminiOnly || isGeminiBucketId(b.bucketId)) &&
         (this.accountWindow === "5h"
           ? b.window === "5h" || b.bucketId.endsWith("-5h")
           : b.window === "weekly" || b.bucketId.includes("weekly") || b.bucketId.endsWith("-7d")),
     );
 
     const isEditing = allowEdit && this.editingAliasKey === profile.profileKey;
+    const isRemoveArmed =
+      allowEdit && !isActive && this.removeProfileArmedKey === profile.profileKey;
 
     return `
       <article class="fc-acct-card${isActive ? " fc-acct-card-active" : ""}">
@@ -2716,14 +4557,14 @@ class FamilyControlUiController {
             <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(primaryTitle))}</span>
             <div class="fc-brand-titles">
               <div class="fc-acct-name-row">
-                <span class="fc-acct-name">${escapeHtml(primaryTitle)}</span>
+                <span class="fc-acct-name fc-blur-target">${escapeHtml(primaryTitle)}</span>
                 ${
                   allowEdit && !isEditing
                     ? `<button type="button" class="fc-btn fc-btn-ghost fc-btn-icon" data-action="start-edit-alias" data-profile-key="${escapeHtml(profile.profileKey)}" title="${escapeHtml(t(this.locale, "accounts_alias_edit"))}" aria-label="${escapeHtml(t(this.locale, "accounts_alias_edit"))}">${fcIcon("edit", 12)}</button>`
                     : ""
                 }
               </div>
-              <span class="fc-acct-email fc-mono">${escapeHtml(emailShown)}</span>
+              <span class="fc-acct-email fc-mono fc-blur-target">${escapeHtml(emailShown)}</span>
             </div>
           </div>
           ${profile.planTier ? `<span class="fc-badge fc-badge-neutral">${escapeHtml(profile.planTier)}</span>` : ""}
@@ -2749,6 +4590,19 @@ class FamilyControlUiController {
 
         ${matchingSlots.map((slot) => this.renderAccountSlotRow(slot, nowMs)).join("")}
 
+        <div class="fc-row-between" style="padding-top:4px;border-top:1px solid var(--border);margin-top:auto;">
+          <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "accounts_synced_at", { time: formatLocalDateTime(profile.syncedAtMs) }))}</span>
+          ${
+            allowEdit && !isActive
+              ? isRemoveArmed
+                ? `<div class="fc-row-actions">
+                     <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="confirm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${escapeHtml(t(this.locale, "accounts_remove_confirm"))}</button>
+                     <button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="arm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${escapeHtml(t(this.locale, "btn_cancel"))}</button>
+                   </div>`
+                : `<button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="arm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${fcIcon("trash", 12)}${escapeHtml(t(this.locale, "accounts_remove_btn"))}</button>`
+              : ""
+          }
+        </div>
         ${!profile.isFamilyAccount ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_personal_note"))}</span>` : ""}
       </article>
     `;
@@ -2799,6 +4653,14 @@ class FamilyControlUiController {
           <div class="fc-row-actions">
             <button
               type="button"
+              class="fc-btn fc-btn-sm ${this.accountGeminiOnly ? "fc-btn-primary" : "fc-btn-ghost"}"
+              data-action="toggle-acct-gemini-only"
+              aria-pressed="${this.accountGeminiOnly ? "true" : "false"}"
+            >
+              ${escapeHtml(t(this.locale, this.accountGeminiOnly ? "accounts_gemini_only" : "accounts_all_pools"))}
+            </button>
+            <button
+              type="button"
               class="fc-btn fc-btn-sm fc-btn-ghost"
               data-action="toggle-email-mask"
               aria-pressed="${this.maskEmails ? "true" : "false"}"
@@ -2842,16 +4704,35 @@ class FamilyControlUiController {
     `;
   }
 
-  private renderCheckRow(label: string, ok: boolean, detail: string): string {
+  private renderCheckRow(
+    label: string,
+    state: "clear" | "busy" | "unknown",
+    detail: string,
+  ): string {
+    const badgeCls =
+      state === "clear"
+        ? "fc-badge-success"
+        : state === "unknown"
+          ? "fc-badge-neutral"
+          : "fc-badge-warning";
+    const iconName: IconName =
+      state === "clear" ? "check" : state === "unknown" ? "clock" : "alert";
+    const badgeText =
+      state === "clear"
+        ? t(this.locale, "check_status_clear")
+        : state === "unknown"
+          ? t(this.locale, "check_status_unknown")
+          : t(this.locale, "check_status_busy");
+
     return `
       <div class="fc-check-item">
         <div style="min-width:0;">
           <div class="fc-check-title">${escapeHtml(label)}</div>
           <div class="fc-check-detail">${escapeHtml(detail)}</div>
         </div>
-        <span class="fc-badge ${ok ? "fc-badge-success" : "fc-badge-warning"}">
-          ${fcIcon(ok ? "check" : "alert", 12)}
-          ${escapeHtml(ok ? t(this.locale, "check_status_clear") : t(this.locale, "check_status_busy"))}
+        <span class="fc-badge ${badgeCls}">
+          ${fcIcon(iconName, 12)}
+          ${escapeHtml(badgeText)}
         </span>
       </div>
     `;
@@ -2859,6 +4740,20 @@ class FamilyControlUiController {
 
   private renderTabSwitch(): string {
     const s = this.view.switchSafety;
+    const isUnknown = s.status === "unknown" || !s.lsReachable;
+    const badgeCls =
+      s.status === "safe"
+        ? "fc-badge-success"
+        : isUnknown
+          ? "fc-badge-neutral"
+          : "fc-badge-warning";
+    const badgeLabel =
+      s.status === "safe"
+        ? t(this.locale, "switch_badge_safe")
+        : isUnknown
+          ? t(this.locale, "switch_badge_unknown")
+          : t(this.locale, "switch_badge_hold", { tier: s.recommendedTier });
+
     return `
       ${this.renderAccountsOverviewCard()}
 
@@ -2869,14 +4764,19 @@ class FamilyControlUiController {
             <p class="fc-card-desc">${escapeHtml(t(this.locale, "switch_card_desc"))}</p>
           </div>
           <div class="fc-row-actions">
-            <span class="fc-badge ${s.safeToSwitch ? "fc-badge-success" : "fc-badge-warning"}">
+            <div class="fc-seg" role="group" aria-label="${escapeHtml(t(this.locale, "switch_target_label"))}">
+              <button type="button" class="fc-seg-btn" data-action="set-switch-target" data-target-mode="family" aria-pressed="${this.switchTargetMode === "family" ? "true" : "false"}">${escapeHtml(t(this.locale, "switch_target_family"))}</button>
+              <button type="button" class="fc-seg-btn" data-action="set-switch-target" data-target-mode="personal" aria-pressed="${this.switchTargetMode === "personal" ? "true" : "false"}">${escapeHtml(t(this.locale, "switch_target_personal"))}</button>
+            </div>
+            <span class="fc-badge ${badgeCls}">
               <span class="fc-dot"></span>
-              ${escapeHtml(
-                s.safeToSwitch
-                  ? t(this.locale, "switch_badge_safe")
-                  : t(this.locale, "switch_badge_hold", { tier: s.recommendedTier }),
-              )}
+              ${escapeHtml(badgeLabel)}
             </span>
+            ${
+              s.storageUnverified
+                ? `<span class="fc-badge fc-badge-warning">${fcIcon("alert", 12)}${escapeHtml(t(this.locale, "switch_storage_unverified_badge"))}</span>`
+                : ""
+            }
             <button
               type="button"
               class="fc-btn fc-btn-sm"
@@ -2888,25 +4788,33 @@ class FamilyControlUiController {
           </div>
         </div>
 
+        ${
+          isUnknown
+            ? `<div class="fc-banner fc-banner-warning" role="status">
+                 <div class="fc-banner-body">${escapeHtml(t(this.locale, "switch_unknown_banner"))}</div>
+               </div>`
+            : ""
+        }
+
         <div class="fc-grid-2">
           ${this.renderCheckRow(
             t(this.locale, "check_top_conv"),
-            s.activeLocalConversations === 0,
+            isUnknown ? "unknown" : s.activeLocalConversations === 0 ? "clear" : "busy",
             t(this.locale, "check_top_conv_detail", { n: s.activeLocalConversations }),
           )}
           ${this.renderCheckRow(
             t(this.locale, "check_child_conv"),
-            s.activeChildConversations === 0,
+            isUnknown ? "unknown" : s.activeChildConversations === 0 ? "clear" : "busy",
             t(this.locale, "check_child_conv_detail", { n: s.activeChildConversations }),
           )}
           ${this.renderCheckRow(
             t(this.locale, "check_presence_lock"),
-            s.activePresenceLocks === 0,
+            s.activePresenceLocks === 0 ? "clear" : "busy",
             t(this.locale, "check_presence_lock_detail", { n: s.activePresenceLocks }),
           )}
           ${this.renderCheckRow(
             t(this.locale, "check_family_lease"),
-            s.peerActiveLeases === 0,
+            s.peerActiveLeases === 0 ? "clear" : "busy",
             t(this.locale, "check_family_lease_detail", { n: s.peerActiveLeases }),
           )}
         </div>
@@ -2960,17 +4868,16 @@ class FamilyControlUiController {
           </div>
           <p class="fc-card-desc">${escapeHtml(t(this.locale, "tier3_desc"))}</p>
           <div class="fc-row-between" style="padding-top:6px;border-top:1px solid var(--border);margin-top:auto;">
-            <span class="fc-meta-note">${escapeHtml(t(this.locale, "tier3_sw_title"))}</span>
-            <button
-              type="button"
-              role="switch"
-              class="fc-toggle"
-              aria-checked="${this.view.policy.switchTier3ExperimentalEnabled ? "true" : "false"}"
-              aria-label="${escapeHtml(t(this.locale, "tier3_sw_title"))}"
-              title="${escapeHtml(t(this.locale, "tier3_sw_hint"))}"
-              data-action="toggle-policy"
-              data-policy-key="switchTier3ExperimentalEnabled"
-            ></button>
+            ${
+              this.view.policy.switchTier3ExperimentalEnabled
+                ? `<button type="button" class="fc-btn fc-btn-sm" data-action="lock-tier3">${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "tier3_lock_btn"))}</button>`
+                : this.tier3UnlockArmed
+                  ? `<div class="fc-row-actions">
+                       <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="confirm-tier3-unlock">${escapeHtml(t(this.locale, "tier3_confirm_btn"))}</button>
+                       <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="arm-tier3">${escapeHtml(t(this.locale, "btn_cancel"))}</button>
+                     </div>`
+                  : `<button type="button" class="fc-btn fc-btn-sm fc-btn-danger" data-action="arm-tier3">${escapeHtml(t(this.locale, "tier3_arm_btn"))}</button>`
+            }
           </div>
         </section>
       </div>
@@ -2981,6 +4888,10 @@ class FamilyControlUiController {
     const hub = this.view.hub;
     const audit = this.view.auditSummary;
     const dryRun = this.view.dryRunPreview;
+    const sidecarHud = this.view.sidecarHud;
+    const doctor = this.healthDoctorReport;
+    const disk = this.diskScan;
+
     const invKeys = [
       "inv_1",
       "inv_2",
@@ -3033,8 +4944,8 @@ class FamilyControlUiController {
               )}</strong>
             </div>
             <div class="fc-reset-line">
-              <span>${escapeHtml(t(this.locale, "privacy_hub_origin_label"))} <code>${escapeHtml(hub.endpointOrigin ?? t(this.locale, "privacy_hub_none"))}</code></span>
-              <span>${escapeHtml(t(this.locale, "privacy_family_label"))} <code>${escapeHtml(hub.familyIdMasked ?? t(this.locale, "privacy_not_enrolled"))}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_hub_origin_label"))} <code class="fc-blur-target">${escapeHtml(hub.endpointOrigin ?? t(this.locale, "privacy_hub_none"))}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_family_label"))} <code class="fc-blur-target">${escapeHtml(hub.familyIdMasked ?? t(this.locale, "privacy_not_enrolled"))}</code></span>
             </div>
           </div>
 
@@ -3044,8 +4955,8 @@ class FamilyControlUiController {
               <code>${escapeHtml(hub.privacyMode)}</code>
             </div>
             <div class="fc-reset-line">
-              <span>${escapeHtml(t(this.locale, "privacy_blind_id_label"))} <code>${escapeHtml(hub.accountBlindShort ?? t(this.locale, "privacy_local_only_val"))}</code></span>
-              <span>${escapeHtml(t(this.locale, "privacy_device_label"))} <code>${escapeHtml(hub.deviceIdMasked)}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_blind_id_label"))} <code class="fc-blur-target">${escapeHtml(hub.accountBlindShort ?? t(this.locale, "privacy_local_only_val"))}</code></span>
+              <span>${escapeHtml(t(this.locale, "privacy_device_label"))} <code class="fc-blur-target">${escapeHtml(hub.deviceIdMasked)}</code></span>
             </div>
           </div>
         </div>
@@ -3057,6 +4968,34 @@ class FamilyControlUiController {
             <h3 class="fc-card-title">${escapeHtml(t(this.locale, "enroll_card_title"))}</h3>
             <p class="fc-card-desc">${escapeHtml(t(this.locale, "enroll_card_desc"))}</p>
           </div>
+        </div>
+
+        <div class="fc-well-row" style="gap:8px;">
+          <label class="fc-label" for="fc-join-pkg-input">${escapeHtml(t(this.locale, "join_pkg_label"))}</label>
+          <div class="fc-chat-compose">
+            <input
+              id="fc-join-pkg-input"
+              type="text"
+              class="fc-input fc-input-sm fc-mono"
+              placeholder="${escapeHtml(t(this.locale, "join_pkg_placeholder"))}"
+            />
+            <button type="button" class="fc-btn fc-btn-sm" data-action="parse-join-pkg" ${this.busyAction === "ui_parse_join_package" ? "disabled" : ""}>
+              ${fcIcon("link", 12)}${escapeHtml(t(this.locale, "btn_parse_join"))}
+            </button>
+            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="test-hub-connection" ${this.busyAction === "ui_parse_join_package" ? "disabled" : ""}>
+              ${fcIcon("activity", 12)}${escapeHtml(t(this.locale, "btn_test_connection"))}
+            </button>
+          </div>
+          ${
+            this.joinPackageWarning
+              ? `<div class="fc-banner fc-banner-warning"><div class="fc-banner-body">${escapeHtml(this.joinPackageWarning)}</div></div>`
+              : ""
+          }
+          ${
+            this.connectionTestSummary
+              ? `<div class="fc-banner ${this.connectionTestSummary.reachable ? "fc-banner-success" : "fc-banner-warning"}"><div class="fc-banner-body">${escapeHtml(this.connectionTestSummary.message)}</div></div>`
+              : ""
+          }
         </div>
 
         <form id="fc-enroll-form" class="fc-form-grid" autocomplete="off">
@@ -3165,17 +5104,138 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-head">
           <div class="fc-card-titles">
+            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "notify_card_title"))}</h3>
+            <p class="fc-card-desc">${escapeHtml(t(this.locale, "notify_card_desc"))}</p>
+          </div>
+          <div class="fc-row-actions">
+            <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "notify_webhook_badge"))}</span>
+            <span class="fc-badge fc-badge-accent">${escapeHtml(t(this.locale, "notify_telegram_badge"))}</span>
+          </div>
+        </div>
+        <p class="fc-meta-note">${escapeHtml(t(this.locale, "notify_zero_pii_hint"))}</p>
+      </section>
+
+      <div class="fc-grid-2">
+        <section class="fc-card">
+          <div class="fc-card-head">
+            <div class="fc-card-titles">
+              <h3 class="fc-card-title">${escapeHtml(t(this.locale, "doctor_card_title"))}</h3>
+              <p class="fc-card-desc">${escapeHtml(t(this.locale, "doctor_card_desc"))}</p>
+            </div>
+            <div class="fc-row-actions">
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="run-health-doctor" ${this.busyAction === "ui_health_doctor" ? "disabled" : ""}>
+                ${fcIcon("activity", 13)}${escapeHtml(t(this.locale, "btn_run_doctor"))}
+              </button>
+              ${
+                doctor?.redactedDiagnosticsJson
+                  ? `<button type="button" class="fc-btn fc-btn-sm" data-action="copy-diag-json">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy_diag_json"))}</button>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          <div class="fc-row-actions">
+            <span class="fc-badge ${sidecarHud?.sidecarAlive ? "fc-badge-success" : "fc-badge-neutral"}">
+              <span class="fc-dot"></span>
+              ${escapeHtml(sidecarHud?.sidecarAlive ? t(this.locale, "doctor_sidecar_alive") : t(this.locale, "doctor_sidecar_offline"))}
+            </span>
+            <span class="fc-badge ${sidecarHud?.hudAttached ? "fc-badge-info" : "fc-badge-neutral"}">
+              ${escapeHtml(sidecarHud?.hudAttached ? t(this.locale, "doctor_hud_attached", { n: sidecarHud.activeTargets }) : t(this.locale, "doctor_hud_detached"))}
+            </span>
+          </div>
+          <p class="fc-meta-note">${escapeHtml(t(this.locale, "doctor_hud_note"))}</p>
+
+          ${
+            doctor
+              ? `<div class="fc-switch-list">
+                   ${doctor.checks
+                     .map((chk) => {
+                       const cls =
+                         chk.status === "ok"
+                           ? "fc-badge-success"
+                           : chk.status === "warning"
+                             ? "fc-badge-warning"
+                             : "fc-badge-danger";
+                       return `
+                         <div class="fc-check-item">
+                           <div style="min-width:0;">
+                             <div class="fc-check-title">${escapeHtml(chk.summary)}</div>
+                             <div class="fc-check-detail">${escapeHtml(chk.detail)}</div>
+                           </div>
+                           <span class="fc-badge ${cls} fc-mono">${escapeHtml(chk.status.toUpperCase())}</span>
+                         </div>
+                       `;
+                     })
+                     .join("")}
+                 </div>`
+              : `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "doctor_empty_hint"))}</span></div>`
+          }
+        </section>
+
+        <section class="fc-card">
+          <div class="fc-card-head">
+            <div class="fc-card-titles">
+              <h3 class="fc-card-title">${escapeHtml(t(this.locale, "cleanup_card_title"))}</h3>
+              <p class="fc-card-desc">${escapeHtml(t(this.locale, "cleanup_card_desc"))}</p>
+            </div>
+            <div class="fc-row-actions">
+              <button type="button" class="fc-btn fc-btn-sm" data-action="scan-disk-cleanup" ${this.busyAction === "ui_disk_cleanup_scan" ? "disabled" : ""}>
+                ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_scan_disk"))}
+              </button>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="archive-stale-convs" ${!disk || disk.staleCount === 0 || this.busyAction === "ui_archive_old_conversations" ? "disabled" : ""}>
+                ${fcIcon("archive", 13)}${escapeHtml(t(this.locale, "btn_archive_stale"))}
+              </button>
+            </div>
+          </div>
+
+          ${
+            disk
+              ? `<div class="fc-grid-2">
+                   <div class="fc-stat-cell">
+                     <span class="fc-stat-label">${escapeHtml(t(this.locale, "cleanup_total_label"))}</span>
+                     <span class="fc-stat-val fc-mono">${escapeHtml(formatBytesHuman(disk.totalBytes))}</span>
+                   </div>
+                   <div class="fc-stat-cell">
+                     <span class="fc-stat-label">${escapeHtml(t(this.locale, "cleanup_stale_label"))}</span>
+                     <span class="fc-stat-val fc-mono">${disk.staleCount} (${escapeHtml(formatBytesHuman(disk.staleTotalBytes))})</span>
+                   </div>
+                 </div>
+                 <div>
+                   <span class="fc-badge ${disk.exceedsThreshold ? "fc-badge-warning" : "fc-badge-success"}">
+                     ${escapeHtml(disk.exceedsThreshold ? t(this.locale, "cleanup_over_limit_badge") : t(this.locale, "cleanup_ok_badge"))}
+                   </span>
+                 </div>`
+              : `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "cleanup_empty_hint"))}</span></div>`
+          }
+        </section>
+      </div>
+
+      <section class="fc-card">
+        <div class="fc-card-head">
+          <div class="fc-card-titles">
             <h3 class="fc-card-title">${escapeHtml(t(this.locale, "audit_card_title"))}</h3>
             <p class="fc-card-desc">${escapeHtml(t(this.locale, "audit_card_desc", { bytes: audit.totalBytes }))}</p>
           </div>
-          <button
-            type="button"
-            class="fc-btn fc-btn-sm"
-            data-action="refresh-audit"
-            ${this.busyAction === "ui_audit_log" ? "disabled" : ""}
-          >
-            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_audit"))}
-          </button>
+          <div class="fc-row-actions">
+            ${
+              this.view.auditFileUri && this.connected
+                ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="open-audit-pane">${fcIcon("external", 12)}${escapeHtml(t(this.locale, "btn_open_audit_pane"))}</button>`
+                : ""
+            }
+            ${
+              audit.recentEntries.length > 0
+                ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="copy-audit-json">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy_audit_json"))}</button>`
+                : ""
+            }
+            <button
+              type="button"
+              class="fc-btn fc-btn-sm"
+              data-action="refresh-audit"
+              ${this.busyAction === "ui_audit_log" ? "disabled" : ""}
+            >
+              ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_audit"))}
+            </button>
+          </div>
         </div>
 
         ${
@@ -3184,13 +5244,27 @@ class FamilyControlUiController {
             : `<div class="fc-switch-list">
                 ${audit.recentEntries
                   .map((entry) => {
-                    const tsIso = new Date(entry.timestampMs).toISOString().slice(11, 19);
+                    // `U25`: Local timezone display + green for 2xx, red for 4xx/5xx/null error!
+                    const localTs = formatLocalDateTime(entry.timestampMs);
+                    const utcIso = new Date(entry.timestampMs).toISOString();
+                    const isHttpOk =
+                      typeof entry.statusCode === "number" &&
+                      entry.statusCode >= 200 &&
+                      entry.statusCode < 300;
+                    const badgeCls = entry.dryRun
+                      ? "fc-badge-info"
+                      : isHttpOk
+                        ? "fc-badge-success"
+                        : "fc-badge-danger";
+                    const statusLabel = entry.dryRun
+                      ? t(this.locale, "audit_tag_dry_run")
+                      : `HTTP ${entry.statusCode ?? "ERR"}`;
                     return `
                       <details class="fc-audit-item">
                         <summary class="fc-audit-summary">
                           <span><code>${escapeHtml(entry.method)} ${escapeHtml(entry.endpointPath)}</code> ${entry.byteLength} B</span>
-                          <span class="fc-badge ${entry.dryRun ? "fc-badge-info" : "fc-badge-success"} fc-mono">
-                            ${entry.dryRun ? escapeHtml(t(this.locale, "audit_tag_dry_run")) : `HTTP ${entry.statusCode ?? "ERR"}`} ${escapeHtml(tsIso)}Z
+                          <span class="fc-badge ${badgeCls} fc-mono" title="${escapeHtml(utcIso)}">
+                            ${escapeHtml(statusLabel)} · ${escapeHtml(localTs)}
                           </span>
                         </summary>
                         <pre class="fc-code-box" style="margin-top:8px;">${escapeHtml(JSON.stringify(entry.payload, null, 2))}</pre>
@@ -3209,6 +5283,16 @@ class FamilyControlUiController {
             <p class="fc-card-desc">${escapeHtml(t(this.locale, "erase_card_desc"))}</p>
           </div>
         </div>
+        ${
+          this.selfEraseRetainedForRetry
+            ? `<div class="fc-banner fc-banner-warning">
+                 <div class="fc-banner-body">${escapeHtml(t(this.locale, "erase_retry_warning"))}</div>
+                 <div class="fc-row-actions">
+                   <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="force-local-erase">${escapeHtml(t(this.locale, "btn_force_local_erase"))}</button>
+                 </div>
+               </div>`
+            : ""
+        }
         <div class="fc-row-between">
           ${
             !this.selfEraseArmed
@@ -3239,6 +5323,52 @@ class FamilyControlUiController {
     const pendingVoteCount = this.getVisibleGrants().filter(
       (g) => g.status === "pending",
     ).length;
+    const unreadChatCount = this.view.snapshot.unreadChatCount ?? 0;
+    const isBlurOn = Boolean(this.view.policy.privacyBlurEnabled);
+    const themeOverride = this.view.policy.themeOverride ?? "auto";
+    const themeLabel =
+      themeOverride === "dark"
+        ? t(this.locale, "theme_dark")
+        : themeOverride === "light"
+          ? t(this.locale, "theme_light")
+          : t(this.locale, "theme_auto");
+
+    const disconnectedHtml =
+      !this.connected && !this.isStandalone
+        ? `
+          <div class="fc-banner fc-banner-warning" role="alert">
+            <div class="fc-banner-top">
+              <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "disconnected_banner_title"))}</span>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="retry-connect">${escapeHtml(t(this.locale, "btn_retry_connect"))}</button>
+            </div>
+            <div class="fc-banner-body">${escapeHtml(t(this.locale, "disconnected_banner_body"))}</div>
+          </div>
+        `
+        : "";
+
+    const pausedHtml =
+      this.view.policy.reportingPaused || this.view.snapshot.reportingPaused
+        ? `
+          <div class="fc-banner fc-banner-warning" role="status">
+            <div class="fc-banner-top">
+              <span class="fc-banner-title">${fcIcon("lock", 14)}${escapeHtml(t(this.locale, "reporting_paused_banner_title"))}</span>
+            </div>
+            <div class="fc-banner-body">${escapeHtml(t(this.locale, "reporting_paused_banner_body"))}</div>
+          </div>
+        `
+        : "";
+
+    const syncErrorHtml = this.view.syncErrorLocalized
+      ? `
+          <div class="fc-banner fc-banner-warning" role="status">
+            <div class="fc-banner-top">
+              <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "sync_error_title"))}: ${escapeHtml(this.view.syncErrorLocalized.title)}</span>
+              <span class="fc-badge fc-badge-warning fc-mono">${escapeHtml(this.view.syncErrorLocalized.code)}</span>
+            </div>
+            <div class="fc-banner-body">${escapeHtml(this.view.syncErrorLocalized.detail)} ${escapeHtml(this.view.syncErrorLocalized.recoveryHint)}</div>
+          </div>
+        `
+      : "";
 
     const toastHtml = this.statusToast
       ? `
@@ -3247,6 +5377,18 @@ class FamilyControlUiController {
             <span class="fc-banner-title">${escapeHtml(this.statusToast.text)}</span>
             <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-toast">${escapeHtml(t(this.locale, "btn_dismiss"))}</button>
           </div>
+        </div>
+      `
+      : "";
+
+    const copyFallbackHtml = this.copyFallbackText
+      ? `
+        <div class="fc-banner fc-banner-info" role="region">
+          <div class="fc-banner-top">
+            <span class="fc-banner-title">${fcIcon("copy", 14)}${escapeHtml(t(this.locale, "toast_copy_failed"))}</span>
+            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-copy-fallback">${escapeHtml(t(this.locale, "btn_dismiss"))}</button>
+          </div>
+          <textarea class="fc-copy-fallback-box" readonly>${escapeHtml(this.copyFallbackText)}</textarea>
         </div>
       `
       : "";
@@ -3275,6 +5417,7 @@ class FamilyControlUiController {
       longKey: Parameters<typeof t>[1];
       shortKey: Parameters<typeof t>[1];
       count?: number;
+      countInfo?: boolean;
     }> = [
       { id: "quota", longKey: "tab_quota_long", shortKey: "tab_quota_short" },
       {
@@ -3283,28 +5426,57 @@ class FamilyControlUiController {
         shortKey: "tab_guardrails_short",
         count: pendingVoteCount,
       },
-      { id: "chat", longKey: "tab_chat_long", shortKey: "tab_chat_short" },
+      {
+        id: "chat",
+        longKey: "tab_chat_long",
+        shortKey: "tab_chat_short",
+        count: unreadChatCount,
+        countInfo: true,
+      },
       { id: "switch", longKey: "tab_switch_long", shortKey: "tab_switch_short" },
       { id: "privacy", longKey: "tab_privacy_long", shortKey: "tab_privacy_short" },
     ];
 
     this.rootEl.innerHTML = `
-      <div class="fc-viewport">
+      <div class="fc-viewport${isBlurOn ? " fc-privacy-blur" : ""}">
         <div class="fc-shell">
           <header class="fc-header">
             <div class="fc-brand">
-              <img class="fc-emblem" src="${EMBLEM_DARK_DATA_URI}" width="28" height="28" alt="${escapeHtml(t(this.locale, "app_title"))}" />
+              ${EMBLEM_ADAPTIVE_SVG}
               <div class="fc-brand-titles">
-                <h1 class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</h1>
+                <div class="fc-title-row">
+                  <h1 class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</h1>
+                  <span class="fc-ver-pill">v${escapeHtml(this.view.appVersion || APP_VERSION)}</span>
+                </div>
                 <span class="fc-subtitle">
                   <span>${escapeHtml(t(this.locale, "updated_prefix"))} ${escapeHtml(updatedClock)}</span>
                   ${this.view.snapshot.lsVersion ? `<span>LS v${escapeHtml(this.view.snapshot.lsVersion)}</span>` : ""}
+                  ${this.resolveActiveAccountBadge()}
                 </span>
               </div>
             </div>
 
             <div class="fc-header-actions">
               ${this.renderModeBadge()}
+              <button
+                type="button"
+                class="fc-btn fc-btn-sm ${isBlurOn ? "fc-btn-primary" : "fc-btn-ghost"}"
+                data-action="toggle-privacy-blur"
+                aria-pressed="${isBlurOn ? "true" : "false"}"
+                title="${escapeHtml(t(this.locale, "btn_privacy_blur_title"))}"
+              >
+                ${fcIcon(isBlurOn ? "eyeOff" : "eye", 13)}
+                <span>${escapeHtml(isBlurOn ? t(this.locale, "btn_privacy_blur_on") : t(this.locale, "btn_privacy_blur_off"))}</span>
+              </button>
+              <button
+                type="button"
+                class="fc-btn fc-btn-sm fc-btn-ghost"
+                data-action="cycle-theme"
+                title="${escapeHtml(t(this.locale, "theme_toggle_title"))}"
+              >
+                ${fcIcon(themeOverride === "light" ? "sun" : "moon", 13)}
+                <span>${escapeHtml(themeLabel)}</span>
+              </button>
               ${this.renderLanguageTogglePill()}
               <button
                 type="button"
@@ -3338,7 +5510,7 @@ class FamilyControlUiController {
                 >
                   <span class="fc-tab-label-long">${escapeHtml(t(this.locale, tab.longKey))}</span>
                   <span class="fc-tab-label-short">${escapeHtml(t(this.locale, tab.shortKey))}</span>
-                  ${tab.count && tab.count > 0 ? `<span class="fc-count-chip">${tab.count}</span>` : ""}
+                  ${tab.count && tab.count > 0 ? `<span class="fc-count-chip${tab.countInfo ? " fc-count-chip-info" : ""}">${tab.count}</span>` : ""}
                 </button>
               `,
               )
@@ -3346,7 +5518,11 @@ class FamilyControlUiController {
           </nav>
 
           <main class="fc-main">
+            ${disconnectedHtml}
+            ${pausedHtml}
+            ${syncErrorHtml}
             ${toastHtml}
+            ${copyFallbackHtml}
             ${bodyHtml}
           </main>
         </div>

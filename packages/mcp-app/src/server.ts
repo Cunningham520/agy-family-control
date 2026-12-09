@@ -12,27 +12,57 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
+  archiveOldConversationsSafely,
+  assertZeroForbiddenOutboundData,
   BucketIdSchema,
+  classifyModelBucketGroup,
+  classifyQuotaAlertTier,
+  decodeJoinPackage,
+  defaultFiveHourBucketForGroup,
+  defaultWeeklyBucketForGroup,
+  discoverLocalLanguageServer,
+  ERROR_CODE_DICTIONARY,
+  evaluateTurnGuardrail,
+  formatUsdAndCny,
+  formatZeroPiiStatusCard,
+  isLoopbackHost,
+  localizeErrorCode,
+  MAX_CHAT_PLAINTEXT_CHARS,
+  QuietHoursConfigSchema,
+  runHealthDoctor,
+  scanConversationsDiskUsage,
   stripForbiddenKeysRecursive,
+  SyncHttpError,
   UuidV4Schema,
+  WorkloadKindSchema,
+  type HealthDoctorCheck,
+  type HealthDoctorReport,
 } from "@agy-family-control/core";
 import {
   buildUiAppViewState,
+  computeLocalCacheSavings,
+  computeWeeklyPaceAndMemberBars,
   createDefaultRuntimeAdapter,
   generateDryRunPreview,
   loadOrCreateLocalConfig,
   persistExtendedUiPrefs,
-  readExtendedUiPrefs,
   readLocalAccountProfilesSafe,
+  readLocalSafetyStats,
+  readSidecarHudStatus,
+  removeLocalAccountProfileSafe,
   resolveEffectiveLocale,
   resolveRuntimeDirectories,
+  sanitizeAiCredits,
   setLocalAccountAliasSafe,
   verifyAuditEntriesZeroPii,
+  type LiveHudBridgeStatusProvider,
   type RuntimeAdapterOptions,
 } from "./runtime-adapter.ts";
 import {
   APP_RESOURCE_URI,
+  APP_VERSION,
   MCP_PLUGIN_TOOL_PREFIX,
+  QUOTA_CURRENT_RESOURCE_URI,
   type PanelTabId,
   type RuntimeAdapter,
   type UiAppViewState,
@@ -46,6 +76,7 @@ import {
 } from "./ui/i18n.ts";
 
 export const MAX_APP_HTML_BYTES = 10 * 1024 * 1024; // 10 MiB Antigravity MCP App cap
+export const MAX_TOOL_RESULT_BYTES = 1024 * 1024; // 1 MiB single CallToolResult cap
 export const AUDIT_PATH_DISPLAY_LABEL =
   "%LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl";
 
@@ -54,6 +85,9 @@ export const MODEL_VISIBLE_TOOL_NAMES = [
   "quota_status",
   "switch_check",
   "privacy_audit",
+  "budget_preflight",
+  "swarm_cost_summary",
+  "lease_manage",
 ] as const;
 
 export const UI_ONLY_TOOL_NAMES = [
@@ -61,11 +95,15 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_refresh",
   "ui_set_policy",
   "ui_set_alias",
+  "ui_remove_profile",
   "ui_enroll_hub",
   "ui_switch_check",
   "ui_request_grant",
   "ui_list_grants",
   "ui_vote_grant",
+  "ui_withdraw_grant",
+  "ui_slot_queue_list",
+  "ui_slot_queue_action",
   "ui_chat_rooms",
   "ui_chat_create",
   "ui_chat_msgs",
@@ -75,6 +113,14 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_audit_log",
   "ui_dry_run_pulse",
   "ui_self_erase",
+  "ui_health_doctor",
+  "ui_parse_join_package",
+  "ui_toggle_reporting_paused",
+  "ui_copy_status_card",
+  "ui_disk_cleanup_scan",
+  "ui_archive_old_conversations",
+  "ui_swarm_tree_rollups",
+  "ui_safety_stats",
 ] as const;
 
 const PanelTabSchema = z.enum([
@@ -85,6 +131,12 @@ const PanelTabSchema = z.enum([
   "privacy",
 ]);
 const UiLocaleParamSchema = z.enum(["zh-CN", "en"]);
+const ThemeOverrideSchema = z.enum(["auto", "dark", "light"]);
+const IsoDateOptionalSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .nullable()
+  .optional();
 
 export interface CreateFamilyControlMcpServerOptions
   extends RuntimeAdapterOptions {
@@ -92,6 +144,7 @@ export interface CreateFamilyControlMcpServerOptions
   appHtmlPath?: string;
   pluginRootDir?: string;
   onPolicyUpdated?: () => void;
+  liveHudBridgeProvider?: () => LiveHudBridgeStatusProvider | null;
 }
 
 export function resolveAppHtmlPath(
@@ -154,17 +207,29 @@ export function readValidatedAppHtml(htmlPath: string): string {
   return html;
 }
 
-function summarizeQuotaText(view: UiAppViewState): string {
-  const locale = view.locale;
+function summarizeQuotaText(params: {
+  locale: UiLocale;
+  serverTimeMs: number;
+  mode: string;
+  enrolled: boolean;
+  zeroCreditBurnEnabled: boolean;
+  reportingPaused?: boolean;
+  buckets: UiAppViewState["snapshot"]["buckets"];
+  weeklyPace: UiAppViewState["weeklyPace"];
+  activePeerLeases: UiAppViewState["activePeerLeases"];
+  credits?: UiAppViewState["snapshot"]["credits"];
+  bindingBucketId?: string | null;
+}): string {
+  const { locale, serverTimeMs, mode, enrolled, zeroCreditBurnEnabled } = params;
   const isZh = locale === "zh-CN";
   const lines: string[] = [];
 
   const modeLabel =
-    view.snapshot.mode === "personal_bypass"
+    mode === "personal_bypass"
       ? isZh
         ? "私人号静默直通 (0 字节出境)"
         : "Personal Bypass (0-byte Air-Gap)"
-      : view.hub.enrolled
+      : enrolled
         ? isZh
           ? "家庭端到端加密协同中心"
           : "Enrolled Family E2EE Hub"
@@ -174,35 +239,40 @@ function summarizeQuotaText(view: UiAppViewState): string {
 
   if (isZh) {
     lines.push(
-      `家庭配额与护栏控制 [${modeLabel}] | 防超额硬锁: ${view.policy.zeroCreditBurnEnabled ? "已开启" : "已关闭"}`,
+      `家庭配额与护栏控制 v${APP_VERSION} [${modeLabel}] | 防超额硬锁: ${zeroCreditBurnEnabled ? "已开启" : "已关闭"}${params.reportingPaused ? " | 上报已暂停" : ""}`,
     );
-    for (const b of view.snapshot.buckets) {
+    if (params.buckets.length === 0) {
+      lines.push("- 当前尚无可用配额池采样（待采样）");
+    }
+    for (const b of params.buckets) {
       const pct = (b.remainingPpm / 10_000).toFixed(1);
       const usedPct = Math.max(0, 100 - b.remainingPpm / 10_000).toFixed(1);
       const label = formatBucketLabel(b.bucketId, locale);
-      const timer = formatCountdownLocalized(
-        b.resetAtMs,
-        view.serverTimeMs,
-        locale,
-      );
-      const exact = formatExactResetLocalized(
-        b.resetAtMs,
-        view.serverTimeMs,
-        locale,
-      );
+      const timer = formatCountdownLocalized(b.resetAtMs, serverTimeMs, locale);
+      const exact = formatExactResetLocalized(b.resetAtMs, serverTimeMs, locale);
       const resetNote = exact ? `${timer} / 精确重置 ${exact}` : timer;
-      lines.push(`- ${label}: 剩余 ${pct}% / 已用 ${usedPct}% (${resetNote})`);
+      const bindingTag = params.bindingBucketId === b.bucketId ? " [当前瓶颈]" : "";
+      lines.push(`- ${label}${bindingTag}: 剩余 ${pct}% / 已用 ${usedPct}% (${resetNote})`);
     }
-    if (view.weeklyPace.length > 0) {
-      const paceParts = view.weeklyPace.map(
+    if (
+      params.credits &&
+      (params.credits.availablePromptCredits !== null ||
+        params.credits.monthlyPromptCredits !== null)
+    ) {
+      lines.push(
+        `付费 AI Credits (Prompt Credits): 可用 ${params.credits.availablePromptCredits ?? "--"} / 月额 ${params.credits.monthlyPromptCredits ?? "--"}`,
+      );
+    }
+    if (params.weeklyPace.length > 0) {
+      const paceParts = params.weeklyPace.map(
         (p) =>
           `${formatBucketLabel(p.bucketId, locale, true)}: ${localizePaceBadge(p.badge, locale)} (日均可用 ${p.dailyBudgetPct.toFixed(1)}%/天)`,
       );
       lines.push(`7 天匀速领航: ${paceParts.join(" | ")}`);
     }
-    if (view.activePeerLeases.length > 0) {
+    if (params.activePeerLeases.length > 0) {
       lines.push(
-        `家庭活跃高负载租约 (${view.activePeerLeases.length}): ${view.activePeerLeases
+        `家庭活跃高负载租约 (${params.activePeerLeases.length}): ${params.activePeerLeases
           .map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`)
           .join(", ")}`,
       );
@@ -213,35 +283,40 @@ function summarizeQuotaText(view: UiAppViewState): string {
   }
 
   lines.push(
-    `Family Quota Control [${modeLabel}] | Zero-Credit-Burn: ${view.policy.zeroCreditBurnEnabled ? "ON" : "OFF"}`,
+    `Family Quota Control v${APP_VERSION} [${modeLabel}] | Zero-Credit-Burn: ${zeroCreditBurnEnabled ? "ON" : "OFF"}${params.reportingPaused ? " | Reporting Paused" : ""}`,
   );
-  for (const b of view.snapshot.buckets) {
+  if (params.buckets.length === 0) {
+    lines.push("- No quota bucket samples recorded yet (pending)");
+  }
+  for (const b of params.buckets) {
     const pct = (b.remainingPpm / 10_000).toFixed(1);
     const usedPct = Math.max(0, 100 - b.remainingPpm / 10_000).toFixed(1);
     const label = formatBucketLabel(b.bucketId, locale);
-    const timer = formatCountdownLocalized(
-      b.resetAtMs,
-      view.serverTimeMs,
-      locale,
-    );
-    const exact = formatExactResetLocalized(
-      b.resetAtMs,
-      view.serverTimeMs,
-      locale,
-    );
+    const timer = formatCountdownLocalized(b.resetAtMs, serverTimeMs, locale);
+    const exact = formatExactResetLocalized(b.resetAtMs, serverTimeMs, locale);
     const resetNote = exact ? `${timer} / resets at ${exact}` : timer;
-    lines.push(`- ${label}: ${pct}% left / ${usedPct}% used (${resetNote})`);
+    const bindingTag = params.bindingBucketId === b.bucketId ? " [Binding]" : "";
+    lines.push(`- ${label}${bindingTag}: ${pct}% left / ${usedPct}% used (${resetNote})`);
   }
-  if (view.weeklyPace.length > 0) {
-    const paceParts = view.weeklyPace.map(
+  if (
+    params.credits &&
+    (params.credits.availablePromptCredits !== null ||
+      params.credits.monthlyPromptCredits !== null)
+  ) {
+    lines.push(
+      `Paid AI Credits (Prompt Credits): ${params.credits.availablePromptCredits ?? "--"} / ${params.credits.monthlyPromptCredits ?? "--"} monthly`,
+    );
+  }
+  if (params.weeklyPace.length > 0) {
+    const paceParts = params.weeklyPace.map(
       (p) =>
         `${formatBucketLabel(p.bucketId, locale, true)}: ${localizePaceBadge(p.badge, locale)} (${p.dailyBudgetPct.toFixed(1)}%/day left)`,
     );
     lines.push(`Weekly Pace Autopilot: ${paceParts.join(" | ")}`);
   }
-  if (view.activePeerLeases.length > 0) {
+  if (params.activePeerLeases.length > 0) {
     lines.push(
-      `Peer Active Leases (${view.activePeerLeases.length}): ${view.activePeerLeases
+      `Peer Active Leases (${params.activePeerLeases.length}): ${params.activePeerLeases
         .map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`)
         .join(", ")}`,
     );
@@ -251,14 +326,54 @@ function summarizeQuotaText(view: UiAppViewState): string {
   return lines.join("\n");
 }
 
+function clampPayloadToOneMiB(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const bytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
+  if (bytes <= MAX_TOOL_RESULT_BYTES - 8192) {
+    return payload;
+  }
+  const trimmed = { ...payload };
+  if (
+    trimmed.auditSummary &&
+    typeof trimmed.auditSummary === "object" &&
+    "recentEntries" in (trimmed.auditSummary as Record<string, unknown>)
+  ) {
+    trimmed.auditSummary = {
+      ...(trimmed.auditSummary as Record<string, unknown>),
+      recentEntries: [],
+    };
+  }
+  if (
+    trimmed.state &&
+    typeof trimmed.state === "object" &&
+    "auditSummary" in (trimmed.state as Record<string, unknown>)
+  ) {
+    const st = trimmed.state as Record<string, unknown>;
+    if (st.auditSummary && typeof st.auditSummary === "object") {
+      trimmed.state = {
+        ...st,
+        auditSummary: {
+          ...(st.auditSummary as Record<string, unknown>),
+          recentEntries: [],
+        },
+      };
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Model-visible result helper: strictly strips ALL forbidden keys (emails, paths, local telemetry, etc.)
+ * and guarantees CallToolResult <= 1 MiB.
+ */
 function toStructuredToolResult(
   text: string,
   structured: Record<string, unknown>,
 ): CallToolResult {
-  const safeStructured = stripForbiddenKeysRecursive(structured) as Record<
-    string,
-    unknown
-  >;
+  const safeStructured = clampPayloadToOneMiB(
+    stripForbiddenKeysRecursive(structured) as Record<string, unknown>,
+  );
   return {
     content: [{ type: "text", text }],
     structuredContent: safeStructured,
@@ -266,9 +381,24 @@ function toStructuredToolResult(
 }
 
 /**
- * Local-only UI iframe result helper strictly for `visibility: ["app"]` tools.
+ * Model-visible `panel` isolation projection (`B-28`):
+ * Completely strips `accountProfiles` (zero local account aliases, emails, display names, or plan tiers),
+ * `localTelemetry`, and `auditFileUri` so remote LLMs NEVER see private local account metadata!
+ */
+export function buildModelSafePanelView(
+  view: UiAppViewState,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...(view as unknown as Record<string, unknown>) };
+  delete copy.accountProfiles;
+  delete copy.localTelemetry;
+  delete copy.auditFileUri;
+  return copy;
+}
+
+/**
+ * Local-only UI iframe result helper strictly for `visibility: ["app"]` tools (`B-28`).
  * Scrubs forbidden fields across the envelope while keeping sanitized local-only
- * cached account profiles (never exposed to model-visible tools or the network).
+ * cached `accountProfiles` (incl. email) and `auditFileUri` (for conditional `toggle-aux-pane`).
  */
 function toAppViewToolResult(
   text: string,
@@ -281,33 +411,111 @@ function toAppViewToolResult(
   if ("accountProfiles" in structured) {
     safeStructured.accountProfiles = structured.accountProfiles;
   }
+  if ("auditFileUri" in structured) {
+    safeStructured.auditFileUri = structured.auditFileUri;
+  }
   if (
     structured.state &&
     typeof structured.state === "object" &&
-    "accountProfiles" in (structured.state as Record<string, unknown>) &&
     safeStructured.state &&
     typeof safeStructured.state === "object"
   ) {
-    (safeStructured.state as Record<string, unknown>).accountProfiles = (
-      structured.state as Record<string, unknown>
-    ).accountProfiles;
+    const rawState = structured.state as Record<string, unknown>;
+    const safeState = safeStructured.state as Record<string, unknown>;
+    if ("accountProfiles" in rawState) {
+      safeState.accountProfiles = rawState.accountProfiles;
+    }
+    if ("auditFileUri" in rawState) {
+      safeState.auditFileUri = rawState.auditFileUri;
+    }
   }
   return {
     content: [{ type: "text", text }],
-    structuredContent: safeStructured,
+    structuredContent: clampPayloadToOneMiB(safeStructured),
   };
 }
 
-function toErrorToolResult(err: unknown): CallToolResult {
+function extractKnownErrorCode(err: unknown): string | null {
+  if (err instanceof SyncHttpError) {
+    if (err.errorCode && err.errorCode in ERROR_CODE_DICTIONARY) {
+      return err.errorCode;
+    }
+    if (err.statusCode >= 400 && err.statusCode <= 599) {
+      return `http_${err.statusCode}`;
+    }
+  }
   const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  for (const code of Object.keys(ERROR_CODE_DICTIONARY)) {
+    if (lower.includes(code)) {
+      return code;
+    }
+  }
+  const httpMatch = lower.match(/\bhttp[\s_-]?([45]\d{2})\b/);
+  if (httpMatch?.[1]) {
+    const httpKey = `http_${httpMatch[1]}`;
+    if (httpKey in ERROR_CODE_DICTIONARY) {
+      return httpKey;
+    }
+  }
+  if (lower.includes("exceeds maximum length") || lower.includes("1,000")) {
+    return "chat_message_too_long";
+  }
+  if (lower.includes("econnrefused") || lower.includes("enotfound") || lower.includes("fetch failed")) {
+    return "network_unreachable";
+  }
+  return null;
+}
+
+function toErrorToolResult(
+  err: unknown,
+  locale: UiLocale = "zh-CN",
+): CallToolResult {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const knownCode = extractKnownErrorCode(err);
+  if (knownCode) {
+    const localized = localizeErrorCode(knownCode, locale);
+    const formatted = `${localized.title} — ${localized.recoveryHint}`;
+    return {
+      isError: true,
+      content: [{ type: "text", text: formatted }],
+      structuredContent: {
+        ok: false,
+        errorCode: localized.code,
+        category: localized.category,
+        title: localized.title,
+        detail: localized.detail,
+        recoveryHint: localized.recoveryHint,
+        message: formatted,
+      },
+    };
+  }
   return {
     isError: true,
-    content: [{ type: "text", text: `Family Control Error: ${msg}` }],
+    content: [{ type: "text", text: rawMsg }],
     structuredContent: {
       ok: false,
-      message: msg,
+      errorCode: "unknown",
+      message: rawMsg,
     },
   };
+}
+
+function detectLikelyDashboardUrl(endpointUrl: string): boolean {
+  try {
+    const u = new URL(endpointUrl);
+    const host = u.hostname.toLowerCase();
+    // Common misconfiguration: user pastes `agy.domain.tld` instead of `agy-api.domain.tld`
+    if (host.startsWith("agy.") && !host.startsWith("agy-api.")) {
+      return true;
+    }
+    if (host.startsWith("dashboard.") || host.startsWith("web.")) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 export async function createFamilyControlMcpServer(
@@ -323,6 +531,7 @@ export async function createFamilyControlMcpServer(
   const runtime =
     options?.runtime ?? (await createDefaultRuntimeAdapter(options));
   const appHtmlPath = resolveAppHtmlPath(options);
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
 
   async function currentLocale(explicit?: UiLocale): Promise<UiLocale> {
     if (explicit) {
@@ -340,7 +549,7 @@ export async function createFamilyControlMcpServer(
   const server = new McpServer(
     {
       name: "agy-family-control-fc",
-      version: "0.2.0",
+      version: APP_VERSION,
     },
     {
       capabilities: {
@@ -351,7 +560,7 @@ export async function createFamilyControlMcpServer(
   );
 
   // --------------------------------------------------------------------------
-  // 1. Register Self-Contained 3-Surface MCP App HTML Resource
+  // 1a. Register Self-Contained 3-Surface MCP App HTML Resource
   // --------------------------------------------------------------------------
   registerAppResource(
     server,
@@ -399,17 +608,88 @@ export async function createFamilyControlMcpServer(
   );
 
   // --------------------------------------------------------------------------
-  // 2. Model-Visible Tools (Concise names <= 16 chars -> full name <= 42 chars)
+  // 1b. Register Fast Read-Only Quota Snapshot Resource (`family-control://quota/current`, `N-07`)
+  //     Reads quota-state.json snapshot directly — zero SQLite WAL copy, zero PII!
+  // --------------------------------------------------------------------------
+  server.registerResource(
+    "Current Family Quota Snapshot",
+    QUOTA_CURRENT_RESOURCE_URI,
+    {
+      description:
+        "Fast, read-only, Zero-PII JSON snapshot of current Antigravity family quota pools, binding bucket, burn-rate ETA, Prompt Credits, and active peer leases.",
+      mimeType: "application/json",
+    },
+    async () => {
+      const nowMs = Date.now();
+      const snapshot = await runtime.getSnapshot();
+      const nonFlowBuckets = snapshot.buckets.filter(
+        (b) => !b.bucketId.toLowerCase().includes("flow"),
+      );
+      const activePeers = snapshot.peerActiveLeases.filter(
+        (l) =>
+          !l.bucketId.toLowerCase().includes("flow") &&
+          !l.isOwnOtherDevice &&
+          l.expiresAtMs > nowMs,
+      );
+      const resourcePayload = {
+        schemaVersion: 2,
+        appVersion: APP_VERSION,
+        updatedAtMs: snapshot.updatedAtMs,
+        quotaUpdatedAtMs: snapshot.quotaUpdatedAtMs ?? snapshot.updatedAtMs,
+        mode: snapshot.mode,
+        reportingPaused: Boolean(snapshot.reportingPaused),
+        zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+        bindingBucketId: snapshot.bindingBucketId ?? null,
+        promptCreditsUnexpectedDrop: Boolean(snapshot.promptCreditsUnexpectedDrop),
+        credits: sanitizeAiCredits(snapshot.credits),
+        buckets: nonFlowBuckets.map((b) => ({
+          bucketId: b.bucketId,
+          window: b.window,
+          remainingPct: Number((b.remainingPpm / 10_000).toFixed(1)),
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          untouched: b.untouched,
+          likelyReset: b.likelyReset,
+        })),
+        burnRateByBucket: snapshot.burnRateByBucket ?? {},
+        geminiFallbackHint: snapshot.geminiFallbackHint ?? null,
+        activePeerLeases: activePeers.map((l) => ({
+          bucketId: l.bucketId,
+          workloadKind: l.workloadKind,
+          estBurnPpmPerMin: l.estBurnPpmPerMin,
+          expiresAtMs: l.expiresAtMs,
+        })),
+        slotQueueCount: (snapshot.slotQueue ?? []).filter(
+          (s) => s.reservedUntilMs > nowMs && s.status !== "released",
+        ).length,
+        syncHealth: snapshot.syncHealth ?? null,
+      };
+      const scrubbed = stripForbiddenKeysRecursive(resourcePayload);
+      assertZeroForbiddenOutboundData(scrubbed, "$.quotaCurrentResource");
+      return {
+        contents: [
+          {
+            uri: QUOTA_CURRENT_RESOURCE_URI,
+            mimeType: "application/json",
+            text: JSON.stringify(scrubbed, null, 2),
+          },
+        ],
+      };
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 2. Model-Visible Tools (7 tools, every full namespaced ID <= 46 chars!)
   // --------------------------------------------------------------------------
 
-  // Tool 1: `panel` -> mounts on inline conversation card, `aux_pane` right panel, and `global` left sidebar cabin!
+  // Tool 1: `panel` -> mounts on inline conversation card, `aux_pane` ("家庭配额控制"), and `global` ("家庭配额控制")
   registerAppTool(
     server,
     "panel",
     {
-      title: "家庭配额控制面板 (Family Quota)",
+      title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制交互面板（默认中文，支持中文/英文自由切换；含双窗口 20 段刻度条、7天匀速领航、防超额硬锁、本地账号与合规切号预检及零知识隐私审计）。",
+        "打开家庭配额与护栏控制交互面板（v0.4.0，默认中文，支持中文/英文与暗亮主题切换；含双窗口 20 段刻度条、燃速 ETA、7天匀速领航、Prompt Credits 硬锁、排麦预约、民主投票、加密群聊、合规切号及健康体检）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (实时配额), guardrails (警醒与投票), chat (家庭群聊), switch (账号与切号), privacy (隐私与云同步)",
@@ -429,7 +709,7 @@ export async function createFamilyControlMcpServer(
         },
         "com.google.antigravity/ui": {
           entrypoints: [
-            { type: "aux_pane", title: "家庭配额" },
+            { type: "aux_pane", title: "家庭配额控制" },
             { type: "global", title: "家庭配额控制" },
           ],
         },
@@ -446,55 +726,115 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: (args?.tab as PanelTabId | undefined) ?? "quota",
           explicitLocale: args?.locale,
           snapshotOverride,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
+        // `B-28`: Completely strip `accountProfiles`, `localTelemetry`, `auditFileUri` from model-visible `panel`!
+        const modelSafeView = buildModelSafePanelView(view);
         return toStructuredToolResult(
-          summarizeQuotaText(view),
-          view as unknown as Record<string, unknown>,
+          summarizeQuotaText({
+            locale: view.locale,
+            serverTimeMs: view.serverTimeMs,
+            mode: view.snapshot.mode,
+            enrolled: view.hub.enrolled,
+            zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
+            reportingPaused: view.policy.reportingPaused,
+            buckets: view.snapshot.buckets,
+            weeklyPace: view.weeklyPace,
+            activePeerLeases: view.activePeerLeases,
+            credits: view.snapshot.credits,
+            bindingBucketId: view.snapshot.bindingBucketId,
+          }),
+          modelSafeView,
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
 
-  // Tool 2: `quota_status` -> fast text + JSON quota & weekly pace summary
+  // Tool 2: `quota_status` -> fast lightweight snapshot read (`B-31`) with Prompt Credits (`B-22`), ETA & syncHealth
   server.registerTool(
     "quota_status",
     {
       title: "家庭配额实时状态 (Quota Status)",
       description:
-        "返回 5 小时与 7 天滚动模型池实时余量、精确重置时间、7天匀速领航状态、防超额硬锁及家庭同伴活跃 /swarm 租约摘要。",
+        "快速读取 5 小时与 7 天滚动模型池实时余量、瓶颈桶、EWMA 燃速 ETA、Prompt Credits、同步健康度及家庭同伴活跃租约摘要。",
       inputSchema: {
         refresh: z
           .boolean()
           .optional()
-          .describe("查询前是否立即刷新本地配额采样"),
+          .describe("查询前是否立即刷新本地配额采样（默认 false 走极速快照）"),
         locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
       },
     },
     async (args) => {
       try {
-        const snapshotOverride = args?.refresh
+        const nowMs = Date.now();
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const snapshot = args?.refresh
           ? await runtime.refreshNow()
-          : undefined;
-        const view = await buildUiAppViewState({
-          runtime,
+          : await runtime.getSnapshot();
+        const locale = resolveEffectiveLocale({
           pluginDataDir: dirs.pluginDataDir,
+          snapshot,
+          config,
           explicitLocale: args?.locale,
-          snapshotOverride,
         });
-        return toStructuredToolResult(summarizeQuotaText(view), {
-          serverTimeMs: view.serverTimeMs,
-          locale: view.locale,
-          mode: view.snapshot.mode,
-          zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
-          longTaskGuardEnabled: view.policy.longTaskGuardEnabled,
-          fallbackModel: view.policy.fallbackModel,
-          credits: view.snapshot.credits,
-          buckets: view.snapshot.buckets.map((b) => ({
+        const { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases } =
+          computeWeeklyPaceAndMemberBars({ snapshot, locale, nowMs });
+        const credits = sanitizeAiCredits(snapshot.credits);
+        const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+        const bindingBucketId =
+          snapshot.bindingBucketId ??
+          [...nonFlowBuckets].sort((a, b) => a.remainingPpm - b.remainingPpm)[0]
+            ?.bucketId ??
+          null;
+        const bindingBurn = bindingBucketId
+          ? snapshot.burnRateByBucket?.[bindingBucketId] ?? null
+          : null;
+        const bindingBucket = bindingBucketId
+          ? nonFlowBuckets.find((b) => b.bucketId === bindingBucketId)
+          : undefined;
+        const bindingTier = classifyQuotaAlertTier({
+          officialRemainingPpm: bindingBucket?.remainingPpm ?? null,
+          promptCreditsUnexpectedDrop: snapshot.promptCreditsUnexpectedDrop,
+        });
+
+        const text = summarizeQuotaText({
+          locale,
+          serverTimeMs: nowMs,
+          mode: snapshot.mode,
+          enrolled,
+          zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+          reportingPaused: Boolean(snapshot.reportingPaused ?? config.reportingPaused),
+          buckets: nonFlowBuckets,
+          weeklyPace,
+          activePeerLeases,
+          credits,
+          bindingBucketId,
+        });
+
+        return toStructuredToolResult(text, {
+          appVersion: APP_VERSION,
+          serverTimeMs: nowMs,
+          locale,
+          mode: snapshot.mode,
+          reportingPaused: Boolean(snapshot.reportingPaused ?? config.reportingPaused),
+          zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+          longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
+          fallbackModel: snapshot.economyTargetModel,
+          credits,
+          bindingBucketId,
+          etaMinutes: bindingBurn?.minutesToExhaust ?? null,
+          burnRateByBucket: snapshot.burnRateByBucket ?? {},
+          geminiFallbackHint: snapshot.geminiFallbackHint ?? null,
+          creditHardLockActive: bindingTier.creditHardLockActive,
+          syncHealth: snapshot.syncHealth ?? null,
+          buckets: nonFlowBuckets.map((b) => ({
             bucketId: b.bucketId,
             window: b.window,
             remainingPct: Number((b.remainingPpm / 10_000).toFixed(1)),
@@ -502,24 +842,32 @@ export async function createFamilyControlMcpServer(
             resetAtMs: b.resetAtMs,
             likelyReset: b.likelyReset,
           })),
-          weeklyPace: view.weeklyPace,
-          memberBars: view.memberBars,
-          activePeerLeases: view.activePeerLeases,
+          weeklyPace,
+          memberBars,
+          activePeerLeases,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
 
-  // Tool 3: `switch_check` -> Windows Tier 1-3 compliant account switch preflight
+  // Tool 3: `switch_check` -> Windows Tier 1-3 compliant account switch preflight (`B-24`)
   server.registerTool(
     "switch_check",
     {
       title: "合规切号安全预检 (Switch Check)",
       description:
-        "执行 Windows Tier 1-3 合规切号四项实时预检（顶层会话空闲、Swarm/子代理子会话空闲、本地文件锁释放、家庭共享池租约检查）。",
+        "执行 Windows Tier 1-3 合规切号实时预检（顶层会话、Swarm 子会话、文件锁、家庭同伴重型租约与存储核验）。",
       inputSchema: {
+        targetMode: z
+          .enum(["family", "personal"])
+          .optional()
+          .describe("切号目标账号类型: family (家庭共享号) 或 personal (个人独享号)"),
+        refreshHubLeases: z
+          .boolean()
+          .optional()
+          .describe("预检前是否先拉取云端最新租约"),
         locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
       },
     },
@@ -527,13 +875,29 @@ export async function createFamilyControlMcpServer(
       try {
         const loc = await currentLocale(args?.locale);
         const isZh = loc === "zh-CN";
-        const report = await runtime.checkSwitchSafety({ locale: loc });
+        const report = await runtime.checkSwitchSafety({
+          locale: loc,
+          targetMode: args?.targetMode ?? "family",
+          refreshHubLeases: args?.refreshHubLeases,
+        });
+
+        const headline =
+          report.status === "safe"
+            ? isZh
+              ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）`
+              : `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)`
+            : report.status === "unknown"
+              ? isZh
+                ? "状态未知（本机 Language Server 离线）—— 请人工确认全部窗口空闲后再登出"
+                : "STATUS UNKNOWN (Local LS Offline) — Visually confirm all windows are idle before signing out"
+              : isZh
+                ? `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）`
+                : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`;
 
         const detailLines = isZh
           ? [
-              report.safeToSwitch
-                ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）`
-                : `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）`,
+              headline,
+              `- 预检状态: ${report.status} | LS 可达: ${report.lsReachable ? "是" : "否"} | 存储未核验: ${report.storageUnverified ? "是" : "否"}`,
               `- 运行中顶层会话数: ${report.activeLocalConversations}`,
               `- 运行中 Swarm/子代理子会话数: ${report.activeChildConversations}`,
               `- 活跃本地会话文件锁: ${report.activePresenceLocks}`,
@@ -545,9 +909,8 @@ export async function createFamilyControlMcpServer(
               ...report.steps.map((s) => `  ${s}`),
             ]
           : [
-              report.safeToSwitch
-                ? `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)`
-                : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`,
+              headline,
+              `- Status: ${report.status} | LS Reachable: ${report.lsReachable ? "Yes" : "No"} | Storage Unverified: ${report.storageUnverified ? "Yes" : "No"}`,
               `- Top Conversations Running: ${report.activeLocalConversations}`,
               `- Swarm/Subagent Children Running: ${report.activeChildConversations}`,
               `- Active Presence Locks: ${report.activePresenceLocks}`,
@@ -564,7 +927,7 @@ export async function createFamilyControlMcpServer(
           ...(report as unknown as Record<string, unknown>),
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
@@ -622,7 +985,335 @@ export async function createFamilyControlMcpServer(
           entries: audit.entries,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  // Tool 5 (NEW `B-45`): `budget_preflight` -> Agent-facing pre-launch check before /swarm or /goal
+  server.registerTool(
+    "budget_preflight",
+    {
+      title: "重任务配额预检 (Budget Preflight)",
+      description:
+        "在启动多代理 /swarm 或长周期 /goal 前快速预检当前共享池余量、燃速 ETA、同伴重型租约冲突与付费积分硬锁状态，返回 proceed/caution/defer 建议。",
+      inputSchema: {
+        model: z
+          .string()
+          .max(128)
+          .optional()
+          .describe("拟使用的模型名（如 claude-opus-4-6 / gemini-3-5-pro）"),
+        workerCount: z
+          .number()
+          .int()
+          .min(1)
+          .max(32)
+          .optional()
+          .describe("拟并发派生 Worker 数量（默认 1）"),
+        estimatedDurationMin: z
+          .number()
+          .min(1)
+          .max(480)
+          .optional()
+          .describe("预计任务耗时（分钟）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
+      },
+    },
+    async (args) => {
+      try {
+        const nowMs = Date.now();
+        const snapshot = await runtime.getSnapshot();
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const workerCount = args?.workerCount ?? 1;
+        const estimatedDurationMin = args?.estimatedDurationMin;
+
+        const decision = evaluateTurnGuardrail({
+          state: snapshot,
+          invocationNum: 0,
+          modelName: args?.model ?? null,
+          lastUserInput: workerCount >= 2 ? "/swarm" : null,
+          nowMs,
+        });
+
+        const group = classifyModelBucketGroup(args?.model ?? "claude");
+        const fallback5h = defaultFiveHourBucketForGroup(group);
+        const fallback7d = defaultWeeklyBucketForGroup(group);
+        const bindingBucketId =
+          decision.bindingBucketId && decision.bindingBucketId !== "none"
+            ? decision.bindingBucketId
+            : snapshot.bindingBucketId ?? fallback5h;
+
+        const targetBucket =
+          snapshot.buckets.find((b) => b.bucketId === bindingBucketId) ??
+          snapshot.buckets.find((b) => b.bucketId === fallback5h) ??
+          snapshot.buckets.find((b) => b.bucketId === fallback7d) ??
+          null;
+        const remainingPct = targetBucket
+          ? Number((targetBucket.remainingPpm / 10_000).toFixed(1))
+          : decision.officialRemainingPpm !== null
+            ? Number((decision.officialRemainingPpm / 10_000).toFixed(1))
+            : null;
+        const burn = bindingBucketId
+          ? snapshot.burnRateByBucket?.[bindingBucketId] ?? null
+          : null;
+        const etaMinutes =
+          burn?.minutesToExhaust !== undefined && burn?.minutesToExhaust !== null
+            ? Number(burn.minutesToExhaust.toFixed(1))
+            : null;
+
+        const peerActiveLeases = snapshot.peerActiveLeases.filter(
+          (l) =>
+            !l.isOwnOtherDevice &&
+            l.expiresAtMs > nowMs &&
+            (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"),
+        ).length;
+
+        const geminiFallbackHint =
+          decision.geminiFallbackHint ?? snapshot.geminiFallbackHint ?? null;
+        const creditHardLockActive =
+          decision.creditHardLockActive ||
+          Boolean(snapshot.promptCreditsUnexpectedDrop);
+
+        let recommendation: "proceed" | "caution" | "defer" = "proceed";
+        if (snapshot.mode === "personal_bypass") {
+          recommendation = "proceed";
+        } else if (
+          decision.action === "block_terminate" ||
+          creditHardLockActive ||
+          (remainingPct !== null && remainingPct <= 5) ||
+          (etaMinutes !== null &&
+            estimatedDurationMin !== undefined &&
+            etaMinutes < estimatedDurationMin)
+        ) {
+          recommendation = "defer";
+        } else if (
+          peerActiveLeases > 0 ||
+          decision.action === "warn_95_sprint" ||
+          decision.action === "warn_80_advisory" ||
+          (remainingPct !== null && remainingPct < 30) ||
+          (workerCount >= 4 && remainingPct !== null && remainingPct < 50) ||
+          Boolean(snapshot.spikeAlert?.active)
+        ) {
+          recommendation = "caution";
+        }
+
+        const bucketName = formatBucketLabel(bindingBucketId, loc, true);
+        const remLabel = remainingPct !== null ? `${remainingPct}%` : isZh ? "待采样" : "pending";
+        const etaPart =
+          etaMinutes !== null
+            ? isZh
+              ? `，预计耗尽 ${etaMinutes} 分钟`
+              : `, ETA ~${etaMinutes}m`
+            : "";
+        const summary = isZh
+          ? `[${recommendation.toUpperCase()}] ${bucketName} 剩余 ${remLabel}${etaPart} | 同伴重型租约 ${peerActiveLeases} | 付费积分硬锁: ${creditHardLockActive ? "激活" : "未触发"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonZh}` : ""}`
+          : `[${recommendation.toUpperCase()}] ${bucketName} ${remLabel} left${etaPart} | Peer heavy leases: ${peerActiveLeases} | Credit hard-lock: ${creditHardLockActive ? "ACTIVE" : "clear"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonEn}` : ""}`;
+
+        return toStructuredToolResult(summary, {
+          recommendation,
+          bindingBucketId,
+          remainingPct,
+          etaMinutes,
+          peerActiveLeases,
+          geminiFallbackHint,
+          creditHardLockActive,
+          workerCount,
+          estimatedDurationMin: estimatedDurationMin ?? null,
+          summary,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  // Tool 6 (NEW `B-45`): `swarm_cost_summary` -> Pseudonymized Swarm tree cost rollups (zero prompts/paths!)
+  server.registerTool(
+    "swarm_cost_summary",
+    {
+      title: "Swarm 任务树成本汇总 (Swarm Cost Summary)",
+      description:
+        "汇总本机近期 Swarm 根会话及子代理树的 Token 消耗与参考费用（已匿名化，不含任何对话正文或文件路径）。",
+      inputSchema: {
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe("最多返回任务树条数（默认 8）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
+      },
+    },
+    async (args) => {
+      try {
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const limit = args?.limit ?? 8;
+        const cnyRate = config.cnyRate ?? 7.25;
+        const rawRollups = runtime.getSwarmTreeRollups(limit);
+        const snapshot = rawRollups.length === 0 ? await runtime.getSnapshot() : null;
+        const rollups = (
+          rawRollups.length > 0 ? rawRollups : (snapshot?.swarmTreeRollups ?? [])
+        ).slice(0, limit);
+
+        let totalTokens = 0;
+        let totalCostMicroUsd = 0;
+        let totalSteps = 0;
+        const formattedTrees = rollups.map((r) => {
+          totalTokens += r.totalTokens;
+          totalCostMicroUsd += r.costMicroUsd;
+          totalSteps += r.stepsCount;
+          const money = formatUsdAndCny(r.costMicroUsd / 1_000_000, cnyRate);
+          return {
+            rootSessionKey: r.rootSessionKey.slice(0, 12),
+            stepsCount: r.stepsCount,
+            totalTokens: r.totalTokens,
+            thinkingTokens: r.thinkingTokens,
+            compactionTokens: r.compactionTokens,
+            costMicroUsd: r.costMicroUsd,
+            costUsd: money.usdText,
+            costCny: money.cnyText,
+          };
+        });
+        const totalMoney = formatUsdAndCny(totalCostMicroUsd / 1_000_000, cnyRate);
+
+        const text =
+          formattedTrees.length === 0
+            ? isZh
+              ? "本机暂无 Swarm 任务树成本记录。"
+              : "No local Swarm tree cost rollups recorded yet."
+            : isZh
+              ? `本机近 ${formattedTrees.length} 个 Swarm 任务树汇总：共 ${totalSteps} 步 / ${(totalTokens / 1000).toFixed(1)}k tokens / 参考费用 ${totalMoney.combined}`
+              : `Recent ${formattedTrees.length} Swarm tree(s): ${totalSteps} steps / ${(totalTokens / 1000).toFixed(1)}k tokens / ref cost ${totalMoney.combined}`;
+
+        return toStructuredToolResult(text, {
+          locale: loc,
+          treeCount: formattedTrees.length,
+          totalSteps,
+          totalTokens,
+          totalCostMicroUsd,
+          totalCostFormatted: totalMoney.combined,
+          trees: formattedTrees,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  // Tool 7 (NEW `B-45`): `lease_manage` -> 180s collision lease & slot queue coordinator
+  server.registerTool(
+    "lease_manage",
+    {
+      title: "协同租约与排麦管理 (Lease & Queue Manager)",
+      description:
+        "查询或操作 180 秒防撞车并发租约（status/acquire/renew/release）与排麦预约队列（reserve/request_grace）。",
+      inputSchema: {
+        action: z
+          .enum(["status", "acquire", "renew", "release", "reserve", "request_grace"])
+          .describe("动作类型"),
+        workloadKind: WorkloadKindSchema.optional().describe(
+          "负载类型: heavy_swarm / heavy_goal / interactive",
+        ),
+        bucketId: BucketIdSchema.optional().describe("目标模型池（默认 3p-5h）"),
+        durationMinutes: z
+          .number()
+          .int()
+          .min(1)
+          .max(480)
+          .optional()
+          .describe("排麦预约时长（分钟，1-480）"),
+        leaseId: UuidV4Schema.optional().describe("续约或释放的租约 UUID"),
+        targetLeaseId: UuidV4Schema.optional().describe("发送宽限接力提醒的目标租约 UUID"),
+        graceSeconds: z
+          .number()
+          .int()
+          .min(10)
+          .max(3600)
+          .optional()
+          .describe("宽限接力等待秒数（默认 180）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
+      },
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const bucketId = args.bucketId ?? "3p-5h";
+        const workloadKind = args.workloadKind ?? "heavy_swarm";
+
+        if (args.action === "status") {
+          const snap = await runtime.getSnapshot();
+          const qRes = await runtime.getSlotQueue().catch(() => ({
+            slotQueue: snap.slotQueue ?? [],
+            serverTimeMs: Date.now(),
+          }));
+          const nowMs = Date.now();
+          const activeLeases = snap.peerActiveLeases.filter(
+            (l) => l.expiresAtMs > nowMs,
+          );
+          const text = isZh
+            ? `活跃并发租约: ${activeLeases.length} | 排麦队列: ${qRes.slotQueue.length}`
+            : `Active leases: ${activeLeases.length} | Slot queue entries: ${qRes.slotQueue.length}`;
+          return toStructuredToolResult(text, {
+            action: "status",
+            activeLeases,
+            slotQueue: qRes.slotQueue,
+            serverTimeMs: qRes.serverTimeMs,
+          });
+        }
+
+        if (args.action === "reserve" || args.action === "request_grace") {
+          const res = await runtime.slotQueueAction({
+            op: args.action,
+            bucketId,
+            workloadKind,
+            durationMinutes: args.durationMinutes ?? 30,
+            targetLeaseId: args.targetLeaseId,
+            graceSeconds: args.graceSeconds ?? 180,
+          });
+          const bucketLabel = formatBucketLabel(bucketId, loc, true);
+          const text =
+            args.action === "reserve"
+              ? isZh
+                ? `已为「${bucketLabel}」登记 ${args.durationMinutes ?? 30} 分钟错峰排麦预约（当前队列 ${res.slotQueue.length} 项）。`
+                : `Reserved ${args.durationMinutes ?? 30}m slot for ${bucketLabel} (${res.slotQueue.length} in queue).`
+              : isZh
+                ? `已向「${bucketLabel}」当前重任务持有方发送礼貌接力宽限提醒。`
+                : `Sent polite handover grace request for ${bucketLabel}.`;
+          return toStructuredToolResult(text, {
+            action: args.action,
+            ok: res.ok,
+            queueId: res.queueId ?? null,
+            slotQueue: res.slotQueue,
+            serverTimeMs: res.serverTimeMs,
+          });
+        }
+
+        // acquire / renew / release 180s lease via sync pulse
+        const snap = await runtime.refreshNow({
+          leaseAction: {
+            op: args.action,
+            bucketId,
+            workloadKind,
+            leaseId: args.leaseId,
+          },
+        });
+        const bucketLabel = formatBucketLabel(bucketId, loc, true);
+        const text = isZh
+          ? `已执行租约动作 [${args.action}]（${bucketLabel}），当前活跃租约 ${snap.peerActiveLeases.length} 个。`
+          : `Executed lease action [${args.action}] on ${bucketLabel}; active leases: ${snap.peerActiveLeases.length}.`;
+        return toStructuredToolResult(text, {
+          action: args.action,
+          bucketId,
+          activeLeases: snap.peerActiveLeases,
+          slotQueue: snap.slotQueue ?? [],
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
@@ -653,15 +1344,17 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult(
           "ok",
           view as unknown as Record<string, unknown>,
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
@@ -684,16 +1377,18 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale,
           snapshotOverride: snap,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult(
           "refreshed",
           view as unknown as Record<string, unknown>,
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
@@ -702,13 +1397,14 @@ export async function createFamilyControlMcpServer(
     server,
     "ui_set_policy",
     {
-      title: "UI Update Guardrail, HUD & Language Policy",
+      title: "UI Update Guardrail, HUD, Threshold & Language Policy",
       description:
-        "Persist local language (zh-CN / en), Composer HUD, coexist mode, sidebar account switcher, vote popup, and alert guardrails.",
+        "Persist local language, theme, privacy blur, reporting pause, thresholds, quiet hours, HUD, and lifecycle preferences.",
       inputSchema: {
         locale: UiLocaleParamSchema.optional(),
         zeroCreditBurnEnabled: z.boolean().optional(),
         longTaskGuardEnabled: z.boolean().optional(),
+        swarmPreflightMinRemainingPpm: z.number().int().min(0).max(1_000_000).optional(),
         autoDowngradeSwarmModel: z.boolean().optional(),
         fallbackModel: z.string().min(1).max(128).optional(),
         composerHudEnabled: z.boolean().optional(),
@@ -717,6 +1413,19 @@ export async function createFamilyControlMcpServer(
         sidebarAccountSwitcherEnabled: z.boolean().optional(),
         votePopupEnabled: z.boolean().optional(),
         switchTier3ExperimentalEnabled: z.boolean().optional(),
+        reportingPaused: z.boolean().optional(),
+        quietHours: QuietHoursConfigSchema.optional(),
+        privacyBlurEnabled: z.boolean().optional(),
+        cnyRate: z.number().min(1).max(20).optional(),
+        themeOverride: ThemeOverrideSchema.optional(),
+        lifecyclePrefs: z
+          .object({
+            joinDateIso: IsoDateOptionalSchema,
+            paidThroughIso: IsoDateOptionalSchema,
+            costShareAmount: z.number().min(0).max(100_000).nullable().optional(),
+            currency: z.string().max(8).optional(),
+          })
+          .optional(),
         tab: PanelTabSchema.optional(),
       },
       _meta: APP_ONLY_META,
@@ -727,6 +1436,7 @@ export async function createFamilyControlMcpServer(
           locale: args?.locale,
           zeroCreditBurnEnabled: args?.zeroCreditBurnEnabled,
           longTaskGuardEnabled: args?.longTaskGuardEnabled,
+          swarmPreflightMinRemainingPpm: args?.swarmPreflightMinRemainingPpm,
           autoDowngradeSwarmModel: args?.autoDowngradeSwarmModel,
           fallbackModel: args?.fallbackModel,
           composerHudEnabled: args?.composerHudEnabled,
@@ -735,28 +1445,40 @@ export async function createFamilyControlMcpServer(
           sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled,
           votePopupEnabled: args?.votePopupEnabled,
           switchTier3ExperimentalEnabled: args?.switchTier3ExperimentalEnabled,
+          reportingPaused: args?.reportingPaused,
+          quietHours: args?.quietHours,
+          privacyBlurEnabled: args?.privacyBlurEnabled,
+          cnyRate: args?.cnyRate,
+          themeOverride: args?.themeOverride,
+          lifecyclePrefs: args?.lifecyclePrefs,
         });
         const extPrefs = persistExtendedUiPrefs(dirs.pluginDataDir, {
           composerCoexistCompact: args?.composerCoexistCompact,
           sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled,
+          themeOverride: args?.themeOverride,
+          lifecyclePrefs: args?.lifecyclePrefs,
         });
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "guardrails",
           explicitLocale: args?.locale,
           snapshotOverride: snap,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         view.policy.composerCoexistCompact = extPrefs.composerCoexistCompact;
         view.policy.sidebarAccountSwitcherEnabled =
           extPrefs.sidebarAccountSwitcherEnabled;
+        view.policy.themeOverride = extPrefs.themeOverride;
+        view.lifecyclePrefs = extPrefs.lifecyclePrefs;
         options?.onPolicyUpdated?.();
         return toAppViewToolResult(
           "policy_updated",
           view as unknown as Record<string, unknown>,
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
@@ -784,7 +1506,9 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "switch",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         state.accountProfiles = accountProfiles;
         options?.onPolicyUpdated?.();
@@ -794,7 +1518,46 @@ export async function createFamilyControlMcpServer(
           state,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_remove_profile",
+    {
+      title: "UI Remove Cached Local Account Profile",
+      description:
+        "Remove a non-active cached local account profile from local account-profiles.json after user confirmation (`U33`).",
+      inputSchema: {
+        profileKey: z.string().regex(/^[a-f0-9]{8,64}$/i),
+        confirmRemove: z.literal(true),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const accountProfiles = removeLocalAccountProfileSafe(
+          dirs.pluginDataDir,
+          args.profileKey,
+        );
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "switch",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+        });
+        state.accountProfiles = accountProfiles;
+        options?.onPolicyUpdated?.();
+        return toAppViewToolResult("profile_removed", {
+          ok: true,
+          accountProfiles,
+          state,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -812,6 +1575,7 @@ export async function createFamilyControlMcpServer(
         familyPasskey: z.string().min(12).max(256),
         enrollmentCode: z.string().min(12).max(128),
         deviceLabel: z.string().max(64).optional(),
+        dashboardUrl: z.string().url().max(256).optional(),
       },
       _meta: APP_ONLY_META,
     },
@@ -823,18 +1587,21 @@ export async function createFamilyControlMcpServer(
           familyPasskey: args.familyPasskey,
           enrollmentCode: args.enrollmentCode,
           deviceLabel: args.deviceLabel,
+          dashboardUrl: args.dashboardUrl,
         });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult("enrolled", {
           enrollment,
           state,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -846,6 +1613,8 @@ export async function createFamilyControlMcpServer(
       title: "UI Switch Safety Check",
       description: "Run live Tier 1-3 compliant switch preflight from the UI.",
       inputSchema: {
+        targetMode: z.enum(["family", "personal"]).optional(),
+        refreshHubLeases: z.boolean().optional(),
         locale: UiLocaleParamSchema.optional(),
       },
       _meta: APP_ONLY_META,
@@ -853,12 +1622,18 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const loc = await currentLocale(args?.locale);
-        const switchSafety = await runtime.checkSwitchSafety({ locale: loc });
+        const switchSafety = await runtime.checkSwitchSafety({
+          locale: loc,
+          targetMode: args?.targetMode ?? "family",
+          refreshHubLeases: args?.refreshHubLeases,
+        });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "switch",
           explicitLocale: loc,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult("checked", {
           switchSafety,
@@ -868,7 +1643,7 @@ export async function createFamilyControlMcpServer(
           },
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }
     },
   );
@@ -897,14 +1672,17 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "guardrails",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
-        return toStructuredToolResult(grantResult.message, {
+        // `B-28`: Use `toAppViewToolResult` so UI iframe retains `accountProfiles[].email`!
+        return toAppViewToolResult(grantResult.message, {
           grantResult,
           state,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -914,16 +1692,17 @@ export async function createFamilyControlMcpServer(
     "ui_list_grants",
     {
       title: "UI List Majority-Vote Override Grants",
-      description: "Fetch decrypted pending/recent quota override grants for authorized family members.",
+      description:
+        "Fetch decrypted pending/recent quota override grants for authorized family members (`B-05`, `U08`).",
       inputSchema: {},
       _meta: APP_ONLY_META,
     },
     async () => {
       try {
-        const grants = (await runtime.listGrantsDecrypted?.()) ?? [];
+        const grants = await runtime.listGrantsDecrypted();
         return toStructuredToolResult("grants_loaded", { grants });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -933,7 +1712,8 @@ export async function createFamilyControlMcpServer(
     "ui_vote_grant",
     {
       title: "UI Vote on Quota Override Grant",
-      description: "Cast a signed 1-person-1-vote approve/reject decision on a pending family override grant.",
+      description:
+        "Cast a signed 1-person-1-vote approve/reject decision on a pending family override grant (`B-05`).",
       inputSchema: {
         grantId: UuidV4Schema,
         vote: z.enum(["approve", "reject"]),
@@ -942,18 +1722,121 @@ export async function createFamilyControlMcpServer(
     },
     async (args) => {
       try {
-        if (!runtime.voteOnGrant) {
-          throw new Error("Vote transport unavailable in current adapter");
-        }
-        const voteResult = await runtime.voteOnGrant(args.grantId, args.vote);
+        // `B-05`: Pass `{ grantId, vote }` object strictly matching `FamilyControlRuntime.voteOnGrant`!
+        const voteResult = await runtime.voteOnGrant({
+          grantId: args.grantId,
+          vote: args.vote,
+        });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "guardrails",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
-        return toStructuredToolResult("voted", { voteResult, state });
+        // `B-28`: Use `toAppViewToolResult` so UI iframe retains `accountProfiles[].email`!
+        return toAppViewToolResult("voted", { voteResult, state });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_withdraw_grant",
+    {
+      title: "UI Withdraw Own Pending Override Grant",
+      description:
+        "Withdraw a pending quota override grant originally requested by the current member (`B-23`, `U08`).",
+      inputSchema: {
+        grantId: UuidV4Schema,
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const withdrawResult = await runtime.withdrawGrant(args.grantId);
+        const grants = await runtime.listGrantsDecrypted().catch(() => []);
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "guardrails",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+        });
+        return toAppViewToolResult("withdrawn", {
+          withdrawResult,
+          grants,
+          state,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_slot_queue_list",
+    {
+      title: "UI List Heavy Workload Slot Queue",
+      description: "Fetch active family heavy-task slot queue reservations.",
+      inputSchema: {},
+      _meta: APP_ONLY_META,
+    },
+    async () => {
+      try {
+        const res = await runtime.getSlotQueue();
+        return toStructuredToolResult("slot_queue_loaded", res);
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_slot_queue_action",
+    {
+      title: "UI Slot Queue Reserve / Release / Grace Request",
+      description:
+        "Reserve a heavy workload slot, release an own reservation, or request a polite handover grace period.",
+      inputSchema: {
+        op: z.enum(["reserve", "release", "request_grace"]),
+        bucketId: BucketIdSchema,
+        workloadKind: WorkloadKindSchema.optional(),
+        durationMinutes: z.number().int().min(1).max(480).optional(),
+        targetLeaseId: UuidV4Schema.optional(),
+        graceSeconds: z.number().int().min(10).max(3600).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const queueResult = await runtime.slotQueueAction({
+          op: args.op,
+          bucketId: args.bucketId,
+          workloadKind: args.workloadKind ?? "heavy_swarm",
+          durationMinutes: args.durationMinutes,
+          targetLeaseId: args.targetLeaseId,
+          graceSeconds: args.graceSeconds,
+        });
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "quota",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+        });
+        state.slotQueue = queueResult.slotQueue;
+        return toAppViewToolResult("slot_queue_updated", {
+          queueResult,
+          slotQueue: queueResult.slotQueue,
+          state,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -963,19 +1846,20 @@ export async function createFamilyControlMcpServer(
     "ui_chat_rooms",
     {
       title: "UI List 6-Member E2EE Chat Rooms",
-      description: "Fetch decrypted family E2EE group chat rooms and family seat roster.",
+      description:
+        "Fetch decrypted family E2EE group chat rooms and family seat roster.",
       inputSchema: {},
       _meta: APP_ONLY_META,
     },
     async () => {
       try {
-        const data = (await runtime.listChatRoomsDecrypted?.()) ?? {
-          rooms: [],
-          familyMembers: [],
-        };
-        return toStructuredToolResult("chat_rooms_loaded", data);
+        const data = await runtime.listChatRoomsDecrypted();
+        return toStructuredToolResult("chat_rooms_loaded", {
+          rooms: data.rooms,
+          familyMembers: data.familyMembers,
+        });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -985,25 +1869,26 @@ export async function createFamilyControlMcpServer(
     "ui_chat_create",
     {
       title: "UI Create E2EE Group Chat Room",
-      description: "Create a standalone E2EE group chat room inviting up to 6 family members.",
+      description:
+        "Create a standalone E2EE group chat room inviting up to 6 family members.",
       inputSchema: {
         roomName: z.string().min(1).max(64),
-        memberAccountBlindIds: z.array(z.string().regex(/^[0-9a-f]{64}$/)).min(1).max(6),
+        memberAccountBlindIds: z
+          .array(z.string().regex(/^[0-9a-f]{64}$/))
+          .min(1)
+          .max(6),
       },
       _meta: APP_ONLY_META,
     },
     async (args) => {
       try {
-        if (!runtime.createChatRoomEncrypted) {
-          throw new Error("Group chat unavailable in air-gapped local mode");
-        }
         const res = await runtime.createChatRoomEncrypted({
           roomName: args.roomName,
           memberAccountBlindIds: args.memberAccountBlindIds,
         });
         return toStructuredToolResult("chat_room_created", res);
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1013,7 +1898,8 @@ export async function createFamilyControlMcpServer(
     "ui_chat_msgs",
     {
       title: "UI List E2EE Chat Messages",
-      description: "Fetch and locally decrypt messages for a family E2EE group chat room.",
+      description:
+        "Fetch and locally decrypt messages for a family E2EE group chat room.",
       inputSchema: {
         roomId: UuidV4Schema,
         keyVersion: z.number().int().min(1).max(1000).optional(),
@@ -1023,18 +1909,17 @@ export async function createFamilyControlMcpServer(
     },
     async (args) => {
       try {
-        const messages =
-          (await runtime.listChatMessagesDecrypted?.(
-            args.roomId,
-            args.keyVersion ?? 1,
-            args.limit ?? 50,
-          )) ?? [];
+        const messages = await runtime.listChatMessagesDecrypted(
+          args.roomId,
+          args.keyVersion ?? 1,
+          args.limit ?? 50,
+        );
         return {
           content: [{ type: "text", text: "chat_messages_loaded" }],
           structuredContent: { messages },
         };
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1044,10 +1929,11 @@ export async function createFamilyControlMcpServer(
     "ui_chat_send",
     {
       title: "UI Send E2EE Chat Message",
-      description: "Encrypt and send a message to a 6-member E2EE family group chat room.",
+      description:
+        "Encrypt and send a message (<=1,000 chars) to a 6-member E2EE family group chat room.",
       inputSchema: {
         roomId: UuidV4Schema,
-        text: z.string().min(1).max(1500),
+        text: z.string().min(1).max(MAX_CHAT_PLAINTEXT_CHARS),
         msgKind: z.enum(["text", "quota_card", "grant_ref"]).optional(),
         keyVersion: z.number().int().min(1).max(1000).optional(),
       },
@@ -1055,9 +1941,6 @@ export async function createFamilyControlMcpServer(
     },
     async (args) => {
       try {
-        if (!runtime.sendChatMessageEncrypted) {
-          throw new Error("Group chat unavailable in air-gapped local mode");
-        }
         const res = await runtime.sendChatMessageEncrypted({
           roomId: args.roomId,
           text: args.text,
@@ -1066,7 +1949,7 @@ export async function createFamilyControlMcpServer(
         });
         return toStructuredToolResult("chat_sent", res);
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1075,21 +1958,23 @@ export async function createFamilyControlMcpServer(
     server,
     "ui_web_handoff",
     {
-      title: "UI Issue Web Dashboard Handoff Link",
-      description: "Generate a single-use 5-minute handoff URL to open the Family Web Dashboard with bound seat identity.",
+      title: "UI Issue PIN-less Web Claim Link",
+      description:
+        "Generate a single-use 5-minute PIN-less seat-claim URL (`{ url, expiresAtMs }`) for the Family Web Console (`B-05`, `U04`).",
       inputSchema: {},
       _meta: APP_ONLY_META,
     },
     async () => {
       try {
-        const res = (await runtime.issueWebHandoffLink?.()) ?? {
-          handoffToken: "",
-          expiresAtMs: Date.now(),
-          dashboardUrl: null,
-        };
-        return toStructuredToolResult("handoff_issued", res);
+        const res = await runtime.issueWebHandoffLink();
+        return toStructuredToolResult("handoff_issued", {
+          url: res.url,
+          dashboardUrl: res.dashboardUrl,
+          handoffToken: res.handoffToken,
+          expiresAtMs: res.expiresAtMs,
+        });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1099,20 +1984,27 @@ export async function createFamilyControlMcpServer(
     "ui_local_stats",
     {
       title: "UI Read Local-Only Session Stats",
-      description: "Read local-only context window & speed stats (never uploaded to any server).",
+      description:
+        "Read local-only context window, speed stats & Prompt Cache savings (never uploaded to any server).",
       inputSchema: {},
       _meta: APP_ONLY_META,
     },
     async () => {
       try {
-        const telemetry = runtime.getLocalSessionTelemetry?.() ?? null;
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const telemetry = runtime.getLocalSessionTelemetry();
+        const cacheSavings = computeLocalCacheSavings(
+          telemetry,
+          config.cnyRate ?? 7.25,
+        );
         return toStructuredToolResult("local_stats_loaded", {
           localOnly: true,
           neverUploaded: true,
           telemetry,
+          cacheSavings,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1134,15 +2026,18 @@ export async function createFamilyControlMcpServer(
         const limit = args?.limit ?? 25;
         const report = await runtime.readOutboundAuditLog(limit);
         const check = verifyAuditEntriesZeroPii(report.entries);
-        return toStructuredToolResult("audit_loaded", {
+        return toAppViewToolResult("audit_loaded", {
           entries: report.entries,
           totalBytes: report.totalBytes,
           auditPathLabel: AUDIT_PATH_DISPLAY_LABEL,
+          auditFileUri: report.auditFilePath
+            ? pathToFileURL(report.auditFilePath).href
+            : null,
           zeroPiiVerified: check.verified,
           checkedCount: check.checkedCount,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1167,15 +2062,18 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
           dryRunPreview,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
-        return toStructuredToolResult("dry_run_generated", {
+        // `B-28`: Use `toAppViewToolResult` so UI iframe retains `accountProfiles[].email`!
+        return toAppViewToolResult("dry_run_generated", {
           dryRunPreview,
           state,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -1186,36 +2084,529 @@ export async function createFamilyControlMcpServer(
     {
       title: "UI Cryptographic Self-Erase & Leave Family",
       description:
-        "Execute signed remote device erasure and shred local Win32 CredMan/DPAPI keys.",
+        "Execute signed remote device erasure and shred local Win32 CredMan/DPAPI keys (`B-19`).",
       inputSchema: {
         confirmErase: z.literal(true),
+        forceLocalOnly: z.boolean().optional(),
       },
       _meta: APP_ONLY_META,
     },
-    async () => {
+    async (args) => {
       try {
-        const eraseResult = await runtime.selfEraseAndLeaveFamily();
+        const eraseResult = await runtime.selfEraseAndLeaveFamily({
+          forceLocalOnly: args.forceLocalOnly,
+        });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult("erased", {
           eraseResult,
           state,
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
 
-  // Sanity guard: assert every full Antigravity tool identifier fits well under strict 46-char budget
-  for (const name of [...MODEL_VISIBLE_TOOL_NAMES, ...UI_ONLY_TOOL_NAMES]) {
+  registerAppTool(
+    server,
+    "ui_health_doctor",
+    {
+      title: "UI Run Local Health Doctor & Redacted Diagnostics",
+      description:
+        "Run comprehensive local diagnostics (Node, LS latency, lsSchemaHealth, Hook freshness, Sidecar heartbeat, optional Passive CDP HUD `isAttached`, Cloud sync, clock offset) and return Zero-PII redacted JSON (`U23`).",
+      inputSchema: {
+        checkCloud: z.boolean().optional(),
+        locale: UiLocaleParamSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const isEn = loc === "en";
+        const baseReport = await runHealthDoctor({
+          pluginDataDir: dirs.pluginDataDir,
+          localAppDataDir: dirs.localAppDataDir,
+          userHomeDir: options?.userHomeDir,
+          appDataDir: options?.appDataDir,
+          locale: loc,
+          fetchImpl: fetchFn,
+          checkCloudConnectivity: args?.checkCloud ?? true,
+          checkSafetyLogs: true,
+          allowLocalhostHttp: options?.allowLocalhostHttp,
+        });
+
+        const sidecarHud = readSidecarHudStatus(dirs.pluginDataDir, {
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+          realtimeWsConnected: Boolean(runtime.isRealtimeWsConnected?.()),
+        });
+
+        // Merge live `sidecar-heartbeat.json` + in-process HUD bridge attachment cleanly
+        const mergedChecks: HealthDoctorCheck[] = baseReport.checks.map((c) => {
+          if (c.id === "sidecar_alive" && sidecarHud.sidecarAlive) {
+            const ageSec =
+              sidecarHud.sidecarHeartbeatMs !== null
+                ? Math.max(0, Math.round((Date.now() - sidecarHud.sidecarHeartbeatMs) / 1000))
+                : null;
+            return {
+              ...c,
+              status: "ok",
+              summary: isEn
+                ? `Background sidecar active${sidecarHud.sidecarVersion ? ` (v${sidecarHud.sidecarVersion})` : ""}`
+                : `后台同步守护进程运行中${sidecarHud.sidecarVersion ? `（v${sidecarHud.sidecarVersion}）` : ""}`,
+              metrics: {
+                ...(c.metrics ?? {}),
+                alive: true,
+                wsConnected: sidecarHud.realtimeWsConnected,
+                heartbeatAgeSeconds: ageSec,
+              },
+            };
+          }
+          if (c.id === "hud_passive_cdp") {
+            return {
+              ...c,
+              status: "ok",
+              summary: sidecarHud.hudAttached
+                ? isEn
+                  ? `Optional passive CDP HUD attached (${sidecarHud.activeTargets} target(s))`
+                  : `可选被动 CDP 输入框悬浮条已附着（${sidecarHud.activeTargets} 个窗口）`
+                : isEn
+                  ? "Optional passive CDP HUD not attached (native MCP App & Hooks unaffected)"
+                  : "可选被动 CDP 输入框悬浮条未附着（不影响原生 MCP 控制舱与 Hooks 护栏）",
+              metrics: {
+                optionalEnhancement: true,
+                attached: sidecarHud.hudAttached,
+                activeTargets: sidecarHud.activeTargets,
+              },
+            };
+          }
+          return c;
+        });
+
+        const overallStatus: HealthDoctorReport["overallStatus"] = mergedChecks.some(
+          (c) => c.status === "error",
+        )
+          ? "error"
+          : mergedChecks.some((c) => c.status === "warning")
+            ? "warning"
+            : "healthy";
+
+        const redactedPayload = {
+          schemaVersion: 1,
+          coreVersion: baseReport.coreVersion,
+          appVersion: APP_VERSION,
+          generatedAtMs: baseReport.generatedAtMs,
+          platform: baseReport.platform,
+          overallStatus,
+          hudAttached: sidecarHud.hudAttached,
+          realtimeWsConnected: sidecarHud.realtimeWsConnected,
+          checks: mergedChecks.map((c) => ({
+            id: c.id,
+            status: c.status,
+            metrics: c.metrics ?? {},
+          })),
+        };
+        assertZeroForbiddenOutboundData(redactedPayload, "$.uiHealthDoctor");
+        const redactedDiagnosticsJson = JSON.stringify(redactedPayload, null, 2);
+
+        const report: HealthDoctorReport = {
+          ...baseReport,
+          overallStatus,
+          checks: mergedChecks,
+          redactedDiagnosticsJson,
+        };
+
+        return toStructuredToolResult("health_doctor_ready", {
+          report,
+          sidecarHud,
+          hudAttached: sidecarHud.hudAttached,
+          redactedDiagnosticsJson,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_parse_join_package",
+    {
+      title: "UI Parse Join Package & Test Hub Connection",
+      description:
+        "Decode an `agy-join://v1/...` onboarding package and optionally verify `/healthz` reachability (`U05`).",
+      inputSchema: {
+        raw: z.string().max(4096).optional(),
+        endpointUrl: z.string().url().max(256).optional(),
+        testConnection: z.boolean().optional(),
+        locale: UiLocaleParamSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        let parsed: ReturnType<typeof decodeJoinPackage> | null = null;
+        if (args.raw && args.raw.trim().length > 0) {
+          parsed = decodeJoinPackage(args.raw, {
+            allowLocalhostHttp: options?.allowLocalhostHttp,
+          });
+        }
+        const targetEndpoint = (
+          parsed?.endpointUrl ??
+          args.endpointUrl ??
+          ""
+        )
+          .trim()
+          .replace(/\/+$/, "");
+
+        const likelyDashboardUrl = targetEndpoint
+          ? detectLikelyDashboardUrl(targetEndpoint)
+          : false;
+
+        let connectionTest: {
+          tested: boolean;
+          reachable: boolean;
+          statusCode: number | null;
+          latencyMs: number;
+          message: string;
+        } | null = null;
+
+        if (args.testConnection && targetEndpoint) {
+          let parsedUrl: URL;
+          try {
+            parsedUrl = new URL(targetEndpoint);
+          } catch {
+            throw new Error(isZh ? "无效的同步接口地址。" : "Invalid endpoint URL.");
+          }
+          const isHttps = parsedUrl.protocol === "https:";
+          const isLocalAllowed =
+            Boolean(options?.allowLocalhostHttp) &&
+            parsedUrl.protocol === "http:" &&
+            isLoopbackHost(parsedUrl.hostname);
+          if (!isHttps && !isLocalAllowed) {
+            throw new Error(
+              isZh ? "同步接口地址必须使用 https://" : "Endpoint URL must use https://",
+            );
+          }
+
+          const startMs = Date.now();
+          let statusCode: number | null = null;
+          let reachable = false;
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 4_000);
+            try {
+              const resp = await fetchFn(`${targetEndpoint}/healthz`, {
+                method: "GET",
+                redirect: "error",
+                signal: ctrl.signal,
+              });
+              statusCode = resp.status;
+              const ct = resp.headers.get("content-type") ?? "";
+              reachable = resp.ok && !ct.toLowerCase().includes("text/html");
+            } finally {
+              clearTimeout(timer);
+            }
+          } catch {
+            reachable = false;
+          }
+          const latencyMs = Math.max(0, Date.now() - startMs);
+          connectionTest = {
+            tested: true,
+            reachable,
+            statusCode,
+            latencyMs,
+            message: reachable
+              ? isZh
+                ? `连接测试通过（HTTP ${statusCode}，延迟 ${latencyMs}ms）。`
+                : `Connection test passed (HTTP ${statusCode}, ${latencyMs}ms).`
+              : likelyDashboardUrl
+                ? isZh
+                  ? "连接异常：该地址似乎是网页看板域名，请改填 Agent API 同步域名（如 agy-api.*）。"
+                  : "Connection failed: this looks like a Web Dashboard domain; use the Agent API endpoint (e.g. agy-api.*)."
+                : isZh
+                  ? `无法连通 /healthz（HTTP ${statusCode ?? "离线"}，耗时 ${latencyMs}ms），请检查网络或代理设置。`
+                  : `Unable to reach /healthz (HTTP ${statusCode ?? "offline"}, ${latencyMs}ms). Check network or proxy.`,
+          };
+        }
+
+        return toStructuredToolResult("join_package_parsed", {
+          ok: true,
+          parsed,
+          likelyDashboardUrl,
+          warning: likelyDashboardUrl
+            ? isZh
+              ? "提示：检测到的域名类似网页控制台域名，请确认同步接口为 Agent API 地址（如 agy-api.*）。"
+              : "Warning: endpoint looks like a Web Dashboard domain; confirm it is the Agent API endpoint."
+            : null,
+          connectionTest,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_toggle_reporting_paused",
+    {
+      title: "UI Toggle Reporting Paused",
+      description:
+        "Pause or resume outbound usage event reporting while keeping heartbeat & explicit paused indicator (`U27`).",
+      inputSchema: {
+        paused: z.boolean(),
+        tab: PanelTabSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const snap = await runtime.setReportingPaused(args.paused);
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: args.tab ?? "guardrails",
+          snapshotOverride: snap,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+        });
+        options?.onPolicyUpdated?.();
+        return toAppViewToolResult("reporting_pause_updated", {
+          ok: true,
+          reportingPaused: args.paused,
+          state,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_copy_status_card",
+    {
+      title: "UI Format Zero-PII Status Card",
+      description:
+        "Generate a formatted Zero-PII family quota status card ready to copy into WeChat / QQ / Telegram / Discord (`U28`).",
+      inputSchema: {
+        locale: UiLocaleParamSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const snapshot = await runtime.getSnapshot();
+        const text = formatZeroPiiStatusCard(snapshot, {
+          locale: loc,
+          nowMs: Date.now(),
+        });
+        return toStructuredToolResult("status_card_ready", {
+          ok: true,
+          locale: loc,
+          text,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_disk_cleanup_scan",
+    {
+      title: "UI Scan Conversations Disk Usage",
+      description:
+        "Scan local Antigravity conversations/ and brain/ storage size (>2 GiB alert) and list stale (>30d) conversations (`N-09`).",
+      inputSchema: {
+        staleDays: z.number().int().min(1).max(365).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const report = scanConversationsDiskUsage({
+          userHomeDir: options?.userHomeDir,
+          staleDays: args?.staleDays ?? 30,
+        });
+        return toStructuredToolResult("disk_scan_ready", {
+          ok: true,
+          totalBytes: report.totalBytes,
+          conversationsBytes: report.conversationsBytes,
+          brainBytes: report.brainBytes,
+          thresholdBytes: report.thresholdBytes,
+          exceedsThreshold: report.exceedsThreshold,
+          staleDays: report.staleDays,
+          totalConversationsCount: report.totalConversationsCount,
+          staleCount: report.staleCount,
+          staleTotalBytes: report.staleTotalBytes,
+          staleConversationIds: report.conversations
+            .filter((c) => c.isOlderThanStaleDays)
+            .slice(0, 50)
+            .map((c) => c.conversationId),
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_archive_old_conversations",
+    {
+      title: "UI Reversibly Archive Stale Conversations",
+      description:
+        "Safely mark stale (>30d) local conversations as `archived: true` while read-merging existing tags via LS RPC — NEVER deletes conversations (`N-09`).",
+      inputSchema: {
+        conversationIds: z.array(z.string().min(8).max(128)).max(50).optional(),
+        staleDays: z.number().int().min(1).max(365).optional(),
+        dryRun: z.boolean().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale();
+        const conn = await discoverLocalLanguageServer({
+          userHomeDir: options?.userHomeDir,
+          appDataDir: options?.appDataDir,
+          localAppDataDir: dirs.localAppDataDir,
+          fetchImpl: fetchFn,
+        });
+        if (!conn) {
+          throw new Error("ls_offline");
+        }
+        let targetIds = args?.conversationIds ?? [];
+        if (targetIds.length === 0) {
+          const scan = scanConversationsDiskUsage({
+            userHomeDir: options?.userHomeDir,
+            staleDays: args?.staleDays ?? 30,
+          });
+          targetIds = scan.conversations
+            .filter((c) => c.isOlderThanStaleDays)
+            .slice(0, 30)
+            .map((c) => c.conversationId);
+        }
+        const result = await archiveOldConversationsSafely({
+          conn,
+          conversationIds: targetIds,
+          archive: true,
+          dryRun: args?.dryRun === true,
+          lsOptions: { fetchImpl: fetchFn },
+        });
+        const msg =
+          loc === "zh-CN"
+            ? `已可逆归档 ${result.archivedCount}/${result.processedCount} 个旧会话（保留原有标签，未删除任何历史数据）。`
+            : `Reversibly archived ${result.archivedCount}/${result.processedCount} stale conversation(s) with preserved tags (zero deletions).`;
+        return toStructuredToolResult(msg, {
+          ok: true,
+          dryRun: result.dryRun,
+          processedCount: result.processedCount,
+          archivedCount: result.archivedCount,
+          failedCount: result.failedCount,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_swarm_tree_rollups",
+    {
+      title: "UI Read Local Swarm Tree Cost Rollups",
+      description:
+        "Load recent Swarm tree billing rollups and local Prompt Cache savings (USD/CNY) for the global view chart (`D-13`).",
+      inputSchema: {
+        limit: z.number().int().min(1).max(20).optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const cnyRate = config.cnyRate ?? 7.25;
+        const rollups = runtime.getSwarmTreeRollups(args?.limit ?? 12);
+        const telemetry = runtime.getLocalSessionTelemetry();
+        const cacheSavings = computeLocalCacheSavings(telemetry, cnyRate);
+        const totalCostMicroUsd = rollups.reduce((acc, r) => acc + r.costMicroUsd, 0);
+        return toStructuredToolResult("swarm_rollups_loaded", {
+          ok: true,
+          cnyRate,
+          rollups,
+          totalFormatted: formatUsdAndCny(totalCostMicroUsd / 1_000_000, cnyRate),
+          cacheSavings,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_safety_stats",
+    {
+      title: "UI Read Local 429 & Safety Classifier Stats",
+      description:
+        "Read local-only incremental 429 / Safety Classifier enum counters and Prompt Cache savings (USD/CNY).",
+      inputSchema: {},
+      _meta: APP_ONLY_META,
+    },
+    async () => {
+      try {
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const safetyStats = readLocalSafetyStats(dirs.pluginDataDir, {
+          userHomeDir: options?.userHomeDir,
+          appDataDir: options?.appDataDir,
+          localAppDataDir: dirs.localAppDataDir,
+        });
+        const telemetry = runtime.getLocalSessionTelemetry();
+        const cacheSavings = computeLocalCacheSavings(
+          telemetry,
+          config.cnyRate ?? 7.25,
+        );
+        return toStructuredToolResult("safety_stats_loaded", {
+          ok: true,
+          localOnly: true,
+          safetyStats,
+          cacheSavings,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  // Sanity guards:
+  // - All model-visible tools fit under the strict 46-char LLM function-calling budget
+  // - All tools (including `visibility: ["app"]`) fit strictly under the 64-char platform cap
+  for (const name of MODEL_VISIBLE_TOOL_NAMES) {
     const fullName = `${MCP_PLUGIN_TOOL_PREFIX}${name}`;
     if (fullName.length > 46) {
       throw new Error(
-        `MCP tool identifier "${fullName}" (${fullName.length} chars) exceeds 46-char strict budget`,
+        `Model-visible MCP tool identifier "${fullName}" (${fullName.length} chars) exceeds 46-char strict budget`,
+      );
+    }
+  }
+  for (const name of UI_ONLY_TOOL_NAMES) {
+    const fullName = `${MCP_PLUGIN_TOOL_PREFIX}${name}`;
+    if (fullName.length > 64) {
+      throw new Error(
+        `UI-only MCP tool identifier "${fullName}" (${fullName.length} chars) exceeds 64-char cap`,
       );
     }
   }
@@ -1232,9 +2623,18 @@ export async function createFamilyControlMcpServer(
 export async function startStdioMcpServer(
   options?: CreateFamilyControlMcpServerOptions,
 ): Promise<void> {
-  let hudBridge: { pushNow?: () => void; stop?: () => void } | null = null;
+  let hudBridge: {
+    pushNow?: () => void;
+    stop?: () => void;
+    isAttached?: () => boolean;
+    getAttachedTargetCount?: () => number;
+    getAttachedCount?: () => number;
+  } | null = null;
+
   const created = await createFamilyControlMcpServer({
     ...options,
+    enableRealtimeWs: options?.enableRealtimeWs ?? true,
+    liveHudBridgeProvider: () => hudBridge,
     onPolicyUpdated: () => {
       options?.onPolicyUpdated?.();
       hudBridge?.pushNow?.();
@@ -1242,7 +2642,8 @@ export async function startStdioMcpServer(
   });
   const { server, runtime, pluginDataDir } = created;
 
-  // Auto-attach Composer Input Box HUD in live Antigravity sessions (skip hermetic temp test dirs)
+  // Auto-attach optional passive-CDP Composer Input Box HUD in live Antigravity sessions
+  // (never mutates .lnk, never accesses OAuth/cookies; skipped in hermetic temp test dirs)
   const tmpNorm = path.resolve(os.tmpdir()).toLowerCase();
   const dataNorm = path.resolve(pluginDataDir).toLowerCase();
   const isTempTest = dataNorm.startsWith(tmpNorm);
@@ -1261,6 +2662,9 @@ export async function startStdioMcpServer(
             startComposerHudBridge?: (opts: Record<string, unknown>) => {
               pushNow?: () => void;
               stop?: () => void;
+              isAttached?: () => boolean;
+              getAttachedTargetCount?: () => number;
+              getAttachedCount?: () => number;
             };
           }>,
           import(pathToFileURL(sidecarMainPath).href) as Promise<{
@@ -1297,7 +2701,6 @@ export async function startStdioMcpServer(
               const reconciliation = Array.isArray(rawState.reconciliation)
                 ? rawState.reconciliation
                 : [];
-              const extPrefs = readExtendedUiPrefs(pluginDataDir);
               const baseSettings =
                 (summary?.settings as Record<string, unknown> | undefined) ?? {};
               const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
@@ -1310,15 +2713,9 @@ export async function startStdioMcpServer(
                   composerHudEnabled: true,
                   composerLocalStatsEnabled: true,
                   votePopupEnabled: true,
+                  composerCoexistCompact: true,
+                  sidebarAccountSwitcherEnabled: true,
                   ...baseSettings,
-                  composerCoexistCompact:
-                    typeof baseSettings.composerCoexistCompact === "boolean"
-                      ? baseSettings.composerCoexistCompact
-                      : extPrefs.composerCoexistCompact,
-                  sidebarAccountSwitcherEnabled:
-                    typeof baseSettings.sidebarAccountSwitcherEnabled === "boolean"
-                      ? baseSettings.sidebarAccountSwitcherEnabled
-                      : extPrefs.sidebarAccountSwitcherEnabled,
                 },
                 summary,
                 localTelemetry,
@@ -1329,46 +2726,47 @@ export async function startStdioMcpServer(
               };
             },
             onSettingsPatch: (patch: Record<string, unknown>) => {
-              const extPatch = {
-                ...(typeof patch.composerCoexistCompact === "boolean"
-                  ? { composerCoexistCompact: patch.composerCoexistCompact }
-                  : {}),
-                ...(typeof patch.sidebarAccountSwitcherEnabled === "boolean"
-                  ? {
-                      sidebarAccountSwitcherEnabled:
-                        patch.sidebarAccountSwitcherEnabled,
-                    }
-                  : {}),
-              };
               void runtime
                 .updateLocalPolicy({
                   ...(typeof patch.composerHudEnabled === "boolean"
                     ? { composerHudEnabled: patch.composerHudEnabled }
                     : {}),
-                  ...extPatch,
+                  ...(typeof patch.composerCoexistCompact === "boolean"
+                    ? { composerCoexistCompact: patch.composerCoexistCompact }
+                    : {}),
                   ...(typeof patch.composerLocalStatsEnabled === "boolean"
                     ? { composerLocalStatsEnabled: patch.composerLocalStatsEnabled }
+                    : {}),
+                  ...(typeof patch.sidebarAccountSwitcherEnabled === "boolean"
+                    ? {
+                        sidebarAccountSwitcherEnabled:
+                          patch.sidebarAccountSwitcherEnabled,
+                      }
                     : {}),
                   ...(typeof patch.votePopupEnabled === "boolean"
                     ? { votePopupEnabled: patch.votePopupEnabled }
                     : {}),
+                  ...(typeof patch.privacyBlurEnabled === "boolean"
+                    ? { privacyBlurEnabled: patch.privacyBlurEnabled }
+                    : {}),
                 })
                 .then(() => {
-                  persistExtendedUiPrefs(pluginDataDir, extPatch);
                   hudBridge?.pushNow?.();
                 })
                 .catch(() => {});
             },
           });
-          process.once("exit", () => {
-            hudBridge?.stop?.();
-          });
         }
       } catch {
-        // Degrade silently if sidecar HUD bridge is unavailable
+        // Degrade silently if optional passive-CDP HUD bridge is unavailable
       }
     }
   }
+
+  process.once("exit", () => {
+    hudBridge?.stop?.();
+    runtime.close?.();
+  });
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

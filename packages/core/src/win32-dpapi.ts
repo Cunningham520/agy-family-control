@@ -53,8 +53,8 @@ function resolvePowerShellExecutable(): string {
 /**
  * Self-contained C# P/Invoke wrapper for `Crypt32.dll` (`CryptProtectData` / `CryptUnprotectData` with
  * `CRYPTPROTECT_UI_FORBIDDEN = 0x1`) and `Advapi32.dll` (`CredWriteW` / `CredReadW` / `CredDeleteW`).
- * Zero temporary files on disk: inputs pass via child-process environment variables (`shell: false`)
- * and outputs return as single-line Base64 over stdout.
+ * Secrets are passed strictly over child-process `stdin` (NEVER via environment variables / PEB, `B-31`)
+ * and `vault_save` / `vault_load` combine DPAPI + CredMan in a single PowerShell invocation.
  */
 const WIN32_VAULT_CSHARP_SCRIPT = `
 $ErrorActionPreference = 'Stop'
@@ -225,32 +225,59 @@ public static class AgyFcWin32Vault {
 }
 "@
 
-$op = $env:AGY_FC_VAULT_OP
+$stdinRaw = [Console]::In.ReadToEnd()
+$req = ConvertFrom-Json -InputObject $stdinRaw
+$op = [string]$req.op
 switch ($op) {
     'protect' {
-        $p = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $p = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
         $c = [AgyFcWin32Vault]::Protect($p, $e)
         [Console]::Out.Write([Convert]::ToBase64String($c))
     }
     'unprotect' {
-        $c = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $c = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
         $p = [AgyFcWin32Vault]::Unprotect($c, $e)
         [Console]::Out.Write([Convert]::ToBase64String($p))
     }
+    'vault_save' {
+        $p = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
+        $c = [AgyFcWin32Vault]::Protect($p, $e)
+        $envJson = '{"v":1,"ct":"' + [Convert]::ToBase64String($c) + '"}'
+        $envBytes = [System.Text.Encoding]::UTF8.GetBytes($envJson)
+        [AgyFcWin32Vault]::WriteCred([string]$req.target, $envBytes)
+        [Console]::Out.Write('OK')
+    }
+    'vault_load' {
+        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
+        if ($null -eq $b) {
+            [Console]::Out.Write('NOT_FOUND')
+        } else {
+            $envText = [System.Text.Encoding]::UTF8.GetString($b)
+            $envObj = ConvertFrom-Json -InputObject $envText
+            if ([int]$envObj.v -ne 1 -or [string]::IsNullOrEmpty([string]$envObj.ct)) {
+                throw 'Unsupported Win32 CredMan vault envelope version'
+            }
+            $c = [Convert]::FromBase64String([string]$envObj.ct)
+            $e = [Convert]::FromBase64String([string]$req.entB64)
+            $p = [AgyFcWin32Vault]::Unprotect($c, $e)
+            [Console]::Out.Write([Convert]::ToBase64String($p))
+        }
+    }
     'cred_write' {
-        $b = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        [AgyFcWin32Vault]::WriteCred($env:AGY_FC_VAULT_TARGET, $b)
+        $b = [Convert]::FromBase64String([string]$req.dataB64)
+        [AgyFcWin32Vault]::WriteCred([string]$req.target, $b)
         [Console]::Out.Write('OK')
     }
     'cred_read' {
-        $b = [AgyFcWin32Vault]::ReadCred($env:AGY_FC_VAULT_TARGET)
+        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
         if ($null -eq $b) { [Console]::Out.Write('NOT_FOUND') }
         else { [Console]::Out.Write([Convert]::ToBase64String($b)) }
     }
     'cred_delete' {
-        $ok = [AgyFcWin32Vault]::DeleteCred($env:AGY_FC_VAULT_TARGET)
+        $ok = [AgyFcWin32Vault]::DeleteCred([string]$req.target)
         if ($ok) { [Console]::Out.Write('DELETED') } else { [Console]::Out.Write('NOT_FOUND') }
     }
     default {
@@ -264,11 +291,27 @@ const ENCODED_WIN32_VAULT_SCRIPT = Buffer.from(
   "utf16le",
 ).toString("base64");
 
-function invokeWin32VaultOp(envVars: Record<string, string>): string {
+interface Win32VaultStdinRequest {
+  op:
+    | "protect"
+    | "unprotect"
+    | "vault_save"
+    | "vault_load"
+    | "cred_write"
+    | "cred_read"
+    | "cred_delete";
+  target?: string;
+  dataB64?: string;
+  entB64?: string;
+}
+
+function invokeWin32VaultOp(request: Win32VaultStdinRequest): string {
   if (process.platform !== "win32") {
     throw new Error("Win32DpapiVaultProvider requires Windows (win32)");
   }
   const psExe = resolvePowerShellExecutable();
+  // Pass all secret material strictly via stdin pipe (zero secret env vars in child PEB, `B-31`)
+  const stdinJson = JSON.stringify(request);
   const res = spawnSync(
     psExe,
     [
@@ -280,14 +323,11 @@ function invokeWin32VaultOp(envVars: Record<string, string>): string {
       ENCODED_WIN32_VAULT_SCRIPT,
     ],
     {
+      input: stdinJson,
       encoding: "utf8",
       shell: false,
       windowsHide: true,
       timeout: 15_000,
-      env: {
-        ...process.env,
-        ...envVars,
-      },
     },
   );
 
@@ -302,11 +342,6 @@ function invokeWin32VaultOp(envVars: Record<string, string>): string {
   return (res.stdout || "").trim();
 }
 
-interface StoredCredManEnvelope {
-  v: 1;
-  ct: string; // Base64 DPAPI ciphertext of JSON { km, pk, ts }
-}
-
 interface InnerVaultPayload {
   km: string; // Base64 32-byte K_master
   pk: string; // Base64 PKCS8 Ed25519 private key
@@ -314,15 +349,15 @@ interface InnerVaultPayload {
 }
 
 /**
- * Production Windows CurrentUser DPAPI + Win32 Credential Manager Vault Provider (`docs/03` §4.1).
- * Never writes plaintext secrets or temporary files to disk.
+ * Production Windows CurrentUser DPAPI + Win32 Credential Manager Vault Provider (`docs/03` §4.1 & `B-31`).
+ * Passes secrets strictly via stdin and combines DPAPI + CredMan into single PowerShell calls.
  */
 export class Win32DpapiVaultProvider implements VaultProvider {
   public protectBytes(plaintext: Uint8Array, entropy: Uint8Array): Uint8Array {
     const outB64 = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "protect",
-      AGY_FC_VAULT_DATA_B64: Buffer.from(plaintext).toString("base64"),
-      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64"),
+      op: "protect",
+      dataB64: Buffer.from(plaintext).toString("base64"),
+      entB64: Buffer.from(entropy).toString("base64"),
     });
     return new Uint8Array(Buffer.from(outB64, "base64"));
   }
@@ -332,9 +367,9 @@ export class Win32DpapiVaultProvider implements VaultProvider {
     entropy: Uint8Array,
   ): Uint8Array {
     const outB64 = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "unprotect",
-      AGY_FC_VAULT_DATA_B64: Buffer.from(ciphertext).toString("base64"),
-      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64"),
+      op: "unprotect",
+      dataB64: Buffer.from(ciphertext).toString("base64"),
+      entB64: Buffer.from(entropy).toString("base64"),
     });
     return new Uint8Array(Buffer.from(outB64, "base64"));
   }
@@ -352,16 +387,11 @@ export class Win32DpapiVaultProvider implements VaultProvider {
     };
     const innerBytes = Buffer.from(JSON.stringify(inner), "utf8");
     try {
-      const dpapiCipher = this.protectBytes(innerBytes, entropy);
-      const envelope: StoredCredManEnvelope = {
-        v: 1,
-        ct: Buffer.from(dpapiCipher).toString("base64"),
-      };
-      const envelopeBytes = Buffer.from(JSON.stringify(envelope), "utf8");
       invokeWin32VaultOp({
-        AGY_FC_VAULT_OP: "cred_write",
-        AGY_FC_VAULT_TARGET: target,
-        AGY_FC_VAULT_DATA_B64: envelopeBytes.toString("base64"),
+        op: "vault_save",
+        target,
+        dataB64: innerBytes.toString("base64"),
+        entB64: Buffer.from(entropy).toString("base64"),
       });
     } finally {
       innerBytes.fill(0);
@@ -370,28 +400,19 @@ export class Win32DpapiVaultProvider implements VaultProvider {
 
   public loadFamilyVault(familyId: string): FamilyVaultSecrets | null {
     const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
     const rawOut = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "cred_read",
-      AGY_FC_VAULT_TARGET: target,
+      op: "vault_load",
+      target,
+      entB64: Buffer.from(entropy).toString("base64"),
     });
     if (rawOut === "NOT_FOUND" || !rawOut) {
       return null;
     }
-    const envelopeBytes = Buffer.from(rawOut, "base64");
-    const envelope = JSON.parse(
-      envelopeBytes.toString("utf8"),
-    ) as StoredCredManEnvelope;
-    if (envelope.v !== 1 || typeof envelope.ct !== "string") {
-      throw new Error("Unsupported Win32 CredMan vault envelope version");
-    }
-    const entropy = buildDpapiEntropyBytes(familyId);
-    const plainBytes = this.unprotectBytes(
-      new Uint8Array(Buffer.from(envelope.ct, "base64")),
-      entropy,
-    );
+    const plainBytes = Buffer.from(rawOut, "base64");
     try {
       const inner = JSON.parse(
-        Buffer.from(plainBytes).toString("utf8"),
+        plainBytes.toString("utf8"),
       ) as InnerVaultPayload;
       return {
         kMasterRaw: new Uint8Array(Buffer.from(inner.km, "base64")),
@@ -406,8 +427,8 @@ export class Win32DpapiVaultProvider implements VaultProvider {
   public deleteFamilyVault(familyId: string): boolean {
     const target = buildVaultTargetName(familyId);
     const res = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "cred_delete",
-      AGY_FC_VAULT_TARGET: target,
+      op: "cred_delete",
+      target,
     });
     return res === "DELETED";
   }

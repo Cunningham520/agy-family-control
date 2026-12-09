@@ -983,13 +983,18 @@ describe("5. v2.0 Dual-Key Owner Sealed-Box, 6-Tier Alerts, Flow Stripping & E2E
     kp.zeroizePrivateKey();
     attackerKp.zeroizePrivateKey();
 
-    // 6-tier alert scale verification
-    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 900_000 }).tier, "L1_ABUNDANT");
-    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 700_000 }).tier, "L2_STEADY");
-    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 450_000 }).tier, "L3_NOTICE");
-    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 250_000 }).tier, "L4_WARNING");
-    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 120_000 }).tier, "L5_CRITICAL");
-    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 0 }).tier, "L6_LOCKED");
+    // 6-tier alert scale verification (v0.4.0 unified SSOT: <50 / 50-69 / 70-84 / 85-94 / 95-99 / >=100)
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 600_000 }).tier, "L1_ABUNDANT"); // 40% used
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 400_000 }).tier, "L2_STEADY");   // 60% used
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 250_000 }).tier, "L3_NOTICE");   // 75% used
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 100_000 }).tier, "L4_WARNING");  // 90% used
+    const criticalTier = classifyQuotaAlertTier({ officialRemainingPpm: 30_000 });               // 97% used
+    assert.equal(criticalTier.tier, "L5_CRITICAL");
+    assert.equal(criticalTier.creditHardLockActive, false);
+    const creditGuardTier = classifyQuotaAlertTier({ officialRemainingPpm: 10_000 });            // 99% used (1% remaining)
+    assert.equal(creditGuardTier.tier, "L5_CRITICAL");
+    assert.equal(creditGuardTier.creditHardLockActive, true);
+    assert.equal(classifyQuotaAlertTier({ officialRemainingPpm: 0 }).tier, "L6_LOCKED");         // 100% used
 
     // Flow buckets stripped from normalization
     const filtered = normalizeOfficialQuotaBuckets({

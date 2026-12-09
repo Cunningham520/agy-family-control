@@ -1,12 +1,5 @@
-/**
- * Externalized zero-inline Web SPA assets served from `DASHBOARD_HOST`:
- *   - `/` -> `DASHBOARD_HTML` (byte-identical to `packages/cf-hub/web/index.html`, Simplified Chinese `zh-CN` default)
- *   - `/app.css` -> `DASHBOARD_CSS` (Direction 1 · Slate Instrument design system, dark default + light theme)
- *   - `/app.js` -> `DASHBOARD_JS` (complete bilingual `zh-CN` + `en` dictionary with instant toggle)
- *
- * Compatible with strict locked-down CSP without `'unsafe-inline'`:
- *   `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'`
- */
+// AUTO-GENERATED & 100% SYNCED WITH packages/cf-hub/web/index.html (v0.4.0)
+// Strict Same-Origin CSP · Direction 1: Slate Instrument · Zero external CDN / inline scripts / inline styles
 
 export const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
@@ -25,10 +18,51 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <aside class="app-rail" aria-label="主导航" data-i18n-aria-label="navAria">
       <div class="rail-top">
         <div class="rail-brand">
-          <img class="rail-emblem" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBgwICQcKDgwPDg4MDQ0PERYTDxAVEQ0NExoTFRcYGRkZDxIbHRsYHRYYGRj/2wBDAQQEBAYFBgsGBgsYEA0QGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBj/wAARCACgAKADASIAAhEBAxEB/8QAHAAAAQUBAQEAAAAAAAAAAAAABgIDBAUHAQAI/8QASxAAAQMCAgUHBgoIBQQDAAAAAQIDBAAFBhESITFBUQcTImFxgZEUMkJSobIVI3KCkqKxwdHSFiQzNUNiwvAIJSZWYzRGU1Rkc/H/xAAXAQEBAQEAAAAAAAAAAAAAAAAAAQID/8QAJxEBAAIABQQCAQUAAAAAAAAAAAERAhIhUbEDIjFxMkHwE1JhgdH/2gAMAwEAAhEDEQA/APiYmu1zKu11c3q5to35PuSzFPKLNV8Ex0x7e0rRfuMgENNnekZa1qy3DZvIrX2uS/kiwohLU+RLxRPT+0Olk0DwASQn2qpdEQ+acwBrOVc0k+sPGvpsqwMwnQh4AtjaRsKkoz9w0wqRhndg22D5iPyVm1p816SfWHjXdJPrDxr6MW9hs7MI20fNR+SmVOYdP/aluHzUfkpZT540k+sPGu6SfWHjX0AtzD3+1oH0UfkppS8PkasMQR81H5KtlMDKk+sPGvaQO8eNbqo2Ia/0bhfRT+SmVGx/7dh/RT+WllMR0hxHjXM08R41tSvgXPP9H4Y+an8tNH4G3WKIO5P5allMbzHEV7MbjWvrFoJ/ckX6Kfy1Dkw7LIQQq0sI6wlP4CrZTLa9RfcsMxikuQUEH1U6j4Hb3UKPx3GFlKxqByzy+2kTaUbzr1cArxqjtF3Jvgl7HWOGLWpS2oLeTsx9G1DeexJ9ZR1DhrO6hDbW7clyRY+SmVLb6Mq5uZFY2hGtI+qFfSqSRDQL9iOMxa28K4VbRAsEVPMpbY6Ify479HPd6W0556hFauFcK9wpsq166y04onOmyaUo5CosmSxFjrfkvIaaQM1LWcgkdZoHCddMvOIZZU66tKG0+cpasgO80HXDF824OKjYZi6Q2GY+no/NT958KNuTRERqJJVfLVAu97bc54Trk35SG2zqCW2l/FpyIOvRJOe3VViLZx4ssaIEOa3dVluzxp11WNRFtiOSR4oSR7amuWTFaU6f6G3pCf8AnS0x7FuA0Y3vFa0RyLjfyhobGi/oIT1BCckjwoBnY2wpplK7tGUd+w1qocZx4t45/wAKch39oFT+FbuBxbS077ELJqrfukSM7zc1MiCvcmYwtn2qGXtpDmKsOPK+JucXM8SBT7V2W60RGn862R5gc00n5p1UqGoxYt44dS4h1oONrStB2KSQQe8UlStW2qyQxDU6XWmDDeP8WEeaJ7U+arvFIEyVFRnLCZLI2yGE5KSOK2/vTmKzWzeevlFLEnrptRpKHm3WUutLStChmlSTmDSSc6jbxPjVZdbY3OaU4gAPgfTHA/jVgTkaSVcaDOpDRjvaCgcjszpvUddEGJYoAU+kZen9xocQqtQkwXsGdbph9YRgW2sJ81KE6vmJ/E1ha/MPZW24fJ/RWH1JHuJpJCz0tedc0shSCqmZElmNEckyHEttNpK1rOxIG01lSnn+b5tCGXpDzziWWI7CCt19xRyShCRrUonYKJ5PJrbThuTFxUGrjfJCNEMsulUW0HgkpOT7+5SzmhOtKQT0qtMJ2hWG4Cb1cGlIxNPY+LbX51oirGpscJDqSCtW1CSEDIlVBnKFyjJw4gWazhLtzdT3Mp2ZnL2CtVThixZvXIUhwzbZD1sksJZkxlaC0gajwUOojXXLpGlPw1CDMeiPFJTzjRyJSdqT1VT2CNP8oenzpDj0iQrTcUs5kn+91H2GcI4jxhePgvD1qkTn0jScKAAhlPrOLJCUJ61EdWdS9nWIvDWJl6MKlxzTmvuPr9ZxRV9tTE4ahIGQaFfT9v8A8OcCMyl/FGKlOO+lEszYWAeBecGR+ajvpm58n2ArVHLbVjuEgp9ORc3Mz3ICRUtqNHzOrD0EjpMpqE9hqOlWnGUplXFslJ9lbVdMMYZdUUx4k6GdxanKXl3LBoVuGE5MVBcgz25aRr5qSkNL7lJ6J7wKDPELvdtPxihOZHor1LA6j+NTotzYmZqjrUh1HnNq6K0VPW4kyFRnm1svp2tOjI93EdYqsm2tDiw+yotPJ1pcRqI/vhVtjLsezcZeU/DCUuKObjOxDvX/ACq69h31YR5LcpjnWyRryUlWopO8EbjVJFkuPLVHkJCJKBmQNjg9ZP3in9Jxp3ypkFSwPjUD+Kkf1Ddx2VfLMTl9cLZRpBNIS4h1tK21aSFDMEbxXiay6qu/JC7Yr5Kh7KCG1ZgGji9n/K19ivdNATJ1CrCSlr8wnqrarCv/AEvFHUPcTWLL8w1sdjVlhmL2D3E1ZIWhVqqywxDj3DEa7hOaQ7brLzclxlwZpkylEmOyRvSCkuqHBAHpVSuPNtMLddVkhCSpRO4AZmryApVswnbYCxoyH0m5zBv558BQB+Q0Gk+PGpDHUm6wR98HsZYy/R+xSLq64p+c+ohGmek66ok5k9uZJ7ax20wH581y7XFwvSXlaalq3n+9QG4VYYvnKxFjwQ0qzi24c3luKzkVH7B3GiXB+H5V/wAV2+wwdFLsp0NhaxmlpIGa3FdSUgqPZlvpMnT17vyh1yR8l0nG91XMuDjkDD0JYTKmJSNNxeWYYZB1FwjWSdSAczmSAfo++XrCPJ7gfm0iJh+wx8ylhB1ury2qJ6Tzp3qOZ7BUKZd8N4I5P9KP+q2OzRilpKiApe8qUd7i1ZqJ4ngK+JcZ4zxByp4vcut1ecRb21FMWIDkhtGerVx/vbWNZdWo4r/xR3OfJchYGsiWmfNEyWNJSusJ2D+9dZdcsYcpV9eL0/E8tGlr0G1aIHcKajQWWEBLaAKlBIA2VqkVjV0xtFXpov7zh4O9IGrFGPrs2A1fYKVI2GRHH2ivECmXGkLTkoA0Fs+LfeoCXdNLyNqHEHpIPUd1US1PxJYiSzpaX7J4DIODgeuoiEvWaWZUIEsk/GsDYRvIHGidyLEu9nSAoFt0Bbbo2oO4igG5kfnEpcaVoPIOkhwbj+FdZdLzCJKE6CtIpWkegsbR946q80p5LjsaSnRfZVoODr4jqI10qMkJuRYGpEoaHY4Bmg9+tPeKsMY9O4tohiTzSRky8C42NyVDz0+0KHUafKqYIK4jhSCVsjyhA60jpDvTpDwp3NJGaTmDrB40ncwTV4dlfeMza3OxXumgJo6hR9d/3U52H3TQC1sHZSG5Tl+Ya12yr/05GHUPcTWRK8w1q9oVlh6N2D3E1ZSEme0ZrLNuBIM2Q1Ez6lrAV9XOryfdUSLhNuC/2aS49luCEgkD6IAqjac/1FZyfRlFzvS0tQ9oFQrm+W8I3hQJzEBYHzilP9VI8OPUnXF65C+Gw442uY8c3X1lxZPEnM/bW9cjzDUaNd7+oDnAE29g7wVdNwjuCB3msRsyAm3tgatVbJgaUImAWU55c5LkOnryUEj2JqO/hUcvWL5c562YLiuqDLn6zJAPnAHJIP8Ae41nsSOhhhKEAAAVLxk6Z/LBc3VZkMoaaTnu6AV9qjTaeiMqgV2CvE5UkqyFFllj4Uh4QXc74y/cJ0hZbjRGl6CWwPTWf73auACKjqzpBNImurZuuXNpTFd/ZkHzTwNcKqK4vWNdWOE8+el2056CQJDQ4AnJQ7jr76rCczVvhFJXjiE0kZ88l1ojtbKvtSKIYxfDEO4wrkgZJkJMd35SdaT4EjuqjeUsNFxs9NshxJ60nMfZR1j6Fo4JW+RrYksrB7SU/fQK0QpKeBqQaLqQG499DrYHMrUl0DdoLAVl4KqtZSWGPJ1HMsqUyfmqKfsAqc+Cbda3DtXb2s+7ST/TUWVqus0DZ5QpXilKvvrcuPTnx64QLsc7W72H3TQG0dQo7uf7qd+SfsNAjR1CpDtKcvzK1K1K/wAhjD+Ue6mstX5hrS7YrKxxuwe6mrKQlLdCLva1nYJJRn8ptafvqJNJfw1d2RtVAcIHydFX9NJubhRA8pTtjuIf+ioE+zOnmS2m6GO4RzTpUyo/yrBTn4KpDl1I+XrhVWpYEFvL1aPsLz9LC3MBWRZkvIy7TpD3qzaz843FMZ7U4yotLB3KScj7RRFYZvkt2kQyrJMhAeR8tOojwyrLt5M4kbLXKTOd3SWmX0njm2Afak0jSGW2peKW1OJhXZIOcYmM8f8AjUc0K7lZj5wqvCtQoFlWVV0mZcIMkvNsqkRVDpNg60niKmk0hSs9VBW/CEm6OpSqKpllKgc1bdWurDSyGs0k5Z6tVcz40Cs6K+TaIqVj9l7R6ESNIlLPABspH1lgUJazkBtrceTjCjlq5MX8QSW9CVfXAzFSRr8kZVmtzsW70RxDRNSVCPKkUscnjiNhekstpHHJWl91ZfGOpGZ4UZcsF1S5f7fhxpWfk48oeyOxRGSR4Z0IRIcidJagxElb8haWGkjetZCU+0ikJdaiW4sFq22dojpJtjCj87SX9ihVLKOd0ln/AOQoeASn+mi2+cw7jKS0yoGKw4Irahs5tlIbB8EE0Fc4XEh0jW7m6fnqK/6hW5cOlHx9cmbic7W9r9E+6aBWtgo5na7Y/n6p+w0CtbBUh3lPX5hrRoCsrJGy9Ue6ms5Weia0KCf8mja/RHupqykJK9FxpbaxmlQKSOIOqqxla1w0JWTzjPxDh606ge9OianFdQJHxEvn88mnsm3P5VDzVf094qQmPTuJlkNXzyoam5o5w9ToyCx36ld9Lkh3RbkR1aL7Kg42esbuw7KS4hMmOqKtWgdILbWf4bg2HsOw9RpLD5WgocQUOIOitB2pI2ik7pg07RNEuUW6WouBKVNuoLbzKt24pNUC2V294R3VFTR1MvK9IbkqPrD21CC5NunGbEGklX7VncscR10QRLhCu0RQa0HUEZOMrGZHURWW1eTkMqRnVw3h5D2qHOSzwalAqSOxY1jvBqQ1gnEkg5RYUeSOLExo5/SUDVA8a5kVZADXR9bOSDGM9xPlCLRbWjtcn3NlAHzUFSj3CtOw5yM4EsKm52I7q7iyWnpCBDQuJBB/5HDk66OpIQDxpagHkq5J5GMpJv8Afg/BwlEc0ZMxPRXLWNfk0f1nDsUoamwSTryFa1j/ABVbsP2V+9z2WIsZhpLMSEyMkNoSnRbZbHqpAA//AGpGN+U2yYZtDTt+lMR0MNc1CtcRCWw2gbENNp1IT3eJr5Sxvja78ot/TMmAx4LJIjxUnooHE8TWfIp3pcq936Xe5p0n5ThWrq4AdQGqjzk8i+Ryp2LX0jmbM0DH0hqXNdBSwkcdHpunqbHGhSx2ideL3DstqiKlTZTgZYYRqK1HdnuAGZJOoAEnUK0m/pgQIMLCdjkIlQbaVKdltjITpa8g6+P5NQQj+RIPpGtxu49Tu7I/v0Drieat60JWQt/9XSreNIHTV3ICj4VSKUFqKgMgTqHDqqXcZaZEkrbObSAWmj6wz6a+8gJHUk8ag51Jn6bwa925qb+7JHyT9hoHZ3UcStdskfIP2GgdnYKQ0nKHQNH0RWVnjZeqPdTQCoZpIo3t7oXZ2CNyR7o/CtSkJRVTbiUOtKbcSFIUMiDvFe0tdJKtVZVCCltueTvKKlgZoWf4iR/UN/jThSZC0rQpKJKQACo5JdA9FR3Hge6nHm23mtBzPbmCk5FJ4g8ahFa2nA3Iy0jqS4Bklf4Hq8KrnMUlBYWFIKVJWnUtChkUnrFQ3Ia25IlxHVsPjYtB29vGpYW26UiSlZKRkl1ByWgcM946jT6YshxP6sBMAG1jU4O1s6/DOlbLnr5OR8X3CHkifbUyANXOsK0Se0HVV1D5QbEjIyI81o7wWtKhwoSVlCiAsbUL6Kh3HXTbkRJ/h+ypTcNFZ5X8OwmgWIs95Q3Jb0c++oFz5ecUSmVRrDbm7ekjIPr6bg7NwoFENIP7P2VIh21+dMTEgRnZUlZySxHQXXFHqSkEnwok/wAq2Smfd7iq4XaW7KkLOaluqKifGreyWW4Xe8RrNaID82dJVoMxo6NJbh35DcBtJOQA1kgUZwOTWVb1JkY4uLGGY+3yV0CRcHBwRGSc0drqkDtq7kX+322zSLLgu2rs9vfToS5Trgcmz0jc+8AAlH/EgBHHS21a3c/1M2nT14OCLa8DWeRZ7PLYn36W2WLndoytJphs+dEjK9IHL4x0eflop6OZITeLglCVwGVlKsvj3UHItpI1ISfXUNnqjM8M2Jd60kKat7gCAdBcvLNKTvS2PSV7Bv4GkWoFIQkEIBJAJ0iSdqid6jvP3ZCkyYcN/nl5atJWeilIAACUjIJA1ADqA1VzOk55mu7qw6kyBnbJPyD9hoHa2CjeUdCzS1nYGz7poIaGqtQSnnXRBY5g5lMdZ2dEfdVBXUOqZdCkk9eVanVmJGxVrpJOuoEG5Ny2whZAdy2et1iphOqstuk0hQSpJQtIUlWogjMGuk1zPVroIymXWR+rLC0/+J07Pkq+4+NdblNIWkPacde4OjR8FbD408oiuZ6iNx2g6we6rbGXZbt3i5cylt1xEpkbEymkvp+sD9tSWLlABzfwtY3Tx5txv3FgUNhhhC822y0eLK1N+6QPZToddTsmSh2rSr7Umrmc56UbRwL2b3bG1Ax8FYYCx6T0Zx/2OOEeyrT9PMVIgKiR7oLVCIyUza2W4DZHXzSUk95NZ95S/l/1kvucSn3UimFpacUFONB1XrPKU6frEj2UzJHSj9scr56+RCV+SJcnO59Is+bnxU4dXtqpky5EzVNeSpr/ANWOSG/nq1FfYMh1mmFKWoAKUSBsB2DsG6kk8KzbrlvyWtxSyNIjJI0UpAyCRuAA1AdQpNcr1ZbdG2vV6mnpLEdJU6tIyGZB3dtBHxBITGw9zGfxj6ssurafYB40KN09c7gu5TucOYQnUgHhx7TTSBW4hlOrihmK8NddNaQzprbOaTq25Z1Yx7+62Al1QV/9m3xFV6h4UytsGpMEaCNF+YUMygdzgpXw7H3I+uKElNdVILevZWaaGHw1GO764r3w1G2ZfXFB/N9Vc5vqpSWMDeYpOw/SFdF4i/2oUH812V7m+qlFjD4Yinf9YfjXhdoue36w/Gg/mgN1dDfUKUWL/haL631h+Ne+FInrfWH40H82Mt1e5vqpRYx+FIh9P2j8a8btDSMy4O9Q/Gg4oHCuhvXSixDKv7eRSwrM/wAmv2mqORKekq6ZOjnnoj76bCDnSgjXspR5cQnOpKE5UlCMqdSMq1SS/9k=" width="32" height="32" alt="家庭配额控制徽标" />
+          <svg class="rail-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria">
+            <defs>
+              <linearGradient id="logo-rail-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" class="logo-stop-body-top" />
+                <stop offset="48%" class="logo-stop-body-mid" />
+                <stop offset="100%" class="logo-stop-body-bot" />
+              </linearGradient>
+              <linearGradient id="logo-rail-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" class="logo-stop-well-top" />
+                <stop offset="100%" class="logo-stop-well-bot" />
+              </linearGradient>
+              <linearGradient id="logo-rail-teal" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" class="logo-stop-arc-outer-a" />
+                <stop offset="100%" class="logo-stop-arc-outer-b" />
+              </linearGradient>
+              <linearGradient id="logo-rail-silver" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" class="logo-stop-arc-inner-a" />
+                <stop offset="100%" class="logo-stop-arc-inner-b" />
+              </linearGradient>
+              <linearGradient id="logo-rail-hub" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" class="logo-stop-hub-top" />
+                <stop offset="100%" class="logo-stop-hub-bot" />
+              </linearGradient>
+            </defs>
+            <rect class="logo-housing" fill="url(#logo-rail-body)" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
+            <rect class="logo-chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
+            <circle class="logo-screw" cx="27" cy="27" r="1.8" />
+            <circle class="logo-screw" cx="101" cy="27" r="1.8" />
+            <circle class="logo-screw" cx="27" cy="101" r="1.8" />
+            <circle class="logo-screw" cx="101" cy="101" r="1.8" />
+            <circle class="logo-well" fill="url(#logo-rail-well)" cx="64" cy="64" r="39" stroke-width="1.2" />
+            <line class="logo-tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
+            <line class="logo-tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
+            <line class="logo-tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
+            <line class="logo-tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
+            <circle class="logo-groove" cx="64" cy="64" r="30" stroke-width="6.5" />
+            <circle stroke="url(#logo-rail-teal)" cx="64" cy="64" r="30" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="98 18 46 27" transform="rotate(-128 64 64)" />
+            <circle class="logo-groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
+            <circle stroke="url(#logo-rail-silver)" cx="64" cy="64" r="19.5" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="58 14 28 23" transform="rotate(42 64 64)" />
+            <circle class="logo-hub" fill="url(#logo-rail-hub)" cx="64" cy="64" r="8.8" stroke-width="1.6" />
+            <circle class="logo-hub-core" cx="64" cy="64" r="3.4" />
+          </svg>
           <div class="rail-brand__text">
-            <span class="rail-brand__title" data-i18n="brandTitle">家庭配额控制</span>
-            <span class="rail-brand__sub" data-i18n="brandSubtitle">精密配额仪表台</span>
+            <span id="rail-brand-title" class="rail-brand__title" data-i18n="brandTitle">家庭配额控制</span>
+            <span id="rail-brand-sub" class="rail-brand__sub" data-i18n="brandSubtitle">精密配额仪表台</span>
           </div>
         </div>
         <nav class="rail-nav" id="rail-nav" aria-label="控制台分区" data-i18n-aria-label="navSectionsAria">
@@ -56,6 +90,19 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
               <span data-i18n="navChat">加密群聊</span>
+            </span>
+            <span id="rail-chat-unread" class="rail-count rail-count--alert mono is-hidden">0</span>
+          </a>
+          <a class="rail-nav__link" href="#sec-governance" data-nav="sec-governance">
+            <span class="rail-nav__left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
+              <span data-i18n="navGovernance">台账与公约</span>
+            </span>
+          </a>
+          <a class="rail-nav__link" href="#sec-notify" data-nav="sec-notify">
+            <span class="rail-nav__left">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
+              <span data-i18n="navNotify">推送与免打扰</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-owner" data-nav="sec-owner">
@@ -93,32 +140,54 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
             <span id="telemetry-host" class="mono">agy.example.com</span>
           </span>
+          <span id="family-name-chip" class="pill pill--accent is-hidden privacy-sensitive"></span>
           <span class="v-sep" aria-hidden="true"></span>
           <span id="mode-badge" class="pill pill--muted">连接中…</span>
+          <button id="ws-status-btn" type="button" class="pill pill--muted ws-pill is-hidden" data-i18n-title="wsReconnectTitle" title="点击重新连接实时推送">
+            <span class="status-dot status-dot--muted"></span>
+            <span id="ws-status-text" data-i18n="wsConnecting">实时连接中…</span>
+          </button>
+          <span id="last-updated-pill" class="pill pill--muted mono is-hidden"></span>
         </div>
         <div class="telemetry-bar__right">
-          <button id="btn-privacy-blur" type="button" class="btn btn--ghost btn--sm" aria-pressed="false">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
-            <span class="btn__label" data-i18n="btnPrivacyBlur">防窥模糊</span>
-          </button>
-          <button id="btn-toggle-demo" type="button" class="btn btn--ghost btn--sm">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3" /></svg>
-            <span class="btn__label" data-i18n="btnDemoPreview">离线演示</span>
-          </button>
+          <div id="topbar-secondary" class="topbar-secondary">
+            <button id="btn-copy-status-card" type="button" class="btn btn--ghost btn--sm" data-i18n-title="btnCopyStatusCardTitle" title="复制零 PII 脱敏配额状态卡（适配微信 / QQ / Telegram / Discord）">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+              <span class="btn__label" data-i18n="btnCopyStatusCard">复制状态卡</span>
+            </button>
+            <button id="btn-privacy-blur" type="button" class="btn btn--ghost btn--sm" aria-pressed="false">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" /><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" /><line x1="1" y1="1" x2="23" y2="23" /></svg>
+              <span class="btn__label" data-i18n="btnPrivacyBlur">防窥模糊</span>
+            </button>
+            <button id="btn-toggle-demo" type="button" class="btn btn--ghost btn--sm">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+              <span class="btn__label" data-i18n="btnDemoPreview">离线演示</span>
+            </button>
+            <button id="btn-toggle-theme" type="button" class="btn btn--ghost btn--sm" data-i18n-aria-label="btnThemeAria" aria-label="切换亮色或暗色主题">
+              <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="M4.93 4.93l1.41 1.41" /><path d="M17.66 17.66l1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="M6.34 17.66l-1.41 1.41" /><path d="M19.07 4.93l-1.41 1.41" /></svg>
+              <span class="btn__label" data-i18n="btnTheme">主题</span>
+            </button>
+            <button id="btn-clear-admin-token" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnSignOutToken">退出登录</button>
+          </div>
           <button id="btn-toggle-lang" type="button" class="btn btn--secondary btn--sm" aria-label="切换语言 / Switch Language">中文 / EN</button>
-          <button id="btn-toggle-theme" type="button" class="btn btn--ghost btn--sm" data-i18n-aria-label="btnThemeAria" aria-label="切换亮色或暗色主题">
-            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="M4.93 4.93l1.41 1.41" /><path d="M17.66 17.66l1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="M6.34 17.66l-1.41 1.41" /><path d="M19.07 4.93l-1.41 1.41" /></svg>
-            <span class="btn__label" data-i18n="btnTheme">主题</span>
-          </button>
-          <button id="btn-clear-admin-token" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnSignOutToken">退出登录</button>
           <button id="btn-refresh" type="button" class="btn btn--secondary btn--sm">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
             <span class="btn__label" data-i18n="btnRefresh">刷新</span>
           </button>
+          <button id="btn-topbar-more" type="button" class="btn btn--ghost btn--sm topbar-more-btn" aria-expanded="false" aria-controls="topbar-secondary" data-i18n="btnMoreMenu">更多</button>
         </div>
       </header>
 
       <main class="canvas">
+        <!-- 60s Pre-Auto-Lock Warning Bar -->
+        <section id="vault-autolock-bar" class="banner banner--warn is-hidden" role="alert">
+          <svg class="icon banner__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+          <div class="banner__body banner__body--row">
+            <span id="vault-autolock-text"></span>
+            <button id="btn-extend-vault" type="button" class="btn btn--primary btn--sm" data-i18n="btnExtendVault15m">延长 15 分钟</button>
+          </div>
+        </section>
+
         <section id="status-banner" class="banner is-hidden" role="status" aria-live="polite"></section>
 
         <section id="drift-banner" class="banner banner--danger is-hidden" role="alert">
@@ -132,11 +201,57 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <!-- Centered Dual-Key Zero-Knowledge Auth Console -->
         <section id="admin-auth-card" class="auth-card is-hidden" aria-labelledby="admin-auth-heading">
           <div class="auth-card__head">
-            <img class="auth-emblem" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBgwICQcKDgwPDg4MDQ0PERYTDxAVEQ0NExoTFRcYGRkZDxIbHRsYHRYYGRj/2wBDAQQEBAYFBgsGBgsYEA0QGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBj/wAARCACgAKADASIAAhEBAxEB/8QAHAAAAQUBAQEAAAAAAAAAAAAABgIDBAUHAQAI/8QASxAAAQMCAgUHBgoIBQQDAAAAAQIDBAAFBhESITFBUQcTImFxgZEUMkJSobIVI3KCkqKxwdHSFiQzNUNiwvAIJSZWYzRGU1Rkc/H/xAAXAQEBAQEAAAAAAAAAAAAAAAAAAQID/8QAJxEBAAIABQQCAQUAAAAAAAAAAAERAhIhUbEDIjFxMkHwE1JhgdH/2gAMAwEAAhEDEQA/APiYmu1zKu11c3q5to35PuSzFPKLNV8Ex0x7e0rRfuMgENNnekZa1qy3DZvIrX2uS/kiwohLU+RLxRPT+0Olk0DwASQn2qpdEQ+acwBrOVc0k+sPGvpsqwMwnQh4AtjaRsKkoz9w0wqRhndg22D5iPyVm1p816SfWHjXdJPrDxr6MW9hs7MI20fNR+SmVOYdP/aluHzUfkpZT540k+sPGu6SfWHjX0AtzD3+1oH0UfkppS8PkasMQR81H5KtlMDKk+sPGvaQO8eNbqo2Ia/0bhfRT+SmVGx/7dh/RT+WllMR0hxHjXM08R41tSvgXPP9H4Y+an8tNH4G3WKIO5P5allMbzHEV7MbjWvrFoJ/ckX6Kfy1Dkw7LIQQq0sI6wlP4CrZTLa9RfcsMxikuQUEH1U6j4Hb3UKPx3GFlKxqByzy+2kTaUbzr1cArxqjtF3Jvgl7HWOGLWpS2oLeTsx9G1DeexJ9ZR1DhrO6hDbW7clyRY+SmVLb6Mq5uZFY2hGtI+qFfSqSRDQL9iOMxa28K4VbRAsEVPMpbY6Ify479HPd6W0556hFauFcK9wpsq166y04onOmyaUo5CosmSxFjrfkvIaaQM1LWcgkdZoHCddMvOIZZU66tKG0+cpasgO80HXDF824OKjYZi6Q2GY+no/NT958KNuTRERqJJVfLVAu97bc54Trk35SG2zqCW2l/FpyIOvRJOe3VViLZx4ssaIEOa3dVluzxp11WNRFtiOSR4oSR7amuWTFaU6f6G3pCf8AnS0x7FuA0Y3vFa0RyLjfyhobGi/oIT1BCckjwoBnY2wpplK7tGUd+w1qocZx4t45/wAKch39oFT+FbuBxbS077ELJqrfukSM7zc1MiCvcmYwtn2qGXtpDmKsOPK+JucXM8SBT7V2W60RGn862R5gc00n5p1UqGoxYt44dS4h1oONrStB2KSQQe8UlStW2qyQxDU6XWmDDeP8WEeaJ7U+arvFIEyVFRnLCZLI2yGE5KSOK2/vTmKzWzeevlFLEnrptRpKHm3WUutLStChmlSTmDSSc6jbxPjVZdbY3OaU4gAPgfTHA/jVgTkaSVcaDOpDRjvaCgcjszpvUddEGJYoAU+kZen9xocQqtQkwXsGdbph9YRgW2sJ81KE6vmJ/E1ha/MPZW24fJ/RWH1JHuJpJCz0tedc0shSCqmZElmNEckyHEttNpK1rOxIG01lSnn+b5tCGXpDzziWWI7CCt19xRyShCRrUonYKJ5PJrbThuTFxUGrjfJCNEMsulUW0HgkpOT7+5SzmhOtKQT0qtMJ2hWG4Cb1cGlIxNPY+LbX51oirGpscJDqSCtW1CSEDIlVBnKFyjJw4gWazhLtzdT3Mp2ZnL2CtVThixZvXIUhwzbZD1sksJZkxlaC0gajwUOojXXLpGlPw1CDMeiPFJTzjRyJSdqT1VT2CNP8oenzpDj0iQrTcUs5kn+91H2GcI4jxhePgvD1qkTn0jScKAAhlPrOLJCUJ61EdWdS9nWIvDWJl6MKlxzTmvuPr9ZxRV9tTE4ahIGQaFfT9v8A8OcCMyl/FGKlOO+lEszYWAeBecGR+ajvpm58n2ArVHLbVjuEgp9ORc3Mz3ICRUtqNHzOrD0EjpMpqE9hqOlWnGUplXFslJ9lbVdMMYZdUUx4k6GdxanKXl3LBoVuGE5MVBcgz25aRr5qSkNL7lJ6J7wKDPELvdtPxihOZHor1LA6j+NTotzYmZqjrUh1HnNq6K0VPW4kyFRnm1svp2tOjI93EdYqsm2tDiw+yotPJ1pcRqI/vhVtjLsezcZeU/DCUuKObjOxDvX/ACq69h31YR5LcpjnWyRryUlWopO8EbjVJFkuPLVHkJCJKBmQNjg9ZP3in9Jxp3ypkFSwPjUD+Kkf1Ddx2VfLMTl9cLZRpBNIS4h1tK21aSFDMEbxXiay6qu/JC7Yr5Kh7KCG1ZgGji9n/K19ivdNATJ1CrCSlr8wnqrarCv/AEvFHUPcTWLL8w1sdjVlhmL2D3E1ZIWhVqqywxDj3DEa7hOaQ7brLzclxlwZpkylEmOyRvSCkuqHBAHpVSuPNtMLddVkhCSpRO4AZmryApVswnbYCxoyH0m5zBv558BQB+Q0Gk+PGpDHUm6wR98HsZYy/R+xSLq64p+c+ohGmek66ok5k9uZJ7ax20wH581y7XFwvSXlaalq3n+9QG4VYYvnKxFjwQ0qzi24c3luKzkVH7B3GiXB+H5V/wAV2+wwdFLsp0NhaxmlpIGa3FdSUgqPZlvpMnT17vyh1yR8l0nG91XMuDjkDD0JYTKmJSNNxeWYYZB1FwjWSdSAczmSAfo++XrCPJ7gfm0iJh+wx8ylhB1ury2qJ6Tzp3qOZ7BUKZd8N4I5P9KP+q2OzRilpKiApe8qUd7i1ZqJ4ngK+JcZ4zxByp4vcut1ecRb21FMWIDkhtGerVx/vbWNZdWo4r/xR3OfJchYGsiWmfNEyWNJSusJ2D+9dZdcsYcpV9eL0/E8tGlr0G1aIHcKajQWWEBLaAKlBIA2VqkVjV0xtFXpov7zh4O9IGrFGPrs2A1fYKVI2GRHH2ivECmXGkLTkoA0Fs+LfeoCXdNLyNqHEHpIPUd1US1PxJYiSzpaX7J4DIODgeuoiEvWaWZUIEsk/GsDYRvIHGidyLEu9nSAoFt0Bbbo2oO4igG5kfnEpcaVoPIOkhwbj+FdZdLzCJKE6CtIpWkegsbR946q80p5LjsaSnRfZVoODr4jqI10qMkJuRYGpEoaHY4Bmg9+tPeKsMY9O4tohiTzSRky8C42NyVDz0+0KHUafKqYIK4jhSCVsjyhA60jpDvTpDwp3NJGaTmDrB40ncwTV4dlfeMza3OxXumgJo6hR9d/3U52H3TQC1sHZSG5Tl+Ya12yr/05GHUPcTWRK8w1q9oVlh6N2D3E1ZSEme0ZrLNuBIM2Q1Ez6lrAV9XOryfdUSLhNuC/2aS49luCEgkD6IAqjac/1FZyfRlFzvS0tQ9oFQrm+W8I3hQJzEBYHzilP9VI8OPUnXF65C+Gw442uY8c3X1lxZPEnM/bW9cjzDUaNd7+oDnAE29g7wVdNwjuCB3msRsyAm3tgatVbJgaUImAWU55c5LkOnryUEj2JqO/hUcvWL5c562YLiuqDLn6zJAPnAHJIP8Ae41nsSOhhhKEAAAVLxk6Z/LBc3VZkMoaaTnu6AV9qjTaeiMqgV2CvE5UkqyFFllj4Uh4QXc74y/cJ0hZbjRGl6CWwPTWf73auACKjqzpBNImurZuuXNpTFd/ZkHzTwNcKqK4vWNdWOE8+el2056CQJDQ4AnJQ7jr76rCczVvhFJXjiE0kZ88l1ojtbKvtSKIYxfDEO4wrkgZJkJMd35SdaT4EjuqjeUsNFxs9NshxJ60nMfZR1j6Fo4JW+RrYksrB7SU/fQK0QpKeBqQaLqQG499DrYHMrUl0DdoLAVl4KqtZSWGPJ1HMsqUyfmqKfsAqc+Cbda3DtXb2s+7ST/TUWVqus0DZ5QpXilKvvrcuPTnx64QLsc7W72H3TQG0dQo7uf7qd+SfsNAjR1CpDtKcvzK1K1K/wAhjD+Ue6mstX5hrS7YrKxxuwe6mrKQlLdCLva1nYJJRn8ptafvqJNJfw1d2RtVAcIHydFX9NJubhRA8pTtjuIf+ioE+zOnmS2m6GO4RzTpUyo/yrBTn4KpDl1I+XrhVWpYEFvL1aPsLz9LC3MBWRZkvIy7TpD3qzaz843FMZ7U4yotLB3KScj7RRFYZvkt2kQyrJMhAeR8tOojwyrLt5M4kbLXKTOd3SWmX0njm2Afak0jSGW2peKW1OJhXZIOcYmM8f8AjUc0K7lZj5wqvCtQoFlWVV0mZcIMkvNsqkRVDpNg60niKmk0hSs9VBW/CEm6OpSqKpllKgc1bdWurDSyGs0k5Z6tVcz40Cs6K+TaIqVj9l7R6ESNIlLPABspH1lgUJazkBtrceTjCjlq5MX8QSW9CVfXAzFSRr8kZVmtzsW70RxDRNSVCPKkUscnjiNhekstpHHJWl91ZfGOpGZ4UZcsF1S5f7fhxpWfk48oeyOxRGSR4Z0IRIcidJagxElb8haWGkjetZCU+0ikJdaiW4sFq22dojpJtjCj87SX9ihVLKOd0ln/AOQoeASn+mi2+cw7jKS0yoGKw4Irahs5tlIbB8EE0Fc4XEh0jW7m6fnqK/6hW5cOlHx9cmbic7W9r9E+6aBWtgo5na7Y/n6p+w0CtbBUh3lPX5hrRoCsrJGy9Ue6ms5Weia0KCf8mja/RHupqykJK9FxpbaxmlQKSOIOqqxla1w0JWTzjPxDh606ge9OianFdQJHxEvn88mnsm3P5VDzVf094qQmPTuJlkNXzyoam5o5w9ToyCx36ld9Lkh3RbkR1aL7Kg42esbuw7KS4hMmOqKtWgdILbWf4bg2HsOw9RpLD5WgocQUOIOitB2pI2ik7pg07RNEuUW6WouBKVNuoLbzKt24pNUC2V294R3VFTR1MvK9IbkqPrD21CC5NunGbEGklX7VncscR10QRLhCu0RQa0HUEZOMrGZHURWW1eTkMqRnVw3h5D2qHOSzwalAqSOxY1jvBqQ1gnEkg5RYUeSOLExo5/SUDVA8a5kVZADXR9bOSDGM9xPlCLRbWjtcn3NlAHzUFSj3CtOw5yM4EsKm52I7q7iyWnpCBDQuJBB/5HDk66OpIQDxpagHkq5J5GMpJv8Afg/BwlEc0ZMxPRXLWNfk0f1nDsUoamwSTryFa1j/ABVbsP2V+9z2WIsZhpLMSEyMkNoSnRbZbHqpAA//AGpGN+U2yYZtDTt+lMR0MNc1CtcRCWw2gbENNp1IT3eJr5Sxvja78ot/TMmAx4LJIjxUnooHE8TWfIp3pcq936Xe5p0n5ThWrq4AdQGqjzk8i+Ryp2LX0jmbM0DH0hqXNdBSwkcdHpunqbHGhSx2ideL3DstqiKlTZTgZYYRqK1HdnuAGZJOoAEnUK0m/pgQIMLCdjkIlQbaVKdltjITpa8g6+P5NQQj+RIPpGtxu49Tu7I/v0Drieat60JWQt/9XSreNIHTV3ICj4VSKUFqKgMgTqHDqqXcZaZEkrbObSAWmj6wz6a+8gJHUk8ag51Jn6bwa925qb+7JHyT9hoHZ3UcStdskfIP2GgdnYKQ0nKHQNH0RWVnjZeqPdTQCoZpIo3t7oXZ2CNyR7o/CtSkJRVTbiUOtKbcSFIUMiDvFe0tdJKtVZVCCltueTvKKlgZoWf4iR/UN/jThSZC0rQpKJKQACo5JdA9FR3Hge6nHm23mtBzPbmCk5FJ4g8ahFa2nA3Iy0jqS4Bklf4Hq8KrnMUlBYWFIKVJWnUtChkUnrFQ3Ia25IlxHVsPjYtB29vGpYW26UiSlZKRkl1ByWgcM946jT6YshxP6sBMAG1jU4O1s6/DOlbLnr5OR8X3CHkifbUyANXOsK0Se0HVV1D5QbEjIyI81o7wWtKhwoSVlCiAsbUL6Kh3HXTbkRJ/h+ypTcNFZ5X8OwmgWIs95Q3Jb0c++oFz5ecUSmVRrDbm7ekjIPr6bg7NwoFENIP7P2VIh21+dMTEgRnZUlZySxHQXXFHqSkEnwok/wAq2Smfd7iq4XaW7KkLOaluqKifGreyWW4Xe8RrNaID82dJVoMxo6NJbh35DcBtJOQA1kgUZwOTWVb1JkY4uLGGY+3yV0CRcHBwRGSc0drqkDtq7kX+322zSLLgu2rs9vfToS5Trgcmz0jc+8AAlH/EgBHHS21a3c/1M2nT14OCLa8DWeRZ7PLYn36W2WLndoytJphs+dEjK9IHL4x0eflop6OZITeLglCVwGVlKsvj3UHItpI1ISfXUNnqjM8M2Jd60kKat7gCAdBcvLNKTvS2PSV7Bv4GkWoFIQkEIBJAJ0iSdqid6jvP3ZCkyYcN/nl5atJWeilIAACUjIJA1ADqA1VzOk55mu7qw6kyBnbJPyD9hoHa2CjeUdCzS1nYGz7poIaGqtQSnnXRBY5g5lMdZ2dEfdVBXUOqZdCkk9eVanVmJGxVrpJOuoEG5Ny2whZAdy2et1iphOqstuk0hQSpJQtIUlWogjMGuk1zPVroIymXWR+rLC0/+J07Pkq+4+NdblNIWkPacde4OjR8FbD408oiuZ6iNx2g6we6rbGXZbt3i5cylt1xEpkbEymkvp+sD9tSWLlABzfwtY3Tx5txv3FgUNhhhC822y0eLK1N+6QPZToddTsmSh2rSr7Umrmc56UbRwL2b3bG1Ax8FYYCx6T0Zx/2OOEeyrT9PMVIgKiR7oLVCIyUza2W4DZHXzSUk95NZ95S/l/1kvucSn3UimFpacUFONB1XrPKU6frEj2UzJHSj9scr56+RCV+SJcnO59Is+bnxU4dXtqpky5EzVNeSpr/ANWOSG/nq1FfYMh1mmFKWoAKUSBsB2DsG6kk8KzbrlvyWtxSyNIjJI0UpAyCRuAA1AdQpNcr1ZbdG2vV6mnpLEdJU6tIyGZB3dtBHxBITGw9zGfxj6ssurafYB40KN09c7gu5TucOYQnUgHhx7TTSBW4hlOrihmK8NddNaQzprbOaTq25Z1Yx7+62Al1QV/9m3xFV6h4UytsGpMEaCNF+YUMygdzgpXw7H3I+uKElNdVILevZWaaGHw1GO764r3w1G2ZfXFB/N9Vc5vqpSWMDeYpOw/SFdF4i/2oUH812V7m+qlFjD4Yinf9YfjXhdoue36w/Gg/mgN1dDfUKUWL/haL631h+Ne+FInrfWH40H82Mt1e5vqpRYx+FIh9P2j8a8btDSMy4O9Q/Gg4oHCuhvXSixDKv7eRSwrM/wAmv2mqORKekq6ZOjnnoj76bCDnSgjXspR5cQnOpKE5UlCMqdSMq1SS/9k=" width="44" height="44" alt="家庭配额控制徽标" />
+            <svg class="auth-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria">
+              <defs>
+                <linearGradient id="logo-auth-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" class="logo-stop-body-top" />
+                  <stop offset="48%" class="logo-stop-body-mid" />
+                  <stop offset="100%" class="logo-stop-body-bot" />
+                </linearGradient>
+                <linearGradient id="logo-auth-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" class="logo-stop-well-top" />
+                  <stop offset="100%" class="logo-stop-well-bot" />
+                </linearGradient>
+                <linearGradient id="logo-auth-teal" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" class="logo-stop-arc-outer-a" />
+                  <stop offset="100%" class="logo-stop-arc-outer-b" />
+                </linearGradient>
+                <linearGradient id="logo-auth-silver" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" class="logo-stop-arc-inner-a" />
+                  <stop offset="100%" class="logo-stop-arc-inner-b" />
+                </linearGradient>
+                <linearGradient id="logo-auth-hub" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" class="logo-stop-hub-top" />
+                  <stop offset="100%" class="logo-stop-hub-bot" />
+                </linearGradient>
+              </defs>
+              <rect class="logo-housing" fill="url(#logo-auth-body)" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
+              <rect class="logo-chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
+              <circle class="logo-screw" cx="27" cy="27" r="1.8" />
+              <circle class="logo-screw" cx="101" cy="27" r="1.8" />
+              <circle class="logo-screw" cx="27" cy="101" r="1.8" />
+              <circle class="logo-screw" cx="101" cy="101" r="1.8" />
+              <circle class="logo-well" fill="url(#logo-auth-well)" cx="64" cy="64" r="39" stroke-width="1.2" />
+              <line class="logo-tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
+              <line class="logo-tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
+              <line class="logo-tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
+              <line class="logo-tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
+              <circle class="logo-groove" cx="64" cy="64" r="30" stroke-width="6.5" />
+              <circle stroke="url(#logo-auth-teal)" cx="64" cy="64" r="30" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="98 18 46 27" transform="rotate(-128 64 64)" />
+              <circle class="logo-groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
+              <circle stroke="url(#logo-auth-silver)" cx="64" cy="64" r="19.5" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="58 14 28 23" transform="rotate(42 64 64)" />
+              <circle class="logo-hub" fill="url(#logo-auth-hub)" cx="64" cy="64" r="8.8" stroke-width="1.6" />
+              <circle class="logo-hub-core" cx="64" cy="64" r="3.4" />
+            </svg>
             <div class="auth-card__titles">
               <h2 id="admin-auth-heading" class="auth-card__title" data-i18n="adminAuthTitle">零知识双密钥加密解锁</h2>
               <p class="auth-card__sub" data-i18n="adminAuthSub">家庭共享密钥 · 主号管理员密钥 · 部署令牌</p>
             </div>
+          </div>
+
+          <div id="auth-handoff-notice" class="alert-strip alert-strip--info is-hidden">
+            <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
+            <span data-i18n="handoffPendingHint">已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。</span>
           </div>
 
           <p class="panel__desc" data-i18n="adminAuthDesc">明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。</p>
@@ -161,17 +276,23 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <form id="form-family-key-login" class="auth-form" autocomplete="off">
             <label class="field">
               <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥（同家庭一致 · 仅本地派生）</span>
-              <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v1-… 家庭共享密钥" autocomplete="off" spellcheck="false" />
+              <div class="input-action-row">
+                <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v1-… 家庭共享密钥" autocomplete="off" spellcheck="false" />
+                <button id="btn-toggle-family-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
+              </div>
             </label>
-            <button type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockFamilyView">解锁成员实时视图</button>
+            <button id="btn-submit-family-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockFamilyView">解锁成员实时视图</button>
           </form>
 
           <form id="form-owner-key-login" class="auth-form is-hidden" autocomplete="off">
             <label class="field">
               <span class="field__label" data-i18n="ownerKeyLoginLabel">家庭主号管理员密钥（仅主号持有）</span>
-              <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
+              <div class="input-action-row">
+                <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
+                <button id="btn-toggle-owner-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
+              </div>
             </label>
-            <button type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockOwnerView">解锁主号管理员视图</button>
+            <button id="btn-submit-owner-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockOwnerView">解锁主号管理员视图</button>
           </form>
 
           <form id="form-admin-token" class="auth-form is-hidden" autocomplete="off">
@@ -182,12 +303,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <button id="btn-toggle-admin-token-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
-            <button type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockDashboard">解锁控制台</button>
+            <button id="btn-submit-admin-token" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockDashboard">解锁控制台</button>
           </form>
 
           <div class="auth-card__foot">
             <span class="meta-note" data-i18n="authDemoHint">想先浏览精密仪表台与离线交互？</span>
             <button id="btn-auth-open-demo" type="button" class="btn btn--secondary btn--sm" data-i18n="btnOpenDemo">打开离线演示</button>
+          </div>
+          <div class="win-guide-strip">
+            <span class="meta-note" data-i18n="winClientGuide">Windows 10/11 客户端插件：请解压官方 win-x64 发行包并以 PowerShell 运行 install.ps1（支持免编译安装与一键加入串）。</span>
           </div>
         </section>
 
@@ -210,25 +334,29 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <input id="boot-admin-nickname" type="text" class="input" data-i18n-placeholder="bootNickPlaceholder" placeholder="管理员（主账号）" maxlength="48" required />
               </label>
               <label class="field">
+                <span class="field__label" data-i18n="bootFamilyNameLabel">家庭组名称（可选 · 浏览器本地端到端加密）</span>
+                <input id="boot-family-name" type="text" class="input" data-i18n-placeholder="bootFamilyNamePlaceholder" placeholder="例如：家庭 AI 共享中心" maxlength="48" />
+              </label>
+              <label class="field">
                 <span class="field__label" data-i18n="bootPrivacyLabel">隐私模式</span>
                 <select id="boot-privacy-mode" class="input">
                   <option value="e2ee_strict" data-i18n="bootPrivacyStrict">严格端到端加密（推荐 · 加密模型明细与成员备注）</option>
-                  <option value="pseudonymous_standard" data-i18n="bootPrivacyStd">匿名哈希标准模式（适合小团队模型聚合统计）</option>
+                  <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">匿名哈希标准模式（Coming Soon · 暂未开放）</option>
                 </select>
               </label>
               <div class="field field--end">
-                <button type="submit" class="btn btn--primary" data-i18n="btnBootstrap">初始化家庭中心</button>
+                <button id="btn-submit-bootstrap" type="submit" class="btn btn--primary" data-i18n="btnBootstrap">初始化家庭中心</button>
               </div>
             </form>
           </div>
         </section>
 
-        <!-- Member Seat Claim Banner (for Family Key members to vote & chat with 1-person-1-vote identity) -->
+        <!-- Member Seat Claim Banner -->
         <section id="seat-claim-card" class="panel panel--accent is-hidden" aria-labelledby="seat-claim-heading">
           <div class="panel__head">
             <div class="panel__title-wrap">
-              <h2 id="seat-claim-heading" class="panel__title" data-i18n="seatClaimTitle">认领您的家庭席位（用于提额民主投票与 6 人群聊）</h2>
-              <p class="panel__desc" data-i18n="seatClaimDesc">普通查看家庭实时整体用量无需认领；参与过半同意提额投票或进入 6 人群聊前，请从 Antigravity 插件点击免密直达网站，或在下方选择席位并输入 6 位个人 PIN 码。</p>
+              <h2 id="seat-claim-heading" class="panel__title" data-i18n="seatClaimTitle">认领您的家庭席位（用于提额民主投票、排麦与 6 人群聊）</h2>
+              <p class="panel__desc" data-i18n="seatClaimDesc">普通查看家庭实时整体用量无需认领；参与投票、排麦或进入 6 人群聊前，请从 Antigravity 插件打开「免 PIN 认领直达链接」，或在下方选择席位并输入 6 位个人 PIN 码。</p>
             </div>
           </div>
           <div class="panel__body">
@@ -239,12 +367,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </label>
               <label class="field">
                 <span class="field__label" data-i18n="seatClaimPinLabel">6 位个人成员 PIN 码</span>
-                <input id="claim-seat-pin" type="password" inputmode="numeric" maxlength="6" class="input input--mono" placeholder="••••••" required />
+                <div class="input-action-row">
+                  <input id="claim-seat-pin" type="password" inputmode="numeric" maxlength="6" class="input input--mono" placeholder="••••••" required />
+                  <button id="btn-toggle-claim-pin-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
+                </div>
               </label>
               <div class="field field--end">
-                <button type="submit" class="btn btn--primary" data-i18n="btnClaimSeat">验证并绑定席位</button>
+                <button id="btn-submit-seat-claim" type="submit" class="btn btn--primary" data-i18n="btnClaimSeat">验证并绑定席位</button>
               </div>
             </form>
+            <p id="seat-claim-lockout-note" class="alert-strip is-hidden"></p>
           </div>
         </section>
 
@@ -260,10 +392,28 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <h1 id="buckets-heading" class="panel__title" data-i18n="bucketsTitle">Antigravity 双周期精密配额仪</h1>
                     <p class="panel__desc" data-i18n="bucketsDesc">仅追踪 Antigravity 额度（不含 Flow 积分），按 6 档多色标尺实时预警，绝不自动降档模型。</p>
                   </div>
-                  <span id="policy-rev-pill" class="pill pill--muted mono">策略版本 #1</span>
+                  <div class="btn-row">
+                    <span id="calibration-status-pill" class="pill pill--muted" data-i18n="calibPendingPill">池容量校准中</span>
+                    <span id="policy-rev-pill" class="pill pill--muted mono">策略版本 #1</span>
+                  </div>
                 </div>
                 <div class="panel__body">
+                  <div id="gemini-fallback-banner" class="alert-strip alert-strip--info is-hidden">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
+                    <span id="gemini-fallback-text" data-i18n="geminiFallbackTip">当前 Claude / GPT 共享池余量偏紧，而 Gemini 模型池余量充裕。常规问答可手动切换至 Gemini 池（仅温和建议，绝不自动降档）。</span>
+                  </div>
+
                   <div id="bucket-gauges" class="pool-stack"></div>
+
+                  <!-- Strictly Separate Paid AI Credits (Prompt Credits) Guardrail Panel -->
+                  <div id="prompt-credits-panel" class="credits-strip">
+                    <div class="credits-strip__left">
+                      <span class="credits-strip__k" data-i18n="promptCreditsTitle">付费 AI Credits（与基础套餐配额严格分列）</span>
+                      <span id="prompt-credits-detail" class="meta-note" data-i18n="promptCreditsStandby">等待桌面端上报 Prompt Credits 采样 · 建议在账号设置中保持 AI Credit Overages = Never</span>
+                    </div>
+                    <span id="prompt-credits-pill" class="pill pill--ok" data-i18n="promptCreditsGuardOk">防扣硬锁就绪</span>
+                  </div>
+
                   <div class="gauge-footnote">
                     <div class="legend-inline">
                       <span class="legend-item"><span class="swatch swatch--accent"></span><span data-i18n="gaugeLegendRemain">亮色刻度表示剩余可用</span></span>
@@ -281,7 +431,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <h2 id="recon-heading" class="panel__title" data-i18n="reconTitle">反拼车账实对账光学标尺</h2>
                     <p class="panel__desc" data-i18n="reconDesc">实时比对官方总消耗与已装插件家庭成员回传消耗之和，若出现偏差或零步数掉额立即标示斜纹告警段。</p>
                   </div>
-                  <span id="recon-status-pill" class="pill pill--ok" data-i18n="reconOkPill">账实一致</span>
+                  <div class="btn-row">
+                    <button id="btn-toggle-anon-view" type="button" class="btn btn--ghost btn--sm" aria-pressed="false" data-i18n="btnAnonView">匿名占比视图</button>
+                    <span id="recon-status-pill" class="pill pill--ok" data-i18n="reconOkPill">账实一致</span>
+                  </div>
                 </div>
                 <div class="panel__body">
                   <div id="recon-bars-host" class="stack-list"></div>
@@ -324,17 +477,68 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 </div>
               </article>
 
-              <!-- 180s Cooperative Anti-Collision Leases -->
+              <!-- 180s Cooperative Anti-Collision Leases & Slot Queue ("排麦 / 预约") -->
               <article class="panel lease-panel" aria-labelledby="leases-heading">
-                <div class="panel__head">
+                <div class="panel__head panel__head--compact">
                   <div class="panel__title-inline">
                     <span class="status-dot status-dot--L2" aria-hidden="true"></span>
-                    <h2 id="leases-heading" class="panel__title" data-i18n="leasesTitle">180 秒防撞车协同租约</h2>
+                    <h2 id="leases-heading" class="panel__title" data-i18n="leasesTitle">180 秒防撞车租约与排麦队列</h2>
                   </div>
-                  <span id="leases-count-pill" class="pill pill--ok">0 个活跃</span>
+                  <div class="btn-row">
+                    <span id="leases-count-pill" class="pill pill--ok">0 个活跃</span>
+                    <button id="btn-toggle-slot-form" type="button" class="btn btn--secondary btn--sm" data-i18n="btnSlotReserveToggle">+ 排麦预约</button>
+                  </div>
                 </div>
-                <div class="panel__body">
+                <div class="panel__body panel__body--compact stack-list">
                   <div id="leases-list" class="stack-list"></div>
+
+                  <form id="form-slot-reserve" class="stack-form subpanel is-hidden">
+                    <div class="inline-pair">
+                      <label class="field">
+                        <span class="field__label" data-i18n="slotBucketLabel">目标模型池</span>
+                        <select id="slot-bucket-select" class="input">
+                          <option value="3p-5h" data-i18n="bucketOpt3p5h">Claude / GPT 第三方模型 · 5小时限额</option>
+                          <option value="3p-weekly" data-i18n="bucketOpt3pWeekly">Claude / GPT 第三方模型 · 周限额（7天滚动）</option>
+                          <option value="gemini-5h" data-i18n="bucketOptGemini5h">Gemini 模型 · 5小时限额</option>
+                          <option value="gemini-weekly" data-i18n="bucketOptGeminiWeekly">Gemini 模型 · 周限额（7天滚动）</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="slotWorkloadLabel">任务类型</span>
+                        <select id="slot-workload-select" class="input">
+                          <option value="heavy_swarm" data-i18n="workloadHeavySwarm">多代理 /swarm 并发</option>
+                          <option value="heavy_goal" data-i18n="workloadHeavyGoal">长程 /goal 任务</option>
+                          <option value="interactive" data-i18n="workloadInteractive">交互对话</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="inline-pair">
+                      <label class="field">
+                        <span class="field__label" data-i18n="slotDurationLabel">预约时长</span>
+                        <select id="slot-duration-select" class="input">
+                          <option value="15" data-i18n="dur15m">15 分钟</option>
+                          <option value="30" selected data-i18n="dur30m">30 分钟</option>
+                          <option value="60" data-i18n="dur60m">60 分钟</option>
+                          <option value="120" data-i18n="dur120m">2 小时</option>
+                        </select>
+                      </label>
+                      <div class="field field--end">
+                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSlotReserveSubmit">加入排麦</button>
+                      </div>
+                    </div>
+                    <div class="btn-row btn-row--end">
+                      <button id="btn-slot-request-grace" type="button" class="btn btn--ghost btn--sm" data-i18n="btnSlotRequestGrace">发送温和交接宽限请求</button>
+                    </div>
+                  </form>
+
+                  <div id="slot-queue-wrap" class="slot-queue-wrap">
+                    <div class="slot-queue-head">
+                      <span class="meta-note" data-i18n="slotQueueSubhead">错峰排麦预约队列</span>
+                      <span id="slot-queue-count" class="pill pill--muted mono">0</span>
+                    </div>
+                    <div id="slot-queue-list" class="stack-list"></div>
+                  </div>
+
                   <div class="privacy-note-box">
                     <svg class="icon-sm privacy-note-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
                     <span data-i18n="leasesDesc">协议层自动隐去发起账号 ID 与启动时刻，仅提示成员错峰发起重型并发任务。</span>
@@ -342,24 +546,70 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 </div>
               </article>
 
-              <!-- 15-Minute One-Time Device Enrollment Code (Admin Only) -->
+              <!-- Device Enrollment Code & One-Click Join Package Bay (Admin Only) -->
               <article id="admin-enroll-wrap" class="panel" aria-labelledby="enroll-heading">
-                <div class="panel__head">
+                <div class="panel__head panel__head--compact">
                   <div class="panel__title-inline">
                     <svg class="icon icon--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-                    <h2 id="enroll-heading" class="panel__title" data-i18n="enrollTitle">15 分钟一次性设备绑定码</h2>
+                    <h2 id="enroll-heading" class="panel__title" data-i18n="enrollTitle">一次性设备绑定码与加入串</h2>
                   </div>
                 </div>
-                <div class="panel__body stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">服务端仅存 SHA-256 哈希。客户端通过 Ed25519 非对称公钥完成绑定，零共享密钥留存。</p>
-                  <div id="enroll-output" class="code-callout is-hidden">
-                    <code id="enroll-code-text" class="mono-code"></code>
-                    <div class="code-callout__meta">
-                      <span id="enroll-expiry-text"></span>
-                      <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制绑定码</button>
-                    </div>
+                <div class="panel__body panel__body--compact stack-list">
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">服务端仅存 SHA-256 哈希。支持生成 Windows 一键加入串与二维码（不含家庭口令）。</p>
+                  <div class="enroll-controls-grid">
+                    <label class="field">
+                      <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
+                      <select id="enroll-ttl-select" class="input">
+                        <option value="900" selected data-i18n="enrollTtl15m">15 分钟</option>
+                        <option value="3600" data-i18n="enrollTtl1h">1 小时</option>
+                        <option value="86400" data-i18n="enrollTtl24h">24 小时</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="enrollCountLabel">数量</span>
+                      <select id="enroll-count-select" class="input mono">
+                        <option value="1" selected>1</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                        <option value="4">4</option>
+                        <option value="5">5</option>
+                      </select>
+                    </label>
+                    <label class="field enroll-controls-grid__full">
+                      <span class="field__label" data-i18n="enrollBindSeatLabel">绑定目标席位（推荐 · 防止跨席位冒充）</span>
+                      <select id="enroll-bound-seat-select" class="input"></select>
+                    </label>
                   </div>
-                  <button id="btn-issue-enroll" type="button" class="btn btn--primary btn--block" data-i18n="btnIssueEnroll">生成 15 分钟绑定码</button>
+                  <button id="btn-issue-enroll" type="button" class="btn btn--primary btn--block" data-i18n="btnIssueEnroll">生成一次性绑定码与加入串</button>
+
+                  <div id="enroll-output" class="code-callout is-hidden">
+                    <div class="code-callout__meta">
+                      <span class="meta-note" data-i18n="enrollRawCodeLabel">绑定码</span>
+                      <span id="enroll-expiry-text" class="mono"></span>
+                    </div>
+                    <code id="enroll-code-text" class="mono-code"></code>
+                    <div id="enroll-batch-list" class="stack-list is-hidden"></div>
+                    <div class="btn-row">
+                      <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制绑定码</button>
+                      <button id="btn-copy-join-uri" type="button" class="btn btn--secondary btn--sm" data-i18n="btnCopyJoinUri">复制一键加入串</button>
+                    </div>
+                    <details class="advanced-epoch">
+                      <summary data-i18n="enrollJoinDetailSummary">查看一键加入串与二维码（不含口令）</summary>
+                      <div class="enroll-join-box">
+                        <label class="field">
+                          <span class="field__label" data-i18n="enrollApiHostLabel">Agent 同步接口地址 (AGENT_API_HOST)</span>
+                          <input id="enroll-api-endpoint" type="url" class="input input--mono" placeholder="https://agy-api.example.com" spellcheck="false" />
+                        </label>
+                        <code id="enroll-join-uri" class="mono-code"></code>
+                        <div id="enroll-qr-host" class="qr-host"></div>
+                      </div>
+                    </details>
+                  </div>
+
+                  <details id="enroll-history-details" class="advanced-epoch">
+                    <summary data-i18n="enrollActiveListSummary">查看未消费绑定码列表与撤销</summary>
+                    <div id="enroll-active-list" class="stack-list"></div>
+                  </details>
                 </div>
               </article>
             </div>
@@ -370,7 +620,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <div class="panel__head">
               <div class="panel__title-wrap">
                 <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">家庭 6 席位权限与插件装载矩阵</h2>
-                <p class="panel__desc" data-i18n="membersDesc">清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、保底弹性额度与当前整体用量。</p>
+                <p class="panel__desc" data-i18n="membersDesc">清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、4 窗口独立保底弹性策略与当前整体用量。</p>
               </div>
               <div class="btn-row">
                 <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图 · 可管理策略</span>
@@ -378,55 +628,117 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
             </div>
 
-            <form id="form-add-member" class="grid-form subpanel subpanel--inset is-hidden">
-              <label class="field">
-                <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID）</span>
-                <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
-              </label>
-              <label class="field">
-                <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
-                <input id="member-blind-id" type="text" class="input input--mono" data-i18n-placeholder="memberBlindIdPlaceholder" placeholder="解锁密钥箱后输入邮箱将自动填充" />
-              </label>
-              <label class="field">
-                <span class="field__label" data-i18n="memberNickLabel">成员昵称备注（本地端到端加密）</span>
-                <input id="member-nickname" type="text" class="input" data-i18n-placeholder="memberNickPlaceholder" placeholder="例如：林栖（后端开发）" maxlength="48" />
-              </label>
-              <label class="field">
-                <span class="field__label" data-i18n="memberPolicyLabel">访问授权策略</span>
-                <select id="member-access-policy" class="input">
-                  <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底配额 + 公共弹性共享池）</option>
-                  <option value="restricted" data-i18n="memberPolicyRestOpt">受限号位（0% 额度 · 原位拦截）</option>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field__label" data-i18n="memberRoleLabel">成员角色</span>
-                <select id="member-role" class="input">
-                  <option value="member" data-i18n="roleMemberOpt">普通成员 (Member)</option>
-                  <option value="admin" data-i18n="roleAdminOpt">管理员 (Admin)</option>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field__label" data-i18n="memberFloorBurstLabel">Claude / GPT 5小时保底比例 (%) / 含弹性上限 (%)</span>
-                <div class="inline-pair">
-                  <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" />
-                  <input id="member-burst-pct" type="number" min="0" max="100" value="50" class="input mono" />
+            <form id="form-add-member" class="stack-form subpanel subpanel--inset is-hidden">
+              <div class="member-form-head">
+                <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭成员席位与 4 窗口配额策略</strong>
+                <button id="btn-cancel-member-edit" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCancel">取消</button>
+              </div>
+              <div class="grid-form">
+                <label class="field">
+                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID）</span>
+                  <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
+                </label>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
+                  <input id="member-blind-id" type="text" class="input input--mono" data-i18n-placeholder="memberBlindIdPlaceholder" placeholder="解锁密钥箱后输入邮箱将自动填充" />
+                </label>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberNickLabel">成员昵称备注（本地端到端加密）</span>
+                  <input id="member-nickname" type="text" class="input" data-i18n-placeholder="memberNickPlaceholder" placeholder="例如：林栖（后端开发）" maxlength="48" />
+                </label>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberPolicyLabel">访问授权策略</span>
+                  <select id="member-access-policy" class="input">
+                    <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底配额 + 公共弹性共享池）</option>
+                    <option value="restricted" data-i18n="memberPolicyRestOpt">受限号位（0% 额度 · 原位拦截）</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberRoleLabel">成员角色</span>
+                  <select id="member-role" class="input">
+                    <option value="member" data-i18n="roleMemberOpt">普通成员 (Member)</option>
+                    <option value="admin" data-i18n="roleAdminOpt">管理员 (Admin)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberStatusLabel">席位生命周期状态</span>
+                  <select id="member-status" class="input">
+                    <option value="active" data-i18n="memberStatusActive">正常活跃 (Active)</option>
+                    <option value="paused" data-i18n="memberStatusPaused">暂时停用 (Paused)</option>
+                    <option value="expired" data-i18n="memberStatusExpired">已到期停用 (Expired)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberExpiresDateLabel">自动到期日（可选）</span>
+                  <input id="member-expires-date" type="date" class="input mono" />
+                </label>
+              </div>
+
+              <!-- All-4-Bucket Policy Configuration Matrix -->
+              <div id="member-4bucket-wrap" class="policy-4bucket-wrap">
+                <div class="policy-4bucket-head">
+                  <span class="field__label" data-i18n="member4BucketTitle">全 4 窗口独立保底比例 (%) / 弹性上限 (%)（约束：上限 >= 保底，全组保底总和 <= 100%）</span>
                 </div>
-              </label>
-              <div class="field field--end">
-                <button type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与策略</button>
+                <div class="policy-4bucket-grid">
+                  <div class="policy-bucket-card">
+                    <div class="policy-bucket-card__head">
+                      <span data-i18n="bucketShort3p5h">Claude / GPT 5小时</span>
+                      <span id="sum-3p-5h" class="pill pill--muted mono">0% / 100%</span>
+                    </div>
+                    <div class="inline-pair">
+                      <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Floor %" />
+                      <input id="member-burst-pct" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT 5h Cap %" />
+                    </div>
+                  </div>
+                  <div class="policy-bucket-card">
+                    <div class="policy-bucket-card__head">
+                      <span data-i18n="bucketShort3pWeekly">Claude / GPT 周限额</span>
+                      <span id="sum-3p-weekly" class="pill pill--muted mono">0% / 100%</span>
+                    </div>
+                    <div class="inline-pair">
+                      <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Floor %" />
+                      <input id="member-burst-3p-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT Weekly Cap %" />
+                    </div>
+                  </div>
+                  <div class="policy-bucket-card">
+                    <div class="policy-bucket-card__head">
+                      <span data-i18n="bucketShortGemini5h">Gemini 5小时</span>
+                      <span id="sum-gemini-5h" class="pill pill--muted mono">0% / 100%</span>
+                    </div>
+                    <div class="inline-pair">
+                      <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Floor %" />
+                      <input id="member-burst-gemini-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini 5h Cap %" />
+                    </div>
+                  </div>
+                  <div class="policy-bucket-card">
+                    <div class="policy-bucket-card__head">
+                      <span data-i18n="bucketShortGeminiWeekly">Gemini 周限额</span>
+                      <span id="sum-gemini-weekly" class="pill pill--muted mono">0% / 100%</span>
+                    </div>
+                    <div class="inline-pair">
+                      <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Floor %" />
+                      <input id="member-burst-gemini-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini Weekly Cap %" />
+                    </div>
+                  </div>
+                </div>
+                <p id="policy-validation-msg" class="alert-strip is-hidden"></p>
+              </div>
+
+              <div class="btn-row btn-row--end">
+                <button id="btn-save-member" type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与 4 窗口策略</button>
               </div>
             </form>
 
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table data-table--responsive">
                 <thead>
                   <tr>
                     <th data-i18n="thMember">席位成员（解密昵称 / 盲化 ID）</th>
-                    <th data-i18n="thRolePolicy">授权状态</th>
+                    <th data-i18n="thRolePolicy">授权与状态</th>
                     <th data-i18n="thPluginInstalled">插件装载状态</th>
                     <th data-i18n="thFloorBurst">保底额度与弹性上限</th>
                     <th data-i18n="thTodayUsage">当前整体用量（6 档色）</th>
-                    <th id="th-quick-tune" data-i18n="thQuickTune">快捷策略调优</th>
+                    <th id="th-quick-tune" data-i18n="thQuickTune">快捷管理操作</th>
                   </tr>
                 </thead>
                 <tbody id="members-tbody"></tbody>
@@ -439,7 +751,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
 
             <div id="admin-devices-wrap" class="devices-tray">
-              <h3 class="subhead" data-i18n="devicesSubhead">已注册 Ed25519 设备（零主机名 · 零公网 IP）</h3>
+              <h3 class="subhead" data-i18n="devicesSubhead">已注册 Ed25519 设备（零主机名 · 零公网 IP · 支持绑定与远程吊销）</h3>
               <div id="devices-list" class="chip-grid"></div>
             </div>
           </section>
@@ -451,16 +763,45 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <div class="panel__head">
                 <div class="panel__title-wrap">
                   <h2 id="grants-heading" class="panel__title" data-i18n="grantsTitle">单窗口临时提额民主表决</h2>
-                  <p class="panel__desc" data-i18n="grantsDesc">仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，到期自动恢复。</p>
+                  <p class="panel__desc" data-i18n="grantsDesc">仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，支持撤回与法定人数配置。</p>
                 </div>
-                <button id="btn-open-grant-form" type="button" class="btn btn--secondary btn--sm" data-i18n="btnNewGrant">+ 发起提额申请</button>
+                <div class="btn-row">
+                  <button id="btn-toggle-voting-settings" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnVotingSettings">投票规则</button>
+                  <button id="btn-open-grant-form" type="button" class="btn btn--secondary btn--sm" data-i18n="btnNewGrant">+ 发起提额申请</button>
+                </div>
               </div>
               <div class="panel__body">
+                <!-- Admin Voting Settings Subpanel -->
+                <form id="form-voting-settings" class="stack-form subpanel is-hidden">
+                  <div class="inline-pair">
+                    <label class="field">
+                      <span class="field__label" data-i18n="votingQuorumLabel">法定人数口径</span>
+                      <select id="voting-quorum-mode" class="input">
+                        <option value="all" data-i18n="quorumAll">全体授权成员 (all)</option>
+                        <option value="active_24h" data-i18n="quorumActive24h">近 24 小时活跃成员 (active_24h)</option>
+                        <option value="online" data-i18n="quorumOnline">当前在线成员 (online)</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="votingTtlLabel">默认投票超时</span>
+                      <select id="voting-ttl-minutes" class="input">
+                        <option value="15" data-i18n="dur15m">15 分钟</option>
+                        <option value="30" selected data-i18n="dur30m">30 分钟</option>
+                        <option value="60" data-i18n="dur60m">60 分钟</option>
+                        <option value="120" data-i18n="dur120m">2 小时</option>
+                        <option value="240" data-i18n="dur240m">4 小时</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="btn-row btn-row--end">
+                    <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveVotingSettings">保存投票规则</button>
+                  </div>
+                </form>
+
                 <form id="form-request-grant" class="stack-form subpanel is-hidden">
                   <label class="field">
-                    <span class="field__label" data-i18n="grantBlindIdLabel">成员盲化 ID（64 位十六进制）</span>
-                    <input id="grant-blind-id" type="text" list="grant-member-options" class="input input--mono" data-i18n-placeholder="grantBlindIdPlaceholder" placeholder="选择或粘贴 64 位盲化哈希 ID" required />
-                    <datalist id="grant-member-options"></datalist>
+                    <span class="field__label" data-i18n="grantMemberSelectLabel">申请提额的家庭席位</span>
+                    <select id="grant-blind-id" class="input" required></select>
                   </label>
                   <div class="inline-pair-wide">
                     <label class="field">
@@ -489,6 +830,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <span class="field__label" data-i18n="grantReasonLabel">用途说明（端到端加密 · 供授权成员投票参考）</span>
                     <input id="grant-reason-note" type="text" class="input" data-i18n-placeholder="grantReasonPlaceholder" placeholder="例如：正在收尾发版前全量回归测试" maxlength="120" />
                   </label>
+                  <p id="grant-vault-locked-warn" class="alert-strip is-hidden" data-i18n="grantVaultLockedWarn">密钥箱当前未解锁，用途说明无法本地加密，请先解锁密钥箱否则理由不会被附加。</p>
                   <div class="btn-row btn-row--end">
                     <button type="submit" class="btn btn--primary" data-i18n="btnSubmitGrant">提交提额申请</button>
                   </div>
@@ -504,13 +846,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <div class="panel__head">
                   <div class="panel__title-wrap">
                     <h2 id="chat-heading" class="panel__title" data-i18n="chatTitle">家庭 6 人端到端加密群聊</h2>
-                    <p class="panel__desc" data-i18n="chatDesc">房间独立 AES-256-GCM 子密钥本地加解密，网页与插件实时互通，支持一键分享当前配额快照。</p>
+                    <p class="panel__desc" data-i18n="chatDesc">房间独立 AES-256-GCM 密钥与成员 ECDH 封装，网页与桌面插件实时互通。</p>
                   </div>
                   <div class="btn-row">
                     <span class="pill pill--accent">
                       <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
                       <span data-i18n="chatE2eeBadge">E2EE 加密</span>
                     </span>
+                    <button id="btn-toggle-room-members" type="button" class="btn btn--ghost btn--sm" data-i18n="btnRoomMembers">群成员</button>
                     <button id="btn-toggle-new-room" type="button" class="btn btn--secondary btn--sm" data-i18n="btnNewChatRoom">+ 新建群聊</button>
                   </div>
                 </div>
@@ -532,6 +875,17 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </div>
                   </form>
 
+                  <div id="chat-room-members-panel" class="subpanel is-hidden">
+                    <div class="chat-room-members-head">
+                      <span id="chat-room-keyver-pill" class="pill pill--muted mono">v1</span>
+                      <div class="btn-row">
+                        <select id="chat-add-member-select" class="input input--sm"></select>
+                        <button id="btn-chat-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnChatAddMember">拉人进群</button>
+                      </div>
+                    </div>
+                    <div id="chat-active-members-chips" class="chip-grid"></div>
+                  </div>
+
                   <div class="chat-layout">
                     <aside class="chat-sidebar" aria-label="群聊房间" data-i18n-aria-label="chatRoomsAria">
                       <div id="chat-rooms-list" class="room-list"></div>
@@ -540,14 +894,252 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <div id="chat-messages-box" class="chat-messages" aria-live="polite"></div>
                       <form id="form-chat-send" class="chat-composer" autocomplete="off">
                         <input id="chat-msg-input" type="text" class="input" data-i18n-placeholder="chatMsgPlaceholder" placeholder="输入加密群聊消息（回车发送）…" maxlength="1000" />
+                        <span id="chat-char-counter" class="chat-char-counter mono">0/1000</span>
                         <button id="btn-chat-share-quota" type="button" class="btn btn--ghost btn--sm" data-i18n="btnChatShareQuota">发配额卡</button>
-                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnChatSend">发送</button>
+                        <button id="btn-chat-send" type="submit" class="btn btn--primary btn--sm" data-i18n="btnChatSend">发送</button>
                       </form>
                     </div>
                   </div>
                 </div>
               </article>
             </div>
+          </section>
+
+          <!-- HIGH PRIORITY: E2EE Family Lifecycle Ledger & Soft-Governance Module -->
+          <section id="sec-governance" class="panel section-anchor" aria-labelledby="governance-heading">
+            <div class="panel__head">
+              <div class="panel__title-wrap">
+                <h2 id="governance-heading" class="panel__title" data-i18n="govTitle">家庭生命周期台账、共享公约与软治理套件（全端到端加密）</h2>
+                <p class="panel__desc" data-i18n="govDesc">所有入组日、12 个月 Google Play 跨组冷却解锁日、分摊续费记录、家庭名称与公约均由家庭密钥本地 AES-256-GCM 加密，服务端永不可见明文。</p>
+              </div>
+              <div class="btn-row">
+                <button id="btn-edit-family-name" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnEditFamilyName">设置家庭组名</button>
+                <button id="btn-save-ledger-all" type="button" class="btn btn--primary btn--sm is-hidden" data-i18n="btnSaveLedger">加密保存台账</button>
+              </div>
+            </div>
+            <div class="panel__body stack-list">
+              <!-- Onboarding Pitfall Alert Card -->
+              <div class="pitfall-card" role="note">
+                <div class="pitfall-card__head">
+                  <svg class="icon icon--warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                  <strong data-i18n="pitfallTitle">入组与共享必读避坑提示（Google One 家庭组规则）</strong>
+                </div>
+                <ul class="pitfall-list">
+                  <li data-i18n="pitfallRule1">双独立 AI Pro 订阅加入同一家庭组可能不会叠加 Antigravity 共享池配额，入组前请确认避免重复付费。</li>
+                  <li data-i18n="pitfallRule2">退出家庭组受 Google Play 12 个月跨组冷却期限制（期间仅可重回原家庭组，无法加入其他新家庭组）。</li>
+                  <li data-i18n="pitfallRule3">仅限彼此信任的真实家庭成员，留意家庭付款方式边界；各成员 Gmail、Drive 与 AI 对话正文彼此严格隔离。</li>
+                </ul>
+              </div>
+
+              <div class="two-col-grid">
+                <!-- Left: Seat Lifecycle & Billing Ledger -->
+                <div class="subpanel subpanel--flush-mb stack-list">
+                  <div class="subpanel-head-row">
+                    <h3 class="subhead" data-i18n="ledgerCardTitle">席位生命周期与分摊续费台账（E2EE）</h3>
+                    <span id="ledger-status-pill" class="pill pill--muted" data-i18n="ledgerLockedPill">需解锁密钥箱</span>
+                  </div>
+
+                  <div id="ledger-billing-controls" class="inline-triple">
+                    <label class="field">
+                      <span class="field__label" data-i18n="ledgerCycleLabel">续费周期</span>
+                      <select id="ledger-billing-cycle" class="input">
+                        <option value="monthly" data-i18n="cycleMonthly">按月 (Monthly)</option>
+                        <option value="yearly" data-i18n="cycleYearly">按年 (Yearly)</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="ledgerCurrencyLabel">计价币种</span>
+                      <select id="ledger-default-currency" class="input mono">
+                        <option value="CNY">CNY (¥)</option>
+                        <option value="USD">USD ($)</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="ledgerRenewalDayLabel">每月续费日</span>
+                      <input id="ledger-renewal-day" type="number" min="1" max="31" value="1" class="input mono" />
+                    </label>
+                  </div>
+
+                  <div id="ledger-members-host" class="stack-list"></div>
+
+                  <div id="ledger-renewal-actions" class="renewal-notify-bar is-hidden">
+                    <span class="meta-note" data-i18n="renewalQuickSendLabel">一键向已配置外部推送发送零 PII 温和续费提醒：</span>
+                    <div class="btn-row">
+                      <button type="button" class="btn btn--ghost btn--sm" data-renewal-days="7" data-i18n="btnNotifyT7">T-7 提醒</button>
+                      <button type="button" class="btn btn--ghost btn--sm" data-renewal-days="3" data-i18n="btnNotifyT3">T-3 提醒</button>
+                      <button type="button" class="btn btn--secondary btn--sm" data-renewal-days="1" data-i18n="btnNotifyT1">T-1 提醒</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Right: Shared Family Covenant & Soft-Diplomacy Toolkit -->
+                <div class="stack-list">
+                  <div class="subpanel subpanel--flush-mb stack-list">
+                    <div class="subpanel-head-row">
+                      <h3 class="subhead" data-i18n="covenantCardTitle">家庭共享公约卡（E2EE · 全体成员可见）</h3>
+                      <div class="btn-row">
+                        <span id="covenant-overage-pill" class="pill pill--ok" data-i18n="overageNeverBadge">推荐 Overages = Never</span>
+                        <button id="btn-toggle-covenant-edit" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnEditCovenant">编辑公约</button>
+                      </div>
+                    </div>
+                    <ul id="covenant-rules-list" class="covenant-list"></ul>
+                    <p id="covenant-notes-display" class="meta-note"></p>
+                    <form id="form-covenant-edit" class="stack-form is-hidden">
+                      <label class="field">
+                        <span class="field__label" data-i18n="covenantRulesInputLabel">公约条款（每行一条）</span>
+                        <textarea id="covenant-rules-input" class="input textarea" rows="5"></textarea>
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="covenantOverageLabel">建议 AI Credit Overages 设置</span>
+                        <select id="covenant-overage-select" class="input">
+                          <option value="never" data-i18n="overageOptNever">Never（严格关闭付费积分超额扣费 · 推荐）</option>
+                          <option value="ask" data-i18n="overageOptAsk">Ask（超额前逐次确认）</option>
+                          <option value="custom" data-i18n="overageOptCustom">Custom（家庭自定义约定）</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="covenantQuietNoteLabel">夜间与错峰补充说明</span>
+                        <input id="covenant-quiet-input" type="text" class="input" maxlength="200" />
+                      </label>
+                      <div class="btn-row btn-row--end">
+                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveCovenant">加密保存公约</button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <!-- Private-First, Group-Second Soft-Diplomacy Generator -->
+                  <div class="subpanel subpanel--flush-mb stack-list">
+                    <div class="subpanel-head-row">
+                      <h3 class="subhead" data-i18n="diplomacyTitle">「先私后群」软治理温和话术生成器</h3>
+                      <span id="diplomacy-scope-pill" class="pill pill--accent" data-i18n="scopePrivateFirst">优先私信沟通</span>
+                    </div>
+                    <label class="field">
+                      <span class="field__label" data-i18n="diplomacyScenarioLabel">选择提醒场景（零指责 · 纯数据中性措辞）</span>
+                      <select id="diplomacy-scenario-select" class="input">
+                        <option value="personal_budget_nudge" data-i18n="scenBudgetNudge">个人配额节奏温和私信</option>
+                        <option value="renewal_reminder" data-i18n="scenRenewal">共享订阅续费温和提醒</option>
+                        <option value="pool_threshold_group_broadcast" data-i18n="scenPoolBroadcast">群内中性水位同步播报</option>
+                        <option value="pre_removal_cooldown_warning" data-i18n="scenCooldown">席位调整前 12 个月冷却确认</option>
+                        <option value="concurrency_handover" data-i18n="scenHandover">错峰排麦温和交接请求</option>
+                      </select>
+                    </label>
+                    <textarea id="diplomacy-preview" class="input textarea" rows="3" readonly></textarea>
+                    <div class="btn-row btn-row--end">
+                      <button id="btn-diplomacy-copy" type="button" class="btn btn--secondary btn--sm" data-i18n="btnCopyDiplomacy">复制温和话术</button>
+                      <button id="btn-diplomacy-send-chat" type="button" class="btn btn--ghost btn--sm" data-i18n="btnSendToChat">发至当前群聊</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Zero-PII External Notifications (Generic + Telegram ONLY) & Browser DND -->
+          <section id="sec-notify" class="two-col-grid section-anchor" aria-labelledby="notify-heading">
+            <article id="admin-webhooks-card" class="panel" aria-labelledby="notify-heading">
+              <div class="panel__head">
+                <div class="panel__title-wrap">
+                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Generic Webhook & Telegram）</h2>
+                  <p class="panel__desc" data-i18n="whDesc">离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。</p>
+                </div>
+                <button id="btn-toggle-wh-form" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnAddWebhook">+ 添加推送渠道</button>
+              </div>
+              <div class="panel__body stack-list">
+                <div class="privacy-note-box privacy-note-box--flush">
+                  <svg class="icon-sm privacy-note-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+                  <span data-i18n="whZeroPiiNote">严格零 PII 载荷保证：外发仅包含事件枚举、剩余百分比、重置时间戳与控制台根域名；严禁携带邮箱、昵称、Prompt、代码、IP 或群聊原文。目标 URL 强制 HTTPS 与防内网 SSRF 校验。</span>
+                </div>
+
+                <form id="form-webhook" class="stack-form subpanel is-hidden">
+                  <div class="inline-pair">
+                    <label class="field">
+                      <span class="field__label" data-i18n="whChannelLabel">推送渠道类型</span>
+                      <select id="wh-channel-type" class="input">
+                        <option value="generic" data-i18n="whChanGeneric">Generic Webhook (HTTPS JSON)</option>
+                        <option value="telegram" data-i18n="whChanTelegram">Telegram Bot</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="whLabelField">渠道备注名</span>
+                      <input id="wh-label" type="text" class="input" data-i18n-placeholder="whLabelPlaceholder" placeholder="例如：家庭通知群 Bot" maxlength="64" required />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span class="field__label" data-i18n="whUrlLabel">HTTPS 目标地址</span>
+                    <input id="wh-target-url" type="url" class="input input--mono" data-i18n-placeholder="whUrlPlaceholder" placeholder="https://example.com/webhook 或 https://api.telegram.org/bot.../sendMessage" required spellcheck="false" />
+                  </label>
+                  <div class="inline-pair">
+                    <label class="field">
+                      <span id="wh-secret-label" class="field__label" data-i18n="whSecretLabel">签名密钥 / Telegram Chat ID（可选）</span>
+                      <div class="input-action-row">
+                        <input id="wh-secret-token" type="password" class="input input--mono" data-i18n-placeholder="whSecretPlaceholder" placeholder="HMAC Secret 或 Telegram 群组 chat_id" autocomplete="off" spellcheck="false" />
+                        <button id="btn-toggle-wh-secret-vis" type="button" class="btn btn--ghost btn--sm" data-i18n="btnShow">显示</button>
+                      </div>
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="whCooldownLabel">防刷屏冷却 (秒, 30-86400)</span>
+                      <input id="wh-cooldown-sec" type="number" min="30" max="86400" value="300" class="input mono" required />
+                    </label>
+                  </div>
+                  <div class="field">
+                    <span class="field__label" data-i18n="whEventsLabel">订阅零 PII 事件</span>
+                    <div class="chip-grid" id="wh-events-checkboxes">
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="grant_created" checked /><span data-i18n="whEvGrantCreated">提额新投票</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="grant_decided" checked /><span data-i18n="whEvGrantDecided">投票结果</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="pool_threshold" checked /><span data-i18n="whEvPoolThreshold">水位阈值预警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="reconciliation_alert" checked /><span data-i18n="whEvReconAlert">账实差额告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="quota_reset" checked /><span data-i18n="whEvQuotaReset">配额重置回血</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="prompt_credits_drop" checked /><span data-i18n="whEvCreditsDrop">付费积分异常下降</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="slot_queue_ready" checked /><span data-i18n="whEvSlotReady">排麦就绪提醒</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
+                    </div>
+                  </div>
+                  <div class="btn-row btn-row--end">
+                    <button id="btn-cancel-wh-edit" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCancel">取消</button>
+                    <button id="btn-save-webhook" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveWebhook">保存推送渠道</button>
+                  </div>
+                </form>
+
+                <div id="webhooks-list" class="stack-list"></div>
+              </div>
+            </article>
+
+            <!-- Local Browser Notification & DND Quiet Hours -->
+            <article id="browser-notify-card" class="panel" aria-labelledby="browser-notify-heading">
+              <div class="panel__head">
+                <div class="panel__title-wrap">
+                  <h2 id="browser-notify-heading" class="panel__title" data-i18n="browserNotifyTitle">浏览器桌面提醒与本地免打扰 (DND)</h2>
+                  <p class="panel__desc" data-i18n="browserNotifyDesc">挂在后台标签页时，通过浏览器原生 Notification API 低打扰推送新投票、排麦到号与群聊未读提醒。</p>
+                </div>
+                <span id="browser-notify-pill" class="pill pill--muted" data-i18n="notifyOffPill">未开启</span>
+              </div>
+              <div class="panel__body stack-list">
+                <div class="list-item">
+                  <span data-i18n="browserNotifySwitchDesc">允许本机浏览器弹出非抢占系统提醒</span>
+                  <button id="btn-toggle-browser-notify" type="button" class="btn btn--secondary btn--sm" data-i18n="btnEnableBrowserNotify">开启桌面提醒</button>
+                </div>
+                <div class="subpanel subpanel--flush-mb stack-list">
+                  <div class="subpanel-head-row">
+                    <label class="device-chip">
+                      <input id="dnd-enabled" type="checkbox" />
+                      <span data-i18n="dndEnableLabel">启用本地免打扰时段 (Quiet Hours)</span>
+                    </label>
+                    <button id="btn-focus-mute-1h" type="button" class="btn btn--ghost btn--sm" data-i18n="btnFocusMute1h">专注静音 1 小时</button>
+                  </div>
+                  <div class="inline-pair">
+                    <label class="field">
+                      <span class="field__label" data-i18n="dndStartLabel">开始时间</span>
+                      <input id="dnd-start" type="time" value="23:00" class="input mono" />
+                    </label>
+                    <label class="field">
+                      <span class="field__label" data-i18n="dndEndLabel">结束时间</span>
+                      <input id="dnd-end" type="time" value="08:00" class="input mono" />
+                    </label>
+                  </div>
+                  <span id="dnd-status-note" class="meta-note"></span>
+                </div>
+              </div>
+            </article>
           </section>
 
           <!-- Owner-Only Insights Section -->
@@ -558,7 +1150,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
               </div>
               <h2 id="owner-locked-heading" class="owner-locked__title" data-i18n="ownerLockedTitle">主号专属洞察已加密隔离</h2>
-              <p class="owner-locked__desc" data-i18n="ownerLockedDesc">基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势或分页对账明细。</p>
+              <p class="owner-locked__desc" data-i18n="ownerLockedDesc">基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势、价目表管理或分页对账明细。</p>
               <span class="pill pill--muted mono">ECDH P-256 · Zero-Knowledge Isolation</span>
             </article>
 
@@ -568,7 +1160,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <div class="panel__head">
                   <div class="panel__title-wrap">
                     <h2 id="models-heading" class="panel__title" data-i18n="modelsTitle">主号专属：各账号模型分布与用量汇总</h2>
-                    <p class="panel__desc" data-i18n="modelsDesc">使用主号 ECDH P-256 公钥独立封包，仅主号密钥可解密；仅汇总模型与用量，严禁采集对话内容。</p>
+                    <p class="panel__desc" data-i18n="modelsDesc">使用主号 ECDH P-256 公钥独立封包（支持多设备合并聚合），仅主号密钥可解密；严禁采集对话内容。</p>
                   </div>
                   <div class="legend-inline">
                     <span class="legend-item"><span class="swatch swatch--gem"></span><span data-i18n="poolShortGemini">Gemini</span></span>
@@ -594,20 +1186,36 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </article>
             </section>
 
-            <!-- Owner-Only Paginated Audited Usage Events Table (LIMIT 25) -->
+            <!-- Owner-Only Paginated Audited Usage Events Table (True Cursor Pagination + Filters + CSV/JSON Export) -->
             <section id="owner-events-section" class="panel" aria-labelledby="events-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="events-heading" class="panel__title" data-i18n="eventsTitle">主号对账明细（按需分页 LIMIT 25）</h2>
-                  <p class="panel__desc" data-i18n="eventsDesc">仅主号管理员可按需调阅对账，普通家庭成员严格隔离不可访问。</p>
+                  <h2 id="events-heading" class="panel__title" data-i18n="eventsTitle">主号对账明细（游标真分页 · 筛选与解密导出）</h2>
+                  <p class="panel__desc" data-i18n="eventsDesc">仅主号管理员可按需调阅对账并本地解密导出 UTF-8 BOM CSV 或 JSON，时间已转为本机时区（悬停显示 UTC）。</p>
                 </div>
-                <button id="btn-load-events" type="button" class="btn btn--secondary btn--sm" data-i18n="btnLoadEvents">加载最近 25 条事件</button>
+                <div class="btn-row">
+                  <button id="btn-export-events-csv" type="button" class="btn btn--ghost btn--sm" data-i18n="btnExportCsv">导出 CSV</button>
+                  <button id="btn-export-events-json" type="button" class="btn btn--ghost btn--sm" data-i18n="btnExportJson">导出 JSON</button>
+                  <button id="btn-load-events" type="button" class="btn btn--secondary btn--sm" data-i18n="btnLoadEvents">查询事件明细</button>
+                </div>
+              </div>
+              <div class="filter-bar">
+                <select id="ev-filter-member" class="input input--sm" aria-label="按成员筛选" data-i18n-aria-label="evFilterMemberAria"></select>
+                <select id="ev-filter-bucket" class="input input--sm" aria-label="按模型池筛选" data-i18n-aria-label="evFilterBucketAria">
+                  <option value="" data-i18n="filterAllBuckets">全部模型窗口</option>
+                  <option value="3p-5h" data-i18n="bucketShort3p5h">Claude / GPT 5小时</option>
+                  <option value="3p-weekly" data-i18n="bucketShort3pWeekly">Claude / GPT 周限额</option>
+                  <option value="gemini-5h" data-i18n="bucketShortGemini5h">Gemini 5小时</option>
+                  <option value="gemini-weekly" data-i18n="bucketShortGeminiWeekly">Gemini 周限额</option>
+                </select>
+                <input id="ev-filter-from" type="date" class="input input--sm mono" aria-label="开始日期" data-i18n-aria-label="evFilterFromAria" />
+                <input id="ev-filter-to" type="date" class="input input--sm mono" aria-label="结束日期" data-i18n-aria-label="evFilterToAria" />
               </div>
               <div class="table-wrap">
-                <table class="data-table">
+                <table class="data-table data-table--responsive">
                   <thead>
                     <tr>
-                      <th data-i18n="thEvTime">发生时间（分钟级）</th>
+                      <th data-i18n="thEvTime">发生时间（本机时区）</th>
                       <th data-i18n="thEvMember">归属成员</th>
                       <th data-i18n="thEvBucket">模型与限额窗口</th>
                       <th data-i18n="thEvTokensCost">Token / 等效消耗</th>
@@ -617,16 +1225,119 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <tbody id="events-tbody"></tbody>
                 </table>
               </div>
+              <div class="pagination-bar">
+                <button id="btn-events-prev" type="button" class="btn btn--ghost btn--sm" disabled data-i18n="btnPrevPage">上一页</button>
+                <span id="events-page-label" class="meta-note mono">Page 1</span>
+                <button id="btn-events-next" type="button" class="btn btn--ghost btn--sm" disabled data-i18n="btnNextPage">下一页</button>
+              </div>
+            </section>
+
+            <!-- Owner-Only Dynamic Price Catalog & Zero-PII Admin Audit Log -->
+            <section id="owner-ops-section" class="two-col-grid is-hidden">
+              <!-- Dynamic Price Catalog & Calibration -->
+              <article id="price-catalog-card" class="panel" aria-labelledby="price-catalog-heading">
+                <div class="panel__head">
+                  <div class="panel__title-wrap">
+                    <h2 id="price-catalog-heading" class="panel__title" data-i18n="priceTitle">动态模型价目表与池容量校准</h2>
+                    <p class="panel__desc" data-i18n="priceDesc">服务端版本化下发至各端自动平账；滚动中位数校准达 6 样本后自动标记已校准。</p>
+                  </div>
+                  <div class="btn-row">
+                    <span id="price-catalog-version-pill" class="pill pill--muted mono">v1</span>
+                    <button id="btn-toggle-price-edit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddPrice">+ 维护价格</button>
+                  </div>
+                </div>
+                <div class="panel__body stack-list">
+                  <div id="pool-calibrations-host" class="chip-grid"></div>
+                  <form id="form-price-entry" class="stack-form subpanel is-hidden">
+                    <div class="inline-pair">
+                      <label class="field">
+                        <span class="field__label" data-i18n="priceModelLabel">模型标识 (Pattern)</span>
+                        <input id="price-model-pattern" type="text" class="input input--mono" placeholder="claude-opus-5-5" required />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="priceGroupLabel">所属配额池</span>
+                        <select id="price-bucket-group" class="input">
+                          <option value="3p" data-i18n="poolShort3p">Claude / GPT</option>
+                          <option value="gemini" data-i18n="poolShortGemini">Gemini</option>
+                          <option value="argon" data-i18n="poolTitleArgon">前沿实验模型</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="inline-quad">
+                      <label class="field">
+                        <span class="field__label" data-i18n="priceInLabel">输入 ($/1M)</span>
+                        <input id="price-in-per-m" type="number" step="0.01" min="0" value="4" class="input mono" required />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="priceOutLabel">输出 ($/1M)</span>
+                        <input id="price-out-per-m" type="number" step="0.01" min="0" value="20" class="input mono" required />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="priceCrLabel">缓存读 ($/1M)</span>
+                        <input id="price-cr-per-m" type="number" step="0.01" min="0" value="0.4" class="input mono" required />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="priceCwLabel">缓存写 ($/1M)</span>
+                        <input id="price-cw-per-m" type="number" step="0.01" min="0" value="5" class="input mono" required />
+                      </label>
+                    </div>
+                    <div class="btn-row btn-row--end">
+                      <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSavePrice">保存并递增价目版本</button>
+                    </div>
+                  </form>
+                  <div class="table-wrap table-wrap--compact">
+                    <table class="data-table data-table--dense">
+                      <thead>
+                        <tr>
+                          <th data-i18n="thPriceModel">模型</th>
+                          <th data-i18n="thPriceGroup">池</th>
+                          <th data-i18n="thPriceRates">入 / 出 / 缓读 ($/1M)</th>
+                        </tr>
+                      </thead>
+                      <tbody id="price-catalog-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </article>
+
+              <!-- Zero-PII Admin Audit Log -->
+              <article id="audit-log-card" class="panel" aria-labelledby="audit-log-heading">
+                <div class="panel__head">
+                  <div class="panel__title-wrap">
+                    <h2 id="audit-log-heading" class="panel__title" data-i18n="auditTitle">零 PII 管理员治理审计日志</h2>
+                    <p class="panel__desc" data-i18n="auditDesc">记录成员变更、策略修改、设备吊销、密钥轮换与 PIN 锁定事件（仅枚举与盲化 ID）。</p>
+                  </div>
+                  <button id="btn-load-audit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRefreshAudit">刷新审计</button>
+                </div>
+                <div class="table-wrap table-wrap--compact">
+                  <table class="data-table data-table--dense">
+                    <thead>
+                      <tr>
+                        <th data-i18n="thAuditTime">时间（本机）</th>
+                        <th data-i18n="thAuditAction">操作事件</th>
+                        <th data-i18n="thAuditActor">执行席位</th>
+                        <th data-i18n="thAuditRev">版本</th>
+                      </tr>
+                    </thead>
+                    <tbody id="audit-tbody"></tbody>
+                  </table>
+                </div>
+                <div class="pagination-bar">
+                  <button id="btn-audit-prev" type="button" class="btn btn--ghost btn--sm" disabled data-i18n="btnPrevPage">上一页</button>
+                  <span id="audit-page-label" class="meta-note mono">Page 1</span>
+                  <button id="btn-audit-next" type="button" class="btn btn--ghost btn--sm" disabled data-i18n="btnNextPage">下一页</button>
+                </div>
+              </article>
             </section>
           </div>
         </div>
 
-        <!-- Collapsible Zero-Knowledge E2EE Keyring & Dual-Key Provisioning Panel -->
+        <!-- Collapsible Zero-Knowledge E2EE Keyring & Dual-Key Provisioning / Rotation Panel -->
         <section id="sec-keyring" class="panel keyring-panel section-anchor" aria-labelledby="keyring-heading">
           <button id="btn-toggle-keyring" type="button" class="keyring-trigger" aria-expanded="false" aria-controls="keyring-body">
             <span class="keyring-trigger__left">
               <svg class="icon icon--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-              <span id="keyring-heading" class="panel__title" data-i18n="keyringTitle">本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 15 分钟自动锁）</span>
+              <span id="keyring-heading" class="panel__title" data-i18n="keyringTitle">本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 可配自动锁）</span>
             </span>
             <span class="keyring-trigger__right">
               <span id="keyring-state-chip" class="pill pill--warn">未解锁</span>
@@ -639,6 +1350,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <div class="keyring-intro">
               <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">PBKDF2-HMAC-SHA256（600,000 次迭代）→ HKDF-SHA256 → AES-256-GCM 与 ECDH P-256 非对称信封。明文密钥永不离开浏览器内存。</p>
               <div class="btn-row">
+                <label class="autolock-select-wrap">
+                  <span class="meta-note" data-i18n="autoLockLabel">自动锁定</span>
+                  <select id="vault-autolock-select" class="input input--sm mono">
+                    <option value="15" selected>15m</option>
+                    <option value="30">30m</option>
+                    <option value="60">60m</option>
+                  </select>
+                </label>
                 <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">生成全新 256 位口令</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
                 <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并擦除内存</button>
@@ -660,23 +1379,64 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
             </form>
 
-            <!-- Admin-Only Dual-Key Provisioning Panel -->
-            <div id="v2-keys-setup-panel" class="subpanel is-hidden">
-              <h3 class="subhead" data-i18n="dualKeySetupTitle">主号双密钥初始化 / 轮换（ECDH P-256 非对称模型隔离）</h3>
-              <p class="panel__desc" data-i18n="dualKeySetupDesc">一键生成家庭共享密钥与主号管理员密钥。服务端仅保存加盐校验哈希与公钥，零明文密钥落库。</p>
+            <!-- Member ECDH Public Key Bar (for private room per-member key wraps) -->
+            <div id="member-ecdh-bar" class="list-item is-hidden">
+              <div>
+                <strong data-i18n="memberEcdhTitle">私有群聊 ECDH P-256 成员公钥</strong>
+                <p class="meta-note" data-i18n="memberEcdhDesc">注册本席位非对称公钥后，私有子群可按成员独立封装房间密钥，踢人轮换后前成员无法解密新消息。</p>
+              </div>
+              <button id="btn-register-member-ecdh" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRegisterMemberEcdh">生成并登记公钥</button>
+            </div>
+
+            <!-- Admin-Only Dual-Key Provisioning, Rotation, Owner Transfer & Session Revocation Panel -->
+            <div id="v2-keys-setup-panel" class="subpanel is-hidden stack-list">
+              <div>
+                <h3 class="subhead" data-i18n="dualKeySetupTitle">主号双密钥初始化 / 安全轮换向导（ECDH P-256 非对称模型隔离）</h3>
+                <p class="panel__desc" data-i18n="dualKeySetupDesc">一键生成家庭共享密钥与主号管理员密钥。轮换将记录密钥版本并立即注销全体网页会话，操作前会强制弹出离线备份卡。</p>
+              </div>
               <div class="grid-form">
                 <label class="field">
                   <span class="field__label" data-i18n="dualKeyFamilyOutLabel">家庭共享密钥（发给家庭成员）</span>
-                  <input id="v2-setup-family-key" type="text" class="input input--mono" readonly />
+                  <div class="input-action-row">
+                    <input id="v2-setup-family-key" type="text" class="input input--mono" readonly />
+                    <button id="btn-copy-v2-fam" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyShort">复制</button>
+                  </div>
                 </label>
                 <label class="field">
                   <span class="field__label" data-i18n="dualKeyOwnerOutLabel">主号管理员密钥（仅主号私存）</span>
-                  <input id="v2-setup-owner-key" type="text" class="input input--mono" readonly />
+                  <div class="input-action-row">
+                    <input id="v2-setup-owner-key" type="text" class="input input--mono" readonly />
+                    <button id="btn-copy-v2-own" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyShort">复制</button>
+                  </div>
                 </label>
                 <div class="field field--end">
                   <div class="btn-row">
                     <button id="btn-gen-dual-keys" type="button" class="btn btn--secondary" data-i18n="btnGenDualKeys">生成一对新密钥</button>
-                    <button id="btn-save-dual-keys" type="button" class="btn btn--primary" data-i18n="btnSaveDualKeys">加密写入并生效</button>
+                    <button id="btn-save-dual-keys" type="button" class="btn btn--primary" data-i18n="btnSaveDualKeys">初始化 / 轮换并生效</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="key-versions-wrap" class="stack-list is-hidden">
+                <span class="field__label" data-i18n="keyVersionsTitle">密钥版本记录</span>
+                <div id="key-versions-list" class="chip-grid"></div>
+              </div>
+
+              <div class="two-col-grid admin-sec-grid">
+                <form id="form-owner-transfer" class="subpanel subpanel--flush-mb stack-form">
+                  <h4 class="subhead" data-i18n="ownerTransferTitle">两步移交主号所有权</h4>
+                  <p class="meta-note" data-i18n="ownerTransferDesc">将主号所有权移交给另一位处于活跃已授权状态的成员席位（目标席位将自动升为管理员）。</p>
+                  <div class="input-action-row">
+                    <select id="owner-transfer-select" class="input"></select>
+                    <button id="btn-owner-transfer" type="submit" class="btn btn--danger btn--sm" data-i18n="btnTransferOwner">移交主号</button>
+                  </div>
+                </form>
+
+                <div class="subpanel subpanel--flush-mb stack-form">
+                  <h4 class="subhead" data-i18n="sessionsRevokeTitle">网页会话应急安全管理</h4>
+                  <p class="meta-note" data-i18n="sessionsRevokeDesc">当成员设备丢失或移除席位后，可一键使全体已认领的网页会话与未消费直达令牌立即失效。</p>
+                  <div class="btn-row">
+                    <button id="btn-revoke-all-sessions" type="button" class="btn btn--danger btn--sm" data-i18n="btnRevokeAllSessions">注销全体网页会话</button>
                   </div>
                 </div>
               </div>
@@ -686,8 +1446,20 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.3.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.4.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
       </footer>
+    </div>
+  </div>
+
+  <!-- Accessible Zero-Inline In-App Modal System (Confirm / PIN / 12m Cooldown / Mandatory Backup) -->
+  <div id="app-modal-backdrop" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
+    <div class="modal-card">
+      <div class="modal-card__head">
+        <h3 id="app-modal-title" class="panel__title"></h3>
+        <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="Close" data-i18n-aria-label="btnClose">×</button>
+      </div>
+      <div id="app-modal-body" class="modal-card__body stack-list"></div>
+      <div id="app-modal-foot" class="modal-card__foot btn-row btn-row--end"></div>
     </div>
   </div>
 </body>
@@ -695,7 +1467,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 `;
 
 export const DASHBOARD_CSS = `/* ==========================================================================
-   agy-family-control v2.0 · Direction 1: Slate Instrument (精密光学仪器)
+   agy-family-control v0.4.0 · Direction 1: Slate Instrument (精密光学仪器)
    Strict zero-inline CSP stylesheet (/app.css) · Dark default + Light theme
    ========================================================================== */
 
@@ -739,6 +1511,9 @@ html[data-theme="dark"] {
   --alert-ink: #FED7AA;
   --alert-bg: rgba(249, 115, 22, 0.1);
   --alert-border: rgba(249, 115, 22, 0.38);
+  --info-ink: #7DD3FC;
+  --info-bg: rgba(14, 165, 233, 0.12);
+  --info-border: rgba(14, 165, 233, 0.36);
 
   --tier-l1: #10B981;
   --tier-l2: #0EA5E9;
@@ -753,6 +1528,27 @@ html[data-theme="dark"] {
   --tier-l4-ink: #FB923C;
   --tier-l5-ink: #F87171;
   --tier-l6-ink: #FDA4AF;
+
+  /* CNC Titanium Inline SVG Emblem Tokens (Dark) */
+  --logo-body-top: #323946;
+  --logo-body-mid: #1D222B;
+  --logo-body-bot: #11151B;
+  --logo-bevel-outer: #525D70;
+  --logo-bevel-inner: rgba(238, 241, 246, 0.18);
+  --logo-well-top: #0B0E13;
+  --logo-well-bot: #171C24;
+  --logo-well-rim: rgba(255, 255, 255, 0.12);
+  --logo-groove: rgba(203, 213, 225, 0.12);
+  --logo-tick: rgba(203, 213, 225, 0.34);
+  --logo-arc-outer-a: #2DD4BF;
+  --logo-arc-outer-b: #0D9488;
+  --logo-arc-inner-a: #E2E8F0;
+  --logo-arc-inner-b: #94A3B8;
+  --logo-hub-ring: #64748B;
+  --logo-hub-top: #E2E8F0;
+  --logo-hub-bot: #475569;
+  --logo-hub-dot: #2DD4BF;
+  --logo-screw: rgba(203, 213, 225, 0.28);
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
   --shadow-auth: 0 22px 48px rgba(0, 0, 0, 0.48);
@@ -803,6 +1599,9 @@ html[data-theme="light"] {
   --alert-ink: #9A3412;
   --alert-bg: rgba(234, 88, 12, 0.09);
   --alert-border: rgba(234, 88, 12, 0.34);
+  --info-ink: #0369A1;
+  --info-bg: rgba(2, 132, 199, 0.09);
+  --info-border: rgba(2, 132, 199, 0.3);
 
   --tier-l1: #059669;
   --tier-l2: #0284C7;
@@ -817,6 +1616,27 @@ html[data-theme="light"] {
   --tier-l4-ink: #C2410C;
   --tier-l5-ink: #B91C1C;
   --tier-l6-ink: #9F1239;
+
+  /* CNC Titanium Inline SVG Emblem Tokens (Light) */
+  --logo-body-top: #F1F5F9;
+  --logo-body-mid: #DDE3EC;
+  --logo-body-bot: #C5CEDB;
+  --logo-bevel-outer: #64748B;
+  --logo-bevel-inner: rgba(255, 255, 255, 0.85);
+  --logo-well-top: #D4DCE7;
+  --logo-well-bot: #E7ECF3;
+  --logo-well-rim: rgba(15, 23, 42, 0.16);
+  --logo-groove: rgba(15, 23, 42, 0.14);
+  --logo-tick: rgba(15, 23, 42, 0.34);
+  --logo-arc-outer-a: #0D9488;
+  --logo-arc-outer-b: #14B8A6;
+  --logo-arc-inner-a: #334155;
+  --logo-arc-inner-b: #64748B;
+  --logo-hub-ring: #475569;
+  --logo-hub-top: #F8FAFC;
+  --logo-hub-bot: #94A3B8;
+  --logo-hub-dot: #0D9488;
+  --logo-screw: rgba(51, 65, 85, 0.32);
 
   --shadow-card: 0 1px 3px rgba(17, 21, 28, 0.05);
   --shadow-auth: 0 14px 36px rgba(17, 21, 28, 0.09);
@@ -854,7 +1674,8 @@ p {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   letter-spacing: -0.02em;
   font-weight: 600;
 }
@@ -872,6 +1693,7 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -926,19 +1748,60 @@ code,
   flex-shrink: 0;
 }
 
-/* Privacy Blur */
+/* Inline CSP-Safe CNC Titanium Logo SVG */
+.brand-logo-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.logo-stop-body-top { stop-color: var(--logo-body-top); }
+.logo-stop-body-mid { stop-color: var(--logo-body-mid); }
+.logo-stop-body-bot { stop-color: var(--logo-body-bot); }
+.logo-stop-well-top { stop-color: var(--logo-well-top); }
+.logo-stop-well-bot { stop-color: var(--logo-well-bot); }
+.logo-stop-arc-outer-a { stop-color: var(--logo-arc-outer-a); }
+.logo-stop-arc-outer-b { stop-color: var(--logo-arc-outer-b); }
+.logo-stop-arc-inner-a { stop-color: var(--logo-arc-inner-a); }
+.logo-stop-arc-inner-b { stop-color: var(--logo-arc-inner-b); }
+.logo-stop-hub-top { stop-color: var(--logo-hub-top); }
+.logo-stop-hub-bot { stop-color: var(--logo-hub-bot); }
+
+.logo-housing { stroke: var(--logo-bevel-outer); }
+.logo-chamfer { stroke: var(--logo-bevel-inner); }
+.logo-screw { fill: var(--logo-screw); }
+.logo-well { stroke: var(--logo-well-rim); }
+.logo-tick { stroke: var(--logo-tick); }
+.logo-groove { stroke: var(--logo-groove); }
+.logo-hub { stroke: var(--logo-hub-ring); }
+.logo-hub-core { fill: var(--logo-hub-dot); }
+
+/* Comprehensive Persistent Privacy Blur (keeps table action buttons crisp & clickable) */
+#telemetry-host,
 .privacy-sensitive,
 .kpi-value,
-.data-table td,
+.vote-reason,
+.chat-room-btn__name,
+#input-family-id,
+#v2-setup-family-key,
+#v2-setup-owner-key,
+.ledger-sensitive,
+.data-table td:not(:last-child),
 .chat-messages,
 .mono-code,
 #models-breakdown-host {
   transition: filter 0.16s ease;
 }
 
+body.privacy-blur #telemetry-host,
 body.privacy-blur .privacy-sensitive,
 body.privacy-blur .kpi-value,
-body.privacy-blur .data-table td,
+body.privacy-blur .vote-reason,
+body.privacy-blur .chat-room-btn__name,
+body.privacy-blur #input-family-id,
+body.privacy-blur #v2-setup-family-key,
+body.privacy-blur #v2-setup-owner-key,
+body.privacy-blur .ledger-sensitive,
+body.privacy-blur .data-table td:not(:last-child),
 body.privacy-blur .chat-messages,
 body.privacy-blur .mono-code,
 body.privacy-blur #models-breakdown-host {
@@ -980,9 +1843,6 @@ body.privacy-blur #models-breakdown-host {
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  object-fit: cover;
-  border: 1px solid var(--border-medium);
-  background: #1A1E26;
   flex-shrink: 0;
   display: block;
 }
@@ -1014,7 +1874,7 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .rail-nav {
-  padding: 12px 10px;
+  padding: 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1026,10 +1886,10 @@ body.privacy-blur #models-breakdown-host {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 38px;
+  height: 36px;
   padding: 0 10px 0 12px;
   border-radius: var(--r-md);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 450;
   color: var(--ink-2);
   text-decoration: none;
@@ -1052,8 +1912,8 @@ body.privacy-blur #models-breakdown-host {
   content: "";
   position: absolute;
   left: 0;
-  top: 8px;
-  bottom: 8px;
+  top: 7px;
+  bottom: 7px;
   width: 2.5px;
   border-radius: 2px;
   background: var(--accent);
@@ -1157,6 +2017,18 @@ body.privacy-blur #models-breakdown-host {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  position: relative;
+}
+
+.topbar-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topbar-more-btn {
+  display: none;
 }
 
 .host-chip {
@@ -1173,13 +2045,24 @@ body.privacy-blur #models-breakdown-host {
   font-weight: 500;
 }
 
+.ws-pill {
+  cursor: pointer;
+  appearance: none;
+  font-family: inherit;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ws-pill:hover {
+  border-color: var(--border-strong);
+}
+
 /* Canvas & Section Ordering */
 .canvas {
   flex: 1 1 auto;
   width: 100%;
   max-width: 1360px;
   margin: 0 auto;
-  padding: 20px 24px 32px;
+  padding: 18px 24px 32px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1192,7 +2075,7 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .section-anchor {
-  scroll-margin-top: calc(var(--topbar-h) + 16px);
+  scroll-margin-top: calc(var(--topbar-h) + 14px);
 }
 
 /* Panels */
@@ -1222,6 +2105,10 @@ body.privacy-blur #models-breakdown-host {
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
+}
+
+.panel__head--compact {
+  padding: 11px 15px;
 }
 
 .panel__title-wrap {
@@ -1261,11 +2148,15 @@ body.privacy-blur #models-breakdown-host {
   padding: 16px 18px;
 }
 
+.panel__body--compact {
+  padding: 12px 15px;
+}
+
 .subhead {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink);
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 
 .meta-note {
@@ -1288,6 +2179,7 @@ body.privacy-blur #models-breakdown-host {
   display: inline-block;
 }
 
+.status-dot--muted { background: var(--ink-meta); }
 .status-dot--ok,
 .status-dot--L1 { background: var(--tier-l1); }
 .status-dot--L2 { background: var(--tier-l2); }
@@ -1496,7 +2388,16 @@ body.privacy-blur #models-breakdown-host {
 
 .banner__body {
   min-width: 0;
+  flex: 1 1 auto;
   line-height: 1.45;
+}
+
+.banner__body--row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .banner--ok {
@@ -1522,15 +2423,15 @@ body.privacy-blur #models-breakdown-host {
 .auth-card {
   width: 100%;
   max-width: 540px;
-  margin: 28px auto;
-  padding: 28px;
+  margin: 24px auto;
+  padding: 26px;
   background: var(--surface);
   border: 1px solid var(--border-medium);
   border-radius: var(--r-lg);
   box-shadow: var(--inset-machined), var(--shadow-auth);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 15px;
 }
 
 .auth-card__head {
@@ -1543,9 +2444,6 @@ body.privacy-blur #models-breakdown-host {
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  object-fit: cover;
-  border: 1px solid var(--border-medium);
-  background: #1A1E26;
   flex-shrink: 0;
   display: block;
 }
@@ -1640,6 +2538,13 @@ body.privacy-blur #models-breakdown-host {
   border-top: 1px solid var(--border);
 }
 
+.win-guide-strip {
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  border: 1px solid var(--border);
+}
+
 /* Forms & Inputs */
 .subpanel {
   background: var(--well);
@@ -1649,19 +2554,31 @@ body.privacy-blur #models-breakdown-host {
   margin-bottom: 14px;
 }
 
+.subpanel--flush-mb {
+  margin-bottom: 0;
+}
+
 .subpanel--inset {
   margin: 14px 18px 0;
+}
+
+.subpanel-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .stack-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 
 .grid-form {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 12px;
   align-items: end;
 }
@@ -1719,6 +2636,19 @@ body.privacy-blur #models-breakdown-host {
   transition: border-color 0.14s ease;
 }
 
+.input--sm {
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  width: auto;
+}
+
+.textarea {
+  min-height: 76px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
 .input:focus {
   outline: none;
   border-color: var(--accent);
@@ -1736,7 +2666,19 @@ body.privacy-blur #models-breakdown-host {
 
 .inline-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inline-triple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inline-quad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1776,7 +2718,7 @@ body.privacy-blur #models-breakdown-host {
   color: var(--ink-2);
 }
 
-/* Asymmetric 8:4 Master Grid */
+/* Asymmetric 8:4 Master Grid (Tight right column for 1440x900 above-the-fold CTA) */
 .master-grid {
   display: grid;
   grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
@@ -1784,11 +2726,17 @@ body.privacy-blur #models-breakdown-host {
   align-items: start;
 }
 
-.master-left,
-.master-right {
+.master-left {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
+}
+
+.master-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -1840,18 +2788,29 @@ body.privacy-blur #models-breakdown-host {
   background: var(--well);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  padding: 14px;
+  padding: 13px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
+}
+
+.chamber--binding {
+  border-color: var(--accent-border);
+  box-shadow: inset 0 0 0 1px var(--accent-soft);
+}
+
+.chamber--unsampled {
+  border-style: dashed;
+  opacity: 0.88;
 }
 
 .chamber__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .chamber__name {
@@ -1874,7 +2833,7 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .big-pct {
-  font-size: 32px;
+  font-size: 30px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.03em;
@@ -1908,9 +2867,20 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .tick-seg {
-  height: 18px;
+  height: 17px;
   border-radius: 2px;
   background: var(--slot-empty);
+}
+
+.tick-seg--skeleton {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--slot-empty),
+    var(--slot-empty) 3px,
+    var(--recess) 3px,
+    var(--recess) 6px
+  );
+  opacity: 0.6;
 }
 
 .tick-seg--L1 { background: var(--tier-l1); }
@@ -1942,8 +2912,24 @@ body.privacy-blur #models-breakdown-host {
   font-size: 12px;
 }
 
+.chamber__pace--overburn {
+  background: var(--alert-bg);
+  border-color: var(--alert-border);
+  color: var(--alert-ink);
+}
+
 .chamber__pace strong {
   font-weight: 600;
+}
+
+.chamber__eta {
+  font-size: 12px;
+  color: var(--ink-meta);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .chamber__foot {
@@ -1963,14 +2949,46 @@ body.privacy-blur #models-breakdown-host {
   color: var(--ink-meta);
 }
 
+/* Strictly Separate Paid AI Credits (Prompt Credits) Guardrail Strip */
+.credits-strip {
+  margin-top: 14px;
+  padding: 10px 13px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  border: 1px solid var(--border-medium);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.credits-strip--alert {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+
+.credits-strip__left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.credits-strip__k {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .gauge-footnote {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
@@ -2083,7 +3101,7 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .alert-strip {
-  padding: 10px 12px;
+  padding: 9px 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--alert-border);
   background: var(--alert-bg);
@@ -2093,9 +3111,16 @@ body.privacy-blur #models-breakdown-host {
   align-items: flex-start;
   gap: 8px;
   line-height: 1.45;
+  margin-bottom: 10px;
 }
 
-/* Right Column KPI Ledger */
+.alert-strip--info {
+  border-color: var(--info-border);
+  background: var(--info-bg);
+  color: var(--info-ink);
+}
+
+/* Right Column KPI Ledger (Tightened for 1440x900 viewport) */
 .kpi-list {
   display: flex;
   flex-direction: column;
@@ -2105,8 +3130,8 @@ body.privacy-blur #models-breakdown-host {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
+  gap: 10px;
+  padding: 10px 15px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -2117,12 +3142,12 @@ body.privacy-blur #models-breakdown-host {
 .kpi-row__meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
 .kpi-label {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ink);
 }
@@ -2133,7 +3158,7 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .kpi-value {
-  font-size: 24px;
+  font-size: 21px;
   font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--ink);
@@ -2141,10 +3166,18 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .kpi-value--compact {
-  font-size: 18px;
+  font-size: 16px;
 }
 
-/* Active Cooperative Lease Card */
+.kpi-value--warn {
+  color: var(--warn);
+}
+
+.kpi-value--danger {
+  color: var(--tier-l5-ink);
+}
+
+/* Active Cooperative Lease Card & Slot Queue */
 .lease-panel {
   border-left: 3px solid var(--tier-l2);
 }
@@ -2152,11 +3185,11 @@ body.privacy-blur #models-breakdown-host {
 .lease-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .lease-card + .lease-card {
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--border);
 }
 
@@ -2168,7 +3201,7 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .lease-clock {
-  font-size: 30px;
+  font-size: 26px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: -0.03em;
@@ -2184,8 +3217,8 @@ body.privacy-blur #models-breakdown-host {
 .kv-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 10px;
+  gap: 5px;
+  padding-top: 8px;
   border-top: 1px solid var(--border);
 }
 
@@ -2194,7 +3227,7 @@ body.privacy-blur #models-breakdown-host {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .kv-row__k {
@@ -2207,9 +3240,37 @@ body.privacy-blur #models-breakdown-host {
   text-align: right;
 }
 
+.slot-queue-wrap {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.slot-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slot-item {
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
 .privacy-note-box {
-  margin-top: 12px;
-  padding: 9px 11px;
+  margin-top: 4px;
+  padding: 8px 10px;
   border-radius: var(--r-sm);
   background: var(--well);
   border: 1px solid var(--border);
@@ -2221,13 +3282,27 @@ body.privacy-blur #models-breakdown-host {
   line-height: 1.45;
 }
 
+.privacy-note-box--flush {
+  margin-top: 0;
+}
+
 .privacy-note-box__icon {
   margin-top: 2px;
 }
 
-/* Enrollment Code Bay */
+/* Enrollment Code & Pure SVG QR Bay */
+.enroll-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr 78px;
+  gap: 8px;
+}
+
+.enroll-controls-grid__full {
+  grid-column: 1 / -1;
+}
+
 .code-callout {
-  padding: 11px 12px;
+  padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--recess);
   border: 1px dashed var(--accent-border);
@@ -2247,14 +3322,93 @@ body.privacy-blur #models-breakdown-host {
 }
 
 .mono-code {
-  font-size: 12.5px;
+  font-size: 12px;
   word-break: break-all;
   color: var(--accent-text);
 }
 
-/* Data Tables & Family Seats Matrix */
+.enroll-join-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.qr-host {
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+  background: #FFFFFF;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+}
+
+.qr-svg {
+  width: 152px;
+  height: 152px;
+  display: block;
+}
+
+.enroll-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+/* Data Tables & 4-Bucket Policy Matrix */
+.member-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.policy-4bucket-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.policy-4bucket-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.policy-bucket-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.policy-bucket-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
 .table-wrap {
   overflow-x: auto;
+}
+
+.table-wrap--compact {
+  max-height: 310px;
+  overflow-y: auto;
 }
 
 .data-table {
@@ -2263,19 +3417,28 @@ body.privacy-blur #models-breakdown-host {
   font-size: 13.5px;
 }
 
+.data-table--dense {
+  font-size: 12.5px;
+}
+
 .data-table th {
   text-align: left;
   font-size: 12px;
   font-weight: 500;
   color: var(--ink-meta);
-  padding: 10px 16px;
+  padding: 10px 14px;
   background: var(--well);
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 
+.data-table--dense th,
+.data-table--dense td {
+  padding: 8px 11px;
+}
+
 .data-table td {
-  padding: 12px 16px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -2292,7 +3455,7 @@ body.privacy-blur #models-breakdown-host {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 185px;
+  min-width: 175px;
 }
 
 .seat-user__name {
@@ -2333,11 +3496,11 @@ body.privacy-blur #models-breakdown-host {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-width: 148px;
+  min-width: 142px;
 }
 
 .usage-cell__bar {
-  width: 124px;
+  width: 120px;
 }
 
 .table-foot {
@@ -2360,7 +3523,7 @@ body.privacy-blur #models-breakdown-host {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .device-chip {
@@ -2373,6 +3536,7 @@ body.privacy-blur #models-breakdown-host {
   gap: 8px;
   font-size: 12.5px;
   color: var(--ink);
+  flex-wrap: wrap;
 }
 
 /* Split Grids */
@@ -2413,10 +3577,10 @@ body.privacy-blur #models-breakdown-host {
   background: var(--well);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  padding: 14px;
+  padding: 13px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
 }
 
 .vote-card__head {
@@ -2507,6 +3671,15 @@ body.privacy-blur #models-breakdown-host {
   flex: 1 1 auto;
 }
 
+.chat-room-members-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
 .chat-layout {
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
@@ -2541,7 +3714,7 @@ body.privacy-blur #models-breakdown-host {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
@@ -2554,11 +3727,35 @@ body.privacy-blur #models-breakdown-host {
   background: var(--accent-soft);
 }
 
+.chat-room-btn__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .chat-room-btn__name {
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-unread-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--tier-l5);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .chat-main {
@@ -2580,6 +3777,16 @@ body.privacy-blur #models-breakdown-host {
   min-height: 240px;
   max-height: 332px;
   overflow-y: auto;
+}
+
+.chat-date-divider {
+  align-self: center;
+  font-size: 11.5px;
+  color: var(--ink-meta);
+  padding: 2px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 
 .chat-msg {
@@ -2627,6 +3834,7 @@ body.privacy-blur #models-breakdown-host {
   color: var(--ink);
   line-height: 1.45;
   word-break: break-word;
+  white-space: pre-wrap;
 }
 
 .chat-bubble--mine {
@@ -2647,6 +3855,150 @@ body.privacy-blur #models-breakdown-host {
   border-top: 1px solid var(--border);
   background: var(--surface);
   align-items: center;
+  flex-wrap: wrap;
+}
+
+.chat-composer .input {
+  flex: 1 1 180px;
+}
+
+.chat-char-counter {
+  font-size: 11.5px;
+  color: var(--ink-meta);
+  white-space: nowrap;
+}
+
+.chat-char-counter--warn {
+  color: var(--tier-l4-ink);
+  font-weight: 600;
+}
+
+/* E2EE Family Lifecycle Ledger, Covenant & Soft-Diplomacy */
+.pitfall-card {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--alert-bg);
+  border: 1px solid var(--alert-border);
+  color: var(--alert-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pitfall-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.pitfall-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.covenant-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--ink);
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ledger-member-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ledger-member-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ledger-member-card__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.renewal-notify-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* External Zero-PII Webhooks */
+.wh-card {
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wh-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wh-card__meta {
+  font-size: 12px;
+  color: var(--ink-meta);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wh-events-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Filter & Pagination Bars */
+.filter-bar {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--well);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pagination-bar {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--well);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 /* Owner Insights Locked Notice & Proportional Distribution Bars */
@@ -2841,10 +4193,21 @@ body.privacy-blur #models-breakdown-host {
   flex-wrap: wrap;
 }
 
+.autolock-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-sec-grid {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 .empty-hint {
   color: var(--ink-meta);
   font-size: 13.5px;
-  padding: 14px 4px;
+  padding: 12px 4px;
 }
 
 .footer {
@@ -2853,6 +4216,95 @@ body.privacy-blur #models-breakdown-host {
   color: var(--ink-meta);
   font-size: 12px;
   text-align: center;
+}
+
+/* Accessible Zero-Inline In-App Modal System */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(6, 8, 12, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--inset-machined), var(--shadow-auth);
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-card__head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.modal-card__body {
+  padding: 16px 18px;
+  font-size: 13.5px;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.modal-card__foot {
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--well);
+}
+
+.modal-warning-box {
+  padding: 11px 13px;
+  border-radius: var(--r-md);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.modal-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.backup-key-row {
+  background: var(--recess);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--r-sm);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pin-preview-code {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: var(--accent-text);
+  text-align: center;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--recess);
+  border: 1px solid var(--accent-border);
 }
 
 /* Responsive Breakpoints */
@@ -2945,12 +4397,40 @@ body.privacy-blur #models-breakdown-host {
   .ruler-stats,
   .kdf-grid,
   .inline-pair-wide,
+  .inline-triple,
+  .inline-quad,
+  .policy-4bucket-grid,
+  .ledger-member-card__grid,
   .chat-layout {
     grid-template-columns: 1fr;
   }
 
   .auth-tabs {
     grid-template-columns: 1fr;
+  }
+
+  .topbar-more-btn {
+    display: inline-flex;
+  }
+
+  .topbar-secondary {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 40;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 184px;
+    padding: 8px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-auth);
+  }
+
+  .topbar-secondary.is-open {
+    display: flex;
   }
 
   .chat-sidebar {
@@ -2974,16 +4454,55 @@ body.privacy-blur #models-breakdown-host {
   .tick-seg {
     height: 15px;
   }
+
+  /* Responsive Stacked Card Tables on Mobile (<=720px) */
+  .data-table--responsive thead {
+    display: none;
+  }
+
+  .data-table--responsive,
+  .data-table--responsive tbody,
+  .data-table--responsive tr,
+  .data-table--responsive td {
+    display: block;
+    width: 100%;
+  }
+
+  .data-table--responsive tr {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-medium);
+    background: var(--surface);
+  }
+
+  .data-table--responsive td {
+    padding: 5px 0;
+    border-bottom: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .data-table--responsive td::before {
+    content: attr(data-label);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ink-meta);
+    flex-shrink: 0;
+  }
 }
 `;
 
 export const DASHBOARD_JS = `// ============================================================================
-// agy-family-control v2.0 Zero-Knowledge Browser SPA (/app.js)
+// agy-family-control v0.4.0 Zero-Knowledge Browser SPA (/app.js)
 // Direction 1 · Slate Instrument (精密光学仪器)
 // Bilingual (zh-CN Default + Instant 中文 / EN Switch)
-// Dual-Key WebCrypto (Family Shared Key + Owner Master Key + ECDH P-256 Sealed-Box)
-// 6-Tier Usage Alerts · Anti-Carpool Reconciliation · Majority Voting · 6-Member E2EE Chat
-// Zero external requests, zero inline styles/scripts, zero innerHTML, built-in ?demo=1 preview
+// Dual-Key WebCrypto (Family Key + Owner Master Key + ECDH P-256 Sealed-Box)
+// 6-Tier Quota Alerts · Anti-Carpool Reconciliation · Majority Voting
+// 6-Member E2EE Chat · E2EE Family Lifecycle Ledger & Soft Governance
+// Zero-PII Webhooks (Generic + Telegram) · Slot Queue · Dynamic Price Catalog
+// Strict CSP: zero external requests, zero inline styles/scripts, zero DOM HTML sinks
 // ============================================================================
 
 const enc = new TextEncoder();
@@ -2991,20 +4510,29 @@ const dec = new TextDecoder();
 
 const LOCALE_STORAGE_KEY = "agy_fc_locale";
 const THEME_STORAGE_KEY = "agy_fc_theme";
+const PRIVACY_BLUR_STORAGE_KEY = "agy_fc_privacy_blur";
+const ANON_VIEW_STORAGE_KEY = "agy_fc_anon_view";
+const AUTOLOCK_MIN_STORAGE_KEY = "agy_fc_autolock_min";
+const DND_STORAGE_KEY = "agy_fc_dnd_prefs";
+const BROWSER_NOTIFY_STORAGE_KEY = "agy_fc_browser_notify";
+const ENROLL_API_HOST_STORAGE_KEY = "agy_fc_enroll_api_host";
 const ADMIN_TOKEN_SESSION_KEY = "agy_fc_admin_token";
 const MEMBER_SESSION_KEY = "agy_fc_member_session";
-const INACTIVITY_LOCK_MS = 15 * 60 * 1000;
+const HANDOFF_STASH_SESSION_KEY = "agy_fc_pending_handoff";
+
 const TICK_COUNT = 28;
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MEMBER_PALETTE = ["#2DD4BF", "#0EA5E9", "#10B981", "#818CF8", "#EAB308", "#38BDF8"];
 const LEASE_TOTAL_SEC = 180;
+const CHAT_MAX_CHARS = 1000;
+const CANONICAL_4_BUCKETS = ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"];
 
 export const QUOTA_ALERT_TIERS = [
   { id: "L1", maxExclusivePct: 50, colorHex: "#10B981", zh: "L1 充裕", en: "L1 Plenty" },
-  { id: "L2", maxExclusivePct: 70, colorHex: "#0EA5E9", zh: "L2 正常", en: "L2 Steady" },
+  { id: "L2", maxExclusivePct: 70, colorHex: "#0EA5E9", zh: "L2 正常", en: "L2 Normal" },
   { id: "L3", maxExclusivePct: 85, colorHex: "#EAB308", zh: "L3 注意", en: "L3 Notice" },
   { id: "L4", maxExclusivePct: 95, colorHex: "#F97316", zh: "L4 预警", en: "L4 Warning" },
-  { id: "L5", maxExclusivePct: 100, colorHex: "#EF4444", zh: "L5 告警", en: "L5 Critical" },
+  { id: "L5", maxExclusivePct: 100, colorHex: "#EF4444", zh: "L5 危急", en: "L5 Critical" },
   { id: "L6", maxExclusivePct: Infinity, colorHex: "#BE123C", zh: "L6 已锁定", en: "L6 Locked" },
 ];
 
@@ -3018,13 +4546,14 @@ export function classifyQuotaAlertTier(usedPct) {
 
 // ============================================================================
 // Complete Bilingual Dictionary (100% Key Parity: zh-CN & en)
-// NOTE: Strictly zero raw canonical bucket identifiers in visible copy.
+// Strictly zero raw canonical bucket IDs and zero UI emoji chrome.
 // ============================================================================
 export const I18N = {
   "zh-CN": {
     docTitle: "家庭配额与护栏中心 · 零知识管理控制台",
     brandTitle: "家庭配额控制",
     brandSubtitle: "精密配额仪表台",
+    logoAria: "家庭配额控制徽标",
     navAria: "主导航",
     navSectionsAria: "控制台分区",
     collabAria: "协同决策与加密群聊",
@@ -3033,6 +4562,8 @@ export const I18N = {
     navSeats: "家庭席位",
     navVotes: "民主投票",
     navChat: "加密群聊",
+    navGovernance: "台账与公约",
+    navNotify: "推送与免打扰",
     navOwner: "主号洞察",
     navKeyring: "密钥箱设置",
     railPolicyLine1: "不含 Flow 积分",
@@ -3046,12 +4577,21 @@ export const I18N = {
     modeOwnerKeyOk: "主号管理员已解锁",
     modeFamilyKeyOk: "家庭共享密钥 · 成员视图",
     modeCfAccessOk: "Cloudflare Access 已验证",
+    wsConnecting: "实时连接中…",
+    wsConnected: "实时已连接",
+    wsDisconnected: "实时已断开 · 点击重连",
+    wsReconnectingPrefix: "实时重连中 (",
+    wsReconnectingSuffix: "s)…",
+    wsReconnectTitle: "点击重新连接实时推送",
+    lastUpdatedPrefix: "同步于 ",
     vaultLocked: "未解锁密钥箱（密文视图）",
     vaultUnlocked: "密钥箱已解锁（内存解密）",
     keyringChipLocked: "未解锁",
     keyringChipUnlocked: "已解锁",
     btnExpand: "展开",
     btnCollapse: "收起",
+    btnCopyStatusCard: "复制状态卡",
+    btnCopyStatusCardTitle: "复制零 PII 脱敏配额状态卡（适配微信 / QQ / Telegram / Discord）",
     btnPrivacyBlur: "防窥模糊",
     btnPrivacyBlurOn: "已开启防窥",
     btnSignOutToken: "退出登录",
@@ -3062,16 +4602,26 @@ export const I18N = {
     btnTheme: "主题",
     btnThemeAria: "切换亮色或暗色主题",
     btnRefresh: "刷新",
+    btnMoreMenu: "更多",
     btnShow: "显示",
     btnHide: "隐藏",
+    btnClose: "关闭",
+    btnCancel: "取消",
+    btnConfirm: "确认执行",
+    btnCopyShort: "复制",
+    btnExtendVault15m: "延长 15 分钟",
+    vaultAutoLockWarnPrefix: "本地密钥箱将在 ",
+    vaultAutoLockWarnSuffix: " 秒后自动锁定并清零内存密钥。",
 
     adminAuthTitle: "零知识双密钥加密解锁",
     adminAuthSub: "家庭共享密钥 · 主号管理员密钥 · 部署令牌",
     adminAuthDesc: "明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。",
+    handoffPendingHint: "已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。",
     kdfLabelAlgo: "本地密钥派生",
     kdfLabelCipher: "端到端加密信封",
     authDemoHint: "想先浏览精密仪表台与离线交互？",
     btnOpenDemo: "打开离线演示",
+    winClientGuide: "Windows 10/11 客户端插件：请解压官方 win-x64 发行包并以 PowerShell 运行 install.ps1（支持免编译安装与一键加入串）。",
     tabAuthFamily: "家庭共享密钥",
     tabAuthOwner: "主号管理员密钥",
     tabAuthToken: "部署管理员令牌",
@@ -3084,33 +4634,48 @@ export const I18N = {
     adminTokenLabel: "控制台管理员令牌 (Break-Glass)",
     adminTokenPlaceholder: "粘贴高熵 DASHBOARD_ADMIN_TOKEN…",
     btnUnlockDashboard: "解锁控制台",
+    btnDerivingKey: "正在执行 PBKDF2-600k 本地派生…",
 
     driftTitle: "反拼车账实差额 / 幽灵掉额告警：",
     driftDesc: "检测到 Antigravity 官方总剩余额度下降幅度明显大于已装插件成员回传的消耗总和，可能存在未装插件席位或其他设备正在消耗额度。",
 
-    keyringTitle: "本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 15 分钟自动锁）",
+    keyringTitle: "本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 可配自动锁）",
     keyringDesc: "PBKDF2-HMAC-SHA256（600,000 次迭代）→ HKDF-SHA256 → AES-256-GCM 与 ECDH P-256 非对称信封。明文密钥永不离开浏览器内存。",
+    autoLockLabel: "自动锁定",
     btnGenPasskey: "生成全新 256 位口令",
     btnSetupDualKeys: "配置 / 轮换双密钥",
     btnLockVault: "锁定并擦除内存",
     familyIdLabel: "家庭组 ID",
     passkeyLabel: "家庭共享口令 (Family Key)",
     btnUnlockVault: "派生密钥并本地解密",
-    dualKeySetupTitle: "主号双密钥初始化 / 轮换（ECDH P-256 非对称模型隔离）",
-    dualKeySetupDesc: "一键生成家庭共享密钥与主号管理员密钥。服务端仅保存加盐校验哈希与公钥，零明文密钥落库。",
+    memberEcdhTitle: "私有群聊 ECDH P-256 成员公钥",
+    memberEcdhDesc: "注册本席位非对称公钥后，私有子群可按成员独立封装房间密钥，踢人轮换后前成员无法解密新消息。",
+    btnRegisterMemberEcdh: "生成并登记公钥",
+    memberEcdhRegistered: "已登记本会话公钥",
+    dualKeySetupTitle: "主号双密钥初始化 / 安全轮换向导（ECDH P-256 非对称模型隔离）",
+    dualKeySetupDesc: "一键生成家庭共享密钥与主号管理员密钥。轮换将记录密钥版本并立即注销全体网页会话，操作前会强制弹出离线备份卡。",
     dualKeyFamilyOutLabel: "家庭共享密钥（发给家庭成员）",
     dualKeyOwnerOutLabel: "主号管理员密钥（仅主号私存）",
     btnGenDualKeys: "生成一对新密钥",
-    btnSaveDualKeys: "加密写入并生效",
+    btnSaveDualKeys: "初始化 / 轮换并生效",
+    keyVersionsTitle: "密钥版本记录",
+    ownerTransferTitle: "两步移交主号所有权",
+    ownerTransferDesc: "将主号所有权移交给另一位处于活跃已授权状态的成员席位（目标席位将自动升为管理员）。",
+    btnTransferOwner: "移交主号",
+    sessionsRevokeTitle: "网页会话应急安全管理",
+    sessionsRevokeDesc: "当成员设备丢失或移除席位后，可一键使全体已认领的网页会话与未消费直达令牌立即失效。",
+    btnRevokeAllSessions: "注销全体网页会话",
 
     bootTitle: "首次自建家庭中心初始化",
     bootDesc: "当前 D1 数据库尚未创建家庭组。请使用浏览器本地派生的盲化 ID 完成零知识家庭组初始化。",
     bootEmailLabel: "您的 Antigravity 账号邮箱（仅本地计算盲化哈希，绝不上传）",
     bootNickLabel: "管理员显示昵称（浏览器本地端到端加密）",
     bootNickPlaceholder: "管理员（主账号）",
+    bootFamilyNameLabel: "家庭组名称（可选 · 浏览器本地端到端加密）",
+    bootFamilyNamePlaceholder: "例如：家庭 AI 共享中心",
     bootPrivacyLabel: "隐私模式",
     bootPrivacyStrict: "严格端到端加密（推荐 · 加密模型明细与成员备注）",
-    bootPrivacyStd: "匿名哈希标准模式（适合小团队模型聚合统计）",
+    bootPrivacyStd: "匿名哈希标准模式（Coming Soon · 暂未开放）",
     btnBootstrap: "初始化家庭中心",
 
     kpiTodayCost: "当前窗口整体已用",
@@ -3128,8 +4693,8 @@ export const I18N = {
     poolSubGemini: "覆盖 Gemini 4 Neon / Gemini Pro / Flash 等 Google 模型",
     poolTitle3p: "Claude / GPT 第三方模型",
     poolSub3p: "覆盖 Claude Opus / Sonnet、GPT 等第三方模型",
-    poolTitleArgon: "扩展推理模型",
-    poolSubArgon: "扩展推理专用配额池",
+    poolTitleArgon: "前沿实验模型",
+    poolSubArgon: "前沿实验模型独立配额池",
     poolTitleOther: "其他 Antigravity 配额",
     poolSubOther: "实时追踪的额外限额窗口",
     poolShortGemini: "Gemini 模型",
@@ -3146,8 +4711,45 @@ export const I18N = {
     bucketShortGemini5h: "Gemini 5小时",
     bucketShortGeminiWeekly: "Gemini 周限额",
 
+    bucketsTitle: "Antigravity 双周期精密配额仪",
+    bucketsDesc: "仅追踪 Antigravity 额度（不含 Flow 积分），按 6 档多色标尺实时预警，绝不自动降档模型。",
+    calibPendingPill: "池容量校准中",
+    calibReadyPill: "池容量已校准",
+    policyRevPrefix: "策略版本 #",
+    geminiFallbackTip: "当前 Claude / GPT 共享池余量偏紧，而 Gemini 模型池余量充裕。常规问答可手动切换至 Gemini 池（仅温和建议，绝不自动降档）。",
+    promptCreditsTitle: "付费 AI Credits（与基础套餐配额严格分列）",
+    promptCreditsStandby: "等待桌面端上报 Prompt Credits 采样 · 建议在账号设置中保持 AI Credit Overages = Never",
+    promptCreditsGuardOk: "防扣硬锁就绪",
+    promptCreditsGuardActive: "1% 防误扣硬锁已激活",
+    promptCreditsDropAlert: "检测到付费积分异常下降",
+    promptCreditsRemPrefix: "可用付费积分：",
+    remainUnit: "剩余",
+    usedPrefix: "已用 ",
+    unsampledPct: "--%",
+    unsampledBadge: "待采样",
+    unsampledFoot: "尚无客户端上报此窗口采样",
+    bindingConstraintTag: "当前瓶颈窗口",
+    creditHardLockReadyTag: "1% 付费积分防误扣硬锁就绪",
+    creditHardLockActiveTag: "付费积分防误扣硬锁生效中",
+    dailyPaceLabel: "日均建议可用",
+    weeklyOverburnLabel: "周限额燃速偏快 · 日均仅剩",
+    burnEtaPrefix: "按当前燃速约 ",
+    burnEtaSuffix: " 触底",
+    burnEtaSafe: "当前燃速平稳 · 预计安全度过重置",
+    resetsPrefix: "重置：",
+    resetTodayPrefix: "今日 ",
+    resetTomorrowPrefix: "次日 ",
+    untouchedFull: "未使用（满额 100%）",
+    elasticFrozenTag: "弹性池已冻结 (<20%)",
+    gaugeLegendRemain: "亮色刻度表示剩余可用",
+    gaugeLegendUsed: "暗槽刻度表示当前已用",
+    gaugeScaleCaption: "28 格精密光学标尺 · 不自动降档",
+
     reconTitle: "反拼车账实对账光学标尺",
     reconDesc: "实时比对官方总消耗与已装插件家庭成员回传消耗之和，若出现偏差或零步数掉额立即标示斜纹告警段。",
+    btnAnonView: "匿名占比视图",
+    btnAnonViewOn: "已匿名展示",
+    anonSeatPrefix: "席位 ",
     reconOkPill: "账实一致",
     reconWarnPill: "轻微偏差",
     reconAlertPill: "疑似未装插件消耗",
@@ -3160,22 +4762,7 @@ export const I18N = {
     reconSuspectNote: "。系统不猜测个人具体用量，建议提醒装载插件。",
     reconRulerAria: "账实对账光学标尺",
 
-    bucketsTitle: "Antigravity 双周期精密配额仪",
-    bucketsDesc: "仅追踪 Antigravity 额度（不含 Flow 积分），按 6 档多色标尺实时预警，绝不自动降档模型。",
-    policyRevPrefix: "策略版本 #",
-    remainUnit: "剩余",
-    usedPrefix: "已用 ",
-    dailyPaceLabel: "日均建议可用",
-    resetsPrefix: "重置：",
-    resetTodayPrefix: "今日 ",
-    resetTomorrowPrefix: "次日 ",
-    untouchedFull: "未使用（满额 100%）",
-    elasticFrozenTag: "弹性池已冻结 (<20%)",
-    gaugeLegendRemain: "亮色刻度表示剩余可用",
-    gaugeLegendUsed: "暗槽刻度表示当前已用",
-    gaugeScaleCaption: "28 格精密光学标尺 · 不自动降档",
-
-    leasesTitle: "180 秒防撞车协同租约",
+    leasesTitle: "180 秒防撞车租约与排麦队列",
     leasesDesc: "协议层自动隐去发起账号 ID 与启动时刻，仅提示成员错峰发起重型并发任务。",
     leasesActiveSuffix: " 个活跃",
     leasesEmpty: "当前无正在运行的 /swarm 或 /goal 高负载租约，可正常发起任务。",
@@ -3191,56 +4778,109 @@ export const I18N = {
     workloadInteractive: "交互对话",
     workloadHeavyGoal: "长程 /goal 任务",
     workloadHeavySwarm: "多代理 /swarm 并发",
+    btnSlotReserveToggle: "+ 排麦预约",
+    slotBucketLabel: "目标模型池",
+    slotWorkloadLabel: "任务类型",
+    slotDurationLabel: "预约时长",
+    dur15m: "15 分钟",
+    dur30m: "30 分钟",
+    dur60m: "60 分钟",
+    dur120m: "2 小时",
+    dur240m: "4 小时",
+    btnSlotReserveSubmit: "加入排麦",
+    btnSlotRequestGrace: "发送温和交接宽限请求",
+    slotQueueSubhead: "错峰排麦预约队列",
+    slotQueueEmpty: "当前暂无排队预约，直接发起任务或点击右上角预约重型任务时段。",
+    slotReleaseBtn: "取消预约",
+    slotGraceRequested: "已请求温和交接",
+    slotOwnTag: "我的预约",
+    slotOtherMemberTag: "家庭成员预约",
 
-    enrollTitle: "15 分钟一次性设备绑定码",
-    enrollDesc: "服务端仅存 SHA-256 哈希。客户端通过 Ed25519 非对称公钥完成绑定，零共享密钥留存。",
-    btnIssueEnroll: "生成 15 分钟绑定码",
+    enrollTitle: "一次性设备绑定码与加入串",
+    enrollDesc: "服务端仅存 SHA-256 哈希。支持生成 Windows 一键加入串与二维码（不含家庭口令）。",
+    enrollTtlLabel: "有效期",
+    enrollTtl15m: "15 分钟",
+    enrollTtl1h: "1 小时",
+    enrollTtl24h: "24 小时",
+    enrollCountLabel: "数量",
+    enrollBindSeatLabel: "绑定目标席位（推荐 · 防止跨席位冒充）",
+    enrollUnboundSeatOpt: "不预绑定（兼容任意席位）",
+    btnIssueEnroll: "生成一次性绑定码与加入串",
+    enrollRawCodeLabel: "绑定码",
     btnCopyCode: "复制绑定码",
-    enrollDemoExpiry: "15 分钟内有效（服务端仅存 SHA-256）",
-    enrollLiveExpiryPrefix: "有效期 15 分钟（",
-    enrollLiveExpirySuffix: "）",
+    btnCopyJoinUri: "复制一键加入串",
+    enrollJoinDetailSummary: "查看一键加入串与二维码（不含口令）",
+    enrollApiHostLabel: "Agent 同步接口地址 (AGENT_API_HOST)",
+    enrollActiveListSummary: "查看未消费绑定码列表与撤销",
+    enrollActiveEmpty: "当前无未消费的绑定码。",
+    enrollRevokeBtn: "撤销",
+    enrollStatusActive: "待使用",
+    enrollStatusConsumed: "已消费",
+    enrollStatusRevoked: "已撤销",
+    enrollStatusExpired: "已过期",
+    enrollCountdownPrefix: "剩余 ",
+    enrollExpiredTag: "已过期",
 
-    seatClaimTitle: "认领您的家庭席位（用于提额民主投票与 6 人群聊）",
-    seatClaimDesc: "普通查看家庭实时整体用量无需认领；参与过半同意提额投票或进入 6 人群聊前，请从 Antigravity 插件点击免密直达网站，或在下方选择席位并输入 6 位个人 PIN 码。",
+    seatClaimTitle: "认领您的家庭席位（用于提额民主投票、排麦与 6 人群聊）",
+    seatClaimDesc: "普通查看家庭实时整体用量无需认领；参与投票、排麦或进入 6 人群聊前，请从 Antigravity 插件打开「免 PIN 认领直达链接」，或在下方选择席位并输入 6 位个人 PIN 码。",
     seatClaimSelectLabel: "选择您的家庭席位",
     seatClaimPinLabel: "6 位个人成员 PIN 码",
     btnClaimSeat: "验证并绑定席位",
 
     grantsTitle: "单窗口临时提额民主表决",
-    grantsDesc: "仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，到期自动恢复。",
+    grantsDesc: "仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，支持撤回与法定人数配置。",
+    btnVotingSettings: "投票规则",
+    votingQuorumLabel: "法定人数口径",
+    quorumAll: "全体授权成员 (all)",
+    quorumActive24h: "近 24 小时活跃成员 (active_24h)",
+    quorumOnline: "当前在线成员 (online)",
+    votingTtlLabel: "默认投票超时",
+    btnSaveVotingSettings: "保存投票规则",
     btnNewGrant: "+ 发起提额申请",
-    grantBlindIdLabel: "成员盲化 ID（64 位十六进制）",
-    grantBlindIdPlaceholder: "选择或粘贴 64 位盲化哈希 ID",
+    grantMemberSelectLabel: "申请提额的家庭席位",
     grantBucketLabel: "目标模型与限额窗口",
     grantResetLabel: "自动匹配的窗口重置时间",
     grantResetAdvanced: "高级：查看 / 调整 UTC 毫秒时间戳",
     grantExtraPctLabel: "额外额度 (%)",
     grantReasonLabel: "用途说明（端到端加密 · 供授权成员投票参考）",
     grantReasonPlaceholder: "例如：正在收尾发版前全量回归测试",
+    grantVaultLockedWarn: "密钥箱当前未解锁，用途说明无法本地加密，请先解锁密钥箱否则理由不会被附加。",
     btnSubmitGrant: "提交提额申请",
     grantsEmpty: "当前窗口周期内暂无临时提额申请单。",
-    grantsNeedClaimHint: "单窗口提额投票仅限拥有 Antigravity 使用权限的家庭成员查看与参与。请在上方认领您的授权席位（或从插件免密直达）。",
+    grantsNeedClaimHint: "单窗口提额投票仅限拥有 Antigravity 使用权限的家庭成员查看与参与。请在上方认领您的授权席位（或从插件打开免 PIN 认领直达链接）。",
     grantWindowResetPrefix: "窗口重置：",
+    grantPoolRemPrefix: "当前池余 ",
+    grantExpiresPrefix: "投票截止：",
+    grantQuorumPrefix: "口径：",
     grantNoteLocked: "加密用途说明未解锁",
     grantVoteTalliesPrefix: "同意 ",
     grantVoteTalliesNeed: " / 需 ",
     grantVoteTalliesTotal: "（",
     grantVoteTalliesSuffix: " 位有权限 · 反对 ",
+    grantMyVoteApprove: "你已投：同意",
+    grantMyVoteReject: "你已投：拒绝",
     btnVoteApprove: "同意开放",
     btnVoteReject: "拒绝",
+    btnVoteWithdraw: "撤回申请",
+    btnAdminDirectApprove: "主号直批",
     grantStatusApproved: "已通过开放",
     grantStatusRejected: "未通过已拒",
     grantStatusExpired: "已超时失效",
+    grantStatusWithdrawn: "申请人已撤回",
     grantStatusPending: "投票中",
 
     chatTitle: "家庭 6 人端到端加密群聊",
-    chatDesc: "房间独立 AES-256-GCM 子密钥本地加解密，网页与插件实时互通，支持一键分享当前配额快照。",
+    chatDesc: "房间独立 AES-256-GCM 密钥与成员 ECDH 封装，网页与桌面插件实时互通。",
     chatE2eeBadge: "E2EE 加密",
+    btnRoomMembers: "群成员",
     btnNewChatRoom: "+ 新建群聊",
     chatRoomNameLabel: "群聊名称（端到端加密）",
     chatRoomNamePlaceholder: "例如：今晚发版协同小群",
     btnCreateChatRoom: "创建加密群聊",
     chatSelectMembersLabel: "勾选群成员（上限 6 人）",
+    btnChatAddMember: "拉人进群",
+    btnChatRemoveMember: "移出",
+    btnChatLeaveRoom: "退出该群",
     chatMsgPlaceholder: "输入加密群聊消息（回车发送）…",
     btnChatShareQuota: "发配额卡",
     btnChatSend: "发送",
@@ -3248,14 +4888,22 @@ export const I18N = {
     chatMsgsEmpty: "该群聊暂无消息，发一句消息或分享当前配额快照吧。",
     chatMembersUnit: " 人",
     chatQuotaCardPrefix: "[配额快照] ",
+    chatErrLocked: "请先在底部解锁本地密钥箱后发送加密消息。",
+    chatErrNoRoom: "请先在左侧选择或创建一个加密群聊房间。",
+    chatErrEmptyName: "请输入群聊名称后再创建。",
+    chatErrNeedSeatClaim: "请先认领您的家庭席位（免 PIN 直达链接或 6 位 PIN）后再发言。",
+    chatNoCandidates: "全部家庭成员均已在群内",
+    chatDecryptFailed: "[密文无法解密 · 请确认家庭口令或房间密钥版本]",
 
     membersTitle: "家庭 6 席位权限与插件装载矩阵",
-    membersDesc: "清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、保底弹性额度与当前整体用量。",
+    membersDesc: "清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、4 窗口独立保底弹性策略与当前整体用量。",
     seatsViewOwnerPill: "主号视图 · 可管理策略",
     seatsViewMemberPill: "成员视图 · 已隐藏模型与时刻",
     seatsFootOwner: "当前为主号管理员视图；普通成员使用家庭共享密钥登录时，模型分布与使用时刻将自动严格隐藏。",
     seatsFootMember: "当前处于家庭共享密钥成员视图，仅展示各席位实时整体用量与插件装载健康度，不包含模型或历史时刻。",
     btnAddMember: "+ 授权 / 限制成员槽位",
+    memberFormTitleAdd: "新增家庭成员席位与 4 窗口配额策略",
+    memberFormTitleEdit: "编辑家庭成员席位与 4 窗口配额策略",
     memberEmailLabel: "成员邮箱（浏览器本地派生 64 位盲化 ID）",
     memberBlindIdLabel: "或直接填入 64 位盲化 ID",
     memberBlindIdPlaceholder: "解锁密钥箱后输入邮箱将自动填充",
@@ -3267,19 +4915,28 @@ export const I18N = {
     memberRoleLabel: "成员角色",
     roleMemberOpt: "普通成员 (Member)",
     roleAdminOpt: "管理员 (Admin)",
-    memberFloorBurstLabel: "Claude / GPT 5小时保底比例 (%) / 含弹性上限 (%)",
-    btnSaveMember: "保存成员与策略",
+    memberStatusLabel: "席位生命周期状态",
+    memberStatusActive: "正常活跃 (Active)",
+    memberStatusPaused: "暂时停用 (Paused)",
+    memberStatusExpired: "已到期停用 (Expired)",
+    memberExpiresDateLabel: "自动到期日（可选）",
+    member4BucketTitle: "全 4 窗口独立保底比例 (%) / 弹性上限 (%)（约束：上限 >= 保底，全组保底总和 <= 100%）",
+    policyErrBurstBelowFloor: "弹性上限不可低于保底比例，请调整后再保存。",
+    policyErrSumExceeds100: "全组保底比例总和超过 100%，请降低部分席位保底值。",
+    btnSaveMember: "保存成员与 4 窗口策略",
     thMember: "席位成员（解密昵称 / 盲化 ID）",
-    thRolePolicy: "授权状态",
+    thRolePolicy: "授权与状态",
     thPluginInstalled: "插件装载状态",
     thFloorBurst: "保底额度与弹性上限",
     thTodayUsage: "当前整体用量（6 档色）",
-    thQuickTune: "快捷策略调优",
+    thQuickTune: "快捷管理操作",
     blindPrefix: "盲化号 #",
     roleAdmin: "主号",
     roleMember: "成员",
     policyAuthorized: "已授权",
     policyRestricted: "无权限 (0%)",
+    statusBadgePaused: "已暂停",
+    statusBadgeExpired: "已到期",
     pluginInstalledActive: "已装插件 · 实时回传",
     pluginInstalledIdle: "已装插件 · 静默/离线",
     pluginNotInstalled: "未装插件 · 待提醒",
@@ -3289,41 +4946,192 @@ export const I18N = {
     burstLabel: " / 上限 ",
     defaultFloorBurstText: "默认保底 25.0% / 上限 50.0%",
     stepsUnit: " 步",
-    btnPreset25: "25%/50%",
+    btnEditMember: "编辑",
+    btnPauseMember: "暂停",
+    btnResumeMember: "恢复",
     btnRestrictZero: "设为受限",
     btnSetPin: "设 6 位 PIN",
-    devicesSubhead: "已注册 Ed25519 设备（零主机名 · 零公网 IP）",
-    devicesEmpty: "暂无已绑定设备，可在右上角生成 15 分钟一次性绑定码。",
+    btnRemoveSeat: "移除席位",
+    devicesSubhead: "已注册 Ed25519 设备（零主机名 · 零公网 IP · 支持绑定与远程吊销）",
+    devicesEmpty: "暂无已绑定设备，可在右上角生成一次性绑定码与加入串。",
     devicePrefix: "设备 ",
     deviceStatusActive: "正常在线",
     deviceStatusRevoked: "已吊销",
+    deviceOwnerPrefix: "归属：",
+    deviceLastSeenPrefix: "最近上报：",
+    deviceBindSeatBtn: "绑定额外席位",
+    deviceUnbindBtn: "解绑",
+    deviceRevokeBtn: "吊销设备",
+
+    govTitle: "家庭生命周期台账、共享公约与软治理套件（全端到端加密）",
+    govDesc: "所有入组日、12 个月 Google Play 跨组冷却解锁日、分摊续费记录、家庭名称与公约均由家庭密钥本地 AES-256-GCM 加密，服务端永不可见明文。",
+    btnEditFamilyName: "设置家庭组名",
+    btnSaveLedger: "加密保存台账",
+    pitfallTitle: "入组与共享必读避坑提示（Google One 家庭组规则）",
+    pitfallRule1: "双独立 AI Pro 订阅加入同一家庭组可能不会叠加 Antigravity 共享池配额，入组前请确认避免重复付费。",
+    pitfallRule2: "退出家庭组受 Google Play 12 个月跨组冷却期限制（期间仅可重回原家庭组，无法加入其他新家庭组）。",
+    pitfallRule3: "仅限彼此信任的真实家庭成员，留意家庭付款方式边界；各成员 Gmail、Drive 与 AI 对话正文彼此严格隔离。",
+    ledgerCardTitle: "席位生命周期与分摊续费台账（E2EE）",
+    ledgerLockedPill: "需解锁密钥箱",
+    ledgerSyncedPill: "已端到端解密",
+    ledgerCycleLabel: "续费周期",
+    cycleMonthly: "按月 (Monthly)",
+    cycleYearly: "按年 (Yearly)",
+    ledgerCurrencyLabel: "计价币种",
+    ledgerRenewalDayLabel: "每月续费日",
+    ledgerJoinDateLabel: "入组日期",
+    ledgerCostShareLabel: "分摊金额",
+    ledgerPaidThroughLabel: "已续费至",
+    ledgerCooldownLockedPrefix: "跨组冷却中 · 还剩 ",
+    ledgerCooldownLockedSuffix: " 天（解锁日 ",
+    ledgerCooldownUnlocked: "已过 12 个月冷却期",
+    ledgerCooldownUnset: "未登记入组日",
+    ledgerPaidOk: "当期已结清",
+    ledgerPaidDue: "待续费分摊",
+    renewalQuickSendLabel: "一键向已配置外部推送发送零 PII 温和续费提醒：",
+    btnNotifyT7: "T-7 提醒",
+    btnNotifyT3: "T-3 提醒",
+    btnNotifyT1: "T-1 提醒",
+    covenantCardTitle: "家庭共享公约卡（E2EE · 全体成员可见）",
+    overageNeverBadge: "推荐 Overages = Never",
+    overageAskBadge: "约定 Overages = Ask",
+    overageCustomBadge: "自定义超额约定",
+    btnEditCovenant: "编辑公约",
+    covenantRulesInputLabel: "公约条款（每行一条）",
+    covenantOverageLabel: "建议 AI Credit Overages 设置",
+    overageOptNever: "Never（严格关闭付费积分超额扣费 · 推荐）",
+    overageOptAsk: "Ask（超额前逐次确认）",
+    overageOptCustom: "Custom（家庭自定义约定）",
+    covenantQuietNoteLabel: "夜间与错峰补充说明",
+    btnSaveCovenant: "加密保存公约",
+    diplomacyTitle: "「先私后群」软治理温和话术生成器",
+    scopePrivateFirst: "优先私信沟通",
+    scopeGroupNeutral: "群内中性播报",
+    diplomacyScenarioLabel: "选择提醒场景（零指责 · 纯数据中性措辞）",
+    scenBudgetNudge: "个人配额节奏温和私信",
+    scenRenewal: "共享订阅续费温和提醒",
+    scenPoolBroadcast: "群内中性水位同步播报",
+    scenCooldown: "席位调整前 12 个月冷却确认",
+    scenHandover: "错峰排麦温和交接请求",
+    btnCopyDiplomacy: "复制温和话术",
+    btnSendToChat: "发至当前群聊",
+
+    whTitle: "零 PII 外部异步推送渠道（Generic Webhook & Telegram）",
+    whDesc: "离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。",
+    btnAddWebhook: "+ 添加推送渠道",
+    whZeroPiiNote: "严格零 PII 载荷保证：外发仅包含事件枚举、剩余百分比、重置时间戳与控制台根域名；严禁携带邮箱、昵称、Prompt、代码、IP 或群聊原文。目标 URL 强制 HTTPS 与防内网 SSRF 校验。",
+    whChannelLabel: "推送渠道类型",
+    whChanGeneric: "Generic Webhook (HTTPS JSON)",
+    whChanTelegram: "Telegram Bot",
+    whLabelField: "渠道备注名",
+    whLabelPlaceholder: "例如：家庭通知群 Bot",
+    whUrlLabel: "HTTPS 目标地址",
+    whUrlPlaceholder: "https://example.com/webhook 或 https://api.telegram.org/bot.../sendMessage",
+    whSecretLabel: "签名密钥 / Telegram Chat ID（可选）",
+    whSecretPlaceholder: "HMAC Secret 或 Telegram 群组 chat_id",
+    whCooldownLabel: "防刷屏冷却 (秒, 30-86400)",
+    whEventsLabel: "订阅零 PII 事件",
+    whEvGrantCreated: "提额新投票",
+    whEvGrantDecided: "投票结果",
+    whEvPoolThreshold: "水位阈值预警",
+    whEvReconAlert: "账实差额告警",
+    whEvQuotaReset: "配额重置回血",
+    whEvCreditsDrop: "付费积分异常下降",
+    whEvSlotReady: "排麦就绪提醒",
+    whEvRenewal: "续费周期提醒",
+    btnSaveWebhook: "保存推送渠道",
+    whEmpty: "尚未配置外部推送渠道。主号管理员可添加 Generic Webhook 或 Telegram Bot。",
+    whMemberReadOnly: "外部推送渠道仅由主号管理员维护。您可以在右侧开启本机浏览器桌面提醒与免打扰时段。",
+    whEnabledTag: "已启用",
+    whDisabledTag: "已停用",
+    whBtnTest: "测试推送",
+    whBtnToggleOff: "停用",
+    whBtnToggleOn: "启用",
+    whBtnDelete: "删除",
+    whCooldownShortPrefix: "冷却 ",
+    whCooldownShortSuffix: "s",
+
+    browserNotifyTitle: "浏览器桌面提醒与本地免打扰 (DND)",
+    browserNotifyDesc: "挂在后台标签页时，通过浏览器原生 Notification API 低打扰推送新投票、排麦到号与群聊未读提醒。",
+    notifyOffPill: "未开启",
+    notifyOnPill: "桌面提醒已开启",
+    notifyDeniedPill: "浏览器已拒绝权限",
+    notifyUnsupportedPill: "当前环境不支持",
+    browserNotifySwitchDesc: "允许本机浏览器弹出非抢占系统提醒",
+    btnEnableBrowserNotify: "开启桌面提醒",
+    btnDisableBrowserNotify: "关闭桌面提醒",
+    dndEnableLabel: "启用本地免打扰时段 (Quiet Hours)",
+    btnFocusMute1h: "专注静音 1 小时",
+    btnCancelFocusMute: "解除专注静音",
+    dndStartLabel: "开始时间",
+    dndEndLabel: "结束时间",
+    dndStatusActive: "当前处于本地免打扰静音期，仅在页内静默更新徽标。",
+    dndStatusIdle: "当前不在免打扰时段，将按设定温和推送。",
 
     ownerLockedTitle: "主号专属洞察已加密隔离",
-    ownerLockedDesc: "基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势或分页对账明细。",
+    ownerLockedDesc: "基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势、价目表管理或分页对账明细。",
     trendsTitle: "30 天日预聚合趋势（仅主号可见）",
     trendsDesc: "读取日预聚合卷表（单次加载 D1 总读行 <1,000 行，普通成员不可见历史时间线）。",
     trendsEmpty: "最近 30 天暂无日预聚合账单记录。",
     trendsAria: "30 天日预聚合消耗趋势图",
     modelsTitle: "主号专属：各账号模型分布与用量汇总",
-    modelsDesc: "使用主号 ECDH P-256 公钥独立封包，仅主号密钥可解密；仅汇总模型与用量，严禁采集对话内容。",
+    modelsDesc: "使用主号 ECDH P-256 公钥独立封包（支持多设备合并聚合），仅主号密钥可解密；严禁采集对话内容。",
     modelsLockedHint: "请使用主号管理员密钥 (Owner Master Key) 解锁，即可独家解密各账号的模型分布与用量汇总。",
     member30dSuffix: "（30天合计）",
 
-    eventsTitle: "主号对账明细（按需分页 LIMIT 25）",
-    eventsDesc: "仅主号管理员可按需调阅对账，普通家庭成员严格隔离不可访问。",
-    btnLoadEvents: "加载最近 25 条事件",
-    thEvTime: "发生时间（分钟级）",
+    eventsTitle: "主号对账明细（游标真分页 · 筛选与解密导出）",
+    eventsDesc: "仅主号管理员可按需调阅对账并本地解密导出 UTF-8 BOM CSV 或 JSON，时间已转为本机时区（悬停显示 UTC）。",
+    btnExportCsv: "导出 CSV",
+    btnExportJson: "导出 JSON",
+    btnLoadEvents: "查询事件明细",
+    evFilterMemberAria: "按成员筛选",
+    evFilterBucketAria: "按模型池筛选",
+    evFilterFromAria: "开始日期",
+    evFilterToAria: "结束日期",
+    filterAllMembers: "全部家庭成员",
+    filterAllBuckets: "全部模型窗口",
+    thEvTime: "发生时间（本机时区）",
     thEvMember: "归属成员",
     thEvBucket: "模型与限额窗口",
     thEvTokensCost: "Token / 等效消耗",
     thEvDetail: "本地 E2EE 解密详情 / 状态",
-    eventsEmpty: "点击右上角「加载最近 25 条事件」按需查询对账明细。",
-    eventsNoneRecorded: "暂无已刷盘的同步事件明细。",
+    eventsEmpty: "点击右上角「查询事件明细」按需加载游标分页对账记录。",
+    eventsNoneRecorded: "当前筛选条件下暂无已刷盘的同步事件明细。",
+    btnPrevPage: "上一页",
+    btnNextPage: "下一页",
+    pageLabelFmt: "第 {n} 页",
     pricingPriced: "精确计价",
     pricingProvisional: "旗舰兜底预扣",
     eventBlobLocked: "密文未解锁",
 
-    footerNote: "agy-family-control v0.3.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
+    priceTitle: "动态模型价目表与池容量校准",
+    priceDesc: "服务端版本化下发至各端自动平账；滚动中位数校准达 6 样本后自动标记已校准。",
+    btnAddPrice: "+ 维护价格",
+    priceModelLabel: "模型标识 (Pattern)",
+    priceGroupLabel: "所属配额池",
+    priceInLabel: "输入 ($/1M)",
+    priceOutLabel: "输出 ($/1M)",
+    priceCrLabel: "缓存读 ($/1M)",
+    priceCwLabel: "缓存写 ($/1M)",
+    btnSavePrice: "保存并递增价目版本",
+    thPriceModel: "模型",
+    thPriceGroup: "池",
+    thPriceRates: "入 / 出 / 缓读 ($/1M)",
+    priceEmpty: "当前使用默认内置 2026 模型价目表，点击右上角可新增或覆盖单价。",
+    calibSampleUnit: " 样本",
+    calibStatusCalibrated: "已校准",
+    calibStatusLearning: "校准中",
+
+    auditTitle: "零 PII 管理员治理审计日志",
+    auditDesc: "记录成员变更、策略修改、设备吊销、密钥轮换与 PIN 锁定事件（仅枚举与盲化 ID）。",
+    btnRefreshAudit: "刷新审计",
+    thAuditTime: "时间（本机）",
+    thAuditAction: "操作事件",
+    thAuditActor: "执行席位",
+    thAuditRev: "版本",
+    auditEmpty: "暂无治理审计记录。",
+
+    footerNote: "agy-family-control v0.4.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -3334,6 +5142,37 @@ export const I18N = {
     relInDaysHoursSuffix: " 小时",
     relInDaysSuffix: " 天后",
 
+    modalPinTitle: "设置 6 位个人成员 Web PIN 码",
+    modalPinDesc: "成员可使用该 6 位数字 PIN 在网页认领席位参与投票、排麦与加密群聊（服务端仅保存 PBKDF2 加盐哈希）。",
+    modalPinInputLabel: "6 位数字 PIN 码",
+    modalPinGenBtn: "随机生成 6 位 PIN",
+    modalPinCopyGuideBtn: "复制登录指引",
+    modalPinSaveBtn: "保存 PIN 码",
+    modalRemoveTitle: "高危操作：永久移除家庭席位",
+    modalRemoveCooldownWarn: "重要警告（Google Play 12 个月跨组冷却期）：将成员移出 Google 家庭组后，该账号在 12 个月内无法加入其他任何新家庭组（期间仅可重回原家庭组）。移除席位同时会吊销其名下设备并释放 6 席位名额。",
+    modalRemoveCheckLabel: "我已与该家庭成员沟通确认 Google Play 12 个月跨组冷却期影响，确认移除此席位。",
+    modalRemoveConfirmBtn: "确认永久移除席位",
+    modalRestrictTitle: "确认将该席位设为受限 (0%)",
+    modalRestrictDesc: "设为受限后，该席位所有 Antigravity 配额保底与弹性上限将归零并开启原位拦截，且不再拥有投票资格。",
+    modalRevokeDeviceTitle: "确认远程吊销该设备",
+    modalRevokeDeviceDesc: "吊销后该设备的 Ed25519 签名凭证立即失效，无法再同步或拉取家庭策略，需重新扫码/使用新绑定码加入。",
+    modalTransferTitle: "两步确认：移交家庭主号所有权",
+    modalTransferDesc: "移交后目标成员将升级为主号管理员，您仍需在线下安全交接或轮换主号管理员密钥 (Owner Master Key)。",
+    modalRevokeSessionsTitle: "确认注销全体网页会话",
+    modalRevokeSessionsDesc: "将使所有成员当前已认领的网页会话令牌与未消费免 PIN 直达链接立即失效。",
+    modalBackupTitle: "强制离线备份：双密钥与家庭组凭证",
+    modalBackupWarn: "服务端实行零知识设计，绝不保存明文密钥，丢失后无法找回！请立即复制或导出至离线密码管理器后再继续。",
+    modalBackupExportBtn: "导出 .txt 备份卡",
+    modalBackupCheckLabel: "我已将上述密钥安全备份到离线密码管理器（如 Bitwarden / 1Password / 纸质备份）。",
+    modalBackupDoneBtn: "已完成离线备份，进入控制台",
+    modalFamilyNameTitle: "设置端到端加密家庭组名称",
+    modalFamilyNameLabel: "家庭组显示名称（将使用家庭密钥本地 AES-256-GCM 加密保存）",
+    modalBindDeviceTitle: "为共享电脑绑定额外家庭席位",
+    modalBindDeviceDesc: "同一台 Windows 共用电脑可绑定多个家庭席位，便于多账号各自上报用量。",
+    modalDirectApproveTitle: "主号直接裁决提额申请",
+    modalDirectApproveDesc: "主号直接通过将跳过剩余民主投票并在 100ms 内生效，并写入零 PII 管理员审计日志。",
+
+    demoFamilyName: "星屿家庭 AI 共享组",
     demoSeat1Name: "陈屿",
     demoSeat2Name: "林栖",
     demoSeat3Name: "沈砚",
@@ -3362,36 +5201,65 @@ export const I18N = {
     msgTokenCleared: "已安全退出并擦除本地内存中的所有密钥与会话。",
     msgPasskeyGenerated: "已在浏览器内存中生成全新 256 位家庭共享口令，请务必离线妥善保存。",
     msgVaultLocked: "已从浏览器内存中彻底清零派生的 WebCrypto 密钥。",
+    msgVaultExtended: "本地密钥箱自动锁定时长已延长 15 分钟。",
     msgNeedIdAndPasskey: "请同时输入家庭组 ID 与家庭共享口令以派生解密密钥。",
     msgVaultUnlocked: "已通过 PBKDF2-600k + HKDF-SHA256 在本地派生家庭加密子密钥。",
-    msgDualKeysSaved: "双密钥与主号 ECDH P-256 公钥已安全写入，请立即离线备份。",
-    msgDualKeysFail: "双密钥配置失败：",
-    msgSeatClaimOk: "席位验证成功，您现在可以参与单窗口提额民主投票与 6 人加密群聊。",
+    msgDualKeysSaved: "双密钥与主号 ECDH P-256 公钥已安全写入，请务必离线备份。",
+    msgDualKeysFail: "双密钥配置/轮换失败：",
+    msgSeatClaimOk: "席位验证成功，您现在可以参与单窗口提额民主投票、排麦与 6 人加密群聊。",
     msgSeatClaimFail: "席位验证失败：",
-    msgPinSaved: "已为该成员设置 6 位个人 Web PIN 码（仅存加盐哈希）。",
-    msgBootstrapOk: "家庭协同中心初始化成功，关闭页面前请务必保存好家庭共享口令。",
+    msgHandoffExpired: "免 PIN 认领直达链接已失效或已使用，请在 Antigravity 插件重新生成或输入 6 位 PIN 码。",
+    msgPinSaved: "已为该成员设置 6 位个人 Web PIN 码（仅存 PBKDF2 加盐哈希）。",
+    msgPinInvalid: "请输入准确的 6 位数字 PIN 码。",
+    msgBootstrapOk: "家庭协同中心初始化成功，请先完成离线密钥备份。",
     msgBootstrapFail: "初始化失败：",
     msgEnrollFail: "生成设备绑定码失败：",
-    msgEnrollCopied: "已将 15 分钟一次性设备绑定码复制到剪贴板。",
+    msgEnrollCopied: "已将一次性设备绑定码复制到剪贴板。",
+    msgJoinUriCopied: "已复制 Windows 一键加入串（不含家庭共享口令，请单独渠道告知口令）。",
+    msgEnrollRevoked: "已撤销该未消费绑定码。",
+    msgStatusCardCopied: "已复制零 PII 脱敏配额状态卡，可直接粘贴至微信 / QQ / Telegram / Discord。",
     msgGrantDemoOk: "演示模式：投票已记录并模拟通过休眠 WebSocket 广播。",
     msgGrantLiveOk: "投票/审批已生效并实时推送至在线家庭成员的 Antigravity。",
+    msgGrantWithdrawn: "提额申请已撤回。",
     msgGrantFail: "提额投票操作失败：",
+    msgVotingSettingsSaved: "投票法定人数与超时规则已更新。",
     msgChatRoomCreated: "加密群聊创建成功。",
+    msgChatMemberUpdated: "群聊成员与房间密钥版本已更新。",
     msgChatFail: "群聊操作失败：",
     msgChatLimitMax6: "单个群聊最多只能邀请 6 位家庭成员。",
-    msgPolicyDemoOk: "演示模式：成员配额策略已更新。",
-    msgPolicyLiveOk: "配额策略已保存并广播至 FamilyHubDO。",
+    msgPolicyDemoOk: "演示模式：成员 4 窗口配额策略已更新。",
+    msgPolicyLiveOk: "成员与 4 窗口配额策略已保存并广播至 FamilyHubDO。",
     msgPolicyFail: "策略更新失败：",
+    msgMemberRemoved: "家庭席位已永久移除并释放 6 席位名额。",
+    msgDeviceUpdated: "设备状态/绑定已更新。",
     msgNeedValidBlindId: "请先解锁密钥箱以便从邮箱派生 64 位盲化 ID，或直接粘贴 64 位十六进制盲化 ID。",
-    msgMemberFail: "保存成员失败：",
+    msgMemberFail: "成员管理操作失败：",
     msgEventsFail: "加载事件明细失败：",
-    msgAutoLocked: "已超过 15 分钟无操作，系统已自动锁定并擦除内存密钥。",
+    msgExportedOk: "已导出本地解密对账文件。",
+    msgLedgerSaved: "家庭台账、公约与组名已端到端加密保存。",
+    msgLedgerLocked: "请先解锁本地密钥箱再编辑并加密保存家庭台账与公约。",
+    msgRenewalNotified: "已向外部零 PII 推送渠道发送温和续费提醒。",
+    msgDiplomacyCopied: "已复制温和沟通话术，建议先私信沟通再群内同步。",
+    msgWebhookSaved: "外部零 PII 推送渠道已保存。",
+    msgWebhookDeleted: "推送渠道已删除。",
+    msgWebhookTestOk: "测试推送发送成功！",
+    msgWebhookTestFail: "测试推送失败，请检查目标 HTTPS 地址或 Bot Token/Chat ID。",
+    msgSlotReserved: "已成功加入错峰排麦队列。",
+    msgSlotReleased: "已取消排麦预约。",
+    msgSlotGraceSent: "已发送温和交接宽限请求，提示当前重型任务成员在阶段完成后平滑交接。",
+    msgPriceSaved: "动态模型价目表已保存并递增版本号，正在推送至各客户端。",
+    msgOwnerTransferred: "主号所有权已移交，请及时完成密钥交接或轮换。",
+    msgSessionsRevoked: "已注销全部网页会话。",
+    msgMemberEcdhSaved: "已生成并登记本席位 ECDH P-256 成员公钥。",
+    msgAutoLocked: "已超过设定无操作时间，系统已自动锁定并擦除内存密钥。",
+    msgCopiedGeneric: "已复制到剪贴板。",
   },
 
   en: {
     docTitle: "Family Quota & Guardrail Hub · Zero-Knowledge Console",
     brandTitle: "Family Control",
     brandSubtitle: "Precision Quota Instrument",
+    logoAria: "Family Quota Control Emblem",
     navAria: "Primary navigation",
     navSectionsAria: "Dashboard sections",
     collabAria: "Democratic voting and encrypted group chat",
@@ -3400,6 +5268,8 @@ export const I18N = {
     navSeats: "Family Seats",
     navVotes: "Majority Votes",
     navChat: "Encrypted Chat",
+    navGovernance: "Ledger & Covenant",
+    navNotify: "Alerts & DND",
     navOwner: "Owner Insights",
     navKeyring: "Keyring Settings",
     railPolicyLine1: "Flow credits excluded",
@@ -3413,12 +5283,21 @@ export const I18N = {
     modeOwnerKeyOk: "Owner Key Unlocked",
     modeFamilyKeyOk: "Family Key · Member View",
     modeCfAccessOk: "Cloudflare Access Verified",
+    wsConnecting: "Live connecting…",
+    wsConnected: "Live connected",
+    wsDisconnected: "Live offline · Click to reconnect",
+    wsReconnectingPrefix: "Reconnecting (",
+    wsReconnectingSuffix: "s)…",
+    wsReconnectTitle: "Click to reconnect real-time feed",
+    lastUpdatedPrefix: "Synced ",
     vaultLocked: "Vault Locked (Ciphertext)",
     vaultUnlocked: "Vault Unlocked (RAM-Only)",
     keyringChipLocked: "Locked",
     keyringChipUnlocked: "Unlocked",
     btnExpand: "Expand",
     btnCollapse: "Collapse",
+    btnCopyStatusCard: "Copy Status Card",
+    btnCopyStatusCardTitle: "Copy zero-PII quota status card for WeChat / QQ / Telegram / Discord",
     btnPrivacyBlur: "Privacy Blur",
     btnPrivacyBlurOn: "Blur Active",
     btnSignOutToken: "Sign Out",
@@ -3429,16 +5308,26 @@ export const I18N = {
     btnTheme: "Theme",
     btnThemeAria: "Toggle light or dark color theme",
     btnRefresh: "Refresh",
+    btnMoreMenu: "More",
     btnShow: "Show",
     btnHide: "Hide",
+    btnClose: "Close",
+    btnCancel: "Cancel",
+    btnConfirm: "Confirm",
+    btnCopyShort: "Copy",
+    btnExtendVault15m: "Extend 15m",
+    vaultAutoLockWarnPrefix: "Local keyring auto-locks and zeroizes RAM keys in ",
+    vaultAutoLockWarnSuffix: "s.",
 
     adminAuthTitle: "Zero-Knowledge Dual-Key Unlock",
     adminAuthSub: "Family Key · Owner Master Key · Deploy Token",
     adminAuthDesc: "Plaintext keys stay strictly in browser RAM via local PBKDF2-600k derivation and are never uploaded. Family Key unlocks real-time overall seat usage (zero models or timestamps); Owner Master Key unseals per-account model summaries.",
+    handoffPendingHint: "PIN-less Seat Claim Link detected. Unlock with your Family Shared Key below to claim your seat automatically.",
     kdfLabelAlgo: "Key Derivation",
     kdfLabelCipher: "E2EE Envelope",
     authDemoHint: "Want to inspect the instrument console offline first?",
     btnOpenDemo: "Open Offline Demo",
+    winClientGuide: "Windows 10/11 client plugin: extract the win-x64 release archive and run install.ps1 in PowerShell (zero-compile setup & one-click join string supported).",
     tabAuthFamily: "Family Shared Key",
     tabAuthOwner: "Owner Master Key",
     tabAuthToken: "Deploy Admin Token",
@@ -3451,33 +5340,48 @@ export const I18N = {
     adminTokenLabel: "Dashboard Admin Token (Break-Glass)",
     adminTokenPlaceholder: "Paste high-entropy DASHBOARD_ADMIN_TOKEN…",
     btnUnlockDashboard: "Unlock Dashboard",
+    btnDerivingKey: "Deriving keys locally (PBKDF2-600k)…",
 
     driftTitle: "Anti-Carpool Reconciliation / Ghost Drop Alert:",
     driftDesc: "Official Antigravity remaining quota dropped noticeably more than the sum reported by installed plugins. An unmonitored seat or external device may be consuming quota.",
 
-    keyringTitle: "Local WebCrypto E2EE Keyring (RAM-Only · 15m Auto-Lock)",
+    keyringTitle: "Local WebCrypto E2EE Keyring (RAM-Only · Configurable Auto-Lock)",
     keyringDesc: "PBKDF2-HMAC-SHA256 (600,000 iter) → HKDF-SHA256 → AES-256-GCM & ECDH P-256 Sealed-Box. Plaintext keys never leave browser memory.",
+    autoLockLabel: "Auto-Lock",
     btnGenPasskey: "Generate New 256-bit Key",
     btnSetupDualKeys: "Setup / Rotate Dual Keys",
     btnLockVault: "Lock & Zeroize RAM",
     familyIdLabel: "Family ID",
     passkeyLabel: "Family Passkey (Family Key)",
     btnUnlockVault: "Derive Keys & Decrypt",
-    dualKeySetupTitle: "Owner Dual-Key Provisioning / Rotation (ECDH P-256 Isolation)",
-    dualKeySetupDesc: "Generate a Family Shared Key and an Owner Master Key. Server stores salted verification hashes and public key only.",
+    memberEcdhTitle: "Private Chat ECDH P-256 Member Public Key",
+    memberEcdhDesc: "Register your seat's public key so private sub-rooms wrap room keys per member and revoke removed seats cleanly.",
+    btnRegisterMemberEcdh: "Generate & Register Key",
+    memberEcdhRegistered: "Session public key registered",
+    dualKeySetupTitle: "Owner Dual-Key Provisioning & Safe Rotation Wizard (ECDH P-256)",
+    dualKeySetupDesc: "Generate a Family Shared Key and Owner Master Key. Rotation increments keyVersion and revokes all active web sessions after mandatory offline backup.",
     dualKeyFamilyOutLabel: "Family Shared Key (Share with members)",
     dualKeyOwnerOutLabel: "Owner Master Key (Keep strictly private)",
     btnGenDualKeys: "Generate Key Pair",
-    btnSaveDualKeys: "Encrypt & Activate",
+    btnSaveDualKeys: "Provision / Rotate & Activate",
+    keyVersionsTitle: "Key Version History",
+    ownerTransferTitle: "Two-Step Owner Transfer",
+    ownerTransferDesc: "Transfer family ownership to another active authorized seat (automatically promotes target to Admin).",
+    btnTransferOwner: "Transfer Owner",
+    sessionsRevokeTitle: "Emergency Web Session Revocation",
+    sessionsRevokeDesc: "Immediately invalidate all claimed member web sessions and unredeemed handoff links if a device is lost.",
+    btnRevokeAllSessions: "Revoke All Web Sessions",
 
     bootTitle: "First-Run Self-Hosted Hub Initialization",
     bootDesc: "No family group exists in D1 yet. Initialize your zero-knowledge family group using your locally derived blind ID.",
     bootEmailLabel: "Your Antigravity Account Email (hashed locally, never uploaded)",
     bootNickLabel: "Admin Display Nickname (E2EE encrypted locally)",
     bootNickPlaceholder: "Admin (Owner)",
+    bootFamilyNameLabel: "Family Group Name (Optional · E2EE encrypted locally)",
+    bootFamilyNamePlaceholder: "e.g. Home AI Quota Hub",
     bootPrivacyLabel: "Privacy Mode",
     bootPrivacyStrict: "E2EE Strict (Recommended · Encrypted model & member metadata)",
-    bootPrivacyStd: "Pseudonymous Standard (Small-team aggregate model reporting)",
+    bootPrivacyStd: "Pseudonymous Standard (Coming Soon)",
     btnBootstrap: "Bootstrap Family Hub",
 
     kpiTodayCost: "Current Window Pool Used",
@@ -3495,8 +5399,8 @@ export const I18N = {
     poolSubGemini: "Google Gemini 4 Neon, Pro & Flash pool",
     poolTitle3p: "Claude / GPT Third-Party",
     poolSub3p: "Claude Opus / Sonnet, GPT & third-party models",
-    poolTitleArgon: "Extended Reasoning",
-    poolSubArgon: "Dedicated extended reasoning quota pool",
+    poolTitleArgon: "Frontier Experimental",
+    poolSubArgon: "Dedicated frontier experimental quota pool",
     poolTitleOther: "Additional Antigravity Pools",
     poolSubOther: "Live tracked quota chambers",
     poolShortGemini: "Gemini",
@@ -3513,8 +5417,45 @@ export const I18N = {
     bucketShortGemini5h: "Gemini 5h",
     bucketShortGeminiWeekly: "Gemini Weekly",
 
+    bucketsTitle: "Antigravity Dual-Cycle Quota Instrument",
+    bucketsDesc: "Tracks Antigravity quota only (Flow credits excluded) on a 6-tier alert scale with zero automatic model downgrades.",
+    calibPendingPill: "Pool Calibrating",
+    calibReadyPill: "Pool Calibrated",
+    policyRevPrefix: "Policy rev #",
+    geminiFallbackTip: "Claude / GPT shared pool is running low while Gemini still has plenty left. Consider manually switching routine queries to Gemini (advisory only; never auto-downgraded).",
+    promptCreditsTitle: "Paid AI Credits (Strictly Separate from Base Plan Quota)",
+    promptCreditsStandby: "Waiting for desktop Prompt Credits telemetry · Keep AI Credit Overages = Never in account settings",
+    promptCreditsGuardOk: "Hard-Lock Guard Ready",
+    promptCreditsGuardActive: "1% Credit Hard-Lock Active",
+    promptCreditsDropAlert: "Unexpected Paid Credits Drop",
+    promptCreditsRemPrefix: "Available Credits: ",
+    remainUnit: "left",
+    usedPrefix: "Used ",
+    unsampledPct: "--%",
+    unsampledBadge: "Unsampled",
+    unsampledFoot: "Awaiting desktop client telemetry for this window",
+    bindingConstraintTag: "Binding Constraint",
+    creditHardLockReadyTag: "1% Credit Hard-Lock Ready",
+    creditHardLockActiveTag: "Credit Hard-Lock Active",
+    dailyPaceLabel: "Suggested daily pace",
+    weeklyOverburnLabel: "Weekly overburn · Daily left",
+    burnEtaPrefix: "Depletes in ",
+    burnEtaSuffix: " (at current pace)",
+    burnEtaSafe: "Burn rate steady · Safe until reset",
+    resetsPrefix: "Resets ",
+    resetTodayPrefix: "Today ",
+    resetTomorrowPrefix: "Tomorrow ",
+    untouchedFull: "Untouched (100% ready)",
+    elasticFrozenTag: "Elastic Frozen (<20%)",
+    gaugeLegendRemain: "Lit segments = remaining",
+    gaugeLegendUsed: "Recessed slots = used",
+    gaugeScaleCaption: "28-segment precision scale · No auto-downgrade",
+
     reconTitle: "Anti-Carpool Reconciliation Ruler",
     reconDesc: "Compares official pool consumption against the sum reported by installed plugins, hatching any unattributed gap.",
+    btnAnonView: "Anonymized Shares",
+    btnAnonViewOn: "Anonymized On",
+    anonSeatPrefix: "Seat ",
     reconOkPill: "Reconciled",
     reconWarnPill: "Minor Drift",
     reconAlertPill: "Unattributed Drift",
@@ -3527,22 +5468,7 @@ export const I18N = {
     reconSuspectNote: ". Individual unmonitored usage is never guessed; ask them to install the plugin.",
     reconRulerAria: "Quota reconciliation stacked calibration bar",
 
-    bucketsTitle: "Antigravity Dual-Cycle Quota Instrument",
-    bucketsDesc: "Tracks Antigravity quota only (Flow credits excluded) on a 6-tier alert scale with zero automatic model downgrades.",
-    policyRevPrefix: "Policy rev #",
-    remainUnit: "left",
-    usedPrefix: "Used ",
-    dailyPaceLabel: "Suggested daily pace",
-    resetsPrefix: "Resets ",
-    resetTodayPrefix: "Today ",
-    resetTomorrowPrefix: "Tomorrow ",
-    untouchedFull: "Untouched (100% ready)",
-    elasticFrozenTag: "Elastic Frozen (<20%)",
-    gaugeLegendRemain: "Lit segments = remaining",
-    gaugeLegendUsed: "Recessed slots = used",
-    gaugeScaleCaption: "28-segment precision scale · No auto-downgrade",
-
-    leasesTitle: "180s Cooperative Leases",
+    leasesTitle: "180s Cooperative Leases & Slot Queue",
     leasesDesc: "Account IDs and start timestamps are omitted by protocol so members can stagger heavy workloads privately.",
     leasesActiveSuffix: " Active",
     leasesEmpty: "No heavy /swarm or /goal leases active right now.",
@@ -3558,56 +5484,109 @@ export const I18N = {
     workloadInteractive: "Interactive",
     workloadHeavyGoal: "Long-run /goal",
     workloadHeavySwarm: "Multi-agent /swarm",
+    btnSlotReserveToggle: "+ Reserve Slot",
+    slotBucketLabel: "Target Pool",
+    slotWorkloadLabel: "Workload",
+    slotDurationLabel: "Duration",
+    dur15m: "15 min",
+    dur30m: "30 min",
+    dur60m: "60 min",
+    dur120m: "2 hours",
+    dur240m: "4 hours",
+    btnSlotReserveSubmit: "Join Queue",
+    btnSlotRequestGrace: "Request Gentle Handover",
+    slotQueueSubhead: "Upcoming Heavy-Task Slot Queue",
+    slotQueueEmpty: "No reservations queued. Start normally or reserve a heavy /swarm or /goal window.",
+    slotReleaseBtn: "Release",
+    slotGraceRequested: "Grace handover requested",
+    slotOwnTag: "Your Slot",
+    slotOtherMemberTag: "Family Member Slot",
 
-    enrollTitle: "15-Minute Device Enrollment Code",
-    enrollDesc: "Server stores SHA-256 only. Clients bind via Ed25519 SPKI public key with zero shared secrets.",
-    btnIssueEnroll: "Generate 15m Code",
+    enrollTitle: "One-Time Enrollment Code & Join Package",
+    enrollDesc: "Server stores SHA-256 only. Generates Windows one-click join string & inline SVG QR (zero passkeys embedded).",
+    enrollTtlLabel: "TTL",
+    enrollTtl15m: "15 min",
+    enrollTtl1h: "1 hour",
+    enrollTtl24h: "24 hours",
+    enrollCountLabel: "Batch",
+    enrollBindSeatLabel: "Bind Target Seat (Recommended · Prevents impersonation)",
+    enrollUnboundSeatOpt: "Unbound (Any seat)",
+    btnIssueEnroll: "Generate Code & Join Package",
+    enrollRawCodeLabel: "Code",
     btnCopyCode: "Copy Code",
-    enrollDemoExpiry: "Expires in 15m (SHA-256 stored only)",
-    enrollLiveExpiryPrefix: "Valid for 15 minutes (",
-    enrollLiveExpirySuffix: ")",
+    btnCopyJoinUri: "Copy Join String",
+    enrollJoinDetailSummary: "Inspect One-Click Join String & SVG QR (No Passkey)",
+    enrollApiHostLabel: "Agent API Endpoint (AGENT_API_HOST)",
+    enrollActiveListSummary: "View Unconsumed Codes & Revoke",
+    enrollActiveEmpty: "No unconsumed enrollment codes.",
+    enrollRevokeBtn: "Revoke",
+    enrollStatusActive: "Active",
+    enrollStatusConsumed: "Consumed",
+    enrollStatusRevoked: "Revoked",
+    enrollStatusExpired: "Expired",
+    enrollCountdownPrefix: "Expires in ",
+    enrollExpiredTag: "Expired",
 
-    seatClaimTitle: "Claim Your Family Seat (For Voting & 6-Member Chat)",
-    seatClaimDesc: "Viewing overall usage needs no seat claim. To vote on temporary quota overrides or join the 6-member chat, launch via the Antigravity plugin or enter your 6-digit Member PIN below.",
+    seatClaimTitle: "Claim Your Family Seat (Voting, Slot Queue & 6-Member Chat)",
+    seatClaimDesc: "Viewing overall usage needs no seat claim. To vote, reserve slots, or chat, open the PIN-less Seat Claim Link from your Antigravity plugin or enter your 6-digit Member PIN below.",
     seatClaimSelectLabel: "Select Your Family Seat",
     seatClaimPinLabel: "6-Digit Personal Member PIN",
     btnClaimSeat: "Verify & Bind Seat",
 
     grantsTitle: "Single-Window Majority Override Vote",
-    grantsDesc: "Restricted to authorized seats. Strict 1-person-1-vote majority unlocks extra quota within 100ms for the selected window only.",
+    grantsDesc: "Restricted to authorized seats. Strict 1-person-1-vote majority unlocks extra quota within 100ms, with requester withdrawal and quorum rules.",
+    btnVotingSettings: "Voting Rules",
+    votingQuorumLabel: "Quorum Mode",
+    quorumAll: "All Authorized Seats (all)",
+    quorumActive24h: "Active Last 24h (active_24h)",
+    quorumOnline: "Currently Online (online)",
+    votingTtlLabel: "Default Vote Timeout",
+    btnSaveVotingSettings: "Save Voting Rules",
     btnNewGrant: "+ New Request",
-    grantBlindIdLabel: "Member Blind ID (64-hex)",
-    grantBlindIdPlaceholder: "Select or paste 64-hex blind ID",
+    grantMemberSelectLabel: "Requesting Family Seat",
     grantBucketLabel: "Target Pool & Limit Window",
     grantResetLabel: "Auto-Synced Window Reset Time",
     grantResetAdvanced: "Advanced: inspect / override UTC epoch ms",
     grantExtraPctLabel: "Extra (%)",
     grantReasonLabel: "Purpose note (E2EE encrypted for eligible voters)",
     grantReasonPlaceholder: "e.g. Finishing pre-release regression verification",
+    grantVaultLockedWarn: "Vault is locked — your purpose note cannot be E2EE encrypted and will be omitted until unlocked.",
     btnSubmitGrant: "Submit Request",
     grantsEmpty: "No temporary quota override votes in the current window.",
-    grantsNeedClaimHint: "Override voting is restricted to authorized family members. Claim your authorized seat above or open from the plugin.",
+    grantsNeedClaimHint: "Override voting is restricted to authorized family members. Claim your authorized seat above or open the PIN-less Seat Claim Link from your plugin.",
     grantWindowResetPrefix: "Resets: ",
+    grantPoolRemPrefix: "Pool Left ",
+    grantExpiresPrefix: "Vote ends: ",
+    grantQuorumPrefix: "Quorum: ",
     grantNoteLocked: "E2EE purpose note locked",
     grantVoteTalliesPrefix: "Approve ",
     grantVoteTalliesNeed: " / Need ",
     grantVoteTalliesTotal: " (",
     grantVoteTalliesSuffix: " eligible · Reject ",
+    grantMyVoteApprove: "You voted: Approve",
+    grantMyVoteReject: "You voted: Reject",
     btnVoteApprove: "Approve",
     btnVoteReject: "Reject",
+    btnVoteWithdraw: "Withdraw",
+    btnAdminDirectApprove: "Owner Approve",
     grantStatusApproved: "Approved",
     grantStatusRejected: "Rejected",
     grantStatusExpired: "Expired",
+    grantStatusWithdrawn: "Withdrawn",
     grantStatusPending: "Voting",
 
     chatTitle: "6-Member E2EE Family Group Chat",
-    chatDesc: "Room-scoped AES-256-GCM encryption synced across Web and plugin, with one-click quota snapshot sharing.",
+    chatDesc: "Room-scoped AES-256-GCM keys with optional per-member ECDH wraps, synced live between Web and desktop plugin.",
     chatE2eeBadge: "E2EE",
+    btnRoomMembers: "Members",
     btnNewChatRoom: "+ New Group",
     chatRoomNameLabel: "Group Chat Name (E2EE Encrypted)",
     chatRoomNamePlaceholder: "e.g. Release Sprint Squad",
     btnCreateChatRoom: "Create E2EE Group",
     chatSelectMembersLabel: "Select Members (Max 6)",
+    btnChatAddMember: "Add Member",
+    btnChatRemoveMember: "Remove",
+    btnChatLeaveRoom: "Leave Room",
     chatMsgPlaceholder: "Type an E2EE message (Enter to send)…",
     btnChatShareQuota: "Share Quota",
     btnChatSend: "Send",
@@ -3615,14 +5594,22 @@ export const I18N = {
     chatMsgsEmpty: "No messages yet. Say hello or share a quota snapshot.",
     chatMembersUnit: " members",
     chatQuotaCardPrefix: "[Quota Snapshot] ",
+    chatErrLocked: "Unlock your local keyring first before sending encrypted messages.",
+    chatErrNoRoom: "Select or create an encrypted group room on the left first.",
+    chatErrEmptyName: "Enter a group name before creating.",
+    chatErrNeedSeatClaim: "Claim your family seat (PIN-less link or 6-digit PIN) before sending messages.",
+    chatNoCandidates: "All family members are already in this room",
+    chatDecryptFailed: "[Ciphertext unreadable · Verify Family Key or room key version]",
 
     membersTitle: "6-Seat Family Authority & Plugin Matrix",
-    membersDesc: "Inspect Antigravity authorization, plugin telemetry health, guaranteed floors/ceilings, and overall 6-tier usage across all 6 seats.",
+    membersDesc: "Inspect authorization, plugin telemetry health, 4-bucket guaranteed floors/ceilings, lifecycle status, and overall 6-tier usage across all 6 seats.",
     seatsViewOwnerPill: "Owner View · Policy Controls",
     seatsViewMemberPill: "Member View · Models & Times Hidden",
     seatsFootOwner: "Viewing as Owner admin. Family Shared Key members cannot see model distributions or usage timestamps.",
     seatsFootMember: "Viewing with Family Shared Key. Only real-time overall seat usage and plugin installation health are exposed.",
     btnAddMember: "+ Authorize / Restrict Slot",
+    memberFormTitleAdd: "Add Family Seat & 4-Window Quota Policy",
+    memberFormTitleEdit: "Edit Family Seat & 4-Window Quota Policy",
     memberEmailLabel: "Member Email (hashed locally to 64-hex blind ID)",
     memberBlindIdLabel: "Or Pre-Computed 64-Hex Blind ID",
     memberBlindIdPlaceholder: "Auto-filled from email when vault unlocked",
@@ -3634,19 +5621,28 @@ export const I18N = {
     memberRoleLabel: "Role",
     roleMemberOpt: "Member",
     roleAdminOpt: "Admin",
-    memberFloorBurstLabel: "Claude / GPT 5-Hour Floor (%) / Burst Cap (%)",
-    btnSaveMember: "Save Member & Policy",
+    memberStatusLabel: "Lifecycle Status",
+    memberStatusActive: "Active",
+    memberStatusPaused: "Paused",
+    memberStatusExpired: "Expired",
+    memberExpiresDateLabel: "Auto-Expiry Date (Optional)",
+    member4BucketTitle: "All 4-Window Floor (%) / Burst Cap (%) (Rule: Cap >= Floor, Family Floor SUM <= 100%)",
+    policyErrBurstBelowFloor: "Burst cap cannot be lower than guaranteed floor.",
+    policyErrSumExceeds100: "Family guaranteed floor sum exceeds 100% for one or more windows.",
+    btnSaveMember: "Save Member & 4-Window Policy",
     thMember: "Member (Decrypted / Blind ID)",
-    thRolePolicy: "Access",
+    thRolePolicy: "Access & Status",
     thPluginInstalled: "Plugin Status",
     thFloorBurst: "Floor & Burst Ceiling",
     thTodayUsage: "Current Overall Usage (6-Tier)",
-    thQuickTune: "Quick Tune",
+    thQuickTune: "Actions",
     blindPrefix: "Blind #",
     roleAdmin: "Owner",
     roleMember: "Member",
     policyAuthorized: "Authorized",
     policyRestricted: "Restricted (0%)",
+    statusBadgePaused: "Paused",
+    statusBadgeExpired: "Expired",
     pluginInstalledActive: "Installed · Reporting",
     pluginInstalledIdle: "Installed · Idle/Offline",
     pluginNotInstalled: "Not Installed · Remind",
@@ -3656,41 +5652,192 @@ export const I18N = {
     burstLabel: " / Cap ",
     defaultFloorBurstText: "Default Floor 25.0% / Cap 50.0%",
     stepsUnit: " steps",
-    btnPreset25: "25%/50%",
+    btnEditMember: "Edit",
+    btnPauseMember: "Pause",
+    btnResumeMember: "Resume",
     btnRestrictZero: "Restrict 0%",
     btnSetPin: "Set 6-PIN",
-    devicesSubhead: "Enrolled Ed25519 Devices (Zero Hostnames · Zero IPs)",
-    devicesEmpty: "No enrolled devices yet. Issue a 15-minute enrollment code above.",
+    btnRemoveSeat: "Remove Seat",
+    devicesSubhead: "Enrolled Ed25519 Devices (Zero Hostnames · Zero IPs · Bind & Revoke)",
+    devicesEmpty: "No enrolled devices yet. Issue a one-time enrollment code above.",
     devicePrefix: "Device ",
     deviceStatusActive: "Active",
     deviceStatusRevoked: "Revoked",
+    deviceOwnerPrefix: "Owner: ",
+    deviceLastSeenPrefix: "Last seen: ",
+    deviceBindSeatBtn: "Bind Extra Seat",
+    deviceUnbindBtn: "Unbind",
+    deviceRevokeBtn: "Revoke",
+
+    govTitle: "E2EE Family Lifecycle Ledger, Shared Covenant & Soft Governance",
+    govDesc: "Join dates, 12-month Google Play cross-family cooldown unlocks, renewal split records, family name, and covenant are encrypted locally via AES-256-GCM; the server never sees plaintext.",
+    btnEditFamilyName: "Set Family Name",
+    btnSaveLedger: "Encrypt & Save Ledger",
+    pitfallTitle: "Google One Family Sharing Pitfall Reminders",
+    pitfallRule1: "Joining the same family group with two separate AI Pro plans may not stack Antigravity pool quotas — verify before paying twice.",
+    pitfallRule2: "Leaving a family group triggers Google Play's 12-month cross-family cooldown (only rejoining the original group is allowed during cooldown).",
+    pitfallRule3: "Share only with trusted family members and mind family payment boundaries; Gmail, Drive, and AI chat histories remain strictly private.",
+    ledgerCardTitle: "Seat Lifecycle & Cost-Share Ledger (E2EE)",
+    ledgerLockedPill: "Unlock Vault to View",
+    ledgerSyncedPill: "E2EE Decrypted",
+    ledgerCycleLabel: "Billing Cycle",
+    cycleMonthly: "Monthly",
+    cycleYearly: "Yearly",
+    ledgerCurrencyLabel: "Currency",
+    ledgerRenewalDayLabel: "Renewal Day",
+    ledgerJoinDateLabel: "Join Date",
+    ledgerCostShareLabel: "Share Amount",
+    ledgerPaidThroughLabel: "Paid Through",
+    ledgerCooldownLockedPrefix: "12m Cooldown · ",
+    ledgerCooldownLockedSuffix: "d left (unlocks ",
+    ledgerCooldownUnlocked: "12m Cooldown Cleared",
+    ledgerCooldownUnset: "Join date unset",
+    ledgerPaidOk: "Settled",
+    ledgerPaidDue: "Due",
+    renewalQuickSendLabel: "Send neutral zero-PII renewal reminder via configured webhooks:",
+    btnNotifyT7: "T-7 Remind",
+    btnNotifyT3: "T-3 Remind",
+    btnNotifyT1: "T-1 Remind",
+    covenantCardTitle: "Shared Family Covenant (E2EE · Visible to All Members)",
+    overageNeverBadge: "Suggested Overages = Never",
+    overageAskBadge: "Agreed Overages = Ask",
+    overageCustomBadge: "Custom Overage Rule",
+    btnEditCovenant: "Edit Covenant",
+    covenantRulesInputLabel: "Covenant Rules (One per line)",
+    covenantOverageLabel: "Suggested AI Credit Overages Setting",
+    overageOptNever: "Never (Disable paid credit overages · Recommended)",
+    overageOptAsk: "Ask (Confirm before paid overages)",
+    overageOptCustom: "Custom (Family-defined agreement)",
+    covenantQuietNoteLabel: "Quiet Hours & Staggering Note",
+    btnSaveCovenant: "Encrypt & Save Covenant",
+    diplomacyTitle: "Private-First, Group-Second Soft-Diplomacy Toolkit",
+    scopePrivateFirst: "Private DM First",
+    scopeGroupNeutral: "Neutral Group Update",
+    diplomacyScenarioLabel: "Choose Scenario (Blame-free, data-neutral wording)",
+    scenBudgetNudge: "Gentle Personal Budget Pace Nudge",
+    scenRenewal: "Neutral Subscription Renewal Reminder",
+    scenPoolBroadcast: "Neutral Group Pool Waterline Update",
+    scenCooldown: "Pre-Removal 12-Month Cooldown Check",
+    scenHandover: "Polite Concurrency Slot Handover Request",
+    btnCopyDiplomacy: "Copy Message",
+    btnSendToChat: "Post to Active Room",
+
+    whTitle: "Zero-PII External Notifications (Generic Webhook & Telegram)",
+    whDesc: "Receive offline alerts for override votes, pool thresholds, quota resets, slot readiness, and renewal reminders.",
+    btnAddWebhook: "+ Add Channel",
+    whZeroPiiNote: "Strict Zero-PII Guarantee: outbound payloads carry only event enums, remaining %, reset timestamps, and console origin — never emails, nicknames, prompts, code, IPs, or chat plaintext. HTTPS & SSRF checks enforced.",
+    whChannelLabel: "Channel Type",
+    whChanGeneric: "Generic Webhook (HTTPS JSON)",
+    whChanTelegram: "Telegram Bot",
+    whLabelField: "Channel Label",
+    whLabelPlaceholder: "e.g. Family Alerts Bot",
+    whUrlLabel: "HTTPS Target URL",
+    whUrlPlaceholder: "https://example.com/webhook or https://api.telegram.org/bot.../sendMessage",
+    whSecretLabel: "HMAC Secret / Telegram Chat ID (Optional)",
+    whSecretPlaceholder: "HMAC secret or Telegram group chat_id",
+    whCooldownLabel: "Cooldown (sec, 30-86400)",
+    whEventsLabel: "Subscribed Zero-PII Events",
+    whEvGrantCreated: "Vote Created",
+    whEvGrantDecided: "Vote Decided",
+    whEvPoolThreshold: "Pool Threshold",
+    whEvReconAlert: "Recon Drift Alert",
+    whEvQuotaReset: "Quota Reset Refill",
+    whEvCreditsDrop: "Paid Credits Drop",
+    whEvSlotReady: "Slot Queue Ready",
+    whEvRenewal: "Renewal Reminder",
+    btnSaveWebhook: "Save Channel",
+    whEmpty: "No external webhooks configured yet. Owners can add Generic Webhook or Telegram Bot channels.",
+    whMemberReadOnly: "External webhooks are managed by the family Owner. You can enable local browser alerts & quiet hours on the right.",
+    whEnabledTag: "Enabled",
+    whDisabledTag: "Disabled",
+    whBtnTest: "Test Ping",
+    whBtnToggleOff: "Disable",
+    whBtnToggleOn: "Enable",
+    whBtnDelete: "Delete",
+    whCooldownShortPrefix: "Cooldown ",
+    whCooldownShortSuffix: "s",
+
+    browserNotifyTitle: "Browser Desktop Notifications & Local DND",
+    browserNotifyDesc: "When kept in a background tab, uses the native Notification API for gentle alerts on votes, slot turns, and unread chat.",
+    notifyOffPill: "Off",
+    notifyOnPill: "Desktop Alerts On",
+    notifyDeniedPill: "Permission Denied",
+    notifyUnsupportedPill: "Unsupported",
+    browserNotifySwitchDesc: "Allow gentle browser desktop notifications on this device",
+    btnEnableBrowserNotify: "Enable Alerts",
+    btnDisableBrowserNotify: "Disable Alerts",
+    dndEnableLabel: "Enable Local Quiet Hours (DND)",
+    btnFocusMute1h: "Focus Mute 1h",
+    btnCancelFocusMute: "End Focus Mute",
+    dndStartLabel: "Start Time",
+    dndEndLabel: "End Time",
+    dndStatusActive: "Local DND active — desktop popups silenced; in-page badges continue updating.",
+    dndStatusIdle: "Outside quiet hours — gentle browser alerts allowed.",
 
     ownerLockedTitle: "Owner Insights Encrypted & Isolated",
-    ownerLockedDesc: "Zero-knowledge ECDH P-256 separation ensures Family Shared Key sessions only display live pool totals, anonymous anti-collision leases, and majority override votes — never per-account model mix, 30-day timelines, or audit rows.",
+    ownerLockedDesc: "Zero-knowledge ECDH P-256 separation ensures Family Shared Key sessions only display live pool totals, anonymous anti-collision leases, and majority override votes — never per-account model mix, 30-day timelines, price catalog, or audit rows.",
     trendsTitle: "30-Day Daily Rollup Trend (Owner Only)",
     trendsDesc: "100% read from pre-aggregated daily rollups (<1,000 D1 rows_read; hidden from regular members).",
     trendsEmpty: "No daily rollup rows recorded in the last 30 days.",
     trendsAria: "30-day usage rollup trend chart",
     modelsTitle: "Owner Exclusive: Per-Account Model Summary",
-    modelsDesc: "Sealed with Owner ECDH P-256 public key so only the Owner Master Key can decrypt aggregate model usage (zero prompts or code).",
+    modelsDesc: "Sealed with Owner ECDH P-256 public key (multi-device aggregated) so only Owner Master Key can decrypt aggregate model usage (zero prompts or code).",
     modelsLockedHint: "Unlock with Owner Master Key to decrypt per-account model distribution summaries.",
     member30dSuffix: " (30d total)",
 
-    eventsTitle: "Owner Audit Reconciliation Events (LIMIT 25)",
-    eventsDesc: "Strictly restricted to the family Owner account; inaccessible to regular members.",
-    btnLoadEvents: "Load Latest 25 Events",
-    thEvTime: "Occurred (Minute UTC)",
+    eventsTitle: "Owner Audit Reconciliation Events (Cursor Pagination & Export)",
+    eventsDesc: "Strictly restricted to the family Owner account. Local-timezone timestamps (hover for UTC) with client-decrypted UTF-8 BOM CSV & JSON export.",
+    btnExportCsv: "Export CSV",
+    btnExportJson: "Export JSON",
+    btnLoadEvents: "Query Events",
+    evFilterMemberAria: "Filter by member",
+    evFilterBucketAria: "Filter by pool",
+    evFilterFromAria: "From date",
+    evFilterToAria: "To date",
+    filterAllMembers: "All Family Members",
+    filterAllBuckets: "All Quota Windows",
+    thEvTime: "Occurred (Local Time)",
     thEvMember: "Member",
     thEvBucket: "Pool & Limit Window",
     thEvTokensCost: "Tokens / Cost",
     thEvDetail: "Local E2EE Detail / Status",
-    eventsEmpty: "Click “Load Latest 25 Events” to inspect paginated reconciliation records.",
-    eventsNoneRecorded: "No flushed usage events recorded yet.",
+    eventsEmpty: "Click “Query Events” to inspect cursor-paginated reconciliation records.",
+    eventsNoneRecorded: "No flushed usage events match the current filter.",
+    btnPrevPage: "Prev",
+    btnNextPage: "Next",
+    pageLabelFmt: "Page {n}",
     pricingPriced: "Priced",
     pricingProvisional: "Provisional",
     eventBlobLocked: "E2EE locked",
 
-    footerNote: "agy-family-control v0.3.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
+    priceTitle: "Dynamic Model Price Catalog & Pool Calibration",
+    priceDesc: "Versioned catalog pushed to clients for reconciliation; rolling median calibration locks after 6 samples.",
+    btnAddPrice: "+ Edit Rate",
+    priceModelLabel: "Model Pattern",
+    priceGroupLabel: "Quota Pool",
+    priceInLabel: "Input ($/1M)",
+    priceOutLabel: "Output ($/1M)",
+    priceCrLabel: "Cache Rd ($/1M)",
+    priceCwLabel: "Cache Wr ($/1M)",
+    btnSavePrice: "Save & Bump Catalog Version",
+    thPriceModel: "Model",
+    thPriceGroup: "Pool",
+    thPriceRates: "In / Out / CacheRd ($/1M)",
+    priceEmpty: "Using built-in 2026 default catalog. Click + Edit Rate to override or add a model.",
+    calibSampleUnit: " samples",
+    calibStatusCalibrated: "Calibrated",
+    calibStatusLearning: "Calibrating",
+
+    auditTitle: "Zero-PII Admin Governance Audit Log",
+    auditDesc: "Tracks member changes, policy updates, device revocations, key rotations, and PIN lockouts (enums & blind IDs only).",
+    btnRefreshAudit: "Refresh Audit",
+    thAuditTime: "Time (Local)",
+    thAuditAction: "Action",
+    thAuditActor: "Actor Seat",
+    thAuditRev: "Rev",
+    auditEmpty: "No governance audit events recorded yet.",
+
+    footerNote: "agy-family-control v0.4.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -3701,6 +5848,37 @@ export const I18N = {
     relInDaysHoursSuffix: "h",
     relInDaysSuffix: "d",
 
+    modalPinTitle: "Set 6-Digit Personal Member Web PIN",
+    modalPinDesc: "Members use this 6-digit PIN to claim their seat for voting, slot reservations, and E2EE chat (server stores PBKDF2 salted hash only).",
+    modalPinInputLabel: "6-Digit Numeric PIN",
+    modalPinGenBtn: "Generate Random 6-PIN",
+    modalPinCopyGuideBtn: "Copy Sign-In Guide",
+    modalPinSaveBtn: "Save PIN",
+    modalRemoveTitle: "Destructive Action: Remove Family Seat",
+    modalRemoveCooldownWarn: "CRITICAL WARNING (Google Play 12-Month Cross-Family Cooldown): Removing a member from a Google Family Group prevents them from joining any other family group for 12 months (only rejoining the original group is allowed). This also revokes their devices and frees one of the 6 seat slots.",
+    modalRemoveCheckLabel: "I have discussed the 12-month Google Play cross-family cooldown with this member and confirm seat removal.",
+    modalRemoveConfirmBtn: "Permanently Remove Seat",
+    modalRestrictTitle: "Confirm Restricting Seat to 0%",
+    modalRestrictDesc: "Restricting sets all Antigravity floors & burst caps to 0%, activates in-place guardrails, and revokes voting eligibility.",
+    modalRevokeDeviceTitle: "Confirm Remote Device Revocation",
+    modalRevokeDeviceDesc: "Revoking invalidates this device's Ed25519 signing key immediately. The device must re-enroll with a fresh code.",
+    modalTransferTitle: "Two-Step Confirmation: Transfer Family Owner",
+    modalTransferDesc: "Transfers ownership to the selected active authorized seat (promoting them to Admin). Hand over or rotate the Owner Master Key offline afterward.",
+    modalRevokeSessionsTitle: "Confirm Revoking All Web Sessions",
+    modalRevokeSessionsDesc: "Immediately invalidates all claimed member web sessions and unredeemed PIN-less handoff links.",
+    modalBackupTitle: "Mandatory Offline Backup: Dual Keys & Family ID",
+    modalBackupWarn: "Zero-knowledge architecture: plaintext keys are NEVER stored on the server and cannot be recovered if lost. Back them up offline now before continuing.",
+    modalBackupExportBtn: "Export .txt Backup Card",
+    modalBackupCheckLabel: "I have backed up these keys securely offline (e.g. Bitwarden / 1Password / printed copy).",
+    modalBackupDoneBtn: "Backup Confirmed · Continue",
+    modalFamilyNameTitle: "Set E2EE Family Group Display Name",
+    modalFamilyNameLabel: "Family Display Name (encrypted locally with AES-256-GCM)",
+    modalBindDeviceTitle: "Bind Additional Seat to Shared Computer",
+    modalBindDeviceDesc: "A shared Windows computer can bind multiple family seats so each account reports independently.",
+    modalDirectApproveTitle: "Owner Direct Approval Override",
+    modalDirectApproveDesc: "Directly approving bypasses remaining ballots, activates within 100ms, and logs a zero-PII audit entry.",
+
+    demoFamilyName: "Starlight Family AI Group",
     demoSeat1Name: "Chen Yu",
     demoSeat2Name: "Lin Qi",
     demoSeat3Name: "Shen Yan",
@@ -3729,33 +5907,139 @@ export const I18N = {
     msgTokenCleared: "Signed out and zeroized all keys and sessions from browser memory.",
     msgPasskeyGenerated: "Generated fresh 256-bit Family Key in browser memory. Back it up offline.",
     msgVaultLocked: "Zeroized derived WebCrypto keys from browser RAM.",
+    msgVaultExtended: "Keyring auto-lock extended by 15 minutes.",
     msgNeedIdAndPasskey: "Enter both Family ID and Family Key to derive decryption keys.",
     msgVaultUnlocked: "Derived Family E2EE subkeys locally via PBKDF2-600k + HKDF-SHA256.",
-    msgDualKeysSaved: "Dual keys & Owner ECDH P-256 public key saved. Back up both keys offline now.",
-    msgDualKeysFail: "Failed to save dual keys: ",
-    msgSeatClaimOk: "Seat verified. You can now vote on overrides and join 6-member E2EE chat.",
+    msgDualKeysSaved: "Dual keys & Owner ECDH P-256 public key saved. Keep your offline backup safe.",
+    msgDualKeysFail: "Failed to provision/rotate dual keys: ",
+    msgSeatClaimOk: "Seat verified. You can now vote on overrides, reserve slots, and join 6-member E2EE chat.",
     msgSeatClaimFail: "Seat verification failed: ",
-    msgPinSaved: "Saved 6-digit personal Web PIN for member (salted hash only).",
-    msgBootstrapOk: "Family Hub initialized. Save your Family Key offline before closing this tab.",
+    msgHandoffExpired: "PIN-less Seat Claim Link expired or already used. Re-open from the Antigravity plugin or enter your 6-digit PIN.",
+    msgPinSaved: "Saved 6-digit personal Web PIN for member (PBKDF2 salted hash only).",
+    msgPinInvalid: "Please enter an exact 6-digit numeric PIN.",
+    msgBootstrapOk: "Family Hub initialized. Please complete offline key backup.",
     msgBootstrapFail: "Bootstrap failed: ",
     msgEnrollFail: "Failed to issue enrollment code: ",
     msgEnrollCopied: "Copied one-time enrollment code to clipboard.",
+    msgJoinUriCopied: "Copied Windows one-click join string (no Family Key embedded — share key separately).",
+    msgEnrollRevoked: "Unconsumed enrollment code revoked.",
+    msgStatusCardCopied: "Copied zero-PII quota status card for WeChat / QQ / Telegram / Discord.",
     msgGrantDemoOk: "Demo: Majority vote recorded and broadcast via simulated WebSocket.",
     msgGrantLiveOk: "Vote recorded and pushed live to online family Antigravity instances.",
+    msgGrantWithdrawn: "Grant request withdrawn.",
     msgGrantFail: "Grant vote failed: ",
+    msgVotingSettingsSaved: "Voting quorum & timeout settings saved.",
     msgChatRoomCreated: "E2EE group chat room created.",
+    msgChatMemberUpdated: "Room membership and key version updated.",
     msgChatFail: "Group chat action failed: ",
     msgChatLimitMax6: "A group chat room can include at most 6 family members.",
-    msgPolicyDemoOk: "Demo: Member quota policy updated.",
-    msgPolicyLiveOk: "Policy saved and broadcast to FamilyHubDO.",
+    msgPolicyDemoOk: "Demo: Member 4-window quota policy updated.",
+    msgPolicyLiveOk: "Member & 4-window policy saved and broadcast to FamilyHubDO.",
     msgPolicyFail: "Policy update failed: ",
+    msgMemberRemoved: "Family seat permanently removed and slot freed.",
+    msgDeviceUpdated: "Device status/binding updated.",
     msgNeedValidBlindId: "Unlock vault to derive 64-hex blind ID from email, or paste a 64-hex blind ID.",
-    msgMemberFail: "Failed to save member: ",
+    msgMemberFail: "Member operation failed: ",
     msgEventsFail: "Failed to load events: ",
-    msgAutoLocked: "Auto-locked after 15 minutes of inactivity; RAM keys wiped.",
+    msgExportedOk: "Exported locally decrypted reconciliation file.",
+    msgLedgerSaved: "Family ledger, covenant, and display name encrypted & saved.",
+    msgLedgerLocked: "Unlock your local keyring first before saving encrypted ledger or covenant.",
+    msgRenewalNotified: "Neutral zero-PII renewal reminder sent to configured webhooks.",
+    msgDiplomacyCopied: "Copied gentle message template (private DM first recommended).",
+    msgWebhookSaved: "Zero-PII external notification channel saved.",
+    msgWebhookDeleted: "Notification channel removed.",
+    msgWebhookTestOk: "Test ping delivered successfully.",
+    msgWebhookTestFail: "Test ping failed — verify HTTPS URL or Telegram Bot Token/Chat ID.",
+    msgSlotReserved: "Slot reserved in cooperative queue.",
+    msgSlotReleased: "Slot reservation released.",
+    msgSlotGraceSent: "Gentle handover grace request sent to active heavy-task member.",
+    msgPriceSaved: "Dynamic price catalog saved and version bumped.",
+    msgOwnerTransferred: "Ownership transferred. Hand over or rotate the Owner Master Key offline.",
+    msgSessionsRevoked: "All web sessions revoked.",
+    msgMemberEcdhSaved: "Generated and registered your seat's ECDH P-256 public key.",
+    msgAutoLocked: "Auto-locked after inactivity timeout; RAM keys wiped.",
+    msgCopiedGeneric: "Copied to clipboard.",
   },
 };
 
+// ============================================================================
+// Bilingual Localized Error Dictionary (U25)
+// ============================================================================
+const ERROR_CODE_DICTIONARY = {
+  invalid_admin_token: { zh: "管理员令牌无效，请核对完整内容。", en: "Invalid admin token. Please check and retry." },
+  invalid_family_key_proof: { zh: "家庭共享密钥校验失败，请确认口令与家庭组 ID 匹配。", en: "Family Shared Key verification failed." },
+  invalid_owner_key_proof: { zh: "主号管理员密钥校验失败，请核对主号密钥。", en: "Owner Master Key verification failed." },
+  admin_required: { zh: "该操作仅限家庭主号或管理员执行。", en: "This action requires family Admin/Owner permission." },
+  owner_key_required: { zh: "该区域受主号 ECDH 隔离保护，请使用主号管理员密钥解锁。", en: "Owner Master Key required to access this view." },
+  account_not_authorized: { zh: "您的席位尚未获授权或处于受限状态，无权执行此操作。", en: "Your seat is not authorized or is currently restricted." },
+  seat_claim_required: { zh: "请先认领您的家庭席位（免 PIN 直达链接或 6 位 PIN）。", en: "Please claim your family seat first (PIN-less link or 6-digit PIN)." },
+  family_seat_limit_exceeded: { zh: "家庭组已达 Google One 上限 6 个席位，请先移除空置席位再添加。", en: "Google One 6-seat family limit reached. Remove a seat first." },
+  last_admin_cannot_be_demoted: { zh: "无法降级或停用最后一位活跃管理员，请先指定另一位管理员。", en: "Cannot demote or pause the last active admin." },
+  last_admin_cannot_be_removed: { zh: "无法移除最后一位活跃管理员。", en: "Cannot remove the last active admin." },
+  transfer_owner_before_removal: { zh: "当前席位为家庭主号，请先在密钥箱中移交主号所有权后再移除。", en: "Transfer family ownership before removing the Owner seat." },
+  burst_below_allocated: { zh: "弹性上限 (Burst Cap) 不能低于保底比例 (Floor)。", en: "Burst cap cannot be lower than guaranteed floor." },
+  allocated_sum_exceeds_pool: { zh: "全体家庭成员该窗口保底比例之和超过 100%，请调低后保存。", en: "Sum of guaranteed floors across members exceeds 100%." },
+  pin_locked: { zh: "PIN 码连续输错过多，已临时锁定，请稍后再试。", en: "Too many invalid PIN attempts. Seat temporarily locked." },
+  invalid_member_pin: { zh: "6 位个人 PIN 码不正确，请核对后重试。", en: "Incorrect 6-digit personal PIN." },
+  pin_not_set: { zh: "该席位尚未设置 6 位 PIN 码，请联系主号在席位矩阵中配置。", en: "No 6-digit PIN configured for this seat yet. Ask the Owner to set one." },
+  invalid_or_expired_handoff: { zh: "免 PIN 认领直达链接已过期或已被使用，请从插件重新打开。", en: "PIN-less Seat Claim Link expired or already used." },
+  pending_grant_already_exists: { zh: "该席位在此窗口已有进行中的提额投票，请等待表决完成或先撤回。", en: "A pending override vote already exists for this seat and window." },
+  grant_already_decided: { zh: "该提额申请已完成裁决，无法重复操作。", en: "This override vote has already been decided." },
+  grant_expired: { zh: "该提额申请已超时失效。", en: "This override vote has expired." },
+  cannot_withdraw_other_grant: { zh: "仅申请人本人或主号管理员可撤回该提额申请。", en: "Only the requester or an admin can withdraw this grant." },
+  cannot_request_grant_for_other_member: { zh: "普通成员仅可为本人认领的席位发起提额申请。", en: "Members can only request overrides for their own claimed seat." },
+  invalid_webhook_url: { zh: "推送地址不合规：仅允许公网 HTTPS，禁止内网 / 本地回环地址 (SSRF 防护)。", en: "Invalid webhook URL: public HTTPS required (private/loopback blocked)." },
+  unsupported_webhook_channel: { zh: "当前仅支持 Generic Webhook 与 Telegram Bot 两种推送渠道。", en: "Only Generic Webhook and Telegram Bot channels are supported." },
+  webhook_limit_exceeded: { zh: "已达推送渠道数量上限，请删除旧渠道后再添加。", en: "Maximum webhook channel limit reached." },
+  chat_room_member_limit_exceeded: { zh: "单个加密群聊最多仅支持 6 位成员。", en: "Chat rooms are limited to 6 family members." },
+  not_a_room_member: { zh: "您不在该私有加密群聊的成员列表中。", en: "You are not a member of this private chat room." },
+  invalid_timestamp_drift: { zh: "本机系统时钟与服务端偏差超过 60 秒，请校准 Windows 系统时间。", en: "Local clock drift exceeds 60 seconds. Please sync system time." },
+  member_not_found: { zh: "未找到指定的家庭成员席位。", en: "Family member seat not found." },
+  enroll_code_not_found: { zh: "未找到该绑定码或已被消费。", en: "Enrollment code not found or already consumed." },
+};
+
+export function localizeErrorCode(codeOrMessage, lang = appState.locale, extra = null) {
+  const key = String(codeOrMessage || "").trim();
+  const entry = ERROR_CODE_DICTIONARY[key];
+  let base = entry ? (lang === "en" ? entry.en : entry.zh) : key;
+  if (key === "pin_locked" && extra && Number(extra.retryAfterSec) > 0) {
+    const secs = Math.ceil(Number(extra.retryAfterSec));
+    base += lang === "en" ? " (Retry in " + secs + "s)" : "（请 " + secs + " 秒后再试）";
+  }
+  return base;
+}
+
+const AUDIT_ACTION_LABELS = {
+  member_upserted: { zh: "新增/更新席位", en: "Member Upserted" },
+  member_updated: { zh: "修改席位属性", en: "Member Updated" },
+  member_removed: { zh: "移除家庭席位", en: "Seat Removed" },
+  owner_transferred: { zh: "移交主号所有权", en: "Owner Transferred" },
+  sessions_revoked: { zh: "注销网页会话", en: "Sessions Revoked" },
+  device_revoked: { zh: "吊销设备凭证", en: "Device Revoked" },
+  device_binding_updated: { zh: "变更设备席位绑定", en: "Device Binding Changed" },
+  policies_updated: { zh: "调整配额策略", en: "Policies Updated" },
+  enroll_code_revoked: { zh: "撤销绑定码", en: "Enroll Code Revoked" },
+  voting_settings_updated: { zh: "更新投票规则", en: "Voting Rules Updated" },
+  grant_withdrawn: { zh: "撤回提额申请", en: "Grant Withdrawn" },
+  grant_admin_decided: { zh: "主号直接裁决提额", en: "Grant Admin Decided" },
+  keys_rotated: { zh: "轮换双密钥", en: "Dual Keys Rotated" },
+  family_ledger_updated: { zh: "更新加密台账/公约", en: "E2EE Ledger Updated" },
+  price_catalog_updated: { zh: "更新动态价目表", en: "Price Catalog Updated" },
+  webhook_created: { zh: "新增推送渠道", en: "Webhook Added" },
+  webhook_updated: { zh: "修改推送渠道", en: "Webhook Updated" },
+  webhook_deleted: { zh: "删除推送渠道", en: "Webhook Deleted" },
+  pin_lockout_triggered: { zh: "触发 PIN 暴力锁定", en: "PIN Lockout Triggered" },
+};
+
+function formatAuditAction(actionEnum) {
+  const entry = AUDIT_ACTION_LABELS[String(actionEnum || "")];
+  if (!entry) return String(actionEnum || "-");
+  return appState.locale === "en" ? entry.en : entry.zh;
+}
+
+// ============================================================================
+// Persistent Local Preferences & Volatile RAM Keyring State
+// ============================================================================
 export function resolveInitialLocale() {
   try {
     if (typeof localStorage !== "undefined") {
@@ -3770,12 +6054,66 @@ export function resolveInitialLocale() {
 
 function persistLocale(lang) {
   try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(LOCALE_STORAGE_KEY, lang);
+  } catch { /* ignore */ }
+}
+
+function readBoolPref(key, fallback = false) {
+  try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem(LOCALE_STORAGE_KEY, lang);
+      const v = localStorage.getItem(key);
+      if (v === "1") return true;
+      if (v === "0") return false;
     }
-  } catch {
-    // Ignore storage errors
-  }
+  } catch { /* ignore */ }
+  return fallback;
+}
+
+function writeBoolPref(key, val) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, val ? "1" : "0");
+  } catch { /* ignore */ }
+}
+
+function readAutoLockMinutes() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const n = Number(localStorage.getItem(AUTOLOCK_MIN_STORAGE_KEY) || "15");
+      if (n === 15 || n === 30 || n === 60) return n;
+    }
+  } catch { /* ignore */ }
+  return 15;
+}
+
+function writeAutoLockMinutes(mins) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(AUTOLOCK_MIN_STORAGE_KEY, String(mins));
+  } catch { /* ignore */ }
+}
+
+function readDndPrefs() {
+  const def = { enabled: false, start: "23:00", end: "08:00", focusMuteUntilMs: 0 };
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(DND_STORAGE_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          enabled: Boolean(p.enabled),
+          start: typeof p.start === "string" && /^\\d{2}:\\d{2}$/.test(p.start) ? p.start : "23:00",
+          end: typeof p.end === "string" && /^\\d{2}:\\d{2}$/.test(p.end) ? p.end : "08:00",
+          focusMuteUntilMs: Number(p.focusMuteUntilMs || 0),
+        };
+      }
+    }
+  } catch { /* ignore */ }
+  return def;
+}
+
+function writeDndPrefs(prefs) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(DND_STORAGE_KEY, JSON.stringify(prefs));
+  } catch { /* ignore */ }
 }
 
 function applyInitialTheme() {
@@ -3787,19 +6125,13 @@ function applyInitialTheme() {
         document.documentElement.dataset.theme = saved;
       }
     }
-  } catch {
-    // Ignore storage errors
-  }
+  } catch { /* ignore */ }
 }
 
 function persistTheme(theme) {
   try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+    if (typeof localStorage !== "undefined") localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch { /* ignore */ }
 }
 
 function readSessionAdminToken() {
@@ -3818,9 +6150,7 @@ function writeSessionAdminToken(token) {
     const clean = String(token || "").trim();
     if (clean) sessionStorage.setItem(ADMIN_TOKEN_SESSION_KEY, clean);
     else sessionStorage.removeItem(ADMIN_TOKEN_SESSION_KEY);
-  } catch {
-    // Ignore
-  }
+  } catch { /* ignore */ }
 }
 
 function readMemberSessionToken() {
@@ -3839,9 +6169,26 @@ function writeMemberSessionToken(token) {
     const clean = String(token || "").trim();
     if (clean) sessionStorage.setItem(MEMBER_SESSION_KEY, clean);
     else sessionStorage.removeItem(MEMBER_SESSION_KEY);
+  } catch { /* ignore */ }
+}
+
+function readStashedHandoff() {
+  try {
+    return typeof sessionStorage !== "undefined"
+      ? (sessionStorage.getItem(HANDOFF_STASH_SESSION_KEY) || "").trim()
+      : "";
   } catch {
-    // Ignore
+    return "";
   }
+}
+
+function writeStashedHandoff(token) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    const clean = String(token || "").trim();
+    if (clean) sessionStorage.setItem(HANDOFF_STASH_SESSION_KEY, clean);
+    else sessionStorage.removeItem(HANDOFF_STASH_SESSION_KEY);
+  } catch { /* ignore */ }
 }
 
 /** Volatile RAM-only Dual-Key E2EE keyring — never written to localStorage/cookies. */
@@ -3857,6 +6204,8 @@ let vaultState = {
   ownerAuthProofHex: "",
   kOwnerWrap: null,
   adminEcdhPrivateKey: null,
+  memberEcdhPrivateKey: null,
+  memberEcdhPublicJwk: "",
 };
 
 let appState = {
@@ -3869,26 +6218,60 @@ let appState = {
   familyInfo: null,
   needsAdminAuth: false,
   needsBootstrap: false,
-  keyringExpanded: null, // null = auto (collapse when unlocked, expand when locked inside dashboard)
+  keyringExpanded: null,
+  autoLockMinutes: readAutoLockMinutes(),
   summary: null,
   trends: null,
   ownerModels: null,
   membersData: null,
   grants: [],
+  votingSettings: { votingQuorumMode: "all", votingTtlMinutes: 30 },
   requiresAuthorizedSeatClaim: false,
   chatRooms: [],
   chatFamilyMembers: [],
   activeChatRoomId: "",
   chatMessages: [],
+  chatUnreadByRoom: new Map(),
+  chatRoomKeyCache: new Map(),
+  slotQueue: [],
+  enrollmentCodes: [],
+  latestIssuedCodes: [],
+  familyLedgerBlobs: { e2eeLedgerBlob: null, e2eeCovenantBlob: null, e2eeFamilyNameBlob: null },
+  decryptedLedger: null,
+  decryptedCovenant: null,
+  decryptedFamilyName: "",
+  webhooks: [],
+  editingWebhookId: "",
+  priceCatalog: { priceCatalogVersion: 1, entries: [] },
+  keyVersions: [],
   eventsLoaded: false,
   events: [],
+  eventsCurrentCursor: null,
+  eventsPageStack: [],
+  eventsNextCursor: null,
   demoEvents: [],
-  privacyBlur: false,
+  auditEvents: [],
+  auditCurrentCursor: null,
+  auditPageStack: [],
+  auditNextCursor: null,
+  editingMemberBlindId: "",
+  privacyBlur: readBoolPref(PRIVACY_BLUR_STORAGE_KEY, false),
+  anonymizedShareView: readBoolPref(ANON_VIEW_STORAGE_KEY, false),
+  browserNotifyEnabled: readBoolPref(BROWSER_NOTIFY_STORAGE_KEY, false),
+  dndPrefs: readDndPrefs(),
+  pinLockoutUntilMs: 0,
+  lastSyncedAtMs: 0,
   ws: null,
+  wsState: "idle",
+  wsReconnectAttempt: 0,
+  wsReconnectAtMs: 0,
+  wsReconnectTimer: null,
+  wsKeepaliveTimer: null,
 };
 
 let lastMemberNameMap = new Map();
 let lastActivityMs = Date.now();
+let activeModalCloseCb = null;
 
 export function t(key, lang = appState.locale) {
   const dict = I18N[lang] || I18N["zh-CN"];
@@ -3896,16 +6279,16 @@ export function t(key, lang = appState.locale) {
 }
 
 // ============================================================================
-// Human-Readable Bilingual Bucket & Local Reset Time Formatters
-// Protocol requests still transmit canonical IDs unchanged.
+// Human-Readable Bilingual Bucket & Local Timezone Formatters
+// Note: Check "argon" BEFORE "gemini" so argon pools are never misclassified.
 // ============================================================================
 function classifyBucketPoolKey(bucketId) {
   const low = String(bucketId || "").toLowerCase();
+  if (low.includes("argon") || low.includes("frontier")) return "argon";
   if (low.includes("gemini")) return "gemini";
   if (low.startsWith("3p") || low.includes("claude") || low.includes("gpt") || low.includes("third")) {
     return "3p";
   }
-  if (low.includes("argon")) return "argon";
   return "other";
 }
 
@@ -3921,9 +6304,9 @@ function isFiveHourBucket(bucketId) {
 
 export function formatBucketPoolName(bucketId, lang = appState.locale) {
   const key = classifyBucketPoolKey(bucketId);
+  if (key === "argon") return t("poolTitleArgon", lang);
   if (key === "gemini") return t("poolTitleGemini", lang);
   if (key === "3p") return t("poolTitle3p", lang);
-  if (key === "argon") return t("poolTitleArgon", lang);
   return t("poolTitleOther", lang);
 }
 
@@ -3971,12 +6354,16 @@ export function formatResetWallClock(targetMs, nowMs = Date.now(), lang = appSta
 
 function formatResetCountdown(targetMs, nowMs = Date.now(), lang = appState.locale) {
   if (!targetMs || targetMs <= nowMs) return t("relResettingSoon", lang);
-  const totalMins = Math.max(1, Math.round((targetMs - nowMs) / 60_000));
-  if (totalMins < 60) {
+  const diffSec = Math.max(1, Math.floor((targetMs - nowMs) / 1000));
+  if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    const secs = diffSec % 60;
+    const mmss = mins + ":" + pad2(secs);
     return lang === "en"
-      ? t("resetsPrefix", lang) + "in " + totalMins + "m"
-      : totalMins + "分钟后重置";
+      ? t("resetsPrefix", lang) + "in " + mmss
+      : mmss + " 后重置";
   }
+  const totalMins = Math.max(1, Math.round(diffSec / 60));
   const hrs = Math.floor(totalMins / 60);
   const remM = totalMins % 60;
   if (hrs < 24) {
@@ -3994,16 +6381,17 @@ function formatResetCountdown(targetMs, nowMs = Date.now(), lang = appState.loca
   return days + "天 " + pad2(remH) + "小时后重置";
 }
 
-function formatRelativeMs(targetMs, nowMs = Date.now()) {
-  if (!targetMs || targetMs <= nowMs) return t("relResettingSoon");
-  const mins = Math.max(1, Math.round((targetMs - nowMs) / 60_000));
-  if (mins < 60) return t("relInMinutesPrefix") + mins + t("relInMinutesSuffix");
+function formatDurationShort(ms, lang = appState.locale) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  if (sec < 60) return sec + (lang === "en" ? "s" : "秒");
+  const mins = Math.floor(sec / 60);
+  const remS = sec % 60;
+  if (mins < 60) return mins + ":" + pad2(remS);
   const hrs = Math.floor(mins / 60);
   const remM = mins % 60;
-  if (hrs < 24) {
-    return t("relInMinutesPrefix") + hrs + t("relInHoursMiddle") + remM + t("relInHoursSuffix");
-  }
-  return t("relInMinutesPrefix") + (hrs / 24).toFixed(1) + t("relInDaysSuffix");
+  if (hrs < 24) return hrs + (lang === "en" ? "h " : "小时 ") + pad2(remM) + (lang === "en" ? "m" : "分");
+  const days = Math.floor(hrs / 24);
+  return days + (lang === "en" ? "d " : "天 ") + (hrs % 24) + (lang === "en" ? "h" : "小时");
 }
 
 function formatResetCombined(targetMs, nowMs = Date.now(), lang = appState.locale) {
@@ -4019,61 +6407,53 @@ function formatShortTime(tsMs) {
   return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
 }
 
-function setButtonLabel(btn, text) {
-  if (!btn) return;
-  const span = btn.querySelector(".btn__label");
-  if (span) span.textContent = text;
-  else btn.textContent = text;
+function formatLocalDateTime(tsMs) {
+  if (!tsMs) return "-";
+  const d = new Date(Number(tsMs));
+  return (
+    d.getFullYear() +
+    "-" +
+    pad2(d.getMonth() + 1) +
+    "-" +
+    pad2(d.getDate()) +
+    " " +
+    pad2(d.getHours()) +
+    ":" +
+    pad2(d.getMinutes())
+  );
 }
 
-function applyStaticI18nToDom() {
-  if (typeof document === "undefined") return;
-  const lang = appState.locale;
-  document.documentElement.lang = lang;
-  document.title = t("docTitle", lang);
+function formatLocalDateKey(tsMs) {
+  const d = new Date(Number(tsMs || Date.now()));
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
 
-  const hostNode = document.getElementById("telemetry-host");
-  if (hostNode && typeof window !== "undefined") {
-    hostNode.textContent = window.location.host || "agy.example.com";
-  }
+function isInLocalDndWindow(nowMs = Date.now()) {
+  const p = appState.dndPrefs;
+  if (p.focusMuteUntilMs > nowMs) return true;
+  if (!p.enabled) return false;
+  const dt = new Date(nowMs);
+  const cur = dt.getHours() * 60 + dt.getMinutes();
+  const [sh, sm] = String(p.start || "23:00").split(":").map(Number);
+  const [eh, em] = String(p.end || "08:00").split(":").map(Number);
+  const startMin = sh * 60 + sm;
+  const endMin = eh * 60 + em;
+  if (startMin <= endMin) return cur >= startMin && cur < endMin;
+  return cur >= startMin || cur < endMin;
+}
 
-  document.querySelectorAll("[data-i18n]").forEach((node) => {
-    const key = node.getAttribute("data-i18n");
-    if (key) node.textContent = t(key, lang);
-  });
-  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
-    const key = node.getAttribute("data-i18n-placeholder");
-    if (key) node.setAttribute("placeholder", t(key, lang));
-  });
-  document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
-    const key = node.getAttribute("data-i18n-aria-label");
-    if (key) node.setAttribute("aria-label", t(key, lang));
-  });
-  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
-    const key = node.getAttribute("data-i18n-title");
-    if (key) node.setAttribute("title", t(key, lang));
-  });
-
-  const langBtn = document.getElementById("btn-toggle-lang");
-  if (langBtn) {
-    langBtn.textContent = t("btnLangSwitchLabel", lang);
-    langBtn.setAttribute("title", t("btnLangSwitchTitle", lang));
-  }
-  const demoBtn = document.getElementById("btn-toggle-demo");
-  if (demoBtn) {
-    setButtonLabel(demoBtn, appState.isDemo ? t("btnExitDemo", lang) : t("btnDemoPreview", lang));
-    demoBtn.classList.toggle("is-on", appState.isDemo);
-  }
-  const blurBtn = document.getElementById("btn-privacy-blur");
-  if (blurBtn) {
-    setButtonLabel(blurBtn, appState.privacyBlur ? t("btnPrivacyBlurOn", lang) : t("btnPrivacyBlur", lang));
-    blurBtn.classList.toggle("is-on", appState.privacyBlur);
-    blurBtn.setAttribute("aria-pressed", appState.privacyBlur ? "true" : "false");
-  }
+function maybeSendBrowserNotification(title, body) {
+  if (typeof window === "undefined" || typeof Notification === "undefined") return;
+  if (!appState.browserNotifyEnabled || Notification.permission !== "granted") return;
+  if (isInLocalDndWindow(Date.now())) return;
+  if (typeof document !== "undefined" && document.visibilityState === "visible") return;
+  try {
+    new Notification(title, { body, silent: false });
+  } catch { /* ignore */ }
 }
 
 // ----------------------------------------------------------------------------
-// Base64URL & Hex Helpers
+// Base64URL, Hex, Clipboard & Download Helpers
 // ----------------------------------------------------------------------------
 function bytesToHex(bytes) {
   let out = "";
@@ -4092,7 +6472,7 @@ function bytesToBase64Url(bytes) {
 }
 
 function base64UrlToBytes(b64url) {
-  const std = b64url.replace(/-/g, "+").replace(/_/g, "/");
+  const std = String(b64url || "").replace(/-/g, "+").replace(/_/g, "/");
   const pad = (4 - (std.length % 4)) % 4;
   const bin = atob(std + "=".repeat(pad));
   const out = new Uint8Array(bin.length);
@@ -4102,10 +6482,47 @@ function base64UrlToBytes(b64url) {
   return out;
 }
 
-// ----------------------------------------------------------------------------
-// WebCrypto Dual-Key E2EE + ECDH P-256 Sealed-Box + Room Chat Key Derivation
-// Byte-for-byte compatible with @agy-family-control/core!
-// ----------------------------------------------------------------------------
+async function copyTextSafe(text) {
+  const clean = String(text || "");
+  if (!clean) return false;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(clean);
+      return true;
+    }
+  } catch { /* fallback below */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = clean;
+    ta.setAttribute("readonly", "readonly");
+    ta.className = "is-hidden";
+    document.body.appendChild(ta);
+    ta.classList.remove("is-hidden");
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function downloadBlobFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+// ============================================================================
+// WebCrypto Dual-Key E2EE + ECDH P-256 Sealed-Box + Room Key Wrapping
+// Byte-for-byte compatible with @agy-family-control/core v0.4.0!
+// ============================================================================
 export function generateFamilyPasskey() {
   const entropy = new Uint8Array(32);
   crypto.getRandomValues(entropy);
@@ -4148,67 +6565,41 @@ export async function deriveFamilyKeys(passkey, familyId, iterations = 600000) {
     ["deriveKey", "deriveBits"],
   );
 
-  const [kBlind, kE2ee, kSess, memberProofBits, kChatBase] =
-    await Promise.all([
-      crypto.subtle.deriveKey(
-        {
-          name: "HKDF",
-          hash: "SHA-256",
-          salt: saltBytes,
-          info: enc.encode("agy-fc/v1/account-blind"),
-        },
-        hkdfBase,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        false,
-        ["sign"],
-      ),
-      crypto.subtle.deriveKey(
-        {
-          name: "HKDF",
-          hash: "SHA-256",
-          salt: saltBytes,
-          info: enc.encode("agy-fc/v1/aes-256-gcm"),
-        },
-        hkdfBase,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["encrypt", "decrypt"],
-      ),
-      crypto.subtle.deriveKey(
-        {
-          name: "HKDF",
-          hash: "SHA-256",
-          salt: saltBytes,
-          info: enc.encode("agy-fc/v1/session-domain"),
-        },
-        hkdfBase,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        false,
-        ["sign"],
-      ),
-      crypto.subtle.deriveBits(
-        {
-          name: "HKDF",
-          hash: "SHA-256",
-          salt: saltBytes,
-          info: enc.encode("agy-fc/v2/member-web-auth"),
-        },
-        hkdfBase,
-        256,
-      ),
-      crypto.subtle.deriveKey(
-        {
-          name: "HKDF",
-          hash: "SHA-256",
-          salt: saltBytes,
-          info: enc.encode("agy-fc/v2/family-chat"),
-        },
-        hkdfBase,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        false,
-        ["sign"],
-      ),
-    ]);
+  const [kBlind, kE2ee, kSess, memberProofBits, kChatBase] = await Promise.all([
+    crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v1/account-blind") },
+      hkdfBase,
+      { name: "HMAC", hash: "SHA-256", length: 256 },
+      false,
+      ["sign"],
+    ),
+    crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v1/aes-256-gcm") },
+      hkdfBase,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    ),
+    crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v1/session-domain") },
+      hkdfBase,
+      { name: "HMAC", hash: "SHA-256", length: 256 },
+      false,
+      ["sign"],
+    ),
+    crypto.subtle.deriveBits(
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v2/member-web-auth") },
+      hkdfBase,
+      256,
+    ),
+    crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v2/family-chat") },
+      hkdfBase,
+      { name: "HMAC", hash: "SHA-256", length: 256 },
+      false,
+      ["sign"],
+    ),
+  ]);
 
   return {
     kBlind,
@@ -4219,11 +6610,7 @@ export async function deriveFamilyKeys(passkey, familyId, iterations = 600000) {
   };
 }
 
-export async function deriveOwnerKeys(
-  ownerMasterKey,
-  familyId,
-  iterations = 600000,
-) {
+export async function deriveOwnerKeys(ownerMasterKey, familyId, iterations = 600000) {
   const normalizedFamilyId = String(familyId).trim().toLowerCase();
   const saltDigest = await crypto.subtle.digest(
     "SHA-256",
@@ -4253,22 +6640,12 @@ export async function deriveOwnerKeys(
 
   const [ownerAuthBits, kOwnerWrap] = await Promise.all([
     crypto.subtle.deriveBits(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: saltBytes,
-        info: enc.encode("agy-fc/v2/owner-web-auth"),
-      },
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v2/owner-web-auth") },
       hkdfBase,
       256,
     ),
     crypto.subtle.deriveKey(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: saltBytes,
-        info: enc.encode("agy-fc/v2/owner-wrap"),
-      },
+      { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: enc.encode("agy-fc/v2/owner-wrap") },
       hkdfBase,
       { name: "AES-GCM", length: 256 },
       false,
@@ -4288,15 +6665,17 @@ export async function generateOwnerAsymmetricKeyPair() {
     true,
     ["deriveBits"],
   );
-  const [spkiBuf, pkcs8Buf] = await Promise.all([
+  const [spkiBuf, pkcs8Buf, pubJwk] = await Promise.all([
     crypto.subtle.exportKey("spki", kp.publicKey),
     crypto.subtle.exportKey("pkcs8", kp.privateKey),
+    crypto.subtle.exportKey("jwk", kp.publicKey),
   ]);
   return {
     publicKey: kp.publicKey,
     privateKey: kp.privateKey,
     publicKeySpkiB64: bytesToBase64Url(new Uint8Array(spkiBuf)),
     privateKeyPkcs8B64: bytesToBase64Url(new Uint8Array(pkcs8Buf)),
+    publicKeyJwkStr: JSON.stringify(pubJwk),
   };
 }
 
@@ -4307,12 +6686,7 @@ export async function wrapSecretWithOwnerKey(kOwnerWrap, familyId, label, obj) {
   return await encryptE2eeObject(kOwnerWrap, aad, obj);
 }
 
-export async function unwrapSecretWithOwnerKey(
-  kOwnerWrap,
-  familyId,
-  label,
-  blob,
-) {
+export async function unwrapSecretWithOwnerKey(kOwnerWrap, familyId, label, blob) {
   const aad = enc.encode(
     "agy-fc-owner-wrap-v2|" + String(familyId).trim().toLowerCase() + "|" + label,
   );
@@ -4329,11 +6703,7 @@ export async function importOwnerEcdhPrivateKey(pkcs8B64) {
   );
 }
 
-export async function unsealWithOwnerPrivateKey(
-  privateKey,
-  sealedBlob,
-  aadBytes,
-) {
+export async function unsealWithOwnerPrivateKey(privateKey, sealedBlob, aadBytes) {
   if (!privateKey || typeof sealedBlob !== "string" || !sealedBlob.startsWith("s1.")) {
     return null;
   }
@@ -4355,20 +6725,9 @@ export async function unsealWithOwnerPrivateKey(
       privateKey,
       256,
     );
-    const hkdfKey = await crypto.subtle.importKey(
-      "raw",
-      sharedSecret,
-      "HKDF",
-      false,
-      ["deriveKey"],
-    );
+    const hkdfKey = await crypto.subtle.importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"]);
     const aesKey = await crypto.subtle.deriveKey(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: ephSpkiBytes,
-        info: enc.encode("agy-fc/v2/owner-sealed-box"),
-      },
+      { name: "HKDF", hash: "SHA-256", salt: ephSpkiBytes, info: enc.encode("agy-fc/v2/owner-sealed-box") },
       hkdfKey,
       { name: "AES-GCM", length: 256 },
       false,
@@ -4398,6 +6757,63 @@ export async function deriveChatRoomKey(kChatBase, roomId, keyVersion = 1) {
     false,
     ["encrypt", "decrypt"],
   );
+}
+
+export async function wrapRoomKeyForMember(rawRoomKeyBytes, recipientPublicJwkStr, aadBytes) {
+  const pubJwk = typeof recipientPublicJwkStr === "string" ? JSON.parse(recipientPublicJwkStr) : recipientPublicJwkStr;
+  const recipientPub = await crypto.subtle.importKey(
+    "jwk",
+    pubJwk,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const ephSpkiBuf = await crypto.subtle.exportKey("spki", eph.publicKey);
+  const ephSpkiBytes = new Uint8Array(ephSpkiBuf);
+  const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: recipientPub }, eph.privateKey, 256);
+  const hkdfKey = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  const wrapAes = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: ephSpkiBytes, info: enc.encode("agy-fc/v4/chat-room-key-wrap") },
+    hkdfKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const pt = enc.encode(JSON.stringify({ rk: bytesToBase64Url(rawRoomKeyBytes) }));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aadBytes, tagLength: 128 }, wrapAes, pt);
+  return "s1." + bytesToBase64Url(ephSpkiBytes) + "." + bytesToBase64Url(iv) + "." + bytesToBase64Url(new Uint8Array(ct));
+}
+
+export async function unwrapRoomKeyForMember(privateKey, wrappedBlob, aadBytes) {
+  if (!privateKey || typeof wrappedBlob !== "string" || !wrappedBlob.startsWith("s1.")) return null;
+  const parts = wrappedBlob.split(".");
+  if (parts.length !== 4) return null;
+  try {
+    const ephSpkiBytes = base64UrlToBytes(parts[1]);
+    const iv = base64UrlToBytes(parts[2]);
+    const ct = base64UrlToBytes(parts[3]);
+    const ephPub = await crypto.subtle.importKey("spki", ephSpkiBytes, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const shared = await crypto.subtle.deriveBits({ name: "ECDH", public: ephPub }, privateKey, 256);
+    const hkdfKey = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    const wrapAes = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: ephSpkiBytes, info: enc.encode("agy-fc/v4/chat-room-key-wrap") },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"],
+    );
+    const ptBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: aadBytes, tagLength: 128 }, wrapAes, ct);
+    const parsed = JSON.parse(dec.decode(new Uint8Array(ptBuf)));
+    if (!parsed || typeof parsed.rk !== "string") return null;
+    const rawBytes = base64UrlToBytes(parsed.rk);
+    if (rawBytes.byteLength !== 32) return null;
+    return await crypto.subtle.importKey("raw", rawBytes, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  } catch {
+    return null;
+  }
 }
 
 export async function computeAccountBlindId(kBlind, email) {
@@ -4438,7 +6854,14 @@ export const AAD_BUILDERS = {
       String(accountBlindId).toLowerCase() + ":" + bucketId,
       dayKey,
     ),
-  leaseHint: (familyId, leaseId, bucketId, expiresAtMs) =>
+  leaseHint: (familyId, leaseId, bucketId) =>
+    buildE2eeAad(
+      familyId,
+      "lease_hint",
+      String(leaseId).toLowerCase() + ":" + bucketId,
+      "0",
+    ),
+  leaseHintLegacy: (familyId, leaseId, bucketId, expiresAtMs) =>
     buildE2eeAad(
       familyId,
       "lease_hint",
@@ -4454,12 +6877,26 @@ export const AAD_BUILDERS = {
     ),
   chatRoomName: (familyId, roomId, keyVersion = 1) =>
     buildE2eeAad(familyId, "chat_room_name", String(roomId).toLowerCase(), String(keyVersion)),
-  chatMsg: (familyId, roomId, msgId, sentAtMs) =>
+  chatMsg: (familyId, roomId, msgId) =>
+    buildE2eeAad(
+      familyId,
+      "chat_msg",
+      String(roomId).toLowerCase() + ":" + String(msgId).toLowerCase(),
+      "0",
+    ),
+  chatMsgLegacy: (familyId, roomId, msgId, sentAtMs) =>
     buildE2eeAad(
       familyId,
       "chat_msg",
       String(roomId).toLowerCase() + ":" + String(msgId).toLowerCase(),
       String(sentAtMs),
+    ),
+  chatRoomKey: (familyId, roomId, recipientAccountBlindId, keyVersion = 1) =>
+    buildE2eeAad(
+      familyId,
+      "chat_room_key",
+      String(roomId).toLowerCase() + ":" + String(recipientAccountBlindId).toLowerCase(),
+      String(keyVersion),
     ),
   ownerModelSummary: (familyId, accountBlindId, bucketId, scopeKey) =>
     buildE2eeAad(
@@ -4468,6 +6905,12 @@ export const AAD_BUILDERS = {
       String(accountBlindId).toLowerCase() + ":" + bucketId,
       String(scopeKey),
     ),
+  familyLedger: (familyId) =>
+    buildE2eeAad(familyId, "family_ledger", String(familyId).trim().toLowerCase(), "0"),
+  familyCovenant: (familyId) =>
+    buildE2eeAad(familyId, "family_covenant", String(familyId).trim().toLowerCase(), "0"),
+  familyName: (familyId) =>
+    buildE2eeAad(familyId, "family_name", String(familyId).trim().toLowerCase(), "0"),
 };
 
 export async function encryptE2eeObject(kE2ee, aadBytes, payloadObj) {
@@ -4503,9 +6946,419 @@ export async function decryptE2eeObject(kE2ee, aadBytes, blob) {
   }
 }
 
-// ----------------------------------------------------------------------------
-// Safe DOM & Pure-SVG Utilities (Zero innerHTML, Zero Inline Style Attributes)
-// ----------------------------------------------------------------------------
+async function resolveRoomAesKey(familyId, roomObj) {
+  if (!roomObj) return null;
+  const roomId = roomObj.roomId;
+  const kv = Number(roomObj.keyVersion || 1);
+  const cacheKey = roomId + ":v" + kv;
+  if (appState.chatRoomKeyCache.has(cacheKey)) {
+    return appState.chatRoomKeyCache.get(cacheKey);
+  }
+  const myBlind = (appState.summary?.viewer?.accountBlindId || "").toLowerCase();
+  if (myBlind && Array.isArray(roomObj.roomKeyWraps) && roomObj.roomKeyWraps.length > 0) {
+    const myWrap = roomObj.roomKeyWraps.find((w) => String(w.accountBlindId || "").toLowerCase() === myBlind);
+    if (myWrap && myWrap.wrappedKeyBlob) {
+      const aad = AAD_BUILDERS.chatRoomKey(familyId, roomId, myBlind, kv);
+      const priv = vaultState.memberEcdhPrivateKey || vaultState.adminEcdhPrivateKey;
+      if (priv) {
+        const unwrapped = await unwrapRoomKeyForMember(priv, myWrap.wrappedKeyBlob, aad);
+        if (unwrapped) {
+          appState.chatRoomKeyCache.set(cacheKey, unwrapped);
+          return unwrapped;
+        }
+      }
+    }
+  }
+  if (vaultState.unlocked && vaultState.kChatBase) {
+    const derived = await deriveChatRoomKey(vaultState.kChatBase, roomId, kv);
+    appState.chatRoomKeyCache.set(cacheKey, derived);
+    return derived;
+  }
+  return null;
+}
+
+// ============================================================================
+// One-Click Join Package (\`agy-join://v1/...\`) & Pure Inline SVG QR Generator
+// Zero external libraries, strictly zero passkeys embedded!
+// ============================================================================
+export function encodeJoinPackage({ endpointUrl, familyId, enrollmentCode, dashboardUrl }) {
+  const payload = {
+    v: 1,
+    endpointUrl: String(endpointUrl || "").trim().replace(/\\/+$/, ""),
+    familyId: String(familyId || "").trim().toLowerCase(),
+    enrollmentCode: String(enrollmentCode || "").trim(),
+  };
+  if (dashboardUrl) {
+    payload.dashboardUrl = String(dashboardUrl).trim().replace(/\\/+$/, "");
+  }
+  return "agy-join://v1/" + bytesToBase64Url(enc.encode(JSON.stringify(payload)));
+}
+
+// Pure ISO/IEC 18004 Byte-Mode QR Encoder (ECC-L, Versions 1..12, max 367 bytes)
+const QR_VER_TABLE = [
+  // [ver, maxBytes, dataCws, ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data, align]
+  [1, 17, 19, 7, 1, 19, 0, 0, []],
+  [2, 32, 34, 10, 1, 34, 0, 0, [6, 18]],
+  [3, 53, 55, 15, 1, 55, 0, 0, [6, 22]],
+  [4, 78, 80, 20, 1, 80, 0, 0, [6, 26]],
+  [5, 106, 108, 26, 1, 108, 0, 0, [6, 30]],
+  [6, 134, 136, 18, 2, 68, 0, 0, [6, 34]],
+  [7, 154, 156, 20, 2, 78, 0, 0, [6, 22, 38]],
+  [8, 192, 194, 24, 2, 97, 0, 0, [6, 24, 42]],
+  [9, 230, 232, 30, 2, 116, 0, 0, [6, 26, 46]],
+  [10, 271, 274, 18, 2, 68, 2, 69, [6, 28, 50]],
+  [11, 321, 324, 20, 4, 81, 0, 0, [6, 30, 54]],
+  [12, 367, 370, 24, 2, 92, 2, 93, [6, 32, 58]],
+];
+
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+})();
+
+function qrRsCompute(data, ecLen) {
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const next = new Array(gen.length + 1).fill(0);
+    const factor = QR_GF_EXP[i];
+    for (let j = 0; j < gen.length; j++) {
+      next[j] ^= gen[j];
+      next[j + 1] ^= gen[j] ? QR_GF_EXP[QR_GF_LOG[gen[j]] + QR_GF_LOG[factor]] : 0;
+    }
+    gen = next;
+  }
+  const rem = new Uint8Array(ecLen);
+  for (let i = 0; i < data.length; i++) {
+    const coef = data[i] ^ rem[0];
+    rem.copyWithin(0, 1);
+    rem[ecLen - 1] = 0;
+    if (coef !== 0) {
+      const logC = QR_GF_LOG[coef];
+      for (let j = 0; j < ecLen; j++) {
+        if (gen[j + 1] !== 0) rem[j] ^= QR_GF_EXP[logC + QR_GF_LOG[gen[j + 1]]];
+      }
+    }
+  }
+  return rem;
+}
+
+export function buildPureSvgQrMatrix(text) {
+  const bytes = enc.encode(String(text || ""));
+  const spec = QR_VER_TABLE.find((row) => bytes.length <= row[1]);
+  if (!spec) return null;
+  const [ver, , dataCws, ecLen, g1B, g1D, g2B, g2D, alignPos] = spec;
+  const size = ver * 4 + 17;
+
+  // 1. Bitstream: Byte mode (0100) + len (8b for v1..9, 16b for v10+) + data + terminator + pad
+  const bits = [];
+  const pushBits = (val, n) => {
+    for (let i = n - 1; i >= 0; i--) bits.push((val >> i) & 1);
+  };
+  pushBits(0b0100, 4);
+  pushBits(bytes.length, ver <= 9 ? 8 : 16);
+  for (let i = 0; i < bytes.length; i++) pushBits(bytes[i], 8);
+  const capBits = dataCws * 8;
+  for (let i = 0; i < 4 && bits.length < capBits; i++) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+  const cws = new Uint8Array(dataCws);
+  let cwIdx = 0;
+  for (let i = 0; i < bits.length; i += 8) {
+    let b = 0;
+    for (let k = 0; k < 8; k++) b = (b << 1) | bits[i + k];
+    cws[cwIdx++] = b;
+  }
+  const pads = [0xec, 0x11];
+  let pIdx = 0;
+  while (cwIdx < dataCws) cws[cwIdx++] = pads[pIdx++ & 1];
+
+  // 2. Split into RS blocks & interleave
+  const dataBlocks = [];
+  const ecBlocks = [];
+  let off = 0;
+  for (let i = 0; i < g1B; i++) {
+    const blk = cws.subarray(off, off + g1D);
+    dataBlocks.push(blk);
+    ecBlocks.push(qrRsCompute(blk, ecLen));
+    off += g1D;
+  }
+  for (let i = 0; i < g2B; i++) {
+    const blk = cws.subarray(off, off + g2D);
+    dataBlocks.push(blk);
+    ecBlocks.push(qrRsCompute(blk, ecLen));
+    off += g2D;
+  }
+  const finalBytes = [];
+  const maxD = Math.max(g1D, g2D);
+  for (let i = 0; i < maxD; i++) {
+    for (const b of dataBlocks) if (i < b.length) finalBytes.push(b[i]);
+  }
+  for (let i = 0; i < ecLen; i++) {
+    for (const b of ecBlocks) finalBytes.push(b[i]);
+  }
+
+  // 3. Function pattern placement
+  const mod = Array.from({ length: size }, () => new Uint8Array(size));
+  const isFn = Array.from({ length: size }, () => new Uint8Array(size));
+  const setFn = (r, c, dark) => {
+    if (r >= 0 && r < size && c >= 0 && c < size) {
+      mod[r][c] = dark ? 1 : 0;
+      isFn[r][c] = 1;
+    }
+  };
+  const placeFinder = (r0, c0) => {
+    for (let dr = -1; dr <= 7; dr++) {
+      for (let dc = -1; dc <= 7; dc++) {
+        const dark =
+          dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+          (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+        setFn(r0 + dr, c0 + dc, dark);
+      }
+    }
+  };
+  placeFinder(0, 0);
+  placeFinder(0, size - 7);
+  placeFinder(size - 7, 0);
+
+  for (let i = 8; i < size - 8; i++) {
+    setFn(6, i, (i & 1) === 0);
+    setFn(i, 6, (i & 1) === 0);
+  }
+  for (const r of alignPos) {
+    for (const c of alignPos) {
+      if (isFn[r][c]) continue;
+      for (let dr = -2; dr <= 2; dr++) {
+        for (let dc = -2; dc <= 2; dc++) {
+          setFn(r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+        }
+      }
+    }
+  }
+  // Reserve format info & dark module
+  for (let i = 0; i < 9; i++) {
+    if (i !== 6) { setFn(8, i, false); setFn(i, 8, false); }
+  }
+  for (let i = 0; i < 8; i++) {
+    setFn(8, size - 1 - i, false);
+    setFn(size - 1 - i, 8, false);
+  }
+  setFn(size - 8, 8, true);
+
+  // Version info for v >= 7
+  if (ver >= 7) {
+    let remV = ver;
+    for (let i = 0; i < 12; i++) remV = (remV << 1) ^ ((remV >> 11) * 0x1f25);
+    const vBits = (ver << 12) | remV;
+    for (let i = 0; i < 18; i++) {
+      const dark = ((vBits >> i) & 1) === 1;
+      const a = size - 11 + (i % 3);
+      const b = Math.floor(i / 3);
+      setFn(b, a, dark);
+      setFn(a, b, dark);
+    }
+  }
+
+  // 4. Zigzag data placement with Mask 0 ((r + c) % 2 === 0)
+  const maskId = 0;
+  let bitIdx = 0;
+  const totalBits = finalBytes.length * 8;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    const upward = (((right + 1) >> 1) & 1) === 0;
+    for (let step = 0; step < size; step++) {
+      const r = upward ? size - 1 - step : step;
+      for (let dx = 0; dx < 2; dx++) {
+        const c = right - dx;
+        if (isFn[r][c]) continue;
+        let bit = 0;
+        if (bitIdx < totalBits) {
+          bit = (finalBytes[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1;
+        }
+        bitIdx += 1;
+        if (((r + c) & 1) === 0) bit ^= 1;
+        mod[r][c] = bit;
+      }
+    }
+  }
+
+  // 5. Write Format info (ECC-L = 01, Mask 0)
+  const fmtData = (0b01 << 3) | maskId;
+  let fmtRem = fmtData;
+  for (let i = 0; i < 10; i++) fmtRem = (fmtRem << 1) ^ ((fmtRem >> 9) * 0x537);
+  const fmtBits = ((fmtData << 10) | fmtRem) ^ 0x5412;
+  for (let i = 0; i <= 5; i++) mod[8][i] = (fmtBits >> (14 - i)) & 1;
+  mod[8][7] = (fmtBits >> 8) & 1;
+  mod[8][8] = (fmtBits >> 7) & 1;
+  mod[7][8] = (fmtBits >> 6) & 1;
+  for (let i = 0; i <= 5; i++) mod[5 - i][8] = (fmtBits >> (5 - i)) & 1;
+  for (let i = 0; i < 8; i++) mod[8][size - 1 - i] = (fmtBits >> i) & 1;
+  for (let i = 0; i < 7; i++) mod[size - 7 + i][8] = (fmtBits >> (14 - i)) & 1;
+
+  return { size, modules: mod };
+}
+
+function renderQrSvg(text) {
+  const qr = buildPureSvgQrMatrix(text);
+  if (!qr) return el("span", "meta-note", "QR overflow");
+  const quiet = 2;
+  const full = qr.size + quiet * 2;
+  const svg = svgEl("svg", {
+    class: "qr-svg",
+    viewBox: "0 0 " + full + " " + full,
+    role: "img",
+    "aria-label": "Join Package QR Code",
+  });
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width: full, height: full, fill: "#FFFFFF" }));
+  let d = "";
+  for (let r = 0; r < qr.size; r++) {
+    for (let c = 0; c < qr.size; c++) {
+      if (qr.modules[r][c]) {
+        d += "M" + (c + quiet) + "," + (r + quiet) + "h1v1h-1z";
+      }
+    }
+  }
+  svg.appendChild(svgEl("path", { d, fill: "#11151C" }));
+  return svg;
+}
+
+// ============================================================================
+// Google Play 12-Month Cooldown, Soft-Diplomacy & Zero-PII Status Card
+// ============================================================================
+export function computeGooglePlayCooldownUnlockDate(joinDateIso) {
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(joinDateIso || "").trim());
+  if (!match) return "";
+  const year = Number(match[1]) + 1;
+  const month = Number(match[2]);
+  let day = Number(match[3]);
+  if (month === 2 && day === 29) {
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    if (!isLeap) day = 28;
+  }
+  return year + "-" + pad2(month) + "-" + pad2(day);
+}
+
+function evaluateGooglePlayCooldownStatus(joinDateIso, nowMs = Date.now()) {
+  const unlockDate = computeGooglePlayCooldownUnlockDate(joinDateIso);
+  if (!unlockDate) return { status: "unset", unlockDate: "", remainingDays: 0 };
+  const unlockMs = Date.parse(unlockDate + "T00:00:00Z");
+  const diffDays = Math.ceil((unlockMs - nowMs) / 86_400_000);
+  if (diffDays <= 0) return { status: "unlocked", unlockDate, remainingDays: 0 };
+  return { status: "locked", unlockDate, remainingDays: diffDays };
+}
+
+function defaultCovenantObject(lang = appState.locale) {
+  if (lang === "en") {
+    return {
+      version: 1,
+      updatedAtMs: Date.now(),
+      suggestedOverageSetting: "never",
+      rules: [
+        "Keep AI Credit Overages = Never in Google/Antigravity settings to prevent accidental paid credit charges.",
+        "Stagger heavy /swarm or /goal workloads using the 180s lease & slot queue so everyone stays smooth.",
+        "Route routine questions to Gemini when Claude / GPT remaining pool drops below 25% (gentle convention, never forced).",
+        "Request a majority override vote ahead of time if you need an extra single-window burst for deadlines.",
+        "Respect the 12-month Google Play cross-family cooldown and give at least 7 days notice before leaving or rotating seats.",
+      ],
+      quietHoursNote: "Recommended quiet notification window: 23:00–08:00 local time.",
+    };
+  }
+  return {
+    version: 1,
+    updatedAtMs: Date.now(),
+    suggestedOverageSetting: "never",
+    rules: [
+      "建议全员在账号设置保持 AI Credit Overages = Never，避免意外消耗付费 Prompt Credits。",
+      "发起重型 /swarm 或 /goal 任务前优先查看 180 秒租约与排麦队列，尽量错峰减少撞车。",
+      "当 Claude / GPT 共享池余量偏紧且 Gemini 池充裕时，常规问答建议手动优先走 Gemini（绝不强制降档）。",
+      "临近发版或需要单窗口额外额度时，通过「单窗口临时提额投票」公开透明过半同意开放。",
+      "提前 7 天沟通续费与席位变动，充分留意 Google Play 12 个月跨组冷却期边界。",
+    ],
+    quietHoursNote: "建议夜间 23:00–08:00 开启本地免打扰，重要紧急事项优先私信沟通。",
+  };
+}
+
+function buildSoftDiplomacyMessage(scenario, lang = appState.locale) {
+  const byBucket = getBucketMapFromSummary();
+  const b3p = byBucket.get("3p-5h");
+  const bGem = byBucket.get("gemini-5h");
+  const rem3p = b3p && b3p.officialRemPpm != null ? Math.round(b3p.officialRemPpm / 10_000) : 42;
+  const remGem = bGem && bGem.officialRemPpm != null ? Math.round(bGem.officialRemPpm / 10_000) : 86;
+  const reset3p = b3p?.windowResetAtMs ? formatResetWallClock(b3p.windowResetAtMs) : (lang === "en" ? "soon" : "稍后");
+  const ledger = appState.decryptedLedger;
+  const renewalDay = ledger?.renewalDay || 1;
+
+  if (lang === "en") {
+    switch (scenario) {
+      case "personal_budget_nudge":
+        return "Hi! Quick heads-up from our shared family quota board: the Claude / GPT 5-hour pool currently has about " + rem3p + "% left (resets " + reset3p + "), while Gemini still has " + remGem + "%. If convenient, routing lighter chats to Gemini for a bit would help keep everyone smooth. Thanks!";
+      case "renewal_reminder":
+        return "Hi! Friendly reminder that our shared Google One AI family plan renews on day " + renewalDay + " of the cycle. No rush — just confirming whether you'd like to continue for next cycle. Thanks!";
+      case "pool_threshold_group_broadcast":
+        return "[Quota Sync] Current shared pool snapshot — Claude / GPT 5h: " + rem3p + "% left (resets " + reset3p + "); Gemini 5h: " + remGem + "% left. Feel free to stagger heavy /swarm runs or route routine queries to Gemini.";
+      case "pre_removal_cooldown_warning":
+        return "Hi! Before making any family seat change, wanted to double-check with you first: Google Play applies a 12-month cross-family cooldown after leaving a group (only rejoining this same group is allowed during those 12 months). Let's confirm timing together before touching anything.";
+      case "concurrency_handover":
+        return "Hi! Saw an active heavy /swarm or /goal lease running right now — no rush at all, I queued a slot right after your current stage finishes so we don't collide on the 5-hour pool. Ping me whenever it's a good handover point!";
+      default:
+        return "";
+    }
+  }
+  switch (scenario) {
+    case "personal_budget_nudge":
+      return "哈喽～同步一下家庭共享池的当前水位：Claude / GPT 5小时池目前还剩约 " + rem3p + "%（预计 " + reset3p + " 重置），Gemini 池还剩 " + remGem + "% 非常充裕。方便的话常规检索可以先走 Gemini，留一点余量到重置前，辛苦啦！";
+    case "renewal_reminder":
+      return "哈喽～温和提醒一下，咱们家庭共享订阅将在每月 " + renewalDay + " 日续费。不着急，有空确认一下下个周期是否继续参与分摊就好，谢谢！";
+    case "pool_threshold_group_broadcast":
+      return "【共享池水位同步】当前 Claude / GPT 5小时池剩余 " + rem3p + "%（重置：" + reset3p + "），Gemini 5小时池剩余 " + remGem + "%。重型 /swarm 或 /goal 任务建议看一眼排麦队列错峰运行，常规问答可优先用 Gemini。";
+    case "pre_removal_cooldown_warning":
+      return "哈喽～在调整家庭席位前想先和你当面确认一下：Google Play 退出家庭组后会有 12 个月跨组冷却期（期间不能加入其他新家庭组，仅可重回原组）。咱们确认好时间节奏后再操作，避免误伤你的账号权益。";
+    case "concurrency_handover":
+      return "哈喽～看到目前有重型 /swarm 或 /goal 任务正在跑，完全不急，我先在排麦队列里排在后面；等你当前这一步收尾方便交接时知会一声就行，咱们错峰跑更稳！";
+    default:
+      return "";
+  }
+}
+
+function buildZeroPiiStatusCardText(lang = appState.locale) {
+  const byBucket = getBucketMapFromSummary();
+  const famName = appState.decryptedFamilyName || (lang === "en" ? "Family AI Hub" : "家庭 AI 共享池");
+  const nowStr = formatLocalDateTime(Date.now());
+  const lines = [];
+  lines.push(lang === "en" ? "[Antigravity Shared Quota Snapshot]" : "【Antigravity 家庭共享配额状态卡】");
+  lines.push((lang === "en" ? "Group: " : "家庭组：") + famName + " · " + nowStr);
+  for (const id of CANONICAL_4_BUCKETS) {
+    const row = byBucket.get(id);
+    const lbl = formatBucketShortLabel(id, lang);
+    if (!row || row.officialRemPpm == null) {
+      lines.push("- " + lbl + ": " + t("unsampledPct", lang) + " (" + t("unsampledBadge", lang) + ")");
+    } else {
+      const remPct = Math.max(0, Math.min(100, Math.round(row.officialRemPpm / 10_000)));
+      const tier = classifyQuotaAlertTier(100 - remPct);
+      const tLbl = lang === "en" ? tier.en : tier.zh;
+      const rst = row.windowResetAtMs ? formatResetWallClock(row.windowResetAtMs, Date.now(), lang) : t("untouchedFull", lang);
+      lines.push("- " + lbl + ": " + remPct + "% " + t("remainUnit", lang) + " [" + tLbl + "] · " + rst);
+    }
+  }
+  const activeLeases = appState.summary?.liveState?.activeLeases || [];
+  const pendingVotes = (appState.grants || []).filter((g) => g.status === "pending").length;
+  lines.push(
+    lang === "en"
+      ? "Active 180s Leases: " + activeLeases.length + " | Pending Votes: " + pendingVotes + " | Zero-PII Snapshot"
+      : "活跃 180s 防撞车租约：" + activeLeases.length + " | 进行中投票：" + pendingVotes + " | 零 PII 脱敏卡片",
+  );
+  return lines.join("\\n");
+}
+
+// ============================================================================
+// Safe DOM, Pure-SVG & Accessible Zero-Inline Modal Engine
+// ============================================================================
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -4538,11 +7391,7 @@ function makeIconSvg(kind, className = "icon-sm") {
     svg.appendChild(svgEl("line", { x1: "18", y1: "6", x2: "6", y2: "18" }));
     svg.appendChild(svgEl("line", { x1: "6", y1: "6", x2: "18", y2: "18" }));
   } else if (kind === "alert") {
-    svg.appendChild(
-      svgEl("path", {
-        d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z",
-      }),
-    );
+    svg.appendChild(svgEl("path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }));
     svg.appendChild(svgEl("line", { x1: "12", y1: "9", x2: "12", y2: "13" }));
     svg.appendChild(svgEl("line", { x1: "12", y1: "17", x2: "12.01", y2: "17" }));
   } else if (kind === "lock") {
@@ -4567,7 +7416,7 @@ function monogramChar(name) {
 }
 
 function clearChildren(node) {
-  while (node.firstChild) node.removeChild(node.firstChild);
+  while (node && node.firstChild) node.removeChild(node.firstChild);
 }
 
 function shortHex(h) {
@@ -4596,11 +7445,384 @@ function formatWorkloadKind(kind) {
   return t("workloadInteractive");
 }
 
+function setButtonLabel(btn, text) {
+  if (!btn) return;
+  const span = btn.querySelector(".btn__label");
+  if (span) span.textContent = text;
+  else btn.textContent = text;
+}
+
 function showBanner(message, tone = "ok") {
   const banner = document.getElementById("status-banner");
   if (!banner) return;
   banner.className = "banner banner--" + tone;
   banner.textContent = message;
+}
+
+function closeModal() {
+  const bd = document.getElementById("app-modal-backdrop");
+  if (bd) bd.classList.add("is-hidden");
+  if (typeof activeModalCloseCb === "function") {
+    const cb = activeModalCloseCb;
+    activeModalCloseCb = null;
+    cb();
+  }
+}
+
+function openModal({ title, buildBody, buildFooter, hideClose = false, onClose = null }) {
+  const bd = document.getElementById("app-modal-backdrop");
+  const titleEl = document.getElementById("app-modal-title");
+  const bodyEl = document.getElementById("app-modal-body");
+  const footEl = document.getElementById("app-modal-foot");
+  const closeBtn = document.getElementById("app-modal-close");
+  if (!bd || !titleEl || !bodyEl || !footEl) return;
+  titleEl.textContent = title;
+  clearChildren(bodyEl);
+  clearChildren(footEl);
+  if (closeBtn) closeBtn.classList.toggle("is-hidden", Boolean(hideClose));
+  activeModalCloseCb = onClose;
+  if (typeof buildBody === "function") buildBody(bodyEl);
+  if (typeof buildFooter === "function") buildFooter(footEl);
+  bd.classList.remove("is-hidden");
+}
+
+function openConfirmModal({ title, desc, danger = false, confirmLabel, onConfirm }) {
+  openModal({
+    title,
+    buildBody: (body) => {
+      body.appendChild(el("p", "", desc));
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const okBtn = el("button", danger ? "btn btn--danger" : "btn btn--primary", confirmLabel || t("btnConfirm"));
+      okBtn.type = "button";
+      okBtn.addEventListener("click", async () => {
+        okBtn.disabled = true;
+        closeModal();
+        await onConfirm();
+      });
+      foot.appendChild(cancelBtn);
+      foot.appendChild(okBtn);
+    },
+  });
+}
+
+function generateRandomSixDigitPin() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(buf[0] % 1_000_000).padStart(6, "0");
+}
+
+function openPinModal(accountBlindId, memberName) {
+  let currentPin = generateRandomSixDigitPin();
+  openModal({
+    title: t("modalPinTitle") + " · " + memberName,
+    buildBody: (body) => {
+      body.appendChild(el("p", "muted-small", t("modalPinDesc")));
+      const preview = el("div", "pin-preview-code mono", currentPin);
+      body.appendChild(preview);
+
+      const field = el("label", "field");
+      field.appendChild(el("span", "field__label", t("modalPinInputLabel")));
+      const input = el("input", "input input--mono");
+      input.type = "text";
+      input.inputMode = "numeric";
+      input.maxLength = 6;
+      input.value = currentPin;
+      input.addEventListener("input", () => {
+        currentPin = input.value.replace(/\\D/g, "").slice(0, 6);
+        input.value = currentPin;
+        preview.textContent = currentPin || "••••••";
+      });
+      field.appendChild(input);
+      body.appendChild(field);
+
+      const helperRow = el("div", "btn-row");
+      const genBtn = el("button", "btn btn--secondary btn--sm", t("modalPinGenBtn"));
+      genBtn.type = "button";
+      genBtn.addEventListener("click", () => {
+        currentPin = generateRandomSixDigitPin();
+        input.value = currentPin;
+        preview.textContent = currentPin;
+      });
+      const copyGuideBtn = el("button", "btn btn--ghost btn--sm", t("modalPinCopyGuideBtn"));
+      copyGuideBtn.type = "button";
+      copyGuideBtn.addEventListener("click", async () => {
+        const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
+        const guide =
+          appState.locale === "en"
+            ? "Dashboard: " + host + "\\nSeat: " + memberName + "\\nPersonal 6-Digit PIN: " + currentPin + "\\n(Enter Family Shared Key first, then claim seat with PIN)"
+            : "控制台地址：" + host + "\\n家庭席位：" + memberName + "\\n6 位个人 PIN 码：" + currentPin + "\\n（先输入家庭共享密钥登录，再输入该 PIN 码认领席位）";
+        if (await copyTextSafe(guide)) showBanner(t("msgCopiedGeneric"), "ok");
+      });
+      helperRow.appendChild(genBtn);
+      helperRow.appendChild(copyGuideBtn);
+      body.appendChild(helperRow);
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const saveBtn = el("button", "btn btn--primary", t("modalPinSaveBtn"));
+      saveBtn.type = "button";
+      saveBtn.addEventListener("click", async () => {
+        if (!/^\\d{6}$/.test(currentPin)) {
+          showBanner(t("msgPinInvalid"), "warn");
+          return;
+        }
+        saveBtn.disabled = true;
+        closeModal();
+        await submitMemberPin(accountBlindId, currentPin);
+      });
+      foot.appendChild(cancelBtn);
+      foot.appendChild(saveBtn);
+    },
+  });
+}
+
+function openRemoveSeatCooldownModal(accountBlindId, memberName) {
+  const ledgerEntry = (appState.decryptedLedger?.members || []).find((x) => x.accountBlindId === accountBlindId);
+  const cd = ledgerEntry?.joinDate ? evaluateGooglePlayCooldownStatus(ledgerEntry.joinDate) : null;
+  openModal({
+    title: t("modalRemoveTitle") + " · " + memberName,
+    buildBody: (body) => {
+      const warnBox = el("div", "modal-warning-box", t("modalRemoveCooldownWarn"));
+      body.appendChild(warnBox);
+      if (cd && cd.status === "locked") {
+        body.appendChild(
+          el(
+            "div",
+            "pill pill--danger mono",
+            t("ledgerCooldownLockedPrefix") + cd.remainingDays + t("ledgerCooldownLockedSuffix") + cd.unlockDate + ")",
+          ),
+        );
+      }
+      const checkRow = el("label", "modal-check-row");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = "modal-remove-confirm-cb";
+      checkRow.appendChild(cb);
+      checkRow.appendChild(el("span", "", t("modalRemoveCheckLabel")));
+      body.appendChild(checkRow);
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const rmBtn = el("button", "btn btn--danger", t("modalRemoveConfirmBtn"));
+      rmBtn.type = "button";
+      rmBtn.disabled = true;
+      const cb = document.getElementById("modal-remove-confirm-cb");
+      cb?.addEventListener("change", () => { rmBtn.disabled = !cb.checked; });
+      rmBtn.addEventListener("click", async () => {
+        rmBtn.disabled = true;
+        closeModal();
+        await submitRemoveMember(accountBlindId);
+      });
+      foot.appendChild(cancelBtn);
+      foot.appendChild(rmBtn);
+    },
+  });
+}
+
+function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersion = 1, onAck }) {
+  openModal({
+    title: t("modalBackupTitle"),
+    hideClose: true,
+    buildBody: (body) => {
+      body.appendChild(el("div", "modal-warning-box", t("modalBackupWarn")));
+      const addKeyBlock = (label, value) => {
+        if (!value) return;
+        const box = el("div", "backup-key-row");
+        const top = el("div", "subpanel-head-row");
+        top.appendChild(el("span", "field__label", label));
+        const cpBtn = el("button", "btn btn--ghost btn--sm", t("btnCopyShort"));
+        cpBtn.type = "button";
+        cpBtn.addEventListener("click", async () => {
+          if (await copyTextSafe(value)) showBanner(t("msgCopiedGeneric"), "ok");
+        });
+        top.appendChild(cpBtn);
+        box.appendChild(top);
+        box.appendChild(el("code", "mono-code", value));
+        body.appendChild(box);
+      };
+      addKeyBlock(t("familyIdLabel"), familyId);
+      addKeyBlock(t("dualKeyFamilyOutLabel"), familyKey);
+      if (ownerKey) addKeyBlock(t("dualKeyOwnerOutLabel"), ownerKey);
+
+      const expBtn = el("button", "btn btn--secondary btn--sm", t("modalBackupExportBtn"));
+      expBtn.type = "button";
+      expBtn.addEventListener("click", () => {
+        const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
+        const content = [
+          "agy-family-control v0.4.0 Offline Zero-Knowledge Key Backup Card",
+          "Created (Local): " + formatLocalDateTime(Date.now()),
+          "Dashboard URL: " + host,
+          "Family ID: " + familyId,
+          "Key Version: v" + keyVersion,
+          "",
+          "Family Shared Key (Share with trusted family members):",
+          familyKey,
+          ownerKey ? "\\nOwner Master Key (STRICTLY PRIVATE - OWNER ONLY):\\n" + ownerKey : "",
+          "",
+          "Keep this file in an encrypted password manager and delete plain copies from Downloads.",
+        ].join("\\n");
+        downloadBlobFile("agy-family-keys-v" + keyVersion + ".txt", content, "text/plain;charset=utf-8");
+      });
+      body.appendChild(expBtn);
+
+      const checkRow = el("label", "modal-check-row");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = "modal-backup-ack-cb";
+      checkRow.appendChild(cb);
+      checkRow.appendChild(el("span", "", t("modalBackupCheckLabel")));
+      body.appendChild(checkRow);
+    },
+    buildFooter: (foot) => {
+      const doneBtn = el("button", "btn btn--primary", t("modalBackupDoneBtn"));
+      doneBtn.type = "button";
+      doneBtn.disabled = true;
+      const cb = document.getElementById("modal-backup-ack-cb");
+      cb?.addEventListener("change", () => { doneBtn.disabled = !cb.checked; });
+      doneBtn.addEventListener("click", async () => {
+        closeModal();
+        if (typeof onAck === "function") await onAck();
+      });
+      foot.appendChild(doneBtn);
+    },
+  });
+}
+
+function openFamilyNameModal() {
+  let nameVal = appState.decryptedFamilyName || "";
+  openModal({
+    title: t("modalFamilyNameTitle"),
+    buildBody: (body) => {
+      const field = el("label", "field");
+      field.appendChild(el("span", "field__label", t("modalFamilyNameLabel")));
+      const inp = el("input", "input");
+      inp.type = "text";
+      inp.maxLength = 48;
+      inp.value = nameVal;
+      inp.addEventListener("input", () => { nameVal = inp.value; });
+      field.appendChild(inp);
+      body.appendChild(field);
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const saveBtn = el("button", "btn btn--primary", t("btnConfirm"));
+      saveBtn.type = "button";
+      saveBtn.addEventListener("click", async () => {
+        closeModal();
+        await saveFamilyLedgerAll({ overrideFamilyName: nameVal.trim() });
+      });
+      foot.appendChild(cancelBtn);
+      foot.appendChild(saveBtn);
+    },
+  });
+}
+
+function openBindDeviceModal(deviceId, existingBoundIds) {
+  const members = appState.membersData?.members || [];
+  const candidates = members.filter((m) => !existingBoundIds.includes(m.accountBlindId));
+  let selectedId = candidates[0]?.accountBlindId || "";
+  openModal({
+    title: t("modalBindDeviceTitle"),
+    buildBody: (body) => {
+      body.appendChild(el("p", "muted-small", t("modalBindDeviceDesc")));
+      if (candidates.length === 0) {
+        body.appendChild(el("div", "empty-hint", t("chatNoCandidates")));
+        return;
+      }
+      const sel = el("select", "input");
+      for (const m of candidates) {
+        const opt = el("option", "", lastMemberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
+        opt.value = m.accountBlindId;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener("change", () => { selectedId = sel.value; });
+      body.appendChild(sel);
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      foot.appendChild(cancelBtn);
+      if (selectedId) {
+        const okBtn = el("button", "btn btn--primary", t("btnConfirm"));
+        okBtn.type = "button";
+        okBtn.addEventListener("click", async () => {
+          closeModal();
+          await handleDeviceAction(deviceId, "bind_account", selectedId);
+        });
+        foot.appendChild(okBtn);
+      }
+    },
+  });
+}
+
+// ============================================================================
+// Pure-SVG Charts & Live UI Helpers
+// ============================================================================
+function applyStaticI18nToDom() {
+  if (typeof document === "undefined") return;
+  const lang = appState.locale;
+  document.documentElement.lang = lang;
+  document.title = t("docTitle", lang);
+
+  const hostNode = document.getElementById("telemetry-host");
+  if (hostNode && typeof window !== "undefined") {
+    hostNode.textContent = window.location.host || "agy.example.com";
+  }
+
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const key = node.getAttribute("data-i18n");
+    if (key) node.textContent = t(key, lang);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+    const key = node.getAttribute("data-i18n-placeholder");
+    if (key) node.setAttribute("placeholder", t(key, lang));
+  });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
+    const key = node.getAttribute("data-i18n-aria-label");
+    if (key) node.setAttribute("aria-label", t(key, lang));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    const key = node.getAttribute("data-i18n-title");
+    if (key) node.setAttribute("title", t(key, lang));
+  });
+
+  const langBtn = document.getElementById("btn-toggle-lang");
+  if (langBtn) {
+    langBtn.textContent = t("btnLangSwitchLabel", lang);
+    langBtn.setAttribute("title", t("btnLangSwitchTitle", lang));
+  }
+  const demoBtn = document.getElementById("btn-toggle-demo");
+  if (demoBtn) {
+    setButtonLabel(demoBtn, appState.isDemo ? t("btnExitDemo", lang) : t("btnDemoPreview", lang));
+    demoBtn.classList.toggle("is-on", appState.isDemo);
+  }
+  const blurBtn = document.getElementById("btn-privacy-blur");
+  if (blurBtn) {
+    document.body.classList.toggle("privacy-blur", appState.privacyBlur);
+    setButtonLabel(blurBtn, appState.privacyBlur ? t("btnPrivacyBlurOn", lang) : t("btnPrivacyBlur", lang));
+    blurBtn.classList.toggle("is-on", appState.privacyBlur);
+    blurBtn.setAttribute("aria-pressed", appState.privacyBlur ? "true" : "false");
+  }
+  const anonBtn = document.getElementById("btn-toggle-anon-view");
+  if (anonBtn) {
+    anonBtn.textContent = appState.anonymizedShareView ? t("btnAnonViewOn", lang) : t("btnAnonView", lang);
+    anonBtn.classList.toggle("is-on", appState.anonymizedShareView);
+    anonBtn.setAttribute("aria-pressed", appState.anonymizedShareView ? "true" : "false");
+  }
+  const autoSel = document.getElementById("vault-autolock-select");
+  if (autoSel) autoSel.value = String(appState.autoLockMinutes);
+  updateWsStatusIndicator();
 }
 
 function renderProgressBarSvg(pct, fillColor, width = 124, height = 6, dataFillAttr = "") {
@@ -4618,31 +7840,28 @@ function renderProgressBarSvg(pct, fillColor, width = 124, height = 6, dataFillA
     svgEl("rect", { x: 0, y: 0, width, height, rx: height / 2, fill: "rgba(148,163,184,0.22)" }),
   );
   const fillW = clamped > 0 ? Math.max(2, Math.round((width * clamped) / 100)) : 0;
-  const attrs = {
-    x: 0,
-    y: 0,
-    width: fillW,
-    height,
-    rx: height / 2,
-    fill: fillColor,
-  };
+  const attrs = { x: 0, y: 0, width: fillW, height, rx: height / 2, fill: fillColor };
   if (dataFillAttr) attrs[dataFillAttr] = "1";
   svg.appendChild(svgEl("rect", attrs));
   return svg;
 }
 
-function renderTickGauge(remainingPct, tierId, ariaLabel) {
+function renderTickGauge(remainingPct, tierId, ariaLabel, isSkeleton = false) {
+  const gauge = el("div", "tick-gauge");
+  gauge.setAttribute("role", "img");
+  gauge.setAttribute("aria-label", ariaLabel);
+  if (isSkeleton) {
+    for (let i = 0; i < TICK_COUNT; i++) {
+      gauge.appendChild(el("span", "tick-seg tick-seg--skeleton"));
+    }
+    return gauge;
+  }
   const clamped = Math.max(0, Math.min(100, Number(remainingPct || 0)));
   let filled = Math.round((clamped / 100) * TICK_COUNT);
   if (clamped > 0 && filled === 0) filled = 1;
   if (clamped < 100 && filled === TICK_COUNT) filled = TICK_COUNT - 1;
-  const gauge = el("div", "tick-gauge");
-  gauge.setAttribute("role", "img");
-  gauge.setAttribute("aria-label", ariaLabel);
   for (let i = 0; i < TICK_COUNT; i++) {
-    gauge.appendChild(
-      el("span", i < filled ? "tick-seg tick-seg--" + tierId : "tick-seg"),
-    );
+    gauge.appendChild(el("span", i < filled ? "tick-seg tick-seg--" + tierId : "tick-seg"));
   }
   return gauge;
 }
@@ -4666,18 +7885,11 @@ function renderStackedReconBarSvg(segments, rowIndex, isGhost) {
     patternUnits: "userSpaceOnUse",
     patternTransform: "rotate(-45)",
   });
-  pat.appendChild(
-    svgEl("rect", { x: 0, y: 0, width: 10, height: 10, fill: isGhost ? "#991B1B" : "#9A3412" }),
-  );
-  pat.appendChild(
-    svgEl("rect", { x: 0, y: 0, width: 5, height: 10, fill: isGhost ? "#EF4444" : "#F97316" }),
-  );
+  pat.appendChild(svgEl("rect", { x: 0, y: 0, width: 10, height: 10, fill: isGhost ? "#991B1B" : "#9A3412" }));
+  pat.appendChild(svgEl("rect", { x: 0, y: 0, width: 5, height: 10, fill: isGhost ? "#EF4444" : "#F97316" }));
   defs.appendChild(pat);
   svg.appendChild(defs);
-
-  svg.appendChild(
-    svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(148,163,184,0.14)" }),
-  );
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(148,163,184,0.14)" }));
 
   let cursor = 0;
   for (const seg of segments) {
@@ -4713,9 +7925,7 @@ function renderProportionalBarSvg(parts) {
     preserveAspectRatio: "none",
     role: "img",
   });
-  svg.appendChild(
-    svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(148,163,184,0.14)" }),
-  );
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(148,163,184,0.14)" }));
   let cursor = 0;
   for (const part of parts) {
     if (part.value <= 0) continue;
@@ -4766,9 +7976,7 @@ function syncGrantResetFieldFromBucket(bucketId) {
       ? Number(row.windowResetAtMs)
       : fallbackMs;
   if (resetInput) resetInput.value = String(resolvedMs);
-  if (resetDisplay) {
-    resetDisplay.textContent = formatResetCombined(resolvedMs, nowMs);
-  }
+  if (resetDisplay) resetDisplay.textContent = formatResetCombined(resolvedMs, nowMs);
 }
 
 function applyKeyringDrawerState() {
@@ -4781,10 +7989,7 @@ function applyKeyringDrawerState() {
 
   const isAuthScreen = appState.needsAdminAuth && !appState.isDemo;
   const shouldPriority = !isAuthScreen && (!vaultState.unlocked || appState.needsBootstrap);
-  const expanded =
-    appState.keyringExpanded !== null
-      ? appState.keyringExpanded
-      : shouldPriority;
+  const expanded = appState.keyringExpanded !== null ? appState.keyringExpanded : shouldPriority;
 
   section.classList.toggle("keyring-panel--priority", shouldPriority);
   body.classList.toggle("is-hidden", !expanded);
@@ -4796,31 +8001,103 @@ function applyKeyringDrawerState() {
   }
 }
 
-function tickActiveLeaseCountdowns() {
+// 1-Second Global Live Ticker: Leases, Bucket Resets, Votes, Enrollment, Slots, PIN Lockout & Vault 60s Warning
+function tickLiveTimers() {
   if (typeof document === "undefined") return;
-  const nodes = document.querySelectorAll("[data-lease-expires-ms]");
-  if (nodes.length === 0) return;
   const nowMs = Date.now();
-  nodes.forEach((card) => {
+
+  document.querySelectorAll("[data-lease-expires-ms]").forEach((card) => {
     const expMs = Number(card.getAttribute("data-lease-expires-ms") || 0);
     const remSec = Math.max(0, Math.round((expMs - nowMs) / 1000));
-    const mm = pad2(Math.floor(remSec / 60));
-    const ss = pad2(remSec % 60);
     const clockEl = card.querySelector("[data-lease-clock]");
     const secEl = card.querySelector("[data-lease-sec]");
     const barEl = card.querySelector("[data-lease-bar]");
-    if (clockEl) clockEl.textContent = mm + ":" + ss;
+    if (clockEl) clockEl.textContent = pad2(Math.floor(remSec / 60)) + ":" + pad2(remSec % 60);
     if (secEl) secEl.textContent = t("leaseRemainPrefix") + remSec + t("leaseRemainSuffix");
     if (barEl) {
       const pct = Math.max(0, Math.min(100, (remSec / LEASE_TOTAL_SEC) * 100));
       barEl.setAttribute("width", String(Math.round((240 * pct) / 100)));
     }
   });
+
+  document.querySelectorAll("[data-bucket-reset-ms]").forEach((node) => {
+    const resetMs = Number(node.getAttribute("data-bucket-reset-ms") || 0);
+    if (resetMs > 0) node.textContent = formatResetCountdown(resetMs, nowMs);
+  });
+
+  document.querySelectorAll("[data-vote-expires-ms]").forEach((node) => {
+    const expMs = Number(node.getAttribute("data-vote-expires-ms") || 0);
+    if (expMs > 0) {
+      node.textContent =
+        expMs > nowMs
+          ? t("grantExpiresPrefix") + formatDurationShort(expMs - nowMs)
+          : t("grantStatusExpired");
+    }
+  });
+
+  document.querySelectorAll("[data-enroll-expires-ms]").forEach((node) => {
+    const expMs = Number(node.getAttribute("data-enroll-expires-ms") || 0);
+    if (expMs > 0) {
+      node.textContent =
+        expMs > nowMs
+          ? t("enrollCountdownPrefix") + formatDurationShort(expMs - nowMs)
+          : t("enrollExpiredTag");
+    }
+  });
+
+  document.querySelectorAll("[data-slot-until-ms]").forEach((node) => {
+    const untilMs = Number(node.getAttribute("data-slot-until-ms") || 0);
+    if (untilMs > 0) {
+      node.textContent = untilMs > nowMs ? formatDurationShort(untilMs - nowMs) : t("enrollExpiredTag");
+    }
+  });
+
+  // WS reconnect countdown refresh
+  if (appState.wsState === "reconnecting" && appState.wsReconnectAtMs > nowMs) {
+    updateWsStatusIndicator();
+  }
+
+  // PIN Lockout countdown
+  const lockNote = document.getElementById("seat-claim-lockout-note");
+  const claimBtn = document.getElementById("btn-submit-seat-claim");
+  if (lockNote && appState.pinLockoutUntilMs > 0) {
+    const remSec = Math.ceil((appState.pinLockoutUntilMs - nowMs) / 1000);
+    if (remSec > 0) {
+      lockNote.textContent = localizeErrorCode("pin_locked", appState.locale, { retryAfterSec: remSec });
+      lockNote.classList.remove("is-hidden");
+      if (claimBtn) claimBtn.disabled = true;
+    } else {
+      appState.pinLockoutUntilMs = 0;
+      lockNote.classList.add("is-hidden");
+      if (claimBtn) claimBtn.disabled = false;
+    }
+  }
+
+  // 60-second pre-auto-lock warning bar + automatic memory zeroization (U31)
+  const lockBar = document.getElementById("vault-autolock-bar");
+  const lockTxt = document.getElementById("vault-autolock-text");
+  if (!appState.isDemo && (vaultState.unlocked || vaultState.ownerUnlocked)) {
+    const timeoutMs = appState.autoLockMinutes * 60 * 1000;
+    const remMs = timeoutMs - (nowMs - lastActivityMs);
+    if (remMs <= 0) {
+      if (lockBar) lockBar.classList.add("is-hidden");
+      zeroizeVaultAndSignOut("msgAutoLocked");
+      loadLiveDashboard(true);
+    } else if (remMs <= 60_000) {
+      const remSec = Math.ceil(remMs / 1000);
+      if (lockTxt) lockTxt.textContent = t("vaultAutoLockWarnPrefix") + remSec + t("vaultAutoLockWarnSuffix");
+      lockBar?.classList.remove("is-hidden");
+    } else {
+      lockBar?.classList.add("is-hidden");
+    }
+  } else {
+    lockBar?.classList.add("is-hidden");
+  }
 }
 
-// ----------------------------------------------------------------------------
-// API Client (Dual-Key Proof + Member Session + Admin Token + CSRF Header)
-// ----------------------------------------------------------------------------
+// ============================================================================
+// API Client & Resilient WebSocket Engine (B-07 + U07)
+// ============================================================================
 async function apiFetch(path, options = {}) {
   lastActivityMs = Date.now();
   const headers = new Headers(options.headers || {});
@@ -4842,21 +8119,83 @@ async function apiFetch(path, options = {}) {
   const resp = await fetch(path, { ...options, redirect: "error", headers });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
-    const err = new Error(data.error || "HTTP " + resp.status);
+    const code = data.error || "HTTP_" + resp.status;
+    const err = new Error(localizeErrorCode(code, appState.locale, data));
     err.status = resp.status;
-    err.errorCode = data.error || "";
+    err.errorCode = code;
+    err.data = data;
     throw err;
   }
   return data;
 }
 
-function connectDashboardWebSocket() {
+function updateWsStatusIndicator() {
+  if (typeof document === "undefined") return;
+  const btn = document.getElementById("ws-status-btn");
+  const txt = document.getElementById("ws-status-text");
+  if (!btn || !txt) return;
+  const hide = appState.isDemo || appState.needsAdminAuth || appState.needsBootstrap || appState.wsState === "idle";
+  btn.classList.toggle("is-hidden", hide);
+  if (hide) return;
+  const dot = btn.querySelector(".status-dot");
+  if (appState.wsState === "connected") {
+    btn.className = "pill pill--ok ws-pill";
+    if (dot) dot.className = "status-dot status-dot--ok";
+    txt.textContent = t("wsConnected");
+  } else if (appState.wsState === "connecting") {
+    btn.className = "pill pill--muted ws-pill";
+    if (dot) dot.className = "status-dot status-dot--muted";
+    txt.textContent = t("wsConnecting");
+  } else if (appState.wsState === "reconnecting") {
+    const remS = Math.max(1, Math.ceil((appState.wsReconnectAtMs - Date.now()) / 1000));
+    btn.className = "pill pill--warn ws-pill";
+    if (dot) dot.className = "status-dot status-dot--warn";
+    txt.textContent = t("wsReconnectingPrefix") + remS + t("wsReconnectingSuffix");
+  } else {
+    btn.className = "pill pill--danger ws-pill";
+    if (dot) dot.className = "status-dot status-dot--danger";
+    txt.textContent = t("wsDisconnected");
+  }
+}
+
+function teardownWebSocket() {
+  if (appState.wsReconnectTimer) {
+    clearTimeout(appState.wsReconnectTimer);
+    appState.wsReconnectTimer = null;
+  }
+  if (appState.wsKeepaliveTimer) {
+    clearInterval(appState.wsKeepaliveTimer);
+    appState.wsKeepaliveTimer = null;
+  }
+  if (appState.ws) {
+    const old = appState.ws;
+    appState.ws = null;
+    try { old.close(); } catch { /* ignore */ }
+  }
+}
+
+function scheduleWsReconnect() {
+  if (appState.isDemo || appState.needsAdminAuth || appState.needsBootstrap) {
+    appState.wsState = "idle";
+    updateWsStatusIndicator();
+    return;
+  }
+  const delaySec = Math.min(30, Math.pow(2, Math.min(4, appState.wsReconnectAttempt)) * 2);
+  appState.wsReconnectAttempt += 1;
+  appState.wsState = "reconnecting";
+  appState.wsReconnectAtMs = Date.now() + delaySec * 1000;
+  updateWsStatusIndicator();
+  if (appState.wsReconnectTimer) clearTimeout(appState.wsReconnectTimer);
+  appState.wsReconnectTimer = setTimeout(() => {
+    connectDashboardWebSocket(true);
+  }, delaySec * 1000);
+}
+
+function connectDashboardWebSocket(isRetry = false) {
   if (appState.isDemo || typeof WebSocket === "undefined") return;
+  if (!isRetry) appState.wsReconnectAttempt = 0;
+  teardownWebSocket();
   try {
-    if (appState.ws) {
-      appState.ws.close();
-      appState.ws = null;
-    }
     let proofObj = null;
     if (vaultState.ownerUnlocked && vaultState.ownerAuthProofHex) {
       proofObj = { k: "owner", v: vaultState.ownerAuthProofHex };
@@ -4869,37 +8208,93 @@ function connectDashboardWebSocket() {
     } else if (readSessionAdminToken()) {
       proofObj = { k: "admin", v: readSessionAdminToken() };
     }
-    if (!proofObj) return;
+    if (!proofObj) {
+      appState.wsState = "idle";
+      updateWsStatusIndicator();
+      return;
+    }
+    appState.wsState = "connecting";
+    updateWsStatusIndicator();
     const protoB64 = bytesToBase64Url(enc.encode(JSON.stringify(proofObj)));
     const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = wsProto + "//" + window.location.host + "/api/v1/dashboard/ws";
     const ws = new WebSocket(wsUrl, ["agy-fc-dash-v2", "proof." + protoB64]);
+
+    ws.addEventListener("open", () => {
+      appState.wsState = "connected";
+      appState.wsReconnectAttempt = 0;
+      appState.wsReconnectAtMs = 0;
+      updateWsStatusIndicator();
+      appState.wsKeepaliveTimer = setInterval(() => {
+        if (appState.ws === ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send("ping"); } catch { /* ignore */ }
+        }
+      }, 30_000);
+    });
+
+    ws.addEventListener("close", () => {
+      if (appState.ws !== ws) return;
+      if (appState.wsKeepaliveTimer) {
+        clearInterval(appState.wsKeepaliveTimer);
+        appState.wsKeepaliveTimer = null;
+      }
+      appState.ws = null;
+      scheduleWsReconnect();
+    });
+
+    ws.addEventListener("error", () => {
+      if (appState.ws !== ws) return;
+      appState.wsState = "disconnected";
+      updateWsStatusIndicator();
+    });
+
     ws.addEventListener("message", async (ev) => {
+      const raw = String(ev.data || "");
+      if (raw === "pong") return;
       try {
-        const msg = JSON.parse(String(ev.data || "{}"));
-        if (
+        const msg = JSON.parse(raw);
+        if (msg.type === "SLOT_QUEUE_UPDATED" && Array.isArray(msg.slotQueue)) {
+          appState.slotQueue = msg.slotQueue;
+          if (appState.summary?.liveState) appState.summary.liveState.slotQueue = msg.slotQueue;
+          renderSlotQueue();
+          maybeSendBrowserNotification(t("brandTitle"), t("whEvSlotReady"));
+        } else if (msg.type === "LEASE_UPDATED") {
+          await loadLiveDashboard(true);
+        } else if (
           msg.type === "GRANT_REQUEST_CREATED" ||
           msg.type === "GRANT_VOTE_UPDATED" ||
           msg.type === "GRANT_DECIDED" ||
           msg.type === "RECONCILIATION_ALERT" ||
           msg.type === "POLICY_UPDATED"
         ) {
+          if (msg.type === "GRANT_REQUEST_CREATED") {
+            maybeSendBrowserNotification(t("brandTitle"), t("whEvGrantCreated"));
+          } else if (msg.type === "RECONCILIATION_ALERT") {
+            maybeSendBrowserNotification(t("brandTitle"), t("whEvReconAlert"));
+          }
           await loadLiveDashboard(true);
         } else if (msg.type === "CHAT_MESSAGE_CREATED" && msg.message) {
-          if (msg.roomId === appState.activeChatRoomId) {
+          const rid = msg.roomId || msg.message.roomId;
+          if (rid === appState.activeChatRoomId) {
             if (!appState.chatMessages.some((m) => m.msgId === msg.message.msgId)) {
               appState.chatMessages.push(msg.message);
               await renderChatMessages();
             }
+          } else if (rid) {
+            appState.chatUnreadByRoom.set(rid, (appState.chatUnreadByRoom.get(rid) || 0) + 1);
+            await renderChatSection(appState.summary?.family?.familyId || vaultState.familyId, lastMemberNameMap);
+          }
+          const myBlind = appState.summary?.viewer?.accountBlindId || "";
+          if (msg.message.senderAccountBlindId !== myBlind) {
+            maybeSendBrowserNotification(t("chatTitle"), t("navChat"));
           }
         }
-      } catch {
-        // Ignore malformed frame
-      }
+      } catch { /* ignore malformed frame */ }
     });
     appState.ws = ws;
   } catch {
-    // Graceful degradation without WS
+    appState.wsState = "disconnected";
+    updateWsStatusIndicator();
   }
 }
 
@@ -4915,13 +8310,51 @@ async function resolveMemberLabel(familyId, accountBlindId, e2eeProfileBlob) {
   return t("blindPrefix") + shortHex(accountBlindId);
 }
 
-// ----------------------------------------------------------------------------
-// Offline Interactive ?demo=1 Dataset (Full v2.0 Features + Real WebCrypto)
-// ----------------------------------------------------------------------------
+// ============================================================================
+// Hash Handoff Capture & Post-Unlock Redemption (U04)
+// ============================================================================
+function captureHashHandoffOnBoot() {
+  if (typeof window === "undefined") return;
+  const hash = window.location.hash || "";
+  const m = hash.match(/handoff=([A-Za-z0-9_-]{16,256})/);
+  if (!m) return;
+  writeStashedHandoff(m[1]);
+  try {
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch { /* ignore */ }
+}
+
+async function redeemStashedHandoffIfPresent() {
+  const handoffToken = readStashedHandoff();
+  if (!handoffToken || appState.isDemo) return;
+  if (!vaultState.memberAuthProofHex && !vaultState.ownerAuthProofHex && !readSessionAdminToken()) {
+    return;
+  }
+  writeStashedHandoff("");
+  try {
+    const res = await apiFetch("/api/v1/dashboard/handoff/redeem", {
+      method: "POST",
+      body: JSON.stringify({ handoffToken }),
+    });
+    if (res.sessionToken) {
+      writeMemberSessionToken(res.sessionToken);
+      showBanner(t("msgSeatClaimOk"), "ok");
+    }
+  } catch (err) {
+    showBanner(
+      err.errorCode === "invalid_or_expired_handoff" ? t("msgHandoffExpired") : t("msgSeatClaimFail") + err.message,
+      "warn",
+    );
+  }
+}
+
+// ============================================================================
+// Offline Interactive ?demo=1 Dataset (Full v0.4.0 Modules + Real WebCrypto)
+// ============================================================================
 async function buildOfflineDemoDataset() {
   const demoFamilyId = "00000000-0000-4000-8000-000000000001";
   const demoPasskey = "agy-fam-v1-ZGVtb19mYW1pbHlfcGFzc2tleV8yNTZiaXRfZW50cm9weQ";
-  const keys = await deriveFamilyKeys(demoPasskey, demoFamilyId, 600000);
+  const keys = await deriveFamilyKeys(demoPasskey, demoFamilyId, 10000);
   const ownerKp = await generateOwnerAsymmetricKeyPair();
 
   vaultState = {
@@ -4932,7 +8365,10 @@ async function buildOfflineDemoDataset() {
     ownerAuthProofHex: "demo",
     kOwnerWrap: null,
     adminEcdhPrivateKey: ownerKp.privateKey,
+    memberEcdhPrivateKey: null,
+    memberEcdhPublicJwk: "",
   };
+  appState.chatRoomKeyCache.clear();
 
   const famInput = document.getElementById("input-family-id");
   const passInput = document.getElementById("input-passkey");
@@ -4943,7 +8379,7 @@ async function buildOfflineDemoDataset() {
   const resetGem5hMs = nowMs + 285 * 60_000;
   const resetGemWeeklyMs = nowMs + (3 * 24 + 14) * 3_600_000;
   const reset3p5hMs = nowMs + 183 * 60_000;
-  const reset3pWeeklyMs = nowMs + (5 * 24 + 8) * 3_600_000;
+  const reset3pWeeklyMs = nowMs + (4 * 24 + 8) * 3_600_000;
 
   const [s1Id, s2Id, s3Id, s4Id, s5Id, s6Id] = await Promise.all([
     computeAccountBlindId(keys.kBlind, "owner@example.com"),
@@ -4969,10 +8405,10 @@ async function buildOfflineDemoDataset() {
   );
 
   const devDefs = [
-    ["10000000-0000-4000-8000-000000000011", t("demoDev1Label")],
-    ["10000000-0000-4000-8000-000000000022", t("demoDev2Label")],
-    ["10000000-0000-4000-8000-000000000033", t("demoDev3Label")],
-    ["10000000-0000-4000-8000-000000000044", t("demoDev4Label")],
+    ["10000000-0000-4000-8000-000000000011", t("demoDev1Label"), s1Id, nowMs - 45_000],
+    ["10000000-0000-4000-8000-000000000022", t("demoDev2Label"), s2Id, nowMs - 120_000],
+    ["10000000-0000-4000-8000-000000000033", t("demoDev3Label"), s3Id, nowMs - 240_000],
+    ["10000000-0000-4000-8000-000000000044", t("demoDev4Label"), s4Id, nowMs - 3_900_000],
   ];
   const devBlobs = await Promise.all(
     devDefs.map(([devId, label]) =>
@@ -5012,13 +8448,31 @@ async function buildOfflineDemoDataset() {
       sentAtMs: m.ts,
       e2eeBodyBlob: await encryptE2eeObject(
         m.key,
-        AAD_BUILDERS.chatMsg(demoFamilyId, m.roomId, m.id, m.ts),
+        AAD_BUILDERS.chatMsg(demoFamilyId, m.roomId, m.id),
         { text: m.text },
       ),
     })),
   );
 
-  // Full 30-day smooth pre-aggregated series
+  // Demo E2EE Lifecycle Ledger, Covenant & Family Name
+  const demoLedger = {
+    version: 1,
+    updatedAtMs: nowMs,
+    billingCycle: "monthly",
+    defaultCurrency: appState.locale === "en" ? "USD" : "CNY",
+    renewalDay: 15,
+    members: [
+      { accountBlindId: s1Id, joinDate: "2025-06-15", costShareAmount: appState.locale === "en" ? 5 : 35, paidThrough: "2027-01-15" },
+      { accountBlindId: s2Id, joinDate: "2026-04-02", costShareAmount: appState.locale === "en" ? 5 : 35, paidThrough: "2027-01-15" },
+      { accountBlindId: s3Id, joinDate: "2026-07-20", costShareAmount: appState.locale === "en" ? 5 : 35, paidThrough: "2027-01-15" },
+      { accountBlindId: s4Id, joinDate: "2026-09-10", costShareAmount: appState.locale === "en" ? 5 : 35, paidThrough: "2026-12-15" },
+      { accountBlindId: s5Id, joinDate: "2026-11-01", costShareAmount: appState.locale === "en" ? 5 : 35, paidThrough: "2026-12-15" },
+    ],
+  };
+  appState.decryptedLedger = demoLedger;
+  appState.decryptedCovenant = defaultCovenantObject(appState.locale);
+  appState.decryptedFamilyName = t("demoFamilyName");
+
   const dailySeries = [];
   const curve = [
     0.82, 0.96, 1.12, 1.04, 1.38, 1.54, 1.22, 0.91, 1.08, 1.29,
@@ -5037,7 +8491,6 @@ async function buildOfflineDemoDataset() {
     });
   }
 
-  // Sample paginated audit rows for on-demand "Load Latest 25 Events"
   const rawEvents = [
     { id: "60000000-0000-4000-8000-000000000001", who: s1Id, bucketId: "3p-5h", ts: nowMs - 4 * 60_000, tokens: 128_400, cost: 380_000, status: "priced", model: "claude-sonnet-4-6" },
     { id: "60000000-0000-4000-8000-000000000002", who: s2Id, bucketId: "3p-5h", ts: nowMs - 11 * 60_000, tokens: 96_200, cost: 440_000, status: "priced", model: "claude-opus-4-6" },
@@ -5065,26 +8518,57 @@ async function buildOfflineDemoDataset() {
     }),
   );
 
+  appState.slotQueue = [
+    {
+      queueId: "90000000-0000-4000-8000-000000000001",
+      accountBlindId: s2Id,
+      bucketId: "3p-5h",
+      workloadKind: "heavy_goal",
+      status: "waiting",
+      reservedFromMs: nowMs + 180_000,
+      reservedUntilMs: nowMs + 33 * 60_000,
+      graceRequestedAtMs: null,
+      isOwn: false,
+    },
+  ];
+
   appState.summary = {
     needsBootstrap: false,
     viewer: { accountBlindId: s1Id, role: "admin" },
     v2KeysConfigured: true,
-    family: { familyId: demoFamilyId, privacyMode: "e2ee_strict", policyRevision: 7 },
+    family: {
+      familyId: demoFamilyId,
+      privacyMode: "e2ee_strict",
+      policyRevision: 11,
+      ownerAccountBlindId: s1Id,
+      votingQuorumMode: "all",
+      votingTtlMinutes: 30,
+      priceCatalogVersion: 3,
+      hasE2eeLedger: true,
+      hasE2eeCovenant: true,
+    },
     todayKey: new Date(nowMs).toISOString().slice(0, 10),
     todayTotals: { stepsCount: 112, totalTokens: 2_310_000, costMicroUsd: 3_180_000, buckets: [] },
-    calibrations: [],
+    calibrations: [
+      { bucketId: "3p-5h", medianFullPoolMicroUsd: 6_200_000, sampleCount: 14, calibrated: true, updatedAtMs: nowMs },
+      { bucketId: "gemini-5h", medianFullPoolMicroUsd: 11_800_000, sampleCount: 9, calibrated: true, updatedAtMs: nowMs },
+      { bucketId: "3p-weekly", medianFullPoolMicroUsd: 28_500_000, sampleCount: 4, calibrated: false, updatedAtMs: nowMs },
+    ],
     pendingGrants: [],
     liveState: {
+      serverTimeMs: nowMs,
+      promptCredits: { available: 1000, monthly: 1000, unexpectedDrop: false },
+      slotQueue: appState.slotQueue,
       liveLedger: [
         { accountBlindId: s1Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 60_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
         { accountBlindId: s3Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 50_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
         { accountBlindId: s4Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 30_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
         { accountBlindId: s1Id, bucketId: "gemini-weekly", windowResetAtMs: resetGemWeeklyMs, usedEstimatedPpm: 140_000, officialRemPpm: 740_000, updatedAtMs: nowMs },
-        { accountBlindId: s1Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 180_000, officialRemPpm: 420_000, updatedAtMs: nowMs },
-        { accountBlindId: s2Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 140_000, officialRemPpm: 420_000, updatedAtMs: nowMs },
-        { accountBlindId: s3Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 100_000, officialRemPpm: 420_000, updatedAtMs: nowMs },
-        { accountBlindId: s4Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 60_000, officialRemPpm: 420_000, updatedAtMs: nowMs },
-        { accountBlindId: s1Id, bucketId: "3p-weekly", windowResetAtMs: reset3pWeeklyMs, usedEstimatedPpm: 260_000, officialRemPpm: 310_000, updatedAtMs: nowMs },
+        { accountBlindId: s1Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 240_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s2Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 200_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s3Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 150_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s4Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 90_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s1Id, bucketId: "3p-weekly", windowResetAtMs: reset3pWeeklyMs, usedEstimatedPpm: 340_000, officialRemPpm: 280_000, updatedAtMs: nowMs },
       ],
       activeLeases: [
         {
@@ -5098,8 +8582,8 @@ async function buildOfflineDemoDataset() {
       reconciliation: [
         {
           bucketId: "3p-5h",
-          officialUsedPct: 58.0,
-          reportedTotalUsedPct: 48.0,
+          officialUsedPct: 78.0,
+          reportedTotalUsedPct: 68.0,
           unattributedGapPct: 10.0,
           ghostDropPct: 0,
           status: "alert_unattributed",
@@ -5118,19 +8602,24 @@ async function buildOfflineDemoDataset() {
     },
   };
 
+  appState.votingSettings = { votingQuorumMode: "all", votingTtlMinutes: 30 };
+
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", pluginInstalled: true, activeStatus: "installed_idle", hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
-      { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", pluginInstalled: false, activeStatus: "not_installed", hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
-      { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", pluginInstalled: false, activeStatus: "not_installed", hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "3p-weekly", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "gemini-5h", allocatedPpm: 100_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-weekly", allocatedPpm: 100_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
+      { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "paused", pluginInstalled: false, activeStatus: "not_installed", hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
-    devices: devDefs.map(([deviceId], idx) => ({
+    devices: devDefs.map(([deviceId, , boundId, lastSeen], idx) => ({
       deviceId,
       status: "active",
+      boundAccountBlindId: boundId,
+      boundAccountBlindIds: [boundId],
+      lastFlushedAtMs: lastSeen,
       e2eeDeviceLabel: devBlobs[idx],
     })),
   };
@@ -5148,11 +8637,69 @@ async function buildOfflineDemoDataset() {
       rejectCount: 0,
       requiredApprovals: 3,
       eligibleVoterCount: 5,
+      quorumMode: "all",
+      bucketOfficialRemainingPpm: 220_000,
       myVote: null,
       expiresAtMs: nowMs + 25 * 60_000,
       createdAtMs: nowMs - 180_000,
     },
   ];
+
+  appState.webhooks = [
+    {
+      webhookId: "70000000-0000-4000-8000-000000000001",
+      channelType: "telegram",
+      label: appState.locale === "en" ? "Family Alerts Telegram Bot" : "家庭通知 Telegram Bot",
+      targetUrl: "https://api.telegram.org/bot<redacted>/sendMessage",
+      hasSecret: true,
+      events: ["grant_created", "pool_threshold", "quota_reset", "renewal_reminder"],
+      enabled: true,
+      cooldownSec: 300,
+      lastSentAtMs: nowMs - 3_600_000,
+      lastStatusCode: 200,
+    },
+    {
+      webhookId: "70000000-0000-4000-8000-000000000002",
+      channelType: "generic",
+      label: appState.locale === "en" ? "Home Server Webhook" : "家庭自动化 Webhook",
+      targetUrl: "https://hooks.example.com/agy-family",
+      hasSecret: true,
+      events: ["reconciliation_alert", "prompt_credits_drop", "slot_queue_ready"],
+      enabled: true,
+      cooldownSec: 600,
+      lastSentAtMs: nowMs - 18_000_000,
+      lastStatusCode: 200,
+    },
+  ];
+
+  appState.priceCatalog = {
+    priceCatalogVersion: 3,
+    entries: [
+      { modelPattern: "claude-opus-4-6", bucketGroup: "3p", inputPerM: 15, outputPerM: 75, cacheReadPerM: 1.5, cacheWritePerM: 18.75 },
+      { modelPattern: "claude-sonnet-4-6", bucketGroup: "3p", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 },
+      { modelPattern: "gemini-4-neon", bucketGroup: "gemini", inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.125, cacheWritePerM: 1.5 },
+      { modelPattern: "gemini-2.5-pro", bucketGroup: "gemini", inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.31, cacheWritePerM: 1.5 },
+      { modelPattern: "argon-frontier-v1", bucketGroup: "argon", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5, cacheWritePerM: 6.25 },
+    ],
+  };
+
+  appState.auditEvents = [
+    { eventId: "a1", actorBlindId: s1Id, actionEnum: "policies_updated", targetId: "3p-5h", policyRevision: 11, occurredAtMs: nowMs - 900_000 },
+    { eventId: "a2", actorBlindId: s1Id, actionEnum: "family_ledger_updated", targetId: "", policyRevision: 10, occurredAtMs: nowMs - 5_400_000 },
+    { eventId: "a3", actorBlindId: s1Id, actionEnum: "webhook_created", targetId: "telegram", policyRevision: 9, occurredAtMs: nowMs - 21_600_000 },
+  ];
+
+  appState.enrollmentCodes = [
+    {
+      codeHash: "a".repeat(64),
+      boundAccountBlindId: s5Id,
+      status: "active",
+      createdAtMs: nowMs - 120_000,
+      expiresAtMs: nowMs + 780_000,
+    },
+  ];
+
+  appState.keyVersions = [{ keyVersion: 1, createdAtMs: nowMs - 86_400_000 * 30 }];
 
   appState.trends = {
     dailySeries,
@@ -5176,24 +8723,8 @@ async function buildOfflineDemoDataset() {
   };
 
   appState.chatRooms = [
-    {
-      roomId: room1Id,
-      e2eeRoomNameBlob: room1NameBlob,
-      creatorAccountBlindId: s1Id,
-      keyVersion: 1,
-      isDefaultFamilyRoom: true,
-      memberAccountBlindIds: [s1Id, s2Id, s3Id, s4Id, s5Id, s6Id],
-      createdAtMs: nowMs - 86_400_000,
-    },
-    {
-      roomId: room2Id,
-      e2eeRoomNameBlob: room2NameBlob,
-      creatorAccountBlindId: s1Id,
-      keyVersion: 1,
-      isDefaultFamilyRoom: false,
-      memberAccountBlindIds: [s1Id, s2Id, s3Id],
-      createdAtMs: nowMs - 7_200_000,
-    },
+    { roomId: room1Id, e2eeRoomNameBlob: room1NameBlob, creatorAccountBlindId: s1Id, keyVersion: 1, isDefaultFamilyRoom: true, memberAccountBlindIds: [s1Id, s2Id, s3Id, s4Id, s5Id, s6Id], createdAtMs: nowMs - 86_400_000 },
+    { roomId: room2Id, e2eeRoomNameBlob: room2NameBlob, creatorAccountBlindId: s1Id, keyVersion: 1, isDefaultFamilyRoom: false, memberAccountBlindIds: [s1Id, s2Id, s3Id], createdAtMs: nowMs - 7_200_000 },
   ];
   appState.chatFamilyMembers = appState.membersData.members.map((m) => ({
     accountBlindId: m.accountBlindId,
@@ -5205,26 +8736,60 @@ async function buildOfflineDemoDataset() {
   }
   appState.chatMessages = chatMessages;
   appState.demoEvents = demoEvents;
-  if (appState.eventsLoaded) {
-    appState.events = demoEvents;
-  }
+  if (appState.eventsLoaded) appState.events = demoEvents;
+  appState.lastSyncedAtMs = nowMs;
 }
 
-// ----------------------------------------------------------------------------
-// Rendering Pipeline
-// ----------------------------------------------------------------------------
-function buildChamberCard(bucketId, info, nowMs) {
+// ============================================================================
+// Modular Rendering Pipeline (v0.4.0)
+// ============================================================================
+function buildChamberCard(bucketId, info, nowMs, isBinding = false) {
+  const winName = formatBucketWindowName(bucketId);
+  const unsampled = !info || info.unsampled === true || (info.officialRemPpm == null && info.usedEstimatedPpm == null);
+  const chamber = el(
+    "div",
+    "chamber" + (unsampled ? " chamber--unsampled" : "") + (isBinding ? " chamber--binding" : ""),
+  );
+
+  const head = el("div", "chamber__head");
+  head.appendChild(el("span", "chamber__name", winName));
+  const badges = el("div", "btn-row");
+  if (isBinding && !unsampled) {
+    badges.appendChild(el("span", "pill pill--accent", t("bindingConstraintTag")));
+  }
+  if (unsampled) {
+    badges.appendChild(el("span", "pill pill--muted", t("unsampledBadge")));
+    head.appendChild(badges);
+    chamber.appendChild(head);
+
+    const metrics = el("div", "chamber__metrics");
+    const bigWrap = el("div", "big-pct-wrap");
+    bigWrap.appendChild(el("span", "big-pct mono", t("unsampledPct")));
+    bigWrap.appendChild(el("span", "big-pct__unit", t("unsampledBadge")));
+    metrics.appendChild(bigWrap);
+    chamber.appendChild(metrics);
+
+    const gaugeWrap = el("div", "tick-gauge-wrap");
+    gaugeWrap.appendChild(renderTickGauge(0, "L1", formatBucketFullLabel(bucketId) + " " + t("unsampledBadge"), true));
+    const scale = el("div", "tick-scale mono");
+    for (const mark of ["0", "25", "50", "75", "100%"]) scale.appendChild(el("span", "", mark));
+    gaugeWrap.appendChild(scale);
+    chamber.appendChild(gaugeWrap);
+
+    const foot = el("div", "chamber__foot");
+    foot.appendChild(el("span", "", t("unsampledFoot")));
+    chamber.appendChild(foot);
+    return { chamber, tier: null, usedPct: -1, remPct: 100, unsampled: true };
+  }
+
   const remPpm = info.officialRemPpm ?? Math.max(0, 1_000_000 - (info.usedEstimatedPpm || 0));
   const usedPct = Math.max(0, Math.min(100, (1_000_000 - remPpm) / 10_000));
   const remPct = Math.max(0, Math.min(100, 100 - usedPct));
   const tier = classifyQuotaAlertTier(usedPct);
   const tierLabel = appState.locale === "zh-CN" ? tier.zh : tier.en;
-  const winName = formatBucketWindowName(bucketId);
 
-  const chamber = el("div", "chamber");
-  const head = el("div", "chamber__head");
-  head.appendChild(el("span", "chamber__name", winName));
-  head.appendChild(makeDotPill("pill--tier-" + tier.id, "status-dot--" + tier.id, tierLabel));
+  badges.appendChild(makeDotPill("pill--tier-" + tier.id, "status-dot--" + tier.id, tierLabel));
+  head.appendChild(badges);
   chamber.appendChild(head);
 
   const metrics = el("div", "chamber__metrics");
@@ -5237,40 +8802,629 @@ function buildChamberCard(bucketId, info, nowMs) {
 
   const gaugeWrap = el("div", "tick-gauge-wrap");
   gaugeWrap.appendChild(
-    renderTickGauge(remPct, tier.id, formatBucketFullLabel(bucketId) + " " + Math.round(remPct) + "%"),
+    renderTickGauge(remPct, tier.id, formatBucketFullLabel(bucketId) + " " + Math.round(remPct) + "%", false),
   );
   const scale = el("div", "tick-scale mono");
-  for (const mark of ["0", "25", "50", "75", "100%"]) {
-    scale.appendChild(el("span", "", mark));
-  }
+  for (const mark of ["0", "25", "50", "75", "100%"]) scale.appendChild(el("span", "", mark));
   gaugeWrap.appendChild(scale);
   chamber.appendChild(gaugeWrap);
 
   const resetMs = Number(info.windowResetAtMs || 0);
+  // Weekly pace + Overburn warning (\`U15\` matching MCP App!)
   if (isWeeklyBucket(bucketId) && resetMs > nowMs) {
     const daysLeft = Math.max(0.25, (resetMs - nowMs) / 86_400_000);
     const dailyAllowance = Math.min(remPct, remPct / daysLeft);
-    const pace = el("div", "chamber__pace");
-    pace.appendChild(el("span", "", t("dailyPaceLabel")));
-    pace.appendChild(el("strong", "mono", dailyAllowance.toFixed(1) + "%"));
+    const windowMs = 7 * 86_400_000;
+    const elapsedFrac = Math.max(0.05, Math.min(1, 1 - (resetMs - nowMs) / windowMs));
+    const isOverburn = usedPct / 100 > elapsedFrac + 0.12 || dailyAllowance < 10;
+    const pace = el("div", isOverburn ? "chamber__pace chamber__pace--overburn" : "chamber__pace");
+    pace.appendChild(el("span", "", isOverburn ? t("weeklyOverburnLabel") : t("dailyPaceLabel")));
+    pace.appendChild(el("strong", "mono", dailyAllowance.toFixed(1) + "%/d"));
     chamber.appendChild(pace);
+  } else if (remPct <= 1 && remPct > 0) {
+    const lockWrap = el("div");
+    lockWrap.appendChild(makeDotPill("pill--tier-L5", "status-dot--L5", t("creditHardLockReadyTag")));
+    chamber.appendChild(lockWrap);
+  } else if (remPct <= 0) {
+    const lockWrap = el("div");
+    lockWrap.appendChild(makeDotPill("pill--tier-L6", "status-dot--L6", t("creditHardLockActiveTag")));
+    chamber.appendChild(lockWrap);
   } else if (remPct < 20) {
     const frozenWrap = el("div");
     frozenWrap.appendChild(makeDotPill("pill--tier-L5", "status-dot--L5", t("elasticFrozenTag")));
     chamber.appendChild(frozenWrap);
   }
 
+  // Burn-rate ETA calculation (5h & 7d windows)
+  if (resetMs > nowMs && usedPct >= 5) {
+    const winLenMs = isWeeklyBucket(bucketId) ? 7 * 86_400_000 : 5 * 3_600_000;
+    const elapsedMs = Math.max(5 * 60_000, winLenMs - Math.min(winLenMs, resetMs - nowMs));
+    const burnPctPerMs = usedPct / elapsedMs;
+    const etaMs = burnPctPerMs > 0 ? remPct / burnPctPerMs : Infinity;
+    const etaRow = el("div", "chamber__eta");
+    if (etaMs < resetMs - nowMs) {
+      etaRow.appendChild(el("span", "", t("burnEtaPrefix") + formatDurationShort(etaMs) + t("burnEtaSuffix")));
+    } else {
+      etaRow.appendChild(el("span", "", t("burnEtaSafe")));
+    }
+    chamber.appendChild(etaRow);
+  }
+
   const foot = el("div", "chamber__foot");
   if (resetMs > 0) {
-    foot.appendChild(el("span", "", formatResetCountdown(resetMs, nowMs)));
-    foot.appendChild(el("span", "chamber__clock mono", formatResetWallClock(resetMs, nowMs)));
+    const cdSpan = el("span", "", formatResetCountdown(resetMs, nowMs));
+    cdSpan.setAttribute("data-bucket-reset-ms", String(resetMs));
+    foot.appendChild(cdSpan);
+    const clk = el("span", "chamber__clock mono", formatResetWallClock(resetMs, nowMs));
+    clk.setAttribute("title", new Date(resetMs).toISOString());
+    foot.appendChild(clk);
   } else {
     foot.appendChild(el("span", "", t("untouchedFull")));
   }
   chamber.appendChild(foot);
-  return { chamber, tier, usedPct };
+  return { chamber, tier, usedPct, remPct, unsampled: false };
 }
 
+function renderSlotQueue() {
+  const host = document.getElementById("slot-queue-list");
+  const countPill = document.getElementById("slot-queue-count");
+  const queue = appState.slotQueue || appState.summary?.liveState?.slotQueue || [];
+  if (countPill) countPill.textContent = String(queue.length);
+  if (!host) return;
+  clearChildren(host);
+  if (queue.length === 0) {
+    host.appendChild(el("div", "meta-note", t("slotQueueEmpty")));
+    return;
+  }
+  const nowMs = Date.now();
+  const isAdmin = appState.isDemo || appState.summary?.viewer?.role === "admin";
+  const myBlind = appState.summary?.viewer?.accountBlindId || "";
+  for (const item of queue) {
+    const row = el("div", "slot-item");
+    const left = el("div");
+    const isOwn = Boolean(item.isOwn || (myBlind && item.accountBlindId === myBlind));
+    const whoText = isOwn
+      ? t("slotOwnTag")
+      : isAdmin
+        ? (lastMemberNameMap.get(item.accountBlindId) || t("slotOtherMemberTag"))
+        : t("slotOtherMemberTag");
+    left.appendChild(el("strong", isOwn ? "" : "privacy-sensitive", whoText));
+    left.appendChild(
+      el("div", "meta-note", formatBucketShortLabel(item.bucketId) + " · " + formatWorkloadKind(item.workloadKind)),
+    );
+    row.appendChild(left);
+
+    const right = el("div", "btn-row");
+    if (item.status === "grace_requested" || item.graceRequestedAtMs) {
+      right.appendChild(el("span", "pill pill--warn", t("slotGraceRequested")));
+    }
+    const timePill = el("span", "pill pill--muted mono", formatDurationShort(Math.max(0, (item.reservedUntilMs || nowMs) - nowMs)));
+    timePill.setAttribute("data-slot-until-ms", String(item.reservedUntilMs || nowMs));
+    right.appendChild(timePill);
+    if (isOwn || isAdmin) {
+      const relBtn = el("button", "btn btn--ghost btn--sm", t("slotReleaseBtn"));
+      relBtn.type = "button";
+      relBtn.addEventListener("click", () => handleSlotQueueAction({ op: "release", queueId: item.queueId }));
+      right.appendChild(relBtn);
+    }
+    row.appendChild(right);
+    host.appendChild(row);
+  }
+}
+
+function renderEnrollmentPanel(familyId, memberNameMap) {
+  const bindSel = document.getElementById("enroll-bound-seat-select");
+  if (bindSel) {
+    const prevVal = bindSel.value;
+    clearChildren(bindSel);
+    const anyOpt = el("option", "", t("enrollUnboundSeatOpt"));
+    anyOpt.value = "";
+    bindSel.appendChild(anyOpt);
+    for (const m of appState.membersData?.members || []) {
+      const opt = el("option", "", memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
+      opt.value = m.accountBlindId;
+      bindSel.appendChild(opt);
+    }
+    bindSel.value = prevVal;
+  }
+
+  const endpointInput = document.getElementById("enroll-api-endpoint");
+  if (endpointInput && !endpointInput.value) {
+    let savedHost = "";
+    try { savedHost = localStorage.getItem(ENROLL_API_HOST_STORAGE_KEY) || ""; } catch { /* ignore */ }
+    if (savedHost) {
+      endpointInput.value = savedHost;
+    } else if (typeof window !== "undefined") {
+      const h = window.location.host || "agy.example.com";
+      endpointInput.value = window.location.protocol + "//" + h.replace(/^agy\\./, "agy-api.");
+    }
+  }
+
+  // Render active unconsumed codes list
+  const activeHost = document.getElementById("enroll-active-list");
+  if (activeHost) {
+    clearChildren(activeHost);
+    const codes = appState.enrollmentCodes || [];
+    if (codes.length === 0) {
+      activeHost.appendChild(el("div", "meta-note", t("enrollActiveEmpty")));
+    } else {
+      const nowMs = Date.now();
+      for (const c of codes.slice(0, 12)) {
+        const row = el("div", "enroll-code-row");
+        const left = el("div");
+        const boundName = c.boundAccountBlindId
+          ? (memberNameMap.get(c.boundAccountBlindId) || shortHex(c.boundAccountBlindId))
+          : t("enrollUnboundSeatOpt");
+        left.appendChild(el("span", "mono", c.codeHash.slice(0, 10) + "… · "));
+        left.appendChild(el("span", "privacy-sensitive", boundName));
+        row.appendChild(left);
+
+        const right = el("div", "btn-row");
+        if (c.status === "active" && c.expiresAtMs > nowMs) {
+          const cd = el("span", "pill pill--ok mono", t("enrollCountdownPrefix") + formatDurationShort(c.expiresAtMs - nowMs));
+          cd.setAttribute("data-enroll-expires-ms", String(c.expiresAtMs));
+          right.appendChild(cd);
+          const revBtn = el("button", "btn btn--danger btn--sm", t("enrollRevokeBtn"));
+          revBtn.type = "button";
+          revBtn.addEventListener("click", () => handleRevokeEnrollCode(c.codeHash));
+          right.appendChild(revBtn);
+        } else {
+          const stLbl =
+            c.status === "consumed"
+              ? t("enrollStatusConsumed")
+              : c.status === "revoked"
+                ? t("enrollStatusRevoked")
+                : t("enrollStatusExpired");
+          right.appendChild(el("span", "pill pill--muted", stLbl));
+        }
+        row.appendChild(right);
+        activeHost.appendChild(row);
+      }
+    }
+  }
+
+  refreshJoinUriAndQr(familyId);
+}
+
+function refreshJoinUriAndQr(familyId) {
+  const codeText = document.getElementById("enroll-code-text")?.textContent?.trim() || "";
+  const uriEl = document.getElementById("enroll-join-uri");
+  const qrHost = document.getElementById("enroll-qr-host");
+  if (!codeText || !uriEl || !qrHost) return;
+  const endpointUrl =
+    document.getElementById("enroll-api-endpoint")?.value?.trim() ||
+    (typeof window !== "undefined" ? window.location.origin : "https://agy-api.example.com");
+  const dashboardUrl = typeof window !== "undefined" ? window.location.origin : undefined;
+  const fid = familyId || appState.summary?.family?.familyId || vaultState.familyId || "00000000-0000-4000-8000-000000000001";
+  const joinUri = encodeJoinPackage({ endpointUrl, familyId: fid, enrollmentCode: codeText, dashboardUrl });
+  uriEl.textContent = joinUri;
+  clearChildren(qrHost);
+  qrHost.appendChild(renderQrSvg(joinUri));
+}
+
+function update4BucketPolicySums() {
+  const members = appState.membersData?.members || [];
+  const editingId = (document.getElementById("member-blind-id")?.value?.trim() || appState.editingMemberBlindId || "").toLowerCase();
+  const isRestricted = document.getElementById("member-access-policy")?.value === "restricted";
+  const bucketFields = [
+    ["3p-5h", "member-alloc-pct", "member-burst-pct", "sum-3p-5h"],
+    ["3p-weekly", "member-alloc-3p-weekly", "member-burst-3p-weekly", "sum-3p-weekly"],
+    ["gemini-5h", "member-alloc-gemini-5h", "member-burst-gemini-5h", "sum-gemini-5h"],
+    ["gemini-weekly", "member-alloc-gemini-weekly", "member-burst-gemini-weekly", "sum-gemini-weekly"],
+  ];
+
+  let burstError = false;
+  let sumError = false;
+  for (const [bId, floorElId, burstElId, pillId] of bucketFields) {
+    const floorPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(floorElId)?.value || 0)));
+    const burstPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(burstElId)?.value || 0)));
+    if (!isRestricted && burstPct < floorPct) burstError = true;
+    let othersPct = 0;
+    for (const m of members) {
+      if (m.accountBlindId.toLowerCase() === editingId) continue;
+      const p = (m.policies || []).find((x) => x.bucketId === bId);
+      if (p) othersPct += Number(p.allocatedPpm || 0) / 10_000;
+    }
+    const totalPct = Math.round((othersPct + floorPct) * 10) / 10;
+    if (totalPct > 100) sumError = true;
+    const pill = document.getElementById(pillId);
+    if (pill) {
+      pill.textContent = totalPct.toFixed(0) + "% / 100%";
+      pill.className = totalPct > 100 ? "pill pill--danger mono" : "pill pill--muted mono";
+    }
+  }
+
+  const msgEl = document.getElementById("policy-validation-msg");
+  const saveBtn = document.getElementById("btn-save-member");
+  if (msgEl) {
+    if (burstError) {
+      msgEl.textContent = t("policyErrBurstBelowFloor");
+      msgEl.classList.remove("is-hidden");
+    } else if (sumError) {
+      msgEl.textContent = t("policyErrSumExceeds100");
+      msgEl.classList.remove("is-hidden");
+    } else {
+      msgEl.classList.add("is-hidden");
+    }
+  }
+  if (saveBtn) saveBtn.disabled = burstError || sumError;
+}
+
+function renderGovernanceModule(isAdmin, memberNameMap) {
+  const familyNameChip = document.getElementById("family-name-chip");
+  const railTitle = document.getElementById("rail-brand-title");
+  if (appState.decryptedFamilyName) {
+    if (familyNameChip) {
+      familyNameChip.textContent = appState.decryptedFamilyName;
+      familyNameChip.classList.remove("is-hidden");
+    }
+    if (railTitle) railTitle.textContent = appState.decryptedFamilyName;
+  } else {
+    familyNameChip?.classList.add("is-hidden");
+    if (railTitle) railTitle.textContent = t("brandTitle");
+  }
+
+  document.getElementById("btn-edit-family-name")?.classList.toggle("is-hidden", !isAdmin || !vaultState.unlocked);
+  document.getElementById("btn-save-ledger-all")?.classList.toggle("is-hidden", !isAdmin || !vaultState.unlocked);
+  document.getElementById("btn-toggle-covenant-edit")?.classList.toggle("is-hidden", !isAdmin || !vaultState.unlocked);
+  document.getElementById("ledger-renewal-actions")?.classList.toggle("is-hidden", !isAdmin);
+
+  const ledgerPill = document.getElementById("ledger-status-pill");
+  if (ledgerPill) {
+    ledgerPill.textContent = vaultState.unlocked ? t("ledgerSyncedPill") : t("ledgerLockedPill");
+    ledgerPill.className = vaultState.unlocked ? "pill pill--ok" : "pill pill--warn";
+  }
+
+  const ledger = appState.decryptedLedger || {
+    version: 1,
+    billingCycle: "monthly",
+    defaultCurrency: appState.locale === "en" ? "USD" : "CNY",
+    renewalDay: 1,
+    members: [],
+  };
+  const cycleSel = document.getElementById("ledger-billing-cycle");
+  const curSel = document.getElementById("ledger-default-currency");
+  const dayIn = document.getElementById("ledger-renewal-day");
+  if (cycleSel) { cycleSel.value = ledger.billingCycle || "monthly"; cycleSel.disabled = !isAdmin || !vaultState.unlocked; }
+  if (curSel) { curSel.value = ledger.defaultCurrency || "CNY"; curSel.disabled = !isAdmin || !vaultState.unlocked; }
+  if (dayIn) { dayIn.value = String(ledger.renewalDay || 1); dayIn.disabled = !isAdmin || !vaultState.unlocked; }
+
+  const host = document.getElementById("ledger-members-host");
+  if (host) {
+    clearChildren(host);
+    const members = appState.membersData?.members || [];
+    if (!vaultState.unlocked) {
+      host.appendChild(el("div", "empty-hint", t("msgLedgerLocked")));
+    } else if (members.length === 0) {
+      host.appendChild(el("div", "empty-hint", t("eventsNoneRecorded")));
+    } else {
+      const todayIso = formatLocalDateKey(Date.now());
+      const curSym = (ledger.defaultCurrency || "CNY") === "USD" ? "$" : "¥";
+      for (const m of members) {
+        const entry = (ledger.members || []).find((x) => x.accountBlindId === m.accountBlindId) || {
+          accountBlindId: m.accountBlindId,
+          joinDate: "",
+          costShareAmount: "",
+          paidThrough: "",
+        };
+        const cd = evaluateGooglePlayCooldownStatus(entry.joinDate);
+        const card = el("div", "ledger-member-card");
+        card.setAttribute("data-ledger-member-id", m.accountBlindId);
+
+        const hd = el("div", "ledger-member-card__head");
+        const who = memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId);
+        hd.appendChild(el("strong", "privacy-sensitive", who));
+
+        const pills = el("div", "btn-row");
+        if (cd.status === "locked") {
+          pills.appendChild(
+            el("span", "pill pill--warn mono", t("ledgerCooldownLockedPrefix") + cd.remainingDays + t("ledgerCooldownLockedSuffix") + cd.unlockDate + ")"),
+          );
+        } else if (cd.status === "unlocked") {
+          pills.appendChild(el("span", "pill pill--ok", t("ledgerCooldownUnlocked")));
+        } else {
+          pills.appendChild(el("span", "pill pill--muted", t("ledgerCooldownUnset")));
+        }
+        if (entry.paidThrough) {
+          const isPaid = entry.paidThrough >= todayIso;
+          pills.appendChild(el("span", isPaid ? "pill pill--ok" : "pill pill--danger", isPaid ? t("ledgerPaidOk") : t("ledgerPaidDue")));
+        }
+        hd.appendChild(pills);
+        card.appendChild(hd);
+
+        const grid = el("div", "ledger-member-card__grid ledger-sensitive");
+        const fJoin = el("label", "field");
+        fJoin.appendChild(el("span", "field__label", t("ledgerJoinDateLabel")));
+        const inJoin = el("input", "input input--sm mono");
+        inJoin.type = "date";
+        inJoin.value = entry.joinDate || "";
+        inJoin.disabled = !isAdmin;
+        inJoin.setAttribute("data-ledger-field", "joinDate");
+        fJoin.appendChild(inJoin);
+
+        const fCost = el("label", "field");
+        fCost.appendChild(el("span", "field__label", t("ledgerCostShareLabel") + " (" + curSym + ")"));
+        const inCost = el("input", "input input--sm mono");
+        inCost.type = "number";
+        inCost.min = "0";
+        inCost.step = "0.5";
+        inCost.value = entry.costShareAmount !== undefined && entry.costShareAmount !== "" ? String(entry.costShareAmount) : "";
+        inCost.disabled = !isAdmin;
+        inCost.setAttribute("data-ledger-field", "costShareAmount");
+        fCost.appendChild(inCost);
+
+        const fPaid = el("label", "field");
+        fPaid.appendChild(el("span", "field__label", t("ledgerPaidThroughLabel")));
+        const inPaid = el("input", "input input--sm mono");
+        inPaid.type = "date";
+        inPaid.value = entry.paidThrough || "";
+        inPaid.disabled = !isAdmin;
+        inPaid.setAttribute("data-ledger-field", "paidThrough");
+        fPaid.appendChild(inPaid);
+
+        grid.appendChild(fJoin);
+        grid.appendChild(fCost);
+        grid.appendChild(fPaid);
+        card.appendChild(grid);
+        host.appendChild(card);
+      }
+    }
+  }
+
+  // Render Shared Family Covenant
+  const cov = appState.decryptedCovenant || defaultCovenantObject(appState.locale);
+  const covList = document.getElementById("covenant-rules-list");
+  if (covList) {
+    clearChildren(covList);
+    for (const rule of cov.rules || []) {
+      covList.appendChild(el("li", "", rule));
+    }
+  }
+  const covNote = document.getElementById("covenant-notes-display");
+  if (covNote) covNote.textContent = cov.quietHoursNote || "";
+  const covPill = document.getElementById("covenant-overage-pill");
+  if (covPill) {
+    const mode = cov.suggestedOverageSetting || "never";
+    covPill.textContent =
+      mode === "never" ? t("overageNeverBadge") : mode === "ask" ? t("overageAskBadge") : t("overageCustomBadge");
+    covPill.className = mode === "never" ? "pill pill--ok" : "pill pill--warn";
+  }
+
+  // Sync Soft-Diplomacy Preview
+  syncSoftDiplomacyPreview();
+}
+
+function syncSoftDiplomacyPreview() {
+  const sel = document.getElementById("diplomacy-scenario-select");
+  const prev = document.getElementById("diplomacy-preview");
+  const scopePill = document.getElementById("diplomacy-scope-pill");
+  if (!sel || !prev) return;
+  const scen = sel.value || "personal_budget_nudge";
+  prev.value = buildSoftDiplomacyMessage(scen, appState.locale);
+  if (scopePill) {
+    const isGroup = scen === "pool_threshold_group_broadcast";
+    scopePill.textContent = isGroup ? t("scopeGroupNeutral") : t("scopePrivateFirst");
+    scopePill.className = isGroup ? "pill pill--muted" : "pill pill--accent";
+  }
+}
+
+function renderNotificationsModule(isAdmin) {
+  document.getElementById("btn-toggle-wh-form")?.classList.toggle("is-hidden", !isAdmin);
+  const whHost = document.getElementById("webhooks-list");
+  if (whHost) {
+    clearChildren(whHost);
+    if (!isAdmin) {
+      whHost.appendChild(el("div", "empty-hint", t("whMemberReadOnly")));
+    } else if ((appState.webhooks || []).length === 0) {
+      whHost.appendChild(el("div", "empty-hint", t("whEmpty")));
+    } else {
+      for (const w of appState.webhooks) {
+        const card = el("div", "wh-card");
+        const hd = el("div", "wh-card__head");
+        const left = el("div", "btn-row");
+        left.appendChild(el("strong", "", w.label));
+        left.appendChild(el("span", "pill pill--accent mono", w.channelType === "telegram" ? "Telegram" : "Generic"));
+        left.appendChild(
+          makeDotPill(
+            w.enabled ? "pill--ok" : "pill--muted",
+            w.enabled ? "status-dot--ok" : "status-dot--muted",
+            w.enabled ? t("whEnabledTag") : t("whDisabledTag"),
+          ),
+        );
+        hd.appendChild(left);
+
+        const acts = el("div", "btn-row");
+        const testBtn = el("button", "btn btn--secondary btn--sm", t("whBtnTest"));
+        testBtn.type = "button";
+        testBtn.addEventListener("click", () => handleTestWebhook(w.webhookId));
+        const togBtn = el("button", "btn btn--ghost btn--sm", w.enabled ? t("whBtnToggleOff") : t("whBtnToggleOn"));
+        togBtn.type = "button";
+        togBtn.addEventListener("click", () => handleToggleWebhook(w.webhookId, !w.enabled));
+        const delBtn = el("button", "btn btn--danger btn--sm", t("whBtnDelete"));
+        delBtn.type = "button";
+        delBtn.addEventListener("click", () => handleDeleteWebhook(w.webhookId));
+        acts.appendChild(testBtn);
+        acts.appendChild(togBtn);
+        acts.appendChild(delBtn);
+        hd.appendChild(acts);
+        card.appendChild(hd);
+
+        const meta = el("div", "wh-card__meta mono");
+        meta.appendChild(el("span", "privacy-sensitive", w.targetUrl));
+        meta.appendChild(el("span", "", t("whCooldownShortPrefix") + (w.cooldownSec || 300) + t("whCooldownShortSuffix")));
+        if (w.lastStatusCode) meta.appendChild(el("span", "", "HTTP " + w.lastStatusCode));
+        card.appendChild(meta);
+
+        const evTags = el("div", "wh-events-tags");
+        for (const ev of w.events || []) {
+          evTags.appendChild(el("span", "pill pill--muted mono", ev));
+        }
+        card.appendChild(evTags);
+        whHost.appendChild(card);
+      }
+    }
+  }
+
+  // Browser Notification & DND UI
+  const notifyPill = document.getElementById("browser-notify-pill");
+  const notifyBtn = document.getElementById("btn-toggle-browser-notify");
+  const supported = typeof Notification !== "undefined";
+  const perm = supported ? Notification.permission : "denied";
+  if (notifyPill) {
+    if (!supported) {
+      notifyPill.textContent = t("notifyUnsupportedPill");
+      notifyPill.className = "pill pill--muted";
+    } else if (perm === "denied") {
+      notifyPill.textContent = t("notifyDeniedPill");
+      notifyPill.className = "pill pill--danger";
+    } else if (appState.browserNotifyEnabled && perm === "granted") {
+      notifyPill.textContent = t("notifyOnPill");
+      notifyPill.className = "pill pill--ok";
+    } else {
+      notifyPill.textContent = t("notifyOffPill");
+      notifyPill.className = "pill pill--muted";
+    }
+  }
+  if (notifyBtn) {
+    notifyBtn.disabled = !supported || perm === "denied";
+    notifyBtn.textContent =
+      appState.browserNotifyEnabled && perm === "granted"
+        ? t("btnDisableBrowserNotify")
+        : t("btnEnableBrowserNotify");
+  }
+
+  const dndCb = document.getElementById("dnd-enabled");
+  const dndStart = document.getElementById("dnd-start");
+  const dndEnd = document.getElementById("dnd-end");
+  const dndNote = document.getElementById("dnd-status-note");
+  const muteBtn = document.getElementById("btn-focus-mute-1h");
+  if (dndCb) dndCb.checked = Boolean(appState.dndPrefs.enabled);
+  if (dndStart) dndStart.value = appState.dndPrefs.start || "23:00";
+  if (dndEnd) dndEnd.value = appState.dndPrefs.end || "08:00";
+  const isMutedNow = appState.dndPrefs.focusMuteUntilMs > Date.now();
+  if (muteBtn) {
+    muteBtn.textContent = isMutedNow ? t("btnCancelFocusMute") : t("btnFocusMute1h");
+    muteBtn.classList.toggle("is-on", isMutedNow);
+  }
+  if (dndNote) {
+    dndNote.textContent = isInLocalDndWindow() ? t("dndStatusActive") : t("dndStatusIdle");
+  }
+}
+
+function renderOwnerOpsPanels(memberNameMap) {
+  // Pool Calibrations & Price Catalog
+  const verPill = document.getElementById("price-catalog-version-pill");
+  if (verPill) verPill.textContent = "v" + (appState.priceCatalog?.priceCatalogVersion || appState.summary?.family?.priceCatalogVersion || 1);
+
+  const calHost = document.getElementById("pool-calibrations-host");
+  const calibs = appState.summary?.calibrations || [];
+  if (calHost) {
+    clearChildren(calHost);
+    for (const c of calibs) {
+      const statusTxt = c.calibrated ? t("calibStatusCalibrated") : t("calibStatusLearning");
+      const chip = el("div", "device-chip");
+      chip.appendChild(el("span", "", formatBucketShortLabel(c.bucketId)));
+      chip.appendChild(el("span", "mono", formatUsdFromMicro(c.medianFullPoolMicroUsd)));
+      chip.appendChild(
+        makeDotPill(
+          c.calibrated ? "pill--ok" : "pill--warn",
+          c.calibrated ? "status-dot--ok" : "status-dot--warn",
+          statusTxt + " · " + (c.sampleCount || 0) + t("calibSampleUnit"),
+        ),
+      );
+      calHost.appendChild(chip);
+    }
+  }
+
+  const priceTbody = document.getElementById("price-catalog-tbody");
+  if (priceTbody) {
+    clearChildren(priceTbody);
+    const entries = appState.priceCatalog?.entries || [];
+    if (entries.length === 0) {
+      const tr = el("tr");
+      const td = el("td", "empty-hint", t("priceEmpty"));
+      td.colSpan = 3;
+      tr.appendChild(td);
+      priceTbody.appendChild(tr);
+    } else {
+      for (const e of entries) {
+        const tr = el("tr");
+        tr.appendChild(el("td", "mono", e.modelPattern));
+        const grp = e.bucketGroup || e.familyBucket || "3p";
+        tr.appendChild(el("td", "", grp === "gemini" ? t("poolShortGemini") : grp === "argon" ? t("poolTitleArgon") : t("poolShort3p")));
+        const inR = e.inputPerM != null ? e.inputPerM : (Number(e.inMicroPer1M || 0) / 1_000_000);
+        const outR = e.outputPerM != null ? e.outputPerM : (Number(e.outMicroPer1M || 0) / 1_000_000);
+        const crR = e.cacheReadPerM != null ? e.cacheReadPerM : (Number(e.cacheReadMicroPer1M || 0) / 1_000_000);
+        tr.appendChild(el("td", "mono", "$" + inR + " / $" + outR + " / $" + crR));
+        priceTbody.appendChild(tr);
+      }
+    }
+  }
+
+  // Zero-PII Admin Audit Log
+  const auditTbody = document.getElementById("audit-tbody");
+  if (auditTbody) {
+    clearChildren(auditTbody);
+    const items = appState.auditEvents || [];
+    if (items.length === 0) {
+      const tr = el("tr");
+      const td = el("td", "empty-hint", t("auditEmpty"));
+      td.colSpan = 4;
+      tr.appendChild(td);
+      auditTbody.appendChild(tr);
+    } else {
+      for (const ev of items) {
+        const tr = el("tr");
+        const tdT = el("td", "mono", formatLocalDateTime(ev.occurredAtMs));
+        tdT.setAttribute("title", new Date(ev.occurredAtMs).toISOString());
+        tr.appendChild(tdT);
+        tr.appendChild(el("td", "", formatAuditAction(ev.actionEnum)));
+        const actor = ev.actorBlindId ? (memberNameMap.get(ev.actorBlindId) || shortHex(ev.actorBlindId)) : "-";
+        tr.appendChild(el("td", "privacy-sensitive", actor));
+        tr.appendChild(el("td", "mono", ev.policyRevision ? "#" + ev.policyRevision : "-"));
+        auditTbody.appendChild(tr);
+      }
+    }
+  }
+  const auditPrev = document.getElementById("btn-audit-prev");
+  const auditNext = document.getElementById("btn-audit-next");
+  const auditPageLbl = document.getElementById("audit-page-label");
+  if (auditPrev) auditPrev.disabled = appState.auditPageStack.length === 0;
+  if (auditNext) auditNext.disabled = !appState.auditNextCursor;
+  if (auditPageLbl) auditPageLbl.textContent = t("pageLabelFmt").replace("{n}", String(appState.auditPageStack.length + 1));
+
+  // Key Versions & Owner Transfer Select
+  const kvWrap = document.getElementById("key-versions-wrap");
+  const kvList = document.getElementById("key-versions-list");
+  if (kvWrap && kvList) {
+    const vers = appState.keyVersions || [];
+    kvWrap.classList.toggle("is-hidden", vers.length === 0);
+    clearChildren(kvList);
+    for (const v of vers) {
+      kvList.appendChild(el("span", "pill pill--muted mono", "v" + v.keyVersion + " · " + formatLocalDateTime(v.createdAtMs)));
+    }
+  }
+
+  const transferSel = document.getElementById("owner-transfer-select");
+  if (transferSel) {
+    clearChildren(transferSel);
+    const curOwner = appState.summary?.family?.ownerAccountBlindId || "";
+    const eligible = (appState.membersData?.members || []).filter(
+      (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active" && m.accountBlindId !== curOwner,
+    );
+    for (const m of eligible) {
+      const opt = el("option", "", memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
+      opt.value = m.accountBlindId;
+      transferSel.appendChild(opt);
+    }
+    const tBtn = document.getElementById("btn-owner-transfer");
+    if (tBtn) tBtn.disabled = eligible.length === 0;
+  }
+}
+
+// ============================================================================
+// Master Renderer (\`renderAll\`) & Chat / Owner Sub-Renderers
+// ============================================================================
 async function renderAll() {
   if (typeof document === "undefined") return;
   applyStaticI18nToDom();
@@ -5284,6 +9438,20 @@ async function renderAll() {
   const members = appState.membersData?.members || [];
   const devices = appState.membersData?.devices || [];
   const nowMs = Date.now();
+
+  // Handoff pending hint on Auth Card (\`U04\`)
+  document.getElementById("auth-handoff-notice")?.classList.toggle("is-hidden", !readStashedHandoff());
+
+  // Synced timestamp pill
+  const syncPill = document.getElementById("last-updated-pill");
+  if (syncPill) {
+    if (appState.lastSyncedAtMs > 0 && showWorkspace) {
+      syncPill.textContent = t("lastUpdatedPrefix") + formatShortTime(appState.lastSyncedAtMs);
+      syncPill.classList.remove("is-hidden");
+    } else {
+      syncPill.classList.add("is-hidden");
+    }
+  }
 
   // Telemetry connection mode pill
   const modeBadge = document.getElementById("mode-badge");
@@ -5320,20 +9488,22 @@ async function renderAll() {
 
   // Vault status badge & keyring actions
   const vaultBadge = document.getElementById("vault-badge");
-  const lockBtn = document.getElementById("btn-lock-vault");
-  const setupDualBtn = document.getElementById("btn-open-v2-keys");
   if (vaultBadge) {
     clearChildren(vaultBadge);
     vaultBadge.className = vaultState.unlocked ? "pill pill--ok" : "pill pill--warn";
     vaultBadge.appendChild(el("span", vaultState.unlocked ? "status-dot status-dot--ok" : "status-dot status-dot--warn"));
     vaultBadge.appendChild(el("span", "", vaultState.unlocked ? t("vaultUnlocked") : t("vaultLocked")));
   }
-  lockBtn?.classList.toggle("is-hidden", !vaultState.unlocked);
-  setupDualBtn?.classList.toggle("is-hidden", !isAdmin || appState.needsAdminAuth || appState.needsBootstrap);
+  document.getElementById("btn-lock-vault")?.classList.toggle("is-hidden", !vaultState.unlocked);
+  document.getElementById("btn-open-v2-keys")?.classList.toggle("is-hidden", !isAdmin || appState.needsAdminAuth || appState.needsBootstrap);
+  document.getElementById("member-ecdh-bar")?.classList.toggle("is-hidden", !showWorkspace || !summary?.viewer?.accountBlindId);
+  const regEcdhBtn = document.getElementById("btn-register-member-ecdh");
+  if (regEcdhBtn) {
+    regEcdhBtn.textContent = vaultState.memberEcdhPublicJwk ? t("memberEcdhRegistered") : t("btnRegisterMemberEcdh");
+  }
   applyKeyringDrawerState();
 
-  const clearTokBtn = document.getElementById("btn-clear-admin-token");
-  clearTokBtn?.classList.toggle(
+  document.getElementById("btn-clear-admin-token")?.classList.toggle(
     "is-hidden",
     appState.isDemo || (!readSessionAdminToken() && !vaultState.unlocked && !vaultState.ownerUnlocked),
   );
@@ -5342,26 +9512,21 @@ async function renderAll() {
   document.getElementById("bootstrap-card")?.classList.toggle("is-hidden", !showBootstrap);
   document.getElementById("dashboard-workspace")?.classList.toggle("is-hidden", !showWorkspace);
 
-  // Strict role segregation in DOM (dignified locked Slate Instrument notice for Family Shared Key members)
+  // Strict role segregation in DOM
   document.getElementById("owner-only-section")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("owner-events-section")?.classList.toggle("is-hidden", !isAdmin);
-  document.getElementById("owner-member-locked")?.classList.toggle(
-    "is-hidden",
-    isAdmin || showAuthCard || showBootstrap,
-  );
+  document.getElementById("owner-ops-section")?.classList.toggle("is-hidden", !isAdmin);
+  document.getElementById("owner-member-locked")?.classList.toggle("is-hidden", isAdmin || showAuthCard || showBootstrap);
   document.getElementById("admin-enroll-wrap")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("admin-devices-wrap")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("btn-toggle-add-member")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("th-quick-tune")?.classList.toggle("is-hidden", !isAdmin);
+  document.getElementById("btn-toggle-voting-settings")?.classList.toggle("is-hidden", !isAdmin);
 
   const seatsPrivacyPill = document.getElementById("seats-privacy-pill");
-  if (seatsPrivacyPill) {
-    seatsPrivacyPill.textContent = isAdmin ? t("seatsViewOwnerPill") : t("seatsViewMemberPill");
-  }
+  if (seatsPrivacyPill) seatsPrivacyPill.textContent = isAdmin ? t("seatsViewOwnerPill") : t("seatsViewMemberPill");
   const seatsFoot = document.getElementById("seats-foot-text");
-  if (seatsFoot) {
-    seatsFoot.textContent = isAdmin ? t("seatsFootOwner") : t("seatsFootMember");
-  }
+  if (seatsFoot) seatsFoot.textContent = isAdmin ? t("seatsFootOwner") : t("seatsFootMember");
 
   // Seat Claim card shown to Family Key members who haven't claimed a seat yet
   const showSeatClaim =
@@ -5373,7 +9538,7 @@ async function renderAll() {
     !summary?.viewer?.accountBlindId;
   document.getElementById("seat-claim-card")?.classList.toggle("is-hidden", !showSeatClaim);
 
-  // Build nickname map
+  // Decrypt member nicknames
   const memberNameMap = new Map();
   for (const m of members) {
     const label = await resolveMemberLabel(familyId, m.accountBlindId, m.e2eeProfileBlob);
@@ -5381,17 +9546,46 @@ async function renderAll() {
   }
   lastMemberNameMap = memberNameMap;
 
-  // Populate datalist for grant requester helper
-  const grantDatalist = document.getElementById("grant-member-options");
-  if (grantDatalist) {
-    clearChildren(grantDatalist);
-    for (const m of members) {
-      if (m.accessPolicy !== "authorized") continue;
-      const opt = document.createElement("option");
+  // Anonymized label helper (Seat A / Seat B / ...)
+  const anonIndexMap = new Map();
+  members.forEach((m, idx) => {
+    anonIndexMap.set(m.accountBlindId, t("anonSeatPrefix") + String.fromCharCode(65 + (idx % 26)));
+  });
+
+  // Populate Member Nickname <select id="grant-blind-id"> (replacing raw 64-hex input!)
+  const grantSelect = document.getElementById("grant-blind-id");
+  if (grantSelect) {
+    const prevVal = grantSelect.value;
+    clearChildren(grantSelect);
+    const myBlind = summary?.viewer?.accountBlindId || "";
+    const eligibleMembers = members.filter((m) => m.accessPolicy === "authorized" && (isAdmin || !myBlind || m.accountBlindId === myBlind));
+    for (const m of eligibleMembers) {
+      const opt = el("option", "", memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
       opt.value = m.accountBlindId;
-      opt.label = memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId);
-      grantDatalist.appendChild(opt);
+      grantSelect.appendChild(opt);
     }
+    if (prevVal && Array.from(grantSelect.options).some((o) => o.value === prevVal)) {
+      grantSelect.value = prevVal;
+    } else if (myBlind && Array.from(grantSelect.options).some((o) => o.value === myBlind)) {
+      grantSelect.value = myBlind;
+    }
+  }
+  document.getElementById("grant-vault-locked-warn")?.classList.toggle("is-hidden", vaultState.unlocked);
+
+  // Populate Events member filter
+  const evFilterMember = document.getElementById("ev-filter-member");
+  if (evFilterMember) {
+    const prevVal = evFilterMember.value;
+    clearChildren(evFilterMember);
+    const allOpt = el("option", "", t("filterAllMembers"));
+    allOpt.value = "";
+    evFilterMember.appendChild(allOpt);
+    for (const m of members) {
+      const opt = el("option", "", memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
+      opt.value = m.accountBlindId;
+      evFilterMember.appendChild(opt);
+    }
+    evFilterMember.value = prevVal;
   }
 
   // Populate seat claim dropdown
@@ -5412,6 +9606,12 @@ async function renderAll() {
     }
   }
 
+  // Populate Voting Settings form
+  const qModeSel = document.getElementById("voting-quorum-mode");
+  const qTtlSel = document.getElementById("voting-ttl-minutes");
+  if (qModeSel) qModeSel.value = appState.votingSettings?.votingQuorumMode || summary?.family?.votingQuorumMode || "all";
+  if (qTtlSel) qTtlSel.value = String(appState.votingSettings?.votingTtlMinutes || summary?.family?.votingTtlMinutes || 30);
+
   // KPI ledger & rail live counters
   const recons = summary?.liveState?.reconciliation || [];
   const primaryRecon = recons[0] || {
@@ -5422,9 +9622,7 @@ async function renderAll() {
   };
   const authMemberCount = members.filter((m) => m.accessPolicy === "authorized").length;
   const installedCount = members.filter((m) => m.pluginInstalled).length;
-  const missingAuthPluginCount = members.filter(
-    (m) => m.accessPolicy === "authorized" && !m.pluginInstalled,
-  ).length;
+  const missingAuthPluginCount = members.filter((m) => m.accessPolicy === "authorized" && !m.pluginInstalled).length;
   const pendingGrantCount = (appState.grants || []).filter((g) => g.status === "pending").length;
 
   const railSeats = document.getElementById("rail-seats-count");
@@ -5441,11 +9639,12 @@ async function renderAll() {
   if (kpiCost) kpiCost.textContent = Number(primaryRecon.officialUsedPct || 0).toFixed(1) + "%";
   const kpiSteps = document.getElementById("kpi-today-steps");
   if (kpiSteps) {
+    const gapVal = Number(primaryRecon.unattributedGapPct || 0);
     kpiSteps.textContent =
-      Number(primaryRecon.reportedTotalUsedPct || 0).toFixed(1) +
-      "% / " +
-      Number(primaryRecon.unattributedGapPct || 0).toFixed(1) +
-      "%";
+      Number(primaryRecon.reportedTotalUsedPct || 0).toFixed(1) + "% / " + gapVal.toFixed(1) + "%";
+    kpiSteps.classList.remove("kpi-value--warn", "kpi-value--danger");
+    if (gapVal >= 8) kpiSteps.classList.add("kpi-value--danger");
+    else if (gapVal > 0.5) kpiSteps.classList.add("kpi-value--warn");
   }
   const kpiMembers = document.getElementById("kpi-members-devices");
   if (kpiMembers) kpiMembers.textContent = authMemberCount + " / " + installedCount;
@@ -5462,8 +9661,7 @@ async function renderAll() {
   if (kpiGrantsHint) {
     if (authMemberCount > 0) {
       const quorum = Math.floor(authMemberCount / 2) + 1;
-      kpiGrantsHint.textContent =
-        t("kpiGrantsHintQuorumPrefix") + quorum + t("kpiGrantsHintQuorumSuffix");
+      kpiGrantsHint.textContent = t("kpiGrantsHintQuorumPrefix") + quorum + t("kpiGrantsHintQuorumSuffix");
     } else {
       kpiGrantsHint.textContent = t("kpiGrantsHint");
     }
@@ -5472,7 +9670,138 @@ async function renderAll() {
   const revPill = document.getElementById("policy-rev-pill");
   if (revPill) revPill.textContent = t("policyRevPrefix") + (summary?.family?.policyRevision ?? 1);
 
-  // Anti-carpool drift banner & stacked optical calibration rulers
+  const calibs = summary?.calibrations || [];
+  const calibPill = document.getElementById("calibration-status-pill");
+  if (calibPill) {
+    const anyCalib = calibs.some((c) => c.calibrated);
+    calibPill.textContent = anyCalib ? t("calibReadyPill") : t("calibPendingPill");
+    calibPill.className = anyCalib ? "pill pill--ok" : "pill pill--muted";
+  }
+
+  // 1. Dual-Cycle 28-Segment Precision Tick-Bar Gauges (NO FAKE 100% GREEN BARS! U07)
+  const gaugeHost = document.getElementById("bucket-gauges");
+  const byBucket = getBucketMapFromSummary();
+  if (gaugeHost) {
+    clearChildren(gaugeHost);
+    for (const defaultId of CANONICAL_4_BUCKETS) {
+      if (!byBucket.has(defaultId)) {
+        byBucket.set(defaultId, { bucketId: defaultId, unsampled: true });
+      }
+    }
+
+    // Gemini Fallback Tip (\`3p\` low <= 25% & \`gemini\` healthy >= 60%)
+    const b3p5h = byBucket.get("3p-5h");
+    const bGem5h = byBucket.get("gemini-5h");
+    const showFallback =
+      b3p5h && !b3p5h.unsampled && bGem5h && !bGem5h.unsampled &&
+      Number(b3p5h.officialRemPpm ?? 1_000_000) <= 250_000 &&
+      Number(bGem5h.officialRemPpm ?? 0) >= 600_000;
+    document.getElementById("gemini-fallback-banner")?.classList.toggle("is-hidden", !showFallback);
+
+    const groups = [
+      { key: "gemini", title: t("poolTitleGemini"), sub: t("poolSubGemini"), ids: [] },
+      { key: "3p", title: t("poolTitle3p"), sub: t("poolSub3p"), ids: [] },
+      { key: "argon", title: t("poolTitleArgon"), sub: t("poolSubArgon"), ids: [] },
+      { key: "other", title: t("poolTitleOther"), sub: t("poolSubOther"), ids: [] },
+    ];
+    for (const bucketId of byBucket.keys()) {
+      const pk = classifyBucketPoolKey(bucketId);
+      const target = groups.find((g) => g.key === pk) || groups[3];
+      target.ids.push(bucketId);
+    }
+    const winRank = (id) => (isFiveHourBucket(id) ? 0 : isWeeklyBucket(id) ? 1 : 2);
+
+    for (const grp of groups) {
+      if (grp.ids.length === 0) continue;
+      grp.ids.sort((a, b) => winRank(a) - winRank(b));
+
+      // Identify Binding Constraint bucket (lowest remaining % among sampled buckets in this group)
+      let bindingBucketId = "";
+      let lowestRem = 101;
+      for (const bid of grp.ids) {
+        const info = byBucket.get(bid);
+        if (!info || info.unsampled) continue;
+        const rp = (info.officialRemPpm ?? Math.max(0, 1_000_000 - (info.usedEstimatedPpm || 0))) / 10_000;
+        if (rp < lowestRem) {
+          lowestRem = rp;
+          bindingBucketId = bid;
+        }
+      }
+
+      const section = el("div", "pool-group");
+      const head = el("div", "pool-group__head");
+      const titles = el("div");
+      titles.appendChild(el("h2", "pool-group__title", grp.title));
+      titles.appendChild(el("p", "pool-group__sub", grp.sub));
+      head.appendChild(titles);
+
+      const grid = el("div", "chambers-grid");
+      let worstUsed = -1;
+      let worstTier = null;
+      for (const bucketId of grp.ids) {
+        const isBinding = grp.ids.length > 1 && bucketId === bindingBucketId && lowestRem < 100;
+        const res = buildChamberCard(bucketId, byBucket.get(bucketId), nowMs, isBinding);
+        grid.appendChild(res.chamber);
+        if (!res.unsampled && res.usedPct > worstUsed) {
+          worstUsed = res.usedPct;
+          worstTier = res.tier;
+        }
+      }
+      if (worstTier) {
+        head.appendChild(
+          makeDotPill(
+            "pill--tier-" + worstTier.id,
+            "status-dot--" + worstTier.id,
+            appState.locale === "zh-CN" ? worstTier.zh : worstTier.en,
+          ),
+        );
+      } else {
+        head.appendChild(el("span", "pill pill--muted", t("unsampledBadge")));
+      }
+      section.appendChild(head);
+      section.appendChild(grid);
+      gaugeHost.appendChild(section);
+    }
+  }
+
+  // Strictly Separate Paid AI Credits (Prompt Credits) Panel
+  const pcPanel = document.getElementById("prompt-credits-panel");
+  const pcDetail = document.getElementById("prompt-credits-detail");
+  const pcPill = document.getElementById("prompt-credits-pill");
+  const pc = summary?.liveState?.promptCredits || null;
+  const anyHardLock = Array.from(byBucket.values()).some(
+    (b) => !b.unsampled && b.officialRemPpm != null && b.officialRemPpm <= 10_000,
+  );
+  if (pcPanel && pcDetail && pcPill) {
+    pcPanel.classList.toggle("credits-strip--alert", Boolean(pc?.unexpectedDrop));
+    if (pc && pc.available != null) {
+      pcDetail.textContent =
+        t("promptCreditsRemPrefix") +
+        pc.available +
+        (pc.monthly != null ? " / " + pc.monthly : "") +
+        " · AI Credit Overages = Never";
+      if (pc.unexpectedDrop) {
+        pcPill.textContent = t("promptCreditsDropAlert");
+        pcPill.className = "pill pill--danger";
+      } else if (anyHardLock) {
+        pcPill.textContent = t("promptCreditsGuardActive");
+        pcPill.className = "pill pill--tier-L5";
+      } else {
+        pcPill.textContent = t("promptCreditsGuardOk");
+        pcPill.className = "pill pill--ok";
+      }
+    } else {
+      pcDetail.textContent = t("promptCreditsStandby");
+      pcPill.textContent = anyHardLock ? t("promptCreditsGuardActive") : t("promptCreditsGuardOk");
+      pcPill.className = anyHardLock ? "pill pill--tier-L5" : "pill pill--ok";
+    }
+  }
+
+  // Keep grant form reset readout synced
+  const grantBucketSel = document.getElementById("grant-bucket-id");
+  if (grantBucketSel) syncGrantResetFieldFromBucket(grantBucketSel.value || "3p-5h");
+
+  // 2. Anti-carpool drift banner & stacked optical calibration rulers
   const hasAlertRecon =
     showWorkspace &&
     recons.some((r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop");
@@ -5501,7 +9830,11 @@ async function renderAll() {
     const liveLedger = summary?.liveState?.liveLedger || [];
     const authUnmonitored = members.filter((m) => m.accessPolicy === "authorized" && !m.pluginInstalled);
     const suspectPool = authUnmonitored.length > 0 ? authUnmonitored : members.filter((m) => !m.pluginInstalled);
-    const suspectNames = suspectPool.map((m) => memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
+    const suspectNames = suspectPool.map((m) =>
+      appState.anonymizedShareView
+        ? (anonIndexMap.get(m.accountBlindId) || shortHex(m.accountBlindId))
+        : (memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId)),
+    );
 
     if (recons.length === 0) {
       reconHost.appendChild(el("div", "empty-hint", t("reconEmpty")));
@@ -5529,8 +9862,11 @@ async function renderAll() {
         const segments = [];
         const bucketLive = liveLedger.filter((l) => l.bucketId === r.bucketId && (l.usedEstimatedPpm || 0) > 0);
         bucketLive.forEach((l, idx) => {
+          const lbl = appState.anonymizedShareView
+            ? (anonIndexMap.get(l.accountBlindId) || (t("anonSeatPrefix") + String.fromCharCode(65 + idx)))
+            : (memberNameMap.get(l.accountBlindId) || shortHex(l.accountBlindId));
           segments.push({
-            label: memberNameMap.get(l.accountBlindId) || shortHex(l.accountBlindId),
+            label: lbl,
             pct: (l.usedEstimatedPpm || 0) / 10_000,
             color: MEMBER_PALETTE[idx % MEMBER_PALETTE.length],
             dotCls: "status-dot--p" + (idx % 6),
@@ -5561,9 +9897,7 @@ async function renderAll() {
         card.appendChild(track);
 
         const ticks = el("div", "ruler-ticks mono");
-        for (const tk of ["0%", "20%", "40%", "60%", "80%", "100%"]) {
-          ticks.appendChild(el("span", "", tk));
-        }
+        for (const tk of ["0%", "20%", "40%", "60%", "80%", "100%"]) ticks.appendChild(el("span", "", tk));
         card.appendChild(ticks);
 
         const stats = el("div", "ruler-stats");
@@ -5594,8 +9928,7 @@ async function renderAll() {
           for (const seg of segments) {
             const item = el("span", "legend-item");
             item.appendChild(el("span", "status-dot " + seg.dotCls));
-            const nameSpan = el("span", seg.isGap ? "" : "privacy-sensitive", seg.label);
-            item.appendChild(nameSpan);
+            item.appendChild(el("span", seg.isGap ? "" : "privacy-sensitive", seg.label));
             item.appendChild(el("span", "mono", seg.pct.toFixed(1) + "%"));
             legend.appendChild(item);
           }
@@ -5617,71 +9950,7 @@ async function renderAll() {
     }
   }
 
-  // 1. Grouped Dual-Cycle 28-Segment Precision Tick-Bar Gauges (Zero Flow Credits)
-  const gaugeHost = document.getElementById("bucket-gauges");
-  const byBucket = getBucketMapFromSummary();
-  if (gaugeHost) {
-    clearChildren(gaugeHost);
-    for (const defaultId of ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]) {
-      if (!byBucket.has(defaultId)) {
-        byBucket.set(defaultId, { bucketId: defaultId, officialRemPpm: 1_000_000, windowResetAtMs: 0 });
-      }
-    }
-
-    const groups = [
-      { key: "gemini", title: t("poolTitleGemini"), sub: t("poolSubGemini"), ids: [] },
-      { key: "3p", title: t("poolTitle3p"), sub: t("poolSub3p"), ids: [] },
-      { key: "argon", title: t("poolTitleArgon"), sub: t("poolSubArgon"), ids: [] },
-      { key: "other", title: t("poolTitleOther"), sub: t("poolSubOther"), ids: [] },
-    ];
-    for (const bucketId of byBucket.keys()) {
-      const pk = classifyBucketPoolKey(bucketId);
-      const target = groups.find((g) => g.key === pk) || groups[3];
-      target.ids.push(bucketId);
-    }
-    const winRank = (id) => (isFiveHourBucket(id) ? 0 : isWeeklyBucket(id) ? 1 : 2);
-
-    for (const grp of groups) {
-      if (grp.ids.length === 0) continue;
-      grp.ids.sort((a, b) => winRank(a) - winRank(b));
-      const section = el("div", "pool-group");
-      const head = el("div", "pool-group__head");
-      const titles = el("div");
-      titles.appendChild(el("h2", "pool-group__title", grp.title));
-      titles.appendChild(el("p", "pool-group__sub", grp.sub));
-      head.appendChild(titles);
-
-      const grid = el("div", "chambers-grid");
-      let worstUsed = -1;
-      let worstTier = QUOTA_ALERT_TIERS[0];
-      for (const bucketId of grp.ids) {
-        const res = buildChamberCard(bucketId, byBucket.get(bucketId), nowMs);
-        grid.appendChild(res.chamber);
-        if (res.usedPct > worstUsed) {
-          worstUsed = res.usedPct;
-          worstTier = res.tier;
-        }
-      }
-      head.appendChild(
-        makeDotPill(
-          "pill--tier-" + worstTier.id,
-          "status-dot--" + worstTier.id,
-          appState.locale === "zh-CN" ? worstTier.zh : worstTier.en,
-        ),
-      );
-      section.appendChild(head);
-      section.appendChild(grid);
-      gaugeHost.appendChild(section);
-    }
-  }
-
-  // Keep grant form reset readout synced with selected bucket
-  const grantBucketSel = document.getElementById("grant-bucket-id");
-  if (grantBucketSel) {
-    syncGrantResetFieldFromBucket(grantBucketSel.value || "3p-5h");
-  }
-
-  // 2. Render Active 180s Cooperative Leases
+  // 3. Active 180s Cooperative Leases & Slot Queue
   const leasesHost = document.getElementById("leases-list");
   const leasesCountPill = document.getElementById("leases-count-pill");
   const activeLeases = summary?.liveState?.activeLeases || [];
@@ -5698,20 +9967,17 @@ async function renderAll() {
         const card = el("div", "lease-card");
         const expMs = Number(lease.expiresAtMs || nowMs);
         const remSec = Math.max(0, Math.round((expMs - nowMs) / 1000));
-        const mm = pad2(Math.floor(remSec / 60));
-        const ss = pad2(remSec % 60);
         const pct = Math.max(0, Math.min(100, (remSec / LEASE_TOTAL_SEC) * 100));
         card.setAttribute("data-lease-expires-ms", String(expMs));
 
         const clockRow = el("div", "lease-clock-row");
-        const clockSpan = el("span", "lease-clock mono", mm + ":" + ss);
+        const clockSpan = el("span", "lease-clock mono", pad2(Math.floor(remSec / 60)) + ":" + pad2(remSec % 60));
         clockSpan.setAttribute("data-lease-clock", "1");
         const secSpan = el("span", "meta-note mono", t("leaseRemainPrefix") + remSec + t("leaseRemainSuffix"));
         secSpan.setAttribute("data-lease-sec", "1");
         clockRow.appendChild(clockSpan);
         clockRow.appendChild(secSpan);
         card.appendChild(clockRow);
-
         card.appendChild(renderProgressBarSvg(pct, "#0EA5E9", 240, 6, "data-lease-bar"));
 
         const kv = el("div", "kv-list");
@@ -5732,11 +9998,16 @@ async function renderAll() {
       }
     }
   }
+  renderSlotQueue();
 
-  // 3. Render Democratic Majority-Vote Grants
+  // 4. Enrollment Panel (Admin Only)
+  if (isAdmin) renderEnrollmentPanel(familyId, memberNameMap);
+
+  // 5. Democratic Majority-Vote Grants (\`U08\` + \`B-23\`)
   const grantsHost = document.getElementById("grants-list");
   if (grantsHost) {
     clearChildren(grantsHost);
+    const myBlind = summary?.viewer?.accountBlindId || "";
     if (appState.requiresAuthorizedSeatClaim && !isAdmin) {
       grantsHost.appendChild(el("div", "empty-hint", t("grantsNeedClaimHint")));
     } else if ((appState.grants || []).length === 0) {
@@ -5756,20 +10027,33 @@ async function renderAll() {
             ? t("grantStatusApproved")
             : g.status === "rejected"
               ? t("grantStatusRejected")
-              : g.status === "expired"
-                ? t("grantStatusExpired")
-                : t("grantStatusPending");
+              : g.status === "withdrawn"
+                ? t("grantStatusWithdrawn")
+                : g.status === "expired"
+                  ? t("grantStatusExpired")
+                  : t("grantStatusPending");
         const statusCls =
           g.status === "approved"
             ? "pill--ok"
             : g.status === "pending"
               ? "pill--accent"
-              : "pill--danger";
+              : g.status === "withdrawn"
+                ? "pill--muted"
+                : "pill--danger";
         head.appendChild(el("span", "pill " + statusCls, statusLabel));
         card.appendChild(head);
 
+        // Target pool + current remaining % + extra grant %
         const targetBar = el("div", "vote-card__target");
-        targetBar.appendChild(el("span", "", formatBucketFullLabel(g.bucketId)));
+        const bRow = byBucket.get(g.bucketId);
+        const remPpm =
+          g.bucketOfficialRemainingPpm != null
+            ? g.bucketOfficialRemainingPpm
+            : (bRow && !bRow.unsampled ? bRow.officialRemPpm : null);
+        const leftTxt =
+          formatBucketFullLabel(g.bucketId) +
+          (remPpm != null ? " · " + t("grantPoolRemPrefix") + Math.round(remPpm / 10_000) + "%" : "");
+        targetBar.appendChild(el("span", "", leftTxt));
         targetBar.appendChild(el("span", "vote-card__delta mono", "+" + formatPctFromPpm(g.extraPpm)));
         card.appendChild(targetBar);
 
@@ -5784,9 +10068,7 @@ async function renderAll() {
         } else if (g.e2eeReasonBlob) {
           noteDisplay = t("grantNoteLocked");
         }
-        if (noteDisplay) {
-          card.appendChild(el("div", "vote-reason", noteDisplay));
-        }
+        if (noteDisplay) card.appendChild(el("div", "vote-reason", noteDisplay));
 
         const reqVotes = Math.max(1, Number(g.requiredApprovals || 1));
         const appVotes = Number(g.approveCount || 0);
@@ -5817,30 +10099,70 @@ async function renderAll() {
               Number(g.eligibleVoterCount || eligVotes) +
               t("grantVoteTalliesSuffix") +
               rejVotes +
-              ")",
+              ")" +
+              (g.quorumMode ? " · " + t("grantQuorumPrefix") + g.quorumMode : ""),
           ),
         );
-        meta.appendChild(
-          el("span", "", t("grantWindowResetPrefix") + formatResetWallClock(g.windowResetAtMs, nowMs)),
-        );
+        const rightMeta = el("div", "btn-row");
+        if (g.windowResetAtMs) {
+          const rstSpan = el("span", "mono", t("grantWindowResetPrefix") + formatResetWallClock(g.windowResetAtMs, nowMs));
+          rstSpan.setAttribute("data-bucket-reset-ms", String(g.windowResetAtMs));
+          rightMeta.appendChild(rstSpan);
+        }
+        if (g.status === "pending" && g.expiresAtMs) {
+          const expSpan = el("span", "mono", t("grantExpiresPrefix") + formatDurationShort(Math.max(0, g.expiresAtMs - nowMs)));
+          expSpan.setAttribute("data-vote-expires-ms", String(g.expiresAtMs));
+          rightMeta.appendChild(expSpan);
+        }
+        meta.appendChild(rightMeta);
         card.appendChild(meta);
 
         if (g.status === "pending") {
           const actions = el("div", "btn-row btn-row--end");
-          const voteNo = el("button", "btn btn--danger btn--sm");
-          voteNo.type = "button";
-          voteNo.appendChild(makeIconSvg("x", "icon-sm"));
-          voteNo.appendChild(el("span", "", t("btnVoteReject")));
-          voteNo.addEventListener("click", () => handleGrantVote(g.grantId, "reject"));
+          const isRequester = Boolean(myBlind && (g.accountBlindId === myBlind || g.requesterAccountBlindId === myBlind));
+          if (isRequester || isAdmin) {
+            const wdBtn = el("button", "btn btn--ghost btn--sm", t("btnVoteWithdraw"));
+            wdBtn.type = "button";
+            wdBtn.addEventListener("click", () => handleGrantWithdraw(g.grantId));
+            actions.appendChild(wdBtn);
+          }
+          if (isAdmin) {
+            const dirBtn = el("button", "btn btn--secondary btn--sm", t("btnAdminDirectApprove"));
+            dirBtn.type = "button";
+            dirBtn.addEventListener("click", () =>
+              openConfirmModal({
+                title: t("modalDirectApproveTitle"),
+                desc: t("modalDirectApproveDesc"),
+                onConfirm: () => handleAdminDecideGrant(g.grantId, "approved"),
+              }),
+            );
+            actions.appendChild(dirBtn);
+          }
 
-          const voteYes = el("button", "btn btn--primary btn--sm");
-          voteYes.type = "button";
-          voteYes.appendChild(makeIconSvg("check", "icon-sm"));
-          voteYes.appendChild(el("span", "", t("btnVoteApprove")));
-          voteYes.addEventListener("click", () => handleGrantVote(g.grantId, "approve"));
+          if (g.myVote === "approve" || g.myVote === "reject") {
+            actions.appendChild(
+              el(
+                "span",
+                g.myVote === "approve" ? "pill pill--ok" : "pill pill--danger",
+                g.myVote === "approve" ? t("grantMyVoteApprove") : t("grantMyVoteReject"),
+              ),
+            );
+          } else {
+            const voteNo = el("button", "btn btn--danger btn--sm");
+            voteNo.type = "button";
+            voteNo.appendChild(makeIconSvg("x", "icon-sm"));
+            voteNo.appendChild(el("span", "", t("btnVoteReject")));
+            voteNo.addEventListener("click", () => handleGrantVote(g.grantId, "reject"));
 
-          actions.appendChild(voteNo);
-          actions.appendChild(voteYes);
+            const voteYes = el("button", "btn btn--primary btn--sm");
+            voteYes.type = "button";
+            voteYes.appendChild(makeIconSvg("check", "icon-sm"));
+            voteYes.appendChild(el("span", "", t("btnVoteApprove")));
+            voteYes.addEventListener("click", () => handleGrantVote(g.grantId, "approve"));
+
+            actions.appendChild(voteNo);
+            actions.appendChild(voteYes);
+          }
           card.appendChild(actions);
         }
         grantsHost.appendChild(card);
@@ -5848,7 +10170,7 @@ async function renderAll() {
     }
   }
 
-  // 4. Render 6-Seat Permission x Plugin Installed Matrix
+  // 6. 6-Seat Family Authority & Plugin Matrix (with Edit/Pause/Restrict/PIN/Remove)
   const tbody = document.getElementById("members-tbody");
   if (tbody) {
     clearChildren(tbody);
@@ -5856,8 +10178,10 @@ async function renderAll() {
     for (const m of members) {
       const tr = el("tr");
       const displayName = memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId);
+      const seatStatus = m.status || "active";
 
       const tdWho = el("td");
+      tdWho.setAttribute("data-label", t("thMember"));
       const userBox = el("div", "seat-user");
       userBox.appendChild(el("span", "monogram", monogramChar(displayName)));
       const nameCol = el("div");
@@ -5868,18 +10192,24 @@ async function renderAll() {
       tr.appendChild(tdWho);
 
       const tdRole = el("td");
+      tdRole.setAttribute("data-label", t("thRolePolicy"));
+      const roleWrap = el("div", "btn-row");
       const roleText = m.role === "admin" ? t("roleAdmin") : t("roleMember");
       const polText = m.accessPolicy === "authorized" ? t("policyAuthorized") : t("policyRestricted");
-      tdRole.appendChild(
+      roleWrap.appendChild(
         makeDotPill(
           m.accessPolicy === "authorized" ? "pill--ok" : "pill--muted",
           m.accessPolicy === "authorized" ? "status-dot--ok" : "status-dot--L6",
           roleText + " · " + polText,
         ),
       );
+      if (seatStatus === "paused") roleWrap.appendChild(el("span", "pill pill--warn", t("statusBadgePaused")));
+      else if (seatStatus === "expired") roleWrap.appendChild(el("span", "pill pill--danger", t("statusBadgeExpired")));
+      tdRole.appendChild(roleWrap);
       tr.appendChild(tdRole);
 
       const tdPlugin = el("td");
+      tdPlugin.setAttribute("data-label", t("thPluginInstalled"));
       if (m.accessPolicy === "restricted" && !m.pluginInstalled) {
         tdPlugin.appendChild(el("span", "pill pill--muted", t("pluginNotRequired")));
       } else {
@@ -5891,40 +10221,43 @@ async function renderAll() {
               ? t("pluginInstalledIdle")
               : t("pluginNotInstalled");
         const pCls =
-          pStatus === "installed_active"
-            ? "pill--ok"
-            : pStatus === "installed_idle"
-              ? "pill--warn"
-              : "pill--danger";
+          pStatus === "installed_active" ? "pill--ok" : pStatus === "installed_idle" ? "pill--warn" : "pill--danger";
         const dCls =
-          pStatus === "installed_active"
-            ? "status-dot--ok"
-            : pStatus === "installed_idle"
-              ? "status-dot--warn"
-              : "status-dot--danger";
+          pStatus === "installed_active" ? "status-dot--ok" : pStatus === "installed_idle" ? "status-dot--warn" : "status-dot--danger";
         tdPlugin.appendChild(makeDotPill(pCls, dCls, pText));
       }
       tr.appendChild(tdPlugin);
 
       const tdPol = el("td");
+      tdPol.setAttribute("data-label", t("thFloorBurst"));
       if (m.accessPolicy === "restricted") {
         tdPol.appendChild(el("span", "meta-note", t("restrictedGuardText")));
       } else if (m.policies && m.policies.length > 0) {
-        const p = m.policies[0];
-        tdPol.textContent =
-          formatBucketShortLabel(p.bucketId) +
-          " · " +
-          t("floorLabel") +
-          formatPctFromPpm(p.allocatedPpm) +
-          t("burstLabel") +
-          formatPctFromPpm(p.burstMaxPpm);
+        const p3p = m.policies.find((x) => x.bucketId === "3p-5h") || m.policies[0];
+        const pGem = m.policies.find((x) => x.bucketId === "gemini-5h");
+        const line1 =
+          formatBucketShortLabel(p3p.bucketId) +
+          " " +
+          formatPctFromPpm(p3p.allocatedPpm) +
+          "/" +
+          formatPctFromPpm(p3p.burstMaxPpm);
+        tdPol.appendChild(el("div", "mono", line1));
+        if (pGem && pGem !== p3p) {
+          tdPol.appendChild(
+            el(
+              "div",
+              "meta-note mono",
+              formatBucketShortLabel(pGem.bucketId) + " " + formatPctFromPpm(pGem.allocatedPpm) + "/" + formatPctFromPpm(pGem.burstMaxPpm),
+            ),
+          );
+        }
       } else {
         tdPol.textContent = t("defaultFloorBurstText");
       }
       tr.appendChild(tdPol);
 
-      // Current overall usage snapshot with 6-tier color bar (no model names or timestamps)
       const tdUsage = el("td");
+      tdUsage.setAttribute("data-label", t("thTodayUsage"));
       const memberLiveRows = liveLedger.filter((l) => l.accountBlindId === m.accountBlindId);
       const maxUsedPpm = memberLiveRows.reduce((acc, r) => Math.max(acc, Number(r.usedEstimatedPpm || 0)), 0);
       const usedPct = Math.min(100, maxUsedPpm / 10_000);
@@ -5938,30 +10271,50 @@ async function renderAll() {
         ),
       );
       const barWrap = el("div", "usage-cell__bar");
-      barWrap.appendChild(renderProgressBarSvg(usedPct, tier.colorHex, 124, 6));
+      barWrap.appendChild(renderProgressBarSvg(usedPct, tier.colorHex, 120, 6));
       usageWrap.appendChild(barWrap);
       tdUsage.appendChild(usageWrap);
       tr.appendChild(tdUsage);
 
       if (isAdmin) {
         const tdAct = el("td");
+        tdAct.setAttribute("data-label", t("thQuickTune"));
         const btnRow = el("div", "btn-row");
-        const preset25Btn = el("button", "btn btn--ghost btn--sm", t("btnPreset25"));
-        preset25Btn.type = "button";
-        preset25Btn.addEventListener("click", () =>
-          handleQuickPolicyTune(m.accountBlindId, "authorized", 250_000, 500_000),
-        );
-        const restrictBtn = el("button", "btn btn--danger btn--sm", t("btnRestrictZero"));
-        restrictBtn.type = "button";
-        restrictBtn.addEventListener("click", () =>
-          handleQuickPolicyTune(m.accountBlindId, "restricted", 0, 0),
-        );
+
+        const editBtn = el("button", "btn btn--secondary btn--sm", t("btnEditMember"));
+        editBtn.type = "button";
+        editBtn.addEventListener("click", () => openMemberEditDrawer(m, displayName));
+        btnRow.appendChild(editBtn);
+
+        const pauseBtn = el("button", "btn btn--ghost btn--sm", seatStatus === "paused" ? t("btnResumeMember") : t("btnPauseMember"));
+        pauseBtn.type = "button";
+        pauseBtn.addEventListener("click", () => handlePauseResumeMember(m.accountBlindId, seatStatus === "paused" ? "active" : "paused"));
+        btnRow.appendChild(pauseBtn);
+
+        if (m.accessPolicy !== "restricted") {
+          const restBtn = el("button", "btn btn--ghost btn--sm", t("btnRestrictZero"));
+          restBtn.type = "button";
+          restBtn.addEventListener("click", () =>
+            openConfirmModal({
+              title: t("modalRestrictTitle") + " · " + displayName,
+              desc: t("modalRestrictDesc"),
+              danger: true,
+              onConfirm: () => handleRestrictMember(m.accountBlindId),
+            }),
+          );
+          btnRow.appendChild(restBtn);
+        }
+
         const pinBtn = el("button", "btn btn--ghost btn--sm", t("btnSetPin"));
         pinBtn.type = "button";
-        pinBtn.addEventListener("click", () => handleSetMemberPin(m.accountBlindId));
-        btnRow.appendChild(preset25Btn);
-        btnRow.appendChild(restrictBtn);
+        pinBtn.addEventListener("click", () => openPinModal(m.accountBlindId, displayName));
         btnRow.appendChild(pinBtn);
+
+        const rmBtn = el("button", "btn btn--danger btn--sm", t("btnRemoveSeat"));
+        rmBtn.type = "button";
+        rmBtn.addEventListener("click", () => openRemoveSeatCooldownModal(m.accountBlindId, displayName));
+        btnRow.appendChild(rmBtn);
+
         tdAct.appendChild(btnRow);
         tr.appendChild(tdAct);
       }
@@ -5969,7 +10322,7 @@ async function renderAll() {
     }
   }
 
-  // Devices chips (Admin only)
+  // Devices tray (Admin only — Owner, Last Seen, Bind/Unbind Extra Seat, Revoke Modal)
   const devicesHost = document.getElementById("devices-list");
   if (devicesHost && isAdmin) {
     clearChildren(devicesHost);
@@ -5987,7 +10340,7 @@ async function renderAll() {
           );
           if (decDev && decDev.label) label = decDev.label;
         }
-        chip.appendChild(el("span", "privacy-sensitive", label));
+        chip.appendChild(el("strong", "privacy-sensitive", label));
         chip.appendChild(
           makeDotPill(
             d.status === "active" ? "pill--ok" : "pill--danger",
@@ -5995,39 +10348,92 @@ async function renderAll() {
             d.status === "active" ? t("deviceStatusActive") : t("deviceStatusRevoked"),
           ),
         );
+        const boundIds = Array.from(
+          new Set([...(d.boundAccountBlindIds || []), ...(d.boundAccountBlindId ? [d.boundAccountBlindId] : [])]),
+        );
+        if (boundIds.length > 0) {
+          const boundNames = boundIds.map((id) => memberNameMap.get(id) || shortHex(id));
+          chip.appendChild(el("span", "meta-note privacy-sensitive", t("deviceOwnerPrefix") + boundNames.join(", ")));
+        }
+        if (d.lastFlushedAtMs) {
+          const ls = el("span", "meta-note mono", t("deviceLastSeenPrefix") + formatLocalDateTime(d.lastFlushedAtMs));
+          ls.setAttribute("title", new Date(d.lastFlushedAtMs).toISOString());
+          chip.appendChild(ls);
+        }
+        if (d.status === "active") {
+          const bindBtn = el("button", "btn btn--ghost btn--sm", t("deviceBindSeatBtn"));
+          bindBtn.type = "button";
+          bindBtn.addEventListener("click", () => openBindDeviceModal(d.deviceId, boundIds));
+          chip.appendChild(bindBtn);
+
+          if (boundIds.length > 1) {
+            const extraId = boundIds[boundIds.length - 1];
+            const unbindBtn = el("button", "btn btn--ghost btn--sm", t("deviceUnbindBtn"));
+            unbindBtn.type = "button";
+            unbindBtn.addEventListener("click", () => handleDeviceAction(d.deviceId, "unbind_account", extraId));
+            chip.appendChild(unbindBtn);
+          }
+
+          const revBtn = el("button", "btn btn--danger btn--sm", t("deviceRevokeBtn"));
+          revBtn.type = "button";
+          revBtn.addEventListener("click", () =>
+            openConfirmModal({
+              title: t("modalRevokeDeviceTitle") + " · " + label,
+              desc: t("modalRevokeDeviceDesc"),
+              danger: true,
+              onConfirm: () => handleDeviceAction(d.deviceId, "revoke"),
+            }),
+          );
+          chip.appendChild(revBtn);
+        }
         devicesHost.appendChild(chip);
       }
     }
   }
 
-  // 5. Render Standalone 6-Person E2EE Family Group Chat
+  // 7. Standalone 6-Person E2EE Group Chat
   await renderChatSection(familyId, memberNameMap);
 
-  // 6. Owner-Only Trends, ECDH P-256 Unsealed Per-Account Model Breakdown & Events
+  // 8. E2EE Family Lifecycle Ledger, Covenant & Soft-Diplomacy Toolkit
+  renderGovernanceModule(isAdmin, memberNameMap);
+
+  // 9. Zero-PII External Notifications & Browser DND
+  renderNotificationsModule(isAdmin);
+
+  // 10. Owner-Only Insights (Trends, Multi-Device Aggregated Models, Cursor Events, Price Catalog, Audit Log)
   if (isAdmin) {
     renderTrendsSvgChart();
     await renderOwnerModelBreakdown(familyId, memberNameMap);
     await renderEventsTable(familyId, memberNameMap);
+    renderOwnerOpsPanels(memberNameMap);
   }
 }
 
 async function renderChatSection(familyId, memberNameMap) {
   const roomsHost = document.getElementById("chat-rooms-list");
   const cbHost = document.getElementById("chat-member-checkboxes");
+  const allFam = appState.chatFamilyMembers?.length ? appState.chatFamilyMembers : (appState.membersData?.members || []);
   if (cbHost) {
     clearChildren(cbHost);
-    for (const fm of appState.chatFamilyMembers || appState.membersData?.members || []) {
+    for (const fm of allFam) {
       const lbl = el("label", "device-chip");
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.value = fm.accountBlindId;
       cb.className = "chat-member-cb";
       lbl.appendChild(cb);
-      lbl.appendChild(
-        el("span", "", memberNameMap.get(fm.accountBlindId) || shortHex(fm.accountBlindId)),
-      );
+      lbl.appendChild(el("span", "", memberNameMap.get(fm.accountBlindId) || shortHex(fm.accountBlindId)));
       cbHost.appendChild(lbl);
     }
+  }
+
+  // Total unread badge on rail
+  let totalUnread = 0;
+  for (const v of appState.chatUnreadByRoom.values()) totalUnread += v;
+  const railUnread = document.getElementById("rail-chat-unread");
+  if (railUnread) {
+    railUnread.textContent = String(totalUnread);
+    railUnread.classList.toggle("is-hidden", totalUnread === 0);
   }
 
   if (roomsHost) {
@@ -6050,21 +10456,22 @@ async function renderChatSection(familyId, memberNameMap) {
         }
         const btn = el(
           "button",
-          rm.roomId === appState.activeChatRoomId
-            ? "chat-room-btn chat-room-btn--active"
-            : "chat-room-btn",
+          rm.roomId === appState.activeChatRoomId ? "chat-room-btn chat-room-btn--active" : "chat-room-btn",
         );
         btn.type = "button";
-        btn.appendChild(el("span", "chat-room-btn__name", name));
+        const topRow = el("div", "chat-room-btn__top");
+        topRow.appendChild(el("span", "chat-room-btn__name", name));
+        const unread = appState.chatUnreadByRoom.get(rm.roomId) || 0;
+        if (unread > 0) topRow.appendChild(el("span", "chat-unread-badge mono", String(unread)));
+        btn.appendChild(topRow);
         btn.appendChild(
-          el("span", "meta-note", (rm.memberAccountBlindIds?.length || 0) + t("chatMembersUnit")),
+          el("span", "meta-note", (rm.memberAccountBlindIds?.length || 0) + t("chatMembersUnit") + " · v" + (rm.keyVersion || 1)),
         );
         btn.addEventListener("click", async () => {
           appState.activeChatRoomId = rm.roomId;
+          appState.chatUnreadByRoom.delete(rm.roomId);
           if (!appState.isDemo) {
-            const res = await apiFetch(
-              "/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(rm.roomId),
-            ).catch(() => ({ messages: [] }));
+            const res = await apiFetch("/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(rm.roomId)).catch(() => ({ messages: [] }));
             appState.chatMessages = res.messages || [];
           }
           await renderChatSection(familyId, memberNameMap);
@@ -6073,6 +10480,45 @@ async function renderChatSection(familyId, memberNameMap) {
       }
     }
   }
+
+  // Room members management subpanel
+  const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === appState.activeChatRoomId);
+  const kvPill = document.getElementById("chat-room-keyver-pill");
+  const addSel = document.getElementById("chat-add-member-select");
+  const chipsHost = document.getElementById("chat-active-members-chips");
+  if (activeRoom && kvPill && addSel && chipsHost) {
+    kvPill.textContent = "Key v" + (activeRoom.keyVersion || 1);
+    const inRoom = new Set(activeRoom.memberAccountBlindIds || []);
+    clearChildren(addSel);
+    const candidates = allFam.filter((m) => !inRoom.has(m.accountBlindId));
+    if (candidates.length === 0) {
+      const opt = el("option", "", t("chatNoCandidates"));
+      opt.value = "";
+      addSel.appendChild(opt);
+    } else {
+      for (const c of candidates) {
+        const opt = el("option", "", memberNameMap.get(c.accountBlindId) || shortHex(c.accountBlindId));
+        opt.value = c.accountBlindId;
+        addSel.appendChild(opt);
+      }
+    }
+    clearChildren(chipsHost);
+    const myBlind = appState.summary?.viewer?.accountBlindId || "";
+    const isAdmin = appState.isDemo || appState.summary?.viewer?.role === "admin";
+    for (const id of activeRoom.memberAccountBlindIds || []) {
+      const chip = el("div", "device-chip");
+      chip.appendChild(el("span", "privacy-sensitive", memberNameMap.get(id) || shortHex(id)));
+      const canRemove = !activeRoom.isDefaultFamilyRoom && (isAdmin || activeRoom.creatorAccountBlindId === myBlind || id === myBlind);
+      if (canRemove && (activeRoom.memberAccountBlindIds?.length || 0) > 1) {
+        const rmBtn = el("button", "btn btn--ghost btn--sm", id === myBlind ? t("btnChatLeaveRoom") : t("btnChatRemoveMember"));
+        rmBtn.type = "button";
+        rmBtn.addEventListener("click", () => handleUpdateChatRoomMember(activeRoom, "remove", id));
+        chip.appendChild(rmBtn);
+      }
+      chipsHost.appendChild(chip);
+    }
+  }
+
   await renderChatMessages(familyId, memberNameMap);
 }
 
@@ -6090,17 +10536,19 @@ async function renderChatMessages(familyIdArg, memberNameMapArg) {
     return;
   }
 
-  let roomKey = null;
-  if (vaultState.unlocked && vaultState.kChatBase && appState.activeChatRoomId) {
-    roomKey = await deriveChatRoomKey(
-      vaultState.kChatBase,
-      appState.activeChatRoomId,
-      1,
-    );
-  }
+  const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === appState.activeChatRoomId);
+  const roomKey = activeRoom ? await resolveRoomAesKey(familyId, activeRoom) : null;
   const myBlind = appState.summary?.viewer?.accountBlindId || "";
 
+  let lastDateKey = "";
   for (const m of msgs) {
+    if (m.sentAtMs) {
+      const dk = formatLocalDateKey(m.sentAtMs);
+      if (dk !== lastDateKey) {
+        lastDateKey = dk;
+        box.appendChild(el("div", "chat-date-divider mono", dk));
+      }
+    }
     const isMine = Boolean(myBlind && m.senderAccountBlindId === myBlind);
     const senderName = nameMap.get(m.senderAccountBlindId) || shortHex(m.senderAccountBlindId);
     const wrap = el("div", isMine ? "chat-msg chat-msg--mine" : "chat-msg");
@@ -6109,17 +10557,29 @@ async function renderChatMessages(familyIdArg, memberNameMapArg) {
     const content = el("div", "chat-msg__content");
     const head = el("div", "chat-msg__head");
     head.appendChild(el("span", "chat-msg__author", senderName));
-    if (m.sentAtMs) head.appendChild(el("span", "mono", formatShortTime(m.sentAtMs)));
+    if (m.sentAtMs) {
+      const ts = el("span", "mono", formatShortTime(m.sentAtMs));
+      ts.setAttribute("title", new Date(m.sentAtMs).toISOString());
+      head.appendChild(ts);
+    }
     content.appendChild(head);
 
-    let bodyText = "[E2EE]";
+    // B-06 Fix: Try fixed timeScope "0" FIRST, then fallback to legacy String(sentAtMs)!
+    let bodyText = t("chatDecryptFailed");
     if (roomKey) {
-      const decBody = await decryptE2eeObject(
+      let decBody = await decryptE2eeObject(
         roomKey,
-        AAD_BUILDERS.chatMsg(familyId, m.roomId, m.msgId, m.sentAtMs),
+        AAD_BUILDERS.chatMsg(familyId, m.roomId, m.msgId),
         m.e2eeBodyBlob,
       );
-      if (decBody && decBody.text) bodyText = decBody.text;
+      if (!decBody && m.sentAtMs != null) {
+        decBody = await decryptE2eeObject(
+          roomKey,
+          AAD_BUILDERS.chatMsgLegacy(familyId, m.roomId, m.msgId, m.sentAtMs),
+          m.e2eeBodyBlob,
+        );
+      }
+      if (decBody && typeof decBody.text === "string") bodyText = decBody.text;
     }
     const isQuotaCard = m.msgKind === "quota_card";
     const bubbleCls = isQuotaCard
@@ -6155,9 +10615,7 @@ function renderTrendsSvgChart() {
     totalSteps += d.stepsCount;
     if (d.costMicroUsd > maxDayCost) maxDayCost = d.costMicroUsd;
   }
-  if (totalPill) {
-    totalPill.textContent = formatUsdFromMicro(totalCost) + " · " + totalSteps + t("stepsUnit");
-  }
+  if (totalPill) totalPill.textContent = formatUsdFromMicro(totalCost) + " · " + totalSteps + t("stepsUnit");
 
   const width = 580;
   const height = 216;
@@ -6182,17 +10640,10 @@ function renderTrendsSvgChart() {
   defs.appendChild(grad);
   svg.appendChild(defs);
 
-  // Horizontal grid lines & readable >= 12px Y-axis ticks
   for (const frac of [0, 0.5, 1]) {
     const y = Math.round(padTop + plotH * (1 - frac)) + 0.5;
     svg.appendChild(svgEl("line", { class: "chart-grid-line", x1: padLeft, y1: y, x2: width - padRight, y2: y }));
-    const yLbl = svgEl("text", {
-      class: "chart-axis-text",
-      x: padLeft - 8,
-      y: y + 4,
-      "text-anchor": "end",
-      "font-size": "12",
-    });
+    const yLbl = svgEl("text", { class: "chart-axis-text", x: padLeft - 8, y: y + 4, "text-anchor": "end", "font-size": "12" });
     yLbl.textContent = formatUsdFromMicro(maxDayCost * frac);
     svg.appendChild(yLbl);
   }
@@ -6209,17 +10660,9 @@ function renderTrendsSvgChart() {
     const linePts = coords.map((c) => c.x.toFixed(1) + "," + c.y.toFixed(1)).join(" ");
     const baseY = (padTop + plotH).toFixed(1);
     const areaD =
-      "M " +
-      coords[0].x.toFixed(1) +
-      " " +
-      baseY +
-      " " +
+      "M " + coords[0].x.toFixed(1) + " " + baseY + " " +
       coords.map((c) => "L " + c.x.toFixed(1) + " " + c.y.toFixed(1)).join(" ") +
-      " L " +
-      coords[coords.length - 1].x.toFixed(1) +
-      " " +
-      baseY +
-      " Z";
+      " L " + coords[coords.length - 1].x.toFixed(1) + " " + baseY + " Z";
     svg.appendChild(svgEl("path", { d: areaD, fill: "url(#trend-area-grad)" }));
     svg.appendChild(svgEl("polyline", { class: "chart-line", points: linePts }));
   }
@@ -6240,15 +10683,7 @@ function renderTrendsSvgChart() {
     });
     const ttl = svgEl("title");
     ttl.textContent =
-      c.day.dayKey +
-      ": " +
-      formatUsdFromMicro(c.day.costMicroUsd) +
-      " · " +
-      formatCompactTokens(c.day.totalTokens) +
-      " (" +
-      c.day.stepsCount +
-      t("stepsUnit") +
-      ")";
+      c.day.dayKey + ": " + formatUsdFromMicro(c.day.costMicroUsd) + " · " + formatCompactTokens(c.day.totalTokens) + " (" + c.day.stepsCount + t("stepsUnit") + ")";
     hit.appendChild(ttl);
     svg.appendChild(hit);
 
@@ -6269,6 +10704,7 @@ function renderTrendsSvgChart() {
 
 function modelFamilyColor(modelName) {
   const low = String(modelName || "").toLowerCase();
+  if (low.includes("argon")) return "#818CF8";
   if (low.includes("gemini")) return "#10B981";
   if (low.includes("claude") || low.includes("gpt") || low.includes("o1") || low.includes("o3")) return "#0EA5E9";
   return "#818CF8";
@@ -6294,11 +10730,13 @@ function buildModelDistributionRow(titleText, badgeText, entries) {
   for (const entry of entries) {
     const chip = el("span", "legend-item");
     const low = entry.name.toLowerCase();
-    const swCls = low.includes("gemini")
-      ? "swatch swatch--gem"
-      : low.includes("claude") || low.includes("gpt")
-        ? "swatch swatch--tp"
-        : "swatch swatch--other";
+    const swCls = low.includes("argon")
+      ? "swatch swatch--other"
+      : low.includes("gemini")
+        ? "swatch swatch--gem"
+        : low.includes("claude") || low.includes("gpt")
+          ? "swatch swatch--tp"
+          : "swatch swatch--other";
     chip.appendChild(el("span", swCls));
     chip.appendChild(el("span", "", entry.chipText));
     chips.appendChild(chip);
@@ -6312,7 +10750,6 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
   if (!host) return;
   clearChildren(host);
 
-  // Demo pre-decrypted Owner model summaries
   if (appState.isDemo && appState.ownerModels?.demoDecrypted) {
     for (const item of appState.ownerModels.demoDecrypted) {
       const who = memberNameMap.get(item.accountBlindId) || shortHex(item.accountBlindId);
@@ -6322,60 +10759,43 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
         chipText: mName + " " + Number(stats.pct || 0).toFixed(1) + "% (" + (stats.steps || 0) + t("stepsUnit") + ")",
       }));
       const totalSteps = Object.values(item.models).reduce((s, x) => s + Number(x.steps || 0), 0);
-      host.appendChild(
-        buildModelDistributionRow(
-          who + " · " + formatBucketShortLabel(item.bucketId),
-          totalSteps + t("stepsUnit"),
-          entries,
-        ),
-      );
+      host.appendChild(buildModelDistributionRow(who + " · " + formatBucketShortLabel(item.bucketId), totalSteps + t("stepsUnit"), entries));
     }
     return;
   }
 
-  // Real Owner Master Key ECDH P-256 Unsealing
+  // Real Owner Master Key ECDH P-256 Unsealing with Multi-Device Aggregation (\`B-25\`)
   const sealedItems = appState.ownerModels?.items || [];
   let unsealedCount = 0;
   if (vaultState.adminEcdhPrivateKey && sealedItems.length > 0) {
-    for (const item of sealedItems.slice(0, 24)) {
-      const aad = AAD_BUILDERS.ownerModelSummary(
-        familyId,
-        item.accountBlindId,
-        item.bucketId,
-        item.scopeKey,
-      );
-      const plain = await unsealWithOwnerPrivateKey(
-        vaultState.adminEcdhPrivateKey,
-        item.sealedModelBlob,
-        aad,
-      );
+    const grouped = new Map();
+    for (const item of sealedItems.slice(0, 48)) {
+      const aad = AAD_BUILDERS.ownerModelSummary(familyId, item.accountBlindId, item.bucketId, item.scopeKey);
+      const plain = await unsealWithOwnerPrivateKey(vaultState.adminEcdhPrivateKey, item.sealedModelBlob, aad);
       if (plain && plain.models) {
         unsealedCount += 1;
-        const who = memberNameMap.get(item.accountBlindId) || shortHex(item.accountBlindId);
-        const entries = Object.entries(plain.models).map(([mName, s]) => ({
-          name: mName,
-          weight: Math.max(1, Number(s.costMicroUsd || s.steps || 0)),
-          chipText:
-            mName +
-            " " +
-            formatUsdFromMicro(s.costMicroUsd || 0) +
-            " (" +
-            (s.steps || 0) +
-            t("stepsUnit") +
-            ")",
-        }));
-        host.appendChild(
-          buildModelDistributionRow(
-            who + " · " + formatBucketShortLabel(item.bucketId),
-            item.scopeKey,
-            entries,
-          ),
-        );
+        const gk = item.accountBlindId + "|" + item.bucketId + "|" + item.scopeKey;
+        const agg = grouped.get(gk) || { accountBlindId: item.accountBlindId, bucketId: item.bucketId, scopeKey: item.scopeKey, models: {} };
+        for (const [mName, s] of Object.entries(plain.models)) {
+          const prev = agg.models[mName] || { costMicroUsd: 0, steps: 0 };
+          prev.costMicroUsd += Number(s.costMicroUsd || 0);
+          prev.steps += Number(s.steps || 0);
+          agg.models[mName] = prev;
+        }
+        grouped.set(gk, agg);
       }
+    }
+    for (const agg of grouped.values()) {
+      const who = memberNameMap.get(agg.accountBlindId) || shortHex(agg.accountBlindId);
+      const entries = Object.entries(agg.models).map(([mName, s]) => ({
+        name: mName,
+        weight: Math.max(1, Number(s.costMicroUsd || s.steps || 0)),
+        chipText: mName + " " + formatUsdFromMicro(s.costMicroUsd) + " (" + s.steps + t("stepsUnit") + ")",
+      }));
+      host.appendChild(buildModelDistributionRow(who + " · " + formatBucketShortLabel(agg.bucketId), agg.scopeKey, entries));
     }
   }
 
-  // Fallback to legacy daily rollup models if vault unlocked
   if (unsealedCount === 0 && vaultState.unlocked && vaultState.familyId === familyId) {
     const modelTotals = new Map();
     for (const r of appState.trends?.rollups || []) {
@@ -6399,35 +10819,34 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
         buildModelDistributionRow(
           t("modelsTitle"),
           formatUsdFromMicro(totalMicro),
-          sorted.map(([mName, micro]) => ({
-            name: mName,
-            weight: micro,
-            chipText: mName + " " + formatUsdFromMicro(micro),
-          })),
+          sorted.map(([mName, micro]) => ({ name: mName, weight: micro, chipText: mName + " " + formatUsdFromMicro(micro) })),
         ),
       );
     }
   }
 
-  if (unsealedCount === 0) {
-    host.appendChild(el("div", "empty-hint", t("modelsLockedHint")));
-  }
+  if (unsealedCount === 0) host.appendChild(el("div", "empty-hint", t("modelsLockedHint")));
 
   for (const rk of (appState.trends?.memberRankings || []).slice(0, 6)) {
     const row = el("div", "list-item");
     const who = memberNameMap.get(rk.accountBlindId) || t("blindPrefix") + shortHex(rk.accountBlindId);
     row.appendChild(el("span", "", who + t("member30dSuffix")));
-    row.appendChild(
-      el("span", "pill pill--muted mono", formatUsdFromMicro(rk.costMicroUsd) + " · " + rk.stepsCount + t("stepsUnit")),
-    );
+    row.appendChild(el("span", "pill pill--muted mono", formatUsdFromMicro(rk.costMicroUsd) + " · " + rk.stepsCount + t("stepsUnit")));
     host.appendChild(row);
   }
 }
 
 async function renderEventsTable(familyId, memberNameMap) {
   const tbody = document.getElementById("events-tbody");
+  const prevBtn = document.getElementById("btn-events-prev");
+  const nextBtn = document.getElementById("btn-events-next");
+  const pageLbl = document.getElementById("events-page-label");
+  if (prevBtn) prevBtn.disabled = appState.eventsPageStack.length === 0;
+  if (nextBtn) nextBtn.disabled = !appState.eventsNextCursor;
+  if (pageLbl) pageLbl.textContent = t("pageLabelFmt").replace("{n}", String(appState.eventsPageStack.length + 1));
   if (!tbody) return;
   clearChildren(tbody);
+
   if (!appState.eventsLoaded) {
     const tr = el("tr");
     const td = el("td", "empty-hint", t("eventsEmpty"));
@@ -6447,13 +10866,25 @@ async function renderEventsTable(familyId, memberNameMap) {
   }
   for (const ev of events) {
     const tr = el("tr");
-    tr.appendChild(
-      el("td", "mono", new Date(ev.occurredMinuteMs).toISOString().slice(0, 16).replace("T", " ") + " UTC"),
-    );
-    tr.appendChild(el("td", "", memberNameMap.get(ev.accountBlindId) || t("blindPrefix") + shortHex(ev.accountBlindId)));
-    tr.appendChild(el("td", "", formatBucketShortLabel(ev.bucketId)));
-    tr.appendChild(el("td", "mono", formatCompactTokens(ev.totalTokens) + " · " + formatUsdFromMicro(ev.costMicroUsd)));
+    const tdTime = el("td", "mono", formatLocalDateTime(ev.occurredMinuteMs));
+    tdTime.setAttribute("title", new Date(ev.occurredMinuteMs).toISOString());
+    tdTime.setAttribute("data-label", t("thEvTime"));
+    tr.appendChild(tdTime);
+
+    const tdMem = el("td", "", memberNameMap.get(ev.accountBlindId) || t("blindPrefix") + shortHex(ev.accountBlindId));
+    tdMem.setAttribute("data-label", t("thEvMember"));
+    tr.appendChild(tdMem);
+
+    const tdB = el("td", "", formatBucketShortLabel(ev.bucketId));
+    tdB.setAttribute("data-label", t("thEvBucket"));
+    tr.appendChild(tdB);
+
+    const tdTok = el("td", "mono", formatCompactTokens(ev.totalTokens) + " · " + formatUsdFromMicro(ev.costMicroUsd));
+    tdTok.setAttribute("data-label", t("thEvTokensCost"));
+    tr.appendChild(tdTok);
+
     const tdDet = el("td");
+    tdDet.setAttribute("data-label", t("thEvDetail"));
     const priceTag = ev.pricingStatus === "provisional_priced" ? t("pricingProvisional") : t("pricingPriced");
     let detailStr = priceTag;
     if (ev.e2eeDetailBlob) {
@@ -6474,15 +10905,12 @@ async function renderEventsTable(familyId, memberNameMap) {
   }
 }
 
-// ----------------------------------------------------------------------------
-// Data Loading & Action Handlers
-// ----------------------------------------------------------------------------
+// ============================================================================
+// Live Data Loading & All Action Handlers
+// ============================================================================
 async function fetchFamilyInfoQuiet() {
   try {
-    const resp = await fetch("/api/v1/dashboard/family-info", {
-      headers: { Accept: "application/json" },
-      redirect: "error",
-    });
+    const resp = await fetch("/api/v1/dashboard/family-info", { headers: { Accept: "application/json" }, redirect: "error" });
     if (resp.ok) {
       appState.familyInfo = await resp.json();
       const famInput = document.getElementById("input-family-id");
@@ -6490,36 +10918,24 @@ async function fetchFamilyInfoQuiet() {
         famInput.value = appState.familyInfo.familyId;
       }
     }
-  } catch {
-    // Offline or non-existent
-  }
+  } catch { /* offline */ }
 }
 
-async function consumeHashHandoffIfPresent() {
-  if (typeof window === "undefined") return;
-  const hash = window.location.hash || "";
-  const m = hash.match(/handoff=([A-Za-z0-9_-]+)/);
-  if (!m) return;
-  const handoffToken = m[1];
-  try {
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  } catch {
-    // Ignore history error
+async function decryptFamilyLedgerBlobs(familyId) {
+  const blobs = appState.familyLedgerBlobs || {};
+  if (!vaultState.unlocked || vaultState.familyId !== familyId) return;
+  if (blobs.e2eeLedgerBlob) {
+    const decL = await decryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.familyLedger(familyId), blobs.e2eeLedgerBlob);
+    if (decL) appState.decryptedLedger = decL;
   }
-  if (!vaultState.memberAuthProofHex && !vaultState.ownerAuthProofHex && !readSessionAdminToken()) {
-    return;
+  if (blobs.e2eeCovenantBlob) {
+    const decC = await decryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.familyCovenant(familyId), blobs.e2eeCovenantBlob);
+    if (decC) appState.decryptedCovenant = decC;
   }
-  try {
-    const res = await apiFetch("/api/v1/dashboard/handoff/redeem", {
-      method: "POST",
-      body: JSON.stringify({ handoffToken }),
-    });
-    if (res.sessionToken) {
-      writeMemberSessionToken(res.sessionToken);
-      showBanner(t("msgSeatClaimOk"), "ok");
-    }
-  } catch {
-    // Ignore expired handoff
+  const fnBlob = blobs.e2eeFamilyNameBlob || appState.summary?.family?.e2eeFamilyNameBlob;
+  if (fnBlob) {
+    const decN = await decryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.familyName(familyId), fnBlob);
+    if (decN && typeof decN.name === "string") appState.decryptedFamilyName = decN.name;
   }
 }
 
@@ -6553,10 +10969,11 @@ async function loadLiveDashboard(quiet = false) {
 
     appState.needsBootstrap = false;
     appState.summary = summary;
+    appState.slotQueue = summary?.liveState?.slotQueue || [];
+    appState.lastSyncedAtMs = Date.now();
     const isAdmin = summary?.viewer?.role === "admin";
     const familyId = summary?.family?.familyId || "";
 
-    // If unlocked via Owner Master Key, unwrap Family Key & ECDH P-256 private key automatically
     if (isAdmin && vaultState.ownerUnlocked && vaultState.kOwnerWrap && !vaultState.unlocked && summary.wrappedFamilyKeyForOwnerBlob) {
       const unwrappedFam = await unwrapSecretWithOwnerKey(
         vaultState.kOwnerWrap,
@@ -6572,18 +10989,19 @@ async function loadLiveDashboard(quiet = false) {
 
     const reqs = [
       apiFetch("/api/v1/dashboard/members"),
-      apiFetch("/api/v1/dashboard/grants").catch(() => ({
-        requiresAuthorizedSeatClaim: true,
-        grants: [],
-      })),
-      apiFetch("/api/v1/dashboard/chat/rooms").catch(() => ({
-        rooms: [],
-        familyMembers: [],
-      })),
+      apiFetch("/api/v1/dashboard/grants").catch(() => ({ requiresAuthorizedSeatClaim: true, grants: [] })),
+      apiFetch("/api/v1/dashboard/chat/rooms").catch(() => ({ rooms: [], familyMembers: [] })),
+      apiFetch("/api/v1/dashboard/family-ledger").catch(() => ({})),
+      apiFetch("/api/v1/dashboard/voting-settings").catch(() => ({ votingQuorumMode: "all", votingTtlMinutes: 30 })),
     ];
     if (isAdmin) {
       reqs.push(apiFetch("/api/v1/dashboard/trends").catch(() => null));
       reqs.push(apiFetch("/api/v1/dashboard/owner/models").catch(() => null));
+      reqs.push(apiFetch("/api/v1/dashboard/webhooks").catch(() => ({ webhooks: [] })));
+      reqs.push(apiFetch("/api/v1/dashboard/price-catalog").catch(() => ({ priceCatalogVersion: 1, entries: [] })));
+      reqs.push(apiFetch("/api/v1/dashboard/enrollment-codes").catch(() => ({ codes: [] })));
+      reqs.push(apiFetch("/api/v1/dashboard/audit-events?limit=25").catch(() => ({ events: [] })));
+      reqs.push(apiFetch("/api/v1/dashboard/keys/versions").catch(() => ({ versions: [] })));
     }
 
     const results = await Promise.all(reqs);
@@ -6592,10 +11010,30 @@ async function loadLiveDashboard(quiet = false) {
     appState.requiresAuthorizedSeatClaim = Boolean(results[1]?.requiresAuthorizedSeatClaim);
     appState.chatRooms = results[2]?.rooms || [];
     appState.chatFamilyMembers = results[2]?.familyMembers || [];
+    appState.familyLedgerBlobs = {
+      e2eeLedgerBlob: results[3]?.e2eeLedgerBlob ?? null,
+      e2eeCovenantBlob: results[3]?.e2eeCovenantBlob ?? null,
+      e2eeFamilyNameBlob: results[3]?.e2eeFamilyNameBlob ?? null,
+    };
+    appState.votingSettings = {
+      votingQuorumMode: results[4]?.votingQuorumMode || "all",
+      votingTtlMinutes: results[4]?.votingTtlMinutes || 30,
+    };
+
+    await decryptFamilyLedgerBlobs(familyId);
 
     if (isAdmin) {
-      appState.trends = results[3] || null;
-      appState.ownerModels = results[4] || null;
+      appState.trends = results[5] || null;
+      appState.ownerModels = results[6] || null;
+      appState.webhooks = results[7]?.webhooks || [];
+      appState.priceCatalog = results[8] || { priceCatalogVersion: 1, entries: [] };
+      appState.enrollmentCodes = results[9]?.codes || [];
+      appState.auditEvents = results[10]?.events || [];
+      appState.auditNextCursor = results[10]?.nextBeforeMs
+        ? { beforeMs: results[10].nextBeforeMs, beforeEventId: results[10].nextBeforeEventId || "" }
+        : null;
+      appState.keyVersions = results[11]?.versions || [];
+
       if (
         vaultState.ownerUnlocked &&
         vaultState.kOwnerWrap &&
@@ -6615,17 +11053,23 @@ async function loadLiveDashboard(quiet = false) {
     } else {
       appState.trends = null;
       appState.ownerModels = null;
+      appState.webhooks = [];
+      appState.enrollmentCodes = [];
+      appState.auditEvents = [];
+      appState.keyVersions = [];
     }
 
     if (appState.chatRooms.length > 0) {
-      if (!appState.activeChatRoomId) appState.activeChatRoomId = appState.chatRooms[0].roomId;
+      if (!appState.activeChatRoomId || !appState.chatRooms.some((r) => r.roomId === appState.activeChatRoomId)) {
+        appState.activeChatRoomId = appState.chatRooms[0].roomId;
+      }
       const msgRes = await apiFetch(
         "/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(appState.activeChatRoomId),
       ).catch(() => ({ messages: [] }));
       appState.chatMessages = msgRes.messages || [];
     }
 
-    if (!quiet) connectDashboardWebSocket();
+    if (!quiet || !appState.ws) connectDashboardWebSocket();
     await renderAll();
   } catch (err) {
     if (
@@ -6639,6 +11083,8 @@ async function loadLiveDashboard(quiet = false) {
       appState.needsAdminAuth = true;
       appState.needsBootstrap = false;
       appState.summary = null;
+      teardownWebSocket();
+      appState.wsState = "idle";
       if (
         err.errorCode === "invalid_admin_token" ||
         err.errorCode === "invalid_family_key_proof" ||
@@ -6661,6 +11107,7 @@ async function handleGrantVote(grantId, vote) {
   if (appState.isDemo) {
     const g = appState.grants.find((x) => x.grantId === grantId);
     if (g) {
+      g.myVote = vote;
       if (vote === "approve") g.approveCount += 1;
       else g.rejectCount += 1;
       if (g.approveCount >= g.requiredApprovals) g.status = "approved";
@@ -6670,9 +11117,46 @@ async function handleGrantVote(grantId, vote) {
     return;
   }
   try {
+    await apiFetch("/api/v1/dashboard/grants", { method: "POST", body: JSON.stringify({ op: "vote", grantId, vote }) });
+    showBanner(t("msgGrantLiveOk"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgGrantFail") + err.message, "danger");
+  }
+}
+
+async function handleGrantWithdraw(grantId) {
+  if (appState.isDemo) {
+    const g = appState.grants.find((x) => x.grantId === grantId);
+    if (g) g.status = "withdrawn";
+    showBanner(t("msgGrantWithdrawn"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/grants/" + encodeURIComponent(grantId) + "/withdraw", {
+      method: "POST",
+      body: "{}",
+    });
+    showBanner(t("msgGrantWithdrawn"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgGrantFail") + err.message, "danger");
+  }
+}
+
+async function handleAdminDecideGrant(grantId, decision) {
+  if (appState.isDemo) {
+    const g = appState.grants.find((x) => x.grantId === grantId);
+    if (g) g.status = decision;
+    showBanner(t("msgGrantDemoOk"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
     await apiFetch("/api/v1/dashboard/grants", {
       method: "POST",
-      body: JSON.stringify({ op: "vote", grantId, vote }),
+      body: JSON.stringify({ op: "decide", grantId, decision }),
     });
     showBanner(t("msgGrantLiveOk"), "ok");
     await loadLiveDashboard(true);
@@ -6681,35 +11165,166 @@ async function handleGrantVote(grantId, vote) {
   }
 }
 
-async function handleQuickPolicyTune(accountBlindId, accessPolicy, allocatedPpm, burstMaxPpm) {
+async function handleSlotQueueAction(payload) {
+  if (appState.isDemo) {
+    const nowMs = Date.now();
+    if (payload.op === "reserve") {
+      appState.slotQueue.push({
+        queueId: crypto.randomUUID(),
+        accountBlindId: appState.summary?.viewer?.accountBlindId || "",
+        bucketId: payload.bucketId || "3p-5h",
+        workloadKind: payload.workloadKind || "heavy_swarm",
+        status: "waiting",
+        reservedFromMs: nowMs,
+        reservedUntilMs: nowMs + (payload.durationMinutes || 30) * 60_000,
+        graceRequestedAtMs: null,
+        isOwn: true,
+      });
+      showBanner(t("msgSlotReserved"), "ok");
+    } else if (payload.op === "release") {
+      appState.slotQueue = appState.slotQueue.filter((x) => x.queueId !== payload.queueId);
+      showBanner(t("msgSlotReleased"), "ok");
+    } else if (payload.op === "request_grace") {
+      showBanner(t("msgSlotGraceSent"), "ok");
+    }
+    renderSlotQueue();
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/v1/dashboard/slot-queue", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (Array.isArray(res.slotQueue)) appState.slotQueue = res.slotQueue;
+    const msgKey =
+      payload.op === "reserve" ? "msgSlotReserved" : payload.op === "release" ? "msgSlotReleased" : "msgSlotGraceSent";
+    showBanner(t(msgKey), "ok");
+    renderSlotQueue();
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function handleRevokeEnrollCode(codeHash) {
+  if (appState.isDemo) {
+    appState.enrollmentCodes = appState.enrollmentCodes.map((c) =>
+      c.codeHash === codeHash ? { ...c, status: "revoked" } : c,
+    );
+    showBanner(t("msgEnrollRevoked"), "ok");
+    renderEnrollmentPanel(appState.summary?.family?.familyId, lastMemberNameMap);
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/enrollment-codes/" + encodeURIComponent(codeHash), { method: "DELETE" });
+    showBanner(t("msgEnrollRevoked"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgEnrollFail") + err.message, "danger");
+  }
+}
+
+function openMemberEditDrawer(member, decryptedNickname) {
+  const form = document.getElementById("form-add-member");
+  if (!form) return;
+  appState.editingMemberBlindId = member.accountBlindId;
+  form.classList.remove("is-hidden");
+  const titleEl = document.getElementById("member-form-mode-title");
+  if (titleEl) titleEl.textContent = t("memberFormTitleEdit") + " · " + decryptedNickname;
+  const emailIn = document.getElementById("member-email-local");
+  const blindIn = document.getElementById("member-blind-id");
+  const nickIn = document.getElementById("member-nickname");
+  const polSel = document.getElementById("member-access-policy");
+  const roleSel = document.getElementById("member-role");
+  const stSel = document.getElementById("member-status");
+  const expIn = document.getElementById("member-expires-date");
+
+  if (emailIn) emailIn.value = "";
+  if (blindIn) { blindIn.value = member.accountBlindId; blindIn.readOnly = true; }
+  if (nickIn) nickIn.value = decryptedNickname.startsWith(t("blindPrefix")) ? "" : decryptedNickname;
+  if (polSel) polSel.value = member.accessPolicy || "authorized";
+  if (roleSel) roleSel.value = member.role || "member";
+  if (stSel) stSel.value = member.status || "active";
+  if (expIn) expIn.value = member.expiresAtMs ? formatLocalDateKey(member.expiresAtMs) : "";
+
+  const polMap = new Map((member.policies || []).map((p) => [p.bucketId, p]));
+  const setPair = (bid, fId, bId, defF, defB) => {
+    const p = polMap.get(bid);
+    const fEl = document.getElementById(fId);
+    const bEl = document.getElementById(bId);
+    if (fEl) fEl.value = String(p ? Math.round(p.allocatedPpm / 10_000) : defF);
+    if (bEl) bEl.value = String(p ? Math.round(p.burstMaxPpm / 10_000) : defB);
+  };
+  setPair("3p-5h", "member-alloc-pct", "member-burst-pct", 25, 50);
+  setPair("3p-weekly", "member-alloc-3p-weekly", "member-burst-3p-weekly", 25, 50);
+  setPair("gemini-5h", "member-alloc-gemini-5h", "member-burst-gemini-5h", 25, 60);
+  setPair("gemini-weekly", "member-alloc-gemini-weekly", "member-burst-gemini-weekly", 25, 60);
+  update4BucketPolicySums();
+  form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function resetMemberFormDrawer() {
+  appState.editingMemberBlindId = "";
+  const titleEl = document.getElementById("member-form-mode-title");
+  if (titleEl) titleEl.textContent = t("memberFormTitleAdd");
+  const blindIn = document.getElementById("member-blind-id");
+  if (blindIn) { blindIn.value = ""; blindIn.readOnly = false; }
+  ["member-email-local", "member-nickname", "member-expires-date"].forEach((id) => {
+    const n = document.getElementById(id);
+    if (n) n.value = "";
+  });
+  const stSel = document.getElementById("member-status");
+  if (stSel) stSel.value = "active";
+  const polSel = document.getElementById("member-access-policy");
+  if (polSel) polSel.value = "authorized";
+  const roleSel = document.getElementById("member-role");
+  if (roleSel) roleSel.value = "member";
+  update4BucketPolicySums();
+}
+
+async function handlePauseResumeMember(accountBlindId, nextStatus) {
   if (appState.isDemo) {
     const m = appState.membersData?.members?.find((x) => x.accountBlindId === accountBlindId);
-    if (m) {
-      m.accessPolicy = accessPolicy;
-      m.policies = accessPolicy === "restricted" ? [] : [{ bucketId: "3p-5h", allocatedPpm, burstMaxPpm }];
-    }
+    if (m) m.status = nextStatus;
     showBanner(t("msgPolicyDemoOk"), "ok");
     await renderAll();
     return;
   }
   try {
-    await apiFetch("/api/v1/dashboard/members", {
-      method: "POST",
-      body: JSON.stringify({ accountBlindId, accessPolicy }),
+    await apiFetch("/api/v1/dashboard/members/" + encodeURIComponent(accountBlindId), {
+      method: "PATCH",
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    showBanner(t("msgPolicyLiveOk"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgMemberFail") + err.message, "danger");
+  }
+}
+
+async function handleRestrictMember(accountBlindId) {
+  if (appState.isDemo) {
+    const m = appState.membersData?.members?.find((x) => x.accountBlindId === accountBlindId);
+    if (m) { m.accessPolicy = "restricted"; m.policies = []; }
+    showBanner(t("msgPolicyDemoOk"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/members/" + encodeURIComponent(accountBlindId), {
+      method: "PATCH",
+      body: JSON.stringify({ accessPolicy: "restricted" }),
     });
     await apiFetch("/api/v1/dashboard/policies", {
-      method: "POST",
+      method: "PUT",
       body: JSON.stringify({
-        policies: [
-          {
-            accountBlindId,
-            bucketId: "3p-5h",
-            allocatedPpm,
-            burstMaxPpm,
-            elasticFreezeFloorPpm: 200_000,
-            hardBlockEnabled: true,
-          },
-        ],
+        policies: CANONICAL_4_BUCKETS.map((bucketId) => ({
+          accountBlindId,
+          bucketId,
+          allocatedPpm: 0,
+          burstMaxPpm: 0,
+          elasticFreezeFloorPpm: 200_000,
+          hardBlockEnabled: true,
+        })),
       }),
     });
     showBanner(t("msgPolicyLiveOk"), "ok");
@@ -6719,13 +11334,7 @@ async function handleQuickPolicyTune(accountBlindId, accessPolicy, allocatedPpm,
   }
 }
 
-async function handleSetMemberPin(accountBlindId) {
-  const pin = window.prompt(
-    appState.locale === "zh-CN"
-      ? "请输入为该成员设置的 6 位数字 PIN 码（用于网页认领席位参与投票与群聊）："
-      : "Enter a 6-digit numeric PIN for this member seat:",
-  );
-  if (!pin || !/^\\d{6}$/.test(pin.trim())) return;
+async function submitMemberPin(accountBlindId, memberPin) {
   if (appState.isDemo) {
     showBanner(t("msgPinSaved"), "ok");
     return;
@@ -6733,7 +11342,7 @@ async function handleSetMemberPin(accountBlindId) {
   try {
     await apiFetch("/api/v1/dashboard/member-pin", {
       method: "POST",
-      body: JSON.stringify({ accountBlindId, memberPin: pin.trim() }),
+      body: JSON.stringify({ accountBlindId, memberPin }),
     });
     showBanner(t("msgPinSaved"), "ok");
     await loadLiveDashboard(true);
@@ -6742,7 +11351,349 @@ async function handleSetMemberPin(accountBlindId) {
   }
 }
 
-function zeroizeVaultAndSignOut(reasonKey) {
+async function submitRemoveMember(accountBlindId) {
+  if (appState.isDemo) {
+    if (appState.membersData?.members) {
+      appState.membersData.members = appState.membersData.members.filter((m) => m.accountBlindId !== accountBlindId);
+    }
+    showBanner(t("msgMemberRemoved"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/members/" + encodeURIComponent(accountBlindId), { method: "DELETE" });
+    showBanner(t("msgMemberRemoved"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgMemberFail") + err.message, "danger");
+  }
+}
+
+async function handleDeviceAction(deviceId, action, accountBlindId) {
+  if (appState.isDemo) {
+    const dev = appState.membersData?.devices?.find((d) => d.deviceId === deviceId);
+    if (dev) {
+      if (action === "revoke") dev.status = "revoked";
+      else if (action === "bind_account" && accountBlindId) {
+        dev.boundAccountBlindIds = Array.from(new Set([...(dev.boundAccountBlindIds || []), accountBlindId]));
+      } else if (action === "unbind_account" && accountBlindId) {
+        dev.boundAccountBlindIds = (dev.boundAccountBlindIds || []).filter((x) => x !== accountBlindId);
+      }
+    }
+    showBanner(t("msgDeviceUpdated"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/devices", {
+      method: "POST",
+      body: JSON.stringify({ deviceId, action, ...(accountBlindId ? { accountBlindId } : {}) }),
+    });
+    showBanner(t("msgDeviceUpdated"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgMemberFail") + err.message, "danger");
+  }
+}
+
+async function handleUpdateChatRoomMember(roomObj, op, accountBlindId) {
+  if (appState.isDemo) {
+    if (op === "add") {
+      if (!roomObj.memberAccountBlindIds.includes(accountBlindId)) {
+        roomObj.memberAccountBlindIds.push(accountBlindId);
+      }
+    } else {
+      roomObj.memberAccountBlindIds = roomObj.memberAccountBlindIds.filter((x) => x !== accountBlindId);
+      roomObj.keyVersion = (roomObj.keyVersion || 1) + 1;
+    }
+    appState.chatRoomKeyCache.clear();
+    showBanner(t("msgChatMemberUpdated"), "ok");
+    await renderChatSection(appState.summary?.family?.familyId, lastMemberNameMap);
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/chat/rooms/members", {
+      method: "POST",
+      body: JSON.stringify({ roomId: roomObj.roomId, op, accountBlindId }),
+    });
+    appState.chatRoomKeyCache.clear();
+    showBanner(t("msgChatMemberUpdated"), "ok");
+    const res = await apiFetch("/api/v1/dashboard/chat/rooms");
+    appState.chatRooms = res.rooms || [];
+    await renderChatSection(appState.summary?.family?.familyId, lastMemberNameMap);
+  } catch (err) {
+    showBanner(t("msgChatFail") + err.message, "danger");
+  }
+}
+
+async function saveFamilyLedgerAll(opts = {}) {
+  const familyId = appState.summary?.family?.familyId || vaultState.familyId;
+  if (!vaultState.unlocked || vaultState.familyId !== familyId) {
+    showBanner(t("msgLedgerLocked"), "warn");
+    return;
+  }
+  // Collect ledger state from DOM
+  const cards = Array.from(document.querySelectorAll("[data-ledger-member-id]"));
+  const memberEntries = cards.map((card) => {
+    const accountBlindId = card.getAttribute("data-ledger-member-id");
+    const joinDate = card.querySelector('[data-ledger-field="joinDate"]')?.value?.trim() || "";
+    const costRaw = card.querySelector('[data-ledger-field="costShareAmount"]')?.value?.trim() || "";
+    const paidThrough = card.querySelector('[data-ledger-field="paidThrough"]')?.value?.trim() || "";
+    const entry = { accountBlindId, joinDate };
+    if (joinDate) entry.cooldownUnlockDate = computeGooglePlayCooldownUnlockDate(joinDate);
+    if (costRaw !== "" && Number.isFinite(Number(costRaw))) entry.costShareAmount = Number(costRaw);
+    if (paidThrough) entry.paidThrough = paidThrough;
+    return entry;
+  });
+
+  const nextLedger = {
+    version: 1,
+    updatedAtMs: Date.now(),
+    billingCycle: document.getElementById("ledger-billing-cycle")?.value || "monthly",
+    defaultCurrency: document.getElementById("ledger-default-currency")?.value || "CNY",
+    renewalDay: Math.max(1, Math.min(31, Number(document.getElementById("ledger-renewal-day")?.value || 1))),
+    members: memberEntries,
+  };
+  const nextCovenant = opts.overrideCovenant || appState.decryptedCovenant || defaultCovenantObject(appState.locale);
+  const nextFamilyName = opts.overrideFamilyName !== undefined ? opts.overrideFamilyName : appState.decryptedFamilyName;
+
+  appState.decryptedLedger = nextLedger;
+  appState.decryptedCovenant = nextCovenant;
+  appState.decryptedFamilyName = nextFamilyName;
+
+  if (appState.isDemo) {
+    showBanner(t("msgLedgerSaved"), "ok");
+    renderGovernanceModule(true, lastMemberNameMap);
+    return;
+  }
+
+  try {
+    const [e2eeLedgerBlob, e2eeCovenantBlob, e2eeFamilyNameBlob] = await Promise.all([
+      encryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.familyLedger(familyId), nextLedger),
+      encryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.familyCovenant(familyId), nextCovenant),
+      nextFamilyName
+        ? encryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.familyName(familyId), { name: nextFamilyName })
+        : Promise.resolve(null),
+    ]);
+    await apiFetch("/api/v1/dashboard/family-ledger", {
+      method: "PUT",
+      body: JSON.stringify({
+        e2eeLedgerBlob,
+        e2eeCovenantBlob,
+        ...(nextFamilyName ? { e2eeFamilyNameBlob } : { e2eeFamilyNameBlob: null }),
+      }),
+    });
+    showBanner(t("msgLedgerSaved"), "ok");
+    renderGovernanceModule(true, lastMemberNameMap);
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function handleNotifyRenewal(daysRemaining) {
+  if (appState.isDemo) {
+    showBanner(t("msgRenewalNotified"), "ok");
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/webhooks/notify-renewal", {
+      method: "POST",
+      body: JSON.stringify({ daysRemaining }),
+    });
+    showBanner(t("msgRenewalNotified"), "ok");
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function handleTestWebhook(webhookId) {
+  if (appState.isDemo) {
+    showBanner(t("msgWebhookTestOk"), "ok");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/v1/dashboard/webhooks/" + encodeURIComponent(webhookId) + "/test", {
+      method: "POST",
+      body: "{}",
+    });
+    showBanner(res.delivered ? t("msgWebhookTestOk") : t("msgWebhookTestFail"), res.delivered ? "ok" : "warn");
+  } catch (err) {
+    showBanner(t("msgWebhookTestFail") + " " + err.message, "danger");
+  }
+}
+
+async function handleToggleWebhook(webhookId, enabled) {
+  if (appState.isDemo) {
+    const w = appState.webhooks.find((x) => x.webhookId === webhookId);
+    if (w) w.enabled = enabled;
+    renderNotificationsModule(true);
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/webhooks/" + encodeURIComponent(webhookId), {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    });
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function handleDeleteWebhook(webhookId) {
+  if (appState.isDemo) {
+    appState.webhooks = appState.webhooks.filter((x) => x.webhookId !== webhookId);
+    showBanner(t("msgWebhookDeleted"), "ok");
+    renderNotificationsModule(true);
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/webhooks/" + encodeURIComponent(webhookId), { method: "DELETE" });
+    showBanner(t("msgWebhookDeleted"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function loadEventsPage(cursor = null) {
+  const memberFilter = document.getElementById("ev-filter-member")?.value || "";
+  const bucketFilter = document.getElementById("ev-filter-bucket")?.value || "";
+  const fromDate = document.getElementById("ev-filter-from")?.value || "";
+  const toDate = document.getElementById("ev-filter-to")?.value || "";
+
+  if (appState.isDemo) {
+    appState.eventsLoaded = true;
+    const fromMs = fromDate ? Date.parse(fromDate + "T00:00:00") : 0;
+    const toMs = toDate ? Date.parse(toDate + "T23:59:59") : Infinity;
+    appState.events = (appState.demoEvents || []).filter(
+      (ev) =>
+        (!memberFilter || ev.accountBlindId === memberFilter) &&
+        (!bucketFilter || ev.bucketId === bucketFilter) &&
+        ev.occurredMinuteMs >= fromMs &&
+        ev.occurredMinuteMs <= toMs,
+    );
+    appState.eventsNextCursor = null;
+    await renderEventsTable(appState.summary?.family?.familyId, lastMemberNameMap);
+    return;
+  }
+
+  const params = new URLSearchParams({ limit: "25" });
+  if (memberFilter) params.set("accountBlindId", memberFilter);
+  if (bucketFilter) params.set("bucketId", bucketFilter);
+  if (fromDate) params.set("fromMs", String(Date.parse(fromDate + "T00:00:00")));
+  if (toDate) params.set("toMs", String(Date.parse(toDate + "T23:59:59")));
+  if (cursor && cursor.beforeMinuteMs) {
+    params.set("beforeMinuteMs", String(cursor.beforeMinuteMs));
+    if (cursor.beforeEventId) params.set("beforeEventId", cursor.beforeEventId);
+  }
+  try {
+    const res = await apiFetch("/api/v1/dashboard/events?" + params.toString());
+    appState.eventsLoaded = true;
+    appState.events = res.events || [];
+    appState.eventsNextCursor = res.nextBeforeMinuteMs
+      ? { beforeMinuteMs: res.nextBeforeMinuteMs, beforeEventId: res.nextBeforeEventId || "" }
+      : null;
+    await renderEventsTable(appState.summary?.family?.familyId, lastMemberNameMap);
+  } catch (err) {
+    showBanner(t("msgEventsFail") + err.message, "danger");
+  }
+}
+
+async function exportDecryptedEvents(format) {
+  if (!appState.eventsLoaded || (appState.events || []).length === 0) {
+    await loadEventsPage(null);
+  }
+  const familyId = appState.summary?.family?.familyId || vaultState.familyId || "";
+  const rows = [];
+  for (const ev of appState.events || []) {
+    let model = "";
+    if (ev.e2eeDetailBlob && vaultState.unlocked && vaultState.familyId === familyId) {
+      const decEv = await decryptE2eeObject(
+        vaultState.kE2ee,
+        AAD_BUILDERS.eventDetail(familyId, ev.accountBlindId, ev.eventId, ev.occurredMinuteMs),
+        ev.e2eeDetailBlob,
+      );
+      if (decEv && decEv.model) model = decEv.model;
+    }
+    rows.push({
+      localTime: formatLocalDateTime(ev.occurredMinuteMs),
+      utcIso: new Date(ev.occurredMinuteMs).toISOString(),
+      member: lastMemberNameMap.get(ev.accountBlindId) || shortHex(ev.accountBlindId),
+      poolWindow: formatBucketShortLabel(ev.bucketId),
+      totalTokens: ev.totalTokens,
+      costUsd: (Number(ev.costMicroUsd || 0) / 1_000_000).toFixed(4),
+      pricingStatus: ev.pricingStatus,
+      model: model || "(locked)",
+    });
+  }
+  const stamp = formatLocalDateKey(Date.now());
+  if (format === "json") {
+    downloadBlobFile("agy-reconciliation-" + stamp + ".json", JSON.stringify(rows, null, 2), "application/json;charset=utf-8");
+  } else {
+    const escCsv = (s) => '"' + String(s ?? "").replace(/"/g, '""') + '"';
+    const header = ["LocalTime", "UTC", "Member", "PoolWindow", "TotalTokens", "CostUSD", "PricingStatus", "Model"];
+    const csvLines = [header.join(",")];
+    for (const r of rows) {
+      csvLines.push(
+        [r.localTime, r.utcIso, r.member, r.poolWindow, r.totalTokens, r.costUsd, r.pricingStatus, r.model]
+          .map(escCsv)
+          .join(","),
+      );
+    }
+    downloadBlobFile("agy-reconciliation-" + stamp + ".csv", "\\uFEFF" + csvLines.join("\\r\\n"), "text/csv;charset=utf-8");
+  }
+  showBanner(t("msgExportedOk"), "ok");
+}
+
+async function loadAuditPage(cursor = null) {
+  if (appState.isDemo) {
+    renderOwnerOpsPanels(lastMemberNameMap);
+    return;
+  }
+  const params = new URLSearchParams({ limit: "25" });
+  if (cursor && cursor.beforeMs) {
+    params.set("beforeMs", String(cursor.beforeMs));
+    if (cursor.beforeEventId) params.set("beforeEventId", cursor.beforeEventId);
+  }
+  try {
+    const res = await apiFetch("/api/v1/dashboard/audit-events?" + params.toString());
+    appState.auditEvents = res.events || [];
+    appState.auditNextCursor = res.nextBeforeMs
+      ? { beforeMs: res.nextBeforeMs, beforeEventId: res.nextBeforeEventId || "" }
+      : null;
+    renderOwnerOpsPanels(lastMemberNameMap);
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function handleRegisterMemberEcdh() {
+  const kp = await generateOwnerAsymmetricKeyPair();
+  vaultState.memberEcdhPrivateKey = kp.privateKey;
+  vaultState.memberEcdhPublicJwk = kp.publicKeyJwkStr;
+  if (appState.isDemo) {
+    showBanner(t("msgMemberEcdhSaved"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/members/ecdh-key", {
+      method: "POST",
+      body: JSON.stringify({ memberEcdhPublicJwk: kp.publicKeyJwkStr }),
+    });
+    showBanner(t("msgMemberEcdhSaved"), "ok");
+    await renderAll();
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function zeroizeVaultAndSignOut(reasonKey) {
+  const hasMemberSess = Boolean(readMemberSessionToken());
+  if (!appState.isDemo && hasMemberSess) {
+    try { await apiFetch("/api/v1/dashboard/logout", { method: "POST", body: "{}" }); } catch { /* ignore */ }
+  }
   vaultState = {
     unlocked: false,
     familyId: "",
@@ -6755,15 +11706,21 @@ function zeroizeVaultAndSignOut(reasonKey) {
     ownerAuthProofHex: "",
     kOwnerWrap: null,
     adminEcdhPrivateKey: null,
+    memberEcdhPrivateKey: null,
+    memberEcdhPublicJwk: "",
   };
   appState.authMode = "none";
   appState.keyringExpanded = null;
+  appState.chatRoomKeyCache.clear();
+  appState.chatUnreadByRoom.clear();
+  appState.decryptedLedger = null;
+  appState.decryptedCovenant = null;
+  appState.decryptedFamilyName = "";
   writeSessionAdminToken("");
   writeMemberSessionToken("");
-  if (appState.ws) {
-    try { appState.ws.close(); } catch { /* ignore */ }
-    appState.ws = null;
-  }
+  teardownWebSocket();
+  appState.wsState = "idle";
+  updateWsStatusIndicator();
   if (reasonKey) showBanner(t(reasonKey), "ok");
 }
 
@@ -6773,21 +11730,100 @@ function openAndScrollToKeyring() {
   document.getElementById("sec-keyring")?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+async function runWithDerivingState(btnId, fn) {
+  const btn = document.getElementById(btnId);
+  const orig = btn ? btn.textContent : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = t("btnDerivingKey");
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  try {
+    return await fn();
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  }
+}
+
+function bindPasswordVisibilityToggle(btnId, inputId) {
+  document.getElementById(btnId)?.addEventListener("click", (e) => {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    inp.type = inp.type === "password" ? "text" : "password";
+    e.currentTarget.textContent = inp.type === "password" ? t("btnShow") : t("btnHide");
+  });
+}
+
+// ============================================================================
+// Event Wiring & Application Bootstrap
+// ============================================================================
 function wireEvents() {
   ["click", "keydown", "mousemove"].forEach((evt) => {
     document.addEventListener(evt, () => { lastActivityMs = Date.now(); }, { passive: true });
   });
-  setInterval(() => {
-    if (
-      !appState.isDemo &&
-      (vaultState.unlocked || vaultState.ownerUnlocked) &&
-      Date.now() - lastActivityMs > INACTIVITY_LOCK_MS
-    ) {
-      zeroizeVaultAndSignOut("msgAutoLocked");
+  setInterval(tickLiveTimers, 1_000);
+
+  // Wake refresh & WS reconnect on tab visibility return (\`B-07\`)
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !appState.isDemo && !appState.needsAdminAuth && !appState.needsBootstrap) {
+      if (!appState.ws || appState.ws.readyState !== WebSocket.OPEN) {
+        connectDashboardWebSocket();
+      }
       loadLiveDashboard(true);
     }
-  }, 60_000);
-  setInterval(tickActiveLeaseCountdowns, 1_000);
+  });
+
+  // Modal close handlers
+  document.getElementById("app-modal-close")?.addEventListener("click", closeModal);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const closeBtn = document.getElementById("app-modal-close");
+      if (closeBtn && !closeBtn.classList.contains("is-hidden")) closeModal();
+    }
+  });
+
+  // Topbar Mobile "More" menu (\`U34\`)
+  document.getElementById("btn-topbar-more")?.addEventListener("click", (e) => {
+    const menu = document.getElementById("topbar-secondary");
+    if (!menu) return;
+    const isOpen = menu.classList.toggle("is-open");
+    e.currentTarget.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  });
+
+  // WS manual reconnect button
+  document.getElementById("ws-status-btn")?.addEventListener("click", () => {
+    connectDashboardWebSocket(false);
+    loadLiveDashboard(true);
+  });
+
+  // Vault 60s Extend 15m button (\`U31\`)
+  document.getElementById("btn-extend-vault")?.addEventListener("click", () => {
+    lastActivityMs = Date.now();
+    document.getElementById("vault-autolock-bar")?.classList.add("is-hidden");
+    showBanner(t("msgVaultExtended"), "ok");
+  });
+  document.getElementById("vault-autolock-select")?.addEventListener("change", (e) => {
+    const mins = Number(e.currentTarget.value || 15);
+    appState.autoLockMinutes = mins === 30 || mins === 60 ? mins : 15;
+    writeAutoLockMinutes(appState.autoLockMinutes);
+    lastActivityMs = Date.now();
+  });
+
+  // Copy Zero-PII Status Card (\`U28\`)
+  document.getElementById("btn-copy-status-card")?.addEventListener("click", async () => {
+    const card = buildZeroPiiStatusCardText(appState.locale);
+    if (await copyTextSafe(card)) showBanner(t("msgStatusCardCopied"), "ok");
+  });
+
+  // Anonymized Share View toggle
+  document.getElementById("btn-toggle-anon-view")?.addEventListener("click", async () => {
+    appState.anonymizedShareView = !appState.anonymizedShareView;
+    writeBoolPref(ANON_VIEW_STORAGE_KEY, appState.anonymizedShareView);
+    await renderAll();
+  });
 
   // Rail anchor highlighting
   document.querySelectorAll("#rail-nav .rail-nav__link").forEach((link) => {
@@ -6797,10 +11833,9 @@ function wireEvents() {
     });
   });
 
-  // Collapsible keyring toggles
+  // Keyring drawer toggles
   document.getElementById("btn-toggle-keyring")?.addEventListener("click", () => {
-    const currentlyExpanded =
-      document.getElementById("btn-toggle-keyring")?.getAttribute("aria-expanded") === "true";
+    const currentlyExpanded = document.getElementById("btn-toggle-keyring")?.getAttribute("aria-expanded") === "true";
     appState.keyringExpanded = !currentlyExpanded;
     applyKeyringDrawerState();
   });
@@ -6810,17 +11845,20 @@ function wireEvents() {
     applyKeyringDrawerState();
   });
 
-  // Auth segmented tab switcher
+  // Password show/hide toggles
+  bindPasswordVisibilityToggle("btn-toggle-family-key-vis", "input-login-family-key");
+  bindPasswordVisibilityToggle("btn-toggle-owner-key-vis", "input-login-owner-key");
+  bindPasswordVisibilityToggle("btn-toggle-admin-token-vis", "input-admin-token");
+  bindPasswordVisibilityToggle("btn-toggle-passkey-vis", "input-passkey");
+  bindPasswordVisibilityToggle("btn-toggle-claim-pin-vis", "claim-seat-pin");
+  bindPasswordVisibilityToggle("btn-toggle-wh-secret-vis", "wh-secret-token");
+
+  // Auth segmented tabs
   const setAuthTab = (mode) => {
     document.getElementById("form-family-key-login")?.classList.toggle("is-hidden", mode !== "family");
     document.getElementById("form-owner-key-login")?.classList.toggle("is-hidden", mode !== "owner");
     document.getElementById("form-admin-token")?.classList.toggle("is-hidden", mode !== "token");
-    const pairs = [
-      ["tab-auth-family", mode === "family"],
-      ["tab-auth-owner", mode === "owner"],
-      ["tab-auth-token", mode === "token"],
-    ];
-    for (const [id, active] of pairs) {
+    for (const [id, active] of [["tab-auth-family", mode === "family"], ["tab-auth-owner", mode === "owner"], ["tab-auth-token", mode === "token"]]) {
       const btn = document.getElementById(id);
       if (btn) {
         btn.classList.toggle("is-active", active);
@@ -6835,59 +11873,63 @@ function wireEvents() {
   document.getElementById("form-family-key-login")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const rawKey = document.getElementById("input-login-family-key")?.value?.trim() || "";
-    if (rawKey.length < 16) {
-      showBanner(t("msgTokenTooShort"), "warn");
-      return;
-    }
+    if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
     const familyId = appState.familyInfo?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
-    if (!familyId) {
-      showBanner(t("msgNeedIdAndPasskey"), "warn");
-      openAndScrollToKeyring();
-      return;
-    }
-    const keys = await deriveFamilyKeys(rawKey, familyId, 600000);
-    vaultState = { ...vaultState, unlocked: true, familyId, ...keys, ownerUnlocked: false, ownerAuthProofHex: "" };
-    appState.authMode = "family_key";
-    appState.isDemo = false;
-    appState.keyringExpanded = null;
-    await consumeHashHandoffIfPresent();
-    showBanner(t("msgTokenSaved"), "ok");
-    await loadLiveDashboard();
+    if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
+    await runWithDerivingState("btn-submit-family-login", async () => {
+      const keys = await deriveFamilyKeys(rawKey, familyId, 600000);
+      vaultState = { ...vaultState, unlocked: true, familyId, ...keys, ownerUnlocked: false, ownerAuthProofHex: "" };
+      appState.authMode = "family_key";
+      appState.isDemo = false;
+      appState.keyringExpanded = null;
+      await redeemStashedHandoffIfPresent();
+      showBanner(t("msgTokenSaved"), "ok");
+      await loadLiveDashboard();
+    });
   });
 
   document.getElementById("form-owner-key-login")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const rawKey = document.getElementById("input-login-owner-key")?.value?.trim() || "";
-    if (rawKey.length < 16) {
-      showBanner(t("msgTokenTooShort"), "warn");
-      return;
-    }
+    if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
     const familyId = appState.familyInfo?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
-    if (!familyId) {
-      showBanner(t("msgNeedIdAndPasskey"), "warn");
-      openAndScrollToKeyring();
-      return;
-    }
-    const ownerKeys = await deriveOwnerKeys(rawKey, familyId, 600000);
-    vaultState = {
-      ...vaultState,
-      familyId,
-      ownerUnlocked: true,
-      ownerAuthProofHex: ownerKeys.ownerAuthProofHex,
-      kOwnerWrap: ownerKeys.kOwnerWrap,
-    };
-    appState.authMode = "owner_key";
+    if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
+    await runWithDerivingState("btn-submit-owner-login", async () => {
+      const ownerKeys = await deriveOwnerKeys(rawKey, familyId, 600000);
+      vaultState = {
+        ...vaultState,
+        familyId,
+        ownerUnlocked: true,
+        ownerAuthProofHex: ownerKeys.ownerAuthProofHex,
+        kOwnerWrap: ownerKeys.kOwnerWrap,
+      };
+      appState.authMode = "owner_key";
+      appState.isDemo = false;
+      appState.keyringExpanded = null;
+      await redeemStashedHandoffIfPresent();
+      showBanner(t("msgTokenSaved"), "ok");
+      await loadLiveDashboard();
+    });
+  });
+
+  document.getElementById("form-admin-token")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const tok = document.getElementById("input-admin-token")?.value?.trim() || "";
+    if (tok.length < 24) { showBanner(t("msgTokenTooShort"), "warn"); return; }
+    writeSessionAdminToken(tok);
+    appState.authMode = "admin_token";
     appState.isDemo = false;
     appState.keyringExpanded = null;
+    await redeemStashedHandoffIfPresent();
     showBanner(t("msgTokenSaved"), "ok");
     await loadLiveDashboard();
   });
 
   document.getElementById("btn-privacy-blur")?.addEventListener("click", () => {
     appState.privacyBlur = !appState.privacyBlur;
-    document.body.classList.toggle("privacy-blur", appState.privacyBlur);
+    writeBoolPref(PRIVACY_BLUR_STORAGE_KEY, appState.privacyBlur);
     applyStaticI18nToDom();
   });
 
@@ -6909,6 +11951,7 @@ function wireEvents() {
     appState.isDemo = !appState.isDemo;
     appState.eventsLoaded = false;
     appState.events = [];
+    appState.eventsPageStack = [];
     appState.keyringExpanded = null;
     const banner = document.getElementById("status-banner");
     if (appState.isDemo && banner) banner.className = "banner is-hidden";
@@ -6924,50 +11967,19 @@ function wireEvents() {
     await loadLiveDashboard();
   });
 
-  document.getElementById("btn-toggle-admin-token-vis")?.addEventListener("click", (e) => {
-    const input = document.getElementById("input-admin-token");
-    if (!input) return;
-    input.type = input.type === "password" ? "text" : "password";
-    e.currentTarget.textContent = input.type === "password" ? t("btnShow") : t("btnHide");
-  });
-
-  document.getElementById("form-admin-token")?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const tok = document.getElementById("input-admin-token")?.value?.trim() || "";
-    if (tok.length < 24) {
-      showBanner(t("msgTokenTooShort"), "warn");
-      return;
-    }
-    writeSessionAdminToken(tok);
-    appState.authMode = "admin_token";
-    appState.isDemo = false;
-    appState.keyringExpanded = null;
-    showBanner(t("msgTokenSaved"), "ok");
-    await loadLiveDashboard();
-  });
-
   document.getElementById("btn-clear-admin-token")?.addEventListener("click", async () => {
-    zeroizeVaultAndSignOut("msgTokenCleared");
+    await zeroizeVaultAndSignOut("msgTokenCleared");
     await loadLiveDashboard();
   });
 
   document.getElementById("btn-refresh")?.addEventListener("click", () => loadLiveDashboard(true));
 
-  document.getElementById("btn-toggle-passkey-vis")?.addEventListener("click", (e) => {
-    const input = document.getElementById("input-passkey");
-    if (!input) return;
-    input.type = input.type === "password" ? "text" : "password";
-    e.currentTarget.textContent = input.type === "password" ? t("btnShow") : t("btnHide");
-  });
-
+  // Keyring, Dual-Key Rotation, Owner Transfer, Session Revocation
   document.getElementById("btn-generate-passkey")?.addEventListener("click", () => {
     const passInput = document.getElementById("input-passkey");
     const famInput = document.getElementById("input-family-id");
     if (famInput && !famInput.value) famInput.value = crypto.randomUUID();
-    if (passInput) {
-      passInput.value = generateFamilyPasskey();
-      passInput.type = "text";
-    }
+    if (passInput) { passInput.value = generateFamilyPasskey(); passInput.type = "text"; }
     showBanner(t("msgPasskeyGenerated"), "ok");
   });
 
@@ -6978,76 +11990,132 @@ function wireEvents() {
   document.getElementById("btn-gen-dual-keys")?.addEventListener("click", () => {
     const famOut = document.getElementById("v2-setup-family-key");
     const ownOut = document.getElementById("v2-setup-owner-key");
-    const existingPass = document.getElementById("input-passkey")?.value?.trim();
-    if (famOut) famOut.value = existingPass || generateFamilyPasskey();
+    if (famOut) famOut.value = generateFamilyPasskey();
     if (ownOut) ownOut.value = generateOwnerMasterKey();
+  });
+
+  document.getElementById("btn-copy-v2-fam")?.addEventListener("click", async () => {
+    const v = document.getElementById("v2-setup-family-key")?.value || "";
+    if (await copyTextSafe(v)) showBanner(t("msgCopiedGeneric"), "ok");
+  });
+  document.getElementById("btn-copy-v2-own")?.addEventListener("click", async () => {
+    const v = document.getElementById("v2-setup-owner-key")?.value || "";
+    if (await copyTextSafe(v)) showBanner(t("msgCopiedGeneric"), "ok");
   });
 
   document.getElementById("btn-save-dual-keys")?.addEventListener("click", async () => {
     const familyId = appState.summary?.family?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
     const famKey = document.getElementById("v2-setup-family-key")?.value?.trim() || "";
     const ownKey = document.getElementById("v2-setup-owner-key")?.value?.trim() || "";
-    if (!familyId || !famKey || !ownKey) {
-      showBanner(t("msgNeedIdAndPasskey"), "warn");
-      return;
-    }
-    try {
-      const [famDerived, ownDerived, ecdhPair] = await Promise.all([
-        deriveFamilyKeys(famKey, familyId, 600000),
-        deriveOwnerKeys(ownKey, familyId, 600000),
-        generateOwnerAsymmetricKeyPair(),
-      ]);
-      const [wrappedAdminPrivateKeyBlob, wrappedFamilyKeyForOwnerBlob] = await Promise.all([
-        wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_ecdh_priv", {
-          pkcs8B64: ecdhPair.privateKeyPkcs8B64,
-        }),
-        wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_family_key", {
-          familyKey: famKey,
-        }),
-      ]);
-      await apiFetch("/api/v1/dashboard/v2-keys", {
-        method: "POST",
-        body: JSON.stringify({
-          memberAuthProofHex: famDerived.memberAuthProofHex,
-          ownerAuthProofHex: ownDerived.ownerAuthProofHex,
-          adminPublicKeySpkiB64: ecdhPair.publicKeySpkiB64,
-          wrappedAdminPrivateKeyBlob,
-          wrappedFamilyKeyForOwnerBlob,
-          keyVersion: (appState.familyInfo?.keyVersion || 0) + 1,
-        }),
-      });
-      vaultState = {
-        ...vaultState,
-        unlocked: true,
-        familyId,
-        ...famDerived,
-        ownerUnlocked: true,
-        ownerAuthProofHex: ownDerived.ownerAuthProofHex,
-        kOwnerWrap: ownDerived.kOwnerWrap,
-        adminEcdhPrivateKey: ecdhPair.privateKey,
-      };
-      showBanner(t("msgDualKeysSaved"), "ok");
-      await loadLiveDashboard(true);
-    } catch (err) {
-      showBanner(t("msgDualKeysFail") + err.message, "danger");
-    }
+    if (!familyId || !famKey || !ownKey) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
+
+    const isRotation = Boolean(appState.summary?.v2KeysConfigured);
+    const nextVersion = (appState.familyInfo?.keyVersion || 0) + 1;
+
+    openMandatoryBackupModal({
+      familyId,
+      familyKey: famKey,
+      ownerKey: ownKey,
+      keyVersion: nextVersion,
+      onAck: async () => {
+        if (appState.isDemo) { showBanner(t("msgDualKeysSaved"), "ok"); return; }
+        await runWithDerivingState("btn-save-dual-keys", async () => {
+          try {
+            const [famDerived, ownDerived, ecdhPair] = await Promise.all([
+              deriveFamilyKeys(famKey, familyId, 600000),
+              deriveOwnerKeys(ownKey, familyId, 600000),
+              generateOwnerAsymmetricKeyPair(),
+            ]);
+            const [wrappedAdminPrivateKeyBlob, wrappedFamilyKeyForOwnerBlob] = await Promise.all([
+              wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_ecdh_priv", { pkcs8B64: ecdhPair.privateKeyPkcs8B64 }),
+              wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_family_key", { familyKey: famKey }),
+            ]);
+            const endpoint = isRotation ? "/api/v1/dashboard/keys/rotate" : "/api/v1/dashboard/v2-keys";
+            await apiFetch(endpoint, {
+              method: "POST",
+              body: JSON.stringify({
+                memberAuthProofHex: famDerived.memberAuthProofHex,
+                ownerAuthProofHex: ownDerived.ownerAuthProofHex,
+                adminPublicKeySpkiB64: ecdhPair.publicKeySpkiB64,
+                wrappedAdminPrivateKeyBlob,
+                wrappedFamilyKeyForOwnerBlob,
+                ownerEcdhPublicJwk: ecdhPair.publicKeyJwkStr,
+                keyVersion: nextVersion,
+              }),
+            });
+            vaultState = {
+              ...vaultState,
+              unlocked: true,
+              familyId,
+              ...famDerived,
+              ownerUnlocked: true,
+              ownerAuthProofHex: ownDerived.ownerAuthProofHex,
+              kOwnerWrap: ownDerived.kOwnerWrap,
+              adminEcdhPrivateKey: ecdhPair.privateKey,
+            };
+            showBanner(t("msgDualKeysSaved"), "ok");
+            await loadLiveDashboard(true);
+          } catch (err) {
+            showBanner(t("msgDualKeysFail") + err.message, "danger");
+          }
+        });
+      },
+    });
   });
+
+  document.getElementById("form-owner-transfer")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const targetAccountBlindId = document.getElementById("owner-transfer-select")?.value || "";
+    if (!targetAccountBlindId) return;
+    const who = lastMemberNameMap.get(targetAccountBlindId) || shortHex(targetAccountBlindId);
+    openConfirmModal({
+      title: t("modalTransferTitle") + " → " + who,
+      desc: t("modalTransferDesc"),
+      danger: true,
+      onConfirm: async () => {
+        if (appState.isDemo) { showBanner(t("msgOwnerTransferred"), "ok"); return; }
+        try {
+          await apiFetch("/api/v1/dashboard/owner/transfer", {
+            method: "POST",
+            body: JSON.stringify({ targetAccountBlindId }),
+          });
+          showBanner(t("msgOwnerTransferred"), "ok");
+          await loadLiveDashboard(true);
+        } catch (err) {
+          showBanner(t("msgMemberFail") + err.message, "danger");
+        }
+      },
+    });
+  });
+
+  document.getElementById("btn-revoke-all-sessions")?.addEventListener("click", () => {
+    openConfirmModal({
+      title: t("modalRevokeSessionsTitle"),
+      desc: t("modalRevokeSessionsDesc"),
+      danger: true,
+      onConfirm: async () => {
+        if (appState.isDemo) { showBanner(t("msgSessionsRevoked"), "ok"); return; }
+        try {
+          await apiFetch("/api/v1/dashboard/sessions/revoke-all", { method: "POST", body: "{}" });
+          showBanner(t("msgSessionsRevoked"), "ok");
+          await loadLiveDashboard(true);
+        } catch (err) {
+          showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+        }
+      },
+    });
+  });
+
+  document.getElementById("btn-register-member-ecdh")?.addEventListener("click", handleRegisterMemberEcdh);
 
   document.getElementById("btn-lock-vault")?.addEventListener("click", async () => {
     vaultState = {
-      unlocked: false,
-      familyId: "",
-      kBlind: null,
-      kE2ee: null,
-      kSess: null,
-      kChatBase: null,
-      memberAuthProofHex: "",
-      ownerUnlocked: false,
-      ownerAuthProofHex: "",
-      kOwnerWrap: null,
-      adminEcdhPrivateKey: null,
+      unlocked: false, familyId: "", kBlind: null, kE2ee: null, kSess: null, kChatBase: null,
+      memberAuthProofHex: "", ownerUnlocked: false, ownerAuthProofHex: "", kOwnerWrap: null,
+      adminEcdhPrivateKey: null, memberEcdhPrivateKey: null, memberEcdhPublicJwk: "",
     };
     appState.keyringExpanded = null;
+    appState.chatRoomKeyCache.clear();
     const passInput = document.getElementById("input-passkey");
     if (passInput) passInput.value = "";
     showBanner(t("msgVaultLocked"), "ok");
@@ -7058,21 +12126,23 @@ function wireEvents() {
     e.preventDefault();
     const familyId = document.getElementById("input-family-id")?.value?.trim() || "";
     const passkey = document.getElementById("input-passkey")?.value?.trim() || "";
-    if (!familyId || !passkey) {
-      showBanner(t("msgNeedIdAndPasskey"), "warn");
-      return;
-    }
-    const keys = await deriveFamilyKeys(passkey, familyId, 600000);
-    vaultState = { ...vaultState, unlocked: true, familyId: familyId.toLowerCase(), ...keys };
-    appState.keyringExpanded = null;
-    showBanner(t("msgVaultUnlocked"), "ok");
-    await renderAll();
+    if (!familyId || !passkey) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
+    await runWithDerivingState("btn-unlock-vault", async () => {
+      const keys = await deriveFamilyKeys(passkey, familyId, 600000);
+      vaultState = { ...vaultState, unlocked: true, familyId: familyId.toLowerCase(), ...keys };
+      appState.keyringExpanded = null;
+      await decryptFamilyLedgerBlobs(familyId.toLowerCase());
+      await redeemStashedHandoffIfPresent();
+      showBanner(t("msgVaultUnlocked"), "ok");
+      await renderAll();
+    });
   });
 
   document.getElementById("form-seat-claim")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const accountBlindId = document.getElementById("claim-seat-select")?.value || "";
     const memberPin = document.getElementById("claim-seat-pin")?.value?.trim() || "";
+    if (!/^\\d{6}$/.test(memberPin)) { showBanner(t("msgPinInvalid"), "warn"); return; }
     try {
       const res = await apiFetch("/api/v1/dashboard/seat-claim", {
         method: "POST",
@@ -7084,88 +12154,202 @@ function wireEvents() {
         await loadLiveDashboard();
       }
     } catch (err) {
+      if (err.status === 429 && err.data?.retryAfterSec) {
+        appState.pinLockoutUntilMs = Date.now() + Number(err.data.retryAfterSec) * 1000;
+        tickLiveTimers();
+      }
       showBanner(t("msgSeatClaimFail") + err.message, "danger");
     }
   });
 
+  // First-Run Bootstrap with Mandatory Backup Modal (\`U20\`)
   document.getElementById("form-bootstrap")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const familyId = document.getElementById("input-family-id")?.value?.trim() || crypto.randomUUID();
+    const familyId = (document.getElementById("input-family-id")?.value?.trim() || crypto.randomUUID()).toLowerCase();
     const passkey = document.getElementById("input-passkey")?.value?.trim() || generateFamilyPasskey();
     const adminEmail = document.getElementById("boot-admin-email")?.value?.trim() || "";
     const nickname = document.getElementById("boot-admin-nickname")?.value?.trim() || "Admin";
-    const privacyMode = document.getElementById("boot-privacy-mode")?.value || "e2ee_strict";
-    const keys = await deriveFamilyKeys(passkey, familyId, 600000);
-    vaultState = { ...vaultState, unlocked: true, familyId: familyId.toLowerCase(), ...keys };
-    const adminAccountBlindId = await computeAccountBlindId(keys.kBlind, adminEmail);
-    const e2eeProfileBlob = await encryptE2eeObject(
-      keys.kE2ee,
-      AAD_BUILDERS.memberProfile(familyId, adminAccountBlindId),
-      { nickname },
-    );
-    try {
-      await apiFetch("/api/v1/dashboard/bootstrap", {
-        method: "POST",
-        body: JSON.stringify({ familyId, adminAccountBlindId, privacyMode, e2eeProfileBlob }),
-      });
-      appState.keyringExpanded = null;
-      showBanner(t("msgBootstrapOk"), "ok");
-      await loadLiveDashboard();
-    } catch (err) {
-      showBanner(t("msgBootstrapFail") + err.message, "danger");
-    }
+    const familyName = document.getElementById("boot-family-name")?.value?.trim() || "";
+    const privacyMode = "e2ee_strict";
+
+    await runWithDerivingState("btn-submit-bootstrap", async () => {
+      const keys = await deriveFamilyKeys(passkey, familyId, 600000);
+      vaultState = { ...vaultState, unlocked: true, familyId, ...keys };
+      const adminAccountBlindId = await computeAccountBlindId(keys.kBlind, adminEmail);
+      const e2eeProfileBlob = await encryptE2eeObject(
+        keys.kE2ee,
+        AAD_BUILDERS.memberProfile(familyId, adminAccountBlindId),
+        { nickname },
+      );
+      try {
+        await apiFetch("/api/v1/dashboard/bootstrap", {
+          method: "POST",
+          body: JSON.stringify({ familyId, adminAccountBlindId, privacyMode, e2eeProfileBlob }),
+        });
+        if (familyName) {
+          const e2eeFamilyNameBlob = await encryptE2eeObject(keys.kE2ee, AAD_BUILDERS.familyName(familyId), { name: familyName });
+          await apiFetch("/api/v1/dashboard/family-ledger", {
+            method: "PUT",
+            body: JSON.stringify({ e2eeFamilyNameBlob }),
+          }).catch(() => {});
+        }
+        appState.keyringExpanded = null;
+        showBanner(t("msgBootstrapOk"), "ok");
+        openMandatoryBackupModal({
+          familyId,
+          familyKey: passkey,
+          keyVersion: 1,
+          onAck: async () => { await loadLiveDashboard(); },
+        });
+      } catch (err) {
+        showBanner(t("msgBootstrapFail") + err.message, "danger");
+      }
+    });
+  });
+
+  // Slot Queue Form
+  document.getElementById("btn-toggle-slot-form")?.addEventListener("click", () => {
+    document.getElementById("form-slot-reserve")?.classList.toggle("is-hidden");
+  });
+  document.getElementById("form-slot-reserve")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const bucketId = document.getElementById("slot-bucket-select")?.value || "3p-5h";
+    const workloadKind = document.getElementById("slot-workload-select")?.value || "heavy_swarm";
+    const durationMinutes = Number(document.getElementById("slot-duration-select")?.value || 30);
+    await handleSlotQueueAction({ op: "reserve", bucketId, workloadKind, durationMinutes });
+    document.getElementById("form-slot-reserve")?.classList.add("is-hidden");
+  });
+  document.getElementById("btn-slot-request-grace")?.addEventListener("click", async () => {
+    const activeLease = (appState.summary?.liveState?.activeLeases || [])[0];
+    await handleSlotQueueAction({
+      op: "request_grace",
+      ...(activeLease?.leaseId ? { targetLeaseId: activeLease.leaseId } : {}),
+      graceSeconds: 120,
+    });
+  });
+
+  // Enrollment Codes + One-Click Join String + Pure Inline SVG QR (\`U32\`)
+  document.getElementById("enroll-api-endpoint")?.addEventListener("input", (e) => {
+    const val = e.currentTarget.value.trim();
+    try { localStorage.setItem(ENROLL_API_HOST_STORAGE_KEY, val); } catch { /* ignore */ }
+    refreshJoinUriAndQr(appState.summary?.family?.familyId || vaultState.familyId);
   });
 
   document.getElementById("btn-issue-enroll")?.addEventListener("click", async () => {
     const outBox = document.getElementById("enroll-output");
     const codeEl = document.getElementById("enroll-code-text");
     const expEl = document.getElementById("enroll-expiry-text");
-    if (appState.isDemo) {
-      const bytes = new Uint8Array(32);
-      crypto.getRandomValues(bytes);
-      if (codeEl) codeEl.textContent = "agy-enroll-v1-" + bytesToBase64Url(bytes);
-      if (expEl) expEl.textContent = t("enrollDemoExpiry");
+    const batchHost = document.getElementById("enroll-batch-list");
+    const ttlSeconds = Number(document.getElementById("enroll-ttl-select")?.value || 900);
+    const count = Number(document.getElementById("enroll-count-select")?.value || 1);
+    const boundAccountBlindId = document.getElementById("enroll-bound-seat-select")?.value || "";
+
+    const renderIssued = (codes) => {
+      const first = codes[0];
+      if (codeEl) codeEl.textContent = first.enrollmentCode;
+      if (expEl) {
+        expEl.setAttribute("data-enroll-expires-ms", String(first.expiresAtMs));
+        expEl.textContent = t("enrollCountdownPrefix") + formatDurationShort(Math.max(0, first.expiresAtMs - Date.now()));
+      }
+      if (batchHost) {
+        clearChildren(batchHost);
+        if (codes.length > 1) {
+          batchHost.classList.remove("is-hidden");
+          codes.forEach((c, i) => {
+            const row = el("div", "enroll-code-row");
+            row.appendChild(el("code", "mono-code", "#" + (i + 1) + " " + c.enrollmentCode));
+            const cp = el("button", "btn btn--ghost btn--sm", t("btnCopyShort"));
+            cp.type = "button";
+            cp.addEventListener("click", async () => {
+              if (await copyTextSafe(c.enrollmentCode)) showBanner(t("msgEnrollCopied"), "ok");
+            });
+            row.appendChild(cp);
+            batchHost.appendChild(row);
+          });
+        } else {
+          batchHost.classList.add("is-hidden");
+        }
+      }
       outBox?.classList.remove("is-hidden");
+      refreshJoinUriAndQr(appState.summary?.family?.familyId || vaultState.familyId);
+    };
+
+    if (appState.isDemo) {
+      const nowMs = Date.now();
+      const codes = [];
+      for (let i = 0; i < count; i++) {
+        const bytes = new Uint8Array(24);
+        crypto.getRandomValues(bytes);
+        codes.push({ enrollmentCode: "agy-enroll-v1-" + bytesToBase64Url(bytes), codeHash: bytesToHex(bytes).padEnd(64, "0"), expiresAtMs: nowMs + ttlSeconds * 1000 });
+      }
+      renderIssued(codes);
       return;
     }
+
     try {
-      const res = await apiFetch("/api/v1/dashboard/enroll-code", { method: "POST", body: "{}" });
-      if (codeEl) codeEl.textContent = res.enrollmentCode;
-      if (expEl) expEl.textContent = t("enrollLiveExpiryPrefix") + formatRelativeMs(res.expiresAtMs) + t("enrollLiveExpirySuffix");
-      outBox?.classList.remove("is-hidden");
+      const body = { ttlSeconds, count };
+      if (boundAccountBlindId) body.boundAccountBlindId = boundAccountBlindId;
+      const res = await apiFetch("/api/v1/dashboard/enroll-code", { method: "POST", body: JSON.stringify(body) });
+      const codes = Array.isArray(res.codes) && res.codes.length > 0 ? res.codes : [res];
+      renderIssued(codes);
+      const listRes = await apiFetch("/api/v1/dashboard/enrollment-codes").catch(() => null);
+      if (listRes?.codes) {
+        appState.enrollmentCodes = listRes.codes;
+        renderEnrollmentPanel(appState.summary?.family?.familyId, lastMemberNameMap);
+      }
     } catch (err) {
       showBanner(t("msgEnrollFail") + err.message, "danger");
     }
   });
 
   document.getElementById("btn-copy-enroll")?.addEventListener("click", async () => {
-    const text = document.getElementById("enroll-code-text")?.textContent || "";
-    if (text && navigator.clipboard) {
-      await navigator.clipboard.writeText(text);
-      showBanner(t("msgEnrollCopied"), "ok");
+    const text = document.getElementById("enroll-code-text")?.textContent?.trim() || "";
+    if (await copyTextSafe(text)) showBanner(t("msgEnrollCopied"), "ok");
+  });
+  document.getElementById("btn-copy-join-uri")?.addEventListener("click", async () => {
+    const text = document.getElementById("enroll-join-uri")?.textContent?.trim() || "";
+    if (await copyTextSafe(text)) showBanner(t("msgJoinUriCopied"), "ok");
+  });
+
+  // Voting Rules & Grant Request Form
+  document.getElementById("btn-toggle-voting-settings")?.addEventListener("click", () => {
+    document.getElementById("form-voting-settings")?.classList.toggle("is-hidden");
+  });
+  document.getElementById("form-voting-settings")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const votingQuorumMode = document.getElementById("voting-quorum-mode")?.value || "all";
+    const votingTtlMinutes = Number(document.getElementById("voting-ttl-minutes")?.value || 30);
+    if (appState.isDemo) {
+      appState.votingSettings = { votingQuorumMode, votingTtlMinutes };
+      document.getElementById("form-voting-settings")?.classList.add("is-hidden");
+      showBanner(t("msgVotingSettingsSaved"), "ok");
+      return;
+    }
+    try {
+      await apiFetch("/api/v1/dashboard/voting-settings", {
+        method: "PUT",
+        body: JSON.stringify({ votingQuorumMode, votingTtlMinutes }),
+      });
+      appState.votingSettings = { votingQuorumMode, votingTtlMinutes };
+      document.getElementById("form-voting-settings")?.classList.add("is-hidden");
+      showBanner(t("msgVotingSettingsSaved"), "ok");
+    } catch (err) {
+      showBanner(t("msgGrantFail") + err.message, "danger");
     }
   });
 
   document.getElementById("btn-open-grant-form")?.addEventListener("click", () => {
     document.getElementById("form-request-grant")?.classList.toggle("is-hidden");
-    const blindIn = document.getElementById("grant-blind-id");
-    if (blindIn && !blindIn.value && appState.summary?.viewer?.accountBlindId) {
-      blindIn.value = appState.summary.viewer.accountBlindId;
-    }
     const bucketSel = document.getElementById("grant-bucket-id");
     syncGrantResetFieldFromBucket(bucketSel?.value || "3p-5h");
   });
-
   document.getElementById("grant-bucket-id")?.addEventListener("change", (e) => {
     syncGrantResetFieldFromBucket(e.currentTarget.value || "3p-5h");
   });
-
   document.getElementById("grant-reset-ms")?.addEventListener("input", (e) => {
     const val = Number(e.currentTarget.value || 0);
     const display = document.getElementById("grant-reset-display");
-    if (display && val > 0) {
-      display.textContent = formatResetCombined(val, Date.now());
-    }
+    if (display && val > 0) display.textContent = formatResetCombined(val, Date.now());
   });
 
   document.getElementById("form-request-grant")?.addEventListener("submit", async (e) => {
@@ -7189,18 +12373,10 @@ function wireEvents() {
     if (appState.isDemo) {
       const authCnt = (appState.membersData?.members || []).filter((m) => m.accessPolicy === "authorized").length || 5;
       appState.grants.unshift({
-        grantId,
-        accountBlindId,
-        bucketId,
-        windowResetAtMs,
-        extraPpm,
-        status: "pending",
-        e2eeReasonBlob,
-        approveCount: 1,
-        rejectCount: 0,
-        requiredApprovals: Math.floor(authCnt / 2) + 1,
-        eligibleVoterCount: authCnt,
-        createdAtMs: Date.now(),
+        grantId, accountBlindId, bucketId, windowResetAtMs, extraPpm, status: "pending", e2eeReasonBlob,
+        approveCount: 1, rejectCount: 0, requiredApprovals: Math.floor(authCnt / 2) + 1, eligibleVoterCount: authCnt,
+        quorumMode: appState.votingSettings.votingQuorumMode, myVote: "approve",
+        expiresAtMs: Date.now() + appState.votingSettings.votingTtlMinutes * 60_000, createdAtMs: Date.now(),
       });
       const reasonEl = document.getElementById("grant-reason-note");
       if (reasonEl) reasonEl.value = "";
@@ -7212,15 +12388,12 @@ function wireEvents() {
       await apiFetch("/api/v1/dashboard/grants", {
         method: "POST",
         body: JSON.stringify({
-          op: "request",
-          grantId,
-          accountBlindId,
-          bucketId,
-          windowResetAtMs,
-          extraPpm,
+          op: "request", grantId, accountBlindId, bucketId, windowResetAtMs, extraPpm,
           ...(e2eeReasonBlob ? { e2eeReasonBlob } : {}),
         }),
       });
+      const reasonEl = document.getElementById("grant-reason-note");
+      if (reasonEl) reasonEl.value = "";
       document.getElementById("form-request-grant")?.classList.add("is-hidden");
       await loadLiveDashboard(true);
     } catch (err) {
@@ -7228,65 +12401,92 @@ function wireEvents() {
     }
   });
 
-  // 6-Person E2EE Group Chat wiring
+  // 6-Person E2EE Group Chat (\`B-06\` + \`B-03\` + \`U10\`: timeScope "0", real keyVersion, draft preserved on fail, single-room refresh, live 1000-char counter)
+  const updateChatCharCounter = () => {
+    const inp = document.getElementById("chat-msg-input");
+    const cnt = document.getElementById("chat-char-counter");
+    if (!inp || !cnt) return;
+    const len = inp.value.length;
+    cnt.textContent = len + "/" + CHAT_MAX_CHARS;
+    cnt.classList.toggle("chat-char-counter--warn", len >= 900);
+  };
+  document.getElementById("chat-msg-input")?.addEventListener("input", updateChatCharCounter);
+
   document.getElementById("btn-toggle-new-room")?.addEventListener("click", () => {
     document.getElementById("form-new-chat-room")?.classList.toggle("is-hidden");
+  });
+  document.getElementById("btn-toggle-room-members")?.addEventListener("click", () => {
+    document.getElementById("chat-room-members-panel")?.classList.toggle("is-hidden");
+  });
+  document.getElementById("btn-chat-add-member")?.addEventListener("click", async () => {
+    const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === appState.activeChatRoomId);
+    const memberId = document.getElementById("chat-add-member-select")?.value || "";
+    if (!activeRoom || !memberId) return;
+    await handleUpdateChatRoomMember(activeRoom, "add", memberId);
   });
 
   document.getElementById("form-new-chat-room")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const roomName = document.getElementById("chat-new-room-name")?.value?.trim() || "";
-    const checked = Array.from(document.querySelectorAll(".chat-member-cb:checked")).map(
-      (n) => n.value,
-    );
-    if (checked.length > 6) {
-      showBanner(t("msgChatLimitMax6"), "warn");
-      return;
-    }
-    const familyId = appState.summary?.family?.familyId || vaultState.familyId;
-    if (!vaultState.unlocked || !roomName) {
-      showBanner(t("msgNeedIdAndPasskey"), "warn");
-      return;
-    }
-    const roomId = crypto.randomUUID();
+    if (!roomName) { showBanner(t("chatErrEmptyName"), "warn"); return; }
+    if (!vaultState.unlocked) { showBanner(t("chatErrLocked"), "warn"); return; }
+    const checked = Array.from(document.querySelectorAll(".chat-member-cb:checked")).map((n) => n.value);
     const myBlind = appState.summary?.viewer?.accountBlindId || checked[0] || "";
     const memberIds = Array.from(new Set([myBlind, ...checked].filter(Boolean)));
-    if (memberIds.length > 6) {
-      showBanner(t("msgChatLimitMax6"), "warn");
-      return;
-    }
+    if (memberIds.length > 6) { showBanner(t("msgChatLimitMax6"), "warn"); return; }
+    const familyId = appState.summary?.family?.familyId || vaultState.familyId;
+    const roomId = crypto.randomUUID();
     const e2eeRoomNameBlob = await encryptE2eeObject(
       vaultState.kE2ee,
       AAD_BUILDERS.chatRoomName(familyId, roomId, 1),
       { name: roomName },
     );
+
+    // Optional per-member ECDH roomKeyWraps if every selected member has a registered ECDH public JWK
+    let roomKeyWraps;
+    const allM = appState.membersData?.members || [];
+    const pubMap = new Map(allM.filter((m) => m.memberEcdhPublicJwk).map((m) => [m.accountBlindId, m.memberEcdhPublicJwk]));
+    if (memberIds.every((id) => pubMap.has(id))) {
+      const rawKey = new Uint8Array(32);
+      crypto.getRandomValues(rawKey);
+      roomKeyWraps = await Promise.all(
+        memberIds.map(async (id) => ({
+          accountBlindId: id,
+          wrappedKeyBlob: await wrapRoomKeyForMember(rawKey, pubMap.get(id), AAD_BUILDERS.chatRoomKey(familyId, roomId, id, 1)),
+        })),
+      );
+    }
+
     if (appState.isDemo) {
       appState.chatRooms.unshift({
-        roomId,
-        e2eeRoomNameBlob,
-        creatorAccountBlindId: myBlind,
-        keyVersion: 1,
-        isDefaultFamilyRoom: false,
-        memberAccountBlindIds: memberIds,
-        createdAtMs: Date.now(),
+        roomId, e2eeRoomNameBlob, creatorAccountBlindId: myBlind, keyVersion: 1,
+        isDefaultFamilyRoom: false, memberAccountBlindIds: memberIds, createdAtMs: Date.now(),
       });
       appState.activeChatRoomId = roomId;
       const nameInput = document.getElementById("chat-new-room-name");
       if (nameInput) nameInput.value = "";
       document.getElementById("form-new-chat-room")?.classList.add("is-hidden");
       showBanner(t("msgChatRoomCreated"), "ok");
-      await renderAll();
+      await renderChatSection(familyId, lastMemberNameMap);
       return;
     }
     try {
       await apiFetch("/api/v1/dashboard/chat/rooms", {
         method: "POST",
-        body: JSON.stringify({ roomId, e2eeRoomNameBlob, memberAccountBlindIds: memberIds }),
+        body: JSON.stringify({
+          roomId, e2eeRoomNameBlob, memberAccountBlindIds: memberIds,
+          ...(roomKeyWraps ? { roomKeyWraps } : {}),
+        }),
       });
       appState.activeChatRoomId = roomId;
+      const nameInput = document.getElementById("chat-new-room-name");
+      if (nameInput) nameInput.value = "";
       document.getElementById("form-new-chat-room")?.classList.add("is-hidden");
       showBanner(t("msgChatRoomCreated"), "ok");
-      await loadLiveDashboard(true);
+      const res = await apiFetch("/api/v1/dashboard/chat/rooms");
+      appState.chatRooms = res.rooms || [];
+      appState.chatMessages = [];
+      await renderChatSection(familyId, lastMemberNameMap);
     } catch (err) {
       showBanner(t("msgChatFail") + err.message, "danger");
     }
@@ -7295,97 +12495,134 @@ function wireEvents() {
   const sendChatText = async (text, msgKind = "text") => {
     const familyId = appState.summary?.family?.familyId || vaultState.familyId;
     const roomId = appState.activeChatRoomId;
-    if (!roomId || !text || !vaultState.unlocked || !vaultState.kChatBase) {
-      showBanner(t("msgNeedIdAndPasskey"), "warn");
-      return;
-    }
+    if (!vaultState.unlocked || !vaultState.kChatBase) { showBanner(t("chatErrLocked"), "warn"); return false; }
+    if (!roomId) { showBanner(t("chatErrNoRoom"), "warn"); return false; }
+    if (!appState.isDemo && !appState.summary?.viewer?.accountBlindId) { showBanner(t("chatErrNeedSeatClaim"), "warn"); return false; }
+    const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === roomId);
+    const roomKey = await resolveRoomAesKey(familyId, activeRoom);
+    if (!roomKey) { showBanner(t("chatErrLocked"), "warn"); return false; }
+
+    const trimmed = String(text || "").slice(0, CHAT_MAX_CHARS);
+    if (!trimmed) return false;
     const msgId = crypto.randomUUID();
     const sentAtMs = Date.now();
-    const roomKey = await deriveChatRoomKey(vaultState.kChatBase, roomId, 1);
-    const e2eeBodyBlob = await encryptE2eeObject(
-      roomKey,
-      AAD_BUILDERS.chatMsg(familyId, roomId, msgId, sentAtMs),
-      { text },
-    );
+    // B-06 Fix: Encrypt with deterministic timeScope "0"!
+    const e2eeBodyBlob = await encryptE2eeObject(roomKey, AAD_BUILDERS.chatMsg(familyId, roomId, msgId), { text: trimmed });
+
     if (appState.isDemo) {
       appState.chatMessages.push({
-        msgId,
+        msgId, roomId, senderAccountBlindId: appState.summary?.viewer?.accountBlindId || "",
+        msgKind, e2eeBodyBlob, sentAtMs,
+      });
+      await renderChatMessages();
+      return true;
+    }
+    try {
+      const res = await apiFetch("/api/v1/dashboard/chat/messages", {
+        method: "POST",
+        body: JSON.stringify({ roomId, msgId, msgKind, e2eeBodyBlob, clientSentAtMs: sentAtMs }),
+      });
+      const created = {
+        msgId: res.msgId || msgId,
         roomId,
         senderAccountBlindId: appState.summary?.viewer?.accountBlindId || "",
         msgKind,
         e2eeBodyBlob,
-        sentAtMs,
-      });
+        sentAtMs: res.sentAtMs || sentAtMs,
+      };
+      if (!appState.chatMessages.some((m) => m.msgId === created.msgId)) {
+        appState.chatMessages.push(created);
+      }
       await renderChatMessages();
-      return;
-    }
-    try {
-      await apiFetch("/api/v1/dashboard/chat/messages", {
-        method: "POST",
-        body: JSON.stringify({ roomId, msgId, msgKind, e2eeBodyBlob }),
-      });
-      await loadLiveDashboard(true);
+      return true;
     } catch (err) {
       showBanner(t("msgChatFail") + err.message, "danger");
+      return false;
     }
   };
 
   document.getElementById("form-chat-send")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.getElementById("chat-msg-input");
+    const sendBtn = document.getElementById("btn-chat-send");
     const text = input?.value?.trim() || "";
     if (!text) return;
-    if (input) input.value = "";
-    await sendChatText(text, "text");
+    if (sendBtn) sendBtn.disabled = true;
+    try {
+      const ok = await sendChatText(text, "text");
+      // Clear draft ONLY when send succeeded!
+      if (ok && input) {
+        input.value = "";
+        updateChatCharCounter();
+      }
+    } finally {
+      if (sendBtn) sendBtn.disabled = false;
+    }
   });
 
   document.getElementById("btn-chat-share-quota")?.addEventListener("click", async () => {
-    const r = appState.summary?.liveState?.reconciliation?.[0];
-    const snap = r
-      ? t("chatQuotaCardPrefix") +
-        formatBucketFullLabel(r.bucketId) +
-        " · " +
-        t("usedPrefix") +
-        Number(r.officialUsedPct || 0).toFixed(1) +
-        "% (" +
-        t("reconGapLbl") +
-        " " +
-        Number(r.unattributedGapPct || 0).toFixed(1) +
-        "%)"
-      : t("chatQuotaCardPrefix") + "Antigravity";
-    await sendChatText(snap, "quota_card");
+    await sendChatText(buildZeroPiiStatusCardText(appState.locale), "quota_card");
   });
 
+  // Member 4-Bucket Form Wiring
   document.getElementById("btn-toggle-add-member")?.addEventListener("click", () => {
-    document.getElementById("form-add-member")?.classList.toggle("is-hidden");
+    const form = document.getElementById("form-add-member");
+    if (!form) return;
+    const willOpen = form.classList.contains("is-hidden");
+    if (willOpen) resetMemberFormDrawer();
+    form.classList.toggle("is-hidden");
   });
-
+  document.getElementById("btn-cancel-member-edit")?.addEventListener("click", () => {
+    resetMemberFormDrawer();
+    document.getElementById("form-add-member")?.classList.add("is-hidden");
+  });
   document.getElementById("member-email-local")?.addEventListener("input", async (e) => {
     const email = e.currentTarget.value.trim();
     const blindInput = document.getElementById("member-blind-id");
-    if (email && vaultState.unlocked && blindInput) {
+    if (email && vaultState.unlocked && blindInput && !blindInput.readOnly) {
       blindInput.value = await computeAccountBlindId(vaultState.kBlind, email);
+      update4BucketPolicySums();
     }
+  });
+  [
+    "member-access-policy", "member-alloc-pct", "member-burst-pct",
+    "member-alloc-3p-weekly", "member-burst-3p-weekly",
+    "member-alloc-gemini-5h", "member-burst-gemini-5h",
+    "member-alloc-gemini-weekly", "member-burst-gemini-weekly",
+  ].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", update4BucketPolicySums);
+    document.getElementById(id)?.addEventListener("change", update4BucketPolicySums);
   });
 
   document.getElementById("form-add-member")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const email = document.getElementById("member-email-local")?.value?.trim() || "";
-    let accountBlindId = document.getElementById("member-blind-id")?.value?.trim() || "";
+    let accountBlindId = document.getElementById("member-blind-id")?.value?.trim().toLowerCase() || "";
     if (!accountBlindId && email && vaultState.unlocked) {
       accountBlindId = await computeAccountBlindId(vaultState.kBlind, email);
     }
-    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
-      showBanner(t("msgNeedValidBlindId"), "warn");
-      return;
-    }
+    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) { showBanner(t("msgNeedValidBlindId"), "warn"); return; }
+
     const nickname = document.getElementById("member-nickname")?.value?.trim() || "";
     const accessPolicy = document.getElementById("member-access-policy")?.value || "authorized";
     const role = document.getElementById("member-role")?.value || "member";
-    const allocPct = Number(document.getElementById("member-alloc-pct")?.value || 25);
-    const burstPct = Number(document.getElementById("member-burst-pct")?.value || 50);
-    const allocatedPpm = accessPolicy === "restricted" ? 0 : Math.round(allocPct * 10_000);
-    const burstMaxPpm = accessPolicy === "restricted" ? 0 : Math.round(burstPct * 10_000);
+    const status = document.getElementById("member-status")?.value || "active";
+    const expDateStr = document.getElementById("member-expires-date")?.value?.trim() || "";
+    const expiresAtMs = expDateStr ? Date.parse(expDateStr + "T23:59:59Z") : null;
+
+    const readPair = (fId, bId) => {
+      if (accessPolicy === "restricted") return { allocatedPpm: 0, burstMaxPpm: 0 };
+      const f = Math.max(0, Math.min(100, Number(document.getElementById(fId)?.value || 0)));
+      const b = Math.max(f, Math.min(100, Number(document.getElementById(bId)?.value || 0)));
+      return { allocatedPpm: Math.round(f * 10_000), burstMaxPpm: Math.round(b * 10_000) };
+    };
+    const policies = [
+      { accountBlindId, bucketId: "3p-5h", ...readPair("member-alloc-pct", "member-burst-pct"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
+      { accountBlindId, bucketId: "3p-weekly", ...readPair("member-alloc-3p-weekly", "member-burst-3p-weekly"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
+      { accountBlindId, bucketId: "gemini-5h", ...readPair("member-alloc-gemini-5h", "member-burst-gemini-5h"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
+      { accountBlindId, bucketId: "gemini-weekly", ...readPair("member-alloc-gemini-weekly", "member-burst-gemini-weekly"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
+    ];
+
     const familyId = appState.summary?.family?.familyId || vaultState.familyId;
     let e2eeProfileBlob;
     if (nickname && vaultState.unlocked && vaultState.familyId === familyId) {
@@ -7395,60 +12632,257 @@ function wireEvents() {
         { nickname },
       );
     }
+
+    if (appState.isDemo) {
+      const existing = appState.membersData?.members?.find((m) => m.accountBlindId === accountBlindId);
+      if (existing) {
+        existing.role = role; existing.accessPolicy = accessPolicy; existing.status = status; existing.expiresAtMs = expiresAtMs;
+        if (e2eeProfileBlob) existing.e2eeProfileBlob = e2eeProfileBlob;
+        existing.policies = accessPolicy === "restricted" ? [] : policies;
+      } else {
+        appState.membersData?.members?.push({
+          accountBlindId, role, accessPolicy, status, expiresAtMs, pluginInstalled: false, activeStatus: "not_installed",
+          hasPin: false, e2eeProfileBlob, policies: accessPolicy === "restricted" ? [] : policies, todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 },
+        });
+      }
+      resetMemberFormDrawer();
+      document.getElementById("form-add-member")?.classList.add("is-hidden");
+      showBanner(t("msgPolicyDemoOk"), "ok");
+      await renderAll();
+      return;
+    }
+
     try {
       await apiFetch("/api/v1/dashboard/members", {
         method: "POST",
         body: JSON.stringify({
-          accountBlindId,
-          role,
-          accessPolicy,
+          accountBlindId, role, accessPolicy, status, expiresAtMs,
           ...(e2eeProfileBlob ? { e2eeProfileBlob } : {}),
         }),
       });
-      await apiFetch("/api/v1/dashboard/policies", {
-        method: "POST",
-        body: JSON.stringify({
-          policies: [
-            {
-              accountBlindId,
-              bucketId: "3p-5h",
-              allocatedPpm,
-              burstMaxPpm,
-              elasticFreezeFloorPpm: 200_000,
-              hardBlockEnabled: true,
-            },
-          ],
-        }),
-      });
+      await apiFetch("/api/v1/dashboard/policies", { method: "PUT", body: JSON.stringify({ policies }) });
+      resetMemberFormDrawer();
       document.getElementById("form-add-member")?.classList.add("is-hidden");
+      showBanner(t("msgPolicyLiveOk"), "ok");
       await loadLiveDashboard(true);
     } catch (err) {
       showBanner(t("msgMemberFail") + err.message, "danger");
     }
   });
 
-  document.getElementById("btn-load-events")?.addEventListener("click", async () => {
+  // Governance: Ledger, Covenant, Family Name & Soft-Diplomacy
+  document.getElementById("btn-edit-family-name")?.addEventListener("click", openFamilyNameModal);
+  document.getElementById("btn-save-ledger-all")?.addEventListener("click", () => saveFamilyLedgerAll());
+  document.querySelectorAll("[data-renewal-days]").forEach((btn) => {
+    btn.addEventListener("click", () => handleNotifyRenewal(Number(btn.getAttribute("data-renewal-days") || 3)));
+  });
+
+  document.getElementById("btn-toggle-covenant-edit")?.addEventListener("click", () => {
+    const form = document.getElementById("form-covenant-edit");
+    if (!form) return;
+    const willShow = form.classList.contains("is-hidden");
+    if (willShow) {
+      const cov = appState.decryptedCovenant || defaultCovenantObject(appState.locale);
+      const rIn = document.getElementById("covenant-rules-input");
+      const oSel = document.getElementById("covenant-overage-select");
+      const qIn = document.getElementById("covenant-quiet-input");
+      if (rIn) rIn.value = (cov.rules || []).join("\\n");
+      if (oSel) oSel.value = cov.suggestedOverageSetting || "never";
+      if (qIn) qIn.value = cov.quietHoursNote || "";
+    }
+    form.classList.toggle("is-hidden");
+  });
+
+  document.getElementById("form-covenant-edit")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const rawRules = document.getElementById("covenant-rules-input")?.value || "";
+    const rules = rawRules.split(/\\r?\\n/).map((s) => s.trim()).filter(Boolean);
+    const suggestedOverageSetting = document.getElementById("covenant-overage-select")?.value || "never";
+    const quietHoursNote = document.getElementById("covenant-quiet-input")?.value?.trim() || "";
+    await saveFamilyLedgerAll({
+      overrideCovenant: { version: 1, updatedAtMs: Date.now(), rules, suggestedOverageSetting, quietHoursNote },
+    });
+    document.getElementById("form-covenant-edit")?.classList.add("is-hidden");
+  });
+
+  document.getElementById("diplomacy-scenario-select")?.addEventListener("change", syncSoftDiplomacyPreview);
+  document.getElementById("btn-diplomacy-copy")?.addEventListener("click", async () => {
+    const text = document.getElementById("diplomacy-preview")?.value || "";
+    if (await copyTextSafe(text)) showBanner(t("msgDiplomacyCopied"), "ok");
+  });
+  document.getElementById("btn-diplomacy-send-chat")?.addEventListener("click", async () => {
+    const text = document.getElementById("diplomacy-preview")?.value?.trim() || "";
+    if (!text) return;
+    if (await sendChatText(text, "text")) showBanner(t("msgCopiedGeneric"), "ok");
+  });
+
+  // Zero-PII Webhooks (Generic + Telegram ONLY) & Browser DND
+  document.getElementById("btn-toggle-wh-form")?.addEventListener("click", () => {
+    document.getElementById("form-webhook")?.classList.toggle("is-hidden");
+  });
+  document.getElementById("btn-cancel-wh-edit")?.addEventListener("click", () => {
+    document.getElementById("form-webhook")?.classList.add("is-hidden");
+  });
+  document.getElementById("form-webhook")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const channelType = document.getElementById("wh-channel-type")?.value === "telegram" ? "telegram" : "generic";
+    const label = document.getElementById("wh-label")?.value?.trim() || "";
+    const targetUrl = document.getElementById("wh-target-url")?.value?.trim() || "";
+    const secretToken = document.getElementById("wh-secret-token")?.value?.trim() || "";
+    const cooldownSec = Math.max(30, Math.min(86400, Number(document.getElementById("wh-cooldown-sec")?.value || 300)));
+    const events = Array.from(document.querySelectorAll(".wh-ev-cb:checked")).map((cb) => cb.value);
+    if (!label || !targetUrl || events.length === 0) return;
+
     if (appState.isDemo) {
-      appState.eventsLoaded = true;
-      appState.events = appState.demoEvents || [];
-      await renderAll();
+      appState.webhooks.unshift({
+        webhookId: crypto.randomUUID(), channelType, label, targetUrl, hasSecret: Boolean(secretToken),
+        events, enabled: true, cooldownSec, lastStatusCode: 200,
+      });
+      document.getElementById("form-webhook")?.classList.add("is-hidden");
+      showBanner(t("msgWebhookSaved"), "ok");
+      renderNotificationsModule(true);
       return;
     }
     try {
-      const res = await apiFetch("/api/v1/dashboard/events?limit=25");
-      appState.eventsLoaded = true;
-      appState.events = res.events || [];
-      await renderAll();
+      await apiFetch("/api/v1/dashboard/webhooks", {
+        method: "POST",
+        body: JSON.stringify({
+          channelType, label, targetUrl,
+          ...(secretToken ? { secretToken } : {}),
+          events, enabled: true, cooldownSec,
+        }),
+      });
+      document.getElementById("form-webhook")?.classList.add("is-hidden");
+      ["wh-label", "wh-target-url", "wh-secret-token"].forEach((id) => {
+        const n = document.getElementById(id);
+        if (n) n.value = "";
+      });
+      showBanner(t("msgWebhookSaved"), "ok");
+      await loadLiveDashboard(true);
     } catch (err) {
-      showBanner(t("msgEventsFail") + err.message, "danger");
+      showBanner(t("msgApiStatusPrefix") + err.message, "danger");
     }
+  });
+
+  document.getElementById("btn-toggle-browser-notify")?.addEventListener("click", async () => {
+    if (typeof Notification === "undefined") return;
+    if (appState.browserNotifyEnabled && Notification.permission === "granted") {
+      appState.browserNotifyEnabled = false;
+      writeBoolPref(BROWSER_NOTIFY_STORAGE_KEY, false);
+    } else {
+      const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+      appState.browserNotifyEnabled = perm === "granted";
+      writeBoolPref(BROWSER_NOTIFY_STORAGE_KEY, appState.browserNotifyEnabled);
+    }
+    renderNotificationsModule(appState.isDemo || appState.summary?.viewer?.role === "admin");
+  });
+
+  const saveDndFromDom = () => {
+    appState.dndPrefs.enabled = Boolean(document.getElementById("dnd-enabled")?.checked);
+    appState.dndPrefs.start = document.getElementById("dnd-start")?.value || "23:00";
+    appState.dndPrefs.end = document.getElementById("dnd-end")?.value || "08:00";
+    writeDndPrefs(appState.dndPrefs);
+    renderNotificationsModule(appState.isDemo || appState.summary?.viewer?.role === "admin");
+  };
+  document.getElementById("dnd-enabled")?.addEventListener("change", saveDndFromDom);
+  document.getElementById("dnd-start")?.addEventListener("change", saveDndFromDom);
+  document.getElementById("dnd-end")?.addEventListener("change", saveDndFromDom);
+  document.getElementById("btn-focus-mute-1h")?.addEventListener("click", () => {
+    const nowMs = Date.now();
+    appState.dndPrefs.focusMuteUntilMs = appState.dndPrefs.focusMuteUntilMs > nowMs ? 0 : nowMs + 3_600_000;
+    writeDndPrefs(appState.dndPrefs);
+    renderNotificationsModule(appState.isDemo || appState.summary?.viewer?.role === "admin");
+  });
+
+  // Owner Events Pagination, Filters & Export (\`U30\`, \`B-26\`)
+  const queryEventsFirstPage = async () => {
+    appState.eventsPageStack = [];
+    appState.eventsCurrentCursor = null;
+    await loadEventsPage(null);
+  };
+  document.getElementById("btn-load-events")?.addEventListener("click", queryEventsFirstPage);
+  ["ev-filter-member", "ev-filter-bucket", "ev-filter-from", "ev-filter-to"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => {
+      if (appState.eventsLoaded) queryEventsFirstPage();
+    });
+  });
+  document.getElementById("btn-events-next")?.addEventListener("click", async () => {
+    if (!appState.eventsNextCursor) return;
+    appState.eventsPageStack.push(appState.eventsCurrentCursor);
+    appState.eventsCurrentCursor = appState.eventsNextCursor;
+    await loadEventsPage(appState.eventsCurrentCursor);
+  });
+  document.getElementById("btn-events-prev")?.addEventListener("click", async () => {
+    if (appState.eventsPageStack.length === 0) return;
+    appState.eventsCurrentCursor = appState.eventsPageStack.pop() ?? null;
+    await loadEventsPage(appState.eventsCurrentCursor);
+  });
+  document.getElementById("btn-export-events-csv")?.addEventListener("click", () => exportDecryptedEvents("csv"));
+  document.getElementById("btn-export-events-json")?.addEventListener("click", () => exportDecryptedEvents("json"));
+
+  // Dynamic Price Catalog & Audit Log Pagination
+  document.getElementById("btn-toggle-price-edit")?.addEventListener("click", () => {
+    document.getElementById("form-price-entry")?.classList.toggle("is-hidden");
+  });
+  document.getElementById("form-price-entry")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const entry = {
+      modelPattern: document.getElementById("price-model-pattern")?.value?.trim().toLowerCase() || "",
+      bucketGroup: document.getElementById("price-bucket-group")?.value || "3p",
+      inputPerM: Number(document.getElementById("price-in-per-m")?.value || 0),
+      outputPerM: Number(document.getElementById("price-out-per-m")?.value || 0),
+      cacheReadPerM: Number(document.getElementById("price-cr-per-m")?.value || 0),
+      cacheWritePerM: Number(document.getElementById("price-cw-per-m")?.value || 0),
+    };
+    if (!entry.modelPattern) return;
+    if (appState.isDemo) {
+      appState.priceCatalog.priceCatalogVersion += 1;
+      appState.priceCatalog.entries = [
+        entry,
+        ...(appState.priceCatalog.entries || []).filter((x) => x.modelPattern !== entry.modelPattern),
+      ];
+      document.getElementById("form-price-entry")?.classList.add("is-hidden");
+      showBanner(t("msgPriceSaved"), "ok");
+      renderOwnerOpsPanels(lastMemberNameMap);
+      return;
+    }
+    try {
+      const res = await apiFetch("/api/v1/dashboard/price-catalog", {
+        method: "PUT",
+        body: JSON.stringify({ entries: [entry] }),
+      });
+      document.getElementById("form-price-entry")?.classList.add("is-hidden");
+      if (res.priceCatalogVersion) appState.priceCatalog.priceCatalogVersion = res.priceCatalogVersion;
+      showBanner(t("msgPriceSaved"), "ok");
+      await loadLiveDashboard(true);
+    } catch (err) {
+      showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+    }
+  });
+
+  document.getElementById("btn-load-audit")?.addEventListener("click", async () => {
+    appState.auditPageStack = [];
+    appState.auditCurrentCursor = null;
+    await loadAuditPage(null);
+  });
+  document.getElementById("btn-audit-next")?.addEventListener("click", async () => {
+    if (!appState.auditNextCursor) return;
+    appState.auditPageStack.push(appState.auditCurrentCursor);
+    appState.auditCurrentCursor = appState.auditNextCursor;
+    await loadAuditPage(appState.auditCurrentCursor);
+  });
+  document.getElementById("btn-audit-prev")?.addEventListener("click", async () => {
+    if (appState.auditPageStack.length === 0) return;
+    appState.auditCurrentCursor = appState.auditPageStack.pop() ?? null;
+    await loadAuditPage(appState.auditCurrentCursor);
   });
 }
 
 if (typeof document !== "undefined") {
+  captureHashHandoffOnBoot();
   applyInitialTheme();
   applyStaticI18nToDom();
   wireEvents();
-  loadLiveDashboard();
+  redeemStashedHandoffIfPresent().then(() => loadLiveDashboard());
 }
 `;

@@ -1,24 +1,26 @@
 #!/usr/bin/env node
 /**
- * 6-Rule Open-Source Cleanliness, Zero-PII, Domain Neutrality & Strict Plugin Gate.
+ * 6-Rule Open-Source Cleanliness, Zero-PII, Domain Neutrality & Strict Plugin Gate (v0.4.0).
  *
  * Enforces:
  *   Rule 1: No local developer Windows/macOS user paths
  *           ([A-Z]:\Users\(?!Public|Default|<) or /Users/(?!shared|<))
  *   Rule 2: No non-example email addresses
  *           (only @example.com, @example.org, @users.noreply.github.com allowed)
- *   Rule 3: No non-example deployment domains
- *           (legacy monitor domain forbidden outside audit/01; owner private TLD
- *           domains forbidden everywhere unless --allow-owner-runbook is passed,
- *           in which case they are allowed ONLY in docs/01, docs/03, audit/03, audit/04)
- *   Rule 4: No OAuth / API / JWT / private-key token literals
- *   Rule 5: No non-zero database_id UUIDs in wrangler.* and no tracked/present
- *           .db / .sqlite / real wrangler.jsonc files
- *   Rule 6: Runs %LOCALAPPDATA%\agy\bin\agy.exe plugin validate --strict (when present
- *           on Windows) and asserts exit code 0 AND zero warning symbols (⚠)
+ *   Rule 3: Domain neutrality & optional local blocklist
+ *           - Irreversible SHA-256 domain checks (zero hardcoded private fragments in source)
+ *           - Optional git-ignored `.local-ops/oss-blocklist.txt` (or `--blocklist <path>`)
+ *           - Non-placeholder `*.cloudflareaccess.com` / `*.workers.dev` URLs
+ *           - Non-example `DASHBOARD_HOST` / `AGENT_API_HOST` / `routes[].pattern` in `wrangler.*`
+ *   Rule 4: No OAuth / API / JWT / PEM / Telegram Bot token literals
+ *   Rule 5: No non-zero `database_id` UUIDs or non-zero `CF_ACCESS_AUD` in `wrangler.*`
+ *           and no tracked/unignored `.db` / `.sqlite` / real `wrangler.jsonc` files
+ *   Rule 6: Runs `agy.exe plugin validate --strict` (when present on Windows)
+ *           and asserts exit code 0 AND zero warning symbols (⚠)
  */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -61,12 +63,18 @@ const TEXT_EXTENSIONS = new Set([
 const TEXT_BASENAMES = new Set(['LICENSE', '.gitignore', '.gitattributes']);
 
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+const ZERO_AUD_64 = '0'.repeat(64);
+const DOMAIN_HASH_PREFIX = 'agy-oss-domain-v1:';
 
-// Dynamic fragment assembly ensures this gate file itself contains zero forbidden literals.
-const LEGACY_MONITOR_DOMAIN = ['lupages', 'com'].join('.');
-const OWNER_TLD = ['da', 'te'].join('');
-const OWNER_ROOT_SINGULAR = [['reverse', '1999'].join(''), OWNER_TLD].join('.');
-const OWNER_ROOT_PLURAL = [['reverses', '1999'].join(''), OWNER_TLD].join('.');
+// Irreversible salted SHA-256 hashes of eTLD+1 roots (zero private domain fragments in public source).
+const LEGACY_DOMAIN_HASHES = new Set([
+  '1bd0090525e2a650762d162b9e915cdde6d4f2d894b121eaefba748478fcf18b',
+]);
+
+const PRIVATE_DOMAIN_HASHES = new Set([
+  'd9bcb1237c8486b395a903463a5b3a6a94e8acc11d1c74e2fd71681c6cd79413',
+  'b3870af4b41e4da5a580785830c9af5143000ba982f1381c0b8567065aa203b7',
+]);
 
 const TOKEN_SIGNATURES = [
   { label: 'Google OAuth Access Token', literal: ['ya29', '.'].join('') },
@@ -74,15 +82,35 @@ const TOKEN_SIGNATURES = [
   { label: 'Google Cloud API Key', literal: ['AIza', 'Sy'].join('') },
   { label: 'GitHub Classic PAT', literal: ['ghp', '_'].join('') },
   { label: 'GitHub Fine-Grained PAT', literal: ['github_pat', '_'].join('') },
+  { label: 'Cloudflare User Token', literal: ['cfut', '_'].join('') },
+  { label: 'Cloudflare Account Token', literal: ['cfat', '_'].join('') },
   { label: 'Encoded JWT Header', literal: ['eyJhbG', 'ciOi'].join('') },
   { label: 'PEM Private Key Block', literal: ['PRIVATE ', 'KEY-----'].join('') },
 ];
 
-const ALLOWED_EMAIL_DOMAINS = new Set([
+const TELEGRAM_BOT_TOKEN_RE = /\b\d{8,11}:AA[A-Za-z0-9_-]{30,}\b/g;
+
+const ALLOWED_EMAIL_EXACT_DOMAINS = new Set([
   'example.com',
   'example.org',
+  'example.net',
+  'example.test',
   'users.noreply.github.com',
 ]);
+
+function isAllowedEmailDomain(domain) {
+  const lower = String(domain).trim().toLowerCase();
+  if (ALLOWED_EMAIL_EXACT_DOMAINS.has(lower)) return true;
+  if (
+    lower.endsWith('.example.com') ||
+    lower.endsWith('.example.org') ||
+    lower.endsWith('.example.net') ||
+    lower.endsWith('.example.test')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 const OWNER_RUNBOOK_ALLOWED_PREFIXES = [
   'docs/01',
@@ -115,27 +143,14 @@ const MAC_USER_PATH_RE = new RegExp(
 );
 
 const EMAIL_RE = /(?<![A-Za-z0-9._%+-])([A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}))\b/g;
-
-const LEGACY_DOMAIN_RE = new RegExp(
-  `(?:[A-Za-z0-9-]+\\.)*${escapeRegExp(LEGACY_MONITOR_DOMAIN)}\\b`,
-  'gi'
-);
-
-const OWNER_DOMAIN_RE = new RegExp(
-  `(?:[A-Za-z0-9-]+\\.)*(?:${escapeRegExp(OWNER_ROOT_SINGULAR)}|${escapeRegExp(OWNER_ROOT_PLURAL)})\\b`,
-  'gi'
-);
-
-const GENERIC_PRIVATE_DATE_URL_OR_HOST_RE = new RegExp(
-  `(?:https?:\\/\\/[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+\\.${OWNER_TLD}\\b|["'\`][A-Za-z0-9-]+\\.[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.${OWNER_TLD}["'\`])`,
-  'gi'
-);
-
+const HOSTNAME_TOKEN_RE = /\b([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)\b/gi;
 const CF_ACCESS_DOMAIN_RE = /\b([A-Za-z0-9-]+)\.cloudflareaccess\.com\b/gi;
 const WORKERS_DEV_URL_RE = /https?:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\.workers\.dev\b/gi;
 
-function escapeRegExp(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function hashDomainLabel(domain) {
+  return createHash('sha256')
+    .update(`${DOMAIN_HASH_PREFIX}${String(domain).trim().toLowerCase()}`)
+    .digest('hex');
 }
 
 function toPosixPath(relPath) {
@@ -159,6 +174,68 @@ function isLegacyDomainAllowedFile(posixRelPath) {
     posixRelPath.startsWith('audit/01.') ||
     posixRelPath.startsWith('audit/01/')
   );
+}
+
+function isNeutralExampleHostname(host) {
+  const lower = String(host).trim().toLowerCase();
+  if (!lower) return true;
+  if (lower === 'localhost' || lower === '127.0.0.1') return true;
+  if (
+    lower === 'example.com' ||
+    lower.endsWith('.example.com') ||
+    lower === 'example.org' ||
+    lower.endsWith('.example.org') ||
+    lower === 'example.net' ||
+    lower.endsWith('.example.net')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function loadOptionalLocalBlocklist(rootDir, explicitBlocklistPath, extraDomains) {
+  const blocked = new Set();
+  const addDomain = (raw) => {
+    const cleaned = String(raw)
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/^\*\./, '')
+      .replace(/^\./, '');
+    if (cleaned && cleaned.includes('.')) {
+      blocked.add(cleaned);
+    }
+  };
+
+  if (Array.isArray(extraDomains)) {
+    for (const d of extraDomains) addDomain(d);
+  }
+
+  const candidateFiles = [];
+  if (explicitBlocklistPath) {
+    candidateFiles.push(resolve(explicitBlocklistPath));
+  }
+  if (process.env.AGY_OSS_BLOCKLIST_FILE) {
+    candidateFiles.push(resolve(process.env.AGY_OSS_BLOCKLIST_FILE));
+  }
+  candidateFiles.push(join(rootDir, '.local-ops', 'oss-blocklist.txt'));
+  candidateFiles.push(join(rootDir, 'private-ops', 'oss-blocklist.txt'));
+
+  for (const filePath of candidateFiles) {
+    if (!existsSync(filePath)) continue;
+    try {
+      const lines = readFileSync(filePath, 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        addDomain(trimmed);
+      }
+    } catch {
+      // Ignore unreadable optional local blocklist
+    }
+  }
+  return blocked;
 }
 
 function collectRepoFiles(dir, out = []) {
@@ -265,7 +342,7 @@ function lineNumberAt(text, index) {
   return line;
 }
 
-function scanDatabaseIdsInText(text, posixRelPath, isWranglerFile, violations) {
+function scanDatabaseIdsAndWranglerVars(text, posixRelPath, isWranglerFile, violations) {
   const dbIdRegex = /["']?database_id["']?\s*[:=]\s*["']([^"'\r\n]+)["']/gi;
   let match;
   while ((match = dbIdRegex.exec(text)) !== null) {
@@ -289,6 +366,35 @@ function scanDatabaseIdsInText(text, posixRelPath, isWranglerFile, violations) {
       });
     }
   }
+
+  if (isWranglerFile) {
+    const audRegex = /["']?CF_ACCESS_AUD["']?\s*[:=]\s*["']([^"'\r\n]+)["']/gi;
+    while ((match = audRegex.exec(text)) !== null) {
+      const val = match[1].trim();
+      if (val !== ZERO_AUD_64) {
+        violations.push({
+          rule: 'Rule 5 (Wrangler/DB Hygiene)',
+          file: posixRelPath,
+          line: lineNumberAt(text, match.index),
+          detail: `Non-placeholder CF_ACCESS_AUD in ${posixRelPath} (must be 64 zeros)`,
+        });
+      }
+    }
+
+    const hostVarRegex = /["']?(DASHBOARD_HOST|AGENT_API_HOST|pattern)["']?\s*[:=]\s*["']([^"'\r\n]+)["']/gi;
+    while ((match = hostVarRegex.exec(text)) !== null) {
+      const key = match[1];
+      const hostVal = match[2].trim();
+      if (hostVal.includes('.') && !isNeutralExampleHostname(hostVal)) {
+        violations.push({
+          rule: 'Rule 3 (Domain Neutrality)',
+          file: posixRelPath,
+          line: lineNumberAt(text, match.index),
+          detail: `Non-example hostname '${hostVal}' in ${key} inside ${posixRelPath} (use *.example.com / *.example.org)`,
+        });
+      }
+    }
+  }
 }
 
 export function resolveDefaultAgyExecutable(env = process.env) {
@@ -307,9 +413,12 @@ export function runOssCleanCheck({
   allowOwnerRunbook = false,
   skipAgyValidate = false,
   agyExePath = resolveDefaultAgyExecutable(),
+  blocklistPath = null,
+  blocklistDomains = [],
 } = {}) {
   const resolvedRoot = resolve(rootDir);
   const violations = [];
+  const localBlocklist = loadOptionalLocalBlocklist(resolvedRoot, blocklistPath, blocklistDomains);
 
   // Check git-tracked filenames first (catches git-tracked .db / .sqlite / wrangler.jsonc / private-ops even if in IGNORED_DIRS)
   const trackedRelFiles = collectGitTrackedFiles(resolvedRoot);
@@ -344,7 +453,6 @@ export function runOssCleanCheck({
   }
 
   const allFiles = collectRepoFiles(resolvedRoot);
-  // Ensure any git-tracked file inside an ignored dir is also scanned for content violations
   const diskFileSet = new Set(allFiles.map((f) => toPosixPath(relative(resolvedRoot, f))));
   for (const posixRel of trackedRelSet) {
     if (!diskFileSet.has(posixRel)) {
@@ -417,7 +525,7 @@ export function runOssCleanCheck({
     while ((m = EMAIL_RE.exec(text)) !== null) {
       const fullEmail = m[1];
       const domain = m[2].toLowerCase();
-      if (!ALLOWED_EMAIL_DOMAINS.has(domain)) {
+      if (!isAllowedEmailDomain(domain)) {
         violations.push({
           rule: 'Rule 2 (Email Neutrality)',
           file: posixRel,
@@ -427,46 +535,54 @@ export function runOssCleanCheck({
       }
     }
 
-    // Rule 3: Non-example deployment domains
-    if (!isLegacyDomainAllowedFile(posixRel)) {
-      LEGACY_DOMAIN_RE.lastIndex = 0;
-      while ((m = LEGACY_DOMAIN_RE.exec(text)) !== null) {
+    // Rule 3: Domain neutrality via SHA-256 eTLD+1 checks + optional local blocklist + CF Access / workers.dev
+    const legacyAllowedHere = isLegacyDomainAllowedFile(posixRel);
+    const ownerDomainAllowedHere = allowOwnerRunbook && isAllowedOwnerRunbookFile(posixRel);
+
+    HOSTNAME_TOKEN_RE.lastIndex = 0;
+    while ((m = HOSTNAME_TOKEN_RE.exec(text)) !== null) {
+      const host = m[1].toLowerCase();
+      const parts = host.split('.');
+      if (parts.length < 2) continue;
+      const tld = parts[parts.length - 1];
+      if (!/^[a-z]{2,24}$/.test(tld)) continue;
+      const etldPlusOne = parts.slice(-2).join('.');
+      const etldHash = hashDomainLabel(etldPlusOne);
+
+      if (!legacyAllowedHere && LEGACY_DOMAIN_HASHES.has(etldHash)) {
         violations.push({
           rule: 'Rule 3 (Domain Neutrality)',
           file: posixRel,
           line: lineNumberAt(text, m.index),
-          detail: `Legacy deployment domain '${m[0]}' is forbidden outside audit/01`,
+          detail: `Legacy deployment domain '${host}' is forbidden outside audit/01`,
         });
+        continue;
       }
-    }
 
-    const ownerDomainAllowedHere = allowOwnerRunbook && isAllowedOwnerRunbookFile(posixRel);
-    if (!ownerDomainAllowedHere) {
-      const ownerHits = new Set();
-      OWNER_DOMAIN_RE.lastIndex = 0;
-      while ((m = OWNER_DOMAIN_RE.exec(text)) !== null) {
-        const line = lineNumberAt(text, m.index);
-        const key = `${line}:${m[0].toLowerCase()}`;
-        ownerHits.add(key);
+      if (!ownerDomainAllowedHere && PRIVATE_DOMAIN_HASHES.has(etldHash)) {
         violations.push({
           rule: 'Rule 3 (Domain Neutrality)',
           file: posixRel,
-          line,
-          detail: `Private deployment domain '${m[0]}' is forbidden${allowOwnerRunbook ? ' outside docs/01, docs/03, audit/03, audit/04' : ' (pass --allow-owner-runbook only for local private runbook review)'}`,
+          line: lineNumberAt(text, m.index),
+          detail: `Private deployment domain '${host}' is forbidden${allowOwnerRunbook ? ' outside docs/01, docs/03, audit/03, audit/04' : ''}`,
         });
+        continue;
       }
 
-      GENERIC_PRIVATE_DATE_URL_OR_HOST_RE.lastIndex = 0;
-      while ((m = GENERIC_PRIVATE_DATE_URL_OR_HOST_RE.exec(text)) !== null) {
-        const cleaned = m[0].replace(/^["'`]|["'`]$/g, '');
-        const line = lineNumberAt(text, m.index);
-        const hostOnly = cleaned.replace(/^https?:\/\//i, '');
-        if (!ownerHits.has(`${line}:${hostOnly.toLowerCase()}`)) {
+      if (localBlocklist.size > 0 && !ownerDomainAllowedHere) {
+        let matchedBlocked = null;
+        for (const blocked of localBlocklist) {
+          if (host === blocked || host.endsWith(`.${blocked}`)) {
+            matchedBlocked = blocked;
+            break;
+          }
+        }
+        if (matchedBlocked) {
           violations.push({
             rule: 'Rule 3 (Domain Neutrality)',
             file: posixRel,
-            line,
-            detail: `Non-example deployment domain '${cleaned}' is forbidden`,
+            line: lineNumberAt(text, m.index),
+            detail: `Domain '${host}' matched local OSS blocklist entry '${matchedBlocked}'`,
           });
         }
       }
@@ -498,7 +614,7 @@ export function runOssCleanCheck({
       }
     }
 
-    // Rule 4: OAuth / API / JWT / PEM private key literals
+    // Rule 4: OAuth / API / JWT / PEM / Telegram Bot token literals
     for (const sig of TOKEN_SIGNATURES) {
       let searchFrom = 0;
       while (true) {
@@ -514,12 +630,22 @@ export function runOssCleanCheck({
       }
     }
 
-    // Rule 5b: Non-zero database_id UUIDs in wrangler.* or config files
+    TELEGRAM_BOT_TOKEN_RE.lastIndex = 0;
+    while ((m = TELEGRAM_BOT_TOKEN_RE.exec(text)) !== null) {
+      violations.push({
+        rule: 'Rule 4 (Zero Secret Literals)',
+        file: posixRel,
+        line: lineNumberAt(text, m.index),
+        detail: 'Forbidden Telegram Bot token literal detected',
+      });
+    }
+
+    // Rule 5b: Non-zero database_id UUIDs / non-placeholder Wrangler vars
     const isWranglerTemplate = baseLower.startsWith('wrangler.');
     const isConfigFile =
       isWranglerTemplate || baseLower.endsWith('.json') || baseLower.endsWith('.jsonc') || baseLower.endsWith('.toml');
     if (isConfigFile) {
-      scanDatabaseIdsInText(text, posixRel, isWranglerTemplate, violations);
+      scanDatabaseIdsAndWranglerVars(text, posixRel, isWranglerTemplate, violations);
     }
   }
 
@@ -572,6 +698,7 @@ function parseCliArgs(argv) {
   let allowOwnerRunbook = false;
   let skipAgyValidate = false;
   let jsonOutput = false;
+  let blocklistPath = null;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -581,6 +708,11 @@ function parseCliArgs(argv) {
       skipAgyValidate = true;
     } else if (arg === '--json') {
       jsonOutput = true;
+    } else if (arg === '--blocklist' && argv[i + 1]) {
+      blocklistPath = resolve(argv[i + 1]);
+      i++;
+    } else if (arg.startsWith('--blocklist=')) {
+      blocklistPath = resolve(arg.slice('--blocklist='.length));
     } else if (arg === '--root' && argv[i + 1]) {
       rootDir = resolve(argv[i + 1]);
       i++;
@@ -588,7 +720,7 @@ function parseCliArgs(argv) {
       rootDir = resolve(arg.slice('--root='.length));
     }
   }
-  return { rootDir, allowOwnerRunbook, skipAgyValidate, jsonOutput };
+  return { rootDir, allowOwnerRunbook, skipAgyValidate, jsonOutput, blocklistPath };
 }
 
 const isDirectCli = (() => {

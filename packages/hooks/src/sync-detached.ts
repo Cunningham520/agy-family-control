@@ -1,13 +1,17 @@
 /**
- * Detached Background Telemetry & Sync Worker (`./dist/hooks/sync-detached.mjs`).
+ * Detached Background Telemetry, Identity-Probe, Grants & Lease Worker (`./dist/hooks/sync-detached.mjs`).
  *
- * Spawned asynchronously (`detached: true, stdio: 'ignore', windowsHide: true`) by `Stop`,
- * `PostInvocation`, or `SessionStart` hooks so the IDE never waits on incremental JSONL/SQLite
- * scanning, LS RPC sampling, or Cloudflare HTTP `/api/v1/sync/pulse` uploads.
+ * Spawned asynchronously (`detached: true, stdio: 'ignore', windowsHide: true`) by lifecycle hooks
+ * (`SessionStart`, `PreInvocation`, `PostToolUse`, `PostInvocation`, `Stop`) or invoked by the local
+ * Sidecar/HUD bridge via `--action <name> [...args]`.
  *
- * Dynamically delegates to `runDetachedSync` from `@agy-family-control/core` when available,
- * and falls back gracefully to a lightweight `<15ms` local Language Server Connect RPC refresh
- * (`RetrieveUserQuotaSummary`) so `quota-state.json` stays fresh even in pre-Wave-2A or minimal mode.
+ * v0.4.0 upgrades (`B-08`, `B-09`, `B-10`, `B-18`, `B-29`, `B-31`):
+ *   - Per-mode atomic mutex lock files (`${PLUGIN_DATA}/sync-detached.lock`, stale after 60s)
+ *     to prevent concurrent spawn storms.
+ *   - `--mode identity-probe`: lightweight zero-telemetry `identityProbeOnly()` for `personal_bypass` recovery.
+ *   - `--mode list-grants`: refreshes decrypted pending grants without touching `quotaUpdatedAtMs`.
+ *   - `--lease-op <none|acquire|renew|release>` + `--workload <heavy_swarm|heavy_goal|standard>`
+ *     + `--lease-id <id>` + `--bucket-id <id>`: passes real `leaseAction` to `runDetachedSync()` (default `none`).
  */
 
 import fs from "node:fs";
@@ -19,31 +23,53 @@ import {
   canRecordQuota,
   checkWindowsAccountSwitchSafety,
   collectLocalSessionTelemetry,
+  deriveSubkeysFromMasterKey,
   discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
   FamilyControlRuntime,
+  getDefaultVaultProvider,
   getUserStatusAndBlindIdentity,
+  importEd25519PrivateKeyFromPkcs8,
+  LocalConfigSchema,
   removeLocalAccountProfile,
+  resolveDefaultOutboundAuditLogPath,
   retrieveUserQuotaSummary,
   runDetachedSync,
   saveLocalSessionTelemetry,
+  sendAgentIdentityProbe,
   setLocalAccountAlias,
   upsertLocalAccountProfile,
   type LsClientOptions,
+  type LocalConfig,
+  type RuntimeLeaseActionInput,
+  type SyncTransportContext,
+  type VaultProvider,
+  type WorkloadKind,
 } from "@agy-family-control/core";
 import {
   normalizeOfficialQuotaBuckets,
   type RawLsQuotaSummaryLike,
 } from "@agy-family-control/core/src/quota-engine.ts";
-import type { QuotaStateSnapshot } from "@agy-family-control/core/src/schemas.ts";
+import type {
+  AccountRuntimeMode,
+  QuotaStateSnapshot,
+} from "@agy-family-control/core/src/schemas.ts";
 import { atomicWriteFileSync } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
 import {
+  type DetachedLeaseOp,
+  type DetachedSyncMode,
+  type DetachedWorkloadArg,
   parseQuotaStateSnapshotFast,
   resolveHookPluginDataDir,
 } from "./hook-runner.ts";
 
 const WORKER_MAX_LIFETIME_MS = 25_000;
 const LS_RPC_TIMEOUT_MS = 350;
+export const SYNC_DETACHED_LOCK_STALE_MS = 60_000;
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const BUCKET_ID_RE = /^[a-z0-9][a-z0-9._-]{1,47}$/;
 
 function resolveWorkerUserHomeDir(env: NodeJS.ProcessEnv): string {
   return (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim()) || os.homedir();
@@ -61,21 +87,597 @@ function readExistingSnapshotFast(pluginDataDir: string): QuotaStateSnapshot | n
   }
 }
 
-function buildWorkerLsOptions(env: NodeJS.ProcessEnv): LsClientOptions {
-  const userHomeDir = resolveWorkerUserHomeDir(env);
+function buildWorkerLsOptions(
+  env: NodeJS.ProcessEnv,
+  overrides?: {
+    userHomeDir?: string;
+    appDataDir?: string;
+    localAppDataDir?: string;
+    fetchImpl?: typeof globalThis.fetch;
+  },
+): LsClientOptions {
+  const userHomeDir = overrides?.userHomeDir ?? resolveWorkerUserHomeDir(env);
   const appDataDir =
-    typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined;
+    overrides?.appDataDir ??
+    (typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined);
   const localAppDataDir =
-    typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
+    overrides?.localAppDataDir ??
+    (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
       ? env.LOCALAPPDATA.trim()
-      : undefined;
+      : undefined);
   return {
     env,
     userHomeDir,
     ...(appDataDir ? { appDataDir } : {}),
     ...(localAppDataDir ? { localAppDataDir } : {}),
+    ...(overrides?.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {}),
     rpcTimeoutMs: LS_RPC_TIMEOUT_MS,
   };
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+/**
+ * Resolves the per-mode mutex lock file path (`${PLUGIN_DATA}/sync-detached.lock` for default sync,
+ * and dedicated mode/lease locks so background sync never blocks explicit lease or identity-probe ops).
+ */
+export function resolveSyncLockFilePath(
+  pluginDataDir: string,
+  mode: DetachedSyncMode = "sync",
+  leaseOp: DetachedLeaseOp = "none",
+): string {
+  if (mode === "identity-probe") {
+    return path.join(pluginDataDir, "sync-detached.identity-probe.lock");
+  }
+  if (mode === "list-grants") {
+    return path.join(pluginDataDir, "sync-detached.list-grants.lock");
+  }
+  if (leaseOp !== "none") {
+    return path.join(pluginDataDir, "sync-detached.lease.lock");
+  }
+  return path.join(pluginDataDir, "sync-detached.lock");
+}
+
+interface LockGuard {
+  readonly acquired: boolean;
+  readonly lockPath: string;
+  readonly release: () => void;
+}
+
+function tryAcquireSyncLock(
+  lockPath: string,
+  mode: string,
+  nowMs: number = Date.now(),
+): LockGuard {
+  const token = `${process.pid}-${nowMs}-${Math.random().toString(16).slice(2, 10)}`;
+  const payload = JSON.stringify({ pid: process.pid, mode, acquiredAtMs: nowMs, token });
+
+  const createExclusive = (): boolean => {
+    try {
+      fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+      const fd = fs.openSync(lockPath, "wx");
+      try {
+        fs.writeSync(fd, payload, 0, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
+        return false;
+      }
+      // Fail-open if directory is unwritable
+      return true;
+    }
+  };
+
+  let acquired = createExclusive();
+  if (!acquired) {
+    // Inspect existing lock for >60s staleness or dead PID
+    let isStale = false;
+    try {
+      const raw = fs.readFileSync(lockPath, "utf8");
+      const parsed = JSON.parse(raw) as { pid?: unknown; acquiredAtMs?: unknown } | null;
+      const existingAt =
+        typeof parsed?.acquiredAtMs === "number" && Number.isFinite(parsed.acquiredAtMs)
+          ? parsed.acquiredAtMs
+          : fs.statSync(lockPath).mtimeMs;
+      const existingPid =
+        typeof parsed?.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0
+          ? parsed.pid
+          : null;
+
+      if (nowMs - existingAt > SYNC_DETACHED_LOCK_STALE_MS) {
+        isStale = true;
+      } else if (existingPid !== null && existingPid !== process.pid && !isProcessAlive(existingPid)) {
+        isStale = true;
+      }
+    } catch {
+      try {
+        const st = fs.statSync(lockPath);
+        if (nowMs - st.mtimeMs > SYNC_DETACHED_LOCK_STALE_MS) {
+          isStale = true;
+        }
+      } catch {
+        isStale = true;
+      }
+    }
+
+    if (isStale) {
+      try {
+        fs.unlinkSync(lockPath);
+      } catch {
+        // Racing cleanup
+      }
+      acquired = createExclusive();
+    }
+  }
+
+  return {
+    acquired,
+    lockPath,
+    release: () => {
+      if (!acquired) return;
+      try {
+        const current = fs.readFileSync(lockPath, "utf8");
+        if (current.includes(token)) {
+          fs.unlinkSync(lockPath);
+        }
+      } catch {
+        // Already removed
+      }
+    },
+  };
+}
+
+function mapWorkloadArg(arg: DetachedWorkloadArg | WorkloadKind | undefined): WorkloadKind {
+  if (arg === "heavy_swarm") return "heavy_swarm";
+  if (arg === "heavy_goal") return "heavy_goal";
+  return "interactive";
+}
+
+export function buildRuntimeLeaseAction(params: {
+  leaseOp?: DetachedLeaseOp;
+  workload?: DetachedWorkloadArg | WorkloadKind;
+  leaseId?: string;
+  bucketId?: string;
+}): RuntimeLeaseActionInput {
+  const op = params.leaseOp ?? "none";
+  if (op === "none") {
+    return { op: "none" };
+  }
+  const cleanLeaseId =
+    typeof params.leaseId === "string" && UUID_RE.test(params.leaseId.trim())
+      ? params.leaseId.trim()
+      : undefined;
+  const cleanBucketId =
+    typeof params.bucketId === "string" && BUCKET_ID_RE.test(params.bucketId.trim())
+      ? params.bucketId.trim()
+      : undefined;
+
+  if (op === "release") {
+    return {
+      op: "release",
+      ...(cleanLeaseId ? { leaseId: cleanLeaseId } : {}),
+      ...(cleanBucketId ? { bucketId: cleanBucketId } : {}),
+    };
+  }
+
+  return {
+    op,
+    workloadKind: mapWorkloadArg(params.workload),
+    ...(cleanLeaseId ? { leaseId: cleanLeaseId } : {}),
+    ...(cleanBucketId ? { bucketId: cleanBucketId } : {}),
+  };
+}
+
+export interface ParsedDetachedCliArgs {
+  readonly kind: "action" | "worker";
+  readonly actionArgs?: readonly string[];
+  readonly mode?: DetachedSyncMode;
+  readonly leaseOp?: DetachedLeaseOp;
+  readonly workload?: DetachedWorkloadArg;
+  readonly leaseId?: string;
+  readonly bucketId?: string;
+  readonly transcriptPath?: string;
+  readonly conversationId?: string;
+}
+
+/**
+ * Parses CLI argv (`process.argv.slice(2)`) supporting:
+ *   - `--action <name> [...args]` (Sidecar/HUD bridge)
+ *   - `--mode <sync|identity-probe|list-grants>`
+ *   - `--lease-op <none|acquire|renew|release>`
+ *   - `--workload <heavy_swarm|heavy_goal|standard>`
+ *   - `--lease-id <uuid>` & `--bucket-id <bucketId>`
+ *   - `--transcript <path>` & `--conversation-id <id>` (plus legacy positional `<transcriptPath> <conversationId>`)
+ */
+export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCliArgs {
+  if (argv[0] === "--action") {
+    return {
+      kind: "action",
+      actionArgs: argv.slice(1),
+    };
+  }
+
+  let mode: DetachedSyncMode = "sync";
+  let leaseOp: DetachedLeaseOp = "none";
+  let workload: DetachedWorkloadArg | undefined;
+  let leaseId: string | undefined;
+  let bucketId: string | undefined;
+  let transcriptPath: string | undefined;
+  let conversationId: string | undefined;
+  const positionals: string[] = [];
+
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i] ?? "";
+    const nextVal = (): string => {
+      i += 1;
+      return (argv[i] ?? "").trim();
+    };
+
+    if (token === "--mode") {
+      const v = nextVal();
+      if (v === "identity-probe" || v === "list-grants" || v === "sync") {
+        mode = v;
+      }
+    } else if (token === "--lease-op") {
+      const v = nextVal();
+      if (v === "none" || v === "acquire" || v === "renew" || v === "release") {
+        leaseOp = v;
+      }
+    } else if (token === "--workload") {
+      const v = nextVal();
+      if (v === "heavy_swarm" || v === "heavy_goal" || v === "standard") {
+        workload = v;
+      } else if (v === "interactive") {
+        workload = "standard";
+      }
+    } else if (token === "--lease-id") {
+      const v = nextVal();
+      if (v) leaseId = v;
+    } else if (token === "--bucket-id") {
+      const v = nextVal();
+      if (v) bucketId = v;
+    } else if (token === "--transcript") {
+      const v = nextVal();
+      if (v) transcriptPath = v;
+    } else if (token === "--conversation-id") {
+      const v = nextVal();
+      if (v) conversationId = v;
+    } else if (!token.startsWith("--")) {
+      positionals.push(token);
+    }
+  }
+
+  if (!transcriptPath && positionals[0]) {
+    transcriptPath = positionals[0];
+  }
+  if (!conversationId && positionals[1]) {
+    conversationId = positionals[1];
+  }
+
+  return {
+    kind: "worker",
+    mode,
+    leaseOp,
+    ...(workload ? { workload } : {}),
+    ...(leaseId ? { leaseId } : {}),
+    ...(bucketId ? { bucketId } : {}),
+    ...(transcriptPath ? { transcriptPath } : {}),
+    ...(conversationId ? { conversationId } : {}),
+  };
+}
+
+export interface IdentityProbeOnlyOptions {
+  readonly pluginDataDir?: string;
+  readonly localAppDataDir?: string;
+  readonly userHomeDir?: string;
+  readonly appDataDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly vaultProvider?: VaultProvider;
+  readonly fetchImpl?: typeof globalThis.fetch;
+  readonly allowLocalhostHttp?: boolean;
+  readonly nowMs?: number;
+  readonly triggerSyncOnRecover?: boolean;
+}
+
+export interface IdentityProbeOnlyResult {
+  readonly ok: boolean;
+  readonly mode: AccountRuntimeMode;
+  readonly recovered: boolean;
+  readonly networkProbed: boolean;
+  readonly accountMatched?: boolean;
+  readonly status: string;
+}
+
+/**
+ * Lightweight zero-telemetry identity probe (`B-08` & `B-18`):
+ * - Checks local LS + `app_storage.json` identity first.
+ * - If still a pre-registered personal account -> ZERO network requests!
+ * - If unknown account -> calls ONLY `POST /api/v1/agent/identity-probe` (zero quota/events telemetry!).
+ * - If switched back from `personal_bypass` to a matched family account -> recovers mode immediately!
+ */
+export async function identityProbeOnly(
+  options: IdentityProbeOnlyOptions = {},
+): Promise<IdentityProbeOnlyResult> {
+  const env = options.env ?? process.env;
+  const nowMs = options.nowMs ?? Date.now();
+  const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const configPath = path.join(pluginDataDir, "config.json");
+  const statePath = path.join(pluginDataDir, "quota-state.json");
+  const existing = readExistingSnapshotFast(pluginDataDir);
+
+  if (!fs.existsSync(configPath)) {
+    return {
+      ok: true,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "not_enrolled",
+    };
+  }
+
+  let config: LocalConfig;
+  try {
+    config = LocalConfigSchema.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
+  } catch {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "config_invalid",
+    };
+  }
+
+  if (!config.familyId || !config.hubApiBaseUrl) {
+    return {
+      ok: true,
+      mode: "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "not_enrolled",
+    };
+  }
+
+  const lsOpts = buildWorkerLsOptions(env, {
+    userHomeDir: options.userHomeDir,
+    appDataDir: options.appDataDir,
+    localAppDataDir: options.localAppDataDir,
+    fetchImpl: options.fetchImpl,
+  });
+  const conn = await discoverCoreLocalLanguageServer(lsOpts);
+  if (!conn) {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "ls_offline",
+    };
+  }
+
+  const vault = options.vaultProvider ?? getDefaultVaultProvider();
+  const secrets = vault.loadFamilyVault(config.familyId);
+  if (!secrets) {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "vault_missing",
+    };
+  }
+
+  const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
+  const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+  derived.zeroizeMasterKey();
+  secrets.kMasterRaw.fill(0);
+  secrets.ed25519PrivateKeyPkcs8.fill(0);
+
+  const userStatus = await getUserStatusAndBlindIdentity(conn, {
+    kBlind: derived.kBlind,
+    personalAccountBlindIds: config.personalAccountBlindIds,
+    lsOptions: lsOpts,
+  });
+
+  const persistSnapshotMode = (
+    nextMode: AccountRuntimeMode,
+    activeBlindId: string | null,
+  ): void => {
+    if (!existing) return;
+    const nextSnap: QuotaStateSnapshot = {
+      ...existing,
+      updatedAtMs: nowMs,
+      lsVersion: conn.lsVersion ?? existing.lsVersion,
+      mode: nextMode,
+      activeAccountBlindId: nextMode === "personal_bypass" ? null : activeBlindId,
+      confirmedAccountFingerprint: userStatus.storageConfirmedFingerprint,
+      storageUnverified: userStatus.storageUnverified,
+    };
+    atomicWriteFileSync(statePath, JSON.stringify(nextSnap, null, 2));
+  };
+
+  if (!userStatus.signedIn || !userStatus.accountBlindId) {
+    if (existing && existing.mode !== "signed_out") {
+      persistSnapshotMode("signed_out", null);
+    }
+    return {
+      ok: true,
+      mode: "signed_out",
+      recovered: false,
+      networkProbed: false,
+      status: "signed_out",
+    };
+  }
+
+  if (userStatus.isPreRegisteredPersonalBypass) {
+    if (existing && existing.mode !== "personal_bypass") {
+      persistSnapshotMode("personal_bypass", null);
+    }
+    return {
+      ok: true,
+      mode: "personal_bypass",
+      recovered: false,
+      networkProbed: false,
+      accountMatched: false,
+      status: "still_personal_bypass",
+    };
+  }
+
+  const normalizedBlind = userStatus.accountBlindId.toLowerCase();
+  const knownFamilySet = new Set(config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()));
+  const wasBypassOrOffline =
+    !existing ||
+    existing.mode === "personal_bypass" ||
+    existing.mode === "signed_out" ||
+    existing.mode === "local_only";
+
+  if (knownFamilySet.has(normalizedBlind)) {
+    const nextMode: AccountRuntimeMode =
+      existing?.mode === "restricted_family" ? "restricted_family" : "authorized_family";
+    persistSnapshotMode(nextMode, normalizedBlind);
+    if (wasBypassOrOffline && options.triggerSyncOnRecover !== false) {
+      await runDetachedSync({
+        pluginDataDir,
+        localAppDataDir: options.localAppDataDir,
+        userHomeDir: options.userHomeDir,
+        appDataDir: options.appDataDir,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        leaseAction: { op: "none" },
+      }).catch(() => {});
+    }
+    return {
+      ok: true,
+      mode: nextMode,
+      recovered: wasBypassOrOffline,
+      networkProbed: false,
+      accountMatched: true,
+      status: wasBypassOrOffline ? "recovered_known_family" : "already_family",
+    };
+  }
+
+  // Unknown account: send strictly zero-telemetry `POST /api/v1/agent/identity-probe` (`B-18`)
+  const effectiveEnv = options.localAppDataDir
+    ? { ...env, LOCALAPPDATA: options.localAppDataDir }
+    : env;
+  const syncCtx: SyncTransportContext = {
+    hubApiBaseUrl: config.hubApiBaseUrl,
+    familyId: config.familyId,
+    deviceId: config.deviceId,
+    ed25519PrivateKey: edPriv,
+    kE2ee: derived.kE2ee,
+    auditFilePath: resolveDefaultOutboundAuditLogPath(effectiveEnv),
+    allowLocalhostHttp: options.allowLocalhostHttp,
+    fetchImpl: options.fetchImpl,
+    clockOffsetMs: config.clockOffsetMs,
+    proxyUrl: config.proxyUrl,
+    onClockOffsetUpdated: (nextOffsetMs) => {
+      if (config.clockOffsetMs !== nextOffsetMs) {
+        config = LocalConfigSchema.parse({ ...config, clockOffsetMs: nextOffsetMs });
+        atomicWriteFileSync(configPath, JSON.stringify(config, null, 2));
+      }
+    },
+  };
+
+  try {
+    const probeRes = await sendAgentIdentityProbe({
+      ctx: syncCtx,
+      accountBlindId: normalizedBlind,
+      nowMs,
+    });
+    if (probeRes.response) {
+      if (!probeRes.response.accountMatched) {
+        const nextPersonal = Array.from(
+          new Set([...config.personalAccountBlindIds, normalizedBlind]),
+        ).slice(0, 32);
+        config = LocalConfigSchema.parse({
+          ...config,
+          personalAccountBlindIds: nextPersonal,
+        });
+        atomicWriteFileSync(configPath, JSON.stringify(config, null, 2));
+        persistSnapshotMode("personal_bypass", null);
+        return {
+          ok: true,
+          mode: "personal_bypass",
+          recovered: false,
+          networkProbed: true,
+          accountMatched: false,
+          status: "classified_personal_bypass",
+        };
+      }
+
+      const nextKnown = Array.from(
+        new Set([...config.knownFamilyAccountBlindIds, normalizedBlind]),
+      ).slice(0, 16);
+      config = LocalConfigSchema.parse({
+        ...config,
+        knownFamilyAccountBlindIds: nextKnown,
+      });
+      atomicWriteFileSync(configPath, JSON.stringify(config, null, 2));
+
+      const nextMode: AccountRuntimeMode =
+        probeRes.response.accessPolicy === "restricted"
+          ? "restricted_family"
+          : "authorized_family";
+      persistSnapshotMode(nextMode, normalizedBlind);
+
+      if (
+        wasBypassOrOffline &&
+        nextMode === "authorized_family" &&
+        options.triggerSyncOnRecover !== false
+      ) {
+        await runDetachedSync({
+          pluginDataDir,
+          localAppDataDir: options.localAppDataDir,
+          userHomeDir: options.userHomeDir,
+          appDataDir: options.appDataDir,
+          vaultProvider: options.vaultProvider,
+          fetchImpl: options.fetchImpl,
+          allowLocalhostHttp: options.allowLocalhostHttp,
+          leaseAction: { op: "none" },
+        }).catch(() => {});
+      }
+
+      return {
+        ok: true,
+        mode: nextMode,
+        recovered: wasBypassOrOffline,
+        networkProbed: true,
+        accountMatched: true,
+        status: wasBypassOrOffline ? "recovered_via_probe" : "confirmed_family",
+      };
+    }
+
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: true,
+      status: probeRes.notSupported404 ? "probe_not_supported" : "probe_empty",
+    };
+  } catch {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: true,
+      status: "probe_network_error",
+    };
+  }
 }
 
 async function refreshLocalAccountProfileFromLs(
@@ -139,15 +741,30 @@ async function refreshLocalAccountProfileFromLs(
 export interface DetachedWorkerOptions {
   readonly pluginDataDir?: string;
   readonly localAppDataDir?: string;
+  readonly userHomeDir?: string;
+  readonly appDataDir?: string;
   readonly transcriptPath?: string;
   readonly conversationId?: string;
+  readonly mode?: DetachedSyncMode;
+  readonly leaseOp?: DetachedLeaseOp;
+  readonly workload?: DetachedWorkloadArg | WorkloadKind;
+  readonly leaseId?: string;
+  readonly bucketId?: string;
   readonly env?: NodeJS.ProcessEnv;
+  readonly vaultProvider?: VaultProvider;
+  readonly fetchImpl?: typeof globalThis.fetch;
+  readonly allowLocalhostHttp?: boolean;
+  readonly nowMs?: number;
+  readonly triggerSyncOnRecover?: boolean;
   readonly coreRuntimeLoader?: () => Promise<{
     runDetachedSync?: (opts: {
       pluginDataDir: string;
       localAppDataDir?: string;
+      userHomeDir?: string;
+      appDataDir?: string;
       transcriptPath?: string;
       conversationId?: string;
+      leaseAction?: RuntimeLeaseActionInput;
     }) => Promise<unknown>;
   } | null>;
 }
@@ -156,18 +773,6 @@ interface DiscoveredLocalLs {
   readonly baseUrl: string;
   readonly csrfToken: string;
   readonly lsVersion: string | null;
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code === "EPERM";
-  }
 }
 
 async function discoverLocalLanguageServer(
@@ -191,7 +796,7 @@ async function discoverLocalLanguageServer(
     return null;
   }
 
-  let entries: Array<{ fullPath: string; mtimeMs: number }> = [];
+  const entries: Array<{ fullPath: string; mtimeMs: number }> = [];
   try {
     for (const name of fs.readdirSync(daemonDir)) {
       if (!/^hub_\d+\.json$/i.test(name)) continue;
@@ -263,6 +868,7 @@ async function defaultLoadCoreRuntime(): Promise<{
     appDataDir?: string;
     transcriptPath?: string;
     conversationId?: string;
+    leaseAction?: RuntimeLeaseActionInput;
   }) => Promise<unknown>;
 } | null> {
   return { runDetachedSync };
@@ -317,6 +923,7 @@ async function runFallbackLocalQuotaRefresh(
     ? {
         ...existing,
         updatedAtMs: nowMs,
+        quotaUpdatedAtMs: nowMs,
         lsVersion: ls.lsVersion ?? existing.lsVersion,
         buckets: buckets.length > 0 ? buckets : existing.buckets,
       }
@@ -324,6 +931,7 @@ async function runFallbackLocalQuotaRefresh(
         schemaVersion: 2,
         locale: "zh-CN",
         updatedAtMs: nowMs,
+        quotaUpdatedAtMs: nowMs,
         lsVersion: ls.lsVersion,
         mode: "local_only",
         activeAccountBlindId: null,
@@ -370,42 +978,99 @@ async function runFallbackLocalQuotaRefresh(
 }
 
 /**
- * Executes detached background sync cleanly without ever throwing an uncaught error.
+ * Executes detached background worker cleanly under a per-mode 60s stale-reclaimable mutex lock.
+ * Never throws an uncaught error.
  */
 export async function executeDetachedSyncWorker(
   options: DetachedWorkerOptions = {},
-): Promise<{ delegatedToCore: boolean; status: string }> {
+): Promise<{ delegatedToCore: boolean; status: string; grantCount?: number }> {
   const env = options.env ?? process.env;
+  const nowMs = options.nowMs ?? Date.now();
+  const mode: DetachedSyncMode = options.mode ?? "sync";
+  const leaseOp: DetachedLeaseOp = options.leaseOp ?? "none";
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
   const localAppDataDir =
     options.localAppDataDir ??
     (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
       ? env.LOCALAPPDATA.trim()
       : undefined);
+  const userHomeDir = options.userHomeDir ?? resolveWorkerUserHomeDir(env);
+  const appDataDir =
+    options.appDataDir ??
+    (typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined);
+
+  const lockPath = resolveSyncLockFilePath(pluginDataDir, mode, leaseOp);
+  const lock = tryAcquireSyncLock(lockPath, mode, nowMs);
+  if (!lock.acquired) {
+    return { delegatedToCore: false, status: "skipped_locked" };
+  }
 
   try {
+    // Mode 1: Lightweight zero-telemetry `identity-probe` (`B-08` / `B-18`)
+    if (mode === "identity-probe") {
+      const res = await identityProbeOnly({
+        pluginDataDir,
+        localAppDataDir,
+        userHomeDir,
+        appDataDir,
+        env,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        nowMs,
+        triggerSyncOnRecover: options.triggerSyncOnRecover,
+      });
+      return { delegatedToCore: true, status: res.status };
+    }
+
+    // Mode 2: Decrypted grants refresh without touching `quotaUpdatedAtMs` (`B-10` / `B-29`)
+    if (mode === "list-grants") {
+      const runtime = new FamilyControlRuntime({
+        pluginDataDir,
+        localAppDataDir,
+        userHomeDir,
+        appDataDir,
+        env,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        enableRealtimeWs: false,
+      });
+      try {
+        const grants = await runtime.listGrantsDecrypted();
+        atomicWriteFileSync(
+          path.join(pluginDataDir, "local-grants-view.json"),
+          JSON.stringify({ updatedAtMs: nowMs, grants }, null, 2),
+        );
+        return {
+          delegatedToCore: true,
+          status: "list_grants_completed",
+          grantCount: grants.length,
+        };
+      } finally {
+        runtime.close();
+      }
+    }
+
+    // Mode 3: Full delta sync + explicit `leaseAction` (default `{ op: "none" }`, `B-09`)
+    const leaseAction = buildRuntimeLeaseAction({
+      leaseOp,
+      workload: options.workload,
+      leaseId: options.leaseId,
+      bucketId: options.bucketId,
+    });
+
     const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
     const coreMod = await loader();
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
-      const userHomeDir = resolveWorkerUserHomeDir(env);
-      const appDataDir =
-        typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined;
-      await (
-        coreMod.runDetachedSync as (opts: {
-          pluginDataDir: string;
-          localAppDataDir?: string;
-          userHomeDir?: string;
-          appDataDir?: string;
-          transcriptPath?: string;
-          conversationId?: string;
-        }) => Promise<unknown>
-      )({
+      await coreMod.runDetachedSync({
         pluginDataDir,
         ...(localAppDataDir ? { localAppDataDir } : {}),
         ...(userHomeDir !== os.homedir() ? { userHomeDir } : {}),
         ...(appDataDir ? { appDataDir } : {}),
         ...(options.transcriptPath ? { transcriptPath: options.transcriptPath } : {}),
         ...(options.conversationId ? { conversationId: options.conversationId } : {}),
+        leaseAction,
       });
       return { delegatedToCore: true, status: "core_sync_completed" };
     }
@@ -414,6 +1079,8 @@ export async function executeDetachedSyncWorker(
     return { delegatedToCore: false, status: fb.mode };
   } catch {
     return { delegatedToCore: false, status: "swallowed_error" };
+  } finally {
+    lock.release();
   }
 }
 
@@ -461,10 +1128,13 @@ export async function executeDetachedAction(
     const conn = await discoverCoreLocalLanguageServer(lsOpts);
     const existing = readExistingSnapshotFast(pluginDataDir);
     const locale = existing?.locale === "en" ? "en" : "zh-CN";
+    const targetMode = actionArgs[1] === "personal" ? "personal" : "family";
     const result = await checkWindowsAccountSwitchSafety({
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: existing?.peerActiveLeases,
+      targetMode,
+      storageUnverified: existing?.storageUnverified ?? false,
       locale,
     });
     const payload = { ...result, checkedAtMs: Date.now() };
@@ -514,6 +1184,7 @@ export async function executeDetachedAction(
       userHomeDir,
       appDataDir,
       env,
+      enableRealtimeWs: false,
     });
     try {
       return await runtime.voteOnGrant({ grantId, vote });
@@ -532,6 +1203,7 @@ export async function executeDetachedAction(
       userHomeDir,
       appDataDir,
       env,
+      enableRealtimeWs: false,
     });
     try {
       return await runtime.requestQuotaOverride({ bucketId, extraPpm, reason });
@@ -547,6 +1219,7 @@ export async function executeDetachedAction(
       userHomeDir,
       appDataDir,
       env,
+      enableRealtimeWs: false,
     });
     try {
       const grants = await runtime.listGrantsDecrypted();
@@ -558,6 +1231,17 @@ export async function executeDetachedAction(
     } finally {
       runtime.close();
     }
+  }
+
+  if (action === "identity-probe") {
+    const res = await identityProbeOnly({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env,
+    });
+    return { ...res };
   }
 
   return { ok: false, error: `unknown_action:${action}` };
@@ -586,21 +1270,24 @@ if (isDirectCliExecution) {
   }, WORKER_MAX_LIFETIME_MS);
   safetyTimer.unref?.();
 
-  const arg2 = process.argv[2] ?? "";
+  const parsed = parseDetachedCliArgs(process.argv.slice(2));
   try {
-    if (arg2 === "--action") {
-      const result = await executeDetachedAction(process.argv.slice(3), process.env);
+    if (parsed.kind === "action") {
+      const result = await executeDetachedAction(parsed.actionArgs ?? [], process.env);
       process.stdout.write(JSON.stringify(result) + "\n");
     } else {
-      const transcriptPath = arg2;
-      const conversationId = process.argv[3] ?? "";
       await executeDetachedSyncWorker({
-        transcriptPath: transcriptPath || undefined,
-        conversationId: conversationId || undefined,
+        mode: parsed.mode,
+        leaseOp: parsed.leaseOp,
+        workload: parsed.workload,
+        leaseId: parsed.leaseId,
+        bucketId: parsed.bucketId,
+        transcriptPath: parsed.transcriptPath,
+        conversationId: parsed.conversationId,
       });
     }
   } catch (err) {
-    if (arg2 === "--action") {
+    if (parsed.kind === "action") {
       process.stdout.write(
         JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "action_failed" }) + "\n",
       );

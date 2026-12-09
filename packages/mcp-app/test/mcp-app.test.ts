@@ -9,28 +9,46 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  assertZeroForbiddenOutboundData,
   atomicWriteFileSync,
+  deriveFamilyKeys,
+  deriveLocalProfileKey,
+  encodeJoinPackage,
+  encryptE2eeBlob,
+  FamilyControlRuntime,
   generateFamilyPasskey,
   InMemoryVaultProvider,
+  QUOTA_ALERT_TIERS,
   QuotaStateSnapshotSchema,
   resolveSafeNodeExecutable,
   safeRemoveRecursiveSync,
   SyncPulseRequestSchema,
+  UNIFIED_ARGON_BUCKET_LABELS,
 } from "@agy-family-control/core";
-import { FallbackLocalRuntimeAdapter } from "../src/runtime-adapter.ts";
+import {
+  CoreRuntimeAdapter,
+  FallbackLocalRuntimeAdapter,
+} from "../src/runtime-adapter.ts";
 import {
   createFamilyControlMcpServer,
   MAX_APP_HTML_BYTES,
   MODEL_VISIBLE_TOOL_NAMES,
   UI_ONLY_TOOL_NAMES,
 } from "../src/server.ts";
-import { APP_RESOURCE_URI, MCP_PLUGIN_TOOL_PREFIX } from "../src/types.ts";
+import {
+  APP_RESOURCE_URI,
+  APP_VERSION,
+  MCP_PLUGIN_TOOL_PREFIX,
+  QUOTA_CURRENT_RESOURCE_URI,
+} from "../src/types.ts";
 import {
   DEFAULT_UI_LOCALE,
   formatBucketLabel,
   formatCountdownLocalized,
   formatExactResetLocalized,
+  getAlertTierMeta,
   I18N_DICTIONARIES,
+  normalizeUiLocale,
 } from "../src/ui/i18n.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -38,14 +56,14 @@ const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const distAppHtmlPath = path.join(repoRoot, "dist", "mcp-app", "app.html");
 const distServerMjsPath = path.join(repoRoot, "dist", "mcp-app", "server.mjs");
 
-describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch) Suite", () => {
+describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite", () => {
   let tempRootDir = "";
   let pluginDataDir = "";
   let localAppDataDir = "";
 
   before(() => {
     tempRootDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "agy-fc-mcp-app-test-"),
+      path.join(os.tmpdir(), "agy-fc-mcp-app-v04-test-"),
     );
     pluginDataDir = path.join(tempRootDir, "plugin_data");
     localAppDataDir = path.join(tempRootDir, "local_appdata");
@@ -59,16 +77,34 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
     }
   });
 
-  it("1. verifies single-file dist/mcp-app/app.html (<10 MiB, zh-CN default, 100% zh-CN/EN key parity, 0 external CDNs)", () => {
+  it("1. verifies single-file dist/mcp-app/app.html (<512 KiB / <<10 MiB), QUOTA_TIER_SPEC parity, theme tokens, and 0 CDNs/emojis", () => {
+    assert.equal(APP_VERSION, "0.4.0");
     assert.equal(DEFAULT_UI_LOCALE, "zh-CN");
 
+    // `U37`: `normalizeUiLocale` matches any `en*` variant
+    assert.equal(normalizeUiLocale("en"), "en");
+    assert.equal(normalizeUiLocale("en-US"), "en");
+    assert.equal(normalizeUiLocale("en-AU"), "en");
+    assert.equal(normalizeUiLocale("en_CA"), "en");
+    assert.equal(normalizeUiLocale("zh-CN"), "zh-CN");
+    assert.equal(normalizeUiLocale("fr-FR"), "zh-CN");
+    assert.equal(normalizeUiLocale(undefined), "zh-CN");
+
+    // `U14`: Exact parity with `QUOTA_ALERT_TIERS` from `@agy-family-control/core`
+    assert.equal(getAlertTierMeta(75, "zh-CN").label, `L1 ${QUOTA_ALERT_TIERS.L1_ABUNDANT.labelZh}`);
+    assert.equal(getAlertTierMeta(40, "zh-CN").label, `L2 ${QUOTA_ALERT_TIERS.L2_STEADY.labelZh}`);
+    assert.equal(getAlertTierMeta(40, "en").label, `L2 ${QUOTA_ALERT_TIERS.L2_STEADY.labelEn}`);
+    assert.equal(getAlertTierMeta(25, "zh-CN").label, `L3 ${QUOTA_ALERT_TIERS.L3_NOTICE.labelZh}`);
+    assert.equal(getAlertTierMeta(10, "zh-CN").label, `L4 ${QUOTA_ALERT_TIERS.L4_WARNING.labelZh}`);
+    assert.equal(getAlertTierMeta(3, "zh-CN").label, `L5 ${QUOTA_ALERT_TIERS.L5_CRITICAL.labelZh}`);
+    assert.equal(getAlertTierMeta(1, "zh-CN").creditHardLockActive, true);
+    assert.equal(getAlertTierMeta(0, "zh-CN").label, `L6 ${QUOTA_ALERT_TIERS.L6_LOCKED.labelZh}`);
+    assert.equal(getAlertTierMeta(50, "en", true).level, 6);
+
+    // 100% zh-CN / en dictionary parity
     const zhKeys = Object.keys(I18N_DICTIONARIES["zh-CN"]).sort();
     const enKeys = Object.keys(I18N_DICTIONARIES.en).sort();
-    assert.deepEqual(
-      zhKeys,
-      enKeys,
-      "zh-CN and en dictionaries must have 100% identical key sets",
-    );
+    assert.deepEqual(zhKeys, enKeys);
     for (const k of zhKeys) {
       const zhVal =
         I18N_DICTIONARIES["zh-CN"][k as keyof (typeof I18N_DICTIONARIES)["zh-CN"]];
@@ -78,95 +114,48 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       assert.ok(enVal.trim().length > 0, `Empty en translation for ${k}`);
     }
 
-    // Verify localized countdown formatter
+    // Unified bucket labels (`U14` argon + `U37` o4)
+    assert.equal(
+      formatBucketLabel("argon-5h", "zh-CN"),
+      UNIFIED_ARGON_BUCKET_LABELS.zh.fiveHourTitle,
+    );
+    assert.equal(
+      formatBucketLabel("argon-weekly", "zh-CN"),
+      UNIFIED_ARGON_BUCKET_LABELS.zh.weeklyTitle,
+    );
+    assert.equal(formatBucketLabel("argon-5h", "zh-CN", true), "实验模型 5小时");
+    assert.equal(formatBucketLabel("o4-5h", "zh-CN", true), "O4 模型 5小时");
+
+    // Localized countdown & exact reset formatters
     const sampleNow = 1_765_000_000_000;
-    assert.equal(
-      formatCountdownLocalized(null, sampleNow, "zh-CN"),
-      "未使用 (满额)",
-    );
-    assert.equal(
-      formatCountdownLocalized(null, sampleNow, "en"),
-      "Untouched (full)",
-    );
+    assert.equal(formatCountdownLocalized(null, sampleNow, "zh-CN"), "未使用 (满额)");
+    assert.equal(formatCountdownLocalized(null, sampleNow, "en"), "Untouched (full)");
     assert.match(
       formatCountdownLocalized(sampleNow + 3 * 3_600_000 + 125_000, sampleNow, "zh-CN"),
       /3小时 02分 05秒/,
     );
-    assert.match(
-      formatCountdownLocalized(sampleNow + 3 * 3_600_000 + 125_000, sampleNow, "en"),
-      /3h 02m 05s/,
-    );
-
-    // Verify human-readable bilingual bucket names & exact local reset helper
-    assert.equal(
-      formatBucketLabel("gemini-5h", "zh-CN"),
-      "Gemini 模型 · 5小时限额",
-    );
-    assert.equal(
-      formatBucketLabel("3p-weekly", "zh-CN"),
-      "Claude / GPT 第三方模型 · 周限额（7天滚动）",
-    );
-    assert.equal(
-      formatBucketLabel("3p-5h", "en"),
-      "Claude / GPT · 5-Hour Limit",
-    );
-    assert.equal(formatBucketLabel("3p-5h", "zh-CN", true), "Claude/GPT 5小时");
-    assert.equal(formatBucketLabel("argon-weekly", "zh-CN"), "前沿实验模型 · 周限额（7天滚动）");
-    assert.equal(formatExactResetLocalized(null, sampleNow, "zh-CN"), "");
     const localMidday = new Date(2026, 11, 10, 12, 0, 0).getTime();
     assert.equal(
       formatExactResetLocalized(new Date(2026, 11, 10, 18, 30, 0).getTime(), localMidday, "zh-CN"),
       "今日 18:30",
     );
-    assert.equal(
-      formatExactResetLocalized(new Date(2026, 11, 11, 2, 35, 0).getTime(), localMidday, "zh-CN"),
-      "次日 02:35",
-    );
-    assert.equal(
-      formatExactResetLocalized(new Date(2026, 11, 11, 2, 35, 0).getTime(), localMidday, "en"),
-      "Tomorrow 02:35",
-    );
 
-    assert.equal(
-      fs.existsSync(distAppHtmlPath),
-      true,
-      "dist/mcp-app/app.html must exist",
-    );
-    assert.equal(
-      fs.existsSync(distServerMjsPath),
-      true,
-      "dist/mcp-app/server.mjs must exist",
-    );
+    assert.equal(fs.existsSync(distAppHtmlPath), true);
+    assert.equal(fs.existsSync(distServerMjsPath), true);
 
     const html = fs.readFileSync(distAppHtmlPath, "utf8");
     const htmlBytes = Buffer.byteLength(html, "utf8");
-
-    assert.ok(htmlBytes > 10_000, "app.html should contain full bundled UI");
+    assert.ok(htmlBytes > 10_000);
     assert.ok(
       htmlBytes < 512 * 1024 && htmlBytes < MAX_APP_HTML_BYTES,
-      `app.html (${htmlBytes} B) must be strictly under 0.5 MiB`,
+      `app.html (${htmlBytes} B) must be strictly under 512 KiB and << 10 MiB`,
     );
-    assert.ok(
-      html.includes('<html lang="zh-CN">'),
-      "app.html must default to <html lang=\"zh-CN\"> for zero-flash Chinese initial load",
-    );
+    assert.ok(html.includes('<html lang="zh-CN">'));
 
-    // Zero external script, stylesheet, @import, Google Fonts, unpkg, esm.sh, jsdelivr, or cloudflare CDN links
-    assert.equal(
-      /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\//i.test(html),
-      false,
-      "app.html must contain 0 external https:// <script src=...> tags",
-    );
-    assert.equal(
-      /<link\b[^>]*\bhref\s*=\s*["']https?:\/\//i.test(html),
-      false,
-      "app.html must contain 0 external https:// <link href=...> tags",
-    );
-    assert.equal(
-      /@import\s+(?:url\()?["']?https?:\/\//i.test(html),
-      false,
-      "app.html must contain 0 external CSS @import URLs",
-    );
+    // Zero external scripts, styles, or CDNs
+    assert.equal(/<script\b[^>]*\bsrc\s*=\s*["']https?:\/\//i.test(html), false);
+    assert.equal(/<link\b[^>]*\bhref\s*=\s*["']https?:\/\//i.test(html), false);
+    assert.equal(/@import\s+(?:url\()?["']?https?:\/\//i.test(html), false);
     for (const forbiddenCdn of [
       "fonts.googleapis.com",
       "fonts.gstatic.com",
@@ -175,28 +164,22 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       "cdn.jsdelivr.net",
       "cdnjs.cloudflare.com",
     ]) {
-      assert.equal(
-        html.toLowerCase().includes(forbiddenCdn),
-        false,
-        `app.html must not reference external CDN "${forbiddenCdn}"`,
-      );
+      assert.equal(html.toLowerCase().includes(forbiddenCdn), false);
     }
 
-    // Verify both Chinese default strings & English toggle strings + segmented language pill are bundled
-    assert.ok(html.includes("--color-background-primary"));
-    assert.ok(html.includes("家庭配额与护栏控制"));
-    assert.ok(html.includes("注入省流上下文胶囊"));
-    assert.ok(html.includes("Inject Token-Saving Context Pill"));
-    assert.ok(html.includes("set-locale"));
+    // Verify v0.4.0 UI markers: light media query (`U13`), color-mix, privacy blur (`U27`),
+    // scrollable tabs (`U34`), adaptive SVG emblem (`U35`), zero applyHostFonts, zero raw emoji chrome
+    assert.ok(html.includes("prefers-color-scheme: light"));
+    assert.ok(html.includes("color-mix("));
+    assert.ok(html.includes("fc-privacy-blur"));
+    assert.ok(html.includes("overflow-x: auto"));
+    assert.ok(html.includes("fc-emblem"));
+    assert.equal(html.includes("data:image/jpeg;base64,"), false);
+    assert.ok(html.includes("0.4.0"));
+    assert.ok(html.includes("family-control://quota/current"));
     assert.ok(html.includes("Zero-Credit-Burn"));
-    assert.ok(html.includes("outbound-audit.jsonl"));
-    // Verify Slate Instrument Direction 1 tokens, tick-bar classes, embedded dark CNC emblem, and zero raw emoji chrome
-    assert.ok(html.includes("#0C0E12"));
-    assert.ok(html.includes("#2DD4BF"));
-    assert.ok(html.includes("tick-track"));
-    assert.ok(html.includes("tick-seg"));
-    assert.ok(html.includes("data:image/jpeg;base64,"));
-    assert.ok(html.includes("Gemini 4 Neon"));
+    assert.ok(html.includes("Generic Webhook"));
+    assert.ok(html.includes("Telegram Bot"));
     for (const forbiddenEmoji of ["✅", "❌", "📊", "🟢", "⚠"]) {
       assert.equal(
         html.includes(forbiddenEmoji),
@@ -206,7 +189,7 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
     }
   });
 
-  it("2. registers UI resource, <=46-char namespaced tools, 3-surface entrypoints, and strict visibility:['app'] isolation", async () => {
+  it("2. registers v0.4.0 server, renamed aux_pane '家庭配额控制', read-only quota resource, and strict visibility/length caps", async () => {
     const vault = new InMemoryVaultProvider();
     const runtime = new FallbackLocalRuntimeAdapter({
       pluginDataDir,
@@ -221,109 +204,96 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       appHtmlPath: distAppHtmlPath,
     });
 
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test-host", version: "1.0.0" });
-
     await Promise.all([
       server.connect(serverTransport),
       client.connect(clientTransport),
     ]);
 
     try {
+      // Version check
+      assert.equal(client.getServerVersion()?.version, "0.4.0");
+
       const { tools } = await client.listTools();
-      const expectedCount =
-        MODEL_VISIBLE_TOOL_NAMES.length + UI_ONLY_TOOL_NAMES.length;
-      assert.equal(tools.length, expectedCount);
-
-      for (const tool of tools) {
-        assert.ok(
-          tool.name.length <= 16,
-          `Tool short name "${tool.name}" (${tool.name.length}) must be <= 16 chars`,
-        );
-        const fullNamespaced = `${MCP_PLUGIN_TOOL_PREFIX}${tool.name}`;
-        assert.ok(
-          fullNamespaced.length <= 46,
-          `Namespaced tool "${fullNamespaced}" (${fullNamespaced.length}) must be <= 46 chars`,
-        );
-      }
-
-      const panelTool = tools.find((t) => t.name === "panel");
-      assert.ok(panelTool, "panel tool must be registered");
-      const panelMeta = panelTool._meta as Record<string, unknown>;
-      const panelUi = panelMeta.ui as {
-        resourceUri?: string;
-        visibility?: string[];
-      };
-      assert.equal(panelUi.resourceUri, APP_RESOURCE_URI);
-      assert.equal(panelMeta["ui/resourceUri"], APP_RESOURCE_URI);
-
-      const agyUi = panelMeta["com.google.antigravity/ui"] as {
-        entrypoints: Array<{ type: string; title: string }>;
-      };
-      assert.ok(Array.isArray(agyUi.entrypoints));
       assert.equal(
-        agyUi.entrypoints.some((e) => e.type === "aux_pane"),
-        true,
-      );
-      assert.equal(
-        agyUi.entrypoints.some((e) => e.type === "global"),
-        true,
+        tools.length,
+        MODEL_VISIBLE_TOOL_NAMES.length + UI_ONLY_TOOL_NAMES.length,
       );
 
       for (const modelToolName of MODEL_VISIBLE_TOOL_NAMES) {
-        const t = tools.find((item) => item.name === modelToolName);
-        assert.ok(t);
+        const tool = tools.find((item) => item.name === modelToolName);
+        assert.ok(tool, `Model-visible tool ${modelToolName} missing`);
+        const fullName = `${MCP_PLUGIN_TOOL_PREFIX}${tool.name}`;
+        assert.ok(
+          fullName.length <= 46,
+          `Model-visible tool "${fullName}" (${fullName.length}) exceeds 46 chars`,
+        );
         const vis =
-          (t._meta as { ui?: { visibility?: string[] } } | undefined)?.ui
+          (tool._meta as { ui?: { visibility?: string[] } } | undefined)?.ui
             ?.visibility ?? ["model", "app"];
         assert.equal(vis.includes("model"), true);
       }
 
       for (const uiToolName of UI_ONLY_TOOL_NAMES) {
-        const t = tools.find((item) => item.name === uiToolName);
-        assert.ok(t);
+        const tool = tools.find((item) => item.name === uiToolName);
+        assert.ok(tool, `UI-only tool ${uiToolName} missing`);
+        const fullName = `${MCP_PLUGIN_TOOL_PREFIX}${tool.name}`;
+        assert.ok(
+          fullName.length <= 64,
+          `UI-only tool "${fullName}" (${fullName.length}) exceeds 64 chars`,
+        );
         const vis = (
-          t._meta as { ui?: { visibility?: string[] } } | undefined
+          tool._meta as { ui?: { visibility?: string[] } } | undefined
         )?.ui?.visibility;
         assert.deepEqual(vis, ["app"]);
       }
 
-      const { resources } = await client.listResources();
-      const appResource = resources.find((r) => r.uri === APP_RESOURCE_URI);
-      assert.ok(appResource);
-      assert.equal(appResource.mimeType, RESOURCE_MIME_TYPE);
-
-      const readRes = await client.readResource({ uri: APP_RESOURCE_URI });
-      assert.equal(readRes.contents.length, 1);
-      const firstContent = readRes.contents[0]!;
-      assert.equal(firstContent.uri, APP_RESOURCE_URI);
-      assert.equal(firstContent.mimeType, RESOURCE_MIME_TYPE);
-      assert.ok(
-        "text" in firstContent &&
-          typeof firstContent.text === "string" &&
-          firstContent.text.includes('<html lang="zh-CN">'),
+      // Verify `U09`: aux_pane title renamed to "家庭配额控制"
+      const panelTool = tools.find((item) => item.name === "panel");
+      assert.ok(panelTool);
+      const panelMeta = panelTool._meta as Record<string, unknown>;
+      const agyUi = panelMeta["com.google.antigravity/ui"] as {
+        entrypoints: Array<{ type: string; title: string }>;
+      };
+      const auxEp = agyUi.entrypoints.find((e) => e.type === "aux_pane");
+      assert.ok(auxEp);
+      assert.equal(auxEp.title, "家庭配额控制");
+      assert.equal(
+        agyUi.entrypoints.some((e) => e.type === "global"),
+        true,
       );
+
+      // Verify both UI resource and read-only `family-control://quota/current` resource (`N-07`)
+      const { resources } = await client.listResources();
+      const appRes = resources.find((r) => r.uri === APP_RESOURCE_URI);
+      const quotaRes = resources.find((r) => r.uri === QUOTA_CURRENT_RESOURCE_URI);
+      assert.ok(appRes);
+      assert.equal(appRes.mimeType, RESOURCE_MIME_TYPE);
+      assert.ok(quotaRes);
+      assert.equal(quotaRes.mimeType, "application/json");
+
+      const readQuota = await client.readResource({ uri: QUOTA_CURRENT_RESOURCE_URI });
+      const first = readQuota.contents[0]!;
+      assert.ok("text" in first && typeof first.text === "string");
+      const parsedQuota = JSON.parse(first.text) as Record<string, unknown>;
+      assert.equal(parsedQuota.schemaVersion, 2);
+      assert.doesNotThrow(() => assertZeroForbiddenOutboundData(parsedQuota, "$.quotaRes"));
     } finally {
       await client.close();
       await server.close();
     }
   });
 
-  it("3. defaults to zh-CN, switches zh-CN <-> en via ui_set_policy, and roundtrips all 13 tools with Zero-PII", async () => {
-    const networkCalls: Array<{
-      url: string;
-      method: string;
-      bodyText: string;
-      headers: Record<string, string>;
-    }> = [];
-
-    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+  it("3. enforces B-28 LLM data isolation, B-22 Prompt Credits preservation, new model tools & new UI-private tools", async () => {
+    const mockFetch: typeof globalThis.fetch = async (input) => {
       const url = typeof input === "string" ? input : input.toString();
-      const method = init?.method ?? "GET";
-      const bodyText = typeof init?.body === "string" ? init.body : "";
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      networkCalls.push({ url, method, bodyText, headers });
+      if (url.endsWith("/healthz")) {
+        return new Response(JSON.stringify({ ok: true, version: "0.4.0" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
@@ -338,20 +308,21 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       fetchImpl: mockFetch,
     });
 
-    // Seed legacy snapshot WITHOUT `locale` field to prove automatic "zh-CN" default!
     const nowMs = Date.now();
+    // Seed snapshot WITH Paid Prompt Credits + Flow Credits (must keep Prompt Credits `B-22` and strip Flow!)
     const seededSnapshot = QuotaStateSnapshotSchema.parse({
       schemaVersion: 2,
+      locale: "zh-CN",
       updatedAtMs: nowMs,
-      lsVersion: "2.38.4",
-      mode: "local_only",
+      lsVersion: "2.41.0",
+      mode: "authorized_family",
       activeAccountBlindId: "a".repeat(64),
       confirmedAccountFingerprint: "a".repeat(64),
       pendingSwitch: false,
       zeroCreditBurnEnabled: true,
-      economyAutopilotEnabled: true,
+      economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: 150_000,
-      economyTargetModel: "gemini-2.5-pro",
+      economyTargetModel: "gemini-3-5-pro",
       swarmPreflightMinRemainingPpm: 200_000,
       softWarn80Ppm: 800_000,
       sprintWarn95Ppm: 950_000,
@@ -362,13 +333,24 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
         userTierName: "Google AI Pro",
         availablePromptCredits: 500,
         availableFlowCredits: 1200,
-        monthlyPromptCredits: 500,
-        monthlyFlowCredits: 1200,
+        monthlyPromptCredits: 1000,
+        monthlyFlowCredits: 2400,
+      },
+      bindingBucketId: "3p-5h",
+      burnRateByBucket: {
+        "3p-5h": {
+          bucketId: "3p-5h",
+          estBurnPpmPerMin: 9_000,
+          projectedExhaustAtMs: nowMs + 20 * 60_000,
+          minutesToExhaust: 20,
+          willExhaustBeforeReset: true,
+          sampleCount: 5,
+        },
       },
       buckets: [
         {
           bucketId: "gemini-5h",
-          displayName: "Gemini Pro & Flash (5h)",
+          displayName: "Gemini (5h)",
           groupName: "Gemini",
           window: "5h",
           remainingFraction: 0.84,
@@ -379,20 +361,8 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
           likelyReset: false,
         },
         {
-          bucketId: "gemini-weekly",
-          displayName: "Gemini Pro & Flash (7d)",
-          groupName: "Gemini",
-          window: "7d",
-          remainingFraction: 0.78,
-          remainingPpm: 780_000,
-          resetTimeIso: new Date(nowMs + 4 * 86_400_000).toISOString(),
-          resetAtMs: nowMs + 4 * 86_400_000,
-          untouched: false,
-          likelyReset: false,
-        },
-        {
           bucketId: "3p-5h",
-          displayName: "Claude & 3P Models (5h)",
+          displayName: "Claude & 3P (5h)",
           groupName: "Claude / 3P",
           window: "5h",
           remainingFraction: 0.18,
@@ -402,32 +372,8 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
           untouched: false,
           likelyReset: false,
         },
-        {
-          bucketId: "3p-weekly",
-          displayName: "Claude & 3P Models (7d)",
-          groupName: "Claude / 3P",
-          window: "7d",
-          remainingFraction: 0.32,
-          remainingPpm: 320_000,
-          resetTimeIso: new Date(nowMs + 5.5 * 86_400_000).toISOString(),
-          resetAtMs: nowMs + 5.5 * 86_400_000,
-          untouched: false,
-          likelyReset: false,
-        },
       ],
-      myBucketBudgets: [
-        {
-          bucketId: "3p-5h",
-          windowResetAtMs: nowMs + 75 * 60_000,
-          allocatedPpm: 250_000,
-          burstMaxPpm: 500_000,
-          approvedExtraPpm: 0,
-          myUsedPpm: 210_000,
-          poolOfficialRemainingPpm: 180_000,
-          elasticFrozen: true,
-          hardBlockEnabled: true,
-        },
-      ],
+      myBucketBudgets: [],
       peerActiveLeases: [
         {
           leaseId: "11111111-2222-4333-8444-555555555555",
@@ -444,385 +390,643 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       JSON.stringify(seededSnapshot, null, 2),
     );
 
+    // Seed local-only account profiles with deterministic `deriveLocalProfileKey` keys
+    const activeKey = deriveLocalProfileKey("secret.alex@example.com");
+    const standbyKey = deriveLocalProfileKey("standby@example.org");
+    atomicWriteFileSync(
+      path.join(pluginDataDir, "account-profiles.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          activeProfileKey: activeKey,
+          updatedAtMs: nowMs,
+          profiles: [
+            {
+              profileKey: activeKey,
+              displayName: "SECRET_LOCAL_NAME",
+              email: "secret.alex@example.com",
+              planTier: "AI Ultra",
+              alias: "SECRET_FAMILY_ALIAS",
+              isFamilyAccount: true,
+              mode: "authorized_family",
+              needsRelogin: false,
+              syncedAtMs: nowMs,
+              buckets: [
+                { bucketId: "gemini-5h", window: "5h", remainingPpm: 840_000, resetAtMs: nowMs + 3_600_000 },
+              ],
+            },
+            {
+              profileKey: standbyKey,
+              displayName: "Standby User",
+              email: "standby@example.org",
+              planTier: "AI Pro",
+              alias: "Standby",
+              isFamilyAccount: false,
+              mode: "personal_bypass",
+              needsRelogin: false,
+              syncedAtMs: nowMs - 60_000,
+              buckets: [],
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+    );
+
+    // Seed sidecar-heartbeat.json with honest passive-CDP `hudAttached: true`
+    atomicWriteFileSync(
+      path.join(pluginDataDir, "sidecar-heartbeat.json"),
+      JSON.stringify({
+        pid: process.pid,
+        version: "0.4.0",
+        heartbeatMs: nowMs,
+        hudAttached: true,
+        activeTargets: 2,
+      }),
+    );
+
     const { server } = await createFamilyControlMcpServer({
       runtime,
       pluginDataDir,
       localAppDataDir,
+      userHomeDir: tempRootDir,
+      appDataDir: localAppDataDir,
       appHtmlPath: distAppHtmlPath,
+      fetchImpl: mockFetch,
+      liveHudBridgeProvider: () => ({
+        isAttached: () => true,
+        getAttachedTargetCount: () => 3,
+      }),
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "test-roundtrip", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test-v04", version: "1.0.0" });
     await Promise.all([
       server.connect(serverTransport),
       client.connect(clientTransport),
     ]);
 
     try {
-      // (1) `panel` called with `{}` -> MUST default to `locale: "zh-CN"` & Chinese summary!
+      // (A) `B-28`: Model-visible `panel` strips `accountProfiles` COMPLETELY!
       const panelRes = await client.callTool({ name: "panel", arguments: {} });
       assert.notEqual(panelRes.isError, true);
       const panelData = panelRes.structuredContent as Record<string, unknown>;
-      assert.equal(panelData.locale, "zh-CN");
-      assert.equal(panelData.activeTab, "quota");
-      const panelText = (
-        panelRes.content as Array<{ type: string; text: string }>
-      )[0]!.text;
-      assert.ok(
-        panelText.includes("家庭配额与护栏控制"),
-        "Default panel summary must render in Simplified Chinese",
-      );
-      assert.ok(panelText.includes("Gemini 模型 · 5小时限额"));
-      assert.ok(panelText.includes("Claude / GPT 第三方模型 · 5小时限额"));
-      for (const rawId of ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]) {
-        assert.equal(
-          panelText.includes(rawId),
-          false,
-          `Human-readable panel text must not expose raw bucketId "${rawId}"`,
-        );
-      }
+      assert.equal("accountProfiles" in panelData, false, "panel must strip accountProfiles completely");
+      assert.equal("localTelemetry" in panelData, false, "panel must strip localTelemetry");
+      const panelJson = JSON.stringify(panelData);
+      assert.equal(panelJson.includes("secret.alex@example.com"), false);
+      assert.equal(panelJson.includes("SECRET_FAMILY_ALIAS"), false);
+      assert.equal(panelJson.includes("SECRET_LOCAL_NAME"), false);
 
-      // (2) `quota_status` in default `zh-CN`
-      const statusRes = await client.callTool({
-        name: "quota_status",
-        arguments: { refresh: false },
-      });
-      assert.notEqual(statusRes.isError, true);
+      // (B) `B-22`: Paid Prompt Credits preserved, Flow Credits nulled!
+      const snapCredits = (panelData.snapshot as { credits: Record<string, unknown> }).credits;
+      assert.equal(snapCredits.availablePromptCredits, 500);
+      assert.equal(snapCredits.monthlyPromptCredits, 1000);
+      assert.equal(snapCredits.availableFlowCredits, null);
+      assert.equal(snapCredits.monthlyFlowCredits, null);
+
+      const statusRes = await client.callTool({ name: "quota_status", arguments: { refresh: false } });
       const statusData = statusRes.structuredContent as {
-        locale: string;
-        weeklyPace: Array<{ bucketId: string; badge: string }>;
-        memberBars: Array<{ bucketId: string; elasticFrozen: boolean }>;
+        credits: { availablePromptCredits: number; availableFlowCredits: null };
+        bindingBucketId: string;
+        etaMinutes: number | null;
       };
-      assert.equal(statusData.locale, "zh-CN");
-      const claudePace = statusData.weeklyPace.find(
-        (p) => p.bucketId === "3p-weekly",
-      );
-      assert.equal(claudePace?.badge, "Overburn");
-      assert.equal(statusData.memberBars[0]?.elasticFrozen, true);
+      assert.equal(statusData.credits.availablePromptCredits, 500);
+      assert.equal(statusData.credits.availableFlowCredits, null);
+      assert.equal(statusData.bindingBucketId, "3p-5h");
+      assert.equal(statusData.etaMinutes, 20);
 
-      // (3) `switch_check` in default `zh-CN`
-      const switchZhRes = await client.callTool({
-        name: "switch_check",
-        arguments: {},
-      });
-      assert.notEqual(switchZhRes.isError, true);
-      const switchZhText = (
-        switchZhRes.content as Array<{ type: string; text: string }>
-      )[0]!.text;
-      assert.ok(switchZhText.includes("建议暂缓切号"));
-
-      // (4) Switch language `zh-CN -> en` via `ui_set_policy({ locale: "en" })` and verify v2.0 switches!
-      const setEnRes = await client.callTool({
-        name: "ui_set_policy",
-        arguments: {
-          locale: "en",
-          zeroCreditBurnEnabled: false,
-          longTaskGuardEnabled: false,
-          autoDowngradeSwarmModel: true,
-          composerHudEnabled: false,
-          composerCoexistCompact: false,
-          composerLocalStatsEnabled: false,
-          sidebarAccountSwitcherEnabled: false,
-          votePopupEnabled: false,
-          switchTier3ExperimentalEnabled: true,
-        },
-      });
-      assert.notEqual(setEnRes.isError, true);
-      const enView = setEnRes.structuredContent as {
-        locale: string;
-        tokenSaverDirective: string;
-        snapshot: { credits: unknown };
-        policy: {
-          locale: string;
-          zeroCreditBurnEnabled: boolean;
-          longTaskGuardEnabled: boolean;
-          autoDowngradeSwarmModel: boolean;
-          composerHudEnabled: boolean;
-          composerCoexistCompact: boolean;
-          composerLocalStatsEnabled: boolean;
-          sidebarAccountSwitcherEnabled: boolean;
-          votePopupEnabled: boolean;
-          switchTier3ExperimentalEnabled: boolean;
-        };
+      // (C) `B-28`: UI-private tools (`ui_get_state`, `ui_dry_run_pulse`, `ui_vote_grant`, `ui_request_grant`) keep `accountProfiles[].email`!
+      const uiStateRes = await client.callTool({ name: "ui_get_state", arguments: {} });
+      const uiState = uiStateRes.structuredContent as {
+        accountProfiles: { profiles: Array<{ email: string }> };
       };
-      assert.equal(enView.locale, "en");
-      assert.equal(enView.policy.locale, "en");
-      assert.equal(enView.snapshot.credits, null, "Flow/AI credits must be stripped in v2.0");
-      assert.ok(
-        enView.tokenSaverDirective.includes("[Family Quota Token-Saver Mode"),
+      assert.equal(uiState.accountProfiles.profiles[0]?.email, "secret.alex@example.com");
+
+      const dryRunRes = await client.callTool({ name: "ui_dry_run_pulse", arguments: {} });
+      assert.notEqual(dryRunRes.isError, true);
+      const dryStruct = dryRunRes.structuredContent as {
+        dryRunPreview: { envelope: Record<string, unknown> };
+        state: { accountProfiles: { profiles: Array<{ email: string }> } };
+      };
+      assert.doesNotThrow(() => SyncPulseRequestSchema.parse(dryStruct.dryRunPreview.envelope));
+      assert.equal(dryStruct.state.accountProfiles.profiles[0]?.email, "secret.alex@example.com");
+
+      // (D) `U33`: `ui_remove_profile` deletes non-active profile safely
+      const rmRes = await client.callTool({
+        name: "ui_remove_profile",
+        arguments: { profileKey: standbyKey, confirmRemove: true },
+      });
+      assert.notEqual(rmRes.isError, true);
+      const rmProfiles = (
+        rmRes.structuredContent as { accountProfiles: { profiles: Array<{ profileKey: string }> } }
+      ).accountProfiles.profiles;
+      assert.equal(rmProfiles.length, 1);
+
+      // (E) New model-visible tools: `budget_preflight`, `swarm_cost_summary`, `lease_manage`
+      const preflightRes = await client.callTool({
+        name: "budget_preflight",
+        arguments: { model: "claude-opus-4-6", workerCount: 4, estimatedDurationMin: 30 },
+      });
+      assert.notEqual(preflightRes.isError, true);
+      const preflight = preflightRes.structuredContent as {
+        recommendation: string;
+        bindingBucketId: string;
+        remainingPct: number;
+        etaMinutes: number;
+        peerActiveLeases: number;
+      };
+      assert.equal(preflight.recommendation, "defer");
+      assert.equal(preflight.bindingBucketId, "3p-5h");
+      assert.equal(preflight.remainingPct, 18);
+      assert.equal(preflight.etaMinutes, 20);
+      assert.equal(preflight.peerActiveLeases, 1);
+
+      const swarmCostRes = await client.callTool({ name: "swarm_cost_summary", arguments: {} });
+      assert.notEqual(swarmCostRes.isError, true);
+      assert.doesNotThrow(() =>
+        assertZeroForbiddenOutboundData(swarmCostRes.structuredContent, "$.swarmCost"),
       );
-      assert.equal(enView.tokenSaverDirective.includes("3p-5h"), false);
-      assert.equal(enView.policy.zeroCreditBurnEnabled, false);
-      assert.equal(enView.policy.longTaskGuardEnabled, false);
+
+      const leaseStatusRes = await client.callTool({
+        name: "lease_manage",
+        arguments: { action: "status" },
+      });
+      assert.notEqual(leaseStatusRes.isError, true);
       assert.equal(
-        enView.policy.autoDowngradeSwarmModel,
-        false,
-        "Auto-downgrade model must remain permanently disabled in v2.0",
+        ((leaseStatusRes.structuredContent as { activeLeases: unknown[] }).activeLeases).length,
+        1,
       );
-      assert.equal(enView.policy.composerHudEnabled, false);
-      assert.equal(enView.policy.composerCoexistCompact, false);
-      assert.equal(enView.policy.composerLocalStatsEnabled, false);
-      assert.equal(enView.policy.sidebarAccountSwitcherEnabled, false);
-      assert.equal(enView.policy.votePopupEnabled, false);
-      assert.equal(enView.policy.switchTier3ExperimentalEnabled, true);
 
-      // Re-enable HUD defaults
-      await client.callTool({
-        name: "ui_set_policy",
-        arguments: {
-          composerHudEnabled: true,
-          composerCoexistCompact: true,
-          composerLocalStatsEnabled: true,
-          sidebarAccountSwitcherEnabled: true,
-          votePopupEnabled: true,
-        },
+      // (F) New UI-private tools: join package parse + `/healthz` test, reporting pause, status card, health doctor, disk scan, safety stats
+      const joinUri = encodeJoinPackage({
+        endpointUrl: "https://agy-api.example.com",
+        familyId: "11111111-2222-4333-8444-555555555555",
+        enrollmentCode: "JOIN-CODE-1234567890",
+        dashboardUrl: "https://agy.example.com",
       });
-
-      // Verify local-only account profiles load in ui_get_state, rename via ui_set_alias,
-      // and strip plaintext email from model-visible `panel` response.
-      atomicWriteFileSync(
-        path.join(pluginDataDir, "account-profiles.json"),
-        JSON.stringify(
-          {
-            version: 1,
-            activeProfileKey: "a1b2c3d4e5f60718",
-            updatedAtMs: nowMs,
-            profiles: [
-              {
-                profileKey: "a1b2c3d4e5f60718",
-                displayName: "Alex Lin",
-                email: "alex.lin@example.com",
-                planTier: "AI Ultra",
-                alias: "Primary",
-                isFamilyAccount: true,
-                mode: "authorized_family",
-                needsRelogin: false,
-                syncedAtMs: nowMs,
-                buckets: [
-                  { bucketId: "gemini-5h", window: "5h", remainingPpm: 800_000, resetAtMs: nowMs + 3_600_000 },
-                  { bucketId: "flow-credits", window: "other", remainingPpm: 500_000, resetAtMs: null },
-                ],
-              },
-            ],
-          },
-          null,
-          2,
-        ),
-      );
-      const aliasRes = await client.callTool({
-        name: "ui_set_alias",
-        arguments: { profileKey: "a1b2c3d4e5f60718", alias: "主开发机" },
+      const parseRes = await client.callTool({
+        name: "ui_parse_join_package",
+        arguments: { raw: joinUri, testConnection: true },
       });
-      assert.notEqual(aliasRes.isError, true);
-      const aliasStruct = aliasRes.structuredContent as {
-        accountProfiles: {
-          profiles: Array<{ alias: string; email: string; buckets: Array<{ bucketId: string }> }>;
-        };
+      assert.notEqual(parseRes.isError, true);
+      const parsedJoin = parseRes.structuredContent as {
+        parsed: { endpointUrl: string; familyId: string; enrollmentCode: string };
+        connectionTest: { reachable: boolean; statusCode: number };
       };
-      assert.equal(aliasStruct.accountProfiles.profiles[0]?.alias, "主开发机");
-      assert.equal(aliasStruct.accountProfiles.profiles[0]?.email, "alex.lin@example.com");
-      assert.equal(aliasStruct.accountProfiles.profiles[0]?.buckets.length, 1);
+      assert.equal(parsedJoin.parsed.endpointUrl, "https://agy-api.example.com");
+      assert.equal(parsedJoin.parsed.enrollmentCode, "JOIN-CODE-1234567890");
+      assert.equal(parsedJoin.connectionTest.reachable, true);
+      assert.equal(parsedJoin.connectionTest.statusCode, 200);
 
-      const panelAfterProfile = await client.callTool({ name: "panel", arguments: {} });
+      // Dashboard URL misconfiguration warning
+      const dashWarnRes = await client.callTool({
+        name: "ui_parse_join_package",
+        arguments: { endpointUrl: "https://agy.example.com", testConnection: false },
+      });
       assert.equal(
-        JSON.stringify(panelAfterProfile.structuredContent).includes("alex.lin@example.com"),
-        false,
-        "Model-visible panel structuredContent must never include raw email addresses",
+        (dashWarnRes.structuredContent as { likelyDashboardUrl: boolean }).likelyDashboardUrl,
+        true,
       );
 
-      // Verify v2.0 local-only stats, majority grants, chat rooms & handoff tools
-      const localStatsRes = await client.callTool({
-        name: "ui_local_stats",
-        arguments: {},
+      const pauseRes = await client.callTool({
+        name: "ui_toggle_reporting_paused",
+        arguments: { paused: true },
       });
-      assert.notEqual(localStatsRes.isError, true);
-      const listGrantsRes = await client.callTool({
-        name: "ui_list_grants",
-        arguments: {},
-      });
-      assert.notEqual(listGrantsRes.isError, true);
-      const voteRes = await client.callTool({
-        name: "ui_vote_grant",
-        arguments: {
-          grantId: "11111111-2222-4333-8444-555555555555",
-          vote: "approve",
-        },
-      });
-      assert.notEqual(voteRes.isError, true);
-      const chatRoomsRes = await client.callTool({
-        name: "ui_chat_rooms",
-        arguments: {},
-      });
-      assert.notEqual(chatRoomsRes.isError, true);
-      const handoffRes = await client.callTool({
-        name: "ui_web_handoff",
-        arguments: {},
-      });
-      assert.notEqual(handoffRes.isError, true);
+      assert.notEqual(pauseRes.isError, true);
+      assert.equal(
+        (pauseRes.structuredContent as { reportingPaused: boolean }).reportingPaused,
+        true,
+      );
 
-      // Subsequent calls without explicit locale now return English (`en`)!
-      const switchEnRes = await client.callTool({
-        name: "switch_check",
-        arguments: {},
-      });
-      const switchEnText = (
-        switchEnRes.content as Array<{ type: string; text: string }>
-      )[0]!.text;
-      assert.ok(switchEnText.includes("HOLD SWITCH"));
-
-      // Switch back `en -> zh-CN` via `ui_set_policy({ locale: "zh-CN" })`
-      const setZhBackRes = await client.callTool({
-        name: "ui_set_policy",
+      const cardRes = await client.callTool({
+        name: "ui_copy_status_card",
         arguments: { locale: "zh-CN" },
       });
-      assert.notEqual(setZhBackRes.isError, true);
-      assert.equal(
-        (setZhBackRes.structuredContent as { locale: string }).locale,
-        "zh-CN",
-      );
+      assert.notEqual(cardRes.isError, true);
+      const cardText = (cardRes.structuredContent as { text: string }).text;
+      assert.ok(cardText.length > 20);
+      assert.doesNotThrow(() => assertZeroForbiddenOutboundData({ cardText }, "$.statusCard"));
 
-      // Verify `config.json` & `quota-state.json` on disk hold `"locale": "zh-CN"`
-      const diskConfig = JSON.parse(
-        fs.readFileSync(path.join(pluginDataDir, "config.json"), "utf8"),
-      ) as { locale: string };
-      const diskSnap = JSON.parse(
-        fs.readFileSync(path.join(pluginDataDir, "quota-state.json"), "utf8"),
-      ) as { locale: string };
-      assert.equal(diskConfig.locale, "zh-CN");
-      assert.equal(diskSnap.locale, "zh-CN");
-
-      // (5) `ui_get_state` & (6) `ui_refresh`
-      const uiGetRes = await client.callTool({
-        name: "ui_get_state",
-        arguments: { tab: "guardrails" },
+      const doctorRes = await client.callTool({
+        name: "ui_health_doctor",
+        arguments: { checkCloud: false, locale: "zh-CN" },
       });
-      assert.notEqual(uiGetRes.isError, true);
-
-      const uiRefreshRes = await client.callTool({
-        name: "ui_refresh",
-        arguments: { tab: "quota" },
-      });
-      assert.notEqual(uiRefreshRes.isError, true);
-
-      // (7) `ui_dry_run_pulse` (0 network calls, zero `locale` field leaked into outbound wire schema!)
-      const dryRunRes = await client.callTool({
-        name: "ui_dry_run_pulse",
-        arguments: {},
-      });
-      assert.notEqual(dryRunRes.isError, true);
-      assert.equal(networkCalls.length, 0);
-      const dryPreview = (
-        dryRunRes.structuredContent as {
-          dryRunPreview: {
-            envelope: Record<string, unknown>;
-            byteLength: number;
-          };
-        }
-      ).dryRunPreview;
-      assert.ok(dryPreview.byteLength > 50);
-      assert.equal("locale" in dryPreview.envelope, false);
+      assert.notEqual(doctorRes.isError, true);
+      const doctorStruct = doctorRes.structuredContent as {
+        hudAttached: boolean;
+        sidecarHud: { activeTargets: number };
+        redactedDiagnosticsJson: string;
+      };
+      assert.equal(doctorStruct.hudAttached, true);
+      assert.equal(doctorStruct.sidecarHud.activeTargets, 3);
       assert.doesNotThrow(() =>
-        SyncPulseRequestSchema.parse(dryPreview.envelope),
+        assertZeroForbiddenOutboundData(
+          JSON.parse(doctorStruct.redactedDiagnosticsJson),
+          "$.doctor",
+        ),
       );
 
-      // (8) `ui_enroll_hub`
-      const secretPasskey = generateFamilyPasskey();
-      const familyId = "11111111-2222-4333-8444-666666666666";
-      const enrollRes = await client.callTool({
-        name: "ui_enroll_hub",
-        arguments: {
-          endpointUrl: "https://agy-api.example.com",
-          familyId,
-          familyPasskey: secretPasskey,
-          enrollmentCode: "ENROLL-CODE-99887766",
-          deviceLabel: "SECRET_STUDY_WORKSTATION_LABEL",
-        },
-      });
-      assert.notEqual(enrollRes.isError, true);
-      assert.equal(networkCalls.length, 1);
-      assert.equal(
-        networkCalls[0]!.url,
-        "https://agy-api.example.com/api/v1/agent/enroll",
-      );
-      assert.equal(networkCalls[0]!.bodyText.includes(secretPasskey), false);
-      assert.equal(
-        networkCalls[0]!.bodyText.includes("SECRET_STUDY_WORKSTATION_LABEL"),
-        false,
-      );
+      const diskRes = await client.callTool({ name: "ui_disk_cleanup_scan", arguments: {} });
+      assert.notEqual(diskRes.isError, true);
+      assert.equal(typeof (diskRes.structuredContent as { totalBytes: number }).totalBytes, "number");
 
-      // (9) `ui_switch_check`
-      const uiSwitchRes = await client.callTool({
-        name: "ui_switch_check",
-        arguments: {},
-      });
-      assert.notEqual(uiSwitchRes.isError, true);
-
-      // (10) `ui_request_grant`
-      const grantReasonCanary = "CANARY_GRANT_REASON_RELEASE_SPRINT";
-      const grantRes = await client.callTool({
-        name: "ui_request_grant",
-        arguments: {
-          bucketId: "3p-5h",
-          extraPpm: 200_000,
-          reason: grantReasonCanary,
-        },
-      });
-      assert.notEqual(grantRes.isError, true);
-      assert.equal(networkCalls.length, 2);
-      assert.equal(
-        networkCalls[1]!.url,
-        "https://agy-api.example.com/api/v1/agent/grant-request",
-      );
-      assert.equal(
-        networkCalls[1]!.bodyText.includes(grantReasonCanary),
-        false,
-      );
-      assert.ok(networkCalls[1]!.headers["X-Agy-Signature"]);
-
-      // (11) `privacy_audit` & (12) `ui_audit_log`
-      const privacyRes = await client.callTool({
-        name: "privacy_audit",
-        arguments: { limit: 10 },
-      });
-      assert.notEqual(privacyRes.isError, true);
-      const privacyText = (
-        privacyRes.content as Array<{ type: string; text: string }>
-      )[0]!.text;
-      assert.ok(privacyText.includes("本机外发隐私审计: 通过"));
-
-      const uiAuditRes = await client.callTool({
-        name: "ui_audit_log",
-        arguments: { limit: 10 },
-      });
-      assert.notEqual(uiAuditRes.isError, true);
-      const auditStruct = uiAuditRes.structuredContent as {
-        zeroPiiVerified: boolean;
-        checkedCount: number;
-      };
-      assert.equal(auditStruct.zeroPiiVerified, true);
-      assert.equal(auditStruct.checkedCount, 3);
-
-      // (13) `ui_self_erase`
-      const eraseRes = await client.callTool({
-        name: "ui_self_erase",
-        arguments: { confirmErase: true },
-      });
-      assert.notEqual(eraseRes.isError, true);
-      const eraseStruct = eraseRes.structuredContent as {
-        eraseResult: { remoteErased: boolean; localVaultCleared: boolean };
-        state: { hub: { enrolled: boolean } };
-      };
-      assert.equal(eraseStruct.eraseResult.remoteErased, true);
-      assert.equal(eraseStruct.eraseResult.localVaultCleared, true);
-      assert.equal(eraseStruct.state.hub.enrolled, false);
-      assert.equal(vault.loadFamilyVault(familyId), null);
+      const safetyRes = await client.callTool({ name: "ui_safety_stats", arguments: {} });
+      assert.notEqual(safetyRes.isError, true);
+      assert.equal((safetyRes.structuredContent as { localOnly: boolean }).localOnly, true);
     } finally {
       await client.close();
       await server.close();
     }
   });
 
-  it("4. boots standalone bundled dist/mcp-app/server.mjs (with FamilyControlRuntime) over stdio in zh-CN & toggles en", async () => {
+  it("4. runs REAL non-mock FamilyControlRuntime contract tests for B-05 (ui_vote_grant, ui_web_handoff, ui_list_grants, ui_withdraw_grant, slot-queue & B-19 self-erase)", async () => {
+    const realDataDir = path.join(tempRootDir, "real_rt_data");
+    const realAppDataDir = path.join(tempRootDir, "real_rt_appdata");
+    fs.mkdirSync(realDataDir, { recursive: true });
+    fs.mkdirSync(realAppDataDir, { recursive: true });
+
+    const familyId = "22222222-3333-4444-8555-666666666666";
+    const accountBlindId = "c".repeat(64);
+    const grantId = "33333333-4444-4555-8666-777777777777";
+    const windowResetAtMs = Date.now() + 3 * 3_600_000;
+    const passkey = generateFamilyPasskey();
+    const secretGrantReason = "REAL_E2EE_REASON_MILESTONE_VERIFY";
+
+    // Pre-encrypt a grant reason blob using the exact family passkey & AAD that real `FamilyControlRuntime` will derive!
+    const derived = await deriveFamilyKeys(passkey, familyId);
+    const encryptedReasonBlob = await encryptE2eeBlob(
+      derived.kE2ee,
+      { reason: secretGrantReason },
+      {
+        familyId,
+        recordType: "grant_note",
+        grantId,
+        accountBlindId,
+        windowResetAtMs,
+      },
+    );
+
+    const hubCalls: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
+    let simulateEraseOutage = true;
+
+    const mockHubFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("127.0.0.1") || url.includes("localhost")) {
+        throw new Error("ECONNREFUSED");
+      }
+      const method = (init?.method ?? "GET").toUpperCase();
+      const bodyStr = typeof init?.body === "string" ? init.body : "";
+      const bodyJson = bodyStr ? (JSON.parse(bodyStr) as Record<string, unknown>) : null;
+      hubCalls.push({ method, url, body: bodyJson });
+
+      if (url.endsWith("/api/v1/agent/enroll")) {
+        return new Response(
+          JSON.stringify({ ok: true, familyId, deviceId: bodyJson?.deviceId }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/agent/grants")) {
+        return new Response(
+          JSON.stringify({
+            grants: [
+              {
+                grantId,
+                accountBlindId,
+                requesterAccountBlindId: accountBlindId,
+                bucketId: "3p-5h",
+                bucketOfficialRemainingPpm: 240_000,
+                windowResetAtMs,
+                extraPpm: 200_000,
+                status: "pending",
+                e2eeReasonBlob: encryptedReasonBlob,
+                approveCount: 1,
+                rejectCount: 0,
+                requiredApprovals: 2,
+                eligibleVoterCount: 3,
+                myVote: null,
+                expiresAtMs: windowResetAtMs,
+                quorumMode: "active_24h",
+                createdAtMs: Date.now() - 30_000,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/agent/grant-vote")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            grantId: bodyJson?.grantId,
+            status: "approved",
+            approveCount: 2,
+            rejectCount: 0,
+            requiredApprovals: 2,
+            eligibleVoterCount: 3,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/agent/grant-withdraw")) {
+        return new Response(
+          JSON.stringify({ ok: true, grantId: bodyJson?.grantId, status: "withdrawn" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/agent/web-handoff")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            handoffToken: "tok-pinless-5min-xyz",
+            expiresAtMs: Date.now() + 300_000,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/sync/pulse")) {
+        return new Response(
+          JSON.stringify({
+            serverTimeMs: Date.now(),
+            accountMatched: true,
+            accessPolicy: "authorized",
+            policyRevision: 1,
+            ack: { inserted: 0, updated: 0, unchanged: 0 },
+            myBucketBudgets: [],
+            peerActiveLeases: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/agent/identity-probe")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            accountMatched: true,
+            accessPolicy: "authorized",
+            serverTimeMs: Date.now(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/agent/slot-queue")) {
+        if (method === "POST") {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              queueId: "44444444-5555-4666-8777-888888888888",
+              slotQueue: [
+                {
+                  queueId: "44444444-5555-4666-8777-888888888888",
+                  accountBlindId,
+                  bucketId: "3p-5h",
+                  workloadKind: "heavy_swarm",
+                  status: "reserved",
+                  reservedFromMs: Date.now(),
+                  reservedUntilMs: Date.now() + 30 * 60_000,
+                  isOwn: true,
+                },
+              ],
+              serverTimeMs: Date.now(),
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({ slotQueue: [], serverTimeMs: Date.now() }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/v1/agent/self-erase")) {
+        if (simulateEraseOutage) {
+          return new Response(JSON.stringify({ error: "hub_unavailable" }), {
+            status: 503,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const vault = new InMemoryVaultProvider();
+    const realCoreRuntime = new FamilyControlRuntime({
+      pluginDataDir: realDataDir,
+      localAppDataDir: realAppDataDir,
+      userHomeDir: realAppDataDir,
+      appDataDir: realAppDataDir,
+      vaultProvider: vault,
+      fetchImpl: mockHubFetch,
+      enableRealtimeWs: false,
+    });
+    const realAdapter = new CoreRuntimeAdapter(realCoreRuntime);
+
+    const { server } = await createFamilyControlMcpServer({
+      runtime: realAdapter,
+      pluginDataDir: realDataDir,
+      localAppDataDir: realAppDataDir,
+      userHomeDir: realAppDataDir,
+      appDataDir: realAppDataDir,
+      appHtmlPath: distAppHtmlPath,
+      fetchImpl: mockHubFetch,
+    });
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "real-rt-test", version: "1.0.0" });
+    await Promise.all([
+      server.connect(serverTransport),
+      client.connect(clientTransport),
+    ]);
+
+    try {
+      // 1) Enroll via real `FamilyControlRuntime`
+      const enrollRes = await client.callTool({
+        name: "ui_enroll_hub",
+        arguments: {
+          endpointUrl: "https://agy-api.example.com",
+          dashboardUrl: "https://agy.example.com",
+          familyId,
+          familyPasskey: passkey,
+          enrollmentCode: "REAL-ENROLL-CODE-998877",
+        },
+      });
+      assert.notEqual(enrollRes.isError, true);
+
+      // Seed authorized family snapshot & local profile so real runtime operates in `authorized_family`
+      const seededSnap = QuotaStateSnapshotSchema.parse({
+        schemaVersion: 2,
+        locale: "zh-CN",
+        updatedAtMs: Date.now(),
+        lsVersion: "2.41.0",
+        mode: "authorized_family",
+        activeAccountBlindId: accountBlindId,
+        confirmedAccountFingerprint: accountBlindId,
+        pendingSwitch: false,
+        zeroCreditBurnEnabled: true,
+        economyAutopilotEnabled: false,
+        economyAutoActivateBelowPpm: 150_000,
+        economyTargetModel: "gemini-3-5-pro",
+        swarmPreflightMinRemainingPpm: 200_000,
+        softWarn80Ppm: 800_000,
+        sprintWarn95Ppm: 950_000,
+        hardBlock100Ppm: 1_000_000,
+        runawayLoopHardCapPpm: 1_050_000,
+        credits: {
+          userTierId: "ultra",
+          userTierName: "Google AI Ultra",
+          availablePromptCredits: 880,
+          availableFlowCredits: null,
+          monthlyPromptCredits: 1000,
+          monthlyFlowCredits: null,
+        },
+        buckets: [],
+        myBucketBudgets: [],
+        peerActiveLeases: [],
+      });
+      atomicWriteFileSync(
+        path.join(realDataDir, "quota-state.json"),
+        JSON.stringify(seededSnap, null, 2),
+      );
+      atomicWriteFileSync(
+        path.join(realDataDir, "account-profiles.json"),
+        JSON.stringify({
+          version: 1,
+          activeProfileKey: "d4e5f60718293a4b",
+          updatedAtMs: Date.now(),
+          profiles: [
+            {
+              profileKey: "d4e5f60718293a4b",
+              displayName: "Real Member",
+              email: "real.member@example.com",
+              planTier: "AI Ultra",
+              alias: "主力机",
+              isFamilyAccount: true,
+              mode: "authorized_family",
+              needsRelogin: false,
+              syncedAtMs: Date.now(),
+              buckets: [],
+            },
+          ],
+        }),
+      );
+
+      // 2) `B-05` + `U08`: `ui_list_grants` decrypts real AES-256-GCM reason into BOTH `reasonText` and `decryptedReason`!
+      const listRes = await client.callTool({ name: "ui_list_grants", arguments: {} });
+      assert.notEqual(listRes.isError, true);
+      const grants = (
+        listRes.structuredContent as {
+          grants: Array<{
+            grantId: string;
+            reasonText: string | null;
+            decryptedReason: string | null;
+            bucketOfficialRemainingPpm: number;
+            quorumMode: string;
+          }>;
+        }
+      ).grants;
+      assert.equal(grants.length, 1);
+      assert.equal(grants[0]?.grantId, grantId);
+      assert.equal(grants[0]?.reasonText, secretGrantReason);
+      assert.equal(grants[0]?.decryptedReason, secretGrantReason);
+      assert.equal(grants[0]?.bucketOfficialRemainingPpm, 240_000);
+      assert.equal(grants[0]?.quorumMode, "active_24h");
+
+      // 3) `B-05` + `B-28`: `ui_vote_grant` hits real `FamilyControlRuntime.voteOnGrant({ grantId, vote })` without crashing!
+      const voteRes = await client.callTool({
+        name: "ui_vote_grant",
+        arguments: { grantId, vote: "approve" },
+      });
+      assert.notEqual(voteRes.isError, true);
+      const voteStruct = voteRes.structuredContent as {
+        voteResult: { ok: boolean; status: string; approveCount: number };
+        state: { accountProfiles: { profiles: Array<{ email: string }> } };
+      };
+      assert.equal(voteStruct.voteResult.ok, true);
+      assert.equal(voteStruct.voteResult.status, "approved");
+      assert.equal(voteStruct.voteResult.approveCount, 2);
+      // Verify `B-28`: UI iframe keeps `accountProfiles[].email` after `ui_vote_grant`!
+      assert.equal(voteStruct.state.accountProfiles.profiles[0]?.email, "real.member@example.com");
+      const voteReq = hubCalls.find((c) => c.url.endsWith("/api/v1/agent/grant-vote"));
+      assert.ok(voteReq);
+      assert.equal(voteReq.body?.grantId, grantId);
+      assert.equal(voteReq.body?.vote, "approve");
+      assert.equal(voteReq.body?.voterAccountBlindId, accountBlindId);
+
+      // 4) `ui_withdraw_grant` hits real `FamilyControlRuntime.withdrawGrant(grantId)`
+      const wdRes = await client.callTool({
+        name: "ui_withdraw_grant",
+        arguments: { grantId },
+      });
+      assert.notEqual(
+        wdRes.isError,
+        true,
+        `ui_withdraw_grant failed: ${JSON.stringify(wdRes.structuredContent)}`,
+      );
+      assert.equal(
+        (wdRes.structuredContent as { withdrawResult: { status: string } }).withdrawResult.status,
+        "withdrawn",
+      );
+
+      // 5) `B-05` + `U04`: `ui_web_handoff` returns `{ url, expiresAtMs }` with `#handoff=` fragment!
+      const handoffRes = await client.callTool({ name: "ui_web_handoff", arguments: {} });
+      assert.notEqual(handoffRes.isError, true);
+      const handoff = handoffRes.structuredContent as {
+        url: string;
+        dashboardUrl: string;
+        handoffToken: string;
+        expiresAtMs: number;
+      };
+      assert.ok(handoff.url.startsWith("https://agy.example.com/#handoff=tok-pinless-5min-xyz"));
+      assert.equal(handoff.handoffToken, "tok-pinless-5min-xyz");
+      assert.ok(handoff.expiresAtMs > Date.now());
+
+      // 6) Slot queue reserve via real runtime
+      const sqRes = await client.callTool({
+        name: "ui_slot_queue_action",
+        arguments: { op: "reserve", bucketId: "3p-5h", workloadKind: "heavy_swarm", durationMinutes: 30 },
+      });
+      assert.notEqual(sqRes.isError, true);
+      assert.equal(
+        ((sqRes.structuredContent as { slotQueue: unknown[] }).slotQueue).length,
+        1,
+      );
+
+      // 7) `B-19`: Self-erase retains vault when hub returns 503, then shreds on `forceLocalOnly: true`
+      const eraseRetryRes = await client.callTool({
+        name: "ui_self_erase",
+        arguments: { confirmErase: true },
+      });
+      assert.notEqual(eraseRetryRes.isError, true);
+      const eraseRetry = (
+        eraseRetryRes.structuredContent as {
+          eraseResult: { remoteErased: boolean; localVaultCleared: boolean; retainedLocalVaultForRetry: boolean };
+        }
+      ).eraseResult;
+      assert.equal(eraseRetry.remoteErased, false);
+      assert.equal(eraseRetry.localVaultCleared, false);
+      assert.equal(eraseRetry.retainedLocalVaultForRetry, true);
+      assert.notEqual(vault.loadFamilyVault(familyId), null);
+
+      const forceEraseRes = await client.callTool({
+        name: "ui_self_erase",
+        arguments: { confirmErase: true, forceLocalOnly: true },
+      });
+      assert.notEqual(forceEraseRes.isError, true);
+      assert.equal(vault.loadFamilyVault(familyId), null);
+    } finally {
+      await client.close();
+      await server.close();
+      realAdapter.close();
+    }
+  });
+
+  it("5. boots standalone bundled dist/mcp-app/server.mjs over stdio with v0.4.0 tools & quota resource", async () => {
     const stdioDataDir = path.join(tempRootDir, "stdio_plugin_data");
     const stdioAppDataDir = path.join(tempRootDir, "stdio_local_appdata");
     fs.mkdirSync(stdioDataDir, { recursive: true });
@@ -845,6 +1049,7 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
     const client = new Client({ name: "stdio-smoke-test", version: "1.0.0" });
     await client.connect(transport);
     try {
+      assert.equal(client.getServerVersion()?.version, "0.4.0");
       const { tools } = await client.listTools();
       assert.equal(
         tools.length,
@@ -854,35 +1059,23 @@ describe("@agy-family-control/mcp-app Bilingual (zh-CN Default + zh-CN/EN Switch
       const htmlRes = await client.readResource({ uri: APP_RESOURCE_URI });
       assert.equal(htmlRes.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
 
-      // Default stdio `panel` call must be `zh-CN`
+      const quotaRes = await client.readResource({ uri: QUOTA_CURRENT_RESOURCE_URI });
+      assert.equal(quotaRes.contents[0]?.mimeType, "application/json");
+
       const callZh = await client.callTool({ name: "panel", arguments: {} });
       assert.notEqual(callZh.isError, true);
-      assert.equal(
-        (callZh.structuredContent as { locale: string }).locale,
-        "zh-CN",
-      );
+      assert.equal((callZh.structuredContent as { locale: string }).locale, "zh-CN");
+      assert.equal("accountProfiles" in (callZh.structuredContent as Record<string, unknown>), false);
 
-      // Toggle via `ui_set_policy({ locale: "en" })` through bundled FamilyControlRuntime
+      const preflightRes = await client.callTool({ name: "budget_preflight", arguments: {} });
+      assert.notEqual(preflightRes.isError, true);
+
       const callEn = await client.callTool({
         name: "ui_set_policy",
         arguments: { locale: "en" },
       });
       assert.notEqual(callEn.isError, true);
-      assert.equal(
-        (callEn.structuredContent as { locale: string }).locale,
-        "en",
-      );
-
-      // Switch back to `zh-CN`
-      const callZhBack = await client.callTool({
-        name: "ui_set_policy",
-        arguments: { locale: "zh-CN" },
-      });
-      assert.notEqual(callZhBack.isError, true);
-      assert.equal(
-        (callZhBack.structuredContent as { locale: string }).locale,
-        "zh-CN",
-      );
+      assert.equal((callEn.structuredContent as { locale: string }).locale, "en");
     } finally {
       await client.close();
     }

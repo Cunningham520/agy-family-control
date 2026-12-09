@@ -5,10 +5,13 @@ var __export = (target, all) => {
 };
 
 // src/sync-detached.ts
-import fs13 from "node:fs";
-import os7 from "node:os";
-import path12 from "node:path";
+import fs18 from "node:fs";
+import os9 from "node:os";
+import path17 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// ../core/dist/schemas.js
+import net from "node:net";
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
 var external_exports = {};
@@ -488,8 +491,8 @@ function getErrorMap() {
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path13, errorMaps, issueData } = params;
-  const fullPath = [...path13, ...issueData.path || []];
+  const { data, path: path18, errorMaps, issueData } = params;
+  const fullPath = [...path18, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -605,11 +608,11 @@ var errorUtil;
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path13, key) {
+  constructor(parent, value, path18, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path13;
+    this._path = path18;
     this._key = key;
   }
   get path() {
@@ -4100,7 +4103,10 @@ var E2eeRecordTypeSchema = external_exports.enum([
   "grant_note",
   "chat_room_name",
   "chat_msg",
-  "owner_model_summary"
+  "owner_model_summary",
+  "chat_room_key",
+  "family_ledger",
+  "family_covenant"
 ]);
 var QuotaBucketSampleItemSchema = strictObject({
   bucketId: BucketIdSchema,
@@ -4117,6 +4123,8 @@ var LeaseActionSchema = strictObject({
   bucketId: BucketIdSchema.optional(),
   workloadKind: WorkloadKindSchema.optional(),
   estBurnPpmPerMin: NonNegativeSafeIntSchema.optional(),
+  ttlMs: external_exports.number().int().min(1e3).max(18e4).optional(),
+  expiresAtMs: NonNegativeSafeIntSchema.optional(),
   e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional()
 });
 var ActiveLeaseSchema = strictObject({
@@ -4125,7 +4133,8 @@ var ActiveLeaseSchema = strictObject({
   workloadKind: WorkloadKindSchema,
   estBurnPpmPerMin: NonNegativeSafeIntSchema,
   expiresAtMs: NonNegativeSafeIntSchema,
-  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional()
+  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional(),
+  isOwnOtherDevice: external_exports.boolean().optional()
 });
 var OutboundUsageEventSchema = strictObject({
   eventId: Hex64Schema,
@@ -4145,6 +4154,39 @@ var OwnerSealedModelItemSchema = strictObject({
   bucketId: BucketIdSchema,
   sealedModelBlob: OwnerSealedBlobSchema
 });
+var PromptCreditsSampleSchema = strictObject({
+  available: external_exports.number().nullable(),
+  monthly: external_exports.number().nullable(),
+  unexpectedDrop: external_exports.boolean().optional()
+});
+var CalibrationSampleSchema = strictObject({
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  deltaRemainingPpm: PpmIntSchema,
+  deltaCostMicroUsd: NonNegativeSafeIntSchema,
+  sampledAtMinuteMs: NonNegativeSafeIntSchema
+});
+var DynamicPriceCatalogItemSchema = strictObject({
+  modelPattern: external_exports.string().min(1).max(128),
+  displayName: external_exports.string().min(1).max(128).optional(),
+  familyBucket: external_exports.string().min(1).max(48),
+  inputPerM: external_exports.number().min(0),
+  outputPerM: external_exports.number().min(0),
+  cacheReadPerM: external_exports.number().min(0),
+  cacheWritePerM: external_exports.number().min(0),
+  effectiveFromMs: NonNegativeSafeIntSchema.optional()
+});
+var SlotQueueItemSchema = strictObject({
+  queueId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  status: external_exports.string().min(1).max(32),
+  reservedFromMs: NonNegativeSafeIntSchema,
+  reservedUntilMs: NonNegativeSafeIntSchema,
+  graceRequestedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  isOwn: external_exports.boolean().optional()
+});
 var SyncPulseRequestSchema = strictObject({
   schemaVersion: external_exports.literal(2),
   familyId: UuidV4Schema,
@@ -4153,7 +4195,11 @@ var SyncPulseRequestSchema = strictObject({
   quotaSample: QuotaSampleEnvelopeSchema.nullable(),
   leaseAction: LeaseActionSchema,
   eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100),
-  ownerSealedModelBlobs: external_exports.array(OwnerSealedModelItemSchema).max(32).optional()
+  ownerSealedModelBlobs: external_exports.array(OwnerSealedModelItemSchema).max(32).optional(),
+  promptCredits: PromptCreditsSampleSchema.optional(),
+  calibrationSamples: external_exports.array(CalibrationSampleSchema).max(32).optional(),
+  knownPriceCatalogVersion: NonNegativeSafeIntSchema.optional(),
+  reportingPaused: external_exports.boolean().optional()
 });
 var MemberBucketBudgetViewSchema = strictObject({
   bucketId: BucketIdSchema,
@@ -4163,6 +4209,7 @@ var MemberBucketBudgetViewSchema = strictObject({
   approvedExtraPpm: PpmIntSchema,
   myUsedPpm: ExtendedPpmIntSchema,
   poolOfficialRemainingPpm: PpmIntSchema.nullable(),
+  elasticFreezeFloorPpm: PpmIntSchema.optional(),
   elasticFrozen: external_exports.boolean(),
   hardBlockEnabled: external_exports.boolean()
 });
@@ -4185,13 +4232,16 @@ var ReconciliationBucketStatusSchema = strictObject({
   ]),
   suspectCount: NonNegativeSafeIntSchema.default(0)
 });
+var VotingQuorumModeSchema = external_exports.enum(["all", "active_24h", "online"]);
 var PendingGrantSummarySchema = strictObject({
   grantId: UuidV4Schema,
   accountBlindId: Hex64Schema,
+  requesterAccountBlindId: Hex64Schema.optional(),
   bucketId: BucketIdSchema,
+  bucketOfficialRemainingPpm: PpmIntSchema.nullable().optional(),
   windowResetAtMs: NonNegativeSafeIntSchema,
   extraPpm: PpmIntSchema,
-  status: external_exports.enum(["pending", "approved", "rejected", "expired"]),
+  status: external_exports.enum(["pending", "approved", "rejected", "expired", "withdrawn"]),
   e2eeReasonBlob: E2eeCipherBlobSchema.nullable().optional(),
   approveCount: NonNegativeSafeIntSchema.default(0),
   rejectCount: NonNegativeSafeIntSchema.default(0),
@@ -4199,6 +4249,7 @@ var PendingGrantSummarySchema = strictObject({
   eligibleVoterCount: NonNegativeSafeIntSchema.default(1),
   myVote: external_exports.enum(["approve", "reject"]).nullable().optional(),
   expiresAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  quorumMode: VotingQuorumModeSchema.optional(),
   createdAtMs: NonNegativeSafeIntSchema
 });
 var SyncPulseMatchedResponseSchema = strictObject({
@@ -4212,7 +4263,11 @@ var SyncPulseMatchedResponseSchema = strictObject({
   adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().optional(),
   reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
   pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
-  unreadChatCount: NonNegativeSafeIntSchema.optional()
+  unreadChatCount: NonNegativeSafeIntSchema.optional(),
+  droppedRestricted: external_exports.array(Hex64Schema).optional(),
+  priceCatalogVersion: NonNegativeSafeIntSchema.optional(),
+  priceCatalog: external_exports.array(DynamicPriceCatalogItemSchema).optional(),
+  slotQueue: external_exports.array(SlotQueueItemSchema).optional()
 });
 var SyncPulseUnmatchedResponseSchema = strictObject({
   serverTimeMs: NonNegativeSafeIntSchema,
@@ -4243,12 +4298,18 @@ var AgentGrantVoteRequestSchema = strictObject({
   voterAccountBlindId: Hex64Schema,
   vote: external_exports.enum(["approve", "reject"])
 });
+var ChatRoomKeyWrapItemSchema = strictObject({
+  accountBlindId: Hex64Schema,
+  keyVersion: external_exports.number().int().min(1).default(1),
+  wrappedKeyBlob: OwnerSealedBlobSchema
+});
 var AgentChatRoomCreateSchema = strictObject({
   familyId: UuidV4Schema,
   roomId: UuidV4Schema,
   creatorAccountBlindId: Hex64Schema,
   e2eeRoomNameBlob: E2eeCipherBlobSchema,
-  memberAccountBlindIds: external_exports.array(Hex64Schema).min(1).max(6)
+  memberAccountBlindIds: external_exports.array(Hex64Schema).min(1).max(6),
+  roomKeyWraps: external_exports.array(ChatRoomKeyWrapItemSchema).max(6).optional()
 });
 var AgentChatMessageCreateSchema = strictObject({
   familyId: UuidV4Schema,
@@ -4262,6 +4323,89 @@ var AgentChatMessageCreateSchema = strictObject({
 var AgentWebHandoffRequestSchema = strictObject({
   familyId: UuidV4Schema,
   accountBlindId: Hex64Schema
+});
+var AgentIdentityProbeRequestSchema = strictObject({
+  accountBlindId: Hex64Schema,
+  familyId: UuidV4Schema.optional(),
+  memberEcdhPublicJwk: external_exports.object({
+    kty: external_exports.literal("EC"),
+    crv: external_exports.literal("P-256"),
+    x: external_exports.string().min(16).max(128),
+    y: external_exports.string().min(16).max(128),
+    ext: external_exports.boolean().optional()
+  }).strict().optional()
+});
+var AgentIdentityProbeResponseSchema = strictObject({
+  ok: external_exports.boolean(),
+  accountMatched: external_exports.boolean(),
+  accessPolicy: AccessPolicySchema.nullable().optional(),
+  serverTimeMs: NonNegativeSafeIntSchema
+});
+var AgentGrantWithdrawRequestSchema = strictObject({
+  grantId: UuidV4Schema
+});
+var AgentSlotQueueActionRequestSchema = strictObject({
+  op: external_exports.enum(["reserve", "release", "request_grace"]),
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  durationMinutes: external_exports.number().int().min(1).max(480).optional(),
+  targetLeaseId: UuidV4Schema.optional(),
+  graceSeconds: external_exports.number().int().min(10).max(3600).optional()
+});
+var LocalSyncHealthSchema = strictObject({
+  lastSuccessAtMs: NonNegativeSafeIntSchema.nullable().default(null),
+  lastAttemptAtMs: NonNegativeSafeIntSchema.nullable().default(null),
+  lastErrorCode: external_exports.string().max(128).nullable().default(null),
+  pendingQueueCount: NonNegativeSafeIntSchema.default(0),
+  consecutiveFailures: NonNegativeSafeIntSchema.default(0),
+  clockOffsetMs: external_exports.number().int().min(-864e5).max(864e5).default(0),
+  proxyActive: external_exports.boolean().default(false)
+});
+var LsSchemaHealthSchema = strictObject({
+  status: external_exports.enum(["ok", "degraded", "drift_detected"]),
+  unknownTagCount: NonNegativeSafeIntSchema,
+  unknownTagsSample: external_exports.array(external_exports.number().int().min(0)).max(16).default([]),
+  fallbackStreak: NonNegativeSafeIntSchema,
+  totalDecoded: NonNegativeSafeIntSchema,
+  lastUpdatedAtMs: NonNegativeSafeIntSchema
+});
+var BucketBurnRateSummarySchema = strictObject({
+  bucketId: BucketIdSchema,
+  estBurnPpmPerMin: external_exports.number().min(0),
+  projectedExhaustAtMs: NonNegativeSafeIntSchema.nullable(),
+  minutesToExhaust: external_exports.number().min(0).nullable(),
+  willExhaustBeforeReset: external_exports.boolean(),
+  sampleCount: NonNegativeSafeIntSchema
+});
+var GeminiFallbackHintSchema = strictObject({
+  recommended: external_exports.boolean(),
+  thirdPartyBucketId: BucketIdSchema,
+  geminiBucketId: BucketIdSchema,
+  thirdPartyRemainingPct: external_exports.number().min(0).max(100),
+  geminiRemainingPct: external_exports.number().min(0).max(100),
+  reasonZh: external_exports.string().max(240),
+  reasonEn: external_exports.string().max(240)
+});
+var SpikeAlertStateSchema = strictObject({
+  active: external_exports.boolean(),
+  bucketId: BucketIdSchema,
+  deltaPpm: PpmIntSchema,
+  windowMinutes: external_exports.number().int().min(1).max(60),
+  detectedAtMs: NonNegativeSafeIntSchema
+});
+var SwarmTreeRollupViewSchema = strictObject({
+  rootSessionKey: external_exports.string().min(1).max(64),
+  stepsCount: NonNegativeSafeIntSchema,
+  totalTokens: NonNegativeSafeIntSchema,
+  costMicroUsd: NonNegativeSafeIntSchema,
+  thinkingTokens: NonNegativeSafeIntSchema,
+  compactionTokens: NonNegativeSafeIntSchema
+});
+var QuietHoursConfigSchema = strictObject({
+  enabled: external_exports.boolean().default(false),
+  startHour: external_exports.number().int().min(0).max(23).default(23),
+  endHour: external_exports.number().int().min(0).max(23).default(8),
+  maxUtilizationPpm: PpmIntSchema.default(6e5)
 });
 var LocalQuotaBucketStateSchema = strictObject({
   bucketId: BucketIdSchema,
@@ -4287,11 +4431,18 @@ var QuotaStateSnapshotSchema = strictObject({
   schemaVersion: external_exports.literal(2),
   locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
+  quotaUpdatedAtMs: NonNegativeSafeIntSchema.optional(),
+  grantsUpdatedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
   lsVersion: external_exports.string().nullable(),
   mode: AccountRuntimeModeSchema,
   activeAccountBlindId: Hex64Schema.nullable(),
   confirmedAccountFingerprint: Hex64Schema.nullable(),
   pendingSwitch: external_exports.boolean(),
+  storageUnverified: external_exports.boolean().optional(),
+  reportingPaused: external_exports.boolean().optional(),
+  inFlightReservedPpm: PpmIntSchema.optional(),
+  promptCreditsUnexpectedDrop: external_exports.boolean().optional(),
+  previousAvailablePromptCredits: external_exports.number().nullable().optional(),
   zeroCreditBurnEnabled: external_exports.boolean(),
   economyAutopilotEnabled: external_exports.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
@@ -4301,6 +4452,7 @@ var QuotaStateSnapshotSchema = strictObject({
   sprintWarn95Ppm: PpmIntSchema,
   hardBlock100Ppm: ExtendedPpmIntSchema,
   runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  quietHours: QuietHoursConfigSchema.optional(),
   composerHudEnabled: external_exports.boolean().default(true),
   composerLocalStatsEnabled: external_exports.boolean().default(true),
   composerCoexistCompact: external_exports.boolean().default(true),
@@ -4312,9 +4464,18 @@ var QuotaStateSnapshotSchema = strictObject({
   peerActiveLeases: external_exports.array(ActiveLeaseSchema),
   reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
   pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
+  slotQueue: external_exports.array(SlotQueueItemSchema).optional(),
   unreadChatCount: NonNegativeSafeIntSchema.optional(),
   activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
-  activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional()
+  activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional(),
+  syncHealth: LocalSyncHealthSchema.optional(),
+  lsSchemaHealth: LsSchemaHealthSchema.optional(),
+  burnRateByBucket: external_exports.record(BucketIdSchema, BucketBurnRateSummarySchema).optional(),
+  bindingBucketId: BucketIdSchema.nullable().optional(),
+  geminiFallbackHint: GeminiFallbackHintSchema.nullable().optional(),
+  spikeAlert: SpikeAlertStateSchema.nullable().optional(),
+  swarmTreeRollups: external_exports.array(SwarmTreeRollupViewSchema).max(16).optional(),
+  configWarning: external_exports.string().max(256).nullable().optional()
 });
 var LocalConfigSchema = strictObject({
   schemaVersion: external_exports.literal(2),
@@ -4325,7 +4486,18 @@ var LocalConfigSchema = strictObject({
   dashboardBaseUrl: external_exports.string().url().nullable().default(null),
   privacyMode: PrivacyModeSchema.default("e2ee_strict"),
   personalAccountBlindIds: external_exports.array(Hex64Schema).max(32).default([]),
+  knownFamilyAccountBlindIds: external_exports.array(Hex64Schema).max(16).default([]),
   adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().default(null),
+  clockOffsetMs: external_exports.number().int().min(-864e5).max(864e5).default(0),
+  proxyUrl: external_exports.string().max(256).nullable().default(null),
+  reportingPaused: external_exports.boolean().default(false),
+  cnyRate: external_exports.number().min(1).max(20).default(7.25),
+  knownPolicyRevision: NonNegativeSafeIntSchema.default(0),
+  knownPriceCatalogVersion: NonNegativeSafeIntSchema.default(0),
+  quietHours: QuietHoursConfigSchema.optional(),
+  swarmTreeCostCapMicroUsd: NonNegativeSafeIntSchema.nullable().default(null),
+  privacyBlurEnabled: external_exports.boolean().default(false),
+  lastConfigSalvageWarning: external_exports.string().max(256).nullable().default(null),
   zeroCreditBurnEnabled: external_exports.boolean().default(true),
   /** Deprecated v1 flag — v2.0 NEVER auto-downgrades models; kept only for clean config migration. */
   economyAutopilotEnabled: external_exports.boolean().default(false),
@@ -4479,6 +4651,32 @@ var UNC_PATH_VALUE_RE = /\\\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_.$ -]+/;
 var POSIX_PATH_VALUE_RE = /(?:^|[\s"'])\/(?:Users|home|var|etc|opt|mnt|private)\/[^\s"']+/;
 var GIT_REMOTE_VALUE_RE = /(?:ssh:\/\/git@|git@[A-Za-z0-9.-]+:|https?:\/\/[A-Za-z0-9.-]+\/[^\s"']+\.git\b)/i;
 var IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
+var IPV6_CANDIDATE_RE = /(?:^|[\s"'(\[=,/])([0-9a-fA-F:]{2,45}(?:%[A-Za-z0-9_.-]+)?)(?=$|[\s"')\],/;])/g;
+function containsIpv6AddressLiteral(val) {
+  if (!val.includes(":")) {
+    return false;
+  }
+  const trimmed = val.trim().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (trimmed.includes(":") && net.isIP(trimmed) === 6) {
+    return true;
+  }
+  IPV6_CANDIDATE_RE.lastIndex = 0;
+  let match;
+  while ((match = IPV6_CANDIDATE_RE.exec(val)) !== null) {
+    const raw = (match[1] ?? "").split("%")[0] ?? "";
+    if (!raw.includes(":")) {
+      continue;
+    }
+    const colonCount = (raw.match(/:/g) ?? []).length;
+    if (!raw.includes("::") && colonCount < 3) {
+      continue;
+    }
+    if (net.isIP(raw) === 6) {
+      return true;
+    }
+  }
+  return false;
+}
 function normalizeKey(key) {
   return key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
 }
@@ -4498,8 +4696,8 @@ function inspectStringValue(val, fieldPath) {
   if (WIN_PATH_VALUE_RE.test(val) || UNC_PATH_VALUE_RE.test(val) || POSIX_PATH_VALUE_RE.test(val)) {
     throw new PrivacyPolicyViolationError("04_WORKSPACE_FILE_PATH", fieldPath, "Filesystem path detected in outbound string");
   }
-  if (IPV4_VALUE_RE.test(val)) {
-    throw new PrivacyPolicyViolationError("10_CLIENT_IP_GEOLOCATION", fieldPath, "IPv4 address literal detected in outbound string");
+  if (IPV4_VALUE_RE.test(val) || containsIpv6AddressLiteral(val)) {
+    throw new PrivacyPolicyViolationError("10_CLIENT_IP_GEOLOCATION", fieldPath, "IPv4/IPv6 address literal detected in outbound string");
   }
 }
 function assertZeroForbiddenOutboundData(value, fieldPath = "$", seen = /* @__PURE__ */ new Set()) {
@@ -4769,7 +4967,8 @@ function resolveAadComponents(ctx) {
         familyId,
         recordType: ctx.recordType,
         subjectId: `${ctx.leaseId.toLowerCase()}:${ctx.bucketId}`,
-        timeScope: String(ctx.expiresAtMs)
+        // Fixed "0" so server-recomputed lease expiresAtMs never breaks AES-GCM AAD (`B-40`)
+        timeScope: "0"
       };
     case "grant_note":
       return {
@@ -4790,7 +4989,8 @@ function resolveAadComponents(ctx) {
         familyId,
         recordType: ctx.recordType,
         subjectId: `${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}`,
-        timeScope: String(ctx.sentAtMs)
+        // Fixed "0" (`B-06`): roomId:msgId UUIDv4 already uniquely prevents cross-message substitution
+        timeScope: "0"
       };
     case "owner_model_summary":
       return {
@@ -4799,11 +4999,42 @@ function resolveAadComponents(ctx) {
         subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
         timeScope: ctx.scopeKey
       };
+    case "chat_room_key":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.roomId.toLowerCase()}:${ctx.recipientAccountBlindId.toLowerCase()}`,
+        timeScope: String(ctx.keyVersion)
+      };
+    case "family_ledger":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: (ctx.subjectId ?? familyId).trim().toLowerCase(),
+        timeScope: "0"
+      };
+    case "family_covenant":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: (ctx.subjectId ?? familyId).trim().toLowerCase(),
+        timeScope: "0"
+      };
   }
 }
 function buildE2eeAadString(ctx) {
   const { familyId, recordType: recordType2, subjectId, timeScope } = resolveAadComponents(ctx);
   return `agy-fc-e2ee-v1|${familyId}|${recordType2}|${subjectId}|${timeScope}`;
+}
+function buildLegacyFallbackAadString(ctx) {
+  const familyId = ctx.familyId.trim().toLowerCase();
+  if (ctx.recordType === "chat_msg" && typeof ctx.sentAtMs === "number" && Number.isFinite(ctx.sentAtMs) && ctx.sentAtMs > 0) {
+    return `agy-fc-e2ee-v1|${familyId}|chat_msg|${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}|${String(ctx.sentAtMs)}`;
+  }
+  if (ctx.recordType === "lease_hint" && typeof ctx.expiresAtMs === "number" && Number.isFinite(ctx.expiresAtMs) && ctx.expiresAtMs > 0) {
+    return `agy-fc-e2ee-v1|${familyId}|lease_hint|${ctx.leaseId.toLowerCase()}:${ctx.bucketId}|${String(ctx.expiresAtMs)}`;
+  }
+  return null;
 }
 async function encryptE2eeBlob(kE2ee, payload, aadContext) {
   const iv = new Uint8Array(12);
@@ -4832,13 +5063,27 @@ async function decryptE2eeBlob(kE2ee, cipherBlob, aadContext) {
   if (iv.byteLength !== 12 || cipherAndTag.byteLength < 16) {
     throw new Error("Malformed E2EE IV or authentication tag length");
   }
-  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
-  const plainBuf = await subtle.decrypt({
-    name: "AES-GCM",
-    iv,
-    additionalData: aadBytes,
-    tagLength: 128
-  }, kE2ee, cipherAndTag);
+  const primaryAad = buildE2eeAadString(aadContext);
+  let plainBuf;
+  try {
+    plainBuf = await subtle.decrypt({
+      name: "AES-GCM",
+      iv,
+      additionalData: textEncoder.encode(primaryAad),
+      tagLength: 128
+    }, kE2ee, cipherAndTag);
+  } catch (primaryErr) {
+    const legacyAad = buildLegacyFallbackAadString(aadContext);
+    if (!legacyAad || legacyAad === primaryAad) {
+      throw primaryErr;
+    }
+    plainBuf = await subtle.decrypt({
+      name: "AES-GCM",
+      iv,
+      additionalData: textEncoder.encode(legacyAad),
+      tagLength: 128
+    }, kE2ee, cipherAndTag);
+  }
   const plainBytes = new Uint8Array(plainBuf);
   try {
     return JSON.parse(textDecoder.decode(plainBytes));
@@ -5147,32 +5392,59 @@ public static class AgyFcWin32Vault {
 }
 "@
 
-$op = $env:AGY_FC_VAULT_OP
+$stdinRaw = [Console]::In.ReadToEnd()
+$req = ConvertFrom-Json -InputObject $stdinRaw
+$op = [string]$req.op
 switch ($op) {
     'protect' {
-        $p = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $p = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
         $c = [AgyFcWin32Vault]::Protect($p, $e)
         [Console]::Out.Write([Convert]::ToBase64String($c))
     }
     'unprotect' {
-        $c = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $c = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
         $p = [AgyFcWin32Vault]::Unprotect($c, $e)
         [Console]::Out.Write([Convert]::ToBase64String($p))
     }
+    'vault_save' {
+        $p = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
+        $c = [AgyFcWin32Vault]::Protect($p, $e)
+        $envJson = '{"v":1,"ct":"' + [Convert]::ToBase64String($c) + '"}'
+        $envBytes = [System.Text.Encoding]::UTF8.GetBytes($envJson)
+        [AgyFcWin32Vault]::WriteCred([string]$req.target, $envBytes)
+        [Console]::Out.Write('OK')
+    }
+    'vault_load' {
+        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
+        if ($null -eq $b) {
+            [Console]::Out.Write('NOT_FOUND')
+        } else {
+            $envText = [System.Text.Encoding]::UTF8.GetString($b)
+            $envObj = ConvertFrom-Json -InputObject $envText
+            if ([int]$envObj.v -ne 1 -or [string]::IsNullOrEmpty([string]$envObj.ct)) {
+                throw 'Unsupported Win32 CredMan vault envelope version'
+            }
+            $c = [Convert]::FromBase64String([string]$envObj.ct)
+            $e = [Convert]::FromBase64String([string]$req.entB64)
+            $p = [AgyFcWin32Vault]::Unprotect($c, $e)
+            [Console]::Out.Write([Convert]::ToBase64String($p))
+        }
+    }
     'cred_write' {
-        $b = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        [AgyFcWin32Vault]::WriteCred($env:AGY_FC_VAULT_TARGET, $b)
+        $b = [Convert]::FromBase64String([string]$req.dataB64)
+        [AgyFcWin32Vault]::WriteCred([string]$req.target, $b)
         [Console]::Out.Write('OK')
     }
     'cred_read' {
-        $b = [AgyFcWin32Vault]::ReadCred($env:AGY_FC_VAULT_TARGET)
+        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
         if ($null -eq $b) { [Console]::Out.Write('NOT_FOUND') }
         else { [Console]::Out.Write([Convert]::ToBase64String($b)) }
     }
     'cred_delete' {
-        $ok = [AgyFcWin32Vault]::DeleteCred($env:AGY_FC_VAULT_TARGET)
+        $ok = [AgyFcWin32Vault]::DeleteCred([string]$req.target)
         if ($ok) { [Console]::Out.Write('DELETED') } else { [Console]::Out.Write('NOT_FOUND') }
     }
     default {
@@ -5181,11 +5453,12 @@ switch ($op) {
 }
 `;
 var ENCODED_WIN32_VAULT_SCRIPT = Buffer.from(WIN32_VAULT_CSHARP_SCRIPT, "utf16le").toString("base64");
-function invokeWin32VaultOp(envVars) {
+function invokeWin32VaultOp(request) {
   if (process.platform !== "win32") {
     throw new Error("Win32DpapiVaultProvider requires Windows (win32)");
   }
   const psExe = resolvePowerShellExecutable();
+  const stdinJson = JSON.stringify(request);
   const res = spawnSync(psExe, [
     "-NoProfile",
     "-NonInteractive",
@@ -5194,14 +5467,11 @@ function invokeWin32VaultOp(envVars) {
     "-EncodedCommand",
     ENCODED_WIN32_VAULT_SCRIPT
   ], {
+    input: stdinJson,
     encoding: "utf8",
     shell: false,
     windowsHide: true,
-    timeout: 15e3,
-    env: {
-      ...process.env,
-      ...envVars
-    }
+    timeout: 15e3
   });
   if (res.error) {
     throw new Error(`Win32 DPAPI/CredMan invocation error: ${res.error.message}`);
@@ -5214,17 +5484,17 @@ function invokeWin32VaultOp(envVars) {
 var Win32DpapiVaultProvider = class {
   protectBytes(plaintext, entropy) {
     const outB64 = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "protect",
-      AGY_FC_VAULT_DATA_B64: Buffer.from(plaintext).toString("base64"),
-      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64")
+      op: "protect",
+      dataB64: Buffer.from(plaintext).toString("base64"),
+      entB64: Buffer.from(entropy).toString("base64")
     });
     return new Uint8Array(Buffer.from(outB64, "base64"));
   }
   unprotectBytes(ciphertext, entropy) {
     const outB64 = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "unprotect",
-      AGY_FC_VAULT_DATA_B64: Buffer.from(ciphertext).toString("base64"),
-      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64")
+      op: "unprotect",
+      dataB64: Buffer.from(ciphertext).toString("base64"),
+      entB64: Buffer.from(entropy).toString("base64")
     });
     return new Uint8Array(Buffer.from(outB64, "base64"));
   }
@@ -5241,16 +5511,11 @@ var Win32DpapiVaultProvider = class {
     };
     const innerBytes = Buffer.from(JSON.stringify(inner), "utf8");
     try {
-      const dpapiCipher = this.protectBytes(innerBytes, entropy);
-      const envelope = {
-        v: 1,
-        ct: Buffer.from(dpapiCipher).toString("base64")
-      };
-      const envelopeBytes = Buffer.from(JSON.stringify(envelope), "utf8");
       invokeWin32VaultOp({
-        AGY_FC_VAULT_OP: "cred_write",
-        AGY_FC_VAULT_TARGET: target,
-        AGY_FC_VAULT_DATA_B64: envelopeBytes.toString("base64")
+        op: "vault_save",
+        target,
+        dataB64: innerBytes.toString("base64"),
+        entB64: Buffer.from(entropy).toString("base64")
       });
     } finally {
       innerBytes.fill(0);
@@ -5258,22 +5523,18 @@ var Win32DpapiVaultProvider = class {
   }
   loadFamilyVault(familyId) {
     const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
     const rawOut = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "cred_read",
-      AGY_FC_VAULT_TARGET: target
+      op: "vault_load",
+      target,
+      entB64: Buffer.from(entropy).toString("base64")
     });
     if (rawOut === "NOT_FOUND" || !rawOut) {
       return null;
     }
-    const envelopeBytes = Buffer.from(rawOut, "base64");
-    const envelope = JSON.parse(envelopeBytes.toString("utf8"));
-    if (envelope.v !== 1 || typeof envelope.ct !== "string") {
-      throw new Error("Unsupported Win32 CredMan vault envelope version");
-    }
-    const entropy = buildDpapiEntropyBytes(familyId);
-    const plainBytes = this.unprotectBytes(new Uint8Array(Buffer.from(envelope.ct, "base64")), entropy);
+    const plainBytes = Buffer.from(rawOut, "base64");
     try {
-      const inner = JSON.parse(Buffer.from(plainBytes).toString("utf8"));
+      const inner = JSON.parse(plainBytes.toString("utf8"));
       return {
         kMasterRaw: new Uint8Array(Buffer.from(inner.km, "base64")),
         ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(inner.pk, "base64")),
@@ -5286,8 +5547,8 @@ var Win32DpapiVaultProvider = class {
   deleteFamilyVault(familyId) {
     const target = buildVaultTargetName(familyId);
     const res = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "cred_delete",
-      AGY_FC_VAULT_TARGET: target
+      op: "cred_delete",
+      target
     });
     return res === "DELETED";
   }
@@ -5487,6 +5748,22 @@ function safeRemoveRecursiveSync(targetPath) {
 }
 
 // ../core/dist/bucket-labels.js
+var UNIFIED_ARGON_BUCKET_LABELS = Object.freeze({
+  zh: {
+    groupName: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    shortGroup: "\u5B9E\u9A8C\u6A21\u578B",
+    fiveHourTitle: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    weeklyTitle: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    models: "Gemini 4 Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B"
+  },
+  en: {
+    groupName: "Frontier Experimental",
+    shortGroup: "Experimental",
+    fiveHourTitle: "Frontier Experimental \xB7 5-Hour Limit",
+    weeklyTitle: "Frontier Experimental \xB7 Weekly Limit (7d Rolling)",
+    models: "Gemini 4 Argon & frontier experimental models"
+  }
+});
 function isFlowBucket(bucketId) {
   if (typeof bucketId !== "string") {
     return false;
@@ -5495,6 +5772,8 @@ function isFlowBucket(bucketId) {
 }
 
 // ../core/dist/pricing-catalog.js
+import fs3 from "node:fs";
+import path3 from "node:path";
 var ONE_MILLION_BIG = 1000000n;
 var HALF_MILLION_BIG = 500000n;
 var MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
@@ -5551,6 +5830,48 @@ var DEFAULT_PRICE_CATALOG = [
     cacheWriteMicroPer1M: 25e5
   },
   {
+    modelPattern: "gemini-3-8-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 75e4,
+    outMicroPer1M: 375e4,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 75e4
+  },
+  {
+    modelPattern: "gemini-3.8-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 75e4,
+    outMicroPer1M: 375e4,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 75e4
+  },
+  {
+    modelPattern: "gemini-3-8-flash",
+    effectiveFromMs: 17987616e5,
+    // 2027-01-01T00:00:00Z scheduled rate
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e5,
+    outMicroPer1M: 75e5,
+    cacheReadMicroPer1M: 15e4,
+    cacheWriteMicroPer1M: 15e5
+  },
+  {
+    modelPattern: "gemini-3.8-flash",
+    effectiveFromMs: 17987616e5,
+    // 2027-01-01T00:00:00Z scheduled rate
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e5,
+    outMicroPer1M: 75e5,
+    cacheReadMicroPer1M: 15e4,
+    cacheWriteMicroPer1M: 15e5
+  },
+  {
     modelPattern: "gemini-4-flash",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
@@ -5559,6 +5880,26 @@ var DEFAULT_PRICE_CATALOG = [
     outMicroPer1M: 3e6,
     cacheReadMicroPer1M: 1e5,
     cacheWriteMicroPer1M: 5e5
+  },
+  {
+    modelPattern: "gemini-4-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e5,
+    outMicroPer1M: 75e5,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 15e5
+  },
+  {
+    modelPattern: "gemini-4-carbon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 4e6
   },
   {
     modelPattern: "gemini-4-pro",
@@ -5575,10 +5916,10 @@ var DEFAULT_PRICE_CATALOG = [
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
-    inMicroPer1M: 25e5,
+    inMicroPer1M: 3e6,
     outMicroPer1M: 15e6,
-    cacheReadMicroPer1M: 625e3,
-    cacheWriteMicroPer1M: 3125e3
+    cacheReadMicroPer1M: 15e4,
+    cacheWriteMicroPer1M: 3e6
   },
   {
     modelPattern: "orchestrator",
@@ -5600,18 +5941,48 @@ var DEFAULT_PRICE_CATALOG = [
     cacheReadMicroPer1M: 625e3,
     cacheWriteMicroPer1M: 3125e3
   },
-  // ---- Argon Experimental / Frontier Pool ----
+  // ---- Argon Experimental / Frontier Pool (2026-12 verified: $4/$20/$0.20/$4) ----
+  {
+    modelPattern: "gemini-4-argon",
+    effectiveFromMs: 0,
+    bucketGroup: "argon",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 4e6
+  },
   {
     modelPattern: "argon",
     effectiveFromMs: 0,
     bucketGroup: "argon",
     isFlagshipFallback: true,
-    inMicroPer1M: 5e6,
-    outMicroPer1M: 25e6,
-    cacheReadMicroPer1M: 125e4,
-    cacheWriteMicroPer1M: 625e4
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 4e6
   },
-  // ---- Third-Party Frontier Pool (Claude & GPT) ----
+  // ---- Third-Party Frontier Pool (Claude & GPT — 2026-12 verified) ----
+  {
+    modelPattern: "claude-opus-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 4e5,
+    cacheWriteMicroPer1M: 5e6
+  },
+  {
+    modelPattern: "claude-sonnet-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2e6,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 25e5
+  },
   {
     modelPattern: "claude-haiku-4-5",
     effectiveFromMs: 0,
@@ -5713,6 +6084,26 @@ var DEFAULT_PRICE_CATALOG = [
     cacheWriteMicroPer1M: 125e4
   },
   {
+    modelPattern: "o3",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1e7,
+    outMicroPer1M: 4e7,
+    cacheReadMicroPer1M: 25e5,
+    cacheWriteMicroPer1M: 1e7
+  },
+  {
+    modelPattern: "o4-mini",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 11e5,
+    outMicroPer1M: 44e5,
+    cacheReadMicroPer1M: 275e3,
+    cacheWriteMicroPer1M: 11e5
+  },
+  {
     modelPattern: "gpt-oss-120b",
     effectiveFromMs: 0,
     bucketGroup: "3p",
@@ -5760,6 +6151,16 @@ function defaultFiveHourBucketForGroup(group) {
       return "argon-5h";
     case "3p":
       return "3p-5h";
+  }
+}
+function defaultWeeklyBucketForGroup(group) {
+  switch (group) {
+    case "gemini":
+      return "gemini-weekly";
+    case "argon":
+      return "argon-weekly";
+    case "3p":
+      return "3p-weekly";
   }
 }
 function assertValidTokenCount(name, val) {
@@ -5833,15 +6234,182 @@ function priceTokenUsage(params) {
     matchedPattern: entry.modelPattern,
     bucketGroup: entry.bucketGroup,
     defaultFiveHourBucketId: defaultFiveHourBucketForGroup(entry.bucketGroup),
+    defaultWeeklyBucketId: defaultWeeklyBucketForGroup(entry.bucketGroup),
     pricingStatus,
     totalTokens: Number(totalTokensBig),
     costMicroUsd: Number(costMicroBig)
   };
 }
+function normalizeFamilyBucketToGroup(familyBucket) {
+  const lower = familyBucket.trim().toLowerCase();
+  if (lower.includes("argon"))
+    return "argon";
+  if (lower.includes("gemini"))
+    return "gemini";
+  return "3p";
+}
+function convertWirePriceCatalogItems(items) {
+  const out = [];
+  for (const item of items) {
+    const modelPattern = item.modelPattern.trim().toLowerCase();
+    if (!modelPattern)
+      continue;
+    const bucketGroup = normalizeFamilyBucketToGroup(item.familyBucket);
+    const toMicro = (usd) => Math.max(0, Math.round((Number.isFinite(usd) ? usd : 0) * 1e6));
+    out.push({
+      modelPattern,
+      effectiveFromMs: item.effectiveFromMs ?? 0,
+      bucketGroup,
+      isFlagshipFallback: modelPattern.endsWith("fallback"),
+      inMicroPer1M: toMicro(item.inputPerM),
+      outMicroPer1M: toMicro(item.outputPerM),
+      cacheReadMicroPer1M: toMicro(item.cacheReadPerM),
+      cacheWriteMicroPer1M: toMicro(item.cacheWritePerM)
+    });
+  }
+  return out;
+}
+function mergePriceCatalog(dynamicEntries, baseCatalog = DEFAULT_PRICE_CATALOG) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const entry of baseCatalog) {
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+  for (const entry of dynamicEntries) {
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+  return [...byKey.values()];
+}
+function saveDynamicPriceCatalog(pluginDataDir, catalog) {
+  const filePath = path3.join(pluginDataDir, "price-catalog.json");
+  atomicWriteFileSync(filePath, JSON.stringify(catalog, null, 2));
+}
+function loadDynamicPriceCatalog(pluginDataDir) {
+  const filePath = path3.join(pluginDataDir, "price-catalog.json");
+  if (!fs3.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs3.readFileSync(filePath, "utf8"));
+    if (typeof parsed.version !== "number" || !Array.isArray(parsed.entries)) {
+      return null;
+    }
+    const validEntries = parsed.entries.filter((e) => Boolean(e) && typeof e.modelPattern === "string" && typeof e.inMicroPer1M === "number" && typeof e.outMicroPer1M === "number" && typeof e.cacheReadMicroPer1M === "number" && typeof e.cacheWriteMicroPer1M === "number");
+    return {
+      version: parsed.version,
+      updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : 0,
+      entries: validEntries
+    };
+  } catch {
+    return null;
+  }
+}
 
 // ../core/dist/quota-engine.js
 var PPM_SCALE = 1e6;
 var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+var HARD_LOCK_CLOCK_GRACE_MS = 5 * 60 * 1e3;
+var QUOTA_TIER_THRESHOLDS = Object.freeze({
+  L1_MAX_EXCLUSIVE: 50,
+  L2_MIN: 50,
+  L3_MIN: 70,
+  L4_MIN: 85,
+  L5_MIN: 95,
+  L6_MIN: 100
+});
+var QUOTA_ALERT_TIERS = {
+  L1_ABUNDANT: {
+    tier: "L1_ABUNDANT",
+    levelNum: 1,
+    minUsedPct: 0,
+    maxUsedPct: 49,
+    colorHex: "#10B981",
+    bgTint: "rgba(16, 185, 129, 0.14)",
+    emoji: "\u{1F7E2}",
+    labelZh: "\u5145\u88D5",
+    labelEn: "Plenty",
+    shortHintZh: "\u989D\u5EA6\u5145\u88D5\uFF0C\u653E\u5FC3\u4F7F\u7528",
+    shortHintEn: "Plenty of quota available"
+  },
+  L2_STEADY: {
+    tier: "L2_STEADY",
+    levelNum: 2,
+    minUsedPct: 50,
+    maxUsedPct: 69,
+    colorHex: "#0EA5E9",
+    bgTint: "rgba(14, 165, 233, 0.14)",
+    emoji: "\u{1F535}",
+    labelZh: "\u6B63\u5E38",
+    labelEn: "Normal",
+    shortHintZh: "\u8282\u594F\u6B63\u5E38\uFF0C\u5E73\u7A33\u63A8\u8FDB",
+    shortHintEn: "Normal healthy pace"
+  },
+  L3_NOTICE: {
+    tier: "L3_NOTICE",
+    levelNum: 3,
+    minUsedPct: 70,
+    maxUsedPct: 84,
+    colorHex: "#EAB308",
+    bgTint: "rgba(234, 179, 8, 0.16)",
+    emoji: "\u{1F7E1}",
+    labelZh: "\u6CE8\u610F",
+    labelEn: "Notice",
+    shortHintZh: "\u5DF2\u7528\u8FC7\u4E03\u6210\uFF0C\u6CE8\u610F\u957F\u4EFB\u52A1\u4E0E\u5E76\u53D1",
+    shortHintEn: "Over 70% used; watch concurrency"
+  },
+  L4_WARNING: {
+    tier: "L4_WARNING",
+    levelNum: 4,
+    minUsedPct: 85,
+    maxUsedPct: 94,
+    colorHex: "#F97316",
+    bgTint: "rgba(249, 115, 22, 0.16)",
+    emoji: "\u{1F7E0}",
+    labelZh: "\u9884\u8B66",
+    labelEn: "Warning",
+    shortHintZh: "\u8FDB\u5165\u9884\u8B66\u533A\uFF0C\u5EFA\u8BAE\u9519\u5CF0\u6216\u7CBE\u7B80\u8C03\u7528",
+    shortHintEn: "Approaching limit; pace carefully"
+  },
+  L5_CRITICAL: {
+    tier: "L5_CRITICAL",
+    levelNum: 5,
+    minUsedPct: 95,
+    maxUsedPct: 99,
+    colorHex: "#EF4444",
+    bgTint: "rgba(239, 68, 68, 0.18)",
+    emoji: "\u{1F534}",
+    labelZh: "\u5371\u6025",
+    labelEn: "Critical",
+    shortHintZh: "\u5373\u5C06\u89E6\u9876\uFF01\u53EF\u63D0\u524D\u53D1\u8D77\u4E34\u65F6\u63D0\u989D\u5BA1\u6279",
+    shortHintEn: "Critically low! Request temporary override if needed"
+  },
+  L6_LOCKED: {
+    tier: "L6_LOCKED",
+    levelNum: 6,
+    minUsedPct: 100,
+    maxUsedPct: null,
+    colorHex: "#BE123C",
+    bgTint: "rgba(190, 18, 60, 0.22)",
+    emoji: "\u{1F7E3}",
+    labelZh: "\u5DF2\u9501\u5B9A",
+    labelEn: "Locked",
+    shortHintZh: "\u5DF2\u8FBE\u9650\u989D\uFF0C\u53EF\u7533\u8BF7\u5BB6\u5EAD\u6295\u7968\u4E34\u65F6\u63D0\u989D",
+    shortHintEn: "Limit reached; request family override vote"
+  }
+};
+var QUOTA_TIER_SPEC = Object.freeze({
+  version: "0.4.0",
+  thresholds: QUOTA_TIER_THRESHOLDS,
+  creditHardLockRemainingPpm: 1e4,
+  orderedTiers: Object.freeze([
+    QUOTA_ALERT_TIERS.L1_ABUNDANT,
+    QUOTA_ALERT_TIERS.L2_STEADY,
+    QUOTA_ALERT_TIERS.L3_NOTICE,
+    QUOTA_ALERT_TIERS.L4_WARNING,
+    QUOTA_ALERT_TIERS.L5_CRITICAL,
+    QUOTA_ALERT_TIERS.L6_LOCKED
+  ]),
+  byId: QUOTA_ALERT_TIERS
+});
 function sanitizeBucketId(rawId) {
   return rawId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 48);
 }
@@ -5895,20 +6463,435 @@ function canRecordQuota(params) {
   }
   return params.lsAccountBlindId.toLowerCase() === params.confirmedStorageAccountBlindId.toLowerCase();
 }
+function analyzeQuotaCheckpointSegment(params) {
+  const jumpPpm = params.currRemainingPpm - params.prevRemainingPpm;
+  const resetAdvanced = params.prevResetAtMs !== null && params.currResetAtMs !== null && params.currResetAtMs > params.prevResetAtMs + 6e4;
+  const windowResetJump = jumpPpm >= 15e4 || resetAdvanced;
+  if (windowResetJump) {
+    return {
+      deltaPpm: 0,
+      windowResetJump: true,
+      hasRemoteGap: false,
+      eligibleForLocalCalibration: false,
+      estimatedFullPoolMicroUsd: null
+    };
+  }
+  const deltaPpm = Math.max(0, params.prevRemainingPpm - params.currRemainingPpm);
+  const significantDrop = deltaPpm >= 1e4;
+  const hasRemoteGap = significantDrop && params.localSegmentStepsCount === 0;
+  const eligibleForLocalCalibration = significantDrop && !hasRemoteGap && params.localSegmentStepsCount >= 3 && params.localSegmentCostMicroUsd > 0;
+  const estimatedFullPoolMicroUsd = eligibleForLocalCalibration ? Math.round(params.localSegmentCostMicroUsd * PPM_SCALE / deltaPpm) : null;
+  return {
+    deltaPpm,
+    windowResetJump: false,
+    hasRemoteGap,
+    eligibleForLocalCalibration,
+    estimatedFullPoolMicroUsd
+  };
+}
+function computeBucketBurnRateEwma(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowStartMs = nowMs - 60 * 6e4;
+  const recent = params.samples.filter((s) => s.sampledAtMs >= windowStartMs && s.sampledAtMs <= nowMs).sort((a, b) => a.sampledAtMs - b.sampledAtMs);
+  let ewmaPpmPerMin = 0;
+  let validIntervals = 0;
+  for (let i = 1; i < recent.length; i++) {
+    const prev = recent[i - 1];
+    const curr = recent[i];
+    const dtMin = (curr.sampledAtMs - prev.sampledAtMs) / 6e4;
+    if (dtMin < 0.25)
+      continue;
+    if (curr.remainingPpm - prev.remainingPpm >= 1e5) {
+      ewmaPpmPerMin = 0;
+      validIntervals = 0;
+      continue;
+    }
+    const drop = Math.max(0, prev.remainingPpm - curr.remainingPpm);
+    const rate = drop / dtMin;
+    const ageMin = (nowMs - curr.sampledAtMs) / 6e4;
+    const alpha = ageMin <= 15 ? 0.55 : 0.3;
+    ewmaPpmPerMin = validIntervals === 0 ? rate : alpha * rate + (1 - alpha) * ewmaPpmPerMin;
+    validIntervals += 1;
+  }
+  const roundedRate = Number(Math.max(0, ewmaPpmPerMin).toFixed(2));
+  const minutesToExhaust = roundedRate >= 50 ? Number((Math.max(0, params.currentRemainingPpm) / roundedRate).toFixed(1)) : null;
+  const projectedExhaustAtMs = minutesToExhaust !== null ? Math.round(nowMs + minutesToExhaust * 6e4) : null;
+  const willExhaustBeforeReset = projectedExhaustAtMs !== null && params.resetAtMs !== null && params.resetAtMs > nowMs && projectedExhaustAtMs < params.resetAtMs;
+  return {
+    bucketId: params.bucketId,
+    estBurnPpmPerMin: roundedRate,
+    projectedExhaustAtMs,
+    minutesToExhaust,
+    willExhaustBeforeReset,
+    sampleCount: recent.length
+  };
+}
+function detectShortWindowSpike(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowMinutes = Math.max(1, Math.min(60, params.windowMinutes ?? 10));
+  const thresholdPpm = params.thresholdPpm ?? 2e5;
+  const cutoffMs = nowMs - windowMinutes * 6e4;
+  const inWindow = params.samples.filter((s) => s.sampledAtMs >= cutoffMs && s.sampledAtMs <= nowMs).sort((a, b) => a.sampledAtMs - b.sampledAtMs);
+  if (inWindow.length < 2) {
+    return null;
+  }
+  let peakPpm = inWindow[0].remainingPpm;
+  let maxDropPpm = 0;
+  for (let i = 1; i < inWindow.length; i++) {
+    const curr = inWindow[i];
+    if (curr.remainingPpm - inWindow[i - 1].remainingPpm >= 1e5) {
+      peakPpm = curr.remainingPpm;
+      continue;
+    }
+    if (curr.remainingPpm > peakPpm) {
+      peakPpm = curr.remainingPpm;
+    }
+    const drop = Math.max(0, peakPpm - curr.remainingPpm);
+    if (drop > maxDropPpm) {
+      maxDropPpm = drop;
+    }
+  }
+  if (maxDropPpm < thresholdPpm) {
+    return null;
+  }
+  return {
+    active: true,
+    bucketId: params.bucketId,
+    deltaPpm: Math.min(PPM_SCALE, Math.round(maxDropPpm)),
+    windowMinutes,
+    detectedAtMs: nowMs
+  };
+}
+function computeBindingBucketAndFallbackHint(buckets, nowMs = Date.now()) {
+  const active = buckets.filter((b) => !isFlowBucket(b.bucketId) && !(b.resetAtMs !== null && b.resetAtMs + HARD_LOCK_CLOCK_GRACE_MS < nowMs && b.remainingPpm > 1e4));
+  if (active.length === 0) {
+    return { bindingBucketId: null, geminiFallbackHint: null };
+  }
+  const sorted = [...active].sort((a, b) => {
+    if (a.remainingPpm !== b.remainingPpm) {
+      return a.remainingPpm - b.remainingPpm;
+    }
+    const aWeekly = a.window === "7d" || a.bucketId.includes("weekly") ? 0 : 1;
+    const bWeekly = b.window === "7d" || b.bucketId.includes("weekly") ? 0 : 1;
+    return aWeekly - bWeekly;
+  });
+  const bindingBucketId = sorted[0]?.bucketId ?? null;
+  const thirdPartyCandidates = active.filter((b) => b.bucketId.startsWith("3p"));
+  const geminiCandidates = active.filter((b) => b.bucketId.startsWith("gemini"));
+  let geminiFallbackHint = null;
+  if (thirdPartyCandidates.length > 0 && geminiCandidates.length > 0) {
+    const tightest3p = [...thirdPartyCandidates].sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+    const tightestGemini = [...geminiCandidates].sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+    const tpPct = Number((tightest3p.remainingPpm / 1e4).toFixed(1));
+    const gemPct = Number((tightestGemini.remainingPpm / 1e4).toFixed(1));
+    if (tpPct < 25 && gemPct >= 60) {
+      geminiFallbackHint = {
+        recommended: true,
+        thirdPartyBucketId: tightest3p.bucketId,
+        geminiBucketId: tightestGemini.bucketId,
+        thirdPartyRemainingPct: tpPct,
+        geminiRemainingPct: gemPct,
+        reasonZh: `Claude/GPT \u6C60\uFF08${tightest3p.bucketId}\uFF09\u4EC5\u5269 ${tpPct}%\uFF0C\u800C Gemini \u6C60\u4ECD\u4F59 ${gemPct}%\uFF0C\u53EF\u624B\u52A8\u5207\u81F3 Gemini \u6A21\u578B\u7EE7\u7EED\u5DE5\u4F5C\uFF08\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\uFF09\u3002`,
+        reasonEn: `Claude/GPT pool (${tightest3p.bucketId}) is low at ${tpPct}% while Gemini has ${gemPct}% left\u2014you may switch manually to a Gemini model (never auto-downgraded).`
+      };
+    }
+  }
+  return { bindingBucketId, geminiFallbackHint };
+}
 
 // ../core/dist/outbound-auditor.js
-import fs3 from "node:fs";
+import { execFile } from "node:child_process";
+import fs4 from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import net2 from "node:net";
 import os from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
+import tls from "node:tls";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
 var DEFAULT_AUDIT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 var DEFAULT_MAX_OUTBOUND_BODY_BYTES = 64 * 1024;
+var COMMON_LOCAL_PROXY_PORTS = Object.freeze([
+  7897,
+  7890,
+  10808,
+  10809,
+  1080,
+  20171
+]);
+var WIN_INET_REG_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+var PROXY_ENV_KEYS = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy"
+];
+var cachedWinSystemProxy = null;
 function resolveDefaultOutboundAuditLogPath(env = process.env) {
-  const localAppData = env.LOCALAPPDATA || path3.join(os.homedir(), "AppData", "Local");
-  return path3.join(localAppData, "agy-family-control", "audit", "outbound-audit.jsonl");
+  const localAppData = env.LOCALAPPDATA || path4.join(os.homedir(), "AppData", "Local");
+  return path4.join(localAppData, "agy-family-control", "audit", "outbound-audit.jsonl");
 }
 function isLoopbackHost(hostname) {
-  const lower = hostname.toLowerCase();
-  return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]";
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return lower === "127.0.0.1" || lower === "localhost" || lower === "::1" || lower.startsWith("127.");
+}
+function normalizeProxyUrl(raw) {
+  if (typeof raw !== "string")
+    return null;
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256 || /[\x00-\x1f\x7f\s'"`\\;$|&<>]/.test(trimmed)) {
+    return null;
+  }
+  if (!trimmed.includes("://")) {
+    trimmed = `http://${trimmed}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  if (!parsed.hostname)
+    return null;
+  const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    return null;
+  const host = parsed.hostname.includes(":") && !parsed.hostname.startsWith("[") ? `[${parsed.hostname}]` : parsed.hostname;
+  return `${parsed.protocol}//${host}:${port}`;
+}
+function parseWindowsRegistryProxy(regOutput) {
+  const text = String(regOutput || "");
+  const enableMatch = text.match(/^[ \t]+ProxyEnable[ \t]+REG_\w+[ \t]+([^\r\n]+?)[ \t]*$/im);
+  if (!enableMatch)
+    return null;
+  const rawEnable = enableMatch[1].trim();
+  const enabled = /^0x/i.test(rawEnable) ? Number.parseInt(rawEnable, 16) : Number.parseInt(rawEnable, 10);
+  if (enabled !== 1)
+    return null;
+  const serverMatch = text.match(/^[ \t]+ProxyServer[ \t]+REG_\w+[ \t]+([^\r\n]+?)[ \t]*$/im);
+  const server = serverMatch?.[1]?.trim() ?? "";
+  if (!server)
+    return null;
+  if (!server.includes("=")) {
+    return normalizeProxyUrl(server);
+  }
+  const map = {};
+  for (const part of server.split(";")) {
+    const m = part.trim().match(/^([a-z0-9]+)\s*=\s*(.+)$/i);
+    if (!m)
+      continue;
+    map[m[1].toLowerCase()] = m[2].trim();
+  }
+  return normalizeProxyUrl(map.https) ?? normalizeProxyUrl(map.http) ?? null;
+}
+function isBypassedByNoProxy(hostname, env) {
+  const raw = env.NO_PROXY ?? env.no_proxy ?? "";
+  if (!raw.trim())
+    return false;
+  const lowerHost = hostname.toLowerCase();
+  for (const part of raw.split(",")) {
+    const rule = part.trim().toLowerCase();
+    if (!rule)
+      continue;
+    if (rule === "*")
+      return true;
+    const clean = rule.startsWith(".") ? rule.slice(1) : rule;
+    if (lowerHost === clean || lowerHost.endsWith(`.${clean}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+async function readWindowsSystemProxyUrl(env) {
+  if (process.platform !== "win32" || env.NODE_TEST_CONTEXT) {
+    return null;
+  }
+  const now = Date.now();
+  if (cachedWinSystemProxy && cachedWinSystemProxy.expiresAtMs > now) {
+    return cachedWinSystemProxy.proxyUrl;
+  }
+  try {
+    const sysRoot = env.SystemRoot || "C:\\Windows";
+    const regExe = path4.join(sysRoot, "System32", "reg.exe");
+    const bin = fs4.existsSync(regExe) ? regExe : "reg.exe";
+    const { stdout } = await execFileAsync(bin, ["query", WIN_INET_REG_KEY], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 800
+    });
+    const proxyUrl = parseWindowsRegistryProxy(stdout);
+    cachedWinSystemProxy = { expiresAtMs: now + 3e4, proxyUrl };
+    return proxyUrl;
+  } catch {
+    cachedWinSystemProxy = { expiresAtMs: now + 15e3, proxyUrl: null };
+    return null;
+  }
+}
+async function probeLocalTcpPort(port, timeoutMs = 120) {
+  return new Promise((resolve) => {
+    const sock = net2.createConnection({ host: "127.0.0.1", port });
+    let settled = false;
+    const done = (ok) => {
+      if (!settled) {
+        settled = true;
+        sock.destroy();
+        resolve(ok);
+      }
+    };
+    sock.setTimeout(timeoutMs, () => done(false));
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+}
+async function resolveOutboundProxyUrl(params) {
+  let parsedTarget;
+  try {
+    parsedTarget = new URL(params.targetUrl);
+  } catch {
+    return null;
+  }
+  if (isLoopbackHost(parsedTarget.hostname)) {
+    return null;
+  }
+  const env = params.env ?? process.env;
+  if (isBypassedByNoProxy(parsedTarget.hostname, env)) {
+    return null;
+  }
+  const explicit = normalizeProxyUrl(params.proxyUrl);
+  if (explicit) {
+    return explicit;
+  }
+  for (const key of PROXY_ENV_KEYS) {
+    const envVal = normalizeProxyUrl(env[key]);
+    if (envVal) {
+      return envVal;
+    }
+  }
+  if (params.detectSystemProxy !== false) {
+    const sysProxy = await readWindowsSystemProxyUrl(env);
+    if (sysProxy) {
+      return sysProxy;
+    }
+  }
+  if (params.probeCommonLocalPorts && !env.NODE_TEST_CONTEXT) {
+    for (const port of COMMON_LOCAL_PROXY_PORTS) {
+      if (await probeLocalTcpPort(port)) {
+        return `http://127.0.0.1:${port}`;
+      }
+    }
+  }
+  return null;
+}
+async function fetchThroughHttpProxy(params) {
+  const target = new URL(params.targetUrl);
+  const proxy = new URL(params.proxyUrl);
+  const targetPort = target.port ? Number(target.port) : target.protocol === "https:" ? 443 : 80;
+  const proxyPort = proxy.port ? Number(proxy.port) : proxy.protocol === "https:" ? 443 : 80;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+    const onAbort = () => fail(new Error("Proxy request aborted"));
+    if (params.signal.aborted) {
+      onAbort();
+      return;
+    }
+    params.signal.addEventListener("abort", onAbort, { once: true });
+    const cleanup = () => {
+      params.signal.removeEventListener("abort", onAbort);
+    };
+    const connectReq = http.request({
+      host: proxy.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: `${target.hostname}:${targetPort}`,
+      headers: {
+        Host: `${target.hostname}:${targetPort}`
+      }
+    });
+    connectReq.once("error", (err) => {
+      cleanup();
+      fail(err);
+    });
+    connectReq.once("connect", (proxyRes, socket) => {
+      if (proxyRes.statusCode !== 200) {
+        socket.destroy();
+        cleanup();
+        fail(new Error(`Proxy CONNECT failed with status ${proxyRes.statusCode ?? 0}`));
+        return;
+      }
+      const tlsSocket = target.protocol === "https:" ? tls.connect({
+        socket,
+        servername: target.hostname
+      }) : socket;
+      const reqModule = target.protocol === "https:" ? https : http;
+      const innerReq = reqModule.request({
+        host: target.hostname,
+        port: targetPort,
+        path: `${target.pathname}${target.search}`,
+        method: params.method,
+        headers: {
+          Host: target.host,
+          ...params.headers,
+          ...params.body !== null ? { "Content-Length": String(Buffer.byteLength(params.body, "utf8")) } : {}
+        },
+        createConnection: () => tlsSocket
+      }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          tlsSocket.destroy();
+          cleanup();
+          fail(new Error(`Redirect response (${status}) blocked by redirect:error policy`));
+          return;
+        }
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.once("end", () => {
+          cleanup();
+          if (!settled) {
+            settled = true;
+            const respHeaders = new Headers();
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (Array.isArray(v)) {
+                respHeaders.set(k, v.join(", "));
+              } else if (typeof v === "string") {
+                respHeaders.set(k, v);
+              }
+            }
+            const buf = Buffer.concat(chunks);
+            resolve(new Response(status === 204 || status === 304 ? null : buf, {
+              status,
+              headers: respHeaders
+            }));
+          }
+        });
+        res.once("error", (err) => {
+          cleanup();
+          fail(err);
+        });
+      });
+      innerReq.once("error", (err) => {
+        cleanup();
+        fail(err);
+      });
+      if (params.body !== null) {
+        innerReq.write(params.body);
+      }
+      innerReq.end();
+    });
+    connectReq.end();
+  });
 }
 function validateOutboundTargetUrl(rawUrl, options) {
   let parsedUrl;
@@ -5942,36 +6925,36 @@ function validateOutboundTargetUrl(rawUrl, options) {
 function recordOutboundAudit(entryInput, options) {
   assertZeroForbiddenOutboundData(entryInput.payload, "$.audit.payload");
   const validatedEntry = OutboundAuditEntrySchema.parse(entryInput);
-  const auditPath = path3.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
+  const auditPath = path4.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
   const maxBytes = options?.maxFileBytes ?? DEFAULT_AUDIT_MAX_FILE_BYTES;
-  ensureDirSync(path3.dirname(auditPath));
+  ensureDirSync(path4.dirname(auditPath));
   const line = `${JSON.stringify(validatedEntry)}
 `;
   const lineBytes = Buffer.byteLength(line, "utf8");
   withWindowsFsRetrySync(() => {
     let currentSize = 0;
-    if (fs3.existsSync(auditPath)) {
-      currentSize = fs3.statSync(auditPath).size;
+    if (fs4.existsSync(auditPath)) {
+      currentSize = fs4.statSync(auditPath).size;
     }
     if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
       const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
       safeUnlinkSync(backupPath);
-      fs3.renameSync(auditPath, backupPath);
+      fs4.renameSync(auditPath, backupPath);
     }
-    fs3.appendFileSync(auditPath, line, { encoding: "utf8", mode: 384 });
+    fs4.appendFileSync(auditPath, line, { encoding: "utf8", mode: 384 });
   });
   return validatedEntry;
 }
 function readRecentOutboundAuditEntries(options) {
-  const auditPath = path3.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
+  const auditPath = path4.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
   const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
   const limit = Math.max(1, Math.min(500, options?.limit ?? 50));
   const lines = [];
   for (const file of [backupPath, auditPath]) {
-    if (!fs3.existsSync(file)) {
+    if (!fs4.existsSync(file)) {
       continue;
     }
-    const text = withWindowsFsRetrySync(() => fs3.readFileSync(file, "utf8"));
+    const text = withWindowsFsRetrySync(() => fs4.readFileSync(file, "utf8"));
     for (const ln of text.split(/\r?\n/)) {
       const trimmed = ln.trim();
       if (trimmed.length > 0) {
@@ -6043,14 +7026,33 @@ async function auditedFetch(params) {
       ...serializedBody !== null ? { "Content-Type": "application/json" } : {},
       ...params.headers ?? {}
     };
-    const response = await fetchFn(sanitizedOriginAndPath, {
-      method: params.method,
-      headers,
-      body: serializedBody ?? void 0,
-      redirect: "error",
-      // Iron rule: reject all 301/302 redirects (e.g. interactive HTML login hijacking)
-      signal: controller.signal
-    });
+    let response;
+    let proxyUsed = false;
+    const resolvedProxy = !params.fetchImpl ? await resolveOutboundProxyUrl({
+      targetUrl: sanitizedOriginAndPath,
+      proxyUrl: params.proxyUrl,
+      detectSystemProxy: params.detectSystemProxy
+    }) : null;
+    if (resolvedProxy && !params.fetchImpl) {
+      proxyUsed = true;
+      response = await fetchThroughHttpProxy({
+        targetUrl: sanitizedOriginAndPath,
+        proxyUrl: resolvedProxy,
+        method: params.method,
+        headers,
+        body: serializedBody,
+        signal: controller.signal
+      });
+    } else {
+      response = await fetchFn(sanitizedOriginAndPath, {
+        method: params.method,
+        headers,
+        body: serializedBody ?? void 0,
+        redirect: "error",
+        // Iron rule: reject all 301/302 redirects (e.g. interactive HTML login hijacking)
+        signal: controller.signal
+      });
+    }
     statusCode = response.status;
     const auditEntry = recordOutboundAudit({
       timestampMs: Date.now(),
@@ -6071,7 +7073,8 @@ async function auditedFetch(params) {
       serializedBody,
       byteLength,
       auditEntry,
-      response
+      response,
+      proxyUsed
     };
   } catch (err) {
     recordOutboundAudit({
@@ -6097,6 +7100,51 @@ async function auditedFetch(params) {
 // ../core/dist/protobuf-lite.js
 var textDecoder2 = new TextDecoder("utf-8", { fatal: true });
 var textEncoder3 = new TextEncoder();
+var KNOWN_USAGE_WIRE_TAGS = /* @__PURE__ */ new Set([2, 3, 5, 6, 9, 10, 13]);
+var LsSchemaHealthTracker = class {
+  unknownTagCount = 0;
+  unknownTagSet = /* @__PURE__ */ new Set();
+  fallbackStreak = 0;
+  totalDecoded = 0;
+  lastUpdatedAtMs = 0;
+  recordDecoded(unknownTags, nowMs = Date.now()) {
+    this.totalDecoded += 1;
+    this.fallbackStreak = 0;
+    this.lastUpdatedAtMs = nowMs;
+    for (const tag of unknownTags) {
+      this.unknownTagCount += 1;
+      if (this.unknownTagSet.size < 16) {
+        this.unknownTagSet.add(tag);
+      }
+    }
+  }
+  recordFallback(nowMs = Date.now()) {
+    this.fallbackStreak += 1;
+    this.lastUpdatedAtMs = nowMs;
+  }
+  snapshot() {
+    const status = this.unknownTagCount >= 3 || this.fallbackStreak >= 5 ? "drift_detected" : this.unknownTagCount > 0 || this.fallbackStreak >= 2 ? "degraded" : "ok";
+    return {
+      status,
+      unknownTagCount: this.unknownTagCount,
+      unknownTagsSample: [...this.unknownTagSet].sort((a, b) => a - b),
+      fallbackStreak: this.fallbackStreak,
+      totalDecoded: this.totalDecoded,
+      lastUpdatedAtMs: this.lastUpdatedAtMs
+    };
+  }
+  reset() {
+    this.unknownTagCount = 0;
+    this.unknownTagSet.clear();
+    this.fallbackStreak = 0;
+    this.totalDecoded = 0;
+    this.lastUpdatedAtMs = 0;
+  }
+};
+var globalLsSchemaHealthTracker = new LsSchemaHealthTracker();
+function getGlobalLsSchemaHealth() {
+  return globalLsSchemaHealthTracker.snapshot();
+}
 function readProtoVarint(buf, offset) {
   let result = 0n;
   let shift = 0n;
@@ -6203,66 +7251,90 @@ function decodeGenMetadataBlob(blob) {
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
-    thinkingTokens: null
+    apiProvider: null,
+    thinkingTokens: null,
+    responseTokens: null,
+    serviceTier: null,
+    unknownUsageTags: []
   };
   if (!blob || blob.byteLength === 0) {
+    globalLsSchemaHealthTracker.recordFallback();
     return empty;
   }
-  const topFields = scanProtoFields(blob);
+  const topFields = scanProtoFields(blob, 512);
   if (!topFields) {
+    globalLsSchemaHealthTracker.recordFallback();
     return empty;
   }
   let tieredModel = null;
   let baseModel = null;
+  let modelEnum = 0;
   let inputTokens = null;
   let outputTokens = null;
   let cacheReadTokens = null;
+  let apiProvider = null;
   let thinkingTokens = null;
+  let responseTokens = null;
+  let serviceTier = null;
+  const unknownUsageTags = [];
   for (const tf of topFields) {
     if (tf.tag === 1 && tf.bytesValue) {
-      const subFields = scanProtoFields(tf.bytesValue);
+      const subFields = scanProtoFields(tf.bytesValue, 512);
       if (subFields) {
         for (const sf of subFields) {
-          if (sf.tag === 21 && sf.bytesValue) {
+          if (sf.tag === 3 && sf.varintValue !== void 0) {
+            modelEnum = toSafeNonNegativeInt(sf.varintValue) ?? modelEnum;
+          } else if (sf.tag === 21 && sf.bytesValue) {
             tieredModel = tryDecodeModelString(sf.bytesValue) ?? tieredModel;
           } else if (sf.tag === 19 && sf.bytesValue) {
             baseModel = tryDecodeModelString(sf.bytesValue) ?? baseModel;
-          } else if (sf.tag === 1 && sf.varintValue !== void 0) {
-            inputTokens = toSafeNonNegativeInt(sf.varintValue) ?? inputTokens;
-          } else if (sf.tag === 2 && sf.varintValue !== void 0) {
-            outputTokens = toSafeNonNegativeInt(sf.varintValue) ?? outputTokens;
-          } else if (sf.tag === 5 && sf.varintValue !== void 0) {
-            thinkingTokens = toSafeNonNegativeInt(sf.varintValue) ?? thinkingTokens;
-          } else if (sf.tag === 6 && sf.varintValue !== void 0) {
-            cacheReadTokens = toSafeNonNegativeInt(sf.varintValue) ?? cacheReadTokens;
-          } else if (sf.wireType === 2 && sf.bytesValue) {
-            const usageSub = scanProtoFields(sf.bytesValue);
-            if (usageSub && usageSub.every((u) => u.wireType === 0)) {
+          } else if (sf.tag === 4 && sf.wireType === 2 && sf.bytesValue) {
+            const usageSub = scanProtoFields(sf.bytesValue, 64);
+            if (usageSub) {
               for (const uf of usageSub) {
-                if (uf.tag === 1) {
+                if (uf.tag === 2 && uf.varintValue !== void 0) {
                   inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? inputTokens;
-                } else if (uf.tag === 2) {
+                } else if (uf.tag === 3 && uf.varintValue !== void 0) {
                   outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? outputTokens;
-                } else if (uf.tag === 4 || uf.tag === 5) {
-                  thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
-                } else if (uf.tag === 3 || uf.tag === 6) {
+                } else if (uf.tag === 5 && uf.varintValue !== void 0) {
                   cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? cacheReadTokens;
+                } else if (uf.tag === 6 && uf.varintValue !== void 0) {
+                  apiProvider = toSafeNonNegativeInt(uf.varintValue) ?? apiProvider;
+                } else if (uf.tag === 9 && uf.varintValue !== void 0) {
+                  thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
+                } else if (uf.tag === 10 && uf.varintValue !== void 0) {
+                  responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? responseTokens;
+                } else if (uf.tag === 13 && uf.wireType === 2 && uf.bytesValue) {
+                  const decodedTier = decodeProtoUtf8Safe(uf.bytesValue);
+                  if (decodedTier) {
+                    serviceTier = decodedTier;
+                  }
+                } else if (!KNOWN_USAGE_WIRE_TAGS.has(uf.tag)) {
+                  unknownUsageTags.push(uf.tag);
                 }
               }
             }
           }
         }
       }
-    } else if (tf.tag === 5 && tf.varintValue !== void 0) {
-      thinkingTokens = toSafeNonNegativeInt(tf.varintValue) ?? thinkingTokens;
     }
   }
+  const resolvedModel = tieredModel ?? baseModel ?? KNOWN_AGY_MODEL_ENUMS.get(modelEnum) ?? null;
+  if (resolvedModel === null && inputTokens === null && outputTokens === null && cacheReadTokens === null && thinkingTokens === null) {
+    globalLsSchemaHealthTracker.recordFallback();
+  } else {
+    globalLsSchemaHealthTracker.recordDecoded(unknownUsageTags);
+  }
   return {
-    modelName: tieredModel ?? baseModel,
+    modelName: resolvedModel,
     inputTokens,
     outputTokens,
     cacheReadTokens,
-    thinkingTokens
+    apiProvider,
+    thinkingTokens,
+    responseTokens,
+    serviceTier,
+    unknownUsageTags
   };
 }
 var KNOWN_AGY_MODEL_ENUMS = /* @__PURE__ */ new Map([
@@ -6368,6 +7440,7 @@ function decodeFullGenerationMetrics(blob) {
   if (usageBytes) {
     const usageFields = scanProtoFields(usageBytes, 64);
     if (usageFields) {
+      const unknownTags = [];
       for (const uf of usageFields) {
         if (uf.tag === 2 && uf.varintValue !== void 0) {
           inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
@@ -6379,8 +7452,11 @@ function decodeFullGenerationMetrics(blob) {
           thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
         } else if (uf.tag === 10 && uf.varintValue !== void 0) {
           responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (!KNOWN_USAGE_WIRE_TAGS.has(uf.tag)) {
+          unknownTags.push(uf.tag);
         }
       }
+      globalLsSchemaHealthTracker.recordDecoded(unknownTags);
     }
   }
   let context = null;
@@ -6502,16 +7578,16 @@ function decodeCompactionCheckpointTokens(blob) {
 
 // ../core/dist/sqlite-calibrator.js
 import { randomUUID } from "node:crypto";
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import os2 from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 var MAX_SINGLE_DB_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 var MAX_BATCH_SNAPSHOT_BYTES = 128 * 1024 * 1024;
 function getFileStatOrZero(filePath) {
   try {
-    return fs4.statSync(filePath);
+    return fs5.statSync(filePath);
   } catch {
     return null;
   }
@@ -6520,7 +7596,7 @@ function buildStatFingerprint(stat) {
   return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
 }
 function toImmutableSqliteUri(filePath) {
-  const fileUrl = pathToFileURL(path4.resolve(filePath)).href;
+  const fileUrl = pathToFileURL(path5.resolve(filePath)).href;
   return `${fileUrl.replace(/^file:\/\/\//, "file:/")}?mode=ro&immutable=1`;
 }
 function copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, dbSize, budget, queryFn) {
@@ -6535,14 +7611,14 @@ function copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, dbSize, bud
   }
   const tempBase = budget.tempRootDir ?? os2.tmpdir();
   ensureDirSync(tempBase);
-  const snapDir = path4.join(tempBase, `agy-fc-ro-${randomUUID()}`);
+  const snapDir = path5.join(tempBase, `agy-fc-ro-${randomUUID()}`);
   ensureDirSync(snapDir);
-  const snapDbPath = path4.join(snapDir, "snapshot.db");
-  const snapWalPath = path4.join(snapDir, "snapshot.db-wal");
+  const snapDbPath = path5.join(snapDir, "snapshot.db");
+  const snapWalPath = path5.join(snapDir, "snapshot.db-wal");
   let db = null;
   try {
     safeCopyFileSync(resolvedDbPath, snapDbPath);
-    if (walSize > 0 && fs4.existsSync(walPath)) {
+    if (walSize > 0 && fs5.existsSync(walPath)) {
       safeCopyFileSync(walPath, snapWalPath);
     }
     budget.bytesCopiedSoFar += totalCopyBytes;
@@ -6557,14 +7633,14 @@ function copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, dbSize, bud
   }
 }
 function openReadOnlyDatabase(dbPath, queryFn, batchBudget) {
-  const resolvedDbPath = path4.resolve(dbPath);
+  const resolvedDbPath = path5.resolve(dbPath);
   const statBefore = getFileStatOrZero(resolvedDbPath);
   if (!statBefore || !statBefore.isFile()) {
     throw new Error(`SQLite file not found: ${resolvedDbPath}`);
   }
   const journalPath = `${resolvedDbPath}-journal`;
   const walPath = `${resolvedDbPath}-wal`;
-  const hasJournal = fs4.existsSync(journalPath);
+  const hasJournal = fs5.existsSync(journalPath);
   const walStat = getFileStatOrZero(walPath);
   const walSize = walStat ? walStat.size : 0;
   const budget = batchBudget ?? { bytesCopiedSoFar: 0 };
@@ -6609,10 +7685,12 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
   const emptyResult = {
     calibrated: false,
     stepThinkingTokens: /* @__PURE__ */ new Map(),
+    stepThinkingAlreadyInOutput: /* @__PURE__ */ new Map(),
     stepModels: /* @__PURE__ */ new Map(),
-    compactionTokensTotal: 0
+    compactionTokensTotal: 0,
+    schemaHealth: getGlobalLsSchemaHealth()
   };
-  if (!fs4.existsSync(sessionDbPath)) {
+  if (!fs5.existsSync(sessionDbPath)) {
     return emptyResult;
   }
   try {
@@ -6631,13 +7709,19 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
             continue;
           }
           const decoded = decodeGenMetadataBlob(bytes);
+          const think = decoded.thinkingTokens ?? 0;
+          const outTok = decoded.outputTokens ?? 0;
+          const respTok = decoded.responseTokens ?? 0;
+          const thinkingAlreadyInOutput = think > 0 && respTok > 0 && outTok >= think + respTok;
           genByIdx.set(row.idx, {
             modelName: decoded.modelName,
-            thinkingTokens: decoded.thinkingTokens
+            thinkingTokens: decoded.thinkingTokens,
+            thinkingAlreadyInOutput
           });
         }
       }
       const stepThinkingTokens = /* @__PURE__ */ new Map();
+      const stepThinkingAlreadyInOutput = /* @__PURE__ */ new Map();
       const stepModels = /* @__PURE__ */ new Map();
       let compactionTokensTotal = 0;
       if (tableNames.has("steps")) {
@@ -6653,6 +7737,7 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
             if (gen) {
               if (typeof gen.thinkingTokens === "number" && gen.thinkingTokens > 0) {
                 stepThinkingTokens.set(stepIdx, gen.thinkingTokens);
+                stepThinkingAlreadyInOutput.set(stepIdx, gen.thinkingAlreadyInOutput);
               }
               if (gen.modelName) {
                 stepModels.set(stepIdx, gen.modelName);
@@ -6664,6 +7749,7 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
       for (const [gIdx, gen] of genByIdx.entries()) {
         if (!stepThinkingTokens.has(gIdx) && typeof gen.thinkingTokens === "number" && gen.thinkingTokens > 0) {
           stepThinkingTokens.set(gIdx, gen.thinkingTokens);
+          stepThinkingAlreadyInOutput.set(gIdx, gen.thinkingAlreadyInOutput);
         }
         if (!stepModels.has(gIdx) && gen.modelName) {
           stepModels.set(gIdx, gen.modelName);
@@ -6672,8 +7758,10 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
       return {
         calibrated: true,
         stepThinkingTokens,
+        stepThinkingAlreadyInOutput,
         stepModels,
-        compactionTokensTotal
+        compactionTokensTotal,
+        schemaHealth: getGlobalLsSchemaHealth()
       };
     }, batchBudget);
   } catch {
@@ -6684,7 +7772,7 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
   const parentMap = /* @__PURE__ */ new Map();
   const rootMap = /* @__PURE__ */ new Map();
   const notIdleSet = /* @__PURE__ */ new Set();
-  if (!fs4.existsSync(summariesDbPath)) {
+  if (!fs5.existsSync(summariesDbPath)) {
     return {
       parentByConversationId: parentMap,
       rootByConversationId: rootMap,
@@ -6748,9 +7836,9 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
 }
 
 // ../core/dist/local-session-telemetry.js
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import os3 from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 var MAX_TELEMETRY_CONVERSATIONS = 12;
 var CATEGORY_MAP = [
   { match: /message|chat|history|user|turn/i, key: "messages", labelZh: "\u6D88\u606F", labelEn: "Messages", colorHex: "#2563EB" },
@@ -6794,26 +7882,26 @@ function toUint8Array2(val) {
   return null;
 }
 function listRecentConversationDbs(conversationsDir, preferredConversationId) {
-  if (!fs5.existsSync(conversationsDir)) {
+  if (!fs6.existsSync(conversationsDir)) {
     return [];
   }
   const candidates = [];
   const seen = /* @__PURE__ */ new Set();
   try {
-    for (const ent of fs5.readdirSync(conversationsDir, { withFileTypes: true })) {
+    for (const ent of fs6.readdirSync(conversationsDir, { withFileTypes: true })) {
       if (!ent.isFile() || !ent.name.endsWith(".db"))
         continue;
       const conversationId = ent.name.slice(0, -3);
       if (!conversationId)
         continue;
-      const fullPath = path5.join(conversationsDir, ent.name);
+      const fullPath = path6.join(conversationsDir, ent.name);
       let mtimeMs = 0;
       try {
-        const st = fs5.statSync(fullPath);
+        const st = fs6.statSync(fullPath);
         mtimeMs = st.mtimeMs;
         const walPath = `${fullPath}-wal`;
-        if (fs5.existsSync(walPath)) {
-          const wst = fs5.statSync(walPath);
+        if (fs6.existsSync(walPath)) {
+          const wst = fs6.statSync(walPath);
           if (wst.mtimeMs > mtimeMs)
             mtimeMs = wst.mtimeMs;
         }
@@ -6835,8 +7923,8 @@ function listRecentConversationDbs(conversationsDir, preferredConversationId) {
         candidates.unshift(preferred);
       }
     } else if (existingIdx === -1 && !seen.has(preferredConversationId)) {
-      const direct = path5.join(conversationsDir, `${preferredConversationId}.db`);
-      if (fs5.existsSync(direct)) {
+      const direct = path6.join(conversationsDir, `${preferredConversationId}.db`);
+      if (fs6.existsSync(direct)) {
         candidates.unshift({
           conversationId: preferredConversationId,
           dbPath: direct,
@@ -6847,7 +7935,7 @@ function listRecentConversationDbs(conversationsDir, preferredConversationId) {
   }
   return candidates;
 }
-function collectSingleConversationTelemetry(target, nowMs) {
+function collectSingleConversationTelemetry(target, nowMs, batchBudget) {
   try {
     return openReadOnlyDatabase(target.dbPath, (db) => {
       const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name ?? "")));
@@ -7010,7 +8098,7 @@ function collectSingleConversationTelemetry(target, nowMs) {
         recentSeries: seriesAll.slice(-16),
         contextWindow
       };
-    });
+    }, batchBudget);
   } catch {
     return null;
   }
@@ -7019,18 +8107,19 @@ function collectLocalSessionTelemetry(opts) {
   const nowMs = opts?.nowMs ?? Date.now();
   const home = opts?.userHomeDir ?? os3.homedir();
   const limit = Math.max(1, Math.min(24, Math.floor(opts?.maxConversations ?? MAX_TELEMETRY_CONVERSATIONS)));
-  const conversationsDir = path5.join(home, ".gemini", "antigravity", "conversations");
+  const conversationsDir = path6.join(home, ".gemini", "antigravity", "conversations");
   const candidates = listRecentConversationDbs(conversationsDir, opts?.conversationId);
   if (candidates.length === 0) {
     return null;
   }
   const maxScan = Math.max(limit * 2, 24);
+  const batchBudget = { bytesCopiedSoFar: 0 };
   const byConversation = {};
   let primary = null;
   let collectedCount = 0;
   for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
     const candidate = candidates[i];
-    const item = collectSingleConversationTelemetry(candidate, nowMs);
+    const item = collectSingleConversationTelemetry(candidate, nowMs, batchBudget);
     if (!item) {
       continue;
     }
@@ -7049,15 +8138,15 @@ function collectLocalSessionTelemetry(opts) {
   };
 }
 function saveLocalSessionTelemetry(pluginDataDir, telemetry) {
-  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
+  const outPath = path6.join(pluginDataDir, "local-session-telemetry.json");
   atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
 }
 function readLocalSessionTelemetry(pluginDataDir) {
-  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
-  if (!fs5.existsSync(outPath))
+  const outPath = path6.join(pluginDataDir, "local-session-telemetry.json");
+  if (!fs6.existsSync(outPath))
     return null;
   try {
-    return JSON.parse(fs5.readFileSync(outPath, "utf8"));
+    return JSON.parse(fs6.readFileSync(outPath, "utf8"));
   } catch {
     return null;
   }
@@ -7065,12 +8154,12 @@ function readLocalSessionTelemetry(pluginDataDir) {
 
 // ../core/dist/ls-client.js
 import { spawn } from "node:child_process";
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import os4 from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 function resolveAntigravityRootDir(opts) {
   const home = opts?.userHomeDir ?? os4.homedir();
-  return path6.join(home, ".gemini", "antigravity");
+  return path7.join(home, ".gemini", "antigravity");
 }
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) {
@@ -7121,15 +8210,15 @@ async function discoverLocalLanguageServer(opts) {
       };
     }
   }
-  const daemonDir = path6.join(resolveAntigravityRootDir(opts), "daemon");
-  if (!fs6.existsSync(daemonDir)) {
+  const daemonDir = path7.join(resolveAntigravityRootDir(opts), "daemon");
+  if (!fs7.existsSync(daemonDir)) {
     return null;
   }
   let hubFiles = [];
   try {
-    hubFiles = fs6.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
-      const fullPath = path6.join(daemonDir, name);
-      const stat = fs6.statSync(fullPath);
+    hubFiles = fs7.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
+      const fullPath = path7.join(daemonDir, name);
+      const stat = fs7.statSync(fullPath);
       return { fullPath, mtimeMs: stat.mtimeMs };
     }).sort((a, b) => b.mtimeMs - a.mtimeMs);
   } catch {
@@ -7137,7 +8226,7 @@ async function discoverLocalLanguageServer(opts) {
   }
   for (const hf of hubFiles) {
     try {
-      const parsed = JSON.parse(fs6.readFileSync(hf.fullPath, "utf8"));
+      const parsed = JSON.parse(fs7.readFileSync(hf.fullPath, "utf8"));
       if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || typeof parsed.csrfToken !== "string" || !parsed.csrfToken) {
         continue;
       }
@@ -7162,22 +8251,22 @@ async function discoverLocalLanguageServer(opts) {
 function resolveAgyCliExecutable(opts) {
   const env = opts?.env ?? process.env;
   const home = opts?.userHomeDir ?? os4.homedir();
-  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path6.join(home, "AppData", "Local");
+  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path7.join(home, "AppData", "Local");
   const binName = process.platform === "win32" ? "agy.exe" : "agy";
   const candidates = [];
   if (env.PATH) {
-    for (const dir of env.PATH.split(path6.delimiter)) {
+    for (const dir of env.PATH.split(path7.delimiter)) {
       const trimmed = dir.trim();
       if (trimmed) {
-        candidates.push(path6.join(trimmed, binName));
+        candidates.push(path7.join(trimmed, binName));
       }
     }
   }
-  candidates.push(path6.join(localAppData, "agy", "bin", binName));
-  candidates.push(path6.join(home, ".gemini", "antigravity-cli", binName));
+  candidates.push(path7.join(localAppData, "agy", "bin", binName));
+  candidates.push(path7.join(home, ".gemini", "antigravity-cli", binName));
   for (const cand of candidates) {
     try {
-      if (fs6.existsSync(cand) && fs6.statSync(cand).isFile()) {
+      if (fs7.existsSync(cand) && fs7.statSync(cand).isFile()) {
         return cand;
       }
     } catch {
@@ -7282,13 +8371,13 @@ async function retrieveUserQuotaSummary(conn, opts) {
 async function readAppStorageAccountFingerprint(opts) {
   const env = opts?.env ?? process.env;
   const home = opts?.userHomeDir ?? os4.homedir();
-  const appData = opts?.appDataDir ?? env.APPDATA ?? path6.join(home, "AppData", "Roaming");
-  const storagePath = path6.join(appData, "Antigravity", "app_storage.json");
-  if (!fs6.existsSync(storagePath)) {
+  const appData = opts?.appDataDir ?? env.APPDATA ?? path7.join(home, "AppData", "Roaming");
+  const storagePath = path7.join(appData, "Antigravity", "app_storage.json");
+  if (!fs7.existsSync(storagePath)) {
     return null;
   }
   try {
-    const parsed = JSON.parse(fs6.readFileSync(storagePath, "utf8"));
+    const parsed = JSON.parse(fs7.readFileSync(storagePath, "utf8"));
     const rawUser = (typeof parsed["agy.onboarding.lastLoginUsername"] === "string" ? parsed["agy.onboarding.lastLoginUsername"] : null) ?? (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string" ? parsed["jetski.onboarding.lastLoginUsername"] : null);
     if (!rawUser || !rawUser.includes("@")) {
       return null;
@@ -7328,6 +8417,7 @@ async function getUserStatusAndBlindIdentity(conn, params) {
       accountBlindId: null,
       localIdentityFingerprint: null,
       storageConfirmedFingerprint,
+      storageUnverified: storageConfirmedFingerprint === null,
       isPreRegisteredPersonalBypass: false,
       credits,
       modelCount
@@ -7356,7 +8446,8 @@ async function getUserStatusAndBlindIdentity(conn, params) {
     signedIn: true,
     accountBlindId,
     localIdentityFingerprint,
-    storageConfirmedFingerprint: storageConfirmedFingerprint ?? localIdentityFingerprint,
+    storageConfirmedFingerprint,
+    storageUnverified: storageConfirmedFingerprint === null,
     isPreRegisteredPersonalBypass,
     credits,
     modelCount
@@ -7364,22 +8455,34 @@ async function getUserStatusAndBlindIdentity(conn, params) {
 }
 function scanSwarmMembersJsonFiles(brainDir, parentMap) {
   const discoveredChildIds = /* @__PURE__ */ new Set();
-  if (!fs6.existsSync(brainDir)) {
-    return discoveredChildIds;
+  const parentMtimeById = /* @__PURE__ */ new Map();
+  if (!fs7.existsSync(brainDir)) {
+    return { discoveredChildIds, parentMtimeById };
   }
   try {
-    const entries = fs6.readdirSync(brainDir, { withFileTypes: true });
-    for (const ent of entries) {
-      if (!ent.isDirectory()) {
-        continue;
+    const entries = fs7.readdirSync(brainDir, { withFileTypes: true }).filter((ent) => ent.isDirectory() && !ent.isSymbolicLink()).map((ent) => {
+      const dirPath = path7.join(brainDir, ent.name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs7.statSync(dirPath).mtimeMs;
+      } catch {
+        mtimeMs = 0;
       }
+      return { name: ent.name, mtimeMs };
+    }).sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const ent of entries) {
       const rootConvId = ent.name;
-      const membersPath = path6.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
-      if (!fs6.existsSync(membersPath)) {
+      parentMtimeById.set(rootConvId, ent.mtimeMs);
+      const membersPath = path7.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
+      if (!fs7.existsSync(membersPath)) {
         continue;
       }
       try {
-        const parsed = JSON.parse(fs6.readFileSync(membersPath, "utf8"));
+        const membersStat = fs7.statSync(membersPath);
+        if (membersStat.mtimeMs > ent.mtimeMs) {
+          parentMtimeById.set(rootConvId, membersStat.mtimeMs);
+        }
+        const parsed = JSON.parse(fs7.readFileSync(membersPath, "utf8"));
         const list = Array.isArray(parsed) ? parsed : parsed.members ?? [];
         for (const m of list) {
           const childId = m.conversationId ?? m.sessionId ?? m.id;
@@ -7393,30 +8496,65 @@ function scanSwarmMembersJsonFiles(brainDir, parentMap) {
     }
   } catch {
   }
-  return discoveredChildIds;
+  return { discoveredChildIds, parentMtimeById };
+}
+function isPresenceLockAlive(lockPath, fileName, nowMs) {
+  try {
+    const stat = fs7.statSync(lockPath);
+    let pid = null;
+    if (stat.size > 0 && stat.size <= 4096) {
+      const content = fs7.readFileSync(lockPath, "utf8").trim();
+      if (/^\d{1,10}$/.test(content)) {
+        pid = Number.parseInt(content, 10);
+      } else if (content.startsWith("{")) {
+        try {
+          const obj = JSON.parse(content);
+          if (typeof obj.pid === "number" && Number.isInteger(obj.pid) && obj.pid > 0) {
+            pid = obj.pid;
+          }
+        } catch {
+        }
+      }
+    }
+    if (pid === null) {
+      const nameMatch = fileName.match(/(?:^|[_-])(\d{1,10})\.lock$/i);
+      if (nameMatch?.[1]) {
+        pid = Number.parseInt(nameMatch[1], 10);
+      }
+    }
+    if (pid !== null) {
+      return isPidAlive(pid);
+    }
+    return nowMs - stat.mtimeMs < 24 * 36e5;
+  } catch {
+    return false;
+  }
 }
 async function inspectActiveConversationsAndSwarmTree(params) {
   const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
-  const brainDir = path6.join(agyRoot, "brain");
-  const presenceDir = path6.join(agyRoot, "presence");
-  const summariesDbPath = path6.join(agyRoot, "conversation_summaries.db");
+  const brainDir = path7.join(agyRoot, "brain");
+  const presenceDir = path7.join(agyRoot, "presence");
+  const summariesDbPath = path7.join(agyRoot, "conversation_summaries.db");
   const summariesSnap = readConversationSummariesIndex(summariesDbPath);
   const parentMap = new Map(summariesSnap.parentByConversationId);
-  const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
+  const { discoveredChildIds: swarmChildIds, parentMtimeById } = scanSwarmMembersJsonFiles(brainDir, parentMap);
   const activeTopIds = /* @__PURE__ */ new Set();
   const activeChildIds = /* @__PURE__ */ new Set();
   const checkedIds = /* @__PURE__ */ new Set();
+  let lsReachable = false;
   const isRunningState = (runState) => runState === "RUN_STATE_RUNNING" || runState === "RUN_STATE_CANCELLING";
-  if (params?.conn) {
+  const resolvedConn = params?.conn !== void 0 ? params.conn : await discoverLocalLanguageServer(params?.lsOptions);
+  if (resolvedConn) {
     try {
       const topRes = await callConnectJsonRpc({
-        conn: params.conn,
+        conn: resolvedConn,
         servicePath: "/product.v1.ConversationService/ListConversations",
         csrfHeaderName: "x-antigravity-csrf-token",
         body: {},
-        fetchImpl: params.lsOptions?.fetchImpl,
-        timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 500
+        fetchImpl: params?.lsOptions?.fetchImpl,
+        timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 500
       });
+      lsReachable = true;
       const potentialParents = /* @__PURE__ */ new Set();
       for (const c of topRes.conversations ?? []) {
         const cid = c.conversationId ?? c.id;
@@ -7439,16 +8577,22 @@ async function inspectActiveConversationsAndSwarmTree(params) {
       for (const [, pId] of parentMap.entries()) {
         potentialParents.add(pId);
       }
-      const parentsToQuery = [...potentialParents].slice(0, 16);
+      const parentsToQuery = [...potentialParents].sort((a, b) => {
+        const aAct = activeTopIds.has(a) ? 1 : 0;
+        const bAct = activeTopIds.has(b) ? 1 : 0;
+        if (bAct !== aAct)
+          return bAct - aAct;
+        return (parentMtimeById.get(b) ?? 0) - (parentMtimeById.get(a) ?? 0);
+      }).slice(0, 16);
       for (const parentConversationId of parentsToQuery) {
         try {
           const childRes = await callConnectJsonRpc({
-            conn: params.conn,
+            conn: resolvedConn,
             servicePath: "/product.v1.ConversationService/ListConversations",
             csrfHeaderName: "x-antigravity-csrf-token",
             body: { parentConversationId },
-            fetchImpl: params.lsOptions?.fetchImpl,
-            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400
+            fetchImpl: params?.lsOptions?.fetchImpl,
+            timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 400
           });
           for (const child of childRes.conversations ?? []) {
             const childId = child.conversationId ?? child.id;
@@ -7467,16 +8611,20 @@ async function inspectActiveConversationsAndSwarmTree(params) {
       const uncheckedCandidates = [
         ...swarmChildIds,
         ...summariesSnap.notFullyIdleConversationIds
-      ].filter((id) => !checkedIds.has(id)).slice(0, 16);
+      ].filter((id) => !checkedIds.has(id)).sort((a, b) => {
+        const aParent = parentMap.get(a) ?? a;
+        const bParent = parentMap.get(b) ?? b;
+        return (parentMtimeById.get(bParent) ?? 0) - (parentMtimeById.get(aParent) ?? 0);
+      }).slice(0, 16);
       for (const candidateId of uncheckedCandidates) {
         try {
           const single = await callConnectJsonRpc({
-            conn: params.conn,
+            conn: resolvedConn,
             servicePath: "/product.v1.ConversationService/GetConversation",
             csrfHeaderName: "x-antigravity-csrf-token",
             body: { conversationId: candidateId },
-            fetchImpl: params.lsOptions?.fetchImpl,
-            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400
+            fetchImpl: params?.lsOptions?.fetchImpl,
+            timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 400
           });
           const conv = single.conversation;
           if (conv && isRunningState(conv.state?.runState)) {
@@ -7490,6 +8638,7 @@ async function inspectActiveConversationsAndSwarmTree(params) {
         }
       }
     } catch {
+      lsReachable = false;
     }
   }
   for (const notIdleId of summariesSnap.notFullyIdleConversationIds) {
@@ -7501,12 +8650,16 @@ async function inspectActiveConversationsAndSwarmTree(params) {
       }
     }
   }
+  const nowMs = Date.now();
   const activePresenceLockFiles = [];
-  if (fs6.existsSync(presenceDir)) {
+  if (fs7.existsSync(presenceDir)) {
     try {
-      for (const name of fs6.readdirSync(presenceDir)) {
+      for (const name of fs7.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
-          activePresenceLockFiles.push(name);
+          const fullLockPath = path7.join(presenceDir, name);
+          if (isPresenceLockAlive(fullLockPath, name, nowMs)) {
+            activePresenceLockFiles.push(name);
+          }
         }
       }
     } catch {
@@ -7527,6 +8680,7 @@ async function inspectActiveConversationsAndSwarmTree(params) {
     rootMap.set(childId, curr);
   }
   return {
+    lsReachable,
     activeTopConversationIds: [...activeTopIds],
     activeChildConversationIds: [...activeChildIds],
     activePresenceLockFiles,
@@ -7536,16 +8690,17 @@ async function inspectActiveConversationsAndSwarmTree(params) {
 
 // ../core/dist/transcript-scanner.js
 import { createHash } from "node:crypto";
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1e3;
+var SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1e3;
 var HEAD_HASH_BYTES = 4096;
 function fastSha256Hex(input) {
   return createHash("sha256").update(input).digest("hex");
 }
 function canonicalPathHash(filePath) {
-  const norm = path7.resolve(filePath).replace(/\\/g, "/").toLowerCase();
+  const norm = path8.resolve(filePath).replace(/\\/g, "/").toLowerCase();
   return fastSha256Hex(norm);
 }
 function inferSessionIdFromTranscriptPath(transcriptPath) {
@@ -7554,7 +8709,7 @@ function inferSessionIdFromTranscriptPath(transcriptPath) {
   if (brainMatch?.[1]) {
     return brainMatch[1];
   }
-  return path7.basename(path7.dirname(transcriptPath));
+  return path8.basename(path8.dirname(transcriptPath));
 }
 function extractModelSelectionFromUserInput(row) {
   if (typeof row.model === "string" && row.model.trim().length > 0) {
@@ -7598,7 +8753,7 @@ var LocalStateDatabase = class {
   db;
   constructor(pluginDataDir) {
     ensureDirSync(pluginDataDir);
-    this.dbPath = path7.join(pluginDataDir, "local-state.db");
+    this.dbPath = path8.join(pluginDataDir, "local-state.db");
     this.db = new DatabaseSync2(this.dbPath, { open: true });
     this.initSchema();
   }
@@ -7661,7 +8816,33 @@ var LocalStateDatabase = class {
         provisional_count        INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized)
       );
+
+      CREATE TABLE IF NOT EXISTS local_quota_checkpoints (
+        bucket_id                TEXT PRIMARY KEY,
+        remaining_ppm            INTEGER NOT NULL,
+        reset_at_ms              INTEGER,
+        sampled_at_ms            INTEGER NOT NULL,
+        cumulative_steps         INTEGER NOT NULL DEFAULT 0,
+        cumulative_cost_micro_usd INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS local_quota_samples (
+        id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+        bucket_id                TEXT NOT NULL,
+        sampled_at_ms            INTEGER NOT NULL,
+        remaining_ppm            INTEGER NOT NULL,
+        reset_at_ms              INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_local_quota_samples_bucket_time
+        ON local_quota_samples (bucket_id, sampled_at_ms DESC);
     `);
+    try {
+      const cols = new Set(this.db.prepare("PRAGMA table_info(scanner_checkpoints)").all().map((c) => String(c.name ?? "")));
+      if (!cols.has("compaction_tokens_recorded")) {
+        this.db.exec("ALTER TABLE scanner_checkpoints ADD COLUMN compaction_tokens_recorded INTEGER NOT NULL DEFAULT 0;");
+      }
+    } catch {
+    }
   }
   close() {
     this.db.close();
@@ -7758,6 +8939,266 @@ var LocalStateDatabase = class {
       throw err;
     }
   }
+  /**
+   * Marks specific `eventId` rows as permanently acknowledged/dropped (e.g. `droppedRestricted` from Hub, `B-14a`).
+   */
+  markEventIdsDropped(eventIds) {
+    if (eventIds.length === 0)
+      return;
+    const stmt = this.db.prepare(`UPDATE outbound_events_queue
+       SET synced_hash = payload_hash, retry_count = 0, next_retry_at_ms = 0
+       WHERE event_id = ?`);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const eid of eventIds) {
+        stmt.run(eid);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  countPendingOutboundEvents(accountBlindId) {
+    const row = accountBlindId ? this.db.prepare(`SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE account_blind_id = ?
+               AND (synced_hash IS NULL OR synced_hash != payload_hash)`).get(accountBlindId) : this.db.prepare(`SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE synced_hash IS NULL OR synced_hash != payload_hash`).get();
+    return Number(row?.cnt ?? 0);
+  }
+  pruneSyncedOutboundQueue(nowMs = Date.now(), retentionMs = SYNCED_QUEUE_RETENTION_MS) {
+    const cutoff = Math.trunc(nowMs - retentionMs);
+    this.db.prepare(`DELETE FROM outbound_events_queue
+         WHERE synced_hash IS NOT NULL
+           AND synced_hash = payload_hash
+           AND occurred_minute_ms < ?`).run(cutoff);
+  }
+  getQuotaCheckpoint(bucketId) {
+    const row = this.db.prepare(`SELECT bucket_id, remaining_ppm, reset_at_ms, sampled_at_ms, cumulative_steps, cumulative_cost_micro_usd
+         FROM local_quota_checkpoints WHERE bucket_id = ?`).get(bucketId);
+    if (!row)
+      return null;
+    return {
+      bucketId: row.bucket_id,
+      remainingPpm: Number(row.remaining_ppm),
+      resetAtMs: row.reset_at_ms === null ? null : Number(row.reset_at_ms),
+      sampledAtMs: Number(row.sampled_at_ms),
+      cumulativeSteps: Number(row.cumulative_steps),
+      cumulativeCostMicroUsd: Number(row.cumulative_cost_micro_usd)
+    };
+  }
+  upsertQuotaCheckpoint(rec) {
+    this.db.prepare(`INSERT INTO local_quota_checkpoints (
+           bucket_id, remaining_ppm, reset_at_ms, sampled_at_ms, cumulative_steps, cumulative_cost_micro_usd
+         ) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(bucket_id) DO UPDATE SET
+           remaining_ppm = excluded.remaining_ppm,
+           reset_at_ms = excluded.reset_at_ms,
+           sampled_at_ms = excluded.sampled_at_ms,
+           cumulative_steps = excluded.cumulative_steps,
+           cumulative_cost_micro_usd = excluded.cumulative_cost_micro_usd`).run(rec.bucketId, Math.trunc(rec.remainingPpm), rec.resetAtMs === null ? null : Math.trunc(rec.resetAtMs), Math.trunc(rec.sampledAtMs), Math.trunc(rec.cumulativeSteps), Math.trunc(rec.cumulativeCostMicroUsd));
+  }
+  recordQuotaSamplePoint(point) {
+    this.db.prepare(`INSERT INTO local_quota_samples (bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms)
+         VALUES (?, ?, ?, ?)`).run(point.bucketId, Math.trunc(point.sampledAtMs), Math.trunc(point.remainingPpm), point.resetAtMs === null ? null : Math.trunc(point.resetAtMs));
+    const pruneCutoff = Math.trunc(point.sampledAtMs - 48 * 36e5);
+    this.db.prepare("DELETE FROM local_quota_samples WHERE sampled_at_ms < ?").run(pruneCutoff);
+  }
+  queryRecentQuotaSamples(bucketId, sinceMs, limit = 120) {
+    const rows = this.db.prepare(`SELECT bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms
+         FROM local_quota_samples
+         WHERE bucket_id = ? AND sampled_at_ms >= ?
+         ORDER BY sampled_at_ms ASC
+         LIMIT ?`).all(bucketId, Math.trunc(sinceMs), Math.max(1, Math.min(500, limit)));
+    return rows.map((r) => ({
+      bucketId: r.bucket_id,
+      sampledAtMs: Number(r.sampled_at_ms),
+      remainingPpm: Number(r.remaining_ppm),
+      resetAtMs: r.reset_at_ms === null ? null : Number(r.reset_at_ms)
+    }));
+  }
+  queryBucketLocalCumulativeTotals(bucketId, accountBlindId) {
+    const baseGroup = bucketId.startsWith("gemini") ? "gemini-5h" : bucketId.startsWith("argon") ? "argon-5h" : bucketId.startsWith("3p") ? "3p-5h" : bucketId;
+    const row = accountBlindId ? this.db.prepare(`SELECT COALESCE(SUM(steps_count), 0) AS steps, COALESCE(SUM(cost_micro_usd), 0) AS cost
+             FROM local_hourly_rollups
+             WHERE account_blind_id = ? AND (bucket_id = ? OR bucket_id = ?)`).get(accountBlindId, bucketId, baseGroup) : this.db.prepare(`SELECT COALESCE(SUM(steps_count), 0) AS steps, COALESCE(SUM(cost_micro_usd), 0) AS cost
+             FROM local_hourly_rollups
+             WHERE bucket_id = ? OR bucket_id = ?`).get(bucketId, baseGroup);
+    return {
+      stepsCount: Number(row?.steps ?? 0),
+      costMicroUsd: Number(row?.cost ?? 0)
+    };
+  }
+  /**
+   * Locally reprices previously `provisional_priced` checkpoint steps when official prices arrive (`D-05` / `B-44`),
+   * updating `local_hourly_rollups` deltas and re-enqueuing amended `outbound_events_queue` events cleanly.
+   */
+  async repriceProvisionalRecords(params) {
+    const cpRows = this.db.prepare(`SELECT path_hash, session_id, root_session_id, step_digests_json
+         FROM scanner_checkpoints
+         WHERE step_digests_json LIKE '%"isProvisional":1%'`).all();
+    let repricedStepsCount = 0;
+    let updatedQueueEvents = 0;
+    const updateCpStmt = this.db.prepare("UPDATE scanner_checkpoints SET step_digests_json = ? WHERE path_hash = ?");
+    const updateRollupStmt = this.db.prepare(`
+      UPDATE local_hourly_rollups
+      SET cost_micro_usd = MAX(0, cost_micro_usd + ?),
+          provisional_count = MAX(0, provisional_count + ?)
+      WHERE hour_key_ms = ? AND account_blind_id = ? AND root_session_key = ? AND bucket_id = ? AND model_normalized = ?
+    `);
+    const upsertQueueStmt = this.db.prepare(`
+      INSERT INTO outbound_events_queue (
+        event_id, account_blind_id, bucket_id, occurred_minute_ms,
+        payload_json, payload_hash, synced_hash, retry_count, next_retry_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, 0)
+      ON CONFLICT(event_id) DO UPDATE SET
+        payload_json = excluded.payload_json,
+        payload_hash = excluded.payload_hash,
+        retry_count = 0,
+        next_retry_at_ms = 0
+    `);
+    for (const cp of cpRows) {
+      let digests;
+      try {
+        digests = JSON.parse(cp.step_digests_json);
+      } catch {
+        continue;
+      }
+      const rootSessionKey = await computePseudonymousSessionKey(params.devicePseudonymKey, cp.root_session_id ?? cp.session_id);
+      let changed = false;
+      const rollupAdjustments = [];
+      const queueUpdates = [];
+      for (const [idxKey, dig] of Object.entries(digests)) {
+        if (dig.isProvisional !== 1)
+          continue;
+        const repriced = priceTokenUsage({
+          model: dig.model,
+          occurredAtMs: dig.occurredMinuteMs,
+          catalog: params.priceCatalog,
+          usage: {
+            inputTokens: dig.inTokens,
+            outputTokens: dig.outTokens,
+            cacheReadTokens: dig.crTokens,
+            cacheWriteTokens: dig.cwTokens,
+            thinkingTokens: dig.thinkingTokens,
+            thinkingAlreadyInOutput: dig.thinkingTokens === 0
+          }
+        });
+        if (repriced.pricingStatus === "provisional_priced" && repriced.costMicroUsd === dig.costMicroUsd) {
+          continue;
+        }
+        const nextIsProv = repriced.pricingStatus === "provisional_priced" ? 1 : 0;
+        const nextHash = await computePayloadHash({
+          accountBlindId: dig.accountBlindId,
+          bucketId: dig.bucketId,
+          weeklyBucketId: dig.weeklyBucketId ?? null,
+          model: repriced.normalizedModel,
+          in: dig.inTokens,
+          out: dig.outTokens,
+          cr: dig.crTokens,
+          cw: dig.cwTokens,
+          th: dig.thinkingTokens,
+          cost: repriced.costMicroUsd,
+          status: repriced.pricingStatus,
+          occurredMinuteMs: dig.occurredMinuteMs,
+          windowResetAtMs: dig.windowResetAtMs,
+          weeklyWindowResetAtMs: dig.weeklyWindowResetAtMs ?? null
+        });
+        digests[idxKey] = {
+          ...dig,
+          hash: nextHash,
+          costMicroUsd: repriced.costMicroUsd,
+          totalTokens: repriced.totalTokens,
+          isProvisional: nextIsProv
+        };
+        changed = true;
+        repricedStepsCount += 1;
+        rollupAdjustments.push({
+          dCost: repriced.costMicroUsd - dig.costMicroUsd,
+          dProv: nextIsProv - dig.isProvisional,
+          hourKeyMs: dig.hourKeyMs,
+          accountBlindId: dig.accountBlindId,
+          bucketId: dig.bucketId,
+          model: dig.model
+        });
+        if (params.familyId && /^[0-9a-f]{64}$/.test(dig.accountBlindId)) {
+          const targets = [
+            {
+              eventId: dig.eventId,
+              bucketId: dig.bucketId,
+              windowResetAtMs: dig.windowResetAtMs
+            }
+          ];
+          if (dig.weeklyEventId && dig.weeklyBucketId) {
+            targets.push({
+              eventId: dig.weeklyEventId,
+              bucketId: dig.weeklyBucketId,
+              windowResetAtMs: dig.weeklyWindowResetAtMs ?? dig.occurredMinuteMs + 7 * 864e5
+            });
+          }
+          for (const tgt of targets) {
+            const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
+            const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
+              model: repriced.normalizedModel,
+              in: dig.inTokens,
+              out: dig.outTokens,
+              cr: dig.crTokens,
+              cw: dig.cwTokens,
+              th: dig.thinkingTokens,
+              rootKey: rootSessionKey.slice(0, 16)
+            }, {
+              familyId: params.familyId,
+              recordType: "event_detail",
+              accountBlindId: dig.accountBlindId,
+              eventId: tgt.eventId,
+              occurredMinuteMs: dig.occurredMinuteMs
+            }) : null;
+            const unsignedCore = {
+              eventId: tgt.eventId,
+              accountBlindId: dig.accountBlindId,
+              bucketId: tgt.bucketId,
+              occurredMinuteMs: dig.occurredMinuteMs,
+              windowResetAtMs: tgt.windowResetAtMs,
+              totalTokens: repriced.totalTokens,
+              costMicroUsd: repriced.costMicroUsd,
+              pricingStatus: repriced.pricingStatus,
+              e2eeDetailBlob
+            };
+            const payloadHash = await computePayloadHash(unsignedCore);
+            const outboundEvent = OutboundUsageEventSchema.parse({
+              ...unsignedCore,
+              payloadHash
+            });
+            assertZeroForbiddenOutboundData(outboundEvent, "$.repricedOutboundEvent");
+            queueUpdates.push({
+              event: outboundEvent,
+              payloadJson: JSON.stringify(outboundEvent)
+            });
+          }
+        }
+      }
+      if (changed) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          updateCpStmt.run(JSON.stringify(digests), cp.path_hash);
+          for (const adj of rollupAdjustments) {
+            updateRollupStmt.run(adj.dCost, adj.dProv, adj.hourKeyMs, adj.accountBlindId, rootSessionKey, adj.bucketId, adj.model);
+          }
+          for (const q of queueUpdates) {
+            upsertQueueStmt.run(q.event.eventId, q.event.accountBlindId, q.event.bucketId, q.event.occurredMinuteMs, q.payloadJson, q.event.payloadHash);
+            updatedQueueEvents += 1;
+          }
+          this.db.exec("COMMIT");
+        } catch (err) {
+          this.db.exec("ROLLBACK");
+          throw err;
+        }
+      }
+    }
+    return { repricedStepsCount, updatedQueueEvents };
+  }
   purgeAccountOutboundQueue(accountBlindId) {
     this.db.prepare("DELETE FROM outbound_events_queue WHERE account_blind_id = ?").run(accountBlindId);
   }
@@ -7820,8 +9261,8 @@ var LocalStateDatabase = class {
   }
 };
 async function scanTranscriptIncremental(params) {
-  const resolvedPath = path7.resolve(params.transcriptPath);
-  if (!fs7.existsSync(resolvedPath)) {
+  const resolvedPath = path8.resolve(params.transcriptPath);
+  if (!fs8.existsSync(resolvedPath)) {
     return {
       skippedO1: true,
       fullRescanned: false,
@@ -7833,7 +9274,7 @@ async function scanTranscriptIncremental(params) {
       activeCacheHitRatio: 1
     };
   }
-  const stat = fs7.statSync(resolvedPath);
+  const stat = fs8.statSync(resolvedPath);
   const fileLen = stat.size;
   const mtimeMs = Math.trunc(stat.mtimeMs);
   const pHash = canonicalPathHash(resolvedPath);
@@ -7850,7 +9291,7 @@ async function scanTranscriptIncremental(params) {
       activeCacheHitRatio: 1
     };
   }
-  const existingCp = params.stateDb.db.prepare(`SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
+  const existingCp = params.stateDb.db.prepare(`SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json, compaction_tokens_recorded
        FROM scanner_checkpoints WHERE path_hash = ?`).get(pHash);
   if (existingCp && existingCp.file_len === fileLen && existingCp.safe_newline_offset === fileLen && existingCp.mtime_ms === mtimeMs) {
     return {
@@ -7867,7 +9308,7 @@ async function scanTranscriptIncremental(params) {
   const sessionId = params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
   const rootSessionId = params.rootSessionId ?? params.rootByConversationId?.get(sessionId) ?? sessionId;
   const oldStepDigests = existingCp ? JSON.parse(existingCp.step_digests_json) : {};
-  const fd = fs7.openSync(resolvedPath, "r");
+  const fd = fs8.openSync(resolvedPath, "r");
   let headSha256 = "";
   let fullRescanned = false;
   let readStartOffset = 0;
@@ -7877,14 +9318,14 @@ async function scanTranscriptIncremental(params) {
     const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
     const headBuf = Buffer.allocUnsafe(headLen);
     if (headLen > 0) {
-      fs7.readSync(fd, headBuf, 0, headLen, 0);
+      fs8.readSync(fd, headBuf, 0, headLen, 0);
       headSha256 = fastSha256Hex(headBuf);
     }
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
     const prevHeadLen = Math.min(HEAD_HASH_BYTES, prevSafeOffset);
-    const truncatedOrRewritten = existingCp !== void 0 && (fileLen < prevSafeOffset || prevHeadLen >= HEAD_HASH_BYTES && headSha256 !== existingCp.head_sha256 || prevSafeOffset > 0 && prevSafeOffset < HEAD_HASH_BYTES && fileLen >= prevSafeOffset && existingCp.head_sha256 !== "" && prevSafeOffset === existingCp.file_len && !headBuf.subarray(0, prevSafeOffset).equals(Buffer.from(headBuf.subarray(0, prevSafeOffset))));
-    const sub4kRewrite = existingCp !== void 0 && prevSafeOffset > 0 && prevSafeOffset === existingCp.file_len && fileLen === existingCp.file_len && headSha256 !== existingCp.head_sha256;
-    if (truncatedOrRewritten || sub4kRewrite) {
+    const sub4kHeadChanged = existingCp !== void 0 && prevSafeOffset > 0 && prevSafeOffset < HEAD_HASH_BYTES && fileLen >= prevSafeOffset && existingCp.head_sha256 !== "" && fastSha256Hex(headBuf.subarray(0, prevSafeOffset)) !== existingCp.head_sha256;
+    const truncatedOrRewritten = existingCp !== void 0 && (fileLen < prevSafeOffset || prevHeadLen >= HEAD_HASH_BYTES && headSha256 !== existingCp.head_sha256 || sub4kHeadChanged);
+    if (truncatedOrRewritten) {
       fullRescanned = true;
       readStartOffset = 0;
       inheritedModel = "unknown";
@@ -7896,7 +9337,7 @@ async function scanTranscriptIncremental(params) {
     tailBuffer = Buffer.allocUnsafe(bytesToRead);
     let totalRead = 0;
     while (totalRead < bytesToRead) {
-      const n = fs7.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
+      const n = fs8.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
       if (n <= 0) {
         break;
       }
@@ -7906,7 +9347,7 @@ async function scanTranscriptIncremental(params) {
       tailBuffer = tailBuffer.subarray(0, totalRead);
     }
   } finally {
-    fs7.closeSync(fd);
+    fs8.closeSync(fd);
   }
   const parsedStepsInBatch = /* @__PURE__ */ new Map();
   let safeOffsetInBuf = 0;
@@ -7974,18 +9415,18 @@ async function scanTranscriptIncremental(params) {
   const newSafeNewlineOffset = readStartOffset + safeOffsetInBuf;
   let checkpointHeadSha256 = headSha256;
   if (newSafeNewlineOffset < HEAD_HASH_BYTES) {
-    const fdHead = fs7.openSync(resolvedPath, "r");
+    const fdHead = fs8.openSync(resolvedPath, "r");
     try {
       const hLen = Math.min(HEAD_HASH_BYTES, newSafeNewlineOffset);
       const hBuf = Buffer.allocUnsafe(hLen);
       if (hLen > 0) {
-        fs7.readSync(fdHead, hBuf, 0, hLen, 0);
+        fs8.readSync(fdHead, hBuf, 0, hLen, 0);
         checkpointHeadSha256 = fastSha256Hex(hBuf);
       } else {
         checkpointHeadSha256 = "";
       }
     } finally {
-      fs7.closeSync(fdHead);
+      fs8.closeSync(fdHead);
     }
   }
   const sqliteCal = (parsedStepsInBatch.size > 0 || fullRescanned) && params.sessionSqliteDbPath ? calibrateSessionFromSqlite(params.sessionSqliteDbPath, params.sqliteBatchBudget) : null;
@@ -7998,6 +9439,7 @@ async function scanTranscriptIncremental(params) {
   const pendingQueueUpserts = [];
   const rollupDeltas = [];
   const deletedQueueEventIds = [];
+  const checkSyncedStmt = params.stateDb.db.prepare("SELECT synced_hash FROM outbound_events_queue WHERE event_id = ?");
   if (fullRescanned) {
     for (const [oldIdxStr, oldDig] of Object.entries(oldStepDigests)) {
       const oldIdx = Number(oldIdxStr);
@@ -8014,14 +9456,59 @@ async function scanTranscriptIncremental(params) {
           dCr: -oldDig.crTokens,
           dCw: -oldDig.cwTokens,
           dThinking: -oldDig.thinkingTokens,
+          dCompaction: 0,
           dTotal: -oldDig.totalTokens,
           dCost: -oldDig.costMicroUsd,
           dProv: -oldDig.isProvisional
         });
-        deletedQueueEventIds.push(oldDig.eventId);
+        const oldTargets = [
+          {
+            eventId: oldDig.eventId,
+            bucketId: oldDig.bucketId,
+            windowResetAtMs: oldDig.windowResetAtMs
+          }
+        ];
+        if (oldDig.weeklyEventId && oldDig.weeklyBucketId) {
+          oldTargets.push({
+            eventId: oldDig.weeklyEventId,
+            bucketId: oldDig.weeklyBucketId,
+            windowResetAtMs: oldDig.weeklyWindowResetAtMs ?? oldDig.occurredMinuteMs + 7 * 864e5
+          });
+        }
+        for (const oldTgt of oldTargets) {
+          const existingQ = checkSyncedStmt.get(oldTgt.eventId);
+          if (existingQ?.synced_hash && params.familyId && /^[0-9a-f]{64}$/.test(oldDig.accountBlindId)) {
+            const zeroCore = {
+              eventId: oldTgt.eventId,
+              accountBlindId: oldDig.accountBlindId,
+              bucketId: oldTgt.bucketId,
+              occurredMinuteMs: oldDig.occurredMinuteMs,
+              windowResetAtMs: oldTgt.windowResetAtMs,
+              totalTokens: 0,
+              costMicroUsd: 0,
+              pricingStatus: "priced",
+              e2eeDetailBlob: null
+            };
+            const zeroHash = await computePayloadHash(zeroCore);
+            const zeroEvent = OutboundUsageEventSchema.parse({
+              ...zeroCore,
+              payloadHash: zeroHash
+            });
+            assertZeroForbiddenOutboundData(zeroEvent, "$.zeroRevisionEvent");
+            pendingQueueUpserts.push({
+              event: zeroEvent,
+              payloadJson: JSON.stringify(zeroEvent)
+            });
+          } else {
+            deletedQueueEventIds.push(oldTgt.eventId);
+          }
+        }
       }
     }
   }
+  const prevCompactionRecorded = Number(existingCp?.compaction_tokens_recorded ?? 0);
+  const currCompactionTotal = sqliteCal?.compactionTokensTotal ?? prevCompactionRecorded;
+  let remainingCompactionDelta = Math.max(0, currCompactionTotal - prevCompactionRecorded);
   for (const [stepIdx, step] of parsedStepsInBatch.entries()) {
     const promptWindow = step.inputTokens + step.cacheReadTokens;
     if (promptWindow > 0) {
@@ -8036,7 +9523,9 @@ async function scanTranscriptIncremental(params) {
     const oldDig = oldStepDigests[String(stepIdx)];
     const tierBModel = sqliteCal?.stepModels.get(stepIdx) ?? null;
     const rawResolvedModel = step.explicitModel ?? (step.inheritedModelAtStep !== "unknown" ? step.inheritedModelAtStep : null) ?? tierBModel ?? (oldDig && oldDig.model !== "unknown" ? oldDig.model : null) ?? "unknown";
-    const standaloneThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    const rawThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    const thinkingAlreadyInOutput = sqliteCal?.stepThinkingAlreadyInOutput.get(stepIdx) ?? rawThinking === 0;
+    const standaloneThinking = thinkingAlreadyInOutput ? 0 : rawThinking;
     const priced = priceTokenUsage({
       model: rawResolvedModel,
       occurredAtMs: step.createdAtMs,
@@ -8051,13 +9540,19 @@ async function scanTranscriptIncremental(params) {
       }
     });
     const bucketId = priced.defaultFiveHourBucketId;
+    const weeklyCandidateId = priced.defaultWeeklyBucketId;
+    const shouldEmitWeekly = Boolean(params.emitWeeklyBucket) || Boolean(params.windowResetByBucketId?.has(weeklyCandidateId)) || Boolean(params.activeBucketIds?.has(weeklyCandidateId));
+    const weeklyBucketId = shouldEmitWeekly ? weeklyCandidateId : null;
     const occurredMinuteMs = Math.floor(step.createdAtMs / 6e4) * 6e4;
     const hourKeyMs = Math.floor(step.createdAtMs / 36e5) * 36e5;
     const windowResetAtMs = params.windowResetByBucketId?.get(bucketId) ?? occurredMinuteMs + 5 * 36e5;
+    const weeklyWindowResetAtMs = weeklyBucketId ? params.windowResetByBucketId?.get(weeklyBucketId) ?? occurredMinuteMs + 7 * 864e5 : null;
     const eventId = await computeIdempotentEventId(params.devicePseudonymKey, sessionId, stepIdx);
+    const weeklyEventId = weeklyBucketId ? await computeIdempotentEventId(params.devicePseudonymKey, `${sessionId}#bucket:${weeklyBucketId}`, stepIdx) : null;
     const stepHash = await computePayloadHash({
       accountBlindId: resolvedAccount,
       bucketId,
+      weeklyBucketId,
       model: priced.normalizedModel,
       in: step.inputTokens,
       out: step.outputTokens,
@@ -8067,12 +9562,14 @@ async function scanTranscriptIncremental(params) {
       cost: priced.costMicroUsd,
       status: priced.pricingStatus,
       occurredMinuteMs,
-      windowResetAtMs
+      windowResetAtMs,
+      weeklyWindowResetAtMs
     });
     const newDig = {
       hash: stepHash,
       model: priced.normalizedModel,
       bucketId,
+      weeklyBucketId,
       accountBlindId: resolvedAccount,
       inTokens: step.inputTokens,
       outTokens: step.outputTokens,
@@ -8085,10 +9582,33 @@ async function scanTranscriptIncremental(params) {
       occurredMinuteMs,
       hourKeyMs,
       windowResetAtMs,
-      eventId
+      weeklyWindowResetAtMs,
+      eventId,
+      weeklyEventId
     };
     nextStepDigests[String(stepIdx)] = newDig;
+    const compactionCredit = remainingCompactionDelta;
+    remainingCompactionDelta = 0;
     if (oldDig && oldDig.hash === newDig.hash) {
+      if (compactionCredit > 0) {
+        rollupDeltas.push({
+          hourKeyMs: newDig.hourKeyMs,
+          accountBlindId: newDig.accountBlindId,
+          rootSessionKey,
+          bucketId: newDig.bucketId,
+          modelNormalized: newDig.model,
+          dSteps: 0,
+          dIn: 0,
+          dOut: 0,
+          dCr: 0,
+          dCw: 0,
+          dThinking: 0,
+          dCompaction: compactionCredit,
+          dTotal: 0,
+          dCost: 0,
+          dProv: 0
+        });
+      }
       continue;
     }
     if (oldDig) {
@@ -8104,6 +9624,7 @@ async function scanTranscriptIncremental(params) {
         dCr: -oldDig.crTokens,
         dCw: -oldDig.cwTokens,
         dThinking: -oldDig.thinkingTokens,
+        dCompaction: 0,
         dTotal: -oldDig.totalTokens,
         dCost: -oldDig.costMicroUsd,
         dProv: -oldDig.isProvisional
@@ -8121,47 +9642,86 @@ async function scanTranscriptIncremental(params) {
       dCr: newDig.crTokens,
       dCw: newDig.cwTokens,
       dThinking: newDig.thinkingTokens,
+      dCompaction: compactionCredit,
       dTotal: newDig.totalTokens,
       dCost: newDig.costMicroUsd,
       dProv: newDig.isProvisional
     });
     if (params.familyId && /^[0-9a-f]{64}$/.test(resolvedAccount)) {
-      const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
-      const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
-        model: priced.normalizedModel,
-        in: step.inputTokens,
-        out: step.outputTokens,
-        cr: step.cacheReadTokens,
-        cw: step.cacheWriteTokens,
-        th: standaloneThinking,
-        rootKey: rootSessionKey.slice(0, 16)
-      }, {
-        familyId: params.familyId,
-        recordType: "event_detail",
-        accountBlindId: resolvedAccount,
-        eventId,
-        occurredMinuteMs
-      }) : null;
-      const unsignedCore = {
-        eventId,
-        accountBlindId: resolvedAccount,
-        bucketId,
-        occurredMinuteMs,
-        windowResetAtMs,
-        totalTokens: priced.totalTokens,
-        costMicroUsd: priced.costMicroUsd,
-        pricingStatus: priced.pricingStatus,
-        e2eeDetailBlob
-      };
-      const payloadHash = await computePayloadHash(unsignedCore);
-      const outboundEvent = OutboundUsageEventSchema.parse({
-        ...unsignedCore,
-        payloadHash
-      });
-      assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
-      pendingQueueUpserts.push({
-        event: outboundEvent,
-        payloadJson: JSON.stringify(outboundEvent)
+      const emitTargets = [
+        {
+          eventId,
+          bucketId,
+          windowResetAtMs
+        }
+      ];
+      if (weeklyBucketId && weeklyEventId && weeklyWindowResetAtMs !== null) {
+        emitTargets.push({
+          eventId: weeklyEventId,
+          bucketId: weeklyBucketId,
+          windowResetAtMs: weeklyWindowResetAtMs
+        });
+      }
+      for (const tgt of emitTargets) {
+        const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
+        const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
+          model: priced.normalizedModel,
+          in: step.inputTokens,
+          out: step.outputTokens,
+          cr: step.cacheReadTokens,
+          cw: step.cacheWriteTokens,
+          th: standaloneThinking,
+          rootKey: rootSessionKey.slice(0, 16)
+        }, {
+          familyId: params.familyId,
+          recordType: "event_detail",
+          accountBlindId: resolvedAccount,
+          eventId: tgt.eventId,
+          occurredMinuteMs
+        }) : null;
+        const unsignedCore = {
+          eventId: tgt.eventId,
+          accountBlindId: resolvedAccount,
+          bucketId: tgt.bucketId,
+          occurredMinuteMs,
+          windowResetAtMs: tgt.windowResetAtMs,
+          totalTokens: priced.totalTokens,
+          costMicroUsd: priced.costMicroUsd,
+          pricingStatus: priced.pricingStatus,
+          e2eeDetailBlob
+        };
+        const payloadHash = await computePayloadHash(unsignedCore);
+        const outboundEvent = OutboundUsageEventSchema.parse({
+          ...unsignedCore,
+          payloadHash
+        });
+        assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
+        pendingQueueUpserts.push({
+          event: outboundEvent,
+          payloadJson: JSON.stringify(outboundEvent)
+        });
+      }
+    }
+  }
+  if (remainingCompactionDelta > 0) {
+    const anyDig = Object.values(nextStepDigests)[0];
+    if (anyDig && anyDig.accountBlindId !== "local_bypass") {
+      rollupDeltas.push({
+        hourKeyMs: anyDig.hourKeyMs,
+        accountBlindId: anyDig.accountBlindId,
+        rootSessionKey,
+        bucketId: anyDig.bucketId,
+        modelNormalized: anyDig.model,
+        dSteps: 0,
+        dIn: 0,
+        dOut: 0,
+        dCr: 0,
+        dCw: 0,
+        dThinking: 0,
+        dCompaction: remainingCompactionDelta,
+        dTotal: 0,
+        dCost: 0,
+        dProv: 0
       });
     }
   }
@@ -8169,8 +9729,8 @@ async function scanTranscriptIncremental(params) {
     INSERT INTO scanner_checkpoints (
       path_hash, transcript_path, session_id, root_session_id,
       file_len, mtime_ms, head_sha256, safe_newline_offset,
-      current_inherited_model, step_digests_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      current_inherited_model, step_digests_json, compaction_tokens_recorded
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
@@ -8180,14 +9740,15 @@ async function scanTranscriptIncremental(params) {
       head_sha256 = excluded.head_sha256,
       safe_newline_offset = excluded.safe_newline_offset,
       current_inherited_model = excluded.current_inherited_model,
-      step_digests_json = excluded.step_digests_json
+      step_digests_json = excluded.step_digests_json,
+      compaction_tokens_recorded = excluded.compaction_tokens_recorded
   `);
   const upsertRollupStmt = params.stateDb.db.prepare(`
     INSERT INTO local_hourly_rollups (
       hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized,
       steps_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
       thinking_tokens, compaction_tokens, total_tokens, cost_micro_usd, provisional_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized) DO UPDATE SET
       steps_count = MAX(0, local_hourly_rollups.steps_count + excluded.steps_count),
       input_tokens = MAX(0, local_hourly_rollups.input_tokens + excluded.input_tokens),
@@ -8195,6 +9756,7 @@ async function scanTranscriptIncremental(params) {
       cache_read_tokens = MAX(0, local_hourly_rollups.cache_read_tokens + excluded.cache_read_tokens),
       cache_write_tokens = MAX(0, local_hourly_rollups.cache_write_tokens + excluded.cache_write_tokens),
       thinking_tokens = MAX(0, local_hourly_rollups.thinking_tokens + excluded.thinking_tokens),
+      compaction_tokens = MAX(0, local_hourly_rollups.compaction_tokens + excluded.compaction_tokens),
       total_tokens = MAX(0, local_hourly_rollups.total_tokens + excluded.total_tokens),
       cost_micro_usd = MAX(0, local_hourly_rollups.cost_micro_usd + excluded.cost_micro_usd),
       provisional_count = MAX(0, local_hourly_rollups.provisional_count + excluded.provisional_count)
@@ -8222,9 +9784,9 @@ async function scanTranscriptIncremental(params) {
   const deleteQueueStmt = params.stateDb.db.prepare("DELETE FROM outbound_events_queue WHERE event_id = ? AND synced_hash IS NULL");
   params.stateDb.db.exec("BEGIN IMMEDIATE");
   try {
-    upsertCpStmt.run(pHash, resolvedPath, sessionId, rootSessionId, fileLen, mtimeMs, checkpointHeadSha256, newSafeNewlineOffset, inheritedModel, JSON.stringify(nextStepDigests));
+    upsertCpStmt.run(pHash, resolvedPath, sessionId, rootSessionId, fileLen, mtimeMs, checkpointHeadSha256, newSafeNewlineOffset, inheritedModel, JSON.stringify(nextStepDigests), Math.max(prevCompactionRecorded, currCompactionTotal));
     for (const d of rollupDeltas) {
-      upsertRollupStmt.run(d.hourKeyMs, d.accountBlindId, d.rootSessionKey, d.bucketId, d.modelNormalized, d.dSteps, d.dIn, d.dOut, d.dCr, d.dCw, d.dThinking, d.dTotal, d.dCost, d.dProv);
+      upsertRollupStmt.run(d.hourKeyMs, d.accountBlindId, d.rootSessionKey, d.bucketId, d.modelNormalized, d.dSteps, d.dIn, d.dOut, d.dCr, d.dCw, d.dThinking, d.dCompaction, d.dTotal, d.dCost, d.dProv);
     }
     for (const delId of deletedQueueEventIds) {
       deleteQueueStmt.run(delId);
@@ -8261,12 +9823,12 @@ async function scanBrainDirectoryIncremental(params) {
   let latestContextTokens = 0;
   let latestCacheHitRatio = 1;
   for (const brainDir of params.brainRootDirs) {
-    if (!fs7.existsSync(brainDir)) {
+    if (!fs8.existsSync(brainDir)) {
       continue;
     }
     let dirEntries;
     try {
-      dirEntries = fs7.readdirSync(brainDir, { withFileTypes: true });
+      dirEntries = fs8.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -8278,16 +9840,16 @@ async function scanBrainDirectoryIncremental(params) {
       if (seenSessions.has(sessionId)) {
         continue;
       }
-      const logsDir = path7.join(brainDir, sessionId, ".system_generated", "logs");
-      const fullJsonl = path7.join(logsDir, "transcript_full.jsonl");
-      const compactJsonl = path7.join(logsDir, "transcript.jsonl");
-      const transcriptPath = fs7.existsSync(fullJsonl) ? fullJsonl : fs7.existsSync(compactJsonl) ? compactJsonl : null;
+      const logsDir = path8.join(brainDir, sessionId, ".system_generated", "logs");
+      const fullJsonl = path8.join(logsDir, "transcript_full.jsonl");
+      const compactJsonl = path8.join(logsDir, "transcript.jsonl");
+      const transcriptPath = fs8.existsSync(fullJsonl) ? fullJsonl : fs8.existsSync(compactJsonl) ? compactJsonl : null;
       if (!transcriptPath) {
         continue;
       }
       seenSessions.add(sessionId);
       totalSessionsChecked++;
-      const sessionSqliteDbPath = params.conversationsDbDir ? path7.join(params.conversationsDbDir, `${sessionId}.db`) : null;
+      const sessionSqliteDbPath = params.conversationsDbDir ? path8.join(params.conversationsDbDir, `${sessionId}.db`) : null;
       const res = await scanTranscriptIncremental({
         stateDb: params.stateDb,
         transcriptPath,
@@ -8301,6 +9863,8 @@ async function scanBrainDirectoryIncremental(params) {
         devicePseudonymKey: params.devicePseudonymKey,
         kE2ee: params.kE2ee,
         windowResetByBucketId: params.windowResetByBucketId,
+        activeBucketIds: params.activeBucketIds,
+        emitWeeklyBucket: params.emitWeeklyBucket,
         priceCatalog: params.priceCatalog,
         fastCheckpointIndex,
         nowMs: params.nowMs
@@ -8331,11 +9895,13 @@ async function scanBrainDirectoryIncremental(params) {
 
 // ../core/dist/account-guard.js
 import { spawnSync as spawnSync2 } from "node:child_process";
-import fs8 from "node:fs";
-import path8 from "node:path";
+import fs9 from "node:fs";
+import path9 from "node:path";
 async function checkWindowsAccountSwitchSafety(params) {
   const nowMs = params?.nowMs ?? Date.now();
   const isEn = params?.locale === "en";
+  const targetMode = params?.targetMode ?? "family";
+  const storageUnverified = Boolean(params?.storageUnverified);
   const activity = await inspectActiveConversationsAndSwarmTree({
     conn: params?.conn,
     lsOptions: params?.lsOptions
@@ -8343,7 +9909,7 @@ async function checkWindowsAccountSwitchSafety(params) {
   const activeTop = activity.activeTopConversationIds.length;
   const activeChildren = activity.activeChildConversationIds.length;
   const activeLocks = activity.activePresenceLockFiles.length;
-  const activePeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs).length;
+  const activeHeavyPeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs && !l.isOwnOtherDevice && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")).length;
   const blockers = [];
   if (activeTop > 0) {
     blockers.push(isEn ? `${activeTop} top-level conversation(s) are still running locally (RUN_STATE_RUNNING). Wait for active replies to finish before switching accounts.` : `\u672C\u673A\u4ECD\u6709 ${activeTop} \u4E2A\u4E3B\u5BF9\u8BDD\u5904\u4E8E\u8FD0\u884C\u6001 (RUN_STATE_RUNNING)\uFF0C\u8BF7\u7B49\u5F85\u5F53\u524D\u56DE\u590D\u6536\u5C3E\u540E\u518D\u5207\u53F7\u3002`);
@@ -8354,12 +9920,17 @@ async function checkWindowsAccountSwitchSafety(params) {
   if (activeLocks > 0) {
     blockers.push(isEn ? `Detected ${activeLocks} active session presence lock(s) (presence/*.lock). Finish active tasks before switching.` : `\u68C0\u6D4B\u5230 ${activeLocks} \u4E2A\u6D3B\u8DC3\u4F1A\u8BDD\u5360\u7528\u9501 (presence/*.lock)\uFF0C\u8BF7\u5148\u7ED3\u675F\u6D3B\u8DC3\u4EFB\u52A1\u3002`);
   }
-  if (activePeers > 0) {
-    blockers.push(isEn ? `${activePeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into that shared account may trigger HTTP 429 contention (switching to a personal non-family account is unaffected).` : `\u5BB6\u5EAD\u5171\u4EAB\u6C60\u5F53\u524D\u6709 ${activePeers} \u4E2A\u4ED6\u4EBA\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\u79DF\u7EA6 (/swarm \u6216 /goal) \u6B63\u5728\u8FD0\u884C\uFF0C\u5207\u5165\u8BE5\u5171\u4EAB\u53F7\u6613\u5F15\u53D1 429 \u649E\u8F66\uFF08\u82E5\u5207\u5F80\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u5219\u4E0D\u53D7\u5F71\u54CD\uFF09\u3002`);
+  if (targetMode === "family" && activeHeavyPeers > 0) {
+    blockers.push(isEn ? `${activeHeavyPeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into the shared family account now risks HTTP 429 contention (or queue in Slot Queue first).` : `\u5BB6\u5EAD\u5171\u4EAB\u6C60\u5F53\u524D\u6709 ${activeHeavyPeers} \u4E2A\u4ED6\u4EBA\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\u79DF\u7EA6 (/swarm \u6216 /goal) \u6B63\u5728\u8FD0\u884C\uFF0C\u6B64\u65F6\u5207\u5165\u5BB6\u5EAD\u5171\u4EAB\u53F7\u6613\u5F15\u53D1 429 \u649E\u8F66\uFF08\u5EFA\u8BAE\u5148\u5728\u300C\u6392\u9EA6\u961F\u5217\u300D\u9884\u7EA6\u6216\u7A0D\u5019\uFF09\u3002`);
+  }
+  if (!activity.lsReachable) {
+    blockers.push(isEn ? "Local Antigravity Language Server is offline or unreachable; active conversation state is unverified (status: unknown)." : "\u672C\u673A Antigravity Language Server \u5F53\u524D\u79BB\u7EBF\u6216\u4E0D\u53EF\u8FBE\uFF0C\u65E0\u6CD5\u5B9E\u65F6\u6838\u9A8C\u6D3B\u8DC3\u5BF9\u8BDD\u72B6\u6001\uFF08\u72B6\u6001\uFF1A\u672A\u77E5\uFF09\u3002");
   }
   const localIdle = activeTop === 0 && activeChildren === 0 && activeLocks === 0;
-  const safeToSwitch = localIdle;
-  const tier1Ready = localIdle;
+  const peerBlocked = targetMode === "family" && activeHeavyPeers > 0;
+  const status = !localIdle || peerBlocked ? "blocked" : !activity.lsReachable ? "unknown" : "safe";
+  const safeToSwitch = status === "safe";
+  const tier1Ready = localIdle && !peerBlocked && activity.lsReachable;
   const recommendedTier = params?.needConcurrentDualOpen ? 2 : 1;
   const steps = params?.needConcurrentDualOpen ? isEn ? [
     "[Tier 2 Concurrent Dual-Account Guide] On Windows, the primary OAuth token is stored in OS-user-scoped Win32 Credential Manager under fixed key gemini:antigravity. Never dual-open different accounts under the same Windows user via --user-data-dir alone!",
@@ -8369,28 +9940,32 @@ async function checkWindowsAccountSwitchSafety(params) {
     "\u3010Tier 2 \u771F\u5E76\u53D1\u53CC\u5F00\u6307\u5F15\u3011Windows \u4E0B\u4E3B\u8D26\u53F7\u51ED\u636E\u4F4D\u4E8E\u5F53\u524D\u7CFB\u7EDF\u7528\u6237\u5168\u5C40 Win32 CredMan \u56FA\u5B9A\u952E gemini:antigravity\uFF0C\u5207\u52FF\u5728\u540C\u4E00 Windows \u7528\u6237\u4E0B\u7528 --user-data-dir \u53CC\u5F00\u4E0D\u540C\u8D26\u53F7\uFF01",
     "\u65B9\u6848 A\uFF1A\u521B\u5EFA\u72EC\u7ACB\u7684 Windows \u672C\u5730\u7CFB\u7EDF\u8D26\u6237\uFF08\u4F7F\u7528 Windows \u5FEB\u901F\u7528\u6237\u5207\u6362\uFF09\uFF0C\u5B9E\u73B0\u5185\u6838\u4E0E\u51ED\u636E\u7BA1\u7406\u5668 100% \u7269\u7406\u9694\u79BB\u3002",
     "\u65B9\u6848 B\uFF1A\u5728\u72EC\u7ACB WSL2 Linux \u53D1\u884C\u7248\u5185\u767B\u5F55\u5E76\u8FD0\u884C agy CLI \u627F\u8F7D\u4E2A\u4EBA\u53F7\u4EFB\u52A1\uFF0C\u4E0E Windows \u684C\u9762\u5BB6\u5EAD\u53F7\u4E92\u4E0D\u5E72\u6270\u3002"
-  ] : localIdle ? isEn ? [
-    "1. Preflight passed (top-level conversations, Swarm workers, and presence locks are all idle).",
+  ] : status === "safe" || status === "unknown" ? isEn ? [
+    status === "safe" ? "1. Preflight passed (top-level conversations, Swarm workers, presence locks, and peer heavy leases are clear)." : "1. Preflight passed locally, but Language Server is offline (status: unknown \u2014 visually confirm all IDE windows are idle before signing out).",
     '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
     "3. Complete official Google OAuth sign-in for the target account in your system browser.",
     "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode."
   ] : [
-    "1. \u9884\u68C0\u5DF2\u901A\u8FC7\uFF08\u672C\u673A\u4E3B\u5BF9\u8BDD\u3001Swarm \u5B50\u4EE3\u7406\u4E0E\u6587\u4EF6\u9501\u5168\u90E8\u7A7A\u95F2\uFF09\u3002",
+    status === "safe" ? "1. \u9884\u68C0\u5DF2\u901A\u8FC7\uFF08\u672C\u673A\u4E3B\u5BF9\u8BDD\u3001Swarm \u5B50\u4EE3\u7406\u3001\u6587\u4EF6\u9501\u4E0E\u540C\u4F34\u91CD\u578B\u79DF\u7EA6\u5168\u90E8\u7A7A\u95F2\uFF09\u3002" : "1. \u672C\u5730\u6587\u4EF6\u9501\u9884\u68C0\u5DF2\u901A\u8FC7\uFF0C\u4F46 Language Server \u79BB\u7EBF\uFF08\u72B6\u6001\u672A\u77E5\u2014\u2014\u8BF7\u5728\u767B\u51FA\u524D\u4EBA\u5DE5\u786E\u8BA4\u6240\u6709 IDE \u7A97\u53E3\u5747\u5DF2\u505C\u673A\uFF09\u3002",
     "2. \u5728 Antigravity \u53F3\u4E0A\u89D2\u8D26\u6237\u8BBE\u7F6E\u4E2D\u70B9\u51FB\u539F\u751F\u300CSign Out\uFF08\u9000\u51FA\u767B\u5F55\uFF09\u300D\u3002",
     "3. \u901A\u8FC7\u81EA\u52A8\u5F39\u51FA\u7684\u7CFB\u7EDF\u9ED8\u8BA4\u6D4F\u89C8\u5668\u5B8C\u6210\u76EE\u6807 Google \u8D26\u53F7\u5B98\u65B9 OAuth \u767B\u5F55\u3002",
     "4. \u82E5\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF0C\u63D2\u4EF6\u68C0\u6D4B\u5230\u65B0\u8EAB\u4EFD\u540E\u5C06 0 \u79D2\u7269\u7406\u65AD\u5F00\u5BB6\u5EAD\u4E91\u8FDE\u63A5\u5E76\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF08Bypass\uFF09\u3002"
   ] : isEn ? [
-    "Wait for the active conversations or Swarm workers listed above to reach Stop, re-run preflight until green, and then perform official Sign-Out / Sign-In."
+    "Resolve the active local conversations, Swarm workers, or peer heavy-workload lease blockers listed above, re-run preflight until green, and then perform official Sign-Out / Sign-In."
   ] : [
-    "\u8BF7\u5148\u7B49\u5F85\u4E0A\u65B9\u5217\u51FA\u7684\u8FD0\u884C\u4E2D\u5BF9\u8BDD\u6216 Swarm \u5B50\u4EE3\u7406\u81EA\u7136\u505C\u673A\uFF08Stop\uFF09\uFF0C\u91CD\u65B0\u8FD0\u884C\u9884\u68C0\u5168\u7EFF\u540E\u518D\u6267\u884C\u539F\u751F\u767B\u51FA/\u91CD\u767B\u3002"
+    "\u8BF7\u5148\u7B49\u5F85\u4E0A\u65B9\u5217\u51FA\u7684\u672C\u673A\u5BF9\u8BDD\u3001Swarm \u5B50\u4EE3\u7406\u6216\u540C\u4F34\u91CD\u578B\u79DF\u7EA6\u6536\u5C3E\uFF0C\u91CD\u65B0\u8FD0\u884C\u9884\u68C0\u5168\u7EFF\u540E\u518D\u6267\u884C\u539F\u751F\u767B\u51FA/\u91CD\u767B\u3002"
   ];
   return {
+    status,
     safeToSwitch,
     tier1Ready,
+    lsReachable: activity.lsReachable,
+    storageUnverified,
+    targetMode,
     activeLocalConversations: activeTop,
     activeChildConversations: activeChildren,
     activePresenceLocks: activeLocks,
-    peerActiveLeases: activePeers,
+    peerActiveLeases: activeHeavyPeers,
     blockers,
     recommendedTier,
     steps
@@ -8399,7 +9974,7 @@ async function checkWindowsAccountSwitchSafety(params) {
 
 // ../core/dist/account-profiles.js
 import { createHash as createHash2 } from "node:crypto";
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 var MAX_LOCAL_ACCOUNT_PROFILES = 16;
 var MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
 var MAX_PROFILE_STORE_BYTES = 256 * 1024;
@@ -8518,15 +10093,15 @@ function deriveLocalProfileKey(email) {
   return createHash2("sha256").update(email.trim().toLowerCase(), "utf8").digest("hex").slice(0, 16);
 }
 function readLocalAccountProfiles(filePath) {
-  if (!fs9.existsSync(filePath)) {
+  if (!fs10.existsSync(filePath)) {
     return createEmptyStore();
   }
   try {
-    const stat = fs9.statSync(filePath);
+    const stat = fs10.statSync(filePath);
     if (!stat.isFile() || stat.size > MAX_PROFILE_STORE_BYTES) {
       return createEmptyStore();
     }
-    const parsed = JSON.parse(fs9.readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(fs10.readFileSync(filePath, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return createEmptyStore();
     }
@@ -8648,6 +10223,108 @@ function removeLocalAccountProfile(filePath, profileKey, opts) {
 }
 
 // ../core/dist/sync-client.js
+var SYNC_PULSE_TARGET_MAX_BYTES = 52e3;
+var MAX_CLOCK_OFFSET_MS = 864e5;
+var MAX_PULSE_DRAIN_CHUNKS = 10;
+var SyncHttpError = class extends Error {
+  statusCode;
+  errorCode;
+  constructor(message, statusCode, errorCode) {
+    super(message);
+    this.name = "SyncHttpError";
+    this.statusCode = statusCode;
+    this.errorCode = errorCode;
+  }
+};
+function clampClockOffsetMs(offsetMs) {
+  if (!Number.isFinite(offsetMs))
+    return 0;
+  return Math.max(-MAX_CLOCK_OFFSET_MS, Math.min(MAX_CLOCK_OFFSET_MS, Math.round(offsetMs)));
+}
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function tryParseErrorPayload(response) {
+  try {
+    const text = await response.clone().text();
+    if (!text)
+      return null;
+    const parsed = JSON.parse(text);
+    return {
+      error: typeof parsed.error === "string" ? parsed.error : void 0,
+      serverTimeMs: typeof parsed.serverTimeMs === "number" && Number.isFinite(parsed.serverTimeMs) ? parsed.serverTimeMs : void 0
+    };
+  } catch {
+    return null;
+  }
+}
+async function signedAuditedFetch(params) {
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, params.apiPath);
+  const rawBody = params.payload !== void 0 ? JSON.stringify(params.payload) : null;
+  const maxRetries = Math.max(0, Math.min(2, params.ctx.maxTransientRetries ?? 1));
+  let clockOffsetMs = clampClockOffsetMs(params.ctx.clockOffsetMs ?? 0);
+  let clockSkewRetried = false;
+  for (let attempt = 0; attempt <= maxRetries + 1; attempt++) {
+    const baseNow = params.nowMs !== void 0 && attempt === 0 ? params.nowMs : Date.now();
+    const signedTs = baseNow + clockOffsetMs;
+    const signed = await signCanonicalRequest({
+      privateKey: params.ctx.ed25519PrivateKey,
+      deviceId: params.ctx.deviceId,
+      method: params.method,
+      pathAndQuery,
+      rawBody,
+      timestampMs: signedTs
+    });
+    try {
+      const fetchRes = await auditedFetch({
+        url: fullUrl,
+        method: params.method,
+        payload: params.payload,
+        schema: params.schema,
+        headers: { ...signed.headers },
+        dryRun: params.dryRun,
+        auditFilePath: params.ctx.auditFilePath,
+        allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+        fetchImpl: params.ctx.fetchImpl,
+        timeoutMs: params.timeoutMs ?? params.ctx.timeoutMs ?? 8e3,
+        proxyUrl: params.ctx.proxyUrl,
+        detectSystemProxy: params.ctx.detectSystemProxy
+      });
+      if (params.dryRun || !fetchRes.response) {
+        return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
+      }
+      if (fetchRes.response.status === 401 && !clockSkewRetried) {
+        const errBody = await tryParseErrorPayload(fetchRes.response);
+        if (errBody?.error === "clock_skew" && typeof errBody.serverTimeMs === "number") {
+          clockSkewRetried = true;
+          const nextOffset = clampClockOffsetMs(errBody.serverTimeMs - Date.now());
+          clockOffsetMs = nextOffset;
+          try {
+            params.ctx.onClockOffsetUpdated?.(nextOffset);
+          } catch {
+          }
+          continue;
+        }
+      }
+      const status = fetchRes.response.status;
+      if ((status === 502 || status === 503 || status === 504) && attempt < maxRetries) {
+        await sleepMs(200 * (attempt + 1));
+        continue;
+      }
+      return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
+    } catch (err) {
+      if (err instanceof PrivacyPolicyViolationError || err instanceof RangeError) {
+        throw err;
+      }
+      if (attempt < maxRetries) {
+        await sleepMs(200 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error("Signed fetch exhausted retry attempts");
+}
 function buildApiUrl(baseUrl, apiPath) {
   const cleanBase = baseUrl.trim().replace(/\/+$/, "");
   const cleanPath = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
@@ -8678,7 +10355,9 @@ async function enrollDeviceWithFamilyHub(params) {
     dryRun: params.dryRun,
     auditFilePath: params.auditFilePath,
     allowLocalhostHttp: params.allowLocalhostHttp,
-    fetchImpl: params.fetchImpl
+    fetchImpl: params.fetchImpl,
+    proxyUrl: params.proxyUrl,
+    detectSystemProxy: params.detectSystemProxy
   });
   if (params.dryRun) {
     return { enrolled: false, statusCode: null };
@@ -8690,23 +10369,38 @@ async function enrollDeviceWithFamilyHub(params) {
   }
   return { enrolled: true, statusCode: res.response.status };
 }
+function packEventsBatchWithinByteCap(baseEnvelopeWithoutEvents, candidates, maxBytes = SYNC_PULSE_TARGET_MAX_BYTES) {
+  const baseOverhead = Buffer.byteLength(JSON.stringify({ ...baseEnvelopeWithoutEvents, eventsBatch: [] }), "utf8");
+  const packed = [];
+  let runningBytes = baseOverhead;
+  for (const row of candidates) {
+    const itemBytes = Buffer.byteLength(JSON.stringify(row.event), "utf8") + 1;
+    if (packed.length > 0 && runningBytes + itemBytes > maxBytes) {
+      break;
+    }
+    if (packed.length === 0 && runningBytes + itemBytes > 63500) {
+      break;
+    }
+    packed.push(row);
+    runningBytes += itemBytes;
+  }
+  return packed;
+}
 async function sendStatelessSyncPulse(params) {
   const nowMs = params.nowMs ?? Date.now();
+  const maxChunkBytes = params.maxBodyBytesPerChunk ?? SYNC_PULSE_TARGET_MAX_BYTES;
   if (!params.ctx || params.mode === "personal_bypass" || params.mode === "local_only" || params.mode === "signed_out" || !params.activeAccountBlindId || !/^[0-9a-f]{64}$/.test(params.activeAccountBlindId)) {
     return {
       skippedPhysicalSilent: true,
       dryRun: Boolean(params.dryRun),
       response: null,
-      syncedEventsCount: 0
+      syncedEventsCount: 0,
+      droppedRestrictedCount: 0,
+      chunksSent: 0
     };
   }
-  const queuedBatch = params.stateDb.dequeuePendingOutboundEvents({
-    accountBlindId: params.activeAccountBlindId,
-    nowMs,
-    limit: 100
-  });
   const sampledAtMinuteMs = Math.floor(nowMs / 6e4) * 6e4;
-  const quotaSample = params.buckets.length > 0 ? {
+  const firstQuotaSample = params.buckets.length > 0 && !params.reportingPaused ? {
     sampledAtMinuteMs,
     buckets: params.buckets.slice(0, 32).map((b) => ({
       bucketId: b.bucketId,
@@ -8714,82 +10408,219 @@ async function sendStatelessSyncPulse(params) {
       resetAtMs: b.resetAtMs
     }))
   } : null;
-  const pulseBody = SyncPulseRequestSchema.parse({
-    schemaVersion: 2,
-    familyId: params.ctx.familyId,
-    activeAccountBlindId: params.activeAccountBlindId,
-    knownPolicyRevision: params.knownPolicyRevision,
-    quotaSample,
-    leaseAction: params.leaseAction ?? { op: "none" },
-    eventsBatch: queuedBatch.map((q) => q.event),
-    ...params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0 ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] } : {}
-  });
-  const rawBodyJson = JSON.stringify(pulseBody);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/sync/pulse");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
-    method: "POST",
-    pathAndQuery,
-    rawBody: rawBodyJson,
-    timestampMs: nowMs
-  });
-  try {
-    const fetchRes = await auditedFetch({
-      url: fullUrl,
-      method: "POST",
-      payload: pulseBody,
-      schema: SyncPulseRequestSchema,
-      headers: { ...signed.headers },
-      dryRun: params.dryRun,
-      auditFilePath: params.ctx.auditFilePath,
-      allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-      fetchImpl: params.ctx.fetchImpl,
-      timeoutMs: params.ctx.timeoutMs ?? 6e3
+  let totalSynced = 0;
+  let totalDroppedRestricted = 0;
+  let chunksSent = 0;
+  let lastResponse = null;
+  let proxyUsed = false;
+  for (let chunkIdx = 0; chunkIdx < MAX_PULSE_DRAIN_CHUNKS; chunkIdx++) {
+    const isFirstChunk = chunkIdx === 0;
+    const rawCandidates = params.reportingPaused ? [] : params.stateDb.dequeuePendingOutboundEvents({
+      accountBlindId: params.activeAccountBlindId,
+      nowMs,
+      limit: 100
     });
-    if (params.dryRun || !fetchRes.response) {
-      return {
-        skippedPhysicalSilent: false,
-        dryRun: true,
-        response: null,
-        syncedEventsCount: 0
-      };
+    if (!isFirstChunk && rawCandidates.length === 0) {
+      break;
     }
-    if (!fetchRes.response.ok) {
-      if (queuedBatch.length > 0 && fetchRes.response.status >= 500) {
-        params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
-      }
-      throw new Error(`Sync pulse failed with HTTP ${fetchRes.response.status}`);
-    }
-    const parsedJson = await fetchRes.response.json();
-    const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
-    if (!pulseRes.accountMatched) {
-      params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
-      return {
-        skippedPhysicalSilent: false,
-        dryRun: false,
-        response: pulseRes,
-        syncedEventsCount: 0
-      };
-    }
-    const totalAcked = pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
-    if (queuedBatch.length > 0 && totalAcked === queuedBatch.length) {
-      params.stateDb.markBatchSynced(queuedBatch);
-    } else if (queuedBatch.length > 0) {
-      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
-    }
-    return {
-      skippedPhysicalSilent: false,
-      dryRun: false,
-      response: pulseRes,
-      syncedEventsCount: totalAcked === queuedBatch.length ? queuedBatch.length : 0
+    const baseEnvelope = {
+      schemaVersion: 2,
+      familyId: params.ctx.familyId,
+      activeAccountBlindId: params.activeAccountBlindId,
+      knownPolicyRevision: params.knownPolicyRevision,
+      quotaSample: isFirstChunk ? firstQuotaSample : null,
+      leaseAction: isFirstChunk ? params.leaseAction ?? { op: "none" } : { op: "none" },
+      ...isFirstChunk && params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0 && !params.reportingPaused ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] } : {},
+      ...isFirstChunk && params.promptCredits ? { promptCredits: params.promptCredits } : {},
+      ...isFirstChunk && params.calibrationSamples && params.calibrationSamples.length > 0 && !params.reportingPaused ? { calibrationSamples: [...params.calibrationSamples] } : {},
+      ...isFirstChunk && typeof params.knownPriceCatalogVersion === "number" ? { knownPriceCatalogVersion: params.knownPriceCatalogVersion } : {},
+      ...params.reportingPaused !== void 0 ? { reportingPaused: params.reportingPaused } : {}
     };
-  } catch (err) {
-    if (queuedBatch.length > 0 && !params.dryRun) {
-      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
+    const packedBatch = packEventsBatchWithinByteCap(baseEnvelope, rawCandidates, maxChunkBytes);
+    const pulseBody = SyncPulseRequestSchema.parse({
+      ...baseEnvelope,
+      eventsBatch: packedBatch.map((q) => q.event)
+    });
+    try {
+      const fetchRes = await signedAuditedFetch({
+        ctx: params.ctx,
+        method: "POST",
+        apiPath: "/api/v1/sync/pulse",
+        payload: pulseBody,
+        schema: SyncPulseRequestSchema,
+        dryRun: params.dryRun,
+        nowMs: isFirstChunk ? nowMs : Date.now(),
+        timeoutMs: params.ctx.timeoutMs ?? 6e3
+      });
+      if (fetchRes.proxyUsed)
+        proxyUsed = true;
+      if (params.dryRun || !fetchRes.response) {
+        return {
+          skippedPhysicalSilent: false,
+          dryRun: true,
+          response: null,
+          syncedEventsCount: 0,
+          droppedRestrictedCount: 0,
+          chunksSent: 0
+        };
+      }
+      if (!fetchRes.response.ok) {
+        const errBody = await tryParseErrorPayload(fetchRes.response);
+        const code = errBody?.error ?? `http_${fetchRes.response.status}`;
+        throw new SyncHttpError(`Sync pulse failed with HTTP ${fetchRes.response.status} (${code})`, fetchRes.response.status, code);
+      }
+      const parsedJson = await fetchRes.response.json();
+      const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
+      lastResponse = pulseRes;
+      chunksSent += 1;
+      if (!pulseRes.accountMatched) {
+        params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
+        return {
+          skippedPhysicalSilent: false,
+          dryRun: false,
+          response: pulseRes,
+          syncedEventsCount: 0,
+          droppedRestrictedCount: 0,
+          chunksSent,
+          proxyUsed
+        };
+      }
+      const droppedIds = pulseRes.droppedRestricted ?? [];
+      if (droppedIds.length > 0) {
+        params.stateDb.markEventIdsDropped(droppedIds);
+        totalDroppedRestricted += droppedIds.length;
+      }
+      const droppedSet = new Set(droppedIds);
+      const remainingToAck = packedBatch.filter((row) => !droppedSet.has(row.eventId));
+      const totalAcked = pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
+      if (remainingToAck.length > 0) {
+        if (totalAcked === remainingToAck.length || totalAcked === packedBatch.length) {
+          params.stateDb.markBatchSynced(remainingToAck);
+          totalSynced += remainingToAck.length;
+        } else if (pulseRes.accessPolicy === "restricted" && totalAcked === 0 && droppedIds.length === 0) {
+          params.stateDb.markEventIdsDropped(remainingToAck.map((r) => r.eventId));
+          totalDroppedRestricted += remainingToAck.length;
+        } else {
+          params.stateDb.markBatchRetryBackoff(remainingToAck, nowMs);
+          break;
+        }
+      }
+      if (rawCandidates.length <= packedBatch.length || packedBatch.length === 0) {
+        break;
+      }
+    } catch (err) {
+      if (packedBatch.length > 0 && !params.dryRun) {
+        params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);
+      }
+      throw err;
     }
-    throw err;
   }
+  return {
+    skippedPhysicalSilent: false,
+    dryRun: false,
+    response: lastResponse,
+    syncedEventsCount: totalSynced,
+    droppedRestrictedCount: totalDroppedRestricted,
+    chunksSent,
+    proxyUsed
+  };
+}
+async function sendAgentIdentityProbe(params) {
+  const payload = AgentIdentityProbeRequestSchema.parse({
+    accountBlindId: params.accountBlindId
+  });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/identity-probe",
+    payload,
+    schema: AgentIdentityProbeRequestSchema,
+    nowMs: params.nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 5e3
+  });
+  const status = res.response?.status ?? 0;
+  if (status === 404) {
+    return { statusCode: 404, notSupported404: true, response: null };
+  }
+  if (!res.response || !res.response.ok) {
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    const code = errBody?.error ?? `http_${status}`;
+    throw new SyncHttpError(`Identity probe failed (HTTP ${status}: ${code})`, status, code);
+  }
+  const parsed = AgentIdentityProbeResponseSchema.parse(await res.response.json());
+  return { statusCode: status, notSupported404: false, response: parsed };
+}
+async function sendAgentGrantWithdraw(params) {
+  const payload = AgentGrantWithdrawRequestSchema.parse({
+    grantId: params.grantId
+  });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/grant-withdraw",
+    payload,
+    schema: AgentGrantWithdrawRequestSchema,
+    nowMs: params.nowMs
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Grant withdraw failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
+  }
+  const body = await res.response.json();
+  return {
+    ok: body.ok !== false,
+    grantId: body.grantId ?? params.grantId,
+    status: body.status ?? "withdrawn"
+  };
+}
+async function fetchAgentSlotQueue(params) {
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "GET",
+    apiPath: "/api/v1/agent/slot-queue",
+    nowMs: params.nowMs
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch slot queue failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
+  }
+  const body = await res.response.json();
+  return {
+    slotQueue: (body.slotQueue ?? []).map((item) => SlotQueueItemSchema.parse(item)),
+    serverTimeMs: typeof body.serverTimeMs === "number" ? body.serverTimeMs : Date.now()
+  };
+}
+async function sendAgentSlotQueueAction(params) {
+  const payload = AgentSlotQueueActionRequestSchema.parse({
+    op: params.op,
+    bucketId: params.bucketId,
+    workloadKind: params.workloadKind,
+    ...params.durationMinutes !== void 0 ? { durationMinutes: params.durationMinutes } : {},
+    ...params.targetLeaseId !== void 0 ? { targetLeaseId: params.targetLeaseId } : {},
+    ...params.graceSeconds !== void 0 ? { graceSeconds: params.graceSeconds } : {}
+  });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/slot-queue",
+    payload,
+    schema: AgentSlotQueueActionRequestSchema,
+    nowMs: params.nowMs
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Slot queue action failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
+  }
+  const body = await res.response.json();
+  return {
+    ok: body.ok !== false,
+    ...typeof body.queueId === "string" ? { queueId: body.queueId } : {},
+    slotQueue: (body.slotQueue ?? []).map((item) => SlotQueueItemSchema.parse(item)),
+    serverTimeMs: typeof body.serverTimeMs === "number" ? body.serverTimeMs : Date.now()
+  };
 }
 async function sendQuotaOverrideRequest(params) {
   const nowMs = params.nowMs ?? Date.now();
@@ -8809,53 +10640,31 @@ async function sendQuotaOverrideRequest(params) {
     requestedExtraPpm: params.requestedExtraPpm,
     e2eeReasonBlob
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-request");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/grant-request",
     payload,
     schema: QuotaOverrideRequestOutboundSchema,
-    headers: { ...signed.headers },
     dryRun: params.dryRun,
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs
   });
   if (params.dryRun) {
     return { requested: false, grantId: params.grantId };
   }
   if (!res.response || !res.response.ok) {
-    throw new Error(`Quota override request failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Quota override request failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return { requested: true, grantId: params.grantId };
 }
 async function sendSignedSelfErase(params) {
-  const nowMs = params.nowMs ?? Date.now();
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/self-erase");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "DELETE",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "DELETE",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: "/api/v1/agent/self-erase",
+    nowMs: params.nowMs
   });
   const ok = Boolean(res.response && res.response.ok);
   return {
@@ -8864,91 +10673,59 @@ async function sendSignedSelfErase(params) {
   };
 }
 async function sendAgentGrantVote(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const payload = AgentGrantVoteRequestSchema.parse({
     familyId: params.ctx.familyId,
     grantId: params.grantId,
     voterAccountBlindId: params.voterAccountBlindId,
     vote: params.vote
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-vote");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/grant-vote",
     payload,
     schema: AgentGrantVoteRequestSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Grant vote failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Grant vote failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 async function fetchAgentGrants(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const queryPath = `/api/v1/agent/grants?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: queryPath,
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch grants failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch grants failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   const body = await res.response.json();
   return (body.grants ?? []).map((g) => PendingGrantSummarySchema.parse(g));
 }
 async function fetchAgentChatRooms(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: queryPath,
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch chat rooms failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch chat rooms failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 async function createAgentChatRoom(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const payload = AgentChatRoomCreateSchema.parse({
     familyId: params.ctx.familyId,
     roomId: params.roomId,
@@ -8956,54 +10733,34 @@ async function createAgentChatRoom(params) {
     e2eeRoomNameBlob: params.e2eeRoomNameBlob,
     memberAccountBlindIds: params.memberAccountBlindIds
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/rooms");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/chat/rooms",
     payload,
     schema: AgentChatRoomCreateSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Create chat room failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Create chat room failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 async function fetchAgentChatMessages(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const lim = Math.min(100, Math.max(1, params.limit ?? 50));
   const queryPath = `/api/v1/agent/chat/messages?roomId=${encodeURIComponent(params.roomId)}&accountBlindId=${encodeURIComponent(params.accountBlindId)}&limit=${lim}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: queryPath,
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch chat messages failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch chat messages failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   const body = await res.response.json();
   return body.messages ?? [];
@@ -9019,74 +10776,67 @@ async function sendAgentChatMessage(params) {
     e2eeBodyBlob: params.e2eeBodyBlob,
     sentAtMs
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/messages");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: sentAtMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/chat/messages",
     payload,
     schema: AgentChatMessageCreateSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: sentAtMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Send chat message failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Send chat message failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 async function issueAgentWebHandoff(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const payload = AgentWebHandoffRequestSchema.parse({
     familyId: params.ctx.familyId,
     accountBlindId: params.accountBlindId
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/web-handoff");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/web-handoff",
     payload,
     schema: AgentWebHandoffRequestSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Issue web handoff failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Issue web handoff failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 var FamilyHibernatingWsClient = class {
   ws = null;
   keepaliveTimer = null;
+  reconnectTimer = null;
+  reconnectAttempt = 0;
   closedExplicitly = false;
+  lastConnectArgs = null;
   get isConnected() {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
-  async connect(ctx, activeAccountBlindId, callbacks) {
+  async connect(ctx, activeAccountBlindId, callbacks, opts) {
     this.disconnect();
     this.closedExplicitly = false;
+    this.reconnectAttempt = 0;
+    const autoReconnect = opts?.autoReconnect ?? true;
+    this.lastConnectArgs = {
+      ctx,
+      activeAccountBlindId,
+      callbacks,
+      autoReconnect
+    };
+    return this.openSocketOnce(ctx, activeAccountBlindId, callbacks, autoReconnect);
+  }
+  async openSocketOnce(ctx, activeAccountBlindId, callbacks, autoReconnect) {
     const wsBase = ctx.hubApiBaseUrl.trim().replace(/^https:/i, "wss:").replace(/^http:/i, "ws:").replace(/\/+$/, "");
-    const nowMs = Date.now();
+    const nowMs = Date.now() + clampClockOffsetMs(ctx.clockOffsetMs ?? 0);
     const pathOnly = "/api/v1/sync/ws";
     const signed = await signCanonicalRequest({
       privateKey: ctx.ed25519PrivateKey,
@@ -9098,26 +10848,33 @@ var FamilyHibernatingWsClient = class {
     });
     const targetUrl = `${wsBase}${pathOnly}`;
     const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(targetUrl, { allowLocalhostHttp: ctx.allowLocalhostHttp });
-    recordOutboundAudit({
-      timestampMs: nowMs,
-      method: "WS",
-      url: sanitizedOriginAndPath,
-      endpointPath,
-      byteLength: 0,
-      dryRun: false,
-      statusCode: 101,
-      schemaValidated: true,
-      payload: {
-        event: "ws_hibernation_connect",
-        accountBlindId: activeAccountBlindId,
-        deviceId: signed.headers["X-Agy-Device-Id"]
-      }
-    }, { auditFilePath: ctx.auditFilePath });
     if (typeof globalThis.WebSocket !== "function") {
       return false;
     }
+    const logWsAudit = (event, statusCode) => {
+      try {
+        recordOutboundAudit({
+          timestampMs: Date.now(),
+          method: "WS",
+          url: sanitizedOriginAndPath,
+          endpointPath,
+          byteLength: 0,
+          dryRun: false,
+          statusCode,
+          schemaValidated: true,
+          payload: {
+            event,
+            accountBlindId: activeAccountBlindId,
+            deviceId: signed.headers["X-Agy-Device-Id"]
+          }
+        }, { auditFilePath: ctx.auditFilePath });
+      } catch {
+      }
+    };
     return new Promise((resolve) => {
       let settled = false;
+      let everOpened = false;
+      let closedHandled = false;
       try {
         const authTokenB64 = Buffer.from(JSON.stringify({
           d: signed.headers["X-Agy-Device-Id"],
@@ -9132,6 +10889,9 @@ var FamilyHibernatingWsClient = class {
         ]);
         this.ws = socket;
         socket.addEventListener("open", () => {
+          everOpened = true;
+          this.reconnectAttempt = 0;
+          logWsAudit("ws_hibernation_open", 101);
           this.keepaliveTimer = setInterval(() => {
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
               this.ws.send("ping");
@@ -9171,37 +10931,70 @@ var FamilyHibernatingWsClient = class {
               });
             } else if (msg.type === "RECONCILIATION_ALERT" && Array.isArray(msg.reconciliation)) {
               callbacks.onReconciliationAlert?.(msg.reconciliation.map((r) => ReconciliationBucketStatusSchema.parse(r)));
+            } else if (msg.type === "SLOT_QUEUE_UPDATED" && Array.isArray(msg.slotQueue)) {
+              callbacks.onSlotQueueUpdated?.(msg.slotQueue.map((item) => SlotQueueItemSchema.parse(item)));
             }
           } catch {
           }
         });
-        const handleClose = () => {
-          this.cleanupTimers();
+        const handleClose = (isError) => {
+          if (closedHandled)
+            return;
+          closedHandled = true;
+          this.cleanupKeepalive();
           this.ws = null;
+          logWsAudit(everOpened ? "ws_hibernation_close" : isError ? "ws_hibernation_error" : "ws_hibernation_close", null);
           if (!settled) {
             settled = true;
             resolve(false);
           }
           if (!this.closedExplicitly) {
             callbacks.onDisconnect?.();
+            if (autoReconnect && this.lastConnectArgs) {
+              this.scheduleReconnect();
+            }
           }
         };
-        socket.addEventListener("error", handleClose);
-        socket.addEventListener("close", handleClose);
+        socket.addEventListener("error", () => handleClose(true));
+        socket.addEventListener("close", () => handleClose(false));
       } catch {
+        logWsAudit("ws_hibernation_error", null);
         this.disconnect();
         resolve(false);
       }
     });
   }
-  cleanupTimers() {
+  scheduleReconnect() {
+    if (this.closedExplicitly || this.reconnectTimer || !this.lastConnectArgs) {
+      return;
+    }
+    const delayMs = Math.min(6e4, 2e3 * Math.pow(2, Math.min(5, this.reconnectAttempt)));
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closedExplicitly || !this.lastConnectArgs)
+        return;
+      const args = this.lastConnectArgs;
+      void this.openSocketOnce(args.ctx, args.activeAccountBlindId, args.callbacks, args.autoReconnect);
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+  cleanupKeepalive() {
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
     }
   }
+  cleanupTimers() {
+    this.cleanupKeepalive();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
   disconnect() {
     this.closedExplicitly = true;
+    this.lastConnectArgs = null;
     this.cleanupTimers();
     if (this.ws) {
       try {
@@ -9215,19 +11008,65 @@ var FamilyHibernatingWsClient = class {
 
 // ../core/dist/runtime.js
 import { randomUUID as randomUUID2 } from "node:crypto";
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 import os5 from "node:os";
-import path9 from "node:path";
+import path10 from "node:path";
+var MAX_CHAT_PLAINTEXT_CHARS = 1e3;
+var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+var HEX64_RE = /^[0-9a-f]{64}$/;
+function isValidUrlString(val) {
+  if (typeof val !== "string" || !val.trim())
+    return false;
+  try {
+    new URL(val);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function normalizeRuntimeLeaseAction(input, buckets) {
+  if (!input || input.op === "none") {
+    return { op: "none" };
+  }
+  const defaultBucket = buckets.find((b) => b.bucketId === "3p-5h")?.bucketId ?? buckets.find((b) => b.window === "5h")?.bucketId ?? "3p-5h";
+  if (input.op === "release") {
+    return {
+      op: "release",
+      ...input.leaseId ? { leaseId: input.leaseId } : {},
+      ...input.bucketId ? { bucketId: input.bucketId } : {}
+    };
+  }
+  const estimatedTokens = "estimatedTokens" in input && typeof input.estimatedTokens === "number" ? input.estimatedTokens : void 0;
+  const estBurnPpmPerMin = typeof input.estBurnPpmPerMin === "number" && Number.isFinite(input.estBurnPpmPerMin) ? Math.max(0, Math.round(input.estBurnPpmPerMin)) : estimatedTokens && estimatedTokens > 0 ? Math.max(1e3, Math.min(1e5, Math.round(estimatedTokens / 100))) : 0;
+  return {
+    op: input.op,
+    leaseId: input.leaseId ?? randomUUID2(),
+    bucketId: input.bucketId ?? defaultBucket,
+    workloadKind: input.workloadKind ?? "heavy_swarm",
+    estBurnPpmPerMin,
+    ...typeof input.ttlMs === "number" ? { ttlMs: input.ttlMs } : {},
+    ...typeof input.expiresAtMs === "number" ? { expiresAtMs: input.expiresAtMs } : {},
+    ...input.e2eeHintBlob !== void 0 ? { e2eeHintBlob: input.e2eeHintBlob } : {}
+  };
+}
 function createInitialQuotaSnapshot(config) {
+  const nowMs = Date.now();
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
     locale: config.locale,
-    updatedAtMs: Date.now(),
+    updatedAtMs: nowMs,
+    quotaUpdatedAtMs: nowMs,
+    grantsUpdatedAtMs: null,
     lsVersion: null,
     mode: config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only",
     activeAccountBlindId: null,
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
+    storageUnverified: false,
+    reportingPaused: config.reportingPaused,
+    inFlightReservedPpm: 0,
+    promptCreditsUnexpectedDrop: false,
+    previousAvailablePromptCredits: null,
     zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
     economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
@@ -9237,6 +11076,7 @@ function createInitialQuotaSnapshot(config) {
     sprintWarn95Ppm: config.sprintWarn95Ppm,
     hardBlock100Ppm: config.hardBlock100Ppm,
     runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+    ...config.quietHours ? { quietHours: config.quietHours } : {},
     composerHudEnabled: config.composerHudEnabled,
     composerLocalStatsEnabled: config.composerLocalStatsEnabled,
     composerCoexistCompact: config.composerCoexistCompact,
@@ -9248,7 +11088,23 @@ function createInitialQuotaSnapshot(config) {
     peerActiveLeases: [],
     reconciliation: [],
     pendingGrants: [],
-    unreadChatCount: 0
+    slotQueue: [],
+    unreadChatCount: 0,
+    syncHealth: {
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: null,
+      lastErrorCode: null,
+      pendingQueueCount: 0,
+      consecutiveFailures: 0,
+      clockOffsetMs: config.clockOffsetMs,
+      proxyActive: Boolean(config.proxyUrl)
+    },
+    lsSchemaHealth: getGlobalLsSchemaHealth(),
+    bindingBucketId: null,
+    geminiFallbackHint: null,
+    spikeAlert: null,
+    swarmTreeRollups: [],
+    configWarning: config.lastConfigSalvageWarning ?? null
   });
 }
 var FamilyControlRuntime = class {
@@ -9261,14 +11117,17 @@ var FamilyControlRuntime = class {
   vault;
   stateDbInstance = null;
   wsClient = new FamilyHibernatingWsClient();
+  cachedCrypto = null;
   knownPolicyRevision = 0;
+  lastLocalPruneAtMs = 0;
+  wsConnectedAccountBlindId = null;
   constructor(options) {
     this.opts = options;
-    this.pluginDataDir = path9.resolve(options.pluginDataDir);
+    this.pluginDataDir = path10.resolve(options.pluginDataDir);
     ensureDirSync(this.pluginDataDir);
-    this.configPath = path9.join(this.pluginDataDir, "config.json");
-    this.snapshotPath = path9.join(this.pluginDataDir, "quota-state.json");
-    this.accountProfilesPath = path9.join(this.pluginDataDir, "account-profiles.json");
+    this.configPath = path10.join(this.pluginDataDir, "config.json");
+    this.snapshotPath = path10.join(this.pluginDataDir, "quota-state.json");
+    this.accountProfilesPath = path10.join(this.pluginDataDir, "account-profiles.json");
     const env = options.env ?? process.env;
     const effectiveEnv = options.localAppDataDir ? { ...env, LOCALAPPDATA: options.localAppDataDir } : env;
     this.auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv);
@@ -9281,7 +11140,8 @@ var FamilyControlRuntime = class {
     return this.stateDbInstance;
   }
   close() {
-    this.wsClient.disconnect();
+    this.stopRealtimeWs();
+    this.cachedCrypto = null;
     if (this.stateDbInstance) {
       this.stateDbInstance.close();
       this.stateDbInstance = null;
@@ -9296,12 +11156,57 @@ var FamilyControlRuntime = class {
       fetchImpl: this.opts.fetchImpl
     };
   }
+  /**
+   * Loads `config.json` strictly, backing up to `config.json.bak` and salvaging critical binding fields
+   * (`deviceId`, `familyId`, `hubApiBaseUrl`, etc.) with a visible warning instead of silently unbinding (`B-20`)!
+   */
   loadOrCreateConfig() {
-    if (fs10.existsSync(this.configPath)) {
+    if (fs11.existsSync(this.configPath)) {
       try {
-        const raw = JSON.parse(fs10.readFileSync(this.configPath, "utf8"));
-        return LocalConfigSchema.parse(raw);
-      } catch {
+        const raw = JSON.parse(fs11.readFileSync(this.configPath, "utf8"));
+        const parsed = LocalConfigSchema.parse(raw);
+        if (parsed.knownPolicyRevision > this.knownPolicyRevision) {
+          this.knownPolicyRevision = parsed.knownPolicyRevision;
+        }
+        return parsed;
+      } catch (err) {
+        try {
+          safeCopyFileSync(this.configPath, `${this.configPath}.bak`);
+        } catch {
+        }
+        let rawObj = null;
+        try {
+          const parsedAny = JSON.parse(fs11.readFileSync(this.configPath, "utf8"));
+          if (parsedAny && typeof parsedAny === "object" && !Array.isArray(parsedAny)) {
+            rawObj = parsedAny;
+          }
+        } catch {
+          rawObj = null;
+        }
+        const salvagedDeviceId = typeof rawObj?.deviceId === "string" && UUID_RE.test(rawObj.deviceId) ? rawObj.deviceId : randomUUID2();
+        const salvagedFamilyId = typeof rawObj?.familyId === "string" && UUID_RE.test(rawObj.familyId) ? rawObj.familyId : null;
+        const salvagedHubUrl = isValidUrlString(rawObj?.hubApiBaseUrl) ? rawObj.hubApiBaseUrl : null;
+        const salvagedDashUrl = isValidUrlString(rawObj?.dashboardBaseUrl) ? rawObj.dashboardBaseUrl : null;
+        const salvagedLocale = rawObj?.locale === "en" ? "en" : "zh-CN";
+        const salvagedPersonal = Array.isArray(rawObj?.personalAccountBlindIds) ? rawObj.personalAccountBlindIds.filter((x) => typeof x === "string" && HEX64_RE.test(x)).slice(0, 32) : [];
+        const salvagedKnownFamily = Array.isArray(rawObj?.knownFamilyAccountBlindIds) ? rawObj.knownFamilyAccountBlindIds.filter((x) => typeof x === "string" && HEX64_RE.test(x)).slice(0, 16) : [];
+        const salvagedProxyUrl = typeof rawObj?.proxyUrl === "string" && rawObj.proxyUrl.length <= 256 ? rawObj.proxyUrl : null;
+        const errSummary = err instanceof Error ? err.message.slice(0, 120) : "schema_validation_failed";
+        const warningMsg = `config.json salvaged (backup saved to config.json.bak): ${errSummary}`.slice(0, 256);
+        const salvaged = LocalConfigSchema.parse({
+          schemaVersion: 2,
+          locale: salvagedLocale,
+          deviceId: salvagedDeviceId,
+          familyId: salvagedFamilyId,
+          hubApiBaseUrl: salvagedHubUrl,
+          dashboardBaseUrl: salvagedDashUrl,
+          personalAccountBlindIds: salvagedPersonal,
+          knownFamilyAccountBlindIds: salvagedKnownFamily,
+          proxyUrl: salvagedProxyUrl,
+          lastConfigSalvageWarning: warningMsg
+        });
+        atomicWriteFileSync(this.configPath, JSON.stringify(salvaged, null, 2));
+        return salvaged;
       }
     }
     const fresh = LocalConfigSchema.parse({
@@ -9316,9 +11221,9 @@ var FamilyControlRuntime = class {
     atomicWriteFileSync(this.configPath, JSON.stringify(validated, null, 2));
   }
   async getSnapshot() {
-    if (fs10.existsSync(this.snapshotPath)) {
+    if (fs11.existsSync(this.snapshotPath)) {
       try {
-        const raw = JSON.parse(fs10.readFileSync(this.snapshotPath, "utf8"));
+        const raw = JSON.parse(fs11.readFileSync(this.snapshotPath, "utf8"));
         if (raw && typeof raw === "object" && raw.locale === void 0) {
           const cfg = this.loadOrCreateConfig();
           return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
@@ -9337,44 +11242,151 @@ var FamilyControlRuntime = class {
     atomicWriteFileSync(this.snapshotPath, JSON.stringify(validated, null, 2));
     return validated;
   }
+  invalidateCryptoCache() {
+    this.cachedCrypto = null;
+  }
+  getEffectivePriceCatalog() {
+    const persisted = loadDynamicPriceCatalog(this.pluginDataDir);
+    if (!persisted || persisted.entries.length === 0) {
+      return { version: 0, entries: DEFAULT_PRICE_CATALOG };
+    }
+    return {
+      version: persisted.version,
+      entries: mergePriceCatalog(persisted.entries, DEFAULT_PRICE_CATALOG)
+    };
+  }
+  /**
+   * Loads and caches unwrapped non-extractable `CryptoKey`s in process memory (`B-31`)
+   * so repeated refresh/vote/chat calls do not re-spawn Win32 DPAPI PowerShell!
+   */
   async loadCryptoMaterial(config) {
-    if (config.familyId) {
-      const secrets = this.vault.loadFamilyVault(config.familyId);
-      if (secrets) {
-        const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
-        const devicePseudonymKey2 = await deriveDevicePseudonymKey(derived.kSess, config.deviceId);
-        const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
-        derived.zeroizeMasterKey();
-        const syncCtx = config.hubApiBaseUrl ? {
-          hubApiBaseUrl: config.hubApiBaseUrl,
-          familyId: config.familyId,
-          deviceId: config.deviceId,
-          ed25519PrivateKey: edPriv,
-          kE2ee: derived.kE2ee,
-          auditFilePath: this.auditFilePath,
-          allowLocalhostHttp: this.opts.allowLocalhostHttp,
-          fetchImpl: this.opts.fetchImpl
-        } : null;
-        return {
-          kBlind: derived.kBlind,
-          kE2ee: derived.kE2ee,
-          kChatBase: derived.kChatBase,
-          devicePseudonymKey: devicePseudonymKey2,
-          syncCtx
+    const cacheKey = `${config.familyId ?? "local"}:${config.deviceId}`;
+    let mat = this.cachedCrypto && this.cachedCrypto.cacheKey === cacheKey ? this.cachedCrypto : null;
+    if (!mat) {
+      if (config.familyId) {
+        const secrets = this.vault.loadFamilyVault(config.familyId);
+        if (secrets) {
+          const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
+          const devicePseudonymKey = await deriveDevicePseudonymKey(derived.kSess, config.deviceId);
+          const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+          derived.zeroizeMasterKey();
+          secrets.kMasterRaw.fill(0);
+          secrets.ed25519PrivateKeyPkcs8.fill(0);
+          mat = {
+            cacheKey,
+            kBlind: derived.kBlind,
+            kE2ee: derived.kE2ee,
+            kChatBase: derived.kChatBase,
+            devicePseudonymKey,
+            ed25519PrivateKey: edPriv
+          };
+          this.cachedCrypto = mat;
+        }
+      }
+      if (!mat) {
+        const localMasterSeed = await sha256Bytes(`agy-fc-local-only-seed-v1:${config.deviceId}`);
+        const localDerived = await deriveSubkeysFromMasterKey(localMasterSeed, config.deviceId);
+        const devicePseudonymKey = await deriveDevicePseudonymKey(localDerived.kSess, config.deviceId);
+        localDerived.zeroizeMasterKey();
+        mat = {
+          cacheKey,
+          kBlind: null,
+          kE2ee: null,
+          kChatBase: null,
+          devicePseudonymKey,
+          ed25519PrivateKey: null
         };
+        this.cachedCrypto = mat;
       }
     }
-    const localMasterSeed = await sha256Bytes(`agy-fc-local-only-seed-v1:${config.deviceId}`);
-    const localDerived = await deriveSubkeysFromMasterKey(localMasterSeed, config.deviceId);
-    const devicePseudonymKey = await deriveDevicePseudonymKey(localDerived.kSess, config.deviceId);
-    localDerived.zeroizeMasterKey();
+    const syncCtx = config.familyId && config.hubApiBaseUrl && mat.ed25519PrivateKey ? {
+      hubApiBaseUrl: config.hubApiBaseUrl,
+      familyId: config.familyId,
+      deviceId: config.deviceId,
+      ed25519PrivateKey: mat.ed25519PrivateKey,
+      kE2ee: mat.kE2ee,
+      auditFilePath: this.auditFilePath,
+      allowLocalhostHttp: this.opts.allowLocalhostHttp,
+      fetchImpl: this.opts.fetchImpl,
+      clockOffsetMs: config.clockOffsetMs,
+      proxyUrl: config.proxyUrl,
+      onClockOffsetUpdated: (nextOffsetMs) => {
+        const latest = this.loadOrCreateConfig();
+        if (latest.clockOffsetMs !== nextOffsetMs) {
+          this.saveConfig({ ...latest, clockOffsetMs: nextOffsetMs });
+        }
+      }
+    } : null;
     return {
-      kBlind: null,
-      kE2ee: null,
-      kChatBase: null,
-      devicePseudonymKey,
-      syncCtx: null
+      kBlind: mat.kBlind,
+      kE2ee: mat.kE2ee,
+      kChatBase: mat.kChatBase,
+      devicePseudonymKey: mat.devicePseudonymKey,
+      syncCtx
     };
+  }
+  async startRealtimeWs(callbacks) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family" || snap.pendingSwitch) {
+      this.stopRealtimeWs();
+      return false;
+    }
+    if (this.wsClient.isConnected && this.wsConnectedAccountBlindId === snap.activeAccountBlindId) {
+      return true;
+    }
+    this.wsConnectedAccountBlindId = snap.activeAccountBlindId;
+    return this.wsClient.connect(cryptoMat.syncCtx, snap.activeAccountBlindId, {
+      onLeaseUpdated: (leases) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, peerActiveLeases: leases }));
+        callbacks?.onLeaseUpdated?.(leases);
+      },
+      onPolicyUpdated: (data) => {
+        this.knownPolicyRevision = Math.max(this.knownPolicyRevision, data.policyRevision);
+        if (data.myBucketBudgets) {
+          void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, myBucketBudgets: data.myBucketBudgets }));
+        }
+        callbacks?.onPolicyUpdated?.(data);
+      },
+      onGrantEvent: (data) => {
+        void this.getSnapshot().then((s) => {
+          const existing = (s.pendingGrants ?? []).filter((g) => g.grantId !== data.grant.grantId);
+          const next = data.grant.status === "pending" ? [data.grant, ...existing] : existing;
+          this.saveSnapshot({
+            ...s,
+            pendingGrants: next,
+            grantsUpdatedAtMs: Date.now()
+          });
+        });
+        callbacks?.onGrantEvent?.(data);
+      },
+      onChatMessage: (data) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({
+          ...s,
+          unreadChatCount: (s.unreadChatCount ?? 0) + 1
+        }));
+        callbacks?.onChatMessage?.(data);
+      },
+      onReconciliationAlert: (rec) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, reconciliation: rec }));
+        callbacks?.onReconciliationAlert?.(rec);
+      },
+      onSlotQueueUpdated: (queue) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, slotQueue: queue }));
+        callbacks?.onSlotQueueUpdated?.(queue);
+      },
+      onDisconnect: () => {
+        callbacks?.onDisconnect?.();
+      }
+    }, { autoReconnect: true });
+  }
+  stopRealtimeWs() {
+    this.wsConnectedAccountBlindId = null;
+    this.wsClient.disconnect();
+  }
+  get isRealtimeWsConnected() {
+    return this.wsClient.isConnected;
   }
   /**
    * Builds owner-only ECDH P-256 sealed per-model usage summaries (`s1.*`) from local_hourly_rollups.
@@ -9418,16 +11430,27 @@ var FamilyControlRuntime = class {
     return out;
   }
   /**
-   * Executes a full non-blocking local LS quota probe, incremental transcript scan, atomic `quota-state.json` write,
-   * and stateless HTTP `/api/v1/sync/pulse` (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
+   * Executes a full non-blocking local LS quota probe, identity verification (`B-08`/`B-18`),
+   * dual-bucket incremental transcript scan (`B-12`), calibration/burn-rate/spike computation,
+   * atomic `quota-state.json` write, and stateless HTTP `/api/v1/sync/pulse`
+   * (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
    */
   async refreshNow(opts) {
-    const config = this.loadOrCreateConfig();
+    let config = this.loadOrCreateConfig();
     const prevSnapshot = await this.getSnapshot();
     const lsOpts = this.getLsOptions();
     const cryptoMat = await this.loadCryptoMaterial(config);
     const stateDb = this.getStateDb();
     const nowMs = Date.now();
+    const effectiveCatalog = this.getEffectivePriceCatalog();
+    if (nowMs - this.lastLocalPruneAtMs > 24 * 36e5) {
+      this.lastLocalPruneAtMs = nowMs;
+      try {
+        stateDb.pruneOldLocalRollups(nowMs);
+        stateDb.pruneSyncedOutboundQueue(nowMs);
+      } catch {
+      }
+    }
     const conn = await discoverLocalLanguageServer(lsOpts);
     let lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
     let buckets = prevSnapshot.buckets;
@@ -9436,6 +11459,7 @@ var FamilyControlRuntime = class {
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
+    let storageUnverified = prevSnapshot.storageUnverified ?? false;
     let localProfileEmail = null;
     let localProfileDisplayName = null;
     if (conn) {
@@ -9450,15 +11474,17 @@ var FamilyControlRuntime = class {
           }
         });
         credits = userStatus.credits;
+        storageUnverified = userStatus.storageUnverified;
         if (!userStatus.signedIn || !userStatus.accountBlindId) {
           mode = config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only";
           activeAccountBlindId = null;
           confirmedFingerprint = null;
-          this.wsClient.disconnect();
+          pendingSwitch = false;
+          this.stopRealtimeWs();
         } else {
           activeAccountBlindId = userStatus.accountBlindId;
           confirmedFingerprint = userStatus.storageConfirmedFingerprint;
-          pendingSwitch = !canRecordQuota({
+          pendingSwitch = !userStatus.storageUnverified && !canRecordQuota({
             pendingSwitch: false,
             lsAccountBlindId: userStatus.localIdentityFingerprint,
             confirmedStorageAccountBlindId: userStatus.storageConfirmedFingerprint
@@ -9468,13 +11494,51 @@ var FamilyControlRuntime = class {
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else if (userStatus.isPreRegisteredPersonalBypass) {
             mode = "personal_bypass";
-            this.wsClient.disconnect();
+            this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else {
-            if (mode === "local_only" || mode === "signed_out") {
+            const knownFamilySet = new Set(config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()));
+            const normalizedBlind = activeAccountBlindId.toLowerCase();
+            if (knownFamilySet.has(normalizedBlind)) {
+              if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
+                mode = "authorized_family";
+              }
+            } else if (cryptoMat.syncCtx && !opts?.dryRunSync) {
+              try {
+                const probeRes = await sendAgentIdentityProbe({
+                  ctx: cryptoMat.syncCtx,
+                  accountBlindId: normalizedBlind,
+                  nowMs
+                });
+                if (probeRes.response) {
+                  if (!probeRes.response.accountMatched) {
+                    mode = "personal_bypass";
+                    this.stopRealtimeWs();
+                    stateDb.purgeAccountOutboundQueue(normalizedBlind);
+                    stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+                    const nextPersonal = Array.from(/* @__PURE__ */ new Set([...config.personalAccountBlindIds, normalizedBlind])).slice(0, 32);
+                    config = { ...config, personalAccountBlindIds: nextPersonal };
+                    this.saveConfig(config);
+                  } else {
+                    mode = probeRes.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
+                    const nextKnown = Array.from(/* @__PURE__ */ new Set([...config.knownFamilyAccountBlindIds, normalizedBlind])).slice(0, 16);
+                    config = { ...config, knownFamilyAccountBlindIds: nextKnown };
+                    this.saveConfig(config);
+                  }
+                } else if (probeRes.notSupported404) {
+                  if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
+                    mode = "authorized_family";
+                  }
+                }
+              } catch {
+                if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
+                  mode = "authorized_family";
+                }
+              }
+            } else if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
               mode = "authorized_family";
             }
-            if (!pendingSwitch) {
+            if ((mode === "authorized_family" || mode === "restricted_family") && !pendingSwitch) {
               stateDb.recordAccountTimelineTransition(activeAccountBlindId, nowMs);
             }
           }
@@ -9493,8 +11557,15 @@ var FamilyControlRuntime = class {
         buckets = cliBuckets;
       }
     }
+    const prevCreditsAvailable = prevSnapshot.activeAccountBlindId === activeAccountBlindId ? prevSnapshot.credits?.availablePromptCredits ?? prevSnapshot.previousAvailablePromptCredits ?? null : null;
+    const currCreditsAvailable = credits?.availablePromptCredits ?? null;
+    const promptCreditsUnexpectedDrop = typeof prevCreditsAvailable === "number" && typeof currCreditsAvailable === "number" && Number.isFinite(prevCreditsAvailable) && Number.isFinite(currCreditsAvailable) && currCreditsAvailable < prevCreditsAvailable;
     const windowResetByBucketId = /* @__PURE__ */ new Map();
+    const activeBucketIds = /* @__PURE__ */ new Set();
     for (const b of buckets) {
+      if (isFlowBucket(b.bucketId))
+        continue;
+      activeBucketIds.add(b.bucketId);
       if (b.resetAtMs !== null) {
         windowResetByBucketId.set(b.bucketId, b.resetAtMs);
       }
@@ -9505,23 +11576,25 @@ var FamilyControlRuntime = class {
     });
     const fallbackAccountOrBypass = mode === "authorized_family" && activeAccountBlindId && !pendingSwitch ? activeAccountBlindId : "local_bypass";
     const home = this.opts.userHomeDir ?? os5.homedir();
-    const conversationsDbDir = path9.join(home, ".gemini", "antigravity", "conversations");
+    const conversationsDbDir = path10.join(home, ".gemini", "antigravity", "conversations");
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
-    if (opts?.transcriptPath && fs10.existsSync(opts.transcriptPath)) {
+    if (opts?.transcriptPath && fs11.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
       const singleRes = await scanTranscriptIncremental({
         stateDb,
         transcriptPath: opts.transcriptPath,
         sessionId: sid,
         rootByConversationId: swarmTopo.rootByConversationId,
-        sessionSqliteDbPath: sid ? path9.join(conversationsDbDir, `${sid}.db`) : null,
+        sessionSqliteDbPath: sid ? path10.join(conversationsDbDir, `${sid}.db`) : null,
         fallbackAccountOrBypass,
         familyId: config.familyId,
         privacyMode: config.privacyMode,
         devicePseudonymKey: cryptoMat.devicePseudonymKey,
         kE2ee: cryptoMat.kE2ee,
         windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
         nowMs
       });
       if (singleRes.activeContextTokens > 0) {
@@ -9530,9 +11603,9 @@ var FamilyControlRuntime = class {
       }
     } else {
       const brainRoots = [
-        path9.join(home, ".gemini", "antigravity", "brain"),
-        path9.join(home, ".gemini", "antigravity-cli", "brain"),
-        path9.join(home, ".gemini", "antigravity-ide", "brain")
+        path10.join(home, ".gemini", "antigravity", "brain"),
+        path10.join(home, ".gemini", "antigravity-cli", "brain"),
+        path10.join(home, ".gemini", "antigravity-ide", "brain")
       ];
       const dirRes = await scanBrainDirectoryIncremental({
         stateDb,
@@ -9545,6 +11618,8 @@ var FamilyControlRuntime = class {
         devicePseudonymKey: cryptoMat.devicePseudonymKey,
         kE2ee: cryptoMat.kE2ee,
         windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
         nowMs
       });
       if (dirRes.latestContextTokens > 0) {
@@ -9552,11 +11627,86 @@ var FamilyControlRuntime = class {
         activeLocalCacheHitRatio = dirRes.latestCacheHitRatio;
       }
     }
+    const calibrationSamples = [];
+    const burnRateByBucket = {};
+    let spikeAlert = null;
+    const sampledAtMinuteMs = Math.floor(nowMs / 6e4) * 6e4;
+    if (!pendingSwitch && buckets.length > 0) {
+      for (const b of buckets) {
+        if (isFlowBucket(b.bucketId))
+          continue;
+        stateDb.recordQuotaSamplePoint({
+          bucketId: b.bucketId,
+          sampledAtMs: nowMs,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs
+        });
+        const recentSamples = stateDb.queryRecentQuotaSamples(b.bucketId, nowMs - 60 * 6e4, 120);
+        burnRateByBucket[b.bucketId] = computeBucketBurnRateEwma({
+          bucketId: b.bucketId,
+          samples: recentSamples,
+          currentRemainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          nowMs
+        });
+        const detectedSpike = detectShortWindowSpike({
+          bucketId: b.bucketId,
+          samples: recentSamples,
+          nowMs
+        });
+        if (detectedSpike && (!spikeAlert || detectedSpike.deltaPpm > spikeAlert.deltaPpm)) {
+          spikeAlert = detectedSpike;
+        }
+        const prevCp = stateDb.getQuotaCheckpoint(b.bucketId);
+        const cumTotals = stateDb.queryBucketLocalCumulativeTotals(b.bucketId, activeAccountBlindId ?? void 0);
+        if (prevCp && b.resetAtMs !== null && mode === "authorized_family") {
+          const segSteps = Math.max(0, cumTotals.stepsCount - prevCp.cumulativeSteps);
+          const segCost = Math.max(0, cumTotals.costMicroUsd - prevCp.cumulativeCostMicroUsd);
+          const seg = analyzeQuotaCheckpointSegment({
+            prevRemainingPpm: prevCp.remainingPpm,
+            prevResetAtMs: prevCp.resetAtMs,
+            currRemainingPpm: b.remainingPpm,
+            currResetAtMs: b.resetAtMs,
+            localSegmentStepsCount: segSteps,
+            localSegmentCostMicroUsd: segCost
+          });
+          if (seg.eligibleForLocalCalibration && !seg.hasRemoteGap && seg.deltaPpm > 0) {
+            calibrationSamples.push({
+              bucketId: b.bucketId,
+              windowResetAtMs: b.resetAtMs,
+              deltaRemainingPpm: seg.deltaPpm,
+              deltaCostMicroUsd: segCost,
+              sampledAtMinuteMs
+            });
+          }
+        }
+        stateDb.upsertQuotaCheckpoint({
+          bucketId: b.bucketId,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          sampledAtMs: nowMs,
+          cumulativeSteps: cumTotals.stepsCount,
+          cumulativeCostMicroUsd: cumTotals.costMicroUsd
+        });
+      }
+    }
+    const { bindingBucketId, geminiFallbackHint } = computeBindingBucketAndFallbackHint(buckets, nowMs);
+    const swarmTreeRollups = stateDb.querySwarmTreeRollups(8);
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
     let reconciliation = prevSnapshot.reconciliation ?? [];
     let pendingGrants = prevSnapshot.pendingGrants ?? [];
+    let slotQueue = prevSnapshot.slotQueue ?? [];
     let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+    let syncHealth = prevSnapshot.syncHealth ?? {
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: null,
+      lastErrorCode: null,
+      pendingQueueCount: 0,
+      consecutiveFailures: 0,
+      clockOffsetMs: config.clockOffsetMs,
+      proxyActive: Boolean(config.proxyUrl)
+    };
     try {
       const localTel = collectLocalSessionTelemetry({
         conversationId: opts?.conversationId ?? null,
@@ -9571,7 +11721,7 @@ var FamilyControlRuntime = class {
     if (cryptoMat.syncCtx && (mode === "authorized_family" || mode === "restricted_family") && activeAccountBlindId && !pendingSwitch) {
       try {
         let ownerSealedModelBlobs = [];
-        if (mode === "authorized_family" && config.adminPublicKeySpkiB64 && config.familyId) {
+        if (mode === "authorized_family" && !config.reportingPaused && config.adminPublicKeySpkiB64 && config.familyId) {
           try {
             ownerSealedModelBlobs = await this.buildOwnerSealedModelBlobs({
               stateDb,
@@ -9584,28 +11734,55 @@ var FamilyControlRuntime = class {
             ownerSealedModelBlobs = [];
           }
         }
+        const promptCreditsPayload = credits && (credits.availablePromptCredits !== null || credits.monthlyPromptCredits !== null) ? {
+          available: credits.availablePromptCredits,
+          monthly: credits.monthlyPromptCredits,
+          ...promptCreditsUnexpectedDrop ? { unexpectedDrop: true } : {}
+        } : void 0;
+        const wireLeaseAction = normalizeRuntimeLeaseAction(opts?.leaseAction, buckets);
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
           activeAccountBlindId,
           knownPolicyRevision: this.knownPolicyRevision,
           buckets,
-          leaseAction: opts?.leaseAction ?? { op: "none" },
+          leaseAction: wireLeaseAction,
           ownerSealedModelBlobs,
+          promptCredits: promptCreditsPayload,
+          calibrationSamples: calibrationSamples.length > 0 ? calibrationSamples : void 0,
+          knownPriceCatalogVersion: Math.max(config.knownPriceCatalogVersion, effectiveCatalog.version),
+          reportingPaused: config.reportingPaused,
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs
         });
+        config = this.loadOrCreateConfig();
         if (pulseOut.response) {
+          syncHealth = {
+            lastSuccessAtMs: nowMs,
+            lastAttemptAtMs: nowMs,
+            lastErrorCode: null,
+            pendingQueueCount: stateDb.countPendingOutboundEvents(activeAccountBlindId),
+            consecutiveFailures: 0,
+            clockOffsetMs: config.clockOffsetMs,
+            proxyActive: Boolean(pulseOut.proxyUsed || config.proxyUrl)
+          };
           if (!pulseOut.response.accountMatched) {
             mode = "personal_bypass";
             myBucketBudgets = [];
             peerActiveLeases = [];
             reconciliation = [];
             pendingGrants = [];
+            slotQueue = [];
             unreadChatCount = 0;
-            this.wsClient.disconnect();
+            this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+            const nextPersonal = Array.from(/* @__PURE__ */ new Set([
+              ...config.personalAccountBlindIds,
+              activeAccountBlindId.toLowerCase()
+            ])).slice(0, 32);
+            config = { ...config, personalAccountBlindIds: nextPersonal };
+            this.saveConfig(config);
           } else {
             this.knownPolicyRevision = pulseOut.response.policyRevision;
             mode = pulseOut.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
@@ -9617,26 +11794,87 @@ var FamilyControlRuntime = class {
             if (Array.isArray(pulseOut.response.pendingGrants)) {
               pendingGrants = pulseOut.response.pendingGrants;
             }
+            if (Array.isArray(pulseOut.response.slotQueue)) {
+              slotQueue = pulseOut.response.slotQueue;
+            }
             if (typeof pulseOut.response.unreadChatCount === "number") {
               unreadChatCount = pulseOut.response.unreadChatCount;
             }
+            let configChanged = false;
+            const normalizedBlind = activeAccountBlindId.toLowerCase();
+            if (!config.knownFamilyAccountBlindIds.includes(normalizedBlind)) {
+              config = {
+                ...config,
+                knownFamilyAccountBlindIds: [
+                  ...config.knownFamilyAccountBlindIds,
+                  normalizedBlind
+                ].slice(0, 16)
+              };
+              configChanged = true;
+            }
+            if (pulseOut.response.policyRevision !== config.knownPolicyRevision) {
+              config = {
+                ...config,
+                knownPolicyRevision: pulseOut.response.policyRevision
+              };
+              configChanged = true;
+            }
             if (pulseOut.response.adminPublicKeySpkiB64 && pulseOut.response.adminPublicKeySpkiB64 !== config.adminPublicKeySpkiB64) {
-              this.saveConfig({
+              config = {
                 ...config,
                 adminPublicKeySpkiB64: pulseOut.response.adminPublicKeySpkiB64
+              };
+              configChanged = true;
+            }
+            if (Array.isArray(pulseOut.response.priceCatalog) && pulseOut.response.priceCatalog.length > 0 && typeof pulseOut.response.priceCatalogVersion === "number" && pulseOut.response.priceCatalogVersion > config.knownPriceCatalogVersion) {
+              const converted = convertWirePriceCatalogItems(pulseOut.response.priceCatalog);
+              saveDynamicPriceCatalog(this.pluginDataDir, {
+                version: pulseOut.response.priceCatalogVersion,
+                updatedAtMs: nowMs,
+                entries: converted
               });
+              config = {
+                ...config,
+                knownPriceCatalogVersion: pulseOut.response.priceCatalogVersion
+              };
+              configChanged = true;
+              try {
+                const mergedCatalog = mergePriceCatalog(converted, DEFAULT_PRICE_CATALOG);
+                await stateDb.repriceProvisionalRecords({
+                  priceCatalog: mergedCatalog,
+                  familyId: config.familyId,
+                  privacyMode: config.privacyMode,
+                  devicePseudonymKey: cryptoMat.devicePseudonymKey,
+                  kE2ee: cryptoMat.kE2ee
+                });
+              } catch {
+              }
+            }
+            if (configChanged) {
+              this.saveConfig(config);
             }
           }
         }
-      } catch {
+      } catch (err) {
+        const errCode = err instanceof SyncHttpError ? err.errorCode : err instanceof Error ? err.name || "network_error" : "network_error";
+        syncHealth = {
+          lastSuccessAtMs: syncHealth.lastSuccessAtMs,
+          lastAttemptAtMs: nowMs,
+          lastErrorCode: errCode.slice(0, 128),
+          pendingQueueCount: stateDb.countPendingOutboundEvents(activeAccountBlindId),
+          consecutiveFailures: (syncHealth.consecutiveFailures ?? 0) + 1,
+          clockOffsetMs: this.loadOrCreateConfig().clockOffsetMs,
+          proxyActive: Boolean(config.proxyUrl)
+        };
       }
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
       peerActiveLeases = [];
       reconciliation = [];
       pendingGrants = [];
+      slotQueue = [];
       unreadChatCount = 0;
-      this.wsClient.disconnect();
+      this.stopRealtimeWs();
     }
     if (localProfileEmail && !pendingSwitch) {
       try {
@@ -9661,11 +11899,18 @@ var FamilyControlRuntime = class {
       schemaVersion: 2,
       locale: config.locale,
       updatedAtMs: nowMs,
+      quotaUpdatedAtMs: nowMs,
+      grantsUpdatedAtMs: prevSnapshot.grantsUpdatedAtMs ?? null,
       lsVersion,
       mode,
       activeAccountBlindId: mode === "personal_bypass" ? null : activeAccountBlindId,
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
+      storageUnverified,
+      reportingPaused: config.reportingPaused,
+      inFlightReservedPpm: opts?.inFlightReservedPpm ?? prevSnapshot.inFlightReservedPpm ?? 0,
+      promptCreditsUnexpectedDrop,
+      previousAvailablePromptCredits: currCreditsAvailable,
       zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
       economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
@@ -9675,6 +11920,7 @@ var FamilyControlRuntime = class {
       sprintWarn95Ppm: config.sprintWarn95Ppm,
       hardBlock100Ppm: config.hardBlock100Ppm,
       runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      ...config.quietHours ? { quietHours: config.quietHours } : {},
       composerHudEnabled: config.composerHudEnabled,
       composerLocalStatsEnabled: config.composerLocalStatsEnabled,
       composerCoexistCompact: config.composerCoexistCompact,
@@ -9686,11 +11932,25 @@ var FamilyControlRuntime = class {
       peerActiveLeases,
       reconciliation,
       pendingGrants,
+      slotQueue,
       unreadChatCount,
       ...activeLocalContextTokens !== void 0 ? { activeLocalContextTokens } : {},
-      ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {}
+      ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {},
+      syncHealth,
+      lsSchemaHealth: getGlobalLsSchemaHealth(),
+      ...Object.keys(burnRateByBucket).length > 0 ? { burnRateByBucket } : {},
+      bindingBucketId,
+      geminiFallbackHint,
+      spikeAlert,
+      swarmTreeRollups,
+      configWarning: config.lastConfigSalvageWarning ?? null
     };
-    return this.saveSnapshot(updatedSnapshot);
+    const saved = this.saveSnapshot(updatedSnapshot);
+    if (this.opts.enableRealtimeWs && mode === "authorized_family" && !pendingSwitch && !opts?.dryRunSync) {
+      void this.startRealtimeWs().catch(() => {
+      });
+    }
+    return saved;
   }
   async updateLocalPolicy(patch) {
     const config = this.loadOrCreateConfig();
@@ -9715,6 +11975,13 @@ var FamilyControlRuntime = class {
       votePopupEnabled: patch.votePopupEnabled ?? config.votePopupEnabled,
       experimentalLocalColdVaultSwap: nextTier3,
       personalAccountBlindIds: patch.personalAccountBlindIds ?? config.personalAccountBlindIds,
+      knownFamilyAccountBlindIds: patch.knownFamilyAccountBlindIds ?? config.knownFamilyAccountBlindIds,
+      proxyUrl: patch.proxyUrl !== void 0 ? patch.proxyUrl : config.proxyUrl,
+      reportingPaused: patch.reportingPaused ?? config.reportingPaused,
+      cnyRate: patch.cnyRate ?? config.cnyRate,
+      ...patch.quietHours !== void 0 ? { quietHours: patch.quietHours } : config.quietHours ? { quietHours: config.quietHours } : {},
+      swarmTreeCostCapMicroUsd: patch.swarmTreeCostCapMicroUsd !== void 0 ? patch.swarmTreeCostCapMicroUsd : config.swarmTreeCostCapMicroUsd,
+      privacyBlurEnabled: patch.privacyBlurEnabled ?? config.privacyBlurEnabled,
       softWarn80Ppm: patch.softWarn80Ppm ?? config.softWarn80Ppm,
       sprintWarn95Ppm: patch.sprintWarn95Ppm ?? config.sprintWarn95Ppm,
       hardBlock100Ppm: patch.hardBlock100Ppm ?? config.hardBlock100Ppm,
@@ -9726,6 +11993,8 @@ var FamilyControlRuntime = class {
       ...snap,
       locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
+      reportingPaused: updatedConfig.reportingPaused,
+      ...updatedConfig.quietHours ? { quietHours: updatedConfig.quietHours } : {},
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
       economyAutopilotEnabled: false,
       economyTargetModel: updatedConfig.economyTargetModel,
@@ -9760,7 +12029,8 @@ var FamilyControlRuntime = class {
         dryRun: input.dryRun,
         auditFilePath: this.auditFilePath,
         allowLocalhostHttp: this.opts.allowLocalhostHttp,
-        fetchImpl: this.opts.fetchImpl
+        fetchImpl: this.opts.fetchImpl,
+        proxyUrl: config.proxyUrl
       });
       if (input.dryRun || !enrollRes.enrolled) {
         return { deviceId: config.deviceId, enrolled: false };
@@ -9770,11 +12040,13 @@ var FamilyControlRuntime = class {
         ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
         createdAtMs: Date.now()
       });
+      this.invalidateCryptoCache();
       this.saveConfig({
         ...config,
         familyId,
         hubApiBaseUrl: endpointUrl,
-        dashboardBaseUrl: input.dashboardUrl?.trim() ?? config.dashboardBaseUrl
+        dashboardBaseUrl: input.dashboardUrl?.trim() ?? config.dashboardBaseUrl,
+        lastConfigSalvageWarning: null
       });
       await this.refreshNow();
       return { deviceId: config.deviceId, enrolled: true };
@@ -9786,6 +12058,10 @@ var FamilyControlRuntime = class {
   async checkSwitchSafety(opts) {
     const config = this.loadOrCreateConfig();
     const lsOpts = this.getLsOptions();
+    if (opts?.refreshHubLeases) {
+      await this.refreshNow().catch(() => {
+      });
+    }
     const conn = await discoverLocalLanguageServer(lsOpts);
     const snap = await this.getSnapshot();
     const locale = opts?.locale ?? snap.locale ?? config.locale ?? "zh-CN";
@@ -9793,6 +12069,8 @@ var FamilyControlRuntime = class {
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: snap.peerActiveLeases,
+      targetMode: opts?.targetMode ?? "family",
+      storageUnverified: snap.storageUnverified ?? false,
       needConcurrentDualOpen: opts?.needConcurrentDualOpen,
       locale
     });
@@ -9839,6 +12117,12 @@ var FamilyControlRuntime = class {
     }
     return readLocalSessionTelemetry(this.pluginDataDir);
   }
+  getSwarmTreeRollups(limit = 20) {
+    return this.getStateDb().querySwarmTreeRollups(limit);
+  }
+  async setReportingPaused(paused) {
+    return this.updateLocalPolicy({ reportingPaused: paused });
+  }
   async listGrantsDecrypted() {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
@@ -9867,12 +12151,17 @@ var FamilyControlRuntime = class {
           reasonText = null;
         }
       }
-      out.push({ ...g, reasonText });
+      out.push({ ...g, reasonText, decryptedReason: reasonText });
     }
-    this.saveSnapshot({ ...snap, pendingGrants: grants, updatedAtMs: Date.now() });
+    this.saveSnapshot({
+      ...snap,
+      pendingGrants: grants,
+      grantsUpdatedAtMs: Date.now()
+    });
     return out;
   }
-  async voteOnGrant(input) {
+  async voteOnGrant(inputOrGrantId, positionalVote) {
+    const input = typeof inputOrGrantId === "string" ? { grantId: inputOrGrantId, vote: positionalVote } : inputOrGrantId;
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config);
@@ -9887,6 +12176,46 @@ var FamilyControlRuntime = class {
     });
     await this.refreshNow().catch(() => {
     });
+    return res;
+  }
+  async withdrawGrant(grantId) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can withdraw a grant");
+    }
+    const res = await sendAgentGrantWithdraw({
+      ctx: cryptoMat.syncCtx,
+      grantId
+    });
+    await this.listGrantsDecrypted().catch(() => {
+    });
+    return res;
+  }
+  async getSlotQueue() {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
+      return { slotQueue: [], serverTimeMs: Date.now() };
+    }
+    const res = await fetchAgentSlotQueue({ ctx: cryptoMat.syncCtx });
+    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
+    return res;
+  }
+  async slotQueueAction(input) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can use the slot queue");
+    }
+    const res = await sendAgentSlotQueueAction({
+      ctx: cryptoMat.syncCtx,
+      ...input
+    });
+    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
     return res;
   }
   async listChatRoomsDecrypted() {
@@ -9967,7 +12296,7 @@ var FamilyControlRuntime = class {
       memberAccountBlindIds: members
     });
   }
-  async listChatMessagesDecrypted(roomId, keyVersion = 1, limit = 50) {
+  async listChatMessagesDecrypted(roomId, keyVersion = 1, limit = 50, opts) {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config);
@@ -9980,7 +12309,7 @@ var FamilyControlRuntime = class {
       accountBlindId: snap.activeAccountBlindId,
       limit
     });
-    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
+    const roomKey = opts?.roomKey ?? await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
     const out = [];
     for (const m of raw) {
       let text = "[\u5DF2\u52A0\u5BC6\u6D88\u606F]";
@@ -10007,19 +12336,21 @@ var FamilyControlRuntime = class {
     if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
       throw new Error("Family hub enrollment required to send chat message");
     }
-    const cleanText = input.text.trim().slice(0, 500);
+    const cleanText = input.text.trim();
     if (!cleanText) {
       throw new Error("Message text cannot be empty");
     }
+    if (cleanText.length > MAX_CHAT_PLAINTEXT_CHARS) {
+      throw new RangeError(`Chat message exceeds maximum length of ${MAX_CHAT_PLAINTEXT_CHARS} characters (got ${cleanText.length})`);
+    }
     const msgId = randomUUID2();
     const sentAtMs = Date.now();
-    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, input.roomId, input.keyVersion ?? 1);
+    const roomKey = input.roomKey ?? await deriveChatRoomKey(cryptoMat.kChatBase, input.roomId, input.keyVersion ?? 1);
     const e2eeBodyBlob = await encryptE2eeBlob(roomKey, { text: cleanText }, {
       familyId: config.familyId,
       recordType: "chat_msg",
       roomId: input.roomId,
-      msgId,
-      sentAtMs
+      msgId
     });
     return sendAgentChatMessage({
       ctx: cryptoMat.syncCtx,
@@ -10043,8 +12374,11 @@ var FamilyControlRuntime = class {
       accountBlindId: snap.activeAccountBlindId
     });
     const base = (config.dashboardBaseUrl || config.hubApiBaseUrl?.replace("://agy-api.", "://agy.") || "https://agy.example.com").replace(/\/+$/, "");
+    const url = `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config.familyId ?? "")}`;
     return {
-      url: `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config.familyId ?? "")}`,
+      url,
+      dashboardUrl: url,
+      handoffToken: issued.handoffToken,
       expiresAtMs: issued.expiresAtMs
     };
   }
@@ -10056,9 +12390,9 @@ var FamilyControlRuntime = class {
     const backupPath = `${this.auditFilePath.replace(/\.jsonl$/i, "")}.1.jsonl`;
     let totalBytes = 0;
     for (const p of [this.auditFilePath, backupPath]) {
-      if (fs10.existsSync(p)) {
+      if (fs11.existsSync(p)) {
         try {
-          totalBytes += fs10.statSync(p).size;
+          totalBytes += fs11.statSync(p).size;
         } catch {
         }
       }
@@ -10069,10 +12403,16 @@ var FamilyControlRuntime = class {
       auditFilePath: this.auditFilePath
     };
   }
-  async selfEraseAndLeaveFamily() {
+  /**
+   * Right-to-Erasure & Leave Family (`B-19`):
+   * Keeps local Vault & signing key intact when `remoteErased === false` (so user can retry remote erase when back online),
+   * unless `opts?.forceLocalOnly === true` or the device was never remotely enrolled.
+   */
+  async selfEraseAndLeaveFamily(opts) {
     const config = this.loadOrCreateConfig();
     const cryptoMat = await this.loadCryptoMaterial(config);
-    this.wsClient.disconnect();
+    this.stopRealtimeWs();
+    const hadRemoteHub = Boolean(cryptoMat.syncCtx);
     let remoteErased = false;
     if (cryptoMat.syncCtx) {
       try {
@@ -10082,22 +12422,38 @@ var FamilyControlRuntime = class {
         remoteErased = false;
       }
     }
+    if (hadRemoteHub && !remoteErased && opts?.forceLocalOnly !== true) {
+      return {
+        remoteErased: false,
+        localVaultCleared: false,
+        retainedLocalVaultForRetry: true
+      };
+    }
     let localVaultCleared = false;
     if (config.familyId) {
       localVaultCleared = this.vault.deleteFamilyVault(config.familyId);
     }
+    this.invalidateCryptoCache();
     const freshConfig = LocalConfigSchema.parse({
       ...config,
       deviceId: randomUUID2(),
       familyId: null,
       hubApiBaseUrl: null,
-      dashboardBaseUrl: null
+      dashboardBaseUrl: null,
+      knownFamilyAccountBlindIds: [],
+      knownPolicyRevision: 0,
+      knownPriceCatalogVersion: 0,
+      adminPublicKeySpkiB64: null
     });
     this.saveConfig(freshConfig);
     const stateDb = this.getStateDb();
     stateDb.db.exec("DELETE FROM outbound_events_queue;");
     this.saveSnapshot(createInitialQuotaSnapshot(freshConfig));
-    return { remoteErased, localVaultCleared };
+    return {
+      remoteErased,
+      localVaultCleared,
+      retainedLocalVaultForRetry: false
+    };
   }
 };
 async function runDetachedSync(opts) {
@@ -10108,18 +12464,636 @@ async function runDetachedSync(opts) {
     appDataDir: opts.appDataDir,
     vaultProvider: opts.vaultProvider,
     fetchImpl: opts.fetchImpl,
-    allowLocalhostHttp: opts.allowLocalhostHttp
+    allowLocalhostHttp: opts.allowLocalhostHttp,
+    enableRealtimeWs: false
   });
   try {
     return await runtime.refreshNow({
       transcriptPath: opts.transcriptPath,
       conversationId: opts.conversationId,
-      leaseAction: { op: "release" }
+      leaseAction: opts.leaseAction ?? { op: "none" },
+      inFlightReservedPpm: opts.inFlightReservedPpm
     });
   } finally {
     runtime.close();
   }
 }
+
+// ../core/dist/safety-logs.js
+import { createHash as createHash3 } from "node:crypto";
+import fs12 from "node:fs";
+import os6 from "node:os";
+import path11 from "node:path";
+var DEFAULT_MAX_BYTES_PER_FILE = 2 * 1024 * 1024;
+
+// ../core/dist/join-package.js
+var JoinPackagePayloadSchema = external_exports.object({
+  v: external_exports.literal(1),
+  endpointUrl: external_exports.string().url().max(256),
+  familyId: UuidV4Schema,
+  enrollmentCode: external_exports.string().min(6).max(64).regex(/^[A-Za-z0-9._-]+$/, "Enrollment code must be URL-safe ASCII"),
+  dashboardUrl: external_exports.string().url().max(256).optional()
+}).strict();
+
+// ../core/dist/conversation-archive.js
+import fs13 from "node:fs";
+import os7 from "node:os";
+import path12 from "node:path";
+var DEFAULT_CONVERSATIONS_WARN_BYTES = 2 * 1024 * 1024 * 1024;
+
+// ../core/dist/error-i18n.js
+var ERROR_CODE_DICTIONARY = Object.freeze({
+  device_account_mismatch: {
+    category: "auth",
+    zh: {
+      title: "\u5F53\u524D\u767B\u5F55\u8D26\u53F7\u4E0E\u5BB6\u5EAD\u8BBE\u5907\u7ED1\u5B9A\u4E0D\u4E00\u81F4",
+      detail: "\u672C\u5730\u68C0\u6D4B\u5230\u7684 Antigravity \u767B\u5F55\u8D26\u53F7\u5C1A\u672A\u5F52\u5C5E\u5230\u8BE5\u5BB6\u5EAD\u7EC4\u3002",
+      recoveryHint: "\u5982\u6B63\u5728\u4F7F\u7528\u4E2A\u4EBA\u8D26\u53F7\uFF0C\u5DF2\u81EA\u52A8\u9759\u9ED8\u9694\u79BB\uFF1B\u82E5\u9700\u5207\u56DE\u5BB6\u5EAD\u8D26\u53F7\uFF0C\u8BF7\u5207\u6362\u767B\u5F55\u540E\u7B49\u5F85\u540C\u6B65\u6062\u590D\u3002"
+    },
+    en: {
+      title: "Signed-in account does not match enrolled family device",
+      detail: "The active local Antigravity account is not bound to this family group.",
+      recoveryHint: "Personal accounts stay isolated automatically; switch back to your family account to resume sync."
+    }
+  },
+  clock_skew: {
+    category: "auth",
+    zh: {
+      title: "\u672C\u673A\u65F6\u95F4\u4E0E\u4E91\u7AEF\u4E2D\u5FC3\u504F\u5DEE\u8FC7\u5927",
+      detail: "\u7B7E\u540D\u65F6\u95F4\u6233\u8D85\u51FA\u5141\u8BB8\u7A97\u53E3\uFF0C\u5DF2\u81EA\u52A8\u5C1D\u8BD5\u5BF9\u9F50\u670D\u52A1\u7AEF\u65F6\u949F\u3002",
+      recoveryHint: "\u82E5\u6301\u7EED\u62A5\u9519\uFF0C\u8BF7\u68C0\u67E5 Windows \u7CFB\u7EDF\u81EA\u52A8\u540C\u6B65\u65F6\u95F4\u8BBE\u7F6E\u3002"
+    },
+    en: {
+      title: "Local system clock skew exceeds tolerance",
+      detail: "Request signature timestamp drifted beyond the allowed window; automatic clock offset calibration has been triggered.",
+      recoveryHint: "If this persists, enable automatic time sync in Windows Date & Time settings."
+    }
+  },
+  pin_locked: {
+    category: "security",
+    zh: {
+      title: "\u7BA1\u7406 PIN \u5DF2\u4E34\u65F6\u9501\u5B9A",
+      detail: "\u8FDE\u7EED\u9A8C\u8BC1\u5931\u8D25\u6B21\u6570\u8FC7\u591A\uFF0C\u7CFB\u7EDF\u5DF2\u89E6\u53D1\u51B7\u5374\u4FDD\u62A4\u3002",
+      recoveryHint: "\u8BF7\u7B49\u5F85\u51B7\u5374\u5012\u8BA1\u65F6\u7ED3\u675F\u540E\u518D\u91CD\u8BD5\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u7EC4\u7BA1\u7406\u5458\u534F\u52A9\u3002"
+    },
+    en: {
+      title: "Admin PIN temporarily locked",
+      detail: "Too many failed PIN verification attempts triggered cooldown protection.",
+      recoveryHint: "Wait for the cooldown window to expire before retrying."
+    }
+  },
+  seat_claim_required: {
+    category: "auth",
+    zh: {
+      title: "\u9700\u8981\u786E\u8BA4\u5BB6\u5EAD\u6210\u5458\u5E2D\u4F4D\u7ED1\u5B9A",
+      detail: "\u5F53\u524D\u8BBE\u5907\u5DF2\u5165\u7EC4\uFF0C\u4F46\u5C1A\u672A\u4E0E\u5177\u4F53\u6210\u5458\u5E2D\u4F4D\u5B8C\u6210\u914D\u5BF9\u3002",
+      recoveryHint: "\u8BF7\u5728\u4EEA\u8868\u76D8\u6216\u5165\u7EC4\u5411\u5BFC\u4E2D\u5B8C\u6210\u5E2D\u4F4D\u8BA4\u9886\u3002"
+    },
+    en: {
+      title: "Family seat claim required",
+      detail: "This device is enrolled but not yet paired with a member seat.",
+      recoveryHint: "Complete seat claim in the Family Dashboard or enrollment wizard."
+    }
+  },
+  rate_limited: {
+    category: "network",
+    zh: {
+      title: "\u8BF7\u6C42\u9891\u7387\u8FC7\u9AD8\uFF0C\u5DF2\u89E6\u53D1\u9650\u6D41",
+      detail: "\u77ED\u65F6\u95F4\u5185\u5411\u4E91\u7AEF\u53D1\u9001\u4E86\u8FC7\u591A\u8BF7\u6C42\u3002",
+      recoveryHint: "\u8BF7\u7A0D\u5019\u7247\u523B\u518D\u91CD\u8BD5\uFF0C\u540E\u53F0\u540C\u6B65\u4F1A\u81EA\u52A8\u9000\u907F\u6062\u590D\u3002"
+    },
+    en: {
+      title: "Rate limit exceeded",
+      detail: "Too many requests were sent within a short window.",
+      recoveryHint: "Wait briefly and retry; background sync backs off automatically."
+    }
+  },
+  enrollment_code_invalid: {
+    category: "auth",
+    zh: {
+      title: "\u5165\u7EC4\u9080\u8BF7\u7801\u65E0\u6548",
+      detail: "\u9080\u8BF7\u7801\u53EF\u80FD\u8F93\u5165\u6709\u8BEF\u3001\u5DF2\u88AB\u64A4\u9500\u6216\u5DF2\u4F7F\u7528\u3002",
+      recoveryHint: "\u8BF7\u5411\u5BB6\u5EAD\u7EC4\u7BA1\u7406\u5458\u91CD\u65B0\u83B7\u53D6\u6700\u65B0\u5165\u7EC4\u5305\u6216\u9080\u8BF7\u7801\u3002"
+    },
+    en: {
+      title: "Invalid enrollment code",
+      detail: "The enrollment code may be mistyped, revoked, or already consumed.",
+      recoveryHint: "Request a fresh join package or enrollment code from the family admin."
+    }
+  },
+  enrollment_code_expired: {
+    category: "auth",
+    zh: {
+      title: "\u5165\u7EC4\u9080\u8BF7\u7801\u5DF2\u8FC7\u671F",
+      detail: "\u4E00\u6B21\u6027\u5165\u7EC4\u7801\u5DF2\u8D85\u8FC7\u6709\u6548\u671F\u3002",
+      recoveryHint: "\u8BF7\u7BA1\u7406\u5458\u5728\u5BB6\u5EAD\u4EEA\u8868\u76D8\u91CD\u65B0\u751F\u6210\u9080\u8BF7\u7801\u3002"
+    },
+    en: {
+      title: "Enrollment code expired",
+      detail: "The one-time enrollment code has passed its expiration time.",
+      recoveryHint: "Ask the family admin to issue a new enrollment code in the dashboard."
+    }
+  },
+  family_seat_limit_reached: {
+    category: "governance",
+    zh: {
+      title: "\u5BB6\u5EAD\u7EC4\u6210\u5458\u5E2D\u4F4D\u5DF2\u6EE1",
+      detail: "\u5F53\u524D\u5BB6\u5EAD\u7EC4\u5DF2\u8FBE\u5230\u5E2D\u4F4D\u4E0A\u9650\u3002",
+      recoveryHint: "\u5982\u9700\u66F4\u6362\u6210\u5458\uFF0C\u8BF7\u5148\u7531\u7BA1\u7406\u5458\u505C\u7528\u6216\u79FB\u9664\u95F2\u7F6E\u5E2D\u4F4D\uFF08\u7559\u610F 12 \u4E2A\u6708\u51B7\u5374\u671F\uFF09\u3002"
+    },
+    en: {
+      title: "Family seat limit reached",
+      detail: "This family group has reached its maximum seat capacity.",
+      recoveryHint: "Ask the admin to free an unused seat first (mind the 12-month Google Play cooldown)."
+    }
+  },
+  last_admin_protected: {
+    category: "governance",
+    zh: {
+      title: "\u65E0\u6CD5\u79FB\u9664\u6700\u540E\u4E00\u4F4D\u7BA1\u7406\u5458",
+      detail: "\u5BB6\u5EAD\u7EC4\u5FC5\u987B\u81F3\u5C11\u4FDD\u7559\u4E00\u540D\u7BA1\u7406\u5458\u4EE5\u7EF4\u6301\u6CBB\u7406\u4E0E\u5E94\u6025\u6062\u590D\u80FD\u529B\u3002",
+      recoveryHint: "\u8BF7\u5148\u6307\u5B9A\u53E6\u4E00\u4F4D\u6210\u5458\u4E3A\u7BA1\u7406\u5458\u540E\u518D\u6267\u884C\u6B64\u64CD\u4F5C\u3002"
+    },
+    en: {
+      title: "Cannot demote or remove the last admin",
+      detail: "At least one admin must remain in the family group for governance and recovery.",
+      recoveryHint: "Promote another member to admin before making this change."
+    }
+  },
+  grant_not_pending: {
+    category: "governance",
+    zh: {
+      title: "\u8D85\u989D\u7533\u8BF7\u5DF2\u7ED3\u675F",
+      detail: "\u8BE5\u7533\u8BF7\u5DF2\u88AB\u6279\u51C6\u3001\u62D2\u7EDD\u3001\u64A4\u56DE\u6216\u8FC7\u671F\u3002",
+      recoveryHint: "\u8BF7\u5237\u65B0\u7533\u8BF7\u5217\u8868\u67E5\u770B\u6700\u65B0\u7ED3\u679C\u3002"
+    },
+    en: {
+      title: "Override grant is no longer pending",
+      detail: "This request has already been approved, rejected, withdrawn, or expired.",
+      recoveryHint: "Refresh the grants list to view the latest status."
+    }
+  },
+  grant_duplicate_pending: {
+    category: "governance",
+    zh: {
+      title: "\u5DF2\u6709\u5F85\u5BA1\u6279\u7684\u540C\u7C7B\u7533\u8BF7",
+      detail: "\u5F53\u524D\u914D\u989D\u6C60\u5DF2\u5B58\u5728\u5C1A\u672A\u7ED3\u675F\u7684\u8D85\u989D\u7533\u8BF7\u3002",
+      recoveryHint: "\u8BF7\u7B49\u5F85\u540C\u7EC4\u6295\u7968\u7ED3\u679C\uFF0C\u6216\u5148\u64A4\u56DE\u539F\u7533\u8BF7\u540E\u518D\u63D0\u4EA4\u3002"
+    },
+    en: {
+      title: "Duplicate pending override request",
+      detail: "You already have an active pending request for this quota bucket.",
+      recoveryHint: "Wait for peer votes or withdraw the existing request first."
+    }
+  },
+  grant_expired: {
+    category: "governance",
+    zh: {
+      title: "\u8D85\u989D\u7533\u8BF7\u5DF2\u8FC7\u671F",
+      detail: "\u8BE5\u7533\u8BF7\u5728\u6709\u6548\u6295\u7968\u7A97\u53E3\u5185\u672A\u51D1\u9F50\u6240\u9700\u7968\u6570\u3002",
+      recoveryHint: "\u5982\u4ECD\u9700\u52A0\u91CF\uFF0C\u8BF7\u91CD\u65B0\u53D1\u8D77\u7533\u8BF7\u5E76\u5728\u5BB6\u5EAD\u7FA4\u5185\u63D0\u9192\u6295\u7968\u3002"
+    },
+    en: {
+      title: "Override request expired",
+      detail: "The request did not reach quorum before its expiration window.",
+      recoveryHint: "Submit a new request if additional quota is still needed."
+    }
+  },
+  grant_not_found: {
+    category: "governance",
+    zh: {
+      title: "\u672A\u627E\u5230\u5BF9\u5E94\u8D85\u989D\u7533\u8BF7",
+      detail: "\u7533\u8BF7\u7F16\u53F7\u4E0D\u5B58\u5728\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u5BB6\u5EAD\u7EC4\u3002",
+      recoveryHint: "\u8BF7\u5237\u65B0\u5217\u8868\u540E\u91CD\u8BD5\u3002"
+    },
+    en: {
+      title: "Override request not found",
+      detail: "The requested grant ID does not exist in this family group.",
+      recoveryHint: "Refresh the list and try again."
+    }
+  },
+  grant_already_voted: {
+    category: "governance",
+    zh: {
+      title: "\u60A8\u5DF2\u6295\u8FC7\u7968",
+      detail: "\u6BCF\u4F4D\u6210\u5458\u5BF9\u540C\u4E00\u6761\u8D85\u989D\u7533\u8BF7\u53EA\u80FD\u6295\u7968\u4E00\u6B21\u3002",
+      recoveryHint: "\u65E0\u9700\u91CD\u590D\u64CD\u4F5C\uFF0C\u7B49\u5F85\u5176\u4ED6\u6210\u5458\u5B8C\u6210\u8868\u51B3\u5373\u53EF\u3002"
+    },
+    en: {
+      title: "Already voted on this request",
+      detail: "Each member can cast only one vote per override grant.",
+      recoveryHint: "No further action needed; wait for remaining votes."
+    }
+  },
+  grant_withdraw_forbidden: {
+    category: "governance",
+    zh: {
+      title: "\u65E0\u6743\u64A4\u56DE\u6B64\u7533\u8BF7",
+      detail: "\u4EC5\u7533\u8BF7\u53D1\u8D77\u4EBA\u672C\u4EBA\u53EF\u64A4\u56DE\u5F85\u5BA1\u6279\u7684\u8D85\u989D\u7533\u8BF7\u3002",
+      recoveryHint: "\u5982\u9700\u62D2\u7EDD\u4ED6\u4EBA\u7533\u8BF7\uFF0C\u8BF7\u4F7F\u7528\u6295\u7968\u62D2\u7EDD\u6309\u94AE\u3002"
+    },
+    en: {
+      title: "Not allowed to withdraw this grant",
+      detail: "Only the original requester can withdraw a pending override grant.",
+      recoveryHint: "Use the reject vote action instead if reviewing another member's request."
+    }
+  },
+  chat_room_forbidden: {
+    category: "security",
+    zh: {
+      title: "\u65E0\u6743\u8BBF\u95EE\u8BE5\u7AEF\u5230\u7AEF\u52A0\u5BC6\u804A\u5929\u5BA4",
+      detail: "\u5F53\u524D\u8D26\u53F7\u4E0D\u5728\u8BE5\u623F\u95F4\u6210\u5458\u540D\u5355\u4E2D\u3002",
+      recoveryHint: "\u8BF7\u8054\u7CFB\u623F\u95F4\u53D1\u8D77\u4EBA\u786E\u8BA4\u6210\u5458\u6743\u9650\u3002"
+    },
+    en: {
+      title: "Access denied to E2EE chat room",
+      detail: "Your account is not a member of this encrypted room.",
+      recoveryHint: "Ask the room creator to verify room membership."
+    }
+  },
+  chat_room_full: {
+    category: "governance",
+    zh: {
+      title: "\u804A\u5929\u5BA4\u4EBA\u6570\u5DF2\u8FBE\u4E0A\u9650",
+      detail: "\u8BE5\u623F\u95F4\u5DF2\u8FBE\u5230\u5141\u8BB8\u7684\u6700\u5927\u6210\u5458\u6570\u91CF\u3002",
+      recoveryHint: "\u8BF7\u4F7F\u7528\u5BB6\u5EAD\u5168\u5458\u9891\u9053\u6216\u521B\u5EFA\u65B0\u7684\u534F\u4F5C\u623F\u95F4\u3002"
+    },
+    en: {
+      title: "Chat room is full",
+      detail: "This chat room has reached its maximum participant limit.",
+      recoveryHint: "Use the family channel or create a separate room."
+    }
+  },
+  chat_message_too_long: {
+    category: "local",
+    zh: {
+      title: "\u6D88\u606F\u957F\u5EA6\u8D85\u51FA 1,000 \u5B57\u4E0A\u9650",
+      detail: "\u4E3A\u786E\u4FDD\u7AEF\u5230\u7AEF\u52A0\u5BC6\u8D1F\u8F7D\u7CBE\u7B80\uFF0C\u5355\u6761\u804A\u5929\u6D88\u606F\u4E0A\u9650\u4E3A 1,000 \u5B57\u7B26\u3002",
+      recoveryHint: "\u8BF7\u7CBE\u7B80\u5185\u5BB9\u6216\u62C6\u5206\u4E3A\u4E24\u6761\u6D88\u606F\u53D1\u9001\u3002"
+    },
+    en: {
+      title: "Message exceeds 1,000-character limit",
+      detail: "E2EE chat messages are capped at 1,000 characters per message.",
+      recoveryHint: "Shorten the message or split it into two messages."
+    }
+  },
+  webhook_ssrf_blocked: {
+    category: "security",
+    zh: {
+      title: "\u901A\u77E5\u5730\u5740\u88AB\u5B89\u5168\u7B56\u7565\u62E6\u622A",
+      detail: "\u7981\u6B62\u6307\u5411\u5185\u7F51\u5730\u5740\u3001\u56DE\u73AF\u5730\u5740\u6216\u975E HTTPS \u76EE\u6807\u4EE5\u9632 SSRF \u98CE\u9669\u3002",
+      recoveryHint: "\u8BF7\u586B\u5199\u6709\u6548\u7684\u516C\u7F51 HTTPS Webhook \u6216 Telegram Bot API \u5730\u5740\u3002"
+    },
+    en: {
+      title: "Webhook URL blocked by SSRF policy",
+      detail: "Private, loopback, or non-HTTPS webhook targets are blocked for security.",
+      recoveryHint: "Provide a valid public HTTPS webhook or Telegram Bot API endpoint."
+    }
+  },
+  policy_allocation_exceeded: {
+    category: "quota",
+    zh: {
+      title: "\u6210\u5458\u914D\u989D\u6BD4\u4F8B\u603B\u548C\u8D85\u8FC7 100%",
+      detail: "\u6240\u6709\u6D3B\u8DC3\u6210\u5458\u7684\u57FA\u7840\u914D\u989D\u4EFD\u989D\u5408\u8BA1\u4E0D\u80FD\u8D85\u8FC7\u5171\u4EAB\u6C60\u603B\u91CF\u3002",
+      recoveryHint: "\u8BF7\u8C03\u4F4E\u90E8\u5206\u6210\u5458\u6BD4\u4F8B\u540E\u518D\u4FDD\u5B58\u7B56\u7565\u3002"
+    },
+    en: {
+      title: "Total member allocation exceeds 100%",
+      detail: "The sum of active member base quota shares cannot exceed 100%.",
+      recoveryHint: "Reduce one or more member shares before saving."
+    }
+  },
+  policy_burst_invalid: {
+    category: "quota",
+    zh: {
+      title: "\u5F39\u6027\u501F\u7528\u4E0A\u9650\u914D\u7F6E\u65E0\u6548",
+      detail: "\u5F39\u6027\u8D85\u989D\u7CFB\u6570\u6216\u4FDD\u7559\u6C60\u95E8\u69DB\u8D85\u51FA\u5B89\u5168\u8303\u56F4\u3002",
+      recoveryHint: "\u8BF7\u68C0\u67E5\u5F39\u6027\u501F\u7528\u6BD4\u4F8B\u4E0E\u51BB\u7ED3\u9608\u503C\u540E\u91CD\u65B0\u4FDD\u5B58\u3002"
+    },
+    en: {
+      title: "Invalid elastic burst policy",
+      detail: "Burst allowance or elastic freeze floor values are out of valid bounds.",
+      recoveryHint: "Review burst and freeze floor limits and save again."
+    }
+  },
+  nonce_replayed: {
+    category: "security",
+    zh: {
+      title: "\u68C0\u6D4B\u5230\u91CD\u590D\u8BF7\u6C42\u51ED\u8BC1",
+      detail: "\u4E91\u7AEF\u62D2\u7EDD\u4E86\u91CD\u590D\u7684\u9632\u91CD\u653E Nonce\u3002",
+      recoveryHint: "\u8BF7\u91CD\u65B0\u53D1\u8D77\u64CD\u4F5C\uFF1B\u5982\u9891\u7E41\u51FA\u73B0\uFF0C\u8BF7\u68C0\u67E5\u662F\u5426\u5B58\u5728\u591A\u4E2A\u91CD\u590D\u540E\u53F0\u5B9E\u4F8B\u3002"
+    },
+    en: {
+      title: "Duplicate request nonce rejected",
+      detail: "The server rejected a replayed anti-replay nonce.",
+      recoveryHint: "Retry the action; if frequent, check for duplicate background instances."
+    }
+  },
+  invalid_signature: {
+    category: "security",
+    zh: {
+      title: "\u8BBE\u5907\u7B7E\u540D\u9A8C\u8BC1\u5931\u8D25",
+      detail: "\u672C\u5730 Ed25519 \u5BC6\u94A5\u4E0E\u4E91\u7AEF\u767B\u8BB0\u7684\u8BBE\u5907\u516C\u94A5\u4E0D\u5339\u914D\u3002",
+      recoveryHint: "\u82E5\u66FE\u91CD\u88C5\u7CFB\u7EDF\u6216\u6E05\u7A7A\u5BC6\u94A5\u5E93\uFF0C\u8BF7\u91CD\u65B0\u6267\u884C\u5165\u7EC4\u6D41\u7A0B\u3002"
+    },
+    en: {
+      title: "Device signature verification failed",
+      detail: "Local Ed25519 key does not match the public key registered on the Hub.",
+      recoveryHint: "If your vault was reset or migrated, re-enroll this device."
+    }
+  },
+  device_revoked: {
+    category: "auth",
+    zh: {
+      title: "\u5F53\u524D\u8BBE\u5907\u5DF2\u88AB\u5BB6\u5EAD\u7EC4\u540A\u9500",
+      detail: "\u7BA1\u7406\u5458\u5DF2\u64A4\u9500\u6B64\u8BBE\u5907\u7684\u540C\u6B65\u6743\u9650\u3002",
+      recoveryHint: "\u5982\u9700\u7EE7\u7EED\u4F7F\u7528\uFF0C\u8BF7\u5148\u6E05\u7406\u672C\u5730\u7ED1\u5B9A\u5E76\u5411\u7BA1\u7406\u5458\u7533\u8BF7\u91CD\u65B0\u5165\u7EC4\u3002"
+    },
+    en: {
+      title: "Device has been revoked",
+      detail: "A family admin revoked this device's sync credentials.",
+      recoveryHint: "Clear local enrollment and request a new join package if needed."
+    }
+  },
+  slot_queue_conflict: {
+    category: "quota",
+    zh: {
+      title: "\u9519\u5CF0\u65F6\u6BB5\u4E0E\u73B0\u6709\u9884\u7EA6\u51B2\u7A81",
+      detail: "\u8BE5\u914D\u989D\u6C60\u5728\u6240\u9009\u65F6\u6BB5\u5DF2\u6709\u5176\u4ED6\u91CD\u4EFB\u52A1\u9884\u7EA6\u3002",
+      recoveryHint: "\u8BF7\u9009\u62E9\u7A0D\u540E\u65F6\u6BB5\u6216\u5148\u53D1\u8D77\u793C\u8C8C\u63D0\u9192\u8BF7\u6C42\u3002"
+    },
+    en: {
+      title: "Slot reservation conflicts with an existing booking",
+      detail: "Another heavy workload slot is already reserved for this bucket and window.",
+      recoveryHint: "Pick a later window or send a grace notice first."
+    }
+  },
+  lease_ownership_conflict: {
+    category: "security",
+    zh: {
+      title: "\u65E0\u6743\u64CD\u4F5C\u5176\u4ED6\u8BBE\u5907\u7684\u5E76\u53D1\u79DF\u7EA6",
+      detail: "\u8BE5\u91CD\u4EFB\u52A1\u79DF\u7EA6\u7531\u5BB6\u5EAD\u7EC4\u5176\u4ED6\u8BBE\u5907\u6301\u6709\uFF0C\u4E0D\u53EF\u8DE8\u8BBE\u5907\u5F3A\u884C\u4FEE\u6539\u6216\u91CA\u653E\u3002",
+      recoveryHint: "\u5982\u9700\u63A5\u529B\u4F7F\u7528\uFF0C\u8BF7\u901A\u8FC7\u6392\u9EA6\u961F\u5217\u53D1\u9001\u793C\u8C8C\u5BBD\u9650\u63D0\u9192\u3002"
+    },
+    en: {
+      title: "Lease belongs to another device",
+      detail: "This active heavy workload lease is owned by another device and cannot be modified or released remotely.",
+      recoveryHint: "Use the Slot Queue grace-period request to coordinate handover."
+    }
+  },
+  slot_queue_not_found: {
+    category: "quota",
+    zh: {
+      title: "\u672A\u627E\u5230\u9519\u5CF0\u9884\u7EA6\u8BB0\u5F55",
+      detail: "\u8BE5\u9884\u7EA6\u53EF\u80FD\u5DF2\u5230\u671F\u6216\u5DF2\u91CA\u653E\u3002",
+      recoveryHint: "\u8BF7\u5237\u65B0\u961F\u5217\u72B6\u6001\u3002"
+    },
+    en: {
+      title: "Slot queue entry not found",
+      detail: "The reservation may have already expired or been released.",
+      recoveryHint: "Refresh the slot queue list."
+    }
+  },
+  prompt_credits_drop: {
+    category: "quota",
+    zh: {
+      title: "\u68C0\u6D4B\u5230 Prompt Credits \u5F02\u5E38\u6263\u51CF",
+      detail: "\u514D\u8D39\u914D\u989D\u53EF\u80FD\u5DF2\u8017\u5C3D\u5E76\u89E6\u53D1\u4ED8\u8D39\u79EF\u5206\u6D88\u8017\uFF0C\u96F6\u70B9\u9501\u5B9A\u4FDD\u62A4\u5DF2\u542F\u52A8\u3002",
+      recoveryHint: "\u8BF7\u6682\u505C\u9AD8\u8017\u4EFB\u52A1\uFF0C\u6838\u5BF9 Google AI \u8D26\u5355\u8D85\u989D\u5F00\u5173\uFF0C\u5F85\u914D\u989D\u7A97\u53E3\u91CD\u7F6E\u540E\u518D\u7EE7\u7EED\u3002"
+    },
+    en: {
+      title: "Unexpected Prompt Credits drop detected",
+      detail: "Quota may have spilled into paid Prompt Credits; Zero-Credit-Burn lock is now active.",
+      recoveryHint: "Pause heavy tasks, verify Google AI overage settings, and wait for the quota window to reset."
+    }
+  },
+  ls_offline: {
+    category: "local",
+    zh: {
+      title: "\u672A\u68C0\u6D4B\u5230\u8FD0\u884C\u4E2D\u7684\u672C\u5730 Antigravity \u670D\u52A1",
+      detail: "Language Server \u5C1A\u672A\u542F\u52A8\u6216\u5904\u4E8E\u91CD\u542F\u4E2D\uFF0C\u5F53\u524D\u65E0\u6CD5\u8BFB\u53D6\u5B9E\u65F6\u914D\u989D\u3002",
+      recoveryHint: "\u8BF7\u5148\u6253\u5F00 Antigravity IDE/CLI\uFF0C\u7A0D\u5019\u6570\u79D2\u540E\u70B9\u51FB\u5237\u65B0\u3002"
+    },
+    en: {
+      title: "Local Antigravity Language Server offline",
+      detail: "The local Language Server is not running or is still starting up.",
+      recoveryHint: "Open Antigravity IDE/CLI and refresh after a few seconds."
+    }
+  },
+  ls_schema_drift: {
+    category: "local",
+    zh: {
+      title: "\u68C0\u6D4B\u5230\u65B0\u7248 Antigravity \u534F\u8BAE\u5B57\u6BB5\u53D8\u5316",
+      detail: "\u672C\u5730 Protobuf \u5143\u6570\u636E\u4E2D\u51FA\u73B0\u672A\u8BC6\u522B\u7684\u5B57\u6BB5\u7F16\u53F7\uFF0C\u53EF\u80FD\u5F71\u54CD\u7CBE\u786E\u8D39\u7528\u6821\u51C6\u3002",
+      recoveryHint: "\u57FA\u7840\u5B98\u65B9\u4F59\u91CF\u4ECD\u53EF\u6B63\u5E38\u8BFB\u53D6\uFF1B\u5EFA\u8BAE\u68C0\u67E5\u662F\u5426\u6709\u65B0\u7248 agy-family-control \u66F4\u65B0\u3002"
+    },
+    en: {
+      title: "Antigravity metadata schema drift detected",
+      detail: "Unknown Protobuf wire tags were observed in local metadata, which may affect precision calibration.",
+      recoveryHint: "Official quota remaining still works; check for an agy-family-control update."
+    }
+  },
+  config_corrupted: {
+    category: "local",
+    zh: {
+      title: "\u672C\u5730\u914D\u7F6E\u6587\u4EF6\u635F\u574F\uFF0C\u5DF2\u81EA\u52A8\u5907\u4EFD\u5E76\u62A2\u6551",
+      detail: "\u539F config.json \u5B58\u5728\u683C\u5F0F\u9519\u8BEF\uFF0C\u5DF2\u4FDD\u7559\u5907\u4EFD\u81F3 config.json.bak\u3002",
+      recoveryHint: "\u8BF7\u6253\u5F00\u63D2\u4EF6\u8BBE\u7F6E\u68C0\u67E5\u5BB6\u5EAD\u7EC4\u914D\u7F6E\u4E0E\u504F\u597D\u9009\u9879\u662F\u5426\u5B8C\u6574\u3002"
+    },
+    en: {
+      title: "Local config corrupted; backed up and salvaged",
+      detail: "The previous config.json failed validation and was preserved as config.json.bak.",
+      recoveryHint: "Open settings to verify your family binding and preferences."
+    }
+  },
+  vault_unavailable: {
+    category: "local",
+    zh: {
+      title: "Windows DPAPI \u5BC6\u94A5\u5E93\u6682\u4E0D\u53EF\u7528",
+      detail: "\u65E0\u6CD5\u89E3\u5BC6\u672C\u5730\u8BBE\u5907\u5BC6\u94A5\u6216\u5BB6\u5EAD\u7EC4\u7AEF\u5230\u7AEF\u5BC6\u94A5\u3002",
+      recoveryHint: "\u8BF7\u786E\u8BA4\u4EE5\u540C\u4E00 Windows \u7528\u6237\u8EAB\u4EFD\u8FD0\u884C\uFF0C\u4E14\u672A\u88AB\u5B89\u5168\u8F6F\u4EF6\u62E6\u622A PowerShell DPAPI \u8C03\u7528\u3002"
+    },
+    en: {
+      title: "Windows DPAPI vault unavailable",
+      detail: "Unable to decrypt local device or family E2EE keys via Windows DPAPI.",
+      recoveryHint: "Verify you are running under the same Windows user account and security tools are not blocking DPAPI."
+    }
+  },
+  network_unreachable: {
+    category: "network",
+    zh: {
+      title: "\u65E0\u6CD5\u8FDE\u63A5\u5BB6\u5EAD\u7EC4\u4E91\u7AEF\u4E2D\u5FC3",
+      detail: "\u7F51\u7EDC\u8BF7\u6C42\u8D85\u65F6\u6216\u8FDE\u63A5\u4E2D\u65AD\uFF0C\u5F53\u524D\u7EE7\u7EED\u4F7F\u7528\u672C\u5730\u62A4\u680F\u515C\u5E95\u4FDD\u62A4\u3002",
+      recoveryHint: "\u8BF7\u68C0\u67E5\u7F51\u7EDC\u8FDE\u63A5\u6216\u7CFB\u7EDF\u4EE3\u7406\u8BBE\u7F6E\uFF1B\u7F51\u7EDC\u6062\u590D\u540E\u672C\u5730\u961F\u5217\u4F1A\u81EA\u52A8\u8865\u4F20\u3002"
+    },
+    en: {
+      title: "Family Hub unreachable",
+      detail: "Network connection failed or timed out; local quota guardrails remain active.",
+      recoveryHint: "Check your internet connection or proxy settings; queued metrics will sync once back online."
+    }
+  },
+  proxy_failed: {
+    category: "network",
+    zh: {
+      title: "\u4EE3\u7406\u8FDE\u63A5\u5931\u8D25",
+      detail: "\u901A\u8FC7\u5F53\u524D HTTP/HTTPS \u4EE3\u7406\u8BBF\u95EE\u4E91\u7AEF\u4E2D\u5FC3\u5931\u8D25\u3002",
+      recoveryHint: "\u8BF7\u6838\u5BF9\u63D2\u4EF6\u4EE3\u7406\u5730\u5740\u6216\u7CFB\u7EDF\u4EE3\u7406\u7AEF\u53E3\uFF0C\u786E\u8BA4\u4EE3\u7406\u5BA2\u6237\u7AEF\u6B63\u5E38\u8FD0\u884C\u3002"
+    },
+    en: {
+      title: "Outbound proxy connection failed",
+      detail: "Connecting to the Family Hub through the configured HTTP/HTTPS proxy failed.",
+      recoveryHint: "Verify your proxy URL or local proxy client status."
+    }
+  },
+  http_400: {
+    category: "local",
+    zh: {
+      title: "\u8BF7\u6C42\u53C2\u6570\u683C\u5F0F\u6709\u8BEF (HTTP 400)",
+      detail: "\u4E91\u7AEF\u62D2\u7EDD\u4E86\u672C\u6B21\u8BF7\u6C42\u7684\u53C2\u6570\u683C\u5F0F\uFF0C\u53EF\u80FD\u5B58\u5728\u7248\u672C\u4E0D\u5339\u914D\u3002",
+      recoveryHint: "\u8BF7\u786E\u8BA4\u63D2\u4EF6\u4E0E\u4E91\u7AEF Hub \u5747\u5DF2\u5347\u7EA7\u81F3\u517C\u5BB9\u7248\u672C\u3002"
+    },
+    en: {
+      title: "Invalid request payload (HTTP 400)",
+      detail: "The server rejected the payload format, possibly due to a version mismatch.",
+      recoveryHint: "Ensure both client plugin and Family Hub are on compatible versions."
+    }
+  },
+  http_401: {
+    category: "auth",
+    zh: {
+      title: "\u8EAB\u4EFD\u6216\u7B7E\u540D\u8BA4\u8BC1\u5931\u8D25 (HTTP 401)",
+      detail: "\u5F53\u524D\u8BBE\u5907\u51ED\u8BC1\u65E0\u6548\u3001\u5DF2\u8FC7\u671F\u6216\u7CFB\u7EDF\u65F6\u95F4\u504F\u5DEE\u8FC7\u5927\u3002",
+      recoveryHint: "\u8BF7\u5148\u8FD0\u884C\u5065\u5EB7\u4F53\u68C0\u6838\u5BF9\u7CFB\u7EDF\u65F6\u949F\u4E0E\u8BBE\u5907\u7ED1\u5B9A\u72B6\u6001\u3002"
+    },
+    en: {
+      title: "Authentication failed (HTTP 401)",
+      detail: "Device credentials or signature were rejected, or local clock drifted.",
+      recoveryHint: "Run Health Doctor to verify clock offset and device enrollment."
+    }
+  },
+  http_403: {
+    category: "security",
+    zh: {
+      title: "\u6743\u9650\u4E0D\u8DB3\u6216\u8BBF\u95EE\u53D7\u9650 (HTTP 403)",
+      detail: "\u5F53\u524D\u8D26\u53F7\u6216\u8BBE\u5907\u65E0\u6743\u6267\u884C\u6B64\u64CD\u4F5C\u3002",
+      recoveryHint: "\u8BF7\u786E\u8BA4\u6210\u5458\u89D2\u8272\u6743\u9650\u6216\u8BBE\u5907\u672A\u88AB\u7BA1\u7406\u5458\u505C\u7528\u3002"
+    },
+    en: {
+      title: "Access forbidden (HTTP 403)",
+      detail: "This account or device does not have permission for the requested action.",
+      recoveryHint: "Verify your member role or device status with the family admin."
+    }
+  },
+  http_404: {
+    category: "network",
+    zh: {
+      title: "\u4E91\u7AEF\u63A5\u53E3\u6216\u8D44\u6E90\u4E0D\u5B58\u5728 (HTTP 404)",
+      detail: "\u6240\u8BF7\u6C42\u7684\u4E91\u7AEF\u63A5\u53E3\u5730\u5740\u672A\u627E\u5230\uFF0C\u53EF\u80FD\u670D\u52A1\u7AEF\u5C1A\u672A\u5347\u7EA7\u3002",
+      recoveryHint: "\u8BF7\u68C0\u67E5 Hub \u5730\u5740\u914D\u7F6E\uFF0C\u5E76\u786E\u8BA4\u4E91\u7AEF Worker \u5DF2\u90E8\u7F72\u6700\u65B0\u7248\u672C\u3002"
+    },
+    en: {
+      title: "Endpoint or resource not found (HTTP 404)",
+      detail: "The requested Hub endpoint was not found; the server may need an upgrade.",
+      recoveryHint: "Verify your Hub URL and confirm the Worker is deployed with the latest version."
+    }
+  },
+  http_409: {
+    category: "governance",
+    zh: {
+      title: "\u64CD\u4F5C\u72B6\u6001\u51B2\u7A81 (HTTP 409)",
+      detail: "\u8BE5\u8D44\u6E90\u72B6\u6001\u5DF2\u88AB\u5176\u4ED6\u64CD\u4F5C\u66F4\u65B0\u3002",
+      recoveryHint: "\u8BF7\u5237\u65B0\u9875\u9762\u540E\u91CD\u65B0\u5C1D\u8BD5\u3002"
+    },
+    en: {
+      title: "State conflict (HTTP 409)",
+      detail: "The target resource was modified concurrently.",
+      recoveryHint: "Refresh and retry your action."
+    }
+  },
+  http_413: {
+    category: "network",
+    zh: {
+      title: "\u5355\u6B21\u4E0A\u4F20\u6570\u636E\u5305\u8D85\u9650 (HTTP 413)",
+      detail: "\u8BF7\u6C42\u4F53\u8D85\u8FC7\u4E86\u5B89\u5168\u5B57\u8282\u4E0A\u9650\u3002",
+      recoveryHint: "\u7CFB\u7EDF\u5DF2\u542F\u7528\u81EA\u52A8\u5206\u7247\u7EED\u4F20\uFF0C\u7A0D\u540E\u5C06\u81EA\u52A8\u62C6\u5305\u5B8C\u6210\u540C\u6B65\u3002"
+    },
+    en: {
+      title: "Payload too large (HTTP 413)",
+      detail: "The request body exceeded the maximum allowed size.",
+      recoveryHint: "Automatic chunked sync will split and drain pending events on the next cycle."
+    }
+  },
+  http_429: {
+    category: "network",
+    zh: {
+      title: "\u4E91\u7AEF\u9650\u6D41\u4FDD\u62A4 (HTTP 429)",
+      detail: "\u8BF7\u6C42\u8FC7\u4E8E\u9891\u7E41\uFF0C\u4E91\u7AEF\u5DF2\u6682\u65F6\u9650\u901F\u3002",
+      recoveryHint: "\u65E0\u9700\u624B\u52A8\u64CD\u4F5C\uFF0C\u540E\u53F0\u540C\u6B65\u4F1A\u5728\u51B7\u5374\u540E\u81EA\u52A8\u91CD\u8BD5\u3002"
+    },
+    en: {
+      title: "Too many requests (HTTP 429)",
+      detail: "The Hub rate limiter temporarily throttled requests.",
+      recoveryHint: "Background sync will retry automatically after backoff."
+    }
+  },
+  http_500: {
+    category: "network",
+    zh: {
+      title: "\u4E91\u7AEF\u670D\u52A1\u5185\u90E8\u9519\u8BEF (HTTP 500)",
+      detail: "\u5BB6\u5EAD\u7EC4\u4E91\u7AEF\u4E2D\u5FC3\u5904\u7406\u8BF7\u6C42\u65F6\u53D1\u751F\u5F02\u5E38\u3002",
+      recoveryHint: "\u672C\u5730\u914D\u989D\u62A4\u680F\u4E0D\u53D7\u5F71\u54CD\uFF1B\u8BF7\u7A0D\u540E\u91CD\u8BD5\u6216\u67E5\u770B\u4E91\u7AEF Worker \u65E5\u5FD7\u3002"
+    },
+    en: {
+      title: "Family Hub internal error (HTTP 500)",
+      detail: "The Family Hub encountered an internal error while handling the request.",
+      recoveryHint: "Local guardrails remain active; retry shortly or inspect Worker logs."
+    }
+  },
+  http_502: {
+    category: "network",
+    zh: {
+      title: "\u4E91\u7AEF\u7F51\u5173\u6682\u4E0D\u53EF\u7528 (HTTP 502)",
+      detail: "\u4E0A\u6E38\u7F51\u7EDC\u6216\u4EE3\u7406\u94FE\u8DEF\u8FD4\u56DE\u4E86\u65E0\u6548\u7F51\u5173\u54CD\u5E94\u3002",
+      recoveryHint: "\u8BF7\u68C0\u67E5\u7F51\u7EDC/\u4EE3\u7406\u5E76\u7A0D\u540E\u91CD\u8BD5\u3002"
+    },
+    en: {
+      title: "Bad gateway (HTTP 502)",
+      detail: "An upstream proxy or edge gateway returned an invalid response.",
+      recoveryHint: "Check your network or proxy and retry shortly."
+    }
+  },
+  http_503: {
+    category: "network",
+    zh: {
+      title: "\u4E91\u7AEF\u670D\u52A1\u6682\u65F6\u7EF4\u62A4\u4E2D (HTTP 503)",
+      detail: "\u5BB6\u5EAD\u7EC4\u4E2D\u5FC3\u6682\u65F6\u8FC7\u8F7D\u6216\u6B63\u5728\u90E8\u7F72\u66F4\u65B0\u3002",
+      recoveryHint: "\u672C\u5730\u62A4\u680F\u4ECD\u6B63\u5E38\u5DE5\u4F5C\uFF0C\u7A0D\u540E\u5C06\u81EA\u52A8\u6062\u590D\u540C\u6B65\u3002"
+    },
+    en: {
+      title: "Service temporarily unavailable (HTTP 503)",
+      detail: "The Family Hub is temporarily overloaded or deploying an update.",
+      recoveryHint: "Local protection continues; sync will recover automatically."
+    }
+  },
+  http_504: {
+    category: "network",
+    zh: {
+      title: "\u4E91\u7AEF\u8BF7\u6C42\u8D85\u65F6 (HTTP 504)",
+      detail: "\u7B49\u5F85\u4E91\u7AEF\u4E2D\u5FC3\u54CD\u5E94\u8D85\u65F6\u3002",
+      recoveryHint: "\u8BF7\u68C0\u67E5\u7F51\u7EDC\u5EF6\u8FDF\u6216\u4EE3\u7406\u8282\u70B9\u72B6\u6001\u540E\u91CD\u8BD5\u3002"
+    },
+    en: {
+      title: "Gateway timeout (HTTP 504)",
+      detail: "Timed out waiting for a response from the Family Hub.",
+      recoveryHint: "Check network latency or switch proxy node, then retry."
+    }
+  }
+});
+var LIST_KNOWN_ERROR_CODES = Object.freeze(Object.keys(ERROR_CODE_DICTIONARY));
+
+// ../core/dist/diagnostics.js
+import fs14 from "node:fs";
+import path13 from "node:path";
 
 // ../core/src/bucket-labels.ts
 var KNOWN_BUCKETS = {
@@ -10185,8 +13159,8 @@ var KNOWN_BUCKETS = {
     shortEn: "Experimental 5h",
     windowZh: "5\u5C0F\u65F6\u9650\u989D",
     windowEn: "5-Hour Limit",
-    modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
-    modelsEn: "Argon & frontier experimental models"
+    modelsZh: "Gemini 4 Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    modelsEn: "Gemini 4 Argon & frontier experimental models"
   },
   "argon-weekly": {
     bucketId: "argon-weekly",
@@ -10198,10 +13172,26 @@ var KNOWN_BUCKETS = {
     shortEn: "Experimental Weekly",
     windowZh: "\u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
     windowEn: "Weekly Limit (7d Rolling)",
-    modelsZh: "Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
-    modelsEn: "Argon & frontier experimental models"
+    modelsZh: "Gemini 4 Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    modelsEn: "Gemini 4 Argon & frontier experimental models"
   }
 };
+var UNIFIED_ARGON_BUCKET_LABELS2 = Object.freeze({
+  zh: {
+    groupName: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B",
+    shortGroup: "\u5B9E\u9A8C\u6A21\u578B",
+    fiveHourTitle: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 5\u5C0F\u65F6\u9650\u989D",
+    weeklyTitle: "\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B \xB7 \u5468\u9650\u989D\uFF087\u5929\u6EDA\u52A8\uFF09",
+    models: "Gemini 4 Argon \u7B49\u524D\u6CBF\u5B9E\u9A8C\u6A21\u578B"
+  },
+  en: {
+    groupName: "Frontier Experimental",
+    shortGroup: "Experimental",
+    fiveHourTitle: "Frontier Experimental \xB7 5-Hour Limit",
+    weeklyTitle: "Frontier Experimental \xB7 Weekly Limit (7d Rolling)",
+    models: "Gemini 4 Argon & frontier experimental models"
+  }
+});
 var WINDOW_LABELS = {
   "5h": {
     fullZh: "5\u5C0F\u65F6\u9650\u989D",
@@ -10248,11 +13238,11 @@ function formatSlugTokens(slug) {
   }).join(" ");
 }
 function detectBucketGroup(normalized) {
-  if (normalized.includes("gemini")) {
-    return "gemini";
-  }
   if (normalized.includes("argon")) {
     return "argon";
+  }
+  if (normalized.includes("gemini")) {
+    return "gemini";
   }
   if (/^(?:3p|claude|gpt|openai|anthropic)(?:$|[._-])/.test(normalized)) {
     return "3p";
@@ -10433,7 +13423,7 @@ function formatExactResetTime(resetAtMs, nowMs, locale, timeZone) {
   if (dayDiff === 1) return `\u6B21\u65E5 ${clock}`;
   return `${target.month}\u6708${target.day}\u65E5 ${clock}`;
 }
-function formatDualResetTime(resetAtMs, nowMs, locale, timeZone) {
+function formatDualResetTime2(resetAtMs, nowMs, locale, timeZone) {
   const isEn = locale === "en";
   if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
     const label = isEn ? "Untouched (full)" : "\u6EE1\u989D\u672A\u4F7F\u7528";
@@ -10489,6 +13479,140 @@ function formatDualResetTime(resetAtMs, nowMs, locale, timeZone) {
 }
 
 // ../core/src/pricing-catalog.ts
+import fs16 from "node:fs";
+import path15 from "node:path";
+
+// ../core/src/win32-fs-safe.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import fs15 from "node:fs";
+import fsp2 from "node:fs/promises";
+import path14 from "node:path";
+var WIN32_FS_RETRY_DELAYS_MS2 = [15, 30, 60, 120];
+var TRANSIENT_FS_CODES2 = /* @__PURE__ */ new Set([
+  "EPERM",
+  "EBUSY",
+  "EACCES",
+  "ENOTEMPTY",
+  "EMFILE"
+]);
+function isTransientWindowsFsError2(err) {
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  const code = err.code;
+  return typeof code === "string" && TRANSIENT_FS_CODES2.has(code);
+}
+var sharedSleepBuffer2 = new Int32Array(new SharedArrayBuffer(4));
+function sleepSync2(ms) {
+  if (ms <= 0) {
+    return;
+  }
+  Atomics.wait(sharedSleepBuffer2, 0, 0, ms);
+}
+function withWindowsFsRetrySync2(operation, delaysMs = WIN32_FS_RETRY_DELAYS_MS2) {
+  let lastErr;
+  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
+    try {
+      return operation();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientWindowsFsError2(err) || attempt === delaysMs.length) {
+        throw err;
+      }
+      sleepSync2(delaysMs[attempt]);
+    }
+  }
+  throw lastErr;
+}
+function ensureDirSync2(dirPath) {
+  if (fs15.existsSync(dirPath)) {
+    return;
+  }
+  withWindowsFsRetrySync2(() => {
+    fs15.mkdirSync(dirPath, { recursive: true });
+  });
+}
+function atomicWriteFileSync2(targetPath, content) {
+  const resolvedTarget = path14.resolve(targetPath);
+  const parentDir = path14.dirname(resolvedTarget);
+  ensureDirSync2(parentDir);
+  const randHex = randomBytes2(6).toString("hex");
+  const tempPath = path14.join(
+    parentDir,
+    `.${path14.basename(resolvedTarget)}.tmp-${process.pid}-${randHex}`
+  );
+  try {
+    const fd = withWindowsFsRetrySync2(
+      () => fs15.openSync(tempPath, fs15.constants.O_CREAT | fs15.constants.O_EXCL | fs15.constants.O_WRONLY, 384)
+    );
+    try {
+      if (typeof content === "string") {
+        fs15.writeFileSync(fd, content, { encoding: "utf8" });
+      } else {
+        fs15.writeFileSync(fd, content);
+      }
+      fs15.fsyncSync(fd);
+    } finally {
+      fs15.closeSync(fd);
+    }
+    withWindowsFsRetrySync2(() => {
+      fs15.renameSync(tempPath, resolvedTarget);
+    });
+  } catch (err) {
+    try {
+      if (fs15.existsSync(tempPath)) {
+        withWindowsFsRetrySync2(() => fs15.unlinkSync(tempPath));
+      }
+    } catch {
+    }
+    throw err;
+  }
+}
+function isPureAscii(str) {
+  for (let i = 0; i < str.length; i++) {
+    if (str.charCodeAt(i) > 127) {
+      return false;
+    }
+  }
+  return true;
+}
+function resolveSafeNodeExecutable(options) {
+  const env = options?.envOverride ?? process.env;
+  const currentExec = options?.execPathOverride ?? process.execPath;
+  const asciiCandidates = [];
+  if (currentExec && /node(?:\.exe)?$/i.test(path14.basename(currentExec)) && !/\.(?:cmd|bat)$/i.test(currentExec) && isPureAscii(currentExec)) {
+    asciiCandidates.push(currentExec);
+  }
+  const progFiles = env.ProgramFiles || "C:\\Program Files";
+  asciiCandidates.push(path14.join(progFiles, "nodejs", "node.exe"));
+  const progFilesX86 = env["ProgramFiles(x86)"];
+  if (progFilesX86) {
+    asciiCandidates.push(path14.join(progFilesX86, "nodejs", "node.exe"));
+  }
+  if (env.PATH) {
+    for (const dir of env.PATH.split(path14.delimiter)) {
+      const trimmed = dir.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const candidate = path14.join(trimmed, process.platform === "win32" ? "node.exe" : "node");
+      if (isPureAscii(candidate)) {
+        asciiCandidates.push(candidate);
+      }
+    }
+  }
+  for (const cand of asciiCandidates) {
+    if (!/\.(?:cmd|bat)$/i.test(cand) && fs15.existsSync(cand)) {
+      return cand;
+    }
+  }
+  if (currentExec && !/\.(?:cmd|bat)$/i.test(currentExec) && fs15.existsSync(currentExec)) {
+    return currentExec;
+  }
+  return process.platform === "win32" ? "node.exe" : "node";
+}
+
+// ../core/src/pricing-catalog.ts
 var MAX_SAFE_BIG2 = BigInt(Number.MAX_SAFE_INTEGER);
 function classifyModelBucketGroup2(rawModel) {
   const norm = (rawModel ?? "").trim().toLowerCase();
@@ -10510,58 +13634,118 @@ function defaultFiveHourBucketForGroup2(group) {
       return "3p-5h";
   }
 }
+function defaultWeeklyBucketForGroup2(group) {
+  switch (group) {
+    case "gemini":
+      return "gemini-weekly";
+    case "argon":
+      return "argon-weekly";
+    case "3p":
+      return "3p-weekly";
+  }
+}
+function resolveEffectiveContextWindow2(modelId, runtimeObservedMaxTokens) {
+  if (typeof runtimeObservedMaxTokens === "number" && Number.isFinite(runtimeObservedMaxTokens) && runtimeObservedMaxTokens >= 1024) {
+    const maxTokens2 = Math.trunc(runtimeObservedMaxTokens);
+    return {
+      maxTokens: maxTokens2,
+      source: "runtime",
+      bloatThresholdTokens: Math.min(2e5, Math.round(maxTokens2 * 0.75))
+    };
+  }
+  const clean = (modelId ?? "").trim().split("::").at(-1).split("/").at(-1).toLowerCase();
+  let maxTokens = 2e5;
+  let source = "default";
+  if (/^(?:gpt-6|gpt-5\.4|gpt-4\.1|gemini)(?=$|[-_.:])/.test(clean) || clean.includes("gemini")) {
+    maxTokens = 1e6;
+    source = "model_spec";
+  } else if (/^gpt-5(?=$|[-_.:])/.test(clean)) {
+    maxTokens = 4e5;
+    source = "model_spec";
+  } else if (/^(?:o3|o4|claude|glm-5|qwen3|kimi)(?=$|[-_.:])/.test(clean) || clean.includes("claude")) {
+    maxTokens = 2e5;
+    source = "model_spec";
+  } else if (/^(?:gpt-4o|deepseek|glm|qwen\d*|minimax)(?=$|[-_.:])/.test(clean)) {
+    maxTokens = 128e3;
+    source = "model_spec";
+  }
+  return {
+    maxTokens,
+    source,
+    bloatThresholdTokens: Math.min(2e5, Math.round(maxTokens * 0.75))
+  };
+}
 
 // ../core/src/quota-engine.ts
 var PPM_SCALE2 = 1e6;
 var SEVEN_DAYS_MS2 = 7 * 24 * 60 * 60 * 1e3;
-var QUOTA_ALERT_TIERS = {
+var HARD_LOCK_CLOCK_GRACE_MS2 = 5 * 60 * 1e3;
+var QUOTA_TIER_THRESHOLDS2 = Object.freeze({
+  L1_MAX_EXCLUSIVE: 50,
+  L2_MIN: 50,
+  L3_MIN: 70,
+  L4_MIN: 85,
+  L5_MIN: 95,
+  L6_MIN: 100
+});
+var QUOTA_ALERT_TIERS2 = {
   L1_ABUNDANT: {
     tier: "L1_ABUNDANT",
     levelNum: 1,
+    minUsedPct: 0,
+    maxUsedPct: 49,
     colorHex: "#10B981",
     bgTint: "rgba(16, 185, 129, 0.14)",
     emoji: "\u{1F7E2}",
     labelZh: "\u5145\u88D5",
-    labelEn: "Abundant",
+    labelEn: "Plenty",
     shortHintZh: "\u989D\u5EA6\u5145\u88D5\uFF0C\u653E\u5FC3\u4F7F\u7528",
     shortHintEn: "Plenty of quota available"
   },
   L2_STEADY: {
     tier: "L2_STEADY",
     levelNum: 2,
+    minUsedPct: 50,
+    maxUsedPct: 69,
     colorHex: "#0EA5E9",
     bgTint: "rgba(14, 165, 233, 0.14)",
     emoji: "\u{1F535}",
-    labelZh: "\u5E73\u7A33",
-    labelEn: "Steady",
-    shortHintZh: "\u8282\u594F\u5E73\u7A33\uFF0C\u6B63\u5E38\u63A8\u8FDB",
-    shortHintEn: "Steady healthy pace"
+    labelZh: "\u6B63\u5E38",
+    labelEn: "Normal",
+    shortHintZh: "\u8282\u594F\u6B63\u5E38\uFF0C\u5E73\u7A33\u63A8\u8FDB",
+    shortHintEn: "Normal healthy pace"
   },
   L3_NOTICE: {
     tier: "L3_NOTICE",
     levelNum: 3,
+    minUsedPct: 70,
+    maxUsedPct: 84,
     colorHex: "#EAB308",
     bgTint: "rgba(234, 179, 8, 0.16)",
     emoji: "\u{1F7E1}",
-    labelZh: "\u7559\u610F",
+    labelZh: "\u6CE8\u610F",
     labelEn: "Notice",
-    shortHintZh: "\u5DF2\u8FC7\u534A\u7A0B\uFF0C\u7559\u610F\u957F\u4EFB\u52A1\u4E0E\u5E76\u53D1",
-    shortHintEn: "Past midpoint; watch concurrency"
+    shortHintZh: "\u5DF2\u7528\u8FC7\u4E03\u6210\uFF0C\u6CE8\u610F\u957F\u4EFB\u52A1\u4E0E\u5E76\u53D1",
+    shortHintEn: "Over 70% used; watch concurrency"
   },
   L4_WARNING: {
     tier: "L4_WARNING",
     levelNum: 4,
+    minUsedPct: 85,
+    maxUsedPct: 94,
     colorHex: "#F97316",
     bgTint: "rgba(249, 115, 22, 0.16)",
     emoji: "\u{1F7E0}",
-    labelZh: "\u8B66\u6212",
+    labelZh: "\u9884\u8B66",
     labelEn: "Warning",
-    shortHintZh: "\u8FDB\u5165\u8B66\u6212\u533A\uFF0C\u5EFA\u8BAE\u9519\u5CF0\u6216\u7CBE\u7B80\u8C03\u7528",
+    shortHintZh: "\u8FDB\u5165\u9884\u8B66\u533A\uFF0C\u5EFA\u8BAE\u9519\u5CF0\u6216\u7CBE\u7B80\u8C03\u7528",
     shortHintEn: "Approaching limit; pace carefully"
   },
   L5_CRITICAL: {
     tier: "L5_CRITICAL",
     levelNum: 5,
+    minUsedPct: 95,
+    maxUsedPct: 99,
     colorHex: "#EF4444",
     bgTint: "rgba(239, 68, 68, 0.18)",
     emoji: "\u{1F534}",
@@ -10573,28 +13757,58 @@ var QUOTA_ALERT_TIERS = {
   L6_LOCKED: {
     tier: "L6_LOCKED",
     levelNum: 6,
+    minUsedPct: 100,
+    maxUsedPct: null,
     colorHex: "#BE123C",
     bgTint: "rgba(190, 18, 60, 0.22)",
     emoji: "\u{1F7E3}",
-    labelZh: "\u89E6\u9876\u9501\u5B9A",
+    labelZh: "\u5DF2\u9501\u5B9A",
     labelEn: "Locked",
     shortHintZh: "\u5DF2\u8FBE\u9650\u989D\uFF0C\u53EF\u7533\u8BF7\u5BB6\u5EAD\u6295\u7968\u4E34\u65F6\u63D0\u989D",
     shortHintEn: "Limit reached; request family override vote"
   }
 };
-function classifyQuotaAlertTier(params) {
-  if (params.hardLocked) {
-    return QUOTA_ALERT_TIERS.L6_LOCKED;
-  }
+var QUOTA_TIER_SPEC2 = Object.freeze({
+  version: "0.4.0",
+  thresholds: QUOTA_TIER_THRESHOLDS2,
+  creditHardLockRemainingPpm: 1e4,
+  orderedTiers: Object.freeze([
+    QUOTA_ALERT_TIERS2.L1_ABUNDANT,
+    QUOTA_ALERT_TIERS2.L2_STEADY,
+    QUOTA_ALERT_TIERS2.L3_NOTICE,
+    QUOTA_ALERT_TIERS2.L4_WARNING,
+    QUOTA_ALERT_TIERS2.L5_CRITICAL,
+    QUOTA_ALERT_TIERS2.L6_LOCKED
+  ]),
+  byId: QUOTA_ALERT_TIERS2
+});
+function formatQuotaTierLabel(tierId, locale = "zh-CN") {
+  const info = QUOTA_ALERT_TIERS2[tierId];
+  return locale === "en" ? info.labelEn : info.labelZh;
+}
+function classifyQuotaAlertTier2(params) {
   const memberUsedPct = typeof params.utilizationPpm === "number" && Number.isFinite(params.utilizationPpm) ? Math.max(0, params.utilizationPpm / 1e4) : 0;
   const poolUsedPct = typeof params.officialRemainingPpm === "number" && Number.isFinite(params.officialRemainingPpm) ? Math.max(0, (PPM_SCALE2 - params.officialRemainingPpm) / 1e4) : 0;
   const effectiveUsedPct = Math.max(memberUsedPct, poolUsedPct);
-  if (effectiveUsedPct >= 100) return QUOTA_ALERT_TIERS.L6_LOCKED;
-  if (effectiveUsedPct >= 81) return QUOTA_ALERT_TIERS.L5_CRITICAL;
-  if (effectiveUsedPct >= 66) return QUOTA_ALERT_TIERS.L4_WARNING;
-  if (effectiveUsedPct >= 46) return QUOTA_ALERT_TIERS.L3_NOTICE;
-  if (effectiveUsedPct >= 21) return QUOTA_ALERT_TIERS.L2_STEADY;
-  return QUOTA_ALERT_TIERS.L1_ABUNDANT;
+  const creditHardLockActive = Boolean(params.promptCreditsUnexpectedDrop) || typeof params.officialRemainingPpm === "number" && Number.isFinite(params.officialRemainingPpm) && params.officialRemainingPpm <= 1e4;
+  let base;
+  if (params.hardLocked || effectiveUsedPct >= QUOTA_TIER_THRESHOLDS2.L6_MIN) {
+    base = QUOTA_ALERT_TIERS2.L6_LOCKED;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS2.L5_MIN) {
+    base = QUOTA_ALERT_TIERS2.L5_CRITICAL;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS2.L4_MIN) {
+    base = QUOTA_ALERT_TIERS2.L4_WARNING;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS2.L3_MIN) {
+    base = QUOTA_ALERT_TIERS2.L3_NOTICE;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS2.L2_MIN) {
+    base = QUOTA_ALERT_TIERS2.L2_STEADY;
+  } else {
+    base = QUOTA_ALERT_TIERS2.L1_ABUNDANT;
+  }
+  return {
+    ...base,
+    creditHardLockActive
+  };
 }
 function sanitizeBucketId2(rawId) {
   return rawId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 48);
@@ -10643,10 +13857,57 @@ function normalizeOfficialQuotaBuckets2(raw, nowMs = Date.now()) {
   }
   return results;
 }
+function computeBindingBucketAndFallbackHint2(buckets, nowMs = Date.now()) {
+  const active = buckets.filter(
+    (b) => !isFlowBucket2(b.bucketId) && !(b.resetAtMs !== null && b.resetAtMs + HARD_LOCK_CLOCK_GRACE_MS2 < nowMs && b.remainingPpm > 1e4)
+  );
+  if (active.length === 0) {
+    return { bindingBucketId: null, geminiFallbackHint: null };
+  }
+  const sorted = [...active].sort((a, b) => {
+    if (a.remainingPpm !== b.remainingPpm) {
+      return a.remainingPpm - b.remainingPpm;
+    }
+    const aWeekly = a.window === "7d" || a.bucketId.includes("weekly") ? 0 : 1;
+    const bWeekly = b.window === "7d" || b.bucketId.includes("weekly") ? 0 : 1;
+    return aWeekly - bWeekly;
+  });
+  const bindingBucketId = sorted[0]?.bucketId ?? null;
+  const thirdPartyCandidates = active.filter(
+    (b) => b.bucketId.startsWith("3p")
+  );
+  const geminiCandidates = active.filter(
+    (b) => b.bucketId.startsWith("gemini")
+  );
+  let geminiFallbackHint = null;
+  if (thirdPartyCandidates.length > 0 && geminiCandidates.length > 0) {
+    const tightest3p = [...thirdPartyCandidates].sort(
+      (a, b) => a.remainingPpm - b.remainingPpm
+    )[0];
+    const tightestGemini = [...geminiCandidates].sort(
+      (a, b) => a.remainingPpm - b.remainingPpm
+    )[0];
+    const tpPct = Number((tightest3p.remainingPpm / 1e4).toFixed(1));
+    const gemPct = Number((tightestGemini.remainingPpm / 1e4).toFixed(1));
+    if (tpPct < 25 && gemPct >= 60) {
+      geminiFallbackHint = {
+        recommended: true,
+        thirdPartyBucketId: tightest3p.bucketId,
+        geminiBucketId: tightestGemini.bucketId,
+        thirdPartyRemainingPct: tpPct,
+        geminiRemainingPct: gemPct,
+        reasonZh: `Claude/GPT \u6C60\uFF08${tightest3p.bucketId}\uFF09\u4EC5\u5269 ${tpPct}%\uFF0C\u800C Gemini \u6C60\u4ECD\u4F59 ${gemPct}%\uFF0C\u53EF\u624B\u52A8\u5207\u81F3 Gemini \u6A21\u578B\u7EE7\u7EED\u5DE5\u4F5C\uFF08\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\uFF09\u3002`,
+        reasonEn: `Claude/GPT pool (${tightest3p.bucketId}) is low at ${tpPct}% while Gemini has ${gemPct}% left\u2014you may switch manually to a Gemini model (never auto-downgraded).`
+      };
+    }
+  }
+  return { bindingBucketId, geminiFallbackHint };
+}
 function computeEffectiveMemberBudget(params) {
   const freezeFloor = params.elasticFreezeFloorPpm ?? 2e5;
   const approvedExtra = Math.max(0, params.approvedExtraPpm ?? 0);
-  const elasticFrozen = params.poolOfficialRemainingPpm !== null && params.poolOfficialRemainingPpm < freezeFloor;
+  const localFrozen = params.poolOfficialRemainingPpm !== null && params.poolOfficialRemainingPpm < freezeFloor;
+  const elasticFrozen = Boolean(params.serverElasticFrozen) || localFrozen;
   let baseCeiling;
   if (params.allocatedPpm <= 0) {
     baseCeiling = 0;
@@ -10666,105 +13927,233 @@ function computeEffectiveMemberBudget(params) {
   };
 }
 var HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
+function isWithinQuietHours(quietHours, nowMs) {
+  if (!quietHours?.enabled) return false;
+  const hour = new Date(nowMs).getHours();
+  if (quietHours.startHour === quietHours.endHour) return true;
+  if (quietHours.startHour < quietHours.endHour) {
+    return hour >= quietHours.startHour && hour < quietHours.endHour;
+  }
+  return hour >= quietHours.startHour || hour < quietHours.endHour;
+}
 function selectTargetBucketsForModel(state, modelName) {
   const group = classifyModelBucketGroup2(modelName);
   const preferred5hId = defaultFiveHourBucketForGroup2(group);
-  const preferredWeeklyId = group === "gemini" ? "gemini-weekly" : "3p-weekly";
+  const preferredWeeklyId = defaultWeeklyBucketForGroup2(group);
   const fiveHourBucket = state.buckets.find((b) => b.bucketId === preferred5hId) ?? state.buckets.find(
     (b) => b.bucketId.startsWith(group) && b.window === "5h"
   ) ?? (group === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : void 0);
-  const weeklyBucket = state.buckets.find(
-    (b) => b.bucketId === preferredWeeklyId
-  );
+  const weeklyBucket = state.buckets.find((b) => b.bucketId === preferredWeeklyId) ?? state.buckets.find(
+    (b) => b.bucketId.startsWith(group) && (b.window === "7d" || b.bucketId.includes("weekly"))
+  ) ?? (group === "argon" ? state.buckets.find((b) => b.bucketId === "3p-weekly") : void 0);
   const targetBucketId = fiveHourBucket?.bucketId ?? preferred5hId;
-  const memberBudget = state.myBucketBudgets.find(
+  const weeklyBucketId = weeklyBucket?.bucketId ?? preferredWeeklyId;
+  const fiveHourMemberBudget = state.myBucketBudgets.find(
     (mb) => mb.bucketId === targetBucketId
   );
-  return { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId };
+  const weeklyMemberBudget = state.myBucketBudgets.find(
+    (mb) => mb.bucketId === weeklyBucketId
+  );
+  return {
+    fiveHourBucket,
+    weeklyBucket,
+    fiveHourMemberBudget,
+    weeklyMemberBudget,
+    targetBucketId,
+    weeklyBucketId
+  };
+}
+function isBucketStillEnforceable(bucket, snapshotUpdatedAtMs, nowMs) {
+  if (!bucket) return false;
+  if (bucket.resetAtMs === null) return true;
+  if (bucket.resetAtMs > nowMs) return true;
+  if (bucket.remainingPpm <= 1e4) {
+    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 1e4;
+    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS2;
+    return !(rpcConfirmedAfterReset && pastGrace);
+  }
+  return false;
 }
 function evaluateTurnGuardrail(params) {
   const { state, invocationNum } = params;
   const nowMs = params.nowMs ?? Date.now();
+  const snapshotQuotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
   if (state.mode === "personal_bypass") {
     return {
       action: "allow_silent_bypass",
       reasonCode: "PERSONAL_BYPASS",
-      alertTier: QUOTA_ALERT_TIERS.L1_ABUNDANT,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L1_ABUNDANT, creditHardLockActive: false },
       targetBucketId: "none",
+      bindingBucketId: "none",
+      creditHardLockActive: false,
       utilizationPpm: 0,
       officialRemainingPpm: null,
       resetAtMs: null,
       peerCollisionLeases: [],
       contextBloatWarning: false,
+      geminiFallbackHint: null,
       shouldInjectEconomySteering: false,
       userMessage: null
     };
   }
-  const { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId } = selectTargetBucketsForModel(state, params.modelName);
+  const {
+    fiveHourBucket,
+    weeklyBucket,
+    fiveHourMemberBudget,
+    weeklyMemberBudget,
+    targetBucketId,
+    weeklyBucketId
+  } = selectTargetBucketsForModel(state, params.modelName);
   const locale = state.locale === "en" ? "en" : "zh-CN";
   const isEn = locale === "en";
-  const targetLabel = formatBucketTitle2(targetBucketId, locale, "full");
-  const activeFiveHour = fiveHourBucket && !(fiveHourBucket.resetAtMs !== null && fiveHourBucket.resetAtMs <= nowMs) ? fiveHourBucket : void 0;
-  const activeWeekly = weeklyBucket && !(weeklyBucket.resetAtMs !== null && weeklyBucket.resetAtMs <= nowMs) ? weeklyBucket : void 0;
-  const officialRemainingPpm = activeFiveHour?.remainingPpm ?? null;
-  const resetAtMs = activeFiveHour?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null;
-  const peerCollisionLeases = state.peerActiveLeases.filter(
-    (l) => l.bucketId === targetBucketId && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
+  const activeFiveHour = isBucketStillEnforceable(
+    fiveHourBucket,
+    snapshotQuotaTs,
+    nowMs
+  ) ? fiveHourBucket : void 0;
+  const activeWeekly = isBucketStillEnforceable(
+    weeklyBucket,
+    snapshotQuotaTs,
+    nowMs
+  ) ? weeklyBucket : void 0;
+  const { geminiFallbackHint } = computeBindingBucketAndFallbackHint2(
+    state.buckets,
+    nowMs
   );
-  const contextBloatWarning = (state.activeLocalContextTokens ?? 0) > 15e4 && (state.activeLocalCacheHitRatio ?? 1) < 0.5;
+  const peerCollisionLeases = state.peerActiveLeases.filter(
+    (l) => !l.isOwnOtherDevice && (l.bucketId === targetBucketId || l.bucketId === weeklyBucketId) && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
+  );
+  const ctxWindow = resolveEffectiveContextWindow2(params.modelName);
+  const contextBloatWarning = (state.activeLocalContextTokens ?? 0) > ctxWindow.bloatThresholdTokens && (state.activeLocalCacheHitRatio ?? 1) < 0.5;
   const shouldInjectEconomySteering = false;
   if (state.mode === "restricted_family") {
     return {
       action: "block_terminate",
       reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: false },
       targetBucketId,
+      bindingBucketId: targetBucketId,
+      creditHardLockActive: false,
       utilizationPpm: PPM_SCALE2,
-      officialRemainingPpm,
-      resetAtMs,
+      officialRemainingPpm: activeFiveHour?.remainingPpm ?? null,
+      resetAtMs: activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? null,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn ? "\u{1F7E3} [Family Quota Guard \xB7 0-Token Block] This shared family account does not have Antigravity access enabled (0 PPM). Use the compliant switch guide in the side panel to switch to your personal account (instant zero-network bypass), or ask your family owner to enable access." : "\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u767B\u5F55\u7684\u5BB6\u5EAD\u7EC4\u8D26\u53F7\u672A\u5F00\u901A Antigravity \u5171\u4EAB\u4F7F\u7528\u6743\u9650\uFF080 PPM\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4F7F\u7528\u5408\u89C4\u5207\u53F7\u5411\u5BFC\u5207\u6362\u81F3\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF08\u5207\u6362\u540E 0 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u4E3B\u53F7\u5F00\u901A\u6743\u9650\u3002"
+    };
+  }
+  if (state.zeroCreditBurnEnabled && state.promptCreditsUnexpectedDrop) {
+    const label = formatBucketTitle2(targetBucketId, locale, "full");
+    return {
+      action: "block_terminate",
+      reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: true },
+      targetBucketId,
+      bindingBucketId: targetBucketId,
+      creditHardLockActive: true,
+      utilizationPpm: PPM_SCALE2,
+      officialRemainingPpm: activeFiveHour?.remainingPpm ?? null,
+      resetAtMs: activeFiveHour?.resetAtMs ?? activeWeekly?.resetAtMs ?? null,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E3} [Paid Prompt Credits Drop Lock \xB7 0-Token Block] Detected an unexpected drop in shared Prompt Credits while using ${label}. Protection hard lock engaged immediately\u2014verify AI Credit Overages is set to 'Never' before resuming.` : `\u{1F7E3} [\u4ED8\u8D39 AI Credits \u975E\u9884\u671F\u6263\u51CF\u786C\u9501 \xB7 0-Token \u62E6\u622A] \u68C0\u6D4B\u5230\u5171\u4EAB Prompt Credits \u4F59\u989D\u53D1\u751F\u975E\u9884\u671F\u4E0B\u8DCC\uFF08${label}\uFF09\uFF01\u5DF2\u7ACB\u5373\u89E6\u53D1\u6700\u9AD8\u4F18\u786C\u9501\u9632\u6B62\u7EE7\u7EED\u6263\u8D39\uFF0C\u8BF7\u68C0\u67E5 Antigravity \u7684 AI Credit Overages \u662F\u5426\u8BBE\u4E3A Never \u540E\u518D\u6062\u590D\u3002`
     };
   }
   const fiveHourExhausted = activeFiveHour !== void 0 && activeFiveHour.remainingPpm <= 1e4;
   const weeklyExhausted = activeWeekly !== void 0 && activeWeekly.remainingPpm <= 1e4;
   if (state.zeroCreditBurnEnabled && (fiveHourExhausted || weeklyExhausted)) {
-    const exhaustedId = fiveHourExhausted ? activeFiveHour.bucketId : activeWeekly.bucketId;
+    const exhaustedBucket = weeklyExhausted ? activeWeekly : activeFiveHour;
+    const exhaustedId = exhaustedBucket.bucketId;
     const exhaustedLabel = formatBucketTitle2(exhaustedId, locale, "full");
     return {
       action: "block_terminate",
       reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: true },
       targetBucketId: exhaustedId,
+      bindingBucketId: exhaustedId,
+      creditHardLockActive: true,
       utilizationPpm: PPM_SCALE2,
-      officialRemainingPpm: fiveHourExhausted ? activeFiveHour.remainingPpm : activeWeekly.remainingPpm,
-      resetAtMs: fiveHourExhausted ? activeFiveHour.resetAtMs : activeWeekly.resetAtMs,
+      officialRemainingPpm: exhaustedBucket.remainingPpm,
+      resetAtMs: exhaustedBucket.resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn ? `\u{1F7E3} [Antigravity Free-Pool Guard \xB7 0-Token Block] ${exhaustedLabel} has less than 1% remaining. Protection lock is engaged to prevent unintended extra credit burn. Wait for automatic reset or request a temporary override vote in the side panel.` : `\u{1F7E3} [Antigravity \u514D\u8D39\u6C60\u89C1\u5E95\u4FDD\u62A4 \xB7 0-Token \u62E6\u622A] \u68C0\u6D4B\u5230 Antigravity \u914D\u989D\u6C60\uFF08${exhaustedLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u4FDD\u62A4\u9501\u9632\u6B62\u4EA7\u751F\u989D\u5916\u8D85\u989D\u6263\u8D39\uFF01\u8BF7\u7B49\u5F85\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\uFF0C\u6216\u5728\u53F3\u4FA7\u9762\u677F\u53D1\u8D77\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\u6295\u7968\u3002`
     };
   }
-  let utilizationPpm = officialRemainingPpm !== null ? PPM_SCALE2 - officialRemainingPpm : 0;
-  let hardBlockEnabled = true;
-  if (memberBudget && memberBudget.windowResetAtMs > nowMs) {
-    const eff = computeEffectiveMemberBudget({
-      allocatedPpm: memberBudget.allocatedPpm,
-      burstMaxPpm: memberBudget.burstMaxPpm,
-      approvedExtraPpm: memberBudget.approvedExtraPpm,
-      myUsedPpm: memberBudget.myUsedPpm,
-      poolOfficialRemainingPpm: memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm
+  const inFlightReserve = Math.max(0, state.inFlightReservedPpm ?? 0);
+  const fiveHourOfficialUtil = activeFiveHour !== void 0 ? PPM_SCALE2 - activeFiveHour.remainingPpm : 0;
+  const weeklyOfficialUtil = activeWeekly !== void 0 ? PPM_SCALE2 - activeWeekly.remainingPpm : 0;
+  let fiveHourUtil = fiveHourOfficialUtil;
+  let weeklyUtil = weeklyOfficialUtil;
+  let fiveHourHardBlock = true;
+  let weeklyHardBlock = true;
+  if (fiveHourMemberBudget && fiveHourMemberBudget.windowResetAtMs > nowMs) {
+    const eff5h = computeEffectiveMemberBudget({
+      allocatedPpm: fiveHourMemberBudget.allocatedPpm,
+      burstMaxPpm: fiveHourMemberBudget.burstMaxPpm,
+      approvedExtraPpm: fiveHourMemberBudget.approvedExtraPpm,
+      myUsedPpm: fiveHourMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: fiveHourMemberBudget.poolOfficialRemainingPpm ?? activeFiveHour?.remainingPpm ?? null,
+      elasticFreezeFloorPpm: fiveHourMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: fiveHourMemberBudget.elasticFrozen
     });
-    utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
-    hardBlockEnabled = memberBudget.hardBlockEnabled;
+    fiveHourUtil = Math.max(fiveHourUtil, eff5h.utilizationPpm);
+    fiveHourHardBlock = fiveHourMemberBudget.hardBlockEnabled;
   }
-  const alertTier = classifyQuotaAlertTier({
+  if (weeklyMemberBudget && weeklyMemberBudget.windowResetAtMs > nowMs) {
+    const effWk = computeEffectiveMemberBudget({
+      allocatedPpm: weeklyMemberBudget.allocatedPpm,
+      burstMaxPpm: weeklyMemberBudget.burstMaxPpm,
+      approvedExtraPpm: weeklyMemberBudget.approvedExtraPpm,
+      myUsedPpm: weeklyMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: weeklyMemberBudget.poolOfficialRemainingPpm ?? activeWeekly?.remainingPpm ?? null,
+      elasticFreezeFloorPpm: weeklyMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: weeklyMemberBudget.elasticFrozen
+    });
+    weeklyUtil = Math.max(weeklyUtil, effWk.utilizationPpm);
+    weeklyHardBlock = weeklyMemberBudget.hardBlockEnabled;
+  }
+  const weeklyIsBinding = weeklyUtil > fiveHourUtil && (activeWeekly !== void 0 || weeklyMemberBudget !== void 0);
+  const bindingBucketId = weeklyIsBinding ? weeklyBucketId : targetBucketId;
+  const bindingLabel = formatBucketTitle2(bindingBucketId, locale, "full");
+  const officialRemainingPpm = weeklyIsBinding ? activeWeekly?.remainingPpm ?? activeFiveHour?.remainingPpm ?? null : activeFiveHour?.remainingPpm ?? activeWeekly?.remainingPpm ?? null;
+  const resetAtMs = weeklyIsBinding ? activeWeekly?.resetAtMs ?? weeklyMemberBudget?.windowResetAtMs ?? activeFiveHour?.resetAtMs ?? null : activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? activeWeekly?.resetAtMs ?? null;
+  const utilizationPpm = Math.min(
+    2e6,
+    Math.max(fiveHourUtil, weeklyUtil) + inFlightReserve
+  );
+  const hardBlockEnabled = weeklyIsBinding ? weeklyHardBlock : fiveHourHardBlock;
+  const alertTier = classifyQuotaAlertTier2({
     utilizationPpm,
     officialRemainingPpm,
-    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm
+    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm,
+    promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop
   });
+  if (invocationNum === 0 && isWithinQuietHours(state.quietHours, nowMs) && state.quietHours && utilizationPpm >= state.quietHours.maxUtilizationPpm) {
+    const capPct = (state.quietHours.maxUtilizationPpm / 1e4).toFixed(0);
+    return {
+      action: "block_terminate",
+      reasonCode: "QUIET_HOURS_CAP_REACHED",
+      alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `\u{1F7E3} [Quiet-Hours Budget Cap \xB7 0-Token Block] ${bindingLabel} reached the configured quiet-hours limit (${capPct}%). Adjust quiet hours in settings or resume during normal hours.` : `\u{1F7E3} [\u591C\u95F4\u9759\u9ED8\u914D\u989D\u5E3D \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${bindingLabel} \u5DF2\u89E6\u8FBE\u5DF2\u914D\u7F6E\u7684\u591C\u95F4\u9759\u9ED8\u9884\u7B97\u4E0A\u9650\uFF08${capPct}%\uFF09\uFF0C\u907F\u514D\u65E0\u4EBA\u503C\u5B88\u4EFB\u52A1\u8017\u5C3D\u5171\u4EAB\u6C60\u3002\u53EF\u5728\u9762\u677F\u8C03\u6574\u591C\u95F4\u914D\u989D\u5E3D\u6216\u7B49\u5F85\u767D\u5929\u6062\u590D\u3002`
+    };
+  }
   const isHeavyIntent = invocationNum === 0 && typeof params.lastUserInput === "string" && HEAVY_INTENT_RE.test(params.lastUserInput);
   const effectiveRemainingPpm = Math.max(0, PPM_SCALE2 - utilizationPpm);
   if (isHeavyIntent && effectiveRemainingPpm < state.swarmPreflightMinRemainingPpm) {
@@ -10772,15 +14161,18 @@ function evaluateTurnGuardrail(params) {
     return {
       action: "block_terminate",
       reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
-      userMessage: isEn ? `\u{1F7E3} [Heavy-Task Preflight Alert \xB7 0-Token Block] ${targetLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.` : `\u{1F7E3} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u8B66\u9192 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u8D85\u989D\u3002\u8BF7\u53D1\u8D77\u5BB6\u5EAD\u6295\u7968\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\uFF0C\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
+      userMessage: isEn ? `\u{1F7E3} [Heavy-Task Preflight Alert \xB7 0-Token Block] ${bindingLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.` : `\u{1F7E3} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u8B66\u9192 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${bindingLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u8D85\u989D\u3002\u8BF7\u53D1\u8D77\u5BB6\u5EAD\u6295\u7968\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u63D0\u989D\uFF0C\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
     };
   }
   if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
@@ -10788,77 +14180,94 @@ function evaluateTurnGuardrail(params) {
       return {
         action: "block_terminate",
         reasonCode: "BUDGET_100_TURN_START",
-        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-        targetBucketId,
+        alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+        targetBucketId: bindingBucketId,
+        bindingBucketId,
+        creditHardLockActive: alertTier.creditHardLockActive,
         utilizationPpm,
         officialRemainingPpm,
         resetAtMs,
         peerCollisionLeases,
         contextBloatWarning,
+        geminiFallbackHint,
         shouldInjectEconomySteering: false,
-        userMessage: isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${targetLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u89E6\u9876\u9501\u5B9A \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\uFF1A\u2460 \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u5373\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B\u2461 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2462 \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
+        userMessage: isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${bindingLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u5DF2\u9501\u5B9A \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${bindingLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\uFF1A\u2460 \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u5373\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B\u2461 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2462 \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
       };
     }
     if (utilizationPpm >= state.runawayLoopHardCapPpm) {
       return {
         action: "block_terminate",
         reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
-        alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-        targetBucketId,
+        alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+        targetBucketId: bindingBucketId,
+        bindingBucketId,
+        creditHardLockActive: alertTier.creditHardLockActive,
         utilizationPpm,
         officialRemainingPpm,
         resetAtMs,
         peerCollisionLeases,
         contextBloatWarning,
+        geminiFallbackHint,
         shouldInjectEconomySteering: false,
-        userMessage: isEn ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${targetLabel} (${(utilizationPpm / 1e4).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${targetLabel} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
+        userMessage: isEn ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${bindingLabel} (${(utilizationPpm / 1e4).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${bindingLabel} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
       };
     }
     return {
       action: "allow_mid_turn_finish",
       reasonCode: "BUDGET_100_TURN_START",
-      alertTier: QUOTA_ALERT_TIERS.L6_LOCKED,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: null
     };
   }
   if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
     const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    const fallbackNote = geminiFallbackHint ? isEn ? ` ${geminiFallbackHint.reasonEn}` : ` ${geminiFallbackHint.reasonZh}` : "";
     return {
       action: "warn_95_sprint",
       reasonCode: "BUDGET_95_SPRINT",
-      alertTier: QUOTA_ALERT_TIERS.L5_CRITICAL,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L5_CRITICAL, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
-      userMessage: isEn ? `\u{1F534} **[L5 Critical \xB7 ${targetLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the [Family Quota Panel](sidecar://agy-family-control/monitor/) or coordinate in family chat before launching heavy work.` : `\u{1F534} **[L5 \u5371\u6025\u8B66\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u9650\u989D\u5373\u5C06\u89E6\u9876\uFF01\u5982\u9700\u7EE7\u7EED\u5927\u4EFB\u52A1\uFF0C\u5EFA\u8BAE\u63D0\u524D\u5728 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/) \u53D1\u8D77\u300C\u4E34\u65F6\u63D0\u989D\u6295\u7968\u300D\u6216\u5728\u5BB6\u5EAD\u7FA4\u804A\u534F\u5546\u9519\u5CF0\u3002`
+      userMessage: isEn ? `\u{1F534} **[L5 Critical \xB7 ${bindingLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the panel or coordinate in family chat before launching heavy work.${fallbackNote}` : `\u{1F534} **[L5 \u5371\u6025\u8B66\u9192 \xB7 ${bindingLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u9650\u989D\u5373\u5C06\u89E6\u9876\uFF01\u5982\u9700\u7EE7\u7EED\u5927\u4EFB\u52A1\uFF0C\u5EFA\u8BAE\u63D0\u524D\u5728\u5BB6\u5EAD\u914D\u989D\u9762\u677F\u53D1\u8D77\u300C\u4E34\u65F6\u63D0\u989D\u6295\u7968\u300D\u6216\u5728\u5BB6\u5EAD\u7FA4\u804A\u534F\u5546\u9519\u5CF0\u3002${fallbackNote}`
     };
   }
   if (alertTier.tier === "L4_WARNING" || utilizationPpm >= state.softWarn80Ppm) {
     const usedPct = (utilizationPpm / 1e4).toFixed(1);
-    const bloatTip = contextBloatWarning ? isEn ? " (Local telemetry detected >150k step context with low cache hit ratio; consider `/compact`.)" : "\uFF08\u672C\u5730\u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 150k \u4E14\u7F13\u5B58\u547D\u4E2D\u504F\u4F4E\uFF0C\u53EF\u8003\u8651 `/compact`\uFF09" : "";
+    const bloatTip = contextBloatWarning ? isEn ? ` (Local telemetry detected >${Math.round(ctxWindow.bloatThresholdTokens / 1e3)}k step context with low cache hit ratio; consider \`/compact\`.)` : `\uFF08\u672C\u5730\u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 ${Math.round(ctxWindow.bloatThresholdTokens / 1e3)}k \u4E14\u7F13\u5B58\u547D\u4E2D\u504F\u4F4E\uFF0C\u53EF\u8003\u8651 \`/compact\`\uFF09` : "";
+    const fallbackNote = geminiFallbackHint ? isEn ? ` ${geminiFallbackHint.reasonEn}` : ` ${geminiFallbackHint.reasonZh}` : "";
     return {
       action: "warn_80_advisory",
       reasonCode: "BUDGET_80_ADVISORY",
-      alertTier: QUOTA_ALERT_TIERS.L4_WARNING,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L4_WARNING, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
-      userMessage: isEn ? `\u{1F7E0} **[L4 Warning \xB7 ${targetLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}` : `\u{1F7E0} **[L4 \u8B66\u6212\u63D0\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1A\u5DF2\u8FDB\u5165 Antigravity \u914D\u989D\u8B66\u6212\u533A\u95F4\uFF0C\u8BF7\u6CE8\u610F\u63A7\u5236\u5E76\u53D1\u4E0E\u957F\u5FAA\u73AF\u8282\u594F\u3002${bloatTip}`
+      userMessage: isEn ? `\u{1F7E0} **[L4 Warning \xB7 ${bindingLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}${fallbackNote}` : `\u{1F7E0} **[L4 \u9884\u8B66\u63D0\u9192 \xB7 ${bindingLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1A\u5DF2\u8FDB\u5165 Antigravity \u914D\u989D\u9884\u8B66\u533A\u95F4\uFF0C\u8BF7\u6CE8\u610F\u63A7\u5236\u5E76\u53D1\u4E0E\u957F\u5FAA\u73AF\u8282\u594F\u3002${bloatTip}${fallbackNote}`
     };
   }
   if (alertTier.tier === "L3_NOTICE") {
@@ -10866,175 +14275,64 @@ function evaluateTurnGuardrail(params) {
     return {
       action: "warn_l3_notice",
       reasonCode: "BUDGET_L3_NOTICE",
-      alertTier: QUOTA_ALERT_TIERS.L3_NOTICE,
-      targetBucketId,
+      alertTier: { ...QUOTA_ALERT_TIERS2.L3_NOTICE, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
       utilizationPpm,
       officialRemainingPpm,
       resetAtMs,
       peerCollisionLeases,
       contextBloatWarning,
+      geminiFallbackHint,
       shouldInjectEconomySteering: false,
-      userMessage: isEn ? `\u{1F7E1} **[L3 Notice \xB7 ${targetLabel} ${usedPct}% used]**: Past midpoint for this Antigravity window. Watch live status indicators in the composer.` : `\u{1F7E1} **[L3 \u7559\u610F\u63D0\u9192 \xB7 ${targetLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u914D\u989D\u5DF2\u8FC7\u534A\u7A0B\uFF0C\u53EF\u968F\u65F6\u5728\u8F93\u5165\u6846\u67E5\u770B\u5B9E\u65F6\u8272\u6807\u6C34\u4F4D\u3002`
+      userMessage: isEn ? `\u{1F7E1} **[L3 Notice \xB7 ${bindingLabel} ${usedPct}% used]**: Over 70% used for this Antigravity window. Watch live status indicators in the composer.` : `\u{1F7E1} **[L3 \u6CE8\u610F\u63D0\u9192 \xB7 ${bindingLabel} \u5DF2\u7528 ${usedPct}%]**\uFF1AAntigravity \u672C\u7A97\u53E3\u914D\u989D\u5DF2\u7528\u8FC7\u4E03\u6210\uFF0C\u53EF\u968F\u65F6\u5728\u8F93\u5165\u6846\u67E5\u770B\u5B9E\u65F6\u8272\u6807\u6C34\u4F4D\u3002`
     };
   }
   return {
     action: "allow",
     reasonCode: "OK",
     alertTier,
-    targetBucketId,
+    targetBucketId: bindingBucketId,
+    bindingBucketId,
+    creditHardLockActive: alertTier.creditHardLockActive,
     utilizationPpm,
     officialRemainingPpm,
     resetAtMs,
     peerCollisionLeases,
     contextBloatWarning,
+    geminiFallbackHint,
     shouldInjectEconomySteering: false,
     userMessage: null
   };
 }
 
-// ../core/src/win32-fs-safe.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import fs11 from "node:fs";
-import fsp2 from "node:fs/promises";
-import path10 from "node:path";
-var WIN32_FS_RETRY_DELAYS_MS2 = [15, 30, 60, 120];
-var TRANSIENT_FS_CODES2 = /* @__PURE__ */ new Set([
-  "EPERM",
-  "EBUSY",
-  "EACCES",
-  "ENOTEMPTY",
-  "EMFILE"
-]);
-function isTransientWindowsFsError2(err) {
-  if (!err || typeof err !== "object") {
-    return false;
-  }
-  const code = err.code;
-  return typeof code === "string" && TRANSIENT_FS_CODES2.has(code);
-}
-var sharedSleepBuffer2 = new Int32Array(new SharedArrayBuffer(4));
-function sleepSync2(ms) {
-  if (ms <= 0) {
-    return;
-  }
-  Atomics.wait(sharedSleepBuffer2, 0, 0, ms);
-}
-function withWindowsFsRetrySync2(operation, delaysMs = WIN32_FS_RETRY_DELAYS_MS2) {
-  let lastErr;
-  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
-    try {
-      return operation();
-    } catch (err) {
-      lastErr = err;
-      if (!isTransientWindowsFsError2(err) || attempt === delaysMs.length) {
-        throw err;
-      }
-      sleepSync2(delaysMs[attempt]);
-    }
-  }
-  throw lastErr;
-}
-function ensureDirSync2(dirPath) {
-  if (fs11.existsSync(dirPath)) {
-    return;
-  }
-  withWindowsFsRetrySync2(() => {
-    fs11.mkdirSync(dirPath, { recursive: true });
-  });
-}
-function atomicWriteFileSync2(targetPath, content) {
-  const resolvedTarget = path10.resolve(targetPath);
-  const parentDir = path10.dirname(resolvedTarget);
-  ensureDirSync2(parentDir);
-  const randHex = randomBytes2(6).toString("hex");
-  const tempPath = path10.join(
-    parentDir,
-    `.${path10.basename(resolvedTarget)}.tmp-${process.pid}-${randHex}`
-  );
-  try {
-    const fd = withWindowsFsRetrySync2(
-      () => fs11.openSync(tempPath, fs11.constants.O_CREAT | fs11.constants.O_EXCL | fs11.constants.O_WRONLY, 384)
-    );
-    try {
-      if (typeof content === "string") {
-        fs11.writeFileSync(fd, content, { encoding: "utf8" });
-      } else {
-        fs11.writeFileSync(fd, content);
-      }
-      fs11.fsyncSync(fd);
-    } finally {
-      fs11.closeSync(fd);
-    }
-    withWindowsFsRetrySync2(() => {
-      fs11.renameSync(tempPath, resolvedTarget);
-    });
-  } catch (err) {
-    try {
-      if (fs11.existsSync(tempPath)) {
-        withWindowsFsRetrySync2(() => fs11.unlinkSync(tempPath));
-      }
-    } catch {
-    }
-    throw err;
-  }
-}
-function isPureAscii(str) {
-  for (let i = 0; i < str.length; i++) {
-    if (str.charCodeAt(i) > 127) {
-      return false;
-    }
-  }
-  return true;
-}
-function resolveSafeNodeExecutable(options) {
-  const env = options?.envOverride ?? process.env;
-  const currentExec = options?.execPathOverride ?? process.execPath;
-  const asciiCandidates = [];
-  if (currentExec && /node(?:\.exe)?$/i.test(path10.basename(currentExec)) && !/\.(?:cmd|bat)$/i.test(currentExec) && isPureAscii(currentExec)) {
-    asciiCandidates.push(currentExec);
-  }
-  const progFiles = env.ProgramFiles || "C:\\Program Files";
-  asciiCandidates.push(path10.join(progFiles, "nodejs", "node.exe"));
-  const progFilesX86 = env["ProgramFiles(x86)"];
-  if (progFilesX86) {
-    asciiCandidates.push(path10.join(progFilesX86, "nodejs", "node.exe"));
-  }
-  if (env.PATH) {
-    for (const dir of env.PATH.split(path10.delimiter)) {
-      const trimmed = dir.trim();
-      if (!trimmed) {
-        continue;
-      }
-      const candidate = path10.join(trimmed, process.platform === "win32" ? "node.exe" : "node");
-      if (isPureAscii(candidate)) {
-        asciiCandidates.push(candidate);
-      }
-    }
-  }
-  for (const cand of asciiCandidates) {
-    if (!/\.(?:cmd|bat)$/i.test(cand) && fs11.existsSync(cand)) {
-      return cand;
-    }
-  }
-  if (currentExec && !/\.(?:cmd|bat)$/i.test(currentExec) && fs11.existsSync(currentExec)) {
-    return currentExec;
-  }
-  return process.platform === "win32" ? "node.exe" : "node";
-}
-
 // src/hook-runner.ts
 import { spawn as spawn2 } from "node:child_process";
-import fs12 from "node:fs";
+import { randomUUID as randomUUID3 } from "node:crypto";
+import fs17 from "node:fs";
 import fsp3 from "node:fs/promises";
-import os6 from "node:os";
-import path11 from "node:path";
+import os8 from "node:os";
+import path16 from "node:path";
 import { fileURLToPath } from "node:url";
-var HOOK_INTERNAL_TIMEOUT_MS = 120;
-var MAX_STATE_FILE_BYTES = 64 * 1024;
+var HOOK_INTERNAL_TIMEOUT_MS = 280;
+var SIDECAR_HEARTBEAT_STALE_MS = 9e4;
+var LEASE_RENEW_INTERVAL_MS = 5e4;
+var LEASE_MAX_TTL_MS = 18e4;
+var MAX_STATE_FILE_BYTES = 128 * 1024;
+var MAX_HEARTBEAT_FILE_BYTES = 8 * 1024;
 var MAX_STDIN_BYTES = 256 * 1024;
 var SESSION_WARMUP_STALE_MS = 6e4;
 var POST_INVOCATION_REFRESH_STALE_MS = 3e4;
 var RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
+var HEAVY_INTENT_RE2 = /(?:^|\s)\/(?:swarm|goal)\b/i;
+var SWARM_INTENT_RE = /(?:^|\s)\/swarm\b/i;
+var IMMEDIATE_HARD_BLOCK_REASONS = /* @__PURE__ */ new Set([
+  "ZERO_CREDIT_BURN_HARD_LOCK",
+  "PROMPT_CREDITS_DROP_LOCK",
+  "RESTRICTED_ZERO_QUOTA_ACCOUNT"
+]);
+var lastHeartbeatWriteMemo = /* @__PURE__ */ new Map();
 function defaultPassThroughOutput(eventName) {
   const normalized = typeof eventName === "string" ? eventName.trim() : "";
   if (normalized === "PreToolUse" || normalized === "Stop") {
@@ -11049,8 +14347,8 @@ function resolveHookPluginDataDir(env = process.env) {
       return c.trim();
     }
   }
-  const home = (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0 ? env.USERPROFILE.trim() : "") || os6.homedir();
-  return path11.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
+  const home = (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0 ? env.USERPROFILE.trim() : "") || os8.homedir();
+  return path16.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
 }
 function resolveHookPluginRootDir(env = process.env) {
   const candidates = [env.PLUGIN_ROOT, env.AGY_FC_PLUGIN_ROOT];
@@ -11060,6 +14358,131 @@ function resolveHookPluginRootDir(env = process.env) {
     }
   }
   return process.cwd();
+}
+function resolveAppStoragePath(env) {
+  const home = (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0 ? env.USERPROFILE.trim() : "") || os8.homedir();
+  const appData = (typeof env.APPDATA === "string" && env.APPDATA.trim().length > 0 ? env.APPDATA.trim() : "") || path16.join(home, "AppData", "Roaming");
+  return path16.join(appData, "Antigravity", "app_storage.json");
+}
+function hasAppStorageChangedSinceSnapshot(state, nowMs, env) {
+  try {
+    const storagePath = resolveAppStoragePath(env);
+    const st = fs17.statSync(storagePath);
+    if (!st.isFile()) {
+      return false;
+    }
+    const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+    return st.mtimeMs > stateTs && st.mtimeMs <= nowMs + 6e4;
+  } catch {
+    return false;
+  }
+}
+function isSidecarHeartbeatFresh(pluginDataDir, nowMs = Date.now()) {
+  try {
+    const hbPath = path16.join(pluginDataDir, "sidecar-heartbeat.json");
+    if (!fs17.existsSync(hbPath)) {
+      return false;
+    }
+    const st = fs17.statSync(hbPath);
+    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
+      return false;
+    }
+    const parsed = JSON.parse(fs17.readFileSync(hbPath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return false;
+    }
+    const rawTs = typeof parsed.heartbeatMs === "number" ? parsed.heartbeatMs : typeof parsed.heartbeatAtMs === "number" ? parsed.heartbeatAtMs : typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : null;
+    if (rawTs === null || !Number.isFinite(rawTs)) {
+      return false;
+    }
+    return nowMs - rawTs < SIDECAR_HEARTBEAT_STALE_MS && rawTs <= nowMs + 6e4;
+  } catch {
+    return false;
+  }
+}
+function recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs) {
+  if (!eventName) {
+    return;
+  }
+  const memoKey = `${pluginDataDir}::${eventName}`;
+  const wallNow = Date.now();
+  const prev = lastHeartbeatWriteMemo.get(memoKey);
+  if (prev && wallNow - prev.wallMs < 5e3 && prev.lastTriggeredAtMs === nowMs && prev.eventName === eventName) {
+    return;
+  }
+  try {
+    if (!fs17.existsSync(pluginDataDir)) {
+      return;
+    }
+    const record = {
+      version: "0.4.0",
+      lastTriggeredAtMs: nowMs,
+      lastEvent: eventName,
+      pid: process.pid
+    };
+    atomicWriteFileSync2(path16.join(pluginDataDir, "hook-heartbeat.json"), JSON.stringify(record));
+    lastHeartbeatWriteMemo.set(memoKey, {
+      wallMs: wallNow,
+      lastTriggeredAtMs: nowMs,
+      eventName
+    });
+  } catch {
+  }
+}
+function resolveActiveLeaseFilePath(pluginDataDir) {
+  return path16.join(pluginDataDir, "active-lease-state.json");
+}
+function readLocalActiveLease(pluginDataDir, nowMs, includeExpired = false) {
+  try {
+    const filePath = resolveActiveLeaseFilePath(pluginDataDir);
+    if (!fs17.existsSync(filePath)) {
+      return null;
+    }
+    const st = fs17.statSync(filePath);
+    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
+      return null;
+    }
+    const parsed = JSON.parse(fs17.readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    if (typeof parsed.leaseId !== "string" || typeof parsed.bucketId !== "string" || typeof parsed.lastRenewedAtMs !== "number" || !Number.isFinite(parsed.lastRenewedAtMs)) {
+      return null;
+    }
+    if (!includeExpired && nowMs - parsed.lastRenewedAtMs > LEASE_MAX_TTL_MS) {
+      return null;
+    }
+    const workloadKind = parsed.workloadKind === "heavy_goal" ? "heavy_goal" : "heavy_swarm";
+    return {
+      leaseId: parsed.leaseId,
+      conversationId: typeof parsed.conversationId === "string" ? parsed.conversationId : "",
+      bucketId: parsed.bucketId,
+      workloadKind,
+      acquiredAtMs: typeof parsed.acquiredAtMs === "number" && Number.isFinite(parsed.acquiredAtMs) ? parsed.acquiredAtMs : parsed.lastRenewedAtMs,
+      lastRenewedAtMs: parsed.lastRenewedAtMs,
+      activeWorkers: typeof parsed.activeWorkers === "number" && Number.isFinite(parsed.activeWorkers) ? Math.max(0, Math.floor(parsed.activeWorkers)) : 1
+    };
+  } catch {
+    return null;
+  }
+}
+function writeLocalActiveLease(pluginDataDir, lease) {
+  try {
+    if (!fs17.existsSync(pluginDataDir)) {
+      return;
+    }
+    atomicWriteFileSync2(resolveActiveLeaseFilePath(pluginDataDir), JSON.stringify(lease));
+  } catch {
+  }
+}
+function clearLocalActiveLease(pluginDataDir) {
+  try {
+    const filePath = resolveActiveLeaseFilePath(pluginDataDir);
+    if (fs17.existsSync(filePath)) {
+      fs17.unlinkSync(filePath);
+    }
+  } catch {
+  }
 }
 function supportsUserMarkdownMetadata(lsVersion) {
   if (typeof lsVersion !== "string") {
@@ -11152,6 +14575,7 @@ function parseQuotaStateSnapshotFast(rawText) {
       approvedExtraPpm: typeof mb.approvedExtraPpm === "number" ? mb.approvedExtraPpm : 0,
       myUsedPpm: typeof mb.myUsedPpm === "number" ? mb.myUsedPpm : 0,
       poolOfficialRemainingPpm: typeof mb.poolOfficialRemainingPpm === "number" ? mb.poolOfficialRemainingPpm : null,
+      ...typeof mb.elasticFreezeFloorPpm === "number" && Number.isFinite(mb.elasticFreezeFloorPpm) ? { elasticFreezeFloorPpm: Math.max(0, Math.min(PPM_SCALE2, Math.round(mb.elasticFreezeFloorPpm))) } : {},
       elasticFrozen: Boolean(mb.elasticFrozen),
       hardBlockEnabled: mb.hardBlockEnabled !== false
     });
@@ -11172,20 +14596,36 @@ function parseQuotaStateSnapshotFast(rawText) {
       workloadKind: kind,
       estBurnPpmPerMin: typeof l.estBurnPpmPerMin === "number" ? l.estBurnPpmPerMin : 0,
       expiresAtMs: l.expiresAtMs,
-      e2eeHintBlob: typeof l.e2eeHintBlob === "string" ? l.e2eeHintBlob : null
+      e2eeHintBlob: typeof l.e2eeHintBlob === "string" ? l.e2eeHintBlob : null,
+      ...typeof l.isOwnOtherDevice === "boolean" ? { isOwnOtherDevice: l.isOwnOtherDevice } : {}
     });
   }
   const rawCredits = obj.credits && typeof obj.credits === "object" && !Array.isArray(obj.credits) ? obj.credits : null;
+  const rawQuiet = obj.quietHours && typeof obj.quietHours === "object" && !Array.isArray(obj.quietHours) ? obj.quietHours : null;
+  const quietHours = rawQuiet ? {
+    enabled: Boolean(rawQuiet.enabled),
+    startHour: typeof rawQuiet.startHour === "number" && Number.isFinite(rawQuiet.startHour) ? Math.max(0, Math.min(23, Math.floor(rawQuiet.startHour))) : 23,
+    endHour: typeof rawQuiet.endHour === "number" && Number.isFinite(rawQuiet.endHour) ? Math.max(0, Math.min(23, Math.floor(rawQuiet.endHour))) : 8,
+    maxUtilizationPpm: typeof rawQuiet.maxUtilizationPpm === "number" && Number.isFinite(rawQuiet.maxUtilizationPpm) ? Math.max(0, Math.min(PPM_SCALE2, Math.round(rawQuiet.maxUtilizationPpm))) : 6e5
+  } : void 0;
   const locale = obj.locale === "en" ? "en" : "zh-CN";
+  const updatedAtMs = typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0;
   return {
     schemaVersion: 2,
     locale,
-    updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
+    updatedAtMs,
+    ...typeof obj.quotaUpdatedAtMs === "number" && Number.isFinite(obj.quotaUpdatedAtMs) ? { quotaUpdatedAtMs: obj.quotaUpdatedAtMs } : {},
+    ...typeof obj.grantsUpdatedAtMs === "number" && Number.isFinite(obj.grantsUpdatedAtMs) ? { grantsUpdatedAtMs: obj.grantsUpdatedAtMs } : obj.grantsUpdatedAtMs === null ? { grantsUpdatedAtMs: null } : {},
     lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
     mode: rawMode,
     activeAccountBlindId: typeof obj.activeAccountBlindId === "string" ? obj.activeAccountBlindId : null,
     confirmedAccountFingerprint: typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
     pendingSwitch: Boolean(obj.pendingSwitch),
+    ...typeof obj.storageUnverified === "boolean" ? { storageUnverified: obj.storageUnverified } : {},
+    ...typeof obj.reportingPaused === "boolean" ? { reportingPaused: obj.reportingPaused } : {},
+    ...typeof obj.inFlightReservedPpm === "number" && Number.isFinite(obj.inFlightReservedPpm) ? { inFlightReservedPpm: Math.max(0, Math.min(PPM_SCALE2, Math.round(obj.inFlightReservedPpm))) } : {},
+    ...typeof obj.promptCreditsUnexpectedDrop === "boolean" ? { promptCreditsUnexpectedDrop: obj.promptCreditsUnexpectedDrop } : {},
+    ...typeof obj.previousAvailablePromptCredits === "number" && Number.isFinite(obj.previousAvailablePromptCredits) ? { previousAvailablePromptCredits: obj.previousAvailablePromptCredits } : obj.previousAvailablePromptCredits === null ? { previousAvailablePromptCredits: null } : {},
     zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
     economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: typeof obj.economyAutoActivateBelowPpm === "number" ? obj.economyAutoActivateBelowPpm : 15e4,
@@ -11195,6 +14635,7 @@ function parseQuotaStateSnapshotFast(rawText) {
     sprintWarn95Ppm: typeof obj.sprintWarn95Ppm === "number" ? obj.sprintWarn95Ppm : 95e4,
     hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1e6,
     runawayLoopHardCapPpm: typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 105e4,
+    ...quietHours ? { quietHours } : {},
     composerHudEnabled: obj.composerHudEnabled !== false,
     composerLocalStatsEnabled: obj.composerLocalStatsEnabled !== false,
     composerCoexistCompact: obj.composerCoexistCompact !== false,
@@ -11213,9 +14654,18 @@ function parseQuotaStateSnapshotFast(rawText) {
     peerActiveLeases,
     ...Array.isArray(obj.reconciliation) ? { reconciliation: obj.reconciliation } : {},
     ...Array.isArray(obj.pendingGrants) ? { pendingGrants: obj.pendingGrants } : {},
+    ...Array.isArray(obj.slotQueue) ? { slotQueue: obj.slotQueue } : {},
     ...typeof obj.unreadChatCount === "number" ? { unreadChatCount: obj.unreadChatCount } : {},
     ...typeof obj.activeLocalContextTokens === "number" ? { activeLocalContextTokens: obj.activeLocalContextTokens } : {},
-    ...typeof obj.activeLocalCacheHitRatio === "number" ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio } : {}
+    ...typeof obj.activeLocalCacheHitRatio === "number" ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio } : {},
+    ...obj.syncHealth && typeof obj.syncHealth === "object" ? { syncHealth: obj.syncHealth } : {},
+    ...obj.lsSchemaHealth && typeof obj.lsSchemaHealth === "object" ? { lsSchemaHealth: obj.lsSchemaHealth } : {},
+    ...obj.burnRateByBucket && typeof obj.burnRateByBucket === "object" ? { burnRateByBucket: obj.burnRateByBucket } : {},
+    ...typeof obj.bindingBucketId === "string" || obj.bindingBucketId === null ? { bindingBucketId: obj.bindingBucketId } : {},
+    ...obj.geminiFallbackHint && typeof obj.geminiFallbackHint === "object" ? { geminiFallbackHint: obj.geminiFallbackHint } : {},
+    ...obj.spikeAlert && typeof obj.spikeAlert === "object" ? { spikeAlert: obj.spikeAlert } : {},
+    ...Array.isArray(obj.swarmTreeRollups) ? { swarmTreeRollups: obj.swarmTreeRollups } : {},
+    ...typeof obj.configWarning === "string" || obj.configWarning === null ? { configWarning: obj.configWarning } : {}
   };
 }
 async function defaultReadStateFileAsync(stateFilePath, env = process.env) {
@@ -11237,14 +14687,14 @@ function resolveNotifiedFilePath(artifactDirectoryPath) {
   if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath.trim().length === 0) {
     return null;
   }
-  return path11.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
+  return path16.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
 }
 function readNotifiedStore(notifiedPath) {
   try {
-    if (!fs12.existsSync(notifiedPath)) {
+    if (!fs17.existsSync(notifiedPath)) {
       return {};
     }
-    const raw = fs12.readFileSync(notifiedPath, "utf8");
+    const raw = fs17.readFileSync(notifiedPath, "utf8");
     if (!raw || raw.length > 64 * 1024) {
       return {};
     }
@@ -11264,16 +14714,30 @@ function writeNotifiedStore(notifiedPath, store) {
   }
 }
 function filterAndRecordDebouncedBands(params) {
-  const { artifactDirectoryPath, conversationId, candidateBands, windowResetAtMs, allClearNow, nowMs } = params;
+  const {
+    artifactDirectoryPath,
+    debounceKey,
+    additionalClearKeys,
+    candidateBands,
+    windowResetAtMs,
+    allClearNow,
+    nowMs
+  } = params;
   const notifiedPath = resolveNotifiedFilePath(artifactDirectoryPath);
-  if (!notifiedPath || !conversationId) {
+  if (!notifiedPath || !debounceKey) {
     return new Set(candidateBands);
   }
   const store = readNotifiedStore(notifiedPath);
-  const existing = store[conversationId];
+  const existing = store[debounceKey];
   if (allClearNow) {
-    if (existing) {
-      delete store[conversationId];
+    let changed = false;
+    for (const k of [debounceKey, ...additionalClearKeys ?? []]) {
+      if (k && store[k]) {
+        delete store[k];
+        changed = true;
+      }
+    }
+    if (changed) {
       writeNotifiedStore(notifiedPath, store);
     }
     return /* @__PURE__ */ new Set();
@@ -11290,7 +14754,7 @@ function filterAndRecordDebouncedBands(params) {
     }
   }
   if (newlyTriggered.size > 0 || windowChanged) {
-    store[conversationId] = {
+    store[debounceKey] = {
       notifiedBands: [...alreadyNotified],
       windowResetAtMs,
       updatedAtMs: nowMs
@@ -11303,7 +14767,7 @@ function formatResetCountdownHint(resetAtMs, nowMs, locale) {
   if (resetAtMs === null) {
     return locale === "en" ? "Awaiting reset window" : "\u5373\u5C06\u81EA\u52A8\u91CD\u7F6E";
   }
-  return formatDualResetTime(resetAtMs, nowMs, locale).combined;
+  return formatDualResetTime2(resetAtMs, nowMs, locale).combined;
 }
 function wrapParenthetical(text, locale) {
   return locale === "en" ? ` (${text})` : `\uFF08${text}\uFF09`;
@@ -11312,10 +14776,12 @@ function buildTerminationMessage(baseMessage, targetBucketId, resetAtMs, nowMs, 
   const isEn = locale === "en";
   const bucketLabel = formatBucketTitle2(targetBucketId, locale, "full");
   const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  const lockedEmoji = QUOTA_ALERT_TIERS2.L6_LOCKED.emoji;
+  const lockedLabel = formatQuotaTierLabel("L6_LOCKED", locale);
   if (baseMessage && (baseMessage.includes("\u51FA\u8DEF") || baseMessage.includes("Options to continue:"))) {
     return `${baseMessage}${wrapParenthetical(resetHint, locale)}`;
   }
-  const header = baseMessage ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : isEn ? `\u{1F7E3} [Family Quota Locked \xB7 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).` : `\u{1F7E3} [\u5BB6\u5EAD\u914D\u989D\u89E6\u9876\u9501\u5B9A \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D ${bucketLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
+  const header = baseMessage ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : isEn ? `${lockedEmoji} [Family Quota ${lockedLabel} \xB7 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).` : `${lockedEmoji} [\u5BB6\u5EAD\u914D\u989D${lockedLabel} \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D ${bucketLabel} \u7684\u4E2A\u4EBA\u9650\u989D\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
   if (isEn) {
     return `${header}
 
@@ -11326,7 +14792,7 @@ Choose any option in the Family Quota side panel to continue:
   }
   return `${header}
 
-\u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\u5DE5\u4F5C\uFF1A
+\u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u63A7\u5236\u300D\u9762\u677F\u4EFB\u9009\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\u5DE5\u4F5C\uFF1A
 1. \u4E00\u952E\u53D1\u8D77\u300C\u5355\u7A97\u53E3\u4E34\u65F6\u63D0\u989D\u7533\u8BF7\u300D\uFF08\u8BF4\u660E\u7528\u9014\uFF0C\u8D85\u8FC7\u534A\u6570\u6709\u6743\u9650\u7684\u5BB6\u5EAD\u6210\u5458\u540C\u610F\u540E\u79D2\u7EA7\u5F00\u653E\u9650\u989D\uFF09\uFF1B
 2. \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF1B
 3. \u7B49\u5F85\u672C\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`;
@@ -11340,77 +14806,215 @@ function spawnDetachedSyncWorker(req, env, customSpawner) {
     return;
   }
   try {
-    const syncScriptPath = path11.resolve(req.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
-    if (!fs12.existsSync(syncScriptPath)) {
+    const syncScriptPath = path16.resolve(req.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
+    if (!fs17.existsSync(syncScriptPath)) {
       return;
     }
+    const cliArgs = [syncScriptPath];
+    if (req.mode && req.mode !== "sync") {
+      cliArgs.push("--mode", req.mode);
+    }
+    if (req.leaseOp && req.leaseOp !== "none") {
+      cliArgs.push("--lease-op", req.leaseOp);
+    }
+    if (req.workload) {
+      cliArgs.push("--workload", req.workload);
+    }
+    if (req.leaseId) {
+      cliArgs.push("--lease-id", req.leaseId);
+    }
+    if (req.bucketId) {
+      cliArgs.push("--bucket-id", req.bucketId);
+    }
+    if (req.transcriptPath) {
+      cliArgs.push("--transcript", req.transcriptPath);
+    }
+    if (req.conversationId) {
+      cliArgs.push("--conversation-id", req.conversationId);
+    }
     const nodeExe = resolveSafeNodeExecutable({ envOverride: env });
-    const child = spawn2(
-      nodeExe,
-      [syncScriptPath, req.transcriptPath, req.conversationId],
-      {
-        cwd: req.pluginRootDir,
-        detached: true,
-        stdio: "ignore",
-        shell: false,
-        windowsHide: true,
-        env: {
-          ...env,
-          PLUGIN_DATA: req.pluginDataDir,
-          PLUGIN_ROOT: req.pluginRootDir,
-          AGY_FC_SYNC_REASON: req.reason
-        }
+    const child = spawn2(nodeExe, cliArgs, {
+      cwd: req.pluginRootDir,
+      detached: true,
+      stdio: "ignore",
+      shell: false,
+      windowsHide: true,
+      env: {
+        ...env,
+        PLUGIN_DATA: req.pluginDataDir,
+        PLUGIN_ROOT: req.pluginRootDir,
+        AGY_FC_SYNC_REASON: req.reason
       }
-    );
+    });
     child.unref();
   } catch {
   }
 }
-function computeEffectiveRemainingForModel(state, modelName, nowMs) {
+function isBucketStillEnforceable2(bucket, snapshotUpdatedAtMs, nowMs) {
+  if (!bucket) return false;
+  if (bucket.resetAtMs === null) return true;
+  if (bucket.resetAtMs > nowMs) return true;
+  if (bucket.remainingPpm <= 1e4) {
+    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 1e4;
+    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS2;
+    return !(rpcConfirmedAfterReset && pastGrace);
+  }
+  return false;
+}
+function evaluateSingleWindowBudget(params) {
+  const activeBucket = isBucketStillEnforceable2(
+    params.bucket,
+    params.snapshotQuotaTs,
+    params.nowMs
+  ) ? params.bucket : void 0;
+  const activeMemberBudget = params.memberBudget && params.memberBudget.windowResetAtMs > params.nowMs ? params.memberBudget : void 0;
+  const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
+  const officialUtilPpm = officialRemainingPpm !== null ? PPM_SCALE2 - officialRemainingPpm : 0;
+  let utilizationPpm = officialUtilPpm;
+  let hardBlockEnabled = true;
+  if (activeMemberBudget) {
+    const eff = computeEffectiveMemberBudget({
+      allocatedPpm: activeMemberBudget.allocatedPpm,
+      burstMaxPpm: activeMemberBudget.burstMaxPpm,
+      approvedExtraPpm: activeMemberBudget.approvedExtraPpm,
+      myUsedPpm: activeMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: activeMemberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm,
+      elasticFreezeFloorPpm: activeMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: activeMemberBudget.elasticFrozen
+    });
+    utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
+    hardBlockEnabled = activeMemberBudget.hardBlockEnabled;
+  }
+  const effectiveRemainingPpm = Math.max(0, PPM_SCALE2 - utilizationPpm);
+  return {
+    bucketId: activeBucket?.bucketId ?? params.bucketId,
+    officialRemainingPpm,
+    effectiveRemainingPpm,
+    utilizationPpm,
+    resetAtMs: activeBucket?.resetAtMs ?? activeMemberBudget?.windowResetAtMs ?? null,
+    hardBlockEnabled,
+    hasData: activeBucket !== void 0 || activeMemberBudget !== void 0
+  };
+}
+function evaluatePreToolPoolState(state, modelName, isUnpinnedSchedule, nowMs) {
+  const snapshotQuotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
   const bucketGroup = classifyModelBucketGroup2(modelName);
   const preferred5h = defaultFiveHourBucketForGroup2(bucketGroup);
-  const bucket = state.buckets.find((b) => b.bucketId === preferred5h) ?? state.buckets.find((b) => b.bucketId.startsWith(bucketGroup) && b.window === "5h") ?? (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : void 0);
-  const activeBucket = bucket && !(bucket.resetAtMs !== null && bucket.resetAtMs <= nowMs) ? bucket : void 0;
-  const targetBucketId = activeBucket?.bucketId ?? preferred5h;
-  const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
-  let effectiveRemainingPpm = officialRemainingPpm ?? PPM_SCALE2;
-  const memberBudget = state.myBucketBudgets.find(
-    (mb) => mb.bucketId === targetBucketId && mb.windowResetAtMs > nowMs
-  );
-  if (memberBudget) {
-    const eff = computeEffectiveMemberBudget({
-      allocatedPpm: memberBudget.allocatedPpm,
-      burstMaxPpm: memberBudget.burstMaxPpm,
-      approvedExtraPpm: memberBudget.approvedExtraPpm,
-      myUsedPpm: memberBudget.myUsedPpm,
-      poolOfficialRemainingPpm: memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm
-    });
-    effectiveRemainingPpm = Math.min(
-      effectiveRemainingPpm,
-      Math.max(0, PPM_SCALE2 - eff.utilizationPpm)
-    );
+  const preferredWeekly = defaultWeeklyBucketForGroup2(bucketGroup);
+  const fiveHourBucket = state.buckets.find((b) => b.bucketId === preferred5h) ?? state.buckets.find((b) => b.bucketId.startsWith(bucketGroup) && b.window === "5h") ?? (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : void 0);
+  const weeklyBucket = state.buckets.find((b) => b.bucketId === preferredWeekly) ?? state.buckets.find(
+    (b) => b.bucketId.startsWith(bucketGroup) && (b.window === "7d" || b.bucketId.includes("weekly"))
+  ) ?? (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-weekly") : void 0);
+  const fiveHourBucketId = fiveHourBucket?.bucketId ?? preferred5h;
+  const weeklyBucketId = weeklyBucket?.bucketId ?? preferredWeekly;
+  const eval5h = evaluateSingleWindowBudget({
+    bucketId: fiveHourBucketId,
+    bucket: fiveHourBucket,
+    memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === fiveHourBucketId),
+    snapshotQuotaTs,
+    nowMs
+  });
+  const evalWeekly = evaluateSingleWindowBudget({
+    bucketId: weeklyBucketId,
+    bucket: weeklyBucket,
+    memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === weeklyBucketId),
+    snapshotQuotaTs,
+    nowMs
+  });
+  const candidates = [eval5h, evalWeekly];
+  if (isUnpinnedSchedule) {
+    const seenIds = /* @__PURE__ */ new Set([fiveHourBucketId, weeklyBucketId]);
+    for (const b of state.buckets) {
+      if (isFlowBucket2(b.bucketId) || seenIds.has(b.bucketId)) continue;
+      seenIds.add(b.bucketId);
+      candidates.push(
+        evaluateSingleWindowBudget({
+          bucketId: b.bucketId,
+          bucket: b,
+          memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === b.bucketId),
+          snapshotQuotaTs,
+          nowMs
+        })
+      );
+    }
+    for (const mb of state.myBucketBudgets) {
+      if (isFlowBucket2(mb.bucketId) || seenIds.has(mb.bucketId)) continue;
+      seenIds.add(mb.bucketId);
+      candidates.push(
+        evaluateSingleWindowBudget({
+          bucketId: mb.bucketId,
+          bucket: state.buckets.find((b) => b.bucketId === mb.bucketId),
+          memberBudget: mb,
+          snapshotQuotaTs,
+          nowMs
+        })
+      );
+    }
   }
+  const hardLockedCandidates = candidates.filter(
+    (c) => c.officialRemainingPpm !== null && c.officialRemainingPpm <= 1e4
+  );
+  hardLockedCandidates.sort((a, b) => {
+    const aWk = a.bucketId.includes("weekly") ? 0 : 1;
+    const bWk = b.bucketId.includes("weekly") ? 0 : 1;
+    if (aWk !== bWk) return aWk - bWk;
+    return (a.officialRemainingPpm ?? 0) - (b.officialRemainingPpm ?? 0);
+  });
+  const hardLockWinner = hardLockedCandidates[0] ?? null;
+  const activeCandidates = candidates.filter((c) => c.hasData);
+  const poolToSort = activeCandidates.length > 0 ? activeCandidates : [eval5h];
+  poolToSort.sort((a, b) => {
+    if (a.effectiveRemainingPpm !== b.effectiveRemainingPpm) {
+      return a.effectiveRemainingPpm - b.effectiveRemainingPpm;
+    }
+    const aWk = a.bucketId.includes("weekly") ? 0 : 1;
+    const bWk = b.bucketId.includes("weekly") ? 0 : 1;
+    return aWk - bWk;
+  });
+  const binding = poolToSort[0];
   return {
-    targetBucketId,
-    effectiveRemainingPpm,
-    officialRemainingPpm,
-    resetAtMs: activeBucket?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null,
+    fiveHourBucketId,
+    weeklyBucketId,
+    bindingBucketId: binding.bucketId,
+    effectiveRemainingPpm: binding.effectiveRemainingPpm,
+    officialRemainingPpm: binding.officialRemainingPpm,
+    utilizationPpm: binding.utilizationPpm,
+    resetAtMs: binding.resetAtMs,
+    hardBlockEnabled: binding.hardBlockEnabled,
+    freePoolHardLockBucketId: hardLockWinner?.bucketId ?? null,
+    freePoolHardLockResetAtMs: hardLockWinner?.resetAtMs ?? null,
     bucketGroup
   };
 }
 function handleSessionStart(params) {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
   if (state?.mode === "personal_bypass") {
-    return {};
-  }
-  if (!state || nowMs - state.updatedAtMs > SESSION_WARMUP_STALE_MS) {
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
         conversationId: input.conversationId ?? "",
         pluginDataDir,
         pluginRootDir,
-        reason: "session_start"
+        reason: "session_start_identity_probe",
+        mode: "identity-probe",
+        leaseOp: "none"
+      },
+      env,
+      onSpawnDetached
+    );
+    return {};
+  }
+  const quotaTs = state ? state.quotaUpdatedAtMs ?? state.updatedAtMs : 0;
+  if (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "session_start",
+        mode: "sync",
+        leaseOp: "none"
       },
       env,
       onSpawnDetached
@@ -11420,29 +15024,43 @@ function handleSessionStart(params) {
     return {};
   }
   const activeHeavyPeerLeases = state.peerActiveLeases.filter(
-    (l) => l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
+    (l) => !l.isOwnOtherDevice && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
   );
-  if (activeHeavyPeerLeases.length > 0 && supportsUserMarkdownMetadata(state.lsVersion)) {
+  const leaseDebounceKey = input.conversationId ? `lease:${input.conversationId}` : void 0;
+  if (activeHeavyPeerLeases.length === 0) {
+    filterAndRecordDebouncedBands({
+      artifactDirectoryPath: input.artifactDirectoryPath,
+      debounceKey: leaseDebounceKey,
+      candidateBands: [],
+      windowResetAtMs: null,
+      allClearNow: true,
+      nowMs
+    });
+    return {};
+  }
+  if (supportsUserMarkdownMetadata(state.lsVersion)) {
     const fired = filterAndRecordDebouncedBands({
       artifactDirectoryPath: input.artifactDirectoryPath,
-      conversationId: input.conversationId,
-      candidateBands: ["session_peer_lease"],
+      debounceKey: leaseDebounceKey,
+      candidateBands: ["peer_lease"],
       windowResetAtMs: activeHeavyPeerLeases[0].expiresAtMs,
       allClearNow: false,
       nowMs
     });
-    if (fired.has("session_peer_lease")) {
+    if (fired.has("peer_lease")) {
       const locale = state.locale === "en" ? "en" : "zh-CN";
       const bucketsText = [
         ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle2(l.bucketId, locale, "full")))
       ].join(locale === "en" ? ", " : "\u3001");
+      const sidecarLive = isSidecarHeartbeatFresh(pluginDataDir, nowMs);
+      const panelSuffix = sidecarLive ? locale === "en" ? "check the [Family Quota Panel](sidecar://agy-family-control/monitor/)." : "\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002" : locale === "en" ? "call the `fc_panel` tool to inspect live quota and leases." : "\u8C03\u7528 `fc_panel` \u5DE5\u5177\u67E5\u770B\u5B9E\u65F6\u914D\u989D\u4E0E\u79DF\u7EA6\u72B6\u6001\u3002";
       return {
         injectSteps: [
           {
             systemMessage: {
               systemMessage: "",
               metadata: {
-                user_markdown: locale === "en" ? `\u{1F7E0} **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or check the [Family Quota Panel](sidecar://agy-family-control/monitor/).` : `\u{1F7E0} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 **${bucketsText}** \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002`
+                user_markdown: locale === "en" ? `${QUOTA_ALERT_TIERS2.L4_WARNING.emoji} **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or ${panelSuffix}` : `${QUOTA_ALERT_TIERS2.L4_WARNING.emoji} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 **${bucketsText}** \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216${panelSuffix}`
               }
             }
           }
@@ -11453,8 +15071,26 @@ function handleSessionStart(params) {
   return {};
 }
 function handlePreInvocation(params) {
-  const { input, state, nowMs } = params;
-  if (!state || state.mode === "personal_bypass") {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (!state) {
+    return {};
+  }
+  if (state.mode === "personal_bypass") {
+    if (hasAppStorageChangedSinceSnapshot(state, nowMs, env)) {
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "session_start_identity_probe",
+          mode: "identity-probe",
+          leaseOp: "none"
+        },
+        env,
+        onSpawnDetached
+      );
+    }
     return {};
   }
   const invocationNum = typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum) ? Math.max(0, Math.floor(input.invocationNum)) : 0;
@@ -11470,14 +15106,15 @@ function handlePreInvocation(params) {
   }
   const locale = state.locale === "en" ? "en" : "zh-CN";
   if (decision.action === "block_terminate") {
-    if (invocationNum === 0 || invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS && decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE") {
+    const isImmediateHardBlock = IMMEDIATE_HARD_BLOCK_REASONS.has(decision.reasonCode);
+    if (isImmediateHardBlock || invocationNum === 0 || invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS && decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE") {
       return {
         injectSteps: [
           {
             errorMessage: {
               userMessage: buildTerminationMessage(
                 decision.userMessage,
-                decision.targetBucketId,
+                decision.bindingBucketId || decision.targetBucketId,
                 decision.resetAtMs,
                 nowMs,
                 locale
@@ -11490,50 +15127,95 @@ function handlePreInvocation(params) {
     }
     return {};
   }
+  if (invocationNum === 0 && state.mode === "authorized_family" && typeof input.lastUserInput === "string" && HEAVY_INTENT_RE2.test(input.lastUserInput)) {
+    const workloadKind = SWARM_INTENT_RE.test(input.lastUserInput) ? "heavy_swarm" : "heavy_goal";
+    const convId = input.conversationId ?? "";
+    const existing = readLocalActiveLease(pluginDataDir, nowMs);
+    const leaseId = existing && existing.conversationId === convId ? existing.leaseId : randomUUID3();
+    const bucketId = defaultFiveHourBucketForGroup2(classifyModelBucketGroup2(input.modelName));
+    writeLocalActiveLease(pluginDataDir, {
+      leaseId,
+      conversationId: convId,
+      bucketId,
+      workloadKind,
+      acquiredAtMs: existing?.acquiredAtMs ?? nowMs,
+      lastRenewedAtMs: nowMs,
+      activeWorkers: Math.max(1, existing?.activeWorkers ?? 1)
+    });
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: convId,
+        pluginDataDir,
+        pluginRootDir,
+        reason: "pre_invocation_lease",
+        mode: "sync",
+        leaseOp: "acquire",
+        workload: workloadKind,
+        leaseId,
+        bucketId
+      },
+      env,
+      onSpawnDetached
+    );
+  }
   if (invocationNum > 0) {
     return {};
   }
-  const candidateBands = [];
+  const bindingBucketId = decision.bindingBucketId || decision.targetBucketId;
+  const modelGroup = classifyModelBucketGroup2(input.modelName);
+  const group5hBucketId = defaultFiveHourBucketForGroup2(modelGroup);
+  const groupWeeklyBucketId = defaultWeeklyBucketForGroup2(modelGroup);
+  const quotaDebounceKey = input.conversationId ? `${input.conversationId}:${bindingBucketId}` : void 0;
+  const groupQuotaClearKeys = input.conversationId ? [`${input.conversationId}:${group5hBucketId}`, `${input.conversationId}:${groupWeeklyBucketId}`] : void 0;
+  const leaseDebounceKey = input.conversationId ? `lease:${input.conversationId}` : void 0;
+  const quotaCandidateBands = [];
   if (decision.action === "warn_95_sprint") {
-    candidateBands.push("warn_l5");
+    quotaCandidateBands.push("warn_l5");
   } else if (decision.action === "warn_80_advisory") {
-    candidateBands.push("warn_l4");
+    quotaCandidateBands.push("warn_l4");
   } else if (decision.action === "warn_l3_notice") {
-    candidateBands.push("warn_l3");
-  }
-  if (decision.peerCollisionLeases.length > 0) {
-    candidateBands.push("peer_lease");
+    quotaCandidateBands.push("warn_l3");
   }
   const activeDriftAlert = (state.reconciliation ?? []).find(
     (r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop"
   );
   if (activeDriftAlert) {
-    candidateBands.push("drift_alert");
+    quotaCandidateBands.push("drift_alert");
   }
-  const allClearNow = candidateBands.length === 0;
-  const newlyTriggered = filterAndRecordDebouncedBands({
+  const newlyTriggeredQuota = filterAndRecordDebouncedBands({
     artifactDirectoryPath: input.artifactDirectoryPath,
-    conversationId: input.conversationId,
-    candidateBands,
+    debounceKey: quotaDebounceKey,
+    additionalClearKeys: groupQuotaClearKeys,
+    candidateBands: quotaCandidateBands,
     windowResetAtMs: decision.resetAtMs,
-    allClearNow,
+    allClearNow: quotaCandidateBands.length === 0,
     nowMs
   });
-  if (newlyTriggered.size === 0) {
+  const hasPeerLeases = decision.peerCollisionLeases.length > 0;
+  const newlyTriggeredLease = filterAndRecordDebouncedBands({
+    artifactDirectoryPath: input.artifactDirectoryPath,
+    debounceKey: leaseDebounceKey,
+    candidateBands: hasPeerLeases ? ["peer_lease"] : [],
+    windowResetAtMs: decision.peerCollisionLeases[0]?.expiresAtMs ?? null,
+    allClearNow: !hasPeerLeases,
+    nowMs
+  });
+  if (newlyTriggeredQuota.size === 0 && newlyTriggeredLease.size === 0) {
     return {};
   }
   const markdownSegments = [];
-  if ((newlyTriggered.has("warn_l5") || newlyTriggered.has("warn_l4") || newlyTriggered.has("warn_l3")) && decision.userMessage) {
+  if ((newlyTriggeredQuota.has("warn_l5") || newlyTriggeredQuota.has("warn_l4") || newlyTriggeredQuota.has("warn_l3")) && decision.userMessage) {
     const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     markdownSegments.push(`${decision.userMessage}${wrapParenthetical(resetHint, locale)}`);
   }
-  if (newlyTriggered.has("peer_lease")) {
-    const targetLabel = formatBucketTitle2(decision.targetBucketId, locale, "full");
+  if (newlyTriggeredLease.has("peer_lease")) {
+    const targetLabel = formatBucketTitle2(bindingBucketId, locale, "full");
     markdownSegments.push(
-      locale === "en" ? `\u{1F7E0} **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.` : `\u{1F7E0} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 **${targetLabel}** \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
+      locale === "en" ? `${QUOTA_ALERT_TIERS2.L4_WARNING.emoji} **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.` : `${QUOTA_ALERT_TIERS2.L4_WARNING.emoji} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 **${targetLabel}** \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
     );
   }
-  if (newlyTriggered.has("drift_alert") && activeDriftAlert) {
+  if (newlyTriggeredQuota.has("drift_alert") && activeDriftAlert) {
     const driftLabel = formatBucketTitle2(activeDriftAlert.bucketId, locale, "full");
     markdownSegments.push(
       locale === "en" ? `\u{1F6A8} **Family Quota Reconciliation Alert (${driftLabel})**: Official usage is **${activeDriftAlert.officialUsedPct.toFixed(1)}%**, while enrolled devices reported **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%** (**${activeDriftAlert.unattributedGapPct.toFixed(1)}%** unattributed gap). Check the web dashboard for investigation.` : `\u{1F6A8} **\u5BB6\u5EAD\u914D\u989D\u9632\u5077\u8DD1\u5BF9\u8D26\u544A\u8B66\uFF08${driftLabel}\uFF09**\uFF1A\u5B98\u65B9\u5B9E\u9645\u5DF2\u8017 **${activeDriftAlert.officialUsedPct.toFixed(1)}%**\uFF0C\u5DF2\u88C5\u8F7D\u63D2\u4EF6\u6210\u5458\u5408\u8BA1\u4E0A\u62A5 **${activeDriftAlert.reportedTotalUsedPct.toFixed(1)}%**\uFF0C\u5B58\u5728 **${activeDriftAlert.unattributedGapPct.toFixed(1)}%** \u672A\u5F52\u56E0\u6D88\u8017\uFF0C\u7591\u4F3C\u5B58\u5728\u672A\u88C5\u63D2\u4EF6\u6210\u5458\u6216\u62FC\u8F66\u5077\u8DD1\uFF0C\u8BF7\u524D\u5F80\u7F51\u9875\u63A7\u5236\u53F0\u6392\u67E5\uFF01`
@@ -11566,7 +15248,7 @@ function handlePreToolUse(params) {
     return { decision: "allow" };
   }
   const toolName = input.toolCall?.name;
-  if (toolName !== "swarm" && toolName !== "invoke_subagent" && toolName !== "run_workflow") {
+  if (toolName !== "swarm" && toolName !== "invoke_subagent" && toolName !== "run_workflow" && toolName !== "schedule") {
     return { decision: "allow" };
   }
   const args = input.toolCall?.args && typeof input.toolCall.args === "object" && !Array.isArray(input.toolCall.args) ? input.toolCall.args : {};
@@ -11576,21 +15258,43 @@ function handlePreToolUse(params) {
       return { decision: "allow" };
     }
   }
-  const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
+  const explicitModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : typeof input.modelName === "string" && input.modelName.trim().length > 0 ? input.modelName.trim() : null;
+  const isScheduleTool = toolName === "schedule";
   const locale = state.locale === "en" ? "en" : "zh-CN";
-  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm, resetAtMs } = computeEffectiveRemainingForModel(state, requestedModel, nowMs);
-  const bucketLabel = formatBucketTitle2(targetBucketId, locale, "full");
-  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  const pool = evaluatePreToolPoolState(
+    state,
+    explicitModel,
+    isScheduleTool && explicitModel === null,
+    nowMs
+  );
+  const bindingLabel = formatBucketTitle2(pool.bindingBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(pool.resetAtMs, nowMs, locale);
+  const lockedEmoji = QUOTA_ALERT_TIERS2.L6_LOCKED.emoji;
+  const lockedLabel = formatQuotaTierLabel("L6_LOCKED", locale);
   if (state.mode === "restricted_family") {
     return {
       decision: "deny",
-      reason: locale === "en" ? "This shared family account is restricted (0 quota); subagent/swarm spawning is blocked." : "\u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F\u3002"
+      reason: locale === "en" ? `${lockedEmoji} [${lockedLabel}] This shared family account is restricted (0 quota); ${isScheduleTool ? "scheduled tasks" : "subagent/swarm spawning"} is blocked.` : `${lockedEmoji} [${lockedLabel}] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A${isScheduleTool ? "\u5B9A\u65F6\u8C03\u5EA6\u4EFB\u52A1" : "\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F"}\u3002`
     };
   }
-  if (state.zeroCreditBurnEnabled && officialRemainingPpm !== null && officialRemainingPpm <= 1e4) {
+  if (state.zeroCreditBurnEnabled && state.promptCreditsUnexpectedDrop) {
     return {
       decision: "deny",
-      reason: locale === "en" ? `Antigravity free pool (${bucketLabel}) has less than 1% remaining (${resetHint}). Paid AI Credits protection lock engaged; subagent spawning is blocked.` : `Antigravity \u514D\u8D39\u914D\u989D\u6C60\uFF08${bucketLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62\u6D3E\u751F\u5B50\u4EE3\u7406\u3002`
+      reason: locale === "en" ? `${lockedEmoji} [Paid Prompt Credits Drop Lock] Unexpected drop in shared Prompt Credits detected (${bindingLabel}). Tool execution blocked\u2014verify AI Credit Overages is set to 'Never'.` : `${lockedEmoji} [\u4ED8\u8D39 AI Credits \u975E\u9884\u671F\u6263\u51CF\u786C\u9501] \u68C0\u6D4B\u5230\u5171\u4EAB Prompt Credits \u4F59\u989D\u5F02\u5E38\u4E0B\u8DCC\uFF08${bindingLabel}\uFF09\uFF0C\u5DF2\u7ACB\u5373\u62E6\u622A\u5DE5\u5177\u8C03\u7528\uFF01\u8BF7\u5148\u6838\u5BF9 AI Credit Overages \u8BBE\u4E3A Never\u3002`
+    };
+  }
+  if (state.zeroCreditBurnEnabled && pool.freePoolHardLockBucketId) {
+    const hardLockLabel = formatBucketTitle2(pool.freePoolHardLockBucketId, locale, "full");
+    const hardLockReset = formatResetCountdownHint(pool.freePoolHardLockResetAtMs, nowMs, locale);
+    return {
+      decision: "deny",
+      reason: locale === "en" ? `${lockedEmoji} Antigravity free pool (${hardLockLabel}) has <=1% remaining (${hardLockReset}). Paid AI Credits protection lock engaged; ${isScheduleTool ? "scheduled task" : "subagent spawning"} is blocked.` : `${lockedEmoji} Antigravity \u514D\u8D39\u914D\u989D\u6C60\uFF08${hardLockLabel}\uFF09\u5269\u4F59\u4E0D\u8DB3 1%\uFF08${hardLockReset}\uFF09\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62${isScheduleTool ? "\u521B\u5EFA\u5B9A\u65F6\u4EFB\u52A1" : "\u6D3E\u751F\u5B50\u4EE3\u7406"}\u3002`
+    };
+  }
+  if (pool.hardBlockEnabled && pool.effectiveRemainingPpm === 0) {
+    return {
+      decision: "deny",
+      reason: locale === "en" ? `${lockedEmoji} [${lockedLabel}] Your effective quota for ${bindingLabel} is 100% exhausted (${resetHint}). Request a family temporary override vote or wait for reset.` : `${lockedEmoji} [${lockedLabel}] \u5F53\u524D ${bindingLabel} \u4E2A\u4EBA\u53EF\u7528\u9650\u989D\u5DF2 100% \u8017\u5C3D\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u62E6\u622A\u6267\u884C\u3002\u8BF7\u53D1\u8D77\u5BB6\u5EAD\u4E34\u65F6\u63D0\u989D\u6295\u7968\u6216\u7B49\u5F85\u91CD\u7F6E\u3002`
     };
   }
   let fanOutCount = 1;
@@ -11603,54 +15307,190 @@ function handlePreToolUse(params) {
   } else if (toolName === "run_workflow") {
     fanOutCount = 2;
   }
-  if (effectiveRemainingPpm < 25e4 && (fanOutCount >= 2 || effectiveRemainingPpm < 12e4)) {
-    const remPct = (effectiveRemainingPpm / 1e4).toFixed(0);
+  const alertTier = classifyQuotaAlertTier2({
+    utilizationPpm: pool.utilizationPpm,
+    officialRemainingPpm: pool.officialRemainingPpm,
+    hardLocked: false,
+    promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop
+  });
+  const activePeerHeavyLeases = state.peerActiveLeases.filter(
+    (l) => !l.isOwnOtherDevice && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal") && (l.bucketId === pool.fiveHourBucketId || l.bucketId === pool.weeklyBucketId || isScheduleTool)
+  );
+  const isL5OrCriticalRemaining = alertTier.tier === "L5_CRITICAL" || pool.effectiveRemainingPpm <= 15e4;
+  const hasPeerHeavyLease = activePeerHeavyLeases.length > 0;
+  const isLargeFanOutUnderHalf = fanOutCount >= 4 && pool.effectiveRemainingPpm < 5e5;
+  const isScheduleUnderHalf = isScheduleTool && pool.effectiveRemainingPpm < 5e5;
+  const remPct = (pool.effectiveRemainingPpm / 1e4).toFixed(0);
+  const tierLabel = formatQuotaTierLabel(alertTier.tier, locale);
+  if (isL5OrCriticalRemaining || hasPeerHeavyLease || isLargeFanOutUnderHalf || isScheduleUnderHalf) {
+    const reasonsZh = [];
+    const reasonsEn = [];
+    if (isL5OrCriticalRemaining) {
+      reasonsZh.push(`\u6C34\u4F4D\u5904\u4E8E\u300C${tierLabel}\u300D\uFF08\u4EC5\u5269 ${remPct}%\uFF09`);
+      reasonsEn.push(`pool is at ${tierLabel} (${remPct}% left)`);
+    }
+    if (hasPeerHeavyLease) {
+      reasonsZh.push("\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u6301\u6709\u91CD\u578B\u79DF\u7EA6\uFF08\u5E76\u53D1\u6613\u649E 429 \u9650\u6D41\uFF09");
+      reasonsEn.push("another family member holds an active heavy lease (429 collision risk)");
+    }
+    if (isLargeFanOutUnderHalf) {
+      reasonsZh.push(`\u672C\u6B21\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\u4E14\u4F59\u91CF\u4E0D\u8DB3 50%\uFF08\u5F53\u524D ${remPct}%\uFF09`);
+      reasonsEn.push(`high fan-out (${fanOutCount} workers) while pool is below 50% (${remPct}% left)`);
+    }
+    if (isScheduleUnderHalf) {
+      reasonsZh.push(`\u65E0\u4EBA\u503C\u5B88\u5B9A\u65F6\u4EFB\u52A1\uFF08schedule\uFF09\u53EF\u80FD\u6301\u7EED\u62BD\u5E72\u4E0D\u8DB3 50% \u7684\u5171\u4EAB\u6C60\uFF08\u5F53\u524D ${remPct}%\uFF09`);
+      reasonsEn.push(`unattended schedule task risks draining shared pool below 50% (${remPct}% left)`);
+    }
+    const badgeEmoji = isL5OrCriticalRemaining ? QUOTA_ALERT_TIERS2.L5_CRITICAL.emoji : QUOTA_ALERT_TIERS2.L4_WARNING.emoji;
+    return {
+      decision: "force_ask",
+      reason: locale === "en" ? `${badgeEmoji} [Antigravity Mandatory Confirmation \xB7 ${bindingLabel}] ${reasonsEn.join("; ")} (${resetHint}). This plugin never auto-downgrades your model. Confirm to proceed?` : `${badgeEmoji} [Antigravity \u5F3A\u5236\u4E8C\u6B21\u786E\u8BA4 \xB7 ${bindingLabel}] ${reasonsZh.join("\uFF1B")}\uFF08${resetHint}\uFF1B\u63D2\u4EF6\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\u60A8\u7684\u6A21\u578B\uFF09\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
+    };
+  }
+  if (pool.effectiveRemainingPpm < 25e4 && fanOutCount >= 2) {
     const estLow = Math.min(90, Math.max(4, fanOutCount * 4));
     const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
     return {
       decision: "ask",
-      reason: locale === "en" ? `\u{1F7E0} [Antigravity Quota Alert] ${bucketLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%\u2013${estHigh}% quota (this plugin never auto-downgrades your model). Continue?` : `\u{1F7E0} [Antigravity \u7528\u91CF\u8B66\u9192] \u5F53\u524D\u5BB6\u5EAD ${bucketLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${remPct}%\uFF08${resetHint}\uFF09\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\uFF08\u63D2\u4EF6\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\u60A8\u7684\u6A21\u578B\uFF09\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
+      reason: locale === "en" ? `${QUOTA_ALERT_TIERS2.L4_WARNING.emoji} [Antigravity Quota ${tierLabel}] ${bindingLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%\u2013${estHigh}% quota (this plugin never auto-downgrades your model). Continue?` : `${QUOTA_ALERT_TIERS2.L4_WARNING.emoji} [Antigravity \u7528\u91CF${tierLabel}] \u5F53\u524D\u5BB6\u5EAD ${bindingLabel} \u53EF\u7528\u9650\u989D\u4EC5\u5269 ${remPct}%\uFF08${resetHint}\uFF09\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\uFF08\u63D2\u4EF6\u7EDD\u4E0D\u81EA\u52A8\u964D\u6863\u60A8\u7684\u6A21\u578B\uFF09\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
     };
   }
   return { decision: "allow" };
+}
+function handlePostToolUse(params) {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (!state || state.mode !== "authorized_family") {
+    return {};
+  }
+  if (typeof input.error === "string" && input.error.trim().length > 0) {
+    return {};
+  }
+  const toolName = input.toolCall?.name;
+  if (toolName !== "swarm" && toolName !== "invoke_subagent" && toolName !== "run_workflow") {
+    return {};
+  }
+  const args = input.toolCall?.args && typeof input.toolCall.args === "object" && !Array.isArray(input.toolCall.args) ? input.toolCall.args : {};
+  const convId = input.conversationId ?? "";
+  const existing = readLocalActiveLease(pluginDataDir, nowMs);
+  if (toolName === "swarm") {
+    const action = typeof args.action === "string" ? args.action : "";
+    if (action === "kill") {
+      if (existing && (!convId || existing.conversationId === convId)) {
+        writeLocalActiveLease(pluginDataDir, {
+          ...existing,
+          activeWorkers: Math.max(0, existing.activeWorkers - 1)
+        });
+      }
+      return {};
+    }
+    if (action !== "add") {
+      return {};
+    }
+  }
+  const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
+  const bucketId = defaultFiveHourBucketForGroup2(classifyModelBucketGroup2(requestedModel));
+  let addedWorkers = 1;
+  if (toolName === "swarm") {
+    if (Array.isArray(args.tasks) && args.tasks.length > 0) {
+      addedWorkers = args.tasks.length;
+    } else if (typeof args.n === "number" && Number.isFinite(args.n) && args.n > 1) {
+      addedWorkers = Math.floor(args.n);
+    }
+  }
+  const leaseId = existing && existing.conversationId === convId ? existing.leaseId : randomUUID3();
+  const nextLease = {
+    leaseId,
+    conversationId: convId,
+    bucketId,
+    workloadKind: "heavy_swarm",
+    acquiredAtMs: existing && existing.conversationId === convId ? existing.acquiredAtMs : nowMs,
+    lastRenewedAtMs: nowMs,
+    activeWorkers: (existing && existing.conversationId === convId ? existing.activeWorkers : 0) + addedWorkers
+  };
+  writeLocalActiveLease(pluginDataDir, nextLease);
+  spawnDetachedSyncWorker(
+    {
+      transcriptPath: input.transcriptPath ?? "",
+      conversationId: convId,
+      pluginDataDir,
+      pluginRootDir,
+      reason: "post_tool_use_lease",
+      mode: "sync",
+      leaseOp: "acquire",
+      workload: "heavy_swarm",
+      leaseId,
+      bucketId
+    },
+    env,
+    onSpawnDetached
+  );
+  return {};
 }
 function handlePostInvocation(params) {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
   if (!state || state.mode === "personal_bypass") {
     return {};
   }
-  if (nowMs - state.updatedAtMs > POST_INVOCATION_REFRESH_STALE_MS) {
+  const activeLease = state.mode === "authorized_family" ? readLocalActiveLease(pluginDataDir, nowMs) : null;
+  const quotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+  if (activeLease && nowMs - activeLease.lastRenewedAtMs >= LEASE_RENEW_INTERVAL_MS) {
+    writeLocalActiveLease(pluginDataDir, {
+      ...activeLease,
+      lastRenewedAtMs: nowMs
+    });
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? activeLease.conversationId,
+        pluginDataDir,
+        pluginRootDir,
+        reason: "post_invocation_lease_renew",
+        mode: "sync",
+        leaseOp: "renew",
+        workload: activeLease.workloadKind,
+        leaseId: activeLease.leaseId,
+        bucketId: activeLease.bucketId
+      },
+      env,
+      onSpawnDetached
+    );
+  } else if (nowMs - quotaTs > POST_INVOCATION_REFRESH_STALE_MS) {
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
         conversationId: input.conversationId ?? "",
         pluginDataDir,
         pluginRootDir,
-        reason: "post_invocation"
+        reason: "post_invocation",
+        mode: "sync",
+        leaseOp: "none"
       },
       env,
       onSpawnDetached
     );
   }
   const invocationNum = typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum) ? Math.max(0, Math.floor(input.invocationNum)) : 0;
-  if (invocationNum < RUNAWAY_LOOP_MIN_INVOCATIONS) {
-    return {};
-  }
   const decision = evaluateTurnGuardrail({
     state,
     invocationNum,
     modelName: input.modelName ?? null,
     nowMs
   });
-  if (decision.action === "block_terminate" && (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" || decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")) {
+  if (decision.action !== "block_terminate") {
+    return {};
+  }
+  const shouldTerminate = IMMEDIATE_HARD_BLOCK_REASONS.has(decision.reasonCode) || invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS && decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE";
+  if (shouldTerminate) {
     const locale = state.locale === "en" ? "en" : "zh-CN";
-    const bucketLabel = formatBucketTitle2(decision.targetBucketId, locale, "full");
+    const bucketId = decision.bindingBucketId || decision.targetBucketId;
+    const bucketLabel = formatBucketTitle2(bucketId, locale, "full");
     const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
+    const lockedEmoji = QUOTA_ALERT_TIERS2.L6_LOCKED.emoji;
     return {
       injectSteps: [
         {
           errorMessage: {
-            userMessage: decision.userMessage ? `${decision.userMessage}${decision.resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : locale === "en" ? `\u{1F7E3} [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.` : `\u{1F7E3} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${bucketLabel} \u5B89\u5168\u4E0A\u9650\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
+            userMessage: decision.userMessage ? `${decision.userMessage}${decision.resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}` : locale === "en" ? `${lockedEmoji} [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.` : `${lockedEmoji} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${bucketLabel} \u5B89\u5168\u4E0A\u9650\uFF08${resetHint}\uFF09\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
           }
         }
       ],
@@ -11660,15 +15500,23 @@ function handlePostInvocation(params) {
   return {};
 }
 function handleStop(params) {
-  const { input, state, pluginDataDir, pluginRootDir, env, onSpawnDetached } = params;
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
   if (input.fullyIdle === true && state?.mode !== "personal_bypass") {
+    const activeLease = readLocalActiveLease(pluginDataDir, nowMs, true);
+    if (activeLease) {
+      clearLocalActiveLease(pluginDataDir);
+    }
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
         conversationId: input.conversationId ?? "",
         pluginDataDir,
         pluginRootDir,
-        reason: "stop_idle"
+        reason: "stop_idle",
+        mode: "sync",
+        leaseOp: "release",
+        ...activeLease?.leaseId ? { leaseId: activeLease.leaseId } : {},
+        ...activeLease?.bucketId ? { bucketId: activeLease.bucketId } : {}
       },
       env,
       onSpawnDetached
@@ -11682,7 +15530,7 @@ async function executeHookEvent(options) {
   const nowMs = options.nowMs ?? Date.now();
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
   const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
-  const stateFilePath = path11.join(pluginDataDir, "quota-state.json");
+  const stateFilePath = path16.join(pluginDataDir, "quota-state.json");
   const reader = options.readStateFileAsync ?? ((p) => defaultReadStateFileAsync(p, env));
   const initialEventName = (options.eventName || options.input?.hookEventName || "").trim();
   const failOpenPayload = defaultPassThroughOutput(initialEventName);
@@ -11695,6 +15543,7 @@ async function executeHookEvent(options) {
     const rawStateText = await reader(stateFilePath);
     const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
     const eventName = (options.eventName || options.input.hookEventName || "").trim();
+    recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs);
     switch (eventName) {
       case "SessionStart":
         return handleSessionStart({
@@ -11710,13 +15559,27 @@ async function executeHookEvent(options) {
         return handlePreInvocation({
           input: options.input,
           state,
-          nowMs
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached
         });
       case "PreToolUse":
         return handlePreToolUse({
           input: options.input,
           state,
           nowMs
+        });
+      case "PostToolUse":
+        return handlePostToolUse({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached
         });
       case "PostInvocation":
         return handlePostInvocation({
@@ -11734,6 +15597,7 @@ async function executeHookEvent(options) {
           state,
           pluginDataDir,
           pluginRootDir,
+          nowMs,
           env,
           onSpawnDetached: options.onSpawnDetached
         });
@@ -11843,9 +15707,9 @@ var isDirectCliExecution = (() => {
     return false;
   }
   const normalize = (p) => {
-    let resolved = path11.resolve(p);
+    let resolved = path16.resolve(p);
     try {
-      resolved = fs12.realpathSync(resolved);
+      resolved = fs17.realpathSync(resolved);
     } catch {
     }
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -11859,31 +15723,455 @@ if (isDirectCliExecution) {
 // src/sync-detached.ts
 var WORKER_MAX_LIFETIME_MS = 25e3;
 var LS_RPC_TIMEOUT_MS = 350;
+var SYNC_DETACHED_LOCK_STALE_MS = 6e4;
+var UUID_RE2 = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+var BUCKET_ID_RE = /^[a-z0-9][a-z0-9._-]{1,47}$/;
 function resolveWorkerUserHomeDir(env) {
-  return typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os7.homedir();
+  return typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os9.homedir();
 }
 function readExistingSnapshotFast(pluginDataDir) {
-  const statePath = path12.join(pluginDataDir, "quota-state.json");
-  if (!fs13.existsSync(statePath)) {
+  const statePath = path17.join(pluginDataDir, "quota-state.json");
+  if (!fs18.existsSync(statePath)) {
     return null;
   }
   try {
-    return parseQuotaStateSnapshotFast(fs13.readFileSync(statePath, "utf8"));
+    return parseQuotaStateSnapshotFast(fs18.readFileSync(statePath, "utf8"));
   } catch {
     return null;
   }
 }
-function buildWorkerLsOptions(env) {
-  const userHomeDir = resolveWorkerUserHomeDir(env);
-  const appDataDir = typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0;
-  const localAppDataDir = typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0;
+function buildWorkerLsOptions(env, overrides) {
+  const userHomeDir = overrides?.userHomeDir ?? resolveWorkerUserHomeDir(env);
+  const appDataDir = overrides?.appDataDir ?? (typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0);
+  const localAppDataDir = overrides?.localAppDataDir ?? (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0);
   return {
     env,
     userHomeDir,
     ...appDataDir ? { appDataDir } : {},
     ...localAppDataDir ? { localAppDataDir } : {},
+    ...overrides?.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {},
     rpcTimeoutMs: LS_RPC_TIMEOUT_MS
   };
+}
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+function resolveSyncLockFilePath(pluginDataDir, mode = "sync", leaseOp = "none") {
+  if (mode === "identity-probe") {
+    return path17.join(pluginDataDir, "sync-detached.identity-probe.lock");
+  }
+  if (mode === "list-grants") {
+    return path17.join(pluginDataDir, "sync-detached.list-grants.lock");
+  }
+  if (leaseOp !== "none") {
+    return path17.join(pluginDataDir, "sync-detached.lease.lock");
+  }
+  return path17.join(pluginDataDir, "sync-detached.lock");
+}
+function tryAcquireSyncLock(lockPath, mode, nowMs = Date.now()) {
+  const token = `${process.pid}-${nowMs}-${Math.random().toString(16).slice(2, 10)}`;
+  const payload = JSON.stringify({ pid: process.pid, mode, acquiredAtMs: nowMs, token });
+  const createExclusive = () => {
+    try {
+      fs18.mkdirSync(path17.dirname(lockPath), { recursive: true });
+      const fd = fs18.openSync(lockPath, "wx");
+      try {
+        fs18.writeSync(fd, payload, 0, "utf8");
+      } finally {
+        fs18.closeSync(fd);
+      }
+      return true;
+    } catch (err) {
+      if (err?.code === "EEXIST") {
+        return false;
+      }
+      return true;
+    }
+  };
+  let acquired = createExclusive();
+  if (!acquired) {
+    let isStale = false;
+    try {
+      const raw = fs18.readFileSync(lockPath, "utf8");
+      const parsed = JSON.parse(raw);
+      const existingAt = typeof parsed?.acquiredAtMs === "number" && Number.isFinite(parsed.acquiredAtMs) ? parsed.acquiredAtMs : fs18.statSync(lockPath).mtimeMs;
+      const existingPid = typeof parsed?.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0 ? parsed.pid : null;
+      if (nowMs - existingAt > SYNC_DETACHED_LOCK_STALE_MS) {
+        isStale = true;
+      } else if (existingPid !== null && existingPid !== process.pid && !isProcessAlive(existingPid)) {
+        isStale = true;
+      }
+    } catch {
+      try {
+        const st = fs18.statSync(lockPath);
+        if (nowMs - st.mtimeMs > SYNC_DETACHED_LOCK_STALE_MS) {
+          isStale = true;
+        }
+      } catch {
+        isStale = true;
+      }
+    }
+    if (isStale) {
+      try {
+        fs18.unlinkSync(lockPath);
+      } catch {
+      }
+      acquired = createExclusive();
+    }
+  }
+  return {
+    acquired,
+    lockPath,
+    release: () => {
+      if (!acquired) return;
+      try {
+        const current = fs18.readFileSync(lockPath, "utf8");
+        if (current.includes(token)) {
+          fs18.unlinkSync(lockPath);
+        }
+      } catch {
+      }
+    }
+  };
+}
+function mapWorkloadArg(arg) {
+  if (arg === "heavy_swarm") return "heavy_swarm";
+  if (arg === "heavy_goal") return "heavy_goal";
+  return "interactive";
+}
+function buildRuntimeLeaseAction(params) {
+  const op = params.leaseOp ?? "none";
+  if (op === "none") {
+    return { op: "none" };
+  }
+  const cleanLeaseId = typeof params.leaseId === "string" && UUID_RE2.test(params.leaseId.trim()) ? params.leaseId.trim() : void 0;
+  const cleanBucketId = typeof params.bucketId === "string" && BUCKET_ID_RE.test(params.bucketId.trim()) ? params.bucketId.trim() : void 0;
+  if (op === "release") {
+    return {
+      op: "release",
+      ...cleanLeaseId ? { leaseId: cleanLeaseId } : {},
+      ...cleanBucketId ? { bucketId: cleanBucketId } : {}
+    };
+  }
+  return {
+    op,
+    workloadKind: mapWorkloadArg(params.workload),
+    ...cleanLeaseId ? { leaseId: cleanLeaseId } : {},
+    ...cleanBucketId ? { bucketId: cleanBucketId } : {}
+  };
+}
+function parseDetachedCliArgs(argv) {
+  if (argv[0] === "--action") {
+    return {
+      kind: "action",
+      actionArgs: argv.slice(1)
+    };
+  }
+  let mode = "sync";
+  let leaseOp = "none";
+  let workload;
+  let leaseId;
+  let bucketId;
+  let transcriptPath;
+  let conversationId;
+  const positionals = [];
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i] ?? "";
+    const nextVal = () => {
+      i += 1;
+      return (argv[i] ?? "").trim();
+    };
+    if (token === "--mode") {
+      const v = nextVal();
+      if (v === "identity-probe" || v === "list-grants" || v === "sync") {
+        mode = v;
+      }
+    } else if (token === "--lease-op") {
+      const v = nextVal();
+      if (v === "none" || v === "acquire" || v === "renew" || v === "release") {
+        leaseOp = v;
+      }
+    } else if (token === "--workload") {
+      const v = nextVal();
+      if (v === "heavy_swarm" || v === "heavy_goal" || v === "standard") {
+        workload = v;
+      } else if (v === "interactive") {
+        workload = "standard";
+      }
+    } else if (token === "--lease-id") {
+      const v = nextVal();
+      if (v) leaseId = v;
+    } else if (token === "--bucket-id") {
+      const v = nextVal();
+      if (v) bucketId = v;
+    } else if (token === "--transcript") {
+      const v = nextVal();
+      if (v) transcriptPath = v;
+    } else if (token === "--conversation-id") {
+      const v = nextVal();
+      if (v) conversationId = v;
+    } else if (!token.startsWith("--")) {
+      positionals.push(token);
+    }
+  }
+  if (!transcriptPath && positionals[0]) {
+    transcriptPath = positionals[0];
+  }
+  if (!conversationId && positionals[1]) {
+    conversationId = positionals[1];
+  }
+  return {
+    kind: "worker",
+    mode,
+    leaseOp,
+    ...workload ? { workload } : {},
+    ...leaseId ? { leaseId } : {},
+    ...bucketId ? { bucketId } : {},
+    ...transcriptPath ? { transcriptPath } : {},
+    ...conversationId ? { conversationId } : {}
+  };
+}
+async function identityProbeOnly(options = {}) {
+  const env = options.env ?? process.env;
+  const nowMs = options.nowMs ?? Date.now();
+  const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const configPath = path17.join(pluginDataDir, "config.json");
+  const statePath = path17.join(pluginDataDir, "quota-state.json");
+  const existing = readExistingSnapshotFast(pluginDataDir);
+  if (!fs18.existsSync(configPath)) {
+    return {
+      ok: true,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "not_enrolled"
+    };
+  }
+  let config;
+  try {
+    config = LocalConfigSchema.parse(JSON.parse(fs18.readFileSync(configPath, "utf8")));
+  } catch {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "config_invalid"
+    };
+  }
+  if (!config.familyId || !config.hubApiBaseUrl) {
+    return {
+      ok: true,
+      mode: "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "not_enrolled"
+    };
+  }
+  const lsOpts = buildWorkerLsOptions(env, {
+    userHomeDir: options.userHomeDir,
+    appDataDir: options.appDataDir,
+    localAppDataDir: options.localAppDataDir,
+    fetchImpl: options.fetchImpl
+  });
+  const conn = await discoverLocalLanguageServer(lsOpts);
+  if (!conn) {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "ls_offline"
+    };
+  }
+  const vault = options.vaultProvider ?? getDefaultVaultProvider();
+  const secrets = vault.loadFamilyVault(config.familyId);
+  if (!secrets) {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: false,
+      status: "vault_missing"
+    };
+  }
+  const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
+  const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+  derived.zeroizeMasterKey();
+  secrets.kMasterRaw.fill(0);
+  secrets.ed25519PrivateKeyPkcs8.fill(0);
+  const userStatus = await getUserStatusAndBlindIdentity(conn, {
+    kBlind: derived.kBlind,
+    personalAccountBlindIds: config.personalAccountBlindIds,
+    lsOptions: lsOpts
+  });
+  const persistSnapshotMode = (nextMode, activeBlindId) => {
+    if (!existing) return;
+    const nextSnap = {
+      ...existing,
+      updatedAtMs: nowMs,
+      lsVersion: conn.lsVersion ?? existing.lsVersion,
+      mode: nextMode,
+      activeAccountBlindId: nextMode === "personal_bypass" ? null : activeBlindId,
+      confirmedAccountFingerprint: userStatus.storageConfirmedFingerprint,
+      storageUnverified: userStatus.storageUnverified
+    };
+    atomicWriteFileSync2(statePath, JSON.stringify(nextSnap, null, 2));
+  };
+  if (!userStatus.signedIn || !userStatus.accountBlindId) {
+    if (existing && existing.mode !== "signed_out") {
+      persistSnapshotMode("signed_out", null);
+    }
+    return {
+      ok: true,
+      mode: "signed_out",
+      recovered: false,
+      networkProbed: false,
+      status: "signed_out"
+    };
+  }
+  if (userStatus.isPreRegisteredPersonalBypass) {
+    if (existing && existing.mode !== "personal_bypass") {
+      persistSnapshotMode("personal_bypass", null);
+    }
+    return {
+      ok: true,
+      mode: "personal_bypass",
+      recovered: false,
+      networkProbed: false,
+      accountMatched: false,
+      status: "still_personal_bypass"
+    };
+  }
+  const normalizedBlind = userStatus.accountBlindId.toLowerCase();
+  const knownFamilySet = new Set(config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()));
+  const wasBypassOrOffline = !existing || existing.mode === "personal_bypass" || existing.mode === "signed_out" || existing.mode === "local_only";
+  if (knownFamilySet.has(normalizedBlind)) {
+    const nextMode = existing?.mode === "restricted_family" ? "restricted_family" : "authorized_family";
+    persistSnapshotMode(nextMode, normalizedBlind);
+    if (wasBypassOrOffline && options.triggerSyncOnRecover !== false) {
+      await runDetachedSync({
+        pluginDataDir,
+        localAppDataDir: options.localAppDataDir,
+        userHomeDir: options.userHomeDir,
+        appDataDir: options.appDataDir,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        leaseAction: { op: "none" }
+      }).catch(() => {
+      });
+    }
+    return {
+      ok: true,
+      mode: nextMode,
+      recovered: wasBypassOrOffline,
+      networkProbed: false,
+      accountMatched: true,
+      status: wasBypassOrOffline ? "recovered_known_family" : "already_family"
+    };
+  }
+  const effectiveEnv = options.localAppDataDir ? { ...env, LOCALAPPDATA: options.localAppDataDir } : env;
+  const syncCtx = {
+    hubApiBaseUrl: config.hubApiBaseUrl,
+    familyId: config.familyId,
+    deviceId: config.deviceId,
+    ed25519PrivateKey: edPriv,
+    kE2ee: derived.kE2ee,
+    auditFilePath: resolveDefaultOutboundAuditLogPath(effectiveEnv),
+    allowLocalhostHttp: options.allowLocalhostHttp,
+    fetchImpl: options.fetchImpl,
+    clockOffsetMs: config.clockOffsetMs,
+    proxyUrl: config.proxyUrl,
+    onClockOffsetUpdated: (nextOffsetMs) => {
+      if (config.clockOffsetMs !== nextOffsetMs) {
+        config = LocalConfigSchema.parse({ ...config, clockOffsetMs: nextOffsetMs });
+        atomicWriteFileSync2(configPath, JSON.stringify(config, null, 2));
+      }
+    }
+  };
+  try {
+    const probeRes = await sendAgentIdentityProbe({
+      ctx: syncCtx,
+      accountBlindId: normalizedBlind,
+      nowMs
+    });
+    if (probeRes.response) {
+      if (!probeRes.response.accountMatched) {
+        const nextPersonal = Array.from(
+          /* @__PURE__ */ new Set([...config.personalAccountBlindIds, normalizedBlind])
+        ).slice(0, 32);
+        config = LocalConfigSchema.parse({
+          ...config,
+          personalAccountBlindIds: nextPersonal
+        });
+        atomicWriteFileSync2(configPath, JSON.stringify(config, null, 2));
+        persistSnapshotMode("personal_bypass", null);
+        return {
+          ok: true,
+          mode: "personal_bypass",
+          recovered: false,
+          networkProbed: true,
+          accountMatched: false,
+          status: "classified_personal_bypass"
+        };
+      }
+      const nextKnown = Array.from(
+        /* @__PURE__ */ new Set([...config.knownFamilyAccountBlindIds, normalizedBlind])
+      ).slice(0, 16);
+      config = LocalConfigSchema.parse({
+        ...config,
+        knownFamilyAccountBlindIds: nextKnown
+      });
+      atomicWriteFileSync2(configPath, JSON.stringify(config, null, 2));
+      const nextMode = probeRes.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
+      persistSnapshotMode(nextMode, normalizedBlind);
+      if (wasBypassOrOffline && nextMode === "authorized_family" && options.triggerSyncOnRecover !== false) {
+        await runDetachedSync({
+          pluginDataDir,
+          localAppDataDir: options.localAppDataDir,
+          userHomeDir: options.userHomeDir,
+          appDataDir: options.appDataDir,
+          vaultProvider: options.vaultProvider,
+          fetchImpl: options.fetchImpl,
+          allowLocalhostHttp: options.allowLocalhostHttp,
+          leaseAction: { op: "none" }
+        }).catch(() => {
+        });
+      }
+      return {
+        ok: true,
+        mode: nextMode,
+        recovered: wasBypassOrOffline,
+        networkProbed: true,
+        accountMatched: true,
+        status: wasBypassOrOffline ? "recovered_via_probe" : "confirmed_family"
+      };
+    }
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: true,
+      status: probeRes.notSupported404 ? "probe_not_supported" : "probe_empty"
+    };
+  } catch {
+    return {
+      ok: false,
+      mode: existing?.mode ?? "local_only",
+      recovered: false,
+      networkProbed: true,
+      status: "probe_network_error"
+    };
+  }
 }
 async function refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs = Date.now()) {
   try {
@@ -11916,7 +16204,7 @@ async function refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs = Date
     const mode = existing?.mode ?? "local_only";
     const buckets = await retrieveUserQuotaSummary(conn, { ...lsOpts, nowMs });
     upsertLocalAccountProfile(
-      path12.join(pluginDataDir, "account-profiles.json"),
+      path17.join(pluginDataDir, "account-profiles.json"),
       {
         email,
         displayName,
@@ -11938,17 +16226,6 @@ async function refreshLocalAccountProfileFromLs(pluginDataDir, env, nowMs = Date
     return false;
   }
 }
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === "EPERM";
-  }
-}
 async function discoverLocalLanguageServer2(env) {
   const envAddr = env.ANTIGRAVITY_LS_ADDRESS?.trim();
   const envCsrf = env.ANTIGRAVITY_CSRF_TOKEN?.trim();
@@ -11960,18 +16237,18 @@ async function discoverLocalLanguageServer2(env) {
       lsVersion: null
     };
   }
-  const home = typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os7.homedir();
-  const daemonDir = path12.join(home, ".gemini", "antigravity", "daemon");
-  if (!fs13.existsSync(daemonDir)) {
+  const home = typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os9.homedir();
+  const daemonDir = path17.join(home, ".gemini", "antigravity", "daemon");
+  if (!fs18.existsSync(daemonDir)) {
     return null;
   }
-  let entries = [];
+  const entries = [];
   try {
-    for (const name of fs13.readdirSync(daemonDir)) {
+    for (const name of fs18.readdirSync(daemonDir)) {
       if (!/^hub_\d+\.json$/i.test(name)) continue;
-      const fullPath = path12.join(daemonDir, name);
+      const fullPath = path17.join(daemonDir, name);
       try {
-        const st = fs13.statSync(fullPath);
+        const st = fs18.statSync(fullPath);
         if (st.isFile() && st.size <= 16 * 1024) {
           entries.push({ fullPath, mtimeMs: st.mtimeMs });
         }
@@ -11984,7 +16261,7 @@ async function discoverLocalLanguageServer2(env) {
   entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
   for (const item of entries) {
     try {
-      const parsed = JSON.parse(fs13.readFileSync(item.fullPath, "utf8"));
+      const parsed = JSON.parse(fs18.readFileSync(item.fullPath, "utf8"));
       if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || parsed.httpPort <= 0 || parsed.httpPort > 65535 || typeof parsed.csrfToken !== "string" || !parsed.csrfToken.trim()) {
         continue;
       }
@@ -12013,7 +16290,7 @@ async function defaultLoadCoreRuntime() {
   return { runDetachedSync };
 }
 async function runFallbackLocalQuotaRefresh(pluginDataDir, env, conversationId) {
-  const statePath = path12.join(pluginDataDir, "quota-state.json");
+  const statePath = path17.join(pluginDataDir, "quota-state.json");
   const existing = readExistingSnapshotFast(pluginDataDir);
   if (existing?.mode === "personal_bypass") {
     return { mode: "fallback_bypass_skip" };
@@ -12048,12 +16325,14 @@ async function runFallbackLocalQuotaRefresh(pluginDataDir, env, conversationId) 
   const nextSnapshot = existing ? {
     ...existing,
     updatedAtMs: nowMs,
+    quotaUpdatedAtMs: nowMs,
     lsVersion: ls.lsVersion ?? existing.lsVersion,
     buckets: buckets.length > 0 ? buckets : existing.buckets
   } : {
     schemaVersion: 2,
     locale: "zh-CN",
     updatedAtMs: nowMs,
+    quotaUpdatedAtMs: nowMs,
     lsVersion: ls.lsVersion,
     mode: "local_only",
     activeAccountBlindId: null,
@@ -12095,21 +16374,78 @@ async function runFallbackLocalQuotaRefresh(pluginDataDir, env, conversationId) 
 }
 async function executeDetachedSyncWorker(options = {}) {
   const env = options.env ?? process.env;
+  const nowMs = options.nowMs ?? Date.now();
+  const mode = options.mode ?? "sync";
+  const leaseOp = options.leaseOp ?? "none";
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
   const localAppDataDir = options.localAppDataDir ?? (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0);
+  const userHomeDir = options.userHomeDir ?? resolveWorkerUserHomeDir(env);
+  const appDataDir = options.appDataDir ?? (typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0);
+  const lockPath = resolveSyncLockFilePath(pluginDataDir, mode, leaseOp);
+  const lock = tryAcquireSyncLock(lockPath, mode, nowMs);
+  if (!lock.acquired) {
+    return { delegatedToCore: false, status: "skipped_locked" };
+  }
   try {
+    if (mode === "identity-probe") {
+      const res = await identityProbeOnly({
+        pluginDataDir,
+        localAppDataDir,
+        userHomeDir,
+        appDataDir,
+        env,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        nowMs,
+        triggerSyncOnRecover: options.triggerSyncOnRecover
+      });
+      return { delegatedToCore: true, status: res.status };
+    }
+    if (mode === "list-grants") {
+      const runtime = new FamilyControlRuntime({
+        pluginDataDir,
+        localAppDataDir,
+        userHomeDir,
+        appDataDir,
+        env,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        enableRealtimeWs: false
+      });
+      try {
+        const grants = await runtime.listGrantsDecrypted();
+        atomicWriteFileSync2(
+          path17.join(pluginDataDir, "local-grants-view.json"),
+          JSON.stringify({ updatedAtMs: nowMs, grants }, null, 2)
+        );
+        return {
+          delegatedToCore: true,
+          status: "list_grants_completed",
+          grantCount: grants.length
+        };
+      } finally {
+        runtime.close();
+      }
+    }
+    const leaseAction = buildRuntimeLeaseAction({
+      leaseOp,
+      workload: options.workload,
+      leaseId: options.leaseId,
+      bucketId: options.bucketId
+    });
     const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
     const coreMod = await loader();
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
-      const userHomeDir = resolveWorkerUserHomeDir(env);
-      const appDataDir = typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0;
       await coreMod.runDetachedSync({
         pluginDataDir,
         ...localAppDataDir ? { localAppDataDir } : {},
-        ...userHomeDir !== os7.homedir() ? { userHomeDir } : {},
+        ...userHomeDir !== os9.homedir() ? { userHomeDir } : {},
         ...appDataDir ? { appDataDir } : {},
         ...options.transcriptPath ? { transcriptPath: options.transcriptPath } : {},
-        ...options.conversationId ? { conversationId: options.conversationId } : {}
+        ...options.conversationId ? { conversationId: options.conversationId } : {},
+        leaseAction
       });
       return { delegatedToCore: true, status: "core_sync_completed" };
     }
@@ -12117,6 +16453,8 @@ async function executeDetachedSyncWorker(options = {}) {
     return { delegatedToCore: false, status: fb.mode };
   } catch {
     return { delegatedToCore: false, status: "swallowed_error" };
+  } finally {
+    lock.release();
   }
 }
 async function executeDetachedAction(actionArgs, env = process.env) {
@@ -12125,7 +16463,7 @@ async function executeDetachedAction(actionArgs, env = process.env) {
   const userHomeDir = resolveWorkerUserHomeDir(env);
   const appDataDir = typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : void 0;
   const localAppDataDir = typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0;
-  const profilesPath = path12.join(pluginDataDir, "account-profiles.json");
+  const profilesPath = path17.join(pluginDataDir, "account-profiles.json");
   if (action === "refresh-telemetry") {
     const conversationId = (actionArgs[1] ?? "").trim() || null;
     const nowMs = Date.now();
@@ -12149,15 +16487,18 @@ async function executeDetachedAction(actionArgs, env = process.env) {
     const conn = await discoverLocalLanguageServer(lsOpts);
     const existing = readExistingSnapshotFast(pluginDataDir);
     const locale = existing?.locale === "en" ? "en" : "zh-CN";
+    const targetMode = actionArgs[1] === "personal" ? "personal" : "family";
     const result = await checkWindowsAccountSwitchSafety({
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: existing?.peerActiveLeases,
+      targetMode,
+      storageUnverified: existing?.storageUnverified ?? false,
       locale
     });
     const payload = { ...result, checkedAtMs: Date.now() };
     atomicWriteFileSync2(
-      path12.join(pluginDataDir, "switch-preflight.json"),
+      path17.join(pluginDataDir, "switch-preflight.json"),
       JSON.stringify(payload, null, 2)
     );
     return { ok: true, ...payload };
@@ -12198,7 +16539,8 @@ async function executeDetachedAction(actionArgs, env = process.env) {
       localAppDataDir,
       userHomeDir,
       appDataDir,
-      env
+      env,
+      enableRealtimeWs: false
     });
     try {
       return await runtime.voteOnGrant({ grantId, vote });
@@ -12215,7 +16557,8 @@ async function executeDetachedAction(actionArgs, env = process.env) {
       localAppDataDir,
       userHomeDir,
       appDataDir,
-      env
+      env,
+      enableRealtimeWs: false
     });
     try {
       return await runtime.requestQuotaOverride({ bucketId, extraPpm, reason });
@@ -12229,18 +16572,29 @@ async function executeDetachedAction(actionArgs, env = process.env) {
       localAppDataDir,
       userHomeDir,
       appDataDir,
-      env
+      env,
+      enableRealtimeWs: false
     });
     try {
       const grants = await runtime.listGrantsDecrypted();
       atomicWriteFileSync2(
-        path12.join(pluginDataDir, "local-grants-view.json"),
+        path17.join(pluginDataDir, "local-grants-view.json"),
         JSON.stringify({ updatedAtMs: Date.now(), grants }, null, 2)
       );
       return { ok: true, count: grants.length };
     } finally {
       runtime.close();
     }
+  }
+  if (action === "identity-probe") {
+    const res = await identityProbeOnly({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env
+    });
+    return { ...res };
   }
   return { ok: false, error: `unknown_action:${action}` };
 }
@@ -12250,9 +16604,9 @@ var isDirectCliExecution2 = (() => {
     return false;
   }
   const normalize = (p) => {
-    let resolved = path12.resolve(p);
+    let resolved = path17.resolve(p);
     try {
-      resolved = fs13.realpathSync(resolved);
+      resolved = fs18.realpathSync(resolved);
     } catch {
     }
     return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -12264,21 +16618,24 @@ if (isDirectCliExecution2) {
     process.exit(0);
   }, WORKER_MAX_LIFETIME_MS);
   safetyTimer.unref?.();
-  const arg2 = process.argv[2] ?? "";
+  const parsed = parseDetachedCliArgs(process.argv.slice(2));
   try {
-    if (arg2 === "--action") {
-      const result = await executeDetachedAction(process.argv.slice(3), process.env);
+    if (parsed.kind === "action") {
+      const result = await executeDetachedAction(parsed.actionArgs ?? [], process.env);
       process.stdout.write(JSON.stringify(result) + "\n");
     } else {
-      const transcriptPath = arg2;
-      const conversationId = process.argv[3] ?? "";
       await executeDetachedSyncWorker({
-        transcriptPath: transcriptPath || void 0,
-        conversationId: conversationId || void 0
+        mode: parsed.mode,
+        leaseOp: parsed.leaseOp,
+        workload: parsed.workload,
+        leaseId: parsed.leaseId,
+        bucketId: parsed.bucketId,
+        transcriptPath: parsed.transcriptPath,
+        conversationId: parsed.conversationId
       });
     }
   } catch (err) {
-    if (arg2 === "--action") {
+    if (parsed.kind === "action") {
       process.stdout.write(
         JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "action_failed" }) + "\n"
       );
@@ -12289,6 +16646,11 @@ if (isDirectCliExecution2) {
   }
 }
 export {
+  SYNC_DETACHED_LOCK_STALE_MS,
+  buildRuntimeLeaseAction,
   executeDetachedAction,
-  executeDetachedSyncWorker
+  executeDetachedSyncWorker,
+  identityProbeOnly,
+  parseDetachedCliArgs,
+  resolveSyncLockFilePath
 };

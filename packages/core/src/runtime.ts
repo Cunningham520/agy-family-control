@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, type webcrypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   checkWindowsAccountSwitchSafety,
   type SwitchSafetyCheckResult,
+  type SwitchTargetMode,
 } from "./account-guard.ts";
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
 import { isFlowBucket } from "./bucket-labels.ts";
@@ -38,20 +39,43 @@ import {
   readRecentOutboundAuditEntries,
   resolveDefaultOutboundAuditLogPath,
 } from "./outbound-auditor.ts";
-import { canRecordQuota } from "./quota-engine.ts";
+import {
+  convertWirePriceCatalogItems,
+  DEFAULT_PRICE_CATALOG,
+  loadDynamicPriceCatalog,
+  mergePriceCatalog,
+  saveDynamicPriceCatalog,
+  type PriceCatalogEntry,
+} from "./pricing-catalog.ts";
+import { getGlobalLsSchemaHealth } from "./protobuf-lite.ts";
+import {
+  analyzeQuotaCheckpointSegment,
+  canRecordQuota,
+  computeBindingBucketAndFallbackHint,
+  computeBucketBurnRateEwma,
+  detectShortWindowSpike,
+} from "./quota-engine.ts";
 import {
   LocalConfigSchema,
   QuotaStateSnapshotSchema,
   UiLocaleSchema,
   type AccountRuntimeMode,
+  type BucketBurnRateSummary,
+  type CalibrationSample,
   type LeaseAction,
   type LocalConfig,
+  type LocalSyncHealth,
   type OutboundAuditEntry,
   type OwnerSealedModelItem,
   type PendingGrantSummary,
+  type PromptCreditsSample,
+  type QuietHoursConfig,
   type QuotaStateSnapshot,
   type ReconciliationBucketStatus,
+  type SlotQueueItem,
+  type SpikeAlertState,
   type UiLocale,
+  type WorkloadKind,
 } from "./schemas.ts";
 import {
   createAgentChatRoom,
@@ -60,12 +84,18 @@ import {
   fetchAgentChatMessages,
   fetchAgentChatRooms,
   fetchAgentGrants,
+  fetchAgentSlotQueue,
   issueAgentWebHandoff,
   sendAgentChatMessage,
   sendAgentGrantVote,
+  sendAgentGrantWithdraw,
+  sendAgentIdentityProbe,
+  sendAgentSlotQueueAction,
   sendQuotaOverrideRequest,
   sendSignedSelfErase,
   sendStatelessSyncPulse,
+  SyncHttpError,
+  type HibernatingWsPushCallbacks,
   type RemoteChatMessageRecord,
   type RemoteChatRoomSummary,
   type SyncTransportContext,
@@ -74,6 +104,7 @@ import {
   LocalStateDatabase,
   scanBrainDirectoryIncremental,
   scanTranscriptIncremental,
+  type SwarmTreeBillingSummary,
 } from "./transcript-scanner.ts";
 import {
   getDefaultVaultProvider,
@@ -82,7 +113,10 @@ import {
 import {
   atomicWriteFileSync,
   ensureDirSync,
+  safeCopyFileSync,
 } from "./win32-fs-safe.ts";
+
+export const MAX_CHAT_PLAINTEXT_CHARS = 1_000;
 
 export interface FamilyControlRuntimeOptions {
   readonly pluginDataDir: string;
@@ -93,6 +127,23 @@ export interface FamilyControlRuntimeOptions {
   readonly vaultProvider?: VaultProvider;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly allowLocalhostHttp?: boolean;
+  /**
+   * Enable persistent Hibernating WebSocket connection (`B-10`).
+   * MUST remain `false` (default) for short-lived hook/detached processes; set `true` ONLY in long-lived hosts (Sidecar/MCP).
+   */
+  readonly enableRealtimeWs?: boolean;
+}
+
+export interface RuntimeLeaseActionInput {
+  readonly op: "none" | "acquire" | "renew" | "release";
+  readonly leaseId?: string;
+  readonly bucketId?: string;
+  readonly workloadKind?: WorkloadKind;
+  readonly estBurnPpmPerMin?: number;
+  readonly estimatedTokens?: number;
+  readonly ttlMs?: number;
+  readonly expiresAtMs?: number;
+  readonly e2eeHintBlob?: string | null;
 }
 
 export interface PolicyUpdatePatch {
@@ -113,22 +164,99 @@ export interface PolicyUpdatePatch {
   readonly experimentalLocalColdVaultSwap?: boolean;
   readonly switchTier3ExperimentalEnabled?: boolean;
   readonly personalAccountBlindIds?: string[];
+  readonly knownFamilyAccountBlindIds?: string[];
+  readonly proxyUrl?: string | null;
+  readonly reportingPaused?: boolean;
+  readonly cnyRate?: number;
+  readonly quietHours?: QuietHoursConfig;
+  readonly swarmTreeCostCapMicroUsd?: number | null;
+  readonly privacyBlurEnabled?: boolean;
   readonly softWarn80Ppm?: number;
   readonly sprintWarn95Ppm?: number;
   readonly hardBlock100Ppm?: number;
   readonly runawayLoopHardCapPpm?: number;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+
+function isValidUrlString(val: unknown): val is string {
+  if (typeof val !== "string" || !val.trim()) return false;
+  try {
+    new URL(val);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeRuntimeLeaseAction(
+  input: RuntimeLeaseActionInput | LeaseAction | undefined,
+  buckets: readonly { bucketId: string; window: string }[],
+): LeaseAction {
+  if (!input || input.op === "none") {
+    return { op: "none" };
+  }
+  const defaultBucket =
+    buckets.find((b) => b.bucketId === "3p-5h")?.bucketId ??
+    buckets.find((b) => b.window === "5h")?.bucketId ??
+    "3p-5h";
+
+  if (input.op === "release") {
+    return {
+      op: "release",
+      ...(input.leaseId ? { leaseId: input.leaseId } : {}),
+      ...(input.bucketId ? { bucketId: input.bucketId } : {}),
+    };
+  }
+
+  const estimatedTokens =
+    "estimatedTokens" in input && typeof input.estimatedTokens === "number"
+      ? input.estimatedTokens
+      : undefined;
+  const estBurnPpmPerMin =
+    typeof input.estBurnPpmPerMin === "number" &&
+    Number.isFinite(input.estBurnPpmPerMin)
+      ? Math.max(0, Math.round(input.estBurnPpmPerMin))
+      : estimatedTokens && estimatedTokens > 0
+        ? Math.max(1_000, Math.min(100_000, Math.round(estimatedTokens / 100)))
+        : 0;
+
+  return {
+    op: input.op,
+    leaseId: input.leaseId ?? randomUUID(),
+    bucketId: input.bucketId ?? defaultBucket,
+    workloadKind: input.workloadKind ?? "heavy_swarm",
+    estBurnPpmPerMin,
+    ...(typeof input.ttlMs === "number" ? { ttlMs: input.ttlMs } : {}),
+    ...(typeof input.expiresAtMs === "number"
+      ? { expiresAtMs: input.expiresAtMs }
+      : {}),
+    ...(input.e2eeHintBlob !== undefined
+      ? { e2eeHintBlob: input.e2eeHintBlob }
+      : {}),
+  };
+}
+
 function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
+  const nowMs = Date.now();
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
     locale: config.locale,
-    updatedAtMs: Date.now(),
+    updatedAtMs: nowMs,
+    quotaUpdatedAtMs: nowMs,
+    grantsUpdatedAtMs: null,
     lsVersion: null,
     mode: config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only",
     activeAccountBlindId: null,
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
+    storageUnverified: false,
+    reportingPaused: config.reportingPaused,
+    inFlightReservedPpm: 0,
+    promptCreditsUnexpectedDrop: false,
+    previousAvailablePromptCredits: null,
     zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
     economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
@@ -138,6 +266,7 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
     sprintWarn95Ppm: config.sprintWarn95Ppm,
     hardBlock100Ppm: config.hardBlock100Ppm,
     runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+    ...(config.quietHours ? { quietHours: config.quietHours } : {}),
     composerHudEnabled: config.composerHudEnabled,
     composerLocalStatsEnabled: config.composerLocalStatsEnabled,
     composerCoexistCompact: config.composerCoexistCompact,
@@ -149,13 +278,38 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
     peerActiveLeases: [],
     reconciliation: [],
     pendingGrants: [],
+    slotQueue: [],
     unreadChatCount: 0,
+    syncHealth: {
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: null,
+      lastErrorCode: null,
+      pendingQueueCount: 0,
+      consecutiveFailures: 0,
+      clockOffsetMs: config.clockOffsetMs,
+      proxyActive: Boolean(config.proxyUrl),
+    },
+    lsSchemaHealth: getGlobalLsSchemaHealth(),
+    bindingBucketId: null,
+    geminiFallbackHint: null,
+    spikeAlert: null,
+    swarmTreeRollups: [],
+    configWarning: config.lastConfigSalvageWarning ?? null,
   });
+}
+
+interface CachedCryptoMaterial {
+  readonly cacheKey: string;
+  readonly kBlind: webcrypto.CryptoKey | null;
+  readonly kE2ee: webcrypto.CryptoKey | null;
+  readonly kChatBase: webcrypto.CryptoKey | null;
+  readonly devicePseudonymKey: webcrypto.CryptoKey;
+  readonly ed25519PrivateKey: webcrypto.CryptoKey | null;
 }
 
 /**
  * Central User-Mode Runtime Orchestrator for `agy-family-control` (`packages/core/src/runtime.ts`).
- * Shared across `mcp-app` (`server.ts`) and detached lifecycle hook workers (`sync-detached.ts`).
+ * Shared across `mcp-app` (`server.ts`), Sidecar, and detached lifecycle hook workers (`sync-detached.ts`).
  */
 export class FamilyControlRuntime {
   public readonly pluginDataDir: string;
@@ -167,7 +321,10 @@ export class FamilyControlRuntime {
   private readonly vault: VaultProvider;
   private stateDbInstance: LocalStateDatabase | null = null;
   private readonly wsClient = new FamilyHibernatingWsClient();
+  private cachedCrypto: CachedCryptoMaterial | null = null;
   private knownPolicyRevision = 0;
+  private lastLocalPruneAtMs = 0;
+  private wsConnectedAccountBlindId: string | null = null;
 
   constructor(options: FamilyControlRuntimeOptions) {
     this.opts = options;
@@ -193,7 +350,8 @@ export class FamilyControlRuntime {
   }
 
   public close(): void {
-    this.wsClient.disconnect();
+    this.stopRealtimeWs();
+    this.cachedCrypto = null;
     if (this.stateDbInstance) {
       this.stateDbInstance.close();
       this.stateDbInstance = null;
@@ -210,13 +368,88 @@ export class FamilyControlRuntime {
     };
   }
 
+  /**
+   * Loads `config.json` strictly, backing up to `config.json.bak` and salvaging critical binding fields
+   * (`deviceId`, `familyId`, `hubApiBaseUrl`, etc.) with a visible warning instead of silently unbinding (`B-20`)!
+   */
   public loadOrCreateConfig(): LocalConfig {
     if (fs.existsSync(this.configPath)) {
       try {
         const raw = JSON.parse(fs.readFileSync(this.configPath, "utf8"));
-        return LocalConfigSchema.parse(raw);
-      } catch {
-        // Re-initialize corrupted config with preserved deviceId if extractable
+        const parsed = LocalConfigSchema.parse(raw);
+        if (parsed.knownPolicyRevision > this.knownPolicyRevision) {
+          this.knownPolicyRevision = parsed.knownPolicyRevision;
+        }
+        return parsed;
+      } catch (err) {
+        // Backup corrupted or incompatible config.json -> config.json.bak before salvaging (`B-20`)
+        try {
+          safeCopyFileSync(this.configPath, `${this.configPath}.bak`);
+        } catch {
+          // Best-effort backup
+        }
+        let rawObj: Record<string, unknown> | null = null;
+        try {
+          const parsedAny = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as unknown;
+          if (parsedAny && typeof parsedAny === "object" && !Array.isArray(parsedAny)) {
+            rawObj = parsedAny as Record<string, unknown>;
+          }
+        } catch {
+          rawObj = null;
+        }
+
+        const salvagedDeviceId =
+          typeof rawObj?.deviceId === "string" && UUID_RE.test(rawObj.deviceId)
+            ? rawObj.deviceId
+            : randomUUID();
+        const salvagedFamilyId =
+          typeof rawObj?.familyId === "string" && UUID_RE.test(rawObj.familyId)
+            ? rawObj.familyId
+            : null;
+        const salvagedHubUrl = isValidUrlString(rawObj?.hubApiBaseUrl)
+          ? rawObj.hubApiBaseUrl
+          : null;
+        const salvagedDashUrl = isValidUrlString(rawObj?.dashboardBaseUrl)
+          ? rawObj.dashboardBaseUrl
+          : null;
+        const salvagedLocale: UiLocale =
+          rawObj?.locale === "en" ? "en" : "zh-CN";
+        const salvagedPersonal = Array.isArray(rawObj?.personalAccountBlindIds)
+          ? rawObj.personalAccountBlindIds.filter(
+              (x): x is string => typeof x === "string" && HEX64_RE.test(x),
+            ).slice(0, 32)
+          : [];
+        const salvagedKnownFamily = Array.isArray(rawObj?.knownFamilyAccountBlindIds)
+          ? rawObj.knownFamilyAccountBlindIds.filter(
+              (x): x is string => typeof x === "string" && HEX64_RE.test(x),
+            ).slice(0, 16)
+          : [];
+        const salvagedProxyUrl =
+          typeof rawObj?.proxyUrl === "string" && rawObj.proxyUrl.length <= 256
+            ? rawObj.proxyUrl
+            : null;
+
+        const errSummary =
+          err instanceof Error ? err.message.slice(0, 120) : "schema_validation_failed";
+        const warningMsg = `config.json salvaged (backup saved to config.json.bak): ${errSummary}`.slice(
+          0,
+          256,
+        );
+
+        const salvaged = LocalConfigSchema.parse({
+          schemaVersion: 2,
+          locale: salvagedLocale,
+          deviceId: salvagedDeviceId,
+          familyId: salvagedFamilyId,
+          hubApiBaseUrl: salvagedHubUrl,
+          dashboardBaseUrl: salvagedDashUrl,
+          personalAccountBlindIds: salvagedPersonal,
+          knownFamilyAccountBlindIds: salvagedKnownFamily,
+          proxyUrl: salvagedProxyUrl,
+          lastConfigSalvageWarning: warningMsg,
+        });
+        atomicWriteFileSync(this.configPath, JSON.stringify(salvaged, null, 2));
+        return salvaged;
       }
     }
     const fresh = LocalConfigSchema.parse({
@@ -260,73 +493,226 @@ export class FamilyControlRuntime {
     return validated;
   }
 
+  private invalidateCryptoCache(): void {
+    this.cachedCrypto = null;
+  }
+
+  private getEffectivePriceCatalog(): {
+    version: number;
+    entries: readonly PriceCatalogEntry[];
+  } {
+    const persisted = loadDynamicPriceCatalog(this.pluginDataDir);
+    if (!persisted || persisted.entries.length === 0) {
+      return { version: 0, entries: DEFAULT_PRICE_CATALOG };
+    }
+    return {
+      version: persisted.version,
+      entries: mergePriceCatalog(persisted.entries, DEFAULT_PRICE_CATALOG),
+    };
+  }
+
+  /**
+   * Loads and caches unwrapped non-extractable `CryptoKey`s in process memory (`B-31`)
+   * so repeated refresh/vote/chat calls do not re-spawn Win32 DPAPI PowerShell!
+   */
   private async loadCryptoMaterial(config: LocalConfig): Promise<{
-    kBlind: Awaited<ReturnType<typeof deriveSubkeysFromMasterKey>>["kBlind"] | null;
-    kE2ee: Awaited<ReturnType<typeof deriveSubkeysFromMasterKey>>["kE2ee"] | null;
-    kChatBase: Awaited<ReturnType<typeof deriveSubkeysFromMasterKey>>["kChatBase"] | null;
-    devicePseudonymKey: Awaited<ReturnType<typeof deriveDevicePseudonymKey>>;
+    kBlind: webcrypto.CryptoKey | null;
+    kE2ee: webcrypto.CryptoKey | null;
+    kChatBase: webcrypto.CryptoKey | null;
+    devicePseudonymKey: webcrypto.CryptoKey;
     syncCtx: SyncTransportContext | null;
   }> {
-    if (config.familyId) {
-      const secrets = this.vault.loadFamilyVault(config.familyId);
-      if (secrets) {
-        const derived = await deriveSubkeysFromMasterKey(
-          secrets.kMasterRaw,
-          config.familyId,
+    const cacheKey = `${config.familyId ?? "local"}:${config.deviceId}`;
+    let mat =
+      this.cachedCrypto && this.cachedCrypto.cacheKey === cacheKey
+        ? this.cachedCrypto
+        : null;
+
+    if (!mat) {
+      if (config.familyId) {
+        const secrets = this.vault.loadFamilyVault(config.familyId);
+        if (secrets) {
+          const derived = await deriveSubkeysFromMasterKey(
+            secrets.kMasterRaw,
+            config.familyId,
+          );
+          const devicePseudonymKey = await deriveDevicePseudonymKey(
+            derived.kSess,
+            config.deviceId,
+          );
+          const edPriv = await importEd25519PrivateKeyFromPkcs8(
+            secrets.ed25519PrivateKeyPkcs8,
+          );
+          derived.zeroizeMasterKey();
+          secrets.kMasterRaw.fill(0);
+          secrets.ed25519PrivateKeyPkcs8.fill(0);
+
+          mat = {
+            cacheKey,
+            kBlind: derived.kBlind,
+            kE2ee: derived.kE2ee,
+            kChatBase: derived.kChatBase,
+            devicePseudonymKey,
+            ed25519PrivateKey: edPriv,
+          };
+          this.cachedCrypto = mat;
+        }
+      }
+
+      if (!mat) {
+        const localMasterSeed = await sha256Bytes(
+          `agy-fc-local-only-seed-v1:${config.deviceId}`,
         );
-        const devicePseudonymKey = await deriveDevicePseudonymKey(
-          derived.kSess,
+        const localDerived = await deriveSubkeysFromMasterKey(
+          localMasterSeed,
           config.deviceId,
         );
-        const edPriv = await importEd25519PrivateKeyFromPkcs8(
-          secrets.ed25519PrivateKeyPkcs8,
+        const devicePseudonymKey = await deriveDevicePseudonymKey(
+          localDerived.kSess,
+          config.deviceId,
         );
-        derived.zeroizeMasterKey();
-
-        const syncCtx: SyncTransportContext | null = config.hubApiBaseUrl
-          ? {
-              hubApiBaseUrl: config.hubApiBaseUrl,
-              familyId: config.familyId,
-              deviceId: config.deviceId,
-              ed25519PrivateKey: edPriv,
-              kE2ee: derived.kE2ee,
-              auditFilePath: this.auditFilePath,
-              allowLocalhostHttp: this.opts.allowLocalhostHttp,
-              fetchImpl: this.opts.fetchImpl,
-            }
-          : null;
-
-        return {
-          kBlind: derived.kBlind,
-          kE2ee: derived.kE2ee,
-          kChatBase: derived.kChatBase,
+        localDerived.zeroizeMasterKey();
+        mat = {
+          cacheKey,
+          kBlind: null,
+          kE2ee: null,
+          kChatBase: null,
           devicePseudonymKey,
-          syncCtx,
+          ed25519PrivateKey: null,
         };
+        this.cachedCrypto = mat;
       }
     }
 
-    // Pure Local Air-Gapped Mode deterministic device pseudonym key (never leaves machine)
-    const localMasterSeed = await sha256Bytes(
-      `agy-fc-local-only-seed-v1:${config.deviceId}`,
-    );
-    const localDerived = await deriveSubkeysFromMasterKey(
-      localMasterSeed,
-      config.deviceId,
-    );
-    const devicePseudonymKey = await deriveDevicePseudonymKey(
-      localDerived.kSess,
-      config.deviceId,
-    );
-    localDerived.zeroizeMasterKey();
+    const syncCtx: SyncTransportContext | null =
+      config.familyId && config.hubApiBaseUrl && mat.ed25519PrivateKey
+        ? {
+            hubApiBaseUrl: config.hubApiBaseUrl,
+            familyId: config.familyId,
+            deviceId: config.deviceId,
+            ed25519PrivateKey: mat.ed25519PrivateKey,
+            kE2ee: mat.kE2ee,
+            auditFilePath: this.auditFilePath,
+            allowLocalhostHttp: this.opts.allowLocalhostHttp,
+            fetchImpl: this.opts.fetchImpl,
+            clockOffsetMs: config.clockOffsetMs,
+            proxyUrl: config.proxyUrl,
+            onClockOffsetUpdated: (nextOffsetMs) => {
+              const latest = this.loadOrCreateConfig();
+              if (latest.clockOffsetMs !== nextOffsetMs) {
+                this.saveConfig({ ...latest, clockOffsetMs: nextOffsetMs });
+              }
+            },
+          }
+        : null;
 
     return {
-      kBlind: null,
-      kE2ee: null,
-      kChatBase: null,
-      devicePseudonymKey,
-      syncCtx: null,
+      kBlind: mat.kBlind,
+      kE2ee: mat.kE2ee,
+      kChatBase: mat.kChatBase,
+      devicePseudonymKey: mat.devicePseudonymKey,
+      syncCtx,
     };
+  }
+
+  public async startRealtimeWs(
+    callbacks?: HibernatingWsPushCallbacks,
+  ): Promise<boolean> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (
+      !cryptoMat.syncCtx ||
+      !snap.activeAccountBlindId ||
+      snap.mode !== "authorized_family" ||
+      snap.pendingSwitch
+    ) {
+      this.stopRealtimeWs();
+      return false;
+    }
+    if (
+      this.wsClient.isConnected &&
+      this.wsConnectedAccountBlindId === snap.activeAccountBlindId
+    ) {
+      return true;
+    }
+
+    this.wsConnectedAccountBlindId = snap.activeAccountBlindId;
+    return this.wsClient.connect(
+      cryptoMat.syncCtx,
+      snap.activeAccountBlindId,
+      {
+        onLeaseUpdated: (leases) => {
+          void this.getSnapshot().then((s) =>
+            this.saveSnapshot({ ...s, peerActiveLeases: leases }),
+          );
+          callbacks?.onLeaseUpdated?.(leases);
+        },
+        onPolicyUpdated: (data) => {
+          this.knownPolicyRevision = Math.max(
+            this.knownPolicyRevision,
+            data.policyRevision,
+          );
+          if (data.myBucketBudgets) {
+            void this.getSnapshot().then((s) =>
+              this.saveSnapshot({ ...s, myBucketBudgets: data.myBucketBudgets! }),
+            );
+          }
+          callbacks?.onPolicyUpdated?.(data);
+        },
+        onGrantEvent: (data) => {
+          void this.getSnapshot().then((s) => {
+            const existing = (s.pendingGrants ?? []).filter(
+              (g) => g.grantId !== data.grant.grantId,
+            );
+            const next =
+              data.grant.status === "pending"
+                ? [data.grant, ...existing]
+                : existing;
+            this.saveSnapshot({
+              ...s,
+              pendingGrants: next,
+              grantsUpdatedAtMs: Date.now(),
+            });
+          });
+          callbacks?.onGrantEvent?.(data);
+        },
+        onChatMessage: (data) => {
+          void this.getSnapshot().then((s) =>
+            this.saveSnapshot({
+              ...s,
+              unreadChatCount: (s.unreadChatCount ?? 0) + 1,
+            }),
+          );
+          callbacks?.onChatMessage?.(data);
+        },
+        onReconciliationAlert: (rec) => {
+          void this.getSnapshot().then((s) =>
+            this.saveSnapshot({ ...s, reconciliation: rec }),
+          );
+          callbacks?.onReconciliationAlert?.(rec);
+        },
+        onSlotQueueUpdated: (queue) => {
+          void this.getSnapshot().then((s) =>
+            this.saveSnapshot({ ...s, slotQueue: queue }),
+          );
+          callbacks?.onSlotQueueUpdated?.(queue);
+        },
+        onDisconnect: () => {
+          callbacks?.onDisconnect?.();
+        },
+      },
+      { autoReconnect: true },
+    );
+  }
+
+  public stopRealtimeWs(): void {
+    this.wsConnectedAccountBlindId = null;
+    this.wsClient.disconnect();
+  }
+
+  public get isRealtimeWsConnected(): boolean {
+    return this.wsClient.isConnected;
   }
 
   /**
@@ -396,21 +782,36 @@ export class FamilyControlRuntime {
   }
 
   /**
-   * Executes a full non-blocking local LS quota probe, incremental transcript scan, atomic `quota-state.json` write,
-   * and stateless HTTP `/api/v1/sync/pulse` (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
+   * Executes a full non-blocking local LS quota probe, identity verification (`B-08`/`B-18`),
+   * dual-bucket incremental transcript scan (`B-12`), calibration/burn-rate/spike computation,
+   * atomic `quota-state.json` write, and stateless HTTP `/api/v1/sync/pulse`
+   * (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
    */
   public async refreshNow(opts?: {
     dryRunSync?: boolean;
     transcriptPath?: string;
     conversationId?: string;
-    leaseAction?: LeaseAction;
+    leaseAction?: RuntimeLeaseActionInput | LeaseAction;
+    inFlightReservedPpm?: number;
   }): Promise<QuotaStateSnapshot> {
-    const config = this.loadOrCreateConfig();
+    let config = this.loadOrCreateConfig();
     const prevSnapshot = await this.getSnapshot();
     const lsOpts = this.getLsOptions();
     const cryptoMat = await this.loadCryptoMaterial(config);
     const stateDb = this.getStateDb();
     const nowMs = Date.now();
+    const effectiveCatalog = this.getEffectivePriceCatalog();
+
+    // Daily local SQLite retention pruning (`B-43`)
+    if (nowMs - this.lastLocalPruneAtMs > 24 * 3_600_000) {
+      this.lastLocalPruneAtMs = nowMs;
+      try {
+        stateDb.pruneOldLocalRollups(nowMs);
+        stateDb.pruneSyncedOutboundQueue(nowMs);
+      } catch {
+        // Non-fatal maintenance
+      }
+    }
 
     const conn = await discoverLocalLanguageServer(lsOpts);
     let lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
@@ -421,6 +822,7 @@ export class FamilyControlRuntime {
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
+    let storageUnverified = prevSnapshot.storageUnverified ?? false;
     let localProfileEmail: string | null = null;
     let localProfileDisplayName: string | null = null;
 
@@ -436,6 +838,7 @@ export class FamilyControlRuntime {
           },
         });
         credits = userStatus.credits;
+        storageUnverified = userStatus.storageUnverified;
 
         if (!userStatus.signedIn || !userStatus.accountBlindId) {
           mode =
@@ -444,29 +847,105 @@ export class FamilyControlRuntime {
               : "local_only";
           activeAccountBlindId = null;
           confirmedFingerprint = null;
-          this.wsClient.disconnect();
+          pendingSwitch = false;
+          this.stopRealtimeWs();
         } else {
           activeAccountBlindId = userStatus.accountBlindId;
           confirmedFingerprint = userStatus.storageConfirmedFingerprint;
-          pendingSwitch = !canRecordQuota({
-            pendingSwitch: false,
-            lsAccountBlindId: userStatus.localIdentityFingerprint,
-            confirmedStorageAccountBlindId:
-              userStatus.storageConfirmedFingerprint,
-          });
+          pendingSwitch =
+            !userStatus.storageUnverified &&
+            !canRecordQuota({
+              pendingSwitch: false,
+              lsAccountBlindId: userStatus.localIdentityFingerprint,
+              confirmedStorageAccountBlindId:
+                userStatus.storageConfirmedFingerprint,
+            });
 
           if (!config.familyId || !config.hubApiBaseUrl) {
             mode = "local_only";
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else if (userStatus.isPreRegisteredPersonalBypass) {
             mode = "personal_bypass";
-            this.wsClient.disconnect();
+            this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else {
-            if (mode === "local_only" || mode === "signed_out") {
+            const knownFamilySet = new Set(
+              config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
+            );
+            const normalizedBlind = activeAccountBlindId.toLowerCase();
+
+            // `B-08` & `B-18`: Recover from `personal_bypass` OR probe unknown accounts with ZERO telemetry first!
+            if (knownFamilySet.has(normalizedBlind)) {
+              if (
+                mode === "local_only" ||
+                mode === "signed_out" ||
+                mode === "personal_bypass"
+              ) {
+                mode = "authorized_family";
+              }
+            } else if (cryptoMat.syncCtx && !opts?.dryRunSync) {
+              try {
+                const probeRes = await sendAgentIdentityProbe({
+                  ctx: cryptoMat.syncCtx,
+                  accountBlindId: normalizedBlind,
+                  nowMs,
+                });
+                if (probeRes.response) {
+                  if (!probeRes.response.accountMatched) {
+                    // Confirmed non-family personal account with 0 quota/events sent (`B-18`)!
+                    mode = "personal_bypass";
+                    this.stopRealtimeWs();
+                    stateDb.purgeAccountOutboundQueue(normalizedBlind);
+                    stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+                    const nextPersonal = Array.from(
+                      new Set([...config.personalAccountBlindIds, normalizedBlind]),
+                    ).slice(0, 32);
+                    config = { ...config, personalAccountBlindIds: nextPersonal };
+                    this.saveConfig(config);
+                  } else {
+                    // Confirmed family account -> recover immediately from personal_bypass / local_only / signed_out (`B-08`)!
+                    mode =
+                      probeRes.response.accessPolicy === "restricted"
+                        ? "restricted_family"
+                        : "authorized_family";
+                    const nextKnown = Array.from(
+                      new Set([...config.knownFamilyAccountBlindIds, normalizedBlind]),
+                    ).slice(0, 16);
+                    config = { ...config, knownFamilyAccountBlindIds: nextKnown };
+                    this.saveConfig(config);
+                  }
+                } else if (probeRes.notSupported404) {
+                  // Legacy v0.3 hub without identity-probe: allow recovery to authorized_family and let pulse classify
+                  if (
+                    mode === "local_only" ||
+                    mode === "signed_out" ||
+                    mode === "personal_bypass"
+                  ) {
+                    mode = "authorized_family";
+                  }
+                }
+              } catch {
+                // Offline/transient probe failure: recover mode cautiously if fingerprint changed from bypass
+                if (
+                  mode === "local_only" ||
+                  mode === "signed_out" ||
+                  mode === "personal_bypass"
+                ) {
+                  mode = "authorized_family";
+                }
+              }
+            } else if (
+              mode === "local_only" ||
+              mode === "signed_out" ||
+              mode === "personal_bypass"
+            ) {
               mode = "authorized_family";
             }
-            if (!pendingSwitch) {
+
+            if (
+              (mode === "authorized_family" || mode === "restricted_family") &&
+              !pendingSwitch
+            ) {
               stateDb.recordAccountTimelineTransition(
                 activeAccountBlindId,
                 nowMs,
@@ -492,8 +971,26 @@ export class FamilyControlRuntime {
       }
     }
 
+    // Track unexpected drop in Paid Prompt Credits (`B-22`) — Flow Credits remain strictly excluded/null
+    const prevCreditsAvailable =
+      prevSnapshot.activeAccountBlindId === activeAccountBlindId
+        ? (prevSnapshot.credits?.availablePromptCredits ??
+          prevSnapshot.previousAvailablePromptCredits ??
+          null)
+        : null;
+    const currCreditsAvailable = credits?.availablePromptCredits ?? null;
+    const promptCreditsUnexpectedDrop =
+      typeof prevCreditsAvailable === "number" &&
+      typeof currCreditsAvailable === "number" &&
+      Number.isFinite(prevCreditsAvailable) &&
+      Number.isFinite(currCreditsAvailable) &&
+      currCreditsAvailable < prevCreditsAvailable;
+
     const windowResetByBucketId = new Map<string, number>();
+    const activeBucketIds = new Set<string>();
     for (const b of buckets) {
+      if (isFlowBucket(b.bucketId)) continue;
+      activeBucketIds.add(b.bucketId);
       if (b.resetAtMs !== null) {
         windowResetByBucketId.set(b.bucketId, b.resetAtMs);
       }
@@ -536,6 +1033,8 @@ export class FamilyControlRuntime {
         devicePseudonymKey: cryptoMat.devicePseudonymKey,
         kE2ee: cryptoMat.kE2ee,
         windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
         nowMs,
       });
       if (singleRes.activeContextTokens > 0) {
@@ -559,6 +1058,8 @@ export class FamilyControlRuntime {
         devicePseudonymKey: cryptoMat.devicePseudonymKey,
         kE2ee: cryptoMat.kE2ee,
         windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
         nowMs,
       });
       if (dirRes.latestContextTokens > 0) {
@@ -567,11 +1068,108 @@ export class FamilyControlRuntime {
       }
     }
 
+    // Record quota checkpoints, build clean single-member `calibrationSamples` (`B-12`), EWMA burn rate (`B-42`), & 10m spike (`B-34`)
+    const calibrationSamples: CalibrationSample[] = [];
+    const burnRateByBucket: Record<string, BucketBurnRateSummary> = {};
+    let spikeAlert: SpikeAlertState | null = null;
+    const sampledAtMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
+
+    if (!pendingSwitch && buckets.length > 0) {
+      for (const b of buckets) {
+        if (isFlowBucket(b.bucketId)) continue;
+        stateDb.recordQuotaSamplePoint({
+          bucketId: b.bucketId,
+          sampledAtMs: nowMs,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+        });
+
+        const recentSamples = stateDb.queryRecentQuotaSamples(
+          b.bucketId,
+          nowMs - 60 * 60_000,
+          120,
+        );
+        burnRateByBucket[b.bucketId] = computeBucketBurnRateEwma({
+          bucketId: b.bucketId,
+          samples: recentSamples,
+          currentRemainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          nowMs,
+        });
+
+        const detectedSpike = detectShortWindowSpike({
+          bucketId: b.bucketId,
+          samples: recentSamples,
+          nowMs,
+        });
+        if (
+          detectedSpike &&
+          (!spikeAlert || detectedSpike.deltaPpm > spikeAlert.deltaPpm)
+        ) {
+          spikeAlert = detectedSpike;
+        }
+
+        // Compare against previous checkpoint via `analyzeQuotaCheckpointSegment` (`B-12`)
+        const prevCp = stateDb.getQuotaCheckpoint(b.bucketId);
+        const cumTotals = stateDb.queryBucketLocalCumulativeTotals(
+          b.bucketId,
+          activeAccountBlindId ?? undefined,
+        );
+        if (prevCp && b.resetAtMs !== null && mode === "authorized_family") {
+          const segSteps = Math.max(0, cumTotals.stepsCount - prevCp.cumulativeSteps);
+          const segCost = Math.max(
+            0,
+            cumTotals.costMicroUsd - prevCp.cumulativeCostMicroUsd,
+          );
+          const seg = analyzeQuotaCheckpointSegment({
+            prevRemainingPpm: prevCp.remainingPpm,
+            prevResetAtMs: prevCp.resetAtMs,
+            currRemainingPpm: b.remainingPpm,
+            currResetAtMs: b.resetAtMs,
+            localSegmentStepsCount: segSteps,
+            localSegmentCostMicroUsd: segCost,
+          });
+          if (seg.eligibleForLocalCalibration && !seg.hasRemoteGap && seg.deltaPpm > 0) {
+            calibrationSamples.push({
+              bucketId: b.bucketId,
+              windowResetAtMs: b.resetAtMs,
+              deltaRemainingPpm: seg.deltaPpm,
+              deltaCostMicroUsd: segCost,
+              sampledAtMinuteMs,
+            });
+          }
+        }
+        stateDb.upsertQuotaCheckpoint({
+          bucketId: b.bucketId,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          sampledAtMs: nowMs,
+          cumulativeSteps: cumTotals.stepsCount,
+          cumulativeCostMicroUsd: cumTotals.costMicroUsd,
+        });
+      }
+    }
+
+    const { bindingBucketId, geminiFallbackHint } =
+      computeBindingBucketAndFallbackHint(buckets, nowMs);
+    const swarmTreeRollups = stateDb.querySwarmTreeRollups(8);
+
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
-    let reconciliation: ReconciliationBucketStatus[] = prevSnapshot.reconciliation ?? [];
+    let reconciliation: ReconciliationBucketStatus[] =
+      prevSnapshot.reconciliation ?? [];
     let pendingGrants: PendingGrantSummary[] = prevSnapshot.pendingGrants ?? [];
+    let slotQueue: SlotQueueItem[] = prevSnapshot.slotQueue ?? [];
     let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+    let syncHealth: LocalSyncHealth = prevSnapshot.syncHealth ?? {
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: null,
+      lastErrorCode: null,
+      pendingQueueCount: 0,
+      consecutiveFailures: 0,
+      clockOffsetMs: config.clockOffsetMs,
+      proxyActive: Boolean(config.proxyUrl),
+    };
 
     // Refresh STRICTLY LOCAL-ONLY Context Window & Session Speed telemetry (NEVER uploaded!)
     try {
@@ -598,6 +1196,7 @@ export class FamilyControlRuntime {
         let ownerSealedModelBlobs: OwnerSealedModelItem[] = [];
         if (
           mode === "authorized_family" &&
+          !config.reportingPaused &&
           config.adminPublicKeySpkiB64 &&
           config.familyId
         ) {
@@ -614,30 +1213,78 @@ export class FamilyControlRuntime {
           }
         }
 
+        const promptCreditsPayload: PromptCreditsSample | undefined =
+          credits &&
+          (credits.availablePromptCredits !== null ||
+            credits.monthlyPromptCredits !== null)
+            ? {
+                available: credits.availablePromptCredits,
+                monthly: credits.monthlyPromptCredits,
+                ...(promptCreditsUnexpectedDrop ? { unexpectedDrop: true } : {}),
+              }
+            : undefined;
+
+        const wireLeaseAction = normalizeRuntimeLeaseAction(
+          opts?.leaseAction,
+          buckets,
+        );
+
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
           activeAccountBlindId,
           knownPolicyRevision: this.knownPolicyRevision,
           buckets,
-          leaseAction: opts?.leaseAction ?? { op: "none" },
+          leaseAction: wireLeaseAction,
           ownerSealedModelBlobs,
+          promptCredits: promptCreditsPayload,
+          calibrationSamples:
+            calibrationSamples.length > 0 ? calibrationSamples : undefined,
+          knownPriceCatalogVersion: Math.max(
+            config.knownPriceCatalogVersion,
+            effectiveCatalog.version,
+          ),
+          reportingPaused: config.reportingPaused,
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs,
         });
 
+        // Re-read config in case `onClockOffsetUpdated` updated clockOffsetMs
+        config = this.loadOrCreateConfig();
+
         if (pulseOut.response) {
+          syncHealth = {
+            lastSuccessAtMs: nowMs,
+            lastAttemptAtMs: nowMs,
+            lastErrorCode: null,
+            pendingQueueCount: stateDb.countPendingOutboundEvents(
+              activeAccountBlindId,
+            ),
+            consecutiveFailures: 0,
+            clockOffsetMs: config.clockOffsetMs,
+            proxyActive: Boolean(pulseOut.proxyUsed || config.proxyUrl),
+          };
+
           if (!pulseOut.response.accountMatched) {
-            // Unmatched -> transition immediately to Personal Non-Family Physical Disconnect Bypass!
+            // Unmatched -> transition immediately to Personal Non-Family Physical Disconnect Bypass & cache locally (`B-18`)!
             mode = "personal_bypass";
             myBucketBudgets = [];
             peerActiveLeases = [];
             reconciliation = [];
             pendingGrants = [];
+            slotQueue = [];
             unreadChatCount = 0;
-            this.wsClient.disconnect();
+            this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+            const nextPersonal = Array.from(
+              new Set([
+                ...config.personalAccountBlindIds,
+                activeAccountBlindId.toLowerCase(),
+              ]),
+            ).slice(0, 32);
+            config = { ...config, personalAccountBlindIds: nextPersonal };
+            this.saveConfig(config);
           } else {
             this.knownPolicyRevision = pulseOut.response.policyRevision;
             mode =
@@ -652,30 +1299,114 @@ export class FamilyControlRuntime {
             if (Array.isArray(pulseOut.response.pendingGrants)) {
               pendingGrants = pulseOut.response.pendingGrants;
             }
+            if (Array.isArray(pulseOut.response.slotQueue)) {
+              slotQueue = pulseOut.response.slotQueue;
+            }
             if (typeof pulseOut.response.unreadChatCount === "number") {
               unreadChatCount = pulseOut.response.unreadChatCount;
+            }
+
+            let configChanged = false;
+            const normalizedBlind = activeAccountBlindId.toLowerCase();
+            if (!config.knownFamilyAccountBlindIds.includes(normalizedBlind)) {
+              config = {
+                ...config,
+                knownFamilyAccountBlindIds: [
+                  ...config.knownFamilyAccountBlindIds,
+                  normalizedBlind,
+                ].slice(0, 16),
+              };
+              configChanged = true;
+            }
+            if (pulseOut.response.policyRevision !== config.knownPolicyRevision) {
+              config = {
+                ...config,
+                knownPolicyRevision: pulseOut.response.policyRevision,
+              };
+              configChanged = true;
             }
             if (
               pulseOut.response.adminPublicKeySpkiB64 &&
               pulseOut.response.adminPublicKeySpkiB64 !== config.adminPublicKeySpkiB64
             ) {
-              this.saveConfig({
+              config = {
                 ...config,
                 adminPublicKeySpkiB64: pulseOut.response.adminPublicKeySpkiB64,
+              };
+              configChanged = true;
+            }
+
+            // Persist dynamic server `priceCatalog` and reprice local `provisional_priced` records (`D-05` / `B-44`)
+            if (
+              Array.isArray(pulseOut.response.priceCatalog) &&
+              pulseOut.response.priceCatalog.length > 0 &&
+              typeof pulseOut.response.priceCatalogVersion === "number" &&
+              pulseOut.response.priceCatalogVersion > config.knownPriceCatalogVersion
+            ) {
+              const converted = convertWirePriceCatalogItems(
+                pulseOut.response.priceCatalog,
+              );
+              saveDynamicPriceCatalog(this.pluginDataDir, {
+                version: pulseOut.response.priceCatalogVersion,
+                updatedAtMs: nowMs,
+                entries: converted,
               });
+              config = {
+                ...config,
+                knownPriceCatalogVersion: pulseOut.response.priceCatalogVersion,
+              };
+              configChanged = true;
+
+              try {
+                const mergedCatalog = mergePriceCatalog(
+                  converted,
+                  DEFAULT_PRICE_CATALOG,
+                );
+                await stateDb.repriceProvisionalRecords({
+                  priceCatalog: mergedCatalog,
+                  familyId: config.familyId,
+                  privacyMode: config.privacyMode,
+                  devicePseudonymKey: cryptoMat.devicePseudonymKey,
+                  kE2ee: cryptoMat.kE2ee,
+                });
+              } catch {
+                // Non-fatal background repricing
+              }
+            }
+
+            if (configChanged) {
+              this.saveConfig(config);
             }
           }
         }
-      } catch {
-        // Offline / transient network error: fail-safe keep cached family policy & local optimistic rollup
+      } catch (err) {
+        // Offline / transient network error: fail-safe keep cached family policy & record local syncHealth (`B-33`)
+        const errCode =
+          err instanceof SyncHttpError
+            ? err.errorCode
+            : err instanceof Error
+              ? err.name || "network_error"
+              : "network_error";
+        syncHealth = {
+          lastSuccessAtMs: syncHealth.lastSuccessAtMs,
+          lastAttemptAtMs: nowMs,
+          lastErrorCode: errCode.slice(0, 128),
+          pendingQueueCount: stateDb.countPendingOutboundEvents(
+            activeAccountBlindId,
+          ),
+          consecutiveFailures: (syncHealth.consecutiveFailures ?? 0) + 1,
+          clockOffsetMs: this.loadOrCreateConfig().clockOffsetMs,
+          proxyActive: Boolean(config.proxyUrl),
+        };
       }
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
       peerActiveLeases = [];
       reconciliation = [];
       pendingGrants = [];
+      slotQueue = [];
       unreadChatCount = 0;
-      this.wsClient.disconnect();
+      this.stopRealtimeWs();
     }
 
     // Strictly LOCAL-ONLY multi-account profile cache (NEVER uploaded, zero OAuth tokens/secrets!)
@@ -709,12 +1440,20 @@ export class FamilyControlRuntime {
       schemaVersion: 2,
       locale: config.locale,
       updatedAtMs: nowMs,
+      quotaUpdatedAtMs: nowMs,
+      grantsUpdatedAtMs: prevSnapshot.grantsUpdatedAtMs ?? null,
       lsVersion,
       mode,
       activeAccountBlindId:
         mode === "personal_bypass" ? null : activeAccountBlindId,
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
+      storageUnverified,
+      reportingPaused: config.reportingPaused,
+      inFlightReservedPpm:
+        opts?.inFlightReservedPpm ?? prevSnapshot.inFlightReservedPpm ?? 0,
+      promptCreditsUnexpectedDrop,
+      previousAvailablePromptCredits: currCreditsAvailable,
       zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
       economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
@@ -724,6 +1463,7 @@ export class FamilyControlRuntime {
       sprintWarn95Ppm: config.sprintWarn95Ppm,
       hardBlock100Ppm: config.hardBlock100Ppm,
       runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      ...(config.quietHours ? { quietHours: config.quietHours } : {}),
       composerHudEnabled: config.composerHudEnabled,
       composerLocalStatsEnabled: config.composerLocalStatsEnabled,
       composerCoexistCompact: config.composerCoexistCompact,
@@ -735,6 +1475,7 @@ export class FamilyControlRuntime {
       peerActiveLeases,
       reconciliation,
       pendingGrants,
+      slotQueue,
       unreadChatCount,
       ...(activeLocalContextTokens !== undefined
         ? { activeLocalContextTokens }
@@ -742,9 +1483,29 @@ export class FamilyControlRuntime {
       ...(activeLocalCacheHitRatio !== undefined
         ? { activeLocalCacheHitRatio }
         : {}),
+      syncHealth,
+      lsSchemaHealth: getGlobalLsSchemaHealth(),
+      ...(Object.keys(burnRateByBucket).length > 0 ? { burnRateByBucket } : {}),
+      bindingBucketId,
+      geminiFallbackHint,
+      spikeAlert,
+      swarmTreeRollups,
+      configWarning: config.lastConfigSalvageWarning ?? null,
     };
 
-    return this.saveSnapshot(updatedSnapshot);
+    const saved = this.saveSnapshot(updatedSnapshot);
+
+    // Connect Hibernating WS only for long-lived host processes (`enableRealtimeWs: true`, `B-10`)
+    if (
+      this.opts.enableRealtimeWs &&
+      mode === "authorized_family" &&
+      !pendingSwitch &&
+      !opts?.dryRunSync
+    ) {
+      void this.startRealtimeWs().catch(() => {});
+    }
+
+    return saved;
   }
 
   public async updateLocalPolicy(
@@ -806,6 +1567,21 @@ export class FamilyControlRuntime {
       experimentalLocalColdVaultSwap: nextTier3,
       personalAccountBlindIds:
         patch.personalAccountBlindIds ?? config.personalAccountBlindIds,
+      knownFamilyAccountBlindIds:
+        patch.knownFamilyAccountBlindIds ?? config.knownFamilyAccountBlindIds,
+      proxyUrl: patch.proxyUrl !== undefined ? patch.proxyUrl : config.proxyUrl,
+      reportingPaused: patch.reportingPaused ?? config.reportingPaused,
+      cnyRate: patch.cnyRate ?? config.cnyRate,
+      ...(patch.quietHours !== undefined
+        ? { quietHours: patch.quietHours }
+        : config.quietHours
+          ? { quietHours: config.quietHours }
+          : {}),
+      swarmTreeCostCapMicroUsd:
+        patch.swarmTreeCostCapMicroUsd !== undefined
+          ? patch.swarmTreeCostCapMicroUsd
+          : config.swarmTreeCostCapMicroUsd,
+      privacyBlurEnabled: patch.privacyBlurEnabled ?? config.privacyBlurEnabled,
       softWarn80Ppm: patch.softWarn80Ppm ?? config.softWarn80Ppm,
       sprintWarn95Ppm: patch.sprintWarn95Ppm ?? config.sprintWarn95Ppm,
       hardBlock100Ppm: patch.hardBlock100Ppm ?? config.hardBlock100Ppm,
@@ -819,6 +1595,10 @@ export class FamilyControlRuntime {
       ...snap,
       locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
+      reportingPaused: updatedConfig.reportingPaused,
+      ...(updatedConfig.quietHours
+        ? { quietHours: updatedConfig.quietHours }
+        : {}),
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
       economyAutopilotEnabled: false,
       economyTargetModel: updatedConfig.economyTargetModel,
@@ -866,6 +1646,7 @@ export class FamilyControlRuntime {
         auditFilePath: this.auditFilePath,
         allowLocalhostHttp: this.opts.allowLocalhostHttp,
         fetchImpl: this.opts.fetchImpl,
+        proxyUrl: config.proxyUrl,
       });
 
       if (input.dryRun || !enrollRes.enrolled) {
@@ -878,12 +1659,14 @@ export class FamilyControlRuntime {
         ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
         createdAtMs: Date.now(),
       });
+      this.invalidateCryptoCache();
 
       this.saveConfig({
         ...config,
         familyId,
         hubApiBaseUrl: endpointUrl,
         dashboardBaseUrl: input.dashboardUrl?.trim() ?? config.dashboardBaseUrl,
+        lastConfigSalvageWarning: null,
       });
 
       await this.refreshNow();
@@ -895,11 +1678,16 @@ export class FamilyControlRuntime {
   }
 
   public async checkSwitchSafety(opts?: {
+    targetMode?: SwitchTargetMode;
+    refreshHubLeases?: boolean;
     needConcurrentDualOpen?: boolean;
     locale?: UiLocale;
   }): Promise<SwitchSafetyCheckResult> {
     const config = this.loadOrCreateConfig();
     const lsOpts = this.getLsOptions();
+    if (opts?.refreshHubLeases) {
+      await this.refreshNow().catch(() => {});
+    }
     const conn = await discoverLocalLanguageServer(lsOpts);
     const snap = await this.getSnapshot();
     const locale: UiLocale = opts?.locale ?? snap.locale ?? config.locale ?? "zh-CN";
@@ -907,6 +1695,8 @@ export class FamilyControlRuntime {
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: snap.peerActiveLeases,
+      targetMode: opts?.targetMode ?? "family",
+      storageUnverified: snap.storageUnverified ?? false,
       needConcurrentDualOpen: opts?.needConcurrentDualOpen,
       locale,
     });
@@ -986,8 +1776,21 @@ export class FamilyControlRuntime {
     return readLocalSessionTelemetry(this.pluginDataDir);
   }
 
+  public getSwarmTreeRollups(limit = 20): SwarmTreeBillingSummary[] {
+    return this.getStateDb().querySwarmTreeRollups(limit);
+  }
+
+  public async setReportingPaused(paused: boolean): Promise<QuotaStateSnapshot> {
+    return this.updateLocalPolicy({ reportingPaused: paused });
+  }
+
   public async listGrantsDecrypted(): Promise<
-    Array<PendingGrantSummary & { reasonText: string | null }>
+    Array<
+      PendingGrantSummary & {
+        reasonText: string | null;
+        decryptedReason: string | null;
+      }
+    >
   > {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
@@ -1004,7 +1807,12 @@ export class FamilyControlRuntime {
       ctx: cryptoMat.syncCtx,
       accountBlindId: snap.activeAccountBlindId,
     });
-    const out: Array<PendingGrantSummary & { reasonText: string | null }> = [];
+    const out: Array<
+      PendingGrantSummary & {
+        reasonText: string | null;
+        decryptedReason: string | null;
+      }
+    > = [];
     for (const g of grants) {
       let reasonText: string | null = null;
       if (g.e2eeReasonBlob && cryptoMat.kE2ee) {
@@ -1025,16 +1833,23 @@ export class FamilyControlRuntime {
           reasonText = null;
         }
       }
-      out.push({ ...g, reasonText });
+      out.push({ ...g, reasonText, decryptedReason: reasonText });
     }
-    this.saveSnapshot({ ...snap, pendingGrants: grants, updatedAtMs: Date.now() });
+    // `B-29`: Separate `grantsUpdatedAtMs` from `quotaUpdatedAtMs` — NEVER fake fresh quota timestamps!
+    this.saveSnapshot({
+      ...snap,
+      pendingGrants: grants,
+      grantsUpdatedAtMs: Date.now(),
+    });
     return out;
   }
 
-  public async voteOnGrant(input: {
-    grantId: string;
-    vote: "approve" | "reject";
-  }): Promise<{
+  public async voteOnGrant(
+    inputOrGrantId:
+      | { grantId: string; vote: "approve" | "reject" }
+      | string,
+    positionalVote?: "approve" | "reject",
+  ): Promise<{
     ok: boolean;
     grantId: string;
     status: string;
@@ -1043,6 +1858,10 @@ export class FamilyControlRuntime {
     requiredApprovals: number;
     eligibleVoterCount: number;
   }> {
+    const input =
+      typeof inputOrGrantId === "string"
+        ? { grantId: inputOrGrantId, vote: positionalVote! }
+        : inputOrGrantId;
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config);
@@ -1056,6 +1875,69 @@ export class FamilyControlRuntime {
       vote: input.vote,
     });
     await this.refreshNow().catch(() => {});
+    return res;
+  }
+
+  public async withdrawGrant(
+    grantId: string,
+  ): Promise<{ ok: boolean; grantId: string; status: string }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (
+      !cryptoMat.syncCtx ||
+      !snap.activeAccountBlindId ||
+      snap.mode !== "authorized_family"
+    ) {
+      throw new Error("Only enrolled authorized family members can withdraw a grant");
+    }
+    const res = await sendAgentGrantWithdraw({
+      ctx: cryptoMat.syncCtx,
+      grantId,
+    });
+    await this.listGrantsDecrypted().catch(() => {});
+    return res;
+  }
+
+  public async getSlotQueue(): Promise<{
+    slotQueue: SlotQueueItem[];
+    serverTimeMs: number;
+  }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
+      return { slotQueue: [], serverTimeMs: Date.now() };
+    }
+    const res = await fetchAgentSlotQueue({ ctx: cryptoMat.syncCtx });
+    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
+    return res;
+  }
+
+  public async slotQueueAction(input: {
+    op: "reserve" | "release" | "request_grace";
+    bucketId: string;
+    workloadKind: WorkloadKind;
+    durationMinutes?: number;
+    targetLeaseId?: string;
+    graceSeconds?: number;
+  }): Promise<{
+    ok: boolean;
+    queueId?: string;
+    slotQueue: SlotQueueItem[];
+    serverTimeMs: number;
+  }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can use the slot queue");
+    }
+    const res = await sendAgentSlotQueueAction({
+      ctx: cryptoMat.syncCtx,
+      ...input,
+    });
+    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
     return res;
   }
 
@@ -1174,6 +2056,7 @@ export class FamilyControlRuntime {
     roomId: string,
     keyVersion = 1,
     limit = 50,
+    opts?: { roomKey?: webcrypto.CryptoKey },
   ): Promise<Array<RemoteChatMessageRecord & { text: string }>> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
@@ -1187,11 +2070,14 @@ export class FamilyControlRuntime {
       accountBlindId: snap.activeAccountBlindId,
       limit,
     });
-    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
+    const roomKey =
+      opts?.roomKey ??
+      (await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion));
     const out: Array<RemoteChatMessageRecord & { text: string }> = [];
     for (const m of raw) {
       let text = "[已加密消息]";
       try {
+        // `B-06`: `decryptE2eeBlob` tries fixed timeScope "0" first and falls back to `String(m.sentAtMs)` for legacy v0.3 messages!
         const dec = await decryptE2eeBlob<{ text?: string }>(roomKey, m.e2eeBodyBlob, {
           familyId: config.familyId,
           recordType: "chat_msg",
@@ -1213,6 +2099,7 @@ export class FamilyControlRuntime {
     text: string;
     msgKind?: "text" | "quota_card" | "grant_ref";
     keyVersion?: number;
+    roomKey?: webcrypto.CryptoKey;
   }): Promise<{ ok: boolean; msgId: string }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
@@ -1220,17 +2107,26 @@ export class FamilyControlRuntime {
     if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
       throw new Error("Family hub enrollment required to send chat message");
     }
-    const cleanText = input.text.trim().slice(0, 500);
+    // Unified 1,000-character plaintext cap across all surfaces (removed silent `.slice(0, 500)` truncation!)
+    const cleanText = input.text.trim();
     if (!cleanText) {
       throw new Error("Message text cannot be empty");
     }
+    if (cleanText.length > MAX_CHAT_PLAINTEXT_CHARS) {
+      throw new RangeError(
+        `Chat message exceeds maximum length of ${MAX_CHAT_PLAINTEXT_CHARS} characters (got ${cleanText.length})`,
+      );
+    }
     const msgId = randomUUID();
     const sentAtMs = Date.now();
-    const roomKey = await deriveChatRoomKey(
-      cryptoMat.kChatBase,
-      input.roomId,
-      input.keyVersion ?? 1,
-    );
+    const roomKey =
+      input.roomKey ??
+      (await deriveChatRoomKey(
+        cryptoMat.kChatBase,
+        input.roomId,
+        input.keyVersion ?? 1,
+      ));
+    // `B-06`: `encryptE2eeBlob` binds `chat_msg` AAD timeScope to fixed `"0"`
     const e2eeBodyBlob = await encryptE2eeBlob(
       roomKey,
       { text: cleanText },
@@ -1239,7 +2135,6 @@ export class FamilyControlRuntime {
         recordType: "chat_msg",
         roomId: input.roomId,
         msgId,
-        sentAtMs,
       },
     );
     return sendAgentChatMessage({
@@ -1253,7 +2148,12 @@ export class FamilyControlRuntime {
     });
   }
 
-  public async issueWebHandoffLink(): Promise<{ url: string; expiresAtMs: number }> {
+  public async issueWebHandoffLink(): Promise<{
+    url: string;
+    dashboardUrl: string;
+    handoffToken: string;
+    expiresAtMs: number;
+  }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config);
@@ -1270,8 +2170,11 @@ export class FamilyControlRuntime {
       "https://agy.example.com"
     ).replace(/\/+$/, "");
     // Use URL fragment (`#handoff=...`) so the token is NEVER sent in server query logs or Referer!
+    const url = `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config.familyId ?? "")}`;
     return {
-      url: `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config.familyId ?? "")}`,
+      url,
+      dashboardUrl: url,
+      handoffToken: issued.handoffToken,
       expiresAtMs: issued.expiresAtMs,
     };
   }
@@ -1303,14 +2206,23 @@ export class FamilyControlRuntime {
     };
   }
 
-  public async selfEraseAndLeaveFamily(): Promise<{
+  /**
+   * Right-to-Erasure & Leave Family (`B-19`):
+   * Keeps local Vault & signing key intact when `remoteErased === false` (so user can retry remote erase when back online),
+   * unless `opts?.forceLocalOnly === true` or the device was never remotely enrolled.
+   */
+  public async selfEraseAndLeaveFamily(opts?: {
+    forceLocalOnly?: boolean;
+  }): Promise<{
     remoteErased: boolean;
     localVaultCleared: boolean;
+    retainedLocalVaultForRetry?: boolean;
   }> {
     const config = this.loadOrCreateConfig();
     const cryptoMat = await this.loadCryptoMaterial(config);
-    this.wsClient.disconnect();
+    this.stopRealtimeWs();
 
+    const hadRemoteHub = Boolean(cryptoMat.syncCtx);
     let remoteErased = false;
     if (cryptoMat.syncCtx) {
       try {
@@ -1321,10 +2233,19 @@ export class FamilyControlRuntime {
       }
     }
 
+    if (hadRemoteHub && !remoteErased && opts?.forceLocalOnly !== true) {
+      return {
+        remoteErased: false,
+        localVaultCleared: false,
+        retainedLocalVaultForRetry: true,
+      };
+    }
+
     let localVaultCleared = false;
     if (config.familyId) {
       localVaultCleared = this.vault.deleteFamilyVault(config.familyId);
     }
+    this.invalidateCryptoCache();
 
     // Reset local config back to Air-Gapped Local-Only Mode with a fresh device UUID (Cryptographic Shredding!)
     const freshConfig = LocalConfigSchema.parse({
@@ -1333,6 +2254,10 @@ export class FamilyControlRuntime {
       familyId: null,
       hubApiBaseUrl: null,
       dashboardBaseUrl: null,
+      knownFamilyAccountBlindIds: [],
+      knownPolicyRevision: 0,
+      knownPriceCatalogVersion: 0,
+      adminPublicKeySpkiB64: null,
     });
     this.saveConfig(freshConfig);
 
@@ -1340,18 +2265,25 @@ export class FamilyControlRuntime {
     stateDb.db.exec("DELETE FROM outbound_events_queue;");
 
     this.saveSnapshot(createInitialQuotaSnapshot(freshConfig));
-    return { remoteErased, localVaultCleared };
+    return {
+      remoteErased,
+      localVaultCleared,
+      retainedLocalVaultForRetry: false,
+    };
   }
 }
 
 /**
- * Detached background entrypoint called by `Stop` (`fullyIdle: true`) and throttled `PostInvocation` hooks (`docs/03` §2.2).
+ * Detached background entrypoint called by lifecycle hooks (`SessionStart`, `PostToolUse`, `PostInvocation`, `Stop`).
+ * Accepts explicit `leaseAction` (defaults to `{ op: "none" }`, NO LONGER hardcoded `release` — `B-09`)!
  */
 export async function runDetachedSync(opts: {
   pluginDataDir: string;
   localAppDataDir?: string;
   transcriptPath?: string;
   conversationId?: string;
+  leaseAction?: RuntimeLeaseActionInput | LeaseAction;
+  inFlightReservedPpm?: number;
   userHomeDir?: string;
   appDataDir?: string;
   vaultProvider?: VaultProvider;
@@ -1366,12 +2298,14 @@ export async function runDetachedSync(opts: {
     vaultProvider: opts.vaultProvider,
     fetchImpl: opts.fetchImpl,
     allowLocalhostHttp: opts.allowLocalhostHttp,
+    enableRealtimeWs: false,
   });
   try {
     return await runtime.refreshNow({
       transcriptPath: opts.transcriptPath,
       conversationId: opts.conversationId,
-      leaseAction: { op: "release" },
+      leaseAction: opts.leaseAction ?? { op: "none" },
+      inFlightReservedPpm: opts.inFlightReservedPpm,
     });
   } finally {
     runtime.close();

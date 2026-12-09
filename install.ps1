@@ -1,11 +1,18 @@
-<#
+﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin.
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.4.0).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
-  administrator elevation, .lnk shortcut tampering, CDP injection, Windows Services,
-  or WFP network drivers. Safe across non-ASCII / Unicode Windows user profile paths.
+  administrator elevation, .lnk shortcut tampering, Windows Services, or WFP network
+  drivers. Safe across non-ASCII / Unicode Windows user profile paths.
+
+  Architecture disclosure:
+  - Core plugin (MCP App, Monitor Sidecar, Lifecycle Hooks, local LS Connect RPC)
+    is 100% native and zero-CDP with zero Google OAuth/cookie contact.
+  - Optional Composer HUD enhancement (sidecars/monitor/composer-hud-bridge.mjs)
+    passively attaches to an already-open local loopback DevToolsActivePort solely
+    for inline UI overlay when available; all core features work natively without it.
 #>
 [CmdletBinding()]
 param(
@@ -13,7 +20,7 @@ param(
     [string]$TargetDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'),
 
     [Parameter()]
-    [string]$SourceDir = $PSScriptRoot,
+    [string]$SourceDir = '',
 
     [Parameter()]
     [string]$DataDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data\agy-family-control'),
@@ -22,7 +29,10 @@ param(
     [switch]$DryRun,
 
     [Parameter()]
-    [switch]$Force
+    [switch]$Force,
+
+    [Parameter()]
+    [switch]$SkipHotReload
 )
 
 Set-StrictMode -Version Latest
@@ -74,28 +84,100 @@ function Copy-FileSafe {
     }
 }
 
-function Copy-TreeSafe {
+function Remove-TreeSafe {
+    param([Parameter(Mandatory = $true)][string]$DirectoryPath)
+    if (-not (Test-Path -LiteralPath $DirectoryPath)) {
+        return
+    }
+    $item = Get-Item -LiteralPath $DirectoryPath -Force
+    $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+    if ($isReparse) {
+        Invoke-FsWithRetry -OperationName "remove junction '$DirectoryPath'" -Action {
+            [System.IO.Directory]::Delete($item.FullName, $false)
+        }
+        return
+    }
+    $children = @(Get-ChildItem -LiteralPath $DirectoryPath -Force)
+    foreach ($child in $children) {
+        if ($child.PSIsContainer) {
+            Remove-TreeSafe -DirectoryPath $child.FullName
+        } else {
+            Invoke-FsWithRetry -OperationName "delete file '$($child.FullName)'" -Action {
+                [System.IO.File]::SetAttributes($child.FullName, [System.IO.FileAttributes]::Normal)
+                [System.IO.File]::Delete($child.FullName)
+            }
+        }
+    }
+    Invoke-FsWithRetry -OperationName "remove directory '$DirectoryPath'" -Action {
+        [System.IO.Directory]::Delete($item.FullName, $false)
+    }
+}
+
+function Test-ExcludedBundleEntry {
+    param(
+        [Parameter(Mandatory = $true)][string]$EntryName,
+        [Parameter()][string]$RelativeDir = ''
+    )
+    if ($EntryName -ieq '.DS_Store' -or $EntryName -ieq 'Thumbs.db' -or $EntryName -ieq 'Desktop.ini') {
+        return $true
+    }
+    if ($EntryName.EndsWith('.map', [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    # Exclude ~816 KB README showcase screenshots from installed plugin bundle (keep assets/logo.svg)
+    if ($RelativeDir -ieq 'assets' -and $EntryName -ilike 'preview-*.png') {
+        return $true
+    }
+    return $false
+}
+
+function Sync-TreeSafe {
     param(
         [Parameter(Mandatory = $true)][string]$SourceRoot,
-        [Parameter(Mandatory = $true)][string]$DestinationRoot
+        [Parameter(Mandatory = $true)][string]$DestinationRoot,
+        [Parameter()][string]$RelativeDir = ''
     )
     New-DirectorySafe -Path $DestinationRoot
-    $entries = @(Get-ChildItem -LiteralPath $SourceRoot -Force)
-    foreach ($entry in $entries) {
+
+    $srcEntries = @(Get-ChildItem -LiteralPath $SourceRoot -Force)
+    $expectedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($entry in $srcEntries) {
         $name = $entry.Name
-        if ($name -eq '.DS_Store' -or $name -eq 'Thumbs.db' -or $name -eq 'Desktop.ini') {
+        if (Test-ExcludedBundleEntry -EntryName $name -RelativeDir $RelativeDir) {
             continue
         }
-        if ($name.EndsWith('.map', [System.StringComparison]::OrdinalIgnoreCase)) {
-            continue
-        }
-        $destChild = Join-Path -Path $DestinationRoot -ChildPath $name
         $isReparse = (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
         if ($isReparse) {
             throw "Refusing to copy symlink or reparse point inside runtime bundle: $($entry.FullName)"
         }
+        [void]$expectedNames.Add($name)
+    }
+
+    # Prune stale files/subdirs inside destination directory (e.g. legacy preview-*.png or removed artifacts)
+    $existingDestEntries = @(Get-ChildItem -LiteralPath $DestinationRoot -Force -ErrorAction SilentlyContinue)
+    foreach ($destEntry in $existingDestEntries) {
+        if (-not $expectedNames.Contains($destEntry.Name)) {
+            if ($destEntry.PSIsContainer) {
+                Remove-TreeSafe -DirectoryPath $destEntry.FullName
+            } else {
+                Invoke-FsWithRetry -OperationName "remove stale file '$($destEntry.FullName)'" -Action {
+                    [System.IO.File]::SetAttributes($destEntry.FullName, [System.IO.FileAttributes]::Normal)
+                    [System.IO.File]::Delete($destEntry.FullName)
+                }
+            }
+        }
+    }
+
+    foreach ($entry in $srcEntries) {
+        $name = $entry.Name
+        if (-not $expectedNames.Contains($name)) {
+            continue
+        }
+        $destChild = Join-Path -Path $DestinationRoot -ChildPath $name
+        $childRel = if ([string]::IsNullOrEmpty($RelativeDir)) { $name } else { "$RelativeDir/$name" }
         if ($entry.PSIsContainer) {
-            Copy-TreeSafe -SourceRoot $entry.FullName -DestinationRoot $destChild
+            Sync-TreeSafe -SourceRoot $entry.FullName -DestinationRoot $destChild -RelativeDir $childRel
         } else {
             Copy-FileSafe -SourcePath $entry.FullName -DestinationPath $destChild
         }
@@ -127,95 +209,273 @@ function Assert-SafeTargetPath {
     }
 }
 
-function Remove-TreeSafe {
-    param([Parameter(Mandatory = $true)][string]$DirectoryPath)
-    if (-not (Test-Path -LiteralPath $DirectoryPath)) {
-        return
+function Parse-NodeSemVer {
+    param([string]$RawVersion)
+    if ([string]::IsNullOrWhiteSpace($RawVersion)) {
+        return $null
     }
-    $item = Get-Item -LiteralPath $DirectoryPath -Force
-    $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
-    if ($isReparse) {
-        Invoke-FsWithRetry -OperationName "remove junction '$DirectoryPath'" -Action {
-            [System.IO.Directory]::Delete($item.FullName, $false)
-        }
-        return
-    }
-    $children = @(Get-ChildItem -LiteralPath $DirectoryPath -Force)
-    foreach ($child in $children) {
-        if ($child.PSIsContainer) {
-            Remove-TreeSafe -DirectoryPath $child.FullName
-        } else {
-            Invoke-FsWithRetry -OperationName "delete file '$($child.FullName)'" -Action {
-                [System.IO.File]::SetAttributes($child.FullName, [System.IO.FileAttributes]::Normal)
-                [System.IO.File]::Delete($child.FullName)
-            }
+    $clean = $RawVersion.Trim().TrimStart('v', 'V')
+    if ($clean -match '^(\d+)\.(\d+)\.(\d+)') {
+        return [pscustomobject]@{
+            Raw   = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+            Major = [int]$Matches[1]
+            Minor = [int]$Matches[2]
+            Patch = [int]$Matches[3]
         }
     }
-    Invoke-FsWithRetry -OperationName "remove directory '$DirectoryPath'" -Action {
-        [System.IO.Directory]::Delete($item.FullName, $false)
-    }
+    return $null
 }
 
-function Resolve-NodeExecutable {
-    $candidates = @()
-    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
-        $candidates += (Join-Path -Path $env:ProgramFiles -ChildPath 'nodejs\node.exe')
-    }
-    $cmd = Get-Command -Name 'node.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $cmd -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) {
-        $candidates += $cmd.Source
-    }
-    foreach ($candidate in $candidates) {
-        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
-            return $candidate
+function Test-NodeMeetsMinimum {
+    param([Parameter(Mandatory = $true)]$Ver)
+    return ($Ver.Major -gt 22) -or ($Ver.Major -eq 22 -and $Ver.Minor -ge 5)
+}
+
+function Compare-SemVerDesc {
+    param($A, $B)
+    if ($A.Major -ne $B.Major) { return $B.Major - $A.Major }
+    if ($A.Minor -ne $B.Minor) { return $B.Minor - $A.Minor }
+    return $B.Patch - $A.Patch
+}
+
+function Resolve-BestNodeRuntime {
+    $rawCandidates = [System.Collections.Generic.List[string]]::new()
+
+    # 1. Search PATH first (all node.exe binary candidates, never .cmd wrappers)
+    $pathCmds = @(Get-Command -Name 'node.exe' -All -CommandType Application -ErrorAction SilentlyContinue)
+    foreach ($cmd in $pathCmds) {
+        if ($null -ne $cmd -and -not [string]::IsNullOrWhiteSpace($cmd.Source)) {
+            $rawCandidates.Add($cmd.Source)
         }
     }
-    throw 'Node.js executable (node.exe) was not found. Install Node.js >= 22 (x64) for Windows.'
+
+    # 2. Check common Windows version-manager & standard install locations
+    foreach ($extra in @(
+        $(if (-not [string]::IsNullOrWhiteSpace($env:NVM_SYMLINK)) { Join-Path -Path $env:NVM_SYMLINK -ChildPath 'node.exe' }),
+        $(if (-not [string]::IsNullOrWhiteSpace($env:FNM_MULTISHELL_PATH)) { Join-Path -Path $env:FNM_MULTISHELL_PATH -ChildPath 'node.exe' }),
+        $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { Join-Path -Path $env:LOCALAPPDATA -ChildPath 'Programs\nodejs\node.exe' }),
+        $(if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) { Join-Path -Path $env:ProgramFiles -ChildPath 'nodejs\node.exe' })
+    )) {
+        if (-not [string]::IsNullOrWhiteSpace($extra)) {
+            $rawCandidates.Add($extra)
+        }
+    }
+
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $probed = @()
+    $orderIdx = 0
+
+    foreach ($cand in $rawCandidates) {
+        if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) {
+            continue
+        }
+        $fullPath = [System.IO.Path]::GetFullPath($cand)
+        if (-not $seen.Add($fullPath)) {
+            continue
+        }
+        try {
+            $verStr = (& $fullPath -p 'process.versions.node' 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0) {
+                $parsed = Parse-NodeSemVer -RawVersion $verStr
+                if ($null -ne $parsed) {
+                    $probed += [pscustomobject]@{
+                        Path     = $fullPath
+                        Version  = $parsed
+                        MeetsMin = (Test-NodeMeetsMinimum -Ver $parsed)
+                        Order    = $orderIdx
+                    }
+                    $orderIdx++
+                }
+            }
+        } catch {
+            # Ignore non-runnable candidate
+        }
+    }
+
+    if ($probed.Count -eq 0) {
+        throw (
+            "Node.js >= 22.5.0 (x64) was not found. / 未检测到 Node.js >= 22.5.0。`n" +
+            "Install via winget / 可使用 winget 安装: winget install OpenJS.NodeJS.LTS`n" +
+            "Or download from / 或前往官网下载: https://nodejs.org/"
+        )
+    }
+
+    $valid = @($probed | Where-Object { $_.MeetsMin })
+    if ($valid.Count -gt 0) {
+        $best = $valid | Sort-Object -Property @(
+            @{ Expression = { $_.Version.Major }; Descending = $true },
+            @{ Expression = { $_.Version.Minor }; Descending = $true },
+            @{ Expression = { $_.Version.Patch }; Descending = $true },
+            @{ Expression = { $_.Order }; Descending = $false }
+        ) | Select-Object -First 1
+        return $best
+    }
+
+    $highest = $probed | Sort-Object -Property @(
+        @{ Expression = { $_.Version.Major }; Descending = $true },
+        @{ Expression = { $_.Version.Minor }; Descending = $true },
+        @{ Expression = { $_.Version.Patch }; Descending = $true }
+    ) | Select-Object -First 1
+
+    throw (
+        "Node.js >= 22.5.0 is required for agy-family-control (found v$($highest.Version.Raw) at '$($highest.Path)'). / " +
+        "需要 Node.js >= 22.5.0（当前最高版本为 v$($highest.Version.Raw)，路径 '$($highest.Path)'）。`n" +
+        "Upgrade via / 请升级: winget install OpenJS.NodeJS.LTS  or  https://nodejs.org/"
+    )
 }
 
 function Resolve-AgyCliExecutable {
+    $pathAgy = Get-Command -Name 'agy.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $pathAgy -and (Test-Path -LiteralPath $pathAgy.Source -PathType Leaf)) {
+        return $pathAgy.Source
+    }
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         $defaultAgy = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'agy\bin\agy.exe'
         if (Test-Path -LiteralPath $defaultAgy -PathType Leaf) {
             return $defaultAgy
         }
     }
-    $pathAgy = Get-Command -Name 'agy.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $pathAgy -and (Test-Path -LiteralPath $pathAgy.Source -PathType Leaf)) {
-        return $pathAgy.Source
-    }
     return $null
 }
 
-# 1. Verify Node.js >= 22 using pure binary execution (never .cmd wrappers)
-$nodeExe = Resolve-NodeExecutable
-$rawNodeVer = (& $nodeExe -p 'process.versions.node' 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawNodeVer)) {
-    throw "Unable to query Node.js version from '$nodeExe'."
-}
-$majorPart = $rawNodeVer.Split('.')[0]
-$nodeMajor = 0
-if (-not [int]::TryParse($majorPart, [ref]$nodeMajor) -or $nodeMajor -lt 22) {
-    throw "Node.js >= 22.0.0 is required for agy-family-control (found v$rawNodeVer at '$nodeExe')."
+function Get-LatestWriteUtc {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Roots,
+        [Parameter()][string[]]$ExcludeDirs = @('node_modules', 'dist', '.wrangler')
+    )
+    $latest = [DateTime]::MinValue
+    foreach ($root in $Roots) {
+        if (-not (Test-Path -LiteralPath $root)) {
+            continue
+        }
+        $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue)
+        foreach ($f in $files) {
+            $skip = $false
+            foreach ($ex in $ExcludeDirs) {
+                if ($f.FullName -match "(?:\\|/)$([regex]::Escape($ex))(?:\\|/|$)") {
+                    $skip = $true
+                    break
+                }
+            }
+            if (-not $skip -and $f.LastWriteTimeUtc -gt $latest) {
+                $latest = $f.LastWriteTimeUtc
+            }
+        }
+    }
+    return $latest
 }
 
+function Invoke-BestEffortMcpHotReload {
+    param(
+        [Parameter()][string]$ServerName = 'agy-family-control_fc'
+    )
+
+    $endpoints = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:ANTIGRAVITY_LS_ADDRESS) -and -not [string]::IsNullOrWhiteSpace($env:ANTIGRAVITY_CSRF_TOKEN)) {
+        $addr = $env:ANTIGRAVITY_LS_ADDRESS.Trim().TrimEnd('/')
+        if ($addr -notmatch '^https?://') {
+            $addr = "http://$addr"
+        }
+        $endpoints += [pscustomobject]@{
+            BaseUrl   = $addr
+            CsrfToken = $env:ANTIGRAVITY_CSRF_TOKEN.Trim()
+        }
+    }
+
+    $daemonDir = Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\daemon'
+    if (Test-Path -LiteralPath $daemonDir -PathType Container) {
+        $hubFiles = @(Get-ChildItem -LiteralPath $daemonDir -Filter 'hub_*.json' -File -ErrorAction SilentlyContinue |
+            Sort-Object -Property LastWriteTimeUtc -Descending)
+        foreach ($hf in $hubFiles) {
+            try {
+                $parsed = Get-Content -LiteralPath $hf.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($null -eq $parsed -or $null -eq $parsed.pid -or $null -eq $parsed.httpPort -or [string]::IsNullOrWhiteSpace([string]$parsed.csrfToken)) {
+                    continue
+                }
+                $proc = Get-Process -Id ([int]$parsed.pid) -ErrorAction SilentlyContinue
+                if ($null -eq $proc) {
+                    continue
+                }
+                $endpoints += [pscustomobject]@{
+                    BaseUrl   = "http://127.0.0.1:$($parsed.httpPort)"
+                    CsrfToken = [string]$parsed.csrfToken
+                }
+            } catch {
+                # Ignore malformed or transient hub json
+            }
+        }
+    }
+
+    if ($endpoints.Count -eq 0) {
+        Write-Host "[Install] Antigravity Language Server not running; enable/reload plugin in Plugins Manager or restart Antigravity."
+        Write-Host "          未检测到运行中的 Antigravity；请在 Plugins Manager 中启用/重载插件或重启 Antigravity。"
+        return $false
+    }
+
+    $payload = (@{ serverName = $ServerName } | ConvertTo-Json -Compress)
+    foreach ($ep in $endpoints) {
+        try {
+            $uri = "$($ep.BaseUrl)/exa.language_server_pb.LanguageServerService/RefreshMcpServers"
+            $headers = @{
+                'Content-Type'             = 'application/json'
+                'Connect-Protocol-Version' = '1'
+                'x-codeium-csrf-token'     = $ep.CsrfToken
+            }
+            $resp = Invoke-WebRequest -Uri $uri -Method Post -Headers $headers -Body $payload -TimeoutSec 3 -UseBasicParsing -ErrorAction Stop
+            if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {
+                Write-Host "[Install] Hot-reloaded MCP Server '$ServerName' via local Language Server RPC."
+                Write-Host "          已通过本机 Language Server 热重载 MCP 服务 '$ServerName'。"
+                Write-Host "[Install] Note: Monitor Sidecar updates still require toggling the plugin in Plugins Manager or restarting Antigravity."
+                Write-Host "          提示：Sidecar 监控与行内 HUD 更新仍需在 Plugins Manager 中重新开关插件或重启 Antigravity 生效。"
+                return $true
+            }
+        } catch {
+            # Best-effort only: try next endpoint or fall through silently
+        }
+    }
+
+    Write-Host "[Install] Could not hot-reload MCP Server automatically; please reload plugin in Plugins Manager or restart Antigravity."
+    Write-Host "          未能自动热重载 MCP 服务；请在 Plugins Manager 中重载插件或重启 Antigravity。"
+    return $false
+}
+
+# 1. Verify Node.js >= 22.5.0 using pure binary execution (highest valid version across PATH + standard installs)
+$nodeInfo = Resolve-BestNodeRuntime
+$nodeExe = $nodeInfo.Path
+$rawNodeVer = $nodeInfo.Version.Raw
+
 # 2. Validate SourceDir & TargetDir boundaries
+if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+    if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+        $SourceDir = $PSScriptRoot
+    } elseif (-not [string]::IsNullOrWhiteSpace($MyInvocation.MyCommand.Path)) {
+        $SourceDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    } else {
+        $SourceDir = (Get-Location).Path
+    }
+}
 if (-not (Test-Path -LiteralPath $SourceDir -PathType Container)) {
-    throw "Source directory does not exist: '$SourceDir'"
+    throw "Source directory does not exist / 源目录不存在: '$SourceDir'"
 }
 $resolvedSource = [System.IO.Path]::GetFullPath($SourceDir)
 $resolvedTarget = [System.IO.Path]::GetFullPath($TargetDir)
 $resolvedData = [System.IO.Path]::GetFullPath($DataDir)
+$defaultLiveTarget = [System.IO.Path]::GetFullPath((Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'))
 Assert-SafeTargetPath -CandidatePath $resolvedTarget -RepoSourcePath $resolvedSource
 
-# 3. Verify core static plugin files exist in SourceDir
+# 3. Verify all required static plugin files exist in SourceDir
 $requiredStaticFiles = @(
     'plugin.json',
     'hooks.json',
     'mcp_config.json',
+    'uninstall.ps1',
     'assets\logo.svg',
+    'rules\AGENTS.md',
     'sidecars\monitor\sidecar.json',
     'sidecars\monitor\main.mjs',
+    'sidecars\monitor\composer-hud-bridge.mjs',
+    'sidecars\monitor\composer-hud-client.js',
+    'sidecars\monitor\win32-vote-popup.mjs',
     'skills\family-control\SKILL.md',
     'LICENSE',
     'PRIVACY.md',
@@ -224,32 +484,47 @@ $requiredStaticFiles = @(
 foreach ($relFile in $requiredStaticFiles) {
     $checkPath = Join-Path -Path $resolvedSource -ChildPath $relFile
     if (-not (Test-Path -LiteralPath $checkPath -PathType Leaf)) {
-        throw "Required plugin file missing from source directory: '$checkPath'"
+        throw "Required plugin file missing from source directory / 缺少必需插件文件: '$checkPath'"
     }
 }
 
-# 4. Verify dist/ runtime artifacts exist (or run pnpm build when installing from source repo)
-$distPath = Join-Path -Path $resolvedSource -ChildPath 'dist'
-$hookRunnerPath = Join-Path -Path $distPath -ChildPath 'hooks\hook-runner.mjs'
-$hasBuiltDist = (Test-Path -LiteralPath $distPath -PathType Container) -and (Test-Path -LiteralPath $hookRunnerPath -PathType Leaf)
+# 4. Verify all required dist/ runtime artifacts exist (or run pnpm build when installing from source repo)
+$requiredDistFiles = @(
+    'dist\hooks\hook-runner.mjs',
+    'dist\hooks\sync-detached.mjs',
+    'dist\mcp-app\server.mjs',
+    'dist\mcp-app\app.html'
+)
 
-if (-not $hasBuiltDist) {
+function Get-MissingDistFiles {
+    param([string]$Root)
+    $missing = @()
+    foreach ($rel in $requiredDistFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path -Path $Root -ChildPath $rel) -PathType Leaf)) {
+            $missing += $rel
+        }
+    }
+    return $missing
+}
+
+$missingDist = @(Get-MissingDistFiles -Root $resolvedSource)
+if ($missingDist.Count -gt 0) {
     $pkgJsonPath = Join-Path -Path $resolvedSource -ChildPath 'package.json'
     if ($DryRun) {
         if (Test-Path -LiteralPath $pkgJsonPath -PathType Leaf) {
-            Write-Host "[DryRun] dist/ artifacts missing; would run 'pnpm build' in '$resolvedSource'."
+            Write-Host "[DryRun] Missing dist/ artifacts ($($missingDist -join ', ')); would run 'pnpm build' in '$resolvedSource'."
         } else {
-            throw "Runtime dist/ artifacts are missing in '$resolvedSource' and no package.json was found to build them."
+            throw "Runtime dist/ artifacts are missing ($($missingDist -join ', ')) in '$resolvedSource' and no package.json was found to build them."
         }
     } else {
         if (-not (Test-Path -LiteralPath $pkgJsonPath -PathType Leaf)) {
-            throw "Runtime dist/ artifacts are missing in '$resolvedSource'."
+            throw "Runtime dist/ artifacts are missing ($($missingDist -join ', ')) in '$resolvedSource'."
         }
         $pnpmCmd = Get-Command -Name 'pnpm' -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -eq $pnpmCmd) {
-            throw "dist/ artifacts are missing and 'pnpm' was not found on PATH to run 'pnpm build'."
+            throw "dist/ artifacts are missing and 'pnpm' was not found on PATH to run 'pnpm build'. / 缺少构建产物且 PATH 中未找到 pnpm。"
         }
-        Write-Host "[Install] Building runtime dist/ artifacts via pnpm build..."
+        Write-Host "[Install] Building runtime dist/ artifacts via 'pnpm build'... / 正在执行 pnpm build 构建运行时产物..."
         Push-Location -LiteralPath $resolvedSource
         try {
             & $pnpmCmd.Source build
@@ -259,8 +534,31 @@ if (-not $hasBuiltDist) {
         } finally {
             Pop-Location
         }
-        if (-not ((Test-Path -LiteralPath $distPath -PathType Container) -and (Test-Path -LiteralPath $hookRunnerPath -PathType Leaf))) {
-            throw "Runtime dist/ artifacts (dist\hooks\hook-runner.mjs) were not produced after 'pnpm build'."
+        $missingAfterBuild = @(Get-MissingDistFiles -Root $resolvedSource)
+        if ($missingAfterBuild.Count -gt 0) {
+            throw "Runtime dist/ artifacts still missing after 'pnpm build': $($missingAfterBuild -join ', ')"
+        }
+    }
+}
+
+# 4b. Warn when installing from source repo if packages/*/src/ is newer than dist/
+$packagesDir = Join-Path -Path $resolvedSource -ChildPath 'packages'
+if ((Test-Path -LiteralPath $packagesDir -PathType Container) -and (@(Get-MissingDistFiles -Root $resolvedSource).Count -eq 0)) {
+    $srcDirs = @(Get-ChildItem -LiteralPath $packagesDir -Directory -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path -Path $_.FullName -ChildPath 'src' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Container })
+    if ($srcDirs.Count -gt 0) {
+        $latestSrcUtc = Get-LatestWriteUtc -Roots $srcDirs
+        $oldestDistUtc = [DateTime]::MaxValue
+        foreach ($rel in $requiredDistFiles) {
+            $fi = Get-Item -LiteralPath (Join-Path -Path $resolvedSource -ChildPath $rel)
+            if ($fi.LastWriteTimeUtc -lt $oldestDistUtc) {
+                $oldestDistUtc = $fi.LastWriteTimeUtc
+            }
+        }
+        if ($latestSrcUtc -gt $oldestDistUtc.AddSeconds(2)) {
+            Write-Host "[Warning / 警告] Source files under packages/*/src/ are newer than dist/ artifacts! Run 'pnpm build' to ensure you install the latest build." -ForegroundColor Yellow
+            Write-Host "                 检测到 packages/*/src/ 源码比 dist/ 产物更新，建议先运行 'pnpm build' 再安装。" -ForegroundColor Yellow
         }
     }
 }
@@ -277,22 +575,25 @@ if ($targetHasEntries -and (-not $Force)) {
     if ($DryRun) {
         Write-Host "[DryRun] Target directory '$resolvedTarget' already exists (pass -Force during real install to overwrite)."
     } else {
-        throw "Target directory '$resolvedTarget' already exists and is not empty. Re-run with -Force to overwrite/upgrade."
+        throw "Target directory '$resolvedTarget' already exists and is not empty. Re-run with -Force to upgrade. / 目标目录已存在，请加 -Force 参数覆盖升级。"
     }
 }
 
 # Clean allowlist of runtime plugin files and directories (zero source/test/dev leakage)
-$runtimeFiles = @(
-    'plugin.json',
-    'hooks.json',
-    'mcp_config.json',
-    'LICENSE',
-    'PRIVACY.md',
-    'README.md'
-)
+$runtimeFiles = [System.Collections.Generic.List[string]]::new()
+foreach ($reqRootFile in @('plugin.json', 'hooks.json', 'mcp_config.json', 'uninstall.ps1', 'LICENSE', 'PRIVACY.md', 'README.md')) {
+    $runtimeFiles.Add($reqRootFile)
+}
+foreach ($optRootFile in @('README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md')) {
+    if (Test-Path -LiteralPath (Join-Path -Path $resolvedSource -ChildPath $optRootFile) -PathType Leaf) {
+        $runtimeFiles.Add($optRootFile)
+    }
+}
+
 $runtimeDirs = @(
     'assets',
     'dist',
+    'rules',
     'sidecars',
     'skills'
 )
@@ -308,7 +609,8 @@ if ($DryRun) {
         Write-Host "[DryRun] Would copy file : $f -> $(Join-Path -Path $resolvedTarget -ChildPath $f)"
     }
     foreach ($d in $runtimeDirs) {
-        Write-Host "[DryRun] Would copy dir  : $d\ -> $(Join-Path -Path $resolvedTarget -ChildPath $d)\"
+        $extraNote = if ($d -eq 'assets') { ' (excluding preview-*.png)' } else { '' }
+        Write-Host "[DryRun] Would sync dir  : $d\$extraNote -> $(Join-Path -Path $resolvedTarget -ChildPath $d)\"
     }
     if (-not (Test-Path -LiteralPath $resolvedData -PathType Container)) {
         Write-Host "[DryRun] Would initialize persistent plugin_data directory: $resolvedData"
@@ -318,11 +620,14 @@ if ($DryRun) {
     if ($null -ne $agyExe) {
         Write-Host "[DryRun] Would validate installed bundle via: $agyExe plugin validate --strict `"$resolvedTarget`""
     }
-    Write-Host '[DryRun] Zero .lnk modifications, zero Windows Services, zero WFP drivers.'
+    if (-not $SkipHotReload) {
+        Write-Host "[DryRun] Would attempt best-effort RefreshMcpServers RPC when installing to default live plugin directory."
+    }
+    Write-Host '[DryRun] Core plugin is 100% native user-space (zero .lnk edits, zero Windows Services, zero WFP drivers; optional Composer HUD uses passive loopback DevToolsActivePort only when available).'
     exit 0
 }
 
-function Sync-CleanTargetDirectory {
+function Sync-CleanTargetRoot {
     param(
         [Parameter(Mandatory = $true)][string]$TargetRoot,
         [Parameter(Mandatory = $true)][string[]]$AllowedRootFiles,
@@ -351,10 +656,10 @@ function Sync-CleanTargetDirectory {
     }
 }
 
-# 6. Perform clean runtime copy with retry on AV/indexer locks (safe even while Antigravity Desktop hosts live sidecar)
+# 6. Perform clean runtime copy & stale-file pruning with retry on AV/indexer locks
 if ($targetHasEntries -and $Force) {
-    Write-Host "[Install] Upgrading existing installation in-place at '$resolvedTarget' (-Force)..."
-    Sync-CleanTargetDirectory -TargetRoot $resolvedTarget -AllowedRootFiles $runtimeFiles -AllowedRootDirs $runtimeDirs
+    Write-Host "[Install] Upgrading existing installation in-place at '$resolvedTarget' (-Force)... / 正在原位覆盖升级..."
+    Sync-CleanTargetRoot -TargetRoot $resolvedTarget -AllowedRootFiles $runtimeFiles.ToArray() -AllowedRootDirs $runtimeDirs
 }
 New-DirectorySafe -Path $resolvedTarget
 
@@ -367,15 +672,15 @@ foreach ($fileRel in $runtimeFiles) {
 foreach ($dirRel in $runtimeDirs) {
     $srcDir = Join-Path -Path $resolvedSource -ChildPath $dirRel
     $dstDir = Join-Path -Path $resolvedTarget -ChildPath $dirRel
-    Copy-TreeSafe -SourceRoot $srcDir -DestinationRoot $dstDir
+    Sync-TreeSafe -SourceRoot $srcDir -DestinationRoot $dstDir -RelativeDir $dirRel
 }
 
 # 7. Initialize persistent ${PLUGIN_DATA} directory if missing (never overwrites existing user state)
 if (-not (Test-Path -LiteralPath $resolvedData -PathType Container)) {
     New-DirectorySafe -Path $resolvedData
-    Write-Host "[Install] Initialized persistent plugin_data directory: $resolvedData"
+    Write-Host "[Install] Initialized persistent plugin_data directory / 已初始化持久化数据目录: $resolvedData"
 } else {
-    Write-Host "[Install] Preserved existing persistent plugin_data directory: $resolvedData"
+    Write-Host "[Install] Preserved existing persistent plugin_data directory / 已保留现有用户数据目录: $resolvedData"
 }
 
 # 8. Strict official CLI validation when agy.exe is present on Windows
@@ -391,5 +696,14 @@ if ($null -ne $agyExe) {
     }
 }
 
-Write-Host "[Install] Successfully installed agy-family-control to '$resolvedTarget'."
+# 9. Best-effort MCP Server hot-reload (only for live user plugin directory unless skipped)
+if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
+    [void](Invoke-BestEffortMcpHotReload -ServerName 'agy-family-control_fc')
+}
+
+Write-Host ""
+Write-Host "[Install] Successfully installed agy-family-control v0.4.0 to '$resolvedTarget' (Node.js v$rawNodeVer)." -ForegroundColor Green
+Write-Host "          已成功安装 agy-family-control v0.4.0（Node.js v$rawNodeVer）。" -ForegroundColor Green
+Write-Host "[Next]    Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
+Write-Host "          下一步：打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
 exit 0

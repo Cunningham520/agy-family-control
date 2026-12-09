@@ -2187,7 +2187,8 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
       }),
     };
     assert.equal(storedGrant.extra_ppm, 200_000);
-    assert.equal(storedGrant.status, "pending");
+    // v0.4.0 B-23: 1-eligible-voter family immediately auto-approves the grant!
+    assert.equal(storedGrant.status, "approved");
     const decReason = await coreCrypto.decryptE2eeBlob<{ reason: string }>(
       coreKeys.kE2ee,
       storedGrant.e2ee_reason_blob,
@@ -2741,7 +2742,8 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     };
     assert.equal(p1Json.adminPublicKeySpkiB64, ownerEcdh.publicKeySpkiB64);
 
-    // Pulse 2: official rem drops from 90% -> 72% (18% drop) with ZERO local steps -> MUST trigger alert_ghost_drop!
+    // Pulse 2: official rem drops from 90% -> 72% (18% drop) with ZERO local steps:
+    // v0.4.0 B-13 holds the 1st drop observation in 10m/2-pulse backfill grace!
     h.advanceTimeMs(60_000);
     const p2 = await dev.signedAgentFetch({
       method: "POST",
@@ -2758,11 +2760,30 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
         eventsBatch: [],
       },
     });
-    const p2Json = (await p2.json()) as {
+    assert.equal(p2.status, 200);
+
+    // Pulse 3 (2nd pulse since drop, still ZERO local steps) -> grace elapsed -> MUST trigger alert_ghost_drop!
+    h.advanceTimeMs(60_000);
+    const p3 = await dev.signedAgentFetch({
+      method: "POST",
+      pathAndQuery: "/api/v1/sync/pulse",
+      bodyObj: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: m2Blind,
+        knownPolicyRevision: 1,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "3p-5h", remainingPpm: 720_000, resetAtMs: resetMs }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const p3Json = (await p3.json()) as {
       reconciliation: Array<{ status: string; ghostDropPct: number }>;
     };
-    assert.equal(p2Json.reconciliation[0]?.status, "alert_ghost_drop");
-    assert.ok((p2Json.reconciliation[0]?.ghostDropPct ?? 0) >= 18);
+    assert.equal(p3Json.reconciliation[0]?.status, "alert_ghost_drop");
+    assert.ok((p3Json.reconciliation[0]?.ghostDropPct ?? 0) >= 18);
 
     // 3. Verify STRICT Member vs Owner isolation on Web API!
     // Member holding Family Key can view /summary & /members (no timestamps/models),
@@ -2991,8 +3012,11 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     const rawBucketRe = /\b(?:3p-5h|3p-weekly|gemini-5h|gemini-weekly)\b/i;
     const uiEmojiRe = /[\u{1F7E2}\u{1F7E1}\u{1F534}\u{2705}\u{274C}\u{1F4CA}\u{26A0}]/u;
 
-    // 1. Embedded CNC titanium JPEG emblem, zero external URLs, zero inline scripts/styles/handlers
-    assert.ok(DASHBOARD_HTML.includes('src="data:image/jpeg;base64,'));
+    // 1. CSP-safe <style>-free inline CNC titanium SVG emblem (zero base64 JPEG bloat), zero external URLs, zero inline scripts/styles/handlers
+    assert.ok(DASHBOARD_HTML.includes('class="rail-emblem brand-logo-svg"'));
+    assert.ok(DASHBOARD_HTML.includes('class="auth-emblem brand-logo-svg"'));
+    assert.ok(DASHBOARD_HTML.includes('viewBox="0 0 128 128"'));
+    assert.equal(DASHBOARD_HTML.includes('src="data:image/jpeg;base64,'), false);
     assert.equal(/<(?:link|script|img)\b[^>]*\b(?:href|src)\s*=\s*["']https?:/i.test(DASHBOARD_HTML), false);
     assert.equal(/<script\b(?![^>]*\bsrc="\/app\.js")/i.test(DASHBOARD_HTML), false);
     assert.equal(/<style\b|\sstyle\s*=|\son[a-z]+\s*=/i.test(DASHBOARD_HTML), false);

@@ -1,3 +1,4 @@
+import net from "node:net";
 import { z } from "zod";
 
 /**
@@ -113,6 +114,9 @@ export const E2eeRecordTypeSchema = z.enum([
   "chat_room_name",
   "chat_msg",
   "owner_model_summary",
+  "chat_room_key",
+  "family_ledger",
+  "family_covenant",
 ]);
 export type E2eeRecordType = z.infer<typeof E2eeRecordTypeSchema>;
 
@@ -139,6 +143,8 @@ export const LeaseActionSchema = strictObject({
   bucketId: BucketIdSchema.optional(),
   workloadKind: WorkloadKindSchema.optional(),
   estBurnPpmPerMin: NonNegativeSafeIntSchema.optional(),
+  ttlMs: z.number().int().min(1_000).max(180_000).optional(),
+  expiresAtMs: NonNegativeSafeIntSchema.optional(),
   e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional(),
 });
 export type LeaseAction = z.infer<typeof LeaseActionSchema>;
@@ -154,6 +160,7 @@ export const ActiveLeaseSchema = strictObject({
   estBurnPpmPerMin: NonNegativeSafeIntSchema,
   expiresAtMs: NonNegativeSafeIntSchema,
   e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional(),
+  isOwnOtherDevice: z.boolean().optional(),
 });
 export type ActiveLease = z.infer<typeof ActiveLeaseSchema>;
 
@@ -179,6 +186,49 @@ export const OwnerSealedModelItemSchema = strictObject({
 });
 export type OwnerSealedModelItem = z.infer<typeof OwnerSealedModelItemSchema>;
 
+export const PromptCreditsSampleSchema = strictObject({
+  available: z.number().nullable(),
+  monthly: z.number().nullable(),
+  unexpectedDrop: z.boolean().optional(),
+});
+export type PromptCreditsSample = z.infer<typeof PromptCreditsSampleSchema>;
+
+export const CalibrationSampleSchema = strictObject({
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  deltaRemainingPpm: PpmIntSchema,
+  deltaCostMicroUsd: NonNegativeSafeIntSchema,
+  sampledAtMinuteMs: NonNegativeSafeIntSchema,
+});
+export type CalibrationSample = z.infer<typeof CalibrationSampleSchema>;
+
+export const DynamicPriceCatalogItemSchema = strictObject({
+  modelPattern: z.string().min(1).max(128),
+  displayName: z.string().min(1).max(128).optional(),
+  familyBucket: z.string().min(1).max(48),
+  inputPerM: z.number().min(0),
+  outputPerM: z.number().min(0),
+  cacheReadPerM: z.number().min(0),
+  cacheWritePerM: z.number().min(0),
+  effectiveFromMs: NonNegativeSafeIntSchema.optional(),
+});
+export type DynamicPriceCatalogItem = z.infer<
+  typeof DynamicPriceCatalogItemSchema
+>;
+
+export const SlotQueueItemSchema = strictObject({
+  queueId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  status: z.string().min(1).max(32),
+  reservedFromMs: NonNegativeSafeIntSchema,
+  reservedUntilMs: NonNegativeSafeIntSchema,
+  graceRequestedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  isOwn: z.boolean().optional(),
+});
+export type SlotQueueItem = z.infer<typeof SlotQueueItemSchema>;
+
 export const SyncPulseRequestSchema = strictObject({
   schemaVersion: z.literal(2),
   familyId: UuidV4Schema,
@@ -188,6 +238,10 @@ export const SyncPulseRequestSchema = strictObject({
   leaseAction: LeaseActionSchema,
   eventsBatch: z.array(OutboundUsageEventSchema).max(100),
   ownerSealedModelBlobs: z.array(OwnerSealedModelItemSchema).max(32).optional(),
+  promptCredits: PromptCreditsSampleSchema.optional(),
+  calibrationSamples: z.array(CalibrationSampleSchema).max(32).optional(),
+  knownPriceCatalogVersion: NonNegativeSafeIntSchema.optional(),
+  reportingPaused: z.boolean().optional(),
 });
 export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
 
@@ -199,6 +253,7 @@ export const MemberBucketBudgetViewSchema = strictObject({
   approvedExtraPpm: PpmIntSchema,
   myUsedPpm: ExtendedPpmIntSchema,
   poolOfficialRemainingPpm: PpmIntSchema.nullable(),
+  elasticFreezeFloorPpm: PpmIntSchema.optional(),
   elasticFrozen: z.boolean(),
   hardBlockEnabled: z.boolean(),
 });
@@ -231,13 +286,18 @@ export type ReconciliationBucketStatus = z.infer<
   typeof ReconciliationBucketStatusSchema
 >;
 
+export const VotingQuorumModeSchema = z.enum(["all", "active_24h", "online"]);
+export type VotingQuorumMode = z.infer<typeof VotingQuorumModeSchema>;
+
 export const PendingGrantSummarySchema = strictObject({
   grantId: UuidV4Schema,
   accountBlindId: Hex64Schema,
+  requesterAccountBlindId: Hex64Schema.optional(),
   bucketId: BucketIdSchema,
+  bucketOfficialRemainingPpm: PpmIntSchema.nullable().optional(),
   windowResetAtMs: NonNegativeSafeIntSchema,
   extraPpm: PpmIntSchema,
-  status: z.enum(["pending", "approved", "rejected", "expired"]),
+  status: z.enum(["pending", "approved", "rejected", "expired", "withdrawn"]),
   e2eeReasonBlob: E2eeCipherBlobSchema.nullable().optional(),
   approveCount: NonNegativeSafeIntSchema.default(0),
   rejectCount: NonNegativeSafeIntSchema.default(0),
@@ -245,6 +305,7 @@ export const PendingGrantSummarySchema = strictObject({
   eligibleVoterCount: NonNegativeSafeIntSchema.default(1),
   myVote: z.enum(["approve", "reject"]).nullable().optional(),
   expiresAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  quorumMode: VotingQuorumModeSchema.optional(),
   createdAtMs: NonNegativeSafeIntSchema,
 });
 export type PendingGrantSummary = z.infer<typeof PendingGrantSummarySchema>;
@@ -261,6 +322,10 @@ export const SyncPulseMatchedResponseSchema = strictObject({
   reconciliation: z.array(ReconciliationBucketStatusSchema).optional(),
   pendingGrants: z.array(PendingGrantSummarySchema).optional(),
   unreadChatCount: NonNegativeSafeIntSchema.optional(),
+  droppedRestricted: z.array(Hex64Schema).optional(),
+  priceCatalogVersion: NonNegativeSafeIntSchema.optional(),
+  priceCatalog: z.array(DynamicPriceCatalogItemSchema).optional(),
+  slotQueue: z.array(SlotQueueItemSchema).optional(),
 });
 
 export const SyncPulseUnmatchedResponseSchema = strictObject({
@@ -303,12 +368,20 @@ export const AgentGrantVoteRequestSchema = strictObject({
 });
 export type AgentGrantVoteRequest = z.infer<typeof AgentGrantVoteRequestSchema>;
 
+export const ChatRoomKeyWrapItemSchema = strictObject({
+  accountBlindId: Hex64Schema,
+  keyVersion: z.number().int().min(1).default(1),
+  wrappedKeyBlob: OwnerSealedBlobSchema,
+});
+export type ChatRoomKeyWrapItem = z.infer<typeof ChatRoomKeyWrapItemSchema>;
+
 export const AgentChatRoomCreateSchema = strictObject({
   familyId: UuidV4Schema,
   roomId: UuidV4Schema,
   creatorAccountBlindId: Hex64Schema,
   e2eeRoomNameBlob: E2eeCipherBlobSchema,
   memberAccountBlindIds: z.array(Hex64Schema).min(1).max(6),
+  roomKeyWraps: z.array(ChatRoomKeyWrapItemSchema).max(6).optional(),
 });
 export type AgentChatRoomCreate = z.infer<typeof AgentChatRoomCreateSchema>;
 
@@ -332,6 +405,122 @@ export const AgentWebHandoffRequestSchema = strictObject({
 export type AgentWebHandoffRequest = z.infer<
   typeof AgentWebHandoffRequestSchema
 >;
+
+export const AgentIdentityProbeRequestSchema = strictObject({
+  accountBlindId: Hex64Schema,
+  familyId: UuidV4Schema.optional(),
+  memberEcdhPublicJwk: z
+    .object({
+      kty: z.literal("EC"),
+      crv: z.literal("P-256"),
+      x: z.string().min(16).max(128),
+      y: z.string().min(16).max(128),
+      ext: z.boolean().optional(),
+    })
+    .strict()
+    .optional(),
+});
+export type AgentIdentityProbeRequest = z.infer<
+  typeof AgentIdentityProbeRequestSchema
+>;
+
+export const AgentIdentityProbeResponseSchema = strictObject({
+  ok: z.boolean(),
+  accountMatched: z.boolean(),
+  accessPolicy: AccessPolicySchema.nullable().optional(),
+  serverTimeMs: NonNegativeSafeIntSchema,
+});
+export type AgentIdentityProbeResponse = z.infer<
+  typeof AgentIdentityProbeResponseSchema
+>;
+
+export const AgentGrantWithdrawRequestSchema = strictObject({
+  grantId: UuidV4Schema,
+});
+export type AgentGrantWithdrawRequest = z.infer<
+  typeof AgentGrantWithdrawRequestSchema
+>;
+
+export const AgentSlotQueueActionRequestSchema = strictObject({
+  op: z.enum(["reserve", "release", "request_grace"]),
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  durationMinutes: z.number().int().min(1).max(480).optional(),
+  targetLeaseId: UuidV4Schema.optional(),
+  graceSeconds: z.number().int().min(10).max(3600).optional(),
+});
+export type AgentSlotQueueActionRequest = z.infer<
+  typeof AgentSlotQueueActionRequestSchema
+>;
+
+export const LocalSyncHealthSchema = strictObject({
+  lastSuccessAtMs: NonNegativeSafeIntSchema.nullable().default(null),
+  lastAttemptAtMs: NonNegativeSafeIntSchema.nullable().default(null),
+  lastErrorCode: z.string().max(128).nullable().default(null),
+  pendingQueueCount: NonNegativeSafeIntSchema.default(0),
+  consecutiveFailures: NonNegativeSafeIntSchema.default(0),
+  clockOffsetMs: z.number().int().min(-86_400_000).max(86_400_000).default(0),
+  proxyActive: z.boolean().default(false),
+});
+export type LocalSyncHealth = z.infer<typeof LocalSyncHealthSchema>;
+
+export const LsSchemaHealthSchema = strictObject({
+  status: z.enum(["ok", "degraded", "drift_detected"]),
+  unknownTagCount: NonNegativeSafeIntSchema,
+  unknownTagsSample: z.array(z.number().int().min(0)).max(16).default([]),
+  fallbackStreak: NonNegativeSafeIntSchema,
+  totalDecoded: NonNegativeSafeIntSchema,
+  lastUpdatedAtMs: NonNegativeSafeIntSchema,
+});
+export type LsSchemaHealth = z.infer<typeof LsSchemaHealthSchema>;
+
+export const BucketBurnRateSummarySchema = strictObject({
+  bucketId: BucketIdSchema,
+  estBurnPpmPerMin: z.number().min(0),
+  projectedExhaustAtMs: NonNegativeSafeIntSchema.nullable(),
+  minutesToExhaust: z.number().min(0).nullable(),
+  willExhaustBeforeReset: z.boolean(),
+  sampleCount: NonNegativeSafeIntSchema,
+});
+export type BucketBurnRateSummary = z.infer<typeof BucketBurnRateSummarySchema>;
+
+export const GeminiFallbackHintSchema = strictObject({
+  recommended: z.boolean(),
+  thirdPartyBucketId: BucketIdSchema,
+  geminiBucketId: BucketIdSchema,
+  thirdPartyRemainingPct: z.number().min(0).max(100),
+  geminiRemainingPct: z.number().min(0).max(100),
+  reasonZh: z.string().max(240),
+  reasonEn: z.string().max(240),
+});
+export type GeminiFallbackHint = z.infer<typeof GeminiFallbackHintSchema>;
+
+export const SpikeAlertStateSchema = strictObject({
+  active: z.boolean(),
+  bucketId: BucketIdSchema,
+  deltaPpm: PpmIntSchema,
+  windowMinutes: z.number().int().min(1).max(60),
+  detectedAtMs: NonNegativeSafeIntSchema,
+});
+export type SpikeAlertState = z.infer<typeof SpikeAlertStateSchema>;
+
+export const SwarmTreeRollupViewSchema = strictObject({
+  rootSessionKey: z.string().min(1).max(64),
+  stepsCount: NonNegativeSafeIntSchema,
+  totalTokens: NonNegativeSafeIntSchema,
+  costMicroUsd: NonNegativeSafeIntSchema,
+  thinkingTokens: NonNegativeSafeIntSchema,
+  compactionTokens: NonNegativeSafeIntSchema,
+});
+export type SwarmTreeRollupView = z.infer<typeof SwarmTreeRollupViewSchema>;
+
+export const QuietHoursConfigSchema = strictObject({
+  enabled: z.boolean().default(false),
+  startHour: z.number().int().min(0).max(23).default(23),
+  endHour: z.number().int().min(0).max(23).default(8),
+  maxUtilizationPpm: PpmIntSchema.default(600_000),
+});
+export type QuietHoursConfig = z.infer<typeof QuietHoursConfigSchema>;
 
 // ============================================================================
 // Local Runtime Schemas (${PLUGIN_DATA}/quota-state.json & config.json)
@@ -365,11 +554,18 @@ export const QuotaStateSnapshotSchema = strictObject({
   schemaVersion: z.literal(2),
   locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
+  quotaUpdatedAtMs: NonNegativeSafeIntSchema.optional(),
+  grantsUpdatedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
   lsVersion: z.string().nullable(),
   mode: AccountRuntimeModeSchema,
   activeAccountBlindId: Hex64Schema.nullable(),
   confirmedAccountFingerprint: Hex64Schema.nullable(),
   pendingSwitch: z.boolean(),
+  storageUnverified: z.boolean().optional(),
+  reportingPaused: z.boolean().optional(),
+  inFlightReservedPpm: PpmIntSchema.optional(),
+  promptCreditsUnexpectedDrop: z.boolean().optional(),
+  previousAvailablePromptCredits: z.number().nullable().optional(),
   zeroCreditBurnEnabled: z.boolean(),
   economyAutopilotEnabled: z.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(150_000),
@@ -379,6 +575,7 @@ export const QuotaStateSnapshotSchema = strictObject({
   sprintWarn95Ppm: PpmIntSchema,
   hardBlock100Ppm: ExtendedPpmIntSchema,
   runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  quietHours: QuietHoursConfigSchema.optional(),
   composerHudEnabled: z.boolean().default(true),
   composerLocalStatsEnabled: z.boolean().default(true),
   composerCoexistCompact: z.boolean().default(true),
@@ -390,9 +587,18 @@ export const QuotaStateSnapshotSchema = strictObject({
   peerActiveLeases: z.array(ActiveLeaseSchema),
   reconciliation: z.array(ReconciliationBucketStatusSchema).optional(),
   pendingGrants: z.array(PendingGrantSummarySchema).optional(),
+  slotQueue: z.array(SlotQueueItemSchema).optional(),
   unreadChatCount: NonNegativeSafeIntSchema.optional(),
   activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
   activeLocalCacheHitRatio: z.number().min(0).max(1).optional(),
+  syncHealth: LocalSyncHealthSchema.optional(),
+  lsSchemaHealth: LsSchemaHealthSchema.optional(),
+  burnRateByBucket: z.record(BucketIdSchema, BucketBurnRateSummarySchema).optional(),
+  bindingBucketId: BucketIdSchema.nullable().optional(),
+  geminiFallbackHint: GeminiFallbackHintSchema.nullable().optional(),
+  spikeAlert: SpikeAlertStateSchema.nullable().optional(),
+  swarmTreeRollups: z.array(SwarmTreeRollupViewSchema).max(16).optional(),
+  configWarning: z.string().max(256).nullable().optional(),
 });
 export type QuotaStateSnapshot = z.infer<typeof QuotaStateSnapshotSchema>;
 
@@ -405,7 +611,18 @@ export const LocalConfigSchema = strictObject({
   dashboardBaseUrl: z.string().url().nullable().default(null),
   privacyMode: PrivacyModeSchema.default("e2ee_strict"),
   personalAccountBlindIds: z.array(Hex64Schema).max(32).default([]),
+  knownFamilyAccountBlindIds: z.array(Hex64Schema).max(16).default([]),
   adminPublicKeySpkiB64: z.string().min(32).max(512).nullable().default(null),
+  clockOffsetMs: z.number().int().min(-86_400_000).max(86_400_000).default(0),
+  proxyUrl: z.string().max(256).nullable().default(null),
+  reportingPaused: z.boolean().default(false),
+  cnyRate: z.number().min(1).max(20).default(7.25),
+  knownPolicyRevision: NonNegativeSafeIntSchema.default(0),
+  knownPriceCatalogVersion: NonNegativeSafeIntSchema.default(0),
+  quietHours: QuietHoursConfigSchema.optional(),
+  swarmTreeCostCapMicroUsd: NonNegativeSafeIntSchema.nullable().default(null),
+  privacyBlurEnabled: z.boolean().default(false),
+  lastConfigSalvageWarning: z.string().max(256).nullable().default(null),
   zeroCreditBurnEnabled: z.boolean().default(true),
   /** Deprecated v1 flag — v2.0 NEVER auto-downgrades models; kept only for clean config migration. */
   economyAutopilotEnabled: z.boolean().default(false),
@@ -598,6 +815,35 @@ const GIT_REMOTE_VALUE_RE =
   /(?:ssh:\/\/git@|git@[A-Za-z0-9.-]+:|https?:\/\/[A-Za-z0-9.-]+\/[^\s"']+\.git\b)/i;
 const IPV4_VALUE_RE =
   /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
+const IPV6_CANDIDATE_RE =
+  /(?:^|[\s"'(\[=,/])([0-9a-fA-F:]{2,45}(?:%[A-Za-z0-9_.-]+)?)(?=$|[\s"')\],/;])/g;
+
+function containsIpv6AddressLiteral(val: string): boolean {
+  if (!val.includes(":")) {
+    return false;
+  }
+  const trimmed = val.trim().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (trimmed.includes(":") && net.isIP(trimmed) === 6) {
+    return true;
+  }
+  IPV6_CANDIDATE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = IPV6_CANDIDATE_RE.exec(val)) !== null) {
+    const raw = (match[1] ?? "").split("%")[0] ?? "";
+    if (!raw.includes(":")) {
+      continue;
+    }
+    // Require either '::' compression or >= 3 colons so HH:MM:SS timestamps never false-positive
+    const colonCount = (raw.match(/:/g) ?? []).length;
+    if (!raw.includes("::") && colonCount < 3) {
+      continue;
+    }
+    if (net.isIP(raw) === 6) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function normalizeKey(key: string): string {
   return key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
@@ -650,11 +896,11 @@ function inspectStringValue(val: string, fieldPath: string): void {
       "Filesystem path detected in outbound string",
     );
   }
-  if (IPV4_VALUE_RE.test(val)) {
+  if (IPV4_VALUE_RE.test(val) || containsIpv6AddressLiteral(val)) {
     throw new PrivacyPolicyViolationError(
       "10_CLIENT_IP_GEOLOCATION",
       fieldPath,
-      "IPv4 address literal detected in outbound string",
+      "IPv4/IPv6 address literal detected in outbound string",
     );
   }
 }

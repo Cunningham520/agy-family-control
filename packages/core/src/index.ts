@@ -1,5 +1,5 @@
 // ============================================================================
-// @agy-family-control/core Complete Public Barrel Exports (Wave 1A + Wave 2A)
+// @agy-family-control/core Complete Public Barrel Exports (v0.4.0)
 // ============================================================================
 
 export * from "./schemas.ts";
@@ -19,3 +19,8 @@ export * from "./account-guard.ts";
 export * from "./account-profiles.ts";
 export * from "./sync-client.ts";
 export * from "./runtime.ts";
+export * from "./safety-logs.ts";
+export * from "./join-package.ts";
+export * from "./conversation-archive.ts";
+export * from "./error-i18n.ts";
+export * from "./diagnostics.ts";

@@ -279,7 +279,7 @@ export async function probeQuotaViaAgyCli(
   });
 }
 
-async function callConnectJsonRpc<TRes>(params: {
+export async function callConnectJsonRpc<TRes>(params: {
   conn: LocalLsConnection;
   servicePath: string;
   csrfHeaderName: "x-codeium-csrf-token" | "x-antigravity-csrf-token";
@@ -331,7 +331,10 @@ export interface BlindedUserStatusResult {
   readonly accountBlindId: string | null;
   /** Local SHA-256 fingerprint of LS email for `canRecordQuota` cross-checking against `app_storage.json`. */
   readonly localIdentityFingerprint: string | null;
+  /** Real SHA-256 fingerprint read from `app_storage.json` (`null` when missing/unreadable, `B-24`). */
   readonly storageConfirmedFingerprint: string | null;
+  /** True when `app_storage.json` is missing or lacks `lastLoginUsername` (`B-24`). */
+  readonly storageUnverified: boolean;
   readonly isPreRegisteredPersonalBypass: boolean;
   readonly credits: AiCreditsSnapshot;
   readonly modelCount: number;
@@ -465,6 +468,7 @@ export async function getUserStatusAndBlindIdentity(
       accountBlindId: null,
       localIdentityFingerprint: null,
       storageConfirmedFingerprint,
+      storageUnverified: storageConfirmedFingerprint === null,
       isPreRegisteredPersonalBypass: false,
       credits,
       modelCount,
@@ -511,8 +515,8 @@ export async function getUserStatusAndBlindIdentity(
     signedIn: true,
     accountBlindId,
     localIdentityFingerprint,
-    storageConfirmedFingerprint:
-      storageConfirmedFingerprint ?? localIdentityFingerprint,
+    storageConfirmedFingerprint,
+    storageUnverified: storageConfirmedFingerprint === null,
     isPreRegisteredPersonalBypass,
     credits,
     modelCount,
@@ -544,6 +548,7 @@ interface RawGetConversationResponse {
 }
 
 export interface SwarmTopologyAndActivitySnapshot {
+  readonly lsReachable: boolean;
   readonly activeTopConversationIds: string[];
   readonly activeChildConversationIds: string[];
   readonly activePresenceLockFiles: string[];
@@ -554,19 +559,33 @@ export interface SwarmTopologyAndActivitySnapshot {
 function scanSwarmMembersJsonFiles(
   brainDir: string,
   parentMap: Map<string, string>,
-): Set<string> {
+): { discoveredChildIds: Set<string>; parentMtimeById: Map<string, number> } {
   const discoveredChildIds = new Set<string>();
+  const parentMtimeById = new Map<string, number>();
   if (!fs.existsSync(brainDir)) {
-    return discoveredChildIds;
+    return { discoveredChildIds, parentMtimeById };
   }
 
   try {
-    const entries = fs.readdirSync(brainDir, { withFileTypes: true });
+    // Sort `brain/` directories by `mtimeMs` descending BEFORE inspecting (`B-24`)
+    const entries = fs
+      .readdirSync(brainDir, { withFileTypes: true })
+      .filter((ent) => ent.isDirectory() && !ent.isSymbolicLink())
+      .map((ent) => {
+        const dirPath = path.join(brainDir, ent.name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = fs.statSync(dirPath).mtimeMs;
+        } catch {
+          mtimeMs = 0;
+        }
+        return { name: ent.name, mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
     for (const ent of entries) {
-      if (!ent.isDirectory()) {
-        continue;
-      }
       const rootConvId = ent.name;
+      parentMtimeById.set(rootConvId, ent.mtimeMs);
       const membersPath = path.join(
         brainDir,
         rootConvId,
@@ -578,6 +597,10 @@ function scanSwarmMembersJsonFiles(
         continue;
       }
       try {
+        const membersStat = fs.statSync(membersPath);
+        if (membersStat.mtimeMs > ent.mtimeMs) {
+          parentMtimeById.set(rootConvId, membersStat.mtimeMs);
+        }
         const parsed = JSON.parse(fs.readFileSync(membersPath, "utf8")) as
           | Array<{ conversationId?: string; sessionId?: string; id?: string }>
           | {
@@ -603,7 +626,43 @@ function scanSwarmMembersJsonFiles(
     // Ignore brain scan error
   }
 
-  return discoveredChildIds;
+  return { discoveredChildIds, parentMtimeById };
+}
+
+function isPresenceLockAlive(lockPath: string, fileName: string, nowMs: number): boolean {
+  try {
+    const stat = fs.statSync(lockPath);
+    // Extract PID from lock file contents (JSON `{ pid }` or integer text) or filename (`..._<pid>.lock` / `<pid>.lock`)
+    let pid: number | null = null;
+    if (stat.size > 0 && stat.size <= 4096) {
+      const content = fs.readFileSync(lockPath, "utf8").trim();
+      if (/^\d{1,10}$/.test(content)) {
+        pid = Number.parseInt(content, 10);
+      } else if (content.startsWith("{")) {
+        try {
+          const obj = JSON.parse(content) as { pid?: unknown };
+          if (typeof obj.pid === "number" && Number.isInteger(obj.pid) && obj.pid > 0) {
+            pid = obj.pid;
+          }
+        } catch {
+          // Ignore non-JSON lock payload
+        }
+      }
+    }
+    if (pid === null) {
+      const nameMatch = fileName.match(/(?:^|[_-])(\d{1,10})\.lock$/i);
+      if (nameMatch?.[1]) {
+        pid = Number.parseInt(nameMatch[1], 10);
+      }
+    }
+    if (pid !== null) {
+      return isPidAlive(pid);
+    }
+    // If no PID encoded in lock file, treat locks older than 24h as stale crash leftovers
+    return nowMs - stat.mtimeMs < 24 * 3_600_000;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -626,25 +685,33 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
   const parentMap = new Map<string, string>(
     summariesSnap.parentByConversationId,
   );
-  const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
+  const { discoveredChildIds: swarmChildIds, parentMtimeById } =
+    scanSwarmMembersJsonFiles(brainDir, parentMap);
 
   const activeTopIds = new Set<string>();
   const activeChildIds = new Set<string>();
   const checkedIds = new Set<string>();
+  let lsReachable = false;
 
   const isRunningState = (runState?: string) =>
     runState === "RUN_STATE_RUNNING" || runState === "RUN_STATE_CANCELLING";
 
-  if (params?.conn) {
+  const resolvedConn =
+    params?.conn !== undefined
+      ? params.conn
+      : await discoverLocalLanguageServer(params?.lsOptions);
+
+  if (resolvedConn) {
     try {
       const topRes = await callConnectJsonRpc<RawListConversationsResponse>({
-        conn: params.conn,
+        conn: resolvedConn,
         servicePath: "/product.v1.ConversationService/ListConversations",
         csrfHeaderName: "x-antigravity-csrf-token",
         body: {},
-        fetchImpl: params.lsOptions?.fetchImpl,
-        timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 500,
+        fetchImpl: params?.lsOptions?.fetchImpl,
+        timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 500,
       });
+      lsReachable = true;
 
       const potentialParents = new Set<string>();
       for (const c of topRes.conversations ?? []) {
@@ -671,17 +738,25 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
         potentialParents.add(pId);
       }
 
-      const parentsToQuery = [...potentialParents].slice(0, 16);
+      // Sort by active status + brain `mtimeMs` descending BEFORE slicing (`B-24`)!
+      const parentsToQuery = [...potentialParents]
+        .sort((a, b) => {
+          const aAct = activeTopIds.has(a) ? 1 : 0;
+          const bAct = activeTopIds.has(b) ? 1 : 0;
+          if (bAct !== aAct) return bAct - aAct;
+          return (parentMtimeById.get(b) ?? 0) - (parentMtimeById.get(a) ?? 0);
+        })
+        .slice(0, 16);
       for (const parentConversationId of parentsToQuery) {
         try {
           const childRes =
             await callConnectJsonRpc<RawListConversationsResponse>({
-              conn: params.conn,
+              conn: resolvedConn,
               servicePath: "/product.v1.ConversationService/ListConversations",
               csrfHeaderName: "x-antigravity-csrf-token",
               body: { parentConversationId },
-              fetchImpl: params.lsOptions?.fetchImpl,
-              timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400,
+              fetchImpl: params?.lsOptions?.fetchImpl,
+              timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 400,
             });
           for (const child of childRes.conversations ?? []) {
             const childId = child.conversationId ?? child.id;
@@ -702,23 +777,31 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
         }
       }
 
-      // Point-check any explicit swarm worker / not_fully_idle child IDs not yet seen
+      // Point-check any explicit swarm worker / not_fully_idle child IDs not yet seen (most recent first!)
       const uncheckedCandidates = [
         ...swarmChildIds,
         ...summariesSnap.notFullyIdleConversationIds,
       ]
         .filter((id) => !checkedIds.has(id))
+        .sort((a, b) => {
+          const aParent = parentMap.get(a) ?? a;
+          const bParent = parentMap.get(b) ?? b;
+          return (
+            (parentMtimeById.get(bParent) ?? 0) -
+            (parentMtimeById.get(aParent) ?? 0)
+          );
+        })
         .slice(0, 16);
 
       for (const candidateId of uncheckedCandidates) {
         try {
           const single = await callConnectJsonRpc<RawGetConversationResponse>({
-            conn: params.conn,
+            conn: resolvedConn,
             servicePath: "/product.v1.ConversationService/GetConversation",
             csrfHeaderName: "x-antigravity-csrf-token",
             body: { conversationId: candidateId },
-            fetchImpl: params.lsOptions?.fetchImpl,
-            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400,
+            fetchImpl: params?.lsOptions?.fetchImpl,
+            timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 400,
           });
           const conv = single.conversation;
           if (conv && isRunningState(conv.state?.runState)) {
@@ -733,6 +816,7 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
         }
       }
     } catch {
+      lsReachable = false;
       // Fallback to SQLite not_fully_idle & presence locks when RPC unavailable
     }
   }
@@ -747,12 +831,17 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
     }
   }
 
+  const nowMs = Date.now();
   const activePresenceLockFiles: string[] = [];
   if (fs.existsSync(presenceDir)) {
     try {
       for (const name of fs.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
-          activePresenceLockFiles.push(name);
+          const fullLockPath = path.join(presenceDir, name);
+          // Validate `.lock` PID liveness so crashed IDE lock files never block switching forever (`B-24`)
+          if (isPresenceLockAlive(fullLockPath, name, nowMs)) {
+            activePresenceLockFiles.push(name);
+          }
         }
       }
     } catch {
@@ -777,6 +866,7 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
   }
 
   return {
+    lsReachable,
     activeTopConversationIds: [...activeTopIds],
     activeChildConversationIds: [...activeChildIds],
     activePresenceLockFiles,

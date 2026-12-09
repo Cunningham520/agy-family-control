@@ -1,9 +1,11 @@
 /**
  * Direction 1 · Slate Instrument ("精密光学仪器") self-contained CSS for the
- * 3-surface Antigravity MCP App (`global`, `conversation`, `aux_pane`).
+ * 3-surface Antigravity MCP App (`global`, `conversation`, `aux_pane`) — v0.4.0.
  * Zero external fonts/CDN URLs, zero neon glow, zero glass blur, zero left-stripe cards.
- * Defaults to crisp dark anodized-slate palette while harmonizing with Antigravity host
- * CSS variables (`--color-background-primary`, etc.) and `[data-theme="light"]`.
+ * Supports Antigravity host CSS variables (`applyHostStyleVariables`), automatic
+ * `@media (prefers-color-scheme: light)` detection (`U13`), manual `[data-theme]` override,
+ * `color-mix()` derived surface tokens, horizontally scrollable narrow tabs (`U34`),
+ * and global Privacy Blur mode (`U27`).
  */
 export const APP_CSS = `
 :root {
@@ -12,10 +14,15 @@ export const APP_CSS = `
   --surface: var(--color-background-secondary, #13161C);
   --elevated: var(--color-background-tertiary, #1A1E26);
   --well: #0D1015;
+  --well: color-mix(in srgb, var(--bg) 70%, var(--surface) 30%);
   --head-bg: #101319;
+  --head-bg: color-mix(in srgb, var(--bg) 42%, var(--surface) 58%);
   --tick-well: #090B0F;
+  --tick-well: color-mix(in srgb, var(--bg) 88%, #000000 12%);
   --tick-off: #1C212B;
+  --tick-off: color-mix(in srgb, var(--elevated) 82%, var(--ink) 10%);
   --hover-bg: #222733;
+  --hover-bg: color-mix(in srgb, var(--elevated) 84%, var(--ink) 16%);
 
   --border: var(--color-border-secondary, rgba(255, 255, 255, 0.085));
   --border-medium: rgba(255, 255, 255, 0.13);
@@ -60,7 +67,16 @@ export const APP_CSS = `
   --knob-off: #C7D0DD;
   --switch-off-bg: #242A36;
   --code-bg: #080A0E;
+  --code-bg: color-mix(in srgb, var(--bg) 88%, #000000 12%);
   --code-ink: #CBD5E1;
+
+  --emblem-body: #1E242E;
+  --emblem-well: #0E1218;
+  --emblem-rim: #4B5567;
+  --emblem-groove: rgba(203, 213, 225, 0.16);
+  --emblem-inner-arc: #CBD5E1;
+  --emblem-hub: #CBD5E1;
+  --emblem-screw: rgba(203, 213, 225, 0.35);
 
   --fc-font-sans: var(--font-sans, "PingFang SC", "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif);
   --fc-font-mono: var(--font-mono, "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace);
@@ -69,16 +85,86 @@ export const APP_CSS = `
   --r-lg: 10px;
 }
 
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: var(--color-background-primary, #F4F6F9);
+    --surface: var(--color-background-secondary, #FFFFFF);
+    --elevated: var(--color-background-tertiary, #EDF1F6);
+    --well: #F7F9FC;
+    --well: color-mix(in srgb, var(--bg) 52%, var(--surface) 48%);
+    --head-bg: #FAFBFD;
+    --head-bg: color-mix(in srgb, var(--bg) 25%, var(--surface) 75%);
+    --tick-well: #E9EEF4;
+    --tick-well: color-mix(in srgb, var(--elevated) 86%, #0F172A 6%);
+    --tick-off: #CFD7E3;
+    --tick-off: color-mix(in srgb, var(--elevated) 75%, #0F172A 16%);
+    --hover-bg: #E4E9F1;
+    --hover-bg: color-mix(in srgb, var(--elevated) 86%, #0F172A 10%);
+
+    --border: var(--color-border-secondary, rgba(15, 23, 42, 0.11));
+    --border-medium: rgba(15, 23, 42, 0.16);
+    --border-strong: var(--color-border-primary, rgba(15, 23, 42, 0.24));
+    --inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+    --ink: var(--color-text-primary, #0F172A);
+    --ink-2: var(--color-text-secondary, #334155);
+    --ink-meta: var(--color-text-tertiary, #475569);
+    --ink-on-accent: #FFFFFF;
+
+    --accent: #0F766E;
+    --accent-hover: #0D635C;
+    --accent-text: #0F766E;
+    --accent-soft: rgba(15, 118, 110, 0.1);
+    --accent-border: rgba(15, 118, 110, 0.36);
+    --ring: var(--color-ring-primary, #0F766E);
+
+    --ok-bg: rgba(4, 120, 87, 0.1);
+    --ok-border: rgba(4, 120, 87, 0.32);
+    --ok-ink: #065F46;
+
+    --info-bg: rgba(3, 105, 161, 0.1);
+    --info-border: rgba(3, 105, 161, 0.32);
+    --info-ink: #075985;
+
+    --warn-bg: rgba(194, 65, 12, 0.1);
+    --warn-border: rgba(194, 65, 12, 0.34);
+    --warn-ink: #9A3412;
+
+    --danger-bg: rgba(185, 28, 28, 0.1);
+    --danger-border: rgba(185, 28, 28, 0.34);
+    --danger-ink: #991B1B;
+
+    --knob-off: #FFFFFF;
+    --switch-off-bg: #CBD5E1;
+    --code-bg: #F1F5F9;
+    --code-ink: #0F172A;
+
+    --emblem-body: #E2E8F0;
+    --emblem-well: #F8FAFC;
+    --emblem-rim: #64748B;
+    --emblem-groove: rgba(15, 23, 42, 0.14);
+    --emblem-inner-arc: #475569;
+    --emblem-hub: #F8FAFC;
+    --emblem-screw: rgba(51, 65, 85, 0.35);
+  }
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
   --bg: var(--color-background-primary, #F4F6F9);
   --surface: var(--color-background-secondary, #FFFFFF);
   --elevated: var(--color-background-tertiary, #EDF1F6);
   --well: #F7F9FC;
+  --well: color-mix(in srgb, var(--bg) 52%, var(--surface) 48%);
   --head-bg: #FAFBFD;
+  --head-bg: color-mix(in srgb, var(--bg) 25%, var(--surface) 75%);
   --tick-well: #E9EEF4;
+  --tick-well: color-mix(in srgb, var(--elevated) 86%, #0F172A 6%);
   --tick-off: #CFD7E3;
+  --tick-off: color-mix(in srgb, var(--elevated) 75%, #0F172A 16%);
   --hover-bg: #E4E9F1;
+  --hover-bg: color-mix(in srgb, var(--elevated) 86%, #0F172A 10%);
 
   --border: var(--color-border-secondary, rgba(15, 23, 42, 0.11));
   --border-medium: rgba(15, 23, 42, 0.16);
@@ -117,6 +203,14 @@ export const APP_CSS = `
   --switch-off-bg: #CBD5E1;
   --code-bg: #F1F5F9;
   --code-ink: #0F172A;
+
+  --emblem-body: #E2E8F0;
+  --emblem-well: #F8FAFC;
+  --emblem-rim: #64748B;
+  --emblem-groove: rgba(15, 23, 42, 0.14);
+  --emblem-inner-arc: #475569;
+  --emblem-hub: #F8FAFC;
+  --emblem-screw: rgba(51, 65, 85, 0.35);
 }
 
 *, *::before, *::after {
@@ -179,6 +273,17 @@ code {
   flex-shrink: 0;
 }
 
+/* Global Privacy Blur Mode (U27) */
+.fc-privacy-blur .fc-blur-target {
+  filter: blur(5px);
+  user-select: none;
+  transition: filter 140ms ease;
+}
+
+.fc-privacy-blur .fc-blur-target:hover {
+  filter: blur(3px);
+}
+
 /* Outer Shell & Three-Surface Adaptive Frame */
 .fc-viewport {
   width: 100%;
@@ -221,9 +326,6 @@ code {
   width: 28px;
   height: 28px;
   border-radius: var(--r-sm);
-  object-fit: cover;
-  border: 1px solid var(--border-strong);
-  background: var(--elevated);
   flex-shrink: 0;
   display: block;
 }
@@ -232,7 +334,15 @@ code {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 1px;
+  gap: 2px;
+}
+
+.fc-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .fc-title {
@@ -246,23 +356,36 @@ code {
   text-overflow: ellipsis;
 }
 
+.fc-ver-pill {
+  font-family: var(--fc-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-meta);
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 1.5;
+}
+
 .fc-subtitle {
   font-size: 12px;
   color: var(--ink-meta);
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
   font-variant-numeric: tabular-nums;
 }
 
 .fc-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-/* Segmented Controls (Language / Window Toggle) */
+/* Segmented Controls (Language / Window / Theme) */
 .fc-seg {
   display: inline-flex;
   align-items: center;
@@ -282,7 +405,7 @@ code {
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
-  height: 26px;
+  min-height: 26px;
   padding: 0 9px;
   border-radius: 4px;
   cursor: pointer;
@@ -301,7 +424,7 @@ code {
   border-color: var(--border-strong);
 }
 
-/* Crisp Underline Navigation Bar */
+/* Horizontally Scrollable Navigation Bar (U34: never clips narrow aux_pane) */
 .fc-tabs {
   display: flex;
   align-items: center;
@@ -309,7 +432,14 @@ code {
   padding: 0 12px;
   background: var(--well);
   border-bottom: 1px solid var(--border);
-  overflow-x: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.fc-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .fc-tab-btn {
@@ -329,7 +459,7 @@ code {
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
-  min-width: 0;
+  flex-shrink: 0;
   transition: color 120ms ease;
 }
 
@@ -361,13 +491,19 @@ code {
   background: var(--danger-bg);
   border: 1px solid var(--danger-border);
   color: var(--danger-ink);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-variant-numeric: tabular-nums;
+}
+
+.fc-count-chip-info {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-ink);
 }
 
 /* Main Content Stage */
@@ -382,7 +518,7 @@ code {
 .fc-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 24px;
   padding: 2px 8px;
   border-radius: var(--r-sm);
@@ -448,7 +584,7 @@ code {
   flex-shrink: 0;
 }
 
-/* Alert & Status Banners (uniform 1px machined border, zero left stripe) */
+/* Alert & Status Banners */
 .fc-banner {
   padding: 11px 14px;
   border-radius: var(--r-md);
@@ -543,6 +679,10 @@ code {
   border-color: var(--danger-border);
 }
 
+.fc-card-binding {
+  border-color: var(--warn-border);
+}
+
 .fc-card-head {
   display: flex;
   align-items: flex-start;
@@ -565,6 +705,10 @@ code {
   letter-spacing: -0.015em;
   color: var(--ink);
   line-height: 1.3;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .fc-card-desc {
@@ -614,6 +758,10 @@ code {
 .fc-window-name {
   font-weight: 500;
   color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .fc-pct-readout {
@@ -672,6 +820,20 @@ code {
   font-size: 12px;
   color: var(--ink-meta);
   font-variant-numeric: tabular-nums;
+}
+
+.fc-burn-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 9px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-2);
 }
 
 .fc-pace-strip {
@@ -769,6 +931,13 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+/* Swarm Tree Pure-SVG Visualization */
+.fc-svg-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
 /* Responsive Grids */
 .fc-grid-2 {
   display: grid;
@@ -780,6 +949,12 @@ code {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+
+.fc-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .fc-tier-legend {
@@ -923,6 +1098,7 @@ code {
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
+  text-decoration: none;
   transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
@@ -990,7 +1166,8 @@ code {
 .fc-tab-btn:focus-visible,
 .fc-toggle:focus-visible,
 .fc-input:focus-visible,
-.fc-select:focus-visible {
+.fc-select:focus-visible,
+a.fc-handoff-link:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
@@ -1079,7 +1256,7 @@ code {
   transition: width 180ms ease;
 }
 
-/* Chat Stream */
+/* Chat Stream & Soft-Diplomacy */
 .fc-room-rail {
   display: flex;
   align-items: center;
@@ -1158,6 +1335,24 @@ code {
 
 .fc-chat-compose .fc-input {
   flex: 1 1 180px;
+}
+
+.fc-diplomacy-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fc-char-counter {
+  font-family: var(--fc-font-mono);
+  font-size: 11.5px;
+  color: var(--ink-meta);
+}
+
+.fc-char-counter-warn {
+  color: var(--warn-ink);
+  font-weight: 600;
 }
 
 /* Local Account Profile Cards */
@@ -1249,7 +1444,7 @@ code {
   gap: 6px;
 }
 
-/* Pre-Flight Checklist & Steps */
+/* Pre-Flight Checklist, Health Doctor & Steps */
 .fc-check-item {
   display: flex;
   align-items: center;
@@ -1284,7 +1479,7 @@ code {
   color: var(--ink-2);
 }
 
-/* Code / Audit Inspector */
+/* Code / Audit Inspector & Handoff Bay */
 .fc-code-box {
   margin: 0;
   padding: 11px 12px;
@@ -1307,13 +1502,14 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
   padding: 8px 10px;
   border-radius: var(--r-sm);
   background: var(--code-bg);
   border: 1px solid var(--accent-border);
 }
 
-.fc-handoff-url {
+.fc-handoff-link {
   font-family: var(--fc-font-mono);
   font-size: 12px;
   color: var(--accent-text);
@@ -1321,7 +1517,21 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 160px;
+  text-decoration: underline;
+}
+
+.fc-copy-fallback-box {
+  width: 100%;
+  min-height: 70px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-medium);
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-family: var(--fc-font-mono);
+  font-size: 12px;
+  resize: vertical;
 }
 
 .fc-audit-item {
@@ -1350,7 +1560,8 @@ code {
 
 /* Conversation Inline Width (520px – 839px) */
 @media (max-width: 839px) {
-  .fc-grid-3 {
+  .fc-grid-3,
+  .fc-grid-5 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .fc-tier-legend {
@@ -1364,12 +1575,13 @@ code {
 @media (max-width: 680px) {
   .fc-grid-2,
   .fc-grid-3,
+  .fc-grid-5,
   .fc-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* Aux Side Pane Width (<= 480px) — Zero Horizontal Overflow */
+/* Aux Side Pane Width (<= 520px) — Scrollable, Zero Clipping */
 @media (max-width: 520px) {
   .fc-tab-label-long {
     display: none;
@@ -1378,12 +1590,11 @@ code {
     display: inline;
   }
   .fc-tabs {
-    padding: 0 4px;
-    gap: 0;
+    padding: 0 6px;
+    gap: 2px;
   }
   .fc-tab-btn {
-    flex: 1 1 0;
-    padding: 0 4px;
+    padding: 0 10px;
     font-size: 12.5px;
     gap: 4px;
   }

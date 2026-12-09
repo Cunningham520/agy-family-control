@@ -1,8 +1,18 @@
 # `agy-family-control` 需求机制优化与 Antigravity 原生增强方案（PRD v2.1）
 
 - **文档编号**：`docs/02-需求机制优化与Antigravity原生增强方案`
-- **产品版本定位**：PRD v2.1（Windows 10/11 专属 · 100% 用户态 Antigravity 原生插件版 · GitHub 开源就绪）
-- **演进关系**：全面吸收 `agy-family-monitor` 1.0 的精确解析计价基线与 2.0 草案的账号级预算协同模型，彻底剔除 `SYSTEM` 服务、WFP 防火墙断网与凭据覆写风险，并深度融合 **9 大 Antigravity 2.x 原生扩展能力**。
+- **产品版本定位**：PRD v2.1 基线（Windows 10/11 专属 · 100% 用户态 Antigravity 原生插件版 · 已演进至 **`v0.4.0`** 生产实现）
+- **演进关系**：全面吸收 `agy-family-monitor` 1.0 的精确解析计价基线与 2.0 草案的账号级预算协同模型，彻底剔除 `SYSTEM` 服务、WFP 防火墙断网与凭据覆写风险，并深度融合 Antigravity 2.x 原生扩展能力。
+
+> [!IMPORTANT]
+> **v0.4.0 生产实现对齐说明（防止误导后续贡献者）**
+> 本文件最初作为 v2.1 产品需求基线编写，以下 6 项在 `v0.3.0`–`v0.4.0` 生产代码中已发生明确演进或产品策略变更（文中对应章节已同步标注）：
+> 1. **排除 Flow 积分**：生产版仅统计 Antigravity 模型配额与付费 Prompt Credits（`availablePromptCredits` / `monthlyPromptCredits`），**已排除 `availableFlowCredits`**。
+> 2. **永久移除 `overwrite.model` 自动降档**：`PreToolUse` 坚持纯提醒/强确认原则，**绝不自动改写用户所选模型**；低余量 / 同伴租约冲突 / `fanOut >= 4` / `schedule` 场景升级为绕过 Always Allow 的 `decision: "force_ask"`，并新增第 6 个事件 `PostToolUse` 闭环 180s 租约。
+> 3. **`<15%` 自动省流注入默认关闭**：`PreInvocation` 自动注入省流指令在生产代码硬关闭（`shouldInjectEconomySteering = false`），避免静默干扰模型提示词；保留 MCP App 用户手动点击 `app.updateModelContext()` 省流胶囊与动态 `family-control://quota/current` 资源。
+> 4. **统一 6 档警醒与 `Stop` 显式回包**：3 档提醒演进为全端统一 6 档（`50/70/85/95/100%`：`充裕/正常/注意/预警/危急/已锁定`）；`PreToolUse` / `Stop` 放行路径固定输出 `{"decision":"allow"}`（而非空对象 `{}`）。
+> 5. **诚实披露被动 CDP 增强层**：核心插件（MCP App「家庭配额控制」· Sidecar「配额简栏」· 6 事件 Hooks · 本机 LS RPC）**100% 纯原生零 CDP**；可选的输入框行内 HUD（`composer-hud-bridge.mjs`）仅在宿主本机回环 `DevToolsActivePort` 已开启时被动附着，提供实时 `isAttached` 状态与关闭开关，不改 `.lnk`、不碰凭据。
+> 6. **v0.4.0 现行 MCP 清单与新增模块**：MCP Server 现暴露 **37 个工具**（`7` 个模型可见 + `30` 个 `visibility: ["app"]` 私有工具）及 **2 个 Resource**（`ui://family-control/app.html` 与只读 `family-control://quota/current`）；新增双密钥零知识 Web 控制台、过半民主提额、成员独立 ECDH 群聊、E2EE 家庭生命周期台账（12 个月冷却期 + 续费分摊 + 家庭公约）、零 PII Generic/Telegram Webhook 通知与排麦队列。
 
 ---
 
@@ -174,21 +184,24 @@ flowchart LR
 
 ---
 
-### 3.1 【增强 N1】零 CDP 本机 Language Server Connect `<15ms` 直连探针（配额 + AI Credits）
+### 3.1 【增强 N1】核心零 CDP 本机 Language Server Connect `<15ms` 直连探针（配额 + Paid Prompt Credits）
 - **机制设计**：优先读取 MCP/Sidecar 自动注入的 `ANTIGRAVITY_LS_ADDRESS` + `ANTIGRAVITY_CSRF_TOKEN`，或在 Hook 中扫描 `%USERPROFILE%\.gemini\antigravity\daemon\hub_<pid>.json`（经 `/healthz` 存活校验），直接向 `127.0.0.1:<httpPort>` 发送标准 Connect HTTP+JSON 请求：
   1. `RetrieveUserQuotaSummary`：`<15ms` 获取全部模型组与配额桶的精确 `remainingFraction` 与 `resetTime`；
-  2. `GetUserStatus`：`<15ms` 获取当前登录身份、订阅档位（`userTier`）、单模型细粒度 `quotaInfo`，以及 **`planStatus.availablePromptCredits` / `availableFlowCredits`（实时付费 AI Credits 积分余额）**！
+  2. `GetUserStatus`：`<15ms` 获取当前登录身份、订阅档位（`userTier`）、单模型细粒度 `quotaInfo`，以及 **`planStatus.availablePromptCredits` / `monthlyPromptCredits`（付费 Prompt Credits 余额；注：v0.3.0+ 生产版已明确排除 Flow 积分 `availableFlowCredits`）**！
 - **二级离线兜底**：仅当本机无任何运行中的 `hub_<pid>.json` 且用户从外部终端执行诊断脚本时，按 Windows 11 标准安装顺序探测官方 CLI（`PATH` 中的 `agy.exe` → `%LOCALAPPDATA%\agy\bin\agy.exe` → 兼容路径 `%USERPROFILE%\.gemini\antigravity-cli\agy.exe`）并调用 `agy.exe usage --json`。
-- **核心收益**：100% 淘汰 `.lnk` 快捷方式篡改与 CDP V8 断点破壳，无惧客户端前端混淆升级，零杀软告警。
+- **核心收益与诚实边界**：全部核心功能（配额采样、护栏、MCP App、Sidecar）100% 零 CDP、零 `.lnk` 快捷方式篡改、零 V8 断点与零杀软告警；另行提供的可选输入框行内 HUD（`composer-hud-bridge.mjs`）仅在宿主已开启本机回环 `DevToolsActivePort` 时被动附着且支持显式关闭。
 
 ---
 
-### 3.2 【增强 N2】`/goal` 与 `/swarm` 双层启动预检 + `PreToolUse` `overwrite` 无感自动降档
-针对多代理并发 `/swarm` 与长程自主 `/goal` 极易瞬间打穿家庭 5h 共享池的高频痛点，建立双层原生护栏：
-1. **第一层（`PreInvocation` 意图预检）**：当 `invocationNum === 0` 且检测到 `lastUserInput` 触发 `/goal` 或 `/swarm` 时，立即核对目标桶 5h 剩余额度与个人子预算。若剩余 `< 20%`（可配置）或距重置 `> 3 小时` 且水位吃紧，直接以 **0-Token `terminate`** 拦截并提示：`“当前家庭 3p-5h 子预算仅剩 14%（2h40m 后重置），此时启动 /swarm 极易中途 429 断流；建议先切换备用账号、开启省流降档或等待重置。”`
-2. **第二层（`PreToolUse` 扇出精确护栏）**：在 `hooks.json` 配置 `"matcher": "swarm|invoke_subagent|run_workflow"`（日常普通读写工具 **0 Hook 调用开销**！）：
-   - 当捕获 `swarm`（`action: "add"`，特别是 `n > 1` 或 `tasks` 批量扇出）或高频 `invoke_subagent` 时，实时评估并发扇出规模；
-   - 若用户开启 **「家庭省流护航模式」** 且主力池（如 `3p-5h`）跌破 `30%` 而辅助池（如 `gemini-5h`）充裕（`> 70%`），Hook 直接返回原生 **`overwrite: { "model": "<configured-economy-model>" }`** 将辅助子代理无感切换至充裕模型池，或返回 `decision: "ask"` 弹出确认框由用户拍板！
+### 3.2 【增强 N2】`/goal` 与 `/swarm` 启动预检、`PreToolUse` `force_ask` 门禁与 `PostToolUse` 租约闭环
+*(v0.4.0 策略演进：原草案中的 `PreToolUse` `overwrite: { model }` 自动降档模型已**永久移除**，坚持纯提醒/强确认原则，绝不擅自改写用户所选模型！)*
+
+针对多代理并发 `/swarm`、长程 `/goal` 与定时任务 `schedule` 极易瞬间打穿家庭共享池的高频痛点，建立三层原生护栏：
+1. **第一层（`PreInvocation` 意图预检）**：当 `invocationNum === 0` 且检测到 `lastUserInput` 触发 `/goal` 或 `/swarm` 时，核对 5h 与 7d 双桶剩余额度与个人子预算；若不足则以 **0-Token `terminate`** 温和拦截并给出切换账号、提额投票或等待重置的建议。同时对 `ZERO_CREDIT_BURN_HARD_LOCK` 与 `RESTRICTED_ZERO_QUOTA_ACCOUNT` 在**任意 `invocationNum >= 0`** 立即阻断。
+2. **第二层（`PreToolUse` 扇出与定时门禁）**：在 `hooks.json` 配置 `"matcher": "swarm|invoke_subagent|run_workflow|schedule"`（日常普通读写工具 **0 Hook 开销**）：
+   - 同步评估 **5h 与 7d 双桶**；命中受限账号、付费 Prompt Credits 异常下跌或个人额度归零时直接 `deny`；
+   - 在 `L5`（`>=95%` / `<=15%` 剩余）、同伴持有重型租约（`!isOwnOtherDevice`）、`fanOutCount >= 4` 或共享池 `<50%` 时调用 `schedule` 时，升级为 **`decision: "force_ask"`**（绕过 Always Allow 缓存强制人工确认），否则放行并显式返回 `{"decision":"allow"}`。
+3. **第三层（`PostToolUse` 180s 租约自动上锁）**：挂载第 6 个原生事件 `PostToolUse`（`matcher: "swarm|invoke_subagent|run_workflow"`），在工具成功派生重负载时异步脱离调用 `sync-detached.mjs --lease-op acquire`，长循环中由 `PostInvocation` 定期 `--lease-op renew`，`Stop(fullyIdle)` 释放 `--lease-op release`。
 
 ---
 
@@ -205,7 +218,7 @@ flowchart LR
 1. **右侧常驻辅助栏（`aux_pane` · 编码伴飞视图）**：紧凑展示当前账号模式徽标（家庭授权 / 个人直通）、5h & 7d 双环剩余百分比与重置倒计时、AI Credits 硬锁开关、家庭共享号实时占用状态条，以及一键「省流胶囊」按钮。
 2. **左侧主导航全屏控制舱（`global` · 深度管理视图）**：展示 7 天燃烧曲线与匀速领航状态、本机群智任务树明细、家庭成员配额分配进度（E2EE 本地解密昵称）、Tier-1 合规切号安全预检向导，以及 **「隐私透明审计（`outbound-audit.jsonl` 实时检视器）」**。
 3. **对话流内联交互卡片（Inline View）**：当用户在聊天框询问配额或触发超额提醒时，原位嵌入 `150px ~ 420px` 自适应交互卡片，支持一键点击发起临时提额申请。
-4. **模型上下文零浪费隔离**：所有供前端刷新的数据读写工具一律声明 `_meta.ui.visibility: ["app"]`，**对大模型 100% 隐藏，绝不占用半个系统提示词 Token**；可选开启轻量 Sidecar 调用 `window.sidecar.ui.setTabTitle("🟢 3p:78% | G:92%")`，不点开侧栏也能一眼掌握电量，并支持 `[打开家庭配额面板](sidecar://agy-family-control/monitor/)` 原生一键跳转胶囊。
+4. **模型上下文零浪费隔离与 v0.4.0 面板消歧**：MCP Server（短键名 `fc`）现共注册 **37 个工具**（`7` 个模型可见：`panel` / `quota_status` / `switch_check` / `privacy_audit` / `budget_preflight` / `swarm_cost_summary` / `lease_manage`；`30` 个 `_meta.ui.visibility: ["app"]` 私有工具对模型 100% 隐藏）与 **2 个 MCP Resource**（`ui://family-control/app.html` 与只读快照 `family-control://quota/current`）。右侧 `aux_pane` 标题已消歧为 MCP App **「家庭配额控制」** 与 Sidecar **「配额简栏」**，`sidecar://` 跳转胶囊受 `${PLUGIN_DATA}/sidecar-heartbeat.json` 存活门控。
 
 ---
 
@@ -220,20 +233,20 @@ flowchart LR
 
 ### 3.6 【增强 N6】7 天周限额「匀速预算自动驾驶」+「付费 AI Credits 防扣费硬锁」
 1. **家庭 7d 周配额匀速领航（Multi-Member Weekly Pace Autopilot）**：基于官方 `*-weekly` 桶的 `resetTime` 倒推 168 小时周期起点，实时对比“时间流逝进度”与“全组/个人消耗进度”，输出五档状态（`untouched` / `early` / `steady` / `fast` / `surplus`）、每日建议安全水位线与预计可支撑剩余天数（`projectedDaysLeft`）。当周二就超速消耗可能导致周末全组断粮时，提前对超速成员发出温和配速提醒；反之若临近重置前一天仍有大量 `surplus` 富余，则提示全家可放心开启高阶模型跑深度重构任务！
-2. **付费 AI Credits 防烧穿硬锁（`Zero-Credit-Burn` Safety Switch · 默认开启）**：实时监控 `GetUserStatus` 中的 `availablePromptCredits` / `availableFlowCredits`。只要用户开启「严禁消耗付费积分」开关，一旦检测到当前调用模型所属免费配额桶 `remainingFraction <= 0.01`（或积分余额出现非预期扣减），`PreInvocation` **立即执行 0-Token 硬熔断**，彻底杜绝后台长循环误烧真金白银的付费积分！
+2. **付费 AI Credits（Prompt Credits）防烧穿硬锁（`Zero-Credit-Burn` Safety Switch · 默认开启）**：实时监控 `GetUserStatus` 中的 `availablePromptCredits` 与 `monthlyPromptCredits`（**排除 Flow 积分**）。只要用户开启「严禁消耗付费积分」开关，一旦检测到当前调用模型所属免费配额桶 `remainingFraction <= 0.01` 或 `availablePromptCredits` 出现非预期下跌，`PreInvocation` / `PostInvocation` 在**任意 `invocationNum >= 0`** 立即执行 0-Token 硬熔断，彻底杜绝后台长循环误烧付费点数！
 
 ---
 
-### 3.7 【增强 N7】模型自感知「一键省流上下文胶囊」（`app.updateModelContext`）
+### 3.7 【增强 N7】模型自感知「一键省流上下文胶囊」（`app.updateModelContext` + `family-control://quota/current`）
 - 传统工具只提醒人类，大模型却在剩余 10% 配额时照样全盘扫文件、开多路子代理。
-- `agy-family-control` 在右侧栏提供 **「省流自动驾驶（`<15%` 自动激活）」** 开关：在拥有宿主对话上下文的 `aux_pane` / 内联卡片中（前端先通过 `app.getHostCapabilities()` 校验能力门控，因为左侧 `global` 全屏页无绑定对话，在 `global` 页改为写入全局持久化省流配置由 `PreInvocation` 生效），直接调用 MCP App 原生 `app.updateModelContext()`（或由 `PreInvocation` 在 `invocationNum === 0` 条件附加极简 ~30 Token `systemMessage`）自动向当前 Agent 传递精简指令：
+- `agy-family-control` 在右侧栏提供 **用户显式点击版**「一键省流胶囊」（在通过 `app.getHostCapabilities()?.updateModelContext` 校验后调用 `app.updateModelContext()`），同时通过只读 MCP Resource `family-control://quota/current` 与 `< 500 bytes` 插件规则 `rules/AGENTS.md` 让 Agent 在发起重型 `/swarm` 前主动自检配额：
   > `[Quota Guard: 12% 5h-quota left] Use targeted search/line-range reads, concise replies, and avoid spawning subagents unless explicitly asked.`
-- 让 Agent 主动配合家庭剩余配额“看菜吃饭、精打细算”，实测可降低收尾阶段 35%~60% 的单轮 Token 消耗。
+- **v0.4.0 生产策略说明**：原草案中的 `<15%` Hook 自动隐式注入省流指令在生产实现中已**默认硬关闭（`shouldInjectEconomySteering = false`）**，避免未经用户点击就在后台修改对话系统指令；由用户按需显式点击省流胶囊或通过 `app.sendMessage()` 一键触发 `/compact` 瘦身。
 
 ---
 
 ### 3.8 【增强 N8】`Stop`（`fullyIdle: true`）零轮询增量同步与按需休眠 WebSocket
-- 平时不对话时 **0 轮询、0 网络请求**；仅在对话自然停机 `Stop`（`fullyIdle: true`）时立即返回 `{}` 放行宿主 UI，随后在脱离热路径的异步任务中完成「JSONL/SQLite 增量提取 + `<15ms` 配额采样 + 本地 90 天防删库卷表归档 + 单次 `< 2 KiB` HTTP `/api/v1/sync/pulse` 捎带同步 + 租约释放」。
+- 平时不对话时 **0 轮询、0 网络请求**；仅在对话自然停机 `Stop`（`fullyIdle: true`）时立即返回显式 **`{"decision":"allow"}`** 并 `exit 0` 放行宿主 UI，随后在脱离热路径的异步进程中完成「JSONL/SQLite 增量提取 + `<15ms` 配额采样 + 本地 90 天防删库卷表归档 + `<= 52 KiB` 分片 HTTP `/api/v1/sync/pulse` 同步 + 租约释放」。
 - 仅在用户主动打开实时大盘或持有 `/swarm` / `/goal` 重型租约期间按需激活 `FamilyHubDO` 休眠态 WebSocket，将 6 人家庭组的 Cloudflare 免费套餐日均占用牢牢压制在 **`< 0.7%`**。
 
 ---

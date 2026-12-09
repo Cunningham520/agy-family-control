@@ -10,9 +10,16 @@ import type { ActiveLease, UiLocale } from "./schemas.ts";
 
 export const SWITCH_COOLDOWN_MS = 120_000; // 120s mandatory anti-automation cooldown (`docs/02` §2.2)
 
+export type SwitchTargetMode = "personal" | "family";
+export type SwitchSafetyStatus = "safe" | "blocked" | "unknown";
+
 export interface SwitchSafetyCheckResult {
+  readonly status: SwitchSafetyStatus;
   readonly safeToSwitch: boolean;
   readonly tier1Ready: boolean;
+  readonly lsReachable: boolean;
+  readonly storageUnverified: boolean;
+  readonly targetMode: SwitchTargetMode;
   readonly activeLocalConversations: number;
   readonly activeChildConversations: number;
   readonly activePresenceLocks: number;
@@ -23,20 +30,26 @@ export interface SwitchSafetyCheckResult {
 }
 
 /**
- * Windows 3-Tier Compliant Account Switch Preflight (`docs/01` §2.3 & `docs/02` §2.2):
- * Verifies `RUN_STATE_RUNNING === 0` across both top-level conversations and Swarm/Subagent child conversations,
- * checks `presence/*.lock` files, and checks remote `FamilyHubDO` peer active leases before guiding Tier 1 Sign-Out/In.
+ * Windows 3-Tier Compliant Account Switch Preflight (`docs/01` §2.3, `docs/02` §2.2 & `B-24`):
+ * - Distinguishes `targetMode: "personal" | "family"` (family peer leases only block switching into a shared family account!)
+ * - Filters peer leases strictly to `heavy_swarm | heavy_goal` excluding `isOwnOtherDevice`
+ * - Reports `status: "unknown"` (and `safeToSwitch: false`) when LS is offline/unreachable rather than fail-open `safe`
+ * - Exposes `storageUnverified` when `app_storage.json` is absent
  */
 export async function checkWindowsAccountSwitchSafety(params?: {
   conn?: LocalLsConnection | null;
   lsOptions?: LsClientOptions;
   peerActiveLeases?: readonly ActiveLease[];
+  targetMode?: SwitchTargetMode;
+  storageUnverified?: boolean;
   needConcurrentDualOpen?: boolean;
   nowMs?: number;
   locale?: UiLocale;
 }): Promise<SwitchSafetyCheckResult> {
   const nowMs = params?.nowMs ?? Date.now();
   const isEn = params?.locale === "en";
+  const targetMode: SwitchTargetMode = params?.targetMode ?? "family";
+  const storageUnverified = Boolean(params?.storageUnverified);
   const activity = await inspectActiveConversationsAndSwarmTree({
     conn: params?.conn,
     lsOptions: params?.lsOptions,
@@ -45,8 +58,11 @@ export async function checkWindowsAccountSwitchSafety(params?: {
   const activeTop = activity.activeTopConversationIds.length;
   const activeChildren = activity.activeChildConversationIds.length;
   const activeLocks = activity.activePresenceLockFiles.length;
-  const activePeers = (params?.peerActiveLeases ?? []).filter(
-    (l) => l.expiresAtMs > nowMs,
+  const activeHeavyPeers = (params?.peerActiveLeases ?? []).filter(
+    (l) =>
+      l.expiresAtMs > nowMs &&
+      !l.isOwnOtherDevice &&
+      (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"),
   ).length;
 
   const blockers: string[] = [];
@@ -71,18 +87,32 @@ export async function checkWindowsAccountSwitchSafety(params?: {
         : `检测到 ${activeLocks} 个活跃会话占用锁 (presence/*.lock)，请先结束活跃任务。`,
     );
   }
-  if (activePeers > 0) {
+  if (targetMode === "family" && activeHeavyPeers > 0) {
     blockers.push(
       isEn
-        ? `${activePeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into that shared account may trigger HTTP 429 contention (switching to a personal non-family account is unaffected).`
-        : `家庭共享池当前有 ${activePeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，切入该共享号易引发 429 撞车（若切往您的个人非家庭号则不受影响）。`,
+        ? `${activeHeavyPeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into the shared family account now risks HTTP 429 contention (or queue in Slot Queue first).`
+        : `家庭共享池当前有 ${activeHeavyPeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，此时切入家庭共享号易引发 429 撞车（建议先在「排麦队列」预约或稍候）。`,
+    );
+  }
+  if (!activity.lsReachable) {
+    blockers.push(
+      isEn
+        ? "Local Antigravity Language Server is offline or unreachable; active conversation state is unverified (status: unknown)."
+        : "本机 Antigravity Language Server 当前离线或不可达，无法实时核验活跃对话状态（状态：未知）。",
     );
   }
 
   const localIdle =
     activeTop === 0 && activeChildren === 0 && activeLocks === 0;
-  const safeToSwitch = localIdle;
-  const tier1Ready = localIdle;
+  const peerBlocked = targetMode === "family" && activeHeavyPeers > 0;
+  const status: SwitchSafetyStatus =
+    !localIdle || peerBlocked
+      ? "blocked"
+      : !activity.lsReachable
+        ? "unknown"
+        : "safe";
+  const safeToSwitch = status === "safe";
+  const tier1Ready = localIdle && !peerBlocked && activity.lsReachable;
   const recommendedTier: 1 | 2 | 3 = params?.needConcurrentDualOpen ? 2 : 1;
 
   const steps: string[] = params?.needConcurrentDualOpen
@@ -97,35 +127,43 @@ export async function checkWindowsAccountSwitchSafety(params?: {
           "方案 A：创建独立的 Windows 本地系统账户（使用 Windows 快速用户切换），实现内核与凭据管理器 100% 物理隔离。",
           "方案 B：在独立 WSL2 Linux 发行版内登录并运行 agy CLI 承载个人号任务，与 Windows 桌面家庭号互不干扰。",
         ]
-    : localIdle
+    : status === "safe" || status === "unknown"
       ? isEn
         ? [
-            "1. Preflight passed (top-level conversations, Swarm workers, and presence locks are all idle).",
+            status === "safe"
+              ? "1. Preflight passed (top-level conversations, Swarm workers, presence locks, and peer heavy leases are clear)."
+              : "1. Preflight passed locally, but Language Server is offline (status: unknown — visually confirm all IDE windows are idle before signing out).",
             '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
             "3. Complete official Google OAuth sign-in for the target account in your system browser.",
             "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode.",
           ]
         : [
-            "1. 预检已通过（本机主对话、Swarm 子代理与文件锁全部空闲）。",
+            status === "safe"
+              ? "1. 预检已通过（本机主对话、Swarm 子代理、文件锁与同伴重型租约全部空闲）。"
+              : "1. 本地文件锁预检已通过，但 Language Server 离线（状态未知——请在登出前人工确认所有 IDE 窗口均已停机）。",
             "2. 在 Antigravity 右上角账户设置中点击原生「Sign Out（退出登录）」。",
             "3. 通过自动弹出的系统默认浏览器完成目标 Google 账号官方 OAuth 登录。",
             "4. 若切换至个人非家庭账号，插件检测到新身份后将 0 秒物理断开家庭云连接并进入无限制直通模式（Bypass）。",
           ]
       : isEn
         ? [
-            "Wait for the active conversations or Swarm workers listed above to reach Stop, re-run preflight until green, and then perform official Sign-Out / Sign-In.",
+            "Resolve the active local conversations, Swarm workers, or peer heavy-workload lease blockers listed above, re-run preflight until green, and then perform official Sign-Out / Sign-In.",
           ]
         : [
-            "请先等待上方列出的运行中对话或 Swarm 子代理自然停机（Stop），重新运行预检全绿后再执行原生登出/重登。",
+            "请先等待上方列出的本机对话、Swarm 子代理或同伴重型租约收尾，重新运行预检全绿后再执行原生登出/重登。",
           ];
 
   return {
+    status,
     safeToSwitch,
     tier1Ready,
+    lsReachable: activity.lsReachable,
+    storageUnverified,
+    targetMode,
     activeLocalConversations: activeTop,
     activeChildConversations: activeChildren,
     activePresenceLocks: activeLocks,
-    peerActiveLeases: activePeers,
+    peerActiveLeases: activeHeavyPeers,
     blockers,
     recommendedTier,
     steps,

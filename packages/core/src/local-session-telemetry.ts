@@ -16,7 +16,10 @@ import os from "node:os";
 import path from "node:path";
 import { priceTokenUsage } from "./pricing-catalog.ts";
 import { decodeFullGenerationMetrics } from "./protobuf-lite.ts";
-import { openReadOnlyDatabase } from "./sqlite-calibrator.ts";
+import {
+  openReadOnlyDatabase,
+  type SqliteScanBatchBudget,
+} from "./sqlite-calibrator.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export interface LocalContextCategoryDisplay {
@@ -199,9 +202,12 @@ function listRecentConversationDbs(
 function collectSingleConversationTelemetry(
   target: { conversationId: string; dbPath: string },
   nowMs: number,
+  batchBudget?: SqliteScanBatchBudget,
 ): LocalConversationTelemetrySnapshot | null {
   try {
-    return openReadOnlyDatabase(target.dbPath, (db) => {
+    return openReadOnlyDatabase(
+      target.dbPath,
+      (db) => {
       const tables = new Set(
         (
           db
@@ -403,7 +409,9 @@ function collectSingleConversationTelemetry(
         recentSeries: seriesAll.slice(-16),
         contextWindow,
       };
-    });
+    },
+    batchBudget,
+  );
   } catch {
     return null;
   }
@@ -436,13 +444,15 @@ export function collectLocalSessionTelemetry(opts?: {
   }
 
   const maxScan = Math.max(limit * 2, 24);
+  // Share a single WAL snapshot budget across all inspected DBs (`B-31`)
+  const batchBudget: SqliteScanBatchBudget = { bytesCopiedSoFar: 0 };
   const byConversation: Record<string, LocalConversationTelemetrySnapshot> = {};
   let primary: LocalConversationTelemetrySnapshot | null = null;
   let collectedCount = 0;
 
   for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
     const candidate = candidates[i]!;
-    const item = collectSingleConversationTelemetry(candidate, nowMs);
+    const item = collectSingleConversationTelemetry(candidate, nowMs, batchBudget);
     if (!item) {
       continue;
     }

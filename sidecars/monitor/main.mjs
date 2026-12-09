@@ -1,27 +1,51 @@
 /**
- * Lightweight zero-polling Antigravity Desktop Sidecar for agy-family-control.
+ * Lightweight Antigravity Desktop Sidecar (`配额简栏`, v0.4.0) for agy-family-control on Windows.
  *
- * Reads ONLY the local pre-computed `${PLUGIN_DATA}/quota-state.json` & `config.json`
- * (zero external network calls, zero CDP debugging, zero shortcut patching) to:
- *   1. Render a compact live quota battery status card in Simplified Chinese (`zh-CN`)
- *      by default, with an instant `中文 | EN` toggle button in the top bar.
- *   2. Update the auxiliary pane tab title dynamically via `setTabTitle`
- *      (e.g. `家庭配额 · 68%` in `zh-CN` or `Family Quota · 68%` in `en`).
- *   3. Degrade gracefully without error when `sidecar_sdk` or host env vars are absent.
+ * HONEST ARCHITECTURE DISCLOSURE (`U02`):
+ *   - This auxiliary pane monitor itself reads ONLY local pre-computed `${PLUGIN_DATA}`
+ *     JSON snapshots (`quota-state.json`, `config.json`, `account-profiles.json`,
+ *     `local-grants-view.json`) with zero external network calls and zero Google OAuth
+ *     or credential access.
+ *   - It optionally hosts `composer-hud-bridge.mjs`, an optional UI enhancement layer that
+ *     passively connects to an already-open local loopback `DevToolsActivePort` (`127.0.0.1`)
+ *     solely for inline Composer HUD overlays (zero `.lnk` shortcut tampering, zero V8
+ *     debuggers, zero credential access). Live `hudAttached` & `activeTargets` status is
+ *     exposed honestly via `/api/quota-status` and `${PLUGIN_DATA}/sidecar-heartbeat.json`.
+ *   - All core guardrails, MCP App controls, and Windows notifications work natively even
+ *     when no DevTools port is present.
  */
 
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startComposerHudBridge } from './composer-hud-bridge.mjs';
+import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
+export const SIDECAR_VERSION = '0.4.0';
 export const DEFAULT_LOCALE = 'zh-CN';
+
+const CONFIG_SETTING_KEYS = [
+  'composerHudEnabled',
+  'composerLocalStatsEnabled',
+  'composerCoexistCompact',
+  'sidebarAccountSwitcherEnabled',
+  'votePopupEnabled',
+  'privacyBlurEnabled',
+];
+
+const SNAPSHOT_SETTING_KEYS = [
+  'composerHudEnabled',
+  'composerLocalStatsEnabled',
+  'composerCoexistCompact',
+  'sidebarAccountSwitcherEnabled',
+  'votePopupEnabled',
+];
 
 export function normalizeLocale(candidate) {
   if (typeof candidate === 'string') {
@@ -85,84 +109,56 @@ export function resolveQuotaStatePath(options = {}) {
   return join(resolvePluginDataDir(options), 'quota-state.json');
 }
 
-function readStoredConfig(statePath) {
-  try {
-    const configPath = join(dirname(statePath), 'config.json');
-    if (!existsSync(configPath)) return {};
-    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function readStoredConfigLocale(statePath) {
-  return normalizeLocale(readStoredConfig(statePath)?.locale);
-}
-
-const HUD_SETTING_KEYS = [
-  'composerHudEnabled',
-  'composerLocalStatsEnabled',
-  'composerCoexistCompact',
-  'sidebarAccountSwitcherEnabled',
-  'votePopupEnabled',
-];
-
-function readHudSettings(statePath, parsedState = null) {
-  const cfg = readStoredConfig(statePath);
-  const pick = (key) => {
-    if (typeof cfg?.[key] === 'boolean') return cfg[key];
-    if (typeof parsedState?.[key] === 'boolean') return parsedState[key];
-    return true;
-  };
+/**
+ * Builds a complete, strictly valid `@agy-family-control/core` v2 `LocalConfigSchema` object (`B-20`).
+ */
+export function createDefaultV2Config(overrides = {}) {
   return {
-    composerHudEnabled: pick('composerHudEnabled'),
-    composerLocalStatsEnabled: pick('composerLocalStatsEnabled'),
-    composerCoexistCompact: pick('composerCoexistCompact'),
-    sidebarAccountSwitcherEnabled: pick('sidebarAccountSwitcherEnabled'),
-    votePopupEnabled: pick('votePopupEnabled'),
+    schemaVersion: 2,
+    locale: DEFAULT_LOCALE,
+    deviceId: randomUUID(),
+    familyId: null,
+    hubApiBaseUrl: null,
+    dashboardBaseUrl: null,
+    privacyMode: 'e2ee_strict',
+    personalAccountBlindIds: [],
+    knownFamilyAccountBlindIds: [],
+    adminPublicKeySpkiB64: null,
+    clockOffsetMs: 0,
+    proxyUrl: null,
+    reportingPaused: false,
+    cnyRate: 7.25,
+    knownPolicyRevision: 0,
+    knownPriceCatalogVersion: 0,
+    swarmTreeCostCapMicroUsd: null,
+    privacyBlurEnabled: false,
+    lastConfigSalvageWarning: null,
+    zeroCreditBurnEnabled: true,
+    economyAutopilotEnabled: false,
+    economyAutoActivateBelowPpm: 150_000,
+    economyTargetModel: 'gemini-2.5-pro',
+    swarmPreflightMinRemainingPpm: 200_000,
+    softWarn80Ppm: 800_000,
+    sprintWarn95Ppm: 950_000,
+    hardBlock100Ppm: 1_000_000,
+    runawayLoopHardCapPpm: 1_050_000,
+    composerHudEnabled: true,
+    composerLocalStatsEnabled: true,
+    composerCoexistCompact: true,
+    sidebarAccountSwitcherEnabled: true,
+    votePopupEnabled: true,
+    experimentalLocalColdVaultSwap: false,
+    ...overrides,
   };
 }
 
-function persistSettingsPatch(statePath, patch) {
-  if (!patch || typeof patch !== 'object') return;
-  const dir = dirname(statePath);
-  const configPath = join(dir, 'config.json');
-  for (const key of HUD_SETTING_KEYS) {
-    if (typeof patch[key] === 'boolean') {
-      if (!existsSync(configPath)) {
-        try {
-          writeFileSync(configPath, JSON.stringify({ [key]: patch[key] }, null, 2), 'utf8');
-        } catch {
-          // Ignore
-        }
-      } else {
-        atomicPatchJsonField(configPath, key, patch[key]);
-      }
-      atomicPatchJsonField(statePath, key, patch[key]);
-    }
-  }
-}
-
-function readLocalJsonSafe(filePath) {
-  if (!existsSync(filePath)) return null;
-  try {
-    return JSON.parse(readFileSync(filePath, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function atomicPatchJsonField(filePath, key, value) {
-  if (!existsSync(filePath)) return false;
+function atomicWriteJsonFile(filePath, payload) {
   let tempPath = '';
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    if (parsed[key] === value) return true;
-    parsed[key] = value;
+    const dir = dirname(filePath);
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     tempPath = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
-    writeFileSync(tempPath, JSON.stringify(parsed, null, 2), 'utf8');
+    writeFileSync(tempPath, JSON.stringify(payload, null, 2), 'utf8');
     renameSync(tempPath, filePath);
     return true;
   } catch {
@@ -177,11 +173,123 @@ function atomicPatchJsonField(filePath, key, value) {
   }
 }
 
+function readLocalJsonSafe(filePath) {
+  if (!filePath || !existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredConfig(statePath) {
+  const parsed = readLocalJsonSafe(join(dirname(statePath), 'config.json'));
+  return parsed && !Array.isArray(parsed) ? parsed : {};
+}
+
+function readStoredConfigLocale(statePath) {
+  return normalizeLocale(readStoredConfig(statePath)?.locale);
+}
+
+function readSidecarPrefs(pluginDataDir) {
+  const parsed = readLocalJsonSafe(join(pluginDataDir, 'sidecar-prefs.json'));
+  const dndUntilMs =
+    typeof parsed?.dndUntilMs === 'number' && Number.isFinite(parsed.dndUntilMs) && parsed.dndUntilMs > Date.now()
+      ? parsed.dndUntilMs
+      : null;
+  const reminders = Array.isArray(parsed?.reminders)
+    ? parsed.reminders.filter((r) => r && typeof r === 'object' && typeof r.id === 'string')
+    : [];
+  return { dndUntilMs, reminders };
+}
+
+function writeSidecarPrefs(pluginDataDir, prefs) {
+  atomicWriteJsonFile(join(pluginDataDir, 'sidecar-prefs.json'), {
+    dndUntilMs: typeof prefs?.dndUntilMs === 'number' ? prefs.dndUntilMs : null,
+    reminders: Array.isArray(prefs?.reminders) ? prefs.reminders : [],
+    updatedAtMs: Date.now(),
+  });
+}
+
+function readHudSettings(statePath, parsedState = null) {
+  const cfg = readStoredConfig(statePath);
+  const pick = (key, fallback = true) => {
+    if (typeof cfg?.[key] === 'boolean') return cfg[key];
+    if (typeof parsedState?.[key] === 'boolean') return parsedState[key];
+    return fallback;
+  };
+  return {
+    composerHudEnabled: pick('composerHudEnabled', true),
+    composerLocalStatsEnabled: pick('composerLocalStatsEnabled', true),
+    composerCoexistCompact: pick('composerCoexistCompact', true),
+    sidebarAccountSwitcherEnabled: pick('sidebarAccountSwitcherEnabled', true),
+    votePopupEnabled: pick('votePopupEnabled', true),
+    privacyBlurEnabled: pick('privacyBlurEnabled', false),
+  };
+}
+
+function atomicPatchJsonField(filePath, key, value) {
+  if (!existsSync(filePath)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    if (parsed[key] === value) return true;
+    parsed[key] = value;
+    return atomicWriteJsonFile(filePath, parsed);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Atomically patches `config.json` (initializing a complete valid v2 schema when absent — `B-20`)
+ * and mirrors only strictly allowed snapshot flags to `quota-state.json`.
+ */
+export function persistSettingsPatch(statePath, patch) {
+  if (!patch || typeof patch !== 'object') return;
+  const dir = dirname(statePath);
+  const configPath = join(dir, 'config.json');
+
+  const configPatch = {};
+  for (const key of CONFIG_SETTING_KEYS) {
+    if (typeof patch[key] === 'boolean') {
+      configPatch[key] = patch[key];
+    }
+  }
+
+  if (Object.keys(configPatch).length > 0) {
+    if (!existsSync(configPath)) {
+      const fullConfig = createDefaultV2Config(configPatch);
+      atomicWriteJsonFile(configPath, fullConfig);
+    } else {
+      const existing = readLocalJsonSafe(configPath);
+      if (existing && !Array.isArray(existing) && existing.schemaVersion === 2 && typeof existing.deviceId === 'string') {
+        atomicWriteJsonFile(configPath, { ...existing, ...configPatch });
+      } else {
+        // Salvage fields into a valid v2 config rather than leaving a partial object (`B-20`)
+        atomicWriteJsonFile(configPath, createDefaultV2Config({ ...(existing && !Array.isArray(existing) ? existing : {}), ...configPatch }));
+      }
+    }
+  }
+
+  for (const key of SNAPSHOT_SETTING_KEYS) {
+    if (typeof patch[key] === 'boolean') {
+      atomicPatchJsonField(statePath, key, patch[key]);
+    }
+  }
+}
+
 function persistLocalePreference(statePath, nextLocale) {
   const valid = normalizeLocale(nextLocale);
   if (!valid) return;
   const dir = dirname(statePath);
-  atomicPatchJsonField(join(dir, 'config.json'), 'locale', valid);
+  const configPath = join(dir, 'config.json');
+  if (!existsSync(configPath)) {
+    atomicWriteJsonFile(configPath, createDefaultV2Config({ locale: valid }));
+  } else {
+    atomicPatchJsonField(configPath, 'locale', valid);
+  }
   atomicPatchJsonField(statePath, 'locale', valid);
 }
 
@@ -233,7 +341,7 @@ function normalizeBuckets(rawState, nowMs) {
   for (const item of rawBuckets) {
     if (!item || typeof item !== 'object') continue;
     const bucketId = typeof item.bucketId === 'string' && item.bucketId.trim() ? item.bucketId.trim() : 'unknown';
-    // v2.0 strictly tracks Antigravity buckets only — never Flow credits
+    // Strictly tracks Antigravity model pools only — never Flow credits
     if (bucketId.toLowerCase().includes('flow')) continue;
     const remainingPercent = extractPercent(item);
     if (remainingPercent === null) continue;
@@ -257,6 +365,64 @@ function normalizeBuckets(rawState, nowMs) {
     });
   }
   return normalized;
+}
+
+function extractPromptCreditsOnly(parsed) {
+  const src = parsed?.credits || parsed?.aiCredits || null;
+  if (!src || typeof src !== 'object') {
+    return {
+      available: null,
+      monthly: null,
+      unexpectedDrop: Boolean(parsed?.promptCreditsUnexpectedDrop),
+    };
+  }
+  const available =
+    typeof src.availablePromptCredits === 'number' && Number.isFinite(src.availablePromptCredits)
+      ? src.availablePromptCredits
+      : null;
+  const monthly =
+    typeof src.monthlyPromptCredits === 'number' && Number.isFinite(src.monthlyPromptCredits)
+      ? src.monthlyPromptCredits
+      : null;
+  return {
+    available,
+    monthly,
+    unexpectedDrop: Boolean(parsed?.promptCreditsUnexpectedDrop),
+  };
+}
+
+function computeBindingBucketId(parsed, buckets) {
+  if (typeof parsed?.bindingBucketId === 'string' && parsed.bindingBucketId.trim()) {
+    return parsed.bindingBucketId.trim();
+  }
+  const active = buckets.filter((b) => !b.likelyReset);
+  if (active.length === 0) return buckets[0]?.bucketId ?? null;
+  const sorted = [...active].sort((a, b) => {
+    if (a.remainingPercent !== b.remainingPercent) {
+      return a.remainingPercent - b.remainingPercent;
+    }
+    const aWeekly = a.window === '7d' || a.bucketId.includes('weekly') ? 0 : 1;
+    const bWeekly = b.window === '7d' || b.bucketId.includes('weekly') ? 0 : 1;
+    return aWeekly - bWeekly;
+  });
+  return sorted[0]?.bucketId ?? null;
+}
+
+function readActiveAccountBadge(pluginDataDir, mode, personalBypass) {
+  const profilesStore = readLocalJsonSafe(join(pluginDataDir, 'account-profiles.json'));
+  const profiles = Array.isArray(profilesStore?.profiles) ? profilesStore.profiles : [];
+  const activeKey = typeof profilesStore?.activeProfileKey === 'string' ? profilesStore.activeProfileKey.toLowerCase() : '';
+  const active = profiles.find((p) => p && String(p.profileKey || '').toLowerCase() === activeKey) || profiles[0] || null;
+  const isFamily =
+    !personalBypass &&
+    (mode === 'authorized_family' || mode === 'family_synced' || mode === 'restricted_family');
+  return {
+    isFamily,
+    labelZh: personalBypass ? '个人独享' : isFamily ? '家庭共享池' : '本地离线',
+    labelEn: personalBypass ? 'Personal Only' : isFamily ? 'Family Shared' : 'Local Only',
+    displayName: typeof active?.displayName === 'string' ? active.displayName : '',
+    alias: typeof active?.alias === 'string' ? active.alias : '',
+  };
 }
 
 /**
@@ -302,8 +468,31 @@ export function readQuotaStateSummary({
   statePath = resolveQuotaStatePath(),
   locale = undefined,
   nowMs = Date.now(),
+  hudStatus = null,
+  sidecarPrefs = null,
 } = {}) {
-  const configLocale = readStoredConfigLocale(statePath);
+  const pluginDataDir = dirname(statePath);
+  const cfg = readStoredConfig(statePath);
+  const configLocale = normalizeLocale(cfg?.locale);
+  const prefs = sidecarPrefs || readSidecarPrefs(pluginDataDir);
+  const hudAttached = Boolean(hudStatus?.hudAttached);
+  const activeTargets = Number(hudStatus?.activeTargets || 0);
+  const quietHours = cfg?.quietHours && typeof cfg.quietHours === 'object' ? cfg.quietHours : null;
+  const dndActive = isInQuietHoursOrDnd({
+    quietHours,
+    dndUntilMs: prefs.dndUntilMs,
+    nowMs,
+  });
+
+  const extraBase = {
+    version: SIDECAR_VERSION,
+    hudAttached,
+    activeTargets,
+    dndUntilMs: prefs.dndUntilMs,
+    dndActive,
+    quietHours,
+    reminders: prefs.reminders,
+  };
 
   if (!existsSync(statePath)) {
     const resolvedLocale = normalizeLocale(locale) || configLocale || DEFAULT_LOCALE;
@@ -312,13 +501,24 @@ export function readQuotaStateSummary({
       mode: 'local_standby',
       personalBypass: false,
       zeroCreditBurnLocked: false,
+      creditHardLockActive: false,
       primaryBucketId: null,
       primaryPercent: null,
+      bindingBucketId: null,
+      burnRateByBucket: {},
+      geminiFallbackHint: null,
+      promptCredits: { available: null, monthly: null, unexpectedDrop: false },
       peerLeaseCount: 0,
+      peerActiveLeases: [],
+      pendingGrantCount: 0,
       reconciliationAlert: false,
+      activeAccountBlindId: null,
+      accountBadge: readActiveAccountBadge(pluginDataDir, 'local_standby', false),
       settings: readHudSettings(statePath),
       updatedAtMs: null,
+      quotaUpdatedAtMs: null,
       buckets: [],
+      ...extraBase,
     };
     return attachLocalizedTitles(standby, resolvedLocale);
   }
@@ -343,13 +543,29 @@ export function readQuotaStateSummary({
         mode: 'personal_bypass',
         personalBypass: true,
         zeroCreditBurnLocked: false,
+        creditHardLockActive: false,
         primaryBucketId: null,
         primaryPercent: null,
+        bindingBucketId: null,
+        burnRateByBucket: {},
+        geminiFallbackHint: null,
+        promptCredits: { available: null, monthly: null, unexpectedDrop: false },
         peerLeaseCount: 0,
+        peerActiveLeases: [],
+        pendingGrantCount: 0,
         reconciliationAlert: false,
+        activeAccountBlindId: null,
+        accountBadge: readActiveAccountBadge(pluginDataDir, 'personal_bypass', true),
         settings,
         updatedAtMs: typeof parsed?.updatedAtMs === 'number' ? parsed.updatedAtMs : null,
+        quotaUpdatedAtMs:
+          typeof parsed?.quotaUpdatedAtMs === 'number'
+            ? parsed.quotaUpdatedAtMs
+            : typeof parsed?.updatedAtMs === 'number'
+              ? parsed.updatedAtMs
+              : null,
         buckets: [],
+        ...extraBase,
       };
       return attachLocalizedTitles(bypassSummary, resolvedLocale);
     }
@@ -367,28 +583,46 @@ export function readQuotaStateSummary({
         ? fiveHourBuckets.reduce((min, cur) => (cur.remainingPercent < min.remainingPercent ? cur : min), fiveHourBuckets[0])
         : preferred5h;
 
+    const promptCredits = extractPromptCreditsOnly(parsed);
+
+    // `U14` Unified 6-tier contract: `<= 1%` stays `L5_CRITICAL` with `creditHardLockActive: true`;
+    // only `0%`, explicit `zeroCreditBurnLocked === true`, or unexpected Prompt Credits drop triggers `L6_LOCKED`!
+    const creditHardLockActive = Boolean(
+      promptCredits.unexpectedDrop ||
+        (parsed?.zeroCreditBurnEnabled !== false &&
+          buckets.some((b) => !b.likelyReset && b.remainingPercent <= 1))
+    );
     const zeroCreditBurnLocked = Boolean(
       parsed?.zeroCreditBurnLocked === true ||
         parsed?.creditsGuardTriggered === true ||
         parsed?.circuitBreaker?.locked === true ||
-        (parsed?.zeroCreditBurnEnabled !== false &&
-          buckets.some((b) => !b.likelyReset && b.remainingPercent <= 1))
+        promptCredits.unexpectedDrop === true ||
+        buckets.some((b) => !b.likelyReset && b.remainingPercent <= 0)
     );
 
     const peerLeases = Array.isArray(parsed?.peerActiveLeases)
-      ? parsed.peerActiveLeases.filter((l) => l && (typeof l.expiresAtMs !== 'number' || l.expiresAtMs > nowMs))
+      ? parsed.peerActiveLeases.filter(
+          (l) =>
+            l &&
+            !l.isOwnOtherDevice &&
+            (typeof l.expiresAtMs !== 'number' || l.expiresAtMs > nowMs)
+        )
       : [];
 
     const reconciliationAlert = Array.isArray(parsed?.reconciliation)
       ? parsed.reconciliation.some((r) => r && (r.status === 'alert_unattributed' || r.status === 'alert_ghost_drop'))
       : false;
 
+    const quotaUpdatedAtMs =
+      typeof parsed?.quotaUpdatedAtMs === 'number'
+        ? parsed.quotaUpdatedAtMs
+        : typeof parsed?.updatedAtMs === 'number'
+          ? parsed.updatedAtMs
+          : typeof parsed?.sampledAtMs === 'number'
+            ? parsed.sampledAtMs
+            : null;
     const updatedAtMs =
-      typeof parsed?.updatedAtMs === 'number'
-        ? parsed.updatedAtMs
-        : typeof parsed?.sampledAtMs === 'number'
-          ? parsed.sampledAtMs
-          : null;
+      typeof parsed?.updatedAtMs === 'number' ? parsed.updatedAtMs : quotaUpdatedAtMs;
 
     const mode =
       typeof parsed?.mode === 'string' && parsed.mode
@@ -397,18 +631,51 @@ export function readQuotaStateSummary({
           ? 'family_synced'
           : 'local_only';
 
+    const activeAccountBlindId =
+      typeof parsed?.activeAccountBlindId === 'string' ? parsed.activeAccountBlindId : null;
+
+    const grantsView = readLocalJsonSafe(join(pluginDataDir, 'local-grants-view.json'));
+    const allGrants = Array.isArray(grantsView?.grants)
+      ? grantsView.grants
+      : Array.isArray(parsed?.pendingGrants)
+        ? parsed.pendingGrants
+        : [];
+    const pendingGrantCount = allGrants.filter((g) => {
+      if (!g || g.status !== 'pending' || g.myVote) return false;
+      const reqId = String(g.requesterAccountBlindId || g.accountBlindId || '').toLowerCase();
+      if (activeAccountBlindId && reqId && reqId === activeAccountBlindId.toLowerCase()) return false;
+      return true;
+    }).length;
+
     const summary = {
       status: 'ok',
       mode,
       personalBypass: false,
       zeroCreditBurnLocked,
+      creditHardLockActive,
       primaryBucketId: primaryBucket ? primaryBucket.bucketId : null,
       primaryPercent: primaryBucket ? primaryBucket.remainingPercent : null,
+      bindingBucketId: computeBindingBucketId(parsed, buckets),
+      burnRateByBucket:
+        parsed?.burnRateByBucket && typeof parsed.burnRateByBucket === 'object'
+          ? parsed.burnRateByBucket
+          : {},
+      geminiFallbackHint:
+        parsed?.geminiFallbackHint && typeof parsed.geminiFallbackHint === 'object'
+          ? parsed.geminiFallbackHint
+          : null,
+      promptCredits,
       peerLeaseCount: peerLeases.length,
+      peerActiveLeases: peerLeases,
+      pendingGrantCount,
       reconciliationAlert,
+      activeAccountBlindId,
+      accountBadge: readActiveAccountBadge(pluginDataDir, mode, false),
       settings,
       updatedAtMs,
+      quotaUpdatedAtMs,
       buckets,
+      ...extraBase,
     };
     return attachLocalizedTitles(summary, resolvedLocale);
   } catch {
@@ -418,13 +685,24 @@ export function readQuotaStateSummary({
       mode: 'local_standby',
       personalBypass: false,
       zeroCreditBurnLocked: false,
+      creditHardLockActive: false,
       primaryBucketId: null,
       primaryPercent: null,
+      bindingBucketId: null,
+      burnRateByBucket: {},
+      geminiFallbackHint: null,
+      promptCredits: { available: null, monthly: null, unexpectedDrop: false },
       peerLeaseCount: 0,
+      peerActiveLeases: [],
+      pendingGrantCount: 0,
       reconciliationAlert: false,
+      activeAccountBlindId: null,
+      accountBadge: readActiveAccountBadge(pluginDataDir, 'local_standby', false),
       settings: readHudSettings(statePath),
       updatedAtMs: null,
+      quotaUpdatedAtMs: null,
       buckets: [],
+      ...extraBase,
     };
     return attachLocalizedTitles(fallback, resolvedLocale);
   }
@@ -451,7 +729,7 @@ function findPreloadJs(env = process.env) {
 }
 
 function readJsonBody(req, maxBytes = 4096) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolveBody, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
@@ -462,11 +740,11 @@ function readJsonBody(req, maxBytes = 4096) {
     });
     req.on('end', () => {
       if (!raw.trim()) {
-        resolve({});
+        resolveBody({});
         return;
       }
       try {
-        resolve(JSON.parse(raw));
+        resolveBody(JSON.parse(raw));
       } catch {
         reject(new Error('invalid_json'));
       }
@@ -477,7 +755,7 @@ function readJsonBody(req, maxBytes = 4096) {
 
 /**
  * Renders the self-contained bilingual (`zh-CN` default + `中文 | EN` switch) HTML UI
- * for the Antigravity Desktop auxiliary pane monitor.
+ * for the Antigravity Desktop auxiliary pane (`配额简栏` / `Quota Mini`, v0.4.0).
  */
 export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
   const initialLocale = normalizeLocale(locale) || DEFAULT_LOCALE;
@@ -488,7 +766,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${isEn ? 'Family Quota' : '家庭配额'}</title>
+  <title>${isEn ? 'Quota Mini' : '配额简栏'}</title>
   <script src="/preload.js"></script>
   <style>
     :root {
@@ -504,6 +782,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       --si-ink-2: #A4AEBE;
       --si-ink-meta: #8B95A6;
       --si-accent: #2DD4BF;
+      --si-accent-ink: #071412;
       --si-accent-dim: rgba(45, 212, 191, 0.12);
       --si-accent-border: rgba(45, 212, 191, 0.36);
       --si-tick-off: rgba(255, 255, 255, 0.09);
@@ -515,7 +794,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       --si-l6: #BE123C;
     }
     @media (prefers-color-scheme: light) {
-      :root {
+      :root:not([data-theme="dark"]) {
         --si-ground: #F2F4F7;
         --si-surface: #FFFFFF;
         --si-elevated: #E8ECF2;
@@ -527,19 +806,41 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         --si-ink-2: #475161;
         --si-ink-meta: #606B7D;
         --si-accent: #0D9488;
+        --si-accent-ink: #FFFFFF;
         --si-accent-dim: rgba(13, 148, 136, 0.10);
         --si-accent-border: rgba(13, 148, 136, 0.34);
         --si-tick-off: rgba(15, 23, 42, 0.11);
       }
     }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --si-ground: #F2F4F7;
+      --si-surface: #FFFFFF;
+      --si-elevated: #E8ECF2;
+      --si-well: #F6F8FA;
+      --si-border: rgba(15, 23, 42, 0.11);
+      --si-border-strong: rgba(15, 23, 42, 0.22);
+      --si-inset: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      --si-ink: #11151C;
+      --si-ink-2: #475161;
+      --si-ink-meta: #606B7D;
+      --si-accent: #0D9488;
+      --si-accent-ink: #FFFFFF;
+      --si-accent-dim: rgba(13, 148, 136, 0.10);
+      --si-accent-border: rgba(13, 148, 136, 0.34);
+      --si-tick-off: rgba(15, 23, 42, 0.11);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+    }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body {
       margin: 0;
-      padding: 12px;
+      padding: 10px;
       background: var(--si-ground);
       color: var(--si-ink);
-      font: 13px/1.48 "PingFang SC", "Microsoft YaHei UI", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      font: 13px/1.46 "Microsoft YaHei UI", "PingFang SC", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     .panel {
@@ -547,29 +848,45 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       background: var(--si-surface);
       box-shadow: var(--si-inset);
       border-radius: 10px;
-      padding: 14px;
+      padding: 12px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
     .header {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 8px;
       padding-bottom: 10px;
       border-bottom: 1px solid var(--si-border);
     }
+    .title-col {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
     .title-wrap {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       min-width: 0;
     }
+    .sub-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--si-ink-meta);
+      font-variant-numeric: tabular-nums;
+    }
+    .sub-meta .is-stale { color: #F97316; font-weight: 600; }
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       flex-shrink: 0;
     }
     .dot {
@@ -598,10 +915,11 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
     .pill {
       display: inline-flex;
       align-items: center;
-      height: 22px;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 0 7px;
+      gap: 4px;
+      min-height: 22px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 1px 7px;
       border-radius: 4px;
       border: 1px solid var(--si-border);
       background: var(--si-well);
@@ -613,44 +931,93 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       background: var(--si-accent-dim);
       color: var(--si-accent);
     }
+    .pill[data-tone="personal"] {
+      border-color: rgba(16, 185, 129, 0.36);
+      background: rgba(16, 185, 129, 0.11);
+      color: #10B981;
+    }
     .pill[data-tone="warn"] {
-      border-color: rgba(249, 115, 22, 0.38);
+      border-color: rgba(249, 115, 22, 0.42);
       background: rgba(249, 115, 22, 0.12);
       color: #F97316;
     }
-    .lang-btn {
+    .pill[data-tone="danger"] {
+      border-color: rgba(239, 68, 68, 0.44);
+      background: rgba(239, 68, 68, 0.12);
+      color: #EF4444;
+    }
+    .act-btn {
       appearance: none;
-      height: 22px;
+      min-height: 28px;
+      min-width: 28px;
       border: 1px solid var(--si-border-strong);
       background: var(--si-elevated);
       color: var(--si-ink);
-      border-radius: 4px;
+      border-radius: 6px;
       padding: 0 8px;
       font: inherit;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
       white-space: nowrap;
-      transition: border-color 120ms ease, background 120ms ease;
+      transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
     }
-    .lang-btn:hover {
+    .act-btn:hover {
       border-color: var(--si-accent-border);
       color: var(--si-accent);
+    }
+    .act-btn.is-active {
+      border-color: var(--si-accent-border);
+      background: var(--si-accent-dim);
+      color: var(--si-accent);
+    }
+    .act-btn:disabled { opacity: 0.6; cursor: wait; }
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .hud-banner {
+      background: var(--si-well);
+      border: 1px solid var(--si-border);
+      border-radius: 7px;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .hud-banner-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hud-tip {
+      font-size: 11.5px;
+      color: var(--si-ink-meta);
+      line-height: 1.42;
     }
     .hero-well {
       background: var(--si-well);
       border: 1px solid var(--si-border);
       border-radius: 8px;
-      padding: 11px 12px;
+      padding: 10px 12px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 5px;
     }
     .hero-battery {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
       gap: 8px;
+      flex-wrap: wrap;
     }
     .hero-pct {
       font-size: 26px;
@@ -658,6 +1025,12 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       font-variant-numeric: tabular-nums;
       letter-spacing: -0.03em;
       line-height: 1.1;
+    }
+    .hero-badges {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
     }
     .hero-tier {
       display: inline-flex;
@@ -671,34 +1044,77 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       background: var(--si-surface);
       color: var(--si-ink-2);
     }
-    .hero-sub {
-      font-size: 12px;
-      color: var(--si-ink-2);
+    .hero-sub { font-size: 12px; color: var(--si-ink-2); }
+    .hero-note { font-size: 11.5px; color: var(--si-ink-meta); }
+    .indicators-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
     }
-    .hero-note {
-      font-size: 12px;
+    .ind-card {
+      background: var(--si-well);
+      border: 1px solid var(--si-border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .ind-card.is-full { grid-column: 1 / -1; }
+    .ind-card.is-alert {
+      border-color: rgba(239, 68, 68, 0.44);
+      background: rgba(239, 68, 68, 0.09);
+    }
+    .ind-card.is-warn {
+      border-color: rgba(249, 115, 22, 0.42);
+      background: rgba(249, 115, 22, 0.09);
+    }
+    .ind-label {
+      font-size: 11px;
       color: var(--si-ink-meta);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .ind-val {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--si-ink);
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .bucket-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
     }
     .bucket-card {
       background: var(--si-well);
       border: 1px solid var(--si-border);
       border-radius: 6px;
-      padding: 9px 10px;
+      padding: 8px 10px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
     }
+    .bucket-card.is-binding { border-color: var(--si-accent-border); }
     .bucket-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
       font-size: 12px;
+    }
+    .bucket-name-wrap {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      flex: 1;
     }
     .bucket-name {
       font-weight: 600;
@@ -708,11 +1124,42 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .bucket-right {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
     .bucket-tier-tag {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       font-variant-numeric: tabular-nums;
       flex-shrink: 0;
+    }
+    .bell-btn {
+      appearance: none;
+      min-width: 28px;
+      height: 28px;
+      padding: 0 7px;
+      border-radius: 5px;
+      border: 1px solid var(--si-border);
+      background: var(--si-surface);
+      color: var(--si-ink-2);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+    }
+    .bell-btn:hover { border-color: var(--si-accent-border); color: var(--si-accent); }
+    .bell-btn.is-on {
+      border-color: var(--si-accent-border);
+      background: var(--si-accent-dim);
+      color: var(--si-accent);
+      font-weight: 600;
     }
     .tick-track {
       display: grid;
@@ -739,26 +1186,34 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      font-size: 12px;
+      font-size: 11.5px;
       font-variant-numeric: tabular-nums;
       color: var(--si-ink-meta);
     }
-    .bucket-usage {
-      color: var(--si-ink-2);
-      white-space: nowrap;
-    }
+    .bucket-usage { color: var(--si-ink-2); white-space: nowrap; }
     .bucket-reset {
       text-align: right;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .dnd-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--si-border);
+      background: var(--si-well);
+      font-size: 12px;
+    }
     .hud-toggles {
       display: flex;
       flex-direction: column;
-      gap: 7px;
+      gap: 4px;
       border-top: 1px solid var(--si-border);
-      padding-top: 10px;
+      padding-top: 8px;
       font-size: 12px;
     }
     .toggle-row {
@@ -766,25 +1221,40 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      min-height: 28px;
+      padding: 2px 4px;
+      border-radius: 5px;
       color: var(--si-ink-2);
       cursor: pointer;
     }
-    .toggle-row:hover { color: var(--si-ink); }
+    .toggle-row:hover { color: var(--si-ink); background: var(--si-well); }
     .toggle-row input {
       accent-color: var(--si-accent);
-      width: 14px;
-      height: 14px;
+      width: 16px;
+      height: 16px;
       cursor: pointer;
       flex-shrink: 0;
     }
+    .cta-card {
+      border-radius: 7px;
+      border: 1px solid var(--si-accent-border);
+      background: var(--si-accent-dim);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+    }
+    .cta-title { font-weight: 600; color: var(--si-accent); }
+    .cta-desc { font-size: 11.5px; color: var(--si-ink-2); line-height: 1.42; }
     .flags {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      font-size: 12px;
+      gap: 5px;
+      font-size: 11.5px;
       color: var(--si-ink-meta);
       border-top: 1px solid var(--si-border);
-      padding-top: 10px;
+      padding-top: 8px;
     }
     .flag-item {
       display: inline-flex;
@@ -814,30 +1284,78 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 <body>
   <section class="panel" aria-live="polite">
     <div class="header">
-      <div class="title-wrap">
-        <span class="dot" id="status-dot" data-level="idle"></span>
-        <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
+      <div class="title-col">
+        <div class="title-wrap">
+          <span class="dot" id="status-dot" data-level="idle"></span>
+          <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
+        </div>
+        <div class="sub-meta">
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.4.0' : '配额简栏 · v0.4.0'}</span>
+          <span>·</span>
+          <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
+        </div>
       </div>
       <div class="header-actions">
-        <span class="pill" id="mode-pill">${isEn ? 'Standby' : '待机'}</span>
-        <button type="button" class="lang-btn" id="lang-toggle" title="${isEn ? '切换为简体中文' : 'Switch to English'}">${isEn ? '中文' : 'EN'}</button>
+        <button type="button" class="act-btn" id="refresh-btn" title="${isEn ? 'Refresh quota snapshot' : '立即刷新配额快照'}">${isEn ? 'Refresh' : '刷新'}</button>
+        <button type="button" class="act-btn" id="theme-toggle" title="${isEn ? 'Toggle Dark / Light theme' : '切换深色 / 浅色主题'}">☀/☾</button>
+        <button type="button" class="act-btn" id="lang-toggle" title="${isEn ? '切换为简体中文' : 'Switch to English'}">${isEn ? '中文' : 'EN'}</button>
       </div>
+    </div>
+
+    <div class="status-strip">
+      <span class="pill" id="mode-pill">${isEn ? 'Standby' : '待机'}</span>
+      <span class="pill" id="account-pill">${isEn ? 'Local Only' : '本地离线'}</span>
+      <span class="pill" id="pending-vote-pill" hidden></span>
+    </div>
+
+    <div class="hud-banner" id="hud-banner">
+      <div class="hud-banner-row">
+        <span class="pill" id="hud-attach-pill">${isEn ? 'No DevTools port · Native UI active' : '未检测到调试端口 · 仅原生面板可用'}</span>
+        <button type="button" class="act-btn" id="hud-tip-toggle">${isEn ? 'Details' : '说明'}</button>
+      </div>
+      <div class="hud-tip" id="hud-tip-body" hidden></div>
     </div>
 
     <div class="hero-well">
       <div class="hero-battery">
         <span class="hero-pct" id="hero-pct">--%</span>
-        <span class="hero-tier" id="hero-tier" hidden></span>
+        <div class="hero-badges">
+          <span class="hero-tier" id="hero-tier" hidden></span>
+          <span class="pill" id="hardlock-badge" data-tone="warn" hidden></span>
+        </div>
       </div>
       <span class="hero-sub" id="hero-sub">${isEn ? 'Waiting for local quota snapshot' : '等待本地配额快照就绪'}</span>
-      <span class="hero-note" id="hero-note">${isEn ? 'Excludes Flow credits / No auto-downgrade' : '不含 Flow 积分 / 不自动降档'}</span>
+      <span class="hero-note" id="hero-note">${isEn ? 'Excludes Flow credits / Never auto-downgrades models' : '不含 Flow 积分 / 绝不自动降档模型'}</span>
+    </div>
+
+    <div class="indicators-grid" id="indicators-grid">
+      <div class="ind-card" id="ind-binding">
+        <span class="ind-label" id="lbl-ind-binding">${isEn ? 'Binding Bucket' : '当前瓶颈池'}</span>
+        <span class="ind-val" id="val-ind-binding">--</span>
+      </div>
+      <div class="ind-card" id="ind-credits">
+        <span class="ind-label" id="lbl-ind-credits">${isEn ? 'Prompt Credits' : '付费 AI 积分'}</span>
+        <span class="ind-val" id="val-ind-credits">--</span>
+      </div>
+      <div class="ind-card is-full" id="ind-leases">
+        <span class="ind-label">
+          <span id="lbl-ind-leases">${isEn ? 'Peer 180s Heavy Leases' : '同伴 180s 重型并发租约'}</span>
+          <button type="button" class="bell-btn" id="lease-remind-btn" hidden></button>
+        </span>
+        <span class="ind-val" id="val-ind-leases">--</span>
+      </div>
     </div>
 
     <div class="bucket-list" id="bucket-list"></div>
 
+    <div class="dnd-bar">
+      <span id="dnd-label">${isEn ? 'Windows Toast & Vote Alerts' : 'Windows 通知与表决提醒'}</span>
+      <button type="button" class="act-btn" id="dnd-btn">${isEn ? 'Focus 1h Mute' : '专注 1h 静音'}</button>
+    </div>
+
     <div class="hud-toggles" id="hud-toggles">
       <label class="toggle-row">
-        <span id="lbl-hud">${isEn ? 'Composer Input Quota HUD' : '输入框 6 档配额显示'}</span>
+        <span id="lbl-hud">${isEn ? 'Optional Composer Input HUD' : '可选输入框 6 档配额 HUD'}</span>
         <input type="checkbox" id="chk-hud" checked />
       </label>
       <label class="toggle-row">
@@ -853,9 +1371,18 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         <input type="checkbox" id="chk-sidebar-switcher" checked />
       </label>
       <label class="toggle-row">
-        <span id="lbl-vote-popup">${isEn ? 'Majority-Vote Override Popup' : '家庭提额表决弹窗提醒'}</span>
+        <span id="lbl-vote-popup">${isEn ? 'Vote Toast & Safe Fallback Popup' : '提额表决通知与防误触弹窗'}</span>
         <input type="checkbox" id="chk-vote-popup" checked />
       </label>
+      <label class="toggle-row">
+        <span id="lbl-privacy-blur">${isEn ? 'Privacy Blur (Mask Names/Emails)' : '防窥模糊（遮蔽姓名/邮箱/头像）'}</span>
+        <input type="checkbox" id="chk-privacy-blur" />
+      </label>
+    </div>
+
+    <div class="cta-card">
+      <span class="cta-title" id="cta-title">${isEn ? 'Need full governance & controls?' : '打开完整「家庭配额控制」控制舱'}</span>
+      <span class="cta-desc" id="cta-desc">${isEn ? 'Switch to the "Family Quota Control" MCP App pane or run /family-control for voting, E2EE chat, account switching, Family Ledger & Health Doctor.' : '切至「家庭配额控制」MCP 面板或在对话输入 /family-control，可使用民主表决、E2EE 群聊、合规切号、家庭台账与健康体检。'}</span>
     </div>
 
     <div class="flags" id="flags-box"></div>
@@ -866,29 +1393,62 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       const TIER_META = {
         l1: { code: 'L1', color: '#10B981', zh: '充裕', en: 'Plenty' },
-        l2: { code: 'L2', color: '#0EA5E9', zh: '平稳', en: 'Steady' },
+        l2: { code: 'L2', color: '#0EA5E9', zh: '正常', en: 'Normal' },
         l3: { code: 'L3', color: '#EAB308', zh: '注意', en: 'Notice' },
-        l4: { code: 'L4', color: '#F97316', zh: '警醒', en: 'Warning' },
-        l5: { code: 'L5', color: '#EF4444', zh: '临界', en: 'Critical' },
+        l4: { code: 'L4', color: '#F97316', zh: '预警', en: 'Warning' },
+        l5: { code: 'L5', color: '#EF4444', zh: '危急', en: 'Critical' },
         l6: { code: 'L6', color: '#BE123C', zh: '已锁定', en: 'Locked' }
       };
       const COPY = {
         'zh-CN': {
-          docTitle: '家庭配额',
+          docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
+          subTag: '配额简栏 · v0.4.0',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
+          refreshBtn: '刷新',
+          refreshingBtn: '刷新中…',
+          themeTitle: '切换深色 / 浅色主题',
           modeStandby: '本地待机',
           modeBypass: '私人号直通',
           modeFamily: '家庭协同',
           modeRestricted: '受限零配额',
           modeLocal: '本地离线',
+          hudAttachedFmt: function (n) { return '已附着输入框 HUD（' + n + ' 窗口）'; },
+          hudDetached: '未检测到调试端口 · 仅原生面板可用',
+          hudDetailsBtn: '说明',
+          hudTipText: '核心护栏、MCP 控制舱与本简栏为 100% 原生零 CDP；输入框 HUD 为可选增强层，仅在 Antigravity 开启本机回环 DevToolsActivePort 时被动附着（不改 .lnk、不挂 V8 调试器、不碰 OAuth 凭据）。',
+          pendingVotesFmt: function (n) { return n + ' 条待表决'; },
+          hardLockActive: '防扣硬锁激活',
+          hardLockReady: '防扣硬锁就绪',
           heroBypassVal: '直通',
           heroBypassSub: '私人非家庭号物理断连 · 零采集 · 零同步',
-          heroStandbySub: '本地配额快照尚未生成',
+          heroStandbySub: '本地配额快照尚未生成，点击右上角刷新即可读取',
           heroPrimaryPrefix: '当前主控：',
           heroAllHealthy: '全部 Antigravity 配额窗口状态正常',
-          heroNote: '不含 Flow 积分 / 不自动降档',
+          heroNote: '不含 Flow 积分 / 绝不自动降档模型',
+          indBinding: '当前瓶颈池',
+          indCredits: '付费 AI 积分',
+          indCreditsNone: '未检测到付费积分',
+          indCreditsDrop: '检测到异常扣减！',
+          indLeases: '同伴 180s 重型并发租约',
+          indLeasesClear: '空闲 · 0 个同伴重任务',
+          indLeasesBusy: function (n) { return n + ' 个同伴重型租约运行中（建议错峰）'; },
+          remindReset: '重置提醒',
+          remindResetOn: '已订重置',
+          remindLease: '释放提醒',
+          remindLeaseOn: '已订释放',
+          dndLabel: 'Windows 通知与表决提醒',
+          dndMutedFmt: function (m) { return '专注静音中（余 ' + m + 'm）'; },
+          dndQuietActive: '静音时段生效中',
+          dndBtnOn: '取消静音',
+          dndBtnOff: '专注 1h 静音',
+          ctaTitle: '打开完整「家庭配额控制」控制舱',
+          ctaDesc: '切至右侧「家庭配额控制」MCP 面板或在对话输入 /family-control，可使用民主表决、E2EE 群聊、合规切号、家庭台账与健康体检。',
+          updatedNever: '尚未采样',
+          updatedJustNow: '刚刚更新',
+          updatedMinAgo: function (m) { return '更新于 ' + m + ' 分钟前'; },
+          updatedHourAgo: function (h) { return '更新于 ' + h + ' 小时前'; },
           usageFmt: function (rem, used, est) { return '余 ' + (est ? '≈' : '') + rem + '% / 用 ' + used + '%'; },
           untouched: '满额未使用',
           resetDue: '已到重置点',
@@ -899,46 +1459,88 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           minToReset: function (m) { return m + '分钟后'; },
           hourMin: function (h, m) { return h + '小时 ' + m + '分后'; },
           dayHour: function (d, h) { return d + '天 ' + h + '小时后'; },
+          etaFmt: function (m) { return '预计 ~' + Math.round(m) + 'm 耗尽'; },
           flagDisconnected: '云同步已物理断开',
           flagZeroPolling: '零外网轮询',
-          flagCreditsLocked: '付费积分防扣硬锁已触发',
+          flagCreditsLocked: '付费积分防扣硬锁已激活',
           flagCreditsReady: '6 档色标守护中（不自动降档）',
-          flagPeerLeases: function (n) { return n + ' 个同伴重型租约运行中'; },
           flagDriftAlert: '检测到未上报用量差额（请核对 6 席矩阵）',
-          lblHud: '输入框 6 档配额显示',
+          lblHud: '可选输入框 6 档配额 HUD',
           lblCoexist: '与 agy-powertools 共存时精简显示',
           lblLocalStats: '本地上下文与速率（绝不上传）',
           lblSidebarSwitcher: '左下角悬浮账号切换入口',
-          lblVotePopup: '家庭提额表决弹窗提醒',
+          lblVotePopup: '提额表决通知与防误触弹窗',
+          lblPrivacyBlur: '防窥模糊（遮蔽姓名/邮箱/头像）',
           genericPool: 'Antigravity 配额池',
           thirdPartyPrefix: '第三方模型 ',
-          win5hSuffix: '（5小时限额）',
-          winWeeklySuffix: '（周限额，7天滚动）',
+          win5hSuffix: ' · 5小时限额',
+          winWeeklySuffix: ' · 周限额（7天滚动）',
           bucketNames: {
-            '3p-5h': 'Claude / GPT 第三方模型（5小时限额）',
-            '3p-weekly': 'Claude / GPT 第三方模型（周限额，7天滚动）',
-            'gemini-5h': 'Gemini 模型（5小时限额）',
-            'gemini-weekly': 'Gemini 模型（周限额，7天滚动）',
-            'argon-5h': '前沿实验模型（5小时限额）',
-            'argon-weekly': '前沿实验模型（周限额，7天滚动）'
+            '3p-5h': 'Claude / GPT 第三方模型 · 5小时限额',
+            '3p-weekly': 'Claude / GPT 第三方模型 · 周限额（7天滚动）',
+            'gemini-5h': 'Gemini 模型 · 5小时限额',
+            'gemini-weekly': 'Gemini 模型 · 周限额（7天滚动）',
+            'argon-5h': '前沿实验模型 · 5小时限额',
+            'argon-weekly': '前沿实验模型 · 周限额（7天滚动）'
+          },
+          bucketShort: {
+            '3p-5h': 'Claude/GPT 5小时',
+            '3p-weekly': 'Claude/GPT 周限额',
+            'gemini-5h': 'Gemini 5小时',
+            'gemini-weekly': 'Gemini 周限额',
+            'argon-5h': '实验模型 5小时',
+            'argon-weekly': '实验模型 周限额'
           }
         },
         'en': {
-          docTitle: 'Family Quota',
+          docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
+          subTag: 'Quota Mini · v0.4.0',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
+          refreshBtn: 'Refresh',
+          refreshingBtn: 'Syncing...',
+          themeTitle: 'Toggle Dark / Light theme',
           modeStandby: 'Standby',
           modeBypass: 'Personal Bypass',
           modeFamily: 'Family E2EE',
           modeRestricted: 'Restricted (0%)',
           modeLocal: 'Local Offline',
+          hudAttachedFmt: function (n) { return 'Composer HUD Attached (' + n + ')'; },
+          hudDetached: 'No DevTools port · Native UI active',
+          hudDetailsBtn: 'Info',
+          hudTipText: 'Core hooks, MCP App, and this panel are 100% native zero-CDP. The inline Composer HUD is optional and passively reads an already-open local loopback DevToolsActivePort (zero .lnk edits, zero V8 debuggers, zero credential access).',
+          pendingVotesFmt: function (n) { return n + ' Pending Vote' + (n > 1 ? 's' : ''); },
+          hardLockActive: 'Credit Hard-Lock Active',
+          hardLockReady: 'Credit Hard-Lock Armed',
           heroBypassVal: 'Bypass',
           heroBypassSub: 'Air-gapped personal account · 0 bytes collected or synced',
-          heroStandbySub: 'Local quota snapshot not generated yet',
+          heroStandbySub: 'No local snapshot yet — click Refresh above to sample',
           heroPrimaryPrefix: 'Primary: ',
           heroAllHealthy: 'All Antigravity quota windows healthy',
-          heroNote: 'Excludes Flow credits / No auto-downgrade',
+          heroNote: 'Excludes Flow credits / Never auto-downgrades models',
+          indBinding: 'Binding Bucket',
+          indCredits: 'Prompt Credits',
+          indCreditsNone: 'No paid credits field',
+          indCreditsDrop: 'Unexpected drop detected!',
+          indLeases: 'Peer 180s Heavy Leases',
+          indLeasesClear: 'Clear · 0 active peer tasks',
+          indLeasesBusy: function (n) { return n + ' peer heavy lease(s) active (stagger)'; },
+          remindReset: 'Notify reset',
+          remindResetOn: 'Reset armed',
+          remindLease: 'Notify free',
+          remindLeaseOn: 'Free armed',
+          dndLabel: 'Windows Toast & Vote Alerts',
+          dndMutedFmt: function (m) { return 'Focus muted (' + m + 'm left)'; },
+          dndQuietActive: 'Quiet hours active',
+          dndBtnOn: 'Unmute',
+          dndBtnOff: 'Focus 1h Mute',
+          ctaTitle: 'Open Full "Family Quota Control" Panel',
+          ctaDesc: 'Switch to the "Family Quota Control" MCP App pane or run /family-control for voting, E2EE chat, compliant switching, Family Ledger & Health Doctor.',
+          updatedNever: 'Not sampled',
+          updatedJustNow: 'Updated just now',
+          updatedMinAgo: function (m) { return 'Updated ' + m + 'm ago'; },
+          updatedHourAgo: function (h) { return 'Updated ' + h + 'h ago'; },
           usageFmt: function (rem, used, est) { return (est ? '≈' : '') + rem + '% left / ' + used + '% used'; },
           untouched: 'Untouched (full)',
           resetDue: 'Reset due',
@@ -949,39 +1551,47 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           minToReset: function (m) { return m + 'm'; },
           hourMin: function (h, m) { return h + 'h ' + m + 'm'; },
           dayHour: function (d, h) { return d + 'd ' + h + 'h'; },
+          etaFmt: function (m) { return 'ETA ~' + Math.round(m) + 'm'; },
           flagDisconnected: 'Cloud Sync Disconnected',
           flagZeroPolling: 'Zero External Polling',
           flagCreditsLocked: 'AI Credits Hard-Lock Active',
           flagCreditsReady: '6-Tier Guard Active (No Auto-Downgrade)',
-          flagPeerLeases: function (n) { return n + ' Peer Lease(s) Active'; },
           flagDriftAlert: 'Unattributed pool gap detected',
-          lblHud: 'Composer Input Quota HUD',
+          lblHud: 'Optional Composer Input HUD',
           lblCoexist: 'Compact When Coexisting with Powertools',
           lblLocalStats: 'Local Context & Speed (Never Uploaded)',
           lblSidebarSwitcher: 'Sidebar Floating Account Switcher',
-          lblVotePopup: 'Majority-Vote Override Popup',
+          lblVotePopup: 'Vote Toast & Safe Fallback Popup',
+          lblPrivacyBlur: 'Privacy Blur (Mask Names/Emails)',
           genericPool: 'Antigravity Quota Pool',
           thirdPartyPrefix: 'Third-Party ',
-          win5hSuffix: ' (5-Hour Limit)',
-          winWeeklySuffix: ' (Weekly Limit, 7d)',
+          win5hSuffix: ' · 5-Hour Limit',
+          winWeeklySuffix: ' · Weekly Limit (7d Rolling)',
           bucketNames: {
             '3p-5h': 'Claude / GPT · 5-Hour Limit',
             '3p-weekly': 'Claude / GPT · Weekly Limit (7d Rolling)',
             'gemini-5h': 'Gemini · 5-Hour Limit',
             'gemini-weekly': 'Gemini · Weekly Limit (7d Rolling)',
-            'argon-5h': 'Frontier Lab · 5-Hour Limit',
-            'argon-weekly': 'Frontier Lab · Weekly Limit (7d Rolling)'
+            'argon-5h': 'Frontier Experimental · 5-Hour Limit',
+            'argon-weekly': 'Frontier Experimental · Weekly Limit (7d Rolling)'
+          },
+          bucketShort: {
+            '3p-5h': 'Claude/GPT 5h',
+            '3p-weekly': 'Claude/GPT Weekly',
+            'gemini-5h': 'Gemini 5h',
+            'gemini-weekly': 'Gemini Weekly',
+            'argon-5h': 'Experimental 5h',
+            'argon-weekly': 'Experimental Weekly'
           }
         }
       };
 
-      function pad2(n) {
-        return n < 10 ? '0' + n : String(n);
-      }
+      function pad2(n) { return n < 10 ? '0' + n : String(n); }
 
-      function formatBucketLabel(bucketId, t) {
+      function formatBucketLabel(bucketId, t, shortMode) {
         const key = String(bucketId || '').trim().toLowerCase();
-        if (t.bucketNames[key]) return t.bucketNames[key];
+        if (shortMode && t.bucketShort[key]) return t.bucketShort[key];
+        if (!shortMode && t.bucketNames[key]) return t.bucketNames[key];
         const isWeekly = key.endsWith('-weekly') || key.endsWith('-7d');
         const is5h = key.endsWith('-5h');
         const cleaned = key
@@ -1013,9 +1623,8 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         if (diffMs <= 0) return t.likelyReset;
         const diffMin = Math.max(1, Math.round(diffMs / 60000));
         let cd = '';
-        if (diffMin < 60) {
-          cd = t.minToReset(diffMin);
-        } else {
+        if (diffMin < 60) cd = t.minToReset(diffMin);
+        else {
           const hrs = Math.floor(diffMin / 60);
           const mins = diffMin % 60;
           if (hrs < 24) cd = t.hourMin(hrs, pad2(mins));
@@ -1024,47 +1633,69 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         return cd + ' · ' + formatExactClock(resetAtMs, nowMs, t);
       }
 
-      function readSavedLocale() {
-        try {
-          const saved = window.localStorage && window.localStorage.getItem('agy_fc_locale');
-          if (saved === 'en' || saved === 'zh-CN') return saved;
-        } catch {}
-        return null;
+      function readSavedPref(key) {
+        try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch { return null; }
+      }
+      function savePref(key, val) {
+        try { if (window.localStorage) window.localStorage.setItem(key, val); } catch {}
       }
 
-      function saveLocaleLocal(lang) {
-        try {
-          if (window.localStorage) window.localStorage.setItem('agy_fc_locale', lang);
-        } catch {}
-      }
-
-      let userPinnedLocale = readSavedLocale();
+      let userPinnedLocale = (function () {
+        const v = readSavedPref('agy_fc_locale');
+        return v === 'en' || v === 'zh-CN' ? v : null;
+      })();
       let currentLang = userPinnedLocale || '${initialLocale}';
+      let currentTheme = (function () {
+        const v = readSavedPref('agy_fc_theme');
+        return v === 'light' || v === 'dark' ? v : '';
+      })();
+      if (currentTheme) document.documentElement.setAttribute('data-theme', currentTheme);
+
       let lastData = null;
+      let isRefreshing = false;
 
-      const panelTitleEl = document.getElementById('panel-title');
-      const dotEl = document.getElementById('status-dot');
-      const modeEl = document.getElementById('mode-pill');
-      const langBtnEl = document.getElementById('lang-toggle');
-      const heroPctEl = document.getElementById('hero-pct');
-      const heroTierEl = document.getElementById('hero-tier');
-      const heroSubEl = document.getElementById('hero-sub');
-      const heroNoteEl = document.getElementById('hero-note');
-      const listEl = document.getElementById('bucket-list');
-      const flagsEl = document.getElementById('flags-box');
-      const lblHudEl = document.getElementById('lbl-hud');
-      const lblCoexistEl = document.getElementById('lbl-coexist');
-      const lblLocalStatsEl = document.getElementById('lbl-local-stats');
-      const lblSidebarSwitcherEl = document.getElementById('lbl-sidebar-switcher');
-      const lblVotePopupEl = document.getElementById('lbl-vote-popup');
-      const chkHudEl = document.getElementById('chk-hud');
-      const chkCoexistEl = document.getElementById('chk-coexist');
-      const chkLocalStatsEl = document.getElementById('chk-local-stats');
-      const chkSidebarSwitcherEl = document.getElementById('chk-sidebar-switcher');
-      const chkVotePopupEl = document.getElementById('chk-vote-popup');
+      const $ = (id) => document.getElementById(id);
+      const panelTitleEl = $('panel-title');
+      const subTagEl = $('sub-tag');
+      const updatedAtEl = $('updated-at');
+      const dotEl = $('status-dot');
+      const modeEl = $('mode-pill');
+      const accountEl = $('account-pill');
+      const pendingVoteEl = $('pending-vote-pill');
+      const hudAttachEl = $('hud-attach-pill');
+      const hudTipToggleEl = $('hud-tip-toggle');
+      const hudTipBodyEl = $('hud-tip-body');
+      const refreshBtnEl = $('refresh-btn');
+      const themeBtnEl = $('theme-toggle');
+      const langBtnEl = $('lang-toggle');
+      const heroPctEl = $('hero-pct');
+      const heroTierEl = $('hero-tier');
+      const hardlockBadgeEl = $('hardlock-badge');
+      const heroSubEl = $('hero-sub');
+      const heroNoteEl = $('hero-note');
+      const indBindingValEl = $('val-ind-binding');
+      const indCreditsCardEl = $('ind-credits');
+      const indCreditsValEl = $('val-ind-credits');
+      const indLeasesCardEl = $('ind-leases');
+      const indLeasesValEl = $('val-ind-leases');
+      const leaseRemindBtnEl = $('lease-remind-btn');
+      const listEl = $('bucket-list');
+      const dndLabelEl = $('dnd-label');
+      const dndBtnEl = $('dnd-btn');
+      const flagsEl = $('flags-box');
+      const ctaTitleEl = $('cta-title');
+      const ctaDescEl = $('cta-desc');
 
-      function levelForPercent(pct, locked) {
-        if (locked) return 'l6';
+      const chkHudEl = $('chk-hud');
+      const chkCoexistEl = $('chk-coexist');
+      const chkLocalStatsEl = $('chk-local-stats');
+      const chkSidebarSwitcherEl = $('chk-sidebar-switcher');
+      const chkVotePopupEl = $('chk-vote-popup');
+      const chkPrivacyBlurEl = $('chk-privacy-blur');
+
+      // Unified 6-tier thresholds (50/70/85/95/100%): <=1% stays l5 unless explicitly hard-locked or 0%
+      function levelForPercent(pct, hardLocked) {
+        if (hardLocked) return 'l6';
         const used = Math.max(0, Math.min(100, 100 - (typeof pct === 'number' ? pct : 100)));
         if (used >= 100) return 'l6';
         if (used >= 95) return 'l5';
@@ -1079,9 +1710,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           if (window.sidecar && window.sidecar.ui && typeof window.sidecar.ui.setTabTitle === 'function') {
             window.sidecar.ui.setTabTitle(title);
           }
-        } catch {
-          // Graceful no-op outside Antigravity Desktop
-        }
+        } catch {}
       }
 
       function getFetcher() {
@@ -1098,30 +1727,73 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         return res.json();
       }
 
-      function renderBucketRow(bucket, t) {
+      async function postJson(path, body) {
+        const fetcher = getFetcher();
+        const res = await fetcher(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body || {})
+        });
+        return res.json().catch(() => ({ ok: res.ok }));
+      }
+
+      function hasReminder(reminders, kind, bucketId) {
+        if (!Array.isArray(reminders)) return false;
+        const key = kind + ':' + String(bucketId || '*').toLowerCase();
+        return reminders.some((r) => r && r.id === key);
+      }
+
+      function renderBucketRow(bucket, data, t) {
         const estimated = Boolean(bucket.likelyReset || (typeof bucket.resetAtMs === 'number' && bucket.resetAtMs > 0 && bucket.resetAtMs <= Date.now()));
         const rem = estimated ? 100 : Math.max(0, Math.min(100, Math.round(bucket.remainingPercent)));
         const used = Math.max(0, 100 - rem);
-        const level = levelForPercent(rem, false);
+        const level = levelForPercent(rem, rem <= 0);
         const tier = TIER_META[level];
+        const isBinding = Boolean(data.bindingBucketId && String(data.bindingBucketId).toLowerCase() === String(bucket.bucketId).toLowerCase());
+        const burnInfo = data.burnRateByBucket && data.burnRateByBucket[bucket.bucketId];
 
         const card = document.createElement('div');
-        card.className = 'bucket-card';
+        card.className = isBinding ? 'bucket-card is-binding' : 'bucket-card';
 
         const head = document.createElement('div');
         head.className = 'bucket-head';
 
+        const nameWrap = document.createElement('div');
+        nameWrap.className = 'bucket-name-wrap';
         const nameSpan = document.createElement('span');
         nameSpan.className = 'bucket-name';
-        nameSpan.textContent = formatBucketLabel(bucket.bucketId, t);
+        nameSpan.textContent = formatBucketLabel(bucket.bucketId, t, false);
+        nameWrap.appendChild(nameSpan);
+
+        const rightWrap = document.createElement('div');
+        rightWrap.className = 'bucket-right';
 
         const tierSpan = document.createElement('span');
         tierSpan.className = 'bucket-tier-tag';
         tierSpan.style.color = tier.color;
         tierSpan.textContent = tier.code + ' ' + (currentLang === 'en' ? tier.en : tier.zh);
+        rightWrap.appendChild(tierSpan);
 
-        head.appendChild(nameSpan);
-        head.appendChild(tierSpan);
+        if (!estimated && rem < 100 && typeof bucket.resetAtMs === 'number' && bucket.resetAtMs > Date.now()) {
+          const armed = hasReminder(data.reminders, 'bucket_reset', bucket.bucketId);
+          const bell = document.createElement('button');
+          bell.type = 'button';
+          bell.className = armed ? 'bell-btn is-on' : 'bell-btn';
+          bell.textContent = (armed ? '🔔 ' : '🔕 ') + (armed ? t.remindResetOn : t.remindReset);
+          bell.addEventListener('click', async function () {
+            await postJson('/api/reminders', {
+              kind: 'bucket_reset',
+              bucketId: bucket.bucketId,
+              targetAtMs: bucket.resetAtMs,
+              toggle: true
+            });
+            void refresh();
+          });
+          rightWrap.appendChild(bell);
+        }
+
+        head.appendChild(nameWrap);
+        head.appendChild(rightWrap);
 
         const track = document.createElement('div');
         track.className = 'tick-track';
@@ -1136,10 +1808,13 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
         const foot = document.createElement('div');
         foot.className = 'bucket-foot';
-
         const usageSpan = document.createElement('span');
         usageSpan.className = 'bucket-usage';
-        usageSpan.textContent = t.usageFmt(rem, used, estimated);
+        let usageText = t.usageFmt(rem, used, estimated);
+        if (burnInfo && typeof burnInfo.minutesToExhaust === 'number' && burnInfo.minutesToExhaust > 0 && burnInfo.willExhaustBeforeReset) {
+          usageText += ' · ' + t.etaFmt(burnInfo.minutesToExhaust);
+        }
+        usageSpan.textContent = usageText;
 
         const resetSpan = document.createElement('span');
         resetSpan.className = 'bucket-reset';
@@ -1171,6 +1846,24 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         flagsEl.appendChild(item);
       }
 
+      function renderUpdatedAge(tsMs, t) {
+        updatedAtEl.classList.remove('is-stale');
+        if (typeof tsMs !== 'number' || tsMs <= 0) {
+          updatedAtEl.textContent = t.updatedNever;
+          return;
+        }
+        const diffMin = Math.floor(Math.max(0, Date.now() - tsMs) / 60000);
+        if (diffMin < 1) {
+          updatedAtEl.textContent = t.updatedJustNow;
+        } else if (diffMin < 60) {
+          updatedAtEl.textContent = t.updatedMinAgo(diffMin);
+          if (diffMin >= 10) updatedAtEl.classList.add('is-stale');
+        } else {
+          updatedAtEl.textContent = t.updatedHourAgo(Math.floor(diffMin / 60));
+          updatedAtEl.classList.add('is-stale');
+        }
+      }
+
       function render(data) {
         if (data && !userPinnedLocale && (data.locale === 'en' || data.locale === 'zh-CN')) {
           currentLang = data.locale;
@@ -1179,22 +1872,79 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         document.documentElement.lang = currentLang;
         document.title = t.docTitle;
         panelTitleEl.textContent = t.panelTitle;
+        subTagEl.textContent = t.subTag;
         langBtnEl.textContent = t.toggleBtn;
         langBtnEl.title = t.toggleTitle;
+        themeBtnEl.title = t.themeTitle;
+        refreshBtnEl.textContent = isRefreshing ? t.refreshingBtn : t.refreshBtn;
         heroNoteEl.textContent = t.heroNote;
-        lblHudEl.textContent = t.lblHud;
-        lblCoexistEl.textContent = t.lblCoexist;
-        lblLocalStatsEl.textContent = t.lblLocalStats;
-        lblSidebarSwitcherEl.textContent = t.lblSidebarSwitcher;
-        lblVotePopupEl.textContent = t.lblVotePopup;
+        hudTipToggleEl.textContent = t.hudDetailsBtn;
+        hudTipBodyEl.textContent = t.hudTipText;
+        $('lbl-ind-binding').textContent = t.indBinding;
+        $('lbl-ind-credits').textContent = t.indCredits;
+        $('lbl-ind-leases').textContent = t.indLeases;
+        $('lbl-hud').textContent = t.lblHud;
+        $('lbl-coexist').textContent = t.lblCoexist;
+        $('lbl-local-stats').textContent = t.lblLocalStats;
+        $('lbl-sidebar-switcher').textContent = t.lblSidebarSwitcher;
+        $('lbl-vote-popup').textContent = t.lblVotePopup;
+        $('lbl-privacy-blur').textContent = t.lblPrivacyBlur;
+        ctaTitleEl.textContent = t.ctaTitle;
+        ctaDescEl.textContent = t.ctaDesc;
 
         if (!data) return;
+
+        renderUpdatedAge(data.quotaUpdatedAtMs || data.updatedAtMs, t);
+
         if (data.settings) {
           chkHudEl.checked = data.settings.composerHudEnabled !== false;
           chkCoexistEl.checked = data.settings.composerCoexistCompact !== false;
           chkLocalStatsEl.checked = data.settings.composerLocalStatsEnabled !== false;
           chkSidebarSwitcherEl.checked = data.settings.sidebarAccountSwitcherEnabled !== false;
           chkVotePopupEl.checked = data.settings.votePopupEnabled !== false;
+          chkPrivacyBlurEl.checked = data.settings.privacyBlurEnabled === true;
+        }
+
+        // HUD passive-CDP honest attachment badge (U02)
+        if (data.hudAttached) {
+          hudAttachEl.dataset.tone = 'family';
+          hudAttachEl.textContent = t.hudAttachedFmt(data.activeTargets || 1);
+        } else {
+          hudAttachEl.dataset.tone = 'warn';
+          hudAttachEl.textContent = t.hudDetached;
+        }
+
+        // Account identity pill (Personal Only vs Family Shared)
+        const badge = data.accountBadge || {};
+        accountEl.textContent = currentLang === 'en' ? (badge.labelEn || t.modeLocal) : (badge.labelZh || t.modeLocal);
+        accountEl.dataset.tone = data.personalBypass ? 'personal' : badge.isFamily ? 'family' : '';
+
+        // Pending votes badge
+        if (typeof data.pendingGrantCount === 'number' && data.pendingGrantCount > 0) {
+          pendingVoteEl.hidden = false;
+          pendingVoteEl.dataset.tone = 'danger';
+          pendingVoteEl.textContent = t.pendingVotesFmt(data.pendingGrantCount);
+        } else {
+          pendingVoteEl.hidden = true;
+        }
+
+        // DND / Focus 1h mute bar (U22)
+        const dndLeftMin =
+          typeof data.dndUntilMs === 'number' && data.dndUntilMs > Date.now()
+            ? Math.max(1, Math.ceil((data.dndUntilMs - Date.now()) / 60000))
+            : 0;
+        if (dndLeftMin > 0) {
+          dndLabelEl.textContent = t.dndMutedFmt(dndLeftMin);
+          dndBtnEl.textContent = t.dndBtnOn;
+          dndBtnEl.classList.add('is-active');
+        } else if (data.dndActive) {
+          dndLabelEl.textContent = t.dndQuietActive;
+          dndBtnEl.textContent = t.dndBtnOff;
+          dndBtnEl.classList.remove('is-active');
+        } else {
+          dndLabelEl.textContent = t.dndLabel;
+          dndBtnEl.textContent = t.dndBtnOff;
+          dndBtnEl.classList.remove('is-active');
         }
 
         setHostTabTitle(computeTabTitleForLang(data, currentLang, t));
@@ -1203,12 +1953,19 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
         if (data.personalBypass) {
           dotEl.dataset.level = 'idle';
-          modeEl.dataset.tone = '';
+          modeEl.dataset.tone = 'personal';
           modeEl.textContent = t.modeBypass;
           heroPctEl.textContent = t.heroBypassVal;
           heroPctEl.style.color = '';
           heroTierEl.hidden = true;
+          hardlockBadgeEl.hidden = true;
           heroSubEl.textContent = t.heroBypassSub;
+          indBindingValEl.textContent = '--';
+          indCreditsValEl.textContent = '--';
+          indCreditsCardEl.classList.remove('is-alert');
+          indLeasesValEl.textContent = '--';
+          indLeasesCardEl.classList.remove('is-warn');
+          leaseRemindBtnEl.hidden = true;
           appendFlag(t.flagDisconnected, false);
           return;
         }
@@ -1220,13 +1977,20 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           heroPctEl.textContent = '--%';
           heroPctEl.style.color = '';
           heroTierEl.hidden = true;
+          hardlockBadgeEl.hidden = true;
           heroSubEl.textContent = t.heroStandbySub;
+          indBindingValEl.textContent = '--';
+          indCreditsValEl.textContent = t.indCreditsNone;
+          indCreditsCardEl.classList.remove('is-alert');
+          indLeasesValEl.textContent = t.indLeasesClear;
+          indLeasesCardEl.classList.remove('is-warn');
+          leaseRemindBtnEl.hidden = true;
           appendFlag(t.flagZeroPolling, false);
           return;
         }
 
         const pct = typeof data.primaryPercent === 'number' ? data.primaryPercent : 100;
-        const level = levelForPercent(pct, data.zeroCreditBurnLocked);
+        const level = levelForPercent(pct, Boolean(data.zeroCreditBurnLocked));
         const tier = TIER_META[level];
         dotEl.dataset.level = level;
         const isFamily = data.mode === 'authorized_family' || data.mode === 'family_synced';
@@ -1243,16 +2007,53 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         heroTierEl.textContent = tier.code + ' · ' + (currentLang === 'en' ? tier.en : tier.zh);
         heroTierEl.style.color = tier.color;
         heroTierEl.style.borderColor = tier.color;
-        const primaryLabel = data.primaryBucketId ? formatBucketLabel(data.primaryBucketId, t) : '';
-        heroSubEl.textContent = primaryLabel
-          ? t.heroPrimaryPrefix + primaryLabel
-          : t.heroAllHealthy;
+
+        if (data.zeroCreditBurnLocked || data.creditHardLockActive) {
+          hardlockBadgeEl.hidden = false;
+          hardlockBadgeEl.dataset.tone = data.zeroCreditBurnLocked ? 'danger' : 'warn';
+          hardlockBadgeEl.textContent = data.zeroCreditBurnLocked ? t.hardLockActive : t.hardLockReady;
+        } else {
+          hardlockBadgeEl.hidden = true;
+        }
+
+        const primaryLabel = data.primaryBucketId ? formatBucketLabel(data.primaryBucketId, t, false) : '';
+        heroSubEl.textContent = primaryLabel ? t.heroPrimaryPrefix + primaryLabel : t.heroAllHealthy;
+
+        // Separate indicators: Binding Bucket, Prompt Credits, Peer Leases
+        indBindingValEl.textContent = data.bindingBucketId
+          ? formatBucketLabel(data.bindingBucketId, t, true)
+          : '--';
+
+        const pc = data.promptCredits || {};
+        indCreditsCardEl.classList.toggle('is-alert', Boolean(pc.unexpectedDrop));
+        if (pc.unexpectedDrop) {
+          indCreditsValEl.textContent = t.indCreditsDrop;
+        } else if (typeof pc.available === 'number') {
+          indCreditsValEl.textContent =
+            typeof pc.monthly === 'number' && pc.monthly > 0
+              ? pc.available + ' / ' + pc.monthly
+              : String(pc.available);
+        } else {
+          indCreditsValEl.textContent = t.indCreditsNone;
+        }
+
+        const peerCnt = typeof data.peerLeaseCount === 'number' ? data.peerLeaseCount : 0;
+        indLeasesCardEl.classList.toggle('is-warn', peerCnt > 0);
+        indLeasesValEl.textContent = peerCnt > 0 ? t.indLeasesBusy(peerCnt) : t.indLeasesClear;
+        if (peerCnt > 0) {
+          const leaseArmed = hasReminder(data.reminders, 'lease_release', '*');
+          leaseRemindBtnEl.hidden = false;
+          leaseRemindBtnEl.className = leaseArmed ? 'bell-btn is-on' : 'bell-btn';
+          leaseRemindBtnEl.textContent = (leaseArmed ? '🔔 ' : '🔕 ') + (leaseArmed ? t.remindLeaseOn : t.remindLease);
+        } else {
+          leaseRemindBtnEl.hidden = true;
+        }
 
         const buckets = Array.isArray(data.buckets)
-          ? data.buckets.filter(function (b) { return b && String(b.bucketId || '').toLowerCase().indexOf('flow') === -1; })
+          ? data.buckets.filter((b) => b && String(b.bucketId || '').toLowerCase().indexOf('flow') === -1)
           : [];
         for (const b of buckets) {
-          listEl.appendChild(renderBucketRow(b, t));
+          listEl.appendChild(renderBucketRow(b, data, t));
         }
 
         if (data.zeroCreditBurnLocked) {
@@ -1260,59 +2061,71 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         } else {
           appendFlag(t.flagCreditsReady, false);
         }
-        if (typeof data.peerLeaseCount === 'number' && data.peerLeaseCount > 0) {
-          appendFlag(t.flagPeerLeases(data.peerLeaseCount), false);
-        }
         if (data.reconciliationAlert) {
           appendFlag(t.flagDriftAlert, true);
         }
       }
 
+      hudTipToggleEl.addEventListener('click', function () {
+        hudTipBodyEl.hidden = !hudTipBodyEl.hidden;
+      });
+
+      themeBtnEl.addEventListener('click', function () {
+        const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        const effective = currentTheme || (prefersLight ? 'light' : 'dark');
+        currentTheme = effective === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', currentTheme);
+        savePref('agy_fc_theme', currentTheme);
+      });
+
+      refreshBtnEl.addEventListener('click', async function () {
+        if (isRefreshing) return;
+        isRefreshing = true;
+        refreshBtnEl.disabled = true;
+        render(lastData);
+        try {
+          await postJson('/api/refresh', {});
+          await refresh();
+        } finally {
+          isRefreshing = false;
+          refreshBtnEl.disabled = false;
+          render(lastData);
+        }
+      });
+
+      dndBtnEl.addEventListener('click', async function () {
+        const active = Boolean(lastData && typeof lastData.dndUntilMs === 'number' && lastData.dndUntilMs > Date.now());
+        await postJson('/api/dnd', { minutes: active ? 0 : 60 });
+        await refresh();
+      });
+
+      leaseRemindBtnEl.addEventListener('click', async function () {
+        await postJson('/api/reminders', { kind: 'lease_release', bucketId: '*', toggle: true });
+        await refresh();
+      });
+
       async function postSettingsPatch(patch) {
         try {
-          const fetcher = getFetcher();
-          await fetcher('/api/settings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(patch)
-          });
-        } catch {
-          // Non-fatal
-        }
+          await postJson('/api/settings', patch);
+        } catch {}
       }
 
-      chkHudEl.addEventListener('change', function () {
-        void postSettingsPatch({ composerHudEnabled: chkHudEl.checked });
-      });
-      chkCoexistEl.addEventListener('change', function () {
-        void postSettingsPatch({ composerCoexistCompact: chkCoexistEl.checked });
-      });
-      chkLocalStatsEl.addEventListener('change', function () {
-        void postSettingsPatch({ composerLocalStatsEnabled: chkLocalStatsEl.checked });
-      });
-      chkSidebarSwitcherEl.addEventListener('change', function () {
-        void postSettingsPatch({ sidebarAccountSwitcherEnabled: chkSidebarSwitcherEl.checked });
-      });
-      chkVotePopupEl.addEventListener('change', function () {
-        void postSettingsPatch({ votePopupEnabled: chkVotePopupEl.checked });
-      });
+      chkHudEl.addEventListener('change', () => void postSettingsPatch({ composerHudEnabled: chkHudEl.checked }));
+      chkCoexistEl.addEventListener('change', () => void postSettingsPatch({ composerCoexistCompact: chkCoexistEl.checked }));
+      chkLocalStatsEl.addEventListener('change', () => void postSettingsPatch({ composerLocalStatsEnabled: chkLocalStatsEl.checked }));
+      chkSidebarSwitcherEl.addEventListener('change', () => void postSettingsPatch({ sidebarAccountSwitcherEnabled: chkSidebarSwitcherEl.checked }));
+      chkVotePopupEl.addEventListener('change', () => void postSettingsPatch({ votePopupEnabled: chkVotePopupEl.checked }));
+      chkPrivacyBlurEl.addEventListener('change', () => void postSettingsPatch({ privacyBlurEnabled: chkPrivacyBlurEl.checked }));
 
       langBtnEl.addEventListener('click', async function () {
         const nextLang = currentLang === 'zh-CN' ? 'en' : 'zh-CN';
         currentLang = nextLang;
         userPinnedLocale = nextLang;
-        saveLocaleLocal(nextLang);
+        savePref('agy_fc_locale', nextLang);
         render(lastData);
         try {
-          const fetcher = getFetcher();
-          await fetcher('/api/lang', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ locale: nextLang })
-          });
-        } catch {
-          // Non-fatal: local toggle already applied immediately
-        }
+          await postJson('/api/lang', { locale: nextLang });
+        } catch {}
       });
 
       async function refresh() {
@@ -1323,9 +2136,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
             if (!userPinnedLocale) currentLang = status.locale;
           }
           render(status);
-        } catch {
-          // Keep last known view on transient read
-        }
+        } catch {}
       }
 
       render(null);
@@ -1370,10 +2181,106 @@ export async function startMonitorSidecar({
 
   let runtimeLocaleOverride = null;
   let hudBridge = null;
+  let heartbeatTimer = null;
+  let heartbeatCleaned = false;
+  let sidecarPrefs = readSidecarPrefs(pluginDataDir);
+
+  const heartbeatPath = join(pluginDataDir, 'sidecar-heartbeat.json');
+  const legacyStatusPath = join(pluginDataDir, 'sidecar-status.json');
+
+  function getHudStatusSnapshot() {
+    if (hudBridge && typeof hudBridge.getStatus === 'function') {
+      return hudBridge.getStatus();
+    }
+    return {
+      hudAttached: Boolean(hudBridge?.isAttached?.()),
+      activeTargets: Number(hudBridge?.getAttachedTargetCount?.() ?? 0),
+      devToolsPort: null,
+    };
+  }
+
+  function writeSidecarHeartbeat() {
+    const now = Date.now();
+    const st = getHudStatusSnapshot();
+    const payload = {
+      pid: process.pid,
+      version: SIDECAR_VERSION,
+      heartbeatMs: now,
+      hudAttached: Boolean(st.hudAttached),
+      activeTargets: Number(st.activeTargets || 0),
+    };
+    atomicWriteJsonFile(heartbeatPath, payload);
+    // Keep Health Doctor's `sidecar-status.json` synchronized too!
+    atomicWriteJsonFile(legacyStatusPath, {
+      pid: process.pid,
+      version: SIDECAR_VERSION,
+      heartbeatAtMs: now,
+      updatedAtMs: now,
+      passiveCdpAttached: Boolean(st.hudAttached),
+      cdpAttached: Boolean(st.hudAttached),
+      activeTargets: Number(st.activeTargets || 0),
+    });
+  }
+
+  function cleanupSidecarHeartbeat() {
+    if (heartbeatCleaned) return;
+    heartbeatCleaned = true;
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    for (const filePath of [heartbeatPath, legacyStatusPath]) {
+      try {
+        if (!existsSync(filePath)) continue;
+        const parsed = readLocalJsonSafe(filePath);
+        if (!parsed || Number(parsed.pid) === process.pid) {
+          unlinkSync(filePath);
+        }
+      } catch {
+        // Ignore cleanup errors on exit
+      }
+    }
+  }
+
+  function startHeartbeatLoop() {
+    heartbeatCleaned = false;
+    writeSidecarHeartbeat();
+    heartbeatTimer = setInterval(writeSidecarHeartbeat, 30_000);
+    heartbeatTimer.unref?.();
+    process.once('exit', cleanupSidecarHeartbeat);
+    process.once('SIGINT', () => {
+      cleanupSidecarHeartbeat();
+      process.exit(0);
+    });
+    process.once('SIGTERM', () => {
+      cleanupSidecarHeartbeat();
+      process.exit(0);
+    });
+  }
+
+  function readCurrentSummary(reqLang = undefined) {
+    return readQuotaStateSummary({
+      statePath,
+      locale: reqLang || runtimeLocaleOverride,
+      hudStatus: getHudStatusSnapshot(),
+      sidecarPrefs,
+    });
+  }
+
+  function updateDnd(untilMs) {
+    sidecarPrefs = { ...sidecarPrefs, dndUntilMs: typeof untilMs === 'number' && untilMs > Date.now() ? untilMs : null };
+    writeSidecarPrefs(pluginDataDir, sidecarPrefs);
+  }
+
+  function updateReminders(nextList) {
+    sidecarPrefs = { ...sidecarPrefs, reminders: Array.isArray(nextList) ? nextList : [] };
+    writeSidecarPrefs(pluginDataDir, sidecarPrefs);
+  }
 
   function buildHudPayload() {
-    const summary = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+    const summary = readCurrentSummary();
     const rawState = readLocalJsonSafe(statePath) || {};
+    const cfg = readStoredConfig(statePath);
     const localTelemetry = readLocalJsonSafe(join(pluginDataDir, 'local-session-telemetry.json'));
     const accountProfiles = readLocalJsonSafe(join(pluginDataDir, 'account-profiles.json'));
     const switchPreflight = readLocalJsonSafe(join(pluginDataDir, 'switch-preflight.json'));
@@ -1386,6 +2293,7 @@ export async function startMonitorSidecar({
     const reconciliation = Array.isArray(rawState?.reconciliation) ? rawState.reconciliation : [];
     return {
       locale: summary.locale,
+      activeAccountBlindId: summary.activeAccountBlindId,
       settings: summary.settings || readHudSettings(statePath, rawState),
       summary,
       localTelemetry,
@@ -1393,6 +2301,8 @@ export async function startMonitorSidecar({
       switchPreflight,
       pendingGrants,
       reconciliation,
+      dndUntilMs: sidecarPrefs.dndUntilMs,
+      quietHours: cfg?.quietHours ?? null,
     };
   }
 
@@ -1408,6 +2318,16 @@ export async function startMonitorSidecar({
       onSettingsPatch: (patch) => {
         persistSettingsPatch(statePath, patch);
       },
+      onAttachmentChange: () => {
+        writeSidecarHeartbeat();
+      },
+      onDndChange: (untilMs) => {
+        updateDnd(untilMs);
+      },
+      onRemindersChange: (nextList) => {
+        updateReminders(nextList);
+      },
+      getReminders: () => sidecarPrefs.reminders,
     });
   }
 
@@ -1417,15 +2337,12 @@ export async function startMonitorSidecar({
     if (sdk && typeof sdk.SidecarApp === 'function') {
       const app = new sdk.SidecarApp();
       app.page('/', () => {
-        const current = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+        const current = readCurrentSummary();
         return renderMonitorHtml({ locale: current.locale });
       });
       app.api(
         '/api/quota-status',
-        (data) => {
-          const reqLang = normalizeLocale(data?.lang);
-          return readQuotaStateSummary({ statePath, locale: reqLang || runtimeLocaleOverride });
-        },
+        (data) => readCurrentSummary(normalizeLocale(data?.lang)),
         'GET'
       );
       app.api(
@@ -1434,7 +2351,7 @@ export async function startMonitorSidecar({
           const next = normalizeLocale(data?.locale) || DEFAULT_LOCALE;
           runtimeLocaleOverride = next;
           persistLocalePreference(statePath, next);
-          const summary = readQuotaStateSummary({ statePath, locale: next });
+          const summary = readCurrentSummary(next);
           hudBridge?.pushNow();
           return { ok: true, locale: summary.locale, tabTitle: summary.tabTitle };
         },
@@ -1444,19 +2361,66 @@ export async function startMonitorSidecar({
         '/api/settings',
         (data) => {
           persistSettingsPatch(statePath, data);
-          const summary = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+          const summary = readCurrentSummary();
           hudBridge?.pushNow();
           return { ok: true, settings: summary.settings };
         },
         'POST'
       );
+      app.api(
+        '/api/refresh',
+        async () => {
+          const cur = readCurrentSummary();
+          const res = hudBridge
+            ? await hudBridge.triggerManualRefresh(cur.locale, false)
+            : { ok: true, message: 'ok' };
+          return { ok: Boolean(res?.ok), message: res?.message || 'ok', summary: readCurrentSummary() };
+        },
+        'POST'
+      );
+      app.api(
+        '/api/dnd',
+        (data) => {
+          const mins = Math.max(0, Math.min(480, Number(data?.minutes) || 0));
+          updateDnd(mins > 0 ? Date.now() + mins * 60_000 : null);
+          hudBridge?.pushNow();
+          return { ok: true, dndUntilMs: sidecarPrefs.dndUntilMs };
+        },
+        'POST'
+      );
+      app.api(
+        '/api/reminders',
+        (data) => {
+          const next = hudBridge
+            ? hudBridge.toggleReminder(data)
+            : (() => {
+                const kind = data?.kind === 'lease_release' ? 'lease_release' : 'bucket_reset';
+                const bucketId = String(data?.bucketId || '*').trim().toLowerCase() || '*';
+                const id = `${kind}:${bucketId}`;
+                const exists = sidecarPrefs.reminders.some((r) => r.id === id);
+                const list =
+                  data?.remove || (data?.toggle && exists)
+                    ? sidecarPrefs.reminders.filter((r) => r.id !== id)
+                    : [
+                        ...sidecarPrefs.reminders.filter((r) => r.id !== id),
+                        { id, kind, bucketId, targetAtMs: Number(data?.targetAtMs) || null, createdAtMs: Date.now() },
+                      ];
+                updateReminders(list);
+                return list;
+              })();
+          return { ok: true, reminders: next };
+        },
+        'POST'
+      );
       const server = await app.run();
       maybeStartHudBridge(true);
+      startHeartbeatLoop();
       return {
         mode: 'sidecar_sdk',
         port: server.address()?.port ?? port,
         close: () => {
           hudBridge?.stop();
+          cleanupSidecarHeartbeat();
           return app.close();
         },
       };
@@ -1468,7 +2432,7 @@ export async function startMonitorSidecar({
     return {
       mode: 'noop',
       port: 0,
-      summary: readQuotaStateSummary({ statePath }),
+      summary: readCurrentSummary(),
       close: async () => {},
     };
   }
@@ -1485,7 +2449,7 @@ export async function startMonitorSidecar({
     }
     if (req.method === 'GET' && url.pathname === '/') {
       const reqLang = normalizeLocale(url.searchParams.get('lang'));
-      const current = readQuotaStateSummary({ statePath, locale: reqLang || runtimeLocaleOverride });
+      const current = readCurrentSummary(reqLang);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(renderMonitorHtml({ locale: current.locale }));
       return;
@@ -1497,7 +2461,7 @@ export async function startMonitorSidecar({
         return;
       }
       const reqLang = normalizeLocale(url.searchParams.get('lang'));
-      const summary = readQuotaStateSummary({ statePath, locale: reqLang || runtimeLocaleOverride });
+      const summary = readCurrentSummary(reqLang);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(summary));
       return;
@@ -1513,7 +2477,7 @@ export async function startMonitorSidecar({
         const next = normalizeLocale(body?.locale) || DEFAULT_LOCALE;
         runtimeLocaleOverride = next;
         persistLocalePreference(statePath, next);
-        const summary = readQuotaStateSummary({ statePath, locale: next });
+        const summary = readCurrentSummary(next);
         hudBridge?.pushNow();
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, locale: summary.locale, tabTitle: summary.tabTitle }));
@@ -1532,10 +2496,81 @@ export async function startMonitorSidecar({
       try {
         const body = await readJsonBody(req);
         persistSettingsPatch(statePath, body);
-        const summary = readQuotaStateSummary({ statePath, locale: runtimeLocaleOverride });
+        const summary = readCurrentSummary();
         hudBridge?.pushNow();
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true, settings: summary.settings }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'invalid_request' }));
+      }
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/refresh') {
+      if (!verifySidecarToken(req, url, cleanToken)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      try {
+        const cur = readCurrentSummary();
+        const result = hudBridge
+          ? await hudBridge.triggerManualRefresh(cur.locale, false)
+          : { ok: true, message: 'ok' };
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: Boolean(result?.ok), message: result?.message || 'ok', summary: readCurrentSummary() }));
+      } catch {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'refresh_failed' }));
+      }
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/dnd') {
+      if (!verifySidecarToken(req, url, cleanToken)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const mins = Math.max(0, Math.min(480, Number(body?.minutes) || 0));
+        updateDnd(mins > 0 ? Date.now() + mins * 60_000 : null);
+        hudBridge?.pushNow();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, dndUntilMs: sidecarPrefs.dndUntilMs }));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'invalid_request' }));
+      }
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/reminders') {
+      if (!verifySidecarToken(req, url, cleanToken)) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const next = hudBridge
+          ? hudBridge.toggleReminder(body)
+          : (() => {
+              const kind = body?.kind === 'lease_release' ? 'lease_release' : 'bucket_reset';
+              const bucketId = String(body?.bucketId || '*').trim().toLowerCase() || '*';
+              const id = `${kind}:${bucketId}`;
+              const exists = sidecarPrefs.reminders.some((r) => r.id === id);
+              const list =
+                body?.remove || (body?.toggle && exists)
+                  ? sidecarPrefs.reminders.filter((r) => r.id !== id)
+                  : [
+                      ...sidecarPrefs.reminders.filter((r) => r.id !== id),
+                      { id, kind, bucketId, targetAtMs: Number(body?.targetAtMs) || null, createdAtMs: Date.now() },
+                    ];
+              updateReminders(list);
+              return list;
+            })();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, reminders: next }));
       } catch {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'invalid_request' }));
@@ -1552,11 +2587,13 @@ export async function startMonitorSidecar({
       const addr = server.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : port;
       maybeStartHudBridge(!hasExplicitListenPort);
+      startHeartbeatLoop();
       resolveServer({
         mode: 'fallback_http',
         port: boundPort,
         close: () => {
           hudBridge?.stop();
+          cleanupSidecarHeartbeat();
           return new Promise((done) => server.close(() => done()));
         },
       });

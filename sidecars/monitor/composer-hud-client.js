@@ -1,10 +1,11 @@
 /**
- * Antigravity Composer Inline HUD + Floating Sidebar Account Switcher +
- * Local-Only Context/Speed Popovers + Compliant Switch Preflight & Vote Modals.
+ * Antigravity Optional Passive-CDP Composer Inline HUD + Floating Sidebar Account Switcher +
+ * Local-Only Context/Speed Popovers + Compliant Switch Preflight & Vote Modals (`v0.4.0`).
  *
- * Design language: Direction 1 ("Slate Instrument") — dark machined slate surfaces,
- * crisp 1px borders, cool brushed teal accent (#2DD4BF), tabular numerals, 6-tier
- * Antigravity quota alert scale (L1-L6), adaptive light mode, zero raw emoji chrome.
+ * Design language: "Slate Instrument" — machined slate surfaces, crisp 1px borders,
+ * cool brushed teal accent (#2DD4BF), tabular numerals, unified 6-tier Antigravity
+ * quota alert scale (`50/70/85/95/100%`: 充裕/正常/注意/预警/危急/已锁定), dynamic host
+ * background luminance theme detection, and zero raw emoji chrome in toolbar buttons.
  *
  * Strictly zero external resources, zero HTML string injection sinks (100% DOM
  * createElement / createElementNS / textContent), zero V8 Debugger hooks, and zero
@@ -15,7 +16,7 @@
 (function () {
   'use strict';
 
-  var HUD_VERSION = 3;
+  var HUD_VERSION = '0.4.0';
   if (window.__agyFcHud && window.__agyFcHud.version === HUD_VERSION) {
     return;
   }
@@ -32,32 +33,71 @@
   var EXT_ATTR = 'data-agy-ext-root';
   var EXT_VAL = 'agy-family-control';
   var ROOT_ATTR = 'data-agyfc-root';
+  var THEME_ATTR = 'data-agyfc-theme';
   var UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
   var SAFE_ID_RE = /^[a-z0-9_-]{8,80}$/i;
   var MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var DEFAULT_BUCKET_ORDER = ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly', 'argon-5h', 'argon-weekly'];
   var CONV_ATTRS = ['data-conversation-id', 'data-cascade-id', 'data-thread-id', 'data-session-id', 'data-chat-id'];
+  var GRANT_EXTRA_OPTIONS = [10, 15, 20, 35];
 
+  // Multi-selector fallback lists (`U35`)
+  var MODEL_SELECTOR_CANDIDATES = [
+    '[data-testid="model-selector-trigger"]',
+    '[data-testid*="model-selector"]',
+    '[data-testid*="model-picker"]',
+    'button[aria-label*="model" i]',
+    'button[aria-label*="模型"]',
+  ];
+  var SETTINGS_BUTTON_CANDIDATES = [
+    '[data-testid="settings-button"]',
+    '[data-testid="account-button"]',
+    'button[aria-label*="Settings" i]',
+    'button[aria-label*="设置"]',
+    'button[aria-label*="Account" i]',
+    'button[aria-label*="账户"]',
+  ];
+
+  // Unified `@agy-family-control/core` v0.4.0 6-tier SSOT (`U14`)
   var TIERS = [
     { minUsed: 100, id: 'L6', color: '#BE123C', zh: '已锁定', en: 'Locked' },
-    { minUsed: 95, id: 'L5', color: '#EF4444', zh: '临界', en: 'Critical' },
-    { minUsed: 85, id: 'L4', color: '#F97316', zh: '警醒', en: 'Warning' },
+    { minUsed: 95, id: 'L5', color: '#EF4444', zh: '危急', en: 'Critical' },
+    { minUsed: 85, id: 'L4', color: '#F97316', zh: '预警', en: 'Warning' },
     { minUsed: 70, id: 'L3', color: '#EAB308', zh: '注意', en: 'Notice' },
-    { minUsed: 50, id: 'L2', color: '#0EA5E9', zh: '平稳', en: 'Steady' },
+    { minUsed: 50, id: 'L2', color: '#0EA5E9', zh: '正常', en: 'Normal' },
     { minUsed: 0, id: 'L1', color: '#10B981', zh: '充裕', en: 'Plenty' },
   ];
 
   var COPY = {
     'zh-CN': {
       quotaTitle: 'Antigravity 家庭配额',
-      quotaSub: '不含 Flow 积分 / 不自动降档',
+      quotaSub: '不含 Flow 积分 / 绝不自动降档',
       localOnlyBadge: '仅本地 · 绝不上传',
       noData: '待机中',
-      bypass: '私人直通',
+      bypass: '个人直通',
       locked: '已锁定',
+      hardLockReady: '防扣硬锁就绪',
+      hardLockActive: '防扣硬锁激活',
       currentModelTag: '当前模型',
+      bindingTag: '瓶颈池',
+      etaFmt: function (m) { return '预计 ~' + Math.round(m) + 'm 耗尽'; },
+      swarmReadyGreen: '/swarm 绿灯 · 可安全并发',
+      swarmReadyAmber: '/swarm 黄灯 · 建议谨慎并发',
+      swarmReadyRed: '/swarm 红灯 · 建议暂缓重型并发',
+      peerLeaseBannerFmt: function (n) { return '当前有 ' + n + ' 个同伴 180s 重型并发租约运行中，建议错峰'; },
+      peerLeaseHudTipFmt: function (n) { return n + ' 个同伴重型租约'; },
+      remindReset: '重置提醒',
+      remindResetOn: '已订提醒',
+      remindLease: '释放提醒',
+      remindLeaseOn: '已订释放',
+      copyCardBtn: '复制零隐私状态卡',
+      copyCardOk: '已复制脱敏配额状态卡（可直接粘贴到群聊）',
+      copyCardFail: '复制失败，请手动复制或检查剪贴板权限',
       coexistToggleLabel: 'Powertools 共存精简',
-      coexistToggleHint: '隐藏重复上下文与速率',
+      coexistToggleHintActive: '已检测到 Powertools · 隐藏重复上下文与速率',
+      coexistToggleHintStandby: '未检测到 Powertools · 待生效',
+      localStatsToggleLabel: '显示本地上下文与速率',
+      localStatsToggleHint: '仅读本机对话数据，绝不上传云端',
       inline5hFmt: function (pct, est) { return '5小时余 ' + (est ? '≈' : '') + pct + '%'; },
       inlineWeeklyFmt: function (pct, est) { return '周余 ' + (est ? '≈' : '') + pct + '%'; },
       usagePairFmt: function (rem, used, est) { return '余 ' + (est ? '≈' : '') + rem + '% / 用 ' + used + '%'; },
@@ -66,7 +106,7 @@
       ctxRemaining: '剩余空间',
       ctxCacheReuse: '缓存复用上下文',
       ctxNewInput: '本步新增输入',
-      ctxWaiting: '发送一轮对话后将自动显示本地上下文明细（绝不上传）',
+      ctxWaiting: '等待首轮对话 — 发送首条消息后将自动显示本对话上下文明细（绝不上传）',
       statsTitle: '会话统计',
       turnsSteps: '轮次 / 步数',
       actualModel: '实际模型',
@@ -85,21 +125,36 @@
       modelTime: '模型用时',
       toolTime: '工具用时',
       ttft: '首 Token 延迟',
-      statsWaiting: '暂无当前会话本地速率统计（数据仅留存本机，绝不上传）',
+      statsWaiting: '等待首轮对话 — 暂无当前对话本地速率统计（仅留存本机，绝不上传）',
       driftWarn: '检测到未上报用量差额 / 疑似拼车消耗，请在网页端核对 6 席矩阵',
+      pendingVotesHeader: '待处理提额表决',
+      ownGrantTag: '我发起的申请',
+      votedApproveTag: '你已投：同意',
+      votedRejectTag: '你已投：拒绝',
+      requesterFallback: '家庭成员',
+      requesterLabel: '申请人',
+      poolRemainingFmt: function (pct) { return pct != null ? '当前余 ' + pct + '%' : '余量 --%'; },
       reqGrantTitle: '申请单窗口临时提额',
       reqGrantBucketLabel: '目标配额窗口',
+      reqGrantAmountLabel: '追加幅度',
       reqGrantPlaceholder: '说明需要干什么（端到端加密，仅家庭成员可见）',
-      reqGrantBtn: '+20% 发起表决',
+      reqGrantBtnFmt: function (pct) { return '+' + pct + '% 发起表决'; },
       hideHudBtn: '隐藏输入框读数',
+      hideHudUndoMsg: '已隐藏输入框读数（可在右侧「配额简栏」或「家庭配额控制」重新开启）',
+      hideSwitcherUndoMsg: '已隐藏侧栏账号切换入口（可在右侧「配额简栏」重新开启）',
+      undoBtn: '撤销',
       refreshBtn: '刷新',
       voteModalTitle: '家庭临时提额民主表决',
-      voteModalSub: '仅限有 Antigravity 权限的家庭成员可见，过半数同意即刻开放限额',
+      voteModalSub: '仅限有 Antigravity 权限的家庭成员可见，过半数同意即刻开放限额（按 Esc 稍后提醒）',
       voteReasonLabel: '申请用途：',
-      voteProgressFmt: function (a, r, n) { return '已同意 ' + a + ' / 需过半 ' + r + ' 票（共 ' + n + ' 位成员）'; },
+      voteProgressFmt: function (a, rej, r, n) {
+        return '赞成 ' + a + ' · 反对 ' + rej + ' · 需过半 ' + r + ' / ' + n + ' 票';
+      },
+      voteCountdownLabel: '表决剩余有效期',
       voteApprove: '同意开放',
       voteReject: '拒绝',
-      voteLater: '稍后',
+      voteSnooze10m: '10 分钟后再提醒',
+      voteMuteSession: '本次不弹窗',
       untouched: '满额未使用',
       untouchedCompact: '满额未使用',
       resetDue: '已到重置点',
@@ -126,11 +181,13 @@
       acctWinWeekly: '周限额',
       acctDualTag: 'Gemini 5小时 + 周限额',
       acctGeminiOnlyTip: '仅看 Gemini（并排双窗口）',
-      acctPrivacyTipOn: '关闭防窥隐匿',
-      acctPrivacyTipOff: '开启防窥隐匿（遮蔽姓名与邮箱）',
+      acctPrivacyTipOn: '关闭防窥隐匿（持久化）',
+      acctPrivacyTipOff: '开启防窥隐匿（遮蔽姓名、邮箱与头像）',
       acctRefreshTip: '刷新当前账号配额',
-      acctModeFamily: '家庭协同',
-      acctModeBypass: '静默直通',
+      acctPoolPersonal: '个人独享',
+      acctPoolFamily: '家庭共享',
+      acctModeFamily: '家庭共享',
+      acctModeBypass: '个人独享',
       acctModeRestricted: '受限零配额',
       acctModeLocal: '本地离线',
       acctNeedsRelogin: '需重新登录',
@@ -140,35 +197,38 @@
       acctAliasPlaceholder: '例如：主号 / 副号 / 工作号',
       acctAliasSave: '保存',
       acctAliasCancel: '取消',
-      acctFootGuide: '设置当前账号别名 / 添加账号引导',
+      acctFootGuide: '管理账号别名 / 添加账号引导',
       acctFootPreflight: '刷新安全预检',
       acctFootHide: '隐藏侧栏切换入口',
       // Switch Preflight Modal
       pfTitle: '合规切号安全预检确认',
       pfInspectTitle: '本地切号安全预检状态',
       pfZeroCredNote: '零凭据操作声明：本插件绝不提取、保存、修改或上传任何 Google OAuth 凭据，仅协助检查运行安全并引导使用官方账户菜单切换。',
-      pfTargetFamilyNote: '家庭协同账号 · 切入登录后将自动恢复端到端加密配额同步。',
-      pfTargetPersonalNote: '私人号静默直通（0 字节上传）· 切入后云同步自动物理断连，绝不采集或上传数据。',
+      pfTargetFamilyNote: '家庭共享账号 · 切入登录后将自动恢复端到端加密配额同步。',
+      pfTargetPersonalNote: '个人独享静默直通（0 字节上传）· 切入后云同步自动物理断连，绝不采集或上传数据。',
       pfCheckTop: '顶层主对话空闲',
       pfCheckChild: '子代理与 Swarm 空闲',
       pfCheckLocks: '本地会话文件锁已释放',
       pfCheckPeers: '家庭他人无重型租约',
       pfStatusChecking: '检测中…',
+      pfStatusUnknown: '未知（需手动确认）',
       pfStatusPass: '已通过',
       pfStatusRunningFmt: function (n) { return n + ' 项运行中'; },
       pfStatusLocksFmt: function (n) { return n + ' 个锁占用'; },
       pfStatusLeasesFmt: function (n) { return n + ' 个租约活跃'; },
       pfSummarySafe: '4 项安全指标全部通过，可安全通过官方账户菜单切换。',
+      pfSummaryUnknown: '未能完整验证本地运行状态（LS 离线或存储未核验），请确认无活跃任务后再切换。',
       pfSummaryBlocked: '检测到活跃任务或租约，建议等待结束后再退出当前账号。',
       pfSummaryPending: '正在读取本机实时运行状态，请稍候或点击重新检测。',
       pfStepsTitle: '官方合规切号步骤',
       pfSteps: [
         '核对上方 4 项安全预检均为「已通过」，防止中断正在进行的对话或 Swarm 子代理。',
         '点击下方「触发官方账户菜单」（或点击左下角官方设置图标），退出当前 Google 账号。',
-        '在 Antigravity 官方登录流程中登入目标账号，插件将自动更新本地只读快照（私人号 0 上传直通）。',
+        '在 Antigravity 官方登录流程中登入目标账号，插件将自动更新本地只读快照（个人号 0 上传直通）。',
       ],
       pfRecheckBtn: '重新检测',
       pfOpenMenuBtn: '触发官方账户菜单',
+      pfOpenMenuFallbackMsg: '未匹配到官方设置按钮，请手动点击窗口左下角的 Antigravity 设置/账户图标。',
       pfCancelBtn: '关闭',
       // Add Account & Alias Guide Modal
       guideTitle: '账号别名与添加账号引导',
@@ -176,45 +236,65 @@
       guideAliasUnavailable: '请先刷新生成当前账号的本地快照后，即可为其设置本地别名标签。',
       guideSavedSection: '已缓存的本地账号快照',
       guideRemoveBtn: '移出缓存',
+      guideRemoveConfirmBtn: '确认移出？',
       guideStepsTitle: '如何合规添加第二个账号',
       guideSteps: [
         '使用 Antigravity 官方账户菜单退出当前账号，并登录你想纳管的另一 Google 账号。',
         '登录完成后等待数秒或点击刷新，插件会自动在本机生成只读配额摘要（不含任何 OAuth 令牌）。',
-        '若该账号为非家庭私人号，插件自动进入静默直通模式（0 字节上传）。',
+        '若该账号为非家庭个人号，插件自动进入静默直通模式（0 字节上传）。',
       ],
       genericPool: 'Antigravity 配额池',
       thirdPartyPrefix: '第三方模型 ',
-      win5hFull: '（5小时限额）',
-      winWeeklyFull: '（周限额，7天滚动）',
+      win5hFull: ' · 5小时限额',
+      winWeeklyFull: ' · 周限额（7天滚动）',
       win5hShort: ' 5小时',
       winWeeklyShort: ' 周限额',
       bucketsFull: {
-        'gemini-5h': 'Gemini 模型（5小时限额）',
-        'gemini-weekly': 'Gemini 模型（周限额，7天滚动）',
-        '3p-5h': 'Claude / GPT 第三方模型（5小时限额）',
-        '3p-weekly': 'Claude / GPT 第三方模型（周限额，7天滚动）',
-        'argon-5h': '前沿实验模型（5小时限额）',
-        'argon-weekly': '前沿实验模型（周限额，7天滚动）',
+        'gemini-5h': 'Gemini 模型 · 5小时限额',
+        'gemini-weekly': 'Gemini 模型 · 周限额（7天滚动）',
+        '3p-5h': 'Claude / GPT 第三方模型 · 5小时限额',
+        '3p-weekly': 'Claude / GPT 第三方模型 · 周限额（7天滚动）',
+        'argon-5h': '前沿实验模型 · 5小时限额',
+        'argon-weekly': '前沿实验模型 · 周限额（7天滚动）',
       },
       bucketsShort: {
         'gemini-5h': 'Gemini 5小时',
         'gemini-weekly': 'Gemini 周限额',
         '3p-5h': 'Claude/GPT 5小时',
         '3p-weekly': 'Claude/GPT 周限额',
-        'argon-5h': '前沿模型 5小时',
-        'argon-weekly': '前沿模型 周限额',
+        'argon-5h': '实验模型 5小时',
+        'argon-weekly': '实验模型 周限额',
       },
     },
     en: {
       quotaTitle: 'Antigravity Family Quota',
-      quotaSub: 'Excludes Flow credits / No auto-downgrade',
+      quotaSub: 'Excludes Flow credits / Never auto-downgrades',
       localOnlyBadge: 'Local-Only · Never Uploaded',
       noData: 'Standby',
-      bypass: 'Bypass',
+      bypass: 'Personal',
       locked: 'Locked',
+      hardLockReady: 'Hard-Lock Armed',
+      hardLockActive: 'Hard-Lock Active',
       currentModelTag: 'Active model',
+      bindingTag: 'Binding',
+      etaFmt: function (m) { return 'ETA ~' + Math.round(m) + 'm'; },
+      swarmReadyGreen: '/swarm Ready · Clear to run',
+      swarmReadyAmber: '/swarm Caution · Pace concurrency',
+      swarmReadyRed: '/swarm Defer · Low quota or busy',
+      peerLeaseBannerFmt: function (n) { return n + ' peer 180s heavy lease(s) active — stagger recommended'; },
+      peerLeaseHudTipFmt: function (n) { return n + ' peer lease(s)'; },
+      remindReset: 'Notify reset',
+      remindResetOn: 'Reset armed',
+      remindLease: 'Notify free',
+      remindLeaseOn: 'Free armed',
+      copyCardBtn: 'Copy Zero-PII Card',
+      copyCardOk: 'Zero-PII status card copied to clipboard',
+      copyCardFail: 'Clipboard unavailable — copy blocked by host',
       coexistToggleLabel: 'Powertools Compact Mode',
-      coexistToggleHint: 'Hide duplicate context & speed',
+      coexistToggleHintActive: 'Powertools detected · hides duplicate context & speed',
+      coexistToggleHintStandby: 'Powertools not detected · standby',
+      localStatsToggleLabel: 'Show Local Context & Speed',
+      localStatsToggleHint: 'Strictly local session data, never uploaded',
       inline5hFmt: function (pct, est) { return '5h ' + (est ? '≈' : '') + pct + '%'; },
       inlineWeeklyFmt: function (pct, est) { return '7d ' + (est ? '≈' : '') + pct + '%'; },
       usagePairFmt: function (rem, used, est) { return (est ? '≈' : '') + rem + '% left / ' + used + '% used'; },
@@ -223,7 +303,7 @@
       ctxRemaining: 'Remaining',
       ctxCacheReuse: 'Cache Reused Context',
       ctxNewInput: 'New Input This Step',
-      ctxWaiting: 'Local context breakdown appears after a turn (never uploaded)',
+      ctxWaiting: 'Waiting for first turn — context breakdown appears after your first message (never uploaded)',
       statsTitle: 'Session Stats',
       turnsSteps: 'Turns / Steps',
       actualModel: 'Actual Model',
@@ -242,21 +322,36 @@
       modelTime: 'Model Time',
       toolTime: 'Tool Time',
       ttft: 'TTFT Latency',
-      statsWaiting: 'No local session telemetry yet (stays strictly on-device)',
+      statsWaiting: 'Waiting for first turn — no local speed stats for this conversation yet',
       driftWarn: 'Unattributed pool drop detected — inspect the 6-seat matrix on Web',
+      pendingVotesHeader: 'Pending Override Votes',
+      ownGrantTag: 'Your Request',
+      votedApproveTag: 'You voted: Approve',
+      votedRejectTag: 'You voted: Reject',
+      requesterFallback: 'Family Member',
+      requesterLabel: 'Requester',
+      poolRemainingFmt: function (pct) { return pct != null ? pct + '% left' : '--% left'; },
       reqGrantTitle: 'Request Window Temp Override',
       reqGrantBucketLabel: 'Target quota window',
+      reqGrantAmountLabel: 'Extra amount',
       reqGrantPlaceholder: 'What is this for? (E2EE, authorized members only)',
-      reqGrantBtn: '+20% Request Vote',
+      reqGrantBtnFmt: function (pct) { return '+' + pct + '% Request Vote'; },
       hideHudBtn: 'Hide Input HUD',
+      hideHudUndoMsg: 'Input HUD hidden (re-enable anytime in "Quota Mini" or "Family Quota Control")',
+      hideSwitcherUndoMsg: 'Sidebar switcher hidden (re-enable anytime in "Quota Mini")',
+      undoBtn: 'Undo',
       refreshBtn: 'Refresh',
       voteModalTitle: 'Family Temp Quota Majority Vote',
-      voteModalSub: 'Visible to authorized members only; majority approval opens the ceiling immediately',
+      voteModalSub: 'Visible to authorized members only; majority approval opens the ceiling immediately (Esc snoozes 10m)',
       voteReasonLabel: 'Purpose: ',
-      voteProgressFmt: function (a, r, n) { return a + ' approved / ' + r + ' needed (' + n + ' authorized)'; },
+      voteProgressFmt: function (a, rej, r, n) {
+        return a + ' approve · ' + rej + ' reject · ' + r + ' of ' + n + ' required';
+      },
+      voteCountdownLabel: 'Vote expires in',
       voteApprove: 'Approve',
       voteReject: 'Reject',
-      voteLater: 'Later',
+      voteSnooze10m: 'Snooze 10m',
+      voteMuteSession: 'Mute Session',
       untouched: 'Untouched (full)',
       untouchedCompact: 'Full (untouched)',
       resetDue: 'Reset due',
@@ -283,11 +378,13 @@
       acctWinWeekly: 'Weekly',
       acctDualTag: 'Gemini 5h + Weekly',
       acctGeminiOnlyTip: 'Gemini only (5h + Weekly side-by-side)',
-      acctPrivacyTipOn: 'Disable privacy masking',
-      acctPrivacyTipOff: 'Mask names & emails',
+      acctPrivacyTipOn: 'Disable privacy masking (saved)',
+      acctPrivacyTipOff: 'Mask names, emails & avatars (saved)',
       acctRefreshTip: 'Refresh current account quota',
-      acctModeFamily: 'Family Sync',
-      acctModeBypass: 'Silent Bypass',
+      acctPoolPersonal: 'Personal',
+      acctPoolFamily: 'Family Pool',
+      acctModeFamily: 'Family Pool',
+      acctModeBypass: 'Personal',
       acctModeRestricted: 'Restricted',
       acctModeLocal: 'Local Offline',
       acctNeedsRelogin: 'Re-login',
@@ -297,25 +394,27 @@
       acctAliasPlaceholder: 'e.g. Primary / Backup / Work',
       acctAliasSave: 'Save',
       acctAliasCancel: 'Cancel',
-      acctFootGuide: 'Set Alias / Add Account Guide',
+      acctFootGuide: 'Manage Aliases / Add Account Guide',
       acctFootPreflight: 'Refresh Switch Preflight',
       acctFootHide: 'Hide Sidebar Switcher',
       // Switch Preflight Modal
       pfTitle: 'Compliant Switch Safety Preflight',
       pfInspectTitle: 'Local Switch Safety Preflight',
       pfZeroCredNote: 'Zero-credential guarantee: this plugin never reads, stores, alters, or uploads Google OAuth credentials. Switching uses Antigravity official Sign-Out / Sign-In only.',
-      pfTargetFamilyNote: 'Family account · E2EE quota sync resumes automatically after official sign-in.',
+      pfTargetFamilyNote: 'Family shared pool · E2EE quota sync resumes automatically after official sign-in.',
       pfTargetPersonalNote: 'Personal silent bypass (0 bytes uploaded) · Cloud sync stays physically disconnected.',
       pfCheckTop: 'Top-level conversations idle',
       pfCheckChild: 'Subagents & Swarm idle',
       pfCheckLocks: 'Local session file locks clear',
       pfCheckPeers: 'No active peer heavy leases',
       pfStatusChecking: 'Checking...',
+      pfStatusUnknown: 'Unknown (verify)',
       pfStatusPass: 'Clear',
       pfStatusRunningFmt: function (n) { return n + ' running'; },
       pfStatusLocksFmt: function (n) { return n + ' locked'; },
       pfStatusLeasesFmt: function (n) { return n + ' active'; },
       pfSummarySafe: 'All 4 safety checks passed. Safe to switch via the official account menu.',
+      pfSummaryUnknown: 'Unable to fully verify local execution state (LS offline or storage unverified). Confirm no turns are active before signing out.',
       pfSummaryBlocked: 'Active local runs or peer leases detected. Wait until clear before signing out.',
       pfSummaryPending: 'Reading live local execution state. Wait a moment or click Re-check.',
       pfStepsTitle: 'Official Switch Steps',
@@ -326,6 +425,7 @@
       ],
       pfRecheckBtn: 'Re-check',
       pfOpenMenuBtn: 'Open Official Account Menu',
+      pfOpenMenuFallbackMsg: 'Could not locate the settings button automatically — please click the bottom-left Antigravity Settings / Account icon manually.',
       pfCancelBtn: 'Close',
       // Add Account & Alias Guide Modal
       guideTitle: 'Account Alias & Add Guide',
@@ -333,6 +433,7 @@
       guideAliasUnavailable: 'Refresh once to cache the active account snapshot before setting a local alias.',
       guideSavedSection: 'Cached Local Account Snapshots',
       guideRemoveBtn: 'Remove',
+      guideRemoveConfirmBtn: 'Confirm?',
       guideStepsTitle: 'How to Add Another Account Safely',
       guideSteps: [
         'Sign out via Antigravity official account menu and sign in with another Google account.',
@@ -341,8 +442,8 @@
       ],
       genericPool: 'Antigravity Quota Pool',
       thirdPartyPrefix: 'Third-Party ',
-      win5hFull: ' (5-Hour Limit)',
-      winWeeklyFull: ' (Weekly Limit, 7d)',
+      win5hFull: ' · 5-Hour Limit',
+      winWeeklyFull: ' · Weekly Limit (7d Rolling)',
       win5hShort: ' 5h',
       winWeeklyShort: ' Weekly',
       bucketsFull: {
@@ -350,16 +451,16 @@
         'gemini-weekly': 'Gemini · Weekly Limit (7d Rolling)',
         '3p-5h': 'Claude / GPT · 5-Hour Limit',
         '3p-weekly': 'Claude / GPT · Weekly Limit (7d Rolling)',
-        'argon-5h': 'Frontier Lab · 5-Hour Limit',
-        'argon-weekly': 'Frontier Lab · Weekly Limit (7d Rolling)',
+        'argon-5h': 'Frontier Experimental · 5-Hour Limit',
+        'argon-weekly': 'Frontier Experimental · Weekly Limit (7d Rolling)',
       },
       bucketsShort: {
         'gemini-5h': 'Gemini 5h',
         'gemini-weekly': 'Gemini Weekly',
         '3p-5h': 'Claude/GPT 5h',
         '3p-weekly': 'Claude/GPT Weekly',
-        'argon-5h': 'Frontier 5h',
-        'argon-weekly': 'Frontier Weekly',
+        'argon-5h': 'Experimental 5h',
+        'argon-weekly': 'Experimental Weekly',
       },
     },
   };
@@ -372,6 +473,7 @@
       composerCoexistCompact: true,
       sidebarAccountSwitcherEnabled: true,
       votePopupEnabled: true,
+      privacyBlurEnabled: false,
     },
     summary: null,
     localTelemetry: null,
@@ -379,6 +481,8 @@
     switchPreflight: null,
     pendingGrants: [],
     reconciliation: [],
+    reminders: [],
+    dndUntilMs: null,
   };
 
   var activePopover = null; // 'quota' | 'context' | 'stats' | 'account' | null
@@ -386,19 +490,27 @@
   var activeTriggerKey = '';
   var activeConversationId = '';
   var activeModelBucketId = '';
+  var activeCardOtherPluginPresent = false;
   var activeModal = null; // { kind: 'switch', profile: obj | null } | { kind: 'add-guide' } | null
+  var previousFocusEl = null;
   var acctWinMode = '5h'; // '5h' | 'weekly'
   var acctGeminiOnly = false;
   var acctPrivacyMode = false;
   var acctRefreshing = false;
   var quotaRefreshing = false;
   var editingAliasKey = null;
+  var pendingRemoveConfirmKey = null;
   var draftGrantBucket = '';
+  var draftGrantExtraPct = 20;
   var draftGrantReason = '';
-  var dismissedGrantIds = Object.create(null);
+  // Split snooze vs session mute (`U03`) — NEVER removes pending vote red badge!
+  var snoozedGrantUntilMs = Object.create(null);
+  var mutedSessionGrantIds = Object.create(null);
+  var hostTheme = 'dark';
   var observer = null;
   var syncScheduled = false;
-  var spinTimers = [];
+  var refreshFallbackTimers = [];
+  var toastTimer = null;
   var disposed = false;
 
   function sendToHost(payload) {
@@ -415,6 +527,56 @@
     return COPY[state.locale === 'en' ? 'en' : 'zh-CN'];
   }
 
+  function parseCssColorRgb(str) {
+    if (typeof str !== 'string') return null;
+    var m = str.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m) return null;
+    var a = m[4] !== undefined ? Number(m[4]) : 1;
+    if (!isFinite(a) || a < 0.12) return null;
+    return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  }
+
+  /**
+   * Detects the actual Antigravity host theme (`U13`) by sampling computed background luminance
+   * and host theme classes/attributes, with fallback to `prefers-color-scheme`.
+   */
+  function detectHostTheme() {
+    try {
+      var nodes = [document.body, document.documentElement];
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (!n) continue;
+        var bg = parseCssColorRgb(getComputedStyle(n).backgroundColor);
+        if (bg) {
+          var lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+          return lum >= 140 ? 'light' : 'dark';
+        }
+      }
+      var cls = ((document.body && document.body.className) || '') + ' ' + ((document.documentElement && document.documentElement.className) || '');
+      var attr =
+        ((document.documentElement && document.documentElement.getAttribute('data-theme')) || '') +
+        ' ' +
+        ((document.body && document.body.getAttribute('data-theme')) || '');
+      var combined = (cls + ' ' + attr).toLowerCase();
+      if (combined.indexOf('vscode-light') !== -1 || /\blight\b/.test(combined)) return 'light';
+      if (combined.indexOf('vscode-dark') !== -1 || /\bdark\b/.test(combined)) return 'dark';
+    } catch (_) {
+      // Fall through to media query
+    }
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+        return 'light';
+      }
+    } catch (_) {}
+    return 'dark';
+  }
+
+  function applyThemeAttr(node) {
+    if (node && node.setAttribute) {
+      node.setAttribute(THEME_ATTR, hostTheme);
+    }
+  }
+
   function isFlowBucket(bucketId) {
     return String(bucketId || '').toLowerCase().indexOf('flow') !== -1;
   }
@@ -423,6 +585,14 @@
     var w = String(windowHint || '').toLowerCase();
     var id = String(bucketId || '').toLowerCase();
     return w === 'weekly' || w === '7d' || id.indexOf('weekly') !== -1 || /-7d$/.test(id);
+  }
+
+  function bucketAbbrev(bucketId) {
+    var low = String(bucketId || '').trim().toLowerCase();
+    if (low.indexOf('argon') !== -1) return 'A';
+    if (low.indexOf('gemini') !== -1) return 'G';
+    if (low.indexOf('3p') === 0 || low.indexOf('claude') !== -1 || low.indexOf('gpt') !== -1) return 'C';
+    return 'Q';
   }
 
   function formatBucketTitle(bucketId, variant) {
@@ -449,8 +619,9 @@
     return Math.max(0, Math.min(100, Math.round(n)));
   }
 
-  function tierForRemainingPct(remainingPct, locked) {
-    if (locked) return TIERS[0];
+  // Unified 6-tier classifier (`U14`): `<=1%` stays `L5` unless `hardLocked === true || remainingPct <= 0`
+  function tierForRemainingPct(remainingPct, hardLocked) {
+    if (hardLocked) return TIERS[0];
     var used = Math.max(0, Math.min(100, 100 - (typeof remainingPct === 'number' ? remainingPct : 100)));
     for (var i = 0; i < TIERS.length; i++) {
       if (used >= TIERS[i].minUsed) return TIERS[i];
@@ -523,15 +694,15 @@
   }
 
   function formatRelativeSync(syncedAtMs) {
-    if (typeof syncedAtMs !== 'number' || !isFinite(syncedAtMs) || syncedAtMs <= 0) return '';
+    if (typeof syncedAtMs !== 'number' || !isFinite(syncedAtMs) || syncedAtMs <= 0) return { text: '', stale: false };
     var t = getCopy();
     var diffSec = Math.max(0, Math.floor((Date.now() - syncedAtMs) / 1000));
-    if (diffSec < 60) return t.relJustNow;
+    if (diffSec < 60) return { text: t.relJustNow, stale: false };
     var diffMin = Math.floor(diffSec / 60);
-    if (diffMin < 60) return t.relMinAgo(diffMin);
+    if (diffMin < 60) return { text: t.relMinAgo(diffMin), stale: diffMin >= 10 };
     var diffHr = Math.floor(diffMin / 60);
-    if (diffHr < 24) return t.relHourAgo(diffHr);
-    return t.relDayAgo(Math.floor(diffHr / 24));
+    if (diffHr < 24) return { text: t.relHourAgo(diffHr), stale: true };
+    return { text: t.relDayAgo(Math.floor(diffHr / 24)), stale: true };
   }
 
   function fmtTokens(n) {
@@ -567,7 +738,9 @@
     return raw.charAt(0) + '***' + raw.slice(at);
   }
 
+  // `U27`: Mask avatar initial as `•` when privacy blur is enabled!
   function avatarInitial(name, email) {
+    if (acctPrivacyMode) return '•';
     var src = String(name || email || 'A').trim();
     var chars = Array.from(src);
     return (chars[0] || 'A').toUpperCase();
@@ -630,7 +803,6 @@
   function iconSparkle(size) {
     return makeIcon([{ d: 'M8 1.8 L9.5 6.5 L14.2 8 L9.5 9.5 L8 14.2 L6.5 9.5 L1.8 8 L6.5 6.5 Z' }], size || 14);
   }
-
   function iconEye(off, size) {
     var items = [
       { d: 'M1.5 8 C3.1 4.9 5.4 3.5 8 3.5 C10.6 3.5 12.9 4.9 14.5 8 C12.9 11.1 10.6 12.5 8 12.5 C5.4 12.5 3.1 11.1 1.5 8 Z' },
@@ -639,50 +811,27 @@
     if (off) items.push({ d: 'M2.2 13.8 L13.8 2.2' });
     return makeIcon(items, size || 14);
   }
-
   function iconRefresh(size) {
-    return makeIcon([
-      { d: 'M13.5 8 A5.5 5.5 0 1 1 11.9 4.1' },
-      { d: 'M12.2 1.9 V4.5 H9.6' },
-    ], size || 14);
+    return makeIcon([{ d: 'M13.5 8 A5.5 5.5 0 1 1 11.9 4.1' }, { d: 'M12.2 1.9 V4.5 H9.6' }], size || 14);
   }
-
   function iconChevronVertical(size) {
-    return makeIcon([
-      { d: 'M5.2 6.2 L8 3.4 L10.8 6.2' },
-      { d: 'M5.2 9.8 L8 12.6 L10.8 9.8' },
-    ], size || 14);
+    return makeIcon([{ d: 'M5.2 6.2 L8 3.4 L10.8 6.2' }, { d: 'M5.2 9.8 L8 12.6 L10.8 9.8' }], size || 14);
   }
-
   function iconCheckCircle(size) {
-    return makeIcon([
-      { tag: 'circle', cx: 8, cy: 8, r: 6 },
-      { d: 'M5.4 8.2 L7.2 10 L10.8 6.2' },
-    ], size || 15);
+    return makeIcon([{ tag: 'circle', cx: 8, cy: 8, r: 6 }, { d: 'M5.4 8.2 L7.2 10 L10.8 6.2' }], size || 15);
   }
-
   function iconAlertTriangle(size) {
-    return makeIcon([
-      { d: 'M8 2.2 L14.2 13.2 H1.8 Z' },
-      { d: 'M8 6.2 V9.4' },
-      { d: 'M8 11.4 H8.01' },
-    ], size || 14);
+    return makeIcon([{ d: 'M8 2.2 L14.2 13.2 H1.8 Z' }, { d: 'M8 6.2 V9.4' }, { d: 'M8 11.4 H8.01' }], size || 14);
   }
-
   function iconShieldCheck(size) {
     return makeIcon([
       { d: 'M8 1.8 L13.2 3.9 V7.9 C13.2 11.1 11 13.3 8 14.4 C5 13.3 2.8 11.1 2.8 7.9 V3.9 Z' },
       { d: 'M5.7 8.1 L7.3 9.7 L10.5 6.4' },
     ], size || 16);
   }
-
   function iconEdit(size) {
-    return makeIcon([
-      { d: 'M10.8 2.8 L13.2 5.2 L5.4 13 H3 V10.6 Z' },
-      { d: 'M9.2 4.4 L11.6 6.8' },
-    ], size || 13);
+    return makeIcon([{ d: 'M10.8 2.8 L13.2 5.2 L5.4 13 H3 V10.6 Z' }, { d: 'M9.2 4.4 L11.6 6.8' }], size || 13);
   }
-
   function iconUserPlus(size) {
     return makeIcon([
       { tag: 'circle', cx: 6.2, cy: 5.2, r: 2.5 },
@@ -691,30 +840,24 @@
       { d: 'M10.4 7.5 H14.6' },
     ], size || 14);
   }
-
-  function iconEyeHide(size) {
-    return iconEye(true, size || 14);
-  }
-
-  function iconClose(size) {
-    return makeIcon([
-      { d: 'M4 4 L12 12' },
-      { d: 'M12 4 L4 12' },
-    ], size || 14);
-  }
-
-  function iconClock(size) {
-    return makeIcon([
-      { tag: 'circle', cx: 8, cy: 8, r: 5.8 },
-      { d: 'M8 4.8 V8.2 L10.3 9.6' },
-    ], size || 12);
-  }
-
+  function iconEyeHide(size) { return iconEye(true, size || 14); }
+  function iconClose(size) { return makeIcon([{ d: 'M4 4 L12 12' }, { d: 'M12 4 L4 12' }], size || 14); }
+  function iconClock(size) { return makeIcon([{ tag: 'circle', cx: 8, cy: 8, r: 5.8 }, { d: 'M8 4.8 V8.2 L10.3 9.6' }], size || 12); }
   function iconTrash(size) {
+    return makeIcon([{ d: 'M2.8 4.5 H13.2' }, { d: 'M6 4.5 V2.8 H10 V4.5' }, { d: 'M4.5 4.5 L5.1 13.2 H10.9 L11.5 4.5' }], size || 13);
+  }
+  function iconBell(active, size) {
+    var items = [
+      { d: 'M4.2 7 A3.8 3.8 0 0 1 11.8 7 C11.8 9.8 12.8 10.8 13.4 11.5 H2.6 C3.2 10.8 4.2 9.8 4.2 7 Z' },
+      { d: 'M6.6 13.2 A1.5 1.5 0 0 0 9.4 13.2' },
+    ];
+    if (active) items.push({ tag: 'circle', cx: 12.2, cy: 3.4, r: 1.6, fill: 'currentColor', stroke: 'none' });
+    return makeIcon(items, size || 13);
+  }
+  function iconCopy(size) {
     return makeIcon([
-      { d: 'M2.8 4.5 H13.2' },
-      { d: 'M6 4.5 V2.8 H10 V4.5' },
-      { d: 'M4.5 4.5 L5.1 13.2 H10.9 L11.5 4.5' },
+      { tag: 'rect', x: 5.2, y: 5.2, width: 8, height: 8.6, rx: 1.4 },
+      { d: 'M3.2 10.8 H2.8 C2.2 10.8 1.8 10.4 1.8 9.8 V3.2 C1.8 2.6 2.2 2.2 2.8 2.2 H9.4 C10 2.2 10.4 2.6 10.4 3.2 V3.6' },
     ], size || 13);
   }
 
@@ -779,13 +922,107 @@
     return d;
   }
 
-  function scheduleSpinReset(fn) {
+  function scheduleRefreshFallback(fn) {
     var id = setTimeout(function () {
-      var idx = spinTimers.indexOf(id);
-      if (idx !== -1) spinTimers.splice(idx, 1);
+      var idx = refreshFallbackTimers.indexOf(id);
+      if (idx !== -1) refreshFallbackTimers.splice(idx, 1);
       if (!disposed) fn();
-    }, 620);
-    spinTimers.push(id);
+    }, 15000);
+    refreshFallbackTimers.push(id);
+  }
+
+  function clearRefreshFallbackTimers() {
+    for (var i = 0; i < refreshFallbackTimers.length; i++) {
+      clearTimeout(refreshFallbackTimers[i]);
+    }
+    refreshFallbackTimers = [];
+  }
+
+  function copyTextSafe(text) {
+    return new Promise(function (resolveCopy) {
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard
+            .writeText(text)
+            .then(function () { resolveCopy(true); })
+            .catch(function () {
+              resolveCopy(copyViaTextareaFallback(text));
+            });
+          return;
+        }
+      } catch (_) {}
+      resolveCopy(copyViaTextareaFallback(text));
+    });
+  }
+
+  function copyViaTextareaFallback(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Shows a non-intrusive floating Toast (`U16` undo hide, `U17` real action feedback, `U28` copy status).
+   */
+  function showToast(opts) {
+    if (disposed) return;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    var old = document.querySelector('[data-agyfc-root="toast"]');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+
+    var toast = el('div', 'agyfc-toast' + (opts && opts.tone === 'error' ? ' is-error' : opts && opts.tone === 'warn' ? ' is-warn' : ''));
+    toast.setAttribute(EXT_ATTR, EXT_VAL);
+    toast.setAttribute(ROOT_ATTR, 'toast');
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('translate', 'no');
+    applyThemeAttr(toast);
+
+    var msgSpan = el('span', 'agyfc-toast-msg', (opts && opts.message) || '');
+    toast.appendChild(msgSpan);
+
+    if (opts && opts.actionLabel && typeof opts.onAction === 'function') {
+      var actBtn = el('button', 'agyfc-btn agyfc-btn-primary agyfc-btn-sm', opts.actionLabel);
+      actBtn.type = 'button';
+      actBtn.addEventListener('click', function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+        if (toastTimer) {
+          clearTimeout(toastTimer);
+          toastTimer = null;
+        }
+        opts.onAction();
+      });
+      toast.appendChild(actBtn);
+    }
+
+    var closeX = el('button', 'agyfc-icon-btn');
+    closeX.type = 'button';
+    closeX.appendChild(iconClose(12));
+    closeX.addEventListener('click', function () {
+      if (toast.parentNode) toast.parentNode.removeChild(toast);
+    });
+    toast.appendChild(closeX);
+
+    document.body.appendChild(toast);
+    var dur = (opts && opts.durationMs) || 4500;
+    toastTimer = setTimeout(function () {
+      toastTimer = null;
+      if (toast.parentNode) toast.parentNode.removeChild(toast);
+    }, dur);
   }
 
   function ensureStyle(rootNode) {
@@ -794,7 +1031,7 @@
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = [
-      ':root{',
+      ':root,[data-agyfc-theme="dark"]{',
       '  --agyfc-ground:#0C0E12;',
       '  --agyfc-surface:#13161C;',
       '  --agyfc-elevated:#1A1E26;',
@@ -819,9 +1056,9 @@
       '  --agyfc-card-hover:#151A23;',
       '  --agyfc-shadow:0 18px 44px rgba(0,0,0,0.62);',
       '  --agyfc-backdrop:rgba(6,8,11,0.62);',
-      '  --agyfc-font:"PingFang SC","Microsoft YaHei UI","Inter","Segoe UI",system-ui,-apple-system,sans-serif;',
+      '  --agyfc-font:"Microsoft YaHei UI","PingFang SC","Inter","Segoe UI",system-ui,-apple-system,sans-serif;',
       '}',
-      '@media (prefers-color-scheme: light){:root{',
+      '[data-agyfc-theme="light"]{',
       '  --agyfc-ground:#F2F4F7;',
       '  --agyfc-surface:#FFFFFF;',
       '  --agyfc-elevated:#E9EDF3;',
@@ -846,74 +1083,98 @@
       '  --agyfc-card-hover:#EEF2F6;',
       '  --agyfc-shadow:0 16px 38px rgba(15,23,42,0.18);',
       '  --agyfc-backdrop:rgba(15,23,42,0.38);',
-      '}}',
+      '}',
       '@keyframes agyfcSpin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}',
       '.agyfc-ico{display:inline-block;flex-shrink:0;vertical-align:middle;}',
-      '.agyfc-is-spinning .agyfc-ico{animation:agyfcSpin 0.58s cubic-bezier(0.22,1,0.36,1);}',
-      /* Inline borderless native composer toolbar readout */
+      '.agyfc-is-spinning .agyfc-ico{animation:agyfcSpin 0.8s linear infinite;}',
       '.agyfc-hud-bar{display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap;flex-shrink:0;margin-left:4px;vertical-align:middle;font-family:var(--agyfc-font);font-size:12px;line-height:1;user-select:none;z-index:10;}',
-      '.agyfc-inline-btn{appearance:none;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 7px;margin:0;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-inline-ink);font-family:var(--agyfc-font);font-size:12px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,color 130ms ease;}',
+      '.agyfc-inline-btn{appearance:none;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;margin:0;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-inline-ink);font-family:var(--agyfc-font);font-size:12px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,color 130ms ease;}',
       '.agyfc-inline-btn:hover{background:var(--agyfc-inline-hover);}',
       '.agyfc-inline-btn[aria-expanded="true"]{background:var(--agyfc-inline-active);border-color:var(--agyfc-border);}',
       '.agyfc-inline-btn:focus-visible,.agyfc-icon-btn:focus-visible,.agyfc-btn:focus-visible,.agyfc-acct-trigger:focus-visible,.agyfc-acct-card:focus-visible,.agyfc-acct-foot-btn:focus-visible{outline:2px solid var(--agyfc-accent);outline-offset:1px;}',
       '.agyfc-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block;}',
       '.agyfc-speed-btn{color:var(--agyfc-inline-speed);}',
       '.agyfc-speed-val{font-weight:600;font-variant-numeric:tabular-nums;}',
-      '.agyfc-vote-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#BE123C;color:#FFF1F2;font-size:12px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;}',
+      '.agyfc-vote-badge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#BE123C;color:#FFF1F2;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;}',
+      '.agyfc-lease-pill{display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background:rgba(249,115,22,0.18);border:1px solid rgba(249,115,22,0.46);color:#F97316;font-size:11px;font-weight:600;line-height:1;}',
+      /* Floating toast */
+      '.agyfc-toast{position:fixed;right:18px;bottom:20px;z-index:2147483600;max-width:440px;padding:9px 12px;border-radius:9px;border:1px solid var(--agyfc-accent-border);background:var(--agyfc-surface);color:var(--agyfc-ink);box-shadow:var(--agyfc-shadow);font-family:var(--agyfc-font);font-size:12.5px;line-height:1.4;display:flex;align-items:center;gap:9px;}',
+      '.agyfc-toast.is-error{border-color:rgba(239,68,68,0.52);}',
+      '.agyfc-toast.is-warn{border-color:rgba(249,115,22,0.52);}',
+      '.agyfc-toast-msg{flex:1 1 auto;min-width:0;word-break:break-word;}',
       /* Popover shell */
-      '.agyfc-popover{position:fixed;z-index:2147483000;box-sizing:border-box;width:420px;max-width:calc(100vw - 20px);max-height:calc(100vh - 28px);overflow:hidden;background:var(--agyfc-surface);color:var(--agyfc-ink);border:1px solid var(--agyfc-border-strong);border-radius:12px;box-shadow:var(--agyfc-shadow),var(--agyfc-inset);font-family:var(--agyfc-font);font-size:12.5px;line-height:1.45;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;}',
+      '.agyfc-popover{position:fixed;z-index:2147483000;box-sizing:border-box;width:436px;max-width:calc(100vw - 20px);max-height:calc(100vh - 28px);overflow:hidden;background:var(--agyfc-surface);color:var(--agyfc-ink);border:1px solid var(--agyfc-border-strong);border-radius:12px;box-shadow:var(--agyfc-shadow),var(--agyfc-inset);font-family:var(--agyfc-font);font-size:12.5px;line-height:1.45;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;}',
       '.agyfc-popover *{box-sizing:border-box;}',
       '.agyfc-pop-head{flex-shrink:0;padding:10px 14px;border-bottom:1px solid var(--agyfc-border);display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}',
       '.agyfc-pop-title-col{display:flex;flex-direction:column;gap:2px;min-width:0;}',
       '.agyfc-pop-title{font-size:13.5px;font-weight:600;color:var(--agyfc-ink);letter-spacing:-0.015em;}',
-      '.agyfc-pop-sub{font-size:12px;color:var(--agyfc-ink-meta);}',
+      '.agyfc-pop-sub{font-size:11.5px;color:var(--agyfc-ink-meta);display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
+      '.agyfc-stale{color:#F97316;font-weight:600;}',
       '.agyfc-pop-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px 14px;display:flex;flex-direction:column;gap:7px;}',
-      '.agyfc-pop-foot{flex-shrink:0;padding:8px 14px;border-top:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
-      '.agyfc-chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 7px;border-radius:4px;border:1px solid var(--agyfc-border);background:var(--agyfc-well);color:var(--agyfc-ink-2);font-size:12px;font-weight:500;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;}',
+      '.agyfc-pop-foot{flex-shrink:0;padding:8px 14px;border-top:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}',
+      '.agyfc-chip{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:1px 7px;border-radius:4px;border:1px solid var(--agyfc-border);background:var(--agyfc-well);color:var(--agyfc-ink-2);font-size:11.5px;font-weight:600;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;}',
       '.agyfc-chip-teal{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
-      '.agyfc-chip-warn{border-color:rgba(249,115,22,0.4);background:rgba(249,115,22,0.12);color:#F97316;}',
-      '.agyfc-tag-sm{display:inline-flex;align-items:center;height:19px;padding:0 5px;border-radius:3px;border:1px solid var(--agyfc-border);background:var(--agyfc-elevated);color:var(--agyfc-ink-2);font-size:12px;font-weight:500;line-height:1;white-space:nowrap;flex-shrink:0;}',
+      '.agyfc-chip-green{border-color:rgba(16,185,129,0.42);background:rgba(16,185,129,0.12);color:#10B981;}',
+      '.agyfc-chip-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.12);color:#F97316;}',
+      '.agyfc-chip-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.12);color:#EF4444;}',
+      '.agyfc-tag-sm{display:inline-flex;align-items:center;min-height:20px;padding:1px 6px;border-radius:4px;border:1px solid var(--agyfc-border);background:var(--agyfc-elevated);color:var(--agyfc-ink-2);font-size:11.5px;font-weight:500;line-height:1.1;white-space:nowrap;flex-shrink:0;}',
       '.agyfc-tag-teal{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
+      '.agyfc-tag-green{border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.12);color:#10B981;}',
       '.agyfc-tag-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.13);color:#F97316;}',
+      '.agyfc-tag-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.13);color:#EF4444;}',
+      /* Pending vote inline card inside quota popover */
+      '.agyfc-vote-card{padding:8px 10px;border-radius:7px;background:rgba(190,18,60,0.09);border:1px solid rgba(239,68,68,0.38);display:flex;flex-direction:column;gap:5px;}',
+      '.agyfc-vote-card-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:600;}',
+      '.agyfc-vote-card-meta{font-size:11.5px;color:var(--agyfc-ink-2);}',
+      '.agyfc-vote-card-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;}',
       /* Machined bucket card & 16-segment precision tick bar */
-      '.agyfc-bucket-card{background:var(--agyfc-well);border:1px solid var(--agyfc-border);border-radius:7px;padding:7px 10px;display:flex;flex-direction:column;gap:5px;}',
+      '.agyfc-bucket-card{background:var(--agyfc-well);border:1px solid var(--agyfc-border);border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;gap:5px;}',
       '.agyfc-bucket-card.is-followed{border-color:var(--agyfc-accent-border);}',
-      '.agyfc-bucket-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;}',
-      '.agyfc-bucket-title-wrap{display:flex;align-items:center;gap:6px;min-width:0;flex:1;}',
+      '.agyfc-bucket-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;}',
+      '.agyfc-bucket-title-wrap{display:flex;align-items:center;gap:5px;min-width:0;flex:1;flex-wrap:wrap;}',
       '.agyfc-bucket-name{font-size:12.5px;font-weight:600;color:var(--agyfc-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
+      '.agyfc-bucket-right{display:flex;align-items:center;gap:5px;flex-shrink:0;}',
       '.agyfc-tick-track{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2.5px;padding:2.5px;border-radius:4px;background:var(--agyfc-surface);border:1px solid var(--agyfc-border);}',
       '.agyfc-tick-seg{height:7px;border-radius:1.5px;background:var(--agyfc-tick-off);transition:background 140ms ease;}',
-      '.agyfc-bucket-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-variant-numeric:tabular-nums;}',
+      '.agyfc-bucket-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;font-variant-numeric:tabular-nums;}',
       '.agyfc-bucket-usage{font-weight:600;white-space:nowrap;}',
       '.agyfc-bucket-used-muted{color:var(--agyfc-ink-meta);font-weight:400;}',
       '.agyfc-bucket-reset{color:var(--agyfc-ink-meta);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
-      /* Coexist switch row */
-      '.agyfc-switch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:6px;border:1px solid var(--agyfc-border);background:var(--agyfc-well);cursor:pointer;}',
+      /* Switches */
+      '.agyfc-switch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:6px;border:1px solid var(--agyfc-border);background:var(--agyfc-well);cursor:pointer;min-height:36px;}',
+      '.agyfc-switch-row.is-disabled{opacity:0.58;cursor:not-allowed;}',
       '.agyfc-switch-text{display:flex;flex-direction:column;gap:1px;min-width:0;}',
       '.agyfc-switch-label{font-size:12px;font-weight:500;color:var(--agyfc-ink);}',
-      '.agyfc-switch-hint{font-size:12px;color:var(--agyfc-ink-meta);}',
-      '.agyfc-switch{position:relative;width:32px;height:18px;border-radius:999px;border:1px solid var(--agyfc-border-strong);background:var(--agyfc-elevated);flex-shrink:0;transition:background 140ms ease,border-color 140ms ease;padding:0;cursor:pointer;}',
-      '.agyfc-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--agyfc-ink-2);transition:transform 140ms ease,background 140ms ease;}',
+      '.agyfc-switch-hint{font-size:11.5px;color:var(--agyfc-ink-meta);}',
+      '.agyfc-switch{position:relative;width:34px;height:20px;border-radius:999px;border:1px solid var(--agyfc-border-strong);background:var(--agyfc-elevated);flex-shrink:0;transition:background 140ms ease,border-color 140ms ease;padding:0;cursor:pointer;}',
+      '.agyfc-switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--agyfc-ink-2);transition:transform 140ms ease,background 140ms ease;}',
       '.agyfc-switch[aria-checked="true"]{background:var(--agyfc-accent);border-color:var(--agyfc-accent);}',
       '.agyfc-switch[aria-checked="true"]::after{transform:translateX(14px);background:var(--agyfc-accent-ink);}',
-      /* Drift alert & forms */
-      '.agyfc-alert-box{display:flex;align-items:flex-start;gap:7px;padding:8px 10px;border-radius:6px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.38);color:#F87171;font-size:12px;line-height:1.4;}',
+      '.agyfc-switch:disabled{cursor:not-allowed;}',
+      /* Alerts, forms, >=28px touch targets (`U34`) */
+      '.agyfc-alert-box{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;padding:8px 10px;border-radius:6px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.38);color:#F87171;font-size:12px;line-height:1.4;}',
+      '.agyfc-alert-box.is-warn{background:rgba(249,115,22,0.12);border-color:rgba(249,115,22,0.4);color:#F97316;}',
+      '.agyfc-alert-left{display:flex;align-items:flex-start;gap:7px;min-width:0;flex:1;}',
       '.agyfc-grant-box{padding:8px 10px;border-radius:7px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);display:flex;flex-direction:column;gap:6px;}',
-      '.agyfc-field-label{font-size:12px;font-weight:500;color:var(--agyfc-ink-2);}',
+      '.agyfc-field-label{font-size:12px;font-weight:500;color:var(--agyfc-ink-2);display:flex;align-items:center;justify-content:space-between;gap:6px;}',
       '.agyfc-input,.agyfc-select{width:100%;height:30px;padding:0 9px;border-radius:6px;border:1px solid var(--agyfc-border-strong);background:var(--agyfc-surface);color:var(--agyfc-ink);font-family:var(--agyfc-font);font-size:12px;outline:none;}',
       '.agyfc-input:focus,.agyfc-select:focus{border-color:var(--agyfc-accent);}',
-      '.agyfc-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:29px;padding:0 10px;border-radius:6px;border:1px solid var(--agyfc-border-strong);background:var(--agyfc-elevated);color:var(--agyfc-ink);font-family:var(--agyfc-font);font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,opacity 130ms ease;}',
+      '.agyfc-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--agyfc-border-strong);background:var(--agyfc-elevated);color:var(--agyfc-ink);font-family:var(--agyfc-font);font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,opacity 130ms ease;}',
       '.agyfc-btn:hover{border-color:var(--agyfc-accent-border);}',
+      '.agyfc-btn:disabled{opacity:0.5;cursor:not-allowed;}',
       '.agyfc-btn-ghost{background:transparent;border-color:var(--agyfc-border);color:var(--agyfc-ink-2);}',
       '.agyfc-btn-ghost:hover{background:var(--agyfc-elevated);color:var(--agyfc-ink);}',
       '.agyfc-btn-primary{background:var(--agyfc-accent);border-color:var(--agyfc-accent);color:var(--agyfc-accent-ink);font-weight:600;}',
       '.agyfc-btn-primary:hover{opacity:0.92;border-color:var(--agyfc-accent);}',
       '.agyfc-btn-warn{background:rgba(249,115,22,0.14);border-color:rgba(249,115,22,0.46);color:#F97316;font-weight:600;}',
       '.agyfc-btn-danger{background:rgba(239,68,68,0.13);border-color:rgba(239,68,68,0.44);color:#EF4444;font-weight:600;}',
-      '.agyfc-btn-sm{height:25px;padding:0 8px;font-size:12px;}',
-      '.agyfc-icon-btn{appearance:none;width:26px;height:26px;padding:0;border-radius:5px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background 130ms ease,color 130ms ease,border-color 130ms ease;}',
+      '.agyfc-btn-sm{min-height:28px;padding:0 8px;font-size:11.5px;}',
+      '.agyfc-icon-btn{appearance:none;min-width:28px;min-height:28px;padding:0 4px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);display:inline-flex;align-items:center;justify-content:center;gap:3px;cursor:pointer;transition:background 130ms ease,color 130ms ease,border-color 130ms ease;}',
       '.agyfc-icon-btn:hover{background:var(--agyfc-elevated);color:var(--agyfc-ink);border-color:var(--agyfc-border);}',
       '.agyfc-icon-btn[aria-pressed="true"]{background:var(--agyfc-accent-dim);color:var(--agyfc-accent);border-color:var(--agyfc-accent-border);}',
+      '.agyfc-pct-seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;}',
+      '.agyfc-pct-seg-btn{appearance:none;min-height:28px;border-radius:5px;border:1px solid var(--agyfc-border-strong);background:var(--agyfc-surface);color:var(--agyfc-ink-2);font-family:var(--agyfc-font);font-size:12px;font-weight:600;cursor:pointer;}',
+      '.agyfc-pct-seg-btn.is-active{border-color:var(--agyfc-accent);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
       /* Context & Session Stats recessed wells */
       '.agyfc-well{background:var(--agyfc-well);border:1px solid var(--agyfc-border);border-radius:7px;padding:9px 10px;}',
       '.agyfc-kv{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;font-size:12px;font-variant-numeric:tabular-nums;}',
@@ -921,7 +1182,7 @@
       '.agyfc-kv-v{color:var(--agyfc-ink);font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.agyfc-kpi-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}',
       '.agyfc-kpi-cell{background:var(--agyfc-well);border:1px solid var(--agyfc-border);border-radius:6px;padding:7px 9px;display:flex;flex-direction:column;gap:2px;font-variant-numeric:tabular-nums;}',
-      '.agyfc-kpi-lbl{font-size:12px;color:var(--agyfc-ink-meta);}',
+      '.agyfc-kpi-lbl{font-size:11.5px;color:var(--agyfc-ink-meta);}',
       '.agyfc-kpi-val{font-size:13.5px;font-weight:600;color:var(--agyfc-ink);}',
       '.agyfc-speed-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}',
       '.agyfc-seg-bar{display:flex;width:100%;height:9px;border-radius:4px;overflow:hidden;background:var(--agyfc-surface);border:1px solid var(--agyfc-border);padding:1.5px;gap:1.5px;margin:7px 0 8px;}',
@@ -931,11 +1192,10 @@
       '.agyfc-cat-label{color:var(--agyfc-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.agyfc-cat-tok{color:var(--agyfc-ink-meta);text-align:right;}',
       '.agyfc-cat-pct{color:var(--agyfc-ink);font-weight:600;text-align:right;}',
-      '.agyfc-divider{height:1px;background:var(--agyfc-border);margin:2px 0;}',
       '.agyfc-chart-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--agyfc-ink-2);margin-bottom:6px;font-variant-numeric:tabular-nums;gap:6px;}',
-      '.agyfc-chart-legend{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin-top:5px;}',
-      '.agyfc-chart-foot{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--agyfc-ink-meta);margin-top:6px;padding-top:6px;border-top:1px solid var(--agyfc-border);font-variant-numeric:tabular-nums;}',
-      '.agyfc-stream-tag{padding:1px 6px;border-radius:3px;border:1px solid var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);font-size:12px;font-weight:500;}',
+      '.agyfc-chart-legend{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;margin-top:5px;}',
+      '.agyfc-chart-foot{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--agyfc-ink-meta);margin-top:6px;padding-top:6px;border-top:1px solid var(--agyfc-border);font-variant-numeric:tabular-nums;}',
+      '.agyfc-stream-tag{padding:1px 6px;border-radius:3px;border:1px solid var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);font-size:11.5px;font-weight:500;}',
       '.agyfc-empty-note{font-size:12.5px;color:var(--agyfc-ink-meta);padding:4px 0;}',
       /* Bottom-left sidebar floating account switcher trigger */
       '.agyfc-acct-trigger-wrap{width:100%;box-sizing:border-box;padding:2px 0;margin-bottom:2px;font-family:var(--agyfc-font);}',
@@ -948,15 +1208,17 @@
       '.agyfc-acct-trig-info{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px;overflow:hidden;}',
       '.agyfc-acct-trig-row{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;}',
       '.agyfc-acct-trig-name{flex:0 1 auto;min-width:2.2em;font-size:12.5px;font-weight:600;color:var(--agyfc-inline-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
-      '.agyfc-acct-trig-badge{display:inline-block;height:18px;padding:0 5px;border-radius:3px;border:1px solid var(--agyfc-border);background:var(--agyfc-elevated);color:var(--agyfc-ink-2);font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;flex:0 10 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}',
-      '.agyfc-acct-trig-sub{font-size:12px;color:var(--agyfc-ink-meta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto;min-width:0;}',
+      '.agyfc-acct-trig-badge{display:inline-block;height:18px;padding:0 5px;border-radius:3px;border:1px solid var(--agyfc-border);background:var(--agyfc-elevated);color:var(--agyfc-ink-2);font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;flex:0 10 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;}',
+      '.agyfc-acct-trig-badge.is-family{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
+      '.agyfc-acct-trig-badge.is-personal{border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.12);color:#10B981;}',
+      '.agyfc-acct-trig-sub{font-size:11.5px;color:var(--agyfc-ink-meta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto;min-width:0;}',
       '.agyfc-acct-trig-pct{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;flex-shrink:0;white-space:nowrap;}',
       /* Account switcher floating popover */
-      '.agyfc-acct-pop{width:356px;}',
+      '.agyfc-acct-pop{width:372px;}',
       '.agyfc-acct-pop-head{flex-shrink:0;padding:8px 10px;border-bottom:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:space-between;gap:6px;}',
       '.agyfc-acct-head-l{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap;}',
-      '.agyfc-seg-ctrl{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:5px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);}',
-      '.agyfc-seg-btn{appearance:none;height:22px;padding:0 8px;border-radius:3px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);font-family:var(--agyfc-font);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;}',
+      '.agyfc-seg-ctrl{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:6px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);}',
+      '.agyfc-seg-btn{appearance:none;min-height:24px;padding:0 8px;border-radius:4px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);font-family:var(--agyfc-font);font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;}',
       '.agyfc-seg-btn.is-active{background:var(--agyfc-elevated);color:var(--agyfc-ink);border-color:var(--agyfc-border-strong);}',
       '.agyfc-acct-list{flex:1 1 auto;min-height:0;padding:7px;display:flex;flex-direction:column;gap:6px;overflow-y:auto;}',
       '.agyfc-acct-card{width:100%;padding:8px 9px;border-radius:8px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);display:flex;flex-direction:column;gap:6px;cursor:pointer;transition:background 130ms ease,border-color 130ms ease;}',
@@ -967,10 +1229,10 @@
       '.agyfc-acct-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}',
       '.agyfc-acct-name-row{display:flex;align-items:center;gap:4px;min-width:0;flex-wrap:wrap;}',
       '.agyfc-acct-name{font-size:13px;font-weight:600;color:var(--agyfc-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:132px;}',
-      '.agyfc-acct-mail-row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--agyfc-ink-meta);min-width:0;}',
+      '.agyfc-acct-mail-row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--agyfc-ink-meta);min-width:0;}',
       '.agyfc-acct-mail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;}',
-      '.agyfc-acct-sync{flex-shrink:0;white-space:nowrap;font-size:12px;color:var(--agyfc-ink-meta);}',
-      '.agyfc-acct-status{display:inline-flex;align-items:center;gap:3px;flex-shrink:0;color:var(--agyfc-accent);}',
+      '.agyfc-acct-sync{flex-shrink:0;white-space:nowrap;font-size:11.5px;color:var(--agyfc-ink-meta);}',
+      '.agyfc-acct-status{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;color:var(--agyfc-accent);}',
       '.agyfc-acct-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;}',
       '.agyfc-acct-slot{display:flex;flex-direction:column;gap:3px;min-width:0;}',
       '.agyfc-acct-slot.is-full{grid-column:1 / -1;}',
@@ -979,22 +1241,22 @@
       '.agyfc-acct-slot-pct{font-weight:600;flex-shrink:0;}',
       '.agyfc-mini-track{width:100%;height:5px;border-radius:3px;background:var(--agyfc-mini-track);overflow:hidden;}',
       '.agyfc-mini-fill{height:100%;border-radius:3px;transition:width 140ms ease;}',
-      '.agyfc-acct-slot-reset{display:flex;align-items:center;gap:3px;font-size:12px;color:var(--agyfc-ink-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;}',
+      '.agyfc-acct-slot-reset{display:flex;align-items:center;gap:3px;font-size:11.5px;color:var(--agyfc-ink-meta);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;}',
       '.agyfc-acct-slot-reset span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
       '.agyfc-acct-personal-note{grid-column:1 / -1;font-size:12px;color:var(--agyfc-ink-2);background:var(--agyfc-surface);border:1px solid var(--agyfc-border);border-radius:5px;padding:4px 7px;}',
       '.agyfc-alias-editor{display:flex;align-items:center;gap:5px;padding-top:2px;}',
       '.agyfc-acct-foot{flex-shrink:0;padding:5px 6px;border-top:1px solid var(--agyfc-border);display:flex;flex-direction:column;gap:2px;}',
-      '.agyfc-acct-foot-btn{appearance:none;width:100%;height:30px;padding:0 8px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);font-family:var(--agyfc-font);font-size:12px;font-weight:500;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer;transition:background 120ms ease,color 120ms ease;}',
+      '.agyfc-acct-foot-btn{appearance:none;width:100%;min-height:30px;padding:0 8px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);font-family:var(--agyfc-font);font-size:12px;font-weight:500;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer;transition:background 120ms ease,color 120ms ease;}',
       '.agyfc-acct-foot-btn:hover{background:var(--agyfc-elevated);color:var(--agyfc-ink);}',
       /* Modals */
       '.agyfc-modal-backdrop{position:fixed;inset:0;z-index:2147483500;background:var(--agyfc-backdrop);display:flex;align-items:center;justify-content:center;padding:16px;font-family:var(--agyfc-font);}',
       '.agyfc-modal-backdrop *{box-sizing:border-box;}',
-      '.agyfc-modal{width:428px;max-width:100%;max-height:calc(100vh - 36px);overflow-y:auto;background:var(--agyfc-surface);color:var(--agyfc-ink);border:1px solid var(--agyfc-border-strong);border-radius:12px;box-shadow:0 24px 58px rgba(0,0,0,0.68),var(--agyfc-inset);display:flex;flex-direction:column;}',
+      '.agyfc-modal{width:448px;max-width:100%;max-height:calc(100vh - 36px);overflow-y:auto;background:var(--agyfc-surface);color:var(--agyfc-ink);border:1px solid var(--agyfc-border-strong);border-radius:12px;box-shadow:0 24px 58px rgba(0,0,0,0.68),var(--agyfc-inset);display:flex;flex-direction:column;}',
       '.agyfc-modal-head{padding:13px 16px;border-bottom:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:space-between;gap:10px;}',
       '.agyfc-modal-title-wrap{display:flex;align-items:center;gap:8px;min-width:0;color:var(--agyfc-accent);}',
       '.agyfc-modal-title{font-size:14px;font-weight:600;color:var(--agyfc-ink);letter-spacing:-0.015em;}',
       '.agyfc-modal-body{padding:14px 16px;display:flex;flex-direction:column;gap:10px;font-size:12.5px;}',
-      '.agyfc-modal-foot{padding:11px 16px;border-top:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;}',
+      '.agyfc-modal-foot{padding:11px 16px;border-top:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap;}',
       '.agyfc-check-list{display:flex;flex-direction:column;gap:6px;}',
       '.agyfc-check-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:6px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);font-size:12.5px;}',
       '.agyfc-check-left{display:flex;align-items:center;gap:8px;min-width:0;color:var(--agyfc-ink);}',
@@ -1013,37 +1275,62 @@
     }
   }
 
-  function collectBySelector(root, selector, out) {
-    if (!root || !root.querySelectorAll) return;
-    var matches = root.querySelectorAll(selector);
-    for (var i = 0; i < matches.length; i++) {
-      if (out.indexOf(matches[i]) === -1) out.push(matches[i]);
-    }
-    var all = root.querySelectorAll('*');
-    for (var j = 0; j < all.length; j++) {
-      if (all[j].shadowRoot) {
-        collectBySelector(all[j].shadowRoot, selector, out);
+  // Scoped shadow-aware selector helpers (`U06`: avoid redundant full-tree scans)
+  function collectBySelector(root, selector, out, depth) {
+    if (!root || !root.querySelectorAll || (depth || 0) > 4) return;
+    try {
+      var matches = root.querySelectorAll(selector);
+      for (var i = 0; i < matches.length; i++) {
+        if (out.indexOf(matches[i]) === -1) out.push(matches[i]);
       }
+      if (out.length > 0 && root === document) return; // Fast-path when light DOM matched!
+      var all = root.querySelectorAll('*');
+      for (var j = 0; j < all.length; j++) {
+        if (all[j].shadowRoot) {
+          collectBySelector(all[j].shadowRoot, selector, out, (depth || 0) + 1);
+        }
+      }
+    } catch (_) {
+      // Ignore unsupported selector syntax
     }
   }
 
-  function findFirstBySelector(root, selector) {
-    if (!root || !root.querySelector) return null;
-    var direct = root.querySelector(selector);
-    if (direct) return direct;
-    var all = root.querySelectorAll('*');
-    for (var i = 0; i < all.length; i++) {
-      if (all[i].shadowRoot) {
-        var found = findFirstBySelector(all[i].shadowRoot, selector);
-        if (found) return found;
+  function findFirstBySelector(root, selector, depth) {
+    if (!root || !root.querySelector || (depth || 0) > 4) return null;
+    try {
+      var direct = root.querySelector(selector);
+      if (direct) return direct;
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) {
+          var found = findFirstBySelector(all[i].shadowRoot, selector, (depth || 0) + 1);
+          if (found) return found;
+        }
       }
+    } catch (_) {}
+    return null;
+  }
+
+  function collectModelTriggers() {
+    var out = [];
+    for (var i = 0; i < MODEL_SELECTOR_CANDIDATES.length; i++) {
+      collectBySelector(document, MODEL_SELECTOR_CANDIDATES[i], out, 0);
+      if (out.length > 0) break;
+    }
+    return out;
+  }
+
+  function findSettingsButton() {
+    for (var i = 0; i < SETTINGS_BUTTON_CANDIDATES.length; i++) {
+      var hit = findFirstBySelector(document, SETTINGS_BUTTON_CANDIDATES[i], 0);
+      if (hit) return hit;
     }
     return null;
   }
 
   function removeBySelectorEverywhere(selector) {
     var nodes = [];
-    collectBySelector(document, selector, nodes);
+    collectBySelector(document, selector, nodes, 0);
     for (var i = 0; i < nodes.length; i++) {
       if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
     }
@@ -1102,9 +1389,7 @@
         fiber = fiber.return;
         depth++;
       }
-    } catch (_) {
-      // Ignore read-only React fiber inspection failures
-    }
+    } catch (_) {}
     return '';
   }
 
@@ -1146,25 +1431,33 @@
         var hit = locSources[k].match(UUID_RE);
         if (hit) return hit[0];
       }
-    } catch (_) {
-      // Ignore location access error
-    }
+    } catch (_) {}
     return '';
   }
 
+  /**
+   * `U17`: When `cid` is non-empty and `byConversation` exists, NEVER fall back to stale `root` telemetry!
+   * Return `null` so fresh blank conversations honestly display "等待首轮对话".
+   */
   function resolveTelemetryForConversation(cid) {
     var root = state.localTelemetry;
     if (!root || typeof root !== 'object') return null;
     var map = root.byConversation;
-    if (cid && map && typeof map === 'object') {
-      if (map[cid] && typeof map[cid] === 'object') return map[cid];
-      var lower = cid.toLowerCase();
-      if (map[lower] && typeof map[lower] === 'object') return map[lower];
-      var keys = Object.keys(map);
-      for (var i = 0; i < keys.length; i++) {
-        if (keys[i].toLowerCase() === lower && map[keys[i]] && typeof map[keys[i]] === 'object') {
-          return map[keys[i]];
+    if (cid) {
+      if (map && typeof map === 'object') {
+        if (map[cid] && typeof map[cid] === 'object') return map[cid];
+        var lower = cid.toLowerCase();
+        if (map[lower] && typeof map[lower] === 'object') return map[lower];
+        var keys = Object.keys(map);
+        for (var i = 0; i < keys.length; i++) {
+          if (keys[i].toLowerCase() === lower && map[keys[i]] && typeof map[keys[i]] === 'object') {
+            return map[keys[i]];
+          }
         }
+        return null;
+      }
+      if (root.conversationId && String(root.conversationId).toLowerCase() !== cid.toLowerCase()) {
+        return null;
       }
     }
     return root;
@@ -1195,9 +1488,18 @@
     return null;
   }
 
+  // `U14` & `U33`: Check `argon` BEFORE `gemini` and include `o4` (`o4-mini`)!
   function pickBucketForModel(modelLabel, buckets) {
     var low = String(modelLabel || '').trim().toLowerCase();
-    if (low.indexOf('gemini') !== -1 || low.indexOf('neon') !== -1) {
+    if (low.indexOf('argon') !== -1 || low.indexOf('frontier') !== -1) {
+      return findBucketById(buckets, 'argon-5h') || findBucketById(buckets, 'argon-weekly') || null;
+    }
+    if (
+      low.indexOf('gemini') !== -1 ||
+      low.indexOf('neon') !== -1 ||
+      low.indexOf('carbon') !== -1 ||
+      low.indexOf('hydrogen') !== -1
+    ) {
       return findBucketById(buckets, 'gemini-5h') || findBucketById(buckets, 'gemini-weekly') || null;
     }
     if (
@@ -1206,7 +1508,7 @@
       low.indexOf('opus') !== -1 ||
       low.indexOf('sonnet') !== -1 ||
       low.indexOf('haiku') !== -1 ||
-      /(^|[^a-z0-9])o[13]([^a-z0-9]|$)/.test(low)
+      /(^|[^a-z0-9])o[134]([^a-z0-9]|$)/.test(low)
     ) {
       return findBucketById(buckets, '3p-5h') || findBucketById(buckets, '3p-weekly') || null;
     }
@@ -1329,53 +1631,161 @@
   function modeBadgeInfo(profile) {
     var t = getCopy();
     if (!profile.isFamilyAccount || profile.mode === 'personal_bypass') {
-      return { text: t.acctModeBypass, cls: 'agyfc-tag-sm' };
+      return { text: t.acctModeBypass, cls: 'agyfc-tag-sm agyfc-tag-green', kind: 'personal' };
     }
     if (profile.mode === 'restricted_family') {
-      return { text: t.acctModeRestricted, cls: 'agyfc-tag-sm agyfc-tag-warn' };
+      return { text: t.acctModeRestricted, cls: 'agyfc-tag-sm agyfc-tag-warn', kind: 'restricted' };
     }
     if (profile.mode === 'authorized_family' || profile.mode === 'family_synced') {
-      return { text: t.acctModeFamily, cls: 'agyfc-tag-sm agyfc-tag-teal' };
+      return { text: t.acctModeFamily, cls: 'agyfc-tag-sm agyfc-tag-teal', kind: 'family' };
     }
-    return { text: t.acctModeLocal, cls: 'agyfc-tag-sm' };
+    return { text: t.acctModeLocal, cls: 'agyfc-tag-sm', kind: 'local' };
   }
 
+  // `U19`: Include bucket abbreviation (`C 42%`, `G 86%`, `A 75%`) + full multi-pool hover tooltip!
   function getActivePrimary5hSummary(profile) {
     var summary = state.summary;
+    var t = getCopy();
     if (summary && summary.personalBypass) {
-      return { color: '#64748B', pctText: getCopy().bypass };
+      return { color: '#10B981', pctText: t.bypass, poolTooltip: t.pfTargetPersonalNote };
     }
     if (summary && summary.zeroCreditBurnLocked) {
-      return { color: '#BE123C', pctText: getCopy().locked };
+      return { color: '#BE123C', pctText: t.locked, poolTooltip: t.hardLockActive };
     }
+    var poolLines = [];
     if (profile && Array.isArray(profile.buckets) && profile.buckets.length > 0) {
       var minSlot = null;
       for (var i = 0; i < profile.buckets.length; i++) {
         var eff = effectiveProfileSlot(profile.buckets[i]);
         if (!eff || isFlowBucket(eff.bucketId)) continue;
+        poolLines.push(formatBucketTitle(eff.bucketId, 'short') + ': ' + (eff.estimatedReset ? '≈' : '') + eff.pct + '%');
         if (!isWeeklyBucket(eff.bucketId, eff.window)) {
           if (!minSlot || eff.pct < minSlot.pct) minSlot = eff;
         }
       }
       if (minSlot) {
+        var abbr = bucketAbbrev(minSlot.bucketId);
         return {
-          color: tierForRemainingPct(minSlot.pct, false).color,
-          pctText: (minSlot.estimatedReset ? '≈' : '') + minSlot.pct + '%',
+          color: tierForRemainingPct(minSlot.pct, minSlot.pct <= 0).color,
+          pctText: abbr + ' ' + (minSlot.estimatedReset ? '≈' : '') + minSlot.pct + '%',
+          poolTooltip: poolLines.join(' | '),
         };
       }
     }
     if (summary && typeof summary.primaryPercent === 'number') {
       var pct = clampPct(summary.primaryPercent);
-      return { color: tierForRemainingPct(pct, false).color, pctText: pct + '%' };
+      var pAbbr = summary.primaryBucketId ? bucketAbbrev(summary.primaryBucketId) + ' ' : '';
+      return {
+        color: tierForRemainingPct(pct, pct <= 0).color,
+        pctText: pAbbr + pct + '%',
+        poolTooltip: poolLines.join(' | '),
+      };
     }
-    return { color: '#64748B', pctText: '--' };
+    return { color: '#64748B', pctText: '--', poolTooltip: '' };
   }
 
-  function getActionablePendingGrants() {
+  // `U03`: ALL pending grants for badge & quota popover list (NEVER cleared by snooze/mute!)
+  function getAllPendingGrants() {
     if (!Array.isArray(state.pendingGrants)) return [];
     return state.pendingGrants.filter(function (g) {
-      return g && g.status === 'pending' && !g.myVote && !dismissedGrantIds[g.grantId];
+      return g && g.status === 'pending';
     });
+  }
+
+  function getUnvotedPendingGrantsForBadge() {
+    return getAllPendingGrants().filter(function (g) {
+      return !g.myVote && !g.isOwnRequest;
+    });
+  }
+
+  function getPopupActionablePendingGrants() {
+    var now = Date.now();
+    return getUnvotedPendingGrantsForBadge().filter(function (g) {
+      if (mutedSessionGrantIds[g.grantId]) return false;
+      var until = snoozedGrantUntilMs[g.grantId] || 0;
+      if (until > now) return false;
+      return true;
+    });
+  }
+
+  function computeSwarmReadiness() {
+    var t = getCopy();
+    var summary = state.summary;
+    if (!summary || summary.status === 'standby') {
+      return { level: 'amber', cls: 'agyfc-chip agyfc-chip-warn', text: t.swarmReadyAmber };
+    }
+    if (summary.zeroCreditBurnLocked || summary.mode === 'restricted_family') {
+      return { level: 'red', cls: 'agyfc-chip agyfc-chip-danger', text: t.swarmReadyRed };
+    }
+    var buckets = getSummaryBuckets();
+    var lowestPct = 100;
+    for (var i = 0; i < buckets.length; i++) {
+      var eff = effectiveSummaryBucket(buckets[i]);
+      if (eff.remainingPercent < lowestPct) lowestPct = eff.remainingPercent;
+    }
+    var peerLeases = typeof summary.peerLeaseCount === 'number' ? summary.peerLeaseCount : 0;
+    if (lowestPct <= 15) {
+      return { level: 'red', cls: 'agyfc-chip agyfc-chip-danger', text: t.swarmReadyRed };
+    }
+    if (lowestPct < 35 || peerLeases > 0) {
+      return { level: 'amber', cls: 'agyfc-chip agyfc-chip-warn', text: t.swarmReadyAmber };
+    }
+    return { level: 'green', cls: 'agyfc-chip agyfc-chip-green', text: t.swarmReadyGreen };
+  }
+
+  function hasReminderArmed(kind, bucketId) {
+    var list = Array.isArray(state.reminders) ? state.reminders : [];
+    var id = kind + ':' + String(bucketId || '*').toLowerCase();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === id) return true;
+    }
+    return false;
+  }
+
+  // `U28`: Zero-PII copyable status card (zero emails, zero nicknames, zero IDs, zero URLs!)
+  function buildZeroPiiStatusCardText() {
+    var isEn = state.locale === 'en';
+    var summary = state.summary;
+    var buckets = getSummaryBuckets();
+    var lines = [isEn ? '[Antigravity Family Quota Status]' : '【Antigravity 家庭共享配额速报】'];
+
+    if (!buckets.length) {
+      lines.push(isEn ? '• Quota buckets: No active sample yet' : '• 配额池：暂无可用配额采样');
+    } else {
+      for (var i = 0; i < buckets.length; i++) {
+        var eff = effectiveSummaryBucket(buckets[i]);
+        var tier = tierForRemainingPct(eff.remainingPercent, eff.remainingPercent <= 0);
+        var tierLbl = isEn ? tier.en : tier.zh;
+        var bTitle = formatBucketTitle(eff.bucketId, 'short');
+        var reset = formatDualReset(eff.resetAtMs, eff.estimatedReset);
+        lines.push(
+          isEn
+            ? '• ' + bTitle + ': ' + eff.remainingPercent + '% left [' + tierLbl + '] · ' + reset.full
+            : '• ' + bTitle + '：剩余 ' + eff.remainingPercent + '% [' + tierLbl + '] · ' + reset.full
+        );
+      }
+    }
+    if (summary && summary.bindingBucketId) {
+      lines.push(
+        isEn
+          ? '• Bottleneck: ' + formatBucketTitle(summary.bindingBucketId, 'short')
+          : '• 当前瓶颈池：' + formatBucketTitle(summary.bindingBucketId, 'short')
+      );
+    }
+    if (summary && summary.geminiFallbackHint && summary.geminiFallbackHint.recommended) {
+      lines.push(
+        isEn
+          ? '• Tip: ' + summary.geminiFallbackHint.reasonEn
+          : '• 建议：' + summary.geminiFallbackHint.reasonZh
+      );
+    }
+    var peerCount = summary && typeof summary.peerLeaseCount === 'number' ? summary.peerLeaseCount : 0;
+    lines.push(
+      isEn
+        ? '• Concurrency: ' + (peerCount === 0 ? 'Clear (0 active peer heavy tasks)' : 'Busy (' + peerCount + ' active peer heavy task(s))')
+        : '• 并发状态：' + (peerCount === 0 ? '空闲可跑重任务（0 个同组重任务）' : '并发繁忙（' + peerCount + ' 个同组重任务运行中，建议错峰）')
+    );
+    return lines.join('\n');
   }
 
   function isEditingInside(container) {
@@ -1386,9 +1796,19 @@
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   }
 
+  function getFocusableElements(container) {
+    if (!container || !container.querySelectorAll) return [];
+    var raw = container.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i].offsetParent !== null) out.push(raw[i]);
+    }
+    return out;
+  }
+
   function updateExpandedAttrs() {
     var all = [];
-    collectBySelector(document, '[data-agyfc-trigger-key]', all);
+    collectBySelector(document, '[data-agyfc-trigger-key]', all, 0);
     for (var i = 0; i < all.length; i++) {
       var isOpen = Boolean(activePopover && all[i].getAttribute('data-agyfc-trigger-key') === activeTriggerKey);
       all[i].setAttribute('aria-expanded', isOpen ? 'true' : 'false');
@@ -1406,15 +1826,20 @@
   }
 
   function popoverWidthForKind(kind) {
-    if (kind === 'account') return 356;
-    if (kind === 'quota') return 420;
-    return 344;
+    if (kind === 'account') return 372;
+    if (kind === 'quota') return 436;
+    return 350;
   }
 
   function positionPopover(pop, anchorEl, kind) {
     var targetW = Math.min(popoverWidthForKind(kind), Math.max(240, window.innerWidth - 20));
     pop.style.width = targetW + 'px';
-    var anchor = anchorEl && anchorEl.isConnected ? anchorEl : activeTriggerKey ? findFirstBySelector(document, '[data-agyfc-trigger-key="' + activeTriggerKey + '"]') : null;
+    var anchor =
+      anchorEl && anchorEl.isConnected
+        ? anchorEl
+        : activeTriggerKey
+          ? findFirstBySelector(document, '[data-agyfc-trigger-key="' + activeTriggerKey + '"]', 0)
+          : null;
     if (anchor) activeAnchorEl = anchor;
     var rect = anchor && anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
     if (!rect || (rect.width === 0 && rect.height === 0)) {
@@ -1441,6 +1866,15 @@
     }
   }
 
+  function resolveGrantRemainingPct(grant) {
+    if (typeof grant.bucketOfficialRemainingPpm === 'number' && isFinite(grant.bucketOfficialRemainingPpm)) {
+      return clampPct(grant.bucketOfficialRemainingPpm / 10000);
+    }
+    var b = findBucketById(getSummaryBuckets(), grant.bucketId);
+    if (b) return effectiveSummaryBucket(b).remainingPercent;
+    return null;
+  }
+
   function renderQuotaPopover(pop) {
     var t = getCopy();
     var summary = state.summary;
@@ -1452,11 +1886,18 @@
         ? clampPct(summary.primaryPercent)
         : 100;
     var primaryTier = tierForRemainingPct(primaryPct, Boolean(summary && summary.zeroCreditBurnLocked));
+    var syncAge = formatRelativeSync((summary && (summary.quotaUpdatedAtMs || summary.updatedAtMs)) || 0);
 
     var head = el('div', 'agyfc-pop-head');
     var titleCol = el('div', 'agyfc-pop-title-col');
     titleCol.appendChild(el('div', 'agyfc-pop-title', t.quotaTitle));
-    titleCol.appendChild(el('div', 'agyfc-pop-sub', t.quotaSub));
+    var subLine = el('div', 'agyfc-pop-sub');
+    subLine.appendChild(el('span', '', t.quotaSub));
+    if (syncAge.text) {
+      subLine.appendChild(el('span', '', '·'));
+      subLine.appendChild(el('span', syncAge.stale ? 'agyfc-stale' : '', syncAge.text));
+    }
+    titleCol.appendChild(subLine);
     head.appendChild(titleCol);
 
     var tierChip = el('span', 'agyfc-chip');
@@ -1471,13 +1912,116 @@
 
     var body = el('div', 'agyfc-pop-body');
 
+    // `/swarm` ready traffic light + hard-lock indicator (`U14`, `U19`)
+    var statusRow = el('div', 'agyfc-pop-sub');
+    var swarmLight = computeSwarmReadiness();
+    statusRow.appendChild(el('span', swarmLight.cls, swarmLight.text));
+    if (summary && (summary.zeroCreditBurnLocked || summary.creditHardLockActive)) {
+      statusRow.appendChild(
+        el(
+          'span',
+          summary.zeroCreditBurnLocked ? 'agyfc-chip agyfc-chip-danger' : 'agyfc-chip agyfc-chip-warn',
+          summary.zeroCreditBurnLocked ? t.hardLockActive : t.hardLockReady
+        )
+      );
+    }
+    body.appendChild(statusRow);
+
+    // `U03` & `U08`: List ALL pending votes at the top of the `quota` popover!
+    var allPending = getAllPendingGrants();
+    if (allPending.length > 0) {
+      for (var pi = 0; pi < allPending.length; pi++) {
+        (function (g) {
+          var vc = el('div', 'agyfc-vote-card');
+          var vHead = el('div', 'agyfc-vote-card-head');
+          var reqName = g.requesterName || t.requesterFallback;
+          var extraPct = Math.round((g.extraPpm || 0) / 10000);
+          var remPct = resolveGrantRemainingPct(g);
+          vHead.appendChild(el('span', '', reqName + ' · +' + extraPct + '% · ' + formatBucketTitle(g.bucketId, 'short')));
+          vHead.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-warn', t.poolRemainingFmt(remPct)));
+          vc.appendChild(vHead);
+
+          var expInfo = formatDualReset(g.expiresAtMs || g.windowResetAtMs, false);
+          vc.appendChild(
+            el(
+              'div',
+              'agyfc-vote-card-meta',
+              t.voteProgressFmt(g.approveCount || 0, g.rejectCount || 0, g.requiredApprovals || 1, g.eligibleVoterCount || 1) +
+                ' · ' +
+                expInfo.compact
+            )
+          );
+          if (g.reasonText || g.decryptedReason) {
+            vc.appendChild(el('div', 'agyfc-vote-card-meta', t.voteReasonLabel + (g.reasonText || g.decryptedReason)));
+          }
+
+          var acts = el('div', 'agyfc-vote-card-actions');
+          if (g.isOwnRequest) {
+            acts.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-teal', t.ownGrantTag));
+          } else if (g.myVote) {
+            acts.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-teal', g.myVote === 'approve' ? t.votedApproveTag : t.votedRejectTag));
+          } else {
+            var aBtn = el('button', 'agyfc-btn agyfc-btn-primary agyfc-btn-sm', t.voteApprove);
+            aBtn.type = 'button';
+            aBtn.addEventListener('click', function () {
+              sendToHost({ action: 'vote_grant', grantId: g.grantId, vote: 'approve' });
+            });
+            var rBtn = el('button', 'agyfc-btn agyfc-btn-danger agyfc-btn-sm', t.voteReject);
+            rBtn.type = 'button';
+            rBtn.addEventListener('click', function () {
+              sendToHost({ action: 'vote_grant', grantId: g.grantId, vote: 'reject' });
+            });
+            acts.appendChild(aBtn);
+            acts.appendChild(rBtn);
+          }
+          vc.appendChild(acts);
+          body.appendChild(vc);
+        })(allPending[pi]);
+      }
+    }
+
+    // `U19` & `U29`: Peer 180s active lease banner + lease release reminder bell
+    var peerCount = summary && typeof summary.peerLeaseCount === 'number' ? summary.peerLeaseCount : 0;
+    if (peerCount > 0) {
+      var leaseAlert = el('div', 'agyfc-alert-box is-warn');
+      var lLeft = el('div', 'agyfc-alert-left');
+      lLeft.appendChild(iconAlertTriangle(15));
+      lLeft.appendChild(el('span', '', t.peerLeaseBannerFmt(peerCount)));
+      leaseAlert.appendChild(lLeft);
+
+      var leaseArmed = hasReminderArmed('lease_release', '*');
+      var lBell = el('button', 'agyfc-btn agyfc-btn-sm' + (leaseArmed ? ' agyfc-btn-primary' : ''));
+      lBell.type = 'button';
+      lBell.appendChild(iconBell(leaseArmed, 12));
+      lBell.appendChild(el('span', '', leaseArmed ? t.remindLeaseOn : t.remindLease));
+      lBell.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        sendToHost({ action: 'set_reminder', kind: 'lease_release', bucketId: '*', toggle: true });
+      });
+      leaseAlert.appendChild(lBell);
+      body.appendChild(leaseAlert);
+    }
+
+    // Gemini fallback advisory hint
+    if (summary && summary.geminiFallbackHint && summary.geminiFallbackHint.recommended) {
+      body.appendChild(
+        el(
+          'div',
+          'agyfc-info-note is-teal',
+          state.locale === 'en' ? summary.geminiFallbackHint.reasonEn : summary.geminiFallbackHint.reasonZh
+        )
+      );
+    }
+
     var hasDrift = Array.isArray(state.reconciliation) && state.reconciliation.some(function (r) {
       return r && (r.status === 'alert_unattributed' || r.status === 'alert_ghost_drop');
     });
     if (hasDrift) {
       var drift = el('div', 'agyfc-alert-box');
-      drift.appendChild(iconAlertTriangle(15));
-      drift.appendChild(el('span', '', t.driftWarn));
+      var dLeft = el('div', 'agyfc-alert-left');
+      dLeft.appendChild(iconAlertTriangle(15));
+      dLeft.appendChild(el('span', '', t.driftWarn));
+      drift.appendChild(dLeft);
       body.appendChild(drift);
     }
 
@@ -1487,78 +2031,143 @@
       body.appendChild(el('div', 'agyfc-empty-note', t.noData));
     } else {
       for (var i = 0; i < buckets.length; i++) {
-        var eff = effectiveSummaryBucket(buckets[i]);
-        var tier = tierForRemainingPct(eff.remainingPercent, Boolean(summary && summary.zeroCreditBurnLocked && eff.remainingPercent <= 1));
-        var isFollowed = Boolean(activeModelBucketId && String(eff.bucketId).toLowerCase() === activeModelBucketId.toLowerCase());
-        var card = el('div', isFollowed ? 'agyfc-bucket-card is-followed' : 'agyfc-bucket-card');
+        (function (rawBucket) {
+          var eff = effectiveSummaryBucket(rawBucket);
+          // `U14`: `<= 1%` stays `L5` unless `0%`!
+          var tier = tierForRemainingPct(eff.remainingPercent, eff.remainingPercent <= 0);
+          var isFollowed = Boolean(activeModelBucketId && String(eff.bucketId).toLowerCase() === activeModelBucketId.toLowerCase());
+          var isBinding = Boolean(summary && summary.bindingBucketId && String(summary.bindingBucketId).toLowerCase() === String(eff.bucketId).toLowerCase());
+          var burnInfo = summary && summary.burnRateByBucket && summary.burnRateByBucket[eff.bucketId];
 
-        var bHead = el('div', 'agyfc-bucket-head');
-        var bTitleWrap = el('div', 'agyfc-bucket-title-wrap');
-        var nameEl = el('span', 'agyfc-bucket-name', formatBucketTitle(eff.bucketId, 'full'));
-        nameEl.title = formatBucketTitle(eff.bucketId, 'full');
-        bTitleWrap.appendChild(nameEl);
-        if (isFollowed) {
-          bTitleWrap.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-teal', t.currentModelTag));
-        }
-        bHead.appendChild(bTitleWrap);
+          var card = el('div', isFollowed ? 'agyfc-bucket-card is-followed' : 'agyfc-bucket-card');
+          var bHead = el('div', 'agyfc-bucket-head');
+          var bTitleWrap = el('div', 'agyfc-bucket-title-wrap');
+          var nameEl = el('span', 'agyfc-bucket-name', formatBucketTitle(eff.bucketId, 'full'));
+          nameEl.title = formatBucketTitle(eff.bucketId, 'full');
+          bTitleWrap.appendChild(nameEl);
+          if (isFollowed) bTitleWrap.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-teal', t.currentModelTag));
+          if (isBinding) bTitleWrap.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-warn', t.bindingTag));
+          bHead.appendChild(bTitleWrap);
 
-        var bTier = el('span', 'agyfc-tag-sm', tier.id + ' ' + (state.locale === 'en' ? tier.en : tier.zh));
-        bTier.style.color = tier.color;
-        bTier.style.borderColor = tier.color;
-        bHead.appendChild(bTier);
-        card.appendChild(bHead);
+          var bRight = el('div', 'agyfc-bucket-right');
+          var bTier = el('span', 'agyfc-tag-sm', tier.id + ' ' + (state.locale === 'en' ? tier.en : tier.zh));
+          bTier.style.color = tier.color;
+          bTier.style.borderColor = tier.color;
+          bRight.appendChild(bTier);
 
-        card.appendChild(makeTickBar(eff.remainingPercent, tier.color, 16));
+          // `U29`: Bucket reset reminder bell on non-full active buckets
+          if (!eff.estimatedReset && eff.remainingPercent < 100 && eff.resetAtMs && eff.resetAtMs > Date.now()) {
+            var armed = hasReminderArmed('bucket_reset', eff.bucketId);
+            var bellBtn = el('button', 'agyfc-icon-btn');
+            bellBtn.type = 'button';
+            bellBtn.setAttribute('aria-pressed', armed ? 'true' : 'false');
+            bellBtn.setAttribute('aria-label', armed ? t.remindResetOn : t.remindReset);
+            bellBtn.title = armed ? t.remindResetOn : t.remindReset;
+            bellBtn.appendChild(iconBell(armed, 13));
+            bellBtn.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              sendToHost({
+                action: 'set_reminder',
+                kind: 'bucket_reset',
+                bucketId: eff.bucketId,
+                targetAtMs: eff.resetAtMs,
+                toggle: true,
+              });
+            });
+            bRight.appendChild(bellBtn);
+          }
 
-        var bFoot = el('div', 'agyfc-bucket-foot');
-        var usage = el('span', 'agyfc-bucket-usage');
-        var remSpan = el('span', '', state.locale === 'en' ? (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '% left' : '余 ' + (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '%');
-        remSpan.style.color = tier.color;
-        var usedSpan = el('span', 'agyfc-bucket-used-muted', state.locale === 'en' ? ' / ' + eff.usedPercent + '% used' : ' / 用 ' + eff.usedPercent + '%');
-        usage.appendChild(remSpan);
-        usage.appendChild(usedSpan);
+          bHead.appendChild(bRight);
+          card.appendChild(bHead);
 
-        var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
-        var resetEl = el('span', 'agyfc-bucket-reset', resetInfo.full);
-        resetEl.title = resetInfo.full;
-        bFoot.appendChild(usage);
-        bFoot.appendChild(resetEl);
-        card.appendChild(bFoot);
-        body.appendChild(card);
+          card.appendChild(makeTickBar(eff.remainingPercent, tier.color, 16));
+
+          var bFoot = el('div', 'agyfc-bucket-foot');
+          var usage = el('span', 'agyfc-bucket-usage');
+          var remSpan = el(
+            'span',
+            '',
+            state.locale === 'en'
+              ? (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '% left'
+              : '余 ' + (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '%'
+          );
+          remSpan.style.color = tier.color;
+          var usedExtra =
+            burnInfo && typeof burnInfo.minutesToExhaust === 'number' && burnInfo.minutesToExhaust > 0 && burnInfo.willExhaustBeforeReset
+              ? ' · ' + t.etaFmt(burnInfo.minutesToExhaust)
+              : '';
+          var usedSpan = el(
+            'span',
+            'agyfc-bucket-used-muted',
+            (state.locale === 'en' ? ' / ' + eff.usedPercent + '% used' : ' / 用 ' + eff.usedPercent + '%') + usedExtra
+          );
+          usage.appendChild(remSpan);
+          usage.appendChild(usedSpan);
+
+          var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
+          var resetEl = el('span', 'agyfc-bucket-reset', resetInfo.full);
+          resetEl.title = resetInfo.full;
+          bFoot.appendChild(usage);
+          bFoot.appendChild(resetEl);
+          card.appendChild(bFoot);
+          body.appendChild(card);
+        })(buckets[i]);
       }
     }
 
-    // Compact toggle for Powertools coexist mode
+    // `U16`: Honest `Powertools 共存精简` switch + direct `显示本地上下文与速率` switch!
+    var localStatsOn = state.settings.composerLocalStatsEnabled !== false;
+    var lsRow = el('div', 'agyfc-switch-row');
+    var lsText = el('div', 'agyfc-switch-text');
+    lsText.appendChild(el('span', 'agyfc-switch-label', t.localStatsToggleLabel));
+    lsText.appendChild(el('span', 'agyfc-switch-hint', t.localStatsToggleHint));
+    var lsBtn = el('button', 'agyfc-switch');
+    lsBtn.type = 'button';
+    lsBtn.setAttribute('role', 'switch');
+    lsBtn.setAttribute('aria-checked', localStatsOn ? 'true' : 'false');
+    lsBtn.setAttribute('aria-label', t.localStatsToggleLabel);
+    lsRow.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var next = state.settings.composerLocalStatsEnabled === false;
+      state.settings.composerLocalStatsEnabled = next;
+      sendToHost({ action: 'set_settings', composerLocalStatsEnabled: next });
+      syncDom();
+      rerenderActivePopover(true);
+    });
+    lsRow.appendChild(lsText);
+    lsRow.appendChild(lsBtn);
+    body.appendChild(lsRow);
+
     var coexistOn = state.settings.composerCoexistCompact !== false;
-    var swRow = el('div', 'agyfc-switch-row');
+    var swRow = el('div', activeCardOtherPluginPresent ? 'agyfc-switch-row' : 'agyfc-switch-row is-disabled');
     var swText = el('div', 'agyfc-switch-text');
     swText.appendChild(el('span', 'agyfc-switch-label', t.coexistToggleLabel));
-    swText.appendChild(el('span', 'agyfc-switch-hint', t.coexistToggleHint));
+    swText.appendChild(
+      el('span', 'agyfc-switch-hint', activeCardOtherPluginPresent ? t.coexistToggleHintActive : t.coexistToggleHintStandby)
+    );
     var swBtn = el('button', 'agyfc-switch');
     swBtn.type = 'button';
+    swBtn.disabled = !activeCardOtherPluginPresent;
     swBtn.setAttribute('role', 'switch');
     swBtn.setAttribute('aria-checked', coexistOn ? 'true' : 'false');
     swBtn.setAttribute('aria-label', t.coexistToggleLabel);
-    var toggleCoexist = function (ev) {
-      ev.stopPropagation();
-      var next = state.settings.composerCoexistCompact === false;
-      state.settings.composerCoexistCompact = next;
-      sendToHost({ action: 'set_settings', composerCoexistCompact: next });
-      syncDom();
-      rerenderActivePopover();
-    };
-    swRow.addEventListener('click', toggleCoexist);
+    if (activeCardOtherPluginPresent) {
+      swRow.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var next = state.settings.composerCoexistCompact === false;
+        state.settings.composerCoexistCompact = next;
+        sendToHost({ action: 'set_settings', composerCoexistCompact: next });
+        syncDom();
+        rerenderActivePopover(true);
+      });
+    }
     swRow.appendChild(swText);
     swRow.appendChild(swBtn);
     body.appendChild(swRow);
 
-    // Quick E2EE temporary override request (authorized family mode)
+    // Quick E2EE temporary override request with `10%/15%/20%/35%` selector (`U33`)
     if (summary && summary.mode === 'authorized_family') {
       var grantBox = el('div', 'agyfc-grant-box');
-      grantBox.appendChild(el('div', 'agyfc-field-label', t.reqGrantTitle));
-
-      var bucketSelect = el('select', 'agyfc-select');
-      bucketSelect.setAttribute('aria-label', t.reqGrantBucketLabel);
       var optionIds = ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly'];
       for (var bi = 0; bi < buckets.length; bi++) {
         var bid = String(buckets[bi].bucketId || '');
@@ -1569,6 +2178,19 @@
         (activeModelBucketId && optionIds.indexOf(activeModelBucketId) !== -1 && activeModelBucketId) ||
         (summary.primaryBucketId && optionIds.indexOf(summary.primaryBucketId) !== -1 && summary.primaryBucketId) ||
         '3p-5h';
+
+      var targetBucketObj = findBucketById(buckets, defaultBucket);
+      var targetResetHint = targetBucketObj
+        ? formatDualReset(targetBucketObj.resetAtMs, targetBucketObj.likelyReset).compact
+        : '';
+
+      var gTitleRow = el('div', 'agyfc-field-label');
+      gTitleRow.appendChild(el('span', '', t.reqGrantTitle));
+      if (targetResetHint) gTitleRow.appendChild(el('span', 'agyfc-pop-sub', targetResetHint));
+      grantBox.appendChild(gTitleRow);
+
+      var bucketSelect = el('select', 'agyfc-select');
+      bucketSelect.setAttribute('aria-label', t.reqGrantBucketLabel);
       for (var oi = 0; oi < optionIds.length; oi++) {
         var opt = document.createElement('option');
         opt.value = optionIds[oi];
@@ -1578,8 +2200,24 @@
       }
       bucketSelect.addEventListener('change', function () {
         draftGrantBucket = bucketSelect.value;
+        rerenderActivePopover(true);
       });
       grantBox.appendChild(bucketSelect);
+
+      // Extra % selector (`10% / 15% / 20% / 35%`)
+      var pctSeg = el('div', 'agyfc-pct-seg');
+      for (var xi = 0; xi < GRANT_EXTRA_OPTIONS.length; xi++) {
+        (function (val) {
+          var pBtn = el('button', draftGrantExtraPct === val ? 'agyfc-pct-seg-btn is-active' : 'agyfc-pct-seg-btn', '+' + val + '%');
+          pBtn.type = 'button';
+          pBtn.addEventListener('click', function () {
+            draftGrantExtraPct = val;
+            rerenderActivePopover(true);
+          });
+          pctSeg.appendChild(pBtn);
+        })(GRANT_EXTRA_OPTIONS[xi]);
+      }
+      grantBox.appendChild(pctSeg);
 
       var reasonInput = el('input', 'agyfc-input');
       reasonInput.type = 'text';
@@ -1591,13 +2229,13 @@
       });
       grantBox.appendChild(reasonInput);
 
-      var reqBtn = el('button', 'agyfc-btn agyfc-btn-primary', t.reqGrantBtn);
+      var reqBtn = el('button', 'agyfc-btn agyfc-btn-primary', t.reqGrantBtnFmt(draftGrantExtraPct));
       reqBtn.type = 'button';
       reqBtn.addEventListener('click', function () {
         sendToHost({
           action: 'request_grant',
           bucketId: bucketSelect.value || defaultBucket,
-          extraPpm: 200000,
+          extraPpm: draftGrantExtraPct * 10000,
           reason: reasonInput.value.trim(),
         });
         draftGrantReason = '';
@@ -1611,28 +2249,57 @@
     pop.appendChild(body);
 
     var foot = el('div', 'agyfc-pop-foot');
-    var refreshBtn = el('button', quotaRefreshing ? 'agyfc-btn agyfc-is-spinning' : 'agyfc-btn');
+    var footL = el('div', 'agyfc-bucket-right');
+    var refreshBtn = el('button', quotaRefreshing ? 'agyfc-btn agyfc-btn-sm agyfc-is-spinning' : 'agyfc-btn agyfc-btn-sm');
     refreshBtn.type = 'button';
+    refreshBtn.disabled = quotaRefreshing;
     refreshBtn.appendChild(iconRefresh(13));
     refreshBtn.appendChild(el('span', '', t.refreshBtn));
     refreshBtn.addEventListener('click', function () {
       quotaRefreshing = true;
-      rerenderActivePopover();
+      rerenderActivePopover(true);
       sendToHost({ action: 'refresh' });
-      scheduleSpinReset(function () {
+      scheduleRefreshFallback(function () {
         quotaRefreshing = false;
-        if (activePopover === 'quota') rerenderActivePopover();
+        if (activePopover === 'quota') rerenderActivePopover(true);
       });
     });
-    var hideBtn = el('button', 'agyfc-btn agyfc-btn-ghost', t.hideHudBtn);
+
+    // `U28`: One-click Copy Zero-PII Status Card
+    var copyBtn = el('button', 'agyfc-btn agyfc-btn-sm');
+    copyBtn.type = 'button';
+    copyBtn.appendChild(iconCopy(13));
+    copyBtn.appendChild(el('span', '', t.copyCardBtn));
+    copyBtn.addEventListener('click', function () {
+      var text = buildZeroPiiStatusCardText();
+      copyTextSafe(text).then(function (ok) {
+        showToast({ message: ok ? t.copyCardOk : t.copyCardFail, tone: ok ? 'ok' : 'warn' });
+      });
+    });
+
+    footL.appendChild(refreshBtn);
+    footL.appendChild(copyBtn);
+
+    // `U16`: Hide HUD with 5-second Undo Toast + restore path!
+    var hideBtn = el('button', 'agyfc-btn agyfc-btn-ghost agyfc-btn-sm', t.hideHudBtn);
     hideBtn.type = 'button';
     hideBtn.addEventListener('click', function () {
       state.settings.composerHudEnabled = false;
       sendToHost({ action: 'set_settings', composerHudEnabled: false });
       closePopover();
       removeBySelectorEverywhere('[data-agyfc-root="hud-bar"]');
+      showToast({
+        message: t.hideHudUndoMsg,
+        actionLabel: t.undoBtn,
+        durationMs: 5000,
+        onAction: function () {
+          state.settings.composerHudEnabled = true;
+          sendToHost({ action: 'set_settings', composerHudEnabled: true });
+          syncDom();
+        },
+      });
     });
-    foot.appendChild(refreshBtn);
+    foot.appendChild(footL);
     foot.appendChild(hideBtn);
     pop.appendChild(foot);
   }
@@ -1819,7 +2486,11 @@
       var foot = el('div', 'agyfc-chart-foot');
       var ttftStr = tel.latestTtftMs != null ? t.secFmt(tel.latestTtftMs / 1000) : '--';
       foot.appendChild(el('span', '', t.outputLbl + ' ' + fmtTokens(tel.latestOutputTokens || 0) + ' · TTFT ' + ttftStr));
-      foot.appendChild(el('span', 'agyfc-stream-tag', t.streaming));
+      // `U33`: Show "流式" badge ONLY when genuinely streaming!
+      var lastPoint = series[series.length - 1];
+      if (lastPoint && lastPoint.streaming === true) {
+        foot.appendChild(el('span', 'agyfc-stream-tag', t.streaming));
+      }
       box.appendChild(foot);
       body.appendChild(box);
     }
@@ -1878,7 +2549,7 @@
     btn5h.addEventListener('click', function () {
       acctGeminiOnly = false;
       acctWinMode = '5h';
-      rerenderActivePopover();
+      rerenderActivePopover(true);
     });
     var btnW = el('button', !acctGeminiOnly && acctWinMode === 'weekly' ? 'agyfc-seg-btn is-active' : 'agyfc-seg-btn', t.acctWinWeekly);
     btnW.type = 'button';
@@ -1886,7 +2557,7 @@
     btnW.addEventListener('click', function () {
       acctGeminiOnly = false;
       acctWinMode = 'weekly';
-      rerenderActivePopover();
+      rerenderActivePopover(true);
     });
     seg.appendChild(btn5h);
     seg.appendChild(btnW);
@@ -1900,10 +2571,11 @@
     gemBtn.appendChild(iconSparkle(14));
     gemBtn.addEventListener('click', function () {
       acctGeminiOnly = !acctGeminiOnly;
-      rerenderActivePopover();
+      rerenderActivePopover(true);
     });
     headL.appendChild(gemBtn);
 
+    // `U27`: Persist privacy blur to config.json!
     var privBtn = el('button', 'agyfc-icon-btn');
     privBtn.type = 'button';
     privBtn.setAttribute('aria-pressed', acctPrivacyMode ? 'true' : 'false');
@@ -1912,8 +2584,10 @@
     privBtn.appendChild(iconEye(acctPrivacyMode, 14));
     privBtn.addEventListener('click', function () {
       acctPrivacyMode = !acctPrivacyMode;
+      state.settings.privacyBlurEnabled = acctPrivacyMode;
+      sendToHost({ action: 'set_settings', privacyBlurEnabled: acctPrivacyMode });
       syncSidebarAccountSwitcher();
-      rerenderActivePopover();
+      rerenderActivePopover(true);
     });
     headL.appendChild(privBtn);
 
@@ -1923,16 +2597,17 @@
 
     var refBtn = el('button', acctRefreshing ? 'agyfc-icon-btn agyfc-is-spinning' : 'agyfc-icon-btn');
     refBtn.type = 'button';
+    refBtn.disabled = acctRefreshing;
     refBtn.setAttribute('aria-label', t.acctRefreshTip);
     refBtn.title = t.acctRefreshTip;
     refBtn.appendChild(iconRefresh(14));
     refBtn.addEventListener('click', function () {
       acctRefreshing = true;
-      rerenderActivePopover();
+      rerenderActivePopover(true);
       sendToHost({ action: 'refresh' });
-      scheduleSpinReset(function () {
+      scheduleRefreshFallback(function () {
         acctRefreshing = false;
-        if (activePopover === 'account') rerenderActivePopover();
+        if (activePopover === 'account') rerenderActivePopover(true);
       });
     });
 
@@ -1988,28 +2663,29 @@
         nameRow.appendChild(el('span', modeBadge.cls, modeBadge.text));
         meta.appendChild(nameRow);
 
-        if (shownEmail || relSync) {
+        if (shownEmail || relSync.text) {
           var mailRow = el('div', 'agyfc-acct-mail-row');
           mailRow.appendChild(el('span', 'agyfc-acct-mail', shownEmail || ''));
-          if (relSync) mailRow.appendChild(el('span', 'agyfc-acct-sync', relSync));
+          if (relSync.text) {
+            mailRow.appendChild(el('span', relSync.stale ? 'agyfc-acct-sync agyfc-stale' : 'agyfc-acct-sync', relSync.text));
+          }
           meta.appendChild(mailRow);
         }
         idWrap.appendChild(meta);
         top.appendChild(idWrap);
 
         var statusWrap = el('div', 'agyfc-acct-status');
-        if (profile.isActive && !profile.synthetic && profile.profileKey) {
+        // `U33` & `U34`: Allow editing BOTH active and inactive account aliases with >=28px target!
+        if (!profile.synthetic && profile.profileKey) {
           var editBtn = el('button', 'agyfc-icon-btn');
           editBtn.type = 'button';
-          editBtn.style.width = '22px';
-          editBtn.style.height = '22px';
           editBtn.setAttribute('aria-label', t.acctEditAliasTip);
           editBtn.title = t.acctEditAliasTip;
-          editBtn.appendChild(iconEdit(12));
+          editBtn.appendChild(iconEdit(13));
           editBtn.addEventListener('click', function (ev) {
             ev.stopPropagation();
             editingAliasKey = editingAliasKey === profile.profileKey ? null : profile.profileKey;
-            rerenderActivePopover();
+            rerenderActivePopover(true);
           });
           statusWrap.appendChild(editBtn);
         }
@@ -2021,8 +2697,8 @@
         top.appendChild(statusWrap);
         card.appendChild(top);
 
-        // Inline local alias editor for active saved account
-        if (profile.isActive && !profile.synthetic && editingAliasKey === profile.profileKey) {
+        // Inline local alias editor for ANY saved account (active or inactive!)
+        if (!profile.synthetic && editingAliasKey === profile.profileKey) {
           var editor = el('div', 'agyfc-alias-editor');
           editor.addEventListener('click', function (ev) { ev.stopPropagation(); });
           var inp = el('input', 'agyfc-input');
@@ -2042,7 +2718,7 @@
               }
             }
             syncSidebarAccountSwitcher();
-            rerenderActivePopover();
+            rerenderActivePopover(true);
           };
           inp.addEventListener('keydown', function (ev) {
             if (ev.key === 'Enter') {
@@ -2052,7 +2728,7 @@
               ev.preventDefault();
               ev.stopPropagation();
               editingAliasKey = null;
-              rerenderActivePopover();
+              rerenderActivePopover(true);
             }
           });
           var saveBtn = el('button', 'agyfc-btn agyfc-btn-primary agyfc-btn-sm', t.acctAliasSave);
@@ -2062,7 +2738,7 @@
           cancelBtn.type = 'button';
           cancelBtn.addEventListener('click', function () {
             editingAliasKey = null;
-            rerenderActivePopover();
+            rerenderActivePopover(true);
           });
           editor.appendChild(inp);
           editor.appendChild(saveBtn);
@@ -2082,7 +2758,7 @@
         if (slots.length > 0) {
           for (var si = 0; si < slots.length; si++) {
             var sl = slots[si];
-            var tier = tierForRemainingPct(sl.pct, false);
+            var tier = tierForRemainingPct(sl.pct, sl.pct <= 0);
             var cell = el('div', slots.length === 1 ? 'agyfc-acct-slot is-full' : 'agyfc-acct-slot');
             var sHead = el('div', 'agyfc-acct-slot-head');
             sHead.appendChild(el('span', 'agyfc-acct-slot-lbl', formatBucketTitle(sl.bucketId, 'short')));
@@ -2108,8 +2784,7 @@
             grid.appendChild(cell);
           }
         } else if (profile.isFamilyAccount && profile.mode !== 'personal_bypass') {
-          var emptySlot = el('div', 'agyfc-acct-personal-note', t.acctNoBuckets);
-          grid.appendChild(emptySlot);
+          grid.appendChild(el('div', 'agyfc-acct-personal-note', t.acctNoBuckets));
         }
         card.appendChild(grid);
         listEl.appendChild(card);
@@ -2147,6 +2822,16 @@
       sendToHost({ action: 'set_settings', sidebarAccountSwitcherEnabled: false });
       closePopover();
       removeBySelectorEverywhere('[data-agyfc-root="acct-trigger-wrap"]');
+      showToast({
+        message: t.hideSwitcherUndoMsg,
+        actionLabel: t.undoBtn,
+        durationMs: 5000,
+        onAction: function () {
+          state.settings.sidebarAccountSwitcherEnabled = true;
+          sendToHost({ action: 'set_settings', sidebarAccountSwitcherEnabled: true });
+          syncDom();
+        },
+      });
     });
 
     foot.appendChild(guideBtn);
@@ -2155,19 +2840,98 @@
     pop.appendChild(foot);
   }
 
+  // `U06`: Compact popover data signature so streaming never destroys clicks or scroll positions!
+  function computePopoverSignature(kind) {
+    if (kind === 'quota') {
+      var s = state.summary || {};
+      var bSig = getSummaryBuckets()
+        .map(function (b) { return b.bucketId + ':' + b.remainingPercent + ':' + (b.resetAtMs || 0); })
+        .join(',');
+      var gSig = getAllPendingGrants()
+        .map(function (g) { return g.grantId + ':' + g.approveCount + ':' + g.rejectCount + ':' + (g.myVote || ''); })
+        .join(',');
+      var rSig = (state.reminders || []).map(function (r) { return r.id; }).join(',');
+      return [
+        hostTheme,
+        state.locale,
+        s.mode,
+        s.zeroCreditBurnLocked ? 1 : 0,
+        s.creditHardLockActive ? 1 : 0,
+        s.peerLeaseCount || 0,
+        s.bindingBucketId || '',
+        Math.floor(((s.quotaUpdatedAtMs || s.updatedAtMs || 0)) / 30000),
+        state.settings.composerLocalStatsEnabled ? 1 : 0,
+        state.settings.composerCoexistCompact ? 1 : 0,
+        activeCardOtherPluginPresent ? 1 : 0,
+        quotaRefreshing ? 1 : 0,
+        draftGrantBucket,
+        draftGrantExtraPct,
+        bSig,
+        gSig,
+        rSig,
+      ].join('|');
+    }
+    if (kind === 'context' || kind === 'stats') {
+      var tel = resolveTelemetryForConversation(activeConversationId);
+      return [
+        hostTheme,
+        state.locale,
+        activeConversationId,
+        tel ? tel.updatedAtMs : 'null',
+        tel ? tel.stepsCount : 0,
+        tel ? tel.latestSpeedTps : '',
+      ].join('|');
+    }
+    if (kind === 'account') {
+      var profs = resolveAccountProfilesList();
+      var pSig = profs
+        .map(function (p) { return p.profileKey + ':' + p.alias + ':' + p.mode + ':' + p.syncedAtMs; })
+        .join(',');
+      return [
+        hostTheme,
+        state.locale,
+        acctWinMode,
+        acctGeminiOnly ? 1 : 0,
+        acctPrivacyMode ? 1 : 0,
+        acctRefreshing ? 1 : 0,
+        editingAliasKey || '',
+        pSig,
+      ].join('|');
+    }
+    return '';
+  }
+
   function populatePopover(pop, kind) {
+    // Preserve scrollTop across legitimate data redraws (`U06`)
+    var scroller = pop.querySelector('.agyfc-pop-body, .agyfc-acct-list');
+    var prevScrollTop = scroller ? scroller.scrollTop : 0;
+
     pop.className = 'agyfc-popover';
+    applyThemeAttr(pop);
     pop.replaceChildren();
     if (kind === 'quota') renderQuotaPopover(pop);
     else if (kind === 'context') renderContextPopover(pop);
     else if (kind === 'stats') renderStatsPopover(pop);
     else if (kind === 'account') renderAccountPopover(pop);
+
+    pop.setAttribute('data-agyfc-pop-sig', computePopoverSignature(kind));
+
+    if (prevScrollTop > 0) {
+      var nextScroller = pop.querySelector('.agyfc-pop-body, .agyfc-acct-list');
+      if (nextScroller) nextScroller.scrollTop = prevScrollTop;
+    }
   }
 
-  function rerenderActivePopover() {
+  function rerenderActivePopover(force) {
     if (!activePopover) return;
     var existingPop = document.querySelector('[data-agyfc-root="popover"]');
     if (!existingPop) return;
+    if (!force) {
+      var nextSig = computePopoverSignature(activePopover);
+      if (existingPop.getAttribute('data-agyfc-pop-sig') === nextSig) {
+        return;
+      }
+    }
     populatePopover(existingPop, activePopover);
     positionPopover(existingPop, activeAnchorEl, activePopover);
   }
@@ -2184,6 +2948,7 @@
     if (meta) {
       activeConversationId = meta.conversationId || '';
       activeModelBucketId = meta.modelBucketId || '';
+      activeCardOtherPluginPresent = Boolean(meta.otherPluginPresent);
     }
     if (kind === 'quota') {
       draftGrantBucket = activeModelBucketId || '';
@@ -2200,13 +2965,23 @@
     updateExpandedAttrs();
   }
 
+  function restorePreviousFocus() {
+    if (previousFocusEl && previousFocusEl.isConnected && typeof previousFocusEl.focus === 'function') {
+      try { previousFocusEl.focus(); } catch (_) {}
+    }
+    previousFocusEl = null;
+  }
+
   function closeModal() {
     activeModal = null;
+    pendingRemoveConfirmKey = null;
     var old = document.querySelector('[data-agyfc-root="action-modal"]');
     if (old && old.parentNode) old.parentNode.removeChild(old);
+    restorePreviousFocus();
   }
 
   function openModal(spec) {
+    previousFocusEl = document.activeElement;
     closeModal();
     activeModal = spec;
     renderActionModal();
@@ -2255,31 +3030,16 @@
       body.appendChild(el('div', isFamily ? 'agyfc-info-note is-teal' : 'agyfc-info-note', isFamily ? t.pfTargetFamilyNote : t.pfTargetPersonalNote));
     }
 
+    var isUnknown = Boolean(pf && (pf.status === 'unknown' || pf.lsReachable === false || pf.storageUnverified === true));
     var checks = [
-      {
-        label: t.pfCheckTop,
-        count: pf && typeof pf.activeLocalConversations === 'number' ? pf.activeLocalConversations : null,
-        busyText: t.pfStatusRunningFmt,
-      },
-      {
-        label: t.pfCheckChild,
-        count: pf && typeof pf.activeChildConversations === 'number' ? pf.activeChildConversations : null,
-        busyText: t.pfStatusRunningFmt,
-      },
-      {
-        label: t.pfCheckLocks,
-        count: pf && typeof pf.activePresenceLocks === 'number' ? pf.activePresenceLocks : null,
-        busyText: t.pfStatusLocksFmt,
-      },
-      {
-        label: t.pfCheckPeers,
-        count: pf && typeof pf.peerActiveLeases === 'number' ? pf.peerActiveLeases : null,
-        busyText: t.pfStatusLeasesFmt,
-      },
+      { label: t.pfCheckTop, count: pf && typeof pf.activeLocalConversations === 'number' ? pf.activeLocalConversations : null, busyText: t.pfStatusRunningFmt },
+      { label: t.pfCheckChild, count: pf && typeof pf.activeChildConversations === 'number' ? pf.activeChildConversations : null, busyText: t.pfStatusRunningFmt },
+      { label: t.pfCheckLocks, count: pf && typeof pf.activePresenceLocks === 'number' ? pf.activePresenceLocks : null, busyText: t.pfStatusLocksFmt },
+      { label: t.pfCheckPeers, count: pf && typeof pf.peerActiveLeases === 'number' ? pf.peerActiveLeases : null, busyText: t.pfStatusLeasesFmt },
     ];
 
     var checkList = el('div', 'agyfc-check-list');
-    var allClear = Boolean(pf);
+    var allClear = Boolean(pf && !isUnknown);
     for (var i = 0; i < checks.length; i++) {
       var chk = checks[i];
       var cRow = el('div', 'agyfc-check-row');
@@ -2291,6 +3051,11 @@
         dot.style.background = '#64748B';
         st.style.color = '#8B95A6';
         st.textContent = t.pfStatusChecking;
+      } else if (isUnknown && i < 2) {
+        allClear = false;
+        dot.style.background = '#EAB308';
+        st.style.color = '#EAB308';
+        st.textContent = t.pfStatusUnknown;
       } else if (chk.count === 0) {
         dot.style.background = '#10B981';
         st.style.color = '#10B981';
@@ -2309,20 +3074,30 @@
     }
     body.appendChild(checkList);
 
-    var safeNow = Boolean(pf && pf.safeToSwitch !== false && allClear);
-    var checkedRel = pf && typeof pf.checkedAtMs === 'number' ? ' (' + formatRelativeSync(pf.checkedAtMs) + ')' : '';
+    var safeNow = Boolean(pf && pf.safeToSwitch !== false && !isUnknown && allClear);
+    var checkedRelObj = pf && typeof pf.checkedAtMs === 'number' ? formatRelativeSync(pf.checkedAtMs) : { text: '' };
+    var checkedRel = checkedRelObj.text ? ' (' + checkedRelObj.text + ')' : '';
+    var summaryText = !pf
+      ? t.pfSummaryPending
+      : isUnknown
+        ? t.pfSummaryUnknown
+        : safeNow
+          ? t.pfSummarySafe
+          : t.pfSummaryBlocked;
     var summaryNote = el(
       'div',
       !pf ? 'agyfc-info-note' : safeNow ? 'agyfc-info-note is-teal' : 'agyfc-info-note is-warn',
-      (!pf ? t.pfSummaryPending : safeNow ? t.pfSummarySafe : t.pfSummaryBlocked) + checkedRel
+      summaryText + checkedRel
     );
     body.appendChild(summaryNote);
 
     if (pf && Array.isArray(pf.blockers) && pf.blockers.length > 0) {
       for (var bi = 0; bi < pf.blockers.length; bi++) {
         var bAlert = el('div', 'agyfc-alert-box');
-        bAlert.appendChild(iconAlertTriangle(14));
-        bAlert.appendChild(el('span', '', String(pf.blockers[bi])));
+        var bLeft = el('div', 'agyfc-alert-left');
+        bLeft.appendChild(iconAlertTriangle(14));
+        bLeft.appendChild(el('span', '', String(pf.blockers[bi])));
+        bAlert.appendChild(bLeft);
         body.appendChild(bAlert);
       }
     }
@@ -2351,17 +3126,21 @@
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', closeModal);
 
+    // `U35`: Multi-selector settings button lookup + friendly manual fallback Toast!
     var openMenuBtn = el('button', safeNow ? 'agyfc-btn agyfc-btn-primary' : 'agyfc-btn agyfc-btn-warn', t.pfOpenMenuBtn);
     openMenuBtn.type = 'button';
     openMenuBtn.addEventListener('click', function () {
       closeModal();
+      var clicked = false;
       try {
-        var settingsBtn = findFirstBySelector(document, '[data-testid="settings-button"]');
+        var settingsBtn = findSettingsButton();
         if (settingsBtn && typeof settingsBtn.click === 'function') {
           settingsBtn.click();
+          clicked = true;
         }
-      } catch (_) {
-        // Safe fallback if native settings button cannot be clicked programmatically
+      } catch (_) {}
+      if (!clicked) {
+        showToast({ message: t.pfOpenMenuFallbackMsg, tone: 'warn', durationMs: 5500 });
       }
     });
 
@@ -2432,11 +3211,19 @@
           if (item.email) {
             info.appendChild(el('span', 'agyfc-pop-sub', acctPrivacyMode ? maskEmail(item.email) : item.email));
           }
-          var rmBtn = el('button', 'agyfc-btn agyfc-btn-ghost agyfc-btn-sm');
+          // `U33`: Two-step confirmation before deleting cached profile!
+          var armed = pendingRemoveConfirmKey === item.profileKey;
+          var rmBtn = el('button', armed ? 'agyfc-btn agyfc-btn-danger agyfc-btn-sm' : 'agyfc-btn agyfc-btn-ghost agyfc-btn-sm');
           rmBtn.type = 'button';
           rmBtn.appendChild(iconTrash(12));
-          rmBtn.appendChild(el('span', '', t.guideRemoveBtn));
+          rmBtn.appendChild(el('span', '', armed ? t.guideRemoveConfirmBtn : t.guideRemoveBtn));
           rmBtn.addEventListener('click', function () {
+            if (pendingRemoveConfirmKey !== item.profileKey) {
+              pendingRemoveConfirmKey = item.profileKey;
+              renderActionModal();
+              return;
+            }
+            pendingRemoveConfirmKey = null;
             sendToHost({ action: 'remove_account_profile', profileKey: item.profileKey });
             if (state.accountProfiles && Array.isArray(state.accountProfiles.profiles)) {
               state.accountProfiles.profiles = state.accountProfiles.profiles.filter(function (p) {
@@ -2480,7 +3267,9 @@
     }
     var backdrop = existing;
     var modal = null;
+    var isNew = false;
     if (!backdrop) {
+      isNew = true;
       backdrop = el('div', 'agyfc-modal-backdrop');
       backdrop.setAttribute(EXT_ATTR, EXT_VAL);
       backdrop.setAttribute(ROOT_ATTR, 'action-modal');
@@ -2498,8 +3287,31 @@
       if (!modal.parentNode) backdrop.appendChild(modal);
       modal.replaceChildren();
     }
+    applyThemeAttr(backdrop);
     if (activeModal.kind === 'switch') renderSwitchPreflightModal(modal, activeModal.profile);
     else if (activeModal.kind === 'add-guide') renderAddGuideModal(modal);
+
+    if (isNew) {
+      setTimeout(function () {
+        var focusables = getFocusableElements(modal);
+        if (focusables.length > 0) {
+          try { focusables[0].focus(); } catch (_) {}
+        }
+      }, 0);
+    }
+  }
+
+  function dismissVoteModalWithSnooze(grantId, mode) {
+    if (mode === 'dismiss_session') {
+      mutedSessionGrantIds[grantId] = true;
+    } else {
+      snoozedGrantUntilMs[grantId] = Date.now() + 600000;
+    }
+    sendToHost({ action: 'snooze_grant', grantId: grantId, mode: mode });
+    var existing = document.querySelector('[data-agyfc-root="vote-modal"]');
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    restorePreviousFocus();
+    syncComposerHudBars();
   }
 
   function renderVoteModalIfNeeded() {
@@ -2508,17 +3320,30 @@
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
       return;
     }
-    var actionable = getActionablePendingGrants();
+    var actionable = getPopupActionablePendingGrants();
     if (!actionable.length) {
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
       return;
     }
     var grant = actionable[0];
-    var voteSig = [grant.grantId, grant.approveCount || 0, grant.requiredApprovals || 1, grant.eligibleVoterCount || 1, state.locale].join('|');
+    var remPct = resolveGrantRemainingPct(grant);
+    var voteSig = [
+      hostTheme,
+      grant.grantId,
+      grant.approveCount || 0,
+      grant.rejectCount || 0,
+      grant.requiredApprovals || 1,
+      grant.eligibleVoterCount || 1,
+      grant.myVote || '',
+      remPct != null ? remPct : '',
+      state.locale,
+    ].join('|');
     if (existing && existing.getAttribute('data-grant-sig') === voteSig) {
       return;
     }
+    var wasOpen = Boolean(existing);
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    if (!wasOpen) previousFocusEl = document.activeElement;
 
     var t = getCopy();
     var backdrop = el('div', 'agyfc-modal-backdrop');
@@ -2529,6 +3354,7 @@
     backdrop.setAttribute('role', 'dialog');
     backdrop.setAttribute('aria-modal', 'true');
     backdrop.setAttribute('translate', 'no');
+    applyThemeAttr(backdrop);
 
     var modal = el('div', 'agyfc-modal');
     var head = el('div', 'agyfc-modal-head');
@@ -2542,14 +3368,33 @@
     var body = el('div', 'agyfc-modal-body');
     body.appendChild(el('div', 'agyfc-pop-sub', t.voteModalSub));
 
+    // `U08`: Rich voting context (requester nickname, target pool + remaining %, countdown, approve/reject/required)
     var metaWell = el('div', 'agyfc-well');
+    var reqRow = el('div', 'agyfc-kv');
+    reqRow.appendChild(el('span', 'agyfc-kv-k', t.requesterLabel));
+    reqRow.appendChild(el('span', 'agyfc-kv-v', grant.requesterName || t.requesterFallback));
+    metaWell.appendChild(reqRow);
+
     var bucketRow = el('div', 'agyfc-kv');
     bucketRow.appendChild(el('span', 'agyfc-kv-k', t.reqGrantBucketLabel));
-    bucketRow.appendChild(el('span', 'agyfc-kv-v', formatBucketTitle(grant.bucketId, 'full')));
+    bucketRow.appendChild(
+      el('span', 'agyfc-kv-v', formatBucketTitle(grant.bucketId, 'short') + ' (' + t.poolRemainingFmt(remPct) + ')')
+    );
     metaWell.appendChild(bucketRow);
+
+    var cdInfo = formatDualReset(grant.expiresAtMs || grant.windowResetAtMs, false);
+    var cdRow = el('div', 'agyfc-kv');
+    cdRow.appendChild(el('span', 'agyfc-kv-k', t.voteCountdownLabel));
+    cdRow.appendChild(el('span', 'agyfc-kv-v', cdInfo.full));
+    metaWell.appendChild(cdRow);
+
     var progRow = el('div', 'agyfc-kv');
     progRow.appendChild(
-      el('span', 'agyfc-kv-k', t.voteProgressFmt(grant.approveCount || 0, grant.requiredApprovals || 1, grant.eligibleVoterCount || 1))
+      el(
+        'span',
+        'agyfc-kv-k',
+        t.voteProgressFmt(grant.approveCount || 0, grant.rejectCount || 0, grant.requiredApprovals || 1, grant.eligibleVoterCount || 1)
+      )
     );
     metaWell.appendChild(progRow);
     body.appendChild(metaWell);
@@ -2559,38 +3404,58 @@
     modal.appendChild(body);
 
     var foot = el('div', 'agyfc-modal-foot');
-    var laterBtn = el('button', 'agyfc-btn agyfc-btn-ghost', t.voteLater);
-    laterBtn.type = 'button';
-    laterBtn.addEventListener('click', function () {
-      dismissedGrantIds[grant.grantId] = true;
-      if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
-      syncComposerHudBars();
+    var alreadyVoted = Boolean(grant.myVote);
+
+    // Safe default focus on `10 分钟后再提醒` (`snooze_10m`), NEVER Approve!
+    var snoozeBtn = el('button', 'agyfc-btn', t.voteSnooze10m);
+    snoozeBtn.type = 'button';
+    snoozeBtn.addEventListener('click', function () {
+      dismissVoteModalWithSnooze(grant.grantId, 'snooze_10m');
+    });
+
+    var muteBtn = el('button', 'agyfc-btn agyfc-btn-ghost', t.voteMuteSession);
+    muteBtn.type = 'button';
+    muteBtn.addEventListener('click', function () {
+      dismissVoteModalWithSnooze(grant.grantId, 'dismiss_session');
     });
 
     var rejectBtn = el('button', 'agyfc-btn agyfc-btn-danger', t.voteReject);
     rejectBtn.type = 'button';
+    rejectBtn.disabled = alreadyVoted;
     rejectBtn.addEventListener('click', function () {
-      dismissedGrantIds[grant.grantId] = true;
+      mutedSessionGrantIds[grant.grantId] = true;
       sendToHost({ action: 'vote_grant', grantId: grant.grantId, vote: 'reject' });
       if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+      restorePreviousFocus();
       syncComposerHudBars();
     });
 
     var approveBtn = el('button', 'agyfc-btn agyfc-btn-primary', t.voteApprove);
     approveBtn.type = 'button';
+    approveBtn.disabled = alreadyVoted;
     approveBtn.addEventListener('click', function () {
-      dismissedGrantIds[grant.grantId] = true;
+      mutedSessionGrantIds[grant.grantId] = true;
       sendToHost({ action: 'vote_grant', grantId: grant.grantId, vote: 'approve' });
       if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop);
+      restorePreviousFocus();
       syncComposerHudBars();
     });
 
-    foot.appendChild(laterBtn);
-    foot.appendChild(rejectBtn);
-    foot.appendChild(approveBtn);
+    foot.appendChild(snoozeBtn);
+    foot.appendChild(muteBtn);
+    if (alreadyVoted) {
+      foot.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-teal', grant.myVote === 'approve' ? t.votedApproveTag : t.votedRejectTag));
+    } else {
+      foot.appendChild(rejectBtn);
+      foot.appendChild(approveBtn);
+    }
     modal.appendChild(foot);
     backdrop.appendChild(modal);
     document.body.appendChild(backdrop);
+
+    setTimeout(function () {
+      try { snoozeBtn.focus(); } catch (_) {}
+    }, 0);
   }
 
   function buildHudBar(opts) {
@@ -2601,6 +3466,7 @@
     bar.setAttribute('data-agyfc-sig', opts.sig);
     bar.setAttribute('data-agyfc-coexist', opts.compactCoexist ? 'true' : 'false');
     bar.setAttribute('translate', 'no');
+    applyThemeAttr(bar);
 
     var qKey = 'quota-' + opts.cardIndex;
     var quotaBtn = el('button', 'agyfc-inline-btn');
@@ -2613,6 +3479,11 @@
     dot.style.background = opts.tierColor;
     quotaBtn.appendChild(dot);
     quotaBtn.appendChild(el('span', '', opts.quotaText));
+    if (opts.peerLeaseCount > 0) {
+      var lPill = el('span', 'agyfc-lease-pill', 'L:' + opts.peerLeaseCount);
+      lPill.title = t.peerLeaseHudTipFmt(opts.peerLeaseCount);
+      quotaBtn.appendChild(lPill);
+    }
     if (opts.pendingCount > 0) {
       quotaBtn.appendChild(el('span', 'agyfc-vote-badge', String(opts.pendingCount)));
     }
@@ -2621,6 +3492,7 @@
       openOrTogglePopover('quota', quotaBtn, qKey, {
         conversationId: opts.conversationId,
         modelBucketId: opts.modelBucketId,
+        otherPluginPresent: opts.otherPluginPresent,
       });
     });
     bar.appendChild(quotaBtn);
@@ -2639,6 +3511,7 @@
         openOrTogglePopover('context', ctxBtn, cKey, {
           conversationId: opts.conversationId,
           modelBucketId: opts.modelBucketId,
+          otherPluginPresent: opts.otherPluginPresent,
         });
       });
       bar.appendChild(ctxBtn);
@@ -2656,6 +3529,7 @@
         openOrTogglePopover('stats', spdBtn, sKey, {
           conversationId: opts.conversationId,
           modelBucketId: opts.modelBucketId,
+          otherPluginPresent: opts.otherPluginPresent,
         });
       });
       bar.appendChild(spdBtn);
@@ -2710,14 +3584,15 @@
       return;
     }
 
-    var triggers = [];
-    collectBySelector(document, '[data-testid="model-selector-trigger"]', triggers);
+    var triggers = collectModelTriggers();
     var seenCards = [];
     var keptBars = [];
     var t = getCopy();
     var summary = state.summary;
     var buckets = getSummaryBuckets();
-    var pendingCount = getActionablePendingGrants().length;
+    // `U03`: Red dot badge ALWAYS shows all unvoted pending grants (even if snoozed/muted!)
+    var pendingCount = getUnvotedPendingGrantsForBadge().length;
+    var peerLeaseCount = summary && typeof summary.peerLeaseCount === 'number' ? summary.peerLeaseCount : 0;
 
     for (var i = 0; i < triggers.length; i++) {
       var modelBtn = triggers[i];
@@ -2747,36 +3622,45 @@
       var quotaTooltip = t.quotaTitle;
 
       if (summary && summary.personalBypass) {
+        tierColor = '#10B981';
         quotaText = t.bypass;
         quotaTooltip = t.pfTargetPersonalNote;
       } else if (summary && summary.zeroCreditBurnLocked) {
         tierColor = '#BE123C';
         quotaText = t.locked;
-        quotaTooltip = t.quotaTitle + ' · ' + t.locked;
+        quotaTooltip = t.quotaTitle + ' · ' + t.hardLockActive;
       } else if (picked) {
         var eff = effectiveSummaryBucket(picked);
-        var tier = tierForRemainingPct(eff.remainingPercent, false);
+        var tier = tierForRemainingPct(eff.remainingPercent, eff.remainingPercent <= 0);
         tierColor = tier.color;
         quotaText = isWeeklyBucket(eff.bucketId, eff.window)
           ? t.inlineWeeklyFmt(eff.remainingPercent, eff.estimatedReset)
           : t.inline5hFmt(eff.remainingPercent, eff.estimatedReset);
         var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
-        quotaTooltip = formatBucketTitle(eff.bucketId, 'full') + ' · ' + t.usagePairFmt(eff.remainingPercent, eff.usedPercent, eff.estimatedReset) + ' · ' + resetInfo.full;
+        quotaTooltip =
+          formatBucketTitle(eff.bucketId, 'full') +
+          ' · ' +
+          t.usagePairFmt(eff.remainingPercent, eff.usedPercent, eff.estimatedReset) +
+          ' · ' +
+          resetInfo.full;
       } else if (summary && typeof summary.primaryPercent === 'number') {
         var pct = clampPct(summary.primaryPercent);
-        tierColor = tierForRemainingPct(pct, false).color;
+        tierColor = tierForRemainingPct(pct, pct <= 0).color;
         quotaText = t.inline5hFmt(pct, false);
       }
 
       var sig = [
+        hostTheme,
         state.locale,
         cardIndex,
+        otherPluginPresent ? '1' : '0',
         compactCoexist ? '1' : '0',
         showLocalStats ? '1' : '0',
         cid,
         modelBucketId,
         tierColor,
         quotaText,
+        peerLeaseCount,
         pendingCount,
         ctxPct != null ? ctxPct.toFixed(1) : '',
         tps != null ? tps.toFixed(1) : '',
@@ -2794,6 +3678,7 @@
 
       var nextBar = buildHudBar({
         cardIndex: cardIndex,
+        otherPluginPresent: otherPluginPresent,
         compactCoexist: compactCoexist,
         showLocalStats: showLocalStats,
         conversationId: cid,
@@ -2801,6 +3686,7 @@
         tierColor: tierColor,
         quotaText: quotaText,
         quotaTooltip: quotaTooltip,
+        peerLeaseCount: peerLeaseCount,
         pendingCount: pendingCount,
         ctxPct: ctxPct,
         tps: tps,
@@ -2811,7 +3697,7 @@
     }
 
     var allBars = [];
-    collectBySelector(document, '[data-agyfc-root="hud-bar"]', allBars);
+    collectBySelector(document, '[data-agyfc-root="hud-bar"]', allBars, 0);
     for (var r = 0; r < allBars.length; r++) {
       if (keptBars.indexOf(allBars[r]) === -1 && allBars[r].parentNode) {
         allBars[r].parentNode.removeChild(allBars[r]);
@@ -2826,8 +3712,8 @@
       return;
     }
 
-    var ptTrigger = findFirstBySelector(document, '[data-testid="agy-account-switcher-trigger"]');
-    var settingsBtn = findFirstBySelector(document, '[data-testid="settings-button"]');
+    var ptTrigger = findFirstBySelector(document, '[data-testid="agy-account-switcher-trigger"]', 0);
+    var settingsBtn = findSettingsButton();
     var isCompact = Boolean(ptTrigger && ptTrigger.parentElement);
     var refNode = null;
 
@@ -2853,18 +3739,29 @@
     var profiles = resolveAccountProfilesList();
     var active = profiles[0];
     var shownName = acctPrivacyMode ? maskName(active.displayName) : active.displayName;
-    var shownEmail = active.email ? (acctPrivacyMode ? maskEmail(active.email) : active.email) : modeBadgeInfo(active).text;
+    var modeBadge = modeBadgeInfo(active);
+    var shownEmail = active.email ? (acctPrivacyMode ? maskEmail(active.email) : active.email) : modeBadge.text;
     var planLabel = formatPlanLabel(active.planTier);
     var badge5h = getActivePrimary5hSummary(active);
     var initChar = avatarInitial(active.displayName, active.email);
+    var poolIdentityLabel =
+      !active.isFamilyAccount || active.mode === 'personal_bypass'
+        ? t.acctPoolPersonal
+        : t.acctPoolFamily;
+    var poolIdentityCls =
+      !active.isFamilyAccount || active.mode === 'personal_bypass'
+        ? 'agyfc-acct-trig-badge is-personal'
+        : 'agyfc-acct-trig-badge is-family';
 
     var sig = [
+      hostTheme,
       state.locale,
       isCompact ? 'compact' : 'full',
       shownName,
       shownEmail,
       active.alias || '',
       planLabel,
+      poolIdentityLabel,
       badge5h.color,
       badge5h.pctText,
       initChar,
@@ -2879,7 +3776,7 @@
       prev.getAttribute('data-agyfc-sig') === sig
     ) {
       var allExisting = [];
-      collectBySelector(document, '[data-agyfc-root="acct-trigger-wrap"]', allExisting);
+      collectBySelector(document, '[data-agyfc-root="acct-trigger-wrap"]', allExisting, 0);
       for (var k = 0; k < allExisting.length; k++) {
         if (allExisting[k] !== prev && allExisting[k].parentNode) {
           allExisting[k].parentNode.removeChild(allExisting[k]);
@@ -2895,6 +3792,7 @@
     wrap.setAttribute(ROOT_ATTR, 'acct-trigger-wrap');
     wrap.setAttribute('data-agyfc-sig', sig);
     wrap.setAttribute('translate', 'no');
+    applyThemeAttr(wrap);
 
     var btn = el('button', isCompact ? 'agyfc-acct-trigger is-compact' : 'agyfc-acct-trigger');
     btn.type = 'button';
@@ -2903,10 +3801,11 @@
     btn.setAttribute('aria-label', t.acctTriggerLabel);
     btn.setAttribute('aria-expanded', activePopover === 'account' ? 'true' : 'false');
 
-    var titleParts = [shownName];
+    var titleParts = [shownName, '[' + poolIdentityLabel + ']'];
     if (active.alias) titleParts.push(active.alias);
     if (planLabel) titleParts.push(planLabel);
-    titleParts.push(badge5h.pctText);
+    if (badge5h.poolTooltip) titleParts.push(badge5h.poolTooltip);
+    else titleParts.push(badge5h.pctText);
     btn.title = titleParts.join(' · ');
 
     btn.appendChild(el('span', isCompact ? 'agyfc-avatar is-sm is-active' : 'agyfc-avatar is-active', initChar));
@@ -2914,13 +3813,13 @@
     var info = el('div', 'agyfc-acct-trig-info');
     var topRow = el('div', 'agyfc-acct-trig-row');
     topRow.appendChild(el('span', 'agyfc-acct-trig-name', shownName));
-    var primaryBadge = planLabel || active.alias;
-    if (primaryBadge) topRow.appendChild(el('span', 'agyfc-acct-trig-badge', primaryBadge));
+    // `U19`: Clear color-coded `[个人独享]` vs `[家庭共享]` identity badge!
+    topRow.appendChild(el('span', poolIdentityCls, poolIdentityLabel));
     info.appendChild(topRow);
 
     if (!isCompact) {
       var subRow = el('div', 'agyfc-acct-trig-row');
-      var subText = active.alias && planLabel && shownEmail ? active.alias + ' · ' + shownEmail : shownEmail;
+      var subText = (active.alias ? active.alias + ' · ' : '') + (planLabel ? planLabel + ' · ' : '') + shownEmail;
       subRow.appendChild(el('span', 'agyfc-acct-trig-sub', subText));
       info.appendChild(subRow);
     }
@@ -2949,29 +3848,31 @@
 
   function syncDom() {
     if (disposed) return;
+    hostTheme = detectHostTheme();
     ensureStyle();
     renderVoteModalIfNeeded();
     if (activeModal) renderActionModal();
     syncComposerHudBars();
     syncSidebarAccountSwitcher();
 
+    // `U06`: Diff popover signature & preserve `scrollTop` — NEVER swallow clicks on unchanged data!
     if (activePopover) {
       var existingPop = document.querySelector('[data-agyfc-root="popover"]');
       if (existingPop && !isEditingInside(existingPop)) {
-        populatePopover(existingPop, activePopover);
-        positionPopover(existingPop, activeAnchorEl, activePopover);
+        rerenderActivePopover(false);
       }
     }
     updateExpandedAttrs();
   }
 
+  // `U06`: Throttled >= 350ms (`380ms`)!
   function scheduleSync() {
     if (disposed || syncScheduled) return;
     syncScheduled = true;
     setTimeout(function () {
       syncScheduled = false;
       syncDom();
-    }, 180);
+    }, 380);
   }
 
   function handleDocClick(ev) {
@@ -2989,9 +3890,35 @@
     closePopover();
   }
 
+  // `U08` & `U34`: Escape closes/snoozes vote-modal, action-modal & popover + Tab focus trap!
   function handleKeyDown(ev) {
+    var voteModalBackdrop = document.querySelector('[data-agyfc-root="vote-modal"]');
+    var actionModalBackdrop = document.querySelector('[data-agyfc-root="action-modal"]');
+    var topModal = voteModalBackdrop || actionModalBackdrop;
+
+    if (ev.key === 'Tab' && topModal) {
+      var focusables = getFocusableElements(topModal);
+      if (focusables.length > 0) {
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && document.activeElement === last) {
+          ev.preventDefault();
+          first.focus();
+        }
+      }
+      return;
+    }
+
     if (ev.key !== 'Escape') return;
-    if (activeModal) {
+    if (voteModalBackdrop) {
+      ev.stopPropagation();
+      var gid = voteModalBackdrop.getAttribute('data-grant-id');
+      if (gid) dismissVoteModalWithSnooze(gid, 'snooze_10m');
+      else if (voteModalBackdrop.parentNode) voteModalBackdrop.parentNode.removeChild(voteModalBackdrop);
+    } else if (activeModal) {
       ev.stopPropagation();
       closeModal();
     } else if (activePopover) {
@@ -3010,6 +3937,7 @@
   document.addEventListener('keydown', handleKeyDown, true);
   window.addEventListener('resize', handleResize);
 
+  // `U06`: Observe `childList` ONLY (no character-level text watching) so streaming text never spams observer!
   if (typeof MutationObserver === 'function' && document.body) {
     observer = new MutationObserver(function (mutations) {
       for (var i = 0; i < mutations.length; i++) {
@@ -3020,7 +3948,7 @@
         break;
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   window.__agyFcHud = {
@@ -3030,6 +3958,9 @@
       if (payload.locale === 'en' || payload.locale === 'zh-CN') state.locale = payload.locale;
       if (payload.settings && typeof payload.settings === 'object') {
         state.settings = Object.assign({}, state.settings, payload.settings);
+        if (typeof payload.settings.privacyBlurEnabled === 'boolean') {
+          acctPrivacyMode = payload.settings.privacyBlurEnabled;
+        }
       }
       if ('summary' in payload) state.summary = payload.summary;
       if ('localTelemetry' in payload) state.localTelemetry = payload.localTelemetry;
@@ -3037,17 +3968,39 @@
       if ('switchPreflight' in payload) state.switchPreflight = payload.switchPreflight;
       if (Array.isArray(payload.pendingGrants)) state.pendingGrants = payload.pendingGrants;
       if (Array.isArray(payload.reconciliation)) state.reconciliation = payload.reconciliation;
+      if (Array.isArray(payload.reminders)) state.reminders = payload.reminders;
+      if ('dndUntilMs' in payload) state.dndUntilMs = payload.dndUntilMs;
       syncDom();
+    },
+    // `U17`: Real completion & error feedback from `composer-hud-bridge.mjs`!
+    notify: function (event) {
+      if (disposed || !event || typeof event !== 'object') return;
+      if (event.action === 'refresh') {
+        quotaRefreshing = false;
+        acctRefreshing = false;
+        clearRefreshFallbackTimers();
+        if (activePopover === 'quota' || activePopover === 'account') {
+          rerenderActivePopover(true);
+        }
+      }
+      if (event.message) {
+        showToast({
+          message: String(event.message),
+          tone: event.ok ? 'ok' : 'error',
+          durationMs: event.ok ? 3600 : 5200,
+        });
+      }
     },
     destroy: function () {
       disposed = true;
       document.removeEventListener('click', handleDocClick, true);
       document.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('resize', handleResize);
-      for (var i = 0; i < spinTimers.length; i++) {
-        clearTimeout(spinTimers[i]);
+      clearRefreshFallbackTimers();
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
       }
-      spinTimers = [];
       if (observer) {
         try { observer.disconnect(); } catch (_) {}
       }
@@ -3055,6 +4008,7 @@
       closeModal();
       removeBySelectorEverywhere('[data-agyfc-root="hud-bar"]');
       removeBySelectorEverywhere('[data-agyfc-root="acct-trigger-wrap"]');
+      removeBySelectorEverywhere('[data-agyfc-root="toast"]');
       var voteModal = document.querySelector('[data-agyfc-root="vote-modal"]');
       if (voteModal && voteModal.parentNode) voteModal.parentNode.removeChild(voteModal);
       removeBySelectorEverywhere('#' + STYLE_ID);

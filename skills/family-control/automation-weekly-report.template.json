@@ -1,0 +1,21 @@
+{
+  "builtin": "schedule",
+  "args": [
+    "CRON_TZ=Asia/Shanghai 0 21 * * 0",
+    "--reuse-conversation",
+    "agentapi",
+    "new-conversation",
+    "--",
+    "Generate a concise Simplified Chinese (matching prior language if English) weekly Antigravity family quota efficiency report using read-only MCP tools (quota_status, swarm_cost_summary, privacy_audit). Summarize: (1) 5h & 7d pool utilization, binding bottleneck bucket, and unused weekly surplus before reset; (2) EWMA burn pace and context cache efficiency; (3) top local /swarm cost trees; (4) paid Prompt Credits safety status and zero-PII outbound audit verification. Never include raw emails, file paths, prompts, or private domains."
+  ],
+  "restart_policy": "always",
+  "display_name": "Weekly Antigravity Family Quota Report",
+  "description": "Every Sunday at 21:00 (Asia/Shanghai; customize CRON_TZ for your IANA timezone), summarizes 7-day Antigravity family pool utilization, Swarm tree costs, and zero-PII privacy audit status in a reused conversation. Review access_grants and enable manually in the Automations dashboard.",
+  "agent_permissions": {
+    "access_grants": [
+      "mcp(agy-family-control_fc/quota_status)",
+      "mcp(agy-family-control_fc/swarm_cost_summary)",
+      "mcp(agy-family-control_fc/privacy_audit)"
+    ]
+  }
+}

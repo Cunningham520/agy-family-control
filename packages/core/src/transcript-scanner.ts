@@ -22,12 +22,14 @@ import {
 import { ensureDirSync } from "./win32-fs-safe.ts";
 
 export const LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days (`docs/03` §3.2)
+export const SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days for already-synced outbound queue rows
 const HEAD_HASH_BYTES = 4096;
 
 export interface StepDigestSnapshot {
   readonly hash: string;
   readonly model: string;
   readonly bucketId: string;
+  readonly weeklyBucketId?: string | null;
   readonly accountBlindId: string;
   readonly inTokens: number;
   readonly outTokens: number;
@@ -40,7 +42,25 @@ export interface StepDigestSnapshot {
   readonly occurredMinuteMs: number;
   readonly hourKeyMs: number;
   readonly windowResetAtMs: number;
+  readonly weeklyWindowResetAtMs?: number | null;
   readonly eventId: string;
+  readonly weeklyEventId?: string | null;
+}
+
+export interface LocalQuotaCheckpointRecord {
+  readonly bucketId: string;
+  readonly remainingPpm: number;
+  readonly resetAtMs: number | null;
+  readonly sampledAtMs: number;
+  readonly cumulativeSteps: number;
+  readonly cumulativeCostMicroUsd: number;
+}
+
+export interface LocalQuotaSamplePoint {
+  readonly bucketId: string;
+  readonly sampledAtMs: number;
+  readonly remainingPpm: number;
+  readonly resetAtMs: number | null;
 }
 
 export interface QueuedOutboundEventRow {
@@ -220,7 +240,44 @@ export class LocalStateDatabase {
         provisional_count        INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized)
       );
+
+      CREATE TABLE IF NOT EXISTS local_quota_checkpoints (
+        bucket_id                TEXT PRIMARY KEY,
+        remaining_ppm            INTEGER NOT NULL,
+        reset_at_ms              INTEGER,
+        sampled_at_ms            INTEGER NOT NULL,
+        cumulative_steps         INTEGER NOT NULL DEFAULT 0,
+        cumulative_cost_micro_usd INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS local_quota_samples (
+        id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+        bucket_id                TEXT NOT NULL,
+        sampled_at_ms            INTEGER NOT NULL,
+        remaining_ppm            INTEGER NOT NULL,
+        reset_at_ms              INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_local_quota_samples_bucket_time
+        ON local_quota_samples (bucket_id, sampled_at_ms DESC);
     `);
+
+    // Additive column for session-level compaction delta tracking (`B-39`)
+    try {
+      const cols = new Set(
+        (
+          this.db
+            .prepare("PRAGMA table_info(scanner_checkpoints)")
+            .all() as Array<{ name?: string }>
+        ).map((c) => String(c.name ?? "")),
+      );
+      if (!cols.has("compaction_tokens_recorded")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN compaction_tokens_recorded INTEGER NOT NULL DEFAULT 0;",
+        );
+      }
+    } catch {
+      // Non-fatal schema upgrade check
+    }
   }
 
   public close(): void {
@@ -404,6 +461,437 @@ export class LocalStateDatabase {
     }
   }
 
+  /**
+   * Marks specific `eventId` rows as permanently acknowledged/dropped (e.g. `droppedRestricted` from Hub, `B-14a`).
+   */
+  public markEventIdsDropped(eventIds: readonly string[]): void {
+    if (eventIds.length === 0) return;
+    const stmt = this.db.prepare(
+      `UPDATE outbound_events_queue
+       SET synced_hash = payload_hash, retry_count = 0, next_retry_at_ms = 0
+       WHERE event_id = ?`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const eid of eventIds) {
+        stmt.run(eid);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  public countPendingOutboundEvents(accountBlindId?: string): number {
+    const row = accountBlindId
+      ? (this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE account_blind_id = ?
+               AND (synced_hash IS NULL OR synced_hash != payload_hash)`,
+          )
+          .get(accountBlindId) as { cnt?: number } | undefined)
+      : (this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE synced_hash IS NULL OR synced_hash != payload_hash`,
+          )
+          .get() as { cnt?: number } | undefined);
+    return Number(row?.cnt ?? 0);
+  }
+
+  public pruneSyncedOutboundQueue(
+    nowMs: number = Date.now(),
+    retentionMs: number = SYNCED_QUEUE_RETENTION_MS,
+  ): void {
+    const cutoff = Math.trunc(nowMs - retentionMs);
+    this.db
+      .prepare(
+        `DELETE FROM outbound_events_queue
+         WHERE synced_hash IS NOT NULL
+           AND synced_hash = payload_hash
+           AND occurred_minute_ms < ?`,
+      )
+      .run(cutoff);
+  }
+
+  public getQuotaCheckpoint(bucketId: string): LocalQuotaCheckpointRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT bucket_id, remaining_ppm, reset_at_ms, sampled_at_ms, cumulative_steps, cumulative_cost_micro_usd
+         FROM local_quota_checkpoints WHERE bucket_id = ?`,
+      )
+      .get(bucketId) as
+      | {
+          bucket_id: string;
+          remaining_ppm: number;
+          reset_at_ms: number | null;
+          sampled_at_ms: number;
+          cumulative_steps: number;
+          cumulative_cost_micro_usd: number;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      bucketId: row.bucket_id,
+      remainingPpm: Number(row.remaining_ppm),
+      resetAtMs: row.reset_at_ms === null ? null : Number(row.reset_at_ms),
+      sampledAtMs: Number(row.sampled_at_ms),
+      cumulativeSteps: Number(row.cumulative_steps),
+      cumulativeCostMicroUsd: Number(row.cumulative_cost_micro_usd),
+    };
+  }
+
+  public upsertQuotaCheckpoint(rec: LocalQuotaCheckpointRecord): void {
+    this.db
+      .prepare(
+        `INSERT INTO local_quota_checkpoints (
+           bucket_id, remaining_ppm, reset_at_ms, sampled_at_ms, cumulative_steps, cumulative_cost_micro_usd
+         ) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(bucket_id) DO UPDATE SET
+           remaining_ppm = excluded.remaining_ppm,
+           reset_at_ms = excluded.reset_at_ms,
+           sampled_at_ms = excluded.sampled_at_ms,
+           cumulative_steps = excluded.cumulative_steps,
+           cumulative_cost_micro_usd = excluded.cumulative_cost_micro_usd`,
+      )
+      .run(
+        rec.bucketId,
+        Math.trunc(rec.remainingPpm),
+        rec.resetAtMs === null ? null : Math.trunc(rec.resetAtMs),
+        Math.trunc(rec.sampledAtMs),
+        Math.trunc(rec.cumulativeSteps),
+        Math.trunc(rec.cumulativeCostMicroUsd),
+      );
+  }
+
+  public recordQuotaSamplePoint(point: LocalQuotaSamplePoint): void {
+    this.db
+      .prepare(
+        `INSERT INTO local_quota_samples (bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(
+        point.bucketId,
+        Math.trunc(point.sampledAtMs),
+        Math.trunc(point.remainingPpm),
+        point.resetAtMs === null ? null : Math.trunc(point.resetAtMs),
+      );
+    // Keep at most 48h of sample points per bucket to bound local-state.db size
+    const pruneCutoff = Math.trunc(point.sampledAtMs - 48 * 3_600_000);
+    this.db
+      .prepare("DELETE FROM local_quota_samples WHERE sampled_at_ms < ?")
+      .run(pruneCutoff);
+  }
+
+  public queryRecentQuotaSamples(
+    bucketId: string,
+    sinceMs: number,
+    limit = 120,
+  ): LocalQuotaSamplePoint[] {
+    const rows = this.db
+      .prepare(
+        `SELECT bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms
+         FROM local_quota_samples
+         WHERE bucket_id = ? AND sampled_at_ms >= ?
+         ORDER BY sampled_at_ms ASC
+         LIMIT ?`,
+      )
+      .all(bucketId, Math.trunc(sinceMs), Math.max(1, Math.min(500, limit))) as Array<{
+      bucket_id: string;
+      sampled_at_ms: number;
+      remaining_ppm: number;
+      reset_at_ms: number | null;
+    }>;
+    return rows.map((r) => ({
+      bucketId: r.bucket_id,
+      sampledAtMs: Number(r.sampled_at_ms),
+      remainingPpm: Number(r.remaining_ppm),
+      resetAtMs: r.reset_at_ms === null ? null : Number(r.reset_at_ms),
+    }));
+  }
+
+  public queryBucketLocalCumulativeTotals(
+    bucketId: string,
+    accountBlindId?: string,
+  ): { stepsCount: number; costMicroUsd: number } {
+    const baseGroup = bucketId.startsWith("gemini")
+      ? "gemini-5h"
+      : bucketId.startsWith("argon")
+        ? "argon-5h"
+        : bucketId.startsWith("3p")
+          ? "3p-5h"
+          : bucketId;
+    const row = accountBlindId
+      ? (this.db
+          .prepare(
+            `SELECT COALESCE(SUM(steps_count), 0) AS steps, COALESCE(SUM(cost_micro_usd), 0) AS cost
+             FROM local_hourly_rollups
+             WHERE account_blind_id = ? AND (bucket_id = ? OR bucket_id = ?)`,
+          )
+          .get(accountBlindId, bucketId, baseGroup) as { steps?: number; cost?: number } | undefined)
+      : (this.db
+          .prepare(
+            `SELECT COALESCE(SUM(steps_count), 0) AS steps, COALESCE(SUM(cost_micro_usd), 0) AS cost
+             FROM local_hourly_rollups
+             WHERE bucket_id = ? OR bucket_id = ?`,
+          )
+          .get(bucketId, baseGroup) as { steps?: number; cost?: number } | undefined);
+    return {
+      stepsCount: Number(row?.steps ?? 0),
+      costMicroUsd: Number(row?.cost ?? 0),
+    };
+  }
+
+  /**
+   * Locally reprices previously `provisional_priced` checkpoint steps when official prices arrive (`D-05` / `B-44`),
+   * updating `local_hourly_rollups` deltas and re-enqueuing amended `outbound_events_queue` events cleanly.
+   */
+  public async repriceProvisionalRecords(params: {
+    priceCatalog: readonly PriceCatalogEntry[];
+    familyId?: string | null;
+    privacyMode?: PrivacyMode;
+    devicePseudonymKey: webcrypto.CryptoKey;
+    kE2ee?: webcrypto.CryptoKey | null;
+  }): Promise<{ repricedStepsCount: number; updatedQueueEvents: number }> {
+    const cpRows = this.db
+      .prepare(
+        `SELECT path_hash, session_id, root_session_id, step_digests_json
+         FROM scanner_checkpoints
+         WHERE step_digests_json LIKE '%"isProvisional":1%'`,
+      )
+      .all() as Array<{
+      path_hash: string;
+      session_id: string;
+      root_session_id: string | null;
+      step_digests_json: string;
+    }>;
+
+    let repricedStepsCount = 0;
+    let updatedQueueEvents = 0;
+
+    const updateCpStmt = this.db.prepare(
+      "UPDATE scanner_checkpoints SET step_digests_json = ? WHERE path_hash = ?",
+    );
+    const updateRollupStmt = this.db.prepare(`
+      UPDATE local_hourly_rollups
+      SET cost_micro_usd = MAX(0, cost_micro_usd + ?),
+          provisional_count = MAX(0, provisional_count + ?)
+      WHERE hour_key_ms = ? AND account_blind_id = ? AND root_session_key = ? AND bucket_id = ? AND model_normalized = ?
+    `);
+    const upsertQueueStmt = this.db.prepare(`
+      INSERT INTO outbound_events_queue (
+        event_id, account_blind_id, bucket_id, occurred_minute_ms,
+        payload_json, payload_hash, synced_hash, retry_count, next_retry_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, 0)
+      ON CONFLICT(event_id) DO UPDATE SET
+        payload_json = excluded.payload_json,
+        payload_hash = excluded.payload_hash,
+        retry_count = 0,
+        next_retry_at_ms = 0
+    `);
+
+    for (const cp of cpRows) {
+      let digests: Record<string, StepDigestSnapshot>;
+      try {
+        digests = JSON.parse(cp.step_digests_json) as Record<
+          string,
+          StepDigestSnapshot
+        >;
+      } catch {
+        continue;
+      }
+
+      const rootSessionKey = await computePseudonymousSessionKey(
+        params.devicePseudonymKey,
+        cp.root_session_id ?? cp.session_id,
+      );
+      let changed = false;
+      const rollupAdjustments: Array<{
+        dCost: number;
+        dProv: number;
+        hourKeyMs: number;
+        accountBlindId: string;
+        bucketId: string;
+        model: string;
+      }> = [];
+      const queueUpdates: Array<{ event: OutboundUsageEvent; payloadJson: string }> =
+        [];
+
+      for (const [idxKey, dig] of Object.entries(digests)) {
+        if (dig.isProvisional !== 1) continue;
+        const repriced = priceTokenUsage({
+          model: dig.model,
+          occurredAtMs: dig.occurredMinuteMs,
+          catalog: params.priceCatalog,
+          usage: {
+            inputTokens: dig.inTokens,
+            outputTokens: dig.outTokens,
+            cacheReadTokens: dig.crTokens,
+            cacheWriteTokens: dig.cwTokens,
+            thinkingTokens: dig.thinkingTokens,
+            thinkingAlreadyInOutput: dig.thinkingTokens === 0,
+          },
+        });
+        if (
+          repriced.pricingStatus === "provisional_priced" &&
+          repriced.costMicroUsd === dig.costMicroUsd
+        ) {
+          continue;
+        }
+        const nextIsProv = repriced.pricingStatus === "provisional_priced" ? 1 : 0;
+        const nextHash = await computePayloadHash({
+          accountBlindId: dig.accountBlindId,
+          bucketId: dig.bucketId,
+          weeklyBucketId: dig.weeklyBucketId ?? null,
+          model: repriced.normalizedModel,
+          in: dig.inTokens,
+          out: dig.outTokens,
+          cr: dig.crTokens,
+          cw: dig.cwTokens,
+          th: dig.thinkingTokens,
+          cost: repriced.costMicroUsd,
+          status: repriced.pricingStatus,
+          occurredMinuteMs: dig.occurredMinuteMs,
+          windowResetAtMs: dig.windowResetAtMs,
+          weeklyWindowResetAtMs: dig.weeklyWindowResetAtMs ?? null,
+        });
+
+        digests[idxKey] = {
+          ...dig,
+          hash: nextHash,
+          costMicroUsd: repriced.costMicroUsd,
+          totalTokens: repriced.totalTokens,
+          isProvisional: nextIsProv,
+        };
+        changed = true;
+        repricedStepsCount += 1;
+
+        rollupAdjustments.push({
+          dCost: repriced.costMicroUsd - dig.costMicroUsd,
+          dProv: nextIsProv - dig.isProvisional,
+          hourKeyMs: dig.hourKeyMs,
+          accountBlindId: dig.accountBlindId,
+          bucketId: dig.bucketId,
+          model: dig.model,
+        });
+
+        if (params.familyId && /^[0-9a-f]{64}$/.test(dig.accountBlindId)) {
+          const targets: Array<{
+            eventId: string;
+            bucketId: string;
+            windowResetAtMs: number;
+          }> = [
+            {
+              eventId: dig.eventId,
+              bucketId: dig.bucketId,
+              windowResetAtMs: dig.windowResetAtMs,
+            },
+          ];
+          if (dig.weeklyEventId && dig.weeklyBucketId) {
+            targets.push({
+              eventId: dig.weeklyEventId,
+              bucketId: dig.weeklyBucketId,
+              windowResetAtMs:
+                dig.weeklyWindowResetAtMs ??
+                dig.occurredMinuteMs + 7 * 86_400_000,
+            });
+          }
+
+          for (const tgt of targets) {
+            const shouldEncrypt =
+              (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" &&
+              Boolean(params.kE2ee);
+            const e2eeDetailBlob =
+              shouldEncrypt && params.kE2ee
+                ? await encryptE2eeBlob(
+                    params.kE2ee,
+                    {
+                      model: repriced.normalizedModel,
+                      in: dig.inTokens,
+                      out: dig.outTokens,
+                      cr: dig.crTokens,
+                      cw: dig.cwTokens,
+                      th: dig.thinkingTokens,
+                      rootKey: rootSessionKey.slice(0, 16),
+                    },
+                    {
+                      familyId: params.familyId,
+                      recordType: "event_detail",
+                      accountBlindId: dig.accountBlindId,
+                      eventId: tgt.eventId,
+                      occurredMinuteMs: dig.occurredMinuteMs,
+                    },
+                  )
+                : null;
+            const unsignedCore = {
+              eventId: tgt.eventId,
+              accountBlindId: dig.accountBlindId,
+              bucketId: tgt.bucketId,
+              occurredMinuteMs: dig.occurredMinuteMs,
+              windowResetAtMs: tgt.windowResetAtMs,
+              totalTokens: repriced.totalTokens,
+              costMicroUsd: repriced.costMicroUsd,
+              pricingStatus: repriced.pricingStatus,
+              e2eeDetailBlob,
+            };
+            const payloadHash = await computePayloadHash(unsignedCore);
+            const outboundEvent = OutboundUsageEventSchema.parse({
+              ...unsignedCore,
+              payloadHash,
+            });
+            assertZeroForbiddenOutboundData(
+              outboundEvent,
+              "$.repricedOutboundEvent",
+            );
+            queueUpdates.push({
+              event: outboundEvent,
+              payloadJson: JSON.stringify(outboundEvent),
+            });
+          }
+        }
+      }
+
+      if (changed) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          updateCpStmt.run(JSON.stringify(digests), cp.path_hash);
+          for (const adj of rollupAdjustments) {
+            updateRollupStmt.run(
+              adj.dCost,
+              adj.dProv,
+              adj.hourKeyMs,
+              adj.accountBlindId,
+              rootSessionKey,
+              adj.bucketId,
+              adj.model,
+            );
+          }
+          for (const q of queueUpdates) {
+            upsertQueueStmt.run(
+              q.event.eventId,
+              q.event.accountBlindId,
+              q.event.bucketId,
+              q.event.occurredMinuteMs,
+              q.payloadJson,
+              q.event.payloadHash,
+            );
+            updatedQueueEvents += 1;
+          }
+          this.db.exec("COMMIT");
+        } catch (err) {
+          this.db.exec("ROLLBACK");
+          throw err;
+        }
+      }
+    }
+
+    return { repricedStepsCount, updatedQueueEvents };
+  }
+
   public purgeAccountOutboundQueue(accountBlindId: string): void {
     this.db
       .prepare("DELETE FROM outbound_events_queue WHERE account_blind_id = ?")
@@ -516,6 +1004,10 @@ export interface ScanTranscriptParams {
   readonly kE2ee?: webcrypto.CryptoKey | null;
   /** Map of `bucketId -> official windowResetAtMs` so events attach to the active official quota window. */
   readonly windowResetByBucketId?: ReadonlyMap<string, number>;
+  /** Optional set of active official bucketIds discovered from LS (enables dual 5h + weekly emission even when weekly is untouched). */
+  readonly activeBucketIds?: ReadonlySet<string>;
+  /** Force dual 5h + weekly outbound event emission even without `windowResetByBucketId` weekly keys. */
+  readonly emitWeeklyBucket?: boolean;
   readonly priceCatalog?: readonly PriceCatalogEntry[];
   readonly fastCheckpointIndex?: ReadonlyMap<
     string,
@@ -577,7 +1069,7 @@ export async function scanTranscriptIncremental(
 
   const existingCp = params.stateDb.db
     .prepare(
-      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
+      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json, compaction_tokens_recorded
        FROM scanner_checkpoints WHERE path_hash = ?`,
     )
     .get(pHash) as
@@ -588,6 +1080,7 @@ export async function scanTranscriptIncremental(
         safe_newline_offset: number;
         current_inherited_model: string;
         step_digests_json: string;
+        compaction_tokens_recorded?: number;
       }
     | undefined;
 
@@ -641,30 +1134,25 @@ export async function scanTranscriptIncremental(
 
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
     const prevHeadLen = Math.min(HEAD_HASH_BYTES, prevSafeOffset);
+    // Fix `B-39`: compare hash of first `min(4096, prevSafeOffset)` bytes against stored `existingCp.head_sha256`,
+    // catching BOTH same-size AND grown `<4KB` in-place rewrites without any tautology!
+    const sub4kHeadChanged =
+      existingCp !== undefined &&
+      prevSafeOffset > 0 &&
+      prevSafeOffset < HEAD_HASH_BYTES &&
+      fileLen >= prevSafeOffset &&
+      existingCp.head_sha256 !== "" &&
+      fastSha256Hex(headBuf.subarray(0, prevSafeOffset)) !==
+        existingCp.head_sha256;
+
     const truncatedOrRewritten =
       existingCp !== undefined &&
       (fileLen < prevSafeOffset ||
         (prevHeadLen >= HEAD_HASH_BYTES &&
           headSha256 !== existingCp.head_sha256) ||
-        (prevSafeOffset > 0 &&
-          prevSafeOffset < HEAD_HASH_BYTES &&
-          fileLen >= prevSafeOffset &&
-          existingCp.head_sha256 !== "" &&
-          prevSafeOffset === existingCp.file_len &&
-          !headBuf
-            .subarray(0, prevSafeOffset)
-            .equals(Buffer.from(headBuf.subarray(0, prevSafeOffset)))));
+        sub4kHeadChanged);
 
-    // Note: whenever prevSafeOffset < HEAD_HASH_BYTES, compare against stored head_sha256 only if prevSafeOffset >= HEAD_HASH_BYTES;
-    // if file was rewritten in place at smaller size with different head bytes while prevSafeOffset > 0:
-    const sub4kRewrite =
-      existingCp !== undefined &&
-      prevSafeOffset > 0 &&
-      prevSafeOffset === existingCp.file_len &&
-      fileLen === existingCp.file_len &&
-      headSha256 !== existingCp.head_sha256;
-
-    if (truncatedOrRewritten || sub4kRewrite) {
+    if (truncatedOrRewritten) {
       fullRescanned = true;
       readStartOffset = 0;
       inheritedModel = "unknown";
@@ -875,11 +1363,16 @@ export async function scanTranscriptIncremental(
     dCr: number;
     dCw: number;
     dThinking: number;
+    dCompaction: number;
     dTotal: number;
     dCost: number;
     dProv: number;
   }> = [];
   const deletedQueueEventIds: string[] = [];
+
+  const checkSyncedStmt = params.stateDb.db.prepare(
+    "SELECT synced_hash FROM outbound_events_queue WHERE event_id = ?",
+  );
 
   // If fullRescanned, check if any previously recorded step_index disappeared due to truncation!
   if (fullRescanned) {
@@ -898,14 +1391,81 @@ export async function scanTranscriptIncremental(
           dCr: -oldDig.crTokens,
           dCw: -oldDig.cwTokens,
           dThinking: -oldDig.thinkingTokens,
+          dCompaction: 0,
           dTotal: -oldDig.totalTokens,
           dCost: -oldDig.costMicroUsd,
           dProv: -oldDig.isProvisional,
         });
-        deletedQueueEventIds.push(oldDig.eventId);
+
+        const oldTargets: Array<{
+          eventId: string;
+          bucketId: string;
+          windowResetAtMs: number;
+        }> = [
+          {
+            eventId: oldDig.eventId,
+            bucketId: oldDig.bucketId,
+            windowResetAtMs: oldDig.windowResetAtMs,
+          },
+        ];
+        if (oldDig.weeklyEventId && oldDig.weeklyBucketId) {
+          oldTargets.push({
+            eventId: oldDig.weeklyEventId,
+            bucketId: oldDig.weeklyBucketId,
+            windowResetAtMs:
+              oldDig.weeklyWindowResetAtMs ??
+              oldDig.occurredMinuteMs + 7 * 86_400_000,
+          });
+        }
+
+        for (const oldTgt of oldTargets) {
+          const existingQ = checkSyncedStmt.get(oldTgt.eventId) as
+            | { synced_hash?: string | null }
+            | undefined;
+          if (
+            existingQ?.synced_hash &&
+            params.familyId &&
+            /^[0-9a-f]{64}$/.test(oldDig.accountBlindId)
+          ) {
+            // Fix `B-39`: emit a zero-revision outbound event when an already-synced step vanished on truncation!
+            const zeroCore = {
+              eventId: oldTgt.eventId,
+              accountBlindId: oldDig.accountBlindId,
+              bucketId: oldTgt.bucketId,
+              occurredMinuteMs: oldDig.occurredMinuteMs,
+              windowResetAtMs: oldTgt.windowResetAtMs,
+              totalTokens: 0,
+              costMicroUsd: 0,
+              pricingStatus: "priced" as const,
+              e2eeDetailBlob: null,
+            };
+            const zeroHash = await computePayloadHash(zeroCore);
+            const zeroEvent = OutboundUsageEventSchema.parse({
+              ...zeroCore,
+              payloadHash: zeroHash,
+            });
+            assertZeroForbiddenOutboundData(zeroEvent, "$.zeroRevisionEvent");
+            pendingQueueUpserts.push({
+              event: zeroEvent,
+              payloadJson: JSON.stringify(zeroEvent),
+            });
+          } else {
+            deletedQueueEventIds.push(oldTgt.eventId);
+          }
+        }
       }
     }
   }
+
+  // Track compaction token delta (`B-39`) to attach to the session's rollup row
+  const prevCompactionRecorded = Number(
+    existingCp?.compaction_tokens_recorded ?? 0,
+  );
+  const currCompactionTotal = sqliteCal?.compactionTokensTotal ?? prevCompactionRecorded;
+  let remainingCompactionDelta = Math.max(
+    0,
+    currCompactionTotal - prevCompactionRecorded,
+  );
 
   for (const [stepIdx, step] of parsedStepsInBatch.entries()) {
     const promptWindow = step.inputTokens + step.cacheReadTokens;
@@ -936,7 +1496,11 @@ export async function scanTranscriptIncremental(
       (oldDig && oldDig.model !== "unknown" ? oldDig.model : null) ??
       "unknown";
 
-    const standaloneThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    // `B-11`: strictly use tag 9 thinking tokens, and NEVER double-bill if already included in outputTokens!
+    const rawThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    const thinkingAlreadyInOutput =
+      sqliteCal?.stepThinkingAlreadyInOutput.get(stepIdx) ?? rawThinking === 0;
+    const standaloneThinking = thinkingAlreadyInOutput ? 0 : rawThinking;
 
     const priced = priceTokenUsage({
       model: rawResolvedModel,
@@ -953,21 +1517,40 @@ export async function scanTranscriptIncremental(
     });
 
     const bucketId = priced.defaultFiveHourBucketId;
+    const weeklyCandidateId = priced.defaultWeeklyBucketId;
+    const shouldEmitWeekly =
+      Boolean(params.emitWeeklyBucket) ||
+      Boolean(params.windowResetByBucketId?.has(weeklyCandidateId)) ||
+      Boolean(params.activeBucketIds?.has(weeklyCandidateId));
+    const weeklyBucketId = shouldEmitWeekly ? weeklyCandidateId : null;
+
     const occurredMinuteMs = Math.floor(step.createdAtMs / 60_000) * 60_000;
     const hourKeyMs = Math.floor(step.createdAtMs / 3_600_000) * 3_600_000;
     const windowResetAtMs =
       params.windowResetByBucketId?.get(bucketId) ??
       occurredMinuteMs + 5 * 3_600_000;
+    const weeklyWindowResetAtMs = weeklyBucketId
+      ? (params.windowResetByBucketId?.get(weeklyBucketId) ??
+        occurredMinuteMs + 7 * 86_400_000)
+      : null;
 
     const eventId = await computeIdempotentEventId(
       params.devicePseudonymKey,
       sessionId,
       stepIdx,
     );
+    const weeklyEventId = weeklyBucketId
+      ? await computeIdempotentEventId(
+          params.devicePseudonymKey,
+          `${sessionId}#bucket:${weeklyBucketId}`,
+          stepIdx,
+        )
+      : null;
 
     const stepHash = await computePayloadHash({
       accountBlindId: resolvedAccount,
       bucketId,
+      weeklyBucketId,
       model: priced.normalizedModel,
       in: step.inputTokens,
       out: step.outputTokens,
@@ -978,12 +1561,14 @@ export async function scanTranscriptIncremental(
       status: priced.pricingStatus,
       occurredMinuteMs,
       windowResetAtMs,
+      weeklyWindowResetAtMs,
     });
 
     const newDig: StepDigestSnapshot = {
       hash: stepHash,
       model: priced.normalizedModel,
       bucketId,
+      weeklyBucketId,
       accountBlindId: resolvedAccount,
       inTokens: step.inputTokens,
       outTokens: step.outputTokens,
@@ -996,15 +1581,39 @@ export async function scanTranscriptIncremental(
       occurredMinuteMs,
       hourKeyMs,
       windowResetAtMs,
+      weeklyWindowResetAtMs,
       eventId,
+      weeklyEventId,
     };
     nextStepDigests[String(stepIdx)] = newDig;
 
+    const compactionCredit = remainingCompactionDelta;
+    remainingCompactionDelta = 0;
+
     if (oldDig && oldDig.hash === newDig.hash) {
+      if (compactionCredit > 0) {
+        rollupDeltas.push({
+          hourKeyMs: newDig.hourKeyMs,
+          accountBlindId: newDig.accountBlindId,
+          rootSessionKey,
+          bucketId: newDig.bucketId,
+          modelNormalized: newDig.model,
+          dSteps: 0,
+          dIn: 0,
+          dOut: 0,
+          dCr: 0,
+          dCw: 0,
+          dThinking: 0,
+          dCompaction: compactionCredit,
+          dTotal: 0,
+          dCost: 0,
+          dProv: 0,
+        });
+      }
       continue;
     }
 
-    // Apply net delta to local 90-day hourly rollups (subtracting old if model/hour/account changed, else in-place delta)
+    // Apply net delta to local 90-day hourly rollups (single 5h row per step so local totals never double-count)
     if (oldDig) {
       rollupDeltas.push({
         hourKeyMs: oldDig.hourKeyMs,
@@ -1018,6 +1627,7 @@ export async function scanTranscriptIncremental(
         dCr: -oldDig.crTokens,
         dCw: -oldDig.cwTokens,
         dThinking: -oldDig.thinkingTokens,
+        dCompaction: 0,
         dTotal: -oldDig.totalTokens,
         dCost: -oldDig.costMicroUsd,
         dProv: -oldDig.isProvisional,
@@ -1035,6 +1645,7 @@ export async function scanTranscriptIncremental(
       dCr: newDig.crTokens,
       dCw: newDig.cwTokens,
       dThinking: newDig.thinkingTokens,
+      dCompaction: compactionCredit,
       dTotal: newDig.totalTokens,
       dCost: newDig.costMicroUsd,
       dProv: newDig.isProvisional,
@@ -1042,54 +1653,99 @@ export async function scanTranscriptIncremental(
 
     // Only enqueue into `outbound_events_queue` when a real 64-hex `accountBlindId` & `familyId` are configured
     if (params.familyId && /^[0-9a-f]{64}$/.test(resolvedAccount)) {
-      const shouldEncrypt =
-        (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" &&
-        Boolean(params.kE2ee);
+      const emitTargets: Array<{
+        eventId: string;
+        bucketId: string;
+        windowResetAtMs: number;
+      }> = [
+        {
+          eventId,
+          bucketId,
+          windowResetAtMs,
+        },
+      ];
+      if (weeklyBucketId && weeklyEventId && weeklyWindowResetAtMs !== null) {
+        emitTargets.push({
+          eventId: weeklyEventId,
+          bucketId: weeklyBucketId,
+          windowResetAtMs: weeklyWindowResetAtMs,
+        });
+      }
 
-      const e2eeDetailBlob =
-        shouldEncrypt && params.kE2ee
-          ? await encryptE2eeBlob(
-              params.kE2ee,
-              {
-                model: priced.normalizedModel,
-                in: step.inputTokens,
-                out: step.outputTokens,
-                cr: step.cacheReadTokens,
-                cw: step.cacheWriteTokens,
-                th: standaloneThinking,
-                rootKey: rootSessionKey.slice(0, 16),
-              },
-              {
-                familyId: params.familyId,
-                recordType: "event_detail",
-                accountBlindId: resolvedAccount,
-                eventId,
-                occurredMinuteMs,
-              },
-            )
-          : null;
+      for (const tgt of emitTargets) {
+        const shouldEncrypt =
+          (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" &&
+          Boolean(params.kE2ee);
 
-      const unsignedCore = {
-        eventId,
-        accountBlindId: resolvedAccount,
-        bucketId,
-        occurredMinuteMs,
-        windowResetAtMs,
-        totalTokens: priced.totalTokens,
-        costMicroUsd: priced.costMicroUsd,
-        pricingStatus: priced.pricingStatus,
-        e2eeDetailBlob,
-      };
-      const payloadHash = await computePayloadHash(unsignedCore);
-      const outboundEvent = OutboundUsageEventSchema.parse({
-        ...unsignedCore,
-        payloadHash,
-      });
-      assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
+        const e2eeDetailBlob =
+          shouldEncrypt && params.kE2ee
+            ? await encryptE2eeBlob(
+                params.kE2ee,
+                {
+                  model: priced.normalizedModel,
+                  in: step.inputTokens,
+                  out: step.outputTokens,
+                  cr: step.cacheReadTokens,
+                  cw: step.cacheWriteTokens,
+                  th: standaloneThinking,
+                  rootKey: rootSessionKey.slice(0, 16),
+                },
+                {
+                  familyId: params.familyId,
+                  recordType: "event_detail",
+                  accountBlindId: resolvedAccount,
+                  eventId: tgt.eventId,
+                  occurredMinuteMs,
+                },
+              )
+            : null;
 
-      pendingQueueUpserts.push({
-        event: outboundEvent,
-        payloadJson: JSON.stringify(outboundEvent),
+        const unsignedCore = {
+          eventId: tgt.eventId,
+          accountBlindId: resolvedAccount,
+          bucketId: tgt.bucketId,
+          occurredMinuteMs,
+          windowResetAtMs: tgt.windowResetAtMs,
+          totalTokens: priced.totalTokens,
+          costMicroUsd: priced.costMicroUsd,
+          pricingStatus: priced.pricingStatus,
+          e2eeDetailBlob,
+        };
+        const payloadHash = await computePayloadHash(unsignedCore);
+        const outboundEvent = OutboundUsageEventSchema.parse({
+          ...unsignedCore,
+          payloadHash,
+        });
+        assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
+
+        pendingQueueUpserts.push({
+          event: outboundEvent,
+          payloadJson: JSON.stringify(outboundEvent),
+        });
+      }
+    }
+  }
+
+  // If compaction tokens grew without a new non-bypass step in this batch, credit existing step bucket if available
+  if (remainingCompactionDelta > 0) {
+    const anyDig = Object.values(nextStepDigests)[0];
+    if (anyDig && anyDig.accountBlindId !== "local_bypass") {
+      rollupDeltas.push({
+        hourKeyMs: anyDig.hourKeyMs,
+        accountBlindId: anyDig.accountBlindId,
+        rootSessionKey,
+        bucketId: anyDig.bucketId,
+        modelNormalized: anyDig.model,
+        dSteps: 0,
+        dIn: 0,
+        dOut: 0,
+        dCr: 0,
+        dCw: 0,
+        dThinking: 0,
+        dCompaction: remainingCompactionDelta,
+        dTotal: 0,
+        dCost: 0,
+        dProv: 0,
       });
     }
   }
@@ -1099,8 +1755,8 @@ export async function scanTranscriptIncremental(
     INSERT INTO scanner_checkpoints (
       path_hash, transcript_path, session_id, root_session_id,
       file_len, mtime_ms, head_sha256, safe_newline_offset,
-      current_inherited_model, step_digests_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      current_inherited_model, step_digests_json, compaction_tokens_recorded
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
@@ -1110,7 +1766,8 @@ export async function scanTranscriptIncremental(
       head_sha256 = excluded.head_sha256,
       safe_newline_offset = excluded.safe_newline_offset,
       current_inherited_model = excluded.current_inherited_model,
-      step_digests_json = excluded.step_digests_json
+      step_digests_json = excluded.step_digests_json,
+      compaction_tokens_recorded = excluded.compaction_tokens_recorded
   `);
 
   const upsertRollupStmt = params.stateDb.db.prepare(`
@@ -1118,7 +1775,7 @@ export async function scanTranscriptIncremental(
       hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized,
       steps_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
       thinking_tokens, compaction_tokens, total_tokens, cost_micro_usd, provisional_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized) DO UPDATE SET
       steps_count = MAX(0, local_hourly_rollups.steps_count + excluded.steps_count),
       input_tokens = MAX(0, local_hourly_rollups.input_tokens + excluded.input_tokens),
@@ -1126,6 +1783,7 @@ export async function scanTranscriptIncremental(
       cache_read_tokens = MAX(0, local_hourly_rollups.cache_read_tokens + excluded.cache_read_tokens),
       cache_write_tokens = MAX(0, local_hourly_rollups.cache_write_tokens + excluded.cache_write_tokens),
       thinking_tokens = MAX(0, local_hourly_rollups.thinking_tokens + excluded.thinking_tokens),
+      compaction_tokens = MAX(0, local_hourly_rollups.compaction_tokens + excluded.compaction_tokens),
       total_tokens = MAX(0, local_hourly_rollups.total_tokens + excluded.total_tokens),
       cost_micro_usd = MAX(0, local_hourly_rollups.cost_micro_usd + excluded.cost_micro_usd),
       provisional_count = MAX(0, local_hourly_rollups.provisional_count + excluded.provisional_count)
@@ -1169,6 +1827,7 @@ export async function scanTranscriptIncremental(
       newSafeNewlineOffset,
       inheritedModel,
       JSON.stringify(nextStepDigests),
+      Math.max(prevCompactionRecorded, currCompactionTotal),
     );
 
     for (const d of rollupDeltas) {
@@ -1184,6 +1843,7 @@ export async function scanTranscriptIncremental(
         d.dCr,
         d.dCw,
         d.dThinking,
+        d.dCompaction,
         d.dTotal,
         d.dCost,
         d.dProv,
@@ -1249,6 +1909,8 @@ export async function scanBrainDirectoryIncremental(params: {
   devicePseudonymKey: webcrypto.CryptoKey;
   kE2ee?: webcrypto.CryptoKey | null;
   windowResetByBucketId?: ReadonlyMap<string, number>;
+  activeBucketIds?: ReadonlySet<string>;
+  emitWeeklyBucket?: boolean;
   priceCatalog?: readonly PriceCatalogEntry[];
   nowMs?: number;
 }): Promise<BrainDirectoryScanSummary> {
@@ -1322,6 +1984,8 @@ export async function scanBrainDirectoryIncremental(params: {
         devicePseudonymKey: params.devicePseudonymKey,
         kE2ee: params.kE2ee,
         windowResetByBucketId: params.windowResetByBucketId,
+        activeBucketIds: params.activeBucketIds,
+        emitWeeklyBucket: params.emitWeeklyBucket,
         priceCatalog: params.priceCatalog,
         fastCheckpointIndex,
         nowMs: params.nowMs,

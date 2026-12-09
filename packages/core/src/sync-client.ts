@@ -1,4 +1,5 @@
 import type { webcrypto } from "node:crypto";
+import type { z } from "zod";
 import {
   encryptE2eeBlob,
   signCanonicalRequest,
@@ -7,18 +8,25 @@ import {
   auditedFetch,
   recordOutboundAudit,
   validateOutboundTargetUrl,
+  type AuditedFetchResult,
 } from "./outbound-auditor.ts";
 import {
   ActiveLeaseSchema,
   AgentChatMessageCreateSchema,
   AgentChatRoomCreateSchema,
   AgentGrantVoteRequestSchema,
+  AgentGrantWithdrawRequestSchema,
+  AgentIdentityProbeRequestSchema,
+  AgentIdentityProbeResponseSchema,
+  AgentSlotQueueActionRequestSchema,
   AgentWebHandoffRequestSchema,
   DeviceEnrollRequestSchema,
   MemberBucketBudgetViewSchema,
   PendingGrantSummarySchema,
+  PrivacyPolicyViolationError,
   QuotaOverrideRequestOutboundSchema,
   ReconciliationBucketStatusSchema,
+  SlotQueueItemSchema,
   SyncPulseRequestSchema,
   SyncPulseResponseSchema,
   type AccountRuntimeMode,
@@ -26,19 +34,34 @@ import {
   type AgentChatMessageCreate,
   type AgentChatRoomCreate,
   type AgentGrantVoteRequest,
+  type AgentGrantWithdrawRequest,
+  type AgentIdentityProbeRequest,
+  type AgentIdentityProbeResponse,
+  type AgentSlotQueueActionRequest,
   type AgentWebHandoffRequest,
+  type CalibrationSample,
   type DeviceEnrollRequest,
   type LeaseAction,
   type LocalQuotaBucketState,
   type MemberBucketBudgetView,
   type OwnerSealedModelItem,
   type PendingGrantSummary,
+  type PromptCreditsSample,
   type QuotaOverrideRequestOutbound,
   type ReconciliationBucketStatus,
+  type SlotQueueItem,
   type SyncPulseRequest,
   type SyncPulseResponse,
+  type WorkloadKind,
 } from "./schemas.ts";
-import type { LocalStateDatabase } from "./transcript-scanner.ts";
+import type {
+  LocalStateDatabase,
+  QueuedOutboundEventRow,
+} from "./transcript-scanner.ts";
+
+export const SYNC_PULSE_TARGET_MAX_BYTES = 52_000; // Safe headroom under 64 KiB hard cap (`B-14a`)
+const MAX_CLOCK_OFFSET_MS = 86_400_000; // ±24h bounded clock offset clamp (`B-25`)
+const MAX_PULSE_DRAIN_CHUNKS = 10;
 
 export interface SyncTransportContext {
   readonly hubApiBaseUrl: string;
@@ -50,6 +73,164 @@ export interface SyncTransportContext {
   readonly allowLocalhostHttp?: boolean;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly timeoutMs?: number;
+  readonly clockOffsetMs?: number;
+  readonly onClockOffsetUpdated?: (nextOffsetMs: number) => void;
+  readonly proxyUrl?: string | null;
+  readonly detectSystemProxy?: boolean;
+  readonly maxTransientRetries?: number;
+}
+
+export class SyncHttpError extends Error {
+  public readonly statusCode: number;
+  public readonly errorCode: string;
+
+  constructor(message: string, statusCode: number, errorCode: string) {
+    super(message);
+    this.name = "SyncHttpError";
+    this.statusCode = statusCode;
+    this.errorCode = errorCode;
+  }
+}
+
+function clampClockOffsetMs(offsetMs: number): number {
+  if (!Number.isFinite(offsetMs)) return 0;
+  return Math.max(
+    -MAX_CLOCK_OFFSET_MS,
+    Math.min(MAX_CLOCK_OFFSET_MS, Math.round(offsetMs)),
+  );
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function tryParseErrorPayload(
+  response: Response,
+): Promise<{ error?: string; serverTimeMs?: number } | null> {
+  try {
+    const text = await response.clone().text();
+    if (!text) return null;
+    const parsed = JSON.parse(text) as { error?: unknown; serverTimeMs?: unknown };
+    return {
+      error: typeof parsed.error === "string" ? parsed.error : undefined,
+      serverTimeMs:
+        typeof parsed.serverTimeMs === "number" &&
+        Number.isFinite(parsed.serverTimeMs)
+          ? parsed.serverTimeMs
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Unified Ed25519-signed transport wrapper handling:
+ * 1) `401 clock_skew` auto-calibration (`B-25`): parses `serverTimeMs`, persists bounded `clockOffsetMs`, re-signs with fresh nonce, retries once;
+ * 2) 1–2 transient network / 502-504 retries with short backoff (fresh nonce per retry, `B-30`);
+ * 3) External proxy forwarding while keeping loopback direct (`B-30`).
+ */
+async function signedAuditedFetch<TPayload = undefined>(params: {
+  ctx: SyncTransportContext;
+  method: "GET" | "POST" | "PUT" | "DELETE";
+  apiPath: string;
+  payload?: TPayload;
+  schema?: z.ZodType<TPayload>;
+  dryRun?: boolean;
+  nowMs?: number;
+  timeoutMs?: number;
+}): Promise<AuditedFetchResult & { effectiveClockOffsetMs: number }> {
+  const { fullUrl, pathAndQuery } = buildApiUrl(
+    params.ctx.hubApiBaseUrl,
+    params.apiPath,
+  );
+  const rawBody =
+    params.payload !== undefined ? JSON.stringify(params.payload) : null;
+  const maxRetries = Math.max(
+    0,
+    Math.min(2, params.ctx.maxTransientRetries ?? 1),
+  );
+  let clockOffsetMs = clampClockOffsetMs(params.ctx.clockOffsetMs ?? 0);
+  let clockSkewRetried = false;
+
+  for (let attempt = 0; attempt <= maxRetries + 1; attempt++) {
+    const baseNow = params.nowMs !== undefined && attempt === 0 ? params.nowMs : Date.now();
+    const signedTs = baseNow + clockOffsetMs;
+    const signed = await signCanonicalRequest({
+      privateKey: params.ctx.ed25519PrivateKey,
+      deviceId: params.ctx.deviceId,
+      method: params.method,
+      pathAndQuery,
+      rawBody,
+      timestampMs: signedTs,
+    });
+
+    try {
+      const fetchRes = await auditedFetch({
+        url: fullUrl,
+        method: params.method,
+        payload: params.payload,
+        schema: params.schema,
+        headers: { ...signed.headers },
+        dryRun: params.dryRun,
+        auditFilePath: params.ctx.auditFilePath,
+        allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+        fetchImpl: params.ctx.fetchImpl,
+        timeoutMs: params.timeoutMs ?? params.ctx.timeoutMs ?? 8_000,
+        proxyUrl: params.ctx.proxyUrl,
+        detectSystemProxy: params.ctx.detectSystemProxy,
+      });
+
+      if (params.dryRun || !fetchRes.response) {
+        return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
+      }
+
+      // `B-25`: Catch 401 `clock_skew`, persist bounded offset, re-sign with fresh nonce, retry ONCE!
+      if (fetchRes.response.status === 401 && !clockSkewRetried) {
+        const errBody = await tryParseErrorPayload(fetchRes.response);
+        if (
+          errBody?.error === "clock_skew" &&
+          typeof errBody.serverTimeMs === "number"
+        ) {
+          clockSkewRetried = true;
+          const nextOffset = clampClockOffsetMs(
+            errBody.serverTimeMs - Date.now(),
+          );
+          clockOffsetMs = nextOffset;
+          try {
+            params.ctx.onClockOffsetUpdated?.(nextOffset);
+          } catch {
+            // Non-fatal persistence callback error
+          }
+          continue;
+        }
+      }
+
+      // `B-30`: Transient 502/503/504 retry with short backoff
+      const status = fetchRes.response.status;
+      if (
+        (status === 502 || status === 503 || status === 504) &&
+        attempt < maxRetries
+      ) {
+        await sleepMs(200 * (attempt + 1));
+        continue;
+      }
+
+      return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
+    } catch (err) {
+      // Never retry privacy violations or payload cap errors
+      if (err instanceof PrivacyPolicyViolationError || err instanceof RangeError) {
+        throw err;
+      }
+      if (attempt < maxRetries) {
+        await sleepMs(200 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new Error("Signed fetch exhausted retry attempts");
 }
 
 function buildApiUrl(baseUrl: string, apiPath: string): {
@@ -81,6 +262,8 @@ export async function enrollDeviceWithFamilyHub(params: {
   auditFilePath?: string;
   allowLocalhostHttp?: boolean;
   fetchImpl?: typeof globalThis.fetch;
+  proxyUrl?: string | null;
+  detectSystemProxy?: boolean;
 }): Promise<{ enrolled: boolean; statusCode: number | null }> {
   const { fullUrl } = buildApiUrl(
     params.hubApiBaseUrl,
@@ -116,6 +299,8 @@ export async function enrollDeviceWithFamilyHub(params: {
     auditFilePath: params.auditFilePath,
     allowLocalhostHttp: params.allowLocalhostHttp,
     fetchImpl: params.fetchImpl,
+    proxyUrl: params.proxyUrl,
+    detectSystemProxy: params.detectSystemProxy,
   });
 
   if (params.dryRun) {
@@ -134,14 +319,48 @@ export interface SendSyncPulseResult {
   readonly dryRun: boolean;
   readonly response: SyncPulseResponse | null;
   readonly syncedEventsCount: number;
+  readonly droppedRestrictedCount?: number;
+  readonly chunksSent?: number;
+  readonly proxyUsed?: boolean;
 }
 
 /**
- * Universal Baseline Gear: Stateless Event-Driven `POST /api/v1/sync/pulse` (`docs/03` §5.3):
+ * Dynamically packs `eventsBatch` so the entire serialized `SyncPulseRequest` stays `<= maxBytes` (`52_000 B` default, `B-14a`).
+ */
+export function packEventsBatchWithinByteCap(
+  baseEnvelopeWithoutEvents: Omit<SyncPulseRequest, "eventsBatch">,
+  candidates: readonly QueuedOutboundEventRow[],
+  maxBytes: number = SYNC_PULSE_TARGET_MAX_BYTES,
+): QueuedOutboundEventRow[] {
+  const baseOverhead = Buffer.byteLength(
+    JSON.stringify({ ...baseEnvelopeWithoutEvents, eventsBatch: [] }),
+    "utf8",
+  );
+  const packed: QueuedOutboundEventRow[] = [];
+  let runningBytes = baseOverhead;
+
+  for (const row of candidates) {
+    const itemBytes = Buffer.byteLength(JSON.stringify(row.event), "utf8") + 1; // +1 for comma
+    if (packed.length > 0 && runningBytes + itemBytes > maxBytes) {
+      break;
+    }
+    if (packed.length === 0 && runningBytes + itemBytes > 63_500) {
+      // Single event exceeds safe envelope cap; still include alone only if under 64 KiB
+      break;
+    }
+    packed.push(row);
+    runningBytes += itemBytes;
+  }
+
+  return packed;
+}
+
+/**
+ * Universal Baseline Gear: Stateless Event-Driven `POST /api/v1/sync/pulse` (`docs/03` §5.3 & `B-14a`):
  * - Hard physical disconnect guard: immediately returns `0` network requests when in `personal_bypass`,
  *   `local_only`, or `signed_out` mode (zero `non_family_bypass` telemetry!).
- * - Piggybacks up to 100 pending/amended events + official quota snapshot + lease action in 1 signed request,
- *   and verifies `inserted + updated + unchanged === sentBatch.length` before advancing `synced_hash`.
+ * - Dynamically packs `eventsBatch` by serialized UTF-8 byte length `<= 52,000` bytes and loops to drain queue cleanly!
+ * - Handles `droppedRestricted`, `401 clock_skew` auto-retry, and removes duplicate backoff on HTTP `>= 500`.
  */
 export async function sendStatelessSyncPulse(params: {
   ctx: SyncTransportContext | null;
@@ -151,11 +370,17 @@ export async function sendStatelessSyncPulse(params: {
   buckets: readonly LocalQuotaBucketState[];
   leaseAction?: LeaseAction;
   ownerSealedModelBlobs?: readonly OwnerSealedModelItem[];
+  promptCredits?: PromptCreditsSample;
+  calibrationSamples?: readonly CalibrationSample[];
+  knownPriceCatalogVersion?: number;
+  reportingPaused?: boolean;
   stateDb: LocalStateDatabase;
   dryRun?: boolean;
   nowMs?: number;
+  maxBodyBytesPerChunk?: number;
 }): Promise<SendSyncPulseResult> {
   const nowMs = params.nowMs ?? Date.now();
+  const maxChunkBytes = params.maxBodyBytesPerChunk ?? SYNC_PULSE_TARGET_MAX_BYTES;
 
   // Physical silence invariant for Personal Non-Family Accounts & Air-Gapped Local Mode!
   if (
@@ -171,18 +396,14 @@ export async function sendStatelessSyncPulse(params: {
       dryRun: Boolean(params.dryRun),
       response: null,
       syncedEventsCount: 0,
+      droppedRestrictedCount: 0,
+      chunksSent: 0,
     };
   }
 
-  const queuedBatch = params.stateDb.dequeuePendingOutboundEvents({
-    accountBlindId: params.activeAccountBlindId,
-    nowMs,
-    limit: 100,
-  });
-
   const sampledAtMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
-  const quotaSample =
-    params.buckets.length > 0
+  const firstQuotaSample =
+    params.buckets.length > 0 && !params.reportingPaused
       ? {
           sampledAtMinuteMs,
           buckets: params.buckets.slice(0, 32).map((b) => ({
@@ -193,104 +414,363 @@ export async function sendStatelessSyncPulse(params: {
         }
       : null;
 
-  const pulseBody: SyncPulseRequest = SyncPulseRequestSchema.parse({
-    schemaVersion: 2,
-    familyId: params.ctx.familyId,
-    activeAccountBlindId: params.activeAccountBlindId,
-    knownPolicyRevision: params.knownPolicyRevision,
-    quotaSample,
-    leaseAction: params.leaseAction ?? { op: "none" },
-    eventsBatch: queuedBatch.map((q) => q.event),
-    ...(params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0
-      ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] }
-      : {}),
-  });
+  let totalSynced = 0;
+  let totalDroppedRestricted = 0;
+  let chunksSent = 0;
+  let lastResponse: SyncPulseResponse | null = null;
+  let proxyUsed = false;
 
-  const rawBodyJson = JSON.stringify(pulseBody);
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/sync/pulse",
-  );
+  for (let chunkIdx = 0; chunkIdx < MAX_PULSE_DRAIN_CHUNKS; chunkIdx++) {
+    const isFirstChunk = chunkIdx === 0;
+    const rawCandidates = params.reportingPaused
+      ? []
+      : params.stateDb.dequeuePendingOutboundEvents({
+          accountBlindId: params.activeAccountBlindId,
+          nowMs,
+          limit: 100,
+        });
 
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
-    method: "POST",
-    pathAndQuery,
-    rawBody: rawBodyJson,
-    timestampMs: nowMs,
-  });
+    if (!isFirstChunk && rawCandidates.length === 0) {
+      break;
+    }
 
-  try {
-    const fetchRes = await auditedFetch({
-      url: fullUrl,
-      method: "POST",
-      payload: pulseBody,
-      schema: SyncPulseRequestSchema,
-      headers: { ...signed.headers },
-      dryRun: params.dryRun,
-      auditFilePath: params.ctx.auditFilePath,
-      allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-      fetchImpl: params.ctx.fetchImpl,
-      timeoutMs: params.ctx.timeoutMs ?? 6_000,
+    const baseEnvelope: Omit<SyncPulseRequest, "eventsBatch"> = {
+      schemaVersion: 2,
+      familyId: params.ctx.familyId,
+      activeAccountBlindId: params.activeAccountBlindId,
+      knownPolicyRevision: params.knownPolicyRevision,
+      quotaSample: isFirstChunk ? firstQuotaSample : null,
+      leaseAction: isFirstChunk
+        ? (params.leaseAction ?? { op: "none" })
+        : { op: "none" },
+      ...(isFirstChunk &&
+      params.ownerSealedModelBlobs &&
+      params.ownerSealedModelBlobs.length > 0 &&
+      !params.reportingPaused
+        ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] }
+        : {}),
+      ...(isFirstChunk && params.promptCredits
+        ? { promptCredits: params.promptCredits }
+        : {}),
+      ...(isFirstChunk &&
+      params.calibrationSamples &&
+      params.calibrationSamples.length > 0 &&
+      !params.reportingPaused
+        ? { calibrationSamples: [...params.calibrationSamples] }
+        : {}),
+      ...(isFirstChunk && typeof params.knownPriceCatalogVersion === "number"
+        ? { knownPriceCatalogVersion: params.knownPriceCatalogVersion }
+        : {}),
+      ...(params.reportingPaused !== undefined
+        ? { reportingPaused: params.reportingPaused }
+        : {}),
+    };
+
+    const packedBatch = packEventsBatchWithinByteCap(
+      baseEnvelope,
+      rawCandidates,
+      maxChunkBytes,
+    );
+
+    const pulseBody: SyncPulseRequest = SyncPulseRequestSchema.parse({
+      ...baseEnvelope,
+      eventsBatch: packedBatch.map((q) => q.event),
     });
 
-    if (params.dryRun || !fetchRes.response) {
-      return {
-        skippedPhysicalSilent: false,
-        dryRun: true,
-        response: null,
-        syncedEventsCount: 0,
-      };
-    }
+    try {
+      const fetchRes = await signedAuditedFetch({
+        ctx: params.ctx,
+        method: "POST",
+        apiPath: "/api/v1/sync/pulse",
+        payload: pulseBody,
+        schema: SyncPulseRequestSchema,
+        dryRun: params.dryRun,
+        nowMs: isFirstChunk ? nowMs : Date.now(),
+        timeoutMs: params.ctx.timeoutMs ?? 6_000,
+      });
+      if (fetchRes.proxyUsed) proxyUsed = true;
 
-    if (!fetchRes.response.ok) {
-      if (
-        queuedBatch.length > 0 &&
-        fetchRes.response.status >= 500
-      ) {
-        params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
+      if (params.dryRun || !fetchRes.response) {
+        return {
+          skippedPhysicalSilent: false,
+          dryRun: true,
+          response: null,
+          syncedEventsCount: 0,
+          droppedRestrictedCount: 0,
+          chunksSent: 0,
+        };
       }
-      throw new Error(
-        `Sync pulse failed with HTTP ${fetchRes.response.status}`,
+
+      if (!fetchRes.response.ok) {
+        const errBody = await tryParseErrorPayload(fetchRes.response);
+        const code = errBody?.error ?? `http_${fetchRes.response.status}`;
+        throw new SyncHttpError(
+          `Sync pulse failed with HTTP ${fetchRes.response.status} (${code})`,
+          fetchRes.response.status,
+          code,
+        );
+      }
+
+      const parsedJson = await fetchRes.response.json();
+      const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
+      lastResponse = pulseRes;
+      chunksSent += 1;
+
+      if (!pulseRes.accountMatched) {
+        // Unmatched blind ID -> non-family personal account! Purge any queued events for this blind ID immediately.
+        params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
+        return {
+          skippedPhysicalSilent: false,
+          dryRun: false,
+          response: pulseRes,
+          syncedEventsCount: 0,
+          droppedRestrictedCount: 0,
+          chunksSent,
+          proxyUsed,
+        };
+      }
+
+      const droppedIds = pulseRes.droppedRestricted ?? [];
+      if (droppedIds.length > 0) {
+        params.stateDb.markEventIdsDropped(droppedIds);
+        totalDroppedRestricted += droppedIds.length;
+      }
+
+      const droppedSet = new Set(droppedIds);
+      const remainingToAck = packedBatch.filter(
+        (row) => !droppedSet.has(row.eventId),
       );
-    }
+      const totalAcked =
+        pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
 
-    const parsedJson = await fetchRes.response.json();
-    const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
+      if (remainingToAck.length > 0) {
+        if (totalAcked === remainingToAck.length || totalAcked === packedBatch.length) {
+          params.stateDb.markBatchSynced(remainingToAck);
+          totalSynced += remainingToAck.length;
+        } else if (
+          pulseRes.accessPolicy === "restricted" &&
+          totalAcked === 0 &&
+          droppedIds.length === 0
+        ) {
+          // Legacy server without `droppedRestricted`: drain restricted events cleanly instead of infinite retry (`B-14a`)
+          params.stateDb.markEventIdsDropped(remainingToAck.map((r) => r.eventId));
+          totalDroppedRestricted += remainingToAck.length;
+        } else {
+          params.stateDb.markBatchRetryBackoff(remainingToAck, nowMs);
+          break;
+        }
+      }
 
-    if (!pulseRes.accountMatched) {
-      // Unmatched blind ID -> non-family personal account! Purge any queued events for this blind ID immediately.
-      params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
-      return {
-        skippedPhysicalSilent: false,
-        dryRun: false,
-        response: pulseRes,
-        syncedEventsCount: 0,
-      };
+      // Stop draining if we had fewer candidates than packed (queue drained!) or no progress possible
+      if (rawCandidates.length <= packedBatch.length || packedBatch.length === 0) {
+        break;
+      }
+    } catch (err) {
+      // Single backoff write on error (`B-14a` / `B-33`: eliminates duplicate `>=500` backoff!)
+      if (packedBatch.length > 0 && !params.dryRun) {
+        params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);
+      }
+      throw err;
     }
-
-    const totalAcked =
-      pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
-    if (queuedBatch.length > 0 && totalAcked === queuedBatch.length) {
-      params.stateDb.markBatchSynced(queuedBatch);
-    } else if (queuedBatch.length > 0) {
-      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
-    }
-
-    return {
-      skippedPhysicalSilent: false,
-      dryRun: false,
-      response: pulseRes,
-      syncedEventsCount:
-        totalAcked === queuedBatch.length ? queuedBatch.length : 0,
-    };
-  } catch (err) {
-    if (queuedBatch.length > 0 && !params.dryRun) {
-      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
-    }
-    throw err;
   }
+
+  return {
+    skippedPhysicalSilent: false,
+    dryRun: false,
+    response: lastResponse,
+    syncedEventsCount: totalSynced,
+    droppedRestrictedCount: totalDroppedRestricted,
+    chunksSent,
+    proxyUsed,
+  };
+}
+
+/**
+ * Lightweight zero-telemetry blind identity probe (`POST /api/v1/agent/identity-probe`, `B-08` / `B-18`):
+ * Sends ONLY `{ accountBlindId }` (ZERO `quotaSample`, ZERO `eventsBatch`) with Ed25519 signature + nonce.
+ */
+export async function sendAgentIdentityProbe(params: {
+  ctx: SyncTransportContext;
+  accountBlindId: string;
+  nowMs?: number;
+}): Promise<{
+  statusCode: number;
+  notSupported404: boolean;
+  response: AgentIdentityProbeResponse | null;
+}> {
+  const payload: AgentIdentityProbeRequest =
+    AgentIdentityProbeRequestSchema.parse({
+      accountBlindId: params.accountBlindId,
+    });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/identity-probe",
+    payload,
+    schema: AgentIdentityProbeRequestSchema,
+    nowMs: params.nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 5_000,
+  });
+  const status = res.response?.status ?? 0;
+  if (status === 404) {
+    return { statusCode: 404, notSupported404: true, response: null };
+  }
+  if (!res.response || !res.response.ok) {
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    const code = errBody?.error ?? `http_${status}`;
+    throw new SyncHttpError(
+      `Identity probe failed (HTTP ${status}: ${code})`,
+      status,
+      code,
+    );
+  }
+  const parsed = AgentIdentityProbeResponseSchema.parse(
+    await res.response.json(),
+  );
+  return { statusCode: status, notSupported404: false, response: parsed };
+}
+
+/**
+ * Withdraws a pending temporary quota override grant initiated by the caller (`POST /api/v1/agent/grant-withdraw`, `B-23`).
+ */
+export async function sendAgentGrantWithdraw(params: {
+  ctx: SyncTransportContext;
+  grantId: string;
+  nowMs?: number;
+}): Promise<{ ok: boolean; grantId: string; status: string }> {
+  const payload: AgentGrantWithdrawRequest =
+    AgentGrantWithdrawRequestSchema.parse({
+      grantId: params.grantId,
+    });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/grant-withdraw",
+    payload,
+    schema: AgentGrantWithdrawRequestSchema,
+    nowMs: params.nowMs,
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Grant withdraw failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
+  }
+  const body = (await res.response.json()) as {
+    ok?: boolean;
+    grantId?: string;
+    status?: string;
+  };
+  return {
+    ok: body.ok !== false,
+    grantId: body.grantId ?? params.grantId,
+    status: body.status ?? "withdrawn",
+  };
+}
+
+/**
+ * Reads the active shared-pool slot reservation queue (`GET /api/v1/agent/slot-queue`, `B-35`).
+ */
+export async function fetchAgentSlotQueue(params: {
+  ctx: SyncTransportContext;
+  nowMs?: number;
+}): Promise<{ slotQueue: SlotQueueItem[]; serverTimeMs: number }> {
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "GET",
+    apiPath: "/api/v1/agent/slot-queue",
+    nowMs: params.nowMs,
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Fetch slot queue failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
+  }
+  const body = (await res.response.json()) as {
+    slotQueue?: unknown[];
+    serverTimeMs?: number;
+  };
+  return {
+    slotQueue: (body.slotQueue ?? []).map((item) =>
+      SlotQueueItemSchema.parse(item),
+    ),
+    serverTimeMs:
+      typeof body.serverTimeMs === "number" ? body.serverTimeMs : Date.now(),
+  };
+}
+
+/**
+ * Submits a slot queue action (`reserve` / `release` / `request_grace`) (`POST /api/v1/agent/slot-queue`, `B-35`).
+ */
+export async function sendAgentSlotQueueAction(params: {
+  ctx: SyncTransportContext;
+  op: "reserve" | "release" | "request_grace";
+  bucketId: string;
+  workloadKind: WorkloadKind;
+  durationMinutes?: number;
+  targetLeaseId?: string;
+  graceSeconds?: number;
+  nowMs?: number;
+}): Promise<{
+  ok: boolean;
+  queueId?: string;
+  slotQueue: SlotQueueItem[];
+  serverTimeMs: number;
+}> {
+  const payload: AgentSlotQueueActionRequest =
+    AgentSlotQueueActionRequestSchema.parse({
+      op: params.op,
+      bucketId: params.bucketId,
+      workloadKind: params.workloadKind,
+      ...(params.durationMinutes !== undefined
+        ? { durationMinutes: params.durationMinutes }
+        : {}),
+      ...(params.targetLeaseId !== undefined
+        ? { targetLeaseId: params.targetLeaseId }
+        : {}),
+      ...(params.graceSeconds !== undefined
+        ? { graceSeconds: params.graceSeconds }
+        : {}),
+    });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/slot-queue",
+    payload,
+    schema: AgentSlotQueueActionRequestSchema,
+    nowMs: params.nowMs,
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Slot queue action failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
+  }
+  const body = (await res.response.json()) as {
+    ok?: boolean;
+    queueId?: string;
+    slotQueue?: unknown[];
+    serverTimeMs?: number;
+  };
+  return {
+    ok: body.ok !== false,
+    ...(typeof body.queueId === "string" ? { queueId: body.queueId } : {}),
+    slotQueue: (body.slotQueue ?? []).map((item) =>
+      SlotQueueItemSchema.parse(item),
+    ),
+    serverTimeMs:
+      typeof body.serverTimeMs === "number" ? body.serverTimeMs : Date.now(),
+  };
 }
 
 /**
@@ -334,38 +814,26 @@ export async function sendQuotaOverrideRequest(params: {
       e2eeReasonBlob,
     });
 
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/agent/grant-request",
-  );
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs,
-  });
-
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/grant-request",
     payload,
     schema: QuotaOverrideRequestOutboundSchema,
-    headers: { ...signed.headers },
     dryRun: params.dryRun,
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    nowMs,
   });
 
   if (params.dryRun) {
     return { requested: false, grantId: params.grantId };
   }
   if (!res.response || !res.response.ok) {
-    throw new Error(
-      `Quota override request failed (HTTP ${res.response?.status ?? 0})`,
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Quota override request failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
     );
   }
   return { requested: true, grantId: params.grantId };
@@ -379,28 +847,11 @@ export async function sendSignedSelfErase(params: {
   ctx: SyncTransportContext;
   nowMs?: number;
 }): Promise<{ remoteErased: boolean; statusCode: number | null }> {
-  const nowMs = params.nowMs ?? Date.now();
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/agent/self-erase",
-  );
-
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "DELETE",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs,
-  });
-
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "DELETE",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    apiPath: "/api/v1/agent/self-erase",
+    nowMs: params.nowMs,
   });
 
   const ok = Boolean(res.response && res.response.ok);
@@ -411,7 +862,7 @@ export async function sendSignedSelfErase(params: {
 }
 
 // ============================================================================
-// v2.0 Signed Agent APIs: Majority-Vote Grants, 6-Member E2EE Chat & Web Handoff
+// v2.0+ Signed Agent APIs: Majority-Vote Grants, 6-Member E2EE Chat & Web Handoff
 // ============================================================================
 
 export async function sendAgentGrantVote(params: {
@@ -429,38 +880,28 @@ export async function sendAgentGrantVote(params: {
   requiredApprovals: number;
   eligibleVoterCount: number;
 }> {
-  const nowMs = params.nowMs ?? Date.now();
   const payload: AgentGrantVoteRequest = AgentGrantVoteRequestSchema.parse({
     familyId: params.ctx.familyId,
     grantId: params.grantId,
     voterAccountBlindId: params.voterAccountBlindId,
     vote: params.vote,
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/agent/grant-vote",
-  );
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/grant-vote",
     payload,
     schema: AgentGrantVoteRequestSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Grant vote failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Grant vote failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   return (await res.response.json()) as {
     ok: boolean;
@@ -478,27 +919,21 @@ export async function fetchAgentGrants(params: {
   accountBlindId: string;
   nowMs?: number;
 }): Promise<PendingGrantSummary[]> {
-  const nowMs = params.nowMs ?? Date.now();
   const queryPath = `/api/v1/agent/grants?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    apiPath: queryPath,
+    nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch grants failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Fetch grants failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   const body = (await res.response.json()) as { grants?: unknown[] };
   return (body.grants ?? []).map((g) => PendingGrantSummarySchema.parse(g));
@@ -512,6 +947,7 @@ export interface RemoteChatRoomSummary {
   readonly isDefaultFamilyRoom: boolean;
   readonly memberAccountBlindIds: string[];
   readonly createdAtMs: number;
+  readonly wrappedKeyBlob?: string | null;
 }
 
 export interface RemoteChatMessageRecord {
@@ -535,27 +971,21 @@ export async function fetchAgentChatRooms(params: {
     e2eeProfileBlob: string | null;
   }>;
 }> {
-  const nowMs = params.nowMs ?? Date.now();
   const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    apiPath: queryPath,
+    nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch chat rooms failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Fetch chat rooms failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   return (await res.response.json()) as {
     rooms: RemoteChatRoomSummary[];
@@ -575,7 +1005,6 @@ export async function createAgentChatRoom(params: {
   memberAccountBlindIds: string[];
   nowMs?: number;
 }): Promise<{ ok: boolean; roomId: string }> {
-  const nowMs = params.nowMs ?? Date.now();
   const payload: AgentChatRoomCreate = AgentChatRoomCreateSchema.parse({
     familyId: params.ctx.familyId,
     roomId: params.roomId,
@@ -583,31 +1012,22 @@ export async function createAgentChatRoom(params: {
     e2eeRoomNameBlob: params.e2eeRoomNameBlob,
     memberAccountBlindIds: params.memberAccountBlindIds,
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/agent/chat/rooms",
-  );
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/chat/rooms",
     payload,
     schema: AgentChatRoomCreateSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Create chat room failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Create chat room failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   return (await res.response.json()) as { ok: boolean; roomId: string };
 }
@@ -619,28 +1039,22 @@ export async function fetchAgentChatMessages(params: {
   limit?: number;
   nowMs?: number;
 }): Promise<RemoteChatMessageRecord[]> {
-  const nowMs = params.nowMs ?? Date.now();
   const lim = Math.min(100, Math.max(1, params.limit ?? 50));
   const queryPath = `/api/v1/agent/chat/messages?roomId=${encodeURIComponent(params.roomId)}&accountBlindId=${encodeURIComponent(params.accountBlindId)}&limit=${lim}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    apiPath: queryPath,
+    nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch chat messages failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Fetch chat messages failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   const body = (await res.response.json()) as { messages?: RemoteChatMessageRecord[] };
   return body.messages ?? [];
@@ -665,31 +1079,22 @@ export async function sendAgentChatMessage(params: {
     e2eeBodyBlob: params.e2eeBodyBlob,
     sentAtMs,
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/agent/chat/messages",
-  );
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: sentAtMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/chat/messages",
     payload,
     schema: AgentChatMessageCreateSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    nowMs: sentAtMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Send chat message failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Send chat message failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   return (await res.response.json()) as { ok: boolean; msgId: string };
 }
@@ -699,36 +1104,26 @@ export async function issueAgentWebHandoff(params: {
   accountBlindId: string;
   nowMs?: number;
 }): Promise<{ handoffToken: string; expiresAtMs: number }> {
-  const nowMs = params.nowMs ?? Date.now();
   const payload: AgentWebHandoffRequest = AgentWebHandoffRequestSchema.parse({
     familyId: params.ctx.familyId,
     accountBlindId: params.accountBlindId,
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(
-    params.ctx.hubApiBaseUrl,
-    "/api/v1/agent/web-handoff",
-  );
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs,
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/web-handoff",
     payload,
     schema: AgentWebHandoffRequestSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl,
+    nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Issue web handoff failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Issue web handoff failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
   }
   return (await res.response.json()) as { handoffToken: string; expiresAtMs: number };
 }
@@ -753,13 +1148,22 @@ export interface HibernatingWsPushCallbacks {
     message: RemoteChatMessageRecord;
   }) => void;
   onReconciliationAlert?: (reconciliation: ReconciliationBucketStatus[]) => void;
+  onSlotQueueUpdated?: (slotQueue: SlotQueueItem[]) => void;
   onDisconnect?: () => void;
 }
 
 export class FamilyHibernatingWsClient {
   private ws: WebSocket | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
   private closedExplicitly = false;
+  private lastConnectArgs: {
+    ctx: SyncTransportContext;
+    activeAccountBlindId: string;
+    callbacks: HibernatingWsPushCallbacks;
+    autoReconnect: boolean;
+  } | null = null;
 
   public get isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
@@ -769,19 +1173,34 @@ export class FamilyHibernatingWsClient {
     ctx: SyncTransportContext,
     activeAccountBlindId: string,
     callbacks: HibernatingWsPushCallbacks,
+    opts?: { autoReconnect?: boolean },
   ): Promise<boolean> {
     this.disconnect();
     this.closedExplicitly = false;
+    this.reconnectAttempt = 0;
+    const autoReconnect = opts?.autoReconnect ?? true;
+    this.lastConnectArgs = {
+      ctx,
+      activeAccountBlindId,
+      callbacks,
+      autoReconnect,
+    };
+    return this.openSocketOnce(ctx, activeAccountBlindId, callbacks, autoReconnect);
+  }
 
+  private async openSocketOnce(
+    ctx: SyncTransportContext,
+    activeAccountBlindId: string,
+    callbacks: HibernatingWsPushCallbacks,
+    autoReconnect: boolean,
+  ): Promise<boolean> {
     const wsBase = ctx.hubApiBaseUrl
       .trim()
       .replace(/^https:/i, "wss:")
       .replace(/^http:/i, "ws:")
       .replace(/\/+$/, "");
 
-    const nowMs = Date.now();
-    // Pass signed auth query/subprotocol parameters when standard WebSocket constructor doesn't take custom headers,
-    // while strictly auditing URL & ensuring zero forbidden PII (only UUID, timestamp, nonce, signature)
+    const nowMs = Date.now() + clampClockOffsetMs(ctx.clockOffsetMs ?? 0);
     const pathOnly = "/api/v1/sync/ws";
     const signed = await signCanonicalRequest({
       privateKey: ctx.ed25519PrivateKey,
@@ -798,33 +1217,40 @@ export class FamilyHibernatingWsClient {
       { allowLocalhostHttp: ctx.allowLocalhostHttp },
     );
 
-    recordOutboundAudit(
-      {
-        timestampMs: nowMs,
-        method: "WS",
-        url: sanitizedOriginAndPath,
-        endpointPath,
-        byteLength: 0,
-        dryRun: false,
-        statusCode: 101,
-        schemaValidated: true,
-        payload: {
-          event: "ws_hibernation_connect",
-          accountBlindId: activeAccountBlindId,
-          deviceId: signed.headers["X-Agy-Device-Id"],
-        },
-      },
-      { auditFilePath: ctx.auditFilePath },
-    );
-
     if (typeof globalThis.WebSocket !== "function") {
       return false;
     }
 
+    const logWsAudit = (event: string, statusCode: number | null) => {
+      try {
+        recordOutboundAudit(
+          {
+            timestampMs: Date.now(),
+            method: "WS",
+            url: sanitizedOriginAndPath,
+            endpointPath,
+            byteLength: 0,
+            dryRun: false,
+            statusCode,
+            schemaValidated: true,
+            payload: {
+              event,
+              accountBlindId: activeAccountBlindId,
+              deviceId: signed.headers["X-Agy-Device-Id"],
+            },
+          },
+          { auditFilePath: ctx.auditFilePath },
+        );
+      } catch {
+        // Non-fatal audit logging error
+      }
+    };
+
     return new Promise<boolean>((resolve) => {
       let settled = false;
+      let everOpened = false;
+      let closedHandled = false;
       try {
-        // Encode Ed25519 auth envelope via Sec-WebSocket-Protocol token (`agy-fc-v1.<b64url(headersJson)>`)
         const authTokenB64 = Buffer.from(
           JSON.stringify({
             d: signed.headers["X-Agy-Device-Id"],
@@ -843,6 +1269,11 @@ export class FamilyHibernatingWsClient {
         this.ws = socket;
 
         socket.addEventListener("open", () => {
+          everOpened = true;
+          this.reconnectAttempt = 0;
+          // `B-40`: Defer WS outbound audit logging until socket actually opens!
+          logWsAudit("ws_hibernation_open", 101);
+
           // Edge 0-cost auto-response keepalive (`WebSocketRequestResponsePair("ping", "pong")`)
           this.keepaliveTimer = setInterval(() => {
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -872,6 +1303,7 @@ export class FamilyHibernatingWsClient {
               roomId?: string;
               message?: RemoteChatMessageRecord;
               reconciliation?: unknown[];
+              slotQueue?: unknown[];
             };
             if (
               msg.type === "LEASE_UPDATED" &&
@@ -922,42 +1354,92 @@ export class FamilyHibernatingWsClient {
                   ReconciliationBucketStatusSchema.parse(r),
                 ),
               );
+            } else if (
+              msg.type === "SLOT_QUEUE_UPDATED" &&
+              Array.isArray(msg.slotQueue)
+            ) {
+              callbacks.onSlotQueueUpdated?.(
+                msg.slotQueue.map((item) => SlotQueueItemSchema.parse(item)),
+              );
             }
           } catch {
             // Ignore malformed push frame
           }
         });
 
-        const handleClose = () => {
-          this.cleanupTimers();
+        const handleClose = (isError: boolean) => {
+          if (closedHandled) return;
+          closedHandled = true;
+          this.cleanupKeepalive();
           this.ws = null;
+          logWsAudit(
+            everOpened
+              ? "ws_hibernation_close"
+              : isError
+                ? "ws_hibernation_error"
+                : "ws_hibernation_close",
+            null,
+          );
           if (!settled) {
             settled = true;
             resolve(false);
           }
           if (!this.closedExplicitly) {
             callbacks.onDisconnect?.();
+            if (autoReconnect && this.lastConnectArgs) {
+              this.scheduleReconnect();
+            }
           }
         };
 
-        socket.addEventListener("error", handleClose);
-        socket.addEventListener("close", handleClose);
+        socket.addEventListener("error", () => handleClose(true));
+        socket.addEventListener("close", () => handleClose(false));
       } catch {
+        logWsAudit("ws_hibernation_error", null);
         this.disconnect();
         resolve(false);
       }
     });
   }
 
-  private cleanupTimers(): void {
+  private scheduleReconnect(): void {
+    if (this.closedExplicitly || this.reconnectTimer || !this.lastConnectArgs) {
+      return;
+    }
+    const delayMs = Math.min(60_000, 2_000 * Math.pow(2, Math.min(5, this.reconnectAttempt)));
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closedExplicitly || !this.lastConnectArgs) return;
+      const args = this.lastConnectArgs;
+      void this.openSocketOnce(
+        args.ctx,
+        args.activeAccountBlindId,
+        args.callbacks,
+        args.autoReconnect,
+      );
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+
+  private cleanupKeepalive(): void {
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
     }
   }
 
+  private cleanupTimers(): void {
+    this.cleanupKeepalive();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   public disconnect(): void {
     this.closedExplicitly = true;
+    this.lastConnectArgs = null;
     this.cleanupTimers();
     if (this.ws) {
       try {

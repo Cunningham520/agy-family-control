@@ -1,16 +1,20 @@
 /**
- * Antigravity Lifecycle Hook Runner (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostInvocation`, `Stop`).
+ * Antigravity Lifecycle Hook Runner v0.4.0
+ * (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop`).
  *
  * Enforces the 3 Unbreakable Hook Engineering Rules (`docs/03` §2.1):
- *   1. Fail-Open `exit 0`: Any error, corrupt state, unknown event, or timeout outputs `{}` and exits `0`.
- *   2. `<20ms` Hot Path & `120ms` Hard Internal Timeout (`<150ms` budget): Zero external HTTP calls,
- *      zero SQLite opens on synchronous hooks; reads only `${PLUGIN_DATA}/quota-state.json` (`< 64 KiB`).
- *   3. `lsVersion >= 2.38` Gating & Per-Conversation Debounce: Never emits `metadata.user_markdown`
- *      on `lsVersion < 2.38`, NEVER emits `additionalContext` on any version, and deduplicates
- *      per-conversation threshold banners in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`.
+ *   1. Fail-Open `exit 0`: Any error, corrupt state, unknown event, or timeout outputs the strict
+ *      event-aware pass-through payload (`{"decision":"allow"}` for `PreToolUse`/`Stop`, `{}` otherwise) and exits `0`.
+ *   2. `<20ms` Hot Path & `280ms` Hard Internal Timeout (well under `hooks.json` 5s timeout, resisting Windows Defender spikes):
+ *      Zero external HTTP calls, zero SQLite opens on synchronous hooks; reads only `${PLUGIN_DATA}/quota-state.json`.
+ *   3. `lsVersion >= 2.38` Gating, `sidecar://` Heartbeat Liveness Gate, & Isolated Per-Conversation+Bucket Debounce:
+ *      Never emits `metadata.user_markdown` on `lsVersion < 2.38`, NEVER emits `additionalContext` on any version,
+ *      NEVER auto-downgrades models (`overwrite.model` permanently removed), and isolates debounce keys in
+ *      `<artifactDirectoryPath>/scratch/.agy-fc-notified.json` (`${conversationId}:${bucketId}` & `lease:${conversationId}`).
  */
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -25,17 +29,23 @@ import {
 import {
   classifyModelBucketGroup,
   defaultFiveHourBucketForGroup,
+  defaultWeeklyBucketForGroup,
 } from "@agy-family-control/core/src/pricing-catalog.ts";
 import {
+  classifyQuotaAlertTier,
   computeEffectiveMemberBudget,
   evaluateTurnGuardrail,
+  formatQuotaTierLabel,
+  HARD_LOCK_CLOCK_GRACE_MS,
   PPM_SCALE,
+  QUOTA_ALERT_TIERS,
 } from "@agy-family-control/core/src/quota-engine.ts";
 import type {
   AccountRuntimeMode,
   ActiveLease,
   LocalQuotaBucketState,
   MemberBucketBudgetView,
+  QuietHoursConfig,
   QuotaStateSnapshot,
 } from "@agy-family-control/core/src/schemas.ts";
 import {
@@ -43,19 +53,41 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_INTERNAL_TIMEOUT_MS = 120;
-const MAX_STATE_FILE_BYTES = 64 * 1024;
+export const HOOK_INTERNAL_TIMEOUT_MS = 280;
+export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
+export const LEASE_RENEW_INTERVAL_MS = 50_000;
+const LEASE_MAX_TTL_MS = 180_000;
+const MAX_STATE_FILE_BYTES = 128 * 1024;
+const MAX_HEARTBEAT_FILE_BYTES = 8 * 1024;
 const MAX_STDIN_BYTES = 256 * 1024;
 const SESSION_WARMUP_STALE_MS = 60_000;
 const POST_INVOCATION_REFRESH_STALE_MS = 30_000;
 const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 
+const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
+const SWARM_INTENT_RE = /(?:^|\s)\/swarm\b/i;
+
+/**
+ * Hard-lock and restricted reason codes that MUST block immediately on ANY `invocationNum >= 0`
+ * in BOTH `PreInvocation` and `PostInvocation` (`B-14c`).
+ */
+const IMMEDIATE_HARD_BLOCK_REASONS = new Set<string>([
+  "ZERO_CREDIT_BURN_HARD_LOCK",
+  "PROMPT_CREDITS_DROP_LOCK",
+  "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+]);
+
 export type SupportedHookEventName =
   | "SessionStart"
   | "PreInvocation"
   | "PreToolUse"
+  | "PostToolUse"
   | "PostInvocation"
   | "Stop";
+
+export type DetachedSyncMode = "sync" | "identity-probe" | "list-grants";
+export type DetachedLeaseOp = "none" | "acquire" | "renew" | "release";
+export type DetachedWorkloadArg = "heavy_swarm" | "heavy_goal" | "standard";
 
 export interface HookToolCallPayload {
   readonly id?: string;
@@ -75,9 +107,11 @@ export interface HookStdinPayload {
   // PreInvocation & PostInvocation
   readonly invocationNum?: number;
   readonly initialNumSteps?: number;
-  // PreToolUse
+  // PreToolUse & PostToolUse
   readonly toolCall?: HookToolCallPayload;
   readonly stepIdx?: number;
+  // PostToolUse & Stop
+  readonly error?: string;
   // Stop
   readonly executionNum?: number;
   readonly terminationReason?: string;
@@ -103,6 +137,7 @@ export interface HookProtoJsonOutput {
   readonly decision?: "allow" | "deny" | "ask" | "force_ask";
   readonly reason?: string;
   readonly overwrite?: Record<string, unknown>;
+  readonly overwriteResult?: string;
 }
 
 export interface DetachedSpawnRequest {
@@ -110,7 +145,36 @@ export interface DetachedSpawnRequest {
   readonly conversationId: string;
   readonly pluginDataDir: string;
   readonly pluginRootDir: string;
-  readonly reason: "session_start" | "post_invocation" | "stop_idle";
+  readonly reason:
+    | "session_start"
+    | "session_start_identity_probe"
+    | "pre_invocation_lease"
+    | "post_tool_use_lease"
+    | "post_invocation"
+    | "post_invocation_lease_renew"
+    | "stop_idle";
+  readonly mode?: DetachedSyncMode;
+  readonly leaseOp?: DetachedLeaseOp;
+  readonly workload?: DetachedWorkloadArg;
+  readonly leaseId?: string;
+  readonly bucketId?: string;
+}
+
+export interface LocalActiveLeaseState {
+  readonly leaseId: string;
+  readonly conversationId: string;
+  readonly bucketId: string;
+  readonly workloadKind: "heavy_swarm" | "heavy_goal";
+  readonly acquiredAtMs: number;
+  readonly lastRenewedAtMs: number;
+  readonly activeWorkers: number;
+}
+
+export interface HookHeartbeatRecord {
+  readonly version: "0.4.0";
+  readonly lastTriggeredAtMs: number;
+  readonly lastEvent: string;
+  readonly pid: number;
 }
 
 export interface ExecuteHookOptions {
@@ -133,11 +197,16 @@ interface ConversationNotifiedRecord {
 
 type NotifiedStoreMap = Record<string, ConversationNotifiedRecord>;
 
+const lastHeartbeatWriteMemo = new Map<
+  string,
+  { wallMs: number; lastTriggeredAtMs: number; eventName: string }
+>();
+
 /**
  * Returns the strict fail-open / pass-through ProtoJSON payload for a given hook event.
  * Per `hooks.md` (§1 line 221 & §6 line 464), `PreToolUse` and `Stop` require an explicit
- * non-empty `decision` string (`"allow"`), whereas `SessionStart`, `PreInvocation`, and
- * `PostInvocation` accept `{}`.
+ * non-empty `decision` string (`"allow"`), whereas `SessionStart`, `PreInvocation`,
+ * `PostToolUse`, and `PostInvocation` accept `{}`.
  */
 export function defaultPassThroughOutput(
   eventName: string | null | undefined,
@@ -176,6 +245,196 @@ export function resolveHookPluginRootDir(env: NodeJS.ProcessEnv = process.env): 
   return process.cwd();
 }
 
+function resolveAppStoragePath(env: NodeJS.ProcessEnv): string {
+  const home =
+    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
+      ? env.USERPROFILE.trim()
+      : "") || os.homedir();
+  const appData =
+    (typeof env.APPDATA === "string" && env.APPDATA.trim().length > 0
+      ? env.APPDATA.trim()
+      : "") || path.join(home, "AppData", "Roaming");
+  return path.join(appData, "Antigravity", "app_storage.json");
+}
+
+function hasAppStorageChangedSinceSnapshot(
+  state: QuotaStateSnapshot,
+  nowMs: number,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  try {
+    const storagePath = resolveAppStoragePath(env);
+    const st = fs.statSync(storagePath);
+    if (!st.isFile()) {
+      return false;
+    }
+    const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+    // Guard against synthetic test clocks in the past comparing against a real host file mtime
+    return st.mtimeMs > stateTs && st.mtimeMs <= nowMs + 60_000;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether `sidecars/monitor/main.mjs` has written a fresh heartbeat within 90s (`D-07`).
+ * Per `ui-plugin-navigation/SKILL.md`, `sidecar://` pills MUST ONLY be emitted when the sidecar is live!
+ */
+export function isSidecarHeartbeatFresh(
+  pluginDataDir: string,
+  nowMs: number = Date.now(),
+): boolean {
+  try {
+    const hbPath = path.join(pluginDataDir, "sidecar-heartbeat.json");
+    if (!fs.existsSync(hbPath)) {
+      return false;
+    }
+    const st = fs.statSync(hbPath);
+    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
+      return false;
+    }
+    const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return false;
+    }
+    const rawTs =
+      typeof parsed.heartbeatMs === "number"
+        ? parsed.heartbeatMs
+        : typeof parsed.heartbeatAtMs === "number"
+          ? parsed.heartbeatAtMs
+          : typeof parsed.updatedAtMs === "number"
+            ? parsed.updatedAtMs
+            : null;
+    if (rawTs === null || !Number.isFinite(rawTs)) {
+      return false;
+    }
+    return nowMs - rawTs < SIDECAR_HEARTBEAT_STALE_MS && rawTs <= nowMs + 60_000;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Records last hook trigger timestamp in `${PLUGIN_DATA}/hook-heartbeat.json` for Health Doctor (`U23`).
+ * Throttled in-process for identical `(pluginDataDir, eventName, nowMs)` hot loops so P99 stays `<20ms`.
+ */
+function recordHookHeartbeatBestEffort(
+  pluginDataDir: string,
+  eventName: string,
+  nowMs: number,
+): void {
+  if (!eventName) {
+    return;
+  }
+  const memoKey = `${pluginDataDir}::${eventName}`;
+  const wallNow = Date.now();
+  const prev = lastHeartbeatWriteMemo.get(memoKey);
+  if (
+    prev &&
+    wallNow - prev.wallMs < 5_000 &&
+    prev.lastTriggeredAtMs === nowMs &&
+    prev.eventName === eventName
+  ) {
+    return;
+  }
+  try {
+    if (!fs.existsSync(pluginDataDir)) {
+      return;
+    }
+    const record: HookHeartbeatRecord = {
+      version: "0.4.0",
+      lastTriggeredAtMs: nowMs,
+      lastEvent: eventName,
+      pid: process.pid,
+    };
+    atomicWriteFileSync(path.join(pluginDataDir, "hook-heartbeat.json"), JSON.stringify(record));
+    lastHeartbeatWriteMemo.set(memoKey, {
+      wallMs: wallNow,
+      lastTriggeredAtMs: nowMs,
+      eventName,
+    });
+  } catch {
+    // Non-fatal: heartbeat write failure must never disrupt a hook
+  }
+}
+
+function resolveActiveLeaseFilePath(pluginDataDir: string): string {
+  return path.join(pluginDataDir, "active-lease-state.json");
+}
+
+function readLocalActiveLease(
+  pluginDataDir: string,
+  nowMs: number,
+  includeExpired = false,
+): LocalActiveLeaseState | null {
+  try {
+    const filePath = resolveActiveLeaseFilePath(pluginDataDir);
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
+      return null;
+    }
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    if (
+      typeof parsed.leaseId !== "string" ||
+      typeof parsed.bucketId !== "string" ||
+      typeof parsed.lastRenewedAtMs !== "number" ||
+      !Number.isFinite(parsed.lastRenewedAtMs)
+    ) {
+      return null;
+    }
+    if (!includeExpired && nowMs - parsed.lastRenewedAtMs > LEASE_MAX_TTL_MS) {
+      return null;
+    }
+    const workloadKind: "heavy_swarm" | "heavy_goal" =
+      parsed.workloadKind === "heavy_goal" ? "heavy_goal" : "heavy_swarm";
+    return {
+      leaseId: parsed.leaseId,
+      conversationId: typeof parsed.conversationId === "string" ? parsed.conversationId : "",
+      bucketId: parsed.bucketId,
+      workloadKind,
+      acquiredAtMs:
+        typeof parsed.acquiredAtMs === "number" && Number.isFinite(parsed.acquiredAtMs)
+          ? parsed.acquiredAtMs
+          : parsed.lastRenewedAtMs,
+      lastRenewedAtMs: parsed.lastRenewedAtMs,
+      activeWorkers:
+        typeof parsed.activeWorkers === "number" && Number.isFinite(parsed.activeWorkers)
+          ? Math.max(0, Math.floor(parsed.activeWorkers))
+          : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalActiveLease(pluginDataDir: string, lease: LocalActiveLeaseState): void {
+  try {
+    if (!fs.existsSync(pluginDataDir)) {
+      return;
+    }
+    atomicWriteFileSync(resolveActiveLeaseFilePath(pluginDataDir), JSON.stringify(lease));
+  } catch {
+    // Non-fatal
+  }
+}
+
+function clearLocalActiveLease(pluginDataDir: string): void {
+  try {
+    const filePath = resolveActiveLeaseFilePath(pluginDataDir);
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 /**
  * Feature gate for `systemMessage.metadata.user_markdown` (`docs/03` §2.1 Rule 3):
  * returns `true` ONLY when `lsVersion` parses cleanly to `>= 2.38`.
@@ -209,6 +468,8 @@ const VALID_MODES = new Set<AccountRuntimeMode>([
 /**
  * Lightweight `<0.2ms` defensive parser normalizing `${PLUGIN_DATA}/quota-state.json`
  * into a guaranteed `QuotaStateSnapshot` (returns `null` on corrupt/invalid JSON).
+ * Preserves all v0.4.0 fields (`promptCreditsUnexpectedDrop`, `isOwnOtherDevice`,
+ * `elasticFreezeFloorPpm`, `quotaUpdatedAtMs`, `inFlightReservedPpm`, `quietHours`, etc.).
  */
 export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot | null {
   if (!rawText || rawText.length > MAX_STATE_FILE_BYTES) {
@@ -299,6 +560,9 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       myUsedPpm: typeof mb.myUsedPpm === "number" ? mb.myUsedPpm : 0,
       poolOfficialRemainingPpm:
         typeof mb.poolOfficialRemainingPpm === "number" ? mb.poolOfficialRemainingPpm : null,
+      ...(typeof mb.elasticFreezeFloorPpm === "number" && Number.isFinite(mb.elasticFreezeFloorPpm)
+        ? { elasticFreezeFloorPpm: Math.max(0, Math.min(PPM_SCALE, Math.round(mb.elasticFreezeFloorPpm))) }
+        : {}),
       elasticFrozen: Boolean(mb.elasticFrozen),
       hardBlockEnabled: mb.hardBlockEnabled !== false,
     });
@@ -328,6 +592,7 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       estBurnPpmPerMin: typeof l.estBurnPpmPerMin === "number" ? l.estBurnPpmPerMin : 0,
       expiresAtMs: l.expiresAtMs,
       e2eeHintBlob: typeof l.e2eeHintBlob === "string" ? l.e2eeHintBlob : null,
+      ...(typeof l.isOwnOtherDevice === "boolean" ? { isOwnOtherDevice: l.isOwnOtherDevice } : {}),
     });
   }
 
@@ -336,18 +601,64 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       ? (obj.credits as Record<string, unknown>)
       : null;
 
+  const rawQuiet =
+    obj.quietHours && typeof obj.quietHours === "object" && !Array.isArray(obj.quietHours)
+      ? (obj.quietHours as Record<string, unknown>)
+      : null;
+  const quietHours: QuietHoursConfig | undefined = rawQuiet
+    ? {
+        enabled: Boolean(rawQuiet.enabled),
+        startHour:
+          typeof rawQuiet.startHour === "number" && Number.isFinite(rawQuiet.startHour)
+            ? Math.max(0, Math.min(23, Math.floor(rawQuiet.startHour)))
+            : 23,
+        endHour:
+          typeof rawQuiet.endHour === "number" && Number.isFinite(rawQuiet.endHour)
+            ? Math.max(0, Math.min(23, Math.floor(rawQuiet.endHour)))
+            : 8,
+        maxUtilizationPpm:
+          typeof rawQuiet.maxUtilizationPpm === "number" && Number.isFinite(rawQuiet.maxUtilizationPpm)
+            ? Math.max(0, Math.min(PPM_SCALE, Math.round(rawQuiet.maxUtilizationPpm)))
+            : 600_000,
+      }
+    : undefined;
+
   const locale: "zh-CN" | "en" = obj.locale === "en" ? "en" : "zh-CN";
+  const updatedAtMs =
+    typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0;
 
   return {
     schemaVersion: 2,
     locale,
-    updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
+    updatedAtMs,
+    ...(typeof obj.quotaUpdatedAtMs === "number" && Number.isFinite(obj.quotaUpdatedAtMs)
+      ? { quotaUpdatedAtMs: obj.quotaUpdatedAtMs }
+      : {}),
+    ...(typeof obj.grantsUpdatedAtMs === "number" && Number.isFinite(obj.grantsUpdatedAtMs)
+      ? { grantsUpdatedAtMs: obj.grantsUpdatedAtMs }
+      : obj.grantsUpdatedAtMs === null
+        ? { grantsUpdatedAtMs: null }
+        : {}),
     lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
     mode: rawMode as AccountRuntimeMode,
     activeAccountBlindId: typeof obj.activeAccountBlindId === "string" ? obj.activeAccountBlindId : null,
     confirmedAccountFingerprint:
       typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
     pendingSwitch: Boolean(obj.pendingSwitch),
+    ...(typeof obj.storageUnverified === "boolean" ? { storageUnverified: obj.storageUnverified } : {}),
+    ...(typeof obj.reportingPaused === "boolean" ? { reportingPaused: obj.reportingPaused } : {}),
+    ...(typeof obj.inFlightReservedPpm === "number" && Number.isFinite(obj.inFlightReservedPpm)
+      ? { inFlightReservedPpm: Math.max(0, Math.min(PPM_SCALE, Math.round(obj.inFlightReservedPpm))) }
+      : {}),
+    ...(typeof obj.promptCreditsUnexpectedDrop === "boolean"
+      ? { promptCreditsUnexpectedDrop: obj.promptCreditsUnexpectedDrop }
+      : {}),
+    ...(typeof obj.previousAvailablePromptCredits === "number" &&
+    Number.isFinite(obj.previousAvailablePromptCredits)
+      ? { previousAvailablePromptCredits: obj.previousAvailablePromptCredits }
+      : obj.previousAvailablePromptCredits === null
+        ? { previousAvailablePromptCredits: null }
+        : {}),
     zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
     economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm:
@@ -363,6 +674,7 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1_000_000,
     runawayLoopHardCapPpm:
       typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 1_050_000,
+    ...(quietHours ? { quietHours } : {}),
     composerHudEnabled: obj.composerHudEnabled !== false,
     composerLocalStatsEnabled: obj.composerLocalStatsEnabled !== false,
     composerCoexistCompact: obj.composerCoexistCompact !== false,
@@ -389,12 +701,37 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     peerActiveLeases,
     ...(Array.isArray(obj.reconciliation) ? { reconciliation: obj.reconciliation as QuotaStateSnapshot["reconciliation"] } : {}),
     ...(Array.isArray(obj.pendingGrants) ? { pendingGrants: obj.pendingGrants as QuotaStateSnapshot["pendingGrants"] } : {}),
+    ...(Array.isArray(obj.slotQueue) ? { slotQueue: obj.slotQueue as QuotaStateSnapshot["slotQueue"] } : {}),
     ...(typeof obj.unreadChatCount === "number" ? { unreadChatCount: obj.unreadChatCount } : {}),
     ...(typeof obj.activeLocalContextTokens === "number"
       ? { activeLocalContextTokens: obj.activeLocalContextTokens }
       : {}),
     ...(typeof obj.activeLocalCacheHitRatio === "number"
       ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio }
+      : {}),
+    ...(obj.syncHealth && typeof obj.syncHealth === "object"
+      ? { syncHealth: obj.syncHealth as QuotaStateSnapshot["syncHealth"] }
+      : {}),
+    ...(obj.lsSchemaHealth && typeof obj.lsSchemaHealth === "object"
+      ? { lsSchemaHealth: obj.lsSchemaHealth as QuotaStateSnapshot["lsSchemaHealth"] }
+      : {}),
+    ...(obj.burnRateByBucket && typeof obj.burnRateByBucket === "object"
+      ? { burnRateByBucket: obj.burnRateByBucket as QuotaStateSnapshot["burnRateByBucket"] }
+      : {}),
+    ...(typeof obj.bindingBucketId === "string" || obj.bindingBucketId === null
+      ? { bindingBucketId: obj.bindingBucketId as string | null }
+      : {}),
+    ...(obj.geminiFallbackHint && typeof obj.geminiFallbackHint === "object"
+      ? { geminiFallbackHint: obj.geminiFallbackHint as QuotaStateSnapshot["geminiFallbackHint"] }
+      : {}),
+    ...(obj.spikeAlert && typeof obj.spikeAlert === "object"
+      ? { spikeAlert: obj.spikeAlert as QuotaStateSnapshot["spikeAlert"] }
+      : {}),
+    ...(Array.isArray(obj.swarmTreeRollups)
+      ? { swarmTreeRollups: obj.swarmTreeRollups as QuotaStateSnapshot["swarmTreeRollups"] }
+      : {}),
+    ...(typeof obj.configWarning === "string" || obj.configWarning === null
+      ? { configWarning: obj.configWarning as string | null }
       : {}),
   };
 }
@@ -453,30 +790,45 @@ function writeNotifiedStore(notifiedPath: string, store: NotifiedStoreMap): void
 }
 
 /**
- * Checks and updates per-conversation debounce state in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`.
- * Clears prior records automatically when the quota window resets or usage returns to healthy levels.
+ * Checks and updates isolated per-key debounce state in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`.
+ * Keys are isolated as `${conversationId}:${bucketId}` for 5h/weekly quota banners and `lease:${conversationId}`
+ * for peer lease banners (`B-29` / `B-32`), so `SessionStart` and `PreInvocation` never clobber each other!
  */
 function filterAndRecordDebouncedBands(params: {
   artifactDirectoryPath: string | undefined;
-  conversationId: string | undefined;
+  debounceKey: string | undefined;
+  additionalClearKeys?: readonly string[];
   candidateBands: readonly string[];
   windowResetAtMs: number | null;
   allClearNow: boolean;
   nowMs: number;
 }): Set<string> {
-  const { artifactDirectoryPath, conversationId, candidateBands, windowResetAtMs, allClearNow, nowMs } =
-    params;
+  const {
+    artifactDirectoryPath,
+    debounceKey,
+    additionalClearKeys,
+    candidateBands,
+    windowResetAtMs,
+    allClearNow,
+    nowMs,
+  } = params;
   const notifiedPath = resolveNotifiedFilePath(artifactDirectoryPath);
-  if (!notifiedPath || !conversationId) {
+  if (!notifiedPath || !debounceKey) {
     return new Set(candidateBands);
   }
 
   const store = readNotifiedStore(notifiedPath);
-  const existing = store[conversationId];
+  const existing = store[debounceKey];
 
   if (allClearNow) {
-    if (existing) {
-      delete store[conversationId];
+    let changed = false;
+    for (const k of [debounceKey, ...(additionalClearKeys ?? [])]) {
+      if (k && store[k]) {
+        delete store[k];
+        changed = true;
+      }
+    }
+    if (changed) {
       writeNotifiedStore(notifiedPath, store);
     }
     return new Set();
@@ -503,7 +855,7 @@ function filterAndRecordDebouncedBands(params: {
   }
 
   if (newlyTriggered.size > 0 || windowChanged) {
-    store[conversationId] = {
+    store[debounceKey] = {
       notifiedBands: [...alreadyNotified],
       windowResetAtMs,
       updatedAtMs: nowMs,
@@ -539,6 +891,9 @@ function buildTerminationMessage(
   const isEn = locale === "en";
   const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
   const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;
+  const lockedLabel = formatQuotaTierLabel("L6_LOCKED", locale);
+
   if (baseMessage && (baseMessage.includes("出路") || baseMessage.includes("Options to continue:"))) {
     return `${baseMessage}${wrapParenthetical(resetHint, locale)}`;
   }
@@ -546,8 +901,8 @@ function buildTerminationMessage(
     baseMessage
       ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}`
       : isEn
-        ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).`
-        : `🟣 [家庭配额触顶锁定 · 0-Token 安全拦截] 当前 ${bucketLabel} 的个人限额已达上限（${resetHint}）。`;
+        ? `${lockedEmoji} [Family Quota ${lockedLabel} · 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).`
+        : `${lockedEmoji} [家庭配额${lockedLabel} · 0-Token 安全拦截] 当前 ${bucketLabel} 的个人限额已达上限（${resetHint}）。`;
   if (isEn) {
     return (
       `${header}\n\n` +
@@ -559,7 +914,7 @@ function buildTerminationMessage(
   }
   return (
     `${header}\n\n` +
-    "您可通过右侧「家庭配额」面板任选以下出路立即恢复工作：\n" +
+    "您可通过右侧「家庭配额控制」面板任选以下出路立即恢复工作：\n" +
     "1. 一键发起「单窗口临时提额申请」（说明用途，超过半数有权限的家庭成员同意后秒级开放限额）；\n" +
     "2. 合规切换至个人非家庭账号（0 秒进入物理断连直通模式）；\n" +
     "3. 等待本窗口自动重置。"
@@ -583,78 +938,255 @@ function spawnDetachedSyncWorker(
     if (!fs.existsSync(syncScriptPath)) {
       return;
     }
+    const cliArgs: string[] = [syncScriptPath];
+    if (req.mode && req.mode !== "sync") {
+      cliArgs.push("--mode", req.mode);
+    }
+    if (req.leaseOp && req.leaseOp !== "none") {
+      cliArgs.push("--lease-op", req.leaseOp);
+    }
+    if (req.workload) {
+      cliArgs.push("--workload", req.workload);
+    }
+    if (req.leaseId) {
+      cliArgs.push("--lease-id", req.leaseId);
+    }
+    if (req.bucketId) {
+      cliArgs.push("--bucket-id", req.bucketId);
+    }
+    if (req.transcriptPath) {
+      cliArgs.push("--transcript", req.transcriptPath);
+    }
+    if (req.conversationId) {
+      cliArgs.push("--conversation-id", req.conversationId);
+    }
+
     const nodeExe = resolveSafeNodeExecutable({ envOverride: env });
-    const child = spawn(
-      nodeExe,
-      [syncScriptPath, req.transcriptPath, req.conversationId],
-      {
-        cwd: req.pluginRootDir,
-        detached: true,
-        stdio: "ignore",
-        shell: false,
-        windowsHide: true,
-        env: {
-          ...env,
-          PLUGIN_DATA: req.pluginDataDir,
-          PLUGIN_ROOT: req.pluginRootDir,
-          AGY_FC_SYNC_REASON: req.reason,
-        },
+    const child = spawn(nodeExe, cliArgs, {
+      cwd: req.pluginRootDir,
+      detached: true,
+      stdio: "ignore",
+      shell: false,
+      windowsHide: true,
+      env: {
+        ...env,
+        PLUGIN_DATA: req.pluginDataDir,
+        PLUGIN_ROOT: req.pluginRootDir,
+        AGY_FC_SYNC_REASON: req.reason,
       },
-    );
+    });
     child.unref();
   } catch {
     // Fail-Open: background sync failure must never disrupt IDE interaction
   }
 }
 
-function computeEffectiveRemainingForModel(
+function isBucketStillEnforceable(
+  bucket: LocalQuotaBucketState | undefined,
+  snapshotUpdatedAtMs: number,
+  nowMs: number,
+): boolean {
+  if (!bucket) return false;
+  if (bucket.resetAtMs === null) return true;
+  if (bucket.resetAtMs > nowMs) return true;
+  if (bucket.remainingPpm <= 10_000) {
+    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 10_000;
+    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS;
+    return !(rpcConfirmedAfterReset && pastGrace);
+  }
+  return false;
+}
+
+interface EvaluatedWindowBudget {
+  readonly bucketId: string;
+  readonly officialRemainingPpm: number | null;
+  readonly effectiveRemainingPpm: number;
+  readonly utilizationPpm: number;
+  readonly resetAtMs: number | null;
+  readonly hardBlockEnabled: boolean;
+  readonly hasData: boolean;
+}
+
+function evaluateSingleWindowBudget(params: {
+  bucketId: string;
+  bucket: LocalQuotaBucketState | undefined;
+  memberBudget: MemberBucketBudgetView | undefined;
+  snapshotQuotaTs: number;
+  nowMs: number;
+}): EvaluatedWindowBudget {
+  const activeBucket = isBucketStillEnforceable(
+    params.bucket,
+    params.snapshotQuotaTs,
+    params.nowMs,
+  )
+    ? params.bucket
+    : undefined;
+  const activeMemberBudget =
+    params.memberBudget && params.memberBudget.windowResetAtMs > params.nowMs
+      ? params.memberBudget
+      : undefined;
+
+  const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
+  const officialUtilPpm =
+    officialRemainingPpm !== null ? PPM_SCALE - officialRemainingPpm : 0;
+
+  let utilizationPpm = officialUtilPpm;
+  let hardBlockEnabled = true;
+
+  if (activeMemberBudget) {
+    const eff = computeEffectiveMemberBudget({
+      allocatedPpm: activeMemberBudget.allocatedPpm,
+      burstMaxPpm: activeMemberBudget.burstMaxPpm,
+      approvedExtraPpm: activeMemberBudget.approvedExtraPpm,
+      myUsedPpm: activeMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm:
+        activeMemberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm,
+      elasticFreezeFloorPpm: activeMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: activeMemberBudget.elasticFrozen,
+    });
+    utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
+    hardBlockEnabled = activeMemberBudget.hardBlockEnabled;
+  }
+
+  const effectiveRemainingPpm = Math.max(0, PPM_SCALE - utilizationPpm);
+  return {
+    bucketId: activeBucket?.bucketId ?? params.bucketId,
+    officialRemainingPpm,
+    effectiveRemainingPpm,
+    utilizationPpm,
+    resetAtMs: activeBucket?.resetAtMs ?? activeMemberBudget?.windowResetAtMs ?? null,
+    hardBlockEnabled,
+    hasData: activeBucket !== undefined || activeMemberBudget !== undefined,
+  };
+}
+
+/**
+ * Evaluates BOTH 5-hour AND weekly pools for `PreToolUse` (`B-29` + `N-02`),
+ * picking the true binding bottleneck window across 5h and 7d (and across all non-Flow
+ * pools when `schedule` runs without a pinned model).
+ */
+function evaluatePreToolPoolState(
   state: QuotaStateSnapshot,
   modelName: string | null | undefined,
+  isUnpinnedSchedule: boolean,
   nowMs: number,
 ): {
-  targetBucketId: string;
-  effectiveRemainingPpm: number;
-  officialRemainingPpm: number | null;
-  resetAtMs: number | null;
-  bucketGroup: "gemini" | "3p" | "argon";
+  readonly fiveHourBucketId: string;
+  readonly weeklyBucketId: string;
+  readonly bindingBucketId: string;
+  readonly effectiveRemainingPpm: number;
+  readonly officialRemainingPpm: number | null;
+  readonly utilizationPpm: number;
+  readonly resetAtMs: number | null;
+  readonly hardBlockEnabled: boolean;
+  readonly freePoolHardLockBucketId: string | null;
+  readonly freePoolHardLockResetAtMs: number | null;
+  readonly bucketGroup: "gemini" | "3p" | "argon";
 } {
+  const snapshotQuotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
   const bucketGroup = classifyModelBucketGroup(modelName);
   const preferred5h = defaultFiveHourBucketForGroup(bucketGroup);
-  const bucket =
+  const preferredWeekly = defaultWeeklyBucketForGroup(bucketGroup);
+
+  const fiveHourBucket =
     state.buckets.find((b) => b.bucketId === preferred5h) ??
     state.buckets.find((b) => b.bucketId.startsWith(bucketGroup) && b.window === "5h") ??
     (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : undefined);
 
-  const activeBucket =
-    bucket && !(bucket.resetAtMs !== null && bucket.resetAtMs <= nowMs) ? bucket : undefined;
+  const weeklyBucket =
+    state.buckets.find((b) => b.bucketId === preferredWeekly) ??
+    state.buckets.find(
+      (b) => b.bucketId.startsWith(bucketGroup) && (b.window === "7d" || b.bucketId.includes("weekly")),
+    ) ??
+    (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-weekly") : undefined);
 
-  const targetBucketId = activeBucket?.bucketId ?? preferred5h;
-  const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
+  const fiveHourBucketId = fiveHourBucket?.bucketId ?? preferred5h;
+  const weeklyBucketId = weeklyBucket?.bucketId ?? preferredWeekly;
 
-  let effectiveRemainingPpm = officialRemainingPpm ?? PPM_SCALE;
+  const eval5h = evaluateSingleWindowBudget({
+    bucketId: fiveHourBucketId,
+    bucket: fiveHourBucket,
+    memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === fiveHourBucketId),
+    snapshotQuotaTs,
+    nowMs,
+  });
+  const evalWeekly = evaluateSingleWindowBudget({
+    bucketId: weeklyBucketId,
+    bucket: weeklyBucket,
+    memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === weeklyBucketId),
+    snapshotQuotaTs,
+    nowMs,
+  });
 
-  const memberBudget = state.myBucketBudgets.find(
-    (mb) => mb.bucketId === targetBucketId && mb.windowResetAtMs > nowMs,
-  );
-  if (memberBudget) {
-    const eff = computeEffectiveMemberBudget({
-      allocatedPpm: memberBudget.allocatedPpm,
-      burstMaxPpm: memberBudget.burstMaxPpm,
-      approvedExtraPpm: memberBudget.approvedExtraPpm,
-      myUsedPpm: memberBudget.myUsedPpm,
-      poolOfficialRemainingPpm: memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm,
-    });
-    effectiveRemainingPpm = Math.min(
-      effectiveRemainingPpm,
-      Math.max(0, PPM_SCALE - eff.utilizationPpm),
-    );
+  const candidates: EvaluatedWindowBudget[] = [eval5h, evalWeekly];
+
+  // For unattended `schedule` calls without an explicit model, also guard every active non-Flow pool
+  if (isUnpinnedSchedule) {
+    const seenIds = new Set<string>([fiveHourBucketId, weeklyBucketId]);
+    for (const b of state.buckets) {
+      if (isFlowBucket(b.bucketId) || seenIds.has(b.bucketId)) continue;
+      seenIds.add(b.bucketId);
+      candidates.push(
+        evaluateSingleWindowBudget({
+          bucketId: b.bucketId,
+          bucket: b,
+          memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === b.bucketId),
+          snapshotQuotaTs,
+          nowMs,
+        }),
+      );
+    }
+    for (const mb of state.myBucketBudgets) {
+      if (isFlowBucket(mb.bucketId) || seenIds.has(mb.bucketId)) continue;
+      seenIds.add(mb.bucketId);
+      candidates.push(
+        evaluateSingleWindowBudget({
+          bucketId: mb.bucketId,
+          bucket: state.buckets.find((b) => b.bucketId === mb.bucketId),
+          memberBudget: mb,
+          snapshotQuotaTs,
+          nowMs,
+        }),
+      );
+    }
   }
 
+  // Detect <=1% free-pool hard-lock across 5h and weekly (prefer weekly if both exhausted)
+  const hardLockedCandidates = candidates.filter(
+    (c) => c.officialRemainingPpm !== null && c.officialRemainingPpm <= 10_000,
+  );
+  hardLockedCandidates.sort((a, b) => {
+    const aWk = a.bucketId.includes("weekly") ? 0 : 1;
+    const bWk = b.bucketId.includes("weekly") ? 0 : 1;
+    if (aWk !== bWk) return aWk - bWk;
+    return (a.officialRemainingPpm ?? 0) - (b.officialRemainingPpm ?? 0);
+  });
+  const hardLockWinner = hardLockedCandidates[0] ?? null;
+
+  // Choose binding bottleneck across evaluated windows (lowest effectiveRemainingPpm; tie-break weekly first)
+  const activeCandidates = candidates.filter((c) => c.hasData);
+  const poolToSort = activeCandidates.length > 0 ? activeCandidates : [eval5h];
+  poolToSort.sort((a, b) => {
+    if (a.effectiveRemainingPpm !== b.effectiveRemainingPpm) {
+      return a.effectiveRemainingPpm - b.effectiveRemainingPpm;
+    }
+    const aWk = a.bucketId.includes("weekly") ? 0 : 1;
+    const bWk = b.bucketId.includes("weekly") ? 0 : 1;
+    return aWk - bWk;
+  });
+  const binding = poolToSort[0]!;
+
   return {
-    targetBucketId,
-    effectiveRemainingPpm,
-    officialRemainingPpm,
-    resetAtMs: activeBucket?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null,
+    fiveHourBucketId,
+    weeklyBucketId,
+    bindingBucketId: binding.bucketId,
+    effectiveRemainingPpm: binding.effectiveRemainingPpm,
+    officialRemainingPpm: binding.officialRemainingPpm,
+    utilizationPpm: binding.utilizationPpm,
+    resetAtMs: binding.resetAtMs,
+    hardBlockEnabled: binding.hardBlockEnabled,
+    freePoolHardLockBucketId: hardLockWinner?.bucketId ?? null,
+    freePoolHardLockResetAtMs: hardLockWinner?.resetAtMs ?? null,
     bucketGroup,
   };
 }
@@ -670,12 +1202,28 @@ function handleSessionStart(params: {
 }): HookProtoJsonOutput {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
 
+  // `B-08`: Allow lightweight zero-telemetry identity-probe on SessionStart while in personal_bypass
+  // so switching back to a family account recovers automatically without leaking personal quota!
   if (state?.mode === "personal_bypass") {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "session_start_identity_probe",
+        mode: "identity-probe",
+        leaseOp: "none",
+      },
+      env,
+      onSpawnDetached,
+    );
     return {};
   }
 
   // Trigger non-blocking background snapshot warmup when missing or older than 60s
-  if (!state || nowMs - state.updatedAtMs > SESSION_WARMUP_STALE_MS) {
+  const quotaTs = state ? (state.quotaUpdatedAtMs ?? state.updatedAtMs) : 0;
+  if (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) {
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
@@ -683,6 +1231,8 @@ function handleSessionStart(params: {
         pluginDataDir,
         pluginRootDir,
         reason: "session_start",
+        mode: "sync",
+        leaseOp: "none",
       },
       env,
       onSpawnDetached,
@@ -693,26 +1243,49 @@ function handleSessionStart(params: {
     return {};
   }
 
+  // Exclude user's own other device leases (`B-27`)
   const activeHeavyPeerLeases = state.peerActiveLeases.filter(
     (l) =>
+      !l.isOwnOtherDevice &&
       l.expiresAtMs > nowMs &&
       (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"),
   );
 
-  if (activeHeavyPeerLeases.length > 0 && supportsUserMarkdownMetadata(state.lsVersion)) {
+  const leaseDebounceKey = input.conversationId ? `lease:${input.conversationId}` : undefined;
+  if (activeHeavyPeerLeases.length === 0) {
+    filterAndRecordDebouncedBands({
+      artifactDirectoryPath: input.artifactDirectoryPath,
+      debounceKey: leaseDebounceKey,
+      candidateBands: [],
+      windowResetAtMs: null,
+      allClearNow: true,
+      nowMs,
+    });
+    return {};
+  }
+
+  if (supportsUserMarkdownMetadata(state.lsVersion)) {
     const fired = filterAndRecordDebouncedBands({
       artifactDirectoryPath: input.artifactDirectoryPath,
-      conversationId: input.conversationId,
-      candidateBands: ["session_peer_lease"],
+      debounceKey: leaseDebounceKey,
+      candidateBands: ["peer_lease"],
       windowResetAtMs: activeHeavyPeerLeases[0]!.expiresAtMs,
       allClearNow: false,
       nowMs,
     });
-    if (fired.has("session_peer_lease")) {
+    if (fired.has("peer_lease")) {
       const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
       const bucketsText = [
         ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle(l.bucketId, locale, "full"))),
       ].join(locale === "en" ? ", " : "、");
+      const sidecarLive = isSidecarHeartbeatFresh(pluginDataDir, nowMs);
+      const panelSuffix = sidecarLive
+        ? locale === "en"
+          ? "check the [Family Quota Panel](sidecar://agy-family-control/monitor/)."
+          : "查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。"
+        : locale === "en"
+          ? "call the `fc_panel` tool to inspect live quota and leases."
+          : "调用 `fc_panel` 工具查看实时配额与租约状态。";
       return {
         injectSteps: [
           {
@@ -721,9 +1294,8 @@ function handleSessionStart(params: {
               metadata: {
                 user_markdown:
                   locale === "en"
-                    ? `🟠 **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or check the [Family Quota Panel](sidecar://agy-family-control/monitor/).`
-                    : `🟠 **家庭共享号忙碌提示**：当前其他家庭成员正在 **${bucketsText}** 运行高负载任务（\`/swarm\` 或 \`/goal\`）。` +
-                      "建议错峰并发或查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。",
+                    ? `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or ${panelSuffix}`
+                    : `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} **家庭共享号忙碌提示**：当前其他家庭成员正在 **${bucketsText}** 运行高负载任务（\`/swarm\` 或 \`/goal\`）。建议错峰并发或${panelSuffix}`,
               },
             },
           },
@@ -738,10 +1310,34 @@ function handleSessionStart(params: {
 function handlePreInvocation(params: {
   input: HookStdinPayload;
   state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
   nowMs: number;
+  env: NodeJS.ProcessEnv;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, nowMs } = params;
-  if (!state || state.mode === "personal_bypass") {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (!state) {
+    return {};
+  }
+
+  // `B-08`: Recover automatically if `app_storage.json` mtime changed while in `personal_bypass`
+  if (state.mode === "personal_bypass") {
+    if (hasAppStorageChangedSinceSnapshot(state, nowMs, env)) {
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "session_start_identity_probe",
+          mode: "identity-probe",
+          leaseOp: "none",
+        },
+        env,
+        onSpawnDetached,
+      );
+    }
     return {};
   }
 
@@ -764,9 +1360,14 @@ function handlePreInvocation(params: {
 
   const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
 
-  // Branch A: 0-Token Gentle Circuit-Breaker on Turn Start (or Runaway >= 105% Fuse at >= 10 loops)
+  // Branch A: Immediate Hard Block (`B-14c`) + Turn-Start 100% Block + Runaway >= 105% Fuse
+  // - `ZERO_CREDIT_BURN_HARD_LOCK` (<=1% free pool OR Prompt Credits drop) and `RESTRICTED_ZERO_QUOTA_ACCOUNT`
+  //   block IMMEDIATELY on ANY `invocationNum >= 0`!
+  // - Normal soft personal budget limits keep mid-turn grace (`invocationNum 1..9`) to protect code edits.
   if (decision.action === "block_terminate") {
+    const isImmediateHardBlock = IMMEDIATE_HARD_BLOCK_REASONS.has(decision.reasonCode);
     if (
+      isImmediateHardBlock ||
       invocationNum === 0 ||
       (invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS &&
         decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE")
@@ -777,7 +1378,7 @@ function handlePreInvocation(params: {
             errorMessage: {
               userMessage: buildTerminationMessage(
                 decision.userMessage,
-                decision.targetBucketId,
+                decision.bindingBucketId || decision.targetBucketId,
                 decision.resetAtMs,
                 nowMs,
                 locale,
@@ -791,64 +1392,125 @@ function handlePreInvocation(params: {
     return {};
   }
 
+  // `B-09`: Acquire heavy lease asynchronously when starting `/goal` or `/swarm` on turn start
+  if (
+    invocationNum === 0 &&
+    state.mode === "authorized_family" &&
+    typeof input.lastUserInput === "string" &&
+    HEAVY_INTENT_RE.test(input.lastUserInput)
+  ) {
+    const workloadKind: "heavy_swarm" | "heavy_goal" = SWARM_INTENT_RE.test(input.lastUserInput)
+      ? "heavy_swarm"
+      : "heavy_goal";
+    const convId = input.conversationId ?? "";
+    const existing = readLocalActiveLease(pluginDataDir, nowMs);
+    const leaseId =
+      existing && existing.conversationId === convId ? existing.leaseId : randomUUID();
+    const bucketId = defaultFiveHourBucketForGroup(classifyModelBucketGroup(input.modelName));
+    writeLocalActiveLease(pluginDataDir, {
+      leaseId,
+      conversationId: convId,
+      bucketId,
+      workloadKind,
+      acquiredAtMs: existing?.acquiredAtMs ?? nowMs,
+      lastRenewedAtMs: nowMs,
+      activeWorkers: Math.max(1, existing?.activeWorkers ?? 1),
+    });
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: convId,
+        pluginDataDir,
+        pluginRootDir,
+        reason: "pre_invocation_lease",
+        mode: "sync",
+        leaseOp: "acquire",
+        workload: workloadKind,
+        leaseId,
+        bucketId,
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
+
   // Only emit soft advisories on turn start (`invocationNum === 0`) to avoid mid-turn noise
   if (invocationNum > 0) {
     return {};
   }
 
-  const candidateBands: string[] = [];
+  const bindingBucketId = decision.bindingBucketId || decision.targetBucketId;
+  const modelGroup = classifyModelBucketGroup(input.modelName);
+  const group5hBucketId = defaultFiveHourBucketForGroup(modelGroup);
+  const groupWeeklyBucketId = defaultWeeklyBucketForGroup(modelGroup);
+  const quotaDebounceKey = input.conversationId
+    ? `${input.conversationId}:${bindingBucketId}`
+    : undefined;
+  const groupQuotaClearKeys = input.conversationId
+    ? [`${input.conversationId}:${group5hBucketId}`, `${input.conversationId}:${groupWeeklyBucketId}`]
+    : undefined;
+  const leaseDebounceKey = input.conversationId ? `lease:${input.conversationId}` : undefined;
+
+  const quotaCandidateBands: string[] = [];
   if (decision.action === "warn_95_sprint") {
-    candidateBands.push("warn_l5");
+    quotaCandidateBands.push("warn_l5");
   } else if (decision.action === "warn_80_advisory") {
-    candidateBands.push("warn_l4");
+    quotaCandidateBands.push("warn_l4");
   } else if (decision.action === "warn_l3_notice") {
-    candidateBands.push("warn_l3");
-  }
-  if (decision.peerCollisionLeases.length > 0) {
-    candidateBands.push("peer_lease");
+    quotaCandidateBands.push("warn_l3");
   }
   const activeDriftAlert = (state.reconciliation ?? []).find(
     (r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop",
   );
   if (activeDriftAlert) {
-    candidateBands.push("drift_alert");
+    quotaCandidateBands.push("drift_alert");
   }
 
-  const allClearNow = candidateBands.length === 0;
-  const newlyTriggered = filterAndRecordDebouncedBands({
+  const newlyTriggeredQuota = filterAndRecordDebouncedBands({
     artifactDirectoryPath: input.artifactDirectoryPath,
-    conversationId: input.conversationId,
-    candidateBands,
+    debounceKey: quotaDebounceKey,
+    additionalClearKeys: groupQuotaClearKeys,
+    candidateBands: quotaCandidateBands,
     windowResetAtMs: decision.resetAtMs,
-    allClearNow,
+    allClearNow: quotaCandidateBands.length === 0,
     nowMs,
   });
 
-  if (newlyTriggered.size === 0) {
+  const hasPeerLeases = decision.peerCollisionLeases.length > 0;
+  const newlyTriggeredLease = filterAndRecordDebouncedBands({
+    artifactDirectoryPath: input.artifactDirectoryPath,
+    debounceKey: leaseDebounceKey,
+    candidateBands: hasPeerLeases ? ["peer_lease"] : [],
+    windowResetAtMs: decision.peerCollisionLeases[0]?.expiresAtMs ?? null,
+    allClearNow: !hasPeerLeases,
+    nowMs,
+  });
+
+  if (newlyTriggeredQuota.size === 0 && newlyTriggeredLease.size === 0) {
     return {};
   }
 
   const markdownSegments: string[] = [];
   if (
-    (newlyTriggered.has("warn_l5") ||
-      newlyTriggered.has("warn_l4") ||
-      newlyTriggered.has("warn_l3")) &&
+    (newlyTriggeredQuota.has("warn_l5") ||
+      newlyTriggeredQuota.has("warn_l4") ||
+      newlyTriggeredQuota.has("warn_l3")) &&
     decision.userMessage
   ) {
     const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     markdownSegments.push(`${decision.userMessage}${wrapParenthetical(resetHint, locale)}`);
   }
 
-  if (newlyTriggered.has("peer_lease")) {
-    const targetLabel = formatBucketTitle(decision.targetBucketId, locale, "full");
+  if (newlyTriggeredLease.has("peer_lease")) {
+    const targetLabel = formatBucketTitle(bindingBucketId, locale, "full");
     markdownSegments.push(
       locale === "en"
-        ? `🟠 **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.`
-        : `🟠 **协同租约防撞车提醒**：共享池 **${targetLabel}** 正有其他家庭成员持有活跃高负载租约（\`/swarm\` / \`/goal\`），并发大任务可能触发 429 限流。`,
+        ? `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} **Peer Lease Contention Notice**: Another family member holds an active heavy-workload lease (\`/swarm\` / \`/goal\`) on **${targetLabel}**. Concurrent runs may hit HTTP 429 rate limits.`
+        : `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} **协同租约防撞车提醒**：共享池 **${targetLabel}** 正有其他家庭成员持有活跃高负载租约（\`/swarm\` / \`/goal\`），并发大任务可能触发 429 限流。`,
     );
   }
 
-  if (newlyTriggered.has("drift_alert") && activeDriftAlert) {
+  if (newlyTriggeredQuota.has("drift_alert") && activeDriftAlert) {
     const driftLabel = formatBucketTitle(activeDriftAlert.bucketId, locale, "full");
     markdownSegments.push(
       locale === "en"
@@ -896,7 +1558,8 @@ function handlePreToolUse(params: {
   if (
     toolName !== "swarm" &&
     toolName !== "invoke_subagent" &&
-    toolName !== "run_workflow"
+    toolName !== "run_workflow" &&
+    toolName !== "schedule"
   ) {
     return { decision: "allow" };
   }
@@ -916,38 +1579,70 @@ function handlePreToolUse(params: {
     }
   }
 
-  const requestedModel =
+  const explicitModel =
     typeof args.model === "string" && args.model.trim().length > 0
       ? args.model.trim()
-      : input.modelName ?? null;
+      : typeof input.modelName === "string" && input.modelName.trim().length > 0
+        ? input.modelName.trim()
+        : null;
 
+  const isScheduleTool = toolName === "schedule";
   const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
-  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm, resetAtMs } =
-    computeEffectiveRemainingForModel(state, requestedModel, nowMs);
-  const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
-  const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
+  const pool = evaluatePreToolPoolState(
+    state,
+    explicitModel,
+    isScheduleTool && explicitModel === null,
+    nowMs,
+  );
 
-  // Hard block if account is restricted 0-quota or Zero-Credit-Burn lock is active
+  const bindingLabel = formatBucketTitle(pool.bindingBucketId, locale, "full");
+  const resetHint = formatResetCountdownHint(pool.resetAtMs, nowMs, locale);
+  const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;
+  const lockedLabel = formatQuotaTierLabel("L6_LOCKED", locale);
+
+  // 1. Hard DENY: Restricted 0-quota family account
   if (state.mode === "restricted_family") {
     return {
       decision: "deny",
       reason:
         locale === "en"
-          ? "This shared family account is restricted (0 quota); subagent/swarm spawning is blocked."
-          : "当前家庭共享账号处于受限 0 配额状态，已拦截子代理/群智派生。",
+          ? `${lockedEmoji} [${lockedLabel}] This shared family account is restricted (0 quota); ${isScheduleTool ? "scheduled tasks" : "subagent/swarm spawning"} is blocked.`
+          : `${lockedEmoji} [${lockedLabel}] 当前家庭共享账号处于受限 0 配额状态，已拦截${isScheduleTool ? "定时调度任务" : "子代理/群智派生"}。`,
     };
   }
-  if (
-    state.zeroCreditBurnEnabled &&
-    officialRemainingPpm !== null &&
-    officialRemainingPpm <= 10_000
-  ) {
+
+  // 2. Hard DENY: Unexpected Prompt Credits drop hard lock (`B-22`)
+  if (state.zeroCreditBurnEnabled && state.promptCreditsUnexpectedDrop) {
     return {
       decision: "deny",
       reason:
         locale === "en"
-          ? `Antigravity free pool (${bucketLabel}) has less than 1% remaining (${resetHint}). Paid AI Credits protection lock engaged; subagent spawning is blocked.`
-          : `Antigravity 免费配额池（${bucketLabel}）剩余不足 1%（${resetHint}），已触发付费 AI Credits 防扣硬锁，禁止派生子代理。`,
+          ? `${lockedEmoji} [Paid Prompt Credits Drop Lock] Unexpected drop in shared Prompt Credits detected (${bindingLabel}). Tool execution blocked—verify AI Credit Overages is set to 'Never'.`
+          : `${lockedEmoji} [付费 AI Credits 非预期扣减硬锁] 检测到共享 Prompt Credits 余额异常下跌（${bindingLabel}），已立即拦截工具调用！请先核对 AI Credit Overages 设为 Never。`,
+    };
+  }
+
+  // 3. Hard DENY: Free pool <= 1% on EITHER 5h OR weekly window (`B-29`)
+  if (state.zeroCreditBurnEnabled && pool.freePoolHardLockBucketId) {
+    const hardLockLabel = formatBucketTitle(pool.freePoolHardLockBucketId, locale, "full");
+    const hardLockReset = formatResetCountdownHint(pool.freePoolHardLockResetAtMs, nowMs, locale);
+    return {
+      decision: "deny",
+      reason:
+        locale === "en"
+          ? `${lockedEmoji} Antigravity free pool (${hardLockLabel}) has <=1% remaining (${hardLockReset}). Paid AI Credits protection lock engaged; ${isScheduleTool ? "scheduled task" : "subagent spawning"} is blocked.`
+          : `${lockedEmoji} Antigravity 免费配额池（${hardLockLabel}）剩余不足 1%（${hardLockReset}），已触发付费 AI Credits 防扣硬锁，禁止${isScheduleTool ? "创建定时任务" : "派生子代理"}。`,
+    };
+  }
+
+  // 4. Hard DENY: Personal effective remaining === 0 (100% exhausted on 5h OR weekly)
+  if (pool.hardBlockEnabled && pool.effectiveRemainingPpm === 0) {
+    return {
+      decision: "deny",
+      reason:
+        locale === "en"
+          ? `${lockedEmoji} [${lockedLabel}] Your effective quota for ${bindingLabel} is 100% exhausted (${resetHint}). Request a family temporary override vote or wait for reset.`
+          : `${lockedEmoji} [${lockedLabel}] 当前 ${bindingLabel} 个人可用限额已 100% 耗尽（${resetHint}），已拦截执行。请发起家庭临时提额投票或等待重置。`,
     };
   }
 
@@ -962,25 +1657,199 @@ function handlePreToolUse(params: {
     fanOutCount = 2;
   }
 
-  // Strictly alert-only: NEVER auto-downgrade models (`overwrite.model` permanently removed!)
-  // High-risk multi-worker fan-out usage alert confirmation (`decision: "ask"`) when budget < 25%
+  const alertTier = classifyQuotaAlertTier({
+    utilizationPpm: pool.utilizationPpm,
+    officialRemainingPpm: pool.officialRemainingPpm,
+    hardLocked: false,
+    promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop,
+  });
+
+  // Active peer heavy leases (strictly excluding user's own other devices, `B-27`)
+  const activePeerHeavyLeases = state.peerActiveLeases.filter(
+    (l) =>
+      !l.isOwnOtherDevice &&
+      l.expiresAtMs > nowMs &&
+      (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal") &&
+      (l.bucketId === pool.fiveHourBucketId ||
+        l.bucketId === pool.weeklyBucketId ||
+        isScheduleTool),
+  );
+
+  // Strictly alert/confirm only — NEVER set `overwrite.model`!
+  // `N-02` Upgrade to `"force_ask"` (bypasses Always Allow cache!) when:
+  //   - Pool is L5 Critical (>=95% used) OR effective remaining <= 15%
+  //   - A peer holds an active heavy_swarm / heavy_goal lease (`!isOwnOtherDevice`)
+  //   - `fanOutCount >= 4` while effective remaining < 50%
+  //   - `schedule` tool while effective remaining < 50%
+  const isL5OrCriticalRemaining =
+    alertTier.tier === "L5_CRITICAL" || pool.effectiveRemainingPpm <= 150_000;
+  const hasPeerHeavyLease = activePeerHeavyLeases.length > 0;
+  const isLargeFanOutUnderHalf = fanOutCount >= 4 && pool.effectiveRemainingPpm < 500_000;
+  const isScheduleUnderHalf = isScheduleTool && pool.effectiveRemainingPpm < 500_000;
+
+  const remPct = (pool.effectiveRemainingPpm / 10_000).toFixed(0);
+  const tierLabel = formatQuotaTierLabel(alertTier.tier, locale);
+
   if (
-    effectiveRemainingPpm < 250_000 &&
-    (fanOutCount >= 2 || effectiveRemainingPpm < 120_000)
+    isL5OrCriticalRemaining ||
+    hasPeerHeavyLease ||
+    isLargeFanOutUnderHalf ||
+    isScheduleUnderHalf
   ) {
-    const remPct = (effectiveRemainingPpm / 10_000).toFixed(0);
+    const reasonsZh: string[] = [];
+    const reasonsEn: string[] = [];
+    if (isL5OrCriticalRemaining) {
+      reasonsZh.push(`水位处于「${tierLabel}」（仅剩 ${remPct}%）`);
+      reasonsEn.push(`pool is at ${tierLabel} (${remPct}% left)`);
+    }
+    if (hasPeerHeavyLease) {
+      reasonsZh.push("其他家庭成员正持有重型租约（并发易撞 429 限流）");
+      reasonsEn.push("another family member holds an active heavy lease (429 collision risk)");
+    }
+    if (isLargeFanOutUnderHalf) {
+      reasonsZh.push(`本次将并发派生 ${fanOutCount} 个子代理且余量不足 50%（当前 ${remPct}%）`);
+      reasonsEn.push(`high fan-out (${fanOutCount} workers) while pool is below 50% (${remPct}% left)`);
+    }
+    if (isScheduleUnderHalf) {
+      reasonsZh.push(`无人值守定时任务（schedule）可能持续抽干不足 50% 的共享池（当前 ${remPct}%）`);
+      reasonsEn.push(`unattended schedule task risks draining shared pool below 50% (${remPct}% left)`);
+    }
+
+    const badgeEmoji = isL5OrCriticalRemaining
+      ? QUOTA_ALERT_TIERS.L5_CRITICAL.emoji
+      : QUOTA_ALERT_TIERS.L4_WARNING.emoji;
+
+    return {
+      decision: "force_ask",
+      reason:
+        locale === "en"
+          ? `${badgeEmoji} [Antigravity Mandatory Confirmation · ${bindingLabel}] ${reasonsEn.join("; ")} (${resetHint}). This plugin never auto-downgrades your model. Confirm to proceed?`
+          : `${badgeEmoji} [Antigravity 强制二次确认 · ${bindingLabel}] ${reasonsZh.join("；")}（${resetHint}；插件绝不自动降档您的模型）。是否确认继续？`,
+    };
+  }
+
+  // Standard confirmation (`decision: "ask"`) for moderate fan-out (2–3 workers) when budget is 16%–24%
+  if (pool.effectiveRemainingPpm < 250_000 && fanOutCount >= 2) {
     const estLow = Math.min(90, Math.max(4, fanOutCount * 4));
     const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
     return {
       decision: "ask",
       reason:
         locale === "en"
-          ? `🟠 [Antigravity Quota Alert] ${bucketLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%–${estHigh}% quota (this plugin never auto-downgrades your model). Continue?`
-          : `🟠 [Antigravity 用量警醒] 当前家庭 ${bucketLabel} 可用限额仅剩 ${remPct}%（${resetHint}），本次操作将并发派生 ${fanOutCount} 个子代理，预计消耗约 ${estLow}%~${estHigh}% 配额（插件绝不自动降档您的模型）。是否确认继续？`,
+          ? `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} [Antigravity Quota ${tierLabel}] ${bindingLabel} has only ${remPct}% remaining (${resetHint}). Spawning ${fanOutCount} worker(s) is estimated to use ~${estLow}%–${estHigh}% quota (this plugin never auto-downgrades your model). Continue?`
+          : `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} [Antigravity 用量${tierLabel}] 当前家庭 ${bindingLabel} 可用限额仅剩 ${remPct}%（${resetHint}），本次操作将并发派生 ${fanOutCount} 个子代理，预计消耗约 ${estLow}%~${estHigh}% 配额（插件绝不自动降档您的模型）。是否确认继续？`,
     };
   }
 
   return { decision: "allow" };
+}
+
+/**
+ * `PostToolUse` (`swarm|invoke_subagent|run_workflow`) drives the real 180s collision lease `acquire` loop (`B-09`).
+ * Strictly non-blocking (`detached: true` background sync) and always returns `{}`.
+ */
+function handlePostToolUse(params: {
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
+  nowMs: number;
+  env: NodeJS.ProcessEnv;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
+}): HookProtoJsonOutput {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (!state || state.mode !== "authorized_family") {
+    return {};
+  }
+
+  // Tool failed -> do NOT acquire a lease!
+  if (typeof input.error === "string" && input.error.trim().length > 0) {
+    return {};
+  }
+
+  const toolName = input.toolCall?.name;
+  if (
+    toolName !== "swarm" &&
+    toolName !== "invoke_subagent" &&
+    toolName !== "run_workflow"
+  ) {
+    return {};
+  }
+
+  const args =
+    input.toolCall?.args &&
+    typeof input.toolCall.args === "object" &&
+    !Array.isArray(input.toolCall.args)
+      ? input.toolCall.args
+      : {};
+
+  const convId = input.conversationId ?? "";
+  const existing = readLocalActiveLease(pluginDataDir, nowMs);
+
+  if (toolName === "swarm") {
+    const action = typeof args.action === "string" ? args.action : "";
+    if (action === "kill") {
+      // Keep active lease until `Stop` (`fullyIdle: true`), only decrement local worker count
+      if (existing && (!convId || existing.conversationId === convId)) {
+        writeLocalActiveLease(pluginDataDir, {
+          ...existing,
+          activeWorkers: Math.max(0, existing.activeWorkers - 1),
+        });
+      }
+      return {};
+    }
+    if (action !== "add") {
+      return {};
+    }
+  }
+
+  const requestedModel =
+    typeof args.model === "string" && args.model.trim().length > 0
+      ? args.model.trim()
+      : input.modelName ?? null;
+  const bucketId = defaultFiveHourBucketForGroup(classifyModelBucketGroup(requestedModel));
+
+  let addedWorkers = 1;
+  if (toolName === "swarm") {
+    if (Array.isArray(args.tasks) && args.tasks.length > 0) {
+      addedWorkers = args.tasks.length;
+    } else if (typeof args.n === "number" && Number.isFinite(args.n) && args.n > 1) {
+      addedWorkers = Math.floor(args.n);
+    }
+  }
+
+  const leaseId =
+    existing && existing.conversationId === convId ? existing.leaseId : randomUUID();
+  const nextLease: LocalActiveLeaseState = {
+    leaseId,
+    conversationId: convId,
+    bucketId,
+    workloadKind: "heavy_swarm",
+    acquiredAtMs: existing && existing.conversationId === convId ? existing.acquiredAtMs : nowMs,
+    lastRenewedAtMs: nowMs,
+    activeWorkers:
+      (existing && existing.conversationId === convId ? existing.activeWorkers : 0) + addedWorkers,
+  };
+  writeLocalActiveLease(pluginDataDir, nextLease);
+
+  spawnDetachedSyncWorker(
+    {
+      transcriptPath: input.transcriptPath ?? "",
+      conversationId: convId,
+      pluginDataDir,
+      pluginRootDir,
+      reason: "post_tool_use_lease",
+      mode: "sync",
+      leaseOp: "acquire",
+      workload: "heavy_swarm",
+      leaseId,
+      bucketId,
+    },
+    env,
+    onSpawnDetached,
+  );
+
+  return {};
 }
 
 function handlePostInvocation(params: {
@@ -997,8 +1866,33 @@ function handlePostInvocation(params: {
     return {};
   }
 
-  // Non-blocking background incremental telemetry refresh if > 30s stale
-  if (nowMs - state.updatedAtMs > POST_INVOCATION_REFRESH_STALE_MS) {
+  // `B-09`: Renew active heavy lease every ~50s on long multi-step turns; otherwise refresh if >30s stale
+  const activeLease =
+    state.mode === "authorized_family" ? readLocalActiveLease(pluginDataDir, nowMs) : null;
+  const quotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+
+  if (activeLease && nowMs - activeLease.lastRenewedAtMs >= LEASE_RENEW_INTERVAL_MS) {
+    writeLocalActiveLease(pluginDataDir, {
+      ...activeLease,
+      lastRenewedAtMs: nowMs,
+    });
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? activeLease.conversationId,
+        pluginDataDir,
+        pluginRootDir,
+        reason: "post_invocation_lease_renew",
+        mode: "sync",
+        leaseOp: "renew",
+        workload: activeLease.workloadKind,
+        leaseId: activeLease.leaseId,
+        bucketId: activeLease.bucketId,
+      },
+      env,
+      onSpawnDetached,
+    );
+  } else if (nowMs - quotaTs > POST_INVOCATION_REFRESH_STALE_MS) {
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
@@ -1006,6 +1900,8 @@ function handlePostInvocation(params: {
         pluginDataDir,
         pluginRootDir,
         reason: "post_invocation",
+        mode: "sync",
+        leaseOp: "none",
       },
       env,
       onSpawnDetached,
@@ -1017,10 +1913,6 @@ function handlePostInvocation(params: {
       ? Math.max(0, Math.floor(input.invocationNum))
       : 0;
 
-  if (invocationNum < RUNAWAY_LOOP_MIN_INVOCATIONS) {
-    return {};
-  }
-
   const decision = evaluateTurnGuardrail({
     state,
     invocationNum,
@@ -1028,14 +1920,23 @@ function handlePostInvocation(params: {
     nowMs,
   });
 
-  if (
-    decision.action === "block_terminate" &&
-    (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" ||
-      decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")
-  ) {
+  if (decision.action !== "block_terminate") {
+    return {};
+  }
+
+  // `B-14c`: `ZERO_CREDIT_BURN_HARD_LOCK` and `RESTRICTED_ZERO_QUOTA_ACCOUNT` terminate on ANY `invocationNum >= 0`!
+  // Normal runaway loop fuse only fires at `invocationNum >= 10` (preserving mid-turn grace for soft personal budgets).
+  const shouldTerminate =
+    IMMEDIATE_HARD_BLOCK_REASONS.has(decision.reasonCode) ||
+    (invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS &&
+      decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE");
+
+  if (shouldTerminate) {
     const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
-    const bucketLabel = formatBucketTitle(decision.targetBucketId, locale, "full");
+    const bucketId = decision.bindingBucketId || decision.targetBucketId;
+    const bucketLabel = formatBucketTitle(bucketId, locale, "full");
     const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
+    const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;
     return {
       injectSteps: [
         {
@@ -1043,8 +1944,8 @@ function handlePostInvocation(params: {
             userMessage: decision.userMessage
               ? `${decision.userMessage}${decision.resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}`
               : locale === "en"
-                ? `🟣 [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.`
-                : `🟣 [长循环硬缓冲保险丝触发] 当前无人值守循环已穿透 ${bucketLabel} 安全上限（${resetHint}），已自动安全停机。`,
+                ? `${lockedEmoji} [Runaway Loop Hard Fuse Triggered] Unattended loop exceeded the safety limit for ${bucketLabel} (${resetHint}) and was stopped safely.`
+                : `${lockedEmoji} [长循环硬缓冲保险丝触发] 当前无人值守循环已穿透 ${bucketLabel} 安全上限（${resetHint}），已自动安全停机。`,
           },
         },
       ],
@@ -1060,12 +1961,17 @@ function handleStop(params: {
   state: QuotaStateSnapshot | null;
   pluginDataDir: string;
   pluginRootDir: string;
+  nowMs: number;
   env: NodeJS.ProcessEnv;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, pluginDataDir, pluginRootDir, env, onSpawnDetached } = params;
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
 
   if (input.fullyIdle === true && state?.mode !== "personal_bypass") {
+    const activeLease = readLocalActiveLease(pluginDataDir, nowMs, true);
+    if (activeLease) {
+      clearLocalActiveLease(pluginDataDir);
+    }
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",
@@ -1073,6 +1979,10 @@ function handleStop(params: {
         pluginDataDir,
         pluginRootDir,
         reason: "stop_idle",
+        mode: "sync",
+        leaseOp: "release",
+        ...(activeLease?.leaseId ? { leaseId: activeLease.leaseId } : {}),
+        ...(activeLease?.bucketId ? { bucketId: activeLease.bucketId } : {}),
       },
       env,
       onSpawnDetached,
@@ -1084,8 +1994,8 @@ function handleStop(params: {
 }
 
 /**
- * Pure programmatic entry point for executing any of the 5 lifecycle hook events
- * with an internal `120ms` fail-open deadline. Never throws.
+ * Pure programmatic entry point for executing any of the 6 lifecycle hook events
+ * with an internal `280ms` fail-open deadline. Never throws.
  */
 export async function executeHookEvent(
   options: ExecuteHookOptions,
@@ -1112,6 +2022,8 @@ export async function executeHookEvent(
     const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
     const eventName = (options.eventName || options.input.hookEventName || "").trim();
 
+    recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs);
+
     switch (eventName) {
       case "SessionStart":
         return handleSessionStart({
@@ -1127,13 +2039,27 @@ export async function executeHookEvent(
         return handlePreInvocation({
           input: options.input,
           state,
+          pluginDataDir,
+          pluginRootDir,
           nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached,
         });
       case "PreToolUse":
         return handlePreToolUse({
           input: options.input,
           state,
           nowMs,
+        });
+      case "PostToolUse":
+        return handlePostToolUse({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached,
         });
       case "PostInvocation":
         return handlePostInvocation({
@@ -1151,6 +2077,7 @@ export async function executeHookEvent(
           state,
           pluginDataDir,
           pluginRootDir,
+          nowMs,
           env,
           onSpawnDetached: options.onSpawnDetached,
         });
@@ -1230,7 +2157,7 @@ async function runCliMain(): Promise<void> {
   process.on("uncaughtException", () => finishAndExitZero());
   process.on("unhandledRejection", () => finishAndExitZero());
 
-  // Hard 120ms process-level safety timer (`<150ms` total budget guarantee)
+  // Hard 280ms process-level safety timer (well under hooks.json 5s timeout, resistant to Windows Defender scans)
   const hardDeadline = setTimeout(() => {
     finishAndExitZero();
   }, HOOK_INTERNAL_TIMEOUT_MS);

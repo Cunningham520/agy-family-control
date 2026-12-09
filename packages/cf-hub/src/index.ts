@@ -4,33 +4,63 @@ import {
   computeAccessLoginHashHex,
 } from "./access-jwt.ts";
 import {
+  type EnrolledDeviceRecord,
   importEd25519SpkiPublicKey,
   verifyAgentEd25519Request,
 } from "./auth-ed25519.ts";
 import {
+  adminDecideGrant,
+  bindDeviceToAccount,
   castMajorityGrantVote,
   claimWebMemberSessionWithPin,
   consumeEnrollmentCodeAndRegisterDevice,
+  countOtherActiveAuthorizedAdmins,
   createChatRoomInD1,
+  createFamilyWebhook,
   createMajorityGrant,
+  deleteFamilyWebhook,
+  dispatchZeroPiiWebhooks,
   eraseDeviceFromD1,
+  getDeviceBoundAccounts,
+  getFamilyLedgerBlobs,
   getFamilyV2Keys,
+  getFamilyVotingSettings,
+  getPriceCatalogForFamily,
   insertChatMessageAndPrune,
-  issueOneTimeEnrollmentCode,
+  issueOneTimeEnrollmentCodes,
   issueWebHandoffToken,
   listChatMessagesInD1,
   listChatRoomsForAccount,
+  listEnrollmentCodes,
+  listFamilyKeyVersions,
+  listFamilyWebhooks,
   listGrantsWithVotes,
   lookupEnrolledDevice,
+  patchFamilyMember,
+  queryAdminAuditEvents,
   queryDashboardEventsPage,
   queryDashboardMembers,
   queryDashboardSummary,
   queryDashboardTrends30d,
   queryOwnerSealedModels,
+  recordAdminAuditEvent,
   redeemWebHandoffToken,
+  removeFamilyMember,
+  revokeEnrollmentCode,
+  revokeFamilySessions,
+  revokeWebSessionByToken,
+  rotateFamilyV2Keys,
+  setMemberEcdhPublicKey,
   setMemberPinHash,
+  transferFamilyOwner,
+  unbindDeviceFromAccount,
   updateChatRoomMemberInD1,
+  updateFamilyLedgerBlobs,
+  updateFamilyVotingSettings,
+  updateFamilyWebhook,
   upsertFamilyV2Keys,
+  upsertPriceCatalogEntries,
+  withdrawMajorityGrant,
 } from "./d1-storage.ts";
 import {
   FamilyHubDO,
@@ -38,6 +68,7 @@ import {
   type InternalEraseDeviceRequest,
   type InternalPolicyNotifyRequest,
   type InternalPulseEnvelope,
+  type InternalSlotQueueRequest,
 } from "./family-hub-do.ts";
 import {
   AgentChatMessageCreateSchema,
@@ -45,23 +76,40 @@ import {
   AgentEnrollRequestSchema,
   AgentGrantRequestSchema,
   AgentGrantVoteRequestSchema,
+  AgentGrantWithdrawRequestSchema,
+  AgentIdentityProbeRequestSchema,
   AgentWebHandoffRequestSchema,
+  CLOCK_SKEW_MAX_MS,
   DashboardBootstrapRequestSchema,
   DashboardChatMessageCreateSchema,
   DashboardChatRoomCreateSchema,
   DashboardChatRoomMembersUpdateSchema,
   DashboardDeviceActionSchema,
+  DashboardEnrollCodeCreateSchema,
+  DashboardFamilyLedgerUpdateSchema,
   DashboardGrantActionSchema,
   DashboardHandoffRedeemSchema,
+  DashboardKeysRotateSchema,
+  DashboardMemberEcdhKeySchema,
+  DashboardMemberPatchSchema,
   DashboardMemberPinSetSchema,
   DashboardMemberUpsertSchema,
+  DashboardOwnerTransferSchema,
   DashboardPoliciesUpsertSchema,
+  DashboardPriceCatalogUpdateSchema,
   DashboardSeatClaimSchema,
+  DashboardSessionsRevokeSchema,
   DashboardV2KeysSetupSchema,
+  DashboardVotingSettingsSchema,
+  DashboardWebhookCreateSchema,
+  DashboardWebhookRenewalNotifySchema,
+  DashboardWebhookUpdateSchema,
   type Env,
   MAX_AGENT_BODY_BYTES,
   MAX_FAMILY_SEATS,
+  SlotQueueActionSchema,
   SyncPulseRequestSchema,
+  type ZeroPiiWebhookEvent,
   base64OrUrlToBytes,
   findForbiddenWireKey,
   getNowMs,
@@ -74,7 +122,97 @@ export { FamilyHubDO };
 const DASHBOARD_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
 
-function buildDashboardSecurityHeaders(contentType: string): Headers {
+// Isolate-local fallback token-bucket rate limiter when Cloudflare `RateLimit` binding is absent.
+// Scoped via WeakMap<D1Database, ...> so separate unit-test harnesses never cross-contaminate!
+const fallbackRateLimitBuckets = new WeakMap<
+  object,
+  Map<string, { count: number; resetAtMs: number }>
+>();
+
+function checkFallbackRateLimit(
+  env: Env,
+  key: string,
+  limit: number,
+  windowMs: number,
+  nowMs: number,
+): boolean {
+  const scopeKey = env.DB as unknown as object;
+  let buckets = fallbackRateLimitBuckets.get(scopeKey);
+  if (!buckets) {
+    buckets = new Map();
+    fallbackRateLimitBuckets.set(scopeKey, buckets);
+  }
+  const entry = buckets.get(key);
+  if (!entry || entry.resetAtMs <= nowMs) {
+    buckets.set(key, { count: 1, resetAtMs: nowMs + windowMs });
+    return true;
+  }
+  if (entry.count >= limit) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+async function checkRateLimitWithKey(
+  limiter: RateLimit | undefined,
+  key: string,
+  env: Env,
+  fallbackLimit: number,
+  fallbackWindowMs: number,
+  nowMs: number,
+): Promise<boolean> {
+  if (limiter) {
+    const outcome = await limiter.limit({ key });
+    return outcome.success;
+  }
+  return checkFallbackRateLimit(env, key, fallbackLimit, fallbackWindowMs, nowMs);
+}
+
+async function checkEphemeralIpRateLimit(
+  limiter: RateLimit | undefined,
+  request: Request,
+  env: Env,
+  scopePrefix: string,
+  fallbackLimit: number,
+  nowMs: number,
+): Promise<boolean> {
+  const transientIp = request.headers.get("CF-Connecting-IP") ?? "";
+  const rlSecret =
+    env.EPHEMERAL_RL_SECRET || env.SERVER_ACCESS_PEPPER || "ephemeral-rl";
+  const key = transientIp
+    ? `${scopePrefix}:${await hmacSha256Hex(rlSecret, transientIp)}`
+    : `${scopePrefix}:default`;
+  return await checkRateLimitWithKey(
+    limiter,
+    key,
+    env,
+    fallbackLimit,
+    60_000,
+    nowMs,
+  );
+}
+
+async function checkAuthenticatedDeviceRateLimit(
+  env: Env,
+  deviceId: string,
+  nowMs: number,
+): Promise<boolean> {
+  // B-04: Key strictly by `dev:<deviceId>` when authenticated so home NAT peers never collide!
+  return await checkRateLimitWithKey(
+    env.AGENT_RATE_LIMITER,
+    `dev:${deviceId}`,
+    env,
+    120,
+    60_000,
+    nowMs,
+  );
+}
+
+function buildDashboardSecurityHeaders(
+  contentType: string,
+  extraHeaders?: Record<string, string>,
+): Headers {
   const headers = new Headers();
   headers.set("Content-Type", contentType);
   headers.set("Content-Security-Policy", DASHBOARD_CSP);
@@ -90,6 +228,11 @@ function buildDashboardSecurityHeaders(contentType: string): Headers {
     "max-age=63072000; includeSubDomains; preload",
   );
   headers.set("Cache-Control", "no-store");
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers.set(k, v);
+    }
+  }
   return headers;
 }
 
@@ -104,10 +247,14 @@ function buildAgentHeaders(): Headers {
 function dashboardJson(
   payload: unknown,
   status = 200,
+  extraHeaders?: Record<string, string>,
 ): Response {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: buildDashboardSecurityHeaders("application/json; charset=utf-8"),
+    headers: buildDashboardSecurityHeaders(
+      "application/json; charset=utf-8",
+      extraHeaders,
+    ),
   });
 }
 
@@ -124,10 +271,6 @@ function extractNormalizedHostname(request: Request): string {
   return hostSource.replace(/:\d+$/, "").toLowerCase();
 }
 
-/**
- * Reads request body enforcing a hard `<= maxBytes` cap against both
- * `Content-Length` headers and chunked streams.
- */
 async function readBoundedBodyBytes(
   request: Request,
   maxBytes = MAX_AGENT_BODY_BYTES,
@@ -180,13 +323,9 @@ async function readBoundedBodyBytes(
   return { ok: true, bytes: merged };
 }
 
-function parseStrictJsonBody(bytes: Uint8Array): {
-  ok: true;
-  data: unknown;
-} | {
-  ok: false;
-  error: string;
-} {
+function parseStrictJsonBody(bytes: Uint8Array):
+  | { ok: true; data: unknown }
+  | { ok: false; error: string } {
   if (bytes.byteLength === 0) {
     return { ok: true, data: {} };
   }
@@ -204,27 +343,31 @@ function parseStrictJsonBody(bytes: Uint8Array): {
   return { ok: true, data: parsed };
 }
 
-async function checkEphemeralRateLimit(
-  limiter: RateLimit | undefined,
-  request: Request,
-  env: Env,
-  fallbackKey: string,
-): Promise<boolean> {
-  if (!limiter) return true;
-  // Blind CF-Connecting-IP in volatile RAM with EPHEMERAL_RL_SECRET — never logged or persisted!
-  const transientIp = request.headers.get("CF-Connecting-IP") ?? "";
-  const rlSecret =
-    env.EPHEMERAL_RL_SECRET || env.SERVER_ACCESS_PEPPER || "ephemeral-rl";
-  const key = transientIp
-    ? await hmacSha256Hex(rlSecret, transientIp)
-    : fallbackKey;
-  const outcome = await limiter.limit({ key });
-  return outcome.success;
-}
-
 function getFamilyHubStub(env: Env, familyId: string): DurableObjectStub {
   const doId = env.FAMILY_HUB.idFromName(familyId);
   return env.FAMILY_HUB.get(doId);
+}
+
+async function enforceAgentNonce(
+  env: Env,
+  familyId: string,
+  deviceId: string,
+  nonce: string,
+): Promise<Response | null> {
+  const stub = getFamilyHubStub(env, familyId);
+  const nonceResp = await stub.fetch("https://do.internal/internal/check-nonce", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ familyId, deviceId, nonce }),
+  });
+  if (!nonceResp.ok) {
+    const errBody = await nonceResp.text();
+    return new Response(errBody, {
+      status: nonceResp.status,
+      headers: buildAgentHeaders(),
+    });
+  }
+  return null;
 }
 
 async function notifyDoPolicyUpdated(
@@ -251,6 +394,156 @@ async function broadcastDoEvent(
   });
 }
 
+async function fetchOnlineMembersFromDo(
+  env: Env,
+  familyId: string,
+): Promise<string[]> {
+  try {
+    const stub = getFamilyHubStub(env, familyId);
+    const resp = await stub.fetch("https://do.internal/internal/online-members", {
+      method: "GET",
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as { onlineAccountBlindIds?: string[] };
+    return data.onlineAccountBlindIds ?? [];
+  } catch {
+    return [];
+  }
+}
+
+async function dispatchWebhookWithContext(
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  event: ZeroPiiWebhookEvent,
+): Promise<void> {
+  const task = dispatchZeroPiiWebhooks(env, event).catch(() => {});
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  } else if (env.__TEST_WEBHOOK_FETCHER) {
+    await task;
+  } else {
+    void task;
+  }
+}
+
+/**
+ * `B-01` Device <-> Account Principal Binding enforcement helper.
+ *
+ * - On 0003-migrated DBs (`device.bound_account_blind_id !== undefined`):
+ *   - If device already has bound account(s), enforces `boundAccounts.includes(candidate)`.
+ *   - If device is legacy-unbound (`boundAccounts.length === 0`) and `allowLazyBind` is true
+ *     (first `pulse` or `identity-probe`), lazily binds the device to `candidate` when it
+ *     exists in `family_accounts`.
+ *   - Unmatched non-family accounts on `pulse`/`identity-probe` (`allowUnmatchedFamilyAccount: true`)
+ *     return `matchedFamilyAccount: false` (zero-leakage personal account detection).
+ */
+async function checkDevicePrincipalBinding(
+  db: D1Database,
+  device: EnrolledDeviceRecord,
+  candidateAccountBlindId: string,
+  opts: {
+    allowLazyBind: boolean;
+    allowUnmatchedFamilyAccount: boolean;
+    nowMs: number;
+  },
+): Promise<
+  | {
+      ok: true;
+      matchedFamilyAccount: boolean;
+      role: "admin" | "member" | null;
+      accessPolicy: "authorized" | "restricted" | null;
+      boundAccounts: string[];
+    }
+  | { ok: false; status: 403; errorCode: string }
+> {
+  const candidate = candidateAccountBlindId.trim().toLowerCase();
+  const hasV3BindingSchema = device.bound_account_blind_id !== undefined;
+  const boundAccounts = hasV3BindingSchema
+    ? await getDeviceBoundAccounts(
+        db,
+        device.device_id,
+        device.bound_account_blind_id,
+      )
+    : [];
+
+  let memberRow: {
+    account_blind_id: string;
+    role: "admin" | "member";
+    access_policy: "authorized" | "restricted";
+    status?: "active" | "paused" | "expired";
+    expires_at_ms?: number | null;
+  } | null = null;
+
+  try {
+    memberRow = await db
+      .prepare(
+        `SELECT account_blind_id, role, access_policy, status, expires_at_ms
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(device.family_id, candidate)
+      .first();
+  } catch {
+    memberRow = await db
+      .prepare(
+        `SELECT account_blind_id, role, access_policy
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(device.family_id, candidate)
+      .first();
+  }
+
+  if (!memberRow) {
+    if (opts.allowUnmatchedFamilyAccount) {
+      return {
+        ok: true,
+        matchedFamilyAccount: false,
+        role: null,
+        accessPolicy: null,
+        boundAccounts,
+      };
+    }
+    if (hasV3BindingSchema && boundAccounts.length > 0 && !boundAccounts.includes(candidate)) {
+      return { ok: false, status: 403, errorCode: "device_account_mismatch" };
+    }
+    return { ok: false, status: 403, errorCode: "account_not_in_family" };
+  }
+
+  if (hasV3BindingSchema) {
+    if (boundAccounts.length === 0) {
+      if (opts.allowLazyBind) {
+        await bindDeviceToAccount(db, {
+          familyId: device.family_id,
+          deviceId: device.device_id,
+          accountBlindId: candidate,
+          nowMs: opts.nowMs,
+        });
+        boundAccounts.push(candidate);
+      } else {
+        return { ok: false, status: 403, errorCode: "device_account_mismatch" };
+      }
+    } else if (!boundAccounts.includes(candidate)) {
+      return { ok: false, status: 403, errorCode: "device_account_mismatch" };
+    }
+  }
+
+  const isActive =
+    (memberRow.status ?? "active") === "active" &&
+    (memberRow.expires_at_ms == null || memberRow.expires_at_ms > opts.nowMs);
+  const effectiveAccessPolicy: "authorized" | "restricted" = isActive
+    ? memberRow.access_policy
+    : "restricted";
+
+  return {
+    ok: true,
+    matchedFamilyAccount: true,
+    role: memberRow.role,
+    accessPolicy: effectiveAccessPolicy,
+    boundAccounts,
+  };
+}
+
 // ============================================================================
 // Subdomain 1: `AGENT_API_HOST` Handler (Ed25519 Asymmetric Auth · Zero Browser)
 // ============================================================================
@@ -259,6 +552,7 @@ async function handleAgentApiHost(
   request: Request,
   url: URL,
   env: Env,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   const nowMs = getNowMs(env);
 
@@ -270,17 +564,18 @@ async function handleAgentApiHost(
     );
   }
 
-  // Strictly expose ONLY the 4 agent routes; everything else (including /api/v1/dashboard/*) -> 404!
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
-  // 1. One-time 15-minute enrollment: `POST /api/v1/agent/enroll`
+  // 1. One-time enrollment: `POST /api/v1/agent/enroll` (IP rate-limited)
   if (method === "POST" && path === "/api/v1/agent/enroll") {
-    const allowed = await checkEphemeralRateLimit(
+    const allowed = await checkEphemeralIpRateLimit(
       env.ENROLL_RATE_LIMITER,
       request,
       env,
-      "enroll-global",
+      "enroll",
+      10,
+      nowMs,
     );
     if (!allowed) {
       return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
@@ -307,7 +602,6 @@ async function handleAgentApiHost(
       );
     }
 
-    // Verify SPKI public key is valid Ed25519 BEFORE consuming one-time enrollment code
     const importedKey = await importEd25519SpkiPublicKey(
       validated.data.publicKeySpkiB64,
     );
@@ -335,13 +629,108 @@ async function handleAgentApiHost(
         enrolled: true,
         familyId: enrollRes.familyId,
         deviceId: validated.data.deviceId,
+        ...(enrollRes.boundAccountBlindId
+          ? { boundAccountBlindId: enrollRes.boundAccountBlindId }
+          : {}),
         serverTimeMs: nowMs,
       },
       200,
     );
   }
 
-  // 2. Stateless baseline sync pulse: `POST /api/v1/sync/pulse`
+  // 2. Zero-telemetry identity probe: `POST /api/v1/agent/identity-probe` (`B-08`, `B-18`)
+  if (method === "POST" && path === "/api/v1/agent/identity-probe") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentIdentityProbeRequestSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson(
+        { error: "invalid_identity_probe_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (
+      validated.data.familyId &&
+      validated.data.familyId.trim().toLowerCase() !==
+        auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.accountBlindId,
+      {
+        allowLazyBind: true,
+        allowUnmatchedFamilyAccount: true,
+        nowMs,
+      },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+    if (!binding.matchedFamilyAccount) {
+      return agentJson({
+        ok: true,
+        accountMatched: false,
+        serverTimeMs: nowMs,
+      });
+    }
+    if (validated.data.memberEcdhPublicJwk) {
+      await setMemberEcdhPublicKey(env.DB, {
+        familyId: auth.device.family_id,
+        accountBlindId: validated.data.accountBlindId,
+        memberEcdhPublicJwk: validated.data.memberEcdhPublicJwk,
+        nowMs,
+      });
+    }
+    return agentJson({
+      ok: true,
+      accountMatched: true,
+      accessPolicy: binding.accessPolicy,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 3. Stateless baseline sync pulse: `POST /api/v1/sync/pulse`
   if (method === "POST" && path === "/api/v1/sync/pulse") {
     const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
     if (!bodyRead.ok) {
@@ -364,13 +753,13 @@ async function handleAgentApiHost(
       );
     }
 
-    const allowed = await checkEphemeralRateLimit(
-      env.AGENT_RATE_LIMITER,
-      request,
-      env,
-      `dev:${auth.device.device_id}`,
-    );
-    if (!allowed) {
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
       return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
     }
 
@@ -397,6 +786,52 @@ async function handleAgentApiHost(
       );
     }
 
+    // B-01: Verify device <-> account binding (lazily binds first family account;
+    // unmatched personal accounts pass through to return `{ accountMatched: false }`)
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.activeAccountBlindId,
+      {
+        allowLazyBind: true,
+        allowUnmatchedFamilyAccount: true,
+        nowMs,
+      },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+
+    // B-01: Verify EVERY event in `eventsBatch` & `rollupBreakdowns` matches bound account(s)
+    if (binding.matchedFamilyAccount) {
+      const hasV3 = auth.device.bound_account_blind_id !== undefined;
+      for (const ev of validated.data.eventsBatch) {
+        if (
+          ev.accountBlindId !== validated.data.activeAccountBlindId ||
+          (hasV3 && !binding.boundAccounts.includes(ev.accountBlindId))
+        ) {
+          return agentJson(
+            { error: "device_account_mismatch", serverTimeMs: nowMs },
+            403,
+          );
+        }
+      }
+      for (const rb of validated.data.rollupBreakdowns ?? []) {
+        if (
+          rb.accountBlindId !== validated.data.activeAccountBlindId ||
+          (hasV3 && !binding.boundAccounts.includes(rb.accountBlindId))
+        ) {
+          return agentJson(
+            { error: "device_account_mismatch", serverTimeMs: nowMs },
+            403,
+          );
+        }
+      }
+    }
+
     const envelope: InternalPulseEnvelope = {
       familyId: auth.device.family_id,
       deviceId: auth.device.device_id,
@@ -419,7 +854,7 @@ async function handleAgentApiHost(
     });
   }
 
-  // 3. On-demand hibernated WebSocket: `GET /api/v1/sync/ws`
+  // 4. On-demand hibernated WebSocket: `GET /api/v1/sync/ws`
   if (method === "GET" && path === "/api/v1/sync/ws") {
     const upgrade = request.headers.get("Upgrade")?.toLowerCase();
     if (upgrade !== "websocket") {
@@ -443,6 +878,58 @@ async function handleAgentApiHost(
       );
     }
 
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+
+    const hasV3 = auth.device.bound_account_blind_id !== undefined;
+    const boundAccounts = hasV3
+      ? await getDeviceBoundAccounts(
+          env.DB,
+          auth.device.device_id,
+          auth.device.bound_account_blind_id,
+        )
+      : [];
+
+    const queryAccount = (url.searchParams.get("accountBlindId") ?? "")
+      .trim()
+      .toLowerCase();
+    const requestedAcct =
+      auth.requestedAccountBlindId ||
+      (/^[0-9a-f]{64}$/.test(queryAccount) ? queryAccount : "") ||
+      (boundAccounts[0] ?? "");
+
+    let wsAccountBlindId = "";
+    let wsAccessPolicy: "authorized" | "restricted" = "authorized";
+
+    if (requestedAcct) {
+      if (hasV3 && boundAccounts.length > 0 && !boundAccounts.includes(requestedAcct)) {
+        return agentJson(
+          { error: "device_account_mismatch", serverTimeMs: nowMs },
+          403,
+        );
+      }
+      const acctRow = await env.DB.prepare(
+        `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+      )
+        .bind(auth.device.family_id, requestedAcct)
+        .first<{ access_policy: "authorized" | "restricted" }>();
+      if (acctRow) {
+        wsAccountBlindId = requestedAcct;
+        wsAccessPolicy = acctRow.access_policy;
+      } else if (hasV3) {
+        wsAccessPolicy = "restricted";
+      }
+    } else if (hasV3) {
+      wsAccessPolicy = "restricted";
+    }
+
     const stub = getFamilyHubStub(env, auth.device.family_id);
     return await stub.fetch("https://do.internal/internal/ws", {
       method: "GET",
@@ -451,6 +938,8 @@ async function handleAgentApiHost(
         "X-Internal-Family-Id": auth.device.family_id,
         "X-Internal-Device-Id": auth.device.device_id,
         "X-Internal-Nonce": auth.nonce,
+        "X-Internal-Account-Blind-Id": wsAccountBlindId,
+        "X-Internal-Access-Policy": wsAccessPolicy,
         ...(auth.requestedWsSubprotocol
           ? { "X-Internal-Ws-Subprotocol": auth.requestedWsSubprotocol }
           : {}),
@@ -458,7 +947,7 @@ async function handleAgentApiHost(
     });
   }
 
-  // 4. Signed temporary quota override request: `POST /api/v1/agent/grant-request`
+  // 5. Signed temporary quota override request: `POST /api/v1/agent/grant-request`
   if (method === "POST" && path === "/api/v1/agent/grant-request") {
     const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
     if (!bodyRead.ok) {
@@ -481,13 +970,13 @@ async function handleAgentApiHost(
       );
     }
 
-    const allowed = await checkEphemeralRateLimit(
-      env.AGENT_RATE_LIMITER,
-      request,
-      env,
-      `dev:${auth.device.device_id}`,
-    );
-    if (!allowed) {
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
       return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
     }
 
@@ -514,49 +1003,43 @@ async function handleAgentApiHost(
       );
     }
 
-    // Atomic 120s Nonce anti-replay check via FamilyHubDO `seen_nonces`
-    const stub = getFamilyHubStub(env, auth.device.family_id);
-    const nonceResp = await stub.fetch(
-      "https://do.internal/internal/check-nonce",
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.accountBlindId,
       {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          familyId: auth.device.family_id,
-          deviceId: auth.device.device_id,
-          nonce: auth.nonce,
-        }),
+        allowLazyBind: false,
+        allowUnmatchedFamilyAccount: false,
+        nowMs,
       },
     );
-    if (!nonceResp.ok) {
-      const errBody = await nonceResp.text();
-      return new Response(errBody, {
-        status: nonceResp.status,
-        headers: buildAgentHeaders(),
-      });
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
     }
-
-    // Verify `accountBlindId` is an authorized member of this family
-    const memberRow = await env.DB.prepare(
-      `SELECT account_blind_id, access_policy
-       FROM family_accounts
-       WHERE family_id = ? AND account_blind_id = ?`,
-    )
-      .bind(auth.device.family_id, validated.data.accountBlindId)
-      .first<{
-        account_blind_id: string;
-        access_policy: "authorized" | "restricted";
-      }>();
-
-    if (!memberRow || memberRow.access_policy !== "authorized") {
+    if (binding.accessPolicy !== "authorized") {
       return agentJson(
         { error: "account_not_authorized", serverTimeMs: nowMs },
         403,
       );
     }
 
+    const onlineMembers = await fetchOnlineMembersFromDo(
+      env,
+      auth.device.family_id,
+    );
     const grantId = validated.data.grantId.trim().toLowerCase();
-    const createdGrant = await createMajorityGrant(env.DB, {
+    const createRes = await createMajorityGrant(env.DB, {
       grantId,
       familyId: auth.device.family_id,
       accountBlindId: validated.data.accountBlindId,
@@ -565,16 +1048,61 @@ async function handleAgentApiHost(
       extraPpm: validated.data.requestedExtraPpm,
       e2eeReasonBlob: validated.data.e2eeReasonBlob ?? null,
       nowMs,
+      onlineAccountBlindIds: onlineMembers,
     });
+    if (!createRes.ok) {
+      return agentJson(
+        { error: createRes.errorCode, serverTimeMs: nowMs },
+        createRes.status,
+      );
+    }
 
-    await broadcastDoEvent(env, {
-      familyId: auth.device.family_id,
-      reloadPolicy: true,
-      frame: {
-        type: "GRANT_REQUEST_CREATED",
-        grant: createdGrant,
-      },
-    });
+    const createdGrant = createRes.grant;
+    if (createRes.autoApproved) {
+      await broadcastDoEvent(env, {
+        familyId: auth.device.family_id,
+        reloadPolicy: true,
+        audience: { kind: "authorized_or_admin" },
+        frame: { type: "GRANT_DECIDED", grant: createdGrant },
+      });
+      if (createRes.policyRevision !== null) {
+        await notifyDoPolicyUpdated(env, {
+          familyId: auth.device.family_id,
+          policyRevision: createRes.policyRevision,
+          reason: "grant_decided",
+          grantId,
+          accountBlindId: createdGrant.accountBlindId,
+          bucketId: createdGrant.bucketId,
+          extraPpm: createdGrant.extraPpm,
+        });
+      }
+      await dispatchWebhookWithContext(env, ctx, {
+        eventType: "grant_decided",
+        severity: "info",
+        familyId: auth.device.family_id,
+        bucketId: createdGrant.bucketId,
+        grantStatus: "approved",
+        extraPct: Math.round(createdGrant.extraPpm / 10_000),
+        occurredAtMs: nowMs,
+      });
+    } else {
+      await broadcastDoEvent(env, {
+        familyId: auth.device.family_id,
+        reloadPolicy: true,
+        audience: { kind: "authorized_or_admin" },
+        frame: { type: "GRANT_REQUEST_CREATED", grant: createdGrant },
+      });
+      await dispatchWebhookWithContext(env, ctx, {
+        eventType: "grant_created",
+        severity: "info",
+        familyId: auth.device.family_id,
+        bucketId: createdGrant.bucketId,
+        extraPct: Math.round(createdGrant.extraPpm / 10_000),
+        approveCount: createdGrant.approveCount,
+        requiredApprovals: createdGrant.requiredApprovals,
+        occurredAtMs: nowMs,
+      });
+    }
 
     return agentJson(
       {
@@ -591,7 +1119,7 @@ async function handleAgentApiHost(
     );
   }
 
-  // 4b. Signed democratic majority vote on grant: `POST /api/v1/agent/grant-vote`
+  // 6. Signed democratic majority vote on grant: `POST /api/v1/agent/grant-vote`
   if (method === "POST" && path === "/api/v1/agent/grant-vote") {
     const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
     if (!bodyRead.ok) {
@@ -609,6 +1137,15 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
     const parsedJson = parseStrictJsonBody(bodyRead.bytes);
     if (!parsedJson.ok) {
       return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
@@ -623,21 +1160,29 @@ async function handleAgentApiHost(
     ) {
       return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
     }
-    const stub = getFamilyHubStub(env, auth.device.family_id);
-    const nonceResp = await stub.fetch("https://do.internal/internal/check-nonce", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        familyId: auth.device.family_id,
-        deviceId: auth.device.device_id,
-        nonce: auth.nonce,
-      }),
-    });
-    if (!nonceResp.ok) {
-      return new Response(await nonceResp.text(), {
-        status: nonceResp.status,
-        headers: buildAgentHeaders(),
-      });
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.voterAccountBlindId,
+      {
+        allowLazyBind: false,
+        allowUnmatchedFamilyAccount: false,
+        nowMs,
+      },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
     }
 
     const voteRes = await castMajorityGrantVote(env.DB, {
@@ -658,6 +1203,7 @@ async function handleAgentApiHost(
       await broadcastDoEvent(env, {
         familyId: auth.device.family_id,
         reloadPolicy: true,
+        audience: { kind: "authorized_or_admin" },
         frame: {
           type: "GRANT_DECIDED",
           grant: voteRes.grant,
@@ -674,10 +1220,20 @@ async function handleAgentApiHost(
           extraPpm: voteRes.grant.extraPpm,
         });
       }
+      await dispatchWebhookWithContext(env, ctx, {
+        eventType: "grant_decided",
+        severity: "info",
+        familyId: auth.device.family_id,
+        bucketId: voteRes.grant.bucketId,
+        grantStatus: voteRes.newlyDecided,
+        extraPct: Math.round(voteRes.grant.extraPpm / 10_000),
+        occurredAtMs: nowMs,
+      });
     } else {
       await broadcastDoEvent(env, {
         familyId: auth.device.family_id,
         reloadPolicy: true,
+        audience: { kind: "authorized_or_admin" },
         frame: {
           type: "GRANT_VOTE_UPDATED",
           grant: voteRes.grant,
@@ -697,7 +1253,128 @@ async function handleAgentApiHost(
     });
   }
 
-  // 4c. Authorized member grants list: `GET /api/v1/agent/grants`
+  // 7. Signed requester withdraw grant: `POST /api/v1/agent/grant-withdraw` (`B-23`)
+  if (method === "POST" && path === "/api/v1/agent/grant-withdraw") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentGrantWithdrawRequestSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson(
+        { error: "invalid_grant_withdraw_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (
+      validated.data.familyId &&
+      validated.data.familyId.trim().toLowerCase() !==
+        auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const boundAccounts = await getDeviceBoundAccounts(
+      env.DB,
+      auth.device.device_id,
+      auth.device.bound_account_blind_id,
+    );
+    let allowedIds = boundAccounts;
+    if (validated.data.accountBlindId) {
+      const binding = await checkDevicePrincipalBinding(
+        env.DB,
+        auth.device,
+        validated.data.accountBlindId,
+        { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+      );
+      if (!binding.ok) {
+        return agentJson(
+          { error: binding.errorCode, serverTimeMs: nowMs },
+          binding.status,
+        );
+      }
+      allowedIds = [validated.data.accountBlindId];
+    } else if (
+      auth.device.bound_account_blind_id !== undefined &&
+      allowedIds.length === 0
+    ) {
+      return agentJson(
+        { error: "device_account_mismatch", serverTimeMs: nowMs },
+        403,
+      );
+    }
+
+    const withdrawRes = await withdrawMajorityGrant(env.DB, {
+      familyId: auth.device.family_id,
+      grantId: validated.data.grantId,
+      allowedAccountBlindIds: allowedIds,
+      isAdmin: false,
+      nowMs,
+    });
+    if (!withdrawRes.ok) {
+      return agentJson(
+        { error: withdrawRes.errorCode, serverTimeMs: nowMs },
+        withdrawRes.status,
+      );
+    }
+
+    await broadcastDoEvent(env, {
+      familyId: auth.device.family_id,
+      reloadPolicy: true,
+      audience: { kind: "authorized_or_admin" },
+      frame: { type: "GRANT_DECIDED", grant: withdrawRes.grant },
+    });
+    await dispatchWebhookWithContext(env, ctx, {
+      eventType: "grant_decided",
+      severity: "info",
+      familyId: auth.device.family_id,
+      bucketId: withdrawRes.grant.bucketId,
+      grantStatus: "withdrawn",
+      extraPct: Math.round(withdrawRes.grant.extraPpm / 10_000),
+      occurredAtMs: nowMs,
+    });
+
+    return agentJson({
+      ok: true,
+      grantId: withdrawRes.grant.grantId,
+      status: "withdrawn",
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 8. Authorized member grants list: `GET /api/v1/agent/grants`
   if (method === "GET" && path === "/api/v1/agent/grants") {
     const auth = await verifyAgentEd25519Request({
       request,
@@ -711,19 +1388,44 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
-    const accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    let accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
       .trim()
       .toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
-      return agentJson({ error: "invalid_account_blind_id", serverTimeMs: nowMs }, 400);
+    if (!accountBlindId && auth.device.bound_account_blind_id) {
+      accountBlindId = auth.device.bound_account_blind_id;
     }
-    const acct = await env.DB.prepare(
-      `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
-    )
-      .bind(auth.device.family_id, accountBlindId)
-      .first<{ access_policy: "authorized" | "restricted" }>();
-    if (!acct || acct.access_policy !== "authorized") {
-      return agentJson({ error: "account_not_authorized", serverTimeMs: nowMs }, 403);
+    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
+      return agentJson(
+        { error: "invalid_account_blind_id", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      accountBlindId,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+    if (binding.accessPolicy !== "authorized") {
+      return agentJson(
+        { error: "account_not_authorized", serverTimeMs: nowMs },
+        403,
+      );
     }
     const grants = await listGrantsWithVotes(env.DB, {
       familyId: auth.device.family_id,
@@ -734,7 +1436,7 @@ async function handleAgentApiHost(
     return agentJson({ serverTimeMs: nowMs, grants });
   }
 
-  // 4d. Standalone <=6-member E2EE Family Group Chat (Agent API)
+  // 9. Standalone <=6-member E2EE Family Group Chat (Agent API)
   if (method === "GET" && path === "/api/v1/agent/chat/rooms") {
     const auth = await verifyAgentEd25519Request({
       request,
@@ -748,24 +1450,40 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
     const accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
       .trim()
       .toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
-      return agentJson({ error: "invalid_account_blind_id", serverTimeMs: nowMs }, 400);
+      return agentJson(
+        { error: "invalid_account_blind_id", serverTimeMs: nowMs },
+        400,
+      );
     }
-    const acct = await env.DB.prepare(
-      `SELECT role FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
-    )
-      .bind(auth.device.family_id, accountBlindId)
-      .first<{ role: "admin" | "member" }>();
-    if (!acct) {
-      return agentJson({ error: "account_not_in_family", serverTimeMs: nowMs }, 403);
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      accountBlindId,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
     }
     const payload = await listChatRoomsForAccount(env.DB, {
       familyId: auth.device.family_id,
       accountBlindId,
-      isAdmin: acct.role === "admin",
+      isAdmin: binding.role === "admin",
     });
     return agentJson({ serverTimeMs: nowMs, ...payload });
   }
@@ -787,13 +1505,25 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
     const parsedJson = parseStrictJsonBody(bodyRead.bytes);
     if (!parsedJson.ok) {
       return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
     }
     const validated = AgentChatRoomCreateSchema.safeParse(parsedJson.data);
     if (!validated.success) {
-      return agentJson({ error: "invalid_chat_room_payload", serverTimeMs: nowMs }, 400);
+      return agentJson(
+        { error: "invalid_chat_room_payload", serverTimeMs: nowMs },
+        400,
+      );
     }
     if (
       validated.data.familyId.trim().toLowerCase() !==
@@ -801,19 +1531,41 @@ async function handleAgentApiHost(
     ) {
       return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
     }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.creatorAccountBlindId,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+
     const res = await createChatRoomInD1(env.DB, {
       familyId: auth.device.family_id,
       roomId: validated.data.roomId.trim().toLowerCase(),
       creatorAccountBlindId: validated.data.creatorAccountBlindId,
       e2eeRoomNameBlob: validated.data.e2eeRoomNameBlob,
       memberAccountBlindIds: validated.data.memberAccountBlindIds,
+      roomKeyWraps: validated.data.roomKeyWraps,
       nowMs,
     });
     if (!res.ok) {
       return agentJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
     return agentJson(
-      { ok: true, roomId: res.roomId, serverTimeMs: nowMs },
+      { ok: true, roomId: res.roomId, keyVersion: res.keyVersion, serverTimeMs: nowMs },
       201,
     );
   }
@@ -831,6 +1583,15 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
     const roomId = (url.searchParams.get("roomId") ?? "").trim().toLowerCase();
     const accountBlindId = (url.searchParams.get("accountBlindId") ?? "")
       .trim()
@@ -838,6 +1599,18 @@ async function handleAgentApiHost(
     const limit = Number(url.searchParams.get("limit") ?? "50");
     if (!roomId || !/^[0-9a-f]{64}$/.test(accountBlindId)) {
       return agentJson({ error: "invalid_chat_query", serverTimeMs: nowMs }, 400);
+    }
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      accountBlindId,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
     }
     const res = await listChatMessagesInD1(env.DB, {
       familyId: auth.device.family_id,
@@ -849,7 +1622,11 @@ async function handleAgentApiHost(
     if (!res.ok) {
       return agentJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
-    return agentJson({ serverTimeMs: nowMs, messages: res.messages });
+    return agentJson({
+      serverTimeMs: nowMs,
+      keyVersion: res.keyVersion,
+      messages: res.messages,
+    });
   }
 
   if (method === "POST" && path === "/api/v1/agent/chat/messages") {
@@ -869,13 +1646,13 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
-    const allowed = await checkEphemeralRateLimit(
-      env.AGENT_RATE_LIMITER,
-      request,
-      env,
-      `chat:${auth.device.device_id}`,
-    );
-    if (!allowed) {
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
       return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
     }
     const parsedJson = parseStrictJsonBody(bodyRead.bytes);
@@ -884,7 +1661,10 @@ async function handleAgentApiHost(
     }
     const validated = AgentChatMessageCreateSchema.safeParse(parsedJson.data);
     if (!validated.success) {
-      return agentJson({ error: "invalid_chat_message_payload", serverTimeMs: nowMs }, 400);
+      return agentJson(
+        { error: "invalid_chat_message_payload", serverTimeMs: nowMs },
+        400,
+      );
     }
     if (
       validated.data.familyId.trim().toLowerCase() !==
@@ -892,6 +1672,39 @@ async function handleAgentApiHost(
     ) {
       return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
     }
+    // B-01: Reject far-future/past sentAtMs drift > ±60s to prevent 200-message history-eviction attack!
+    if (
+      validated.data.sentAtMs !== undefined &&
+      Math.abs(nowMs - validated.data.sentAtMs) > CLOCK_SKEW_MAX_MS
+    ) {
+      return agentJson(
+        { error: "invalid_timestamp_drift", serverTimeMs: nowMs },
+        400,
+      );
+    }
+
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.senderAccountBlindId,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+
+    const effectiveSentAtMs = validated.data.sentAtMs ?? nowMs;
     const msgId = validated.data.msgId.trim().toLowerCase();
     const roomId = validated.data.roomId.trim().toLowerCase();
     const res = await insertChatMessageAndPrune(env.DB, {
@@ -901,14 +1714,19 @@ async function handleAgentApiHost(
       senderAccountBlindId: validated.data.senderAccountBlindId,
       msgKind: validated.data.msgKind,
       e2eeBodyBlob: validated.data.e2eeBodyBlob,
-      sentAtMs: validated.data.sentAtMs,
+      sentAtMs: effectiveSentAtMs,
       nowMs,
     });
     if (!res.ok) {
       return agentJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
+    // B-03: Deliver CHAT_MESSAGE_CREATED ONLY to room member sockets!
     await broadcastDoEvent(env, {
       familyId: auth.device.family_id,
+      audience: {
+        kind: "accounts",
+        accountBlindIds: res.memberAccountBlindIds,
+      },
       frame: {
         type: "CHAT_MESSAGE_CREATED",
         roomId,
@@ -918,14 +1736,17 @@ async function handleAgentApiHost(
           senderAccountBlindId: validated.data.senderAccountBlindId,
           msgKind: validated.data.msgKind,
           e2eeBodyBlob: validated.data.e2eeBodyBlob,
-          sentAtMs: validated.data.sentAtMs,
+          sentAtMs: effectiveSentAtMs,
         },
       },
     });
-    return agentJson({ ok: true, msgId, serverTimeMs: nowMs }, 201);
+    return agentJson(
+      { ok: true, msgId, sentAtMs: effectiveSentAtMs, serverTimeMs: nowMs },
+      201,
+    );
   }
 
-  // 4e. Single-use 5-min Plugin -> Web handoff token: `POST /api/v1/agent/web-handoff`
+  // 10. Single-use 5-min Plugin -> Web handoff token: `POST /api/v1/agent/web-handoff`
   if (method === "POST" && path === "/api/v1/agent/web-handoff") {
     const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
     if (!bodyRead.ok) {
@@ -943,13 +1764,25 @@ async function handleAgentApiHost(
         auth.status,
       );
     }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
     const parsedJson = parseStrictJsonBody(bodyRead.bytes);
     if (!parsedJson.ok) {
       return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
     }
     const validated = AgentWebHandoffRequestSchema.safeParse(parsedJson.data);
     if (!validated.success) {
-      return agentJson({ error: "invalid_handoff_payload", serverTimeMs: nowMs }, 400);
+      return agentJson(
+        { error: "invalid_handoff_payload", serverTimeMs: nowMs },
+        400,
+      );
     }
     if (
       validated.data.familyId.trim().toLowerCase() !==
@@ -957,14 +1790,27 @@ async function handleAgentApiHost(
     ) {
       return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
     }
-    const acct = await env.DB.prepare(
-      `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
-    )
-      .bind(auth.device.family_id, validated.data.accountBlindId)
-      .first<{ account_blind_id: string }>();
-    if (!acct) {
-      return agentJson({ error: "account_not_in_family", serverTimeMs: nowMs }, 403);
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.accountBlindId,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
     }
+
     const issued = await issueWebHandoffToken(env.DB, env.SERVER_ACCESS_PEPPER, {
       familyId: auth.device.family_id,
       accountBlindId: validated.data.accountBlindId,
@@ -973,7 +1819,176 @@ async function handleAgentApiHost(
     return agentJson({ ...issued, serverTimeMs: nowMs });
   }
 
-  // 5. One-click cryptographic erasure: `DELETE /api/v1/agent/self-erase`
+  // 11. Cooperative Slot Queue ("排麦 / 预约"): `GET|POST /api/v1/agent/slot-queue` (`B-35`)
+  if (method === "GET" && path === "/api/v1/agent/slot-queue") {
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: new Uint8Array(0),
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const boundAccounts = await getDeviceBoundAccounts(
+      env.DB,
+      auth.device.device_id,
+      auth.device.bound_account_blind_id,
+    );
+    const requestedAcct =
+      (url.searchParams.get("accountBlindId") ?? "").trim().toLowerCase() ||
+      (boundAccounts[0] ?? "");
+    if (!requestedAcct) {
+      return agentJson(
+        { error: "device_account_mismatch", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      requestedAcct,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+    if (binding.accessPolicy !== "authorized") {
+      return agentJson(
+        { error: "account_not_authorized", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const stub = getFamilyHubStub(env, auth.device.family_id);
+    const doResp = await stub.fetch(
+      `https://do.internal/internal/slot-queue?viewerAccountBlindId=${encodeURIComponent(requestedAcct)}`,
+      { method: "GET" },
+    );
+    return new Response(await doResp.text(), {
+      status: doResp.status,
+      headers: buildAgentHeaders(),
+    });
+  }
+
+  if (method === "POST" && path === "/api/v1/agent/slot-queue") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = SlotQueueActionSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson(
+        { error: "invalid_slot_queue_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (
+      validated.data.familyId &&
+      validated.data.familyId.trim().toLowerCase() !==
+        auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const boundAccounts = await getDeviceBoundAccounts(
+      env.DB,
+      auth.device.device_id,
+      auth.device.bound_account_blind_id,
+    );
+    const actingAcct =
+      validated.data.accountBlindId ?? (boundAccounts[0] ?? "");
+    if (!actingAcct) {
+      return agentJson(
+        { error: "device_account_mismatch", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      actingAcct,
+      { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+    if (binding.accessPolicy !== "authorized") {
+      return agentJson(
+        { error: "account_not_authorized", serverTimeMs: nowMs },
+        403,
+      );
+    }
+
+    const stub = getFamilyHubStub(env, auth.device.family_id);
+    const payload: InternalSlotQueueRequest = {
+      familyId: auth.device.family_id,
+      actorAccountBlindId: actingAcct,
+      actorIsAdmin: binding.role === "admin",
+      deviceId: auth.device.device_id,
+      action: validated.data,
+    };
+    const doResp = await stub.fetch("https://do.internal/internal/slot-queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return new Response(await doResp.text(), {
+      status: doResp.status,
+      headers: buildAgentHeaders(),
+    });
+  }
+
+  // 12. One-click cryptographic erasure: `DELETE /api/v1/agent/self-erase`
   if (method === "DELETE" && path === "/api/v1/agent/self-erase") {
     const bodyRead = await readBoundedBodyBytes(request, 1024);
     if (!bodyRead.ok || bodyRead.bytes.byteLength > 0) {
@@ -994,6 +2009,16 @@ async function handleAgentApiHost(
         { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
         auth.status,
       );
+    }
+
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
     }
 
     const stub = getFamilyHubStub(env, auth.device.family_id);
@@ -1041,7 +2066,7 @@ async function handleAgentApiHost(
 }
 
 // ============================================================================
-// Subdomain 2: `DASHBOARD_HOST` Handler (Cloudflare Access JWT + Strict CSP)
+// Subdomain 2: `DASHBOARD_HOST` Handler (Zero-Trust + Strict CSP + RL_DASHBOARD)
 // ============================================================================
 
 function validateDashboardMutationGuard(
@@ -1072,6 +2097,7 @@ async function handleDashboardHost(
   request: Request,
   url: URL,
   env: Env,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   const nowMs = getNowMs(env);
   const path = url.pathname;
@@ -1085,11 +2111,7 @@ async function handleDashboardHost(
     return dashboardJson({ error: "not_found" }, 404);
   }
 
-  // Static Zero-PII Web SPA shell routes (`/`, `/index.html`, `/app.css`, `/app.js`, `/favicon.ico`):
-  // - If an explicit `Cf-Access-Jwt-Assertion` or `X-Agy-Admin-Token` header IS supplied on the shell request,
-  //   validate it immediately so forged/wrong-AUD edge JWTs are rejected with 401/403.
-  // - Otherwise serve the zero-PII static SPA shell with full locked-down CSP headers so browsers
-  //   can render the Admin Token Unlock card and `?demo=1` offline preview cleanly!
+  // B-04: Enforce `RL_DASHBOARD` (with safe fallback bucket) across ALL dashboard routes!
   const isStaticShellRoute =
     method === "GET" &&
     (path === "/" ||
@@ -1097,6 +2119,18 @@ async function handleDashboardHost(
       path === "/app.css" ||
       path === "/app.js" ||
       path === "/favicon.ico");
+
+  const dashAllowed = await checkEphemeralIpRateLimit(
+    env.RL_DASHBOARD,
+    request,
+    env,
+    isStaticShellRoute ? "dash-shell" : "dash-api",
+    isStaticShellRoute ? 240 : 120,
+    nowMs,
+  );
+  if (!dashAllowed) {
+    return dashboardJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+  }
 
   if (isStaticShellRoute) {
     const hasAuthHeader =
@@ -1162,7 +2196,7 @@ async function handleDashboardHost(
     });
   }
 
-  // Dashboard live WebSocket (`GET /api/v1/dashboard/ws`) using Sec-WebSocket-Protocol proof
+  // Dashboard live WebSocket (`GET /api/v1/dashboard/ws`) with B-07 subprotocol echo + B-03 tags
   if (method === "GET" && path === "/api/v1/dashboard/ws") {
     const upgrade = request.headers.get("Upgrade")?.toLowerCase();
     if (upgrade !== "websocket") {
@@ -1173,7 +2207,15 @@ async function handleDashboardHost(
     }
     const syntheticHeaders = new Headers(request.headers);
     const protoRaw = request.headers.get("Sec-WebSocket-Protocol") ?? "";
-    for (const part of protoRaw.split(",").map((s) => s.trim())) {
+    const protoTokens = protoRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const requestedDashSubprotocol = protoTokens.includes("agy-fc-dash-v2")
+      ? "agy-fc-dash-v2"
+      : "";
+
+    for (const part of protoTokens) {
       if (part.startsWith("proof.")) {
         const bytes = base64OrUrlToBytes(part.slice(6));
         if (bytes) {
@@ -1206,6 +2248,12 @@ async function handleDashboardHost(
     if (!wsAuth.ok || wsAuth.principal.kind !== "member") {
       return dashboardJson({ error: "unauthorized", serverTimeMs: nowMs }, 401);
     }
+    const effectivePolicy =
+      wsAuth.principal.role === "admin"
+        ? "authorized"
+        : wsAuth.principal.accessPolicy === "authorized"
+          ? "authorized"
+          : "restricted";
     const stub = getFamilyHubStub(env, wsAuth.principal.familyId);
     return await stub.fetch("https://do.internal/internal/dashboard-ws", {
       method: "GET",
@@ -1213,11 +2261,16 @@ async function handleDashboardHost(
         Upgrade: "websocket",
         "X-Internal-Family-Id": wsAuth.principal.familyId,
         "X-Internal-Viewer-Role": wsAuth.principal.role,
+        "X-Internal-Account-Blind-Id": wsAuth.principal.accountBlindId || "",
+        "X-Internal-Access-Policy": effectivePolicy,
+        ...(requestedDashSubprotocol
+          ? { "X-Internal-Ws-Subprotocol": requestedDashSubprotocol }
+          : {}),
       },
     });
   }
 
-  // Enforce Dual-Mode Zero-Trust Auth (Cloudflare Access RS256 JWT OR DASHBOARD_ADMIN_TOKEN) on ALL API routes
+  // Enforce Multi-Mode Zero-Trust Auth on ALL Dashboard API routes
   const accessAuth = await authenticateDashboardAccessRequest(request, env);
   if (!accessAuth.ok) {
     return dashboardJson(
@@ -1226,7 +2279,7 @@ async function handleDashboardHost(
     );
   }
 
-  // Mutation CSRF & size guard for POST/PUT/DELETE `/api/v1/dashboard/*`
+  // Mutation CSRF & size guard for POST/PUT/PATCH/DELETE `/api/v1/dashboard/*`
   let parsedMutationData: unknown = null;
   if (method !== "GET" && method !== "HEAD") {
     const csrfErr = validateDashboardMutationGuard(
@@ -1244,9 +2297,6 @@ async function handleDashboardHost(
         413,
       );
     }
-    // Note: `/api/v1/dashboard/members` allows optional `webLoginEmailForHmacOnly`
-    // which is immediately hashed with SERVER_ACCESS_PEPPER and discarded;
-    // all other routes run strict `findForbiddenWireKey`.
     try {
       const rawText =
         bodyRead.bytes.byteLength === 0
@@ -1259,7 +2309,10 @@ async function handleDashboardHost(
         400,
       );
     }
-    if (path !== "/api/v1/dashboard/members") {
+    const allowsWebLoginEmail =
+      path === "/api/v1/dashboard/members" ||
+      /^\/api\/v1\/dashboard\/members\/[0-9a-f]{64}$/i.test(path);
+    if (!allowsWebLoginEmail) {
       const forbiddenHit = findForbiddenWireKey(parsedMutationData);
       if (forbiddenHit !== null) {
         return dashboardJson(
@@ -1286,34 +2339,62 @@ async function handleDashboardHost(
       );
     }
 
-    const { adminAccountBlindId, privacyMode, e2eeProfileBlob } =
-      parsed.data;
+    const { adminAccountBlindId, privacyMode, e2eeProfileBlob } = parsed.data;
     const familyId = parsed.data.familyId.trim().toLowerCase();
 
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO families (family_id, privacy_mode, policy_revision, created_at_ms)
-         VALUES (?, ?, 1, ?)`,
-      ).bind(familyId, privacyMode, nowMs),
-      env.DB.prepare(
-        `INSERT INTO family_accounts (
-           account_blind_id, family_id, role, access_policy,
-           access_login_hash, e2ee_profile_blob, updated_at_ms
-         ) VALUES (?, ?, 'admin', 'authorized', ?, ?, ?)`,
-      ).bind(
-        adminAccountBlindId,
-        familyId,
-        accessAuth.principal.loginHashHex,
-        e2eeProfileBlob ?? null,
-        nowMs,
-      ),
-      env.DB.prepare(
-        `INSERT INTO member_quota_policies (
-           family_id, account_blind_id, bucket_id, allocated_ppm,
-           burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-         ) VALUES (?, ?, '3p-5h', 250000, 500000, 200000, 1, ?)`,
-      ).bind(familyId, adminAccountBlindId, nowMs),
-    ]);
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO families (
+             family_id, privacy_mode, policy_revision, created_at_ms, owner_account_blind_id
+           ) VALUES (?, ?, 1, ?, ?)`,
+        ).bind(familyId, privacyMode, nowMs, adminAccountBlindId),
+        env.DB.prepare(
+          `INSERT INTO family_accounts (
+             account_blind_id, family_id, role, access_policy,
+             access_login_hash, e2ee_profile_blob, updated_at_ms
+           ) VALUES (?, ?, 'admin', 'authorized', ?, ?, ?)`,
+        ).bind(
+          adminAccountBlindId,
+          familyId,
+          accessAuth.principal.loginHashHex,
+          e2eeProfileBlob ?? null,
+          nowMs,
+        ),
+        env.DB.prepare(
+          `INSERT INTO member_quota_policies (
+             family_id, account_blind_id, bucket_id, allocated_ppm,
+             burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+           ) VALUES (?, ?, '3p-5h', 250000, 500000, 200000, 1, ?)`,
+        ).bind(familyId, adminAccountBlindId, nowMs),
+      ]);
+    } catch {
+      // Pre-0003 schema fallback (without owner_account_blind_id)
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO families (family_id, privacy_mode, policy_revision, created_at_ms)
+           VALUES (?, ?, 1, ?)`,
+        ).bind(familyId, privacyMode, nowMs),
+        env.DB.prepare(
+          `INSERT INTO family_accounts (
+             account_blind_id, family_id, role, access_policy,
+             access_login_hash, e2ee_profile_blob, updated_at_ms
+           ) VALUES (?, ?, 'admin', 'authorized', ?, ?, ?)`,
+        ).bind(
+          adminAccountBlindId,
+          familyId,
+          accessAuth.principal.loginHashHex,
+          e2eeProfileBlob ?? null,
+          nowMs,
+        ),
+        env.DB.prepare(
+          `INSERT INTO member_quota_policies (
+             family_id, account_blind_id, bucket_id, allocated_ppm,
+             burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+           ) VALUES (?, ?, '3p-5h', 250000, 500000, 200000, 1, ?)`,
+        ).bind(familyId, adminAccountBlindId, nowMs),
+      ]);
+    }
 
     return dashboardJson(
       {
@@ -1354,8 +2435,6 @@ async function handleDashboardHost(
     ) as Record<string, unknown> | null;
 
     if (member.role !== "admin") {
-      // STRICT MEMBER PRIVACY VIEW: current-moment overall usage snapshot + reconciliation ONLY!
-      // Scrub per-seat timestamps (`updatedAtMs`) & hide non-authorized pending grants.
       const sanitizedLiveLedger = Array.isArray(liveStateRaw?.liveLedger)
         ? (liveStateRaw!.liveLedger as Array<Record<string, unknown>>).map(
             (r) => ({
@@ -1389,6 +2468,10 @@ async function handleDashboardHost(
               liveLedger: sanitizedLiveLedger,
               activeLeases: liveStateRaw.activeLeases ?? [],
               reconciliation: liveStateRaw.reconciliation ?? [],
+              slotQueue:
+                member.accessPolicy === "authorized"
+                  ? (liveStateRaw.slotQueue ?? [])
+                  : [],
               installedMemberBlindIds:
                 liveStateRaw.installedMemberBlindIds ?? [],
             }
@@ -1406,14 +2489,14 @@ async function handleDashboardHost(
       v2KeysConfigured: Boolean(v2Keys),
       wrappedFamilyKeyForOwnerBlob:
         member.authScope === "owner_key"
-          ? v2Keys?.wrapped_family_key_for_owner_blob ?? null
+          ? (v2Keys?.wrapped_family_key_for_owner_blob ?? null)
           : undefined,
       ...d1Summary,
       liveState: liveStateRaw,
     });
   }
 
-  // 2. `GET /api/v1/dashboard/trends` (Owner / Admin ONLY — members cannot inspect history!)
+  // 2. `GET /api/v1/dashboard/trends` (Owner / Admin ONLY)
   if (method === "GET" && path === "/api/v1/dashboard/trends") {
     if (member.role !== "admin") {
       return dashboardJson(
@@ -1434,7 +2517,7 @@ async function handleDashboardHost(
     });
   }
 
-  // 3. `GET /api/v1/dashboard/members` (6-seat Permission x Plugin Installed Matrix)
+  // 3. `GET /api/v1/dashboard/members`
   if (method === "GET" && path === "/api/v1/dashboard/members") {
     const membersPayload = await queryDashboardMembers(
       env.DB,
@@ -1449,9 +2532,11 @@ async function handleDashboardHost(
           accountBlindId: m.accountBlindId,
           role: m.role,
           accessPolicy: m.accessPolicy,
+          status: m.status,
           hasPin: m.hasPin,
           pluginInstalled: m.pluginInstalled,
           activeStatus: m.activeStatus,
+          memberEcdhPublicJwk: m.memberEcdhPublicJwk,
           e2eeProfileBlob: m.e2eeProfileBlob,
           policies: m.policies,
           todayUsage: m.todayUsage,
@@ -1465,7 +2550,31 @@ async function handleDashboardHost(
     });
   }
 
-  // 4. `POST|PUT /api/v1/dashboard/members` (Admin upserts blind member slot)
+  // 3b. `POST /api/v1/dashboard/members/ecdh-key` (Member/Admin uploads own ECDH public JWK for private room wraps)
+  if (method === "POST" && path === "/api/v1/dashboard/members/ecdh-key") {
+    if (!member.accountBlindId) {
+      return dashboardJson(
+        { error: "seat_claim_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const parsed = DashboardMemberEcdhKeySchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_ecdh_key_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    await setMemberEcdhPublicKey(env.DB, {
+      familyId: member.familyId,
+      accountBlindId: member.accountBlindId,
+      memberEcdhPublicJwk: parsed.data.memberEcdhPublicJwk,
+      nowMs,
+    });
+    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+  }
+
+  // 4. `POST|PUT /api/v1/dashboard/members` (Admin upserts blind member slot with last-admin guard)
   if (
     (method === "POST" || method === "PUT") &&
     path === "/api/v1/dashboard/members"
@@ -1482,13 +2591,17 @@ async function handleDashboardHost(
     }
 
     const d = parsed.data;
-
-    // Enforce Google Family hard 6-seat cap when adding a brand new member slot
     const existingMember = await env.DB.prepare(
-      `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+      `SELECT account_blind_id, role, access_policy
+       FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
     )
       .bind(member.familyId, d.accountBlindId)
-      .first<{ account_blind_id: string }>();
+      .first<{
+        account_blind_id: string;
+        role: "admin" | "member";
+        access_policy: "authorized" | "restricted";
+      }>();
+
     if (!existingMember) {
       const cntRow = await env.DB.prepare(
         `SELECT COUNT(*) AS cnt FROM family_accounts WHERE family_id = ?`,
@@ -1501,7 +2614,28 @@ async function handleDashboardHost(
           400,
         );
       }
+    } else if (
+      existingMember.role === "admin" &&
+      existingMember.access_policy === "authorized" &&
+      (d.role !== "admin" ||
+        d.accessPolicy !== "authorized" ||
+        (d.status && d.status !== "active"))
+    ) {
+      // B-16: Last-admin demotion protection
+      const otherAdmins = await countOtherActiveAuthorizedAdmins(
+        env.DB,
+        member.familyId,
+        d.accountBlindId,
+        nowMs,
+      );
+      if (otherAdmins < 1) {
+        return dashboardJson(
+          { error: "last_admin_cannot_be_demoted", serverTimeMs: nowMs },
+          409,
+        );
+      }
     }
+
     let nextLoginHash: string | null | undefined = undefined;
     if (d.accessPolicy === "restricted" || d.clearWebLogin) {
       nextLoginHash = null;
@@ -1566,11 +2700,40 @@ async function handleDashboardHost(
       ]);
     }
 
+    if (d.status !== undefined || d.expiresAtMs !== undefined) {
+      await env.DB.prepare(
+        `UPDATE family_accounts
+         SET status = COALESCE(?, status),
+             expires_at_ms = ?,
+             paused_at_ms = CASE WHEN ? = 'paused' THEN ? ELSE NULL END
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+        .bind(
+          d.status ?? null,
+          d.expiresAtMs ?? null,
+          d.status ?? "active",
+          nowMs,
+          member.familyId,
+          d.accountBlindId,
+        )
+        .run()
+        .catch(() => {});
+    }
+
     const revRow = await env.DB.prepare(
       `SELECT policy_revision FROM families WHERE family_id = ?`,
     )
       .bind(member.familyId)
       .first<{ policy_revision: number }>();
+
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "member_upserted",
+      targetId: d.accountBlindId,
+      policyRevision: revRow?.policy_revision ?? 1,
+      occurredAtMs: nowMs,
+    });
 
     await notifyDoPolicyUpdated(env, {
       familyId: member.familyId,
@@ -1586,7 +2749,200 @@ async function handleDashboardHost(
     });
   }
 
-  // 5. `POST /api/v1/dashboard/devices` (Admin revokes device or updates E2EE device label)
+  // 4b. `PATCH|DELETE /api/v1/dashboard/members/:blindId` (`B-15`, `B-16`)
+  const memberPathMatch = path.match(/^\/api\/v1\/dashboard\/members\/([0-9a-f]{64})$/i);
+  if (memberPathMatch && method === "PATCH") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const targetBlindId = memberPathMatch[1]!.toLowerCase();
+    const parsed = DashboardMemberPatchSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_member_patch_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const patchRes = await patchFamilyMember(env.DB, env.SERVER_ACCESS_PEPPER, {
+      familyId: member.familyId,
+      accountBlindId: targetBlindId,
+      patch: parsed.data,
+      nowMs,
+    });
+    if (!patchRes.ok) {
+      return dashboardJson(
+        { error: patchRes.errorCode, serverTimeMs: nowMs },
+        patchRes.status,
+      );
+    }
+
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "member_updated",
+      targetId: targetBlindId,
+      policyRevision: patchRes.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: patchRes.policyRevision,
+      reason: "member_updated",
+      accountBlindId: targetBlindId,
+    });
+
+    return dashboardJson({
+      ok: true,
+      policyRevision: patchRes.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (memberPathMatch && method === "DELETE") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const targetBlindId = memberPathMatch[1]!.toLowerCase();
+    const removeRes = await removeFamilyMember(env.DB, {
+      familyId: member.familyId,
+      accountBlindId: targetBlindId,
+      nowMs,
+    });
+    if (!removeRes.ok) {
+      return dashboardJson(
+        { error: removeRes.errorCode, serverTimeMs: nowMs },
+        removeRes.status,
+      );
+    }
+
+    const stub = getFamilyHubStub(env, member.familyId);
+    for (const devId of removeRes.revokedDeviceIds) {
+      await stub.fetch("https://do.internal/internal/erase-device", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          familyId: member.familyId,
+          deviceId: devId,
+        } satisfies InternalEraseDeviceRequest),
+      });
+    }
+
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "member_removed",
+      targetId: targetBlindId,
+      policyRevision: removeRes.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: removeRes.policyRevision,
+      reason: "member_updated",
+      accountBlindId: targetBlindId,
+    });
+
+    return dashboardJson({
+      ok: true,
+      removed: true,
+      revokedDeviceIds: removeRes.revokedDeviceIds,
+      policyRevision: removeRes.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 4c. `POST /api/v1/dashboard/owner/transfer` (`B-16`)
+  if (method === "POST" && path === "/api/v1/dashboard/owner/transfer") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardOwnerTransferSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_owner_transfer_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const res = await transferFamilyOwner(env.DB, {
+      familyId: member.familyId,
+      targetAccountBlindId: parsed.data.targetAccountBlindId,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "owner_transferred",
+      targetId: parsed.data.targetAccountBlindId,
+      policyRevision: res.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: res.policyRevision,
+      reason: "member_updated",
+      accountBlindId: parsed.data.targetAccountBlindId,
+    });
+    return dashboardJson({
+      ok: true,
+      ownerAccountBlindId: parsed.data.targetAccountBlindId,
+      policyRevision: res.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 4d. `POST /api/v1/dashboard/logout` & `POST /api/v1/dashboard/sessions/revoke-all` (`B-17`)
+  if (method === "POST" && path === "/api/v1/dashboard/logout") {
+    const sessToken = request.headers.get("X-Agy-Member-Session")?.trim() ?? "";
+    const revoked = await revokeWebSessionByToken(
+      env.DB,
+      env.SERVER_ACCESS_PEPPER,
+      member.familyId,
+      sessToken,
+    );
+    return dashboardJson({ ok: true, revoked, serverTimeMs: nowMs });
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/sessions/revoke-all") {
+    const parsed = DashboardSessionsRevokeSchema.safeParse(
+      parsedMutationData ?? {},
+    );
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_revoke_sessions_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    let targetAccount: string | null = null;
+    if (member.role !== "admin") {
+      if (!member.accountBlindId) {
+        return dashboardJson(
+          { error: "seat_claim_required", serverTimeMs: nowMs },
+          403,
+        );
+      }
+      targetAccount = member.accountBlindId;
+    } else if (parsed.data.accountBlindId) {
+      targetAccount = parsed.data.accountBlindId;
+    }
+    const revokedCount = await revokeFamilySessions(
+      env.DB,
+      member.familyId,
+      targetAccount,
+    );
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "sessions_revoked",
+      targetId: targetAccount ?? "all",
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, revokedCount, serverTimeMs: nowMs });
+  }
+
+  // 5. `POST /api/v1/dashboard/devices` (Admin revokes, relabels, or manages shared-PC bindings)
   if (method === "POST" && path === "/api/v1/dashboard/devices") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
@@ -1598,11 +2954,12 @@ async function handleDashboardHost(
         400,
       );
     }
+    const devId = parsed.data.deviceId.toLowerCase();
     if (parsed.data.action === "revoke") {
       await env.DB.prepare(
         `UPDATE devices SET status = 'revoked' WHERE family_id = ? AND device_id = ?`,
       )
-        .bind(member.familyId, parsed.data.deviceId)
+        .bind(member.familyId, devId)
         .run();
       const stub = getFamilyHubStub(env, member.familyId);
       await stub.fetch("https://do.internal/internal/erase-device", {
@@ -1610,24 +2967,77 @@ async function handleDashboardHost(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           familyId: member.familyId,
-          deviceId: parsed.data.deviceId,
+          deviceId: devId,
         } satisfies InternalEraseDeviceRequest),
       });
-    } else {
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "device_revoked",
+        targetId: devId,
+        occurredAtMs: nowMs,
+      });
+    } else if (parsed.data.action === "update_label") {
       await env.DB.prepare(
         `UPDATE devices SET e2ee_device_label = ? WHERE family_id = ? AND device_id = ?`,
       )
-        .bind(
-          parsed.data.e2eeDeviceLabel ?? null,
-          member.familyId,
-          parsed.data.deviceId,
-        )
+        .bind(parsed.data.e2eeDeviceLabel ?? null, member.familyId, devId)
         .run();
+    } else if (parsed.data.action === "bind_account") {
+      if (!parsed.data.accountBlindId) {
+        return dashboardJson(
+          { error: "account_blind_id_required", serverTimeMs: nowMs },
+          400,
+        );
+      }
+      const acct = await env.DB.prepare(
+        `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+      )
+        .bind(member.familyId, parsed.data.accountBlindId)
+        .first<{ account_blind_id: string }>();
+      if (!acct) {
+        return dashboardJson(
+          { error: "member_not_found", serverTimeMs: nowMs },
+          404,
+        );
+      }
+      await bindDeviceToAccount(env.DB, {
+        familyId: member.familyId,
+        deviceId: devId,
+        accountBlindId: parsed.data.accountBlindId,
+        nowMs,
+      });
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "device_binding_updated",
+        targetId: devId,
+        occurredAtMs: nowMs,
+      });
+    } else if (parsed.data.action === "unbind_account") {
+      if (!parsed.data.accountBlindId) {
+        return dashboardJson(
+          { error: "account_blind_id_required", serverTimeMs: nowMs },
+          400,
+        );
+      }
+      await unbindDeviceFromAccount(env.DB, {
+        familyId: member.familyId,
+        deviceId: devId,
+        accountBlindId: parsed.data.accountBlindId,
+      });
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "device_binding_updated",
+        targetId: devId,
+        occurredAtMs: nowMs,
+      });
     }
     return dashboardJson({ ok: true, serverTimeMs: nowMs });
   }
 
-  // 6. `POST|PUT /api/v1/dashboard/policies` (Admin updates 6-choose-N quota policies)
+  // 6. `POST|PUT /api/v1/dashboard/policies` (Admin updates 6-choose-N quota policies with B-34 validation!)
   if (
     (method === "POST" || method === "PUT") &&
     path === "/api/v1/dashboard/policies"
@@ -1641,6 +3051,66 @@ async function handleDashboardHost(
         { error: "invalid_policies_payload", serverTimeMs: nowMs },
         400,
       );
+    }
+
+    // B-34 Validation 1: `burstMaxPpm >= allocatedPpm`
+    for (const p of parsed.data.policies) {
+      if (p.burstMaxPpm < p.allocatedPpm) {
+        return dashboardJson(
+          {
+            error: "burst_below_allocated",
+            bucketId: p.bucketId,
+            serverTimeMs: nowMs,
+          },
+          400,
+        );
+      }
+    }
+
+    // B-34 Validation 2: `SUM(allocatedPpm) <= 1_000_000` per bucket across family members
+    const existingPolsRes = await env.DB.prepare(
+      `SELECT account_blind_id, bucket_id, allocated_ppm
+       FROM member_quota_policies
+       WHERE family_id = ?`,
+    )
+      .bind(member.familyId)
+      .all<{
+        account_blind_id: string;
+        bucket_id: string;
+        allocated_ppm: number;
+      }>();
+
+    const mergedByBucket = new Map<string, Map<string, number>>();
+    for (const row of existingPolsRes.results ?? []) {
+      const m = mergedByBucket.get(row.bucket_id) ?? new Map<string, number>();
+      m.set(row.account_blind_id, row.allocated_ppm);
+      mergedByBucket.set(row.bucket_id, m);
+    }
+    const touchedBuckets = new Set<string>();
+    for (const p of parsed.data.policies) {
+      const m = mergedByBucket.get(p.bucketId) ?? new Map<string, number>();
+      m.set(p.accountBlindId, p.allocatedPpm);
+      mergedByBucket.set(p.bucketId, m);
+      touchedBuckets.add(p.bucketId);
+    }
+    for (const bucketId of touchedBuckets) {
+      const m = mergedByBucket.get(bucketId);
+      if (!m) continue;
+      let totalAllocated = 0;
+      for (const v of m.values()) {
+        totalAllocated += v;
+      }
+      if (totalAllocated > 1_000_000) {
+        return dashboardJson(
+          {
+            error: "allocated_sum_exceeds_pool",
+            bucketId,
+            totalAllocatedPpm: totalAllocated,
+            serverTimeMs: nowMs,
+          },
+          400,
+        );
+      }
     }
 
     const stmts: D1PreparedStatement[] = parsed.data.policies.map((p) =>
@@ -1679,6 +3149,15 @@ async function handleDashboardHost(
       .bind(member.familyId)
       .first<{ policy_revision: number }>();
 
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "policies_updated",
+      targetId: Array.from(touchedBuckets).join(","),
+      policyRevision: revRow?.policy_revision ?? 1,
+      occurredAtMs: nowMs,
+    });
+
     await notifyDoPolicyUpdated(env, {
       familyId: member.familyId,
       policyRevision: revRow?.policy_revision ?? 1,
@@ -1692,23 +3171,120 @@ async function handleDashboardHost(
     });
   }
 
-  // 7. `POST /api/v1/dashboard/enroll-code` (Admin issues 15-min one-time enrollment code)
+  // 7. Enrollment Code Management (`U32`): `POST /api/v1/dashboard/enroll-code`,
+  //    `GET /api/v1/dashboard/enrollment-codes`, `DELETE /api/v1/dashboard/enrollment-codes/:codeHash`
   if (method === "POST" && path === "/api/v1/dashboard/enroll-code") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
     }
-    const issued = await issueOneTimeEnrollmentCode(
+    const parsed = DashboardEnrollCodeCreateSchema.safeParse(
+      parsedMutationData ?? {},
+    );
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_enroll_code_options", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (parsed.data.boundAccountBlindId) {
+      const acct = await env.DB.prepare(
+        `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+      )
+        .bind(member.familyId, parsed.data.boundAccountBlindId)
+        .first<{ account_blind_id: string }>();
+      if (!acct) {
+        return dashboardJson(
+          { error: "member_not_found", serverTimeMs: nowMs },
+          404,
+        );
+      }
+    }
+    const codes = await issueOneTimeEnrollmentCodes(
       env.DB,
       member.familyId,
       nowMs,
+      parsed.data,
     );
+    const first = codes[0]!;
     return dashboardJson({
-      ...issued,
+      enrollmentCode: first.enrollmentCode,
+      codeHash: first.codeHash,
+      expiresAtMs: first.expiresAtMs,
+      boundAccountBlindId: first.boundAccountBlindId,
+      codes,
       serverTimeMs: nowMs,
     });
   }
 
-  // 8. `GET|POST /api/v1/dashboard/grants` (Window-scoped democratic majority voting)
+  if (method === "GET" && path === "/api/v1/dashboard/enrollment-codes") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const codes = await listEnrollmentCodes(env.DB, member.familyId, nowMs);
+    return dashboardJson({ serverTimeMs: nowMs, codes });
+  }
+
+  const enrollCodeMatch = path.match(
+    /^\/api\/v1\/dashboard\/enrollment-codes\/([0-9a-f]{64})$/i,
+  );
+  if (enrollCodeMatch && method === "DELETE") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const codeHash = enrollCodeMatch[1]!.toLowerCase();
+    const res = await revokeEnrollmentCode(env.DB, member.familyId, codeHash, nowMs);
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "enroll_code_revoked",
+      targetId: codeHash.slice(0, 16),
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, revoked: true, serverTimeMs: nowMs });
+  }
+
+  // 8. Voting Settings: `GET|PUT /api/v1/dashboard/voting-settings` (`B-23`)
+  if (method === "GET" && path === "/api/v1/dashboard/voting-settings") {
+    const settings = await getFamilyVotingSettings(env.DB, member.familyId);
+    return dashboardJson({ serverTimeMs: nowMs, ...settings });
+  }
+
+  if (method === "PUT" && path === "/api/v1/dashboard/voting-settings") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardVotingSettingsSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_voting_settings", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const updated = await updateFamilyVotingSettings(
+      env.DB,
+      member.familyId,
+      parsed.data,
+    );
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "voting_settings_updated",
+      targetId: `${updated.votingQuorumMode}:${updated.votingTtlMinutes}m`,
+      policyRevision: updated.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: updated.policyRevision,
+      reason: "policy_updated",
+    });
+    return dashboardJson({ ok: true, ...updated, serverTimeMs: nowMs });
+  }
+
+  // 9. `GET|POST /api/v1/dashboard/grants` + `POST /api/v1/dashboard/grants/:grantId/withdraw`
   if (method === "GET" && path === "/api/v1/dashboard/grants") {
     if (member.role !== "admin") {
       if (member.accessPolicy === "restricted") {
@@ -1738,6 +3314,64 @@ async function handleDashboardHost(
     });
   }
 
+  const grantWithdrawMatch = path.match(
+    /^\/api\/v1\/dashboard\/grants\/([0-9a-f-]{36})\/withdraw$/i,
+  );
+  if (grantWithdrawMatch && method === "POST") {
+    if (
+      member.role !== "admin" &&
+      (member.accessPolicy !== "authorized" || !member.accountBlindId)
+    ) {
+      return dashboardJson(
+        { error: "account_not_authorized", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const grantId = grantWithdrawMatch[1]!.toLowerCase();
+    const withdrawRes = await withdrawMajorityGrant(env.DB, {
+      familyId: member.familyId,
+      grantId,
+      allowedAccountBlindIds: member.accountBlindId
+        ? [member.accountBlindId]
+        : [],
+      isAdmin: member.role === "admin",
+      nowMs,
+    });
+    if (!withdrawRes.ok) {
+      return dashboardJson(
+        { error: withdrawRes.errorCode, serverTimeMs: nowMs },
+        withdrawRes.status,
+      );
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "grant_withdrawn",
+      targetId: grantId,
+      occurredAtMs: nowMs,
+    });
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      reloadPolicy: true,
+      audience: { kind: "authorized_or_admin" },
+      frame: { type: "GRANT_DECIDED", grant: withdrawRes.grant },
+    });
+    await dispatchWebhookWithContext(env, ctx, {
+      eventType: "grant_decided",
+      severity: "info",
+      familyId: member.familyId,
+      bucketId: withdrawRes.grant.bucketId,
+      grantStatus: "withdrawn",
+      extraPct: Math.round(withdrawRes.grant.extraPpm / 10_000),
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({
+      ok: true,
+      grant: withdrawRes.grant,
+      serverTimeMs: nowMs,
+    });
+  }
+
   if (method === "POST" && path === "/api/v1/dashboard/grants") {
     const parsed = DashboardGrantActionSchema.safeParse(parsedMutationData);
     if (!parsed.success) {
@@ -1757,13 +3391,17 @@ async function handleDashboardHost(
         }
         if (parsed.data.accountBlindId !== member.accountBlindId) {
           return dashboardJson(
-            { error: "cannot_request_grant_for_other_member", serverTimeMs: nowMs },
+            {
+              error: "cannot_request_grant_for_other_member",
+              serverTimeMs: nowMs,
+            },
             403,
           );
         }
       }
+      const onlineMembers = await fetchOnlineMembersFromDo(env, member.familyId);
       const grantId = (parsed.data.grantId ?? crypto.randomUUID()).toLowerCase();
-      const created = await createMajorityGrant(env.DB, {
+      const createRes = await createMajorityGrant(env.DB, {
         grantId,
         familyId: member.familyId,
         accountBlindId: parsed.data.accountBlindId,
@@ -1772,16 +3410,61 @@ async function handleDashboardHost(
         extraPpm: parsed.data.extraPpm,
         e2eeReasonBlob: parsed.data.e2eeReasonBlob ?? null,
         nowMs,
+        onlineAccountBlindIds: onlineMembers,
       });
+      if (!createRes.ok) {
+        return dashboardJson(
+          { error: createRes.errorCode, serverTimeMs: nowMs },
+          createRes.status,
+        );
+      }
 
-      await broadcastDoEvent(env, {
-        familyId: member.familyId,
-        reloadPolicy: true,
-        frame: {
-          type: "GRANT_REQUEST_CREATED",
-          grant: created,
-        },
-      });
+      const created = createRes.grant;
+      if (createRes.autoApproved) {
+        await broadcastDoEvent(env, {
+          familyId: member.familyId,
+          reloadPolicy: true,
+          audience: { kind: "authorized_or_admin" },
+          frame: { type: "GRANT_DECIDED", grant: created },
+        });
+        if (createRes.policyRevision !== null) {
+          await notifyDoPolicyUpdated(env, {
+            familyId: member.familyId,
+            policyRevision: createRes.policyRevision,
+            reason: "grant_decided",
+            grantId,
+            accountBlindId: created.accountBlindId,
+            bucketId: created.bucketId,
+            extraPpm: created.extraPpm,
+          });
+        }
+        await dispatchWebhookWithContext(env, ctx, {
+          eventType: "grant_decided",
+          severity: "info",
+          familyId: member.familyId,
+          bucketId: created.bucketId,
+          grantStatus: "approved",
+          extraPct: Math.round(created.extraPpm / 10_000),
+          occurredAtMs: nowMs,
+        });
+      } else {
+        await broadcastDoEvent(env, {
+          familyId: member.familyId,
+          reloadPolicy: true,
+          audience: { kind: "authorized_or_admin" },
+          frame: { type: "GRANT_REQUEST_CREATED", grant: created },
+        });
+        await dispatchWebhookWithContext(env, ctx, {
+          eventType: "grant_created",
+          severity: "info",
+          familyId: member.familyId,
+          bucketId: created.bucketId,
+          extraPct: Math.round(created.extraPpm / 10_000),
+          approveCount: created.approveCount,
+          requiredApprovals: created.requiredApprovals,
+          occurredAtMs: nowMs,
+        });
+      }
 
       return dashboardJson(
         {
@@ -1830,6 +3513,7 @@ async function handleDashboardHost(
         await broadcastDoEvent(env, {
           familyId: member.familyId,
           reloadPolicy: true,
+          audience: { kind: "authorized_or_admin" },
           frame: { type: "GRANT_DECIDED", grant: voteRes.grant },
         });
         if (
@@ -1846,10 +3530,20 @@ async function handleDashboardHost(
             extraPpm: voteRes.grant.extraPpm,
           });
         }
+        await dispatchWebhookWithContext(env, ctx, {
+          eventType: "grant_decided",
+          severity: "info",
+          familyId: member.familyId,
+          bucketId: voteRes.grant.bucketId,
+          grantStatus: voteRes.newlyDecided,
+          extraPct: Math.round(voteRes.grant.extraPpm / 10_000),
+          occurredAtMs: nowMs,
+        });
       } else {
         await broadcastDoEvent(env, {
           familyId: member.familyId,
           reloadPolicy: true,
+          audience: { kind: "authorized_or_admin" },
           frame: { type: "GRANT_VOTE_UPDATED", grant: voteRes.grant },
         });
       }
@@ -1861,65 +3555,172 @@ async function handleDashboardHost(
       });
     }
 
-    // `op === "decide"` -> Admin direct decision (legacy compatibility)
+    if (parsed.data.op === "withdraw") {
+      if (
+        member.role !== "admin" &&
+        (member.accessPolicy !== "authorized" || !member.accountBlindId)
+      ) {
+        return dashboardJson(
+          { error: "account_not_authorized", serverTimeMs: nowMs },
+          403,
+        );
+      }
+      const withdrawRes = await withdrawMajorityGrant(env.DB, {
+        familyId: member.familyId,
+        grantId: parsed.data.grantId.toLowerCase(),
+        allowedAccountBlindIds: member.accountBlindId
+          ? [member.accountBlindId]
+          : [],
+        isAdmin: member.role === "admin",
+        nowMs,
+      });
+      if (!withdrawRes.ok) {
+        return dashboardJson(
+          { error: withdrawRes.errorCode, serverTimeMs: nowMs },
+          withdrawRes.status,
+        );
+      }
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "grant_withdrawn",
+        targetId: withdrawRes.grant.grantId,
+        occurredAtMs: nowMs,
+      });
+      await broadcastDoEvent(env, {
+        familyId: member.familyId,
+        reloadPolicy: true,
+        audience: { kind: "authorized_or_admin" },
+        frame: { type: "GRANT_DECIDED", grant: withdrawRes.grant },
+      });
+      return dashboardJson({
+        ok: true,
+        grant: withdrawRes.grant,
+        serverTimeMs: nowMs,
+      });
+    }
+
+    // `op === "decide"` -> Admin direct override with B-23 `.toLowerCase()`, terminal-state guard,
+    // `GRANT_DECIDED` broadcast, audit event, and webhook trigger!
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
     }
 
-    const grantRow = await env.DB.prepare(
-      `SELECT grant_id, account_blind_id, bucket_id, extra_ppm
-       FROM quota_override_grants
-       WHERE family_id = ? AND grant_id = ?`,
-    )
-      .bind(member.familyId, parsed.data.grantId)
-      .first<{
-        grant_id: string;
-        account_blind_id: string;
-        bucket_id: string;
-        extra_ppm: number;
-      }>();
-
-    if (!grantRow) {
-      return dashboardJson({ error: "grant_not_found", serverTimeMs: nowMs }, 404);
+    const decideRes = await adminDecideGrant(env.DB, {
+      familyId: member.familyId,
+      grantId: parsed.data.grantId.toLowerCase(),
+      decision: parsed.data.decision,
+      nowMs,
+    });
+    if (!decideRes.ok) {
+      return dashboardJson(
+        { error: decideRes.errorCode, serverTimeMs: nowMs },
+        decideRes.status,
+      );
     }
 
-    await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE quota_override_grants
-         SET status = ?, decided_at_ms = ?
-         WHERE family_id = ? AND grant_id = ?`,
-      ).bind(parsed.data.decision, nowMs, member.familyId, parsed.data.grantId),
-      env.DB.prepare(
-        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-      ).bind(member.familyId),
-    ]);
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "grant_admin_decided",
+      targetId: decideRes.grant.grantId,
+      policyRevision: decideRes.policyRevision,
+      occurredAtMs: nowMs,
+    });
 
-    const revRow = await env.DB.prepare(
-      `SELECT policy_revision FROM families WHERE family_id = ?`,
-    )
-      .bind(member.familyId)
-      .first<{ policy_revision: number }>();
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      reloadPolicy: true,
+      audience: { kind: "authorized_or_admin" },
+      frame: { type: "GRANT_DECIDED", grant: decideRes.grant },
+    });
 
     await notifyDoPolicyUpdated(env, {
       familyId: member.familyId,
-      policyRevision: revRow?.policy_revision ?? 1,
+      policyRevision: decideRes.policyRevision,
       reason: "grant_decided",
-      grantId: grantRow.grant_id,
-      accountBlindId: grantRow.account_blind_id,
-      bucketId: grantRow.bucket_id,
-      extraPpm: parsed.data.decision === "approved" ? grantRow.extra_ppm : 0,
+      grantId: decideRes.grant.grantId,
+      accountBlindId: decideRes.grant.accountBlindId,
+      bucketId: decideRes.grant.bucketId,
+      extraPpm:
+        parsed.data.decision === "approved" ? decideRes.grant.extraPpm : 0,
+    });
+
+    await dispatchWebhookWithContext(env, ctx, {
+      eventType: "grant_decided",
+      severity: "info",
+      familyId: member.familyId,
+      bucketId: decideRes.grant.bucketId,
+      grantStatus: parsed.data.decision,
+      extraPct: Math.round(decideRes.grant.extraPpm / 10_000),
+      occurredAtMs: nowMs,
     });
 
     return dashboardJson({
       ok: true,
-      grantId: grantRow.grant_id,
+      grantId: decideRes.grant.grantId,
       decision: parsed.data.decision,
-      policyRevision: revRow?.policy_revision ?? 1,
+      policyRevision: decideRes.policyRevision,
       serverTimeMs: nowMs,
     });
   }
 
-  // 9. `GET /api/v1/dashboard/events` (Owner / Admin ONLY — members blocked!)
+  // 10. Cooperative Slot Queue (Dashboard API): `GET|POST /api/v1/dashboard/slot-queue` (`B-35`)
+  if (method === "GET" && path === "/api/v1/dashboard/slot-queue") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "account_not_authorized", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const stub = getFamilyHubStub(env, member.familyId);
+    const qs = member.accountBlindId
+      ? `?viewerAccountBlindId=${encodeURIComponent(member.accountBlindId)}`
+      : "";
+    const doResp = await stub.fetch(
+      `https://do.internal/internal/slot-queue${qs}`,
+      { method: "GET" },
+    );
+    const data = await doResp.json();
+    return dashboardJson(data, doResp.status);
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/slot-queue") {
+    if (member.role !== "admin" && member.accessPolicy !== "authorized") {
+      return dashboardJson(
+        { error: "account_not_authorized", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    if (!member.accountBlindId) {
+      return dashboardJson(
+        { error: "seat_claim_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const parsed = SlotQueueActionSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_slot_queue_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const stub = getFamilyHubStub(env, member.familyId);
+    const doResp = await stub.fetch("https://do.internal/internal/slot-queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        familyId: member.familyId,
+        actorAccountBlindId: member.accountBlindId,
+        actorIsAdmin: member.role === "admin",
+        action: parsed.data,
+      } satisfies InternalSlotQueueRequest),
+    });
+    const data = await doResp.json();
+    return dashboardJson(data, doResp.status);
+  }
+
+  // 11. `GET /api/v1/dashboard/events` (Owner / Admin ONLY, composite cursor + filters `B-26`)
   if (method === "GET" && path === "/api/v1/dashboard/events") {
     if (member.role !== "admin") {
       return dashboardJson(
@@ -1928,16 +3729,41 @@ async function handleDashboardHost(
       );
     }
     const beforeParam = url.searchParams.get("beforeMinuteMs");
+    const beforeEventId = url.searchParams.get("beforeEventId")?.trim() || null;
+    const accountBlindId =
+      url.searchParams.get("accountBlindId")?.trim().toLowerCase() || null;
+    const bucketId = url.searchParams.get("bucketId")?.trim() || null;
+    const fromParam = url.searchParams.get("fromMs");
+    const toParam = url.searchParams.get("toMs");
     const limitParam = Number(url.searchParams.get("limit") ?? "25");
+
     const beforeMs =
       beforeParam !== null && /^\d+$/.test(beforeParam)
         ? Number(beforeParam)
         : null;
+    const fromMs =
+      fromParam !== null && /^\d+$/.test(fromParam) ? Number(fromParam) : null;
+    const toMs =
+      toParam !== null && /^\d+$/.test(toParam) ? Number(toParam) : null;
+
     const page = await queryDashboardEventsPage(
       env.DB,
       member.familyId,
       beforeMs,
       Number.isFinite(limitParam) ? limitParam : 25,
+      {
+        beforeEventId:
+          beforeEventId && /^[0-9a-f]{64}$/.test(beforeEventId)
+            ? beforeEventId
+            : null,
+        accountBlindId:
+          accountBlindId && /^[0-9a-f]{64}$/.test(accountBlindId)
+            ? accountBlindId
+            : null,
+        bucketId,
+        fromMs,
+        toMs,
+      },
     );
     return dashboardJson({
       serverTimeMs: nowMs,
@@ -1945,7 +3771,8 @@ async function handleDashboardHost(
     });
   }
 
-  // 10. `POST /api/v1/dashboard/v2-keys` (Admin / Owner sets up Dual-Key + ECDH P-256)
+  // 12. Dual-Key Setup & Rotation (`B-17`): `POST /api/v1/dashboard/v2-keys`,
+  //     `POST /api/v1/dashboard/keys/rotate`, `GET /api/v1/dashboard/keys/versions`
   if (method === "POST" && path === "/api/v1/dashboard/v2-keys") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
@@ -1979,7 +3806,53 @@ async function handleDashboardHost(
     });
   }
 
-  // 11. `GET /api/v1/dashboard/owner/models` (STRICT Owner / Admin ONLY!)
+  if (method === "POST" && path === "/api/v1/dashboard/keys/rotate") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardKeysRotateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_key_rotation_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const rotated = await rotateFamilyV2Keys(env.DB, env.SERVER_ACCESS_PEPPER, {
+      familyId: member.familyId,
+      ...parsed.data,
+      nowMs,
+    });
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "keys_rotated",
+      targetId: `v${rotated.keyVersion}`,
+      policyRevision: rotated.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: rotated.policyRevision,
+      reason: "v2_keys_updated",
+    });
+    return dashboardJson({
+      ok: true,
+      keyVersion: rotated.keyVersion,
+      revokedSessions: rotated.revokedSessions,
+      policyRevision: rotated.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (method === "GET" && path === "/api/v1/dashboard/keys/versions") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const versions = await listFamilyKeyVersions(env.DB, member.familyId);
+    return dashboardJson({ serverTimeMs: nowMs, versions });
+  }
+
+  // 13. `GET /api/v1/dashboard/owner/models` (STRICT Owner / Admin ONLY, multi-device v2!)
   if (method === "GET" && path === "/api/v1/dashboard/owner/models") {
     if (member.role !== "admin") {
       return dashboardJson(
@@ -2001,7 +3874,7 @@ async function handleDashboardHost(
     });
   }
 
-  // 12. `POST /api/v1/dashboard/member-pin` (Admin sets 6-digit personal Web PIN for a seat)
+  // 14. `POST /api/v1/dashboard/member-pin` (Admin sets 6-digit personal Web PIN, PBKDF2-SHA256)
   if (method === "POST" && path === "/api/v1/dashboard/member-pin") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
@@ -2019,7 +3892,7 @@ async function handleDashboardHost(
     return dashboardJson({ ok: true, serverTimeMs: nowMs });
   }
 
-  // 13. `POST /api/v1/dashboard/seat-claim` (Member claims seat with 6-digit PIN)
+  // 15. `POST /api/v1/dashboard/seat-claim` (Member claims seat with 6-digit PIN + 5-fail lockout `B-04`)
   if (method === "POST" && path === "/api/v1/dashboard/seat-claim") {
     const parsed = DashboardSeatClaimSchema.safeParse(parsedMutationData);
     if (!parsed.success) {
@@ -2037,18 +3910,30 @@ async function handleDashboardHost(
     );
     if (!claimRes.ok) {
       return dashboardJson(
-        { error: claimRes.errorCode, serverTimeMs: nowMs },
+        {
+          error: claimRes.errorCode,
+          ...(claimRes.retryAfterSec !== undefined
+            ? { retryAfterSec: claimRes.retryAfterSec }
+            : {}),
+          serverTimeMs: nowMs,
+        },
         claimRes.status,
+        claimRes.retryAfterSec !== undefined
+          ? { "Retry-After": String(claimRes.retryAfterSec) }
+          : undefined,
       );
     }
     return dashboardJson({ ...claimRes, serverTimeMs: nowMs });
   }
 
-  // 14. `POST /api/v1/dashboard/handoff/redeem` (Redeem 5-min Plugin -> Web handoff token)
+  // 16. `POST /api/v1/dashboard/handoff/redeem`
   if (method === "POST" && path === "/api/v1/dashboard/handoff/redeem") {
     const parsed = DashboardHandoffRedeemSchema.safeParse(parsedMutationData);
     if (!parsed.success) {
-      return dashboardJson({ error: "invalid_handoff_payload", serverTimeMs: nowMs }, 400);
+      return dashboardJson(
+        { error: "invalid_handoff_payload", serverTimeMs: nowMs },
+        400,
+      );
     }
     const redeemRes = await redeemWebHandoffToken(
       env.DB,
@@ -2068,7 +3953,7 @@ async function handleDashboardHost(
     return dashboardJson({ ...redeemRes, serverTimeMs: nowMs });
   }
 
-  // 15. Standalone <=6-member E2EE Family Group Chat (Dashboard API)
+  // 17. Standalone <=6-member E2EE Family Group Chat (Dashboard API, B-02/B-03/B-06)
   if (method === "GET" && path === "/api/v1/dashboard/chat/rooms") {
     const data = await listChatRoomsForAccount(env.DB, {
       familyId: member.familyId,
@@ -2100,6 +3985,7 @@ async function handleDashboardHost(
       e2eeRoomNameBlob: parsed.data.e2eeRoomNameBlob,
       memberAccountBlindIds: parsed.data.memberAccountBlindIds,
       isDefaultFamilyRoom: parsed.data.isDefaultFamilyRoom,
+      roomKeyWraps: parsed.data.roomKeyWraps,
       nowMs,
     });
     if (!res.ok) {
@@ -2109,6 +3995,7 @@ async function handleDashboardHost(
       {
         ok: true,
         roomId: res.roomId,
+        keyVersion: res.keyVersion,
         memberAccountBlindIds: res.memberAccountBlindIds,
         serverTimeMs: nowMs,
       },
@@ -2136,12 +4023,19 @@ async function handleDashboardHost(
       roomId: parsed.data.roomId.toLowerCase(),
       op: parsed.data.op,
       accountBlindId: parsed.data.accountBlindId,
+      actorAccountBlindId: member.accountBlindId,
+      actorIsAdmin: member.role === "admin",
+      roomKeyWraps: parsed.data.roomKeyWraps,
       nowMs,
     });
     if (!res.ok) {
       return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
-    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+    return dashboardJson({
+      ok: true,
+      keyVersion: res.keyVersion,
+      serverTimeMs: nowMs,
+    });
   }
 
   if (method === "GET" && path === "/api/v1/dashboard/chat/messages") {
@@ -2160,7 +4054,11 @@ async function handleDashboardHost(
     if (!res.ok) {
       return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
-    return dashboardJson({ serverTimeMs: nowMs, messages: res.messages });
+    return dashboardJson({
+      serverTimeMs: nowMs,
+      keyVersion: res.keyVersion,
+      messages: res.messages,
+    });
   }
 
   if (method === "POST" && path === "/api/v1/dashboard/chat/messages") {
@@ -2178,6 +4076,17 @@ async function handleDashboardHost(
         400,
       );
     }
+    // B-06: Accept optional `clientSentAtMs` within ±60s (and seamlessly support fixed `timeScope: "0"`)
+    if (
+      parsed.data.clientSentAtMs !== undefined &&
+      Math.abs(nowMs - parsed.data.clientSentAtMs) > CLOCK_SKEW_MAX_MS
+    ) {
+      return dashboardJson(
+        { error: "invalid_timestamp_drift", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const effectiveSentAtMs = parsed.data.clientSentAtMs ?? nowMs;
     const msgId = (parsed.data.msgId ?? crypto.randomUUID()).toLowerCase();
     const roomId = parsed.data.roomId.toLowerCase();
     const res = await insertChatMessageAndPrune(env.DB, {
@@ -2187,14 +4096,19 @@ async function handleDashboardHost(
       senderAccountBlindId: member.accountBlindId,
       msgKind: parsed.data.msgKind,
       e2eeBodyBlob: parsed.data.e2eeBodyBlob,
-      sentAtMs: nowMs,
+      sentAtMs: effectiveSentAtMs,
       nowMs,
     });
     if (!res.ok) {
       return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
+    // B-03: Deliver CHAT_MESSAGE_CREATED ONLY to room member sockets!
     await broadcastDoEvent(env, {
       familyId: member.familyId,
+      audience: {
+        kind: "accounts",
+        accountBlindIds: res.memberAccountBlindIds,
+      },
       frame: {
         type: "CHAT_MESSAGE_CREATED",
         roomId,
@@ -2204,11 +4118,280 @@ async function handleDashboardHost(
           senderAccountBlindId: member.accountBlindId,
           msgKind: parsed.data.msgKind,
           e2eeBodyBlob: parsed.data.e2eeBodyBlob,
-          sentAtMs: nowMs,
+          sentAtMs: effectiveSentAtMs,
         },
       },
     });
-    return dashboardJson({ ok: true, msgId, serverTimeMs: nowMs }, 201);
+    return dashboardJson(
+      { ok: true, msgId, sentAtMs: effectiveSentAtMs, serverTimeMs: nowMs },
+      201,
+    );
+  }
+
+  // 18. E2EE Family Lifecycle Ledger & Covenant: `GET|PUT /api/v1/dashboard/family-ledger`
+  if (method === "GET" && path === "/api/v1/dashboard/family-ledger") {
+    const blobs = await getFamilyLedgerBlobs(env.DB, member.familyId);
+    return dashboardJson({
+      familyId: member.familyId,
+      ...blobs,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (method === "PUT" && path === "/api/v1/dashboard/family-ledger") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardFamilyLedgerUpdateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_family_ledger_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const res = await updateFamilyLedgerBlobs(
+      env.DB,
+      member.familyId,
+      parsed.data,
+    );
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, 400);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "family_ledger_updated",
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+  }
+
+  // 19. Dynamic Versioned Price Catalog (`B-44`): `GET|PUT /api/v1/dashboard/price-catalog`
+  if (method === "GET" && path === "/api/v1/dashboard/price-catalog") {
+    const data = await getPriceCatalogForFamily(env.DB, member.familyId);
+    return dashboardJson({
+      priceCatalogVersion: data.priceCatalogVersion,
+      entries: data.entries,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (method === "PUT" && path === "/api/v1/dashboard/price-catalog") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardPriceCatalogUpdateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_price_catalog_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const updated = await upsertPriceCatalogEntries(
+      env.DB,
+      member.familyId,
+      parsed.data.entries,
+    );
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "price_catalog_updated",
+      targetId: `v${updated.priceCatalogVersion}`,
+      policyRevision: updated.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: updated.policyRevision,
+      reason: "price_catalog_updated",
+    });
+    return dashboardJson({
+      ok: true,
+      priceCatalogVersion: updated.priceCatalogVersion,
+      policyRevision: updated.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 20. Zero-PII External Notification Webhooks (`B-36`, scoped to `generic` + `telegram`)
+  if (method === "GET" && path === "/api/v1/dashboard/webhooks") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const webhooks = await listFamilyWebhooks(env.DB, member.familyId);
+    return dashboardJson({ serverTimeMs: nowMs, webhooks });
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/webhooks") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardWebhookCreateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_webhook_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const webhookId = (parsed.data.webhookId ?? crypto.randomUUID()).toLowerCase();
+    const res = await createFamilyWebhook(env.DB, {
+      familyId: member.familyId,
+      webhookId,
+      channelType: parsed.data.channelType,
+      label: parsed.data.label,
+      targetUrl: parsed.data.targetUrl,
+      secretToken: parsed.data.secretToken ?? null,
+      events: parsed.data.events,
+      enabled: parsed.data.enabled,
+      cooldownSec: parsed.data.cooldownSec,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "webhook_created",
+      targetId: webhookId,
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson(
+      { ok: true, webhookId: res.webhookId, targetUrl: res.targetUrl, serverTimeMs: nowMs },
+      201,
+    );
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/webhooks/notify-renewal") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed =
+      DashboardWebhookRenewalNotifySchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_renewal_notify_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const deliveries = await dispatchZeroPiiWebhooks(env, {
+      eventType: "renewal_reminder",
+      severity: parsed.data.daysRemaining <= 1 ? "warning" : "info",
+      familyId: member.familyId,
+      daysRemaining: parsed.data.daysRemaining,
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, deliveries, serverTimeMs: nowMs });
+  }
+
+  const webhookTestMatch = path.match(
+    /^\/api\/v1\/dashboard\/webhooks\/([0-9a-f-]{36})\/test$/i,
+  );
+  if (webhookTestMatch && method === "POST") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const webhookId = webhookTestMatch[1]!.toLowerCase();
+    const deliveries = await dispatchZeroPiiWebhooks(
+      env,
+      {
+        eventType: "test_ping",
+        severity: "info",
+        familyId: member.familyId,
+        occurredAtMs: nowMs,
+      },
+      { webhookId, bypassCooldown: true },
+    );
+    if (deliveries.length === 0) {
+      return dashboardJson(
+        { error: "webhook_not_found", serverTimeMs: nowMs },
+        404,
+      );
+    }
+    return dashboardJson({
+      ok: true,
+      delivered: deliveries[0]!.delivered,
+      statusCode: deliveries[0]!.statusCode,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  const webhookIdMatch = path.match(
+    /^\/api\/v1\/dashboard\/webhooks\/([0-9a-f-]{36})$/i,
+  );
+  if (webhookIdMatch && (method === "PUT" || method === "PATCH")) {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const webhookId = webhookIdMatch[1]!.toLowerCase();
+    const parsed = DashboardWebhookUpdateSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_webhook_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const res = await updateFamilyWebhook(env.DB, {
+      familyId: member.familyId,
+      webhookId,
+      patch: parsed.data,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "webhook_updated",
+      targetId: webhookId,
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+  }
+
+  if (webhookIdMatch && method === "DELETE") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const webhookId = webhookIdMatch[1]!.toLowerCase();
+    const deleted = await deleteFamilyWebhook(env.DB, member.familyId, webhookId);
+    if (!deleted) {
+      return dashboardJson(
+        { error: "webhook_not_found", serverTimeMs: nowMs },
+        404,
+      );
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "webhook_deleted",
+      targetId: webhookId,
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, deleted: true, serverTimeMs: nowMs });
+  }
+
+  // 21. Zero-PII Admin Audit Log (`B-47`): `GET /api/v1/dashboard/audit-events`
+  if (method === "GET" && path === "/api/v1/dashboard/audit-events") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const beforeParam = url.searchParams.get("beforeMs");
+    const beforeEventId = url.searchParams.get("beforeEventId")?.trim() || null;
+    const limitParam = Number(url.searchParams.get("limit") ?? "25");
+    const beforeMs =
+      beforeParam !== null && /^\d+$/.test(beforeParam)
+        ? Number(beforeParam)
+        : null;
+
+    const page = await queryAdminAuditEvents(env.DB, {
+      familyId: member.familyId,
+      beforeMs,
+      beforeEventId,
+      limit: Number.isFinite(limitParam) ? limitParam : 25,
+    });
+    return dashboardJson({ serverTimeMs: nowMs, ...page });
   }
 
   return dashboardJson({ error: "not_found" }, 404);
@@ -2222,7 +4405,7 @@ export default {
   async fetch(
     request: Request,
     env: Env,
-    _ctx?: ExecutionContext,
+    ctx?: ExecutionContext,
   ): Promise<Response> {
     const url = new URL(request.url);
     const hostname = extractNormalizedHostname(request);
@@ -2230,11 +4413,11 @@ export default {
     const dashboardHost = (env.DASHBOARD_HOST ?? "").trim().toLowerCase();
 
     if (agentHost && hostname === agentHost) {
-      return await handleAgentApiHost(request, url, env);
+      return await handleAgentApiHost(request, url, env, ctx);
     }
 
     if (dashboardHost && hostname === dashboardHost) {
-      return await handleDashboardHost(request, url, env);
+      return await handleDashboardHost(request, url, env, ctx);
     }
 
     return new Response(JSON.stringify({ error: "not_found" }), {

@@ -250,10 +250,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path12) {
-  if (!path12)
+function getElementAtPath(obj, path16) {
+  if (!path16)
     return obj;
-  return path12.reduce((acc, key) => acc?.[key], obj);
+  return path16.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -502,11 +502,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path12, issues) {
+function prefixIssues(path16, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path12);
+    iss.path.unshift(path16);
     return iss;
   });
 }
@@ -739,7 +739,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = /* @__PURE__ */ __name((error41, path12 = []) => {
+  const processError = /* @__PURE__ */ __name((error41, path16 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -749,7 +749,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path12, ...issue2.path];
+        const fullpath = [...path16, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -779,9 +779,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path12) {
+function toDotPath(path16) {
   const segs = [];
-  for (const seg of path12) {
+  for (const seg of path16) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -15524,8 +15524,8 @@ var require_utils = __commonJS({
       return ind;
     }
     __name(findToken, "findToken");
-    function removeDotSegments(path12) {
-      let input = path12;
+    function removeDotSegments(path16) {
+      let input = path16;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -15600,11 +15600,11 @@ var require_utils = __commonJS({
       return output.join("");
     }
     __name(removeDotSegments, "removeDotSegments");
-    function removeDotSegmentsRelative(path12) {
-      if (path12 === "" || path12[0] === "/") {
-        return removeDotSegments(path12);
+    function removeDotSegmentsRelative(path16) {
+      if (path16 === "" || path16[0] === "/") {
+        return removeDotSegments(path16);
       }
-      const segments = path12.split("/");
+      const segments = path16.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -15985,8 +15985,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path12 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path12 && path12 !== "/" ? path12 : void 0;
+        const path16 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path16 && path16 !== "/" ? path16 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -16050,7 +16050,7 @@ var require_schemes = __commonJS({
       return urnComponent;
     }
     __name(urnuuidSerialize, "urnuuidSerialize");
-    var http = (
+    var http2 = (
       /** @type {SchemeHandler} */
       {
         scheme: "http",
@@ -16059,11 +16059,11 @@ var require_schemes = __commonJS({
         serialize: httpSerialize
       }
     );
-    var https = (
+    var https2 = (
       /** @type {SchemeHandler} */
       {
         scheme: "https",
-        domainHost: http.domainHost,
+        domainHost: http2.domainHost,
         parse: httpParse,
         serialize: httpSerialize
       }
@@ -16107,8 +16107,8 @@ var require_schemes = __commonJS({
     var SCHEMES = (
       /** @type {Record<SchemeName, SchemeHandler>} */
       {
-        http,
-        https,
+        http: http2,
+        https: https2,
         ws,
         wss,
         urn,
@@ -19650,12 +19650,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f2;
     };
-    function addFormats(ajv, list, fs13, exportName) {
+    function addFormats(ajv, list, fs17, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f2 of list)
-        ajv.addFormat(f2, fs13[f2]);
+        ajv.addFormat(f2, fs17[f2]);
     }
     __name(addFormats, "addFormats");
     module.exports = exports = formatsPlugin;
@@ -19665,10 +19665,10 @@ var require_dist = __commonJS({
 });
 
 // src/server.ts
-import fs12 from "node:fs";
-import os7 from "node:os";
-import path11 from "node:path";
-import { fileURLToPath, pathToFileURL as pathToFileURL2 } from "node:url";
+import fs16 from "node:fs";
+import os9 from "node:os";
+import path15 from "node:path";
+import { fileURLToPath, pathToFileURL as pathToFileURL3 } from "node:url";
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
 var external_exports = {};
@@ -20156,8 +20156,8 @@ __name(getErrorMap, "getErrorMap");
 
 // ../../node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = /* @__PURE__ */ __name((params) => {
-  const { data, path: path12, errorMaps, issueData } = params;
-  const fullPath = [...path12, ...issueData.path || []];
+  const { data, path: path16, errorMaps, issueData } = params;
+  const fullPath = [...path16, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -20280,11 +20280,11 @@ var ParseInputLazyPath = class {
   static {
     __name(this, "ParseInputLazyPath");
   }
-  constructor(parent, value, path12, key) {
+  constructor(parent, value, path16, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path12;
+    this._path = path16;
     this._key = key;
   }
   get path() {
@@ -24003,11 +24003,11 @@ function normalizeObjectSchema(schema) {
   return void 0;
 }
 __name(normalizeObjectSchema, "normalizeObjectSchema");
-function getDotPath(path12) {
-  if (path12.length === 0) {
+function getDotPath(path16) {
+  if (path16.length === 0) {
     return "object root";
   }
-  return path12.reduce((acc, seg, index) => {
+  return path16.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -29838,6 +29838,7 @@ var StdioServerTransport = class {
 };
 
 // ../core/dist/schemas.js
+import net from "node:net";
 function strictObject2(shape) {
   return external_exports.object(shape).strict();
 }
@@ -29887,7 +29888,10 @@ var E2eeRecordTypeSchema = external_exports.enum([
   "grant_note",
   "chat_room_name",
   "chat_msg",
-  "owner_model_summary"
+  "owner_model_summary",
+  "chat_room_key",
+  "family_ledger",
+  "family_covenant"
 ]);
 var QuotaBucketSampleItemSchema = strictObject2({
   bucketId: BucketIdSchema,
@@ -29904,6 +29908,8 @@ var LeaseActionSchema = strictObject2({
   bucketId: BucketIdSchema.optional(),
   workloadKind: WorkloadKindSchema.optional(),
   estBurnPpmPerMin: NonNegativeSafeIntSchema.optional(),
+  ttlMs: external_exports.number().int().min(1e3).max(18e4).optional(),
+  expiresAtMs: NonNegativeSafeIntSchema.optional(),
   e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional()
 });
 var ActiveLeaseSchema = strictObject2({
@@ -29912,7 +29918,8 @@ var ActiveLeaseSchema = strictObject2({
   workloadKind: WorkloadKindSchema,
   estBurnPpmPerMin: NonNegativeSafeIntSchema,
   expiresAtMs: NonNegativeSafeIntSchema,
-  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional()
+  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional(),
+  isOwnOtherDevice: external_exports.boolean().optional()
 });
 var OutboundUsageEventSchema = strictObject2({
   eventId: Hex64Schema,
@@ -29932,6 +29939,39 @@ var OwnerSealedModelItemSchema = strictObject2({
   bucketId: BucketIdSchema,
   sealedModelBlob: OwnerSealedBlobSchema
 });
+var PromptCreditsSampleSchema = strictObject2({
+  available: external_exports.number().nullable(),
+  monthly: external_exports.number().nullable(),
+  unexpectedDrop: external_exports.boolean().optional()
+});
+var CalibrationSampleSchema = strictObject2({
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  deltaRemainingPpm: PpmIntSchema,
+  deltaCostMicroUsd: NonNegativeSafeIntSchema,
+  sampledAtMinuteMs: NonNegativeSafeIntSchema
+});
+var DynamicPriceCatalogItemSchema = strictObject2({
+  modelPattern: external_exports.string().min(1).max(128),
+  displayName: external_exports.string().min(1).max(128).optional(),
+  familyBucket: external_exports.string().min(1).max(48),
+  inputPerM: external_exports.number().min(0),
+  outputPerM: external_exports.number().min(0),
+  cacheReadPerM: external_exports.number().min(0),
+  cacheWritePerM: external_exports.number().min(0),
+  effectiveFromMs: NonNegativeSafeIntSchema.optional()
+});
+var SlotQueueItemSchema = strictObject2({
+  queueId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  status: external_exports.string().min(1).max(32),
+  reservedFromMs: NonNegativeSafeIntSchema,
+  reservedUntilMs: NonNegativeSafeIntSchema,
+  graceRequestedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  isOwn: external_exports.boolean().optional()
+});
 var SyncPulseRequestSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
   familyId: UuidV4Schema,
@@ -29940,7 +29980,11 @@ var SyncPulseRequestSchema = strictObject2({
   quotaSample: QuotaSampleEnvelopeSchema.nullable(),
   leaseAction: LeaseActionSchema,
   eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100),
-  ownerSealedModelBlobs: external_exports.array(OwnerSealedModelItemSchema).max(32).optional()
+  ownerSealedModelBlobs: external_exports.array(OwnerSealedModelItemSchema).max(32).optional(),
+  promptCredits: PromptCreditsSampleSchema.optional(),
+  calibrationSamples: external_exports.array(CalibrationSampleSchema).max(32).optional(),
+  knownPriceCatalogVersion: NonNegativeSafeIntSchema.optional(),
+  reportingPaused: external_exports.boolean().optional()
 });
 var MemberBucketBudgetViewSchema = strictObject2({
   bucketId: BucketIdSchema,
@@ -29950,6 +29994,7 @@ var MemberBucketBudgetViewSchema = strictObject2({
   approvedExtraPpm: PpmIntSchema,
   myUsedPpm: ExtendedPpmIntSchema,
   poolOfficialRemainingPpm: PpmIntSchema.nullable(),
+  elasticFreezeFloorPpm: PpmIntSchema.optional(),
   elasticFrozen: external_exports.boolean(),
   hardBlockEnabled: external_exports.boolean()
 });
@@ -29972,13 +30017,16 @@ var ReconciliationBucketStatusSchema = strictObject2({
   ]),
   suspectCount: NonNegativeSafeIntSchema.default(0)
 });
+var VotingQuorumModeSchema = external_exports.enum(["all", "active_24h", "online"]);
 var PendingGrantSummarySchema = strictObject2({
   grantId: UuidV4Schema,
   accountBlindId: Hex64Schema,
+  requesterAccountBlindId: Hex64Schema.optional(),
   bucketId: BucketIdSchema,
+  bucketOfficialRemainingPpm: PpmIntSchema.nullable().optional(),
   windowResetAtMs: NonNegativeSafeIntSchema,
   extraPpm: PpmIntSchema,
-  status: external_exports.enum(["pending", "approved", "rejected", "expired"]),
+  status: external_exports.enum(["pending", "approved", "rejected", "expired", "withdrawn"]),
   e2eeReasonBlob: E2eeCipherBlobSchema.nullable().optional(),
   approveCount: NonNegativeSafeIntSchema.default(0),
   rejectCount: NonNegativeSafeIntSchema.default(0),
@@ -29986,6 +30034,7 @@ var PendingGrantSummarySchema = strictObject2({
   eligibleVoterCount: NonNegativeSafeIntSchema.default(1),
   myVote: external_exports.enum(["approve", "reject"]).nullable().optional(),
   expiresAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  quorumMode: VotingQuorumModeSchema.optional(),
   createdAtMs: NonNegativeSafeIntSchema
 });
 var SyncPulseMatchedResponseSchema = strictObject2({
@@ -29999,7 +30048,11 @@ var SyncPulseMatchedResponseSchema = strictObject2({
   adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().optional(),
   reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
   pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
-  unreadChatCount: NonNegativeSafeIntSchema.optional()
+  unreadChatCount: NonNegativeSafeIntSchema.optional(),
+  droppedRestricted: external_exports.array(Hex64Schema).optional(),
+  priceCatalogVersion: NonNegativeSafeIntSchema.optional(),
+  priceCatalog: external_exports.array(DynamicPriceCatalogItemSchema).optional(),
+  slotQueue: external_exports.array(SlotQueueItemSchema).optional()
 });
 var SyncPulseUnmatchedResponseSchema = strictObject2({
   serverTimeMs: NonNegativeSafeIntSchema,
@@ -30030,12 +30083,18 @@ var AgentGrantVoteRequestSchema = strictObject2({
   voterAccountBlindId: Hex64Schema,
   vote: external_exports.enum(["approve", "reject"])
 });
+var ChatRoomKeyWrapItemSchema = strictObject2({
+  accountBlindId: Hex64Schema,
+  keyVersion: external_exports.number().int().min(1).default(1),
+  wrappedKeyBlob: OwnerSealedBlobSchema
+});
 var AgentChatRoomCreateSchema = strictObject2({
   familyId: UuidV4Schema,
   roomId: UuidV4Schema,
   creatorAccountBlindId: Hex64Schema,
   e2eeRoomNameBlob: E2eeCipherBlobSchema,
-  memberAccountBlindIds: external_exports.array(Hex64Schema).min(1).max(6)
+  memberAccountBlindIds: external_exports.array(Hex64Schema).min(1).max(6),
+  roomKeyWraps: external_exports.array(ChatRoomKeyWrapItemSchema).max(6).optional()
 });
 var AgentChatMessageCreateSchema = strictObject2({
   familyId: UuidV4Schema,
@@ -30049,6 +30108,89 @@ var AgentChatMessageCreateSchema = strictObject2({
 var AgentWebHandoffRequestSchema = strictObject2({
   familyId: UuidV4Schema,
   accountBlindId: Hex64Schema
+});
+var AgentIdentityProbeRequestSchema = strictObject2({
+  accountBlindId: Hex64Schema,
+  familyId: UuidV4Schema.optional(),
+  memberEcdhPublicJwk: external_exports.object({
+    kty: external_exports.literal("EC"),
+    crv: external_exports.literal("P-256"),
+    x: external_exports.string().min(16).max(128),
+    y: external_exports.string().min(16).max(128),
+    ext: external_exports.boolean().optional()
+  }).strict().optional()
+});
+var AgentIdentityProbeResponseSchema = strictObject2({
+  ok: external_exports.boolean(),
+  accountMatched: external_exports.boolean(),
+  accessPolicy: AccessPolicySchema.nullable().optional(),
+  serverTimeMs: NonNegativeSafeIntSchema
+});
+var AgentGrantWithdrawRequestSchema = strictObject2({
+  grantId: UuidV4Schema
+});
+var AgentSlotQueueActionRequestSchema = strictObject2({
+  op: external_exports.enum(["reserve", "release", "request_grace"]),
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  durationMinutes: external_exports.number().int().min(1).max(480).optional(),
+  targetLeaseId: UuidV4Schema.optional(),
+  graceSeconds: external_exports.number().int().min(10).max(3600).optional()
+});
+var LocalSyncHealthSchema = strictObject2({
+  lastSuccessAtMs: NonNegativeSafeIntSchema.nullable().default(null),
+  lastAttemptAtMs: NonNegativeSafeIntSchema.nullable().default(null),
+  lastErrorCode: external_exports.string().max(128).nullable().default(null),
+  pendingQueueCount: NonNegativeSafeIntSchema.default(0),
+  consecutiveFailures: NonNegativeSafeIntSchema.default(0),
+  clockOffsetMs: external_exports.number().int().min(-864e5).max(864e5).default(0),
+  proxyActive: external_exports.boolean().default(false)
+});
+var LsSchemaHealthSchema = strictObject2({
+  status: external_exports.enum(["ok", "degraded", "drift_detected"]),
+  unknownTagCount: NonNegativeSafeIntSchema,
+  unknownTagsSample: external_exports.array(external_exports.number().int().min(0)).max(16).default([]),
+  fallbackStreak: NonNegativeSafeIntSchema,
+  totalDecoded: NonNegativeSafeIntSchema,
+  lastUpdatedAtMs: NonNegativeSafeIntSchema
+});
+var BucketBurnRateSummarySchema = strictObject2({
+  bucketId: BucketIdSchema,
+  estBurnPpmPerMin: external_exports.number().min(0),
+  projectedExhaustAtMs: NonNegativeSafeIntSchema.nullable(),
+  minutesToExhaust: external_exports.number().min(0).nullable(),
+  willExhaustBeforeReset: external_exports.boolean(),
+  sampleCount: NonNegativeSafeIntSchema
+});
+var GeminiFallbackHintSchema = strictObject2({
+  recommended: external_exports.boolean(),
+  thirdPartyBucketId: BucketIdSchema,
+  geminiBucketId: BucketIdSchema,
+  thirdPartyRemainingPct: external_exports.number().min(0).max(100),
+  geminiRemainingPct: external_exports.number().min(0).max(100),
+  reasonZh: external_exports.string().max(240),
+  reasonEn: external_exports.string().max(240)
+});
+var SpikeAlertStateSchema = strictObject2({
+  active: external_exports.boolean(),
+  bucketId: BucketIdSchema,
+  deltaPpm: PpmIntSchema,
+  windowMinutes: external_exports.number().int().min(1).max(60),
+  detectedAtMs: NonNegativeSafeIntSchema
+});
+var SwarmTreeRollupViewSchema = strictObject2({
+  rootSessionKey: external_exports.string().min(1).max(64),
+  stepsCount: NonNegativeSafeIntSchema,
+  totalTokens: NonNegativeSafeIntSchema,
+  costMicroUsd: NonNegativeSafeIntSchema,
+  thinkingTokens: NonNegativeSafeIntSchema,
+  compactionTokens: NonNegativeSafeIntSchema
+});
+var QuietHoursConfigSchema = strictObject2({
+  enabled: external_exports.boolean().default(false),
+  startHour: external_exports.number().int().min(0).max(23).default(23),
+  endHour: external_exports.number().int().min(0).max(23).default(8),
+  maxUtilizationPpm: PpmIntSchema.default(6e5)
 });
 var LocalQuotaBucketStateSchema = strictObject2({
   bucketId: BucketIdSchema,
@@ -30074,11 +30216,18 @@ var QuotaStateSnapshotSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
   locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
+  quotaUpdatedAtMs: NonNegativeSafeIntSchema.optional(),
+  grantsUpdatedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
   lsVersion: external_exports.string().nullable(),
   mode: AccountRuntimeModeSchema,
   activeAccountBlindId: Hex64Schema.nullable(),
   confirmedAccountFingerprint: Hex64Schema.nullable(),
   pendingSwitch: external_exports.boolean(),
+  storageUnverified: external_exports.boolean().optional(),
+  reportingPaused: external_exports.boolean().optional(),
+  inFlightReservedPpm: PpmIntSchema.optional(),
+  promptCreditsUnexpectedDrop: external_exports.boolean().optional(),
+  previousAvailablePromptCredits: external_exports.number().nullable().optional(),
   zeroCreditBurnEnabled: external_exports.boolean(),
   economyAutopilotEnabled: external_exports.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
@@ -30088,6 +30237,7 @@ var QuotaStateSnapshotSchema = strictObject2({
   sprintWarn95Ppm: PpmIntSchema,
   hardBlock100Ppm: ExtendedPpmIntSchema,
   runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  quietHours: QuietHoursConfigSchema.optional(),
   composerHudEnabled: external_exports.boolean().default(true),
   composerLocalStatsEnabled: external_exports.boolean().default(true),
   composerCoexistCompact: external_exports.boolean().default(true),
@@ -30099,9 +30249,18 @@ var QuotaStateSnapshotSchema = strictObject2({
   peerActiveLeases: external_exports.array(ActiveLeaseSchema),
   reconciliation: external_exports.array(ReconciliationBucketStatusSchema).optional(),
   pendingGrants: external_exports.array(PendingGrantSummarySchema).optional(),
+  slotQueue: external_exports.array(SlotQueueItemSchema).optional(),
   unreadChatCount: NonNegativeSafeIntSchema.optional(),
   activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
-  activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional()
+  activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional(),
+  syncHealth: LocalSyncHealthSchema.optional(),
+  lsSchemaHealth: LsSchemaHealthSchema.optional(),
+  burnRateByBucket: external_exports.record(BucketIdSchema, BucketBurnRateSummarySchema).optional(),
+  bindingBucketId: BucketIdSchema.nullable().optional(),
+  geminiFallbackHint: GeminiFallbackHintSchema.nullable().optional(),
+  spikeAlert: SpikeAlertStateSchema.nullable().optional(),
+  swarmTreeRollups: external_exports.array(SwarmTreeRollupViewSchema).max(16).optional(),
+  configWarning: external_exports.string().max(256).nullable().optional()
 });
 var LocalConfigSchema = strictObject2({
   schemaVersion: external_exports.literal(2),
@@ -30112,7 +30271,18 @@ var LocalConfigSchema = strictObject2({
   dashboardBaseUrl: external_exports.string().url().nullable().default(null),
   privacyMode: PrivacyModeSchema.default("e2ee_strict"),
   personalAccountBlindIds: external_exports.array(Hex64Schema).max(32).default([]),
+  knownFamilyAccountBlindIds: external_exports.array(Hex64Schema).max(16).default([]),
   adminPublicKeySpkiB64: external_exports.string().min(32).max(512).nullable().default(null),
+  clockOffsetMs: external_exports.number().int().min(-864e5).max(864e5).default(0),
+  proxyUrl: external_exports.string().max(256).nullable().default(null),
+  reportingPaused: external_exports.boolean().default(false),
+  cnyRate: external_exports.number().min(1).max(20).default(7.25),
+  knownPolicyRevision: NonNegativeSafeIntSchema.default(0),
+  knownPriceCatalogVersion: NonNegativeSafeIntSchema.default(0),
+  quietHours: QuietHoursConfigSchema.optional(),
+  swarmTreeCostCapMicroUsd: NonNegativeSafeIntSchema.nullable().default(null),
+  privacyBlurEnabled: external_exports.boolean().default(false),
+  lastConfigSalvageWarning: external_exports.string().max(256).nullable().default(null),
   zeroCreditBurnEnabled: external_exports.boolean().default(true),
   /** Deprecated v1 flag — v2.0 NEVER auto-downgrades models; kept only for clean config migration. */
   economyAutopilotEnabled: external_exports.boolean().default(false),
@@ -30269,6 +30439,33 @@ var UNC_PATH_VALUE_RE = /\\\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_.$ -]+/;
 var POSIX_PATH_VALUE_RE = /(?:^|[\s"'])\/(?:Users|home|var|etc|opt|mnt|private)\/[^\s"']+/;
 var GIT_REMOTE_VALUE_RE = /(?:ssh:\/\/git@|git@[A-Za-z0-9.-]+:|https?:\/\/[A-Za-z0-9.-]+\/[^\s"']+\.git\b)/i;
 var IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
+var IPV6_CANDIDATE_RE = /(?:^|[\s"'(\[=,/])([0-9a-fA-F:]{2,45}(?:%[A-Za-z0-9_.-]+)?)(?=$|[\s"')\],/;])/g;
+function containsIpv6AddressLiteral(val) {
+  if (!val.includes(":")) {
+    return false;
+  }
+  const trimmed = val.trim().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  if (trimmed.includes(":") && net.isIP(trimmed) === 6) {
+    return true;
+  }
+  IPV6_CANDIDATE_RE.lastIndex = 0;
+  let match;
+  while ((match = IPV6_CANDIDATE_RE.exec(val)) !== null) {
+    const raw = (match[1] ?? "").split("%")[0] ?? "";
+    if (!raw.includes(":")) {
+      continue;
+    }
+    const colonCount = (raw.match(/:/g) ?? []).length;
+    if (!raw.includes("::") && colonCount < 3) {
+      continue;
+    }
+    if (net.isIP(raw) === 6) {
+      return true;
+    }
+  }
+  return false;
+}
+__name(containsIpv6AddressLiteral, "containsIpv6AddressLiteral");
 function normalizeKey(key) {
   return key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
 }
@@ -30289,8 +30486,8 @@ function inspectStringValue(val, fieldPath) {
   if (WIN_PATH_VALUE_RE.test(val) || UNC_PATH_VALUE_RE.test(val) || POSIX_PATH_VALUE_RE.test(val)) {
     throw new PrivacyPolicyViolationError("04_WORKSPACE_FILE_PATH", fieldPath, "Filesystem path detected in outbound string");
   }
-  if (IPV4_VALUE_RE.test(val)) {
-    throw new PrivacyPolicyViolationError("10_CLIENT_IP_GEOLOCATION", fieldPath, "IPv4 address literal detected in outbound string");
+  if (IPV4_VALUE_RE.test(val) || containsIpv6AddressLiteral(val)) {
+    throw new PrivacyPolicyViolationError("10_CLIENT_IP_GEOLOCATION", fieldPath, "IPv4/IPv6 address literal detected in outbound string");
   }
 }
 __name(inspectStringValue, "inspectStringValue");
@@ -30601,7 +30798,8 @@ function resolveAadComponents(ctx) {
         familyId,
         recordType: ctx.recordType,
         subjectId: `${ctx.leaseId.toLowerCase()}:${ctx.bucketId}`,
-        timeScope: String(ctx.expiresAtMs)
+        // Fixed "0" so server-recomputed lease expiresAtMs never breaks AES-GCM AAD (`B-40`)
+        timeScope: "0"
       };
     case "grant_note":
       return {
@@ -30622,7 +30820,8 @@ function resolveAadComponents(ctx) {
         familyId,
         recordType: ctx.recordType,
         subjectId: `${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}`,
-        timeScope: String(ctx.sentAtMs)
+        // Fixed "0" (`B-06`): roomId:msgId UUIDv4 already uniquely prevents cross-message substitution
+        timeScope: "0"
       };
     case "owner_model_summary":
       return {
@@ -30630,6 +30829,27 @@ function resolveAadComponents(ctx) {
         recordType: ctx.recordType,
         subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
         timeScope: ctx.scopeKey
+      };
+    case "chat_room_key":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.roomId.toLowerCase()}:${ctx.recipientAccountBlindId.toLowerCase()}`,
+        timeScope: String(ctx.keyVersion)
+      };
+    case "family_ledger":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: (ctx.subjectId ?? familyId).trim().toLowerCase(),
+        timeScope: "0"
+      };
+    case "family_covenant":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: (ctx.subjectId ?? familyId).trim().toLowerCase(),
+        timeScope: "0"
       };
   }
 }
@@ -30639,6 +30859,17 @@ function buildE2eeAadString(ctx) {
   return `agy-fc-e2ee-v1|${familyId}|${recordType2}|${subjectId}|${timeScope}`;
 }
 __name(buildE2eeAadString, "buildE2eeAadString");
+function buildLegacyFallbackAadString(ctx) {
+  const familyId = ctx.familyId.trim().toLowerCase();
+  if (ctx.recordType === "chat_msg" && typeof ctx.sentAtMs === "number" && Number.isFinite(ctx.sentAtMs) && ctx.sentAtMs > 0) {
+    return `agy-fc-e2ee-v1|${familyId}|chat_msg|${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}|${String(ctx.sentAtMs)}`;
+  }
+  if (ctx.recordType === "lease_hint" && typeof ctx.expiresAtMs === "number" && Number.isFinite(ctx.expiresAtMs) && ctx.expiresAtMs > 0) {
+    return `agy-fc-e2ee-v1|${familyId}|lease_hint|${ctx.leaseId.toLowerCase()}:${ctx.bucketId}|${String(ctx.expiresAtMs)}`;
+  }
+  return null;
+}
+__name(buildLegacyFallbackAadString, "buildLegacyFallbackAadString");
 async function encryptE2eeBlob(kE2ee, payload, aadContext) {
   const iv = new Uint8Array(12);
   webcrypto.getRandomValues(iv);
@@ -30667,13 +30898,27 @@ async function decryptE2eeBlob(kE2ee, cipherBlob, aadContext) {
   if (iv.byteLength !== 12 || cipherAndTag.byteLength < 16) {
     throw new Error("Malformed E2EE IV or authentication tag length");
   }
-  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
-  const plainBuf = await subtle.decrypt({
-    name: "AES-GCM",
-    iv,
-    additionalData: aadBytes,
-    tagLength: 128
-  }, kE2ee, cipherAndTag);
+  const primaryAad = buildE2eeAadString(aadContext);
+  let plainBuf;
+  try {
+    plainBuf = await subtle.decrypt({
+      name: "AES-GCM",
+      iv,
+      additionalData: textEncoder.encode(primaryAad),
+      tagLength: 128
+    }, kE2ee, cipherAndTag);
+  } catch (primaryErr) {
+    const legacyAad = buildLegacyFallbackAadString(aadContext);
+    if (!legacyAad || legacyAad === primaryAad) {
+      throw primaryErr;
+    }
+    plainBuf = await subtle.decrypt({
+      name: "AES-GCM",
+      iv,
+      additionalData: textEncoder.encode(legacyAad),
+      tagLength: 128
+    }, kE2ee, cipherAndTag);
+  }
   const plainBytes = new Uint8Array(plainBuf);
   try {
     return JSON.parse(textDecoder.decode(plainBytes));
@@ -30796,6 +31041,69 @@ async function deriveChatRoomKey(kChatBase, roomId, keyVersion = 1) {
   }
 }
 __name(deriveChatRoomKey, "deriveChatRoomKey");
+function createDefaultFamilyCovenant(locale = "zh-CN") {
+  const isEn = locale === "en";
+  return {
+    version: 1,
+    updatedAtMs: Date.now(),
+    suggestedOverageSetting: "never",
+    rules: isEn ? [
+      "Google One family members share one Antigravity 5h & weekly quota pool (Gmail, Drive, and chat contents remain private).",
+      "Keep AI Credit Overages set to 'Never' unless everyone agrees, to avoid unexpected paid credit burn.",
+      "Before running heavy /swarm or overnight /goal tasks, check the live pool meter or reserve a slot in the queue.",
+      "If your allocation reaches 100%, request a quick majority override vote instead of switching abruptly.",
+      "Respect Google Play's 12-month family switching cooldown before leaving or rotating seats."
+    ] : [
+      "Google One 家庭组共享同一个 Antigravity 5小时与周配额池（各成员 Gmail、Drive 与对话正文完全私有互不可见）。",
+      "建议将 AI Credit Overages 设为「Never（关闭）」，避免免费池见底后产生非预期付费积分扣减。",
+      "启动重型 /swarm 或过夜 /goal 前，请先查看实时池水位或在「排麦队列」预约错峰。",
+      "个人份额触顶时请发起一键过半民主提额投票，或安全切回个人非家庭号继续工作。",
+      "退组或换位前请留意 Google Play 12 个月跨组冷却规则（退组后仅可重回原组）。"
+    ],
+    budgetNotes: isEn ? "Two individual AI Pro plans inside one family group may not stack Antigravity quota—avoid double-paying." : "注意：同一家庭组内两份独立 AI Pro 订阅可能不会叠加 Antigravity 配额，入组前请确认避免重复付费。",
+    quietHoursNote: isEn ? "Optional quiet hours (23:00–08:00) soft cap helps prevent unattended overnight loops from draining the pool." : "可选夜间（23:00–08:00）软预算帽，避免无人值守定时或长循环一夜抽干全家配额。"
+  };
+}
+__name(createDefaultFamilyCovenant, "createDefaultFamilyCovenant");
+function buildSoftDiplomacyNotice(params) {
+  const isEn = params.locale === "en";
+  const bucket = params.bucketLabel ?? (isEn ? "Shared Pool" : "共享配额池");
+  const rem = typeof params.remainingPct === "number" ? `${Math.max(0, Math.min(100, params.remainingPct)).toFixed(0)}%` : "--%";
+  const reset = params.resetSummary ?? (isEn ? "upcoming reset" : "下次窗口重置");
+  switch (params.scenario) {
+    case "personal_budget_nudge":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "Gentle Quota Pace Reminder" : "温和配额节奏提醒",
+        body: isEn ? `${bucket} is currently at ${rem} remaining (${reset}). Consider pacing heavy concurrency or requesting a quick temporary override vote if you need extra headroom.` : `${bucket} 当前剩余 ${rem}（${reset}）。如接下来需要跑重型任务，可考虑错峰或在面板发起一键临时提额投票。`
+      };
+    case "renewal_reminder":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "Upcoming Shared Plan Renewal" : "共享订阅续费温和提醒",
+        body: isEn ? `Friendly heads-up: the shared plan renewal reference date is ${params.dueDate ?? "soon"} (${params.daysRemaining ?? 0} day(s) remaining). No rush—just confirming when convenient.` : `温馨提示：本周期共享订阅续费参考日为 ${params.dueDate ?? "近期"}（剩余约 ${params.daysRemaining ?? 0} 天），方便时确认一下续期计划即可。`
+      };
+    case "pool_threshold_group_broadcast":
+      return {
+        channelScope: "group_neutral",
+        title: isEn ? "Shared Pool Status Update" : "共享配额池水位同步",
+        body: isEn ? `[Neutral Pool Update] ${bucket} now has ${rem} remaining (${reset}). Suggest pausing non-urgent /swarm runs or switching to a healthier bucket until reset.` : `【共享池水位同步】${bucket} 当前剩余 ${rem}（${reset}）。建议暂缓非紧急 /swarm 并发，或优先使用余量更充裕的模型池，等待窗口自动回血。`
+      };
+    case "pre_removal_cooldown_warning":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "12-Month Family Cooldown Check" : "席位调整前 12 个月冷却确认",
+        body: isEn ? `Before adjusting this family seat, please double-check the Google Play 12-month family switching rule (${params.daysRemaining ?? 0} day(s) remaining in cooldown).` : `在调整家庭组席位前，请先双方确认 Google Play 12 个月跨组冷却规则（参考冷却还剩约 ${params.daysRemaining ?? 0} 天），避免影响账号重新入组。`
+      };
+    case "concurrency_handover":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "Polite Slot Handover Request" : "错峰接力宽限提醒",
+        body: isEn ? `Another family member has queued up for ${bucket}. Whenever your current step reaches a clean pause (within ~${Math.round((params.graceSeconds ?? 180) / 60)}m), releasing the heavy lease would be appreciated.` : `有家庭成员正在排队等待使用 ${bucket}。无需强行中断，待您当前这一轮自然收尾（约 ${Math.round((params.graceSeconds ?? 180) / 60)} 分钟内）释放重型租约即可顺利接力。`
+      };
+  }
+}
+__name(buildSoftDiplomacyNotice, "buildSoftDiplomacyNotice");
 
 // ../core/dist/win32-dpapi.js
 import { spawnSync } from "node:child_process";
@@ -30993,32 +31301,59 @@ public static class AgyFcWin32Vault {
 }
 "@
 
-$op = $env:AGY_FC_VAULT_OP
+$stdinRaw = [Console]::In.ReadToEnd()
+$req = ConvertFrom-Json -InputObject $stdinRaw
+$op = [string]$req.op
 switch ($op) {
     'protect' {
-        $p = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $p = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
         $c = [AgyFcWin32Vault]::Protect($p, $e)
         [Console]::Out.Write([Convert]::ToBase64String($c))
     }
     'unprotect' {
-        $c = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $c = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
         $p = [AgyFcWin32Vault]::Unprotect($c, $e)
         [Console]::Out.Write([Convert]::ToBase64String($p))
     }
+    'vault_save' {
+        $p = [Convert]::FromBase64String([string]$req.dataB64)
+        $e = [Convert]::FromBase64String([string]$req.entB64)
+        $c = [AgyFcWin32Vault]::Protect($p, $e)
+        $envJson = '{"v":1,"ct":"' + [Convert]::ToBase64String($c) + '"}'
+        $envBytes = [System.Text.Encoding]::UTF8.GetBytes($envJson)
+        [AgyFcWin32Vault]::WriteCred([string]$req.target, $envBytes)
+        [Console]::Out.Write('OK')
+    }
+    'vault_load' {
+        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
+        if ($null -eq $b) {
+            [Console]::Out.Write('NOT_FOUND')
+        } else {
+            $envText = [System.Text.Encoding]::UTF8.GetString($b)
+            $envObj = ConvertFrom-Json -InputObject $envText
+            if ([int]$envObj.v -ne 1 -or [string]::IsNullOrEmpty([string]$envObj.ct)) {
+                throw 'Unsupported Win32 CredMan vault envelope version'
+            }
+            $c = [Convert]::FromBase64String([string]$envObj.ct)
+            $e = [Convert]::FromBase64String([string]$req.entB64)
+            $p = [AgyFcWin32Vault]::Unprotect($c, $e)
+            [Console]::Out.Write([Convert]::ToBase64String($p))
+        }
+    }
     'cred_write' {
-        $b = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
-        [AgyFcWin32Vault]::WriteCred($env:AGY_FC_VAULT_TARGET, $b)
+        $b = [Convert]::FromBase64String([string]$req.dataB64)
+        [AgyFcWin32Vault]::WriteCred([string]$req.target, $b)
         [Console]::Out.Write('OK')
     }
     'cred_read' {
-        $b = [AgyFcWin32Vault]::ReadCred($env:AGY_FC_VAULT_TARGET)
+        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
         if ($null -eq $b) { [Console]::Out.Write('NOT_FOUND') }
         else { [Console]::Out.Write([Convert]::ToBase64String($b)) }
     }
     'cred_delete' {
-        $ok = [AgyFcWin32Vault]::DeleteCred($env:AGY_FC_VAULT_TARGET)
+        $ok = [AgyFcWin32Vault]::DeleteCred([string]$req.target)
         if ($ok) { [Console]::Out.Write('DELETED') } else { [Console]::Out.Write('NOT_FOUND') }
     }
     default {
@@ -31027,11 +31362,12 @@ switch ($op) {
 }
 `;
 var ENCODED_WIN32_VAULT_SCRIPT = Buffer.from(WIN32_VAULT_CSHARP_SCRIPT, "utf16le").toString("base64");
-function invokeWin32VaultOp(envVars) {
+function invokeWin32VaultOp(request) {
   if (process.platform !== "win32") {
     throw new Error("Win32DpapiVaultProvider requires Windows (win32)");
   }
   const psExe = resolvePowerShellExecutable();
+  const stdinJson = JSON.stringify(request);
   const res = spawnSync(psExe, [
     "-NoProfile",
     "-NonInteractive",
@@ -31040,14 +31376,11 @@ function invokeWin32VaultOp(envVars) {
     "-EncodedCommand",
     ENCODED_WIN32_VAULT_SCRIPT
   ], {
+    input: stdinJson,
     encoding: "utf8",
     shell: false,
     windowsHide: true,
-    timeout: 15e3,
-    env: {
-      ...process.env,
-      ...envVars
-    }
+    timeout: 15e3
   });
   if (res.error) {
     throw new Error(`Win32 DPAPI/CredMan invocation error: ${res.error.message}`);
@@ -31064,17 +31397,17 @@ var Win32DpapiVaultProvider = class {
   }
   protectBytes(plaintext, entropy) {
     const outB64 = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "protect",
-      AGY_FC_VAULT_DATA_B64: Buffer.from(plaintext).toString("base64"),
-      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64")
+      op: "protect",
+      dataB64: Buffer.from(plaintext).toString("base64"),
+      entB64: Buffer.from(entropy).toString("base64")
     });
     return new Uint8Array(Buffer.from(outB64, "base64"));
   }
   unprotectBytes(ciphertext, entropy) {
     const outB64 = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "unprotect",
-      AGY_FC_VAULT_DATA_B64: Buffer.from(ciphertext).toString("base64"),
-      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64")
+      op: "unprotect",
+      dataB64: Buffer.from(ciphertext).toString("base64"),
+      entB64: Buffer.from(entropy).toString("base64")
     });
     return new Uint8Array(Buffer.from(outB64, "base64"));
   }
@@ -31091,16 +31424,11 @@ var Win32DpapiVaultProvider = class {
     };
     const innerBytes = Buffer.from(JSON.stringify(inner), "utf8");
     try {
-      const dpapiCipher = this.protectBytes(innerBytes, entropy);
-      const envelope = {
-        v: 1,
-        ct: Buffer.from(dpapiCipher).toString("base64")
-      };
-      const envelopeBytes = Buffer.from(JSON.stringify(envelope), "utf8");
       invokeWin32VaultOp({
-        AGY_FC_VAULT_OP: "cred_write",
-        AGY_FC_VAULT_TARGET: target,
-        AGY_FC_VAULT_DATA_B64: envelopeBytes.toString("base64")
+        op: "vault_save",
+        target,
+        dataB64: innerBytes.toString("base64"),
+        entB64: Buffer.from(entropy).toString("base64")
       });
     } finally {
       innerBytes.fill(0);
@@ -31108,22 +31436,18 @@ var Win32DpapiVaultProvider = class {
   }
   loadFamilyVault(familyId) {
     const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
     const rawOut = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "cred_read",
-      AGY_FC_VAULT_TARGET: target
+      op: "vault_load",
+      target,
+      entB64: Buffer.from(entropy).toString("base64")
     });
     if (rawOut === "NOT_FOUND" || !rawOut) {
       return null;
     }
-    const envelopeBytes = Buffer.from(rawOut, "base64");
-    const envelope = JSON.parse(envelopeBytes.toString("utf8"));
-    if (envelope.v !== 1 || typeof envelope.ct !== "string") {
-      throw new Error("Unsupported Win32 CredMan vault envelope version");
-    }
-    const entropy = buildDpapiEntropyBytes(familyId);
-    const plainBytes = this.unprotectBytes(new Uint8Array(Buffer.from(envelope.ct, "base64")), entropy);
+    const plainBytes = Buffer.from(rawOut, "base64");
     try {
-      const inner = JSON.parse(Buffer.from(plainBytes).toString("utf8"));
+      const inner = JSON.parse(plainBytes.toString("utf8"));
       return {
         kMasterRaw: new Uint8Array(Buffer.from(inner.km, "base64")),
         ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(inner.pk, "base64")),
@@ -31136,8 +31460,8 @@ var Win32DpapiVaultProvider = class {
   deleteFamilyVault(familyId) {
     const target = buildVaultTargetName(familyId);
     const res = invokeWin32VaultOp({
-      AGY_FC_VAULT_OP: "cred_delete",
-      AGY_FC_VAULT_TARGET: target
+      op: "cred_delete",
+      target
     });
     return res === "DELETED";
   }
@@ -31349,6 +31673,171 @@ function safeRemoveRecursiveSync(targetPath) {
 __name(safeRemoveRecursiveSync, "safeRemoveRecursiveSync");
 
 // ../core/dist/bucket-labels.js
+var KNOWN_BUCKETS = {
+  "gemini-5h": {
+    bucketId: "gemini-5h",
+    group: "gemini",
+    windowKind: "5h",
+    titleZh: "Gemini 模型 · 5小时限额",
+    titleEn: "Gemini · 5-Hour Limit",
+    shortZh: "Gemini 5小时",
+    shortEn: "Gemini 5h",
+    windowZh: "5小时限额",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Gemini 4 Neon、Gemini Pro、Flash 等 Google 模型",
+    modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+  },
+  "gemini-weekly": {
+    bucketId: "gemini-weekly",
+    group: "gemini",
+    windowKind: "weekly",
+    titleZh: "Gemini 模型 · 周限额（7天滚动）",
+    titleEn: "Gemini · Weekly Limit (7d Rolling)",
+    shortZh: "Gemini 周限额",
+    shortEn: "Gemini Weekly",
+    windowZh: "周限额（7天滚动）",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Gemini 4 Neon、Gemini Pro、Flash 等 Google 模型",
+    modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+  },
+  "3p-5h": {
+    bucketId: "3p-5h",
+    group: "3p",
+    windowKind: "5h",
+    titleZh: "Claude / GPT 第三方模型 · 5小时限额",
+    titleEn: "Claude / GPT · 5-Hour Limit",
+    shortZh: "Claude/GPT 5小时",
+    shortEn: "Claude/GPT 5h",
+    windowZh: "5小时限额",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Claude Opus / Sonnet、GPT 等第三方模型",
+    modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+  },
+  "3p-weekly": {
+    bucketId: "3p-weekly",
+    group: "3p",
+    windowKind: "weekly",
+    titleZh: "Claude / GPT 第三方模型 · 周限额（7天滚动）",
+    titleEn: "Claude / GPT · Weekly Limit (7d Rolling)",
+    shortZh: "Claude/GPT 周限额",
+    shortEn: "Claude/GPT Weekly",
+    windowZh: "周限额（7天滚动）",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Claude Opus / Sonnet、GPT 等第三方模型",
+    modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+  },
+  "argon-5h": {
+    bucketId: "argon-5h",
+    group: "argon",
+    windowKind: "5h",
+    titleZh: "前沿实验模型 · 5小时限额",
+    titleEn: "Frontier Experimental · 5-Hour Limit",
+    shortZh: "实验模型 5小时",
+    shortEn: "Experimental 5h",
+    windowZh: "5小时限额",
+    windowEn: "5-Hour Limit",
+    modelsZh: "Gemini 4 Argon 等前沿实验模型",
+    modelsEn: "Gemini 4 Argon & frontier experimental models"
+  },
+  "argon-weekly": {
+    bucketId: "argon-weekly",
+    group: "argon",
+    windowKind: "weekly",
+    titleZh: "前沿实验模型 · 周限额（7天滚动）",
+    titleEn: "Frontier Experimental · Weekly Limit (7d Rolling)",
+    shortZh: "实验模型 周限额",
+    shortEn: "Experimental Weekly",
+    windowZh: "周限额（7天滚动）",
+    windowEn: "Weekly Limit (7d Rolling)",
+    modelsZh: "Gemini 4 Argon 等前沿实验模型",
+    modelsEn: "Gemini 4 Argon & frontier experimental models"
+  }
+};
+var UNIFIED_ARGON_BUCKET_LABELS = Object.freeze({
+  zh: {
+    groupName: "前沿实验模型",
+    shortGroup: "实验模型",
+    fiveHourTitle: "前沿实验模型 · 5小时限额",
+    weeklyTitle: "前沿实验模型 · 周限额（7天滚动）",
+    models: "Gemini 4 Argon 等前沿实验模型"
+  },
+  en: {
+    groupName: "Frontier Experimental",
+    shortGroup: "Experimental",
+    fiveHourTitle: "Frontier Experimental · 5-Hour Limit",
+    weeklyTitle: "Frontier Experimental · Weekly Limit (7d Rolling)",
+    models: "Gemini 4 Argon & frontier experimental models"
+  }
+});
+var WINDOW_LABELS = {
+  "5h": {
+    fullZh: "5小时限额",
+    fullEn: "5-Hour Limit",
+    shortZh: "5小时",
+    shortEn: "5h"
+  },
+  weekly: {
+    fullZh: "周限额（7天滚动）",
+    fullEn: "Weekly Limit (7d Rolling)",
+    shortZh: "周限额",
+    shortEn: "Weekly"
+  },
+  other: {
+    fullZh: "配额限额",
+    fullEn: "Quota Limit",
+    shortZh: "限额",
+    shortEn: "Limit"
+  }
+};
+var UPPERCASE_TOKENS = /* @__PURE__ */ new Set(["gpt", "ai", "oss", "llm", "api"]);
+var EN_MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+var DAY_MS = 864e5;
+function formatSlugTokens(slug) {
+  return slug.split(/[._-]+/).map((part) => part.trim()).filter((part) => part.length > 0 && part !== "3p").map((part) => {
+    const lower = part.toLowerCase();
+    if (UPPERCASE_TOKENS.has(lower)) {
+      return lower.toUpperCase();
+    }
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  }).join(" ");
+}
+__name(formatSlugTokens, "formatSlugTokens");
+function detectBucketGroup(normalized) {
+  if (normalized.includes("argon")) {
+    return "argon";
+  }
+  if (normalized.includes("gemini")) {
+    return "gemini";
+  }
+  if (/^(?:3p|claude|gpt|openai|anthropic)(?:$|[._-])/.test(normalized)) {
+    return "3p";
+  }
+  return "other";
+}
+__name(detectBucketGroup, "detectBucketGroup");
+function detectWindowKind(normalized) {
+  if (/(?:^|[._-])(?:5h|5hr|5-hour|hourly)(?:$|[._-])/.test(normalized)) {
+    return "5h";
+  }
+  if (/(?:^|[._-])(?:weekly|week|7d)(?:$|[._-])/.test(normalized)) {
+    return "weekly";
+  }
+  return "other";
+}
+__name(detectWindowKind, "detectWindowKind");
 function isFlowBucket(bucketId) {
   if (typeof bucketId !== "string") {
     return false;
@@ -31356,8 +31845,230 @@ function isFlowBucket(bucketId) {
   return bucketId.trim().toLowerCase().includes("flow");
 }
 __name(isFlowBucket, "isFlowBucket");
+function describeBucket(bucketId) {
+  const normalized = typeof bucketId === "string" ? bucketId.trim().toLowerCase() : "";
+  const known = KNOWN_BUCKETS[normalized];
+  if (known) {
+    return known;
+  }
+  const group = detectBucketGroup(normalized);
+  const windowKind = detectWindowKind(normalized);
+  const win = WINDOW_LABELS[windowKind];
+  const withoutPrefix = normalized.replace(/^3p(?:[._-]+|$)/, "");
+  const withoutWindow = withoutPrefix.replace(/(?:^|[._-]+)(?:5h|5hr|5-hour|hourly|weekly|week|7d)(?=$|[._-]+)/g, "");
+  const readableBase = formatSlugTokens(withoutWindow);
+  if (group === "gemini") {
+    const labelEn = readableBase ? /^gemini\b/i.test(readableBase) ? readableBase : `Gemini ${readableBase}` : "Gemini";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelEn} 模型 · ${win.fullZh}`,
+      titleEn: `${labelEn} · ${win.fullEn}`,
+      shortZh: `${labelEn} ${win.shortZh}`,
+      shortEn: `${labelEn} ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Gemini 4 Neon、Gemini Pro、Flash 等 Google 模型",
+      modelsEn: "Gemini 4 Neon, Gemini Pro, Flash & Google models"
+    };
+  }
+  if (group === "3p") {
+    const labelZh = readableBase ? `${readableBase} 第三方模型` : "Claude / GPT 第三方模型";
+    const shortBaseZh = readableBase || "Claude/GPT";
+    const labelEn = readableBase || "Claude / GPT";
+    const shortBaseEn = readableBase || "Claude/GPT";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelZh} · ${win.fullZh}`,
+      titleEn: `${labelEn} · ${win.fullEn}`,
+      shortZh: `${shortBaseZh} ${win.shortZh}`,
+      shortEn: `${shortBaseEn} ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Claude Opus / Sonnet、GPT 等第三方模型",
+      modelsEn: "Claude Opus / Sonnet, GPT & third-party models"
+    };
+  }
+  if (group === "argon") {
+    const suffix = readableBase.replace(/^argon\s*/i, "").trim();
+    const labelZh = suffix ? `前沿实验模型 (${suffix})` : "前沿实验模型";
+    const labelEn = suffix ? `Frontier Experimental (${suffix})` : "Frontier Experimental";
+    return {
+      bucketId: normalized,
+      group,
+      windowKind,
+      titleZh: `${labelZh} · ${win.fullZh}`,
+      titleEn: `${labelEn} · ${win.fullEn}`,
+      shortZh: `实验模型 ${win.shortZh}`,
+      shortEn: `Experimental ${win.shortEn}`,
+      windowZh: win.fullZh,
+      windowEn: win.fullEn,
+      modelsZh: "Argon 等前沿实验模型",
+      modelsEn: "Argon & frontier experimental models"
+    };
+  }
+  const genericZh = readableBase ? `${readableBase} 模型` : "模型配额池";
+  const genericShortZh = readableBase || "模型池";
+  const genericEn = readableBase || "Model Pool";
+  return {
+    bucketId: normalized,
+    group: "other",
+    windowKind,
+    titleZh: `${genericZh} · ${win.fullZh}`,
+    titleEn: `${genericEn} · ${win.fullEn}`,
+    shortZh: `${genericShortZh} ${win.shortZh}`,
+    shortEn: `${genericEn} ${win.shortEn}`,
+    windowZh: win.fullZh,
+    windowEn: win.fullEn,
+    modelsZh: readableBase ? `${readableBase} 系列模型` : "Antigravity 动态配额池模型",
+    modelsEn: readableBase ? `${readableBase} models` : "Antigravity dynamic quota pool models"
+  };
+}
+__name(describeBucket, "describeBucket");
+function formatBucketTitle(bucketId, locale, variant = "full") {
+  const meta = describeBucket(bucketId);
+  if (locale === "en") {
+    return variant === "short" ? meta.shortEn : meta.titleEn;
+  }
+  return variant === "short" ? meta.shortZh : meta.titleZh;
+}
+__name(formatBucketTitle, "formatBucketTitle");
+function getCalendarParts(epochMs, timeZone) {
+  const date5 = new Date(epochMs);
+  if (!Number.isFinite(date5.getTime())) {
+    return null;
+  }
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23"
+      }).formatToParts(date5);
+      const map2 = /* @__PURE__ */ new Map();
+      for (const p2 of parts) {
+        if (p2.type !== "literal") {
+          map2.set(p2.type, Number.parseInt(p2.value, 10));
+        }
+      }
+      const year = map2.get("year");
+      const month = map2.get("month");
+      const day = map2.get("day");
+      const rawHour = map2.get("hour");
+      const minute = map2.get("minute");
+      if (year !== void 0 && month !== void 0 && day !== void 0 && rawHour !== void 0 && minute !== void 0) {
+        return { year, month, day, hour: rawHour === 24 ? 0 : rawHour, minute };
+      }
+    } catch {
+    }
+  }
+  return {
+    year: date5.getFullYear(),
+    month: date5.getMonth() + 1,
+    day: date5.getDate(),
+    hour: date5.getHours(),
+    minute: date5.getMinutes()
+  };
+}
+__name(getCalendarParts, "getCalendarParts");
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+__name(pad2, "pad2");
+function formatExactResetTime(resetAtMs, nowMs, locale, timeZone) {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs) || !Number.isFinite(nowMs)) {
+    return "";
+  }
+  const target = getCalendarParts(resetAtMs, timeZone);
+  const current = getCalendarParts(nowMs, timeZone);
+  if (!target || !current) {
+    return "";
+  }
+  const targetDayUtc = Date.UTC(target.year, target.month - 1, target.day);
+  const currentDayUtc = Date.UTC(current.year, current.month - 1, current.day);
+  const dayDiff = Math.round((targetDayUtc - currentDayUtc) / DAY_MS);
+  const clock = `${pad2(target.hour)}:${pad2(target.minute)}`;
+  if (locale === "en") {
+    if (dayDiff === 0)
+      return `Today ${clock}`;
+    if (dayDiff === 1)
+      return `Tomorrow ${clock}`;
+    const monthLabel = EN_MONTH_SHORT[target.month - 1] ?? String(target.month);
+    return `${monthLabel} ${target.day} ${clock}`;
+  }
+  if (dayDiff === 0)
+    return `今日 ${clock}`;
+  if (dayDiff === 1)
+    return `次日 ${clock}`;
+  return `${target.month}月${target.day}日 ${clock}`;
+}
+__name(formatExactResetTime, "formatExactResetTime");
+function formatDualResetTime(resetAtMs, nowMs, locale, timeZone) {
+  const isEn = locale === "en";
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
+    const label = isEn ? "Untouched (full)" : "满额未使用";
+    return {
+      countdown: label,
+      exact: "",
+      combined: label,
+      elapsed: false,
+      untouched: true
+    };
+  }
+  const exact = formatExactResetTime(resetAtMs, nowMs, locale, timeZone);
+  const diffMs = resetAtMs - nowMs;
+  if (!Number.isFinite(diffMs) || diffMs <= 0) {
+    const countdown2 = isEn ? "Reset due" : "已到重置点";
+    return {
+      countdown: countdown2,
+      exact,
+      combined: exact ? isEn ? `${countdown2} (${exact})` : `${countdown2}（${exact}）` : countdown2,
+      elapsed: true,
+      untouched: false
+    };
+  }
+  const totalMin = Math.max(1, Math.ceil(diffMs / 6e4));
+  let countdown;
+  if (totalMin < 60) {
+    countdown = isEn ? `Resets in ${totalMin}m` : `${totalMin}分钟后重置`;
+  } else if (totalMin < 24 * 60) {
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (isEn) {
+      countdown = mins > 0 ? `Resets in ${hours}h ${mins}m` : `Resets in ${hours}h`;
+    } else {
+      countdown = mins > 0 ? `${hours}小时 ${mins}分后重置` : `${hours}小时后重置`;
+    }
+  } else {
+    const days = Math.floor(totalMin / (24 * 60));
+    const hours = Math.floor(totalMin % (24 * 60) / 60);
+    if (isEn) {
+      countdown = hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`;
+    } else {
+      countdown = hours > 0 ? `${days}天 ${hours}小时后重置` : `${days}天后重置`;
+    }
+  }
+  const combined = exact ? isEn ? `${countdown} (${exact})` : `${countdown}（${exact}）` : countdown;
+  return {
+    countdown,
+    exact,
+    combined,
+    elapsed: false,
+    untouched: false
+  };
+}
+__name(formatDualResetTime, "formatDualResetTime");
 
 // ../core/dist/pricing-catalog.js
+import fs3 from "node:fs";
+import path3 from "node:path";
 var ONE_MILLION_BIG = 1000000n;
 var HALF_MILLION_BIG = 500000n;
 var MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
@@ -31414,6 +32125,48 @@ var DEFAULT_PRICE_CATALOG = [
     cacheWriteMicroPer1M: 25e5
   },
   {
+    modelPattern: "gemini-3-8-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 75e4,
+    outMicroPer1M: 375e4,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 75e4
+  },
+  {
+    modelPattern: "gemini-3.8-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 75e4,
+    outMicroPer1M: 375e4,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 75e4
+  },
+  {
+    modelPattern: "gemini-3-8-flash",
+    effectiveFromMs: 17987616e5,
+    // 2027-01-01T00:00:00Z scheduled rate
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e5,
+    outMicroPer1M: 75e5,
+    cacheReadMicroPer1M: 15e4,
+    cacheWriteMicroPer1M: 15e5
+  },
+  {
+    modelPattern: "gemini-3.8-flash",
+    effectiveFromMs: 17987616e5,
+    // 2027-01-01T00:00:00Z scheduled rate
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e5,
+    outMicroPer1M: 75e5,
+    cacheReadMicroPer1M: 15e4,
+    cacheWriteMicroPer1M: 15e5
+  },
+  {
     modelPattern: "gemini-4-flash",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
@@ -31422,6 +32175,26 @@ var DEFAULT_PRICE_CATALOG = [
     outMicroPer1M: 3e6,
     cacheReadMicroPer1M: 1e5,
     cacheWriteMicroPer1M: 5e5
+  },
+  {
+    modelPattern: "gemini-4-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e5,
+    outMicroPer1M: 75e5,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 15e5
+  },
+  {
+    modelPattern: "gemini-4-carbon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 4e6
   },
   {
     modelPattern: "gemini-4-pro",
@@ -31438,10 +32211,10 @@ var DEFAULT_PRICE_CATALOG = [
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
-    inMicroPer1M: 25e5,
+    inMicroPer1M: 3e6,
     outMicroPer1M: 15e6,
-    cacheReadMicroPer1M: 625e3,
-    cacheWriteMicroPer1M: 3125e3
+    cacheReadMicroPer1M: 15e4,
+    cacheWriteMicroPer1M: 3e6
   },
   {
     modelPattern: "orchestrator",
@@ -31463,18 +32236,48 @@ var DEFAULT_PRICE_CATALOG = [
     cacheReadMicroPer1M: 625e3,
     cacheWriteMicroPer1M: 3125e3
   },
-  // ---- Argon Experimental / Frontier Pool ----
+  // ---- Argon Experimental / Frontier Pool (2026-12 verified: $4/$20/$0.20/$4) ----
+  {
+    modelPattern: "gemini-4-argon",
+    effectiveFromMs: 0,
+    bucketGroup: "argon",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 4e6
+  },
   {
     modelPattern: "argon",
     effectiveFromMs: 0,
     bucketGroup: "argon",
     isFlagshipFallback: true,
-    inMicroPer1M: 5e6,
-    outMicroPer1M: 25e6,
-    cacheReadMicroPer1M: 125e4,
-    cacheWriteMicroPer1M: 625e4
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 4e6
   },
-  // ---- Third-Party Frontier Pool (Claude & GPT) ----
+  // ---- Third-Party Frontier Pool (Claude & GPT — 2026-12 verified) ----
+  {
+    modelPattern: "claude-opus-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4e6,
+    outMicroPer1M: 2e7,
+    cacheReadMicroPer1M: 4e5,
+    cacheWriteMicroPer1M: 5e6
+  },
+  {
+    modelPattern: "claude-sonnet-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2e6,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 2e5,
+    cacheWriteMicroPer1M: 25e5
+  },
   {
     modelPattern: "claude-haiku-4-5",
     effectiveFromMs: 0,
@@ -31576,6 +32379,26 @@ var DEFAULT_PRICE_CATALOG = [
     cacheWriteMicroPer1M: 125e4
   },
   {
+    modelPattern: "o3",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1e7,
+    outMicroPer1M: 4e7,
+    cacheReadMicroPer1M: 25e5,
+    cacheWriteMicroPer1M: 1e7
+  },
+  {
+    modelPattern: "o4-mini",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 11e5,
+    outMicroPer1M: 44e5,
+    cacheReadMicroPer1M: 275e3,
+    cacheWriteMicroPer1M: 11e5
+  },
+  {
     modelPattern: "gpt-oss-120b",
     effectiveFromMs: 0,
     bucketGroup: "3p",
@@ -31628,6 +32451,17 @@ function defaultFiveHourBucketForGroup(group) {
   }
 }
 __name(defaultFiveHourBucketForGroup, "defaultFiveHourBucketForGroup");
+function defaultWeeklyBucketForGroup(group) {
+  switch (group) {
+    case "gemini":
+      return "gemini-weekly";
+    case "argon":
+      return "argon-weekly";
+    case "3p":
+      return "3p-weekly";
+  }
+}
+__name(defaultWeeklyBucketForGroup, "defaultWeeklyBucketForGroup");
 function assertValidTokenCount(name, val) {
   if (!Number.isInteger(val) || val < 0 || val > Number.MAX_SAFE_INTEGER) {
     throw new RangeError(`Invalid non-negative integer token count for ${name}: ${val}`);
@@ -31701,16 +32535,284 @@ function priceTokenUsage(params) {
     matchedPattern: entry.modelPattern,
     bucketGroup: entry.bucketGroup,
     defaultFiveHourBucketId: defaultFiveHourBucketForGroup(entry.bucketGroup),
+    defaultWeeklyBucketId: defaultWeeklyBucketForGroup(entry.bucketGroup),
     pricingStatus,
     totalTokens: Number(totalTokensBig),
     costMicroUsd: Number(costMicroBig)
   };
 }
 __name(priceTokenUsage, "priceTokenUsage");
+function normalizeFamilyBucketToGroup(familyBucket) {
+  const lower = familyBucket.trim().toLowerCase();
+  if (lower.includes("argon"))
+    return "argon";
+  if (lower.includes("gemini"))
+    return "gemini";
+  return "3p";
+}
+__name(normalizeFamilyBucketToGroup, "normalizeFamilyBucketToGroup");
+function convertWirePriceCatalogItems(items) {
+  const out = [];
+  for (const item of items) {
+    const modelPattern = item.modelPattern.trim().toLowerCase();
+    if (!modelPattern)
+      continue;
+    const bucketGroup = normalizeFamilyBucketToGroup(item.familyBucket);
+    const toMicro = /* @__PURE__ */ __name((usd) => Math.max(0, Math.round((Number.isFinite(usd) ? usd : 0) * 1e6)), "toMicro");
+    out.push({
+      modelPattern,
+      effectiveFromMs: item.effectiveFromMs ?? 0,
+      bucketGroup,
+      isFlagshipFallback: modelPattern.endsWith("fallback"),
+      inMicroPer1M: toMicro(item.inputPerM),
+      outMicroPer1M: toMicro(item.outputPerM),
+      cacheReadMicroPer1M: toMicro(item.cacheReadPerM),
+      cacheWriteMicroPer1M: toMicro(item.cacheWritePerM)
+    });
+  }
+  return out;
+}
+__name(convertWirePriceCatalogItems, "convertWirePriceCatalogItems");
+function mergePriceCatalog(dynamicEntries, baseCatalog = DEFAULT_PRICE_CATALOG) {
+  const byKey = /* @__PURE__ */ new Map();
+  for (const entry of baseCatalog) {
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+  for (const entry of dynamicEntries) {
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+  return [...byKey.values()];
+}
+__name(mergePriceCatalog, "mergePriceCatalog");
+function saveDynamicPriceCatalog(pluginDataDir, catalog) {
+  const filePath = path3.join(pluginDataDir, "price-catalog.json");
+  atomicWriteFileSync(filePath, JSON.stringify(catalog, null, 2));
+}
+__name(saveDynamicPriceCatalog, "saveDynamicPriceCatalog");
+function loadDynamicPriceCatalog(pluginDataDir) {
+  const filePath = path3.join(pluginDataDir, "price-catalog.json");
+  if (!fs3.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs3.readFileSync(filePath, "utf8"));
+    if (typeof parsed.version !== "number" || !Array.isArray(parsed.entries)) {
+      return null;
+    }
+    const validEntries = parsed.entries.filter((e) => Boolean(e) && typeof e.modelPattern === "string" && typeof e.inMicroPer1M === "number" && typeof e.outMicroPer1M === "number" && typeof e.cacheReadMicroPer1M === "number" && typeof e.cacheWriteMicroPer1M === "number");
+    return {
+      version: parsed.version,
+      updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : 0,
+      entries: validEntries
+    };
+  } catch {
+    return null;
+  }
+}
+__name(loadDynamicPriceCatalog, "loadDynamicPriceCatalog");
+var DEFAULT_USD_TO_CNY_RATE = 7.25;
+function estimateCacheSavingsUsd(records, catalog = DEFAULT_PRICE_CATALOG) {
+  const list = Array.isArray(records) ? records : [records];
+  let totalSavingsMicroUsd = 0n;
+  for (const rec of list) {
+    const cr = rec?.cacheReadTokens;
+    if (!Number.isFinite(cr) || cr <= 0)
+      continue;
+    const { entry } = resolvePriceCatalogEntry(rec.model, rec.occurredAtMs ?? Date.now(), catalog);
+    const deltaRate = Math.max(0, entry.inMicroPer1M - entry.cacheReadMicroPer1M);
+    if (deltaRate <= 0)
+      continue;
+    totalSavingsMicroUsd += (BigInt(Math.trunc(cr)) * BigInt(deltaRate) + HALF_MILLION_BIG) / ONE_MILLION_BIG;
+  }
+  return Number(totalSavingsMicroUsd) / 1e6;
+}
+__name(estimateCacheSavingsUsd, "estimateCacheSavingsUsd");
+function formatUsdAndCny(usd, cnyRate = DEFAULT_USD_TO_CNY_RATE) {
+  const safeUsd = Number.isFinite(usd) ? usd : 0;
+  const safeRate = Number.isFinite(cnyRate) && cnyRate >= 1 && cnyRate <= 20 ? cnyRate : DEFAULT_USD_TO_CNY_RATE;
+  const cny = safeUsd * safeRate;
+  const fmt = /* @__PURE__ */ __name((val, sym) => {
+    const abs = Math.abs(val);
+    const sign = val < 0 ? "-" : "";
+    const decimals = abs > 0 && abs < 0.01 ? 4 : 2;
+    return `${sign}${sym}${abs.toFixed(decimals)}`;
+  }, "fmt");
+  const usdText = fmt(safeUsd, "$");
+  const cnyText = fmt(cny, "¥");
+  return {
+    usd: safeUsd,
+    cny,
+    cnyRate: safeRate,
+    usdText,
+    cnyText,
+    combined: `${usdText} (${cnyText})`
+  };
+}
+__name(formatUsdAndCny, "formatUsdAndCny");
+function resolveEffectiveContextWindow(modelId, runtimeObservedMaxTokens) {
+  if (typeof runtimeObservedMaxTokens === "number" && Number.isFinite(runtimeObservedMaxTokens) && runtimeObservedMaxTokens >= 1024) {
+    const maxTokens2 = Math.trunc(runtimeObservedMaxTokens);
+    return {
+      maxTokens: maxTokens2,
+      source: "runtime",
+      bloatThresholdTokens: Math.min(2e5, Math.round(maxTokens2 * 0.75))
+    };
+  }
+  const clean = (modelId ?? "").trim().split("::").at(-1).split("/").at(-1).toLowerCase();
+  let maxTokens = 2e5;
+  let source = "default";
+  if (/^(?:gpt-6|gpt-5\.4|gpt-4\.1|gemini)(?=$|[-_.:])/.test(clean) || clean.includes("gemini")) {
+    maxTokens = 1e6;
+    source = "model_spec";
+  } else if (/^gpt-5(?=$|[-_.:])/.test(clean)) {
+    maxTokens = 4e5;
+    source = "model_spec";
+  } else if (/^(?:o3|o4|claude|glm-5|qwen3|kimi)(?=$|[-_.:])/.test(clean) || clean.includes("claude")) {
+    maxTokens = 2e5;
+    source = "model_spec";
+  } else if (/^(?:gpt-4o|deepseek|glm|qwen\d*|minimax)(?=$|[-_.:])/.test(clean)) {
+    maxTokens = 128e3;
+    source = "model_spec";
+  }
+  return {
+    maxTokens,
+    source,
+    bloatThresholdTokens: Math.min(2e5, Math.round(maxTokens * 0.75))
+  };
+}
+__name(resolveEffectiveContextWindow, "resolveEffectiveContextWindow");
 
 // ../core/dist/quota-engine.js
 var PPM_SCALE = 1e6;
 var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+var HARD_LOCK_CLOCK_GRACE_MS = 5 * 60 * 1e3;
+var QUOTA_TIER_THRESHOLDS = Object.freeze({
+  L1_MAX_EXCLUSIVE: 50,
+  L2_MIN: 50,
+  L3_MIN: 70,
+  L4_MIN: 85,
+  L5_MIN: 95,
+  L6_MIN: 100
+});
+var QUOTA_ALERT_TIERS = {
+  L1_ABUNDANT: {
+    tier: "L1_ABUNDANT",
+    levelNum: 1,
+    minUsedPct: 0,
+    maxUsedPct: 49,
+    colorHex: "#10B981",
+    bgTint: "rgba(16, 185, 129, 0.14)",
+    emoji: "🟢",
+    labelZh: "充裕",
+    labelEn: "Plenty",
+    shortHintZh: "额度充裕，放心使用",
+    shortHintEn: "Plenty of quota available"
+  },
+  L2_STEADY: {
+    tier: "L2_STEADY",
+    levelNum: 2,
+    minUsedPct: 50,
+    maxUsedPct: 69,
+    colorHex: "#0EA5E9",
+    bgTint: "rgba(14, 165, 233, 0.14)",
+    emoji: "🔵",
+    labelZh: "正常",
+    labelEn: "Normal",
+    shortHintZh: "节奏正常，平稳推进",
+    shortHintEn: "Normal healthy pace"
+  },
+  L3_NOTICE: {
+    tier: "L3_NOTICE",
+    levelNum: 3,
+    minUsedPct: 70,
+    maxUsedPct: 84,
+    colorHex: "#EAB308",
+    bgTint: "rgba(234, 179, 8, 0.16)",
+    emoji: "🟡",
+    labelZh: "注意",
+    labelEn: "Notice",
+    shortHintZh: "已用过七成，注意长任务与并发",
+    shortHintEn: "Over 70% used; watch concurrency"
+  },
+  L4_WARNING: {
+    tier: "L4_WARNING",
+    levelNum: 4,
+    minUsedPct: 85,
+    maxUsedPct: 94,
+    colorHex: "#F97316",
+    bgTint: "rgba(249, 115, 22, 0.16)",
+    emoji: "🟠",
+    labelZh: "预警",
+    labelEn: "Warning",
+    shortHintZh: "进入预警区，建议错峰或精简调用",
+    shortHintEn: "Approaching limit; pace carefully"
+  },
+  L5_CRITICAL: {
+    tier: "L5_CRITICAL",
+    levelNum: 5,
+    minUsedPct: 95,
+    maxUsedPct: 99,
+    colorHex: "#EF4444",
+    bgTint: "rgba(239, 68, 68, 0.18)",
+    emoji: "🔴",
+    labelZh: "危急",
+    labelEn: "Critical",
+    shortHintZh: "即将触顶！可提前发起临时提额审批",
+    shortHintEn: "Critically low! Request temporary override if needed"
+  },
+  L6_LOCKED: {
+    tier: "L6_LOCKED",
+    levelNum: 6,
+    minUsedPct: 100,
+    maxUsedPct: null,
+    colorHex: "#BE123C",
+    bgTint: "rgba(190, 18, 60, 0.22)",
+    emoji: "🟣",
+    labelZh: "已锁定",
+    labelEn: "Locked",
+    shortHintZh: "已达限额，可申请家庭投票临时提额",
+    shortHintEn: "Limit reached; request family override vote"
+  }
+};
+var QUOTA_TIER_SPEC = Object.freeze({
+  version: "0.4.0",
+  thresholds: QUOTA_TIER_THRESHOLDS,
+  creditHardLockRemainingPpm: 1e4,
+  orderedTiers: Object.freeze([
+    QUOTA_ALERT_TIERS.L1_ABUNDANT,
+    QUOTA_ALERT_TIERS.L2_STEADY,
+    QUOTA_ALERT_TIERS.L3_NOTICE,
+    QUOTA_ALERT_TIERS.L4_WARNING,
+    QUOTA_ALERT_TIERS.L5_CRITICAL,
+    QUOTA_ALERT_TIERS.L6_LOCKED
+  ]),
+  byId: QUOTA_ALERT_TIERS
+});
+function classifyQuotaAlertTier(params) {
+  const memberUsedPct = typeof params.utilizationPpm === "number" && Number.isFinite(params.utilizationPpm) ? Math.max(0, params.utilizationPpm / 1e4) : 0;
+  const poolUsedPct = typeof params.officialRemainingPpm === "number" && Number.isFinite(params.officialRemainingPpm) ? Math.max(0, (PPM_SCALE - params.officialRemainingPpm) / 1e4) : 0;
+  const effectiveUsedPct = Math.max(memberUsedPct, poolUsedPct);
+  const creditHardLockActive = Boolean(params.promptCreditsUnexpectedDrop) || typeof params.officialRemainingPpm === "number" && Number.isFinite(params.officialRemainingPpm) && params.officialRemainingPpm <= 1e4;
+  let base;
+  if (params.hardLocked || effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L6_MIN) {
+    base = QUOTA_ALERT_TIERS.L6_LOCKED;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L5_MIN) {
+    base = QUOTA_ALERT_TIERS.L5_CRITICAL;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L4_MIN) {
+    base = QUOTA_ALERT_TIERS.L4_WARNING;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L3_MIN) {
+    base = QUOTA_ALERT_TIERS.L3_NOTICE;
+  } else if (effectiveUsedPct >= QUOTA_TIER_THRESHOLDS.L2_MIN) {
+    base = QUOTA_ALERT_TIERS.L2_STEADY;
+  } else {
+    base = QUOTA_ALERT_TIERS.L1_ABUNDANT;
+  }
+  return {
+    ...base,
+    creditHardLockActive
+  };
+}
+__name(classifyQuotaAlertTier, "classifyQuotaAlertTier");
 function sanitizeBucketId(rawId) {
   return rawId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 48);
 }
@@ -31767,6 +32869,33 @@ function canRecordQuota(params) {
   return params.lsAccountBlindId.toLowerCase() === params.confirmedStorageAccountBlindId.toLowerCase();
 }
 __name(canRecordQuota, "canRecordQuota");
+function analyzeQuotaCheckpointSegment(params) {
+  const jumpPpm = params.currRemainingPpm - params.prevRemainingPpm;
+  const resetAdvanced = params.prevResetAtMs !== null && params.currResetAtMs !== null && params.currResetAtMs > params.prevResetAtMs + 6e4;
+  const windowResetJump = jumpPpm >= 15e4 || resetAdvanced;
+  if (windowResetJump) {
+    return {
+      deltaPpm: 0,
+      windowResetJump: true,
+      hasRemoteGap: false,
+      eligibleForLocalCalibration: false,
+      estimatedFullPoolMicroUsd: null
+    };
+  }
+  const deltaPpm = Math.max(0, params.prevRemainingPpm - params.currRemainingPpm);
+  const significantDrop = deltaPpm >= 1e4;
+  const hasRemoteGap = significantDrop && params.localSegmentStepsCount === 0;
+  const eligibleForLocalCalibration = significantDrop && !hasRemoteGap && params.localSegmentStepsCount >= 3 && params.localSegmentCostMicroUsd > 0;
+  const estimatedFullPoolMicroUsd = eligibleForLocalCalibration ? Math.round(params.localSegmentCostMicroUsd * PPM_SCALE / deltaPpm) : null;
+  return {
+    deltaPpm,
+    windowResetJump: false,
+    hasRemoteGap,
+    eligibleForLocalCalibration,
+    estimatedFullPoolMicroUsd
+  };
+}
+__name(analyzeQuotaCheckpointSegment, "analyzeQuotaCheckpointSegment");
 function weeklyPaceSummary(params) {
   const nowMs = params.nowMs ?? Date.now();
   const remainingFraction = Math.min(1, Math.max(0, params.remainingPpm / PPM_SCALE));
@@ -31790,10 +32919,12 @@ function weeklyPaceSummary(params) {
   const cycleStartMs = resetAtMs - SEVEN_DAYS_MS;
   const elapsedFraction = Math.min(1, Math.max(0, (nowMs - cycleStartMs) / SEVEN_DAYS_MS));
   const paceDeltaFraction = usedFraction - elapsedFraction;
-  const dailyBudgetFraction = daysUntilReset > 0.05 ? remainingFraction / daysUntilReset : remainingFraction;
+  const weight = typeof params.weekdayWeight === "number" && Number.isFinite(params.weekdayWeight) && params.weekdayWeight > 0.2 && params.weekdayWeight < 3 ? params.weekdayWeight : 1;
+  const dailyBudgetFraction = daysUntilReset > 0.05 ? Math.min(1, remainingFraction / daysUntilReset * weight) : remainingFraction;
   const elapsedDays = elapsedFraction * 7;
-  const avgDailyBurn = elapsedDays > 0.05 ? usedFraction / elapsedDays : 0;
-  const projectedDaysLeft = avgDailyBurn > 1e-3 ? remainingFraction / avgDailyBurn : null;
+  const fullCycleAvgDailyBurn = elapsedDays > 0.05 ? usedFraction / elapsedDays : 0;
+  const effectiveDailyBurn = typeof params.recent24hBurnFraction === "number" && Number.isFinite(params.recent24hBurnFraction) && params.recent24hBurnFraction >= 0 ? fullCycleAvgDailyBurn * 0.4 + params.recent24hBurnFraction * 0.6 : fullCycleAvgDailyBurn;
+  const projectedDaysLeft = effectiveDailyBurn > 1e-3 ? remainingFraction / effectiveDailyBurn : null;
   const willExhaustEarly = projectedDaysLeft !== null && projectedDaysLeft < daysUntilReset - 0.5;
   let status;
   if (usedFraction <= 5e-3) {
@@ -31820,10 +32951,123 @@ function weeklyPaceSummary(params) {
   };
 }
 __name(weeklyPaceSummary, "weeklyPaceSummary");
+function computeBucketBurnRateEwma(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowStartMs = nowMs - 60 * 6e4;
+  const recent = params.samples.filter((s) => s.sampledAtMs >= windowStartMs && s.sampledAtMs <= nowMs).sort((a, b) => a.sampledAtMs - b.sampledAtMs);
+  let ewmaPpmPerMin = 0;
+  let validIntervals = 0;
+  for (let i = 1; i < recent.length; i++) {
+    const prev = recent[i - 1];
+    const curr = recent[i];
+    const dtMin = (curr.sampledAtMs - prev.sampledAtMs) / 6e4;
+    if (dtMin < 0.25)
+      continue;
+    if (curr.remainingPpm - prev.remainingPpm >= 1e5) {
+      ewmaPpmPerMin = 0;
+      validIntervals = 0;
+      continue;
+    }
+    const drop = Math.max(0, prev.remainingPpm - curr.remainingPpm);
+    const rate = drop / dtMin;
+    const ageMin = (nowMs - curr.sampledAtMs) / 6e4;
+    const alpha = ageMin <= 15 ? 0.55 : 0.3;
+    ewmaPpmPerMin = validIntervals === 0 ? rate : alpha * rate + (1 - alpha) * ewmaPpmPerMin;
+    validIntervals += 1;
+  }
+  const roundedRate = Number(Math.max(0, ewmaPpmPerMin).toFixed(2));
+  const minutesToExhaust = roundedRate >= 50 ? Number((Math.max(0, params.currentRemainingPpm) / roundedRate).toFixed(1)) : null;
+  const projectedExhaustAtMs = minutesToExhaust !== null ? Math.round(nowMs + minutesToExhaust * 6e4) : null;
+  const willExhaustBeforeReset = projectedExhaustAtMs !== null && params.resetAtMs !== null && params.resetAtMs > nowMs && projectedExhaustAtMs < params.resetAtMs;
+  return {
+    bucketId: params.bucketId,
+    estBurnPpmPerMin: roundedRate,
+    projectedExhaustAtMs,
+    minutesToExhaust,
+    willExhaustBeforeReset,
+    sampleCount: recent.length
+  };
+}
+__name(computeBucketBurnRateEwma, "computeBucketBurnRateEwma");
+function detectShortWindowSpike(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowMinutes = Math.max(1, Math.min(60, params.windowMinutes ?? 10));
+  const thresholdPpm = params.thresholdPpm ?? 2e5;
+  const cutoffMs = nowMs - windowMinutes * 6e4;
+  const inWindow = params.samples.filter((s) => s.sampledAtMs >= cutoffMs && s.sampledAtMs <= nowMs).sort((a, b) => a.sampledAtMs - b.sampledAtMs);
+  if (inWindow.length < 2) {
+    return null;
+  }
+  let peakPpm = inWindow[0].remainingPpm;
+  let maxDropPpm = 0;
+  for (let i = 1; i < inWindow.length; i++) {
+    const curr = inWindow[i];
+    if (curr.remainingPpm - inWindow[i - 1].remainingPpm >= 1e5) {
+      peakPpm = curr.remainingPpm;
+      continue;
+    }
+    if (curr.remainingPpm > peakPpm) {
+      peakPpm = curr.remainingPpm;
+    }
+    const drop = Math.max(0, peakPpm - curr.remainingPpm);
+    if (drop > maxDropPpm) {
+      maxDropPpm = drop;
+    }
+  }
+  if (maxDropPpm < thresholdPpm) {
+    return null;
+  }
+  return {
+    active: true,
+    bucketId: params.bucketId,
+    deltaPpm: Math.min(PPM_SCALE, Math.round(maxDropPpm)),
+    windowMinutes,
+    detectedAtMs: nowMs
+  };
+}
+__name(detectShortWindowSpike, "detectShortWindowSpike");
+function computeBindingBucketAndFallbackHint(buckets, nowMs = Date.now()) {
+  const active = buckets.filter((b) => !isFlowBucket(b.bucketId) && !(b.resetAtMs !== null && b.resetAtMs + HARD_LOCK_CLOCK_GRACE_MS < nowMs && b.remainingPpm > 1e4));
+  if (active.length === 0) {
+    return { bindingBucketId: null, geminiFallbackHint: null };
+  }
+  const sorted = [...active].sort((a, b) => {
+    if (a.remainingPpm !== b.remainingPpm) {
+      return a.remainingPpm - b.remainingPpm;
+    }
+    const aWeekly = a.window === "7d" || a.bucketId.includes("weekly") ? 0 : 1;
+    const bWeekly = b.window === "7d" || b.bucketId.includes("weekly") ? 0 : 1;
+    return aWeekly - bWeekly;
+  });
+  const bindingBucketId = sorted[0]?.bucketId ?? null;
+  const thirdPartyCandidates = active.filter((b) => b.bucketId.startsWith("3p"));
+  const geminiCandidates = active.filter((b) => b.bucketId.startsWith("gemini"));
+  let geminiFallbackHint = null;
+  if (thirdPartyCandidates.length > 0 && geminiCandidates.length > 0) {
+    const tightest3p = [...thirdPartyCandidates].sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+    const tightestGemini = [...geminiCandidates].sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
+    const tpPct = Number((tightest3p.remainingPpm / 1e4).toFixed(1));
+    const gemPct = Number((tightestGemini.remainingPpm / 1e4).toFixed(1));
+    if (tpPct < 25 && gemPct >= 60) {
+      geminiFallbackHint = {
+        recommended: true,
+        thirdPartyBucketId: tightest3p.bucketId,
+        geminiBucketId: tightestGemini.bucketId,
+        thirdPartyRemainingPct: tpPct,
+        geminiRemainingPct: gemPct,
+        reasonZh: `Claude/GPT 池（${tightest3p.bucketId}）仅剩 ${tpPct}%，而 Gemini 池仍余 ${gemPct}%，可手动切至 Gemini 模型继续工作（绝不自动降档）。`,
+        reasonEn: `Claude/GPT pool (${tightest3p.bucketId}) is low at ${tpPct}% while Gemini has ${gemPct}% left—you may switch manually to a Gemini model (never auto-downgraded).`
+      };
+    }
+  }
+  return { bindingBucketId, geminiFallbackHint };
+}
+__name(computeBindingBucketAndFallbackHint, "computeBindingBucketAndFallbackHint");
 function computeEffectiveMemberBudget(params) {
   const freezeFloor = params.elasticFreezeFloorPpm ?? 2e5;
   const approvedExtra = Math.max(0, params.approvedExtraPpm ?? 0);
-  const elasticFrozen = params.poolOfficialRemainingPpm !== null && params.poolOfficialRemainingPpm < freezeFloor;
+  const localFrozen = params.poolOfficialRemainingPpm !== null && params.poolOfficialRemainingPpm < freezeFloor;
+  const elasticFrozen = Boolean(params.serverElasticFrozen) || localFrozen;
   let baseCeiling;
   if (params.allocatedPpm <= 0) {
     baseCeiling = 0;
@@ -31843,23 +33087,668 @@ function computeEffectiveMemberBudget(params) {
   };
 }
 __name(computeEffectiveMemberBudget, "computeEffectiveMemberBudget");
+var HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
+function isWithinQuietHours(quietHours, nowMs) {
+  if (!quietHours?.enabled)
+    return false;
+  const hour = new Date(nowMs).getHours();
+  if (quietHours.startHour === quietHours.endHour)
+    return true;
+  if (quietHours.startHour < quietHours.endHour) {
+    return hour >= quietHours.startHour && hour < quietHours.endHour;
+  }
+  return hour >= quietHours.startHour || hour < quietHours.endHour;
+}
+__name(isWithinQuietHours, "isWithinQuietHours");
+function selectTargetBucketsForModel(state, modelName) {
+  const group = classifyModelBucketGroup(modelName);
+  const preferred5hId = defaultFiveHourBucketForGroup(group);
+  const preferredWeeklyId = defaultWeeklyBucketForGroup(group);
+  const fiveHourBucket = state.buckets.find((b) => b.bucketId === preferred5hId) ?? state.buckets.find((b) => b.bucketId.startsWith(group) && b.window === "5h") ?? (group === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : void 0);
+  const weeklyBucket = state.buckets.find((b) => b.bucketId === preferredWeeklyId) ?? state.buckets.find((b) => b.bucketId.startsWith(group) && (b.window === "7d" || b.bucketId.includes("weekly"))) ?? (group === "argon" ? state.buckets.find((b) => b.bucketId === "3p-weekly") : void 0);
+  const targetBucketId = fiveHourBucket?.bucketId ?? preferred5hId;
+  const weeklyBucketId = weeklyBucket?.bucketId ?? preferredWeeklyId;
+  const fiveHourMemberBudget = state.myBucketBudgets.find((mb) => mb.bucketId === targetBucketId);
+  const weeklyMemberBudget = state.myBucketBudgets.find((mb) => mb.bucketId === weeklyBucketId);
+  return {
+    fiveHourBucket,
+    weeklyBucket,
+    fiveHourMemberBudget,
+    weeklyMemberBudget,
+    targetBucketId,
+    weeklyBucketId
+  };
+}
+__name(selectTargetBucketsForModel, "selectTargetBucketsForModel");
+function isBucketStillEnforceable(bucket, snapshotUpdatedAtMs, nowMs) {
+  if (!bucket)
+    return false;
+  if (bucket.resetAtMs === null)
+    return true;
+  if (bucket.resetAtMs > nowMs)
+    return true;
+  if (bucket.remainingPpm <= 1e4) {
+    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 1e4;
+    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS;
+    return !(rpcConfirmedAfterReset && pastGrace);
+  }
+  return false;
+}
+__name(isBucketStillEnforceable, "isBucketStillEnforceable");
+function evaluateTurnGuardrail(params) {
+  const { state, invocationNum } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  const snapshotQuotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+  if (state.mode === "personal_bypass") {
+    return {
+      action: "allow_silent_bypass",
+      reasonCode: "PERSONAL_BYPASS",
+      alertTier: { ...QUOTA_ALERT_TIERS.L1_ABUNDANT, creditHardLockActive: false },
+      targetBucketId: "none",
+      bindingBucketId: "none",
+      creditHardLockActive: false,
+      utilizationPpm: 0,
+      officialRemainingPpm: null,
+      resetAtMs: null,
+      peerCollisionLeases: [],
+      contextBloatWarning: false,
+      geminiFallbackHint: null,
+      shouldInjectEconomySteering: false,
+      userMessage: null
+    };
+  }
+  const { fiveHourBucket, weeklyBucket, fiveHourMemberBudget, weeklyMemberBudget, targetBucketId, weeklyBucketId } = selectTargetBucketsForModel(state, params.modelName);
+  const locale = state.locale === "en" ? "en" : "zh-CN";
+  const isEn = locale === "en";
+  const activeFiveHour = isBucketStillEnforceable(fiveHourBucket, snapshotQuotaTs, nowMs) ? fiveHourBucket : void 0;
+  const activeWeekly = isBucketStillEnforceable(weeklyBucket, snapshotQuotaTs, nowMs) ? weeklyBucket : void 0;
+  const { geminiFallbackHint } = computeBindingBucketAndFallbackHint(state.buckets, nowMs);
+  const peerCollisionLeases = state.peerActiveLeases.filter((l) => !l.isOwnOtherDevice && (l.bucketId === targetBucketId || l.bucketId === weeklyBucketId) && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"));
+  const ctxWindow = resolveEffectiveContextWindow(params.modelName);
+  const contextBloatWarning = (state.activeLocalContextTokens ?? 0) > ctxWindow.bloatThresholdTokens && (state.activeLocalCacheHitRatio ?? 1) < 0.5;
+  const shouldInjectEconomySteering = false;
+  if (state.mode === "restricted_family") {
+    return {
+      action: "block_terminate",
+      reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: false },
+      targetBucketId,
+      bindingBucketId: targetBucketId,
+      creditHardLockActive: false,
+      utilizationPpm: PPM_SCALE,
+      officialRemainingPpm: activeFiveHour?.remainingPpm ?? null,
+      resetAtMs: activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? null,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? "🟣 [Family Quota Guard · 0-Token Block] This shared family account does not have Antigravity access enabled (0 PPM). Use the compliant switch guide in the side panel to switch to your personal account (instant zero-network bypass), or ask your family owner to enable access." : "🟣 [家庭配额护栏 · 0-Token 安全拦截] 当前登录的家庭组账号未开通 Antigravity 共享使用权限（0 PPM）。请在右侧「家庭配额」面板使用合规切号向导切换至您的个人非家庭账号（切换后 0 秒进入物理断连直通模式），或联系家庭主号开通权限。"
+    };
+  }
+  if (state.zeroCreditBurnEnabled && state.promptCreditsUnexpectedDrop) {
+    const label = formatBucketTitle(targetBucketId, locale, "full");
+    return {
+      action: "block_terminate",
+      reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: true },
+      targetBucketId,
+      bindingBucketId: targetBucketId,
+      creditHardLockActive: true,
+      utilizationPpm: PPM_SCALE,
+      officialRemainingPpm: activeFiveHour?.remainingPpm ?? null,
+      resetAtMs: activeFiveHour?.resetAtMs ?? activeWeekly?.resetAtMs ?? null,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🟣 [Paid Prompt Credits Drop Lock · 0-Token Block] Detected an unexpected drop in shared Prompt Credits while using ${label}. Protection hard lock engaged immediately—verify AI Credit Overages is set to 'Never' before resuming.` : `🟣 [付费 AI Credits 非预期扣减硬锁 · 0-Token 拦截] 检测到共享 Prompt Credits 余额发生非预期下跌（${label}）！已立即触发最高优硬锁防止继续扣费，请检查 Antigravity 的 AI Credit Overages 是否设为 Never 后再恢复。`
+    };
+  }
+  const fiveHourExhausted = activeFiveHour !== void 0 && activeFiveHour.remainingPpm <= 1e4;
+  const weeklyExhausted = activeWeekly !== void 0 && activeWeekly.remainingPpm <= 1e4;
+  if (state.zeroCreditBurnEnabled && (fiveHourExhausted || weeklyExhausted)) {
+    const exhaustedBucket = weeklyExhausted ? activeWeekly : activeFiveHour;
+    const exhaustedId = exhaustedBucket.bucketId;
+    const exhaustedLabel = formatBucketTitle(exhaustedId, locale, "full");
+    return {
+      action: "block_terminate",
+      reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: true },
+      targetBucketId: exhaustedId,
+      bindingBucketId: exhaustedId,
+      creditHardLockActive: true,
+      utilizationPpm: PPM_SCALE,
+      officialRemainingPpm: exhaustedBucket.remainingPpm,
+      resetAtMs: exhaustedBucket.resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🟣 [Antigravity Free-Pool Guard · 0-Token Block] ${exhaustedLabel} has less than 1% remaining. Protection lock is engaged to prevent unintended extra credit burn. Wait for automatic reset or request a temporary override vote in the side panel.` : `🟣 [Antigravity 免费池见底保护 · 0-Token 拦截] 检测到 Antigravity 配额池（${exhaustedLabel}）剩余不足 1%，已触发保护锁防止产生额外超额扣费！请等待窗口自动重置，或在右侧面板发起本周期临时提额投票。`
+    };
+  }
+  const inFlightReserve = Math.max(0, state.inFlightReservedPpm ?? 0);
+  const fiveHourOfficialUtil = activeFiveHour !== void 0 ? PPM_SCALE - activeFiveHour.remainingPpm : 0;
+  const weeklyOfficialUtil = activeWeekly !== void 0 ? PPM_SCALE - activeWeekly.remainingPpm : 0;
+  let fiveHourUtil = fiveHourOfficialUtil;
+  let weeklyUtil = weeklyOfficialUtil;
+  let fiveHourHardBlock = true;
+  let weeklyHardBlock = true;
+  if (fiveHourMemberBudget && fiveHourMemberBudget.windowResetAtMs > nowMs) {
+    const eff5h = computeEffectiveMemberBudget({
+      allocatedPpm: fiveHourMemberBudget.allocatedPpm,
+      burstMaxPpm: fiveHourMemberBudget.burstMaxPpm,
+      approvedExtraPpm: fiveHourMemberBudget.approvedExtraPpm,
+      myUsedPpm: fiveHourMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: fiveHourMemberBudget.poolOfficialRemainingPpm ?? activeFiveHour?.remainingPpm ?? null,
+      elasticFreezeFloorPpm: fiveHourMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: fiveHourMemberBudget.elasticFrozen
+    });
+    fiveHourUtil = Math.max(fiveHourUtil, eff5h.utilizationPpm);
+    fiveHourHardBlock = fiveHourMemberBudget.hardBlockEnabled;
+  }
+  if (weeklyMemberBudget && weeklyMemberBudget.windowResetAtMs > nowMs) {
+    const effWk = computeEffectiveMemberBudget({
+      allocatedPpm: weeklyMemberBudget.allocatedPpm,
+      burstMaxPpm: weeklyMemberBudget.burstMaxPpm,
+      approvedExtraPpm: weeklyMemberBudget.approvedExtraPpm,
+      myUsedPpm: weeklyMemberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: weeklyMemberBudget.poolOfficialRemainingPpm ?? activeWeekly?.remainingPpm ?? null,
+      elasticFreezeFloorPpm: weeklyMemberBudget.elasticFreezeFloorPpm,
+      serverElasticFrozen: weeklyMemberBudget.elasticFrozen
+    });
+    weeklyUtil = Math.max(weeklyUtil, effWk.utilizationPpm);
+    weeklyHardBlock = weeklyMemberBudget.hardBlockEnabled;
+  }
+  const weeklyIsBinding = weeklyUtil > fiveHourUtil && (activeWeekly !== void 0 || weeklyMemberBudget !== void 0);
+  const bindingBucketId = weeklyIsBinding ? weeklyBucketId : targetBucketId;
+  const bindingLabel = formatBucketTitle(bindingBucketId, locale, "full");
+  const officialRemainingPpm = weeklyIsBinding ? activeWeekly?.remainingPpm ?? activeFiveHour?.remainingPpm ?? null : activeFiveHour?.remainingPpm ?? activeWeekly?.remainingPpm ?? null;
+  const resetAtMs = weeklyIsBinding ? activeWeekly?.resetAtMs ?? weeklyMemberBudget?.windowResetAtMs ?? activeFiveHour?.resetAtMs ?? null : activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? activeWeekly?.resetAtMs ?? null;
+  const utilizationPpm = Math.min(2e6, Math.max(fiveHourUtil, weeklyUtil) + inFlightReserve);
+  const hardBlockEnabled = weeklyIsBinding ? weeklyHardBlock : fiveHourHardBlock;
+  const alertTier = classifyQuotaAlertTier({
+    utilizationPpm,
+    officialRemainingPpm,
+    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm,
+    promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop
+  });
+  if (invocationNum === 0 && isWithinQuietHours(state.quietHours, nowMs) && state.quietHours && utilizationPpm >= state.quietHours.maxUtilizationPpm) {
+    const capPct = (state.quietHours.maxUtilizationPpm / 1e4).toFixed(0);
+    return {
+      action: "block_terminate",
+      reasonCode: "QUIET_HOURS_CAP_REACHED",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🟣 [Quiet-Hours Budget Cap · 0-Token Block] ${bindingLabel} reached the configured quiet-hours limit (${capPct}%). Adjust quiet hours in settings or resume during normal hours.` : `🟣 [夜间静默配额帽 · 0-Token 拦截] 当前 ${bindingLabel} 已触达已配置的夜间静默预算上限（${capPct}%），避免无人值守任务耗尽共享池。可在面板调整夜间配额帽或等待白天恢复。`
+    };
+  }
+  const isHeavyIntent = invocationNum === 0 && typeof params.lastUserInput === "string" && HEAVY_INTENT_RE.test(params.lastUserInput);
+  const effectiveRemainingPpm = Math.max(0, PPM_SCALE - utilizationPpm);
+  if (isHeavyIntent && effectiveRemainingPpm < state.swarmPreflightMinRemainingPpm) {
+    const pctLeft = (effectiveRemainingPpm / 1e4).toFixed(1);
+    return {
+      action: "block_terminate",
+      reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🟣 [Heavy-Task Preflight Alert · 0-Token Block] ${bindingLabel} has only ${pctLeft}% remaining (below the ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}% safety floor for /swarm or /goal). Request a temporary family override vote or wait for the window reset.` : `🟣 [长任务启动前配额警醒 · 0-Token 拦截] 当前 ${bindingLabel} 可用限额仅剩 ${pctLeft}%（低于长任务安全水位 ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%），此时启动 /swarm 或 /goal 极易中途超额。请发起家庭投票申请本周期临时提额，或等待窗口重置。`
+    };
+  }
+  if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
+    if (invocationNum === 0) {
+      return {
+        action: "block_terminate",
+        reasonCode: "BUDGET_100_TURN_START",
+        alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+        targetBucketId: bindingBucketId,
+        bindingBucketId,
+        creditHardLockActive: alertTier.creditHardLockActive,
+        utilizationPpm,
+        officialRemainingPpm,
+        resetAtMs,
+        peerCollisionLeases,
+        contextBloatWarning,
+        geminiFallbackHint,
+        shouldInjectEconomySteering: false,
+        userMessage: isEn ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${bindingLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.` : `🟣 [家庭配额已锁定 · 0-Token 拦截] 当前 ${bindingLabel} 的个人限额已达 100%。您可通过以下出路立即恢复：① 一键发起「单窗口临时提额申请」（超过半数有权限家庭成员同意即秒级开放限额）；② 合规切换至个人非家庭账号（0 秒直通）；③ 等待本窗口自动重置。`
+      };
+    }
+    if (utilizationPpm >= state.runawayLoopHardCapPpm) {
+      return {
+        action: "block_terminate",
+        reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
+        alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+        targetBucketId: bindingBucketId,
+        bindingBucketId,
+        creditHardLockActive: alertTier.creditHardLockActive,
+        utilizationPpm,
+        officialRemainingPpm,
+        resetAtMs,
+        peerCollisionLeases,
+        contextBloatWarning,
+        geminiFallbackHint,
+        shouldInjectEconomySteering: false,
+        userMessage: isEn ? `🟣 [Runaway Loop Hard Fuse Triggered] The unattended loop exceeded the hard buffer cap for ${bindingLabel} (${(utilizationPpm / 1e4).toFixed(1)}%). Stopped safely to protect the shared pool; code and conversation progress are preserved.` : `🟣 [长循环硬缓冲保险丝触发] 当前无人值守循环已超出 ${bindingLabel} 硬缓冲上限 (${(utilizationPpm / 1e4).toFixed(1)}%)，已安全停机保护家庭共享池。当前代码与会话进度已完整保存。`
+      };
+    }
+    return {
+      action: "allow_mid_turn_finish",
+      reasonCode: "BUDGET_100_TURN_START",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: null
+    };
+  }
+  if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    const fallbackNote = geminiFallbackHint ? isEn ? ` ${geminiFallbackHint.reasonEn}` : ` ${geminiFallbackHint.reasonZh}` : "";
+    return {
+      action: "warn_95_sprint",
+      reasonCode: "BUDGET_95_SPRINT",
+      alertTier: { ...QUOTA_ALERT_TIERS.L5_CRITICAL, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🔴 **[L5 Critical · ${bindingLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the panel or coordinate in family chat before launching heavy work.${fallbackNote}` : `🔴 **[L5 危急警醒 · ${bindingLabel} 已用 ${usedPct}%]**：Antigravity 本窗口限额即将触顶！如需继续大任务，建议提前在家庭配额面板发起「临时提额投票」或在家庭群聊协商错峰。${fallbackNote}`
+    };
+  }
+  if (alertTier.tier === "L4_WARNING" || utilizationPpm >= state.softWarn80Ppm) {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    const bloatTip = contextBloatWarning ? isEn ? ` (Local telemetry detected >${Math.round(ctxWindow.bloatThresholdTokens / 1e3)}k step context with low cache hit ratio; consider \`/compact\`.)` : `（本地检测到当前会话单步上下文超过 ${Math.round(ctxWindow.bloatThresholdTokens / 1e3)}k 且缓存命中偏低，可考虑 \`/compact\`）` : "";
+    const fallbackNote = geminiFallbackHint ? isEn ? ` ${geminiFallbackHint.reasonEn}` : ` ${geminiFallbackHint.reasonZh}` : "";
+    return {
+      action: "warn_80_advisory",
+      reasonCode: "BUDGET_80_ADVISORY",
+      alertTier: { ...QUOTA_ALERT_TIERS.L4_WARNING, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🟠 **[L4 Warning · ${bindingLabel} ${usedPct}% used]**: Entering Antigravity warning band; pace concurrency and long loops carefully.${bloatTip}${fallbackNote}` : `🟠 **[L4 预警提醒 · ${bindingLabel} 已用 ${usedPct}%]**：已进入 Antigravity 配额预警区间，请注意控制并发与长循环节奏。${bloatTip}${fallbackNote}`
+    };
+  }
+  if (alertTier.tier === "L3_NOTICE") {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    return {
+      action: "warn_l3_notice",
+      reasonCode: "BUDGET_L3_NOTICE",
+      alertTier: { ...QUOTA_ALERT_TIERS.L3_NOTICE, creditHardLockActive: alertTier.creditHardLockActive },
+      targetBucketId: bindingBucketId,
+      bindingBucketId,
+      creditHardLockActive: alertTier.creditHardLockActive,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn ? `🟡 **[L3 Notice · ${bindingLabel} ${usedPct}% used]**: Over 70% used for this Antigravity window. Watch live status indicators in the composer.` : `🟡 **[L3 注意提醒 · ${bindingLabel} 已用 ${usedPct}%]**：Antigravity 本窗口配额已用过七成，可随时在输入框查看实时色标水位。`
+    };
+  }
+  return {
+    action: "allow",
+    reasonCode: "OK",
+    alertTier,
+    targetBucketId: bindingBucketId,
+    bindingBucketId,
+    creditHardLockActive: alertTier.creditHardLockActive,
+    utilizationPpm,
+    officialRemainingPpm,
+    resetAtMs,
+    peerCollisionLeases,
+    contextBloatWarning,
+    geminiFallbackHint,
+    shouldInjectEconomySteering: false,
+    userMessage: null
+  };
+}
+__name(evaluateTurnGuardrail, "evaluateTurnGuardrail");
 
 // ../core/dist/outbound-auditor.js
-import fs3 from "node:fs";
+import { execFile } from "node:child_process";
+import fs4 from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import net2 from "node:net";
 import os from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
+import tls from "node:tls";
+import { promisify } from "node:util";
+var execFileAsync = promisify(execFile);
 var DEFAULT_AUDIT_MAX_FILE_BYTES = 5 * 1024 * 1024;
 var DEFAULT_MAX_OUTBOUND_BODY_BYTES = 64 * 1024;
+var COMMON_LOCAL_PROXY_PORTS = Object.freeze([
+  7897,
+  7890,
+  10808,
+  10809,
+  1080,
+  20171
+]);
+var WIN_INET_REG_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+var PROXY_ENV_KEYS = [
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy"
+];
+var cachedWinSystemProxy = null;
 function resolveDefaultOutboundAuditLogPath(env = process.env) {
-  const localAppData = env.LOCALAPPDATA || path3.join(os.homedir(), "AppData", "Local");
-  return path3.join(localAppData, "agy-family-control", "audit", "outbound-audit.jsonl");
+  const localAppData = env.LOCALAPPDATA || path4.join(os.homedir(), "AppData", "Local");
+  return path4.join(localAppData, "agy-family-control", "audit", "outbound-audit.jsonl");
 }
 __name(resolveDefaultOutboundAuditLogPath, "resolveDefaultOutboundAuditLogPath");
 function isLoopbackHost(hostname2) {
-  const lower = hostname2.toLowerCase();
-  return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]";
+  const lower = hostname2.toLowerCase().replace(/^\[|\]$/g, "");
+  return lower === "127.0.0.1" || lower === "localhost" || lower === "::1" || lower.startsWith("127.");
 }
 __name(isLoopbackHost, "isLoopbackHost");
+function normalizeProxyUrl(raw) {
+  if (typeof raw !== "string")
+    return null;
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 256 || /[\x00-\x1f\x7f\s'"`\\;$|&<>]/.test(trimmed)) {
+    return null;
+  }
+  if (!trimmed.includes("://")) {
+    trimmed = `http://${trimmed}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  if (!parsed.hostname)
+    return null;
+  const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    return null;
+  const host = parsed.hostname.includes(":") && !parsed.hostname.startsWith("[") ? `[${parsed.hostname}]` : parsed.hostname;
+  return `${parsed.protocol}//${host}:${port}`;
+}
+__name(normalizeProxyUrl, "normalizeProxyUrl");
+function parseWindowsRegistryProxy(regOutput) {
+  const text = String(regOutput || "");
+  const enableMatch = text.match(/^[ \t]+ProxyEnable[ \t]+REG_\w+[ \t]+([^\r\n]+?)[ \t]*$/im);
+  if (!enableMatch)
+    return null;
+  const rawEnable = enableMatch[1].trim();
+  const enabled = /^0x/i.test(rawEnable) ? Number.parseInt(rawEnable, 16) : Number.parseInt(rawEnable, 10);
+  if (enabled !== 1)
+    return null;
+  const serverMatch = text.match(/^[ \t]+ProxyServer[ \t]+REG_\w+[ \t]+([^\r\n]+?)[ \t]*$/im);
+  const server = serverMatch?.[1]?.trim() ?? "";
+  if (!server)
+    return null;
+  if (!server.includes("=")) {
+    return normalizeProxyUrl(server);
+  }
+  const map2 = {};
+  for (const part of server.split(";")) {
+    const m2 = part.trim().match(/^([a-z0-9]+)\s*=\s*(.+)$/i);
+    if (!m2)
+      continue;
+    map2[m2[1].toLowerCase()] = m2[2].trim();
+  }
+  return normalizeProxyUrl(map2.https) ?? normalizeProxyUrl(map2.http) ?? null;
+}
+__name(parseWindowsRegistryProxy, "parseWindowsRegistryProxy");
+function isBypassedByNoProxy(hostname2, env) {
+  const raw = env.NO_PROXY ?? env.no_proxy ?? "";
+  if (!raw.trim())
+    return false;
+  const lowerHost = hostname2.toLowerCase();
+  for (const part of raw.split(",")) {
+    const rule = part.trim().toLowerCase();
+    if (!rule)
+      continue;
+    if (rule === "*")
+      return true;
+    const clean = rule.startsWith(".") ? rule.slice(1) : rule;
+    if (lowerHost === clean || lowerHost.endsWith(`.${clean}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+__name(isBypassedByNoProxy, "isBypassedByNoProxy");
+async function readWindowsSystemProxyUrl(env) {
+  if (process.platform !== "win32" || env.NODE_TEST_CONTEXT) {
+    return null;
+  }
+  const now = Date.now();
+  if (cachedWinSystemProxy && cachedWinSystemProxy.expiresAtMs > now) {
+    return cachedWinSystemProxy.proxyUrl;
+  }
+  try {
+    const sysRoot = env.SystemRoot || "C:\\Windows";
+    const regExe = path4.join(sysRoot, "System32", "reg.exe");
+    const bin = fs4.existsSync(regExe) ? regExe : "reg.exe";
+    const { stdout } = await execFileAsync(bin, ["query", WIN_INET_REG_KEY], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 800
+    });
+    const proxyUrl = parseWindowsRegistryProxy(stdout);
+    cachedWinSystemProxy = { expiresAtMs: now + 3e4, proxyUrl };
+    return proxyUrl;
+  } catch {
+    cachedWinSystemProxy = { expiresAtMs: now + 15e3, proxyUrl: null };
+    return null;
+  }
+}
+__name(readWindowsSystemProxyUrl, "readWindowsSystemProxyUrl");
+async function probeLocalTcpPort(port, timeoutMs = 120) {
+  return new Promise((resolve) => {
+    const sock = net2.createConnection({ host: "127.0.0.1", port });
+    let settled = false;
+    const done = /* @__PURE__ */ __name((ok) => {
+      if (!settled) {
+        settled = true;
+        sock.destroy();
+        resolve(ok);
+      }
+    }, "done");
+    sock.setTimeout(timeoutMs, () => done(false));
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+}
+__name(probeLocalTcpPort, "probeLocalTcpPort");
+async function resolveOutboundProxyUrl(params) {
+  let parsedTarget;
+  try {
+    parsedTarget = new URL(params.targetUrl);
+  } catch {
+    return null;
+  }
+  if (isLoopbackHost(parsedTarget.hostname)) {
+    return null;
+  }
+  const env = params.env ?? process.env;
+  if (isBypassedByNoProxy(parsedTarget.hostname, env)) {
+    return null;
+  }
+  const explicit = normalizeProxyUrl(params.proxyUrl);
+  if (explicit) {
+    return explicit;
+  }
+  for (const key of PROXY_ENV_KEYS) {
+    const envVal = normalizeProxyUrl(env[key]);
+    if (envVal) {
+      return envVal;
+    }
+  }
+  if (params.detectSystemProxy !== false) {
+    const sysProxy = await readWindowsSystemProxyUrl(env);
+    if (sysProxy) {
+      return sysProxy;
+    }
+  }
+  if (params.probeCommonLocalPorts && !env.NODE_TEST_CONTEXT) {
+    for (const port of COMMON_LOCAL_PROXY_PORTS) {
+      if (await probeLocalTcpPort(port)) {
+        return `http://127.0.0.1:${port}`;
+      }
+    }
+  }
+  return null;
+}
+__name(resolveOutboundProxyUrl, "resolveOutboundProxyUrl");
+async function fetchThroughHttpProxy(params) {
+  const target = new URL(params.targetUrl);
+  const proxy = new URL(params.proxyUrl);
+  const targetPort = target.port ? Number(target.port) : target.protocol === "https:" ? 443 : 80;
+  const proxyPort = proxy.port ? Number(proxy.port) : proxy.protocol === "https:" ? 443 : 80;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = /* @__PURE__ */ __name((err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    }, "fail");
+    const onAbort = /* @__PURE__ */ __name(() => fail(new Error("Proxy request aborted")), "onAbort");
+    if (params.signal.aborted) {
+      onAbort();
+      return;
+    }
+    params.signal.addEventListener("abort", onAbort, { once: true });
+    const cleanup = /* @__PURE__ */ __name(() => {
+      params.signal.removeEventListener("abort", onAbort);
+    }, "cleanup");
+    const connectReq = http.request({
+      host: proxy.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: `${target.hostname}:${targetPort}`,
+      headers: {
+        Host: `${target.hostname}:${targetPort}`
+      }
+    });
+    connectReq.once("error", (err) => {
+      cleanup();
+      fail(err);
+    });
+    connectReq.once("connect", (proxyRes, socket) => {
+      if (proxyRes.statusCode !== 200) {
+        socket.destroy();
+        cleanup();
+        fail(new Error(`Proxy CONNECT failed with status ${proxyRes.statusCode ?? 0}`));
+        return;
+      }
+      const tlsSocket = target.protocol === "https:" ? tls.connect({
+        socket,
+        servername: target.hostname
+      }) : socket;
+      const reqModule = target.protocol === "https:" ? https : http;
+      const innerReq = reqModule.request({
+        host: target.hostname,
+        port: targetPort,
+        path: `${target.pathname}${target.search}`,
+        method: params.method,
+        headers: {
+          Host: target.host,
+          ...params.headers,
+          ...params.body !== null ? { "Content-Length": String(Buffer.byteLength(params.body, "utf8")) } : {}
+        },
+        createConnection: /* @__PURE__ */ __name(() => tlsSocket, "createConnection")
+      }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          tlsSocket.destroy();
+          cleanup();
+          fail(new Error(`Redirect response (${status}) blocked by redirect:error policy`));
+          return;
+        }
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.once("end", () => {
+          cleanup();
+          if (!settled) {
+            settled = true;
+            const respHeaders = new Headers();
+            for (const [k2, v2] of Object.entries(res.headers)) {
+              if (Array.isArray(v2)) {
+                respHeaders.set(k2, v2.join(", "));
+              } else if (typeof v2 === "string") {
+                respHeaders.set(k2, v2);
+              }
+            }
+            const buf = Buffer.concat(chunks);
+            resolve(new Response(status === 204 || status === 304 ? null : buf, {
+              status,
+              headers: respHeaders
+            }));
+          }
+        });
+        res.once("error", (err) => {
+          cleanup();
+          fail(err);
+        });
+      });
+      innerReq.once("error", (err) => {
+        cleanup();
+        fail(err);
+      });
+      if (params.body !== null) {
+        innerReq.write(params.body);
+      }
+      innerReq.end();
+    });
+    connectReq.end();
+  });
+}
+__name(fetchThroughHttpProxy, "fetchThroughHttpProxy");
 function validateOutboundTargetUrl(rawUrl, options) {
   let parsedUrl;
   try {
@@ -31893,37 +33782,37 @@ __name(validateOutboundTargetUrl, "validateOutboundTargetUrl");
 function recordOutboundAudit(entryInput, options) {
   assertZeroForbiddenOutboundData(entryInput.payload, "$.audit.payload");
   const validatedEntry = OutboundAuditEntrySchema.parse(entryInput);
-  const auditPath = path3.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
+  const auditPath = path4.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
   const maxBytes = options?.maxFileBytes ?? DEFAULT_AUDIT_MAX_FILE_BYTES;
-  ensureDirSync(path3.dirname(auditPath));
+  ensureDirSync(path4.dirname(auditPath));
   const line = `${JSON.stringify(validatedEntry)}
 `;
   const lineBytes = Buffer.byteLength(line, "utf8");
   withWindowsFsRetrySync(() => {
     let currentSize = 0;
-    if (fs3.existsSync(auditPath)) {
-      currentSize = fs3.statSync(auditPath).size;
+    if (fs4.existsSync(auditPath)) {
+      currentSize = fs4.statSync(auditPath).size;
     }
     if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
       const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
       safeUnlinkSync(backupPath);
-      fs3.renameSync(auditPath, backupPath);
+      fs4.renameSync(auditPath, backupPath);
     }
-    fs3.appendFileSync(auditPath, line, { encoding: "utf8", mode: 384 });
+    fs4.appendFileSync(auditPath, line, { encoding: "utf8", mode: 384 });
   });
   return validatedEntry;
 }
 __name(recordOutboundAudit, "recordOutboundAudit");
 function readRecentOutboundAuditEntries(options) {
-  const auditPath = path3.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
+  const auditPath = path4.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
   const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
   const limit = Math.max(1, Math.min(500, options?.limit ?? 50));
   const lines = [];
   for (const file2 of [backupPath, auditPath]) {
-    if (!fs3.existsSync(file2)) {
+    if (!fs4.existsSync(file2)) {
       continue;
     }
-    const text = withWindowsFsRetrySync(() => fs3.readFileSync(file2, "utf8"));
+    const text = withWindowsFsRetrySync(() => fs4.readFileSync(file2, "utf8"));
     for (const ln of text.split(/\r?\n/)) {
       const trimmed = ln.trim();
       if (trimmed.length > 0) {
@@ -31996,14 +33885,33 @@ async function auditedFetch(params) {
       ...serializedBody !== null ? { "Content-Type": "application/json" } : {},
       ...params.headers ?? {}
     };
-    const response = await fetchFn(sanitizedOriginAndPath, {
-      method: params.method,
-      headers,
-      body: serializedBody ?? void 0,
-      redirect: "error",
-      // Iron rule: reject all 301/302 redirects (e.g. interactive HTML login hijacking)
-      signal: controller.signal
-    });
+    let response;
+    let proxyUsed = false;
+    const resolvedProxy = !params.fetchImpl ? await resolveOutboundProxyUrl({
+      targetUrl: sanitizedOriginAndPath,
+      proxyUrl: params.proxyUrl,
+      detectSystemProxy: params.detectSystemProxy
+    }) : null;
+    if (resolvedProxy && !params.fetchImpl) {
+      proxyUsed = true;
+      response = await fetchThroughHttpProxy({
+        targetUrl: sanitizedOriginAndPath,
+        proxyUrl: resolvedProxy,
+        method: params.method,
+        headers,
+        body: serializedBody,
+        signal: controller.signal
+      });
+    } else {
+      response = await fetchFn(sanitizedOriginAndPath, {
+        method: params.method,
+        headers,
+        body: serializedBody ?? void 0,
+        redirect: "error",
+        // Iron rule: reject all 301/302 redirects (e.g. interactive HTML login hijacking)
+        signal: controller.signal
+      });
+    }
     statusCode = response.status;
     const auditEntry = recordOutboundAudit({
       timestampMs: Date.now(),
@@ -32024,7 +33932,8 @@ async function auditedFetch(params) {
       serializedBody,
       byteLength,
       auditEntry,
-      response
+      response,
+      proxyUsed
     };
   } catch (err) {
     recordOutboundAudit({
@@ -32051,6 +33960,55 @@ __name(auditedFetch, "auditedFetch");
 // ../core/dist/protobuf-lite.js
 var textDecoder2 = new TextDecoder("utf-8", { fatal: true });
 var textEncoder3 = new TextEncoder();
+var KNOWN_USAGE_WIRE_TAGS = /* @__PURE__ */ new Set([2, 3, 5, 6, 9, 10, 13]);
+var LsSchemaHealthTracker = class {
+  static {
+    __name(this, "LsSchemaHealthTracker");
+  }
+  unknownTagCount = 0;
+  unknownTagSet = /* @__PURE__ */ new Set();
+  fallbackStreak = 0;
+  totalDecoded = 0;
+  lastUpdatedAtMs = 0;
+  recordDecoded(unknownTags, nowMs = Date.now()) {
+    this.totalDecoded += 1;
+    this.fallbackStreak = 0;
+    this.lastUpdatedAtMs = nowMs;
+    for (const tag of unknownTags) {
+      this.unknownTagCount += 1;
+      if (this.unknownTagSet.size < 16) {
+        this.unknownTagSet.add(tag);
+      }
+    }
+  }
+  recordFallback(nowMs = Date.now()) {
+    this.fallbackStreak += 1;
+    this.lastUpdatedAtMs = nowMs;
+  }
+  snapshot() {
+    const status = this.unknownTagCount >= 3 || this.fallbackStreak >= 5 ? "drift_detected" : this.unknownTagCount > 0 || this.fallbackStreak >= 2 ? "degraded" : "ok";
+    return {
+      status,
+      unknownTagCount: this.unknownTagCount,
+      unknownTagsSample: [...this.unknownTagSet].sort((a, b) => a - b),
+      fallbackStreak: this.fallbackStreak,
+      totalDecoded: this.totalDecoded,
+      lastUpdatedAtMs: this.lastUpdatedAtMs
+    };
+  }
+  reset() {
+    this.unknownTagCount = 0;
+    this.unknownTagSet.clear();
+    this.fallbackStreak = 0;
+    this.totalDecoded = 0;
+    this.lastUpdatedAtMs = 0;
+  }
+};
+var globalLsSchemaHealthTracker = new LsSchemaHealthTracker();
+function getGlobalLsSchemaHealth() {
+  return globalLsSchemaHealthTracker.snapshot();
+}
+__name(getGlobalLsSchemaHealth, "getGlobalLsSchemaHealth");
 function readProtoVarint(buf, offset) {
   let result = 0n;
   let shift = 0n;
@@ -32161,66 +34119,90 @@ function decodeGenMetadataBlob(blob) {
     inputTokens: null,
     outputTokens: null,
     cacheReadTokens: null,
-    thinkingTokens: null
+    apiProvider: null,
+    thinkingTokens: null,
+    responseTokens: null,
+    serviceTier: null,
+    unknownUsageTags: []
   };
   if (!blob || blob.byteLength === 0) {
+    globalLsSchemaHealthTracker.recordFallback();
     return empty;
   }
-  const topFields = scanProtoFields(blob);
+  const topFields = scanProtoFields(blob, 512);
   if (!topFields) {
+    globalLsSchemaHealthTracker.recordFallback();
     return empty;
   }
   let tieredModel = null;
   let baseModel = null;
+  let modelEnum = 0;
   let inputTokens = null;
   let outputTokens = null;
   let cacheReadTokens = null;
+  let apiProvider = null;
   let thinkingTokens = null;
+  let responseTokens = null;
+  let serviceTier = null;
+  const unknownUsageTags = [];
   for (const tf of topFields) {
     if (tf.tag === 1 && tf.bytesValue) {
-      const subFields = scanProtoFields(tf.bytesValue);
+      const subFields = scanProtoFields(tf.bytesValue, 512);
       if (subFields) {
         for (const sf of subFields) {
-          if (sf.tag === 21 && sf.bytesValue) {
+          if (sf.tag === 3 && sf.varintValue !== void 0) {
+            modelEnum = toSafeNonNegativeInt(sf.varintValue) ?? modelEnum;
+          } else if (sf.tag === 21 && sf.bytesValue) {
             tieredModel = tryDecodeModelString(sf.bytesValue) ?? tieredModel;
           } else if (sf.tag === 19 && sf.bytesValue) {
             baseModel = tryDecodeModelString(sf.bytesValue) ?? baseModel;
-          } else if (sf.tag === 1 && sf.varintValue !== void 0) {
-            inputTokens = toSafeNonNegativeInt(sf.varintValue) ?? inputTokens;
-          } else if (sf.tag === 2 && sf.varintValue !== void 0) {
-            outputTokens = toSafeNonNegativeInt(sf.varintValue) ?? outputTokens;
-          } else if (sf.tag === 5 && sf.varintValue !== void 0) {
-            thinkingTokens = toSafeNonNegativeInt(sf.varintValue) ?? thinkingTokens;
-          } else if (sf.tag === 6 && sf.varintValue !== void 0) {
-            cacheReadTokens = toSafeNonNegativeInt(sf.varintValue) ?? cacheReadTokens;
-          } else if (sf.wireType === 2 && sf.bytesValue) {
-            const usageSub = scanProtoFields(sf.bytesValue);
-            if (usageSub && usageSub.every((u2) => u2.wireType === 0)) {
+          } else if (sf.tag === 4 && sf.wireType === 2 && sf.bytesValue) {
+            const usageSub = scanProtoFields(sf.bytesValue, 64);
+            if (usageSub) {
               for (const uf of usageSub) {
-                if (uf.tag === 1) {
+                if (uf.tag === 2 && uf.varintValue !== void 0) {
                   inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? inputTokens;
-                } else if (uf.tag === 2) {
+                } else if (uf.tag === 3 && uf.varintValue !== void 0) {
                   outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? outputTokens;
-                } else if (uf.tag === 4 || uf.tag === 5) {
-                  thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
-                } else if (uf.tag === 3 || uf.tag === 6) {
+                } else if (uf.tag === 5 && uf.varintValue !== void 0) {
                   cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? cacheReadTokens;
+                } else if (uf.tag === 6 && uf.varintValue !== void 0) {
+                  apiProvider = toSafeNonNegativeInt(uf.varintValue) ?? apiProvider;
+                } else if (uf.tag === 9 && uf.varintValue !== void 0) {
+                  thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
+                } else if (uf.tag === 10 && uf.varintValue !== void 0) {
+                  responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? responseTokens;
+                } else if (uf.tag === 13 && uf.wireType === 2 && uf.bytesValue) {
+                  const decodedTier = decodeProtoUtf8Safe(uf.bytesValue);
+                  if (decodedTier) {
+                    serviceTier = decodedTier;
+                  }
+                } else if (!KNOWN_USAGE_WIRE_TAGS.has(uf.tag)) {
+                  unknownUsageTags.push(uf.tag);
                 }
               }
             }
           }
         }
       }
-    } else if (tf.tag === 5 && tf.varintValue !== void 0) {
-      thinkingTokens = toSafeNonNegativeInt(tf.varintValue) ?? thinkingTokens;
     }
   }
+  const resolvedModel = tieredModel ?? baseModel ?? KNOWN_AGY_MODEL_ENUMS.get(modelEnum) ?? null;
+  if (resolvedModel === null && inputTokens === null && outputTokens === null && cacheReadTokens === null && thinkingTokens === null) {
+    globalLsSchemaHealthTracker.recordFallback();
+  } else {
+    globalLsSchemaHealthTracker.recordDecoded(unknownUsageTags);
+  }
   return {
-    modelName: tieredModel ?? baseModel,
+    modelName: resolvedModel,
     inputTokens,
     outputTokens,
     cacheReadTokens,
-    thinkingTokens
+    apiProvider,
+    thinkingTokens,
+    responseTokens,
+    serviceTier,
+    unknownUsageTags
   };
 }
 __name(decodeGenMetadataBlob, "decodeGenMetadataBlob");
@@ -32329,6 +34311,7 @@ function decodeFullGenerationMetrics(blob) {
   if (usageBytes) {
     const usageFields = scanProtoFields(usageBytes, 64);
     if (usageFields) {
+      const unknownTags = [];
       for (const uf of usageFields) {
         if (uf.tag === 2 && uf.varintValue !== void 0) {
           inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
@@ -32340,8 +34323,11 @@ function decodeFullGenerationMetrics(blob) {
           thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
         } else if (uf.tag === 10 && uf.varintValue !== void 0) {
           responseTokens = toSafeNonNegativeInt(uf.varintValue) ?? 0;
+        } else if (!KNOWN_USAGE_WIRE_TAGS.has(uf.tag)) {
+          unknownTags.push(uf.tag);
         }
       }
+      globalLsSchemaHealthTracker.recordDecoded(unknownTags);
     }
   }
   let context = null;
@@ -32466,16 +34452,16 @@ __name(decodeCompactionCheckpointTokens, "decodeCompactionCheckpointTokens");
 
 // ../core/dist/sqlite-calibrator.js
 import { randomUUID } from "node:crypto";
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import os2 from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 var MAX_SINGLE_DB_SNAPSHOT_BYTES = 64 * 1024 * 1024;
 var MAX_BATCH_SNAPSHOT_BYTES = 128 * 1024 * 1024;
 function getFileStatOrZero(filePath) {
   try {
-    return fs4.statSync(filePath);
+    return fs5.statSync(filePath);
   } catch {
     return null;
   }
@@ -32486,7 +34472,7 @@ function buildStatFingerprint(stat) {
 }
 __name(buildStatFingerprint, "buildStatFingerprint");
 function toImmutableSqliteUri(filePath) {
-  const fileUrl = pathToFileURL(path4.resolve(filePath)).href;
+  const fileUrl = pathToFileURL(path5.resolve(filePath)).href;
   return `${fileUrl.replace(/^file:\/\/\//, "file:/")}?mode=ro&immutable=1`;
 }
 __name(toImmutableSqliteUri, "toImmutableSqliteUri");
@@ -32502,14 +34488,14 @@ function copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, dbSize, bud
   }
   const tempBase = budget.tempRootDir ?? os2.tmpdir();
   ensureDirSync(tempBase);
-  const snapDir = path4.join(tempBase, `agy-fc-ro-${randomUUID()}`);
+  const snapDir = path5.join(tempBase, `agy-fc-ro-${randomUUID()}`);
   ensureDirSync(snapDir);
-  const snapDbPath = path4.join(snapDir, "snapshot.db");
-  const snapWalPath = path4.join(snapDir, "snapshot.db-wal");
+  const snapDbPath = path5.join(snapDir, "snapshot.db");
+  const snapWalPath = path5.join(snapDir, "snapshot.db-wal");
   let db = null;
   try {
     safeCopyFileSync(resolvedDbPath, snapDbPath);
-    if (walSize > 0 && fs4.existsSync(walPath)) {
+    if (walSize > 0 && fs5.existsSync(walPath)) {
       safeCopyFileSync(walPath, snapWalPath);
     }
     budget.bytesCopiedSoFar += totalCopyBytes;
@@ -32525,14 +34511,14 @@ function copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, dbSize, bud
 }
 __name(copyHotDbSnapshotAndQuery, "copyHotDbSnapshotAndQuery");
 function openReadOnlyDatabase(dbPath, queryFn, batchBudget) {
-  const resolvedDbPath = path4.resolve(dbPath);
+  const resolvedDbPath = path5.resolve(dbPath);
   const statBefore = getFileStatOrZero(resolvedDbPath);
   if (!statBefore || !statBefore.isFile()) {
     throw new Error(`SQLite file not found: ${resolvedDbPath}`);
   }
   const journalPath = `${resolvedDbPath}-journal`;
   const walPath = `${resolvedDbPath}-wal`;
-  const hasJournal = fs4.existsSync(journalPath);
+  const hasJournal = fs5.existsSync(journalPath);
   const walStat = getFileStatOrZero(walPath);
   const walSize = walStat ? walStat.size : 0;
   const budget = batchBudget ?? { bytesCopiedSoFar: 0 };
@@ -32579,10 +34565,12 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
   const emptyResult = {
     calibrated: false,
     stepThinkingTokens: /* @__PURE__ */ new Map(),
+    stepThinkingAlreadyInOutput: /* @__PURE__ */ new Map(),
     stepModels: /* @__PURE__ */ new Map(),
-    compactionTokensTotal: 0
+    compactionTokensTotal: 0,
+    schemaHealth: getGlobalLsSchemaHealth()
   };
-  if (!fs4.existsSync(sessionDbPath)) {
+  if (!fs5.existsSync(sessionDbPath)) {
     return emptyResult;
   }
   try {
@@ -32601,13 +34589,19 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
             continue;
           }
           const decoded = decodeGenMetadataBlob(bytes);
+          const think = decoded.thinkingTokens ?? 0;
+          const outTok = decoded.outputTokens ?? 0;
+          const respTok = decoded.responseTokens ?? 0;
+          const thinkingAlreadyInOutput = think > 0 && respTok > 0 && outTok >= think + respTok;
           genByIdx.set(row.idx, {
             modelName: decoded.modelName,
-            thinkingTokens: decoded.thinkingTokens
+            thinkingTokens: decoded.thinkingTokens,
+            thinkingAlreadyInOutput
           });
         }
       }
       const stepThinkingTokens = /* @__PURE__ */ new Map();
+      const stepThinkingAlreadyInOutput = /* @__PURE__ */ new Map();
       const stepModels = /* @__PURE__ */ new Map();
       let compactionTokensTotal = 0;
       if (tableNames.has("steps")) {
@@ -32623,6 +34617,7 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
             if (gen) {
               if (typeof gen.thinkingTokens === "number" && gen.thinkingTokens > 0) {
                 stepThinkingTokens.set(stepIdx, gen.thinkingTokens);
+                stepThinkingAlreadyInOutput.set(stepIdx, gen.thinkingAlreadyInOutput);
               }
               if (gen.modelName) {
                 stepModels.set(stepIdx, gen.modelName);
@@ -32634,6 +34629,7 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
       for (const [gIdx, gen] of genByIdx.entries()) {
         if (!stepThinkingTokens.has(gIdx) && typeof gen.thinkingTokens === "number" && gen.thinkingTokens > 0) {
           stepThinkingTokens.set(gIdx, gen.thinkingTokens);
+          stepThinkingAlreadyInOutput.set(gIdx, gen.thinkingAlreadyInOutput);
         }
         if (!stepModels.has(gIdx) && gen.modelName) {
           stepModels.set(gIdx, gen.modelName);
@@ -32642,8 +34638,10 @@ function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
       return {
         calibrated: true,
         stepThinkingTokens,
+        stepThinkingAlreadyInOutput,
         stepModels,
-        compactionTokensTotal
+        compactionTokensTotal,
+        schemaHealth: getGlobalLsSchemaHealth()
       };
     }, batchBudget);
   } catch {
@@ -32655,7 +34653,7 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
   const parentMap = /* @__PURE__ */ new Map();
   const rootMap = /* @__PURE__ */ new Map();
   const notIdleSet = /* @__PURE__ */ new Set();
-  if (!fs4.existsSync(summariesDbPath)) {
+  if (!fs5.existsSync(summariesDbPath)) {
     return {
       parentByConversationId: parentMap,
       rootByConversationId: rootMap,
@@ -32720,9 +34718,9 @@ function readConversationSummariesIndex(summariesDbPath, batchBudget) {
 __name(readConversationSummariesIndex, "readConversationSummariesIndex");
 
 // ../core/dist/local-session-telemetry.js
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import os3 from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 var MAX_TELEMETRY_CONVERSATIONS = 12;
 var CATEGORY_MAP = [
   { match: /message|chat|history|user|turn/i, key: "messages", labelZh: "消息", labelEn: "Messages", colorHex: "#2563EB" },
@@ -32768,26 +34766,26 @@ function toUint8Array2(val) {
 }
 __name(toUint8Array2, "toUint8Array");
 function listRecentConversationDbs(conversationsDir, preferredConversationId) {
-  if (!fs5.existsSync(conversationsDir)) {
+  if (!fs6.existsSync(conversationsDir)) {
     return [];
   }
   const candidates = [];
   const seen = /* @__PURE__ */ new Set();
   try {
-    for (const ent of fs5.readdirSync(conversationsDir, { withFileTypes: true })) {
+    for (const ent of fs6.readdirSync(conversationsDir, { withFileTypes: true })) {
       if (!ent.isFile() || !ent.name.endsWith(".db"))
         continue;
       const conversationId = ent.name.slice(0, -3);
       if (!conversationId)
         continue;
-      const fullPath = path5.join(conversationsDir, ent.name);
+      const fullPath = path6.join(conversationsDir, ent.name);
       let mtimeMs = 0;
       try {
-        const st = fs5.statSync(fullPath);
+        const st = fs6.statSync(fullPath);
         mtimeMs = st.mtimeMs;
         const walPath = `${fullPath}-wal`;
-        if (fs5.existsSync(walPath)) {
-          const wst = fs5.statSync(walPath);
+        if (fs6.existsSync(walPath)) {
+          const wst = fs6.statSync(walPath);
           if (wst.mtimeMs > mtimeMs)
             mtimeMs = wst.mtimeMs;
         }
@@ -32809,8 +34807,8 @@ function listRecentConversationDbs(conversationsDir, preferredConversationId) {
         candidates.unshift(preferred);
       }
     } else if (existingIdx === -1 && !seen.has(preferredConversationId)) {
-      const direct = path5.join(conversationsDir, `${preferredConversationId}.db`);
-      if (fs5.existsSync(direct)) {
+      const direct = path6.join(conversationsDir, `${preferredConversationId}.db`);
+      if (fs6.existsSync(direct)) {
         candidates.unshift({
           conversationId: preferredConversationId,
           dbPath: direct,
@@ -32822,7 +34820,7 @@ function listRecentConversationDbs(conversationsDir, preferredConversationId) {
   return candidates;
 }
 __name(listRecentConversationDbs, "listRecentConversationDbs");
-function collectSingleConversationTelemetry(target, nowMs) {
+function collectSingleConversationTelemetry(target, nowMs, batchBudget) {
   try {
     return openReadOnlyDatabase(target.dbPath, (db) => {
       const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r2) => String(r2.name ?? "")));
@@ -32985,7 +34983,7 @@ function collectSingleConversationTelemetry(target, nowMs) {
         recentSeries: seriesAll.slice(-16),
         contextWindow
       };
-    });
+    }, batchBudget);
   } catch {
     return null;
   }
@@ -32995,18 +34993,19 @@ function collectLocalSessionTelemetry(opts) {
   const nowMs = opts?.nowMs ?? Date.now();
   const home = opts?.userHomeDir ?? os3.homedir();
   const limit = Math.max(1, Math.min(24, Math.floor(opts?.maxConversations ?? MAX_TELEMETRY_CONVERSATIONS)));
-  const conversationsDir = path5.join(home, ".gemini", "antigravity", "conversations");
+  const conversationsDir = path6.join(home, ".gemini", "antigravity", "conversations");
   const candidates = listRecentConversationDbs(conversationsDir, opts?.conversationId);
   if (candidates.length === 0) {
     return null;
   }
   const maxScan = Math.max(limit * 2, 24);
+  const batchBudget = { bytesCopiedSoFar: 0 };
   const byConversation = {};
   let primary = null;
   let collectedCount = 0;
   for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
     const candidate = candidates[i];
-    const item = collectSingleConversationTelemetry(candidate, nowMs);
+    const item = collectSingleConversationTelemetry(candidate, nowMs, batchBudget);
     if (!item) {
       continue;
     }
@@ -33026,16 +35025,16 @@ function collectLocalSessionTelemetry(opts) {
 }
 __name(collectLocalSessionTelemetry, "collectLocalSessionTelemetry");
 function saveLocalSessionTelemetry(pluginDataDir, telemetry) {
-  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
+  const outPath = path6.join(pluginDataDir, "local-session-telemetry.json");
   atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
 }
 __name(saveLocalSessionTelemetry, "saveLocalSessionTelemetry");
 function readLocalSessionTelemetry(pluginDataDir) {
-  const outPath = path5.join(pluginDataDir, "local-session-telemetry.json");
-  if (!fs5.existsSync(outPath))
+  const outPath = path6.join(pluginDataDir, "local-session-telemetry.json");
+  if (!fs6.existsSync(outPath))
     return null;
   try {
-    return JSON.parse(fs5.readFileSync(outPath, "utf8"));
+    return JSON.parse(fs6.readFileSync(outPath, "utf8"));
   } catch {
     return null;
   }
@@ -33044,12 +35043,12 @@ __name(readLocalSessionTelemetry, "readLocalSessionTelemetry");
 
 // ../core/dist/ls-client.js
 import { spawn } from "node:child_process";
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import os4 from "node:os";
-import path6 from "node:path";
+import path7 from "node:path";
 function resolveAntigravityRootDir(opts) {
   const home = opts?.userHomeDir ?? os4.homedir();
-  return path6.join(home, ".gemini", "antigravity");
+  return path7.join(home, ".gemini", "antigravity");
 }
 __name(resolveAntigravityRootDir, "resolveAntigravityRootDir");
 function isPidAlive(pid) {
@@ -33104,15 +35103,15 @@ async function discoverLocalLanguageServer(opts) {
       };
     }
   }
-  const daemonDir = path6.join(resolveAntigravityRootDir(opts), "daemon");
-  if (!fs6.existsSync(daemonDir)) {
+  const daemonDir = path7.join(resolveAntigravityRootDir(opts), "daemon");
+  if (!fs7.existsSync(daemonDir)) {
     return null;
   }
   let hubFiles = [];
   try {
-    hubFiles = fs6.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
-      const fullPath = path6.join(daemonDir, name);
-      const stat = fs6.statSync(fullPath);
+    hubFiles = fs7.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
+      const fullPath = path7.join(daemonDir, name);
+      const stat = fs7.statSync(fullPath);
       return { fullPath, mtimeMs: stat.mtimeMs };
     }).sort((a, b) => b.mtimeMs - a.mtimeMs);
   } catch {
@@ -33120,7 +35119,7 @@ async function discoverLocalLanguageServer(opts) {
   }
   for (const hf of hubFiles) {
     try {
-      const parsed = JSON.parse(fs6.readFileSync(hf.fullPath, "utf8"));
+      const parsed = JSON.parse(fs7.readFileSync(hf.fullPath, "utf8"));
       if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || typeof parsed.csrfToken !== "string" || !parsed.csrfToken) {
         continue;
       }
@@ -33146,22 +35145,22 @@ __name(discoverLocalLanguageServer, "discoverLocalLanguageServer");
 function resolveAgyCliExecutable(opts) {
   const env = opts?.env ?? process.env;
   const home = opts?.userHomeDir ?? os4.homedir();
-  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path6.join(home, "AppData", "Local");
+  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path7.join(home, "AppData", "Local");
   const binName = process.platform === "win32" ? "agy.exe" : "agy";
   const candidates = [];
   if (env.PATH) {
-    for (const dir of env.PATH.split(path6.delimiter)) {
+    for (const dir of env.PATH.split(path7.delimiter)) {
       const trimmed = dir.trim();
       if (trimmed) {
-        candidates.push(path6.join(trimmed, binName));
+        candidates.push(path7.join(trimmed, binName));
       }
     }
   }
-  candidates.push(path6.join(localAppData, "agy", "bin", binName));
-  candidates.push(path6.join(home, ".gemini", "antigravity-cli", binName));
+  candidates.push(path7.join(localAppData, "agy", "bin", binName));
+  candidates.push(path7.join(home, ".gemini", "antigravity-cli", binName));
   for (const cand of candidates) {
     try {
-      if (fs6.existsSync(cand) && fs6.statSync(cand).isFile()) {
+      if (fs7.existsSync(cand) && fs7.statSync(cand).isFile()) {
         return cand;
       }
     } catch {
@@ -33270,13 +35269,13 @@ __name(retrieveUserQuotaSummary, "retrieveUserQuotaSummary");
 async function readAppStorageAccountFingerprint(opts) {
   const env = opts?.env ?? process.env;
   const home = opts?.userHomeDir ?? os4.homedir();
-  const appData = opts?.appDataDir ?? env.APPDATA ?? path6.join(home, "AppData", "Roaming");
-  const storagePath = path6.join(appData, "Antigravity", "app_storage.json");
-  if (!fs6.existsSync(storagePath)) {
+  const appData = opts?.appDataDir ?? env.APPDATA ?? path7.join(home, "AppData", "Roaming");
+  const storagePath = path7.join(appData, "Antigravity", "app_storage.json");
+  if (!fs7.existsSync(storagePath)) {
     return null;
   }
   try {
-    const parsed = JSON.parse(fs6.readFileSync(storagePath, "utf8"));
+    const parsed = JSON.parse(fs7.readFileSync(storagePath, "utf8"));
     const rawUser = (typeof parsed["agy.onboarding.lastLoginUsername"] === "string" ? parsed["agy.onboarding.lastLoginUsername"] : null) ?? (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string" ? parsed["jetski.onboarding.lastLoginUsername"] : null);
     if (!rawUser || !rawUser.includes("@")) {
       return null;
@@ -33317,6 +35316,7 @@ async function getUserStatusAndBlindIdentity(conn, params) {
       accountBlindId: null,
       localIdentityFingerprint: null,
       storageConfirmedFingerprint,
+      storageUnverified: storageConfirmedFingerprint === null,
       isPreRegisteredPersonalBypass: false,
       credits,
       modelCount
@@ -33345,7 +35345,8 @@ async function getUserStatusAndBlindIdentity(conn, params) {
     signedIn: true,
     accountBlindId,
     localIdentityFingerprint,
-    storageConfirmedFingerprint: storageConfirmedFingerprint ?? localIdentityFingerprint,
+    storageConfirmedFingerprint,
+    storageUnverified: storageConfirmedFingerprint === null,
     isPreRegisteredPersonalBypass,
     credits,
     modelCount
@@ -33354,22 +35355,34 @@ async function getUserStatusAndBlindIdentity(conn, params) {
 __name(getUserStatusAndBlindIdentity, "getUserStatusAndBlindIdentity");
 function scanSwarmMembersJsonFiles(brainDir, parentMap) {
   const discoveredChildIds = /* @__PURE__ */ new Set();
-  if (!fs6.existsSync(brainDir)) {
-    return discoveredChildIds;
+  const parentMtimeById = /* @__PURE__ */ new Map();
+  if (!fs7.existsSync(brainDir)) {
+    return { discoveredChildIds, parentMtimeById };
   }
   try {
-    const entries = fs6.readdirSync(brainDir, { withFileTypes: true });
-    for (const ent of entries) {
-      if (!ent.isDirectory()) {
-        continue;
+    const entries = fs7.readdirSync(brainDir, { withFileTypes: true }).filter((ent) => ent.isDirectory() && !ent.isSymbolicLink()).map((ent) => {
+      const dirPath = path7.join(brainDir, ent.name);
+      let mtimeMs = 0;
+      try {
+        mtimeMs = fs7.statSync(dirPath).mtimeMs;
+      } catch {
+        mtimeMs = 0;
       }
+      return { name: ent.name, mtimeMs };
+    }).sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const ent of entries) {
       const rootConvId = ent.name;
-      const membersPath = path6.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
-      if (!fs6.existsSync(membersPath)) {
+      parentMtimeById.set(rootConvId, ent.mtimeMs);
+      const membersPath = path7.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
+      if (!fs7.existsSync(membersPath)) {
         continue;
       }
       try {
-        const parsed = JSON.parse(fs6.readFileSync(membersPath, "utf8"));
+        const membersStat = fs7.statSync(membersPath);
+        if (membersStat.mtimeMs > ent.mtimeMs) {
+          parentMtimeById.set(rootConvId, membersStat.mtimeMs);
+        }
+        const parsed = JSON.parse(fs7.readFileSync(membersPath, "utf8"));
         const list = Array.isArray(parsed) ? parsed : parsed.members ?? [];
         for (const m2 of list) {
           const childId = m2.conversationId ?? m2.sessionId ?? m2.id;
@@ -33383,31 +35396,67 @@ function scanSwarmMembersJsonFiles(brainDir, parentMap) {
     }
   } catch {
   }
-  return discoveredChildIds;
+  return { discoveredChildIds, parentMtimeById };
 }
 __name(scanSwarmMembersJsonFiles, "scanSwarmMembersJsonFiles");
+function isPresenceLockAlive(lockPath, fileName, nowMs) {
+  try {
+    const stat = fs7.statSync(lockPath);
+    let pid = null;
+    if (stat.size > 0 && stat.size <= 4096) {
+      const content = fs7.readFileSync(lockPath, "utf8").trim();
+      if (/^\d{1,10}$/.test(content)) {
+        pid = Number.parseInt(content, 10);
+      } else if (content.startsWith("{")) {
+        try {
+          const obj = JSON.parse(content);
+          if (typeof obj.pid === "number" && Number.isInteger(obj.pid) && obj.pid > 0) {
+            pid = obj.pid;
+          }
+        } catch {
+        }
+      }
+    }
+    if (pid === null) {
+      const nameMatch = fileName.match(/(?:^|[_-])(\d{1,10})\.lock$/i);
+      if (nameMatch?.[1]) {
+        pid = Number.parseInt(nameMatch[1], 10);
+      }
+    }
+    if (pid !== null) {
+      return isPidAlive(pid);
+    }
+    return nowMs - stat.mtimeMs < 24 * 36e5;
+  } catch {
+    return false;
+  }
+}
+__name(isPresenceLockAlive, "isPresenceLockAlive");
 async function inspectActiveConversationsAndSwarmTree(params) {
   const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
-  const brainDir = path6.join(agyRoot, "brain");
-  const presenceDir = path6.join(agyRoot, "presence");
-  const summariesDbPath = path6.join(agyRoot, "conversation_summaries.db");
+  const brainDir = path7.join(agyRoot, "brain");
+  const presenceDir = path7.join(agyRoot, "presence");
+  const summariesDbPath = path7.join(agyRoot, "conversation_summaries.db");
   const summariesSnap = readConversationSummariesIndex(summariesDbPath);
   const parentMap = new Map(summariesSnap.parentByConversationId);
-  const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
+  const { discoveredChildIds: swarmChildIds, parentMtimeById } = scanSwarmMembersJsonFiles(brainDir, parentMap);
   const activeTopIds = /* @__PURE__ */ new Set();
   const activeChildIds = /* @__PURE__ */ new Set();
   const checkedIds = /* @__PURE__ */ new Set();
+  let lsReachable = false;
   const isRunningState = /* @__PURE__ */ __name((runState) => runState === "RUN_STATE_RUNNING" || runState === "RUN_STATE_CANCELLING", "isRunningState");
-  if (params?.conn) {
+  const resolvedConn = params?.conn !== void 0 ? params.conn : await discoverLocalLanguageServer(params?.lsOptions);
+  if (resolvedConn) {
     try {
       const topRes = await callConnectJsonRpc({
-        conn: params.conn,
+        conn: resolvedConn,
         servicePath: "/product.v1.ConversationService/ListConversations",
         csrfHeaderName: "x-antigravity-csrf-token",
         body: {},
-        fetchImpl: params.lsOptions?.fetchImpl,
-        timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 500
+        fetchImpl: params?.lsOptions?.fetchImpl,
+        timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 500
       });
+      lsReachable = true;
       const potentialParents = /* @__PURE__ */ new Set();
       for (const c of topRes.conversations ?? []) {
         const cid = c.conversationId ?? c.id;
@@ -33430,16 +35479,22 @@ async function inspectActiveConversationsAndSwarmTree(params) {
       for (const [, pId] of parentMap.entries()) {
         potentialParents.add(pId);
       }
-      const parentsToQuery = [...potentialParents].slice(0, 16);
+      const parentsToQuery = [...potentialParents].sort((a, b) => {
+        const aAct = activeTopIds.has(a) ? 1 : 0;
+        const bAct = activeTopIds.has(b) ? 1 : 0;
+        if (bAct !== aAct)
+          return bAct - aAct;
+        return (parentMtimeById.get(b) ?? 0) - (parentMtimeById.get(a) ?? 0);
+      }).slice(0, 16);
       for (const parentConversationId of parentsToQuery) {
         try {
           const childRes = await callConnectJsonRpc({
-            conn: params.conn,
+            conn: resolvedConn,
             servicePath: "/product.v1.ConversationService/ListConversations",
             csrfHeaderName: "x-antigravity-csrf-token",
             body: { parentConversationId },
-            fetchImpl: params.lsOptions?.fetchImpl,
-            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400
+            fetchImpl: params?.lsOptions?.fetchImpl,
+            timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 400
           });
           for (const child of childRes.conversations ?? []) {
             const childId = child.conversationId ?? child.id;
@@ -33458,16 +35513,20 @@ async function inspectActiveConversationsAndSwarmTree(params) {
       const uncheckedCandidates = [
         ...swarmChildIds,
         ...summariesSnap.notFullyIdleConversationIds
-      ].filter((id) => !checkedIds.has(id)).slice(0, 16);
+      ].filter((id) => !checkedIds.has(id)).sort((a, b) => {
+        const aParent = parentMap.get(a) ?? a;
+        const bParent = parentMap.get(b) ?? b;
+        return (parentMtimeById.get(bParent) ?? 0) - (parentMtimeById.get(aParent) ?? 0);
+      }).slice(0, 16);
       for (const candidateId of uncheckedCandidates) {
         try {
           const single = await callConnectJsonRpc({
-            conn: params.conn,
+            conn: resolvedConn,
             servicePath: "/product.v1.ConversationService/GetConversation",
             csrfHeaderName: "x-antigravity-csrf-token",
             body: { conversationId: candidateId },
-            fetchImpl: params.lsOptions?.fetchImpl,
-            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400
+            fetchImpl: params?.lsOptions?.fetchImpl,
+            timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 400
           });
           const conv = single.conversation;
           if (conv && isRunningState(conv.state?.runState)) {
@@ -33481,6 +35540,7 @@ async function inspectActiveConversationsAndSwarmTree(params) {
         }
       }
     } catch {
+      lsReachable = false;
     }
   }
   for (const notIdleId of summariesSnap.notFullyIdleConversationIds) {
@@ -33492,12 +35552,16 @@ async function inspectActiveConversationsAndSwarmTree(params) {
       }
     }
   }
+  const nowMs = Date.now();
   const activePresenceLockFiles = [];
-  if (fs6.existsSync(presenceDir)) {
+  if (fs7.existsSync(presenceDir)) {
     try {
-      for (const name of fs6.readdirSync(presenceDir)) {
+      for (const name of fs7.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
-          activePresenceLockFiles.push(name);
+          const fullLockPath = path7.join(presenceDir, name);
+          if (isPresenceLockAlive(fullLockPath, name, nowMs)) {
+            activePresenceLockFiles.push(name);
+          }
         }
       }
     } catch {
@@ -33518,6 +35582,7 @@ async function inspectActiveConversationsAndSwarmTree(params) {
     rootMap.set(childId, curr);
   }
   return {
+    lsReachable,
     activeTopConversationIds: [...activeTopIds],
     activeChildConversationIds: [...activeChildIds],
     activePresenceLockFiles,
@@ -33528,17 +35593,18 @@ __name(inspectActiveConversationsAndSwarmTree, "inspectActiveConversationsAndSwa
 
 // ../core/dist/transcript-scanner.js
 import { createHash } from "node:crypto";
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
 var LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1e3;
+var SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1e3;
 var HEAD_HASH_BYTES = 4096;
 function fastSha256Hex(input) {
   return createHash("sha256").update(input).digest("hex");
 }
 __name(fastSha256Hex, "fastSha256Hex");
 function canonicalPathHash(filePath) {
-  const norm = path7.resolve(filePath).replace(/\\/g, "/").toLowerCase();
+  const norm = path8.resolve(filePath).replace(/\\/g, "/").toLowerCase();
   return fastSha256Hex(norm);
 }
 __name(canonicalPathHash, "canonicalPathHash");
@@ -33548,7 +35614,7 @@ function inferSessionIdFromTranscriptPath(transcriptPath) {
   if (brainMatch?.[1]) {
     return brainMatch[1];
   }
-  return path7.basename(path7.dirname(transcriptPath));
+  return path8.basename(path8.dirname(transcriptPath));
 }
 __name(inferSessionIdFromTranscriptPath, "inferSessionIdFromTranscriptPath");
 function extractModelSelectionFromUserInput(row) {
@@ -33599,7 +35665,7 @@ var LocalStateDatabase = class {
   db;
   constructor(pluginDataDir) {
     ensureDirSync(pluginDataDir);
-    this.dbPath = path7.join(pluginDataDir, "local-state.db");
+    this.dbPath = path8.join(pluginDataDir, "local-state.db");
     this.db = new DatabaseSync2(this.dbPath, { open: true });
     this.initSchema();
   }
@@ -33662,7 +35728,33 @@ var LocalStateDatabase = class {
         provisional_count        INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized)
       );
+
+      CREATE TABLE IF NOT EXISTS local_quota_checkpoints (
+        bucket_id                TEXT PRIMARY KEY,
+        remaining_ppm            INTEGER NOT NULL,
+        reset_at_ms              INTEGER,
+        sampled_at_ms            INTEGER NOT NULL,
+        cumulative_steps         INTEGER NOT NULL DEFAULT 0,
+        cumulative_cost_micro_usd INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS local_quota_samples (
+        id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+        bucket_id                TEXT NOT NULL,
+        sampled_at_ms            INTEGER NOT NULL,
+        remaining_ppm            INTEGER NOT NULL,
+        reset_at_ms              INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_local_quota_samples_bucket_time
+        ON local_quota_samples (bucket_id, sampled_at_ms DESC);
     `);
+    try {
+      const cols = new Set(this.db.prepare("PRAGMA table_info(scanner_checkpoints)").all().map((c) => String(c.name ?? "")));
+      if (!cols.has("compaction_tokens_recorded")) {
+        this.db.exec("ALTER TABLE scanner_checkpoints ADD COLUMN compaction_tokens_recorded INTEGER NOT NULL DEFAULT 0;");
+      }
+    } catch {
+    }
   }
   close() {
     this.db.close();
@@ -33759,6 +35851,266 @@ var LocalStateDatabase = class {
       throw err;
     }
   }
+  /**
+   * Marks specific `eventId` rows as permanently acknowledged/dropped (e.g. `droppedRestricted` from Hub, `B-14a`).
+   */
+  markEventIdsDropped(eventIds) {
+    if (eventIds.length === 0)
+      return;
+    const stmt = this.db.prepare(`UPDATE outbound_events_queue
+       SET synced_hash = payload_hash, retry_count = 0, next_retry_at_ms = 0
+       WHERE event_id = ?`);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const eid of eventIds) {
+        stmt.run(eid);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  countPendingOutboundEvents(accountBlindId) {
+    const row = accountBlindId ? this.db.prepare(`SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE account_blind_id = ?
+               AND (synced_hash IS NULL OR synced_hash != payload_hash)`).get(accountBlindId) : this.db.prepare(`SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE synced_hash IS NULL OR synced_hash != payload_hash`).get();
+    return Number(row?.cnt ?? 0);
+  }
+  pruneSyncedOutboundQueue(nowMs = Date.now(), retentionMs = SYNCED_QUEUE_RETENTION_MS) {
+    const cutoff = Math.trunc(nowMs - retentionMs);
+    this.db.prepare(`DELETE FROM outbound_events_queue
+         WHERE synced_hash IS NOT NULL
+           AND synced_hash = payload_hash
+           AND occurred_minute_ms < ?`).run(cutoff);
+  }
+  getQuotaCheckpoint(bucketId) {
+    const row = this.db.prepare(`SELECT bucket_id, remaining_ppm, reset_at_ms, sampled_at_ms, cumulative_steps, cumulative_cost_micro_usd
+         FROM local_quota_checkpoints WHERE bucket_id = ?`).get(bucketId);
+    if (!row)
+      return null;
+    return {
+      bucketId: row.bucket_id,
+      remainingPpm: Number(row.remaining_ppm),
+      resetAtMs: row.reset_at_ms === null ? null : Number(row.reset_at_ms),
+      sampledAtMs: Number(row.sampled_at_ms),
+      cumulativeSteps: Number(row.cumulative_steps),
+      cumulativeCostMicroUsd: Number(row.cumulative_cost_micro_usd)
+    };
+  }
+  upsertQuotaCheckpoint(rec) {
+    this.db.prepare(`INSERT INTO local_quota_checkpoints (
+           bucket_id, remaining_ppm, reset_at_ms, sampled_at_ms, cumulative_steps, cumulative_cost_micro_usd
+         ) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(bucket_id) DO UPDATE SET
+           remaining_ppm = excluded.remaining_ppm,
+           reset_at_ms = excluded.reset_at_ms,
+           sampled_at_ms = excluded.sampled_at_ms,
+           cumulative_steps = excluded.cumulative_steps,
+           cumulative_cost_micro_usd = excluded.cumulative_cost_micro_usd`).run(rec.bucketId, Math.trunc(rec.remainingPpm), rec.resetAtMs === null ? null : Math.trunc(rec.resetAtMs), Math.trunc(rec.sampledAtMs), Math.trunc(rec.cumulativeSteps), Math.trunc(rec.cumulativeCostMicroUsd));
+  }
+  recordQuotaSamplePoint(point) {
+    this.db.prepare(`INSERT INTO local_quota_samples (bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms)
+         VALUES (?, ?, ?, ?)`).run(point.bucketId, Math.trunc(point.sampledAtMs), Math.trunc(point.remainingPpm), point.resetAtMs === null ? null : Math.trunc(point.resetAtMs));
+    const pruneCutoff = Math.trunc(point.sampledAtMs - 48 * 36e5);
+    this.db.prepare("DELETE FROM local_quota_samples WHERE sampled_at_ms < ?").run(pruneCutoff);
+  }
+  queryRecentQuotaSamples(bucketId, sinceMs, limit = 120) {
+    const rows = this.db.prepare(`SELECT bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms
+         FROM local_quota_samples
+         WHERE bucket_id = ? AND sampled_at_ms >= ?
+         ORDER BY sampled_at_ms ASC
+         LIMIT ?`).all(bucketId, Math.trunc(sinceMs), Math.max(1, Math.min(500, limit)));
+    return rows.map((r2) => ({
+      bucketId: r2.bucket_id,
+      sampledAtMs: Number(r2.sampled_at_ms),
+      remainingPpm: Number(r2.remaining_ppm),
+      resetAtMs: r2.reset_at_ms === null ? null : Number(r2.reset_at_ms)
+    }));
+  }
+  queryBucketLocalCumulativeTotals(bucketId, accountBlindId) {
+    const baseGroup = bucketId.startsWith("gemini") ? "gemini-5h" : bucketId.startsWith("argon") ? "argon-5h" : bucketId.startsWith("3p") ? "3p-5h" : bucketId;
+    const row = accountBlindId ? this.db.prepare(`SELECT COALESCE(SUM(steps_count), 0) AS steps, COALESCE(SUM(cost_micro_usd), 0) AS cost
+             FROM local_hourly_rollups
+             WHERE account_blind_id = ? AND (bucket_id = ? OR bucket_id = ?)`).get(accountBlindId, bucketId, baseGroup) : this.db.prepare(`SELECT COALESCE(SUM(steps_count), 0) AS steps, COALESCE(SUM(cost_micro_usd), 0) AS cost
+             FROM local_hourly_rollups
+             WHERE bucket_id = ? OR bucket_id = ?`).get(bucketId, baseGroup);
+    return {
+      stepsCount: Number(row?.steps ?? 0),
+      costMicroUsd: Number(row?.cost ?? 0)
+    };
+  }
+  /**
+   * Locally reprices previously `provisional_priced` checkpoint steps when official prices arrive (`D-05` / `B-44`),
+   * updating `local_hourly_rollups` deltas and re-enqueuing amended `outbound_events_queue` events cleanly.
+   */
+  async repriceProvisionalRecords(params) {
+    const cpRows = this.db.prepare(`SELECT path_hash, session_id, root_session_id, step_digests_json
+         FROM scanner_checkpoints
+         WHERE step_digests_json LIKE '%"isProvisional":1%'`).all();
+    let repricedStepsCount = 0;
+    let updatedQueueEvents = 0;
+    const updateCpStmt = this.db.prepare("UPDATE scanner_checkpoints SET step_digests_json = ? WHERE path_hash = ?");
+    const updateRollupStmt = this.db.prepare(`
+      UPDATE local_hourly_rollups
+      SET cost_micro_usd = MAX(0, cost_micro_usd + ?),
+          provisional_count = MAX(0, provisional_count + ?)
+      WHERE hour_key_ms = ? AND account_blind_id = ? AND root_session_key = ? AND bucket_id = ? AND model_normalized = ?
+    `);
+    const upsertQueueStmt = this.db.prepare(`
+      INSERT INTO outbound_events_queue (
+        event_id, account_blind_id, bucket_id, occurred_minute_ms,
+        payload_json, payload_hash, synced_hash, retry_count, next_retry_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, 0)
+      ON CONFLICT(event_id) DO UPDATE SET
+        payload_json = excluded.payload_json,
+        payload_hash = excluded.payload_hash,
+        retry_count = 0,
+        next_retry_at_ms = 0
+    `);
+    for (const cp of cpRows) {
+      let digests;
+      try {
+        digests = JSON.parse(cp.step_digests_json);
+      } catch {
+        continue;
+      }
+      const rootSessionKey = await computePseudonymousSessionKey(params.devicePseudonymKey, cp.root_session_id ?? cp.session_id);
+      let changed = false;
+      const rollupAdjustments = [];
+      const queueUpdates = [];
+      for (const [idxKey, dig] of Object.entries(digests)) {
+        if (dig.isProvisional !== 1)
+          continue;
+        const repriced = priceTokenUsage({
+          model: dig.model,
+          occurredAtMs: dig.occurredMinuteMs,
+          catalog: params.priceCatalog,
+          usage: {
+            inputTokens: dig.inTokens,
+            outputTokens: dig.outTokens,
+            cacheReadTokens: dig.crTokens,
+            cacheWriteTokens: dig.cwTokens,
+            thinkingTokens: dig.thinkingTokens,
+            thinkingAlreadyInOutput: dig.thinkingTokens === 0
+          }
+        });
+        if (repriced.pricingStatus === "provisional_priced" && repriced.costMicroUsd === dig.costMicroUsd) {
+          continue;
+        }
+        const nextIsProv = repriced.pricingStatus === "provisional_priced" ? 1 : 0;
+        const nextHash = await computePayloadHash({
+          accountBlindId: dig.accountBlindId,
+          bucketId: dig.bucketId,
+          weeklyBucketId: dig.weeklyBucketId ?? null,
+          model: repriced.normalizedModel,
+          in: dig.inTokens,
+          out: dig.outTokens,
+          cr: dig.crTokens,
+          cw: dig.cwTokens,
+          th: dig.thinkingTokens,
+          cost: repriced.costMicroUsd,
+          status: repriced.pricingStatus,
+          occurredMinuteMs: dig.occurredMinuteMs,
+          windowResetAtMs: dig.windowResetAtMs,
+          weeklyWindowResetAtMs: dig.weeklyWindowResetAtMs ?? null
+        });
+        digests[idxKey] = {
+          ...dig,
+          hash: nextHash,
+          costMicroUsd: repriced.costMicroUsd,
+          totalTokens: repriced.totalTokens,
+          isProvisional: nextIsProv
+        };
+        changed = true;
+        repricedStepsCount += 1;
+        rollupAdjustments.push({
+          dCost: repriced.costMicroUsd - dig.costMicroUsd,
+          dProv: nextIsProv - dig.isProvisional,
+          hourKeyMs: dig.hourKeyMs,
+          accountBlindId: dig.accountBlindId,
+          bucketId: dig.bucketId,
+          model: dig.model
+        });
+        if (params.familyId && /^[0-9a-f]{64}$/.test(dig.accountBlindId)) {
+          const targets = [
+            {
+              eventId: dig.eventId,
+              bucketId: dig.bucketId,
+              windowResetAtMs: dig.windowResetAtMs
+            }
+          ];
+          if (dig.weeklyEventId && dig.weeklyBucketId) {
+            targets.push({
+              eventId: dig.weeklyEventId,
+              bucketId: dig.weeklyBucketId,
+              windowResetAtMs: dig.weeklyWindowResetAtMs ?? dig.occurredMinuteMs + 7 * 864e5
+            });
+          }
+          for (const tgt of targets) {
+            const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
+            const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
+              model: repriced.normalizedModel,
+              in: dig.inTokens,
+              out: dig.outTokens,
+              cr: dig.crTokens,
+              cw: dig.cwTokens,
+              th: dig.thinkingTokens,
+              rootKey: rootSessionKey.slice(0, 16)
+            }, {
+              familyId: params.familyId,
+              recordType: "event_detail",
+              accountBlindId: dig.accountBlindId,
+              eventId: tgt.eventId,
+              occurredMinuteMs: dig.occurredMinuteMs
+            }) : null;
+            const unsignedCore = {
+              eventId: tgt.eventId,
+              accountBlindId: dig.accountBlindId,
+              bucketId: tgt.bucketId,
+              occurredMinuteMs: dig.occurredMinuteMs,
+              windowResetAtMs: tgt.windowResetAtMs,
+              totalTokens: repriced.totalTokens,
+              costMicroUsd: repriced.costMicroUsd,
+              pricingStatus: repriced.pricingStatus,
+              e2eeDetailBlob
+            };
+            const payloadHash = await computePayloadHash(unsignedCore);
+            const outboundEvent = OutboundUsageEventSchema.parse({
+              ...unsignedCore,
+              payloadHash
+            });
+            assertZeroForbiddenOutboundData(outboundEvent, "$.repricedOutboundEvent");
+            queueUpdates.push({
+              event: outboundEvent,
+              payloadJson: JSON.stringify(outboundEvent)
+            });
+          }
+        }
+      }
+      if (changed) {
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+          updateCpStmt.run(JSON.stringify(digests), cp.path_hash);
+          for (const adj of rollupAdjustments) {
+            updateRollupStmt.run(adj.dCost, adj.dProv, adj.hourKeyMs, adj.accountBlindId, rootSessionKey, adj.bucketId, adj.model);
+          }
+          for (const q of queueUpdates) {
+            upsertQueueStmt.run(q.event.eventId, q.event.accountBlindId, q.event.bucketId, q.event.occurredMinuteMs, q.payloadJson, q.event.payloadHash);
+            updatedQueueEvents += 1;
+          }
+          this.db.exec("COMMIT");
+        } catch (err) {
+          this.db.exec("ROLLBACK");
+          throw err;
+        }
+      }
+    }
+    return { repricedStepsCount, updatedQueueEvents };
+  }
   purgeAccountOutboundQueue(accountBlindId) {
     this.db.prepare("DELETE FROM outbound_events_queue WHERE account_blind_id = ?").run(accountBlindId);
   }
@@ -33821,8 +36173,8 @@ var LocalStateDatabase = class {
   }
 };
 async function scanTranscriptIncremental(params) {
-  const resolvedPath = path7.resolve(params.transcriptPath);
-  if (!fs7.existsSync(resolvedPath)) {
+  const resolvedPath = path8.resolve(params.transcriptPath);
+  if (!fs8.existsSync(resolvedPath)) {
     return {
       skippedO1: true,
       fullRescanned: false,
@@ -33834,7 +36186,7 @@ async function scanTranscriptIncremental(params) {
       activeCacheHitRatio: 1
     };
   }
-  const stat = fs7.statSync(resolvedPath);
+  const stat = fs8.statSync(resolvedPath);
   const fileLen = stat.size;
   const mtimeMs = Math.trunc(stat.mtimeMs);
   const pHash = canonicalPathHash(resolvedPath);
@@ -33851,7 +36203,7 @@ async function scanTranscriptIncremental(params) {
       activeCacheHitRatio: 1
     };
   }
-  const existingCp = params.stateDb.db.prepare(`SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
+  const existingCp = params.stateDb.db.prepare(`SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json, compaction_tokens_recorded
        FROM scanner_checkpoints WHERE path_hash = ?`).get(pHash);
   if (existingCp && existingCp.file_len === fileLen && existingCp.safe_newline_offset === fileLen && existingCp.mtime_ms === mtimeMs) {
     return {
@@ -33868,7 +36220,7 @@ async function scanTranscriptIncremental(params) {
   const sessionId = params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
   const rootSessionId = params.rootSessionId ?? params.rootByConversationId?.get(sessionId) ?? sessionId;
   const oldStepDigests = existingCp ? JSON.parse(existingCp.step_digests_json) : {};
-  const fd = fs7.openSync(resolvedPath, "r");
+  const fd = fs8.openSync(resolvedPath, "r");
   let headSha256 = "";
   let fullRescanned = false;
   let readStartOffset = 0;
@@ -33878,14 +36230,14 @@ async function scanTranscriptIncremental(params) {
     const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
     const headBuf = Buffer.allocUnsafe(headLen);
     if (headLen > 0) {
-      fs7.readSync(fd, headBuf, 0, headLen, 0);
+      fs8.readSync(fd, headBuf, 0, headLen, 0);
       headSha256 = fastSha256Hex(headBuf);
     }
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
     const prevHeadLen = Math.min(HEAD_HASH_BYTES, prevSafeOffset);
-    const truncatedOrRewritten = existingCp !== void 0 && (fileLen < prevSafeOffset || prevHeadLen >= HEAD_HASH_BYTES && headSha256 !== existingCp.head_sha256 || prevSafeOffset > 0 && prevSafeOffset < HEAD_HASH_BYTES && fileLen >= prevSafeOffset && existingCp.head_sha256 !== "" && prevSafeOffset === existingCp.file_len && !headBuf.subarray(0, prevSafeOffset).equals(Buffer.from(headBuf.subarray(0, prevSafeOffset))));
-    const sub4kRewrite = existingCp !== void 0 && prevSafeOffset > 0 && prevSafeOffset === existingCp.file_len && fileLen === existingCp.file_len && headSha256 !== existingCp.head_sha256;
-    if (truncatedOrRewritten || sub4kRewrite) {
+    const sub4kHeadChanged = existingCp !== void 0 && prevSafeOffset > 0 && prevSafeOffset < HEAD_HASH_BYTES && fileLen >= prevSafeOffset && existingCp.head_sha256 !== "" && fastSha256Hex(headBuf.subarray(0, prevSafeOffset)) !== existingCp.head_sha256;
+    const truncatedOrRewritten = existingCp !== void 0 && (fileLen < prevSafeOffset || prevHeadLen >= HEAD_HASH_BYTES && headSha256 !== existingCp.head_sha256 || sub4kHeadChanged);
+    if (truncatedOrRewritten) {
       fullRescanned = true;
       readStartOffset = 0;
       inheritedModel = "unknown";
@@ -33897,7 +36249,7 @@ async function scanTranscriptIncremental(params) {
     tailBuffer = Buffer.allocUnsafe(bytesToRead);
     let totalRead = 0;
     while (totalRead < bytesToRead) {
-      const n = fs7.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
+      const n = fs8.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
       if (n <= 0) {
         break;
       }
@@ -33907,7 +36259,7 @@ async function scanTranscriptIncremental(params) {
       tailBuffer = tailBuffer.subarray(0, totalRead);
     }
   } finally {
-    fs7.closeSync(fd);
+    fs8.closeSync(fd);
   }
   const parsedStepsInBatch = /* @__PURE__ */ new Map();
   let safeOffsetInBuf = 0;
@@ -33975,18 +36327,18 @@ async function scanTranscriptIncremental(params) {
   const newSafeNewlineOffset = readStartOffset + safeOffsetInBuf;
   let checkpointHeadSha256 = headSha256;
   if (newSafeNewlineOffset < HEAD_HASH_BYTES) {
-    const fdHead = fs7.openSync(resolvedPath, "r");
+    const fdHead = fs8.openSync(resolvedPath, "r");
     try {
       const hLen = Math.min(HEAD_HASH_BYTES, newSafeNewlineOffset);
       const hBuf = Buffer.allocUnsafe(hLen);
       if (hLen > 0) {
-        fs7.readSync(fdHead, hBuf, 0, hLen, 0);
+        fs8.readSync(fdHead, hBuf, 0, hLen, 0);
         checkpointHeadSha256 = fastSha256Hex(hBuf);
       } else {
         checkpointHeadSha256 = "";
       }
     } finally {
-      fs7.closeSync(fdHead);
+      fs8.closeSync(fdHead);
     }
   }
   const sqliteCal = (parsedStepsInBatch.size > 0 || fullRescanned) && params.sessionSqliteDbPath ? calibrateSessionFromSqlite(params.sessionSqliteDbPath, params.sqliteBatchBudget) : null;
@@ -33999,6 +36351,7 @@ async function scanTranscriptIncremental(params) {
   const pendingQueueUpserts = [];
   const rollupDeltas = [];
   const deletedQueueEventIds = [];
+  const checkSyncedStmt = params.stateDb.db.prepare("SELECT synced_hash FROM outbound_events_queue WHERE event_id = ?");
   if (fullRescanned) {
     for (const [oldIdxStr, oldDig] of Object.entries(oldStepDigests)) {
       const oldIdx = Number(oldIdxStr);
@@ -34015,14 +36368,59 @@ async function scanTranscriptIncremental(params) {
           dCr: -oldDig.crTokens,
           dCw: -oldDig.cwTokens,
           dThinking: -oldDig.thinkingTokens,
+          dCompaction: 0,
           dTotal: -oldDig.totalTokens,
           dCost: -oldDig.costMicroUsd,
           dProv: -oldDig.isProvisional
         });
-        deletedQueueEventIds.push(oldDig.eventId);
+        const oldTargets = [
+          {
+            eventId: oldDig.eventId,
+            bucketId: oldDig.bucketId,
+            windowResetAtMs: oldDig.windowResetAtMs
+          }
+        ];
+        if (oldDig.weeklyEventId && oldDig.weeklyBucketId) {
+          oldTargets.push({
+            eventId: oldDig.weeklyEventId,
+            bucketId: oldDig.weeklyBucketId,
+            windowResetAtMs: oldDig.weeklyWindowResetAtMs ?? oldDig.occurredMinuteMs + 7 * 864e5
+          });
+        }
+        for (const oldTgt of oldTargets) {
+          const existingQ = checkSyncedStmt.get(oldTgt.eventId);
+          if (existingQ?.synced_hash && params.familyId && /^[0-9a-f]{64}$/.test(oldDig.accountBlindId)) {
+            const zeroCore = {
+              eventId: oldTgt.eventId,
+              accountBlindId: oldDig.accountBlindId,
+              bucketId: oldTgt.bucketId,
+              occurredMinuteMs: oldDig.occurredMinuteMs,
+              windowResetAtMs: oldTgt.windowResetAtMs,
+              totalTokens: 0,
+              costMicroUsd: 0,
+              pricingStatus: "priced",
+              e2eeDetailBlob: null
+            };
+            const zeroHash = await computePayloadHash(zeroCore);
+            const zeroEvent = OutboundUsageEventSchema.parse({
+              ...zeroCore,
+              payloadHash: zeroHash
+            });
+            assertZeroForbiddenOutboundData(zeroEvent, "$.zeroRevisionEvent");
+            pendingQueueUpserts.push({
+              event: zeroEvent,
+              payloadJson: JSON.stringify(zeroEvent)
+            });
+          } else {
+            deletedQueueEventIds.push(oldTgt.eventId);
+          }
+        }
       }
     }
   }
+  const prevCompactionRecorded = Number(existingCp?.compaction_tokens_recorded ?? 0);
+  const currCompactionTotal = sqliteCal?.compactionTokensTotal ?? prevCompactionRecorded;
+  let remainingCompactionDelta = Math.max(0, currCompactionTotal - prevCompactionRecorded);
   for (const [stepIdx, step] of parsedStepsInBatch.entries()) {
     const promptWindow = step.inputTokens + step.cacheReadTokens;
     if (promptWindow > 0) {
@@ -34037,7 +36435,9 @@ async function scanTranscriptIncremental(params) {
     const oldDig = oldStepDigests[String(stepIdx)];
     const tierBModel = sqliteCal?.stepModels.get(stepIdx) ?? null;
     const rawResolvedModel = step.explicitModel ?? (step.inheritedModelAtStep !== "unknown" ? step.inheritedModelAtStep : null) ?? tierBModel ?? (oldDig && oldDig.model !== "unknown" ? oldDig.model : null) ?? "unknown";
-    const standaloneThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    const rawThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    const thinkingAlreadyInOutput = sqliteCal?.stepThinkingAlreadyInOutput.get(stepIdx) ?? rawThinking === 0;
+    const standaloneThinking = thinkingAlreadyInOutput ? 0 : rawThinking;
     const priced = priceTokenUsage({
       model: rawResolvedModel,
       occurredAtMs: step.createdAtMs,
@@ -34052,13 +36452,19 @@ async function scanTranscriptIncremental(params) {
       }
     });
     const bucketId = priced.defaultFiveHourBucketId;
+    const weeklyCandidateId = priced.defaultWeeklyBucketId;
+    const shouldEmitWeekly = Boolean(params.emitWeeklyBucket) || Boolean(params.windowResetByBucketId?.has(weeklyCandidateId)) || Boolean(params.activeBucketIds?.has(weeklyCandidateId));
+    const weeklyBucketId = shouldEmitWeekly ? weeklyCandidateId : null;
     const occurredMinuteMs = Math.floor(step.createdAtMs / 6e4) * 6e4;
     const hourKeyMs = Math.floor(step.createdAtMs / 36e5) * 36e5;
     const windowResetAtMs = params.windowResetByBucketId?.get(bucketId) ?? occurredMinuteMs + 5 * 36e5;
+    const weeklyWindowResetAtMs = weeklyBucketId ? params.windowResetByBucketId?.get(weeklyBucketId) ?? occurredMinuteMs + 7 * 864e5 : null;
     const eventId = await computeIdempotentEventId(params.devicePseudonymKey, sessionId, stepIdx);
+    const weeklyEventId = weeklyBucketId ? await computeIdempotentEventId(params.devicePseudonymKey, `${sessionId}#bucket:${weeklyBucketId}`, stepIdx) : null;
     const stepHash = await computePayloadHash({
       accountBlindId: resolvedAccount,
       bucketId,
+      weeklyBucketId,
       model: priced.normalizedModel,
       in: step.inputTokens,
       out: step.outputTokens,
@@ -34068,12 +36474,14 @@ async function scanTranscriptIncremental(params) {
       cost: priced.costMicroUsd,
       status: priced.pricingStatus,
       occurredMinuteMs,
-      windowResetAtMs
+      windowResetAtMs,
+      weeklyWindowResetAtMs
     });
     const newDig = {
       hash: stepHash,
       model: priced.normalizedModel,
       bucketId,
+      weeklyBucketId,
       accountBlindId: resolvedAccount,
       inTokens: step.inputTokens,
       outTokens: step.outputTokens,
@@ -34086,10 +36494,33 @@ async function scanTranscriptIncremental(params) {
       occurredMinuteMs,
       hourKeyMs,
       windowResetAtMs,
-      eventId
+      weeklyWindowResetAtMs,
+      eventId,
+      weeklyEventId
     };
     nextStepDigests[String(stepIdx)] = newDig;
+    const compactionCredit = remainingCompactionDelta;
+    remainingCompactionDelta = 0;
     if (oldDig && oldDig.hash === newDig.hash) {
+      if (compactionCredit > 0) {
+        rollupDeltas.push({
+          hourKeyMs: newDig.hourKeyMs,
+          accountBlindId: newDig.accountBlindId,
+          rootSessionKey,
+          bucketId: newDig.bucketId,
+          modelNormalized: newDig.model,
+          dSteps: 0,
+          dIn: 0,
+          dOut: 0,
+          dCr: 0,
+          dCw: 0,
+          dThinking: 0,
+          dCompaction: compactionCredit,
+          dTotal: 0,
+          dCost: 0,
+          dProv: 0
+        });
+      }
       continue;
     }
     if (oldDig) {
@@ -34105,6 +36536,7 @@ async function scanTranscriptIncremental(params) {
         dCr: -oldDig.crTokens,
         dCw: -oldDig.cwTokens,
         dThinking: -oldDig.thinkingTokens,
+        dCompaction: 0,
         dTotal: -oldDig.totalTokens,
         dCost: -oldDig.costMicroUsd,
         dProv: -oldDig.isProvisional
@@ -34122,47 +36554,86 @@ async function scanTranscriptIncremental(params) {
       dCr: newDig.crTokens,
       dCw: newDig.cwTokens,
       dThinking: newDig.thinkingTokens,
+      dCompaction: compactionCredit,
       dTotal: newDig.totalTokens,
       dCost: newDig.costMicroUsd,
       dProv: newDig.isProvisional
     });
     if (params.familyId && /^[0-9a-f]{64}$/.test(resolvedAccount)) {
-      const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
-      const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
-        model: priced.normalizedModel,
-        in: step.inputTokens,
-        out: step.outputTokens,
-        cr: step.cacheReadTokens,
-        cw: step.cacheWriteTokens,
-        th: standaloneThinking,
-        rootKey: rootSessionKey.slice(0, 16)
-      }, {
-        familyId: params.familyId,
-        recordType: "event_detail",
-        accountBlindId: resolvedAccount,
-        eventId,
-        occurredMinuteMs
-      }) : null;
-      const unsignedCore = {
-        eventId,
-        accountBlindId: resolvedAccount,
-        bucketId,
-        occurredMinuteMs,
-        windowResetAtMs,
-        totalTokens: priced.totalTokens,
-        costMicroUsd: priced.costMicroUsd,
-        pricingStatus: priced.pricingStatus,
-        e2eeDetailBlob
-      };
-      const payloadHash = await computePayloadHash(unsignedCore);
-      const outboundEvent = OutboundUsageEventSchema.parse({
-        ...unsignedCore,
-        payloadHash
-      });
-      assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
-      pendingQueueUpserts.push({
-        event: outboundEvent,
-        payloadJson: JSON.stringify(outboundEvent)
+      const emitTargets = [
+        {
+          eventId,
+          bucketId,
+          windowResetAtMs
+        }
+      ];
+      if (weeklyBucketId && weeklyEventId && weeklyWindowResetAtMs !== null) {
+        emitTargets.push({
+          eventId: weeklyEventId,
+          bucketId: weeklyBucketId,
+          windowResetAtMs: weeklyWindowResetAtMs
+        });
+      }
+      for (const tgt of emitTargets) {
+        const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
+        const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
+          model: priced.normalizedModel,
+          in: step.inputTokens,
+          out: step.outputTokens,
+          cr: step.cacheReadTokens,
+          cw: step.cacheWriteTokens,
+          th: standaloneThinking,
+          rootKey: rootSessionKey.slice(0, 16)
+        }, {
+          familyId: params.familyId,
+          recordType: "event_detail",
+          accountBlindId: resolvedAccount,
+          eventId: tgt.eventId,
+          occurredMinuteMs
+        }) : null;
+        const unsignedCore = {
+          eventId: tgt.eventId,
+          accountBlindId: resolvedAccount,
+          bucketId: tgt.bucketId,
+          occurredMinuteMs,
+          windowResetAtMs: tgt.windowResetAtMs,
+          totalTokens: priced.totalTokens,
+          costMicroUsd: priced.costMicroUsd,
+          pricingStatus: priced.pricingStatus,
+          e2eeDetailBlob
+        };
+        const payloadHash = await computePayloadHash(unsignedCore);
+        const outboundEvent = OutboundUsageEventSchema.parse({
+          ...unsignedCore,
+          payloadHash
+        });
+        assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
+        pendingQueueUpserts.push({
+          event: outboundEvent,
+          payloadJson: JSON.stringify(outboundEvent)
+        });
+      }
+    }
+  }
+  if (remainingCompactionDelta > 0) {
+    const anyDig = Object.values(nextStepDigests)[0];
+    if (anyDig && anyDig.accountBlindId !== "local_bypass") {
+      rollupDeltas.push({
+        hourKeyMs: anyDig.hourKeyMs,
+        accountBlindId: anyDig.accountBlindId,
+        rootSessionKey,
+        bucketId: anyDig.bucketId,
+        modelNormalized: anyDig.model,
+        dSteps: 0,
+        dIn: 0,
+        dOut: 0,
+        dCr: 0,
+        dCw: 0,
+        dThinking: 0,
+        dCompaction: remainingCompactionDelta,
+        dTotal: 0,
+        dCost: 0,
+        dProv: 0
       });
     }
   }
@@ -34170,8 +36641,8 @@ async function scanTranscriptIncremental(params) {
     INSERT INTO scanner_checkpoints (
       path_hash, transcript_path, session_id, root_session_id,
       file_len, mtime_ms, head_sha256, safe_newline_offset,
-      current_inherited_model, step_digests_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      current_inherited_model, step_digests_json, compaction_tokens_recorded
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
@@ -34181,14 +36652,15 @@ async function scanTranscriptIncremental(params) {
       head_sha256 = excluded.head_sha256,
       safe_newline_offset = excluded.safe_newline_offset,
       current_inherited_model = excluded.current_inherited_model,
-      step_digests_json = excluded.step_digests_json
+      step_digests_json = excluded.step_digests_json,
+      compaction_tokens_recorded = excluded.compaction_tokens_recorded
   `);
   const upsertRollupStmt = params.stateDb.db.prepare(`
     INSERT INTO local_hourly_rollups (
       hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized,
       steps_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
       thinking_tokens, compaction_tokens, total_tokens, cost_micro_usd, provisional_count
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized) DO UPDATE SET
       steps_count = MAX(0, local_hourly_rollups.steps_count + excluded.steps_count),
       input_tokens = MAX(0, local_hourly_rollups.input_tokens + excluded.input_tokens),
@@ -34196,6 +36668,7 @@ async function scanTranscriptIncremental(params) {
       cache_read_tokens = MAX(0, local_hourly_rollups.cache_read_tokens + excluded.cache_read_tokens),
       cache_write_tokens = MAX(0, local_hourly_rollups.cache_write_tokens + excluded.cache_write_tokens),
       thinking_tokens = MAX(0, local_hourly_rollups.thinking_tokens + excluded.thinking_tokens),
+      compaction_tokens = MAX(0, local_hourly_rollups.compaction_tokens + excluded.compaction_tokens),
       total_tokens = MAX(0, local_hourly_rollups.total_tokens + excluded.total_tokens),
       cost_micro_usd = MAX(0, local_hourly_rollups.cost_micro_usd + excluded.cost_micro_usd),
       provisional_count = MAX(0, local_hourly_rollups.provisional_count + excluded.provisional_count)
@@ -34223,9 +36696,9 @@ async function scanTranscriptIncremental(params) {
   const deleteQueueStmt = params.stateDb.db.prepare("DELETE FROM outbound_events_queue WHERE event_id = ? AND synced_hash IS NULL");
   params.stateDb.db.exec("BEGIN IMMEDIATE");
   try {
-    upsertCpStmt.run(pHash, resolvedPath, sessionId, rootSessionId, fileLen, mtimeMs, checkpointHeadSha256, newSafeNewlineOffset, inheritedModel, JSON.stringify(nextStepDigests));
+    upsertCpStmt.run(pHash, resolvedPath, sessionId, rootSessionId, fileLen, mtimeMs, checkpointHeadSha256, newSafeNewlineOffset, inheritedModel, JSON.stringify(nextStepDigests), Math.max(prevCompactionRecorded, currCompactionTotal));
     for (const d2 of rollupDeltas) {
-      upsertRollupStmt.run(d2.hourKeyMs, d2.accountBlindId, d2.rootSessionKey, d2.bucketId, d2.modelNormalized, d2.dSteps, d2.dIn, d2.dOut, d2.dCr, d2.dCw, d2.dThinking, d2.dTotal, d2.dCost, d2.dProv);
+      upsertRollupStmt.run(d2.hourKeyMs, d2.accountBlindId, d2.rootSessionKey, d2.bucketId, d2.modelNormalized, d2.dSteps, d2.dIn, d2.dOut, d2.dCr, d2.dCw, d2.dThinking, d2.dCompaction, d2.dTotal, d2.dCost, d2.dProv);
     }
     for (const delId of deletedQueueEventIds) {
       deleteQueueStmt.run(delId);
@@ -34263,12 +36736,12 @@ async function scanBrainDirectoryIncremental(params) {
   let latestContextTokens = 0;
   let latestCacheHitRatio = 1;
   for (const brainDir of params.brainRootDirs) {
-    if (!fs7.existsSync(brainDir)) {
+    if (!fs8.existsSync(brainDir)) {
       continue;
     }
     let dirEntries;
     try {
-      dirEntries = fs7.readdirSync(brainDir, { withFileTypes: true });
+      dirEntries = fs8.readdirSync(brainDir, { withFileTypes: true });
     } catch {
       continue;
     }
@@ -34280,16 +36753,16 @@ async function scanBrainDirectoryIncremental(params) {
       if (seenSessions.has(sessionId)) {
         continue;
       }
-      const logsDir = path7.join(brainDir, sessionId, ".system_generated", "logs");
-      const fullJsonl = path7.join(logsDir, "transcript_full.jsonl");
-      const compactJsonl = path7.join(logsDir, "transcript.jsonl");
-      const transcriptPath = fs7.existsSync(fullJsonl) ? fullJsonl : fs7.existsSync(compactJsonl) ? compactJsonl : null;
+      const logsDir = path8.join(brainDir, sessionId, ".system_generated", "logs");
+      const fullJsonl = path8.join(logsDir, "transcript_full.jsonl");
+      const compactJsonl = path8.join(logsDir, "transcript.jsonl");
+      const transcriptPath = fs8.existsSync(fullJsonl) ? fullJsonl : fs8.existsSync(compactJsonl) ? compactJsonl : null;
       if (!transcriptPath) {
         continue;
       }
       seenSessions.add(sessionId);
       totalSessionsChecked++;
-      const sessionSqliteDbPath = params.conversationsDbDir ? path7.join(params.conversationsDbDir, `${sessionId}.db`) : null;
+      const sessionSqliteDbPath = params.conversationsDbDir ? path8.join(params.conversationsDbDir, `${sessionId}.db`) : null;
       const res = await scanTranscriptIncremental({
         stateDb: params.stateDb,
         transcriptPath,
@@ -34303,6 +36776,8 @@ async function scanBrainDirectoryIncremental(params) {
         devicePseudonymKey: params.devicePseudonymKey,
         kE2ee: params.kE2ee,
         windowResetByBucketId: params.windowResetByBucketId,
+        activeBucketIds: params.activeBucketIds,
+        emitWeeklyBucket: params.emitWeeklyBucket,
         priceCatalog: params.priceCatalog,
         fastCheckpointIndex,
         nowMs: params.nowMs
@@ -34334,11 +36809,13 @@ __name(scanBrainDirectoryIncremental, "scanBrainDirectoryIncremental");
 
 // ../core/dist/account-guard.js
 import { spawnSync as spawnSync2 } from "node:child_process";
-import fs8 from "node:fs";
-import path8 from "node:path";
+import fs9 from "node:fs";
+import path9 from "node:path";
 async function checkWindowsAccountSwitchSafety(params) {
   const nowMs = params?.nowMs ?? Date.now();
   const isEn = params?.locale === "en";
+  const targetMode = params?.targetMode ?? "family";
+  const storageUnverified = Boolean(params?.storageUnverified);
   const activity = await inspectActiveConversationsAndSwarmTree({
     conn: params?.conn,
     lsOptions: params?.lsOptions
@@ -34346,7 +36823,7 @@ async function checkWindowsAccountSwitchSafety(params) {
   const activeTop = activity.activeTopConversationIds.length;
   const activeChildren = activity.activeChildConversationIds.length;
   const activeLocks = activity.activePresenceLockFiles.length;
-  const activePeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs).length;
+  const activeHeavyPeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs && !l.isOwnOtherDevice && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")).length;
   const blockers = [];
   if (activeTop > 0) {
     blockers.push(isEn ? `${activeTop} top-level conversation(s) are still running locally (RUN_STATE_RUNNING). Wait for active replies to finish before switching accounts.` : `本机仍有 ${activeTop} 个主对话处于运行态 (RUN_STATE_RUNNING)，请等待当前回复收尾后再切号。`);
@@ -34357,12 +36834,17 @@ async function checkWindowsAccountSwitchSafety(params) {
   if (activeLocks > 0) {
     blockers.push(isEn ? `Detected ${activeLocks} active session presence lock(s) (presence/*.lock). Finish active tasks before switching.` : `检测到 ${activeLocks} 个活跃会话占用锁 (presence/*.lock)，请先结束活跃任务。`);
   }
-  if (activePeers > 0) {
-    blockers.push(isEn ? `${activePeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into that shared account may trigger HTTP 429 contention (switching to a personal non-family account is unaffected).` : `家庭共享池当前有 ${activePeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，切入该共享号易引发 429 撞车（若切往您的个人非家庭号则不受影响）。`);
+  if (targetMode === "family" && activeHeavyPeers > 0) {
+    blockers.push(isEn ? `${activeHeavyPeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into the shared family account now risks HTTP 429 contention (or queue in Slot Queue first).` : `家庭共享池当前有 ${activeHeavyPeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，此时切入家庭共享号易引发 429 撞车（建议先在「排麦队列」预约或稍候）。`);
+  }
+  if (!activity.lsReachable) {
+    blockers.push(isEn ? "Local Antigravity Language Server is offline or unreachable; active conversation state is unverified (status: unknown)." : "本机 Antigravity Language Server 当前离线或不可达，无法实时核验活跃对话状态（状态：未知）。");
   }
   const localIdle = activeTop === 0 && activeChildren === 0 && activeLocks === 0;
-  const safeToSwitch = localIdle;
-  const tier1Ready = localIdle;
+  const peerBlocked = targetMode === "family" && activeHeavyPeers > 0;
+  const status = !localIdle || peerBlocked ? "blocked" : !activity.lsReachable ? "unknown" : "safe";
+  const safeToSwitch = status === "safe";
+  const tier1Ready = localIdle && !peerBlocked && activity.lsReachable;
   const recommendedTier = params?.needConcurrentDualOpen ? 2 : 1;
   const steps = params?.needConcurrentDualOpen ? isEn ? [
     "[Tier 2 Concurrent Dual-Account Guide] On Windows, the primary OAuth token is stored in OS-user-scoped Win32 Credential Manager under fixed key gemini:antigravity. Never dual-open different accounts under the same Windows user via --user-data-dir alone!",
@@ -34372,28 +36854,32 @@ async function checkWindowsAccountSwitchSafety(params) {
     "【Tier 2 真并发双开指引】Windows 下主账号凭据位于当前系统用户全局 Win32 CredMan 固定键 gemini:antigravity，切勿在同一 Windows 用户下用 --user-data-dir 双开不同账号！",
     "方案 A：创建独立的 Windows 本地系统账户（使用 Windows 快速用户切换），实现内核与凭据管理器 100% 物理隔离。",
     "方案 B：在独立 WSL2 Linux 发行版内登录并运行 agy CLI 承载个人号任务，与 Windows 桌面家庭号互不干扰。"
-  ] : localIdle ? isEn ? [
-    "1. Preflight passed (top-level conversations, Swarm workers, and presence locks are all idle).",
+  ] : status === "safe" || status === "unknown" ? isEn ? [
+    status === "safe" ? "1. Preflight passed (top-level conversations, Swarm workers, presence locks, and peer heavy leases are clear)." : "1. Preflight passed locally, but Language Server is offline (status: unknown — visually confirm all IDE windows are idle before signing out).",
     '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
     "3. Complete official Google OAuth sign-in for the target account in your system browser.",
     "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode."
   ] : [
-    "1. 预检已通过（本机主对话、Swarm 子代理与文件锁全部空闲）。",
+    status === "safe" ? "1. 预检已通过（本机主对话、Swarm 子代理、文件锁与同伴重型租约全部空闲）。" : "1. 本地文件锁预检已通过，但 Language Server 离线（状态未知——请在登出前人工确认所有 IDE 窗口均已停机）。",
     "2. 在 Antigravity 右上角账户设置中点击原生「Sign Out（退出登录）」。",
     "3. 通过自动弹出的系统默认浏览器完成目标 Google 账号官方 OAuth 登录。",
     "4. 若切换至个人非家庭账号，插件检测到新身份后将 0 秒物理断开家庭云连接并进入无限制直通模式（Bypass）。"
   ] : isEn ? [
-    "Wait for the active conversations or Swarm workers listed above to reach Stop, re-run preflight until green, and then perform official Sign-Out / Sign-In."
+    "Resolve the active local conversations, Swarm workers, or peer heavy-workload lease blockers listed above, re-run preflight until green, and then perform official Sign-Out / Sign-In."
   ] : [
-    "请先等待上方列出的运行中对话或 Swarm 子代理自然停机（Stop），重新运行预检全绿后再执行原生登出/重登。"
+    "请先等待上方列出的本机对话、Swarm 子代理或同伴重型租约收尾，重新运行预检全绿后再执行原生登出/重登。"
   ];
   return {
+    status,
     safeToSwitch,
     tier1Ready,
+    lsReachable: activity.lsReachable,
+    storageUnverified,
+    targetMode,
     activeLocalConversations: activeTop,
     activeChildConversations: activeChildren,
     activePresenceLocks: activeLocks,
-    peerActiveLeases: activePeers,
+    peerActiveLeases: activeHeavyPeers,
     blockers,
     recommendedTier,
     steps
@@ -34403,7 +36889,7 @@ __name(checkWindowsAccountSwitchSafety, "checkWindowsAccountSwitchSafety");
 
 // ../core/dist/account-profiles.js
 import { createHash as createHash2 } from "node:crypto";
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 var MAX_LOCAL_ACCOUNT_PROFILES = 16;
 var MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
 var MAX_PROFILE_STORE_BYTES = 256 * 1024;
@@ -34532,15 +37018,15 @@ function deriveLocalProfileKey(email3) {
 }
 __name(deriveLocalProfileKey, "deriveLocalProfileKey");
 function readLocalAccountProfiles(filePath) {
-  if (!fs9.existsSync(filePath)) {
+  if (!fs10.existsSync(filePath)) {
     return createEmptyStore();
   }
   try {
-    const stat = fs9.statSync(filePath);
+    const stat = fs10.statSync(filePath);
     if (!stat.isFile() || stat.size > MAX_PROFILE_STORE_BYTES) {
       return createEmptyStore();
     }
-    const parsed = JSON.parse(fs9.readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(fs10.readFileSync(filePath, "utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return createEmptyStore();
     }
@@ -34627,8 +37113,137 @@ function upsertLocalAccountProfile(filePath, input, nowMs = Date.now()) {
   return nextStore;
 }
 __name(upsertLocalAccountProfile, "upsertLocalAccountProfile");
+function removeLocalAccountProfile(filePath, profileKey, opts) {
+  const normalizedKey = profileKey.trim().toLowerCase();
+  const store = readLocalAccountProfiles(filePath);
+  if (!normalizedKey || !store.profiles.some((p2) => p2.profileKey === normalizedKey)) {
+    return store;
+  }
+  if (store.activeProfileKey === normalizedKey && opts?.force !== true) {
+    throw new Error("Cannot remove the currently active local account profile");
+  }
+  const nextProfiles = store.profiles.filter((p2) => p2.profileKey !== normalizedKey);
+  const nextStore = {
+    version: 1,
+    activeProfileKey: store.activeProfileKey === normalizedKey ? null : store.activeProfileKey,
+    updatedAtMs: normalizeEpochMs(opts?.nowMs ?? Date.now()),
+    profiles: nextProfiles
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return nextStore;
+}
+__name(removeLocalAccountProfile, "removeLocalAccountProfile");
 
 // ../core/dist/sync-client.js
+var SYNC_PULSE_TARGET_MAX_BYTES = 52e3;
+var MAX_CLOCK_OFFSET_MS = 864e5;
+var MAX_PULSE_DRAIN_CHUNKS = 10;
+var SyncHttpError = class extends Error {
+  static {
+    __name(this, "SyncHttpError");
+  }
+  statusCode;
+  errorCode;
+  constructor(message, statusCode, errorCode) {
+    super(message);
+    this.name = "SyncHttpError";
+    this.statusCode = statusCode;
+    this.errorCode = errorCode;
+  }
+};
+function clampClockOffsetMs(offsetMs) {
+  if (!Number.isFinite(offsetMs))
+    return 0;
+  return Math.max(-MAX_CLOCK_OFFSET_MS, Math.min(MAX_CLOCK_OFFSET_MS, Math.round(offsetMs)));
+}
+__name(clampClockOffsetMs, "clampClockOffsetMs");
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+__name(sleepMs, "sleepMs");
+async function tryParseErrorPayload(response) {
+  try {
+    const text = await response.clone().text();
+    if (!text)
+      return null;
+    const parsed = JSON.parse(text);
+    return {
+      error: typeof parsed.error === "string" ? parsed.error : void 0,
+      serverTimeMs: typeof parsed.serverTimeMs === "number" && Number.isFinite(parsed.serverTimeMs) ? parsed.serverTimeMs : void 0
+    };
+  } catch {
+    return null;
+  }
+}
+__name(tryParseErrorPayload, "tryParseErrorPayload");
+async function signedAuditedFetch(params) {
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, params.apiPath);
+  const rawBody = params.payload !== void 0 ? JSON.stringify(params.payload) : null;
+  const maxRetries = Math.max(0, Math.min(2, params.ctx.maxTransientRetries ?? 1));
+  let clockOffsetMs = clampClockOffsetMs(params.ctx.clockOffsetMs ?? 0);
+  let clockSkewRetried = false;
+  for (let attempt = 0; attempt <= maxRetries + 1; attempt++) {
+    const baseNow = params.nowMs !== void 0 && attempt === 0 ? params.nowMs : Date.now();
+    const signedTs = baseNow + clockOffsetMs;
+    const signed = await signCanonicalRequest({
+      privateKey: params.ctx.ed25519PrivateKey,
+      deviceId: params.ctx.deviceId,
+      method: params.method,
+      pathAndQuery,
+      rawBody,
+      timestampMs: signedTs
+    });
+    try {
+      const fetchRes = await auditedFetch({
+        url: fullUrl,
+        method: params.method,
+        payload: params.payload,
+        schema: params.schema,
+        headers: { ...signed.headers },
+        dryRun: params.dryRun,
+        auditFilePath: params.ctx.auditFilePath,
+        allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+        fetchImpl: params.ctx.fetchImpl,
+        timeoutMs: params.timeoutMs ?? params.ctx.timeoutMs ?? 8e3,
+        proxyUrl: params.ctx.proxyUrl,
+        detectSystemProxy: params.ctx.detectSystemProxy
+      });
+      if (params.dryRun || !fetchRes.response) {
+        return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
+      }
+      if (fetchRes.response.status === 401 && !clockSkewRetried) {
+        const errBody = await tryParseErrorPayload(fetchRes.response);
+        if (errBody?.error === "clock_skew" && typeof errBody.serverTimeMs === "number") {
+          clockSkewRetried = true;
+          const nextOffset = clampClockOffsetMs(errBody.serverTimeMs - Date.now());
+          clockOffsetMs = nextOffset;
+          try {
+            params.ctx.onClockOffsetUpdated?.(nextOffset);
+          } catch {
+          }
+          continue;
+        }
+      }
+      const status = fetchRes.response.status;
+      if ((status === 502 || status === 503 || status === 504) && attempt < maxRetries) {
+        await sleepMs(200 * (attempt + 1));
+        continue;
+      }
+      return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
+    } catch (err) {
+      if (err instanceof PrivacyPolicyViolationError || err instanceof RangeError) {
+        throw err;
+      }
+      if (attempt < maxRetries) {
+        await sleepMs(200 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error("Signed fetch exhausted retry attempts");
+}
+__name(signedAuditedFetch, "signedAuditedFetch");
 function buildApiUrl(baseUrl, apiPath) {
   const cleanBase = baseUrl.trim().replace(/\/+$/, "");
   const cleanPath = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
@@ -34660,7 +37275,9 @@ async function enrollDeviceWithFamilyHub(params) {
     dryRun: params.dryRun,
     auditFilePath: params.auditFilePath,
     allowLocalhostHttp: params.allowLocalhostHttp,
-    fetchImpl: params.fetchImpl
+    fetchImpl: params.fetchImpl,
+    proxyUrl: params.proxyUrl,
+    detectSystemProxy: params.detectSystemProxy
   });
   if (params.dryRun) {
     return { enrolled: false, statusCode: null };
@@ -34673,23 +37290,39 @@ async function enrollDeviceWithFamilyHub(params) {
   return { enrolled: true, statusCode: res.response.status };
 }
 __name(enrollDeviceWithFamilyHub, "enrollDeviceWithFamilyHub");
+function packEventsBatchWithinByteCap(baseEnvelopeWithoutEvents, candidates, maxBytes = SYNC_PULSE_TARGET_MAX_BYTES) {
+  const baseOverhead = Buffer.byteLength(JSON.stringify({ ...baseEnvelopeWithoutEvents, eventsBatch: [] }), "utf8");
+  const packed = [];
+  let runningBytes = baseOverhead;
+  for (const row of candidates) {
+    const itemBytes = Buffer.byteLength(JSON.stringify(row.event), "utf8") + 1;
+    if (packed.length > 0 && runningBytes + itemBytes > maxBytes) {
+      break;
+    }
+    if (packed.length === 0 && runningBytes + itemBytes > 63500) {
+      break;
+    }
+    packed.push(row);
+    runningBytes += itemBytes;
+  }
+  return packed;
+}
+__name(packEventsBatchWithinByteCap, "packEventsBatchWithinByteCap");
 async function sendStatelessSyncPulse(params) {
   const nowMs = params.nowMs ?? Date.now();
+  const maxChunkBytes = params.maxBodyBytesPerChunk ?? SYNC_PULSE_TARGET_MAX_BYTES;
   if (!params.ctx || params.mode === "personal_bypass" || params.mode === "local_only" || params.mode === "signed_out" || !params.activeAccountBlindId || !/^[0-9a-f]{64}$/.test(params.activeAccountBlindId)) {
     return {
       skippedPhysicalSilent: true,
       dryRun: Boolean(params.dryRun),
       response: null,
-      syncedEventsCount: 0
+      syncedEventsCount: 0,
+      droppedRestrictedCount: 0,
+      chunksSent: 0
     };
   }
-  const queuedBatch = params.stateDb.dequeuePendingOutboundEvents({
-    accountBlindId: params.activeAccountBlindId,
-    nowMs,
-    limit: 100
-  });
   const sampledAtMinuteMs = Math.floor(nowMs / 6e4) * 6e4;
-  const quotaSample = params.buckets.length > 0 ? {
+  const firstQuotaSample = params.buckets.length > 0 && !params.reportingPaused ? {
     sampledAtMinuteMs,
     buckets: params.buckets.slice(0, 32).map((b) => ({
       bucketId: b.bucketId,
@@ -34697,84 +37330,225 @@ async function sendStatelessSyncPulse(params) {
       resetAtMs: b.resetAtMs
     }))
   } : null;
-  const pulseBody = SyncPulseRequestSchema.parse({
-    schemaVersion: 2,
-    familyId: params.ctx.familyId,
-    activeAccountBlindId: params.activeAccountBlindId,
-    knownPolicyRevision: params.knownPolicyRevision,
-    quotaSample,
-    leaseAction: params.leaseAction ?? { op: "none" },
-    eventsBatch: queuedBatch.map((q) => q.event),
-    ...params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0 ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] } : {}
-  });
-  const rawBodyJson = JSON.stringify(pulseBody);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/sync/pulse");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
-    method: "POST",
-    pathAndQuery,
-    rawBody: rawBodyJson,
-    timestampMs: nowMs
-  });
-  try {
-    const fetchRes = await auditedFetch({
-      url: fullUrl,
-      method: "POST",
-      payload: pulseBody,
-      schema: SyncPulseRequestSchema,
-      headers: { ...signed.headers },
-      dryRun: params.dryRun,
-      auditFilePath: params.ctx.auditFilePath,
-      allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-      fetchImpl: params.ctx.fetchImpl,
-      timeoutMs: params.ctx.timeoutMs ?? 6e3
+  let totalSynced = 0;
+  let totalDroppedRestricted = 0;
+  let chunksSent = 0;
+  let lastResponse = null;
+  let proxyUsed = false;
+  for (let chunkIdx = 0; chunkIdx < MAX_PULSE_DRAIN_CHUNKS; chunkIdx++) {
+    const isFirstChunk = chunkIdx === 0;
+    const rawCandidates = params.reportingPaused ? [] : params.stateDb.dequeuePendingOutboundEvents({
+      accountBlindId: params.activeAccountBlindId,
+      nowMs,
+      limit: 100
     });
-    if (params.dryRun || !fetchRes.response) {
-      return {
-        skippedPhysicalSilent: false,
-        dryRun: true,
-        response: null,
-        syncedEventsCount: 0
-      };
+    if (!isFirstChunk && rawCandidates.length === 0) {
+      break;
     }
-    if (!fetchRes.response.ok) {
-      if (queuedBatch.length > 0 && fetchRes.response.status >= 500) {
-        params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
-      }
-      throw new Error(`Sync pulse failed with HTTP ${fetchRes.response.status}`);
-    }
-    const parsedJson = await fetchRes.response.json();
-    const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
-    if (!pulseRes.accountMatched) {
-      params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
-      return {
-        skippedPhysicalSilent: false,
-        dryRun: false,
-        response: pulseRes,
-        syncedEventsCount: 0
-      };
-    }
-    const totalAcked = pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
-    if (queuedBatch.length > 0 && totalAcked === queuedBatch.length) {
-      params.stateDb.markBatchSynced(queuedBatch);
-    } else if (queuedBatch.length > 0) {
-      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
-    }
-    return {
-      skippedPhysicalSilent: false,
-      dryRun: false,
-      response: pulseRes,
-      syncedEventsCount: totalAcked === queuedBatch.length ? queuedBatch.length : 0
+    const baseEnvelope = {
+      schemaVersion: 2,
+      familyId: params.ctx.familyId,
+      activeAccountBlindId: params.activeAccountBlindId,
+      knownPolicyRevision: params.knownPolicyRevision,
+      quotaSample: isFirstChunk ? firstQuotaSample : null,
+      leaseAction: isFirstChunk ? params.leaseAction ?? { op: "none" } : { op: "none" },
+      ...isFirstChunk && params.ownerSealedModelBlobs && params.ownerSealedModelBlobs.length > 0 && !params.reportingPaused ? { ownerSealedModelBlobs: [...params.ownerSealedModelBlobs] } : {},
+      ...isFirstChunk && params.promptCredits ? { promptCredits: params.promptCredits } : {},
+      ...isFirstChunk && params.calibrationSamples && params.calibrationSamples.length > 0 && !params.reportingPaused ? { calibrationSamples: [...params.calibrationSamples] } : {},
+      ...isFirstChunk && typeof params.knownPriceCatalogVersion === "number" ? { knownPriceCatalogVersion: params.knownPriceCatalogVersion } : {},
+      ...params.reportingPaused !== void 0 ? { reportingPaused: params.reportingPaused } : {}
     };
-  } catch (err) {
-    if (queuedBatch.length > 0 && !params.dryRun) {
-      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
+    const packedBatch = packEventsBatchWithinByteCap(baseEnvelope, rawCandidates, maxChunkBytes);
+    const pulseBody = SyncPulseRequestSchema.parse({
+      ...baseEnvelope,
+      eventsBatch: packedBatch.map((q) => q.event)
+    });
+    try {
+      const fetchRes = await signedAuditedFetch({
+        ctx: params.ctx,
+        method: "POST",
+        apiPath: "/api/v1/sync/pulse",
+        payload: pulseBody,
+        schema: SyncPulseRequestSchema,
+        dryRun: params.dryRun,
+        nowMs: isFirstChunk ? nowMs : Date.now(),
+        timeoutMs: params.ctx.timeoutMs ?? 6e3
+      });
+      if (fetchRes.proxyUsed)
+        proxyUsed = true;
+      if (params.dryRun || !fetchRes.response) {
+        return {
+          skippedPhysicalSilent: false,
+          dryRun: true,
+          response: null,
+          syncedEventsCount: 0,
+          droppedRestrictedCount: 0,
+          chunksSent: 0
+        };
+      }
+      if (!fetchRes.response.ok) {
+        const errBody = await tryParseErrorPayload(fetchRes.response);
+        const code = errBody?.error ?? `http_${fetchRes.response.status}`;
+        throw new SyncHttpError(`Sync pulse failed with HTTP ${fetchRes.response.status} (${code})`, fetchRes.response.status, code);
+      }
+      const parsedJson = await fetchRes.response.json();
+      const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
+      lastResponse = pulseRes;
+      chunksSent += 1;
+      if (!pulseRes.accountMatched) {
+        params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
+        return {
+          skippedPhysicalSilent: false,
+          dryRun: false,
+          response: pulseRes,
+          syncedEventsCount: 0,
+          droppedRestrictedCount: 0,
+          chunksSent,
+          proxyUsed
+        };
+      }
+      const droppedIds = pulseRes.droppedRestricted ?? [];
+      if (droppedIds.length > 0) {
+        params.stateDb.markEventIdsDropped(droppedIds);
+        totalDroppedRestricted += droppedIds.length;
+      }
+      const droppedSet = new Set(droppedIds);
+      const remainingToAck = packedBatch.filter((row) => !droppedSet.has(row.eventId));
+      const totalAcked = pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
+      if (remainingToAck.length > 0) {
+        if (totalAcked === remainingToAck.length || totalAcked === packedBatch.length) {
+          params.stateDb.markBatchSynced(remainingToAck);
+          totalSynced += remainingToAck.length;
+        } else if (pulseRes.accessPolicy === "restricted" && totalAcked === 0 && droppedIds.length === 0) {
+          params.stateDb.markEventIdsDropped(remainingToAck.map((r2) => r2.eventId));
+          totalDroppedRestricted += remainingToAck.length;
+        } else {
+          params.stateDb.markBatchRetryBackoff(remainingToAck, nowMs);
+          break;
+        }
+      }
+      if (rawCandidates.length <= packedBatch.length || packedBatch.length === 0) {
+        break;
+      }
+    } catch (err) {
+      if (packedBatch.length > 0 && !params.dryRun) {
+        params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);
+      }
+      throw err;
     }
-    throw err;
   }
+  return {
+    skippedPhysicalSilent: false,
+    dryRun: false,
+    response: lastResponse,
+    syncedEventsCount: totalSynced,
+    droppedRestrictedCount: totalDroppedRestricted,
+    chunksSent,
+    proxyUsed
+  };
 }
 __name(sendStatelessSyncPulse, "sendStatelessSyncPulse");
+async function sendAgentIdentityProbe(params) {
+  const payload = AgentIdentityProbeRequestSchema.parse({
+    accountBlindId: params.accountBlindId
+  });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/identity-probe",
+    payload,
+    schema: AgentIdentityProbeRequestSchema,
+    nowMs: params.nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 5e3
+  });
+  const status = res.response?.status ?? 0;
+  if (status === 404) {
+    return { statusCode: 404, notSupported404: true, response: null };
+  }
+  if (!res.response || !res.response.ok) {
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    const code = errBody?.error ?? `http_${status}`;
+    throw new SyncHttpError(`Identity probe failed (HTTP ${status}: ${code})`, status, code);
+  }
+  const parsed = AgentIdentityProbeResponseSchema.parse(await res.response.json());
+  return { statusCode: status, notSupported404: false, response: parsed };
+}
+__name(sendAgentIdentityProbe, "sendAgentIdentityProbe");
+async function sendAgentGrantWithdraw(params) {
+  const payload = AgentGrantWithdrawRequestSchema.parse({
+    grantId: params.grantId
+  });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/grant-withdraw",
+    payload,
+    schema: AgentGrantWithdrawRequestSchema,
+    nowMs: params.nowMs
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Grant withdraw failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
+  }
+  const body = await res.response.json();
+  return {
+    ok: body.ok !== false,
+    grantId: body.grantId ?? params.grantId,
+    status: body.status ?? "withdrawn"
+  };
+}
+__name(sendAgentGrantWithdraw, "sendAgentGrantWithdraw");
+async function fetchAgentSlotQueue(params) {
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "GET",
+    apiPath: "/api/v1/agent/slot-queue",
+    nowMs: params.nowMs
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch slot queue failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
+  }
+  const body = await res.response.json();
+  return {
+    slotQueue: (body.slotQueue ?? []).map((item) => SlotQueueItemSchema.parse(item)),
+    serverTimeMs: typeof body.serverTimeMs === "number" ? body.serverTimeMs : Date.now()
+  };
+}
+__name(fetchAgentSlotQueue, "fetchAgentSlotQueue");
+async function sendAgentSlotQueueAction(params) {
+  const payload = AgentSlotQueueActionRequestSchema.parse({
+    op: params.op,
+    bucketId: params.bucketId,
+    workloadKind: params.workloadKind,
+    ...params.durationMinutes !== void 0 ? { durationMinutes: params.durationMinutes } : {},
+    ...params.targetLeaseId !== void 0 ? { targetLeaseId: params.targetLeaseId } : {},
+    ...params.graceSeconds !== void 0 ? { graceSeconds: params.graceSeconds } : {}
+  });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/slot-queue",
+    payload,
+    schema: AgentSlotQueueActionRequestSchema,
+    nowMs: params.nowMs
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Slot queue action failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
+  }
+  const body = await res.response.json();
+  return {
+    ok: body.ok !== false,
+    ...typeof body.queueId === "string" ? { queueId: body.queueId } : {},
+    slotQueue: (body.slotQueue ?? []).map((item) => SlotQueueItemSchema.parse(item)),
+    serverTimeMs: typeof body.serverTimeMs === "number" ? body.serverTimeMs : Date.now()
+  };
+}
+__name(sendAgentSlotQueueAction, "sendAgentSlotQueueAction");
 async function sendQuotaOverrideRequest(params) {
   const nowMs = params.nowMs ?? Date.now();
   const e2eeReasonBlob = params.reason && params.reason.trim().length > 0 && params.ctx.kE2ee ? await encryptE2eeBlob(params.ctx.kE2ee, { reason: params.reason.trim().slice(0, 200) }, {
@@ -34793,54 +37567,32 @@ async function sendQuotaOverrideRequest(params) {
     requestedExtraPpm: params.requestedExtraPpm,
     e2eeReasonBlob
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-request");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/grant-request",
     payload,
     schema: QuotaOverrideRequestOutboundSchema,
-    headers: { ...signed.headers },
     dryRun: params.dryRun,
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs
   });
   if (params.dryRun) {
     return { requested: false, grantId: params.grantId };
   }
   if (!res.response || !res.response.ok) {
-    throw new Error(`Quota override request failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Quota override request failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return { requested: true, grantId: params.grantId };
 }
 __name(sendQuotaOverrideRequest, "sendQuotaOverrideRequest");
 async function sendSignedSelfErase(params) {
-  const nowMs = params.nowMs ?? Date.now();
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/self-erase");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "DELETE",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "DELETE",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: "/api/v1/agent/self-erase",
+    nowMs: params.nowMs
   });
   const ok = Boolean(res.response && res.response.ok);
   return {
@@ -34850,94 +37602,62 @@ async function sendSignedSelfErase(params) {
 }
 __name(sendSignedSelfErase, "sendSignedSelfErase");
 async function sendAgentGrantVote(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const payload = AgentGrantVoteRequestSchema.parse({
     familyId: params.ctx.familyId,
     grantId: params.grantId,
     voterAccountBlindId: params.voterAccountBlindId,
     vote: params.vote
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-vote");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/grant-vote",
     payload,
     schema: AgentGrantVoteRequestSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Grant vote failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Grant vote failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 __name(sendAgentGrantVote, "sendAgentGrantVote");
 async function fetchAgentGrants(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const queryPath = `/api/v1/agent/grants?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: queryPath,
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch grants failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch grants failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   const body = await res.response.json();
   return (body.grants ?? []).map((g) => PendingGrantSummarySchema.parse(g));
 }
 __name(fetchAgentGrants, "fetchAgentGrants");
 async function fetchAgentChatRooms(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: queryPath,
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch chat rooms failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch chat rooms failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 __name(fetchAgentChatRooms, "fetchAgentChatRooms");
 async function createAgentChatRoom(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const payload = AgentChatRoomCreateSchema.parse({
     familyId: params.ctx.familyId,
     roomId: params.roomId,
@@ -34945,55 +37665,35 @@ async function createAgentChatRoom(params) {
     e2eeRoomNameBlob: params.e2eeRoomNameBlob,
     memberAccountBlindIds: params.memberAccountBlindIds
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/rooms");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/chat/rooms",
     payload,
     schema: AgentChatRoomCreateSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Create chat room failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Create chat room failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 __name(createAgentChatRoom, "createAgentChatRoom");
 async function fetchAgentChatMessages(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const lim = Math.min(100, Math.max(1, params.limit ?? 50));
   const queryPath = `/api/v1/agent/chat/messages?roomId=${encodeURIComponent(params.roomId)}&accountBlindId=${encodeURIComponent(params.accountBlindId)}&limit=${lim}`;
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, queryPath);
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "GET",
-    pathAndQuery,
-    rawBody: null,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "GET",
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    apiPath: queryPath,
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Fetch chat messages failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Fetch chat messages failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   const body = await res.response.json();
   return body.messages ?? [];
@@ -35010,60 +37710,39 @@ async function sendAgentChatMessage(params) {
     e2eeBodyBlob: params.e2eeBodyBlob,
     sentAtMs
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/chat/messages");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: sentAtMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/chat/messages",
     payload,
     schema: AgentChatMessageCreateSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: sentAtMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Send chat message failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Send chat message failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
 __name(sendAgentChatMessage, "sendAgentChatMessage");
 async function issueAgentWebHandoff(params) {
-  const nowMs = params.nowMs ?? Date.now();
   const payload = AgentWebHandoffRequestSchema.parse({
     familyId: params.ctx.familyId,
     accountBlindId: params.accountBlindId
   });
-  const rawJson = JSON.stringify(payload);
-  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/web-handoff");
-  const signed = await signCanonicalRequest({
-    privateKey: params.ctx.ed25519PrivateKey,
-    deviceId: params.ctx.deviceId,
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
     method: "POST",
-    pathAndQuery,
-    rawBody: rawJson,
-    timestampMs: nowMs
-  });
-  const res = await auditedFetch({
-    url: fullUrl,
-    method: "POST",
+    apiPath: "/api/v1/agent/web-handoff",
     payload,
     schema: AgentWebHandoffRequestSchema,
-    headers: { ...signed.headers },
-    auditFilePath: params.ctx.auditFilePath,
-    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
-    fetchImpl: params.ctx.fetchImpl
+    nowMs: params.nowMs
   });
   if (!res.response || !res.response.ok) {
-    throw new Error(`Issue web handoff failed (HTTP ${res.response?.status ?? 0})`);
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(`Issue web handoff failed (HTTP ${status})`, status, errBody?.error ?? `http_${status}`);
   }
   return await res.response.json();
 }
@@ -35074,15 +37753,29 @@ var FamilyHibernatingWsClient = class {
   }
   ws = null;
   keepaliveTimer = null;
+  reconnectTimer = null;
+  reconnectAttempt = 0;
   closedExplicitly = false;
+  lastConnectArgs = null;
   get isConnected() {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
-  async connect(ctx, activeAccountBlindId, callbacks) {
+  async connect(ctx, activeAccountBlindId, callbacks, opts) {
     this.disconnect();
     this.closedExplicitly = false;
+    this.reconnectAttempt = 0;
+    const autoReconnect = opts?.autoReconnect ?? true;
+    this.lastConnectArgs = {
+      ctx,
+      activeAccountBlindId,
+      callbacks,
+      autoReconnect
+    };
+    return this.openSocketOnce(ctx, activeAccountBlindId, callbacks, autoReconnect);
+  }
+  async openSocketOnce(ctx, activeAccountBlindId, callbacks, autoReconnect) {
     const wsBase = ctx.hubApiBaseUrl.trim().replace(/^https:/i, "wss:").replace(/^http:/i, "ws:").replace(/\/+$/, "");
-    const nowMs = Date.now();
+    const nowMs = Date.now() + clampClockOffsetMs(ctx.clockOffsetMs ?? 0);
     const pathOnly = "/api/v1/sync/ws";
     const signed = await signCanonicalRequest({
       privateKey: ctx.ed25519PrivateKey,
@@ -35094,26 +37787,33 @@ var FamilyHibernatingWsClient = class {
     });
     const targetUrl = `${wsBase}${pathOnly}`;
     const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(targetUrl, { allowLocalhostHttp: ctx.allowLocalhostHttp });
-    recordOutboundAudit({
-      timestampMs: nowMs,
-      method: "WS",
-      url: sanitizedOriginAndPath,
-      endpointPath,
-      byteLength: 0,
-      dryRun: false,
-      statusCode: 101,
-      schemaValidated: true,
-      payload: {
-        event: "ws_hibernation_connect",
-        accountBlindId: activeAccountBlindId,
-        deviceId: signed.headers["X-Agy-Device-Id"]
-      }
-    }, { auditFilePath: ctx.auditFilePath });
     if (typeof globalThis.WebSocket !== "function") {
       return false;
     }
+    const logWsAudit = /* @__PURE__ */ __name((event, statusCode) => {
+      try {
+        recordOutboundAudit({
+          timestampMs: Date.now(),
+          method: "WS",
+          url: sanitizedOriginAndPath,
+          endpointPath,
+          byteLength: 0,
+          dryRun: false,
+          statusCode,
+          schemaValidated: true,
+          payload: {
+            event,
+            accountBlindId: activeAccountBlindId,
+            deviceId: signed.headers["X-Agy-Device-Id"]
+          }
+        }, { auditFilePath: ctx.auditFilePath });
+      } catch {
+      }
+    }, "logWsAudit");
     return new Promise((resolve) => {
       let settled = false;
+      let everOpened = false;
+      let closedHandled = false;
       try {
         const authTokenB64 = Buffer.from(JSON.stringify({
           d: signed.headers["X-Agy-Device-Id"],
@@ -35128,6 +37828,9 @@ var FamilyHibernatingWsClient = class {
         ]);
         this.ws = socket;
         socket.addEventListener("open", () => {
+          everOpened = true;
+          this.reconnectAttempt = 0;
+          logWsAudit("ws_hibernation_open", 101);
           this.keepaliveTimer = setInterval(() => {
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
               this.ws.send("ping");
@@ -35167,37 +37870,70 @@ var FamilyHibernatingWsClient = class {
               });
             } else if (msg.type === "RECONCILIATION_ALERT" && Array.isArray(msg.reconciliation)) {
               callbacks.onReconciliationAlert?.(msg.reconciliation.map((r2) => ReconciliationBucketStatusSchema.parse(r2)));
+            } else if (msg.type === "SLOT_QUEUE_UPDATED" && Array.isArray(msg.slotQueue)) {
+              callbacks.onSlotQueueUpdated?.(msg.slotQueue.map((item) => SlotQueueItemSchema.parse(item)));
             }
           } catch {
           }
         });
-        const handleClose = /* @__PURE__ */ __name(() => {
-          this.cleanupTimers();
+        const handleClose = /* @__PURE__ */ __name((isError) => {
+          if (closedHandled)
+            return;
+          closedHandled = true;
+          this.cleanupKeepalive();
           this.ws = null;
+          logWsAudit(everOpened ? "ws_hibernation_close" : isError ? "ws_hibernation_error" : "ws_hibernation_close", null);
           if (!settled) {
             settled = true;
             resolve(false);
           }
           if (!this.closedExplicitly) {
             callbacks.onDisconnect?.();
+            if (autoReconnect && this.lastConnectArgs) {
+              this.scheduleReconnect();
+            }
           }
         }, "handleClose");
-        socket.addEventListener("error", handleClose);
-        socket.addEventListener("close", handleClose);
+        socket.addEventListener("error", () => handleClose(true));
+        socket.addEventListener("close", () => handleClose(false));
       } catch {
+        logWsAudit("ws_hibernation_error", null);
         this.disconnect();
         resolve(false);
       }
     });
   }
-  cleanupTimers() {
+  scheduleReconnect() {
+    if (this.closedExplicitly || this.reconnectTimer || !this.lastConnectArgs) {
+      return;
+    }
+    const delayMs = Math.min(6e4, 2e3 * Math.pow(2, Math.min(5, this.reconnectAttempt)));
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closedExplicitly || !this.lastConnectArgs)
+        return;
+      const args = this.lastConnectArgs;
+      void this.openSocketOnce(args.ctx, args.activeAccountBlindId, args.callbacks, args.autoReconnect);
+    }, delayMs);
+    this.reconnectTimer.unref?.();
+  }
+  cleanupKeepalive() {
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
     }
   }
+  cleanupTimers() {
+    this.cleanupKeepalive();
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
   disconnect() {
     this.closedExplicitly = true;
+    this.lastConnectArgs = null;
     this.cleanupTimers();
     if (this.ws) {
       try {
@@ -35211,19 +37947,67 @@ var FamilyHibernatingWsClient = class {
 
 // ../core/dist/runtime.js
 import { randomUUID as randomUUID2 } from "node:crypto";
-import fs10 from "node:fs";
+import fs11 from "node:fs";
 import os5 from "node:os";
-import path9 from "node:path";
+import path10 from "node:path";
+var MAX_CHAT_PLAINTEXT_CHARS = 1e3;
+var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+var HEX64_RE = /^[0-9a-f]{64}$/;
+function isValidUrlString(val) {
+  if (typeof val !== "string" || !val.trim())
+    return false;
+  try {
+    new URL(val);
+    return true;
+  } catch {
+    return false;
+  }
+}
+__name(isValidUrlString, "isValidUrlString");
+function normalizeRuntimeLeaseAction(input, buckets) {
+  if (!input || input.op === "none") {
+    return { op: "none" };
+  }
+  const defaultBucket = buckets.find((b) => b.bucketId === "3p-5h")?.bucketId ?? buckets.find((b) => b.window === "5h")?.bucketId ?? "3p-5h";
+  if (input.op === "release") {
+    return {
+      op: "release",
+      ...input.leaseId ? { leaseId: input.leaseId } : {},
+      ...input.bucketId ? { bucketId: input.bucketId } : {}
+    };
+  }
+  const estimatedTokens = "estimatedTokens" in input && typeof input.estimatedTokens === "number" ? input.estimatedTokens : void 0;
+  const estBurnPpmPerMin = typeof input.estBurnPpmPerMin === "number" && Number.isFinite(input.estBurnPpmPerMin) ? Math.max(0, Math.round(input.estBurnPpmPerMin)) : estimatedTokens && estimatedTokens > 0 ? Math.max(1e3, Math.min(1e5, Math.round(estimatedTokens / 100))) : 0;
+  return {
+    op: input.op,
+    leaseId: input.leaseId ?? randomUUID2(),
+    bucketId: input.bucketId ?? defaultBucket,
+    workloadKind: input.workloadKind ?? "heavy_swarm",
+    estBurnPpmPerMin,
+    ...typeof input.ttlMs === "number" ? { ttlMs: input.ttlMs } : {},
+    ...typeof input.expiresAtMs === "number" ? { expiresAtMs: input.expiresAtMs } : {},
+    ...input.e2eeHintBlob !== void 0 ? { e2eeHintBlob: input.e2eeHintBlob } : {}
+  };
+}
+__name(normalizeRuntimeLeaseAction, "normalizeRuntimeLeaseAction");
 function createInitialQuotaSnapshot(config2) {
+  const nowMs = Date.now();
   return QuotaStateSnapshotSchema.parse({
     schemaVersion: 2,
     locale: config2.locale,
-    updatedAtMs: Date.now(),
+    updatedAtMs: nowMs,
+    quotaUpdatedAtMs: nowMs,
+    grantsUpdatedAtMs: null,
     lsVersion: null,
     mode: config2.familyId && config2.hubApiBaseUrl ? "signed_out" : "local_only",
     activeAccountBlindId: null,
     confirmedAccountFingerprint: null,
     pendingSwitch: false,
+    storageUnverified: false,
+    reportingPaused: config2.reportingPaused,
+    inFlightReservedPpm: 0,
+    promptCreditsUnexpectedDrop: false,
+    previousAvailablePromptCredits: null,
     zeroCreditBurnEnabled: config2.zeroCreditBurnEnabled,
     economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config2.economyAutoActivateBelowPpm,
@@ -35233,6 +38017,7 @@ function createInitialQuotaSnapshot(config2) {
     sprintWarn95Ppm: config2.sprintWarn95Ppm,
     hardBlock100Ppm: config2.hardBlock100Ppm,
     runawayLoopHardCapPpm: config2.runawayLoopHardCapPpm,
+    ...config2.quietHours ? { quietHours: config2.quietHours } : {},
     composerHudEnabled: config2.composerHudEnabled,
     composerLocalStatsEnabled: config2.composerLocalStatsEnabled,
     composerCoexistCompact: config2.composerCoexistCompact,
@@ -35244,7 +38029,23 @@ function createInitialQuotaSnapshot(config2) {
     peerActiveLeases: [],
     reconciliation: [],
     pendingGrants: [],
-    unreadChatCount: 0
+    slotQueue: [],
+    unreadChatCount: 0,
+    syncHealth: {
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: null,
+      lastErrorCode: null,
+      pendingQueueCount: 0,
+      consecutiveFailures: 0,
+      clockOffsetMs: config2.clockOffsetMs,
+      proxyActive: Boolean(config2.proxyUrl)
+    },
+    lsSchemaHealth: getGlobalLsSchemaHealth(),
+    bindingBucketId: null,
+    geminiFallbackHint: null,
+    spikeAlert: null,
+    swarmTreeRollups: [],
+    configWarning: config2.lastConfigSalvageWarning ?? null
   });
 }
 __name(createInitialQuotaSnapshot, "createInitialQuotaSnapshot");
@@ -35261,14 +38062,17 @@ var FamilyControlRuntime = class {
   vault;
   stateDbInstance = null;
   wsClient = new FamilyHibernatingWsClient();
+  cachedCrypto = null;
   knownPolicyRevision = 0;
+  lastLocalPruneAtMs = 0;
+  wsConnectedAccountBlindId = null;
   constructor(options) {
     this.opts = options;
-    this.pluginDataDir = path9.resolve(options.pluginDataDir);
+    this.pluginDataDir = path10.resolve(options.pluginDataDir);
     ensureDirSync(this.pluginDataDir);
-    this.configPath = path9.join(this.pluginDataDir, "config.json");
-    this.snapshotPath = path9.join(this.pluginDataDir, "quota-state.json");
-    this.accountProfilesPath = path9.join(this.pluginDataDir, "account-profiles.json");
+    this.configPath = path10.join(this.pluginDataDir, "config.json");
+    this.snapshotPath = path10.join(this.pluginDataDir, "quota-state.json");
+    this.accountProfilesPath = path10.join(this.pluginDataDir, "account-profiles.json");
     const env = options.env ?? process.env;
     const effectiveEnv = options.localAppDataDir ? { ...env, LOCALAPPDATA: options.localAppDataDir } : env;
     this.auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv);
@@ -35281,7 +38085,8 @@ var FamilyControlRuntime = class {
     return this.stateDbInstance;
   }
   close() {
-    this.wsClient.disconnect();
+    this.stopRealtimeWs();
+    this.cachedCrypto = null;
     if (this.stateDbInstance) {
       this.stateDbInstance.close();
       this.stateDbInstance = null;
@@ -35296,12 +38101,57 @@ var FamilyControlRuntime = class {
       fetchImpl: this.opts.fetchImpl
     };
   }
+  /**
+   * Loads `config.json` strictly, backing up to `config.json.bak` and salvaging critical binding fields
+   * (`deviceId`, `familyId`, `hubApiBaseUrl`, etc.) with a visible warning instead of silently unbinding (`B-20`)!
+   */
   loadOrCreateConfig() {
-    if (fs10.existsSync(this.configPath)) {
+    if (fs11.existsSync(this.configPath)) {
       try {
-        const raw = JSON.parse(fs10.readFileSync(this.configPath, "utf8"));
-        return LocalConfigSchema.parse(raw);
-      } catch {
+        const raw = JSON.parse(fs11.readFileSync(this.configPath, "utf8"));
+        const parsed = LocalConfigSchema.parse(raw);
+        if (parsed.knownPolicyRevision > this.knownPolicyRevision) {
+          this.knownPolicyRevision = parsed.knownPolicyRevision;
+        }
+        return parsed;
+      } catch (err) {
+        try {
+          safeCopyFileSync(this.configPath, `${this.configPath}.bak`);
+        } catch {
+        }
+        let rawObj = null;
+        try {
+          const parsedAny = JSON.parse(fs11.readFileSync(this.configPath, "utf8"));
+          if (parsedAny && typeof parsedAny === "object" && !Array.isArray(parsedAny)) {
+            rawObj = parsedAny;
+          }
+        } catch {
+          rawObj = null;
+        }
+        const salvagedDeviceId = typeof rawObj?.deviceId === "string" && UUID_RE.test(rawObj.deviceId) ? rawObj.deviceId : randomUUID2();
+        const salvagedFamilyId = typeof rawObj?.familyId === "string" && UUID_RE.test(rawObj.familyId) ? rawObj.familyId : null;
+        const salvagedHubUrl = isValidUrlString(rawObj?.hubApiBaseUrl) ? rawObj.hubApiBaseUrl : null;
+        const salvagedDashUrl = isValidUrlString(rawObj?.dashboardBaseUrl) ? rawObj.dashboardBaseUrl : null;
+        const salvagedLocale = rawObj?.locale === "en" ? "en" : "zh-CN";
+        const salvagedPersonal = Array.isArray(rawObj?.personalAccountBlindIds) ? rawObj.personalAccountBlindIds.filter((x) => typeof x === "string" && HEX64_RE.test(x)).slice(0, 32) : [];
+        const salvagedKnownFamily = Array.isArray(rawObj?.knownFamilyAccountBlindIds) ? rawObj.knownFamilyAccountBlindIds.filter((x) => typeof x === "string" && HEX64_RE.test(x)).slice(0, 16) : [];
+        const salvagedProxyUrl = typeof rawObj?.proxyUrl === "string" && rawObj.proxyUrl.length <= 256 ? rawObj.proxyUrl : null;
+        const errSummary = err instanceof Error ? err.message.slice(0, 120) : "schema_validation_failed";
+        const warningMsg = `config.json salvaged (backup saved to config.json.bak): ${errSummary}`.slice(0, 256);
+        const salvaged = LocalConfigSchema.parse({
+          schemaVersion: 2,
+          locale: salvagedLocale,
+          deviceId: salvagedDeviceId,
+          familyId: salvagedFamilyId,
+          hubApiBaseUrl: salvagedHubUrl,
+          dashboardBaseUrl: salvagedDashUrl,
+          personalAccountBlindIds: salvagedPersonal,
+          knownFamilyAccountBlindIds: salvagedKnownFamily,
+          proxyUrl: salvagedProxyUrl,
+          lastConfigSalvageWarning: warningMsg
+        });
+        atomicWriteFileSync(this.configPath, JSON.stringify(salvaged, null, 2));
+        return salvaged;
       }
     }
     const fresh = LocalConfigSchema.parse({
@@ -35316,9 +38166,9 @@ var FamilyControlRuntime = class {
     atomicWriteFileSync(this.configPath, JSON.stringify(validated, null, 2));
   }
   async getSnapshot() {
-    if (fs10.existsSync(this.snapshotPath)) {
+    if (fs11.existsSync(this.snapshotPath)) {
       try {
-        const raw = JSON.parse(fs10.readFileSync(this.snapshotPath, "utf8"));
+        const raw = JSON.parse(fs11.readFileSync(this.snapshotPath, "utf8"));
         if (raw && typeof raw === "object" && raw.locale === void 0) {
           const cfg = this.loadOrCreateConfig();
           return QuotaStateSnapshotSchema.parse({ ...raw, locale: cfg.locale });
@@ -35337,44 +38187,151 @@ var FamilyControlRuntime = class {
     atomicWriteFileSync(this.snapshotPath, JSON.stringify(validated, null, 2));
     return validated;
   }
+  invalidateCryptoCache() {
+    this.cachedCrypto = null;
+  }
+  getEffectivePriceCatalog() {
+    const persisted = loadDynamicPriceCatalog(this.pluginDataDir);
+    if (!persisted || persisted.entries.length === 0) {
+      return { version: 0, entries: DEFAULT_PRICE_CATALOG };
+    }
+    return {
+      version: persisted.version,
+      entries: mergePriceCatalog(persisted.entries, DEFAULT_PRICE_CATALOG)
+    };
+  }
+  /**
+   * Loads and caches unwrapped non-extractable `CryptoKey`s in process memory (`B-31`)
+   * so repeated refresh/vote/chat calls do not re-spawn Win32 DPAPI PowerShell!
+   */
   async loadCryptoMaterial(config2) {
-    if (config2.familyId) {
-      const secrets = this.vault.loadFamilyVault(config2.familyId);
-      if (secrets) {
-        const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config2.familyId);
-        const devicePseudonymKey2 = await deriveDevicePseudonymKey(derived.kSess, config2.deviceId);
-        const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
-        derived.zeroizeMasterKey();
-        const syncCtx = config2.hubApiBaseUrl ? {
-          hubApiBaseUrl: config2.hubApiBaseUrl,
-          familyId: config2.familyId,
-          deviceId: config2.deviceId,
-          ed25519PrivateKey: edPriv,
-          kE2ee: derived.kE2ee,
-          auditFilePath: this.auditFilePath,
-          allowLocalhostHttp: this.opts.allowLocalhostHttp,
-          fetchImpl: this.opts.fetchImpl
-        } : null;
-        return {
-          kBlind: derived.kBlind,
-          kE2ee: derived.kE2ee,
-          kChatBase: derived.kChatBase,
-          devicePseudonymKey: devicePseudonymKey2,
-          syncCtx
+    const cacheKey = `${config2.familyId ?? "local"}:${config2.deviceId}`;
+    let mat = this.cachedCrypto && this.cachedCrypto.cacheKey === cacheKey ? this.cachedCrypto : null;
+    if (!mat) {
+      if (config2.familyId) {
+        const secrets = this.vault.loadFamilyVault(config2.familyId);
+        if (secrets) {
+          const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config2.familyId);
+          const devicePseudonymKey = await deriveDevicePseudonymKey(derived.kSess, config2.deviceId);
+          const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+          derived.zeroizeMasterKey();
+          secrets.kMasterRaw.fill(0);
+          secrets.ed25519PrivateKeyPkcs8.fill(0);
+          mat = {
+            cacheKey,
+            kBlind: derived.kBlind,
+            kE2ee: derived.kE2ee,
+            kChatBase: derived.kChatBase,
+            devicePseudonymKey,
+            ed25519PrivateKey: edPriv
+          };
+          this.cachedCrypto = mat;
+        }
+      }
+      if (!mat) {
+        const localMasterSeed = await sha256Bytes(`agy-fc-local-only-seed-v1:${config2.deviceId}`);
+        const localDerived = await deriveSubkeysFromMasterKey(localMasterSeed, config2.deviceId);
+        const devicePseudonymKey = await deriveDevicePseudonymKey(localDerived.kSess, config2.deviceId);
+        localDerived.zeroizeMasterKey();
+        mat = {
+          cacheKey,
+          kBlind: null,
+          kE2ee: null,
+          kChatBase: null,
+          devicePseudonymKey,
+          ed25519PrivateKey: null
         };
+        this.cachedCrypto = mat;
       }
     }
-    const localMasterSeed = await sha256Bytes(`agy-fc-local-only-seed-v1:${config2.deviceId}`);
-    const localDerived = await deriveSubkeysFromMasterKey(localMasterSeed, config2.deviceId);
-    const devicePseudonymKey = await deriveDevicePseudonymKey(localDerived.kSess, config2.deviceId);
-    localDerived.zeroizeMasterKey();
+    const syncCtx = config2.familyId && config2.hubApiBaseUrl && mat.ed25519PrivateKey ? {
+      hubApiBaseUrl: config2.hubApiBaseUrl,
+      familyId: config2.familyId,
+      deviceId: config2.deviceId,
+      ed25519PrivateKey: mat.ed25519PrivateKey,
+      kE2ee: mat.kE2ee,
+      auditFilePath: this.auditFilePath,
+      allowLocalhostHttp: this.opts.allowLocalhostHttp,
+      fetchImpl: this.opts.fetchImpl,
+      clockOffsetMs: config2.clockOffsetMs,
+      proxyUrl: config2.proxyUrl,
+      onClockOffsetUpdated: /* @__PURE__ */ __name((nextOffsetMs) => {
+        const latest = this.loadOrCreateConfig();
+        if (latest.clockOffsetMs !== nextOffsetMs) {
+          this.saveConfig({ ...latest, clockOffsetMs: nextOffsetMs });
+        }
+      }, "onClockOffsetUpdated")
+    } : null;
     return {
-      kBlind: null,
-      kE2ee: null,
-      kChatBase: null,
-      devicePseudonymKey,
-      syncCtx: null
+      kBlind: mat.kBlind,
+      kE2ee: mat.kE2ee,
+      kChatBase: mat.kChatBase,
+      devicePseudonymKey: mat.devicePseudonymKey,
+      syncCtx
     };
+  }
+  async startRealtimeWs(callbacks) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family" || snap.pendingSwitch) {
+      this.stopRealtimeWs();
+      return false;
+    }
+    if (this.wsClient.isConnected && this.wsConnectedAccountBlindId === snap.activeAccountBlindId) {
+      return true;
+    }
+    this.wsConnectedAccountBlindId = snap.activeAccountBlindId;
+    return this.wsClient.connect(cryptoMat.syncCtx, snap.activeAccountBlindId, {
+      onLeaseUpdated: /* @__PURE__ */ __name((leases) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, peerActiveLeases: leases }));
+        callbacks?.onLeaseUpdated?.(leases);
+      }, "onLeaseUpdated"),
+      onPolicyUpdated: /* @__PURE__ */ __name((data) => {
+        this.knownPolicyRevision = Math.max(this.knownPolicyRevision, data.policyRevision);
+        if (data.myBucketBudgets) {
+          void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, myBucketBudgets: data.myBucketBudgets }));
+        }
+        callbacks?.onPolicyUpdated?.(data);
+      }, "onPolicyUpdated"),
+      onGrantEvent: /* @__PURE__ */ __name((data) => {
+        void this.getSnapshot().then((s) => {
+          const existing = (s.pendingGrants ?? []).filter((g) => g.grantId !== data.grant.grantId);
+          const next = data.grant.status === "pending" ? [data.grant, ...existing] : existing;
+          this.saveSnapshot({
+            ...s,
+            pendingGrants: next,
+            grantsUpdatedAtMs: Date.now()
+          });
+        });
+        callbacks?.onGrantEvent?.(data);
+      }, "onGrantEvent"),
+      onChatMessage: /* @__PURE__ */ __name((data) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({
+          ...s,
+          unreadChatCount: (s.unreadChatCount ?? 0) + 1
+        }));
+        callbacks?.onChatMessage?.(data);
+      }, "onChatMessage"),
+      onReconciliationAlert: /* @__PURE__ */ __name((rec) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, reconciliation: rec }));
+        callbacks?.onReconciliationAlert?.(rec);
+      }, "onReconciliationAlert"),
+      onSlotQueueUpdated: /* @__PURE__ */ __name((queue) => {
+        void this.getSnapshot().then((s) => this.saveSnapshot({ ...s, slotQueue: queue }));
+        callbacks?.onSlotQueueUpdated?.(queue);
+      }, "onSlotQueueUpdated"),
+      onDisconnect: /* @__PURE__ */ __name(() => {
+        callbacks?.onDisconnect?.();
+      }, "onDisconnect")
+    }, { autoReconnect: true });
+  }
+  stopRealtimeWs() {
+    this.wsConnectedAccountBlindId = null;
+    this.wsClient.disconnect();
+  }
+  get isRealtimeWsConnected() {
+    return this.wsClient.isConnected;
   }
   /**
    * Builds owner-only ECDH P-256 sealed per-model usage summaries (`s1.*`) from local_hourly_rollups.
@@ -35418,16 +38375,27 @@ var FamilyControlRuntime = class {
     return out;
   }
   /**
-   * Executes a full non-blocking local LS quota probe, incremental transcript scan, atomic `quota-state.json` write,
-   * and stateless HTTP `/api/v1/sync/pulse` (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
+   * Executes a full non-blocking local LS quota probe, identity verification (`B-08`/`B-18`),
+   * dual-bucket incremental transcript scan (`B-12`), calibration/burn-rate/spike computation,
+   * atomic `quota-state.json` write, and stateless HTTP `/api/v1/sync/pulse`
+   * (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
    */
   async refreshNow(opts) {
-    const config2 = this.loadOrCreateConfig();
+    let config2 = this.loadOrCreateConfig();
     const prevSnapshot = await this.getSnapshot();
     const lsOpts = this.getLsOptions();
     const cryptoMat = await this.loadCryptoMaterial(config2);
     const stateDb = this.getStateDb();
     const nowMs = Date.now();
+    const effectiveCatalog = this.getEffectivePriceCatalog();
+    if (nowMs - this.lastLocalPruneAtMs > 24 * 36e5) {
+      this.lastLocalPruneAtMs = nowMs;
+      try {
+        stateDb.pruneOldLocalRollups(nowMs);
+        stateDb.pruneSyncedOutboundQueue(nowMs);
+      } catch {
+      }
+    }
     const conn = await discoverLocalLanguageServer(lsOpts);
     let lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
     let buckets = prevSnapshot.buckets;
@@ -35436,6 +38404,7 @@ var FamilyControlRuntime = class {
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
+    let storageUnverified = prevSnapshot.storageUnverified ?? false;
     let localProfileEmail = null;
     let localProfileDisplayName = null;
     if (conn) {
@@ -35450,15 +38419,17 @@ var FamilyControlRuntime = class {
           }, "onLocalIdentityResolved")
         });
         credits = userStatus.credits;
+        storageUnverified = userStatus.storageUnverified;
         if (!userStatus.signedIn || !userStatus.accountBlindId) {
           mode = config2.familyId && config2.hubApiBaseUrl ? "signed_out" : "local_only";
           activeAccountBlindId = null;
           confirmedFingerprint = null;
-          this.wsClient.disconnect();
+          pendingSwitch = false;
+          this.stopRealtimeWs();
         } else {
           activeAccountBlindId = userStatus.accountBlindId;
           confirmedFingerprint = userStatus.storageConfirmedFingerprint;
-          pendingSwitch = !canRecordQuota({
+          pendingSwitch = !userStatus.storageUnverified && !canRecordQuota({
             pendingSwitch: false,
             lsAccountBlindId: userStatus.localIdentityFingerprint,
             confirmedStorageAccountBlindId: userStatus.storageConfirmedFingerprint
@@ -35468,13 +38439,51 @@ var FamilyControlRuntime = class {
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else if (userStatus.isPreRegisteredPersonalBypass) {
             mode = "personal_bypass";
-            this.wsClient.disconnect();
+            this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
           } else {
-            if (mode === "local_only" || mode === "signed_out") {
+            const knownFamilySet = new Set(config2.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()));
+            const normalizedBlind = activeAccountBlindId.toLowerCase();
+            if (knownFamilySet.has(normalizedBlind)) {
+              if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
+                mode = "authorized_family";
+              }
+            } else if (cryptoMat.syncCtx && !opts?.dryRunSync) {
+              try {
+                const probeRes = await sendAgentIdentityProbe({
+                  ctx: cryptoMat.syncCtx,
+                  accountBlindId: normalizedBlind,
+                  nowMs
+                });
+                if (probeRes.response) {
+                  if (!probeRes.response.accountMatched) {
+                    mode = "personal_bypass";
+                    this.stopRealtimeWs();
+                    stateDb.purgeAccountOutboundQueue(normalizedBlind);
+                    stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+                    const nextPersonal = Array.from(/* @__PURE__ */ new Set([...config2.personalAccountBlindIds, normalizedBlind])).slice(0, 32);
+                    config2 = { ...config2, personalAccountBlindIds: nextPersonal };
+                    this.saveConfig(config2);
+                  } else {
+                    mode = probeRes.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
+                    const nextKnown = Array.from(/* @__PURE__ */ new Set([...config2.knownFamilyAccountBlindIds, normalizedBlind])).slice(0, 16);
+                    config2 = { ...config2, knownFamilyAccountBlindIds: nextKnown };
+                    this.saveConfig(config2);
+                  }
+                } else if (probeRes.notSupported404) {
+                  if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
+                    mode = "authorized_family";
+                  }
+                }
+              } catch {
+                if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
+                  mode = "authorized_family";
+                }
+              }
+            } else if (mode === "local_only" || mode === "signed_out" || mode === "personal_bypass") {
               mode = "authorized_family";
             }
-            if (!pendingSwitch) {
+            if ((mode === "authorized_family" || mode === "restricted_family") && !pendingSwitch) {
               stateDb.recordAccountTimelineTransition(activeAccountBlindId, nowMs);
             }
           }
@@ -35493,8 +38502,15 @@ var FamilyControlRuntime = class {
         buckets = cliBuckets;
       }
     }
+    const prevCreditsAvailable = prevSnapshot.activeAccountBlindId === activeAccountBlindId ? prevSnapshot.credits?.availablePromptCredits ?? prevSnapshot.previousAvailablePromptCredits ?? null : null;
+    const currCreditsAvailable = credits?.availablePromptCredits ?? null;
+    const promptCreditsUnexpectedDrop = typeof prevCreditsAvailable === "number" && typeof currCreditsAvailable === "number" && Number.isFinite(prevCreditsAvailable) && Number.isFinite(currCreditsAvailable) && currCreditsAvailable < prevCreditsAvailable;
     const windowResetByBucketId = /* @__PURE__ */ new Map();
+    const activeBucketIds = /* @__PURE__ */ new Set();
     for (const b of buckets) {
+      if (isFlowBucket(b.bucketId))
+        continue;
+      activeBucketIds.add(b.bucketId);
       if (b.resetAtMs !== null) {
         windowResetByBucketId.set(b.bucketId, b.resetAtMs);
       }
@@ -35505,23 +38521,25 @@ var FamilyControlRuntime = class {
     });
     const fallbackAccountOrBypass = mode === "authorized_family" && activeAccountBlindId && !pendingSwitch ? activeAccountBlindId : "local_bypass";
     const home = this.opts.userHomeDir ?? os5.homedir();
-    const conversationsDbDir = path9.join(home, ".gemini", "antigravity", "conversations");
+    const conversationsDbDir = path10.join(home, ".gemini", "antigravity", "conversations");
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
-    if (opts?.transcriptPath && fs10.existsSync(opts.transcriptPath)) {
+    if (opts?.transcriptPath && fs11.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
       const singleRes = await scanTranscriptIncremental({
         stateDb,
         transcriptPath: opts.transcriptPath,
         sessionId: sid,
         rootByConversationId: swarmTopo.rootByConversationId,
-        sessionSqliteDbPath: sid ? path9.join(conversationsDbDir, `${sid}.db`) : null,
+        sessionSqliteDbPath: sid ? path10.join(conversationsDbDir, `${sid}.db`) : null,
         fallbackAccountOrBypass,
         familyId: config2.familyId,
         privacyMode: config2.privacyMode,
         devicePseudonymKey: cryptoMat.devicePseudonymKey,
         kE2ee: cryptoMat.kE2ee,
         windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
         nowMs
       });
       if (singleRes.activeContextTokens > 0) {
@@ -35530,9 +38548,9 @@ var FamilyControlRuntime = class {
       }
     } else {
       const brainRoots = [
-        path9.join(home, ".gemini", "antigravity", "brain"),
-        path9.join(home, ".gemini", "antigravity-cli", "brain"),
-        path9.join(home, ".gemini", "antigravity-ide", "brain")
+        path10.join(home, ".gemini", "antigravity", "brain"),
+        path10.join(home, ".gemini", "antigravity-cli", "brain"),
+        path10.join(home, ".gemini", "antigravity-ide", "brain")
       ];
       const dirRes = await scanBrainDirectoryIncremental({
         stateDb,
@@ -35545,6 +38563,8 @@ var FamilyControlRuntime = class {
         devicePseudonymKey: cryptoMat.devicePseudonymKey,
         kE2ee: cryptoMat.kE2ee,
         windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
         nowMs
       });
       if (dirRes.latestContextTokens > 0) {
@@ -35552,11 +38572,86 @@ var FamilyControlRuntime = class {
         activeLocalCacheHitRatio = dirRes.latestCacheHitRatio;
       }
     }
+    const calibrationSamples = [];
+    const burnRateByBucket = {};
+    let spikeAlert = null;
+    const sampledAtMinuteMs = Math.floor(nowMs / 6e4) * 6e4;
+    if (!pendingSwitch && buckets.length > 0) {
+      for (const b of buckets) {
+        if (isFlowBucket(b.bucketId))
+          continue;
+        stateDb.recordQuotaSamplePoint({
+          bucketId: b.bucketId,
+          sampledAtMs: nowMs,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs
+        });
+        const recentSamples = stateDb.queryRecentQuotaSamples(b.bucketId, nowMs - 60 * 6e4, 120);
+        burnRateByBucket[b.bucketId] = computeBucketBurnRateEwma({
+          bucketId: b.bucketId,
+          samples: recentSamples,
+          currentRemainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          nowMs
+        });
+        const detectedSpike = detectShortWindowSpike({
+          bucketId: b.bucketId,
+          samples: recentSamples,
+          nowMs
+        });
+        if (detectedSpike && (!spikeAlert || detectedSpike.deltaPpm > spikeAlert.deltaPpm)) {
+          spikeAlert = detectedSpike;
+        }
+        const prevCp = stateDb.getQuotaCheckpoint(b.bucketId);
+        const cumTotals = stateDb.queryBucketLocalCumulativeTotals(b.bucketId, activeAccountBlindId ?? void 0);
+        if (prevCp && b.resetAtMs !== null && mode === "authorized_family") {
+          const segSteps = Math.max(0, cumTotals.stepsCount - prevCp.cumulativeSteps);
+          const segCost = Math.max(0, cumTotals.costMicroUsd - prevCp.cumulativeCostMicroUsd);
+          const seg = analyzeQuotaCheckpointSegment({
+            prevRemainingPpm: prevCp.remainingPpm,
+            prevResetAtMs: prevCp.resetAtMs,
+            currRemainingPpm: b.remainingPpm,
+            currResetAtMs: b.resetAtMs,
+            localSegmentStepsCount: segSteps,
+            localSegmentCostMicroUsd: segCost
+          });
+          if (seg.eligibleForLocalCalibration && !seg.hasRemoteGap && seg.deltaPpm > 0) {
+            calibrationSamples.push({
+              bucketId: b.bucketId,
+              windowResetAtMs: b.resetAtMs,
+              deltaRemainingPpm: seg.deltaPpm,
+              deltaCostMicroUsd: segCost,
+              sampledAtMinuteMs
+            });
+          }
+        }
+        stateDb.upsertQuotaCheckpoint({
+          bucketId: b.bucketId,
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          sampledAtMs: nowMs,
+          cumulativeSteps: cumTotals.stepsCount,
+          cumulativeCostMicroUsd: cumTotals.costMicroUsd
+        });
+      }
+    }
+    const { bindingBucketId, geminiFallbackHint } = computeBindingBucketAndFallbackHint(buckets, nowMs);
+    const swarmTreeRollups = stateDb.querySwarmTreeRollups(8);
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
     let reconciliation = prevSnapshot.reconciliation ?? [];
     let pendingGrants = prevSnapshot.pendingGrants ?? [];
+    let slotQueue = prevSnapshot.slotQueue ?? [];
     let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+    let syncHealth = prevSnapshot.syncHealth ?? {
+      lastSuccessAtMs: null,
+      lastAttemptAtMs: null,
+      lastErrorCode: null,
+      pendingQueueCount: 0,
+      consecutiveFailures: 0,
+      clockOffsetMs: config2.clockOffsetMs,
+      proxyActive: Boolean(config2.proxyUrl)
+    };
     try {
       const localTel = collectLocalSessionTelemetry({
         conversationId: opts?.conversationId ?? null,
@@ -35571,7 +38666,7 @@ var FamilyControlRuntime = class {
     if (cryptoMat.syncCtx && (mode === "authorized_family" || mode === "restricted_family") && activeAccountBlindId && !pendingSwitch) {
       try {
         let ownerSealedModelBlobs = [];
-        if (mode === "authorized_family" && config2.adminPublicKeySpkiB64 && config2.familyId) {
+        if (mode === "authorized_family" && !config2.reportingPaused && config2.adminPublicKeySpkiB64 && config2.familyId) {
           try {
             ownerSealedModelBlobs = await this.buildOwnerSealedModelBlobs({
               stateDb,
@@ -35584,28 +38679,55 @@ var FamilyControlRuntime = class {
             ownerSealedModelBlobs = [];
           }
         }
+        const promptCreditsPayload = credits && (credits.availablePromptCredits !== null || credits.monthlyPromptCredits !== null) ? {
+          available: credits.availablePromptCredits,
+          monthly: credits.monthlyPromptCredits,
+          ...promptCreditsUnexpectedDrop ? { unexpectedDrop: true } : {}
+        } : void 0;
+        const wireLeaseAction = normalizeRuntimeLeaseAction(opts?.leaseAction, buckets);
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
           activeAccountBlindId,
           knownPolicyRevision: this.knownPolicyRevision,
           buckets,
-          leaseAction: opts?.leaseAction ?? { op: "none" },
+          leaseAction: wireLeaseAction,
           ownerSealedModelBlobs,
+          promptCredits: promptCreditsPayload,
+          calibrationSamples: calibrationSamples.length > 0 ? calibrationSamples : void 0,
+          knownPriceCatalogVersion: Math.max(config2.knownPriceCatalogVersion, effectiveCatalog.version),
+          reportingPaused: config2.reportingPaused,
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs
         });
+        config2 = this.loadOrCreateConfig();
         if (pulseOut.response) {
+          syncHealth = {
+            lastSuccessAtMs: nowMs,
+            lastAttemptAtMs: nowMs,
+            lastErrorCode: null,
+            pendingQueueCount: stateDb.countPendingOutboundEvents(activeAccountBlindId),
+            consecutiveFailures: 0,
+            clockOffsetMs: config2.clockOffsetMs,
+            proxyActive: Boolean(pulseOut.proxyUsed || config2.proxyUrl)
+          };
           if (!pulseOut.response.accountMatched) {
             mode = "personal_bypass";
             myBucketBudgets = [];
             peerActiveLeases = [];
             reconciliation = [];
             pendingGrants = [];
+            slotQueue = [];
             unreadChatCount = 0;
-            this.wsClient.disconnect();
+            this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+            const nextPersonal = Array.from(/* @__PURE__ */ new Set([
+              ...config2.personalAccountBlindIds,
+              activeAccountBlindId.toLowerCase()
+            ])).slice(0, 32);
+            config2 = { ...config2, personalAccountBlindIds: nextPersonal };
+            this.saveConfig(config2);
           } else {
             this.knownPolicyRevision = pulseOut.response.policyRevision;
             mode = pulseOut.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
@@ -35617,26 +38739,87 @@ var FamilyControlRuntime = class {
             if (Array.isArray(pulseOut.response.pendingGrants)) {
               pendingGrants = pulseOut.response.pendingGrants;
             }
+            if (Array.isArray(pulseOut.response.slotQueue)) {
+              slotQueue = pulseOut.response.slotQueue;
+            }
             if (typeof pulseOut.response.unreadChatCount === "number") {
               unreadChatCount = pulseOut.response.unreadChatCount;
             }
+            let configChanged = false;
+            const normalizedBlind = activeAccountBlindId.toLowerCase();
+            if (!config2.knownFamilyAccountBlindIds.includes(normalizedBlind)) {
+              config2 = {
+                ...config2,
+                knownFamilyAccountBlindIds: [
+                  ...config2.knownFamilyAccountBlindIds,
+                  normalizedBlind
+                ].slice(0, 16)
+              };
+              configChanged = true;
+            }
+            if (pulseOut.response.policyRevision !== config2.knownPolicyRevision) {
+              config2 = {
+                ...config2,
+                knownPolicyRevision: pulseOut.response.policyRevision
+              };
+              configChanged = true;
+            }
             if (pulseOut.response.adminPublicKeySpkiB64 && pulseOut.response.adminPublicKeySpkiB64 !== config2.adminPublicKeySpkiB64) {
-              this.saveConfig({
+              config2 = {
                 ...config2,
                 adminPublicKeySpkiB64: pulseOut.response.adminPublicKeySpkiB64
+              };
+              configChanged = true;
+            }
+            if (Array.isArray(pulseOut.response.priceCatalog) && pulseOut.response.priceCatalog.length > 0 && typeof pulseOut.response.priceCatalogVersion === "number" && pulseOut.response.priceCatalogVersion > config2.knownPriceCatalogVersion) {
+              const converted = convertWirePriceCatalogItems(pulseOut.response.priceCatalog);
+              saveDynamicPriceCatalog(this.pluginDataDir, {
+                version: pulseOut.response.priceCatalogVersion,
+                updatedAtMs: nowMs,
+                entries: converted
               });
+              config2 = {
+                ...config2,
+                knownPriceCatalogVersion: pulseOut.response.priceCatalogVersion
+              };
+              configChanged = true;
+              try {
+                const mergedCatalog = mergePriceCatalog(converted, DEFAULT_PRICE_CATALOG);
+                await stateDb.repriceProvisionalRecords({
+                  priceCatalog: mergedCatalog,
+                  familyId: config2.familyId,
+                  privacyMode: config2.privacyMode,
+                  devicePseudonymKey: cryptoMat.devicePseudonymKey,
+                  kE2ee: cryptoMat.kE2ee
+                });
+              } catch {
+              }
+            }
+            if (configChanged) {
+              this.saveConfig(config2);
             }
           }
         }
-      } catch {
+      } catch (err) {
+        const errCode = err instanceof SyncHttpError ? err.errorCode : err instanceof Error ? err.name || "network_error" : "network_error";
+        syncHealth = {
+          lastSuccessAtMs: syncHealth.lastSuccessAtMs,
+          lastAttemptAtMs: nowMs,
+          lastErrorCode: errCode.slice(0, 128),
+          pendingQueueCount: stateDb.countPendingOutboundEvents(activeAccountBlindId),
+          consecutiveFailures: (syncHealth.consecutiveFailures ?? 0) + 1,
+          clockOffsetMs: this.loadOrCreateConfig().clockOffsetMs,
+          proxyActive: Boolean(config2.proxyUrl)
+        };
       }
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
       peerActiveLeases = [];
       reconciliation = [];
       pendingGrants = [];
+      slotQueue = [];
       unreadChatCount = 0;
-      this.wsClient.disconnect();
+      this.stopRealtimeWs();
     }
     if (localProfileEmail && !pendingSwitch) {
       try {
@@ -35661,11 +38844,18 @@ var FamilyControlRuntime = class {
       schemaVersion: 2,
       locale: config2.locale,
       updatedAtMs: nowMs,
+      quotaUpdatedAtMs: nowMs,
+      grantsUpdatedAtMs: prevSnapshot.grantsUpdatedAtMs ?? null,
       lsVersion,
       mode,
       activeAccountBlindId: mode === "personal_bypass" ? null : activeAccountBlindId,
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
+      storageUnverified,
+      reportingPaused: config2.reportingPaused,
+      inFlightReservedPpm: opts?.inFlightReservedPpm ?? prevSnapshot.inFlightReservedPpm ?? 0,
+      promptCreditsUnexpectedDrop,
+      previousAvailablePromptCredits: currCreditsAvailable,
       zeroCreditBurnEnabled: config2.zeroCreditBurnEnabled,
       economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config2.economyAutoActivateBelowPpm,
@@ -35675,6 +38865,7 @@ var FamilyControlRuntime = class {
       sprintWarn95Ppm: config2.sprintWarn95Ppm,
       hardBlock100Ppm: config2.hardBlock100Ppm,
       runawayLoopHardCapPpm: config2.runawayLoopHardCapPpm,
+      ...config2.quietHours ? { quietHours: config2.quietHours } : {},
       composerHudEnabled: config2.composerHudEnabled,
       composerLocalStatsEnabled: config2.composerLocalStatsEnabled,
       composerCoexistCompact: config2.composerCoexistCompact,
@@ -35686,11 +38877,25 @@ var FamilyControlRuntime = class {
       peerActiveLeases,
       reconciliation,
       pendingGrants,
+      slotQueue,
       unreadChatCount,
       ...activeLocalContextTokens !== void 0 ? { activeLocalContextTokens } : {},
-      ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {}
+      ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {},
+      syncHealth,
+      lsSchemaHealth: getGlobalLsSchemaHealth(),
+      ...Object.keys(burnRateByBucket).length > 0 ? { burnRateByBucket } : {},
+      bindingBucketId,
+      geminiFallbackHint,
+      spikeAlert,
+      swarmTreeRollups,
+      configWarning: config2.lastConfigSalvageWarning ?? null
     };
-    return this.saveSnapshot(updatedSnapshot);
+    const saved = this.saveSnapshot(updatedSnapshot);
+    if (this.opts.enableRealtimeWs && mode === "authorized_family" && !pendingSwitch && !opts?.dryRunSync) {
+      void this.startRealtimeWs().catch(() => {
+      });
+    }
+    return saved;
   }
   async updateLocalPolicy(patch) {
     const config2 = this.loadOrCreateConfig();
@@ -35715,6 +38920,13 @@ var FamilyControlRuntime = class {
       votePopupEnabled: patch.votePopupEnabled ?? config2.votePopupEnabled,
       experimentalLocalColdVaultSwap: nextTier3,
       personalAccountBlindIds: patch.personalAccountBlindIds ?? config2.personalAccountBlindIds,
+      knownFamilyAccountBlindIds: patch.knownFamilyAccountBlindIds ?? config2.knownFamilyAccountBlindIds,
+      proxyUrl: patch.proxyUrl !== void 0 ? patch.proxyUrl : config2.proxyUrl,
+      reportingPaused: patch.reportingPaused ?? config2.reportingPaused,
+      cnyRate: patch.cnyRate ?? config2.cnyRate,
+      ...patch.quietHours !== void 0 ? { quietHours: patch.quietHours } : config2.quietHours ? { quietHours: config2.quietHours } : {},
+      swarmTreeCostCapMicroUsd: patch.swarmTreeCostCapMicroUsd !== void 0 ? patch.swarmTreeCostCapMicroUsd : config2.swarmTreeCostCapMicroUsd,
+      privacyBlurEnabled: patch.privacyBlurEnabled ?? config2.privacyBlurEnabled,
       softWarn80Ppm: patch.softWarn80Ppm ?? config2.softWarn80Ppm,
       sprintWarn95Ppm: patch.sprintWarn95Ppm ?? config2.sprintWarn95Ppm,
       hardBlock100Ppm: patch.hardBlock100Ppm ?? config2.hardBlock100Ppm,
@@ -35726,6 +38938,8 @@ var FamilyControlRuntime = class {
       ...snap,
       locale: updatedConfig.locale,
       updatedAtMs: Date.now(),
+      reportingPaused: updatedConfig.reportingPaused,
+      ...updatedConfig.quietHours ? { quietHours: updatedConfig.quietHours } : {},
       zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
       economyAutopilotEnabled: false,
       economyTargetModel: updatedConfig.economyTargetModel,
@@ -35760,7 +38974,8 @@ var FamilyControlRuntime = class {
         dryRun: input.dryRun,
         auditFilePath: this.auditFilePath,
         allowLocalhostHttp: this.opts.allowLocalhostHttp,
-        fetchImpl: this.opts.fetchImpl
+        fetchImpl: this.opts.fetchImpl,
+        proxyUrl: config2.proxyUrl
       });
       if (input.dryRun || !enrollRes.enrolled) {
         return { deviceId: config2.deviceId, enrolled: false };
@@ -35770,11 +38985,13 @@ var FamilyControlRuntime = class {
         ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
         createdAtMs: Date.now()
       });
+      this.invalidateCryptoCache();
       this.saveConfig({
         ...config2,
         familyId,
         hubApiBaseUrl: endpointUrl,
-        dashboardBaseUrl: input.dashboardUrl?.trim() ?? config2.dashboardBaseUrl
+        dashboardBaseUrl: input.dashboardUrl?.trim() ?? config2.dashboardBaseUrl,
+        lastConfigSalvageWarning: null
       });
       await this.refreshNow();
       return { deviceId: config2.deviceId, enrolled: true };
@@ -35786,6 +39003,10 @@ var FamilyControlRuntime = class {
   async checkSwitchSafety(opts) {
     const config2 = this.loadOrCreateConfig();
     const lsOpts = this.getLsOptions();
+    if (opts?.refreshHubLeases) {
+      await this.refreshNow().catch(() => {
+      });
+    }
     const conn = await discoverLocalLanguageServer(lsOpts);
     const snap = await this.getSnapshot();
     const locale = opts?.locale ?? snap.locale ?? config2.locale ?? "zh-CN";
@@ -35793,6 +39014,8 @@ var FamilyControlRuntime = class {
       conn,
       lsOptions: lsOpts,
       peerActiveLeases: snap.peerActiveLeases,
+      targetMode: opts?.targetMode ?? "family",
+      storageUnverified: snap.storageUnverified ?? false,
       needConcurrentDualOpen: opts?.needConcurrentDualOpen,
       locale
     });
@@ -35839,6 +39062,12 @@ var FamilyControlRuntime = class {
     }
     return readLocalSessionTelemetry(this.pluginDataDir);
   }
+  getSwarmTreeRollups(limit = 20) {
+    return this.getStateDb().querySwarmTreeRollups(limit);
+  }
+  async setReportingPaused(paused) {
+    return this.updateLocalPolicy({ reportingPaused: paused });
+  }
   async listGrantsDecrypted() {
     const config2 = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
@@ -35867,12 +39096,17 @@ var FamilyControlRuntime = class {
           reasonText = null;
         }
       }
-      out.push({ ...g, reasonText });
+      out.push({ ...g, reasonText, decryptedReason: reasonText });
     }
-    this.saveSnapshot({ ...snap, pendingGrants: grants, updatedAtMs: Date.now() });
+    this.saveSnapshot({
+      ...snap,
+      pendingGrants: grants,
+      grantsUpdatedAtMs: Date.now()
+    });
     return out;
   }
-  async voteOnGrant(input) {
+  async voteOnGrant(inputOrGrantId, positionalVote) {
+    const input = typeof inputOrGrantId === "string" ? { grantId: inputOrGrantId, vote: positionalVote } : inputOrGrantId;
     const config2 = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config2);
@@ -35887,6 +39121,46 @@ var FamilyControlRuntime = class {
     });
     await this.refreshNow().catch(() => {
     });
+    return res;
+  }
+  async withdrawGrant(grantId) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can withdraw a grant");
+    }
+    const res = await sendAgentGrantWithdraw({
+      ctx: cryptoMat.syncCtx,
+      grantId
+    });
+    await this.listGrantsDecrypted().catch(() => {
+    });
+    return res;
+  }
+  async getSlotQueue() {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
+      return { slotQueue: [], serverTimeMs: Date.now() };
+    }
+    const res = await fetchAgentSlotQueue({ ctx: cryptoMat.syncCtx });
+    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
+    return res;
+  }
+  async slotQueueAction(input) {
+    const config2 = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config2);
+    if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
+      throw new Error("Only enrolled authorized family members can use the slot queue");
+    }
+    const res = await sendAgentSlotQueueAction({
+      ctx: cryptoMat.syncCtx,
+      ...input
+    });
+    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
     return res;
   }
   async listChatRoomsDecrypted() {
@@ -35967,7 +39241,7 @@ var FamilyControlRuntime = class {
       memberAccountBlindIds: members
     });
   }
-  async listChatMessagesDecrypted(roomId, keyVersion = 1, limit = 50) {
+  async listChatMessagesDecrypted(roomId, keyVersion = 1, limit = 50, opts) {
     const config2 = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config2);
@@ -35980,7 +39254,7 @@ var FamilyControlRuntime = class {
       accountBlindId: snap.activeAccountBlindId,
       limit
     });
-    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
+    const roomKey = opts?.roomKey ?? await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion);
     const out = [];
     for (const m2 of raw) {
       let text = "[已加密消息]";
@@ -36007,19 +39281,21 @@ var FamilyControlRuntime = class {
     if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config2.familyId) {
       throw new Error("Family hub enrollment required to send chat message");
     }
-    const cleanText = input.text.trim().slice(0, 500);
+    const cleanText = input.text.trim();
     if (!cleanText) {
       throw new Error("Message text cannot be empty");
     }
+    if (cleanText.length > MAX_CHAT_PLAINTEXT_CHARS) {
+      throw new RangeError(`Chat message exceeds maximum length of ${MAX_CHAT_PLAINTEXT_CHARS} characters (got ${cleanText.length})`);
+    }
     const msgId = randomUUID2();
     const sentAtMs = Date.now();
-    const roomKey = await deriveChatRoomKey(cryptoMat.kChatBase, input.roomId, input.keyVersion ?? 1);
+    const roomKey = input.roomKey ?? await deriveChatRoomKey(cryptoMat.kChatBase, input.roomId, input.keyVersion ?? 1);
     const e2eeBodyBlob = await encryptE2eeBlob(roomKey, { text: cleanText }, {
       familyId: config2.familyId,
       recordType: "chat_msg",
       roomId: input.roomId,
-      msgId,
-      sentAtMs
+      msgId
     });
     return sendAgentChatMessage({
       ctx: cryptoMat.syncCtx,
@@ -36043,8 +39319,11 @@ var FamilyControlRuntime = class {
       accountBlindId: snap.activeAccountBlindId
     });
     const base = (config2.dashboardBaseUrl || config2.hubApiBaseUrl?.replace("://agy-api.", "://agy.") || "https://agy.example.com").replace(/\/+$/, "");
+    const url2 = `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config2.familyId ?? "")}`;
     return {
-      url: `${base}/#handoff=${encodeURIComponent(issued.handoffToken)}&family=${encodeURIComponent(config2.familyId ?? "")}`,
+      url: url2,
+      dashboardUrl: url2,
+      handoffToken: issued.handoffToken,
       expiresAtMs: issued.expiresAtMs
     };
   }
@@ -36056,9 +39335,9 @@ var FamilyControlRuntime = class {
     const backupPath = `${this.auditFilePath.replace(/\.jsonl$/i, "")}.1.jsonl`;
     let totalBytes = 0;
     for (const p2 of [this.auditFilePath, backupPath]) {
-      if (fs10.existsSync(p2)) {
+      if (fs11.existsSync(p2)) {
         try {
-          totalBytes += fs10.statSync(p2).size;
+          totalBytes += fs11.statSync(p2).size;
         } catch {
         }
       }
@@ -36069,10 +39348,16 @@ var FamilyControlRuntime = class {
       auditFilePath: this.auditFilePath
     };
   }
-  async selfEraseAndLeaveFamily() {
+  /**
+   * Right-to-Erasure & Leave Family (`B-19`):
+   * Keeps local Vault & signing key intact when `remoteErased === false` (so user can retry remote erase when back online),
+   * unless `opts?.forceLocalOnly === true` or the device was never remotely enrolled.
+   */
+  async selfEraseAndLeaveFamily(opts) {
     const config2 = this.loadOrCreateConfig();
     const cryptoMat = await this.loadCryptoMaterial(config2);
-    this.wsClient.disconnect();
+    this.stopRealtimeWs();
+    const hadRemoteHub = Boolean(cryptoMat.syncCtx);
     let remoteErased = false;
     if (cryptoMat.syncCtx) {
       try {
@@ -36082,36 +39367,1570 @@ var FamilyControlRuntime = class {
         remoteErased = false;
       }
     }
+    if (hadRemoteHub && !remoteErased && opts?.forceLocalOnly !== true) {
+      return {
+        remoteErased: false,
+        localVaultCleared: false,
+        retainedLocalVaultForRetry: true
+      };
+    }
     let localVaultCleared = false;
     if (config2.familyId) {
       localVaultCleared = this.vault.deleteFamilyVault(config2.familyId);
     }
+    this.invalidateCryptoCache();
     const freshConfig = LocalConfigSchema.parse({
       ...config2,
       deviceId: randomUUID2(),
       familyId: null,
       hubApiBaseUrl: null,
-      dashboardBaseUrl: null
+      dashboardBaseUrl: null,
+      knownFamilyAccountBlindIds: [],
+      knownPolicyRevision: 0,
+      knownPriceCatalogVersion: 0,
+      adminPublicKeySpkiB64: null
     });
     this.saveConfig(freshConfig);
     const stateDb = this.getStateDb();
     stateDb.db.exec("DELETE FROM outbound_events_queue;");
     this.saveSnapshot(createInitialQuotaSnapshot(freshConfig));
-    return { remoteErased, localVaultCleared };
+    return {
+      remoteErased,
+      localVaultCleared,
+      retainedLocalVaultForRetry: false
+    };
   }
 };
 
+// ../core/dist/safety-logs.js
+import { createHash as createHash3 } from "node:crypto";
+import fs12 from "node:fs";
+import os6 from "node:os";
+import path11 from "node:path";
+var DEFAULT_MAX_BYTES_PER_FILE = 2 * 1024 * 1024;
+var MAX_DISCOVERED_LOG_FILES = 16;
+var HTTP_429_LINE_RE = /(?:\bstatus(?:_code)?[=:\s]+429\b|\bhttp\s+429\b|\b429\s+too\s+many\s+requests\b|\bRESOURCE_EXHAUSTED\b)/i;
+var SIR_FLASH_LITE_RE = /\bsir_flash_lite\b/i;
+var SEVERE_INTERNAL_RISKS_AGY_RE = /\bsevere_internal_risks_agy\b/i;
+var TOOL_SAFETY_TRIGGERED_RE = /(?:\bagy_tool_safety\b|\btool_safety_(?:blocked|triggered|denied)\b|\bsafety_classifier_(?:blocked|triggered)\b)/i;
+var CLASSIFIER_CONTEXT_RE = /(?:\bsir_flash_lite\b|\bsevere_internal_risks_agy\b|\bagy_tool_safety\b|\bsafety_classifier\b|\bclassifier\b)/i;
+function hashOpaqueFileId(filePath) {
+  return createHash3("sha256").update(path11.resolve(filePath).toLowerCase(), "utf8").digest("hex").slice(0, 32);
+}
+__name(hashOpaqueFileId, "hashOpaqueFileId");
+function collectCandidateLogFilesInDir(dirPath, out) {
+  if (!fs12.existsSync(dirPath)) {
+    return;
+  }
+  let entries;
+  try {
+    entries = fs12.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const ent of entries) {
+    const fullPath = path11.join(dirPath, ent.name);
+    if (ent.isFile() && /^language_server.*\.log$/i.test(ent.name)) {
+      try {
+        const st = fs12.statSync(fullPath);
+        out.push({ fullPath, mtimeMs: st.mtimeMs });
+      } catch {
+      }
+    } else if (ent.isDirectory() && out.length < MAX_DISCOVERED_LOG_FILES * 2) {
+      try {
+        const nested = fs12.readdirSync(fullPath, { withFileTypes: true });
+        for (const sub of nested) {
+          if (sub.isFile() && /^language_server.*\.log$/i.test(sub.name)) {
+            const subPath = path11.join(fullPath, sub.name);
+            const st = fs12.statSync(subPath);
+            out.push({ fullPath: subPath, mtimeMs: st.mtimeMs });
+          }
+        }
+      } catch {
+      }
+    }
+  }
+}
+__name(collectCandidateLogFilesInDir, "collectCandidateLogFilesInDir");
+function discoverDefaultLanguageServerLogs(opts) {
+  const env = opts?.env ?? process.env;
+  const home = opts?.userHomeDir ?? os6.homedir();
+  const appData = opts?.appDataDir ?? env.APPDATA ?? path11.join(home, "AppData", "Roaming");
+  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path11.join(home, "AppData", "Local");
+  const searchDirs = [
+    path11.join(home, ".gemini", "antigravity", "logs"),
+    path11.join(home, ".gemini", "antigravity", "daemon"),
+    path11.join(appData, "Antigravity", "logs"),
+    path11.join(localAppData, "Antigravity", "logs")
+  ];
+  const found = [];
+  for (const dir of searchDirs) {
+    collectCandidateLogFilesInDir(dir, found);
+  }
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return found.slice(0, MAX_DISCOVERED_LOG_FILES).map((item) => item.fullPath);
+}
+__name(discoverDefaultLanguageServerLogs, "discoverDefaultLanguageServerLogs");
+function readChunkFromOffset(filePath, offset, bytesToRead) {
+  if (bytesToRead <= 0) {
+    return "";
+  }
+  const fd = fs12.openSync(filePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(bytesToRead);
+    let totalRead = 0;
+    while (totalRead < bytesToRead) {
+      const n = fs12.readSync(fd, buf, totalRead, bytesToRead - totalRead, offset + totalRead);
+      if (n <= 0)
+        break;
+      totalRead += n;
+    }
+    return buf.subarray(0, totalRead).toString("utf8");
+  } finally {
+    fs12.closeSync(fd);
+  }
+}
+__name(readChunkFromOffset, "readChunkFromOffset");
+function createEmptySafetyLogCursorState() {
+  return {
+    version: 1,
+    files: {},
+    totals: {
+      total429Count: 0,
+      sirFlashLiteCount: 0,
+      severeInternalRisksAgyCount: 0,
+      toolSafetyTriggeredCount: 0,
+      rateLimitedClassifierCount: 0
+    },
+    lastEventAtMs: null
+  };
+}
+__name(createEmptySafetyLogCursorState, "createEmptySafetyLogCursorState");
+function parseSafetyClassifierLogs(opts) {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const maxBytesPerFile = Math.max(4096, opts?.maxBytesPerFile ?? DEFAULT_MAX_BYTES_PER_FILE);
+  const prevState = opts?.state ?? createEmptySafetyLogCursorState();
+  const nextFiles = { ...prevState.files };
+  const targetPaths = opts?.logPaths ? [...opts.logPaths] : discoverDefaultLanguageServerLogs(opts);
+  let scannedFilesCount = 0;
+  let scannedBytes = 0;
+  let delta429Count = 0;
+  let deltaSirFlashLiteCount = 0;
+  let deltaSevereInternalRisksAgyCount = 0;
+  let deltaToolSafetyTriggeredCount = 0;
+  let deltaRateLimitedClassifierCount = 0;
+  let lastEventAtMs = prevState.lastEventAtMs;
+  for (const filePath of targetPaths) {
+    let stat;
+    try {
+      stat = fs12.statSync(filePath);
+      if (!stat.isFile()) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    const fileId = hashOpaqueFileId(filePath);
+    const prevCursor = nextFiles[fileId];
+    let startOffset = prevCursor && stat.size >= prevCursor.offset ? prevCursor.offset : 0;
+    if (stat.size - startOffset > maxBytesPerFile) {
+      startOffset = Math.max(0, stat.size - maxBytesPerFile);
+    }
+    const bytesToRead = Math.max(0, stat.size - startOffset);
+    scannedFilesCount += 1;
+    if (bytesToRead > 0) {
+      let chunk = "";
+      try {
+        chunk = readChunkFromOffset(filePath, startOffset, bytesToRead);
+      } catch {
+        continue;
+      }
+      scannedBytes += Buffer.byteLength(chunk, "utf8");
+      const lines = chunk.split(/\r?\n/);
+      let matchedInFile = false;
+      for (const line of lines) {
+        if (!line)
+          continue;
+        const is429 = HTTP_429_LINE_RE.test(line);
+        const isSir = SIR_FLASH_LITE_RE.test(line);
+        const isSevere = SEVERE_INTERNAL_RISKS_AGY_RE.test(line);
+        const isToolSafety = TOOL_SAFETY_TRIGGERED_RE.test(line);
+        if (is429) {
+          delta429Count += 1;
+          matchedInFile = true;
+          if (CLASSIFIER_CONTEXT_RE.test(line)) {
+            deltaRateLimitedClassifierCount += 1;
+          }
+        }
+        if (isSir) {
+          deltaSirFlashLiteCount += 1;
+          matchedInFile = true;
+        }
+        if (isSevere) {
+          deltaSevereInternalRisksAgyCount += 1;
+          matchedInFile = true;
+        }
+        if (isToolSafety) {
+          deltaToolSafetyTriggeredCount += 1;
+          matchedInFile = true;
+        }
+      }
+      if (matchedInFile) {
+        const candidateTs = Math.min(nowMs, Math.max(0, Math.round(stat.mtimeMs)));
+        lastEventAtMs = lastEventAtMs === null ? candidateTs : Math.max(lastEventAtMs, candidateTs);
+      }
+    }
+    nextFiles[fileId] = {
+      offset: stat.size,
+      size: stat.size,
+      mtimeMs: Math.round(stat.mtimeMs)
+    };
+  }
+  const total429Count = prevState.totals.total429Count + delta429Count;
+  const sirFlashLiteCount = prevState.totals.sirFlashLiteCount + deltaSirFlashLiteCount;
+  const severeInternalRisksAgyCount = prevState.totals.severeInternalRisksAgyCount + deltaSevereInternalRisksAgyCount;
+  const toolSafetyTriggeredCount = prevState.totals.toolSafetyTriggeredCount + deltaToolSafetyTriggeredCount;
+  const rateLimitedClassifierCount = prevState.totals.rateLimitedClassifierCount + deltaRateLimitedClassifierCount;
+  const nextState = {
+    version: 1,
+    files: nextFiles,
+    totals: {
+      total429Count,
+      sirFlashLiteCount,
+      severeInternalRisksAgyCount,
+      toolSafetyTriggeredCount,
+      rateLimitedClassifierCount
+    },
+    lastEventAtMs
+  };
+  return {
+    localOnly: true,
+    scannedFilesCount,
+    scannedBytes,
+    total429Count,
+    sirFlashLiteCount,
+    severeInternalRisksAgyCount,
+    toolSafetyTriggeredCount,
+    rateLimitedClassifierCount,
+    delta429Count,
+    deltaSirFlashLiteCount,
+    deltaSevereInternalRisksAgyCount,
+    deltaToolSafetyTriggeredCount,
+    deltaRateLimitedClassifierCount,
+    lastEventAtMs,
+    nextState
+  };
+}
+__name(parseSafetyClassifierLogs, "parseSafetyClassifierLogs");
+
+// ../core/dist/join-package.js
+var JOIN_PACKAGE_PREFIX = "agy-join://v1/";
+var JoinPackagePayloadSchema = external_exports.object({
+  v: external_exports.literal(1),
+  endpointUrl: external_exports.string().url().max(256),
+  familyId: UuidV4Schema,
+  enrollmentCode: external_exports.string().min(6).max(64).regex(/^[A-Za-z0-9._-]+$/, "Enrollment code must be URL-safe ASCII"),
+  dashboardUrl: external_exports.string().url().max(256).optional()
+}).strict();
+function validateSafeJoinUrl(rawUrl, fieldName, allowLocalhostHttp) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error(`Invalid ${fieldName} in join package`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`${fieldName} must not embed credentials`);
+  }
+  const isHttps = parsed.protocol === "https:";
+  const isAllowedLocalHttp = allowLocalhostHttp && parsed.protocol === "http:" && isLoopbackHost(parsed.hostname);
+  if (!isHttps && !isAllowedLocalHttp) {
+    throw new Error(`${fieldName} must use https://`);
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
+__name(validateSafeJoinUrl, "validateSafeJoinUrl");
+function decodeJoinPackage(uri, opts) {
+  const trimmed = typeof uri === "string" ? uri.trim() : "";
+  if (!trimmed.startsWith(JOIN_PACKAGE_PREFIX)) {
+    throw new Error("Join package must start with agy-join://v1/");
+  }
+  const b64 = trimmed.slice(JOIN_PACKAGE_PREFIX.length);
+  if (!b64 || !/^[A-Za-z0-9_-]+$/.test(b64) || b64.length > 2048) {
+    throw new Error("Malformed join package payload encoding");
+  }
+  let rawJson;
+  try {
+    rawJson = JSON.parse(Buffer.from(b64, "base64url").toString("utf8"));
+  } catch {
+    throw new Error("Malformed join package JSON");
+  }
+  const parsed = JoinPackagePayloadSchema.parse(rawJson);
+  const allowLocalhostHttp = opts?.allowLocalhostHttp === true;
+  const endpointUrl = validateSafeJoinUrl(parsed.endpointUrl, "endpointUrl", allowLocalhostHttp);
+  const dashboardUrl = parsed.dashboardUrl ? validateSafeJoinUrl(parsed.dashboardUrl, "dashboardUrl", allowLocalhostHttp) : void 0;
+  assertZeroForbiddenOutboundData(parsed, "joinPackage");
+  return {
+    version: 1,
+    endpointUrl,
+    familyId: parsed.familyId,
+    enrollmentCode: parsed.enrollmentCode,
+    ...dashboardUrl ? { dashboardUrl } : {}
+  };
+}
+__name(decodeJoinPackage, "decodeJoinPackage");
+function formatZeroPiiStatusCard(snapshot, opts) {
+  const locale = opts?.locale ?? snapshot.locale ?? "zh-CN";
+  const isEn = locale === "en";
+  const nowMs = opts?.nowMs ?? snapshot.quotaUpdatedAtMs ?? snapshot.updatedAtMs ?? Date.now();
+  const visibleBuckets = snapshot.buckets.filter((b) => !isFlowBucket(b.bucketId));
+  const lines = [];
+  lines.push(isEn ? "[Antigravity Family Quota Status]" : "【Antigravity 家庭共享配额速报】");
+  if (visibleBuckets.length === 0) {
+    lines.push(isEn ? "• Quota buckets: No active bucket telemetry yet" : "• 配额池：暂无可用配额采样");
+  } else {
+    for (const bucket of visibleBuckets) {
+      const remainPct = Math.max(0, Math.min(100, Math.round(bucket.remainingPpm / 1e4)));
+      const tier = classifyQuotaAlertTier({
+        officialRemainingPpm: bucket.remainingPpm,
+        hardLocked: bucket.remainingPpm === 0
+      });
+      const tierLabel = isEn ? tier.labelEn : tier.labelZh;
+      const bucketLabel = formatBucketTitle(bucket.bucketId, locale, "short");
+      const resetDisplay = formatDualResetTime(bucket.resetAtMs, nowMs, locale, opts?.timeZone);
+      lines.push(isEn ? `• ${bucketLabel}: ${remainPct}% left [${tierLabel}] · ${resetDisplay.combined}` : `• ${bucketLabel}：剩余 ${remainPct}% [${tierLabel}] · ${resetDisplay.combined}`);
+    }
+  }
+  if (snapshot.bindingBucketId) {
+    const bottleneckName = formatBucketTitle(snapshot.bindingBucketId, locale, "short");
+    lines.push(isEn ? `• Current bottleneck: ${bottleneckName}` : `• 当前瓶颈池：${bottleneckName}`);
+  }
+  if (snapshot.geminiFallbackHint?.recommended) {
+    lines.push(isEn ? `• Tip: ${snapshot.geminiFallbackHint.reasonEn}` : `• 建议：${snapshot.geminiFallbackHint.reasonZh}`);
+  }
+  const activePeerHeavy = (snapshot.peerActiveLeases ?? []).filter((lease) => !lease.isOwnOtherDevice && lease.expiresAtMs > nowMs && (lease.workloadKind === "heavy_swarm" || lease.workloadKind === "heavy_goal")).length;
+  const queuedSlots = (snapshot.slotQueue ?? []).filter((slot) => slot.reservedUntilMs > nowMs && slot.status !== "released").length;
+  const readinessText = activePeerHeavy === 0 ? isEn ? "Clear for heavy tasks (0 active heavy peer tasks)" : "空闲可跑重任务（当前 0 个同组重任务）" : isEn ? `Busy (${activePeerHeavy} active heavy peer task(s); stagger recommended)` : `并发繁忙（当前 ${activePeerHeavy} 个同组重任务运行中，建议错峰）`;
+  lines.push(isEn ? `• Concurrency: ${readinessText}${queuedSlots > 0 ? ` · ${queuedSlots} queued` : ""}` : `• 并发状态：${readinessText}${queuedSlots > 0 ? ` · ${queuedSlots} 个错峰预约` : ""}`);
+  if (snapshot.promptCreditsUnexpectedDrop) {
+    lines.push(isEn ? "• Alert: Unexpected Prompt Credits drop detected — Zero-Credit-Burn lock active." : "• 警报：检测到 Prompt Credits 异常扣减，已触发零点锁定保护。");
+  }
+  return lines.join("\n");
+}
+__name(formatZeroPiiStatusCard, "formatZeroPiiStatusCard");
+
+// ../core/dist/conversation-archive.js
+import fs13 from "node:fs";
+import os7 from "node:os";
+import path12 from "node:path";
+var DEFAULT_CONVERSATIONS_WARN_BYTES = 2 * 1024 * 1024 * 1024;
+var DEFAULT_STALE_CONVERSATION_DAYS = 30;
+var DAY_MS2 = 864e5;
+function measureDirRecursive(dirPath, depth = 0, budget = { files: 0, maxFiles: 4e3 }) {
+  if (depth > 6 || budget.files >= budget.maxFiles) {
+    return { bytes: 0, newestMtimeMs: 0 };
+  }
+  let entries;
+  try {
+    entries = fs13.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return { bytes: 0, newestMtimeMs: 0 };
+  }
+  let bytes = 0;
+  let newestMtimeMs = 0;
+  for (const ent of entries) {
+    if (budget.files >= budget.maxFiles)
+      break;
+    const full = path12.join(dirPath, ent.name);
+    if (ent.isFile()) {
+      budget.files += 1;
+      try {
+        const st = fs13.statSync(full);
+        bytes += st.size;
+        if (st.mtimeMs > newestMtimeMs) {
+          newestMtimeMs = st.mtimeMs;
+        }
+      } catch {
+      }
+    } else if (ent.isDirectory()) {
+      const sub = measureDirRecursive(full, depth + 1, budget);
+      bytes += sub.bytes;
+      if (sub.newestMtimeMs > newestMtimeMs) {
+        newestMtimeMs = sub.newestMtimeMs;
+      }
+    }
+  }
+  return { bytes, newestMtimeMs };
+}
+__name(measureDirRecursive, "measureDirRecursive");
+function stripConversationExt(fileName) {
+  const match = fileName.match(/^([A-Za-z0-9._-]{8,128})\.(?:db|pb|sqlite|sqlite3)(?:-wal|-shm)?$/i);
+  return match ? match[1] : null;
+}
+__name(stripConversationExt, "stripConversationExt");
+function scanConversationsDiskUsage(opts) {
+  const home = opts?.userHomeDir ?? os7.homedir();
+  const thresholdBytes = Math.max(1, Math.floor(opts?.thresholdBytes ?? DEFAULT_CONVERSATIONS_WARN_BYTES));
+  const staleDays = Math.max(1, Math.floor(opts?.staleDays ?? DEFAULT_STALE_CONVERSATION_DAYS));
+  const nowMs = opts?.nowMs ?? Date.now();
+  const maxItems = Math.max(1, Math.floor(opts?.maxItems ?? 200));
+  const agyRoot = path12.join(home, ".gemini", "antigravity");
+  const convDir = path12.join(agyRoot, "conversations");
+  const brainDir = path12.join(agyRoot, "brain");
+  const byId = /* @__PURE__ */ new Map();
+  let totalConversationsBytes = 0;
+  let totalBrainBytes = 0;
+  if (fs13.existsSync(convDir)) {
+    try {
+      const entries = fs13.readdirSync(convDir, { withFileTypes: true });
+      for (const ent of entries) {
+        const full = path12.join(convDir, ent.name);
+        if (ent.isFile()) {
+          let st;
+          try {
+            st = fs13.statSync(full);
+          } catch {
+            continue;
+          }
+          totalConversationsBytes += st.size;
+          const convId = stripConversationExt(ent.name);
+          if (!convId)
+            continue;
+          const cur = byId.get(convId) ?? {
+            conversationsBytes: 0,
+            brainBytes: 0,
+            mtimeMs: 0
+          };
+          cur.conversationsBytes += st.size;
+          cur.mtimeMs = Math.max(cur.mtimeMs, Math.round(st.mtimeMs));
+          byId.set(convId, cur);
+        }
+      }
+    } catch {
+    }
+  }
+  if (fs13.existsSync(brainDir)) {
+    try {
+      const entries = fs13.readdirSync(brainDir, { withFileTypes: true });
+      for (const ent of entries) {
+        if (!ent.isDirectory())
+          continue;
+        const full = path12.join(brainDir, ent.name);
+        let dirMtimeMs = 0;
+        try {
+          dirMtimeMs = Math.round(fs13.statSync(full).mtimeMs);
+        } catch {
+          continue;
+        }
+        const stats = measureDirRecursive(full);
+        totalBrainBytes += stats.bytes;
+        const cur = byId.get(ent.name) ?? {
+          conversationsBytes: 0,
+          brainBytes: 0,
+          mtimeMs: 0
+        };
+        cur.brainBytes += stats.bytes;
+        cur.mtimeMs = Math.max(cur.mtimeMs, dirMtimeMs, Math.round(stats.newestMtimeMs));
+        byId.set(ent.name, cur);
+      }
+    } catch {
+    }
+  }
+  const allItems = [];
+  let staleCount = 0;
+  let staleTotalBytes = 0;
+  for (const [conversationId, entry] of byId.entries()) {
+    const totalBytes2 = entry.conversationsBytes + entry.brainBytes;
+    const ageDays = entry.mtimeMs > 0 ? Math.max(0, (nowMs - entry.mtimeMs) / DAY_MS2) : 0;
+    const isOlderThanStaleDays = ageDays >= staleDays;
+    if (isOlderThanStaleDays) {
+      staleCount += 1;
+      staleTotalBytes += totalBytes2;
+    }
+    allItems.push({
+      conversationId,
+      conversationsBytes: entry.conversationsBytes,
+      brainBytes: entry.brainBytes,
+      totalBytes: totalBytes2,
+      mtimeMs: entry.mtimeMs,
+      ageDays: Math.round(ageDays * 10) / 10,
+      isOlderThanStaleDays
+    });
+  }
+  allItems.sort((a, b) => b.totalBytes - a.totalBytes || a.mtimeMs - b.mtimeMs);
+  const totalBytes = totalConversationsBytes + totalBrainBytes;
+  return {
+    totalBytes,
+    conversationsBytes: totalConversationsBytes,
+    brainBytes: totalBrainBytes,
+    thresholdBytes,
+    exceedsThreshold: totalBytes >= thresholdBytes,
+    staleDays,
+    totalConversationsCount: allItems.length,
+    staleCount,
+    staleTotalBytes,
+    conversations: allItems.slice(0, maxItems)
+  };
+}
+__name(scanConversationsDiskUsage, "scanConversationsDiskUsage");
+function extractExistingAnnotations(raw) {
+  const annotationsRaw = raw?.conversation?.annotations ?? raw?.annotations ?? {};
+  const annotationsObj = annotationsRaw && typeof annotationsRaw === "object" ? { ...annotationsRaw } : {};
+  const rawTags = Array.isArray(annotationsObj.tags) ? annotationsObj.tags : [];
+  const tags = rawTags.filter((t2) => typeof t2 === "string" && t2.trim().length > 0).map((t2) => t2.trim());
+  return { annotationsObj, tags };
+}
+__name(extractExistingAnnotations, "extractExistingAnnotations");
+function mergeTagsPreservingOrder(existing, additions) {
+  const seen = /* @__PURE__ */ new Set();
+  const merged = [];
+  for (const tag of [...existing, ...additions]) {
+    const cleaned = tag.trim();
+    if (!cleaned || seen.has(cleaned))
+      continue;
+    seen.add(cleaned);
+    merged.push(cleaned);
+  }
+  return merged;
+}
+__name(mergeTagsPreservingOrder, "mergeTagsPreservingOrder");
+async function archiveOldConversationsSafely(params) {
+  const dryRun = params.dryRun === true;
+  const archive = params.archive !== false;
+  const addTags = params.addTags && params.addTags.length > 0 ? params.addTags : ["archived-by-agy-family-control"];
+  const items = [];
+  let archivedCount = 0;
+  let failedCount = 0;
+  for (const rawId of params.conversationIds) {
+    const conversationId = rawId.trim();
+    if (!conversationId)
+      continue;
+    try {
+      const fetched = await callConnectJsonRpc({
+        conn: params.conn,
+        servicePath: "/exa.language_server_pb.ConversationService/GetConversation",
+        csrfHeaderName: "x-codeium-csrf-token",
+        body: { conversationId },
+        fetchImpl: params.lsOptions?.fetchImpl,
+        timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 1500
+      });
+      const { annotationsObj, tags: existingTags } = extractExistingAnnotations(fetched);
+      const mergedTags = mergeTagsPreservingOrder(existingTags, addTags);
+      if (!dryRun) {
+        await callConnectJsonRpc({
+          conn: params.conn,
+          servicePath: "/exa.language_server_pb.ConversationService/UpdateConversation",
+          csrfHeaderName: "x-codeium-csrf-token",
+          body: {
+            conversationId,
+            archived: archive,
+            annotations: {
+              ...annotationsObj,
+              tags: mergedTags
+            }
+          },
+          fetchImpl: params.lsOptions?.fetchImpl,
+          timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 1500
+        });
+      }
+      if (archive) {
+        archivedCount += 1;
+      }
+      items.push({
+        conversationId,
+        ok: true,
+        archived: archive,
+        existingTags,
+        mergedTags
+      });
+    } catch (err) {
+      failedCount += 1;
+      items.push({
+        conversationId,
+        ok: false,
+        archived: false,
+        existingTags: [],
+        mergedTags: [],
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+  return {
+    dryRun,
+    processedCount: items.length,
+    archivedCount,
+    failedCount,
+    items
+  };
+}
+__name(archiveOldConversationsSafely, "archiveOldConversationsSafely");
+
+// ../core/dist/error-i18n.js
+var ERROR_CODE_DICTIONARY = Object.freeze({
+  device_account_mismatch: {
+    category: "auth",
+    zh: {
+      title: "当前登录账号与家庭设备绑定不一致",
+      detail: "本地检测到的 Antigravity 登录账号尚未归属到该家庭组。",
+      recoveryHint: "如正在使用个人账号，已自动静默隔离；若需切回家庭账号，请切换登录后等待同步恢复。"
+    },
+    en: {
+      title: "Signed-in account does not match enrolled family device",
+      detail: "The active local Antigravity account is not bound to this family group.",
+      recoveryHint: "Personal accounts stay isolated automatically; switch back to your family account to resume sync."
+    }
+  },
+  clock_skew: {
+    category: "auth",
+    zh: {
+      title: "本机时间与云端中心偏差过大",
+      detail: "签名时间戳超出允许窗口，已自动尝试对齐服务端时钟。",
+      recoveryHint: "若持续报错，请检查 Windows 系统自动同步时间设置。"
+    },
+    en: {
+      title: "Local system clock skew exceeds tolerance",
+      detail: "Request signature timestamp drifted beyond the allowed window; automatic clock offset calibration has been triggered.",
+      recoveryHint: "If this persists, enable automatic time sync in Windows Date & Time settings."
+    }
+  },
+  pin_locked: {
+    category: "security",
+    zh: {
+      title: "管理 PIN 已临时锁定",
+      detail: "连续验证失败次数过多，系统已触发冷却保护。",
+      recoveryHint: "请等待冷却倒计时结束后再重试，或联系家庭组管理员协助。"
+    },
+    en: {
+      title: "Admin PIN temporarily locked",
+      detail: "Too many failed PIN verification attempts triggered cooldown protection.",
+      recoveryHint: "Wait for the cooldown window to expire before retrying."
+    }
+  },
+  seat_claim_required: {
+    category: "auth",
+    zh: {
+      title: "需要确认家庭成员席位绑定",
+      detail: "当前设备已入组，但尚未与具体成员席位完成配对。",
+      recoveryHint: "请在仪表盘或入组向导中完成席位认领。"
+    },
+    en: {
+      title: "Family seat claim required",
+      detail: "This device is enrolled but not yet paired with a member seat.",
+      recoveryHint: "Complete seat claim in the Family Dashboard or enrollment wizard."
+    }
+  },
+  rate_limited: {
+    category: "network",
+    zh: {
+      title: "请求频率过高，已触发限流",
+      detail: "短时间内向云端发送了过多请求。",
+      recoveryHint: "请稍候片刻再重试，后台同步会自动退避恢复。"
+    },
+    en: {
+      title: "Rate limit exceeded",
+      detail: "Too many requests were sent within a short window.",
+      recoveryHint: "Wait briefly and retry; background sync backs off automatically."
+    }
+  },
+  enrollment_code_invalid: {
+    category: "auth",
+    zh: {
+      title: "入组邀请码无效",
+      detail: "邀请码可能输入有误、已被撤销或已使用。",
+      recoveryHint: "请向家庭组管理员重新获取最新入组包或邀请码。"
+    },
+    en: {
+      title: "Invalid enrollment code",
+      detail: "The enrollment code may be mistyped, revoked, or already consumed.",
+      recoveryHint: "Request a fresh join package or enrollment code from the family admin."
+    }
+  },
+  enrollment_code_expired: {
+    category: "auth",
+    zh: {
+      title: "入组邀请码已过期",
+      detail: "一次性入组码已超过有效期。",
+      recoveryHint: "请管理员在家庭仪表盘重新生成邀请码。"
+    },
+    en: {
+      title: "Enrollment code expired",
+      detail: "The one-time enrollment code has passed its expiration time.",
+      recoveryHint: "Ask the family admin to issue a new enrollment code in the dashboard."
+    }
+  },
+  family_seat_limit_reached: {
+    category: "governance",
+    zh: {
+      title: "家庭组成员席位已满",
+      detail: "当前家庭组已达到席位上限。",
+      recoveryHint: "如需更换成员，请先由管理员停用或移除闲置席位（留意 12 个月冷却期）。"
+    },
+    en: {
+      title: "Family seat limit reached",
+      detail: "This family group has reached its maximum seat capacity.",
+      recoveryHint: "Ask the admin to free an unused seat first (mind the 12-month Google Play cooldown)."
+    }
+  },
+  last_admin_protected: {
+    category: "governance",
+    zh: {
+      title: "无法移除最后一位管理员",
+      detail: "家庭组必须至少保留一名管理员以维持治理与应急恢复能力。",
+      recoveryHint: "请先指定另一位成员为管理员后再执行此操作。"
+    },
+    en: {
+      title: "Cannot demote or remove the last admin",
+      detail: "At least one admin must remain in the family group for governance and recovery.",
+      recoveryHint: "Promote another member to admin before making this change."
+    }
+  },
+  grant_not_pending: {
+    category: "governance",
+    zh: {
+      title: "超额申请已结束",
+      detail: "该申请已被批准、拒绝、撤回或过期。",
+      recoveryHint: "请刷新申请列表查看最新结果。"
+    },
+    en: {
+      title: "Override grant is no longer pending",
+      detail: "This request has already been approved, rejected, withdrawn, or expired.",
+      recoveryHint: "Refresh the grants list to view the latest status."
+    }
+  },
+  grant_duplicate_pending: {
+    category: "governance",
+    zh: {
+      title: "已有待审批的同类申请",
+      detail: "当前配额池已存在尚未结束的超额申请。",
+      recoveryHint: "请等待同组投票结果，或先撤回原申请后再提交。"
+    },
+    en: {
+      title: "Duplicate pending override request",
+      detail: "You already have an active pending request for this quota bucket.",
+      recoveryHint: "Wait for peer votes or withdraw the existing request first."
+    }
+  },
+  grant_expired: {
+    category: "governance",
+    zh: {
+      title: "超额申请已过期",
+      detail: "该申请在有效投票窗口内未凑齐所需票数。",
+      recoveryHint: "如仍需加量，请重新发起申请并在家庭群内提醒投票。"
+    },
+    en: {
+      title: "Override request expired",
+      detail: "The request did not reach quorum before its expiration window.",
+      recoveryHint: "Submit a new request if additional quota is still needed."
+    }
+  },
+  grant_not_found: {
+    category: "governance",
+    zh: {
+      title: "未找到对应超额申请",
+      detail: "申请编号不存在或不属于当前家庭组。",
+      recoveryHint: "请刷新列表后重试。"
+    },
+    en: {
+      title: "Override request not found",
+      detail: "The requested grant ID does not exist in this family group.",
+      recoveryHint: "Refresh the list and try again."
+    }
+  },
+  grant_already_voted: {
+    category: "governance",
+    zh: {
+      title: "您已投过票",
+      detail: "每位成员对同一条超额申请只能投票一次。",
+      recoveryHint: "无需重复操作，等待其他成员完成表决即可。"
+    },
+    en: {
+      title: "Already voted on this request",
+      detail: "Each member can cast only one vote per override grant.",
+      recoveryHint: "No further action needed; wait for remaining votes."
+    }
+  },
+  grant_withdraw_forbidden: {
+    category: "governance",
+    zh: {
+      title: "无权撤回此申请",
+      detail: "仅申请发起人本人可撤回待审批的超额申请。",
+      recoveryHint: "如需拒绝他人申请，请使用投票拒绝按钮。"
+    },
+    en: {
+      title: "Not allowed to withdraw this grant",
+      detail: "Only the original requester can withdraw a pending override grant.",
+      recoveryHint: "Use the reject vote action instead if reviewing another member's request."
+    }
+  },
+  chat_room_forbidden: {
+    category: "security",
+    zh: {
+      title: "无权访问该端到端加密聊天室",
+      detail: "当前账号不在该房间成员名单中。",
+      recoveryHint: "请联系房间发起人确认成员权限。"
+    },
+    en: {
+      title: "Access denied to E2EE chat room",
+      detail: "Your account is not a member of this encrypted room.",
+      recoveryHint: "Ask the room creator to verify room membership."
+    }
+  },
+  chat_room_full: {
+    category: "governance",
+    zh: {
+      title: "聊天室人数已达上限",
+      detail: "该房间已达到允许的最大成员数量。",
+      recoveryHint: "请使用家庭全员频道或创建新的协作房间。"
+    },
+    en: {
+      title: "Chat room is full",
+      detail: "This chat room has reached its maximum participant limit.",
+      recoveryHint: "Use the family channel or create a separate room."
+    }
+  },
+  chat_message_too_long: {
+    category: "local",
+    zh: {
+      title: "消息长度超出 1,000 字上限",
+      detail: "为确保端到端加密负载精简，单条聊天消息上限为 1,000 字符。",
+      recoveryHint: "请精简内容或拆分为两条消息发送。"
+    },
+    en: {
+      title: "Message exceeds 1,000-character limit",
+      detail: "E2EE chat messages are capped at 1,000 characters per message.",
+      recoveryHint: "Shorten the message or split it into two messages."
+    }
+  },
+  webhook_ssrf_blocked: {
+    category: "security",
+    zh: {
+      title: "通知地址被安全策略拦截",
+      detail: "禁止指向内网地址、回环地址或非 HTTPS 目标以防 SSRF 风险。",
+      recoveryHint: "请填写有效的公网 HTTPS Webhook 或 Telegram Bot API 地址。"
+    },
+    en: {
+      title: "Webhook URL blocked by SSRF policy",
+      detail: "Private, loopback, or non-HTTPS webhook targets are blocked for security.",
+      recoveryHint: "Provide a valid public HTTPS webhook or Telegram Bot API endpoint."
+    }
+  },
+  policy_allocation_exceeded: {
+    category: "quota",
+    zh: {
+      title: "成员配额比例总和超过 100%",
+      detail: "所有活跃成员的基础配额份额合计不能超过共享池总量。",
+      recoveryHint: "请调低部分成员比例后再保存策略。"
+    },
+    en: {
+      title: "Total member allocation exceeds 100%",
+      detail: "The sum of active member base quota shares cannot exceed 100%.",
+      recoveryHint: "Reduce one or more member shares before saving."
+    }
+  },
+  policy_burst_invalid: {
+    category: "quota",
+    zh: {
+      title: "弹性借用上限配置无效",
+      detail: "弹性超额系数或保留池门槛超出安全范围。",
+      recoveryHint: "请检查弹性借用比例与冻结阈值后重新保存。"
+    },
+    en: {
+      title: "Invalid elastic burst policy",
+      detail: "Burst allowance or elastic freeze floor values are out of valid bounds.",
+      recoveryHint: "Review burst and freeze floor limits and save again."
+    }
+  },
+  nonce_replayed: {
+    category: "security",
+    zh: {
+      title: "检测到重复请求凭证",
+      detail: "云端拒绝了重复的防重放 Nonce。",
+      recoveryHint: "请重新发起操作；如频繁出现，请检查是否存在多个重复后台实例。"
+    },
+    en: {
+      title: "Duplicate request nonce rejected",
+      detail: "The server rejected a replayed anti-replay nonce.",
+      recoveryHint: "Retry the action; if frequent, check for duplicate background instances."
+    }
+  },
+  invalid_signature: {
+    category: "security",
+    zh: {
+      title: "设备签名验证失败",
+      detail: "本地 Ed25519 密钥与云端登记的设备公钥不匹配。",
+      recoveryHint: "若曾重装系统或清空密钥库，请重新执行入组流程。"
+    },
+    en: {
+      title: "Device signature verification failed",
+      detail: "Local Ed25519 key does not match the public key registered on the Hub.",
+      recoveryHint: "If your vault was reset or migrated, re-enroll this device."
+    }
+  },
+  device_revoked: {
+    category: "auth",
+    zh: {
+      title: "当前设备已被家庭组吊销",
+      detail: "管理员已撤销此设备的同步权限。",
+      recoveryHint: "如需继续使用，请先清理本地绑定并向管理员申请重新入组。"
+    },
+    en: {
+      title: "Device has been revoked",
+      detail: "A family admin revoked this device's sync credentials.",
+      recoveryHint: "Clear local enrollment and request a new join package if needed."
+    }
+  },
+  slot_queue_conflict: {
+    category: "quota",
+    zh: {
+      title: "错峰时段与现有预约冲突",
+      detail: "该配额池在所选时段已有其他重任务预约。",
+      recoveryHint: "请选择稍后时段或先发起礼貌提醒请求。"
+    },
+    en: {
+      title: "Slot reservation conflicts with an existing booking",
+      detail: "Another heavy workload slot is already reserved for this bucket and window.",
+      recoveryHint: "Pick a later window or send a grace notice first."
+    }
+  },
+  lease_ownership_conflict: {
+    category: "security",
+    zh: {
+      title: "无权操作其他设备的并发租约",
+      detail: "该重任务租约由家庭组其他设备持有，不可跨设备强行修改或释放。",
+      recoveryHint: "如需接力使用，请通过排麦队列发送礼貌宽限提醒。"
+    },
+    en: {
+      title: "Lease belongs to another device",
+      detail: "This active heavy workload lease is owned by another device and cannot be modified or released remotely.",
+      recoveryHint: "Use the Slot Queue grace-period request to coordinate handover."
+    }
+  },
+  slot_queue_not_found: {
+    category: "quota",
+    zh: {
+      title: "未找到错峰预约记录",
+      detail: "该预约可能已到期或已释放。",
+      recoveryHint: "请刷新队列状态。"
+    },
+    en: {
+      title: "Slot queue entry not found",
+      detail: "The reservation may have already expired or been released.",
+      recoveryHint: "Refresh the slot queue list."
+    }
+  },
+  prompt_credits_drop: {
+    category: "quota",
+    zh: {
+      title: "检测到 Prompt Credits 异常扣减",
+      detail: "免费配额可能已耗尽并触发付费积分消耗，零点锁定保护已启动。",
+      recoveryHint: "请暂停高耗任务，核对 Google AI 账单超额开关，待配额窗口重置后再继续。"
+    },
+    en: {
+      title: "Unexpected Prompt Credits drop detected",
+      detail: "Quota may have spilled into paid Prompt Credits; Zero-Credit-Burn lock is now active.",
+      recoveryHint: "Pause heavy tasks, verify Google AI overage settings, and wait for the quota window to reset."
+    }
+  },
+  ls_offline: {
+    category: "local",
+    zh: {
+      title: "未检测到运行中的本地 Antigravity 服务",
+      detail: "Language Server 尚未启动或处于重启中，当前无法读取实时配额。",
+      recoveryHint: "请先打开 Antigravity IDE/CLI，稍候数秒后点击刷新。"
+    },
+    en: {
+      title: "Local Antigravity Language Server offline",
+      detail: "The local Language Server is not running or is still starting up.",
+      recoveryHint: "Open Antigravity IDE/CLI and refresh after a few seconds."
+    }
+  },
+  ls_schema_drift: {
+    category: "local",
+    zh: {
+      title: "检测到新版 Antigravity 协议字段变化",
+      detail: "本地 Protobuf 元数据中出现未识别的字段编号，可能影响精确费用校准。",
+      recoveryHint: "基础官方余量仍可正常读取；建议检查是否有新版 agy-family-control 更新。"
+    },
+    en: {
+      title: "Antigravity metadata schema drift detected",
+      detail: "Unknown Protobuf wire tags were observed in local metadata, which may affect precision calibration.",
+      recoveryHint: "Official quota remaining still works; check for an agy-family-control update."
+    }
+  },
+  config_corrupted: {
+    category: "local",
+    zh: {
+      title: "本地配置文件损坏，已自动备份并抢救",
+      detail: "原 config.json 存在格式错误，已保留备份至 config.json.bak。",
+      recoveryHint: "请打开插件设置检查家庭组配置与偏好选项是否完整。"
+    },
+    en: {
+      title: "Local config corrupted; backed up and salvaged",
+      detail: "The previous config.json failed validation and was preserved as config.json.bak.",
+      recoveryHint: "Open settings to verify your family binding and preferences."
+    }
+  },
+  vault_unavailable: {
+    category: "local",
+    zh: {
+      title: "Windows DPAPI 密钥库暂不可用",
+      detail: "无法解密本地设备密钥或家庭组端到端密钥。",
+      recoveryHint: "请确认以同一 Windows 用户身份运行，且未被安全软件拦截 PowerShell DPAPI 调用。"
+    },
+    en: {
+      title: "Windows DPAPI vault unavailable",
+      detail: "Unable to decrypt local device or family E2EE keys via Windows DPAPI.",
+      recoveryHint: "Verify you are running under the same Windows user account and security tools are not blocking DPAPI."
+    }
+  },
+  network_unreachable: {
+    category: "network",
+    zh: {
+      title: "无法连接家庭组云端中心",
+      detail: "网络请求超时或连接中断，当前继续使用本地护栏兜底保护。",
+      recoveryHint: "请检查网络连接或系统代理设置；网络恢复后本地队列会自动补传。"
+    },
+    en: {
+      title: "Family Hub unreachable",
+      detail: "Network connection failed or timed out; local quota guardrails remain active.",
+      recoveryHint: "Check your internet connection or proxy settings; queued metrics will sync once back online."
+    }
+  },
+  proxy_failed: {
+    category: "network",
+    zh: {
+      title: "代理连接失败",
+      detail: "通过当前 HTTP/HTTPS 代理访问云端中心失败。",
+      recoveryHint: "请核对插件代理地址或系统代理端口，确认代理客户端正常运行。"
+    },
+    en: {
+      title: "Outbound proxy connection failed",
+      detail: "Connecting to the Family Hub through the configured HTTP/HTTPS proxy failed.",
+      recoveryHint: "Verify your proxy URL or local proxy client status."
+    }
+  },
+  http_400: {
+    category: "local",
+    zh: {
+      title: "请求参数格式有误 (HTTP 400)",
+      detail: "云端拒绝了本次请求的参数格式，可能存在版本不匹配。",
+      recoveryHint: "请确认插件与云端 Hub 均已升级至兼容版本。"
+    },
+    en: {
+      title: "Invalid request payload (HTTP 400)",
+      detail: "The server rejected the payload format, possibly due to a version mismatch.",
+      recoveryHint: "Ensure both client plugin and Family Hub are on compatible versions."
+    }
+  },
+  http_401: {
+    category: "auth",
+    zh: {
+      title: "身份或签名认证失败 (HTTP 401)",
+      detail: "当前设备凭证无效、已过期或系统时间偏差过大。",
+      recoveryHint: "请先运行健康体检核对系统时钟与设备绑定状态。"
+    },
+    en: {
+      title: "Authentication failed (HTTP 401)",
+      detail: "Device credentials or signature were rejected, or local clock drifted.",
+      recoveryHint: "Run Health Doctor to verify clock offset and device enrollment."
+    }
+  },
+  http_403: {
+    category: "security",
+    zh: {
+      title: "权限不足或访问受限 (HTTP 403)",
+      detail: "当前账号或设备无权执行此操作。",
+      recoveryHint: "请确认成员角色权限或设备未被管理员停用。"
+    },
+    en: {
+      title: "Access forbidden (HTTP 403)",
+      detail: "This account or device does not have permission for the requested action.",
+      recoveryHint: "Verify your member role or device status with the family admin."
+    }
+  },
+  http_404: {
+    category: "network",
+    zh: {
+      title: "云端接口或资源不存在 (HTTP 404)",
+      detail: "所请求的云端接口地址未找到，可能服务端尚未升级。",
+      recoveryHint: "请检查 Hub 地址配置，并确认云端 Worker 已部署最新版本。"
+    },
+    en: {
+      title: "Endpoint or resource not found (HTTP 404)",
+      detail: "The requested Hub endpoint was not found; the server may need an upgrade.",
+      recoveryHint: "Verify your Hub URL and confirm the Worker is deployed with the latest version."
+    }
+  },
+  http_409: {
+    category: "governance",
+    zh: {
+      title: "操作状态冲突 (HTTP 409)",
+      detail: "该资源状态已被其他操作更新。",
+      recoveryHint: "请刷新页面后重新尝试。"
+    },
+    en: {
+      title: "State conflict (HTTP 409)",
+      detail: "The target resource was modified concurrently.",
+      recoveryHint: "Refresh and retry your action."
+    }
+  },
+  http_413: {
+    category: "network",
+    zh: {
+      title: "单次上传数据包超限 (HTTP 413)",
+      detail: "请求体超过了安全字节上限。",
+      recoveryHint: "系统已启用自动分片续传，稍后将自动拆包完成同步。"
+    },
+    en: {
+      title: "Payload too large (HTTP 413)",
+      detail: "The request body exceeded the maximum allowed size.",
+      recoveryHint: "Automatic chunked sync will split and drain pending events on the next cycle."
+    }
+  },
+  http_429: {
+    category: "network",
+    zh: {
+      title: "云端限流保护 (HTTP 429)",
+      detail: "请求过于频繁，云端已暂时限速。",
+      recoveryHint: "无需手动操作，后台同步会在冷却后自动重试。"
+    },
+    en: {
+      title: "Too many requests (HTTP 429)",
+      detail: "The Hub rate limiter temporarily throttled requests.",
+      recoveryHint: "Background sync will retry automatically after backoff."
+    }
+  },
+  http_500: {
+    category: "network",
+    zh: {
+      title: "云端服务内部错误 (HTTP 500)",
+      detail: "家庭组云端中心处理请求时发生异常。",
+      recoveryHint: "本地配额护栏不受影响；请稍后重试或查看云端 Worker 日志。"
+    },
+    en: {
+      title: "Family Hub internal error (HTTP 500)",
+      detail: "The Family Hub encountered an internal error while handling the request.",
+      recoveryHint: "Local guardrails remain active; retry shortly or inspect Worker logs."
+    }
+  },
+  http_502: {
+    category: "network",
+    zh: {
+      title: "云端网关暂不可用 (HTTP 502)",
+      detail: "上游网络或代理链路返回了无效网关响应。",
+      recoveryHint: "请检查网络/代理并稍后重试。"
+    },
+    en: {
+      title: "Bad gateway (HTTP 502)",
+      detail: "An upstream proxy or edge gateway returned an invalid response.",
+      recoveryHint: "Check your network or proxy and retry shortly."
+    }
+  },
+  http_503: {
+    category: "network",
+    zh: {
+      title: "云端服务暂时维护中 (HTTP 503)",
+      detail: "家庭组中心暂时过载或正在部署更新。",
+      recoveryHint: "本地护栏仍正常工作，稍后将自动恢复同步。"
+    },
+    en: {
+      title: "Service temporarily unavailable (HTTP 503)",
+      detail: "The Family Hub is temporarily overloaded or deploying an update.",
+      recoveryHint: "Local protection continues; sync will recover automatically."
+    }
+  },
+  http_504: {
+    category: "network",
+    zh: {
+      title: "云端请求超时 (HTTP 504)",
+      detail: "等待云端中心响应超时。",
+      recoveryHint: "请检查网络延迟或代理节点状态后重试。"
+    },
+    en: {
+      title: "Gateway timeout (HTTP 504)",
+      detail: "Timed out waiting for a response from the Family Hub.",
+      recoveryHint: "Check network latency or switch proxy node, then retry."
+    }
+  }
+});
+var LIST_KNOWN_ERROR_CODES = Object.freeze(Object.keys(ERROR_CODE_DICTIONARY));
+function normalizeErrorCodeInput(raw) {
+  const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!trimmed)
+    return "unknown";
+  const httpMatch = trimmed.match(/^http[\s_-]?(\d{3})$/);
+  if (httpMatch) {
+    return `http_${httpMatch[1]}`;
+  }
+  return trimmed.replace(/[\s-]+/g, "_");
+}
+__name(normalizeErrorCodeInput, "normalizeErrorCodeInput");
+function localizeErrorCode(code, locale = "zh-CN") {
+  const normalized = normalizeErrorCodeInput(code);
+  const spec = ERROR_CODE_DICTIONARY[normalized];
+  const isEn = locale === "en";
+  if (spec) {
+    const copy = isEn ? spec.en : spec.zh;
+    return {
+      code: normalized,
+      category: spec.category,
+      title: copy.title,
+      detail: copy.detail,
+      recoveryHint: copy.recoveryHint
+    };
+  }
+  return {
+    code: normalized,
+    category: "unknown",
+    title: isEn ? `Unexpected error (${normalized})` : `未知错误（${normalized}）`,
+    detail: isEn ? "An unclassified error occurred during family quota synchronization or local checks." : "家庭配额同步或本地检测过程中发生未分类错误。",
+    recoveryHint: isEn ? "Run Health Doctor and check your network and Antigravity status." : "请运行健康体检并检查网络连接与 Antigravity 运行状态。"
+  };
+}
+__name(localizeErrorCode, "localizeErrorCode");
+
+// ../core/dist/diagnostics.js
+import fs14 from "node:fs";
+import path13 from "node:path";
+function parseNodeSemver(raw) {
+  const m2 = raw.trim().replace(/^v/i, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!m2)
+    return null;
+  return {
+    major: Number.parseInt(m2[1], 10),
+    minor: Number.parseInt(m2[2], 10),
+    patch: Number.parseInt(m2[3], 10)
+  };
+}
+__name(parseNodeSemver, "parseNodeSemver");
+function isPidAlive2(pid) {
+  if (!Number.isInteger(pid) || pid <= 0)
+    return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+__name(isPidAlive2, "isPidAlive");
+function safeReadJsonFile(filePath) {
+  if (!fs14.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    return JSON.parse(fs14.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+__name(safeReadJsonFile, "safeReadJsonFile");
+async function runHealthDoctor(opts) {
+  const nowMs = opts.nowMs ?? Date.now();
+  const isEn = opts.locale === "en";
+  const env = opts.env ?? process.env;
+  const fetchFn = opts.fetchImpl ?? globalThis.fetch;
+  const checks = [];
+  const rawNodeVer = opts.nodeVersionOverride ?? process.versions.node;
+  const parsedNode = parseNodeSemver(rawNodeVer);
+  const nodeOk = parsedNode !== null && (parsedNode.major > 22 || parsedNode.major === 22 && parsedNode.minor >= 5);
+  checks.push({
+    id: "node_version",
+    status: nodeOk ? "ok" : "error",
+    summary: isEn ? nodeOk ? `Node.js ${rawNodeVer} supported` : `Node.js ${rawNodeVer} is below required 22.5.0` : nodeOk ? `Node.js ${rawNodeVer} 满足要求` : `Node.js ${rawNodeVer} 低于最低要求 22.5.0`,
+    detail: isEn ? "Built-in node:sqlite and WebCrypto require Node.js >= 22.5.0." : "内置 node:sqlite 与 WebCrypto 需要 Node.js >= 22.5.0。",
+    metrics: {
+      nodeMajor: parsedNode?.major ?? 0,
+      nodeMinor: parsedNode?.minor ?? 0,
+      meetsMinimum: nodeOk
+    }
+  });
+  const configPath = path13.join(opts.pluginDataDir, "config.json");
+  const configBakPath = path13.join(opts.pluginDataDir, "config.json.bak");
+  const hasConfig = fs14.existsSync(configPath);
+  const hasConfigBak = fs14.existsSync(configBakPath);
+  let parsedConfig = null;
+  let configInvalid = false;
+  if (hasConfig) {
+    const rawCfg = safeReadJsonFile(configPath);
+    const validated = rawCfg ? LocalConfigSchema.safeParse(rawCfg) : null;
+    if (validated?.success) {
+      parsedConfig = validated.data;
+    } else {
+      configInvalid = true;
+    }
+  }
+  checks.push({
+    id: "config_integrity",
+    status: configInvalid ? "error" : !hasConfig ? "warning" : parsedConfig?.lastConfigSalvageWarning || hasConfigBak ? "warning" : "ok",
+    summary: configInvalid ? isEn ? "config.json failed validation" : "config.json 校验失败" : !hasConfig ? isEn ? "Not enrolled yet (no local config)" : "尚未完成入组配置" : parsedConfig?.lastConfigSalvageWarning ? isEn ? "Config salvaged from corrupted file" : "配置文件曾触发损坏抢救" : isEn ? "Local configuration valid" : "本地配置文件完整有效",
+    detail: isEn ? "Validates local config schema integrity and checks for recovery backups." : "检查本地配置结构完整性以及是否存在自动抢救备份。",
+    metrics: {
+      hasConfig,
+      configValid: parsedConfig !== null,
+      enrolled: Boolean(parsedConfig?.familyId && parsedConfig?.hubApiBaseUrl),
+      hasBackupFile: hasConfigBak,
+      reportingPaused: Boolean(parsedConfig?.reportingPaused)
+    }
+  });
+  const statePath = path13.join(opts.pluginDataDir, "quota-state.json");
+  let snapshot = null;
+  if (fs14.existsSync(statePath)) {
+    const rawState = safeReadJsonFile(statePath);
+    const validatedState = rawState ? QuotaStateSnapshotSchema.safeParse(rawState) : null;
+    if (validatedState?.success) {
+      snapshot = validatedState.data;
+    }
+  }
+  const lsOpts = {
+    env,
+    userHomeDir: opts.userHomeDir,
+    appDataDir: opts.appDataDir,
+    localAppDataDir: opts.localAppDataDir,
+    fetchImpl: fetchFn,
+    healthTimeoutMs: 300
+  };
+  const lsStartMs = Date.now();
+  const lsConn = await discoverLocalLanguageServer(lsOpts);
+  const lsLatencyMs = Math.max(0, Date.now() - lsStartMs);
+  checks.push({
+    id: "ls_connectivity",
+    status: lsConn ? "ok" : "warning",
+    summary: lsConn ? isEn ? `Local Language Server online (${lsLatencyMs}ms)` : `本地 Language Server 在线（${lsLatencyMs}ms）` : isEn ? "Local Language Server offline" : "未检测到运行中的本地 Language Server",
+    detail: isEn ? "Discovers local Antigravity Language Server via loopback health check." : "通过本机回环健康检查探测 Antigravity Language Server 连接状态。",
+    metrics: {
+      online: lsConn !== null,
+      latencyMs: lsLatencyMs,
+      source: lsConn?.source ?? "none",
+      hasLsVersion: Boolean(lsConn?.lsVersion)
+    }
+  });
+  const liveSchema = getGlobalLsSchemaHealth();
+  const effectiveSchema = liveSchema.totalDecoded > 0 || liveSchema.unknownTagCount > 0 || liveSchema.fallbackStreak > 0 ? liveSchema : snapshot?.lsSchemaHealth ?? liveSchema;
+  checks.push({
+    id: "protobuf_schema_health",
+    status: effectiveSchema.status === "drift_detected" ? "error" : effectiveSchema.status === "degraded" ? "warning" : "ok",
+    summary: effectiveSchema.status === "ok" ? isEn ? "Protobuf metadata schema healthy" : "Protobuf 元数据解析正常" : isEn ? `Protobuf schema status: ${effectiveSchema.status}` : `检测到元数据协议偏移：${effectiveSchema.status}`,
+    detail: isEn ? "Monitors unknown wire tags and fallback streaks in local SQLite metadata decoding." : "监测本地 SQLite Protobuf 元数据中的未知字段与连续回退次数。",
+    metrics: {
+      status: effectiveSchema.status,
+      unknownTagCount: effectiveSchema.unknownTagCount,
+      fallbackStreak: effectiveSchema.fallbackStreak,
+      totalDecoded: effectiveSchema.totalDecoded
+    }
+  });
+  const quotaTs = snapshot?.quotaUpdatedAtMs ?? snapshot?.updatedAtMs ?? null;
+  const quotaAgeSec = quotaTs !== null ? Math.max(0, Math.round((nowMs - quotaTs) / 1e3)) : null;
+  const hooksStatus = quotaAgeSec === null ? "warning" : quotaAgeSec <= 900 ? "ok" : "warning";
+  checks.push({
+    id: "hooks_activity",
+    status: hooksStatus,
+    summary: quotaAgeSec === null ? isEn ? "No quota snapshot recorded yet" : "尚未生成本地配额快照" : quotaAgeSec <= 900 ? isEn ? `Quota state fresh (${quotaAgeSec}s ago)` : `配额快照活跃（${quotaAgeSec} 秒前更新）` : isEn ? `Quota state stale (${Math.round(quotaAgeSec / 60)}m ago)` : `配额快照较旧（${Math.round(quotaAgeSec / 60)} 分钟前更新）`,
+    detail: isEn ? "Checks freshness of local quota-state.json written by hooks/sidecar." : "检查本地 hooks 或后台服务写入的配额快照新鲜度。",
+    metrics: {
+      hasSnapshot: snapshot !== null,
+      ageSeconds: quotaAgeSec,
+      bucketCount: snapshot?.buckets.length ?? 0,
+      storageUnverified: Boolean(snapshot?.storageUnverified)
+    }
+  });
+  const sidecarHeartbeatRaw = safeReadJsonFile(path13.join(opts.pluginDataDir, "sidecar-heartbeat.json"));
+  const sidecarStatusRaw = safeReadJsonFile(path13.join(opts.pluginDataDir, "sidecar-status.json"));
+  const hudStatusRaw = safeReadJsonFile(path13.join(opts.pluginDataDir, "hud-status.json"));
+  const primaryPid = typeof sidecarHeartbeatRaw?.pid === "number" ? sidecarHeartbeatRaw.pid : typeof sidecarStatusRaw?.pid === "number" ? sidecarStatusRaw.pid : null;
+  const sidecarPidAlive = primaryPid !== null && isPidAlive2(primaryPid);
+  const sidecarHbMs = typeof sidecarHeartbeatRaw?.heartbeatMs === "number" ? sidecarHeartbeatRaw.heartbeatMs : typeof sidecarHeartbeatRaw?.heartbeatAtMs === "number" ? sidecarHeartbeatRaw.heartbeatAtMs : typeof sidecarHeartbeatRaw?.updatedAtMs === "number" ? sidecarHeartbeatRaw.updatedAtMs : typeof sidecarStatusRaw?.heartbeatMs === "number" ? sidecarStatusRaw.heartbeatMs : typeof sidecarStatusRaw?.heartbeatAtMs === "number" ? sidecarStatusRaw.heartbeatAtMs : typeof sidecarStatusRaw?.updatedAtMs === "number" ? sidecarStatusRaw.updatedAtMs : null;
+  const sidecarHbFresh = sidecarHbMs !== null && nowMs - sidecarHbMs <= 12e4;
+  const sidecarAlive = sidecarPidAlive || sidecarHbFresh;
+  const sidecarSource = sidecarHeartbeatRaw ? "sidecar_heartbeat" : sidecarStatusRaw ? "sidecar_status" : "none";
+  checks.push({
+    id: "sidecar_alive",
+    status: sidecarAlive ? "ok" : "warning",
+    summary: sidecarAlive ? isEn ? "Background sidecar active" : "后台同步守护进程运行中" : isEn ? "Background sidecar not detected" : "未检测到运行中的后台守护进程",
+    detail: isEn ? "Checks sidecar-heartbeat.json (primary) and sidecar-status.json (fallback) in plugin data directory." : "优先检查插件数据目录中的 sidecar-heartbeat.json（并兼容回退 sidecar-status.json）心跳与进程存活状态。",
+    metrics: {
+      alive: sidecarAlive,
+      source: sidecarSource,
+      wsConnected: Boolean(sidecarHeartbeatRaw?.wsConnected ?? sidecarStatusRaw?.wsConnected ?? false),
+      heartbeatAgeSeconds: sidecarHbMs !== null ? Math.max(0, Math.round((nowMs - sidecarHbMs) / 1e3)) : null
+    }
+  });
+  const passiveCdpAttached = Boolean(sidecarHeartbeatRaw?.hudAttached ?? sidecarHeartbeatRaw?.passiveCdpAttached ?? sidecarHeartbeatRaw?.cdpAttached ?? hudStatusRaw?.attached ?? hudStatusRaw?.hudAttached ?? hudStatusRaw?.passiveCdpAttached ?? sidecarStatusRaw?.hudAttached ?? sidecarStatusRaw?.passiveCdpAttached ?? sidecarStatusRaw?.cdpAttached ?? false);
+  const rawActiveTargets = typeof sidecarHeartbeatRaw?.activeTargets === "number" ? sidecarHeartbeatRaw.activeTargets : typeof hudStatusRaw?.activeTargets === "number" ? hudStatusRaw.activeTargets : typeof sidecarStatusRaw?.activeTargets === "number" ? sidecarStatusRaw.activeTargets : passiveCdpAttached ? 1 : 0;
+  const activeTargets = Math.max(0, Math.trunc(rawActiveTargets));
+  checks.push({
+    id: "hud_passive_cdp",
+    status: "ok",
+    summary: passiveCdpAttached ? isEn ? `Optional passive CDP HUD attached (${activeTargets} target${activeTargets === 1 ? "" : "s"})` : `可选被动 CDP 悬浮条已挂载（${activeTargets} 个窗口目标）` : isEn ? "Optional passive CDP HUD not attached (core & MCP UI unaffected)" : "可选被动 CDP 悬浮条未挂载（不影响核心护栏与侧边栏）",
+    detail: isEn ? "Passive CDP HUD is an optional enhancement; official Hooks + MCP App + Web Dashboard always remain primary." : "被动 CDP HUD 仅为可选增强层，官方 Hooks、MCP 面板与网页仪表盘始终作为主控面。",
+    metrics: {
+      optionalEnhancement: true,
+      attached: passiveCdpAttached,
+      activeTargets
+    }
+  });
+  const hubUrl = parsedConfig?.hubApiBaseUrl ?? null;
+  const resolvedProxy = hubUrl ? await resolveOutboundProxyUrl({
+    targetUrl: hubUrl,
+    proxyUrl: parsedConfig?.proxyUrl ?? null,
+    env,
+    detectSystemProxy: true,
+    probeCommonLocalPorts: false
+  }) : null;
+  const proxyActive = Boolean(resolvedProxy || snapshot?.syncHealth?.proxyActive);
+  checks.push({
+    id: "proxy_resolution",
+    status: "ok",
+    summary: proxyActive ? isEn ? "Outbound HTTP/HTTPS proxy active for Hub (LS stays direct)" : "云端同步已启用代理（本地 LS 保持直连）" : isEn ? "Direct connection mode (no proxy configured)" : "直连模式（未启用代理）",
+    detail: isEn ? "External Hub requests respect configured/system proxy while 127.0.0.1 LS RPC always bypasses proxies." : "云端同步遵循显式或系统代理配置，127.0.0.1 本地 LS 通信强制直连。",
+    metrics: {
+      proxyActive,
+      explicitProxyConfigured: Boolean(parsedConfig?.proxyUrl)
+    }
+  });
+  if (opts.checkCloudConnectivity === false || !hubUrl) {
+    checks.push({
+      id: "cloud_connectivity",
+      status: "skipped",
+      summary: isEn ? "Cloud connectivity check skipped" : "已跳过云端连通性探测",
+      detail: isEn ? "Skipped because Hub URL is not configured or cloud check was disabled." : "尚未配置云端中心地址或已禁用联网探测。",
+      metrics: {
+        configured: Boolean(hubUrl)
+      }
+    });
+  } else {
+    const cloudStart = Date.now();
+    let httpStatus = null;
+    let reachable = false;
+    try {
+      const target = `${hubUrl.replace(/\/+$/, "")}/healthz`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3e3);
+      try {
+        const res = await fetchFn(target, {
+          method: "GET",
+          redirect: "error",
+          signal: ctrl.signal
+        });
+        httpStatus = res.status;
+        reachable = res.ok;
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      reachable = false;
+    }
+    const cloudLatencyMs = Math.max(0, Date.now() - cloudStart);
+    checks.push({
+      id: "cloud_connectivity",
+      status: reachable ? "ok" : "error",
+      summary: reachable ? isEn ? `Family Hub reachable (${cloudLatencyMs}ms)` : `家庭云端中心连通正常（${cloudLatencyMs}ms）` : isEn ? "Family Hub unreachable" : "无法连通家庭云端中心",
+      detail: isEn ? "Performs a lightweight GET /healthz check without disclosing the Hub domain." : "执行轻量 /healthz 连通性检测（诊断输出已自动脱敏隐藏域名）。",
+      metrics: {
+        reachable,
+        httpStatus,
+        latencyMs: cloudLatencyMs
+      }
+    });
+  }
+  const clockOffsetMs = parsedConfig?.clockOffsetMs ?? snapshot?.syncHealth?.clockOffsetMs ?? 0;
+  const absClockMs = Math.abs(clockOffsetMs);
+  checks.push({
+    id: "clock_offset",
+    status: absClockMs > 3e5 ? "error" : absClockMs > 6e4 ? "warning" : "ok",
+    summary: absClockMs <= 6e4 ? isEn ? `System clock aligned (offset ${clockOffsetMs}ms)` : `系统时钟偏差正常（${clockOffsetMs}ms）` : isEn ? `Clock offset detected (${Math.round(clockOffsetMs / 1e3)}s)` : `检测到系统时钟偏移（${Math.round(clockOffsetMs / 1e3)} 秒）`,
+    detail: isEn ? "Signed Hub requests allow bounded clock skew and auto-calibrate on 401 clock_skew." : "签名请求内置时钟校准机制，偏差过大时请校准 Windows 系统时间。",
+    metrics: {
+      clockOffsetMs
+    }
+  });
+  const pendingQueueCount = snapshot?.syncHealth?.pendingQueueCount ?? 0;
+  const consecutiveFailures = snapshot?.syncHealth?.consecutiveFailures ?? 0;
+  const lastErrorCode = snapshot?.syncHealth?.lastErrorCode ?? null;
+  checks.push({
+    id: "queue_backlog",
+    status: consecutiveFailures >= 5 || pendingQueueCount >= 200 ? "error" : consecutiveFailures > 0 || pendingQueueCount >= 50 ? "warning" : "ok",
+    summary: consecutiveFailures === 0 && pendingQueueCount < 50 ? isEn ? `Sync queue healthy (${pendingQueueCount} pending)` : `同步队列畅通（待传 ${pendingQueueCount} 条）` : isEn ? `Sync backlog: ${pendingQueueCount} pending, ${consecutiveFailures} consecutive failure(s)` : `同步积压：待传 ${pendingQueueCount} 条，连续失败 ${consecutiveFailures} 次`,
+    detail: isEn ? "Tracks local pending telemetry queue depth and consecutive sync errors." : "跟踪本地待同步队列深度与连续失败计数。",
+    metrics: {
+      pendingQueueCount,
+      consecutiveFailures,
+      lastErrorCode
+    }
+  });
+  if (opts.checkSafetyLogs) {
+    const safety = parseSafetyClassifierLogs({
+      logPaths: opts.safetyLogPaths,
+      userHomeDir: opts.userHomeDir,
+      appDataDir: opts.appDataDir,
+      localAppDataDir: opts.localAppDataDir,
+      env,
+      nowMs
+    });
+    const flagged = safety.total429Count > 0 || safety.sirFlashLiteCount > 0 || safety.severeInternalRisksAgyCount > 0;
+    checks.push({
+      id: "safety_classifier_local",
+      status: flagged ? "warning" : "ok",
+      summary: flagged ? isEn ? `Local logs recorded ${safety.total429Count} HTTP 429 and ${safety.sirFlashLiteCount + safety.severeInternalRisksAgyCount} classifier events` : `本地日志记录到 ${safety.total429Count} 次 429 与 ${safety.sirFlashLiteCount + safety.severeInternalRisksAgyCount} 次分类器事件` : isEn ? "No 429 or safety classifier events in scanned local logs" : "本地日志未检测到 429 或安全分类器触发事件",
+      detail: isEn ? "Enum counts only — zero raw log lines or paths are exported." : "仅输出枚举计数，绝不包含任何原始日志文本或文件路径。",
+      metrics: {
+        scannedFilesCount: safety.scannedFilesCount,
+        total429Count: safety.total429Count,
+        sirFlashLiteCount: safety.sirFlashLiteCount,
+        severeInternalRisksAgyCount: safety.severeInternalRisksAgyCount,
+        toolSafetyTriggeredCount: safety.toolSafetyTriggeredCount,
+        rateLimitedClassifierCount: safety.rateLimitedClassifierCount
+      }
+    });
+  }
+  const hasError = checks.some((c) => c.status === "error");
+  const hasWarning = checks.some((c) => c.status === "warning");
+  const overallStatus = hasError ? "error" : hasWarning ? "warning" : "healthy";
+  const redactedPayload = {
+    schemaVersion: 1,
+    coreVersion: "0.4.0",
+    generatedAtMs: nowMs,
+    platform: process.platform,
+    overallStatus,
+    checks: checks.map((c) => ({
+      id: c.id,
+      status: c.status,
+      metrics: c.metrics ?? {}
+    }))
+  };
+  assertZeroForbiddenOutboundData(redactedPayload, "healthDoctorDiagnostics");
+  return {
+    generatedAtMs: nowMs,
+    coreVersion: "0.4.0",
+    platform: process.platform,
+    overallStatus,
+    checks,
+    redactedDiagnosticsJson: JSON.stringify(redactedPayload, null, 2)
+  };
+}
+__name(runHealthDoctor, "runHealthDoctor");
+
 // src/runtime-adapter.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import fs11 from "node:fs";
-import os6 from "node:os";
-import path10 from "node:path";
+import fs15 from "node:fs";
+import os8 from "node:os";
+import path14 from "node:path";
+import { pathToFileURL as pathToFileURL2 } from "node:url";
+
+// src/types.ts
+var APP_VERSION = "0.4.0";
+var APP_RESOURCE_URI = "ui://family-control/app.html";
+var QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
+var MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
 
 // src/ui/i18n.ts
 var DEFAULT_UI_LOCALE = "zh-CN";
 function normalizeUiLocale(raw) {
-  if (raw === "en" || raw === "en-US" || raw === "en-GB") {
-    return "en";
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed === "en" || trimmed.startsWith("en-") || trimmed.startsWith("en_")) {
+      return "en";
+    }
   }
   return "zh-CN";
 }
@@ -36136,12 +40955,20 @@ function formatBucketLabel(bucketId, locale, compact = false) {
     return isZh ? "Claude / GPT 第三方模型 · 周限额（7天滚动）" : "Claude / GPT · Weekly Limit (7d Rolling)";
   }
   if (norm === "argon-5h") {
-    if (compact) return isZh ? "前沿实验 5小时" : "Experimental 5h";
+    if (compact) return isZh ? "实验模型 5小时" : "Experimental 5h";
     return isZh ? "前沿实验模型 · 5小时限额" : "Frontier Experimental · 5-Hour Limit";
   }
   if (norm === "argon-weekly" || norm === "argon-7d") {
-    if (compact) return isZh ? "前沿实验 周限额" : "Experimental Weekly";
+    if (compact) return isZh ? "实验模型 周限额" : "Experimental Weekly";
     return isZh ? "前沿实验模型 · 周限额（7天滚动）" : "Frontier Experimental · Weekly Limit (7d Rolling)";
+  }
+  if (norm === "o4-5h" || norm === "3p-o4-5h") {
+    if (compact) return isZh ? "O4 模型 5小时" : "O4 5h";
+    return isZh ? "O4 模型 · 5小时限额" : "O4 · 5-Hour Limit";
+  }
+  if (norm === "o4-weekly" || norm === "o4-7d" || norm === "3p-o4-weekly") {
+    if (compact) return isZh ? "O4 模型 周限额" : "O4 Weekly";
+    return isZh ? "O4 模型 · 周限额（7天滚动）" : "O4 · Weekly Limit (7d Rolling)";
   }
   const isWeekly = norm.endsWith("-weekly") || norm.endsWith("-7d");
   const isFiveHour = norm.endsWith("-5h");
@@ -36158,7 +40985,7 @@ function formatBucketLabel(bucketId, locale, compact = false) {
   return baseLabel;
 }
 __name(formatBucketLabel, "formatBucketLabel");
-var EN_MONTH_SHORT = [
+var EN_MONTH_SHORT2 = [
   "Jan",
   "Feb",
   "Mar",
@@ -36202,10 +41029,33 @@ function formatExactResetLocalized(resetAtMs, nowMs, locale) {
   }
   if (dayDiff === 0) return `Today ${clock}`;
   if (dayDiff === 1) return `Tomorrow ${clock}`;
-  const mon = EN_MONTH_SHORT[target.getMonth()] ?? "Jan";
+  const mon = EN_MONTH_SHORT2[target.getMonth()] ?? "Jan";
   return `${mon} ${target.getDate()} ${clock}`;
 }
 __name(formatExactResetLocalized, "formatExactResetLocalized");
+function formatCountdownShortLocalized(resetAtMs, nowMs, locale) {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) {
+    return locale === "zh-CN" ? "满额未使用" : "Untouched (full)";
+  }
+  const diffMs = resetAtMs - nowMs;
+  if (diffMs <= 0) {
+    return locale === "zh-CN" ? "已到重置点" : "Reset due";
+  }
+  const totalSec = Math.floor(diffMs / 1e3);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor(totalSec % 86400 / 3600);
+  const mins = Math.floor(totalSec % 3600 / 60);
+  const secs = totalSec % 60;
+  if (locale === "zh-CN") {
+    if (days > 0) return `${days}天 ${hours}小时后`;
+    if (hours > 0) return `${hours}小时 ${String(mins).padStart(2, "0")}分后`;
+    return `${mins}分 ${String(secs).padStart(2, "0")}秒后`;
+  }
+  if (days > 0) return `in ${days}d ${hours}h`;
+  if (hours > 0) return `in ${hours}h ${String(mins).padStart(2, "0")}m`;
+  return `in ${mins}m ${String(secs).padStart(2, "0")}s`;
+}
+__name(formatCountdownShortLocalized, "formatCountdownShortLocalized");
 var ZH_CN_MESSAGES = {
   // Header & Chrome
   app_title: "家庭配额与护栏控制",
@@ -36213,11 +41063,28 @@ var ZH_CN_MESSAGES = {
   btn_refresh: "刷新",
   btn_refreshing: "刷新中",
   btn_refresh_title: "立即刷新本地配额采样与家庭租约状态",
+  btn_retry_connect: "重新连接",
   btn_dismiss: "关闭",
   btn_copy: "复制",
+  btn_open: "打开",
   lang_switch_aria: "切换界面语言 (中文 / English)",
   lang_zh_title: "切换为简体中文（默认）",
   lang_en_title: "Switch interface to English",
+  acct_badge_personal: "个人独享",
+  acct_badge_family: "家庭共享池",
+  btn_privacy_blur_on: "隐私遮罩已开",
+  btn_privacy_blur_off: "隐私遮罩",
+  btn_privacy_blur_title: "一键模糊邮箱、备注、域名、投票说明与群聊内容（适合录屏或共享桌面）",
+  theme_auto: "跟随宿主",
+  theme_dark: "深色",
+  theme_light: "浅色",
+  theme_toggle_title: "切换明暗主题（自动 / 深色 / 浅色）",
+  disconnected_banner_title: "未连接到 Antigravity MCP 服务",
+  disconnected_banner_body: "当前面板与本地 MCP 后端断开，显示的配额可能已过期，请点击重新连接。",
+  reporting_paused_banner_title: "用量上报已暂停（本地保活模式）",
+  reporting_paused_banner_body: "本机当前仅维持心跳与配额只读，已暂停向家庭中心上报用量事件；可随时在「警醒与投票」恢复。",
+  ws_live_badge: "WS 实时",
+  sync_error_title: "云同步异常提示",
   // Mode Badges
   mode_local_only: "纯本地离线",
   mode_family_e2ee: "家庭加密协同",
@@ -36233,21 +41100,50 @@ var ZH_CN_MESSAGES = {
   tab_chat_short: "群聊",
   tab_switch_long: "账号与切号",
   tab_switch_short: "账号",
-  tab_privacy_long: "隐私与云同步",
-  tab_privacy_short: "隐私",
-  // Tab 1: Live Quota & Pace
+  tab_privacy_long: "同步与体检",
+  tab_privacy_short: "体检",
+  // Tab 1: Live Quota, Burn Rate, Prompt Credits, Swarm Tree & Slot Queue
   lease_alert_title: "防撞车协同租约生效中",
   lease_alert_badge: "180s 租约预警",
   lease_kind_swarm: "/swarm 群智并发",
   lease_kind_goal: "/goal 长循环",
+  lease_kind_interactive: "常规交互",
   lease_expires_in: "剩余",
   lease_burn_per_min: "/分钟",
   lease_alert_hint: "其他家庭设备正在同一共享池运行重型任务（已匿名隐藏账号）。建议错峰启动并发 /swarm，避免 429 限流。",
+  btn_remind_lease: "到期提醒",
+  btn_remind_armed: "已设提醒",
+  btn_request_grace: "礼貌接力",
+  spike_alert_title: "10 分钟突发消耗预警",
+  spike_alert_body: "{bucket} 在近 10 分钟内快速消耗 {pct}%，建议先收敛子代理并发或检查循环任务。",
+  gemini_fallback_title: "Gemini 充裕池切流建议",
+  btn_copy_status_card: "复制零隐私状态卡",
+  status_card_copied: "已复制零隐私家庭配额状态卡，可直接粘贴至微信/QQ/Telegram。",
   pool_gemini_title: "Gemini 模型",
   pool_gemini_desc: "Gemini 4 Neon、Gemini Pro、Flash 等 Google 模型",
   pool_claude_title: "Claude / GPT 第三方模型",
   pool_claude_desc: "Claude Opus / Sonnet、GPT 等第三方模型",
   pool_extra_title: "其他动态模型限额",
+  binding_bucket_badge: "当前主瓶颈",
+  unsampled_pct_label: "--% 待采样",
+  unsampled_hint: "等待本机 Language Server 返回首次采样",
+  burn_rate_prefix: "EWMA 燃速",
+  burn_eta_prefix: "预计耗尽",
+  burn_eta_mins: "{m} 分钟",
+  burn_eta_hours: "{h} 小时",
+  burn_idle_label: "当前低速平稳",
+  btn_remind_reset: "重置提醒",
+  reminder_armed_toast: "已在本面板预约提醒：{label}。",
+  reminder_fired_toast: "配额提醒已到点：{label}。",
+  credits_card_title: "付费 AI 积分余额 (Prompt Credits)",
+  credits_card_desc: "独立展示 Antigravity 付费 Prompt Credits，与免费共享配额池隔离（不包含 Flow Credits）。",
+  credits_available_label: "可用 Prompt Credits",
+  credits_monthly_label: "月度基准额度",
+  credits_tier_label: "订阅档位",
+  credits_flow_excluded_note: "Flow Credits 已按隐私与边界规则永久排除。",
+  credits_drop_alert_title: "检测到付费积分异常扣减 — 已触发防超额保护",
+  credits_drop_alert_body: "本机检测到 Prompt Credits 在单次采样间异常下降，Zero-Credit-Burn 护栏已自动加固。",
+  credits_not_available: "未检测到付费 Prompt Credits（当前仅使用免费共享池）。",
   pace_prefix: "7天领航",
   pace_ahead: "余量充裕",
   pace_on_track: "匀速正常",
@@ -36267,7 +41163,7 @@ var ZH_CN_MESSAGES = {
   per_day_suffix: "/天",
   countdown_untouched: "未使用 (满额)",
   countdown_elapsed: "已到重置点 / 待 RPC 确认",
-  no_flow_note: "仅统计 Antigravity 官方限额，6 档颜色实时警醒，绝不改动所选模型。",
+  no_flow_note: "仅统计 Antigravity 官方限额与 Prompt Credits，6 档颜色实时警醒，绝不改动所选模型。",
   floor_bar_title: "6 选 N 成员子预算",
   floor_frozen_badge: "弹性已冻结 (<20%)",
   floor_ceiling_prefix: "当前上限",
@@ -36276,15 +41172,19 @@ var ZH_CN_MESSAGES = {
   floor_guaranteed_prefix: "保底",
   floor_burst_prefix: "弹性上限",
   floor_grant_suffix: "临时加额",
-  swarm_ctx_card_title: "本机会话与协同摘要",
+  swarm_ctx_card_title: "本机会话、缓存节省与 429 归因",
   swarm_ctx_local_badge: "仅本地 · 绝不上传",
   swarm_ctx_tokens_label: "活跃上下文窗口",
   swarm_ctx_cache_label: "前缀缓存命中率",
   swarm_ctx_leases_label: "家庭活跃租约",
+  swarm_ctx_savings_label: "本机缓存节省 (参考)",
+  swarm_ctx_safety_label: "429 / 安全分类器归因",
+  swarm_ctx_safety_clear: "0 次异常",
+  swarm_ctx_safety_detail: "429: {c429} · 安全分类: {csafe}",
   swarm_ctx_idle_val: "0 活跃",
   swarm_ctx_not_sampled: "待采样",
-  autopilot_card_title: "7 天匀速领航与省流上下文胶囊",
-  autopilot_card_desc: "共享池趋紧时，可向下一条对话消息挂载零污染省流胶囊，引导按行读取并收敛子代理开销。",
+  autopilot_card_title: "7 天匀速领航、省流胶囊与原生快捷指令",
+  autopilot_card_desc: "共享池趋紧时，可挂载含实时只读资源链接的省流胶囊，或在支持对话的视图中一键执行 /compact 与后台周报。",
   surface_chat_active: "当前对话可挂载",
   surface_global_inactive: "全局侧边栏舱",
   pace_used_vs_elapsed: "已用 {used}% / 周进度 {elapsed}% ({delta}%)",
@@ -36293,36 +41193,65 @@ var ZH_CN_MESSAGES = {
   btn_inject_pill: "注入省流上下文胶囊",
   btn_update_pill: "更新省流上下文胶囊",
   btn_clear_pill: "清除胶囊",
+  btn_send_compact: "一键 /compact 压缩上下文",
+  btn_send_weekly_report: "后台生成家庭配额周报",
+  toast_compact_sent: "已向当前对话发送 /compact 压缩指令。",
+  toast_weekly_report_sent: "已在后台新会话中发起家庭配额周报生成任务。",
   pill_ui_label: "家庭配额：省流护航模式",
-  pill_tooltip_enabled: "向当前对话的下一条用户消息挂载省流引导胶囊",
+  pill_tooltip_enabled: "向当前对话的下一条用户消息挂载省流引导胶囊与实时只读资源链接",
   pill_tooltip_disabled_global: "全局侧边栏视图未绑定具体对话；请在对话内联卡片或右侧辅助栏中打开以注入",
-  pill_helper_enabled: "将以标签胶囊附加至下一条消息，不污染历史轨迹。",
+  pill_helper_enabled: "将以标签胶囊附加至下一条消息（含实时资源链接），不污染历史轨迹。",
   pill_helper_disabled: "全局舱未绑定活跃对话，已安全禁用。",
-  // 6-Tier Legend
-  tier_legend_title: "6 档多色警醒刻度",
+  // Global View: Swarm Tree Cost SVG & Slot Queue
+  swarm_tree_card_title: "Swarm 任务树成本拆解 (纯本地 SVG)",
+  swarm_tree_card_desc: "按根会话聚合子代理步骤、思考开销与上下文压缩令牌，所有路径与正文均零上传。",
+  swarm_tree_empty: "本机暂无 Swarm 任务树成本采样，运行多代理任务后将自动汇总。",
+  swarm_tree_steps: "{n} 步",
+  swarm_tree_thinking: "思考 {k}k",
+  swarm_tree_compaction: "压缩 {k}k",
+  btn_reload_swarm_trees: "刷新成本树",
+  slot_queue_card_title: "重任务排麦 / 错峰预约队列",
+  slot_queue_card_desc: "启动大型 /swarm 或 /goal 前可提前登记时段，减少家庭共享池撞车与 429 限流。",
+  slot_queue_empty: "当前无排麦预约，可直接评估余量后错峰启动。",
+  slot_queue_bucket_label: "预约池",
+  slot_queue_duration_label: "预约时长",
+  slot_queue_dur_15: "15 分钟",
+  slot_queue_dur_30: "30 分钟",
+  slot_queue_dur_60: "60 分钟",
+  btn_slot_reserve: "登记排麦",
+  btn_slot_release: "释放预约",
+  btn_slot_reload: "刷新队列",
+  slot_queue_own_badge: "我的预约",
+  toast_slot_reserved: "已登记重任务排麦预约。",
+  toast_slot_released: "已释放我的排麦预约。",
+  toast_grace_sent: "已向重任务持有方发送礼貌接力宽限提醒。",
+  // 6-Tier Legend (Unified `QUOTA_TIER_SPEC` U14)
+  tier_legend_title: "6 档多色警醒刻度 (全端统一标准)",
   tier_l1_name: "L1 充裕",
-  tier_l1_range: "剩余 51–100%",
-  tier_l2_name: "L2 平稳",
-  tier_l2_range: "剩余 31–50%",
-  tier_l3_name: "L3 留意",
-  tier_l3_range: "剩余 16–30%",
-  tier_l4_name: "L4 警戒",
-  tier_l4_range: "剩余 6–15%",
+  tier_l1_range: "已用 <50%",
+  tier_l2_name: "L2 正常",
+  tier_l2_range: "已用 50–69%",
+  tier_l3_name: "L3 注意",
+  tier_l3_range: "已用 70–84%",
+  tier_l4_name: "L4 预警",
+  tier_l4_range: "已用 85–94%",
   tier_l5_name: "L5 危急",
-  tier_l5_range: "剩余 1–5%",
+  tier_l5_range: "已用 95–99%",
   tier_l6_name: "L6 已锁定",
-  tier_l6_range: "剩余 0%",
-  // Tab 2: Guardrails, Composer HUD & Majority Voting
-  guard_card_title: "警醒护栏、输入框显示与浮层设置",
+  tier_l6_range: "已用 100%",
+  // Tab 2: Guardrails, Thresholds, Quiet Hours, Covenant & Majority Voting
+  guard_card_title: "警醒护栏、阈值、静默时段与浮层设置",
   guard_card_desc: "仅记录 Antigravity 额度并按 6 档颜色实时警醒，绝不替您切换模型。所有输入框与账号明细均严格保存在本机。",
   guard_credits_locked: "0-Token 硬锁已开启",
   guard_credits_unlocked: "防超额硬锁已关闭",
   guard_sw_zero_credit_title: "Antigravity 免费池 ≤1% 防超额硬锁 (Zero-Credit-Burn)",
-  guard_sw_zero_credit_hint: "免费配额池剩余 ≤ 1% 时触发 0-Token 安全锁止，防止产生计划外超额计费。",
-  guard_sw_preflight_title: "/goal 与 /swarm 低配额启动提醒 (<20%)",
+  guard_sw_zero_credit_hint: "免费配额池剩余 ≤ 1% 或付费积分异常扣减时触发 0-Token 安全锁止，防止计划外超额计费。",
+  guard_sw_preflight_title: "/goal 与 /swarm 低配额启动提醒",
   guard_sw_preflight_hint: "目标 5 小时限额剩余低于 {pct}% 时弹出使用提醒，由您自主决定是否继续。",
-  guard_sw_hud_title: "在 Antigravity 输入框显示 6 档彩色限额（默认开启）",
-  guard_sw_hud_hint: "在输入框底栏内联展示 Antigravity 彩色限额读数，无边框融入宿主界面。",
+  guard_sw_reporting_pause_title: "一键暂停对外用量上报（保留本机心跳与只读）",
+  guard_sw_reporting_pause_hint: "开启后不向家庭中心上报用量明细事件，同时在顶部明确显示「已暂停上报」状态。",
+  guard_sw_hud_title: "在 Antigravity 输入框显示可选被动 CDP 彩色限额（默认开启）",
+  guard_sw_hud_hint: "可选增强层：通过本机只读被动 CDP 在输入框底栏内联展示 6 档彩色读数，无边框融入宿主。",
   guard_sw_coexist_title: "与 agy-powertools 共存时隐藏重复上下文/速率（推荐）",
   guard_sw_coexist_hint: "检测到 agy-powertools 时，自动收敛重复的上下文占比与速率胶囊，仅保留家庭配额读数。",
   guard_sw_local_stats_title: "输入框显示本地上下文与速度统计（默认开启）",
@@ -36331,6 +41260,13 @@ var ZH_CN_MESSAGES = {
   guard_sw_sidebar_switcher_hint: "在侧栏底部提供本地已保存账号余量概览与合规切号预检入口，不读取任何 OAuth 凭证。",
   guard_sw_vote_popup_title: "单窗口提额审批本地弹窗提醒（默认开启）",
   guard_sw_vote_popup_hint: "有权限的家庭成员发起临时提额申请时，在本机弹出轻提示供快速同意或拒绝。",
+  guard_thresholds_title: "可调预警阈值与家庭静默时段",
+  guard_preflight_pct_label: "低配额预警阈值 (%)",
+  guard_quiet_enabled_label: "启用夜间静默时段限流",
+  guard_quiet_start_label: "开始小时 (0–23)",
+  guard_quiet_end_label: "结束小时 (0–23)",
+  guard_quiet_cap_label: "静默期最大消耗上限 (%)",
+  btn_save_thresholds: "保存阈值与静默设置",
   recon_alert_title: "检测到 Antigravity 账实差额",
   recon_alert_body: "{bucket}：官方已用 {official}%，插件汇总已用 {reported}%（未归因差额 {gap}%）。建议在家庭网页看板核查未装插件席位。",
   votes_card_title: "待处理家庭民主过半投票",
@@ -36339,12 +41275,25 @@ var ZH_CN_MESSAGES = {
   vote_status_pending: "待表决",
   vote_status_approved: "已通过",
   vote_status_rejected: "已拒绝",
-  vote_progress_label: "已同意 {approve}/{req}（共 {total} 位可投票成员）",
+  vote_status_withdrawn: "已撤回",
+  vote_requester_label: "申请人",
+  vote_pool_rem_label: "目标池当前剩余",
+  vote_quorum_label: "表决规则",
+  vote_quorum_all: "全员过半",
+  vote_quorum_active_24h: "24h 活跃成员过半",
+  vote_quorum_online: "当前在线成员过半",
+  vote_progress_label: "赞成 {approve}/{req} · 反对 {reject}（共 {total} 位有票成员）",
+  vote_already_voted_approve: "你已投赞成票",
+  vote_already_voted_reject: "你已投反对票",
+  vote_expires_prefix: "窗口到期",
   btn_reload_votes: "刷新投票",
   btn_vote_approve: "同意开放",
   btn_vote_reject: "拒绝",
-  btn_open_web_handoff: "生成 5 分钟网页直达链接",
-  handoff_hint: "一次性免密链接将于 5 分钟后失效，请复制到浏览器打开。",
+  btn_vote_withdraw: "撤回申请",
+  toast_grant_withdrawn: "已撤回该临时提额申请。",
+  btn_open_web_handoff: "生成 5 分钟免 PIN 认领直达链接",
+  handoff_hint: "一次性免 PIN 认领链接将于 5 分钟后失效，可直接打开或复制至浏览器。",
+  handoff_link_title: "免 PIN 认领直达链接",
   grant_card_title: "发起本窗口临时提额申请",
   grant_card_desc: "用途说明在出境前经本地 AES-256-GCM 端到端加密，提交后推送至家庭网页与成员本地弹窗。",
   grant_bucket_label: "目标模型与限额窗口",
@@ -36356,7 +41305,20 @@ var ZH_CN_MESSAGES = {
   grant_reason_label: "加密用途说明（可选）",
   grant_reason_placeholder: "例如：今晚 18:00 前完成版本集成回归测试",
   btn_submit_grant: "提交临时提额表决",
-  // Tab 3: Family Group Chat
+  // Family Covenant & 12-Month Cooldown / Renewal Ledger
+  covenant_card_title: "家庭共建公约与 12 个月锁定期/续费备忘",
+  covenant_card_desc: "默认软治理、先私聊后群聊、绝不公开点名；下方日期与分摊仅保存在本机。",
+  covenant_join_date_label: "加入家庭组日期",
+  covenant_paid_through_label: "分摊已付至日期",
+  covenant_cost_share_label: "月度分摊参考",
+  btn_save_lifecycle: "保存本机备忘",
+  covenant_cooldown_active: "Google 12 个月冷却锁定期剩余 {days} 天（预计 {date} 解锁）",
+  covenant_cooldown_clear: "已满 12 个月，当前无 Google Play 换组冷却锁定。",
+  covenant_renewal_due: "续费分摊提醒：距离 {date} 到期还有 {days} 天。",
+  covenant_renewal_overdue: "续费分摊已于 {date} 到期（超期 {days} 天），请及时与管理员核对。",
+  covenant_renewal_ok: "续费状态正常，已付至 {date}（剩余 {days} 天）。",
+  covenant_empty_dates: "可填写加入日期与已付至日期，自动计算 Google 12 个月冷却期与 T-7/T-3/T-1 续费提醒。",
+  // Tab 3: Family Group Chat & Soft-Diplomacy
   chat_card_title: "家庭端到端加密群聊",
   chat_card_desc: "AES-256-GCM 独立房间密钥，最多 6 位家庭成员同步交流配额与提额说明，与网页端实时互通。",
   chat_new_room_placeholder: "新群聊名称（如：发版协同群）",
@@ -36370,11 +41332,17 @@ var ZH_CN_MESSAGES = {
   chat_member_count: "{n} 人",
   chat_quota_card_prefix: "配额快照",
   chat_quota_card_empty: "Antigravity 配额快照已同步",
+  chat_diplomacy_title: "温和沟通快捷话术（先私聊、后群内中性协调）",
+  chat_diplomacy_private: "私聊",
+  chat_diplomacy_group: "群内",
+  chat_char_count: "{used} / {max}",
   // Tab 4: Local Saved Accounts & Windows Compliant Account Switch
   accounts_card_title: "本机已保存账号与额度概览",
   accounts_card_desc: "仅读取本地缓存档案（零 OAuth 令牌 / Cookie），窗口到点后离线估算为 ≈100%。",
   accounts_win_5h: "5小时",
   accounts_win_weekly: "周限额",
+  accounts_gemini_only: "仅看 Gemini",
+  accounts_all_pools: "全部池",
   accounts_mask_emails: "隐藏邮箱",
   accounts_show_emails: "显示邮箱",
   accounts_badge_active: "当前登录",
@@ -36382,16 +41350,26 @@ var ZH_CN_MESSAGES = {
   accounts_badge_bypass: "静默直通",
   accounts_badge_relogin: "需重新登录",
   accounts_est_reset: "≈100% 估算重置",
+  accounts_synced_at: "同步于 {time}",
   accounts_alias_placeholder: "设置本地备注名（≤32字）",
   accounts_alias_edit: "编辑备注",
   accounts_alias_save: "保存",
   accounts_alias_cancel: "取消",
+  accounts_remove_btn: "移除缓存",
+  accounts_remove_confirm: "确认移除",
+  toast_profile_removed: "已移除该本地缓存账号档案。",
   accounts_empty_hint: "尚未缓存其他账号；官方切号并刷新后将自动记录到本地。",
   accounts_personal_note: "非家庭组个人账号，切入后 0 字节上传。",
-  switch_card_title: "Windows 合规切号四项实时安全预检",
-  switch_card_desc: "核验顶层主对话、Swarm/子代理子会话、本地会话文件锁与家庭重型租约，杜绝跨账号串账。",
+  switch_card_title: "Windows 合规切号实时安全预检",
+  switch_card_desc: "核验顶层主对话、Swarm/子代理子会话、本地会话文件锁、存储状态与家庭重型租约，杜绝跨账号串账。",
+  switch_target_label: "目标账号类型",
+  switch_target_family: "家庭共享号",
+  switch_target_personal: "个人独享号",
   switch_badge_safe: "可安全切号",
+  switch_badge_unknown: "LS 离线 · 人工确认",
   switch_badge_hold: "建议暂缓 / 推荐 Tier {tier}",
+  switch_storage_unverified_badge: "本地存储未核验",
+  switch_unknown_banner: "本机 Language Server 当前不可达，无法自动核验运行中的对话，请人工确认所有编辑器标签页已停止输出后再登出。",
   btn_recheck: "重新检测",
   check_top_conv: "顶层主对话空闲",
   check_top_conv_detail: "运行中顶层会话 = {n}",
@@ -36403,6 +41381,7 @@ var ZH_CN_MESSAGES = {
   check_family_lease_detail: "活跃同伴租约 = {n}",
   check_status_clear: "已通过",
   check_status_busy: "忙碌中",
+  check_status_unknown: "未知",
   switch_blockers_title: "当前切号阻塞提示",
   tier1_title: "Tier 1 · 官方安全登出重登",
   tier1_badge: "首选推荐",
@@ -36415,8 +41394,11 @@ var ZH_CN_MESSAGES = {
   tier3_unlocked: "已解锁",
   tier3_locked: "默认锁定",
   tier3_sw_title: "启用 Tier 3 全进程排空冷切校验",
-  tier3_sw_hint: "日常保持关闭；即使解锁，检测到任一活跃进程仍会拒绝操作。",
-  // Tab 5: Zero-Knowledge Sync & Privacy Audit
+  tier3_sw_hint: "日常保持关闭；需二次确认方可解锁，检测到任一活跃进程仍会拒绝操作。",
+  tier3_arm_btn: "申请解锁 Tier 3…",
+  tier3_confirm_btn: "确认解锁 Tier 3",
+  tier3_lock_btn: "重新锁定 Tier 3",
+  // Tab 5: Sync, Onboarding, Notifications, Health Doctor, Disk Cleanup & Privacy Audit
   privacy_card_title: "零知识隐私边界与本机保险箱",
   privacy_card_desc: "12 类敏感信息均由闭合 Zod Schema 物理阻断，仅盲化聚合计数与端到端密文允许离开本机。",
   privacy_zero_pii_ok: "12/12 零隐私外泄已验证",
@@ -36444,8 +41426,13 @@ var ZH_CN_MESSAGES = {
   privacy_blind_id_label: "盲化账号 ID",
   privacy_local_only_val: "仅限本机",
   privacy_device_label: "设备标识",
-  enroll_card_title: "Cloudflare 零知识家庭中心绑定 (E2EE)",
-  enroll_card_desc: "家庭口令仅在本机经 PBKDF2-HMAC-SHA256（600,000 次迭代）派生子密钥并封存至 Win32 凭据管理器 / DPAPI，永不上传。",
+  enroll_card_title: "一键加入家庭组 (agy-join://) 与 E2EE 绑定",
+  enroll_card_desc: "粘贴管理员分享的 agy-join://v1/... 字符串即可自动填充接口与家庭组信息；口令仅在本机 PBKDF2-600k 派生并封存至 Win32 DPAPI。",
+  join_pkg_label: "一键加入字符串（可选粘贴）",
+  join_pkg_placeholder: "粘贴 agy-join://v1/... 自动解析同步地址、家庭 UUID 与绑定码",
+  btn_parse_join: "解析填充",
+  btn_test_connection: "测试连通性",
+  toast_join_parsed: "已自动解析并填充家庭组绑定参数。",
   enroll_endpoint_label: "同步接口地址（仅 HTTPS）",
   enroll_family_label: "家庭组 UUID",
   enroll_passkey_label: "家庭共享口令（永不出境）",
@@ -36457,41 +41444,77 @@ var ZH_CN_MESSAGES = {
   enroll_device_placeholder: "例如：书房台式开发机",
   btn_dry_run: "零网络试运行预览 (Dry-Run)",
   btn_enroll_submit: "封存密钥并绑定设备",
+  notify_card_title: "外部零隐私告警通知（仅 Generic Webhook / Telegram）",
+  notify_card_desc: "由家庭管理员在 Web 控制台统一配置，仅支持 Generic Webhook 与 Telegram Bot；所有出站通知不含任何邮箱、提示词或文件路径。",
+  notify_webhook_badge: "Generic Webhook",
+  notify_telegram_badge: "Telegram Bot",
+  notify_zero_pii_hint: "触发事件：低配额阈值、临时提额投票、账实差额预警与成员续费提醒。",
+  doctor_card_title: "本机健康体检与脱敏诊断 (Health Doctor)",
+  doctor_card_desc: "一键核验 Node、LS 延迟与 Schema、Hook/Sidecar 心跳、可选被动 CDP 输入框悬浮条、云同步与时钟偏移。",
+  btn_run_doctor: "立即体检",
+  btn_copy_diag_json: "复制脱敏诊断 JSON",
+  doctor_status_healthy: "全部健康",
+  doctor_status_warning: "存在提示",
+  doctor_status_error: "检测到异常",
+  doctor_hud_note: "透明披露：输入框悬浮条（HUD）为可选增强层，使用只读被动 CDP 观察本机窗口状态；即使未附着，原生 MCP 控制舱与 Hooks 护栏仍 100% 正常工作。",
+  doctor_hud_attached: "被动 CDP HUD 已附着 ({n} 窗口)",
+  doctor_hud_detached: "被动 CDP HUD 未附着（可选增强）",
+  doctor_sidecar_alive: "Sidecar 守护运行中",
+  doctor_sidecar_offline: "Sidecar 未检测到心跳",
+  doctor_empty_hint: "点击「立即体检」运行本机全项诊断，并生成可直接附带至 Issue 的零隐私脱敏 JSON。",
+  cleanup_card_title: "本机对话磁盘占用检查与可逆归档",
+  cleanup_card_desc: "扫描 %USERPROFILE%\\.gemini\\antigravity\\conversations 与 brain 目录体积（超 2 GiB 预警），仅可逆标记 archived: true 并保留原标签，绝不删除数据。",
+  btn_scan_disk: "扫描体积",
+  btn_archive_stale: "可逆归档 >30天旧会话",
+  cleanup_total_label: "总占用",
+  cleanup_stale_label: ">30 天旧会话",
+  cleanup_over_limit_badge: "超过 2 GiB 阈值",
+  cleanup_ok_badge: "空间充裕",
+  cleanup_empty_hint: "点击「扫描体积」查看本机对话存储占用；归档操作完全可逆，绝不调用删除接口。",
   dry_run_title: "试运行外发信封预览（POST {path} / {bytes} B / 实际发送 0 B）",
   dry_run_badge: "闭合 Schema 已通过",
   audit_card_title: "本机外发隐私审计日志 (outbound-audit.jsonl)",
   audit_card_desc: "所有真实外发与试运行报文均记录于 %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl（累计 {bytes} 字节）。",
   btn_reload_audit: "刷新日志",
+  btn_open_audit_pane: "在侧栏打开审计文件",
+  btn_copy_audit_json: "复制审计 JSON",
+  audit_open_pane_fallback: "当前宿主未允许直接打开工作区外文件，请直接查看下方内置审计表。",
   audit_empty_hint: "当前尚无任何外发记录（100% 纯本地离线）。可点击上方「零网络试运行预览」查看严格闭合的外发信封结构。",
   audit_tag_dry_run: "试运行 0B",
   erase_card_title: "远端抹除并退出家庭组（密码学粉碎）",
   erase_card_desc: "使用本机 Ed25519 私钥签名清除云端设备记录，并销毁本机 Win32 DPAPI 根密钥，使历史密文不可逆失效。",
   btn_arm_erase: "远端抹除并退出家庭组…",
   btn_confirm_erase: "确认永久粉碎密钥并退出",
+  btn_force_local_erase: "仅强制粉碎本地密钥（跳过远端）",
+  erase_retry_warning: "远端中心暂时不可达，本地密钥已安全保留供重试；若已确认云端停服，可点击强制仅粉碎本地。",
   btn_cancel: "取消",
   erase_footer_hint: "执行后立即返回纯本地离线模式。",
   // Toasts & Status Feedback
   toast_cancelled: "操作已取消：{reason}",
   toast_standalone_preview: "当前处于独立预览模式，已在本地模拟状态；请在 Antigravity 内打开以连接实时 MCP 工具。",
   toast_standalone_readonly: "当前处于独立预览模式，请在 Antigravity 内打开面板以执行实时服务端调用。",
+  toast_disconnected_error: "尚未连接到本地 MCP 服务，无法刷新实时配额；请点击「重新连接」。",
   toast_tool_error: "服务端工具返回错误。",
   toast_tool_failed: "工具调用失败：{msg}",
   toast_pill_need_chat: "省流上下文胶囊需要绑定活跃对话（全局侧边栏舱内不可用）。",
   toast_pill_cleared: "已清除省流上下文胶囊。",
-  toast_pill_attached: "已将省流上下文胶囊挂载至下一条对话消息。",
+  toast_pill_attached: "已将省流上下文胶囊（含实时配额资源链接）挂载至下一条对话消息。",
   toast_pill_error: "更新模型上下文失败：{msg}",
   toast_refreshed: "实时配额与护栏快照已刷新。",
   toast_policy_updated: "已保存本机策略设置。",
   toast_alias_saved: "已更新本地账号备注名。",
   toast_copied: "已复制到剪贴板。",
-  toast_switch_checked: "已完成 Windows 合规切号四项实时预检。",
+  toast_copy_failed: "剪贴板写入受限，请手动选中下方文本框内容复制。",
+  toast_switch_checked: "已完成 Windows 合规切号实时预检。",
   toast_dry_run_ok: "已生成零网络试运行脉冲信封（实际发送 0 字节）。",
   toast_audit_reloaded: "已刷新本机外发审计日志。",
   toast_erase_ok: "密码学粉碎完成，已切回纯本地离线模式。",
   toast_enrolled_ok: "已成功绑定 Cloudflare 零知识家庭中心。",
   toast_vote_ok: "已提交签名投票：{status}（{approve}/{req}）。",
   toast_chat_sent: "端到端加密消息已发送。",
-  toast_handoff_ok: "已生成 5 分钟一次性网页直达链接。"
+  toast_handoff_ok: "已生成 5 分钟免 PIN 认领直达链接。",
+  toast_doctor_done: "本机健康体检已完成。",
+  toast_disk_scanned: "已完成本地对话磁盘占用扫描。"
 };
 var EN_MESSAGES = {
   // Header & Chrome
@@ -36500,11 +41523,28 @@ var EN_MESSAGES = {
   btn_refresh: "Refresh",
   btn_refreshing: "Refreshing",
   btn_refresh_title: "Refresh local quota sample and family lease telemetry",
+  btn_retry_connect: "Reconnect",
   btn_dismiss: "Dismiss",
   btn_copy: "Copy",
+  btn_open: "Open",
   lang_switch_aria: "Switch interface language (中文 / English)",
   lang_zh_title: "切换为简体中文（默认）",
   lang_en_title: "Switch interface to English",
+  acct_badge_personal: "Personal Solo",
+  acct_badge_family: "Family Pool",
+  btn_privacy_blur_on: "Blur ON",
+  btn_privacy_blur_off: "Privacy Blur",
+  btn_privacy_blur_title: "Blur emails, aliases, hub origin, vote notes, and chat for screen sharing",
+  theme_auto: "Auto",
+  theme_dark: "Dark",
+  theme_light: "Light",
+  theme_toggle_title: "Switch color theme (Auto / Dark / Light)",
+  disconnected_banner_title: "Disconnected from Antigravity MCP Server",
+  disconnected_banner_body: "Live backend connection is offline; displayed quota may be stale. Click Reconnect to retry.",
+  reporting_paused_banner_title: "Usage Reporting Paused (Heartbeat Only)",
+  reporting_paused_banner_body: "Usage event egress is paused locally while read-only quota telemetry continues; resume anytime under Alerts & Votes.",
+  ws_live_badge: "WS Live",
+  sync_error_title: "Cloud Sync Notice",
   // Mode Badges
   mode_local_only: "Local Air-Gapped",
   mode_family_e2ee: "Family E2EE Sync",
@@ -36520,21 +41560,50 @@ var EN_MESSAGES = {
   tab_chat_short: "Chat",
   tab_switch_long: "Accounts & Switch",
   tab_switch_short: "Accts",
-  tab_privacy_long: "Sync & Privacy",
-  tab_privacy_short: "Privacy",
-  // Tab 1: Live Quota & Pace
+  tab_privacy_long: "Sync & Doctor",
+  tab_privacy_short: "Doctor",
+  // Tab 1: Live Quota, Burn Rate, Prompt Credits, Swarm Tree & Slot Queue
   lease_alert_title: "Active Anti-Collision Pool Lease",
   lease_alert_badge: "180s Lease Alert",
   lease_kind_swarm: "/swarm fan-out",
   lease_kind_goal: "/goal loop",
+  lease_kind_interactive: "Interactive",
   lease_expires_in: "left",
   lease_burn_per_min: "/min",
   lease_alert_hint: "Another family device is running a heavy workload on this shared pool (account identity hidden). Stagger concurrent /swarm launches to avoid 429 limits.",
+  btn_remind_lease: "Remind",
+  btn_remind_armed: "Armed",
+  btn_request_grace: "Polite Handover",
+  spike_alert_title: "10-Minute Rapid Burn Spike",
+  spike_alert_body: "{bucket} burned {pct}% in the last 10 minutes; consider throttling subagents or checking loop guards.",
+  gemini_fallback_title: "Gemini Healthy Pool Fallback Tip",
+  btn_copy_status_card: "Copy Zero-PII Status Card",
+  status_card_copied: "Zero-PII status card copied; safe to paste into WeChat/QQ/Telegram/Discord.",
   pool_gemini_title: "Gemini Models",
   pool_gemini_desc: "Gemini 4 Neon, Gemini Pro, Flash & Google models",
   pool_claude_title: "Claude / GPT Third-Party Models",
   pool_claude_desc: "Claude Opus / Sonnet, GPT & third-party models",
   pool_extra_title: "Additional Dynamic Model Limits",
+  binding_bucket_badge: "Binding Limit",
+  unsampled_pct_label: "--% Pending",
+  unsampled_hint: "Awaiting first local Language Server quota sample",
+  burn_rate_prefix: "EWMA Burn",
+  burn_eta_prefix: "Runway ETA",
+  burn_eta_mins: "{m} min",
+  burn_eta_hours: "{h} hr",
+  burn_idle_label: "Low steady burn",
+  btn_remind_reset: "Remind",
+  reminder_armed_toast: "Local reminder armed: {label}.",
+  reminder_fired_toast: "Quota reminder due: {label}.",
+  credits_card_title: "Paid AI Credits (Prompt Credits)",
+  credits_card_desc: "Tracks paid Antigravity Prompt Credits separately from shared free pools (Flow Credits excluded).",
+  credits_available_label: "Available Prompt Credits",
+  credits_monthly_label: "Monthly Allowance",
+  credits_tier_label: "Plan Tier",
+  credits_flow_excluded_note: "Flow Credits are permanently excluded by privacy & boundary policy.",
+  credits_drop_alert_title: "Unexpected Prompt Credits Drop — Hard Lock Engaged",
+  credits_drop_alert_body: "A sudden Prompt Credits drop was detected between samples; Zero-Credit-Burn protection is locked.",
+  credits_not_available: "No paid Prompt Credits reported (free shared pools only).",
   pace_prefix: "7d Pace",
   pace_ahead: "Ahead",
   pace_on_track: "On Track",
@@ -36554,7 +41623,7 @@ var EN_MESSAGES = {
   per_day_suffix: "/day",
   countdown_untouched: "Untouched (full)",
   countdown_elapsed: "Reset due / awaiting RPC",
-  no_flow_note: "Tracks Antigravity quota only with 6-tier color alerts; never alters your selected model.",
+  no_flow_note: "Tracks Antigravity quota and Prompt Credits with 6-tier color alerts; never alters your selected model.",
   floor_bar_title: "6-Choose-N Member Sub-Budget",
   floor_frozen_badge: "Elastic Frozen (<20%)",
   floor_ceiling_prefix: "Ceiling",
@@ -36563,15 +41632,19 @@ var EN_MESSAGES = {
   floor_guaranteed_prefix: "Floor",
   floor_burst_prefix: "Burst cap",
   floor_grant_suffix: "grant",
-  swarm_ctx_card_title: "Local Session & Coordination Summary",
+  swarm_ctx_card_title: "Local Session, Cache Savings & 429 Attribution",
   swarm_ctx_local_badge: "Local Only · 0 Egress",
   swarm_ctx_tokens_label: "Active Context Window",
   swarm_ctx_cache_label: "Prefix Cache Hit Ratio",
   swarm_ctx_leases_label: "Active Family Leases",
+  swarm_ctx_savings_label: "Local Cache Savings (Ref)",
+  swarm_ctx_safety_label: "429 / Safety Classifier",
+  swarm_ctx_safety_clear: "0 events",
+  swarm_ctx_safety_detail: "429: {c429} · Safety: {csafe}",
   swarm_ctx_idle_val: "0 active",
   swarm_ctx_not_sampled: "Pending",
-  autopilot_card_title: "7-Day Pace Autopilot & Token-Saver Context Pill",
-  autopilot_card_desc: "Attach a zero-pollution steering pill to your next prompt when shared family pools tighten.",
+  autopilot_card_title: "7-Day Pace Autopilot, Context Pill & Native Actions",
+  autopilot_card_desc: "Attach a live resource-linked Token-Saver Pill, or trigger /compact and background weekly reports directly in chat surfaces.",
   surface_chat_active: "Chat Surface Active",
   surface_global_inactive: "Global Sidebar Cabin",
   pace_used_vs_elapsed: "Used {used}% / {elapsed}% elapsed ({delta}%)",
@@ -36580,36 +41653,65 @@ var EN_MESSAGES = {
   btn_inject_pill: "Inject Token-Saving Context Pill",
   btn_update_pill: "Update Token-Saving Context Pill",
   btn_clear_pill: "Clear Pill",
+  btn_send_compact: "Run /compact Now",
+  btn_send_weekly_report: "Generate Weekly Report in Background",
+  toast_compact_sent: "Sent /compact command to the active conversation.",
+  toast_weekly_report_sent: "Started background weekly quota report in a new conversation.",
   pill_ui_label: "Family Quota: Token-Saver Mode",
-  pill_tooltip_enabled: "Attach concise token-saving guidance pill to your next turn",
+  pill_tooltip_enabled: "Attach concise token-saving guidance pill plus live quota resource link",
   pill_tooltip_disabled_global: "Unavailable in Global Sidebar Cabin; open inside a conversation or right side pane to attach",
-  pill_helper_enabled: "Attaches as a labeled pill on your next prompt without polluting trajectory.",
+  pill_helper_enabled: "Attaches as a labeled pill with live quota resource link without polluting trajectory.",
   pill_helper_disabled: "No bound conversation in Global View; disabled cleanly.",
-  // 6-Tier Legend
-  tier_legend_title: "6-Tier Color Alert Scale",
+  // Global View: Swarm Tree Cost SVG & Slot Queue
+  swarm_tree_card_title: "Swarm Tree Cost Breakdown (Local SVG)",
+  swarm_tree_card_desc: "Aggregates root + subagent steps, thinking tokens, and compaction overhead strictly on-device.",
+  swarm_tree_empty: "No local Swarm tree rollups recorded yet; run a multi-agent task to populate.",
+  swarm_tree_steps: "{n} steps",
+  swarm_tree_thinking: "Think {k}k",
+  swarm_tree_compaction: "Compact {k}k",
+  btn_reload_swarm_trees: "Reload Trees",
+  slot_queue_card_title: "Heavy Workload Slot Queue (Reservations)",
+  slot_queue_card_desc: "Reserve a window before launching large /swarm or /goal workloads to prevent shared-pool 429 collisions.",
+  slot_queue_empty: "No active reservations in queue; check pool runway before launching heavy runs.",
+  slot_queue_bucket_label: "Target Pool",
+  slot_queue_duration_label: "Duration",
+  slot_queue_dur_15: "15 min",
+  slot_queue_dur_30: "30 min",
+  slot_queue_dur_60: "60 min",
+  btn_slot_reserve: "Reserve Slot",
+  btn_slot_release: "Release",
+  btn_slot_reload: "Refresh Queue",
+  slot_queue_own_badge: "My Slot",
+  toast_slot_reserved: "Reserved heavy workload slot in family queue.",
+  toast_slot_released: "Released your slot reservation.",
+  toast_grace_sent: "Sent polite handover grace request to active lease holder.",
+  // 6-Tier Legend (Unified `QUOTA_TIER_SPEC` U14)
+  tier_legend_title: "6-Tier Color Alert Scale (Unified Spec)",
   tier_l1_name: "L1 Plenty",
-  tier_l1_range: "51–100% left",
-  tier_l2_name: "L2 Steady",
-  tier_l2_range: "31–50% left",
+  tier_l1_range: "<50% used",
+  tier_l2_name: "L2 Normal",
+  tier_l2_range: "50–69% used",
   tier_l3_name: "L3 Notice",
-  tier_l3_range: "16–30% left",
+  tier_l3_range: "70–84% used",
   tier_l4_name: "L4 Warning",
-  tier_l4_range: "6–15% left",
+  tier_l4_range: "85–94% used",
   tier_l5_name: "L5 Critical",
-  tier_l5_range: "1–5% left",
+  tier_l5_range: "95–99% used",
   tier_l6_name: "L6 Locked",
-  tier_l6_range: "0% left",
-  // Tab 2: Guardrails, Composer HUD & Majority Voting
-  guard_card_title: "Alerts, Composer HUD & Switcher Controls",
+  tier_l6_range: "100% used",
+  // Tab 2: Guardrails, Thresholds, Quiet Hours, Covenant & Majority Voting
+  guard_card_title: "Alerts, Thresholds, Quiet Hours & HUD Controls",
   guard_card_desc: "Monitors Antigravity quota only using the 6-tier color scale and never changes your chosen model. Composer and account details remain strictly on-device.",
   guard_credits_locked: "0-Token Lock ON",
   guard_credits_unlocked: "Hard Lock OFF",
   guard_sw_zero_credit_title: "Zero-Credit-Burn Hard Lock (<=1% Free Pool)",
-  guard_sw_zero_credit_hint: "Engages a 0-Token safety lock at <= 1% remaining free quota to prevent accidental overage charges.",
-  guard_sw_preflight_title: "/goal & /swarm Low-Quota Advisory (<20%)",
+  guard_sw_zero_credit_hint: "Engages a 0-Token safety lock at <= 1% remaining free quota or unexpected Prompt Credits drop.",
+  guard_sw_preflight_title: "/goal & /swarm Low-Quota Advisory",
   guard_sw_preflight_hint: "Shows an advisory notice when the target 5-hour limit falls below {pct}% remaining.",
-  guard_sw_hud_title: "Show 6-Tier Quota Readout in Composer (Default ON)",
-  guard_sw_hud_hint: "Renders a borderless inline colored Antigravity quota readout inside the composer footer bar.",
+  guard_sw_reporting_pause_title: "One-Click Pause Usage Reporting (Heartbeat Only)",
+  guard_sw_reporting_pause_hint: "Pauses outbound usage event reporting while keeping read-only quota sync and a visible paused banner.",
+  guard_sw_hud_title: "Optional Passive-CDP Quota HUD in Composer (Default ON)",
+  guard_sw_hud_hint: "Optional enhancement layer: renders an inline 6-tier quota readout via read-only local passive CDP.",
   guard_sw_coexist_title: "Hide Duplicate Context/Speed Alongside agy-powertools (Recommended)",
   guard_sw_coexist_hint: "When agy-powertools is detected in the composer, hides duplicate context and throughput pills.",
   guard_sw_local_stats_title: "Show Local Context Ring & Speed in Composer (Default ON)",
@@ -36618,6 +41720,13 @@ var EN_MESSAGES = {
   guard_sw_sidebar_switcher_hint: "Places a cached local balance & compliant pre-flight switcher popover at the bottom-left sidebar (reads zero OAuth tokens).",
   guard_sw_vote_popup_title: "Local Popup for Override Votes (Default ON)",
   guard_sw_vote_popup_hint: "Shows a lightweight Approve/Reject dialog whenever an authorized member requests a temporary boost.",
+  guard_thresholds_title: "Configurable Threshold & Quiet Hours",
+  guard_preflight_pct_label: "Low-Quota Advisory (%)",
+  guard_quiet_enabled_label: "Enable Night Quiet Hours Cap",
+  guard_quiet_start_label: "Start Hour (0–23)",
+  guard_quiet_end_label: "End Hour (0–23)",
+  guard_quiet_cap_label: "Quiet Hours Max Cap (%)",
+  btn_save_thresholds: "Save Threshold & Quiet Hours",
   recon_alert_title: "Antigravity Reconciliation Gap Detected",
   recon_alert_body: "{bucket}: Official used {official}% vs plugins reported {reported}% ({gap}% unattributed). Check unmonitored seats on the Web Dashboard.",
   votes_card_title: "Pending Majority Override Votes",
@@ -36626,12 +41735,25 @@ var EN_MESSAGES = {
   vote_status_pending: "Pending",
   vote_status_approved: "Approved",
   vote_status_rejected: "Rejected",
-  vote_progress_label: "{approve}/{req} approvals ({total} eligible voters)",
+  vote_status_withdrawn: "Withdrawn",
+  vote_requester_label: "Requester",
+  vote_pool_rem_label: "Pool Remaining",
+  vote_quorum_label: "Quorum",
+  vote_quorum_all: "All Members Majority",
+  vote_quorum_active_24h: "24h Active Majority",
+  vote_quorum_online: "Online Members Majority",
+  vote_progress_label: "Approve {approve}/{req} · Reject {reject} ({total} eligible voters)",
+  vote_already_voted_approve: "You voted Approve",
+  vote_already_voted_reject: "You voted Reject",
+  vote_expires_prefix: "Expires",
   btn_reload_votes: "Refresh Votes",
   btn_vote_approve: "Approve",
   btn_vote_reject: "Reject",
-  btn_open_web_handoff: "Generate 5-Min Web Link",
-  handoff_hint: "Single-use passwordless link expires in 5 minutes; copy and open in your browser.",
+  btn_vote_withdraw: "Withdraw",
+  toast_grant_withdrawn: "Override request withdrawn.",
+  btn_open_web_handoff: "Generate 5-Min PIN-less Claim Link",
+  handoff_hint: "Single-use PIN-less Web claim link expires in 5 minutes; open directly or copy to browser.",
+  handoff_link_title: "PIN-less Web Claim Link",
   grant_card_title: "Request Single-Window Temporary Override",
   grant_card_desc: "Notes are encrypted locally with AES-256-GCM before egress and sent to authorized members for majority voting.",
   grant_bucket_label: "Target Model & Limit Window",
@@ -36643,7 +41765,20 @@ var EN_MESSAGES = {
   grant_reason_label: "Encrypted Purpose Note (Optional)",
   grant_reason_placeholder: "e.g. Completing milestone integration regression run before 18:00",
   btn_submit_grant: "Submit Override Request",
-  // Tab 3: Family Group Chat
+  // Family Covenant & 12-Month Cooldown / Renewal Ledger
+  covenant_card_title: "Family Covenant & 12-Month Cooldown / Renewal Ledger",
+  covenant_card_desc: "Soft-governance default (private-first, neutral group copy, zero public shaming). Dates stay strictly local.",
+  covenant_join_date_label: "Family Join Date",
+  covenant_paid_through_label: "Paid Through Date",
+  covenant_cost_share_label: "Monthly Share Ref",
+  btn_save_lifecycle: "Save Local Notes",
+  covenant_cooldown_active: "Google 12-month family switch lock: {days}d remaining (unlocks {date})",
+  covenant_cooldown_clear: "12+ months elapsed; no Google Play family cooldown lock active.",
+  covenant_renewal_due: "Renewal reminder: {days}d until {date}.",
+  covenant_renewal_overdue: "Renewal date {date} passed ({days}d ago); please reconcile with the family organizer.",
+  covenant_renewal_ok: "Paid through {date} ({days}d remaining).",
+  covenant_empty_dates: "Set Join Date & Paid-Through Date to track the 12-month Google Play cooldown and T-7/T-3/T-1 renewal dates locally.",
+  // Tab 3: Family Group Chat & Soft-Diplomacy
   chat_card_title: "E2EE Family Group Chat",
   chat_card_desc: "AES-256-GCM room keys shared among up to 6 family members, synced in real time with the Web Dashboard.",
   chat_new_room_placeholder: "New room name (e.g. Release Squad)",
@@ -36657,11 +41792,17 @@ var EN_MESSAGES = {
   chat_member_count: "{n} members",
   chat_quota_card_prefix: "Quota Snapshot",
   chat_quota_card_empty: "Antigravity quota snapshot synced",
+  chat_diplomacy_title: "Soft-Diplomacy Quick Templates (Private-First / Group Neutral)",
+  chat_diplomacy_private: "Private",
+  chat_diplomacy_group: "Group",
+  chat_char_count: "{used} / {max}",
   // Tab 4: Local Saved Accounts & Windows Compliant Account Switch
   accounts_card_title: "Saved Local Accounts & Quota Overview",
   accounts_card_desc: "Reads strictly local cached profiles (zero OAuth tokens or cookies); elapsed windows estimate ≈100%.",
   accounts_win_5h: "5-Hour",
   accounts_win_weekly: "Weekly",
+  accounts_gemini_only: "Gemini Only",
+  accounts_all_pools: "All Pools",
   accounts_mask_emails: "Mask Emails",
   accounts_show_emails: "Show Emails",
   accounts_badge_active: "Active",
@@ -36669,16 +41810,26 @@ var EN_MESSAGES = {
   accounts_badge_bypass: "Silent Bypass",
   accounts_badge_relogin: "Relogin Needed",
   accounts_est_reset: "≈100% est. reset",
+  accounts_synced_at: "Synced {time}",
   accounts_alias_placeholder: "Local alias (max 32 chars)",
   accounts_alias_edit: "Edit alias",
   accounts_alias_save: "Save",
   accounts_alias_cancel: "Cancel",
+  accounts_remove_btn: "Remove",
+  accounts_remove_confirm: "Confirm Remove",
+  toast_profile_removed: "Removed cached local account profile.",
   accounts_empty_hint: "No additional cached accounts yet. Official switches are captured locally after refresh.",
   accounts_personal_note: "Non-family personal account; 0 bytes uploaded while active.",
   switch_card_title: "Windows Compliant Switch Safety Pre-Flight",
-  switch_card_desc: "Verifies top conversations, Swarm/subagent child trees, presence locks, and peer leases to prevent cross-account bleed.",
+  switch_card_desc: "Verifies top conversations, Swarm/subagent child trees, presence locks, storage state, and peer leases to prevent cross-account bleed.",
+  switch_target_label: "Target Account",
+  switch_target_family: "Family Seat",
+  switch_target_personal: "Personal Solo",
   switch_badge_safe: "Safe to Switch",
+  switch_badge_unknown: "LS Offline · Check Manually",
   switch_badge_hold: "Hold / Tier {tier}",
+  switch_storage_unverified_badge: "Storage Unverified",
+  switch_unknown_banner: "Local Language Server is unreachable; visually confirm all editor tabs finished streaming before signing out.",
   btn_recheck: "Re-Check",
   check_top_conv: "Top Conversations Idle",
   check_top_conv_detail: "Running top conversations = {n}",
@@ -36690,10 +41841,11 @@ var EN_MESSAGES = {
   check_family_lease_detail: "Active peer leases = {n}",
   check_status_clear: "Clear",
   check_status_busy: "Busy",
+  check_status_unknown: "Unknown",
   switch_blockers_title: "Active Pre-Flight Blockers",
   tier1_title: "Tier 1 · Official Sign-Out / Sign-In",
   tier1_badge: "Recommended",
-  tier1_desc: "Zero file tampering. Once all 4 checks read Clear, use Antigravity's official Account menu to sign out and back in. Personal accounts enter 0-second Silent Bypass.",
+  tier1_desc: "Zero file tampering. Once all checks read Clear, use Antigravity's official Account menu to sign out and back in. Personal accounts enter 0-second Silent Bypass.",
   tier2_title: "Tier 2 · Separate OS User / WSL2",
   tier2_badge: "Concurrent Safe",
   tier2_desc: "Need family and personal accounts online at once? Use a second Windows local user (Win + L) or separate WSL2 distro for isolated state and daemon processes.",
@@ -36702,8 +41854,11 @@ var EN_MESSAGES = {
   tier3_unlocked: "Unlocked",
   tier3_locked: "Locked",
   tier3_sw_title: "Enable Tier 3 Process-Drained Cold Vault Check",
-  tier3_sw_hint: "Keep OFF for daily usage. Any live Antigravity process strictly aborts cold operations.",
-  // Tab 5: Zero-Knowledge Sync & Privacy Audit
+  tier3_sw_hint: "Keep OFF for daily usage; requires 2-step confirmation. Any live Antigravity process strictly aborts cold operations.",
+  tier3_arm_btn: "Unlock Tier 3…",
+  tier3_confirm_btn: "Confirm Unlock Tier 3",
+  tier3_lock_btn: "Lock Tier 3",
+  // Tab 5: Sync, Onboarding, Notifications, Health Doctor, Disk Cleanup & Privacy Audit
   privacy_card_title: "Zero-Knowledge Privacy Boundary & Vault",
   privacy_card_desc: "Closed Zod schemas block all 12 sensitive data categories before egress; only blinded aggregate counters and ciphertext leave your device.",
   privacy_zero_pii_ok: "12/12 Zero-PII Verified",
@@ -36731,8 +41886,13 @@ var EN_MESSAGES = {
   privacy_blind_id_label: "Blind ID",
   privacy_local_only_val: "local-only",
   privacy_device_label: "Device",
-  enroll_card_title: "Cloudflare E2EE Family Hub Enrollment",
-  enroll_card_desc: "Your passkey derives subkeys locally via PBKDF2-HMAC-SHA256 (600,000 iter) and seals exclusively in Win32 Credential Manager / DPAPI.",
+  enroll_card_title: "One-Click Join (agy-join://) & E2EE Enrollment",
+  enroll_card_desc: "Paste an admin-generated agy-join://v1/... string to auto-fill hub parameters; your passkey derives locally via PBKDF2-600k into Win32 DPAPI.",
+  join_pkg_label: "One-Click Join String (Optional Paste)",
+  join_pkg_placeholder: "Paste agy-join://v1/... to auto-fill API URL, Family UUID & Enrollment Code",
+  btn_parse_join: "Parse & Fill",
+  btn_test_connection: "Test Connection",
+  toast_join_parsed: "Join package parsed and enrollment fields filled.",
   enroll_endpoint_label: "Agent Sync HTTPS Endpoint",
   enroll_family_label: "Family Group UUID",
   enroll_passkey_label: "Family Passkey (Never Transmitted)",
@@ -36744,33 +41904,67 @@ var EN_MESSAGES = {
   enroll_device_placeholder: "e.g. Study Room Workstation",
   btn_dry_run: "Preview Dry-Run Pulse (0 Bytes)",
   btn_enroll_submit: "Seal Vault & Enroll Device",
+  notify_card_title: "External Zero-PII Notifications (Generic Webhook & Telegram Only)",
+  notify_card_desc: "Configured by the family admin in the Web Console. Strictly supports Generic Webhook and Telegram Bot with zero emails, prompts, or workspace paths.",
+  notify_webhook_badge: "Generic Webhook",
+  notify_telegram_badge: "Telegram Bot",
+  notify_zero_pii_hint: "Covers low-quota alerts, override votes, reconciliation gaps, and renewal reminders.",
+  doctor_card_title: "Local Health Doctor & Redacted Diagnostics",
+  doctor_card_desc: "Verifies Node, LS latency & schema, Hook/Sidecar heartbeats, optional Passive-CDP HUD attachment, cloud reachability, and clock offset.",
+  btn_run_doctor: "Run Doctor",
+  btn_copy_diag_json: "Copy Redacted JSON",
+  doctor_status_healthy: "Healthy",
+  doctor_status_warning: "Warnings",
+  doctor_status_error: "Errors Found",
+  doctor_hud_note: "Disclosure: The Composer HUD is an optional enhancement layer using read-only passive CDP. Native MCP App controls and Hooks guardrails operate 100% independently when detached.",
+  doctor_hud_attached: "Passive-CDP HUD Attached ({n} target)",
+  doctor_hud_detached: "Passive-CDP HUD Detached (Optional)",
+  doctor_sidecar_alive: "Sidecar Alive",
+  doctor_sidecar_offline: "Sidecar Heartbeat Missing",
+  doctor_empty_hint: "Click Run Doctor to execute local checks and produce a Zero-PII diagnostics JSON.",
+  cleanup_card_title: "Local Conversations Disk Cleanup & Reversible Archive",
+  cleanup_card_desc: "Scans %USERPROFILE%\\.gemini\\antigravity\\conversations & brain (>2 GiB warning) and reversibly sets archived: true while merging tags — never deletes data.",
+  btn_scan_disk: "Scan Disk",
+  btn_archive_stale: "Archive Stale (>30d)",
+  cleanup_total_label: "Total Size",
+  cleanup_stale_label: "Stale (>30d)",
+  cleanup_over_limit_badge: "Over 2 GiB Threshold",
+  cleanup_ok_badge: "Healthy Size",
+  cleanup_empty_hint: "Click Scan Disk to measure local conversation storage; archiving is 100% reversible with zero deletions.",
   dry_run_title: "Dry-Run Envelope Preview (POST {path} / {bytes} B / 0 B sent)",
   dry_run_badge: "Strict Schema Passed",
   audit_card_title: "Outbound Privacy Audit Log (outbound-audit.jsonl)",
   audit_card_desc: "Every live or dry-run packet is logged to %LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl ({bytes} bytes total).",
   btn_reload_audit: "Reload Log",
+  btn_open_audit_pane: "Open Audit in Side Pane",
+  btn_copy_audit_json: "Copy Audit JSON",
+  audit_open_pane_fallback: "Host declined opening a non-workspace file; use the built-in audit table below.",
   audit_empty_hint: '0 outbound packets recorded yet (100% air-gapped). Click "Preview Dry-Run Pulse" above to inspect the closed envelope schema.',
   audit_tag_dry_run: "DRY-RUN 0B",
   erase_card_title: "Cryptographic Self-Erase & Leave Family",
   erase_card_desc: "Sends an Ed25519-signed delete request to purge the remote device record and permanently destroys local Win32 DPAPI root keys.",
   btn_arm_erase: "Cryptographic Self-Erase & Leave…",
   btn_confirm_erase: "Confirm Permanent Key Shred & Leave",
+  btn_force_local_erase: "Force Local-Only Key Shred",
+  erase_retry_warning: "Remote hub was unreachable; local vault keys were preserved for retry. Use Force Local-Only Shred only if the hub is permanently retired.",
   btn_cancel: "Cancel",
   erase_footer_hint: "Immediately returns the plugin to Air-Gapped Local Mode.",
   // Toasts & Status Feedback
   toast_cancelled: "Operation cancelled: {reason}",
   toast_standalone_preview: "Standalone preview updated locally; open inside Antigravity for live MCP tools.",
   toast_standalone_readonly: "Standalone preview active; open inside Antigravity to run live server tools.",
+  toast_disconnected_error: "Not connected to local MCP server; cannot refresh live quota. Click Reconnect.",
   toast_tool_error: "Server tool returned an error.",
   toast_tool_failed: "Tool call failed: {msg}",
   toast_pill_need_chat: "Context pills require an active conversation (unavailable in Global Sidebar Cabin).",
   toast_pill_cleared: "Cleared Token-Saving Context Pill.",
-  toast_pill_attached: "Attached Token-Saving Context Pill to your next message.",
+  toast_pill_attached: "Attached Token-Saving Context Pill with live quota resource link.",
   toast_pill_error: "Unable to update model context: {msg}",
   toast_refreshed: "Quota and guardrail snapshot refreshed.",
   toast_policy_updated: "Local policy preference saved.",
   toast_alias_saved: "Local account alias updated.",
   toast_copied: "Copied to clipboard.",
+  toast_copy_failed: "Clipboard blocked in sandbox; select the fallback text box to copy manually.",
   toast_switch_checked: "Completed Windows switch safety pre-flight.",
   toast_dry_run_ok: "Generated verified Dry-Run pulse envelope (0 network bytes sent).",
   toast_audit_reloaded: "Reloaded local outbound-audit.jsonl log.",
@@ -36778,7 +41972,9 @@ var EN_MESSAGES = {
   toast_enrolled_ok: "Enrolled with Cloudflare E2EE Family Hub.",
   toast_vote_ok: "Signed vote recorded: {status} ({approve}/{req}).",
   toast_chat_sent: "End-to-end encrypted message sent.",
-  toast_handoff_ok: "Generated 5-minute single-use Web Dashboard link."
+  toast_handoff_ok: "Generated 5-minute PIN-less Web Claim Link.",
+  toast_doctor_done: "Local Health Doctor diagnostics completed.",
+  toast_disk_scanned: "Completed local conversations disk usage scan."
 };
 var I18N_DICTIONARIES = {
   "zh-CN": ZH_CN_MESSAGES,
@@ -36841,10 +42037,26 @@ __name(localizePaceBadge, "localizePaceBadge");
 // src/runtime-adapter.ts
 var DEFAULT_PLACEHOLDER_BLIND_ID = "0".repeat(64);
 var DEFAULT_DRY_RUN_FAMILY_ID = "00000000-0000-4000-8000-000000000000";
+var PROFILE_KEY_RE = /^[a-f0-9]{8,64}$/i;
+var EXTENDED_UI_PREFS_FILE = "ui-prefs.json";
+var ACCOUNT_PROFILES_FILE = "account-profiles.json";
+var SAFETY_CURSOR_FILE = "safety-log-cursor.json";
+var DEFAULT_QUIET_HOURS = {
+  enabled: false,
+  startHour: 23,
+  endHour: 8,
+  maxUtilizationPpm: 6e5
+};
+var DEFAULT_LIFECYCLE_PREFS = {
+  joinDateIso: null,
+  paidThroughIso: null,
+  costShareAmount: null,
+  currency: "CNY"
+};
 function resolveRuntimeDirectories(opts, env = process.env) {
-  const home = os6.homedir();
-  const pluginDataDir = path10.resolve(
-    opts?.pluginDataDir || env.AGY_FC_PLUGIN_DATA || env.PLUGIN_DATA || path10.join(
+  const home = os8.homedir();
+  const pluginDataDir = path14.resolve(
+    opts?.pluginDataDir || env.AGY_FC_PLUGIN_DATA || env.PLUGIN_DATA || path14.join(
       home,
       ".gemini",
       "antigravity",
@@ -36852,10 +42064,10 @@ function resolveRuntimeDirectories(opts, env = process.env) {
       "agy-family-control"
     )
   );
-  const localAppDataDir = path10.resolve(
-    opts?.localAppDataDir || env.LOCALAPPDATA || path10.join(home, "AppData", "Local")
+  const localAppDataDir = path14.resolve(
+    opts?.localAppDataDir || env.LOCALAPPDATA || path14.join(home, "AppData", "Local")
   );
-  const auditFilePath = path10.join(
+  const auditFilePath = path14.join(
     localAppDataDir,
     "agy-family-control",
     "audit",
@@ -36864,20 +42076,26 @@ function resolveRuntimeDirectories(opts, env = process.env) {
   return { pluginDataDir, localAppDataDir, auditFilePath };
 }
 __name(resolveRuntimeDirectories, "resolveRuntimeDirectories");
+function readRawJsonObject(filePath) {
+  if (!fs15.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      withWindowsFsRetrySync(() => fs15.readFileSync(filePath, "utf8"))
+    );
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+__name(readRawJsonObject, "readRawJsonObject");
 function readPersistedLocaleFallback(pluginDataDir) {
   for (const filename of ["config.json", "quota-state.json", "ui-locale.json"]) {
-    const p2 = path10.join(pluginDataDir, filename);
-    if (!fs11.existsSync(p2)) {
-      continue;
-    }
-    try {
-      const parsed = JSON.parse(
-        withWindowsFsRetrySync(() => fs11.readFileSync(p2, "utf8"))
-      );
-      if (parsed.locale === "zh-CN" || parsed.locale === "en") {
-        return parsed.locale;
-      }
-    } catch {
+    const raw = readRawJsonObject(path14.join(pluginDataDir, filename));
+    if (!raw) continue;
+    if (typeof raw.locale === "string" && raw.locale.trim().length > 0) {
+      return normalizeUiLocale(raw.locale);
     }
   }
   return null;
@@ -36887,39 +42105,44 @@ function resolveEffectiveLocale(params) {
   if (params.explicitLocale) {
     return normalizeUiLocale(params.explicitLocale);
   }
-  const snapLocale = params.snapshot?.locale;
-  if (snapLocale === "zh-CN" || snapLocale === "en") {
-    return snapLocale;
+  if (params.snapshot?.locale) {
+    return normalizeUiLocale(params.snapshot.locale);
   }
-  const cfgLocale = params.config?.locale;
-  if (cfgLocale === "zh-CN" || cfgLocale === "en") {
-    return cfgLocale;
+  if (params.config?.locale) {
+    return normalizeUiLocale(params.config.locale);
   }
   return readPersistedLocaleFallback(params.pluginDataDir) ?? DEFAULT_UI_LOCALE;
 }
 __name(resolveEffectiveLocale, "resolveEffectiveLocale");
-var PROFILE_KEY_RE = /^[a-f0-9]{8,64}$/i;
-var EXTENDED_UI_PREFS_FILE = "ui-prefs.json";
-var ACCOUNT_PROFILES_FILE = "account-profiles.json";
-function readRawJsonObject(filePath) {
-  if (!fs11.existsSync(filePath)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(
-      withWindowsFsRetrySync(() => fs11.readFileSync(filePath, "utf8"))
-    );
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+function sanitizeIsoDateOrNull(val) {
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
 }
-__name(readRawJsonObject, "readRawJsonObject");
+__name(sanitizeIsoDateOrNull, "sanitizeIsoDateOrNull");
+function sanitizeLifecyclePrefs(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_LIFECYCLE_PREFS };
+  }
+  const obj = raw;
+  const amountNum = Number(obj.costShareAmount);
+  const costShareAmount = obj.costShareAmount !== null && obj.costShareAmount !== void 0 && Number.isFinite(amountNum) && amountNum >= 0 && amountNum <= 1e5 ? Math.round(amountNum * 100) / 100 : null;
+  const currencyRaw = typeof obj.currency === "string" ? obj.currency.trim().toUpperCase().slice(0, 8) : "CNY";
+  return {
+    joinDateIso: sanitizeIsoDateOrNull(obj.joinDateIso),
+    paidThroughIso: sanitizeIsoDateOrNull(obj.paidThroughIso),
+    costShareAmount,
+    currency: currencyRaw || "CNY"
+  };
+}
+__name(sanitizeLifecyclePrefs, "sanitizeLifecyclePrefs");
 function readExtendedUiPrefs(pluginDataDir) {
   let composerCoexistCompact;
   let sidebarAccountSwitcherEnabled;
+  let themeOverride = "auto";
+  let lifecyclePrefs = { ...DEFAULT_LIFECYCLE_PREFS };
   for (const filename of ["quota-state.json", "config.json", EXTENDED_UI_PREFS_FILE]) {
-    const raw = readRawJsonObject(path10.join(pluginDataDir, filename));
+    const raw = readRawJsonObject(path14.join(pluginDataDir, filename));
     if (!raw) continue;
     if (composerCoexistCompact === void 0 && typeof raw.composerCoexistCompact === "boolean") {
       composerCoexistCompact = raw.composerCoexistCompact;
@@ -36927,10 +42150,18 @@ function readExtendedUiPrefs(pluginDataDir) {
     if (sidebarAccountSwitcherEnabled === void 0 && typeof raw.sidebarAccountSwitcherEnabled === "boolean") {
       sidebarAccountSwitcherEnabled = raw.sidebarAccountSwitcherEnabled;
     }
+    if (raw.themeOverride === "auto" || raw.themeOverride === "dark" || raw.themeOverride === "light") {
+      themeOverride = raw.themeOverride;
+    }
+    if (raw.lifecyclePrefs && typeof raw.lifecyclePrefs === "object") {
+      lifecyclePrefs = sanitizeLifecyclePrefs(raw.lifecyclePrefs);
+    }
   }
   return {
     composerCoexistCompact: composerCoexistCompact ?? true,
-    sidebarAccountSwitcherEnabled: sidebarAccountSwitcherEnabled ?? true
+    sidebarAccountSwitcherEnabled: sidebarAccountSwitcherEnabled ?? true,
+    themeOverride,
+    lifecyclePrefs
   };
 }
 __name(readExtendedUiPrefs, "readExtendedUiPrefs");
@@ -36938,46 +42169,35 @@ function persistExtendedUiPrefs(pluginDataDir, patch) {
   const prev = readExtendedUiPrefs(pluginDataDir);
   const next = {
     composerCoexistCompact: typeof patch.composerCoexistCompact === "boolean" ? patch.composerCoexistCompact : prev.composerCoexistCompact,
-    sidebarAccountSwitcherEnabled: typeof patch.sidebarAccountSwitcherEnabled === "boolean" ? patch.sidebarAccountSwitcherEnabled : prev.sidebarAccountSwitcherEnabled
+    sidebarAccountSwitcherEnabled: typeof patch.sidebarAccountSwitcherEnabled === "boolean" ? patch.sidebarAccountSwitcherEnabled : prev.sidebarAccountSwitcherEnabled,
+    themeOverride: patch.themeOverride === "auto" || patch.themeOverride === "dark" || patch.themeOverride === "light" ? patch.themeOverride : prev.themeOverride,
+    lifecyclePrefs: patch.lifecyclePrefs ? sanitizeLifecyclePrefs({ ...prev.lifecyclePrefs, ...patch.lifecyclePrefs }) : prev.lifecyclePrefs
   };
-  if (patch.composerCoexistCompact === void 0 && patch.sidebarAccountSwitcherEnabled === void 0) {
+  if (patch.composerCoexistCompact === void 0 && patch.sidebarAccountSwitcherEnabled === void 0 && patch.themeOverride === void 0 && patch.lifecyclePrefs === void 0) {
     return next;
   }
   ensureDirSync(pluginDataDir);
-  let persistedInPrimary = true;
-  const configPath = path10.join(pluginDataDir, "config.json");
-  const rawConfig = readRawJsonObject(configPath);
-  if (rawConfig) {
-    const candidate = { ...rawConfig, ...next };
-    const checked = LocalConfigSchema.safeParse(candidate);
-    if (checked.success) {
-      atomicWriteFileSync(configPath, JSON.stringify(checked.data, null, 2));
-    } else {
-      persistedInPrimary = false;
-    }
-  } else {
-    persistedInPrimary = false;
-  }
-  const snapPath = path10.join(pluginDataDir, "quota-state.json");
-  const rawSnap = readRawJsonObject(snapPath);
-  if (rawSnap) {
-    const candidate = { ...rawSnap, ...next };
-    const checked = QuotaStateSnapshotSchema.safeParse(candidate);
-    if (checked.success) {
-      atomicWriteFileSync(snapPath, JSON.stringify(checked.data, null, 2));
-    } else {
-      persistedInPrimary = false;
-    }
-  }
-  if (!persistedInPrimary) {
-    atomicWriteFileSync(
-      path10.join(pluginDataDir, EXTENDED_UI_PREFS_FILE),
-      JSON.stringify(next, null, 2)
-    );
-  }
+  atomicWriteFileSync(
+    path14.join(pluginDataDir, EXTENDED_UI_PREFS_FILE),
+    JSON.stringify(next, null, 2)
+  );
   return next;
 }
 __name(persistExtendedUiPrefs, "persistExtendedUiPrefs");
+function sanitizeAiCredits(credits) {
+  if (!credits) {
+    return null;
+  }
+  return {
+    userTierId: credits.userTierId ?? null,
+    userTierName: credits.userTierName ?? null,
+    availablePromptCredits: typeof credits.availablePromptCredits === "number" && Number.isFinite(credits.availablePromptCredits) ? credits.availablePromptCredits : null,
+    monthlyPromptCredits: typeof credits.monthlyPromptCredits === "number" && Number.isFinite(credits.monthlyPromptCredits) ? credits.monthlyPromptCredits : null,
+    availableFlowCredits: null,
+    monthlyFlowCredits: null
+  };
+}
+__name(sanitizeAiCredits, "sanitizeAiCredits");
 function sanitizeAccountSlot(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
@@ -37025,7 +42245,7 @@ function sanitizeAccountProfile(raw) {
 }
 __name(sanitizeAccountProfile, "sanitizeAccountProfile");
 function readLocalAccountProfilesSafe(pluginDataDir) {
-  const filePath = path10.join(pluginDataDir, ACCOUNT_PROFILES_FILE);
+  const filePath = path14.join(pluginDataDir, ACCOUNT_PROFILES_FILE);
   const raw = readRawJsonObject(filePath);
   if (!raw || !Array.isArray(raw.profiles)) {
     return null;
@@ -37074,65 +42294,360 @@ function setLocalAccountAliasSafe(pluginDataDir, profileKey, alias) {
   };
   ensureDirSync(pluginDataDir);
   atomicWriteFileSync(
-    path10.join(pluginDataDir, ACCOUNT_PROFILES_FILE),
+    path14.join(pluginDataDir, ACCOUNT_PROFILES_FILE),
     JSON.stringify(updated, null, 2)
   );
   return updated;
 }
 __name(setLocalAccountAliasSafe, "setLocalAccountAliasSafe");
-function parseConfigWithOptionalLocale(candidate, locale) {
-  const withAll = LocalConfigSchema.safeParse({
-    ...candidate,
-    locale
-  });
-  if (withAll.success) {
-    return withAll.data;
+function removeLocalAccountProfileSafe(pluginDataDir, profileKey) {
+  const cleanKey = profileKey.trim().toLowerCase();
+  if (!PROFILE_KEY_RE.test(cleanKey)) {
+    throw new Error("Invalid local account profile key.");
   }
-  const strippedUi = { ...candidate, locale };
-  delete strippedUi.composerCoexistCompact;
-  delete strippedUi.sidebarAccountSwitcherEnabled;
-  const withLocale = LocalConfigSchema.safeParse(strippedUi);
-  if (withLocale.success) {
-    return withLocale.data;
-  }
-  const withoutLocale = { ...strippedUi };
-  delete withoutLocale.locale;
-  return LocalConfigSchema.parse(withoutLocale);
+  const filePath = path14.join(pluginDataDir, ACCOUNT_PROFILES_FILE);
+  return removeLocalAccountProfile(filePath, cleanKey, { force: false });
 }
-__name(parseConfigWithOptionalLocale, "parseConfigWithOptionalLocale");
-function loadOrCreateLocalConfig(pluginDataDir) {
-  const configPath = path10.join(pluginDataDir, "config.json");
-  if (fs11.existsSync(configPath)) {
-    try {
-      const raw = JSON.parse(
-        withWindowsFsRetrySync(() => fs11.readFileSync(configPath, "utf8"))
-      );
-      const loc = normalizeUiLocale(raw.locale ?? DEFAULT_UI_LOCALE);
-      return parseConfigWithOptionalLocale(raw, loc);
-    } catch {
+__name(removeLocalAccountProfileSafe, "removeLocalAccountProfileSafe");
+function isPidAlive3(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+__name(isPidAlive3, "isPidAlive");
+function readSidecarHudStatus(pluginDataDir, opts) {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const hb = readRawJsonObject(path14.join(pluginDataDir, "sidecar-heartbeat.json"));
+  const legacySidecar = readRawJsonObject(path14.join(pluginDataDir, "sidecar-status.json"));
+  const legacyHud = readRawJsonObject(path14.join(pluginDataDir, "hud-status.json"));
+  const pid = typeof hb?.pid === "number" ? hb.pid : typeof legacySidecar?.pid === "number" ? legacySidecar.pid : 0;
+  const heartbeatMs = typeof hb?.heartbeatMs === "number" ? hb.heartbeatMs : typeof hb?.heartbeatAtMs === "number" ? hb.heartbeatAtMs : typeof legacySidecar?.heartbeatAtMs === "number" ? legacySidecar.heartbeatAtMs : typeof legacySidecar?.updatedAtMs === "number" ? legacySidecar.updatedAtMs : null;
+  const freshHb = heartbeatMs !== null && nowMs - heartbeatMs <= 9e4;
+  const sidecarAlive = pid > 0 && isPidAlive3(pid) || freshHb;
+  const sidecarVersion = typeof hb?.version === "string" ? hb.version : typeof legacySidecar?.version === "string" ? legacySidecar.version : null;
+  const liveAttached = Boolean(opts?.liveHudBridge?.isAttached?.());
+  const liveTargets = Number(
+    opts?.liveHudBridge?.getAttachedTargetCount?.() ?? opts?.liveHudBridge?.getAttachedCount?.() ?? (liveAttached ? 1 : 0)
+  );
+  const fileHudAttached = Boolean(
+    hb?.hudAttached ?? legacyHud?.attached ?? legacyHud?.passiveCdpAttached ?? legacySidecar?.passiveCdpAttached ?? legacySidecar?.cdpAttached ?? false
+  );
+  const fileTargets = typeof hb?.activeTargets === "number" ? hb.activeTargets : fileHudAttached ? 1 : 0;
+  return {
+    sidecarAlive,
+    sidecarVersion,
+    sidecarHeartbeatMs: heartbeatMs,
+    hudAttached: liveAttached || fileHudAttached,
+    activeTargets: Math.max(liveTargets, fileTargets),
+    realtimeWsConnected: Boolean(
+      opts?.realtimeWsConnected || legacySidecar?.wsConnected
+    )
+  };
+}
+__name(readSidecarHudStatus, "readSidecarHudStatus");
+function readLocalSafetyStats(pluginDataDir, opts) {
+  const cursorPath = path14.join(pluginDataDir, SAFETY_CURSOR_FILE);
+  let prevState = null;
+  const raw = readRawJsonObject(cursorPath);
+  if (raw && raw.version === 1 && raw.totals && typeof raw.totals === "object") {
+    prevState = raw;
+  }
+  try {
+    const summary = parseSafetyClassifierLogs({
+      state: prevState ?? createEmptySafetyLogCursorState(),
+      userHomeDir: opts?.userHomeDir,
+      appDataDir: opts?.appDataDir,
+      localAppDataDir: opts?.localAppDataDir
+    });
+    if (summary.scannedBytes > 0) {
+      ensureDirSync(pluginDataDir);
+      atomicWriteFileSync(cursorPath, JSON.stringify(summary.nextState, null, 2));
+    }
+    return {
+      total429Count: summary.total429Count,
+      sirFlashLiteCount: summary.sirFlashLiteCount,
+      severeInternalRisksAgyCount: summary.severeInternalRisksAgyCount,
+      toolSafetyTriggeredCount: summary.toolSafetyTriggeredCount,
+      rateLimitedClassifierCount: summary.rateLimitedClassifierCount,
+      lastEventAtMs: summary.lastEventAtMs
+    };
+  } catch {
+    const totals = prevState?.totals;
+    return {
+      total429Count: totals?.total429Count ?? 0,
+      sirFlashLiteCount: totals?.sirFlashLiteCount ?? 0,
+      severeInternalRisksAgyCount: totals?.severeInternalRisksAgyCount ?? 0,
+      toolSafetyTriggeredCount: totals?.toolSafetyTriggeredCount ?? 0,
+      rateLimitedClassifierCount: totals?.rateLimitedClassifierCount ?? 0,
+      lastEventAtMs: prevState?.lastEventAtMs ?? null
+    };
+  }
+}
+__name(readLocalSafetyStats, "readLocalSafetyStats");
+function computeLocalCacheSavings(localTelemetry, cnyRate = DEFAULT_USD_TO_CNY_RATE) {
+  if (!localTelemetry) return null;
+  let totalCacheReadTokens = 0;
+  const records = [];
+  if (localTelemetry.byConversation && Object.keys(localTelemetry.byConversation).length > 0) {
+    for (const conv of Object.values(localTelemetry.byConversation)) {
+      const cr = conv.contextWindow?.cacheReuseTokens ?? 0;
+      if (cr > 0) {
+        totalCacheReadTokens += cr;
+        records.push({ model: conv.actualModel || "claude-sonnet-4-5", cacheReadTokens: cr });
+      }
+    }
+  } else if (localTelemetry.contextWindow?.cacheReuseTokens) {
+    totalCacheReadTokens = localTelemetry.contextWindow.cacheReuseTokens;
+    records.push({
+      model: localTelemetry.actualModel || "claude-sonnet-4-5",
+      cacheReadTokens: totalCacheReadTokens
+    });
+  }
+  if (records.length === 0) {
+    return null;
+  }
+  const usd = estimateCacheSavingsUsd(records);
+  const formatted = formatUsdAndCny(usd, cnyRate);
+  return {
+    usd: formatted.usd,
+    cny: formatted.cny,
+    cnyRate: formatted.cnyRate,
+    usdText: formatted.usdText,
+    cnyText: formatted.cnyText,
+    combined: formatted.combined,
+    cacheReadTokens: totalCacheReadTokens
+  };
+}
+__name(computeLocalCacheSavings, "computeLocalCacheSavings");
+function buildSoftDiplomacyTemplates(params) {
+  const { snapshot, locale, lifecyclePrefs, nowMs } = params;
+  const binding = snapshot.buckets.find((b) => b.bucketId === snapshot.bindingBucketId) ?? snapshot.buckets.find((b) => !b.bucketId.toLowerCase().includes("flow")) ?? null;
+  const bucketLabel = binding ? formatBucketLabel(binding.bucketId, locale, true) : locale === "zh-CN" ? "共享配额池" : "Shared Pool";
+  const remainingPct = binding ? Math.round(binding.remainingPpm / 1e4) : void 0;
+  const resetSummary = binding ? formatCountdownShortLocalized(binding.resetAtMs, nowMs, locale) : void 0;
+  let daysUntilDue = 3;
+  if (lifecyclePrefs.paidThroughIso) {
+    const dueMs = Date.parse(`${lifecyclePrefs.paidThroughIso}T00:00:00.000Z`);
+    if (Number.isFinite(dueMs)) {
+      daysUntilDue = Math.max(0, Math.round((dueMs - nowMs) / 864e5));
     }
   }
-  const fresh = parseConfigWithOptionalLocale(
+  const scenarios = [
     {
-      schemaVersion: 2,
-      deviceId: randomUUID3()
+      id: "concurrency_handover",
+      notice: buildSoftDiplomacyNotice({
+        scenario: "concurrency_handover",
+        locale,
+        bucketLabel,
+        graceSeconds: 180
+      })
     },
-    DEFAULT_UI_LOCALE
-  );
+    {
+      id: "pool_threshold_group_broadcast",
+      notice: buildSoftDiplomacyNotice({
+        scenario: "pool_threshold_group_broadcast",
+        locale,
+        bucketLabel,
+        remainingPct,
+        resetSummary
+      })
+    },
+    {
+      id: "personal_budget_nudge",
+      notice: buildSoftDiplomacyNotice({
+        scenario: "personal_budget_nudge",
+        locale,
+        bucketLabel,
+        remainingPct,
+        resetSummary
+      })
+    },
+    {
+      id: "renewal_reminder",
+      notice: buildSoftDiplomacyNotice({
+        scenario: "renewal_reminder",
+        locale,
+        dueDate: lifecyclePrefs.paidThroughIso ?? void 0,
+        daysRemaining: daysUntilDue
+      })
+    }
+  ];
+  return scenarios.map((item) => ({
+    id: item.id,
+    channelScope: item.notice.channelScope,
+    title: item.notice.title,
+    body: item.notice.body
+  }));
+}
+__name(buildSoftDiplomacyTemplates, "buildSoftDiplomacyTemplates");
+function loadOrCreateLocalConfig(pluginDataDir) {
+  const configPath = path14.join(pluginDataDir, "config.json");
+  if (fs15.existsSync(configPath)) {
+    const raw = readRawJsonObject(configPath);
+    if (raw) {
+      const normalized = {
+        ...raw,
+        locale: normalizeUiLocale(raw.locale ?? DEFAULT_UI_LOCALE)
+      };
+      const parsed = LocalConfigSchema.safeParse(normalized);
+      if (parsed.success) {
+        return parsed.data;
+      }
+    }
+  }
+  const fresh = LocalConfigSchema.parse({
+    schemaVersion: 2,
+    locale: DEFAULT_UI_LOCALE,
+    deviceId: randomUUID3()
+  });
   ensureDirSync(pluginDataDir);
   atomicWriteFileSync(configPath, JSON.stringify(fresh, null, 2));
   return fresh;
 }
 __name(loadOrCreateLocalConfig, "loadOrCreateLocalConfig");
+var CoreRuntimeAdapter = class {
+  static {
+    __name(this, "CoreRuntimeAdapter");
+  }
+  inner;
+  pluginDataDir;
+  auditFilePath;
+  constructor(inner) {
+    this.inner = inner;
+    this.pluginDataDir = inner.pluginDataDir;
+    this.auditFilePath = inner.auditFilePath;
+  }
+  getSnapshot() {
+    return this.inner.getSnapshot();
+  }
+  refreshNow(opts) {
+    return this.inner.refreshNow({
+      dryRunSync: opts?.dryRunSync,
+      leaseAction: opts?.leaseAction
+    });
+  }
+  async updateLocalPolicy(patch) {
+    if (patch.themeOverride !== void 0 || patch.lifecyclePrefs !== void 0) {
+      persistExtendedUiPrefs(this.pluginDataDir, {
+        themeOverride: patch.themeOverride,
+        lifecyclePrefs: patch.lifecyclePrefs
+      });
+    }
+    return this.inner.updateLocalPolicy({
+      locale: patch.locale,
+      zeroCreditBurnEnabled: patch.zeroCreditBurnEnabled,
+      longTaskGuardEnabled: patch.longTaskGuardEnabled,
+      swarmPreflightMinRemainingPpm: patch.swarmPreflightMinRemainingPpm,
+      autoDowngradeSwarmModel: false,
+      fallbackModel: patch.fallbackModel,
+      composerHudEnabled: patch.composerHudEnabled,
+      composerCoexistCompact: patch.composerCoexistCompact,
+      composerLocalStatsEnabled: patch.composerLocalStatsEnabled,
+      sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled,
+      votePopupEnabled: patch.votePopupEnabled,
+      switchTier3ExperimentalEnabled: patch.switchTier3ExperimentalEnabled,
+      reportingPaused: patch.reportingPaused,
+      quietHours: patch.quietHours,
+      privacyBlurEnabled: patch.privacyBlurEnabled,
+      cnyRate: patch.cnyRate
+    });
+  }
+  enrollFamilyHub(input) {
+    return this.inner.enrollFamilyHub({
+      endpointUrl: input.endpointUrl,
+      familyId: input.familyId,
+      familyPasskey: input.familyPasskey,
+      enrollmentCode: input.enrollmentCode,
+      deviceLabel: input.deviceLabel,
+      dashboardUrl: input.dashboardUrl
+    });
+  }
+  checkSwitchSafety(opts) {
+    return this.inner.checkSwitchSafety({
+      locale: opts?.locale,
+      targetMode: opts?.targetMode,
+      refreshHubLeases: opts?.refreshHubLeases
+    });
+  }
+  requestQuotaOverride(input) {
+    return this.inner.requestQuotaOverride({
+      bucketId: input.bucketId,
+      extraPpm: input.extraPpm,
+      reason: input.reason
+    });
+  }
+  readOutboundAuditLog(limit) {
+    return this.inner.readOutboundAuditLog(limit);
+  }
+  selfEraseAndLeaveFamily(opts) {
+    return this.inner.selfEraseAndLeaveFamily(opts);
+  }
+  getLocalSessionTelemetry() {
+    return this.inner.getLocalSessionTelemetry();
+  }
+  listGrantsDecrypted() {
+    return this.inner.listGrantsDecrypted();
+  }
+  voteOnGrant(input) {
+    return this.inner.voteOnGrant({
+      grantId: input.grantId,
+      vote: input.vote
+    });
+  }
+  withdrawGrant(grantId) {
+    return this.inner.withdrawGrant(grantId);
+  }
+  getSlotQueue() {
+    return this.inner.getSlotQueue();
+  }
+  slotQueueAction(input) {
+    return this.inner.slotQueueAction(input);
+  }
+  getSwarmTreeRollups(limit) {
+    return this.inner.getSwarmTreeRollups(limit);
+  }
+  setReportingPaused(paused) {
+    return this.inner.setReportingPaused(paused);
+  }
+  listChatRoomsDecrypted() {
+    return this.inner.listChatRoomsDecrypted();
+  }
+  createChatRoomEncrypted(input) {
+    return this.inner.createChatRoomEncrypted(input);
+  }
+  listChatMessagesDecrypted(roomId, keyVersion, limit) {
+    return this.inner.listChatMessagesDecrypted(roomId, keyVersion, limit);
+  }
+  sendChatMessageEncrypted(input) {
+    return this.inner.sendChatMessageEncrypted(input);
+  }
+  issueWebHandoffLink() {
+    return this.inner.issueWebHandoffLink();
+  }
+  isRealtimeWsConnected() {
+    return this.inner.isRealtimeWsConnected;
+  }
+  close() {
+    this.inner.close();
+  }
+};
 async function createDefaultRuntimeAdapter(opts) {
   const dirs = resolveRuntimeDirectories(opts);
-  return new FamilyControlRuntime({
+  const coreRuntime = new FamilyControlRuntime({
     pluginDataDir: dirs.pluginDataDir,
     localAppDataDir: dirs.localAppDataDir,
+    userHomeDir: opts?.userHomeDir,
+    appDataDir: opts?.appDataDir,
     vaultProvider: opts?.vaultProvider,
     fetchImpl: opts?.fetchImpl,
-    allowLocalhostHttp: opts?.allowLocalhostHttp
+    allowLocalhostHttp: opts?.allowLocalhostHttp,
+    enableRealtimeWs: opts?.enableRealtimeWs ?? true
   });
+  return new CoreRuntimeAdapter(coreRuntime);
 }
 __name(createDefaultRuntimeAdapter, "createDefaultRuntimeAdapter");
 function buildDryRunPulseEnvelope(snapshot, config2, nowMs = Date.now()) {
@@ -37141,10 +42656,10 @@ function buildDryRunPulseEnvelope(snapshot, config2, nowMs = Date.now()) {
     schemaVersion: 2,
     familyId: config2.familyId ?? DEFAULT_DRY_RUN_FAMILY_ID,
     activeAccountBlindId: snapshot.activeAccountBlindId ?? DEFAULT_PLACEHOLDER_BLIND_ID,
-    knownPolicyRevision: 1,
+    knownPolicyRevision: config2.knownPolicyRevision ?? 1,
     quotaSample: {
       sampledAtMinuteMs: minuteMs,
-      buckets: snapshot.buckets.slice(0, 32).map((b) => ({
+      buckets: snapshot.buckets.filter((b) => !b.bucketId.toLowerCase().includes("flow")).slice(0, 32).map((b) => ({
         bucketId: b.bucketId,
         remainingPpm: b.remainingPpm,
         resetAtMs: b.resetAtMs
@@ -37153,7 +42668,8 @@ function buildDryRunPulseEnvelope(snapshot, config2, nowMs = Date.now()) {
     leaseAction: {
       op: "none"
     },
-    eventsBatch: []
+    eventsBatch: [],
+    ...config2.reportingPaused ? { reportingPaused: true } : {}
   });
   assertZeroForbiddenOutboundData(envelope, "$.dryRunPulse");
   return envelope;
@@ -37246,20 +42762,8 @@ function verifyAuditEntriesZeroPii(entries) {
   };
 }
 __name(verifyAuditEntriesZeroPii, "verifyAuditEntriesZeroPii");
-async function buildUiAppViewState(params) {
-  const nowMs = Date.now();
-  const config2 = loadOrCreateLocalConfig(params.pluginDataDir);
-  const snapshot = params.snapshotOverride ? params.snapshotOverride : await params.runtime.getSnapshot();
-  const locale = resolveEffectiveLocale({
-    pluginDataDir: params.pluginDataDir,
-    snapshot,
-    config: config2,
-    explicitLocale: params.explicitLocale
-  });
-  const [switchSafety, auditLog] = await Promise.all([
-    params.runtime.checkSwitchSafety({ locale }),
-    params.runtime.readOutboundAuditLog(20)
-  ]);
+function computeWeeklyPaceAndMemberBars(params) {
+  const { snapshot, locale, nowMs } = params;
   const nonFlowBuckets = snapshot.buckets.filter(
     (b) => !b.bucketId.toLowerCase().includes("flow")
   );
@@ -37295,7 +42799,9 @@ async function buildUiAppViewState(params) {
       burstMaxPpm: mb.burstMaxPpm,
       approvedExtraPpm: mb.approvedExtraPpm,
       myUsedPpm: mb.myUsedPpm,
-      poolOfficialRemainingPpm: poolRem
+      poolOfficialRemainingPpm: poolRem,
+      elasticFreezeFloorPpm: mb.elasticFreezeFloorPpm,
+      serverElasticFrozen: mb.elasticFrozen
     });
     return {
       bucketId: mb.bucketId,
@@ -37316,7 +42822,26 @@ async function buildUiAppViewState(params) {
   const activePeerLeases = snapshot.peerActiveLeases.filter(
     (l) => !l.bucketId.toLowerCase().includes("flow") && l.expiresAtMs > nowMs
   );
+  return { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases };
+}
+__name(computeWeeklyPaceAndMemberBars, "computeWeeklyPaceAndMemberBars");
+async function buildUiAppViewState(params) {
+  const nowMs = Date.now();
+  const config2 = loadOrCreateLocalConfig(params.pluginDataDir);
+  const snapshot = params.snapshotOverride ? params.snapshotOverride : await params.runtime.getSnapshot();
+  const locale = resolveEffectiveLocale({
+    pluginDataDir: params.pluginDataDir,
+    snapshot,
+    config: config2,
+    explicitLocale: params.explicitLocale
+  });
+  const [switchSafety, auditLog] = await Promise.all([
+    params.runtime.checkSwitchSafety({ locale }),
+    params.runtime.readOutboundAuditLog(20)
+  ]);
+  const { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases } = computeWeeklyPaceAndMemberBars({ snapshot, locale, nowMs });
   const extPrefs = readExtendedUiPrefs(params.pluginDataDir);
+  const quietHours = snapshot.quietHours ?? config2.quietHours ?? { ...DEFAULT_QUIET_HOURS };
   const policy = {
     locale,
     zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
@@ -37325,12 +42850,17 @@ async function buildUiAppViewState(params) {
     autoDowngradeSwarmModel: false,
     fallbackModel: snapshot.economyTargetModel,
     economyAutoActivateBelowPpm: snapshot.economyAutoActivateBelowPpm,
-    composerHudEnabled: snapshot.composerHudEnabled ?? config2.composerHudEnabled ?? true,
+    composerHudEnabled: snapshot.composerHudEnabled ?? config2.composerHudEnabled,
     composerCoexistCompact: snapshot.composerCoexistCompact ?? config2.composerCoexistCompact ?? extPrefs.composerCoexistCompact,
-    composerLocalStatsEnabled: snapshot.composerLocalStatsEnabled ?? config2.composerLocalStatsEnabled ?? true,
+    composerLocalStatsEnabled: snapshot.composerLocalStatsEnabled ?? config2.composerLocalStatsEnabled,
     sidebarAccountSwitcherEnabled: snapshot.sidebarAccountSwitcherEnabled ?? config2.sidebarAccountSwitcherEnabled ?? extPrefs.sidebarAccountSwitcherEnabled,
-    votePopupEnabled: snapshot.votePopupEnabled ?? config2.votePopupEnabled ?? true,
-    switchTier3ExperimentalEnabled: config2.experimentalLocalColdVaultSwap
+    votePopupEnabled: snapshot.votePopupEnabled ?? config2.votePopupEnabled,
+    switchTier3ExperimentalEnabled: config2.experimentalLocalColdVaultSwap,
+    reportingPaused: Boolean(snapshot.reportingPaused ?? config2.reportingPaused),
+    quietHours,
+    privacyBlurEnabled: Boolean(config2.privacyBlurEnabled),
+    cnyRate: config2.cnyRate ?? DEFAULT_USD_TO_CNY_RATE,
+    themeOverride: extPrefs.themeOverride
   };
   let endpointOrigin = null;
   if (config2.hubApiBaseUrl) {
@@ -37340,15 +42870,27 @@ async function buildUiAppViewState(params) {
       endpointOrigin = null;
     }
   }
+  let dashboardOrigin = null;
+  const dashRaw = config2.dashboardBaseUrl || config2.hubApiBaseUrl?.replace("://agy-api.", "://agy.") || null;
+  if (dashRaw) {
+    try {
+      dashboardOrigin = new URL(dashRaw).origin;
+    } catch {
+      dashboardOrigin = null;
+    }
+  }
+  const realtimeWsConnected = Boolean(params.runtime.isRealtimeWsConnected?.());
   const enrolled = Boolean(config2.familyId && endpointOrigin);
   const hub = {
     enrolled,
     airGapped: !enrolled || snapshot.mode === "personal_bypass" || snapshot.mode === "local_only",
     privacyMode: config2.privacyMode,
     endpointOrigin,
+    dashboardOrigin,
     familyIdMasked: maskUuidShort(config2.familyId),
     deviceIdMasked: maskUuidShort(config2.deviceId) ?? "00000000...0000",
-    accountBlindShort: snapshot.activeAccountBlindId ? `${snapshot.activeAccountBlindId.slice(0, 10)}...${snapshot.activeAccountBlindId.slice(-6)}` : null
+    accountBlindShort: snapshot.activeAccountBlindId ? `${snapshot.activeAccountBlindId.slice(0, 10)}...${snapshot.activeAccountBlindId.slice(-6)}` : null,
+    realtimeWsConnected
   };
   const piiCheck = verifyAuditEntriesZeroPii(auditLog.entries);
   const tightest5h = [...nonFlowBuckets].filter((b) => b.window === "5h").sort((a, b) => a.remainingPpm - b.remainingPpm)[0];
@@ -37366,36 +42908,67 @@ async function buildUiAppViewState(params) {
     "2) Avoid spawning multi-agent fan-outs unless strictly necessary; prefer concise responses.",
     `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and 6-tier color usage alerts.`
   ].join(" ");
-  const localTelemetry = params.runtime.getLocalSessionTelemetry?.() ?? readLocalSessionTelemetry(params.pluginDataDir);
+  const localTelemetry = params.runtime.getLocalSessionTelemetry() ?? readLocalSessionTelemetry(params.pluginDataDir);
   const accountProfiles = readLocalAccountProfilesSafe(params.pluginDataDir);
+  const sidecarHud = readSidecarHudStatus(params.pluginDataDir, {
+    liveHudBridge: params.liveHudBridge,
+    realtimeWsConnected,
+    nowMs
+  });
+  const safetyStats = readLocalSafetyStats(params.pluginDataDir);
+  const cacheSavings = computeLocalCacheSavings(localTelemetry, policy.cnyRate);
+  const syncErrorLocalized = snapshot.syncHealth?.lastErrorCode ? localizeErrorCode(snapshot.syncHealth.lastErrorCode, locale) : null;
+  const covenant = createDefaultFamilyCovenant(locale);
+  const softDiplomacyTemplates = buildSoftDiplomacyTemplates({
+    snapshot,
+    locale,
+    lifecyclePrefs: extPrefs.lifecyclePrefs,
+    nowMs
+  });
+  const swarmRollups = (snapshot.swarmTreeRollups && snapshot.swarmTreeRollups.length > 0 ? snapshot.swarmTreeRollups : params.runtime.getSwarmTreeRollups(8)) ?? [];
+  const sanitizedCredits = sanitizeAiCredits(snapshot.credits);
+  const auditFileUri = auditLog.auditFilePath ? pathToFileURL2(auditLog.auditFilePath).href : params.auditFilePath ? pathToFileURL2(params.auditFilePath).href : null;
   return {
+    appVersion: APP_VERSION,
     serverTimeMs: nowMs,
     locale,
     activeTab: params.activeTab ?? "quota",
     snapshot: {
       ...snapshot,
       buckets: nonFlowBuckets,
-      credits: null
+      credits: sanitizedCredits
     },
     policy,
     hub,
     weeklyPace,
     memberBars,
     activePeerLeases,
+    slotQueue: (snapshot.slotQueue ?? []).filter(
+      (s) => s.reservedUntilMs > nowMs && s.status !== "released"
+    ),
     reconciliation: (snapshot.reconciliation ?? []).filter(
       (r2) => !r2.bucketId.toLowerCase().includes("flow")
     ),
     pendingGrants: (snapshot.pendingGrants ?? []).filter(
       (g) => !g.bucketId.toLowerCase().includes("flow")
     ),
+    swarmTreeRollups: swarmRollups.slice(0, 12),
+    cacheSavings,
+    safetyStats,
+    sidecarHud,
+    syncErrorLocalized,
+    covenant,
+    softDiplomacyTemplates,
+    lifecyclePrefs: extPrefs.lifecyclePrefs,
     localTelemetry,
     accountProfiles,
     switchSafety,
+    auditFileUri,
     auditSummary: {
       entryCount: auditLog.entries.length,
       totalBytes: auditLog.totalBytes,
       zeroPiiVerified: piiCheck.verified,
-      recentEntries: auditLog.entries.slice(0, 15)
+      recentEntries: auditLog.entries
     },
     dryRunPreview: params.dryRunPreview ?? null,
     tokenSaverDirective
@@ -37403,29 +42976,33 @@ async function buildUiAppViewState(params) {
 }
 __name(buildUiAppViewState, "buildUiAppViewState");
 
-// src/types.ts
-var APP_RESOURCE_URI = "ui://family-control/app.html";
-var MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
-
 // src/server.ts
 var MAX_APP_HTML_BYTES = 10 * 1024 * 1024;
+var MAX_TOOL_RESULT_BYTES = 1024 * 1024;
 var AUDIT_PATH_DISPLAY_LABEL = "%LOCALAPPDATA%\\agy-family-control\\audit\\outbound-audit.jsonl";
 var MODEL_VISIBLE_TOOL_NAMES = [
   "panel",
   "quota_status",
   "switch_check",
-  "privacy_audit"
+  "privacy_audit",
+  "budget_preflight",
+  "swarm_cost_summary",
+  "lease_manage"
 ];
 var UI_ONLY_TOOL_NAMES = [
   "ui_get_state",
   "ui_refresh",
   "ui_set_policy",
   "ui_set_alias",
+  "ui_remove_profile",
   "ui_enroll_hub",
   "ui_switch_check",
   "ui_request_grant",
   "ui_list_grants",
   "ui_vote_grant",
+  "ui_withdraw_grant",
+  "ui_slot_queue_list",
+  "ui_slot_queue_action",
   "ui_chat_rooms",
   "ui_chat_create",
   "ui_chat_msgs",
@@ -37434,7 +43011,15 @@ var UI_ONLY_TOOL_NAMES = [
   "ui_local_stats",
   "ui_audit_log",
   "ui_dry_run_pulse",
-  "ui_self_erase"
+  "ui_self_erase",
+  "ui_health_doctor",
+  "ui_parse_join_package",
+  "ui_toggle_reporting_paused",
+  "ui_copy_status_card",
+  "ui_disk_cleanup_scan",
+  "ui_archive_old_conversations",
+  "ui_swarm_tree_rollups",
+  "ui_safety_stats"
 ];
 var PanelTabSchema = external_exports.enum([
   "quota",
@@ -37444,32 +43029,34 @@ var PanelTabSchema = external_exports.enum([
   "privacy"
 ]);
 var UiLocaleParamSchema = external_exports.enum(["zh-CN", "en"]);
+var ThemeOverrideSchema = external_exports.enum(["auto", "dark", "light"]);
+var IsoDateOptionalSchema = external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
 function resolveAppHtmlPath(opts, env = process.env) {
   const candidates = [];
   if (opts?.appHtmlPath) {
-    candidates.push(path11.resolve(opts.appHtmlPath));
+    candidates.push(path15.resolve(opts.appHtmlPath));
   }
   if (env.AGY_FC_APP_HTML) {
-    candidates.push(path11.resolve(env.AGY_FC_APP_HTML));
+    candidates.push(path15.resolve(env.AGY_FC_APP_HTML));
   }
   if (opts?.pluginRootDir) {
     candidates.push(
-      path11.resolve(opts.pluginRootDir, "dist", "mcp-app", "app.html")
+      path15.resolve(opts.pluginRootDir, "dist", "mcp-app", "app.html")
     );
   }
   if (env.AGY_FC_PLUGIN_ROOT) {
     candidates.push(
-      path11.resolve(env.AGY_FC_PLUGIN_ROOT, "dist", "mcp-app", "app.html")
+      path15.resolve(env.AGY_FC_PLUGIN_ROOT, "dist", "mcp-app", "app.html")
     );
   }
-  const selfDir = path11.dirname(fileURLToPath(import.meta.url));
+  const selfDir = path15.dirname(fileURLToPath(import.meta.url));
   candidates.push(
-    path11.resolve(selfDir, "app.html"),
-    path11.resolve(selfDir, "..", "..", "dist", "mcp-app", "app.html"),
-    path11.resolve(selfDir, "..", "..", "..", "dist", "mcp-app", "app.html")
+    path15.resolve(selfDir, "app.html"),
+    path15.resolve(selfDir, "..", "..", "dist", "mcp-app", "app.html"),
+    path15.resolve(selfDir, "..", "..", "..", "dist", "mcp-app", "app.html")
   );
   for (const candidate of candidates) {
-    if (fs12.existsSync(candidate)) {
+    if (fs16.existsSync(candidate)) {
       return candidate;
     }
   }
@@ -37477,12 +43064,12 @@ function resolveAppHtmlPath(opts, env = process.env) {
 }
 __name(resolveAppHtmlPath, "resolveAppHtmlPath");
 function readValidatedAppHtml(htmlPath) {
-  if (!fs12.existsSync(htmlPath)) {
+  if (!fs16.existsSync(htmlPath)) {
     throw new Error(
-      `MCP App UI bundle not found at "${path11.basename(htmlPath)}". Run build.mjs first.`
+      `MCP App UI bundle not found at "${path15.basename(htmlPath)}". Run build.mjs first.`
     );
   }
-  const html = fs12.readFileSync(htmlPath, "utf8");
+  const html = fs16.readFileSync(htmlPath, "utf8");
   const byteLength = Buffer.byteLength(html, "utf8");
   if (byteLength === 0) {
     throw new Error("MCP App UI HTML document is empty");
@@ -37495,41 +43082,42 @@ function readValidatedAppHtml(htmlPath) {
   return html;
 }
 __name(readValidatedAppHtml, "readValidatedAppHtml");
-function summarizeQuotaText(view) {
-  const locale = view.locale;
+function summarizeQuotaText(params) {
+  const { locale, serverTimeMs, mode, enrolled, zeroCreditBurnEnabled } = params;
   const isZh = locale === "zh-CN";
   const lines = [];
-  const modeLabel = view.snapshot.mode === "personal_bypass" ? isZh ? "私人号静默直通 (0 字节出境)" : "Personal Bypass (0-byte Air-Gap)" : view.hub.enrolled ? isZh ? "家庭端到端加密协同中心" : "Enrolled Family E2EE Hub" : isZh ? "纯本地离线模式" : "Air-Gapped Local Mode";
+  const modeLabel = mode === "personal_bypass" ? isZh ? "私人号静默直通 (0 字节出境)" : "Personal Bypass (0-byte Air-Gap)" : enrolled ? isZh ? "家庭端到端加密协同中心" : "Enrolled Family E2EE Hub" : isZh ? "纯本地离线模式" : "Air-Gapped Local Mode";
   if (isZh) {
     lines.push(
-      `家庭配额与护栏控制 [${modeLabel}] | 防超额硬锁: ${view.policy.zeroCreditBurnEnabled ? "已开启" : "已关闭"}`
+      `家庭配额与护栏控制 v${APP_VERSION} [${modeLabel}] | 防超额硬锁: ${zeroCreditBurnEnabled ? "已开启" : "已关闭"}${params.reportingPaused ? " | 上报已暂停" : ""}`
     );
-    for (const b of view.snapshot.buckets) {
+    if (params.buckets.length === 0) {
+      lines.push("- 当前尚无可用配额池采样（待采样）");
+    }
+    for (const b of params.buckets) {
       const pct = (b.remainingPpm / 1e4).toFixed(1);
       const usedPct = Math.max(0, 100 - b.remainingPpm / 1e4).toFixed(1);
       const label = formatBucketLabel(b.bucketId, locale);
-      const timer = formatCountdownLocalized(
-        b.resetAtMs,
-        view.serverTimeMs,
-        locale
-      );
-      const exact = formatExactResetLocalized(
-        b.resetAtMs,
-        view.serverTimeMs,
-        locale
-      );
+      const timer = formatCountdownLocalized(b.resetAtMs, serverTimeMs, locale);
+      const exact = formatExactResetLocalized(b.resetAtMs, serverTimeMs, locale);
       const resetNote = exact ? `${timer} / 精确重置 ${exact}` : timer;
-      lines.push(`- ${label}: 剩余 ${pct}% / 已用 ${usedPct}% (${resetNote})`);
+      const bindingTag = params.bindingBucketId === b.bucketId ? " [当前瓶颈]" : "";
+      lines.push(`- ${label}${bindingTag}: 剩余 ${pct}% / 已用 ${usedPct}% (${resetNote})`);
     }
-    if (view.weeklyPace.length > 0) {
-      const paceParts = view.weeklyPace.map(
+    if (params.credits && (params.credits.availablePromptCredits !== null || params.credits.monthlyPromptCredits !== null)) {
+      lines.push(
+        `付费 AI Credits (Prompt Credits): 可用 ${params.credits.availablePromptCredits ?? "--"} / 月额 ${params.credits.monthlyPromptCredits ?? "--"}`
+      );
+    }
+    if (params.weeklyPace.length > 0) {
+      const paceParts = params.weeklyPace.map(
         (p2) => `${formatBucketLabel(p2.bucketId, locale, true)}: ${localizePaceBadge(p2.badge, locale)} (日均可用 ${p2.dailyBudgetPct.toFixed(1)}%/天)`
       );
       lines.push(`7 天匀速领航: ${paceParts.join(" | ")}`);
     }
-    if (view.activePeerLeases.length > 0) {
+    if (params.activePeerLeases.length > 0) {
       lines.push(
-        `家庭活跃高负载租约 (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`).join(", ")}`
+        `家庭活跃高负载租约 (${params.activePeerLeases.length}): ${params.activePeerLeases.map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`).join(", ")}`
       );
     } else {
       lines.push("家庭活跃高负载租约: 0 (无 /swarm 或 /goal 并发撞车)");
@@ -37537,34 +43125,35 @@ function summarizeQuotaText(view) {
     return lines.join("\n");
   }
   lines.push(
-    `Family Quota Control [${modeLabel}] | Zero-Credit-Burn: ${view.policy.zeroCreditBurnEnabled ? "ON" : "OFF"}`
+    `Family Quota Control v${APP_VERSION} [${modeLabel}] | Zero-Credit-Burn: ${zeroCreditBurnEnabled ? "ON" : "OFF"}${params.reportingPaused ? " | Reporting Paused" : ""}`
   );
-  for (const b of view.snapshot.buckets) {
+  if (params.buckets.length === 0) {
+    lines.push("- No quota bucket samples recorded yet (pending)");
+  }
+  for (const b of params.buckets) {
     const pct = (b.remainingPpm / 1e4).toFixed(1);
     const usedPct = Math.max(0, 100 - b.remainingPpm / 1e4).toFixed(1);
     const label = formatBucketLabel(b.bucketId, locale);
-    const timer = formatCountdownLocalized(
-      b.resetAtMs,
-      view.serverTimeMs,
-      locale
-    );
-    const exact = formatExactResetLocalized(
-      b.resetAtMs,
-      view.serverTimeMs,
-      locale
-    );
+    const timer = formatCountdownLocalized(b.resetAtMs, serverTimeMs, locale);
+    const exact = formatExactResetLocalized(b.resetAtMs, serverTimeMs, locale);
     const resetNote = exact ? `${timer} / resets at ${exact}` : timer;
-    lines.push(`- ${label}: ${pct}% left / ${usedPct}% used (${resetNote})`);
+    const bindingTag = params.bindingBucketId === b.bucketId ? " [Binding]" : "";
+    lines.push(`- ${label}${bindingTag}: ${pct}% left / ${usedPct}% used (${resetNote})`);
   }
-  if (view.weeklyPace.length > 0) {
-    const paceParts = view.weeklyPace.map(
+  if (params.credits && (params.credits.availablePromptCredits !== null || params.credits.monthlyPromptCredits !== null)) {
+    lines.push(
+      `Paid AI Credits (Prompt Credits): ${params.credits.availablePromptCredits ?? "--"} / ${params.credits.monthlyPromptCredits ?? "--"} monthly`
+    );
+  }
+  if (params.weeklyPace.length > 0) {
+    const paceParts = params.weeklyPace.map(
       (p2) => `${formatBucketLabel(p2.bucketId, locale, true)}: ${localizePaceBadge(p2.badge, locale)} (${p2.dailyBudgetPct.toFixed(1)}%/day left)`
     );
     lines.push(`Weekly Pace Autopilot: ${paceParts.join(" | ")}`);
   }
-  if (view.activePeerLeases.length > 0) {
+  if (params.activePeerLeases.length > 0) {
     lines.push(
-      `Peer Active Leases (${view.activePeerLeases.length}): ${view.activePeerLeases.map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`).join(", ")}`
+      `Peer Active Leases (${params.activePeerLeases.length}): ${params.activePeerLeases.map((l) => `${formatBucketLabel(l.bucketId, locale, true)} [${l.workloadKind}]`).join(", ")}`
     );
   } else {
     lines.push("Peer Active Leases: 0 (no /swarm or /goal collision)");
@@ -37572,44 +43161,159 @@ function summarizeQuotaText(view) {
   return lines.join("\n");
 }
 __name(summarizeQuotaText, "summarizeQuotaText");
+function clampPayloadToOneMiB(payload) {
+  const bytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
+  if (bytes <= MAX_TOOL_RESULT_BYTES - 8192) {
+    return payload;
+  }
+  const trimmed = { ...payload };
+  if (trimmed.auditSummary && typeof trimmed.auditSummary === "object" && "recentEntries" in trimmed.auditSummary) {
+    trimmed.auditSummary = {
+      ...trimmed.auditSummary,
+      recentEntries: []
+    };
+  }
+  if (trimmed.state && typeof trimmed.state === "object" && "auditSummary" in trimmed.state) {
+    const st = trimmed.state;
+    if (st.auditSummary && typeof st.auditSummary === "object") {
+      trimmed.state = {
+        ...st,
+        auditSummary: {
+          ...st.auditSummary,
+          recentEntries: []
+        }
+      };
+    }
+  }
+  return trimmed;
+}
+__name(clampPayloadToOneMiB, "clampPayloadToOneMiB");
 function toStructuredToolResult(text, structured) {
-  const safeStructured = stripForbiddenKeysRecursive(structured);
+  const safeStructured = clampPayloadToOneMiB(
+    stripForbiddenKeysRecursive(structured)
+  );
   return {
     content: [{ type: "text", text }],
     structuredContent: safeStructured
   };
 }
 __name(toStructuredToolResult, "toStructuredToolResult");
+function buildModelSafePanelView(view) {
+  const copy = { ...view };
+  delete copy.accountProfiles;
+  delete copy.localTelemetry;
+  delete copy.auditFileUri;
+  return copy;
+}
+__name(buildModelSafePanelView, "buildModelSafePanelView");
 function toAppViewToolResult(text, structured) {
   const safeStructured = stripForbiddenKeysRecursive(structured);
   if ("accountProfiles" in structured) {
     safeStructured.accountProfiles = structured.accountProfiles;
   }
-  if (structured.state && typeof structured.state === "object" && "accountProfiles" in structured.state && safeStructured.state && typeof safeStructured.state === "object") {
-    safeStructured.state.accountProfiles = structured.state.accountProfiles;
+  if ("auditFileUri" in structured) {
+    safeStructured.auditFileUri = structured.auditFileUri;
+  }
+  if (structured.state && typeof structured.state === "object" && safeStructured.state && typeof safeStructured.state === "object") {
+    const rawState = structured.state;
+    const safeState = safeStructured.state;
+    if ("accountProfiles" in rawState) {
+      safeState.accountProfiles = rawState.accountProfiles;
+    }
+    if ("auditFileUri" in rawState) {
+      safeState.auditFileUri = rawState.auditFileUri;
+    }
   }
   return {
     content: [{ type: "text", text }],
-    structuredContent: safeStructured
+    structuredContent: clampPayloadToOneMiB(safeStructured)
   };
 }
 __name(toAppViewToolResult, "toAppViewToolResult");
-function toErrorToolResult(err) {
+function extractKnownErrorCode(err) {
+  if (err instanceof SyncHttpError) {
+    if (err.errorCode && err.errorCode in ERROR_CODE_DICTIONARY) {
+      return err.errorCode;
+    }
+    if (err.statusCode >= 400 && err.statusCode <= 599) {
+      return `http_${err.statusCode}`;
+    }
+  }
   const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  for (const code of Object.keys(ERROR_CODE_DICTIONARY)) {
+    if (lower.includes(code)) {
+      return code;
+    }
+  }
+  const httpMatch = lower.match(/\bhttp[\s_-]?([45]\d{2})\b/);
+  if (httpMatch?.[1]) {
+    const httpKey = `http_${httpMatch[1]}`;
+    if (httpKey in ERROR_CODE_DICTIONARY) {
+      return httpKey;
+    }
+  }
+  if (lower.includes("exceeds maximum length") || lower.includes("1,000")) {
+    return "chat_message_too_long";
+  }
+  if (lower.includes("econnrefused") || lower.includes("enotfound") || lower.includes("fetch failed")) {
+    return "network_unreachable";
+  }
+  return null;
+}
+__name(extractKnownErrorCode, "extractKnownErrorCode");
+function toErrorToolResult(err, locale = "zh-CN") {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const knownCode = extractKnownErrorCode(err);
+  if (knownCode) {
+    const localized = localizeErrorCode(knownCode, locale);
+    const formatted = `${localized.title} — ${localized.recoveryHint}`;
+    return {
+      isError: true,
+      content: [{ type: "text", text: formatted }],
+      structuredContent: {
+        ok: false,
+        errorCode: localized.code,
+        category: localized.category,
+        title: localized.title,
+        detail: localized.detail,
+        recoveryHint: localized.recoveryHint,
+        message: formatted
+      }
+    };
+  }
   return {
     isError: true,
-    content: [{ type: "text", text: `Family Control Error: ${msg}` }],
+    content: [{ type: "text", text: rawMsg }],
     structuredContent: {
       ok: false,
-      message: msg
+      errorCode: "unknown",
+      message: rawMsg
     }
   };
 }
 __name(toErrorToolResult, "toErrorToolResult");
+function detectLikelyDashboardUrl(endpointUrl) {
+  try {
+    const u2 = new URL(endpointUrl);
+    const host = u2.hostname.toLowerCase();
+    if (host.startsWith("agy.") && !host.startsWith("agy-api.")) {
+      return true;
+    }
+    if (host.startsWith("dashboard.") || host.startsWith("web.")) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+__name(detectLikelyDashboardUrl, "detectLikelyDashboardUrl");
 async function createFamilyControlMcpServer(options) {
   const dirs = resolveRuntimeDirectories(options);
   const runtime = options?.runtime ?? await createDefaultRuntimeAdapter(options);
   const appHtmlPath = resolveAppHtmlPath(options);
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
   async function currentLocale(explicit) {
     if (explicit) {
       return explicit;
@@ -37626,7 +43330,7 @@ async function createFamilyControlMcpServer(options) {
   const server = new McpServer(
     {
       name: "agy-family-control-fc",
-      version: "0.2.0"
+      version: APP_VERSION
     },
     {
       capabilities: {
@@ -37678,12 +43382,74 @@ async function createFamilyControlMcpServer(options) {
       };
     }
   );
+  server.registerResource(
+    "Current Family Quota Snapshot",
+    QUOTA_CURRENT_RESOURCE_URI,
+    {
+      description: "Fast, read-only, Zero-PII JSON snapshot of current Antigravity family quota pools, binding bucket, burn-rate ETA, Prompt Credits, and active peer leases.",
+      mimeType: "application/json"
+    },
+    async () => {
+      const nowMs = Date.now();
+      const snapshot = await runtime.getSnapshot();
+      const nonFlowBuckets = snapshot.buckets.filter(
+        (b) => !b.bucketId.toLowerCase().includes("flow")
+      );
+      const activePeers = snapshot.peerActiveLeases.filter(
+        (l) => !l.bucketId.toLowerCase().includes("flow") && !l.isOwnOtherDevice && l.expiresAtMs > nowMs
+      );
+      const resourcePayload = {
+        schemaVersion: 2,
+        appVersion: APP_VERSION,
+        updatedAtMs: snapshot.updatedAtMs,
+        quotaUpdatedAtMs: snapshot.quotaUpdatedAtMs ?? snapshot.updatedAtMs,
+        mode: snapshot.mode,
+        reportingPaused: Boolean(snapshot.reportingPaused),
+        zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+        bindingBucketId: snapshot.bindingBucketId ?? null,
+        promptCreditsUnexpectedDrop: Boolean(snapshot.promptCreditsUnexpectedDrop),
+        credits: sanitizeAiCredits(snapshot.credits),
+        buckets: nonFlowBuckets.map((b) => ({
+          bucketId: b.bucketId,
+          window: b.window,
+          remainingPct: Number((b.remainingPpm / 1e4).toFixed(1)),
+          remainingPpm: b.remainingPpm,
+          resetAtMs: b.resetAtMs,
+          untouched: b.untouched,
+          likelyReset: b.likelyReset
+        })),
+        burnRateByBucket: snapshot.burnRateByBucket ?? {},
+        geminiFallbackHint: snapshot.geminiFallbackHint ?? null,
+        activePeerLeases: activePeers.map((l) => ({
+          bucketId: l.bucketId,
+          workloadKind: l.workloadKind,
+          estBurnPpmPerMin: l.estBurnPpmPerMin,
+          expiresAtMs: l.expiresAtMs
+        })),
+        slotQueueCount: (snapshot.slotQueue ?? []).filter(
+          (s) => s.reservedUntilMs > nowMs && s.status !== "released"
+        ).length,
+        syncHealth: snapshot.syncHealth ?? null
+      };
+      const scrubbed = stripForbiddenKeysRecursive(resourcePayload);
+      assertZeroForbiddenOutboundData(scrubbed, "$.quotaCurrentResource");
+      return {
+        contents: [
+          {
+            uri: QUOTA_CURRENT_RESOURCE_URI,
+            mimeType: "application/json",
+            text: JSON.stringify(scrubbed, null, 2)
+          }
+        ]
+      };
+    }
+  );
   K3(
     server,
     "panel",
     {
-      title: "家庭配额控制面板 (Family Quota)",
-      description: "打开家庭配额与护栏控制交互面板（默认中文，支持中文/英文自由切换；含双窗口 20 段刻度条、7天匀速领航、防超额硬锁、本地账号与合规切号预检及零知识隐私审计）。",
+      title: "家庭配额控制面板 (Family Quota Control)",
+      description: "打开家庭配额与护栏控制交互面板（v0.4.0，默认中文，支持中文/英文与暗亮主题切换；含双窗口 20 段刻度条、燃速 ETA、7天匀速领航、Prompt Credits 硬锁、排麦预约、民主投票、加密群聊、合规切号及健康体检）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (实时配额), guardrails (警醒与投票), chat (家庭群聊), switch (账号与切号), privacy (隐私与云同步)"
@@ -37700,7 +43466,7 @@ async function createFamilyControlMcpServer(options) {
         },
         "com.google.antigravity/ui": {
           entrypoints: [
-            { type: "aux_pane", title: "家庭配额" },
+            { type: "aux_pane", title: "家庭配额控制" },
             { type: "global", title: "家庭配额控制" }
           ]
         }
@@ -37715,16 +43481,31 @@ async function createFamilyControlMcpServer(options) {
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale,
-          snapshotOverride
+          snapshotOverride,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
+        const modelSafeView = buildModelSafePanelView(view);
         return toStructuredToolResult(
-          summarizeQuotaText(view),
-          view
+          summarizeQuotaText({
+            locale: view.locale,
+            serverTimeMs: view.serverTimeMs,
+            mode: view.snapshot.mode,
+            enrolled: view.hub.enrolled,
+            zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
+            reportingPaused: view.policy.reportingPaused,
+            buckets: view.snapshot.buckets,
+            weeklyPace: view.weeklyPace,
+            activePeerLeases: view.activePeerLeases,
+            credits: view.snapshot.credits,
+            bindingBucketId: view.snapshot.bindingBucketId
+          }),
+          modelSafeView
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -37732,30 +43513,63 @@ async function createFamilyControlMcpServer(options) {
     "quota_status",
     {
       title: "家庭配额实时状态 (Quota Status)",
-      description: "返回 5 小时与 7 天滚动模型池实时余量、精确重置时间、7天匀速领航状态、防超额硬锁及家庭同伴活跃 /swarm 租约摘要。",
+      description: "快速读取 5 小时与 7 天滚动模型池实时余量、瓶颈桶、EWMA 燃速 ETA、Prompt Credits、同步健康度及家庭同伴活跃租约摘要。",
       inputSchema: {
-        refresh: external_exports.boolean().optional().describe("查询前是否立即刷新本地配额采样"),
+        refresh: external_exports.boolean().optional().describe("查询前是否立即刷新本地配额采样（默认 false 走极速快照）"),
         locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
       }
     },
     async (args) => {
       try {
-        const snapshotOverride = args?.refresh ? await runtime.refreshNow() : void 0;
-        const view = await buildUiAppViewState({
-          runtime,
+        const nowMs = Date.now();
+        const config2 = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const snapshot = args?.refresh ? await runtime.refreshNow() : await runtime.getSnapshot();
+        const locale = resolveEffectiveLocale({
           pluginDataDir: dirs.pluginDataDir,
-          explicitLocale: args?.locale,
-          snapshotOverride
+          snapshot,
+          config: config2,
+          explicitLocale: args?.locale
         });
-        return toStructuredToolResult(summarizeQuotaText(view), {
-          serverTimeMs: view.serverTimeMs,
-          locale: view.locale,
-          mode: view.snapshot.mode,
-          zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
-          longTaskGuardEnabled: view.policy.longTaskGuardEnabled,
-          fallbackModel: view.policy.fallbackModel,
-          credits: view.snapshot.credits,
-          buckets: view.snapshot.buckets.map((b) => ({
+        const { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases } = computeWeeklyPaceAndMemberBars({ snapshot, locale, nowMs });
+        const credits = sanitizeAiCredits(snapshot.credits);
+        const enrolled = Boolean(config2.familyId && config2.hubApiBaseUrl);
+        const bindingBucketId = snapshot.bindingBucketId ?? [...nonFlowBuckets].sort((a, b) => a.remainingPpm - b.remainingPpm)[0]?.bucketId ?? null;
+        const bindingBurn = bindingBucketId ? snapshot.burnRateByBucket?.[bindingBucketId] ?? null : null;
+        const bindingBucket = bindingBucketId ? nonFlowBuckets.find((b) => b.bucketId === bindingBucketId) : void 0;
+        const bindingTier = classifyQuotaAlertTier({
+          officialRemainingPpm: bindingBucket?.remainingPpm ?? null,
+          promptCreditsUnexpectedDrop: snapshot.promptCreditsUnexpectedDrop
+        });
+        const text = summarizeQuotaText({
+          locale,
+          serverTimeMs: nowMs,
+          mode: snapshot.mode,
+          enrolled,
+          zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+          reportingPaused: Boolean(snapshot.reportingPaused ?? config2.reportingPaused),
+          buckets: nonFlowBuckets,
+          weeklyPace,
+          activePeerLeases,
+          credits,
+          bindingBucketId
+        });
+        return toStructuredToolResult(text, {
+          appVersion: APP_VERSION,
+          serverTimeMs: nowMs,
+          locale,
+          mode: snapshot.mode,
+          reportingPaused: Boolean(snapshot.reportingPaused ?? config2.reportingPaused),
+          zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+          longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
+          fallbackModel: snapshot.economyTargetModel,
+          credits,
+          bindingBucketId,
+          etaMinutes: bindingBurn?.minutesToExhaust ?? null,
+          burnRateByBucket: snapshot.burnRateByBucket ?? {},
+          geminiFallbackHint: snapshot.geminiFallbackHint ?? null,
+          creditHardLockActive: bindingTier.creditHardLockActive,
+          syncHealth: snapshot.syncHealth ?? null,
+          buckets: nonFlowBuckets.map((b) => ({
             bucketId: b.bucketId,
             window: b.window,
             remainingPct: Number((b.remainingPpm / 1e4).toFixed(1)),
@@ -37763,12 +43577,12 @@ async function createFamilyControlMcpServer(options) {
             resetAtMs: b.resetAtMs,
             likelyReset: b.likelyReset
           })),
-          weeklyPace: view.weeklyPace,
-          memberBars: view.memberBars,
-          activePeerLeases: view.activePeerLeases
+          weeklyPace,
+          memberBars,
+          activePeerLeases
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -37776,8 +43590,10 @@ async function createFamilyControlMcpServer(options) {
     "switch_check",
     {
       title: "合规切号安全预检 (Switch Check)",
-      description: "执行 Windows Tier 1-3 合规切号四项实时预检（顶层会话空闲、Swarm/子代理子会话空闲、本地文件锁释放、家庭共享池租约检查）。",
+      description: "执行 Windows Tier 1-3 合规切号实时预检（顶层会话、Swarm 子会话、文件锁、家庭同伴重型租约与存储核验）。",
       inputSchema: {
+        targetMode: external_exports.enum(["family", "personal"]).optional().describe("切号目标账号类型: family (家庭共享号) 或 personal (个人独享号)"),
+        refreshHubLeases: external_exports.boolean().optional().describe("预检前是否先拉取云端最新租约"),
         locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
       }
     },
@@ -37785,9 +43601,15 @@ async function createFamilyControlMcpServer(options) {
       try {
         const loc = await currentLocale(args?.locale);
         const isZh = loc === "zh-CN";
-        const report = await runtime.checkSwitchSafety({ locale: loc });
+        const report = await runtime.checkSwitchSafety({
+          locale: loc,
+          targetMode: args?.targetMode ?? "family",
+          refreshHubLeases: args?.refreshHubLeases
+        });
+        const headline = report.status === "safe" ? isZh ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）` : `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)` : report.status === "unknown" ? isZh ? "状态未知（本机 Language Server 离线）—— 请人工确认全部窗口空闲后再登出" : "STATUS UNKNOWN (Local LS Offline) — Visually confirm all windows are idle before signing out" : isZh ? `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）` : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`;
         const detailLines = isZh ? [
-          report.safeToSwitch ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）` : `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）`,
+          headline,
+          `- 预检状态: ${report.status} | LS 可达: ${report.lsReachable ? "是" : "否"} | 存储未核验: ${report.storageUnverified ? "是" : "否"}`,
           `- 运行中顶层会话数: ${report.activeLocalConversations}`,
           `- 运行中 Swarm/子代理子会话数: ${report.activeChildConversations}`,
           `- 活跃本地会话文件锁: ${report.activePresenceLocks}`,
@@ -37796,7 +43618,8 @@ async function createFamilyControlMcpServer(options) {
           "操作指引:",
           ...report.steps.map((s) => `  ${s}`)
         ] : [
-          report.safeToSwitch ? `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)` : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`,
+          headline,
+          `- Status: ${report.status} | LS Reachable: ${report.lsReachable ? "Yes" : "No"} | Storage Unverified: ${report.storageUnverified ? "Yes" : "No"}`,
           `- Top Conversations Running: ${report.activeLocalConversations}`,
           `- Swarm/Subagent Children Running: ${report.activeChildConversations}`,
           `- Active Presence Locks: ${report.activePresenceLocks}`,
@@ -37810,7 +43633,7 @@ async function createFamilyControlMcpServer(options) {
           ...report
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -37851,7 +43674,213 @@ async function createFamilyControlMcpServer(options) {
           entries: audit.entries
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
+      }
+    }
+  );
+  server.registerTool(
+    "budget_preflight",
+    {
+      title: "重任务配额预检 (Budget Preflight)",
+      description: "在启动多代理 /swarm 或长周期 /goal 前快速预检当前共享池余量、燃速 ETA、同伴重型租约冲突与付费积分硬锁状态，返回 proceed/caution/defer 建议。",
+      inputSchema: {
+        model: external_exports.string().max(128).optional().describe("拟使用的模型名（如 claude-opus-4-6 / gemini-3-5-pro）"),
+        workerCount: external_exports.number().int().min(1).max(32).optional().describe("拟并发派生 Worker 数量（默认 1）"),
+        estimatedDurationMin: external_exports.number().min(1).max(480).optional().describe("预计任务耗时（分钟）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
+      }
+    },
+    async (args) => {
+      try {
+        const nowMs = Date.now();
+        const snapshot = await runtime.getSnapshot();
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const workerCount = args?.workerCount ?? 1;
+        const estimatedDurationMin = args?.estimatedDurationMin;
+        const decision = evaluateTurnGuardrail({
+          state: snapshot,
+          invocationNum: 0,
+          modelName: args?.model ?? null,
+          lastUserInput: workerCount >= 2 ? "/swarm" : null,
+          nowMs
+        });
+        const group = classifyModelBucketGroup(args?.model ?? "claude");
+        const fallback5h = defaultFiveHourBucketForGroup(group);
+        const fallback7d = defaultWeeklyBucketForGroup(group);
+        const bindingBucketId = decision.bindingBucketId && decision.bindingBucketId !== "none" ? decision.bindingBucketId : snapshot.bindingBucketId ?? fallback5h;
+        const targetBucket = snapshot.buckets.find((b) => b.bucketId === bindingBucketId) ?? snapshot.buckets.find((b) => b.bucketId === fallback5h) ?? snapshot.buckets.find((b) => b.bucketId === fallback7d) ?? null;
+        const remainingPct = targetBucket ? Number((targetBucket.remainingPpm / 1e4).toFixed(1)) : decision.officialRemainingPpm !== null ? Number((decision.officialRemainingPpm / 1e4).toFixed(1)) : null;
+        const burn = bindingBucketId ? snapshot.burnRateByBucket?.[bindingBucketId] ?? null : null;
+        const etaMinutes = burn?.minutesToExhaust !== void 0 && burn?.minutesToExhaust !== null ? Number(burn.minutesToExhaust.toFixed(1)) : null;
+        const peerActiveLeases = snapshot.peerActiveLeases.filter(
+          (l) => !l.isOwnOtherDevice && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
+        ).length;
+        const geminiFallbackHint = decision.geminiFallbackHint ?? snapshot.geminiFallbackHint ?? null;
+        const creditHardLockActive = decision.creditHardLockActive || Boolean(snapshot.promptCreditsUnexpectedDrop);
+        let recommendation = "proceed";
+        if (snapshot.mode === "personal_bypass") {
+          recommendation = "proceed";
+        } else if (decision.action === "block_terminate" || creditHardLockActive || remainingPct !== null && remainingPct <= 5 || etaMinutes !== null && estimatedDurationMin !== void 0 && etaMinutes < estimatedDurationMin) {
+          recommendation = "defer";
+        } else if (peerActiveLeases > 0 || decision.action === "warn_95_sprint" || decision.action === "warn_80_advisory" || remainingPct !== null && remainingPct < 30 || workerCount >= 4 && remainingPct !== null && remainingPct < 50 || Boolean(snapshot.spikeAlert?.active)) {
+          recommendation = "caution";
+        }
+        const bucketName = formatBucketLabel(bindingBucketId, loc, true);
+        const remLabel = remainingPct !== null ? `${remainingPct}%` : isZh ? "待采样" : "pending";
+        const etaPart = etaMinutes !== null ? isZh ? `，预计耗尽 ${etaMinutes} 分钟` : `, ETA ~${etaMinutes}m` : "";
+        const summary = isZh ? `[${recommendation.toUpperCase()}] ${bucketName} 剩余 ${remLabel}${etaPart} | 同伴重型租约 ${peerActiveLeases} | 付费积分硬锁: ${creditHardLockActive ? "激活" : "未触发"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonZh}` : ""}` : `[${recommendation.toUpperCase()}] ${bucketName} ${remLabel} left${etaPart} | Peer heavy leases: ${peerActiveLeases} | Credit hard-lock: ${creditHardLockActive ? "ACTIVE" : "clear"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonEn}` : ""}`;
+        return toStructuredToolResult(summary, {
+          recommendation,
+          bindingBucketId,
+          remainingPct,
+          etaMinutes,
+          peerActiveLeases,
+          geminiFallbackHint,
+          creditHardLockActive,
+          workerCount,
+          estimatedDurationMin: estimatedDurationMin ?? null,
+          summary
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
+      }
+    }
+  );
+  server.registerTool(
+    "swarm_cost_summary",
+    {
+      title: "Swarm 任务树成本汇总 (Swarm Cost Summary)",
+      description: "汇总本机近期 Swarm 根会话及子代理树的 Token 消耗与参考费用（已匿名化，不含任何对话正文或文件路径）。",
+      inputSchema: {
+        limit: external_exports.number().int().min(1).max(20).optional().describe("最多返回任务树条数（默认 8）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
+      }
+    },
+    async (args) => {
+      try {
+        const config2 = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const limit = args?.limit ?? 8;
+        const cnyRate = config2.cnyRate ?? 7.25;
+        const rawRollups = runtime.getSwarmTreeRollups(limit);
+        const snapshot = rawRollups.length === 0 ? await runtime.getSnapshot() : null;
+        const rollups = (rawRollups.length > 0 ? rawRollups : snapshot?.swarmTreeRollups ?? []).slice(0, limit);
+        let totalTokens = 0;
+        let totalCostMicroUsd = 0;
+        let totalSteps = 0;
+        const formattedTrees = rollups.map((r2) => {
+          totalTokens += r2.totalTokens;
+          totalCostMicroUsd += r2.costMicroUsd;
+          totalSteps += r2.stepsCount;
+          const money = formatUsdAndCny(r2.costMicroUsd / 1e6, cnyRate);
+          return {
+            rootSessionKey: r2.rootSessionKey.slice(0, 12),
+            stepsCount: r2.stepsCount,
+            totalTokens: r2.totalTokens,
+            thinkingTokens: r2.thinkingTokens,
+            compactionTokens: r2.compactionTokens,
+            costMicroUsd: r2.costMicroUsd,
+            costUsd: money.usdText,
+            costCny: money.cnyText
+          };
+        });
+        const totalMoney = formatUsdAndCny(totalCostMicroUsd / 1e6, cnyRate);
+        const text = formattedTrees.length === 0 ? isZh ? "本机暂无 Swarm 任务树成本记录。" : "No local Swarm tree cost rollups recorded yet." : isZh ? `本机近 ${formattedTrees.length} 个 Swarm 任务树汇总：共 ${totalSteps} 步 / ${(totalTokens / 1e3).toFixed(1)}k tokens / 参考费用 ${totalMoney.combined}` : `Recent ${formattedTrees.length} Swarm tree(s): ${totalSteps} steps / ${(totalTokens / 1e3).toFixed(1)}k tokens / ref cost ${totalMoney.combined}`;
+        return toStructuredToolResult(text, {
+          locale: loc,
+          treeCount: formattedTrees.length,
+          totalSteps,
+          totalTokens,
+          totalCostMicroUsd,
+          totalCostFormatted: totalMoney.combined,
+          trees: formattedTrees
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
+      }
+    }
+  );
+  server.registerTool(
+    "lease_manage",
+    {
+      title: "协同租约与排麦管理 (Lease & Queue Manager)",
+      description: "查询或操作 180 秒防撞车并发租约（status/acquire/renew/release）与排麦预约队列（reserve/request_grace）。",
+      inputSchema: {
+        action: external_exports.enum(["status", "acquire", "renew", "release", "reserve", "request_grace"]).describe("动作类型"),
+        workloadKind: WorkloadKindSchema.optional().describe(
+          "负载类型: heavy_swarm / heavy_goal / interactive"
+        ),
+        bucketId: BucketIdSchema.optional().describe("目标模型池（默认 3p-5h）"),
+        durationMinutes: external_exports.number().int().min(1).max(480).optional().describe("排麦预约时长（分钟，1-480）"),
+        leaseId: UuidV4Schema.optional().describe("续约或释放的租约 UUID"),
+        targetLeaseId: UuidV4Schema.optional().describe("发送宽限接力提醒的目标租约 UUID"),
+        graceSeconds: external_exports.number().int().min(10).max(3600).optional().describe("宽限接力等待秒数（默认 180）"),
+        locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en")
+      }
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        const bucketId = args.bucketId ?? "3p-5h";
+        const workloadKind = args.workloadKind ?? "heavy_swarm";
+        if (args.action === "status") {
+          const snap2 = await runtime.getSnapshot();
+          const qRes = await runtime.getSlotQueue().catch(() => ({
+            slotQueue: snap2.slotQueue ?? [],
+            serverTimeMs: Date.now()
+          }));
+          const nowMs = Date.now();
+          const activeLeases = snap2.peerActiveLeases.filter(
+            (l) => l.expiresAtMs > nowMs
+          );
+          const text2 = isZh ? `活跃并发租约: ${activeLeases.length} | 排麦队列: ${qRes.slotQueue.length}` : `Active leases: ${activeLeases.length} | Slot queue entries: ${qRes.slotQueue.length}`;
+          return toStructuredToolResult(text2, {
+            action: "status",
+            activeLeases,
+            slotQueue: qRes.slotQueue,
+            serverTimeMs: qRes.serverTimeMs
+          });
+        }
+        if (args.action === "reserve" || args.action === "request_grace") {
+          const res = await runtime.slotQueueAction({
+            op: args.action,
+            bucketId,
+            workloadKind,
+            durationMinutes: args.durationMinutes ?? 30,
+            targetLeaseId: args.targetLeaseId,
+            graceSeconds: args.graceSeconds ?? 180
+          });
+          const bucketLabel2 = formatBucketLabel(bucketId, loc, true);
+          const text2 = args.action === "reserve" ? isZh ? `已为「${bucketLabel2}」登记 ${args.durationMinutes ?? 30} 分钟错峰排麦预约（当前队列 ${res.slotQueue.length} 项）。` : `Reserved ${args.durationMinutes ?? 30}m slot for ${bucketLabel2} (${res.slotQueue.length} in queue).` : isZh ? `已向「${bucketLabel2}」当前重任务持有方发送礼貌接力宽限提醒。` : `Sent polite handover grace request for ${bucketLabel2}.`;
+          return toStructuredToolResult(text2, {
+            action: args.action,
+            ok: res.ok,
+            queueId: res.queueId ?? null,
+            slotQueue: res.slotQueue,
+            serverTimeMs: res.serverTimeMs
+          });
+        }
+        const snap = await runtime.refreshNow({
+          leaseAction: {
+            op: args.action,
+            bucketId,
+            workloadKind,
+            leaseId: args.leaseId
+          }
+        });
+        const bucketLabel = formatBucketLabel(bucketId, loc, true);
+        const text = isZh ? `已执行租约动作 [${args.action}]（${bucketLabel}），当前活跃租约 ${snap.peerActiveLeases.length} 个。` : `Executed lease action [${args.action}] on ${bucketLabel}; active leases: ${snap.peerActiveLeases.length}.`;
+        return toStructuredToolResult(text, {
+          action: args.action,
+          bucketId,
+          activeLeases: snap.peerActiveLeases,
+          slotQueue: snap.slotQueue ?? []
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -37877,15 +43906,17 @@ async function createFamilyControlMcpServer(options) {
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
-          explicitLocale: args?.locale
+          explicitLocale: args?.locale,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         return toAppViewToolResult(
           "ok",
           view
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -37907,16 +43938,18 @@ async function createFamilyControlMcpServer(options) {
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale,
-          snapshotOverride: snap
+          snapshotOverride: snap,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         return toAppViewToolResult(
           "refreshed",
           view
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -37924,12 +43957,13 @@ async function createFamilyControlMcpServer(options) {
     server,
     "ui_set_policy",
     {
-      title: "UI Update Guardrail, HUD & Language Policy",
-      description: "Persist local language (zh-CN / en), Composer HUD, coexist mode, sidebar account switcher, vote popup, and alert guardrails.",
+      title: "UI Update Guardrail, HUD, Threshold & Language Policy",
+      description: "Persist local language, theme, privacy blur, reporting pause, thresholds, quiet hours, HUD, and lifecycle preferences.",
       inputSchema: {
         locale: UiLocaleParamSchema.optional(),
         zeroCreditBurnEnabled: external_exports.boolean().optional(),
         longTaskGuardEnabled: external_exports.boolean().optional(),
+        swarmPreflightMinRemainingPpm: external_exports.number().int().min(0).max(1e6).optional(),
         autoDowngradeSwarmModel: external_exports.boolean().optional(),
         fallbackModel: external_exports.string().min(1).max(128).optional(),
         composerHudEnabled: external_exports.boolean().optional(),
@@ -37938,6 +43972,17 @@ async function createFamilyControlMcpServer(options) {
         sidebarAccountSwitcherEnabled: external_exports.boolean().optional(),
         votePopupEnabled: external_exports.boolean().optional(),
         switchTier3ExperimentalEnabled: external_exports.boolean().optional(),
+        reportingPaused: external_exports.boolean().optional(),
+        quietHours: QuietHoursConfigSchema.optional(),
+        privacyBlurEnabled: external_exports.boolean().optional(),
+        cnyRate: external_exports.number().min(1).max(20).optional(),
+        themeOverride: ThemeOverrideSchema.optional(),
+        lifecyclePrefs: external_exports.object({
+          joinDateIso: IsoDateOptionalSchema,
+          paidThroughIso: IsoDateOptionalSchema,
+          costShareAmount: external_exports.number().min(0).max(1e5).nullable().optional(),
+          currency: external_exports.string().max(8).optional()
+        }).optional(),
         tab: PanelTabSchema.optional()
       },
       _meta: APP_ONLY_META
@@ -37948,6 +43993,7 @@ async function createFamilyControlMcpServer(options) {
           locale: args?.locale,
           zeroCreditBurnEnabled: args?.zeroCreditBurnEnabled,
           longTaskGuardEnabled: args?.longTaskGuardEnabled,
+          swarmPreflightMinRemainingPpm: args?.swarmPreflightMinRemainingPpm,
           autoDowngradeSwarmModel: args?.autoDowngradeSwarmModel,
           fallbackModel: args?.fallbackModel,
           composerHudEnabled: args?.composerHudEnabled,
@@ -37955,28 +44001,40 @@ async function createFamilyControlMcpServer(options) {
           composerLocalStatsEnabled: args?.composerLocalStatsEnabled,
           sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled,
           votePopupEnabled: args?.votePopupEnabled,
-          switchTier3ExperimentalEnabled: args?.switchTier3ExperimentalEnabled
+          switchTier3ExperimentalEnabled: args?.switchTier3ExperimentalEnabled,
+          reportingPaused: args?.reportingPaused,
+          quietHours: args?.quietHours,
+          privacyBlurEnabled: args?.privacyBlurEnabled,
+          cnyRate: args?.cnyRate,
+          themeOverride: args?.themeOverride,
+          lifecyclePrefs: args?.lifecyclePrefs
         });
         const extPrefs = persistExtendedUiPrefs(dirs.pluginDataDir, {
           composerCoexistCompact: args?.composerCoexistCompact,
-          sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled
+          sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled,
+          themeOverride: args?.themeOverride,
+          lifecyclePrefs: args?.lifecyclePrefs
         });
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "guardrails",
           explicitLocale: args?.locale,
-          snapshotOverride: snap
+          snapshotOverride: snap,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         view.policy.composerCoexistCompact = extPrefs.composerCoexistCompact;
         view.policy.sidebarAccountSwitcherEnabled = extPrefs.sidebarAccountSwitcherEnabled;
+        view.policy.themeOverride = extPrefs.themeOverride;
+        view.lifecyclePrefs = extPrefs.lifecyclePrefs;
         options?.onPolicyUpdated?.();
         return toAppViewToolResult(
           "policy_updated",
           view
         );
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -38002,7 +44060,9 @@ async function createFamilyControlMcpServer(options) {
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: "switch"
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "switch",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         state.accountProfiles = accountProfiles;
         options?.onPolicyUpdated?.();
@@ -38012,7 +44072,44 @@ async function createFamilyControlMcpServer(options) {
           state
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_remove_profile",
+    {
+      title: "UI Remove Cached Local Account Profile",
+      description: "Remove a non-active cached local account profile from local account-profiles.json after user confirmation (`U33`).",
+      inputSchema: {
+        profileKey: external_exports.string().regex(/^[a-f0-9]{8,64}$/i),
+        confirmRemove: external_exports.literal(true)
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const accountProfiles = removeLocalAccountProfileSafe(
+          dirs.pluginDataDir,
+          args.profileKey
+        );
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "switch",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
+        });
+        state.accountProfiles = accountProfiles;
+        options?.onPolicyUpdated?.();
+        return toAppViewToolResult("profile_removed", {
+          ok: true,
+          accountProfiles,
+          state
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38027,7 +44124,8 @@ async function createFamilyControlMcpServer(options) {
         familyId: UuidV4Schema,
         familyPasskey: external_exports.string().min(12).max(256),
         enrollmentCode: external_exports.string().min(12).max(128),
-        deviceLabel: external_exports.string().max(64).optional()
+        deviceLabel: external_exports.string().max(64).optional(),
+        dashboardUrl: external_exports.string().url().max(256).optional()
       },
       _meta: APP_ONLY_META
     },
@@ -38038,19 +44136,22 @@ async function createFamilyControlMcpServer(options) {
           familyId: args.familyId,
           familyPasskey: args.familyPasskey,
           enrollmentCode: args.enrollmentCode,
-          deviceLabel: args.deviceLabel
+          deviceLabel: args.deviceLabel,
+          dashboardUrl: args.dashboardUrl
         });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: "privacy"
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "privacy",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         return toAppViewToolResult("enrolled", {
           enrollment,
           state
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38061,6 +44162,8 @@ async function createFamilyControlMcpServer(options) {
       title: "UI Switch Safety Check",
       description: "Run live Tier 1-3 compliant switch preflight from the UI.",
       inputSchema: {
+        targetMode: external_exports.enum(["family", "personal"]).optional(),
+        refreshHubLeases: external_exports.boolean().optional(),
         locale: UiLocaleParamSchema.optional()
       },
       _meta: APP_ONLY_META
@@ -38068,12 +44171,18 @@ async function createFamilyControlMcpServer(options) {
     async (args) => {
       try {
         const loc = await currentLocale(args?.locale);
-        const switchSafety = await runtime.checkSwitchSafety({ locale: loc });
+        const switchSafety = await runtime.checkSwitchSafety({
+          locale: loc,
+          targetMode: args?.targetMode ?? "family",
+          refreshHubLeases: args?.refreshHubLeases
+        });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "switch",
-          explicitLocale: loc
+          explicitLocale: loc,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         return toAppViewToolResult("checked", {
           switchSafety,
@@ -38083,7 +44192,7 @@ async function createFamilyControlMcpServer(options) {
           }
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
       }
     }
   );
@@ -38110,14 +44219,16 @@ async function createFamilyControlMcpServer(options) {
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: "guardrails"
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "guardrails",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
-        return toStructuredToolResult(grantResult.message, {
+        return toAppViewToolResult(grantResult.message, {
           grantResult,
           state
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38126,16 +44237,16 @@ async function createFamilyControlMcpServer(options) {
     "ui_list_grants",
     {
       title: "UI List Majority-Vote Override Grants",
-      description: "Fetch decrypted pending/recent quota override grants for authorized family members.",
+      description: "Fetch decrypted pending/recent quota override grants for authorized family members (`B-05`, `U08`).",
       inputSchema: {},
       _meta: APP_ONLY_META
     },
     async () => {
       try {
-        const grants = await runtime.listGrantsDecrypted?.() ?? [];
+        const grants = await runtime.listGrantsDecrypted();
         return toStructuredToolResult("grants_loaded", { grants });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38144,7 +44255,7 @@ async function createFamilyControlMcpServer(options) {
     "ui_vote_grant",
     {
       title: "UI Vote on Quota Override Grant",
-      description: "Cast a signed 1-person-1-vote approve/reject decision on a pending family override grant.",
+      description: "Cast a signed 1-person-1-vote approve/reject decision on a pending family override grant (`B-05`).",
       inputSchema: {
         grantId: UuidV4Schema,
         vote: external_exports.enum(["approve", "reject"])
@@ -38153,18 +44264,114 @@ async function createFamilyControlMcpServer(options) {
     },
     async (args) => {
       try {
-        if (!runtime.voteOnGrant) {
-          throw new Error("Vote transport unavailable in current adapter");
-        }
-        const voteResult = await runtime.voteOnGrant(args.grantId, args.vote);
+        const voteResult = await runtime.voteOnGrant({
+          grantId: args.grantId,
+          vote: args.vote
+        });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: "guardrails"
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "guardrails",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
-        return toStructuredToolResult("voted", { voteResult, state });
+        return toAppViewToolResult("voted", { voteResult, state });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_withdraw_grant",
+    {
+      title: "UI Withdraw Own Pending Override Grant",
+      description: "Withdraw a pending quota override grant originally requested by the current member (`B-23`, `U08`).",
+      inputSchema: {
+        grantId: UuidV4Schema
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const withdrawResult = await runtime.withdrawGrant(args.grantId);
+        const grants = await runtime.listGrantsDecrypted().catch(() => []);
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "guardrails",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
+        });
+        return toAppViewToolResult("withdrawn", {
+          withdrawResult,
+          grants,
+          state
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_slot_queue_list",
+    {
+      title: "UI List Heavy Workload Slot Queue",
+      description: "Fetch active family heavy-task slot queue reservations.",
+      inputSchema: {},
+      _meta: APP_ONLY_META
+    },
+    async () => {
+      try {
+        const res = await runtime.getSlotQueue();
+        return toStructuredToolResult("slot_queue_loaded", res);
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_slot_queue_action",
+    {
+      title: "UI Slot Queue Reserve / Release / Grace Request",
+      description: "Reserve a heavy workload slot, release an own reservation, or request a polite handover grace period.",
+      inputSchema: {
+        op: external_exports.enum(["reserve", "release", "request_grace"]),
+        bucketId: BucketIdSchema,
+        workloadKind: WorkloadKindSchema.optional(),
+        durationMinutes: external_exports.number().int().min(1).max(480).optional(),
+        targetLeaseId: UuidV4Schema.optional(),
+        graceSeconds: external_exports.number().int().min(10).max(3600).optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const queueResult = await runtime.slotQueueAction({
+          op: args.op,
+          bucketId: args.bucketId,
+          workloadKind: args.workloadKind ?? "heavy_swarm",
+          durationMinutes: args.durationMinutes,
+          targetLeaseId: args.targetLeaseId,
+          graceSeconds: args.graceSeconds
+        });
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "quota",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
+        });
+        state.slotQueue = queueResult.slotQueue;
+        return toAppViewToolResult("slot_queue_updated", {
+          queueResult,
+          slotQueue: queueResult.slotQueue,
+          state
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38179,13 +44386,13 @@ async function createFamilyControlMcpServer(options) {
     },
     async () => {
       try {
-        const data = await runtime.listChatRoomsDecrypted?.() ?? {
-          rooms: [],
-          familyMembers: []
-        };
-        return toStructuredToolResult("chat_rooms_loaded", data);
+        const data = await runtime.listChatRoomsDecrypted();
+        return toStructuredToolResult("chat_rooms_loaded", {
+          rooms: data.rooms,
+          familyMembers: data.familyMembers
+        });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38203,16 +44410,13 @@ async function createFamilyControlMcpServer(options) {
     },
     async (args) => {
       try {
-        if (!runtime.createChatRoomEncrypted) {
-          throw new Error("Group chat unavailable in air-gapped local mode");
-        }
         const res = await runtime.createChatRoomEncrypted({
           roomName: args.roomName,
           memberAccountBlindIds: args.memberAccountBlindIds
         });
         return toStructuredToolResult("chat_room_created", res);
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38231,17 +44435,17 @@ async function createFamilyControlMcpServer(options) {
     },
     async (args) => {
       try {
-        const messages = await runtime.listChatMessagesDecrypted?.(
+        const messages = await runtime.listChatMessagesDecrypted(
           args.roomId,
           args.keyVersion ?? 1,
           args.limit ?? 50
-        ) ?? [];
+        );
         return {
           content: [{ type: "text", text: "chat_messages_loaded" }],
           structuredContent: { messages }
         };
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38250,10 +44454,10 @@ async function createFamilyControlMcpServer(options) {
     "ui_chat_send",
     {
       title: "UI Send E2EE Chat Message",
-      description: "Encrypt and send a message to a 6-member E2EE family group chat room.",
+      description: "Encrypt and send a message (<=1,000 chars) to a 6-member E2EE family group chat room.",
       inputSchema: {
         roomId: UuidV4Schema,
-        text: external_exports.string().min(1).max(1500),
+        text: external_exports.string().min(1).max(MAX_CHAT_PLAINTEXT_CHARS),
         msgKind: external_exports.enum(["text", "quota_card", "grant_ref"]).optional(),
         keyVersion: external_exports.number().int().min(1).max(1e3).optional()
       },
@@ -38261,9 +44465,6 @@ async function createFamilyControlMcpServer(options) {
     },
     async (args) => {
       try {
-        if (!runtime.sendChatMessageEncrypted) {
-          throw new Error("Group chat unavailable in air-gapped local mode");
-        }
         const res = await runtime.sendChatMessageEncrypted({
           roomId: args.roomId,
           text: args.text,
@@ -38272,7 +44473,7 @@ async function createFamilyControlMcpServer(options) {
         });
         return toStructuredToolResult("chat_sent", res);
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38280,21 +44481,22 @@ async function createFamilyControlMcpServer(options) {
     server,
     "ui_web_handoff",
     {
-      title: "UI Issue Web Dashboard Handoff Link",
-      description: "Generate a single-use 5-minute handoff URL to open the Family Web Dashboard with bound seat identity.",
+      title: "UI Issue PIN-less Web Claim Link",
+      description: "Generate a single-use 5-minute PIN-less seat-claim URL (`{ url, expiresAtMs }`) for the Family Web Console (`B-05`, `U04`).",
       inputSchema: {},
       _meta: APP_ONLY_META
     },
     async () => {
       try {
-        const res = await runtime.issueWebHandoffLink?.() ?? {
-          handoffToken: "",
-          expiresAtMs: Date.now(),
-          dashboardUrl: null
-        };
-        return toStructuredToolResult("handoff_issued", res);
+        const res = await runtime.issueWebHandoffLink();
+        return toStructuredToolResult("handoff_issued", {
+          url: res.url,
+          dashboardUrl: res.dashboardUrl,
+          handoffToken: res.handoffToken,
+          expiresAtMs: res.expiresAtMs
+        });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38303,20 +44505,26 @@ async function createFamilyControlMcpServer(options) {
     "ui_local_stats",
     {
       title: "UI Read Local-Only Session Stats",
-      description: "Read local-only context window & speed stats (never uploaded to any server).",
+      description: "Read local-only context window, speed stats & Prompt Cache savings (never uploaded to any server).",
       inputSchema: {},
       _meta: APP_ONLY_META
     },
     async () => {
       try {
-        const telemetry = runtime.getLocalSessionTelemetry?.() ?? null;
+        const config2 = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const telemetry = runtime.getLocalSessionTelemetry();
+        const cacheSavings = computeLocalCacheSavings(
+          telemetry,
+          config2.cnyRate ?? 7.25
+        );
         return toStructuredToolResult("local_stats_loaded", {
           localOnly: true,
           neverUploaded: true,
-          telemetry
+          telemetry,
+          cacheSavings
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38336,15 +44544,16 @@ async function createFamilyControlMcpServer(options) {
         const limit = args?.limit ?? 25;
         const report = await runtime.readOutboundAuditLog(limit);
         const check2 = verifyAuditEntriesZeroPii(report.entries);
-        return toStructuredToolResult("audit_loaded", {
+        return toAppViewToolResult("audit_loaded", {
           entries: report.entries,
           totalBytes: report.totalBytes,
           auditPathLabel: AUDIT_PATH_DISPLAY_LABEL,
+          auditFileUri: report.auditFilePath ? pathToFileURL3(report.auditFilePath).href : null,
           zeroPiiVerified: check2.verified,
           checkedCount: check2.checkedCount
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38367,15 +44576,17 @@ async function createFamilyControlMcpServer(options) {
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
-          dryRunPreview
+          dryRunPreview,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
-        return toStructuredToolResult("dry_run_generated", {
+        return toAppViewToolResult("dry_run_generated", {
           dryRunPreview,
           state
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
@@ -38384,34 +44595,442 @@ async function createFamilyControlMcpServer(options) {
     "ui_self_erase",
     {
       title: "UI Cryptographic Self-Erase & Leave Family",
-      description: "Execute signed remote device erasure and shred local Win32 CredMan/DPAPI keys.",
+      description: "Execute signed remote device erasure and shred local Win32 CredMan/DPAPI keys (`B-19`).",
       inputSchema: {
-        confirmErase: external_exports.literal(true)
+        confirmErase: external_exports.literal(true),
+        forceLocalOnly: external_exports.boolean().optional()
       },
       _meta: APP_ONLY_META
     },
-    async () => {
+    async (args) => {
       try {
-        const eraseResult = await runtime.selfEraseAndLeaveFamily();
+        const eraseResult = await runtime.selfEraseAndLeaveFamily({
+          forceLocalOnly: args.forceLocalOnly
+        });
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
-          activeTab: "privacy"
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "privacy",
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
         });
         return toAppViewToolResult("erased", {
           eraseResult,
           state
         });
       } catch (err) {
-        return toErrorToolResult(err);
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
       }
     }
   );
-  for (const name of [...MODEL_VISIBLE_TOOL_NAMES, ...UI_ONLY_TOOL_NAMES]) {
+  K3(
+    server,
+    "ui_health_doctor",
+    {
+      title: "UI Run Local Health Doctor & Redacted Diagnostics",
+      description: "Run comprehensive local diagnostics (Node, LS latency, lsSchemaHealth, Hook freshness, Sidecar heartbeat, optional Passive CDP HUD `isAttached`, Cloud sync, clock offset) and return Zero-PII redacted JSON (`U23`).",
+      inputSchema: {
+        checkCloud: external_exports.boolean().optional(),
+        locale: UiLocaleParamSchema.optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const isEn = loc === "en";
+        const baseReport = await runHealthDoctor({
+          pluginDataDir: dirs.pluginDataDir,
+          localAppDataDir: dirs.localAppDataDir,
+          userHomeDir: options?.userHomeDir,
+          appDataDir: options?.appDataDir,
+          locale: loc,
+          fetchImpl: fetchFn,
+          checkCloudConnectivity: args?.checkCloud ?? true,
+          checkSafetyLogs: true,
+          allowLocalhostHttp: options?.allowLocalhostHttp
+        });
+        const sidecarHud = readSidecarHudStatus(dirs.pluginDataDir, {
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+          realtimeWsConnected: Boolean(runtime.isRealtimeWsConnected?.())
+        });
+        const mergedChecks = baseReport.checks.map((c) => {
+          if (c.id === "sidecar_alive" && sidecarHud.sidecarAlive) {
+            const ageSec = sidecarHud.sidecarHeartbeatMs !== null ? Math.max(0, Math.round((Date.now() - sidecarHud.sidecarHeartbeatMs) / 1e3)) : null;
+            return {
+              ...c,
+              status: "ok",
+              summary: isEn ? `Background sidecar active${sidecarHud.sidecarVersion ? ` (v${sidecarHud.sidecarVersion})` : ""}` : `后台同步守护进程运行中${sidecarHud.sidecarVersion ? `（v${sidecarHud.sidecarVersion}）` : ""}`,
+              metrics: {
+                ...c.metrics ?? {},
+                alive: true,
+                wsConnected: sidecarHud.realtimeWsConnected,
+                heartbeatAgeSeconds: ageSec
+              }
+            };
+          }
+          if (c.id === "hud_passive_cdp") {
+            return {
+              ...c,
+              status: "ok",
+              summary: sidecarHud.hudAttached ? isEn ? `Optional passive CDP HUD attached (${sidecarHud.activeTargets} target(s))` : `可选被动 CDP 输入框悬浮条已附着（${sidecarHud.activeTargets} 个窗口）` : isEn ? "Optional passive CDP HUD not attached (native MCP App & Hooks unaffected)" : "可选被动 CDP 输入框悬浮条未附着（不影响原生 MCP 控制舱与 Hooks 护栏）",
+              metrics: {
+                optionalEnhancement: true,
+                attached: sidecarHud.hudAttached,
+                activeTargets: sidecarHud.activeTargets
+              }
+            };
+          }
+          return c;
+        });
+        const overallStatus = mergedChecks.some(
+          (c) => c.status === "error"
+        ) ? "error" : mergedChecks.some((c) => c.status === "warning") ? "warning" : "healthy";
+        const redactedPayload = {
+          schemaVersion: 1,
+          coreVersion: baseReport.coreVersion,
+          appVersion: APP_VERSION,
+          generatedAtMs: baseReport.generatedAtMs,
+          platform: baseReport.platform,
+          overallStatus,
+          hudAttached: sidecarHud.hudAttached,
+          realtimeWsConnected: sidecarHud.realtimeWsConnected,
+          checks: mergedChecks.map((c) => ({
+            id: c.id,
+            status: c.status,
+            metrics: c.metrics ?? {}
+          }))
+        };
+        assertZeroForbiddenOutboundData(redactedPayload, "$.uiHealthDoctor");
+        const redactedDiagnosticsJson = JSON.stringify(redactedPayload, null, 2);
+        const report = {
+          ...baseReport,
+          overallStatus,
+          checks: mergedChecks,
+          redactedDiagnosticsJson
+        };
+        return toStructuredToolResult("health_doctor_ready", {
+          report,
+          sidecarHud,
+          hudAttached: sidecarHud.hudAttached,
+          redactedDiagnosticsJson
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_parse_join_package",
+    {
+      title: "UI Parse Join Package & Test Hub Connection",
+      description: "Decode an `agy-join://v1/...` onboarding package and optionally verify `/healthz` reachability (`U05`).",
+      inputSchema: {
+        raw: external_exports.string().max(4096).optional(),
+        endpointUrl: external_exports.string().url().max(256).optional(),
+        testConnection: external_exports.boolean().optional(),
+        locale: UiLocaleParamSchema.optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const isZh = loc === "zh-CN";
+        let parsed = null;
+        if (args.raw && args.raw.trim().length > 0) {
+          parsed = decodeJoinPackage(args.raw, {
+            allowLocalhostHttp: options?.allowLocalhostHttp
+          });
+        }
+        const targetEndpoint = (parsed?.endpointUrl ?? args.endpointUrl ?? "").trim().replace(/\/+$/, "");
+        const likelyDashboardUrl = targetEndpoint ? detectLikelyDashboardUrl(targetEndpoint) : false;
+        let connectionTest = null;
+        if (args.testConnection && targetEndpoint) {
+          let parsedUrl;
+          try {
+            parsedUrl = new URL(targetEndpoint);
+          } catch {
+            throw new Error(isZh ? "无效的同步接口地址。" : "Invalid endpoint URL.");
+          }
+          const isHttps = parsedUrl.protocol === "https:";
+          const isLocalAllowed = Boolean(options?.allowLocalhostHttp) && parsedUrl.protocol === "http:" && isLoopbackHost(parsedUrl.hostname);
+          if (!isHttps && !isLocalAllowed) {
+            throw new Error(
+              isZh ? "同步接口地址必须使用 https://" : "Endpoint URL must use https://"
+            );
+          }
+          const startMs = Date.now();
+          let statusCode = null;
+          let reachable = false;
+          try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 4e3);
+            try {
+              const resp = await fetchFn(`${targetEndpoint}/healthz`, {
+                method: "GET",
+                redirect: "error",
+                signal: ctrl.signal
+              });
+              statusCode = resp.status;
+              const ct = resp.headers.get("content-type") ?? "";
+              reachable = resp.ok && !ct.toLowerCase().includes("text/html");
+            } finally {
+              clearTimeout(timer);
+            }
+          } catch {
+            reachable = false;
+          }
+          const latencyMs = Math.max(0, Date.now() - startMs);
+          connectionTest = {
+            tested: true,
+            reachable,
+            statusCode,
+            latencyMs,
+            message: reachable ? isZh ? `连接测试通过（HTTP ${statusCode}，延迟 ${latencyMs}ms）。` : `Connection test passed (HTTP ${statusCode}, ${latencyMs}ms).` : likelyDashboardUrl ? isZh ? "连接异常：该地址似乎是网页看板域名，请改填 Agent API 同步域名（如 agy-api.*）。" : "Connection failed: this looks like a Web Dashboard domain; use the Agent API endpoint (e.g. agy-api.*)." : isZh ? `无法连通 /healthz（HTTP ${statusCode ?? "离线"}，耗时 ${latencyMs}ms），请检查网络或代理设置。` : `Unable to reach /healthz (HTTP ${statusCode ?? "offline"}, ${latencyMs}ms). Check network or proxy.`
+          };
+        }
+        return toStructuredToolResult("join_package_parsed", {
+          ok: true,
+          parsed,
+          likelyDashboardUrl,
+          warning: likelyDashboardUrl ? isZh ? "提示：检测到的域名类似网页控制台域名，请确认同步接口为 Agent API 地址（如 agy-api.*）。" : "Warning: endpoint looks like a Web Dashboard domain; confirm it is the Agent API endpoint." : null,
+          connectionTest
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_toggle_reporting_paused",
+    {
+      title: "UI Toggle Reporting Paused",
+      description: "Pause or resume outbound usage event reporting while keeping heartbeat & explicit paused indicator (`U27`).",
+      inputSchema: {
+        paused: external_exports.boolean(),
+        tab: PanelTabSchema.optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const snap = await runtime.setReportingPaused(args.paused);
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: args.tab ?? "guardrails",
+          snapshotOverride: snap,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null
+        });
+        options?.onPolicyUpdated?.();
+        return toAppViewToolResult("reporting_pause_updated", {
+          ok: true,
+          reportingPaused: args.paused,
+          state
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_copy_status_card",
+    {
+      title: "UI Format Zero-PII Status Card",
+      description: "Generate a formatted Zero-PII family quota status card ready to copy into WeChat / QQ / Telegram / Discord (`U28`).",
+      inputSchema: {
+        locale: UiLocaleParamSchema.optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const snapshot = await runtime.getSnapshot();
+        const text = formatZeroPiiStatusCard(snapshot, {
+          locale: loc,
+          nowMs: Date.now()
+        });
+        return toStructuredToolResult("status_card_ready", {
+          ok: true,
+          locale: loc,
+          text
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_disk_cleanup_scan",
+    {
+      title: "UI Scan Conversations Disk Usage",
+      description: "Scan local Antigravity conversations/ and brain/ storage size (>2 GiB alert) and list stale (>30d) conversations (`N-09`).",
+      inputSchema: {
+        staleDays: external_exports.number().int().min(1).max(365).optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const report = scanConversationsDiskUsage({
+          userHomeDir: options?.userHomeDir,
+          staleDays: args?.staleDays ?? 30
+        });
+        return toStructuredToolResult("disk_scan_ready", {
+          ok: true,
+          totalBytes: report.totalBytes,
+          conversationsBytes: report.conversationsBytes,
+          brainBytes: report.brainBytes,
+          thresholdBytes: report.thresholdBytes,
+          exceedsThreshold: report.exceedsThreshold,
+          staleDays: report.staleDays,
+          totalConversationsCount: report.totalConversationsCount,
+          staleCount: report.staleCount,
+          staleTotalBytes: report.staleTotalBytes,
+          staleConversationIds: report.conversations.filter((c) => c.isOlderThanStaleDays).slice(0, 50).map((c) => c.conversationId)
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_archive_old_conversations",
+    {
+      title: "UI Reversibly Archive Stale Conversations",
+      description: "Safely mark stale (>30d) local conversations as `archived: true` while read-merging existing tags via LS RPC — NEVER deletes conversations (`N-09`).",
+      inputSchema: {
+        conversationIds: external_exports.array(external_exports.string().min(8).max(128)).max(50).optional(),
+        staleDays: external_exports.number().int().min(1).max(365).optional(),
+        dryRun: external_exports.boolean().optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale();
+        const conn = await discoverLocalLanguageServer({
+          userHomeDir: options?.userHomeDir,
+          appDataDir: options?.appDataDir,
+          localAppDataDir: dirs.localAppDataDir,
+          fetchImpl: fetchFn
+        });
+        if (!conn) {
+          throw new Error("ls_offline");
+        }
+        let targetIds = args?.conversationIds ?? [];
+        if (targetIds.length === 0) {
+          const scan = scanConversationsDiskUsage({
+            userHomeDir: options?.userHomeDir,
+            staleDays: args?.staleDays ?? 30
+          });
+          targetIds = scan.conversations.filter((c) => c.isOlderThanStaleDays).slice(0, 30).map((c) => c.conversationId);
+        }
+        const result = await archiveOldConversationsSafely({
+          conn,
+          conversationIds: targetIds,
+          archive: true,
+          dryRun: args?.dryRun === true,
+          lsOptions: { fetchImpl: fetchFn }
+        });
+        const msg = loc === "zh-CN" ? `已可逆归档 ${result.archivedCount}/${result.processedCount} 个旧会话（保留原有标签，未删除任何历史数据）。` : `Reversibly archived ${result.archivedCount}/${result.processedCount} stale conversation(s) with preserved tags (zero deletions).`;
+        return toStructuredToolResult(msg, {
+          ok: true,
+          dryRun: result.dryRun,
+          processedCount: result.processedCount,
+          archivedCount: result.archivedCount,
+          failedCount: result.failedCount
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_swarm_tree_rollups",
+    {
+      title: "UI Read Local Swarm Tree Cost Rollups",
+      description: "Load recent Swarm tree billing rollups and local Prompt Cache savings (USD/CNY) for the global view chart (`D-13`).",
+      inputSchema: {
+        limit: external_exports.number().int().min(1).max(20).optional()
+      },
+      _meta: APP_ONLY_META
+    },
+    async (args) => {
+      try {
+        const config2 = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const cnyRate = config2.cnyRate ?? 7.25;
+        const rollups = runtime.getSwarmTreeRollups(args?.limit ?? 12);
+        const telemetry = runtime.getLocalSessionTelemetry();
+        const cacheSavings = computeLocalCacheSavings(telemetry, cnyRate);
+        const totalCostMicroUsd = rollups.reduce((acc, r2) => acc + r2.costMicroUsd, 0);
+        return toStructuredToolResult("swarm_rollups_loaded", {
+          ok: true,
+          cnyRate,
+          rollups,
+          totalFormatted: formatUsdAndCny(totalCostMicroUsd / 1e6, cnyRate),
+          cacheSavings
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  K3(
+    server,
+    "ui_safety_stats",
+    {
+      title: "UI Read Local 429 & Safety Classifier Stats",
+      description: "Read local-only incremental 429 / Safety Classifier enum counters and Prompt Cache savings (USD/CNY).",
+      inputSchema: {},
+      _meta: APP_ONLY_META
+    },
+    async () => {
+      try {
+        const config2 = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const safetyStats = readLocalSafetyStats(dirs.pluginDataDir, {
+          userHomeDir: options?.userHomeDir,
+          appDataDir: options?.appDataDir,
+          localAppDataDir: dirs.localAppDataDir
+        });
+        const telemetry = runtime.getLocalSessionTelemetry();
+        const cacheSavings = computeLocalCacheSavings(
+          telemetry,
+          config2.cnyRate ?? 7.25
+        );
+        return toStructuredToolResult("safety_stats_loaded", {
+          ok: true,
+          localOnly: true,
+          safetyStats,
+          cacheSavings
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN"));
+      }
+    }
+  );
+  for (const name of MODEL_VISIBLE_TOOL_NAMES) {
     const fullName = `${MCP_PLUGIN_TOOL_PREFIX}${name}`;
     if (fullName.length > 46) {
       throw new Error(
-        `MCP tool identifier "${fullName}" (${fullName.length} chars) exceeds 46-char strict budget`
+        `Model-visible MCP tool identifier "${fullName}" (${fullName.length} chars) exceeds 46-char strict budget`
+      );
+    }
+  }
+  for (const name of UI_ONLY_TOOL_NAMES) {
+    const fullName = `${MCP_PLUGIN_TOOL_PREFIX}${name}`;
+    if (fullName.length > 64) {
+      throw new Error(
+        `UI-only MCP tool identifier "${fullName}" (${fullName.length} chars) exceeds 64-char cap`
       );
     }
   }
@@ -38428,33 +45047,35 @@ async function startStdioMcpServer(options) {
   let hudBridge = null;
   const created = await createFamilyControlMcpServer({
     ...options,
+    enableRealtimeWs: options?.enableRealtimeWs ?? true,
+    liveHudBridgeProvider: /* @__PURE__ */ __name(() => hudBridge, "liveHudBridgeProvider"),
     onPolicyUpdated: /* @__PURE__ */ __name(() => {
       options?.onPolicyUpdated?.();
       hudBridge?.pushNow?.();
     }, "onPolicyUpdated")
   });
   const { server, runtime, pluginDataDir } = created;
-  const tmpNorm = path11.resolve(os7.tmpdir()).toLowerCase();
-  const dataNorm = path11.resolve(pluginDataDir).toLowerCase();
+  const tmpNorm = path15.resolve(os9.tmpdir()).toLowerCase();
+  const dataNorm = path15.resolve(pluginDataDir).toLowerCase();
   const isTempTest = dataNorm.startsWith(tmpNorm);
   if (!isTempTest && process.env.AGY_FC_DISABLE_COMPOSER_HUD !== "1") {
-    const pluginRoot = path11.resolve(
-      options?.pluginRootDir || process.env.AGY_FC_PLUGIN_ROOT || path11.join(path11.dirname(fileURLToPath(import.meta.url)), "..", "..")
+    const pluginRoot = path15.resolve(
+      options?.pluginRootDir || process.env.AGY_FC_PLUGIN_ROOT || path15.join(path15.dirname(fileURLToPath(import.meta.url)), "..", "..")
     );
-    const bridgePath = path11.join(pluginRoot, "sidecars", "monitor", "composer-hud-bridge.mjs");
-    const sidecarMainPath = path11.join(pluginRoot, "sidecars", "monitor", "main.mjs");
-    if (fs12.existsSync(bridgePath) && fs12.existsSync(sidecarMainPath)) {
+    const bridgePath = path15.join(pluginRoot, "sidecars", "monitor", "composer-hud-bridge.mjs");
+    const sidecarMainPath = path15.join(pluginRoot, "sidecars", "monitor", "main.mjs");
+    if (fs16.existsSync(bridgePath) && fs16.existsSync(sidecarMainPath)) {
       try {
         const [bridgeMod, sidecarMod] = await Promise.all([
-          import(pathToFileURL2(bridgePath).href),
-          import(pathToFileURL2(sidecarMainPath).href)
+          import(pathToFileURL3(bridgePath).href),
+          import(pathToFileURL3(sidecarMainPath).href)
         ]);
         if (typeof bridgeMod.startComposerHudBridge === "function") {
-          const statePath = path11.join(pluginDataDir, "quota-state.json");
+          const statePath = path15.join(pluginDataDir, "quota-state.json");
           const readJsonSafe = /* @__PURE__ */ __name((p2) => {
-            if (!fs12.existsSync(p2)) return null;
+            if (!fs16.existsSync(p2)) return null;
             try {
-              return JSON.parse(fs12.readFileSync(p2, "utf8"));
+              return JSON.parse(fs16.readFileSync(p2, "utf8"));
             } catch {
               return null;
             }
@@ -38466,18 +45087,17 @@ async function startStdioMcpServer(options) {
               const summary = sidecarMod.readQuotaStateSummary?.({ statePath }) ?? null;
               const rawState = readJsonSafe(statePath) ?? {};
               const localTelemetry = readJsonSafe(
-                path11.join(pluginDataDir, "local-session-telemetry.json")
+                path15.join(pluginDataDir, "local-session-telemetry.json")
               );
               const grantsView = readJsonSafe(
-                path11.join(pluginDataDir, "local-grants-view.json")
+                path15.join(pluginDataDir, "local-grants-view.json")
               );
               const pendingGrants = Array.isArray(grantsView?.grants) ? grantsView.grants : Array.isArray(rawState.pendingGrants) ? rawState.pendingGrants : [];
               const reconciliation = Array.isArray(rawState.reconciliation) ? rawState.reconciliation : [];
-              const extPrefs = readExtendedUiPrefs(pluginDataDir);
               const baseSettings = summary?.settings ?? {};
               const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
               const switchPreflight = readJsonSafe(
-                path11.join(pluginDataDir, "switch-preflight.json")
+                path15.join(pluginDataDir, "switch-preflight.json")
               );
               return {
                 locale: summary?.locale ?? "zh-CN",
@@ -38485,9 +45105,9 @@ async function startStdioMcpServer(options) {
                   composerHudEnabled: true,
                   composerLocalStatsEnabled: true,
                   votePopupEnabled: true,
-                  ...baseSettings,
-                  composerCoexistCompact: typeof baseSettings.composerCoexistCompact === "boolean" ? baseSettings.composerCoexistCompact : extPrefs.composerCoexistCompact,
-                  sidebarAccountSwitcherEnabled: typeof baseSettings.sidebarAccountSwitcherEnabled === "boolean" ? baseSettings.sidebarAccountSwitcherEnabled : extPrefs.sidebarAccountSwitcherEnabled
+                  composerCoexistCompact: true,
+                  sidebarAccountSwitcherEnabled: true,
+                  ...baseSettings
                 },
                 summary,
                 localTelemetry,
@@ -38498,32 +45118,30 @@ async function startStdioMcpServer(options) {
               };
             }, "getHudPayload"),
             onSettingsPatch: /* @__PURE__ */ __name((patch) => {
-              const extPatch = {
-                ...typeof patch.composerCoexistCompact === "boolean" ? { composerCoexistCompact: patch.composerCoexistCompact } : {},
-                ...typeof patch.sidebarAccountSwitcherEnabled === "boolean" ? {
-                  sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled
-                } : {}
-              };
               void runtime.updateLocalPolicy({
                 ...typeof patch.composerHudEnabled === "boolean" ? { composerHudEnabled: patch.composerHudEnabled } : {},
-                ...extPatch,
+                ...typeof patch.composerCoexistCompact === "boolean" ? { composerCoexistCompact: patch.composerCoexistCompact } : {},
                 ...typeof patch.composerLocalStatsEnabled === "boolean" ? { composerLocalStatsEnabled: patch.composerLocalStatsEnabled } : {},
-                ...typeof patch.votePopupEnabled === "boolean" ? { votePopupEnabled: patch.votePopupEnabled } : {}
+                ...typeof patch.sidebarAccountSwitcherEnabled === "boolean" ? {
+                  sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled
+                } : {},
+                ...typeof patch.votePopupEnabled === "boolean" ? { votePopupEnabled: patch.votePopupEnabled } : {},
+                ...typeof patch.privacyBlurEnabled === "boolean" ? { privacyBlurEnabled: patch.privacyBlurEnabled } : {}
               }).then(() => {
-                persistExtendedUiPrefs(pluginDataDir, extPatch);
                 hudBridge?.pushNow?.();
               }).catch(() => {
               });
             }, "onSettingsPatch")
-          });
-          process.once("exit", () => {
-            hudBridge?.stop?.();
           });
         }
       } catch {
       }
     }
   }
+  process.once("exit", () => {
+    hudBridge?.stop?.();
+    runtime.close?.();
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
@@ -38533,7 +45151,7 @@ var isDirectEntrypoint = (() => {
     return false;
   }
   try {
-    return path11.resolve(fileURLToPath(import.meta.url)).toLowerCase() === path11.resolve(process.argv[1]).toLowerCase();
+    return path15.resolve(fileURLToPath(import.meta.url)).toLowerCase() === path15.resolve(process.argv[1]).toLowerCase();
   } catch {
     return false;
   }
@@ -38551,8 +45169,10 @@ if (isDirectEntrypoint) {
 export {
   AUDIT_PATH_DISPLAY_LABEL,
   MAX_APP_HTML_BYTES,
+  MAX_TOOL_RESULT_BYTES,
   MODEL_VISIBLE_TOOL_NAMES,
   UI_ONLY_TOOL_NAMES,
+  buildModelSafePanelView,
   createFamilyControlMcpServer,
   readValidatedAppHtml,
   resolveAppHtmlPath,

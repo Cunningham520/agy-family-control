@@ -1,5 +1,5 @@
 import { webcrypto } from "node:crypto";
-import type { E2eeRecordType } from "./schemas.ts";
+import type { E2eeRecordType, UiLocale } from "./schemas.ts";
 
 const subtle = webcrypto.subtle;
 const textEncoder = new TextEncoder();
@@ -415,7 +415,8 @@ export type E2eeAadContext =
       recordType: "lease_hint";
       leaseId: string;
       bucketId: string;
-      expiresAtMs: number;
+      /** Deprecated for v0.4.0 AAD (fixed "0"); accepted ONLY for legacy decrypt fallback. */
+      expiresAtMs?: number;
     }
   | {
       familyId: string;
@@ -435,7 +436,8 @@ export type E2eeAadContext =
       recordType: "chat_msg";
       roomId: string;
       msgId: string;
-      sentAtMs: number;
+      /** Deprecated for v0.4.0 AAD (fixed "0"); accepted ONLY for legacy v0.3.0 decrypt fallback (`B-06`). */
+      sentAtMs?: number;
     }
   | {
       familyId: string;
@@ -443,6 +445,23 @@ export type E2eeAadContext =
       accountBlindId: string;
       bucketId: string;
       scopeKey: string;
+    }
+  | {
+      familyId: string;
+      recordType: "chat_room_key";
+      roomId: string;
+      recipientAccountBlindId: string;
+      keyVersion: number;
+    }
+  | {
+      familyId: string;
+      recordType: "family_ledger";
+      subjectId?: string;
+    }
+  | {
+      familyId: string;
+      recordType: "family_covenant";
+      subjectId?: string;
     };
 
 export function resolveAadComponents(ctx: E2eeAadContext): {
@@ -486,7 +505,8 @@ export function resolveAadComponents(ctx: E2eeAadContext): {
         familyId,
         recordType: ctx.recordType,
         subjectId: `${ctx.leaseId.toLowerCase()}:${ctx.bucketId}`,
-        timeScope: String(ctx.expiresAtMs),
+        // Fixed "0" so server-recomputed lease expiresAtMs never breaks AES-GCM AAD (`B-40`)
+        timeScope: "0",
       };
     case "grant_note":
       return {
@@ -507,7 +527,8 @@ export function resolveAadComponents(ctx: E2eeAadContext): {
         familyId,
         recordType: ctx.recordType,
         subjectId: `${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}`,
-        timeScope: String(ctx.sentAtMs),
+        // Fixed "0" (`B-06`): roomId:msgId UUIDv4 already uniquely prevents cross-message substitution
+        timeScope: "0",
       };
     case "owner_model_summary":
       return {
@@ -516,6 +537,27 @@ export function resolveAadComponents(ctx: E2eeAadContext): {
         subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
         timeScope: ctx.scopeKey,
       };
+    case "chat_room_key":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.roomId.toLowerCase()}:${ctx.recipientAccountBlindId.toLowerCase()}`,
+        timeScope: String(ctx.keyVersion),
+      };
+    case "family_ledger":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: (ctx.subjectId ?? familyId).trim().toLowerCase(),
+        timeScope: "0",
+      };
+    case "family_covenant":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: (ctx.subjectId ?? familyId).trim().toLowerCase(),
+        timeScope: "0",
+      };
   }
 }
 
@@ -523,6 +565,27 @@ export function buildE2eeAadString(ctx: E2eeAadContext): string {
   const { familyId, recordType, subjectId, timeScope } =
     resolveAadComponents(ctx);
   return `agy-fc-e2ee-v1|${familyId}|${recordType}|${subjectId}|${timeScope}`;
+}
+
+function buildLegacyFallbackAadString(ctx: E2eeAadContext): string | null {
+  const familyId = ctx.familyId.trim().toLowerCase();
+  if (
+    ctx.recordType === "chat_msg" &&
+    typeof ctx.sentAtMs === "number" &&
+    Number.isFinite(ctx.sentAtMs) &&
+    ctx.sentAtMs > 0
+  ) {
+    return `agy-fc-e2ee-v1|${familyId}|chat_msg|${ctx.roomId.toLowerCase()}:${ctx.msgId.toLowerCase()}|${String(ctx.sentAtMs)}`;
+  }
+  if (
+    ctx.recordType === "lease_hint" &&
+    typeof ctx.expiresAtMs === "number" &&
+    Number.isFinite(ctx.expiresAtMs) &&
+    ctx.expiresAtMs > 0
+  ) {
+    return `agy-fc-e2ee-v1|${familyId}|lease_hint|${ctx.leaseId.toLowerCase()}:${ctx.bucketId}|${String(ctx.expiresAtMs)}`;
+  }
+  return null;
 }
 
 /**
@@ -574,17 +637,35 @@ export async function decryptE2eeBlob<T = unknown>(
   if (iv.byteLength !== 12 || cipherAndTag.byteLength < 16) {
     throw new Error("Malformed E2EE IV or authentication tag length");
   }
-  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
-  const plainBuf = await subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv,
-      additionalData: aadBytes,
-      tagLength: 128,
-    },
-    kE2ee,
-    cipherAndTag,
-  );
+  const primaryAad = buildE2eeAadString(aadContext);
+  let plainBuf: ArrayBuffer;
+  try {
+    plainBuf = await subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: textEncoder.encode(primaryAad),
+        tagLength: 128,
+      },
+      kE2ee,
+      cipherAndTag,
+    );
+  } catch (primaryErr) {
+    const legacyAad = buildLegacyFallbackAadString(aadContext);
+    if (!legacyAad || legacyAad === primaryAad) {
+      throw primaryErr;
+    }
+    plainBuf = await subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: textEncoder.encode(legacyAad),
+        tagLength: 128,
+      },
+      kE2ee,
+      cipherAndTag,
+    );
+  }
   const plainBytes = new Uint8Array(plainBuf);
   try {
     return JSON.parse(textDecoder.decode(plainBytes)) as T;
@@ -1147,6 +1228,7 @@ export async function unsealWithOwnerPrivateKey<T = unknown>(
 
 /**
  * Derives a room-scoped AES-256-GCM key for 6-member E2EE family group chat (`keyVersion` supports rotation on member removal).
+ * Preserved as canonical fallback for default family rooms and legacy rooms without per-member ECDH key wraps.
  */
 export async function deriveChatRoomKey(
   kChatBase: webcrypto.CryptoKey,
@@ -1166,5 +1248,633 @@ export async function deriveChatRoomKey(
     ]);
   } finally {
     zeroizeBytes(raw);
+  }
+}
+
+// ============================================================================
+// Layer 6 (v0.4.0): Per-Member ECDH Room Keys (`B-03`), Family Ledger & Covenant
+// ============================================================================
+
+export interface GeneratedChatRoomKey {
+  readonly roomKey: webcrypto.CryptoKey;
+  readonly roomKeyRaw: Uint8Array;
+  zeroize(): void;
+}
+
+/**
+ * Generates a fresh random 32-byte AES-256-GCM key for private family chat rooms (`B-03`).
+ */
+export async function generateChatRoomKey(): Promise<GeneratedChatRoomKey> {
+  const raw = new Uint8Array(32);
+  webcrypto.getRandomValues(raw);
+  const roomKey = await subtle.importKey(
+    "raw",
+    raw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return {
+    roomKey,
+    roomKeyRaw: raw,
+    zeroize() {
+      zeroizeBytes(raw);
+    },
+  };
+}
+
+export async function importChatRoomKey(
+  roomKeyRaw: Uint8Array,
+): Promise<webcrypto.CryptoKey> {
+  if (roomKeyRaw.byteLength !== 32) {
+    throw new Error(`Expected 32-byte chat roomKey, got ${roomKeyRaw.byteLength}`);
+  }
+  return subtle.importKey(
+    "raw",
+    roomKeyRaw,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+export interface GeneratedMemberEcdhKeyPair {
+  readonly publicKeySpkiB64: string;
+  readonly publicKeyJwk: webcrypto.JsonWebKey;
+  readonly privateKeyPkcs8Bytes: Uint8Array;
+  readonly publicKey: webcrypto.CryptoKey;
+  readonly privateKey: webcrypto.CryptoKey;
+  zeroizePrivateKey(): void;
+}
+
+export async function generateMemberEcdhKeyPair(): Promise<GeneratedMemberEcdhKeyPair> {
+  const kp = (await subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  )) as webcrypto.CryptoKeyPair;
+  const [spkiBuf, pkcs8Buf, publicKeyJwk] = await Promise.all([
+    subtle.exportKey("spki", kp.publicKey),
+    subtle.exportKey("pkcs8", kp.privateKey),
+    subtle.exportKey("jwk", kp.publicKey),
+  ]);
+  const pkcs8Bytes = new Uint8Array(pkcs8Buf);
+  const nonExtractablePriv = await subtle.importKey(
+    "pkcs8",
+    pkcs8Bytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    ["deriveBits"],
+  );
+  return {
+    publicKeySpkiB64: bytesToBase64(new Uint8Array(spkiBuf)),
+    publicKeyJwk,
+    privateKeyPkcs8Bytes: pkcs8Bytes,
+    publicKey: kp.publicKey,
+    privateKey: nonExtractablePriv,
+    zeroizePrivateKey() {
+      zeroizeBytes(pkcs8Bytes);
+    },
+  };
+}
+
+async function importRecipientEcdhPublicKey(params: {
+  memberPublicKeySpkiB64?: string;
+  memberPublicKeyJwk?: webcrypto.JsonWebKey;
+}): Promise<webcrypto.CryptoKey> {
+  if (params.memberPublicKeyJwk) {
+    return subtle.importKey(
+      "jwk",
+      params.memberPublicKeyJwk,
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      [],
+    );
+  }
+  if (params.memberPublicKeySpkiB64) {
+    return subtle.importKey(
+      "spki",
+      base64ToBytes(params.memberPublicKeySpkiB64.trim()),
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      [],
+    );
+  }
+  throw new Error("Either memberPublicKeySpkiB64 or memberPublicKeyJwk is required");
+}
+
+/**
+ * Wraps a 32-byte random `roomKeyRaw` for a specific member's ECDH P-256 public key (`B-03`).
+ * Output wire format: `s1.<ephemSpkiB64Url>.<iv12B64Url>.<ctTagB64Url>`.
+ */
+export async function wrapRoomKeyForMember(params: {
+  memberPublicKeySpkiB64?: string;
+  memberPublicKeyJwk?: webcrypto.JsonWebKey;
+  roomKeyRaw: Uint8Array;
+  familyId: string;
+  roomId: string;
+  keyVersion: number;
+  recipientAccountBlindId: string;
+}): Promise<string> {
+  if (params.roomKeyRaw.byteLength !== 32) {
+    throw new Error(`Expected 32-byte roomKeyRaw, got ${params.roomKeyRaw.byteLength}`);
+  }
+  const recipientPub = await importRecipientEcdhPublicKey(params);
+  const ephemeral = (await subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  )) as webcrypto.CryptoKeyPair;
+
+  const ephemSpkiBytes = new Uint8Array(
+    await subtle.exportKey("spki", ephemeral.publicKey),
+  );
+  const sharedBits = new Uint8Array(
+    await subtle.deriveBits(
+      { name: "ECDH", public: recipientPub },
+      ephemeral.privateKey,
+      256,
+    ),
+  );
+
+  const aadStr = buildE2eeAadString({
+    familyId: params.familyId,
+    recordType: "chat_room_key",
+    roomId: params.roomId,
+    recipientAccountBlindId: params.recipientAccountBlindId,
+    keyVersion: params.keyVersion,
+  });
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const plainPayload = textEncoder.encode(
+    JSON.stringify({ rk: bytesToBase64Url(params.roomKeyRaw) }),
+  );
+
+  try {
+    const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+      "deriveKey",
+    ]);
+    const aesKey = await subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: ephemSpkiBytes,
+        info: textEncoder.encode("agy-fc/v4/chat-room-key-wrap"),
+      },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt"],
+    );
+    const ctBuf = await subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: textEncoder.encode(aadStr),
+        tagLength: 128,
+      },
+      aesKey,
+      plainPayload,
+    );
+    return `s1.${bytesToBase64Url(ephemSpkiBytes)}.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ctBuf))}`;
+  } finally {
+    zeroizeBytes(sharedBits);
+    zeroizeBytes(plainPayload);
+  }
+}
+
+/**
+ * Unwraps a member's `s1.*` wrapped chat room key into a non-extractable `AES-256-GCM` CryptoKey (`B-03`).
+ */
+export async function unwrapRoomKeyForMember(params: {
+  memberPrivateKey: webcrypto.CryptoKey;
+  wrappedKeyBlob: string;
+  familyId: string;
+  roomId: string;
+  keyVersion: number;
+  recipientAccountBlindId: string;
+}): Promise<webcrypto.CryptoKey> {
+  const parts = params.wrappedKeyBlob.split(".");
+  if (parts.length !== 4 || parts[0] !== "s1") {
+    throw new Error("Unsupported or malformed s1 wrapped room key envelope");
+  }
+  const ephemSpkiBytes = base64UrlToBytes(parts[1]!);
+  const iv = base64UrlToBytes(parts[2]!);
+  const ctAndTag = base64UrlToBytes(parts[3]!);
+  if (iv.byteLength !== 12 || ctAndTag.byteLength < 16) {
+    throw new Error("Malformed s1 room key wrap IV or GCM tag");
+  }
+
+  const ephemPub = await subtle.importKey(
+    "spki",
+    ephemSpkiBytes,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const sharedBits = new Uint8Array(
+    await subtle.deriveBits(
+      { name: "ECDH", public: ephemPub },
+      params.memberPrivateKey,
+      256,
+    ),
+  );
+  const aadStr = buildE2eeAadString({
+    familyId: params.familyId,
+    recordType: "chat_room_key",
+    roomId: params.roomId,
+    recipientAccountBlindId: params.recipientAccountBlindId,
+    keyVersion: params.keyVersion,
+  });
+
+  try {
+    const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+      "deriveKey",
+    ]);
+    const aesKey = await subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: ephemSpkiBytes,
+        info: textEncoder.encode("agy-fc/v4/chat-room-key-wrap"),
+      },
+      hkdfKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"],
+    );
+    const plainBuf = await subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: textEncoder.encode(aadStr),
+        tagLength: 128,
+      },
+      aesKey,
+      ctAndTag,
+    );
+    const plainBytes = new Uint8Array(plainBuf);
+    try {
+      const parsed = JSON.parse(textDecoder.decode(plainBytes)) as { rk?: string };
+      if (!parsed.rk) {
+        throw new Error("Wrapped room key payload missing rk field");
+      }
+      const roomKeyRaw = base64UrlToBytes(parsed.rk);
+      try {
+        return await importChatRoomKey(roomKeyRaw);
+      } finally {
+        zeroizeBytes(roomKeyRaw);
+      }
+    } finally {
+      zeroizeBytes(plainBytes);
+    }
+  } finally {
+    zeroizeBytes(sharedBits);
+  }
+}
+
+// ============================================================================
+// E2EE Family Lifecycle Ledger, 12-Month Google Play Cooldown & Soft-Governance
+// ============================================================================
+
+export interface FamilyLedgerMemberEntry {
+  readonly accountBlindId: string;
+  /** ISO YYYY-MM-DD date when the member joined this Google Family group. */
+  readonly joinDate: string;
+  /** Computed or overridden ISO YYYY-MM-DD unlock date for Google Play 12-month cross-family cooldown. */
+  readonly cooldownUnlockDate?: string;
+  /** Day of month (1..31) when subscription renews. */
+  readonly renewalDay?: number;
+  readonly costShareAmount?: number;
+  readonly currency?: string;
+  /** ISO YYYY-MM-DD paid-through date for subscription cost sharing. */
+  readonly paidThrough?: string;
+  readonly note?: string;
+}
+
+export interface FamilyLedgerPayload {
+  readonly version: 1;
+  readonly updatedAtMs: number;
+  readonly billingCycle?: "monthly" | "yearly";
+  readonly defaultCurrency?: string;
+  readonly renewalDay?: number;
+  readonly members: readonly FamilyLedgerMemberEntry[];
+  readonly note?: string;
+}
+
+export interface FamilyCovenantPayload {
+  readonly version: 1;
+  readonly updatedAtMs: number;
+  readonly rules: readonly string[];
+  readonly suggestedOverageSetting: "never" | "ask" | "custom";
+  readonly budgetNotes?: string;
+  readonly quietHoursNote?: string;
+}
+
+export interface GooglePlayCooldownStatus {
+  readonly joinDate: string;
+  readonly unlockDate: string;
+  readonly isWithinCooldown: boolean;
+  readonly daysRemaining: number;
+  readonly warningZh: string;
+  readonly warningEn: string;
+}
+
+export interface LedgerRenewalReminder {
+  readonly accountBlindId: string;
+  readonly paidThrough: string;
+  readonly daysUntilDue: number;
+  readonly stage: "T-7" | "T-3" | "T-1" | "due_today" | "overdue";
+  readonly costShareAmount?: number;
+  readonly currency?: string;
+  readonly messageZh: string;
+  readonly messageEn: string;
+}
+
+function parseIsoDateOnly(isoDate: string): { year: number; month: number; day: number } {
+  const m = isoDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) {
+    throw new Error(`Invalid ISO date (expected YYYY-MM-DD): ${isoDate}`);
+  }
+  const year = Number.parseInt(m[1]!, 10);
+  const month = Number.parseInt(m[2]!, 10);
+  const day = Number.parseInt(m[3]!, 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new Error(`Out-of-range ISO date: ${isoDate}`);
+  }
+  return { year, month, day };
+}
+
+/**
+ * Computes the Google Play 12-month cross-family cooldown unlock date (`joinDate + 12 calendar months`),
+ * clamping leap-day Feb 29 safely to Feb 28 of the following year.
+ */
+export function computeGooglePlayCooldownUnlockDate(joinDateIso: string): string {
+  const { year, month, day } = parseIsoDateOnly(joinDateIso);
+  const targetYear = year + 1;
+  const maxDayInMonth = new Date(Date.UTC(targetYear, month, 0)).getUTCDate();
+  const clampedDay = Math.min(day, maxDayInMonth);
+  return `${String(targetYear).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
+}
+
+export function evaluateGooglePlayCooldownStatus(
+  joinDateIso: string,
+  nowMs: number = Date.now(),
+): GooglePlayCooldownStatus {
+  const unlockDate = computeGooglePlayCooldownUnlockDate(joinDateIso);
+  const unlockMs = Date.parse(`${unlockDate}T00:00:00.000Z`);
+  const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+  const todayMs = Date.parse(`${todayUtc}T00:00:00.000Z`);
+  const diffDays = Math.ceil((unlockMs - todayMs) / 86_400_000);
+  const isWithinCooldown = diffDays > 0;
+  const daysRemaining = Math.max(0, diffDays);
+
+  const warningZh = isWithinCooldown
+    ? `⚠️ Google Play 12 个月跨组冷却提醒：该成员入组日为 ${joinDateIso}，预计需至 ${unlockDate}（剩余约 ${daysRemaining} 天）才可加入其他新家庭组。移除后仅可重新加入当前同一家庭组，请先与成员确认后再移除。`
+    : `✅ 该成员已满 12 个月冷却周期（参考解锁日 ${unlockDate}），可正常调整家庭组席位。`;
+
+  const warningEn = isWithinCooldown
+    ? `⚠️ Google Play 12-Month Cooldown Warning: Joined on ${joinDateIso}. This account cannot join a different family group until ~${unlockDate} (${daysRemaining} day(s) left); after removal it can only rejoin this same group. Confirm with the member before removing.`
+    : `✅ 12-month family switching cooldown reference (${unlockDate}) has elapsed.`;
+
+  return {
+    joinDate: joinDateIso.slice(0, 10),
+    unlockDate,
+    isWithinCooldown,
+    daysRemaining,
+    warningZh,
+    warningEn,
+  };
+}
+
+/**
+ * Evaluates subscription renewal / cost-share reminders (`T-7`, `T-3`, `T-1`, `due_today`, `overdue`)
+ * purely locally from a decrypted E2EE `FamilyLedgerPayload` with neutral, polite wording.
+ */
+export function computeLedgerRenewalReminders(
+  ledger: FamilyLedgerPayload,
+  nowMs: number = Date.now(),
+): LedgerRenewalReminder[] {
+  const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+  const todayMs = Date.parse(`${todayUtc}T00:00:00.000Z`);
+  const out: LedgerRenewalReminder[] = [];
+
+  for (const m of ledger.members) {
+    if (!m.paidThrough) continue;
+    let dueMs: number;
+    try {
+      const parsed = parseIsoDateOnly(m.paidThrough);
+      dueMs = Date.UTC(parsed.year, parsed.month - 1, parsed.day);
+    } catch {
+      continue;
+    }
+    const daysUntilDue = Math.round((dueMs - todayMs) / 86_400_000);
+    let stage: LedgerRenewalReminder["stage"] | null = null;
+    if (daysUntilDue < 0) stage = "overdue";
+    else if (daysUntilDue === 0) stage = "due_today";
+    else if (daysUntilDue === 1) stage = "T-1";
+    else if (daysUntilDue <= 3) stage = "T-3";
+    else if (daysUntilDue <= 7) stage = "T-7";
+
+    if (!stage) continue;
+    const currency = m.currency ?? ledger.defaultCurrency ?? "CNY";
+    const amountSuffixZh =
+      typeof m.costShareAmount === "number" && m.costShareAmount > 0
+        ? `（参考分摊 ${currency} ${m.costShareAmount}）`
+        : "";
+    const amountSuffixEn =
+      typeof m.costShareAmount === "number" && m.costShareAmount > 0
+        ? ` (reference share: ${currency} ${m.costShareAmount})`
+        : "";
+
+    const messageZh =
+      stage === "overdue"
+        ? `温馨提醒：本周期共享订阅已过 ${m.paidThrough} 续费参考日${amountSuffixZh}，方便时请核对续费或告知是否续期。`
+        : stage === "due_today"
+          ? `温馨提醒：今日（${m.paidThrough}）为本周期共享订阅续费日${amountSuffixZh}，方便时请确认续费状态。`
+          : `温和提醒（${stage}）：本周期共享订阅将于 ${m.paidThrough} 到期（还有 ${daysUntilDue} 天）${amountSuffixZh}，请提前留意。`;
+
+    const messageEn =
+      stage === "overdue"
+        ? `Gentle reminder: the shared plan renewal reference date (${m.paidThrough}) has passed${amountSuffixEn}. Please confirm renewal when convenient.`
+        : stage === "due_today"
+          ? `Gentle reminder: today (${m.paidThrough}) is the shared plan renewal date${amountSuffixEn}.`
+          : `Gentle reminder (${stage}): the shared plan renews on ${m.paidThrough} (${daysUntilDue} day(s) left)${amountSuffixEn}.`;
+
+    out.push({
+      accountBlindId: m.accountBlindId,
+      paidThrough: m.paidThrough,
+      daysUntilDue,
+      stage,
+      costShareAmount: m.costShareAmount,
+      currency,
+      messageZh,
+      messageEn,
+    });
+  }
+
+  return out;
+}
+
+export async function encryptFamilyLedgerBlob(
+  kE2ee: webcrypto.CryptoKey,
+  familyId: string,
+  ledger: FamilyLedgerPayload,
+): Promise<string> {
+  const normalized: FamilyLedgerPayload = {
+    ...ledger,
+    version: 1,
+    members: ledger.members.map((m) => ({
+      ...m,
+      cooldownUnlockDate:
+        m.cooldownUnlockDate ??
+        (m.joinDate ? computeGooglePlayCooldownUnlockDate(m.joinDate) : undefined),
+    })),
+  };
+  return encryptE2eeBlob(kE2ee, normalized, {
+    familyId,
+    recordType: "family_ledger",
+  });
+}
+
+export async function decryptFamilyLedgerBlob(
+  kE2ee: webcrypto.CryptoKey,
+  familyId: string,
+  cipherBlob: string,
+): Promise<FamilyLedgerPayload> {
+  return decryptE2eeBlob<FamilyLedgerPayload>(kE2ee, cipherBlob, {
+    familyId,
+    recordType: "family_ledger",
+  });
+}
+
+export async function encryptFamilyCovenantBlob(
+  kE2ee: webcrypto.CryptoKey,
+  familyId: string,
+  covenant: FamilyCovenantPayload,
+): Promise<string> {
+  return encryptE2eeBlob(kE2ee, { ...covenant, version: 1 }, {
+    familyId,
+    recordType: "family_covenant",
+  });
+}
+
+export async function decryptFamilyCovenantBlob(
+  kE2ee: webcrypto.CryptoKey,
+  familyId: string,
+  cipherBlob: string,
+): Promise<FamilyCovenantPayload> {
+  return decryptE2eeBlob<FamilyCovenantPayload>(kE2ee, cipherBlob, {
+    familyId,
+    recordType: "family_covenant",
+  });
+}
+
+export function createDefaultFamilyCovenant(
+  locale: UiLocale = "zh-CN",
+): FamilyCovenantPayload {
+  const isEn = locale === "en";
+  return {
+    version: 1,
+    updatedAtMs: Date.now(),
+    suggestedOverageSetting: "never",
+    rules: isEn
+      ? [
+          "Google One family members share one Antigravity 5h & weekly quota pool (Gmail, Drive, and chat contents remain private).",
+          "Keep AI Credit Overages set to 'Never' unless everyone agrees, to avoid unexpected paid credit burn.",
+          "Before running heavy /swarm or overnight /goal tasks, check the live pool meter or reserve a slot in the queue.",
+          "If your allocation reaches 100%, request a quick majority override vote instead of switching abruptly.",
+          "Respect Google Play's 12-month family switching cooldown before leaving or rotating seats.",
+        ]
+      : [
+          "Google One 家庭组共享同一个 Antigravity 5小时与周配额池（各成员 Gmail、Drive 与对话正文完全私有互不可见）。",
+          "建议将 AI Credit Overages 设为「Never（关闭）」，避免免费池见底后产生非预期付费积分扣减。",
+          "启动重型 /swarm 或过夜 /goal 前，请先查看实时池水位或在「排麦队列」预约错峰。",
+          "个人份额触顶时请发起一键过半民主提额投票，或安全切回个人非家庭号继续工作。",
+          "退组或换位前请留意 Google Play 12 个月跨组冷却规则（退组后仅可重回原组）。",
+        ],
+    budgetNotes: isEn
+      ? "Two individual AI Pro plans inside one family group may not stack Antigravity quota—avoid double-paying."
+      : "注意：同一家庭组内两份独立 AI Pro 订阅可能不会叠加 Antigravity 配额，入组前请确认避免重复付费。",
+    quietHoursNote: isEn
+      ? "Optional quiet hours (23:00–08:00) soft cap helps prevent unattended overnight loops from draining the pool."
+      : "可选夜间（23:00–08:00）软预算帽，避免无人值守定时或长循环一夜抽干全家配额。",
+  };
+}
+
+export type SoftDiplomacyScenario =
+  | "personal_budget_nudge"
+  | "renewal_reminder"
+  | "pool_threshold_group_broadcast"
+  | "pre_removal_cooldown_warning"
+  | "concurrency_handover";
+
+/**
+ * Generates "private-first, group-second" neutral, non-shaming soft-governance message templates (`zh-CN` & `en`).
+ * Zero PII by design (no emails, no real names, no prompts/paths).
+ */
+export function buildSoftDiplomacyNotice(params: {
+  scenario: SoftDiplomacyScenario;
+  locale?: UiLocale;
+  bucketLabel?: string;
+  remainingPct?: number;
+  resetSummary?: string;
+  dueDate?: string;
+  daysRemaining?: number;
+  graceSeconds?: number;
+}): {
+  readonly channelScope: "private_first" | "group_neutral";
+  readonly title: string;
+  readonly body: string;
+} {
+  const isEn = params.locale === "en";
+  const bucket = params.bucketLabel ?? (isEn ? "Shared Pool" : "共享配额池");
+  const rem =
+    typeof params.remainingPct === "number"
+      ? `${Math.max(0, Math.min(100, params.remainingPct)).toFixed(0)}%`
+      : "--%";
+  const reset = params.resetSummary ?? (isEn ? "upcoming reset" : "下次窗口重置");
+
+  switch (params.scenario) {
+    case "personal_budget_nudge":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "Gentle Quota Pace Reminder" : "温和配额节奏提醒",
+        body: isEn
+          ? `${bucket} is currently at ${rem} remaining (${reset}). Consider pacing heavy concurrency or requesting a quick temporary override vote if you need extra headroom.`
+          : `${bucket} 当前剩余 ${rem}（${reset}）。如接下来需要跑重型任务，可考虑错峰或在面板发起一键临时提额投票。`,
+      };
+    case "renewal_reminder":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "Upcoming Shared Plan Renewal" : "共享订阅续费温和提醒",
+        body: isEn
+          ? `Friendly heads-up: the shared plan renewal reference date is ${params.dueDate ?? "soon"} (${params.daysRemaining ?? 0} day(s) remaining). No rush—just confirming when convenient.`
+          : `温馨提示：本周期共享订阅续费参考日为 ${params.dueDate ?? "近期"}（剩余约 ${params.daysRemaining ?? 0} 天），方便时确认一下续期计划即可。`,
+      };
+    case "pool_threshold_group_broadcast":
+      return {
+        channelScope: "group_neutral",
+        title: isEn ? "Shared Pool Status Update" : "共享配额池水位同步",
+        body: isEn
+          ? `[Neutral Pool Update] ${bucket} now has ${rem} remaining (${reset}). Suggest pausing non-urgent /swarm runs or switching to a healthier bucket until reset.`
+          : `【共享池水位同步】${bucket} 当前剩余 ${rem}（${reset}）。建议暂缓非紧急 /swarm 并发，或优先使用余量更充裕的模型池，等待窗口自动回血。`,
+      };
+    case "pre_removal_cooldown_warning":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "12-Month Family Cooldown Check" : "席位调整前 12 个月冷却确认",
+        body: isEn
+          ? `Before adjusting this family seat, please double-check the Google Play 12-month family switching rule (${params.daysRemaining ?? 0} day(s) remaining in cooldown).`
+          : `在调整家庭组席位前，请先双方确认 Google Play 12 个月跨组冷却规则（参考冷却还剩约 ${params.daysRemaining ?? 0} 天），避免影响账号重新入组。`,
+      };
+    case "concurrency_handover":
+      return {
+        channelScope: "private_first",
+        title: isEn ? "Polite Slot Handover Request" : "错峰接力宽限提醒",
+        body: isEn
+          ? `Another family member has queued up for ${bucket}. Whenever your current step reaches a clean pause (within ~${Math.round((params.graceSeconds ?? 180) / 60)}m), releasing the heavy lease would be appreciated.`
+          : `有家庭成员正在排队等待使用 ${bucket}。无需强行中断，待您当前这一轮自然收尾（约 ${Math.round((params.graceSeconds ?? 180) / 60)} 分钟内）释放重型租约即可顺利接力。`,
+      };
   }
 }

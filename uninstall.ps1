@@ -1,13 +1,16 @@
-<#
+﻿<#
 .SYNOPSIS
-  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin.
+  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.4.0).
 
 .DESCRIPTION
   Removes the installed agy-family-control plugin bundle while preserving user
-  persistent state by default. Optional switches:
+  persistent state by default. Detects running Monitor Sidecar processes that may
+  lock sidecars\monitor before removal and prints clear bilingual guidance.
+
+  Optional switches:
     -PurgeData        Also deletes ${PLUGIN_DATA} and %LOCALAPPDATA%\agy-family-control\audit
     -PurgeCredentials Also deletes agy-family-control:vault:* entries from Win32 Credential Manager
-                      (never touches Antigravity's own gemini:antigravity credential)
+                      (strictly scoped; never touches Antigravity's own gemini:antigravity credential)
     -DryRun           Previews all actions with zero filesystem or credential mutations
 #>
 [CmdletBinding()]
@@ -91,6 +94,37 @@ function Assert-SafeRemovalPath {
             }
         }
     }
+}
+
+function Find-LockingPluginProcesses {
+    param(
+        [Parameter(Mandatory = $true)][string]$PluginRootPath
+    )
+    $foundProcs = [System.Collections.Generic.List[object]]::new()
+    $normTarget = [System.IO.Path]::GetFullPath($PluginRootPath).TrimEnd('\', '/')
+    $normTargetSlash = $normTarget.Replace('\', '/')
+    $defaultLivePlugin = [System.IO.Path]::GetFullPath((Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control')).TrimEnd('\', '/')
+    try {
+        $procs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop)
+        foreach ($p in $procs) {
+            $cmd = [string]$p.CommandLine
+            if ([string]::IsNullOrWhiteSpace($cmd)) {
+                continue
+            }
+            $cmdSlash = $cmd.Replace('\', '/')
+            $hitsTarget = ($cmdSlash.IndexOf($normTargetSlash, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+            $hitsSidecar = ($cmdSlash -imatch 'agy-family-control/sidecars/monitor/' -or $cmdSlash -imatch 'agy-family-control/dist/mcp-app/server\.mjs')
+            if ($hitsTarget -or ($hitsSidecar -and ($normTarget -ieq $defaultLivePlugin))) {
+                $foundProcs.Add([pscustomobject]@{
+                    ProcessId   = $p.ProcessId
+                    CommandLine = $cmd
+                })
+            }
+        }
+    } catch {
+        # Graceful fallback if WMI/CIM query is unavailable in restricted shell
+    }
+    return $foundProcs.ToArray()
 }
 
 function Remove-TreeSafe {
@@ -242,37 +276,56 @@ if ($PurgeCredentials) {
     }
 }
 
+# 0. Check for running plugin Sidecar / MCP processes that may hold locks on sidecars\monitor
+$lockingProcs = @(Find-LockingPluginProcesses -PluginRootPath $resolvedTarget | Where-Object { $null -ne $_ })
+if ($lockingProcs.Count -gt 0) {
+    $pidList = ($lockingProcs | ForEach-Object { $_.ProcessId }) -join ', '
+    Write-Host "[Warning / 警告] Detected running agy-family-control process(es) (PID: $pidList) that may lock files under '$resolvedTarget\sidecars\monitor'." -ForegroundColor Yellow
+    Write-Host "                 检测到正在运行的插件后台进程（PID: $pidList），可能会占用 sidecars\monitor 目录导致无法删除。" -ForegroundColor Yellow
+    Write-Host "                 Please disable 'agy-family-control' in Antigravity Plugins Manager or close Antigravity first, then re-run uninstall.ps1 if removal fails." -ForegroundColor Yellow
+    Write-Host "                 请先在 Antigravity 的 Plugins Manager 中禁用插件，或完全退出 Antigravity 后再重新运行卸载脚本。" -ForegroundColor Yellow
+}
+
 # 1. Remove installed plugin runtime directory
 if (Test-Path -LiteralPath $resolvedTarget) {
     if ($DryRun) {
-        Write-Host "[DryRun] Would remove plugin directory: $resolvedTarget"
+        Write-Host "[DryRun] Would remove plugin directory / 将移除插件目录: $resolvedTarget"
     } else {
-        Remove-TreeSafe -DirectoryPath $resolvedTarget
-        Write-Host "[Uninstall] Removed plugin directory: $resolvedTarget"
+        try {
+            Remove-TreeSafe -DirectoryPath $resolvedTarget
+            Write-Host "[Uninstall] Removed plugin directory / 已移除插件目录: $resolvedTarget"
+        } catch {
+            throw (
+                "Failed to remove plugin directory '$resolvedTarget' (files may be locked by a running Sidecar/Antigravity process).`n" +
+                "Disable 'agy-family-control' in Antigravity Plugins Manager or close Antigravity, then re-run uninstall.ps1.`n" +
+                "卸载目录失败（可能被正在运行的 Sidecar 或 Antigravity 占用），请先禁用插件或退出 Antigravity 后重试。`n" +
+                "Details: $($_.Exception.Message)"
+            )
+        }
     }
 } else {
-    Write-Host "[Uninstall] Plugin directory not found (already clean): $resolvedTarget"
+    Write-Host "[Uninstall] Plugin directory not found (already clean) / 插件目录不存在（无需清理）: $resolvedTarget"
 }
 
 # 2. Optional purge of ${PLUGIN_DATA} and local outbound audit log directory
 if ($PurgeData) {
     if (Test-Path -LiteralPath $resolvedData) {
         if ($DryRun) {
-            Write-Host "[DryRun] Would purge persistent plugin_data directory: $resolvedData"
+            Write-Host "[DryRun] Would purge persistent plugin_data directory / 将清除用户数据目录: $resolvedData"
         } else {
             Remove-TreeSafe -DirectoryPath $resolvedData
-            Write-Host "[Uninstall] Purged persistent plugin_data directory: $resolvedData"
+            Write-Host "[Uninstall] Purged persistent plugin_data directory / 已清除用户数据目录: $resolvedData"
         }
     } else {
-        Write-Host "[Uninstall] Persistent plugin_data directory not present: $resolvedData"
+        Write-Host "[Uninstall] Persistent plugin_data directory not present / 用户数据目录不存在: $resolvedData"
     }
 
     if (Test-Path -LiteralPath $resolvedAuditSubdir) {
         if ($DryRun) {
-            Write-Host "[DryRun] Would purge outbound audit log directory: $resolvedAuditSubdir"
+            Write-Host "[DryRun] Would purge outbound audit log directory / 将清除外发审计日志目录: $resolvedAuditSubdir"
         } else {
             Remove-TreeSafe -DirectoryPath $resolvedAuditSubdir
-            Write-Host "[Uninstall] Purged outbound audit log directory: $resolvedAuditSubdir"
+            Write-Host "[Uninstall] Purged outbound audit log directory / 已清除外发审计日志目录: $resolvedAuditSubdir"
         }
     }
     if (Test-Path -LiteralPath $resolvedAuditRoot) {
@@ -287,27 +340,30 @@ if ($PurgeData) {
     }
 } else {
     Write-Host "[Uninstall] Preserved persistent plugin_data ($resolvedData) and outbound audit logs. Pass -PurgeData to remove."
+    Write-Host "            已保留用户配置与审计日志；如需一并清除请附加 -PurgeData 参数。"
 }
 
-# 3. Optional purge of Win32 Credential Manager vault slots (agy-family-control:vault:*)
+# 3. Optional purge of Win32 Credential Manager vault slots (strictly agy-family-control:vault:* only)
 if ($PurgeCredentials) {
     Ensure-CredManInterop
     $targets = @([AgyFcCredManCleaner]::ListTargets($CredentialPrefix))
     if ($targets.Count -eq 0) {
         Write-Host "[Uninstall] No Win32 Credential Manager entries matching '$($CredentialPrefix)*' found."
+        Write-Host "            未发现匹配 '$($CredentialPrefix)*' 的本机凭据槽位。"
     } else {
         foreach ($target in $targets) {
             if ($DryRun) {
                 Write-Host "[DryRun] Would delete Win32 Credential Manager entry: $target"
             } else {
                 [void][AgyFcCredManCleaner]::DeleteTarget($target, $CredentialPrefix)
-                Write-Host "[Uninstall] Deleted Win32 Credential Manager entry: $target"
+                Write-Host "[Uninstall] Deleted Win32 Credential Manager entry / 已粉碎本机密钥槽位: $target"
             }
         }
     }
 } else {
-    Write-Host "[Uninstall] Preserved Win32 Credential Manager vault slots. Pass -PurgeCredentials to shred local keys."
+    Write-Host "[Uninstall] Preserved Win32 Credential Manager vault slots (agy-family-control:vault:*). Pass -PurgeCredentials to shred local keys."
+    Write-Host "            已保留本机 DPAPI 密钥槽位；如需彻底粉碎请附加 -PurgeCredentials 参数（绝不触碰 Antigravity 主账号凭据）。"
 }
 
-Write-Host '[Uninstall] Complete.'
+Write-Host '[Uninstall] Complete. / 卸载完成。'
 exit 0

@@ -1,6 +1,8 @@
 import {
   type Env,
+  PIN_PBKDF2_ITERATIONS,
   base64OrUrlToBytes,
+  bytesToBase64Url,
   bytesToHex,
   getNowMs,
   hexToBytes,
@@ -179,6 +181,7 @@ export type DashboardAuthOutcome =
       status: 401 | 403 | 500;
       errorCode:
         | "server_misconfigured"
+        | "cloudflare_access_edge_required"
         | "missing_access_jwt"
         | "admin_token_required"
         | "invalid_admin_token"
@@ -202,19 +205,245 @@ export function isDashboardAdminTokenConfigured(env: Env): boolean {
   return tok.length >= 24;
 }
 
+export function isCloudflareAccessEdgeRequired(env: Env): boolean {
+  return (
+    (env.REQUIRE_CLOUDFLARE_ACCESS_EDGE ?? "").trim().toLowerCase() === "true"
+  );
+}
+
 /**
- * Dual-Mode Zero-Trust Dashboard Authenticator:
- *
- * Mode 1 (Cloudflare Access Edge JWT):
- *   When `Cf-Access-Jwt-Assertion` is present and `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD`
- *   are configured, validates RS256 JWKS signature, `aud`, `iss`, `exp`/`nbf`, and performs
- *   constant-time `HMAC-SHA256(SERVER_ACCESS_PEPPER, email)` lookup in `family_accounts`.
- *
- * Mode 2 (Self-Hosted `DASHBOARD_ADMIN_TOKEN` Secret):
- *   When `env.DASHBOARD_ADMIN_TOKEN` (>= 24 chars) is configured and request carries
- *   `X-Agy-Admin-Token`, performs constant-time `HMAC-SHA256` `timingSafeEqual` verification
- *   and resolves admin/bootstrap principal using deterministic
- *   `HMAC-SHA256(SERVER_ACCESS_PEPPER, "admin-token:" + sha256Hex(token))`.
+ * Resolves a deterministic, non-drifting admin principal for `admin_token` and
+ * `owner_key` sessions (fixing B-16 where `ORDER BY updated_at_ms ASC` drifted on edits).
+ * Prefers `families.owner_account_blind_id` when present, falling back to
+ * deterministic `ORDER BY account_blind_id ASC`.
+ */
+async function resolveStableFamilyAdmin(
+  db: D1Database,
+  familyId?: string,
+  nowMs?: number,
+): Promise<{ account_blind_id: string; family_id: string } | null> {
+  // 1. Try explicit owner_account_blind_id (0003 migration)
+  try {
+    const ownerQuery = familyId
+      ? db
+          .prepare(
+            `SELECT a.account_blind_id, a.family_id
+             FROM families f
+             JOIN family_accounts a
+               ON a.family_id = f.family_id AND a.account_blind_id = f.owner_account_blind_id
+             WHERE f.family_id = ?
+               AND a.role = 'admin'
+               AND a.access_policy = 'authorized'
+               AND a.status = 'active'
+               AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?)
+             LIMIT 1`,
+          )
+          .bind(familyId, nowMs ?? Date.now())
+      : db
+          .prepare(
+            `SELECT a.account_blind_id, a.family_id
+             FROM families f
+             JOIN family_accounts a
+               ON a.family_id = f.family_id AND a.account_blind_id = f.owner_account_blind_id
+             WHERE a.role = 'admin'
+               AND a.access_policy = 'authorized'
+               AND a.status = 'active'
+               AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?)
+             LIMIT 1`,
+          )
+          .bind(nowMs ?? Date.now());
+    const ownerRow = await ownerQuery.first<{
+      account_blind_id: string;
+      family_id: string;
+    }>();
+    if (ownerRow) return ownerRow;
+  } catch {
+    // Pre-0003 schema: fall through to deterministic admin lookup
+  }
+
+  // 2. Deterministic active authorized admin lookup (with 0003 status check)
+  try {
+    const q = familyId
+      ? db
+          .prepare(
+            `SELECT account_blind_id, family_id
+             FROM family_accounts
+             WHERE family_id = ?
+               AND role = 'admin'
+               AND access_policy = 'authorized'
+               AND status = 'active'
+               AND (expires_at_ms IS NULL OR expires_at_ms > ?)
+             ORDER BY account_blind_id ASC
+             LIMIT 1`,
+          )
+          .bind(familyId, nowMs ?? Date.now())
+      : db
+          .prepare(
+            `SELECT account_blind_id, family_id
+             FROM family_accounts
+             WHERE role = 'admin'
+               AND access_policy = 'authorized'
+               AND status = 'active'
+               AND (expires_at_ms IS NULL OR expires_at_ms > ?)
+             ORDER BY account_blind_id ASC
+             LIMIT 1`,
+          )
+          .bind(nowMs ?? Date.now());
+    const row = await q.first<{ account_blind_id: string; family_id: string }>();
+    if (row) return row;
+  } catch {
+    // Pre-0003 schema fallback without status/expires_at_ms columns
+  }
+
+  const fallbackQuery = familyId
+    ? db
+        .prepare(
+          `SELECT account_blind_id, family_id
+           FROM family_accounts
+           WHERE family_id = ? AND role = 'admin' AND access_policy = 'authorized'
+           ORDER BY account_blind_id ASC
+           LIMIT 1`,
+        )
+        .bind(familyId)
+    : db.prepare(
+        `SELECT account_blind_id, family_id
+         FROM family_accounts
+         WHERE role = 'admin' AND access_policy = 'authorized'
+         ORDER BY account_blind_id ASC
+         LIMIT 1`,
+      );
+  return await fallbackQuery.first<{
+    account_blind_id: string;
+    family_id: string;
+  }>();
+}
+
+async function verifyCloudflareAccessJwtAssertion(
+  jwtAssertion: string,
+  env: Env,
+): Promise<
+  | { ok: true; normalizedEmail: string }
+  | {
+      ok: false;
+      status: 401 | 403;
+      errorCode:
+        | "invalid_access_jwt"
+        | "access_aud_mismatch"
+        | "access_jwt_expired"
+        | "access_jwks_unavailable";
+    }
+> {
+  if (!isCloudflareAccessJwtConfigured(env)) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  const expectedAud = env.CF_ACCESS_AUD!.trim();
+  const issuer = normalizeTeamIssuer(env.CF_ACCESS_TEAM_DOMAIN ?? "")!;
+
+  const segments = jwtAssertion.split(".");
+  if (segments.length !== 3) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  const [headerB64, payloadB64, sigB64] = segments as [string, string, string];
+  const header = decodeJwtJsonPart<JwtHeader>(headerB64);
+  const payload = decodeJwtJsonPart<JwtPayload>(payloadB64);
+  const sigBytes = base64OrUrlToBytes(sigB64);
+
+  if (
+    !header ||
+    !payload ||
+    !sigBytes ||
+    header.alg !== "RS256" ||
+    typeof header.kid !== "string" ||
+    !header.kid
+  ) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  if (
+    typeof payload.iss !== "string" ||
+    !timingSafeEqualStrings(payload.iss.replace(/\/+$/g, ""), issuer)
+  ) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  const audList = Array.isArray(payload.aud)
+    ? payload.aud.filter((x): x is string => typeof x === "string")
+    : typeof payload.aud === "string"
+      ? [payload.aud]
+      : [];
+  let audMatched = false;
+  for (const candidateAud of audList) {
+    if (timingSafeEqualStrings(candidateAud, expectedAud)) {
+      audMatched = true;
+    }
+  }
+  if (!audMatched) {
+    return { ok: false, status: 403, errorCode: "access_aud_mismatch" };
+  }
+
+  const nowMs = getNowMs(env);
+  const nowSec = Math.floor(nowMs / 1000);
+  if (typeof payload.exp !== "number" || nowSec >= payload.exp + 30) {
+    return { ok: false, status: 401, errorCode: "access_jwt_expired" };
+  }
+  if (typeof payload.nbf === "number" && nowSec + 30 < payload.nbf) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+  if (typeof payload.iat === "number" && nowSec + 60 < payload.iat) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  if (typeof payload.email !== "string" || !payload.email.includes("@")) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  let keysByKid = await loadCloudflareAccessKeys(
+    issuer,
+    nowMs,
+    false,
+    env.__TEST_JWKS_FETCHER,
+  );
+  if (keysByKid && !keysByKid.has(header.kid)) {
+    keysByKid = await loadCloudflareAccessKeys(
+      issuer,
+      nowMs,
+      true,
+      env.__TEST_JWKS_FETCHER,
+    );
+  }
+  if (!keysByKid) {
+    return { ok: false, status: 401, errorCode: "access_jwks_unavailable" };
+  }
+
+  const rsaPubKey = keysByKid.get(header.kid);
+  if (!rsaPubKey) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  const signingInputBytes = utf8Bytes(`${headerB64}.${payloadB64}`);
+  let signatureValid = false;
+  try {
+    signatureValid = await crypto.subtle.verify(
+      { name: "RSASSA-PKCS1-v1_5" },
+      rsaPubKey,
+      toArrayBuffer(sigBytes),
+      toArrayBuffer(signingInputBytes),
+    );
+  } catch {
+    signatureValid = false;
+  }
+
+  if (!signatureValid) {
+    return { ok: false, status: 401, errorCode: "invalid_access_jwt" };
+  }
+
+  return { ok: true, normalizedEmail: payload.email.trim().toLowerCase() };
+}
+
+/**
+ * Multi-Mode Zero-Trust Dashboard Authenticator with optional mandatory Cloudflare Access Edge gate (`B-46`).
  */
 export async function authenticateDashboardAccessRequest(
   request: Request,
@@ -229,6 +458,7 @@ export async function authenticateDashboardAccessRequest(
     };
   }
 
+  const nowMs = getNowMs(env);
   const jwtAssertion =
     request.headers.get("Cf-Access-Jwt-Assertion")?.trim() ?? "";
   const providedAdminToken =
@@ -242,6 +472,35 @@ export async function authenticateDashboardAccessRequest(
 
   const accessConfigured = isCloudflareAccessJwtConfigured(env);
   const adminTokenConfigured = isDashboardAdminTokenConfigured(env);
+  const requireAccessEdge = isCloudflareAccessEdgeRequired(env);
+
+  // B-46: When `REQUIRE_CLOUDFLARE_ACCESS_EDGE === "true"`, require valid Cf-Access-Jwt-Assertion
+  // even if static owner/family proofs or admin token are also supplied!
+  let verifiedEdgeEmail: string | null = null;
+  if (requireAccessEdge) {
+    if (!accessConfigured) {
+      return {
+        ok: false,
+        status: 500,
+        errorCode: "server_misconfigured",
+      };
+    }
+    if (!jwtAssertion) {
+      return {
+        ok: false,
+        status: 401,
+        errorCode: "cloudflare_access_edge_required",
+      };
+    }
+    const edgeCheck = await verifyCloudflareAccessJwtAssertion(
+      jwtAssertion,
+      env,
+    );
+    if (!edgeCheck.ok) {
+      return edgeCheck;
+    }
+    verifiedEdgeEmail = edgeCheck.normalizedEmail;
+  }
 
   if (
     !accessConfigured &&
@@ -260,189 +519,61 @@ export async function authenticateDashboardAccessRequest(
   // Mode 1: Cloudflare Access Edge RS256 JWT
   // --------------------------------------------------------------------------
   if (jwtAssertion) {
-    if (!accessConfigured) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    const expectedAud = env.CF_ACCESS_AUD!.trim();
-    const issuer = normalizeTeamIssuer(env.CF_ACCESS_TEAM_DOMAIN ?? "")!;
-
-    const segments = jwtAssertion.split(".");
-    if (segments.length !== 3) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    const [headerB64, payloadB64, sigB64] = segments as [
-      string,
-      string,
-      string,
-    ];
-    const header = decodeJwtJsonPart<JwtHeader>(headerB64);
-    const payload = decodeJwtJsonPart<JwtPayload>(payloadB64);
-    const sigBytes = base64OrUrlToBytes(sigB64);
-
-    if (
-      !header ||
-      !payload ||
-      !sigBytes ||
-      header.alg !== "RS256" ||
-      typeof header.kid !== "string" ||
-      !header.kid
-    ) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    if (
-      typeof payload.iss !== "string" ||
-      !timingSafeEqualStrings(payload.iss.replace(/\/+$/g, ""), issuer)
-    ) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    const audList = Array.isArray(payload.aud)
-      ? payload.aud.filter((x): x is string => typeof x === "string")
-      : typeof payload.aud === "string"
-        ? [payload.aud]
-        : [];
-    let audMatched = false;
-    for (const candidateAud of audList) {
-      if (timingSafeEqualStrings(candidateAud, expectedAud)) {
-        audMatched = true;
+    let normalizedEmail = verifiedEdgeEmail;
+    if (!normalizedEmail) {
+      const jwtCheck = await verifyCloudflareAccessJwtAssertion(
+        jwtAssertion,
+        env,
+      );
+      if (!jwtCheck.ok) {
+        return jwtCheck;
       }
-    }
-    if (!audMatched) {
-      return {
-        ok: false,
-        status: 403,
-        errorCode: "access_aud_mismatch",
-      };
+      normalizedEmail = jwtCheck.normalizedEmail;
     }
 
-    const nowMs = getNowMs(env);
-    const nowSec = Math.floor(nowMs / 1000);
-    if (typeof payload.exp !== "number" || nowSec >= payload.exp + 30) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "access_jwt_expired",
-      };
-    }
-    if (typeof payload.nbf === "number" && nowSec + 30 < payload.nbf) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-    if (typeof payload.iat === "number" && nowSec + 60 < payload.iat) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    if (typeof payload.email !== "string" || !payload.email.includes("@")) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    let keysByKid = await loadCloudflareAccessKeys(
-      issuer,
-      nowMs,
-      false,
-      env.__TEST_JWKS_FETCHER,
-    );
-    if (keysByKid && !keysByKid.has(header.kid)) {
-      keysByKid = await loadCloudflareAccessKeys(
-        issuer,
-        nowMs,
-        true,
-        env.__TEST_JWKS_FETCHER,
-      );
-    }
-    if (!keysByKid) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "access_jwks_unavailable",
-      };
-    }
-
-    const rsaPubKey = keysByKid.get(header.kid);
-    if (!rsaPubKey) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    const signingInputBytes = utf8Bytes(`${headerB64}.${payloadB64}`);
-    let signatureValid = false;
-    try {
-      signatureValid = await crypto.subtle.verify(
-        { name: "RSASSA-PKCS1-v1_5" },
-        rsaPubKey,
-        toArrayBuffer(sigBytes),
-        toArrayBuffer(signingInputBytes),
-      );
-    } catch {
-      signatureValid = false;
-    }
-
-    if (!signatureValid) {
-      return {
-        ok: false,
-        status: 401,
-        errorCode: "invalid_access_jwt",
-      };
-    }
-
-    const normalizedEmail = payload.email.trim().toLowerCase();
     const loginHashBytes = await hmacSha256Bytes(pepper, normalizedEmail);
     const loginHashHex = bytesToHex(loginHashBytes);
 
-    const accountRow = await env.DB.prepare(
-      `SELECT account_blind_id, family_id, role, access_policy, access_login_hash
-       FROM family_accounts
-       WHERE access_login_hash = ?
-       LIMIT 1`,
-    )
-      .bind(loginHashHex)
-      .first<{
-        account_blind_id: string;
-        family_id: string;
-        role: "admin" | "member";
-        access_policy: "authorized" | "restricted";
-        access_login_hash: string | null;
-      }>();
+    let accountRow: {
+      account_blind_id: string;
+      family_id: string;
+      role: "admin" | "member";
+      access_policy: "authorized" | "restricted";
+      access_login_hash: string | null;
+      status?: "active" | "paused" | "expired";
+      expires_at_ms?: number | null;
+    } | null = null;
+
+    try {
+      accountRow = await env.DB.prepare(
+        `SELECT account_blind_id, family_id, role, access_policy, access_login_hash, status, expires_at_ms
+         FROM family_accounts
+         WHERE access_login_hash = ?
+         LIMIT 1`,
+      )
+        .bind(loginHashHex)
+        .first();
+    } catch {
+      accountRow = await env.DB.prepare(
+        `SELECT account_blind_id, family_id, role, access_policy, access_login_hash
+         FROM family_accounts
+         WHERE access_login_hash = ?
+         LIMIT 1`,
+      )
+        .bind(loginHashHex)
+        .first();
+    }
 
     if (accountRow && accountRow.access_login_hash) {
       const storedHashBytes = hexToBytes(accountRow.access_login_hash);
+      const isActive =
+        (accountRow.status ?? "active") === "active" &&
+        (accountRow.expires_at_ms == null || accountRow.expires_at_ms > nowMs);
       if (
         !storedHashBytes ||
         !timingSafeEqualBytes(loginHashBytes, storedHashBytes) ||
-        accountRow.access_policy !== "authorized"
+        accountRow.access_policy !== "authorized" ||
+        !isActive
       ) {
         return {
           ok: false,
@@ -481,11 +612,15 @@ export async function authenticateDashboardAccessRequest(
       };
     }
 
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "access_member_not_authorized",
-    };
+    // Defense-in-depth: if Access edge JWT passed and caller ALSO provided Dual-Key proof,
+    // allow falling through to Dual-Key verification below!
+    if (!providedOwnerProof && !providedFamilyProof && !providedAdminToken) {
+      return {
+        ok: false,
+        status: 403,
+        errorCode: "access_member_not_authorized",
+      };
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -547,14 +682,12 @@ export async function authenticateDashboardAccessRequest(
       };
     }
 
-    // Break-glass compatibility if family was previously bootstrapped via Cloudflare Access email
-    const existingAdmin = await env.DB.prepare(
-      `SELECT account_blind_id, family_id
-       FROM family_accounts
-       WHERE role = 'admin' AND access_policy = 'authorized'
-       ORDER BY updated_at_ms ASC
-       LIMIT 1`,
-    ).first<{ account_blind_id: string; family_id: string }>();
+    // Break-glass compatibility using stable owner/admin lookup (B-16)
+    const existingAdmin = await resolveStableFamilyAdmin(
+      env.DB,
+      undefined,
+      nowMs,
+    );
 
     if (existingAdmin) {
       return {
@@ -640,15 +773,11 @@ export async function authenticateDashboardAccessRequest(
       };
     }
 
-    const adminRow = await env.DB.prepare(
-      `SELECT account_blind_id
-       FROM family_accounts
-       WHERE family_id = ? AND role = 'admin'
-       ORDER BY updated_at_ms ASC
-       LIMIT 1`,
-    )
-      .bind(keyRow.family_id)
-      .first<{ account_blind_id: string }>();
+    const adminRow = await resolveStableFamilyAdmin(
+      env.DB,
+      keyRow.family_id,
+      nowMs,
+    );
 
     return {
       ok: true,
@@ -714,28 +843,48 @@ export async function authenticateDashboardAccessRequest(
     let boundAccountBlindId = "";
     let boundAccessPolicy: "authorized" | "restricted" | null = null;
     if (providedMemberSession) {
-      const nowMs = getNowMs(env);
       const sessHash = await hmacSha256Hex(
         pepper,
         `web-sess:${providedMemberSession}`,
       );
       try {
-        const sessRow = await env.DB.prepare(
-          `SELECT s.account_blind_id, a.access_policy
-           FROM web_member_sessions s
-           JOIN family_accounts a
-             ON a.family_id = s.family_id AND a.account_blind_id = s.account_blind_id
-           WHERE s.session_hash = ? AND s.family_id = ? AND s.expires_at_ms > ?
-           LIMIT 1`,
-        )
-          .bind(sessHash, keyRow.family_id, nowMs)
-          .first<{
-            account_blind_id: string;
-            access_policy: "authorized" | "restricted";
-          }>();
+        let sessRow: {
+          account_blind_id: string;
+          access_policy: "authorized" | "restricted";
+          status?: "active" | "paused" | "expired";
+          expires_at_ms?: number | null;
+        } | null = null;
+        try {
+          sessRow = await env.DB.prepare(
+            `SELECT s.account_blind_id, a.access_policy, a.status, a.expires_at_ms
+             FROM web_member_sessions s
+             JOIN family_accounts a
+               ON a.family_id = s.family_id AND a.account_blind_id = s.account_blind_id
+             WHERE s.session_hash = ? AND s.family_id = ? AND s.expires_at_ms > ?
+             LIMIT 1`,
+          )
+            .bind(sessHash, keyRow.family_id, nowMs)
+            .first();
+        } catch {
+          sessRow = await env.DB.prepare(
+            `SELECT s.account_blind_id, a.access_policy
+             FROM web_member_sessions s
+             JOIN family_accounts a
+               ON a.family_id = s.family_id AND a.account_blind_id = s.account_blind_id
+             WHERE s.session_hash = ? AND s.family_id = ? AND s.expires_at_ms > ?
+             LIMIT 1`,
+          )
+            .bind(sessHash, keyRow.family_id, nowMs)
+            .first();
+        }
         if (sessRow) {
-          boundAccountBlindId = sessRow.account_blind_id;
-          boundAccessPolicy = sessRow.access_policy;
+          const isActive =
+            (sessRow.status ?? "active") === "active" &&
+            (sessRow.expires_at_ms == null || sessRow.expires_at_ms > nowMs);
+          if (isActive) {
+            boundAccountBlindId = sessRow.account_blind_id;
+            boundAccessPolicy = sessRow.access_policy;
+          }
         }
       } catch {
         // Ignore if v2 session table unavailable
@@ -780,9 +929,16 @@ export async function computeV2KeyAuthHashHex(
   kind: "member" | "owner",
   proofHex: string,
 ): Promise<string> {
-  return await hmacSha256Hex(pepper, `v2-${kind}:${proofHex.trim().toLowerCase()}`);
+  return await hmacSha256Hex(
+    pepper,
+    `v2-${kind}:${proofHex.trim().toLowerCase()}`,
+  );
 }
 
+/**
+ * Legacy single-round HMAC-SHA256 member PIN hash (kept strictly for backward-compatible
+ * verification + automatic upgrade to PBKDF2-SHA256 on successful login).
+ */
 export async function computeMemberPinHashHex(
   pepper: string,
   familyId: string,
@@ -793,6 +949,100 @@ export async function computeMemberPinHashHex(
     pepper,
     `v2-pin:${familyId.toLowerCase()}:${accountBlindId.toLowerCase()}:${pin.trim()}`,
   );
+}
+
+/**
+ * v0.4.0 PBKDF2-SHA256 (100,000 iterations + 16-byte random salt) member PIN hash (`B-04`).
+ * Stored format: `pbkdf2$<iterations>$<salt_b64url>$<derived_hex>`
+ */
+export async function hashMemberPinPbkdf2(
+  pepper: string,
+  familyId: string,
+  accountBlindId: string,
+  pin: string,
+  iterations = PIN_PBKDF2_ITERATIONS,
+): Promise<string> {
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const saltB64Url = bytesToBase64Url(saltBytes);
+  const passwordMaterial = `${pepper}:v4-pin:${familyId.toLowerCase()}:${accountBlindId.toLowerCase()}:${pin.trim()}`;
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    toArrayBuffer(utf8Bytes(passwordMaterial)),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt: toArrayBuffer(saltBytes),
+      iterations,
+    },
+    baseKey,
+    256,
+  );
+  const derivedHex = bytesToHex(new Uint8Array(derivedBits));
+  return `pbkdf2$${iterations}$${saltB64Url}$${derivedHex}`;
+}
+
+export async function verifyMemberPinHash(
+  pepper: string,
+  familyId: string,
+  accountBlindId: string,
+  pin: string,
+  storedHash: string,
+): Promise<{ valid: boolean; needsUpgrade: boolean }> {
+  if (storedHash.startsWith("pbkdf2$")) {
+    const parts = storedHash.split("$");
+    if (parts.length !== 4) {
+      return { valid: false, needsUpgrade: false };
+    }
+    const iterations = Number(parts[1]);
+    const saltBytes = base64OrUrlToBytes(parts[2]!);
+    const expectedHex = parts[3]!;
+    if (
+      !Number.isSafeInteger(iterations) ||
+      iterations < 10_000 ||
+      iterations > 1_000_000 ||
+      !saltBytes ||
+      !/^[0-9a-f]{64}$/.test(expectedHex)
+    ) {
+      return { valid: false, needsUpgrade: false };
+    }
+    const passwordMaterial = `${pepper}:v4-pin:${familyId.toLowerCase()}:${accountBlindId.toLowerCase()}:${pin.trim()}`;
+    const baseKey = await crypto.subtle.importKey(
+      "raw",
+      toArrayBuffer(utf8Bytes(passwordMaterial)),
+      "PBKDF2",
+      false,
+      ["deriveBits"],
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        hash: "SHA-256",
+        salt: toArrayBuffer(saltBytes),
+        iterations,
+      },
+      baseKey,
+      256,
+    );
+    const actualHex = bytesToHex(new Uint8Array(derivedBits));
+    const valid = timingSafeEqualStrings(actualHex, expectedHex);
+    return { valid, needsUpgrade: false };
+  }
+
+  // Legacy HMAC-SHA256 fallback (auto-upgraded to PBKDF2 on successful login)
+  const legacyHex = await computeMemberPinHashHex(
+    pepper,
+    familyId,
+    accountBlindId,
+    pin,
+  );
+  const valid = timingSafeEqualStrings(legacyHex, storedHash);
+  return { valid, needsUpgrade: valid };
 }
 
 export async function computeWebSessionHashHex(

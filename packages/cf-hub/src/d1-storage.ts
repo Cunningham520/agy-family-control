@@ -1,24 +1,43 @@
 import {
-  computeMemberPinHashHex,
+  computeAccessLoginHashHex,
   computeV2KeyAuthHashHex,
   computeWebHandoffHashHex,
   computeWebSessionHashHex,
+  hashMemberPinPbkdf2,
+  verifyMemberPinHash,
 } from "./access-jwt.ts";
 import type { EnrolledDeviceRecord } from "./auth-ed25519.ts";
 import {
   type AgentEnrollRequest,
   CHAT_RETENTION_MS,
+  type ChatRoomKeyWrapItem,
+  ENROLL_CODE_MAX_TTL_SEC,
+  ENROLL_CODE_MIN_TTL_SEC,
   ENROLL_CODE_TTL_MS,
+  type Env,
   GRANT_VOTE_TIMEOUT_MS,
+  INGESTED_RETENTION_MS,
   MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_CHAT_ROOM_MEMBERS,
+  MAX_WEBHOOKS_PER_FAMILY,
+  type MemberStatus,
   type OwnerSealedModelItem,
+  PIN_LOCKOUT_MS,
+  PIN_MAX_FAILED_ATTEMPTS,
   type PendingGrantSummary,
+  type PriceCatalogWireItem,
+  type VotingQuorumMode,
   WEB_HANDOFF_TTL_MS,
   WEB_MEMBER_SESSION_TTL_MS,
+  type WebhookChannelType,
+  type WebhookEventType,
+  type ZeroPiiWebhookEvent,
   bytesToBase64Url,
+  formatZeroPiiWebhookPayload,
+  isSameQuotaWindow,
+  normalizeWindowResetAtMs,
   sha256Hex,
-  timingSafeEqualStrings,
+  validateWebhookTargetUrl,
 } from "./types.ts";
 
 export interface FamilyRow {
@@ -26,6 +45,13 @@ export interface FamilyRow {
   privacy_mode: "e2ee_strict" | "pseudonymous_standard";
   policy_revision: number;
   created_at_ms: number;
+  owner_account_blind_id?: string | null;
+  voting_quorum_mode?: VotingQuorumMode;
+  voting_ttl_minutes?: number;
+  price_catalog_version?: number;
+  e2ee_ledger_blob?: string | null;
+  e2ee_covenant_blob?: string | null;
+  e2ee_family_name_blob?: string | null;
 }
 
 export interface FamilyAccountRow {
@@ -35,6 +61,9 @@ export interface FamilyAccountRow {
   access_policy: "authorized" | "restricted";
   e2ee_profile_blob: string | null;
   updated_at_ms: number;
+  status?: MemberStatus;
+  expires_at_ms?: number | null;
+  paused_at_ms?: number | null;
 }
 
 export interface MemberPolicyRow {
@@ -59,6 +88,7 @@ export interface QuotaOverrideGrantRow {
   e2ee_reason_blob: string | null;
   created_at_ms: number;
   decided_at_ms: number | null;
+  withdrawn_at_ms?: number | null;
 }
 
 export interface PoolCalibrationRow {
@@ -82,6 +112,32 @@ export interface DailyRollupRow {
   updated_at_ms: number;
 }
 
+export interface PriceCatalogDbRow {
+  model_pattern: string;
+  effective_from_ms: number;
+  bucket_group: "gemini" | "3p" | "argon";
+  is_flagship_fallback: number;
+  in_micro_per_1m: number;
+  out_micro_per_1m: number;
+  cache_read_micro_per_1m: number;
+  cache_write_micro_per_1m: number;
+}
+
+export interface FamilyWebhookRow {
+  webhook_id: string;
+  family_id: string;
+  channel_type: WebhookChannelType;
+  label: string;
+  target_url: string;
+  secret_token: string | null;
+  events_json: string;
+  enabled: number;
+  cooldown_sec: number;
+  last_sent_at_ms: number | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
 export function utcDayKeyFromMs(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
@@ -90,51 +146,320 @@ export function utcDayKeyDaysAgo(nowMs: number, daysAgo: number): string {
   return utcDayKeyFromMs(nowMs - daysAgo * 86_400_000);
 }
 
+// ============================================================================
+// Zero-PII Admin Audit Log (`B-47`)
+// ============================================================================
+
+export async function recordAdminAuditEvent(
+  db: D1Database,
+  params: {
+    familyId: string;
+    actorBlindId?: string | null;
+    actionEnum: string;
+    targetId?: string | null;
+    policyRevision?: number | null;
+    occurredAtMs: number;
+  },
+): Promise<void> {
+  try {
+    const eventId = crypto.randomUUID().toLowerCase();
+    await db
+      .prepare(
+        `INSERT INTO admin_audit_events (
+           event_id, family_id, actor_blind_id, action_enum, target_id,
+           policy_revision, occurred_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        eventId,
+        params.familyId,
+        params.actorBlindId ?? null,
+        params.actionEnum,
+        params.targetId ?? null,
+        params.policyRevision ?? null,
+        params.occurredAtMs,
+      )
+      .run();
+  } catch {
+    // Gracefully skip on pre-0003 databases
+  }
+}
+
+export async function queryAdminAuditEvents(
+  db: D1Database,
+  params: {
+    familyId: string;
+    beforeMs?: number | null;
+    beforeEventId?: string | null;
+    limit?: number;
+  },
+) {
+  const safeLimit = Math.min(50, Math.max(1, Math.floor(params.limit ?? 25)));
+  const hasComposite =
+    params.beforeMs !== null &&
+    params.beforeMs !== undefined &&
+    Number.isSafeInteger(params.beforeMs) &&
+    Boolean(params.beforeEventId);
+  const hasBeforeMs =
+    params.beforeMs !== null &&
+    params.beforeMs !== undefined &&
+    Number.isSafeInteger(params.beforeMs);
+
+  try {
+    const res = await (hasComposite
+      ? db
+          .prepare(
+            `SELECT event_id, actor_blind_id, action_enum, target_id, policy_revision, occurred_at_ms
+             FROM admin_audit_events
+             WHERE family_id = ?
+               AND (occurred_at_ms < ? OR (occurred_at_ms = ? AND event_id < ?))
+             ORDER BY occurred_at_ms DESC, event_id DESC
+             LIMIT ?`,
+          )
+          .bind(
+            params.familyId,
+            params.beforeMs,
+            params.beforeMs,
+            params.beforeEventId,
+            safeLimit,
+          )
+      : hasBeforeMs
+        ? db
+            .prepare(
+              `SELECT event_id, actor_blind_id, action_enum, target_id, policy_revision, occurred_at_ms
+               FROM admin_audit_events
+               WHERE family_id = ? AND occurred_at_ms <= ?
+               ORDER BY occurred_at_ms DESC, event_id DESC
+               LIMIT ?`,
+            )
+            .bind(params.familyId, params.beforeMs, safeLimit)
+        : db
+            .prepare(
+              `SELECT event_id, actor_blind_id, action_enum, target_id, policy_revision, occurred_at_ms
+               FROM admin_audit_events
+               WHERE family_id = ?
+               ORDER BY occurred_at_ms DESC, event_id DESC
+               LIMIT ?`,
+            )
+            .bind(params.familyId, safeLimit)
+    ).all<{
+      event_id: string;
+      actor_blind_id: string | null;
+      action_enum: string;
+      target_id: string | null;
+      policy_revision: number | null;
+      occurred_at_ms: number;
+    }>();
+
+    const events = (res.results ?? []).map((r) => ({
+      eventId: r.event_id,
+      actorBlindId: r.actor_blind_id,
+      actionEnum: r.action_enum,
+      targetId: r.target_id,
+      policyRevision: r.policy_revision,
+      occurredAtMs: r.occurred_at_ms,
+    }));
+    const last = events.length === safeLimit ? events[events.length - 1] : null;
+    return {
+      events,
+      nextBeforeMs: last ? last.occurredAtMs : null,
+      nextBeforeEventId: last ? last.eventId : null,
+    };
+  } catch {
+    return { events: [], nextBeforeMs: null, nextBeforeEventId: null };
+  }
+}
+
+// ============================================================================
+// Device Lookup & Device <-> Account Principal Binding (`B-01`)
+// ============================================================================
+
 export async function lookupEnrolledDevice(
   db: D1Database,
   deviceId: string,
 ): Promise<EnrolledDeviceRecord | null> {
-  return await db
-    .prepare(
-      `SELECT device_id, family_id, public_key_spki_b64, status, last_flushed_at_ms
-       FROM devices
-       WHERE device_id = ?`,
-    )
-    .bind(deviceId)
-    .first<EnrolledDeviceRecord>();
+  try {
+    return await db
+      .prepare(
+        `SELECT device_id, family_id, public_key_spki_b64, status,
+                last_flushed_at_ms, bound_account_blind_id
+         FROM devices
+         WHERE device_id = ?`,
+      )
+      .bind(deviceId)
+      .first<EnrolledDeviceRecord>();
+  } catch {
+    return await db
+      .prepare(
+        `SELECT device_id, family_id, public_key_spki_b64, status, last_flushed_at_ms
+         FROM devices
+         WHERE device_id = ?`,
+      )
+      .bind(deviceId)
+      .first<EnrolledDeviceRecord>();
+  }
+}
+
+export async function getDeviceBoundAccounts(
+  db: D1Database,
+  deviceId: string,
+  primaryBoundFromDevice?: string | null,
+): Promise<string[]> {
+  const boundSet = new Set<string>();
+  if (primaryBoundFromDevice) {
+    boundSet.add(primaryBoundFromDevice.toLowerCase());
+  }
+  try {
+    const res = await db
+      .prepare(
+        `SELECT account_blind_id
+         FROM device_bound_accounts
+         WHERE device_id = ?`,
+      )
+      .bind(deviceId)
+      .all<{ account_blind_id: string }>();
+    for (const r of res.results ?? []) {
+      boundSet.add(r.account_blind_id.toLowerCase());
+    }
+  } catch {
+    // Pre-0003 fallback: primaryBoundFromDevice only
+  }
+  return Array.from(boundSet);
+}
+
+export async function bindDeviceToAccount(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    accountBlindId: string;
+    nowMs: number;
+    setPrimaryIfEmpty?: boolean;
+  },
+): Promise<void> {
+  const blindId = params.accountBlindId.toLowerCase();
+  try {
+    if (params.setPrimaryIfEmpty !== false) {
+      await db
+        .prepare(
+          `UPDATE devices
+           SET bound_account_blind_id = COALESCE(bound_account_blind_id, ?)
+           WHERE family_id = ? AND device_id = ?`,
+        )
+        .bind(blindId, params.familyId, params.deviceId)
+        .run();
+    }
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO device_bound_accounts (
+           device_id, family_id, account_blind_id, bound_at_ms
+         ) VALUES (?, ?, ?, ?)`,
+      )
+      .bind(params.deviceId, params.familyId, blindId, params.nowMs)
+      .run();
+  } catch {
+    // Gracefully skip on pre-0003 DBs
+  }
+}
+
+export async function unbindDeviceFromAccount(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    accountBlindId: string;
+  },
+): Promise<void> {
+  const blindId = params.accountBlindId.toLowerCase();
+  try {
+    await db
+      .prepare(
+        `DELETE FROM device_bound_accounts
+         WHERE family_id = ? AND device_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.deviceId, blindId)
+      .run();
+    const remaining = await db
+      .prepare(
+        `SELECT account_blind_id FROM device_bound_accounts
+         WHERE family_id = ? AND device_id = ?
+         ORDER BY bound_at_ms ASC LIMIT 1`,
+      )
+      .bind(params.familyId, params.deviceId)
+      .first<{ account_blind_id: string }>();
+    await db
+      .prepare(
+        `UPDATE devices
+         SET bound_account_blind_id = CASE
+           WHEN bound_account_blind_id = ? THEN ?
+           ELSE bound_account_blind_id
+         END
+         WHERE family_id = ? AND device_id = ?`,
+      )
+      .bind(
+        blindId,
+        remaining?.account_blind_id ?? null,
+        params.familyId,
+        params.deviceId,
+      )
+      .run();
+  } catch {
+    // Pre-0003 DB
+  }
 }
 
 /**
- * Atomically consumes a 15-minute one-time enrollment code via conditional UPDATE
- * (`meta.changes === 1`) and registers the device's Ed25519 SPKI public key.
- * Zero shared secrets are persisted on the server (docs/03 §4.2).
+ * Atomically consumes a one-time enrollment code via conditional UPDATE
+ * (`meta.changes === 1`) and registers the device's Ed25519 SPKI public key,
+ * binding `devices.bound_account_blind_id` when the code specifies a seat (`B-01`).
  */
 export async function consumeEnrollmentCodeAndRegisterDevice(
   db: D1Database,
   req: AgentEnrollRequest,
   nowMs: number,
 ): Promise<
-  | { ok: true; familyId: string }
+  | { ok: true; familyId: string; boundAccountBlindId: string | null }
   | { ok: false; status: 401 | 409; errorCode: string }
 > {
   const codeSha256 = await sha256Hex(req.enrollmentCode.trim());
 
-  const codeRow = await db
-    .prepare(
-      `SELECT code_sha256, family_id, expires_at_ms, consumed_at_ms
-       FROM enrollment_codes
-       WHERE code_sha256 = ?`,
-    )
-    .bind(codeSha256)
-    .first<{
-      code_sha256: string;
-      family_id: string;
-      expires_at_ms: number;
-      consumed_at_ms: number | null;
-    }>();
+  let hasV3Cols = true;
+  let codeRow: {
+    code_sha256: string;
+    family_id: string;
+    expires_at_ms: number;
+    consumed_at_ms: number | null;
+    bound_account_blind_id?: string | null;
+    revoked_at_ms?: number | null;
+  } | null = null;
+
+  try {
+    codeRow = await db
+      .prepare(
+        `SELECT code_sha256, family_id, expires_at_ms, consumed_at_ms,
+                bound_account_blind_id, revoked_at_ms
+         FROM enrollment_codes
+         WHERE code_sha256 = ?`,
+      )
+      .bind(codeSha256)
+      .first();
+  } catch {
+    hasV3Cols = false;
+    codeRow = await db
+      .prepare(
+        `SELECT code_sha256, family_id, expires_at_ms, consumed_at_ms
+         FROM enrollment_codes
+         WHERE code_sha256 = ?`,
+      )
+      .bind(codeSha256)
+      .first();
+  }
 
   if (!codeRow) {
     return { ok: false, status: 401, errorCode: "invalid_enrollment_code" };
+  }
+  if (codeRow.revoked_at_ms != null) {
+    return { ok: false, status: 401, errorCode: "enrollment_code_revoked" };
   }
   if (codeRow.consumed_at_ms !== null) {
     return {
@@ -148,15 +473,24 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
   }
 
   const normalizedDeviceId = req.deviceId.trim().toLowerCase();
+  const boundAccountBlindId = codeRow.bound_account_blind_id
+    ? codeRow.bound_account_blind_id.toLowerCase()
+    : null;
 
-  // Conditional preemption UPDATE checking affected row count === 1
   const claimRes = await db
     .prepare(
-      `UPDATE enrollment_codes
-       SET consumed_at_ms = ?, consumed_by_device_id = ?
-       WHERE code_sha256 = ?
-         AND consumed_at_ms IS NULL
-         AND expires_at_ms > ?`,
+      hasV3Cols
+        ? `UPDATE enrollment_codes
+           SET consumed_at_ms = ?, consumed_by_device_id = ?
+           WHERE code_sha256 = ?
+             AND consumed_at_ms IS NULL
+             AND revoked_at_ms IS NULL
+             AND expires_at_ms > ?`
+        : `UPDATE enrollment_codes
+           SET consumed_at_ms = ?, consumed_by_device_id = ?
+           WHERE code_sha256 = ?
+             AND consumed_at_ms IS NULL
+             AND expires_at_ms > ?`,
     )
     .bind(nowMs, normalizedDeviceId, codeSha256, nowMs)
     .run();
@@ -170,30 +504,142 @@ export async function consumeEnrollmentCodeAndRegisterDevice(
     };
   }
 
-  await db
-    .prepare(
-      `INSERT INTO devices (
-         device_id, family_id, public_key_spki_b64, e2ee_device_label,
-         status, created_at_ms, last_flushed_at_ms
-       ) VALUES (?, ?, ?, ?, 'active', ?, ?)
-       ON CONFLICT(device_id) DO UPDATE SET
-         family_id = excluded.family_id,
-         public_key_spki_b64 = excluded.public_key_spki_b64,
-         e2ee_device_label = excluded.e2ee_device_label,
-         status = 'active',
-         last_flushed_at_ms = excluded.last_flushed_at_ms`,
-    )
-    .bind(
-      normalizedDeviceId,
-      codeRow.family_id,
-      req.publicKeySpkiB64.trim(),
-      req.e2eeDeviceLabel ?? null,
-      nowMs,
-      nowMs,
-    )
-    .run();
+  if (hasV3Cols) {
+    await db
+      .prepare(
+        `INSERT INTO devices (
+           device_id, family_id, public_key_spki_b64, e2ee_device_label,
+           status, created_at_ms, last_flushed_at_ms, bound_account_blind_id
+         ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           family_id = excluded.family_id,
+           public_key_spki_b64 = excluded.public_key_spki_b64,
+           e2ee_device_label = excluded.e2ee_device_label,
+           status = 'active',
+           last_flushed_at_ms = excluded.last_flushed_at_ms,
+           bound_account_blind_id = COALESCE(excluded.bound_account_blind_id, devices.bound_account_blind_id)`,
+      )
+      .bind(
+        normalizedDeviceId,
+        codeRow.family_id,
+        req.publicKeySpkiB64.trim(),
+        req.e2eeDeviceLabel ?? null,
+        nowMs,
+        nowMs,
+        boundAccountBlindId,
+      )
+      .run();
 
-  return { ok: true, familyId: codeRow.family_id };
+    if (boundAccountBlindId) {
+      await bindDeviceToAccount(db, {
+        familyId: codeRow.family_id,
+        deviceId: normalizedDeviceId,
+        accountBlindId: boundAccountBlindId,
+        nowMs,
+      });
+    }
+  } else {
+    await db
+      .prepare(
+        `INSERT INTO devices (
+           device_id, family_id, public_key_spki_b64, e2ee_device_label,
+           status, created_at_ms, last_flushed_at_ms
+         ) VALUES (?, ?, ?, ?, 'active', ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           family_id = excluded.family_id,
+           public_key_spki_b64 = excluded.public_key_spki_b64,
+           e2ee_device_label = excluded.e2ee_device_label,
+           status = 'active',
+           last_flushed_at_ms = excluded.last_flushed_at_ms`,
+      )
+      .bind(
+        normalizedDeviceId,
+        codeRow.family_id,
+        req.publicKeySpkiB64.trim(),
+        req.e2eeDeviceLabel ?? null,
+        nowMs,
+        nowMs,
+      )
+      .run();
+  }
+
+  return { ok: true, familyId: codeRow.family_id, boundAccountBlindId };
+}
+
+export async function issueOneTimeEnrollmentCodes(
+  db: D1Database,
+  familyId: string,
+  nowMs: number,
+  opts?: {
+    ttlSeconds?: number;
+    count?: number;
+    boundAccountBlindId?: string | null;
+  },
+): Promise<
+  Array<{
+    enrollmentCode: string;
+    codeHash: string;
+    expiresAtMs: number;
+    boundAccountBlindId: string | null;
+  }>
+> {
+  const ttlSec = Math.min(
+    ENROLL_CODE_MAX_TTL_SEC,
+    Math.max(
+      ENROLL_CODE_MIN_TTL_SEC,
+      Math.floor(opts?.ttlSeconds ?? ENROLL_CODE_TTL_MS / 1000),
+    ),
+  );
+  const count = Math.min(5, Math.max(1, Math.floor(opts?.count ?? 1)));
+  const boundAccountBlindId = opts?.boundAccountBlindId
+    ? opts.boundAccountBlindId.toLowerCase()
+    : null;
+  const expiresAtMs = nowMs + ttlSec * 1000;
+
+  const issued: Array<{
+    enrollmentCode: string;
+    codeHash: string;
+    expiresAtMs: number;
+    boundAccountBlindId: string | null;
+  }> = [];
+
+  for (let i = 0; i < count; i++) {
+    const randomBytes = new Uint8Array(32);
+    crypto.getRandomValues(randomBytes);
+    const enrollmentCode = `agy-enroll-v1-${bytesToBase64Url(randomBytes)}`;
+    const codeSha256 = await sha256Hex(enrollmentCode);
+
+    try {
+      await db
+        .prepare(
+          `INSERT INTO enrollment_codes (
+             code_sha256, family_id, expires_at_ms, consumed_at_ms,
+             consumed_by_device_id, created_at_ms, bound_account_blind_id, revoked_at_ms
+           ) VALUES (?, ?, ?, NULL, NULL, ?, ?, NULL)`,
+        )
+        .bind(codeSha256, familyId, expiresAtMs, nowMs, boundAccountBlindId)
+        .run();
+    } catch {
+      await db
+        .prepare(
+          `INSERT INTO enrollment_codes (
+             code_sha256, family_id, expires_at_ms, consumed_at_ms,
+             consumed_by_device_id, created_at_ms
+           ) VALUES (?, ?, ?, NULL, NULL, ?)`,
+        )
+        .bind(codeSha256, familyId, expiresAtMs, nowMs)
+        .run();
+    }
+
+    issued.push({
+      enrollmentCode,
+      codeHash: codeSha256,
+      expiresAtMs,
+      boundAccountBlindId,
+    });
+  }
+
+  return issued;
 }
 
 export async function issueOneTimeEnrollmentCode(
@@ -201,35 +647,138 @@ export async function issueOneTimeEnrollmentCode(
   familyId: string,
   nowMs: number,
 ): Promise<{ enrollmentCode: string; expiresAtMs: number }> {
-  const randomBytes = new Uint8Array(32);
-  crypto.getRandomValues(randomBytes);
-  const enrollmentCode = `agy-enroll-v1-${bytesToBase64Url(randomBytes)}`;
-  const codeSha256 = await sha256Hex(enrollmentCode);
-  const expiresAtMs = nowMs + ENROLL_CODE_TTL_MS;
-
-  await db
-    .prepare(
-      `INSERT INTO enrollment_codes (
-         code_sha256, family_id, expires_at_ms, consumed_at_ms, consumed_by_device_id, created_at_ms
-       ) VALUES (?, ?, ?, NULL, NULL, ?)`,
-    )
-    .bind(codeSha256, familyId, expiresAtMs, nowMs)
-    .run();
-
-  return { enrollmentCode, expiresAtMs };
+  const [first] = await issueOneTimeEnrollmentCodes(db, familyId, nowMs);
+  return {
+    enrollmentCode: first!.enrollmentCode,
+    expiresAtMs: first!.expiresAtMs,
+  };
 }
 
-/**
- * Atomic D1 erasure of a device, its historical events, enrollment record,
- * and net contribution to `usage_rollups_daily` via `db.batch()` (docs/03 §4.3).
- */
+export async function listEnrollmentCodes(
+  db: D1Database,
+  familyId: string,
+  nowMs: number,
+) {
+  let rows: Array<{
+    code_sha256: string;
+    expires_at_ms: number;
+    consumed_at_ms: number | null;
+    consumed_by_device_id: string | null;
+    created_at_ms: number;
+    bound_account_blind_id?: string | null;
+    revoked_at_ms?: number | null;
+  }> = [];
+
+  try {
+    const res = await db
+      .prepare(
+        `SELECT code_sha256, expires_at_ms, consumed_at_ms, consumed_by_device_id,
+                created_at_ms, bound_account_blind_id, revoked_at_ms
+         FROM enrollment_codes
+         WHERE family_id = ?
+         ORDER BY created_at_ms DESC
+         LIMIT 50`,
+      )
+      .bind(familyId)
+      .all<typeof rows[number]>();
+    rows = res.results ?? [];
+  } catch {
+    const res = await db
+      .prepare(
+        `SELECT code_sha256, expires_at_ms, consumed_at_ms, consumed_by_device_id, created_at_ms
+         FROM enrollment_codes
+         WHERE family_id = ?
+         ORDER BY created_at_ms DESC
+         LIMIT 50`,
+      )
+      .bind(familyId)
+      .all<typeof rows[number]>();
+    rows = res.results ?? [];
+  }
+
+  return rows.map((r) => {
+    let status: "active" | "consumed" | "revoked" | "expired" = "active";
+    if (r.consumed_at_ms !== null) status = "consumed";
+    else if (r.revoked_at_ms != null) status = "revoked";
+    else if (r.expires_at_ms <= nowMs) status = "expired";
+
+    return {
+      codeHash: r.code_sha256,
+      boundAccountBlindId: r.bound_account_blind_id ?? null,
+      status,
+      createdAtMs: r.created_at_ms,
+      expiresAtMs: r.expires_at_ms,
+      consumedAtMs: r.consumed_at_ms,
+      consumedByDeviceId: r.consumed_by_device_id,
+      revokedAtMs: r.revoked_at_ms ?? null,
+    };
+  });
+}
+
+export async function revokeEnrollmentCode(
+  db: D1Database,
+  familyId: string,
+  codeHash: string,
+  nowMs: number,
+): Promise<{ ok: true } | { ok: false; status: 404 | 409; errorCode: string }> {
+  try {
+    const existing = await db
+      .prepare(
+        `SELECT code_sha256, consumed_at_ms, revoked_at_ms
+         FROM enrollment_codes
+         WHERE family_id = ? AND code_sha256 = ?`,
+      )
+      .bind(familyId, codeHash.toLowerCase())
+      .first<{
+        code_sha256: string;
+        consumed_at_ms: number | null;
+        revoked_at_ms: number | null;
+      }>();
+    if (!existing) {
+      return { ok: false, status: 404, errorCode: "enrollment_code_not_found" };
+    }
+    if (existing.consumed_at_ms !== null) {
+      return {
+        ok: false,
+        status: 409,
+        errorCode: "enrollment_code_already_consumed",
+      };
+    }
+    await db
+      .prepare(
+        `UPDATE enrollment_codes
+         SET revoked_at_ms = ?
+         WHERE family_id = ? AND code_sha256 = ? AND consumed_at_ms IS NULL`,
+      )
+      .bind(nowMs, familyId, codeHash.toLowerCase())
+      .run();
+    return { ok: true };
+  } catch {
+    // Pre-0003 fallback: hard delete unconsumed code
+    const del = await db
+      .prepare(
+        `DELETE FROM enrollment_codes
+         WHERE family_id = ? AND code_sha256 = ? AND consumed_at_ms IS NULL`,
+      )
+      .bind(familyId, codeHash.toLowerCase())
+      .run();
+    if ((del.meta?.changes ?? 0) === 0) {
+      return { ok: false, status: 404, errorCode: "enrollment_code_not_found" };
+    }
+    return { ok: true };
+  }
+}
+
+// ============================================================================
+// Complete & Chunked Device Erasure (`B-19`, `B-26`)
+// ============================================================================
+
 export async function eraseDeviceFromD1(
   db: D1Database,
   familyId: string,
   deviceId: string,
   nowMs: number,
 ): Promise<{ deletedEvents: number }> {
-  // Compute device's flushed contributions per (day_key, account_blind_id, bucket_id)
   const deviceEventsRes = await db
     .prepare(
       `SELECT occurred_minute_ms, account_blind_id, bucket_id, total_tokens, cost_micro_usd, pricing_status
@@ -290,6 +839,10 @@ export async function eraseDeviceFromD1(
                total_tokens = MAX(0, total_tokens - ?),
                cost_micro_usd = MAX(0, cost_micro_usd - ?),
                provisional_count = MAX(0, provisional_count - ?),
+               e2ee_model_breakdown = CASE
+                 WHEN MAX(0, steps_count - ?) <= 0 THEN NULL
+                 ELSE e2ee_model_breakdown
+               END,
                updated_at_ms = ?
            WHERE family_id = ? AND day_key = ? AND account_blind_id = ? AND bucket_id = ?`,
         )
@@ -298,6 +851,7 @@ export async function eraseDeviceFromD1(
           sub.tokens,
           sub.cost,
           sub.prov,
+          sub.steps,
           nowMs,
           familyId,
           sub.dayKey,
@@ -330,8 +884,780 @@ export async function eraseDeviceFromD1(
       .bind(familyId, deviceId),
   );
 
-  await db.batch(batchStmts);
+  // Execute in safe chunks of 50 statements to stay well below D1 batch limits (`B-26`)
+  const CHUNK_SIZE = 50;
+  for (let i = 0; i < batchStmts.length; i += CHUNK_SIZE) {
+    await db.batch(batchStmts.slice(i, i + CHUNK_SIZE));
+  }
+
+  // Complete cleanup across 0002 / 0003 extension tables (graceful on older schemas)
+  await db
+    .prepare(
+      `DELETE FROM device_bound_accounts WHERE family_id = ? AND device_id = ?`,
+    )
+    .bind(familyId, deviceId)
+    .run()
+    .catch(() => {});
+
+  await db
+    .prepare(
+      `DELETE FROM owner_sealed_model_usage_v2 WHERE family_id = ? AND device_id = ?`,
+    )
+    .bind(familyId, deviceId)
+    .run()
+    .catch(() => {});
+
+  await db
+    .prepare(
+      `UPDATE family_member_identities
+       SET last_device_id = NULL
+       WHERE family_id = ? AND last_device_id = ?`,
+    )
+    .bind(familyId, deviceId)
+    .run()
+    .catch(() => {});
+
   return { deletedEvents: existingEvents.length };
+}
+
+// ============================================================================
+// Low-Frequency D1 TTL Pruning (called from DO `alarm()` at most once per 24h)
+// ============================================================================
+
+export async function pruneExpiredD1Records(
+  db: D1Database,
+  familyId: string,
+  nowMs: number,
+): Promise<void> {
+  const sessionCutoff = nowMs - 3_600_000;
+  const codeCutoff = nowMs - 7 * 86_400_000;
+  const retentionCutoff = nowMs - INGESTED_RETENTION_MS;
+
+  await db
+    .prepare(
+      `DELETE FROM usage_events WHERE family_id = ? AND occurred_minute_ms < ?`,
+    )
+    .bind(familyId, retentionCutoff)
+    .run()
+    .catch(() => {});
+
+  await db
+    .prepare(
+      `DELETE FROM enrollment_codes WHERE family_id = ? AND expires_at_ms < ?`,
+    )
+    .bind(familyId, codeCutoff)
+    .run()
+    .catch(() => {});
+
+  await db
+    .prepare(
+      `DELETE FROM web_member_sessions WHERE family_id = ? AND expires_at_ms < ?`,
+    )
+    .bind(familyId, sessionCutoff)
+    .run()
+    .catch(() => {});
+
+  await db
+    .prepare(
+      `DELETE FROM web_handoff_tokens WHERE family_id = ? AND expires_at_ms < ?`,
+    )
+    .bind(familyId, sessionCutoff)
+    .run()
+    .catch(() => {});
+
+  await db
+    .prepare(
+      `DELETE FROM admin_audit_events WHERE family_id = ? AND occurred_at_ms < ?`,
+    )
+    .bind(familyId, retentionCutoff)
+    .run()
+    .catch(() => {});
+}
+
+// ============================================================================
+// Member Lifecycle: Last-Admin Guard, Patch, Soft-Remove, Owner Transfer (`B-15`, `B-16`)
+// ============================================================================
+
+export async function countOtherActiveAuthorizedAdmins(
+  db: D1Database,
+  familyId: string,
+  excludeAccountBlindId: string,
+  nowMs: number,
+): Promise<number> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM family_accounts
+         WHERE family_id = ?
+           AND account_blind_id != ?
+           AND role = 'admin'
+           AND access_policy = 'authorized'
+           AND status = 'active'
+           AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
+      )
+      .bind(familyId, excludeAccountBlindId, nowMs)
+      .first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0);
+  } catch {
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM family_accounts
+         WHERE family_id = ?
+           AND account_blind_id != ?
+           AND role = 'admin'
+           AND access_policy = 'authorized'`,
+      )
+      .bind(familyId, excludeAccountBlindId)
+      .first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0);
+  }
+}
+
+export async function patchFamilyMember(
+  db: D1Database,
+  pepper: string,
+  params: {
+    familyId: string;
+    accountBlindId: string;
+    patch: {
+      role?: "admin" | "member";
+      accessPolicy?: "authorized" | "restricted";
+      status?: MemberStatus;
+      expiresAtMs?: number | null;
+      e2eeProfileBlob?: string | null;
+      webLoginEmailForHmacOnly?: string;
+      clearWebLogin?: boolean;
+      memberEcdhPublicJwk?: string | null;
+    };
+    nowMs: number;
+  },
+): Promise<
+  | { ok: true; policyRevision: number }
+  | { ok: false; status: 404 | 409; errorCode: string }
+> {
+  let existing: {
+    account_blind_id: string;
+    role: "admin" | "member";
+    access_policy: "authorized" | "restricted";
+    e2ee_profile_blob: string | null;
+    status?: MemberStatus;
+    expires_at_ms?: number | null;
+    paused_at_ms?: number | null;
+  } | null = null;
+
+  let hasV3 = true;
+  try {
+    existing = await db
+      .prepare(
+        `SELECT account_blind_id, role, access_policy, e2ee_profile_blob,
+                status, expires_at_ms, paused_at_ms
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .first();
+  } catch {
+    hasV3 = false;
+    existing = await db
+      .prepare(
+        `SELECT account_blind_id, role, access_policy, e2ee_profile_blob
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .first();
+  }
+
+  if (!existing) {
+    return { ok: false, status: 404, errorCode: "member_not_found" };
+  }
+
+  const nextRole = params.patch.role ?? existing.role;
+  const nextAccessPolicy = params.patch.accessPolicy ?? existing.access_policy;
+  const nextStatus: MemberStatus =
+    params.patch.status ?? existing.status ?? "active";
+  const nextExpiresAtMs =
+    params.patch.expiresAtMs !== undefined
+      ? params.patch.expiresAtMs
+      : (existing.expires_at_ms ?? null);
+  const nextPausedAtMs =
+    nextStatus === "paused"
+      ? (existing.paused_at_ms ?? params.nowMs)
+      : null;
+
+  const wasActiveAdmin =
+    existing.role === "admin" &&
+    existing.access_policy === "authorized" &&
+    (existing.status ?? "active") === "active";
+  const willBeActiveAdmin =
+    nextRole === "admin" &&
+    nextAccessPolicy === "authorized" &&
+    nextStatus === "active" &&
+    (nextExpiresAtMs === null || nextExpiresAtMs > params.nowMs);
+
+  if (wasActiveAdmin && !willBeActiveAdmin) {
+    const otherAdmins = await countOtherActiveAuthorizedAdmins(
+      db,
+      params.familyId,
+      params.accountBlindId,
+      params.nowMs,
+    );
+    if (otherAdmins < 1) {
+      return {
+        ok: false,
+        status: 409,
+        errorCode: "last_admin_cannot_be_demoted",
+      };
+    }
+  }
+
+  let updateLoginHash = false;
+  let nextLoginHash: string | null = null;
+  if (
+    nextAccessPolicy === "restricted" ||
+    nextStatus !== "active" ||
+    params.patch.clearWebLogin
+  ) {
+    updateLoginHash = true;
+    nextLoginHash = null;
+  } else if (params.patch.webLoginEmailForHmacOnly) {
+    updateLoginHash = true;
+    nextLoginHash = await computeAccessLoginHashHex(
+      pepper,
+      params.patch.webLoginEmailForHmacOnly,
+    );
+  }
+
+  const nextProfileBlob =
+    params.patch.e2eeProfileBlob !== undefined
+      ? params.patch.e2eeProfileBlob
+      : existing.e2ee_profile_blob;
+
+  const stmts: D1PreparedStatement[] = [];
+  if (hasV3) {
+    if (updateLoginHash) {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE family_accounts
+             SET role = ?, access_policy = ?, status = ?, expires_at_ms = ?,
+                 paused_at_ms = ?, access_login_hash = ?, e2ee_profile_blob = ?,
+                 updated_at_ms = ?
+             WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(
+            nextRole,
+            nextAccessPolicy,
+            nextStatus,
+            nextExpiresAtMs,
+            nextPausedAtMs,
+            nextLoginHash,
+            nextProfileBlob,
+            params.nowMs,
+            params.familyId,
+            params.accountBlindId,
+          ),
+      );
+    } else {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE family_accounts
+             SET role = ?, access_policy = ?, status = ?, expires_at_ms = ?,
+                 paused_at_ms = ?, e2ee_profile_blob = ?, updated_at_ms = ?
+             WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(
+            nextRole,
+            nextAccessPolicy,
+            nextStatus,
+            nextExpiresAtMs,
+            nextPausedAtMs,
+            nextProfileBlob,
+            params.nowMs,
+            params.familyId,
+            params.accountBlindId,
+          ),
+      );
+    }
+  } else {
+    if (updateLoginHash) {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE family_accounts
+             SET role = ?, access_policy = ?, access_login_hash = ?,
+                 e2ee_profile_blob = ?, updated_at_ms = ?
+             WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(
+            nextRole,
+            nextAccessPolicy,
+            nextLoginHash,
+            nextProfileBlob,
+            params.nowMs,
+            params.familyId,
+            params.accountBlindId,
+          ),
+      );
+    } else {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE family_accounts
+             SET role = ?, access_policy = ?, e2ee_profile_blob = ?, updated_at_ms = ?
+             WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(
+            nextRole,
+            nextAccessPolicy,
+            nextProfileBlob,
+            params.nowMs,
+            params.familyId,
+            params.accountBlindId,
+          ),
+      );
+    }
+  }
+
+  stmts.push(
+    db
+      .prepare(
+        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+      )
+      .bind(params.familyId),
+  );
+
+  await db.batch(stmts);
+
+  // Revoke active Web sessions/handoffs if paused, expired, or restricted
+  if (nextStatus !== "active" || nextAccessPolicy === "restricted") {
+    await db
+      .prepare(
+        `DELETE FROM web_member_sessions WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .run()
+      .catch(() => {});
+    await db
+      .prepare(
+        `DELETE FROM web_handoff_tokens WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .run()
+      .catch(() => {});
+  }
+
+  if (params.patch.memberEcdhPublicJwk !== undefined) {
+    await setMemberEcdhPublicKey(db, {
+      familyId: params.familyId,
+      accountBlindId: params.accountBlindId,
+      memberEcdhPublicJwk: params.patch.memberEcdhPublicJwk,
+      nowMs: params.nowMs,
+    });
+  }
+
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(params.familyId)
+    .first<{ policy_revision: number }>();
+
+  return { ok: true, policyRevision: revRow?.policy_revision ?? 1 };
+}
+
+export async function removeFamilyMember(
+  db: D1Database,
+  params: {
+    familyId: string;
+    accountBlindId: string;
+    nowMs: number;
+  },
+): Promise<
+  | { ok: true; policyRevision: number; revokedDeviceIds: string[] }
+  | { ok: false; status: 404 | 409; errorCode: string }
+> {
+  const memberRow = await db
+    .prepare(
+      `SELECT account_blind_id, role, access_policy
+       FROM family_accounts
+       WHERE family_id = ? AND account_blind_id = ?`,
+    )
+    .bind(params.familyId, params.accountBlindId)
+    .first<{
+      account_blind_id: string;
+      role: "admin" | "member";
+      access_policy: "authorized" | "restricted";
+    }>();
+
+  if (!memberRow) {
+    return { ok: false, status: 404, errorCode: "member_not_found" };
+  }
+
+  // Last-admin guard
+  if (memberRow.role === "admin" && memberRow.access_policy === "authorized") {
+    const otherAdmins = await countOtherActiveAuthorizedAdmins(
+      db,
+      params.familyId,
+      params.accountBlindId,
+      params.nowMs,
+    );
+    if (otherAdmins < 1) {
+      return {
+        ok: false,
+        status: 409,
+        errorCode: "last_admin_cannot_be_removed",
+      };
+    }
+  }
+
+  // Owner transfer guard
+  try {
+    const fam = await db
+      .prepare(
+        `SELECT owner_account_blind_id FROM families WHERE family_id = ?`,
+      )
+      .bind(params.familyId)
+      .first<{ owner_account_blind_id: string | null }>();
+    if (fam?.owner_account_blind_id === params.accountBlindId) {
+      return {
+        ok: false,
+        status: 409,
+        errorCode: "transfer_owner_before_removal",
+      };
+    }
+  } catch {
+    // Pre-0003 DB
+  }
+
+  // Find devices bound to this member (revoke devices exclusively bound to them; unbind shared PCs)
+  const revokedDeviceIds: string[] = [];
+  try {
+    const boundDevs = await db
+      .prepare(
+        `SELECT DISTINCT device_id FROM (
+           SELECT device_id FROM devices WHERE family_id = ? AND bound_account_blind_id = ?
+           UNION
+           SELECT device_id FROM device_bound_accounts WHERE family_id = ? AND account_blind_id = ?
+         )`,
+      )
+      .bind(
+        params.familyId,
+        params.accountBlindId,
+        params.familyId,
+        params.accountBlindId,
+      )
+      .all<{ device_id: string }>();
+
+    for (const d of boundDevs.results ?? []) {
+      const otherBindings = await db
+        .prepare(
+          `SELECT account_blind_id FROM device_bound_accounts
+           WHERE family_id = ? AND device_id = ? AND account_blind_id != ?
+           LIMIT 1`,
+        )
+        .bind(params.familyId, d.device_id, params.accountBlindId)
+        .first<{ account_blind_id: string }>();
+
+      if (otherBindings) {
+        await unbindDeviceFromAccount(db, {
+          familyId: params.familyId,
+          deviceId: d.device_id,
+          accountBlindId: params.accountBlindId,
+        });
+      } else {
+        await db
+          .prepare(
+            `UPDATE devices SET status = 'revoked' WHERE family_id = ? AND device_id = ?`,
+          )
+          .bind(params.familyId, d.device_id)
+          .run();
+        await db
+          .prepare(
+            `DELETE FROM device_bound_accounts WHERE family_id = ? AND device_id = ?`,
+          )
+          .bind(params.familyId, d.device_id)
+          .run();
+        revokedDeviceIds.push(d.device_id);
+      }
+    }
+  } catch {
+    // Pre-0003 DB
+  }
+
+  // Find chat rooms member belonged to so we bump their key_version (`B-03`)
+  let affectedRooms: string[] = [];
+  try {
+    const roomsRes = await db
+      .prepare(
+        `SELECT room_id FROM chat_room_members WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .all<{ room_id: string }>();
+    affectedRooms = (roomsRes.results ?? []).map((r) => r.room_id);
+  } catch {
+    affectedRooms = [];
+  }
+
+  // Core atomic removal freeing the 6-seat cap
+  const coreStmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `DELETE FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId),
+    db
+      .prepare(
+        `DELETE FROM member_quota_policies WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId),
+    db
+      .prepare(
+        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+      )
+      .bind(params.familyId),
+  ];
+  await db.batch(coreStmts);
+
+  // Withdraw requester's own pending grants
+  try {
+    await db
+      .prepare(
+        `UPDATE quota_override_grants
+         SET status = 'rejected', decided_at_ms = ?, withdrawn_at_ms = ?
+         WHERE family_id = ? AND account_blind_id = ? AND status = 'pending'`,
+      )
+      .bind(params.nowMs, params.nowMs, params.familyId, params.accountBlindId)
+      .run();
+  } catch {
+    await db
+      .prepare(
+        `UPDATE quota_override_grants
+         SET status = 'rejected', decided_at_ms = ?
+         WHERE family_id = ? AND account_blind_id = ? AND status = 'pending'`,
+      )
+      .bind(params.nowMs, params.familyId, params.accountBlindId)
+      .run();
+  }
+
+  // Cleanup 0002 / 0003 member state
+  const cleanupTables: Array<[string, unknown[]]> = [
+    [
+      `DELETE FROM web_member_sessions WHERE family_id = ? AND account_blind_id = ?`,
+      [params.familyId, params.accountBlindId],
+    ],
+    [
+      `DELETE FROM web_handoff_tokens WHERE family_id = ? AND account_blind_id = ?`,
+      [params.familyId, params.accountBlindId],
+    ],
+    [
+      `DELETE FROM pin_lockouts WHERE family_id = ? AND account_blind_id = ?`,
+      [params.familyId, params.accountBlindId],
+    ],
+    [
+      `DELETE FROM family_member_identities WHERE family_id = ? AND account_blind_id = ?`,
+      [params.familyId, params.accountBlindId],
+    ],
+    [
+      `DELETE FROM chat_room_members WHERE family_id = ? AND account_blind_id = ?`,
+      [params.familyId, params.accountBlindId],
+    ],
+    [
+      `DELETE FROM chat_room_key_wraps WHERE family_id = ? AND account_blind_id = ?`,
+      [params.familyId, params.accountBlindId],
+    ],
+    [
+      `DELETE FROM quota_grant_votes
+       WHERE family_id = ? AND voter_account_blind_id = ?
+         AND grant_id IN (
+           SELECT grant_id FROM quota_override_grants
+           WHERE family_id = ? AND status = 'pending'
+         )`,
+      [params.familyId, params.accountBlindId, params.familyId],
+    ],
+  ];
+  for (const [sql, binds] of cleanupTables) {
+    await db
+      .prepare(sql)
+      .bind(...binds)
+      .run()
+      .catch(() => {});
+  }
+
+  for (const roomId of affectedRooms) {
+    await db
+      .prepare(
+        `UPDATE chat_rooms SET key_version = key_version + 1 WHERE family_id = ? AND room_id = ?`,
+      )
+      .bind(params.familyId, roomId)
+      .run()
+      .catch(() => {});
+  }
+
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(params.familyId)
+    .first<{ policy_revision: number }>();
+
+  return {
+    ok: true,
+    policyRevision: revRow?.policy_revision ?? 1,
+    revokedDeviceIds,
+  };
+}
+
+export async function transferFamilyOwner(
+  db: D1Database,
+  params: {
+    familyId: string;
+    targetAccountBlindId: string;
+    nowMs: number;
+  },
+): Promise<
+  | { ok: true; policyRevision: number }
+  | { ok: false; status: 400 | 404; errorCode: string }
+> {
+  let target: {
+    account_blind_id: string;
+    access_policy: "authorized" | "restricted";
+    status?: MemberStatus;
+    expires_at_ms?: number | null;
+  } | null = null;
+  try {
+    target = await db
+      .prepare(
+        `SELECT account_blind_id, access_policy, status, expires_at_ms
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.targetAccountBlindId)
+      .first();
+  } catch {
+    target = await db
+      .prepare(
+        `SELECT account_blind_id, access_policy
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.targetAccountBlindId)
+      .first();
+  }
+
+  if (!target) {
+    return { ok: false, status: 404, errorCode: "member_not_found" };
+  }
+  const isActive =
+    (target.status ?? "active") === "active" &&
+    (target.expires_at_ms == null || target.expires_at_ms > params.nowMs);
+  if (target.access_policy !== "authorized" || !isActive) {
+    return { ok: false, status: 400, errorCode: "target_must_be_active_authorized" };
+  }
+
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `UPDATE family_accounts
+         SET role = 'admin', updated_at_ms = ?
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.nowMs, params.familyId, params.targetAccountBlindId),
+  ];
+
+  try {
+    await db.batch([
+      ...stmts,
+      db
+        .prepare(
+          `UPDATE families
+           SET owner_account_blind_id = ?, policy_revision = policy_revision + 1
+           WHERE family_id = ?`,
+        )
+        .bind(params.targetAccountBlindId, params.familyId),
+    ]);
+  } catch {
+    await db.batch([
+      ...stmts,
+      db
+        .prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        )
+        .bind(params.familyId),
+    ]);
+  }
+
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(params.familyId)
+    .first<{ policy_revision: number }>();
+
+  return { ok: true, policyRevision: revRow?.policy_revision ?? 1 };
+}
+
+export async function revokeWebSessionByToken(
+  db: D1Database,
+  pepper: string,
+  familyId: string,
+  rawSessionToken: string,
+): Promise<boolean> {
+  if (!rawSessionToken.trim()) return false;
+  const sessionHash = await computeWebSessionHashHex(pepper, rawSessionToken);
+  try {
+    const res = await db
+      .prepare(
+        `DELETE FROM web_member_sessions WHERE family_id = ? AND session_hash = ?`,
+      )
+      .bind(familyId, sessionHash)
+      .run();
+    return (res.meta?.changes ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function revokeFamilySessions(
+  db: D1Database,
+  familyId: string,
+  accountBlindId?: string | null,
+): Promise<number> {
+  let total = 0;
+  try {
+    const sessRes = accountBlindId
+      ? await db
+          .prepare(
+            `DELETE FROM web_member_sessions WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(familyId, accountBlindId)
+          .run()
+      : await db
+          .prepare(`DELETE FROM web_member_sessions WHERE family_id = ?`)
+          .bind(familyId)
+          .run();
+    total += sessRes.meta?.changes ?? 0;
+  } catch {
+    // Pre-0002 DB
+  }
+  try {
+    const handoffRes = accountBlindId
+      ? await db
+          .prepare(
+            `DELETE FROM web_handoff_tokens
+             WHERE family_id = ? AND account_blind_id = ? AND consumed_at_ms IS NULL`,
+          )
+          .bind(familyId, accountBlindId)
+          .run()
+      : await db
+          .prepare(
+            `DELETE FROM web_handoff_tokens
+             WHERE family_id = ? AND consumed_at_ms IS NULL`,
+          )
+          .bind(familyId)
+          .run();
+    total += handoffRes.meta?.changes ?? 0;
+  } catch {
+    // Pre-0002 DB
+  }
+  return total;
 }
 
 // ============================================================================
@@ -345,16 +1671,34 @@ export async function queryDashboardSummary(
 ) {
   const todayKey = utcDayKeyFromMs(nowMs);
 
-  const [family, todayRollupsRes, calibrationsRes, pendingGrantsRes] =
-    await Promise.all([
-      db
+  const fetchFamily = async (): Promise<FamilyRow | null> => {
+    try {
+      return await db
+        .prepare(
+          `SELECT family_id, privacy_mode, policy_revision, created_at_ms,
+                  owner_account_blind_id, voting_quorum_mode, voting_ttl_minutes,
+                  price_catalog_version, e2ee_ledger_blob, e2ee_covenant_blob,
+                  e2ee_family_name_blob
+           FROM families
+           WHERE family_id = ?`,
+        )
+        .bind(familyId)
+        .first<FamilyRow>();
+    } catch {
+      return await db
         .prepare(
           `SELECT family_id, privacy_mode, policy_revision, created_at_ms
            FROM families
            WHERE family_id = ?`,
         )
         .bind(familyId)
-        .first<FamilyRow>(),
+        .first<FamilyRow>();
+    }
+  };
+
+  const [family, todayRollupsRes, calibrationsRes, pendingGrantsRes] =
+    await Promise.all([
+      fetchFamily(),
       db
         .prepare(
           `SELECT day_key, account_blind_id, bucket_id, steps_count, total_tokens,
@@ -424,6 +1768,7 @@ export async function queryDashboardSummary(
     bucketId: c.bucket_id,
     medianFullPoolMicroUsd: c.median_full_pool_micro_usd,
     sampleCount: c.sample_count,
+    calibrated: c.sample_count >= 6,
     unattributedDriftStreak: c.unattributed_drift_streak,
     unattributedDriftAlert: c.unattributed_drift_streak >= 2,
     updatedAtMs: c.updated_at_ms,
@@ -436,6 +1781,13 @@ export async function queryDashboardSummary(
           privacyMode: family.privacy_mode,
           policyRevision: family.policy_revision,
           createdAtMs: family.created_at_ms,
+          ownerAccountBlindId: family.owner_account_blind_id ?? null,
+          votingQuorumMode: family.voting_quorum_mode ?? "all",
+          votingTtlMinutes: family.voting_ttl_minutes ?? 30,
+          priceCatalogVersion: family.price_catalog_version ?? 1,
+          hasE2eeLedger: Boolean(family.e2ee_ledger_blob),
+          hasE2eeCovenant: Boolean(family.e2ee_covenant_blob),
+          e2eeFamilyNameBlob: family.e2ee_family_name_blob ?? null,
         }
       : null,
     todayKey,
@@ -449,6 +1801,7 @@ export async function queryDashboardSummary(
     pendingGrants: (pendingGrantsRes.results ?? []).map((g) => ({
       grantId: g.grant_id,
       accountBlindId: g.account_blind_id,
+      requesterAccountBlindId: g.account_blind_id,
       bucketId: g.bucket_id,
       windowResetAtMs: g.window_reset_at_ms,
       extraPpm: g.extra_ppm,
@@ -460,8 +1813,7 @@ export async function queryDashboardSummary(
 }
 
 /**
- * 30-day trends & member rankings — reads 100% from `usage_rollups_daily`
- * via compound PK prefix `(family_id, day_key >= sinceDayKey)`.
+ * 30-day trends & member rankings — reads 100% from `usage_rollups_daily`.
  * NEVER scans `usage_events`!
  */
 export async function queryDashboardTrends30d(
@@ -576,7 +1928,6 @@ export async function queryDashboardTrends30d(
 
 /**
  * Members, devices, 6-choose-N policies, and current-day rollup snapshot.
- * Reads ONLY compact metadata tables + today's PK-prefixed `usage_rollups_daily` slice.
  * NEVER touches `usage_events`!
  */
 export async function queryDashboardMembers(
@@ -586,27 +1937,75 @@ export async function queryDashboardMembers(
 ) {
   const todayKey = utcDayKeyFromMs(nowMs);
 
-  const [accountsRes, devicesRes, policiesRes, todayRollupsRes, identitiesRes] =
-    await Promise.all([
-      db
+  const fetchAccounts = async () => {
+    try {
+      return await db
         .prepare(
-          `SELECT account_blind_id, role, access_policy,
+          `SELECT account_blind_id, role, access_policy, status, expires_at_ms, paused_at_ms,
                   CASE WHEN access_login_hash IS NOT NULL THEN 1 ELSE 0 END AS has_web_login,
                   e2ee_profile_blob, updated_at_ms
            FROM family_accounts
            WHERE family_id = ?
-           ORDER BY role ASC, updated_at_ms ASC`,
+           ORDER BY role ASC, account_blind_id ASC`,
         )
         .bind(familyId)
         .all<{
           account_blind_id: string;
           role: "admin" | "member";
           access_policy: "authorized" | "restricted";
+          status?: MemberStatus;
+          expires_at_ms?: number | null;
+          paused_at_ms?: number | null;
           has_web_login: number;
           e2ee_profile_blob: string | null;
           updated_at_ms: number;
-        }>(),
-      db
+        }>();
+    } catch {
+      return await db
+        .prepare(
+          `SELECT account_blind_id, role, access_policy,
+                  CASE WHEN access_login_hash IS NOT NULL THEN 1 ELSE 0 END AS has_web_login,
+                  e2ee_profile_blob, updated_at_ms
+           FROM family_accounts
+           WHERE family_id = ?
+           ORDER BY role ASC, account_blind_id ASC`,
+        )
+        .bind(familyId)
+        .all<{
+          account_blind_id: string;
+          role: "admin" | "member";
+          access_policy: "authorized" | "restricted";
+          status?: MemberStatus;
+          expires_at_ms?: number | null;
+          paused_at_ms?: number | null;
+          has_web_login: number;
+          e2ee_profile_blob: string | null;
+          updated_at_ms: number;
+        }>();
+    }
+  };
+
+  const fetchDevices = async () => {
+    try {
+      return await db
+        .prepare(
+          `SELECT device_id, e2ee_device_label, status, created_at_ms,
+                  last_flushed_at_ms, bound_account_blind_id
+           FROM devices
+           WHERE family_id = ?
+           ORDER BY created_at_ms DESC`,
+        )
+        .bind(familyId)
+        .all<{
+          device_id: string;
+          e2ee_device_label: string | null;
+          status: "active" | "revoked";
+          created_at_ms: number;
+          last_flushed_at_ms: number;
+          bound_account_blind_id?: string | null;
+        }>();
+    } catch {
+      return await db
         .prepare(
           `SELECT device_id, e2ee_device_label, status, created_at_ms, last_flushed_at_ms
            FROM devices
@@ -620,30 +2019,19 @@ export async function queryDashboardMembers(
           status: "active" | "revoked";
           created_at_ms: number;
           last_flushed_at_ms: number;
-        }>(),
-      db
-        .prepare(
-          `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                  elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-           FROM member_quota_policies
-           WHERE family_id = ?`,
-        )
-        .bind(familyId)
-        .all<MemberPolicyRow>(),
-      db
-        .prepare(
-          `SELECT day_key, account_blind_id, bucket_id, steps_count, total_tokens,
-                  cost_micro_usd, provisional_count, e2ee_model_breakdown, updated_at_ms
-           FROM usage_rollups_daily
-           WHERE family_id = ? AND day_key = ?`,
-        )
-        .bind(familyId, todayKey)
-        .all<DailyRollupRow>(),
-      db
+          bound_account_blind_id?: string | null;
+        }>();
+    }
+  };
+
+  const fetchIdentities = async () => {
+    try {
+      return await db
         .prepare(
           `SELECT account_blind_id,
                   CASE WHEN pin_hash IS NOT NULL THEN 1 ELSE 0 END AS has_pin,
-                  plugin_installed, active_status, updated_at_ms
+                  plugin_installed, last_seen_window_ms, active_status,
+                  member_ecdh_public_jwk, updated_at_ms
            FROM family_member_identities
            WHERE family_id = ?`,
         )
@@ -652,11 +2040,71 @@ export async function queryDashboardMembers(
           account_blind_id: string;
           has_pin: number;
           plugin_installed: number;
+          last_seen_window_ms: number | null;
           active_status: "installed_active" | "installed_idle" | "not_installed";
+          member_ecdh_public_jwk?: string | null;
+          updated_at_ms: number;
+        }>();
+    } catch {
+      return await db
+        .prepare(
+          `SELECT account_blind_id,
+                  CASE WHEN pin_hash IS NOT NULL THEN 1 ELSE 0 END AS has_pin,
+                  plugin_installed, last_seen_window_ms, active_status, updated_at_ms
+           FROM family_member_identities
+           WHERE family_id = ?`,
+        )
+        .bind(familyId)
+        .all<{
+          account_blind_id: string;
+          has_pin: number;
+          plugin_installed: number;
+          last_seen_window_ms: number | null;
+          active_status: "installed_active" | "installed_idle" | "not_installed";
+          member_ecdh_public_jwk?: string | null;
           updated_at_ms: number;
         }>()
-        .catch(() => ({ results: [] })),
-    ]);
+        .catch(() => ({ results: [] }));
+    }
+  };
+
+  const [
+    accountsRes,
+    devicesRes,
+    policiesRes,
+    todayRollupsRes,
+    identitiesRes,
+    deviceBindingsRes,
+  ] = await Promise.all([
+    fetchAccounts(),
+    fetchDevices(),
+    db
+      .prepare(
+        `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+         FROM member_quota_policies
+         WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .all<MemberPolicyRow>(),
+    db
+      .prepare(
+        `SELECT day_key, account_blind_id, bucket_id, steps_count, total_tokens,
+                cost_micro_usd, provisional_count, e2ee_model_breakdown, updated_at_ms
+         FROM usage_rollups_daily
+         WHERE family_id = ? AND day_key = ?`,
+      )
+      .bind(familyId, todayKey)
+      .all<DailyRollupRow>(),
+    fetchIdentities(),
+    db
+      .prepare(
+        `SELECT device_id, account_blind_id FROM device_bound_accounts WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .all<{ device_id: string; account_blind_id: string }>()
+      .catch(() => ({ results: [] })),
+  ]);
 
   const policiesByMember = new Map<
     string,
@@ -705,6 +2153,7 @@ export async function queryDashboardMembers(
       hasPin: boolean;
       pluginInstalled: boolean;
       activeStatus: "installed_active" | "installed_idle" | "not_installed";
+      memberEcdhPublicJwk: string | null;
     }
   >();
   for (const idRow of identitiesRes.results ?? []) {
@@ -712,8 +2161,10 @@ export async function queryDashboardMembers(
     let activeStatus: "installed_active" | "installed_idle" | "not_installed" =
       "not_installed";
     if (installed) {
+      // Fix B-27: use `last_seen_window_ms` (not `updated_at_ms`) so PIN edits don't falsely mark idle seats active!
+      const lastSeen = idRow.last_seen_window_ms ?? idRow.updated_at_ms;
       activeStatus =
-        nowMs - idRow.updated_at_ms <= 24 * 60 * 60_000
+        nowMs - lastSeen <= 24 * 60 * 60_000
           ? "installed_active"
           : "installed_idle";
     }
@@ -721,19 +2172,38 @@ export async function queryDashboardMembers(
       hasPin: idRow.has_pin === 1,
       pluginInstalled: installed,
       activeStatus,
+      memberEcdhPublicJwk: idRow.member_ecdh_public_jwk ?? null,
     });
+  }
+
+  const bindingsByDevice = new Map<string, Set<string>>();
+  for (const b of deviceBindingsRes.results ?? []) {
+    const s = bindingsByDevice.get(b.device_id) ?? new Set<string>();
+    s.add(b.account_blind_id);
+    bindingsByDevice.set(b.device_id, s);
   }
 
   const members = (accountsRes.results ?? []).map((a) => {
     const ident = identityByMember.get(a.account_blind_id);
+    const effectiveStatus: MemberStatus =
+      a.status === "paused"
+        ? "paused"
+        : a.status === "expired" ||
+            (a.expires_at_ms != null && a.expires_at_ms <= nowMs)
+          ? "expired"
+          : "active";
     return {
       accountBlindId: a.account_blind_id,
       role: a.role,
       accessPolicy: a.access_policy,
+      status: effectiveStatus,
+      expiresAtMs: a.expires_at_ms ?? null,
+      pausedAtMs: a.paused_at_ms ?? null,
       hasWebLogin: a.has_web_login === 1,
       hasPin: ident?.hasPin ?? false,
       pluginInstalled: ident?.pluginInstalled ?? false,
       activeStatus: ident?.activeStatus ?? "not_installed",
+      memberEcdhPublicJwk: ident?.memberEcdhPublicJwk ?? null,
       e2eeProfileBlob: a.e2ee_profile_blob,
       updatedAtMs: a.updated_at_ms,
       policies: policiesByMember.get(a.account_blind_id) ?? [],
@@ -745,13 +2215,19 @@ export async function queryDashboardMembers(
     };
   });
 
-  const devices = (devicesRes.results ?? []).map((d) => ({
-    deviceId: d.device_id,
-    e2eeDeviceLabel: d.e2ee_device_label,
-    status: d.status,
-    createdAtMs: d.created_at_ms,
-    lastFlushedAtMs: d.last_flushed_at_ms,
-  }));
+  const devices = (devicesRes.results ?? []).map((d) => {
+    const set = bindingsByDevice.get(d.device_id) ?? new Set<string>();
+    if (d.bound_account_blind_id) set.add(d.bound_account_blind_id);
+    return {
+      deviceId: d.device_id,
+      e2eeDeviceLabel: d.e2ee_device_label,
+      status: d.status,
+      boundAccountBlindId: d.bound_account_blind_id ?? null,
+      boundAccountBlindIds: Array.from(set),
+      createdAtMs: d.created_at_ms,
+      lastFlushedAtMs: d.last_flushed_at_ms,
+    };
+  });
 
   return {
     todayKey,
@@ -761,30 +2237,74 @@ export async function queryDashboardMembers(
 }
 
 /**
- * Paginated `LIMIT 25` event reconciliation query using `idx_events_family_time`.
+ * Paginated `LIMIT 25` event reconciliation query with composite cursor
+ * `(beforeMinuteMs, beforeEventId)` + optional filters (`B-26`).
  */
 export async function queryDashboardEventsPage(
   db: D1Database,
   familyId: string,
   beforeMinuteMs: number | null,
   limit = 25,
+  filters?: {
+    beforeEventId?: string | null;
+    accountBlindId?: string | null;
+    bucketId?: string | null;
+    fromMs?: number | null;
+    toMs?: number | null;
+  },
 ) {
   const safeLimit = Math.min(25, Math.max(1, Math.floor(limit)));
-  const cursorMs =
-    beforeMinuteMs !== null && Number.isSafeInteger(beforeMinuteMs)
-      ? beforeMinuteMs
-      : Number.MAX_SAFE_INTEGER;
+  const whereClauses: string[] = ["family_id = ?"];
+  const bindings: unknown[] = [familyId];
+
+  if (beforeMinuteMs !== null && Number.isSafeInteger(beforeMinuteMs)) {
+    if (filters?.beforeEventId) {
+      whereClauses.push(
+        "(occurred_minute_ms < ? OR (occurred_minute_ms = ? AND event_id < ?))",
+      );
+      bindings.push(beforeMinuteMs, beforeMinuteMs, filters.beforeEventId);
+    } else {
+      whereClauses.push("occurred_minute_ms <= ?");
+      bindings.push(beforeMinuteMs);
+    }
+  }
+  if (filters?.accountBlindId) {
+    whereClauses.push("account_blind_id = ?");
+    bindings.push(filters.accountBlindId);
+  }
+  if (filters?.bucketId) {
+    whereClauses.push("bucket_id = ?");
+    bindings.push(filters.bucketId);
+  }
+  if (
+    filters?.fromMs !== null &&
+    filters?.fromMs !== undefined &&
+    Number.isSafeInteger(filters.fromMs)
+  ) {
+    whereClauses.push("occurred_minute_ms >= ?");
+    bindings.push(filters.fromMs);
+  }
+  if (
+    filters?.toMs !== null &&
+    filters?.toMs !== undefined &&
+    Number.isSafeInteger(filters.toMs)
+  ) {
+    whereClauses.push("occurred_minute_ms <= ?");
+    bindings.push(filters.toMs);
+  }
+
+  bindings.push(safeLimit);
 
   const eventsRes = await db
     .prepare(
       `SELECT device_id, event_id, account_blind_id, bucket_id, occurred_minute_ms,
               window_reset_at_ms, total_tokens, cost_micro_usd, pricing_status, e2ee_detail_blob
        FROM usage_events
-       WHERE family_id = ? AND occurred_minute_ms <= ?
-       ORDER BY occurred_minute_ms DESC
+       WHERE ${whereClauses.join(" AND ")}
+       ORDER BY occurred_minute_ms DESC, event_id DESC
        LIMIT ?`,
     )
-    .bind(familyId, cursorMs, safeLimit)
+    .bind(...bindings)
     .all<{
       device_id: string;
       event_id: string;
@@ -811,19 +2331,19 @@ export async function queryDashboardEventsPage(
     e2eeDetailBlob: e.e2ee_detail_blob,
   }));
 
-  const nextBeforeMinuteMs =
-    events.length === safeLimit
-      ? events[events.length - 1]!.occurredMinuteMs - 1
-      : null;
+  const last = events.length === safeLimit ? events[events.length - 1]! : null;
+  const nextBeforeMinuteMs = last ? last.occurredMinuteMs : null;
+  const nextBeforeEventId = last ? last.eventId : null;
 
   return {
     events,
     nextBeforeMinuteMs,
+    nextBeforeEventId,
   };
 }
 
 // ============================================================================
-// v2.0 Dual-Key Zero-Knowledge Auth, Owner Sealed Models, Majority Voting & Chat
+// Dual-Key Zero-Knowledge Auth, Key Rotation, Member PIN & Lockout
 // ============================================================================
 
 export interface FamilyV2KeysRow {
@@ -847,6 +2367,7 @@ export async function upsertFamilyV2Keys(
     adminPublicKeySpkiB64: string;
     wrappedAdminPrivateKeyBlob: string;
     wrappedFamilyKeyForOwnerBlob: string;
+    ownerEcdhPublicJwk?: string;
     keyVersion: number;
     nowMs: number;
   },
@@ -883,6 +2404,128 @@ export async function upsertFamilyV2Keys(
       params.nowMs,
     )
     .run();
+
+  // Also record into `family_key_versions` ring when 0003 is present
+  await db
+    .prepare(
+      `INSERT OR REPLACE INTO family_key_versions (
+         family_id, key_version, family_key_verifier, owner_key_verifier,
+         owner_ecdh_public_jwk, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      params.familyId,
+      params.keyVersion,
+      memberAuthHash,
+      ownerAuthHash,
+      params.ownerEcdhPublicJwk ?? params.adminPublicKeySpkiB64,
+      params.nowMs,
+    )
+    .run()
+    .catch(() => {});
+}
+
+export async function rotateFamilyV2Keys(
+  db: D1Database,
+  pepper: string,
+  params: {
+    familyId: string;
+    memberAuthProofHex: string;
+    ownerAuthProofHex: string;
+    adminPublicKeySpkiB64: string;
+    wrappedAdminPrivateKeyBlob: string;
+    wrappedFamilyKeyForOwnerBlob: string;
+    ownerEcdhPublicJwk?: string;
+    keyVersion?: number;
+    nowMs: number;
+  },
+): Promise<{ keyVersion: number; revokedSessions: number; policyRevision: number }> {
+  const existing = await getFamilyV2Keys(db, params.familyId);
+  const nextVersion = Math.max(
+    (existing?.key_version ?? 0) + 1,
+    params.keyVersion ?? 1,
+  );
+
+  // Archive existing key version if missing from family_key_versions
+  if (existing) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO family_key_versions (
+           family_id, key_version, family_key_verifier, owner_key_verifier,
+           owner_ecdh_public_jwk, created_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        params.familyId,
+        existing.key_version,
+        existing.member_auth_hash,
+        existing.owner_auth_hash,
+        existing.admin_public_key_spki_b64,
+        existing.updated_at_ms,
+      )
+      .run()
+      .catch(() => {});
+  }
+
+  await upsertFamilyV2Keys(db, pepper, {
+    ...params,
+    keyVersion: nextVersion,
+  });
+
+  // Immediately revoke ALL web member sessions & unconsumed handoff tokens (`B-17`)
+  const revokedSessions = await revokeFamilySessions(db, params.familyId);
+
+  await db
+    .prepare(
+      `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+    )
+    .bind(params.familyId)
+    .run();
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(params.familyId)
+    .first<{ policy_revision: number }>();
+
+  return {
+    keyVersion: nextVersion,
+    revokedSessions,
+    policyRevision: revRow?.policy_revision ?? 1,
+  };
+}
+
+export async function listFamilyKeyVersions(
+  db: D1Database,
+  familyId: string,
+): Promise<
+  Array<{
+    keyVersion: number;
+    ownerEcdhPublicJwk: string;
+    createdAtMs: number;
+  }>
+> {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT key_version, owner_ecdh_public_jwk, created_at_ms
+         FROM family_key_versions
+         WHERE family_id = ?
+         ORDER BY key_version DESC
+         LIMIT 20`,
+      )
+      .bind(familyId)
+      .all<{
+        key_version: number;
+        owner_ecdh_public_jwk: string;
+        created_at_ms: number;
+      }>();
+    return (res.results ?? []).map((r) => ({
+      keyVersion: r.key_version,
+      ownerEcdhPublicJwk: r.owner_ecdh_public_jwk,
+      createdAtMs: r.created_at_ms,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export async function getFamilyV2Keys(
@@ -941,6 +2584,37 @@ export async function markMemberPluginInstalled(
   }
 }
 
+export async function setMemberEcdhPublicKey(
+  db: D1Database,
+  params: {
+    familyId: string;
+    accountBlindId: string;
+    memberEcdhPublicJwk: string | null;
+    nowMs: number;
+  },
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT INTO family_member_identities (
+           family_id, account_blind_id, pin_hash, plugin_installed,
+           last_device_id, last_seen_window_ms, active_status, member_ecdh_public_jwk, updated_at_ms
+         ) VALUES (?, ?, NULL, 0, NULL, NULL, 'not_installed', ?, ?)
+         ON CONFLICT(family_id, account_blind_id) DO UPDATE SET
+           member_ecdh_public_jwk = excluded.member_ecdh_public_jwk`,
+      )
+      .bind(
+        params.familyId,
+        params.accountBlindId,
+        params.memberEcdhPublicJwk,
+        params.nowMs,
+      )
+      .run();
+  } catch {
+    // Pre-0003 DB
+  }
+}
+
 export async function setMemberPinHash(
   db: D1Database,
   pepper: string,
@@ -951,7 +2625,8 @@ export async function setMemberPinHash(
     nowMs: number;
   },
 ): Promise<void> {
-  const pinHash = await computeMemberPinHashHex(
+  // v0.4.0: hash new PINs with PBKDF2-SHA256 (100k iterations, salted) (`B-04`)
+  const pinHash = await hashMemberPinPbkdf2(
     pepper,
     params.familyId,
     params.accountBlindId,
@@ -964,11 +2639,19 @@ export async function setMemberPinHash(
          last_device_id, last_seen_window_ms, active_status, updated_at_ms
        ) VALUES (?, ?, ?, 0, NULL, NULL, 'not_installed', ?)
        ON CONFLICT(family_id, account_blind_id) DO UPDATE SET
-         pin_hash = excluded.pin_hash,
-         updated_at_ms = excluded.updated_at_ms`,
+         pin_hash = excluded.pin_hash`,
     )
     .bind(params.familyId, params.accountBlindId, pinHash, params.nowMs)
     .run();
+
+  // Clear any prior lockout when admin explicitly resets the PIN
+  await db
+    .prepare(
+      `DELETE FROM pin_lockouts WHERE family_id = ? AND account_blind_id = ?`,
+    )
+    .bind(params.familyId, params.accountBlindId)
+    .run()
+    .catch(() => {});
 }
 
 export async function claimWebMemberSessionWithPin(
@@ -988,20 +2671,78 @@ export async function claimWebMemberSessionWithPin(
       accountBlindId: string;
       accessPolicy: "authorized" | "restricted";
     }
-  | { ok: false; status: 401 | 403 | 404; errorCode: string }
+  | {
+      ok: false;
+      status: 401 | 403 | 404 | 429;
+      errorCode: string;
+      retryAfterSec?: number;
+    }
 > {
-  const [accountRow, identRow] = await Promise.all([
-    db
+  // Check PIN brute-force lockout first (`B-04`)
+  let lockoutRow: {
+    failed_attempts: number;
+    locked_until_ms: number | null;
+  } | null = null;
+  let hasLockoutTable = true;
+  try {
+    lockoutRow = await db
       .prepare(
-        `SELECT account_blind_id, access_policy
-         FROM family_accounts
+        `SELECT failed_attempts, locked_until_ms
+         FROM pin_lockouts
          WHERE family_id = ? AND account_blind_id = ?`,
       )
       .bind(params.familyId, params.accountBlindId)
-      .first<{
-        account_blind_id: string;
-        access_policy: "authorized" | "restricted";
-      }>(),
+      .first();
+  } catch {
+    hasLockoutTable = false;
+  }
+
+  if (lockoutRow?.locked_until_ms && lockoutRow.locked_until_ms > params.nowMs) {
+    return {
+      ok: false,
+      status: 429,
+      errorCode: "pin_locked",
+      retryAfterSec: Math.max(
+        1,
+        Math.ceil((lockoutRow.locked_until_ms - params.nowMs) / 1000),
+      ),
+    };
+  }
+
+  const fetchAccount = async () => {
+    try {
+      return await db
+        .prepare(
+          `SELECT account_blind_id, access_policy, status, expires_at_ms
+           FROM family_accounts
+           WHERE family_id = ? AND account_blind_id = ?`,
+        )
+        .bind(params.familyId, params.accountBlindId)
+        .first<{
+          account_blind_id: string;
+          access_policy: "authorized" | "restricted";
+          status?: MemberStatus;
+          expires_at_ms?: number | null;
+        }>();
+    } catch {
+      return await db
+        .prepare(
+          `SELECT account_blind_id, access_policy
+           FROM family_accounts
+           WHERE family_id = ? AND account_blind_id = ?`,
+        )
+        .bind(params.familyId, params.accountBlindId)
+        .first<{
+          account_blind_id: string;
+          access_policy: "authorized" | "restricted";
+          status?: MemberStatus;
+          expires_at_ms?: number | null;
+        }>();
+    }
+  };
+
+  const [accountRow, identRow] = await Promise.all([
+    fetchAccount(),
     db
       .prepare(
         `SELECT pin_hash
@@ -1015,17 +2756,104 @@ export async function claimWebMemberSessionWithPin(
   if (!accountRow) {
     return { ok: false, status: 404, errorCode: "member_not_found" };
   }
+  const isActive =
+    (accountRow.status ?? "active") === "active" &&
+    (accountRow.expires_at_ms == null || accountRow.expires_at_ms > params.nowMs);
+  if (!isActive) {
+    return { ok: false, status: 403, errorCode: "member_inactive" };
+  }
   if (!identRow?.pin_hash) {
     return { ok: false, status: 401, errorCode: "member_pin_not_configured" };
   }
-  const providedHash = await computeMemberPinHashHex(
+
+  const verify = await verifyMemberPinHash(
     pepper,
     params.familyId,
     params.accountBlindId,
     params.memberPin,
+    identRow.pin_hash,
   );
-  if (!timingSafeEqualStrings(providedHash, identRow.pin_hash)) {
+
+  if (!verify.valid) {
+    if (hasLockoutTable) {
+      const priorFailures =
+        lockoutRow &&
+        (lockoutRow.locked_until_ms == null ||
+          lockoutRow.locked_until_ms <= params.nowMs)
+          ? lockoutRow.locked_until_ms != null
+            ? 0
+            : lockoutRow.failed_attempts
+          : 0;
+      const nextFailures = priorFailures + 1;
+      const lockedUntilMs =
+        nextFailures >= PIN_MAX_FAILED_ATTEMPTS
+          ? params.nowMs + PIN_LOCKOUT_MS
+          : null;
+
+      await db
+        .prepare(
+          `INSERT INTO pin_lockouts (
+             family_id, account_blind_id, failed_attempts, locked_until_ms, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, account_blind_id) DO UPDATE SET
+             failed_attempts = excluded.failed_attempts,
+             locked_until_ms = excluded.locked_until_ms,
+             updated_at_ms = excluded.updated_at_ms`,
+        )
+        .bind(
+          params.familyId,
+          params.accountBlindId,
+          nextFailures,
+          lockedUntilMs,
+          params.nowMs,
+        )
+        .run();
+
+      if (lockedUntilMs !== null) {
+        await recordAdminAuditEvent(db, {
+          familyId: params.familyId,
+          actorBlindId: params.accountBlindId,
+          actionEnum: "pin_locked",
+          targetId: params.accountBlindId,
+          occurredAtMs: params.nowMs,
+        });
+        return {
+          ok: false,
+          status: 429,
+          errorCode: "pin_locked",
+          retryAfterSec: Math.ceil(PIN_LOCKOUT_MS / 1000),
+        };
+      }
+    }
     return { ok: false, status: 401, errorCode: "invalid_member_pin" };
+  }
+
+  // Successful login: clear lockout and auto-upgrade legacy HMAC PIN hash to PBKDF2
+  if (hasLockoutTable && lockoutRow) {
+    await db
+      .prepare(
+        `DELETE FROM pin_lockouts WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .run()
+      .catch(() => {});
+  }
+  if (verify.needsUpgrade) {
+    const upgradedHash = await hashMemberPinPbkdf2(
+      pepper,
+      params.familyId,
+      params.accountBlindId,
+      params.memberPin,
+    );
+    await db
+      .prepare(
+        `UPDATE family_member_identities
+         SET pin_hash = ?
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(upgradedHash, params.familyId, params.accountBlindId)
+      .run()
+      .catch(() => {});
   }
 
   const rawBytes = new Uint8Array(32);
@@ -1107,7 +2935,7 @@ export async function redeemWebHandoffToken(
       accountBlindId: string;
       accessPolicy: "authorized" | "restricted";
     }
-  | { ok: false; status: 401 | 409; errorCode: string }
+  | { ok: false; status: 401 | 403 | 409; errorCode: string }
 > {
   const tokenHash = await computeWebHandoffHashHex(pepper, params.handoffToken);
   const row = await db
@@ -1135,6 +2963,39 @@ export async function redeemWebHandoffToken(
     return { ok: false, status: 401, errorCode: "handoff_token_expired" };
   }
 
+  let acct: {
+    access_policy: "authorized" | "restricted";
+    status?: MemberStatus;
+    expires_at_ms?: number | null;
+  } | null = null;
+  try {
+    acct = await db
+      .prepare(
+        `SELECT access_policy, status, expires_at_ms
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, row.account_blind_id)
+      .first();
+  } catch {
+    acct = await db
+      .prepare(
+        `SELECT access_policy
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, row.account_blind_id)
+      .first();
+  }
+
+  const isActive =
+    Boolean(acct) &&
+    (acct!.status ?? "active") === "active" &&
+    (acct!.expires_at_ms == null || acct!.expires_at_ms > params.nowMs);
+  if (!isActive) {
+    return { ok: false, status: 403, errorCode: "member_inactive" };
+  }
+
   const claimRes = await db
     .prepare(
       `UPDATE web_handoff_tokens
@@ -1146,13 +3007,6 @@ export async function redeemWebHandoffToken(
   if ((claimRes.meta?.changes ?? 0) !== 1) {
     return { ok: false, status: 409, errorCode: "handoff_token_consumed" };
   }
-
-  const acct = await db
-    .prepare(
-      `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
-    )
-    .bind(params.familyId, row.account_blind_id)
-    .first<{ access_policy: "authorized" | "restricted" }>();
 
   const rawBytes = new Uint8Array(32);
   crypto.getRandomValues(rawBytes);
@@ -1184,41 +3038,95 @@ export async function redeemWebHandoffToken(
   };
 }
 
+// ============================================================================
+// Multi-Device Owner Sealed-Box Model Usage (`B-27` v2 table + legacy compat)
+// ============================================================================
+
+function computeSealedV2WindowKey(item: OwnerSealedModelItem): number {
+  if (item.scopeType === "window") {
+    const parsed = Number(item.scopeKey);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+  }
+  const parsedDate = Date.parse(`${item.scopeKey}T00:00:00.000Z`);
+  // Negative epoch distinguishes daily scope from window scope in PK `(..., window_reset_at_ms)`
+  return Number.isFinite(parsedDate) ? -Math.max(1, parsedDate) : -1;
+}
+
 export async function upsertOwnerSealedModelBlobs(
   db: D1Database,
   params: {
     familyId: string;
     accountBlindId: string;
+    deviceId?: string;
     items: OwnerSealedModelItem[];
     nowMs: number;
   },
 ): Promise<void> {
   if (params.items.length === 0) return;
+  const devId = (params.deviceId ?? "legacy-device").toLowerCase();
+
+  // Write to multi-device `owner_sealed_model_usage_v2` (0003)
+  let wroteV2 = false;
   try {
-    const stmts = params.items.map((item) =>
+    const v2Stmts = params.items.map((item) =>
       db
         .prepare(
-          `INSERT INTO owner_sealed_model_usage (
-             family_id, scope_type, scope_key, account_blind_id, bucket_id,
-             sealed_model_blob, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(family_id, scope_type, scope_key, account_blind_id, bucket_id) DO UPDATE SET
-             sealed_model_blob = excluded.sealed_model_blob,
+          `INSERT INTO owner_sealed_model_usage_v2 (
+             family_id, account_blind_id, device_id, bucket_id,
+             window_reset_at_ms, sealed_blob, scope_type, scope_key, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, account_blind_id, device_id, bucket_id, window_reset_at_ms) DO UPDATE SET
+             sealed_blob = excluded.sealed_blob,
+             scope_type = excluded.scope_type,
+             scope_key = excluded.scope_key,
              updated_at_ms = excluded.updated_at_ms`,
         )
         .bind(
           params.familyId,
+          params.accountBlindId,
+          devId,
+          item.bucketId,
+          computeSealedV2WindowKey(item),
+          item.sealedModelBlob,
           item.scopeType,
           item.scopeKey,
-          params.accountBlindId,
-          item.bucketId,
-          item.sealedModelBlob,
           params.nowMs,
         ),
     );
-    await db.batch(stmts);
+    await db.batch(v2Stmts);
+    wroteV2 = true;
   } catch {
-    // Gracefully skip if 0002 migration has not been applied yet
+    wroteV2 = false;
+  }
+
+  // Fallback to legacy `owner_sealed_model_usage` on pre-0003 DBs
+  if (!wroteV2) {
+    try {
+      const stmts = params.items.map((item) =>
+        db
+          .prepare(
+            `INSERT INTO owner_sealed_model_usage (
+               family_id, scope_type, scope_key, account_blind_id, bucket_id,
+               sealed_model_blob, updated_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(family_id, scope_type, scope_key, account_blind_id, bucket_id) DO UPDATE SET
+               sealed_model_blob = excluded.sealed_model_blob,
+               updated_at_ms = excluded.updated_at_ms`,
+          )
+          .bind(
+            params.familyId,
+            item.scopeType,
+            item.scopeKey,
+            params.accountBlindId,
+            item.bucketId,
+            item.sealedModelBlob,
+            params.nowMs,
+          ),
+      );
+      await db.batch(stmts);
+    } catch {
+      // Gracefully skip if 0002 migration has not been applied yet
+    }
   }
 }
 
@@ -1227,8 +3135,41 @@ export async function queryOwnerSealedModels(
   familyId: string,
   scopeType?: "window" | "daily",
 ) {
-  const [keysRow, rowsRes] = await Promise.all([
+  const [keysRow, v2RowsRes, legacyRowsRes] = await Promise.all([
     getFamilyV2Keys(db, familyId),
+    (scopeType
+      ? db
+          .prepare(
+            `SELECT account_blind_id, device_id, bucket_id, window_reset_at_ms,
+                    sealed_blob, scope_type, scope_key, updated_at_ms
+             FROM owner_sealed_model_usage_v2
+             WHERE family_id = ? AND scope_type = ?
+             ORDER BY updated_at_ms DESC
+             LIMIT 160`,
+          )
+          .bind(familyId, scopeType)
+      : db
+          .prepare(
+            `SELECT account_blind_id, device_id, bucket_id, window_reset_at_ms,
+                    sealed_blob, scope_type, scope_key, updated_at_ms
+             FROM owner_sealed_model_usage_v2
+             WHERE family_id = ?
+             ORDER BY updated_at_ms DESC
+             LIMIT 160`,
+          )
+          .bind(familyId)
+    )
+      .all<{
+        account_blind_id: string;
+        device_id: string;
+        bucket_id: string;
+        window_reset_at_ms: number;
+        sealed_blob: string;
+        scope_type: "window" | "daily";
+        scope_key: string;
+        updated_at_ms: number;
+      }>()
+      .catch(() => ({ results: [] })),
     (scopeType
       ? db
           .prepare(
@@ -1260,6 +3201,47 @@ export async function queryOwnerSealedModels(
       .catch(() => ({ results: [] })),
   ]);
 
+  const v2Items = (v2RowsRes.results ?? []).map((r) => ({
+    scopeType: r.scope_type,
+    scopeKey:
+      r.scope_key ||
+      (r.scope_type === "window"
+        ? String(r.window_reset_at_ms)
+        : utcDayKeyFromMs(Math.abs(r.window_reset_at_ms))),
+    accountBlindId: r.account_blind_id,
+    deviceId: r.device_id,
+    bucketId: r.bucket_id,
+    sealedModelBlob: r.sealed_blob,
+    updatedAtMs: r.updated_at_ms,
+  }));
+
+  const v2Covered = new Set(
+    v2Items.map(
+      (i) => `${i.scopeType}|${i.scopeKey}|${i.accountBlindId}|${i.bucketId}`,
+    ),
+  );
+
+  const legacyItems = (legacyRowsRes.results ?? [])
+    .filter(
+      (r) =>
+        !v2Covered.has(
+          `${r.scope_type}|${r.scope_key}|${r.account_blind_id}|${r.bucket_id}`,
+        ),
+    )
+    .map((r) => ({
+      scopeType: r.scope_type,
+      scopeKey: r.scope_key,
+      accountBlindId: r.account_blind_id,
+      deviceId: null as string | null,
+      bucketId: r.bucket_id,
+      sealedModelBlob: r.sealed_model_blob,
+      updatedAtMs: r.updated_at_ms,
+    }));
+
+  const items = [...v2Items, ...legacyItems].sort(
+    (a, b) => b.updatedAtMs - a.updatedAtMs,
+  );
+
   return {
     v2KeysConfigured: Boolean(keysRow),
     keyVersion: keysRow?.key_version ?? 0,
@@ -1267,14 +3249,85 @@ export async function queryOwnerSealedModels(
     wrappedAdminPrivateKeyBlob: keysRow?.wrapped_admin_private_key_blob ?? null,
     wrappedFamilyKeyForOwnerBlob:
       keysRow?.wrapped_family_key_for_owner_blob ?? null,
-    items: (rowsRes.results ?? []).map((r) => ({
-      scopeType: r.scope_type,
-      scopeKey: r.scope_key,
-      accountBlindId: r.account_blind_id,
-      bucketId: r.bucket_id,
-      sealedModelBlob: r.sealed_model_blob,
-      updatedAtMs: r.updated_at_ms,
-    })),
+    items,
+  };
+}
+
+// ============================================================================
+// Democratic Majority Voting Engine (`B-23`)
+// ============================================================================
+
+export async function getFamilyVotingSettings(
+  db: D1Database,
+  familyId: string,
+): Promise<{ votingQuorumMode: VotingQuorumMode; votingTtlMinutes: number }> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT voting_quorum_mode, voting_ttl_minutes
+         FROM families WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .first<{
+        voting_quorum_mode: VotingQuorumMode | null;
+        voting_ttl_minutes: number | null;
+      }>();
+    return {
+      votingQuorumMode: row?.voting_quorum_mode ?? "all",
+      votingTtlMinutes: Math.min(
+        1440,
+        Math.max(5, Number(row?.voting_ttl_minutes ?? 30)),
+      ),
+    };
+  } catch {
+    return { votingQuorumMode: "all", votingTtlMinutes: 30 };
+  }
+}
+
+export async function updateFamilyVotingSettings(
+  db: D1Database,
+  familyId: string,
+  settings: {
+    votingQuorumMode?: VotingQuorumMode;
+    votingTtlMinutes?: number;
+  },
+): Promise<{
+  votingQuorumMode: VotingQuorumMode;
+  votingTtlMinutes: number;
+  policyRevision: number;
+}> {
+  const current = await getFamilyVotingSettings(db, familyId);
+  const nextMode = settings.votingQuorumMode ?? current.votingQuorumMode;
+  const nextTtl = settings.votingTtlMinutes ?? current.votingTtlMinutes;
+
+  try {
+    await db
+      .prepare(
+        `UPDATE families
+         SET voting_quorum_mode = ?, voting_ttl_minutes = ?,
+             policy_revision = policy_revision + 1
+         WHERE family_id = ?`,
+      )
+      .bind(nextMode, nextTtl, familyId)
+      .run();
+  } catch {
+    await db
+      .prepare(
+        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .run();
+  }
+
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(familyId)
+    .first<{ policy_revision: number }>();
+
+  return {
+    votingQuorumMode: nextMode,
+    votingTtlMinutes: nextTtl,
+    policyRevision: revRow?.policy_revision ?? 1,
   };
 }
 
@@ -1289,93 +3342,248 @@ export async function createMajorityGrant(
     extraPpm: number;
     e2eeReasonBlob: string | null;
     nowMs: number;
+    onlineAccountBlindIds?: string[];
   },
-): Promise<PendingGrantSummary> {
-  const countRow = await db
-    .prepare(
-      `SELECT COUNT(*) AS cnt
-       FROM family_accounts
-       WHERE family_id = ? AND access_policy = 'authorized'`,
-    )
-    .bind(params.familyId)
-    .first<{ cnt: number }>();
+): Promise<
+  | {
+      ok: true;
+      grant: PendingGrantSummary;
+      autoApproved: boolean;
+      policyRevision: number | null;
+    }
+  | { ok: false; status: 409; errorCode: string }
+> {
+  const normalizedResetMs = normalizeWindowResetAtMs(params.windowResetAtMs);
 
-  const eligibleVoterCount = Math.max(1, Number(countRow?.cnt ?? 1));
+  // Max 1 unexpired pending grant per `(accountBlindId, bucketId, windowResetAtMs)` (`B-23`)
+  const existingPendingRes = await db
+    .prepare(
+      `SELECT g.grant_id, g.window_reset_at_ms, g.created_at_ms
+       FROM quota_override_grants g
+       WHERE g.family_id = ? AND g.account_blind_id = ? AND g.bucket_id = ? AND g.status = 'pending'`,
+    )
+    .bind(params.familyId, params.accountBlindId, params.bucketId)
+    .all<{
+      grant_id: string;
+      window_reset_at_ms: number;
+      created_at_ms: number;
+    }>();
+
+  for (const row of existingPendingRes.results ?? []) {
+    if (isSameQuotaWindow(row.window_reset_at_ms, normalizedResetMs)) {
+      const meta = await db
+        .prepare(
+          `SELECT expires_at_ms FROM quota_grant_meta WHERE family_id = ? AND grant_id = ?`,
+        )
+        .bind(params.familyId, row.grant_id)
+        .first<{ expires_at_ms: number }>()
+        .catch(() => null);
+      const exp = meta?.expires_at_ms ?? row.created_at_ms + GRANT_VOTE_TIMEOUT_MS;
+      if (exp > params.nowMs) {
+        return {
+          ok: false,
+          status: 409,
+          errorCode: "pending_grant_already_exists",
+        };
+      }
+    }
+  }
+
+  const votingCfg = await getFamilyVotingSettings(db, params.familyId);
+  const ttlMs = votingCfg.votingTtlMinutes * 60_000;
+
+  // Compute eligible voter count according to configured quorum mode
+  let activeAuthorizedIds: string[] = [];
+  try {
+    const res = await db
+      .prepare(
+        `SELECT account_blind_id
+         FROM family_accounts
+         WHERE family_id = ?
+           AND access_policy = 'authorized'
+           AND status = 'active'
+           AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
+      )
+      .bind(params.familyId, params.nowMs)
+      .all<{ account_blind_id: string }>();
+    activeAuthorizedIds = (res.results ?? []).map((r) => r.account_blind_id);
+  } catch {
+    const res = await db
+      .prepare(
+        `SELECT account_blind_id
+         FROM family_accounts
+         WHERE family_id = ? AND access_policy = 'authorized'`,
+      )
+      .bind(params.familyId)
+      .all<{ account_blind_id: string }>();
+    activeAuthorizedIds = (res.results ?? []).map((r) => r.account_blind_id);
+  }
+
+  const authorizedSet = new Set(activeAuthorizedIds);
+  let eligibleVoterCount = Math.max(1, authorizedSet.size);
+
+  if (votingCfg.votingQuorumMode === "active_24h") {
+    try {
+      const seenRes = await db
+        .prepare(
+          `SELECT account_blind_id
+           FROM family_member_identities
+           WHERE family_id = ? AND last_seen_window_ms >= ?`,
+        )
+        .bind(params.familyId, params.nowMs - 86_400_000)
+        .all<{ account_blind_id: string }>();
+      const active24hSet = new Set<string>([params.accountBlindId]);
+      for (const r of seenRes.results ?? []) {
+        if (authorizedSet.has(r.account_blind_id)) {
+          active24hSet.add(r.account_blind_id);
+        }
+      }
+      eligibleVoterCount = Math.max(1, active24hSet.size);
+    } catch {
+      eligibleVoterCount = Math.max(1, authorizedSet.size);
+    }
+  } else if (votingCfg.votingQuorumMode === "online") {
+    const onlineSet = new Set<string>([params.accountBlindId]);
+    for (const id of params.onlineAccountBlindIds ?? []) {
+      if (authorizedSet.has(id)) {
+        onlineSet.add(id);
+      }
+    }
+    eligibleVoterCount = Math.max(1, onlineSet.size);
+  }
+
   const requiredApprovals = Math.floor(eligibleVoterCount / 2) + 1;
-  const timeoutCap = params.nowMs + GRANT_VOTE_TIMEOUT_MS;
+  const timeoutCap = params.nowMs + ttlMs;
   const expiresAtMs =
-    params.windowResetAtMs > params.nowMs
-      ? Math.min(params.windowResetAtMs, timeoutCap)
+    normalizedResetMs > params.nowMs
+      ? Math.min(normalizedResetMs, timeoutCap)
       : timeoutCap;
+
+  // B-23: 1-eligible-voter family immediately creates an `approved` grant!
+  const autoApproved = eligibleVoterCount <= 1;
+  const initialStatus: "pending" | "approved" = autoApproved
+    ? "approved"
+    : "pending";
+  const initialDecidedAt = autoApproved ? params.nowMs : null;
+
+  const insertStmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT INTO quota_override_grants (
+           grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+           extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        params.grantId,
+        params.familyId,
+        params.accountBlindId,
+        params.bucketId,
+        normalizedResetMs,
+        params.extraPpm,
+        initialStatus,
+        params.e2eeReasonBlob,
+        params.nowMs,
+        initialDecidedAt,
+      ),
+  ];
+
+  if (autoApproved) {
+    insertStmts.push(
+      db
+        .prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        )
+        .bind(params.familyId),
+    );
+  }
+
+  await db.batch(insertStmts);
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO quota_grant_meta (
+           grant_id, family_id, eligible_voter_count, required_approvals,
+           expires_at_ms, approve_count, reject_count, quorum_mode, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)`,
+      )
+      .bind(
+        params.grantId,
+        params.familyId,
+        eligibleVoterCount,
+        requiredApprovals,
+        expiresAtMs,
+        votingCfg.votingQuorumMode,
+        params.nowMs,
+      )
+      .run();
+  } catch {
+    await db
+      .prepare(
+        `INSERT INTO quota_grant_meta (
+           grant_id, family_id, eligible_voter_count, required_approvals,
+           expires_at_ms, approve_count, reject_count, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, 1, 0, ?)`,
+      )
+      .bind(
+        params.grantId,
+        params.familyId,
+        eligibleVoterCount,
+        requiredApprovals,
+        expiresAtMs,
+        params.nowMs,
+      )
+      .run()
+      .catch(() => {});
+  }
 
   await db
     .prepare(
-      `INSERT INTO quota_override_grants (
-         grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
-         extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)`,
+      `INSERT OR IGNORE INTO quota_grant_votes (
+         grant_id, family_id, voter_account_blind_id, vote, voted_at_ms
+       ) VALUES (?, ?, ?, 'approve', ?)`,
     )
     .bind(
       params.grantId,
       params.familyId,
       params.accountBlindId,
-      params.bucketId,
-      params.windowResetAtMs,
-      params.extraPpm,
-      params.e2eeReasonBlob,
       params.nowMs,
     )
-    .run();
+    .run()
+    .catch(() => {});
 
-  try {
-    await db.batch([
-      db
-        .prepare(
-          `INSERT INTO quota_grant_meta (
-             grant_id, family_id, eligible_voter_count, required_approvals,
-             expires_at_ms, approve_count, reject_count, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, 1, 0, ?)`,
-        )
-        .bind(
-          params.grantId,
-          params.familyId,
-          eligibleVoterCount,
-          requiredApprovals,
-          expiresAtMs,
-          params.nowMs,
-        ),
-      db
-        .prepare(
-          `INSERT OR IGNORE INTO quota_grant_votes (
-             grant_id, family_id, voter_account_blind_id, vote, voted_at_ms
-           ) VALUES (?, ?, ?, 'approve', ?)`,
-        )
-        .bind(
-          params.grantId,
-          params.familyId,
-          params.accountBlindId,
-          params.nowMs,
-        ),
-    ]);
-  } catch {
-    // Compatible with pre-0002 DB
+  let policyRevision: number | null = null;
+  if (autoApproved) {
+    const revRow = await db
+      .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+      .bind(params.familyId)
+      .first<{ policy_revision: number }>();
+    policyRevision = revRow?.policy_revision ?? 1;
   }
 
   return {
-    grantId: params.grantId,
-    accountBlindId: params.accountBlindId,
-    bucketId: params.bucketId,
-    windowResetAtMs: params.windowResetAtMs,
-    extraPpm: params.extraPpm,
-    status: "pending",
-    e2eeReasonBlob: params.e2eeReasonBlob,
-    approveCount: 1,
-    rejectCount: 0,
-    requiredApprovals,
-    eligibleVoterCount,
-    myVote: "approve",
-    expiresAtMs,
-    createdAtMs: params.nowMs,
+    ok: true,
+    autoApproved,
+    policyRevision,
+    grant: {
+      grantId: params.grantId,
+      accountBlindId: params.accountBlindId,
+      requesterAccountBlindId: params.accountBlindId,
+      bucketId: params.bucketId,
+      windowResetAtMs: normalizedResetMs,
+      extraPpm: params.extraPpm,
+      status: initialStatus,
+      e2eeReasonBlob: params.e2eeReasonBlob,
+      approveCount: 1,
+      rejectCount: 0,
+      requiredApprovals,
+      eligibleVoterCount,
+      myVote: "approve",
+      expiresAtMs,
+      quorumMode: votingCfg.votingQuorumMode,
+      createdAtMs: params.nowMs,
+    },
   };
 }
 
@@ -1388,50 +3596,103 @@ export async function listGrantsWithVotes(
     nowMs: number;
   },
 ): Promise<PendingGrantSummary[]> {
-  const grantsRes = await (params.pendingOnly
-    ? db
-        .prepare(
-          `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
-                  extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-           FROM quota_override_grants
-           WHERE family_id = ? AND status = 'pending'
-           ORDER BY created_at_ms DESC
-           LIMIT 30`,
-        )
-        .bind(params.familyId)
-    : db
-        .prepare(
-          `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
-                  extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-           FROM quota_override_grants
-           WHERE family_id = ?
-           ORDER BY created_at_ms DESC
-           LIMIT 50`,
-        )
-        .bind(params.familyId)
-  ).all<QuotaOverrideGrantRow>();
+  const fetchGrants = async () => {
+    try {
+      return await (params.pendingOnly
+        ? db
+            .prepare(
+              `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+                      extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms, withdrawn_at_ms
+               FROM quota_override_grants
+               WHERE family_id = ? AND status = 'pending'
+               ORDER BY created_at_ms DESC
+               LIMIT 30`,
+            )
+            .bind(params.familyId)
+        : db
+            .prepare(
+              `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+                      extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms, withdrawn_at_ms
+               FROM quota_override_grants
+               WHERE family_id = ?
+               ORDER BY created_at_ms DESC
+               LIMIT 50`,
+            )
+            .bind(params.familyId)
+      ).all<QuotaOverrideGrantRow>();
+    } catch {
+      return await (params.pendingOnly
+        ? db
+            .prepare(
+              `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+                      extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
+               FROM quota_override_grants
+               WHERE family_id = ? AND status = 'pending'
+               ORDER BY created_at_ms DESC
+               LIMIT 30`,
+            )
+            .bind(params.familyId)
+        : db
+            .prepare(
+              `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+                      extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
+               FROM quota_override_grants
+               WHERE family_id = ?
+               ORDER BY created_at_ms DESC
+               LIMIT 50`,
+            )
+            .bind(params.familyId)
+      ).all<QuotaOverrideGrantRow>();
+    }
+  };
 
+  const grantsRes = await fetchGrants();
   const grants = grantsRes.results ?? [];
   if (grants.length === 0) return [];
 
+  const fetchMeta = async () => {
+    try {
+      return await db
+        .prepare(
+          `SELECT grant_id, eligible_voter_count, required_approvals, expires_at_ms,
+                  approve_count, reject_count, quorum_mode
+           FROM quota_grant_meta
+           WHERE family_id = ?`,
+        )
+        .bind(params.familyId)
+        .all<{
+          grant_id: string;
+          eligible_voter_count: number;
+          required_approvals: number;
+          expires_at_ms: number;
+          approve_count: number;
+          reject_count: number;
+          quorum_mode?: VotingQuorumMode;
+        }>();
+    } catch {
+      return await db
+        .prepare(
+          `SELECT grant_id, eligible_voter_count, required_approvals, expires_at_ms,
+                  approve_count, reject_count
+           FROM quota_grant_meta
+           WHERE family_id = ?`,
+        )
+        .bind(params.familyId)
+        .all<{
+          grant_id: string;
+          eligible_voter_count: number;
+          required_approvals: number;
+          expires_at_ms: number;
+          approve_count: number;
+          reject_count: number;
+          quorum_mode?: VotingQuorumMode;
+        }>()
+        .catch(() => ({ results: [] }));
+    }
+  };
+
   const [metaRes, myVotesRes] = await Promise.all([
-    db
-      .prepare(
-        `SELECT grant_id, eligible_voter_count, required_approvals, expires_at_ms,
-                approve_count, reject_count
-         FROM quota_grant_meta
-         WHERE family_id = ?`,
-      )
-      .bind(params.familyId)
-      .all<{
-        grant_id: string;
-        eligible_voter_count: number;
-        required_approvals: number;
-        expires_at_ms: number;
-        approve_count: number;
-        reject_count: number;
-      }>()
-      .catch(() => ({ results: [] })),
+    fetchMeta(),
     params.viewerAccountBlindId
       ? db
           .prepare(
@@ -1455,16 +3716,24 @@ export async function listGrantsWithVotes(
   const out: PendingGrantSummary[] = [];
   for (const g of grants) {
     const meta = metaMap.get(g.grant_id);
-    const expiresAtMs = meta?.expires_at_ms ?? g.created_at_ms + GRANT_VOTE_TIMEOUT_MS;
+    const expiresAtMs =
+      meta?.expires_at_ms ?? g.created_at_ms + GRANT_VOTE_TIMEOUT_MS;
     const expired = g.status === "pending" && params.nowMs > expiresAtMs;
     if (params.pendingOnly && expired) continue;
+    const effectiveStatus: PendingGrantSummary["status"] =
+      g.withdrawn_at_ms != null
+        ? "withdrawn"
+        : expired
+          ? "expired"
+          : g.status;
     out.push({
       grantId: g.grant_id,
       accountBlindId: g.account_blind_id,
+      requesterAccountBlindId: g.account_blind_id,
       bucketId: g.bucket_id,
       windowResetAtMs: g.window_reset_at_ms,
       extraPpm: g.extra_ppm,
-      status: expired ? "expired" : g.status,
+      status: effectiveStatus,
       e2eeReasonBlob: g.e2ee_reason_blob,
       approveCount: meta?.approve_count ?? (g.status === "approved" ? 1 : 0),
       rejectCount: meta?.reject_count ?? (g.status === "rejected" ? 1 : 0),
@@ -1472,6 +3741,7 @@ export async function listGrantsWithVotes(
       eligibleVoterCount: meta?.eligible_voter_count ?? 1,
       myVote: myVoteMap.get(g.grant_id) ?? null,
       expiresAtMs,
+      quorumMode: meta?.quorum_mode ?? "all",
       createdAtMs: g.created_at_ms,
     });
   }
@@ -1496,16 +3766,36 @@ export async function castMajorityGrantVote(
     }
   | { ok: false; status: 403 | 404 | 409; errorCode: string }
 > {
-  const voterRow = await db
-    .prepare(
-      `SELECT access_policy
-       FROM family_accounts
-       WHERE family_id = ? AND account_blind_id = ?`,
-    )
-    .bind(params.familyId, params.voterAccountBlindId)
-    .first<{ access_policy: "authorized" | "restricted" }>();
+  let voterRow: {
+    access_policy: "authorized" | "restricted";
+    status?: MemberStatus;
+    expires_at_ms?: number | null;
+  } | null = null;
+  try {
+    voterRow = await db
+      .prepare(
+        `SELECT access_policy, status, expires_at_ms
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.voterAccountBlindId)
+      .first();
+  } catch {
+    voterRow = await db
+      .prepare(
+        `SELECT access_policy
+         FROM family_accounts
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.voterAccountBlindId)
+      .first();
+  }
 
-  if (!voterRow || voterRow.access_policy !== "authorized") {
+  const isActive =
+    Boolean(voterRow) &&
+    (voterRow!.status ?? "active") === "active" &&
+    (voterRow!.expires_at_ms == null || voterRow!.expires_at_ms > params.nowMs);
+  if (!voterRow || voterRow.access_policy !== "authorized" || !isActive) {
     return { ok: false, status: 403, errorCode: "account_not_authorized" };
   }
 
@@ -1526,18 +3816,31 @@ export async function castMajorityGrantVote(
     return { ok: false, status: 409, errorCode: "grant_already_decided" };
   }
 
-  let metaRow = await db
-    .prepare(
-      `SELECT eligible_voter_count, required_approvals, expires_at_ms
-       FROM quota_grant_meta
-       WHERE family_id = ? AND grant_id = ?`,
-    )
-    .bind(params.familyId, params.grantId)
-    .first<{
-      eligible_voter_count: number;
-      required_approvals: number;
-      expires_at_ms: number;
-    }>();
+  let metaRow: {
+    eligible_voter_count: number;
+    required_approvals: number;
+    expires_at_ms: number;
+    quorum_mode?: VotingQuorumMode;
+  } | null = null;
+  try {
+    metaRow = await db
+      .prepare(
+        `SELECT eligible_voter_count, required_approvals, expires_at_ms, quorum_mode
+         FROM quota_grant_meta
+         WHERE family_id = ? AND grant_id = ?`,
+      )
+      .bind(params.familyId, params.grantId)
+      .first();
+  } catch {
+    metaRow = await db
+      .prepare(
+        `SELECT eligible_voter_count, required_approvals, expires_at_ms
+         FROM quota_grant_meta
+         WHERE family_id = ? AND grant_id = ?`,
+      )
+      .bind(params.familyId, params.grantId)
+      .first();
+  }
 
   if (!metaRow) {
     const cntRow = await db
@@ -1551,6 +3854,7 @@ export async function castMajorityGrantVote(
       eligible_voter_count: eligible,
       required_approvals: Math.floor(eligible / 2) + 1,
       expires_at_ms: grantRow.created_at_ms + GRANT_VOTE_TIMEOUT_MS,
+      quorum_mode: "all",
     };
     await db
       .prepare(
@@ -1573,7 +3877,9 @@ export async function castMajorityGrantVote(
   if (params.nowMs > metaRow.expires_at_ms) {
     await db
       .prepare(
-        `UPDATE quota_override_grants SET status = 'rejected', decided_at_ms = ? WHERE family_id = ? AND grant_id = ?`,
+        `UPDATE quota_override_grants
+         SET status = 'rejected', decided_at_ms = ?
+         WHERE family_id = ? AND grant_id = ? AND status = 'pending'`,
       )
       .bind(params.nowMs, params.familyId, params.grantId)
       .run();
@@ -1642,8 +3948,56 @@ export async function castMajorityGrantVote(
     newlyDecided = "rejected";
   }
 
-  const stmts: D1PreparedStatement[] = [
-    db
+  // Optimistic lock (`WHERE status = 'pending'` + `meta.changes === 1`) (`B-23`)
+  if (newlyDecided !== null) {
+    const lockRes = await db
+      .prepare(
+        `UPDATE quota_override_grants
+         SET status = ?, decided_at_ms = ?
+         WHERE family_id = ? AND grant_id = ? AND status = 'pending'`,
+      )
+      .bind(newlyDecided, params.nowMs, params.familyId, params.grantId)
+      .run();
+
+    if ((lockRes.meta?.changes ?? 0) !== 1) {
+      return { ok: false, status: 409, errorCode: "grant_already_decided" };
+    }
+
+    const followUp: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `UPDATE quota_grant_meta
+           SET approve_count = ?, reject_count = ?, updated_at_ms = ?
+           WHERE family_id = ? AND grant_id = ?`,
+        )
+        .bind(
+          approveCount,
+          rejectCount,
+          params.nowMs,
+          params.familyId,
+          params.grantId,
+        ),
+    ];
+    if (newlyDecided === "approved") {
+      followUp.push(
+        db
+          .prepare(
+            `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+          )
+          .bind(params.familyId),
+      );
+    }
+    await db.batch(followUp);
+
+    if (newlyDecided === "approved") {
+      const revRow = await db
+        .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+        .bind(params.familyId)
+        .first<{ policy_revision: number }>();
+      policyRevision = revRow?.policy_revision ?? 1;
+    }
+  } else {
+    await db
       .prepare(
         `UPDATE quota_grant_meta
          SET approve_count = ?, reject_count = ?, updated_at_ms = ?
@@ -1655,37 +4009,8 @@ export async function castMajorityGrantVote(
         params.nowMs,
         params.familyId,
         params.grantId,
-      ),
-  ];
-
-  if (newlyDecided !== null) {
-    stmts.push(
-      db
-        .prepare(
-          `UPDATE quota_override_grants
-           SET status = ?, decided_at_ms = ?
-           WHERE family_id = ? AND grant_id = ?`,
-        )
-        .bind(newlyDecided, params.nowMs, params.familyId, params.grantId),
-    );
-    if (newlyDecided === "approved") {
-      stmts.push(
-        db
-          .prepare(
-            `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-          )
-          .bind(params.familyId),
-      );
-    }
-  }
-  await db.batch(stmts);
-
-  if (newlyDecided === "approved") {
-    const revRow = await db
-      .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
-      .bind(params.familyId)
-      .first<{ policy_revision: number }>();
-    policyRevision = revRow?.policy_revision ?? 1;
+      )
+      .run();
   }
 
   return {
@@ -1695,6 +4020,7 @@ export async function castMajorityGrantVote(
     grant: {
       grantId: grantRow.grant_id,
       accountBlindId: grantRow.account_blind_id,
+      requesterAccountBlindId: grantRow.account_blind_id,
       bucketId: grantRow.bucket_id,
       windowResetAtMs: grantRow.window_reset_at_ms,
       extraPpm: grantRow.extra_ppm,
@@ -1706,9 +4032,240 @@ export async function castMajorityGrantVote(
       eligibleVoterCount,
       myVote: params.vote,
       expiresAtMs: metaRow.expires_at_ms,
+      quorumMode: metaRow.quorum_mode ?? "all",
       createdAtMs: grantRow.created_at_ms,
     },
   };
+}
+
+export async function withdrawMajorityGrant(
+  db: D1Database,
+  params: {
+    familyId: string;
+    grantId: string;
+    allowedAccountBlindIds: string[];
+    isAdmin: boolean;
+    nowMs: number;
+  },
+): Promise<
+  | { ok: true; grant: PendingGrantSummary }
+  | { ok: false; status: 403 | 404 | 409; errorCode: string }
+> {
+  const grantId = params.grantId.trim().toLowerCase();
+  const grantRow = await db
+    .prepare(
+      `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+              extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
+       FROM quota_override_grants
+       WHERE family_id = ? AND grant_id = ?`,
+    )
+    .bind(params.familyId, grantId)
+    .first<QuotaOverrideGrantRow>();
+
+  if (!grantRow) {
+    return { ok: false, status: 404, errorCode: "grant_not_found" };
+  }
+  if (
+    !params.isAdmin &&
+    !params.allowedAccountBlindIds.includes(grantRow.account_blind_id)
+  ) {
+    return { ok: false, status: 403, errorCode: "grant_withdraw_forbidden" };
+  }
+  if (grantRow.status !== "pending") {
+    return { ok: false, status: 409, errorCode: "grant_already_decided" };
+  }
+
+  let changes = 0;
+  try {
+    const res = await db
+      .prepare(
+        `UPDATE quota_override_grants
+         SET status = 'rejected', decided_at_ms = ?, withdrawn_at_ms = ?
+         WHERE family_id = ? AND grant_id = ? AND status = 'pending'`,
+      )
+      .bind(params.nowMs, params.nowMs, params.familyId, grantId)
+      .run();
+    changes = res.meta?.changes ?? 0;
+  } catch {
+    const res = await db
+      .prepare(
+        `UPDATE quota_override_grants
+         SET status = 'rejected', decided_at_ms = ?
+         WHERE family_id = ? AND grant_id = ? AND status = 'pending'`,
+      )
+      .bind(params.nowMs, params.familyId, grantId)
+      .run();
+    changes = res.meta?.changes ?? 0;
+  }
+
+  if (changes !== 1) {
+    return { ok: false, status: 409, errorCode: "grant_already_decided" };
+  }
+
+  const meta = await db
+    .prepare(
+      `SELECT eligible_voter_count, required_approvals, expires_at_ms, approve_count, reject_count
+       FROM quota_grant_meta WHERE family_id = ? AND grant_id = ?`,
+    )
+    .bind(params.familyId, grantId)
+    .first<{
+      eligible_voter_count: number;
+      required_approvals: number;
+      expires_at_ms: number;
+      approve_count: number;
+      reject_count: number;
+    }>()
+    .catch(() => null);
+
+  return {
+    ok: true,
+    grant: {
+      grantId: grantRow.grant_id,
+      accountBlindId: grantRow.account_blind_id,
+      requesterAccountBlindId: grantRow.account_blind_id,
+      bucketId: grantRow.bucket_id,
+      windowResetAtMs: grantRow.window_reset_at_ms,
+      extraPpm: grantRow.extra_ppm,
+      status: "withdrawn",
+      e2eeReasonBlob: grantRow.e2ee_reason_blob,
+      approveCount: meta?.approve_count ?? 1,
+      rejectCount: meta?.reject_count ?? 0,
+      requiredApprovals: meta?.required_approvals ?? 1,
+      eligibleVoterCount: meta?.eligible_voter_count ?? 1,
+      expiresAtMs: meta?.expires_at_ms ?? grantRow.created_at_ms + GRANT_VOTE_TIMEOUT_MS,
+      createdAtMs: grantRow.created_at_ms,
+    },
+  };
+}
+
+export async function adminDecideGrant(
+  db: D1Database,
+  params: {
+    familyId: string;
+    grantId: string;
+    decision: "approved" | "rejected";
+    nowMs: number;
+  },
+): Promise<
+  | {
+      ok: true;
+      grant: PendingGrantSummary;
+      policyRevision: number;
+    }
+  | { ok: false; status: 404 | 409; errorCode: string }
+> {
+  const grantId = params.grantId.trim().toLowerCase();
+  const grantRow = await db
+    .prepare(
+      `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
+              extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
+       FROM quota_override_grants
+       WHERE family_id = ? AND grant_id = ?`,
+    )
+    .bind(params.familyId, grantId)
+    .first<QuotaOverrideGrantRow>();
+
+  if (!grantRow) {
+    return { ok: false, status: 404, errorCode: "grant_not_found" };
+  }
+  if (grantRow.status !== "pending") {
+    return { ok: false, status: 409, errorCode: "grant_already_decided" };
+  }
+
+  // Optimistic terminal-state guard (`WHERE status = 'pending'`) (`B-23`)
+  const updateRes = await db
+    .prepare(
+      `UPDATE quota_override_grants
+       SET status = ?, decided_at_ms = ?
+       WHERE family_id = ? AND grant_id = ? AND status = 'pending'`,
+    )
+    .bind(params.decision, params.nowMs, params.familyId, grantId)
+    .run();
+
+  if ((updateRes.meta?.changes ?? 0) !== 1) {
+    return { ok: false, status: 409, errorCode: "grant_already_decided" };
+  }
+
+  await db
+    .prepare(
+      `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+    )
+    .bind(params.familyId)
+    .run();
+
+  await db
+    .prepare(
+      `UPDATE quota_grant_meta SET updated_at_ms = ? WHERE family_id = ? AND grant_id = ?`,
+    )
+    .bind(params.nowMs, params.familyId, grantId)
+    .run()
+    .catch(() => {});
+
+  const [revRow, meta] = await Promise.all([
+    db
+      .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+      .bind(params.familyId)
+      .first<{ policy_revision: number }>(),
+    db
+      .prepare(
+        `SELECT eligible_voter_count, required_approvals, expires_at_ms, approve_count, reject_count
+         FROM quota_grant_meta WHERE family_id = ? AND grant_id = ?`,
+      )
+      .bind(params.familyId, grantId)
+      .first<{
+        eligible_voter_count: number;
+        required_approvals: number;
+        expires_at_ms: number;
+        approve_count: number;
+        reject_count: number;
+      }>()
+      .catch(() => null),
+  ]);
+
+  return {
+    ok: true,
+    policyRevision: revRow?.policy_revision ?? 1,
+    grant: {
+      grantId: grantRow.grant_id,
+      accountBlindId: grantRow.account_blind_id,
+      requesterAccountBlindId: grantRow.account_blind_id,
+      bucketId: grantRow.bucket_id,
+      windowResetAtMs: grantRow.window_reset_at_ms,
+      extraPpm: grantRow.extra_ppm,
+      status: params.decision,
+      e2eeReasonBlob: grantRow.e2ee_reason_blob,
+      approveCount: meta?.approve_count ?? (params.decision === "approved" ? 1 : 0),
+      rejectCount: meta?.reject_count ?? (params.decision === "rejected" ? 1 : 0),
+      requiredApprovals: meta?.required_approvals ?? 1,
+      eligibleVoterCount: meta?.eligible_voter_count ?? 1,
+      expiresAtMs: meta?.expires_at_ms ?? grantRow.created_at_ms + GRANT_VOTE_TIMEOUT_MS,
+      createdAtMs: grantRow.created_at_ms,
+    },
+  };
+}
+
+// ============================================================================
+// Standalone <=6-Member E2EE Group Chat with Authorization & Key Wraps (`B-02`, `B-03`)
+// ============================================================================
+
+export async function listChatRoomMemberIds(
+  db: D1Database,
+  familyId: string,
+  roomId: string,
+): Promise<string[]> {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT account_blind_id
+         FROM chat_room_members
+         WHERE family_id = ? AND room_id = ?`,
+      )
+      .bind(familyId, roomId)
+      .all<{ account_blind_id: string }>();
+    return (res.results ?? []).map((r) => r.account_blind_id);
+  } catch {
+    return [];
+  }
 }
 
 export async function listChatRoomsForAccount(
@@ -1719,49 +4276,73 @@ export async function listChatRoomsForAccount(
     isAdmin: boolean;
   },
 ) {
-  const [roomsRes, membershipsRes, familyMembersRes] = await Promise.all([
-    db
-      .prepare(
-        `SELECT room_id, e2ee_room_name_blob, creator_account_blind_id,
-                key_version, is_default_family_room, created_at_ms
-         FROM chat_rooms
-         WHERE family_id = ?
-         ORDER BY is_default_family_room DESC, created_at_ms DESC
-         LIMIT 32`,
-      )
-      .bind(params.familyId)
-      .all<{
-        room_id: string;
-        e2ee_room_name_blob: string;
-        creator_account_blind_id: string;
-        key_version: number;
-        is_default_family_room: number;
-        created_at_ms: number;
-      }>()
-      .catch(() => ({ results: [] })),
-    db
-      .prepare(
-        `SELECT room_id, account_blind_id
-         FROM chat_room_members
-         WHERE family_id = ?`,
-      )
-      .bind(params.familyId)
-      .all<{ room_id: string; account_blind_id: string }>()
-      .catch(() => ({ results: [] })),
-    db
-      .prepare(
-        `SELECT account_blind_id, access_policy, e2ee_profile_blob
-         FROM family_accounts
-         WHERE family_id = ?
-         ORDER BY role ASC, updated_at_ms ASC`,
-      )
-      .bind(params.familyId)
-      .all<{
-        account_blind_id: string;
-        access_policy: "authorized" | "restricted";
-        e2ee_profile_blob: string | null;
-      }>(),
-  ]);
+  const [roomsRes, membershipsRes, familyMembersRes, wrapsRes, ecdhRes] =
+    await Promise.all([
+      db
+        .prepare(
+          `SELECT room_id, e2ee_room_name_blob, creator_account_blind_id,
+                  key_version, is_default_family_room, created_at_ms
+           FROM chat_rooms
+           WHERE family_id = ?
+           ORDER BY is_default_family_room DESC, created_at_ms DESC
+           LIMIT 32`,
+        )
+        .bind(params.familyId)
+        .all<{
+          room_id: string;
+          e2ee_room_name_blob: string;
+          creator_account_blind_id: string;
+          key_version: number;
+          is_default_family_room: number;
+          created_at_ms: number;
+        }>()
+        .catch(() => ({ results: [] })),
+      db
+        .prepare(
+          `SELECT room_id, account_blind_id
+           FROM chat_room_members
+           WHERE family_id = ?`,
+        )
+        .bind(params.familyId)
+        .all<{ room_id: string; account_blind_id: string }>()
+        .catch(() => ({ results: [] })),
+      db
+        .prepare(
+          `SELECT account_blind_id, access_policy, e2ee_profile_blob
+           FROM family_accounts
+           WHERE family_id = ?
+           ORDER BY role ASC, account_blind_id ASC`,
+        )
+        .bind(params.familyId)
+        .all<{
+          account_blind_id: string;
+          access_policy: "authorized" | "restricted";
+          e2ee_profile_blob: string | null;
+        }>(),
+      db
+        .prepare(
+          `SELECT room_id, key_version, account_blind_id, wrapped_key_blob
+           FROM chat_room_key_wraps
+           WHERE family_id = ?`,
+        )
+        .bind(params.familyId)
+        .all<{
+          room_id: string;
+          key_version: number;
+          account_blind_id: string;
+          wrapped_key_blob: string;
+        }>()
+        .catch(() => ({ results: [] })),
+      db
+        .prepare(
+          `SELECT account_blind_id, member_ecdh_public_jwk
+           FROM family_member_identities
+           WHERE family_id = ? AND member_ecdh_public_jwk IS NOT NULL`,
+        )
+        .bind(params.familyId)
+        .all<{ account_blind_id: string; member_ecdh_public_jwk: string }>()
+        .catch(() => ({ results: [] })),
+    ]);
 
   const membersByRoom = new Map<string, string[]>();
   for (const m of membershipsRes.results ?? []) {
@@ -1769,6 +4350,38 @@ export async function listChatRoomsForAccount(
     list.push(m.account_blind_id);
     membersByRoom.set(m.room_id, list);
   }
+
+  const wrapsByRoom = new Map<
+    string,
+    Array<{
+      keyVersion: number;
+      accountBlindId: string;
+      wrappedKeyBlob: string;
+    }>
+  >();
+  for (const w of wrapsRes.results ?? []) {
+    if (
+      !params.isAdmin &&
+      params.accountBlindId &&
+      w.account_blind_id !== params.accountBlindId
+    ) {
+      continue;
+    }
+    const list = wrapsByRoom.get(w.room_id) ?? [];
+    list.push({
+      keyVersion: w.key_version,
+      accountBlindId: w.account_blind_id,
+      wrappedKeyBlob: w.wrapped_key_blob,
+    });
+    wrapsByRoom.set(w.room_id, list);
+  }
+
+  const ecdhByMember = new Map(
+    (ecdhRes.results ?? []).map((e) => [
+      e.account_blind_id,
+      e.member_ecdh_public_jwk,
+    ]),
+  );
 
   const rooms = (roomsRes.results ?? [])
     .map((r) => ({
@@ -1778,6 +4391,7 @@ export async function listChatRoomsForAccount(
       keyVersion: r.key_version,
       isDefaultFamilyRoom: r.is_default_family_room === 1,
       memberAccountBlindIds: membersByRoom.get(r.room_id) ?? [],
+      roomKeyWraps: wrapsByRoom.get(r.room_id) ?? [],
       createdAtMs: r.created_at_ms,
     }))
     .filter((r) => {
@@ -1792,6 +4406,7 @@ export async function listChatRoomsForAccount(
       accountBlindId: m.account_blind_id,
       accessPolicy: m.access_policy,
       e2eeProfileBlob: m.e2ee_profile_blob,
+      memberEcdhPublicJwk: ecdhByMember.get(m.account_blind_id) ?? null,
     })),
   };
 }
@@ -1805,13 +4420,20 @@ export async function createChatRoomInD1(
     e2eeRoomNameBlob: string;
     memberAccountBlindIds: string[];
     isDefaultFamilyRoom?: boolean;
+    roomKeyWraps?: ChatRoomKeyWrapItem[];
     nowMs: number;
   },
-): Promise<{ ok: true; roomId: string; memberAccountBlindIds: string[] } | { ok: false; status: 400 | 403; errorCode: string }> {
+): Promise<
+  | { ok: true; roomId: string; keyVersion: number; memberAccountBlindIds: string[] }
+  | { ok: false; status: 400 | 403; errorCode: string }
+> {
   const uniqueMembers = Array.from(
     new Set([params.creatorAccountBlindId, ...params.memberAccountBlindIds]),
   );
-  if (uniqueMembers.length === 0 || uniqueMembers.length > MAX_CHAT_ROOM_MEMBERS) {
+  if (
+    uniqueMembers.length === 0 ||
+    uniqueMembers.length > MAX_CHAT_ROOM_MEMBERS
+  ) {
     return { ok: false, status: 400, errorCode: "room_member_limit_exceeded" };
   }
 
@@ -1857,9 +4479,42 @@ export async function createChatRoomInD1(
     );
   }
   await db.batch(stmts);
-  return { ok: true, roomId: params.roomId, memberAccountBlindIds: uniqueMembers };
+
+  if (params.roomKeyWraps && params.roomKeyWraps.length > 0) {
+    const wrapStmts = params.roomKeyWraps
+      .filter((w) => uniqueMembers.includes(w.accountBlindId))
+      .map((w) =>
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO chat_room_key_wraps (
+               room_id, family_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
+             ) VALUES (?, ?, 1, ?, ?, ?)`,
+          )
+          .bind(
+            params.roomId,
+            params.familyId,
+            w.accountBlindId,
+            w.wrappedKeyBlob,
+            params.nowMs,
+          ),
+      );
+    if (wrapStmts.length > 0) {
+      await db.batch(wrapStmts).catch(() => {});
+    }
+  }
+
+  return {
+    ok: true,
+    roomId: params.roomId,
+    keyVersion: 1,
+    memberAccountBlindIds: uniqueMembers,
+  };
 }
 
+/**
+ * Enforces `B-02` membership authorization (admin or room creator only;
+ * ordinary members may ONLY remove themselves) and `B-03` key_version rotation on kick!
+ */
 export async function updateChatRoomMemberInD1(
   db: D1Database,
   params: {
@@ -1867,25 +4522,105 @@ export async function updateChatRoomMemberInD1(
     roomId: string;
     op: "add" | "remove";
     accountBlindId: string;
+    actorAccountBlindId: string;
+    actorIsAdmin: boolean;
+    roomKeyWraps?: ChatRoomKeyWrapItem[];
     nowMs: number;
   },
-): Promise<{ ok: true } | { ok: false; status: 400 | 403 | 404; errorCode: string }> {
+): Promise<
+  | { ok: true; keyVersion: number }
+  | { ok: false; status: 400 | 403 | 404; errorCode: string }
+> {
   const roomRow = await db
-    .prepare(`SELECT room_id FROM chat_rooms WHERE family_id = ? AND room_id = ?`)
+    .prepare(
+      `SELECT room_id, creator_account_blind_id, key_version
+       FROM chat_rooms
+       WHERE family_id = ? AND room_id = ?`,
+    )
     .bind(params.familyId, params.roomId)
-    .first<{ room_id: string }>();
+    .first<{
+      room_id: string;
+      creator_account_blind_id: string;
+      key_version: number;
+    }>();
   if (!roomRow) {
     return { ok: false, status: 404, errorCode: "room_not_found" };
   }
 
+  // B-02 Authorization check
+  const isCreator =
+    roomRow.creator_account_blind_id === params.actorAccountBlindId;
+  const isSelfLeave =
+    params.op === "remove" &&
+    params.accountBlindId === params.actorAccountBlindId;
+
+  if (!params.actorIsAdmin && !isCreator && !isSelfLeave) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "chat_room_admin_or_creator_required",
+    };
+  }
+
   if (params.op === "remove") {
+    const nextKeyVersion = roomRow.key_version + 1;
+    await db.batch([
+      db
+        .prepare(
+          `DELETE FROM chat_room_members
+           WHERE family_id = ? AND room_id = ? AND account_blind_id = ?`,
+        )
+        .bind(params.familyId, params.roomId, params.accountBlindId),
+      db
+        .prepare(
+          `UPDATE chat_rooms
+           SET key_version = ?
+           WHERE family_id = ? AND room_id = ?`,
+        )
+        .bind(nextKeyVersion, params.familyId, params.roomId),
+    ]);
+
+    // Remove kicked member's key wraps and store any rotated wraps for remaining members (`B-03`)
     await db
       .prepare(
-        `DELETE FROM chat_room_members WHERE family_id = ? AND room_id = ? AND account_blind_id = ?`,
+        `DELETE FROM chat_room_key_wraps
+         WHERE family_id = ? AND room_id = ? AND account_blind_id = ?`,
       )
       .bind(params.familyId, params.roomId, params.accountBlindId)
-      .run();
-    return { ok: true };
+      .run()
+      .catch(() => {});
+
+    if (params.roomKeyWraps && params.roomKeyWraps.length > 0) {
+      const remaining = await listChatRoomMemberIds(
+        db,
+        params.familyId,
+        params.roomId,
+      );
+      const remSet = new Set(remaining);
+      const wrapStmts = params.roomKeyWraps
+        .filter((w) => remSet.has(w.accountBlindId))
+        .map((w) =>
+          db
+            .prepare(
+              `INSERT OR REPLACE INTO chat_room_key_wraps (
+                 room_id, family_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
+               ) VALUES (?, ?, ?, ?, ?, ?)`,
+            )
+            .bind(
+              params.roomId,
+              params.familyId,
+              nextKeyVersion,
+              w.accountBlindId,
+              w.wrappedKeyBlob,
+              params.nowMs,
+            ),
+        );
+      if (wrapStmts.length > 0) {
+        await db.batch(wrapStmts).catch(() => {});
+      }
+    }
+
+    return { ok: true, keyVersion: nextKeyVersion };
   }
 
   const acct = await db
@@ -1904,7 +4639,9 @@ export async function updateChatRoomMemberInD1(
     )
     .bind(params.familyId, params.roomId)
     .all<{ account_blind_id: string }>();
-  const currentMembers = (existing.results ?? []).map((r) => r.account_blind_id);
+  const currentMembers = (existing.results ?? []).map(
+    (r) => r.account_blind_id,
+  );
   if (
     !currentMembers.includes(params.accountBlindId) &&
     currentMembers.length >= MAX_CHAT_ROOM_MEMBERS
@@ -1920,7 +4657,33 @@ export async function updateChatRoomMemberInD1(
     )
     .bind(params.roomId, params.familyId, params.accountBlindId, params.nowMs)
     .run();
-  return { ok: true };
+
+  if (params.roomKeyWraps && params.roomKeyWraps.length > 0) {
+    const validSet = new Set([...currentMembers, params.accountBlindId]);
+    const wrapStmts = params.roomKeyWraps
+      .filter((w) => validSet.has(w.accountBlindId))
+      .map((w) =>
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO chat_room_key_wraps (
+               room_id, family_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            params.roomId,
+            params.familyId,
+            roomRow.key_version,
+            w.accountBlindId,
+            w.wrappedKeyBlob,
+            params.nowMs,
+          ),
+      );
+    if (wrapStmts.length > 0) {
+      await db.batch(wrapStmts).catch(() => {});
+    }
+  }
+
+  return { ok: true, keyVersion: roomRow.key_version };
 }
 
 export async function listChatMessagesInD1(
@@ -1935,6 +4698,7 @@ export async function listChatMessagesInD1(
 ): Promise<
   | {
       ok: true;
+      keyVersion: number;
       messages: Array<{
         msgId: string;
         roomId: string;
@@ -1947,9 +4711,16 @@ export async function listChatMessagesInD1(
   | { ok: false; status: 403 | 404; errorCode: string }
 > {
   const room = await db
-    .prepare(`SELECT room_id, is_default_family_room FROM chat_rooms WHERE family_id = ? AND room_id = ?`)
+    .prepare(
+      `SELECT room_id, is_default_family_room, key_version
+       FROM chat_rooms WHERE family_id = ? AND room_id = ?`,
+    )
     .bind(params.familyId, params.roomId)
-    .first<{ room_id: string; is_default_family_room: number }>();
+    .first<{
+      room_id: string;
+      is_default_family_room: number;
+      key_version: number;
+    }>();
   if (!room) {
     return { ok: false, status: 404, errorCode: "room_not_found" };
   }
@@ -1999,7 +4770,7 @@ export async function listChatMessagesInD1(
     }))
     .reverse();
 
-  return { ok: true, messages };
+  return { ok: true, keyVersion: room.key_version, messages };
 }
 
 export async function insertChatMessageAndPrune(
@@ -2014,17 +4785,16 @@ export async function insertChatMessageAndPrune(
     sentAtMs: number;
     nowMs: number;
   },
-): Promise<{ ok: true; msgId: string } | { ok: false; status: 403 | 404; errorCode: string }> {
-  const mem = await db
-    .prepare(
-      `SELECT account_blind_id
-       FROM chat_room_members
-       WHERE family_id = ? AND room_id = ? AND account_blind_id = ?`,
-    )
-    .bind(params.familyId, params.roomId, params.senderAccountBlindId)
-    .first<{ account_blind_id: string }>();
-
-  if (!mem) {
+): Promise<
+  | { ok: true; msgId: string; memberAccountBlindIds: string[] }
+  | { ok: false; status: 403 | 404; errorCode: string }
+> {
+  const members = await listChatRoomMemberIds(
+    db,
+    params.familyId,
+    params.roomId,
+  );
+  if (!members.includes(params.senderAccountBlindId)) {
     return { ok: false, status: 403, errorCode: "not_room_member" };
   }
 
@@ -2071,5 +4841,601 @@ export async function insertChatMessageAndPrune(
       ),
   ]);
 
-  return { ok: true, msgId: params.msgId };
+  return { ok: true, msgId: params.msgId, memberAccountBlindIds: members };
+}
+
+// ============================================================================
+// E2EE Family Lifecycle Ledger & Covenant (Opaque v1.* Ciphertexts ONLY)
+// ============================================================================
+
+export async function getFamilyLedgerBlobs(
+  db: D1Database,
+  familyId: string,
+): Promise<{
+  e2eeLedgerBlob: string | null;
+  e2eeCovenantBlob: string | null;
+  e2eeFamilyNameBlob: string | null;
+}> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT e2ee_ledger_blob, e2ee_covenant_blob, e2ee_family_name_blob
+         FROM families
+         WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .first<{
+        e2ee_ledger_blob: string | null;
+        e2ee_covenant_blob: string | null;
+        e2ee_family_name_blob: string | null;
+      }>();
+    return {
+      e2eeLedgerBlob: row?.e2ee_ledger_blob ?? null,
+      e2eeCovenantBlob: row?.e2ee_covenant_blob ?? null,
+      e2eeFamilyNameBlob: row?.e2ee_family_name_blob ?? null,
+    };
+  } catch {
+    return {
+      e2eeLedgerBlob: null,
+      e2eeCovenantBlob: null,
+      e2eeFamilyNameBlob: null,
+    };
+  }
+}
+
+export async function updateFamilyLedgerBlobs(
+  db: D1Database,
+  familyId: string,
+  blobs: {
+    e2eeLedgerBlob?: string | null;
+    e2eeCovenantBlob?: string | null;
+    e2eeFamilyNameBlob?: string | null;
+  },
+): Promise<{ ok: true } | { ok: false; errorCode: string }> {
+  const existing = await getFamilyLedgerBlobs(db, familyId);
+  const nextLedger =
+    blobs.e2eeLedgerBlob !== undefined
+      ? blobs.e2eeLedgerBlob
+      : existing.e2eeLedgerBlob;
+  const nextCovenant =
+    blobs.e2eeCovenantBlob !== undefined
+      ? blobs.e2eeCovenantBlob
+      : existing.e2eeCovenantBlob;
+  const nextName =
+    blobs.e2eeFamilyNameBlob !== undefined
+      ? blobs.e2eeFamilyNameBlob
+      : existing.e2eeFamilyNameBlob;
+
+  try {
+    await db
+      .prepare(
+        `UPDATE families
+         SET e2ee_ledger_blob = ?, e2ee_covenant_blob = ?, e2ee_family_name_blob = ?
+         WHERE family_id = ?`,
+      )
+      .bind(nextLedger, nextCovenant, nextName, familyId)
+      .run();
+    return { ok: true };
+  } catch {
+    return { ok: false, errorCode: "migration_0003_required" };
+  }
+}
+
+// ============================================================================
+// Dynamic Versioned Price Catalog (`B-44`) & Pool Calibration Persistence (`B-12`)
+// ============================================================================
+
+export async function getPriceCatalogForFamily(
+  db: D1Database,
+  familyId: string,
+): Promise<{
+  priceCatalogVersion: number;
+  entries: Array<
+    PriceCatalogWireItem & {
+      bucketGroup: "gemini" | "3p" | "argon";
+      isFlagshipFallback: boolean;
+      inMicroPer1M: number;
+      outMicroPer1M: number;
+      cacheReadMicroPer1M: number;
+      cacheWriteMicroPer1M: number;
+    }
+  >;
+  wireCatalog: PriceCatalogWireItem[];
+}> {
+  let version = 1;
+  try {
+    const fRow = await db
+      .prepare(`SELECT price_catalog_version FROM families WHERE family_id = ?`)
+      .bind(familyId)
+      .first<{ price_catalog_version: number }>();
+    version = Number(fRow?.price_catalog_version ?? 1);
+  } catch {
+    version = 1;
+  }
+
+  const rowsRes = await db
+    .prepare(
+      `SELECT model_pattern, effective_from_ms, bucket_group, is_flagship_fallback,
+              in_micro_per_1m, out_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m
+       FROM price_catalog
+       ORDER BY bucket_group ASC, model_pattern ASC, effective_from_ms DESC`,
+    )
+    .all<PriceCatalogDbRow>();
+
+  const rows = rowsRes.results ?? [];
+  const entries = rows.map((r) => ({
+    modelPattern: r.model_pattern,
+    familyBucket: r.bucket_group,
+    bucketGroup: r.bucket_group,
+    isFlagshipFallback: r.is_flagship_fallback === 1,
+    inputPerM: r.in_micro_per_1m / 1_000_000,
+    outputPerM: r.out_micro_per_1m / 1_000_000,
+    cacheReadPerM: r.cache_read_micro_per_1m / 1_000_000,
+    cacheWritePerM: r.cache_write_micro_per_1m / 1_000_000,
+    inMicroPer1M: r.in_micro_per_1m,
+    outMicroPer1M: r.out_micro_per_1m,
+    cacheReadMicroPer1M: r.cache_read_micro_per_1m,
+    cacheWriteMicroPer1M: r.cache_write_micro_per_1m,
+    effectiveFromMs: r.effective_from_ms,
+  }));
+
+  const wireCatalog: PriceCatalogWireItem[] = entries.map((e) => ({
+    modelPattern: e.modelPattern,
+    familyBucket: e.familyBucket,
+    inputPerM: e.inputPerM,
+    outputPerM: e.outputPerM,
+    cacheReadPerM: e.cacheReadPerM,
+    cacheWritePerM: e.cacheWritePerM,
+    effectiveFromMs: e.effectiveFromMs,
+  }));
+
+  return { priceCatalogVersion: version, entries, wireCatalog };
+}
+
+export async function upsertPriceCatalogEntries(
+  db: D1Database,
+  familyId: string,
+  entries: Array<{
+    modelPattern: string;
+    effectiveFromMs: number;
+    bucketGroup?: "gemini" | "3p" | "argon";
+    familyBucket?: "gemini" | "3p" | "argon";
+    isFlagshipFallback: boolean;
+    inMicroPer1M?: number;
+    outMicroPer1M?: number;
+    cacheReadMicroPer1M?: number;
+    cacheWriteMicroPer1M?: number;
+    inputPerM?: number;
+    outputPerM?: number;
+    cacheReadPerM?: number;
+    cacheWritePerM?: number;
+  }>,
+): Promise<{ priceCatalogVersion: number; policyRevision: number }> {
+  const stmts: D1PreparedStatement[] = entries.map((e) => {
+    const group = e.bucketGroup ?? e.familyBucket ?? "3p";
+    const inMicro =
+      e.inMicroPer1M ?? Math.round((e.inputPerM ?? 0) * 1_000_000);
+    const outMicro =
+      e.outMicroPer1M ?? Math.round((e.outputPerM ?? 0) * 1_000_000);
+    const crMicro =
+      e.cacheReadMicroPer1M ?? Math.round((e.cacheReadPerM ?? 0) * 1_000_000);
+    const cwMicro =
+      e.cacheWriteMicroPer1M ?? Math.round((e.cacheWritePerM ?? 0) * 1_000_000);
+
+    return db
+      .prepare(
+        `INSERT OR REPLACE INTO price_catalog (
+           model_pattern, effective_from_ms, bucket_group, is_flagship_fallback,
+           in_micro_per_1m, out_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        e.modelPattern.trim().toLowerCase(),
+        e.effectiveFromMs,
+        group,
+        e.isFlagshipFallback ? 1 : 0,
+        inMicro,
+        outMicro,
+        crMicro,
+        cwMicro,
+      );
+  });
+
+  await db.batch(stmts);
+
+  try {
+    await db
+      .prepare(
+        `UPDATE families
+         SET price_catalog_version = price_catalog_version + 1,
+             policy_revision = policy_revision + 1
+         WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .run();
+  } catch {
+    await db
+      .prepare(
+        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .run();
+  }
+
+  let priceCatalogVersion = 1;
+  let policyRevision = 1;
+  try {
+    const row = await db
+      .prepare(
+        `SELECT price_catalog_version, policy_revision FROM families WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .first<{ price_catalog_version: number; policy_revision: number }>();
+    priceCatalogVersion = row?.price_catalog_version ?? 1;
+    policyRevision = row?.policy_revision ?? 1;
+  } catch {
+    const row = await db
+      .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+      .bind(familyId)
+      .first<{ policy_revision: number }>();
+    policyRevision = row?.policy_revision ?? 1;
+  }
+
+  return { priceCatalogVersion, policyRevision };
+}
+
+export async function upsertPoolCalibration(
+  db: D1Database,
+  params: {
+    familyId: string;
+    bucketId: string;
+    medianFullPoolMicroUsd: number;
+    sampleCount: number;
+    unattributedDriftStreak?: number;
+    nowMs: number;
+  },
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO pool_calibrations (
+         family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+         unattributed_drift_streak, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+         median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+         sample_count = excluded.sample_count,
+         unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
+         updated_at_ms = excluded.updated_at_ms`,
+    )
+    .bind(
+      params.familyId,
+      params.bucketId,
+      params.medianFullPoolMicroUsd,
+      params.sampleCount,
+      params.unattributedDriftStreak ?? 0,
+      params.nowMs,
+      params.unattributedDriftStreak ?? null,
+    )
+    .run()
+    .catch(() => {});
+}
+
+// ============================================================================
+// Zero-PII Notification Webhooks CRUD & Dispatch (`B-36`: generic + telegram)
+// ============================================================================
+
+function parseEventsJson(raw: string): WebhookEventType[] {
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? (arr as WebhookEventType[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listFamilyWebhooks(db: D1Database, familyId: string) {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT webhook_id, channel_type, label, target_url,
+                CASE WHEN secret_token IS NOT NULL AND secret_token != '' THEN 1 ELSE 0 END AS has_secret,
+                events_json, enabled, cooldown_sec, last_sent_at_ms, created_at_ms, updated_at_ms
+         FROM family_notification_webhooks
+         WHERE family_id = ?
+         ORDER BY created_at_ms DESC`,
+      )
+      .bind(familyId)
+      .all<{
+        webhook_id: string;
+        channel_type: WebhookChannelType;
+        label: string;
+        target_url: string;
+        has_secret: number;
+        events_json: string;
+        enabled: number;
+        cooldown_sec: number;
+        last_sent_at_ms: number | null;
+        created_at_ms: number;
+        updated_at_ms: number;
+      }>();
+
+    return (res.results ?? []).map((r) => ({
+      webhookId: r.webhook_id,
+      channelType: r.channel_type,
+      label: r.label,
+      targetUrl: r.target_url,
+      hasSecret: r.has_secret === 1,
+      events: parseEventsJson(r.events_json),
+      enabled: r.enabled === 1,
+      cooldownSec: r.cooldown_sec,
+      lastSentAtMs: r.last_sent_at_ms,
+      createdAtMs: r.created_at_ms,
+      updatedAtMs: r.updated_at_ms,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function createFamilyWebhook(
+  db: D1Database,
+  params: {
+    familyId: string;
+    webhookId: string;
+    channelType: WebhookChannelType;
+    label: string;
+    targetUrl: string;
+    secretToken?: string | null;
+    events: WebhookEventType[];
+    enabled: boolean;
+    cooldownSec: number;
+    nowMs: number;
+  },
+): Promise<
+  | { ok: true; webhookId: string; targetUrl: string }
+  | { ok: false; status: 400; errorCode: string }
+> {
+  const urlCheck = validateWebhookTargetUrl(params.targetUrl);
+  if (!urlCheck.ok) {
+    return { ok: false, status: 400, errorCode: urlCheck.error };
+  }
+
+  const cntRow = await db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM family_notification_webhooks WHERE family_id = ?`,
+    )
+    .bind(params.familyId)
+    .first<{ cnt: number }>();
+  if (Number(cntRow?.cnt ?? 0) >= MAX_WEBHOOKS_PER_FAMILY) {
+    return { ok: false, status: 400, errorCode: "webhook_limit_exceeded" };
+  }
+
+  const uniqueEvents = Array.from(new Set(params.events));
+  await db
+    .prepare(
+      `INSERT INTO family_notification_webhooks (
+         webhook_id, family_id, channel_type, label, target_url, secret_token,
+         events_json, enabled, cooldown_sec, last_sent_at_ms, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+    )
+    .bind(
+      params.webhookId,
+      params.familyId,
+      params.channelType,
+      params.label.trim(),
+      urlCheck.normalizedUrl,
+      params.secretToken ?? null,
+      JSON.stringify(uniqueEvents),
+      params.enabled ? 1 : 0,
+      params.cooldownSec,
+      params.nowMs,
+      params.nowMs,
+    )
+    .run();
+
+  return {
+    ok: true,
+    webhookId: params.webhookId,
+    targetUrl: urlCheck.normalizedUrl,
+  };
+}
+
+export async function updateFamilyWebhook(
+  db: D1Database,
+  params: {
+    familyId: string;
+    webhookId: string;
+    patch: {
+      channelType?: WebhookChannelType;
+      label?: string;
+      targetUrl?: string;
+      secretToken?: string | null;
+      events?: WebhookEventType[];
+      enabled?: boolean;
+      cooldownSec?: number;
+    };
+    nowMs: number;
+  },
+): Promise<{ ok: true } | { ok: false; status: 400 | 404; errorCode: string }> {
+  const existing = await db
+    .prepare(
+      `SELECT webhook_id, channel_type, label, target_url, secret_token,
+              events_json, enabled, cooldown_sec
+       FROM family_notification_webhooks
+       WHERE family_id = ? AND webhook_id = ?`,
+    )
+    .bind(params.familyId, params.webhookId)
+    .first<FamilyWebhookRow>();
+  if (!existing) {
+    return { ok: false, status: 404, errorCode: "webhook_not_found" };
+  }
+
+  let nextUrl = existing.target_url;
+  if (params.patch.targetUrl !== undefined) {
+    const check = validateWebhookTargetUrl(params.patch.targetUrl);
+    if (!check.ok) {
+      return { ok: false, status: 400, errorCode: check.error };
+    }
+    nextUrl = check.normalizedUrl;
+  }
+
+  const nextChannel = params.patch.channelType ?? existing.channel_type;
+  const nextLabel = params.patch.label?.trim() ?? existing.label;
+  const nextSecret =
+    params.patch.secretToken !== undefined
+      ? params.patch.secretToken
+      : existing.secret_token;
+  const nextEventsJson =
+    params.patch.events !== undefined
+      ? JSON.stringify(Array.from(new Set(params.patch.events)))
+      : existing.events_json;
+  const nextEnabled =
+    params.patch.enabled !== undefined
+      ? params.patch.enabled
+        ? 1
+        : 0
+      : existing.enabled;
+  const nextCooldown = params.patch.cooldownSec ?? existing.cooldown_sec;
+
+  await db
+    .prepare(
+      `UPDATE family_notification_webhooks
+       SET channel_type = ?, label = ?, target_url = ?, secret_token = ?,
+           events_json = ?, enabled = ?, cooldown_sec = ?, updated_at_ms = ?
+       WHERE family_id = ? AND webhook_id = ?`,
+    )
+    .bind(
+      nextChannel,
+      nextLabel,
+      nextUrl,
+      nextSecret,
+      nextEventsJson,
+      nextEnabled,
+      nextCooldown,
+      params.nowMs,
+      params.familyId,
+      params.webhookId,
+    )
+    .run();
+
+  return { ok: true };
+}
+
+export async function deleteFamilyWebhook(
+  db: D1Database,
+  familyId: string,
+  webhookId: string,
+): Promise<boolean> {
+  try {
+    const res = await db
+      .prepare(
+        `DELETE FROM family_notification_webhooks WHERE family_id = ? AND webhook_id = ?`,
+      )
+      .bind(familyId, webhookId)
+      .run();
+    return (res.meta?.changes ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function dispatchZeroPiiWebhooks(
+  env: Env,
+  event: ZeroPiiWebhookEvent,
+  opts?: { webhookId?: string; bypassCooldown?: boolean },
+): Promise<Array<{ webhookId: string; delivered: boolean; statusCode: number }>> {
+  let rows: FamilyWebhookRow[] = [];
+  try {
+    const res = opts?.webhookId
+      ? await env.DB.prepare(
+          `SELECT webhook_id, family_id, channel_type, label, target_url, secret_token,
+                  events_json, enabled, cooldown_sec, last_sent_at_ms, created_at_ms, updated_at_ms
+           FROM family_notification_webhooks
+           WHERE family_id = ? AND webhook_id = ?`,
+        )
+          .bind(event.familyId, opts.webhookId)
+          .all<FamilyWebhookRow>()
+      : await env.DB.prepare(
+          `SELECT webhook_id, family_id, channel_type, label, target_url, secret_token,
+                  events_json, enabled, cooldown_sec, last_sent_at_ms, created_at_ms, updated_at_ms
+           FROM family_notification_webhooks
+           WHERE family_id = ? AND enabled = 1`,
+        )
+          .bind(event.familyId)
+          .all<FamilyWebhookRow>();
+    rows = res.results ?? [];
+  } catch {
+    return [];
+  }
+
+  const results: Array<{
+    webhookId: string;
+    delivered: boolean;
+    statusCode: number;
+  }> = [];
+
+  for (const wh of rows) {
+    // Subscribed event filter (except test_ping)
+    if (event.eventType !== "test_ping") {
+      const subscribed = parseEventsJson(wh.events_json);
+      if (!subscribed.includes(event.eventType)) {
+        continue;
+      }
+    }
+
+    // Per-webhook cooldown dedupe
+    if (
+      !opts?.bypassCooldown &&
+      wh.last_sent_at_ms !== null &&
+      event.occurredAtMs - wh.last_sent_at_ms < wh.cooldown_sec * 1000
+    ) {
+      continue;
+    }
+
+    // Defense-in-depth SSRF re-validation before outbound fetch
+    const urlCheck = validateWebhookTargetUrl(wh.target_url);
+    if (!urlCheck.ok) {
+      results.push({ webhookId: wh.webhook_id, delivered: false, statusCode: 0 });
+      continue;
+    }
+
+    const formatted = await formatZeroPiiWebhookPayload(wh.channel_type, event, {
+      secretToken: wh.secret_token,
+      dashboardHost: env.DASHBOARD_HOST || "agy.example.com",
+    });
+
+    let delivered = false;
+    let statusCode = 0;
+    try {
+      const init: RequestInit = {
+        method: "POST",
+        headers: formatted.headers,
+        body: formatted.body,
+        redirect: "error",
+      };
+      const resp = env.__TEST_WEBHOOK_FETCHER
+        ? await env.__TEST_WEBHOOK_FETCHER(urlCheck.normalizedUrl, init)
+        : await fetch(urlCheck.normalizedUrl, init);
+      statusCode = resp.status;
+      delivered = resp.ok;
+    } catch {
+      delivered = false;
+      statusCode = 0;
+    }
+
+    if (delivered && !opts?.bypassCooldown) {
+      await env.DB.prepare(
+        `UPDATE family_notification_webhooks
+         SET last_sent_at_ms = ?
+         WHERE family_id = ? AND webhook_id = ?`,
+      )
+        .bind(event.occurredAtMs, event.familyId, wh.webhook_id)
+        .run()
+        .catch(() => {});
+    }
+
+    results.push({ webhookId: wh.webhook_id, delivered, statusCode });
+  }
+
+  return results;
 }

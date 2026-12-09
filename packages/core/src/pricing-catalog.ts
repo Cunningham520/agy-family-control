@@ -1,4 +1,7 @@
-import type { PricingStatus } from "./schemas.ts";
+import fs from "node:fs";
+import path from "node:path";
+import type { DynamicPriceCatalogItem, PricingStatus } from "./schemas.ts";
+import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export type ModelBucketGroup = "gemini" | "3p" | "argon";
 
@@ -37,6 +40,7 @@ export interface PricedUsageResult {
   readonly matchedPattern: string;
   readonly bucketGroup: ModelBucketGroup;
   readonly defaultFiveHourBucketId: string;
+  readonly defaultWeeklyBucketId: string;
   readonly pricingStatus: PricingStatus;
   readonly totalTokens: number;
   readonly costMicroUsd: number;
@@ -103,6 +107,46 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     cacheWriteMicroPer1M: 2_500_000,
   },
   {
+    modelPattern: "gemini-3-8-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 750_000,
+    outMicroPer1M: 3_750_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 750_000,
+  },
+  {
+    modelPattern: "gemini-3.8-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 750_000,
+    outMicroPer1M: 3_750_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 750_000,
+  },
+  {
+    modelPattern: "gemini-3-8-flash",
+    effectiveFromMs: 1_798_761_600_000, // 2027-01-01T00:00:00Z scheduled rate
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 150_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "gemini-3.8-flash",
+    effectiveFromMs: 1_798_761_600_000, // 2027-01-01T00:00:00Z scheduled rate
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 150_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
     modelPattern: "gemini-4-flash",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
@@ -111,6 +155,26 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     outMicroPer1M: 3_000_000,
     cacheReadMicroPer1M: 100_000,
     cacheWriteMicroPer1M: 500_000,
+  },
+  {
+    modelPattern: "gemini-4-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "gemini-4-carbon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
   },
   {
     modelPattern: "gemini-4-pro",
@@ -127,10 +191,10 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
-    inMicroPer1M: 2_500_000,
+    inMicroPer1M: 3_000_000,
     outMicroPer1M: 15_000_000,
-    cacheReadMicroPer1M: 625_000,
-    cacheWriteMicroPer1M: 3_125_000,
+    cacheReadMicroPer1M: 150_000,
+    cacheWriteMicroPer1M: 3_000_000,
   },
   {
     modelPattern: "orchestrator",
@@ -153,19 +217,49 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     cacheWriteMicroPer1M: 3_125_000,
   },
 
-  // ---- Argon Experimental / Frontier Pool ----
+  // ---- Argon Experimental / Frontier Pool (2026-12 verified: $4/$20/$0.20/$4) ----
+  {
+    modelPattern: "gemini-4-argon",
+    effectiveFromMs: 0,
+    bucketGroup: "argon",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
+  },
   {
     modelPattern: "argon",
     effectiveFromMs: 0,
     bucketGroup: "argon",
     isFlagshipFallback: true,
-    inMicroPer1M: 5_000_000,
-    outMicroPer1M: 25_000_000,
-    cacheReadMicroPer1M: 1_250_000,
-    cacheWriteMicroPer1M: 6_250_000,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
   },
 
-  // ---- Third-Party Frontier Pool (Claude & GPT) ----
+  // ---- Third-Party Frontier Pool (Claude & GPT — 2026-12 verified) ----
+  {
+    modelPattern: "claude-opus-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 400_000,
+    cacheWriteMicroPer1M: 5_000_000,
+  },
+  {
+    modelPattern: "claude-sonnet-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2_000_000,
+    outMicroPer1M: 10_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 2_500_000,
+  },
   {
     modelPattern: "claude-haiku-4-5",
     effectiveFromMs: 0,
@@ -267,6 +361,26 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     cacheWriteMicroPer1M: 1_250_000,
   },
   {
+    modelPattern: "o3",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 10_000_000,
+    outMicroPer1M: 40_000_000,
+    cacheReadMicroPer1M: 2_500_000,
+    cacheWriteMicroPer1M: 10_000_000,
+  },
+  {
+    modelPattern: "o4-mini",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_100_000,
+    outMicroPer1M: 4_400_000,
+    cacheReadMicroPer1M: 275_000,
+    cacheWriteMicroPer1M: 1_100_000,
+  },
+  {
     modelPattern: "gpt-oss-120b",
     effectiveFromMs: 0,
     bucketGroup: "3p",
@@ -337,6 +451,26 @@ export function defaultFiveHourBucketForGroup(group: ModelBucketGroup): string {
     case "3p":
       return "3p-5h";
   }
+}
+
+export function defaultWeeklyBucketForGroup(group: ModelBucketGroup): string {
+  switch (group) {
+    case "gemini":
+      return "gemini-weekly";
+    case "argon":
+      return "argon-weekly";
+    case "3p":
+      return "3p-weekly";
+  }
+}
+
+export function defaultBucketsForGroup(
+  group: ModelBucketGroup,
+): readonly [string, string] {
+  return [
+    defaultFiveHourBucketForGroup(group),
+    defaultWeeklyBucketForGroup(group),
+  ];
 }
 
 function assertValidTokenCount(name: string, val: number): bigint {
@@ -485,8 +619,248 @@ export function priceTokenUsage(params: {
     matchedPattern: entry.modelPattern,
     bucketGroup: entry.bucketGroup,
     defaultFiveHourBucketId: defaultFiveHourBucketForGroup(entry.bucketGroup),
+    defaultWeeklyBucketId: defaultWeeklyBucketForGroup(entry.bucketGroup),
     pricingStatus,
     totalTokens: Number(totalTokensBig),
     costMicroUsd: Number(costMicroBig),
+  };
+}
+
+// ============================================================================
+// Dynamic Server Price Catalog Persistence (`${PLUGIN_DATA}/price-catalog.json`)
+// ============================================================================
+
+export interface PersistedPriceCatalogFile {
+  readonly version: number;
+  readonly updatedAtMs: number;
+  readonly entries: readonly PriceCatalogEntry[];
+}
+
+function normalizeFamilyBucketToGroup(familyBucket: string): ModelBucketGroup {
+  const lower = familyBucket.trim().toLowerCase();
+  if (lower.includes("argon")) return "argon";
+  if (lower.includes("gemini")) return "gemini";
+  return "3p";
+}
+
+/**
+ * Converts server wire `DynamicPriceCatalogItem[]` (USD per 1M tokens) into exact integer micro-USD `PriceCatalogEntry[]`.
+ */
+export function convertWirePriceCatalogItems(
+  items: readonly DynamicPriceCatalogItem[],
+): PriceCatalogEntry[] {
+  const out: PriceCatalogEntry[] = [];
+  for (const item of items) {
+    const modelPattern = item.modelPattern.trim().toLowerCase();
+    if (!modelPattern) continue;
+    const bucketGroup = normalizeFamilyBucketToGroup(item.familyBucket);
+    const toMicro = (usd: number) =>
+      Math.max(0, Math.round((Number.isFinite(usd) ? usd : 0) * 1_000_000));
+    out.push({
+      modelPattern,
+      effectiveFromMs: item.effectiveFromMs ?? 0,
+      bucketGroup,
+      isFlagshipFallback: modelPattern.endsWith("fallback"),
+      inMicroPer1M: toMicro(item.inputPerM),
+      outMicroPer1M: toMicro(item.outputPerM),
+      cacheReadMicroPer1M: toMicro(item.cacheReadPerM),
+      cacheWriteMicroPer1M: toMicro(item.cacheWritePerM),
+    });
+  }
+  return out;
+}
+
+export function mergePriceCatalog(
+  dynamicEntries: readonly PriceCatalogEntry[],
+  baseCatalog: readonly PriceCatalogEntry[] = DEFAULT_PRICE_CATALOG,
+): PriceCatalogEntry[] {
+  const byKey = new Map<string, PriceCatalogEntry>();
+  for (const entry of baseCatalog) {
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+  for (const entry of dynamicEntries) {
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+  return [...byKey.values()];
+}
+
+export function saveDynamicPriceCatalog(
+  pluginDataDir: string,
+  catalog: PersistedPriceCatalogFile,
+): void {
+  const filePath = path.join(pluginDataDir, "price-catalog.json");
+  atomicWriteFileSync(filePath, JSON.stringify(catalog, null, 2));
+}
+
+export function loadDynamicPriceCatalog(
+  pluginDataDir: string,
+): PersistedPriceCatalogFile | null {
+  const filePath = path.join(pluginDataDir, "price-catalog.json");
+  if (!fs.existsSync(filePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(filePath, "utf8"),
+    ) as Partial<PersistedPriceCatalogFile>;
+    if (
+      typeof parsed.version !== "number" ||
+      !Array.isArray(parsed.entries)
+    ) {
+      return null;
+    }
+    const validEntries = parsed.entries.filter(
+      (e): e is PriceCatalogEntry =>
+        Boolean(e) &&
+        typeof e.modelPattern === "string" &&
+        typeof e.inMicroPer1M === "number" &&
+        typeof e.outMicroPer1M === "number" &&
+        typeof e.cacheReadMicroPer1M === "number" &&
+        typeof e.cacheWriteMicroPer1M === "number",
+    );
+    return {
+      version: parsed.version,
+      updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : 0,
+      entries: validEntries,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// Positive Cache Savings, USD/CNY Formatting & Dynamic Context Window Helpers
+// ============================================================================
+
+export const DEFAULT_USD_TO_CNY_RATE = 7.25;
+
+export interface CacheSavingsRecordInput {
+  readonly model: string | null | undefined;
+  readonly cacheReadTokens: number;
+  readonly occurredAtMs?: number;
+}
+
+/**
+ * Estimates USD saved by Prompt Cache hits (`cacheReadTokens * (inputRate - cacheReadRate) / 1e6`).
+ * Accepts either a list of per-step/per-model records or a single record.
+ */
+export function estimateCacheSavingsUsd(
+  records: readonly CacheSavingsRecordInput[] | CacheSavingsRecordInput,
+  catalog: readonly PriceCatalogEntry[] = DEFAULT_PRICE_CATALOG,
+): number {
+  const list = Array.isArray(records) ? records : [records];
+  let totalSavingsMicroUsd = 0n;
+  for (const rec of list) {
+    const cr = rec?.cacheReadTokens;
+    if (!Number.isFinite(cr) || cr <= 0) continue;
+    const { entry } = resolvePriceCatalogEntry(
+      rec.model,
+      rec.occurredAtMs ?? Date.now(),
+      catalog,
+    );
+    const deltaRate = Math.max(0, entry.inMicroPer1M - entry.cacheReadMicroPer1M);
+    if (deltaRate <= 0) continue;
+    totalSavingsMicroUsd +=
+      (BigInt(Math.trunc(cr)) * BigInt(deltaRate) + HALF_MILLION_BIG) /
+      ONE_MILLION_BIG;
+  }
+  return Number(totalSavingsMicroUsd) / 1_000_000;
+}
+
+export interface FormattedUsdAndCny {
+  readonly usd: number;
+  readonly cny: number;
+  readonly cnyRate: number;
+  readonly usdText: string;
+  readonly cnyText: string;
+  readonly combined: string;
+}
+
+/**
+ * Formats a USD amount alongside its CNY equivalent (default rate `7.25`, configurable).
+ */
+export function formatUsdAndCny(
+  usd: number,
+  cnyRate: number = DEFAULT_USD_TO_CNY_RATE,
+): FormattedUsdAndCny {
+  const safeUsd = Number.isFinite(usd) ? usd : 0;
+  const safeRate =
+    Number.isFinite(cnyRate) && cnyRate >= 1 && cnyRate <= 20
+      ? cnyRate
+      : DEFAULT_USD_TO_CNY_RATE;
+  const cny = safeUsd * safeRate;
+  const fmt = (val: number, sym: string) => {
+    const abs = Math.abs(val);
+    const sign = val < 0 ? "-" : "";
+    const decimals = abs > 0 && abs < 0.01 ? 4 : 2;
+    return `${sign}${sym}${abs.toFixed(decimals)}`;
+  };
+  const usdText = fmt(safeUsd, "$");
+  const cnyText = fmt(cny, "¥");
+  return {
+    usd: safeUsd,
+    cny,
+    cnyRate: safeRate,
+    usdText,
+    cnyText,
+    combined: `${usdText} (${cnyText})`,
+  };
+}
+
+export interface EffectiveContextWindowInfo {
+  readonly maxTokens: number;
+  readonly source: "runtime" | "model_spec" | "default";
+  /** Dynamic bloat warning threshold (75% of effective window, capped at 200k for prompt-cache hygiene). */
+  readonly bloatThresholdTokens: number;
+}
+
+/**
+ * Resolves the effective context window size for a model ID (replacing hardcoded `150k`),
+ * prioritizing runtime-observed window from LS/protobuf when valid.
+ */
+export function resolveEffectiveContextWindow(
+  modelId: string | null | undefined,
+  runtimeObservedMaxTokens?: number | null,
+): EffectiveContextWindowInfo {
+  if (
+    typeof runtimeObservedMaxTokens === "number" &&
+    Number.isFinite(runtimeObservedMaxTokens) &&
+    runtimeObservedMaxTokens >= 1_024
+  ) {
+    const maxTokens = Math.trunc(runtimeObservedMaxTokens);
+    return {
+      maxTokens,
+      source: "runtime",
+      bloatThresholdTokens: Math.min(200_000, Math.round(maxTokens * 0.75)),
+    };
+  }
+  const clean = (modelId ?? "")
+    .trim()
+    .split("::")
+    .at(-1)!
+    .split("/")
+    .at(-1)!
+    .toLowerCase();
+
+  let maxTokens = 200_000;
+  let source: "model_spec" | "default" = "default";
+  if (/^(?:gpt-6|gpt-5\.4|gpt-4\.1|gemini)(?=$|[-_.:])/.test(clean) || clean.includes("gemini")) {
+    maxTokens = 1_000_000;
+    source = "model_spec";
+  } else if (/^gpt-5(?=$|[-_.:])/.test(clean)) {
+    maxTokens = 400_000;
+    source = "model_spec";
+  } else if (/^(?:o3|o4|claude|glm-5|qwen3|kimi)(?=$|[-_.:])/.test(clean) || clean.includes("claude")) {
+    maxTokens = 200_000;
+    source = "model_spec";
+  } else if (/^(?:gpt-4o|deepseek|glm|qwen\d*|minimax)(?=$|[-_.:])/.test(clean)) {
+    maxTokens = 128_000;
+    source = "model_spec";
+  }
+
+  return {
+    maxTokens,
+    source,
+    bloatThresholdTokens: Math.min(200_000, Math.round(maxTokens * 0.75)),
   };
 }

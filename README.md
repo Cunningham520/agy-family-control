@@ -1,237 +1,278 @@
 <div align="center">
-  <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="72" height="72" />
+  <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>面向 Windows 平台的 Antigravity 原生家庭配额协同监控、无框行内读数 HUD、合规账号切换器与双密钥零知识控制台</strong></p>
-  <p><em>v0.3.0 "Slate Instrument" · 精密光学仪器界面 · 仅统计 Antigravity 配额（不含 Flow 积分）· 绝不自动降档模型</em></p>
+  <p><strong>面向 Windows 平台的 Antigravity 零知识家庭组配额控制、防爆仓护栏、家庭生命周期台账与双密钥协同套件</strong></p>
+  <p><em>v0.4.0 · Windows 原生插件 · 双密钥零知识 E2EE · 6 档统一警醒与燃速预测 · 付费 AI Credits 防扣硬锁 · 零 PII Telegram/Webhook 通知</em></p>
 
   <p>
-    <a href="#2-v030-核心升级亮点slate-instrument--精密光学仪器"><img src="https://img.shields.io/badge/Release-v0.3.0%20Slate%20Instrument-10B981?style=flat-square" alt="v0.3.0 Slate Instrument" /></a>
-    <a href="#6-windows-构建本机安装与-cloudflare-自托管指南"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Windows 10/11 x64" /></a>
-    <a href="#4-monorepo-包结构"><img src="https://img.shields.io/badge/Antigravity-Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin + MCP App" /></a>
-    <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20Dual--Key%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge Dual-Key E2EE" /></a>
-    <a href="#63-模式-bcloudflare-零知识自托管部署"><img src="https://img.shields.io/badge/Cloudflare-Free%20Tier%20%3C1%25-F38020?style=flat-square" alt="Cloudflare Free Tier <1%" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="MIT License" /></a>
+    <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.4.0-10B981?style=flat-square" alt="Version v0.4.0" /></a>
+    <a href="#6-windows-快速安装与-cloudflare-自托管"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform Windows x64" /></a>
+    <a href="#4-核心架构与原生交互表面"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
+    <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
+    <a href="#63-云端自托管部署cloudflare-workers--d1--do"><img src="https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1%20%2F%20DO%20(%3C1%25%20Free)-F38020?style=flat-square" alt="Cloudflare Workers + D1/DO" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
+
+  <p><strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">零知识隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
+
+---
+
+## 为什么需要 `agy-family-control`？
+
+Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时滚动池 + 7 天周限额池**，官方目前缺乏细粒度的家庭治理工具，实际共享中高频出现五大痛点：
+
+1. **黑盒合池，一人跑爆全组停摆**：没有官方单人子预算与实时占比，新入组或错峰工作的成员随时撞上 5h 耗尽或突跳 3–6 天周锁。
+2. **`/swarm` 与缓存失效断崖烧额**：多代理并发扇出、无人值守 `/goal` 或定时任务在几分钟内抽干共享池，且难以事前预判剩余续航（Runway ETA）。
+3. **付费 AI Credits（Overages）静默扣费风险**：基础免费池见底时，如果账号开启了超额扣点，长循环可能在不知情下高倍率烧毁管理员的付费 Prompt Credits。
+4. **“合租不合房”的隐私与人情难题**：既不想把自己的邮箱、代码路径、提示词或个人号作息暴露给服务器或其他人，又不好意思在群里天天点名催促额度与续费。
+5. **Google Play 12 个月跨家庭组冷却期踩坑**：家庭成员移除前若未核对入组日期，可能直接触发官方 12 个月冷却限制导致一年内无法加入其他家庭组；月/年续费分摊也全靠手工记账。
+
+> **定位声明**：`agy-family-control` 是一款专为 **Windows 10/11 (x64)** 打造的 **Antigravity 原生插件**（默认离线单机可用，可选自托管 Cloudflare Workers + D1/DO 免费层零知识同步）。仅统计 Antigravity 官方模型配额与付费 Prompt Credits（**不含 Flow 积分**），且**永久移除自动降档模型逻辑**（绝不在未经同意时篡改你选择的模型）。
 
 ---
 
 ## 1. 视觉预览
 
-> 以下截图均来自真实构建产物与零 PII 脱敏演示数据，支持 `中文 / EN` 一键切换与暗色 / 高对比亮色双主题。
+> 截图均来自零 PII 脱敏演示数据，全端支持 `中文 / EN` 一键切换与暗色 / 高对比亮色双主题（Slate Instrument 精密刻度仪体系）。
 
-### 双密钥零知识网页控制台（Dark / Light）
+### 双密钥零知识 Web 控制台（Dark / Light）
 
-| 暗色默认 · 精密光学仪器（1440×900） | 高对比亮色主题（1440×900） |
+| 暗色精密仪器（1440×900） | 高对比亮色主题（1440×900） |
 | :---: | :---: |
 | ![Web 控制台暗色主题预览](./assets/preview-web-dark.png) | ![Web 控制台亮色主题预览](./assets/preview-web-light.png) |
-| *固定侧导航、28 格分段刻度仪、剩余/已用与双重置时刻、180s 防撞车租约及 15 分钟设备绑定码* | *一键切换高对比度日间仪表盘，保持零外部 CDN 严格 CSP 与全部功能对等* |
+| *28 格分段刻度仪、瓶颈桶与双重置时刻、180s 协同租约、6 席权限与插件矩阵、成员生命周期及一键 `agy-join://` 加入串* | *一键切换日间高对比界面，全链路零外部 CDN 与锁死级 CSP（`default-src 'none'`）* |
 
-### Antigravity 宿主行内 HUD 与左下角合规账号切换器
+### 原生 MCP App 三面一体控制舱 & 可选被动 CDP 输入框行内 HUD
 
-| 输入框底栏行内读数 + 向上展开双栏账号切换器 | 点击行内读数展开 16 格分段配额浮层 |
+| MCP App 三面一体控制舱（100% 纯原生零 CDP） | 可选输入框行内 HUD 与左下角合规切号器（被动 loopback CDP 增强） |
 | :---: | :---: |
-| ![Antigravity 宿主行内 HUD 与左下角账号切换器](./assets/preview-host-hud.png) | ![Antigravity 宿主 16 格分段配额浮层](./assets/preview-host-popover.png) |
-| *单条无厚框线锚定模型选择器旁；左下角切号器支持 5 小时/周限额切换、仅看 Gemini、防窥打码与实时预检* | *四窗口清晰双语标题、16 格刻度尺、精确重置时刻与底部固定快捷操作栏（刷新 / 隐藏读数）* |
-
-### 原生 MCP App 三面一体控制舱
-
-<p align="center">
-  <img src="./assets/preview-mcp-app.png" alt="MCP App 三面一体实时配额控制舱" width="900" />
-  <br />
-  <em>单文件零外部 CDN 产物（&lt;0.5 MiB），同时适配左侧栏全屏舱（global）、右侧辅助栏（aux_pane）与对话内联卡片：展示 20 格刻度仪、清晰 <code>剩余 / 已用 %</code>、7 天匀速领航、6 选 N 子预算与仅本地会话摘要。</em>
-</p>
+| ![MCP App 三面一体实时配额控制舱](./assets/preview-mcp-app.png) | ![Antigravity 宿主行内 HUD 与左下角账号切换器](./assets/preview-host-hud.png) |
+| *单文件零 CDN Bundle，同时适配左侧全屏（`global`）、右侧栏（`aux_pane` ·「家庭配额控制」）与对话内联卡片* | *仅在宿主本地回环 `DevToolsActivePort` 已开启时被动附着提供行内读数与 16 格浮层；可随时在侧栏关闭* |
 
 ---
 
-## 2. v0.3.0 核心升级亮点（Slate Instrument · 精密光学仪器）
+## 2. v0.4.0 旗舰亮点全景
 
-1. **全新暗色精密光学仪器 UI**  
-   受 Dieter Rams 精密仪器美学启发，全面重构 Web 控制台、MCP App 与宿主浮层视觉语言：兼顾高对比亮色主题与 **`中文 / EN` 一键切换**，按容器密度分别装配 **28 格（Web）/ 20 格（MCP App）/ 16 格（宿主浮层）分段刻度仪**，全链路零外部 CDN 与锁死级 CSP（`default-src 'none'`），并换装全新 **CNC 钛金双环矢量徽标**（[`assets/logo.svg`](./assets/logo.svg)）。
-2. **Antigravity 输入框内部底栏原生行内读数**  
-   单条轻量化读数直接锚定在输入框底栏模型选择器旁、**无厚重边框干扰**；通过 `conversationId` 精准映射当前活跃会话的本地上下文窗口占用与实时吞吐速率（`tok/s`），**100% 留存本机、绝不上传云端**。默认与 `agy-powertools` 和平共存，检测到共存环境时自动进入紧凑模式，隐藏重复的上下文与速率读数，避免界面重叠。
-3. **左下角悬浮双栏账号切换器（零凭据触碰合规模型）**  
-   - 支持 **`5小时 / 周限额` 一键切换**、**仅看 Gemini 并排双窗口**、**防窥隐匿打码**、**即时刷新**与**自定义别名**。
-   - 仅在本机维护零凭据快照缓存（`account-profiles.json`，绝不存储 OAuth Token 或 Cookie），离线账号超过重置时刻自动给出 **`≈100%` 重置估算**。
-   - 点击切号前自动执行**四项实时安全预检**（含主/子代理与 `/swarm` 空闲状态、本机活跃文件锁、共享号远端租约及安全引导确认），随后引导用户通过 Antigravity 官方原生流程登出/重登；切入非家庭私人账号后**立即 0 字节物理静默直通**，不上报任何旁路心跳。
-4. **彻底淘汰晦涩配额代号，统一双语标签与 6 档多色警醒**  
-   全面移除内部晦涩短码作为界面文案，统一采用清晰中英文模型池与窗口说明（覆盖 **Gemini 4 Neon / Pro / Flash** 等 Google 模型，以及 **Claude Opus / Sonnet、GPT-5** 等第三方模型），所有卡片同步呈现 **「剩余 / 已用 %」** 与 **「相对倒计时 + 精确本地重置时刻/日期」**。  
-   > **原则声明**：本插件**仅统计 Antigravity 官方配额（不含 Flow 积分）**；按已用比例提供 6 档多色视觉警醒，**绝不自动降档用户所选模型**。
+### 2.1 零知识双密钥 E2EE & 加固信任模型（`B-01`–`B-04`）
+- **双密钥权限分层**：
+  - **家庭共享密钥（`Family Passkey`）**：经 `PBKDF2-HMAC-SHA256`（600k）+ `HKDF-SHA256` 在本机派生 `K_blind` / `K_e2ee` / `K_sess`，永不出境，通过 Windows CurrentUser DPAPI（纯 `stdin` 传密 + 进程内不可导出 `CryptoKey` 缓存）封存于 `agy-family-control:vault:<familyId>`。普通成员可透明查看总池水位、反拼车账实对账、投票、排麦与加密群聊，但看不到他人模型明细与工作时段。
+  - **管理员主密钥（ECDH P-256 `s1.*` Sealed-Box）**：仅主号在本地非对称解密各成员多设备模型汇总（`owner_sealed_model_usage_v2`，双机并用不互盖）。
+- **成员独立 ECDH 加密群聊**：私有子群改用随机房间密钥经各成员独立 ECDH 公钥封装（`chat_room_key_wraps`），踢人自动递增 `key_version` 并限制仅管理员/建群人修改成员；DO WebSocket 按 `acct:<blindId>` 与 `policy:` 定向投递，彻底杜绝越权收帧。
+- **设备↔席位主体强绑定**：`device_bound_accounts` 在服务端强制校验 `Ed25519` 设备身份与 `accountBlindId` 归属（跨席位冒充直接返回 `403 device_account_mismatch`）；6 位 Member PIN 升级为 `PBKDF2-SHA256 (100k)` + 5 次失败 15 分钟锁定（`pin_lockouts`）；全量补齐 `RL_DASHBOARD`、`AGENT_RATE_LIMITER` 与 `ENROLL_RATE_LIMITER` 限流；支持可选 `REQUIRE_CLOUDFLARE_ACCESS_EDGE=true` 企业双层零信任模式。
+- **私人号真物理断连静默直通**：切换至个人/公司/学校账号前先走零遥测盲化身份探针（`POST /api/v1/agent/identity-probe`），命中非家庭账号即刻物理断连，**0 采集、0 心跳、0 字节外发**；切回家庭号自动恢复同步与护栏。
 
-   | 告警档位 | 已用比例 | 色标语义 | 行为说明 |
-   | :---: | :---: | :--- | :--- |
-   | **`L1 充裕`** | `0% – 49%` | 翠绿 (`#10B981`) | 正常使用 |
-   | **`L2 正常`** | `50% – 69%` | 天蓝 (`#0EA5E9`) | 平稳消耗 |
-   | **`L3 注意`** | `70% – 84%` | 琥珀 (`#EAB308`) | 提示留意余量与 7 天日均节奏 |
-   | **`L4 预警`** | `85% – 94%` | 橙色 (`#F97316`) | 零上下文内联提醒，建议错峰并发 |
-   | **`L5 告警`** | `95% – 99%` | 警示红 (`#EF4444`) | 临近窗口上限，提示申请临时提额或等候重置 |
-   | **`L6 已锁定`** | `100%` | 玫红 (`#BE123C`) | Turn 起点温和拦截，提供切个人号 / 民主提额 / 等待重置出路，不改动所选模型 |
+### 2.2 统一 6 档警醒、EWMA 燃速预测、付费 AI Credits 硬锁与 6 事件原生 Hooks
+- **全端单一事实源 6 档警醒（`50 / 70 / 85 / 95 / 100%`）**：
 
-5. **双密钥零知识网页看板、反拼车对账、过半民主表决与 6 人 E2EE 群聊**  
-   - **双密钥零知识架构**（占位示例域名 `https://agy.example.com`）：全体成员凭浏览器本地解密的家庭共享密钥查看实时整体用量、**反拼车账实对账光学标尺**与 **6 席权限 × 插件装载矩阵**（严格屏蔽成员模型偏好与活跃时段）；仅家庭主号持有管理员密钥，额外以非对称加密在本地解密各账号模型分布与用量汇总。
-   - **单窗口临时提额过半民主表决**：发起申请时提供中文模型窗口下拉框并自动填充精确重置时刻；仅限拥有 Antigravity 权限的席位参与投票，支持网页端、本地居中弹窗与 **Win32 原生兜底弹窗**同步触达，过半数同意即时放行。
-   - **双端互通 6 人 E2EE 加密群聊**：插件端与网页端实时同步独立加密房间（最多 6 位家庭成员），支持一键发送脱敏配额状态卡片。
+  | 告警档位 | 已用比例 | 色标 | 行为说明 |
+  | :---: | :---: | :---: | :--- |
+  | **`L1 充裕`** | `0% – 49%` | 翠绿 (`#10B981`) | 正常使用，展示 7 天日均配速与缓存省钱估算 |
+  | **`L2 正常`** | `50% – 69%` | 天蓝 (`#0EA5E9`) | 平稳消耗 |
+  | **`L3 注意`** | `70% – 84%` | 琥珀 (`#EAB308`) | 标出瓶颈桶（5h vs 7d）与 EWMA 耗尽 ETA |
+  | **`L4 预警`** | `85% – 94%` | 橙色 (`#F97316`) | 零上下文 `user_markdown` 内联提醒，支持非抢占 Windows Toast 与 Gemini 充裕切桶提示 |
+  | **`L5 危急`** | `95% – 99%` | 警示红 (`#EF4444`) | 临近见底（`<=1%` 激活「防扣硬锁就绪」徽章），`PreToolUse` 升级为绕过 Always Allow 的 `force_ask` |
+  | **`L6 已锁定`** | `100%` | 玫红 (`#BE123C`) | Turn 起点 0-Token 原位温和拦截，提供切个人号 / 民主提额 / 等待重置三大出路 |
+
+- **付费 Prompt Credits 防偷烧硬锁（`B-14c` / `B-22`）**：实时采集 `availablePromptCredits` / `monthlyPromptCredits`（严格排除 Flow 积分）；一旦免费池 `<=1%` 或监测到付费点数非预期下跌，在**任意 `invocationNum >= 0`** 立即触发 `ZERO_CREDIT_BURN_HARD_LOCK`（普通个人软预算继续在 Turn 中段 `1..9` 放行收尾以保护代码不被写残）。
+- **完整 6 事件 Antigravity 原生 Hooks**：挂载 `SessionStart`、`PreInvocation`、`PreToolUse`（覆盖 `swarm|invoke_subagent|run_workflow|schedule` 并支持 `force_ask`）、**`PostToolUse`**（自动驱动 180 秒防撞车租约 `acquire`/`renew`）、`PostInvocation`（长循环硬保险丝）与 `Stop`（`fullyIdle` 零轮询增量同步 + `release`），配套 `< 500 bytes` 极简 `rules/AGENTS.md` 让 Agent 在重型 `/swarm` 前主动预检。
+- **高精度双桶计费与动态校准**：修复 Protobuf `tag 5`（`cacheReadTokens` 不再误作 thinking 计费），单步同步记入 5h 与 7d 双桶；引入 6–30 样本滚动中位数动态整池容量校准（剔除 `>20%` 离群样本、跨设备差 `>10%` 自动暂停）；内置 2026-12 最新官方模型价目表并打通服务端 `price_catalog` 版本下发与本地 `provisional_priced` 自动重算平账；重置时间 5 分钟归一化防抖 + 10 分钟 / 2 轮对账补传宽限期 + `<=52 KiB` 分片队列防死锁。
+
+### 2.3 E2EE 家庭生命周期台账 & “软治理”管家套件（v0.4.0 差异化旗舰）
+- **成员全生命周期管理**：支持 `active | paused | expired` 软停用与到期自动暂停（释放 6 席上限并原子吊销设备/会话/绑定码/未决投票，同时保留历史统计）、最后管理员防误降级保护、两步移交管理员与 `family_key_versions` 双密钥安全轮换向导。
+- **12 个月 Google Play 跨家庭组冷却期追踪**：全端到端加密记录每位成员的入组日期，自动推算 **12 个月跨组冷却解锁参考日**，并在管理员点击移除成员前弹出强制冷却规则警示（避免退组后 12 个月内无法加入新家庭组）。
+- **续费周期与费用分摊台账**：E2EE 加密记录月/年续费日、自定义分摊份额与已缴费状态，支持到期前 `T-7 / T-3 / T-1` 发出温和中性提醒。
+- **共享家庭公约卡 & “先私后群”软外交模板**：内置可编辑 E2EE **家庭共享公约卡**（预算规则、Overages 建议设为 `Never`、双独立 Pro 不叠加避坑提示），并提供中英文去情绪化「先私后群」提醒话术与**一键复制零 PII 配额状态卡**（适配微信 / Telegram / Discord 粘贴）。
+
+### 2.4 零 PII 外部异步通知（Generic Webhook + Telegram Bot）& 非抢占桌面提醒
+- **仅支持通用 Webhook (`generic`) 与 Telegram Bot (`telegram`)**：由自托管 Cloudflare Worker/DO 异步发送，强制 HTTPS + 拦截内网/回环/元数据地址 SSRF 防护 + 冷却去重抑制风暴。
+- **严格零 PII 载荷**：仅发送事件枚举、脱敏剩余百分比、重置时间戳、匿名计数与 Dashboard 根链接——**绝不包含邮箱、明文昵称、Prompt、代码、路径、IP 或聊天原文**。
+- **覆盖高频离线场景**：新提额投票发起、表决结果、共享池触及阈值、连续对账/燃速异常、**配额窗口重置“回血可用”提醒**，以及续费 `T-7/T-3/T-1` 提醒。
+- **本机非抢占通知**：优先使用不抢输入焦点的 **Windows WinRT Toast**，搭配安全加固的 Win32 兜底弹窗（默认焦点落在「稍后处理」`CancelButton`、支持高 DPI、外部已决自动关闭），支持免打扰时段（DND）、「专注 1h 静音」与**重置/租约释放提醒铃铛**。
+
+### 2.5 排麦预约、一键加入串、健康体检与原生 MCP 能力
+- **重任务排麦 / 预约队列（Slot Queue）**：跑重型 `/swarm` 或过夜 `/goal` 前可预约时段或排队，支持礼貌的 `gracePeriodSec` 交接宽限请求（绝不远程强杀对方任务）。
+- **非技术家人零门槛上手**：GitHub Release 预构建压缩包 + `SHA256SUMS.txt` + `scripts/install-from-release.ps1` 免编译安装；Web 后台一键生成 **`agy-join://v1/...` 加入串与二维码**（单框粘贴自动拆分）及 **免 PIN 认领直达链接**；安装完毕自动尝试 `LanguageServerService/RefreshMcpServers` 热重载。
+- **自助「Health Doctor 健康体检」**：单页检测 Node 版本、本机 LS 延迟、Protobuf Schema 漂移、Hooks/Sidecar 心跳、HUD 被动 CDP 附着态、代理与云端连通、时钟偏移及待传队列积压，支持一键导出**零敏感信息诊断 JSON**。
+- **深度 Antigravity 原生增强**：暴露 **2 个 MCP Resource**（只读快照 `family-control://quota/current` 与三面 UI 资源 `ui://family-control/app.html`）与 **37 个 MCP 工具**（`7` 个模型可见工具 `panel` / `quota_status` / `switch_check` / `privacy_audit` / `budget_preflight` / `swarm_cost_summary` / `lease_manage` + `30` 个 `visibility: ["app"]` 私有工具）；支持 `app.sendMessage()` 一键 `/compact` 与后台独立会话生成周报（`target: "new"`）、纯 SVG Swarm 任务树成本拆解、本机 429 / 安全分类器只读归因、缓存省钱（`¥` CNY / `$` USD）显示、可逆 `>30d` 旧会话归档（`UpdateConversation`）以及可审查的 `/automation` 周报定时模板。
 
 ---
 
-## 3. 架构拓扑
+## 3. 架构透明度声明（诚实披露被动 CDP 增强层）
 
-100% 运行于 Windows 10/11 当前登录标准用户态（零 `SYSTEM` 服务、零 WFP 驱动、零 `.lnk` 快捷方式篡改、零 CDP 调试注入）。
+我们坚持对所有运行机制保持 100% 透明，明确区分**核心原生插件**与**可选输入框 HUD 增强层**：
+
+| 运行层级 | 技术机制 | 是否使用 CDP | 是否改 `.lnk` / 碰凭据 | 离线/禁用行为 |
+| :--- | :--- | :---: | :---: | :--- |
+| **核心插件层**（MCP App「家庭配额控制」· Sidecar「配额简栏」· 6 事件 Hooks · 本机 LS Connect RPC） | 100% Windows 标准用户态，通过 `127.0.0.1` CSRF Connect HTTP+JSON 读取配额，DPAPI 封存本地密钥 | **否（100% 零 CDP）** | **否** | 全部核心功能（配额、硬锁、投票、群聊、台账、切号预检、健康体检、Webhook）100% 原生可用 |
+| **可选输入框 HUD 增强层**（`sidecars/monitor/composer-hud-bridge.mjs`） | 仅在宿主已开启本机回环 `DevToolsActivePort` 时**被动附着**，用于在输入框底栏渲染行内读数与左下角切号浮层 | **是（仅本机回环被动附着）** | **否（绝不改 `.lnk`、不挂 V8 断点、不碰 OAuth/Cookie）** | 侧栏与 Health Doctor 实时显示 `isAttached` 附着状态，提供显式关闭开关；未开启调试端口或关闭开关时自动静默降级，零功能损失 |
+
+---
+
+## 4. 核心架构与原生交互表面
 
 ```mermaid
 flowchart TB
-    subgraph WinUser["Windows 10/11 标准用户态 (零提权 · 零驱动 · 零 CDP)"]
+    subgraph WinUser["Windows 10/11 标准用户态 (零管理员权限 · 零 SYSTEM 服务 · 零 WFP 驱动)"]
         subgraph AgyHost["Antigravity Desktop / IDE / CLI 宿主"]
-            LS["本机 Language Server · Connect HTTP+JSON (15ms 内读取配额与状态)"]
-            Logs["本地会话日志与状态 · transcript.jsonl · swarm 元数据 · 只读无锁 SQLite 快照"]
-            HUD["宿主界面层 · 输入框底栏无框行内读数 · 左下角双栏账号切换器 · MCP App 三面舱"]
+            LS["本机 Language Server · 127.0.0.1 Connect RPC (15ms 内读配额与 Prompt Credits)"]
+            Logs["本地日志与只读库 · transcript.jsonl · swarm 元数据 · 无锁只读 SQLite 快照"]
+            NativeUI["原生交互表面 · MCP App 三面控制舱 (家庭配额控制) · Sidecar (配额简栏)"]
+            OptHUD["可选增强层 · 被动 loopback CDP 输入框行内 HUD (可显式关闭 · 实时 isAttached)"]
         end
 
         subgraph Plugin["agy-family-control 原生插件 (%USERPROFILE%/.gemini/config/plugins/agy-family-control)"]
-            Hooks["Lifecycle Hooks (hooks.json · Fail-Open exit 0 · 20ms 内热路径)"]
-            Core["核心引擎 (packages/core) · 双轨增量扫描 · 双语标签 · 6 档警醒 · 7d 领航 · 本地零凭据快照"]
-            Sidecar["Monitor Sidecar (sidecars/monitor) · 桥接实时会话遥测 · 行内 HUD · Win32 投票兜底弹窗"]
-            Crypto["零知识隐私网关 · DPAPI/CredMan -> HKDF -> AES-256-GCM+AAD · Ed25519 · outbound-audit.jsonl"]
-            MCP["本地 stdio MCP Server (fc) · 单文件 MCP App Bundle (app.html)"]
+            Hooks["6 事件 Lifecycle Hooks + rules/AGENTS.md (Fail-Open exit 0 · force_ask · PostToolUse 租约)"]
+            Core["核心引擎 (packages/core) · 6 档统一警醒 · EWMA 燃速 · 双桶校准 · E2EE 台账 · 代理分流"]
+            Sidecar["Monitor Sidecar · 心跳门控 · WinRT 非抢占 Toast · 加固 Win32 兜底弹窗 · 提醒铃铛"]
+            Crypto["零知识网关 · DPAPI stdin 封存 · PBKDF2/HKDF · AES-256-GCM+AAD · ECDH · outbound-audit.jsonl"]
+            MCP["本地 stdio MCP Server (fc) · family-control://quota/current · 预算预检与三面 App"]
         end
 
-        LS <-->|"127.0.0.1 CSRF 直连"| Core
+        LS <-->|"127.0.0.1 固定直连"| Core
         Logs -->|"安全换行边界 + 只读快照"| Core
-        Hooks <-->|"PLUGIN_DATA 缓存"| Core
+        Hooks <-->|"PLUGIN_DATA 状态与心跳"| Core
         Core <--> Sidecar
         Core <--> MCP
-        Sidecar <--> HUD
-        MCP <--> HUD
+        MCP <--> NativeUI
+        Sidecar <--> NativeUI
+        Sidecar -.->|"仅当本地调试端口存在且开关开启"| OptHUD
         Core --> Crypto
     end
 
-    subgraph BypassGate["公私账号物理边界"]
-        Check{"命中受管家庭盲化账号 ID ?"}
-        Silent["非家庭私人账号 · 物理断连静默直通 (0 采集 · 0 心跳 · 0 字节外发)"]
+    subgraph BypassGate["公私账号物理隔离边界"]
+        Probe{"零遥测身份探针: 是否命中家庭盲化 ID ?"}
+        Silent["非家庭私人账号 · 真物理断连静默直通 (0 采集 · 0 心跳 · 0 字节外发)"]
     end
 
-    Crypto --> Check
-    Check -->|"未命中"| Silent
+    Crypto --> Probe
+    Probe -->|"未命中"| Silent
 
-    subgraph CFCloud["自托管 Cloudflare 零知识后端 (Free Tier <1% · 示例域名 example.com)"]
-        SubUI["Web 控制台子域 (agy.example.com) · 严格 CSP default-src 'none' · 双密钥本地 WebCrypto 解密"]
-        SubAPI["设备同步 API 子域 (agy-api.example.com) · Host 路由隔离 · Ed25519 验签 · 防重放"]
-        DO["FamilyHubDO (SQLite Durable Object) · HTTP Pulse 基线 + 按需休眠 WS · 180s 防撞车租约 · 5m alarm"]
-        D1[("Cloudflare D1 数据库 · 零明文邮箱 · 零公网 IP · 日预聚合卷表 · E2EE 密文载荷")]
+    subgraph CFCloud["自托管 Cloudflare 零知识中枢 (Workers + DO + D1 · Free Tier <1%)"]
+        SubUI["Web 控制台 (agy.example.com) · 双模鉴权 · RL_DASHBOARD · 严格 CSP · 本地 WebCrypto 解密"]
+        SubAPI["设备 API (agy-api.example.com) · Ed25519 + 设备席位强绑定 · Nonce 防重放 · 按设备限流"]
+        DO["FamilyHubDO (SQLite DO) · 按 acct/policy 过滤休眠 WS · 180s 租约与排麦 · 动态校准 · 5m alarm"]
+        D1[("Cloudflare D1 (0001..0003) · 零明文邮箱 · 零 IP · 日预聚合 · E2EE 台账与群聊 · 价目表")]
+        Notify["零 PII 异步推送 · Generic Webhook & Telegram Bot (HTTPS SSRF 校验 · 冷却去重)"]
     end
 
-    Check -->|"命中受管家庭号 · HTTP Pulse / 按需休眠 WS"| SubAPI
+    Probe -->|"命中家庭号 · 经可选代理出网"| SubAPI
     SubUI --> DO
     SubAPI --> DO
-    DO <-->|"5 分钟合并刷盘 / 预聚合读取"| D1
+    DO <-->|"5 分钟幂等合并刷盘"| D1
+    DO --> Notify
 ```
 
 ---
 
-## 4. Monorepo 包结构
+## 5. Monorepo 目录结构
 
-基于纯 TypeScript 与 Node.js 22+ 内置 `node:sqlite` / `crypto.subtle` 构建，**零原生 C++ 编译依赖**：
+基于纯 TypeScript 与 Node.js `>= 22.5.0` 内置 `node:sqlite` / WebCrypto 构建，**零原生 C++ 编译依赖**：
 
-| 模块 / 路径 | 职责与主要产物 |
+| 路径 | 职责与产出 |
 | :--- | :--- |
-| `packages/core` | 核心运行时底座：`<15ms` 本机 LS Connect 探针、安全 `\n` 边界增量 JSONL 与无锁只读 SQLite 双轨扫描器、`bucket-labels.ts` 统一双语模型/窗口与双重置时刻格式化、`account-profiles.ts` 仅本地零凭据多账号快照与离线重置估算、`local-session-telemetry.ts` 按 `conversationId` 映射上下文与 `tok/s`、6 档警醒（不含 Flow、不自动降档）、7 天匀速领航、Paid Prompt Credits 护栏、Win32 DPAPI/CredMan 封装、`AES-256-GCM` + AAD 双密钥 E2EE、`Ed25519` 签名与 `outbound-audit.jsonl` 单一出口网关。 |
-| `packages/hooks` → `dist/hooks/` | 单文件 Lifecycle Hooks 执行器（`hook-runner.mjs` 热路径 Fail-Open `exit 0`、`sync-detached.mjs` 异步脱离同步进程），覆盖 `SessionStart`、`PreInvocation`、`PreToolUse`、`PostInvocation`、`Stop`。 |
-| `packages/mcp-app` → `dist/mcp-app/` | 本地 stdio MCP Server（`server.mjs`，短键名 `fc`）与零外部 CDN 单文件 Slate Instrument 前端（`app.html`，`<0.5 MiB`，内置 `emblem.ts` 双环徽标与 100% 对等中英字典），同时驱动 `global`、`aux_pane` 与对话内联卡片。 |
-| `packages/cf-hub` | 自托管 Cloudflare 零知识协同后端：物理 `Host` 路由隔离 Worker、`FamilyHubDO`（SQLite + WebSocket Hibernation + 180s 自愈租约 + 跨刷盘幂等差值账本 + 5m `alarm()`）、D1 迁移脚本（`0001_init.sql`、`0002_v2_family_upgrade.sql`）与零外部源严格 CSP 的暗/亮双主题 Web 控制台（`web/index.html` 与 `src/web-assets.ts`）。 |
-| `sidecars/monitor` | 宿主原生界面与桌面协同轻量模块：`main.mjs`（本地桥接与状态服务）、`composer-hud-bridge.mjs`（会话遥测桥接）、`composer-hud-client.js`（输入框底栏无框行内读数、16 格刻度浮层、左下角双栏切号器、居中投票弹窗与 `agy-powertools` 紧凑共存）、`win32-vote-popup.mjs`（Win32 原生兜底投票弹窗）。 |
-| `skills/family-control` | `/family-control` 自然语言双语技能说明，支持配额查询、唤起面板、合规格切号预检、外发隐私审计与 `/automation` 周报配置。 |
-| `scripts/` | `setup-cloudflare.ps1`（交互式 Cloudflare 部署向导）、`check-oss-clean.mjs`（6 规则零 PII / 零密钥 / `agy plugin validate --strict` 门禁）与 `test-ops.test.mjs`（运维与桥接回归测试）。 |
-| `assets/` | CNC 钛金双环矢量徽标 `logo.svg` 与本页展示的 5 张公开零 PII 预览截图 `preview-*.png`。 |
+| `packages/core` | 核心运行时与密码学引擎：`<15ms` LS Connect 探针、双桶与 Protobuf `tag 5` 精准校准器、2026-12 动态价目表与本地重算、6 档统一 `QUOTA_TIER_SPEC`、EWMA 燃速 ETA 与突刺检测、Prompt Credits 硬锁、E2EE 家庭生命周期台账/公约/软外交、成员独立 ECDH 房间密钥封装、Win32 DPAPI stdin 保险箱、HTTP CONNECT 代理分流、Health Doctor、安全日志只读归因与 `agy-join://` 编解码。 |
+| `packages/hooks` → `dist/hooks/` | 6 事件 Lifecycle Hooks 执行器（`hook-runner.mjs`、`sync-detached.mjs`）：`PreToolUse` `force_ask` + `schedule` 门禁、`PostToolUse` 180s 租约闭环、任意 `invocationNum` 硬锁/受限拦截、`sidecar://` 心跳门控与进程互斥锁。 |
+| `packages/mcp-app` → `dist/mcp-app/` | 本地 stdio MCP Server（`server.mjs`，短键名 `fc`）与零 CDN 单文件三面控制舱（`app.html`，`aux_pane` 标题「家庭配额控制」），含只读资源 `family-control://quota/current`、模型预检工具、Swarm 树纯 SVG 视图、Health Doctor 与本地磁盘归档助手。 |
+| `packages/cf-hub` | 自托管 Cloudflare 零知识中枢：双子域物理隔离 Worker、`FamilyHubDO`、D1 迁移（`0001_init.sql` + `0002_v2_family_upgrade.sql` + `0003_v4_family_upgrade.sql`）、双模鉴权（轻量双密钥 + `DASHBOARD_ADMIN_TOKEN` / 企业 `REQUIRE_CLOUDFLARE_ACCESS_EDGE`）、`RL_DASHBOARD` 限流、零 PII Generic/Telegram Webhook 引擎与零 CDN 双主题响应式 Web 控制台。 |
+| `sidecars/monitor` | Windows 桌面轻量侧栏与提醒层：`sidecar.json`（标题「配额简栏」）、`main.mjs`（30s 心跳、提醒铃铛、DND）、`win32-toast.mjs`（非抢占 WinRT Toast）、`win32-vote-popup.mjs`（安全焦点兜底弹窗）、以及可选被动 CDP `composer-hud-bridge.mjs` / `composer-hud-client.js`。 |
+| `rules/` & `skills/` | `< 500 bytes` 原生插件规则 `rules/AGENTS.md`、双语技能 `skills/family-control/SKILL.md` 与可审查定时周报模板 `automation-weekly-report.template.json`。 |
+| `scripts/` | `install-from-release.ps1`（零编译发行包安装器）、`setup-cloudflare.ps1`（双模式 Cloudflare 部署向导）、`backup-d1.ps1` & `verify-backup.mjs`（D1 导出与内存 SQLite 完整性校验）、`check-oss-clean.mjs`（6 规则零 PII 门禁）与 `test-ops.test.mjs`。 |
 
 ---
 
-## 5. 核心文档索引
+## 6. Windows 快速安装与 Cloudflare 自托管
 
-| 文档 | 说明 |
-| :--- | :--- |
-| [docs/01-整体可行性与风险合规审核报告.md](./docs/01-整体可行性与风险合规审核报告.md) | 前代方案逐项可行性裁决、纯用户态插件架构论证、Windows CredMan 边界分析、Cloudflare Free Tier 容量精算与 ToS 合规红绿灯矩阵。 |
-| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | 产品需求基线规格（账号时间轴分账、私人号物理断连静默、6 选 N 子预算、Turn 边界温和护栏与原生增强设计；*注：现行 v0.3.0 生产实现已明确移除 Flow 积分统计并坚持绝不自动降档模型*）。 |
-| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | 工程架构蓝图：插件清单与 Hooks ProtoJSON 契约、双轨扫描状态机、零知识 E2EE 密码学规范、Cloudflare `FamilyHubDO` / D1 Schema 与双子域隔离部署拓扑。 |
-| [audit/01-existing-docs-and-monitor-audit.md](./audit/01-existing-docs-and-monitor-audit.md) | 历史需求谱系与前代客户端源码安全/脆弱点审计底稿。 |
-| [audit/02-antigravity-mechanisms-and-powertools-audit.md](./audit/02-antigravity-mechanisms-and-powertools-audit.md) | Windows 本机 Antigravity 原生扩展机制与 Win32 CredMan 槽位行为实测审计。 |
-| [audit/03-cloudflare-domain-privacy-and-oss-audit.md](./audit/03-cloudflare-domain-privacy-and-oss-audit.md) | Cloudflare Free Tier 压力建模、零知识隐私密码学及开源解耦审计。 |
-| [audit/04-independent-verification-report.md](./audit/04-independent-verification-report.md) | 设计阶段密码学、SQL 仿真与开源清洁度独立终审记录。 |
-| [audit/05-full-build-e2e-verification-report.md](./audit/05-full-build-e2e-verification-report.md) | 首个完整版本独立安装隔离与端到端联调验收报告。 |
-| [PRIVACY.md](./PRIVACY.md) · [SECURITY.md](./SECURITY.md) · [LICENSE](./LICENSE) | 零知识隐私承诺、漏洞披露与安全策略、MIT 开源协议。 |
+> **系统要求**：Windows 10 (21H2+) 或 Windows 11 (x64)，Node.js `>= 22.5.0`（推荐 Node 24 LTS，可通过 `winget install OpenJS.NodeJS.LTS` 安装），Antigravity `2.38+`。
 
----
+### 6.1 方式一：非技术家庭成员 · 零编译一键安装（推荐）
 
-## 6. Windows 构建、本机安装与 Cloudflare 自托管指南
-
-> **前置环境**：Windows 10 (21H2+) 或 Windows 11 (x64)，Node.js `>= 22.5.0`（推荐 24 LTS），`pnpm >= 10`。
-
-### 6.1 源码构建、测试与严格开源门禁
+无需安装 Git 或 `pnpm`！直接从 GitHub Releases 下载预构建插件包，自动执行严格 **SHA-256 完整性校验**、官方 `agy.exe plugin validate --strict` 检查及 best-effort MCP 热重载：
 
 ```powershell
-# 安装依赖、构建全部自包含产物、严格类型检查并执行全部测试
+# 从最新 GitHub Release 自动下载、校验 SHA-256 并安装到 Windows 插件目录
+powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Force
+
+# 或指定特定版本标签（例如 v0.4.0）
+powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.4.0 -Force
+```
+
+> 若从浏览器直接下载了 `agy-family-control-win-x64.zip` 与 `SHA256SUMS.txt`，也可离线安装：
+> ```powershell
+> powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -AssetZipPath .\agy-family-control-win-x64.zip -ChecksumsPath .\SHA256SUMS.txt -Force
+> ```
+
+### 6.2 方式二：开发者 · 源码构建与本机安装
+
+```powershell
+# 需要 pnpm >= 10
 pnpm install
 pnpm build
 pnpm typecheck
 pnpm test
-
-# 运行 6 规则零 PII / 零密钥 / 域名中立 / agy plugin validate --strict 门禁
 node ./scripts/check-oss-clean.mjs
+
+# 零提权安装或原位升级（自动排除 README 预览图，附带 uninstall.ps1 并尝试热重载 MCP）
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Force
 ```
 
-### 6.2 模式 A：Windows 本机零提权安装（默认离线单机可用）
+卸载插件（默认保留 `${PLUGIN_DATA}` 配置与本地外发审计日志）：
 
 ```powershell
-# 安装或升级至 %USERPROFILE%\.gemini\config\plugins\agy-family-control（零管理员权限、零 .lnk 篡改）
-.\install.ps1 -Force
+# 常规卸载（保留用户数据与本机密钥）
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
 
-# 卸载（可选：-PurgeData 清理本地统计缓存；-PurgeCredentials 清除本机 Win32 CredMan 槽位）
-.\uninstall.ps1
+# 彻底卸载并粉碎本地数据及 Win32 CredMan 槽位（仅限 agy-family-control:vault:*，绝不触碰 Antigravity 主账号凭据）
+powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1" -PurgeData -PurgeCredentials
 ```
 
-安装后在 Antigravity `Plugins Manager` 中启用（升级版本时重新启用/重载插件以激活最新 Sidecar）即可在**默认纯本地离线模式（零外网连接）**下使用：本机 `<15ms` 配额读取、输入框底栏无框行内读数、左下角双栏账号切换器与四项实时切号预检、7 天匀速领航、`/swarm` 并发预检以及 `outbound-audit.jsonl` 本地审计日志（位于 `%LOCALAPPDATA%\agy-family-control\audit\`）。
+### 6.3 云端自托管部署（Cloudflare Workers + D1 + DO）
 
-### 6.3 模式 B：Cloudflare 零知识自托管部署
-
-公开源码与私有部署配置完全物理隔离，所有真实 `wrangler.jsonc`、`.dev.vars*` 与本地运维目录均已被 `.gitignore` 严格忽略：
+默认安装即可在**纯本地离线单机模式（零外网请求）**下使用。如需 2–6 人家庭组零知识协同，只需运行交互式向导：
 
 ```powershell
-# 交互式初始化 Cloudflare D1、FamilyHubDO 与高熵 Secrets（支持 -DryRun 预演）
-.\scripts\setup-cloudflare.ps1
+# 支持两种安全模式：
+#   (A) lightweight — 家庭推荐：双密钥 E2EE + 高熵 DASHBOARD_ADMIN_TOKEN（Cloudflare Access 可选）
+#   (B) enterprise  — 企业双层零信任：强制 Cloudflare Access OIDC/OTP (REQUIRE_CLOUDFLARE_ACCESS_EDGE=true)
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
 ```
 
-向导会基于 `packages/cf-hub/wrangler.jsonc.example` 生成仅留存本机的 `packages/cf-hub/wrangler.jsonc`，将示例占位域名 `agy.example.com`（Web 控制台，建议前置 Cloudflare Access）与 `agy-api.example.com`（设备同步 API）替换为自有子域名。部署完成后，在浏览器本地生成永不出境的家庭共享密钥、主号管理员密钥与 15 分钟一次性设备绑定码，成员在插件端完成绑定即可启用 E2EE 家庭协同。
+向导会自动完成 `wrangler whoami` 预检、D1 建库、生成 `.gitignore` 保护的 `packages/cf-hub/wrangler.jsonc`（含 `RL_DASHBOARD` 限流绑定）、执行 `0001 + 0002 + 0003` 三阶段迁移、先部署 Worker 再在内存中生成并注入 256-bit CSPRNG Secrets（零临时文件落盘）。
 
-后续升级线上 Worker：
+日常 D1 备份与内存 SQLite 完整性校验：
 
 ```powershell
-Set-Location .\packages\cf-hub
-npx wrangler deploy
+# 导出远端 D1 备份至 .local-ops/backups/，生成 .sha256 并自动执行 PRAGMA integrity_check / foreign_key_check
+powershell -ExecutionPolicy Bypass -File .\scripts\backup-d1.ps1
 ```
 
 ---
 
-## 7. 已实现与路线图对照
+## 7. 核心文档索引
 
-| 能力域 | 状态 | 说明 |
-| :--- | :---: | :--- |
-| Slate Instrument 暗/亮双主题 & `中文 / EN` 一键切换 | ✅ 已实现 | 28 / 20 / 16 格分段刻度仪、CNC 钛金双环 SVG/内嵌徽标、严格无 CDN CSP |
-| 统一双语配额标签与双重置时刻 | ✅ 已实现 | 覆盖 Gemini / Claude / GPT 等模型池，同步显示剩余/已用 % 与倒计时 + 本地精确时刻 |
-| 仅统计 Antigravity 配额 · 6 档多色警醒 · 绝不自动降档 | ✅ 已实现 | 排除 Flow 积分，保留 `L1 充裕` 至 `L6 已锁定` 梯度提示与 Turn 起点温和拦截 |
-| 输入框底栏原生行内读数 & `conversationId` 本地遥测 | ✅ 已实现 | 上下文窗口与 `tok/s` 仅留存本机；与 `agy-powertools` 自动紧凑共存 |
-| 左下角悬浮双栏账号切换器（Tier 1 合规预检） | ✅ 已实现 | `account-profiles.json` 零凭据快照、离线 `≈100%` 估算、4 项实时预检、私人号 0 字节直通 |
-| 双密钥零知识 Web 控制台 & 反拼车账实对账 | ✅ 已实现 | 家庭共享密钥视图（屏蔽模型与时段）+ 主号非对称洞察视图 + 6 席权限/插件矩阵 |
-| 单窗口临时提额过半民主表决（含本地与 Win32 弹窗） | ✅ 已实现 | 中文下拉自动带出重置时刻，网页端与本地双向投票同步 |
-| 双端互通 6 人 E2EE 加密群聊 | ✅ 已实现 | 独立加密群聊房间，支持分享脱敏配额状态卡片 |
-| 180s 防撞车协同租约 & 双挡位零轮询云同步 | ✅ 已实现 | `Stop` 驱动 HTTP Pulse + 按需休眠 WS + 5m `alarm()` 日预聚合（Free Tier `<1%`） |
-| 自动模型目录同步与自定义警醒阈值微调 | 🗺️ 规划中 | 允许家庭主号在安全范围内通过策略版本号平滑调整各档预警门槛 |
-| 更多周期效率复盘模板（联动 `/automation`） | 🗺️ 规划中 | 汇总 7 天余量利用率、前缀缓存命中率与 `/swarm` 成本分布周报 |
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [README.en.md](./README.en.md) | Professional English GitHub documentation & quickstart guide |
+| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0`） |
+| [PRIVACY.md](./PRIVACY.md) | 12 类禁传黑名单、零维护者遥测保证、私人号真物理断连、外发审计日志与一键密码学自擦除 |
+| [SECURITY.md](./SECURITY.md) | 漏洞私密披露通道、v0.4.0 威胁模型（设备席位绑定/PIN 锁定/ECDH 群密钥/SSRF 防护/诚实 CDP 披露）与 SLSA 溯源验签 |
+| [docs/01-整体可行性与风险合规审核报告.md](./docs/01-整体可行性与风险合规审核报告.md) | 纯用户态插件论证、Win32 CredMan 边界分析、Cloudflare Free Tier 精算与 ToS 合规红绿灯 |
+| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | 产品需求基线与 Antigravity 原生增强规格（已同步标注 v0.4.0 生产演进变更） |
+| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | 工程蓝图、Hooks ProtoJSON 契约、双轨扫描状态机、密码学原语与 Cloudflare 架构规格 |
+| [audit/](./audit/) | 独立架构、原生机制、隐私开源合规与构建验收审计报告（`01`–`05`） |
 
 ---
 
-## 8. 法律免责、非官方关联与合规使用声明
+## 8. 合规红线与免责声明
 
-1. **非官方关联声明**：`agy-family-control` 是社区独立开发的开源项目，与 Google LLC 或 Cloudflare, Inc. 无任何隶属、背书或赞助关系。Antigravity 与 Google 均为 Google LLC 的注册商标。
-2. **经验估算声明**：本插件展示的 API 等效参考值、离线重置估算（`≈100%`）及共享池分摊比例，均基于公开模型目录与本机官方只读接口读数计算，**不代表 Google 官方计费账单**。
-3. **合规使用红线**：
-   - 本项目面向 **Google 官方允许的家庭组（最多 6 名真实家庭成员）** 或 **全员知情同意的开发小团队**，受管/直通状态在界面中显著透明展示，严禁用于未经使用者知情同意的隐蔽监控。
-   - 本项目**永不提取、上传、跨机分发或云端托管任何 Google OAuth 凭据或 Cookie**，不篡改宿主二进制或劫持 TLS 流量，不支持任何商业共享号拼车转售或无人值守自动轮换切号。请严格遵守 Google 服务条款及适用数据隐私法规。
+> **绝对不碰的合规红线（代码级零触碰）**
+> 1. **永不提取、导出、跨机分发或云端托管** Google OAuth Token、Refresh Token 或浏览器 Cookie。
+> 2. **绝不搭建** OpenAI/Anthropic 反代网关、商业拼车号池或无人值守多号自动轮换调度。
+> 3. **绝不直接改写** Antigravity 内部 SQLite 会话数据库（防止破坏签名链触发 `Invalid thought signature`）。
+> 4. **绝不实现 `auto wakeup`**（禁止在 5h 重置后定时发空消息抢跑计时器）。
+> 5. **绝不远程强杀**其他家庭成员正在运行的会话，**绝不擅自自动降档**用户选择的模型。
+
+- **非官方关联**：`agy-family-control` 为社区独立开源项目（MIT 协议），与 Google LLC 或 Cloudflare, Inc. 无隶属、赞助或背书关系。
+- **使用范围**：适用于 Google 官方允许的家庭组（最多 6 名真实家庭成员，每人使用独立家庭邮箱；**不支持多人违规共用同一个 Google 邮箱**）或全员知情同意的开发团队；受管/直通状态在界面中显著透明展示，严禁用于隐蔽监控。
+- **估算说明**：面板中的等效费用、缓存节省金额、燃速 ETA 与离线重置估算仅供参考，不代表 Google 官方计费账单。

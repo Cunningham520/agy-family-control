@@ -88,8 +88,8 @@ const KNOWN_BUCKETS: Readonly<Record<string, BucketDisplayMeta>> = {
     shortEn: "Experimental 5h",
     windowZh: "5小时限额",
     windowEn: "5-Hour Limit",
-    modelsZh: "Argon 等前沿实验模型",
-    modelsEn: "Argon & frontier experimental models",
+    modelsZh: "Gemini 4 Argon 等前沿实验模型",
+    modelsEn: "Gemini 4 Argon & frontier experimental models",
   },
   "argon-weekly": {
     bucketId: "argon-weekly",
@@ -101,10 +101,27 @@ const KNOWN_BUCKETS: Readonly<Record<string, BucketDisplayMeta>> = {
     shortEn: "Experimental Weekly",
     windowZh: "周限额（7天滚动）",
     windowEn: "Weekly Limit (7d Rolling)",
-    modelsZh: "Argon 等前沿实验模型",
-    modelsEn: "Argon & frontier experimental models",
+    modelsZh: "Gemini 4 Argon 等前沿实验模型",
+    modelsEn: "Gemini 4 Argon & frontier experimental models",
   },
 };
+
+export const UNIFIED_ARGON_BUCKET_LABELS = Object.freeze({
+  zh: {
+    groupName: "前沿实验模型",
+    shortGroup: "实验模型",
+    fiveHourTitle: "前沿实验模型 · 5小时限额",
+    weeklyTitle: "前沿实验模型 · 周限额（7天滚动）",
+    models: "Gemini 4 Argon 等前沿实验模型",
+  },
+  en: {
+    groupName: "Frontier Experimental",
+    shortGroup: "Experimental",
+    fiveHourTitle: "Frontier Experimental · 5-Hour Limit",
+    weeklyTitle: "Frontier Experimental · Weekly Limit (7d Rolling)",
+    models: "Gemini 4 Argon & frontier experimental models",
+  },
+});
 
 const WINDOW_LABELS: Readonly<
   Record<
@@ -166,11 +183,11 @@ function formatSlugTokens(slug: string): string {
 }
 
 function detectBucketGroup(normalized: string): BucketGroupKind {
-  if (normalized.includes("gemini")) {
-    return "gemini";
-  }
   if (normalized.includes("argon")) {
     return "argon";
+  }
+  if (normalized.includes("gemini")) {
+    return "gemini";
   }
   if (/^(?:3p|claude|gpt|openai|anthropic)(?:$|[._-])/.test(normalized)) {
     return "3p";

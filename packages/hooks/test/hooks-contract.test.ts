@@ -246,7 +246,8 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
     );
   }
 
-  // 3. Simulated 500ms hung disk read -> internal 120ms deadline trips in < 150ms!
+  // 3. Simulated 700ms hung disk read -> internal 280ms deadline trips in < 400ms!
+  assert.equal(HOOK_INTERNAL_TIMEOUT_MS, 280);
   const t0 = performance.now();
   const hungOut = await executeHookEvent({
     eventName: "PreInvocation",
@@ -258,18 +259,18 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
     pluginDataDir: dataDir,
     timeoutMs: HOOK_INTERNAL_TIMEOUT_MS,
     readStateFileAsync: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 700));
       return JSON.stringify(buildSnapshot());
     },
   });
   const elapsedMs = performance.now() - t0;
   assert.deepEqual(hungOut, {});
   assert.ok(
-    elapsedMs < 150,
-    `Expected 120ms internal circuit breaker to finish in <150ms, took ${elapsedMs.toFixed(1)}ms`,
+    elapsedMs < 400,
+    `Expected 280ms internal circuit breaker to finish in <400ms, took ${elapsedMs.toFixed(1)}ms`,
   );
 
-  // Also verify subprocess CLI level 500ms hang preemption exits 0 cleanly without waiting 500ms
+  // Also verify subprocess CLI level 900ms hang preemption exits 0 cleanly without waiting 900ms
   const subStart = performance.now();
   const hungCli = spawnSync(
     process.execPath,
@@ -282,7 +283,7 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
       env: {
         ...process.env,
         PLUGIN_DATA: dataDir,
-        AGY_FC_SIMULATE_HANG_MS: "500",
+        AGY_FC_SIMULATE_HANG_MS: "900",
         AGY_FC_DISABLE_DETACHED_SPAWN: "1",
       },
     },
@@ -291,8 +292,8 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
   assert.equal(hungCli.status, 0);
   assert.deepEqual(JSON.parse(hungCli.stdout.trim()), {});
   assert.ok(
-    subElapsed < 350,
-    `Expected CLI subprocess to preempt 500ms hang early (took ${subElapsed.toFixed(1)}ms)`,
+    subElapsed < 650,
+    `Expected CLI subprocess to preempt 900ms hang early (took ${subElapsed.toFixed(1)}ms)`,
   );
 
   // 4. Hot-path latency benchmark (<20ms per evaluation reading real disk quota-state.json)
@@ -715,8 +716,8 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) NEVER auto-downgrades mo
     nowMs: NOW_MS,
   });
   assertStrictProtoJsonKeys(noOverwriteOut);
-  assert.equal(noOverwriteOut.overwrite, undefined, "v2.0 must NEVER auto-downgrade model via overwrite");
-  assert.equal(noOverwriteOut.decision, "ask");
+  assert.equal(noOverwriteOut.overwrite, undefined, "v0.4.0 must NEVER auto-downgrade model via overwrite");
+  assert.equal(noOverwriteOut.decision, "force_ask", "Remaining <=15% must escalate to force_ask (bypasses Always Allow)");
   assert.ok((noOverwriteOut.reason ?? "").includes("绝不自动降档"));
 
   // Read-only swarm `status` call, missing state, corrupt state, and personal_bypass MUST all emit explicit `decision: "allow"`
@@ -790,7 +791,32 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) NEVER auto-downgrades mo
     "utf8",
   );
 
-  const askOut = await executeHookEvent({
+  const askModerateOut = await executeHookEvent({
+    eventName: "PreToolUse",
+    input: {
+      conversationId: "44444444-5555-4666-8777-888888888882",
+      stepIdx: 18,
+      toolCall: {
+        id: "toolu_03a",
+        name: "swarm",
+        args: {
+          action: "add",
+          name: "worker",
+          n: 3,
+          model: "claude-opus-4-6",
+        },
+      },
+    },
+    pluginDataDir: dataDir,
+    nowMs: NOW_MS,
+  });
+  assertStrictProtoJsonKeys(askModerateOut);
+  assert.equal(askModerateOut.decision, "ask");
+  assert.ok(askModerateOut.reason?.includes("22%"));
+  assert.ok(askModerateOut.reason?.includes("3"));
+
+  // fanOutCount >= 4 while pool < 50% escalates to force_ask (`N-02`)
+  const forceAskLargeFanOut = await executeHookEvent({
     eventName: "PreToolUse",
     input: {
       conversationId: "44444444-5555-4666-8777-888888888882",
@@ -809,10 +835,11 @@ test("PreToolUse (`swarm|invoke_subagent|run_workflow`) NEVER auto-downgrades mo
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
   });
-  assertStrictProtoJsonKeys(askOut);
-  assert.equal(askOut.decision, "ask");
-  assert.ok(askOut.reason?.includes("22%"));
-  assert.ok(askOut.reason?.includes("4"));
+  assertStrictProtoJsonKeys(forceAskLargeFanOut);
+  assert.equal(forceAskLargeFanOut.decision, "force_ask");
+  assert.equal(forceAskLargeFanOut.overwrite, undefined);
+  assert.ok(forceAskLargeFanOut.reason?.includes("22%"));
+  assert.ok(forceAskLargeFanOut.reason?.includes("4"));
 });
 
 test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync-detached worker", async (t) => {
@@ -1165,10 +1192,15 @@ test("v0.3.0 hooks emit readable bucket titles + dual reset times and expose syn
   const preflightFile = path.join(dataDir, "switch-preflight.json");
   assert.equal(fs.existsSync(preflightFile), true);
   const preflightJson = JSON.parse(fs.readFileSync(preflightFile, "utf8")) as {
+    status: string;
     safeToSwitch: boolean;
+    lsReachable: boolean;
     checkedAtMs: number;
   };
-  assert.equal(preflightJson.safeToSwitch, true);
+  // v0.4.0 `B-24`: when LS is offline, status MUST be "unknown" (never fail-open safeToSwitch: true)
+  assert.equal(preflightJson.status, "unknown");
+  assert.equal(preflightJson.safeToSwitch, false);
+  assert.equal(preflightJson.lsReachable, false);
   assert.equal(typeof preflightJson.checkedAtMs, "number");
 
   // 3. refresh-telemetry writes local-session-telemetry.json (with byConversation) & refreshes account-profiles.json from LS RPC
