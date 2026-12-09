@@ -1,0 +1,32 @@
+# Local-only private maintenance, handoff, directory maps & deployment records (NEVER upload to GitHub!)
+private-ops/
+.local-ops/
+*.local.md
+
+# Private Cloudflare deployment config & local Wrangler state (NEVER commit!)
+packages/cf-hub/wrangler.jsonc
+.dev.vars
+.dev.vars.*
+.wrangler/
+
+# Dependencies & build caches
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+packages/*/dist/
+dist/*.map
+
+# Local SQLite databases, audit logs, and runtime state
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+outbound-audit*.jsonl
+*.log
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini

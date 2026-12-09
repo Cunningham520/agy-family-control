@@ -1,0 +1,12 @@
+{
+  "name": "agy-family-control",
+  "displayName": "Family Quota & Guardrail Control",
+  "version": "0.1.0",
+  "description": "Windows-native zero-knowledge family & small-team quota monitor, 0-token budget circuit breaker, AI Credits lock, and compliant account switch assistant.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show our family 5h and 7d quota status and remaining daily pace",
+    "Run pre-flight safety check before switching my Antigravity account",
+    "Inspect my local outbound privacy audit log and active Swarm leases"
+  ]
+}

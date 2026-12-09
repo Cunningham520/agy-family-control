@@ -1,0 +1,176 @@
+import type {
+  ActiveLease,
+  LocalConfig,
+  LocalQuotaBucketState,
+  MemberBucketBudgetView,
+  OutboundAuditEntry,
+  QuotaStateSnapshot,
+  SyncPulseRequest,
+} from "@agy-family-control/core";
+
+export const APP_RESOURCE_URI = "ui://family-control/app.html";
+export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
+
+export type PanelTabId = "quota" | "guardrails" | "switch" | "privacy";
+
+export interface LocalPolicyPatch {
+  zeroCreditBurnEnabled?: boolean;
+  longTaskGuardEnabled?: boolean;
+  autoDowngradeSwarmModel?: boolean;
+  fallbackModel?: string;
+  switchTier3ExperimentalEnabled?: boolean;
+}
+
+export interface EnrollFamilyHubInput {
+  endpointUrl: string;
+  familyId: string;
+  familyPasskey: string;
+  enrollmentCode: string;
+  deviceLabel?: string;
+}
+
+export interface EnrollFamilyHubResult {
+  deviceId: string;
+  enrolled: boolean;
+}
+
+export interface SwitchSafetyReport {
+  safeToSwitch: boolean;
+  tier1Ready: boolean;
+  activeLocalConversations: number;
+  activeChildConversations: number;
+  activePresenceLocks: number;
+  peerActiveLeases: number;
+  blockers: string[];
+  recommendedTier: 1 | 2 | 3;
+  steps: string[];
+}
+
+export interface RequestQuotaOverrideInput {
+  bucketId: string;
+  extraPpm: number;
+  reason?: string;
+}
+
+export interface RequestQuotaOverrideResult {
+  requested: boolean;
+  grantId?: string;
+  message: string;
+}
+
+export interface OutboundAuditLogReport {
+  entries: OutboundAuditEntry[];
+  totalBytes: number;
+  auditFilePath: string;
+}
+
+export interface SelfEraseResult {
+  remoteErased: boolean;
+  localVaultCleared: boolean;
+}
+
+/**
+ * Clean RuntimeAdapter contract shared with `@agy-family-control/core` (`FamilyControlRuntime`).
+ */
+export interface RuntimeAdapter {
+  getSnapshot(): Promise<QuotaStateSnapshot>;
+  refreshNow(opts?: { dryRunSync?: boolean }): Promise<QuotaStateSnapshot>;
+  updateLocalPolicy(patch: LocalPolicyPatch): Promise<QuotaStateSnapshot>;
+  enrollFamilyHub(input: EnrollFamilyHubInput): Promise<EnrollFamilyHubResult>;
+  checkSwitchSafety(): Promise<SwitchSafetyReport>;
+  requestQuotaOverride(
+    input: RequestQuotaOverrideInput,
+  ): Promise<RequestQuotaOverrideResult>;
+  readOutboundAuditLog(limit?: number): Promise<OutboundAuditLogReport>;
+  selfEraseAndLeaveFamily(): Promise<SelfEraseResult>;
+}
+
+// ============================================================================
+// Structured View Model delivered to UI (`ui://family-control/app.html`)
+// ============================================================================
+
+export type UiPaceBadge = "Ahead" | "On Track" | "Overburn";
+
+export interface UiWeeklyPaceView {
+  bucketId: string;
+  displayName: string;
+  badge: UiPaceBadge;
+  rawStatus: "untouched" | "early" | "steady" | "fast" | "surplus";
+  remainingPct: number;
+  usedPct: number;
+  elapsedPct: number;
+  paceDeltaPct: number;
+  daysUntilReset: number;
+  dailyBudgetPct: number;
+  projectedDaysLeft: number | null;
+  willExhaustEarly: boolean;
+}
+
+export interface UiBudgetFloorBarView {
+  bucketId: string;
+  allocatedPct: number;
+  burstMaxPct: number;
+  approvedExtraPct: number;
+  effectiveCeilingPct: number;
+  myUsedOfPoolPct: number;
+  utilizationOfCeilingPct: number;
+  poolOfficialRemainingPct: number | null;
+  elasticFrozen: boolean;
+  hardBlockEnabled: boolean;
+  windowResetAtMs: number;
+}
+
+export interface UiPolicyStateView {
+  zeroCreditBurnEnabled: boolean;
+  longTaskGuardEnabled: boolean;
+  swarmPreflightMinRemainingPpm: number;
+  autoDowngradeSwarmModel: boolean;
+  fallbackModel: string;
+  economyAutoActivateBelowPpm: number;
+  switchTier3ExperimentalEnabled: boolean;
+}
+
+export interface UiHubStatusView {
+  enrolled: boolean;
+  airGapped: boolean;
+  privacyMode: "e2ee_strict" | "pseudonymous_standard";
+  endpointOrigin: string | null;
+  familyIdMasked: string | null;
+  deviceIdMasked: string;
+  accountBlindShort: string | null;
+}
+
+export interface UiAppViewState {
+  serverTimeMs: number;
+  activeTab: PanelTabId;
+  snapshot: QuotaStateSnapshot;
+  policy: UiPolicyStateView;
+  hub: UiHubStatusView;
+  weeklyPace: UiWeeklyPaceView[];
+  memberBars: UiBudgetFloorBarView[];
+  activePeerLeases: ActiveLease[];
+  switchSafety: SwitchSafetyReport;
+  auditSummary: {
+    entryCount: number;
+    totalBytes: number;
+    zeroPiiVerified: boolean;
+    recentEntries: OutboundAuditEntry[];
+  };
+  dryRunPreview?: {
+    generatedAtMs: number;
+    byteLength: number;
+    endpointPath: string;
+    envelope: SyncPulseRequest;
+  } | null;
+  tokenSaverDirective: string;
+}
+
+export type {
+  ActiveLease,
+  LocalConfig,
+  LocalQuotaBucketState,
+  MemberBucketBudgetView,
+  OutboundAuditEntry,
+  QuotaStateSnapshot,
+  SyncPulseRequest,
+};

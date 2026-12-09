@@ -1,0 +1,15 @@
+{
+  "name": "@agy-family-control/hooks",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node ./build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@agy-family-control/core": "workspace:*",
+    "zod": "^3.24.2"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "fc": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/mcp-app/server.mjs"],
+      "env": {
+        "AGY_FC_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "AGY_FC_PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

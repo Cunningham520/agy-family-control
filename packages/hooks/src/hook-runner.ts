@@ -1,0 +1,1247 @@
+/**
+ * Antigravity Lifecycle Hook Runner (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostInvocation`, `Stop`).
+ *
+ * Enforces the 3 Unbreakable Hook Engineering Rules (`docs/03` §2.1):
+ *   1. Fail-Open `exit 0`: Any error, corrupt state, unknown event, or timeout outputs `{}` and exits `0`.
+ *   2. `<20ms` Hot Path & `120ms` Hard Internal Timeout (`<150ms` budget): Zero external HTTP calls,
+ *      zero SQLite opens on synchronous hooks; reads only `${PLUGIN_DATA}/quota-state.json` (`< 64 KiB`).
+ *   3. `lsVersion >= 2.38` Gating & Per-Conversation Debounce: Never emits `metadata.user_markdown`
+ *      on `lsVersion < 2.38`, NEVER emits `additionalContext` on any version, and deduplicates
+ *      per-conversation threshold banners in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`.
+ */
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  classifyModelBucketGroup,
+  defaultFiveHourBucketForGroup,
+} from "@agy-family-control/core/src/pricing-catalog.ts";
+import {
+  computeEffectiveMemberBudget,
+  evaluateTurnGuardrail,
+  PPM_SCALE,
+} from "@agy-family-control/core/src/quota-engine.ts";
+import type {
+  AccountRuntimeMode,
+  ActiveLease,
+  LocalQuotaBucketState,
+  MemberBucketBudgetView,
+  QuotaStateSnapshot,
+} from "@agy-family-control/core/src/schemas.ts";
+import {
+  atomicWriteFileSync,
+  resolveSafeNodeExecutable,
+} from "@agy-family-control/core/src/win32-fs-safe.ts";
+
+export const HOOK_INTERNAL_TIMEOUT_MS = 120;
+const MAX_STATE_FILE_BYTES = 64 * 1024;
+const MAX_STDIN_BYTES = 256 * 1024;
+const SESSION_WARMUP_STALE_MS = 60_000;
+const POST_INVOCATION_REFRESH_STALE_MS = 30_000;
+const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
+
+const ECONOMY_STEERING_PROMPT =
+  "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
+
+export type SupportedHookEventName =
+  | "SessionStart"
+  | "PreInvocation"
+  | "PreToolUse"
+  | "PostInvocation"
+  | "Stop";
+
+export interface HookToolCallPayload {
+  readonly id?: string;
+  readonly name?: string;
+  readonly args?: Record<string, unknown>;
+}
+
+export interface HookStdinPayload {
+  readonly conversationId?: string;
+  readonly workspacePaths?: readonly string[];
+  readonly transcriptPath?: string;
+  readonly artifactDirectoryPath?: string;
+  readonly modelName?: string;
+  readonly lastUserInput?: string;
+  readonly hookEventName?: string;
+  readonly cwd?: string;
+  // PreInvocation & PostInvocation
+  readonly invocationNum?: number;
+  readonly initialNumSteps?: number;
+  // PreToolUse
+  readonly toolCall?: HookToolCallPayload;
+  readonly stepIdx?: number;
+  // Stop
+  readonly executionNum?: number;
+  readonly terminationReason?: string;
+  readonly fullyIdle?: boolean;
+  readonly continuationActive?: boolean;
+}
+
+export interface InjectStepItem {
+  readonly errorMessage?: {
+    readonly userMessage: string;
+  };
+  readonly systemMessage?: {
+    readonly systemMessage: string;
+    readonly metadata?: {
+      readonly user_markdown: string;
+    };
+  };
+}
+
+export interface HookProtoJsonOutput {
+  readonly injectSteps?: readonly InjectStepItem[];
+  readonly terminationBehavior?: "" | "terminate";
+  readonly decision?: "allow" | "deny" | "ask" | "force_ask";
+  readonly reason?: string;
+  readonly overwrite?: Record<string, unknown>;
+}
+
+export interface DetachedSpawnRequest {
+  readonly transcriptPath: string;
+  readonly conversationId: string;
+  readonly pluginDataDir: string;
+  readonly pluginRootDir: string;
+  readonly reason: "session_start" | "post_invocation" | "stop_idle";
+}
+
+export interface ExecuteHookOptions {
+  readonly eventName: string;
+  readonly input: HookStdinPayload;
+  readonly pluginDataDir?: string;
+  readonly pluginRootDir?: string;
+  readonly nowMs?: number;
+  readonly timeoutMs?: number;
+  readonly readStateFileAsync?: (stateFilePath: string) => Promise<string | null>;
+  readonly onSpawnDetached?: (req: DetachedSpawnRequest) => void;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+interface ConversationNotifiedRecord {
+  notifiedBands: string[];
+  windowResetAtMs: number | null;
+  updatedAtMs: number;
+}
+
+type NotifiedStoreMap = Record<string, ConversationNotifiedRecord>;
+
+/**
+ * Resolves `${PLUGIN_DATA}` directory consistently across Hook, MCP Server, and Sidecar environments.
+ */
+export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) {
+      return c.trim();
+    }
+  }
+  const home =
+    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
+      ? env.USERPROFILE.trim()
+      : "") || os.homedir();
+  return path.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
+}
+
+export function resolveHookPluginRootDir(env: NodeJS.ProcessEnv = process.env): string {
+  const candidates = [env.PLUGIN_ROOT, env.AGY_FC_PLUGIN_ROOT];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) {
+      return c.trim();
+    }
+  }
+  return process.cwd();
+}
+
+/**
+ * Feature gate for `systemMessage.metadata.user_markdown` (`docs/03` §2.1 Rule 3):
+ * returns `true` ONLY when `lsVersion` parses cleanly to `>= 2.38`.
+ */
+export function supportsUserMarkdownMetadata(
+  lsVersion: string | null | undefined,
+): boolean {
+  if (typeof lsVersion !== "string") {
+    return false;
+  }
+  const match = /^v?(\d+)\.(\d+)/.exec(lsVersion.trim());
+  if (!match) {
+    return false;
+  }
+  const major = Number.parseInt(match[1]!, 10);
+  const minor = Number.parseInt(match[2]!, 10);
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) {
+    return false;
+  }
+  return major > 2 || (major === 2 && minor >= 38);
+}
+
+const VALID_MODES = new Set<AccountRuntimeMode>([
+  "local_only",
+  "signed_out",
+  "personal_bypass",
+  "authorized_family",
+  "restricted_family",
+]);
+
+/**
+ * Lightweight `<0.2ms` defensive parser normalizing `${PLUGIN_DATA}/quota-state.json`
+ * into a guaranteed `QuotaStateSnapshot` (returns `null` on corrupt/invalid JSON).
+ */
+export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot | null {
+  if (!rawText || rawText.length > MAX_STATE_FILE_BYTES) {
+    return null;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.schemaVersion !== undefined && obj.schemaVersion !== 2) {
+    return null;
+  }
+  const rawMode = obj.mode;
+  if (typeof rawMode !== "string" || !VALID_MODES.has(rawMode as AccountRuntimeMode)) {
+    return null;
+  }
+  if (obj.buckets !== undefined && !Array.isArray(obj.buckets)) {
+    return null;
+  }
+
+  const buckets: LocalQuotaBucketState[] = [];
+  for (const item of (obj.buckets as unknown[] | undefined) ?? []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const b = item as Record<string, unknown>;
+    if (typeof b.bucketId !== "string" || b.bucketId.length < 2) {
+      continue;
+    }
+    const remainingPpm =
+      typeof b.remainingPpm === "number" && Number.isFinite(b.remainingPpm)
+        ? Math.max(0, Math.min(PPM_SCALE, Math.round(b.remainingPpm)))
+        : typeof b.remainingFraction === "number" && Number.isFinite(b.remainingFraction)
+          ? Math.max(0, Math.min(PPM_SCALE, Math.round(b.remainingFraction * PPM_SCALE)))
+          : null;
+    if (remainingPpm === null) {
+      continue;
+    }
+    const remainingFraction =
+      typeof b.remainingFraction === "number" && Number.isFinite(b.remainingFraction)
+        ? Math.max(0, Math.min(1, b.remainingFraction))
+        : remainingPpm / PPM_SCALE;
+    const resetAtMs =
+      typeof b.resetAtMs === "number" && Number.isFinite(b.resetAtMs) && b.resetAtMs >= 0
+        ? b.resetAtMs
+        : null;
+
+    buckets.push({
+      bucketId: b.bucketId,
+      displayName: typeof b.displayName === "string" && b.displayName ? b.displayName : b.bucketId,
+      groupName: typeof b.groupName === "string" && b.groupName ? b.groupName : "Models",
+      window:
+        typeof b.window === "string" && b.window
+          ? b.window
+          : b.bucketId.includes("weekly")
+            ? "7d"
+            : "5h",
+      remainingFraction,
+      remainingPpm,
+      resetTimeIso: typeof b.resetTimeIso === "string" ? b.resetTimeIso : null,
+      resetAtMs,
+      untouched: Boolean(b.untouched),
+      likelyReset: Boolean(b.likelyReset),
+    });
+  }
+
+  const myBucketBudgets: MemberBucketBudgetView[] = [];
+  for (const item of (Array.isArray(obj.myBucketBudgets) ? obj.myBucketBudgets : []) as unknown[]) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const mb = item as Record<string, unknown>;
+    if (typeof mb.bucketId !== "string" || typeof mb.windowResetAtMs !== "number") {
+      continue;
+    }
+    myBucketBudgets.push({
+      bucketId: mb.bucketId,
+      windowResetAtMs: mb.windowResetAtMs,
+      allocatedPpm: typeof mb.allocatedPpm === "number" ? mb.allocatedPpm : 250_000,
+      burstMaxPpm: typeof mb.burstMaxPpm === "number" ? mb.burstMaxPpm : 500_000,
+      approvedExtraPpm: typeof mb.approvedExtraPpm === "number" ? mb.approvedExtraPpm : 0,
+      myUsedPpm: typeof mb.myUsedPpm === "number" ? mb.myUsedPpm : 0,
+      poolOfficialRemainingPpm:
+        typeof mb.poolOfficialRemainingPpm === "number" ? mb.poolOfficialRemainingPpm : null,
+      elasticFrozen: Boolean(mb.elasticFrozen),
+      hardBlockEnabled: mb.hardBlockEnabled !== false,
+    });
+  }
+
+  const peerActiveLeases: ActiveLease[] = [];
+  for (const item of (Array.isArray(obj.peerActiveLeases) ? obj.peerActiveLeases : []) as unknown[]) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const l = item as Record<string, unknown>;
+    if (
+      typeof l.leaseId !== "string" ||
+      typeof l.bucketId !== "string" ||
+      typeof l.expiresAtMs !== "number"
+    ) {
+      continue;
+    }
+    const kind =
+      l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"
+        ? l.workloadKind
+        : "interactive";
+    peerActiveLeases.push({
+      leaseId: l.leaseId,
+      bucketId: l.bucketId,
+      workloadKind: kind,
+      estBurnPpmPerMin: typeof l.estBurnPpmPerMin === "number" ? l.estBurnPpmPerMin : 0,
+      expiresAtMs: l.expiresAtMs,
+      e2eeHintBlob: typeof l.e2eeHintBlob === "string" ? l.e2eeHintBlob : null,
+    });
+  }
+
+  const rawCredits =
+    obj.credits && typeof obj.credits === "object" && !Array.isArray(obj.credits)
+      ? (obj.credits as Record<string, unknown>)
+      : null;
+
+  return {
+    schemaVersion: 2,
+    updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
+    lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
+    mode: rawMode as AccountRuntimeMode,
+    activeAccountBlindId: typeof obj.activeAccountBlindId === "string" ? obj.activeAccountBlindId : null,
+    confirmedAccountFingerprint:
+      typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
+    pendingSwitch: Boolean(obj.pendingSwitch),
+    zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
+    economyAutopilotEnabled: obj.economyAutopilotEnabled !== false,
+    economyAutoActivateBelowPpm:
+      typeof obj.economyAutoActivateBelowPpm === "number" ? obj.economyAutoActivateBelowPpm : 150_000,
+    economyTargetModel:
+      typeof obj.economyTargetModel === "string" && obj.economyTargetModel.trim()
+        ? obj.economyTargetModel.trim()
+        : "gemini-2.5-pro",
+    swarmPreflightMinRemainingPpm:
+      typeof obj.swarmPreflightMinRemainingPpm === "number" ? obj.swarmPreflightMinRemainingPpm : 200_000,
+    softWarn80Ppm: typeof obj.softWarn80Ppm === "number" ? obj.softWarn80Ppm : 800_000,
+    sprintWarn95Ppm: typeof obj.sprintWarn95Ppm === "number" ? obj.sprintWarn95Ppm : 950_000,
+    hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1_000_000,
+    runawayLoopHardCapPpm:
+      typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 1_050_000,
+    credits: rawCredits
+      ? {
+          userTierId: typeof rawCredits.userTierId === "string" ? rawCredits.userTierId : null,
+          userTierName: typeof rawCredits.userTierName === "string" ? rawCredits.userTierName : null,
+          availablePromptCredits:
+            typeof rawCredits.availablePromptCredits === "number"
+              ? rawCredits.availablePromptCredits
+              : null,
+          availableFlowCredits:
+            typeof rawCredits.availableFlowCredits === "number"
+              ? rawCredits.availableFlowCredits
+              : null,
+          monthlyPromptCredits:
+            typeof rawCredits.monthlyPromptCredits === "number"
+              ? rawCredits.monthlyPromptCredits
+              : null,
+          monthlyFlowCredits:
+            typeof rawCredits.monthlyFlowCredits === "number"
+              ? rawCredits.monthlyFlowCredits
+              : null,
+        }
+      : null,
+    buckets,
+    myBucketBudgets,
+    peerActiveLeases,
+    ...(typeof obj.activeLocalContextTokens === "number"
+      ? { activeLocalContextTokens: obj.activeLocalContextTokens }
+      : {}),
+    ...(typeof obj.activeLocalCacheHitRatio === "number"
+      ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio }
+      : {}),
+  };
+}
+
+async function defaultReadStateFileAsync(
+  stateFilePath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
+  const simulatedHangMs = Number.parseInt(String(env.AGY_FC_SIMULATE_HANG_MS ?? "0"), 10);
+  if (Number.isFinite(simulatedHangMs) && simulatedHangMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, simulatedHangMs));
+  }
+  try {
+    const stat = await fsp.stat(stateFilePath);
+    if (!stat.isFile() || stat.size > MAX_STATE_FILE_BYTES) {
+      return null;
+    }
+    return await fsp.readFile(stateFilePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function resolveNotifiedFilePath(artifactDirectoryPath: string | undefined): string | null {
+  if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath.trim().length === 0) {
+    return null;
+  }
+  return path.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
+}
+
+function readNotifiedStore(notifiedPath: string): NotifiedStoreMap {
+  try {
+    if (!fs.existsSync(notifiedPath)) {
+      return {};
+    }
+    const raw = fs.readFileSync(notifiedPath, "utf8");
+    if (!raw || raw.length > 64 * 1024) {
+      return {};
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as NotifiedStoreMap;
+  } catch {
+    return {};
+  }
+}
+
+function writeNotifiedStore(notifiedPath: string, store: NotifiedStoreMap): void {
+  try {
+    atomicWriteFileSync(notifiedPath, JSON.stringify(store));
+  } catch {
+    // Non-fatal: never block a hook if scratch dir is read-only
+  }
+}
+
+/**
+ * Checks and updates per-conversation debounce state in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`.
+ * Clears prior records automatically when the quota window resets or usage returns to healthy levels.
+ */
+function filterAndRecordDebouncedBands(params: {
+  artifactDirectoryPath: string | undefined;
+  conversationId: string | undefined;
+  candidateBands: readonly string[];
+  windowResetAtMs: number | null;
+  allClearNow: boolean;
+  nowMs: number;
+}): Set<string> {
+  const { artifactDirectoryPath, conversationId, candidateBands, windowResetAtMs, allClearNow, nowMs } =
+    params;
+  const notifiedPath = resolveNotifiedFilePath(artifactDirectoryPath);
+  if (!notifiedPath || !conversationId) {
+    return new Set(candidateBands);
+  }
+
+  const store = readNotifiedStore(notifiedPath);
+  const existing = store[conversationId];
+
+  if (allClearNow) {
+    if (existing) {
+      delete store[conversationId];
+      writeNotifiedStore(notifiedPath, store);
+    }
+    return new Set();
+  }
+
+  const windowChanged =
+    existing !== undefined &&
+    existing.windowResetAtMs !== null &&
+    windowResetAtMs !== null &&
+    existing.windowResetAtMs !== windowResetAtMs;
+
+  const alreadyNotified = new Set<string>(
+    !existing || windowChanged || !Array.isArray(existing.notifiedBands)
+      ? []
+      : existing.notifiedBands,
+  );
+
+  const newlyTriggered = new Set<string>();
+  for (const band of candidateBands) {
+    if (!alreadyNotified.has(band)) {
+      newlyTriggered.add(band);
+      alreadyNotified.add(band);
+    }
+  }
+
+  if (newlyTriggered.size > 0 || windowChanged) {
+    store[conversationId] = {
+      notifiedBands: [...alreadyNotified],
+      windowResetAtMs,
+      updatedAtMs: nowMs,
+    };
+    writeNotifiedStore(notifiedPath, store);
+  }
+
+  return newlyTriggered;
+}
+
+function formatResetCountdownHint(resetAtMs: number | null, nowMs: number): string {
+  if (resetAtMs === null || resetAtMs <= nowMs) {
+    return "即将自动重置";
+  }
+  const diffMin = Math.max(1, Math.ceil((resetAtMs - nowMs) / 60_000));
+  if (diffMin < 60) {
+    return `距重置还有 ${diffMin} 分钟`;
+  }
+  const hours = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `距重置还有 ${hours} 小时 ${mins} 分钟` : `距重置还有 ${hours} 小时`;
+}
+
+function buildTerminationMessage(
+  baseMessage: string | null,
+  targetBucketId: string,
+  resetAtMs: number | null,
+  nowMs: number,
+): string {
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs);
+  if (baseMessage && baseMessage.includes("出路")) {
+    return `${baseMessage}（${resetHint}）`;
+  }
+  const header =
+    baseMessage ??
+    `🛑 [家庭配额护栏 · 0-Token 安全拦截] 当前家庭共享账号在 ${targetBucketId} 窗口的子预算已达上限（${resetHint}）。`;
+  return (
+    `${header}\n\n` +
+    "您可通过右侧「家庭配额」面板任选以下出路立即恢复工作：\n" +
+    "1. 合规切换至个人非家庭账号（0 秒进入物理断连直通模式）；\n" +
+    "2. 一键向家庭管理员申请本周期临时加额；\n" +
+    "3. 改用当前仍有余量的其他模型池或等待自动重置。"
+  );
+}
+
+function spawnDetachedSyncWorker(
+  req: DetachedSpawnRequest,
+  env: NodeJS.ProcessEnv,
+  customSpawner?: (req: DetachedSpawnRequest) => void,
+): void {
+  if (customSpawner) {
+    customSpawner(req);
+    return;
+  }
+  if (env.AGY_FC_DISABLE_DETACHED_SPAWN === "1") {
+    return;
+  }
+  try {
+    const syncScriptPath = path.resolve(req.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
+    if (!fs.existsSync(syncScriptPath)) {
+      return;
+    }
+    const nodeExe = resolveSafeNodeExecutable({ envOverride: env });
+    const child = spawn(
+      nodeExe,
+      [syncScriptPath, req.transcriptPath, req.conversationId],
+      {
+        cwd: req.pluginRootDir,
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+        windowsHide: true,
+        env: {
+          ...env,
+          PLUGIN_DATA: req.pluginDataDir,
+          PLUGIN_ROOT: req.pluginRootDir,
+          AGY_FC_SYNC_REASON: req.reason,
+        },
+      },
+    );
+    child.unref();
+  } catch {
+    // Fail-Open: background sync failure must never disrupt IDE interaction
+  }
+}
+
+function computeEffectiveRemainingForModel(
+  state: QuotaStateSnapshot,
+  modelName: string | null | undefined,
+  nowMs: number,
+): {
+  targetBucketId: string;
+  effectiveRemainingPpm: number;
+  officialRemainingPpm: number | null;
+  bucketGroup: "gemini" | "3p" | "argon";
+} {
+  const bucketGroup = classifyModelBucketGroup(modelName);
+  const preferred5h = defaultFiveHourBucketForGroup(bucketGroup);
+  const bucket =
+    state.buckets.find((b) => b.bucketId === preferred5h) ??
+    state.buckets.find((b) => b.bucketId.startsWith(bucketGroup) && b.window === "5h") ??
+    (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : undefined);
+
+  const activeBucket =
+    bucket && !(bucket.resetAtMs !== null && bucket.resetAtMs <= nowMs) ? bucket : undefined;
+
+  const targetBucketId = activeBucket?.bucketId ?? preferred5h;
+  const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
+
+  let effectiveRemainingPpm = officialRemainingPpm ?? PPM_SCALE;
+
+  const memberBudget = state.myBucketBudgets.find(
+    (mb) => mb.bucketId === targetBucketId && mb.windowResetAtMs > nowMs,
+  );
+  if (memberBudget) {
+    const eff = computeEffectiveMemberBudget({
+      allocatedPpm: memberBudget.allocatedPpm,
+      burstMaxPpm: memberBudget.burstMaxPpm,
+      approvedExtraPpm: memberBudget.approvedExtraPpm,
+      myUsedPpm: memberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm,
+    });
+    effectiveRemainingPpm = Math.min(
+      effectiveRemainingPpm,
+      Math.max(0, PPM_SCALE - eff.utilizationPpm),
+    );
+  }
+
+  return {
+    targetBucketId,
+    effectiveRemainingPpm,
+    officialRemainingPpm,
+    bucketGroup,
+  };
+}
+
+function handleSessionStart(params: {
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
+  nowMs: number;
+  env: NodeJS.ProcessEnv;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
+}): HookProtoJsonOutput {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+
+  if (state?.mode === "personal_bypass") {
+    return {};
+  }
+
+  // Trigger non-blocking background snapshot warmup when missing or older than 60s
+  if (!state || nowMs - state.updatedAtMs > SESSION_WARMUP_STALE_MS) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "session_start",
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
+
+  if (!state) {
+    return {};
+  }
+
+  const activeHeavyPeerLeases = state.peerActiveLeases.filter(
+    (l) =>
+      l.expiresAtMs > nowMs &&
+      (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal"),
+  );
+
+  if (activeHeavyPeerLeases.length > 0 && supportsUserMarkdownMetadata(state.lsVersion)) {
+    const fired = filterAndRecordDebouncedBands({
+      artifactDirectoryPath: input.artifactDirectoryPath,
+      conversationId: input.conversationId,
+      candidateBands: ["session_peer_lease"],
+      windowResetAtMs: activeHeavyPeerLeases[0]!.expiresAtMs,
+      allClearNow: false,
+      nowMs,
+    });
+    if (fired.has("session_peer_lease")) {
+      const bucketsText = [...new Set(activeHeavyPeerLeases.map((l) => l.bucketId))].join(", ");
+      return {
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: "",
+              metadata: {
+                user_markdown:
+                  `🟠 **家庭共享号忙碌提示**：当前其他家庭成员正在 \`${bucketsText}\` 运行高负载任务（\`/swarm\` 或 \`/goal\`）。` +
+                  "建议错峰并发或查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。",
+              },
+            },
+          },
+        ],
+      };
+    }
+  }
+
+  return {};
+}
+
+function handlePreInvocation(params: {
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  nowMs: number;
+}): HookProtoJsonOutput {
+  const { input, state, nowMs } = params;
+  if (!state || state.mode === "personal_bypass") {
+    return {};
+  }
+
+  const invocationNum =
+    typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum)
+      ? Math.max(0, Math.floor(input.invocationNum))
+      : 0;
+
+  const decision = evaluateTurnGuardrail({
+    state,
+    invocationNum,
+    modelName: input.modelName ?? null,
+    lastUserInput: input.lastUserInput ?? null,
+    nowMs,
+  });
+
+  if (decision.action === "allow_silent_bypass") {
+    return {};
+  }
+
+  // Branch A: 0-Token Gentle Circuit-Breaker on Turn Start (or Runaway >= 105% Fuse at >= 10 loops)
+  if (decision.action === "block_terminate") {
+    if (
+      invocationNum === 0 ||
+      (invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS &&
+        decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE")
+    ) {
+      return {
+        injectSteps: [
+          {
+            errorMessage: {
+              userMessage: buildTerminationMessage(
+                decision.userMessage,
+                decision.targetBucketId,
+                decision.resetAtMs,
+                nowMs,
+              ),
+            },
+          },
+        ],
+        terminationBehavior: "terminate",
+      };
+    }
+    return {};
+  }
+
+  // Only emit soft advisories on turn start (`invocationNum === 0`) to avoid mid-turn noise
+  if (invocationNum > 0) {
+    return {};
+  }
+
+  const candidateBands: string[] = [];
+  if (decision.action === "warn_95_sprint") {
+    candidateBands.push("warn_95");
+  } else if (decision.action === "warn_80_advisory") {
+    candidateBands.push("warn_80");
+  }
+  if (decision.peerCollisionLeases.length > 0) {
+    candidateBands.push("peer_lease");
+  }
+  if (state.economyAutopilotEnabled && decision.shouldInjectEconomySteering) {
+    candidateBands.push("economy_steering");
+  }
+
+  const allClearNow = candidateBands.length === 0;
+  const newlyTriggered = filterAndRecordDebouncedBands({
+    artifactDirectoryPath: input.artifactDirectoryPath,
+    conversationId: input.conversationId,
+    candidateBands,
+    windowResetAtMs: decision.resetAtMs,
+    allClearNow,
+    nowMs,
+  });
+
+  if (newlyTriggered.size === 0) {
+    return {};
+  }
+
+  const markdownSegments: string[] = [];
+  if (newlyTriggered.has("warn_95") && decision.userMessage) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
+    markdownSegments.push(`${decision.userMessage}（${resetHint}）`);
+  } else if (newlyTriggered.has("warn_80") && decision.userMessage) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
+    markdownSegments.push(`${decision.userMessage}（${resetHint}）`);
+  }
+
+  if (newlyTriggered.has("peer_lease")) {
+    markdownSegments.push(
+      `🟠 **协同租约防撞车提醒**：共享池 \`${decision.targetBucketId}\` 正有其他家庭成员持有活跃高负载租约（\`/swarm\` / \`/goal\`），并发大任务可能触发 429 限流。`,
+    );
+  }
+
+  const systemPromptText = newlyTriggered.has("economy_steering")
+    ? ECONOMY_STEERING_PROMPT
+    : "";
+  const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
+
+  // Strict lsVersion < 2.38 downgrade: NEVER emit `metadata.user_markdown` or `additionalContext`!
+  if (!canRenderUserMarkdown) {
+    if (systemPromptText.length > 0) {
+      return {
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: systemPromptText,
+            },
+          },
+        ],
+        terminationBehavior: "",
+      };
+    }
+    return {};
+  }
+
+  if (markdownSegments.length > 0) {
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: systemPromptText,
+            metadata: {
+              user_markdown: markdownSegments.join("\n\n"),
+            },
+          },
+        },
+      ],
+      terminationBehavior: "",
+    };
+  }
+
+  if (systemPromptText.length > 0) {
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: systemPromptText,
+          },
+        },
+      ],
+      terminationBehavior: "",
+    };
+  }
+
+  return {};
+}
+
+function handlePreToolUse(params: {
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  nowMs: number;
+}): HookProtoJsonOutput {
+  const { input, state, nowMs } = params;
+  if (!state || state.mode === "personal_bypass") {
+    return {};
+  }
+
+  const toolName = input.toolCall?.name;
+  if (
+    toolName !== "swarm" &&
+    toolName !== "invoke_subagent" &&
+    toolName !== "run_workflow"
+  ) {
+    return {};
+  }
+
+  const args =
+    input.toolCall?.args &&
+    typeof input.toolCall.args === "object" &&
+    !Array.isArray(input.toolCall.args)
+      ? input.toolCall.args
+      : {};
+
+  // Non-spawning swarm management calls (`status`, `models`, `kill`, `title`) pass straight through
+  if (toolName === "swarm") {
+    const action = typeof args.action === "string" ? args.action : "";
+    if (action !== "add" && action !== "model") {
+      return {};
+    }
+  }
+
+  const requestedModel =
+    typeof args.model === "string" && args.model.trim().length > 0
+      ? args.model.trim()
+      : input.modelName ?? null;
+
+  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm } =
+    computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+
+  // Hard block if account is restricted 0-quota or Zero-Credit-Burn lock is active
+  if (state.mode === "restricted_family") {
+    return {
+      decision: "deny",
+      reason: "当前家庭共享账号处于受限 0 配额状态，已拦截子代理/群智派生。",
+    };
+  }
+  if (
+    state.zeroCreditBurnEnabled &&
+    officialRemainingPpm !== null &&
+    officialRemainingPpm <= 10_000
+  ) {
+    return {
+      decision: "deny",
+      reason: `免费配额池 (${targetBucketId}) 剩余不足 1%，已触发付费 AI Credits 防扣硬锁，禁止派生子代理。`,
+    };
+  }
+
+  let fanOutCount = 1;
+  if (toolName === "swarm") {
+    if (Array.isArray(args.tasks) && args.tasks.length > 0) {
+      fanOutCount = args.tasks.length;
+    } else if (typeof args.n === "number" && Number.isFinite(args.n) && args.n > 1) {
+      fanOutCount = Math.floor(args.n);
+    }
+  } else if (toolName === "run_workflow") {
+    fanOutCount = 2;
+  }
+
+  const fallbackModel = state.economyTargetModel;
+  const supportsModelArg = toolName === "swarm" || toolName === "invoke_subagent";
+  const fallbackPool = computeEffectiveRemainingForModel(state, fallbackModel, nowMs);
+  const alreadyOnFallback =
+    typeof requestedModel === "string" &&
+    requestedModel.toLowerCase() === fallbackModel.toLowerCase();
+
+  // Branch A: Economy Autopilot seamless `overwrite` model downgrade when target pool is tight
+  // and fallback pool has healthier remaining headroom (> 25%)
+  if (
+    supportsModelArg &&
+    state.economyAutopilotEnabled &&
+    !alreadyOnFallback &&
+    effectiveRemainingPpm <= state.economyAutoActivateBelowPpm &&
+    fallbackPool.effectiveRemainingPpm > Math.max(250_000, effectiveRemainingPpm)
+  ) {
+    return {
+      decision: "allow",
+      overwrite: {
+        model: fallbackModel,
+      },
+    };
+  }
+
+  // Branch B: High-risk multi-worker fan-out confirmation (`decision: "ask"`) when budget < 25%
+  if (
+    effectiveRemainingPpm < 250_000 &&
+    (fanOutCount >= 2 || effectiveRemainingPpm < 120_000)
+  ) {
+    const remPct = (effectiveRemainingPpm / 10_000).toFixed(0);
+    const estLow = Math.min(90, Math.max(4, fanOutCount * 4));
+    const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
+    return {
+      decision: "ask",
+      reason: `当前家庭 ${targetBucketId} 子预算仅剩 ${remPct}%，本次操作将并发派生 ${fanOutCount} 个子代理，预计消耗约 ${estLow}%~${estHigh}% 配额。是否确认继续？`,
+    };
+  }
+
+  return {};
+}
+
+function handlePostInvocation(params: {
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
+  nowMs: number;
+  env: NodeJS.ProcessEnv;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
+}): HookProtoJsonOutput {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (!state || state.mode === "personal_bypass") {
+    return {};
+  }
+
+  // Non-blocking background incremental telemetry refresh if > 30s stale
+  if (nowMs - state.updatedAtMs > POST_INVOCATION_REFRESH_STALE_MS) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "post_invocation",
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
+
+  const invocationNum =
+    typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum)
+      ? Math.max(0, Math.floor(input.invocationNum))
+      : 0;
+
+  if (invocationNum < RUNAWAY_LOOP_MIN_INVOCATIONS) {
+    return {};
+  }
+
+  const decision = evaluateTurnGuardrail({
+    state,
+    invocationNum,
+    modelName: input.modelName ?? null,
+    nowMs,
+  });
+
+  if (
+    decision.action === "block_terminate" &&
+    (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" ||
+      decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")
+  ) {
+    return {
+      injectSteps: [
+        {
+          errorMessage: {
+            userMessage:
+              decision.userMessage ??
+              `🛑 [长循环硬缓冲保险丝触发] 当前无人值守循环已穿透 ${decision.targetBucketId} 安全上限，已自动安全停机。`,
+          },
+        },
+      ],
+      terminationBehavior: "terminate",
+    };
+  }
+
+  return {};
+}
+
+function handleStop(params: {
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
+  env: NodeJS.ProcessEnv;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
+}): HookProtoJsonOutput {
+  const { input, state, pluginDataDir, pluginRootDir, env, onSpawnDetached } = params;
+
+  if (input.fullyIdle === true && state?.mode !== "personal_bypass") {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "stop_idle",
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
+
+  // Stop hook NEVER blocks IDE idle transition
+  return {};
+}
+
+/**
+ * Pure programmatic entry point for executing any of the 5 lifecycle hook events
+ * with an internal `120ms` fail-open deadline. Never throws.
+ */
+export async function executeHookEvent(
+  options: ExecuteHookOptions,
+): Promise<HookProtoJsonOutput> {
+  const env = options.env ?? process.env;
+  const timeoutMs = options.timeoutMs ?? HOOK_INTERNAL_TIMEOUT_MS;
+  const nowMs = options.nowMs ?? Date.now();
+  const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
+  const stateFilePath = path.join(pluginDataDir, "quota-state.json");
+  const reader =
+    options.readStateFileAsync ?? ((p: string) => defaultReadStateFileAsync(p, env));
+
+  let timerHandle: ReturnType<typeof setTimeout> | undefined;
+  const timeoutFallback = new Promise<HookProtoJsonOutput>((resolve) => {
+    timerHandle = setTimeout(() => resolve({}), timeoutMs);
+    timerHandle.unref?.();
+  });
+
+  const evaluationTask = (async (): Promise<HookProtoJsonOutput> => {
+    const rawStateText = await reader(stateFilePath);
+    const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
+    const eventName = (options.eventName || options.input.hookEventName || "").trim();
+
+    switch (eventName) {
+      case "SessionStart":
+        return handleSessionStart({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached,
+        });
+      case "PreInvocation":
+        return handlePreInvocation({
+          input: options.input,
+          state,
+          nowMs,
+        });
+      case "PreToolUse":
+        return handlePreToolUse({
+          input: options.input,
+          state,
+          nowMs,
+        });
+      case "PostInvocation":
+        return handlePostInvocation({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached,
+        });
+      case "Stop":
+        return handleStop({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          env,
+          onSpawnDetached: options.onSpawnDetached,
+        });
+      default:
+        return {};
+    }
+  })().catch((): HookProtoJsonOutput => ({}));
+
+  try {
+    return await Promise.race([evaluationTask, timeoutFallback]);
+  } catch {
+    return {};
+  } finally {
+    if (timerHandle !== undefined) {
+      clearTimeout(timerHandle);
+    }
+  }
+}
+
+function readStdinWithLimit(maxBytes: number): Promise<string> {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) {
+      resolve("");
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const done = (text: string) => {
+      if (settled) return;
+      settled = true;
+      resolve(text);
+    };
+
+    process.stdin.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+      total += buf.length;
+      if (total > maxBytes) {
+        done("");
+        return;
+      }
+      chunks.push(buf);
+    });
+    process.stdin.on("end", () => {
+      done(Buffer.concat(chunks).toString("utf8"));
+    });
+    process.stdin.on("error", () => {
+      done("");
+    });
+  });
+}
+
+async function runCliMain(): Promise<void> {
+  let finalized = false;
+  const finishAndExitZero = (payload: HookProtoJsonOutput): never => {
+    if (!finalized) {
+      finalized = true;
+      let serialized = "{}";
+      try {
+        serialized = JSON.stringify(payload ?? {});
+      } catch {
+        serialized = "{}";
+      }
+      try {
+        process.stdout.write(`${serialized}\n`);
+      } catch {
+        // Ignore broken pipe
+      }
+    }
+    process.exit(0);
+  };
+
+  process.on("uncaughtException", () => finishAndExitZero({}));
+  process.on("unhandledRejection", () => finishAndExitZero({}));
+
+  // Hard 120ms process-level safety timer (`<150ms` total budget guarantee)
+  const hardDeadline = setTimeout(() => {
+    finishAndExitZero({});
+  }, HOOK_INTERNAL_TIMEOUT_MS);
+  hardDeadline.unref?.();
+
+  try {
+    const cliEventArg = process.argv[2] ?? "";
+    const rawStdin = await readStdinWithLimit(MAX_STDIN_BYTES);
+    let parsedInput: HookStdinPayload = {};
+    if (rawStdin.trim().length > 0) {
+      try {
+        const candidate = JSON.parse(rawStdin) as unknown;
+        if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+          parsedInput = candidate as HookStdinPayload;
+        }
+      } catch {
+        // Corrupt stdin -> Fail-Open empty object
+        clearTimeout(hardDeadline);
+        finishAndExitZero({});
+      }
+    }
+
+    const result = await executeHookEvent({
+      eventName: cliEventArg || parsedInput.hookEventName || "",
+      input: parsedInput,
+    });
+    clearTimeout(hardDeadline);
+    finishAndExitZero(result);
+  } catch {
+    clearTimeout(hardDeadline);
+    finishAndExitZero({});
+  }
+}
+
+const isDirectCliExecution = (() => {
+  const entryArg = process.argv[1];
+  if (!entryArg || /sync-detached\.[cm]?[jt]s$/i.test(entryArg)) {
+    return false;
+  }
+  const normalize = (p: string): string => {
+    let resolved = path.resolve(p);
+    try {
+      resolved = fs.realpathSync(resolved);
+    } catch {
+      // Keep path.resolve fallback
+    }
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(fileURLToPath(import.meta.url)) === normalize(entryArg);
+})();
+
+if (isDirectCliExecution) {
+  void runCliMain();
+}

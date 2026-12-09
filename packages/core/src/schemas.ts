@@ -1,0 +1,602 @@
+import { z } from "zod";
+
+/**
+ * Helper ensuring every wire/storage object schema rejects unknown keys (`Fail-Closed` against PII leakage).
+ */
+export function strictObject<T extends z.ZodRawShape>(shape: T) {
+  return z.object(shape).strict();
+}
+
+export const UuidV4Schema = z
+  .string()
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    "Invalid UUID format",
+  );
+
+export const Hex64Schema = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, "Expected lowercase 64-char SHA-256/HMAC hex digest");
+
+export const BucketIdSchema = z
+  .string()
+  .regex(
+    /^[a-z0-9][a-z0-9._-]{1,47}$/,
+    "Bucket ID must be a normalized identifier (2-48 lowercase alphanumeric/._- chars)",
+  );
+
+export const DayKeyUtcSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Expected UTC YYYY-MM-DD day key");
+
+/**
+ * Format: v1.<12-byte IV in base64url (16 chars)>.<ciphertext + 16-byte GCM tag in base64url (>=22 chars)>
+ */
+export const E2eeCipherBlobSchema = z
+  .string()
+  .regex(
+    /^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/,
+    "Invalid AES-256-GCM v1 E2EE blob format",
+  );
+
+export const PpmIntSchema = z.number().int().min(0).max(1_000_000);
+export const ExtendedPpmIntSchema = z.number().int().min(0).max(2_000_000);
+export const NonNegativeSafeIntSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(Number.MAX_SAFE_INTEGER);
+
+export const PricingStatusSchema = z.enum(["priced", "provisional_priced"]);
+export type PricingStatus = z.infer<typeof PricingStatusSchema>;
+
+export const WorkloadKindSchema = z.enum([
+  "interactive",
+  "heavy_goal",
+  "heavy_swarm",
+]);
+export type WorkloadKind = z.infer<typeof WorkloadKindSchema>;
+
+export const AccessPolicySchema = z.enum(["authorized", "restricted"]);
+export type AccessPolicy = z.infer<typeof AccessPolicySchema>;
+
+export const PrivacyModeSchema = z.enum([
+  "e2ee_strict",
+  "pseudonymous_standard",
+]);
+export type PrivacyMode = z.infer<typeof PrivacyModeSchema>;
+
+/**
+ * Strictly local-only runtime account state. NEVER transmitted to cloud!
+ */
+export const AccountRuntimeModeSchema = z.enum([
+  "local_only",
+  "signed_out",
+  "personal_bypass",
+  "authorized_family",
+  "restricted_family",
+]);
+export type AccountRuntimeMode = z.infer<typeof AccountRuntimeModeSchema>;
+
+export const E2eeRecordTypeSchema = z.enum([
+  "member_profile",
+  "device_label",
+  "event_detail",
+  "rollup_detail",
+  "lease_hint",
+  "grant_note",
+]);
+export type E2eeRecordType = z.infer<typeof E2eeRecordTypeSchema>;
+
+// ============================================================================
+// Outbound / Cloud Sync Closed Wire Schemas (docs/03 §4.3 & §5.3)
+// ============================================================================
+
+export const QuotaBucketSampleItemSchema = strictObject({
+  bucketId: BucketIdSchema,
+  remainingPpm: PpmIntSchema,
+  resetAtMs: NonNegativeSafeIntSchema.nullable(),
+});
+export type QuotaBucketSampleItem = z.infer<typeof QuotaBucketSampleItemSchema>;
+
+export const QuotaSampleEnvelopeSchema = strictObject({
+  sampledAtMinuteMs: NonNegativeSafeIntSchema,
+  buckets: z.array(QuotaBucketSampleItemSchema).max(32),
+});
+export type QuotaSampleEnvelope = z.infer<typeof QuotaSampleEnvelopeSchema>;
+
+export const LeaseActionSchema = strictObject({
+  op: z.enum(["none", "acquire", "renew", "release"]),
+  leaseId: UuidV4Schema.optional(),
+  bucketId: BucketIdSchema.optional(),
+  workloadKind: WorkloadKindSchema.optional(),
+  estBurnPpmPerMin: NonNegativeSafeIntSchema.optional(),
+  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional(),
+});
+export type LeaseAction = z.infer<typeof LeaseActionSchema>;
+
+/**
+ * Peer lease broadcast structure (`peerActiveLeases`).
+ * Deliberately omits `accountBlindId` and `startedAtMs` for intra-family privacy (`docs/03` §4.1 & §5.3).
+ */
+export const ActiveLeaseSchema = strictObject({
+  leaseId: UuidV4Schema,
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  estBurnPpmPerMin: NonNegativeSafeIntSchema,
+  expiresAtMs: NonNegativeSafeIntSchema,
+  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional(),
+});
+export type ActiveLease = z.infer<typeof ActiveLeaseSchema>;
+
+export const OutboundUsageEventSchema = strictObject({
+  eventId: Hex64Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  occurredMinuteMs: NonNegativeSafeIntSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  totalTokens: NonNegativeSafeIntSchema,
+  costMicroUsd: NonNegativeSafeIntSchema,
+  pricingStatus: PricingStatusSchema,
+  e2eeDetailBlob: E2eeCipherBlobSchema.nullable(),
+  payloadHash: Hex64Schema,
+});
+export type OutboundUsageEvent = z.infer<typeof OutboundUsageEventSchema>;
+
+export const SyncPulseRequestSchema = strictObject({
+  schemaVersion: z.literal(2),
+  familyId: UuidV4Schema,
+  activeAccountBlindId: Hex64Schema,
+  knownPolicyRevision: NonNegativeSafeIntSchema,
+  quotaSample: QuotaSampleEnvelopeSchema.nullable(),
+  leaseAction: LeaseActionSchema,
+  eventsBatch: z.array(OutboundUsageEventSchema).max(100),
+});
+export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
+
+export const MemberBucketBudgetViewSchema = strictObject({
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  allocatedPpm: PpmIntSchema,
+  burstMaxPpm: PpmIntSchema,
+  approvedExtraPpm: PpmIntSchema,
+  myUsedPpm: ExtendedPpmIntSchema,
+  poolOfficialRemainingPpm: PpmIntSchema.nullable(),
+  elasticFrozen: z.boolean(),
+  hardBlockEnabled: z.boolean(),
+});
+export type MemberBucketBudgetView = z.infer<
+  typeof MemberBucketBudgetViewSchema
+>;
+
+export const SyncPulseAckSchema = strictObject({
+  inserted: NonNegativeSafeIntSchema,
+  updated: NonNegativeSafeIntSchema,
+  unchanged: NonNegativeSafeIntSchema,
+});
+export type SyncPulseAck = z.infer<typeof SyncPulseAckSchema>;
+
+export const SyncPulseMatchedResponseSchema = strictObject({
+  serverTimeMs: NonNegativeSafeIntSchema,
+  accountMatched: z.literal(true),
+  accessPolicy: AccessPolicySchema,
+  policyRevision: NonNegativeSafeIntSchema,
+  ack: SyncPulseAckSchema,
+  myBucketBudgets: z.array(MemberBucketBudgetViewSchema),
+  peerActiveLeases: z.array(ActiveLeaseSchema),
+});
+
+export const SyncPulseUnmatchedResponseSchema = strictObject({
+  serverTimeMs: NonNegativeSafeIntSchema,
+  accountMatched: z.literal(false),
+});
+
+export const SyncPulseResponseSchema = z.discriminatedUnion("accountMatched", [
+  SyncPulseMatchedResponseSchema,
+  SyncPulseUnmatchedResponseSchema,
+]);
+export type SyncPulseResponse = z.infer<typeof SyncPulseResponseSchema>;
+
+export const DeviceEnrollRequestSchema = strictObject({
+  enrollmentCode: z.string().min(12).max(128),
+  deviceId: UuidV4Schema,
+  publicKeySpkiB64: z.string().min(32).max(256),
+  e2eeDeviceLabel: E2eeCipherBlobSchema.nullable().optional(),
+});
+export type DeviceEnrollRequest = z.infer<typeof DeviceEnrollRequestSchema>;
+
+export const QuotaOverrideRequestOutboundSchema = strictObject({
+  grantId: UuidV4Schema,
+  familyId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  requestedExtraPpm: z.number().int().min(10_000).max(1_000_000),
+  e2eeReasonBlob: E2eeCipherBlobSchema.nullable(),
+});
+export type QuotaOverrideRequestOutbound = z.infer<
+  typeof QuotaOverrideRequestOutboundSchema
+>;
+
+// ============================================================================
+// Local Runtime Schemas (${PLUGIN_DATA}/quota-state.json & config.json)
+// ============================================================================
+
+export const LocalQuotaBucketStateSchema = strictObject({
+  bucketId: BucketIdSchema,
+  displayName: z.string().min(1).max(120),
+  groupName: z.string().min(1).max(120),
+  window: z.string().min(1).max(32),
+  remainingFraction: z.number().min(0).max(1),
+  remainingPpm: PpmIntSchema,
+  resetTimeIso: z.string().nullable(),
+  resetAtMs: NonNegativeSafeIntSchema.nullable(),
+  untouched: z.boolean(),
+  likelyReset: z.boolean(),
+});
+export type LocalQuotaBucketState = z.infer<typeof LocalQuotaBucketStateSchema>;
+
+export const AiCreditsSnapshotSchema = strictObject({
+  userTierId: z.string().nullable(),
+  userTierName: z.string().nullable(),
+  availablePromptCredits: z.number().nullable(),
+  availableFlowCredits: z.number().nullable(),
+  monthlyPromptCredits: z.number().nullable(),
+  monthlyFlowCredits: z.number().nullable(),
+});
+export type AiCreditsSnapshot = z.infer<typeof AiCreditsSnapshotSchema>;
+
+export const QuotaStateSnapshotSchema = strictObject({
+  schemaVersion: z.literal(2),
+  updatedAtMs: NonNegativeSafeIntSchema,
+  lsVersion: z.string().nullable(),
+  mode: AccountRuntimeModeSchema,
+  activeAccountBlindId: Hex64Schema.nullable(),
+  confirmedAccountFingerprint: Hex64Schema.nullable(),
+  pendingSwitch: z.boolean(),
+  zeroCreditBurnEnabled: z.boolean(),
+  economyAutopilotEnabled: z.boolean(),
+  economyAutoActivateBelowPpm: PpmIntSchema,
+  economyTargetModel: z.string().min(1).max(128),
+  swarmPreflightMinRemainingPpm: PpmIntSchema,
+  softWarn80Ppm: PpmIntSchema,
+  sprintWarn95Ppm: PpmIntSchema,
+  hardBlock100Ppm: ExtendedPpmIntSchema,
+  runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  credits: AiCreditsSnapshotSchema.nullable(),
+  buckets: z.array(LocalQuotaBucketStateSchema),
+  myBucketBudgets: z.array(MemberBucketBudgetViewSchema),
+  peerActiveLeases: z.array(ActiveLeaseSchema),
+  activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
+  activeLocalCacheHitRatio: z.number().min(0).max(1).optional(),
+});
+export type QuotaStateSnapshot = z.infer<typeof QuotaStateSnapshotSchema>;
+
+export const LocalConfigSchema = strictObject({
+  schemaVersion: z.literal(2),
+  deviceId: UuidV4Schema,
+  familyId: UuidV4Schema.nullable().default(null),
+  hubApiBaseUrl: z.string().url().nullable().default(null),
+  dashboardBaseUrl: z.string().url().nullable().default(null),
+  privacyMode: PrivacyModeSchema.default("e2ee_strict"),
+  personalAccountBlindIds: z.array(Hex64Schema).max(32).default([]),
+  zeroCreditBurnEnabled: z.boolean().default(true),
+  economyAutopilotEnabled: z.boolean().default(true),
+  economyAutoActivateBelowPpm: PpmIntSchema.default(150_000),
+  economyTargetModel: z.string().min(1).max(128).default("gemini-2.5-pro"),
+  swarmPreflightMinRemainingPpm: PpmIntSchema.default(200_000),
+  softWarn80Ppm: PpmIntSchema.default(800_000),
+  sprintWarn95Ppm: PpmIntSchema.default(950_000),
+  hardBlock100Ppm: ExtendedPpmIntSchema.default(1_000_000),
+  runawayLoopHardCapPpm: ExtendedPpmIntSchema.default(1_050_000),
+  experimentalLocalColdVaultSwap: z.boolean().default(false),
+});
+export type LocalConfig = z.infer<typeof LocalConfigSchema>;
+
+export const OutboundAuditEntrySchema = strictObject({
+  timestampMs: NonNegativeSafeIntSchema,
+  method: z.enum(["GET", "POST", "PUT", "DELETE", "WS"]),
+  url: z.string().min(1).max(512),
+  endpointPath: z.string().min(1).max(256),
+  byteLength: NonNegativeSafeIntSchema,
+  dryRun: z.boolean(),
+  statusCode: z.number().int().min(100).max(599).nullable(),
+  schemaValidated: z.literal(true),
+  payload: z.unknown(),
+});
+export type OutboundAuditEntry = z.infer<typeof OutboundAuditEntrySchema>;
+
+// ============================================================================
+// 12-Category Forbidden Outbound Data Guard (docs/03 §3.2 & §4.3)
+// ============================================================================
+
+export type ForbiddenDataCategory =
+  | "01_PROMPT_USER_INPUT"
+  | "02_AI_RESPONSE_THINKING"
+  | "03_CODE_DIFF_RAW_ERROR"
+  | "04_WORKSPACE_FILE_PATH"
+  | "05_GIT_IDENTITY"
+  | "06_RAW_OR_MASKED_EMAIL"
+  | "07_OAUTH_OR_SECRET_TOKEN"
+  | "08_COOKIE_WEBVIEW_STATE"
+  | "09_OS_USER_HOST_HARDWARE"
+  | "10_CLIENT_IP_GEOLOCATION"
+  | "11_RAW_CONVERSATION_UUID"
+  | "12_PERSONAL_BYPASS_ACTIVITY";
+
+export class PrivacyPolicyViolationError extends Error {
+  public readonly category: ForbiddenDataCategory;
+  public readonly fieldPath: string;
+
+  constructor(
+    category: ForbiddenDataCategory,
+    fieldPath: string,
+    detail: string,
+  ) {
+    super(`[Zero-Exfiltration Violation: ${category}] at ${fieldPath}: ${detail}`);
+    this.name = "PrivacyPolicyViolationError";
+    this.category = category;
+    this.fieldPath = fieldPath;
+  }
+}
+
+const FORBIDDEN_KEY_CATEGORY_MAP: Readonly<
+  Record<string, ForbiddenDataCategory>
+> = {
+  // 01: Prompt & User Input
+  prompt: "01_PROMPT_USER_INPUT",
+  userinput: "01_PROMPT_USER_INPUT",
+  lastuserinput: "01_PROMPT_USER_INPUT",
+  query: "01_PROMPT_USER_INPUT",
+  content: "01_PROMPT_USER_INPUT",
+  messages: "01_PROMPT_USER_INPUT",
+  userprompt: "01_PROMPT_USER_INPUT",
+  // 02: AI Response & Thinking
+  plannerresponse: "02_AI_RESPONSE_THINKING",
+  thinking: "02_AI_RESPONSE_THINKING",
+  reasoning: "02_AI_RESPONSE_THINKING",
+  toolcalls: "02_AI_RESPONSE_THINKING",
+  toolcall: "02_AI_RESPONSE_THINKING",
+  toolargs: "02_AI_RESPONSE_THINKING",
+  toolinput: "02_AI_RESPONSE_THINKING",
+  toolresponse: "02_AI_RESPONSE_THINKING",
+  transcript: "02_AI_RESPONSE_THINKING",
+  // 03: Code, Diff & Raw Error Strings
+  code: "03_CODE_DIFF_RAW_ERROR",
+  diff: "03_CODE_DIFF_RAW_ERROR",
+  patch: "03_CODE_DIFF_RAW_ERROR",
+  errortext: "03_CODE_DIFF_RAW_ERROR",
+  errormessage: "03_CODE_DIFF_RAW_ERROR",
+  retryerrors: "03_CODE_DIFF_RAW_ERROR",
+  stack: "03_CODE_DIFF_RAW_ERROR",
+  stacktrace: "03_CODE_DIFF_RAW_ERROR",
+  stderr: "03_CODE_DIFF_RAW_ERROR",
+  stdout: "03_CODE_DIFF_RAW_ERROR",
+  // 04: Workspace & File Paths
+  cwd: "04_WORKSPACE_FILE_PATH",
+  workspace: "04_WORKSPACE_FILE_PATH",
+  workspacepath: "04_WORKSPACE_FILE_PATH",
+  workspacepaths: "04_WORKSPACE_FILE_PATH",
+  workspaceuris: "04_WORKSPACE_FILE_PATH",
+  projectname: "04_WORKSPACE_FILE_PATH",
+  projectpath: "04_WORKSPACE_FILE_PATH",
+  transcriptpath: "04_WORKSPACE_FILE_PATH",
+  artifactdirectorypath: "04_WORKSPACE_FILE_PATH",
+  filepath: "04_WORKSPACE_FILE_PATH",
+  // 05: Git Repository Identity
+  giturl: "05_GIT_IDENTITY",
+  remoteurl: "05_GIT_IDENTITY",
+  branch: "05_GIT_IDENTITY",
+  branchname: "05_GIT_IDENTITY",
+  commit: "05_GIT_IDENTITY",
+  commitsha: "05_GIT_IDENTITY",
+  gitemail: "05_GIT_IDENTITY",
+  // 06: Raw or Half-Masked Google Email
+  email: "06_RAW_OR_MASKED_EMAIL",
+  accountemail: "06_RAW_OR_MASKED_EMAIL",
+  useremail: "06_RAW_OR_MASKED_EMAIL",
+  emailmasked: "06_RAW_OR_MASKED_EMAIL",
+  idtokenemail: "06_RAW_OR_MASKED_EMAIL",
+  lastloginusername: "06_RAW_OR_MASKED_EMAIL",
+  // 07: OAuth & Secret Credentials
+  accesstoken: "07_OAUTH_OR_SECRET_TOKEN",
+  refreshtoken: "07_OAUTH_OR_SECRET_TOKEN",
+  idtoken: "07_OAUTH_OR_SECRET_TOKEN",
+  csrftoken: "07_OAUTH_OR_SECRET_TOKEN",
+  credential: "07_OAUTH_OR_SECRET_TOKEN",
+  credentialblob: "07_OAUTH_OR_SECRET_TOKEN",
+  passkey: "07_OAUTH_OR_SECRET_TOKEN",
+  familypasskey: "07_OAUTH_OR_SECRET_TOKEN",
+  privatekey: "07_OAUTH_OR_SECRET_TOKEN",
+  // 08: Cookies & WebView Session
+  cookie: "08_COOKIE_WEBVIEW_STATE",
+  cookies: "08_COOKIE_WEBVIEW_STATE",
+  cfauthorization: "08_COOKIE_WEBVIEW_STATE",
+  localstorage: "08_COOKIE_WEBVIEW_STATE",
+  // 09: Windows Username, Hostname & Hardware IDs
+  username: "09_OS_USER_HOST_HARDWARE",
+  osusername: "09_OS_USER_HOST_HARDWARE",
+  hostname: "09_OS_USER_HOST_HARDWARE",
+  computername: "09_OS_USER_HOST_HARDWARE",
+  macaddress: "09_OS_USER_HOST_HARDWARE",
+  machineguid: "09_OS_USER_HOST_HARDWARE",
+  serialnumber: "09_OS_USER_HOST_HARDWARE",
+  // 10: Client IP & Geolocation
+  ip: "10_CLIENT_IP_GEOLOCATION",
+  clientip: "10_CLIENT_IP_GEOLOCATION",
+  cfconnectingip: "10_CLIENT_IP_GEOLOCATION",
+  geolocation: "10_CLIENT_IP_GEOLOCATION",
+  city: "10_CLIENT_IP_GEOLOCATION",
+  country: "10_CLIENT_IP_GEOLOCATION",
+  // 11: Raw Conversation / Session UUIDs
+  sessionid: "11_RAW_CONVERSATION_UUID",
+  conversationid: "11_RAW_CONVERSATION_UUID",
+  parentconversationid: "11_RAW_CONVERSATION_UUID",
+  rootconversationid: "11_RAW_CONVERSATION_UUID",
+  // 12: Personal Non-Family Bypass Activity Telemetry
+  nonfamilybypass: "12_PERSONAL_BYPASS_ACTIVITY",
+  activeaccountmode: "12_PERSONAL_BYPASS_ACTIVITY",
+  personalbypass: "12_PERSONAL_BYPASS_ACTIVITY",
+};
+
+// Runtime-constructed token regexes so static OSS scanners never see literal token prefixes in source code
+const OAUTH_ACCESS_RE = new RegExp(["ya", "29", "\\.[A-Za-z0-9._-]{6,}"].join(""));
+const OAUTH_REFRESH_RE = new RegExp(["1", "//", "0[A-Za-z0-9._-]{6,}"].join(""));
+const GITHUB_PAT_RE = new RegExp(["ghp", "_", "[A-Za-z0-9]{16,}"].join(""));
+const GOOGLE_API_KEY_RE = new RegExp(["AIza", "Sy", "[A-Za-z0-9_-]{20,}"].join(""));
+const JWT_RE = new RegExp(
+  ["\\bey", "J[A-Za-z0-9_-]{9,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b"].join(""),
+);
+const PEM_KEY_RE = new RegExp(
+  ["-----BEGIN [A-Z0-9 ]*PRI", "VATE KEY-----"].join(""),
+);
+
+const EMAIL_VALUE_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const MASKED_EMAIL_VALUE_RE = /[A-Za-z0-9]+\*{2,}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const WIN_PATH_VALUE_RE = /\b[A-Za-z]:[\\/][^\s"']+/;
+const UNC_PATH_VALUE_RE = /\\\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_.$ -]+/;
+const POSIX_PATH_VALUE_RE = /(?:^|[\s"'])\/(?:Users|home|var|etc|opt|mnt|private)\/[^\s"']+/;
+const GIT_REMOTE_VALUE_RE =
+  /(?:ssh:\/\/git@|git@[A-Za-z0-9.-]+:|https?:\/\/[A-Za-z0-9.-]+\/[^\s"']+\.git\b)/i;
+const IPV4_VALUE_RE =
+  /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
+
+function normalizeKey(key: string): string {
+  return key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+
+function inspectStringValue(val: string, fieldPath: string): void {
+  if (val.toLowerCase().includes("non_family_bypass")) {
+    throw new PrivacyPolicyViolationError(
+      "12_PERSONAL_BYPASS_ACTIVITY",
+      fieldPath,
+      "Personal non-family bypass state must never be reported",
+    );
+  }
+  if (
+    OAUTH_ACCESS_RE.test(val) ||
+    OAUTH_REFRESH_RE.test(val) ||
+    GITHUB_PAT_RE.test(val) ||
+    GOOGLE_API_KEY_RE.test(val) ||
+    JWT_RE.test(val) ||
+    PEM_KEY_RE.test(val)
+  ) {
+    throw new PrivacyPolicyViolationError(
+      "07_OAUTH_OR_SECRET_TOKEN",
+      fieldPath,
+      "Credential or secret token signature detected in outbound string",
+    );
+  }
+  if (GIT_REMOTE_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError(
+      "05_GIT_IDENTITY",
+      fieldPath,
+      "Git remote repository URL detected in outbound string",
+    );
+  }
+  if (MASKED_EMAIL_VALUE_RE.test(val) || EMAIL_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError(
+      "06_RAW_OR_MASKED_EMAIL",
+      fieldPath,
+      "Raw or half-masked email address detected in outbound string",
+    );
+  }
+  if (
+    WIN_PATH_VALUE_RE.test(val) ||
+    UNC_PATH_VALUE_RE.test(val) ||
+    POSIX_PATH_VALUE_RE.test(val)
+  ) {
+    throw new PrivacyPolicyViolationError(
+      "04_WORKSPACE_FILE_PATH",
+      fieldPath,
+      "Filesystem path detected in outbound string",
+    );
+  }
+  if (IPV4_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError(
+      "10_CLIENT_IP_GEOLOCATION",
+      fieldPath,
+      "IPv4 address literal detected in outbound string",
+    );
+  }
+}
+
+/**
+ * Deeply inspects any outbound object/array/primitive before serialization or socket egress.
+ * Throws `PrivacyPolicyViolationError` immediately if any of the 12 forbidden categories is found.
+ */
+export function assertZeroForbiddenOutboundData(
+  value: unknown,
+  fieldPath = "$",
+  seen = new Set<object>(),
+): void {
+  if (value === null || value === undefined) {
+    return;
+  }
+  if (typeof value === "string") {
+    inspectStringValue(value, fieldPath);
+    return;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return;
+  }
+  if (typeof value !== "object") {
+    throw new PrivacyPolicyViolationError(
+      "03_CODE_DIFF_RAW_ERROR",
+      fieldPath,
+      `Unsupported non-JSON primitive type: ${typeof value}`,
+    );
+  }
+
+  if (seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      assertZeroForbiddenOutboundData(value[i], `${fieldPath}[${i}]`, seen);
+    }
+    return;
+  }
+
+  for (const [rawKey, childVal] of Object.entries(
+    value as Record<string, unknown>,
+  )) {
+    const childPath = `${fieldPath}.${rawKey}`;
+    const norm = normalizeKey(rawKey);
+    const forbiddenCategory = FORBIDDEN_KEY_CATEGORY_MAP[norm];
+    if (forbiddenCategory) {
+      throw new PrivacyPolicyViolationError(
+        forbiddenCategory,
+        childPath,
+        `Forbidden outbound key "${rawKey}" is strictly prohibited`,
+      );
+    }
+    assertZeroForbiddenOutboundData(childVal, childPath, seen);
+  }
+}
+
+/**
+ * Recursively strips any forbidden keys from an untrusted diagnostic object for safe local inspection.
+ */
+export function stripForbiddenKeysRecursive(value: unknown): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripForbiddenKeysRecursive(item));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const norm = normalizeKey(k);
+      if (FORBIDDEN_KEY_CATEGORY_MAP[norm]) {
+        continue;
+      }
+      out[k] = stripForbiddenKeysRecursive(v);
+    }
+    return out;
+  }
+  return value;
+}

@@ -1,0 +1,435 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+import {
+  decodeCompactionCheckpointTokens,
+  decodeGenMetadataBlob,
+  decodeStepGenMetadataIndex,
+} from "./protobuf-lite.ts";
+import {
+  ensureDirSync,
+  safeCopyFileSync,
+  safeRemoveRecursiveSync,
+} from "./win32-fs-safe.ts";
+
+export const MAX_SINGLE_DB_SNAPSHOT_BYTES = 64 * 1024 * 1024; // 64 MiB per DB (`docs/03` §3.2(3))
+export const MAX_BATCH_SNAPSHOT_BYTES = 128 * 1024 * 1024; // 128 MiB per scan batch
+
+export interface SqliteScanBatchBudget {
+  bytesCopiedSoFar: number;
+  readonly maxSingleDbBytes?: number;
+  readonly maxBatchBytes?: number;
+  readonly tempRootDir?: string;
+}
+
+function getFileStatOrZero(filePath: string): fs.Stats | null {
+  try {
+    return fs.statSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+function buildStatFingerprint(stat: fs.Stats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+
+function toImmutableSqliteUri(filePath: string): string {
+  const fileUrl = pathToFileURL(path.resolve(filePath)).href;
+  return `${fileUrl.replace(/^file:\/\/\//, "file:/")}?mode=ro&immutable=1`;
+}
+
+function copyHotDbSnapshotAndQuery<T>(
+  resolvedDbPath: string,
+  walPath: string,
+  walSize: number,
+  dbSize: number,
+  budget: SqliteScanBatchBudget,
+  queryFn: (db: DatabaseSync) => T,
+): T {
+  const maxSingle = budget.maxSingleDbBytes ?? MAX_SINGLE_DB_SNAPSHOT_BYTES;
+  const maxBatch = budget.maxBatchBytes ?? MAX_BATCH_SNAPSHOT_BYTES;
+  const totalCopyBytes = dbSize + walSize;
+
+  if (totalCopyBytes > maxSingle) {
+    throw new RangeError(
+      `Active WAL database exceeds single-DB snapshot cap (${totalCopyBytes} > ${maxSingle})`,
+    );
+  }
+  if (budget.bytesCopiedSoFar + totalCopyBytes > maxBatch) {
+    throw new RangeError(
+      `Batch WAL snapshot budget exhausted (${budget.bytesCopiedSoFar + totalCopyBytes} > ${maxBatch})`,
+    );
+  }
+
+  const tempBase = budget.tempRootDir ?? os.tmpdir();
+  ensureDirSync(tempBase);
+  const snapDir = path.join(tempBase, `agy-fc-ro-${randomUUID()}`);
+  ensureDirSync(snapDir);
+
+  const snapDbPath = path.join(snapDir, "snapshot.db");
+  const snapWalPath = path.join(snapDir, "snapshot.db-wal");
+
+  let db: DatabaseSync | null = null;
+  try {
+    safeCopyFileSync(resolvedDbPath, snapDbPath);
+    if (walSize > 0 && fs.existsSync(walPath)) {
+      safeCopyFileSync(walPath, snapWalPath);
+    }
+    budget.bytesCopiedSoFar += totalCopyBytes;
+
+    // Open isolated snapshot copy in `%TEMP%` so WAL merges locally with 0 locks on the live IDE session DB!
+    db = new DatabaseSync(snapDbPath, { open: true });
+    return queryFn(db);
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error on snapshot
+    }
+    safeRemoveRecursiveSync(snapDir);
+  }
+}
+
+/**
+ * Windows Lock-Free Read-Only SQLite Opener (`docs/03` §3.2(3) & `audit/02` §1.3 `openReadOnlyDatabase`):
+ * 1) Cold DB (`no -journal` and absent/0-byte `-wal`): zero-copy `file:<path>?mode=ro&immutable=1` with pre/post stat fingerprint check.
+ *    If the DB wakes up mid-read (fingerprint changed), transparently falls back to isolated `%TEMP%` snapshot!
+ * 2) Active WAL DB (`-journal` or non-empty `-wal`): copies `.db` + `.db-wal` to `%TEMP%\agy-fc-ro-<uuid>\` (`<= 64 MiB` / `128 MiB` cap),
+ *    queries the private snapshot with **0 `-shm` touch and 0 `SQLITE_BUSY` interference** on `language_server`, and cleans up in `finally`!
+ */
+export function openReadOnlyDatabase<T>(
+  dbPath: string,
+  queryFn: (db: DatabaseSync) => T,
+  batchBudget?: SqliteScanBatchBudget,
+): T {
+  const resolvedDbPath = path.resolve(dbPath);
+  const statBefore = getFileStatOrZero(resolvedDbPath);
+  if (!statBefore || !statBefore.isFile()) {
+    throw new Error(`SQLite file not found: ${resolvedDbPath}`);
+  }
+
+  const journalPath = `${resolvedDbPath}-journal`;
+  const walPath = `${resolvedDbPath}-wal`;
+  const hasJournal = fs.existsSync(journalPath);
+  const walStat = getFileStatOrZero(walPath);
+  const walSize = walStat ? walStat.size : 0;
+
+  const budget: SqliteScanBatchBudget = batchBudget ?? { bytesCopiedSoFar: 0 };
+
+  if (!hasJournal && walSize === 0) {
+    const fpBefore = buildStatFingerprint(statBefore);
+    let roDb: DatabaseSync | null = null;
+    try {
+      roDb = new DatabaseSync(toImmutableSqliteUri(resolvedDbPath), {
+        open: true,
+        readOnly: true,
+      });
+      const result = queryFn(roDb);
+      roDb.close();
+      roDb = null;
+
+      const statAfter = getFileStatOrZero(resolvedDbPath);
+      const walAfter = getFileStatOrZero(walPath);
+      if (
+        statAfter &&
+        buildStatFingerprint(statAfter) === fpBefore &&
+        (!walAfter || walAfter.size === 0)
+      ) {
+        return result;
+      }
+      // File woke up concurrently during immutable read -> retry cleanly via `%TEMP%` snapshot
+    } catch {
+      try {
+        roDb?.close();
+      } catch {
+        // Ignore
+      }
+    }
+
+    const latestStat = getFileStatOrZero(resolvedDbPath) ?? statBefore;
+    const latestWal = getFileStatOrZero(walPath);
+    return copyHotDbSnapshotAndQuery(
+      resolvedDbPath,
+      walPath,
+      latestWal ? latestWal.size : 0,
+      latestStat.size,
+      budget,
+      queryFn,
+    );
+  }
+
+  return copyHotDbSnapshotAndQuery(
+    resolvedDbPath,
+    walPath,
+    walSize,
+    statBefore.size,
+    budget,
+    queryFn,
+  );
+}
+
+export interface SessionSqliteCalibrationResult {
+  readonly calibrated: boolean;
+  /** Map of `stepIndex -> standalone thinkingTokens` extracted from `gen_metadata`. */
+  readonly stepThinkingTokens: ReadonlyMap<number, number>;
+  /** Map of `stepIndex -> fallback modelName` extracted from `gen_metadata` (`field 1 -> 21 / 19`). */
+  readonly stepModels: ReadonlyMap<number, string>;
+  /** Sum of hidden background compaction tokens (`steps` `step_type = 23`). */
+  readonly compactionTokensTotal: number;
+}
+
+function toUint8Array(val: unknown): Uint8Array | null {
+  if (val instanceof Uint8Array) {
+    return val;
+  }
+  if (Buffer.isBuffer(val)) {
+    return new Uint8Array(val);
+  }
+  return null;
+}
+
+/**
+ * Tier-B Optional SQLite Calibrator (`docs/03` §3.2(3)):
+ * Supplements Tier-A JSONL with `thinkingTokens`, `step_type = 23` compaction tokens, and 3rd-tier historical model names.
+ * Wrapped in non-fatal `try/catch` so any internal Antigravity `.db` schema change gracefully degrades to Tier-A JSONL!
+ */
+export function calibrateSessionFromSqlite(
+  sessionDbPath: string,
+  batchBudget?: SqliteScanBatchBudget,
+): SessionSqliteCalibrationResult {
+  const emptyResult: SessionSqliteCalibrationResult = {
+    calibrated: false,
+    stepThinkingTokens: new Map(),
+    stepModels: new Map(),
+    compactionTokensTotal: 0,
+  };
+
+  if (!fs.existsSync(sessionDbPath)) {
+    return emptyResult;
+  }
+
+  try {
+    return openReadOnlyDatabase(
+      sessionDbPath,
+      (db) => {
+        const tablesRows = db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .all() as Array<{ name?: string }>;
+        const tableNames = new Set(
+          tablesRows.map((r) => String(r.name ?? "")),
+        );
+
+        const genByIdx = new Map<
+          number,
+          { modelName: string | null; thinkingTokens: number | null }
+        >();
+
+        if (tableNames.has("gen_metadata")) {
+          const genRows = db
+            .prepare("SELECT idx, data FROM gen_metadata")
+            .all() as Array<{ idx?: number; data?: unknown }>;
+          for (const row of genRows) {
+            if (typeof row.idx !== "number") {
+              continue;
+            }
+            const bytes = toUint8Array(row.data);
+            if (!bytes) {
+              continue;
+            }
+            const decoded = decodeGenMetadataBlob(bytes);
+            genByIdx.set(row.idx, {
+              modelName: decoded.modelName,
+              thinkingTokens: decoded.thinkingTokens,
+            });
+          }
+        }
+
+        const stepThinkingTokens = new Map<number, number>();
+        const stepModels = new Map<number, string>();
+        let compactionTokensTotal = 0;
+
+        if (tableNames.has("steps")) {
+          const stepRows = db
+            .prepare(
+              "SELECT idx, step_type, metadata FROM steps WHERE step_type IN (15, 23)",
+            )
+            .all() as Array<{
+            idx?: number;
+            step_type?: number;
+            metadata?: unknown;
+          }>;
+
+          for (const sRow of stepRows) {
+            const stepIdx = typeof sRow.idx === "number" ? sRow.idx : -1;
+            const metaBytes = toUint8Array(sRow.metadata);
+
+            if (sRow.step_type === 23 && metaBytes) {
+              compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+            } else if (sRow.step_type === 15 && stepIdx >= 0) {
+              const linkedGenIdx = metaBytes
+                ? (decodeStepGenMetadataIndex(metaBytes) ?? stepIdx)
+                : stepIdx;
+              const gen = genByIdx.get(linkedGenIdx) ?? genByIdx.get(stepIdx);
+              if (gen) {
+                if (
+                  typeof gen.thinkingTokens === "number" &&
+                  gen.thinkingTokens > 0
+                ) {
+                  stepThinkingTokens.set(stepIdx, gen.thinkingTokens);
+                }
+                if (gen.modelName) {
+                  stepModels.set(stepIdx, gen.modelName);
+                }
+              }
+            }
+          }
+        }
+
+        // Also map direct `gen_metadata.idx` entries if `steps` linkage wasn't populated
+        for (const [gIdx, gen] of genByIdx.entries()) {
+          if (
+            !stepThinkingTokens.has(gIdx) &&
+            typeof gen.thinkingTokens === "number" &&
+            gen.thinkingTokens > 0
+          ) {
+            stepThinkingTokens.set(gIdx, gen.thinkingTokens);
+          }
+          if (!stepModels.has(gIdx) && gen.modelName) {
+            stepModels.set(gIdx, gen.modelName);
+          }
+        }
+
+        return {
+          calibrated: true,
+          stepThinkingTokens,
+          stepModels,
+          compactionTokensTotal,
+        };
+      },
+      batchBudget,
+    );
+  } catch {
+    return emptyResult;
+  }
+}
+
+export interface ConversationSummaryIndexSnapshot {
+  readonly parentByConversationId: ReadonlyMap<string, string>;
+  readonly rootByConversationId: ReadonlyMap<string, string>;
+  readonly notFullyIdleConversationIds: ReadonlySet<string>;
+}
+
+/**
+ * Lock-freely reads `%USERPROFILE%\.gemini\antigravity\conversation_summaries.db` (`conversation_summaries` & `conversation_parents`)
+ * to discover nested subagent / Swarm worker topology and `not_fully_idle` flags (`docs/03` §3.1(2)).
+ */
+export function readConversationSummariesIndex(
+  summariesDbPath: string,
+  batchBudget?: SqliteScanBatchBudget,
+): ConversationSummaryIndexSnapshot {
+  const parentMap = new Map<string, string>();
+  const rootMap = new Map<string, string>();
+  const notIdleSet = new Set<string>();
+
+  if (!fs.existsSync(summariesDbPath)) {
+    return {
+      parentByConversationId: parentMap,
+      rootByConversationId: rootMap,
+      notFullyIdleConversationIds: notIdleSet,
+    };
+  }
+
+  try {
+    openReadOnlyDatabase(
+      summariesDbPath,
+      (db) => {
+        const tables = new Set(
+          (
+            db
+              .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+              .all() as Array<{ name?: string }>
+          ).map((r) => String(r.name ?? "")),
+        );
+
+        if (tables.has("conversation_parents")) {
+          const rows = db
+            .prepare(
+              "SELECT conversation_id, parent_id FROM conversation_parents",
+            )
+            .all() as Array<{ conversation_id?: string; parent_id?: string }>;
+          for (const r of rows) {
+            if (r.conversation_id && r.parent_id) {
+              parentMap.set(r.conversation_id, r.parent_id);
+            }
+          }
+        }
+
+        if (tables.has("conversation_summaries")) {
+          const cols = new Set(
+            (
+              db
+                .prepare("PRAGMA table_info(conversation_summaries)")
+                .all() as Array<{ name?: string }>
+            ).map((c) => String(c.name ?? "")),
+          );
+
+          const hasParentCol = cols.has("parent_conversation_id");
+          const hasNotIdleCol = cols.has("not_fully_idle");
+          const selectCols = [
+            "conversation_id",
+            ...(hasParentCol ? ["parent_conversation_id"] : []),
+            ...(hasNotIdleCol ? ["not_fully_idle"] : []),
+          ].join(", ");
+
+          const rows = db
+            .prepare(`SELECT ${selectCols} FROM conversation_summaries`)
+            .all() as Array<{
+            conversation_id?: string;
+            parent_conversation_id?: string | null;
+            not_fully_idle?: number | boolean | null;
+          }>;
+
+          for (const r of rows) {
+            if (!r.conversation_id) {
+              continue;
+            }
+            if (r.parent_conversation_id && !parentMap.has(r.conversation_id)) {
+              parentMap.set(r.conversation_id, r.parent_conversation_id);
+            }
+            if (r.not_fully_idle) {
+              notIdleSet.add(r.conversation_id);
+            }
+          }
+        }
+      },
+      batchBudget,
+    );
+
+    // Resolve transitive root conversation IDs with cycle guard
+    for (const childId of parentMap.keys()) {
+      let curr = childId;
+      const visited = new Set<string>([curr]);
+      while (parentMap.has(curr)) {
+        const next = parentMap.get(curr)!;
+        if (visited.has(next)) {
+          break;
+        }
+        visited.add(next);
+        curr = next;
+      }
+      rootMap.set(childId, curr);
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+
+  return {
+    parentByConversationId: parentMap,
+    rootByConversationId: rootMap,
+    notFullyIdleConversationIds: notIdleSet,
+  };
+}

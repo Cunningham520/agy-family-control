@@ -1,0 +1,770 @@
+import { spawn } from "node:child_process";
+import type { webcrypto } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  computeAccountBlindId,
+  sha256Hex,
+  zeroizeBytes,
+} from "./crypto-e2ee.ts";
+import {
+  normalizeOfficialQuotaBuckets,
+  type RawLsQuotaSummaryLike,
+} from "./quota-engine.ts";
+import type {
+  AiCreditsSnapshot,
+  LocalQuotaBucketState,
+} from "./schemas.ts";
+import { readConversationSummariesIndex } from "./sqlite-calibrator.ts";
+
+export interface LocalLsConnection {
+  readonly baseUrl: string;
+  readonly csrfToken: string;
+  readonly lsVersion: string | null;
+  readonly pid: number | null;
+  readonly source: "env" | "daemon_hub";
+}
+
+export interface LsClientOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly userHomeDir?: string;
+  readonly appDataDir?: string;
+  readonly localAppDataDir?: string;
+  readonly fetchImpl?: typeof globalThis.fetch;
+  readonly healthTimeoutMs?: number;
+  readonly rpcTimeoutMs?: number;
+}
+
+function resolveAntigravityRootDir(opts?: LsClientOptions): string {
+  const home = opts?.userHomeDir ?? os.homedir();
+  return path.join(home, ".gemini", "antigravity");
+}
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function normalizeLsBaseUrl(rawAddr: string): string {
+  const trimmed = rawAddr.trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `http://${trimmed}`;
+}
+
+async function checkHealthz(
+  baseUrl: string,
+  fetchFn: typeof globalThis.fetch,
+  timeoutMs: number,
+): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(`${baseUrl}/healthz`, {
+      method: "GET",
+      signal: ctrl.signal,
+    });
+    return res.status === 200;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Discovers the running local Antigravity Language Server in `<5ms` (`docs/03` §3.1(1)):
+ * 1) `ANTIGRAVITY_LS_ADDRESS` + `ANTIGRAVITY_CSRF_TOKEN` environment variables;
+ * 2) `%USERPROFILE%\.gemini\antigravity\daemon\hub_*.json` (`mtime` desc, `process.kill(pid, 0)`, `/healthz` `200 OK`).
+ */
+export async function discoverLocalLanguageServer(
+  opts?: LsClientOptions,
+): Promise<LocalLsConnection | null> {
+  const env = opts?.env ?? process.env;
+  const fetchFn = opts?.fetchImpl ?? globalThis.fetch;
+  const healthTimeoutMs = opts?.healthTimeoutMs ?? 200;
+
+  if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
+    const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
+    if (await checkHealthz(baseUrl, fetchFn, healthTimeoutMs)) {
+      return {
+        baseUrl,
+        csrfToken: env.ANTIGRAVITY_CSRF_TOKEN.trim(),
+        lsVersion: env.ANTIGRAVITY_LS_VERSION?.trim() ?? null,
+        pid: null,
+        source: "env",
+      };
+    }
+  }
+
+  const daemonDir = path.join(resolveAntigravityRootDir(opts), "daemon");
+  if (!fs.existsSync(daemonDir)) {
+    return null;
+  }
+
+  let hubFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
+  try {
+    hubFiles = fs
+      .readdirSync(daemonDir)
+      .filter((name) => /^hub_\d+\.json$/i.test(name))
+      .map((name) => {
+        const fullPath = path.join(daemonDir, name);
+        const stat = fs.statSync(fullPath);
+        return { fullPath, mtimeMs: stat.mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch {
+    return null;
+  }
+
+  for (const hf of hubFiles) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(hf.fullPath, "utf8")) as {
+        pid?: number;
+        httpPort?: number;
+        lsVersion?: string;
+        csrfToken?: string;
+      };
+      if (
+        typeof parsed.pid !== "number" ||
+        typeof parsed.httpPort !== "number" ||
+        typeof parsed.csrfToken !== "string" ||
+        !parsed.csrfToken
+      ) {
+        continue;
+      }
+      if (!isPidAlive(parsed.pid)) {
+        continue;
+      }
+      const baseUrl = `http://127.0.0.1:${parsed.httpPort}`;
+      if (await checkHealthz(baseUrl, fetchFn, healthTimeoutMs)) {
+        return {
+          baseUrl,
+          csrfToken: parsed.csrfToken,
+          lsVersion:
+            typeof parsed.lsVersion === "string" ? parsed.lsVersion : null,
+          pid: parsed.pid,
+          source: "daemon_hub",
+        };
+      }
+    } catch {
+      // Try next hub file
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolves `agy.exe` following exact Windows 11 installation priority (`docs/03` §3.1(1)):
+ * 1) `PATH` (`agy.exe`) -> 2) `%LOCALAPPDATA%\agy\bin\agy.exe` -> 3) `%USERPROFILE%\.gemini\antigravity-cli\agy.exe`.
+ */
+export function resolveAgyCliExecutable(opts?: LsClientOptions): string | null {
+  const env = opts?.env ?? process.env;
+  const home = opts?.userHomeDir ?? os.homedir();
+  const localAppData =
+    opts?.localAppDataDir ??
+    env.LOCALAPPDATA ??
+    path.join(home, "AppData", "Local");
+  const binName = process.platform === "win32" ? "agy.exe" : "agy";
+
+  const candidates: string[] = [];
+  if (env.PATH) {
+    for (const dir of env.PATH.split(path.delimiter)) {
+      const trimmed = dir.trim();
+      if (trimmed) {
+        candidates.push(path.join(trimmed, binName));
+      }
+    }
+  }
+  candidates.push(path.join(localAppData, "agy", "bin", binName));
+  candidates.push(path.join(home, ".gemini", "antigravity-cli", binName));
+
+  for (const cand of candidates) {
+    try {
+      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+        return cand;
+      }
+    } catch {
+      // Ignore inaccessible PATH entry
+    }
+  }
+  return null;
+}
+
+export const AGY_CLI_MAX_OUTPUT_BYTES = 256 * 1024; // 256 KiB cap
+
+/**
+ * Secondary offline CLI fallback (`agy.exe usage --json`):
+ * Runs with `windowsHide: true`, `shell: false`, `GEMINI_API_KEY` & `GOOGLE_GEMINI_BASE_URL` stripped, and 256 KiB cap.
+ */
+export async function probeQuotaViaAgyCli(
+  opts?: LsClientOptions & { cliExecutableOverride?: string; timeoutMs?: number },
+): Promise<LocalQuotaBucketState[] | null> {
+  const exe = opts?.cliExecutableOverride ?? resolveAgyCliExecutable(opts);
+  if (!exe) {
+    return null;
+  }
+
+  const sanitizedEnv: NodeJS.ProcessEnv = { ...(opts?.env ?? process.env) };
+  delete sanitizedEnv.GEMINI_API_KEY;
+  delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
+
+  return new Promise((resolve) => {
+    const child = spawn(exe, ["usage", "--json"], {
+      shell: false,
+      windowsHide: true,
+      env: sanitizedEnv,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+
+    const finish = (val: LocalQuotaBucketState[] | null) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // Ignore
+      }
+      finish(null);
+    }, opts?.timeoutMs ?? 12_000);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > AGY_CLI_MAX_OUTPUT_BYTES) {
+        try {
+          child.kill();
+        } catch {
+          // Ignore
+        }
+        finish(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      if (code !== 0 || settled) {
+        finish(null);
+        return;
+      }
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const parsed = JSON.parse(text) as RawLsQuotaSummaryLike;
+        finish(normalizeOfficialQuotaBuckets(parsed));
+      } catch {
+        finish(null);
+      }
+    });
+  });
+}
+
+async function callConnectJsonRpc<TRes>(params: {
+  conn: LocalLsConnection;
+  servicePath: string;
+  csrfHeaderName: "x-codeium-csrf-token" | "x-antigravity-csrf-token";
+  body?: Record<string, unknown>;
+  fetchImpl?: typeof globalThis.fetch;
+  timeoutMs?: number;
+}): Promise<TRes> {
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), params.timeoutMs ?? 500);
+  try {
+    const res = await fetchFn(`${params.conn.baseUrl}${params.servicePath}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        [params.csrfHeaderName]: params.conn.csrfToken,
+      },
+      body: JSON.stringify(params.body ?? {}),
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Connect RPC ${params.servicePath} returned HTTP ${res.status}`);
+    }
+    return (await res.json()) as TRes;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function retrieveUserQuotaSummary(
+  conn: LocalLsConnection,
+  opts?: LsClientOptions & { nowMs?: number },
+): Promise<LocalQuotaBucketState[]> {
+  const raw = await callConnectJsonRpc<RawLsQuotaSummaryLike>({
+    conn,
+    servicePath:
+      "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+    csrfHeaderName: "x-codeium-csrf-token",
+    fetchImpl: opts?.fetchImpl,
+    timeoutMs: opts?.rpcTimeoutMs ?? 500,
+  });
+  return normalizeOfficialQuotaBuckets(raw, opts?.nowMs);
+}
+
+export interface BlindedUserStatusResult {
+  readonly signedIn: boolean;
+  /** `HMAC-SHA256(K_blind, email)` when `kBlind` is configured, else local-only `SHA-256` fingerprint. NEVER raw email! */
+  readonly accountBlindId: string | null;
+  /** Local SHA-256 fingerprint of LS email for `canRecordQuota` cross-checking against `app_storage.json`. */
+  readonly localIdentityFingerprint: string | null;
+  readonly storageConfirmedFingerprint: string | null;
+  readonly isPreRegisteredPersonalBypass: boolean;
+  readonly credits: AiCreditsSnapshot;
+  readonly modelCount: number;
+}
+
+interface RawGetUserStatusResponse {
+  userStatus?: {
+    email?: string;
+    userTier?: {
+      id?: string;
+      name?: string;
+    };
+    planStatus?: {
+      planInfo?: {
+        monthlyPromptCredits?: number;
+        monthlyFlowCredits?: number;
+      };
+      availablePromptCredits?: number;
+      availableFlowCredits?: number;
+    };
+    cascadeModelConfigData?: {
+      clientModelConfigs?: unknown[];
+    };
+  };
+}
+
+/**
+ * Reads `%APPDATA%\Antigravity\app_storage.json` (`agy.onboarding.lastLoginUsername` / `jetski.onboarding.lastLoginUsername`)
+ * and returns ONLY its local SHA-256 fingerprint (immediately zeroing any temporary buffer).
+ */
+export async function readAppStorageAccountFingerprint(
+  opts?: LsClientOptions,
+): Promise<string | null> {
+  const env = opts?.env ?? process.env;
+  const home = opts?.userHomeDir ?? os.homedir();
+  const appData =
+    opts?.appDataDir ?? env.APPDATA ?? path.join(home, "AppData", "Roaming");
+  const storagePath = path.join(appData, "Antigravity", "app_storage.json");
+
+  if (!fs.existsSync(storagePath)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    const rawUser =
+      (typeof parsed["agy.onboarding.lastLoginUsername"] === "string"
+        ? parsed["agy.onboarding.lastLoginUsername"]
+        : null) ??
+      (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string"
+        ? parsed["jetski.onboarding.lastLoginUsername"]
+        : null);
+
+    if (!rawUser || !rawUser.includes("@")) {
+      return null;
+    }
+    const buf = Buffer.from(
+      `agy-fc-local-fp-v1:${rawUser.trim().toLowerCase()}`,
+      "utf8",
+    );
+    try {
+      return await sha256Hex(new Uint8Array(buf));
+    } finally {
+      zeroizeBytes(buf);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Calls `LanguageServerService/GetUserStatus` (`<15ms`, zero Win32 CredMan token unpacking!),
+ * computes `accountBlindId` & `localIdentityFingerprint` in transient memory, zeroes raw `email` buffer immediately,
+ * and extracts paid AI Credits (`availablePromptCredits` / `availableFlowCredits`).
+ */
+export async function getUserStatusAndBlindIdentity(
+  conn: LocalLsConnection,
+  params?: {
+    kBlind?: webcrypto.CryptoKey | null;
+    personalAccountBlindIds?: readonly string[];
+    lsOptions?: LsClientOptions;
+  },
+): Promise<BlindedUserStatusResult> {
+  const raw = await callConnectJsonRpc<RawGetUserStatusResponse>({
+    conn,
+    servicePath: "/exa.language_server_pb.LanguageServerService/GetUserStatus",
+    csrfHeaderName: "x-codeium-csrf-token",
+    fetchImpl: params?.lsOptions?.fetchImpl,
+    timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 500,
+  });
+
+  const us = raw.userStatus;
+  const credits: AiCreditsSnapshot = {
+    userTierId: us?.userTier?.id ?? null,
+    userTierName: us?.userTier?.name ?? null,
+    availablePromptCredits:
+      typeof us?.planStatus?.availablePromptCredits === "number"
+        ? us.planStatus.availablePromptCredits
+        : null,
+    availableFlowCredits:
+      typeof us?.planStatus?.availableFlowCredits === "number"
+        ? us.planStatus.availableFlowCredits
+        : null,
+    monthlyPromptCredits:
+      typeof us?.planStatus?.planInfo?.monthlyPromptCredits === "number"
+        ? us.planStatus.planInfo.monthlyPromptCredits
+        : null,
+    monthlyFlowCredits:
+      typeof us?.planStatus?.planInfo?.monthlyFlowCredits === "number"
+        ? us.planStatus.planInfo.monthlyFlowCredits
+        : null,
+  };
+
+  const modelCount = Array.isArray(
+    us?.cascadeModelConfigData?.clientModelConfigs,
+  )
+    ? us.cascadeModelConfigData.clientModelConfigs.length
+    : 0;
+
+  const storageConfirmedFingerprint = await readAppStorageAccountFingerprint(
+    params?.lsOptions,
+  );
+
+  if (!us?.email || typeof us.email !== "string" || !us.email.includes("@")) {
+    return {
+      signedIn: false,
+      accountBlindId: null,
+      localIdentityFingerprint: null,
+      storageConfirmedFingerprint,
+      isPreRegisteredPersonalBypass: false,
+      credits,
+      modelCount,
+    };
+  }
+
+  const fpBuf = Buffer.from(
+    `agy-fc-local-fp-v1:${us.email.trim().toLowerCase()}`,
+    "utf8",
+  );
+  let localIdentityFingerprint: string;
+  try {
+    localIdentityFingerprint = await sha256Hex(new Uint8Array(fpBuf));
+  } finally {
+    zeroizeBytes(fpBuf);
+  }
+
+  const accountBlindId = params?.kBlind
+    ? await computeAccountBlindId(params.kBlind, us.email)
+    : localIdentityFingerprint;
+
+  const personalSet = new Set(
+    (params?.personalAccountBlindIds ?? []).map((id) => id.toLowerCase()),
+  );
+  const isPreRegisteredPersonalBypass =
+    personalSet.has(accountBlindId.toLowerCase()) ||
+    personalSet.has(localIdentityFingerprint.toLowerCase());
+
+  return {
+    signedIn: true,
+    accountBlindId,
+    localIdentityFingerprint,
+    storageConfirmedFingerprint:
+      storageConfirmedFingerprint ?? localIdentityFingerprint,
+    isPreRegisteredPersonalBypass,
+    credits,
+    modelCount,
+  };
+}
+
+// ============================================================================
+// ConversationService + Swarm/Subagent Full-Tree & Idle Discovery (docs/03 §3.1(2))
+// ============================================================================
+
+interface RawConversationItem {
+  conversationId?: string;
+  id?: string;
+  state?: {
+    runState?: string;
+  };
+  metadata?: {
+    parentConversationId?: string;
+    rootConversationId?: string;
+  };
+}
+
+interface RawListConversationsResponse {
+  conversations?: RawConversationItem[];
+}
+
+interface RawGetConversationResponse {
+  conversation?: RawConversationItem;
+}
+
+export interface SwarmTopologyAndActivitySnapshot {
+  readonly activeTopConversationIds: string[];
+  readonly activeChildConversationIds: string[];
+  readonly activePresenceLockFiles: string[];
+  /** Maps any child subagent or Swarm worker `conversationId` -> top-level `rootConversationId`. */
+  readonly rootByConversationId: ReadonlyMap<string, string>;
+}
+
+function scanSwarmMembersJsonFiles(
+  brainDir: string,
+  parentMap: Map<string, string>,
+): Set<string> {
+  const discoveredChildIds = new Set<string>();
+  if (!fs.existsSync(brainDir)) {
+    return discoveredChildIds;
+  }
+
+  try {
+    const entries = fs.readdirSync(brainDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isDirectory()) {
+        continue;
+      }
+      const rootConvId = ent.name;
+      const membersPath = path.join(
+        brainDir,
+        rootConvId,
+        ".system_generated",
+        "swarm",
+        "members.json",
+      );
+      if (!fs.existsSync(membersPath)) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(fs.readFileSync(membersPath, "utf8")) as
+          | Array<{ conversationId?: string; sessionId?: string; id?: string }>
+          | {
+              members?: Array<{
+                conversationId?: string;
+                sessionId?: string;
+                id?: string;
+              }>;
+            };
+        const list = Array.isArray(parsed) ? parsed : (parsed.members ?? []);
+        for (const m of list) {
+          const childId = m.conversationId ?? m.sessionId ?? m.id;
+          if (childId && childId !== rootConvId) {
+            parentMap.set(childId, rootConvId);
+            discoveredChildIds.add(childId);
+          }
+        }
+      } catch {
+        // Ignore malformed members.json
+      }
+    }
+  } catch {
+    // Ignore brain scan error
+  }
+
+  return discoveredChildIds;
+}
+
+/**
+ * Combines all 3 authoritative signals (`docs/03` §3.1(2)):
+ * 1) `ConversationService/ListConversations({})` for top-level conversations;
+ * 2) `ListConversations({ parentConversationId })` / `GetConversation` over child IDs from `.system_generated/swarm/members.json`
+ *    and lock-free `conversation_summaries.db` (`conversation_parents`, `not_fully_idle`) — because `ListConversations({})` omits agent-spawned children!
+ * 3) `%USERPROFILE%\.gemini\antigravity\presence\*.lock` active file locks.
+ */
+export async function inspectActiveConversationsAndSwarmTree(params?: {
+  conn?: LocalLsConnection | null;
+  lsOptions?: LsClientOptions;
+}): Promise<SwarmTopologyAndActivitySnapshot> {
+  const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
+  const brainDir = path.join(agyRoot, "brain");
+  const presenceDir = path.join(agyRoot, "presence");
+  const summariesDbPath = path.join(agyRoot, "conversation_summaries.db");
+
+  const summariesSnap = readConversationSummariesIndex(summariesDbPath);
+  const parentMap = new Map<string, string>(
+    summariesSnap.parentByConversationId,
+  );
+  const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
+
+  const activeTopIds = new Set<string>();
+  const activeChildIds = new Set<string>();
+  const checkedIds = new Set<string>();
+
+  const isRunningState = (runState?: string) =>
+    runState === "RUN_STATE_RUNNING" || runState === "RUN_STATE_CANCELLING";
+
+  if (params?.conn) {
+    try {
+      const topRes = await callConnectJsonRpc<RawListConversationsResponse>({
+        conn: params.conn,
+        servicePath: "/product.v1.ConversationService/ListConversations",
+        csrfHeaderName: "x-antigravity-csrf-token",
+        body: {},
+        fetchImpl: params.lsOptions?.fetchImpl,
+        timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 500,
+      });
+
+      const potentialParents = new Set<string>();
+      for (const c of topRes.conversations ?? []) {
+        const cid = c.conversationId ?? c.id;
+        if (!cid) {
+          continue;
+        }
+        checkedIds.add(cid);
+        if (c.metadata?.parentConversationId) {
+          parentMap.set(cid, c.metadata.parentConversationId);
+        }
+        if (isRunningState(c.state?.runState)) {
+          if (c.metadata?.parentConversationId) {
+            activeChildIds.add(cid);
+          } else {
+            activeTopIds.add(cid);
+            potentialParents.add(cid);
+          }
+        }
+      }
+
+      // Also query parentConversationId for parents referenced in swarm/members.json or not_fully_idle
+      for (const [, pId] of parentMap.entries()) {
+        potentialParents.add(pId);
+      }
+
+      const parentsToQuery = [...potentialParents].slice(0, 16);
+      for (const parentConversationId of parentsToQuery) {
+        try {
+          const childRes =
+            await callConnectJsonRpc<RawListConversationsResponse>({
+              conn: params.conn,
+              servicePath: "/product.v1.ConversationService/ListConversations",
+              csrfHeaderName: "x-antigravity-csrf-token",
+              body: { parentConversationId },
+              fetchImpl: params.lsOptions?.fetchImpl,
+              timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400,
+            });
+          for (const child of childRes.conversations ?? []) {
+            const childId = child.conversationId ?? child.id;
+            if (!childId) {
+              continue;
+            }
+            checkedIds.add(childId);
+            parentMap.set(
+              childId,
+              child.metadata?.parentConversationId ?? parentConversationId,
+            );
+            if (isRunningState(child.state?.runState)) {
+              activeChildIds.add(childId);
+            }
+          }
+        } catch {
+          // Ignore if parent has no children or method variant differs
+        }
+      }
+
+      // Point-check any explicit swarm worker / not_fully_idle child IDs not yet seen
+      const uncheckedCandidates = [
+        ...swarmChildIds,
+        ...summariesSnap.notFullyIdleConversationIds,
+      ]
+        .filter((id) => !checkedIds.has(id))
+        .slice(0, 16);
+
+      for (const candidateId of uncheckedCandidates) {
+        try {
+          const single = await callConnectJsonRpc<RawGetConversationResponse>({
+            conn: params.conn,
+            servicePath: "/product.v1.ConversationService/GetConversation",
+            csrfHeaderName: "x-antigravity-csrf-token",
+            body: { conversationId: candidateId },
+            fetchImpl: params.lsOptions?.fetchImpl,
+            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400,
+          });
+          const conv = single.conversation;
+          if (conv && isRunningState(conv.state?.runState)) {
+            if (parentMap.has(candidateId) || conv.metadata?.parentConversationId) {
+              activeChildIds.add(candidateId);
+            } else {
+              activeTopIds.add(candidateId);
+            }
+          }
+        } catch {
+          // Fallback to SQLite not_fully_idle flag below
+        }
+      }
+    } catch {
+      // Fallback to SQLite not_fully_idle & presence locks when RPC unavailable
+    }
+  }
+
+  for (const notIdleId of summariesSnap.notFullyIdleConversationIds) {
+    if (!checkedIds.has(notIdleId)) {
+      if (parentMap.has(notIdleId)) {
+        activeChildIds.add(notIdleId);
+      } else {
+        activeTopIds.add(notIdleId);
+      }
+    }
+  }
+
+  const activePresenceLockFiles: string[] = [];
+  if (fs.existsSync(presenceDir)) {
+    try {
+      for (const name of fs.readdirSync(presenceDir)) {
+        if (name.toLowerCase().endsWith(".lock")) {
+          activePresenceLockFiles.push(name);
+        }
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  // Recompute transitive root map across combined parent edges
+  const rootMap = new Map<string, string>();
+  for (const childId of parentMap.keys()) {
+    let curr = childId;
+    const seen = new Set<string>([curr]);
+    while (parentMap.has(curr)) {
+      const p = parentMap.get(curr)!;
+      if (seen.has(p)) {
+        break;
+      }
+      seen.add(p);
+      curr = p;
+    }
+    rootMap.set(childId, curr);
+  }
+
+  return {
+    activeTopConversationIds: [...activeTopIds],
+    activeChildConversationIds: [...activeChildIds],
+    activePresenceLockFiles,
+    rootByConversationId: rootMap,
+  };
+}

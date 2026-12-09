@@ -1,0 +1,22 @@
+{
+  "name": "agy-family-control-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Windows-native zero-knowledge family & small-team quota monitor, 0-token budget circuit breaker, AI Credits lock, and compliant account switch assistant for Antigravity.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && node ./scripts/test-ops.test.mjs",
+    "check:oss": "node ./scripts/check-oss-clean.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,9912 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// packages/hooks/src/sync-detached.ts
+import fs11 from "node:fs";
+import os6 from "node:os";
+import path11 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/external.js
+var external_exports = {};
+__export(external_exports, {
+  BRAND: () => BRAND,
+  DIRTY: () => DIRTY,
+  EMPTY_PATH: () => EMPTY_PATH,
+  INVALID: () => INVALID,
+  NEVER: () => NEVER,
+  OK: () => OK,
+  ParseStatus: () => ParseStatus,
+  Schema: () => ZodType,
+  ZodAny: () => ZodAny,
+  ZodArray: () => ZodArray,
+  ZodBigInt: () => ZodBigInt,
+  ZodBoolean: () => ZodBoolean,
+  ZodBranded: () => ZodBranded,
+  ZodCatch: () => ZodCatch,
+  ZodDate: () => ZodDate,
+  ZodDefault: () => ZodDefault,
+  ZodDiscriminatedUnion: () => ZodDiscriminatedUnion,
+  ZodEffects: () => ZodEffects,
+  ZodEnum: () => ZodEnum,
+  ZodError: () => ZodError,
+  ZodFirstPartyTypeKind: () => ZodFirstPartyTypeKind,
+  ZodFunction: () => ZodFunction,
+  ZodIntersection: () => ZodIntersection,
+  ZodIssueCode: () => ZodIssueCode,
+  ZodLazy: () => ZodLazy,
+  ZodLiteral: () => ZodLiteral,
+  ZodMap: () => ZodMap,
+  ZodNaN: () => ZodNaN,
+  ZodNativeEnum: () => ZodNativeEnum,
+  ZodNever: () => ZodNever,
+  ZodNull: () => ZodNull,
+  ZodNullable: () => ZodNullable,
+  ZodNumber: () => ZodNumber,
+  ZodObject: () => ZodObject,
+  ZodOptional: () => ZodOptional,
+  ZodParsedType: () => ZodParsedType,
+  ZodPipeline: () => ZodPipeline,
+  ZodPromise: () => ZodPromise,
+  ZodReadonly: () => ZodReadonly,
+  ZodRecord: () => ZodRecord,
+  ZodSchema: () => ZodType,
+  ZodSet: () => ZodSet,
+  ZodString: () => ZodString,
+  ZodSymbol: () => ZodSymbol,
+  ZodTransformer: () => ZodEffects,
+  ZodTuple: () => ZodTuple,
+  ZodType: () => ZodType,
+  ZodUndefined: () => ZodUndefined,
+  ZodUnion: () => ZodUnion,
+  ZodUnknown: () => ZodUnknown,
+  ZodVoid: () => ZodVoid,
+  addIssueToContext: () => addIssueToContext,
+  any: () => anyType,
+  array: () => arrayType,
+  bigint: () => bigIntType,
+  boolean: () => booleanType,
+  coerce: () => coerce,
+  custom: () => custom,
+  date: () => dateType,
+  datetimeRegex: () => datetimeRegex,
+  defaultErrorMap: () => en_default,
+  discriminatedUnion: () => discriminatedUnionType,
+  effect: () => effectsType,
+  enum: () => enumType,
+  function: () => functionType,
+  getErrorMap: () => getErrorMap,
+  getParsedType: () => getParsedType,
+  instanceof: () => instanceOfType,
+  intersection: () => intersectionType,
+  isAborted: () => isAborted,
+  isAsync: () => isAsync,
+  isDirty: () => isDirty,
+  isValid: () => isValid,
+  late: () => late,
+  lazy: () => lazyType,
+  literal: () => literalType,
+  makeIssue: () => makeIssue,
+  map: () => mapType,
+  nan: () => nanType,
+  nativeEnum: () => nativeEnumType,
+  never: () => neverType,
+  null: () => nullType,
+  nullable: () => nullableType,
+  number: () => numberType,
+  object: () => objectType,
+  objectUtil: () => objectUtil,
+  oboolean: () => oboolean,
+  onumber: () => onumber,
+  optional: () => optionalType,
+  ostring: () => ostring,
+  pipeline: () => pipelineType,
+  preprocess: () => preprocessType,
+  promise: () => promiseType,
+  quotelessJson: () => quotelessJson,
+  record: () => recordType,
+  set: () => setType,
+  setErrorMap: () => setErrorMap,
+  strictObject: () => strictObjectType,
+  string: () => stringType,
+  symbol: () => symbolType,
+  transformer: () => effectsType,
+  tuple: () => tupleType,
+  undefined: () => undefinedType,
+  union: () => unionType,
+  unknown: () => unknownType,
+  util: () => util,
+  void: () => voidType
+});
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/util.js
+var util;
+(function(util2) {
+  util2.assertEqual = (_) => {
+  };
+  function assertIs(_arg) {
+  }
+  util2.assertIs = assertIs;
+  function assertNever(_x) {
+    throw new Error();
+  }
+  util2.assertNever = assertNever;
+  util2.arrayToEnum = (items) => {
+    const obj = {};
+    for (const item of items) {
+      obj[item] = item;
+    }
+    return obj;
+  };
+  util2.getValidEnumValues = (obj) => {
+    const validKeys = util2.objectKeys(obj).filter((k) => typeof obj[obj[k]] !== "number");
+    const filtered = {};
+    for (const k of validKeys) {
+      filtered[k] = obj[k];
+    }
+    return util2.objectValues(filtered);
+  };
+  util2.objectValues = (obj) => {
+    return util2.objectKeys(obj).map(function(e) {
+      return obj[e];
+    });
+  };
+  util2.objectKeys = typeof Object.keys === "function" ? (obj) => Object.keys(obj) : (object) => {
+    const keys = [];
+    for (const key in object) {
+      if (Object.prototype.hasOwnProperty.call(object, key)) {
+        keys.push(key);
+      }
+    }
+    return keys;
+  };
+  util2.find = (arr, checker) => {
+    for (const item of arr) {
+      if (checker(item))
+        return item;
+    }
+    return void 0;
+  };
+  util2.isInteger = typeof Number.isInteger === "function" ? (val) => Number.isInteger(val) : (val) => typeof val === "number" && Number.isFinite(val) && Math.floor(val) === val;
+  function joinValues(array, separator = " | ") {
+    return array.map((val) => typeof val === "string" ? `'${val}'` : val).join(separator);
+  }
+  util2.joinValues = joinValues;
+  util2.jsonStringifyReplacer = (_, value) => {
+    if (typeof value === "bigint") {
+      return value.toString();
+    }
+    return value;
+  };
+})(util || (util = {}));
+var objectUtil;
+(function(objectUtil2) {
+  objectUtil2.mergeShapes = (first, second) => {
+    return {
+      ...first,
+      ...second
+      // second overwrites first
+    };
+  };
+})(objectUtil || (objectUtil = {}));
+var ZodParsedType = util.arrayToEnum([
+  "string",
+  "nan",
+  "number",
+  "integer",
+  "float",
+  "boolean",
+  "date",
+  "bigint",
+  "symbol",
+  "function",
+  "undefined",
+  "null",
+  "array",
+  "object",
+  "unknown",
+  "promise",
+  "void",
+  "never",
+  "map",
+  "set"
+]);
+var getParsedType = (data) => {
+  const t = typeof data;
+  switch (t) {
+    case "undefined":
+      return ZodParsedType.undefined;
+    case "string":
+      return ZodParsedType.string;
+    case "number":
+      return Number.isNaN(data) ? ZodParsedType.nan : ZodParsedType.number;
+    case "boolean":
+      return ZodParsedType.boolean;
+    case "function":
+      return ZodParsedType.function;
+    case "bigint":
+      return ZodParsedType.bigint;
+    case "symbol":
+      return ZodParsedType.symbol;
+    case "object":
+      if (Array.isArray(data)) {
+        return ZodParsedType.array;
+      }
+      if (data === null) {
+        return ZodParsedType.null;
+      }
+      if (data.then && typeof data.then === "function" && data.catch && typeof data.catch === "function") {
+        return ZodParsedType.promise;
+      }
+      if (typeof Map !== "undefined" && data instanceof Map) {
+        return ZodParsedType.map;
+      }
+      if (typeof Set !== "undefined" && data instanceof Set) {
+        return ZodParsedType.set;
+      }
+      if (typeof Date !== "undefined" && data instanceof Date) {
+        return ZodParsedType.date;
+      }
+      return ZodParsedType.object;
+    default:
+      return ZodParsedType.unknown;
+  }
+};
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/ZodError.js
+var ZodIssueCode = util.arrayToEnum([
+  "invalid_type",
+  "invalid_literal",
+  "custom",
+  "invalid_union",
+  "invalid_union_discriminator",
+  "invalid_enum_value",
+  "unrecognized_keys",
+  "invalid_arguments",
+  "invalid_return_type",
+  "invalid_date",
+  "invalid_string",
+  "too_small",
+  "too_big",
+  "invalid_intersection_types",
+  "not_multiple_of",
+  "not_finite"
+]);
+var quotelessJson = (obj) => {
+  const json = JSON.stringify(obj, null, 2);
+  return json.replace(/"([^"]+)":/g, "$1:");
+};
+var ZodError = class _ZodError extends Error {
+  get errors() {
+    return this.issues;
+  }
+  constructor(issues) {
+    super();
+    this.issues = [];
+    this.addIssue = (sub) => {
+      this.issues = [...this.issues, sub];
+    };
+    this.addIssues = (subs = []) => {
+      this.issues = [...this.issues, ...subs];
+    };
+    const actualProto = new.target.prototype;
+    if (Object.setPrototypeOf) {
+      Object.setPrototypeOf(this, actualProto);
+    } else {
+      this.__proto__ = actualProto;
+    }
+    this.name = "ZodError";
+    this.issues = issues;
+  }
+  format(_mapper) {
+    const mapper = _mapper || function(issue) {
+      return issue.message;
+    };
+    const fieldErrors = { _errors: [] };
+    const processError = (error) => {
+      for (const issue of error.issues) {
+        if (issue.code === "invalid_union") {
+          issue.unionErrors.map(processError);
+        } else if (issue.code === "invalid_return_type") {
+          processError(issue.returnTypeError);
+        } else if (issue.code === "invalid_arguments") {
+          processError(issue.argumentsError);
+        } else if (issue.path.length === 0) {
+          fieldErrors._errors.push(mapper(issue));
+        } else {
+          let curr = fieldErrors;
+          let i = 0;
+          while (i < issue.path.length) {
+            const el = issue.path[i];
+            const terminal = i === issue.path.length - 1;
+            if (!terminal) {
+              curr[el] = curr[el] || { _errors: [] };
+            } else {
+              curr[el] = curr[el] || { _errors: [] };
+              curr[el]._errors.push(mapper(issue));
+            }
+            curr = curr[el];
+            i++;
+          }
+        }
+      }
+    };
+    processError(this);
+    return fieldErrors;
+  }
+  static assert(value) {
+    if (!(value instanceof _ZodError)) {
+      throw new Error(`Not a ZodError: ${value}`);
+    }
+  }
+  toString() {
+    return this.message;
+  }
+  get message() {
+    return JSON.stringify(this.issues, util.jsonStringifyReplacer, 2);
+  }
+  get isEmpty() {
+    return this.issues.length === 0;
+  }
+  flatten(mapper = (issue) => issue.message) {
+    const fieldErrors = {};
+    const formErrors = [];
+    for (const sub of this.issues) {
+      if (sub.path.length > 0) {
+        const firstEl = sub.path[0];
+        fieldErrors[firstEl] = fieldErrors[firstEl] || [];
+        fieldErrors[firstEl].push(mapper(sub));
+      } else {
+        formErrors.push(mapper(sub));
+      }
+    }
+    return { formErrors, fieldErrors };
+  }
+  get formErrors() {
+    return this.flatten();
+  }
+};
+ZodError.create = (issues) => {
+  const error = new ZodError(issues);
+  return error;
+};
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/locales/en.js
+var errorMap = (issue, _ctx) => {
+  let message;
+  switch (issue.code) {
+    case ZodIssueCode.invalid_type:
+      if (issue.received === ZodParsedType.undefined) {
+        message = "Required";
+      } else {
+        message = `Expected ${issue.expected}, received ${issue.received}`;
+      }
+      break;
+    case ZodIssueCode.invalid_literal:
+      message = `Invalid literal value, expected ${JSON.stringify(issue.expected, util.jsonStringifyReplacer)}`;
+      break;
+    case ZodIssueCode.unrecognized_keys:
+      message = `Unrecognized key(s) in object: ${util.joinValues(issue.keys, ", ")}`;
+      break;
+    case ZodIssueCode.invalid_union:
+      message = `Invalid input`;
+      break;
+    case ZodIssueCode.invalid_union_discriminator:
+      message = `Invalid discriminator value. Expected ${util.joinValues(issue.options)}`;
+      break;
+    case ZodIssueCode.invalid_enum_value:
+      message = `Invalid enum value. Expected ${util.joinValues(issue.options)}, received '${issue.received}'`;
+      break;
+    case ZodIssueCode.invalid_arguments:
+      message = `Invalid function arguments`;
+      break;
+    case ZodIssueCode.invalid_return_type:
+      message = `Invalid function return type`;
+      break;
+    case ZodIssueCode.invalid_date:
+      message = `Invalid date`;
+      break;
+    case ZodIssueCode.invalid_string:
+      if (typeof issue.validation === "object") {
+        if ("includes" in issue.validation) {
+          message = `Invalid input: must include "${issue.validation.includes}"`;
+          if (typeof issue.validation.position === "number") {
+            message = `${message} at one or more positions greater than or equal to ${issue.validation.position}`;
+          }
+        } else if ("startsWith" in issue.validation) {
+          message = `Invalid input: must start with "${issue.validation.startsWith}"`;
+        } else if ("endsWith" in issue.validation) {
+          message = `Invalid input: must end with "${issue.validation.endsWith}"`;
+        } else {
+          util.assertNever(issue.validation);
+        }
+      } else if (issue.validation !== "regex") {
+        message = `Invalid ${issue.validation}`;
+      } else {
+        message = "Invalid";
+      }
+      break;
+    case ZodIssueCode.too_small:
+      if (issue.type === "array")
+        message = `Array must contain ${issue.exact ? "exactly" : issue.inclusive ? `at least` : `more than`} ${issue.minimum} element(s)`;
+      else if (issue.type === "string")
+        message = `String must contain ${issue.exact ? "exactly" : issue.inclusive ? `at least` : `over`} ${issue.minimum} character(s)`;
+      else if (issue.type === "number")
+        message = `Number must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${issue.minimum}`;
+      else if (issue.type === "bigint")
+        message = `Number must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${issue.minimum}`;
+      else if (issue.type === "date")
+        message = `Date must be ${issue.exact ? `exactly equal to ` : issue.inclusive ? `greater than or equal to ` : `greater than `}${new Date(Number(issue.minimum))}`;
+      else
+        message = "Invalid input";
+      break;
+    case ZodIssueCode.too_big:
+      if (issue.type === "array")
+        message = `Array must contain ${issue.exact ? `exactly` : issue.inclusive ? `at most` : `less than`} ${issue.maximum} element(s)`;
+      else if (issue.type === "string")
+        message = `String must contain ${issue.exact ? `exactly` : issue.inclusive ? `at most` : `under`} ${issue.maximum} character(s)`;
+      else if (issue.type === "number")
+        message = `Number must be ${issue.exact ? `exactly` : issue.inclusive ? `less than or equal to` : `less than`} ${issue.maximum}`;
+      else if (issue.type === "bigint")
+        message = `BigInt must be ${issue.exact ? `exactly` : issue.inclusive ? `less than or equal to` : `less than`} ${issue.maximum}`;
+      else if (issue.type === "date")
+        message = `Date must be ${issue.exact ? `exactly` : issue.inclusive ? `smaller than or equal to` : `smaller than`} ${new Date(Number(issue.maximum))}`;
+      else
+        message = "Invalid input";
+      break;
+    case ZodIssueCode.custom:
+      message = `Invalid input`;
+      break;
+    case ZodIssueCode.invalid_intersection_types:
+      message = `Intersection results could not be merged`;
+      break;
+    case ZodIssueCode.not_multiple_of:
+      message = `Number must be a multiple of ${issue.multipleOf}`;
+      break;
+    case ZodIssueCode.not_finite:
+      message = "Number must be finite";
+      break;
+    default:
+      message = _ctx.defaultError;
+      util.assertNever(issue);
+  }
+  return { message };
+};
+var en_default = errorMap;
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/errors.js
+var overrideErrorMap = en_default;
+function setErrorMap(map) {
+  overrideErrorMap = map;
+}
+function getErrorMap() {
+  return overrideErrorMap;
+}
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/parseUtil.js
+var makeIssue = (params) => {
+  const { data, path: path12, errorMaps, issueData } = params;
+  const fullPath = [...path12, ...issueData.path || []];
+  const fullIssue = {
+    ...issueData,
+    path: fullPath
+  };
+  if (issueData.message !== void 0) {
+    return {
+      ...issueData,
+      path: fullPath,
+      message: issueData.message
+    };
+  }
+  let errorMessage = "";
+  const maps = errorMaps.filter((m) => !!m).slice().reverse();
+  for (const map of maps) {
+    errorMessage = map(fullIssue, { data, defaultError: errorMessage }).message;
+  }
+  return {
+    ...issueData,
+    path: fullPath,
+    message: errorMessage
+  };
+};
+var EMPTY_PATH = [];
+function addIssueToContext(ctx, issueData) {
+  const overrideMap = getErrorMap();
+  const issue = makeIssue({
+    issueData,
+    data: ctx.data,
+    path: ctx.path,
+    errorMaps: [
+      ctx.common.contextualErrorMap,
+      // contextual error map is first priority
+      ctx.schemaErrorMap,
+      // then schema-bound map if available
+      overrideMap,
+      // then global override map
+      overrideMap === en_default ? void 0 : en_default
+      // then global default map
+    ].filter((x) => !!x)
+  });
+  ctx.common.issues.push(issue);
+}
+var ParseStatus = class _ParseStatus {
+  constructor() {
+    this.value = "valid";
+  }
+  dirty() {
+    if (this.value === "valid")
+      this.value = "dirty";
+  }
+  abort() {
+    if (this.value !== "aborted")
+      this.value = "aborted";
+  }
+  static mergeArray(status, results) {
+    const arrayValue = [];
+    for (const s of results) {
+      if (s.status === "aborted")
+        return INVALID;
+      if (s.status === "dirty")
+        status.dirty();
+      arrayValue.push(s.value);
+    }
+    return { status: status.value, value: arrayValue };
+  }
+  static async mergeObjectAsync(status, pairs) {
+    const syncPairs = [];
+    for (const pair of pairs) {
+      const key = await pair.key;
+      const value = await pair.value;
+      syncPairs.push({
+        key,
+        value
+      });
+    }
+    return _ParseStatus.mergeObjectSync(status, syncPairs);
+  }
+  static mergeObjectSync(status, pairs) {
+    const finalObject = {};
+    for (const pair of pairs) {
+      const { key, value } = pair;
+      if (key.status === "aborted")
+        return INVALID;
+      if (value.status === "aborted")
+        return INVALID;
+      if (key.status === "dirty")
+        status.dirty();
+      if (value.status === "dirty")
+        status.dirty();
+      if (key.value !== "__proto__" && (typeof value.value !== "undefined" || pair.alwaysSet)) {
+        finalObject[key.value] = value.value;
+      }
+    }
+    return { status: status.value, value: finalObject };
+  }
+};
+var INVALID = Object.freeze({
+  status: "aborted"
+});
+var DIRTY = (value) => ({ status: "dirty", value });
+var OK = (value) => ({ status: "valid", value });
+var isAborted = (x) => x.status === "aborted";
+var isDirty = (x) => x.status === "dirty";
+var isValid = (x) => x.status === "valid";
+var isAsync = (x) => typeof Promise !== "undefined" && x instanceof Promise;
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/helpers/errorUtil.js
+var errorUtil;
+(function(errorUtil2) {
+  errorUtil2.errToObj = (message) => typeof message === "string" ? { message } : message || {};
+  errorUtil2.toString = (message) => typeof message === "string" ? message : message?.message;
+})(errorUtil || (errorUtil = {}));
+
+// node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js
+var ParseInputLazyPath = class {
+  constructor(parent, value, path12, key) {
+    this._cachedPath = [];
+    this.parent = parent;
+    this.data = value;
+    this._path = path12;
+    this._key = key;
+  }
+  get path() {
+    if (!this._cachedPath.length) {
+      if (Array.isArray(this._key)) {
+        this._cachedPath.push(...this._path, ...this._key);
+      } else {
+        this._cachedPath.push(...this._path, this._key);
+      }
+    }
+    return this._cachedPath;
+  }
+};
+var handleResult = (ctx, result) => {
+  if (isValid(result)) {
+    return { success: true, data: result.value };
+  } else {
+    if (!ctx.common.issues.length) {
+      throw new Error("Validation failed but no issues detected.");
+    }
+    return {
+      success: false,
+      get error() {
+        if (this._error)
+          return this._error;
+        const error = new ZodError(ctx.common.issues);
+        this._error = error;
+        return this._error;
+      }
+    };
+  }
+};
+function processCreateParams(params) {
+  if (!params)
+    return {};
+  const { errorMap: errorMap2, invalid_type_error, required_error, description } = params;
+  if (errorMap2 && (invalid_type_error || required_error)) {
+    throw new Error(`Can't use "invalid_type_error" or "required_error" in conjunction with custom error map.`);
+  }
+  if (errorMap2)
+    return { errorMap: errorMap2, description };
+  const customMap = (iss, ctx) => {
+    const { message } = params;
+    if (iss.code === "invalid_enum_value") {
+      return { message: message ?? ctx.defaultError };
+    }
+    if (typeof ctx.data === "undefined") {
+      return { message: message ?? required_error ?? ctx.defaultError };
+    }
+    if (iss.code !== "invalid_type")
+      return { message: ctx.defaultError };
+    return { message: message ?? invalid_type_error ?? ctx.defaultError };
+  };
+  return { errorMap: customMap, description };
+}
+var ZodType = class {
+  get description() {
+    return this._def.description;
+  }
+  _getType(input) {
+    return getParsedType(input.data);
+  }
+  _getOrReturnCtx(input, ctx) {
+    return ctx || {
+      common: input.parent.common,
+      data: input.data,
+      parsedType: getParsedType(input.data),
+      schemaErrorMap: this._def.errorMap,
+      path: input.path,
+      parent: input.parent
+    };
+  }
+  _processInputParams(input) {
+    return {
+      status: new ParseStatus(),
+      ctx: {
+        common: input.parent.common,
+        data: input.data,
+        parsedType: getParsedType(input.data),
+        schemaErrorMap: this._def.errorMap,
+        path: input.path,
+        parent: input.parent
+      }
+    };
+  }
+  _parseSync(input) {
+    const result = this._parse(input);
+    if (isAsync(result)) {
+      throw new Error("Synchronous parse encountered promise.");
+    }
+    return result;
+  }
+  _parseAsync(input) {
+    const result = this._parse(input);
+    return Promise.resolve(result);
+  }
+  parse(data, params) {
+    const result = this.safeParse(data, params);
+    if (result.success)
+      return result.data;
+    throw result.error;
+  }
+  safeParse(data, params) {
+    const ctx = {
+      common: {
+        issues: [],
+        async: params?.async ?? false,
+        contextualErrorMap: params?.errorMap
+      },
+      path: params?.path || [],
+      schemaErrorMap: this._def.errorMap,
+      parent: null,
+      data,
+      parsedType: getParsedType(data)
+    };
+    const result = this._parseSync({ data, path: ctx.path, parent: ctx });
+    return handleResult(ctx, result);
+  }
+  "~validate"(data) {
+    const ctx = {
+      common: {
+        issues: [],
+        async: !!this["~standard"].async
+      },
+      path: [],
+      schemaErrorMap: this._def.errorMap,
+      parent: null,
+      data,
+      parsedType: getParsedType(data)
+    };
+    if (!this["~standard"].async) {
+      try {
+        const result = this._parseSync({ data, path: [], parent: ctx });
+        return isValid(result) ? {
+          value: result.value
+        } : {
+          issues: ctx.common.issues
+        };
+      } catch (err) {
+        if (err?.message?.toLowerCase()?.includes("encountered")) {
+          this["~standard"].async = true;
+        }
+        ctx.common = {
+          issues: [],
+          async: true
+        };
+      }
+    }
+    return this._parseAsync({ data, path: [], parent: ctx }).then((result) => isValid(result) ? {
+      value: result.value
+    } : {
+      issues: ctx.common.issues
+    });
+  }
+  async parseAsync(data, params) {
+    const result = await this.safeParseAsync(data, params);
+    if (result.success)
+      return result.data;
+    throw result.error;
+  }
+  async safeParseAsync(data, params) {
+    const ctx = {
+      common: {
+        issues: [],
+        contextualErrorMap: params?.errorMap,
+        async: true
+      },
+      path: params?.path || [],
+      schemaErrorMap: this._def.errorMap,
+      parent: null,
+      data,
+      parsedType: getParsedType(data)
+    };
+    const maybeAsyncResult = this._parse({ data, path: ctx.path, parent: ctx });
+    const result = await (isAsync(maybeAsyncResult) ? maybeAsyncResult : Promise.resolve(maybeAsyncResult));
+    return handleResult(ctx, result);
+  }
+  refine(check, message) {
+    const getIssueProperties = (val) => {
+      if (typeof message === "string" || typeof message === "undefined") {
+        return { message };
+      } else if (typeof message === "function") {
+        return message(val);
+      } else {
+        return message;
+      }
+    };
+    return this._refinement((val, ctx) => {
+      const result = check(val);
+      const setError = () => ctx.addIssue({
+        code: ZodIssueCode.custom,
+        ...getIssueProperties(val)
+      });
+      if (typeof Promise !== "undefined" && result instanceof Promise) {
+        return result.then((data) => {
+          if (!data) {
+            setError();
+            return false;
+          } else {
+            return true;
+          }
+        });
+      }
+      if (!result) {
+        setError();
+        return false;
+      } else {
+        return true;
+      }
+    });
+  }
+  refinement(check, refinementData) {
+    return this._refinement((val, ctx) => {
+      if (!check(val)) {
+        ctx.addIssue(typeof refinementData === "function" ? refinementData(val, ctx) : refinementData);
+        return false;
+      } else {
+        return true;
+      }
+    });
+  }
+  _refinement(refinement) {
+    return new ZodEffects({
+      schema: this,
+      typeName: ZodFirstPartyTypeKind.ZodEffects,
+      effect: { type: "refinement", refinement }
+    });
+  }
+  superRefine(refinement) {
+    return this._refinement(refinement);
+  }
+  constructor(def) {
+    this.spa = this.safeParseAsync;
+    this._def = def;
+    this.parse = this.parse.bind(this);
+    this.safeParse = this.safeParse.bind(this);
+    this.parseAsync = this.parseAsync.bind(this);
+    this.safeParseAsync = this.safeParseAsync.bind(this);
+    this.spa = this.spa.bind(this);
+    this.refine = this.refine.bind(this);
+    this.refinement = this.refinement.bind(this);
+    this.superRefine = this.superRefine.bind(this);
+    this.optional = this.optional.bind(this);
+    this.nullable = this.nullable.bind(this);
+    this.nullish = this.nullish.bind(this);
+    this.array = this.array.bind(this);
+    this.promise = this.promise.bind(this);
+    this.or = this.or.bind(this);
+    this.and = this.and.bind(this);
+    this.transform = this.transform.bind(this);
+    this.brand = this.brand.bind(this);
+    this.default = this.default.bind(this);
+    this.catch = this.catch.bind(this);
+    this.describe = this.describe.bind(this);
+    this.pipe = this.pipe.bind(this);
+    this.readonly = this.readonly.bind(this);
+    this.isNullable = this.isNullable.bind(this);
+    this.isOptional = this.isOptional.bind(this);
+    this["~standard"] = {
+      version: 1,
+      vendor: "zod",
+      validate: (data) => this["~validate"](data)
+    };
+  }
+  optional() {
+    return ZodOptional.create(this, this._def);
+  }
+  nullable() {
+    return ZodNullable.create(this, this._def);
+  }
+  nullish() {
+    return this.nullable().optional();
+  }
+  array() {
+    return ZodArray.create(this);
+  }
+  promise() {
+    return ZodPromise.create(this, this._def);
+  }
+  or(option) {
+    return ZodUnion.create([this, option], this._def);
+  }
+  and(incoming) {
+    return ZodIntersection.create(this, incoming, this._def);
+  }
+  transform(transform) {
+    return new ZodEffects({
+      ...processCreateParams(this._def),
+      schema: this,
+      typeName: ZodFirstPartyTypeKind.ZodEffects,
+      effect: { type: "transform", transform }
+    });
+  }
+  default(def) {
+    const defaultValueFunc = typeof def === "function" ? def : () => def;
+    return new ZodDefault({
+      ...processCreateParams(this._def),
+      innerType: this,
+      defaultValue: defaultValueFunc,
+      typeName: ZodFirstPartyTypeKind.ZodDefault
+    });
+  }
+  brand() {
+    return new ZodBranded({
+      typeName: ZodFirstPartyTypeKind.ZodBranded,
+      type: this,
+      ...processCreateParams(this._def)
+    });
+  }
+  catch(def) {
+    const catchValueFunc = typeof def === "function" ? def : () => def;
+    return new ZodCatch({
+      ...processCreateParams(this._def),
+      innerType: this,
+      catchValue: catchValueFunc,
+      typeName: ZodFirstPartyTypeKind.ZodCatch
+    });
+  }
+  describe(description) {
+    const This = this.constructor;
+    return new This({
+      ...this._def,
+      description
+    });
+  }
+  pipe(target) {
+    return ZodPipeline.create(this, target);
+  }
+  readonly() {
+    return ZodReadonly.create(this);
+  }
+  isOptional() {
+    return this.safeParse(void 0).success;
+  }
+  isNullable() {
+    return this.safeParse(null).success;
+  }
+};
+var cuidRegex = /^c[^\s-]{8,}$/i;
+var cuid2Regex = /^[0-9a-z]+$/;
+var ulidRegex = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
+var uuidRegex = /^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$/i;
+var nanoidRegex = /^[a-z0-9_-]{21}$/i;
+var jwtRegex = /^[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]*$/;
+var durationRegex = /^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/;
+var emailRegex = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+var _emojiRegex = `^(\\p{Extended_Pictographic}|\\p{Emoji_Component})+$`;
+var emojiRegex;
+var ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
+var ipv4CidrRegex = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/(3[0-2]|[12]?[0-9])$/;
+var ipv6Regex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))$/;
+var ipv6CidrRegex = /^(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+var base64Regex = /^([0-9a-zA-Z+/]{4})*(([0-9a-zA-Z+/]{2}==)|([0-9a-zA-Z+/]{3}=))?$/;
+var base64urlRegex = /^([0-9a-zA-Z-_]{4})*(([0-9a-zA-Z-_]{2}(==)?)|([0-9a-zA-Z-_]{3}(=)?))?$/;
+var dateRegexSource = `((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))`;
+var dateRegex = new RegExp(`^${dateRegexSource}$`);
+function timeRegexSource(args) {
+  let secondsRegexSource = `[0-5]\\d`;
+  if (args.precision) {
+    secondsRegexSource = `${secondsRegexSource}\\.\\d{${args.precision}}`;
+  } else if (args.precision == null) {
+    secondsRegexSource = `${secondsRegexSource}(\\.\\d+)?`;
+  }
+  const secondsQuantifier = args.precision ? "+" : "?";
+  return `([01]\\d|2[0-3]):[0-5]\\d(:${secondsRegexSource})${secondsQuantifier}`;
+}
+function timeRegex(args) {
+  return new RegExp(`^${timeRegexSource(args)}$`);
+}
+function datetimeRegex(args) {
+  let regex = `${dateRegexSource}T${timeRegexSource(args)}`;
+  const opts = [];
+  opts.push(args.local ? `Z?` : `Z`);
+  if (args.offset)
+    opts.push(`([+-]\\d{2}:?\\d{2})`);
+  regex = `${regex}(${opts.join("|")})`;
+  return new RegExp(`^${regex}$`);
+}
+function isValidIP(ip, version) {
+  if ((version === "v4" || !version) && ipv4Regex.test(ip)) {
+    return true;
+  }
+  if ((version === "v6" || !version) && ipv6Regex.test(ip)) {
+    return true;
+  }
+  return false;
+}
+function isValidJWT(jwt, alg) {
+  if (!jwtRegex.test(jwt))
+    return false;
+  try {
+    const [header] = jwt.split(".");
+    if (!header)
+      return false;
+    const base64 = header.replace(/-/g, "+").replace(/_/g, "/").padEnd(header.length + (4 - header.length % 4) % 4, "=");
+    const decoded = JSON.parse(atob(base64));
+    if (typeof decoded !== "object" || decoded === null)
+      return false;
+    if ("typ" in decoded && decoded?.typ !== "JWT")
+      return false;
+    if (!decoded.alg)
+      return false;
+    if (alg && decoded.alg !== alg)
+      return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function isValidCidr(ip, version) {
+  if ((version === "v4" || !version) && ipv4CidrRegex.test(ip)) {
+    return true;
+  }
+  if ((version === "v6" || !version) && ipv6CidrRegex.test(ip)) {
+    return true;
+  }
+  return false;
+}
+var ZodString = class _ZodString extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = String(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.string) {
+      const ctx2 = this._getOrReturnCtx(input);
+      addIssueToContext(ctx2, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.string,
+        received: ctx2.parsedType
+      });
+      return INVALID;
+    }
+    const status = new ParseStatus();
+    let ctx = void 0;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        if (input.data.length < check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            minimum: check.value,
+            type: "string",
+            inclusive: true,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        if (input.data.length > check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            maximum: check.value,
+            type: "string",
+            inclusive: true,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "length") {
+        const tooBig = input.data.length > check.value;
+        const tooSmall = input.data.length < check.value;
+        if (tooBig || tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          if (tooBig) {
+            addIssueToContext(ctx, {
+              code: ZodIssueCode.too_big,
+              maximum: check.value,
+              type: "string",
+              inclusive: true,
+              exact: true,
+              message: check.message
+            });
+          } else if (tooSmall) {
+            addIssueToContext(ctx, {
+              code: ZodIssueCode.too_small,
+              minimum: check.value,
+              type: "string",
+              inclusive: true,
+              exact: true,
+              message: check.message
+            });
+          }
+          status.dirty();
+        }
+      } else if (check.kind === "email") {
+        if (!emailRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "email",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "emoji") {
+        if (!emojiRegex) {
+          emojiRegex = new RegExp(_emojiRegex, "u");
+        }
+        if (!emojiRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "emoji",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "uuid") {
+        if (!uuidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "uuid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "nanoid") {
+        if (!nanoidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "nanoid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cuid") {
+        if (!cuidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cuid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cuid2") {
+        if (!cuid2Regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cuid2",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "ulid") {
+        if (!ulidRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "ulid",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "url") {
+        try {
+          new URL(input.data);
+        } catch {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "url",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "regex") {
+        check.regex.lastIndex = 0;
+        const testResult = check.regex.test(input.data);
+        if (!testResult) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "regex",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "trim") {
+        input.data = input.data.trim();
+      } else if (check.kind === "includes") {
+        if (!input.data.includes(check.value, check.position)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { includes: check.value, position: check.position },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "toLowerCase") {
+        input.data = input.data.toLowerCase();
+      } else if (check.kind === "toUpperCase") {
+        input.data = input.data.toUpperCase();
+      } else if (check.kind === "startsWith") {
+        if (!input.data.startsWith(check.value)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { startsWith: check.value },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "endsWith") {
+        if (!input.data.endsWith(check.value)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: { endsWith: check.value },
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "datetime") {
+        const regex = datetimeRegex(check);
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "datetime",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "date") {
+        const regex = dateRegex;
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "date",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "time") {
+        const regex = timeRegex(check);
+        if (!regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_string,
+            validation: "time",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "duration") {
+        if (!durationRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "duration",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "ip") {
+        if (!isValidIP(input.data, check.version)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "ip",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "jwt") {
+        if (!isValidJWT(input.data, check.alg)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "jwt",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "cidr") {
+        if (!isValidCidr(input.data, check.version)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "cidr",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "base64") {
+        if (!base64Regex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "base64",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "base64url") {
+        if (!base64urlRegex.test(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            validation: "base64url",
+            code: ZodIssueCode.invalid_string,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  _regex(regex, validation, message) {
+    return this.refinement((data) => regex.test(data), {
+      validation,
+      code: ZodIssueCode.invalid_string,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  _addCheck(check) {
+    return new _ZodString({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  email(message) {
+    return this._addCheck({ kind: "email", ...errorUtil.errToObj(message) });
+  }
+  url(message) {
+    return this._addCheck({ kind: "url", ...errorUtil.errToObj(message) });
+  }
+  emoji(message) {
+    return this._addCheck({ kind: "emoji", ...errorUtil.errToObj(message) });
+  }
+  uuid(message) {
+    return this._addCheck({ kind: "uuid", ...errorUtil.errToObj(message) });
+  }
+  nanoid(message) {
+    return this._addCheck({ kind: "nanoid", ...errorUtil.errToObj(message) });
+  }
+  cuid(message) {
+    return this._addCheck({ kind: "cuid", ...errorUtil.errToObj(message) });
+  }
+  cuid2(message) {
+    return this._addCheck({ kind: "cuid2", ...errorUtil.errToObj(message) });
+  }
+  ulid(message) {
+    return this._addCheck({ kind: "ulid", ...errorUtil.errToObj(message) });
+  }
+  base64(message) {
+    return this._addCheck({ kind: "base64", ...errorUtil.errToObj(message) });
+  }
+  base64url(message) {
+    return this._addCheck({
+      kind: "base64url",
+      ...errorUtil.errToObj(message)
+    });
+  }
+  jwt(options) {
+    return this._addCheck({ kind: "jwt", ...errorUtil.errToObj(options) });
+  }
+  ip(options) {
+    return this._addCheck({ kind: "ip", ...errorUtil.errToObj(options) });
+  }
+  cidr(options) {
+    return this._addCheck({ kind: "cidr", ...errorUtil.errToObj(options) });
+  }
+  datetime(options) {
+    if (typeof options === "string") {
+      return this._addCheck({
+        kind: "datetime",
+        precision: null,
+        offset: false,
+        local: false,
+        message: options
+      });
+    }
+    return this._addCheck({
+      kind: "datetime",
+      precision: typeof options?.precision === "undefined" ? null : options?.precision,
+      offset: options?.offset ?? false,
+      local: options?.local ?? false,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  date(message) {
+    return this._addCheck({ kind: "date", message });
+  }
+  time(options) {
+    if (typeof options === "string") {
+      return this._addCheck({
+        kind: "time",
+        precision: null,
+        message: options
+      });
+    }
+    return this._addCheck({
+      kind: "time",
+      precision: typeof options?.precision === "undefined" ? null : options?.precision,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  duration(message) {
+    return this._addCheck({ kind: "duration", ...errorUtil.errToObj(message) });
+  }
+  regex(regex, message) {
+    return this._addCheck({
+      kind: "regex",
+      regex,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  includes(value, options) {
+    return this._addCheck({
+      kind: "includes",
+      value,
+      position: options?.position,
+      ...errorUtil.errToObj(options?.message)
+    });
+  }
+  startsWith(value, message) {
+    return this._addCheck({
+      kind: "startsWith",
+      value,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  endsWith(value, message) {
+    return this._addCheck({
+      kind: "endsWith",
+      value,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  min(minLength, message) {
+    return this._addCheck({
+      kind: "min",
+      value: minLength,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  max(maxLength, message) {
+    return this._addCheck({
+      kind: "max",
+      value: maxLength,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  length(len, message) {
+    return this._addCheck({
+      kind: "length",
+      value: len,
+      ...errorUtil.errToObj(message)
+    });
+  }
+  /**
+   * Equivalent to `.min(1)`
+   */
+  nonempty(message) {
+    return this.min(1, errorUtil.errToObj(message));
+  }
+  trim() {
+    return new _ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "trim" }]
+    });
+  }
+  toLowerCase() {
+    return new _ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "toLowerCase" }]
+    });
+  }
+  toUpperCase() {
+    return new _ZodString({
+      ...this._def,
+      checks: [...this._def.checks, { kind: "toUpperCase" }]
+    });
+  }
+  get isDatetime() {
+    return !!this._def.checks.find((ch) => ch.kind === "datetime");
+  }
+  get isDate() {
+    return !!this._def.checks.find((ch) => ch.kind === "date");
+  }
+  get isTime() {
+    return !!this._def.checks.find((ch) => ch.kind === "time");
+  }
+  get isDuration() {
+    return !!this._def.checks.find((ch) => ch.kind === "duration");
+  }
+  get isEmail() {
+    return !!this._def.checks.find((ch) => ch.kind === "email");
+  }
+  get isURL() {
+    return !!this._def.checks.find((ch) => ch.kind === "url");
+  }
+  get isEmoji() {
+    return !!this._def.checks.find((ch) => ch.kind === "emoji");
+  }
+  get isUUID() {
+    return !!this._def.checks.find((ch) => ch.kind === "uuid");
+  }
+  get isNANOID() {
+    return !!this._def.checks.find((ch) => ch.kind === "nanoid");
+  }
+  get isCUID() {
+    return !!this._def.checks.find((ch) => ch.kind === "cuid");
+  }
+  get isCUID2() {
+    return !!this._def.checks.find((ch) => ch.kind === "cuid2");
+  }
+  get isULID() {
+    return !!this._def.checks.find((ch) => ch.kind === "ulid");
+  }
+  get isIP() {
+    return !!this._def.checks.find((ch) => ch.kind === "ip");
+  }
+  get isCIDR() {
+    return !!this._def.checks.find((ch) => ch.kind === "cidr");
+  }
+  get isBase64() {
+    return !!this._def.checks.find((ch) => ch.kind === "base64");
+  }
+  get isBase64url() {
+    return !!this._def.checks.find((ch) => ch.kind === "base64url");
+  }
+  get minLength() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxLength() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+};
+ZodString.create = (params) => {
+  return new ZodString({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodString,
+    coerce: params?.coerce ?? false,
+    ...processCreateParams(params)
+  });
+};
+function floatSafeRemainder(val, step) {
+  const valDecCount = (val.toString().split(".")[1] || "").length;
+  const stepDecCount = (step.toString().split(".")[1] || "").length;
+  const decCount = valDecCount > stepDecCount ? valDecCount : stepDecCount;
+  const valInt = Number.parseInt(val.toFixed(decCount).replace(".", ""));
+  const stepInt = Number.parseInt(step.toFixed(decCount).replace(".", ""));
+  return valInt % stepInt / 10 ** decCount;
+}
+var ZodNumber = class _ZodNumber extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.min = this.gte;
+    this.max = this.lte;
+    this.step = this.multipleOf;
+  }
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = Number(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.number) {
+      const ctx2 = this._getOrReturnCtx(input);
+      addIssueToContext(ctx2, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.number,
+        received: ctx2.parsedType
+      });
+      return INVALID;
+    }
+    let ctx = void 0;
+    const status = new ParseStatus();
+    for (const check of this._def.checks) {
+      if (check.kind === "int") {
+        if (!util.isInteger(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.invalid_type,
+            expected: "integer",
+            received: "float",
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "min") {
+        const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
+        if (tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            minimum: check.value,
+            type: "number",
+            inclusive: check.inclusive,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
+        if (tooBig) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            maximum: check.value,
+            type: "number",
+            inclusive: check.inclusive,
+            exact: false,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "multipleOf") {
+        if (floatSafeRemainder(input.data, check.value) !== 0) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_multiple_of,
+            multipleOf: check.value,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "finite") {
+        if (!Number.isFinite(input.data)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_finite,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  gte(value, message) {
+    return this.setLimit("min", value, true, errorUtil.toString(message));
+  }
+  gt(value, message) {
+    return this.setLimit("min", value, false, errorUtil.toString(message));
+  }
+  lte(value, message) {
+    return this.setLimit("max", value, true, errorUtil.toString(message));
+  }
+  lt(value, message) {
+    return this.setLimit("max", value, false, errorUtil.toString(message));
+  }
+  setLimit(kind, value, inclusive, message) {
+    return new _ZodNumber({
+      ...this._def,
+      checks: [
+        ...this._def.checks,
+        {
+          kind,
+          value,
+          inclusive,
+          message: errorUtil.toString(message)
+        }
+      ]
+    });
+  }
+  _addCheck(check) {
+    return new _ZodNumber({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  int(message) {
+    return this._addCheck({
+      kind: "int",
+      message: errorUtil.toString(message)
+    });
+  }
+  positive(message) {
+    return this._addCheck({
+      kind: "min",
+      value: 0,
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  negative(message) {
+    return this._addCheck({
+      kind: "max",
+      value: 0,
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonpositive(message) {
+    return this._addCheck({
+      kind: "max",
+      value: 0,
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonnegative(message) {
+    return this._addCheck({
+      kind: "min",
+      value: 0,
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  multipleOf(value, message) {
+    return this._addCheck({
+      kind: "multipleOf",
+      value,
+      message: errorUtil.toString(message)
+    });
+  }
+  finite(message) {
+    return this._addCheck({
+      kind: "finite",
+      message: errorUtil.toString(message)
+    });
+  }
+  safe(message) {
+    return this._addCheck({
+      kind: "min",
+      inclusive: true,
+      value: Number.MIN_SAFE_INTEGER,
+      message: errorUtil.toString(message)
+    })._addCheck({
+      kind: "max",
+      inclusive: true,
+      value: Number.MAX_SAFE_INTEGER,
+      message: errorUtil.toString(message)
+    });
+  }
+  get minValue() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxValue() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+  get isInt() {
+    return !!this._def.checks.find((ch) => ch.kind === "int" || ch.kind === "multipleOf" && util.isInteger(ch.value));
+  }
+  get isFinite() {
+    let max = null;
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "finite" || ch.kind === "int" || ch.kind === "multipleOf") {
+        return true;
+      } else if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      } else if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return Number.isFinite(min) && Number.isFinite(max);
+  }
+};
+ZodNumber.create = (params) => {
+  return new ZodNumber({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodNumber,
+    coerce: params?.coerce || false,
+    ...processCreateParams(params)
+  });
+};
+var ZodBigInt = class _ZodBigInt extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.min = this.gte;
+    this.max = this.lte;
+  }
+  _parse(input) {
+    if (this._def.coerce) {
+      try {
+        input.data = BigInt(input.data);
+      } catch {
+        return this._getInvalidInput(input);
+      }
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.bigint) {
+      return this._getInvalidInput(input);
+    }
+    let ctx = void 0;
+    const status = new ParseStatus();
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        const tooSmall = check.inclusive ? input.data < check.value : input.data <= check.value;
+        if (tooSmall) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            type: "bigint",
+            minimum: check.value,
+            inclusive: check.inclusive,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        const tooBig = check.inclusive ? input.data > check.value : input.data >= check.value;
+        if (tooBig) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            type: "bigint",
+            maximum: check.value,
+            inclusive: check.inclusive,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "multipleOf") {
+        if (input.data % check.value !== BigInt(0)) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.not_multiple_of,
+            multipleOf: check.value,
+            message: check.message
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return { status: status.value, value: input.data };
+  }
+  _getInvalidInput(input) {
+    const ctx = this._getOrReturnCtx(input);
+    addIssueToContext(ctx, {
+      code: ZodIssueCode.invalid_type,
+      expected: ZodParsedType.bigint,
+      received: ctx.parsedType
+    });
+    return INVALID;
+  }
+  gte(value, message) {
+    return this.setLimit("min", value, true, errorUtil.toString(message));
+  }
+  gt(value, message) {
+    return this.setLimit("min", value, false, errorUtil.toString(message));
+  }
+  lte(value, message) {
+    return this.setLimit("max", value, true, errorUtil.toString(message));
+  }
+  lt(value, message) {
+    return this.setLimit("max", value, false, errorUtil.toString(message));
+  }
+  setLimit(kind, value, inclusive, message) {
+    return new _ZodBigInt({
+      ...this._def,
+      checks: [
+        ...this._def.checks,
+        {
+          kind,
+          value,
+          inclusive,
+          message: errorUtil.toString(message)
+        }
+      ]
+    });
+  }
+  _addCheck(check) {
+    return new _ZodBigInt({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  positive(message) {
+    return this._addCheck({
+      kind: "min",
+      value: BigInt(0),
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  negative(message) {
+    return this._addCheck({
+      kind: "max",
+      value: BigInt(0),
+      inclusive: false,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonpositive(message) {
+    return this._addCheck({
+      kind: "max",
+      value: BigInt(0),
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  nonnegative(message) {
+    return this._addCheck({
+      kind: "min",
+      value: BigInt(0),
+      inclusive: true,
+      message: errorUtil.toString(message)
+    });
+  }
+  multipleOf(value, message) {
+    return this._addCheck({
+      kind: "multipleOf",
+      value,
+      message: errorUtil.toString(message)
+    });
+  }
+  get minValue() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min;
+  }
+  get maxValue() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max;
+  }
+};
+ZodBigInt.create = (params) => {
+  return new ZodBigInt({
+    checks: [],
+    typeName: ZodFirstPartyTypeKind.ZodBigInt,
+    coerce: params?.coerce ?? false,
+    ...processCreateParams(params)
+  });
+};
+var ZodBoolean = class extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = Boolean(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.boolean) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.boolean,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+};
+ZodBoolean.create = (params) => {
+  return new ZodBoolean({
+    typeName: ZodFirstPartyTypeKind.ZodBoolean,
+    coerce: params?.coerce || false,
+    ...processCreateParams(params)
+  });
+};
+var ZodDate = class _ZodDate extends ZodType {
+  _parse(input) {
+    if (this._def.coerce) {
+      input.data = new Date(input.data);
+    }
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.date) {
+      const ctx2 = this._getOrReturnCtx(input);
+      addIssueToContext(ctx2, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.date,
+        received: ctx2.parsedType
+      });
+      return INVALID;
+    }
+    if (Number.isNaN(input.data.getTime())) {
+      const ctx2 = this._getOrReturnCtx(input);
+      addIssueToContext(ctx2, {
+        code: ZodIssueCode.invalid_date
+      });
+      return INVALID;
+    }
+    const status = new ParseStatus();
+    let ctx = void 0;
+    for (const check of this._def.checks) {
+      if (check.kind === "min") {
+        if (input.data.getTime() < check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_small,
+            message: check.message,
+            inclusive: true,
+            exact: false,
+            minimum: check.value,
+            type: "date"
+          });
+          status.dirty();
+        }
+      } else if (check.kind === "max") {
+        if (input.data.getTime() > check.value) {
+          ctx = this._getOrReturnCtx(input, ctx);
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.too_big,
+            message: check.message,
+            inclusive: true,
+            exact: false,
+            maximum: check.value,
+            type: "date"
+          });
+          status.dirty();
+        }
+      } else {
+        util.assertNever(check);
+      }
+    }
+    return {
+      status: status.value,
+      value: new Date(input.data.getTime())
+    };
+  }
+  _addCheck(check) {
+    return new _ZodDate({
+      ...this._def,
+      checks: [...this._def.checks, check]
+    });
+  }
+  min(minDate, message) {
+    return this._addCheck({
+      kind: "min",
+      value: minDate.getTime(),
+      message: errorUtil.toString(message)
+    });
+  }
+  max(maxDate, message) {
+    return this._addCheck({
+      kind: "max",
+      value: maxDate.getTime(),
+      message: errorUtil.toString(message)
+    });
+  }
+  get minDate() {
+    let min = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "min") {
+        if (min === null || ch.value > min)
+          min = ch.value;
+      }
+    }
+    return min != null ? new Date(min) : null;
+  }
+  get maxDate() {
+    let max = null;
+    for (const ch of this._def.checks) {
+      if (ch.kind === "max") {
+        if (max === null || ch.value < max)
+          max = ch.value;
+      }
+    }
+    return max != null ? new Date(max) : null;
+  }
+};
+ZodDate.create = (params) => {
+  return new ZodDate({
+    checks: [],
+    coerce: params?.coerce || false,
+    typeName: ZodFirstPartyTypeKind.ZodDate,
+    ...processCreateParams(params)
+  });
+};
+var ZodSymbol = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.symbol) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.symbol,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+};
+ZodSymbol.create = (params) => {
+  return new ZodSymbol({
+    typeName: ZodFirstPartyTypeKind.ZodSymbol,
+    ...processCreateParams(params)
+  });
+};
+var ZodUndefined = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.undefined) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.undefined,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+};
+ZodUndefined.create = (params) => {
+  return new ZodUndefined({
+    typeName: ZodFirstPartyTypeKind.ZodUndefined,
+    ...processCreateParams(params)
+  });
+};
+var ZodNull = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.null) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.null,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+};
+ZodNull.create = (params) => {
+  return new ZodNull({
+    typeName: ZodFirstPartyTypeKind.ZodNull,
+    ...processCreateParams(params)
+  });
+};
+var ZodAny = class extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._any = true;
+  }
+  _parse(input) {
+    return OK(input.data);
+  }
+};
+ZodAny.create = (params) => {
+  return new ZodAny({
+    typeName: ZodFirstPartyTypeKind.ZodAny,
+    ...processCreateParams(params)
+  });
+};
+var ZodUnknown = class extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._unknown = true;
+  }
+  _parse(input) {
+    return OK(input.data);
+  }
+};
+ZodUnknown.create = (params) => {
+  return new ZodUnknown({
+    typeName: ZodFirstPartyTypeKind.ZodUnknown,
+    ...processCreateParams(params)
+  });
+};
+var ZodNever = class extends ZodType {
+  _parse(input) {
+    const ctx = this._getOrReturnCtx(input);
+    addIssueToContext(ctx, {
+      code: ZodIssueCode.invalid_type,
+      expected: ZodParsedType.never,
+      received: ctx.parsedType
+    });
+    return INVALID;
+  }
+};
+ZodNever.create = (params) => {
+  return new ZodNever({
+    typeName: ZodFirstPartyTypeKind.ZodNever,
+    ...processCreateParams(params)
+  });
+};
+var ZodVoid = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.undefined) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.void,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+};
+ZodVoid.create = (params) => {
+  return new ZodVoid({
+    typeName: ZodFirstPartyTypeKind.ZodVoid,
+    ...processCreateParams(params)
+  });
+};
+var ZodArray = class _ZodArray extends ZodType {
+  _parse(input) {
+    const { ctx, status } = this._processInputParams(input);
+    const def = this._def;
+    if (ctx.parsedType !== ZodParsedType.array) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.array,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (def.exactLength !== null) {
+      const tooBig = ctx.data.length > def.exactLength.value;
+      const tooSmall = ctx.data.length < def.exactLength.value;
+      if (tooBig || tooSmall) {
+        addIssueToContext(ctx, {
+          code: tooBig ? ZodIssueCode.too_big : ZodIssueCode.too_small,
+          minimum: tooSmall ? def.exactLength.value : void 0,
+          maximum: tooBig ? def.exactLength.value : void 0,
+          type: "array",
+          inclusive: true,
+          exact: true,
+          message: def.exactLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.minLength !== null) {
+      if (ctx.data.length < def.minLength.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_small,
+          minimum: def.minLength.value,
+          type: "array",
+          inclusive: true,
+          exact: false,
+          message: def.minLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.maxLength !== null) {
+      if (ctx.data.length > def.maxLength.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_big,
+          maximum: def.maxLength.value,
+          type: "array",
+          inclusive: true,
+          exact: false,
+          message: def.maxLength.message
+        });
+        status.dirty();
+      }
+    }
+    if (ctx.common.async) {
+      return Promise.all([...ctx.data].map((item, i) => {
+        return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+      })).then((result2) => {
+        return ParseStatus.mergeArray(status, result2);
+      });
+    }
+    const result = [...ctx.data].map((item, i) => {
+      return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+    });
+    return ParseStatus.mergeArray(status, result);
+  }
+  get element() {
+    return this._def.type;
+  }
+  min(minLength, message) {
+    return new _ZodArray({
+      ...this._def,
+      minLength: { value: minLength, message: errorUtil.toString(message) }
+    });
+  }
+  max(maxLength, message) {
+    return new _ZodArray({
+      ...this._def,
+      maxLength: { value: maxLength, message: errorUtil.toString(message) }
+    });
+  }
+  length(len, message) {
+    return new _ZodArray({
+      ...this._def,
+      exactLength: { value: len, message: errorUtil.toString(message) }
+    });
+  }
+  nonempty(message) {
+    return this.min(1, message);
+  }
+};
+ZodArray.create = (schema, params) => {
+  return new ZodArray({
+    type: schema,
+    minLength: null,
+    maxLength: null,
+    exactLength: null,
+    typeName: ZodFirstPartyTypeKind.ZodArray,
+    ...processCreateParams(params)
+  });
+};
+function deepPartialify(schema) {
+  if (schema instanceof ZodObject) {
+    const newShape = {};
+    for (const key in schema.shape) {
+      const fieldSchema = schema.shape[key];
+      newShape[key] = ZodOptional.create(deepPartialify(fieldSchema));
+    }
+    return new ZodObject({
+      ...schema._def,
+      shape: () => newShape
+    });
+  } else if (schema instanceof ZodArray) {
+    return new ZodArray({
+      ...schema._def,
+      type: deepPartialify(schema.element)
+    });
+  } else if (schema instanceof ZodOptional) {
+    return ZodOptional.create(deepPartialify(schema.unwrap()));
+  } else if (schema instanceof ZodNullable) {
+    return ZodNullable.create(deepPartialify(schema.unwrap()));
+  } else if (schema instanceof ZodTuple) {
+    return ZodTuple.create(schema.items.map((item) => deepPartialify(item)));
+  } else {
+    return schema;
+  }
+}
+var ZodObject = class _ZodObject extends ZodType {
+  constructor() {
+    super(...arguments);
+    this._cached = null;
+    this.nonstrict = this.passthrough;
+    this.augment = this.extend;
+  }
+  _getCached() {
+    if (this._cached !== null)
+      return this._cached;
+    const shape = this._def.shape();
+    const keys = util.objectKeys(shape);
+    this._cached = { shape, keys };
+    return this._cached;
+  }
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.object) {
+      const ctx2 = this._getOrReturnCtx(input);
+      addIssueToContext(ctx2, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx2.parsedType
+      });
+      return INVALID;
+    }
+    const { status, ctx } = this._processInputParams(input);
+    const { shape, keys: shapeKeys } = this._getCached();
+    const extraKeys = [];
+    if (!(this._def.catchall instanceof ZodNever && this._def.unknownKeys === "strip")) {
+      for (const key in ctx.data) {
+        if (!shapeKeys.includes(key)) {
+          extraKeys.push(key);
+        }
+      }
+    }
+    const pairs = [];
+    for (const key of shapeKeys) {
+      const keyValidator = shape[key];
+      const value = ctx.data[key];
+      pairs.push({
+        key: { status: "valid", value: key },
+        value: keyValidator._parse(new ParseInputLazyPath(ctx, value, ctx.path, key)),
+        alwaysSet: key in ctx.data
+      });
+    }
+    if (this._def.catchall instanceof ZodNever) {
+      const unknownKeys = this._def.unknownKeys;
+      if (unknownKeys === "passthrough") {
+        for (const key of extraKeys) {
+          pairs.push({
+            key: { status: "valid", value: key },
+            value: { status: "valid", value: ctx.data[key] }
+          });
+        }
+      } else if (unknownKeys === "strict") {
+        if (extraKeys.length > 0) {
+          addIssueToContext(ctx, {
+            code: ZodIssueCode.unrecognized_keys,
+            keys: extraKeys
+          });
+          status.dirty();
+        }
+      } else if (unknownKeys === "strip") {
+      } else {
+        throw new Error(`Internal ZodObject error: invalid unknownKeys value.`);
+      }
+    } else {
+      const catchall = this._def.catchall;
+      for (const key of extraKeys) {
+        const value = ctx.data[key];
+        pairs.push({
+          key: { status: "valid", value: key },
+          value: catchall._parse(
+            new ParseInputLazyPath(ctx, value, ctx.path, key)
+            //, ctx.child(key), value, getParsedType(value)
+          ),
+          alwaysSet: key in ctx.data
+        });
+      }
+    }
+    if (ctx.common.async) {
+      return Promise.resolve().then(async () => {
+        const syncPairs = [];
+        for (const pair of pairs) {
+          const key = await pair.key;
+          const value = await pair.value;
+          syncPairs.push({
+            key,
+            value,
+            alwaysSet: pair.alwaysSet
+          });
+        }
+        return syncPairs;
+      }).then((syncPairs) => {
+        return ParseStatus.mergeObjectSync(status, syncPairs);
+      });
+    } else {
+      return ParseStatus.mergeObjectSync(status, pairs);
+    }
+  }
+  get shape() {
+    return this._def.shape();
+  }
+  strict(message) {
+    errorUtil.errToObj;
+    return new _ZodObject({
+      ...this._def,
+      unknownKeys: "strict",
+      ...message !== void 0 ? {
+        errorMap: (issue, ctx) => {
+          const defaultError = this._def.errorMap?.(issue, ctx).message ?? ctx.defaultError;
+          if (issue.code === "unrecognized_keys")
+            return {
+              message: errorUtil.errToObj(message).message ?? defaultError
+            };
+          return {
+            message: defaultError
+          };
+        }
+      } : {}
+    });
+  }
+  strip() {
+    return new _ZodObject({
+      ...this._def,
+      unknownKeys: "strip"
+    });
+  }
+  passthrough() {
+    return new _ZodObject({
+      ...this._def,
+      unknownKeys: "passthrough"
+    });
+  }
+  // const AugmentFactory =
+  //   <Def extends ZodObjectDef>(def: Def) =>
+  //   <Augmentation extends ZodRawShape>(
+  //     augmentation: Augmentation
+  //   ): ZodObject<
+  //     extendShape<ReturnType<Def["shape"]>, Augmentation>,
+  //     Def["unknownKeys"],
+  //     Def["catchall"]
+  //   > => {
+  //     return new ZodObject({
+  //       ...def,
+  //       shape: () => ({
+  //         ...def.shape(),
+  //         ...augmentation,
+  //       }),
+  //     }) as any;
+  //   };
+  extend(augmentation) {
+    return new _ZodObject({
+      ...this._def,
+      shape: () => ({
+        ...this._def.shape(),
+        ...augmentation
+      })
+    });
+  }
+  /**
+   * Prior to zod@1.0.12 there was a bug in the
+   * inferred type of merged objects. Please
+   * upgrade if you are experiencing issues.
+   */
+  merge(merging) {
+    const merged = new _ZodObject({
+      unknownKeys: merging._def.unknownKeys,
+      catchall: merging._def.catchall,
+      shape: () => ({
+        ...this._def.shape(),
+        ...merging._def.shape()
+      }),
+      typeName: ZodFirstPartyTypeKind.ZodObject
+    });
+    return merged;
+  }
+  // merge<
+  //   Incoming extends AnyZodObject,
+  //   Augmentation extends Incoming["shape"],
+  //   NewOutput extends {
+  //     [k in keyof Augmentation | keyof Output]: k extends keyof Augmentation
+  //       ? Augmentation[k]["_output"]
+  //       : k extends keyof Output
+  //       ? Output[k]
+  //       : never;
+  //   },
+  //   NewInput extends {
+  //     [k in keyof Augmentation | keyof Input]: k extends keyof Augmentation
+  //       ? Augmentation[k]["_input"]
+  //       : k extends keyof Input
+  //       ? Input[k]
+  //       : never;
+  //   }
+  // >(
+  //   merging: Incoming
+  // ): ZodObject<
+  //   extendShape<T, ReturnType<Incoming["_def"]["shape"]>>,
+  //   Incoming["_def"]["unknownKeys"],
+  //   Incoming["_def"]["catchall"],
+  //   NewOutput,
+  //   NewInput
+  // > {
+  //   const merged: any = new ZodObject({
+  //     unknownKeys: merging._def.unknownKeys,
+  //     catchall: merging._def.catchall,
+  //     shape: () =>
+  //       objectUtil.mergeShapes(this._def.shape(), merging._def.shape()),
+  //     typeName: ZodFirstPartyTypeKind.ZodObject,
+  //   }) as any;
+  //   return merged;
+  // }
+  setKey(key, schema) {
+    return this.augment({ [key]: schema });
+  }
+  // merge<Incoming extends AnyZodObject>(
+  //   merging: Incoming
+  // ): //ZodObject<T & Incoming["_shape"], UnknownKeys, Catchall> = (merging) => {
+  // ZodObject<
+  //   extendShape<T, ReturnType<Incoming["_def"]["shape"]>>,
+  //   Incoming["_def"]["unknownKeys"],
+  //   Incoming["_def"]["catchall"]
+  // > {
+  //   // const mergedShape = objectUtil.mergeShapes(
+  //   //   this._def.shape(),
+  //   //   merging._def.shape()
+  //   // );
+  //   const merged: any = new ZodObject({
+  //     unknownKeys: merging._def.unknownKeys,
+  //     catchall: merging._def.catchall,
+  //     shape: () =>
+  //       objectUtil.mergeShapes(this._def.shape(), merging._def.shape()),
+  //     typeName: ZodFirstPartyTypeKind.ZodObject,
+  //   }) as any;
+  //   return merged;
+  // }
+  catchall(index) {
+    return new _ZodObject({
+      ...this._def,
+      catchall: index
+    });
+  }
+  pick(mask) {
+    const shape = {};
+    for (const key of util.objectKeys(mask)) {
+      if (mask[key] && this.shape[key]) {
+        shape[key] = this.shape[key];
+      }
+    }
+    return new _ZodObject({
+      ...this._def,
+      shape: () => shape
+    });
+  }
+  omit(mask) {
+    const shape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      if (!mask[key]) {
+        shape[key] = this.shape[key];
+      }
+    }
+    return new _ZodObject({
+      ...this._def,
+      shape: () => shape
+    });
+  }
+  /**
+   * @deprecated
+   */
+  deepPartial() {
+    return deepPartialify(this);
+  }
+  partial(mask) {
+    const newShape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      const fieldSchema = this.shape[key];
+      if (mask && !mask[key]) {
+        newShape[key] = fieldSchema;
+      } else {
+        newShape[key] = fieldSchema.optional();
+      }
+    }
+    return new _ZodObject({
+      ...this._def,
+      shape: () => newShape
+    });
+  }
+  required(mask) {
+    const newShape = {};
+    for (const key of util.objectKeys(this.shape)) {
+      if (mask && !mask[key]) {
+        newShape[key] = this.shape[key];
+      } else {
+        const fieldSchema = this.shape[key];
+        let newField = fieldSchema;
+        while (newField instanceof ZodOptional) {
+          newField = newField._def.innerType;
+        }
+        newShape[key] = newField;
+      }
+    }
+    return new _ZodObject({
+      ...this._def,
+      shape: () => newShape
+    });
+  }
+  keyof() {
+    return createZodEnum(util.objectKeys(this.shape));
+  }
+};
+ZodObject.create = (shape, params) => {
+  return new ZodObject({
+    shape: () => shape,
+    unknownKeys: "strip",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+ZodObject.strictCreate = (shape, params) => {
+  return new ZodObject({
+    shape: () => shape,
+    unknownKeys: "strict",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+ZodObject.lazycreate = (shape, params) => {
+  return new ZodObject({
+    shape,
+    unknownKeys: "strip",
+    catchall: ZodNever.create(),
+    typeName: ZodFirstPartyTypeKind.ZodObject,
+    ...processCreateParams(params)
+  });
+};
+var ZodUnion = class extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const options = this._def.options;
+    function handleResults(results) {
+      for (const result of results) {
+        if (result.result.status === "valid") {
+          return result.result;
+        }
+      }
+      for (const result of results) {
+        if (result.result.status === "dirty") {
+          ctx.common.issues.push(...result.ctx.common.issues);
+          return result.result;
+        }
+      }
+      const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union,
+        unionErrors
+      });
+      return INVALID;
+    }
+    if (ctx.common.async) {
+      return Promise.all(options.map(async (option) => {
+        const childCtx = {
+          ...ctx,
+          common: {
+            ...ctx.common,
+            issues: []
+          },
+          parent: null
+        };
+        return {
+          result: await option._parseAsync({
+            data: ctx.data,
+            path: ctx.path,
+            parent: childCtx
+          }),
+          ctx: childCtx
+        };
+      })).then(handleResults);
+    } else {
+      let dirty = void 0;
+      const issues = [];
+      for (const option of options) {
+        const childCtx = {
+          ...ctx,
+          common: {
+            ...ctx.common,
+            issues: []
+          },
+          parent: null
+        };
+        const result = option._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: childCtx
+        });
+        if (result.status === "valid") {
+          return result;
+        } else if (result.status === "dirty" && !dirty) {
+          dirty = { result, ctx: childCtx };
+        }
+        if (childCtx.common.issues.length) {
+          issues.push(childCtx.common.issues);
+        }
+      }
+      if (dirty) {
+        ctx.common.issues.push(...dirty.ctx.common.issues);
+        return dirty.result;
+      }
+      const unionErrors = issues.map((issues2) => new ZodError(issues2));
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union,
+        unionErrors
+      });
+      return INVALID;
+    }
+  }
+  get options() {
+    return this._def.options;
+  }
+};
+ZodUnion.create = (types, params) => {
+  return new ZodUnion({
+    options: types,
+    typeName: ZodFirstPartyTypeKind.ZodUnion,
+    ...processCreateParams(params)
+  });
+};
+var getDiscriminator = (type) => {
+  if (type instanceof ZodLazy) {
+    return getDiscriminator(type.schema);
+  } else if (type instanceof ZodEffects) {
+    return getDiscriminator(type.innerType());
+  } else if (type instanceof ZodLiteral) {
+    return [type.value];
+  } else if (type instanceof ZodEnum) {
+    return type.options;
+  } else if (type instanceof ZodNativeEnum) {
+    return util.objectValues(type.enum);
+  } else if (type instanceof ZodDefault) {
+    return getDiscriminator(type._def.innerType);
+  } else if (type instanceof ZodUndefined) {
+    return [void 0];
+  } else if (type instanceof ZodNull) {
+    return [null];
+  } else if (type instanceof ZodOptional) {
+    return [void 0, ...getDiscriminator(type.unwrap())];
+  } else if (type instanceof ZodNullable) {
+    return [null, ...getDiscriminator(type.unwrap())];
+  } else if (type instanceof ZodBranded) {
+    return getDiscriminator(type.unwrap());
+  } else if (type instanceof ZodReadonly) {
+    return getDiscriminator(type.unwrap());
+  } else if (type instanceof ZodCatch) {
+    return getDiscriminator(type._def.innerType);
+  } else {
+    return [];
+  }
+};
+var ZodDiscriminatedUnion = class _ZodDiscriminatedUnion extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.object) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const discriminator = this.discriminator;
+    const discriminatorValue = ctx.data[discriminator];
+    const option = this.optionsMap.get(discriminatorValue);
+    if (!option) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_union_discriminator,
+        options: Array.from(this.optionsMap.keys()),
+        path: [discriminator]
+      });
+      return INVALID;
+    }
+    if (ctx.common.async) {
+      return option._parseAsync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+    } else {
+      return option._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+    }
+  }
+  get discriminator() {
+    return this._def.discriminator;
+  }
+  get options() {
+    return this._def.options;
+  }
+  get optionsMap() {
+    return this._def.optionsMap;
+  }
+  /**
+   * The constructor of the discriminated union schema. Its behaviour is very similar to that of the normal z.union() constructor.
+   * However, it only allows a union of objects, all of which need to share a discriminator property. This property must
+   * have a different value for each object in the union.
+   * @param discriminator the name of the discriminator property
+   * @param types an array of object schemas
+   * @param params
+   */
+  static create(discriminator, options, params) {
+    const optionsMap = /* @__PURE__ */ new Map();
+    for (const type of options) {
+      const discriminatorValues = getDiscriminator(type.shape[discriminator]);
+      if (!discriminatorValues.length) {
+        throw new Error(`A discriminator value for key \`${discriminator}\` could not be extracted from all schema options`);
+      }
+      for (const value of discriminatorValues) {
+        if (optionsMap.has(value)) {
+          throw new Error(`Discriminator property ${String(discriminator)} has duplicate value ${String(value)}`);
+        }
+        optionsMap.set(value, type);
+      }
+    }
+    return new _ZodDiscriminatedUnion({
+      typeName: ZodFirstPartyTypeKind.ZodDiscriminatedUnion,
+      discriminator,
+      options,
+      optionsMap,
+      ...processCreateParams(params)
+    });
+  }
+};
+function mergeValues(a, b) {
+  const aType = getParsedType(a);
+  const bType = getParsedType(b);
+  if (a === b) {
+    return { valid: true, data: a };
+  } else if (aType === ZodParsedType.object && bType === ZodParsedType.object) {
+    const bKeys = util.objectKeys(b);
+    const sharedKeys = util.objectKeys(a).filter((key) => bKeys.indexOf(key) !== -1);
+    const newObj = { ...a, ...b };
+    for (const key of sharedKeys) {
+      const sharedValue = mergeValues(a[key], b[key]);
+      if (!sharedValue.valid) {
+        return { valid: false };
+      }
+      newObj[key] = sharedValue.data;
+    }
+    return { valid: true, data: newObj };
+  } else if (aType === ZodParsedType.array && bType === ZodParsedType.array) {
+    if (a.length !== b.length) {
+      return { valid: false };
+    }
+    const newArray = [];
+    for (let index = 0; index < a.length; index++) {
+      const itemA = a[index];
+      const itemB = b[index];
+      const sharedValue = mergeValues(itemA, itemB);
+      if (!sharedValue.valid) {
+        return { valid: false };
+      }
+      newArray.push(sharedValue.data);
+    }
+    return { valid: true, data: newArray };
+  } else if (aType === ZodParsedType.date && bType === ZodParsedType.date && +a === +b) {
+    return { valid: true, data: a };
+  } else {
+    return { valid: false };
+  }
+}
+var ZodIntersection = class extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    const handleParsed = (parsedLeft, parsedRight) => {
+      if (isAborted(parsedLeft) || isAborted(parsedRight)) {
+        return INVALID;
+      }
+      const merged = mergeValues(parsedLeft.value, parsedRight.value);
+      if (!merged.valid) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.invalid_intersection_types
+        });
+        return INVALID;
+      }
+      if (isDirty(parsedLeft) || isDirty(parsedRight)) {
+        status.dirty();
+      }
+      return { status: status.value, value: merged.data };
+    };
+    if (ctx.common.async) {
+      return Promise.all([
+        this._def.left._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        }),
+        this._def.right._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        })
+      ]).then(([left, right]) => handleParsed(left, right));
+    } else {
+      return handleParsed(this._def.left._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      }), this._def.right._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      }));
+    }
+  }
+};
+ZodIntersection.create = (left, right, params) => {
+  return new ZodIntersection({
+    left,
+    right,
+    typeName: ZodFirstPartyTypeKind.ZodIntersection,
+    ...processCreateParams(params)
+  });
+};
+var ZodTuple = class _ZodTuple extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.array) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.array,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    if (ctx.data.length < this._def.items.length) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.too_small,
+        minimum: this._def.items.length,
+        inclusive: true,
+        exact: false,
+        type: "array"
+      });
+      return INVALID;
+    }
+    const rest = this._def.rest;
+    if (!rest && ctx.data.length > this._def.items.length) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.too_big,
+        maximum: this._def.items.length,
+        inclusive: true,
+        exact: false,
+        type: "array"
+      });
+      status.dirty();
+    }
+    const items = [...ctx.data].map((item, itemIndex) => {
+      const schema = this._def.items[itemIndex] || this._def.rest;
+      if (!schema)
+        return null;
+      return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
+    }).filter((x) => !!x);
+    if (ctx.common.async) {
+      return Promise.all(items).then((results) => {
+        return ParseStatus.mergeArray(status, results);
+      });
+    } else {
+      return ParseStatus.mergeArray(status, items);
+    }
+  }
+  get items() {
+    return this._def.items;
+  }
+  rest(rest) {
+    return new _ZodTuple({
+      ...this._def,
+      rest
+    });
+  }
+};
+ZodTuple.create = (schemas, params) => {
+  if (!Array.isArray(schemas)) {
+    throw new Error("You must pass an array of schemas to z.tuple([ ... ])");
+  }
+  return new ZodTuple({
+    items: schemas,
+    typeName: ZodFirstPartyTypeKind.ZodTuple,
+    rest: null,
+    ...processCreateParams(params)
+  });
+};
+var ZodRecord = class _ZodRecord extends ZodType {
+  get keySchema() {
+    return this._def.keyType;
+  }
+  get valueSchema() {
+    return this._def.valueType;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.object) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.object,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const pairs = [];
+    const keyType = this._def.keyType;
+    const valueType = this._def.valueType;
+    for (const key in ctx.data) {
+      pairs.push({
+        key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, key)),
+        value: valueType._parse(new ParseInputLazyPath(ctx, ctx.data[key], ctx.path, key)),
+        alwaysSet: key in ctx.data
+      });
+    }
+    if (ctx.common.async) {
+      return ParseStatus.mergeObjectAsync(status, pairs);
+    } else {
+      return ParseStatus.mergeObjectSync(status, pairs);
+    }
+  }
+  get element() {
+    return this._def.valueType;
+  }
+  static create(first, second, third) {
+    if (second instanceof ZodType) {
+      return new _ZodRecord({
+        keyType: first,
+        valueType: second,
+        typeName: ZodFirstPartyTypeKind.ZodRecord,
+        ...processCreateParams(third)
+      });
+    }
+    return new _ZodRecord({
+      keyType: ZodString.create(),
+      valueType: first,
+      typeName: ZodFirstPartyTypeKind.ZodRecord,
+      ...processCreateParams(second)
+    });
+  }
+};
+var ZodMap = class extends ZodType {
+  get keySchema() {
+    return this._def.keyType;
+  }
+  get valueSchema() {
+    return this._def.valueType;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.map) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.map,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const keyType = this._def.keyType;
+    const valueType = this._def.valueType;
+    const pairs = [...ctx.data.entries()].map(([key, value], index) => {
+      return {
+        key: keyType._parse(new ParseInputLazyPath(ctx, key, ctx.path, [index, "key"])),
+        value: valueType._parse(new ParseInputLazyPath(ctx, value, ctx.path, [index, "value"]))
+      };
+    });
+    if (ctx.common.async) {
+      const finalMap = /* @__PURE__ */ new Map();
+      return Promise.resolve().then(async () => {
+        for (const pair of pairs) {
+          const key = await pair.key;
+          const value = await pair.value;
+          if (key.status === "aborted" || value.status === "aborted") {
+            return INVALID;
+          }
+          if (key.status === "dirty" || value.status === "dirty") {
+            status.dirty();
+          }
+          finalMap.set(key.value, value.value);
+        }
+        return { status: status.value, value: finalMap };
+      });
+    } else {
+      const finalMap = /* @__PURE__ */ new Map();
+      for (const pair of pairs) {
+        const key = pair.key;
+        const value = pair.value;
+        if (key.status === "aborted" || value.status === "aborted") {
+          return INVALID;
+        }
+        if (key.status === "dirty" || value.status === "dirty") {
+          status.dirty();
+        }
+        finalMap.set(key.value, value.value);
+      }
+      return { status: status.value, value: finalMap };
+    }
+  }
+};
+ZodMap.create = (keyType, valueType, params) => {
+  return new ZodMap({
+    valueType,
+    keyType,
+    typeName: ZodFirstPartyTypeKind.ZodMap,
+    ...processCreateParams(params)
+  });
+};
+var ZodSet = class _ZodSet extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.set) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.set,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const def = this._def;
+    if (def.minSize !== null) {
+      if (ctx.data.size < def.minSize.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_small,
+          minimum: def.minSize.value,
+          type: "set",
+          inclusive: true,
+          exact: false,
+          message: def.minSize.message
+        });
+        status.dirty();
+      }
+    }
+    if (def.maxSize !== null) {
+      if (ctx.data.size > def.maxSize.value) {
+        addIssueToContext(ctx, {
+          code: ZodIssueCode.too_big,
+          maximum: def.maxSize.value,
+          type: "set",
+          inclusive: true,
+          exact: false,
+          message: def.maxSize.message
+        });
+        status.dirty();
+      }
+    }
+    const valueType = this._def.valueType;
+    function finalizeSet(elements2) {
+      const parsedSet = /* @__PURE__ */ new Set();
+      for (const element of elements2) {
+        if (element.status === "aborted")
+          return INVALID;
+        if (element.status === "dirty")
+          status.dirty();
+        parsedSet.add(element.value);
+      }
+      return { status: status.value, value: parsedSet };
+    }
+    const elements = [...ctx.data.values()].map((item, i) => valueType._parse(new ParseInputLazyPath(ctx, item, ctx.path, i)));
+    if (ctx.common.async) {
+      return Promise.all(elements).then((elements2) => finalizeSet(elements2));
+    } else {
+      return finalizeSet(elements);
+    }
+  }
+  min(minSize, message) {
+    return new _ZodSet({
+      ...this._def,
+      minSize: { value: minSize, message: errorUtil.toString(message) }
+    });
+  }
+  max(maxSize, message) {
+    return new _ZodSet({
+      ...this._def,
+      maxSize: { value: maxSize, message: errorUtil.toString(message) }
+    });
+  }
+  size(size, message) {
+    return this.min(size, message).max(size, message);
+  }
+  nonempty(message) {
+    return this.min(1, message);
+  }
+};
+ZodSet.create = (valueType, params) => {
+  return new ZodSet({
+    valueType,
+    minSize: null,
+    maxSize: null,
+    typeName: ZodFirstPartyTypeKind.ZodSet,
+    ...processCreateParams(params)
+  });
+};
+var ZodFunction = class _ZodFunction extends ZodType {
+  constructor() {
+    super(...arguments);
+    this.validate = this.implement;
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.function) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.function,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    function makeArgsIssue(args, error) {
+      return makeIssue({
+        data: args,
+        path: ctx.path,
+        errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
+        issueData: {
+          code: ZodIssueCode.invalid_arguments,
+          argumentsError: error
+        }
+      });
+    }
+    function makeReturnsIssue(returns, error) {
+      return makeIssue({
+        data: returns,
+        path: ctx.path,
+        errorMaps: [ctx.common.contextualErrorMap, ctx.schemaErrorMap, getErrorMap(), en_default].filter((x) => !!x),
+        issueData: {
+          code: ZodIssueCode.invalid_return_type,
+          returnTypeError: error
+        }
+      });
+    }
+    const params = { errorMap: ctx.common.contextualErrorMap };
+    const fn = ctx.data;
+    if (this._def.returns instanceof ZodPromise) {
+      const me = this;
+      return OK(async function(...args) {
+        const error = new ZodError([]);
+        const parsedArgs = await me._def.args.parseAsync(args, params).catch((e) => {
+          error.addIssue(makeArgsIssue(args, e));
+          throw error;
+        });
+        const result = await Reflect.apply(fn, this, parsedArgs);
+        const parsedReturns = await me._def.returns._def.type.parseAsync(result, params).catch((e) => {
+          error.addIssue(makeReturnsIssue(result, e));
+          throw error;
+        });
+        return parsedReturns;
+      });
+    } else {
+      const me = this;
+      return OK(function(...args) {
+        const parsedArgs = me._def.args.safeParse(args, params);
+        if (!parsedArgs.success) {
+          throw new ZodError([makeArgsIssue(args, parsedArgs.error)]);
+        }
+        const result = Reflect.apply(fn, this, parsedArgs.data);
+        const parsedReturns = me._def.returns.safeParse(result, params);
+        if (!parsedReturns.success) {
+          throw new ZodError([makeReturnsIssue(result, parsedReturns.error)]);
+        }
+        return parsedReturns.data;
+      });
+    }
+  }
+  parameters() {
+    return this._def.args;
+  }
+  returnType() {
+    return this._def.returns;
+  }
+  args(...items) {
+    return new _ZodFunction({
+      ...this._def,
+      args: ZodTuple.create(items).rest(ZodUnknown.create())
+    });
+  }
+  returns(returnType) {
+    return new _ZodFunction({
+      ...this._def,
+      returns: returnType
+    });
+  }
+  implement(func) {
+    const validatedFunc = this.parse(func);
+    return validatedFunc;
+  }
+  strictImplement(func) {
+    const validatedFunc = this.parse(func);
+    return validatedFunc;
+  }
+  static create(args, returns, params) {
+    return new _ZodFunction({
+      args: args ? args : ZodTuple.create([]).rest(ZodUnknown.create()),
+      returns: returns || ZodUnknown.create(),
+      typeName: ZodFirstPartyTypeKind.ZodFunction,
+      ...processCreateParams(params)
+    });
+  }
+};
+var ZodLazy = class extends ZodType {
+  get schema() {
+    return this._def.getter();
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const lazySchema = this._def.getter();
+    return lazySchema._parse({ data: ctx.data, path: ctx.path, parent: ctx });
+  }
+};
+ZodLazy.create = (getter, params) => {
+  return new ZodLazy({
+    getter,
+    typeName: ZodFirstPartyTypeKind.ZodLazy,
+    ...processCreateParams(params)
+  });
+};
+var ZodLiteral = class extends ZodType {
+  _parse(input) {
+    if (input.data !== this._def.value) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_literal,
+        expected: this._def.value
+      });
+      return INVALID;
+    }
+    return { status: "valid", value: input.data };
+  }
+  get value() {
+    return this._def.value;
+  }
+};
+ZodLiteral.create = (value, params) => {
+  return new ZodLiteral({
+    value,
+    typeName: ZodFirstPartyTypeKind.ZodLiteral,
+    ...processCreateParams(params)
+  });
+};
+function createZodEnum(values, params) {
+  return new ZodEnum({
+    values,
+    typeName: ZodFirstPartyTypeKind.ZodEnum,
+    ...processCreateParams(params)
+  });
+}
+var ZodEnum = class _ZodEnum extends ZodType {
+  _parse(input) {
+    if (typeof input.data !== "string") {
+      const ctx = this._getOrReturnCtx(input);
+      const expectedValues = this._def.values;
+      addIssueToContext(ctx, {
+        expected: util.joinValues(expectedValues),
+        received: ctx.parsedType,
+        code: ZodIssueCode.invalid_type
+      });
+      return INVALID;
+    }
+    if (!this._cache) {
+      this._cache = new Set(this._def.values);
+    }
+    if (!this._cache.has(input.data)) {
+      const ctx = this._getOrReturnCtx(input);
+      const expectedValues = this._def.values;
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_enum_value,
+        options: expectedValues
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+  get options() {
+    return this._def.values;
+  }
+  get enum() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  get Values() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  get Enum() {
+    const enumValues = {};
+    for (const val of this._def.values) {
+      enumValues[val] = val;
+    }
+    return enumValues;
+  }
+  extract(values, newDef = this._def) {
+    return _ZodEnum.create(values, {
+      ...this._def,
+      ...newDef
+    });
+  }
+  exclude(values, newDef = this._def) {
+    return _ZodEnum.create(this.options.filter((opt) => !values.includes(opt)), {
+      ...this._def,
+      ...newDef
+    });
+  }
+};
+ZodEnum.create = createZodEnum;
+var ZodNativeEnum = class extends ZodType {
+  _parse(input) {
+    const nativeEnumValues = util.getValidEnumValues(this._def.values);
+    const ctx = this._getOrReturnCtx(input);
+    if (ctx.parsedType !== ZodParsedType.string && ctx.parsedType !== ZodParsedType.number) {
+      const expectedValues = util.objectValues(nativeEnumValues);
+      addIssueToContext(ctx, {
+        expected: util.joinValues(expectedValues),
+        received: ctx.parsedType,
+        code: ZodIssueCode.invalid_type
+      });
+      return INVALID;
+    }
+    if (!this._cache) {
+      this._cache = new Set(util.getValidEnumValues(this._def.values));
+    }
+    if (!this._cache.has(input.data)) {
+      const expectedValues = util.objectValues(nativeEnumValues);
+      addIssueToContext(ctx, {
+        received: ctx.data,
+        code: ZodIssueCode.invalid_enum_value,
+        options: expectedValues
+      });
+      return INVALID;
+    }
+    return OK(input.data);
+  }
+  get enum() {
+    return this._def.values;
+  }
+};
+ZodNativeEnum.create = (values, params) => {
+  return new ZodNativeEnum({
+    values,
+    typeName: ZodFirstPartyTypeKind.ZodNativeEnum,
+    ...processCreateParams(params)
+  });
+};
+var ZodPromise = class extends ZodType {
+  unwrap() {
+    return this._def.type;
+  }
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    if (ctx.parsedType !== ZodParsedType.promise && ctx.common.async === false) {
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.promise,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    const promisified = ctx.parsedType === ZodParsedType.promise ? ctx.data : Promise.resolve(ctx.data);
+    return OK(promisified.then((data) => {
+      return this._def.type.parseAsync(data, {
+        path: ctx.path,
+        errorMap: ctx.common.contextualErrorMap
+      });
+    }));
+  }
+};
+ZodPromise.create = (schema, params) => {
+  return new ZodPromise({
+    type: schema,
+    typeName: ZodFirstPartyTypeKind.ZodPromise,
+    ...processCreateParams(params)
+  });
+};
+var ZodEffects = class extends ZodType {
+  innerType() {
+    return this._def.schema;
+  }
+  sourceType() {
+    return this._def.schema._def.typeName === ZodFirstPartyTypeKind.ZodEffects ? this._def.schema.sourceType() : this._def.schema;
+  }
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    const effect = this._def.effect || null;
+    const checkCtx = {
+      addIssue: (arg) => {
+        addIssueToContext(ctx, arg);
+        if (arg.fatal) {
+          status.abort();
+        } else {
+          status.dirty();
+        }
+      },
+      get path() {
+        return ctx.path;
+      }
+    };
+    checkCtx.addIssue = checkCtx.addIssue.bind(checkCtx);
+    if (effect.type === "preprocess") {
+      const processed = effect.transform(ctx.data, checkCtx);
+      if (ctx.common.async) {
+        return Promise.resolve(processed).then(async (processed2) => {
+          if (status.value === "aborted")
+            return INVALID;
+          const result = await this._def.schema._parseAsync({
+            data: processed2,
+            path: ctx.path,
+            parent: ctx
+          });
+          if (result.status === "aborted")
+            return INVALID;
+          if (result.status === "dirty")
+            return DIRTY(result.value);
+          if (status.value === "dirty")
+            return DIRTY(result.value);
+          return result;
+        });
+      } else {
+        if (status.value === "aborted")
+          return INVALID;
+        const result = this._def.schema._parseSync({
+          data: processed,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (result.status === "aborted")
+          return INVALID;
+        if (result.status === "dirty")
+          return DIRTY(result.value);
+        if (status.value === "dirty")
+          return DIRTY(result.value);
+        return result;
+      }
+    }
+    if (effect.type === "refinement") {
+      const executeRefinement = (acc) => {
+        const result = effect.refinement(acc, checkCtx);
+        if (ctx.common.async) {
+          return Promise.resolve(result);
+        }
+        if (result instanceof Promise) {
+          throw new Error("Async refinement encountered during synchronous parse operation. Use .parseAsync instead.");
+        }
+        return acc;
+      };
+      if (ctx.common.async === false) {
+        const inner = this._def.schema._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (inner.status === "aborted")
+          return INVALID;
+        if (inner.status === "dirty")
+          status.dirty();
+        executeRefinement(inner.value);
+        return { status: status.value, value: inner.value };
+      } else {
+        return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((inner) => {
+          if (inner.status === "aborted")
+            return INVALID;
+          if (inner.status === "dirty")
+            status.dirty();
+          return executeRefinement(inner.value).then(() => {
+            return { status: status.value, value: inner.value };
+          });
+        });
+      }
+    }
+    if (effect.type === "transform") {
+      if (ctx.common.async === false) {
+        const base = this._def.schema._parseSync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (!isValid(base))
+          return INVALID;
+        const result = effect.transform(base.value, checkCtx);
+        if (result instanceof Promise) {
+          throw new Error(`Asynchronous transform encountered during synchronous parse operation. Use .parseAsync instead.`);
+        }
+        return { status: status.value, value: result };
+      } else {
+        return this._def.schema._parseAsync({ data: ctx.data, path: ctx.path, parent: ctx }).then((base) => {
+          if (!isValid(base))
+            return INVALID;
+          return Promise.resolve(effect.transform(base.value, checkCtx)).then((result) => ({
+            status: status.value,
+            value: result
+          }));
+        });
+      }
+    }
+    util.assertNever(effect);
+  }
+};
+ZodEffects.create = (schema, effect, params) => {
+  return new ZodEffects({
+    schema,
+    typeName: ZodFirstPartyTypeKind.ZodEffects,
+    effect,
+    ...processCreateParams(params)
+  });
+};
+ZodEffects.createWithPreprocess = (preprocess, schema, params) => {
+  return new ZodEffects({
+    schema,
+    effect: { type: "preprocess", transform: preprocess },
+    typeName: ZodFirstPartyTypeKind.ZodEffects,
+    ...processCreateParams(params)
+  });
+};
+var ZodOptional = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType === ZodParsedType.undefined) {
+      return OK(void 0);
+    }
+    return this._def.innerType._parse(input);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+};
+ZodOptional.create = (type, params) => {
+  return new ZodOptional({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodOptional,
+    ...processCreateParams(params)
+  });
+};
+var ZodNullable = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType === ZodParsedType.null) {
+      return OK(null);
+    }
+    return this._def.innerType._parse(input);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+};
+ZodNullable.create = (type, params) => {
+  return new ZodNullable({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodNullable,
+    ...processCreateParams(params)
+  });
+};
+var ZodDefault = class extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    let data = ctx.data;
+    if (ctx.parsedType === ZodParsedType.undefined) {
+      data = this._def.defaultValue();
+    }
+    return this._def.innerType._parse({
+      data,
+      path: ctx.path,
+      parent: ctx
+    });
+  }
+  removeDefault() {
+    return this._def.innerType;
+  }
+};
+ZodDefault.create = (type, params) => {
+  return new ZodDefault({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodDefault,
+    defaultValue: typeof params.default === "function" ? params.default : () => params.default,
+    ...processCreateParams(params)
+  });
+};
+var ZodCatch = class extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const newCtx = {
+      ...ctx,
+      common: {
+        ...ctx.common,
+        issues: []
+      }
+    };
+    const result = this._def.innerType._parse({
+      data: newCtx.data,
+      path: newCtx.path,
+      parent: {
+        ...newCtx
+      }
+    });
+    if (isAsync(result)) {
+      return result.then((result2) => {
+        return {
+          status: "valid",
+          value: result2.status === "valid" ? result2.value : this._def.catchValue({
+            get error() {
+              return new ZodError(newCtx.common.issues);
+            },
+            input: newCtx.data
+          })
+        };
+      });
+    } else {
+      return {
+        status: "valid",
+        value: result.status === "valid" ? result.value : this._def.catchValue({
+          get error() {
+            return new ZodError(newCtx.common.issues);
+          },
+          input: newCtx.data
+        })
+      };
+    }
+  }
+  removeCatch() {
+    return this._def.innerType;
+  }
+};
+ZodCatch.create = (type, params) => {
+  return new ZodCatch({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodCatch,
+    catchValue: typeof params.catch === "function" ? params.catch : () => params.catch,
+    ...processCreateParams(params)
+  });
+};
+var ZodNaN = class extends ZodType {
+  _parse(input) {
+    const parsedType = this._getType(input);
+    if (parsedType !== ZodParsedType.nan) {
+      const ctx = this._getOrReturnCtx(input);
+      addIssueToContext(ctx, {
+        code: ZodIssueCode.invalid_type,
+        expected: ZodParsedType.nan,
+        received: ctx.parsedType
+      });
+      return INVALID;
+    }
+    return { status: "valid", value: input.data };
+  }
+};
+ZodNaN.create = (params) => {
+  return new ZodNaN({
+    typeName: ZodFirstPartyTypeKind.ZodNaN,
+    ...processCreateParams(params)
+  });
+};
+var BRAND = Symbol("zod_brand");
+var ZodBranded = class extends ZodType {
+  _parse(input) {
+    const { ctx } = this._processInputParams(input);
+    const data = ctx.data;
+    return this._def.type._parse({
+      data,
+      path: ctx.path,
+      parent: ctx
+    });
+  }
+  unwrap() {
+    return this._def.type;
+  }
+};
+var ZodPipeline = class _ZodPipeline extends ZodType {
+  _parse(input) {
+    const { status, ctx } = this._processInputParams(input);
+    if (ctx.common.async) {
+      const handleAsync = async () => {
+        const inResult = await this._def.in._parseAsync({
+          data: ctx.data,
+          path: ctx.path,
+          parent: ctx
+        });
+        if (inResult.status === "aborted")
+          return INVALID;
+        if (inResult.status === "dirty") {
+          status.dirty();
+          return DIRTY(inResult.value);
+        } else {
+          return this._def.out._parseAsync({
+            data: inResult.value,
+            path: ctx.path,
+            parent: ctx
+          });
+        }
+      };
+      return handleAsync();
+    } else {
+      const inResult = this._def.in._parseSync({
+        data: ctx.data,
+        path: ctx.path,
+        parent: ctx
+      });
+      if (inResult.status === "aborted")
+        return INVALID;
+      if (inResult.status === "dirty") {
+        status.dirty();
+        return {
+          status: "dirty",
+          value: inResult.value
+        };
+      } else {
+        return this._def.out._parseSync({
+          data: inResult.value,
+          path: ctx.path,
+          parent: ctx
+        });
+      }
+    }
+  }
+  static create(a, b) {
+    return new _ZodPipeline({
+      in: a,
+      out: b,
+      typeName: ZodFirstPartyTypeKind.ZodPipeline
+    });
+  }
+};
+var ZodReadonly = class extends ZodType {
+  _parse(input) {
+    const result = this._def.innerType._parse(input);
+    const freeze = (data) => {
+      if (isValid(data)) {
+        data.value = Object.freeze(data.value);
+      }
+      return data;
+    };
+    return isAsync(result) ? result.then((data) => freeze(data)) : freeze(result);
+  }
+  unwrap() {
+    return this._def.innerType;
+  }
+};
+ZodReadonly.create = (type, params) => {
+  return new ZodReadonly({
+    innerType: type,
+    typeName: ZodFirstPartyTypeKind.ZodReadonly,
+    ...processCreateParams(params)
+  });
+};
+function cleanParams(params, data) {
+  const p = typeof params === "function" ? params(data) : typeof params === "string" ? { message: params } : params;
+  const p2 = typeof p === "string" ? { message: p } : p;
+  return p2;
+}
+function custom(check, _params = {}, fatal) {
+  if (check)
+    return ZodAny.create().superRefine((data, ctx) => {
+      const r = check(data);
+      if (r instanceof Promise) {
+        return r.then((r2) => {
+          if (!r2) {
+            const params = cleanParams(_params, data);
+            const _fatal = params.fatal ?? fatal ?? true;
+            ctx.addIssue({ code: "custom", ...params, fatal: _fatal });
+          }
+        });
+      }
+      if (!r) {
+        const params = cleanParams(_params, data);
+        const _fatal = params.fatal ?? fatal ?? true;
+        ctx.addIssue({ code: "custom", ...params, fatal: _fatal });
+      }
+      return;
+    });
+  return ZodAny.create();
+}
+var late = {
+  object: ZodObject.lazycreate
+};
+var ZodFirstPartyTypeKind;
+(function(ZodFirstPartyTypeKind2) {
+  ZodFirstPartyTypeKind2["ZodString"] = "ZodString";
+  ZodFirstPartyTypeKind2["ZodNumber"] = "ZodNumber";
+  ZodFirstPartyTypeKind2["ZodNaN"] = "ZodNaN";
+  ZodFirstPartyTypeKind2["ZodBigInt"] = "ZodBigInt";
+  ZodFirstPartyTypeKind2["ZodBoolean"] = "ZodBoolean";
+  ZodFirstPartyTypeKind2["ZodDate"] = "ZodDate";
+  ZodFirstPartyTypeKind2["ZodSymbol"] = "ZodSymbol";
+  ZodFirstPartyTypeKind2["ZodUndefined"] = "ZodUndefined";
+  ZodFirstPartyTypeKind2["ZodNull"] = "ZodNull";
+  ZodFirstPartyTypeKind2["ZodAny"] = "ZodAny";
+  ZodFirstPartyTypeKind2["ZodUnknown"] = "ZodUnknown";
+  ZodFirstPartyTypeKind2["ZodNever"] = "ZodNever";
+  ZodFirstPartyTypeKind2["ZodVoid"] = "ZodVoid";
+  ZodFirstPartyTypeKind2["ZodArray"] = "ZodArray";
+  ZodFirstPartyTypeKind2["ZodObject"] = "ZodObject";
+  ZodFirstPartyTypeKind2["ZodUnion"] = "ZodUnion";
+  ZodFirstPartyTypeKind2["ZodDiscriminatedUnion"] = "ZodDiscriminatedUnion";
+  ZodFirstPartyTypeKind2["ZodIntersection"] = "ZodIntersection";
+  ZodFirstPartyTypeKind2["ZodTuple"] = "ZodTuple";
+  ZodFirstPartyTypeKind2["ZodRecord"] = "ZodRecord";
+  ZodFirstPartyTypeKind2["ZodMap"] = "ZodMap";
+  ZodFirstPartyTypeKind2["ZodSet"] = "ZodSet";
+  ZodFirstPartyTypeKind2["ZodFunction"] = "ZodFunction";
+  ZodFirstPartyTypeKind2["ZodLazy"] = "ZodLazy";
+  ZodFirstPartyTypeKind2["ZodLiteral"] = "ZodLiteral";
+  ZodFirstPartyTypeKind2["ZodEnum"] = "ZodEnum";
+  ZodFirstPartyTypeKind2["ZodEffects"] = "ZodEffects";
+  ZodFirstPartyTypeKind2["ZodNativeEnum"] = "ZodNativeEnum";
+  ZodFirstPartyTypeKind2["ZodOptional"] = "ZodOptional";
+  ZodFirstPartyTypeKind2["ZodNullable"] = "ZodNullable";
+  ZodFirstPartyTypeKind2["ZodDefault"] = "ZodDefault";
+  ZodFirstPartyTypeKind2["ZodCatch"] = "ZodCatch";
+  ZodFirstPartyTypeKind2["ZodPromise"] = "ZodPromise";
+  ZodFirstPartyTypeKind2["ZodBranded"] = "ZodBranded";
+  ZodFirstPartyTypeKind2["ZodPipeline"] = "ZodPipeline";
+  ZodFirstPartyTypeKind2["ZodReadonly"] = "ZodReadonly";
+})(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
+var instanceOfType = (cls, params = {
+  message: `Input not instance of ${cls.name}`
+}) => custom((data) => data instanceof cls, params);
+var stringType = ZodString.create;
+var numberType = ZodNumber.create;
+var nanType = ZodNaN.create;
+var bigIntType = ZodBigInt.create;
+var booleanType = ZodBoolean.create;
+var dateType = ZodDate.create;
+var symbolType = ZodSymbol.create;
+var undefinedType = ZodUndefined.create;
+var nullType = ZodNull.create;
+var anyType = ZodAny.create;
+var unknownType = ZodUnknown.create;
+var neverType = ZodNever.create;
+var voidType = ZodVoid.create;
+var arrayType = ZodArray.create;
+var objectType = ZodObject.create;
+var strictObjectType = ZodObject.strictCreate;
+var unionType = ZodUnion.create;
+var discriminatedUnionType = ZodDiscriminatedUnion.create;
+var intersectionType = ZodIntersection.create;
+var tupleType = ZodTuple.create;
+var recordType = ZodRecord.create;
+var mapType = ZodMap.create;
+var setType = ZodSet.create;
+var functionType = ZodFunction.create;
+var lazyType = ZodLazy.create;
+var literalType = ZodLiteral.create;
+var enumType = ZodEnum.create;
+var nativeEnumType = ZodNativeEnum.create;
+var promiseType = ZodPromise.create;
+var effectsType = ZodEffects.create;
+var optionalType = ZodOptional.create;
+var nullableType = ZodNullable.create;
+var preprocessType = ZodEffects.createWithPreprocess;
+var pipelineType = ZodPipeline.create;
+var ostring = () => stringType().optional();
+var onumber = () => numberType().optional();
+var oboolean = () => booleanType().optional();
+var coerce = {
+  string: ((arg) => ZodString.create({ ...arg, coerce: true })),
+  number: ((arg) => ZodNumber.create({ ...arg, coerce: true })),
+  boolean: ((arg) => ZodBoolean.create({
+    ...arg,
+    coerce: true
+  })),
+  bigint: ((arg) => ZodBigInt.create({ ...arg, coerce: true })),
+  date: ((arg) => ZodDate.create({ ...arg, coerce: true }))
+};
+var NEVER = INVALID;
+
+// packages/core/dist/schemas.js
+function strictObject(shape) {
+  return external_exports.object(shape).strict();
+}
+var UuidV4Schema = external_exports.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, "Invalid UUID format");
+var Hex64Schema = external_exports.string().regex(/^[0-9a-f]{64}$/, "Expected lowercase 64-char SHA-256/HMAC hex digest");
+var BucketIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9._-]{1,47}$/, "Bucket ID must be a normalized identifier (2-48 lowercase alphanumeric/._- chars)");
+var DayKeyUtcSchema = external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected UTC YYYY-MM-DD day key");
+var E2eeCipherBlobSchema = external_exports.string().regex(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{22,}$/, "Invalid AES-256-GCM v1 E2EE blob format");
+var PpmIntSchema = external_exports.number().int().min(0).max(1e6);
+var ExtendedPpmIntSchema = external_exports.number().int().min(0).max(2e6);
+var NonNegativeSafeIntSchema = external_exports.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+var PricingStatusSchema = external_exports.enum(["priced", "provisional_priced"]);
+var WorkloadKindSchema = external_exports.enum([
+  "interactive",
+  "heavy_goal",
+  "heavy_swarm"
+]);
+var AccessPolicySchema = external_exports.enum(["authorized", "restricted"]);
+var PrivacyModeSchema = external_exports.enum([
+  "e2ee_strict",
+  "pseudonymous_standard"
+]);
+var AccountRuntimeModeSchema = external_exports.enum([
+  "local_only",
+  "signed_out",
+  "personal_bypass",
+  "authorized_family",
+  "restricted_family"
+]);
+var E2eeRecordTypeSchema = external_exports.enum([
+  "member_profile",
+  "device_label",
+  "event_detail",
+  "rollup_detail",
+  "lease_hint",
+  "grant_note"
+]);
+var QuotaBucketSampleItemSchema = strictObject({
+  bucketId: BucketIdSchema,
+  remainingPpm: PpmIntSchema,
+  resetAtMs: NonNegativeSafeIntSchema.nullable()
+});
+var QuotaSampleEnvelopeSchema = strictObject({
+  sampledAtMinuteMs: NonNegativeSafeIntSchema,
+  buckets: external_exports.array(QuotaBucketSampleItemSchema).max(32)
+});
+var LeaseActionSchema = strictObject({
+  op: external_exports.enum(["none", "acquire", "renew", "release"]),
+  leaseId: UuidV4Schema.optional(),
+  bucketId: BucketIdSchema.optional(),
+  workloadKind: WorkloadKindSchema.optional(),
+  estBurnPpmPerMin: NonNegativeSafeIntSchema.optional(),
+  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional()
+});
+var ActiveLeaseSchema = strictObject({
+  leaseId: UuidV4Schema,
+  bucketId: BucketIdSchema,
+  workloadKind: WorkloadKindSchema,
+  estBurnPpmPerMin: NonNegativeSafeIntSchema,
+  expiresAtMs: NonNegativeSafeIntSchema,
+  e2eeHintBlob: E2eeCipherBlobSchema.nullable().optional()
+});
+var OutboundUsageEventSchema = strictObject({
+  eventId: Hex64Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  occurredMinuteMs: NonNegativeSafeIntSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  totalTokens: NonNegativeSafeIntSchema,
+  costMicroUsd: NonNegativeSafeIntSchema,
+  pricingStatus: PricingStatusSchema,
+  e2eeDetailBlob: E2eeCipherBlobSchema.nullable(),
+  payloadHash: Hex64Schema
+});
+var SyncPulseRequestSchema = strictObject({
+  schemaVersion: external_exports.literal(2),
+  familyId: UuidV4Schema,
+  activeAccountBlindId: Hex64Schema,
+  knownPolicyRevision: NonNegativeSafeIntSchema,
+  quotaSample: QuotaSampleEnvelopeSchema.nullable(),
+  leaseAction: LeaseActionSchema,
+  eventsBatch: external_exports.array(OutboundUsageEventSchema).max(100)
+});
+var MemberBucketBudgetViewSchema = strictObject({
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  allocatedPpm: PpmIntSchema,
+  burstMaxPpm: PpmIntSchema,
+  approvedExtraPpm: PpmIntSchema,
+  myUsedPpm: ExtendedPpmIntSchema,
+  poolOfficialRemainingPpm: PpmIntSchema.nullable(),
+  elasticFrozen: external_exports.boolean(),
+  hardBlockEnabled: external_exports.boolean()
+});
+var SyncPulseAckSchema = strictObject({
+  inserted: NonNegativeSafeIntSchema,
+  updated: NonNegativeSafeIntSchema,
+  unchanged: NonNegativeSafeIntSchema
+});
+var SyncPulseMatchedResponseSchema = strictObject({
+  serverTimeMs: NonNegativeSafeIntSchema,
+  accountMatched: external_exports.literal(true),
+  accessPolicy: AccessPolicySchema,
+  policyRevision: NonNegativeSafeIntSchema,
+  ack: SyncPulseAckSchema,
+  myBucketBudgets: external_exports.array(MemberBucketBudgetViewSchema),
+  peerActiveLeases: external_exports.array(ActiveLeaseSchema)
+});
+var SyncPulseUnmatchedResponseSchema = strictObject({
+  serverTimeMs: NonNegativeSafeIntSchema,
+  accountMatched: external_exports.literal(false)
+});
+var SyncPulseResponseSchema = external_exports.discriminatedUnion("accountMatched", [
+  SyncPulseMatchedResponseSchema,
+  SyncPulseUnmatchedResponseSchema
+]);
+var DeviceEnrollRequestSchema = strictObject({
+  enrollmentCode: external_exports.string().min(12).max(128),
+  deviceId: UuidV4Schema,
+  publicKeySpkiB64: external_exports.string().min(32).max(256),
+  e2eeDeviceLabel: E2eeCipherBlobSchema.nullable().optional()
+});
+var QuotaOverrideRequestOutboundSchema = strictObject({
+  grantId: UuidV4Schema,
+  familyId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  requestedExtraPpm: external_exports.number().int().min(1e4).max(1e6),
+  e2eeReasonBlob: E2eeCipherBlobSchema.nullable()
+});
+var LocalQuotaBucketStateSchema = strictObject({
+  bucketId: BucketIdSchema,
+  displayName: external_exports.string().min(1).max(120),
+  groupName: external_exports.string().min(1).max(120),
+  window: external_exports.string().min(1).max(32),
+  remainingFraction: external_exports.number().min(0).max(1),
+  remainingPpm: PpmIntSchema,
+  resetTimeIso: external_exports.string().nullable(),
+  resetAtMs: NonNegativeSafeIntSchema.nullable(),
+  untouched: external_exports.boolean(),
+  likelyReset: external_exports.boolean()
+});
+var AiCreditsSnapshotSchema = strictObject({
+  userTierId: external_exports.string().nullable(),
+  userTierName: external_exports.string().nullable(),
+  availablePromptCredits: external_exports.number().nullable(),
+  availableFlowCredits: external_exports.number().nullable(),
+  monthlyPromptCredits: external_exports.number().nullable(),
+  monthlyFlowCredits: external_exports.number().nullable()
+});
+var QuotaStateSnapshotSchema = strictObject({
+  schemaVersion: external_exports.literal(2),
+  updatedAtMs: NonNegativeSafeIntSchema,
+  lsVersion: external_exports.string().nullable(),
+  mode: AccountRuntimeModeSchema,
+  activeAccountBlindId: Hex64Schema.nullable(),
+  confirmedAccountFingerprint: Hex64Schema.nullable(),
+  pendingSwitch: external_exports.boolean(),
+  zeroCreditBurnEnabled: external_exports.boolean(),
+  economyAutopilotEnabled: external_exports.boolean(),
+  economyAutoActivateBelowPpm: PpmIntSchema,
+  economyTargetModel: external_exports.string().min(1).max(128),
+  swarmPreflightMinRemainingPpm: PpmIntSchema,
+  softWarn80Ppm: PpmIntSchema,
+  sprintWarn95Ppm: PpmIntSchema,
+  hardBlock100Ppm: ExtendedPpmIntSchema,
+  runawayLoopHardCapPpm: ExtendedPpmIntSchema,
+  credits: AiCreditsSnapshotSchema.nullable(),
+  buckets: external_exports.array(LocalQuotaBucketStateSchema),
+  myBucketBudgets: external_exports.array(MemberBucketBudgetViewSchema),
+  peerActiveLeases: external_exports.array(ActiveLeaseSchema),
+  activeLocalContextTokens: NonNegativeSafeIntSchema.optional(),
+  activeLocalCacheHitRatio: external_exports.number().min(0).max(1).optional()
+});
+var LocalConfigSchema = strictObject({
+  schemaVersion: external_exports.literal(2),
+  deviceId: UuidV4Schema,
+  familyId: UuidV4Schema.nullable().default(null),
+  hubApiBaseUrl: external_exports.string().url().nullable().default(null),
+  dashboardBaseUrl: external_exports.string().url().nullable().default(null),
+  privacyMode: PrivacyModeSchema.default("e2ee_strict"),
+  personalAccountBlindIds: external_exports.array(Hex64Schema).max(32).default([]),
+  zeroCreditBurnEnabled: external_exports.boolean().default(true),
+  economyAutopilotEnabled: external_exports.boolean().default(true),
+  economyAutoActivateBelowPpm: PpmIntSchema.default(15e4),
+  economyTargetModel: external_exports.string().min(1).max(128).default("gemini-2.5-pro"),
+  swarmPreflightMinRemainingPpm: PpmIntSchema.default(2e5),
+  softWarn80Ppm: PpmIntSchema.default(8e5),
+  sprintWarn95Ppm: PpmIntSchema.default(95e4),
+  hardBlock100Ppm: ExtendedPpmIntSchema.default(1e6),
+  runawayLoopHardCapPpm: ExtendedPpmIntSchema.default(105e4),
+  experimentalLocalColdVaultSwap: external_exports.boolean().default(false)
+});
+var OutboundAuditEntrySchema = strictObject({
+  timestampMs: NonNegativeSafeIntSchema,
+  method: external_exports.enum(["GET", "POST", "PUT", "DELETE", "WS"]),
+  url: external_exports.string().min(1).max(512),
+  endpointPath: external_exports.string().min(1).max(256),
+  byteLength: NonNegativeSafeIntSchema,
+  dryRun: external_exports.boolean(),
+  statusCode: external_exports.number().int().min(100).max(599).nullable(),
+  schemaValidated: external_exports.literal(true),
+  payload: external_exports.unknown()
+});
+var PrivacyPolicyViolationError = class extends Error {
+  category;
+  fieldPath;
+  constructor(category, fieldPath, detail) {
+    super(`[Zero-Exfiltration Violation: ${category}] at ${fieldPath}: ${detail}`);
+    this.name = "PrivacyPolicyViolationError";
+    this.category = category;
+    this.fieldPath = fieldPath;
+  }
+};
+var FORBIDDEN_KEY_CATEGORY_MAP = {
+  // 01: Prompt & User Input
+  prompt: "01_PROMPT_USER_INPUT",
+  userinput: "01_PROMPT_USER_INPUT",
+  lastuserinput: "01_PROMPT_USER_INPUT",
+  query: "01_PROMPT_USER_INPUT",
+  content: "01_PROMPT_USER_INPUT",
+  messages: "01_PROMPT_USER_INPUT",
+  userprompt: "01_PROMPT_USER_INPUT",
+  // 02: AI Response & Thinking
+  plannerresponse: "02_AI_RESPONSE_THINKING",
+  thinking: "02_AI_RESPONSE_THINKING",
+  reasoning: "02_AI_RESPONSE_THINKING",
+  toolcalls: "02_AI_RESPONSE_THINKING",
+  toolcall: "02_AI_RESPONSE_THINKING",
+  toolargs: "02_AI_RESPONSE_THINKING",
+  toolinput: "02_AI_RESPONSE_THINKING",
+  toolresponse: "02_AI_RESPONSE_THINKING",
+  transcript: "02_AI_RESPONSE_THINKING",
+  // 03: Code, Diff & Raw Error Strings
+  code: "03_CODE_DIFF_RAW_ERROR",
+  diff: "03_CODE_DIFF_RAW_ERROR",
+  patch: "03_CODE_DIFF_RAW_ERROR",
+  errortext: "03_CODE_DIFF_RAW_ERROR",
+  errormessage: "03_CODE_DIFF_RAW_ERROR",
+  retryerrors: "03_CODE_DIFF_RAW_ERROR",
+  stack: "03_CODE_DIFF_RAW_ERROR",
+  stacktrace: "03_CODE_DIFF_RAW_ERROR",
+  stderr: "03_CODE_DIFF_RAW_ERROR",
+  stdout: "03_CODE_DIFF_RAW_ERROR",
+  // 04: Workspace & File Paths
+  cwd: "04_WORKSPACE_FILE_PATH",
+  workspace: "04_WORKSPACE_FILE_PATH",
+  workspacepath: "04_WORKSPACE_FILE_PATH",
+  workspacepaths: "04_WORKSPACE_FILE_PATH",
+  workspaceuris: "04_WORKSPACE_FILE_PATH",
+  projectname: "04_WORKSPACE_FILE_PATH",
+  projectpath: "04_WORKSPACE_FILE_PATH",
+  transcriptpath: "04_WORKSPACE_FILE_PATH",
+  artifactdirectorypath: "04_WORKSPACE_FILE_PATH",
+  filepath: "04_WORKSPACE_FILE_PATH",
+  // 05: Git Repository Identity
+  giturl: "05_GIT_IDENTITY",
+  remoteurl: "05_GIT_IDENTITY",
+  branch: "05_GIT_IDENTITY",
+  branchname: "05_GIT_IDENTITY",
+  commit: "05_GIT_IDENTITY",
+  commitsha: "05_GIT_IDENTITY",
+  gitemail: "05_GIT_IDENTITY",
+  // 06: Raw or Half-Masked Google Email
+  email: "06_RAW_OR_MASKED_EMAIL",
+  accountemail: "06_RAW_OR_MASKED_EMAIL",
+  useremail: "06_RAW_OR_MASKED_EMAIL",
+  emailmasked: "06_RAW_OR_MASKED_EMAIL",
+  idtokenemail: "06_RAW_OR_MASKED_EMAIL",
+  lastloginusername: "06_RAW_OR_MASKED_EMAIL",
+  // 07: OAuth & Secret Credentials
+  accesstoken: "07_OAUTH_OR_SECRET_TOKEN",
+  refreshtoken: "07_OAUTH_OR_SECRET_TOKEN",
+  idtoken: "07_OAUTH_OR_SECRET_TOKEN",
+  csrftoken: "07_OAUTH_OR_SECRET_TOKEN",
+  credential: "07_OAUTH_OR_SECRET_TOKEN",
+  credentialblob: "07_OAUTH_OR_SECRET_TOKEN",
+  passkey: "07_OAUTH_OR_SECRET_TOKEN",
+  familypasskey: "07_OAUTH_OR_SECRET_TOKEN",
+  privatekey: "07_OAUTH_OR_SECRET_TOKEN",
+  // 08: Cookies & WebView Session
+  cookie: "08_COOKIE_WEBVIEW_STATE",
+  cookies: "08_COOKIE_WEBVIEW_STATE",
+  cfauthorization: "08_COOKIE_WEBVIEW_STATE",
+  localstorage: "08_COOKIE_WEBVIEW_STATE",
+  // 09: Windows Username, Hostname & Hardware IDs
+  username: "09_OS_USER_HOST_HARDWARE",
+  osusername: "09_OS_USER_HOST_HARDWARE",
+  hostname: "09_OS_USER_HOST_HARDWARE",
+  computername: "09_OS_USER_HOST_HARDWARE",
+  macaddress: "09_OS_USER_HOST_HARDWARE",
+  machineguid: "09_OS_USER_HOST_HARDWARE",
+  serialnumber: "09_OS_USER_HOST_HARDWARE",
+  // 10: Client IP & Geolocation
+  ip: "10_CLIENT_IP_GEOLOCATION",
+  clientip: "10_CLIENT_IP_GEOLOCATION",
+  cfconnectingip: "10_CLIENT_IP_GEOLOCATION",
+  geolocation: "10_CLIENT_IP_GEOLOCATION",
+  city: "10_CLIENT_IP_GEOLOCATION",
+  country: "10_CLIENT_IP_GEOLOCATION",
+  // 11: Raw Conversation / Session UUIDs
+  sessionid: "11_RAW_CONVERSATION_UUID",
+  conversationid: "11_RAW_CONVERSATION_UUID",
+  parentconversationid: "11_RAW_CONVERSATION_UUID",
+  rootconversationid: "11_RAW_CONVERSATION_UUID",
+  // 12: Personal Non-Family Bypass Activity Telemetry
+  nonfamilybypass: "12_PERSONAL_BYPASS_ACTIVITY",
+  activeaccountmode: "12_PERSONAL_BYPASS_ACTIVITY",
+  personalbypass: "12_PERSONAL_BYPASS_ACTIVITY"
+};
+var OAUTH_ACCESS_RE = new RegExp(["ya", "29", "\\.[A-Za-z0-9._-]{6,}"].join(""));
+var OAUTH_REFRESH_RE = new RegExp(["1", "//", "0[A-Za-z0-9._-]{6,}"].join(""));
+var GITHUB_PAT_RE = new RegExp(["ghp", "_", "[A-Za-z0-9]{16,}"].join(""));
+var GOOGLE_API_KEY_RE = new RegExp(["AIza", "Sy", "[A-Za-z0-9_-]{20,}"].join(""));
+var JWT_RE = new RegExp(["\\bey", "J[A-Za-z0-9_-]{9,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\b"].join(""));
+var PEM_KEY_RE = new RegExp(["-----BEGIN [A-Z0-9 ]*PRI", "VATE KEY-----"].join(""));
+var EMAIL_VALUE_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+var MASKED_EMAIL_VALUE_RE = /[A-Za-z0-9]+\*{2,}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+var WIN_PATH_VALUE_RE = /\b[A-Za-z]:[\\/][^\s"']+/;
+var UNC_PATH_VALUE_RE = /\\\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_.$ -]+/;
+var POSIX_PATH_VALUE_RE = /(?:^|[\s"'])\/(?:Users|home|var|etc|opt|mnt|private)\/[^\s"']+/;
+var GIT_REMOTE_VALUE_RE = /(?:ssh:\/\/git@|git@[A-Za-z0-9.-]+:|https?:\/\/[A-Za-z0-9.-]+\/[^\s"']+\.git\b)/i;
+var IPV4_VALUE_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/;
+function normalizeKey(key) {
+  return key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+}
+function inspectStringValue(val, fieldPath) {
+  if (val.toLowerCase().includes("non_family_bypass")) {
+    throw new PrivacyPolicyViolationError("12_PERSONAL_BYPASS_ACTIVITY", fieldPath, "Personal non-family bypass state must never be reported");
+  }
+  if (OAUTH_ACCESS_RE.test(val) || OAUTH_REFRESH_RE.test(val) || GITHUB_PAT_RE.test(val) || GOOGLE_API_KEY_RE.test(val) || JWT_RE.test(val) || PEM_KEY_RE.test(val)) {
+    throw new PrivacyPolicyViolationError("07_OAUTH_OR_SECRET_TOKEN", fieldPath, "Credential or secret token signature detected in outbound string");
+  }
+  if (GIT_REMOTE_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError("05_GIT_IDENTITY", fieldPath, "Git remote repository URL detected in outbound string");
+  }
+  if (MASKED_EMAIL_VALUE_RE.test(val) || EMAIL_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError("06_RAW_OR_MASKED_EMAIL", fieldPath, "Raw or half-masked email address detected in outbound string");
+  }
+  if (WIN_PATH_VALUE_RE.test(val) || UNC_PATH_VALUE_RE.test(val) || POSIX_PATH_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError("04_WORKSPACE_FILE_PATH", fieldPath, "Filesystem path detected in outbound string");
+  }
+  if (IPV4_VALUE_RE.test(val)) {
+    throw new PrivacyPolicyViolationError("10_CLIENT_IP_GEOLOCATION", fieldPath, "IPv4 address literal detected in outbound string");
+  }
+}
+function assertZeroForbiddenOutboundData(value, fieldPath = "$", seen = /* @__PURE__ */ new Set()) {
+  if (value === null || value === void 0) {
+    return;
+  }
+  if (typeof value === "string") {
+    inspectStringValue(value, fieldPath);
+    return;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return;
+  }
+  if (typeof value !== "object") {
+    throw new PrivacyPolicyViolationError("03_CODE_DIFF_RAW_ERROR", fieldPath, `Unsupported non-JSON primitive type: ${typeof value}`);
+  }
+  if (seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      assertZeroForbiddenOutboundData(value[i], `${fieldPath}[${i}]`, seen);
+    }
+    return;
+  }
+  for (const [rawKey, childVal] of Object.entries(value)) {
+    const childPath = `${fieldPath}.${rawKey}`;
+    const norm = normalizeKey(rawKey);
+    const forbiddenCategory = FORBIDDEN_KEY_CATEGORY_MAP[norm];
+    if (forbiddenCategory) {
+      throw new PrivacyPolicyViolationError(forbiddenCategory, childPath, `Forbidden outbound key "${rawKey}" is strictly prohibited`);
+    }
+    assertZeroForbiddenOutboundData(childVal, childPath, seen);
+  }
+}
+
+// packages/core/dist/crypto-e2ee.js
+import { webcrypto } from "node:crypto";
+var subtle = webcrypto.subtle;
+var textEncoder = new TextEncoder();
+var textDecoder = new TextDecoder();
+var PBKDF2_ITERATIONS = 6e5;
+var EMPTY_BODY_SHA256_HEX = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+function bytesToHex(bytes) {
+  return Buffer.from(bytes).toString("hex");
+}
+function bytesToBase64Url(bytes) {
+  return Buffer.from(bytes).toString("base64url");
+}
+function bytesToBase64(bytes) {
+  return Buffer.from(bytes).toString("base64");
+}
+function zeroizeBytes(buf) {
+  if (buf) {
+    buf.fill(0);
+  }
+}
+async function sha256Bytes(data) {
+  const input = typeof data === "string" ? textEncoder.encode(data) : data;
+  const digest = await subtle.digest("SHA-256", input);
+  return new Uint8Array(digest);
+}
+async function sha256Hex(data) {
+  return bytesToHex(await sha256Bytes(data));
+}
+function stableStringify(value) {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value).filter(([, v]) => v !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
+}
+async function computePayloadHash(payload) {
+  return sha256Hex(stableStringify(payload));
+}
+async function computeFamilyKdfSalt(familyId) {
+  const normalizedFamilyId = familyId.trim().toLowerCase();
+  return sha256Bytes(`agy-fc-salt-v1:${normalizedFamilyId}`);
+}
+async function deriveSubkeysFromMasterKey(kMasterRaw, familyId) {
+  if (kMasterRaw.byteLength !== 32) {
+    throw new Error(`Expected 32-byte K_master, got ${kMasterRaw.byteLength}`);
+  }
+  const normalizedFamilyId = familyId.trim().toLowerCase();
+  const salt = await computeFamilyKdfSalt(normalizedFamilyId);
+  const masterCopy = new Uint8Array(kMasterRaw);
+  const hkdfBaseKey = await subtle.importKey("raw", masterCopy, "HKDF", false, ["deriveBits", "deriveKey"]);
+  const [kBlind, kE2ee, kSess] = await Promise.all([
+    subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v1/account-blind")
+    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"]),
+    subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v1/aes-256-gcm")
+    }, hkdfBaseKey, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]),
+    subtle.deriveKey({
+      name: "HKDF",
+      hash: "SHA-256",
+      salt,
+      info: textEncoder.encode("agy-fc/v1/session-domain")
+    }, hkdfBaseKey, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"])
+  ]);
+  return {
+    familyId: normalizedFamilyId,
+    kMasterRaw: masterCopy,
+    kBlind,
+    kE2ee,
+    kSess,
+    zeroizeMasterKey() {
+      zeroizeBytes(masterCopy);
+    }
+  };
+}
+async function deriveFamilyKeys(passkey, familyId, iterations = PBKDF2_ITERATIONS) {
+  const trimmedPasskey = passkey.trim();
+  if (trimmedPasskey.length < 12) {
+    throw new Error("Family Passkey must be at least 12 characters");
+  }
+  const normalizedFamilyId = familyId.trim().toLowerCase();
+  const salt = await computeFamilyKdfSalt(normalizedFamilyId);
+  const passkeyBytes = textEncoder.encode(trimmedPasskey);
+  try {
+    const baseKey = await subtle.importKey("raw", passkeyBytes, "PBKDF2", false, ["deriveBits"]);
+    const masterBits = await subtle.deriveBits({
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt,
+      iterations
+    }, baseKey, 256);
+    const kMasterRaw = new Uint8Array(masterBits);
+    const derived = await deriveSubkeysFromMasterKey(kMasterRaw, normalizedFamilyId);
+    zeroizeBytes(kMasterRaw);
+    return derived;
+  } finally {
+    zeroizeBytes(passkeyBytes);
+  }
+}
+async function computeAccountBlindId(kBlind, email) {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized || !normalized.includes("@")) {
+    throw new Error("Invalid email format for blind ID computation");
+  }
+  const emailBytes = textEncoder.encode(normalized);
+  try {
+    const mac = await subtle.sign("HMAC", kBlind, emailBytes);
+    return bytesToHex(new Uint8Array(mac));
+  } finally {
+    zeroizeBytes(emailBytes);
+  }
+}
+async function deriveDevicePseudonymKey(kSess, deviceId) {
+  const normalizedDeviceId = deviceId.trim().toLowerCase();
+  const rawKeyBuf = await subtle.sign("HMAC", kSess, textEncoder.encode(normalizedDeviceId));
+  const rawBytes = new Uint8Array(rawKeyBuf);
+  try {
+    return await subtle.importKey("raw", rawBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  } finally {
+    zeroizeBytes(rawBytes);
+  }
+}
+function writeUint64BigEndian(target, offset, value) {
+  if (!Number.isInteger(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) {
+    throw new RangeError(`Invalid u64 integer value: ${value}`);
+  }
+  const big = BigInt(value);
+  const view = new DataView(target.buffer, target.byteOffset, target.byteLength);
+  view.setBigUint64(offset, big, false);
+}
+async function computeIdempotentEventId(devicePseudonymKey, conversationId, stepIndex) {
+  const prefix = textEncoder.encode("agy-event-v2\0");
+  const convBytes = textEncoder.encode(conversationId);
+  const preimage = new Uint8Array(prefix.byteLength + 8 + convBytes.byteLength + 8);
+  preimage.set(prefix, 0);
+  writeUint64BigEndian(preimage, prefix.byteLength, convBytes.byteLength);
+  preimage.set(convBytes, prefix.byteLength + 8);
+  writeUint64BigEndian(preimage, prefix.byteLength + 8 + convBytes.byteLength, stepIndex);
+  try {
+    const mac = await subtle.sign("HMAC", devicePseudonymKey, preimage);
+    return bytesToHex(new Uint8Array(mac));
+  } finally {
+    zeroizeBytes(convBytes);
+    zeroizeBytes(preimage);
+  }
+}
+async function computePseudonymousSessionKey(devicePseudonymKey, conversationId) {
+  const prefix = textEncoder.encode("agy-session-v2\0");
+  const convBytes = textEncoder.encode(conversationId);
+  const preimage = new Uint8Array(prefix.byteLength + 8 + convBytes.byteLength);
+  preimage.set(prefix, 0);
+  writeUint64BigEndian(preimage, prefix.byteLength, convBytes.byteLength);
+  preimage.set(convBytes, prefix.byteLength + 8);
+  try {
+    const mac = await subtle.sign("HMAC", devicePseudonymKey, preimage);
+    return bytesToHex(new Uint8Array(mac));
+  } finally {
+    zeroizeBytes(convBytes);
+    zeroizeBytes(preimage);
+  }
+}
+function resolveAadComponents(ctx) {
+  const familyId = ctx.familyId.trim().toLowerCase();
+  switch (ctx.recordType) {
+    case "member_profile":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: ctx.accountBlindId.toLowerCase(),
+        timeScope: "0"
+      };
+    case "device_label":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: ctx.deviceId.toLowerCase(),
+        timeScope: "0"
+      };
+    case "event_detail":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.eventId.toLowerCase()}`,
+        timeScope: String(ctx.occurredMinuteMs)
+      };
+    case "rollup_detail":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.accountBlindId.toLowerCase()}:${ctx.bucketId}`,
+        timeScope: ctx.dayKey
+      };
+    case "lease_hint":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.leaseId.toLowerCase()}:${ctx.bucketId}`,
+        timeScope: String(ctx.expiresAtMs)
+      };
+    case "grant_note":
+      return {
+        familyId,
+        recordType: ctx.recordType,
+        subjectId: `${ctx.grantId.toLowerCase()}:${ctx.accountBlindId.toLowerCase()}`,
+        timeScope: String(ctx.windowResetAtMs)
+      };
+  }
+}
+function buildE2eeAadString(ctx) {
+  const { familyId, recordType: recordType2, subjectId, timeScope } = resolveAadComponents(ctx);
+  return `agy-fc-e2ee-v1|${familyId}|${recordType2}|${subjectId}|${timeScope}`;
+}
+async function encryptE2eeBlob(kE2ee, payload, aadContext) {
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const aadBytes = textEncoder.encode(buildE2eeAadString(aadContext));
+  const plaintextBytes = textEncoder.encode(JSON.stringify(payload));
+  try {
+    const cipherBuf = await subtle.encrypt({
+      name: "AES-GCM",
+      iv,
+      additionalData: aadBytes,
+      tagLength: 128
+    }, kE2ee, plaintextBytes);
+    return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(cipherBuf))}`;
+  } finally {
+    zeroizeBytes(plaintextBytes);
+  }
+}
+async function generateDeviceEd25519KeyPair() {
+  const kp = await subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify"
+  ]);
+  const [spkiBuf, pkcs8Buf] = await Promise.all([
+    subtle.exportKey("spki", kp.publicKey),
+    subtle.exportKey("pkcs8", kp.privateKey)
+  ]);
+  const pkcs8Bytes = new Uint8Array(pkcs8Buf);
+  const nonExtractablePriv = await subtle.importKey("pkcs8", pkcs8Bytes, "Ed25519", false, ["sign"]);
+  return {
+    publicKeySpkiB64: bytesToBase64(new Uint8Array(spkiBuf)),
+    privateKeyPkcs8Bytes: pkcs8Bytes,
+    privateKey: nonExtractablePriv,
+    publicKey: kp.publicKey,
+    zeroizePrivateKey() {
+      zeroizeBytes(pkcs8Bytes);
+    }
+  };
+}
+async function importEd25519PrivateKeyFromPkcs8(pkcs8Bytes) {
+  return subtle.importKey("pkcs8", pkcs8Bytes, "Ed25519", false, ["sign"]);
+}
+function buildCanonicalSignatureString(parts) {
+  const method = parts.method.trim().toUpperCase();
+  const pathAndQuery = parts.pathAndQuery.startsWith("/") ? parts.pathAndQuery : `/${parts.pathAndQuery}`;
+  return [
+    "agy-fc-sig-v1",
+    method,
+    pathAndQuery,
+    parts.deviceId.trim().toLowerCase(),
+    String(parts.timestampMs),
+    parts.nonce.trim(),
+    parts.bodySha256Hex.trim().toLowerCase()
+  ].join("\n");
+}
+function generateRequestNonce() {
+  const nonceBytes = new Uint8Array(16);
+  webcrypto.getRandomValues(nonceBytes);
+  return bytesToBase64Url(nonceBytes);
+}
+async function signCanonicalRequest(params) {
+  const timestampMs = params.timestampMs ?? Date.now();
+  const nonce = params.nonce ?? generateRequestNonce();
+  const normalizedDeviceId = params.deviceId.trim().toLowerCase();
+  const bodySha256Hex = params.rawBody === void 0 || params.rawBody === null || typeof params.rawBody === "string" && params.rawBody.length === 0 || params.rawBody instanceof Uint8Array && params.rawBody.byteLength === 0 ? EMPTY_BODY_SHA256_HEX : await sha256Hex(params.rawBody);
+  const canonicalString = buildCanonicalSignatureString({
+    method: params.method,
+    pathAndQuery: params.pathAndQuery,
+    deviceId: normalizedDeviceId,
+    timestampMs,
+    nonce,
+    bodySha256Hex
+  });
+  const sigBuf = await subtle.sign("Ed25519", params.privateKey, textEncoder.encode(canonicalString));
+  return {
+    headers: {
+      "X-Agy-Device-Id": normalizedDeviceId,
+      "X-Agy-Timestamp": String(timestampMs),
+      "X-Agy-Nonce": nonce,
+      "X-Agy-Signature": bytesToBase64Url(new Uint8Array(sigBuf))
+    },
+    bodySha256Hex,
+    canonicalString
+  };
+}
+
+// packages/core/dist/win32-dpapi.js
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+var textEncoder2 = new TextEncoder();
+var WIN32_VAULT_TARGET_PREFIX = "agy-family-control:vault:";
+function buildVaultTargetName(familyId) {
+  const norm = familyId.trim().toLowerCase();
+  if (!/^[a-z0-9-]{4,64}$/.test(norm)) {
+    throw new Error(`Invalid familyId for Win32 CredMan target: ${familyId}`);
+  }
+  return `${WIN32_VAULT_TARGET_PREFIX}${norm}`;
+}
+function buildDpapiEntropyBytes(familyId) {
+  return textEncoder2.encode(`agy-fc-dpapi-v1:${familyId.trim().toLowerCase()}`);
+}
+function resolvePowerShellExecutable() {
+  const sysRoot = process.env.SystemRoot || "C:\\Windows";
+  const winPs = path.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  if (fs.existsSync(winPs)) {
+    return winPs;
+  }
+  return "powershell.exe";
+}
+var WIN32_VAULT_CSHARP_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class AgyFcWin32Vault {
+    private const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+    private const uint CRED_TYPE_GENERIC = 1;
+    private const uint CRED_PERSIST_LOCAL_MACHINE = 2;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DATA_BLOB {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct CREDENTIAL {
+        public uint Flags;
+        public uint Type;
+        public string TargetName;
+        public string Comment;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+        public uint CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public uint Persist;
+        public uint AttributeCount;
+        public IntPtr Attributes;
+        public string TargetAlias;
+        public string UserName;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pPlainText,
+        string szDescription,
+        ref DATA_BLOB pEntropy,
+        IntPtr pReserved,
+        IntPtr pPrompt,
+        int dwFlags,
+        out DATA_BLOB pCipherText);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pCipherText,
+        IntPtr ppszDescription,
+        ref DATA_BLOB pEntropy,
+        IntPtr pReserved,
+        IntPtr pPrompt,
+        int dwFlags,
+        out DATA_BLOB pPlainText);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredWrite([In] ref CREDENTIAL userCredential, [In] uint flags);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredRead(string target, uint type, int reservedFlag, out IntPtr credentialPtr);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredDelete(string target, uint type, int flags);
+
+    [DllImport("advapi32.dll", EntryPoint = "CredFree", SetLastError = true)]
+    private static extern void CredFree([In] IntPtr cred);
+
+    public static byte[] Protect(byte[] plain, byte[] entropy) {
+        DATA_BLOB inBlob = new DATA_BLOB();
+        DATA_BLOB entBlob = new DATA_BLOB();
+        DATA_BLOB outBlob = new DATA_BLOB();
+        inBlob.cbData = plain.Length;
+        inBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, plain.Length));
+        if (plain.Length > 0) Marshal.Copy(plain, 0, inBlob.pbData, plain.Length);
+        entBlob.cbData = entropy.Length;
+        entBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, entropy.Length));
+        if (entropy.Length > 0) Marshal.Copy(entropy, 0, entBlob.pbData, entropy.Length);
+        try {
+            if (!CryptProtectData(ref inBlob, "agy-family-control", ref entBlob, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            byte[] res = new byte[outBlob.cbData];
+            if (outBlob.cbData > 0) Marshal.Copy(outBlob.pbData, res, 0, outBlob.cbData);
+            return res;
+        } finally {
+            Marshal.FreeHGlobal(inBlob.pbData);
+            Marshal.FreeHGlobal(entBlob.pbData);
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+        }
+    }
+
+    public static byte[] Unprotect(byte[] cipher, byte[] entropy) {
+        DATA_BLOB inBlob = new DATA_BLOB();
+        DATA_BLOB entBlob = new DATA_BLOB();
+        DATA_BLOB outBlob = new DATA_BLOB();
+        inBlob.cbData = cipher.Length;
+        inBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, cipher.Length));
+        if (cipher.Length > 0) Marshal.Copy(cipher, 0, inBlob.pbData, cipher.Length);
+        entBlob.cbData = entropy.Length;
+        entBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, entropy.Length));
+        if (entropy.Length > 0) Marshal.Copy(entropy, 0, entBlob.pbData, entropy.Length);
+        try {
+            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, ref entBlob, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            byte[] res = new byte[outBlob.cbData];
+            if (outBlob.cbData > 0) Marshal.Copy(outBlob.pbData, res, 0, outBlob.cbData);
+            return res;
+        } finally {
+            Marshal.FreeHGlobal(inBlob.pbData);
+            Marshal.FreeHGlobal(entBlob.pbData);
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+        }
+    }
+
+    public static void WriteCred(string target, byte[] blob) {
+        if (blob.Length > 2560) throw new ArgumentOutOfRangeException("CredentialBlob exceeds Win32 2560-byte limit");
+        IntPtr blobPtr = Marshal.AllocHGlobal(Math.Max(1, blob.Length));
+        if (blob.Length > 0) Marshal.Copy(blob, 0, blobPtr, blob.Length);
+        try {
+            CREDENTIAL cred = new CREDENTIAL();
+            cred.Type = CRED_TYPE_GENERIC;
+            cred.TargetName = target;
+            cred.UserName = "agy-family-control";
+            cred.CredentialBlobSize = (uint)blob.Length;
+            cred.CredentialBlob = blobPtr;
+            cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+            cred.Comment = "agy-family-control zero-knowledge DPAPI vault";
+            if (!CredWrite(ref cred, 0)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+        } finally {
+            Marshal.FreeHGlobal(blobPtr);
+        }
+    }
+
+    public static byte[] ReadCred(string target) {
+        IntPtr credPtr = IntPtr.Zero;
+        if (!CredRead(target, CRED_TYPE_GENERIC, 0, out credPtr)) {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 1168) return null; // ERROR_NOT_FOUND
+            throw new Win32Exception(err);
+        }
+        try {
+            CREDENTIAL cred = (CREDENTIAL)Marshal.PtrToStructure(credPtr, typeof(CREDENTIAL));
+            byte[] res = new byte[cred.CredentialBlobSize];
+            if (cred.CredentialBlobSize > 0 && cred.CredentialBlob != IntPtr.Zero) {
+                Marshal.Copy(cred.CredentialBlob, res, 0, (int)cred.CredentialBlobSize);
+            }
+            return res;
+        } finally {
+            CredFree(credPtr);
+        }
+    }
+
+    public static bool DeleteCred(string target) {
+        if (!CredDelete(target, CRED_TYPE_GENERIC, 0)) {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 1168) return false;
+            throw new Win32Exception(err);
+        }
+        return true;
+    }
+}
+"@
+
+$op = $env:AGY_FC_VAULT_OP
+switch ($op) {
+    'protect' {
+        $p = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
+        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $c = [AgyFcWin32Vault]::Protect($p, $e)
+        [Console]::Out.Write([Convert]::ToBase64String($c))
+    }
+    'unprotect' {
+        $c = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
+        $e = [Convert]::FromBase64String($env:AGY_FC_VAULT_ENT_B64)
+        $p = [AgyFcWin32Vault]::Unprotect($c, $e)
+        [Console]::Out.Write([Convert]::ToBase64String($p))
+    }
+    'cred_write' {
+        $b = [Convert]::FromBase64String($env:AGY_FC_VAULT_DATA_B64)
+        [AgyFcWin32Vault]::WriteCred($env:AGY_FC_VAULT_TARGET, $b)
+        [Console]::Out.Write('OK')
+    }
+    'cred_read' {
+        $b = [AgyFcWin32Vault]::ReadCred($env:AGY_FC_VAULT_TARGET)
+        if ($null -eq $b) { [Console]::Out.Write('NOT_FOUND') }
+        else { [Console]::Out.Write([Convert]::ToBase64String($b)) }
+    }
+    'cred_delete' {
+        $ok = [AgyFcWin32Vault]::DeleteCred($env:AGY_FC_VAULT_TARGET)
+        if ($ok) { [Console]::Out.Write('DELETED') } else { [Console]::Out.Write('NOT_FOUND') }
+    }
+    default {
+        throw "Unknown vault operation: $op"
+    }
+}
+`;
+var ENCODED_WIN32_VAULT_SCRIPT = Buffer.from(WIN32_VAULT_CSHARP_SCRIPT, "utf16le").toString("base64");
+function invokeWin32VaultOp(envVars) {
+  if (process.platform !== "win32") {
+    throw new Error("Win32DpapiVaultProvider requires Windows (win32)");
+  }
+  const psExe = resolvePowerShellExecutable();
+  const res = spawnSync(psExe, [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-EncodedCommand",
+    ENCODED_WIN32_VAULT_SCRIPT
+  ], {
+    encoding: "utf8",
+    shell: false,
+    windowsHide: true,
+    timeout: 15e3,
+    env: {
+      ...process.env,
+      ...envVars
+    }
+  });
+  if (res.error) {
+    throw new Error(`Win32 DPAPI/CredMan invocation error: ${res.error.message}`);
+  }
+  if (res.status !== 0) {
+    throw new Error(`Win32 DPAPI/CredMan exited with status ${res.status}: ${(res.stderr || "").trim()}`);
+  }
+  return (res.stdout || "").trim();
+}
+var Win32DpapiVaultProvider = class {
+  protectBytes(plaintext, entropy) {
+    const outB64 = invokeWin32VaultOp({
+      AGY_FC_VAULT_OP: "protect",
+      AGY_FC_VAULT_DATA_B64: Buffer.from(plaintext).toString("base64"),
+      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64")
+    });
+    return new Uint8Array(Buffer.from(outB64, "base64"));
+  }
+  unprotectBytes(ciphertext, entropy) {
+    const outB64 = invokeWin32VaultOp({
+      AGY_FC_VAULT_OP: "unprotect",
+      AGY_FC_VAULT_DATA_B64: Buffer.from(ciphertext).toString("base64"),
+      AGY_FC_VAULT_ENT_B64: Buffer.from(entropy).toString("base64")
+    });
+    return new Uint8Array(Buffer.from(outB64, "base64"));
+  }
+  saveFamilyVault(familyId, secrets) {
+    if (secrets.kMasterRaw.byteLength !== 32) {
+      throw new Error("kMasterRaw must be 32 bytes");
+    }
+    const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const inner = {
+      km: Buffer.from(secrets.kMasterRaw).toString("base64"),
+      pk: Buffer.from(secrets.ed25519PrivateKeyPkcs8).toString("base64"),
+      ts: secrets.createdAtMs
+    };
+    const innerBytes = Buffer.from(JSON.stringify(inner), "utf8");
+    try {
+      const dpapiCipher = this.protectBytes(innerBytes, entropy);
+      const envelope = {
+        v: 1,
+        ct: Buffer.from(dpapiCipher).toString("base64")
+      };
+      const envelopeBytes = Buffer.from(JSON.stringify(envelope), "utf8");
+      invokeWin32VaultOp({
+        AGY_FC_VAULT_OP: "cred_write",
+        AGY_FC_VAULT_TARGET: target,
+        AGY_FC_VAULT_DATA_B64: envelopeBytes.toString("base64")
+      });
+    } finally {
+      innerBytes.fill(0);
+    }
+  }
+  loadFamilyVault(familyId) {
+    const target = buildVaultTargetName(familyId);
+    const rawOut = invokeWin32VaultOp({
+      AGY_FC_VAULT_OP: "cred_read",
+      AGY_FC_VAULT_TARGET: target
+    });
+    if (rawOut === "NOT_FOUND" || !rawOut) {
+      return null;
+    }
+    const envelopeBytes = Buffer.from(rawOut, "base64");
+    const envelope = JSON.parse(envelopeBytes.toString("utf8"));
+    if (envelope.v !== 1 || typeof envelope.ct !== "string") {
+      throw new Error("Unsupported Win32 CredMan vault envelope version");
+    }
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const plainBytes = this.unprotectBytes(new Uint8Array(Buffer.from(envelope.ct, "base64")), entropy);
+    try {
+      const inner = JSON.parse(Buffer.from(plainBytes).toString("utf8"));
+      return {
+        kMasterRaw: new Uint8Array(Buffer.from(inner.km, "base64")),
+        ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(inner.pk, "base64")),
+        createdAtMs: inner.ts
+      };
+    } finally {
+      plainBytes.fill(0);
+    }
+  }
+  deleteFamilyVault(familyId) {
+    const target = buildVaultTargetName(familyId);
+    const res = invokeWin32VaultOp({
+      AGY_FC_VAULT_OP: "cred_delete",
+      AGY_FC_VAULT_TARGET: target
+    });
+    return res === "DELETED";
+  }
+};
+var InMemoryVaultProvider = class {
+  store = /* @__PURE__ */ new Map();
+  protectBytes(plaintext, entropy) {
+    const tag = new Uint8Array(16);
+    for (let i = 0; i < entropy.byteLength; i++) {
+      tag[i % 16] = (tag[i % 16] ^ entropy[i] ^ i * 31 & 255) & 255;
+    }
+    const masked = new Uint8Array(16 + plaintext.byteLength);
+    masked.set(tag, 0);
+    for (let i = 0; i < plaintext.byteLength; i++) {
+      masked[16 + i] = (plaintext[i] ^ tag[i % 16] ^ 165) & 255;
+    }
+    return masked;
+  }
+  unprotectBytes(ciphertext, entropy) {
+    if (ciphertext.byteLength < 16) {
+      throw new Error("Corrupted DPAPI test ciphertext");
+    }
+    const expectedTag = new Uint8Array(16);
+    for (let i = 0; i < entropy.byteLength; i++) {
+      expectedTag[i % 16] = (expectedTag[i % 16] ^ entropy[i] ^ i * 31 & 255) & 255;
+    }
+    for (let i = 0; i < 16; i++) {
+      if (ciphertext[i] !== expectedTag[i]) {
+        throw new Error("DPAPI entropy mismatch");
+      }
+    }
+    const plain = new Uint8Array(ciphertext.byteLength - 16);
+    for (let i = 0; i < plain.byteLength; i++) {
+      plain[i] = (ciphertext[16 + i] ^ expectedTag[i % 16] ^ 165) & 255;
+    }
+    return plain;
+  }
+  saveFamilyVault(familyId, secrets) {
+    const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const jsonBytes = Buffer.from(JSON.stringify({
+      km: Buffer.from(secrets.kMasterRaw).toString("base64"),
+      pk: Buffer.from(secrets.ed25519PrivateKeyPkcs8).toString("base64"),
+      ts: secrets.createdAtMs
+    }), "utf8");
+    this.store.set(target, this.protectBytes(jsonBytes, entropy));
+  }
+  loadFamilyVault(familyId) {
+    const target = buildVaultTargetName(familyId);
+    const stored = this.store.get(target);
+    if (!stored) {
+      return null;
+    }
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const plain = this.unprotectBytes(stored, entropy);
+    const parsed = JSON.parse(Buffer.from(plain).toString("utf8"));
+    return {
+      kMasterRaw: new Uint8Array(Buffer.from(parsed.km, "base64")),
+      ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(parsed.pk, "base64")),
+      createdAtMs: parsed.ts
+    };
+  }
+  deleteFamilyVault(familyId) {
+    const target = buildVaultTargetName(familyId);
+    return this.store.delete(target);
+  }
+};
+var defaultVaultProvider = null;
+function getDefaultVaultProvider() {
+  if (!defaultVaultProvider) {
+    defaultVaultProvider = process.platform === "win32" ? new Win32DpapiVaultProvider() : new InMemoryVaultProvider();
+  }
+  return defaultVaultProvider;
+}
+
+// packages/core/dist/win32-fs-safe.js
+import { randomBytes } from "node:crypto";
+import fs2 from "node:fs";
+import fsp from "node:fs/promises";
+import path2 from "node:path";
+var WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
+var TRANSIENT_FS_CODES = /* @__PURE__ */ new Set([
+  "EPERM",
+  "EBUSY",
+  "EACCES",
+  "ENOTEMPTY",
+  "EMFILE"
+]);
+function isTransientWindowsFsError(err) {
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  const code = err.code;
+  return typeof code === "string" && TRANSIENT_FS_CODES.has(code);
+}
+var sharedSleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+function sleepSync(ms) {
+  if (ms <= 0) {
+    return;
+  }
+  Atomics.wait(sharedSleepBuffer, 0, 0, ms);
+}
+function withWindowsFsRetrySync(operation, delaysMs = WIN32_FS_RETRY_DELAYS_MS) {
+  let lastErr;
+  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
+    try {
+      return operation();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientWindowsFsError(err) || attempt === delaysMs.length) {
+        throw err;
+      }
+      sleepSync(delaysMs[attempt]);
+    }
+  }
+  throw lastErr;
+}
+function ensureDirSync(dirPath) {
+  if (fs2.existsSync(dirPath)) {
+    return;
+  }
+  withWindowsFsRetrySync(() => {
+    fs2.mkdirSync(dirPath, { recursive: true });
+  });
+}
+function atomicWriteFileSync(targetPath, content) {
+  const resolvedTarget = path2.resolve(targetPath);
+  const parentDir = path2.dirname(resolvedTarget);
+  ensureDirSync(parentDir);
+  const randHex = randomBytes(6).toString("hex");
+  const tempPath = path2.join(parentDir, `.${path2.basename(resolvedTarget)}.tmp-${process.pid}-${randHex}`);
+  try {
+    const fd = withWindowsFsRetrySync(() => fs2.openSync(tempPath, fs2.constants.O_CREAT | fs2.constants.O_EXCL | fs2.constants.O_WRONLY, 384));
+    try {
+      if (typeof content === "string") {
+        fs2.writeFileSync(fd, content, { encoding: "utf8" });
+      } else {
+        fs2.writeFileSync(fd, content);
+      }
+      fs2.fsyncSync(fd);
+    } finally {
+      fs2.closeSync(fd);
+    }
+    withWindowsFsRetrySync(() => {
+      fs2.renameSync(tempPath, resolvedTarget);
+    });
+  } catch (err) {
+    try {
+      if (fs2.existsSync(tempPath)) {
+        withWindowsFsRetrySync(() => fs2.unlinkSync(tempPath));
+      }
+    } catch {
+    }
+    throw err;
+  }
+}
+function safeUnlinkSync(filePath) {
+  if (!fs2.existsSync(filePath)) {
+    return false;
+  }
+  withWindowsFsRetrySync(() => {
+    if (fs2.existsSync(filePath)) {
+      fs2.unlinkSync(filePath);
+    }
+  });
+  return true;
+}
+function safeCopyFileSync(srcPath, destPath) {
+  ensureDirSync(path2.dirname(path2.resolve(destPath)));
+  withWindowsFsRetrySync(() => {
+    fs2.copyFileSync(srcPath, destPath);
+  });
+}
+function safeRemoveRecursiveSync(targetPath) {
+  const resolved = path2.resolve(targetPath);
+  if (!fs2.existsSync(resolved)) {
+    return;
+  }
+  const stat = withWindowsFsRetrySync(() => fs2.lstatSync(resolved));
+  if (stat.isDirectory() && !stat.isSymbolicLink()) {
+    const entries = withWindowsFsRetrySync(() => fs2.readdirSync(resolved));
+    for (const entry of entries) {
+      safeRemoveRecursiveSync(path2.join(resolved, entry));
+    }
+    withWindowsFsRetrySync(() => {
+      if (fs2.existsSync(resolved)) {
+        fs2.rmdirSync(resolved);
+      }
+    });
+  } else {
+    withWindowsFsRetrySync(() => {
+      if (fs2.existsSync(resolved)) {
+        fs2.unlinkSync(resolved);
+      }
+    });
+  }
+}
+
+// packages/core/dist/pricing-catalog.js
+var ONE_MILLION_BIG = 1000000n;
+var HALF_MILLION_BIG = 500000n;
+var MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+var DEFAULT_PRICE_CATALOG = [
+  // ---- Gemini Pool ----
+  {
+    modelPattern: "gemini-2.5-flash-lite",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1e5,
+    outMicroPer1M: 4e5,
+    cacheReadMicroPer1M: 25e3,
+    cacheWriteMicroPer1M: 125e3
+  },
+  {
+    modelPattern: "gemini-2.5-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 3e5,
+    outMicroPer1M: 25e5,
+    cacheReadMicroPer1M: 75e3,
+    cacheWriteMicroPer1M: 375e3
+  },
+  {
+    modelPattern: "gemini-2.5-pro",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 125e4,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 312500,
+    cacheWriteMicroPer1M: 1562500
+  },
+  {
+    modelPattern: "gemini-3-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 35e4,
+    outMicroPer1M: 28e5,
+    cacheReadMicroPer1M: 87500,
+    cacheWriteMicroPer1M: 437500
+  },
+  {
+    modelPattern: "gemini-3-pro",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2e6,
+    outMicroPer1M: 12e6,
+    cacheReadMicroPer1M: 5e5,
+    cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "orchestrator",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 125e4,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 312500,
+    cacheWriteMicroPer1M: 1562500
+  },
+  {
+    modelPattern: "gemini-flagship-fallback",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: true,
+    inMicroPer1M: 25e5,
+    outMicroPer1M: 15e6,
+    cacheReadMicroPer1M: 625e3,
+    cacheWriteMicroPer1M: 3125e3
+  },
+  // ---- Argon Experimental / Frontier Pool ----
+  {
+    modelPattern: "argon",
+    effectiveFromMs: 0,
+    bucketGroup: "argon",
+    isFlagshipFallback: true,
+    inMicroPer1M: 5e6,
+    outMicroPer1M: 25e6,
+    cacheReadMicroPer1M: 125e4,
+    cacheWriteMicroPer1M: 625e4
+  },
+  // ---- Third-Party Frontier Pool (Claude & GPT) ----
+  {
+    modelPattern: "claude-haiku-4-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1e6,
+    outMicroPer1M: 5e6,
+    cacheReadMicroPer1M: 1e5,
+    cacheWriteMicroPer1M: 125e4
+  },
+  {
+    modelPattern: "claude-sonnet-4-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 3e6,
+    outMicroPer1M: 15e6,
+    cacheReadMicroPer1M: 3e5,
+    cacheWriteMicroPer1M: 375e4
+  },
+  {
+    modelPattern: "claude-sonnet-4-6",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 3e6,
+    outMicroPer1M: 15e6,
+    cacheReadMicroPer1M: 3e5,
+    cacheWriteMicroPer1M: 375e4
+  },
+  {
+    modelPattern: "claude-3-7-sonnet",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 3e6,
+    outMicroPer1M: 15e6,
+    cacheReadMicroPer1M: 3e5,
+    cacheWriteMicroPer1M: 375e4
+  },
+  {
+    modelPattern: "claude-opus-4-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e6,
+    outMicroPer1M: 75e6,
+    cacheReadMicroPer1M: 15e5,
+    cacheWriteMicroPer1M: 1875e4
+  },
+  {
+    modelPattern: "claude-opus-4-6",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 15e6,
+    outMicroPer1M: 75e6,
+    cacheReadMicroPer1M: 15e5,
+    cacheWriteMicroPer1M: 1875e4
+  },
+  {
+    modelPattern: "gpt-4.1",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2e6,
+    outMicroPer1M: 8e6,
+    cacheReadMicroPer1M: 5e5,
+    cacheWriteMicroPer1M: 2e6
+  },
+  {
+    modelPattern: "gpt-4o",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 25e5,
+    outMicroPer1M: 1e7,
+    cacheReadMicroPer1M: 125e4,
+    cacheWriteMicroPer1M: 25e5
+  },
+  {
+    modelPattern: "gpt-oss-120b",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1e6,
+    outMicroPer1M: 4e6,
+    cacheReadMicroPer1M: 25e4,
+    cacheWriteMicroPer1M: 1e6
+  },
+  {
+    modelPattern: "3p-flagship-fallback",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: true,
+    inMicroPer1M: 15e6,
+    outMicroPer1M: 75e6,
+    cacheReadMicroPer1M: 15e5,
+    cacheWriteMicroPer1M: 1875e4
+  }
+];
+var TIER_SUFFIX_RE = /(?:-(?:high|medium|low|thinking|tiered|preview|experimental|latest|exp|\d{8}))+$/i;
+function normalizeModelIdentifier(rawModel) {
+  const cleaned = (rawModel ?? "").trim().toLowerCase();
+  if (!cleaned || cleaned === "unknown" || cleaned === "auto") {
+    return "unknown";
+  }
+  const stripped = cleaned.replace(TIER_SUFFIX_RE, "");
+  return stripped || cleaned;
+}
+function classifyModelBucketGroup(rawModel) {
+  const norm = (rawModel ?? "").trim().toLowerCase();
+  if (norm.includes("argon")) {
+    return "argon";
+  }
+  if (norm.startsWith("gemini") || norm.includes("orchestrator") || norm.includes("hydrogen") || norm.includes("carbon") || norm.includes("neon") || norm.includes("flash")) {
+    return "gemini";
+  }
+  return "3p";
+}
+function defaultFiveHourBucketForGroup(group) {
+  switch (group) {
+    case "gemini":
+      return "gemini-5h";
+    case "argon":
+      return "argon-5h";
+    case "3p":
+      return "3p-5h";
+  }
+}
+function assertValidTokenCount(name, val) {
+  if (!Number.isInteger(val) || val < 0 || val > Number.MAX_SAFE_INTEGER) {
+    throw new RangeError(`Invalid non-negative integer token count for ${name}: ${val}`);
+  }
+  return BigInt(val);
+}
+function resolvePriceCatalogEntry(rawModel, occurredAtMs, catalog = DEFAULT_PRICE_CATALOG) {
+  const rawLower = (rawModel ?? "").trim().toLowerCase();
+  const normalizedModel = normalizeModelIdentifier(rawLower);
+  const eligible = catalog.filter((c) => c.effectiveFromMs <= occurredAtMs);
+  if (normalizedModel !== "unknown") {
+    const exactMatches = eligible.filter((c) => (!c.isFlagshipFallback || c.modelPattern === normalizedModel) && (c.modelPattern === normalizedModel || c.modelPattern === rawLower)).sort((a, b) => b.effectiveFromMs - a.effectiveFromMs);
+    if (exactMatches.length > 0) {
+      return {
+        entry: exactMatches[0],
+        pricingStatus: "priced",
+        normalizedModel
+      };
+    }
+    const prefixMatches = eligible.filter((c) => !c.isFlagshipFallback && (normalizedModel.startsWith(c.modelPattern) || rawLower.startsWith(c.modelPattern))).sort((a, b) => {
+      if (b.modelPattern.length !== a.modelPattern.length) {
+        return b.modelPattern.length - a.modelPattern.length;
+      }
+      return b.effectiveFromMs - a.effectiveFromMs;
+    });
+    if (prefixMatches.length > 0) {
+      return {
+        entry: prefixMatches[0],
+        pricingStatus: "priced",
+        normalizedModel
+      };
+    }
+  }
+  const bucketGroup = classifyModelBucketGroup(rawLower);
+  const fallbacks = eligible.filter((c) => c.isFlagshipFallback && c.bucketGroup === bucketGroup).sort((a, b) => {
+    if (b.inMicroPer1M !== a.inMicroPer1M) {
+      return b.inMicroPer1M - a.inMicroPer1M;
+    }
+    return b.effectiveFromMs - a.effectiveFromMs;
+  });
+  const fallbackEntry = fallbacks[0] ?? DEFAULT_PRICE_CATALOG.find((c) => c.isFlagshipFallback && c.bucketGroup === "3p");
+  return {
+    entry: fallbackEntry,
+    pricingStatus: "provisional_priced",
+    normalizedModel
+  };
+}
+function priceTokenUsage(params) {
+  const occurredAtMs = params.occurredAtMs ?? Date.now();
+  const catalog = params.catalog ?? DEFAULT_PRICE_CATALOG;
+  const { entry, pricingStatus, normalizedModel } = resolvePriceCatalogEntry(params.model, occurredAtMs, catalog);
+  const inTok = assertValidTokenCount("inputTokens", params.usage.inputTokens);
+  const outTok = assertValidTokenCount("outputTokens", params.usage.outputTokens);
+  const crTok = assertValidTokenCount("cacheReadTokens", params.usage.cacheReadTokens ?? 0);
+  const cwTok = assertValidTokenCount("cacheWriteTokens", params.usage.cacheWriteTokens ?? 0);
+  const extraThinkingTok = params.usage.thinkingAlreadyInOutput ? 0n : assertValidTokenCount("thinkingTokens", params.usage.thinkingTokens ?? 0);
+  const totalTokensBig = inTok + outTok + crTok + cwTok + extraThinkingTok;
+  if (totalTokensBig > MAX_SAFE_BIG) {
+    throw new RangeError("Total token sum exceeds MAX_SAFE_INTEGER");
+  }
+  const thinkingRate = BigInt(entry.thinkingMicroPer1M ?? entry.outMicroPer1M);
+  const numerator = inTok * BigInt(entry.inMicroPer1M) + outTok * BigInt(entry.outMicroPer1M) + crTok * BigInt(entry.cacheReadMicroPer1M) + cwTok * BigInt(entry.cacheWriteMicroPer1M) + extraThinkingTok * thinkingRate;
+  const costMicroBig = (numerator + HALF_MILLION_BIG) / ONE_MILLION_BIG;
+  if (costMicroBig > MAX_SAFE_BIG) {
+    throw new RangeError("Computed costMicroUsd exceeds MAX_SAFE_INTEGER");
+  }
+  return {
+    normalizedModel,
+    matchedPattern: entry.modelPattern,
+    bucketGroup: entry.bucketGroup,
+    defaultFiveHourBucketId: defaultFiveHourBucketForGroup(entry.bucketGroup),
+    pricingStatus,
+    totalTokens: Number(totalTokensBig),
+    costMicroUsd: Number(costMicroBig)
+  };
+}
+
+// packages/core/dist/quota-engine.js
+var PPM_SCALE = 1e6;
+var SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1e3;
+function sanitizeBucketId(rawId) {
+  return rawId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 48);
+}
+function normalizeOfficialQuotaBuckets(raw, nowMs = Date.now()) {
+  const groups = raw.response?.groups ?? raw.command?.data?.groups ?? [];
+  const results = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  for (const grp of groups) {
+    const groupName = grp.groupName ?? grp.group_name ?? "Models";
+    const buckets = grp.buckets ?? [];
+    for (const b of buckets) {
+      const rawId = b.bucketId ?? b.bucket_id ?? "";
+      const bucketId = sanitizeBucketId(rawId);
+      if (bucketId.length < 2 || seenIds.has(bucketId)) {
+        continue;
+      }
+      const rawFrac = b.remainingFraction ?? b.remaining_fraction ?? 1;
+      const remainingFraction = Math.min(1, Math.max(0, Number.isFinite(rawFrac) ? rawFrac : 1));
+      const remainingPpm = Math.round(remainingFraction * PPM_SCALE);
+      const rawReset = b.resetTime ?? b.reset_time ?? null;
+      const parsedMs = typeof rawReset === "string" && rawReset.trim().length > 0 ? Date.parse(rawReset) : Number.NaN;
+      const resetAtMs = Number.isFinite(parsedMs) ? parsedMs : null;
+      const resetTimeIso = resetAtMs !== null ? new Date(resetAtMs).toISOString() : null;
+      const untouched = remainingPpm === PPM_SCALE && resetAtMs === null;
+      const likelyReset = resetAtMs !== null && resetAtMs <= nowMs;
+      const displayName = b.displayName ?? b.display_name ?? bucketId;
+      const windowStr = b.window ?? (bucketId.includes("weekly") ? "7d" : "5h");
+      seenIds.add(bucketId);
+      results.push({
+        bucketId,
+        displayName,
+        groupName,
+        window: windowStr,
+        remainingFraction,
+        remainingPpm,
+        resetTimeIso,
+        resetAtMs,
+        untouched,
+        likelyReset
+      });
+    }
+  }
+  return results;
+}
+function canRecordQuota(params) {
+  if (params.pendingSwitch) {
+    return false;
+  }
+  if (!params.lsAccountBlindId || !params.confirmedStorageAccountBlindId) {
+    return false;
+  }
+  return params.lsAccountBlindId.toLowerCase() === params.confirmedStorageAccountBlindId.toLowerCase();
+}
+
+// packages/core/dist/outbound-auditor.js
+import fs3 from "node:fs";
+import os from "node:os";
+import path3 from "node:path";
+var DEFAULT_AUDIT_MAX_FILE_BYTES = 5 * 1024 * 1024;
+var DEFAULT_MAX_OUTBOUND_BODY_BYTES = 64 * 1024;
+function resolveDefaultOutboundAuditLogPath(env = process.env) {
+  const localAppData = env.LOCALAPPDATA || path3.join(os.homedir(), "AppData", "Local");
+  return path3.join(localAppData, "agy-family-control", "audit", "outbound-audit.jsonl");
+}
+function isLoopbackHost(hostname) {
+  const lower = hostname.toLowerCase();
+  return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]";
+}
+function validateOutboundTargetUrl(rawUrl, options) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid outbound URL: ${rawUrl}`);
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new Error("Embedded credentials in outbound URL are strictly prohibited");
+  }
+  const isLocal = isLoopbackHost(parsedUrl.hostname);
+  const allowedSecureProtocols = /* @__PURE__ */ new Set(["https:", "wss:"]);
+  const allowedLocalProtocols = /* @__PURE__ */ new Set(["http:", "ws:", "https:", "wss:"]);
+  if (options?.allowLocalhostHttp && isLocal) {
+    if (!allowedLocalProtocols.has(parsedUrl.protocol)) {
+      throw new Error(`Disallowed local protocol: ${parsedUrl.protocol}`);
+    }
+  } else if (!allowedSecureProtocols.has(parsedUrl.protocol)) {
+    throw new Error(`Insecure outbound protocol "${parsedUrl.protocol}" rejected: HTTPS/WSS is strictly required`);
+  }
+  const queryObj = {};
+  for (const [k, v] of parsedUrl.searchParams.entries()) {
+    queryObj[k] = v;
+  }
+  assertZeroForbiddenOutboundData(queryObj, "$.urlQuery");
+  const endpointPath = `${parsedUrl.pathname}${parsedUrl.search}`;
+  const sanitizedOriginAndPath = `${parsedUrl.origin}${endpointPath}`;
+  return { sanitizedOriginAndPath, endpointPath, parsedUrl };
+}
+function recordOutboundAudit(entryInput, options) {
+  assertZeroForbiddenOutboundData(entryInput.payload, "$.audit.payload");
+  const validatedEntry = OutboundAuditEntrySchema.parse(entryInput);
+  const auditPath = path3.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
+  const maxBytes = options?.maxFileBytes ?? DEFAULT_AUDIT_MAX_FILE_BYTES;
+  ensureDirSync(path3.dirname(auditPath));
+  const line = `${JSON.stringify(validatedEntry)}
+`;
+  const lineBytes = Buffer.byteLength(line, "utf8");
+  withWindowsFsRetrySync(() => {
+    let currentSize = 0;
+    if (fs3.existsSync(auditPath)) {
+      currentSize = fs3.statSync(auditPath).size;
+    }
+    if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
+      const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
+      safeUnlinkSync(backupPath);
+      fs3.renameSync(auditPath, backupPath);
+    }
+    fs3.appendFileSync(auditPath, line, { encoding: "utf8", mode: 384 });
+  });
+  return validatedEntry;
+}
+function readRecentOutboundAuditEntries(options) {
+  const auditPath = path3.resolve(options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath());
+  const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
+  const limit = Math.max(1, Math.min(500, options?.limit ?? 50));
+  const lines = [];
+  for (const file of [backupPath, auditPath]) {
+    if (!fs3.existsSync(file)) {
+      continue;
+    }
+    const text = withWindowsFsRetrySync(() => fs3.readFileSync(file, "utf8"));
+    for (const ln of text.split(/\r?\n/)) {
+      const trimmed = ln.trim();
+      if (trimmed.length > 0) {
+        lines.push(trimmed);
+      }
+    }
+  }
+  const tail = lines.slice(-limit).reverse();
+  const entries = [];
+  for (const rawLine of tail) {
+    try {
+      entries.push(OutboundAuditEntrySchema.parse(JSON.parse(rawLine)));
+    } catch {
+    }
+  }
+  return entries;
+}
+async function auditedFetch(params) {
+  const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(params.url, { allowLocalhostHttp: params.allowLocalhostHttp });
+  if (params.headers) {
+    for (const [hk, hv] of Object.entries(params.headers)) {
+      assertZeroForbiddenOutboundData(hv, `$.headers.${hk}`);
+    }
+  }
+  let validatedPayload = null;
+  let serializedBody = null;
+  let byteLength = 0;
+  if (params.payload !== void 0) {
+    assertZeroForbiddenOutboundData(params.payload, "$.payload");
+    validatedPayload = params.schema ? params.schema.parse(params.payload) : params.payload;
+    serializedBody = JSON.stringify(validatedPayload);
+    byteLength = Buffer.byteLength(serializedBody, "utf8");
+    const maxBody = params.maxBodyBytes ?? DEFAULT_MAX_OUTBOUND_BODY_BYTES;
+    if (byteLength > maxBody) {
+      throw new RangeError(`Outbound payload size (${byteLength} bytes) exceeds hard cap (${maxBody} bytes)`);
+    }
+  }
+  const dryRun = Boolean(params.dryRun);
+  if (dryRun) {
+    const auditEntry = recordOutboundAudit({
+      timestampMs: Date.now(),
+      method: params.method,
+      url: sanitizedOriginAndPath,
+      endpointPath,
+      byteLength,
+      dryRun: true,
+      statusCode: null,
+      schemaValidated: true,
+      payload: validatedPayload
+    }, {
+      auditFilePath: params.auditFilePath,
+      maxFileBytes: params.maxAuditFileBytes
+    });
+    return {
+      dryRun: true,
+      serializedBody,
+      byteLength,
+      auditEntry,
+      response: null
+    };
+  }
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const controller = new AbortController();
+  const timeoutMs = params.timeoutMs ?? 8e3;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let statusCode = null;
+  try {
+    const headers = {
+      ...serializedBody !== null ? { "Content-Type": "application/json" } : {},
+      ...params.headers ?? {}
+    };
+    const response = await fetchFn(sanitizedOriginAndPath, {
+      method: params.method,
+      headers,
+      body: serializedBody ?? void 0,
+      redirect: "error",
+      // Iron rule: reject all 301/302 redirects (e.g. interactive HTML login hijacking)
+      signal: controller.signal
+    });
+    statusCode = response.status;
+    const auditEntry = recordOutboundAudit({
+      timestampMs: Date.now(),
+      method: params.method,
+      url: sanitizedOriginAndPath,
+      endpointPath,
+      byteLength,
+      dryRun: false,
+      statusCode,
+      schemaValidated: true,
+      payload: validatedPayload
+    }, {
+      auditFilePath: params.auditFilePath,
+      maxFileBytes: params.maxAuditFileBytes
+    });
+    return {
+      dryRun: false,
+      serializedBody,
+      byteLength,
+      auditEntry,
+      response
+    };
+  } catch (err) {
+    recordOutboundAudit({
+      timestampMs: Date.now(),
+      method: params.method,
+      url: sanitizedOriginAndPath,
+      endpointPath,
+      byteLength,
+      dryRun: false,
+      statusCode,
+      schemaValidated: true,
+      payload: validatedPayload
+    }, {
+      auditFilePath: params.auditFilePath,
+      maxFileBytes: params.maxAuditFileBytes
+    });
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// packages/core/dist/protobuf-lite.js
+var textDecoder2 = new TextDecoder("utf-8", { fatal: true });
+var textEncoder3 = new TextEncoder();
+function readProtoVarint(buf, offset) {
+  let result = 0n;
+  let shift = 0n;
+  for (let i = 0; i < 10; i++) {
+    const pos = offset + i;
+    if (pos >= buf.byteLength) {
+      return null;
+    }
+    const byte = buf[pos];
+    result |= BigInt(byte & 127) << shift;
+    if ((byte & 128) === 0) {
+      return { value: result, nextOffset: pos + 1 };
+    }
+    shift += 7n;
+  }
+  return null;
+}
+function scanProtoFields(buf, maxFields = 256) {
+  const fields = [];
+  let offset = 0;
+  while (offset < buf.byteLength && fields.length < maxFields) {
+    const keyRes = readProtoVarint(buf, offset);
+    if (!keyRes || keyRes.value === 0n) {
+      return null;
+    }
+    const tag = Number(keyRes.value >> 3n);
+    const wireType = Number(keyRes.value & 0x07n);
+    if (tag <= 0 || tag > 536870911) {
+      return null;
+    }
+    offset = keyRes.nextOffset;
+    if (wireType === 0) {
+      const valRes = readProtoVarint(buf, offset);
+      if (!valRes) {
+        return null;
+      }
+      fields.push({ tag, wireType, varintValue: valRes.value });
+      offset = valRes.nextOffset;
+    } else if (wireType === 1) {
+      if (offset + 8 > buf.byteLength) {
+        return null;
+      }
+      fields.push({
+        tag,
+        wireType,
+        bytesValue: buf.subarray(offset, offset + 8)
+      });
+      offset += 8;
+    } else if (wireType === 2) {
+      const lenRes = readProtoVarint(buf, offset);
+      if (!lenRes || lenRes.value < 0n) {
+        return null;
+      }
+      const byteLen = Number(lenRes.value);
+      offset = lenRes.nextOffset;
+      if (!Number.isSafeInteger(byteLen) || offset + byteLen > buf.byteLength) {
+        return null;
+      }
+      fields.push({
+        tag,
+        wireType,
+        bytesValue: buf.subarray(offset, offset + byteLen)
+      });
+      offset += byteLen;
+    } else if (wireType === 5) {
+      if (offset + 4 > buf.byteLength) {
+        return null;
+      }
+      fields.push({
+        tag,
+        wireType,
+        bytesValue: buf.subarray(offset, offset + 4)
+      });
+      offset += 4;
+    } else {
+      return null;
+    }
+  }
+  return fields;
+}
+function tryDecodeModelString(bytes) {
+  if (!bytes || bytes.byteLength < 2 || bytes.byteLength > 128) {
+    return null;
+  }
+  try {
+    const str = textDecoder2.decode(bytes).trim();
+    if (/^[A-Za-z0-9][A-Za-z0-9._:/-]{1,120}$/.test(str)) {
+      return str;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+function toSafeNonNegativeInt(val) {
+  if (val === void 0 || val < 0n || val > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return null;
+  }
+  return Number(val);
+}
+function decodeGenMetadataBlob(blob) {
+  const empty = {
+    modelName: null,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    thinkingTokens: null
+  };
+  if (!blob || blob.byteLength === 0) {
+    return empty;
+  }
+  const topFields = scanProtoFields(blob);
+  if (!topFields) {
+    return empty;
+  }
+  let tieredModel = null;
+  let baseModel = null;
+  let inputTokens = null;
+  let outputTokens = null;
+  let cacheReadTokens = null;
+  let thinkingTokens = null;
+  for (const tf of topFields) {
+    if (tf.tag === 1 && tf.bytesValue) {
+      const subFields = scanProtoFields(tf.bytesValue);
+      if (subFields) {
+        for (const sf of subFields) {
+          if (sf.tag === 21 && sf.bytesValue) {
+            tieredModel = tryDecodeModelString(sf.bytesValue) ?? tieredModel;
+          } else if (sf.tag === 19 && sf.bytesValue) {
+            baseModel = tryDecodeModelString(sf.bytesValue) ?? baseModel;
+          } else if (sf.tag === 1 && sf.varintValue !== void 0) {
+            inputTokens = toSafeNonNegativeInt(sf.varintValue) ?? inputTokens;
+          } else if (sf.tag === 2 && sf.varintValue !== void 0) {
+            outputTokens = toSafeNonNegativeInt(sf.varintValue) ?? outputTokens;
+          } else if (sf.tag === 5 && sf.varintValue !== void 0) {
+            thinkingTokens = toSafeNonNegativeInt(sf.varintValue) ?? thinkingTokens;
+          } else if (sf.tag === 6 && sf.varintValue !== void 0) {
+            cacheReadTokens = toSafeNonNegativeInt(sf.varintValue) ?? cacheReadTokens;
+          } else if (sf.wireType === 2 && sf.bytesValue) {
+            const usageSub = scanProtoFields(sf.bytesValue);
+            if (usageSub && usageSub.every((u) => u.wireType === 0)) {
+              for (const uf of usageSub) {
+                if (uf.tag === 1) {
+                  inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? inputTokens;
+                } else if (uf.tag === 2) {
+                  outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? outputTokens;
+                } else if (uf.tag === 4 || uf.tag === 5) {
+                  thinkingTokens = toSafeNonNegativeInt(uf.varintValue) ?? thinkingTokens;
+                } else if (uf.tag === 3 || uf.tag === 6) {
+                  cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? cacheReadTokens;
+                }
+              }
+            }
+          }
+        }
+      }
+    } else if (tf.tag === 5 && tf.varintValue !== void 0) {
+      thinkingTokens = toSafeNonNegativeInt(tf.varintValue) ?? thinkingTokens;
+    }
+  }
+  return {
+    modelName: tieredModel ?? baseModel,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    thinkingTokens
+  };
+}
+function decodeStepGenMetadataIndex(blob) {
+  const topFields = scanProtoFields(blob);
+  if (!topFields) {
+    return null;
+  }
+  for (const tf of topFields) {
+    if (tf.tag === 20 && tf.bytesValue) {
+      const sub = scanProtoFields(tf.bytesValue);
+      if (sub) {
+        for (const sf of sub) {
+          if (sf.tag === 3 && sf.varintValue !== void 0) {
+            return toSafeNonNegativeInt(sf.varintValue);
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+function decodeCompactionCheckpointTokens(blob) {
+  if (!blob || blob.byteLength === 0) {
+    return 0;
+  }
+  const topFields = scanProtoFields(blob);
+  if (!topFields) {
+    return 0;
+  }
+  let tokens = 0;
+  for (const tf of topFields) {
+    if (tf.tag === 9 && tf.varintValue !== void 0) {
+      tokens = Math.max(tokens, toSafeNonNegativeInt(tf.varintValue) ?? 0);
+    } else if (tf.tag === 28 && tf.bytesValue) {
+      const sub = scanProtoFields(tf.bytesValue);
+      if (sub) {
+        for (const sf of sub) {
+          if (sf.tag === 2 && sf.varintValue !== void 0) {
+            tokens = Math.max(tokens, toSafeNonNegativeInt(sf.varintValue) ?? 0);
+          }
+        }
+      }
+    }
+  }
+  return tokens;
+}
+
+// packages/core/dist/sqlite-calibrator.js
+import { randomUUID } from "node:crypto";
+import fs4 from "node:fs";
+import os2 from "node:os";
+import path4 from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
+var MAX_SINGLE_DB_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+var MAX_BATCH_SNAPSHOT_BYTES = 128 * 1024 * 1024;
+function getFileStatOrZero(filePath) {
+  try {
+    return fs4.statSync(filePath);
+  } catch {
+    return null;
+  }
+}
+function buildStatFingerprint(stat) {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+}
+function toImmutableSqliteUri(filePath) {
+  const fileUrl = pathToFileURL(path4.resolve(filePath)).href;
+  return `${fileUrl.replace(/^file:\/\/\//, "file:/")}?mode=ro&immutable=1`;
+}
+function copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, dbSize, budget, queryFn) {
+  const maxSingle = budget.maxSingleDbBytes ?? MAX_SINGLE_DB_SNAPSHOT_BYTES;
+  const maxBatch = budget.maxBatchBytes ?? MAX_BATCH_SNAPSHOT_BYTES;
+  const totalCopyBytes = dbSize + walSize;
+  if (totalCopyBytes > maxSingle) {
+    throw new RangeError(`Active WAL database exceeds single-DB snapshot cap (${totalCopyBytes} > ${maxSingle})`);
+  }
+  if (budget.bytesCopiedSoFar + totalCopyBytes > maxBatch) {
+    throw new RangeError(`Batch WAL snapshot budget exhausted (${budget.bytesCopiedSoFar + totalCopyBytes} > ${maxBatch})`);
+  }
+  const tempBase = budget.tempRootDir ?? os2.tmpdir();
+  ensureDirSync(tempBase);
+  const snapDir = path4.join(tempBase, `agy-fc-ro-${randomUUID()}`);
+  ensureDirSync(snapDir);
+  const snapDbPath = path4.join(snapDir, "snapshot.db");
+  const snapWalPath = path4.join(snapDir, "snapshot.db-wal");
+  let db = null;
+  try {
+    safeCopyFileSync(resolvedDbPath, snapDbPath);
+    if (walSize > 0 && fs4.existsSync(walPath)) {
+      safeCopyFileSync(walPath, snapWalPath);
+    }
+    budget.bytesCopiedSoFar += totalCopyBytes;
+    db = new DatabaseSync(snapDbPath, { open: true });
+    return queryFn(db);
+  } finally {
+    try {
+      db?.close();
+    } catch {
+    }
+    safeRemoveRecursiveSync(snapDir);
+  }
+}
+function openReadOnlyDatabase(dbPath, queryFn, batchBudget) {
+  const resolvedDbPath = path4.resolve(dbPath);
+  const statBefore = getFileStatOrZero(resolvedDbPath);
+  if (!statBefore || !statBefore.isFile()) {
+    throw new Error(`SQLite file not found: ${resolvedDbPath}`);
+  }
+  const journalPath = `${resolvedDbPath}-journal`;
+  const walPath = `${resolvedDbPath}-wal`;
+  const hasJournal = fs4.existsSync(journalPath);
+  const walStat = getFileStatOrZero(walPath);
+  const walSize = walStat ? walStat.size : 0;
+  const budget = batchBudget ?? { bytesCopiedSoFar: 0 };
+  if (!hasJournal && walSize === 0) {
+    const fpBefore = buildStatFingerprint(statBefore);
+    let roDb = null;
+    try {
+      roDb = new DatabaseSync(toImmutableSqliteUri(resolvedDbPath), {
+        open: true,
+        readOnly: true
+      });
+      const result = queryFn(roDb);
+      roDb.close();
+      roDb = null;
+      const statAfter = getFileStatOrZero(resolvedDbPath);
+      const walAfter = getFileStatOrZero(walPath);
+      if (statAfter && buildStatFingerprint(statAfter) === fpBefore && (!walAfter || walAfter.size === 0)) {
+        return result;
+      }
+    } catch {
+      try {
+        roDb?.close();
+      } catch {
+      }
+    }
+    const latestStat = getFileStatOrZero(resolvedDbPath) ?? statBefore;
+    const latestWal = getFileStatOrZero(walPath);
+    return copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, latestWal ? latestWal.size : 0, latestStat.size, budget, queryFn);
+  }
+  return copyHotDbSnapshotAndQuery(resolvedDbPath, walPath, walSize, statBefore.size, budget, queryFn);
+}
+function toUint8Array(val) {
+  if (val instanceof Uint8Array) {
+    return val;
+  }
+  if (Buffer.isBuffer(val)) {
+    return new Uint8Array(val);
+  }
+  return null;
+}
+function calibrateSessionFromSqlite(sessionDbPath, batchBudget) {
+  const emptyResult = {
+    calibrated: false,
+    stepThinkingTokens: /* @__PURE__ */ new Map(),
+    stepModels: /* @__PURE__ */ new Map(),
+    compactionTokensTotal: 0
+  };
+  if (!fs4.existsSync(sessionDbPath)) {
+    return emptyResult;
+  }
+  try {
+    return openReadOnlyDatabase(sessionDbPath, (db) => {
+      const tablesRows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+      const tableNames = new Set(tablesRows.map((r) => String(r.name ?? "")));
+      const genByIdx = /* @__PURE__ */ new Map();
+      if (tableNames.has("gen_metadata")) {
+        const genRows = db.prepare("SELECT idx, data FROM gen_metadata").all();
+        for (const row of genRows) {
+          if (typeof row.idx !== "number") {
+            continue;
+          }
+          const bytes = toUint8Array(row.data);
+          if (!bytes) {
+            continue;
+          }
+          const decoded = decodeGenMetadataBlob(bytes);
+          genByIdx.set(row.idx, {
+            modelName: decoded.modelName,
+            thinkingTokens: decoded.thinkingTokens
+          });
+        }
+      }
+      const stepThinkingTokens = /* @__PURE__ */ new Map();
+      const stepModels = /* @__PURE__ */ new Map();
+      let compactionTokensTotal = 0;
+      if (tableNames.has("steps")) {
+        const stepRows = db.prepare("SELECT idx, step_type, metadata FROM steps WHERE step_type IN (15, 23)").all();
+        for (const sRow of stepRows) {
+          const stepIdx = typeof sRow.idx === "number" ? sRow.idx : -1;
+          const metaBytes = toUint8Array(sRow.metadata);
+          if (sRow.step_type === 23 && metaBytes) {
+            compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+          } else if (sRow.step_type === 15 && stepIdx >= 0) {
+            const linkedGenIdx = metaBytes ? decodeStepGenMetadataIndex(metaBytes) ?? stepIdx : stepIdx;
+            const gen = genByIdx.get(linkedGenIdx) ?? genByIdx.get(stepIdx);
+            if (gen) {
+              if (typeof gen.thinkingTokens === "number" && gen.thinkingTokens > 0) {
+                stepThinkingTokens.set(stepIdx, gen.thinkingTokens);
+              }
+              if (gen.modelName) {
+                stepModels.set(stepIdx, gen.modelName);
+              }
+            }
+          }
+        }
+      }
+      for (const [gIdx, gen] of genByIdx.entries()) {
+        if (!stepThinkingTokens.has(gIdx) && typeof gen.thinkingTokens === "number" && gen.thinkingTokens > 0) {
+          stepThinkingTokens.set(gIdx, gen.thinkingTokens);
+        }
+        if (!stepModels.has(gIdx) && gen.modelName) {
+          stepModels.set(gIdx, gen.modelName);
+        }
+      }
+      return {
+        calibrated: true,
+        stepThinkingTokens,
+        stepModels,
+        compactionTokensTotal
+      };
+    }, batchBudget);
+  } catch {
+    return emptyResult;
+  }
+}
+function readConversationSummariesIndex(summariesDbPath, batchBudget) {
+  const parentMap = /* @__PURE__ */ new Map();
+  const rootMap = /* @__PURE__ */ new Map();
+  const notIdleSet = /* @__PURE__ */ new Set();
+  if (!fs4.existsSync(summariesDbPath)) {
+    return {
+      parentByConversationId: parentMap,
+      rootByConversationId: rootMap,
+      notFullyIdleConversationIds: notIdleSet
+    };
+  }
+  try {
+    openReadOnlyDatabase(summariesDbPath, (db) => {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => String(r.name ?? "")));
+      if (tables.has("conversation_parents")) {
+        const rows = db.prepare("SELECT conversation_id, parent_id FROM conversation_parents").all();
+        for (const r of rows) {
+          if (r.conversation_id && r.parent_id) {
+            parentMap.set(r.conversation_id, r.parent_id);
+          }
+        }
+      }
+      if (tables.has("conversation_summaries")) {
+        const cols = new Set(db.prepare("PRAGMA table_info(conversation_summaries)").all().map((c) => String(c.name ?? "")));
+        const hasParentCol = cols.has("parent_conversation_id");
+        const hasNotIdleCol = cols.has("not_fully_idle");
+        const selectCols = [
+          "conversation_id",
+          ...hasParentCol ? ["parent_conversation_id"] : [],
+          ...hasNotIdleCol ? ["not_fully_idle"] : []
+        ].join(", ");
+        const rows = db.prepare(`SELECT ${selectCols} FROM conversation_summaries`).all();
+        for (const r of rows) {
+          if (!r.conversation_id) {
+            continue;
+          }
+          if (r.parent_conversation_id && !parentMap.has(r.conversation_id)) {
+            parentMap.set(r.conversation_id, r.parent_conversation_id);
+          }
+          if (r.not_fully_idle) {
+            notIdleSet.add(r.conversation_id);
+          }
+        }
+      }
+    }, batchBudget);
+    for (const childId of parentMap.keys()) {
+      let curr = childId;
+      const visited = /* @__PURE__ */ new Set([curr]);
+      while (parentMap.has(curr)) {
+        const next = parentMap.get(curr);
+        if (visited.has(next)) {
+          break;
+        }
+        visited.add(next);
+        curr = next;
+      }
+      rootMap.set(childId, curr);
+    }
+  } catch {
+  }
+  return {
+    parentByConversationId: parentMap,
+    rootByConversationId: rootMap,
+    notFullyIdleConversationIds: notIdleSet
+  };
+}
+
+// packages/core/dist/ls-client.js
+import { spawn } from "node:child_process";
+import fs5 from "node:fs";
+import os3 from "node:os";
+import path5 from "node:path";
+function resolveAntigravityRootDir(opts) {
+  const home = opts?.userHomeDir ?? os3.homedir();
+  return path5.join(home, ".gemini", "antigravity");
+}
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+function normalizeLsBaseUrl(rawAddr) {
+  const trimmed = rawAddr.trim().replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `http://${trimmed}`;
+}
+async function checkHealthz(baseUrl, fetchFn, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(`${baseUrl}/healthz`, {
+      method: "GET",
+      signal: ctrl.signal
+    });
+    return res.status === 200;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function discoverLocalLanguageServer(opts) {
+  const env = opts?.env ?? process.env;
+  const fetchFn = opts?.fetchImpl ?? globalThis.fetch;
+  const healthTimeoutMs = opts?.healthTimeoutMs ?? 200;
+  if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
+    const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
+    if (await checkHealthz(baseUrl, fetchFn, healthTimeoutMs)) {
+      return {
+        baseUrl,
+        csrfToken: env.ANTIGRAVITY_CSRF_TOKEN.trim(),
+        lsVersion: env.ANTIGRAVITY_LS_VERSION?.trim() ?? null,
+        pid: null,
+        source: "env"
+      };
+    }
+  }
+  const daemonDir = path5.join(resolveAntigravityRootDir(opts), "daemon");
+  if (!fs5.existsSync(daemonDir)) {
+    return null;
+  }
+  let hubFiles = [];
+  try {
+    hubFiles = fs5.readdirSync(daemonDir).filter((name) => /^hub_\d+\.json$/i.test(name)).map((name) => {
+      const fullPath = path5.join(daemonDir, name);
+      const stat = fs5.statSync(fullPath);
+      return { fullPath, mtimeMs: stat.mtimeMs };
+    }).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch {
+    return null;
+  }
+  for (const hf of hubFiles) {
+    try {
+      const parsed = JSON.parse(fs5.readFileSync(hf.fullPath, "utf8"));
+      if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || typeof parsed.csrfToken !== "string" || !parsed.csrfToken) {
+        continue;
+      }
+      if (!isPidAlive(parsed.pid)) {
+        continue;
+      }
+      const baseUrl = `http://127.0.0.1:${parsed.httpPort}`;
+      if (await checkHealthz(baseUrl, fetchFn, healthTimeoutMs)) {
+        return {
+          baseUrl,
+          csrfToken: parsed.csrfToken,
+          lsVersion: typeof parsed.lsVersion === "string" ? parsed.lsVersion : null,
+          pid: parsed.pid,
+          source: "daemon_hub"
+        };
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+function resolveAgyCliExecutable(opts) {
+  const env = opts?.env ?? process.env;
+  const home = opts?.userHomeDir ?? os3.homedir();
+  const localAppData = opts?.localAppDataDir ?? env.LOCALAPPDATA ?? path5.join(home, "AppData", "Local");
+  const binName = process.platform === "win32" ? "agy.exe" : "agy";
+  const candidates = [];
+  if (env.PATH) {
+    for (const dir of env.PATH.split(path5.delimiter)) {
+      const trimmed = dir.trim();
+      if (trimmed) {
+        candidates.push(path5.join(trimmed, binName));
+      }
+    }
+  }
+  candidates.push(path5.join(localAppData, "agy", "bin", binName));
+  candidates.push(path5.join(home, ".gemini", "antigravity-cli", binName));
+  for (const cand of candidates) {
+    try {
+      if (fs5.existsSync(cand) && fs5.statSync(cand).isFile()) {
+        return cand;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+var AGY_CLI_MAX_OUTPUT_BYTES = 256 * 1024;
+async function probeQuotaViaAgyCli(opts) {
+  const exe = opts?.cliExecutableOverride ?? resolveAgyCliExecutable(opts);
+  if (!exe) {
+    return null;
+  }
+  const sanitizedEnv = { ...opts?.env ?? process.env };
+  delete sanitizedEnv.GEMINI_API_KEY;
+  delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
+  return new Promise((resolve) => {
+    const child = spawn(exe, ["usage", "--json"], {
+      shell: false,
+      windowsHide: true,
+      env: sanitizedEnv,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+    const finish = (val) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      }
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+      }
+      finish(null);
+    }, opts?.timeoutMs ?? 12e3);
+    child.stdout?.on("data", (chunk) => {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > AGY_CLI_MAX_OUTPUT_BYTES) {
+        try {
+          child.kill();
+        } catch {
+        }
+        finish(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      if (code !== 0 || settled) {
+        finish(null);
+        return;
+      }
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const parsed = JSON.parse(text);
+        finish(normalizeOfficialQuotaBuckets(parsed));
+      } catch {
+        finish(null);
+      }
+    });
+  });
+}
+async function callConnectJsonRpc(params) {
+  const fetchFn = params.fetchImpl ?? globalThis.fetch;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), params.timeoutMs ?? 500);
+  try {
+    const res = await fetchFn(`${params.conn.baseUrl}${params.servicePath}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        [params.csrfHeaderName]: params.conn.csrfToken
+      },
+      body: JSON.stringify(params.body ?? {}),
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      throw new Error(`Connect RPC ${params.servicePath} returned HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function retrieveUserQuotaSummary(conn, opts) {
+  const raw = await callConnectJsonRpc({
+    conn,
+    servicePath: "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+    csrfHeaderName: "x-codeium-csrf-token",
+    fetchImpl: opts?.fetchImpl,
+    timeoutMs: opts?.rpcTimeoutMs ?? 500
+  });
+  return normalizeOfficialQuotaBuckets(raw, opts?.nowMs);
+}
+async function readAppStorageAccountFingerprint(opts) {
+  const env = opts?.env ?? process.env;
+  const home = opts?.userHomeDir ?? os3.homedir();
+  const appData = opts?.appDataDir ?? env.APPDATA ?? path5.join(home, "AppData", "Roaming");
+  const storagePath = path5.join(appData, "Antigravity", "app_storage.json");
+  if (!fs5.existsSync(storagePath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(fs5.readFileSync(storagePath, "utf8"));
+    const rawUser = (typeof parsed["agy.onboarding.lastLoginUsername"] === "string" ? parsed["agy.onboarding.lastLoginUsername"] : null) ?? (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string" ? parsed["jetski.onboarding.lastLoginUsername"] : null);
+    if (!rawUser || !rawUser.includes("@")) {
+      return null;
+    }
+    const buf = Buffer.from(`agy-fc-local-fp-v1:${rawUser.trim().toLowerCase()}`, "utf8");
+    try {
+      return await sha256Hex(new Uint8Array(buf));
+    } finally {
+      zeroizeBytes(buf);
+    }
+  } catch {
+    return null;
+  }
+}
+async function getUserStatusAndBlindIdentity(conn, params) {
+  const raw = await callConnectJsonRpc({
+    conn,
+    servicePath: "/exa.language_server_pb.LanguageServerService/GetUserStatus",
+    csrfHeaderName: "x-codeium-csrf-token",
+    fetchImpl: params?.lsOptions?.fetchImpl,
+    timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 500
+  });
+  const us = raw.userStatus;
+  const credits = {
+    userTierId: us?.userTier?.id ?? null,
+    userTierName: us?.userTier?.name ?? null,
+    availablePromptCredits: typeof us?.planStatus?.availablePromptCredits === "number" ? us.planStatus.availablePromptCredits : null,
+    availableFlowCredits: typeof us?.planStatus?.availableFlowCredits === "number" ? us.planStatus.availableFlowCredits : null,
+    monthlyPromptCredits: typeof us?.planStatus?.planInfo?.monthlyPromptCredits === "number" ? us.planStatus.planInfo.monthlyPromptCredits : null,
+    monthlyFlowCredits: typeof us?.planStatus?.planInfo?.monthlyFlowCredits === "number" ? us.planStatus.planInfo.monthlyFlowCredits : null
+  };
+  const modelCount = Array.isArray(us?.cascadeModelConfigData?.clientModelConfigs) ? us.cascadeModelConfigData.clientModelConfigs.length : 0;
+  const storageConfirmedFingerprint = await readAppStorageAccountFingerprint(params?.lsOptions);
+  if (!us?.email || typeof us.email !== "string" || !us.email.includes("@")) {
+    return {
+      signedIn: false,
+      accountBlindId: null,
+      localIdentityFingerprint: null,
+      storageConfirmedFingerprint,
+      isPreRegisteredPersonalBypass: false,
+      credits,
+      modelCount
+    };
+  }
+  const fpBuf = Buffer.from(`agy-fc-local-fp-v1:${us.email.trim().toLowerCase()}`, "utf8");
+  let localIdentityFingerprint;
+  try {
+    localIdentityFingerprint = await sha256Hex(new Uint8Array(fpBuf));
+  } finally {
+    zeroizeBytes(fpBuf);
+  }
+  const accountBlindId = params?.kBlind ? await computeAccountBlindId(params.kBlind, us.email) : localIdentityFingerprint;
+  const personalSet = new Set((params?.personalAccountBlindIds ?? []).map((id) => id.toLowerCase()));
+  const isPreRegisteredPersonalBypass = personalSet.has(accountBlindId.toLowerCase()) || personalSet.has(localIdentityFingerprint.toLowerCase());
+  return {
+    signedIn: true,
+    accountBlindId,
+    localIdentityFingerprint,
+    storageConfirmedFingerprint: storageConfirmedFingerprint ?? localIdentityFingerprint,
+    isPreRegisteredPersonalBypass,
+    credits,
+    modelCount
+  };
+}
+function scanSwarmMembersJsonFiles(brainDir, parentMap) {
+  const discoveredChildIds = /* @__PURE__ */ new Set();
+  if (!fs5.existsSync(brainDir)) {
+    return discoveredChildIds;
+  }
+  try {
+    const entries = fs5.readdirSync(brainDir, { withFileTypes: true });
+    for (const ent of entries) {
+      if (!ent.isDirectory()) {
+        continue;
+      }
+      const rootConvId = ent.name;
+      const membersPath = path5.join(brainDir, rootConvId, ".system_generated", "swarm", "members.json");
+      if (!fs5.existsSync(membersPath)) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(fs5.readFileSync(membersPath, "utf8"));
+        const list = Array.isArray(parsed) ? parsed : parsed.members ?? [];
+        for (const m of list) {
+          const childId = m.conversationId ?? m.sessionId ?? m.id;
+          if (childId && childId !== rootConvId) {
+            parentMap.set(childId, rootConvId);
+            discoveredChildIds.add(childId);
+          }
+        }
+      } catch {
+      }
+    }
+  } catch {
+  }
+  return discoveredChildIds;
+}
+async function inspectActiveConversationsAndSwarmTree(params) {
+  const agyRoot = resolveAntigravityRootDir(params?.lsOptions);
+  const brainDir = path5.join(agyRoot, "brain");
+  const presenceDir = path5.join(agyRoot, "presence");
+  const summariesDbPath = path5.join(agyRoot, "conversation_summaries.db");
+  const summariesSnap = readConversationSummariesIndex(summariesDbPath);
+  const parentMap = new Map(summariesSnap.parentByConversationId);
+  const swarmChildIds = scanSwarmMembersJsonFiles(brainDir, parentMap);
+  const activeTopIds = /* @__PURE__ */ new Set();
+  const activeChildIds = /* @__PURE__ */ new Set();
+  const checkedIds = /* @__PURE__ */ new Set();
+  const isRunningState = (runState) => runState === "RUN_STATE_RUNNING" || runState === "RUN_STATE_CANCELLING";
+  if (params?.conn) {
+    try {
+      const topRes = await callConnectJsonRpc({
+        conn: params.conn,
+        servicePath: "/product.v1.ConversationService/ListConversations",
+        csrfHeaderName: "x-antigravity-csrf-token",
+        body: {},
+        fetchImpl: params.lsOptions?.fetchImpl,
+        timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 500
+      });
+      const potentialParents = /* @__PURE__ */ new Set();
+      for (const c of topRes.conversations ?? []) {
+        const cid = c.conversationId ?? c.id;
+        if (!cid) {
+          continue;
+        }
+        checkedIds.add(cid);
+        if (c.metadata?.parentConversationId) {
+          parentMap.set(cid, c.metadata.parentConversationId);
+        }
+        if (isRunningState(c.state?.runState)) {
+          if (c.metadata?.parentConversationId) {
+            activeChildIds.add(cid);
+          } else {
+            activeTopIds.add(cid);
+            potentialParents.add(cid);
+          }
+        }
+      }
+      for (const [, pId] of parentMap.entries()) {
+        potentialParents.add(pId);
+      }
+      const parentsToQuery = [...potentialParents].slice(0, 16);
+      for (const parentConversationId of parentsToQuery) {
+        try {
+          const childRes = await callConnectJsonRpc({
+            conn: params.conn,
+            servicePath: "/product.v1.ConversationService/ListConversations",
+            csrfHeaderName: "x-antigravity-csrf-token",
+            body: { parentConversationId },
+            fetchImpl: params.lsOptions?.fetchImpl,
+            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400
+          });
+          for (const child of childRes.conversations ?? []) {
+            const childId = child.conversationId ?? child.id;
+            if (!childId) {
+              continue;
+            }
+            checkedIds.add(childId);
+            parentMap.set(childId, child.metadata?.parentConversationId ?? parentConversationId);
+            if (isRunningState(child.state?.runState)) {
+              activeChildIds.add(childId);
+            }
+          }
+        } catch {
+        }
+      }
+      const uncheckedCandidates = [
+        ...swarmChildIds,
+        ...summariesSnap.notFullyIdleConversationIds
+      ].filter((id) => !checkedIds.has(id)).slice(0, 16);
+      for (const candidateId of uncheckedCandidates) {
+        try {
+          const single = await callConnectJsonRpc({
+            conn: params.conn,
+            servicePath: "/product.v1.ConversationService/GetConversation",
+            csrfHeaderName: "x-antigravity-csrf-token",
+            body: { conversationId: candidateId },
+            fetchImpl: params.lsOptions?.fetchImpl,
+            timeoutMs: params.lsOptions?.rpcTimeoutMs ?? 400
+          });
+          const conv = single.conversation;
+          if (conv && isRunningState(conv.state?.runState)) {
+            if (parentMap.has(candidateId) || conv.metadata?.parentConversationId) {
+              activeChildIds.add(candidateId);
+            } else {
+              activeTopIds.add(candidateId);
+            }
+          }
+        } catch {
+        }
+      }
+    } catch {
+    }
+  }
+  for (const notIdleId of summariesSnap.notFullyIdleConversationIds) {
+    if (!checkedIds.has(notIdleId)) {
+      if (parentMap.has(notIdleId)) {
+        activeChildIds.add(notIdleId);
+      } else {
+        activeTopIds.add(notIdleId);
+      }
+    }
+  }
+  const activePresenceLockFiles = [];
+  if (fs5.existsSync(presenceDir)) {
+    try {
+      for (const name of fs5.readdirSync(presenceDir)) {
+        if (name.toLowerCase().endsWith(".lock")) {
+          activePresenceLockFiles.push(name);
+        }
+      }
+    } catch {
+    }
+  }
+  const rootMap = /* @__PURE__ */ new Map();
+  for (const childId of parentMap.keys()) {
+    let curr = childId;
+    const seen = /* @__PURE__ */ new Set([curr]);
+    while (parentMap.has(curr)) {
+      const p = parentMap.get(curr);
+      if (seen.has(p)) {
+        break;
+      }
+      seen.add(p);
+      curr = p;
+    }
+    rootMap.set(childId, curr);
+  }
+  return {
+    activeTopConversationIds: [...activeTopIds],
+    activeChildConversationIds: [...activeChildIds],
+    activePresenceLockFiles,
+    rootByConversationId: rootMap
+  };
+}
+
+// packages/core/dist/transcript-scanner.js
+import { createHash } from "node:crypto";
+import fs6 from "node:fs";
+import path6 from "node:path";
+import { DatabaseSync as DatabaseSync2 } from "node:sqlite";
+var LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1e3;
+var HEAD_HASH_BYTES = 4096;
+function fastSha256Hex(input) {
+  return createHash("sha256").update(input).digest("hex");
+}
+function canonicalPathHash(filePath) {
+  const norm = path6.resolve(filePath).replace(/\\/g, "/").toLowerCase();
+  return fastSha256Hex(norm);
+}
+function inferSessionIdFromTranscriptPath(transcriptPath) {
+  const normalized = transcriptPath.replace(/\\/g, "/");
+  const brainMatch = normalized.match(/\/brain\/([^/]+)\//i);
+  if (brainMatch?.[1]) {
+    return brainMatch[1];
+  }
+  return path6.basename(path6.dirname(transcriptPath));
+}
+function extractModelSelectionFromUserInput(row) {
+  if (typeof row.model === "string" && row.model.trim().length > 0) {
+    const m = row.model.trim();
+    if (m.toLowerCase() !== "auto" && m.toLowerCase() !== "unknown") {
+      return m;
+    }
+  }
+  const textCandidates = [row.content, row.text, row.system_note];
+  for (const cand of textCandidates) {
+    if (typeof cand !== "string" || !cand.includes("Model Selection")) {
+      continue;
+    }
+    const match = cand.match(/Model Selection[^\r\n]*?(?:\bto\s+|:\s*)["'`]?([A-Za-z0-9][A-Za-z0-9._:/-]{1,96})["'`]?/i);
+    if (match?.[1]) {
+      return match[1].replace(/[.,;]+$/, "");
+    }
+  }
+  return null;
+}
+function toNonNegInt(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+    return Math.trunc(v);
+  }
+  return 0;
+}
+function parseTimestampMs(raw, fallbackMs) {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw < 1e10 ? Math.trunc(raw * 1e3) : Math.trunc(raw);
+  }
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return fallbackMs;
+}
+var LocalStateDatabase = class {
+  dbPath;
+  db;
+  constructor(pluginDataDir) {
+    ensureDirSync(pluginDataDir);
+    this.dbPath = path6.join(pluginDataDir, "local-state.db");
+    this.db = new DatabaseSync2(this.dbPath, { open: true });
+    this.initSchema();
+  }
+  initSchema() {
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 2500;
+
+      CREATE TABLE IF NOT EXISTS scanner_checkpoints (
+        path_hash                TEXT PRIMARY KEY,
+        transcript_path          TEXT NOT NULL,
+        session_id               TEXT NOT NULL,
+        root_session_id          TEXT,
+        file_len                 INTEGER NOT NULL DEFAULT 0,
+        mtime_ms                 INTEGER NOT NULL DEFAULT 0,
+        head_sha256              TEXT NOT NULL DEFAULT '',
+        safe_newline_offset      INTEGER NOT NULL DEFAULT 0,
+        current_inherited_model  TEXT NOT NULL DEFAULT 'unknown',
+        step_digests_json        TEXT NOT NULL DEFAULT '{}'
+      );
+
+      CREATE TABLE IF NOT EXISTS account_timeline (
+        id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_blind_id         TEXT NOT NULL,
+        since_ms                 INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_account_timeline_since
+        ON account_timeline (since_ms DESC, id DESC);
+
+      CREATE TABLE IF NOT EXISTS outbound_events_queue (
+        event_id                 TEXT PRIMARY KEY,
+        account_blind_id         TEXT NOT NULL,
+        bucket_id                TEXT NOT NULL,
+        occurred_minute_ms       INTEGER NOT NULL,
+        payload_json             TEXT NOT NULL,
+        payload_hash             TEXT NOT NULL,
+        synced_hash              TEXT,
+        retry_count              INTEGER NOT NULL DEFAULT 0,
+        next_retry_at_ms         INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_outbound_pending
+        ON outbound_events_queue (next_retry_at_ms ASC);
+
+      CREATE TABLE IF NOT EXISTS local_hourly_rollups (
+        hour_key_ms              INTEGER NOT NULL,
+        account_blind_id         TEXT NOT NULL,
+        root_session_key         TEXT NOT NULL,
+        bucket_id                TEXT NOT NULL,
+        model_normalized         TEXT NOT NULL,
+        steps_count              INTEGER NOT NULL DEFAULT 0,
+        input_tokens             INTEGER NOT NULL DEFAULT 0,
+        output_tokens            INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens        INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens       INTEGER NOT NULL DEFAULT 0,
+        thinking_tokens          INTEGER NOT NULL DEFAULT 0,
+        compaction_tokens        INTEGER NOT NULL DEFAULT 0,
+        total_tokens             INTEGER NOT NULL DEFAULT 0,
+        cost_micro_usd           INTEGER NOT NULL DEFAULT 0,
+        provisional_count        INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized)
+      );
+    `);
+  }
+  close() {
+    this.db.close();
+  }
+  /**
+   * Appends a new `(account_blind_id | 'local_bypass', since_ms)` transition to `account_timeline`
+   * only when the active account actually changed.
+   */
+  recordAccountTimelineTransition(accountBlindIdOrBypass, sinceMs = Date.now()) {
+    const latest = this.db.prepare("SELECT account_blind_id, since_ms FROM account_timeline ORDER BY since_ms DESC, id DESC LIMIT 1").get();
+    if (latest?.account_blind_id === accountBlindIdOrBypass) {
+      return;
+    }
+    this.db.prepare("INSERT INTO account_timeline (account_blind_id, since_ms) VALUES (?, ?)").run(accountBlindIdOrBypass, Math.trunc(sinceMs));
+  }
+  resolveAccountAtTimestamp(occurredAtMs, fallbackAccountOrBypass) {
+    const row = this.db.prepare("SELECT account_blind_id FROM account_timeline WHERE since_ms <= ? ORDER BY since_ms DESC, id DESC LIMIT 1").get(Math.trunc(occurredAtMs));
+    return row?.account_blind_id ?? fallbackAccountOrBypass;
+  }
+  preloadCheckpointFastIndex() {
+    const rows = this.db.prepare("SELECT path_hash, file_len, mtime_ms, safe_newline_offset FROM scanner_checkpoints").all();
+    const map = /* @__PURE__ */ new Map();
+    for (const r of rows) {
+      map.set(r.path_hash, {
+        fileLen: r.file_len,
+        mtimeMs: r.mtime_ms,
+        safeNewlineOffset: r.safe_newline_offset
+      });
+    }
+    return map;
+  }
+  dequeuePendingOutboundEvents(params) {
+    const nowMs = Math.trunc(params?.nowMs ?? Date.now());
+    const limit = Math.max(1, Math.min(100, params?.limit ?? 100));
+    const rows = params?.accountBlindId ? this.db.prepare(`SELECT event_id, account_blind_id, bucket_id, occurred_minute_ms, payload_json, payload_hash, retry_count
+             FROM outbound_events_queue
+             WHERE account_blind_id = ?
+               AND (synced_hash IS NULL OR synced_hash != payload_hash)
+               AND next_retry_at_ms <= ?
+             ORDER BY occurred_minute_ms ASC
+             LIMIT ?`).all(params.accountBlindId, nowMs, limit) : this.db.prepare(`SELECT event_id, account_blind_id, bucket_id, occurred_minute_ms, payload_json, payload_hash, retry_count
+             FROM outbound_events_queue
+             WHERE (synced_hash IS NULL OR synced_hash != payload_hash)
+               AND next_retry_at_ms <= ?
+             ORDER BY occurred_minute_ms ASC
+             LIMIT ?`).all(nowMs, limit);
+    const out = [];
+    for (const r of rows) {
+      const parsed = OutboundUsageEventSchema.parse(JSON.parse(r.payload_json));
+      out.push({
+        eventId: r.event_id,
+        accountBlindId: r.account_blind_id,
+        bucketId: r.bucket_id,
+        occurredMinuteMs: r.occurred_minute_ms,
+        event: parsed,
+        payloadHash: r.payload_hash,
+        retryCount: r.retry_count
+      });
+    }
+    return out;
+  }
+  markBatchSynced(sentBatch) {
+    const stmt = this.db.prepare(`UPDATE outbound_events_queue
+       SET synced_hash = ?, retry_count = 0, next_retry_at_ms = 0
+       WHERE event_id = ? AND payload_hash = ?`);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const item of sentBatch) {
+        stmt.run(item.payloadHash, item.eventId, item.payloadHash);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  /**
+   * Exponential backoff (`30s -> 60s -> 120s -> ... -> 1800s max`, `audit/01` §1.2) on transient sync errors.
+   */
+  markBatchRetryBackoff(sentBatch, nowMs = Date.now()) {
+    const stmt = this.db.prepare(`UPDATE outbound_events_queue
+       SET retry_count = ?, next_retry_at_ms = ?
+       WHERE event_id = ?`);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const item of sentBatch) {
+        const nextCount = item.retryCount + 1;
+        const delaySec = Math.min(1800, 30 * Math.pow(2, item.retryCount));
+        stmt.run(nextCount, Math.trunc(nowMs + delaySec * 1e3), item.eventId);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  purgeAccountOutboundQueue(accountBlindId) {
+    this.db.prepare("DELETE FROM outbound_events_queue WHERE account_blind_id = ?").run(accountBlindId);
+  }
+  pruneOldLocalRollups(nowMs = Date.now()) {
+    const cutoff = Math.trunc(nowMs - LOCAL_ROLLUP_RETENTION_MS);
+    this.db.prepare("DELETE FROM local_hourly_rollups WHERE hour_key_ms < ?").run(cutoff);
+  }
+  queryLocalTotalSummary(accountBlindId) {
+    const row = accountBlindId ? this.db.prepare(`SELECT
+               COALESCE(SUM(steps_count), 0) AS stepsCount,
+               COALESCE(SUM(total_tokens), 0) AS totalTokens,
+               COALESCE(SUM(cost_micro_usd), 0) AS costMicroUsd,
+               COALESCE(SUM(input_tokens), 0) AS inputTokens,
+               COALESCE(SUM(output_tokens), 0) AS outputTokens,
+               COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+               COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
+               COALESCE(SUM(thinking_tokens), 0) AS thinkingTokens
+             FROM local_hourly_rollups
+             WHERE account_blind_id = ?`).get(accountBlindId) : this.db.prepare(`SELECT
+               COALESCE(SUM(steps_count), 0) AS stepsCount,
+               COALESCE(SUM(total_tokens), 0) AS totalTokens,
+               COALESCE(SUM(cost_micro_usd), 0) AS costMicroUsd,
+               COALESCE(SUM(input_tokens), 0) AS inputTokens,
+               COALESCE(SUM(output_tokens), 0) AS outputTokens,
+               COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+               COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens,
+               COALESCE(SUM(thinking_tokens), 0) AS thinkingTokens
+             FROM local_hourly_rollups`).get();
+    return {
+      stepsCount: Number(row.stepsCount ?? 0),
+      totalTokens: Number(row.totalTokens ?? 0),
+      costMicroUsd: Number(row.costMicroUsd ?? 0),
+      inputTokens: Number(row.inputTokens ?? 0),
+      outputTokens: Number(row.outputTokens ?? 0),
+      cacheReadTokens: Number(row.cacheReadTokens ?? 0),
+      cacheWriteTokens: Number(row.cacheWriteTokens ?? 0),
+      thinkingTokens: Number(row.thinkingTokens ?? 0)
+    };
+  }
+  querySwarmTreeRollups(limit = 20) {
+    const rows = this.db.prepare(`SELECT
+           root_session_key AS rootSessionKey,
+           SUM(steps_count) AS stepsCount,
+           SUM(total_tokens) AS totalTokens,
+           SUM(cost_micro_usd) AS costMicroUsd,
+           SUM(thinking_tokens) AS thinkingTokens,
+           SUM(compaction_tokens) AS compactionTokens
+         FROM local_hourly_rollups
+         GROUP BY root_session_key
+         ORDER BY MAX(hour_key_ms) DESC
+         LIMIT ?`).all(limit);
+    return rows.map((r) => ({
+      rootSessionKey: String(r.rootSessionKey ?? ""),
+      stepsCount: Number(r.stepsCount ?? 0),
+      totalTokens: Number(r.totalTokens ?? 0),
+      costMicroUsd: Number(r.costMicroUsd ?? 0),
+      thinkingTokens: Number(r.thinkingTokens ?? 0),
+      compactionTokens: Number(r.compactionTokens ?? 0)
+    }));
+  }
+};
+async function scanTranscriptIncremental(params) {
+  const resolvedPath = path6.resolve(params.transcriptPath);
+  if (!fs6.existsSync(resolvedPath)) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: 0,
+      inheritedModel: "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens: 0,
+      activeCacheHitRatio: 1
+    };
+  }
+  const stat = fs6.statSync(resolvedPath);
+  const fileLen = stat.size;
+  const mtimeMs = Math.trunc(stat.mtimeMs);
+  const pHash = canonicalPathHash(resolvedPath);
+  const fastCp = params.fastCheckpointIndex?.get(pHash);
+  if (fastCp && fastCp.fileLen === fileLen && fastCp.safeNewlineOffset === fileLen && fastCp.mtimeMs === mtimeMs) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: fastCp.safeNewlineOffset,
+      inheritedModel: "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens: 0,
+      activeCacheHitRatio: 1
+    };
+  }
+  const existingCp = params.stateDb.db.prepare(`SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
+       FROM scanner_checkpoints WHERE path_hash = ?`).get(pHash);
+  if (existingCp && existingCp.file_len === fileLen && existingCp.safe_newline_offset === fileLen && existingCp.mtime_ms === mtimeMs) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: existingCp.safe_newline_offset,
+      inheritedModel: existingCp.current_inherited_model,
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens: 0,
+      activeCacheHitRatio: 1
+    };
+  }
+  const sessionId = params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
+  const rootSessionId = params.rootSessionId ?? params.rootByConversationId?.get(sessionId) ?? sessionId;
+  const oldStepDigests = existingCp ? JSON.parse(existingCp.step_digests_json) : {};
+  const fd = fs6.openSync(resolvedPath, "r");
+  let headSha256 = "";
+  let fullRescanned = false;
+  let readStartOffset = 0;
+  let inheritedModel = "unknown";
+  let tailBuffer;
+  try {
+    const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
+    const headBuf = Buffer.allocUnsafe(headLen);
+    if (headLen > 0) {
+      fs6.readSync(fd, headBuf, 0, headLen, 0);
+      headSha256 = fastSha256Hex(headBuf);
+    }
+    const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
+    const prevHeadLen = Math.min(HEAD_HASH_BYTES, prevSafeOffset);
+    const truncatedOrRewritten = existingCp !== void 0 && (fileLen < prevSafeOffset || prevHeadLen >= HEAD_HASH_BYTES && headSha256 !== existingCp.head_sha256 || prevSafeOffset > 0 && prevSafeOffset < HEAD_HASH_BYTES && fileLen >= prevSafeOffset && existingCp.head_sha256 !== "" && prevSafeOffset === existingCp.file_len && !headBuf.subarray(0, prevSafeOffset).equals(Buffer.from(headBuf.subarray(0, prevSafeOffset))));
+    const sub4kRewrite = existingCp !== void 0 && prevSafeOffset > 0 && prevSafeOffset === existingCp.file_len && fileLen === existingCp.file_len && headSha256 !== existingCp.head_sha256;
+    if (truncatedOrRewritten || sub4kRewrite) {
+      fullRescanned = true;
+      readStartOffset = 0;
+      inheritedModel = "unknown";
+    } else if (existingCp) {
+      readStartOffset = prevSafeOffset;
+      inheritedModel = existingCp.current_inherited_model || "unknown";
+    }
+    const bytesToRead = Math.max(0, fileLen - readStartOffset);
+    tailBuffer = Buffer.allocUnsafe(bytesToRead);
+    let totalRead = 0;
+    while (totalRead < bytesToRead) {
+      const n = fs6.readSync(fd, tailBuffer, totalRead, bytesToRead - totalRead, readStartOffset + totalRead);
+      if (n <= 0) {
+        break;
+      }
+      totalRead += n;
+    }
+    if (totalRead < bytesToRead) {
+      tailBuffer = tailBuffer.subarray(0, totalRead);
+    }
+  } finally {
+    fs6.closeSync(fd);
+  }
+  const parsedStepsInBatch = /* @__PURE__ */ new Map();
+  let safeOffsetInBuf = 0;
+  let lineStart = 0;
+  const nowMs = params.nowMs ?? Date.now();
+  for (let i = 0; i < tailBuffer.length; i++) {
+    if (tailBuffer[i] !== 10) {
+      continue;
+    }
+    const lineSlice = tailBuffer.subarray(lineStart, i);
+    const lineText = lineSlice.toString("utf8").trim();
+    lineStart = i + 1;
+    if (lineText.length === 0) {
+      safeOffsetInBuf = i + 1;
+      continue;
+    }
+    let parsedRow;
+    try {
+      const val = JSON.parse(lineText);
+      if (!val || typeof val !== "object" || Array.isArray(val)) {
+        safeOffsetInBuf = i + 1;
+        continue;
+      }
+      parsedRow = val;
+    } catch {
+      safeOffsetInBuf = i + 1;
+      continue;
+    }
+    safeOffsetInBuf = i + 1;
+    const rowType = typeof parsedRow.type === "string" ? parsedRow.type : "";
+    if (rowType === "USER_INPUT") {
+      const switchedModel = extractModelSelectionFromUserInput(parsedRow);
+      if (switchedModel) {
+        inheritedModel = switchedModel;
+      }
+      continue;
+    }
+    if (rowType === "PLANNER_RESPONSE") {
+      if (typeof parsedRow.status === "string" && parsedRow.status.toUpperCase() !== "DONE") {
+        continue;
+      }
+      const rawStepIdx = parsedRow.step_index ?? parsedRow.stepIndex;
+      if (typeof rawStepIdx !== "number" || !Number.isInteger(rawStepIdx) || rawStepIdx < 0) {
+        continue;
+      }
+      const usageNode = parsedRow.usage && typeof parsedRow.usage === "object" ? parsedRow.usage : null;
+      const inputTokens = toNonNegInt(parsedRow.input_tokens ?? parsedRow.inputTokens ?? usageNode?.input_tokens ?? usageNode?.inputTokens);
+      const outputTokens = toNonNegInt(parsedRow.output_tokens ?? parsedRow.outputTokens ?? usageNode?.output_tokens ?? usageNode?.outputTokens);
+      const cacheReadTokens = toNonNegInt(parsedRow.cache_read_tokens ?? parsedRow.cacheReadTokens ?? usageNode?.cache_read_tokens ?? usageNode?.cacheReadTokens);
+      const cacheWriteTokens = toNonNegInt(parsedRow.cache_write_tokens ?? parsedRow.cacheWriteTokens ?? usageNode?.cache_write_tokens ?? usageNode?.cacheWriteTokens);
+      const explicitModel = typeof parsedRow.model === "string" && parsedRow.model.trim().length > 0 && parsedRow.model.trim().toLowerCase() !== "auto" && parsedRow.model.trim().toLowerCase() !== "unknown" ? parsedRow.model.trim() : null;
+      const createdAtMs = parseTimestampMs(parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp, mtimeMs || nowMs);
+      parsedStepsInBatch.set(rawStepIdx, {
+        stepIndex: rawStepIdx,
+        explicitModel,
+        inheritedModelAtStep: inheritedModel,
+        createdAtMs,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens
+      });
+    }
+  }
+  const newSafeNewlineOffset = readStartOffset + safeOffsetInBuf;
+  let checkpointHeadSha256 = headSha256;
+  if (newSafeNewlineOffset < HEAD_HASH_BYTES) {
+    const fdHead = fs6.openSync(resolvedPath, "r");
+    try {
+      const hLen = Math.min(HEAD_HASH_BYTES, newSafeNewlineOffset);
+      const hBuf = Buffer.allocUnsafe(hLen);
+      if (hLen > 0) {
+        fs6.readSync(fdHead, hBuf, 0, hLen, 0);
+        checkpointHeadSha256 = fastSha256Hex(hBuf);
+      } else {
+        checkpointHeadSha256 = "";
+      }
+    } finally {
+      fs6.closeSync(fdHead);
+    }
+  }
+  const sqliteCal = (parsedStepsInBatch.size > 0 || fullRescanned) && params.sessionSqliteDbPath ? calibrateSessionFromSqlite(params.sessionSqliteDbPath, params.sqliteBatchBudget) : null;
+  const rootSessionKey = await computePseudonymousSessionKey(params.devicePseudonymKey, rootSessionId);
+  const nextStepDigests = fullRescanned ? {} : { ...oldStepDigests };
+  let bypassDroppedSteps = 0;
+  let upsertedQueueEvents = 0;
+  let activeContextTokens = 0;
+  let activeCacheHitRatio = 1;
+  const pendingQueueUpserts = [];
+  const rollupDeltas = [];
+  const deletedQueueEventIds = [];
+  if (fullRescanned) {
+    for (const [oldIdxStr, oldDig] of Object.entries(oldStepDigests)) {
+      const oldIdx = Number(oldIdxStr);
+      if (!parsedStepsInBatch.has(oldIdx)) {
+        rollupDeltas.push({
+          hourKeyMs: oldDig.hourKeyMs,
+          accountBlindId: oldDig.accountBlindId,
+          rootSessionKey,
+          bucketId: oldDig.bucketId,
+          modelNormalized: oldDig.model,
+          dSteps: -1,
+          dIn: -oldDig.inTokens,
+          dOut: -oldDig.outTokens,
+          dCr: -oldDig.crTokens,
+          dCw: -oldDig.cwTokens,
+          dThinking: -oldDig.thinkingTokens,
+          dTotal: -oldDig.totalTokens,
+          dCost: -oldDig.costMicroUsd,
+          dProv: -oldDig.isProvisional
+        });
+        deletedQueueEventIds.push(oldDig.eventId);
+      }
+    }
+  }
+  for (const [stepIdx, step] of parsedStepsInBatch.entries()) {
+    const promptWindow = step.inputTokens + step.cacheReadTokens;
+    if (promptWindow > 0) {
+      activeContextTokens = promptWindow;
+      activeCacheHitRatio = step.cacheReadTokens / promptWindow;
+    }
+    const resolvedAccount = params.stateDb.resolveAccountAtTimestamp(step.createdAtMs, params.fallbackAccountOrBypass);
+    if (resolvedAccount === "local_bypass") {
+      bypassDroppedSteps++;
+      continue;
+    }
+    const oldDig = oldStepDigests[String(stepIdx)];
+    const tierBModel = sqliteCal?.stepModels.get(stepIdx) ?? null;
+    const rawResolvedModel = step.explicitModel ?? (step.inheritedModelAtStep !== "unknown" ? step.inheritedModelAtStep : null) ?? tierBModel ?? (oldDig && oldDig.model !== "unknown" ? oldDig.model : null) ?? "unknown";
+    const standaloneThinking = sqliteCal?.stepThinkingTokens.get(stepIdx) ?? 0;
+    const priced = priceTokenUsage({
+      model: rawResolvedModel,
+      occurredAtMs: step.createdAtMs,
+      catalog: params.priceCatalog,
+      usage: {
+        inputTokens: step.inputTokens,
+        outputTokens: step.outputTokens,
+        cacheReadTokens: step.cacheReadTokens,
+        cacheWriteTokens: step.cacheWriteTokens,
+        thinkingTokens: standaloneThinking,
+        thinkingAlreadyInOutput: standaloneThinking === 0
+      }
+    });
+    const bucketId = priced.defaultFiveHourBucketId;
+    const occurredMinuteMs = Math.floor(step.createdAtMs / 6e4) * 6e4;
+    const hourKeyMs = Math.floor(step.createdAtMs / 36e5) * 36e5;
+    const windowResetAtMs = params.windowResetByBucketId?.get(bucketId) ?? occurredMinuteMs + 5 * 36e5;
+    const eventId = await computeIdempotentEventId(params.devicePseudonymKey, sessionId, stepIdx);
+    const stepHash = await computePayloadHash({
+      accountBlindId: resolvedAccount,
+      bucketId,
+      model: priced.normalizedModel,
+      in: step.inputTokens,
+      out: step.outputTokens,
+      cr: step.cacheReadTokens,
+      cw: step.cacheWriteTokens,
+      th: standaloneThinking,
+      cost: priced.costMicroUsd,
+      status: priced.pricingStatus,
+      occurredMinuteMs,
+      windowResetAtMs
+    });
+    const newDig = {
+      hash: stepHash,
+      model: priced.normalizedModel,
+      bucketId,
+      accountBlindId: resolvedAccount,
+      inTokens: step.inputTokens,
+      outTokens: step.outputTokens,
+      crTokens: step.cacheReadTokens,
+      cwTokens: step.cacheWriteTokens,
+      thinkingTokens: standaloneThinking,
+      totalTokens: priced.totalTokens,
+      costMicroUsd: priced.costMicroUsd,
+      isProvisional: priced.pricingStatus === "provisional_priced" ? 1 : 0,
+      occurredMinuteMs,
+      hourKeyMs,
+      windowResetAtMs,
+      eventId
+    };
+    nextStepDigests[String(stepIdx)] = newDig;
+    if (oldDig && oldDig.hash === newDig.hash) {
+      continue;
+    }
+    if (oldDig) {
+      rollupDeltas.push({
+        hourKeyMs: oldDig.hourKeyMs,
+        accountBlindId: oldDig.accountBlindId,
+        rootSessionKey,
+        bucketId: oldDig.bucketId,
+        modelNormalized: oldDig.model,
+        dSteps: -1,
+        dIn: -oldDig.inTokens,
+        dOut: -oldDig.outTokens,
+        dCr: -oldDig.crTokens,
+        dCw: -oldDig.cwTokens,
+        dThinking: -oldDig.thinkingTokens,
+        dTotal: -oldDig.totalTokens,
+        dCost: -oldDig.costMicroUsd,
+        dProv: -oldDig.isProvisional
+      });
+    }
+    rollupDeltas.push({
+      hourKeyMs: newDig.hourKeyMs,
+      accountBlindId: newDig.accountBlindId,
+      rootSessionKey,
+      bucketId: newDig.bucketId,
+      modelNormalized: newDig.model,
+      dSteps: 1,
+      dIn: newDig.inTokens,
+      dOut: newDig.outTokens,
+      dCr: newDig.crTokens,
+      dCw: newDig.cwTokens,
+      dThinking: newDig.thinkingTokens,
+      dTotal: newDig.totalTokens,
+      dCost: newDig.costMicroUsd,
+      dProv: newDig.isProvisional
+    });
+    if (params.familyId && /^[0-9a-f]{64}$/.test(resolvedAccount)) {
+      const shouldEncrypt = (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" && Boolean(params.kE2ee);
+      const e2eeDetailBlob = shouldEncrypt && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, {
+        model: priced.normalizedModel,
+        in: step.inputTokens,
+        out: step.outputTokens,
+        cr: step.cacheReadTokens,
+        cw: step.cacheWriteTokens,
+        th: standaloneThinking,
+        rootKey: rootSessionKey.slice(0, 16)
+      }, {
+        familyId: params.familyId,
+        recordType: "event_detail",
+        accountBlindId: resolvedAccount,
+        eventId,
+        occurredMinuteMs
+      }) : null;
+      const unsignedCore = {
+        eventId,
+        accountBlindId: resolvedAccount,
+        bucketId,
+        occurredMinuteMs,
+        windowResetAtMs,
+        totalTokens: priced.totalTokens,
+        costMicroUsd: priced.costMicroUsd,
+        pricingStatus: priced.pricingStatus,
+        e2eeDetailBlob
+      };
+      const payloadHash = await computePayloadHash(unsignedCore);
+      const outboundEvent = OutboundUsageEventSchema.parse({
+        ...unsignedCore,
+        payloadHash
+      });
+      assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
+      pendingQueueUpserts.push({
+        event: outboundEvent,
+        payloadJson: JSON.stringify(outboundEvent)
+      });
+    }
+  }
+  const upsertCpStmt = params.stateDb.db.prepare(`
+    INSERT INTO scanner_checkpoints (
+      path_hash, transcript_path, session_id, root_session_id,
+      file_len, mtime_ms, head_sha256, safe_newline_offset,
+      current_inherited_model, step_digests_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(path_hash) DO UPDATE SET
+      transcript_path = excluded.transcript_path,
+      session_id = excluded.session_id,
+      root_session_id = excluded.root_session_id,
+      file_len = excluded.file_len,
+      mtime_ms = excluded.mtime_ms,
+      head_sha256 = excluded.head_sha256,
+      safe_newline_offset = excluded.safe_newline_offset,
+      current_inherited_model = excluded.current_inherited_model,
+      step_digests_json = excluded.step_digests_json
+  `);
+  const upsertRollupStmt = params.stateDb.db.prepare(`
+    INSERT INTO local_hourly_rollups (
+      hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized,
+      steps_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+      thinking_tokens, compaction_tokens, total_tokens, cost_micro_usd, provisional_count
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+    ON CONFLICT(hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized) DO UPDATE SET
+      steps_count = MAX(0, local_hourly_rollups.steps_count + excluded.steps_count),
+      input_tokens = MAX(0, local_hourly_rollups.input_tokens + excluded.input_tokens),
+      output_tokens = MAX(0, local_hourly_rollups.output_tokens + excluded.output_tokens),
+      cache_read_tokens = MAX(0, local_hourly_rollups.cache_read_tokens + excluded.cache_read_tokens),
+      cache_write_tokens = MAX(0, local_hourly_rollups.cache_write_tokens + excluded.cache_write_tokens),
+      thinking_tokens = MAX(0, local_hourly_rollups.thinking_tokens + excluded.thinking_tokens),
+      total_tokens = MAX(0, local_hourly_rollups.total_tokens + excluded.total_tokens),
+      cost_micro_usd = MAX(0, local_hourly_rollups.cost_micro_usd + excluded.cost_micro_usd),
+      provisional_count = MAX(0, local_hourly_rollups.provisional_count + excluded.provisional_count)
+  `);
+  const upsertQueueStmt = params.stateDb.db.prepare(`
+    INSERT INTO outbound_events_queue (
+      event_id, account_blind_id, bucket_id, occurred_minute_ms,
+      payload_json, payload_hash, synced_hash, retry_count, next_retry_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, 0)
+    ON CONFLICT(event_id) DO UPDATE SET
+      account_blind_id = excluded.account_blind_id,
+      bucket_id = excluded.bucket_id,
+      occurred_minute_ms = excluded.occurred_minute_ms,
+      payload_json = excluded.payload_json,
+      payload_hash = excluded.payload_hash,
+      retry_count = CASE
+        WHEN outbound_events_queue.payload_hash != excluded.payload_hash THEN 0
+        ELSE outbound_events_queue.retry_count
+      END,
+      next_retry_at_ms = CASE
+        WHEN outbound_events_queue.payload_hash != excluded.payload_hash THEN 0
+        ELSE outbound_events_queue.next_retry_at_ms
+      END
+  `);
+  const deleteQueueStmt = params.stateDb.db.prepare("DELETE FROM outbound_events_queue WHERE event_id = ? AND synced_hash IS NULL");
+  params.stateDb.db.exec("BEGIN IMMEDIATE");
+  try {
+    upsertCpStmt.run(pHash, resolvedPath, sessionId, rootSessionId, fileLen, mtimeMs, checkpointHeadSha256, newSafeNewlineOffset, inheritedModel, JSON.stringify(nextStepDigests));
+    for (const d of rollupDeltas) {
+      upsertRollupStmt.run(d.hourKeyMs, d.accountBlindId, d.rootSessionKey, d.bucketId, d.modelNormalized, d.dSteps, d.dIn, d.dOut, d.dCr, d.dCw, d.dThinking, d.dTotal, d.dCost, d.dProv);
+    }
+    for (const delId of deletedQueueEventIds) {
+      deleteQueueStmt.run(delId);
+    }
+    for (const q of pendingQueueUpserts) {
+      upsertQueueStmt.run(q.event.eventId, q.event.accountBlindId, q.event.bucketId, q.event.occurredMinuteMs, q.payloadJson, q.event.payloadHash);
+      upsertedQueueEvents++;
+    }
+    params.stateDb.db.exec("COMMIT");
+  } catch (err) {
+    params.stateDb.db.exec("ROLLBACK");
+    throw err;
+  }
+  return {
+    skippedO1: false,
+    fullRescanned,
+    safeNewlineOffset: newSafeNewlineOffset,
+    inheritedModel,
+    bypassDroppedSteps,
+    upsertedQueueEvents,
+    activeContextTokens,
+    activeCacheHitRatio
+  };
+}
+async function scanBrainDirectoryIncremental(params) {
+  const fastCheckpointIndex = params.stateDb.preloadCheckpointFastIndex();
+  const sqliteBatchBudget = { bytesCopiedSoFar: 0 };
+  const seenSessions = /* @__PURE__ */ new Set();
+  let totalSessionsChecked = 0;
+  let skippedO1Count = 0;
+  let scannedCount = 0;
+  let upsertedQueueEvents = 0;
+  let bypassDroppedSteps = 0;
+  let latestContextTokens = 0;
+  let latestCacheHitRatio = 1;
+  for (const brainDir of params.brainRootDirs) {
+    if (!fs6.existsSync(brainDir)) {
+      continue;
+    }
+    let dirEntries;
+    try {
+      dirEntries = fs6.readdirSync(brainDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of dirEntries) {
+      if (!ent.isDirectory() || ent.isSymbolicLink()) {
+        continue;
+      }
+      const sessionId = ent.name;
+      if (seenSessions.has(sessionId)) {
+        continue;
+      }
+      const logsDir = path6.join(brainDir, sessionId, ".system_generated", "logs");
+      const fullJsonl = path6.join(logsDir, "transcript_full.jsonl");
+      const compactJsonl = path6.join(logsDir, "transcript.jsonl");
+      const transcriptPath = fs6.existsSync(fullJsonl) ? fullJsonl : fs6.existsSync(compactJsonl) ? compactJsonl : null;
+      if (!transcriptPath) {
+        continue;
+      }
+      seenSessions.add(sessionId);
+      totalSessionsChecked++;
+      const sessionSqliteDbPath = params.conversationsDbDir ? path6.join(params.conversationsDbDir, `${sessionId}.db`) : null;
+      const res = await scanTranscriptIncremental({
+        stateDb: params.stateDb,
+        transcriptPath,
+        sessionId,
+        rootByConversationId: params.rootByConversationId,
+        sessionSqliteDbPath,
+        sqliteBatchBudget,
+        fallbackAccountOrBypass: params.fallbackAccountOrBypass,
+        familyId: params.familyId,
+        privacyMode: params.privacyMode,
+        devicePseudonymKey: params.devicePseudonymKey,
+        kE2ee: params.kE2ee,
+        windowResetByBucketId: params.windowResetByBucketId,
+        priceCatalog: params.priceCatalog,
+        fastCheckpointIndex,
+        nowMs: params.nowMs
+      });
+      if (res.skippedO1) {
+        skippedO1Count++;
+      } else {
+        scannedCount++;
+        upsertedQueueEvents += res.upsertedQueueEvents;
+        bypassDroppedSteps += res.bypassDroppedSteps;
+        if (res.activeContextTokens > 0) {
+          latestContextTokens = res.activeContextTokens;
+          latestCacheHitRatio = res.activeCacheHitRatio;
+        }
+      }
+    }
+  }
+  return {
+    totalSessionsChecked,
+    skippedO1Count,
+    scannedCount,
+    upsertedQueueEvents,
+    bypassDroppedSteps,
+    latestContextTokens,
+    latestCacheHitRatio
+  };
+}
+
+// packages/core/dist/account-guard.js
+import { spawnSync as spawnSync2 } from "node:child_process";
+import fs7 from "node:fs";
+import path7 from "node:path";
+async function checkWindowsAccountSwitchSafety(params) {
+  const nowMs = params?.nowMs ?? Date.now();
+  const activity = await inspectActiveConversationsAndSwarmTree({
+    conn: params?.conn,
+    lsOptions: params?.lsOptions
+  });
+  const activeTop = activity.activeTopConversationIds.length;
+  const activeChildren = activity.activeChildConversationIds.length;
+  const activeLocks = activity.activePresenceLockFiles.length;
+  const activePeers = (params?.peerActiveLeases ?? []).filter((l) => l.expiresAtMs > nowMs).length;
+  const blockers = [];
+  if (activeTop > 0) {
+    blockers.push(`\u672C\u673A\u4ECD\u6709 ${activeTop} \u4E2A\u4E3B\u5BF9\u8BDD\u5904\u4E8E\u8FD0\u884C\u6001 (RUN_STATE_RUNNING)\uFF0C\u8BF7\u7B49\u5F85\u5F53\u524D\u56DE\u590D\u6536\u5C3E\u540E\u518D\u5207\u53F7\u3002`);
+  }
+  if (activeChildren > 0) {
+    blockers.push(`\u672C\u673A\u4ECD\u6709 ${activeChildren} \u4E2A\u5B50\u4EE3\u7406 / Swarm Worker \u6B63\u5728\u540E\u53F0\u6267\u884C\uFF0C\u5F3A\u884C\u5207\u53F7\u4F1A\u5BFC\u81F4\u4EFB\u52A1\u4E2D\u65AD\u4E0E\u51ED\u636E\u4E32\u53F7\u3002`);
+  }
+  if (activeLocks > 0) {
+    blockers.push(`\u68C0\u6D4B\u5230 ${activeLocks} \u4E2A\u6D3B\u8DC3\u4F1A\u8BDD\u5360\u7528\u9501 (presence/*.lock)\uFF0C\u8BF7\u5148\u7ED3\u675F\u6D3B\u8DC3\u4EFB\u52A1\u3002`);
+  }
+  if (activePeers > 0) {
+    blockers.push(`\u5BB6\u5EAD\u5171\u4EAB\u6C60\u5F53\u524D\u6709 ${activePeers} \u4E2A\u4ED6\u4EBA\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\u79DF\u7EA6 (/swarm \u6216 /goal) \u6B63\u5728\u8FD0\u884C\uFF0C\u5207\u5165\u8BE5\u5171\u4EAB\u53F7\u6613\u5F15\u53D1 429 \u649E\u8F66\uFF08\u82E5\u5207\u5F80\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u5219\u4E0D\u53D7\u5F71\u54CD\uFF09\u3002`);
+  }
+  const localIdle = activeTop === 0 && activeChildren === 0 && activeLocks === 0;
+  const safeToSwitch = localIdle;
+  const tier1Ready = localIdle;
+  const recommendedTier = params?.needConcurrentDualOpen ? 2 : 1;
+  const steps = params?.needConcurrentDualOpen ? [
+    "\u3010Tier 2 \u771F\u5E76\u53D1\u53CC\u5F00\u6307\u5F15\u3011Windows \u4E0B\u4E3B\u8D26\u53F7\u51ED\u636E\u4F4D\u4E8E\u5F53\u524D\u7CFB\u7EDF\u7528\u6237\u5168\u5C40 Win32 CredMan \u56FA\u5B9A\u952E gemini:antigravity\uFF0C\u5207\u52FF\u5728\u540C\u4E00 Windows \u7528\u6237\u4E0B\u7528 --user-data-dir \u53CC\u5F00\u4E0D\u540C\u8D26\u53F7\uFF01",
+    "\u65B9\u6848 A\uFF1A\u521B\u5EFA\u72EC\u7ACB\u7684 Windows \u672C\u5730\u7CFB\u7EDF\u8D26\u6237\uFF08\u4F7F\u7528 Windows \u5FEB\u901F\u7528\u6237\u5207\u6362\uFF09\uFF0C\u5B9E\u73B0\u5185\u6838\u4E0E\u51ED\u636E\u7BA1\u7406\u5668 100% \u7269\u7406\u9694\u79BB\u3002",
+    "\u65B9\u6848 B\uFF1A\u5728\u72EC\u7ACB WSL2 Linux \u53D1\u884C\u7248\u5185\u767B\u5F55\u5E76\u8FD0\u884C agy CLI \u627F\u8F7D\u4E2A\u4EBA\u53F7\u4EFB\u52A1\uFF0C\u4E0E Windows \u684C\u9762\u5BB6\u5EAD\u53F7\u4E92\u4E0D\u5E72\u6270\u3002"
+  ] : localIdle ? [
+    "1. \u9884\u68C0\u5DF2\u901A\u8FC7\uFF08\u672C\u673A\u4E3B\u5BF9\u8BDD\u3001Swarm \u5B50\u4EE3\u7406\u4E0E\u6587\u4EF6\u9501\u5168\u90E8\u7A7A\u95F2\uFF09\u3002",
+    "2. \u5728 Antigravity \u53F3\u4E0A\u89D2\u8D26\u6237\u8BBE\u7F6E\u4E2D\u70B9\u51FB\u539F\u751F\u300CSign Out\uFF08\u9000\u51FA\u767B\u5F55\uFF09\u300D\u3002",
+    "3. \u901A\u8FC7\u81EA\u52A8\u5F39\u51FA\u7684\u7CFB\u7EDF\u9ED8\u8BA4\u6D4F\u89C8\u5668\u5B8C\u6210\u76EE\u6807 Google \u8D26\u53F7\u5B98\u65B9 OAuth \u767B\u5F55\u3002",
+    "4. \u82E5\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF0C\u63D2\u4EF6\u68C0\u6D4B\u5230\u65B0\u8EAB\u4EFD\u540E\u5C06 0 \u79D2\u7269\u7406\u65AD\u5F00\u5BB6\u5EAD\u4E91\u8FDE\u63A5\u5E76\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF08Bypass\uFF09\u3002"
+  ] : [
+    "\u8BF7\u5148\u7B49\u5F85\u4E0A\u65B9\u5217\u51FA\u7684\u8FD0\u884C\u4E2D\u5BF9\u8BDD\u6216 Swarm \u5B50\u4EE3\u7406\u81EA\u7136\u505C\u673A\uFF08Stop\uFF09\uFF0C\u91CD\u65B0\u8FD0\u884C\u9884\u68C0\u5168\u7EFF\u540E\u518D\u6267\u884C\u539F\u751F\u767B\u51FA/\u91CD\u767B\u3002"
+  ];
+  return {
+    safeToSwitch,
+    tier1Ready,
+    activeLocalConversations: activeTop,
+    activeChildConversations: activeChildren,
+    activePresenceLocks: activeLocks,
+    peerActiveLeases: activePeers,
+    blockers,
+    recommendedTier,
+    steps
+  };
+}
+
+// packages/core/dist/sync-client.js
+function buildApiUrl(baseUrl, apiPath) {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const cleanPath = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
+  const parsed = new URL(`${cleanBase}${cleanPath}`);
+  return {
+    fullUrl: parsed.toString(),
+    pathAndQuery: `${parsed.pathname}${parsed.search}`
+  };
+}
+async function enrollDeviceWithFamilyHub(params) {
+  const { fullUrl } = buildApiUrl(params.hubApiBaseUrl, "/api/v1/agent/enroll");
+  const e2eeDeviceLabel = params.deviceLabel && params.deviceLabel.trim().length > 0 && params.kE2ee ? await encryptE2eeBlob(params.kE2ee, { label: params.deviceLabel.trim().slice(0, 64) }, {
+    familyId: params.familyId,
+    recordType: "device_label",
+    deviceId: params.deviceId
+  }) : null;
+  const payload = {
+    enrollmentCode: params.enrollmentCode.trim(),
+    deviceId: params.deviceId,
+    publicKeySpkiB64: params.publicKeySpkiB64,
+    ...e2eeDeviceLabel ? { e2eeDeviceLabel } : {}
+  };
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: DeviceEnrollRequestSchema,
+    dryRun: params.dryRun,
+    auditFilePath: params.auditFilePath,
+    allowLocalhostHttp: params.allowLocalhostHttp,
+    fetchImpl: params.fetchImpl
+  });
+  if (params.dryRun) {
+    return { enrolled: false, statusCode: null };
+  }
+  const ok = Boolean(res.response && res.response.ok);
+  if (!ok) {
+    const status = res.response?.status ?? 0;
+    throw new Error(`Device enrollment rejected by Family Hub (HTTP ${status})`);
+  }
+  return { enrolled: true, statusCode: res.response.status };
+}
+async function sendStatelessSyncPulse(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  if (!params.ctx || params.mode === "personal_bypass" || params.mode === "local_only" || params.mode === "signed_out" || !params.activeAccountBlindId || !/^[0-9a-f]{64}$/.test(params.activeAccountBlindId)) {
+    return {
+      skippedPhysicalSilent: true,
+      dryRun: Boolean(params.dryRun),
+      response: null,
+      syncedEventsCount: 0
+    };
+  }
+  const queuedBatch = params.stateDb.dequeuePendingOutboundEvents({
+    accountBlindId: params.activeAccountBlindId,
+    nowMs,
+    limit: 100
+  });
+  const sampledAtMinuteMs = Math.floor(nowMs / 6e4) * 6e4;
+  const quotaSample = params.buckets.length > 0 ? {
+    sampledAtMinuteMs,
+    buckets: params.buckets.slice(0, 32).map((b) => ({
+      bucketId: b.bucketId,
+      remainingPpm: b.remainingPpm,
+      resetAtMs: b.resetAtMs
+    }))
+  } : null;
+  const pulseBody = SyncPulseRequestSchema.parse({
+    schemaVersion: 2,
+    familyId: params.ctx.familyId,
+    activeAccountBlindId: params.activeAccountBlindId,
+    knownPolicyRevision: params.knownPolicyRevision,
+    quotaSample,
+    leaseAction: params.leaseAction ?? { op: "none" },
+    eventsBatch: queuedBatch.map((q) => q.event)
+  });
+  const rawBodyJson = JSON.stringify(pulseBody);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/sync/pulse");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawBodyJson,
+    timestampMs: nowMs
+  });
+  try {
+    const fetchRes = await auditedFetch({
+      url: fullUrl,
+      method: "POST",
+      payload: pulseBody,
+      schema: SyncPulseRequestSchema,
+      headers: { ...signed.headers },
+      dryRun: params.dryRun,
+      auditFilePath: params.ctx.auditFilePath,
+      allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+      fetchImpl: params.ctx.fetchImpl,
+      timeoutMs: params.ctx.timeoutMs ?? 6e3
+    });
+    if (params.dryRun || !fetchRes.response) {
+      return {
+        skippedPhysicalSilent: false,
+        dryRun: true,
+        response: null,
+        syncedEventsCount: 0
+      };
+    }
+    if (!fetchRes.response.ok) {
+      if (queuedBatch.length > 0 && fetchRes.response.status >= 500) {
+        params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
+      }
+      throw new Error(`Sync pulse failed with HTTP ${fetchRes.response.status}`);
+    }
+    const parsedJson = await fetchRes.response.json();
+    const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
+    if (!pulseRes.accountMatched) {
+      params.stateDb.purgeAccountOutboundQueue(params.activeAccountBlindId);
+      return {
+        skippedPhysicalSilent: false,
+        dryRun: false,
+        response: pulseRes,
+        syncedEventsCount: 0
+      };
+    }
+    const totalAcked = pulseRes.ack.inserted + pulseRes.ack.updated + pulseRes.ack.unchanged;
+    if (queuedBatch.length > 0 && totalAcked === queuedBatch.length) {
+      params.stateDb.markBatchSynced(queuedBatch);
+    } else if (queuedBatch.length > 0) {
+      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
+    }
+    return {
+      skippedPhysicalSilent: false,
+      dryRun: false,
+      response: pulseRes,
+      syncedEventsCount: totalAcked === queuedBatch.length ? queuedBatch.length : 0
+    };
+  } catch (err) {
+    if (queuedBatch.length > 0 && !params.dryRun) {
+      params.stateDb.markBatchRetryBackoff(queuedBatch, nowMs);
+    }
+    throw err;
+  }
+}
+async function sendQuotaOverrideRequest(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const e2eeReasonBlob = params.reason && params.reason.trim().length > 0 && params.ctx.kE2ee ? await encryptE2eeBlob(params.ctx.kE2ee, { reason: params.reason.trim().slice(0, 200) }, {
+    familyId: params.ctx.familyId,
+    recordType: "grant_note",
+    grantId: params.grantId,
+    accountBlindId: params.accountBlindId,
+    windowResetAtMs: params.windowResetAtMs
+  }) : null;
+  const payload = QuotaOverrideRequestOutboundSchema.parse({
+    grantId: params.grantId,
+    familyId: params.ctx.familyId,
+    accountBlindId: params.accountBlindId,
+    bucketId: params.bucketId,
+    windowResetAtMs: params.windowResetAtMs,
+    requestedExtraPpm: params.requestedExtraPpm,
+    e2eeReasonBlob
+  });
+  const rawJson = JSON.stringify(payload);
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/grant-request");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "POST",
+    pathAndQuery,
+    rawBody: rawJson,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "POST",
+    payload,
+    schema: QuotaOverrideRequestOutboundSchema,
+    headers: { ...signed.headers },
+    dryRun: params.dryRun,
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  if (params.dryRun) {
+    return { requested: false, grantId: params.grantId };
+  }
+  if (!res.response || !res.response.ok) {
+    throw new Error(`Quota override request failed (HTTP ${res.response?.status ?? 0})`);
+  }
+  return { requested: true, grantId: params.grantId };
+}
+async function sendSignedSelfErase(params) {
+  const nowMs = params.nowMs ?? Date.now();
+  const { fullUrl, pathAndQuery } = buildApiUrl(params.ctx.hubApiBaseUrl, "/api/v1/agent/self-erase");
+  const signed = await signCanonicalRequest({
+    privateKey: params.ctx.ed25519PrivateKey,
+    deviceId: params.ctx.deviceId,
+    method: "DELETE",
+    pathAndQuery,
+    rawBody: null,
+    timestampMs: nowMs
+  });
+  const res = await auditedFetch({
+    url: fullUrl,
+    method: "DELETE",
+    headers: { ...signed.headers },
+    auditFilePath: params.ctx.auditFilePath,
+    allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+    fetchImpl: params.ctx.fetchImpl
+  });
+  const ok = Boolean(res.response && res.response.ok);
+  return {
+    remoteErased: ok,
+    statusCode: res.response?.status ?? null
+  };
+}
+var FamilyHibernatingWsClient = class {
+  ws = null;
+  keepaliveTimer = null;
+  closedExplicitly = false;
+  get isConnected() {
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
+  }
+  async connect(ctx, activeAccountBlindId, callbacks) {
+    this.disconnect();
+    this.closedExplicitly = false;
+    const wsBase = ctx.hubApiBaseUrl.trim().replace(/^https:/i, "wss:").replace(/^http:/i, "ws:").replace(/\/+$/, "");
+    const nowMs = Date.now();
+    const pathOnly = "/api/v1/sync/ws";
+    const signed = await signCanonicalRequest({
+      privateKey: ctx.ed25519PrivateKey,
+      deviceId: ctx.deviceId,
+      method: "GET",
+      pathAndQuery: pathOnly,
+      rawBody: null,
+      timestampMs: nowMs
+    });
+    const targetUrl = `${wsBase}${pathOnly}`;
+    const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(targetUrl, { allowLocalhostHttp: ctx.allowLocalhostHttp });
+    recordOutboundAudit({
+      timestampMs: nowMs,
+      method: "WS",
+      url: sanitizedOriginAndPath,
+      endpointPath,
+      byteLength: 0,
+      dryRun: false,
+      statusCode: 101,
+      schemaValidated: true,
+      payload: {
+        event: "ws_hibernation_connect",
+        accountBlindId: activeAccountBlindId,
+        deviceId: signed.headers["X-Agy-Device-Id"]
+      }
+    }, { auditFilePath: ctx.auditFilePath });
+    if (typeof globalThis.WebSocket !== "function") {
+      return false;
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      try {
+        const authTokenB64 = Buffer.from(JSON.stringify({
+          d: signed.headers["X-Agy-Device-Id"],
+          t: signed.headers["X-Agy-Timestamp"],
+          n: signed.headers["X-Agy-Nonce"],
+          s: signed.headers["X-Agy-Signature"],
+          a: activeAccountBlindId
+        }), "utf8").toString("base64url");
+        const socket = new WebSocket(sanitizedOriginAndPath, [
+          "agy-fc-ws-v1",
+          `auth.${authTokenB64}`
+        ]);
+        this.ws = socket;
+        socket.addEventListener("open", () => {
+          this.keepaliveTimer = setInterval(() => {
+            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+              this.ws.send("ping");
+            }
+          }, 45e3);
+          this.keepaliveTimer.unref?.();
+          if (!settled) {
+            settled = true;
+            resolve(true);
+          }
+        });
+        socket.addEventListener("message", (ev) => {
+          const text = typeof ev.data === "string" ? ev.data : "";
+          if (!text || text === "pong") {
+            return;
+          }
+          try {
+            const msg = JSON.parse(text);
+            if (msg.type === "LEASE_UPDATED" && Array.isArray(msg.peerActiveLeases)) {
+              const leases = msg.peerActiveLeases.map((l) => ActiveLeaseSchema.parse(l));
+              callbacks.onLeaseUpdated?.(leases);
+            } else if (msg.type === "POLICY_UPDATED" && typeof msg.policyRevision === "number") {
+              const budgets = Array.isArray(msg.myBucketBudgets) ? msg.myBucketBudgets.map((b) => MemberBucketBudgetViewSchema.parse(b)) : void 0;
+              callbacks.onPolicyUpdated?.({
+                policyRevision: msg.policyRevision,
+                myBucketBudgets: budgets
+              });
+            }
+          } catch {
+          }
+        });
+        const handleClose = () => {
+          this.cleanupTimers();
+          this.ws = null;
+          if (!settled) {
+            settled = true;
+            resolve(false);
+          }
+          if (!this.closedExplicitly) {
+            callbacks.onDisconnect?.();
+          }
+        };
+        socket.addEventListener("error", handleClose);
+        socket.addEventListener("close", handleClose);
+      } catch {
+        this.disconnect();
+        resolve(false);
+      }
+    });
+  }
+  cleanupTimers() {
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+  }
+  disconnect() {
+    this.closedExplicitly = true;
+    this.cleanupTimers();
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+      }
+      this.ws = null;
+    }
+  }
+};
+
+// packages/core/dist/runtime.js
+import { randomUUID as randomUUID2 } from "node:crypto";
+import fs8 from "node:fs";
+import os4 from "node:os";
+import path8 from "node:path";
+function createInitialQuotaSnapshot(config) {
+  return QuotaStateSnapshotSchema.parse({
+    schemaVersion: 2,
+    updatedAtMs: Date.now(),
+    lsVersion: null,
+    mode: config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only",
+    activeAccountBlindId: null,
+    confirmedAccountFingerprint: null,
+    pendingSwitch: false,
+    zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+    economyAutopilotEnabled: config.economyAutopilotEnabled,
+    economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
+    economyTargetModel: config.economyTargetModel,
+    swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
+    softWarn80Ppm: config.softWarn80Ppm,
+    sprintWarn95Ppm: config.sprintWarn95Ppm,
+    hardBlock100Ppm: config.hardBlock100Ppm,
+    runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+    credits: null,
+    buckets: [],
+    myBucketBudgets: [],
+    peerActiveLeases: []
+  });
+}
+var FamilyControlRuntime = class {
+  pluginDataDir;
+  configPath;
+  snapshotPath;
+  auditFilePath;
+  opts;
+  vault;
+  stateDbInstance = null;
+  wsClient = new FamilyHibernatingWsClient();
+  knownPolicyRevision = 0;
+  constructor(options) {
+    this.opts = options;
+    this.pluginDataDir = path8.resolve(options.pluginDataDir);
+    ensureDirSync(this.pluginDataDir);
+    this.configPath = path8.join(this.pluginDataDir, "config.json");
+    this.snapshotPath = path8.join(this.pluginDataDir, "quota-state.json");
+    const env = options.env ?? process.env;
+    const effectiveEnv = options.localAppDataDir ? { ...env, LOCALAPPDATA: options.localAppDataDir } : env;
+    this.auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv);
+    this.vault = options.vaultProvider ?? getDefaultVaultProvider();
+  }
+  getStateDb() {
+    if (!this.stateDbInstance) {
+      this.stateDbInstance = new LocalStateDatabase(this.pluginDataDir);
+    }
+    return this.stateDbInstance;
+  }
+  close() {
+    this.wsClient.disconnect();
+    if (this.stateDbInstance) {
+      this.stateDbInstance.close();
+      this.stateDbInstance = null;
+    }
+  }
+  getLsOptions() {
+    return {
+      env: this.opts.env ?? process.env,
+      userHomeDir: this.opts.userHomeDir,
+      appDataDir: this.opts.appDataDir,
+      localAppDataDir: this.opts.localAppDataDir,
+      fetchImpl: this.opts.fetchImpl
+    };
+  }
+  loadOrCreateConfig() {
+    if (fs8.existsSync(this.configPath)) {
+      try {
+        const raw = JSON.parse(fs8.readFileSync(this.configPath, "utf8"));
+        return LocalConfigSchema.parse(raw);
+      } catch {
+      }
+    }
+    const fresh = LocalConfigSchema.parse({
+      schemaVersion: 2,
+      deviceId: randomUUID2()
+    });
+    atomicWriteFileSync(this.configPath, JSON.stringify(fresh, null, 2));
+    return fresh;
+  }
+  saveConfig(config) {
+    const validated = LocalConfigSchema.parse(config);
+    atomicWriteFileSync(this.configPath, JSON.stringify(validated, null, 2));
+  }
+  async getSnapshot() {
+    if (fs8.existsSync(this.snapshotPath)) {
+      try {
+        const raw = JSON.parse(fs8.readFileSync(this.snapshotPath, "utf8"));
+        return QuotaStateSnapshotSchema.parse(raw);
+      } catch {
+      }
+    }
+    const config = this.loadOrCreateConfig();
+    const initial = createInitialQuotaSnapshot(config);
+    atomicWriteFileSync(this.snapshotPath, JSON.stringify(initial, null, 2));
+    return initial;
+  }
+  saveSnapshot(snapshot) {
+    const validated = QuotaStateSnapshotSchema.parse(snapshot);
+    atomicWriteFileSync(this.snapshotPath, JSON.stringify(validated, null, 2));
+    return validated;
+  }
+  async loadCryptoMaterial(config) {
+    if (config.familyId) {
+      const secrets = this.vault.loadFamilyVault(config.familyId);
+      if (secrets) {
+        const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
+        const devicePseudonymKey2 = await deriveDevicePseudonymKey(derived.kSess, config.deviceId);
+        const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+        derived.zeroizeMasterKey();
+        const syncCtx = config.hubApiBaseUrl ? {
+          hubApiBaseUrl: config.hubApiBaseUrl,
+          familyId: config.familyId,
+          deviceId: config.deviceId,
+          ed25519PrivateKey: edPriv,
+          kE2ee: derived.kE2ee,
+          auditFilePath: this.auditFilePath,
+          allowLocalhostHttp: this.opts.allowLocalhostHttp,
+          fetchImpl: this.opts.fetchImpl
+        } : null;
+        return {
+          kBlind: derived.kBlind,
+          kE2ee: derived.kE2ee,
+          devicePseudonymKey: devicePseudonymKey2,
+          syncCtx
+        };
+      }
+    }
+    const localMasterSeed = await sha256Bytes(`agy-fc-local-only-seed-v1:${config.deviceId}`);
+    const localDerived = await deriveSubkeysFromMasterKey(localMasterSeed, config.deviceId);
+    const devicePseudonymKey = await deriveDevicePseudonymKey(localDerived.kSess, config.deviceId);
+    localDerived.zeroizeMasterKey();
+    return {
+      kBlind: null,
+      kE2ee: null,
+      devicePseudonymKey,
+      syncCtx: null
+    };
+  }
+  /**
+   * Executes a full non-blocking local LS quota probe, incremental transcript scan, atomic `quota-state.json` write,
+   * and stateless HTTP `/api/v1/sync/pulse` (strictly skipped with 0 network traffic in `PersonalBypass` / `LocalOnly`!).
+   */
+  async refreshNow(opts) {
+    const config = this.loadOrCreateConfig();
+    const prevSnapshot = await this.getSnapshot();
+    const lsOpts = this.getLsOptions();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    const stateDb = this.getStateDb();
+    const nowMs = Date.now();
+    const conn = await discoverLocalLanguageServer(lsOpts);
+    let lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
+    let buckets = prevSnapshot.buckets;
+    let credits = prevSnapshot.credits;
+    let mode = config.familyId && config.hubApiBaseUrl ? prevSnapshot.mode : "local_only";
+    let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
+    let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
+    let pendingSwitch = prevSnapshot.pendingSwitch;
+    if (conn) {
+      try {
+        const userStatus = await getUserStatusAndBlindIdentity(conn, {
+          kBlind: cryptoMat.kBlind,
+          personalAccountBlindIds: config.personalAccountBlindIds,
+          lsOptions: lsOpts
+        });
+        credits = userStatus.credits;
+        if (!userStatus.signedIn || !userStatus.accountBlindId) {
+          mode = config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only";
+          activeAccountBlindId = null;
+          confirmedFingerprint = null;
+          this.wsClient.disconnect();
+        } else {
+          activeAccountBlindId = userStatus.accountBlindId;
+          confirmedFingerprint = userStatus.storageConfirmedFingerprint;
+          pendingSwitch = !canRecordQuota({
+            pendingSwitch: false,
+            lsAccountBlindId: userStatus.localIdentityFingerprint,
+            confirmedStorageAccountBlindId: userStatus.storageConfirmedFingerprint
+          });
+          if (!config.familyId || !config.hubApiBaseUrl) {
+            mode = "local_only";
+            stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+          } else if (userStatus.isPreRegisteredPersonalBypass) {
+            mode = "personal_bypass";
+            this.wsClient.disconnect();
+            stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+          } else {
+            if (mode === "local_only" || mode === "signed_out") {
+              mode = "authorized_family";
+            }
+            if (!pendingSwitch) {
+              stateDb.recordAccountTimelineTransition(activeAccountBlindId, nowMs);
+            }
+          }
+        }
+        if (!pendingSwitch) {
+          buckets = await retrieveUserQuotaSummary(conn, {
+            ...lsOpts,
+            nowMs
+          });
+        }
+      } catch {
+      }
+    } else {
+      const cliBuckets = await probeQuotaViaAgyCli(lsOpts);
+      if (cliBuckets && cliBuckets.length > 0) {
+        buckets = cliBuckets;
+      }
+    }
+    const windowResetByBucketId = /* @__PURE__ */ new Map();
+    for (const b of buckets) {
+      if (b.resetAtMs !== null) {
+        windowResetByBucketId.set(b.bucketId, b.resetAtMs);
+      }
+    }
+    const swarmTopo = await inspectActiveConversationsAndSwarmTree({
+      conn,
+      lsOptions: lsOpts
+    });
+    const fallbackAccountOrBypass = mode === "authorized_family" && activeAccountBlindId && !pendingSwitch ? activeAccountBlindId : "local_bypass";
+    const home = this.opts.userHomeDir ?? os4.homedir();
+    const conversationsDbDir = path8.join(home, ".gemini", "antigravity", "conversations");
+    let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
+    let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
+    if (opts?.transcriptPath && fs8.existsSync(opts.transcriptPath)) {
+      const sid = opts.conversationId;
+      const singleRes = await scanTranscriptIncremental({
+        stateDb,
+        transcriptPath: opts.transcriptPath,
+        sessionId: sid,
+        rootByConversationId: swarmTopo.rootByConversationId,
+        sessionSqliteDbPath: sid ? path8.join(conversationsDbDir, `${sid}.db`) : null,
+        fallbackAccountOrBypass,
+        familyId: config.familyId,
+        privacyMode: config.privacyMode,
+        devicePseudonymKey: cryptoMat.devicePseudonymKey,
+        kE2ee: cryptoMat.kE2ee,
+        windowResetByBucketId,
+        nowMs
+      });
+      if (singleRes.activeContextTokens > 0) {
+        activeLocalContextTokens = singleRes.activeContextTokens;
+        activeLocalCacheHitRatio = singleRes.activeCacheHitRatio;
+      }
+    } else {
+      const brainRoots = [
+        path8.join(home, ".gemini", "antigravity", "brain"),
+        path8.join(home, ".gemini", "antigravity-cli", "brain"),
+        path8.join(home, ".gemini", "antigravity-ide", "brain")
+      ];
+      const dirRes = await scanBrainDirectoryIncremental({
+        stateDb,
+        brainRootDirs: brainRoots,
+        conversationsDbDir,
+        rootByConversationId: swarmTopo.rootByConversationId,
+        fallbackAccountOrBypass,
+        familyId: config.familyId,
+        privacyMode: config.privacyMode,
+        devicePseudonymKey: cryptoMat.devicePseudonymKey,
+        kE2ee: cryptoMat.kE2ee,
+        windowResetByBucketId,
+        nowMs
+      });
+      if (dirRes.latestContextTokens > 0) {
+        activeLocalContextTokens = dirRes.latestContextTokens;
+        activeLocalCacheHitRatio = dirRes.latestCacheHitRatio;
+      }
+    }
+    let myBucketBudgets = prevSnapshot.myBucketBudgets;
+    let peerActiveLeases = prevSnapshot.peerActiveLeases;
+    if (cryptoMat.syncCtx && (mode === "authorized_family" || mode === "restricted_family") && activeAccountBlindId && !pendingSwitch) {
+      try {
+        const pulseOut = await sendStatelessSyncPulse({
+          ctx: cryptoMat.syncCtx,
+          mode,
+          activeAccountBlindId,
+          knownPolicyRevision: this.knownPolicyRevision,
+          buckets,
+          leaseAction: opts?.leaseAction ?? { op: "none" },
+          stateDb,
+          dryRun: opts?.dryRunSync,
+          nowMs
+        });
+        if (pulseOut.response) {
+          if (!pulseOut.response.accountMatched) {
+            mode = "personal_bypass";
+            myBucketBudgets = [];
+            peerActiveLeases = [];
+            this.wsClient.disconnect();
+            stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+          } else {
+            this.knownPolicyRevision = pulseOut.response.policyRevision;
+            mode = pulseOut.response.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
+            myBucketBudgets = pulseOut.response.myBucketBudgets;
+            peerActiveLeases = pulseOut.response.peerActiveLeases;
+          }
+        }
+      } catch {
+      }
+    } else if (mode === "personal_bypass" || mode === "local_only") {
+      myBucketBudgets = [];
+      peerActiveLeases = [];
+      this.wsClient.disconnect();
+    }
+    const updatedSnapshot = {
+      schemaVersion: 2,
+      updatedAtMs: nowMs,
+      lsVersion,
+      mode,
+      activeAccountBlindId: mode === "personal_bypass" ? null : activeAccountBlindId,
+      confirmedAccountFingerprint: confirmedFingerprint,
+      pendingSwitch,
+      zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+      economyAutopilotEnabled: config.economyAutopilotEnabled,
+      economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
+      economyTargetModel: config.economyTargetModel,
+      swarmPreflightMinRemainingPpm: config.swarmPreflightMinRemainingPpm,
+      softWarn80Ppm: config.softWarn80Ppm,
+      sprintWarn95Ppm: config.sprintWarn95Ppm,
+      hardBlock100Ppm: config.hardBlock100Ppm,
+      runawayLoopHardCapPpm: config.runawayLoopHardCapPpm,
+      credits,
+      buckets,
+      myBucketBudgets,
+      peerActiveLeases,
+      ...activeLocalContextTokens !== void 0 ? { activeLocalContextTokens } : {},
+      ...activeLocalCacheHitRatio !== void 0 ? { activeLocalCacheHitRatio } : {}
+    };
+    return this.saveSnapshot(updatedSnapshot);
+  }
+  async updateLocalPolicy(patch) {
+    const config = this.loadOrCreateConfig();
+    const nextEconomyEnabled = patch.economyAutopilotEnabled ?? patch.autoDowngradeSwarmModel ?? config.economyAutopilotEnabled;
+    const nextEconomyModel = patch.economyTargetModel ?? patch.fallbackModel ?? config.economyTargetModel;
+    const nextSwarmMinPpm = patch.swarmPreflightMinRemainingPpm ?? (patch.longTaskGuardEnabled === false ? 0 : patch.longTaskGuardEnabled === true && config.swarmPreflightMinRemainingPpm === 0 ? 2e5 : config.swarmPreflightMinRemainingPpm);
+    const nextTier3 = patch.experimentalLocalColdVaultSwap ?? patch.switchTier3ExperimentalEnabled ?? config.experimentalLocalColdVaultSwap;
+    const updatedConfig = LocalConfigSchema.parse({
+      ...config,
+      zeroCreditBurnEnabled: patch.zeroCreditBurnEnabled ?? config.zeroCreditBurnEnabled,
+      economyAutopilotEnabled: nextEconomyEnabled,
+      economyTargetModel: nextEconomyModel,
+      economyAutoActivateBelowPpm: patch.economyAutoActivateBelowPpm ?? config.economyAutoActivateBelowPpm,
+      swarmPreflightMinRemainingPpm: nextSwarmMinPpm,
+      experimentalLocalColdVaultSwap: nextTier3,
+      personalAccountBlindIds: patch.personalAccountBlindIds ?? config.personalAccountBlindIds,
+      softWarn80Ppm: patch.softWarn80Ppm ?? config.softWarn80Ppm,
+      sprintWarn95Ppm: patch.sprintWarn95Ppm ?? config.sprintWarn95Ppm,
+      hardBlock100Ppm: patch.hardBlock100Ppm ?? config.hardBlock100Ppm,
+      runawayLoopHardCapPpm: patch.runawayLoopHardCapPpm ?? config.runawayLoopHardCapPpm
+    });
+    this.saveConfig(updatedConfig);
+    const snap = await this.getSnapshot();
+    return this.saveSnapshot({
+      ...snap,
+      updatedAtMs: Date.now(),
+      zeroCreditBurnEnabled: updatedConfig.zeroCreditBurnEnabled,
+      economyAutopilotEnabled: updatedConfig.economyAutopilotEnabled,
+      economyTargetModel: updatedConfig.economyTargetModel,
+      economyAutoActivateBelowPpm: updatedConfig.economyAutoActivateBelowPpm,
+      swarmPreflightMinRemainingPpm: updatedConfig.swarmPreflightMinRemainingPpm,
+      softWarn80Ppm: updatedConfig.softWarn80Ppm,
+      sprintWarn95Ppm: updatedConfig.sprintWarn95Ppm,
+      hardBlock100Ppm: updatedConfig.hardBlock100Ppm,
+      runawayLoopHardCapPpm: updatedConfig.runawayLoopHardCapPpm
+    });
+  }
+  async enrollFamilyHub(input) {
+    const config = this.loadOrCreateConfig();
+    const familyId = input.familyId.trim().toLowerCase();
+    const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
+    const derived = await deriveFamilyKeys(input.familyPasskey, familyId);
+    const kp = await generateDeviceEd25519KeyPair();
+    try {
+      const enrollRes = await enrollDeviceWithFamilyHub({
+        hubApiBaseUrl: endpointUrl,
+        familyId,
+        deviceId: config.deviceId,
+        enrollmentCode: input.enrollmentCode,
+        publicKeySpkiB64: kp.publicKeySpkiB64,
+        deviceLabel: input.deviceLabel,
+        kE2ee: derived.kE2ee,
+        dryRun: input.dryRun,
+        auditFilePath: this.auditFilePath,
+        allowLocalhostHttp: this.opts.allowLocalhostHttp,
+        fetchImpl: this.opts.fetchImpl
+      });
+      if (input.dryRun || !enrollRes.enrolled) {
+        return { deviceId: config.deviceId, enrolled: false };
+      }
+      this.vault.saveFamilyVault(familyId, {
+        kMasterRaw: derived.kMasterRaw,
+        ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
+        createdAtMs: Date.now()
+      });
+      this.saveConfig({
+        ...config,
+        familyId,
+        hubApiBaseUrl: endpointUrl,
+        dashboardBaseUrl: input.dashboardUrl?.trim() ?? config.dashboardBaseUrl
+      });
+      await this.refreshNow();
+      return { deviceId: config.deviceId, enrolled: true };
+    } finally {
+      derived.zeroizeMasterKey();
+      kp.zeroizePrivateKey();
+    }
+  }
+  async checkSwitchSafety(opts) {
+    const lsOpts = this.getLsOptions();
+    const conn = await discoverLocalLanguageServer(lsOpts);
+    const snap = await this.getSnapshot();
+    return checkWindowsAccountSwitchSafety({
+      conn,
+      lsOptions: lsOpts,
+      peerActiveLeases: snap.peerActiveLeases,
+      needConcurrentDualOpen: opts?.needConcurrentDualOpen
+    });
+  }
+  async requestQuotaOverride(input) {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode === "local_only" || snap.mode === "personal_bypass") {
+      return {
+        requested: false,
+        message: "\u5F53\u524D\u5904\u4E8E\u7EAF\u672C\u5730\u79BB\u7EBF\u6A21\u5F0F\u6216\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u53F7\u76F4\u901A\u6001\uFF0C\u65E0\u9700\u7533\u8BF7\u5BB6\u5EAD\u6C60\u63D0\u989D\u3002"
+      };
+    }
+    const targetBucket = snap.buckets.find((b) => b.bucketId === input.bucketId);
+    const targetBudget = snap.myBucketBudgets.find((b) => b.bucketId === input.bucketId);
+    const windowResetAtMs = targetBudget?.windowResetAtMs ?? targetBucket?.resetAtMs ?? Date.now() + 5 * 36e5;
+    const grantId = randomUUID2();
+    const res = await sendQuotaOverrideRequest({
+      ctx: cryptoMat.syncCtx,
+      grantId,
+      accountBlindId: snap.activeAccountBlindId,
+      bucketId: input.bucketId,
+      windowResetAtMs,
+      requestedExtraPpm: input.extraPpm,
+      reason: input.reason,
+      dryRun: input.dryRun
+    });
+    return {
+      requested: res.requested,
+      grantId: res.grantId,
+      message: res.requested ? "\u5DF2\u901A\u8FC7 E2EE \u52A0\u5BC6\u63D0\u4EA4\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u7533\u8BF7\uFF0C\u7BA1\u7406\u5458\u6279\u51C6\u540E\u5C06\u5728 100ms \u5185\u5B9E\u65F6\u89E3\u5C01\u3002" : "\u5DF2\u751F\u6210 Dry-Run \u63D0\u989D\u62A5\u6587\u9884\u89C8\uFF08\u672A\u53D1\u9001\u81F3\u7F51\u7EDC\uFF09\u3002"
+    };
+  }
+  async readOutboundAuditLog(limit = 50) {
+    const entries = readRecentOutboundAuditEntries({
+      auditFilePath: this.auditFilePath,
+      limit
+    });
+    const backupPath = `${this.auditFilePath.replace(/\.jsonl$/i, "")}.1.jsonl`;
+    let totalBytes = 0;
+    for (const p of [this.auditFilePath, backupPath]) {
+      if (fs8.existsSync(p)) {
+        try {
+          totalBytes += fs8.statSync(p).size;
+        } catch {
+        }
+      }
+    }
+    return {
+      entries,
+      totalBytes,
+      auditFilePath: this.auditFilePath
+    };
+  }
+  async selfEraseAndLeaveFamily() {
+    const config = this.loadOrCreateConfig();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    this.wsClient.disconnect();
+    let remoteErased = false;
+    if (cryptoMat.syncCtx) {
+      try {
+        const res = await sendSignedSelfErase({ ctx: cryptoMat.syncCtx });
+        remoteErased = res.remoteErased;
+      } catch {
+        remoteErased = false;
+      }
+    }
+    let localVaultCleared = false;
+    if (config.familyId) {
+      localVaultCleared = this.vault.deleteFamilyVault(config.familyId);
+    }
+    const freshConfig = LocalConfigSchema.parse({
+      ...config,
+      deviceId: randomUUID2(),
+      familyId: null,
+      hubApiBaseUrl: null,
+      dashboardBaseUrl: null
+    });
+    this.saveConfig(freshConfig);
+    const stateDb = this.getStateDb();
+    stateDb.db.exec("DELETE FROM outbound_events_queue;");
+    this.saveSnapshot(createInitialQuotaSnapshot(freshConfig));
+    return { remoteErased, localVaultCleared };
+  }
+};
+async function runDetachedSync(opts) {
+  const runtime = new FamilyControlRuntime({
+    pluginDataDir: opts.pluginDataDir,
+    localAppDataDir: opts.localAppDataDir,
+    userHomeDir: opts.userHomeDir,
+    appDataDir: opts.appDataDir,
+    vaultProvider: opts.vaultProvider,
+    fetchImpl: opts.fetchImpl,
+    allowLocalhostHttp: opts.allowLocalhostHttp
+  });
+  try {
+    return await runtime.refreshNow({
+      transcriptPath: opts.transcriptPath,
+      conversationId: opts.conversationId,
+      leaseAction: { op: "release" }
+    });
+  } finally {
+    runtime.close();
+  }
+}
+
+// packages/core/src/pricing-catalog.ts
+var MAX_SAFE_BIG2 = BigInt(Number.MAX_SAFE_INTEGER);
+function classifyModelBucketGroup2(rawModel) {
+  const norm = (rawModel ?? "").trim().toLowerCase();
+  if (norm.includes("argon")) {
+    return "argon";
+  }
+  if (norm.startsWith("gemini") || norm.includes("orchestrator") || norm.includes("hydrogen") || norm.includes("carbon") || norm.includes("neon") || norm.includes("flash")) {
+    return "gemini";
+  }
+  return "3p";
+}
+function defaultFiveHourBucketForGroup2(group) {
+  switch (group) {
+    case "gemini":
+      return "gemini-5h";
+    case "argon":
+      return "argon-5h";
+    case "3p":
+      return "3p-5h";
+  }
+}
+
+// packages/core/src/quota-engine.ts
+var PPM_SCALE2 = 1e6;
+var SEVEN_DAYS_MS2 = 7 * 24 * 60 * 60 * 1e3;
+function sanitizeBucketId2(rawId) {
+  return rawId.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 48);
+}
+function normalizeOfficialQuotaBuckets2(raw, nowMs = Date.now()) {
+  const groups = raw.response?.groups ?? raw.command?.data?.groups ?? [];
+  const results = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  for (const grp of groups) {
+    const groupName = grp.groupName ?? grp.group_name ?? "Models";
+    const buckets = grp.buckets ?? [];
+    for (const b of buckets) {
+      const rawId = b.bucketId ?? b.bucket_id ?? "";
+      const bucketId = sanitizeBucketId2(rawId);
+      if (bucketId.length < 2 || seenIds.has(bucketId)) {
+        continue;
+      }
+      const rawFrac = b.remainingFraction ?? b.remaining_fraction ?? 1;
+      const remainingFraction = Math.min(
+        1,
+        Math.max(0, Number.isFinite(rawFrac) ? rawFrac : 1)
+      );
+      const remainingPpm = Math.round(remainingFraction * PPM_SCALE2);
+      const rawReset = b.resetTime ?? b.reset_time ?? null;
+      const parsedMs = typeof rawReset === "string" && rawReset.trim().length > 0 ? Date.parse(rawReset) : Number.NaN;
+      const resetAtMs = Number.isFinite(parsedMs) ? parsedMs : null;
+      const resetTimeIso = resetAtMs !== null ? new Date(resetAtMs).toISOString() : null;
+      const untouched = remainingPpm === PPM_SCALE2 && resetAtMs === null;
+      const likelyReset = resetAtMs !== null && resetAtMs <= nowMs;
+      const displayName = b.displayName ?? b.display_name ?? bucketId;
+      const windowStr = b.window ?? (bucketId.includes("weekly") ? "7d" : "5h");
+      seenIds.add(bucketId);
+      results.push({
+        bucketId,
+        displayName,
+        groupName,
+        window: windowStr,
+        remainingFraction,
+        remainingPpm,
+        resetTimeIso,
+        resetAtMs,
+        untouched,
+        likelyReset
+      });
+    }
+  }
+  return results;
+}
+function computeEffectiveMemberBudget(params) {
+  const freezeFloor = params.elasticFreezeFloorPpm ?? 2e5;
+  const approvedExtra = Math.max(0, params.approvedExtraPpm ?? 0);
+  const elasticFrozen = params.poolOfficialRemainingPpm !== null && params.poolOfficialRemainingPpm < freezeFloor;
+  let baseCeiling;
+  if (params.allocatedPpm <= 0) {
+    baseCeiling = 0;
+  } else if (elasticFrozen || params.burstMaxPpm <= params.allocatedPpm) {
+    baseCeiling = params.allocatedPpm;
+  } else {
+    baseCeiling = params.burstMaxPpm;
+  }
+  const effectiveCeilingPpm = Math.min(2e6, baseCeiling + approvedExtra);
+  const remainingMemberPpm = Math.max(0, effectiveCeilingPpm - params.myUsedPpm);
+  const utilizationPpm = effectiveCeilingPpm <= 0 ? params.myUsedPpm > 0 ? 2e6 : PPM_SCALE2 : Math.round(params.myUsedPpm * PPM_SCALE2 / effectiveCeilingPpm);
+  return {
+    elasticFrozen,
+    effectiveCeilingPpm,
+    remainingMemberPpm,
+    utilizationPpm
+  };
+}
+var HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
+function selectTargetBucketsForModel(state, modelName) {
+  const group = classifyModelBucketGroup2(modelName);
+  const preferred5hId = defaultFiveHourBucketForGroup2(group);
+  const preferredWeeklyId = group === "gemini" ? "gemini-weekly" : "3p-weekly";
+  const fiveHourBucket = state.buckets.find((b) => b.bucketId === preferred5hId) ?? state.buckets.find(
+    (b) => b.bucketId.startsWith(group) && b.window === "5h"
+  ) ?? (group === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : void 0);
+  const weeklyBucket = state.buckets.find(
+    (b) => b.bucketId === preferredWeeklyId
+  );
+  const targetBucketId = fiveHourBucket?.bucketId ?? preferred5hId;
+  const memberBudget = state.myBucketBudgets.find(
+    (mb) => mb.bucketId === targetBucketId
+  );
+  return { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId };
+}
+function evaluateTurnGuardrail(params) {
+  const { state, invocationNum } = params;
+  const nowMs = params.nowMs ?? Date.now();
+  if (state.mode === "personal_bypass") {
+    return {
+      action: "allow_silent_bypass",
+      reasonCode: "PERSONAL_BYPASS",
+      targetBucketId: "none",
+      utilizationPpm: 0,
+      officialRemainingPpm: null,
+      resetAtMs: null,
+      peerCollisionLeases: [],
+      contextBloatWarning: false,
+      shouldInjectEconomySteering: false,
+      userMessage: null
+    };
+  }
+  const { fiveHourBucket, weeklyBucket, memberBudget, targetBucketId } = selectTargetBucketsForModel(state, params.modelName);
+  const activeFiveHour = fiveHourBucket && !(fiveHourBucket.resetAtMs !== null && fiveHourBucket.resetAtMs <= nowMs) ? fiveHourBucket : void 0;
+  const activeWeekly = weeklyBucket && !(weeklyBucket.resetAtMs !== null && weeklyBucket.resetAtMs <= nowMs) ? weeklyBucket : void 0;
+  const officialRemainingPpm = activeFiveHour?.remainingPpm ?? null;
+  const resetAtMs = activeFiveHour?.resetAtMs ?? memberBudget?.windowResetAtMs ?? null;
+  const peerCollisionLeases = state.peerActiveLeases.filter(
+    (l) => l.bucketId === targetBucketId && l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
+  );
+  const contextBloatWarning = (state.activeLocalContextTokens ?? 0) > 15e4 && (state.activeLocalCacheHitRatio ?? 1) < 0.5;
+  const shouldInjectEconomySteering = state.economyAutopilotEnabled && officialRemainingPpm !== null && officialRemainingPpm <= state.economyAutoActivateBelowPpm;
+  if (state.mode === "restricted_family") {
+    return {
+      action: "block_terminate",
+      reasonCode: "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+      targetBucketId,
+      utilizationPpm: PPM_SCALE2,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: false,
+      userMessage: "\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u767B\u5F55\u7684\u5BB6\u5EAD\u7EC4\u8D26\u53F7\u672A\u5F00\u901A\u5171\u4EAB\u914D\u989D\u6743\u9650\uFF080 PPM\uFF09\u3002\u8BF7\u5728\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4F7F\u7528\u5408\u89C4\u5207\u53F7\u5411\u5BFC\u5207\u6362\u81F3\u60A8\u7684\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF08\u5207\u6362\u540E 0 \u79D2\u8FDB\u5165\u65E0\u9650\u5236\u76F4\u901A\u6A21\u5F0F\uFF09\uFF0C\u6216\u8054\u7CFB\u5BB6\u5EAD\u7BA1\u7406\u5458\u5F00\u901A\u6388\u6743\u3002"
+    };
+  }
+  const fiveHourExhausted = activeFiveHour !== void 0 && activeFiveHour.remainingPpm <= 1e4;
+  const weeklyExhausted = activeWeekly !== void 0 && activeWeekly.remainingPpm <= 1e4;
+  if (state.zeroCreditBurnEnabled && (fiveHourExhausted || weeklyExhausted)) {
+    const exhaustedId = fiveHourExhausted ? activeFiveHour.bucketId : activeWeekly.bucketId;
+    return {
+      action: "block_terminate",
+      reasonCode: "ZERO_CREDIT_BURN_HARD_LOCK",
+      targetBucketId: exhaustedId,
+      utilizationPpm: PPM_SCALE2,
+      officialRemainingPpm: fiveHourExhausted ? activeFiveHour.remainingPpm : activeWeekly.remainingPpm,
+      resetAtMs: fiveHourExhausted ? activeFiveHour.resetAtMs : activeWeekly.resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: false,
+      userMessage: `\u{1F6D1} [\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501 \xB7 0-Token \u4FDD\u62A4\u62E6\u622A] \u68C0\u6D4B\u5230\u514D\u8D39\u914D\u989D\u6C60 (${exhaustedId}) \u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u300C\u4E25\u7981\u6D88\u8017\u4ED8\u8D39\u79EF\u5206 (Zero-Credit-Burn)\u300D\u5B89\u5168\u9501\uFF0C\u4E3A\u60A8\u5B88\u4F4F\u8D26\u6237 Prompt/Flow Credits \u4F59\u989D\uFF01\u8BF7\u6539\u7528\u4ECD\u6709\u4F59\u91CF\u7684\u5176\u4ED6\u6A21\u578B\u6C60\u3001\u5408\u89C4\u5207\u6362\u5907\u7528\u8D26\u53F7\u6216\u7B49\u5F85\u7A97\u53E3\u81EA\u52A8\u91CD\u7F6E\u3002`
+    };
+  }
+  let utilizationPpm = officialRemainingPpm !== null ? PPM_SCALE2 - officialRemainingPpm : 0;
+  let hardBlockEnabled = true;
+  if (memberBudget && memberBudget.windowResetAtMs > nowMs) {
+    const eff = computeEffectiveMemberBudget({
+      allocatedPpm: memberBudget.allocatedPpm,
+      burstMaxPpm: memberBudget.burstMaxPpm,
+      approvedExtraPpm: memberBudget.approvedExtraPpm,
+      myUsedPpm: memberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm
+    });
+    utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
+    hardBlockEnabled = memberBudget.hardBlockEnabled;
+  }
+  const isHeavyIntent = invocationNum === 0 && typeof params.lastUserInput === "string" && HEAVY_INTENT_RE.test(params.lastUserInput);
+  const effectiveRemainingPpm = Math.max(0, PPM_SCALE2 - utilizationPpm);
+  if (isHeavyIntent && effectiveRemainingPpm < state.swarmPreflightMinRemainingPpm) {
+    const pctLeft = (effectiveRemainingPpm / 1e4).toFixed(1);
+    return {
+      action: "block_terminate",
+      reasonCode: "HEAVY_TASK_LOW_QUOTA_PREFLIGHT",
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: true,
+      userMessage: `\u{1F6D1} [\u957F\u4EFB\u52A1\u542F\u52A8\u524D\u914D\u989D\u9884\u68C0 \xB7 0-Token \u62E6\u622A] \u5F53\u524D ${targetBucketId} \u53EF\u7528\u9884\u7B97\u4EC5\u5269 ${pctLeft}%\uFF08\u4F4E\u4E8E\u957F\u4EFB\u52A1\u5B89\u5168\u6C34\u4F4D ${(state.swarmPreflightMinRemainingPpm / 1e4).toFixed(0)}%\uFF09\uFF0C\u6B64\u65F6\u542F\u52A8 /swarm \u6216 /goal \u6781\u6613\u4E2D\u9014\u89E6\u53D1 429 \u65AD\u6D41\u3002\u5EFA\u8BAE\u5148\u5207\u6362\u7A7A\u95F2\u5907\u7528\u53F7\u3001\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\u6216\u7B49\u5F85\u7A97\u53E3\u91CD\u7F6E\u3002`
+    };
+  }
+  if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
+    if (invocationNum === 0) {
+      return {
+        action: "block_terminate",
+        reasonCode: "BUDGET_100_TURN_START",
+        targetBucketId,
+        utilizationPpm,
+        officialRemainingPpm,
+        resetAtMs,
+        peerCollisionLeases,
+        contextBloatWarning,
+        shouldInjectEconomySteering: false,
+        userMessage: `\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5728 ${targetBucketId} \u7A97\u53E3\u7684\u5B50\u9884\u7B97\u5DF2\u8FBE 100%\u3002\u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4E09\u5927\u51FA\u8DEF\u6062\u590D\u5DE5\u4F5C\uFF1A\u2460 \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u76F4\u901A\uFF09\uFF1B\u2461 \u4E00\u952E\u5411\u7BA1\u7406\u5458\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\uFF1B\u2462 \u6539\u7528\u5176\u4ED6\u5145\u88D5\u6A21\u578B\u6C60\u6216\u7B49\u5F85\u81EA\u52A8\u91CD\u7F6E\u3002`
+      };
+    }
+    if (utilizationPpm >= state.runawayLoopHardCapPpm) {
+      return {
+        action: "block_terminate",
+        reasonCode: "RUNAWAY_LOOP_HARD_FUSE",
+        targetBucketId,
+        utilizationPpm,
+        officialRemainingPpm,
+        resetAtMs,
+        peerCollisionLeases,
+        contextBloatWarning,
+        shouldInjectEconomySteering: false,
+        userMessage: `\u{1F6D1} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u8D85\u51FA ${targetBucketId} \u786C\u7F13\u51B2\u4E0A\u9650 (${(utilizationPpm / 1e4).toFixed(1)}%)\uFF0C\u5DF2\u5B89\u5168\u505C\u673A\u4FDD\u62A4\u5BB6\u5EAD\u5171\u4EAB\u6C60\u3002\u5F53\u524D\u4EE3\u7801\u4E0E\u4F1A\u8BDD\u8FDB\u5EA6\u5DF2\u5B8C\u6574\u4FDD\u5B58\u3002`
+      };
+    }
+    return {
+      action: "allow_mid_turn_finish",
+      reasonCode: "BUDGET_100_TURN_START",
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: true,
+      userMessage: null
+    };
+  }
+  if (utilizationPpm >= state.sprintWarn95Ppm) {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    return {
+      action: "warn_95_sprint",
+      reasonCode: "BUDGET_95_SPRINT",
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering: true,
+      userMessage: `\u26A0\uFE0F **\u5BB6\u5EAD\u914D\u989D\u51B2\u523A\u63D0\u9192\uFF08${targetBucketId} \u5DF2\u7528 ${usedPct}%\uFF09**\uFF1A\u672C\u8F6E\u6536\u5C3E\u5DE5\u4F5C\u4E0D\u53D7\u5F71\u54CD\uFF0C\u5EFA\u8BAE\u5F00\u542F\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/) \u7684\u300C\u7701\u6D41\u80F6\u56CA\u300D\u6216\u51C6\u5907\u5207\u6362\u5907\u7528\u53F7\u3002`
+    };
+  }
+  if (utilizationPpm >= state.softWarn80Ppm) {
+    const usedPct = (utilizationPpm / 1e4).toFixed(1);
+    const bloatTip = contextBloatWarning ? " \u68C0\u6D4B\u5230\u5F53\u524D\u4F1A\u8BDD\u5355\u6B65\u4E0A\u4E0B\u6587\u8D85\u8FC7 150k Token \u4E14\u7F13\u5B58\u547D\u4E2D\u7387\u8F83\u4F4E\uFF0C\u5EFA\u8BAE\u6267\u884C `/compact` \u6216\u65B0\u5EFA\u4F1A\u8BDD\u7701\u6D41\u3002" : "";
+    return {
+      action: "warn_80_advisory",
+      reasonCode: "BUDGET_80_ADVISORY",
+      targetBucketId,
+      utilizationPpm,
+      officialRemainingPpm,
+      resetAtMs,
+      peerCollisionLeases,
+      contextBloatWarning,
+      shouldInjectEconomySteering,
+      userMessage: `\u{1F4A1} **\u5BB6\u5EAD\u914D\u989D\u6E29\u548C\u63D0\u9192\uFF08${targetBucketId} \u5DF2\u7528 ${usedPct}%\uFF09**\uFF1A\u5171\u4EAB\u5B50\u9884\u7B97\u5DF2\u8FDB\u5165\u540E 20% \u533A\u95F4\u3002${bloatTip}`
+    };
+  }
+  return {
+    action: "allow",
+    reasonCode: "OK",
+    targetBucketId,
+    utilizationPpm,
+    officialRemainingPpm,
+    resetAtMs,
+    peerCollisionLeases,
+    contextBloatWarning,
+    shouldInjectEconomySteering,
+    userMessage: null
+  };
+}
+
+// packages/core/src/win32-fs-safe.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import fs9 from "node:fs";
+import fsp2 from "node:fs/promises";
+import path9 from "node:path";
+var WIN32_FS_RETRY_DELAYS_MS2 = [15, 30, 60, 120];
+var TRANSIENT_FS_CODES2 = /* @__PURE__ */ new Set([
+  "EPERM",
+  "EBUSY",
+  "EACCES",
+  "ENOTEMPTY",
+  "EMFILE"
+]);
+function isTransientWindowsFsError2(err) {
+  if (!err || typeof err !== "object") {
+    return false;
+  }
+  const code = err.code;
+  return typeof code === "string" && TRANSIENT_FS_CODES2.has(code);
+}
+var sharedSleepBuffer2 = new Int32Array(new SharedArrayBuffer(4));
+function sleepSync2(ms) {
+  if (ms <= 0) {
+    return;
+  }
+  Atomics.wait(sharedSleepBuffer2, 0, 0, ms);
+}
+function withWindowsFsRetrySync2(operation, delaysMs = WIN32_FS_RETRY_DELAYS_MS2) {
+  let lastErr;
+  for (let attempt = 0; attempt <= delaysMs.length; attempt++) {
+    try {
+      return operation();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientWindowsFsError2(err) || attempt === delaysMs.length) {
+        throw err;
+      }
+      sleepSync2(delaysMs[attempt]);
+    }
+  }
+  throw lastErr;
+}
+function ensureDirSync2(dirPath) {
+  if (fs9.existsSync(dirPath)) {
+    return;
+  }
+  withWindowsFsRetrySync2(() => {
+    fs9.mkdirSync(dirPath, { recursive: true });
+  });
+}
+function atomicWriteFileSync2(targetPath, content) {
+  const resolvedTarget = path9.resolve(targetPath);
+  const parentDir = path9.dirname(resolvedTarget);
+  ensureDirSync2(parentDir);
+  const randHex = randomBytes2(6).toString("hex");
+  const tempPath = path9.join(
+    parentDir,
+    `.${path9.basename(resolvedTarget)}.tmp-${process.pid}-${randHex}`
+  );
+  try {
+    const fd = withWindowsFsRetrySync2(
+      () => fs9.openSync(tempPath, fs9.constants.O_CREAT | fs9.constants.O_EXCL | fs9.constants.O_WRONLY, 384)
+    );
+    try {
+      if (typeof content === "string") {
+        fs9.writeFileSync(fd, content, { encoding: "utf8" });
+      } else {
+        fs9.writeFileSync(fd, content);
+      }
+      fs9.fsyncSync(fd);
+    } finally {
+      fs9.closeSync(fd);
+    }
+    withWindowsFsRetrySync2(() => {
+      fs9.renameSync(tempPath, resolvedTarget);
+    });
+  } catch (err) {
+    try {
+      if (fs9.existsSync(tempPath)) {
+        withWindowsFsRetrySync2(() => fs9.unlinkSync(tempPath));
+      }
+    } catch {
+    }
+    throw err;
+  }
+}
+function isPureAscii(str) {
+  for (let i = 0; i < str.length; i++) {
+    if (str.charCodeAt(i) > 127) {
+      return false;
+    }
+  }
+  return true;
+}
+function resolveSafeNodeExecutable(options) {
+  const env = options?.envOverride ?? process.env;
+  const currentExec = options?.execPathOverride ?? process.execPath;
+  const asciiCandidates = [];
+  if (currentExec && /node(?:\.exe)?$/i.test(path9.basename(currentExec)) && !/\.(?:cmd|bat)$/i.test(currentExec) && isPureAscii(currentExec)) {
+    asciiCandidates.push(currentExec);
+  }
+  const progFiles = env.ProgramFiles || "C:\\Program Files";
+  asciiCandidates.push(path9.join(progFiles, "nodejs", "node.exe"));
+  const progFilesX86 = env["ProgramFiles(x86)"];
+  if (progFilesX86) {
+    asciiCandidates.push(path9.join(progFilesX86, "nodejs", "node.exe"));
+  }
+  if (env.PATH) {
+    for (const dir of env.PATH.split(path9.delimiter)) {
+      const trimmed = dir.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const candidate = path9.join(trimmed, process.platform === "win32" ? "node.exe" : "node");
+      if (isPureAscii(candidate)) {
+        asciiCandidates.push(candidate);
+      }
+    }
+  }
+  for (const cand of asciiCandidates) {
+    if (!/\.(?:cmd|bat)$/i.test(cand) && fs9.existsSync(cand)) {
+      return cand;
+    }
+  }
+  if (currentExec && !/\.(?:cmd|bat)$/i.test(currentExec) && fs9.existsSync(currentExec)) {
+    return currentExec;
+  }
+  return process.platform === "win32" ? "node.exe" : "node";
+}
+
+// packages/hooks/src/hook-runner.ts
+import { spawn as spawn2 } from "node:child_process";
+import fs10 from "node:fs";
+import fsp3 from "node:fs/promises";
+import os5 from "node:os";
+import path10 from "node:path";
+import { fileURLToPath } from "node:url";
+var HOOK_INTERNAL_TIMEOUT_MS = 120;
+var MAX_STATE_FILE_BYTES = 64 * 1024;
+var MAX_STDIN_BYTES = 256 * 1024;
+var SESSION_WARMUP_STALE_MS = 6e4;
+var POST_INVOCATION_REFRESH_STALE_MS = 3e4;
+var RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
+var ECONOMY_STEERING_PROMPT = "[Quota Guard] Remaining 5h quota is low. Prefer targeted line-range reads, concise answers, and zero subagents unless explicitly requested.";
+function resolveHookPluginDataDir(env = process.env) {
+  const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) {
+      return c.trim();
+    }
+  }
+  const home = (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0 ? env.USERPROFILE.trim() : "") || os5.homedir();
+  return path10.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
+}
+function resolveHookPluginRootDir(env = process.env) {
+  const candidates = [env.PLUGIN_ROOT, env.AGY_FC_PLUGIN_ROOT];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) {
+      return c.trim();
+    }
+  }
+  return process.cwd();
+}
+function supportsUserMarkdownMetadata(lsVersion) {
+  if (typeof lsVersion !== "string") {
+    return false;
+  }
+  const match = /^v?(\d+)\.(\d+)/.exec(lsVersion.trim());
+  if (!match) {
+    return false;
+  }
+  const major = Number.parseInt(match[1], 10);
+  const minor = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) {
+    return false;
+  }
+  return major > 2 || major === 2 && minor >= 38;
+}
+var VALID_MODES = /* @__PURE__ */ new Set([
+  "local_only",
+  "signed_out",
+  "personal_bypass",
+  "authorized_family",
+  "restricted_family"
+]);
+function parseQuotaStateSnapshotFast(rawText) {
+  if (!rawText || rawText.length > MAX_STATE_FILE_BYTES) {
+    return null;
+  }
+  let raw;
+  try {
+    raw = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw;
+  if (obj.schemaVersion !== void 0 && obj.schemaVersion !== 2) {
+    return null;
+  }
+  const rawMode = obj.mode;
+  if (typeof rawMode !== "string" || !VALID_MODES.has(rawMode)) {
+    return null;
+  }
+  if (obj.buckets !== void 0 && !Array.isArray(obj.buckets)) {
+    return null;
+  }
+  const buckets = [];
+  for (const item of obj.buckets ?? []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const b = item;
+    if (typeof b.bucketId !== "string" || b.bucketId.length < 2) {
+      continue;
+    }
+    const remainingPpm = typeof b.remainingPpm === "number" && Number.isFinite(b.remainingPpm) ? Math.max(0, Math.min(PPM_SCALE2, Math.round(b.remainingPpm))) : typeof b.remainingFraction === "number" && Number.isFinite(b.remainingFraction) ? Math.max(0, Math.min(PPM_SCALE2, Math.round(b.remainingFraction * PPM_SCALE2))) : null;
+    if (remainingPpm === null) {
+      continue;
+    }
+    const remainingFraction = typeof b.remainingFraction === "number" && Number.isFinite(b.remainingFraction) ? Math.max(0, Math.min(1, b.remainingFraction)) : remainingPpm / PPM_SCALE2;
+    const resetAtMs = typeof b.resetAtMs === "number" && Number.isFinite(b.resetAtMs) && b.resetAtMs >= 0 ? b.resetAtMs : null;
+    buckets.push({
+      bucketId: b.bucketId,
+      displayName: typeof b.displayName === "string" && b.displayName ? b.displayName : b.bucketId,
+      groupName: typeof b.groupName === "string" && b.groupName ? b.groupName : "Models",
+      window: typeof b.window === "string" && b.window ? b.window : b.bucketId.includes("weekly") ? "7d" : "5h",
+      remainingFraction,
+      remainingPpm,
+      resetTimeIso: typeof b.resetTimeIso === "string" ? b.resetTimeIso : null,
+      resetAtMs,
+      untouched: Boolean(b.untouched),
+      likelyReset: Boolean(b.likelyReset)
+    });
+  }
+  const myBucketBudgets = [];
+  for (const item of Array.isArray(obj.myBucketBudgets) ? obj.myBucketBudgets : []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const mb = item;
+    if (typeof mb.bucketId !== "string" || typeof mb.windowResetAtMs !== "number") {
+      continue;
+    }
+    myBucketBudgets.push({
+      bucketId: mb.bucketId,
+      windowResetAtMs: mb.windowResetAtMs,
+      allocatedPpm: typeof mb.allocatedPpm === "number" ? mb.allocatedPpm : 25e4,
+      burstMaxPpm: typeof mb.burstMaxPpm === "number" ? mb.burstMaxPpm : 5e5,
+      approvedExtraPpm: typeof mb.approvedExtraPpm === "number" ? mb.approvedExtraPpm : 0,
+      myUsedPpm: typeof mb.myUsedPpm === "number" ? mb.myUsedPpm : 0,
+      poolOfficialRemainingPpm: typeof mb.poolOfficialRemainingPpm === "number" ? mb.poolOfficialRemainingPpm : null,
+      elasticFrozen: Boolean(mb.elasticFrozen),
+      hardBlockEnabled: mb.hardBlockEnabled !== false
+    });
+  }
+  const peerActiveLeases = [];
+  for (const item of Array.isArray(obj.peerActiveLeases) ? obj.peerActiveLeases : []) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const l = item;
+    if (typeof l.leaseId !== "string" || typeof l.bucketId !== "string" || typeof l.expiresAtMs !== "number") {
+      continue;
+    }
+    const kind = l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal" ? l.workloadKind : "interactive";
+    peerActiveLeases.push({
+      leaseId: l.leaseId,
+      bucketId: l.bucketId,
+      workloadKind: kind,
+      estBurnPpmPerMin: typeof l.estBurnPpmPerMin === "number" ? l.estBurnPpmPerMin : 0,
+      expiresAtMs: l.expiresAtMs,
+      e2eeHintBlob: typeof l.e2eeHintBlob === "string" ? l.e2eeHintBlob : null
+    });
+  }
+  const rawCredits = obj.credits && typeof obj.credits === "object" && !Array.isArray(obj.credits) ? obj.credits : null;
+  return {
+    schemaVersion: 2,
+    updatedAtMs: typeof obj.updatedAtMs === "number" && Number.isFinite(obj.updatedAtMs) ? obj.updatedAtMs : 0,
+    lsVersion: typeof obj.lsVersion === "string" ? obj.lsVersion : null,
+    mode: rawMode,
+    activeAccountBlindId: typeof obj.activeAccountBlindId === "string" ? obj.activeAccountBlindId : null,
+    confirmedAccountFingerprint: typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
+    pendingSwitch: Boolean(obj.pendingSwitch),
+    zeroCreditBurnEnabled: obj.zeroCreditBurnEnabled !== false,
+    economyAutopilotEnabled: obj.economyAutopilotEnabled !== false,
+    economyAutoActivateBelowPpm: typeof obj.economyAutoActivateBelowPpm === "number" ? obj.economyAutoActivateBelowPpm : 15e4,
+    economyTargetModel: typeof obj.economyTargetModel === "string" && obj.economyTargetModel.trim() ? obj.economyTargetModel.trim() : "gemini-2.5-pro",
+    swarmPreflightMinRemainingPpm: typeof obj.swarmPreflightMinRemainingPpm === "number" ? obj.swarmPreflightMinRemainingPpm : 2e5,
+    softWarn80Ppm: typeof obj.softWarn80Ppm === "number" ? obj.softWarn80Ppm : 8e5,
+    sprintWarn95Ppm: typeof obj.sprintWarn95Ppm === "number" ? obj.sprintWarn95Ppm : 95e4,
+    hardBlock100Ppm: typeof obj.hardBlock100Ppm === "number" ? obj.hardBlock100Ppm : 1e6,
+    runawayLoopHardCapPpm: typeof obj.runawayLoopHardCapPpm === "number" ? obj.runawayLoopHardCapPpm : 105e4,
+    credits: rawCredits ? {
+      userTierId: typeof rawCredits.userTierId === "string" ? rawCredits.userTierId : null,
+      userTierName: typeof rawCredits.userTierName === "string" ? rawCredits.userTierName : null,
+      availablePromptCredits: typeof rawCredits.availablePromptCredits === "number" ? rawCredits.availablePromptCredits : null,
+      availableFlowCredits: typeof rawCredits.availableFlowCredits === "number" ? rawCredits.availableFlowCredits : null,
+      monthlyPromptCredits: typeof rawCredits.monthlyPromptCredits === "number" ? rawCredits.monthlyPromptCredits : null,
+      monthlyFlowCredits: typeof rawCredits.monthlyFlowCredits === "number" ? rawCredits.monthlyFlowCredits : null
+    } : null,
+    buckets,
+    myBucketBudgets,
+    peerActiveLeases,
+    ...typeof obj.activeLocalContextTokens === "number" ? { activeLocalContextTokens: obj.activeLocalContextTokens } : {},
+    ...typeof obj.activeLocalCacheHitRatio === "number" ? { activeLocalCacheHitRatio: obj.activeLocalCacheHitRatio } : {}
+  };
+}
+async function defaultReadStateFileAsync(stateFilePath, env = process.env) {
+  const simulatedHangMs = Number.parseInt(String(env.AGY_FC_SIMULATE_HANG_MS ?? "0"), 10);
+  if (Number.isFinite(simulatedHangMs) && simulatedHangMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, simulatedHangMs));
+  }
+  try {
+    const stat = await fsp3.stat(stateFilePath);
+    if (!stat.isFile() || stat.size > MAX_STATE_FILE_BYTES) {
+      return null;
+    }
+    return await fsp3.readFile(stateFilePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+function resolveNotifiedFilePath(artifactDirectoryPath) {
+  if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath.trim().length === 0) {
+    return null;
+  }
+  return path10.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
+}
+function readNotifiedStore(notifiedPath) {
+  try {
+    if (!fs10.existsSync(notifiedPath)) {
+      return {};
+    }
+    const raw = fs10.readFileSync(notifiedPath, "utf8");
+    if (!raw || raw.length > 64 * 1024) {
+      return {};
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed;
+  } catch {
+    return {};
+  }
+}
+function writeNotifiedStore(notifiedPath, store) {
+  try {
+    atomicWriteFileSync2(notifiedPath, JSON.stringify(store));
+  } catch {
+  }
+}
+function filterAndRecordDebouncedBands(params) {
+  const { artifactDirectoryPath, conversationId, candidateBands, windowResetAtMs, allClearNow, nowMs } = params;
+  const notifiedPath = resolveNotifiedFilePath(artifactDirectoryPath);
+  if (!notifiedPath || !conversationId) {
+    return new Set(candidateBands);
+  }
+  const store = readNotifiedStore(notifiedPath);
+  const existing = store[conversationId];
+  if (allClearNow) {
+    if (existing) {
+      delete store[conversationId];
+      writeNotifiedStore(notifiedPath, store);
+    }
+    return /* @__PURE__ */ new Set();
+  }
+  const windowChanged = existing !== void 0 && existing.windowResetAtMs !== null && windowResetAtMs !== null && existing.windowResetAtMs !== windowResetAtMs;
+  const alreadyNotified = new Set(
+    !existing || windowChanged || !Array.isArray(existing.notifiedBands) ? [] : existing.notifiedBands
+  );
+  const newlyTriggered = /* @__PURE__ */ new Set();
+  for (const band of candidateBands) {
+    if (!alreadyNotified.has(band)) {
+      newlyTriggered.add(band);
+      alreadyNotified.add(band);
+    }
+  }
+  if (newlyTriggered.size > 0 || windowChanged) {
+    store[conversationId] = {
+      notifiedBands: [...alreadyNotified],
+      windowResetAtMs,
+      updatedAtMs: nowMs
+    };
+    writeNotifiedStore(notifiedPath, store);
+  }
+  return newlyTriggered;
+}
+function formatResetCountdownHint(resetAtMs, nowMs) {
+  if (resetAtMs === null || resetAtMs <= nowMs) {
+    return "\u5373\u5C06\u81EA\u52A8\u91CD\u7F6E";
+  }
+  const diffMin = Math.max(1, Math.ceil((resetAtMs - nowMs) / 6e4));
+  if (diffMin < 60) {
+    return `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${diffMin} \u5206\u949F`;
+  }
+  const hours = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${hours} \u5C0F\u65F6 ${mins} \u5206\u949F` : `\u8DDD\u91CD\u7F6E\u8FD8\u6709 ${hours} \u5C0F\u65F6`;
+}
+function buildTerminationMessage(baseMessage, targetBucketId, resetAtMs, nowMs) {
+  const resetHint = formatResetCountdownHint(resetAtMs, nowMs);
+  if (baseMessage && baseMessage.includes("\u51FA\u8DEF")) {
+    return `${baseMessage}\uFF08${resetHint}\uFF09`;
+  }
+  const header = baseMessage ?? `\u{1F6D1} [\u5BB6\u5EAD\u914D\u989D\u62A4\u680F \xB7 0-Token \u5B89\u5168\u62E6\u622A] \u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5728 ${targetBucketId} \u7A97\u53E3\u7684\u5B50\u9884\u7B97\u5DF2\u8FBE\u4E0A\u9650\uFF08${resetHint}\uFF09\u3002`;
+  return `${header}
+
+\u60A8\u53EF\u901A\u8FC7\u53F3\u4FA7\u300C\u5BB6\u5EAD\u914D\u989D\u300D\u9762\u677F\u4EFB\u9009\u4EE5\u4E0B\u51FA\u8DEF\u7ACB\u5373\u6062\u590D\u5DE5\u4F5C\uFF1A
+1. \u5408\u89C4\u5207\u6362\u81F3\u4E2A\u4EBA\u975E\u5BB6\u5EAD\u8D26\u53F7\uFF080 \u79D2\u8FDB\u5165\u7269\u7406\u65AD\u8FDE\u76F4\u901A\u6A21\u5F0F\uFF09\uFF1B
+2. \u4E00\u952E\u5411\u5BB6\u5EAD\u7BA1\u7406\u5458\u7533\u8BF7\u672C\u5468\u671F\u4E34\u65F6\u52A0\u989D\uFF1B
+3. \u6539\u7528\u5F53\u524D\u4ECD\u6709\u4F59\u91CF\u7684\u5176\u4ED6\u6A21\u578B\u6C60\u6216\u7B49\u5F85\u81EA\u52A8\u91CD\u7F6E\u3002`;
+}
+function spawnDetachedSyncWorker(req, env, customSpawner) {
+  if (customSpawner) {
+    customSpawner(req);
+    return;
+  }
+  if (env.AGY_FC_DISABLE_DETACHED_SPAWN === "1") {
+    return;
+  }
+  try {
+    const syncScriptPath = path10.resolve(req.pluginRootDir, "dist", "hooks", "sync-detached.mjs");
+    if (!fs10.existsSync(syncScriptPath)) {
+      return;
+    }
+    const nodeExe = resolveSafeNodeExecutable({ envOverride: env });
+    const child = spawn2(
+      nodeExe,
+      [syncScriptPath, req.transcriptPath, req.conversationId],
+      {
+        cwd: req.pluginRootDir,
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+        windowsHide: true,
+        env: {
+          ...env,
+          PLUGIN_DATA: req.pluginDataDir,
+          PLUGIN_ROOT: req.pluginRootDir,
+          AGY_FC_SYNC_REASON: req.reason
+        }
+      }
+    );
+    child.unref();
+  } catch {
+  }
+}
+function computeEffectiveRemainingForModel(state, modelName, nowMs) {
+  const bucketGroup = classifyModelBucketGroup2(modelName);
+  const preferred5h = defaultFiveHourBucketForGroup2(bucketGroup);
+  const bucket = state.buckets.find((b) => b.bucketId === preferred5h) ?? state.buckets.find((b) => b.bucketId.startsWith(bucketGroup) && b.window === "5h") ?? (bucketGroup === "argon" ? state.buckets.find((b) => b.bucketId === "3p-5h") : void 0);
+  const activeBucket = bucket && !(bucket.resetAtMs !== null && bucket.resetAtMs <= nowMs) ? bucket : void 0;
+  const targetBucketId = activeBucket?.bucketId ?? preferred5h;
+  const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
+  let effectiveRemainingPpm = officialRemainingPpm ?? PPM_SCALE2;
+  const memberBudget = state.myBucketBudgets.find(
+    (mb) => mb.bucketId === targetBucketId && mb.windowResetAtMs > nowMs
+  );
+  if (memberBudget) {
+    const eff = computeEffectiveMemberBudget({
+      allocatedPpm: memberBudget.allocatedPpm,
+      burstMaxPpm: memberBudget.burstMaxPpm,
+      approvedExtraPpm: memberBudget.approvedExtraPpm,
+      myUsedPpm: memberBudget.myUsedPpm,
+      poolOfficialRemainingPpm: memberBudget.poolOfficialRemainingPpm ?? officialRemainingPpm
+    });
+    effectiveRemainingPpm = Math.min(
+      effectiveRemainingPpm,
+      Math.max(0, PPM_SCALE2 - eff.utilizationPpm)
+    );
+  }
+  return {
+    targetBucketId,
+    effectiveRemainingPpm,
+    officialRemainingPpm,
+    bucketGroup
+  };
+}
+function handleSessionStart(params) {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (state?.mode === "personal_bypass") {
+    return {};
+  }
+  if (!state || nowMs - state.updatedAtMs > SESSION_WARMUP_STALE_MS) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "session_start"
+      },
+      env,
+      onSpawnDetached
+    );
+  }
+  if (!state) {
+    return {};
+  }
+  const activeHeavyPeerLeases = state.peerActiveLeases.filter(
+    (l) => l.expiresAtMs > nowMs && (l.workloadKind === "heavy_swarm" || l.workloadKind === "heavy_goal")
+  );
+  if (activeHeavyPeerLeases.length > 0 && supportsUserMarkdownMetadata(state.lsVersion)) {
+    const fired = filterAndRecordDebouncedBands({
+      artifactDirectoryPath: input.artifactDirectoryPath,
+      conversationId: input.conversationId,
+      candidateBands: ["session_peer_lease"],
+      windowResetAtMs: activeHeavyPeerLeases[0].expiresAtMs,
+      allClearNow: false,
+      nowMs
+    });
+    if (fired.has("session_peer_lease")) {
+      const bucketsText = [...new Set(activeHeavyPeerLeases.map((l) => l.bucketId))].join(", ");
+      return {
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: "",
+              metadata: {
+                user_markdown: `\u{1F7E0} **\u5BB6\u5EAD\u5171\u4EAB\u53F7\u5FD9\u788C\u63D0\u793A**\uFF1A\u5F53\u524D\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6B63\u5728 \`${bucketsText}\` \u8FD0\u884C\u9AD8\u8D1F\u8F7D\u4EFB\u52A1\uFF08\`/swarm\` \u6216 \`/goal\`\uFF09\u3002\u5EFA\u8BAE\u9519\u5CF0\u5E76\u53D1\u6216\u67E5\u770B\u53F3\u4FA7 [\u5BB6\u5EAD\u914D\u989D\u9762\u677F](sidecar://agy-family-control/monitor/)\u3002`
+              }
+            }
+          }
+        ]
+      };
+    }
+  }
+  return {};
+}
+function handlePreInvocation(params) {
+  const { input, state, nowMs } = params;
+  if (!state || state.mode === "personal_bypass") {
+    return {};
+  }
+  const invocationNum = typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum) ? Math.max(0, Math.floor(input.invocationNum)) : 0;
+  const decision = evaluateTurnGuardrail({
+    state,
+    invocationNum,
+    modelName: input.modelName ?? null,
+    lastUserInput: input.lastUserInput ?? null,
+    nowMs
+  });
+  if (decision.action === "allow_silent_bypass") {
+    return {};
+  }
+  if (decision.action === "block_terminate") {
+    if (invocationNum === 0 || invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS && decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE") {
+      return {
+        injectSteps: [
+          {
+            errorMessage: {
+              userMessage: buildTerminationMessage(
+                decision.userMessage,
+                decision.targetBucketId,
+                decision.resetAtMs,
+                nowMs
+              )
+            }
+          }
+        ],
+        terminationBehavior: "terminate"
+      };
+    }
+    return {};
+  }
+  if (invocationNum > 0) {
+    return {};
+  }
+  const candidateBands = [];
+  if (decision.action === "warn_95_sprint") {
+    candidateBands.push("warn_95");
+  } else if (decision.action === "warn_80_advisory") {
+    candidateBands.push("warn_80");
+  }
+  if (decision.peerCollisionLeases.length > 0) {
+    candidateBands.push("peer_lease");
+  }
+  if (state.economyAutopilotEnabled && decision.shouldInjectEconomySteering) {
+    candidateBands.push("economy_steering");
+  }
+  const allClearNow = candidateBands.length === 0;
+  const newlyTriggered = filterAndRecordDebouncedBands({
+    artifactDirectoryPath: input.artifactDirectoryPath,
+    conversationId: input.conversationId,
+    candidateBands,
+    windowResetAtMs: decision.resetAtMs,
+    allClearNow,
+    nowMs
+  });
+  if (newlyTriggered.size === 0) {
+    return {};
+  }
+  const markdownSegments = [];
+  if (newlyTriggered.has("warn_95") && decision.userMessage) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
+    markdownSegments.push(`${decision.userMessage}\uFF08${resetHint}\uFF09`);
+  } else if (newlyTriggered.has("warn_80") && decision.userMessage) {
+    const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs);
+    markdownSegments.push(`${decision.userMessage}\uFF08${resetHint}\uFF09`);
+  }
+  if (newlyTriggered.has("peer_lease")) {
+    markdownSegments.push(
+      `\u{1F7E0} **\u534F\u540C\u79DF\u7EA6\u9632\u649E\u8F66\u63D0\u9192**\uFF1A\u5171\u4EAB\u6C60 \`${decision.targetBucketId}\` \u6B63\u6709\u5176\u4ED6\u5BB6\u5EAD\u6210\u5458\u6301\u6709\u6D3B\u8DC3\u9AD8\u8D1F\u8F7D\u79DF\u7EA6\uFF08\`/swarm\` / \`/goal\`\uFF09\uFF0C\u5E76\u53D1\u5927\u4EFB\u52A1\u53EF\u80FD\u89E6\u53D1 429 \u9650\u6D41\u3002`
+    );
+  }
+  const systemPromptText = newlyTriggered.has("economy_steering") ? ECONOMY_STEERING_PROMPT : "";
+  const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
+  if (!canRenderUserMarkdown) {
+    if (systemPromptText.length > 0) {
+      return {
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: systemPromptText
+            }
+          }
+        ],
+        terminationBehavior: ""
+      };
+    }
+    return {};
+  }
+  if (markdownSegments.length > 0) {
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: systemPromptText,
+            metadata: {
+              user_markdown: markdownSegments.join("\n\n")
+            }
+          }
+        }
+      ],
+      terminationBehavior: ""
+    };
+  }
+  if (systemPromptText.length > 0) {
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage: systemPromptText
+          }
+        }
+      ],
+      terminationBehavior: ""
+    };
+  }
+  return {};
+}
+function handlePreToolUse(params) {
+  const { input, state, nowMs } = params;
+  if (!state || state.mode === "personal_bypass") {
+    return {};
+  }
+  const toolName = input.toolCall?.name;
+  if (toolName !== "swarm" && toolName !== "invoke_subagent" && toolName !== "run_workflow") {
+    return {};
+  }
+  const args = input.toolCall?.args && typeof input.toolCall.args === "object" && !Array.isArray(input.toolCall.args) ? input.toolCall.args : {};
+  if (toolName === "swarm") {
+    const action = typeof args.action === "string" ? args.action : "";
+    if (action !== "add" && action !== "model") {
+      return {};
+    }
+  }
+  const requestedModel = typeof args.model === "string" && args.model.trim().length > 0 ? args.model.trim() : input.modelName ?? null;
+  const { targetBucketId, effectiveRemainingPpm, officialRemainingPpm } = computeEffectiveRemainingForModel(state, requestedModel, nowMs);
+  if (state.mode === "restricted_family") {
+    return {
+      decision: "deny",
+      reason: "\u5F53\u524D\u5BB6\u5EAD\u5171\u4EAB\u8D26\u53F7\u5904\u4E8E\u53D7\u9650 0 \u914D\u989D\u72B6\u6001\uFF0C\u5DF2\u62E6\u622A\u5B50\u4EE3\u7406/\u7FA4\u667A\u6D3E\u751F\u3002"
+    };
+  }
+  if (state.zeroCreditBurnEnabled && officialRemainingPpm !== null && officialRemainingPpm <= 1e4) {
+    return {
+      decision: "deny",
+      reason: `\u514D\u8D39\u914D\u989D\u6C60 (${targetBucketId}) \u5269\u4F59\u4E0D\u8DB3 1%\uFF0C\u5DF2\u89E6\u53D1\u4ED8\u8D39 AI Credits \u9632\u6263\u786C\u9501\uFF0C\u7981\u6B62\u6D3E\u751F\u5B50\u4EE3\u7406\u3002`
+    };
+  }
+  let fanOutCount = 1;
+  if (toolName === "swarm") {
+    if (Array.isArray(args.tasks) && args.tasks.length > 0) {
+      fanOutCount = args.tasks.length;
+    } else if (typeof args.n === "number" && Number.isFinite(args.n) && args.n > 1) {
+      fanOutCount = Math.floor(args.n);
+    }
+  } else if (toolName === "run_workflow") {
+    fanOutCount = 2;
+  }
+  const fallbackModel = state.economyTargetModel;
+  const supportsModelArg = toolName === "swarm" || toolName === "invoke_subagent";
+  const fallbackPool = computeEffectiveRemainingForModel(state, fallbackModel, nowMs);
+  const alreadyOnFallback = typeof requestedModel === "string" && requestedModel.toLowerCase() === fallbackModel.toLowerCase();
+  if (supportsModelArg && state.economyAutopilotEnabled && !alreadyOnFallback && effectiveRemainingPpm <= state.economyAutoActivateBelowPpm && fallbackPool.effectiveRemainingPpm > Math.max(25e4, effectiveRemainingPpm)) {
+    return {
+      decision: "allow",
+      overwrite: {
+        model: fallbackModel
+      }
+    };
+  }
+  if (effectiveRemainingPpm < 25e4 && (fanOutCount >= 2 || effectiveRemainingPpm < 12e4)) {
+    const remPct = (effectiveRemainingPpm / 1e4).toFixed(0);
+    const estLow = Math.min(90, Math.max(4, fanOutCount * 4));
+    const estHigh = Math.min(99, Math.max(8, fanOutCount * 6 + 1));
+    return {
+      decision: "ask",
+      reason: `\u5F53\u524D\u5BB6\u5EAD ${targetBucketId} \u5B50\u9884\u7B97\u4EC5\u5269 ${remPct}%\uFF0C\u672C\u6B21\u64CD\u4F5C\u5C06\u5E76\u53D1\u6D3E\u751F ${fanOutCount} \u4E2A\u5B50\u4EE3\u7406\uFF0C\u9884\u8BA1\u6D88\u8017\u7EA6 ${estLow}%~${estHigh}% \u914D\u989D\u3002\u662F\u5426\u786E\u8BA4\u7EE7\u7EED\uFF1F`
+    };
+  }
+  return {};
+}
+function handlePostInvocation(params) {
+  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  if (!state || state.mode === "personal_bypass") {
+    return {};
+  }
+  if (nowMs - state.updatedAtMs > POST_INVOCATION_REFRESH_STALE_MS) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "post_invocation"
+      },
+      env,
+      onSpawnDetached
+    );
+  }
+  const invocationNum = typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum) ? Math.max(0, Math.floor(input.invocationNum)) : 0;
+  if (invocationNum < RUNAWAY_LOOP_MIN_INVOCATIONS) {
+    return {};
+  }
+  const decision = evaluateTurnGuardrail({
+    state,
+    invocationNum,
+    modelName: input.modelName ?? null,
+    nowMs
+  });
+  if (decision.action === "block_terminate" && (decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE" || decision.reasonCode === "ZERO_CREDIT_BURN_HARD_LOCK")) {
+    return {
+      injectSteps: [
+        {
+          errorMessage: {
+            userMessage: decision.userMessage ?? `\u{1F6D1} [\u957F\u5FAA\u73AF\u786C\u7F13\u51B2\u4FDD\u9669\u4E1D\u89E6\u53D1] \u5F53\u524D\u65E0\u4EBA\u503C\u5B88\u5FAA\u73AF\u5DF2\u7A7F\u900F ${decision.targetBucketId} \u5B89\u5168\u4E0A\u9650\uFF0C\u5DF2\u81EA\u52A8\u5B89\u5168\u505C\u673A\u3002`
+          }
+        }
+      ],
+      terminationBehavior: "terminate"
+    };
+  }
+  return {};
+}
+function handleStop(params) {
+  const { input, state, pluginDataDir, pluginRootDir, env, onSpawnDetached } = params;
+  if (input.fullyIdle === true && state?.mode !== "personal_bypass") {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "stop_idle"
+      },
+      env,
+      onSpawnDetached
+    );
+  }
+  return {};
+}
+async function executeHookEvent(options) {
+  const env = options.env ?? process.env;
+  const timeoutMs = options.timeoutMs ?? HOOK_INTERNAL_TIMEOUT_MS;
+  const nowMs = options.nowMs ?? Date.now();
+  const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
+  const stateFilePath = path10.join(pluginDataDir, "quota-state.json");
+  const reader = options.readStateFileAsync ?? ((p) => defaultReadStateFileAsync(p, env));
+  let timerHandle;
+  const timeoutFallback = new Promise((resolve) => {
+    timerHandle = setTimeout(() => resolve({}), timeoutMs);
+    timerHandle.unref?.();
+  });
+  const evaluationTask = (async () => {
+    const rawStateText = await reader(stateFilePath);
+    const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
+    const eventName = (options.eventName || options.input.hookEventName || "").trim();
+    switch (eventName) {
+      case "SessionStart":
+        return handleSessionStart({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached
+        });
+      case "PreInvocation":
+        return handlePreInvocation({
+          input: options.input,
+          state,
+          nowMs
+        });
+      case "PreToolUse":
+        return handlePreToolUse({
+          input: options.input,
+          state,
+          nowMs
+        });
+      case "PostInvocation":
+        return handlePostInvocation({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          nowMs,
+          env,
+          onSpawnDetached: options.onSpawnDetached
+        });
+      case "Stop":
+        return handleStop({
+          input: options.input,
+          state,
+          pluginDataDir,
+          pluginRootDir,
+          env,
+          onSpawnDetached: options.onSpawnDetached
+        });
+      default:
+        return {};
+    }
+  })().catch(() => ({}));
+  try {
+    return await Promise.race([evaluationTask, timeoutFallback]);
+  } catch {
+    return {};
+  } finally {
+    if (timerHandle !== void 0) {
+      clearTimeout(timerHandle);
+    }
+  }
+}
+function readStdinWithLimit(maxBytes) {
+  return new Promise((resolve) => {
+    if (process.stdin.isTTY) {
+      resolve("");
+      return;
+    }
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    const done = (text) => {
+      if (settled) return;
+      settled = true;
+      resolve(text);
+    };
+    process.stdin.on("data", (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+      total += buf.length;
+      if (total > maxBytes) {
+        done("");
+        return;
+      }
+      chunks.push(buf);
+    });
+    process.stdin.on("end", () => {
+      done(Buffer.concat(chunks).toString("utf8"));
+    });
+    process.stdin.on("error", () => {
+      done("");
+    });
+  });
+}
+async function runCliMain() {
+  let finalized = false;
+  const finishAndExitZero = (payload) => {
+    if (!finalized) {
+      finalized = true;
+      let serialized = "{}";
+      try {
+        serialized = JSON.stringify(payload ?? {});
+      } catch {
+        serialized = "{}";
+      }
+      try {
+        process.stdout.write(`${serialized}
+`);
+      } catch {
+      }
+    }
+    process.exit(0);
+  };
+  process.on("uncaughtException", () => finishAndExitZero({}));
+  process.on("unhandledRejection", () => finishAndExitZero({}));
+  const hardDeadline = setTimeout(() => {
+    finishAndExitZero({});
+  }, HOOK_INTERNAL_TIMEOUT_MS);
+  hardDeadline.unref?.();
+  try {
+    const cliEventArg = process.argv[2] ?? "";
+    const rawStdin = await readStdinWithLimit(MAX_STDIN_BYTES);
+    let parsedInput = {};
+    if (rawStdin.trim().length > 0) {
+      try {
+        const candidate = JSON.parse(rawStdin);
+        if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+          parsedInput = candidate;
+        }
+      } catch {
+        clearTimeout(hardDeadline);
+        finishAndExitZero({});
+      }
+    }
+    const result = await executeHookEvent({
+      eventName: cliEventArg || parsedInput.hookEventName || "",
+      input: parsedInput
+    });
+    clearTimeout(hardDeadline);
+    finishAndExitZero(result);
+  } catch {
+    clearTimeout(hardDeadline);
+    finishAndExitZero({});
+  }
+}
+var isDirectCliExecution = (() => {
+  const entryArg = process.argv[1];
+  if (!entryArg || /sync-detached\.[cm]?[jt]s$/i.test(entryArg)) {
+    return false;
+  }
+  const normalize = (p) => {
+    let resolved = path10.resolve(p);
+    try {
+      resolved = fs10.realpathSync(resolved);
+    } catch {
+    }
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(fileURLToPath(import.meta.url)) === normalize(entryArg);
+})();
+if (isDirectCliExecution) {
+  void runCliMain();
+}
+
+// packages/hooks/src/sync-detached.ts
+var WORKER_MAX_LIFETIME_MS = 25e3;
+var LS_RPC_TIMEOUT_MS = 350;
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+async function discoverLocalLanguageServer2(env) {
+  const envAddr = env.ANTIGRAVITY_LS_ADDRESS?.trim();
+  const envCsrf = env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+  if (envAddr && envCsrf) {
+    const baseUrl = /^https?:\/\//i.test(envAddr) ? envAddr : `http://${envAddr}`;
+    return {
+      baseUrl: baseUrl.replace(/\/+$/, ""),
+      csrfToken: envCsrf,
+      lsVersion: null
+    };
+  }
+  const home = typeof env.USERPROFILE === "string" && env.USERPROFILE.trim() || os6.homedir();
+  const daemonDir = path11.join(home, ".gemini", "antigravity", "daemon");
+  if (!fs11.existsSync(daemonDir)) {
+    return null;
+  }
+  let entries = [];
+  try {
+    for (const name of fs11.readdirSync(daemonDir)) {
+      if (!/^hub_\d+\.json$/i.test(name)) continue;
+      const fullPath = path11.join(daemonDir, name);
+      try {
+        const st = fs11.statSync(fullPath);
+        if (st.isFile() && st.size <= 16 * 1024) {
+          entries.push({ fullPath, mtimeMs: st.mtimeMs });
+        }
+      } catch {
+      }
+    }
+  } catch {
+    return null;
+  }
+  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const item of entries) {
+    try {
+      const parsed = JSON.parse(fs11.readFileSync(item.fullPath, "utf8"));
+      if (typeof parsed.pid !== "number" || typeof parsed.httpPort !== "number" || parsed.httpPort <= 0 || parsed.httpPort > 65535 || typeof parsed.csrfToken !== "string" || !parsed.csrfToken.trim()) {
+        continue;
+      }
+      if (!isProcessAlive(parsed.pid)) {
+        continue;
+      }
+      const baseUrl = `http://127.0.0.1:${parsed.httpPort}`;
+      const healthRes = await fetch(`${baseUrl}/healthz`, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(200)
+      }).catch(() => null);
+      if (healthRes && healthRes.ok) {
+        return {
+          baseUrl,
+          csrfToken: parsed.csrfToken.trim(),
+          lsVersion: typeof parsed.lsVersion === "string" ? parsed.lsVersion : null
+        };
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+async function defaultLoadCoreRuntime() {
+  return { runDetachedSync };
+}
+async function runFallbackLocalQuotaRefresh(pluginDataDir, env) {
+  const statePath = path11.join(pluginDataDir, "quota-state.json");
+  let existing = null;
+  if (fs11.existsSync(statePath)) {
+    try {
+      existing = parseQuotaStateSnapshotFast(fs11.readFileSync(statePath, "utf8"));
+    } catch {
+      existing = null;
+    }
+  }
+  if (existing?.mode === "personal_bypass") {
+    return { mode: "fallback_bypass_skip" };
+  }
+  const ls = await discoverLocalLanguageServer2(env);
+  if (!ls) {
+    return { mode: "fallback_noop" };
+  }
+  const quotaRes = await fetch(
+    `${ls.baseUrl}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Connect-Protocol-Version": "1",
+        "x-codeium-csrf-token": ls.csrfToken
+      },
+      body: "{}",
+      redirect: "error",
+      signal: AbortSignal.timeout(LS_RPC_TIMEOUT_MS)
+    }
+  ).catch(() => null);
+  if (!quotaRes || !quotaRes.ok) {
+    return { mode: "fallback_noop" };
+  }
+  const rawJson = await quotaRes.json().catch(() => null);
+  if (!rawJson) {
+    return { mode: "fallback_noop" };
+  }
+  const nowMs = Date.now();
+  const buckets = normalizeOfficialQuotaBuckets2(rawJson, nowMs);
+  const nextSnapshot = existing ? {
+    ...existing,
+    updatedAtMs: nowMs,
+    lsVersion: ls.lsVersion ?? existing.lsVersion,
+    buckets: buckets.length > 0 ? buckets : existing.buckets
+  } : {
+    schemaVersion: 2,
+    updatedAtMs: nowMs,
+    lsVersion: ls.lsVersion,
+    mode: "local_only",
+    activeAccountBlindId: null,
+    confirmedAccountFingerprint: null,
+    pendingSwitch: false,
+    zeroCreditBurnEnabled: true,
+    economyAutopilotEnabled: true,
+    economyAutoActivateBelowPpm: 15e4,
+    economyTargetModel: "gemini-2.5-pro",
+    swarmPreflightMinRemainingPpm: 2e5,
+    softWarn80Ppm: 8e5,
+    sprintWarn95Ppm: 95e4,
+    hardBlock100Ppm: 1e6,
+    runawayLoopHardCapPpm: 105e4,
+    credits: null,
+    buckets,
+    myBucketBudgets: [],
+    peerActiveLeases: []
+  };
+  atomicWriteFileSync2(statePath, JSON.stringify(nextSnapshot, null, 2));
+  return { mode: "fallback_ls_updated" };
+}
+async function executeDetachedSyncWorker(options = {}) {
+  const env = options.env ?? process.env;
+  const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const localAppDataDir = options.localAppDataDir ?? (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim() ? env.LOCALAPPDATA.trim() : void 0);
+  try {
+    const loader = options.coreRuntimeLoader ?? defaultLoadCoreRuntime;
+    const coreMod = await loader();
+    if (coreMod && typeof coreMod.runDetachedSync === "function") {
+      await coreMod.runDetachedSync({
+        pluginDataDir,
+        ...localAppDataDir ? { localAppDataDir } : {},
+        ...options.transcriptPath ? { transcriptPath: options.transcriptPath } : {},
+        ...options.conversationId ? { conversationId: options.conversationId } : {}
+      });
+      return { delegatedToCore: true, status: "core_sync_completed" };
+    }
+    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env);
+    return { delegatedToCore: false, status: fb.mode };
+  } catch {
+    return { delegatedToCore: false, status: "swallowed_error" };
+  }
+}
+var isDirectCliExecution2 = (() => {
+  const entryArg = process.argv[1];
+  if (!entryArg) {
+    return false;
+  }
+  const normalize = (p) => {
+    let resolved = path11.resolve(p);
+    try {
+      resolved = fs11.realpathSync(resolved);
+    } catch {
+    }
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(fileURLToPath2(import.meta.url)) === normalize(entryArg);
+})();
+if (isDirectCliExecution2) {
+  const safetyTimer = setTimeout(() => {
+    process.exit(0);
+  }, WORKER_MAX_LIFETIME_MS);
+  safetyTimer.unref?.();
+  const transcriptPath = process.argv[2] ?? "";
+  const conversationId = process.argv[3] ?? "";
+  try {
+    await executeDetachedSyncWorker({
+      transcriptPath: transcriptPath || void 0,
+      conversationId: conversationId || void 0
+    });
+  } finally {
+    clearTimeout(safetyTimer);
+    process.exitCode = 0;
+  }
+}
+export {
+  executeDetachedSyncWorker
+};
