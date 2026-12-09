@@ -327,7 +327,7 @@ function invokeWin32VaultOp(request: Win32VaultStdinRequest): string {
       encoding: "utf8",
       shell: false,
       windowsHide: true,
-      timeout: 15_000,
+      timeout: 45_000,
     },
   );
 

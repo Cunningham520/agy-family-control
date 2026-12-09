@@ -31380,7 +31380,7 @@ function invokeWin32VaultOp(request) {
     encoding: "utf8",
     shell: false,
     windowsHide: true,
-    timeout: 15e3
+    timeout: 45e3
   });
   if (res.error) {
     throw new Error(`Win32 DPAPI/CredMan invocation error: ${res.error.message}`);
