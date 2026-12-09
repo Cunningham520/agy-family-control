@@ -911,8 +911,12 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
   }
 });
 
-test('real %LOCALAPPDATA%\\agy\\bin\\agy.exe plugin validate --strict passes against root repo with 0 warnings', () => {
+test('real %LOCALAPPDATA%\\agy\\bin\\agy.exe plugin validate --strict passes against root repo with 0 warnings', (t) => {
   const agyExe = resolveDefaultAgyExecutable();
+  if ((!agyExe || !existsSync(agyExe)) && process.env.CI) {
+    t.skip('agy.exe is not installed on ephemeral CI runners');
+    return;
+  }
   assert.ok(agyExe && existsSync(agyExe), 'Expected %LOCALAPPDATA%\\agy\\bin\\agy.exe to be installed on this Windows machine');
 
   const res = spawnSync(agyExe, ['plugin', 'validate', REPO_ROOT, '--strict'], {
