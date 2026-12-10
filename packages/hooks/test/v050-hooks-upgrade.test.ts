@@ -151,7 +151,7 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
   const hb = JSON.parse(
     fs.readFileSync(path.join(dataDir, HOOK_HEARTBEAT_FILENAME), "utf8"),
   ) as { version: string; hookSeq: number; sealMac?: string };
-  assert.equal(hb.version, "0.5.0");
+  assert.equal(hb.version, "0.5.1");
   assert.equal(hb.hookSeq, 2, "hookSeq must increment monotonically across hook calls");
   assert.ok(hb.sealMac && /^[0-9a-f]{64}$/.test(hb.sealMac), "hook-heartbeat.json must be HMAC-sealed");
 

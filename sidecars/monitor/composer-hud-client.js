@@ -16,7 +16,7 @@
 (function () {
   'use strict';
 
-  var HUD_VERSION = '0.5.0';
+  var HUD_VERSION = '0.5.1';
   if (window.__agyFcHud && window.__agyFcHud.version === HUD_VERSION) {
     return;
   }

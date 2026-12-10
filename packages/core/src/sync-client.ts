@@ -260,6 +260,18 @@ function buildApiUrl(baseUrl: string, apiPath: string): {
  * Enrolls this device's newly generated `Ed25519` public key using a 15-minute one-time enrollment code (`docs/03` §4.2).
  * Private key never leaves Win32 CurrentUser DPAPI!
  */
+export async function getEnrollmentEnvelope(params: {
+  hubApiBaseUrl: string; familyId: string; auditFilePath: string; allowLocalhostHttp?: boolean;
+  fetchImpl?: typeof fetch; proxyUrl?: string | null;
+}): Promise<string | null> {
+  const { fullUrl } = buildApiUrl(params.hubApiBaseUrl, "/api/v1/agent/enrollment-key?familyId=" + encodeURIComponent(params.familyId));
+  const { response } = await auditedFetch({ ...params, method: "GET", url: fullUrl });
+  if (response?.status === 404) return null;
+  if (!response?.ok) throw new Error("Could not verify family enrollment keys");
+  const data = await response.json() as { wrappedDataKeyBlob?: string };
+  return data.wrappedDataKeyBlob ?? null;
+}
+
 export async function enrollDeviceWithFamilyHub(params: {
   hubApiBaseUrl: string;
   familyId: string;
@@ -274,7 +286,7 @@ export async function enrollDeviceWithFamilyHub(params: {
   fetchImpl?: typeof globalThis.fetch;
   proxyUrl?: string | null;
   detectSystemProxy?: boolean;
-}): Promise<{ enrolled: boolean; statusCode: number | null }> {
+}): Promise<{ enrolled: boolean; statusCode: number | null; wrappedDataKeyBlob?: string | null }> {
   const { fullUrl } = buildApiUrl(
     params.hubApiBaseUrl,
     "/api/v1/agent/enroll",
@@ -321,7 +333,8 @@ export async function enrollDeviceWithFamilyHub(params: {
     const status = res.response?.status ?? 0;
     throw new Error(`Device enrollment rejected by Family Hub (HTTP ${status})`);
   }
-  return { enrolled: true, statusCode: res.response!.status };
+  const result = await res.response!.json() as { wrappedDataKeyBlob?: string | null };
+  return { enrolled: true, statusCode: res.response!.status, wrappedDataKeyBlob: result.wrappedDataKeyBlob };
 }
 
 export interface SendSyncPulseResult {
@@ -604,6 +617,7 @@ export async function sendStatelessSyncPulse(params: {
  * Sends ONLY `{ accountBlindId }` (ZERO `quotaSample`, ZERO `eventsBatch`) with Ed25519 signature + nonce.
  */
 export async function sendAgentIdentityProbe(params: {
+  memberEcdhPublicJwk?: string;
   ctx: SyncTransportContext;
   accountBlindId: string;
   nowMs?: number;
@@ -614,6 +628,7 @@ export async function sendAgentIdentityProbe(params: {
 }> {
   const payload: AgentIdentityProbeRequest =
     AgentIdentityProbeRequestSchema.parse({
+      ...(params.memberEcdhPublicJwk ? { memberEcdhPublicJwk: params.memberEcdhPublicJwk } : {}),
       accountBlindId: params.accountBlindId,
     });
   const res = await signedAuditedFetch({
@@ -954,6 +969,7 @@ export async function fetchAgentGrants(params: {
 }
 
 export interface RemoteChatRoomSummary {
+  readonly roomKeyWraps?: Array<{ keyVersion: number; accountBlindId: string; wrappedKeyBlob: string }>;
   readonly roomId: string;
   readonly e2eeRoomNameBlob: string;
   readonly creatorAccountBlindId: string;
@@ -965,6 +981,7 @@ export interface RemoteChatRoomSummary {
 }
 
 export interface RemoteChatMessageRecord {
+  readonly keyVersion?: number | null;
   readonly msgId: string;
   readonly roomId: string;
   readonly senderAccountBlindId: string;
@@ -983,6 +1000,7 @@ export async function fetchAgentChatRooms(params: {
     accountBlindId: string;
     accessPolicy: "authorized" | "restricted";
     e2eeProfileBlob: string | null;
+    memberEcdhPublicJwk?: string | null;
   }>;
 }> {
   const queryPath = `/api/v1/agent/chat/rooms?accountBlindId=${encodeURIComponent(params.accountBlindId)}`;
@@ -1007,11 +1025,13 @@ export async function fetchAgentChatRooms(params: {
       accountBlindId: string;
       accessPolicy: "authorized" | "restricted";
       e2eeProfileBlob: string | null;
+    memberEcdhPublicJwk?: string | null;
     }>;
   };
 }
 
 export async function createAgentChatRoom(params: {
+  roomKeyWraps?: Array<{ accountBlindId: string; wrappedKeyBlob: string }>;
   ctx: SyncTransportContext;
   roomId: string;
   creatorAccountBlindId: string;
@@ -1020,6 +1040,7 @@ export async function createAgentChatRoom(params: {
   nowMs?: number;
 }): Promise<{ ok: boolean; roomId: string }> {
   const payload: AgentChatRoomCreate = AgentChatRoomCreateSchema.parse({
+    roomKeyWraps: params.roomKeyWraps,
     familyId: params.ctx.familyId,
     roomId: params.roomId,
     creatorAccountBlindId: params.creatorAccountBlindId,
@@ -1075,6 +1096,7 @@ export async function fetchAgentChatMessages(params: {
 }
 
 export async function sendAgentChatMessage(params: {
+  keyVersion?: number;
   ctx: SyncTransportContext;
   roomId: string;
   msgId: string;
@@ -1085,6 +1107,7 @@ export async function sendAgentChatMessage(params: {
 }): Promise<{ ok: boolean; msgId: string }> {
   const sentAtMs = params.sentAtMs ?? Date.now();
   const payload: AgentChatMessageCreate = AgentChatMessageCreateSchema.parse({
+    keyVersion: params.keyVersion,
     familyId: params.ctx.familyId,
     roomId: params.roomId,
     msgId: params.msgId,

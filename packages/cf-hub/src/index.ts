@@ -116,6 +116,7 @@ import {
   DashboardWebhookCreateSchema,
   DashboardWebhookRenewalNotifySchema,
   DashboardWebhookUpdateSchema,
+  UuidLikeSchema,
   type Env,
   type IntegrityStatus,
   MAX_AGENT_BODY_BYTES,
@@ -384,6 +385,13 @@ async function enforceAgentNonce(
     });
   }
   return null;
+}
+
+async function disconnectDashboardSessions(env: Env, familyId: string, accountId?: string | null) {
+  const response = await getFamilyHubStub(env, familyId).fetch("https://do.internal/internal/disconnect-dashboard", {
+    method: "POST", body: JSON.stringify({ accountId }),
+  });
+  if (!response.ok) throw new Error("Could not invalidate dashboard connections");
 }
 
 async function notifyDoPolicyUpdated(
@@ -761,6 +769,14 @@ async function handleAgentApiHost(
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
+  if (method === "GET" && path === "/api/v1/agent/enrollment-key") {
+    const familyId = url.searchParams.get("familyId") ?? "";
+    if (!UuidLikeSchema.safeParse(familyId).success) return agentJson({ error: "invalid_family_id" }, 400);
+    if (!await checkEphemeralIpRateLimit(env.ENROLL_RATE_LIMITER, request, env, "enrollment-key", 20, nowMs)) return agentJson({ error: "rate_limited" }, 429);
+    const row = await getFamilyV2Keys(env.DB, familyId);
+    return agentJson({ wrappedDataKeyBlob: row?.wrapped_data_key_blob ?? null });
+  }
+
   // 1. One-time enrollment: `POST /api/v1/agent/enroll` (IP rate-limited)
   if (method === "POST" && path === "/api/v1/agent/enroll") {
     const allowed = await checkEphemeralIpRateLimit(
@@ -821,6 +837,7 @@ async function handleAgentApiHost(
     return agentJson(
       {
         enrolled: true,
+        wrappedDataKeyBlob: (await getFamilyV2Keys(env.DB, enrollRes.familyId))?.wrapped_data_key_blob ?? undefined,
         familyId: enrollRes.familyId,
         deviceId: validated.data.deviceId,
         ...(enrollRes.boundAccountBlindId
@@ -909,12 +926,13 @@ async function handleAgentApiHost(
       });
     }
     if (validated.data.memberEcdhPublicJwk) {
-      await setMemberEcdhPublicKey(env.DB, {
+      const registered = await setMemberEcdhPublicKey(env.DB, {
         familyId: auth.device.family_id,
         accountBlindId: validated.data.accountBlindId,
         memberEcdhPublicJwk: validated.data.memberEcdhPublicJwk,
         nowMs,
       });
+      if (!registered) return agentJson({ error: "chat_device_key_exists" }, 409);
     }
     return agentJson({
       ok: true,
@@ -1100,30 +1118,21 @@ async function handleAgentApiHost(
       (boundAccounts[0] ?? "");
 
     let wsAccountBlindId = "";
-    let wsAccessPolicy: "authorized" | "restricted" = "authorized";
-
+    let wsAccessPolicy: "authorized" | "restricted" = "restricted";
+    if (hasV3 && boundAccounts.length === 0) return agentJson({ error: "device_account_mismatch" }, 403);
     if (requestedAcct) {
-      if (hasV3 && boundAccounts.length > 0 && !boundAccounts.includes(requestedAcct)) {
-        return agentJson(
-          { error: "device_account_mismatch", serverTimeMs: nowMs },
-          403,
-        );
+      if (!boundAccounts.includes(requestedAcct)) {
+        return agentJson({ error: "device_account_mismatch", serverTimeMs: nowMs }, 403);
       }
-      const acctRow = await env.DB.prepare(
-        `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
-      )
-        .bind(auth.device.family_id, requestedAcct)
+      const account = await env.DB.prepare(
+        `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?
+         AND status = 'active' AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
+      ).bind(auth.device.family_id, requestedAcct, nowMs)
         .first<{ access_policy: "authorized" | "restricted" }>();
-      if (acctRow) {
-        wsAccountBlindId = requestedAcct;
-        wsAccessPolicy = acctRow.access_policy;
-      } else if (hasV3) {
-        wsAccessPolicy = "restricted";
-      }
-    } else if (hasV3) {
-      wsAccessPolicy = "restricted";
+      if (!account) return agentJson({ error: "account_not_authorized", serverTimeMs: nowMs }, 403);
+      wsAccountBlindId = requestedAcct;
+      wsAccessPolicy = account.access_policy;
     }
-
     const stub = getFamilyHubStub(env, auth.device.family_id);
     return await stub.fetch("https://do.internal/internal/ws", {
       method: "GET",
@@ -1906,6 +1915,7 @@ async function handleAgentApiHost(
       roomId,
       msgId,
       senderAccountBlindId: validated.data.senderAccountBlindId,
+      keyVersion: validated.data.keyVersion,
       msgKind: validated.data.msgKind,
       e2eeBodyBlob: validated.data.e2eeBodyBlob,
       sentAtMs: effectiveSentAtMs,
@@ -1928,6 +1938,7 @@ async function handleAgentApiHost(
           msgId,
           roomId,
           senderAccountBlindId: validated.data.senderAccountBlindId,
+          keyVersion: validated.data.keyVersion,
           msgKind: validated.data.msgKind,
           e2eeBodyBlob: validated.data.e2eeBodyBlob,
           sentAtMs: effectiveSentAtMs,
@@ -2602,6 +2613,7 @@ async function handleDashboardHost(
       needsBootstrap: false,
       familyId: fam.family_id,
       v2KeysConfigured: Boolean(v2Keys),
+      wrappedDataKeyBlob: v2Keys?.wrapped_data_key_blob ?? null,
       keyVersion: v2Keys?.key_version ?? 0,
       serverTimeMs: nowMs,
     });
@@ -2659,6 +2671,9 @@ async function handleDashboardHost(
     if (!wsAuth.ok || wsAuth.principal.kind !== "member") {
       return dashboardJson({ error: "unauthorized", serverTimeMs: nowMs }, 401);
     }
+    const jwtPayload = syntheticHeaders.get("Cf-Access-Jwt-Assertion")?.split(".")[1];
+    const claims = jwtPayload ? JSON.parse(new TextDecoder().decode(base64OrUrlToBytes(jwtPayload)!)) : null;
+    const validUntilMs = Math.min(wsAuth.principal.validUntilMs ?? Infinity, claims?.exp ? claims.exp * 1000 : Infinity, nowMs + 3_600_000);
     const effectivePolicy =
       wsAuth.principal.role === "admin"
         ? "authorized"
@@ -2672,6 +2687,7 @@ async function handleDashboardHost(
         Upgrade: "websocket",
         "X-Internal-Family-Id": wsAuth.principal.familyId,
         "X-Internal-Viewer-Role": wsAuth.principal.role,
+        "X-Internal-Valid-Until": String(validUntilMs),
         "X-Internal-Account-Blind-Id": wsAuth.principal.accountBlindId || "",
         "X-Internal-Access-Policy": effectivePolicy,
         ...(requestedDashSubprotocol
@@ -3026,12 +3042,14 @@ async function handleDashboardHost(
         400,
       );
     }
-    await setMemberEcdhPublicKey(env.DB, {
+    const registered = await setMemberEcdhPublicKey(env.DB, {
       familyId: member.familyId,
       accountBlindId: member.accountBlindId,
       memberEcdhPublicJwk: parsed.data.memberEcdhPublicJwk,
+      previousPublicKey: parsed.data.previousPublicKey,
       nowMs,
     });
+    if (!registered) return dashboardJson({ error: "chat_device_key_exists" }, 409);
     return dashboardJson({ ok: true, serverTimeMs: nowMs });
   }
 
@@ -3403,6 +3421,7 @@ async function handleDashboardHost(
       member.familyId,
       sessToken,
     );
+    if (revoked && member.accountBlindId) await disconnectDashboardSessions(env, member.familyId, member.accountBlindId);
     return dashboardJson({ ok: true, revoked, serverTimeMs: nowMs });
   }
 
@@ -3433,6 +3452,7 @@ async function handleDashboardHost(
       member.familyId,
       targetAccount,
     );
+    await disconnectDashboardSessions(env, member.familyId, targetAccount);
     await recordAdminAuditEvent(env.DB, {
       familyId: member.familyId,
       actorBlindId: member.accountBlindId || null,
@@ -4285,6 +4305,7 @@ async function handleDashboardHost(
         400,
       );
     }
+    if (await getFamilyV2Keys(env.DB, member.familyId)) return dashboardJson({ error: "keys_already_configured" }, 409);
     await upsertFamilyV2Keys(env.DB, env.SERVER_ACCESS_PEPPER, {
       familyId: member.familyId,
       ...parsed.data,
@@ -4317,6 +4338,11 @@ async function handleDashboardHost(
         { error: "invalid_key_rotation_payload", serverTimeMs: nowMs },
         400,
       );
+    }
+    const prior = await getFamilyV2Keys(env.DB, member.familyId);
+    if (!prior || parsed.data.previousKeyVersion !== prior.key_version ||
+        prior.admin_public_key_spki_b64 !== parsed.data.adminPublicKeySpkiB64) {
+      return dashboardJson({ error: "key_version_conflict" }, 409);
     }
     const rotated = await rotateFamilyV2Keys(env.DB, env.SERVER_ACCESS_PEPPER, {
       familyId: member.familyId,
@@ -4526,6 +4552,7 @@ async function handleDashboardHost(
       accountBlindId: parsed.data.accountBlindId,
       actorAccountBlindId: member.accountBlindId,
       actorIsAdmin: member.role === "admin",
+      expectedKeyVersion: parsed.data.expectedKeyVersion,
       roomKeyWraps: parsed.data.roomKeyWraps,
       nowMs,
     });
@@ -4595,6 +4622,7 @@ async function handleDashboardHost(
       roomId,
       msgId,
       senderAccountBlindId: member.accountBlindId,
+      keyVersion: parsed.data.keyVersion,
       msgKind: parsed.data.msgKind,
       e2eeBodyBlob: parsed.data.e2eeBodyBlob,
       sentAtMs: effectiveSentAtMs,
@@ -4617,6 +4645,7 @@ async function handleDashboardHost(
           msgId,
           roomId,
           senderAccountBlindId: member.accountBlindId,
+          keyVersion: parsed.data.keyVersion,
           msgKind: parsed.data.msgKind,
           e2eeBodyBlob: parsed.data.e2eeBodyBlob,
           sentAtMs: effectiveSentAtMs,

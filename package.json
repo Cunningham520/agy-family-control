@@ -1,6 +1,6 @@
 {
   "name": "agy-family-control-monorepo",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "description": "Windows-native zero-knowledge Antigravity family quota control, real-time account switch isolation, pre-enrolled E2EE family roster & permissions, fair restricted-admin enforcement, and 6-layer anti-tamper integrity.",

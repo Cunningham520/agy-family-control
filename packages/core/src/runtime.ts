@@ -1,4 +1,4 @@
-import { randomUUID, type webcrypto } from "node:crypto";
+import { randomUUID, webcrypto, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,9 +22,13 @@ import {
   extractConfigSecurityFields,
   extractQuotaStateSecurityFields,
   generateDeviceEd25519KeyPair,
+  generateMemberEcdhKeyPair,
+  wrapRoomKeyForMember,
+  unwrapRoomKeyForMember,
   importEd25519PrivateKeyFromPkcs8,
   sealForOwnerPublicKey,
   sha256Bytes,
+  unwrapSecretWithOwnerKey,
   verifyStateSealMac,
 } from "./crypto-e2ee.ts";
 import {
@@ -113,6 +117,7 @@ import {
 import {
   createAgentChatRoom,
   enrollDeviceWithFamilyHub,
+  getEnrollmentEnvelope,
   FamilyHibernatingWsClient,
   fetchAgentChatMessages,
   fetchAgentChatRooms,
@@ -2435,10 +2440,22 @@ export class FamilyControlRuntime {
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
 
-    const derived = await deriveFamilyKeys(input.familyPasskey, familyId);
+    let derived = await deriveFamilyKeys(input.familyPasskey, familyId);
     const kp = await generateDeviceEd25519KeyPair();
 
     try {
+      const envelope = input.dryRun ? null : await getEnrollmentEnvelope({
+        hubApiBaseUrl: endpointUrl, familyId, auditFilePath: this.auditFilePath,
+        allowLocalhostHttp: this.opts.allowLocalhostHttp, fetchImpl: this.opts.fetchImpl, proxyUrl: config.proxyUrl,
+      });
+      if (envelope) {
+        const stable = await unwrapSecretWithOwnerKey<{ familyKey: string }>(
+          derived.kE2ee, envelope, "family_data_key", familyId,
+        );
+        derived.zeroizeMasterKey();
+        derived = await deriveFamilyKeys(stable.familyKey, familyId);
+      }
+
       const enrollRes = await enrollDeviceWithFamilyHub({
         hubApiBaseUrl: endpointUrl,
         familyId,
@@ -2897,6 +2914,57 @@ export class FamilyControlRuntime {
     return res;
   }
 
+  private async chatDeviceKey(familyId: string, accountId: string, create: boolean) {
+    if (!/^[0-9a-f]{64}$/.test(accountId)) throw new Error("Invalid chat account");
+    const entropy = Buffer.from("agy-chat-device:" + familyId + ":" + accountId);
+    const keyFile = path.join(this.pluginDataDir, "chat-" + accountId + ".dpapi");
+    if (!fs.existsSync(keyFile)) {
+      if (!create) return null;
+      const pair = await generateMemberEcdhKeyPair();
+      const staging = keyFile + "." + randomUUID();
+      try {
+        const data = Buffer.from(JSON.stringify({ jwk: pair.publicKeyJwk, pkcs8: Buffer.from(pair.privateKeyPkcs8Bytes).toString("base64") }));
+        try { fs.writeFileSync(staging, this.vault.protectBytes(data, entropy), { flag: "wx", mode: 0o600 }); }
+        finally { data.fill(0); }
+        try { fs.linkSync(staging, keyFile); }
+        catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
+      } finally {
+        pair.zeroizePrivateKey();
+        fs.rmSync(staging, { force: true });
+      }
+    }
+    const raw = this.vault.unprotectBytes(fs.readFileSync(keyFile), entropy);
+    try {
+      const data = JSON.parse(Buffer.from(raw).toString("utf8"));
+      const privateKey = await webcrypto.subtle.importKey("pkcs8", Buffer.from(data.pkcs8, "base64"), { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+      return { privateKey, publicJwk: JSON.stringify(data.jwk) };
+    } finally { raw.fill(0); }
+  }
+
+  private async chatDirectory(ctx: SyncTransportContext, accountId: string) {
+    const result = await fetchAgentChatRooms({ ctx, accountBlindId: accountId });
+    const member = result.familyMembers.find(m => m.accountBlindId === accountId);
+    if (member && !member.memberEcdhPublicJwk) {
+      const local = await this.chatDeviceKey(ctx.familyId, accountId, true);
+      if (local) {
+        await sendAgentIdentityProbe({ ctx, accountBlindId: accountId, memberEcdhPublicJwk: local.publicJwk });
+        member.memberEcdhPublicJwk = local.publicJwk;
+      }
+    }
+    return result;
+  }
+
+  private async chatMessageKey(room: RemoteChatRoomSummary, accountId: string, familyId: string,
+    base: webcrypto.CryptoKey, version: number, legacy: boolean) {
+    const wrap = room.roomKeyWraps?.find(w => w.keyVersion === version && w.accountBlindId === accountId);
+    if (wrap) {
+      const key = await this.chatDeviceKey(familyId, accountId, false);
+      if (key) return unwrapRoomKeyForMember({ memberPrivateKey: key.privateKey, wrappedKeyBlob: wrap.wrappedKeyBlob, familyId, roomId: room.roomId, keyVersion: version, recipientAccountBlindId: accountId });
+    }
+    if (room.isDefaultFamilyRoom || legacy) return deriveChatRoomKey(base, room.roomId, version);
+    throw new Error("请在已登记聊天密钥的设备上打开私聊，或在网页更新房间密钥。");
+  }
+
   public async listChatRoomsDecrypted(): Promise<{
     rooms: Array<RemoteChatRoomSummary & { roomName: string }>;
     familyMembers: Array<{
@@ -2911,10 +2979,7 @@ export class FamilyControlRuntime {
     if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || !config.familyId) {
       return { rooms: [], familyMembers: [] };
     }
-    const raw = await fetchAgentChatRooms({
-      ctx: cryptoMat.syncCtx,
-      accountBlindId: snap.activeAccountBlindId,
-    });
+    const raw = await this.chatDirectory(cryptoMat.syncCtx, snap.activeAccountBlindId);
 
     const rooms: Array<RemoteChatRoomSummary & { roomName: string }> = [];
     for (const r of raw.rooms) {
@@ -2928,7 +2993,7 @@ export class FamilyControlRuntime {
               familyId: config.familyId,
               recordType: "chat_room_name",
               roomId: r.roomId,
-              keyVersion: r.keyVersion,
+              keyVersion: 1,
             },
           );
           if (dec.name) roomName = dec.name;
@@ -2999,7 +3064,15 @@ export class FamilyControlRuntime {
         keyVersion: 1,
       },
     );
+    const directory = await this.chatDirectory(cryptoMat.syncCtx, snap.activeAccountBlindId);
+    const roomKeyRaw = randomBytes(32);
+    const roomKeyWraps = await Promise.all(members.map(async accountBlindId => {
+      const jwk = directory.familyMembers.find(m => m.accountBlindId === accountBlindId)?.memberEcdhPublicJwk;
+      if (!jwk) throw new Error("请所有群成员先打开插件群聊或登记网页聊天公钥。");
+      return { accountBlindId, wrappedKeyBlob: await wrapRoomKeyForMember({ memberPublicKeyJwk: JSON.parse(jwk), roomKeyRaw, familyId: config.familyId!, roomId, keyVersion: 1, recipientAccountBlindId: accountBlindId }) };
+    })).finally(() => roomKeyRaw.fill(0));
     return createAgentChatRoom({
+      roomKeyWraps,
       ctx: cryptoMat.syncCtx,
       roomId,
       creatorAccountBlindId: snap.activeAccountBlindId,
@@ -3026,14 +3099,15 @@ export class FamilyControlRuntime {
       accountBlindId: snap.activeAccountBlindId,
       limit,
     });
-    const roomKey =
-      opts?.roomKey ??
-      (await deriveChatRoomKey(cryptoMat.kChatBase, roomId, keyVersion));
+    const rooms = await fetchAgentChatRooms({ ctx: cryptoMat.syncCtx, accountBlindId: snap.activeAccountBlindId });
+    const room = rooms.rooms.find(r => r.roomId === roomId);
+    if (!room) return [];
     const out: Array<RemoteChatMessageRecord & { text: string }> = [];
     for (const m of raw) {
       let text = "[已加密消息]";
       try {
         // `B-06`: `decryptE2eeBlob` tries fixed timeScope "0" first and falls back to `String(m.sentAtMs)` for legacy v0.3 messages!
+        const roomKey = opts?.roomKey ?? await this.chatMessageKey(room, snap.activeAccountBlindId, config.familyId, cryptoMat.kChatBase, m.keyVersion ?? keyVersion, m.keyVersion == null);
         const dec = await decryptE2eeBlob<{ text?: string }>(roomKey, m.e2eeBodyBlob, {
           familyId: config.familyId,
           recordType: "chat_msg",
@@ -3075,13 +3149,10 @@ export class FamilyControlRuntime {
     }
     const msgId = randomUUID();
     const sentAtMs = Date.now();
-    const roomKey =
-      input.roomKey ??
-      (await deriveChatRoomKey(
-        cryptoMat.kChatBase,
-        input.roomId,
-        input.keyVersion ?? 1,
-      ));
+    const directory = await this.chatDirectory(cryptoMat.syncCtx, snap.activeAccountBlindId);
+    const room = directory.rooms.find(r => r.roomId === input.roomId);
+    if (!room) throw new Error("Room not available");
+    const roomKey = input.roomKey ?? await this.chatMessageKey(room, snap.activeAccountBlindId, config.familyId, cryptoMat.kChatBase, room.keyVersion, false);
     // `B-06`: `encryptE2eeBlob` binds `chat_msg` AAD timeScope to fixed `"0"`
     const e2eeBodyBlob = await encryptE2eeBlob(
       roomKey,
@@ -3094,6 +3165,7 @@ export class FamilyControlRuntime {
       },
     );
     return sendAgentChatMessage({
+      keyVersion: room.keyVersion,
       ctx: cryptoMat.syncCtx,
       roomId: input.roomId,
       msgId,

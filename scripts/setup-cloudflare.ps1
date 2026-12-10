@@ -262,7 +262,7 @@ foreach ($rlName in @('AGENT_RATE_LIMITER', 'ENROLL_RATE_LIMITER', 'RL_DASHBOARD
 
 if ($DryRun) {
   Write-Host "  [DRY-RUN] Verified template substitution cleanly (Mode=$Mode, REQUIRE_CLOUDFLARE_ACCESS_EDGE=$requireAccessEdge, RL_DASHBOARD bound)." -ForegroundColor Yellow
-  Write-Host "  [DRY-RUN] Would run: npx wrangler d1 migrations apply $DatabaseName --remote (0001_init.sql + 0002_v2_family_upgrade.sql + 0003_v4_family_upgrade.sql)" -ForegroundColor Yellow
+  Write-Host "  [DRY-RUN] Would run: npx wrangler d1 migrations apply $DatabaseName --remote (0001_init.sql + 0002_v2_family_upgrade.sql + 0003_v4_family_upgrade.sql + 0004_v5_roster_integrity_fairness.sql + 0005_key_continuity.sql)" -ForegroundColor Yellow
 } else {
   [System.IO.File]::WriteAllText($TargetConfigPath, $rendered, (New-Object System.Text.UTF8Encoding($false)))
   Write-Host "  [OK] Wrote local git-ignored config: $TargetConfigPath" -ForegroundColor Green

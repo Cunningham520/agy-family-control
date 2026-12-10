@@ -19,7 +19,7 @@ import {
 } from "./schemas.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.5.0";
+export const CORE_CLIENT_VERSION = "0.5.1";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",
@@ -30,6 +30,11 @@ export const TRACKED_INTEGRITY_FILES = [
   "dist/mcp-app/server.mjs",
   "dist/mcp-app/app.html",
   "sidecars/monitor/main.mjs",
+  "sidecars/monitor/composer-hud-bridge.mjs",
+  "sidecars/monitor/composer-hud-client.js",
+  "sidecars/monitor/win32-toast.mjs",
+  "sidecars/monitor/win32-vote-popup.mjs",
+  "sidecars/monitor/sidecar.json",
 ] as const;
 
 export const INTEGRITY_MANIFEST_FILENAME = "integrity-manifest.json";
@@ -159,9 +164,7 @@ export async function verifyPluginIntegrity(
     manifest = null;
   }
 
-  const filesToHash = manifest
-    ? Object.keys(manifest.files).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    : [...TRACKED_INTEGRITY_FILES];
+  const filesToHash = TRACKED_INTEGRITY_FILES;
 
   const actualFileHashes: Record<string, string> = {};
   const modifiedFiles: string[] = [];

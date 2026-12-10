@@ -1478,6 +1478,11 @@ describe("v0.4.0 Core Upgrade — Runtime Lifecycle (B-08/B-18/B-09/B-19/B-20/B-
           );
           return;
         }
+        if (url.startsWith("/api/v1/agent/chat/rooms") && req.method === "GET") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ rooms: [{ roomId: "12345678-1234-4123-8123-1234567890ab", keyVersion: 1, isDefaultFamilyRoom: true }], familyMembers: [] }));
+          return;
+        }
         if (url === "/api/v1/agent/chat/messages" && req.method === "POST") {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: true, msgId: body.msgId }));
@@ -2027,7 +2032,7 @@ describe("v0.4.0 Core Upgrade — Compliant New Helper Modules", () => {
         fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
       });
 
-      assert.equal(report.coreVersion, "0.5.0");
+      assert.equal(report.coreVersion, "0.5.1");
       assert.ok(report.checks.some((c) => c.id === "node_version" && c.status === "ok"));
       assert.ok(report.checks.some((c) => c.id === "config_integrity" && c.status === "ok"));
       assert.ok(report.checks.some((c) => c.id === "sidecar_alive" && c.status === "ok"));

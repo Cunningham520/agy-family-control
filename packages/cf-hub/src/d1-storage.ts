@@ -1962,44 +1962,13 @@ export async function revokeFamilySessions(
   familyId: string,
   accountBlindId?: string | null,
 ): Promise<number> {
-  let total = 0;
-  try {
-    const sessRes = accountBlindId
-      ? await db
-          .prepare(
-            `DELETE FROM web_member_sessions WHERE family_id = ? AND account_blind_id = ?`,
-          )
-          .bind(familyId, accountBlindId)
-          .run()
-      : await db
-          .prepare(`DELETE FROM web_member_sessions WHERE family_id = ?`)
-          .bind(familyId)
-          .run();
-    total += sessRes.meta?.changes ?? 0;
-  } catch {
-    // Pre-0002 DB
-  }
-  try {
-    const handoffRes = accountBlindId
-      ? await db
-          .prepare(
-            `DELETE FROM web_handoff_tokens
-             WHERE family_id = ? AND account_blind_id = ? AND consumed_at_ms IS NULL`,
-          )
-          .bind(familyId, accountBlindId)
-          .run()
-      : await db
-          .prepare(
-            `DELETE FROM web_handoff_tokens
-             WHERE family_id = ? AND consumed_at_ms IS NULL`,
-          )
-          .bind(familyId)
-          .run();
-    total += handoffRes.meta?.changes ?? 0;
-  } catch {
-    // Pre-0002 DB
-  }
-  return total;
+  const scope = accountBlindId ? "family_id = ? AND account_blind_id = ?" : "family_id = ?";
+  const args = accountBlindId ? [familyId, accountBlindId] : [familyId];
+  const results = await db.batch([
+    db.prepare("DELETE FROM web_member_sessions WHERE " + scope).bind(...args),
+    db.prepare("DELETE FROM web_handoff_tokens WHERE consumed_at_ms IS NULL AND " + scope).bind(...args),
+  ]);
+  return results.reduce((sum, item) => sum + item.meta.changes, 0);
 }
 
 // ============================================================================
@@ -2761,6 +2730,7 @@ export interface FamilyV2KeysRow {
   member_auth_hash: string;
   owner_auth_hash: string;
   admin_public_key_spki_b64: string;
+  wrapped_data_key_blob?: string | null;
   wrapped_admin_private_key_blob: string;
   wrapped_family_key_for_owner_blob: string;
   key_version: number;
@@ -2779,6 +2749,8 @@ export async function upsertFamilyV2Keys(
     wrappedFamilyKeyForOwnerBlob: string;
     ownerEcdhPublicJwk?: string;
     keyVersion: number;
+    previousKeyVersion?: number;
+    wrappedDataKeyBlob?: string;
     nowMs: number;
   },
 ): Promise<void> {
@@ -2787,13 +2759,13 @@ export async function upsertFamilyV2Keys(
     computeV2KeyAuthHashHex(pepper, "owner", params.ownerAuthProofHex),
   ]);
 
-  await db
+  const write = await db
     .prepare(
       `INSERT INTO family_v2_keys (
          family_id, member_auth_hash, owner_auth_hash, admin_public_key_spki_b64,
          wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
-         key_version, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         key_version, updated_at_ms, wrapped_data_key_blob
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(family_id) DO UPDATE SET
          member_auth_hash = excluded.member_auth_hash,
          owner_auth_hash = excluded.owner_auth_hash,
@@ -2801,7 +2773,9 @@ export async function upsertFamilyV2Keys(
          wrapped_admin_private_key_blob = excluded.wrapped_admin_private_key_blob,
          wrapped_family_key_for_owner_blob = excluded.wrapped_family_key_for_owner_blob,
          key_version = excluded.key_version,
-         updated_at_ms = excluded.updated_at_ms`,
+         updated_at_ms = excluded.updated_at_ms,
+         wrapped_data_key_blob = excluded.wrapped_data_key_blob
+       WHERE family_v2_keys.key_version = ?`,
     )
     .bind(
       params.familyId,
@@ -2812,8 +2786,11 @@ export async function upsertFamilyV2Keys(
       params.wrappedFamilyKeyForOwnerBlob,
       params.keyVersion,
       params.nowMs,
+      params.wrappedDataKeyBlob ?? null,
+      params.previousKeyVersion ?? -1,
     )
     .run();
+  if (!write.meta.changes) throw new Error("key_version_conflict");
 
   // Also record into `family_key_versions` ring when 0003 is present
   await db
@@ -2846,51 +2823,30 @@ export async function rotateFamilyV2Keys(
     wrappedAdminPrivateKeyBlob: string;
     wrappedFamilyKeyForOwnerBlob: string;
     ownerEcdhPublicJwk?: string;
+    previousKeyVersion: number;
+    wrappedDataKeyBlob: string;
     keyVersion?: number;
     nowMs: number;
   },
 ): Promise<{ keyVersion: number; revokedSessions: number; policyRevision: number }> {
-  const existing = await getFamilyV2Keys(db, params.familyId);
-  const nextVersion = Math.max(
-    (existing?.key_version ?? 0) + 1,
-    params.keyVersion ?? 1,
-  );
-
-  // Archive existing key version if missing from family_key_versions
-  if (existing) {
-    await db
-      .prepare(
-        `INSERT OR IGNORE INTO family_key_versions (
-           family_id, key_version, family_key_verifier, owner_key_verifier,
-           owner_ecdh_public_jwk, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        params.familyId,
-        existing.key_version,
-        existing.member_auth_hash,
-        existing.owner_auth_hash,
-        existing.admin_public_key_spki_b64,
-        existing.updated_at_ms,
-      )
-      .run()
-      .catch(() => {});
-  }
-
-  await upsertFamilyV2Keys(db, pepper, {
-    ...params,
-    keyVersion: nextVersion,
-  });
-
-  // Immediately revoke ALL web member sessions & unconsumed handoff tokens (`B-17`)
-  const revokedSessions = await revokeFamilySessions(db, params.familyId);
-
-  await db
-    .prepare(
-      `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-    )
-    .bind(params.familyId)
-    .run();
+  const nextVersion = params.previousKeyVersion + 1;
+  const [memberHash, ownerHash] = await Promise.all([
+    computeV2KeyAuthHashHex(pepper, "member", params.memberAuthProofHex),
+    computeV2KeyAuthHashHex(pepper, "owner", params.ownerAuthProofHex),
+  ]);
+  // Insert the unique version first: a concurrent/stale attempt aborts the entire batch.
+  const result = await db.batch([
+    db.prepare(`INSERT INTO family_key_versions (family_id, key_version, family_key_verifier, owner_key_verifier, owner_ecdh_public_jwk, created_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?)`).bind(params.familyId, nextVersion, memberHash, ownerHash, params.ownerEcdhPublicJwk ?? params.adminPublicKeySpkiB64, params.nowMs),
+    db.prepare(`UPDATE family_v2_keys SET member_auth_hash = ?, owner_auth_hash = ?, wrapped_admin_private_key_blob = ?,
+        wrapped_family_key_for_owner_blob = ?, wrapped_data_key_blob = ?, key_version = ?, updated_at_ms = ?
+      WHERE family_id = ? AND key_version = ? AND admin_public_key_spki_b64 = ?`)
+      .bind(memberHash, ownerHash, params.wrappedAdminPrivateKeyBlob, params.wrappedFamilyKeyForOwnerBlob, params.wrappedDataKeyBlob, nextVersion, params.nowMs, params.familyId, params.previousKeyVersion, params.adminPublicKeySpkiB64),
+    db.prepare("DELETE FROM web_member_sessions WHERE family_id = ?").bind(params.familyId),
+    db.prepare("DELETE FROM web_handoff_tokens WHERE family_id = ? AND consumed_at_ms IS NULL").bind(params.familyId),
+    db.prepare("UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?").bind(params.familyId),
+  ]);
+  const revokedSessions = result[2]!.meta.changes + result[3]!.meta.changes;
   const revRow = await db
     .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
     .bind(params.familyId)
@@ -2946,7 +2902,7 @@ export async function getFamilyV2Keys(
     return await db
       .prepare(
         `SELECT family_id, member_auth_hash, owner_auth_hash, admin_public_key_spki_b64,
-                wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
+                wrapped_data_key_blob, wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
                 key_version, updated_at_ms
          FROM family_v2_keys
          WHERE family_id = ?`,
@@ -3000,29 +2956,30 @@ export async function setMemberEcdhPublicKey(
     familyId: string;
     accountBlindId: string;
     memberEcdhPublicJwk: string | null;
+    previousPublicKey?: string | null;
     nowMs: number;
   },
-): Promise<void> {
-  try {
-    await db
+): Promise<boolean> {
+    const result = await db
       .prepare(
         `INSERT INTO family_member_identities (
            family_id, account_blind_id, pin_hash, plugin_installed,
            last_device_id, last_seen_window_ms, active_status, member_ecdh_public_jwk, updated_at_ms
          ) VALUES (?, ?, NULL, 0, NULL, NULL, 'not_installed', ?, ?)
          ON CONFLICT(family_id, account_blind_id) DO UPDATE SET
-           member_ecdh_public_jwk = excluded.member_ecdh_public_jwk`,
+           member_ecdh_public_jwk = excluded.member_ecdh_public_jwk
+         WHERE family_member_identities.member_ecdh_public_jwk IS NULL
+            OR family_member_identities.member_ecdh_public_jwk = excluded.member_ecdh_public_jwk
+            OR family_member_identities.member_ecdh_public_jwk = ?`,
       )
       .bind(
         params.familyId,
         params.accountBlindId,
         params.memberEcdhPublicJwk,
-        params.nowMs,
+        params.nowMs, params.previousPublicKey ?? null,
       )
       .run();
-  } catch {
-    // Pre-0003 DB
-  }
+  return Boolean(result.meta.changes);
 }
 
 export async function setMemberPinHash(
@@ -4771,8 +4728,6 @@ export async function listChatRoomsForAccount(
   >();
   for (const w of wrapsRes.results ?? []) {
     if (
-      !params.isAdmin &&
-      params.accountBlindId &&
       w.account_blind_id !== params.accountBlindId
     ) {
       continue;
@@ -4805,8 +4760,8 @@ export async function listChatRoomsForAccount(
       createdAtMs: r.created_at_ms,
     }))
     .filter((r) => {
-      if (params.isAdmin) return true;
-      if (!params.accountBlindId) return r.isDefaultFamilyRoom;
+      if (params.isAdmin && r.isDefaultFamilyRoom) return true;
+      if (!params.accountBlindId) return false;
       return r.memberAccountBlindIds.includes(params.accountBlindId);
     });
 
@@ -4819,6 +4774,10 @@ export async function listChatRoomsForAccount(
       memberEcdhPublicJwk: ecdhByMember.get(m.account_blind_id) ?? null,
     })),
   };
+}
+
+function hasCompleteWraps(members: string[], wraps: ChatRoomKeyWrapItem[] = []): boolean {
+  return members.length === wraps.length && members.every(id => wraps.some(w => w.accountBlindId === id && w.wrappedKeyBlob.startsWith("s1.")));
 }
 
 export async function createChatRoomInD1(
@@ -4860,6 +4819,12 @@ export async function createChatRoomInD1(
     }
   }
 
+  if (params.isDefaultFamilyRoom && uniqueMembers.length !== validSet.size) {
+    return { ok: false, status: 400, errorCode: "family_room_requires_all_members" };
+  }
+  if (!params.isDefaultFamilyRoom && !hasCompleteWraps(uniqueMembers, params.roomKeyWraps)) {
+    return { ok: false, status: 400, errorCode: "room_keys_required" };
+  }
   const stmts: D1PreparedStatement[] = [
     db
       .prepare(
@@ -4888,7 +4853,6 @@ export async function createChatRoomInD1(
         .bind(params.roomId, params.familyId, memberId, params.nowMs),
     );
   }
-  await db.batch(stmts);
 
   if (params.roomKeyWraps && params.roomKeyWraps.length > 0) {
     const wrapStmts = params.roomKeyWraps
@@ -4908,10 +4872,9 @@ export async function createChatRoomInD1(
             params.nowMs,
           ),
       );
-    if (wrapStmts.length > 0) {
-      await db.batch(wrapStmts).catch(() => {});
-    }
+    stmts.push(...wrapStmts);
   }
+  await db.batch(stmts);
 
   return {
     ok: true,
@@ -4934,22 +4897,24 @@ export async function updateChatRoomMemberInD1(
     accountBlindId: string;
     actorAccountBlindId: string;
     actorIsAdmin: boolean;
+    expectedKeyVersion?: number;
     roomKeyWraps?: ChatRoomKeyWrapItem[];
     nowMs: number;
   },
 ): Promise<
   | { ok: true; keyVersion: number }
-  | { ok: false; status: 400 | 403 | 404; errorCode: string }
+  | { ok: false; status: 400 | 403 | 404 | 409; errorCode: string }
 > {
   const roomRow = await db
     .prepare(
-      `SELECT room_id, creator_account_blind_id, key_version
+      `SELECT room_id, creator_account_blind_id, is_default_family_room, key_version
        FROM chat_rooms
        WHERE family_id = ? AND room_id = ?`,
     )
     .bind(params.familyId, params.roomId)
     .first<{
       room_id: string;
+      is_default_family_room: number;
       creator_account_blind_id: string;
       key_version: number;
     }>();
@@ -4972,128 +4937,43 @@ export async function updateChatRoomMemberInD1(
     };
   }
 
-  if (params.op === "remove") {
-    const nextKeyVersion = roomRow.key_version + 1;
-    await db.batch([
-      db
-        .prepare(
-          `DELETE FROM chat_room_members
-           WHERE family_id = ? AND room_id = ? AND account_blind_id = ?`,
-        )
-        .bind(params.familyId, params.roomId, params.accountBlindId),
-      db
-        .prepare(
-          `UPDATE chat_rooms
-           SET key_version = ?
-           WHERE family_id = ? AND room_id = ?`,
-        )
-        .bind(nextKeyVersion, params.familyId, params.roomId),
-    ]);
-
-    // Remove kicked member's key wraps and store any rotated wraps for remaining members (`B-03`)
-    await db
-      .prepare(
-        `DELETE FROM chat_room_key_wraps
-         WHERE family_id = ? AND room_id = ? AND account_blind_id = ?`,
-      )
-      .bind(params.familyId, params.roomId, params.accountBlindId)
-      .run()
-      .catch(() => {});
-
-    if (params.roomKeyWraps && params.roomKeyWraps.length > 0) {
-      const remaining = await listChatRoomMemberIds(
-        db,
-        params.familyId,
-        params.roomId,
-      );
-      const remSet = new Set(remaining);
-      const wrapStmts = params.roomKeyWraps
-        .filter((w) => remSet.has(w.accountBlindId))
-        .map((w) =>
-          db
-            .prepare(
-              `INSERT OR REPLACE INTO chat_room_key_wraps (
-                 room_id, family_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
-               ) VALUES (?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              params.roomId,
-              params.familyId,
-              nextKeyVersion,
-              w.accountBlindId,
-              w.wrappedKeyBlob,
-              params.nowMs,
-            ),
-        );
-      if (wrapStmts.length > 0) {
-        await db.batch(wrapStmts).catch(() => {});
-      }
-    }
-
-    return { ok: true, keyVersion: nextKeyVersion };
+  if (roomRow.is_default_family_room) return { ok: false, status: 400, errorCode: "family_room_members_fixed" };
+  if (params.expectedKeyVersion !== roomRow.key_version) return { ok: false, status: 409, errorCode: "room_version_changed" };
+  const current = await listChatRoomMemberIds(db, params.familyId, params.roomId);
+  if (params.op === "add") {
+    const account = await db.prepare("SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?")
+      .bind(params.familyId, params.accountBlindId).first();
+    if (!account) return { ok: false, status: 403, errorCode: "member_not_in_family" };
+  } else if (!current.includes(params.accountBlindId)) {
+    return { ok: false, status: 404, errorCode: "not_room_member" };
   }
-
-  const acct = await db
-    .prepare(
-      `SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?`,
-    )
-    .bind(params.familyId, params.accountBlindId)
-    .first<{ account_blind_id: string }>();
-  if (!acct) {
-    return { ok: false, status: 403, errorCode: "member_not_in_family" };
-  }
-
-  const existing = await db
-    .prepare(
-      `SELECT account_blind_id FROM chat_room_members WHERE family_id = ? AND room_id = ?`,
-    )
-    .bind(params.familyId, params.roomId)
-    .all<{ account_blind_id: string }>();
-  const currentMembers = (existing.results ?? []).map(
-    (r) => r.account_blind_id,
-  );
-  if (
-    !currentMembers.includes(params.accountBlindId) &&
-    currentMembers.length >= MAX_CHAT_ROOM_MEMBERS
-  ) {
-    return { ok: false, status: 400, errorCode: "room_member_limit_exceeded" };
-  }
-
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO chat_room_members (
-         room_id, family_id, account_blind_id, joined_at_ms
-       ) VALUES (?, ?, ?, ?)`,
-    )
-    .bind(params.roomId, params.familyId, params.accountBlindId, params.nowMs)
-    .run();
-
-  if (params.roomKeyWraps && params.roomKeyWraps.length > 0) {
-    const validSet = new Set([...currentMembers, params.accountBlindId]);
-    const wrapStmts = params.roomKeyWraps
-      .filter((w) => validSet.has(w.accountBlindId))
-      .map((w) =>
-        db
-          .prepare(
-            `INSERT OR REPLACE INTO chat_room_key_wraps (
-               room_id, family_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
-             ) VALUES (?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            params.roomId,
-            params.familyId,
-            roomRow.key_version,
-            w.accountBlindId,
-            w.wrappedKeyBlob,
-            params.nowMs,
-          ),
-      );
-    if (wrapStmts.length > 0) {
-      await db.batch(wrapStmts).catch(() => {});
+  const remaining = params.op === "add" ? [...new Set([...current, params.accountBlindId])] : current.filter(id => id !== params.accountBlindId);
+  if (remaining.length > MAX_CHAT_ROOM_MEMBERS) return { ok: false, status: 400, errorCode: "room_member_limit_exceeded" };
+  if (!hasCompleteWraps(remaining, params.roomKeyWraps)) return { ok: false, status: 400, errorCode: "room_keys_required" };
+  const revision = roomRow.key_version + 1;
+  const change = crypto.randomUUID();
+  const scope = [params.familyId, params.roomId, change];
+  const guard = "EXISTS (SELECT 1 FROM chat_rooms WHERE family_id = ? AND room_id = ? AND membership_change_id = ?)";
+  const writes = [
+    db.prepare("UPDATE chat_rooms SET key_version = ?, membership_change_id = ? WHERE family_id = ? AND room_id = ? AND key_version = ?")
+      .bind(revision, change, params.familyId, params.roomId, roomRow.key_version),
+  ];
+  if (params.op === "add") {
+    writes.push(db.prepare("INSERT OR IGNORE INTO chat_room_members (family_id, room_id, account_blind_id, joined_at_ms) SELECT ?, ?, ?, ? WHERE " + guard)
+      .bind(params.familyId, params.roomId, params.accountBlindId, params.nowMs, ...scope));
+  } else {
+    for (const table of ["chat_room_members", "chat_room_key_wraps"]) {
+      writes.push(db.prepare("DELETE FROM " + table + " WHERE family_id = ? AND room_id = ? AND account_blind_id = ? AND " + guard)
+        .bind(params.familyId, params.roomId, params.accountBlindId, ...scope));
     }
   }
-
-  return { ok: true, keyVersion: roomRow.key_version };
+  for (const wrap of params.roomKeyWraps ?? []) {
+    writes.push(db.prepare("INSERT INTO chat_room_key_wraps (family_id, room_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms) SELECT ?, ?, ?, ?, ?, ? WHERE " + guard)
+      .bind(params.familyId, params.roomId, revision, wrap.accountBlindId, wrap.wrappedKeyBlob, params.nowMs, ...scope));
+  }
+  const [commit] = await db.batch(writes);
+  if (!commit?.meta.changes) return { ok: false, status: 409, errorCode: "room_version_changed" };
+  return { ok: true, keyVersion: revision };
 }
 
 export async function listChatMessagesInD1(
@@ -5110,6 +4990,7 @@ export async function listChatMessagesInD1(
       ok: true;
       keyVersion: number;
       messages: Array<{
+        keyVersion: number | null;
         msgId: string;
         roomId: string;
         senderAccountBlindId: string;
@@ -5135,7 +5016,7 @@ export async function listChatMessagesInD1(
     return { ok: false, status: 404, errorCode: "room_not_found" };
   }
 
-  if (!params.isAdmin) {
+  if (!params.isAdmin || !room.is_default_family_room) {
     if (!params.viewerAccountBlindId) {
       return { ok: false, status: 403, errorCode: "seat_claim_required" };
     }
@@ -5153,7 +5034,7 @@ export async function listChatMessagesInD1(
   const lim = Math.min(100, Math.max(1, Math.floor(params.limit ?? 50)));
   const res = await db
     .prepare(
-      `SELECT msg_id, room_id, sender_account_blind_id, msg_kind, e2ee_body_blob, sent_at_ms
+      `SELECT msg_id, room_id, sender_account_blind_id, msg_kind, e2ee_body_blob, sent_at_ms, key_version
        FROM chat_messages
        WHERE family_id = ? AND room_id = ?
        ORDER BY sent_at_ms DESC
@@ -5161,6 +5042,7 @@ export async function listChatMessagesInD1(
     )
     .bind(params.familyId, params.roomId, lim)
     .all<{
+      key_version: number | null;
       msg_id: string;
       room_id: string;
       sender_account_blind_id: string;
@@ -5171,6 +5053,7 @@ export async function listChatMessagesInD1(
 
   const messages = (res.results ?? [])
     .map((m) => ({
+      keyVersion: m.key_version,
       msgId: m.msg_id,
       roomId: m.room_id,
       senderAccountBlindId: m.sender_account_blind_id,
@@ -5188,6 +5071,7 @@ export async function insertChatMessageAndPrune(
   params: {
     familyId: string;
     roomId: string;
+    keyVersion?: number;
     msgId: string;
     senderAccountBlindId: string;
     msgKind: "text" | "quota_card" | "grant_ref";
@@ -5197,7 +5081,7 @@ export async function insertChatMessageAndPrune(
   },
 ): Promise<
   | { ok: true; msgId: string; memberAccountBlindIds: string[] }
-  | { ok: false; status: 403 | 404; errorCode: string }
+  | { ok: false; status: 403 | 404 | 409; errorCode: string }
 > {
   const members = await listChatRoomMemberIds(
     db,
@@ -5209,13 +5093,16 @@ export async function insertChatMessageAndPrune(
   }
 
   const cutoffMs = params.nowMs - CHAT_RETENTION_MS;
-  await db.batch([
+  const [insert] = await db.batch([
     db
       .prepare(
         `INSERT OR IGNORE INTO chat_messages (
            msg_id, room_id, family_id, sender_account_blind_id,
-           msg_kind, e2ee_body_blob, sent_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+           msg_kind, e2ee_body_blob, sent_at_ms, key_version
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, r.key_version FROM chat_rooms r
+           WHERE r.family_id = ? AND r.room_id = ? AND (r.key_version = ? OR (r.is_default_family_room = 1 AND ? IS NULL))
+             AND EXISTS (SELECT 1 FROM chat_room_members WHERE room_id = r.room_id AND account_blind_id = ?)
+             AND (r.is_default_family_room = 1 OR EXISTS (SELECT 1 FROM chat_room_key_wraps WHERE room_id = r.room_id AND key_version = r.key_version AND account_blind_id = ?))`,
       )
       .bind(
         params.msgId,
@@ -5224,7 +5111,8 @@ export async function insertChatMessageAndPrune(
         params.senderAccountBlindId,
         params.msgKind,
         params.e2eeBodyBlob,
-        params.sentAtMs,
+        params.sentAtMs, params.familyId, params.roomId, params.keyVersion ?? null, params.keyVersion ?? null,
+        params.senderAccountBlindId, params.senderAccountBlindId,
       ),
     db
       .prepare(
@@ -5251,6 +5139,7 @@ export async function insertChatMessageAndPrune(
       ),
   ]);
 
+  if (!insert?.meta.changes) return { ok: false, status: 409, errorCode: "room_version_changed" };
   return { ok: true, msgId: params.msgId, memberAccountBlindIds: members };
 }
 

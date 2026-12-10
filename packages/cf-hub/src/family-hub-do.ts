@@ -807,8 +807,29 @@ export class FamilyHubDO implements DurableObject {
     });
   }
 
+  private liveSockets(): WebSocket[] {
+    const now = getNowMs(this.env);
+    return this.ctx.getWebSockets().filter(ws => {
+      const tags = this.ctx.getTags(ws);
+      if (!tags.some(tag => tag.startsWith("dashboard:"))) return true;
+      const expires = Number(tags.find(tag => tag.startsWith("expires:"))?.slice(8));
+      if (expires > now) return true;
+      ws.close(1008, "session_expired");
+      return false;
+    });
+  }
+
+  private closeDashboardSockets(accountId?: string): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      const tags = this.ctx.getTags(ws);
+      if (tags.some(tag => tag.startsWith("dashboard:")) && (!accountId || tags.includes("acct:" + accountId))) {
+        ws.close(1008, "authorization_changed");
+      }
+    }
+  }
+
   private broadcastLeaseUpdated(nowMs: number): void {
-    const sockets = this.ctx.getWebSockets();
+    const sockets = this.liveSockets();
     if (sockets.length === 0) return;
 
     for (const ws of sockets) {
@@ -840,7 +861,7 @@ export class FamilyHubDO implements DurableObject {
     nowMs: number,
     payload: InternalPolicyNotifyRequest,
   ): void {
-    const sockets = this.ctx.getWebSockets();
+    const sockets = this.liveSockets();
     if (sockets.length === 0) return;
     const frame = JSON.stringify({
       type: "POLICY_UPDATED",
@@ -872,7 +893,7 @@ export class FamilyHubDO implements DurableObject {
     frame: Record<string, unknown>,
     explicitAudience?: BroadcastAudience,
   ): void {
-    const sockets = this.ctx.getWebSockets();
+    const sockets = this.liveSockets();
     if (sockets.length === 0) return;
 
     const frameType = typeof frame.type === "string" ? frame.type : "";
@@ -2875,7 +2896,7 @@ export class FamilyHubDO implements DurableObject {
           nextStatus = "mismatch";
         }
         const detailCode =
-          ci.clientVersion && ci.clientVersion !== "0.5.0"
+          ci.clientVersion && ci.clientVersion !== "0.5.1"
             ? `old_version:${ci.clientVersion.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24)}`
             : "manifest_hash_mismatch";
         if (
@@ -4000,8 +4021,16 @@ export class FamilyHubDO implements DurableObject {
       const payload = (await request.json()) as InternalPolicyNotifyRequest;
       await this.rememberFamilyId(payload.familyId);
       await this.loadPolicySnapshot(payload.familyId, true);
+      if (payload.reason === "v2_keys_updated") this.closeDashboardSockets();
+      if (payload.reason === "member_updated" && payload.accountBlindId) this.closeDashboardSockets(payload.accountBlindId);
       this.broadcastPolicyUpdated(nowMs, payload);
       return Response.json({ ok: true, serverTimeMs: nowMs }, { status: 200 });
+    }
+
+    if (request.method === "POST" && url.pathname === "/internal/disconnect-dashboard") {
+      const { accountId } = await request.json<{ accountId?: string }>();
+      this.closeDashboardSockets(accountId);
+      return Response.json({ ok: true });
     }
 
     if (request.method === "POST" && url.pathname === "/internal/broadcast") {
@@ -4050,6 +4079,7 @@ export class FamilyHubDO implements DurableObject {
       const tags = [
         `family:${familyId}`,
         `dashboard:${role}`,
+        "expires:" + (request.headers.get("X-Internal-Valid-Until") || nowMs),
         `policy:${accessPolicy}`,
         ...(accountBlindId ? [`acct:${accountBlindId}`] : []),
       ];
@@ -4258,6 +4288,11 @@ export class FamilyHubDO implements DurableObject {
       typeof message === "string"
         ? message
         : new TextDecoder().decode(message);
+    const tags = this.ctx.getTags(ws);
+    if (tags.some(tag => tag.startsWith("dashboard:")) && !(Number(tags.find(tag => tag.startsWith("expires:"))?.slice(8)) > getNowMs(this.env))) {
+      ws.close(1008, "session_expired");
+      return;
+    }
     if (text === "ping") {
       ws.send("pong");
       return;

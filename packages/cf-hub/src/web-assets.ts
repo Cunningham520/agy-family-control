@@ -6602,6 +6602,7 @@ let appState = {
 
 let lastMemberNameMap = new Map();
 let lastMemberProfileMap = new Map();
+let dashboardGeneration = 0;
 let lastActivityMs = Date.now();
 let activeModalCloseCb = null;
 
@@ -7006,6 +7007,15 @@ export async function deriveFamilyKeys(passkey, familyId, iterations = 600000) {
   };
 }
 
+async function unlockFamilyCredentials(passkey, familyId) {
+  const auth = await deriveFamilyKeys(passkey, familyId);
+  const envelope = appState.familyInfo?.wrappedDataKeyBlob;
+  if (!envelope) return auth;
+  const stable = await unwrapSecretWithOwnerKey(auth.kE2ee, familyId, "family_data_key", envelope);
+  if (!stable?.familyKey) throw new Error(t("msgNeedIdAndPasskey"));
+  return { ...await deriveFamilyKeys(stable.familyKey, familyId), memberAuthProofHex: auth.memberAuthProofHex };
+}
+
 export async function deriveOwnerKeys(ownerMasterKey, familyId, iterations = 600000) {
   const normalizedFamilyId = String(familyId).trim().toLowerCase();
   const saltDigest = await crypto.subtle.digest(
@@ -7342,20 +7352,21 @@ export async function decryptE2eeObject(kE2ee, aadBytes, blob) {
   }
 }
 
-async function resolveRoomAesKey(familyId, roomObj) {
+async function resolveRoomAesKey(familyId, roomObj, version = roomObj?.keyVersion || 1) {
   if (!roomObj) return null;
   const roomId = roomObj.roomId;
-  const kv = Number(roomObj.keyVersion || 1);
-  const cacheKey = roomId + ":v" + kv;
+  const kv = Number(version);
+  const cacheKey = [familyId, appState.summary?.viewer?.accountBlindId, roomId, kv].join(":");
   if (appState.chatRoomKeyCache.has(cacheKey)) {
     return appState.chatRoomKeyCache.get(cacheKey);
   }
   const myBlind = (appState.summary?.viewer?.accountBlindId || "").toLowerCase();
   if (myBlind && Array.isArray(roomObj.roomKeyWraps) && roomObj.roomKeyWraps.length > 0) {
-    const myWrap = roomObj.roomKeyWraps.find((w) => String(w.accountBlindId || "").toLowerCase() === myBlind);
+    const myWrap = roomObj.roomKeyWraps.find((w) => String(w.accountBlindId || "").toLowerCase() === myBlind && w.keyVersion === kv);
     if (myWrap && myWrap.wrappedKeyBlob) {
       const aad = AAD_BUILDERS.chatRoomKey(familyId, roomId, myBlind, kv);
-      const priv = vaultState.memberEcdhPrivateKey || vaultState.adminEcdhPrivateKey;
+      const deviceKey = await memberDeviceKey(familyId, myBlind);
+      const priv = deviceKey?.privateKey || vaultState.memberEcdhPrivateKey || vaultState.adminEcdhPrivateKey;
       if (priv) {
         const unwrapped = await unwrapRoomKeyForMember(priv, myWrap.wrappedKeyBlob, aad);
         if (unwrapped) {
@@ -7365,7 +7376,7 @@ async function resolveRoomAesKey(familyId, roomObj) {
       }
     }
   }
-  if (vaultState.unlocked && vaultState.kChatBase) {
+  if ((roomObj.isDefaultFamilyRoom || appState.isDemo) && vaultState.unlocked && vaultState.kChatBase) {
     const derived = await deriveChatRoomKey(vaultState.kChatBase, roomId, kv);
     appState.chatRoomKeyCache.set(cacheKey, derived);
     return derived;
@@ -8053,7 +8064,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.5.0 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.5.1 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -8477,8 +8488,7 @@ function tickLiveTimers() {
     const remMs = timeoutMs - (nowMs - lastActivityMs);
     if (remMs <= 0) {
       if (lockBar) lockBar.classList.add("is-hidden");
-      zeroizeVaultAndSignOut("msgAutoLocked");
-      loadLiveDashboard(true);
+      void zeroizeVaultAndSignOut("msgAutoLocked");
     } else if (remMs <= 60_000) {
       const remSec = Math.ceil(remMs / 1000);
       if (lockTxt) lockTxt.textContent = t("vaultAutoLockWarnPrefix") + remSec + t("vaultAutoLockWarnSuffix");
@@ -8495,7 +8505,6 @@ function tickLiveTimers() {
 // API Client & Resilient WebSocket Engine (B-07 + U07)
 // ============================================================================
 async function apiFetch(path, options = {}) {
-  lastActivityMs = Date.now();
   const headers = new Headers(options.headers || {});
   headers.set("Accept", "application/json");
   if (vaultState.ownerUnlocked && vaultState.ownerAuthProofHex) {
@@ -9053,10 +9062,10 @@ async function buildOfflineDemoDataset() {
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
       { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "3p-weekly", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "gemini-5h", allocatedPpm: 100_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-weekly", allocatedPpm: 100_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
       { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
@@ -9067,7 +9076,7 @@ async function buildOfflineDemoDataset() {
       boundAccountBlindIds: [boundId],
       lastFlushedAtMs: lastSeen,
       integrityStatus: "verified",
-      clientVersion: "0.5.0",
+      clientVersion: "0.5.1",
       e2eeDeviceLabel: devBlobs[idx],
     })),
   };
@@ -11167,7 +11176,7 @@ async function renderChatSection(familyId, memberNameMap) {
         if (vaultState.unlocked && vaultState.familyId === familyId) {
           const decName = await decryptE2eeObject(
             vaultState.kE2ee,
-            AAD_BUILDERS.chatRoomName(familyId, rm.roomId, rm.keyVersion || 1),
+            AAD_BUILDERS.chatRoomName(familyId, rm.roomId, 1),
             rm.e2eeRoomNameBlob,
           );
           if (decName && decName.name) name = decName.name;
@@ -11186,12 +11195,15 @@ async function renderChatSection(familyId, memberNameMap) {
           el("span", "meta-note", (rm.memberAccountBlindIds?.length || 0) + t("chatMembersUnit") + " · v" + (rm.keyVersion || 1)),
         );
         btn.addEventListener("click", async () => {
+
+          if (!appState.isDemo) {
+            try {
+              const res = await apiFetch("/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(rm.roomId));
+              appState.chatMessages = res.messages || [];
+            } catch (err) { showBanner(err.message, "warn"); return; }
+          }
           appState.activeChatRoomId = rm.roomId;
           appState.chatUnreadByRoom.delete(rm.roomId);
-          if (!appState.isDemo) {
-            const res = await apiFetch("/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(rm.roomId)).catch(() => ({ messages: [] }));
-            appState.chatMessages = res.messages || [];
-          }
           await renderChatSection(familyId, memberNameMap);
         });
         roomsHost.appendChild(btn);
@@ -11223,6 +11235,12 @@ async function renderChatSection(familyId, memberNameMap) {
     clearChildren(chipsHost);
     const myBlind = appState.summary?.viewer?.accountBlindId || "";
     const isAdmin = appState.isDemo || appState.summary?.viewer?.role === "admin";
+    if (!activeRoom.isDefaultFamilyRoom && (isAdmin || myBlind === activeRoom.creatorAccountBlindId) && inRoom.size) {
+      const refresh = el("button", "btn btn--ghost btn--sm", appState.locale === "en" ? "Refresh room keys" : "更新房间密钥");
+      refresh.type = "button";
+      refresh.onclick = () => handleUpdateChatRoomMember(activeRoom, "add", [...inRoom][0]);
+      chipsHost.appendChild(refresh);
+    }
     for (const id of activeRoom.memberAccountBlindIds || []) {
       const chip = el("div", "device-chip");
       chip.appendChild(el("span", "privacy-sensitive", memberNameMap.get(id) || shortHex(id)));
@@ -11255,7 +11273,7 @@ async function renderChatMessages(familyIdArg, memberNameMapArg) {
   }
 
   const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === appState.activeChatRoomId);
-  const roomKey = activeRoom ? await resolveRoomAesKey(familyId, activeRoom) : null;
+
   const myBlind = appState.summary?.viewer?.accountBlindId || "";
 
   let lastDateKey = "";
@@ -11284,7 +11302,11 @@ async function renderChatMessages(familyIdArg, memberNameMapArg) {
 
     // B-06 Fix: Try fixed timeScope "0" FIRST, then fallback to legacy String(sentAtMs)!
     let bodyText = t("chatDecryptFailed");
-    if (roomKey) {
+    const historyVersions = m.keyVersion ? [m.keyVersion] : [...new Set([activeRoom?.keyVersion || 1, ...(activeRoom?.roomKeyWraps || []).map(w => w.keyVersion), 1])];
+    for (const version of historyVersions) {
+      let roomKey = activeRoom ? await resolveRoomAesKey(familyId, activeRoom, version) : null;
+      if (!roomKey && m.keyVersion == null && vaultState.kChatBase) roomKey = await deriveChatRoomKey(vaultState.kChatBase, m.roomId, version);
+      if (!roomKey) continue;
       let decBody = await decryptE2eeObject(
         roomKey,
         AAD_BUILDERS.chatMsg(familyId, m.roomId, m.msgId),
@@ -11297,7 +11319,7 @@ async function renderChatMessages(familyIdArg, memberNameMapArg) {
           m.e2eeBodyBlob,
         );
       }
-      if (decBody && typeof decBody.text === "string") bodyText = decBody.text;
+      if (decBody && typeof decBody.text === "string") { bodyText = decBody.text; break; }
     }
     const isQuotaCard = m.msgKind === "quota_card";
     const bubbleCls = isQuotaCard
@@ -11658,6 +11680,7 @@ async function decryptFamilyLedgerBlobs(familyId) {
 }
 
 async function loadLiveDashboard(quiet = false) {
+  const generation = ++dashboardGeneration;
   if (appState.isDemo) {
     appState.needsAdminAuth = false;
     appState.needsBootstrap = false;
@@ -11670,6 +11693,7 @@ async function loadLiveDashboard(quiet = false) {
 
   try {
     const summary = await apiFetch("/api/v1/dashboard/summary");
+    if (generation !== dashboardGeneration) return;
     appState.needsAdminAuth = false;
     if (summary.needsBootstrap) {
       appState.needsBootstrap = true;
@@ -11688,7 +11712,6 @@ async function loadLiveDashboard(quiet = false) {
     appState.needsBootstrap = false;
     appState.summary = summary;
     appState.slotQueue = summary?.liveState?.slotQueue || [];
-    appState.lastSyncedAtMs = Date.now();
     const isAdmin = summary?.viewer?.role === "admin";
     const familyId = summary?.family?.familyId || "";
 
@@ -11707,24 +11730,32 @@ async function loadLiveDashboard(quiet = false) {
 
     const reqs = [
       apiFetch("/api/v1/dashboard/members"),
-      apiFetch("/api/v1/dashboard/grants").catch(() => ({ requiresAuthorizedSeatClaim: true, grants: [] })),
-      apiFetch("/api/v1/dashboard/chat/rooms").catch(() => ({ rooms: [], familyMembers: [] })),
-      apiFetch("/api/v1/dashboard/family-ledger").catch(() => ({})),
-      apiFetch("/api/v1/dashboard/voting-settings").catch(() => ({ votingQuorumMode: "all", votingTtlMinutes: 30 })),
-      apiFetch("/api/v1/dashboard/violations?limit=50").catch(() => ({ violations: [] })),
+      summary.viewerAccessPolicy === "restricted" && !isAdmin ? Promise.resolve({ grants: [], requiresAuthorizedSeatClaim: true }) : apiFetch("/api/v1/dashboard/grants"),
+      apiFetch("/api/v1/dashboard/chat/rooms"),
+      apiFetch("/api/v1/dashboard/family-ledger"),
+      apiFetch("/api/v1/dashboard/voting-settings"),
+      apiFetch("/api/v1/dashboard/violations?limit=50"),
     ];
     if (isAdmin) {
-      reqs.push(apiFetch("/api/v1/dashboard/trends").catch(() => null));
-      reqs.push(apiFetch("/api/v1/dashboard/owner/models").catch(() => null));
-      reqs.push(apiFetch("/api/v1/dashboard/webhooks").catch(() => ({ webhooks: [] })));
-      reqs.push(apiFetch("/api/v1/dashboard/price-catalog").catch(() => ({ priceCatalogVersion: 1, entries: [] })));
-      reqs.push(apiFetch("/api/v1/dashboard/enrollment-codes").catch(() => ({ codes: [] })));
-      reqs.push(apiFetch("/api/v1/dashboard/audit-events?limit=25").catch(() => ({ events: [] })));
-      reqs.push(apiFetch("/api/v1/dashboard/keys/versions").catch(() => ({ versions: [] })));
-      reqs.push(apiFetch("/api/v1/dashboard/integrity-hashes").catch(() => ({ expectedClientHashes: [] })));
+      reqs.push(apiFetch("/api/v1/dashboard/trends"));
+      reqs.push(apiFetch("/api/v1/dashboard/owner/models"));
+      reqs.push(apiFetch("/api/v1/dashboard/webhooks"));
+      reqs.push(apiFetch("/api/v1/dashboard/price-catalog"));
+      reqs.push(apiFetch("/api/v1/dashboard/enrollment-codes"));
+      reqs.push(apiFetch("/api/v1/dashboard/audit-events?limit=25"));
+      reqs.push(apiFetch("/api/v1/dashboard/keys/versions"));
+      reqs.push(apiFetch("/api/v1/dashboard/integrity-hashes"));
     }
 
-    const results = await Promise.all(reqs);
+    const modules = ["members", "grants", "chat", "ledger", "voting", "violations", "trends", "models", "webhooks", "prices", "enrollment", "audit", "keys", "integrity"];
+    const settled = await Promise.allSettled(reqs);
+    if (generation !== dashboardGeneration) return;
+    const failed = settled.flatMap((r, i) => r.status === "rejected" ? [modules[i]] : []);
+    if (failed.length) {
+      throw new Error((appState.locale === "en" ? "Refresh failed. Retry with Refresh: " : "刷新失败，请点刷新重试：") + failed.join(", "));
+    }
+    const results = settled.map(r => r.value);
+    appState.lastSyncedAtMs = Date.now();
     appState.membersData = results[0];
     appState.grants = results[1]?.grants || [];
     appState.requiresAuthorizedSeatClaim = Boolean(results[1]?.requiresAuthorizedSeatClaim);
@@ -11792,7 +11823,7 @@ async function loadLiveDashboard(quiet = false) {
       }
       const msgRes = await apiFetch(
         "/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(appState.activeChatRoomId),
-      ).catch(() => ({ messages: [] }));
+      );
       appState.chatMessages = msgRes.messages || [];
     }
 
@@ -12157,6 +12188,19 @@ async function handleDeviceAction(deviceId, action, accountBlindId) {
   }
 }
 
+async function makeRoomWraps(familyId, roomId, members, version) {
+  const directory = new Map((appState.chatFamilyMembers || []).map(m => [m.accountBlindId, m.memberEcdhPublicJwk]));
+  const missing = members.filter(id => !directory.get(id));
+  if (missing.length) throw new Error((appState.locale === "en" ? "Register a chat key first: " : "这些成员需先登记聊天密钥：") + missing.map(id => lastMemberNameMap.get(id) || shortHex(id)).join(", "));
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    return await Promise.all(members.map(async id => ({
+      accountBlindId: id,
+      wrappedKeyBlob: await wrapRoomKeyForMember(raw, directory.get(id), AAD_BUILDERS.chatRoomKey(familyId, roomId, id, version)),
+    })));
+  } finally { raw.fill(0); }
+}
+
 async function handleUpdateChatRoomMember(roomObj, op, accountBlindId) {
   if (appState.isDemo) {
     if (op === "add") {
@@ -12173,9 +12217,11 @@ async function handleUpdateChatRoomMember(roomObj, op, accountBlindId) {
     return;
   }
   try {
+    const next = op === "remove" ? roomObj.memberAccountBlindIds.filter(id => id !== accountBlindId) : [...new Set([...roomObj.memberAccountBlindIds, accountBlindId])];
+    const roomKeyWraps = await makeRoomWraps(vaultState.familyId, roomObj.roomId, next, roomObj.keyVersion + 1);
     await apiFetch("/api/v1/dashboard/chat/rooms/members", {
       method: "POST",
-      body: JSON.stringify({ roomId: roomObj.roomId, op, accountBlindId }),
+      body: JSON.stringify({ roomId: roomObj.roomId, op, accountBlindId, roomKeyWraps, expectedKeyVersion: roomObj.keyVersion }),
     });
     appState.chatRoomKeyCache.clear();
     showBanner(t("msgChatMemberUpdated"), "ok");
@@ -12429,8 +12475,38 @@ async function loadAuditPage(cursor = null) {
   }
 }
 
+async function memberDeviceKey(familyId, accountId, create = false) {
+  if (!familyId || !accountId || typeof indexedDB === "undefined") return null;
+  const db = await new Promise((resolve, reject) => {
+    const req = indexedDB.open("agy-family-device-keys", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("keys");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const id = familyId + "/" + accountId;
+  try {
+    const existing = await new Promise((resolve, reject) => {
+      const req = db.transaction("keys").objectStore("keys").get(id);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (existing || !create) return existing;
+    const pair = await generateOwnerAsymmetricKeyPair();
+    const record = { publicKeyJwkStr: pair.publicKeyJwkStr, privateKey: await importOwnerEcdhPrivateKey(pair.privateKeyPkcs8B64) };
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("keys", "readwrite");
+      tx.objectStore("keys").add(record, id);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    return record;
+  } finally { db.close(); }
+}
+
 async function handleRegisterMemberEcdh() {
-  const kp = await generateOwnerAsymmetricKeyPair();
+  try {
+  const kp = await memberDeviceKey(vaultState.familyId, appState.summary?.viewer?.accountBlindId, true);
+  if (!kp) throw new Error(t("chatErrNeedSeatClaim"));
   vaultState.memberEcdhPrivateKey = kp.privateKey;
   vaultState.memberEcdhPublicJwk = kp.publicKeyJwkStr;
   if (appState.isDemo) {
@@ -12438,10 +12514,11 @@ async function handleRegisterMemberEcdh() {
     await renderAll();
     return;
   }
-  try {
+    const previousPublicKey = appState.chatFamilyMembers?.find(m => m.accountBlindId === appState.summary?.viewer?.accountBlindId)?.memberEcdhPublicJwk || undefined;
+    if (previousPublicKey && previousPublicKey !== kp.publicKeyJwkStr && !window.confirm(appState.locale === "en" ? "Register this device instead? New private room keys will need to be distributed again." : "将聊天公钥更换为本机？更换后需由群主重新分发房间密钥。")) return;
     await apiFetch("/api/v1/dashboard/members/ecdh-key", {
       method: "POST",
-      body: JSON.stringify({ memberEcdhPublicJwk: kp.publicKeyJwkStr }),
+      body: JSON.stringify({ memberEcdhPublicJwk: kp.publicKeyJwkStr, previousPublicKey }),
     });
     showBanner(t("msgMemberEcdhSaved"), "ok");
     await renderAll();
@@ -12451,10 +12528,12 @@ async function handleRegisterMemberEcdh() {
 }
 
 async function zeroizeVaultAndSignOut(reasonKey) {
+  ++dashboardGeneration;
   const hasMemberSess = Boolean(readMemberSessionToken());
   if (!appState.isDemo && hasMemberSess) {
-    try { await apiFetch("/api/v1/dashboard/logout", { method: "POST", body: "{}" }); } catch { /* ignore */ }
+    void apiFetch("/api/v1/dashboard/logout", { method: "POST", body: "{}" }).catch(() => {});
   }
+  document.querySelectorAll('input[type="password"], #input-passkey, #v2-setup-family-key, #v2-setup-owner-key, #input-login-family-key, #input-login-owner-key, #input-admin-token').forEach(input => { input.value = ""; });
   vaultState = {
     unlocked: false,
     familyId: "",
@@ -12471,6 +12550,13 @@ async function zeroizeVaultAndSignOut(reasonKey) {
     memberEcdhPublicJwk: "",
   };
   appState.authMode = "none";
+  appState.summary = null;
+  appState.membersData = null;
+  appState.chatMessages = [];
+  appState.chatRooms = [];
+  appState.needsAdminAuth = true;
+  appState.lastSyncedAtMs = 0;
+  lastMemberNameMap.clear();
   appState.keyringExpanded = null;
   appState.chatRoomKeyCache.clear();
   appState.chatUnreadByRoom.clear();
@@ -12484,6 +12570,7 @@ async function zeroizeVaultAndSignOut(reasonKey) {
   teardownWebSocket();
   appState.wsState = "idle";
   updateWsStatusIndicator();
+  await renderAll();
   if (reasonKey) showBanner(t(reasonKey), "ok");
 }
 
@@ -12503,6 +12590,8 @@ async function runWithDerivingState(btnId, fn) {
   await new Promise((r) => setTimeout(r, 20));
   try {
     return await fn();
+  } catch (err) {
+    showBanner(err.message || t("msgNeedIdAndPasskey"), "danger");
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -12641,7 +12730,7 @@ function wireEvents() {
     const familyId = appState.familyInfo?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
     if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
     await runWithDerivingState("btn-submit-family-login", async () => {
-      const keys = await deriveFamilyKeys(rawKey, familyId, 600000);
+      const keys = await unlockFamilyCredentials(rawKey, familyId);
       vaultState = { ...vaultState, unlocked: true, familyId, ...keys, ownerUnlocked: false, ownerAuthProofHex: "" };
       appState.authMode = "family_key";
       appState.isDemo = false;
@@ -12774,6 +12863,28 @@ function wireEvents() {
 
     const isRotation = Boolean(appState.summary?.v2KeysConfigured);
     const nextVersion = (appState.familyInfo?.keyVersion || 0) + 1;
+    let stablePasskey = famKey;
+    let preservedPair = null;
+    if (isRotation) {
+      if (!vaultState.ownerUnlocked) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
+      const oldFamily = await unwrapSecretWithOwnerKey(vaultState.kOwnerWrap, familyId, "owner_family_key", appState.summary.wrappedFamilyKeyForOwnerBlob || appState.ownerModels?.wrappedFamilyKeyForOwnerBlob);
+      const oldPrivate = await unwrapSecretWithOwnerKey(vaultState.kOwnerWrap, familyId, "owner_ecdh_priv", appState.ownerModels?.wrappedAdminPrivateKeyBlob);
+      if (!oldFamily?.familyKey || !oldPrivate?.pkcs8B64 || !appState.ownerModels?.adminPublicKeySpkiB64) {
+        showBanner(appState.locale === "en" ? "Sign in with the current owner key before rotating." : "请用当前管理员主密钥登录后再轮换。", "warn");
+        return;
+      }
+      stablePasskey = oldFamily.familyKey;
+      preservedPair = { privateKeyPkcs8B64: oldPrivate.pkcs8B64, privateKey: await importOwnerEcdhPrivateKey(oldPrivate.pkcs8B64), publicKeySpkiB64: appState.ownerModels.adminPublicKeySpkiB64 };
+    } else {
+      const originalPass = document.getElementById("input-passkey")?.value?.trim() || famKey;
+      const initialKeys = await deriveFamilyKeys(originalPass, familyId);
+      const owner = appState.membersData?.members?.find(m => m.e2eeProfileBlob);
+      if (owner && !await decryptE2eeObject(initialKeys.kE2ee, AAD_BUILDERS.memberProfile(familyId, owner.accountBlindId), owner.e2eeProfileBlob)) {
+        showBanner(appState.locale === "en" ? "Enter the original family key in the vault before configuring login keys." : "请先在密钥箱输入初始化家庭时备份的密钥，再设置登录密钥。", "warn");
+        return;
+      }
+      stablePasskey = originalPass;
+    }
 
     openMandatoryBackupModal({
       familyId,
@@ -12787,16 +12898,18 @@ function wireEvents() {
             const [famDerived, ownDerived, ecdhPair] = await Promise.all([
               deriveFamilyKeys(famKey, familyId, 600000),
               deriveOwnerKeys(ownKey, familyId, 600000),
-              generateOwnerAsymmetricKeyPair(),
+              preservedPair || generateOwnerAsymmetricKeyPair(),
             ]);
             const [wrappedAdminPrivateKeyBlob, wrappedFamilyKeyForOwnerBlob] = await Promise.all([
               wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_ecdh_priv", { pkcs8B64: ecdhPair.privateKeyPkcs8B64 }),
-              wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_family_key", { familyKey: famKey }),
+              wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_family_key", { familyKey: stablePasskey }),
             ]);
             const endpoint = isRotation ? "/api/v1/dashboard/keys/rotate" : "/api/v1/dashboard/v2-keys";
             await apiFetch(endpoint, {
               method: "POST",
               body: JSON.stringify({
+                ...(isRotation || stablePasskey !== famKey ? { wrappedDataKeyBlob: await wrapSecretWithOwnerKey(famDerived.kE2ee, familyId, "family_data_key", { familyKey: stablePasskey }) } : {}),
+                ...(isRotation ? { previousKeyVersion: nextVersion - 1 } : {}),
                 memberAuthProofHex: famDerived.memberAuthProofHex,
                 ownerAuthProofHex: ownDerived.ownerAuthProofHex,
                 adminPublicKeySpkiB64: ecdhPair.publicKeySpkiB64,
@@ -12810,7 +12923,8 @@ function wireEvents() {
               ...vaultState,
               unlocked: true,
               familyId,
-              ...famDerived,
+              ...await deriveFamilyKeys(stablePasskey, familyId),
+              memberAuthProofHex: famDerived.memberAuthProofHex,
               ownerUnlocked: true,
               ownerAuthProofHex: ownDerived.ownerAuthProofHex,
               kOwnerWrap: ownDerived.kOwnerWrap,
@@ -12872,17 +12986,7 @@ function wireEvents() {
   document.getElementById("btn-register-member-ecdh")?.addEventListener("click", handleRegisterMemberEcdh);
 
   document.getElementById("btn-lock-vault")?.addEventListener("click", async () => {
-    vaultState = {
-      unlocked: false, familyId: "", kBlind: null, kE2ee: null, kSess: null, kChatBase: null,
-      memberAuthProofHex: "", ownerUnlocked: false, ownerAuthProofHex: "", kOwnerWrap: null,
-      adminEcdhPrivateKey: null, memberEcdhPrivateKey: null, memberEcdhPublicJwk: "",
-    };
-    appState.keyringExpanded = null;
-    appState.chatRoomKeyCache.clear();
-    const passInput = document.getElementById("input-passkey");
-    if (passInput) passInput.value = "";
-    showBanner(t("msgVaultLocked"), "ok");
-    await renderAll();
+    await zeroizeVaultAndSignOut("msgVaultLocked");
   });
 
   document.getElementById("form-unlock-vault")?.addEventListener("submit", async (e) => {
@@ -12891,7 +12995,7 @@ function wireEvents() {
     const passkey = document.getElementById("input-passkey")?.value?.trim() || "";
     if (!familyId || !passkey) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
     await runWithDerivingState("btn-unlock-vault", async () => {
-      const keys = await deriveFamilyKeys(passkey, familyId, 600000);
+      const keys = await unlockFamilyCredentials(passkey, familyId);
       vaultState = { ...vaultState, unlocked: true, familyId: familyId.toLowerCase(), ...keys };
       appState.keyringExpanded = null;
       await decryptFamilyLedgerBlobs(familyId.toLowerCase());
@@ -13226,20 +13330,10 @@ function wireEvents() {
       { name: roomName },
     );
 
-    // Optional per-member ECDH roomKeyWraps if every selected member has a registered ECDH public JWK
     let roomKeyWraps;
-    const allM = appState.membersData?.members || [];
-    const pubMap = new Map(allM.filter((m) => m.memberEcdhPublicJwk).map((m) => [m.accountBlindId, m.memberEcdhPublicJwk]));
-    if (memberIds.every((id) => pubMap.has(id))) {
-      const rawKey = new Uint8Array(32);
-      crypto.getRandomValues(rawKey);
-      roomKeyWraps = await Promise.all(
-        memberIds.map(async (id) => ({
-          accountBlindId: id,
-          wrappedKeyBlob: await wrapRoomKeyForMember(rawKey, pubMap.get(id), AAD_BUILDERS.chatRoomKey(familyId, roomId, id, 1)),
-        })),
-      );
-    }
+    try {
+      if (!appState.isDemo) roomKeyWraps = await makeRoomWraps(familyId, roomId, memberIds, 1);
+    } catch (err) { showBanner(err.message, "warn"); return; }
 
     if (appState.isDemo) {
       appState.chatRooms.unshift({
@@ -13284,7 +13378,7 @@ function wireEvents() {
     if (!appState.isDemo && !appState.summary?.viewer?.accountBlindId) { showBanner(t("chatErrNeedSeatClaim"), "warn"); return false; }
     const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === roomId);
     const roomKey = await resolveRoomAesKey(familyId, activeRoom);
-    if (!roomKey) { showBanner(t("chatErrLocked"), "warn"); return false; }
+    if (!roomKey) { showBanner(appState.locale === "en" ? "This device has no private room key. Ask the room owner to refresh membership keys." : "此设备缺少私聊密钥，请登记本机密钥，再让群主更新成员密钥。", "warn"); return false; }
 
     const trimmed = String(text || "").slice(0, CHAT_MAX_CHARS);
     if (!trimmed) return false;
@@ -13304,7 +13398,7 @@ function wireEvents() {
     try {
       const res = await apiFetch("/api/v1/dashboard/chat/messages", {
         method: "POST",
-        body: JSON.stringify({ roomId, msgId, msgKind, e2eeBodyBlob, clientSentAtMs: sentAtMs }),
+        body: JSON.stringify({ roomId, msgId, msgKind, e2eeBodyBlob, keyVersion: activeRoom.keyVersion, clientSentAtMs: sentAtMs }),
       });
       const created = {
         msgId: res.msgId || msgId,

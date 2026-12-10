@@ -1,8 +1,8 @@
 {
   "name": "agy-family-control",
   "displayName": "家庭配额与护栏控制 (Family Control)",
-  "version": "0.5.0",
-  "description": "面向 Windows 的零知识 Antigravity 家庭配额协同与公平防篡改护栏（v0.5.0）：零阻塞自由切号与 <2s 实时防串账隔离、管理员预录入家庭名册（前 3 位脱敏邮箱 + 多服务权限与自定义标签，网页与插件实时可见）、结合用量的未装插件警醒、管理员无权限绝对公平拦截与公开告警、极简按键界面及 6 层防篡改完整性自检（核心 100% 零 CDP，另可选被动 loopback CDP 输入框 HUD）。",
+  "version": "0.5.1",
+  "description": "Windows 版 Antigravity 家庭配额插件，支持本地用量、账号切换隔离、加密名册与成员私聊，可连接自托管 Cloudflare 控制台。",
   "author": "agy-family-control contributors",
   "homepage": "https://github.com/Cunningham520/agy-family-control",
   "repository": "https://github.com/Cunningham520/agy-family-control",

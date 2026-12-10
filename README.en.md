@@ -2,11 +2,11 @@
   <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
   <p><strong>Windows-native zero-knowledge family quota control, real-time account switch isolation, fair governance &amp; 6-layer anti-tamper integrity for Antigravity</strong></p>
-  <p><em>v0.5.0 · Windows 10/11 x64 Native Plugin · Zero-Friction Switch Isolation · Pre-Enrolled E2EE Roster (3-Char Masked Emails, Permissions &amp; Tags) · Fair Restricted-Admin Enforcement · 6-Layer Anti-Tamper</em></p>
+  <p><em>v0.5.1 · Windows 10/11 x64 Native Plugin · Zero-Friction Switch Isolation · Pre-Enrolled E2EE Roster (3-Char Masked Emails, Permissions &amp; Tags) · Fair Restricted-Admin Enforcement · 6-Layer Anti-Tamper</em></p>
 
   <p>
     <a href="./README.md"><img src="https://img.shields.io/badge/文档-简体中文%20README-2563EB?style=flat-square" alt="Chinese README" /></a>
-    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.0-10B981?style=flat-square" alt="Version v0.5.0" /></a>
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.1-10B981?style=flat-square" alt="Version v0.5.1" /></a>
     <a href="#6-windows-quickstart--cloudflare-self-hosting"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform Windows x64" /></a>
     <a href="#4-architecture--native-surfaces"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -16,6 +16,8 @@
 
   <p><a href="./README.md">简体中文</a> · <strong>English</strong> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
+
+**v0.5.1 security update** · Dashboard credential rotation preserves account identifiers, encrypted records and enrolled devices. Private rooms use per-member keys. Use **Refresh room keys** in the members panel for existing rooms or after changing devices.
 
 ---
 

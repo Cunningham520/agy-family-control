@@ -198,7 +198,7 @@ export interface LocalActiveLeaseState {
 }
 
 export interface HookHeartbeatRecord {
-  readonly version: "0.5.0";
+  readonly version: "0.5.1";
   readonly hookSeq: number;
   readonly lastTriggeredAtMs: number;
   readonly lastEvent: string;
@@ -467,7 +467,7 @@ function recordHookHeartbeatBestEffort(
 
     const nextSeq = prevSeq + 1;
     const baseRecord: Omit<HookHeartbeatRecord, "sealMac"> = {
-      version: "0.5.0",
+      version: "0.5.1",
       hookSeq: nextSeq,
       lastTriggeredAtMs: nowMs,
       lastEvent: eventName,

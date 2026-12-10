@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, it } from "node:test";
@@ -565,7 +566,7 @@ async function createTestHarness(opts?: { includeV2Migration?: boolean }) {
   clearJwksCacheForTests();
   const migrationSql = readFileSync(MIGRATION_SQL_PATH, "utf8");
   const migrationV2Sql = opts?.includeV2Migration
-    ? "\n" + readFileSync(MIGRATION_V2_SQL_PATH, "utf8")
+    ? "\n" + readFileSync(MIGRATION_V2_SQL_PATH, "utf8") + "\n" + readFileSync(resolve(PACKAGE_ROOT, "migrations", "0003_v4_family_upgrade.sql"), "utf8").match(/CREATE TABLE IF NOT EXISTS chat_room_key_wraps[^;]+;/)![0] + "\n" + readFileSync(resolve(PACKAGE_ROOT, "migrations", "0005_key_continuity.sql"), "utf8")
     : "";
   const d1 = new MockD1Database(migrationSql + migrationV2Sql);
   const doNs = new MockFamilyHubNamespace();
@@ -1976,7 +1977,9 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     assert.equal(interopJson.accountMatched, true);
   });
 
-  it("8. verifies POST /api/v1/agent/grant-request, nullable pulse/resetAtMs/renew schemas, and Sec-WebSocket-Protocol auth.<b64url> interop", async () => {
+  it("8. verifies POST /api/v1/agent/grant-request, nullable pulse/resetAtMs/renew schemas, and Sec-WebSocket-Protocol auth.<b64url> interop", async (t) => {
+    const auditDir = mkdtempSync(resolve(tmpdir(), "agy-audit-test-"));
+    t.after(() => rmSync(auditDir, { recursive: true, force: true }));
     const coreCrypto = await import("../../core/src/crypto-e2ee.ts");
     const coreSync = await import("../../core/src/sync-client.ts");
     const h = await createTestHarness();
@@ -2048,6 +2051,7 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
       publicKeySpkiB64: devKp.publicKeySpkiB64,
       deviceLabel: "Alice Core Client",
       kE2ee: coreKeys.kE2ee,
+      auditFilePath: resolve(auditDir, "outbound.jsonl"),
       fetchImpl: workerFetchImpl,
     });
     assert.equal(enrolled.enrolled, true);
@@ -2161,7 +2165,8 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
         deviceId,
         ed25519PrivateKey: devKp.privateKey,
         kE2ee: coreKeys.kE2ee,
-        fetchImpl: workerFetchImpl,
+        auditFilePath: resolve(auditDir, "outbound.jsonl"),
+      fetchImpl: workerFetchImpl,
       },
       grantId,
       accountBlindId: aliceBlind,
@@ -2261,11 +2266,16 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
         t: wsSigned.headers["X-Agy-Timestamp"],
         n: wsSigned.headers["X-Agy-Nonce"],
         s: wsSigned.headers["X-Agy-Signature"],
-        a: aliceBlind,
       }),
       "utf8",
     ).toString("base64url");
 
+    // A legacy device may open an unscoped connection but cannot acquire a seat tag.
+    const spoof = JSON.parse(Buffer.from(authTokenB64, "base64url").toString());
+    const denied = await worker.fetch(new Request("https://agy-api.example.com/api/v1/sync/ws", {
+      headers: { Host: "agy-api.example.com", Upgrade: "websocket", "Sec-WebSocket-Protocol": "agy-fc-ws-v1, auth." + Buffer.from(JSON.stringify({ ...spoof, a: aliceBlind })).toString("base64url") },
+    }), h.env);
+    assert.equal(denied.status, 403);
     const wsSubprotoHeader = `agy-fc-ws-v1, auth.${authTokenB64}`;
     const wsUpgradeResp = await worker.fetch(
       new Request("https://agy-api.example.com/api/v1/sync/ws", {
@@ -2934,7 +2944,8 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
         roomId,
         creatorAccountBlindId: m2Blind,
         e2eeRoomNameBlob: roomNameBlob,
-        memberAccountBlindIds: seatBlinds, // Exactly 6 members -> OK!
+        memberAccountBlindIds: seatBlinds,
+        roomKeyWraps: seatBlinds.map(accountBlindId => ({ accountBlindId, wrappedKeyBlob: "s1." + "A".repeat(64) })),
       },
     });
     assert.equal(createRoomResp.status, 201);
@@ -2982,6 +2993,7 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
         senderAccountBlindId: m2Blind,
         msgKind: "text",
         e2eeBodyBlob: msgBlob,
+        keyVersion: 1,
         sentAtMs,
       },
     });

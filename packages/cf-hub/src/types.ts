@@ -693,6 +693,7 @@ export const AgentChatRoomCreateSchema = z
 
 export const AgentChatMessageCreateSchema = z
   .object({
+    keyVersion: z.number().int().positive().optional(),
     familyId: UuidLikeSchema,
     roomId: UuidLikeSchema,
     msgId: UuidLikeSchema,
@@ -915,6 +916,7 @@ export const DashboardVotingSettingsSchema = z
 
 export const DashboardV2KeysSetupSchema = z
   .object({
+    wrappedDataKeyBlob: E2eeCiphertextSchema.optional(),
     memberAuthProofHex: Hex64Schema,
     ownerAuthProofHex: Hex64Schema,
     adminPublicKeySpkiB64: z.string().min(32).max(512),
@@ -927,6 +929,8 @@ export const DashboardV2KeysSetupSchema = z
 
 export const DashboardKeysRotateSchema = z
   .object({
+    wrappedDataKeyBlob: E2eeCiphertextSchema,
+    previousKeyVersion: z.number().int().positive(),
     memberAuthProofHex: Hex64Schema,
     ownerAuthProofHex: Hex64Schema,
     adminPublicKeySpkiB64: z.string().min(32).max(512),
@@ -952,6 +956,7 @@ export const DashboardMemberPinSetSchema = z
 
 export const DashboardMemberEcdhKeySchema = z
   .object({
+    previousPublicKey: z.string().max(2048).optional(),
     memberEcdhPublicJwk: z.string().min(20).max(2048),
   })
   .strict();
@@ -987,6 +992,7 @@ export const DashboardChatRoomCreateSchema = z
 
 export const DashboardChatRoomMembersUpdateSchema = z
   .object({
+    expectedKeyVersion: z.number().int().positive().optional(),
     roomId: UuidLikeSchema,
     op: z.enum(["add", "remove"]),
     accountBlindId: Hex64Schema,
@@ -999,6 +1005,7 @@ export const DashboardChatRoomMembersUpdateSchema = z
 
 export const DashboardChatMessageCreateSchema = z
   .object({
+    keyVersion: z.number().int().positive().optional(),
     roomId: UuidLikeSchema,
     msgId: UuidLikeSchema.optional(),
     msgKind: z.enum(["text", "quota_card", "grant_ref"]).default("text"),

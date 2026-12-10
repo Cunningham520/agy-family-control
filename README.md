@@ -2,11 +2,11 @@
   <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
   <p><strong>面向 Windows 平台的 Antigravity 零知识家庭组配额控制、公平防篡改护栏与实时透明协同套件</strong></p>
-  <p><em>v0.5.0 · Windows 原生插件 · 无阻塞实时切号隔离 · 预录入家庭名册（前 3 位脱敏邮箱/权限/标签）· 管理员无权限公平告警 · 6 层防篡改完整性保护</em></p>
+  <p><em>v0.5.1 · Windows 原生插件 · 无阻塞实时切号隔离 · 预录入家庭名册（前 3 位脱敏邮箱/权限/标签）· 管理员无权限公平告警 · 6 层防篡改完整性保护</em></p>
 
   <p>
     <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
-    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.0-10B981?style=flat-square" alt="Version v0.5.0" /></a>
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.1-10B981?style=flat-square" alt="Version v0.5.1" /></a>
     <a href="#6-windows-快速安装与-cloudflare-自托管"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform Windows x64" /></a>
     <a href="#4-核心架构与原生交互表面"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -16,6 +16,8 @@
 
   <p><strong>简体中文</strong> · <a href="./README.en.md">English</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">零知识隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
+
+**v0.5.1 安全更新** · 网页登录密钥轮换保留原有名册、台账与已绑定设备。私有群按成员分发房间密钥，更新成员后按版本读取历史消息。已有私群可在成员面板点击「更新房间密钥」。切换聊天设备时需重新分发密钥。
 
 ---
 
