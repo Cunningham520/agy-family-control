@@ -660,10 +660,56 @@ if ($targetHasEntries -and $Force) {
     }
     try {
         & $PSCommandPath -SourceDir $resolvedSource -TargetDir $stageDir -DataDir $resolvedData -SkipHotReload
-        [IO.Directory]::Move($resolvedTarget, $previousDir)
-        try { [IO.Directory]::Move($stageDir, $resolvedTarget) }
-        catch { [IO.Directory]::Move($previousDir, $resolvedTarget); throw }
-        if ((Get-Content -Raw -LiteralPath (Join-Path $previousDir 'plugin.json') | ConvertFrom-Json).name -ceq 'agy-family-control') {
+        try {
+            [IO.Directory]::Move($resolvedTarget, $previousDir)
+            $directoryMoved = $true
+        } catch [IO.IOException] {
+            $directoryMoved = $false
+        } catch [UnauthorizedAccessException] {
+            $directoryMoved = $false
+        }
+        if ($directoryMoved) {
+            try { [IO.Directory]::Move($stageDir, $resolvedTarget) }
+            catch { [IO.Directory]::Move($previousDir, $resolvedTarget); throw }
+            Remove-Item -LiteralPath $previousDir -Force -Recurse
+        } else {
+            # The host can retain the installation as its working directory even when disabled.
+            # Stage and journal file replacements on the same volume. Leave unrelated files alone.
+            $targetPrefix = $resolvedTarget.TrimEnd('\') + '\'
+            $stagePrefix = $stageDir.TrimEnd('\') + '\'
+            $journal = [Collections.Generic.List[object]]::new()
+            foreach ($item in Get-ChildItem -LiteralPath $resolvedTarget -Force -Recurse) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Cannot upgrade an installation containing a reparse point.'
+                }
+            }
+            [IO.Directory]::CreateDirectory($previousDir) | Out-Null
+            try {
+                foreach ($file in Get-ChildItem -LiteralPath $stageDir -File -Recurse) {
+                    $relative = $file.FullName.Substring($stagePrefix.Length)
+                    $destination = [IO.Path]::GetFullPath((Join-Path $resolvedTarget $relative))
+                    if (-not $destination.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                        throw 'Unexpected file outside the installation.'
+                    }
+                    $saved = Join-Path $previousDir $relative
+                    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+                    $existed = [IO.File]::Exists($destination)
+                    if ($existed) {
+                        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved)) | Out-Null
+                        [IO.File]::Replace($file.FullName, $destination, $saved)
+                    } else {
+                        [IO.File]::Move($file.FullName, $destination)
+                    }
+                    $journal.Add(@{ Destination = $destination; Backup = $saved; Existed = $existed })
+                }
+            } catch {
+                for ($i = $journal.Count - 1; $i -ge 0; $i--) {
+                    $entry = $journal[$i]
+                    if ($entry.Existed) { [IO.File]::Copy($entry.Backup, $entry.Destination, $true) }
+                    else { [IO.File]::Delete($entry.Destination) }
+                }
+                throw
+            }
             Remove-Item -LiteralPath $previousDir -Force -Recurse
         }
     } finally {
