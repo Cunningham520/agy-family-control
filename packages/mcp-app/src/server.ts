@@ -93,6 +93,7 @@ export const MODEL_VISIBLE_TOOL_NAMES = [
 export const UI_ONLY_TOOL_NAMES = [
   "ui_get_state",
   "ui_refresh",
+  "ui_get_roster",
   "ui_set_policy",
   "ui_set_alias",
   "ui_remove_profile",
@@ -115,7 +116,6 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_self_erase",
   "ui_health_doctor",
   "ui_parse_join_package",
-  "ui_toggle_reporting_paused",
   "ui_copy_status_card",
   "ui_disk_cleanup_scan",
   "ui_archive_old_conversations",
@@ -125,10 +125,11 @@ export const UI_ONLY_TOOL_NAMES = [
 
 const PanelTabSchema = z.enum([
   "quota",
-  "guardrails",
-  "chat",
+  "family",
   "switch",
+  "chat",
   "privacy",
+  "guardrails",
 ]);
 const UiLocaleParamSchema = z.enum(["zh-CN", "en"]);
 const ThemeOverrideSchema = z.enum(["auto", "dark", "light"]);
@@ -414,6 +415,9 @@ function toAppViewToolResult(
   if ("auditFileUri" in structured) {
     safeStructured.auditFileUri = structured.auditFileUri;
   }
+  if ("roster" in structured) {
+    safeStructured.roster = structured.roster;
+  }
   if (
     structured.state &&
     typeof structured.state === "object" &&
@@ -528,8 +532,17 @@ export async function createFamilyControlMcpServer(
   appHtmlPath: string;
 }> {
   const dirs = resolveRuntimeDirectories(options);
+  const resolvedPluginRootDir = path.resolve(
+    options?.pluginRootDir ||
+      process.env.AGY_FC_PLUGIN_ROOT ||
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".."),
+  );
   const runtime =
-    options?.runtime ?? (await createDefaultRuntimeAdapter(options));
+    options?.runtime ??
+    (await createDefaultRuntimeAdapter({
+      ...options,
+      pluginRootDir: resolvedPluginRootDir,
+    }));
   const appHtmlPath = resolveAppHtmlPath(options);
   const fetchFn = options?.fetchImpl ?? globalThis.fetch;
 
@@ -689,10 +702,10 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制交互面板（v0.4.0，默认中文，支持中文/英文与暗亮主题切换；含双窗口 20 段刻度条、燃速 ETA、7天匀速领航、Prompt Credits 硬锁、排麦预约、民主投票、加密群聊、合规切号及健康体检）。",
+        "打开家庭配额与护栏控制交互面板（v0.5.0，默认中文，支持中文/英文与暗亮主题切换；含双窗口 20 段刻度条、实时家庭成员与权限/防篡改视图、账号实时切换隔离、群聊与民主投票、Prompt Credits 硬锁及零知识隐私审计）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
-          "初始打开标签页: quota (实时配额), guardrails (警醒与投票), chat (家庭群聊), switch (账号与切号), privacy (隐私与云同步)",
+          "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
         ),
         refresh: z
           .boolean()
@@ -726,6 +739,7 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: (args?.tab as PanelTabId | undefined) ?? "quota",
           explicitLocale: args?.locale,
@@ -741,7 +755,6 @@ export async function createFamilyControlMcpServer(
             mode: view.snapshot.mode,
             enrolled: view.hub.enrolled,
             zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
-            reportingPaused: view.policy.reportingPaused,
             buckets: view.snapshot.buckets,
             weeklyPace: view.weeklyPace,
             activePeerLeases: view.activePeerLeases,
@@ -852,22 +865,22 @@ export async function createFamilyControlMcpServer(
     },
   );
 
-  // Tool 3: `switch_check` -> Windows Tier 1-3 compliant account switch preflight (`B-24`)
+  // Tool 3: `switch_check` -> Lightweight account switch status & live isolation check
   server.registerTool(
     "switch_check",
     {
-      title: "合规切号安全预检 (Switch Check)",
+      title: "账号切换状态 (Switch Status)",
       description:
-        "执行 Windows Tier 1-3 合规切号实时预检（顶层会话、Swarm 子会话、文件锁、家庭同伴重型租约与存储核验）。",
+        "查看当前账号切换实时隔离状态、LS 可达性与家庭同伴重型租约概览（Antigravity 支持对话中途直接切换，绝不阻塞）。",
       inputSchema: {
         targetMode: z
           .enum(["family", "personal"])
           .optional()
-          .describe("切号目标账号类型: family (家庭共享号) 或 personal (个人独享号)"),
+          .describe("目标账号类型: family (家庭共享号) 或 personal (个人直通号)"),
         refreshHubLeases: z
           .boolean()
           .optional()
-          .describe("预检前是否先拉取云端最新租约"),
+          .describe("查询前是否先拉取云端最新租约"),
         locale: UiLocaleParamSchema.optional().describe("输出语言: zh-CN 或 en"),
       },
     },
@@ -881,44 +894,21 @@ export async function createFamilyControlMcpServer(
           refreshHubLeases: args?.refreshHubLeases,
         });
 
-        const headline =
-          report.status === "safe"
-            ? isZh
-              ? `可安全切号（推荐方案 Tier ${report.recommendedTier}：官方安全登出重登就绪）`
-              : `SAFE TO SWITCH (Tier ${report.recommendedTier} Official Sign-Out/In Ready)`
-            : report.status === "unknown"
-              ? isZh
-                ? "状态未知（本机 Language Server 离线）—— 请人工确认全部窗口空闲后再登出"
-                : "STATUS UNKNOWN (Local LS Offline) — Visually confirm all windows are idle before signing out"
-              : isZh
-                ? `建议暂缓切号 —— 检测到活跃任务（推荐采用方案 Tier ${report.recommendedTier}）`
-                : `HOLD SWITCH — Active activity detected (Recommended: Tier ${report.recommendedTier})`;
+        const headline = isZh
+          ? "随时可切换账号（换号实时隔离已就绪，支持对话中途自由切换）"
+          : "READY TO SWITCH (Live switch isolation active; mid-conversation switching supported)";
 
         const detailLines = isZh
           ? [
               headline,
-              `- 预检状态: ${report.status} | LS 可达: ${report.lsReachable ? "是" : "否"} | 存储未核验: ${report.storageUnverified ? "是" : "否"}`,
-              `- 运行中顶层会话数: ${report.activeLocalConversations}`,
-              `- 运行中 Swarm/子代理子会话数: ${report.activeChildConversations}`,
-              `- 活跃本地会话文件锁: ${report.activePresenceLocks}`,
+              `- 实时隔离状态: 正常 | LS 可达: ${report.lsReachable ? "是" : "否"}`,
               `- 家庭共享池同伴重型租约: ${report.peerActiveLeases}`,
-              ...(report.blockers.length > 0
-                ? [`阻塞提示: ${report.blockers.join(" | ")}`]
-                : []),
-              "操作指引:",
               ...report.steps.map((s) => `  ${s}`),
             ]
           : [
               headline,
-              `- Status: ${report.status} | LS Reachable: ${report.lsReachable ? "Yes" : "No"} | Storage Unverified: ${report.storageUnverified ? "Yes" : "No"}`,
-              `- Top Conversations Running: ${report.activeLocalConversations}`,
-              `- Swarm/Subagent Children Running: ${report.activeChildConversations}`,
-              `- Active Presence Locks: ${report.activePresenceLocks}`,
+              `- Live Isolation: Active | LS Reachable: ${report.lsReachable ? "Yes" : "No"}`,
               `- Peer Shared Pool Leases: ${report.peerActiveLeases}`,
-              ...(report.blockers.length > 0
-                ? [`Blockers: ${report.blockers.join(" | ")}`]
-                : []),
-              "Steps:",
               ...report.steps.map((s) => `  ${s}`),
             ];
 
@@ -1344,6 +1334,7 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale,
@@ -1377,6 +1368,7 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: args?.tab ?? "quota",
           explicitLocale: args?.locale,
@@ -1395,11 +1387,34 @@ export async function createFamilyControlMcpServer(
 
   registerAppTool(
     server,
+    "ui_get_roster",
+    {
+      title: "UI Get Live Family Roster & Permissions",
+      description:
+        "Fetch real-time family members, locally decrypted v2 permissions/tags/masked emails, plugin install & online status, integrity badges, usage-linked reconciliation, and public fair violation alerts.",
+      inputSchema: {},
+      _meta: APP_ONLY_META,
+    },
+    async () => {
+      try {
+        const roster = await runtime.getFamilyRoster();
+        return toAppViewToolResult("roster_loaded", {
+          ok: true,
+          roster,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
     "ui_set_policy",
     {
       title: "UI Update Guardrail, HUD, Threshold & Language Policy",
       description:
-        "Persist local language, theme, privacy blur, reporting pause, thresholds, quiet hours, HUD, and lifecycle preferences.",
+        "Persist local language, theme, privacy blur, thresholds, quiet hours, HUD, and lifecycle preferences.",
       inputSchema: {
         locale: UiLocaleParamSchema.optional(),
         zeroCreditBurnEnabled: z.boolean().optional(),
@@ -1412,8 +1427,6 @@ export async function createFamilyControlMcpServer(
         composerLocalStatsEnabled: z.boolean().optional(),
         sidebarAccountSwitcherEnabled: z.boolean().optional(),
         votePopupEnabled: z.boolean().optional(),
-        switchTier3ExperimentalEnabled: z.boolean().optional(),
-        reportingPaused: z.boolean().optional(),
         quietHours: QuietHoursConfigSchema.optional(),
         privacyBlurEnabled: z.boolean().optional(),
         cnyRate: z.number().min(1).max(20).optional(),
@@ -1444,8 +1457,6 @@ export async function createFamilyControlMcpServer(
           composerLocalStatsEnabled: args?.composerLocalStatsEnabled,
           sidebarAccountSwitcherEnabled: args?.sidebarAccountSwitcherEnabled,
           votePopupEnabled: args?.votePopupEnabled,
-          switchTier3ExperimentalEnabled: args?.switchTier3ExperimentalEnabled,
-          reportingPaused: args?.reportingPaused,
           quietHours: args?.quietHours,
           privacyBlurEnabled: args?.privacyBlurEnabled,
           cnyRate: args?.cnyRate,
@@ -1461,8 +1472,9 @@ export async function createFamilyControlMcpServer(
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
-          activeTab: args?.tab ?? "guardrails",
+          activeTab: args?.tab ?? "privacy",
           explicitLocale: args?.locale,
           snapshotOverride: snap,
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
@@ -1506,6 +1518,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "switch",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
@@ -1545,6 +1558,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "switch",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
@@ -1592,6 +1606,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
@@ -1610,8 +1625,8 @@ export async function createFamilyControlMcpServer(
     server,
     "ui_switch_check",
     {
-      title: "UI Switch Safety Check",
-      description: "Run live Tier 1-3 compliant switch preflight from the UI.",
+      title: "UI Switch Status Check",
+      description: "Query live account switch isolation status from the UI.",
       inputSchema: {
         targetMode: z.enum(["family", "personal"]).optional(),
         refreshHubLeases: z.boolean().optional(),
@@ -1630,6 +1645,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "switch",
           explicitLocale: loc,
@@ -1672,8 +1688,9 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
-          activeTab: "guardrails",
+          activeTab: "chat",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         // `B-28`: Use `toAppViewToolResult` so UI iframe retains `accountProfiles[].email`!
@@ -1730,8 +1747,9 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
-          activeTab: "guardrails",
+          activeTab: "chat",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         // `B-28`: Use `toAppViewToolResult` so UI iframe retains `accountProfiles[].email`!
@@ -1761,8 +1779,9 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
-          activeTab: "guardrails",
+          activeTab: "chat",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult("withdrawn", {
@@ -1825,6 +1844,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "quota",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
@@ -2062,6 +2082,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
           dryRunPreview,
@@ -2099,6 +2120,7 @@ export async function createFamilyControlMcpServer(
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
           activeTab: "privacy",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
@@ -2351,42 +2373,6 @@ export async function createFamilyControlMcpServer(
         });
       } catch (err) {
         return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
-      }
-    },
-  );
-
-  registerAppTool(
-    server,
-    "ui_toggle_reporting_paused",
-    {
-      title: "UI Toggle Reporting Paused",
-      description:
-        "Pause or resume outbound usage event reporting while keeping heartbeat & explicit paused indicator (`U27`).",
-      inputSchema: {
-        paused: z.boolean(),
-        tab: PanelTabSchema.optional(),
-      },
-      _meta: APP_ONLY_META,
-    },
-    async (args) => {
-      try {
-        const snap = await runtime.setReportingPaused(args.paused);
-        const state = await buildUiAppViewState({
-          runtime,
-          pluginDataDir: dirs.pluginDataDir,
-          auditFilePath: dirs.auditFilePath,
-          activeTab: args.tab ?? "guardrails",
-          snapshotOverride: snap,
-          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
-        });
-        options?.onPolicyUpdated?.();
-        return toAppViewToolResult("reporting_pause_updated", {
-          ok: true,
-          reportingPaused: args.paused,
-          state,
-        });
-      } catch (err) {
-        return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
       }
     },
   );
@@ -2704,9 +2690,6 @@ export async function startStdioMcpServer(
               const baseSettings =
                 (summary?.settings as Record<string, unknown> | undefined) ?? {};
               const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
-              const switchPreflight = readJsonSafe(
-                path.join(pluginDataDir, "switch-preflight.json"),
-              );
               return {
                 locale: (summary?.locale as string | undefined) ?? "zh-CN",
                 settings: {
@@ -2720,7 +2703,6 @@ export async function startStdioMcpServer(
                 summary,
                 localTelemetry,
                 accountProfiles,
-                switchPreflight,
                 pendingGrants,
                 reconciliation,
               };
@@ -2763,10 +2745,31 @@ export async function startStdioMcpServer(
     }
   }
 
-  process.once("exit", () => {
+  // Start real-time account switch identity watcher (v0.5.0: fs.watch on app_storage.json + LS fallback)
+  if (!isTempTest) {
+    try {
+      runtime.startIdentityWatcher?.();
+    } catch {
+      // Non-fatal in constrained host environments
+    }
+  }
+
+  let shutdownDone = false;
+  const cleanupAll = (): void => {
+    if (shutdownDone) return;
+    shutdownDone = true;
+    try {
+      runtime.stopIdentityWatcher?.();
+    } catch {
+      // Ignore shutdown error
+    }
     hudBridge?.stop?.();
     runtime.close?.();
-  });
+  };
+
+  process.once("exit", cleanupAll);
+  process.once("SIGINT", cleanupAll);
+  process.once("SIGTERM", cleanupAll);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

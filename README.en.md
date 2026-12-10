@@ -1,12 +1,12 @@
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>Windows-native zero-knowledge family quota control, 0-token guardrails, E2EE family lifecycle ledger &amp; cooperative governance for Antigravity</strong></p>
-  <p><em>v0.4.0 · Windows 10/11 x64 Native Plugin · Dual-Key E2EE · Unified 6-Tier Alerts &amp; Burn-Rate ETA · Paid Prompt Credits Hard-Lock · Zero-PII Telegram &amp; Webhook Alerts</em></p>
+  <p><strong>Windows-native zero-knowledge family quota control, real-time account switch isolation, fair governance &amp; 6-layer anti-tamper integrity for Antigravity</strong></p>
+  <p><em>v0.5.0 · Windows 10/11 x64 Native Plugin · Zero-Friction Switch Isolation · Pre-Enrolled E2EE Roster (3-Char Masked Emails, Permissions &amp; Tags) · Fair Restricted-Admin Enforcement · 6-Layer Anti-Tamper</em></p>
 
   <p>
     <a href="./README.md"><img src="https://img.shields.io/badge/文档-简体中文%20README-2563EB?style=flat-square" alt="Chinese README" /></a>
-    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.4.0-10B981?style=flat-square" alt="Version v0.4.0" /></a>
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.0-10B981?style=flat-square" alt="Version v0.5.0" /></a>
     <a href="#6-windows-quickstart--cloudflare-self-hosting"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform Windows x64" /></a>
     <a href="#4-architecture--native-surfaces"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -53,7 +53,15 @@ Google One AI Pro / Ultra family groups share a **single combined 5-hour rolling
 
 ---
 
-## 2. What's New & Flagship Capabilities in `v0.4.0`
+## 2. What's New & Flagship Capabilities in `v0.5.0`
+
+### 2.0 Six Major Upgrades in `v0.5.0`
+- **Zero-Friction Account Switching & `<2s` Real-Time Switch Isolation**: Aligned with Antigravity's native mid-conversation account switching—removed active-conversation switch blockers, `120s` cooldown locks, the 24-hour `presence/*.lock` false-positive bug, and false `lsReachable` offline reports. A dual-probe watcher (`fs.watch` on `app_storage.json` + local loopback `GetUserStatus` with 0 outbound traffic) flushes prior family steps on switch, writes an immediate pessimistic `local_bypass` boundary at `min(appStorageMtimeMs, nowMs)`, drops family WebSocket sync on non-family accounts, and fixes mid-conversation compaction misattribution.
+- **Pre-Enrolled E2EE Family Roster (3-Char Masked Emails + Multi-Service Permissions + Custom Tags on Web & Plugin)**: Admins can enroll family seats before members install the plugin with `maskEmailPrefix3` (`ale***@example.com`, short-local-part safe), explicit `✅ Yes / ⛔ No` permissions (`Antigravity AI`, `Google One`, `YouTube Premium`, `Gemini Pro / Ultra`, `Play Family`), and up to 8 custom tags—all encrypted inside `e2ee_profile_blob` v2 with Family Shared Key (**0 plaintext email and 0 plaintext masked email in D1**). Synced in real time to both Web Console and the MCP App **Family** view via `GET /api/v1/agent/roster` and `ROSTER_UPDATED` WebSocket frames with live install/online/integrity badges.
+- **Usage-Linked "Authorized Yet Uninstalled" Reconciliation Alerts**: Combines official pool drops, reported usage totals, Antigravity permissions, and live plugin status—showing a calm pending-install hint when the pool is untouched, and a quantitative breakdown (`officialUsed% / reported% / unattributed%`) explicitly listing **Antigravity-authorized members without the plugin installed** (plus offline/tampered suspects) whenever unattributed drain occurs.
+- **Absolute Fairness — Restricted Admin Decoupling & Public Violation Ledger (`0004`)**: Decouples `role = 'admin'` from `access_policy` so admins can set themselves to `restricted` (0% quota, excluded from override-vote denominators) without losing Web Console admin login or `access_login_hash`. Any restricted usage attempt or recorded consumption by a restricted admin triggers identical 0-token blocking and append-only `policy_violation_alerts` visible across Web & Plugin to all family members.
+- **Streamlined Button-First Plugin UI (MCP App & Sidecar HUD)**: Removed switch-preflight essays, Tier 1/2/3 cards, Tier 3 unlock button, Sidecar 4-check blocking modal, and member-side `reportingPaused` bypass toggle. Organized into 5 crisp tabs (`Quota` · `Family` · `Account` · `Chat & Votes` · `Setup & Security`) with concise verb+object buttons and a collapsible low-frequency tools drawer.
+- **6-Layer Anti-Tamper & Integrity Hardening (`<0.3ms` Hook Overhead)**: (L1) build-time `integrity-manifest.json` (`clientBuildHash` + per-file SHA-256, minified zero-sourcemap bundles); (L2) DPAPI-derived `K_seal` HMAC-SHA256 seals on `quota-state.json` & `config.json` verified in `<0.3ms` by `hook-runner.mjs`; (L3) strict family-roster precedence over `personalAccountBlindIds`; (L4) `attestNonce` + monotonic signed `hookSeq` liveness proofs; (L5) honest-peer cross-reconciliation; and (L6) admin-managed `expectedClientHashes` whitelist distinguishing outdated versions from modified plugin builds.
 
 ### 2.1 Zero-Knowledge Dual-Key E2EE & Hardened Trust Model (`B-01`–`B-04`)
 - **Dual-Key Separation of Privilege**:
@@ -123,8 +131,8 @@ flowchart TB
         end
 
         subgraph Plugin["agy-family-control Native Plugin (%USERPROFILE%/.gemini/config/plugins/agy-family-control)"]
-            Hooks["6 Lifecycle Hooks + rules/AGENTS.md (Fail-Open exit 0 · force_ask · PostToolUse leases)"]
-            Core["Core Engine (packages/core) · 6-Tier Spec · EWMA ETA · Dual Calibration · E2EE Ledger · Proxy"]
+            Hooks["6 Lifecycle Hooks + rules/AGENTS.md (DPAPI-HMAC seals · hookSeq liveness · Fail-Open exit 0)"]
+            Core["Core Engine (packages/core) · <2s Switch Watcher · 6-Tier Spec · Integrity Manifest · E2EE Ledger"]
             Sidecar["Monitor Sidecar · Heartbeat Gate · WinRT Toast · Hardened Win32 Fallback · Reminder Bell"]
             Crypto["Zero-Knowledge Gateway · DPAPI stdin · PBKDF2/HKDF · AES-256-GCM+AAD · ECDH · outbound-audit.jsonl"]
             MCP["Local stdio MCP Server (fc) · family-control://quota/current · Preflight Tools & MCP App"]
@@ -151,9 +159,9 @@ flowchart TB
 
     subgraph CFCloud["Self-Hosted Cloudflare Zero-Knowledge Hub (Workers + DO + D1 · Free Tier <1%)"]
         SubUI["Web Console (agy.example.com) · Dual-Mode Auth · RL_DASHBOARD · Strict CSP · Local WebCrypto"]
-        SubAPI["Agent API (agy-api.example.com) · Ed25519 + Device-Seat Binding · Nonce Defense · Per-Device RL"]
-        DO["FamilyHubDO (SQLite DO) · Filtered Hibernating WS · 180s Leases & Slot Queue · Calibration · 5m alarm"]
-        D1[("Cloudflare D1 (0001..0003) · Zero Plaintext Email · Zero IP · Daily Rollups · E2EE Ledger & Chat")]
+        SubAPI["Agent API (agy-api.example.com) · Ed25519 + Roster & Violation APIs · Nonce Defense · Per-Device RL"]
+        DO["FamilyHubDO (SQLite DO) · ROSTER/VIOLATION WS · Usage-Linked Uninstalled Alerts · 180s Leases · 5m alarm"]
+        D1[("Cloudflare D1 (0001..0004) · Zero Plaintext Email · Zero IP · Fair Violation Ledger · Integrity Whitelist")]
         Notify["Zero-PII Async Alerts · Generic Webhook & Telegram Bot (HTTPS SSRF Guard · Cooldown Dedupe)"]
     end
 
@@ -172,13 +180,13 @@ Built with pure TypeScript and Node.js `>= 22.5.0` built-in `node:sqlite` + WebC
 
 | Path | Responsibility & Outputs |
 | :--- | :--- |
-| `packages/core` | Core runtime & crypto engine: `<15ms` LS Connect client, dual-bucket & fixed Protobuf `tag 5` calibrator, 2026-12 dynamic pricing catalog & repricer, unified 6-tier `QUOTA_TIER_SPEC`, EWMA burn-rate ETA & spike detector, Prompt Credits hard-lock, E2EE family lifecycle ledger/covenant/soft-diplomacy, per-member ECDH room key wrapping, Win32 DPAPI stdin vault, HTTP CONNECT proxy, Health Doctor, safety-classifier attribution, and `agy-join://` codec. |
-| `packages/hooks` → `dist/hooks/` | 6-event Lifecycle Hooks runner (`hook-runner.mjs`, `sync-detached.mjs`): `PreToolUse` `force_ask` + `schedule` gate, `PostToolUse` 180s lease lifecycle, unconditional hard-lock/restricted blocking across all `invocationNum >= 0`, `sidecar://` heartbeat gate, and mutex lock. |
-| `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`server.mjs`, short key `fc`) & zero-CDN single-file MCP App (`app.html`, `aux_pane` title "Family Quota Control"), exposing `family-control://quota/current`, model preflight tools, pure-SVG Swarm tree view, Health Doctor, and reversible archive tools. |
-| `packages/cf-hub` | Self-hosted Cloudflare zero-knowledge hub: dual-subdomain `Host`-isolated Worker, `FamilyHubDO`, D1 migrations (`0001` + `0002` + `0003`), dual-mode auth (`lightweight` Admin Token / `enterprise` `REQUIRE_CLOUDFLARE_ACCESS_EDGE`), `RL_DASHBOARD`, zero-PII Generic & Telegram webhooks, and zero-CDN dark/light responsive Web Console. |
-| `sidecars/monitor` | Lightweight Windows desktop sidecar: `sidecar.json` ("Quota Strip"), `main.mjs` (30s heartbeat, reminders, DND), `win32-toast.mjs` (non-focus-stealing WinRT Toast), `win32-vote-popup.mjs` (safe-focus fallback popup), and optional passive-CDP `composer-hud-bridge.mjs` / `composer-hud-client.js`. |
+| `packages/core` | Core runtime & crypto engine: `<15ms` LS Connect client (accurate `lsReachable`), `<2s` real-time switch watcher & pessimistic `local_bypass` timeline isolation, fixed compaction attribution, `maskEmailPrefix3` & E2EE Profile v2, DPAPI-HMAC (`K_seal`) state seals & `integrity-manifest.json` checker, 6-tier `QUOTA_TIER_SPEC`, EWMA ETA, Prompt Credits hard-lock, E2EE ledger, ECDH room keys, proxy & Health Doctor. |
+| `packages/hooks` → `dist/hooks/` | 6-event Lifecycle Hooks runner (`hook-runner.mjs`, `sync-detached.mjs`, minified zero-sourcemap): `<0.3ms` state HMAC verification, `active-identity.json` switch awareness, monotonic `hookSeq` liveness, role-agnostic restricted blocking + violation reporting, `PreToolUse` `force_ask`, and `PostToolUse` 180s leases. |
+| `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`server.mjs`, short key `fc`) & streamlined 5-tab zero-CDN MCP App (`app.html`, `aux_pane` title "Family Quota Control"): real-time Family roster & permissions (`ui_get_roster`), uncluttered account view, usage-linked uninstalled-plugin alerts, fair violation feed, integrity status & collapsible maintenance drawer. |
+| `packages/cf-hub` | Self-hosted Cloudflare zero-knowledge hub: dual-subdomain `Host`-isolated Worker, `FamilyHubDO`, D1 migrations (`0001`–`0004`, adding `policy_violation_alerts` & device integrity columns), `GET /api/v1/agent/roster` & `POST /api/v1/agent/violation`, restricted-admin decoupling, `expectedClientHashes` whitelist, zero-PII Generic/Telegram webhooks, and dark/light responsive Web Console. |
+| `sidecars/monitor` | Lightweight Windows desktop sidecar: `sidecar.json` ("Quota Strip"), `main.mjs` (`app_storage.json` live switch probe, 30s heartbeat, reminders, DND), `win32-toast.mjs`, `win32-vote-popup.mjs`, and streamlined optional passive-CDP `composer-hud-bridge.mjs` / `composer-hud-client.js` (no blocking switch modal). |
 | `rules/` & `skills/` | `< 500 bytes` plugin rule `rules/AGENTS.md`, bilingual skill `skills/family-control/SKILL.md`, and reviewable `automation-weekly-report.template.json`. |
-| `scripts/` | `install-from-release.ps1` (zero-build release installer), `setup-cloudflare.ps1` (dual-mode Cloudflare wizard), `backup-d1.ps1` & `verify-backup.mjs` (D1 export + in-memory SQLite verification), `check-oss-clean.mjs` (6-rule OSS privacy gate), and `test-ops.test.mjs`. |
+| `scripts/` | `generate-integrity-manifest.mjs` (`integrity-manifest.json` & `clientBuildHash` generator), `install-from-release.ps1`, `setup-cloudflare.ps1`, `backup-d1.ps1` & `verify-backup.mjs`, `check-oss-clean.mjs` (6-rule OSS privacy gate), and `test-ops.test.mjs`. |
 
 ---
 
@@ -194,8 +202,8 @@ No Git or `pnpm` needed. Downloads `agy-family-control-win-x64.zip` + `SHA256SUM
 # Install latest verified Windows release bundle
 powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Force
 
-# Or pin a specific release tag (e.g. v0.4.0)
-powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.4.0 -Force
+# Or pin a specific release tag (e.g. v0.5.0)
+powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.5.0 -Force
 ```
 
 > Offline installation from pre-downloaded release files is also supported:
@@ -238,7 +246,7 @@ Local-only offline mode works immediately after install with zero outbound traff
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
 ```
 
-The wizard runs `wrangler whoami` preflight, creates D1, renders your git-ignored `packages/cf-hub/wrangler.jsonc` (with `RL_DASHBOARD` bound), applies migrations `0001 + 0002 + 0003`, deploys the Worker **before** uploading secrets, and pipes 256-bit CSPRNG secrets directly from RAM (`SERVER_ACCESS_PEPPER`, `EPHEMERAL_RL_SECRET`, `DASHBOARD_ADMIN_TOKEN`).
+The wizard runs `wrangler whoami` preflight, creates D1, renders your git-ignored `packages/cf-hub/wrangler.jsonc` (with `RL_DASHBOARD` bound), applies migrations `0001`–`0004`, deploys the Worker **before** uploading secrets, and pipes 256-bit CSPRNG secrets directly from RAM (`SERVER_ACCESS_PEPPER`, `EPHEMERAL_RL_SECRET`, `DASHBOARD_ADMIN_TOKEN`).
 
 D1 backup & automated SQLite integrity verification:
 
@@ -254,12 +262,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup-d1.ps1
 | Document | Description |
 | :--- | :--- |
 | [README.md](./README.md) | 简体中文旗舰说明文档与快速上手指南 |
-| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.4.0`, `v0.3.0`, `v0.2.0`, `v0.1.0`) |
+| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.5.0`, `v0.4.0`, `v0.3.0`, `v0.2.0`, `v0.1.0`) |
 | [PRIVACY.md](./PRIVACY.md) | 12-category zero-exfiltration denylist, true personal-account physical silence, local audit log & self-erase |
-| [SECURITY.md](./SECURITY.md) | Private vulnerability disclosure, v0.4.0 threat model (device-seat binding, PIN lockout, ECDH rooms, SSRF guard, honest passive-CDP disclosure) & SLSA provenance |
+| [SECURITY.md](./SECURITY.md) | Private vulnerability disclosure, threat model (6-layer anti-tamper integrity, device-seat binding, PIN lockout, ECDH rooms, SSRF guard, honest passive-CDP disclosure) & SLSA provenance |
 | [docs/01-整体可行性与风险合规审核报告.md](./docs/01-整体可行性与风险合规审核报告.md) | User-space architecture feasibility, Win32 CredMan boundary analysis, Cloudflare Free Tier math & ToS compliance |
-| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | Baseline PRD & native Antigravity enhancement spec (with v0.4.0 status reconciliation) |
-| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | Engineering spec: plugin manifests, Hooks ProtoJSON contracts, dual-track scanner, crypto & Cloudflare topology |
+| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | Baseline PRD & native Antigravity enhancement spec (PRD v2.2 with v0.5.0 evolution specs) |
+| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | Engineering spec: plugin manifests, Hooks ProtoJSON contracts, dual-track scanner, §5.6 v0.5.0 roster/fairness/integrity & Cloudflare topology |
 | [audit/](./audit/) | Independent security, native mechanism, privacy & build verification audit reports (`01`–`05`) |
 
 ---

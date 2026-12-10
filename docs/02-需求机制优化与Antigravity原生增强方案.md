@@ -1,27 +1,36 @@
-# `agy-family-control` 需求机制优化与 Antigravity 原生增强方案（PRD v2.1）
+# `agy-family-control` 需求机制优化与 Antigravity 原生增强方案（PRD v2.2）
 
 - **文档编号**：`docs/02-需求机制优化与Antigravity原生增强方案`
-- **产品版本定位**：PRD v2.1 基线（Windows 10/11 专属 · 100% 用户态 Antigravity 原生插件版 · 已演进至 **`v0.4.0`** 生产实现）
-- **演进关系**：全面吸收 `agy-family-monitor` 1.0 的精确解析计价基线与 2.0 草案的账号级预算协同模型，彻底剔除 `SYSTEM` 服务、WFP 防火墙断网与凭据覆写风险，并深度融合 Antigravity 2.x 原生扩展能力。
+- **产品版本定位**：PRD v2.2（Windows 10/11 专属 · 100% 用户态 Antigravity 原生插件版 · 从 `v0.4.0` 生产基线演进至 **`v0.5.0` 目标规格**）
+- **演进关系**：全面吸收 `agy-family-monitor` 1.0 的精确解析计价基线与 2.0 草案的账号级预算协同模型，彻底剔除 `SYSTEM` 服务、WFP 防火墙断网与凭据覆写风险，并在 `v0.5.0` 围绕 **「无限制切号 + 实时防串账隔离」「家庭成员预录入与透明权限标签」「全员公平无特权护栏」「极简插件交互」「纵深防篡改反作弊」** 五大方向完成产品重构。
 
 > [!IMPORTANT]
-> **v0.4.0 生产实现对齐说明（防止误导后续贡献者）**
-> 本文件最初作为 v2.1 产品需求基线编写，以下 6 项在 `v0.3.0`–`v0.4.0` 生产代码中已发生明确演进或产品策略变更（文中对应章节已同步标注）：
-> 1. **排除 Flow 积分**：生产版仅统计 Antigravity 模型配额与付费 Prompt Credits（`availablePromptCredits` / `monthlyPromptCredits`），**已排除 `availableFlowCredits`**。
-> 2. **永久移除 `overwrite.model` 自动降档**：`PreToolUse` 坚持纯提醒/强确认原则，**绝不自动改写用户所选模型**；低余量 / 同伴租约冲突 / `fanOut >= 4` / `schedule` 场景升级为绕过 Always Allow 的 `decision: "force_ask"`，并新增第 6 个事件 `PostToolUse` 闭环 180s 租约。
-> 3. **`<15%` 自动省流注入默认关闭**：`PreInvocation` 自动注入省流指令在生产代码硬关闭（`shouldInjectEconomySteering = false`），避免静默干扰模型提示词；保留 MCP App 用户手动点击 `app.updateModelContext()` 省流胶囊与动态 `family-control://quota/current` 资源。
-> 4. **统一 6 档警醒与 `Stop` 显式回包**：3 档提醒演进为全端统一 6 档（`50/70/85/95/100%`：`充裕/正常/注意/预警/危急/已锁定`）；`PreToolUse` / `Stop` 放行路径固定输出 `{"decision":"allow"}`（而非空对象 `{}`）。
-> 5. **诚实披露被动 CDP 增强层**：核心插件（MCP App「家庭配额控制」· Sidecar「配额简栏」· 6 事件 Hooks · 本机 LS RPC）**100% 纯原生零 CDP**；可选的输入框行内 HUD（`composer-hud-bridge.mjs`）仅在宿主本机回环 `DevToolsActivePort` 已开启时被动附着，提供实时 `isAttached` 状态与关闭开关，不改 `.lnk`、不碰凭据。
-> 6. **v0.4.0 现行 MCP 清单与新增模块**：MCP Server 现暴露 **37 个工具**（`7` 个模型可见 + `30` 个 `visibility: ["app"]` 私有工具）及 **2 个 Resource**（`ui://family-control/app.html` 与只读 `family-control://quota/current`）；新增双密钥零知识 Web 控制台、过半民主提额、成员独立 ECDH 群聊、E2EE 家庭生命周期台账（12 个月冷却期 + 续费分摊 + 家庭公约）、零 PII Generic/Telegram Webhook 通知与排麦队列。
+> **v0.5.0 目标演进总览（相较 `v0.4.0` 生产基线的核心需求更新）**
+> 1. **彻底取消切号限制与冗余说教，改为极简功能按键 + 实时切换防串账**：遵循 Antigravity 原生机制——**允许在对话进行中随时自由切号**，切号后正在进行的对话会无缝切换为新账号额度继续运行。彻底移除「运行中对话阻塞切号」「`presence/*.lock` 假锁阻断」「Tier 1/2/3 长篇切号文案」与 `120s` 切号阻塞提示；同步修复 `presence/*.lock` 0 字节残留文件被误判 24 小时占用与 LS 在线状态误判；改为 **双探针实时账号监听器（<2s）**，切入非家庭账号瞬间切断归属边界，严防同一对话内非家庭 Token / 压缩增量误记到上一个家庭账号。
+> 2. **管理员预录入家庭成员邮箱、多维权限与共享标签，双端（网页端 + 插件端）实时回传全员可见**：支持管理员在成员尚未安装插件前手动录入家庭成员邮箱，本地派生 `account_blind_id` 并以家庭共享密钥 E2EE 加密存储**脱敏邮箱（前 3 字符 + `***` + `@完整后缀`，短本地名防完整暴露）**、昵称、结构化权限清单（如 Antigravity AI、Google One、YouTube Premium、Gemini 等逐项「有 / 无」）及自定义共享标签；管理员与普通家庭成员均可在**网页端和插件端**在线实时查看全部已录入成员、权限明细、自定义标签与**实时插件安装/在线状态**（全员均看不到他人完整邮箱）。
+> 3. **结合使用量分析的「有权限未装插件」警醒提示**：不再笼统提示未知差额，而是将「成员 Antigravity 权限」「实时插件安装/在线状态」「官方共享池真实下跌幅度」「已装插件成员上报总和」联合交叉分析——池子未掉额时温和提示待安装；发生真实未归因消耗时精准高亮**有 Antigravity 权限但未安装插件的脱敏成员清单**及离线/异常排查清单。
+> 4. **绝对公平原则（管理员账号无特权豁免）**：彻底解耦「管理角色 `role = admin`」与「Antigravity 使用权 `access_policy`」。管理员可将**自己**的账号设为「无 Antigravity 权限（`restricted`）」而继续正常管理家庭组；若无权限管理员在 Antigravity 中违规使用，与普通成员一视同仁触发本地警告/阻断并向全组透明公示违规记录。
+> 5. **全插件极简按键与信息降噪**：重构插件面板与侧栏按键布局，每个按键名称直观明确、说明精炼，低频运维与诊断收口至折叠次级区，杜绝长段说教文案与重复入口。
+> 6. **纵深防篡改与反作弊机制（零性能损耗 · 零隐私破坏）**：在不影响主体功能与 `<20ms` Hook 性能红线的前提下，建立 **构建期文件完整性清单 + DPAPI-HMAC 本地状态印章 + 家庭名单最高优先级防伪装 + Hook 活性挑战证明 + 服务端诚实同伴交叉对账** 六层反作弊防线，防范修改插件脚本、删改 `hooks.json`、篡改 `config.json`/`quota-state.json` 或静默禁用插件逃避用量检测。
+
+<details>
+<summary>历史基线记录（v0.3.0–v0.4.0 已落地生产契约）</summary>
+1. **排除 Flow 积分**：仅统计 Antigravity 模型配额与付费 Prompt Credits（`availablePromptCredits` / `monthlyPromptCredits`），排除 `availableFlowCredits`。
+2. **永久移除 `overwrite.model` 自动降档**：`PreToolUse` 坚持纯提醒/强确认原则，绝不自动改写用户所选模型；低余量 / 同伴租约冲突 / `fanOut >= 4` / `schedule` 场景使用 `decision: "force_ask"`，并挂载 `PostToolUse` 闭环 180s 租约。
+3. **`<15%` 自动省流注入默认关闭**：`shouldInjectEconomySteering = false`，保留用户显式点击 `app.updateModelContext()` 省流胶囊与只读 `family-control://quota/current` 资源。
+4. **统一 6 档警醒与 `Stop` 显式回包**：全端统一 6 档（`50/70/85/95/100%`：`充裕/正常/注意/预警/危急/已锁定`）；`PreToolUse` / `Stop` 放行路径固定输出 `{"decision":"allow"}`。
+5. **诚实披露被动 CDP 增强层**：核心插件 100% 零 CDP；可选 `composer-hud-bridge.mjs` 仅在宿主本机回环 `DevToolsActivePort` 已开启时被动附着并提供关闭开关。
+6. **双密钥协同基线**：支持双密钥零知识 Web 控制台、过半民主提额、成员独立 ECDH 群聊、E2EE 家庭生命周期台账、零 PII Webhook 通知与排麦队列。
+</details>
 
 ---
 
 ## 目录
 
 1. [第一章：产品愿景重构、核心原则与四大运行场景](#第一章产品愿景重构核心原则与四大运行场景)
-2. [第二章：核心业务机制优化规格（F1–F5 v2.1 重构版）](#第二章核心业务机制优化规格f1f5-v21-重构版)
+2. [第二章：核心业务机制优化规格（F1–F8 v2.2 重构版）](#第二章核心业务机制优化规格f1f8-v22-重构版)
 3. [第三章：九大 Antigravity 原生杀手级增强特性详述（N1–N9）](#第三章九大-antigravity-原生杀手级增强特性详述n1n9)
-4. [第四章：端到端交互界面矩阵与非功能性验收指标](#第四章端到端交互界面矩阵与非功能性验收指标)
+4. [第四章：端到端交互界面矩阵、按键极简规范与非功能性验收指标](#第四章端到端交互界面矩阵按键极简规范与非功能性验收指标)
 
 ---
 
@@ -53,128 +62,146 @@
 
 ---
 
-## 第二章：核心业务机制优化规格（F1–F5 v2.1 重构版）
+## 第二章：核心业务机制优化规格（F1–F8 v2.2 重构版）
 
-### 2.1 【F1 v2.1】零凭据解包身份识别、账号时间轴归属与「私人号真物理断连直通」
+### 2.1 【F1 v2.2】零凭据解包实时身份监听、无缝切号防串账与「私人号真物理断连直通」
 
-#### （1）零 OAuth Token 接触的身份探针
-废除 2.0 草案每 3 秒解包 Win32 Credential Manager 明文 `refresh_token` JSON 的高敏轮询，改用双层只读无密探针：
-1. **主探针（`<15ms` 本机 LS Connect RPC）**：在 `SessionStart`、`PreInvocation`（距上次校验 `> 30s` 时）、`Stop` 及切号向导期间，直接调用本机 Language Server `GetUserStatus` 接口读取 `userStatus.email`（全程不接触任何 OAuth `refresh_token` / `access_token`！）。
-2. **辅助变更感知**：轻量校验 `%APPDATA%\Antigravity\app_storage.json` 的文件 `mtime` 与 `agy.onboarding.lastLoginUsername`（兼容 `jetski.onboarding.lastLoginUsername`），仅在文件时间戳变化时触发一次 `GetUserStatus` 二次确认。
+#### （1）双轨实时账号身份监听器（秒级感知换号，杜绝跨账号串账）
+基于 Antigravity 支持**对话中途随时自由切号、且切号后自动改用新账号额度继续执行**的原生机制，废除仅在 `Stop` 才校验身份的滞后模式，升级为双轨低开销实时监听器：
+1. **事件驱动监听（`<100ms` 响应）**：在 Sidecar 与 MCP Server 常驻进程中对 `%APPDATA%\Antigravity\app_storage.json` 挂载 `fs.watch` 文件变更监听（捕获 `agy.onboarding.lastLoginUsername` / `jetski.onboarding.lastLoginUsername` 变动）。
+2. **轻量 LS 周期探针（`<5ms` 本机回环 · 零公网发包）**：活跃期每 `2s`（空闲 `5s`）向本机 Language Server `GetUserStatus` 核验当前生效 `userStatus.email`（全程不接触任何 OAuth `refresh_token` / `access_token`），同时将最新已核验账号指纹原子写入本地极速缓存 `${PLUGIN_DATA}/active-identity.json` 供 `<20ms` 同步 Hook 直接比对。
 3. **内存即焚盲化**：拿到邮箱字符串后，立即在本地内存执行 `normalized = email.trim().toLowerCase()`，使用本机 DPAPI 解封的盲化子密钥 $K_{\text{blind}}$ 计算 `account_blind_id = HMAC-SHA256(K_blind, normalized)`，随即清零原始邮箱缓冲区。
 
-#### （2）单盲化 ID 点查与四态运行机（彻底阻断组内横向枚举与私人作息窥探）
+#### （2）家庭席位优先匹配与四态运行机（彻底杜绝家庭号伪装私人号逃逸）
 
 ```mermaid
 stateDiagram-v2
     [*] --> SignedOut: GetUserStatus 未登录
-    SignedOut --> IdentityCheck: 检测到登录态更新
+    SignedOut --> IdentityCheck: 实时监听器 / Hook 检测到登录态更新
 
     state IdentityCheck <<choice>>
-    IdentityCheck --> PersonalBypass: 命中本机预登记私人号哈希或云端单 ID 查询返回 non_member
-    IdentityCheck --> AuthorizedFamily: 云端单 ID 查询命中 policy == authorized
-    IdentityCheck --> RestrictedFamily: 云端单 ID 查询命中 policy == restricted (0 PPM)
+    IdentityCheck --> AuthorizedFamily: 命中家庭席位名册且 antigravityAllowed == true
+    IdentityCheck --> RestrictedFamily: 命中家庭席位名册且 antigravityAllowed == false (含无权限管理员)
+    IdentityCheck --> PersonalBypass: 确认不在家庭席位名册内 (非家庭私人/工作号)
 
     state "Authorized Family (已授权家庭共享号)" as AuthorizedFamily {
         [*] --> NormalGuard: 已用低于 80% (正常同步 + 7d 匀速领航)
         NormalGuard --> SoftAlert80: 已用 80% ~ 94.9% (侧栏琥珀灯 + 省流建议)
-        SoftAlert80 --> SprintGuard95: 已用 95% ~ 99.9% (PreInvocation user_markdown 预警 + 扇出降档)
+        SoftAlert80 --> SprintGuard95: 已用 95% ~ 99.9% (PreInvocation user_markdown 预警 + force_ask)
         SprintGuard95 --> CircuitBreak100: 已用达到 100% 或触及 AI Credits 硬锁 (0-Token 原位温和熔断)
     }
 
-    state "Restricted Family (未开放共享权限家庭号)" as RestrictedFamily {
-        [*] --> ZeroQuotaBlock: PreInvocation 0-Token 原位阻断 + 零对话采集 + 引导切个人号
+    state "Restricted Family (未开放 Antigravity 权限的家庭号 · 含管理员)" as RestrictedFamily {
+        [*] --> ZeroQuotaBlock: PreInvocation 0-Token 原位警告/拦截 + 上报无权限使用告警(全组可见) + 零对话正文采集
     }
 
     state "Personal Bypass (非家庭私人号 · 真物理断连静默直通)" as PersonalBypass {
-        [*] --> AirGappedPass: 立即关闭家庭 WS 与一切云端脉冲 (0 non_family_bypass 遥测) · 推进游标丢弃家庭入队 · 100% 直通
+        [*] --> AirGappedPass: 0 秒断开家庭 WS 与一切云端脉冲 · 立即写入 local_bypass 时间轴边界 · 后续 Token/压缩增量 100% 丢弃不计入旧家庭号
     }
 
-    AuthorizedFamily --> IdentityCheck: 账号切换变更
-    RestrictedFamily --> IdentityCheck: 账号切换变更
-    PersonalBypass --> IdentityCheck: 账号切换变更
+    AuthorizedFamily --> IdentityCheck: 对话中途或空闲时自由换号
+    RestrictedFamily --> IdentityCheck: 对话中途或空闲时自由换号
+    PersonalBypass --> IdentityCheck: 对话中途或空闲时自由换号
 ```
 
-- **组内防横向枚举铁律**：服务端**绝不向客户端下发全组 6 人的 `account_blind_id` 列表**！客户端支持在本地预登记“我的私人免查邮箱哈希”（命中后连单次云端查询都不发，直接离线进入 `PersonalBypass`）；未预登记时仅携带当前单个 `account_blind_id` 请求自身策略，未命中仅返回无状态 `{ matched: false }`。
-- **私人号真物理断连（Zero `non_family_bypass` Telemetry）**：一旦进入 `PersonalBypass`，插件**立即断开家庭休眠 WebSocket、停止发送任何 HTTP 脉冲**，绝不像 2.0 草案那样上报 `active_account_mode = 'non_family_bypass'`。在家庭管理员后台看来，切到私人号工作的成员与“关闭了电脑”100% 等价，彻底捍卫个人空间与作息隐私；同时本机右侧栏依然贴心保留灰绿色徽标 `🟢 个人账号直通 · 家庭云已物理断开` 及可选纯本地单机配额环。
-- **账号时间轴精准分账（`account_timeline`）与 `canRecordQuota` 守卫**：
-  - 本地 `${PLUGIN_DATA}` 维护环形账号切换时间轴 `[{ accountBlindId: string | 'local_bypass', confirmedAtMs: number }]`。
-  - 增量扫描某条 `PLANNER_RESPONSE`（`created_at`）时，严格按时间戳落入的区间判定归属：落入 `'local_bypass'` 区间的步骤直接推进安全行游标且**绝不写入家庭待传队列**；同机先后登录成员 A 与成员 B 时按各自 `account_blind_id` 独立入队。
-  - 配额快照写入前强制通过 `canRecordQuota` 校验：`app_storage` 用户名与 `GetUserStatus.email` 一致且 `pendingSwitch === false`，杜绝切号瞬态串账。
+- **家庭名册最高优先级原则（封堵本地白名单逃逸漏洞）**：经设备 Ed25519 鉴权同步下发的**受管家庭席位 `account_blind_id` 集合（≤6 席）永远高于本机 `personalAccountBlindIds` 缓存**。任何属于家庭组的 Google 账号即便被手动写入本地 `personalAccountBlindIds`，也**绝不会被放行为 `PersonalBypass`**；非家庭个人账号依然 100% 免查直通。
+- **私人号真物理断连（Zero `non_family_bypass` Telemetry）**：一旦实时监听器检测到账号切换为非家庭外部号，插件**立即断开家庭休眠 WebSocket、停止发送任何 HTTP 脉冲**，绝不上报 `non_family_bypass` 状态，充分尊重成员个人空间；同时右侧栏显示极简徽标 `🟢 个人直通 · 已与家庭云断开`。
+- **对话中途切号精确时间轴分账（彻底修复跨账号串账与压缩错账）**：
+  - 本地 `${PLUGIN_DATA}/local-state.db` 维护精确到毫秒的 `account_timeline` 切换时间轴。
+  - **防滞后回溯保护**：一旦检测到当前活跃账号发生变化，先将**旧家庭账号在切换前已完成的最后一条 Step 立即增量结账并推进游标**；若新账号为非家庭号或尚未完成云端确认的未知号，**立即悲观落入 `local_bypass` 隔离区**，且切换生效时间戳取 `min(app_storage.mtimeMs, nowMs)`，保证过渡期产生的任何非家庭 Token **绝对不会倒灌计入上一个家庭账号**！
+  - **Compaction（自动压缩）归属修正**：当同一对话前半段用家庭号、后半段切个人号时，后台压缩增量 Token 按压缩发生时刻 `nowMs`（或最新活跃 Step 归属）查 `account_timeline` 归属——若当时为 `local_bypass`，直接丢弃绝不归到旧家庭号。
 
 ---
 
-### 2.2 【F2 v2.1】Windows 三级合规账号隔离与安全切换体系
+### 2.2 【F2 v2.2】无限制自由切号体验与极简按键设计（彻底移除冗余描述与假锁阻塞）
 
-基于 `docs/01 §2.3` 对 Windows 系统级单槽位 Win32 CredMan `gemini:antigravity` 的实测裁定，提供清晰分层的三级合规切号产品流：
+#### （1）完全对齐 Antigravity 原生切号机制
+- **零切号阻塞限制**：Antigravity 允许在存在运行中对话时直接切换账号，切号后对话自动切用新账号额度继续工作。因此插件**永久废除**以下冗余机制：
+  1. 废除「运行中主对话 / Swarm 子代理 / `presence/*.lock` 阻塞切号」与「当前切号阻塞提示」警告块；
+  2. 废除 `120s` 强制切号冷却阻断；
+  3. 废除 MCP App「账号切换」页与 Sidecar 悬浮切号器中的长篇说明文字、步骤说教与 **Tier 1 / Tier 2 / Tier 3 大块说明卡片**；
+  4. 同步根除历史假锁与离线误判 Bug：
+     - **修复 `presence/*.lock` 假锁**：Antigravity 在 Windows 留存的 0 字节 `<uuid>.lock` 文件关闭对话后不会删除，旧代码按 `mtime < 24h` 误判为活跃锁导致“关光对话仍显示 15 个锁”。全面停止用 `presence/*.lock` 阻塞用户操作；若内部诊断需判断活跃会话，仅以本机 LS 真实状态为准；
+     - **修复 LS 在线状态误判**：`lsReachable` 以 `discoverLocalLanguageServer` + `GetUserStatus` / `RetrieveUserQuotaSummary` 真实连通为准（兼容 `httpPort` 与 `httpsPort`），不再因单一 `ListConversations` 路径差异误报「LS 离线」。
 
-#### Tier 1（默认唯一开启 · 100% 官方合规零风险）：智能预检 + 原生登出/重登向导
-当成员因家庭配额耗尽准备切回个人号，或单人开发者准备切往空闲家庭备用号时，在 MCP App 点击 **「安全切换账号向导」**：
-1. **Step 1 — 本机任务零损空闲预检**：自动调用本机 `ConversationService/ListConversations` 核验顶层会话 `state.runState !== 'RUN_STATE_RUNNING'`，同时针对 `ListConversations` 默认省略子代理/Swarm Worker 会话的特性，结合 `.system_generated/swarm/members.json`、只读 `conversation_summaries.db`（`conversation_parents` 与 `not_fully_idle`）调用带 `parentConversationId` 的 `ListConversations` / `GetConversation`，并检查 `presence/*.lock` 为空（若有主会话、子代理或 `/swarm` Worker 仍在跑，精确列出活跃会话标题并阻止误切）。
-2. **Step 2 — 家庭远端防撞车预检**（若切往另一家庭共享号）：查询 `FamilyHubDO` 确认目标共享号当前无其他家人持有 `heavy_goal` / `heavy_swarm` 活跃租约，并展示备选共享号最新 5h / 7d 剩余百分比。
-3. **Step 3 — 原生重登引导与僵尸进程守护**：置位本地 `pendingSwitch = true`（冻结过渡期记账），引导用户在 Antigravity 原生账户菜单点击 `Sign Out` 并通过系统默认浏览器完成新账号 OAuth 登录；插件后台自动监测旧 `language_server*.exe` 是否残留（若退出卡死则提示用户一键优雅重启宿主），待新 `GetUserStatus` 身份稳定后自动解锁 `pendingSwitch` 并切入对应模式（若切入个人号则 0 秒进入物理断连直通态！）。
-
-#### Tier 2（真并发双开官方正道）：Windows 独立本地系统账户 / 独立 WSL2 隔离向导
-在 MCP App「多账号并发指南」页内置环境检测与配置指引：
-- 明确提示用户：**在 Windows 下切勿用同一系统账户多开 `--user-data-dir` 并发登录不同 Google 账号**（会争抢覆盖系统级 `gemini:antigravity` 凭据槽位导致串号）。
-- 给出两条 100% 物理隔离的官方并发路径：① 创建独立的 Windows 本地标准系统用户（配合 Windows 快速用户切换或开发测试环境隔离，拥有完全独立的 Win32 CredMan、`%APPDATA%` 与 `%USERPROFILE%\.gemini\`）；② 在独立 WSL2 Linux 发行版内运行 `agy` CLI 承载个人号/后台任务，与宿主机 Windows IDE 家庭号互不干扰。
-
-#### Tier 3（纯本地全进程排空冷切 · 默认严格关闭的高级实验项）
-- 默认配置 `experimentalLocalColdVaultSwap: false`，不在常规家庭成员界面展示。
-- 仅当重度多号单人开发者在本地高级配置中显式签署风险知情确认后开启：所有备份凭据仅以当前 Windows 用户 `CurrentUser DPAPI` 加密存于本机（**代码级硬锁严禁任何凭据字段进入网络同步或网盘目录**）；执行切换前强制要求 `RUN_STATE_RUNNING === 0`、距上次切换 `>= 120 秒冷却期`、槽位 `id_token_email` 与 JWT 声明一致无哈希重复，且由外部双重脱离脚本循环执行 `tasklist.exe /FO CSV` **Fail-Closed 确认当前用户下 `Antigravity.exe`、`language_server*.exe`、`agy.exe` 进程数严格等于 `0`** 后才允许原子更新本地槽位并净室重拉客户端。
-
----
-
-### 2.3 【F3 & F4 v2.1】动态多桶配额账本、“6 选 N”保底+弹性池与旗舰兜底预扣
-
-#### （1）动态多桶发现架构（告别 4 桶硬编码死锁）
-- 直接消费 `RetrieveUserQuotaSummary` 返回的 `groups[].buckets[]` 动态列表，原生兼容 `gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly`、独立实验桶（如 `argon-5h`）以及未来官方新增的任何配额桶。
-- **边界容错**：① 当某 5h 滚动桶满额尚未首次触发（`remainingFraction === 1` 且缺省 `resetTime`）时，识别为 `Untouched（满额待激活）`；② 当单个桶刚跨过 `resetTime` 尚未刷新时，仅将该单桶标记为 `likelyReset: true`，**绝不作废同批次其余正常桶的读数**（彻底修复 1.0 `quota.rs` 一桶到期全盘作废的 Bug）。
-
-#### （2）零门槛启动与“6 选 N”双分配策略引擎
-移除 1.0“必须 6 人全员绑定才开启监控”的死锁门槛，只要家庭内有 **1 台** 已授权设备上线即可正常记账与校准。管理员可按每个 `bucket_id` 为各盲化账号选择两种分配策略之一：
-
-| 策略模式 | 参数配置示例（以 6 人组授权 3 人共享 `3p-5h` 为例） | 动态调度与防挤兑保护规则 |
-| :--- | :--- | :--- |
-| **模式 A：定额硬白名单** | 授权成员 1~3 各 `allocated_ppm = 333,333`（33.3%），`burst_max_ppm = 0`；受限成员 4~6 设为 `restricted`（`0 PPM`）。 | 每位授权成员严格在自己的 33.3% 独立窗口预算内使用，互不挤占。 |
-| **模式 B：保底额度 + 公共弹性共享池（推荐默认）** | 授权成员 1~3 各保底 `allocated_ppm = 250,000`（25%），公共弹性池 `250,000`（25%），个人含弹性上限 `burst_max_ppm = 500,000`（50%）。 | 平时重度任务在用完个人 25% 保底后，可自动无感借用公共 25% 弹性池（最高用到整池 50%）；**防挤兑硬规则**：一旦官方整池总剩余比例 `official_remaining_ppm < 200,000`（`< 20%`），系统**立即自动冻结公共弹性借用**，确保尚未开始用额度的家庭成员其名下剩余保底配额不被他人提前吃光！ |
-
-#### （3）未知模型旗舰兜底预扣（`provisional_priced`）
-当 Antigravity 上线全新模型代号（尚未录入本地/云端 `price_catalog`）时，绝不按 `$0` 放行：
-- 自动按该模型归属的配额池（通过 `GetUserStatus` 模型组映射或模型前缀识别），套用**该池当前最高档旗舰单价**（例如 `3p` 池按 Claude Opus 旗舰档、`gemini` 池按 Gemini Pro/Argon 旗舰档）实时计算等效微美元与预扣 PPM，并标记 `pricing_status = 'provisional_priced'`。
-- 待价格目录更新后，自动按 `effective_from` 批量重算校准并消除临时预扣标记。
-
-#### （4）带 `hasRemoteGap` 隔离的动态容量校准与中性「未归因差额提醒」
-- **单机/全组容量校准**：本机计算单桶等效美元容量时，若相邻采样点官方余额下跌 `>= 1%` 但本机同期请求数为 `0`，标记 `hasRemoteGap = true`（系其他家人设备消耗）并剔除出本机单价样本；云端 `FamilyHubDO` 汇总**全组所有已授权设备**同期消耗与主读数设备官方 `remaining_ppm` 跌幅（取最近 30 个有效窗口中位数）动态校准整池微美元容量。
-- **温和客观的「共享池未归因差额提醒（Unattributed Pool Drift）」**：取代 2.0 草案激进易误报的“2 分钟抓鬼定性指控”。仅当**存在至少 1 台在线授权设备持续提供有效官方配额采样**，且**连续 2 个 5 分钟对账窗口**均观测到“官方共享池累计下跌 `>= 3.0%`（`30,000 PPM`）而全组已绑定设备上报总消耗占跌幅不足 `25%`”时，才向管理员仪表盘发送客观中性的运维排查提示：`“检测到共享池存在未归因消耗差额，请核查是否有家庭成员新购电脑漏装插件，或官方结算存在延迟。”`
+#### （2）极简「账号与切换」操作面板（只留有用按键，一眼看懂）
+- **当前账号状态条（1 行紧凑显示）**：展示当前账号脱敏邮箱（`ale***@example.com`）、归属徽标（`家庭共享` / `无权限家庭号` / `个人直通`）与实时监测状态（`实时隔离保护中`）。
+- **核心功能按键（直接干活，零废话）**：
+  - `打开官方账户菜单`（Sidecar HUD 直接触发宿主账户菜单，MCP App 提示原生右上角切号，一键即切）；
+  - `立即刷新账号`（立刻触发一次 `<15ms` LS 身份与配额刷新）；
+  - `编辑别名` / `移出记录`（仅管理本机只读账号快照，绝不触碰 OAuth 凭据）。
 
 ---
 
-### 2.4 【F5 v2.1】Turn 边界三级温情预算护栏与三大即时恢复出路
+### 2.3 【F3 & F4 v2.2】动态多桶配额账本、管理员预录入透明名册与结合用量的未装插件警醒
 
-彻底摒弃 WFP 防火墙断网，依托 Antigravity 原生 `hooks.json` 实现 **零崩溃、零代码损坏、零额外 Token 消耗** 的三级渐进式管控（阈值按「个人当前桶子预算已用百分比」与「整池安全红线」取较严者）：
+#### （1）动态多桶发现与“6 选 N”保底+弹性池引擎
+- 直接消费 `RetrieveUserQuotaSummary` 返回的 `groups[].buckets[]` 动态列表（自动排除 Flow 积分），原生兼容 `gemini-5h`、`gemini-weekly`、`3p-5h`、`3p-weekly` 及实验桶；保持单桶独立 `likelyReset` 与 1 台设备即刻生效特性。
+- 支持 **模式 A：定额硬白名单** 与 **模式 B：保底额度 + 公共弹性池（整池剩余 `< 20%` 自动冻结弹性借用）**，并对未知新模型实施所属池旗舰单价兜底预扣（`provisional_priced`）。
 
-```mermaid
-flowchart LR
-    Turn["用户提交新消息或代理继续循环"] --> Gate0{"当前账号类型?"}
-    Gate0 -->|"非家庭私人号"| Pass0["物理断连静默 · 100% 直通"]
-    Gate0 -->|"Restricted 0额家庭号"| BlockR["PreInvocation 0-Token 原位阻断 · 提示未开放共享权限 + 引导切个人号"]
-    Gate0 -->|"Authorized 已授权家庭号"| CheckUsage{"个人子预算已用比例或 AI Credits 硬锁?"}
+#### （2）管理员预录入邮箱、脱敏前 3 位+后缀展示、多服务权限与自定义标签（双端实时回传）
+- **提前手动录入（安装插件前即可配置）**：
+  - 管理员在 Web 控制台「家庭成员与权限」中，可在成员**尚未安装插件前**提前录入其家庭 Google 邮箱、昵称、管理角色、是否开放 Antigravity 权限、4 桶配额策略、扩展共享服务权限与自定义标签。
+  - 浏览器本地使用家庭共享密钥派生 `account_blind_id = HMAC-SHA256(K_blind, email)`，按统一脱敏规则生成 `emailMasked`，并将 `{ nickname, emailMasked, permissions, tags }` 用 `AES-256-GCM` 加密写入 `e2ee_profile_blob` 后提交云端（**云端 D1 依然 0 明文邮箱、0 明文脱敏邮箱，严格守住零知识安全边界**）。
+  - 成员日后安装插件并绑定设备登录同一 Google 邮箱时，自动按 `account_blind_id` 无缝认领管理员预设好的全部权限、标签与配额策略，状态秒级切换为 `已安装 · 在线`。
+- **统一邮箱脱敏显示规则（全组可见 · 绝不暴露完整邮箱）**：
+  - `@` 前本地名长度 `>= 4`：显示 **前 3 位字符 + `***` + `@完整后缀`**（例：`alex.chen@example.com` → `ale***@example.com`）；
+  - `@` 前本地名长度 `== 3`：显示 **前 2 位字符 + `***` + `@完整后缀`**（防 3 字符短邮箱被完整泄露）；
+  - `@` 前本地名长度 `<= 2`：显示 **前 1 位字符 + `***` + `@完整后缀`**。
+  - **权限隔离**：全组所有成员（包括普通成员）在**插件端和网页端**均只能看到 `emailMasked`，物理上无法从家庭共享密文中解密出他人完整邮箱。
+- **精细权限矩阵与自定义共享标签**：
+  - 核心受控开关：`Antigravity AI`（✅ 有权限 / ⛔ 无权限 —— 直接控制配额与拦截护栏）；
+  - 常用家庭共享服务权限勾选（每项明确展示 ✅ 有 / ⛔ 无）：例如 `Google One 存储`、`YouTube Premium`、`Gemini Pro / Ultra`、`Play 家庭媒体库`；
+  - 管理员自定义标签：支持自由添加/编辑任意共享权益或身份标签（如 `主力开发`、`2TB 存储共享`、`仅看视频`、`2026合租` 等，单人最多 8 个短标签）。
+- **在线实时回传至网页端与插件端（全员透明实时观看）**：
+  - 新增 Agent 签名同步接口 `GET /api/v1/agent/roster` 及 `FamilyHubDO` 实时推送帧 `ROSTER_UPDATED`，同时在 Web 端与 MCP App 新增「家庭成员与权限」实时视图。
+  - **管理员与家庭组所有其他成员**均可在线实时观看：全部已录入席位的脱敏邮箱与昵称、每一项权限的「有 / 无」清单、自定义共享标签、当前窗口用量进度，以及**实时插件安装与在线状态**（`🟢 已安装·在线` / `🟡 已安装·离线` / `🔴 未安装插件` / `⚠️ 完整性异常`）。
 
-    CheckUsage -->|"低于 80%"| Green["🟢 正常放行"]
-    CheckUsage -->|"80% ~ 94.9%"| Stage1["🟡 一级温和提醒 (80%) · 右侧栏琥珀色 + 零死循环静默通知 · 单步超 150k Token 提示 /compact"]
-    CheckUsage -->|"95% ~ 99.9%"| Stage2["🟠 二级冲刺保护 (95%) · invocationNum==0 注入 user_markdown 横幅 (0 Token) · PreToolUse 扇出降档 · 允许当前任务收尾"]
-    CheckUsage -->|"达到 100% 或触碰积分硬锁"| CheckTurn{"当前处于新提问起点 invocationNum == 0 ?"}
+#### （3）结合使用量具体分析的「有权限未装插件」警醒提示
+取代笼统的单行差额横幅，服务端 `FamilyHubDO` 将 **「权限矩阵 × 实时插件安装状态 × 官方共享池实际跌幅 × 已装插件成员上报消耗之和」** 四维联合运算，输出分级分析结论并实时同步至网页端与插件端：
+1. **静态合规提醒（当前无未归因消耗时）**：若有 `antigravityAllowed = true` 的成员处于 `not_installed`，席位行温和标注 `待安装插件（未接入用量核算）`，避免在池子未使用时误报红警。
+2. **动态用量联合警醒（官方共享池发生真实未归因消耗 `unattributedGap >= 阈值` 或触发 `ghostDrop` 时）**：
+   - 自动给出量化对账摘要：`官方已消耗 X.X%，已装插件成员合计上报 Y.Y%，存在 Z.Z% 未归因消耗`；
+   - **第一优先级警醒（有 Antigravity 权限但未安装插件）**：明确列出当前有权限却未装插件的成员（脱敏邮箱+昵称），触发醒目警醒提示条，说明极可能为其正在消耗共享池而无法归账，建议尽快安装插件；
+   - **第二优先级排查（已装插件但离线 / 心跳失联 / 完整性异常）**：列出当前处于离线或反作弊自检异常的授权成员；
+   - **第三优先级警示（越权偷用）**：若全部有权限成员均在线且插件完整性正常、仍有明显未归因跌幅，或某无权限成员（含无权限管理员）本机直接触发拦截，立即触发**无权限越权使用告警**！
 
-    CheckTurn -->|"是 (新 Turn 起点)"| Stage3Soft["🔴 三级原位温和熔断 (0 Token) · PreInvocation 返回 terminate + errorMessage · 编辑器/终端/Git 100% 可用"]
-    CheckTurn -->|"否 (正在改文件/跑测试途中)"| CheckFuse{"是否穿透硬保险丝 (105% 或耗尽 burst)?"}
-    CheckFuse -->|"未穿透"| LetFinish["⏳ 放行当前 Turn 收尾闭环 · 绝不留半截编译破碎代码"]
-    CheckFuse -->|"已穿透 (失控 /goal 循环)"| Stage3Hard["🛑 PostInvocation 安全停机刹车 · 提示长循环已达硬缓冲上限并保存进度"]
+---
 
-    Stage3Soft --> Exits["原位呈现三大即时恢复出路 · A: Tier-1 合规切个人号 (0秒直通) / B: 一键发 E2EE 临时提额申请 (100ms 内解封) / C: 查看官方精确重置倒计时"]
-```
+### 2.4 【F5 & F6 v2.2】绝对公平机制（管理员无特权豁免）与 Turn 边界温情护栏
 
-- **修复 1.0 系统通知禁用死循环 Bug**：所有预警状态主显于 Antigravity 内嵌 MCP App 面板与聊天内联 `user_markdown` 横幅；若用户开启了可选 Windows Toast 且当前处于系统“专注助手/勿扰模式（`NotificationSetting != Enabled`）”，本地立即将其记为“已在面板收纳展示”并**正常推进游标**，绝不重复死循环拉取。
+#### （1）管理员管理权与 Antigravity 使用权彻底解耦（公平铁律）
+1. **允许管理员将自己设为「无 Antigravity 权限」**：
+   - 后端「最后一名管理员保护」仅校验活跃 `role = 'admin'` 人数 `>= 1`，**不再要求管理员必须为 `access_policy = 'authorized'`**；
+   - 管理员把自己设为 `restricted`（无 Antigravity 权限）时，**完整保留 Web 控制台管理权与登录凭据（不清空管理员的 `access_login_hash`）**，初始化向导亦直接提供勾选开关。
+2. **零特权一致警告与全组透明公示**：
+   - 本地 Hook 与云端 `FamilyHubDO` 判定拦截和警告时**只认 `access_policy`，绝不因 `role = 'admin'` 豁免**；
+   - 若设为无权限的管理员账号在 Antigravity 中发起调用或产生未授权消耗：
+     - 本机同样立即触发原位警告/拦截；
+     - 云端记录一条不可被静默删除的 **无权限使用警报（`restricted_usage_alerts`）**，通过实时推送在**网页端与全体家庭成员插件中公开展示**（显示脱敏邮箱 + `管理员 · 无权限` 徽标 + 发生时间 + 触发动作），确保规则对管理员与普通成员 **100% 公平**！
+   - 无权限管理员不占用 Antigravity 个人保底配额（`0%`），且不计入“授权成员临时提额民主投票”的配额分摊分母。
+
+#### （2）Turn 边界温情预算护栏（保持护代码不断网核心优势）
+- 依托 Antigravity 原生 `hooks.json` 实现 0-Token 原位温和熔断（`PreInvocation` / `PostInvocation`）与 `PreToolUse` `force_ask` 确认门禁（绝不自动降档模型、绝不强杀编辑器进程）。
+- 受限或超额熔断后，成员可**随时自由切至个人非家庭账号**（无需等待对话关闭，实时 0 秒进入物理断连直通），或发起单窗口临时提额投票 / 查看精确重置倒计时。
+
+---
+
+### 2.5 【F7 v2.2】全插件纵深防篡改与反作弊架构（零性能与隐私妥协）
+
+针对「用户可能修改本地插件代码、篡改配置或禁用插件以逃避家庭用量检测」的风险，在不引入高危内核驱动、不牺牲 `<20ms` Hook 性能、不破坏零知识隐私的前提下，建立 **客户端自检加固 + 服务端权威交叉印证** 六层纵深反作弊体系：
+
+| 防线层级 | 防御目标（针对的破解手段） | 核心技术机制 | 性能与隐私开销 |
+| :--- | :--- | :--- | :--- |
+| **L1 构建期文件完整性清单** | 直接修改 `dist/hooks/hook-runner.mjs`、`sync-detached.mjs`、`hooks.json`、`mcp_config.json`、`server.mjs` 或 `sidecars/monitor/main.mjs` | `pnpm build` 生成 `integrity-manifest.json`（覆盖核心运行文件 SHA-256 及总构建指纹 `clientBuildHash`）；客户端异步按 mtime/size 缓存计算实际 `runtimeIntegrityHash` 随 Ed25519 签名脉冲上报，服务端比对合法构建哈希白名单，不匹配即全组标红 **`⚠️ 插件被修改`**。 | 异步 `<5ms`，热路径 `0ms`；仅传 64-hex 哈希，零 PII |
+| **L2 本地状态文件 DPAPI-HMAC 防篡改印章** | 用记事本篡改 `quota-state.json`（把 `restricted` 改成 `personal_bypass` / 把已用量改 0）或改 `config.json` | 使用 Win32 DPAPI 封存根密钥派生的 $K_{\text{seal}}$ 对关键状态字段签发 `HMAC-SHA256` 印章；`hook-runner.mjs` 读取时 `<0.3ms` 校验，验签失败立即触发 **Fail-Safe 纠正**（拉起后台重新同步权威策略并向服务端上报 `stateTamperDetected`）。 | Hook 同步增量 `<0.3ms`（稳居 `<20ms` 红线内） |
+| **L3 家庭名单最高优先级 & 移除逃逸开关** | 把家庭号塞进 `personalAccountBlindIds` 伪装私人号；或点击“暂停上报”偷用家庭额度 | 家庭受管席位 `account_blind_id` 集合永远覆盖 `personalAccountBlindIds`；已加入家庭组的普通成员禁止单方面静默暂停家庭用量上报（移除或改为管理员策略受控，且任何暂停状态全组实时可见）。 | `0ms`，内存 `Set` 查表 |
+| **L4 服务端挑战与 Hook 活性证明** | 删空 `hooks.json` 或伪造脚本只发空心跳不采事件 | 服务端脉冲下发短效 `attestNonce`；Hook 触发时原子递增带 DPAPI-HMAC 签名的 `hookSeq` 与 `hooksConfigHash`。若官方桶持续下跌而某在线设备 `hookSeq` 停滞或 `eventsBatch` 长期为 0，服务端标记 **`⚠️ Hook 失活/疑似截断`**。 | 复用既有 `sync/pulse` 报文，0 额外请求 |
+| **L5 服务端多同伴权威交叉对账（终极兜底）** | 彻底卸载插件、Antigravity 里禁用插件、或修改 `hosts` 断网偷用 | 哪怕单台作弊设备完全失联或被魔改：只要家庭中**任意 1 台正常诚实成员设备在线**，其持续上报的官方总余量 `remaining_ppm` 就会真实反映整池消耗；服务端结合「官方总跌幅 − 诚实在线成员上报总和」与席位在线/完整性矩阵，自动定位并公开警醒「未装插件 / 异常离线 / 完整性异常」席位。 | 100% 服务端计算，客户端无法绕过 |
+| **L6 不可抵赖透明审计与发布打包加固** | 隐藏违规记录或随意篡改分发包 | Release 分发包执行 esbuild 压缩并剥离 sourceMap，支持管理员登记自编译 `clientBuildHash`；服务端对篡改告警、受限账号调用（含管理员）写入不可静默隐藏的公开告警记录。 | 兼容开源透明与自托管部署 |
+
+> [!NOTE]
+> **工程诚实边界**：在用户拥有本机 Windows 管理员权限的前提下，不存在“纯客户端 JS 绝对不可逆向”的银弹；本架构通过 **L1–L4 大幅抬高本地篡改门槛并秒级显形** + **L5 服务端基于共享池真值与诚实同伴交叉对账兜底**，确保无论本地如何修改、屏蔽甚至卸载插件，都无法悄无声息地白嫖家庭共享额度。
 
 ---
 
@@ -258,16 +285,21 @@ flowchart LR
 
 ---
 
-## 第四章：端到端交互界面矩阵与非功能性验收指标
+## 第四章：端到端交互界面矩阵、按键极简规范与非功能性验收指标
 
-### 4.1 双端四视图职责分工矩阵
+### 4.1 双端四视图职责分工矩阵（v2.2 精简重构）
 
 | 界面载体 | 目标受众 | 核心功能视图清单 | 鉴权与隐私边界 |
 | :--- | :--- | :--- | :--- |
-| **MCP App 右侧栏 (`aux_pane`)** | 正在编码的家庭成员 / 开发者 | ① 当前账号模式徽标（家庭授权 / 个人直通 / 本地离线）；② 5h & 7d 双环电量 + 重置倒计时；③ AI Credits 防扣硬锁 & 省流胶囊一键开关；④ 共享池他人高负载防撞车提示条；⑤ 一键申请临时加额快捷入口。 | 本地 stdio MCP 通信，`visibility: ["app"]` 零模型上下文消耗 |
-| **MCP App 左侧全屏舱 (`global`)** | 家庭成员 / 单机深度用户 | ① 7 天周配额匀速领航图与单会话/Swarm 全树穿透账单；② Tier 1~3 合规切号安全预检向导；③ 家庭服务器一键绑定（录入绑定码 + 本机封存 `Family Passkey`）；④ **隐私透明审计器（`outbound-audit.jsonl` 实时预览 + Dry-Run + 一键远端数据抹除）**；⑤ 会话磁盘无损瘦身向导。 | 所有设置写 `${PLUGIN_DATA}`，密钥写 Win32 CredMan / DPAPI |
-| **聊天框内联区 (Hook + Inline Card)** | 触发阈值或长任务预检的当前用户 | ① 80%/95% `metadata.user_markdown` 零 Token 提醒横幅；② `/swarm` & `/goal` 启动前预检与 `PreToolUse` 扇出确认弹窗；③ 100% 0-Token 温和熔断说明卡片与三大即时恢复出口按钮。 | 严格校验 `lsVersion >= 2.38` 与每会话阈值防抖，拒绝重复刷屏 |
-| **Cloudflare 自托管 Web 仪表盘** | 家庭管理员 & 手机端随时查看的成员 | ① 家庭多桶总览、动态校准容量与未归因差额提示；② “6 选 N”盲化成员授权、保底+弹性池滑块配置与 15 分钟一次性设备绑定码签发；③ 临时提额申请 1 键审批（毫秒级下推解封）；④ 30 天趋势与模型结构 ECharts 报表（浏览器本地 WebCrypto 输入 `Family Passkey` 解密 E2EE 密文渲染，支持 `?demo=1` 纯前端合成演示）。 | Cloudflare Access 边缘登录 + Worker JWT 二次验签 + `__Host-` Cookie + 锁死级同源 CSP |
+| **MCP App 右侧栏 (`aux_pane`)** | 正在编码的家庭成员 | ① 当前账号模式徽标（家庭授权 / 无权限家庭号 / 个人直通）+ 实时隔离状态；② 5h & 7d 刻度电量与精确重置倒计时；③ 防扣硬锁 & 省流胶囊一键开关；④ 家庭成员在线与未装插件/公平违规醒目提醒条；⑤ 一键发起提额投票或打开网页端。 | 本地 stdio MCP 通信，`visibility: ["app"]` 零模型上下文消耗 |
+| **MCP App 左侧全屏舱 (`global`)** | 家庭成员 / 管理员 | ① **配额总览**（实时电量、7d 匀速领航、未归因用量分析）；② **家庭成员**（实时同步全组脱敏邮箱 `前3位***@后缀`、逐项权限「有/无」、自定义共享标签、实时插件安装/在线/完整性状态、公平违规动态）；③ **账号管理**（极简按键直切，无冗余说教与假锁阻塞）；④ **协同群聊 & 提额投票**；⑤ **绑定与安全**（家庭一键加入、本地防篡改体检、外发隐私审阅，低频运维折叠收纳）。 | 所有密钥写 Win32 DPAPI；状态文件带 HMAC 防篡改印章 |
+| **聊天框内联区 (Hook + Inline Card)** | 触发阈值或无权限使用的当前用户 | ① 80%/95% `metadata.user_markdown` 零 Token 提醒横幅；② `/swarm` & `/goal` 启动前预检与 `PreToolUse` `force_ask` 确认；③ 100% 熔断或无权限使用警告卡片（管理员无权限同样触发）。 | `lsVersion >= 2.38` 门控与防刷屏去抖 |
+| **Cloudflare 自托管 Web 仪表盘** | 家庭管理员 & 全组家庭成员 | ① 家庭多桶总览、账实对账与**结合用量的未装插件成员警醒分析**；② **成员预录入与权限标签中心**（提前录入邮箱、勾选 Antigravity 与各共享服务「有/无」、增删自定义标签、允许管理员将自己设为无 Antigravity 权限、实时查看在线/安装/完整性状态）；③ 全组公平告警记录（含管理员无权限使用警告）；④ 单窗口临时提额过半民主表决与 E2EE 群聊；⑤ 30 天趋势与反作弊审计。 | Cloudflare Access / 双密钥零知识登录 + 浏览器本地 WebCrypto 解密 |
+
+### 4.2 插件按键极简与自解释规范（Anti-Clutter UI Standard）
+1. **一按钮一动词、一目了然**：插件内所有主操作按钮采用「动词 + 对象」短标签（如 `刷新配额`、`打开账户菜单`、`申请提额`、`发送消息`、`绑定家庭`、`检查插件状态`），禁止在页面堆砌大段原理科普、Tier 1/2/3 说教卡片或重复开关。
+2. **明确主次层级**：每页主区只保留高频核心按键（`<= 5` 个），每个关键开关附 1 句 `<= 16` 字的白话作用说明；低频运维项（如磁盘归档、Dry-Run 报文预览、日志复制、退出抹除）统一折叠进「更多工具 / 诊断」手风琴区。
+3. **移除危险/迷惑按钮**：永久移除「申请解锁 Tier 3」按钮及家庭成员端可绕过记账的「暂停上报」按钮。
 
 ---
 

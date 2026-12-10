@@ -155,11 +155,11 @@ function makeSnapshot(overrides: Partial<QuotaStateSnapshot> = {}): QuotaStateSn
 }
 
 test("v0.4.0 packaging contracts: hooks.json 6 events, relative paths, package version, rules/AGENTS.md <500B, SKILL.md & schedule template", () => {
-  // 1. packages/hooks/package.json version == "0.4.0"
+  // 1. packages/hooks/package.json version == "0.5.0"
   const pkgJson = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, "packages", "hooks", "package.json"), "utf8"),
   ) as { version: string };
-  assert.equal(pkgJson.version, "0.4.0");
+  assert.equal(pkgJson.version, "0.5.0");
   assert.equal(HOOK_INTERNAL_TIMEOUT_MS, 280);
 
   // 2. hooks.json registers all 6 native events using relative `./dist/hooks/hook-runner.mjs` (NEVER `${PLUGIN_ROOT}`)
@@ -768,7 +768,7 @@ test("D-07 sidecar:// heartbeat liveness gate, hook-heartbeat.json, and B-29/B-3
     lastTriggeredAtMs: number;
     lastEvent: string;
   };
-  assert.equal(hookHb.version, "0.4.0");
+  assert.equal(hookHb.version, "0.5.0");
   assert.equal(hookHb.lastTriggeredAtMs, NOW_MS);
   assert.equal(hookHb.lastEvent, "SessionStart");
 

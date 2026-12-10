@@ -27,6 +27,21 @@ import {
   isFlowBucket,
 } from "@agy-family-control/core/src/bucket-labels.ts";
 import {
+  computeStateSealMac,
+  extractActiveIdentitySecurityFields,
+  extractHookHeartbeatSecurityFields,
+  extractQuotaStateSecurityFields,
+  verifyStateSealMac,
+} from "@agy-family-control/core/src/crypto-e2ee.ts";
+import {
+  ACTIVE_IDENTITY_FILENAME,
+  CORE_CLIENT_VERSION,
+  HOOK_HEARTBEAT_FILENAME,
+  readLocalSealKeySync,
+  recordLocalTamperEventSync,
+} from "@agy-family-control/core/src/integrity.ts";
+import { readAppStorageAccountInfoSync } from "@agy-family-control/core/src/ls-client.ts";
+import {
   classifyModelBucketGroup,
   defaultFiveHourBucketForGroup,
   defaultWeeklyBucketForGroup,
@@ -42,9 +57,11 @@ import {
 } from "@agy-family-control/core/src/quota-engine.ts";
 import type {
   AccountRuntimeMode,
+  ActiveIdentitySnapshot,
   ActiveLease,
   LocalQuotaBucketState,
   MemberBucketBudgetView,
+  PolicyViolationKind,
   QuietHoursConfig,
   QuotaStateSnapshot,
 } from "@agy-family-control/core/src/schemas.ts";
@@ -85,7 +102,11 @@ export type SupportedHookEventName =
   | "PostInvocation"
   | "Stop";
 
-export type DetachedSyncMode = "sync" | "identity-probe" | "list-grants";
+export type DetachedSyncMode =
+  | "sync"
+  | "identity-probe"
+  | "list-grants"
+  | "report-violation";
 export type DetachedLeaseOp = "none" | "acquire" | "renew" | "release";
 export type DetachedWorkloadArg = "heavy_swarm" | "heavy_goal" | "standard";
 
@@ -148,16 +169,22 @@ export interface DetachedSpawnRequest {
   readonly reason:
     | "session_start"
     | "session_start_identity_probe"
+    | "account_switch_identity_probe"
     | "pre_invocation_lease"
     | "post_tool_use_lease"
     | "post_invocation"
     | "post_invocation_lease_renew"
-    | "stop_idle";
+    | "stop_idle"
+    | "restricted_violation"
+    | "state_tamper_refresh"
+    | "state_tamper_violation";
   readonly mode?: DetachedSyncMode;
   readonly leaseOp?: DetachedLeaseOp;
   readonly workload?: DetachedWorkloadArg;
   readonly leaseId?: string;
   readonly bucketId?: string;
+  readonly violationKind?: PolicyViolationKind;
+  readonly detailCode?: string;
 }
 
 export interface LocalActiveLeaseState {
@@ -171,10 +198,12 @@ export interface LocalActiveLeaseState {
 }
 
 export interface HookHeartbeatRecord {
-  readonly version: "0.4.0";
+  readonly version: "0.5.0";
+  readonly hookSeq: number;
   readonly lastTriggeredAtMs: number;
   readonly lastEvent: string;
   readonly pid: number;
+  readonly sealMac?: string;
 }
 
 export interface ExecuteHookOptions {
@@ -196,11 +225,6 @@ interface ConversationNotifiedRecord {
 }
 
 type NotifiedStoreMap = Record<string, ConversationNotifiedRecord>;
-
-const lastHeartbeatWriteMemo = new Map<
-  string,
-  { wallMs: number; lastTriggeredAtMs: number; eventName: string }
->();
 
 /**
  * Returns the strict fail-open / pass-through ProtoJSON payload for a given hook event.
@@ -245,37 +269,6 @@ export function resolveHookPluginRootDir(env: NodeJS.ProcessEnv = process.env): 
   return process.cwd();
 }
 
-function resolveAppStoragePath(env: NodeJS.ProcessEnv): string {
-  const home =
-    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
-      ? env.USERPROFILE.trim()
-      : "") || os.homedir();
-  const appData =
-    (typeof env.APPDATA === "string" && env.APPDATA.trim().length > 0
-      ? env.APPDATA.trim()
-      : "") || path.join(home, "AppData", "Roaming");
-  return path.join(appData, "Antigravity", "app_storage.json");
-}
-
-function hasAppStorageChangedSinceSnapshot(
-  state: QuotaStateSnapshot,
-  nowMs: number,
-  env: NodeJS.ProcessEnv,
-): boolean {
-  try {
-    const storagePath = resolveAppStoragePath(env);
-    const st = fs.statSync(storagePath);
-    if (!st.isFile()) {
-      return false;
-    }
-    const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
-    // Guard against synthetic test clocks in the past comparing against a real host file mtime
-    return st.mtimeMs > stateTs && st.mtimeMs <= nowMs + 60_000;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Checks whether `sidecars/monitor/main.mjs` has written a fresh heartbeat within 90s (`D-07`).
  * Per `ui-plugin-navigation/SKILL.md`, `sidecar://` pills MUST ONLY be emitted when the sidecar is live!
@@ -314,45 +307,183 @@ export function isSidecarHeartbeatFresh(
   }
 }
 
+function readActiveIdentityFast(
+  pluginDataDir: string,
+  sealKey: Buffer | null,
+): { identity: ActiveIdentitySnapshot | null; tampered: boolean } {
+  try {
+    const filePath = path.join(pluginDataDir, ACTIVE_IDENTITY_FILENAME);
+    if (!fs.existsSync(filePath)) {
+      return { identity: null, tampered: false };
+    }
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
+      return { identity: null, tampered: false };
+    }
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
+      string,
+      unknown
+    > | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { identity: null, tampered: false };
+    }
+    if (
+      typeof parsed.mode !== "string" ||
+      !VALID_MODES.has(parsed.mode as AccountRuntimeMode) ||
+      typeof parsed.detectedAtMs !== "number" ||
+      !Number.isFinite(parsed.detectedAtMs)
+    ) {
+      return { identity: null, tampered: false };
+    }
+    const identity: ActiveIdentitySnapshot = {
+      localFingerprint:
+        typeof parsed.localFingerprint === "string" ? parsed.localFingerprint : null,
+      accountBlindId:
+        typeof parsed.accountBlindId === "string" ? parsed.accountBlindId : null,
+      mode: parsed.mode as AccountRuntimeMode,
+      detectedAtMs: Math.trunc(parsed.detectedAtMs),
+      appStorageMtimeMs:
+        typeof parsed.appStorageMtimeMs === "number" &&
+        Number.isFinite(parsed.appStorageMtimeMs)
+          ? Math.trunc(parsed.appStorageMtimeMs)
+          : null,
+      ...(typeof parsed.sealMac === "string" ? { sealMac: parsed.sealMac } : {}),
+    };
+    if (sealKey) {
+      const ok = verifyStateSealMac(
+        sealKey,
+        "active-identity",
+        extractActiveIdentitySecurityFields(identity),
+        identity.sealMac,
+      );
+      if (!ok) {
+        return { identity: null, tampered: true };
+      }
+    }
+    return { identity, tampered: false };
+  } catch {
+    return { identity: null, tampered: false };
+  }
+}
+
 /**
- * Records last hook trigger timestamp in `${PLUGIN_DATA}/hook-heartbeat.json` for Health Doctor (`U23`).
- * Throttled in-process for identical `(pluginDataDir, eventName, nowMs)` hot loops so P99 stays `<20ms`.
+ * Verifies the local DPAPI-HMAC seal on `quota-state.json` in `<0.3ms` (`v0.5.0` L2 anti-tamper).
+ * Preserves backward compatibility with unsigned legacy v0.4.0 fixtures (only flags tamper when
+ * a seal key exists or a `sealMac` is present!).
+ */
+export function verifyQuotaStateSealFast(
+  state: QuotaStateSnapshot,
+  pluginDataDir: string,
+): { valid: boolean; detailCode: string | null } {
+  const sealKey = readLocalSealKeySync(pluginDataDir);
+  if (sealKey) {
+    if (!state.sealMac) {
+      return { valid: false, detailCode: "quota_state_seal_stripped" };
+    }
+    const ok = verifyStateSealMac(
+      sealKey,
+      "quota-state",
+      extractQuotaStateSecurityFields(state),
+      state.sealMac,
+    );
+    return ok
+      ? { valid: true, detailCode: null }
+      : { valid: false, detailCode: "quota_state_seal_mismatch" };
+  }
+  if (state.sealMac) {
+    return { valid: false, detailCode: "local_seal_key_missing" };
+  }
+  return { valid: true, detailCode: null };
+}
+
+/**
+ * Records signed monotonic `hookSeq` and last hook trigger timestamp in `${PLUGIN_DATA}/hook-heartbeat.json`
+ * (`v0.5.0` L4 Hook liveness attestation + Health Doctor `U23`). Runs in `<0.5ms`.
  */
 function recordHookHeartbeatBestEffort(
   pluginDataDir: string,
   eventName: string,
   nowMs: number,
+  sealKey: Buffer | null,
 ): void {
   if (!eventName) {
-    return;
-  }
-  const memoKey = `${pluginDataDir}::${eventName}`;
-  const wallNow = Date.now();
-  const prev = lastHeartbeatWriteMemo.get(memoKey);
-  if (
-    prev &&
-    wallNow - prev.wallMs < 5_000 &&
-    prev.lastTriggeredAtMs === nowMs &&
-    prev.eventName === eventName
-  ) {
     return;
   }
   try {
     if (!fs.existsSync(pluginDataDir)) {
       return;
     }
-    const record: HookHeartbeatRecord = {
-      version: "0.4.0",
+    const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
+    let prevSeq = 0;
+    if (fs.existsSync(hbPath)) {
+      try {
+        const st = fs.statSync(hbPath);
+        if (st.isFile() && st.size <= MAX_HEARTBEAT_FILE_BYTES) {
+          const prev = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<
+            string,
+            unknown
+          > | null;
+          if (prev && typeof prev === "object" && !Array.isArray(prev)) {
+            const rawSeq =
+              typeof prev.hookSeq === "number" &&
+              Number.isInteger(prev.hookSeq) &&
+              prev.hookSeq >= 0
+                ? prev.hookSeq
+                : 0;
+            if (sealKey && typeof prev.sealMac === "string") {
+              const validPrev = verifyStateSealMac(
+                sealKey,
+                "hook-heartbeat",
+                extractHookHeartbeatSecurityFields({
+                  version:
+                    typeof prev.version === "string"
+                      ? prev.version
+                      : CORE_CLIENT_VERSION,
+                  hookSeq: rawSeq,
+                  lastTriggeredAtMs:
+                    typeof prev.lastTriggeredAtMs === "number"
+                      ? prev.lastTriggeredAtMs
+                      : 0,
+                  lastEvent:
+                    typeof prev.lastEvent === "string" ? prev.lastEvent : "",
+                }),
+                prev.sealMac,
+              );
+              if (!validPrev) {
+                recordLocalTamperEventSync(
+                  pluginDataDir,
+                  "hook_heartbeat_seal_mismatch",
+                  nowMs,
+                );
+              }
+            }
+            prevSeq = rawSeq;
+          }
+        }
+      } catch {
+        // Ignore corrupt previous heartbeat
+      }
+    }
+
+    const nextSeq = prevSeq + 1;
+    const baseRecord: Omit<HookHeartbeatRecord, "sealMac"> = {
+      version: "0.5.0",
+      hookSeq: nextSeq,
       lastTriggeredAtMs: nowMs,
       lastEvent: eventName,
       pid: process.pid,
     };
-    atomicWriteFileSync(path.join(pluginDataDir, "hook-heartbeat.json"), JSON.stringify(record));
-    lastHeartbeatWriteMemo.set(memoKey, {
-      wallMs: wallNow,
-      lastTriggeredAtMs: nowMs,
-      eventName,
-    });
+    const record: HookHeartbeatRecord = sealKey
+      ? {
+          ...baseRecord,
+          sealMac: computeStateSealMac(
+            sealKey,
+            "hook-heartbeat",
+            extractHookHeartbeatSecurityFields(baseRecord),
+          ),
+        }
+      : baseRecord;
+    atomicWriteFileSync(hbPath, JSON.stringify(record));
   } catch {
     // Non-fatal: heartbeat write failure must never disrupt a hook
   }
@@ -733,6 +864,24 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     ...(typeof obj.configWarning === "string" || obj.configWarning === null
       ? { configWarning: obj.configWarning as string | null }
       : {}),
+    ...(obj.unmonitoredAnalysis && typeof obj.unmonitoredAnalysis === "object"
+      ? { unmonitoredAnalysis: obj.unmonitoredAnalysis as QuotaStateSnapshot["unmonitoredAnalysis"] }
+      : obj.unmonitoredAnalysis === null
+        ? { unmonitoredAnalysis: null }
+        : {}),
+    ...(Array.isArray(obj.recentViolations)
+      ? { recentViolations: obj.recentViolations as QuotaStateSnapshot["recentViolations"] }
+      : {}),
+    ...(typeof obj.nextAttestNonce === "string" || obj.nextAttestNonce === null
+      ? { nextAttestNonce: obj.nextAttestNonce as string | null }
+      : {}),
+    ...(typeof obj.rosterRevision === "number"
+      ? { rosterRevision: obj.rosterRevision }
+      : {}),
+    ...(typeof obj.stateTamperDetected === "boolean"
+      ? { stateTamperDetected: obj.stateTamperDetected }
+      : {}),
+    ...(typeof obj.sealMac === "string" ? { sealMac: obj.sealMac } : {}),
   };
 }
 
@@ -953,6 +1102,12 @@ function spawnDetachedSyncWorker(
     }
     if (req.bucketId) {
       cliArgs.push("--bucket-id", req.bucketId);
+    }
+    if (req.violationKind) {
+      cliArgs.push("--violation-kind", req.violationKind);
+    }
+    if (req.detailCode) {
+      cliArgs.push("--detail-code", req.detailCode);
     }
     if (req.transcriptPath) {
       cliArgs.push("--transcript", req.transcriptPath);
@@ -1307,6 +1462,171 @@ function handleSessionStart(params: {
   return {};
 }
 
+/**
+ * Checks `${PLUGIN_DATA}/active-identity.json` & `%APPDATA%\Antigravity\app_storage.json` mtime (`<0.3ms`)
+ * on `PreInvocation`, `PostInvocation`, and `Stop` (`v0.5.0`).
+ *
+ * - If the active account switched to a personal account (or changed away from the cached family account),
+ *   triggers detached `--mode identity-probe` immediately and prevents stale family state from being applied!
+ */
+function resolveLiveHookStateWithAccountSwitchCheck(params: {
+  eventName: string;
+  input: HookStdinPayload;
+  state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
+  nowMs: number;
+  env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
+}): {
+  effectiveState: QuotaStateSnapshot | null;
+  switchedAwayFromStaleFamily: boolean;
+} {
+  const {
+    input,
+    state,
+    pluginDataDir,
+    pluginRootDir,
+    nowMs,
+    env,
+    sealKey,
+    onSpawnDetached,
+  } = params;
+  if (!state) {
+    return { effectiveState: null, switchedAwayFromStaleFamily: false };
+  }
+
+  const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
+  const { identity: activeIdentity, tampered: identityTampered } =
+    readActiveIdentityFast(pluginDataDir, sealKey);
+  if (identityTampered) {
+    recordLocalTamperEventSync(
+      pluginDataDir,
+      "active_identity_seal_mismatch",
+      nowMs,
+    );
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "state_tamper_violation",
+        mode: "report-violation",
+        violationKind: "state_tamper_detected",
+        detailCode: "active_identity_seal_mismatch",
+        leaseOp: "none",
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
+
+  let effectiveState = state;
+  let switchedAwayFromStaleFamily = false;
+  let shouldSpawnIdentityProbe = false;
+
+  // 1. Check authoritative real-time `active-identity.json` written by the dual-probe watcher
+  if (activeIdentity && activeIdentity.detectedAtMs >= stateTs) {
+    if (
+      activeIdentity.mode === "personal_bypass" &&
+      (state.mode === "authorized_family" || state.mode === "restricted_family")
+    ) {
+      effectiveState = {
+        ...state,
+        mode: "personal_bypass",
+        activeAccountBlindId: null,
+      };
+      switchedAwayFromStaleFamily = true;
+    } else if (
+      activeIdentity.mode === "restricted_family" &&
+      state.mode !== "restricted_family"
+    ) {
+      effectiveState = {
+        ...state,
+        mode: "restricted_family",
+        activeAccountBlindId: activeIdentity.accountBlindId ?? state.activeAccountBlindId,
+      };
+      shouldSpawnIdentityProbe = true;
+    } else if (
+      activeIdentity.mode === "signed_out" &&
+      (state.mode === "authorized_family" || state.mode === "restricted_family")
+    ) {
+      effectiveState = {
+        ...state,
+        mode: "signed_out",
+        activeAccountBlindId: null,
+      };
+      switchedAwayFromStaleFamily = true;
+    } else if (
+      activeIdentity.accountBlindId &&
+      state.activeAccountBlindId &&
+      activeIdentity.accountBlindId.toLowerCase() !==
+        state.activeAccountBlindId.toLowerCase()
+    ) {
+      shouldSpawnIdentityProbe = true;
+      switchedAwayFromStaleFamily = true;
+    }
+  }
+
+  // 2. Check `%APPDATA%\Antigravity\app_storage.json` mtime & local fingerprint directly (`<0.2ms`)
+  const appStorageInfo = readAppStorageAccountInfoSync({ env });
+  const latestKnownStorageTs = Math.max(
+    stateTs,
+    activeIdentity?.appStorageMtimeMs ?? 0,
+  );
+  const storageMtimeAdvanced =
+    appStorageInfo.mtimeMs !== null &&
+    appStorageInfo.mtimeMs > latestKnownStorageTs &&
+    appStorageInfo.mtimeMs <= nowMs + 60_000;
+
+  if (storageMtimeAdvanced) {
+    if (effectiveState.mode === "personal_bypass") {
+      shouldSpawnIdentityProbe = true;
+    } else if (
+      appStorageInfo.localIdentityFingerprint &&
+      state.confirmedAccountFingerprint &&
+      appStorageInfo.localIdentityFingerprint !== state.confirmedAccountFingerprint
+    ) {
+      // Account changed on disk away from cached family snapshot!
+      shouldSpawnIdentityProbe = true;
+      if (
+        effectiveState.mode === "authorized_family" ||
+        effectiveState.mode === "restricted_family"
+      ) {
+        switchedAwayFromStaleFamily = true;
+        effectiveState = {
+          ...effectiveState,
+          mode: "personal_bypass",
+          activeAccountBlindId: null,
+        };
+      }
+    }
+  }
+
+  if (shouldSpawnIdentityProbe) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason:
+          state.mode === "personal_bypass"
+            ? "session_start_identity_probe"
+            : "account_switch_identity_probe",
+        mode: "identity-probe",
+        leaseOp: "none",
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
+
+  return { effectiveState, switchedAwayFromStaleFamily };
+}
+
 function handlePreInvocation(params: {
   input: HookStdinPayload;
   state: QuotaStateSnapshot | null;
@@ -1314,30 +1634,23 @@ function handlePreInvocation(params: {
   pluginRootDir: string;
   nowMs: number;
   env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
-  if (!state) {
-    return {};
-  }
-
-  // `B-08`: Recover automatically if `app_storage.json` mtime changed while in `personal_bypass`
-  if (state.mode === "personal_bypass") {
-    if (hasAppStorageChangedSinceSnapshot(state, nowMs, env)) {
-      spawnDetachedSyncWorker(
-        {
-          transcriptPath: input.transcriptPath ?? "",
-          conversationId: input.conversationId ?? "",
-          pluginDataDir,
-          pluginRootDir,
-          reason: "session_start_identity_probe",
-          mode: "identity-probe",
-          leaseOp: "none",
-        },
-        env,
-        onSpawnDetached,
-      );
-    }
+  const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
+  const { effectiveState: state, switchedAwayFromStaleFamily } =
+    resolveLiveHookStateWithAccountSwitchCheck({
+      eventName: "PreInvocation",
+      input,
+      state: params.state,
+      pluginDataDir,
+      pluginRootDir,
+      nowMs,
+      env,
+      sealKey,
+      onSpawnDetached,
+    });
+  if (!state || switchedAwayFromStaleFamily || state.mode === "personal_bypass") {
     return {};
   }
 
@@ -1362,8 +1675,7 @@ function handlePreInvocation(params: {
 
   // Branch A: Immediate Hard Block (`B-14c`) + Turn-Start 100% Block + Runaway >= 105% Fuse
   // - `ZERO_CREDIT_BURN_HARD_LOCK` (<=1% free pool OR Prompt Credits drop) and `RESTRICTED_ZERO_QUOTA_ACCOUNT`
-  //   block IMMEDIATELY on ANY `invocationNum >= 0`!
-  // - Normal soft personal budget limits keep mid-turn grace (`invocationNum 1..9`) to protect code edits.
+  //   block IMMEDIATELY on ANY `invocationNum >= 0` (role-agnostic: applies identically to restricted admins!).
   if (decision.action === "block_terminate") {
     const isImmediateHardBlock = IMMEDIATE_HARD_BLOCK_REASONS.has(decision.reasonCode);
     if (
@@ -1372,6 +1684,24 @@ function handlePreInvocation(params: {
       (invocationNum >= RUNAWAY_LOOP_MIN_INVOCATIONS &&
         decision.reasonCode === "RUNAWAY_LOOP_HARD_FUSE")
     ) {
+      if (decision.reasonCode === "RESTRICTED_ZERO_QUOTA_ACCOUNT") {
+        spawnDetachedSyncWorker(
+          {
+            transcriptPath: input.transcriptPath ?? "",
+            conversationId: input.conversationId ?? "",
+            pluginDataDir,
+            pluginRootDir,
+            reason: "restricted_violation",
+            mode: "report-violation",
+            violationKind: "restricted_usage_attempt",
+            bucketId: decision.bindingBucketId || decision.targetBucketId,
+            detailCode: "pre_invocation_restricted_block",
+            leaseOp: "none",
+          },
+          env,
+          onSpawnDetached,
+        );
+      }
       return {
         injectSteps: [
           {
@@ -1547,10 +1877,27 @@ function handlePreInvocation(params: {
 function handlePreToolUse(params: {
   input: HookStdinPayload;
   state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  pluginRootDir: string;
   nowMs: number;
+  env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
+  onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, nowMs } = params;
-  if (!state || state.mode === "personal_bypass") {
+  const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
+  const { effectiveState: state, switchedAwayFromStaleFamily } =
+    resolveLiveHookStateWithAccountSwitchCheck({
+      eventName: "PreToolUse",
+      input,
+      state: params.state,
+      pluginDataDir,
+      pluginRootDir,
+      nowMs,
+      env,
+      sealKey,
+      onSpawnDetached,
+    });
+  if (!state || switchedAwayFromStaleFamily || state.mode === "personal_bypass") {
     return { decision: "allow" };
   }
 
@@ -1600,8 +1947,24 @@ function handlePreToolUse(params: {
   const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;
   const lockedLabel = formatQuotaTierLabel("L6_LOCKED", locale);
 
-  // 1. Hard DENY: Restricted 0-quota family account
+  // 1. Hard DENY: Restricted 0-quota family account (role-agnostic: applies identically to restricted admins!)
   if (state.mode === "restricted_family") {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "restricted_violation",
+        mode: "report-violation",
+        violationKind: "restricted_usage_attempt",
+        bucketId: pool.bindingBucketId,
+        detailCode: `pre_tool_use_${toolName}`,
+        leaseOp: "none",
+      },
+      env,
+      onSpawnDetached,
+    );
     return {
       decision: "deny",
       reason:
@@ -1859,10 +2222,23 @@ function handlePostInvocation(params: {
   pluginRootDir: string;
   nowMs: number;
   env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
-  if (!state || state.mode === "personal_bypass") {
+  const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
+  const { effectiveState: state, switchedAwayFromStaleFamily } =
+    resolveLiveHookStateWithAccountSwitchCheck({
+      eventName: "PostInvocation",
+      input,
+      state: params.state,
+      pluginDataDir,
+      pluginRootDir,
+      nowMs,
+      env,
+      sealKey,
+      onSpawnDetached,
+    });
+  if (!state || switchedAwayFromStaleFamily || state.mode === "personal_bypass") {
     return {};
   }
 
@@ -1934,6 +2310,24 @@ function handlePostInvocation(params: {
   if (shouldTerminate) {
     const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
     const bucketId = decision.bindingBucketId || decision.targetBucketId;
+    if (decision.reasonCode === "RESTRICTED_ZERO_QUOTA_ACCOUNT") {
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "restricted_violation",
+          mode: "report-violation",
+          violationKind: "restricted_usage_attempt",
+          bucketId,
+          detailCode: "post_invocation_restricted_block",
+          leaseOp: "none",
+        },
+        env,
+        onSpawnDetached,
+      );
+    }
     const bucketLabel = formatBucketTitle(bucketId, locale, "full");
     const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;
@@ -1963,11 +2357,28 @@ function handleStop(params: {
   pluginRootDir: string;
   nowMs: number;
   env: NodeJS.ProcessEnv;
+  sealKey: Buffer | null;
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
-  const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
+  const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
+  const { effectiveState: state, switchedAwayFromStaleFamily } =
+    resolveLiveHookStateWithAccountSwitchCheck({
+      eventName: "Stop",
+      input,
+      state: params.state,
+      pluginDataDir,
+      pluginRootDir,
+      nowMs,
+      env,
+      sealKey,
+      onSpawnDetached,
+    });
 
-  if (input.fullyIdle === true && state?.mode !== "personal_bypass") {
+  if (
+    input.fullyIdle === true &&
+    !switchedAwayFromStaleFamily &&
+    state?.mode !== "personal_bypass"
+  ) {
     const activeLease = readLocalActiveLease(pluginDataDir, nowMs, true);
     if (activeLease) {
       clearLocalActiveLease(pluginDataDir);
@@ -2021,8 +2432,46 @@ export async function executeHookEvent(
     const rawStateText = await reader(stateFilePath);
     const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
     const eventName = (options.eventName || options.input.hookEventName || "").trim();
+    const sealKey = readLocalSealKeySync(pluginDataDir);
 
-    recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs);
+    // v0.5.0 L2: `<0.3ms` synchronous DPAPI-HMAC seal verification on `quota-state.json`
+    if (state) {
+      const sealCheck = verifyQuotaStateSealFast(state, pluginDataDir);
+      if (!sealCheck.valid) {
+        const detailCode = sealCheck.detailCode ?? "quota_state_seal_mismatch";
+        recordLocalTamperEventSync(pluginDataDir, detailCode, nowMs);
+        spawnDetachedSyncWorker(
+          {
+            transcriptPath: options.input.transcriptPath ?? "",
+            conversationId: options.input.conversationId ?? "",
+            pluginDataDir,
+            pluginRootDir,
+            reason: "state_tamper_refresh",
+            mode: "sync",
+            leaseOp: "none",
+          },
+          env,
+          options.onSpawnDetached,
+        );
+        spawnDetachedSyncWorker(
+          {
+            transcriptPath: options.input.transcriptPath ?? "",
+            conversationId: options.input.conversationId ?? "",
+            pluginDataDir,
+            pluginRootDir,
+            reason: "state_tamper_violation",
+            mode: "report-violation",
+            violationKind: "state_tamper_detected",
+            detailCode,
+            leaseOp: "none",
+          },
+          env,
+          options.onSpawnDetached,
+        );
+      }
+    }
+
+    recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs, sealKey);
 
     switch (eventName) {
       case "SessionStart":
@@ -2043,13 +2492,19 @@ export async function executeHookEvent(
           pluginRootDir,
           nowMs,
           env,
+          sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
       case "PreToolUse":
         return handlePreToolUse({
           input: options.input,
           state,
+          pluginDataDir,
+          pluginRootDir,
           nowMs,
+          env,
+          sealKey,
+          onSpawnDetached: options.onSpawnDetached,
         });
       case "PostToolUse":
         return handlePostToolUse({
@@ -2069,6 +2524,7 @@ export async function executeHookEvent(
           pluginRootDir,
           nowMs,
           env,
+          sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
       case "Stop":
@@ -2079,6 +2535,7 @@ export async function executeHookEvent(
           pluginRootDir,
           nowMs,
           env,
+          sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
       default:

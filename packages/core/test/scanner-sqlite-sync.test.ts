@@ -794,16 +794,19 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
         "Expected both Swarm Coordinator + Worker steps synced",
       );
 
-      // Switch preflight MUST catch the running child Swarm worker even though top-level conversation is IDLE!
-      const unsafeSwitch = await runtime.checkSwitchSafety();
-      assert.equal(unsafeSwitch.safeToSwitch, false);
-      assert.equal(unsafeSwitch.activeChildConversations, 1);
+      // v0.5.0: Running child Swarm worker is still observed for Swarm tree telemetry,
+      // but Antigravity supports mid-conversation switching so it NEVER blocks switching!
+      const midConvSwitch = await runtime.checkSwitchSafety();
+      assert.equal(midConvSwitch.safeToSwitch, true);
+      assert.equal(midConvSwitch.status, "safe");
+      assert.equal(midConvSwitch.activeChildConversations, 1);
 
-      // Child worker finishes -> switch preflight becomes green
+      // Child worker finishes -> activeChildConversations drops to 0 and remains green
       childWorkerRunning = false;
       const safeSwitch = await runtime.checkSwitchSafety();
       assert.equal(safeSwitch.safeToSwitch, true);
       assert.equal(safeSwitch.tier1Ready, true);
+      assert.equal(safeSwitch.activeChildConversations, 0);
 
       // Verify Tier 3 process drain guard fails closed by default & when language_server is alive
       assert.equal(
@@ -922,7 +925,7 @@ describe("4. Bilingual Locale (zh-CN Default + zh-CN/en Toggle & Wire Isolation)
 
       const zhSwitch = await runtime.checkSwitchSafety();
       assert.ok(
-        zhSwitch.steps.some((s) => s.includes("预检已通过")),
+        zhSwitch.steps.some((s) => s.includes("自由切号")),
         "Expected Chinese default switch steps",
       );
 
@@ -938,16 +941,14 @@ describe("4. Bilingual Locale (zh-CN Default + zh-CN/en Toggle & Wire Isolation)
 
       const enSwitch = await runtime.checkSwitchSafety();
       assert.ok(
-        enSwitch.steps.some((s) => s.includes("Preflight passed")),
+        enSwitch.steps.some((s) => s.includes("seamless mid-conversation")),
         "Expected English switch steps after switching locale to en",
       );
 
       const enTier2 = await runtime.checkSwitchSafety({
         needConcurrentDualOpen: true,
       });
-      assert.ok(
-        enTier2.steps[0]?.includes("Tier 2 Concurrent Dual-Account Guide"),
-      );
+      assert.equal(enTier2.recommendedTier, 2);
 
       const enTier3Disabled = verifyTier3ColdSwapEligibility({
         experimentalLocalColdVaultSwap: false,

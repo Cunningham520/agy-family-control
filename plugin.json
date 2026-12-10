@@ -1,15 +1,15 @@
 {
   "name": "agy-family-control",
   "displayName": "家庭配额与护栏控制 (Family Control)",
-  "version": "0.4.0",
-  "description": "面向 Windows 的零知识 Antigravity 家庭配额协同与防拼车护栏（v0.4.0）：核心原生功能零 CDP（<15ms 本机探针、6 档警醒、EWMA 燃速 ETA、AI Credits 防扣硬锁、180s 协同租约与排麦、双密钥零知识看板、过半民主提额、成员 ECDH 加密群聊、E2EE 12 个月冷却与续费台账、零 PII Telegram/Webhook 通知），另可选被动 loopback CDP 输入框行内 HUD 增强。",
+  "version": "0.5.0",
+  "description": "面向 Windows 的零知识 Antigravity 家庭配额协同与公平防篡改护栏（v0.5.0）：零阻塞自由切号与 <2s 实时防串账隔离、管理员预录入家庭名册（前 3 位脱敏邮箱 + 多服务权限与自定义标签，网页与插件实时可见）、结合用量的未装插件警醒、管理员无权限绝对公平拦截与公开告警、极简按键界面及 6 层防篡改完整性自检（核心 100% 零 CDP，另可选被动 loopback CDP 输入框 HUD）。",
   "author": "agy-family-control contributors",
   "homepage": "https://github.com/Cunningham520/agy-family-control",
   "repository": "https://github.com/Cunningham520/agy-family-control",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "查看家庭组 Antigravity 6 档实时配额、瓶颈桶燃速 ETA、同伴 180s 租约与防拼车对账状态",
-    "打开家庭配额控制面板：发起或表决提额、查看 E2EE 家庭公约与 12 个月冷却台账、进入加密群聊或运行健康体检",
-    "启动重型 /swarm 前执行预算预检，或切换 Antigravity 账号前执行安全预检并审计本机外发隐私日志"
+    "查看家庭组 Antigravity 6 档实时配额、瓶颈桶燃速 ETA、未归因用量与有权限未装插件成员警醒",
+    "打开家庭配额控制面板：实时查看家庭成员脱敏邮箱/权限与在线状态、参与提额投票与加密群聊、或检查防篡改完整性状态",
+    "启动重型 /swarm 前执行预算预检、刷新当前账号并查看实时切号隔离状态，或审计本机外发零知识隐私日志"
   ]
 }

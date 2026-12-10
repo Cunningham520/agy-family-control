@@ -157,6 +157,33 @@ export const PrivacyModeSchema = z.enum([
 export const MemberRoleSchema = z.enum(["admin", "member"]);
 export const AccessPolicySchema = z.enum(["authorized", "restricted"]);
 export const MemberStatusSchema = z.enum(["active", "paused", "expired"]);
+export const IntegrityStatusSchema = z.enum([
+  "verified",
+  "mismatch",
+  "hook_suspect",
+  "state_tampered",
+  "unknown",
+]);
+export const PluginInstallLiveStatusSchema = z.enum([
+  "installed_online",
+  "installed_idle",
+  "installed_offline",
+  "not_installed",
+]);
+export const ViolationKindSchema = z.enum([
+  "restricted_usage_attempt",
+  "restricted_usage_recorded",
+  "integrity_mismatch",
+  "state_tamper_detected",
+  "hook_bypass_suspect",
+]);
+export const AnalysisSeveritySchema = z.enum([
+  "ok",
+  "info_pending_install",
+  "warn_unattributed",
+  "critical_unattributed",
+  "critical_violation",
+]);
 export const VotingQuorumModeSchema = z.enum(["all", "active_24h", "online"]);
 export const WebhookChannelTypeSchema = z.enum(["generic", "telegram"]);
 export const WebhookEventTypeSchema = z.enum([
@@ -168,11 +195,17 @@ export const WebhookEventTypeSchema = z.enum([
   "prompt_credits_drop",
   "slot_queue_ready",
   "renewal_reminder",
+  "policy_violation",
+  "integrity_alert",
 ]);
 
 export type WebhookChannelType = z.infer<typeof WebhookChannelTypeSchema>;
 export type WebhookEventType = z.infer<typeof WebhookEventTypeSchema>;
 export type MemberStatus = z.infer<typeof MemberStatusSchema>;
+export type IntegrityStatus = z.infer<typeof IntegrityStatusSchema>;
+export type PluginInstallLiveStatus = z.infer<typeof PluginInstallLiveStatusSchema>;
+export type ViolationKind = z.infer<typeof ViolationKindSchema>;
+export type AnalysisSeverity = z.infer<typeof AnalysisSeveritySchema>;
 export type VotingQuorumMode = z.infer<typeof VotingQuorumModeSchema>;
 
 // ============================================================================
@@ -488,6 +521,91 @@ export const OwnerSealedModelItemSchema = z
 
 export type OwnerSealedModelItem = z.infer<typeof OwnerSealedModelItemSchema>;
 
+export const ClientIntegrityPayloadSchema = z
+  .object({
+    clientVersion: z.string().min(1).max(32),
+    manifestHash: Hex64Schema,
+    hooksConfigHash: Hex64Schema.nullable().optional(),
+    hookSeq: z.number().int().min(0),
+    hookLastAtMs: z.number().int().min(0).nullable().optional(),
+    stateTamperCount: z.number().int().min(0).max(1_000_000).optional(),
+    attestReplyNonce: z.string().min(8).max(128).nullable().optional(),
+  })
+  .strict();
+
+export type ClientIntegrityPayload = z.infer<typeof ClientIntegrityPayloadSchema>;
+
+export const AgentViolationReportRequestSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    accountBlindId: Hex64Schema,
+    violationKind: ViolationKindSchema,
+    bucketId: BucketIdSchema.nullable().optional(),
+    detailCode: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[a-z0-9._:-]{1,64}$/i, "Invalid detailCode")
+      .nullable()
+      .optional(),
+  })
+  .strict();
+
+export type AgentViolationReportRequest = z.infer<
+  typeof AgentViolationReportRequestSchema
+>;
+
+export interface PolicyViolationAlert {
+  alertId: string;
+  accountBlindId: string;
+  actorRole: "admin" | "member";
+  violationKind: ViolationKind;
+  bucketId: string | null;
+  detailCode: string | null;
+  occurredAtMs: number;
+}
+
+export interface UnmonitoredUsageAnalysis {
+  analysisSeverity: AnalysisSeverity;
+  authorizedNotInstalledBlindIds: string[];
+  authorizedOfflineOrSuspectBlindIds: string[];
+  restrictedViolationBlindIds: string[];
+  worstBucketId: string | null;
+  officialUsedPct: number;
+  reportedTotalUsedPct: number;
+  unattributedGapPct: number;
+  ghostDropPct: number;
+}
+
+export interface AgentRosterMember {
+  accountBlindId: string;
+  role: "admin" | "member";
+  accessPolicy: "authorized" | "restricted";
+  status: MemberStatus;
+  e2eeProfileBlob: string | null;
+  pluginInstalled: boolean;
+  activeStatus: PluginInstallLiveStatus;
+  lastSeenMs: number | null;
+  integrityStatus: IntegrityStatus;
+  clientVersion: string | null;
+  todayUsage: {
+    stepsCount: number;
+    totalTokens: number;
+    costMicroUsd: number;
+  };
+  liveWindowUsedPct: number;
+}
+
+export interface AgentRosterResponse {
+  serverTimeMs: number;
+  familyId: string;
+  policyRevision: number;
+  members: AgentRosterMember[];
+  reconciliation: ReconciliationBucketStatus[];
+  unmonitoredAnalysis: UnmonitoredUsageAnalysis;
+  recentViolations: PolicyViolationAlert[];
+}
+
 export const SyncPulseRequestSchema = z
   .object({
     schemaVersion: z.literal(2),
@@ -503,6 +621,7 @@ export const SyncPulseRequestSchema = z
     calibrationSamples: z.array(CalibrationSampleSchema).max(32).optional(),
     knownPriceCatalogVersion: z.number().int().min(0).optional(),
     reportingPaused: z.boolean().optional(),
+    clientIntegrity: ClientIntegrityPayloadSchema.nullable().optional(),
   })
   .strict();
 
@@ -520,6 +639,10 @@ export interface ReconciliationBucketStatus {
     | "alert_unattributed"
     | "alert_ghost_drop";
   suspectCount: number;
+  authorizedNotInstalledBlindIds?: string[];
+  authorizedOfflineOrSuspectBlindIds?: string[];
+  restrictedViolationBlindIds?: string[];
+  analysisSeverity?: AnalysisSeverity;
 }
 
 export interface PendingGrantSummary {
@@ -639,6 +762,10 @@ export type SyncPulseResponse =
       priceCatalogVersion?: number;
       priceCatalog?: PriceCatalogWireItem[];
       slotQueue?: SlotQueueItemView[];
+      nextAttestNonce?: string;
+      rosterRevision?: number;
+      unmonitoredAnalysis?: UnmonitoredUsageAnalysis;
+      recentViolations?: PolicyViolationAlert[];
     };
 
 // ============================================================================
@@ -649,8 +776,15 @@ export const DashboardBootstrapRequestSchema = z
   .object({
     familyId: UuidLikeSchema,
     adminAccountBlindId: Hex64Schema,
+    adminAccessPolicy: AccessPolicySchema.default("authorized"),
     privacyMode: PrivacyModeSchema.default("e2ee_strict"),
     e2eeProfileBlob: E2eeCiphertextSchema.nullable().optional(),
+  })
+  .strict();
+
+export const DashboardIntegrityHashesUpdateSchema = z
+  .object({
+    expectedClientHashes: z.array(Hex64Schema).max(32),
   })
   .strict();
 
@@ -1217,6 +1351,9 @@ export interface ZeroPiiWebhookEvent {
   ghostDropPct?: number;
   daysRemaining?: number;
   queueDepth?: number;
+  violationKind?: ViolationKind;
+  actorRole?: "admin" | "member";
+  detailCode?: string | null;
   occurredAtMs: number;
 }
 
@@ -1325,6 +1462,27 @@ function summarizeZeroPiiEventLines(
           `Console: ${dashboardUrl}`,
         ],
       };
+    case "policy_violation":
+      return {
+        title: "Fair Policy Violation Alert",
+        lines: [
+          event.actorRole ? `Actor Role: ${event.actorRole}` : "",
+          event.violationKind ? `Violation: ${event.violationKind}` : "",
+          bucketText,
+          event.detailCode ? `Code: ${event.detailCode}` : "",
+          `Console: ${dashboardUrl}`,
+        ].filter(Boolean),
+      };
+    case "integrity_alert":
+      return {
+        title: "Plugin Integrity / Anti-Tamper Alert",
+        lines: [
+          event.actorRole ? `Actor Role: ${event.actorRole}` : "",
+          event.violationKind ? `Signal: ${event.violationKind}` : "",
+          event.detailCode ? `Code: ${event.detailCode}` : "",
+          `Console: ${dashboardUrl}`,
+        ].filter(Boolean),
+      };
     case "test_ping":
     default:
       return {
@@ -1409,6 +1567,9 @@ export async function formatZeroPiiWebhookPayload(
     ...(typeof event.queueDepth === "number"
       ? { queueDepth: event.queueDepth }
       : {}),
+    ...(event.violationKind ? { violationKind: event.violationKind } : {}),
+    ...(event.actorRole ? { actorRole: event.actorRole } : {}),
+    ...(event.detailCode ? { detailCode: event.detailCode } : {}),
     dashboardUrl,
     occurredAtIso,
   };

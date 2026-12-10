@@ -1,6 +1,6 @@
 /**
  * Direction 1 · Slate Instrument ("精密光学仪器") self-contained CSS for the
- * 3-surface Antigravity MCP App (`global`, `conversation`, `aux_pane`) — v0.4.0.
+ * 3-surface Antigravity MCP App (`global`, `conversation`, `aux_pane`) — v0.5.0.
  * Zero external fonts/CDN URLs, zero neon glow, zero glass blur, zero left-stripe cards.
  * Supports Antigravity host CSS variables (`applyHostStyleVariables`), automatic
  * `@media (prefers-color-scheme: light)` detection (`U13`), manual `[data-theme]` override,
@@ -1553,6 +1553,164 @@ a.fc-handoff-link:focus-visible {
   color: var(--ink);
 }
 
+/* v0.5.0 Compact Current Account Action Bar */
+.fc-acct-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-sm);
+}
+
+.fc-acct-live-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* v0.5.0 Real-Time Family Roster, Permissions, Tags & Fair Alerts */
+.fc-roster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fc-roster-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.fc-roster-card-warn {
+  border-color: var(--warn-border);
+}
+
+.fc-roster-card-danger {
+  border-color: var(--danger-border);
+}
+
+.fc-roster-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fc-perm-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fc-perm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: var(--ink-meta);
+  white-space: nowrap;
+}
+
+.fc-perm-yes {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: var(--ok-ink);
+}
+
+.fc-perm-no {
+  background: var(--elevated);
+  border-color: var(--border);
+  color: var(--ink-meta);
+}
+
+.fc-tag-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fc-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  color: var(--info-ink);
+  white-space: nowrap;
+}
+
+.fc-violation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--danger-border);
+  font-size: 12.5px;
+}
+
+/* v0.5.0 Collapsible More Ops & Diagnostics Accordion */
+.fc-more-ops {
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.fc-more-ops-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 15px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  user-select: none;
+}
+
+.fc-more-ops-summary::-webkit-details-marker {
+  display: none;
+}
+
+.fc-more-ops-summary:hover {
+  background: var(--elevated);
+}
+
+.fc-more-ops-body {
+  padding: 0 15px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
 /* Tab Label Responsive Visibility */
 .fc-tab-label-short {
   display: none;
@@ -1576,6 +1734,7 @@ a.fc-handoff-link:focus-visible {
   .fc-grid-2,
   .fc-grid-3,
   .fc-grid-5,
+  .fc-roster-grid,
   .fc-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }

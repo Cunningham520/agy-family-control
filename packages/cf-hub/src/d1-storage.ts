@@ -17,6 +17,7 @@ import {
   type Env,
   GRANT_VOTE_TIMEOUT_MS,
   INGESTED_RETENTION_MS,
+  type IntegrityStatus,
   MAX_CHAT_MESSAGES_PER_ROOM,
   MAX_CHAT_ROOM_MEMBERS,
   MAX_WEBHOOKS_PER_FAMILY,
@@ -25,7 +26,10 @@ import {
   PIN_LOCKOUT_MS,
   PIN_MAX_FAILED_ATTEMPTS,
   type PendingGrantSummary,
+  type PluginInstallLiveStatus,
+  type PolicyViolationAlert,
   type PriceCatalogWireItem,
+  type ViolationKind,
   type VotingQuorumMode,
   WEB_HANDOFF_TTL_MS,
   WEB_MEMBER_SESSION_TTL_MS,
@@ -52,6 +56,7 @@ export interface FamilyRow {
   e2ee_ledger_blob?: string | null;
   e2ee_covenant_blob?: string | null;
   e2ee_family_name_blob?: string | null;
+  expected_client_hashes_json?: string | null;
 }
 
 export interface FamilyAccountRow {
@@ -144,6 +149,315 @@ export function utcDayKeyFromMs(ms: number): string {
 
 export function utcDayKeyDaysAgo(nowMs: number, daysAgo: number): string {
   return utcDayKeyFromMs(nowMs - daysAgo * 86_400_000);
+}
+
+export const MEMBER_ONLINE_WINDOW_MS = 10 * 60_000; // 10 minutes
+export const MEMBER_IDLE_WINDOW_MS = 24 * 60 * 60_000; // 24 hours
+
+export function classifyMemberLiveActiveStatus(params: {
+  pluginInstalled: boolean;
+  isWsOnline?: boolean;
+  lastSeenMs: number | null;
+  nowMs: number;
+}): PluginInstallLiveStatus {
+  if (!params.pluginInstalled) {
+    return "not_installed";
+  }
+  if (
+    params.isWsOnline ||
+    (params.lastSeenMs !== null &&
+      params.lastSeenMs > 0 &&
+      params.nowMs - params.lastSeenMs <= MEMBER_ONLINE_WINDOW_MS)
+  ) {
+    return "installed_online";
+  }
+  if (
+    params.lastSeenMs !== null &&
+    params.lastSeenMs > 0 &&
+    params.nowMs - params.lastSeenMs <= MEMBER_IDLE_WINDOW_MS
+  ) {
+    return "installed_idle";
+  }
+  return "installed_offline";
+}
+
+const INTEGRITY_SEVERITY_RANK: Record<IntegrityStatus, number> = {
+  unknown: 0,
+  verified: 1,
+  hook_suspect: 2,
+  mismatch: 3,
+  state_tampered: 4,
+};
+
+export function pickWorstIntegrityStatus(
+  statuses: IntegrityStatus[],
+): IntegrityStatus {
+  let worst: IntegrityStatus = "unknown";
+  for (const s of statuses) {
+    if (INTEGRITY_SEVERITY_RANK[s] > INTEGRITY_SEVERITY_RANK[worst]) {
+      worst = s;
+    }
+  }
+  return worst;
+}
+
+export function parseExpectedClientHashesJson(
+  raw: string | null | undefined,
+): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item === "string") {
+        const norm = item.trim().toLowerCase();
+        if (/^[0-9a-f]{64}$/.test(norm)) {
+          out.add(norm);
+        }
+      }
+    }
+    return Array.from(out);
+  } catch {
+    return [];
+  }
+}
+
+export async function zeroMemberQuotaPoliciesForRestricted(
+  db: D1Database,
+  familyId: string,
+  accountBlindId: string,
+  nowMs: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE member_quota_policies
+       SET allocated_ppm = 0,
+           burst_max_ppm = 0,
+           hard_block_enabled = 1,
+           updated_at_ms = ?
+       WHERE family_id = ? AND account_blind_id = ?`,
+    )
+    .bind(nowMs, familyId, accountBlindId)
+    .run()
+    .catch(() => {});
+}
+
+// ============================================================================
+// v0.5.0 Fair Policy Violation Alerts & Anti-Tamper Integrity Storage
+// ============================================================================
+
+export async function recordPolicyViolationAlert(
+  db: D1Database,
+  params: {
+    alertId?: string;
+    familyId: string;
+    accountBlindId: string;
+    actorRole: "admin" | "member";
+    violationKind: ViolationKind;
+    bucketId?: string | null;
+    detailCode?: string | null;
+    occurredAtMs: number;
+  },
+): Promise<PolicyViolationAlert> {
+  const alert: PolicyViolationAlert = {
+    alertId: (params.alertId ?? crypto.randomUUID()).toLowerCase(),
+    accountBlindId: params.accountBlindId.toLowerCase(),
+    actorRole: params.actorRole,
+    violationKind: params.violationKind,
+    bucketId: params.bucketId ?? null,
+    detailCode: params.detailCode ?? null,
+    occurredAtMs: params.occurredAtMs,
+  };
+  try {
+    await db
+      .prepare(
+        `INSERT INTO policy_violation_alerts (
+           alert_id, family_id, account_blind_id, actor_role,
+           violation_kind, bucket_id, detail_code, occurred_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        alert.alertId,
+        params.familyId,
+        alert.accountBlindId,
+        alert.actorRole,
+        alert.violationKind,
+        alert.bucketId,
+        alert.detailCode,
+        alert.occurredAtMs,
+      )
+      .run();
+  } catch {
+    // Gracefully skip write on pre-0004 databases while preserving return structure
+  }
+  return alert;
+}
+
+export async function listPolicyViolationAlerts(
+  db: D1Database,
+  params: {
+    familyId: string;
+    limit?: number;
+    sinceMs?: number | null;
+  },
+): Promise<PolicyViolationAlert[]> {
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(params.limit ?? 30)));
+  try {
+    const res =
+      params.sinceMs !== null &&
+      params.sinceMs !== undefined &&
+      Number.isSafeInteger(params.sinceMs)
+        ? await db
+            .prepare(
+              `SELECT alert_id, account_blind_id, actor_role, violation_kind,
+                      bucket_id, detail_code, occurred_at_ms
+               FROM policy_violation_alerts
+               WHERE family_id = ? AND occurred_at_ms >= ?
+               ORDER BY occurred_at_ms DESC, alert_id DESC
+               LIMIT ?`,
+            )
+            .bind(params.familyId, params.sinceMs, safeLimit)
+            .all<{
+              alert_id: string;
+              account_blind_id: string;
+              actor_role: "admin" | "member";
+              violation_kind: ViolationKind;
+              bucket_id: string | null;
+              detail_code: string | null;
+              occurred_at_ms: number;
+            }>()
+        : await db
+            .prepare(
+              `SELECT alert_id, account_blind_id, actor_role, violation_kind,
+                      bucket_id, detail_code, occurred_at_ms
+               FROM policy_violation_alerts
+               WHERE family_id = ?
+               ORDER BY occurred_at_ms DESC, alert_id DESC
+               LIMIT ?`,
+            )
+            .bind(params.familyId, safeLimit)
+            .all<{
+              alert_id: string;
+              account_blind_id: string;
+              actor_role: "admin" | "member";
+              violation_kind: ViolationKind;
+              bucket_id: string | null;
+              detail_code: string | null;
+              occurred_at_ms: number;
+            }>();
+
+    return (res.results ?? []).map((r) => ({
+      alertId: r.alert_id,
+      accountBlindId: r.account_blind_id,
+      actorRole: r.actor_role,
+      violationKind: r.violation_kind,
+      bucketId: r.bucket_id,
+      detailCode: r.detail_code,
+      occurredAtMs: r.occurred_at_ms,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function getFamilyExpectedClientHashes(
+  db: D1Database,
+  familyId: string,
+): Promise<string[]> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT expected_client_hashes_json FROM families WHERE family_id = ?`,
+      )
+      .bind(familyId)
+      .first<{ expected_client_hashes_json: string | null }>();
+    return parseExpectedClientHashesJson(row?.expected_client_hashes_json);
+  } catch {
+    return [];
+  }
+}
+
+export async function updateFamilyExpectedClientHashes(
+  db: D1Database,
+  familyId: string,
+  hashes: string[],
+): Promise<
+  | { ok: true; expectedClientHashes: string[]; policyRevision: number }
+  | { ok: false; errorCode: string }
+> {
+  const normalized = Array.from(
+    new Set(
+      hashes
+        .map((h) => h.trim().toLowerCase())
+        .filter((h) => /^[0-9a-f]{64}$/.test(h)),
+    ),
+  );
+  const serialized = normalized.length > 0 ? JSON.stringify(normalized) : null;
+  try {
+    await db
+      .prepare(
+        `UPDATE families
+         SET expected_client_hashes_json = ?,
+             policy_revision = policy_revision + 1
+         WHERE family_id = ?`,
+      )
+      .bind(serialized, familyId)
+      .run();
+  } catch {
+    return { ok: false, errorCode: "migration_0004_required" };
+  }
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(familyId)
+    .first<{ policy_revision: number }>();
+  return {
+    ok: true,
+    expectedClientHashes: normalized,
+    policyRevision: revRow?.policy_revision ?? 1,
+  };
+}
+
+export async function updateDeviceIntegrityTelemetry(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    integrityStatus: IntegrityStatus;
+    clientVersion?: string | null;
+    lastManifestHash?: string | null;
+    lastHookSeq?: number | null;
+    lastIntegrityAtMs: number;
+  },
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `UPDATE devices
+         SET integrity_status = ?,
+             client_version = COALESCE(?, client_version),
+             last_manifest_hash = COALESCE(?, last_manifest_hash),
+             last_hook_seq = CASE
+               WHEN ? IS NOT NULL THEN ?
+               ELSE last_hook_seq
+             END,
+             last_integrity_at_ms = ?
+         WHERE family_id = ? AND device_id = ?`,
+      )
+      .bind(
+        params.integrityStatus,
+        params.clientVersion ?? null,
+        params.lastManifestHash ?? null,
+        params.lastHookSeq ?? null,
+        params.lastHookSeq ?? 0,
+        params.lastIntegrityAtMs,
+        params.familyId,
+        params.deviceId,
+      )
+      .run();
+  } catch {
+    // Gracefully skip on pre-0004 DBs
+  }
 }
 
 // ============================================================================
@@ -972,13 +1286,27 @@ export async function pruneExpiredD1Records(
     .bind(familyId, retentionCutoff)
     .run()
     .catch(() => {});
+
+  await db
+    .prepare(
+      `DELETE FROM policy_violation_alerts WHERE family_id = ? AND occurred_at_ms < ?`,
+    )
+    .bind(familyId, retentionCutoff)
+    .run()
+    .catch(() => {});
 }
 
 // ============================================================================
-// Member Lifecycle: Last-Admin Guard, Patch, Soft-Remove, Owner Transfer (`B-15`, `B-16`)
+// Member Lifecycle: Last-Admin Guard, Patch, Soft-Remove, Owner Transfer (`B-15`, `B-16`, v0.5.0 Fair Admin)
 // ============================================================================
 
-export async function countOtherActiveAuthorizedAdmins(
+/**
+ * Counts other active admins in the family (`role = 'admin' AND status = 'active'`).
+ * v0.5.0 Fair Admin Decoupling: intentionally does NOT require `access_policy = 'authorized'`,
+ * allowing an admin (even the sole admin!) to set themselves to `restricted` (0% Antigravity
+ * permission) while retaining full Web Dashboard administrative authority.
+ */
+export async function countOtherActiveAdmins(
   db: D1Database,
   familyId: string,
   excludeAccountBlindId: string,
@@ -992,7 +1320,6 @@ export async function countOtherActiveAuthorizedAdmins(
          WHERE family_id = ?
            AND account_blind_id != ?
            AND role = 'admin'
-           AND access_policy = 'authorized'
            AND status = 'active'
            AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
       )
@@ -1006,14 +1333,16 @@ export async function countOtherActiveAuthorizedAdmins(
          FROM family_accounts
          WHERE family_id = ?
            AND account_blind_id != ?
-           AND role = 'admin'
-           AND access_policy = 'authorized'`,
+           AND role = 'admin'`,
       )
       .bind(familyId, excludeAccountBlindId)
       .first<{ cnt: number }>();
     return Number(row?.cnt ?? 0);
   }
 }
+
+/** Backward-compatible alias for `countOtherActiveAdmins` (decoupled from `access_policy` in v0.5.0). */
+export const countOtherActiveAuthorizedAdmins = countOtherActiveAdmins;
 
 export async function patchFamilyMember(
   db: D1Database,
@@ -1087,18 +1416,18 @@ export async function patchFamilyMember(
       ? (existing.paused_at_ms ?? params.nowMs)
       : null;
 
+  // v0.5.0 Fair Admin Decoupling: last-admin guard checks ONLY `role='admin' AND status='active'`.
+  // An active admin may switch themselves to `access_policy='restricted'` freely!
   const wasActiveAdmin =
     existing.role === "admin" &&
-    existing.access_policy === "authorized" &&
     (existing.status ?? "active") === "active";
   const willBeActiveAdmin =
     nextRole === "admin" &&
-    nextAccessPolicy === "authorized" &&
     nextStatus === "active" &&
     (nextExpiresAtMs === null || nextExpiresAtMs > params.nowMs);
 
   if (wasActiveAdmin && !willBeActiveAdmin) {
-    const otherAdmins = await countOtherActiveAuthorizedAdmins(
+    const otherAdmins = await countOtherActiveAdmins(
       db,
       params.familyId,
       params.accountBlindId,
@@ -1116,7 +1445,7 @@ export async function patchFamilyMember(
   let updateLoginHash = false;
   let nextLoginHash: string | null = null;
   if (
-    nextAccessPolicy === "restricted" ||
+    (nextAccessPolicy === "restricted" && nextRole !== "admin") ||
     nextStatus !== "active" ||
     params.patch.clearWebLogin
   ) {
@@ -1232,8 +1561,21 @@ export async function patchFamilyMember(
 
   await db.batch(stmts);
 
-  // Revoke active Web sessions/handoffs if paused, expired, or restricted
-  if (nextStatus !== "active" || nextAccessPolicy === "restricted") {
+  // Restricted members & restricted admins ALWAYS have 0% Antigravity quota floor/burst
+  if (nextAccessPolicy === "restricted") {
+    await zeroMemberQuotaPoliciesForRestricted(
+      db,
+      params.familyId,
+      params.accountBlindId,
+      params.nowMs,
+    );
+  }
+
+  // Revoke active Web sessions/handoffs if paused, expired, or non-admin restricted
+  if (
+    nextStatus !== "active" ||
+    (nextAccessPolicy === "restricted" && nextRole !== "admin")
+  ) {
     await db
       .prepare(
         `DELETE FROM web_member_sessions WHERE family_id = ? AND account_blind_id = ?`,
@@ -1295,9 +1637,9 @@ export async function removeFamilyMember(
     return { ok: false, status: 404, errorCode: "member_not_found" };
   }
 
-  // Last-admin guard
-  if (memberRow.role === "admin" && memberRow.access_policy === "authorized") {
-    const otherAdmins = await countOtherActiveAuthorizedAdmins(
+  // Last-admin guard (v0.5.0: guards any active admin, even if restricted)
+  if (memberRow.role === "admin") {
+    const otherAdmins = await countOtherActiveAdmins(
       db,
       params.familyId,
       params.accountBlindId,
@@ -1550,7 +1892,7 @@ export async function transferFamilyOwner(
   const isActive =
     (target.status ?? "active") === "active" &&
     (target.expires_at_ms == null || target.expires_at_ms > params.nowMs);
-  if (target.access_policy !== "authorized" || !isActive) {
+  if (!isActive) {
     return { ok: false, status: 400, errorCode: "target_must_be_active_authorized" };
   }
 
@@ -1678,25 +2020,39 @@ export async function queryDashboardSummary(
           `SELECT family_id, privacy_mode, policy_revision, created_at_ms,
                   owner_account_blind_id, voting_quorum_mode, voting_ttl_minutes,
                   price_catalog_version, e2ee_ledger_blob, e2ee_covenant_blob,
-                  e2ee_family_name_blob
+                  e2ee_family_name_blob, expected_client_hashes_json
            FROM families
            WHERE family_id = ?`,
         )
         .bind(familyId)
         .first<FamilyRow>();
     } catch {
-      return await db
-        .prepare(
-          `SELECT family_id, privacy_mode, policy_revision, created_at_ms
-           FROM families
-           WHERE family_id = ?`,
-        )
-        .bind(familyId)
-        .first<FamilyRow>();
+      try {
+        return await db
+          .prepare(
+            `SELECT family_id, privacy_mode, policy_revision, created_at_ms,
+                    owner_account_blind_id, voting_quorum_mode, voting_ttl_minutes,
+                    price_catalog_version, e2ee_ledger_blob, e2ee_covenant_blob,
+                    e2ee_family_name_blob
+             FROM families
+             WHERE family_id = ?`,
+          )
+          .bind(familyId)
+          .first<FamilyRow>();
+      } catch {
+        return await db
+          .prepare(
+            `SELECT family_id, privacy_mode, policy_revision, created_at_ms
+             FROM families
+             WHERE family_id = ?`,
+          )
+          .bind(familyId)
+          .first<FamilyRow>();
+      }
     }
   };
 
-  const [family, todayRollupsRes, calibrationsRes, pendingGrantsRes] =
+  const [family, todayRollupsRes, calibrationsRes, pendingGrantsRes, recentViolations] =
     await Promise.all([
       fetchFamily(),
       db
@@ -1728,6 +2084,7 @@ export async function queryDashboardSummary(
         )
         .bind(familyId)
         .all<QuotaOverrideGrantRow>(),
+      listPolicyViolationAlerts(db, { familyId, limit: 30 }),
     ]);
 
   const todayRows = todayRollupsRes.results ?? [];
@@ -1788,8 +2145,14 @@ export async function queryDashboardSummary(
           hasE2eeLedger: Boolean(family.e2ee_ledger_blob),
           hasE2eeCovenant: Boolean(family.e2ee_covenant_blob),
           e2eeFamilyNameBlob: family.e2ee_family_name_blob ?? null,
+          expectedClientHashesCount: parseExpectedClientHashesJson(
+            family.expected_client_hashes_json,
+          ).length,
         }
       : null,
+    expectedClientHashes: parseExpectedClientHashesJson(
+      family?.expected_client_hashes_json,
+    ),
     todayKey,
     todayTotals: {
       stepsCount: todayTotalSteps,
@@ -1809,6 +2172,7 @@ export async function queryDashboardSummary(
       e2eeReasonBlob: g.e2ee_reason_blob,
       createdAtMs: g.created_at_ms,
     })),
+    recentViolations,
   };
 }
 
@@ -1986,84 +2350,92 @@ export async function queryDashboardMembers(
   };
 
   const fetchDevices = async () => {
+    type DevRow = {
+      device_id: string;
+      e2ee_device_label: string | null;
+      status: "active" | "revoked";
+      created_at_ms: number;
+      last_flushed_at_ms: number;
+      bound_account_blind_id?: string | null;
+      integrity_status?: IntegrityStatus;
+      client_version?: string | null;
+      last_manifest_hash?: string | null;
+      last_hook_seq?: number;
+      last_integrity_at_ms?: number | null;
+    };
     try {
       return await db
         .prepare(
           `SELECT device_id, e2ee_device_label, status, created_at_ms,
-                  last_flushed_at_ms, bound_account_blind_id
+                  last_flushed_at_ms, bound_account_blind_id,
+                  integrity_status, client_version, last_manifest_hash,
+                  last_hook_seq, last_integrity_at_ms
            FROM devices
            WHERE family_id = ?
            ORDER BY created_at_ms DESC`,
         )
         .bind(familyId)
-        .all<{
-          device_id: string;
-          e2ee_device_label: string | null;
-          status: "active" | "revoked";
-          created_at_ms: number;
-          last_flushed_at_ms: number;
-          bound_account_blind_id?: string | null;
-        }>();
+        .all<DevRow>();
     } catch {
-      return await db
-        .prepare(
-          `SELECT device_id, e2ee_device_label, status, created_at_ms, last_flushed_at_ms
-           FROM devices
-           WHERE family_id = ?
-           ORDER BY created_at_ms DESC`,
-        )
-        .bind(familyId)
-        .all<{
-          device_id: string;
-          e2ee_device_label: string | null;
-          status: "active" | "revoked";
-          created_at_ms: number;
-          last_flushed_at_ms: number;
-          bound_account_blind_id?: string | null;
-        }>();
+      try {
+        return await db
+          .prepare(
+            `SELECT device_id, e2ee_device_label, status, created_at_ms,
+                    last_flushed_at_ms, bound_account_blind_id
+             FROM devices
+             WHERE family_id = ?
+             ORDER BY created_at_ms DESC`,
+          )
+          .bind(familyId)
+          .all<DevRow>();
+      } catch {
+        return await db
+          .prepare(
+            `SELECT device_id, e2ee_device_label, status, created_at_ms, last_flushed_at_ms
+             FROM devices
+             WHERE family_id = ?
+             ORDER BY created_at_ms DESC`,
+          )
+          .bind(familyId)
+          .all<DevRow>();
+      }
     }
   };
 
   const fetchIdentities = async () => {
+    type IdentRow = {
+      account_blind_id: string;
+      has_pin: number;
+      plugin_installed: number;
+      last_device_id?: string | null;
+      last_seen_window_ms: number | null;
+      active_status: "installed_active" | "installed_idle" | "not_installed";
+      member_ecdh_public_jwk?: string | null;
+      updated_at_ms: number;
+    };
     try {
       return await db
         .prepare(
           `SELECT account_blind_id,
                   CASE WHEN pin_hash IS NOT NULL THEN 1 ELSE 0 END AS has_pin,
-                  plugin_installed, last_seen_window_ms, active_status,
+                  plugin_installed, last_device_id, last_seen_window_ms, active_status,
                   member_ecdh_public_jwk, updated_at_ms
            FROM family_member_identities
            WHERE family_id = ?`,
         )
         .bind(familyId)
-        .all<{
-          account_blind_id: string;
-          has_pin: number;
-          plugin_installed: number;
-          last_seen_window_ms: number | null;
-          active_status: "installed_active" | "installed_idle" | "not_installed";
-          member_ecdh_public_jwk?: string | null;
-          updated_at_ms: number;
-        }>();
+        .all<IdentRow>();
     } catch {
       return await db
         .prepare(
           `SELECT account_blind_id,
                   CASE WHEN pin_hash IS NOT NULL THEN 1 ELSE 0 END AS has_pin,
-                  plugin_installed, last_seen_window_ms, active_status, updated_at_ms
+                  plugin_installed, last_device_id, last_seen_window_ms, active_status, updated_at_ms
            FROM family_member_identities
            WHERE family_id = ?`,
         )
         .bind(familyId)
-        .all<{
-          account_blind_id: string;
-          has_pin: number;
-          plugin_installed: number;
-          last_seen_window_ms: number | null;
-          active_status: "installed_active" | "installed_idle" | "not_installed";
-          member_ecdh_public_jwk?: string | null;
-          updated_at_ms: number;
-        }>()
+        .all<IdentRow>()
         .catch(() => ({ results: [] }));
     }
   };
@@ -2152,25 +2524,26 @@ export async function queryDashboardMembers(
     {
       hasPin: boolean;
       pluginInstalled: boolean;
-      activeStatus: "installed_active" | "installed_idle" | "not_installed";
+      lastDeviceId: string | null;
+      lastSeenMs: number | null;
+      activeStatus: PluginInstallLiveStatus;
       memberEcdhPublicJwk: string | null;
     }
   >();
   for (const idRow of identitiesRes.results ?? []) {
     const installed = idRow.plugin_installed === 1;
-    let activeStatus: "installed_active" | "installed_idle" | "not_installed" =
-      "not_installed";
-    if (installed) {
-      // Fix B-27: use `last_seen_window_ms` (not `updated_at_ms`) so PIN edits don't falsely mark idle seats active!
-      const lastSeen = idRow.last_seen_window_ms ?? idRow.updated_at_ms;
-      activeStatus =
-        nowMs - lastSeen <= 24 * 60 * 60_000
-          ? "installed_active"
-          : "installed_idle";
-    }
+    // Fix B-27: use `last_seen_window_ms` (not `updated_at_ms`) so PIN edits don't falsely mark idle seats active!
+    const lastSeenMs = installed ? (idRow.last_seen_window_ms ?? null) : null;
+    const activeStatus = classifyMemberLiveActiveStatus({
+      pluginInstalled: installed,
+      lastSeenMs,
+      nowMs,
+    });
     identityByMember.set(idRow.account_blind_id, {
       hasPin: idRow.has_pin === 1,
       pluginInstalled: installed,
+      lastDeviceId: idRow.last_device_id ?? null,
+      lastSeenMs,
       activeStatus,
       memberEcdhPublicJwk: idRow.member_ecdh_public_jwk ?? null,
     });
@@ -2183,6 +2556,38 @@ export async function queryDashboardMembers(
     bindingsByDevice.set(b.device_id, s);
   }
 
+  const devices = (devicesRes.results ?? []).map((d) => {
+    const set = bindingsByDevice.get(d.device_id) ?? new Set<string>();
+    if (d.bound_account_blind_id) set.add(d.bound_account_blind_id);
+    return {
+      deviceId: d.device_id,
+      e2eeDeviceLabel: d.e2ee_device_label,
+      status: d.status,
+      boundAccountBlindId: d.bound_account_blind_id ?? null,
+      boundAccountBlindIds: Array.from(set),
+      integrityStatus: (d.integrity_status ?? "unknown") as IntegrityStatus,
+      clientVersion: d.client_version ?? null,
+      lastManifestHash: d.last_manifest_hash ?? null,
+      lastHookSeq: Number(d.last_hook_seq ?? 0),
+      lastIntegrityAtMs: d.last_integrity_at_ms ?? null,
+      createdAtMs: d.created_at_ms,
+      lastFlushedAtMs: d.last_flushed_at_ms,
+    };
+  });
+
+  const activeDevicesByAccount = new Map<
+    string,
+    Array<(typeof devices)[number]>
+  >();
+  for (const dev of devices) {
+    if (dev.status !== "active") continue;
+    for (const acctId of dev.boundAccountBlindIds) {
+      const list = activeDevicesByAccount.get(acctId) ?? [];
+      list.push(dev);
+      activeDevicesByAccount.set(acctId, list);
+    }
+  }
+
   const members = (accountsRes.results ?? []).map((a) => {
     const ident = identityByMember.get(a.account_blind_id);
     const effectiveStatus: MemberStatus =
@@ -2192,6 +2597,22 @@ export async function queryDashboardMembers(
             (a.expires_at_ms != null && a.expires_at_ms <= nowMs)
           ? "expired"
           : "active";
+    const boundDevs = activeDevicesByAccount.get(a.account_blind_id) ?? [];
+    if (
+      ident?.lastDeviceId &&
+      !boundDevs.some((d) => d.deviceId === ident.lastDeviceId)
+    ) {
+      const lastDev = devices.find(
+        (d) => d.deviceId === ident.lastDeviceId && d.status === "active",
+      );
+      if (lastDev) boundDevs.push(lastDev);
+    }
+    const integrityStatus = pickWorstIntegrityStatus(
+      boundDevs.map((d) => d.integrityStatus),
+    );
+    const latestVersionDev = [...boundDevs].sort(
+      (x, y) => (y.lastIntegrityAtMs ?? 0) - (x.lastIntegrityAtMs ?? 0),
+    )[0];
     return {
       accountBlindId: a.account_blind_id,
       role: a.role,
@@ -2202,7 +2623,10 @@ export async function queryDashboardMembers(
       hasWebLogin: a.has_web_login === 1,
       hasPin: ident?.hasPin ?? false,
       pluginInstalled: ident?.pluginInstalled ?? false,
-      activeStatus: ident?.activeStatus ?? "not_installed",
+      activeStatus: ident?.activeStatus ?? ("not_installed" as PluginInstallLiveStatus),
+      lastSeenMs: ident?.lastSeenMs ?? null,
+      integrityStatus,
+      clientVersion: latestVersionDev?.clientVersion ?? null,
       memberEcdhPublicJwk: ident?.memberEcdhPublicJwk ?? null,
       e2eeProfileBlob: a.e2ee_profile_blob,
       updatedAtMs: a.updated_at_ms,
@@ -2212,20 +2636,6 @@ export async function queryDashboardMembers(
         totalTokens: 0,
         costMicroUsd: 0,
       },
-    };
-  });
-
-  const devices = (devicesRes.results ?? []).map((d) => {
-    const set = bindingsByDevice.get(d.device_id) ?? new Set<string>();
-    if (d.bound_account_blind_id) set.add(d.bound_account_blind_id);
-    return {
-      deviceId: d.device_id,
-      e2eeDeviceLabel: d.e2ee_device_label,
-      status: d.status,
-      boundAccountBlindId: d.bound_account_blind_id ?? null,
-      boundAccountBlindIds: Array.from(set),
-      createdAtMs: d.created_at_ms,
-      lastFlushedAtMs: d.last_flushed_at_ms,
     };
   });
 

@@ -1,6 +1,8 @@
 import type {
   ActiveLease,
+  AgentRosterMemberTodayUsage,
   AiCreditsSnapshot,
+  AnalysisSeverity,
   ArchiveOldConversationsResult,
   BucketBurnRateSummary,
   ConversationsDiskUsageReport,
@@ -8,6 +10,7 @@ import type {
   FamilyCovenantPayload,
   GeminiFallbackHint,
   HealthDoctorReport,
+  IntegrityStatus,
   LocalConfig,
   LocalQuotaBucketState,
   LocalSessionTelemetrySnapshot,
@@ -15,8 +18,12 @@ import type {
   LocalizedErrorEntry,
   LsSchemaHealth,
   MemberBucketBudgetView,
+  MemberServicePermissions,
   OutboundAuditEntry,
   PendingGrantSummary,
+  PluginInstallLiveStatus,
+  PolicyViolationAlert,
+  PolicyViolationKind,
   QuietHoursConfig,
   QuotaStateSnapshot,
   ReconciliationBucketStatus,
@@ -30,18 +37,29 @@ import type {
   SwitchSafetyStatus,
   SwitchTargetMode,
   SyncPulseRequest,
+  UnmonitoredUsageAnalysis,
   WorkloadKind,
 } from "@agy-family-control/core";
 import type { UiLocale } from "./ui/i18n.ts";
 
 export type { UiLocale };
 
-export const APP_VERSION = "0.4.0";
+export const APP_VERSION = "0.5.0";
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
 
-export type PanelTabId = "quota" | "guardrails" | "chat" | "switch" | "privacy";
+/**
+ * 5 streamlined v0.5.0 UI tabs (`quota` | `family` | `switch` | `chat` | `privacy`),
+ * plus `"guardrails"` kept backward-compatible for legacy MCP tool callers (routed cleanly to `"chat"`).
+ */
+export type PanelTabId =
+  | "quota"
+  | "family"
+  | "switch"
+  | "chat"
+  | "privacy"
+  | "guardrails";
 export type UiThemeOverride = "auto" | "dark" | "light";
 
 /**
@@ -95,8 +113,6 @@ export interface LocalPolicyPatch {
   composerLocalStatsEnabled?: boolean;
   sidebarAccountSwitcherEnabled?: boolean;
   votePopupEnabled?: boolean;
-  switchTier3ExperimentalEnabled?: boolean;
-  reportingPaused?: boolean;
   quietHours?: QuietHoursConfig;
   privacyBlurEnabled?: boolean;
   cnyRate?: number;
@@ -227,9 +243,54 @@ export interface DecryptedChatMessageItem {
   sentAtMs: number;
 }
 
+// ============================================================================
+// v0.5.0 Real-Time Family Roster & Local Integrity View Models
+// ============================================================================
+
+export interface DecryptedRosterMember {
+  accountBlindId: string;
+  role: "admin" | "member";
+  accessPolicy: "authorized" | "restricted";
+  status: string;
+  nickname: string;
+  /** Strictly first-3-char masked email (`ale***@example.com`), decrypted locally from `e2eeProfileBlob`. */
+  emailMasked: string;
+  permissions: MemberServicePermissions;
+  tags: string[];
+  pluginInstalled: boolean;
+  activeStatus: PluginInstallLiveStatus;
+  lastSeenMs: number | null;
+  integrityStatus: IntegrityStatus;
+  clientVersion: string | null;
+  todayUsage: AgentRosterMemberTodayUsage;
+  liveWindowUsedPct: number | null;
+}
+
+export interface FamilyRosterViewResult {
+  serverTimeMs: number;
+  familyId: string | null;
+  policyRevision: number;
+  enrolled: boolean;
+  members: DecryptedRosterMember[];
+  reconciliation: ReconciliationBucketStatus[];
+  unmonitoredAnalysis: UnmonitoredUsageAnalysis | null;
+  recentViolations: PolicyViolationAlert[];
+}
+
+export interface LocalIntegrityView {
+  version: string;
+  status: IntegrityStatus;
+  localMatchesManifest: boolean;
+  manifestHash: string;
+  expectedBuildHash: string | null;
+  modifiedFiles: string[];
+  missingFiles: string[];
+  stateTamperDetected: boolean;
+  checkedAtMs: number;
+}
+
 /**
  * Strictly typed RuntimeAdapter contract aligned with `@agy-family-control/core` (`FamilyControlRuntime`).
- * Zero `as unknown as RuntimeAdapter` casts!
  */
 export interface RuntimeAdapter {
   getSnapshot(): Promise<QuotaStateSnapshot>;
@@ -260,7 +321,7 @@ export interface RuntimeAdapter {
   getSlotQueue(): Promise<{ slotQueue: SlotQueueItem[]; serverTimeMs: number }>;
   slotQueueAction(input: SlotQueueActionInput): Promise<SlotQueueActionResult>;
   getSwarmTreeRollups(limit?: number): SwarmTreeBillingSummary[];
-  setReportingPaused(paused: boolean): Promise<QuotaStateSnapshot>;
+  getFamilyRoster(): Promise<FamilyRosterViewResult>;
   listChatRoomsDecrypted(): Promise<ChatRoomsDecryptedResult>;
   createChatRoomEncrypted(input: {
     roomName: string;
@@ -278,6 +339,8 @@ export interface RuntimeAdapter {
     keyVersion?: number;
   }): Promise<{ ok: boolean; msgId: string }>;
   issueWebHandoffLink(): Promise<WebHandoffLinkResult>;
+  startIdentityWatcher?(): void;
+  stopIdentityWatcher?(): void;
   isRealtimeWsConnected?(): boolean;
   close?(): void;
 }
@@ -330,8 +393,6 @@ export interface UiPolicyStateView {
   composerLocalStatsEnabled: boolean;
   sidebarAccountSwitcherEnabled: boolean;
   votePopupEnabled: boolean;
-  switchTier3ExperimentalEnabled: boolean;
-  reportingPaused: boolean;
   quietHours: QuietHoursConfig;
   privacyBlurEnabled: boolean;
   cnyRate: number;
@@ -398,6 +459,9 @@ export interface UiAppViewState {
   activePeerLeases: ActiveLease[];
   slotQueue: SlotQueueItem[];
   reconciliation: ReconciliationBucketStatus[];
+  unmonitoredAnalysis: UnmonitoredUsageAnalysis | null;
+  recentViolations: PolicyViolationAlert[];
+  localIntegrity: LocalIntegrityView | null;
   pendingGrants: PendingGrantSummary[];
   swarmTreeRollups: SwarmTreeRollupView[];
   cacheSavings: UiCacheSavingsView | null;
@@ -428,7 +492,9 @@ export interface UiAppViewState {
 
 export type {
   ActiveLease,
+  AgentRosterMemberTodayUsage,
   AiCreditsSnapshot,
+  AnalysisSeverity,
   ArchiveOldConversationsResult,
   BucketBurnRateSummary,
   ConversationsDiskUsageReport,
@@ -436,6 +502,7 @@ export type {
   FamilyCovenantPayload,
   GeminiFallbackHint,
   HealthDoctorReport,
+  IntegrityStatus,
   LocalConfig,
   LocalQuotaBucketState,
   LocalSessionTelemetrySnapshot,
@@ -443,8 +510,12 @@ export type {
   LocalizedErrorEntry,
   LsSchemaHealth,
   MemberBucketBudgetView,
+  MemberServicePermissions,
   OutboundAuditEntry,
   PendingGrantSummary,
+  PluginInstallLiveStatus,
+  PolicyViolationAlert,
+  PolicyViolationKind,
   QuietHoursConfig,
   QuotaStateSnapshot,
   ReconciliationBucketStatus,
@@ -458,5 +529,6 @@ export type {
   SwitchSafetyStatus,
   SwitchTargetMode,
   SyncPulseRequest,
+  UnmonitoredUsageAnalysis,
   WorkloadKind,
 };

@@ -221,19 +221,22 @@ async function resolveStableFamilyAdmin(
   db: D1Database,
   familyId?: string,
   nowMs?: number,
-): Promise<{ account_blind_id: string; family_id: string } | null> {
-  // 1. Try explicit owner_account_blind_id (0003 migration)
+): Promise<{
+  account_blind_id: string;
+  family_id: string;
+  access_policy: "authorized" | "restricted";
+} | null> {
+  // 1. Try explicit owner_account_blind_id (0003+ migration; v0.5.0 decouples role='admin' from access_policy)
   try {
     const ownerQuery = familyId
       ? db
           .prepare(
-            `SELECT a.account_blind_id, a.family_id
+            `SELECT a.account_blind_id, a.family_id, a.access_policy
              FROM families f
              JOIN family_accounts a
                ON a.family_id = f.family_id AND a.account_blind_id = f.owner_account_blind_id
              WHERE f.family_id = ?
                AND a.role = 'admin'
-               AND a.access_policy = 'authorized'
                AND a.status = 'active'
                AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?)
              LIMIT 1`,
@@ -241,12 +244,11 @@ async function resolveStableFamilyAdmin(
           .bind(familyId, nowMs ?? Date.now())
       : db
           .prepare(
-            `SELECT a.account_blind_id, a.family_id
+            `SELECT a.account_blind_id, a.family_id, a.access_policy
              FROM families f
              JOIN family_accounts a
                ON a.family_id = f.family_id AND a.account_blind_id = f.owner_account_blind_id
              WHERE a.role = 'admin'
-               AND a.access_policy = 'authorized'
                AND a.status = 'active'
                AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?)
              LIMIT 1`,
@@ -255,22 +257,22 @@ async function resolveStableFamilyAdmin(
     const ownerRow = await ownerQuery.first<{
       account_blind_id: string;
       family_id: string;
+      access_policy: "authorized" | "restricted";
     }>();
     if (ownerRow) return ownerRow;
   } catch {
     // Pre-0003 schema: fall through to deterministic admin lookup
   }
 
-  // 2. Deterministic active authorized admin lookup (with 0003 status check)
+  // 2. Deterministic active admin lookup (with 0003 status check; allowed even when restricted!)
   try {
     const q = familyId
       ? db
           .prepare(
-            `SELECT account_blind_id, family_id
+            `SELECT account_blind_id, family_id, access_policy
              FROM family_accounts
              WHERE family_id = ?
                AND role = 'admin'
-               AND access_policy = 'authorized'
                AND status = 'active'
                AND (expires_at_ms IS NULL OR expires_at_ms > ?)
              ORDER BY account_blind_id ASC
@@ -279,17 +281,20 @@ async function resolveStableFamilyAdmin(
           .bind(familyId, nowMs ?? Date.now())
       : db
           .prepare(
-            `SELECT account_blind_id, family_id
+            `SELECT account_blind_id, family_id, access_policy
              FROM family_accounts
              WHERE role = 'admin'
-               AND access_policy = 'authorized'
                AND status = 'active'
                AND (expires_at_ms IS NULL OR expires_at_ms > ?)
              ORDER BY account_blind_id ASC
              LIMIT 1`,
           )
           .bind(nowMs ?? Date.now());
-    const row = await q.first<{ account_blind_id: string; family_id: string }>();
+    const row = await q.first<{
+      account_blind_id: string;
+      family_id: string;
+      access_policy: "authorized" | "restricted";
+    }>();
     if (row) return row;
   } catch {
     // Pre-0003 schema fallback without status/expires_at_ms columns
@@ -298,23 +303,24 @@ async function resolveStableFamilyAdmin(
   const fallbackQuery = familyId
     ? db
         .prepare(
-          `SELECT account_blind_id, family_id
+          `SELECT account_blind_id, family_id, access_policy
            FROM family_accounts
-           WHERE family_id = ? AND role = 'admin' AND access_policy = 'authorized'
+           WHERE family_id = ? AND role = 'admin'
            ORDER BY account_blind_id ASC
            LIMIT 1`,
         )
         .bind(familyId)
     : db.prepare(
-        `SELECT account_blind_id, family_id
+        `SELECT account_blind_id, family_id, access_policy
          FROM family_accounts
-         WHERE role = 'admin' AND access_policy = 'authorized'
+         WHERE role = 'admin'
          ORDER BY account_blind_id ASC
          LIMIT 1`,
       );
   return await fallbackQuery.first<{
     account_blind_id: string;
     family_id: string;
+    access_policy: "authorized" | "restricted";
   }>();
 }
 
@@ -569,10 +575,14 @@ export async function authenticateDashboardAccessRequest(
       const isActive =
         (accountRow.status ?? "active") === "active" &&
         (accountRow.expires_at_ms == null || accountRow.expires_at_ms > nowMs);
+      // v0.5.0 Fair Admin Decoupling: an active admin with `access_policy = 'restricted'`
+      // retains full Web Dashboard administrative login while having 0% Antigravity access.
+      const allowedDashboardLogin =
+        accountRow.role === "admin" || accountRow.access_policy === "authorized";
       if (
         !storedHashBytes ||
         !timingSafeEqualBytes(loginHashBytes, storedHashBytes) ||
-        accountRow.access_policy !== "authorized" ||
+        !allowedDashboardLogin ||
         !isActive
       ) {
         return {
@@ -652,21 +662,43 @@ export async function authenticateDashboardAccessRequest(
     const tokenSha = await sha256Hex(configuredAdminToken);
     const loginHashHex = await hmacSha256Hex(pepper, `admin-token:${tokenSha}`);
 
-    const directRow = await env.DB.prepare(
-      `SELECT account_blind_id, family_id, role, access_policy
-       FROM family_accounts
-       WHERE access_login_hash = ?
-       LIMIT 1`,
-    )
-      .bind(loginHashHex)
-      .first<{
-        account_blind_id: string;
-        family_id: string;
-        role: "admin" | "member";
-        access_policy: "authorized" | "restricted";
-      }>();
+    let directRow: {
+      account_blind_id: string;
+      family_id: string;
+      role: "admin" | "member";
+      access_policy: "authorized" | "restricted";
+      status?: "active" | "paused" | "expired";
+      expires_at_ms?: number | null;
+    } | null = null;
+    try {
+      directRow = await env.DB.prepare(
+        `SELECT account_blind_id, family_id, role, access_policy, status, expires_at_ms
+         FROM family_accounts
+         WHERE access_login_hash = ?
+         LIMIT 1`,
+      )
+        .bind(loginHashHex)
+        .first();
+    } catch {
+      directRow = await env.DB.prepare(
+        `SELECT account_blind_id, family_id, role, access_policy
+         FROM family_accounts
+         WHERE access_login_hash = ?
+         LIMIT 1`,
+      )
+        .bind(loginHashHex)
+        .first();
+    }
 
-    if (directRow && directRow.access_policy === "authorized") {
+    const directIsActive =
+      Boolean(directRow) &&
+      (directRow!.status ?? "active") === "active" &&
+      (directRow!.expires_at_ms == null || directRow!.expires_at_ms > nowMs);
+    if (
+      directRow &&
+      directIsActive &&
+      (directRow.role === "admin" || directRow.access_policy === "authorized")
+    ) {
       return {
         ok: true,
         authMode: "admin_token",
@@ -675,14 +707,14 @@ export async function authenticateDashboardAccessRequest(
           familyId: directRow.family_id,
           accountBlindId: directRow.account_blind_id,
           role: "admin",
-          accessPolicy: "authorized",
+          accessPolicy: directRow.access_policy,
           authScope: "admin_token",
           loginHashHex,
         },
       };
     }
 
-    // Break-glass compatibility using stable owner/admin lookup (B-16)
+    // Break-glass compatibility using stable owner/admin lookup (B-16, v0.5.0 restricted-admin aware)
     const existingAdmin = await resolveStableFamilyAdmin(
       env.DB,
       undefined,
@@ -698,7 +730,7 @@ export async function authenticateDashboardAccessRequest(
           familyId: existingAdmin.family_id,
           accountBlindId: existingAdmin.account_blind_id,
           role: "admin",
-          accessPolicy: "authorized",
+          accessPolicy: existingAdmin.access_policy,
           authScope: "admin_token",
           loginHashHex,
         },
@@ -787,7 +819,7 @@ export async function authenticateDashboardAccessRequest(
         familyId: keyRow.family_id,
         accountBlindId: adminRow?.account_blind_id ?? "",
         role: "admin",
-        accessPolicy: "authorized",
+        accessPolicy: adminRow?.access_policy ?? "authorized",
         authScope: "owner_key",
         loginHashHex: ownerHashHex,
       },

@@ -103,13 +103,31 @@ function stageValidPluginFixture(baseDir) {
     'utf8'
   );
 
-  // Stage minimal valid built dist/ runtime artifacts for installer & strict CLI checks
+  // Stage minimal valid built dist/ runtime artifacts + integrity manifest for installer & strict CLI checks
   mkdirSync(join(baseDir, 'dist', 'hooks'), { recursive: true });
   mkdirSync(join(baseDir, 'dist', 'mcp-app'), { recursive: true });
   writeFileSync(join(baseDir, 'dist', 'hooks', 'hook-runner.mjs'), 'process.stdout.write("{}\\n");\n', 'utf8');
   writeFileSync(join(baseDir, 'dist', 'hooks', 'sync-detached.mjs'), 'process.exit(0);\n', 'utf8');
   writeFileSync(join(baseDir, 'dist', 'mcp-app', 'server.mjs'), 'export const serverReady = true;\n', 'utf8');
   writeFileSync(join(baseDir, 'dist', 'mcp-app', 'app.html'), '<!doctype html><html><body>MCP App</body></html>\n', 'utf8');
+  writeFileSync(
+    join(baseDir, 'integrity-manifest.json'),
+    JSON.stringify(
+      {
+        version: '0.5.0',
+        generatedAtMs: 1765324800000,
+        files: {
+          'plugin.json': 'a'.repeat(64),
+          'hooks.json': 'b'.repeat(64),
+          'mcp_config.json': 'c'.repeat(64),
+        },
+        clientBuildHash: 'd'.repeat(64),
+      },
+      null,
+      2
+    ) + '\n',
+    'utf8'
+  );
 
   // Stage clean wrangler.jsonc.example
   mkdirSync(join(baseDir, 'packages', 'cf-hub'), { recursive: true });
@@ -143,12 +161,12 @@ test('PowerShell AST parser validates all .ps1 scripts with 0 syntax errors', ()
   }
 });
 
-test('version consistency across root package.json, plugin.json, and workspace packages (0.4.0)', () => {
+test('version consistency across root package.json, plugin.json, and workspace packages (0.5.0)', () => {
   const rootPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.4.0', 'Root package.json must be version 0.4.0');
-  assert.equal(pluginManifest.version, '0.4.0', 'plugin.json must be version 0.4.0');
+  assert.equal(rootPkg.version, '0.5.0', 'Root package.json must be version 0.5.0');
+  assert.equal(pluginManifest.version, '0.5.0', 'plugin.json must be version 0.5.0');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
 
   const packagesDir = join(REPO_ROOT, 'packages');
@@ -353,6 +371,35 @@ test('verify-backup.mjs validates full 0001+0002+0003 D1 SQL dump in :memory: SQ
   );
   assert.equal(backupDry.status, 0, `backup-d1.ps1 -DryRun failed: ${backupDry.stderr || backupDry.stdout}`);
   assert.ok(backupDry.stdout.includes('wrangler d1 export'));
+
+  // v0.5.0 additive migration 0004 applies cleanly on top of 0001+0002+0003
+  const m4 = readFileSync(join(migrationsDir, '0004_v5_roster_integrity_fairness.sql'), 'utf8');
+  const v5DumpSql = `${m1}\n\n${m2}\n\n${m3}\n\n${m4}\n`;
+  const v5SqlPath = join(backupDir, 'agy-d1-v5-test.sql');
+  const v5Sha = createHash('sha256').update(Buffer.from(v5DumpSql, 'utf8')).digest('hex');
+  writeFileSync(v5SqlPath, v5DumpSql, 'utf8');
+  writeFileSync(`${v5SqlPath}.sha256`, `${v5Sha}  agy-d1-v5-test.sql\n`, 'utf8');
+  const v5Report = verifyBackupSql({ sqlPath: v5SqlPath, writeReport: false });
+  assert.equal(v5Report.ok, true);
+  assert.equal(v5Report.integrity, 'ok');
+  assert.equal(v5Report.foreignKeys, 'ok');
+  assert.equal(Object.prototype.hasOwnProperty.call(v5Report.counts, 'policy_violation_alerts'), true);
+});
+
+test('root integrity-manifest.json is present (v0.5.0) and matches actual SHA-256 of all tracked runtime files', () => {
+  const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
+  assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.version, '0.5.0');
+  assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
+  const entries = Object.entries(manifest.files || {});
+  assert.ok(entries.length >= 8, `Expected >= 8 tracked integrity files, got ${entries.length}`);
+  for (const [relPath, expectedHash] of entries) {
+    const absPath = join(REPO_ROOT, relPath);
+    assert.equal(existsSync(absPath), true, `Tracked integrity file missing: ${relPath}`);
+    const actualHash = createHash('sha256').update(readFileSync(absPath)).digest('hex');
+    assert.equal(actualHash, expectedHash, `SHA-256 mismatch for ${relPath}`);
+  }
 });
 
 test('setup-cloudflare.ps1 supports lightweight and enterprise modes, whoami preflight, 0001..0003 migrations, RL_DASHBOARD, and deploy-before-secrets ordering', () => {
@@ -655,6 +702,7 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
     'plugin.json',
     'hooks.json',
     'mcp_config.json',
+    'integrity-manifest.json',
     'uninstall.ps1',
     join('assets', 'logo.svg'),
     join('rules', 'AGENTS.md'),
@@ -805,6 +853,7 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
     `install-from-release.ps1 failed:\n${goodReleaseRes.stdout}\n${goodReleaseRes.stderr}`
   );
   assert.equal(existsSync(join(releaseTargetDir, 'plugin.json')), true);
+  assert.equal(existsSync(join(releaseTargetDir, 'integrity-manifest.json')), true);
   assert.equal(existsSync(join(releaseTargetDir, 'uninstall.ps1')), true);
   assert.equal(existsSync(join(releaseTargetDir, 'rules', 'AGENTS.md')), true);
   assert.equal(existsSync(join(releaseTargetDir, 'assets', 'preview-web-dark.png')), false);

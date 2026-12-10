@@ -1,20 +1,27 @@
 import {
   dispatchZeroPiiWebhooks,
+  getFamilyExpectedClientHashes,
   getFamilyV2Keys,
   getPriceCatalogForFamily,
   listGrantsWithVotes,
+  listPolicyViolationAlerts,
   markMemberPluginInstalled,
+  pickWorstIntegrityStatus,
   pruneExpiredD1Records,
+  recordPolicyViolationAlert,
+  updateDeviceIntegrityTelemetry,
   upsertOwnerSealedModelBlobs,
   upsertPoolCalibration,
   utcDayKeyFromMs,
 } from "./d1-storage.ts";
 import {
+  type AnalysisSeverity,
   D1_PRUNE_INTERVAL_MS,
   DEVICE_FLUSH_TOUCH_INTERVAL_MS,
   DO_FLUSH_INTERVAL_MS,
   type Env,
   INGESTED_RETENTION_MS,
+  type IntegrityStatus,
   LEASE_MAX_TTL_MS,
   MAX_FUTURE_RESET_MS,
   type MemberStatus,
@@ -22,6 +29,7 @@ import {
   NONCE_TTL_MS,
   type PeerActiveLeaseView,
   type PendingGrantSummary,
+  type PolicyViolationAlert,
   type PriceCatalogWireItem,
   RECONCILIATION_ALERT_COOLDOWN_MS,
   RECONCILIATION_GRACE_MS,
@@ -31,7 +39,10 @@ import {
   type SlotQueueItemView,
   type SyncPulseRequest,
   type SyncPulseResponse,
+  type UnmonitoredUsageAnalysis,
+  type ViolationKind,
   type ZeroPiiWebhookEvent,
+  bytesToBase64Url,
   getNowMs,
   isNewQuotaWindow,
   isSameQuotaWindow,
@@ -73,6 +84,23 @@ interface CachedFamilyPolicySnapshot {
   pendingGrantVotes: Map<string, Map<string, "approve" | "reject">>; // grantId -> (voterBlindId -> vote)
   poolFullMicroUsd: Map<string, number>; // key: "<bucketId>"
   adminPublicKeySpkiB64: string | null;
+  expectedClientHashes: string[];
+  installedAccountsFromD1: Set<string>;
+  recentViolations: PolicyViolationAlert[];
+}
+
+const ANALYSIS_SEVERITY_RANK: Record<AnalysisSeverity, number> = {
+  ok: 0,
+  info_pending_install: 1,
+  warn_unattributed: 2,
+  critical_unattributed: 3,
+  critical_violation: 4,
+};
+
+function generateAttestNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
 }
 
 const DEFAULT_allocatedPpm = 250_000;
@@ -401,6 +429,25 @@ export class FamilyHubDO implements DurableObject {
       )
     `);
 
+    // 12. Device Anti-Tamper Integrity & Attestation State (v0.5.0)
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS device_integrity_state (
+        device_id              TEXT PRIMARY KEY,
+        account_blind_id       TEXT NOT NULL,
+        integrity_status       TEXT NOT NULL DEFAULT 'unknown',
+        client_version         TEXT,
+        last_manifest_hash     TEXT,
+        last_hooks_config_hash TEXT,
+        last_hook_seq          INTEGER NOT NULL DEFAULT 0,
+        last_hook_at_ms        INTEGER,
+        state_tamper_count     INTEGER NOT NULL DEFAULT 0,
+        expected_attest_nonce  TEXT,
+        last_attest_issued_ms  INTEGER NOT NULL DEFAULT 0,
+        stagnant_drop_streak   INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms          INTEGER NOT NULL
+      )
+    `);
+
     this.schemaReady = true;
   }
 
@@ -517,6 +564,9 @@ export class FamilyHubDO implements DurableObject {
       pendingGrantsList,
       grantVotesRes,
       catalogRes,
+      expectedClientHashes,
+      installedD1Res,
+      recentViolations,
     ] = await Promise.all([
       this.env.DB.prepare(
         `SELECT family_id, policy_revision FROM families WHERE family_id = ?`,
@@ -582,6 +632,15 @@ export class FamilyHubDO implements DurableObject {
         entries: [],
         wireCatalog: [] as PriceCatalogWireItem[],
       })),
+      getFamilyExpectedClientHashes(this.env.DB, familyId),
+      this.env.DB.prepare(
+        `SELECT account_blind_id FROM family_member_identities
+         WHERE family_id = ? AND plugin_installed = 1`,
+      )
+        .bind(familyId)
+        .all<{ account_blind_id: string }>()
+        .catch(() => ({ results: [] })),
+      listPolicyViolationAlerts(this.env.DB, { familyId, limit: 30 }),
     ]);
 
     const members = new Map<string, CachedMemberMeta>();
@@ -641,6 +700,10 @@ export class FamilyHubDO implements DurableObject {
       }
     }
 
+    const installedAccountsFromD1 = new Set<string>(
+      (installedD1Res.results ?? []).map((r) => r.account_blind_id),
+    );
+
     const snapshot: CachedFamilyPolicySnapshot = {
       familyId,
       policyRevision: familyRow?.policy_revision ?? 1,
@@ -653,6 +716,9 @@ export class FamilyHubDO implements DurableObject {
       pendingGrantVotes,
       poolFullMicroUsd,
       adminPublicKeySpkiB64: v2KeysRow?.admin_public_key_spki_b64 ?? null,
+      expectedClientHashes,
+      installedAccountsFromD1,
+      recentViolations,
     };
     this.cachedPolicy = snapshot;
     return snapshot;
@@ -896,8 +962,10 @@ export class FamilyHubDO implements DurableObject {
     updateGhostTracker = false,
   ): {
     statuses: ReconciliationBucketStatus[];
+    unmonitoredAnalysis: UnmonitoredUsageAnalysis;
     shouldBroadcastAlert: boolean;
     webhookEvents: ZeroPiiWebhookEvent[];
+    maxOfficialDropThisPulsePpm: number;
   } {
     const sql = this.ctx.storage.sql;
     const allLiveRows = sql
@@ -916,22 +984,95 @@ export class FamilyHubDO implements DurableObject {
       )
       .toArray();
 
-    const monitoredRows = sql
-      .exec<{ account_blind_id: string }>(
-        `SELECT DISTINCT account_blind_id FROM member_device_activity_live
-         UNION
-         SELECT DISTINCT account_blind_id FROM member_activity_live`,
+    const activityRows = sql
+      .exec<{ account_blind_id: string; last_pulse_at_ms: number }>(
+        `SELECT account_blind_id, MAX(last_pulse_at_ms) AS last_pulse_at_ms
+         FROM (
+           SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
+           UNION ALL
+           SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
+         )
+         GROUP BY account_blind_id`,
       )
       .toArray();
-    const monitoredSet = new Set(monitoredRows.map((r) => r.account_blind_id));
-    let unmonitoredCount = 0;
+    const lastPulseByMember = new Map<string, number>();
+    const monitoredSet = new Set<string>();
+    for (const r of activityRows) {
+      monitoredSet.add(r.account_blind_id);
+      lastPulseByMember.set(r.account_blind_id, r.last_pulse_at_ms);
+    }
     if (policySnap) {
-      for (const m of policySnap.members.values()) {
-        if (m.status === "active" && !monitoredSet.has(m.accountBlindId)) {
-          unmonitoredCount += 1;
+      for (const id of policySnap.installedAccountsFromD1) {
+        monitoredSet.add(id);
+      }
+    }
+
+    const onlineWsSet = new Set<string>();
+    for (const ws of this.ctx.getWebSockets()) {
+      for (const tag of this.ctx.getTags(ws)) {
+        if (tag.startsWith("acct:")) {
+          const acctId = tag.slice(5);
+          if (acctId) onlineWsSet.add(acctId);
         }
       }
     }
+
+    const integrityRows = sql
+      .exec<{ account_blind_id: string; integrity_status: IntegrityStatus }>(
+        `SELECT account_blind_id, integrity_status FROM device_integrity_state`,
+      )
+      .toArray();
+    const integrityListByMember = new Map<string, IntegrityStatus[]>();
+    for (const r of integrityRows) {
+      const list = integrityListByMember.get(r.account_blind_id) ?? [];
+      list.push(r.integrity_status);
+      integrityListByMember.set(r.account_blind_id, list);
+    }
+
+    const authorizedNotInstalledBlindIds: string[] = [];
+    const authorizedOfflineOrSuspectBlindIds: string[] = [];
+    const restrictedViolationSet = new Set<string>();
+
+    if (policySnap) {
+      const recentCutoff = nowMs - 24 * 60 * 60_000;
+      for (const v of policySnap.recentViolations) {
+        if (
+          v.occurredAtMs >= recentCutoff &&
+          (v.violationKind === "restricted_usage_attempt" ||
+            v.violationKind === "restricted_usage_recorded")
+        ) {
+          restrictedViolationSet.add(v.accountBlindId);
+        }
+      }
+
+      for (const m of policySnap.members.values()) {
+        if (m.status !== "active" || m.accessPolicy !== "authorized") {
+          continue;
+        }
+        if (!monitoredSet.has(m.accountBlindId)) {
+          authorizedNotInstalledBlindIds.push(m.accountBlindId);
+        } else {
+          const worstIntegrity = pickWorstIntegrityStatus(
+            integrityListByMember.get(m.accountBlindId) ?? [],
+          );
+          const isSuspectIntegrity =
+            worstIntegrity === "mismatch" ||
+            worstIntegrity === "hook_suspect" ||
+            worstIntegrity === "state_tampered";
+          const lastPulse = lastPulseByMember.get(m.accountBlindId) ?? 0;
+          const isOffline =
+            !onlineWsSet.has(m.accountBlindId) &&
+            (lastPulse === 0 || nowMs - lastPulse > 30 * 60_000);
+          if (isSuspectIntegrity || isOffline) {
+            authorizedOfflineOrSuspectBlindIds.push(m.accountBlindId);
+          }
+        }
+      }
+    }
+    authorizedNotInstalledBlindIds.sort();
+    authorizedOfflineOrSuspectBlindIds.sort();
+    const restrictedViolationBlindIds = Array.from(restrictedViolationSet).sort();
+    const unmonitoredCount = authorizedNotInstalledBlindIds.length;
 
     const byBucket = new Map<
       string,
@@ -954,6 +1095,7 @@ export class FamilyHubDO implements DurableObject {
     const results: ReconciliationBucketStatus[] = [];
     let shouldBroadcastAlert = false;
     const webhookEvents: ZeroPiiWebhookEvent[] = [];
+    let maxOfficialDropThisPulsePpm = 0;
 
     for (const [bucketId, rows] of Array.from(byBucket.entries()).sort((a, b) =>
       a[0].localeCompare(b[0]),
@@ -1073,6 +1215,9 @@ export class FamilyHubDO implements DurableObject {
             0,
             prevState.last_official_rem_ppm - latestOfficialRemPpm,
           );
+          if (officialDropPpm > maxOfficialDropThisPulsePpm) {
+            maxOfficialDropThisPulsePpm = officialDropPpm;
+          }
           const reportedGrowthPpm = Math.max(
             0,
             reportedTotalPpm - prevState.last_reported_total_ppm,
@@ -1245,6 +1390,27 @@ export class FamilyHubDO implements DurableObject {
         );
       }
 
+      let analysisSeverity: AnalysisSeverity = "ok";
+      if (restrictedViolationBlindIds.length > 0) {
+        analysisSeverity = "critical_violation";
+      } else if (
+        status === "alert_ghost_drop" ||
+        (status === "alert_unattributed" &&
+          (authorizedNotInstalledBlindIds.length > 0 ||
+            authorizedOfflineOrSuspectBlindIds.length > 0))
+      ) {
+        analysisSeverity = "critical_unattributed";
+      } else if (
+        status === "alert_unattributed" ||
+        (status === "minor_drift" &&
+          (authorizedNotInstalledBlindIds.length > 0 ||
+            authorizedOfflineOrSuspectBlindIds.length > 0))
+      ) {
+        analysisSeverity = "warn_unattributed";
+      } else if (authorizedNotInstalledBlindIds.length > 0) {
+        analysisSeverity = "info_pending_install";
+      }
+
       results.push({
         bucketId,
         officialUsedPct,
@@ -1252,11 +1418,60 @@ export class FamilyHubDO implements DurableObject {
         unattributedGapPct,
         ghostDropPct,
         status,
-        suspectCount: unmonitoredCount,
+        suspectCount:
+          authorizedNotInstalledBlindIds.length +
+          authorizedOfflineOrSuspectBlindIds.length,
+        authorizedNotInstalledBlindIds,
+        authorizedOfflineOrSuspectBlindIds,
+        restrictedViolationBlindIds,
+        analysisSeverity,
       });
     }
 
-    return { statuses: results, shouldBroadcastAlert, webhookEvents };
+    let worstBucket: ReconciliationBucketStatus | null = null;
+    for (const r of results) {
+      if (!worstBucket) {
+        worstBucket = r;
+        continue;
+      }
+      const rankR = ANALYSIS_SEVERITY_RANK[r.analysisSeverity ?? "ok"];
+      const rankW = ANALYSIS_SEVERITY_RANK[worstBucket.analysisSeverity ?? "ok"];
+      if (
+        rankR > rankW ||
+        (rankR === rankW &&
+          r.ghostDropPct + r.unattributedGapPct >
+            worstBucket.ghostDropPct + worstBucket.unattributedGapPct)
+      ) {
+        worstBucket = r;
+      }
+    }
+
+    const fallbackSeverity: AnalysisSeverity =
+      restrictedViolationBlindIds.length > 0
+        ? "critical_violation"
+        : authorizedNotInstalledBlindIds.length > 0
+          ? "info_pending_install"
+          : "ok";
+
+    const unmonitoredAnalysis: UnmonitoredUsageAnalysis = {
+      analysisSeverity: worstBucket?.analysisSeverity ?? fallbackSeverity,
+      authorizedNotInstalledBlindIds,
+      authorizedOfflineOrSuspectBlindIds,
+      restrictedViolationBlindIds,
+      worstBucketId: worstBucket?.bucketId ?? null,
+      officialUsedPct: worstBucket?.officialUsedPct ?? 0,
+      reportedTotalUsedPct: worstBucket?.reportedTotalUsedPct ?? 0,
+      unattributedGapPct: worstBucket?.unattributedGapPct ?? 0,
+      ghostDropPct: worstBucket?.ghostDropPct ?? 0,
+    };
+
+    return {
+      statuses: results,
+      unmonitoredAnalysis,
+      shouldBroadcastAlert,
+      webhookEvents,
+      maxOfficialDropThisPulsePpm,
+    };
   }
 
   /**
@@ -1892,11 +2107,25 @@ export class FamilyHubDO implements DurableObject {
     const sql = this.ctx.storage.sql;
     let leaseChanged = false;
     let leaseHijackDetected = false;
+    let memberFirstOnline = false;
     const ack = { inserted: 0, updated: 0, unchanged: 0 };
     const droppedRestricted: string[] = [];
+    const restrictedUsageObserved = new Map<
+      string,
+      { accountBlindId: string; actorRole: "admin" | "member"; bucketId: string }
+    >();
 
     this.ctx.storage.transactionSync(() => {
-      // 0. Record active plugin heartbeat for this family seat + device (`B-27`)
+      // 0. Record active plugin heartbeat for this family seat + device (`B-27` + v0.5.0 first-online detect)
+      const prevActivity = sql
+        .exec<{ last_pulse_at_ms: number }>(
+          `SELECT last_pulse_at_ms FROM member_activity_live WHERE account_blind_id = ?`,
+          pulse.activeAccountBlindId,
+        )
+        .toArray()[0];
+      if (!prevActivity) {
+        memberFirstOnline = true;
+      }
       sql.exec(
         `INSERT INTO member_activity_live (account_blind_id, device_id, last_pulse_at_ms)
          VALUES (?, ?, ?)
@@ -2109,6 +2338,18 @@ export class FamilyHubDO implements DurableObject {
         if (!evMember || evMember.accessPolicy !== "authorized") {
           // B-14a: return droppedRestricted IDs so restricted clients drain their queue cleanly
           droppedRestricted.push(ev.eventId);
+          // v0.5.0 Fair Enforcement: record public violation alert when ANY restricted seat
+          // (including a restricted admin!) generates Antigravity usage events!
+          if (evMember && evMember.accessPolicy === "restricted") {
+            const key = `${ev.accountBlindId}|${ev.bucketId}`;
+            if (!restrictedUsageObserved.has(key)) {
+              restrictedUsageObserved.set(key, {
+                accountBlindId: ev.accountBlindId,
+                actorRole: evMember.role,
+                bucketId: ev.bucketId,
+              });
+            }
+          }
           continue;
         }
 
@@ -2411,6 +2652,38 @@ export class FamilyHubDO implements DurableObject {
       this.broadcastLeaseUpdated(nowMs);
     }
 
+    // v0.5.0 Fair Policy Violations for restricted members AND restricted admins recording usage
+    for (const obs of restrictedUsageObserved.values()) {
+      const alert = await recordPolicyViolationAlert(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: obs.accountBlindId,
+        actorRole: obs.actorRole,
+        violationKind: "restricted_usage_recorded",
+        bucketId: obs.bucketId,
+        detailCode: "restricted_events_received",
+        occurredAtMs: nowMs,
+      });
+      policySnap.recentViolations = [alert, ...policySnap.recentViolations].slice(0, 30);
+      this.broadcastGenericFrame(
+        {
+          type: "VIOLATION_ALERT",
+          serverTimeMs: nowMs,
+          alert,
+        },
+        { kind: "all" },
+      );
+      this.triggerWebhookAsync({
+        eventType: "policy_violation",
+        severity: "critical",
+        familyId: envelope.familyId,
+        bucketId: obs.bucketId,
+        violationKind: "restricted_usage_recorded",
+        actorRole: obs.actorRole,
+        detailCode: "restricted_events_received",
+        occurredAtMs: nowMs,
+      });
+    }
+
     // Track unexpected paid Prompt Credits drop -> trigger zero-PII webhook (`B-22`, `B-36`)
     if (
       pulse.promptCredits &&
@@ -2460,8 +2733,11 @@ export class FamilyHubDO implements DurableObject {
     const lastMemberTouchKey = `mem_touch:${pulse.activeAccountBlindId}`;
     const lastMemberTouch =
       (await this.ctx.storage.get<number>(lastMemberTouchKey)) ?? 0;
+    const isFirstInstallSeen =
+      !policySnap.installedAccountsFromD1.has(pulse.activeAccountBlindId);
     if (
       lastMemberTouch === 0 ||
+      isFirstInstallSeen ||
       nowMs - lastMemberTouch >= DEVICE_FLUSH_TOUCH_INTERVAL_MS
     ) {
       await markMemberPluginInstalled(this.env.DB, {
@@ -2470,7 +2746,21 @@ export class FamilyHubDO implements DurableObject {
         deviceId: envelope.deviceId,
         nowMs,
       });
+      policySnap.installedAccountsFromD1.add(pulse.activeAccountBlindId);
       await this.ctx.storage.put(lastMemberTouchKey, nowMs);
+    }
+
+    if (memberFirstOnline || isFirstInstallSeen) {
+      this.broadcastGenericFrame(
+        {
+          type: "ROSTER_UPDATED",
+          serverTimeMs: nowMs,
+          reason: "member_online",
+          accountBlindId: pulse.activeAccountBlindId,
+          policyRevision: policySnap.policyRevision,
+        },
+        { kind: "all" },
+      );
     }
 
     // Persist multi-device Owner-only ECDH P-256 Sealed-Box model summaries (`B-27`)
@@ -2523,16 +2813,230 @@ export class FamilyHubDO implements DurableObject {
       nowMs,
       pulse.activeAccountBlindId,
     );
-    const reconOutcome = this.computeReconciliationStatuses(
+    let reconOutcome = this.computeReconciliationStatuses(
       nowMs,
       policySnap,
       Boolean(pulse.quotaSample && !pulse.reportingPaused),
     );
+
+    // v0.5.0 Anti-Tamper Integrity Verification & Per-Device Challenge Nonce (`nextAttestNonce`)
+    const nextAttestNonce = generateAttestNonce();
+    if (pulse.clientIntegrity) {
+      const ci = pulse.clientIntegrity;
+      const normalizedManifest = ci.manifestHash.toLowerCase();
+      const normalizedHooksHash = ci.hooksConfigHash?.toLowerCase() ?? null;
+      const stateTamperCount = ci.stateTamperCount ?? 0;
+
+      const prevDevInt = sql
+        .exec<{
+          integrity_status: IntegrityStatus;
+          client_version: string | null;
+          last_manifest_hash: string | null;
+          last_hook_seq: number;
+          state_tamper_count: number;
+          expected_attest_nonce: string | null;
+          stagnant_drop_streak: number;
+          updated_at_ms: number;
+        }>(
+          `SELECT integrity_status, client_version, last_manifest_hash,
+                  last_hook_seq, state_tamper_count, expected_attest_nonce,
+                  stagnant_drop_streak, updated_at_ms
+           FROM device_integrity_state
+           WHERE device_id = ?`,
+          envelope.deviceId,
+        )
+        .toArray()[0];
+
+      const integrityViolationsToRecord: Array<{
+        kind: ViolationKind;
+        detailCode: string;
+      }> = [];
+
+      let nextStatus: IntegrityStatus = "verified";
+      let nextStagnantStreak = prevDevInt?.stagnant_drop_streak ?? 0;
+
+      // 1) Local state DPAPI-HMAC tamper detection
+      if (stateTamperCount > 0) {
+        nextStatus = "state_tampered";
+        if (stateTamperCount > (prevDevInt?.state_tamper_count ?? 0)) {
+          integrityViolationsToRecord.push({
+            kind: "state_tamper_detected",
+            detailCode: `tamper_count_${stateTamperCount}`,
+          });
+        }
+      }
+
+      // 2) Trusted clientBuildHash whitelist check (distinguish old version vs modified files)
+      if (
+        policySnap.expectedClientHashes.length > 0 &&
+        !policySnap.expectedClientHashes.includes(normalizedManifest)
+      ) {
+        if (nextStatus === "verified") {
+          nextStatus = "mismatch";
+        }
+        const detailCode =
+          ci.clientVersion && ci.clientVersion !== "0.5.0"
+            ? `old_version:${ci.clientVersion.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24)}`
+            : "manifest_hash_mismatch";
+        if (
+          prevDevInt?.integrity_status !== "mismatch" ||
+          prevDevInt?.last_manifest_hash !== normalizedManifest ||
+          prevDevInt?.client_version !== ci.clientVersion
+        ) {
+          integrityViolationsToRecord.push({
+            kind: "integrity_mismatch",
+            detailCode,
+          });
+        }
+      }
+
+      // 3) Hook liveness check: pool dropped >=5% while online device had stagnant hookSeq & 0 events
+      const hookSeqRolledBack =
+        Boolean(prevDevInt) && ci.hookSeq < prevDevInt!.last_hook_seq;
+      const officialDropWithSilentHooks =
+        Boolean(prevDevInt) &&
+        reconOutcome.maxOfficialDropThisPulsePpm >= 50_000 &&
+        pulse.eventsBatch.length === 0 &&
+        ci.hookSeq <= prevDevInt!.last_hook_seq;
+
+      if (hookSeqRolledBack || officialDropWithSilentHooks) {
+        nextStagnantStreak += 1;
+        if (nextStatus === "verified") {
+          nextStatus = "hook_suspect";
+        }
+        if (prevDevInt?.integrity_status !== "hook_suspect") {
+          integrityViolationsToRecord.push({
+            kind: "hook_bypass_suspect",
+            detailCode: hookSeqRolledBack
+              ? "hook_seq_rollback"
+              : "hook_seq_stagnant_on_drop",
+          });
+        }
+      } else if (prevDevInt && ci.hookSeq > prevDevInt.last_hook_seq) {
+        nextStagnantStreak = 0;
+      }
+
+      sql.exec(
+        `INSERT INTO device_integrity_state (
+           device_id, account_blind_id, integrity_status, client_version,
+           last_manifest_hash, last_hooks_config_hash, last_hook_seq,
+           last_hook_at_ms, state_tamper_count, expected_attest_nonce,
+           last_attest_issued_ms, stagnant_drop_streak, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           account_blind_id = excluded.account_blind_id,
+           integrity_status = excluded.integrity_status,
+           client_version = excluded.client_version,
+           last_manifest_hash = excluded.last_manifest_hash,
+           last_hooks_config_hash = excluded.last_hooks_config_hash,
+           last_hook_seq = excluded.last_hook_seq,
+           last_hook_at_ms = excluded.last_hook_at_ms,
+           state_tamper_count = excluded.state_tamper_count,
+           expected_attest_nonce = excluded.expected_attest_nonce,
+           last_attest_issued_ms = excluded.last_attest_issued_ms,
+           stagnant_drop_streak = excluded.stagnant_drop_streak,
+           updated_at_ms = excluded.updated_at_ms`,
+        envelope.deviceId,
+        pulse.activeAccountBlindId,
+        nextStatus,
+        ci.clientVersion,
+        normalizedManifest,
+        normalizedHooksHash,
+        ci.hookSeq,
+        ci.hookLastAtMs ?? null,
+        stateTamperCount,
+        nextAttestNonce,
+        nowMs,
+        nextStagnantStreak,
+        nowMs,
+      );
+
+      const shouldPersistIntegrityToD1 =
+        !prevDevInt ||
+        prevDevInt.integrity_status !== nextStatus ||
+        prevDevInt.client_version !== ci.clientVersion ||
+        prevDevInt.last_manifest_hash !== normalizedManifest ||
+        nextStatus !== "verified" ||
+        nowMs - prevDevInt.updated_at_ms >= DEVICE_FLUSH_TOUCH_INTERVAL_MS;
+
+      if (shouldPersistIntegrityToD1) {
+        await updateDeviceIntegrityTelemetry(this.env.DB, {
+          familyId: envelope.familyId,
+          deviceId: envelope.deviceId,
+          integrityStatus: nextStatus,
+          clientVersion: ci.clientVersion,
+          lastManifestHash: normalizedManifest,
+          lastHookSeq: ci.hookSeq,
+          lastIntegrityAtMs: nowMs,
+        });
+      }
+
+      for (const v of integrityViolationsToRecord) {
+        const alert = await recordPolicyViolationAlert(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          actorRole: activeMember.role,
+          violationKind: v.kind,
+          bucketId: reconOutcome.unmonitoredAnalysis.worstBucketId,
+          detailCode: v.detailCode,
+          occurredAtMs: nowMs,
+        });
+        policySnap.recentViolations = [alert, ...policySnap.recentViolations].slice(0, 30);
+        this.broadcastGenericFrame(
+          {
+            type: "VIOLATION_ALERT",
+            serverTimeMs: nowMs,
+            alert,
+          },
+          { kind: "all" },
+        );
+        this.triggerWebhookAsync({
+          eventType: "integrity_alert",
+          severity: "critical",
+          familyId: envelope.familyId,
+          violationKind: v.kind,
+          actorRole: activeMember.role,
+          detailCode: v.detailCode,
+          occurredAtMs: nowMs,
+        });
+      }
+      if (integrityViolationsToRecord.length > 0) {
+        const refreshed = this.computeReconciliationStatuses(
+          nowMs,
+          policySnap,
+          false,
+        );
+        reconOutcome = {
+          ...reconOutcome,
+          statuses: refreshed.statuses,
+          unmonitoredAnalysis: refreshed.unmonitoredAnalysis,
+        };
+      }
+    } else {
+      // Track issued challenge nonce even before client begins sending clientIntegrity
+      sql.exec(
+        `INSERT INTO device_integrity_state (
+           device_id, account_blind_id, integrity_status,
+           expected_attest_nonce, last_attest_issued_ms, updated_at_ms
+         ) VALUES (?, ?, 'unknown', ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           account_blind_id = excluded.account_blind_id,
+           expected_attest_nonce = excluded.expected_attest_nonce,
+           last_attest_issued_ms = excluded.last_attest_issued_ms`,
+        envelope.deviceId,
+        pulse.activeAccountBlindId,
+        nextAttestNonce,
+        nowMs,
+        nowMs,
+      );
+    }
+
     if (reconOutcome.shouldBroadcastAlert) {
       this.broadcastGenericFrame({
         type: "RECONCILIATION_ALERT",
         serverTimeMs: nowMs,
         reconciliation: reconOutcome.statuses,
+        unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,
       });
     }
     for (const ev of reconOutcome.webhookEvents) {
@@ -2592,6 +3096,10 @@ export class FamilyHubDO implements DurableObject {
             }
           : {}),
         ...(activeSlotQueue.length > 0 ? { slotQueue: activeSlotQueue } : {}),
+        nextAttestNonce,
+        rosterRevision: policySnap.policyRevision,
+        unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,
+        recentViolations: policySnap.recentViolations,
       },
     };
   }
@@ -2926,6 +3434,10 @@ export class FamilyHubDO implements DurableObject {
         deviceId,
       );
       sql.exec(`DELETE FROM slot_queue WHERE device_id = ?`, deviceId);
+      sql.exec(
+        `DELETE FROM device_integrity_state WHERE device_id = ?`,
+        deviceId,
+      );
     });
 
     await this.ctx.storage.delete(`dev_touch:${deviceId}`);
@@ -3580,6 +4092,34 @@ export class FamilyHubDO implements DurableObject {
       }
     }
 
+    if (
+      request.method === "POST" &&
+      url.pathname === "/internal/record-device-integrity"
+    ) {
+      const body = (await request.json()) as {
+        familyId: string;
+        deviceId: string;
+        accountBlindId: string;
+        integrityStatus: IntegrityStatus;
+      };
+      await this.rememberFamilyId(body.familyId);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO device_integrity_state (
+           device_id, account_blind_id, integrity_status, updated_at_ms
+         ) VALUES (?, ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           account_blind_id = excluded.account_blind_id,
+           integrity_status = excluded.integrity_status,
+           updated_at_ms = excluded.updated_at_ms`,
+        body.deviceId,
+        body.accountBlindId,
+        body.integrityStatus,
+        nowMs,
+      );
+      await this.loadPolicySnapshot(body.familyId, true);
+      return Response.json({ ok: true, serverTimeMs: nowMs }, { status: 200 });
+    }
+
     if (request.method === "GET" && url.pathname === "/internal/live-state") {
       const sql = this.ctx.storage.sql;
       sql.exec(`DELETE FROM active_leases WHERE expires_at_ms <= ?`, nowMs);
@@ -3602,12 +4142,68 @@ export class FamilyHubDO implements DurableObject {
           .exec<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM pending_d1_flush`)
           .toArray()[0]?.cnt ?? 0;
       const memberActivityLive = sql
-        .exec<{ account_blind_id: string }>(
-          `SELECT DISTINCT account_blind_id FROM member_device_activity_live
-           UNION
-           SELECT DISTINCT account_blind_id FROM member_activity_live`,
+        .exec<{ account_blind_id: string; last_pulse_at_ms: number }>(
+          `SELECT account_blind_id, MAX(last_pulse_at_ms) AS last_pulse_at_ms
+           FROM (
+             SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
+             UNION ALL
+             SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
+           )
+           GROUP BY account_blind_id`,
         )
         .toArray();
+      const memberLastSeenMs: Record<string, number> = {};
+      for (const m of memberActivityLive) {
+        memberLastSeenMs[m.account_blind_id] = m.last_pulse_at_ms;
+      }
+
+      const onlineWsSet = new Set<string>();
+      for (const ws of this.ctx.getWebSockets()) {
+        for (const tag of this.ctx.getTags(ws)) {
+          if (tag.startsWith("acct:")) {
+            const acctId = tag.slice(5);
+            if (acctId) onlineWsSet.add(acctId);
+          }
+        }
+      }
+
+      const devIntRows = sql
+        .exec<{
+          device_id: string;
+          account_blind_id: string;
+          integrity_status: IntegrityStatus;
+          client_version: string | null;
+          last_manifest_hash: string | null;
+          last_hook_seq: number;
+          updated_at_ms: number;
+        }>(
+          `SELECT device_id, account_blind_id, integrity_status, client_version,
+                  last_manifest_hash, last_hook_seq, updated_at_ms
+           FROM device_integrity_state`,
+        )
+        .toArray();
+      const deviceIntegrityByDeviceId: Record<
+        string,
+        {
+          accountBlindId: string;
+          integrityStatus: IntegrityStatus;
+          clientVersion: string | null;
+          lastManifestHash: string | null;
+          lastHookSeq: number;
+          updatedAtMs: number;
+        }
+      > = {};
+      for (const d of devIntRows) {
+        deviceIntegrityByDeviceId[d.device_id] = {
+          accountBlindId: d.account_blind_id,
+          integrityStatus: d.integrity_status,
+          clientVersion: d.client_version,
+          lastManifestHash: d.last_manifest_hash,
+          lastHookSeq: d.last_hook_seq,
+          updatedAtMs: d.updated_at_ms,
+        };
+      }
+
       const familyId = await this.resolveFamilyId();
       const policySnap = familyId
         ? await this.loadPolicySnapshot(familyId, false).catch(() => null)
@@ -3635,10 +4231,15 @@ export class FamilyHubDO implements DurableObject {
             })),
           activeLeases,
           reconciliation: reconOutcome.statuses,
+          unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,
           slotQueue,
           installedMemberBlindIds: memberActivityLive.map(
             (m) => m.account_blind_id,
           ),
+          memberLastSeenMs,
+          onlineWsAccountBlindIds: Array.from(onlineWsSet),
+          deviceIntegrityByDeviceId,
+          recentViolations: policySnap?.recentViolations ?? [],
           pendingFlushCount,
           connectedSocketsCount: this.ctx.getWebSockets().length,
         },

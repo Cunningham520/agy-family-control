@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.4.0).
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.5.0).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
@@ -488,8 +488,9 @@ foreach ($relFile in $requiredStaticFiles) {
     }
 }
 
-# 4. Verify all required dist/ runtime artifacts exist (or run pnpm build when installing from source repo)
+# 4. Verify all required dist/ runtime artifacts & integrity manifest exist (or run pnpm build when installing from source repo)
 $requiredDistFiles = @(
+    'integrity-manifest.json',
     'dist\hooks\hook-runner.mjs',
     'dist\hooks\sync-detached.mjs',
     'dist\mcp-app\server.mjs',
@@ -581,7 +582,7 @@ if ($targetHasEntries -and (-not $Force)) {
 
 # Clean allowlist of runtime plugin files and directories (zero source/test/dev leakage)
 $runtimeFiles = [System.Collections.Generic.List[string]]::new()
-foreach ($reqRootFile in @('plugin.json', 'hooks.json', 'mcp_config.json', 'uninstall.ps1', 'LICENSE', 'PRIVACY.md', 'README.md')) {
+foreach ($reqRootFile in @('plugin.json', 'hooks.json', 'mcp_config.json', 'integrity-manifest.json', 'uninstall.ps1', 'LICENSE', 'PRIVACY.md', 'README.md')) {
     $runtimeFiles.Add($reqRootFile)
 }
 foreach ($optRootFile in @('README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md')) {
@@ -702,8 +703,8 @@ if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
 }
 
 Write-Host ""
-Write-Host "[Install] Successfully installed agy-family-control v0.4.0 to '$resolvedTarget' (Node.js v$rawNodeVer)." -ForegroundColor Green
-Write-Host "          已成功安装 agy-family-control v0.4.0（Node.js v$rawNodeVer）。" -ForegroundColor Green
+Write-Host "[Install] Successfully installed agy-family-control v0.5.0 to '$resolvedTarget' (Node.js v$rawNodeVer)." -ForegroundColor Green
+Write-Host "          已成功安装 agy-family-control v0.5.0（Node.js v$rawNodeVer）。" -ForegroundColor Green
 Write-Host "[Next]    Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
 Write-Host "          下一步：打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
 exit 0

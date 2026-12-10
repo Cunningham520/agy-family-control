@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.5.0] - 2026-12-10
+
+Zero-friction real-time account switch isolation, pre-enrolled E2EE family roster with 3-char masked emails & permissions/tags across Web & Plugin, usage-linked uninstalled-plugin alerts, fair restricted-admin enforcement, streamlined button-first UI, and 6-layer anti-tamper integrity.
+
+### Added
+- **Dual-Probe Real-Time Account Switch Watcher & Zero Cross-Account Attribution**: Added `startIdentityWatcher()` (`fs.watch` on `%APPDATA%\Antigravity\app_storage.json` + lightweight 2s active / 5s idle local LS `GetUserStatus` probe with 0 outbound network traffic) writing atomic `${PLUGIN_DATA}/active-identity.json`. On account switch, immediately flushes completed steps for the prior family account, writes a pessimistic `local_bypass` boundary at `min(appStorageMtimeMs, nowMs)`, and drops WebSocket sync on non-family accounts.
+- **Pre-Enrolled E2EE Family Roster (`e2ee_profile_blob` v2) & Real-Time Web + Plugin Visibility**: Admins can pre-enroll family members before plugin installation with `maskEmailPrefix3(email)` (`ale***@example.com`, short-local-part safe), structured permissions (`Antigravity AI`, `Google One`, `YouTube Premium`, `Gemini Pro / Ultra`, `Play Family`), and up to 8 custom shared tags—still 100% E2EE encrypted with Family Shared Key (0 plaintext email and 0 plaintext masked email in D1). Added `GET /api/v1/agent/roster`, `ui_get_roster`, DO `ROSTER_UPDATED` / `VIOLATION_ALERT` WebSocket pushes, and a real-time **「家庭成员与权限」** view in both Web Console and MCP App showing live plugin status (`installed_online` / `installed_idle` / `installed_offline` / `not_installed`), integrity badges, and usage.
+- **Usage-Linked "Authorized Yet Uninstalled" Reconciliation Engine**: Upgraded `FamilyHubDO.computeReconciliationStatuses()` to combine official pool drops, reported usage sums, Antigravity permissions, and live install/online/integrity status—showing a calm pending-install notice when untouched, and an explicit masked member list + quantitative breakdown (`officialUsed% / reported% / unattributed%`) whenever unattributed consumption occurs.
+- **Absolute Fairness — Restricted Admin Decoupling & Public Violation Ledger (`0004_v5_roster_integrity_fairness.sql`)**: Decoupled admin role (`role = 'admin'`) from Antigravity permission (`access_policy`) so admins can set themselves to `restricted` (0% quota, excluded from override-vote denominators) without losing Web Dashboard admin access or `access_login_hash`. Added append-only D1 table `policy_violation_alerts`, `POST /api/v1/agent/violation`, and read-only `GET /api/v1/dashboard/violations` so restricted usage attempts or recorded usage by restricted admins and members alike trigger identical 0-token blocking and transparent family-wide alerts.
+- **6-Layer Anti-Tamper & Integrity Hardening (`<0.3ms` Hook Overhead)**:
+  - **L1 Build Integrity Manifest**: Added `scripts/generate-integrity-manifest.mjs` generating `integrity-manifest.json` (`clientBuildHash` + per-file SHA-256) during `pnpm build`, bundled by `install.ps1`, with minified zero-sourcemap builds and cached async `verifyPluginIntegrity()`.
+  - **L2 DPAPI-HMAC Local State Seals**: Sealed critical security fields in `quota-state.json` and `config.json` with `K_seal` HMAC-SHA256 verified in `<0.3ms` inside `hook-runner.mjs`; tampering forces authoritative refresh and emits `state_tamper_detected`.
+  - **L3 Roster Precedence & Bypass Removal**: `knownFamilyAccountBlindIds` strictly overrides `personalAccountBlindIds`; removed member-side `reportingPaused` silent escape toggle for enrolled family accounts.
+  - **L4 Server `attestNonce` & Monotonic `hookSeq` Liveness**: Piggybacked `clientIntegrity` onto `POST /api/v1/sync/pulse` to detect disabled/truncated hooks (`hook_bypass_suspect`) alongside L5 honest-peer reconciliation.
+  - **L6 Self-Hosted Build Hash Whitelist**: Added `GET|PUT /api/v1/dashboard/integrity-hashes` and Web Console whitelist controls (`expected_client_hashes_json`) to cleanly distinguish outdated versions from modified plugin files.
+
+### Changed
+- **Streamlined Button-First Plugin UI (MCP App & Sidecar HUD)**: Completely removed redundant switch-preflight essays, active-conversation blockers, `120s` switch cooldowns, Tier 1/2/3 explanatory cards, "Request Tier 3 Unlock" button, and Sidecar HUD 4-check blocking modal. Consolidated MCP App into 5 clear tabs (`配额` / `家庭成员` / `账号` / `群聊投票` / `绑定与安全`) with concise verb+object buttons and a collapsible low-frequency tools drawer.
+
+### Fixed
+- **False `presence/*.lock` 24h Blockers & `lsReachable` False Offline**: Removed the 24-hour mtime fallback on Antigravity's persistent 0-byte `presence/*.lock` files and fixed `lsReachable` to reflect real Language Server `GetUserStatus` / `RetrieveUserQuotaSummary` / `/healthz` reachability (including `httpsPort` fallback) instead of failing when `ListConversations` differs on LS `v2.39+`.
+- **Mid-Conversation Compaction Misattribution**: Fixed `transcript-scanner.ts` background compaction delta attribution to resolve the active account at `nowMs` via `account_timeline` (dropping tokens when in `local_bypass`) instead of attributing compaction to step 0's prior family account.
+
+---
+
 ## [0.4.0] - 2026-12-10
 
 Major Windows-native stabilization, security hardening, accounting accuracy, cooperative governance, and family lifecycle release.

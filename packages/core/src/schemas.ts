@@ -89,6 +89,242 @@ export const PrivacyModeSchema = z.enum([
 ]);
 export type PrivacyMode = z.infer<typeof PrivacyModeSchema>;
 
+// ============================================================================
+// v0.5.0 Member Profile v2, Email Prefix-3 Masking, Roster & Integrity Schemas
+// ============================================================================
+
+/**
+ * Uniform zero-full-email masking rule (`docs/03` §5.6(1)):
+ * - local part length >= 4 -> `local.slice(0, 3) + "***@" + domain`
+ * - local part length === 3 -> `local.slice(0, 2) + "***@" + domain`
+ * - local part length <= 2 -> `local.slice(0, 1) + "***@" + domain`
+ */
+export function maskEmailPrefix3(email: string): string {
+  const clean = typeof email === "string" ? email.trim().toLowerCase() : "";
+  if (!clean) {
+    return "";
+  }
+  const atIdx = clean.indexOf("@");
+  if (atIdx <= 0 || atIdx === clean.length - 1) {
+    return clean.length <= 2 ? `${clean.slice(0, 1)}***` : `${clean.slice(0, 3)}***`;
+  }
+  const local = clean.slice(0, atIdx);
+  const domain = clean.slice(atIdx + 1);
+  if (local.length >= 4) {
+    return `${local.slice(0, 3)}***@${domain}`;
+  }
+  if (local.length === 3) {
+    return `${local.slice(0, 2)}***@${domain}`;
+  }
+  return `${local.slice(0, 1)}***@${domain}`;
+}
+
+export const MemberServicePermissionsSchema = strictObject({
+  antigravity: z.boolean().default(true),
+  googleOne: z.boolean().default(false),
+  youtubePremium: z.boolean().default(false),
+  geminiPro: z.boolean().default(false),
+  playFamily: z.boolean().default(false),
+});
+export type MemberServicePermissions = z.infer<typeof MemberServicePermissionsSchema>;
+
+export const MemberProfileV1Schema = strictObject({
+  v: z.literal(1).optional(),
+  nickname: z.string().trim().min(1).max(64),
+  note: z.string().max(128).optional(),
+});
+export type MemberProfileV1 = z.infer<typeof MemberProfileV1Schema>;
+
+export const MemberProfileV2Schema = strictObject({
+  v: z.literal(2),
+  nickname: z.string().trim().min(1).max(64),
+  emailMasked: z.string().trim().max(128).default(""),
+  permissions: MemberServicePermissionsSchema,
+  tags: z.array(z.string().trim().min(1).max(24)).max(8).default([]),
+});
+export type MemberProfileV2 = z.infer<typeof MemberProfileV2Schema>;
+
+/**
+ * Backward-compatible decoder for decrypted `e2ee_profile_blob` payloads
+ * (handles both v0.5.0 v2 `{ v: 2, nickname, emailMasked, permissions, tags }` and legacy v1 `{ nickname }`).
+ */
+export function parseMemberProfileCompat(
+  raw: unknown,
+  fallbackNickname: string,
+  accessPolicy?: AccessPolicy,
+): MemberProfileV2 {
+  const defaultPermissions: MemberServicePermissions = {
+    antigravity: accessPolicy ? accessPolicy === "authorized" : true,
+    googleOne: false,
+    youtubePremium: false,
+    geminiPro: false,
+    playFamily: false,
+  };
+  const v2 = MemberProfileV2Schema.safeParse(raw);
+  if (v2.success) {
+    return v2.data;
+  }
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    const nickname =
+      typeof obj.nickname === "string" && obj.nickname.trim().length > 0
+        ? obj.nickname.trim().slice(0, 64)
+        : fallbackNickname;
+    const emailMasked =
+      typeof obj.emailMasked === "string" ? obj.emailMasked.trim().slice(0, 128) : "";
+    const rawPerms =
+      obj.permissions && typeof obj.permissions === "object" && !Array.isArray(obj.permissions)
+        ? (obj.permissions as Record<string, unknown>)
+        : null;
+    const permissions: MemberServicePermissions = {
+      antigravity:
+        typeof rawPerms?.antigravity === "boolean"
+          ? rawPerms.antigravity
+          : defaultPermissions.antigravity,
+      googleOne: Boolean(rawPerms?.googleOne),
+      youtubePremium: Boolean(rawPerms?.youtubePremium),
+      geminiPro: Boolean(rawPerms?.geminiPro),
+      playFamily: Boolean(rawPerms?.playFamily),
+    };
+    const tags = Array.isArray(obj.tags)
+      ? obj.tags
+          .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+          .map((t) => t.trim().slice(0, 24))
+          .slice(0, 8)
+      : [];
+    return {
+      v: 2,
+      nickname,
+      emailMasked,
+      permissions,
+      tags,
+    };
+  }
+  return {
+    v: 2,
+    nickname: fallbackNickname,
+    emailMasked: "",
+    permissions: defaultPermissions,
+    tags: [],
+  };
+}
+
+export const IntegrityStatusSchema = z.enum([
+  "verified",
+  "mismatch",
+  "hook_suspect",
+  "state_tampered",
+  "unknown",
+]);
+export type IntegrityStatus = z.infer<typeof IntegrityStatusSchema>;
+
+export const PluginInstallLiveStatusSchema = z.enum([
+  "installed_online",
+  "installed_idle",
+  "installed_offline",
+  "not_installed",
+]);
+export type PluginInstallLiveStatus = z.infer<typeof PluginInstallLiveStatusSchema>;
+
+export const AnalysisSeveritySchema = z.enum([
+  "ok",
+  "info_pending_install",
+  "warn_unattributed",
+  "critical_unattributed",
+  "critical_violation",
+]);
+export type AnalysisSeverity = z.infer<typeof AnalysisSeveritySchema>;
+
+export const PolicyViolationKindSchema = z.enum([
+  "restricted_usage_attempt",
+  "restricted_usage_recorded",
+  "integrity_mismatch",
+  "state_tamper_detected",
+  "hook_bypass_suspect",
+]);
+export type PolicyViolationKind = z.infer<typeof PolicyViolationKindSchema>;
+
+export const ClientIntegrityPayloadSchema = strictObject({
+  clientVersion: z.string().min(1).max(32),
+  manifestHash: Hex64Schema,
+  hooksConfigHash: Hex64Schema.nullable().optional(),
+  hookSeq: NonNegativeSafeIntSchema,
+  hookLastAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  stateTamperCount: NonNegativeSafeIntSchema.optional(),
+  attestReplyNonce: z.string().min(1).max(128).nullable().optional(),
+});
+export type ClientIntegrityPayload = z.infer<typeof ClientIntegrityPayloadSchema>;
+
+export const PolicyViolationAlertSchema = strictObject({
+  alertId: z.string().min(1).max(64),
+  accountBlindId: Hex64Schema,
+  actorRole: z.enum(["admin", "member"]),
+  violationKind: PolicyViolationKindSchema,
+  bucketId: BucketIdSchema.nullable().optional(),
+  detailCode: z.string().max(128).nullable().optional(),
+  occurredAtMs: NonNegativeSafeIntSchema,
+});
+export type PolicyViolationAlert = z.infer<typeof PolicyViolationAlertSchema>;
+
+export const UnmonitoredUsageAnalysisSchema = strictObject({
+  analysisSeverity: AnalysisSeveritySchema,
+  authorizedNotInstalledBlindIds: z.array(Hex64Schema),
+  authorizedOfflineOrSuspectBlindIds: z.array(Hex64Schema),
+  restrictedViolationBlindIds: z.array(Hex64Schema),
+  worstBucketId: BucketIdSchema.nullable(),
+  officialUsedPct: z.number().min(0).max(100),
+  reportedTotalUsedPct: z.number().min(0).max(200),
+  unattributedGapPct: z.number().min(0).max(100),
+  ghostDropPct: z.number().min(0).max(100).default(0),
+});
+export type UnmonitoredUsageAnalysis = z.infer<typeof UnmonitoredUsageAnalysisSchema>;
+
+export const AgentRosterMemberTodayUsageSchema = strictObject({
+  stepsCount: NonNegativeSafeIntSchema,
+  totalTokens: NonNegativeSafeIntSchema,
+  costMicroUsd: NonNegativeSafeIntSchema,
+});
+export type AgentRosterMemberTodayUsage = z.infer<
+  typeof AgentRosterMemberTodayUsageSchema
+>;
+
+export const AgentRosterMemberSchema = strictObject({
+  accountBlindId: Hex64Schema,
+  role: z.enum(["admin", "member"]),
+  accessPolicy: AccessPolicySchema,
+  status: z.string().min(1).max(32),
+  e2eeProfileBlob: E2eeCipherBlobSchema.nullable(),
+  pluginInstalled: z.boolean(),
+  activeStatus: PluginInstallLiveStatusSchema,
+  lastSeenMs: NonNegativeSafeIntSchema.nullable(),
+  integrityStatus: IntegrityStatusSchema,
+  clientVersion: z.string().max(32).nullable(),
+  todayUsage: AgentRosterMemberTodayUsageSchema,
+  liveWindowUsedPct: z.number().min(0).max(200).nullable(),
+});
+export type AgentRosterMember = z.infer<typeof AgentRosterMemberSchema>;
+
+export const AgentViolationReportRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  accountBlindId: Hex64Schema,
+  violationKind: PolicyViolationKindSchema,
+  bucketId: BucketIdSchema.optional(),
+  detailCode: z.string().max(128).optional(),
+});
+export type AgentViolationReportRequest = z.infer<
+  typeof AgentViolationReportRequestSchema
+>;
+
+export const AgentViolationReportResponseSchema = strictObject({
+  ok: z.boolean(),
+  alertId: z.string().min(1).max(64),
+  actorRole: z.enum(["admin", "member"]),
+  serverTimeMs: NonNegativeSafeIntSchema,
+});
+export type AgentViolationReportResponse = z.infer<
+  typeof AgentViolationReportResponseSchema
+>;
+
 export const UiLocaleSchema = z.enum(["zh-CN", "en"]).default("zh-CN");
 export type UiLocale = z.infer<typeof UiLocaleSchema>;
 
@@ -242,6 +478,7 @@ export const SyncPulseRequestSchema = strictObject({
   calibrationSamples: z.array(CalibrationSampleSchema).max(32).optional(),
   knownPriceCatalogVersion: NonNegativeSafeIntSchema.optional(),
   reportingPaused: z.boolean().optional(),
+  clientIntegrity: ClientIntegrityPayloadSchema.optional(),
 });
 export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
 
@@ -281,10 +518,25 @@ export const ReconciliationBucketStatusSchema = strictObject({
     "alert_ghost_drop",
   ]),
   suspectCount: NonNegativeSafeIntSchema.default(0),
+  authorizedNotInstalledBlindIds: z.array(Hex64Schema).optional(),
+  authorizedOfflineOrSuspectBlindIds: z.array(Hex64Schema).optional(),
+  restrictedViolationBlindIds: z.array(Hex64Schema).optional(),
+  analysisSeverity: AnalysisSeveritySchema.optional(),
 });
 export type ReconciliationBucketStatus = z.infer<
   typeof ReconciliationBucketStatusSchema
 >;
+
+export const AgentRosterResponseSchema = strictObject({
+  serverTimeMs: NonNegativeSafeIntSchema,
+  familyId: UuidV4Schema,
+  policyRevision: NonNegativeSafeIntSchema,
+  members: z.array(AgentRosterMemberSchema),
+  reconciliation: z.array(ReconciliationBucketStatusSchema),
+  unmonitoredAnalysis: UnmonitoredUsageAnalysisSchema.nullable(),
+  recentViolations: z.array(PolicyViolationAlertSchema),
+});
+export type AgentRosterResponse = z.infer<typeof AgentRosterResponseSchema>;
 
 export const VotingQuorumModeSchema = z.enum(["all", "active_24h", "online"]);
 export type VotingQuorumMode = z.infer<typeof VotingQuorumModeSchema>;
@@ -326,6 +578,10 @@ export const SyncPulseMatchedResponseSchema = strictObject({
   priceCatalogVersion: NonNegativeSafeIntSchema.optional(),
   priceCatalog: z.array(DynamicPriceCatalogItemSchema).optional(),
   slotQueue: z.array(SlotQueueItemSchema).optional(),
+  nextAttestNonce: z.string().min(1).max(128).nullable().optional(),
+  rosterRevision: NonNegativeSafeIntSchema.optional(),
+  unmonitoredAnalysis: UnmonitoredUsageAnalysisSchema.nullable().optional(),
+  recentViolations: z.array(PolicyViolationAlertSchema).optional(),
 });
 
 export const SyncPulseUnmatchedResponseSchema = strictObject({
@@ -599,8 +855,26 @@ export const QuotaStateSnapshotSchema = strictObject({
   spikeAlert: SpikeAlertStateSchema.nullable().optional(),
   swarmTreeRollups: z.array(SwarmTreeRollupViewSchema).max(16).optional(),
   configWarning: z.string().max(256).nullable().optional(),
+  unmonitoredAnalysis: UnmonitoredUsageAnalysisSchema.nullable().optional(),
+  recentViolations: z.array(PolicyViolationAlertSchema).optional(),
+  nextAttestNonce: z.string().min(1).max(128).nullable().optional(),
+  rosterRevision: NonNegativeSafeIntSchema.optional(),
+  localIntegrityStatus: IntegrityStatusSchema.optional(),
+  localIntegrityModifiedFiles: z.array(z.string().max(128)).max(32).optional(),
+  stateTamperDetected: z.boolean().optional(),
+  sealMac: Hex64Schema.optional(),
 });
 export type QuotaStateSnapshot = z.infer<typeof QuotaStateSnapshotSchema>;
+
+export const ActiveIdentitySnapshotSchema = strictObject({
+  localFingerprint: Hex64Schema.nullable(),
+  accountBlindId: Hex64Schema.nullable(),
+  mode: AccountRuntimeModeSchema,
+  detectedAtMs: NonNegativeSafeIntSchema,
+  appStorageMtimeMs: NonNegativeSafeIntSchema.nullable(),
+  sealMac: Hex64Schema.optional(),
+});
+export type ActiveIdentitySnapshot = z.infer<typeof ActiveIdentitySnapshotSchema>;
 
 export const LocalConfigSchema = strictObject({
   schemaVersion: z.literal(2),
@@ -639,6 +913,7 @@ export const LocalConfigSchema = strictObject({
   sidebarAccountSwitcherEnabled: z.boolean().default(true),
   votePopupEnabled: z.boolean().default(true),
   experimentalLocalColdVaultSwap: z.boolean().default(false),
+  sealMac: Hex64Schema.optional(),
 });
 export type LocalConfig = z.infer<typeof LocalConfigSchema>;
 

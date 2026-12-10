@@ -18,11 +18,15 @@ import {
   AgentGrantWithdrawRequestSchema,
   AgentIdentityProbeRequestSchema,
   AgentIdentityProbeResponseSchema,
+  AgentRosterResponseSchema,
   AgentSlotQueueActionRequestSchema,
+  AgentViolationReportRequestSchema,
+  AgentViolationReportResponseSchema,
   AgentWebHandoffRequestSchema,
   DeviceEnrollRequestSchema,
   MemberBucketBudgetViewSchema,
   PendingGrantSummarySchema,
+  PolicyViolationAlertSchema,
   PrivacyPolicyViolationError,
   QuotaOverrideRequestOutboundSchema,
   ReconciliationBucketStatusSchema,
@@ -37,15 +41,21 @@ import {
   type AgentGrantWithdrawRequest,
   type AgentIdentityProbeRequest,
   type AgentIdentityProbeResponse,
+  type AgentRosterResponse,
   type AgentSlotQueueActionRequest,
+  type AgentViolationReportRequest,
+  type AgentViolationReportResponse,
   type AgentWebHandoffRequest,
   type CalibrationSample,
+  type ClientIntegrityPayload,
   type DeviceEnrollRequest,
   type LeaseAction,
   type LocalQuotaBucketState,
   type MemberBucketBudgetView,
   type OwnerSealedModelItem,
   type PendingGrantSummary,
+  type PolicyViolationAlert,
+  type PolicyViolationKind,
   type PromptCreditsSample,
   type QuotaOverrideRequestOutbound,
   type ReconciliationBucketStatus,
@@ -374,6 +384,7 @@ export async function sendStatelessSyncPulse(params: {
   calibrationSamples?: readonly CalibrationSample[];
   knownPriceCatalogVersion?: number;
   reportingPaused?: boolean;
+  clientIntegrity?: ClientIntegrityPayload;
   stateDb: LocalStateDatabase;
   dryRun?: boolean;
   nowMs?: number;
@@ -463,6 +474,9 @@ export async function sendStatelessSyncPulse(params: {
         : {}),
       ...(params.reportingPaused !== undefined
         ? { reportingPaused: params.reportingPaused }
+        : {}),
+      ...(isFirstChunk && params.clientIntegrity
+        ? { clientIntegrity: params.clientIntegrity }
         : {}),
     };
 
@@ -1129,6 +1143,79 @@ export async function issueAgentWebHandoff(params: {
 }
 
 // ============================================================================
+// v0.5.0 Signed Agent APIs: Live Family Roster & Fair Policy Violation Alerts
+// ============================================================================
+
+/**
+ * Fetches the live family member roster, E2EE profiles, plugin install/online status,
+ * integrity badges, usage-linked unmonitored analysis, and public violation feed (`GET /api/v1/agent/roster`).
+ */
+export async function fetchAgentRoster(params: {
+  ctx: SyncTransportContext;
+  nowMs?: number;
+}): Promise<AgentRosterResponse> {
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "GET",
+    apiPath: "/api/v1/agent/roster",
+    nowMs: params.nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 6_000,
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Fetch agent roster failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
+  }
+  const parsed = AgentRosterResponseSchema.parse(await res.response.json());
+  return parsed;
+}
+
+/**
+ * Reports a role-agnostic policy violation or anti-tamper event (`POST /api/v1/agent/violation`).
+ * Applies identically to restricted admins and restricted members (zero privilege exemption).
+ */
+export async function sendAgentViolationReport(params: {
+  ctx: SyncTransportContext;
+  accountBlindId: string;
+  violationKind: PolicyViolationKind;
+  bucketId?: string;
+  detailCode?: string;
+  nowMs?: number;
+}): Promise<AgentViolationReportResponse> {
+  const payload: AgentViolationReportRequest =
+    AgentViolationReportRequestSchema.parse({
+      familyId: params.ctx.familyId,
+      accountBlindId: params.accountBlindId,
+      violationKind: params.violationKind,
+      ...(params.bucketId ? { bucketId: params.bucketId } : {}),
+      ...(params.detailCode ? { detailCode: params.detailCode.slice(0, 128) } : {}),
+    });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/violation",
+    payload,
+    schema: AgentViolationReportRequestSchema,
+    nowMs: params.nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 6_000,
+  });
+  if (!res.response || !res.response.ok) {
+    const status = res.response?.status ?? 0;
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Violation report failed (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+    );
+  }
+  return AgentViolationReportResponseSchema.parse(await res.response.json());
+}
+
+// ============================================================================
 // Turbo Gear: On-Demand Hibernating WebSocket Client (`/api/v1/sync/ws`)
 // Activated ONLY while live Family Dashboard is open OR holding `/swarm`/`/goal` lease!
 // ============================================================================
@@ -1149,6 +1236,12 @@ export interface HibernatingWsPushCallbacks {
   }) => void;
   onReconciliationAlert?: (reconciliation: ReconciliationBucketStatus[]) => void;
   onSlotQueueUpdated?: (slotQueue: SlotQueueItem[]) => void;
+  onRosterUpdated?: (data: {
+    policyRevision?: number;
+    reason?: string;
+    serverTimeMs?: number;
+  }) => void;
+  onViolationAlert?: (alert: PolicyViolationAlert) => void;
   onDisconnect?: () => void;
 }
 
@@ -1296,6 +1389,8 @@ export class FamilyHibernatingWsClient {
           try {
             const msg = JSON.parse(text) as {
               type?: string;
+              serverTimeMs?: number;
+              reason?: string;
               peerActiveLeases?: unknown[];
               policyRevision?: number;
               myBucketBudgets?: unknown[];
@@ -1304,6 +1399,8 @@ export class FamilyHibernatingWsClient {
               message?: RemoteChatMessageRecord;
               reconciliation?: unknown[];
               slotQueue?: unknown[];
+              alert?: unknown;
+              violation?: unknown;
             };
             if (
               msg.type === "LEASE_UPDATED" &&
@@ -1361,6 +1458,23 @@ export class FamilyHibernatingWsClient {
               callbacks.onSlotQueueUpdated?.(
                 msg.slotQueue.map((item) => SlotQueueItemSchema.parse(item)),
               );
+            } else if (msg.type === "ROSTER_UPDATED") {
+              callbacks.onRosterUpdated?.({
+                ...(typeof msg.policyRevision === "number"
+                  ? { policyRevision: msg.policyRevision }
+                  : {}),
+                ...(typeof msg.reason === "string" ? { reason: msg.reason } : {}),
+                ...(typeof msg.serverTimeMs === "number"
+                  ? { serverTimeMs: msg.serverTimeMs }
+                  : {}),
+              });
+            } else if (msg.type === "VIOLATION_ALERT") {
+              const rawAlert = msg.alert ?? msg.violation;
+              if (rawAlert) {
+                callbacks.onViolationAlert?.(
+                  PolicyViolationAlertSchema.parse(rawAlert),
+                );
+              }
             }
           } catch {
             // Ignore malformed push frame

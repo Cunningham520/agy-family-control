@@ -2027,7 +2027,7 @@ describe("v0.4.0 Core Upgrade — Compliant New Helper Modules", () => {
         fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
       });
 
-      assert.equal(report.coreVersion, "0.4.0");
+      assert.equal(report.coreVersion, "0.5.0");
       assert.ok(report.checks.some((c) => c.id === "node_version" && c.status === "ok"));
       assert.ok(report.checks.some((c) => c.id === "config_integrity" && c.status === "ok"));
       assert.ok(report.checks.some((c) => c.id === "sidecar_alive" && c.status === "ok"));

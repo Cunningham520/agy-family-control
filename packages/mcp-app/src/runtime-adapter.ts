@@ -25,6 +25,7 @@ import {
   importEd25519PrivateKeyFromPkcs8,
   LocalConfigSchema,
   localizeErrorCode,
+  maskEmailPrefix3,
   parseSafetyClassifierLogs,
   PPM_SCALE,
   QuotaOverrideRequestOutboundSchema,
@@ -35,6 +36,7 @@ import {
   removeLocalAccountProfile,
   signCanonicalRequest,
   SyncPulseRequestSchema,
+  verifyPluginIntegrity,
   weeklyPaceSummary,
   withWindowsFsRetrySync,
   type AiCreditsSnapshot,
@@ -58,9 +60,11 @@ import {
   type DecryptedGrantItem,
   type EnrollFamilyHubInput,
   type EnrollFamilyHubResult,
+  type FamilyRosterViewResult,
   type LocalAccountProfile,
   type LocalAccountProfilesStore,
   type LocalAccountQuotaSlot,
+  type LocalIntegrityView,
   type LocalLifecycleReminderPrefs,
   type LocalPolicyPatch,
   type OutboundAuditLogReport,
@@ -97,6 +101,7 @@ import {
 
 export interface RuntimeAdapterOptions {
   pluginDataDir?: string;
+  pluginRootDir?: string;
   localAppDataDir?: string;
   userHomeDir?: string;
   appDataDir?: string;
@@ -909,8 +914,6 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
       composerLocalStatsEnabled: patch.composerLocalStatsEnabled,
       sidebarAccountSwitcherEnabled: patch.sidebarAccountSwitcherEnabled,
       votePopupEnabled: patch.votePopupEnabled,
-      switchTier3ExperimentalEnabled: patch.switchTier3ExperimentalEnabled,
-      reportingPaused: patch.reportingPaused,
       quietHours: patch.quietHours,
       privacyBlurEnabled: patch.privacyBlurEnabled,
       cnyRate: patch.cnyRate,
@@ -1000,8 +1003,40 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     return this.inner.getSwarmTreeRollups(limit);
   }
 
-  public setReportingPaused(paused: boolean): Promise<QuotaStateSnapshot> {
-    return this.inner.setReportingPaused(paused);
+  public async getFamilyRoster(): Promise<FamilyRosterViewResult> {
+    const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+    const raw = await this.inner.getFamilyRoster();
+    if (!raw) {
+      const snap = await this.getSnapshot();
+      return {
+        serverTimeMs: Date.now(),
+        familyId: config.familyId ?? null,
+        policyRevision: config.knownPolicyRevision ?? 0,
+        enrolled,
+        members: [],
+        reconciliation: snap.reconciliation ?? [],
+        unmonitoredAnalysis: snap.unmonitoredAnalysis ?? null,
+        recentViolations: snap.recentViolations ?? [],
+      };
+    }
+    return {
+      serverTimeMs: raw.serverTimeMs,
+      familyId: raw.familyId ?? config.familyId ?? null,
+      policyRevision: raw.policyRevision ?? config.knownPolicyRevision ?? 0,
+      enrolled,
+      members: (raw.members ?? []).map((m) => ({
+        ...m,
+        emailMasked: m.emailMasked
+          ? m.emailMasked.includes("***")
+            ? m.emailMasked
+            : maskEmailPrefix3(m.emailMasked)
+          : "",
+      })),
+      reconciliation: raw.reconciliation ?? [],
+      unmonitoredAnalysis: raw.unmonitoredAnalysis ?? null,
+      recentViolations: raw.recentViolations ?? [],
+    };
   }
 
   public listChatRoomsDecrypted(): Promise<ChatRoomsDecryptedResult> {
@@ -1040,7 +1075,16 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     return this.inner.isRealtimeWsConnected;
   }
 
+  public startIdentityWatcher(): void {
+    this.inner.startIdentityWatcher();
+  }
+
+  public stopIdentityWatcher(): void {
+    this.inner.stopIdentityWatcher();
+  }
+
   public close(): void {
+    this.inner.stopIdentityWatcher();
     this.inner.close();
   }
 }
@@ -1055,6 +1099,7 @@ export async function createDefaultRuntimeAdapter(
   const dirs = resolveRuntimeDirectories(opts);
   const coreRuntime = new FamilyControlRuntime({
     pluginDataDir: dirs.pluginDataDir,
+    pluginRootDir: opts?.pluginRootDir,
     localAppDataDir: dirs.localAppDataDir,
     userHomeDir: opts?.userHomeDir,
     appDataDir: opts?.appDataDir,
@@ -1249,10 +1294,10 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
         sidebarAccountSwitcherEnabled: extPrefs.sidebarAccountSwitcherEnabled,
         votePopupEnabled:
           patch.votePopupEnabled ?? currentConfig.votePopupEnabled,
-        experimentalLocalColdVaultSwap:
-          patch.switchTier3ExperimentalEnabled ??
-          currentConfig.experimentalLocalColdVaultSwap,
-        reportingPaused: patch.reportingPaused ?? currentConfig.reportingPaused,
+        reportingPaused:
+          currentConfig.familyId && currentConfig.hubApiBaseUrl
+            ? false
+            : currentConfig.reportingPaused,
         privacyBlurEnabled:
           patch.privacyBlurEnabled ?? currentConfig.privacyBlurEnabled,
         cnyRate: patch.cnyRate ?? currentConfig.cnyRate,
@@ -1395,23 +1440,6 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     const targetMode: SwitchTargetMode = opts?.targetMode ?? "family";
     const nowMs = Date.now();
 
-    const presenceDir = path.join(
-      os.homedir(),
-      ".gemini",
-      "antigravity",
-      "presence",
-    );
-    let activePresenceLocks = 0;
-    if (fs.existsSync(presenceDir)) {
-      try {
-        activePresenceLocks = fs
-          .readdirSync(presenceDir)
-          .filter((name) => name.toLowerCase().endsWith(".lock")).length;
-      } catch {
-        activePresenceLocks = 0;
-      }
-    }
-
     const peerActiveLeases = snap.peerActiveLeases.filter(
       (lease) =>
         lease.expiresAtMs > nowMs &&
@@ -1420,73 +1448,31 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
           lease.workloadKind === "heavy_goal"),
     ).length;
 
-    const blockers: string[] = [];
-    if (snap.pendingSwitch) {
-      blockers.push(
-        isZh
-          ? "当前正处于账号身份切换确认过渡期（canRecordQuota 防串账保护已开启）。"
-          : "Account transition is currently pending identity confirmation (canRecordQuota guard active).",
-      );
-    }
-    if (activePresenceLocks > 0) {
-      blockers.push(
-        isZh
-          ? `检测到 ${activePresenceLocks} 个活跃 Antigravity 本地会话文件锁，请等待运行中的回复收尾结束。`
-          : `${activePresenceLocks} active Antigravity session presence lock(s) detected; wait for running turns to settle.`,
-      );
-    }
-    if (targetMode === "family" && peerActiveLeases > 0) {
-      blockers.push(
-        isZh
-          ? `检测到家庭共享池正有 ${peerActiveLeases} 个活跃 /swarm 或 /goal 重型租约运行中。`
-          : `${peerActiveLeases} active family shared /swarm or /goal lease(s) currently running on this pool.`,
-      );
-    }
-
-    const localIdle = activePresenceLocks === 0 && !snap.pendingSwitch;
-    const peerBlocked = targetMode === "family" && peerActiveLeases > 0;
-    const status = !localIdle || peerBlocked ? "blocked" : "safe";
-    const safeToSwitch = status === "safe";
-    const tier1Ready = safeToSwitch;
-    const recommendedTier: 1 | 2 | 3 = safeToSwitch ? 1 : 2;
-
-    const steps: string[] = safeToSwitch
-      ? isZh
-        ? [
-            "1. 确认所有编辑器对话标签页已停止流式输出，且 Stop 后台钩子已完成本轮增量同步。",
-            "2. 打开 Antigravity 官方账号菜单 -> 点击 Sign Out 退出登录，随后使用目标 Google 账号重新登录。",
-            "3. 若切入非家庭组个人账号，插件将在 0 秒内自动进入「私人号静默直通」（0 网络发包、0 配额归集）。",
-          ]
-        : [
-            "1. Confirm all editor tabs have finished streaming and Stop hook synced the latest turn.",
-            "2. Open Antigravity Account menu -> click official Sign Out, then Sign In with your target Google account.",
-            "3. If switching to a personal non-family account, agy-family-control enters 0-second Personal Bypass (0 network bytes).",
-          ]
-      : isZh
-        ? [
-            "1. 请先等待当前运行中的代理轮次与会话文件锁释放，再在本系统账户内执行登出切号。",
-            "2. 若需家庭号与个人号同时并发在线：请采用方案二（Tier 2），使用第二个 Windows 10/11 本地系统账户（Win + L）或独立 WSL2 环境。",
-            "3. 切勿在 Antigravity.exe 或 language_server_windows_x64.exe 存活时热替换 state.vscdb 或浏览器 Cookie。",
-          ]
-        : [
-            "1. Wait for active agent turns / presence locks to clear before signing out in this Windows session.",
-            "2. Need both accounts active simultaneously? Use Tier 2: switch to a second Windows 10/11 OS local user account (Win + L) or separate WSL2 profile.",
-            "3. Never hot-swap state.vscdb or Chromium cookies while Antigravity.exe or language_server_windows_x64.exe is running.",
-          ];
+    const steps: string[] = isZh
+      ? [
+          "1. Antigravity 支持在对话中途随时切换账号，无需等待或关闭当前对话。",
+          "2. 点击 Antigravity 左下角官方账户菜单即可切换；切换后插件会自动实时隔离。",
+          "3. 切入个人非家庭号后 0 秒进入静默直通（0 字节外发、0 配额归集）。",
+        ]
+      : [
+          "1. Antigravity supports switching accounts mid-conversation without closing active chats.",
+          "2. Use Antigravity's official Account menu anytime; live switch isolation applies automatically.",
+          "3. Personal non-family accounts enter 0-second Personal Bypass (0 network bytes, 0 tracking).",
+        ];
 
     return {
-      status,
-      safeToSwitch,
-      tier1Ready,
+      status: "safe",
+      safeToSwitch: true,
+      tier1Ready: true,
       lsReachable: true,
       storageUnverified: Boolean(snap.storageUnverified),
       targetMode,
       activeLocalConversations: 0,
       activeChildConversations: 0,
-      activePresenceLocks,
+      activePresenceLocks: 0,
       peerActiveLeases,
-      blockers,
-      recommendedTier,
+      blockers: [],
+      recommendedTier: 1,
       steps,
     };
   }
@@ -1827,8 +1813,22 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     return [];
   }
 
-  public async setReportingPaused(paused: boolean): Promise<QuotaStateSnapshot> {
-    return this.updateLocalPolicy({ reportingPaused: paused });
+  public async getFamilyRoster(): Promise<FamilyRosterViewResult> {
+    const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    const snap = await this.getSnapshot();
+    const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+    return {
+      serverTimeMs: Date.now(),
+      familyId: config.familyId ?? null,
+      policyRevision: config.knownPolicyRevision ?? 0,
+      enrolled,
+      members: [],
+      reconciliation: (snap.reconciliation ?? []).filter(
+        (r) => !r.bucketId.toLowerCase().includes("flow"),
+      ),
+      unmonitoredAnalysis: snap.unmonitoredAnalysis ?? null,
+      recentViolations: snap.recentViolations ?? [],
+    };
   }
 
   public async listChatRoomsDecrypted(): Promise<ChatRoomsDecryptedResult> {
@@ -2098,9 +2098,65 @@ export function computeWeeklyPaceAndMemberBars(params: {
   return { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases };
 }
 
+export async function readLocalPluginIntegrity(
+  pluginRootDir: string | undefined,
+  snapshot: QuotaStateSnapshot,
+): Promise<LocalIntegrityView | null> {
+  const tamperDetected = Boolean(snapshot.stateTamperDetected);
+  if (!pluginRootDir) {
+    if (snapshot.localIntegrityStatus || tamperDetected) {
+      return {
+        version: APP_VERSION,
+        status: tamperDetected
+          ? "state_tampered"
+          : (snapshot.localIntegrityStatus ?? "unknown"),
+        localMatchesManifest:
+          !tamperDetected && snapshot.localIntegrityStatus === "verified",
+        manifestHash: "",
+        expectedBuildHash: null,
+        modifiedFiles: snapshot.localIntegrityModifiedFiles ?? [],
+        missingFiles: [],
+        stateTamperDetected: tamperDetected,
+        checkedAtMs: Date.now(),
+      };
+    }
+    return null;
+  }
+  try {
+    const res = await verifyPluginIntegrity(pluginRootDir);
+    const effectiveStatus = tamperDetected
+      ? "state_tampered"
+      : res.status;
+    return {
+      version: res.version,
+      status: effectiveStatus,
+      localMatchesManifest: res.localMatchesManifest && !tamperDetected,
+      manifestHash: res.manifestHash,
+      expectedBuildHash: res.expectedBuildHash,
+      modifiedFiles: res.modifiedFiles,
+      missingFiles: res.missingFiles,
+      stateTamperDetected: tamperDetected,
+      checkedAtMs: res.checkedAtMs,
+    };
+  } catch {
+    return {
+      version: APP_VERSION,
+      status: tamperDetected ? "state_tampered" : "unknown",
+      localMatchesManifest: false,
+      manifestHash: "",
+      expectedBuildHash: null,
+      modifiedFiles: [],
+      missingFiles: [],
+      stateTamperDetected: tamperDetected,
+      checkedAtMs: Date.now(),
+    };
+  }
+}
+
 export async function buildUiAppViewState(params: {
   runtime: RuntimeAdapter;
   pluginDataDir: string;
+  pluginRootDir?: string;
   auditFilePath?: string;
   activeTab?: PanelTabId;
   explicitLocale?: UiLocale;
@@ -2121,9 +2177,10 @@ export async function buildUiAppViewState(params: {
     explicitLocale: params.explicitLocale,
   });
 
-  const [switchSafety, auditLog] = await Promise.all([
+  const [switchSafety, auditLog, localIntegrity] = await Promise.all([
     params.runtime.checkSwitchSafety({ locale }),
     params.runtime.readOutboundAuditLog(20),
+    readLocalPluginIntegrity(params.pluginRootDir, snapshot),
   ]);
 
   const { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases } =
@@ -2153,8 +2210,6 @@ export async function buildUiAppViewState(params: {
       config.sidebarAccountSwitcherEnabled ??
       extPrefs.sidebarAccountSwitcherEnabled,
     votePopupEnabled: snapshot.votePopupEnabled ?? config.votePopupEnabled,
-    switchTier3ExperimentalEnabled: config.experimentalLocalColdVaultSwap,
-    reportingPaused: Boolean(snapshot.reportingPaused ?? config.reportingPaused),
     quietHours,
     privacyBlurEnabled: Boolean(config.privacyBlurEnabled),
     cnyRate: config.cnyRate ?? DEFAULT_USD_TO_CNY_RATE,
@@ -2283,6 +2338,9 @@ export async function buildUiAppViewState(params: {
     reconciliation: (snapshot.reconciliation ?? []).filter(
       (r) => !r.bucketId.toLowerCase().includes("flow"),
     ),
+    unmonitoredAnalysis: snapshot.unmonitoredAnalysis ?? null,
+    recentViolations: snapshot.recentViolations ?? [],
+    localIntegrity,
     pendingGrants: (snapshot.pendingGrants ?? []).filter(
       (g) => !g.bucketId.toLowerCase().includes("flow"),
     ),

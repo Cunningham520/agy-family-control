@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { webcrypto } from "node:crypto";
+import { createHash, type webcrypto } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,10 +81,53 @@ async function checkHealthz(
   }
 }
 
+async function checkLsGetUserStatusReachable(
+  baseUrl: string,
+  csrfToken: string,
+  fetchFn: typeof globalThis.fetch,
+  timeoutMs: number,
+): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(
+      `${baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "x-codeium-csrf-token": csrfToken,
+        },
+        body: "{}",
+        signal: ctrl.signal,
+      },
+    );
+    return res.status === 200;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkLsEndpointReachable(
+  baseUrl: string,
+  csrfToken: string,
+  fetchFn: typeof globalThis.fetch,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (await checkHealthz(baseUrl, fetchFn, timeoutMs)) {
+    return true;
+  }
+  return checkLsGetUserStatusReachable(baseUrl, csrfToken, fetchFn, timeoutMs);
+}
+
 /**
  * Discovers the running local Antigravity Language Server in `<5ms` (`docs/03` §3.1(1)):
  * 1) `ANTIGRAVITY_LS_ADDRESS` + `ANTIGRAVITY_CSRF_TOKEN` environment variables;
- * 2) `%USERPROFILE%\.gemini\antigravity\daemon\hub_*.json` (`mtime` desc, `process.kill(pid, 0)`, `/healthz` `200 OK`).
+ * 2) `%USERPROFILE%\.gemini\antigravity\daemon\hub_*.json` (`mtime` desc, `process.kill(pid, 0)`,
+ *    `/healthz` or `GetUserStatus` reachability, checking `httpPort` first and `httpsPort` fallback).
  */
 export async function discoverLocalLanguageServer(
   opts?: LsClientOptions,
@@ -95,10 +138,11 @@ export async function discoverLocalLanguageServer(
 
   if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
     const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
-    if (await checkHealthz(baseUrl, fetchFn, healthTimeoutMs)) {
+    const csrfToken = env.ANTIGRAVITY_CSRF_TOKEN.trim();
+    if (await checkLsEndpointReachable(baseUrl, csrfToken, fetchFn, healthTimeoutMs)) {
       return {
         baseUrl,
-        csrfToken: env.ANTIGRAVITY_CSRF_TOKEN.trim(),
+        csrfToken,
         lsVersion: env.ANTIGRAVITY_LS_VERSION?.trim() ?? null,
         pid: null,
         source: "env",
@@ -131,12 +175,12 @@ export async function discoverLocalLanguageServer(
       const parsed = JSON.parse(fs.readFileSync(hf.fullPath, "utf8")) as {
         pid?: number;
         httpPort?: number;
+        httpsPort?: number;
         lsVersion?: string;
         csrfToken?: string;
       };
       if (
         typeof parsed.pid !== "number" ||
-        typeof parsed.httpPort !== "number" ||
         typeof parsed.csrfToken !== "string" ||
         !parsed.csrfToken
       ) {
@@ -145,16 +189,41 @@ export async function discoverLocalLanguageServer(
       if (!isPidAlive(parsed.pid)) {
         continue;
       }
-      const baseUrl = `http://127.0.0.1:${parsed.httpPort}`;
-      if (await checkHealthz(baseUrl, fetchFn, healthTimeoutMs)) {
-        return {
-          baseUrl,
-          csrfToken: parsed.csrfToken,
-          lsVersion:
-            typeof parsed.lsVersion === "string" ? parsed.lsVersion : null,
-          pid: parsed.pid,
-          source: "daemon_hub",
-        };
+      const candidateUrls: string[] = [];
+      if (
+        typeof parsed.httpPort === "number" &&
+        Number.isInteger(parsed.httpPort) &&
+        parsed.httpPort > 0 &&
+        parsed.httpPort <= 65535
+      ) {
+        candidateUrls.push(`http://127.0.0.1:${parsed.httpPort}`);
+      }
+      if (
+        typeof parsed.httpsPort === "number" &&
+        Number.isInteger(parsed.httpsPort) &&
+        parsed.httpsPort > 0 &&
+        parsed.httpsPort <= 65535
+      ) {
+        candidateUrls.push(`https://127.0.0.1:${parsed.httpsPort}`);
+      }
+      for (const baseUrl of candidateUrls) {
+        if (
+          await checkLsEndpointReachable(
+            baseUrl,
+            parsed.csrfToken,
+            fetchFn,
+            healthTimeoutMs,
+          )
+        ) {
+          return {
+            baseUrl,
+            csrfToken: parsed.csrfToken,
+            lsVersion:
+              typeof parsed.lsVersion === "string" ? parsed.lsVersion : null,
+            pid: parsed.pid,
+            source: "daemon_hub",
+          };
+        }
       }
     } catch {
       // Try next hub file
@@ -362,24 +431,35 @@ interface RawGetUserStatusResponse {
   };
 }
 
-/**
- * Reads `%APPDATA%\Antigravity\app_storage.json` (`agy.onboarding.lastLoginUsername` / `jetski.onboarding.lastLoginUsername`)
- * and returns ONLY its local SHA-256 fingerprint (immediately zeroing any temporary buffer).
- */
-export async function readAppStorageAccountFingerprint(
-  opts?: LsClientOptions,
-): Promise<string | null> {
+export interface AppStorageAccountInfo {
+  readonly localIdentityFingerprint: string | null;
+  readonly mtimeMs: number | null;
+  readonly storagePath: string;
+}
+
+export function resolveAntigravityAppStoragePath(opts?: LsClientOptions): string {
   const env = opts?.env ?? process.env;
   const home = opts?.userHomeDir ?? os.homedir();
   const appData =
     opts?.appDataDir ?? env.APPDATA ?? path.join(home, "AppData", "Roaming");
-  const storagePath = path.join(appData, "Antigravity", "app_storage.json");
+  return path.join(appData, "Antigravity", "app_storage.json");
+}
 
+/**
+ * Synchronously reads `%APPDATA%\Antigravity\app_storage.json` (`<0.2ms`) and returns ONLY
+ * its local SHA-256 fingerprint + `mtimeMs` (immediately zeroing any temporary buffer).
+ */
+export function readAppStorageAccountInfoSync(
+  opts?: LsClientOptions,
+): AppStorageAccountInfo {
+  const storagePath = resolveAntigravityAppStoragePath(opts);
   if (!fs.existsSync(storagePath)) {
-    return null;
+    return { localIdentityFingerprint: null, mtimeMs: null, storagePath };
   }
 
   try {
+    const stat = fs.statSync(storagePath);
+    const mtimeMs = Number.isFinite(stat.mtimeMs) ? Math.trunc(stat.mtimeMs) : null;
     const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8")) as Record<
       string,
       unknown
@@ -393,32 +473,46 @@ export async function readAppStorageAccountFingerprint(
         : null);
 
     if (!rawUser || !rawUser.includes("@")) {
-      return null;
+      return { localIdentityFingerprint: null, mtimeMs, storagePath };
     }
     const buf = Buffer.from(
       `agy-fc-local-fp-v1:${rawUser.trim().toLowerCase()}`,
       "utf8",
     );
     try {
-      return await sha256Hex(new Uint8Array(buf));
+      const localIdentityFingerprint = createHash("sha256").update(buf).digest("hex");
+      return { localIdentityFingerprint, mtimeMs, storagePath };
     } finally {
       zeroizeBytes(buf);
     }
   } catch {
-    return null;
+    return { localIdentityFingerprint: null, mtimeMs: null, storagePath };
   }
+}
+
+/**
+ * Reads `%APPDATA%\Antigravity\app_storage.json` (`agy.onboarding.lastLoginUsername` / `jetski.onboarding.lastLoginUsername`)
+ * and returns ONLY its local SHA-256 fingerprint (immediately zeroing any temporary buffer).
+ */
+export async function readAppStorageAccountFingerprint(
+  opts?: LsClientOptions,
+): Promise<string | null> {
+  return readAppStorageAccountInfoSync(opts).localIdentityFingerprint;
 }
 
 /**
  * Calls `LanguageServerService/GetUserStatus` (`<15ms`, zero Win32 CredMan token unpacking!),
  * computes `accountBlindId` & `localIdentityFingerprint` in transient memory, zeroes raw `email` buffer immediately,
  * and extracts paid AI Credits (`availablePromptCredits` / `availableFlowCredits`).
+ *
+ * v0.5.0 L3 anti-bypass invariant: `knownFamilyAccountBlindIds` ALWAYS takes strict precedence over `personalAccountBlindIds`.
  */
 export async function getUserStatusAndBlindIdentity(
   conn: LocalLsConnection,
   params?: {
     kBlind?: webcrypto.CryptoKey | null;
     personalAccountBlindIds?: readonly string[];
+    knownFamilyAccountBlindIds?: readonly string[];
     lsOptions?: LsClientOptions;
     /** Strictly local-only transient callback (e.g. updating local `account-profiles.json`). Never sent to cloud. */
     onLocalIdentityResolved?: (identity: {
@@ -490,12 +584,19 @@ export async function getUserStatusAndBlindIdentity(
     ? await computeAccountBlindId(params.kBlind, us.email)
     : localIdentityFingerprint;
 
+  const knownFamilySet = new Set(
+    (params?.knownFamilyAccountBlindIds ?? []).map((id) => id.toLowerCase()),
+  );
+  const isKnownFamily =
+    knownFamilySet.has(accountBlindId.toLowerCase()) ||
+    knownFamilySet.has(localIdentityFingerprint.toLowerCase());
   const personalSet = new Set(
     (params?.personalAccountBlindIds ?? []).map((id) => id.toLowerCase()),
   );
   const isPreRegisteredPersonalBypass =
-    personalSet.has(accountBlindId.toLowerCase()) ||
-    personalSet.has(localIdentityFingerprint.toLowerCase());
+    !isKnownFamily &&
+    (personalSet.has(accountBlindId.toLowerCase()) ||
+      personalSet.has(localIdentityFingerprint.toLowerCase()));
 
   if (params?.onLocalIdentityResolved) {
     try {
@@ -629,10 +730,14 @@ function scanSwarmMembersJsonFiles(
   return { discoveredChildIds, parentMtimeById };
 }
 
-function isPresenceLockAlive(lockPath: string, fileName: string, nowMs: number): boolean {
+function isPresenceLockAlive(lockPath: string, fileName: string): boolean {
   try {
     const stat = fs.statSync(lockPath);
-    // Extract PID from lock file contents (JSON `{ pid }` or integer text) or filename (`..._<pid>.lock` / `<pid>.lock`)
+    // v0.5.0: Antigravity leaves 0-byte `<uuid>.lock` files behind after closing conversations.
+    // NEVER use a 24h mtime fallback; require an explicit live PID!
+    if (stat.size === 0) {
+      return false;
+    }
     let pid: number | null = null;
     if (stat.size > 0 && stat.size <= 4096) {
       const content = fs.readFileSync(lockPath, "utf8").trim();
@@ -658,8 +763,7 @@ function isPresenceLockAlive(lockPath: string, fileName: string, nowMs: number):
     if (pid !== null) {
       return isPidAlive(pid);
     }
-    // If no PID encoded in lock file, treat locks older than 24h as stale crash leftovers
-    return nowMs - stat.mtimeMs < 24 * 3_600_000;
+    return false;
   } catch {
     return false;
   }
@@ -816,8 +920,16 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
         }
       }
     } catch {
-      lsReachable = false;
-      // Fallback to SQLite not_fully_idle & presence locks when RPC unavailable
+      // v0.5.0: On LS v2.39+, `ConversationService/ListConversations` may return 404/error
+      // even when the local Language Server is alive! Verify true LS reachability via `/healthz` or `GetUserStatus`.
+      const fetchFn = params?.lsOptions?.fetchImpl ?? globalThis.fetch;
+      const timeoutMs = params?.lsOptions?.healthTimeoutMs ?? params?.lsOptions?.rpcTimeoutMs ?? 300;
+      lsReachable = await checkLsEndpointReachable(
+        resolvedConn.baseUrl,
+        resolvedConn.csrfToken,
+        fetchFn,
+        timeoutMs,
+      );
     }
   }
 
@@ -831,15 +943,14 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
     }
   }
 
-  const nowMs = Date.now();
   const activePresenceLockFiles: string[] = [];
   if (fs.existsSync(presenceDir)) {
     try {
       for (const name of fs.readdirSync(presenceDir)) {
         if (name.toLowerCase().endsWith(".lock")) {
           const fullLockPath = path.join(presenceDir, name);
-          // Validate `.lock` PID liveness so crashed IDE lock files never block switching forever (`B-24`)
-          if (isPresenceLockAlive(fullLockPath, name, nowMs)) {
+          // Validate `.lock` PID liveness (zero-byte & PID-less lock files NEVER count as active!)
+          if (isPresenceLockAlive(fullLockPath, name)) {
             activePresenceLockFiles.push(name);
           }
         }

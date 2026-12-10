@@ -344,6 +344,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">匿名哈希标准模式（Coming Soon · 暂未开放）</option>
                 </select>
               </label>
+              <label class="field">
+                <span class="field__label" data-i18n="bootAdminAntigravityFieldLabel">管理员本人 Antigravity 权限</span>
+                <span class="device-chip">
+                  <input id="boot-admin-antigravity" type="checkbox" checked />
+                  <span data-i18n="bootAdminAntigravityLabel">管理员本人开通 Antigravity AI 权限</span>
+                </span>
+              </label>
               <div class="field field--end">
                 <button id="btn-submit-bootstrap" type="submit" class="btn btn--primary" data-i18n="btnBootstrap">初始化家庭中心</button>
               </div>
@@ -436,8 +443,23 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <span id="recon-status-pill" class="pill pill--ok" data-i18n="reconOkPill">账实一致</span>
                   </div>
                 </div>
-                <div class="panel__body">
+                <div class="panel__body stack-list">
+                  <div id="recon-analysis-banner" class="stack-list"></div>
                   <div id="recon-bars-host" class="stack-list"></div>
+                </div>
+              </article>
+
+              <!-- Public Fair Violation & Anti-Tamper Integrity Feed (Visible to ALL Family Members & Admin) -->
+              <article id="fair-violations-card" class="panel" aria-labelledby="violations-heading">
+                <div class="panel__head">
+                  <div class="panel__title-wrap">
+                    <h2 id="violations-heading" class="panel__title" data-i18n="violationsTitle">全组公平违规与防篡改动态</h2>
+                    <p class="panel__desc" data-i18n="violationsDesc">公开透明、全员只读可见（管理员亦不可删除）：记录无权限使用尝试、插件文件篡改或 Hook 异常告警。</p>
+                  </div>
+                  <span id="violations-count-pill" class="pill pill--ok mono">0</span>
+                </div>
+                <div class="panel__body">
+                  <div id="violations-list" class="stack-list"></div>
                 </div>
               </article>
             </div>
@@ -635,8 +657,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
               <div class="grid-form">
                 <label class="field">
-                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID）</span>
+                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID 与脱敏前缀）</span>
                   <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
+                  <span id="member-email-masked-preview" class="meta-note mono"></span>
                 </label>
                 <label class="field">
                   <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
@@ -672,6 +695,26 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <span class="field__label" data-i18n="memberExpiresDateLabel">自动到期日（可选）</span>
                   <input id="member-expires-date" type="date" class="input mono" />
                 </label>
+              </div>
+
+              <!-- Structured Shared Family Permissions & Custom Tags (v0.5.0 E2EE Profile v2) -->
+              <div id="member-perms-tags-wrap" class="policy-4bucket-wrap">
+                <div class="policy-4bucket-head">
+                  <span class="field__label" data-i18n="memberPermsSectionTitle">家庭共享权益权限与自定义标签（端到端加密 · 全员可见）</span>
+                </div>
+                <div class="chip-grid" id="member-perms-checkboxes">
+                  <label class="device-chip"><input id="perm-antigravity" type="checkbox" checked /><span data-i18n="permAntigravity">Antigravity AI</span></label>
+                  <label class="device-chip"><input id="perm-googleOne" type="checkbox" checked /><span data-i18n="permGoogleOne">Google One 云盘</span></label>
+                  <label class="device-chip"><input id="perm-youtubePremium" type="checkbox" /><span data-i18n="permYoutubePremium">YouTube Premium</span></label>
+                  <label class="device-chip"><input id="perm-geminiPro" type="checkbox" checked /><span data-i18n="permGeminiPro">Gemini Pro / Ultra</span></label>
+                  <label class="device-chip"><input id="perm-playFamily" type="checkbox" /><span data-i18n="permPlayFamily">Play 家庭媒体库</span></label>
+                </div>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberTagsInputLabel">自定义标签（逗号分隔，最多 8 个短标签）</span>
+                  <input id="member-tags-input" type="text" class="input" data-i18n-placeholder="memberTagsPlaceholder" placeholder="例如：主力开发, 影音共享, 夜间使用" maxlength="200" />
+                </label>
+                <div id="member-tags-preview" class="chip-grid"></div>
+                <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">公平治理模式：管理员设为受限 (0%) 后仍保留完整网页管理权限，但本人使用 Antigravity 将被同等拦截并向全员公开告警。</p>
               </div>
 
               <!-- All-4-Bucket Policy Configuration Matrix -->
@@ -733,9 +776,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <table class="data-table data-table--responsive">
                 <thead>
                   <tr>
-                    <th data-i18n="thMember">席位成员（解密昵称 / 盲化 ID）</th>
-                    <th data-i18n="thRolePolicy">授权与状态</th>
-                    <th data-i18n="thPluginInstalled">插件装载状态</th>
+                    <th data-i18n="thMember">席位成员（昵称 / 脱敏邮箱）</th>
+                    <th data-i18n="thRolePolicy">角色、权限与标签</th>
+                    <th data-i18n="thPluginInstalled">插件在线与完整性</th>
                     <th data-i18n="thFloorBurst">保底额度与弹性上限</th>
                     <th data-i18n="thTodayUsage">当前整体用量（6 档色）</th>
                     <th id="th-quick-tune" data-i18n="thQuickTune">快捷管理操作</th>
@@ -1092,6 +1135,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="prompt_credits_drop" checked /><span data-i18n="whEvCreditsDrop">付费积分异常下降</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="slot_queue_ready" checked /><span data-i18n="whEvSlotReady">排麦就绪提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="policy_violation" checked /><span data-i18n="whEvPolicyViolation">无权限违规告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">防篡改完整性告警</span></label>
                     </div>
                   </div>
                   <div class="btn-row btn-row--end">
@@ -1329,6 +1374,28 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 </div>
               </article>
             </section>
+
+            <!-- Owner-Only Plugin Build Integrity Whitelist (v0.5.0) -->
+            <article id="integrity-hashes-card" class="panel is-hidden" aria-labelledby="integrity-hashes-heading">
+              <div class="panel__head">
+                <div class="panel__title-wrap">
+                  <h2 id="integrity-hashes-heading" class="panel__title" data-i18n="integrityWhitelistTitle">插件构建完整性白名单（防篡改校验）</h2>
+                  <p class="panel__desc" data-i18n="integrityWhitelistDesc">配置受信任客户端构建的 64 位 SHA-256 清单哈希（每行一个，支持自建与多版本并存）。留空表示暂不限制构建哈希。</p>
+                </div>
+                <span id="integrity-hashes-count-pill" class="pill pill--muted mono">0</span>
+              </div>
+              <div class="panel__body">
+                <form id="form-integrity-hashes" class="stack-form">
+                  <label class="field">
+                    <span class="field__label" data-i18n="integrityHashesInputLabel">受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）</span>
+                    <textarea id="integrity-hashes-input" class="input input--mono textarea" rows="3" data-i18n-placeholder="integrityHashesPlaceholder" placeholder="每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单"></textarea>
+                  </label>
+                  <div class="btn-row btn-row--end">
+                    <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存完整性白名单</button>
+                  </div>
+                </form>
+              </div>
+            </article>
           </div>
         </div>
 
@@ -1446,7 +1513,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.4.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
       </footer>
     </div>
   </div>
@@ -4492,10 +4559,158 @@ body.privacy-blur #models-breakdown-host {
     flex-shrink: 0;
   }
 }
+
+/* v0.5.0 Roster Permissions, Masked Email, Custom Tags, Integrity & Fair Violations */
+.seat-user__email {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  margin-top: 1px;
+}
+
+.perm-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.perm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.3;
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.perm-badge--yes {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: var(--tier-L1);
+}
+
+.perm-badge--no {
+  background: rgba(148, 163, 184, 0.08);
+  border-color: var(--border-subtle);
+  color: var(--ink-meta);
+}
+
+.perm-badge--no-strong {
+  background: rgba(239, 68, 68, 0.11);
+  border-color: rgba(239, 68, 68, 0.34);
+  color: var(--tier-L5);
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.4;
+  border: 1px solid transparent;
+}
+
+.tag-chip--0 {
+  background: rgba(45, 212, 191, 0.13);
+  border-color: rgba(45, 212, 191, 0.32);
+  color: var(--accent);
+}
+
+.tag-chip--1 {
+  background: rgba(14, 165, 233, 0.13);
+  border-color: rgba(14, 165, 233, 0.32);
+  color: var(--tier-L2);
+}
+
+.tag-chip--2 {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.34);
+  color: #818CF8;
+}
+
+.tag-chip--3 {
+  background: rgba(234, 179, 8, 0.13);
+  border-color: rgba(234, 179, 8, 0.32);
+  color: var(--tier-L3);
+}
+
+.integrity-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.violation-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-recessed);
+}
+
+.violation-item--admin {
+  border-color: rgba(239, 68, 68, 0.45);
+  border-left-width: 3px;
+  border-left-color: var(--tier-L5);
+}
+
+.violation-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.violation-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ink-meta);
+}
+
+.recon-analysis-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.recon-analysis-strip--info {
+  background: rgba(14, 165, 233, 0.08);
+  border-color: rgba(14, 165, 233, 0.28);
+  color: var(--ink-primary);
+}
+
+.recon-analysis-strip--warn {
+  background: rgba(249, 115, 22, 0.1);
+  border-color: rgba(249, 115, 22, 0.35);
+  color: var(--ink-primary);
+}
+
+.recon-analysis-strip--danger {
+  background: rgba(239, 68, 68, 0.11);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: var(--ink-primary);
+}
 `;
 
 export const DASHBOARD_JS = `// ============================================================================
-// agy-family-control v0.4.0 Zero-Knowledge Browser SPA (/app.js)
+// agy-family-control v0.5.0 Zero-Knowledge Browser SPA (/app.js)
 // Direction 1 · Slate Instrument (精密光学仪器)
 // Bilingual (zh-CN Default + Instant 中文 / EN Switch)
 // Dual-Key WebCrypto (Family Key + Owner Master Key + ECDH P-256 Sealed-Box)
@@ -4676,6 +4891,8 @@ export const I18N = {
     bootPrivacyLabel: "隐私模式",
     bootPrivacyStrict: "严格端到端加密（推荐 · 加密模型明细与成员备注）",
     bootPrivacyStd: "匿名哈希标准模式（Coming Soon · 暂未开放）",
+    bootAdminAntigravityFieldLabel: "管理员本人 Antigravity 权限",
+    bootAdminAntigravityLabel: "管理员本人开通 Antigravity AI 权限",
     btnBootstrap: "初始化家庭中心",
 
     kpiTodayCost: "当前窗口整体已用",
@@ -4761,6 +4978,24 @@ export const I18N = {
     reconSuspectHint: "检测到差额，未装插件席位：",
     reconSuspectNote: "。系统不猜测个人具体用量，建议提醒装载插件。",
     reconRulerAria: "账实对账光学标尺",
+    reconPendingInstallTitle: "待安装插件提醒（当前共享池尚未掉额）",
+    reconPendingInstallDesc: "以下拥有 Antigravity 权限的成员尚未安装插件，可提醒其尽快安装以便纳入对账：",
+    reconActiveUnmonitoredTitle: "检测到未归因消耗 · 请重点核查未装插件授权成员",
+    reconActiveUnmonitoredDesc: "官方总已用超过已装插件回传之和；尚未安装插件的 Antigravity 授权成员：",
+    reconOfflineSuspectPrefix: "离线或完整性异常授权成员：",
+    reconRestrictedViolationPrefix: "受限席位异常上报记录：",
+
+    violationsTitle: "全组公平违规与防篡改动态",
+    violationsDesc: "公开透明、全员只读可见（管理员亦不可删除）：记录无权限使用尝试、插件文件篡改或 Hook 异常告警。",
+    violationsEmpty: "当前全组运行正常，暂无无权限违规或防篡改告警记录。",
+    violationActorAdmin: "管理员",
+    violationActorMember: "成员",
+    violationRestrictedAttempt: "无权限使用尝试（已拦截）",
+    violationRestrictedRecorded: "无权限产生消耗记录",
+    violationIntegrityMismatch: "插件文件被修改（哈希不匹配）",
+    violationOldVersion: "客户端版本过旧（建议更新）",
+    violationStateTamper: "本地状态文件被篡改",
+    violationHookSuspect: "Hook 异常或疑似绕过",
 
     leasesTitle: "180 秒防撞车租约与排麦队列",
     leasesDesc: "协议层自动隐去发起账号 ID 与启动时刻，仅提示成员错峰发起重型并发任务。",
@@ -4904,7 +5139,24 @@ export const I18N = {
     btnAddMember: "+ 授权 / 限制成员槽位",
     memberFormTitleAdd: "新增家庭成员席位与 4 窗口配额策略",
     memberFormTitleEdit: "编辑家庭成员席位与 4 窗口配额策略",
-    memberEmailLabel: "成员邮箱（浏览器本地派生 64 位盲化 ID）",
+    memberEmailLabel: "成员邮箱（浏览器本地派生 64 位盲化 ID 与脱敏前缀）",
+    memberEmailMaskedPrefix: "本地脱敏预览：",
+    memberPermsSectionTitle: "家庭共享权益权限与自定义标签（端到端加密 · 全员可见）",
+    permAntigravity: "Antigravity AI",
+    permGoogleOne: "Google One 云盘",
+    permYoutubePremium: "YouTube Premium",
+    permGeminiPro: "Gemini Pro / Ultra",
+    permPlayFamily: "Play 家庭媒体库",
+    permShortAntigravity: "Antigravity",
+    permShortGoogleOne: "Google One",
+    permShortYoutubePremium: "YouTube",
+    permShortGeminiPro: "Gemini Pro",
+    permShortPlayFamily: "Play 家庭库",
+    permYes: "有",
+    permNo: "无",
+    memberTagsInputLabel: "自定义标签（逗号分隔，最多 8 个短标签）",
+    memberTagsPlaceholder: "例如：主力开发, 影音共享, 夜间使用",
+    memberRestrictedAdminHint: "公平治理模式：管理员设为受限 (0%) 后仍保留完整网页管理权限，但本人使用 Antigravity 将被同等拦截并向全员公开告警。",
     memberBlindIdLabel: "或直接填入 64 位盲化 ID",
     memberBlindIdPlaceholder: "解锁密钥箱后输入邮箱将自动填充",
     memberNickLabel: "成员昵称备注（本地端到端加密）",
@@ -4924,23 +5176,32 @@ export const I18N = {
     policyErrBurstBelowFloor: "弹性上限不可低于保底比例，请调整后再保存。",
     policyErrSumExceeds100: "全组保底比例总和超过 100%，请降低部分席位保底值。",
     btnSaveMember: "保存成员与 4 窗口策略",
-    thMember: "席位成员（解密昵称 / 盲化 ID）",
-    thRolePolicy: "授权与状态",
-    thPluginInstalled: "插件装载状态",
+    thMember: "席位成员（昵称 / 脱敏邮箱）",
+    thRolePolicy: "角色、权限与标签",
+    thPluginInstalled: "插件在线与完整性",
     thFloorBurst: "保底额度与弹性上限",
     thTodayUsage: "当前整体用量（6 档色）",
     thQuickTune: "快捷管理操作",
     blindPrefix: "盲化号 #",
-    roleAdmin: "主号",
+    roleAdmin: "管理员",
+    roleRestrictedAdmin: "受限管理员 (0%)",
     roleMember: "成员",
     policyAuthorized: "已授权",
     policyRestricted: "无权限 (0%)",
     statusBadgePaused: "已暂停",
     statusBadgeExpired: "已到期",
-    pluginInstalledActive: "已装插件 · 实时回传",
-    pluginInstalledIdle: "已装插件 · 静默/离线",
-    pluginNotInstalled: "未装插件 · 待提醒",
+    pluginInstalledOnline: "已安装·在线",
+    pluginInstalledActive: "已安装·在线",
+    pluginInstalledIdle: "已安装·空闲",
+    pluginInstalledOffline: "已安装·离线",
+    pluginNotInstalled: "未安装插件",
     pluginNotRequired: "受限席位 · 无需装机",
+    integrityVerified: "完整性正常",
+    integrityMismatch: "插件被修改",
+    integrityStateTampered: "状态被篡改",
+    integrityHookSuspect: "Hook 异常",
+    integrityUnknown: "待校验",
+    integrityOldVersion: "版本过旧",
     restrictedGuardText: "0% 硬护栏（无使用权限）",
     floorLabel: "保底 ",
     burstLabel: " / 上限 ",
@@ -5039,6 +5300,8 @@ export const I18N = {
     whEvCreditsDrop: "付费积分异常下降",
     whEvSlotReady: "排麦就绪提醒",
     whEvRenewal: "续费周期提醒",
+    whEvPolicyViolation: "无权限违规告警",
+    whEvIntegrityAlert: "防篡改完整性告警",
     btnSaveWebhook: "保存推送渠道",
     whEmpty: "尚未配置外部推送渠道。主号管理员可添加 Generic Webhook 或 Telegram Bot。",
     whMemberReadOnly: "外部推送渠道仅由主号管理员维护。您可以在右侧开启本机浏览器桌面提醒与免打扰时段。",
@@ -5131,7 +5394,13 @@ export const I18N = {
     thAuditRev: "版本",
     auditEmpty: "暂无治理审计记录。",
 
-    footerNote: "agy-family-control v0.4.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
+    integrityWhitelistTitle: "插件构建完整性白名单（防篡改校验）",
+    integrityWhitelistDesc: "配置受信任客户端构建的 64 位 SHA-256 清单哈希（每行一个，支持自建与多版本并存）。留空表示暂不限制构建哈希。",
+    integrityHashesInputLabel: "受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）",
+    integrityHashesPlaceholder: "每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单",
+    btnSaveIntegrityHashes: "保存完整性白名单",
+
+    footerNote: "agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -5253,6 +5522,8 @@ export const I18N = {
     msgMemberEcdhSaved: "已生成并登记本席位 ECDH P-256 成员公钥。",
     msgAutoLocked: "已超过设定无操作时间，系统已自动锁定并擦除内存密钥。",
     msgCopiedGeneric: "已复制到剪贴板。",
+    msgIntegrityHashesSaved: "插件构建完整性白名单已更新并立即生效。",
+    msgIntegrityHashesInvalid: "请每行输入有效的 64 位十六进制 SHA-256 构建哈希（或留空以清空白名单）。",
   },
 
   en: {
@@ -5382,6 +5653,8 @@ export const I18N = {
     bootPrivacyLabel: "Privacy Mode",
     bootPrivacyStrict: "E2EE Strict (Recommended · Encrypted model & member metadata)",
     bootPrivacyStd: "Pseudonymous Standard (Coming Soon)",
+    bootAdminAntigravityFieldLabel: "Admin Antigravity Permission",
+    bootAdminAntigravityLabel: "Enable Antigravity AI permission for Admin",
     btnBootstrap: "Bootstrap Family Hub",
 
     kpiTodayCost: "Current Window Pool Used",
@@ -5467,6 +5740,24 @@ export const I18N = {
     reconSuspectHint: "Drift detected. Unmonitored seats: ",
     reconSuspectNote: ". Individual unmonitored usage is never guessed; ask them to install the plugin.",
     reconRulerAria: "Quota reconciliation stacked calibration bar",
+    reconPendingInstallTitle: "Pending Plugin Installation (No Pool Consumption Yet)",
+    reconPendingInstallDesc: "These Antigravity-authorized seats have not installed the plugin yet:",
+    reconActiveUnmonitoredTitle: "Unattributed Usage Detected · Review Uninstalled Authorized Seats",
+    reconActiveUnmonitoredDesc: "Official pool drop exceeds reported plugin usage. Authorized seats missing plugin: ",
+    reconOfflineSuspectPrefix: "Offline or integrity-suspect authorized seats: ",
+    reconRestrictedViolationPrefix: "Restricted seats with recorded usage: ",
+
+    violationsTitle: "Family Fair Violation & Anti-Tamper Feed",
+    violationsDesc: "Public, read-only for every member and admin (cannot be deleted): tracks restricted usage attempts, file tampering, and hook anomalies.",
+    violationsEmpty: "All clear — no policy violations or client tampering alerts recorded.",
+    violationActorAdmin: "Admin",
+    violationActorMember: "Member",
+    violationRestrictedAttempt: "Restricted Usage Attempt (Blocked)",
+    violationRestrictedRecorded: "Restricted Usage Recorded",
+    violationIntegrityMismatch: "Client Files Modified (Hash Mismatch)",
+    violationOldVersion: "Outdated Client Version (Update Recommended)",
+    violationStateTamper: "Local State File Tampered",
+    violationHookSuspect: "Hook Bypass / Anomaly Suspect",
 
     leasesTitle: "180s Cooperative Leases & Slot Queue",
     leasesDesc: "Account IDs and start timestamps are omitted by protocol so members can stagger heavy workloads privately.",
@@ -5610,7 +5901,24 @@ export const I18N = {
     btnAddMember: "+ Authorize / Restrict Slot",
     memberFormTitleAdd: "Add Family Seat & 4-Window Quota Policy",
     memberFormTitleEdit: "Edit Family Seat & 4-Window Quota Policy",
-    memberEmailLabel: "Member Email (hashed locally to 64-hex blind ID)",
+    memberEmailLabel: "Member Email (hashed locally to 64-hex blind ID & masked prefix)",
+    memberEmailMaskedPrefix: "Local masked preview: ",
+    memberPermsSectionTitle: "Shared Family Permissions & Custom Tags (E2EE · Visible to All)",
+    permAntigravity: "Antigravity AI",
+    permGoogleOne: "Google One Storage",
+    permYoutubePremium: "YouTube Premium",
+    permGeminiPro: "Gemini Pro / Ultra",
+    permPlayFamily: "Play Family Library",
+    permShortAntigravity: "Antigravity",
+    permShortGoogleOne: "Google One",
+    permShortYoutubePremium: "YouTube",
+    permShortGeminiPro: "Gemini Pro",
+    permShortPlayFamily: "Play Family",
+    permYes: "Yes",
+    permNo: "No",
+    memberTagsInputLabel: "Custom Tags (comma-separated, up to 8 short tags)",
+    memberTagsPlaceholder: "e.g. Core Dev, Media Share, Night Shift",
+    memberRestrictedAdminHint: "Fair Governance: A restricted (0%) admin keeps full Web Dashboard admin access, but any Antigravity usage by them is blocked identically with a public family alert.",
     memberBlindIdLabel: "Or Pre-Computed 64-Hex Blind ID",
     memberBlindIdPlaceholder: "Auto-filled from email when vault unlocked",
     memberNickLabel: "Nickname (E2EE encrypted locally)",
@@ -5630,23 +5938,32 @@ export const I18N = {
     policyErrBurstBelowFloor: "Burst cap cannot be lower than guaranteed floor.",
     policyErrSumExceeds100: "Family guaranteed floor sum exceeds 100% for one or more windows.",
     btnSaveMember: "Save Member & 4-Window Policy",
-    thMember: "Member (Decrypted / Blind ID)",
-    thRolePolicy: "Access & Status",
-    thPluginInstalled: "Plugin Status",
+    thMember: "Member (Nickname / Masked Email)",
+    thRolePolicy: "Role, Permissions & Tags",
+    thPluginInstalled: "Plugin Status & Integrity",
     thFloorBurst: "Floor & Burst Ceiling",
     thTodayUsage: "Current Overall Usage (6-Tier)",
     thQuickTune: "Actions",
     blindPrefix: "Blind #",
-    roleAdmin: "Owner",
+    roleAdmin: "Admin",
+    roleRestrictedAdmin: "Restricted Admin (0%)",
     roleMember: "Member",
     policyAuthorized: "Authorized",
     policyRestricted: "Restricted (0%)",
     statusBadgePaused: "Paused",
     statusBadgeExpired: "Expired",
-    pluginInstalledActive: "Installed · Reporting",
-    pluginInstalledIdle: "Installed · Idle/Offline",
-    pluginNotInstalled: "Not Installed · Remind",
+    pluginInstalledOnline: "Installed · Online",
+    pluginInstalledActive: "Installed · Online",
+    pluginInstalledIdle: "Installed · Idle",
+    pluginInstalledOffline: "Installed · Offline",
+    pluginNotInstalled: "Not Installed",
     pluginNotRequired: "Restricted · Optional",
+    integrityVerified: "Verified",
+    integrityMismatch: "Files Modified",
+    integrityStateTampered: "State Tampered",
+    integrityHookSuspect: "Hook Anomaly",
+    integrityUnknown: "Unverified",
+    integrityOldVersion: "Old Version",
     restrictedGuardText: "0% Hard Guardrail (No Access)",
     floorLabel: "Floor ",
     burstLabel: " / Cap ",
@@ -5745,6 +6062,8 @@ export const I18N = {
     whEvCreditsDrop: "Paid Credits Drop",
     whEvSlotReady: "Slot Queue Ready",
     whEvRenewal: "Renewal Reminder",
+    whEvPolicyViolation: "Policy Violation Alert",
+    whEvIntegrityAlert: "Anti-Tamper Integrity Alert",
     btnSaveWebhook: "Save Channel",
     whEmpty: "No external webhooks configured yet. Owners can add Generic Webhook or Telegram Bot channels.",
     whMemberReadOnly: "External webhooks are managed by the family Owner. You can enable local browser alerts & quiet hours on the right.",
@@ -5837,7 +6156,13 @@ export const I18N = {
     thAuditRev: "Rev",
     auditEmpty: "No governance audit events recorded yet.",
 
-    footerNote: "agy-family-control v0.4.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
+    integrityWhitelistTitle: "Client Build Integrity Whitelist (Anti-Tamper)",
+    integrityWhitelistDesc: "Trusted 64-hex SHA-256 client build manifest hashes (one per line; supports self-hosted & multiple versions). Leave empty to disable hash enforcement.",
+    integrityHashesInputLabel: "Trusted clientBuildHash list (one 64-hex SHA-256 per line, max 16)",
+    integrityHashesPlaceholder: "Paste one 64-hex SHA-256 build hash per line, or leave empty to clear",
+    btnSaveIntegrityHashes: "Save Integrity Whitelist",
+
+    footerNote: "agy-family-control v0.5.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -5959,6 +6284,8 @@ export const I18N = {
     msgMemberEcdhSaved: "Generated and registered your seat's ECDH P-256 public key.",
     msgAutoLocked: "Auto-locked after inactivity timeout; RAM keys wiped.",
     msgCopiedGeneric: "Copied to clipboard.",
+    msgIntegrityHashesSaved: "Client build integrity whitelist saved and active.",
+    msgIntegrityHashesInvalid: "Enter valid 64-hex SHA-256 build hashes (one per line), or leave empty to clear.",
   },
 };
 
@@ -6029,6 +6356,7 @@ const AUDIT_ACTION_LABELS = {
   webhook_updated: { zh: "修改推送渠道", en: "Webhook Updated" },
   webhook_deleted: { zh: "删除推送渠道", en: "Webhook Deleted" },
   pin_lockout_triggered: { zh: "触发 PIN 暴力锁定", en: "PIN Lockout Triggered" },
+  integrity_hashes_updated: { zh: "更新构建完整性白名单", en: "Integrity Whitelist Updated" },
 };
 
 function formatAuditAction(actionEnum) {
@@ -6255,6 +6583,9 @@ let appState = {
   auditPageStack: [],
   auditNextCursor: null,
   editingMemberBlindId: "",
+  editingMemberPrevEmailMasked: "",
+  violations: [],
+  expectedClientHashes: [],
   privacyBlur: readBoolPref(PRIVACY_BLUR_STORAGE_KEY, false),
   anonymizedShareView: readBoolPref(ANON_VIEW_STORAGE_KEY, false),
   browserNotifyEnabled: readBoolPref(BROWSER_NOTIFY_STORAGE_KEY, false),
@@ -6270,8 +6601,73 @@ let appState = {
 };
 
 let lastMemberNameMap = new Map();
+let lastMemberProfileMap = new Map();
 let lastActivityMs = Date.now();
 let activeModalCloseCb = null;
+
+// ============================================================================
+// v0.5.0 Masked Email, Structured Permissions & Custom Tags Helpers (E2EE v2)
+// ============================================================================
+export function maskEmailPrefix3(email) {
+  const normalized = String(email || "").trim().toLowerCase();
+  const atIdx = normalized.lastIndexOf("@");
+  if (atIdx <= 0 || atIdx >= normalized.length - 1) return "";
+  const local = normalized.slice(0, atIdx);
+  const domain = normalized.slice(atIdx + 1);
+  if (!local || !domain || !domain.includes(".")) return "";
+  const keepLen = local.length >= 4 ? 3 : local.length === 3 ? 2 : 1;
+  return local.slice(0, keepLen) + "***@" + domain;
+}
+
+export function parseCustomTagsInput(raw) {
+  const parts = String(raw || "")
+    .split(/[,，;\\r\\n]+/)
+    .map((s) => s.trim().slice(0, 24))
+    .filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const tag of parts) {
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export function normalizeMemberProfile(decObj, accessPolicy = "authorized") {
+  const obj = decObj && typeof decObj === "object" ? decObj : {};
+  const permsIn = obj.permissions && typeof obj.permissions === "object" ? obj.permissions : {};
+  const antigravity =
+    accessPolicy === "restricted"
+      ? false
+      : accessPolicy === "authorized"
+        ? true
+        : Boolean(permsIn.antigravity ?? true);
+  const tagsRaw = Array.isArray(obj.tags) ? obj.tags : [];
+  const tags = [];
+  const seen = new Set();
+  for (const raw of tagsRaw) {
+    const clean = String(raw || "").trim().slice(0, 24);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    tags.push(clean);
+    if (tags.length >= 8) break;
+  }
+  return {
+    v: 2,
+    nickname: typeof obj.nickname === "string" ? obj.nickname.trim() : "",
+    emailMasked: typeof obj.emailMasked === "string" ? obj.emailMasked.trim() : "",
+    permissions: {
+      antigravity,
+      googleOne: Boolean(permsIn.googleOne),
+      youtubePremium: Boolean(permsIn.youtubePremium),
+      geminiPro: Boolean(permsIn.geminiPro),
+      playFamily: Boolean(permsIn.playFamily),
+    },
+    tags,
+  };
+}
 
 export function t(key, lang = appState.locale) {
   const dict = I18N[lang] || I18N["zh-CN"];
@@ -7657,7 +8053,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.4.0 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.5.0 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -8265,12 +8661,16 @@ function connectDashboardWebSocket(isRetry = false) {
           msg.type === "GRANT_VOTE_UPDATED" ||
           msg.type === "GRANT_DECIDED" ||
           msg.type === "RECONCILIATION_ALERT" ||
-          msg.type === "POLICY_UPDATED"
+          msg.type === "POLICY_UPDATED" ||
+          msg.type === "ROSTER_UPDATED" ||
+          msg.type === "VIOLATION_ALERT"
         ) {
           if (msg.type === "GRANT_REQUEST_CREATED") {
             maybeSendBrowserNotification(t("brandTitle"), t("whEvGrantCreated"));
           } else if (msg.type === "RECONCILIATION_ALERT") {
             maybeSendBrowserNotification(t("brandTitle"), t("whEvReconAlert"));
+          } else if (msg.type === "VIOLATION_ALERT") {
+            maybeSendBrowserNotification(t("brandTitle"), t("whEvPolicyViolation"));
           }
           await loadLiveDashboard(true);
         } else if (msg.type === "CHAT_MESSAGE_CREATED" && msg.message) {
@@ -8298,15 +8698,23 @@ function connectDashboardWebSocket(isRetry = false) {
   }
 }
 
-async function resolveMemberLabel(familyId, accountBlindId, e2eeProfileBlob) {
+async function resolveMemberProfile(familyId, accountBlindId, e2eeProfileBlob, accessPolicy = "authorized") {
   if (vaultState.unlocked && vaultState.familyId === familyId && e2eeProfileBlob) {
     const decProf = await decryptE2eeObject(
       vaultState.kE2ee,
       AAD_BUILDERS.memberProfile(familyId, accountBlindId),
       e2eeProfileBlob,
     );
-    if (decProf && decProf.nickname) return decProf.nickname;
+    if (decProf) {
+      return normalizeMemberProfile(decProf, accessPolicy);
+    }
   }
+  return normalizeMemberProfile(null, accessPolicy);
+}
+
+async function resolveMemberLabel(familyId, accountBlindId, e2eeProfileBlob, accessPolicy = "authorized") {
+  const prof = await resolveMemberProfile(familyId, accountBlindId, e2eeProfileBlob, accessPolicy);
+  if (prof.nickname) return prof.nickname;
   return t("blindPrefix") + shortHex(accountBlindId);
 }
 
@@ -8391,16 +8799,22 @@ async function buildOfflineDemoDataset() {
   ]);
 
   const seatDefs = [
-    [s1Id, t("demoSeat1Name")],
-    [s2Id, t("demoSeat2Name")],
-    [s3Id, t("demoSeat3Name")],
-    [s4Id, t("demoSeat4Name")],
-    [s5Id, t("demoSeat5Name")],
-    [s6Id, t("demoSeat6Name")],
+    [s1Id, t("demoSeat1Name"), "owner@example.com", { antigravity: true, googleOne: true, youtubePremium: true, geminiPro: true, playFamily: true }, appState.locale === "en" ? ["Owner", "Core Dev"] : ["家庭主号", "主力开发"]],
+    [s2Id, t("demoSeat2Name"), "linqi@example.com", { antigravity: true, googleOne: true, youtubePremium: true, geminiPro: true, playFamily: false }, appState.locale === "en" ? ["Backend", "Night Shift"] : ["后端开发", "夜间档"]],
+    [s3Id, t("demoSeat3Name"), "shenyan@example.com", { antigravity: true, googleOne: true, youtubePremium: false, geminiPro: true, playFamily: true }, appState.locale === "en" ? ["Frontend"] : ["前端开发"]],
+    [s4Id, t("demoSeat4Name"), "suhe@example.com", { antigravity: true, googleOne: true, youtubePremium: true, geminiPro: false, playFamily: false }, appState.locale === "en" ? ["Design"] : ["交互设计"]],
+    [s5Id, t("demoSeat5Name"), "guyan@example.com", { antigravity: true, googleOne: false, youtubePremium: false, geminiPro: true, playFamily: false }, appState.locale === "en" ? ["Pending Setup"] : ["待装插件"]],
+    [s6Id, t("demoSeat6Name"), "zhouming@example.org", { antigravity: false, googleOne: true, youtubePremium: true, geminiPro: false, playFamily: true }, appState.locale === "en" ? ["Media Only"] : ["影音专享"]],
   ];
   const profBlobs = await Promise.all(
-    seatDefs.map(([id, nickname]) =>
-      encryptE2eeObject(keys.kE2ee, AAD_BUILDERS.memberProfile(demoFamilyId, id), { nickname }),
+    seatDefs.map(([id, nickname, email, permissions, tags]) =>
+      encryptE2eeObject(keys.kE2ee, AAD_BUILDERS.memberProfile(demoFamilyId, id), {
+        v: 2,
+        nickname,
+        emailMasked: maskEmailPrefix3(email),
+        permissions,
+        tags,
+      }),
     ),
   );
 
@@ -8588,6 +9002,10 @@ async function buildOfflineDemoDataset() {
           ghostDropPct: 0,
           status: "alert_unattributed",
           suspectCount: 1,
+          authorizedNotInstalledBlindIds: [s5Id],
+          authorizedOfflineOrSuspectBlindIds: [],
+          restrictedViolationBlindIds: [],
+          analysisSeverity: "critical_unattributed",
         },
         {
           bucketId: "gemini-5h",
@@ -8597,22 +9015,50 @@ async function buildOfflineDemoDataset() {
           ghostDropPct: 0,
           status: "reconciled",
           suspectCount: 1,
+          authorizedNotInstalledBlindIds: [s5Id],
+          authorizedOfflineOrSuspectBlindIds: [],
+          restrictedViolationBlindIds: [],
+          analysisSeverity: "info_pending_install",
         },
       ],
+      unmonitoredAnalysis: {
+        analysisSeverity: "critical_unattributed",
+        authorizedNotInstalledBlindIds: [s5Id],
+        authorizedOfflineOrSuspectBlindIds: [],
+        restrictedViolationBlindIds: [],
+        worstBucketId: "3p-5h",
+        officialUsedPct: 78.0,
+        reportedTotalUsedPct: 68.0,
+        unattributedGapPct: 10.0,
+        ghostDropPct: 0,
+      },
+      recentViolations: [],
     },
   };
 
   appState.votingSettings = { votingQuorumMode: "all", votingTtlMinutes: 30 };
+  appState.violations = [
+    {
+      alertId: "v-demo-1",
+      accountBlindId: s6Id,
+      actorRole: "member",
+      violationKind: "restricted_usage_attempt",
+      bucketId: "3p-5h",
+      detailCode: "hook_blocked",
+      occurredAtMs: nowMs - 1_200_000,
+    },
+  ];
+  appState.expectedClientHashes = [];
 
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_active", hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
-      { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "3p-weekly", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "gemini-5h", allocatedPpm: 100_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-weekly", allocatedPpm: 100_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
-      { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "paused", pluginInstalled: false, activeStatus: "not_installed", hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.5.0", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "3p-weekly", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "gemini-5h", allocatedPpm: 100_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-weekly", allocatedPpm: 100_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
+      { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
     devices: devDefs.map(([deviceId, , boundId, lastSeen], idx) => ({
       deviceId,
@@ -8620,6 +9066,8 @@ async function buildOfflineDemoDataset() {
       boundAccountBlindId: boundId,
       boundAccountBlindIds: [boundId],
       lastFlushedAtMs: lastSeen,
+      integrityStatus: "verified",
+      clientVersion: "0.5.0",
       e2eeDeviceLabel: devBlobs[idx],
     })),
   };
@@ -9410,7 +9858,7 @@ function renderOwnerOpsPanels(memberNameMap) {
     clearChildren(transferSel);
     const curOwner = appState.summary?.family?.ownerAccountBlindId || "";
     const eligible = (appState.membersData?.members || []).filter(
-      (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active" && m.accountBlindId !== curOwner,
+      (m) => (m.status || "active") === "active" && m.accountBlindId !== curOwner,
     );
     for (const m of eligible) {
       const opt = el("option", "", memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId));
@@ -9420,6 +9868,130 @@ function renderOwnerOpsPanels(memberNameMap) {
     const tBtn = document.getElementById("btn-owner-transfer");
     if (tBtn) tBtn.disabled = eligible.length === 0;
   }
+
+  renderIntegrityHashesPanel();
+}
+
+function renderIntegrityHashesPanel() {
+  const countPill = document.getElementById("integrity-hashes-count-pill");
+  const textarea = document.getElementById("integrity-hashes-input");
+  const hashes = Array.isArray(appState.expectedClientHashes) ? appState.expectedClientHashes : [];
+  if (countPill) {
+    countPill.textContent = String(hashes.length);
+    countPill.className = hashes.length > 0 ? "pill pill--ok mono" : "pill pill--muted mono";
+  }
+  if (textarea && document.activeElement !== textarea) {
+    textarea.value = hashes.join("\\n");
+  }
+}
+
+function buildIntegrityPill(integrityStatus, clientVersion) {
+  const verSuffix = clientVersion ? " · v" + String(clientVersion).replace(/^v/i, "") : "";
+  if (integrityStatus === "verified") {
+    return makeDotPill("pill--ok", "status-dot--ok", t("integrityVerified") + verSuffix);
+  }
+  if (integrityStatus === "mismatch") {
+    return makeDotPill("pill--danger", "status-dot--danger", t("integrityMismatch") + verSuffix);
+  }
+  if (integrityStatus === "state_tampered") {
+    return makeDotPill("pill--danger", "status-dot--danger", t("integrityStateTampered") + verSuffix);
+  }
+  if (integrityStatus === "hook_suspect") {
+    return makeDotPill("pill--danger", "status-dot--danger", t("integrityHookSuspect") + verSuffix);
+  }
+  return el("span", "pill pill--muted", t("integrityUnknown") + verSuffix);
+}
+
+function renderViolationsFeed(memberNameMap, memberProfileMap) {
+  const host = document.getElementById("violations-list");
+  const countPill = document.getElementById("violations-count-pill");
+  const rawList =
+    Array.isArray(appState.violations) && appState.violations.length > 0
+      ? appState.violations
+      : (appState.summary?.liveState?.recentViolations || appState.membersData?.recentViolations || []);
+  if (countPill) {
+    countPill.textContent = String(rawList.length);
+    countPill.className = rawList.length > 0 ? "pill pill--danger mono" : "pill pill--ok mono";
+  }
+  if (!host) return;
+  clearChildren(host);
+  if (rawList.length === 0) {
+    host.appendChild(el("div", "empty-hint", t("violationsEmpty")));
+    return;
+  }
+
+  for (const v of rawList.slice(0, 30)) {
+    const isAdminActor = v.actorRole === "admin";
+    const card = el("div", isAdminActor ? "violation-item violation-item--admin" : "violation-item");
+    const hd = el("div", "violation-item__head");
+    const left = el("div", "btn-row");
+    const name = memberNameMap.get(v.accountBlindId) || shortHex(v.accountBlindId);
+    const prof = memberProfileMap.get(v.accountBlindId);
+    const whoLabel = prof?.emailMasked ? name + " (" + prof.emailMasked + ")" : name;
+    left.appendChild(el("strong", "privacy-sensitive", whoLabel));
+    left.appendChild(
+      el(
+        "span",
+        isAdminActor ? "pill pill--danger" : "pill pill--muted",
+        isAdminActor ? t("violationActorAdmin") : t("violationActorMember"),
+      ),
+    );
+    hd.appendChild(left);
+
+    const detail = String(v.detailCode || "");
+    let kindText = t("violationRestrictedAttempt");
+    let kindPillCls = "pill--danger";
+    if (v.violationKind === "restricted_usage_recorded") {
+      kindText = t("violationRestrictedRecorded");
+    } else if (v.violationKind === "integrity_mismatch") {
+      if (detail.startsWith("old_version:")) {
+        kindText = t("violationOldVersion");
+        kindPillCls = "pill--warn";
+      } else {
+        kindText = t("violationIntegrityMismatch");
+      }
+    } else if (v.violationKind === "state_tamper_detected") {
+      kindText = t("violationStateTamper");
+    } else if (v.violationKind === "hook_bypass_suspect") {
+      kindText = t("violationHookSuspect");
+    }
+    hd.appendChild(makeDotPill(kindPillCls, kindPillCls === "pill--warn" ? "status-dot--warn" : "status-dot--danger", kindText));
+    card.appendChild(hd);
+
+    const meta = el("div", "violation-item__meta mono");
+    if (v.bucketId) {
+      meta.appendChild(el("span", "", formatBucketShortLabel(v.bucketId)));
+    }
+    if (detail) {
+      meta.appendChild(el("span", "", detail));
+    }
+    if (v.occurredAtMs) {
+      const ts = el("span", "", formatLocalDateTime(v.occurredAtMs));
+      ts.setAttribute("title", new Date(v.occurredAtMs).toISOString());
+      meta.appendChild(ts);
+    }
+    card.appendChild(meta);
+    host.appendChild(card);
+  }
+}
+
+function renderMemberTagsPreview() {
+  const inp = document.getElementById("member-tags-input");
+  const preview = document.getElementById("member-tags-preview");
+  if (!inp || !preview) return;
+  clearChildren(preview);
+  const tags = parseCustomTagsInput(inp.value);
+  tags.forEach((tag, idx) => {
+    preview.appendChild(el("span", "tag-chip tag-chip--" + (idx % 4), tag));
+  });
+}
+
+function syncRestrictedAdminHint() {
+  const hint = document.getElementById("member-restricted-admin-hint");
+  if (!hint) return;
+  const isAdminRole = document.getElementById("member-role")?.value === "admin";
+  const isRestricted = document.getElementById("member-access-policy")?.value === "restricted";
+  hint.classList.toggle("is-hidden", !(isAdminRole && isRestricted));
 }
 
 // ============================================================================
@@ -9516,6 +10088,7 @@ async function renderAll() {
   document.getElementById("owner-only-section")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("owner-events-section")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("owner-ops-section")?.classList.toggle("is-hidden", !isAdmin);
+  document.getElementById("integrity-hashes-card")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("owner-member-locked")?.classList.toggle("is-hidden", isAdmin || showAuthCard || showBootstrap);
   document.getElementById("admin-enroll-wrap")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("admin-devices-wrap")?.classList.toggle("is-hidden", !isAdmin);
@@ -9538,13 +10111,16 @@ async function renderAll() {
     !summary?.viewer?.accountBlindId;
   document.getElementById("seat-claim-card")?.classList.toggle("is-hidden", !showSeatClaim);
 
-  // Decrypt member nicknames
+  // Decrypt member v2 profiles (nickname + emailMasked + permissions + custom tags)
   const memberNameMap = new Map();
+  const memberProfileMap = new Map();
   for (const m of members) {
-    const label = await resolveMemberLabel(familyId, m.accountBlindId, m.e2eeProfileBlob);
-    memberNameMap.set(m.accountBlindId, label);
+    const prof = await resolveMemberProfile(familyId, m.accountBlindId, m.e2eeProfileBlob, m.accessPolicy);
+    memberProfileMap.set(m.accountBlindId, prof);
+    memberNameMap.set(m.accountBlindId, prof.nickname || (t("blindPrefix") + shortHex(m.accountBlindId)));
   }
   lastMemberNameMap = memberNameMap;
+  lastMemberProfileMap = memberProfileMap;
 
   // Anonymized label helper (Seat A / Seat B / ...)
   const anonIndexMap = new Map();
@@ -9801,11 +10377,86 @@ async function renderAll() {
   const grantBucketSel = document.getElementById("grant-bucket-id");
   if (grantBucketSel) syncGrantResetFieldFromBucket(grantBucketSel.value || "3p-5h");
 
-  // 2. Anti-carpool drift banner & stacked optical calibration rulers
+  // 2. Anti-carpool drift banner, usage-linked unmonitored analysis & stacked optical calibration rulers
+  const analysis = summary?.liveState?.unmonitoredAnalysis || appState.membersData?.unmonitoredAnalysis || null;
+  const formatSeatWithMask = (blindId) => {
+    if (appState.anonymizedShareView) {
+      return anonIndexMap.get(blindId) || shortHex(blindId);
+    }
+    const nm = memberNameMap.get(blindId) || shortHex(blindId);
+    const prof = memberProfileMap.get(blindId);
+    return prof?.emailMasked ? nm + " (" + prof.emailMasked + ")" : nm;
+  };
   const hasAlertRecon =
     showWorkspace &&
-    recons.some((r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop");
+    (recons.some((r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop") ||
+      analysis?.analysisSeverity === "critical_unattributed" ||
+      analysis?.analysisSeverity === "critical_violation");
   document.getElementById("drift-banner")?.classList.toggle("is-hidden", !hasAlertRecon);
+  const driftDetailEl = document.getElementById("drift-banner-detail");
+  if (driftDetailEl) {
+    const notInstIds = analysis?.authorizedNotInstalledBlindIds || [];
+    if (hasAlertRecon && notInstIds.length > 0) {
+      driftDetailEl.textContent =
+        t("reconActiveUnmonitoredDesc") + notInstIds.map(formatSeatWithMask).join(" / ");
+    } else {
+      driftDetailEl.textContent = t("driftDesc");
+    }
+  }
+
+  const reconAnalysisHost = document.getElementById("recon-analysis-banner");
+  if (reconAnalysisHost) {
+    clearChildren(reconAnalysisHost);
+    if (analysis && analysis.analysisSeverity && analysis.analysisSeverity !== "ok") {
+      const sev = analysis.analysisSeverity;
+      const stripCls =
+        sev === "info_pending_install"
+          ? "recon-analysis-strip recon-analysis-strip--info"
+          : sev === "warn_unattributed"
+            ? "recon-analysis-strip recon-analysis-strip--warn"
+            : "recon-analysis-strip recon-analysis-strip--danger";
+      const strip = el("div", stripCls);
+      strip.appendChild(makeIconSvg("alert", sev === "info_pending_install" ? "icon icon--muted" : "icon icon--warn"));
+      const body = el("div", "stack-list");
+      body.appendChild(
+        el(
+          "strong",
+          "",
+          sev === "info_pending_install" ? t("reconPendingInstallTitle") : t("reconActiveUnmonitoredTitle"),
+        ),
+      );
+      const notInst = (analysis.authorizedNotInstalledBlindIds || []).map(formatSeatWithMask);
+      if (notInst.length > 0) {
+        const line = el("div");
+        line.appendChild(
+          document.createTextNode(
+            sev === "info_pending_install" ? t("reconPendingInstallDesc") + " " : t("reconActiveUnmonitoredDesc"),
+          ),
+        );
+        line.appendChild(el("strong", "privacy-sensitive", notInst.join(" / ")));
+        body.appendChild(line);
+      }
+      const offSuspect = (analysis.authorizedOfflineOrSuspectBlindIds || []).map(formatSeatWithMask);
+      if (offSuspect.length > 0 && sev !== "info_pending_install") {
+        const line = el("div");
+        line.appendChild(document.createTextNode(t("reconOfflineSuspectPrefix")));
+        line.appendChild(el("strong", "privacy-sensitive", offSuspect.join(" / ")));
+        body.appendChild(line);
+      }
+      const restViol = (analysis.restrictedViolationBlindIds || []).map(formatSeatWithMask);
+      if (restViol.length > 0) {
+        const line = el("div");
+        line.appendChild(document.createTextNode(t("reconRestrictedViolationPrefix")));
+        line.appendChild(el("strong", "privacy-sensitive", restViol.join(" / ")));
+        body.appendChild(line);
+      }
+      strip.appendChild(body);
+      reconAnalysisHost.appendChild(strip);
+    }
+  }
+
+  // 2b. Public Fair Violation & Anti-Tamper Integrity Feed (visible to ALL family members & admin)
+  renderViolationsFeed(memberNameMap, memberProfileMap);
 
   const reconPill = document.getElementById("recon-status-pill");
   if (reconPill) {
@@ -10178,6 +10829,7 @@ async function renderAll() {
     for (const m of members) {
       const tr = el("tr");
       const displayName = memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId);
+      const prof = memberProfileMap.get(m.accountBlindId) || normalizeMemberProfile(null, m.accessPolicy);
       const seatStatus = m.status || "active";
 
       const tdWho = el("td");
@@ -10185,7 +10837,10 @@ async function renderAll() {
       const userBox = el("div", "seat-user");
       userBox.appendChild(el("span", "monogram", monogramChar(displayName)));
       const nameCol = el("div");
-      nameCol.appendChild(el("span", "seat-user__name", displayName));
+      nameCol.appendChild(el("span", "seat-user__name privacy-sensitive", displayName));
+      if (prof.emailMasked) {
+        nameCol.appendChild(el("span", "seat-user__email mono privacy-sensitive", prof.emailMasked));
+      }
       nameCol.appendChild(el("span", "seat-user__hash mono", shortHex(m.accountBlindId)));
       userBox.appendChild(nameCol);
       tdWho.appendChild(userBox);
@@ -10194,38 +10849,95 @@ async function renderAll() {
       const tdRole = el("td");
       tdRole.setAttribute("data-label", t("thRolePolicy"));
       const roleWrap = el("div", "btn-row");
-      const roleText = m.role === "admin" ? t("roleAdmin") : t("roleMember");
-      const polText = m.accessPolicy === "authorized" ? t("policyAuthorized") : t("policyRestricted");
-      roleWrap.appendChild(
-        makeDotPill(
-          m.accessPolicy === "authorized" ? "pill--ok" : "pill--muted",
-          m.accessPolicy === "authorized" ? "status-dot--ok" : "status-dot--L6",
-          roleText + " · " + polText,
-        ),
-      );
+      const isRestrictedAdmin = m.role === "admin" && m.accessPolicy === "restricted";
+      const roleText = isRestrictedAdmin
+        ? t("roleRestrictedAdmin")
+        : m.role === "admin"
+          ? t("roleAdmin")
+          : t("roleMember");
+      const rolePillCls = isRestrictedAdmin
+        ? "pill--warn"
+        : m.role === "admin"
+          ? "pill--accent"
+          : "pill--muted";
+      roleWrap.appendChild(el("span", "pill " + rolePillCls, roleText));
       if (seatStatus === "paused") roleWrap.appendChild(el("span", "pill pill--warn", t("statusBadgePaused")));
       else if (seatStatus === "expired") roleWrap.appendChild(el("span", "pill pill--danger", t("statusBadgeExpired")));
       tdRole.appendChild(roleWrap);
+
+      // Explicit Yes/No structured shared permissions badges
+      const permGrid = el("div", "perm-grid");
+      const permDefs = [
+        ["antigravity", t("permShortAntigravity"), m.accessPolicy === "authorized", true],
+        ["googleOne", t("permShortGoogleOne"), Boolean(prof.permissions.googleOne), false],
+        ["youtubePremium", t("permShortYoutubePremium"), Boolean(prof.permissions.youtubePremium), false],
+        ["geminiPro", t("permShortGeminiPro"), Boolean(prof.permissions.geminiPro), false],
+        ["playFamily", t("permShortPlayFamily"), Boolean(prof.permissions.playFamily), false],
+      ];
+      for (const [, lbl, granted, isCore] of permDefs) {
+        const badgeCls = granted
+          ? "perm-badge perm-badge--yes"
+          : isCore
+            ? "perm-badge perm-badge--no-strong"
+            : "perm-badge perm-badge--no";
+        const badge = el("span", badgeCls);
+        badge.appendChild(makeIconSvg(granted ? "check" : "x", "icon-sm"));
+        badge.appendChild(el("span", "", lbl + ": " + (granted ? t("permYes") : t("permNo"))));
+        permGrid.appendChild(badge);
+      }
+      tdRole.appendChild(permGrid);
+
+      if (prof.tags && prof.tags.length > 0) {
+        const tagRow = el("div", "perm-grid");
+        prof.tags.forEach((tg, idx) => {
+          tagRow.appendChild(el("span", "tag-chip tag-chip--" + (idx % 4), tg));
+        });
+        tdRole.appendChild(tagRow);
+      }
       tr.appendChild(tdRole);
 
       const tdPlugin = el("td");
       tdPlugin.setAttribute("data-label", t("thPluginInstalled"));
+      const plugCol = el("div", "integrity-col");
+      const rawStatus = m.activeStatus || (m.pluginInstalled ? "installed_online" : "not_installed");
+      const normStatus = rawStatus === "installed_active" ? "installed_online" : rawStatus;
       if (m.accessPolicy === "restricted" && !m.pluginInstalled) {
-        tdPlugin.appendChild(el("span", "pill pill--muted", t("pluginNotRequired")));
+        plugCol.appendChild(el("span", "pill pill--muted", t("pluginNotRequired")));
       } else {
-        const pStatus = m.activeStatus || (m.pluginInstalled ? "installed_active" : "not_installed");
         const pText =
-          pStatus === "installed_active"
-            ? t("pluginInstalledActive")
-            : pStatus === "installed_idle"
+          normStatus === "installed_online"
+            ? t("pluginInstalledOnline")
+            : normStatus === "installed_idle"
               ? t("pluginInstalledIdle")
-              : t("pluginNotInstalled");
+              : normStatus === "installed_offline"
+                ? t("pluginInstalledOffline")
+                : t("pluginNotInstalled");
         const pCls =
-          pStatus === "installed_active" ? "pill--ok" : pStatus === "installed_idle" ? "pill--warn" : "pill--danger";
+          normStatus === "installed_online"
+            ? "pill--ok"
+            : normStatus === "installed_idle"
+              ? "pill--warn"
+              : normStatus === "installed_offline"
+                ? "pill--muted"
+                : "pill--danger";
         const dCls =
-          pStatus === "installed_active" ? "status-dot--ok" : pStatus === "installed_idle" ? "status-dot--warn" : "status-dot--danger";
-        tdPlugin.appendChild(makeDotPill(pCls, dCls, pText));
+          normStatus === "installed_online"
+            ? "status-dot--ok"
+            : normStatus === "installed_idle"
+              ? "status-dot--warn"
+              : normStatus === "installed_offline"
+                ? "status-dot--muted"
+                : "status-dot--danger";
+        const stPill = makeDotPill(pCls, dCls, pText);
+        if (m.lastSeenMs) {
+          stPill.setAttribute("title", t("deviceLastSeenPrefix") + formatLocalDateTime(m.lastSeenMs));
+        }
+        plugCol.appendChild(stPill);
       }
+      if (m.pluginInstalled || (m.integrityStatus && m.integrityStatus !== "unknown")) {
+        plugCol.appendChild(buildIntegrityPill(m.integrityStatus || "unknown", m.clientVersion || null));
+      }
+      tdPlugin.appendChild(plugCol);
       tr.appendChild(tdPlugin);
 
       const tdPol = el("td");
@@ -10260,7 +10972,10 @@ async function renderAll() {
       tdUsage.setAttribute("data-label", t("thTodayUsage"));
       const memberLiveRows = liveLedger.filter((l) => l.accountBlindId === m.accountBlindId);
       const maxUsedPpm = memberLiveRows.reduce((acc, r) => Math.max(acc, Number(r.usedEstimatedPpm || 0)), 0);
-      const usedPct = Math.min(100, maxUsedPpm / 10_000);
+      const usedPct = Math.min(
+        100,
+        m.liveWindowUsedPct != null ? Number(m.liveWindowUsedPct) : maxUsedPpm / 10_000,
+      );
       const tier = classifyQuotaAlertTier(usedPct);
       const usageWrap = el("div", "usage-cell");
       usageWrap.appendChild(
@@ -10348,6 +11063,9 @@ async function renderAll() {
             d.status === "active" ? t("deviceStatusActive") : t("deviceStatusRevoked"),
           ),
         );
+        if (d.integrityStatus || d.clientVersion) {
+          chip.appendChild(buildIntegrityPill(d.integrityStatus || "unknown", d.clientVersion || null));
+        }
         const boundIds = Array.from(
           new Set([...(d.boundAccountBlindIds || []), ...(d.boundAccountBlindId ? [d.boundAccountBlindId] : [])]),
         );
@@ -10993,6 +11711,7 @@ async function loadLiveDashboard(quiet = false) {
       apiFetch("/api/v1/dashboard/chat/rooms").catch(() => ({ rooms: [], familyMembers: [] })),
       apiFetch("/api/v1/dashboard/family-ledger").catch(() => ({})),
       apiFetch("/api/v1/dashboard/voting-settings").catch(() => ({ votingQuorumMode: "all", votingTtlMinutes: 30 })),
+      apiFetch("/api/v1/dashboard/violations?limit=50").catch(() => ({ violations: [] })),
     ];
     if (isAdmin) {
       reqs.push(apiFetch("/api/v1/dashboard/trends").catch(() => null));
@@ -11002,6 +11721,7 @@ async function loadLiveDashboard(quiet = false) {
       reqs.push(apiFetch("/api/v1/dashboard/enrollment-codes").catch(() => ({ codes: [] })));
       reqs.push(apiFetch("/api/v1/dashboard/audit-events?limit=25").catch(() => ({ events: [] })));
       reqs.push(apiFetch("/api/v1/dashboard/keys/versions").catch(() => ({ versions: [] })));
+      reqs.push(apiFetch("/api/v1/dashboard/integrity-hashes").catch(() => ({ expectedClientHashes: [] })));
     }
 
     const results = await Promise.all(reqs);
@@ -11019,20 +11739,26 @@ async function loadLiveDashboard(quiet = false) {
       votingQuorumMode: results[4]?.votingQuorumMode || "all",
       votingTtlMinutes: results[4]?.votingTtlMinutes || 30,
     };
+    appState.violations = Array.isArray(results[5]?.violations)
+      ? results[5].violations
+      : (summary?.liveState?.recentViolations || []);
 
     await decryptFamilyLedgerBlobs(familyId);
 
     if (isAdmin) {
-      appState.trends = results[5] || null;
-      appState.ownerModels = results[6] || null;
-      appState.webhooks = results[7]?.webhooks || [];
-      appState.priceCatalog = results[8] || { priceCatalogVersion: 1, entries: [] };
-      appState.enrollmentCodes = results[9]?.codes || [];
-      appState.auditEvents = results[10]?.events || [];
-      appState.auditNextCursor = results[10]?.nextBeforeMs
-        ? { beforeMs: results[10].nextBeforeMs, beforeEventId: results[10].nextBeforeEventId || "" }
+      appState.trends = results[6] || null;
+      appState.ownerModels = results[7] || null;
+      appState.webhooks = results[8]?.webhooks || [];
+      appState.priceCatalog = results[9] || { priceCatalogVersion: 1, entries: [] };
+      appState.enrollmentCodes = results[10]?.codes || [];
+      appState.auditEvents = results[11]?.events || [];
+      appState.auditNextCursor = results[11]?.nextBeforeMs
+        ? { beforeMs: results[11].nextBeforeMs, beforeEventId: results[11].nextBeforeEventId || "" }
         : null;
-      appState.keyVersions = results[11]?.versions || [];
+      appState.keyVersions = results[12]?.versions || [];
+      appState.expectedClientHashes = Array.isArray(results[13]?.expectedClientHashes)
+        ? results[13].expectedClientHashes
+        : [];
 
       if (
         vaultState.ownerUnlocked &&
@@ -11057,6 +11783,7 @@ async function loadLiveDashboard(quiet = false) {
       appState.enrollmentCodes = [];
       appState.auditEvents = [];
       appState.keyVersions = [];
+      appState.expectedClientHashes = [];
     }
 
     if (appState.chatRooms.length > 0) {
@@ -11227,10 +11954,13 @@ function openMemberEditDrawer(member, decryptedNickname) {
   const form = document.getElementById("form-add-member");
   if (!form) return;
   appState.editingMemberBlindId = member.accountBlindId;
+  const prof = lastMemberProfileMap.get(member.accountBlindId) || normalizeMemberProfile(null, member.accessPolicy);
+  appState.editingMemberPrevEmailMasked = prof.emailMasked || "";
   form.classList.remove("is-hidden");
   const titleEl = document.getElementById("member-form-mode-title");
   if (titleEl) titleEl.textContent = t("memberFormTitleEdit") + " · " + decryptedNickname;
   const emailIn = document.getElementById("member-email-local");
+  const maskedPreview = document.getElementById("member-email-masked-preview");
   const blindIn = document.getElementById("member-blind-id");
   const nickIn = document.getElementById("member-nickname");
   const polSel = document.getElementById("member-access-policy");
@@ -11239,12 +11969,29 @@ function openMemberEditDrawer(member, decryptedNickname) {
   const expIn = document.getElementById("member-expires-date");
 
   if (emailIn) emailIn.value = "";
+  if (maskedPreview) {
+    maskedPreview.textContent = prof.emailMasked ? t("memberEmailMaskedPrefix") + prof.emailMasked : "";
+  }
   if (blindIn) { blindIn.value = member.accountBlindId; blindIn.readOnly = true; }
   if (nickIn) nickIn.value = decryptedNickname.startsWith(t("blindPrefix")) ? "" : decryptedNickname;
   if (polSel) polSel.value = member.accessPolicy || "authorized";
   if (roleSel) roleSel.value = member.role || "member";
   if (stSel) stSel.value = member.status || "active";
   if (expIn) expIn.value = member.expiresAtMs ? formatLocalDateKey(member.expiresAtMs) : "";
+
+  const setCb = (id, checked) => {
+    const cb = document.getElementById(id);
+    if (cb) cb.checked = Boolean(checked);
+  };
+  setCb("perm-antigravity", member.accessPolicy !== "restricted");
+  setCb("perm-googleOne", prof.permissions.googleOne);
+  setCb("perm-youtubePremium", prof.permissions.youtubePremium);
+  setCb("perm-geminiPro", prof.permissions.geminiPro);
+  setCb("perm-playFamily", prof.permissions.playFamily);
+  const tagsIn = document.getElementById("member-tags-input");
+  if (tagsIn) tagsIn.value = (prof.tags || []).join(", ");
+  renderMemberTagsPreview();
+  syncRestrictedAdminHint();
 
   const polMap = new Map((member.policies || []).map((p) => [p.bucketId, p]));
   const setPair = (bid, fId, bId, defF, defB) => {
@@ -11264,20 +12011,34 @@ function openMemberEditDrawer(member, decryptedNickname) {
 
 function resetMemberFormDrawer() {
   appState.editingMemberBlindId = "";
+  appState.editingMemberPrevEmailMasked = "";
   const titleEl = document.getElementById("member-form-mode-title");
   if (titleEl) titleEl.textContent = t("memberFormTitleAdd");
   const blindIn = document.getElementById("member-blind-id");
   if (blindIn) { blindIn.value = ""; blindIn.readOnly = false; }
-  ["member-email-local", "member-nickname", "member-expires-date"].forEach((id) => {
+  ["member-email-local", "member-nickname", "member-expires-date", "member-tags-input"].forEach((id) => {
     const n = document.getElementById(id);
     if (n) n.value = "";
   });
+  const maskedPreview = document.getElementById("member-email-masked-preview");
+  if (maskedPreview) maskedPreview.textContent = "";
   const stSel = document.getElementById("member-status");
   if (stSel) stSel.value = "active";
   const polSel = document.getElementById("member-access-policy");
   if (polSel) polSel.value = "authorized";
   const roleSel = document.getElementById("member-role");
   if (roleSel) roleSel.value = "member";
+  const setCb = (id, checked) => {
+    const cb = document.getElementById(id);
+    if (cb) cb.checked = Boolean(checked);
+  };
+  setCb("perm-antigravity", true);
+  setCb("perm-googleOne", true);
+  setCb("perm-youtubePremium", false);
+  setCb("perm-geminiPro", true);
+  setCb("perm-playFamily", false);
+  renderMemberTagsPreview();
+  syncRestrictedAdminHint();
   update4BucketPolicySums();
 }
 
@@ -11716,6 +12477,8 @@ async function zeroizeVaultAndSignOut(reasonKey) {
   appState.decryptedLedger = null;
   appState.decryptedCovenant = null;
   appState.decryptedFamilyName = "";
+  appState.violations = [];
+  appState.expectedClientHashes = [];
   writeSessionAdminToken("");
   writeMemberSessionToken("");
   teardownWebSocket();
@@ -12162,7 +12925,7 @@ function wireEvents() {
     }
   });
 
-  // First-Run Bootstrap with Mandatory Backup Modal (\`U20\`)
+  // First-Run Bootstrap with Mandatory Backup Modal (\`U20\`) & v0.5.0 Fair Admin Option
   document.getElementById("form-bootstrap")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const familyId = (document.getElementById("input-family-id")?.value?.trim() || crypto.randomUUID()).toLowerCase();
@@ -12170,21 +12933,42 @@ function wireEvents() {
     const adminEmail = document.getElementById("boot-admin-email")?.value?.trim() || "";
     const nickname = document.getElementById("boot-admin-nickname")?.value?.trim() || "Admin";
     const familyName = document.getElementById("boot-family-name")?.value?.trim() || "";
+    const adminHasAntigravity = document.getElementById("boot-admin-antigravity")?.checked !== false;
+    const adminAccessPolicy = adminHasAntigravity ? "authorized" : "restricted";
     const privacyMode = "e2ee_strict";
 
     await runWithDerivingState("btn-submit-bootstrap", async () => {
       const keys = await deriveFamilyKeys(passkey, familyId, 600000);
       vaultState = { ...vaultState, unlocked: true, familyId, ...keys };
       const adminAccountBlindId = await computeAccountBlindId(keys.kBlind, adminEmail);
+      const emailMasked = maskEmailPrefix3(adminEmail);
       const e2eeProfileBlob = await encryptE2eeObject(
         keys.kE2ee,
         AAD_BUILDERS.memberProfile(familyId, adminAccountBlindId),
-        { nickname },
+        {
+          v: 2,
+          nickname,
+          ...(emailMasked ? { emailMasked } : {}),
+          permissions: {
+            antigravity: adminHasAntigravity,
+            googleOne: true,
+            youtubePremium: false,
+            geminiPro: adminHasAntigravity,
+            playFamily: false,
+          },
+          tags: [],
+        },
       );
       try {
         await apiFetch("/api/v1/dashboard/bootstrap", {
           method: "POST",
-          body: JSON.stringify({ familyId, adminAccountBlindId, privacyMode, e2eeProfileBlob }),
+          body: JSON.stringify({
+            familyId,
+            adminAccountBlindId,
+            adminAccessPolicy,
+            privacyMode,
+            e2eeProfileBlob,
+          }),
         });
         if (familyName) {
           const e2eeFamilyNameBlob = await encryptE2eeObject(keys.kE2ee, AAD_BUILDERS.familyName(familyId), { name: familyName });
@@ -12578,14 +13362,37 @@ function wireEvents() {
   });
   document.getElementById("member-email-local")?.addEventListener("input", async (e) => {
     const email = e.currentTarget.value.trim();
+    const maskedPreview = document.getElementById("member-email-masked-preview");
+    const masked = maskEmailPrefix3(email);
+    if (maskedPreview) {
+      maskedPreview.textContent = masked
+        ? t("memberEmailMaskedPrefix") + masked
+        : appState.editingMemberPrevEmailMasked
+          ? t("memberEmailMaskedPrefix") + appState.editingMemberPrevEmailMasked
+          : "";
+    }
     const blindInput = document.getElementById("member-blind-id");
     if (email && vaultState.unlocked && blindInput && !blindInput.readOnly) {
       blindInput.value = await computeAccountBlindId(vaultState.kBlind, email);
       update4BucketPolicySums();
     }
   });
+  document.getElementById("perm-antigravity")?.addEventListener("change", (e) => {
+    const polSel = document.getElementById("member-access-policy");
+    if (polSel) polSel.value = e.currentTarget.checked ? "authorized" : "restricted";
+    syncRestrictedAdminHint();
+    update4BucketPolicySums();
+  });
+  document.getElementById("member-access-policy")?.addEventListener("change", (e) => {
+    const cb = document.getElementById("perm-antigravity");
+    if (cb) cb.checked = e.currentTarget.value !== "restricted";
+    syncRestrictedAdminHint();
+    update4BucketPolicySums();
+  });
+  document.getElementById("member-role")?.addEventListener("change", syncRestrictedAdminHint);
+  document.getElementById("member-tags-input")?.addEventListener("input", renderMemberTagsPreview);
   [
-    "member-access-policy", "member-alloc-pct", "member-burst-pct",
+    "member-alloc-pct", "member-burst-pct",
     "member-alloc-3p-weekly", "member-burst-3p-weekly",
     "member-alloc-gemini-5h", "member-burst-gemini-5h",
     "member-alloc-gemini-weekly", "member-burst-gemini-weekly",
@@ -12609,6 +13416,15 @@ function wireEvents() {
     const status = document.getElementById("member-status")?.value || "active";
     const expDateStr = document.getElementById("member-expires-date")?.value?.trim() || "";
     const expiresAtMs = expDateStr ? Date.parse(expDateStr + "T23:59:59Z") : null;
+    const emailMasked = maskEmailPrefix3(email) || appState.editingMemberPrevEmailMasked || "";
+    const permissions = {
+      antigravity: accessPolicy !== "restricted",
+      googleOne: Boolean(document.getElementById("perm-googleOne")?.checked),
+      youtubePremium: Boolean(document.getElementById("perm-youtubePremium")?.checked),
+      geminiPro: Boolean(document.getElementById("perm-geminiPro")?.checked),
+      playFamily: Boolean(document.getElementById("perm-playFamily")?.checked),
+    };
+    const tags = parseCustomTagsInput(document.getElementById("member-tags-input")?.value || "");
 
     const readPair = (fId, bId) => {
       if (accessPolicy === "restricted") return { allocatedPpm: 0, burstMaxPpm: 0 };
@@ -12625,11 +13441,17 @@ function wireEvents() {
 
     const familyId = appState.summary?.family?.familyId || vaultState.familyId;
     let e2eeProfileBlob;
-    if (nickname && vaultState.unlocked && vaultState.familyId === familyId) {
+    if (vaultState.unlocked && vaultState.familyId === familyId) {
       e2eeProfileBlob = await encryptE2eeObject(
         vaultState.kE2ee,
         AAD_BUILDERS.memberProfile(familyId, accountBlindId),
-        { nickname },
+        {
+          v: 2,
+          nickname: nickname || shortHex(accountBlindId),
+          ...(emailMasked ? { emailMasked } : {}),
+          permissions,
+          tags,
+        },
       );
     }
 
@@ -12875,6 +13697,39 @@ function wireEvents() {
     if (appState.auditPageStack.length === 0) return;
     appState.auditCurrentCursor = appState.auditPageStack.pop() ?? null;
     await loadAuditPage(appState.auditCurrentCursor);
+  });
+
+  // v0.5.0 Admin Client Build Integrity Hash Whitelist
+  document.getElementById("form-integrity-hashes")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById("integrity-hashes-input")?.value || "";
+    const lines = raw
+      .split(/[\\r\\n,;\\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const deduped = Array.from(new Set(lines));
+    if (deduped.some((h) => !/^[0-9a-f]{64}$/.test(h)) || deduped.length > 16) {
+      showBanner(t("msgIntegrityHashesInvalid"), "warn");
+      return;
+    }
+    if (appState.isDemo) {
+      appState.expectedClientHashes = deduped;
+      renderIntegrityHashesPanel();
+      showBanner(t("msgIntegrityHashesSaved"), "ok");
+      return;
+    }
+    try {
+      const res = await apiFetch("/api/v1/dashboard/integrity-hashes", {
+        method: "PUT",
+        body: JSON.stringify({ expectedClientHashes: deduped }),
+      });
+      appState.expectedClientHashes = Array.isArray(res.expectedClientHashes) ? res.expectedClientHashes : deduped;
+      renderIntegrityHashesPanel();
+      showBanner(t("msgIntegrityHashesSaved"), "ok");
+      await loadLiveDashboard(true);
+    } catch (err) {
+      showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+    }
   });
 }
 

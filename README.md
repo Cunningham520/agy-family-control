@@ -1,12 +1,12 @@
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>面向 Windows 平台的 Antigravity 零知识家庭组配额控制、防爆仓护栏、家庭生命周期台账与双密钥协同套件</strong></p>
-  <p><em>v0.4.0 · Windows 原生插件 · 双密钥零知识 E2EE · 6 档统一警醒与燃速预测 · 付费 AI Credits 防扣硬锁 · 零 PII Telegram/Webhook 通知</em></p>
+  <p><strong>面向 Windows 平台的 Antigravity 零知识家庭组配额控制、公平防篡改护栏与实时透明协同套件</strong></p>
+  <p><em>v0.5.0 · Windows 原生插件 · 无阻塞实时切号隔离 · 预录入家庭名册（前 3 位脱敏邮箱/权限/标签）· 管理员无权限公平告警 · 6 层防篡改完整性保护</em></p>
 
   <p>
     <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
-    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.4.0-10B981?style=flat-square" alt="Version v0.4.0" /></a>
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.0-10B981?style=flat-square" alt="Version v0.5.0" /></a>
     <a href="#6-windows-快速安装与-cloudflare-自托管"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform Windows x64" /></a>
     <a href="#4-核心架构与原生交互表面"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -53,7 +53,15 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 ---
 
-## 2. v0.4.0 旗舰亮点全景
+## 2. v0.5.0 核心新特性与全栈能力全景
+
+### 2.0 v0.5.0 六大关键升级（实机体验与安全公平重构）
+- **零阻塞自由切号 + `<2s` 实时防串账隔离**：完全遵循 Antigravity 原生支持「对话进行中自由切号」机制，彻底移除运行中对话阻塞、`120s` 冷却、`presence/*.lock` 24 小时假锁误判与 LS 离线误判。通过 `app_storage.json` `fs.watch` + 本机回环 `GetUserStatus` 双探针（`<5ms`，0 外网流量）实时监测换号，切入非家庭号 `<100ms` 先结清旧家庭号已完成步骤、立即写入 `local_bypass` 防回溯时间轴边界并断开家庭 WS，同时修复后台 Compaction 压缩增量跨账号错账 Bug。
+- **管理员预录入家庭名册（前 3 位脱敏邮箱 + 多服务权限 + 自定义标签，网页与插件全员实时可见）**：管理员可在成员装插件前提前录入家庭邮箱、昵称、结构化共享服务权限（`Antigravity AI`、`Google One 云盘`、`YouTube Premium`、`Gemini Pro / Ultra`、`Play 家庭媒体库` 逐项「✅ 有 / ⛔ 无」）与最多 8 个自定义标签；本地按 `maskEmailPrefix3` 脱敏（`ale***@example.com`，短本地名防完整泄露）并以家庭共享密钥 E2EE 加密写入 `e2ee_profile_blob` v2（**Cloudflare D1 仍保持 0 明文邮箱、0 明文脱敏邮箱**），通过 `GET /api/v1/agent/roster` 与 `ROSTER_UPDATED` WS 实时回传至网页端与插件「家庭成员」视图（实时显示 `🟢 在线` / `🟡 空闲` / `⚪ 离线` / `🔴 未装插件` 与完整性灯）。
+- **结合使用量分析的「有权限未装插件」精准警醒**：`FamilyHubDO` 联合「官方池真实跌幅 × 已装插件成员上报总和 × Antigravity 权限 × 插件实时在线与完整性状态」输出结构化对账结论——池子无未归因消耗时温和标注「待装插件」；发生真实未归因掉额时量化展示 `官方已用 X% / 上报 Y% / 未归因 Z%` 并精准列出**有权限但未安装插件的脱敏成员**及离线/异常排查清单。
+- **绝对公平原则（管理员无权限解耦 & 公开违规台账 `0004`）**：彻底解耦 `role = 'admin'` 与 `access_policy`，管理员可将**自己**设为「无 Antigravity 权限（`restricted`）」（`0%` 保底配额、不占提额投票分母）而完整保留 Web 后台管理权与登录态；若无权限管理员在 Antigravity 中违规使用，与普通成员 100% 一视同仁执行 0-Token 原位阻断并写入不可静默隐藏的公开台账 `policy_violation_alerts`，全组双端实时公示。
+- **全插件极简按键重构**：删除账号页全部切号安全预检长卡片、阻塞提示与 Tier 1/2/3 说明及「申请解锁 Tier 3」按钮，同步精简 Sidecar 悬浮切号器；收敛为清晰 5 栏（`配额` · `家庭成员` · `账号` · `群聊投票` · `绑定与安全`），按钮统一「动词+对象」命名，低频运维收入折叠区，并移除普通成员可单方面停报的「暂停上报」按钮。
+- **6 层零性能损耗防篡改反作弊防线（`<0.3ms` Hook 增量）**：① `pnpm build` 生成 `integrity-manifest.json`（核心文件 SHA-256 + `clientBuildHash`，压缩去 SourceMap）；② Win32 DPAPI 派生 $K_{\text{seal}}$ 对 `quota-state.json` / `config.json` 关键安全字段签发 HMAC-SHA256 印章，Hook `<0.3ms` 验签；③ 家庭名册 `knownFamilyAccountBlindIds` 优先级严格高于 `personalAccountBlindIds` 防伪装；④ 服务端 `attestNonce` 挑战 + 单调签名 `hookSeq` 活性证明；⑤ 多同伴诚实观测交叉对账兜底；⑥ 管理员可在 Web 端登记自编译 `expectedClientHashes` 白名单，精准区分旧版本与被篡改文件并全组标红公示。
 
 ### 2.1 零知识双密钥 E2EE & 加固信任模型（`B-01`–`B-04`）
 - **双密钥权限分层**：
@@ -123,8 +131,8 @@ flowchart TB
         end
 
         subgraph Plugin["agy-family-control 原生插件 (%USERPROFILE%/.gemini/config/plugins/agy-family-control)"]
-            Hooks["6 事件 Lifecycle Hooks + rules/AGENTS.md (Fail-Open exit 0 · force_ask · PostToolUse 租约)"]
-            Core["核心引擎 (packages/core) · 6 档统一警醒 · EWMA 燃速 · 双桶校准 · E2EE 台账 · 代理分流"]
+            Hooks["6 事件 Lifecycle Hooks + rules/AGENTS.md (DPAPI-HMAC 印章 · hookSeq 活性 · Fail-Open exit 0)"]
+            Core["核心引擎 (packages/core) · <2s 双探针换号隔离 · 6 档警醒 · EWMA 燃速 · 完整性清单自检 · E2EE 台账"]
             Sidecar["Monitor Sidecar · 心跳门控 · WinRT 非抢占 Toast · 加固 Win32 兜底弹窗 · 提醒铃铛"]
             Crypto["零知识网关 · DPAPI stdin 封存 · PBKDF2/HKDF · AES-256-GCM+AAD · ECDH · outbound-audit.jsonl"]
             MCP["本地 stdio MCP Server (fc) · family-control://quota/current · 预算预检与三面 App"]
@@ -151,9 +159,9 @@ flowchart TB
 
     subgraph CFCloud["自托管 Cloudflare 零知识中枢 (Workers + DO + D1 · Free Tier <1%)"]
         SubUI["Web 控制台 (agy.example.com) · 双模鉴权 · RL_DASHBOARD · 严格 CSP · 本地 WebCrypto 解密"]
-        SubAPI["设备 API (agy-api.example.com) · Ed25519 + 设备席位强绑定 · Nonce 防重放 · 按设备限流"]
-        DO["FamilyHubDO (SQLite DO) · 按 acct/policy 过滤休眠 WS · 180s 租约与排麦 · 动态校准 · 5m alarm"]
-        D1[("Cloudflare D1 (0001..0003) · 零明文邮箱 · 零 IP · 日预聚合 · E2EE 台账与群聊 · 价目表")]
+        SubAPI["设备 API (agy-api.example.com) · Ed25519 + 名册同步/违规上报 · Nonce 防重放 · 按设备限流"]
+        DO["FamilyHubDO (SQLite DO) · ROSTER/VIOLATION 休眠 WS · 用量关联未装插件警醒 · 180s 租约 · 5m alarm"]
+        D1[("Cloudflare D1 (0001..0004) · 零明文邮箱 · 零 IP · 公开公平违规台账 · 完整性白名单 · E2EE 名册与群聊")]
         Notify["零 PII 异步推送 · Generic Webhook & Telegram Bot (HTTPS SSRF 校验 · 冷却去重)"]
     end
 
@@ -172,13 +180,13 @@ flowchart TB
 
 | 路径 | 职责与产出 |
 | :--- | :--- |
-| `packages/core` | 核心运行时与密码学引擎：`<15ms` LS Connect 探针、双桶与 Protobuf `tag 5` 精准校准器、2026-12 动态价目表与本地重算、6 档统一 `QUOTA_TIER_SPEC`、EWMA 燃速 ETA 与突刺检测、Prompt Credits 硬锁、E2EE 家庭生命周期台账/公约/软外交、成员独立 ECDH 房间密钥封装、Win32 DPAPI stdin 保险箱、HTTP CONNECT 代理分流、Health Doctor、安全日志只读归因与 `agy-join://` 编解码。 |
-| `packages/hooks` → `dist/hooks/` | 6 事件 Lifecycle Hooks 执行器（`hook-runner.mjs`、`sync-detached.mjs`）：`PreToolUse` `force_ask` + `schedule` 门禁、`PostToolUse` 180s 租约闭环、任意 `invocationNum` 硬锁/受限拦截、`sidecar://` 心跳门控与进程互斥锁。 |
-| `packages/mcp-app` → `dist/mcp-app/` | 本地 stdio MCP Server（`server.mjs`，短键名 `fc`）与零 CDN 单文件三面控制舱（`app.html`，`aux_pane` 标题「家庭配额控制」），含只读资源 `family-control://quota/current`、模型预检工具、Swarm 树纯 SVG 视图、Health Doctor 与本地磁盘归档助手。 |
-| `packages/cf-hub` | 自托管 Cloudflare 零知识中枢：双子域物理隔离 Worker、`FamilyHubDO`、D1 迁移（`0001_init.sql` + `0002_v2_family_upgrade.sql` + `0003_v4_family_upgrade.sql`）、双模鉴权（轻量双密钥 + `DASHBOARD_ADMIN_TOKEN` / 企业 `REQUIRE_CLOUDFLARE_ACCESS_EDGE`）、`RL_DASHBOARD` 限流、零 PII Generic/Telegram Webhook 引擎与零 CDN 双主题响应式 Web 控制台。 |
-| `sidecars/monitor` | Windows 桌面轻量侧栏与提醒层：`sidecar.json`（标题「配额简栏」）、`main.mjs`（30s 心跳、提醒铃铛、DND）、`win32-toast.mjs`（非抢占 WinRT Toast）、`win32-vote-popup.mjs`（安全焦点兜底弹窗）、以及可选被动 CDP `composer-hud-bridge.mjs` / `composer-hud-client.js`。 |
+| `packages/core` | 核心运行时与密码学引擎：`<15ms` LS Connect 探针（含 `lsReachable` 精准判定）、`<2s` 实时换号监听器与防回溯 `local_bypass` 边界、Compaction 归属修复、`maskEmailPrefix3` 与 E2EE Profile v2、DPAPI-HMAC (`K_seal`) 状态印章与 `integrity-manifest.json` 自检、6 档统一 `QUOTA_TIER_SPEC`、EWMA 燃速 ETA、Prompt Credits 硬锁、E2EE 台账、ECDH 群密钥、代理分流与 Health Doctor。 |
+| `packages/hooks` → `dist/hooks/` | 6 事件 Lifecycle Hooks 执行器（`hook-runner.mjs`、`sync-detached.mjs`，压缩无 SourceMap）：`<0.3ms` 本地状态 HMAC 验签、实时 `active-identity.json` 换号识别、单调 `hookSeq` 活性心跳、无权限账号（含管理员）0-Token 阻断与公平违规上报、`PreToolUse` `force_ask` 及 `PostToolUse` 180s 租约闭环。 |
+| `packages/mcp-app` → `dist/mcp-app/` | 本地 stdio MCP Server（`server.mjs`，短键名 `fc`）与极简 5 栏零 CDN 三面控制舱（`app.html`，`aux_pane` 标题「家庭配额控制」）：内置实时「家庭成员与权限」视图（`ui_get_roster`）、极简无阻塞账号页、结合用量的未装插件警醒、公平违规动态、防篡改自检与折叠运维工具。 |
+| `packages/cf-hub` | 自托管 Cloudflare 零知识中枢：双子域物理隔离 Worker、`FamilyHubDO`、D1 迁移（`0001`–`0004`，新增 `policy_violation_alerts` 与设备完整性状态列）、`GET /api/v1/agent/roster` & `POST /api/v1/agent/violation`、管理员无权限解耦、构建哈希白名单管理、零 PII Generic/Telegram Webhook 与双主题响应式 Web 控制台。 |
+| `sidecars/monitor` | Windows 桌面轻量侧栏与提醒层：`sidecar.json`（标题「配额简栏」）、`main.mjs`（实时 `app_storage.json` 换号探针、30s 心跳、提醒铃铛、DND）、`win32-toast.mjs`、`win32-vote-popup.mjs` 及精简版可选被动 CDP `composer-hud-bridge.mjs` / `composer-hud-client.js`（已移除切号阻塞弹窗）。 |
 | `rules/` & `skills/` | `< 500 bytes` 原生插件规则 `rules/AGENTS.md`、双语技能 `skills/family-control/SKILL.md` 与可审查定时周报模板 `automation-weekly-report.template.json`。 |
-| `scripts/` | `install-from-release.ps1`（零编译发行包安装器）、`setup-cloudflare.ps1`（双模式 Cloudflare 部署向导）、`backup-d1.ps1` & `verify-backup.mjs`（D1 导出与内存 SQLite 完整性校验）、`check-oss-clean.mjs`（6 规则零 PII 门禁）与 `test-ops.test.mjs`。 |
+| `scripts/` | `generate-integrity-manifest.mjs`（构建期 `integrity-manifest.json` 与 `clientBuildHash` 生成器）、`install-from-release.ps1`、`setup-cloudflare.ps1`、`backup-d1.ps1` & `verify-backup.mjs`、`check-oss-clean.mjs`（6 规则零 PII 门禁）与 `test-ops.test.mjs`。 |
 
 ---
 
@@ -194,8 +202,8 @@ flowchart TB
 # 从最新 GitHub Release 自动下载、校验 SHA-256 并安装到 Windows 插件目录
 powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Force
 
-# 或指定特定版本标签（例如 v0.4.0）
-powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.4.0 -Force
+# 或指定特定版本标签（例如 v0.5.0）
+powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.5.0 -Force
 ```
 
 > 若从浏览器直接下载了 `agy-family-control-win-x64.zip` 与 `SHA256SUMS.txt`，也可离线安装：
@@ -238,7 +246,7 @@ powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugin
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
 ```
 
-向导会自动完成 `wrangler whoami` 预检、D1 建库、生成 `.gitignore` 保护的 `packages/cf-hub/wrangler.jsonc`（含 `RL_DASHBOARD` 限流绑定）、执行 `0001 + 0002 + 0003` 三阶段迁移、先部署 Worker 再在内存中生成并注入 256-bit CSPRNG Secrets（零临时文件落盘）。
+向导会自动完成 `wrangler whoami` 预检、D1 建库、生成 `.gitignore` 保护的 `packages/cf-hub/wrangler.jsonc`（含 `RL_DASHBOARD` 限流绑定）、执行 `0001`–`0004` 全部增量迁移、先部署 Worker 再在内存中生成并注入 256-bit CSPRNG Secrets（零临时文件落盘）。
 
 日常 D1 备份与内存 SQLite 完整性校验：
 
@@ -254,12 +262,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup-d1.ps1
 | 文档 | 内容说明 |
 | :--- | :--- |
 | [README.en.md](./README.en.md) | Professional English GitHub documentation & quickstart guide |
-| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0`） |
+| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.5.0` / `v0.4.0` / `v0.3.0` / `v0.2.0` / `v0.1.0`） |
 | [PRIVACY.md](./PRIVACY.md) | 12 类禁传黑名单、零维护者遥测保证、私人号真物理断连、外发审计日志与一键密码学自擦除 |
-| [SECURITY.md](./SECURITY.md) | 漏洞私密披露通道、v0.4.0 威胁模型（设备席位绑定/PIN 锁定/ECDH 群密钥/SSRF 防护/诚实 CDP 披露）与 SLSA 溯源验签 |
+| [SECURITY.md](./SECURITY.md) | 漏洞私密披露通道、威胁模型（6 层防篡改完整性保护/设备席位绑定/PIN 锁定/ECDH 群密钥/SSRF 防护/诚实 CDP 披露）与 SLSA 溯源验签 |
 | [docs/01-整体可行性与风险合规审核报告.md](./docs/01-整体可行性与风险合规审核报告.md) | 纯用户态插件论证、Win32 CredMan 边界分析、Cloudflare Free Tier 精算与 ToS 合规红绿灯 |
-| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | 产品需求基线与 Antigravity 原生增强规格（已同步标注 v0.4.0 生产演进变更） |
-| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | 工程蓝图、Hooks ProtoJSON 契约、双轨扫描状态机、密码学原语与 Cloudflare 架构规格 |
+| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | 产品需求基线与 Antigravity 原生增强规格（PRD v2.2，涵盖 v0.5.0 目标演进规格） |
+| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | 工程蓝图、Hooks ProtoJSON 契约、双轨扫描状态机、密码学原语、§5.6 v0.5.0 防篡改/名册/公平契约与 Cloudflare 架构 |
 | [audit/](./audit/) | 独立架构、原生机制、隐私开源合规与构建验收审计报告（`01`–`05`） |
 
 ---

@@ -13,8 +13,9 @@ import {
   bindDeviceToAccount,
   castMajorityGrantVote,
   claimWebMemberSessionWithPin,
+  classifyMemberLiveActiveStatus,
   consumeEnrollmentCodeAndRegisterDevice,
-  countOtherActiveAuthorizedAdmins,
+  countOtherActiveAdmins,
   createChatRoomInD1,
   createFamilyWebhook,
   createMajorityGrant,
@@ -22,6 +23,7 @@ import {
   dispatchZeroPiiWebhooks,
   eraseDeviceFromD1,
   getDeviceBoundAccounts,
+  getFamilyExpectedClientHashes,
   getFamilyLedgerBlobs,
   getFamilyV2Keys,
   getFamilyVotingSettings,
@@ -35,8 +37,10 @@ import {
   listFamilyKeyVersions,
   listFamilyWebhooks,
   listGrantsWithVotes,
+  listPolicyViolationAlerts,
   lookupEnrolledDevice,
   patchFamilyMember,
+  pickWorstIntegrityStatus,
   queryAdminAuditEvents,
   queryDashboardEventsPage,
   queryDashboardMembers,
@@ -44,6 +48,7 @@ import {
   queryDashboardTrends30d,
   queryOwnerSealedModels,
   recordAdminAuditEvent,
+  recordPolicyViolationAlert,
   redeemWebHandoffToken,
   removeFamilyMember,
   revokeEnrollmentCode,
@@ -55,12 +60,15 @@ import {
   transferFamilyOwner,
   unbindDeviceFromAccount,
   updateChatRoomMemberInD1,
+  updateDeviceIntegrityTelemetry,
+  updateFamilyExpectedClientHashes,
   updateFamilyLedgerBlobs,
   updateFamilyVotingSettings,
   updateFamilyWebhook,
   upsertFamilyV2Keys,
   upsertPriceCatalogEntries,
   withdrawMajorityGrant,
+  zeroMemberQuotaPoliciesForRestricted,
 } from "./d1-storage.ts";
 import {
   FamilyHubDO,
@@ -78,6 +86,9 @@ import {
   AgentGrantVoteRequestSchema,
   AgentGrantWithdrawRequestSchema,
   AgentIdentityProbeRequestSchema,
+  type AgentRosterMember,
+  type AgentRosterResponse,
+  AgentViolationReportRequestSchema,
   AgentWebHandoffRequestSchema,
   CLOCK_SKEW_MAX_MS,
   DashboardBootstrapRequestSchema,
@@ -89,6 +100,7 @@ import {
   DashboardFamilyLedgerUpdateSchema,
   DashboardGrantActionSchema,
   DashboardHandoffRedeemSchema,
+  DashboardIntegrityHashesUpdateSchema,
   DashboardKeysRotateSchema,
   DashboardMemberEcdhKeySchema,
   DashboardMemberPatchSchema,
@@ -105,10 +117,14 @@ import {
   DashboardWebhookRenewalNotifySchema,
   DashboardWebhookUpdateSchema,
   type Env,
+  type IntegrityStatus,
   MAX_AGENT_BODY_BYTES,
   MAX_FAMILY_SEATS,
+  type PolicyViolationAlert,
+  type ReconciliationBucketStatus,
   SlotQueueActionSchema,
   SyncPulseRequestSchema,
+  type UnmonitoredUsageAnalysis,
   type ZeroPiiWebhookEvent,
   base64OrUrlToBytes,
   findForbiddenWireKey,
@@ -409,6 +425,184 @@ async function fetchOnlineMembersFromDo(
   } catch {
     return [];
   }
+}
+
+interface DoLiveStateOverlay {
+  liveLedger?: Array<{
+    accountBlindId: string;
+    bucketId: string;
+    windowResetAtMs: number;
+    usedCostMicroUsd: number;
+    usedEstimatedPpm: number;
+    officialRemPpm: number | null;
+    updatedAtMs: number;
+  }>;
+  reconciliation?: ReconciliationBucketStatus[];
+  unmonitoredAnalysis?: UnmonitoredUsageAnalysis;
+  memberLastSeenMs?: Record<string, number>;
+  onlineWsAccountBlindIds?: string[];
+  deviceIntegrityByDeviceId?: Record<
+    string,
+    {
+      accountBlindId: string;
+      integrityStatus: IntegrityStatus;
+      clientVersion: string | null;
+      lastManifestHash: string | null;
+      lastHookSeq: number;
+      updatedAtMs: number;
+    }
+  >;
+  recentViolations?: PolicyViolationAlert[];
+}
+
+function buildFallbackUnmonitoredAnalysis(
+  members: Array<{
+    accountBlindId: string;
+    accessPolicy: "authorized" | "restricted";
+    status: string;
+    pluginInstalled: boolean;
+  }>,
+  recentViolations: PolicyViolationAlert[],
+  nowMs: number,
+): UnmonitoredUsageAnalysis {
+  const authorizedNotInstalledBlindIds = members
+    .filter(
+      (m) =>
+        m.status === "active" &&
+        m.accessPolicy === "authorized" &&
+        !m.pluginInstalled,
+    )
+    .map((m) => m.accountBlindId)
+    .sort();
+  const cutoff = nowMs - 24 * 60 * 60_000;
+  const restrictedViolationBlindIds = Array.from(
+    new Set(
+      recentViolations
+        .filter(
+          (v) =>
+            v.occurredAtMs >= cutoff &&
+            (v.violationKind === "restricted_usage_attempt" ||
+              v.violationKind === "restricted_usage_recorded"),
+        )
+        .map((v) => v.accountBlindId),
+    ),
+  ).sort();
+  const analysisSeverity =
+    restrictedViolationBlindIds.length > 0
+      ? "critical_violation"
+      : authorizedNotInstalledBlindIds.length > 0
+        ? "info_pending_install"
+        : "ok";
+  return {
+    analysisSeverity,
+    authorizedNotInstalledBlindIds,
+    authorizedOfflineOrSuspectBlindIds: [],
+    restrictedViolationBlindIds,
+    worstBucketId: null,
+    officialUsedPct: 0,
+    reportedTotalUsedPct: 0,
+    unattributedGapPct: 0,
+    ghostDropPct: 0,
+  };
+}
+
+function mergeMembersWithLiveState(
+  membersPayload: Awaited<ReturnType<typeof queryDashboardMembers>>,
+  liveState: DoLiveStateOverlay | null,
+  nowMs: number,
+) {
+  const memberLastSeenMap = liveState?.memberLastSeenMs ?? {};
+  const onlineWsSet = new Set(liveState?.onlineWsAccountBlindIds ?? []);
+  const devIntByDev = liveState?.deviceIntegrityByDeviceId ?? {};
+  const liveLedger = liveState?.liveLedger ?? [];
+
+  const liveUsedPctByMember = new Map<string, number>();
+  for (const row of liveLedger) {
+    const pct =
+      Math.round((Math.min(2_000_000, row.usedEstimatedPpm) / 10_000) * 10) / 10;
+    const prev = liveUsedPctByMember.get(row.accountBlindId) ?? 0;
+    if (pct > prev) {
+      liveUsedPctByMember.set(row.accountBlindId, pct);
+    }
+  }
+
+  const doIntegrityByMember = new Map<
+    string,
+    Array<{
+      integrityStatus: IntegrityStatus;
+      clientVersion: string | null;
+      updatedAtMs: number;
+    }>
+  >();
+  for (const info of Object.values(devIntByDev)) {
+    const list = doIntegrityByMember.get(info.accountBlindId) ?? [];
+    list.push({
+      integrityStatus: info.integrityStatus,
+      clientVersion: info.clientVersion,
+      updatedAtMs: info.updatedAtMs,
+    });
+    doIntegrityByMember.set(info.accountBlindId, list);
+  }
+
+  const devices = membersPayload.devices.map((d) => {
+    const doInfo = devIntByDev[d.deviceId];
+    if (!doInfo) return d;
+    return {
+      ...d,
+      integrityStatus:
+        doInfo.integrityStatus !== "unknown"
+          ? doInfo.integrityStatus
+          : d.integrityStatus,
+      clientVersion: doInfo.clientVersion ?? d.clientVersion,
+      lastManifestHash: doInfo.lastManifestHash ?? d.lastManifestHash,
+      lastHookSeq: Math.max(d.lastHookSeq, doInfo.lastHookSeq),
+      lastIntegrityAtMs: Math.max(
+        d.lastIntegrityAtMs ?? 0,
+        doInfo.updatedAtMs,
+      ),
+    };
+  });
+
+  const members = membersPayload.members.map((m) => {
+    const doLastSeen = memberLastSeenMap[m.accountBlindId] ?? 0;
+    const isWsOnline = onlineWsSet.has(m.accountBlindId);
+    const pluginInstalled = m.pluginInstalled || doLastSeen > 0 || isWsOnline;
+    const combinedLastSeen = Math.max(m.lastSeenMs ?? 0, doLastSeen);
+    const lastSeenMs = combinedLastSeen > 0 ? combinedLastSeen : null;
+    const activeStatus = classifyMemberLiveActiveStatus({
+      pluginInstalled,
+      isWsOnline,
+      lastSeenMs,
+      nowMs,
+    });
+
+    const doEntries = doIntegrityByMember.get(m.accountBlindId) ?? [];
+    const integrityStatus = pickWorstIntegrityStatus([
+      m.integrityStatus,
+      ...doEntries.map((e) => e.integrityStatus),
+    ]);
+    const latestDoVer = [...doEntries]
+      .filter((e) => e.clientVersion)
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)[0]?.clientVersion;
+    const clientVersion = latestDoVer ?? m.clientVersion ?? null;
+    const liveWindowUsedPct = liveUsedPctByMember.get(m.accountBlindId) ?? 0;
+
+    return {
+      ...m,
+      pluginInstalled,
+      activeStatus,
+      lastSeenMs,
+      integrityStatus,
+      clientVersion,
+      liveWindowUsedPct,
+    };
+  });
+
+  return {
+    todayKey: membersPayload.todayKey,
+    members,
+    devices,
+  };
 }
 
 async function dispatchWebhookWithContext(
@@ -1988,7 +2182,224 @@ async function handleAgentApiHost(
     });
   }
 
-  // 12. One-click cryptographic erasure: `DELETE /api/v1/agent/self-erase`
+  // 12. Real-time Family Roster & Fair Violations (v0.5.0): `GET /api/v1/agent/roster`
+  if (method === "GET" && path === "/api/v1/agent/roster") {
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: new Uint8Array(0),
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+
+    const stub = getFamilyHubStub(env, auth.device.family_id);
+    const [membersPayload, doLiveResp, recentViolations, famRow] =
+      await Promise.all([
+        queryDashboardMembers(env.DB, auth.device.family_id, nowMs),
+        stub.fetch("https://do.internal/internal/live-state", { method: "GET" }),
+        listPolicyViolationAlerts(env.DB, {
+          familyId: auth.device.family_id,
+          limit: 30,
+        }),
+        env.DB.prepare(
+          `SELECT policy_revision FROM families WHERE family_id = ?`,
+        )
+          .bind(auth.device.family_id)
+          .first<{ policy_revision: number }>(),
+      ]);
+
+    const liveState = (
+      doLiveResp.ok ? await doLiveResp.json() : null
+    ) as DoLiveStateOverlay | null;
+    const merged = mergeMembersWithLiveState(membersPayload, liveState, nowMs);
+    const reconciliation = liveState?.reconciliation ?? [];
+    const unmonitoredAnalysis =
+      liveState?.unmonitoredAnalysis ??
+      buildFallbackUnmonitoredAnalysis(merged.members, recentViolations, nowMs);
+
+    const rosterMembers: AgentRosterMember[] = merged.members.map((m) => ({
+      accountBlindId: m.accountBlindId,
+      role: m.role,
+      accessPolicy: m.accessPolicy,
+      status: m.status,
+      e2eeProfileBlob: m.e2eeProfileBlob,
+      pluginInstalled: m.pluginInstalled,
+      activeStatus: m.activeStatus,
+      lastSeenMs: m.lastSeenMs,
+      integrityStatus: m.integrityStatus,
+      clientVersion: m.clientVersion,
+      todayUsage: m.todayUsage,
+      liveWindowUsedPct: m.liveWindowUsedPct,
+    }));
+
+    const responseBody: AgentRosterResponse = {
+      serverTimeMs: nowMs,
+      familyId: auth.device.family_id,
+      policyRevision: famRow?.policy_revision ?? 1,
+      members: rosterMembers,
+      reconciliation,
+      unmonitoredAnalysis,
+      recentViolations,
+    };
+    return agentJson(responseBody, 200);
+  }
+
+  // 13. Fair Policy Violation & Anti-Tamper Report (v0.5.0): `POST /api/v1/agent/violation`
+  if (method === "POST" && path === "/api/v1/agent/violation") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentViolationReportRequestSchema.safeParse(
+      parsedJson.data,
+    );
+    if (!validated.success) {
+      return agentJson(
+        { error: "invalid_violation_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    const binding = await checkDevicePrincipalBinding(
+      env.DB,
+      auth.device,
+      validated.data.accountBlindId,
+      { allowLazyBind: true, allowUnmatchedFamilyAccount: false, nowMs },
+    );
+    if (!binding.ok) {
+      return agentJson(
+        { error: binding.errorCode, serverTimeMs: nowMs },
+        binding.status,
+      );
+    }
+
+    const actualActorRole: "admin" | "member" = binding.role ?? "member";
+    const alert = await recordPolicyViolationAlert(env.DB, {
+      familyId: auth.device.family_id,
+      accountBlindId: validated.data.accountBlindId,
+      actorRole: actualActorRole,
+      violationKind: validated.data.violationKind,
+      bucketId: validated.data.bucketId ?? null,
+      detailCode: validated.data.detailCode ?? null,
+      occurredAtMs: nowMs,
+    });
+
+    // If this is an anti-tamper / integrity violation, reflect it on the reporting device immediately
+    const mappedIntegrity: IntegrityStatus | null =
+      validated.data.violationKind === "state_tamper_detected"
+        ? "state_tampered"
+        : validated.data.violationKind === "integrity_mismatch"
+          ? "mismatch"
+          : validated.data.violationKind === "hook_bypass_suspect"
+            ? "hook_suspect"
+            : null;
+    if (mappedIntegrity) {
+      await updateDeviceIntegrityTelemetry(env.DB, {
+        familyId: auth.device.family_id,
+        deviceId: auth.device.device_id,
+        integrityStatus: mappedIntegrity,
+        lastIntegrityAtMs: nowMs,
+      });
+      const stub = getFamilyHubStub(env, auth.device.family_id);
+      await stub.fetch("https://do.internal/internal/record-device-integrity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          familyId: auth.device.family_id,
+          deviceId: auth.device.device_id,
+          accountBlindId: validated.data.accountBlindId,
+          integrityStatus: mappedIntegrity,
+        }),
+      });
+    }
+
+    await broadcastDoEvent(env, {
+      familyId: auth.device.family_id,
+      reloadPolicy: true,
+      audience: { kind: "all" },
+      frame: {
+        type: "VIOLATION_ALERT",
+        alert,
+      },
+    });
+
+    await dispatchWebhookWithContext(env, ctx, {
+      eventType: validated.data.violationKind.startsWith("restricted_")
+        ? "policy_violation"
+        : "integrity_alert",
+      severity: "critical",
+      familyId: auth.device.family_id,
+      bucketId: validated.data.bucketId ?? undefined,
+      violationKind: validated.data.violationKind,
+      actorRole: actualActorRole,
+      detailCode: validated.data.detailCode ?? null,
+      occurredAtMs: nowMs,
+    });
+
+    return agentJson(
+      {
+        ok: true,
+        alertId: alert.alertId,
+        actorRole: alert.actorRole,
+        serverTimeMs: nowMs,
+      },
+      201,
+    );
+  }
+
+  // 14. One-click cryptographic erasure: `DELETE /api/v1/agent/self-erase`
   if (method === "DELETE" && path === "/api/v1/agent/self-erase") {
     const bodyRead = await readBoundedBodyBytes(request, 1024);
     if (!bodyRead.ok || bodyRead.bytes.byteLength > 0) {
@@ -2339,8 +2750,16 @@ async function handleDashboardHost(
       );
     }
 
-    const { adminAccountBlindId, privacyMode, e2eeProfileBlob } = parsed.data;
+    const {
+      adminAccountBlindId,
+      adminAccessPolicy,
+      privacyMode,
+      e2eeProfileBlob,
+    } = parsed.data;
     const familyId = parsed.data.familyId.trim().toLowerCase();
+    const initialAlloc = adminAccessPolicy === "authorized" ? 250000 : 0;
+    const initialBurst = adminAccessPolicy === "authorized" ? 500000 : 0;
+    const initialFreeze = adminAccessPolicy === "authorized" ? 200000 : 1000000;
 
     try {
       await env.DB.batch([
@@ -2353,10 +2772,11 @@ async function handleDashboardHost(
           `INSERT INTO family_accounts (
              account_blind_id, family_id, role, access_policy,
              access_login_hash, e2ee_profile_blob, updated_at_ms
-           ) VALUES (?, ?, 'admin', 'authorized', ?, ?, ?)`,
+           ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
         ).bind(
           adminAccountBlindId,
           familyId,
+          adminAccessPolicy,
           accessAuth.principal.loginHashHex,
           e2eeProfileBlob ?? null,
           nowMs,
@@ -2365,8 +2785,15 @@ async function handleDashboardHost(
           `INSERT INTO member_quota_policies (
              family_id, account_blind_id, bucket_id, allocated_ppm,
              burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-           ) VALUES (?, ?, '3p-5h', 250000, 500000, 200000, 1, ?)`,
-        ).bind(familyId, adminAccountBlindId, nowMs),
+           ) VALUES (?, ?, '3p-5h', ?, ?, ?, 1, ?)`,
+        ).bind(
+          familyId,
+          adminAccountBlindId,
+          initialAlloc,
+          initialBurst,
+          initialFreeze,
+          nowMs,
+        ),
       ]);
     } catch {
       // Pre-0003 schema fallback (without owner_account_blind_id)
@@ -2379,10 +2806,11 @@ async function handleDashboardHost(
           `INSERT INTO family_accounts (
              account_blind_id, family_id, role, access_policy,
              access_login_hash, e2ee_profile_blob, updated_at_ms
-           ) VALUES (?, ?, 'admin', 'authorized', ?, ?, ?)`,
+           ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
         ).bind(
           adminAccountBlindId,
           familyId,
+          adminAccessPolicy,
           accessAuth.principal.loginHashHex,
           e2eeProfileBlob ?? null,
           nowMs,
@@ -2391,8 +2819,15 @@ async function handleDashboardHost(
           `INSERT INTO member_quota_policies (
              family_id, account_blind_id, bucket_id, allocated_ppm,
              burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-           ) VALUES (?, ?, '3p-5h', 250000, 500000, 200000, 1, ?)`,
-        ).bind(familyId, adminAccountBlindId, nowMs),
+           ) VALUES (?, ?, '3p-5h', ?, ?, ?, 1, ?)`,
+        ).bind(
+          familyId,
+          adminAccountBlindId,
+          initialAlloc,
+          initialBurst,
+          initialFreeze,
+          nowMs,
+        ),
       ]);
     }
 
@@ -2401,6 +2836,7 @@ async function handleDashboardHost(
         bootstrapped: true,
         familyId,
         adminAccountBlindId,
+        adminAccessPolicy,
         serverTimeMs: nowMs,
       },
       201,
@@ -2434,6 +2870,10 @@ async function handleDashboardHost(
       doLiveResp.ok ? await doLiveResp.json() : null
     ) as Record<string, unknown> | null;
 
+    const unmonitoredAnalysis =
+      (liveStateRaw?.unmonitoredAnalysis as UnmonitoredUsageAnalysis | undefined) ??
+      null;
+
     if (member.role !== "admin") {
       const sanitizedLiveLedger = Array.isArray(liveStateRaw?.liveLedger)
         ? (liveStateRaw!.liveLedger as Array<Record<string, unknown>>).map(
@@ -2452,9 +2892,8 @@ async function handleDashboardHost(
         viewer: {
           accountBlindId: member.accountBlindId,
           role: member.role,
-          accessPolicy: member.accessPolicy,
-          authScope: member.authScope,
         },
+        viewerAccessPolicy: member.accessPolicy,
         family: d1Summary.family,
         v2KeysConfigured: Boolean(v2Keys),
         todayKey: d1Summary.todayKey,
@@ -2462,12 +2901,15 @@ async function handleDashboardHost(
         calibrations: d1Summary.calibrations,
         pendingGrants:
           member.accessPolicy === "authorized" ? d1Summary.pendingGrants : [],
+        unmonitoredAnalysis,
+        recentViolations: d1Summary.recentViolations,
         liveState: liveStateRaw
           ? {
               serverTimeMs: liveStateRaw.serverTimeMs,
               liveLedger: sanitizedLiveLedger,
               activeLeases: liveStateRaw.activeLeases ?? [],
               reconciliation: liveStateRaw.reconciliation ?? [],
+              unmonitoredAnalysis,
               slotQueue:
                 member.accessPolicy === "authorized"
                   ? (liveStateRaw.slotQueue ?? [])
@@ -2486,12 +2928,14 @@ async function handleDashboardHost(
         accountBlindId: member.accountBlindId,
         role: member.role,
       },
+      viewerAccessPolicy: member.accessPolicy,
       v2KeysConfigured: Boolean(v2Keys),
       wrappedFamilyKeyForOwnerBlob:
         member.authScope === "owner_key"
           ? (v2Keys?.wrapped_family_key_for_owner_blob ?? null)
           : undefined,
       ...d1Summary,
+      unmonitoredAnalysis,
       liveState: liveStateRaw,
     });
   }
@@ -2517,18 +2961,27 @@ async function handleDashboardHost(
     });
   }
 
-  // 3. `GET /api/v1/dashboard/members`
+  // 3. `GET /api/v1/dashboard/members` (enriched with real-time DO live status, integrity & violations for BOTH admin and members!)
   if (method === "GET" && path === "/api/v1/dashboard/members") {
-    const membersPayload = await queryDashboardMembers(
-      env.DB,
-      member.familyId,
-      nowMs,
-    );
+    const stub = getFamilyHubStub(env, member.familyId);
+    const [membersPayload, doLiveResp, recentViolations] = await Promise.all([
+      queryDashboardMembers(env.DB, member.familyId, nowMs),
+      stub.fetch("https://do.internal/internal/live-state", { method: "GET" }),
+      listPolicyViolationAlerts(env.DB, { familyId: member.familyId, limit: 30 }),
+    ]);
+    const liveState = (
+      doLiveResp.ok ? await doLiveResp.json() : null
+    ) as DoLiveStateOverlay | null;
+    const merged = mergeMembersWithLiveState(membersPayload, liveState, nowMs);
+    const unmonitoredAnalysis =
+      liveState?.unmonitoredAnalysis ??
+      buildFallbackUnmonitoredAnalysis(merged.members, recentViolations, nowMs);
+
     if (member.role !== "admin") {
       return dashboardJson({
         serverTimeMs: nowMs,
-        todayKey: membersPayload.todayKey,
-        members: membersPayload.members.map((m) => ({
+        todayKey: merged.todayKey,
+        members: merged.members.map((m) => ({
           accountBlindId: m.accountBlindId,
           role: m.role,
           accessPolicy: m.accessPolicy,
@@ -2536,17 +2989,25 @@ async function handleDashboardHost(
           hasPin: m.hasPin,
           pluginInstalled: m.pluginInstalled,
           activeStatus: m.activeStatus,
+          lastSeenMs: m.lastSeenMs,
+          integrityStatus: m.integrityStatus,
+          clientVersion: m.clientVersion,
           memberEcdhPublicJwk: m.memberEcdhPublicJwk,
           e2eeProfileBlob: m.e2eeProfileBlob,
           policies: m.policies,
           todayUsage: m.todayUsage,
+          liveWindowUsedPct: m.liveWindowUsedPct,
         })),
         devices: [],
+        unmonitoredAnalysis,
+        recentViolations,
       });
     }
     return dashboardJson({
       serverTimeMs: nowMs,
-      ...membersPayload,
+      ...merged,
+      unmonitoredAnalysis,
+      recentViolations,
     });
   }
 
@@ -2616,13 +3077,11 @@ async function handleDashboardHost(
       }
     } else if (
       existingMember.role === "admin" &&
-      existingMember.access_policy === "authorized" &&
-      (d.role !== "admin" ||
-        d.accessPolicy !== "authorized" ||
-        (d.status && d.status !== "active"))
+      (d.role !== "admin" || (d.status && d.status !== "active"))
     ) {
-      // B-16: Last-admin demotion protection
-      const otherAdmins = await countOtherActiveAuthorizedAdmins(
+      // B-16 + v0.5.0 Fair Admin Decoupling: protect sole active admin from demotion/pause,
+      // while allowing an admin to switch themselves to `accessPolicy = 'restricted'`!
+      const otherAdmins = await countOtherActiveAdmins(
         env.DB,
         member.familyId,
         d.accountBlindId,
@@ -2637,7 +3096,7 @@ async function handleDashboardHost(
     }
 
     let nextLoginHash: string | null | undefined = undefined;
-    if (d.accessPolicy === "restricted" || d.clearWebLogin) {
+    if (d.clearWebLogin || (d.accessPolicy === "restricted" && d.role !== "admin")) {
       nextLoginHash = null;
     } else if (d.webLoginEmailForHmacOnly) {
       nextLoginHash = await computeAccessLoginHashHex(
@@ -2720,6 +3179,15 @@ async function handleDashboardHost(
         .catch(() => {});
     }
 
+    if (d.accessPolicy === "restricted") {
+      await zeroMemberQuotaPoliciesForRestricted(
+        env.DB,
+        member.familyId,
+        d.accountBlindId,
+        nowMs,
+      );
+    }
+
     const revRow = await env.DB.prepare(
       `SELECT policy_revision FROM families WHERE family_id = ?`,
     )
@@ -2740,6 +3208,17 @@ async function handleDashboardHost(
       policyRevision: revRow?.policy_revision ?? 1,
       reason: "member_updated",
       accountBlindId: d.accountBlindId,
+    });
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      reloadPolicy: false,
+      audience: { kind: "all" },
+      frame: {
+        type: "ROSTER_UPDATED",
+        reason: "member_upserted",
+        accountBlindId: d.accountBlindId,
+        policyRevision: revRow?.policy_revision ?? 1,
+      },
     });
 
     return dashboardJson({
@@ -2789,6 +3268,17 @@ async function handleDashboardHost(
       policyRevision: patchRes.policyRevision,
       reason: "member_updated",
       accountBlindId: targetBlindId,
+    });
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      reloadPolicy: false,
+      audience: { kind: "all" },
+      frame: {
+        type: "ROSTER_UPDATED",
+        reason: "member_updated",
+        accountBlindId: targetBlindId,
+        policyRevision: patchRes.policyRevision,
+      },
     });
 
     return dashboardJson({
@@ -2840,6 +3330,17 @@ async function handleDashboardHost(
       policyRevision: removeRes.policyRevision,
       reason: "member_updated",
       accountBlindId: targetBlindId,
+    });
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      reloadPolicy: false,
+      audience: { kind: "all" },
+      frame: {
+        type: "ROSTER_UPDATED",
+        reason: "member_removed",
+        accountBlindId: targetBlindId,
+        policyRevision: removeRes.policyRevision,
+      },
     });
 
     return dashboardJson({
@@ -4392,6 +4893,76 @@ async function handleDashboardHost(
       limit: Number.isFinite(limitParam) ? limitParam : 25,
     });
     return dashboardJson({ serverTimeMs: nowMs, ...page });
+  }
+
+  // 22. Public Family-Wide Fair Policy Violations Ledger (v0.5.0, read-only for ALL members & admins!)
+  if (method === "GET" && path === "/api/v1/dashboard/violations") {
+    const limitParam = Number(url.searchParams.get("limit") ?? "50");
+    const sinceParam = url.searchParams.get("sinceMs");
+    const sinceMs =
+      sinceParam !== null && /^\d+$/.test(sinceParam)
+        ? Number(sinceParam)
+        : null;
+    const violations = await listPolicyViolationAlerts(env.DB, {
+      familyId: member.familyId,
+      limit: Number.isFinite(limitParam) ? limitParam : 50,
+      sinceMs,
+    });
+    return dashboardJson({ serverTimeMs: nowMs, violations });
+  }
+
+  // 23. Admin Plugin Build Integrity Whitelist (v0.5.0): `GET|PUT /api/v1/dashboard/integrity-hashes`
+  if (method === "GET" && path === "/api/v1/dashboard/integrity-hashes") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const expectedClientHashes = await getFamilyExpectedClientHashes(
+      env.DB,
+      member.familyId,
+    );
+    return dashboardJson({ serverTimeMs: nowMs, expectedClientHashes });
+  }
+
+  if (method === "PUT" && path === "/api/v1/dashboard/integrity-hashes") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardIntegrityHashesUpdateSchema.safeParse(
+      parsedMutationData,
+    );
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_integrity_hashes_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const updated = await updateFamilyExpectedClientHashes(
+      env.DB,
+      member.familyId,
+      parsed.data.expectedClientHashes,
+    );
+    if (!updated.ok) {
+      return dashboardJson({ error: updated.errorCode, serverTimeMs: nowMs }, 400);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "integrity_hashes_updated",
+      targetId: `count:${updated.expectedClientHashes.length}`,
+      policyRevision: updated.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: updated.policyRevision,
+      reason: "policy_updated",
+    });
+    return dashboardJson({
+      ok: true,
+      expectedClientHashes: updated.expectedClientHashes,
+      policyRevision: updated.policyRevision,
+      serverTimeMs: nowMs,
+    });
   }
 
   return dashboardJson({ error: "not_found" }, 404);

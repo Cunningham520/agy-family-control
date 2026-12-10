@@ -37,7 +37,7 @@ export interface HealthDoctorCheck {
 
 export interface HealthDoctorReport {
   readonly generatedAtMs: number;
-  readonly coreVersion: "0.4.0";
+  readonly coreVersion: "0.5.0";
   readonly platform: string;
   readonly overallStatus: "healthy" | "warning" | "error";
   readonly checks: readonly HealthDoctorCheck[];
@@ -630,7 +630,7 @@ export async function runHealthDoctor(
   // Build strictly redacted diagnostics object (verified via assertZeroForbiddenOutboundData!)
   const redactedPayload = {
     schemaVersion: 1,
-    coreVersion: "0.4.0",
+    coreVersion: "0.5.0",
     generatedAtMs: nowMs,
     platform: process.platform,
     overallStatus,
@@ -645,7 +645,7 @@ export async function runHealthDoctor(
 
   return {
     generatedAtMs: nowMs,
-    coreVersion: "0.4.0",
+    coreVersion: "0.5.0",
     platform: process.platform,
     overallStatus,
     checks,

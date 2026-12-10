@@ -1,0 +1,15 @@
+{
+  "version": "0.5.0",
+  "generatedAtMs": 1796875521892,
+  "files": {
+    "plugin.json": "74643bf75c48ad982b87b0911dff0776fa3d69ceb82b2b4e87dcb427bd75a959",
+    "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
+    "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
+    "dist/hooks/hook-runner.mjs": "becdd7ca2c975ee02dc994c8822d40bcee059ccd554d279c17e97412439fea80",
+    "dist/hooks/sync-detached.mjs": "58aef2ce8148877ca8702156205f92f20524a5bc86f732dae4d21238473d1179",
+    "dist/mcp-app/server.mjs": "4a69616c085d92584af52c61ec3d6e33e11398d7ea6df63a20ae34b604918b82",
+    "dist/mcp-app/app.html": "fb9e8edaa126daebbb5e9c853ea587ef23c5b40cd96ce32239d932b72a4c2b5a",
+    "sidecars/monitor/main.mjs": "dbc90ace092ce0d38fef4a6efef6a3a7b03049dc5eb1814709c366235dd303a1"
+  },
+  "clientBuildHash": "d0cb078c8e73b138db153f729116692a66d1e2c6697630fc8021c1f9f09d030d"
+}

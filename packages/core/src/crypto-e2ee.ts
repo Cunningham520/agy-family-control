@@ -1,5 +1,17 @@
-import { webcrypto } from "node:crypto";
-import type { E2eeRecordType, UiLocale } from "./schemas.ts";
+import {
+  createHash,
+  createHmac,
+  hkdfSync,
+  timingSafeEqual,
+  webcrypto,
+} from "node:crypto";
+import type {
+  ActiveIdentitySnapshot,
+  E2eeRecordType,
+  LocalConfig,
+  QuotaStateSnapshot,
+  UiLocale,
+} from "./schemas.ts";
 
 const subtle = webcrypto.subtle;
 const textEncoder = new TextEncoder();
@@ -1877,4 +1889,168 @@ export function buildSoftDiplomacyNotice(params: {
           : `有家庭成员正在排队等待使用 ${bucket}。无需强行中断，待您当前这一轮自然收尾（约 ${Math.round((params.graceSeconds ?? 180) / 60)} 分钟内）释放重型租约即可顺利接力。`,
       };
   }
+}
+
+// ============================================================================
+// Layer 5 (v0.5.0): Synchronous DPAPI-Derived Local State Seal (<0.3ms HMAC)
+// ============================================================================
+
+/**
+ * Synchronously derives a 32-byte device-local HMAC seal key (`K_seal`) from DPAPI-sealed `K_master`
+ * (or a device-local random seed in air-gapped local mode) using `HKDF-SHA256`.
+ * Runs in `<0.05ms` with zero external process spawns.
+ */
+export function deriveLocalSealKey(
+  kMasterOrSeed: Uint8Array | Buffer,
+  deviceId: string,
+): Buffer {
+  if (kMasterOrSeed.byteLength < 16) {
+    throw new Error(
+      `Expected at least 16 bytes for local seal derivation, got ${kMasterOrSeed.byteLength}`,
+    );
+  }
+  const salt = createHash("sha256")
+    .update(`agy-fc-seal-salt-v1:${deviceId.trim().toLowerCase()}`, "utf8")
+    .digest();
+  const derived = hkdfSync(
+    "sha256",
+    kMasterOrSeed,
+    salt,
+    Buffer.from("agy-fc/v5/local-state-seal", "utf8"),
+    32,
+  );
+  return Buffer.from(derived);
+}
+
+/**
+ * Computes a deterministic `<0.1ms` synchronous `HMAC-SHA256` hex seal over critical security fields.
+ */
+export function computeStateSealMac(
+  sealKey: Uint8Array | Buffer,
+  domain: string,
+  securityFields: Record<string, unknown>,
+): string {
+  const canonical = `agy-fc-seal-v1|${domain.trim()}|${stableStringify(securityFields)}`;
+  return createHmac("sha256", sealKey).update(canonical, "utf8").digest("hex");
+}
+
+/**
+ * Constant-time `<0.1ms` synchronous verification of a local state `HMAC-SHA256` seal.
+ */
+export function verifyStateSealMac(
+  sealKey: Uint8Array | Buffer,
+  domain: string,
+  securityFields: Record<string, unknown>,
+  macHex: string | null | undefined,
+): boolean {
+  if (typeof macHex !== "string" || !/^[0-9a-f]{64}$/.test(macHex)) {
+    return false;
+  }
+  try {
+    const expectedHex = computeStateSealMac(sealKey, domain, securityFields);
+    return timingSafeEqual(
+      Buffer.from(expectedHex, "hex"),
+      Buffer.from(macHex, "hex"),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Canonical security-critical subset of `quota-state.json` protected by `sealMac` (`L2` anti-tamper).
+ */
+export function extractQuotaStateSecurityFields(
+  snapshot: Pick<
+    QuotaStateSnapshot,
+    | "mode"
+    | "activeAccountBlindId"
+    | "zeroCreditBurnEnabled"
+    | "reportingPaused"
+    | "myBucketBudgets"
+  >,
+): Record<string, unknown> {
+  return {
+    mode: snapshot.mode,
+    activeAccountBlindId: snapshot.activeAccountBlindId ?? null,
+    zeroCreditBurnEnabled: Boolean(snapshot.zeroCreditBurnEnabled),
+    reportingPaused: Boolean(snapshot.reportingPaused),
+    myBucketBudgets: (snapshot.myBucketBudgets ?? [])
+      .map((b) => ({
+        bucketId: b.bucketId,
+        windowResetAtMs: b.windowResetAtMs,
+        allocatedPpm: b.allocatedPpm,
+        burstMaxPpm: b.burstMaxPpm,
+        approvedExtraPpm: b.approvedExtraPpm,
+        myUsedPpm: b.myUsedPpm,
+        elasticFrozen: Boolean(b.elasticFrozen),
+        hardBlockEnabled: Boolean(b.hardBlockEnabled),
+      }))
+      .sort((a, b) => (a.bucketId < b.bucketId ? -1 : a.bucketId > b.bucketId ? 1 : 0)),
+  };
+}
+
+/**
+ * Canonical security-critical subset of `config.json` protected by `sealMac` (`L2` anti-tamper).
+ */
+export function extractConfigSecurityFields(
+  config: Pick<
+    LocalConfig,
+    | "deviceId"
+    | "familyId"
+    | "hubApiBaseUrl"
+    | "knownFamilyAccountBlindIds"
+    | "personalAccountBlindIds"
+    | "zeroCreditBurnEnabled"
+    | "reportingPaused"
+  >,
+): Record<string, unknown> {
+  return {
+    deviceId: config.deviceId,
+    familyId: config.familyId ?? null,
+    hubApiBaseUrl: config.hubApiBaseUrl ?? null,
+    knownFamilyAccountBlindIds: [...(config.knownFamilyAccountBlindIds ?? [])]
+      .map((id) => id.toLowerCase())
+      .sort(),
+    personalAccountBlindIds: [...(config.personalAccountBlindIds ?? [])]
+      .map((id) => id.toLowerCase())
+      .sort(),
+    zeroCreditBurnEnabled: Boolean(config.zeroCreditBurnEnabled),
+    reportingPaused: Boolean(config.reportingPaused),
+  };
+}
+
+/**
+ * Canonical security-critical subset of `active-identity.json` protected by `sealMac`.
+ */
+export function extractActiveIdentitySecurityFields(
+  identity: Pick<
+    ActiveIdentitySnapshot,
+    "localFingerprint" | "accountBlindId" | "mode" | "detectedAtMs" | "appStorageMtimeMs"
+  >,
+): Record<string, unknown> {
+  return {
+    localFingerprint: identity.localFingerprint ?? null,
+    accountBlindId: identity.accountBlindId ?? null,
+    mode: identity.mode,
+    detectedAtMs: identity.detectedAtMs,
+    appStorageMtimeMs: identity.appStorageMtimeMs ?? null,
+  };
+}
+
+/**
+ * Canonical security-critical subset of `hook-heartbeat.json` protected by `sealMac` (`L4` monotonic `hookSeq`).
+ */
+export function extractHookHeartbeatSecurityFields(hb: {
+  version: string;
+  hookSeq: number;
+  lastTriggeredAtMs: number;
+  lastEvent: string;
+}): Record<string, unknown> {
+  return {
+    version: hb.version,
+    hookSeq: hb.hookSeq,
+    lastTriggeredAtMs: hb.lastTriggeredAtMs,
+    lastEvent: hb.lastEvent,
+  };
 }

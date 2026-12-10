@@ -10,17 +10,36 @@ import {
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
 import { isFlowBucket } from "./bucket-labels.ts";
 import {
+  computeStateSealMac,
   decryptE2eeBlob,
   deriveChatRoomKey,
   deriveDevicePseudonymKey,
   deriveFamilyKeys,
+  deriveLocalSealKey,
   deriveSubkeysFromMasterKey,
   encryptE2eeBlob,
+  extractActiveIdentitySecurityFields,
+  extractConfigSecurityFields,
+  extractQuotaStateSecurityFields,
   generateDeviceEd25519KeyPair,
   importEd25519PrivateKeyFromPkcs8,
   sealForOwnerPublicKey,
   sha256Bytes,
+  verifyStateSealMac,
 } from "./crypto-e2ee.ts";
+import {
+  ACTIVE_IDENTITY_FILENAME,
+  CORE_CLIENT_VERSION,
+  deleteLocalSealKeySync,
+  ensureLocalSealKeySync,
+  readHookHeartbeatSync,
+  readLocalSealKeySync,
+  readLocalTamperStateSync,
+  recordLocalTamperEventSync,
+  verifyPluginIntegrity,
+  writeLocalSealKeySync,
+  type PluginIntegrityResult,
+} from "./integrity.ts";
 import {
   collectLocalSessionTelemetry,
   readLocalSessionTelemetry,
@@ -32,6 +51,8 @@ import {
   getUserStatusAndBlindIdentity,
   inspectActiveConversationsAndSwarmTree,
   probeQuotaViaAgyCli,
+  readAppStorageAccountInfoSync,
+  resolveAntigravityAppStoragePath,
   retrieveUserQuotaSummary,
   type LsClientOptions,
 } from "./ls-client.ts";
@@ -56,18 +77,29 @@ import {
   detectShortWindowSpike,
 } from "./quota-engine.ts";
 import {
+  ActiveIdentitySnapshotSchema,
   LocalConfigSchema,
+  parseMemberProfileCompat,
   QuotaStateSnapshotSchema,
   UiLocaleSchema,
   type AccountRuntimeMode,
+  type ActiveIdentitySnapshot,
+  type AgentRosterMember,
+  type AgentViolationReportResponse,
   type BucketBurnRateSummary,
   type CalibrationSample,
+  type ClientIntegrityPayload,
+  type IntegrityStatus,
   type LeaseAction,
   type LocalConfig,
   type LocalSyncHealth,
+  type MemberProfileV2,
+  type MemberServicePermissions,
   type OutboundAuditEntry,
   type OwnerSealedModelItem,
   type PendingGrantSummary,
+  type PolicyViolationAlert,
+  type PolicyViolationKind,
   type PromptCreditsSample,
   type QuietHoursConfig,
   type QuotaStateSnapshot,
@@ -75,6 +107,7 @@ import {
   type SlotQueueItem,
   type SpikeAlertState,
   type UiLocale,
+  type UnmonitoredUsageAnalysis,
   type WorkloadKind,
 } from "./schemas.ts";
 import {
@@ -84,6 +117,7 @@ import {
   fetchAgentChatMessages,
   fetchAgentChatRooms,
   fetchAgentGrants,
+  fetchAgentRoster,
   fetchAgentSlotQueue,
   issueAgentWebHandoff,
   sendAgentChatMessage,
@@ -91,6 +125,7 @@ import {
   sendAgentGrantWithdraw,
   sendAgentIdentityProbe,
   sendAgentSlotQueueAction,
+  sendAgentViolationReport,
   sendQuotaOverrideRequest,
   sendSignedSelfErase,
   sendStatelessSyncPulse,
@@ -120,6 +155,7 @@ export const MAX_CHAT_PLAINTEXT_CHARS = 1_000;
 
 export interface FamilyControlRuntimeOptions {
   readonly pluginDataDir: string;
+  readonly pluginRootDir?: string;
   readonly localAppDataDir?: string;
   readonly userHomeDir?: string;
   readonly appDataDir?: string;
@@ -132,6 +168,34 @@ export interface FamilyControlRuntimeOptions {
    * MUST remain `false` (default) for short-lived hook/detached processes; set `true` ONLY in long-lived hosts (Sidecar/MCP).
    */
   readonly enableRealtimeWs?: boolean;
+}
+
+export interface IdentityWatcherOptions {
+  readonly activePollMs?: number;
+  readonly idlePollMs?: number;
+  readonly debounceMs?: number;
+  readonly onIdentityChanged?: (
+    next: ActiveIdentitySnapshot,
+    prev: ActiveIdentitySnapshot | null,
+  ) => void;
+}
+
+export interface DecryptedRosterMember extends AgentRosterMember {
+  readonly profile: MemberProfileV2;
+  readonly nickname: string;
+  readonly emailMasked: string;
+  readonly permissions: MemberServicePermissions;
+  readonly tags: string[];
+}
+
+export interface DecryptedFamilyRoster {
+  readonly serverTimeMs: number;
+  readonly familyId: string;
+  readonly policyRevision: number;
+  readonly members: DecryptedRosterMember[];
+  readonly reconciliation: ReconciliationBucketStatus[];
+  readonly unmonitoredAnalysis: UnmonitoredUsageAnalysis | null;
+  readonly recentViolations: PolicyViolationAlert[];
 }
 
 export interface RuntimeLeaseActionInput {
@@ -305,6 +369,7 @@ interface CachedCryptoMaterial {
   readonly kChatBase: webcrypto.CryptoKey | null;
   readonly devicePseudonymKey: webcrypto.CryptoKey;
   readonly ed25519PrivateKey: webcrypto.CryptoKey | null;
+  readonly kSeal: Buffer;
 }
 
 /**
@@ -315,6 +380,7 @@ export class FamilyControlRuntime {
   public readonly pluginDataDir: string;
   public readonly configPath: string;
   public readonly snapshotPath: string;
+  public readonly activeIdentityPath: string;
   public readonly accountProfilesPath: string;
   public readonly auditFilePath: string;
   private readonly opts: FamilyControlRuntimeOptions;
@@ -325,6 +391,14 @@ export class FamilyControlRuntime {
   private knownPolicyRevision = 0;
   private lastLocalPruneAtMs = 0;
   private wsConnectedAccountBlindId: string | null = null;
+  private identityFsWatcher: fs.FSWatcher | null = null;
+  private identityDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private identityPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private identityWatcherRunning = false;
+  private identityProbePromise: Promise<ActiveIdentitySnapshot> | null = null;
+  private identityProbeRerunRequested = false;
+  private lastObservedIdentity: ActiveIdentitySnapshot | null = null;
+  private lastIdentityActivityAtMs = 0;
 
   constructor(options: FamilyControlRuntimeOptions) {
     this.opts = options;
@@ -332,6 +406,7 @@ export class FamilyControlRuntime {
     ensureDirSync(this.pluginDataDir);
     this.configPath = path.join(this.pluginDataDir, "config.json");
     this.snapshotPath = path.join(this.pluginDataDir, "quota-state.json");
+    this.activeIdentityPath = path.join(this.pluginDataDir, ACTIVE_IDENTITY_FILENAME);
     this.accountProfilesPath = path.join(this.pluginDataDir, "account-profiles.json");
 
     const env = options.env ?? process.env;
@@ -342,6 +417,16 @@ export class FamilyControlRuntime {
     this.vault = options.vaultProvider ?? getDefaultVaultProvider();
   }
 
+  private resolvePluginRootDir(): string | null {
+    const env = this.opts.env ?? process.env;
+    const cand =
+      this.opts.pluginRootDir ?? env.PLUGIN_ROOT ?? env.AGY_FC_PLUGIN_ROOT ?? null;
+    if (typeof cand === "string" && cand.trim().length > 0) {
+      return path.resolve(cand.trim());
+    }
+    return null;
+  }
+
   private getStateDb(): LocalStateDatabase {
     if (!this.stateDbInstance) {
       this.stateDbInstance = new LocalStateDatabase(this.pluginDataDir);
@@ -350,6 +435,7 @@ export class FamilyControlRuntime {
   }
 
   public close(): void {
+    this.stopIdentityWatcher();
     this.stopRealtimeWs();
     this.cachedCrypto = null;
     if (this.stateDbInstance) {
@@ -460,9 +546,37 @@ export class FamilyControlRuntime {
     return fresh;
   }
 
+  private getCachedOrDiskSealKey(): Buffer | null {
+    return this.cachedCrypto?.kSeal ?? readLocalSealKeySync(this.pluginDataDir);
+  }
+
   private saveConfig(config: LocalConfig): void {
-    const validated = LocalConfigSchema.parse(config);
-    atomicWriteFileSync(this.configPath, JSON.stringify(validated, null, 2));
+    const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+    // v0.5.0 L3 anti-bypass: knownFamilyAccountBlindIds ALWAYS overrides personalAccountBlindIds,
+    // and enrolled family accounts cannot silently pause reporting.
+    const knownSet = new Set(
+      (config.knownFamilyAccountBlindIds ?? []).map((id) => id.toLowerCase()),
+    );
+    const cleanedPersonal = (config.personalAccountBlindIds ?? []).filter(
+      (id) => !knownSet.has(id.toLowerCase()),
+    );
+    const normalized = LocalConfigSchema.parse({
+      ...config,
+      personalAccountBlindIds: cleanedPersonal,
+      reportingPaused: isEnrolled ? false : config.reportingPaused,
+    });
+    const sealKey = this.getCachedOrDiskSealKey();
+    const toWrite: LocalConfig = sealKey
+      ? LocalConfigSchema.parse({
+          ...normalized,
+          sealMac: computeStateSealMac(
+            sealKey,
+            "config",
+            extractConfigSecurityFields(normalized),
+          ),
+        })
+      : normalized;
+    atomicWriteFileSync(this.configPath, JSON.stringify(toWrite, null, 2));
   }
 
   public async getSnapshot(): Promise<QuotaStateSnapshot> {
@@ -483,14 +597,58 @@ export class FamilyControlRuntime {
     }
     const config = this.loadOrCreateConfig();
     const initial = createInitialQuotaSnapshot(config);
-    atomicWriteFileSync(this.snapshotPath, JSON.stringify(initial, null, 2));
-    return initial;
+    return this.saveSnapshot(initial);
   }
 
   private saveSnapshot(snapshot: QuotaStateSnapshot): QuotaStateSnapshot {
-    const validated = QuotaStateSnapshotSchema.parse(snapshot);
+    const parsed = QuotaStateSnapshotSchema.parse(snapshot);
+    const sealKey = this.getCachedOrDiskSealKey();
+    const validated: QuotaStateSnapshot = sealKey
+      ? QuotaStateSnapshotSchema.parse({
+          ...parsed,
+          sealMac: computeStateSealMac(
+            sealKey,
+            "quota-state",
+            extractQuotaStateSecurityFields(parsed),
+          ),
+        })
+      : parsed;
     atomicWriteFileSync(this.snapshotPath, JSON.stringify(validated, null, 2));
     return validated;
+  }
+
+  public readActiveIdentitySnapshot(): ActiveIdentitySnapshot | null {
+    try {
+      if (!fs.existsSync(this.activeIdentityPath)) {
+        return null;
+      }
+      const parsed = JSON.parse(fs.readFileSync(this.activeIdentityPath, "utf8")) as unknown;
+      const validated = ActiveIdentitySnapshotSchema.safeParse(parsed);
+      return validated.success ? validated.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeActiveIdentityAtomic(
+    identity: Omit<ActiveIdentitySnapshot, "sealMac">,
+  ): ActiveIdentitySnapshot {
+    const sealKey = this.getCachedOrDiskSealKey();
+    const payload = ActiveIdentitySnapshotSchema.parse({
+      ...identity,
+      ...(sealKey
+        ? {
+            sealMac: computeStateSealMac(
+              sealKey,
+              "active-identity",
+              extractActiveIdentitySecurityFields(identity),
+            ),
+          }
+        : {}),
+    });
+    atomicWriteFileSync(this.activeIdentityPath, JSON.stringify(payload, null, 2));
+    this.lastObservedIdentity = payload;
+    return payload;
   }
 
   private invalidateCryptoCache(): void {
@@ -520,6 +678,7 @@ export class FamilyControlRuntime {
     kE2ee: webcrypto.CryptoKey | null;
     kChatBase: webcrypto.CryptoKey | null;
     devicePseudonymKey: webcrypto.CryptoKey;
+    kSeal: Buffer;
     syncCtx: SyncTransportContext | null;
   }> {
     const cacheKey = `${config.familyId ?? "local"}:${config.deviceId}`;
@@ -543,6 +702,21 @@ export class FamilyControlRuntime {
           const edPriv = await importEd25519PrivateKeyFromPkcs8(
             secrets.ed25519PrivateKeyPkcs8,
           );
+          // v0.5.0 L2: Derive synchronous K_seal from DPAPI-protected K_master before zeroizing!
+          const kSeal = deriveLocalSealKey(secrets.kMasterRaw, config.deviceId);
+          const existingDiskSeal = readLocalSealKeySync(this.pluginDataDir);
+          if (
+            existingDiskSeal &&
+            !existingDiskSeal.equals(kSeal) &&
+            fs.existsSync(this.snapshotPath)
+          ) {
+            recordLocalTamperEventSync(this.pluginDataDir, "local_seal_key_mismatch");
+          }
+          try {
+            writeLocalSealKeySync(this.pluginDataDir, kSeal);
+          } catch {
+            // Non-fatal
+          }
           derived.zeroizeMasterKey();
           secrets.kMasterRaw.fill(0);
           secrets.ed25519PrivateKeyPkcs8.fill(0);
@@ -554,6 +728,7 @@ export class FamilyControlRuntime {
             kChatBase: derived.kChatBase,
             devicePseudonymKey,
             ed25519PrivateKey: edPriv,
+            kSeal,
           };
           this.cachedCrypto = mat;
         }
@@ -571,6 +746,7 @@ export class FamilyControlRuntime {
           localDerived.kSess,
           config.deviceId,
         );
+        const kSeal = ensureLocalSealKeySync(this.pluginDataDir);
         localDerived.zeroizeMasterKey();
         mat = {
           cacheKey,
@@ -579,6 +755,7 @@ export class FamilyControlRuntime {
           kChatBase: null,
           devicePseudonymKey,
           ed25519PrivateKey: null,
+          kSeal,
         };
         this.cachedCrypto = mat;
       }
@@ -611,6 +788,7 @@ export class FamilyControlRuntime {
       kE2ee: mat.kE2ee,
       kChatBase: mat.kChatBase,
       devicePseudonymKey: mat.devicePseudonymKey,
+      kSeal: mat.kSeal,
       syncCtx,
     };
   }
@@ -698,6 +876,22 @@ export class FamilyControlRuntime {
           );
           callbacks?.onSlotQueueUpdated?.(queue);
         },
+        onRosterUpdated: (data) => {
+          void this.getFamilyRoster().catch(() => {});
+          callbacks?.onRosterUpdated?.(data);
+        },
+        onViolationAlert: (alert) => {
+          void this.getSnapshot().then((s) => {
+            const existing = (s.recentViolations ?? []).filter(
+              (v) => v.alertId !== alert.alertId,
+            );
+            this.saveSnapshot({
+              ...s,
+              recentViolations: [alert, ...existing].slice(0, 30),
+            });
+          });
+          callbacks?.onViolationAlert?.(alert);
+        },
         onDisconnect: () => {
           callbacks?.onDisconnect?.();
         },
@@ -713,6 +907,432 @@ export class FamilyControlRuntime {
 
   public get isRealtimeWsConnected(): boolean {
     return this.wsClient.isConnected;
+  }
+
+  /**
+   * Flushes and advances completed transcript steps belonging to the prior family account
+   * BEFORE recording a new `local_bypass` or cross-account timeline boundary (`v0.5.0`).
+   */
+  private async flushPriorFamilyStepsBeforeSwitch(params: {
+    priorAccountBlindId: string;
+    config: LocalConfig;
+    cryptoMat: {
+      kE2ee: webcrypto.CryptoKey | null;
+      devicePseudonymKey: webcrypto.CryptoKey;
+    };
+    stateDb: LocalStateDatabase;
+    buckets: readonly { bucketId: string; resetAtMs: number | null }[];
+    nowMs: number;
+  }): Promise<void> {
+    if (!/^[0-9a-f]{64}$/.test(params.priorAccountBlindId)) {
+      return;
+    }
+    try {
+      const home = this.opts.userHomeDir ?? os.homedir();
+      const conversationsDbDir = path.join(
+        home,
+        ".gemini",
+        "antigravity",
+        "conversations",
+      );
+      const brainRoots = [
+        path.join(home, ".gemini", "antigravity", "brain"),
+        path.join(home, ".gemini", "antigravity-cli", "brain"),
+        path.join(home, ".gemini", "antigravity-ide", "brain"),
+      ];
+      const windowResetByBucketId = new Map<string, number>();
+      const activeBucketIds = new Set<string>();
+      for (const b of params.buckets) {
+        if (isFlowBucket(b.bucketId)) continue;
+        activeBucketIds.add(b.bucketId);
+        if (b.resetAtMs !== null) {
+          windowResetByBucketId.set(b.bucketId, b.resetAtMs);
+        }
+      }
+      const effectiveCatalog = this.getEffectivePriceCatalog();
+      await scanBrainDirectoryIncremental({
+        stateDb: params.stateDb,
+        brainRootDirs: brainRoots,
+        conversationsDbDir,
+        fallbackAccountOrBypass: params.priorAccountBlindId,
+        familyId: params.config.familyId,
+        privacyMode: params.config.privacyMode,
+        devicePseudonymKey: params.cryptoMat.devicePseudonymKey,
+        kE2ee: params.cryptoMat.kE2ee,
+        windowResetByBucketId,
+        activeBucketIds,
+        priceCatalog: effectiveCatalog.entries,
+        nowMs: params.nowMs,
+      });
+    } catch {
+      // Best-effort flush before boundary transition
+    }
+  }
+
+  /**
+   * Starts the dual-probe real-time identity watcher (`v0.5.0`):
+   *   1) `fs.watch` on `%APPDATA%\Antigravity` (debounced) catching `app_storage.json` updates in `<100ms`;
+   *   2) Lightweight local loopback LS `GetUserStatus` polling (`2s` active / `5s` idle, ZERO external traffic!).
+   *
+   * On any account switch: flushes prior family steps first, immediately writes pessimistic `'local_bypass'`
+   * boundary at `Math.min(appStorageMtimeMs || nowMs, nowMs)` for non-family/unconfirmed accounts, disconnects
+   * family WS immediately, and writes `${PLUGIN_DATA}/active-identity.json` atomically.
+   */
+  public startIdentityWatcher(opts?: IdentityWatcherOptions): void {
+    if (this.identityWatcherRunning) {
+      return;
+    }
+    this.identityWatcherRunning = true;
+    this.lastObservedIdentity = this.readActiveIdentitySnapshot();
+    this.lastIdentityActivityAtMs = Date.now();
+
+    const lsOpts = this.getLsOptions();
+    const storagePath = resolveAntigravityAppStoragePath(lsOpts);
+    const storageDir = path.dirname(storagePath);
+    const storageBaseLower = path.basename(storagePath).toLowerCase();
+    const debounceMs = Math.max(10, opts?.debounceMs ?? 60);
+    const activePollMs = Math.max(200, opts?.activePollMs ?? 2_000);
+    const idlePollMs = Math.max(activePollMs, opts?.idlePollMs ?? 5_000);
+
+    const scheduleDebouncedProbe = () => {
+      if (!this.identityWatcherRunning) return;
+      this.lastIdentityActivityAtMs = Date.now();
+      if (this.identityDebounceTimer) {
+        clearTimeout(this.identityDebounceTimer);
+      }
+      this.identityDebounceTimer = setTimeout(() => {
+        this.identityDebounceTimer = null;
+        void this.probeIdentityChangeNow("fs_watch", opts?.onIdentityChanged).catch(
+          () => {},
+        );
+      }, debounceMs);
+      this.identityDebounceTimer.unref?.();
+    };
+
+    try {
+      if (fs.existsSync(storageDir)) {
+        this.identityFsWatcher = fs.watch(
+          storageDir,
+          { persistent: false },
+          (_eventType, filename) => {
+            if (
+              !filename ||
+              String(filename).toLowerCase() === storageBaseLower
+            ) {
+              scheduleDebouncedProbe();
+            }
+          },
+        );
+        this.identityFsWatcher.on("error", () => {
+          // Non-fatal fs.watch error; fallback timer continues cleanly
+        });
+      }
+    } catch {
+      this.identityFsWatcher = null;
+    }
+
+    const scheduleNextPoll = () => {
+      if (!this.identityWatcherRunning) return;
+      const isActive = Date.now() - this.lastIdentityActivityAtMs < 60_000;
+      const delayMs = isActive ? activePollMs : idlePollMs;
+      this.identityPollTimer = setTimeout(async () => {
+        this.identityPollTimer = null;
+        if (!this.identityWatcherRunning) return;
+        await this.probeIdentityChangeNow("ls_poll", opts?.onIdentityChanged).catch(
+          () => {},
+        );
+        scheduleNextPoll();
+      }, delayMs);
+      this.identityPollTimer.unref?.();
+    };
+
+    // Perform an initial local-only identity check without blocking caller
+    void this.probeIdentityChangeNow("watcher_init", opts?.onIdentityChanged).catch(
+      () => {},
+    );
+    scheduleNextPoll();
+  }
+
+  public stopIdentityWatcher(): void {
+    this.identityWatcherRunning = false;
+    if (this.identityDebounceTimer) {
+      clearTimeout(this.identityDebounceTimer);
+      this.identityDebounceTimer = null;
+    }
+    if (this.identityPollTimer) {
+      clearTimeout(this.identityPollTimer);
+      this.identityPollTimer = null;
+    }
+    if (this.identityFsWatcher) {
+      try {
+        this.identityFsWatcher.close();
+      } catch {
+        // Ignore
+      }
+      this.identityFsWatcher = null;
+    }
+  }
+
+  /**
+   * Executes one fast loopback-only identity check (`app_storage.json` + local LS `GetUserStatus`)
+   * and enforces immediate zero-cross-account attribution isolation when the active account changes.
+   * Coalesces concurrent triggers without ever dropping a switch event that arrives mid-probe.
+   */
+  public async probeIdentityChangeNow(
+    trigger: string = "manual",
+    onIdentityChanged?: (
+      next: ActiveIdentitySnapshot,
+      prev: ActiveIdentitySnapshot | null,
+    ) => void,
+  ): Promise<ActiveIdentitySnapshot> {
+    if (this.identityProbePromise) {
+      this.identityProbeRerunRequested = true;
+      await this.identityProbePromise.catch(() => {});
+    }
+    const run = this.executeIdentityProbeOnce(trigger, onIdentityChanged);
+    this.identityProbePromise = run;
+    try {
+      const result = await run;
+      if (this.identityProbeRerunRequested) {
+        this.identityProbeRerunRequested = false;
+        const rerun = this.executeIdentityProbeOnce(
+          `${trigger}:rerun`,
+          onIdentityChanged,
+        );
+        this.identityProbePromise = rerun;
+        return await rerun;
+      }
+      return result;
+    } finally {
+      if (this.identityProbePromise === run) {
+        this.identityProbePromise = null;
+      }
+    }
+  }
+
+  private async executeIdentityProbeOnce(
+    _trigger: string,
+    onIdentityChanged?: (
+      next: ActiveIdentitySnapshot,
+      prev: ActiveIdentitySnapshot | null,
+    ) => void,
+  ): Promise<ActiveIdentitySnapshot> {
+    {
+      const nowMs = Date.now();
+      let config = this.loadOrCreateConfig();
+      const prevSnap = await this.getSnapshot();
+      const prevIdentity =
+        this.lastObservedIdentity ?? this.readActiveIdentitySnapshot();
+      const lsOpts = this.getLsOptions();
+      const cryptoMat = await this.loadCryptoMaterial(config);
+      const stateDb = this.getStateDb();
+
+      const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
+      const conn = await discoverLocalLanguageServer(lsOpts);
+
+      let localFingerprint: string | null = appStorageInfo.localIdentityFingerprint;
+      let accountBlindId: string | null = null;
+      let signedIn = Boolean(localFingerprint);
+
+      if (conn) {
+        try {
+          const userStatus = await getUserStatusAndBlindIdentity(conn, {
+            kBlind: cryptoMat.kBlind,
+            personalAccountBlindIds: config.personalAccountBlindIds,
+            knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
+            lsOptions: lsOpts,
+          });
+          signedIn = userStatus.signedIn;
+          localFingerprint =
+            userStatus.localIdentityFingerprint ?? appStorageInfo.localIdentityFingerprint;
+          accountBlindId = userStatus.accountBlindId;
+        } catch {
+          // Keep app_storage.json fingerprint fallback on transient LS hiccup
+        }
+      }
+
+      const prevFingerprint =
+        prevIdentity?.localFingerprint ?? prevSnap.confirmedAccountFingerprint ?? null;
+      const prevBlindId =
+        prevIdentity?.accountBlindId ?? prevSnap.activeAccountBlindId ?? null;
+      const prevMode = prevIdentity?.mode ?? prevSnap.mode;
+
+      const identityChanged =
+        (localFingerprint !== null &&
+          prevFingerprint !== null &&
+          localFingerprint !== prevFingerprint) ||
+        (accountBlindId !== null &&
+          prevBlindId !== null &&
+          accountBlindId.toLowerCase() !== prevBlindId.toLowerCase()) ||
+        (!signedIn && prevMode !== "signed_out" && prevMode !== "local_only");
+
+      const boundaryMs = Math.min(
+        appStorageInfo.mtimeMs && appStorageInfo.mtimeMs > 0
+          ? appStorageInfo.mtimeMs
+          : nowMs,
+        nowMs,
+      );
+
+      // Step 1: On account change away from a prior family account, flush completed steps for the prior family account FIRST!
+      if (
+        identityChanged &&
+        prevBlindId &&
+        (prevMode === "authorized_family" || prevMode === "restricted_family")
+      ) {
+        await this.flushPriorFamilyStepsBeforeSwitch({
+          priorAccountBlindId: prevBlindId,
+          config,
+          cryptoMat,
+          stateDb,
+          buckets: prevSnap.buckets,
+          nowMs: Math.max(0, boundaryMs - 1),
+        });
+      }
+
+      const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+      const knownFamilySet = new Set(
+        config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
+      );
+      const personalSet = new Set(
+        config.personalAccountBlindIds.map((id) => id.toLowerCase()),
+      );
+      const normalizedBlind = accountBlindId?.toLowerCase() ?? null;
+
+      let nextMode: AccountRuntimeMode;
+      let needsRemoteProbe = false;
+
+      if (!isEnrolled) {
+        nextMode = "local_only";
+        if (identityChanged) {
+          this.stopRealtimeWs();
+          stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+        }
+      } else if (!signedIn || !localFingerprint) {
+        nextMode = "signed_out";
+        this.stopRealtimeWs();
+        stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+      } else if (normalizedBlind && knownFamilySet.has(normalizedBlind)) {
+        // Strict family roster precedence (L3): NEVER let personalAccountBlindIds override a known family seat!
+        nextMode =
+          prevMode === "restricted_family" &&
+          prevBlindId?.toLowerCase() === normalizedBlind
+            ? "restricted_family"
+            : "authorized_family";
+        if (identityChanged) {
+          stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
+        }
+      } else {
+        // Non-family OR unconfirmed new account: IMMEDIATELY write pessimistic `'local_bypass'` boundary
+        // at `min(appStorageMtimeMs, nowMs)` and disconnect WS so ZERO non-family tokens ever spill!
+        nextMode = "personal_bypass";
+        this.stopRealtimeWs();
+        stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+        if (
+          normalizedBlind &&
+          !personalSet.has(normalizedBlind) &&
+          !personalSet.has(localFingerprint.toLowerCase()) &&
+          cryptoMat.syncCtx
+        ) {
+          needsRemoteProbe = true;
+        }
+      }
+
+      if (identityChanged) {
+        this.lastIdentityActivityAtMs = nowMs;
+      }
+
+      let persisted = this.writeActiveIdentityAtomic({
+        localFingerprint,
+        accountBlindId: nextMode === "personal_bypass" ? null : normalizedBlind,
+        mode: nextMode,
+        detectedAtMs: nowMs,
+        appStorageMtimeMs: appStorageInfo.mtimeMs,
+      });
+
+      // Immediately update snapshot mode when switching to personal_bypass / signed_out so hooks never use stale family state!
+      if (
+        identityChanged &&
+        (nextMode === "personal_bypass" || nextMode === "signed_out")
+      ) {
+        this.saveSnapshot({
+          ...prevSnap,
+          updatedAtMs: nowMs,
+          mode: nextMode,
+          activeAccountBlindId: null,
+          confirmedAccountFingerprint: appStorageInfo.localIdentityFingerprint,
+          pendingSwitch: false,
+          myBucketBudgets: [],
+          peerActiveLeases: [],
+          reconciliation: [],
+          pendingGrants: [],
+          slotQueue: [],
+          unreadChatCount: 0,
+        });
+      }
+
+      // If unconfirmed new account while enrolled, run zero-telemetry identity-probe AFTER pessimistic isolation is already active
+      if (needsRemoteProbe && normalizedBlind && cryptoMat.syncCtx) {
+        try {
+          const probeRes = await sendAgentIdentityProbe({
+            ctx: cryptoMat.syncCtx,
+            accountBlindId: normalizedBlind,
+            nowMs,
+          });
+          if (probeRes.response) {
+            if (!probeRes.response.accountMatched) {
+              const nextPersonal = Array.from(
+                new Set([...config.personalAccountBlindIds, normalizedBlind]),
+              ).slice(0, 32);
+              config = { ...config, personalAccountBlindIds: nextPersonal };
+              this.saveConfig(config);
+              stateDb.purgeAccountOutboundQueue(normalizedBlind);
+            } else {
+              const confirmedMode: AccountRuntimeMode =
+                probeRes.response.accessPolicy === "restricted"
+                  ? "restricted_family"
+                  : "authorized_family";
+              const nextKnown = Array.from(
+                new Set([...config.knownFamilyAccountBlindIds, normalizedBlind]),
+              ).slice(0, 16);
+              config = { ...config, knownFamilyAccountBlindIds: nextKnown };
+              this.saveConfig(config);
+              stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
+              persisted = this.writeActiveIdentityAtomic({
+                localFingerprint,
+                accountBlindId: normalizedBlind,
+                mode: confirmedMode,
+                detectedAtMs: Date.now(),
+                appStorageMtimeMs: appStorageInfo.mtimeMs,
+              });
+              this.saveSnapshot({
+                ...prevSnap,
+                updatedAtMs: Date.now(),
+                mode: confirmedMode,
+                activeAccountBlindId: normalizedBlind,
+                confirmedAccountFingerprint: appStorageInfo.localIdentityFingerprint,
+              });
+            }
+          }
+        } catch {
+          // Keep pessimistic local_bypass on offline probe failure (zero token spill!)
+        }
+      }
+
+      if (
+        identityChanged ||
+        !prevIdentity ||
+        prevIdentity.mode !== persisted.mode ||
+        prevIdentity.accountBlindId !== persisted.accountBlindId
+      ) {
+        try {
+          onIdentityChanged?.(persisted, prevIdentity);
+        } catch {
+          // Non-fatal callback error
+        }
+      }
+
+      return persisted;
+    }
   }
 
   /**
@@ -801,6 +1421,41 @@ export class FamilyControlRuntime {
     const stateDb = this.getStateDb();
     const nowMs = Date.now();
     const effectiveCatalog = this.getEffectivePriceCatalog();
+    const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+
+    // v0.5.0 L2: Verify on-disk config.json & quota-state.json seals against DPAPI-derived kSeal
+    let stateTamperDetected = Boolean(prevSnapshot.stateTamperDetected);
+    if (isEnrolled) {
+      if (
+        config.sealMac &&
+        !verifyStateSealMac(
+          cryptoMat.kSeal,
+          "config",
+          extractConfigSecurityFields(config),
+          config.sealMac,
+        )
+      ) {
+        recordLocalTamperEventSync(this.pluginDataDir, "config_seal_mismatch", nowMs);
+        stateTamperDetected = true;
+      }
+      if (
+        prevSnapshot.sealMac &&
+        !verifyStateSealMac(
+          cryptoMat.kSeal,
+          "quota-state",
+          extractQuotaStateSecurityFields(prevSnapshot),
+          prevSnapshot.sealMac,
+        )
+      ) {
+        recordLocalTamperEventSync(this.pluginDataDir, "quota_state_seal_mismatch", nowMs);
+        stateTamperDetected = true;
+      }
+      // v0.5.0 L3: Disable member-side reportingPaused bypass in enrolled family mode
+      if (config.reportingPaused) {
+        config = { ...config, reportingPaused: false };
+        this.saveConfig(config);
+      }
+    }
 
     // Daily local SQLite retention pruning (`B-43`)
     if (nowMs - this.lastLocalPruneAtMs > 24 * 3_600_000) {
@@ -813,14 +1468,15 @@ export class FamilyControlRuntime {
       }
     }
 
+    const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
     const conn = await discoverLocalLanguageServer(lsOpts);
     let lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
     let buckets = prevSnapshot.buckets;
     let credits = prevSnapshot.credits;
-    let mode: AccountRuntimeMode =
-      config.familyId && config.hubApiBaseUrl ? prevSnapshot.mode : "local_only";
+    let mode: AccountRuntimeMode = isEnrolled ? prevSnapshot.mode : "local_only";
     let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
     let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
+    let localIdentityFp: string | null = appStorageInfo.localIdentityFingerprint;
     let pendingSwitch = prevSnapshot.pendingSwitch;
     let storageUnverified = prevSnapshot.storageUnverified ?? false;
     let localProfileEmail: string | null = null;
@@ -831,6 +1487,7 @@ export class FamilyControlRuntime {
         const userStatus = await getUserStatusAndBlindIdentity(conn, {
           kBlind: cryptoMat.kBlind,
           personalAccountBlindIds: config.personalAccountBlindIds,
+          knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
           lsOptions: lsOpts,
           onLocalIdentityResolved: (identity) => {
             localProfileEmail = identity.email;
@@ -839,16 +1496,42 @@ export class FamilyControlRuntime {
         });
         credits = userStatus.credits;
         storageUnverified = userStatus.storageUnverified;
+        localIdentityFp =
+          userStatus.localIdentityFingerprint ?? appStorageInfo.localIdentityFingerprint;
+
+        const boundaryMs = Math.min(
+          appStorageInfo.mtimeMs && appStorageInfo.mtimeMs > 0
+            ? appStorageInfo.mtimeMs
+            : nowMs,
+          nowMs,
+        );
+        const switchedFromPriorFamily =
+          Boolean(prevSnapshot.activeAccountBlindId) &&
+          (prevSnapshot.mode === "authorized_family" ||
+            prevSnapshot.mode === "restricted_family") &&
+          (!userStatus.signedIn ||
+            !userStatus.accountBlindId ||
+            userStatus.accountBlindId.toLowerCase() !==
+              prevSnapshot.activeAccountBlindId!.toLowerCase());
+
+        if (switchedFromPriorFamily && prevSnapshot.activeAccountBlindId) {
+          await this.flushPriorFamilyStepsBeforeSwitch({
+            priorAccountBlindId: prevSnapshot.activeAccountBlindId,
+            config,
+            cryptoMat,
+            stateDb,
+            buckets: prevSnapshot.buckets,
+            nowMs: Math.max(0, boundaryMs - 1),
+          });
+        }
 
         if (!userStatus.signedIn || !userStatus.accountBlindId) {
-          mode =
-            config.familyId && config.hubApiBaseUrl
-              ? "signed_out"
-              : "local_only";
+          mode = isEnrolled ? "signed_out" : "local_only";
           activeAccountBlindId = null;
           confirmedFingerprint = null;
           pendingSwitch = false;
           this.stopRealtimeWs();
+          stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
         } else {
           activeAccountBlindId = userStatus.accountBlindId;
           confirmedFingerprint = userStatus.storageConfirmedFingerprint;
@@ -861,29 +1544,40 @@ export class FamilyControlRuntime {
                 userStatus.storageConfirmedFingerprint,
             });
 
-          if (!config.familyId || !config.hubApiBaseUrl) {
+          const knownFamilySet = new Set(
+            config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
+          );
+          const normalizedBlind = activeAccountBlindId.toLowerCase();
+          const isKnownFamily = knownFamilySet.has(normalizedBlind);
+
+          if (!isEnrolled) {
             mode = "local_only";
-            stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+            stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+          } else if (isKnownFamily) {
+            // v0.5.0 L3: `knownFamilyAccountBlindIds` STRICTLY takes precedence over `personalAccountBlindIds`!
+            if (
+              mode === "local_only" ||
+              mode === "signed_out" ||
+              mode === "personal_bypass"
+            ) {
+              mode = "authorized_family";
+            }
+            if (!pendingSwitch) {
+              stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
+            }
           } else if (userStatus.isPreRegisteredPersonalBypass) {
             mode = "personal_bypass";
             this.stopRealtimeWs();
-            stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+            stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
           } else {
-            const knownFamilySet = new Set(
-              config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
-            );
-            const normalizedBlind = activeAccountBlindId.toLowerCase();
+            // Unconfirmed account: pessimistically isolate timeline first so ZERO non-family tokens spill!
+            if (switchedFromPriorFamily) {
+              this.stopRealtimeWs();
+              stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+            }
 
             // `B-08` & `B-18`: Recover from `personal_bypass` OR probe unknown accounts with ZERO telemetry first!
-            if (knownFamilySet.has(normalizedBlind)) {
-              if (
-                mode === "local_only" ||
-                mode === "signed_out" ||
-                mode === "personal_bypass"
-              ) {
-                mode = "authorized_family";
-              }
-            } else if (cryptoMat.syncCtx && !opts?.dryRunSync) {
+            if (cryptoMat.syncCtx && !opts?.dryRunSync) {
               try {
                 const probeRes = await sendAgentIdentityProbe({
                   ctx: cryptoMat.syncCtx,
@@ -896,7 +1590,7 @@ export class FamilyControlRuntime {
                     mode = "personal_bypass";
                     this.stopRealtimeWs();
                     stateDb.purgeAccountOutboundQueue(normalizedBlind);
-                    stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+                    stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
                     const nextPersonal = Array.from(
                       new Set([...config.personalAccountBlindIds, normalizedBlind]),
                     ).slice(0, 32);
@@ -925,8 +1619,10 @@ export class FamilyControlRuntime {
                   }
                 }
               } catch {
-                // Offline/transient probe failure: recover mode cautiously if fingerprint changed from bypass
-                if (
+                // Offline/transient probe failure: stay pessimistic on switch to prevent cross-account attribution
+                if (switchedFromPriorFamily) {
+                  mode = "personal_bypass";
+                } else if (
                   mode === "local_only" ||
                   mode === "signed_out" ||
                   mode === "personal_bypass"
@@ -1161,6 +1857,64 @@ export class FamilyControlRuntime {
     let pendingGrants: PendingGrantSummary[] = prevSnapshot.pendingGrants ?? [];
     let slotQueue: SlotQueueItem[] = prevSnapshot.slotQueue ?? [];
     let unreadChatCount = prevSnapshot.unreadChatCount ?? 0;
+    let unmonitoredAnalysis: UnmonitoredUsageAnalysis | null =
+      prevSnapshot.unmonitoredAnalysis ?? null;
+    let recentViolations: PolicyViolationAlert[] =
+      prevSnapshot.recentViolations ?? [];
+    let nextAttestNonce: string | null = prevSnapshot.nextAttestNonce ?? null;
+    let rosterRevision: number | undefined = prevSnapshot.rosterRevision;
+    let localIntegrityStatus: IntegrityStatus =
+      prevSnapshot.localIntegrityStatus ?? "unknown";
+    let localIntegrityModifiedFiles: string[] =
+      prevSnapshot.localIntegrityModifiedFiles ?? [];
+    let shouldRefreshRosterAfterSave = false;
+
+    // Async cached plugin file integrity check (L1) — zero hot-path overhead
+    let clientIntegrityPayload: ClientIntegrityPayload | undefined;
+    const pluginRootDir = this.resolvePluginRootDir();
+    const integrityResult = pluginRootDir
+      ? await verifyPluginIntegrity(pluginRootDir).catch(() => null)
+      : null;
+    if (integrityResult) {
+      localIntegrityStatus = integrityResult.status;
+      localIntegrityModifiedFiles = integrityResult.modifiedFiles;
+    }
+    const hookHb = readHookHeartbeatSync(this.pluginDataDir);
+    const tamperState = readLocalTamperStateSync(this.pluginDataDir);
+    if (tamperState.stateTamperCount > 0) {
+      stateTamperDetected = true;
+    }
+    if (integrityResult) {
+      clientIntegrityPayload = {
+        clientVersion: CORE_CLIENT_VERSION,
+        manifestHash: integrityResult.manifestHash,
+        ...(integrityResult.hooksConfigHash
+          ? { hooksConfigHash: integrityResult.hooksConfigHash }
+          : {}),
+        hookSeq: hookHb?.hookSeq ?? 0,
+        ...(hookHb?.lastTriggeredAtMs
+          ? { hookLastAtMs: hookHb.lastTriggeredAtMs }
+          : {}),
+        stateTamperCount: tamperState.stateTamperCount,
+        ...(prevSnapshot.nextAttestNonce
+          ? { attestReplyNonce: prevSnapshot.nextAttestNonce }
+          : {}),
+      };
+    } else if (hookHb || tamperState.stateTamperCount > 0 || prevSnapshot.nextAttestNonce) {
+      clientIntegrityPayload = {
+        clientVersion: CORE_CLIENT_VERSION,
+        manifestHash: "0".repeat(64),
+        hookSeq: hookHb?.hookSeq ?? 0,
+        ...(hookHb?.lastTriggeredAtMs
+          ? { hookLastAtMs: hookHb.lastTriggeredAtMs }
+          : {}),
+        stateTamperCount: tamperState.stateTamperCount,
+        ...(prevSnapshot.nextAttestNonce
+          ? { attestReplyNonce: prevSnapshot.nextAttestNonce }
+          : {}),
+      };
+    }
+
     let syncHealth: LocalSyncHealth = prevSnapshot.syncHealth ?? {
       lastSuccessAtMs: null,
       lastAttemptAtMs: null,
@@ -1244,7 +1998,10 @@ export class FamilyControlRuntime {
             config.knownPriceCatalogVersion,
             effectiveCatalog.version,
           ),
-          reportingPaused: config.reportingPaused,
+          reportingPaused: false,
+          ...(clientIntegrityPayload
+            ? { clientIntegrity: clientIntegrityPayload }
+            : {}),
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs,
@@ -1304,6 +2061,23 @@ export class FamilyControlRuntime {
             }
             if (typeof pulseOut.response.unreadChatCount === "number") {
               unreadChatCount = pulseOut.response.unreadChatCount;
+            }
+            if (pulseOut.response.nextAttestNonce !== undefined) {
+              nextAttestNonce = pulseOut.response.nextAttestNonce;
+            }
+            if (typeof pulseOut.response.rosterRevision === "number") {
+              if (
+                prevSnapshot.rosterRevision !== pulseOut.response.rosterRevision
+              ) {
+                shouldRefreshRosterAfterSave = true;
+              }
+              rosterRevision = pulseOut.response.rosterRevision;
+            }
+            if (pulseOut.response.unmonitoredAnalysis !== undefined) {
+              unmonitoredAnalysis = pulseOut.response.unmonitoredAnalysis;
+            }
+            if (Array.isArray(pulseOut.response.recentViolations)) {
+              recentViolations = pulseOut.response.recentViolations;
             }
 
             let configChanged = false;
@@ -1406,6 +2180,8 @@ export class FamilyControlRuntime {
       pendingGrants = [];
       slotQueue = [];
       unreadChatCount = 0;
+      unmonitoredAnalysis = null;
+      recentViolations = [];
       this.stopRealtimeWs();
     }
 
@@ -1449,7 +2225,7 @@ export class FamilyControlRuntime {
       confirmedAccountFingerprint: confirmedFingerprint,
       pendingSwitch,
       storageUnverified,
-      reportingPaused: config.reportingPaused,
+      reportingPaused: isEnrolled ? false : config.reportingPaused,
       inFlightReservedPpm:
         opts?.inFlightReservedPpm ?? prevSnapshot.inFlightReservedPpm ?? 0,
       promptCreditsUnexpectedDrop,
@@ -1491,9 +2267,29 @@ export class FamilyControlRuntime {
       spikeAlert,
       swarmTreeRollups,
       configWarning: config.lastConfigSalvageWarning ?? null,
+      unmonitoredAnalysis,
+      recentViolations,
+      nextAttestNonce,
+      ...(typeof rosterRevision === "number" ? { rosterRevision } : {}),
+      localIntegrityStatus,
+      localIntegrityModifiedFiles,
+      stateTamperDetected,
     };
 
     const saved = this.saveSnapshot(updatedSnapshot);
+
+    // Keep fast active-identity.json in sync with every refresh
+    this.writeActiveIdentityAtomic({
+      localFingerprint: localIdentityFp,
+      accountBlindId: saved.activeAccountBlindId,
+      mode: saved.mode,
+      detectedAtMs: nowMs,
+      appStorageMtimeMs: appStorageInfo.mtimeMs,
+    });
+
+    if (shouldRefreshRosterAfterSave && !opts?.dryRunSync) {
+      void this.getFamilyRoster().catch(() => {});
+    }
 
     // Connect Hibernating WS only for long-lived host processes (`enableRealtimeWs: true`, `B-10`)
     if (
@@ -1542,6 +2338,14 @@ export class FamilyControlRuntime {
         ? UiLocaleSchema.parse(patch.locale)
         : config.locale;
 
+    const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+    const nextKnownFamily =
+      patch.knownFamilyAccountBlindIds ?? config.knownFamilyAccountBlindIds;
+    const knownSet = new Set(nextKnownFamily.map((id) => id.toLowerCase()));
+    const nextPersonal = (
+      patch.personalAccountBlindIds ?? config.personalAccountBlindIds
+    ).filter((id) => !knownSet.has(id.toLowerCase()));
+
     const updatedConfig: LocalConfig = LocalConfigSchema.parse({
       ...config,
       locale: nextLocale,
@@ -1565,12 +2369,13 @@ export class FamilyControlRuntime {
       votePopupEnabled:
         patch.votePopupEnabled ?? config.votePopupEnabled,
       experimentalLocalColdVaultSwap: nextTier3,
-      personalAccountBlindIds:
-        patch.personalAccountBlindIds ?? config.personalAccountBlindIds,
-      knownFamilyAccountBlindIds:
-        patch.knownFamilyAccountBlindIds ?? config.knownFamilyAccountBlindIds,
+      personalAccountBlindIds: nextPersonal,
+      knownFamilyAccountBlindIds: nextKnownFamily,
       proxyUrl: patch.proxyUrl !== undefined ? patch.proxyUrl : config.proxyUrl,
-      reportingPaused: patch.reportingPaused ?? config.reportingPaused,
+      // v0.5.0 L3: Disable member-side silent reportingPaused bypass in enrolled family mode
+      reportingPaused: isEnrolled
+        ? false
+        : (patch.reportingPaused ?? config.reportingPaused),
       cnyRate: patch.cnyRate ?? config.cnyRate,
       ...(patch.quietHours !== undefined
         ? { quietHours: patch.quietHours }
@@ -1659,6 +2464,15 @@ export class FamilyControlRuntime {
         ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
         createdAtMs: Date.now(),
       });
+      // Immediately persist DPAPI-derived local K_seal so config.json & quota-state.json are signed from enrollment onward
+      try {
+        writeLocalSealKeySync(
+          this.pluginDataDir,
+          deriveLocalSealKey(derived.kMasterRaw, config.deviceId),
+        );
+      } catch {
+        // Non-fatal
+      }
       this.invalidateCryptoCache();
 
       this.saveConfig({
@@ -1781,7 +2595,149 @@ export class FamilyControlRuntime {
   }
 
   public async setReportingPaused(paused: boolean): Promise<QuotaStateSnapshot> {
-    return this.updateLocalPolicy({ reportingPaused: paused });
+    const config = this.loadOrCreateConfig();
+    const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
+    // v0.5.0 L3: Enrolled family members cannot silently disable family reporting
+    return this.updateLocalPolicy({ reportingPaused: isEnrolled ? false : paused });
+  }
+
+  /**
+   * Fetches the live family roster (`GET /api/v1/agent/roster`), decrypts E2EE member profiles
+   * (v2 `{ nickname, emailMasked, permissions, tags }` with v1 fallback), syncs `knownFamilyAccountBlindIds`
+   * (strictly overriding any `personalAccountBlindIds` entries!), and caches reconciliation/violation alerts.
+   */
+  public async getFamilyRoster(): Promise<DecryptedFamilyRoster | null> {
+    let config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !config.familyId) {
+      return null;
+    }
+
+    const roster = await fetchAgentRoster({ ctx: cryptoMat.syncCtx });
+    const members: DecryptedRosterMember[] = [];
+    const rosterBlindIds: string[] = [];
+
+    for (const m of roster.members) {
+      const normBlind = m.accountBlindId.toLowerCase();
+      rosterBlindIds.push(normBlind);
+      const fallbackNickname = `成员 ${normBlind.slice(0, 6)}`;
+      let rawProfile: unknown = null;
+      if (cryptoMat.kE2ee && m.e2eeProfileBlob) {
+        try {
+          rawProfile = await decryptE2eeBlob<unknown>(
+            cryptoMat.kE2ee,
+            m.e2eeProfileBlob,
+            {
+              familyId: config.familyId,
+              recordType: "member_profile",
+              accountBlindId: normBlind,
+            },
+          );
+        } catch {
+          rawProfile = null;
+        }
+      }
+      const profile = parseMemberProfileCompat(
+        rawProfile,
+        fallbackNickname,
+        m.accessPolicy,
+      );
+      members.push({
+        ...m,
+        profile,
+        nickname: profile.nickname,
+        emailMasked: profile.emailMasked,
+        permissions: profile.permissions,
+        tags: profile.tags,
+      });
+    }
+
+    // L3 anti-bypass: sync full family seat list into `knownFamilyAccountBlindIds`
+    // and strip any family blind ID from `personalAccountBlindIds`!
+    const nextKnown = Array.from(
+      new Set([...config.knownFamilyAccountBlindIds.map((x) => x.toLowerCase()), ...rosterBlindIds]),
+    ).slice(0, 16);
+    const knownSet = new Set(nextKnown);
+    const nextPersonal = config.personalAccountBlindIds.filter(
+      (id) => !knownSet.has(id.toLowerCase()),
+    );
+    config = {
+      ...config,
+      knownFamilyAccountBlindIds: nextKnown,
+      personalAccountBlindIds: nextPersonal,
+    };
+    this.saveConfig(config);
+
+    this.saveSnapshot({
+      ...snap,
+      reconciliation: roster.reconciliation,
+      unmonitoredAnalysis: roster.unmonitoredAnalysis,
+      recentViolations: roster.recentViolations,
+      rosterRevision: roster.policyRevision,
+    });
+
+    return {
+      serverTimeMs: roster.serverTimeMs,
+      familyId: roster.familyId,
+      policyRevision: roster.policyRevision,
+      members,
+      reconciliation: roster.reconciliation,
+      unmonitoredAnalysis: roster.unmonitoredAnalysis,
+      recentViolations: roster.recentViolations,
+    };
+  }
+
+  /**
+   * Reports a policy violation or anti-tamper event (`POST /api/v1/agent/violation`).
+   * Applies identically to restricted admins and restricted members (Option A fairness).
+   */
+  public async reportPolicyViolation(input: {
+    violationKind: PolicyViolationKind;
+    bucketId?: string;
+    detailCode?: string;
+    accountBlindId?: string;
+  }): Promise<AgentViolationReportResponse | null> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx || !config.familyId) {
+      return null;
+    }
+    const targetBlindId =
+      input.accountBlindId ??
+      snap.activeAccountBlindId ??
+      this.readActiveIdentitySnapshot()?.accountBlindId ??
+      config.knownFamilyAccountBlindIds[0] ??
+      null;
+    if (!targetBlindId || !HEX64_RE.test(targetBlindId)) {
+      return null;
+    }
+    return sendAgentViolationReport({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: targetBlindId,
+      violationKind: input.violationKind,
+      ...(input.bucketId ? { bucketId: input.bucketId } : {}),
+      ...(input.detailCode ? { detailCode: input.detailCode } : {}),
+    });
+  }
+
+  /**
+   * Runs local build integrity verification (`verifyPluginIntegrity`) and updates the cached snapshot.
+   */
+  public async verifyLocalIntegrity(): Promise<PluginIntegrityResult | null> {
+    const rootDir = this.resolvePluginRootDir();
+    if (!rootDir) {
+      return null;
+    }
+    const res = await verifyPluginIntegrity(rootDir);
+    const snap = await this.getSnapshot();
+    this.saveSnapshot({
+      ...snap,
+      localIntegrityStatus: res.status,
+      localIntegrityModifiedFiles: res.modifiedFiles,
+    });
+    return res;
   }
 
   public async listGrantsDecrypted(): Promise<
@@ -2220,6 +3176,7 @@ export class FamilyControlRuntime {
   }> {
     const config = this.loadOrCreateConfig();
     const cryptoMat = await this.loadCryptoMaterial(config);
+    this.stopIdentityWatcher();
     this.stopRealtimeWs();
 
     const hadRemoteHub = Boolean(cryptoMat.syncCtx);
@@ -2244,6 +3201,14 @@ export class FamilyControlRuntime {
     let localVaultCleared = false;
     if (config.familyId) {
       localVaultCleared = this.vault.deleteFamilyVault(config.familyId);
+    }
+    deleteLocalSealKeySync(this.pluginDataDir);
+    try {
+      if (fs.existsSync(this.activeIdentityPath)) {
+        fs.unlinkSync(this.activeIdentityPath);
+      }
+    } catch {
+      // Ignore
     }
     this.invalidateCryptoCache();
 
@@ -2279,6 +3244,7 @@ export class FamilyControlRuntime {
  */
 export async function runDetachedSync(opts: {
   pluginDataDir: string;
+  pluginRootDir?: string;
   localAppDataDir?: string;
   transcriptPath?: string;
   conversationId?: string;
@@ -2292,6 +3258,7 @@ export async function runDetachedSync(opts: {
 }): Promise<QuotaStateSnapshot> {
   const runtime = new FamilyControlRuntime({
     pluginDataDir: opts.pluginDataDir,
+    pluginRootDir: opts.pluginRootDir,
     localAppDataDir: opts.localAppDataDir,
     userHomeDir: opts.userHomeDir,
     appDataDir: opts.appDataDir,

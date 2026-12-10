@@ -41,6 +41,7 @@ async function buildUiSingleFileHtml() {
       target: ["es2022"],
       charset: "utf8",
       minify: true,
+      sourcemap: false,
       legalComments: "none",
       write: false,
       define: {
@@ -113,7 +114,8 @@ async function buildMcpServerEsm() {
     format: "esm",
     target: ["node22"],
     charset: "utf8",
-    minify: false,
+    minify: true,
+    sourcemap: false,
     keepNames: true,
     legalComments: "none",
     external: NODE_EXTERNALS,

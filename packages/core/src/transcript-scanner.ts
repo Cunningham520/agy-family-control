@@ -1587,29 +1587,7 @@ export async function scanTranscriptIncremental(
     };
     nextStepDigests[String(stepIdx)] = newDig;
 
-    const compactionCredit = remainingCompactionDelta;
-    remainingCompactionDelta = 0;
-
     if (oldDig && oldDig.hash === newDig.hash) {
-      if (compactionCredit > 0) {
-        rollupDeltas.push({
-          hourKeyMs: newDig.hourKeyMs,
-          accountBlindId: newDig.accountBlindId,
-          rootSessionKey,
-          bucketId: newDig.bucketId,
-          modelNormalized: newDig.model,
-          dSteps: 0,
-          dIn: 0,
-          dOut: 0,
-          dCr: 0,
-          dCw: 0,
-          dThinking: 0,
-          dCompaction: compactionCredit,
-          dTotal: 0,
-          dCost: 0,
-          dProv: 0,
-        });
-      }
       continue;
     }
 
@@ -1645,7 +1623,7 @@ export async function scanTranscriptIncremental(
       dCr: newDig.crTokens,
       dCw: newDig.cwTokens,
       dThinking: newDig.thinkingTokens,
-      dCompaction: compactionCredit,
+      dCompaction: 0,
       dTotal: newDig.totalTokens,
       dCost: newDig.costMicroUsd,
       dProv: newDig.isProvisional,
@@ -1726,16 +1704,28 @@ export async function scanTranscriptIncremental(
     }
   }
 
-  // If compaction tokens grew without a new non-bypass step in this batch, credit existing step bucket if available
+  // v0.5.0: Attribute compaction token deltas strictly via `account_timeline` at `nowMs`
+  // (NEVER `Object.values(nextStepDigests)[0]`!). If active account is `local_bypass`, drop
+  // compaction tokens cleanly so zero non-family tokens ever spill onto a prior family account.
   if (remainingCompactionDelta > 0) {
-    const anyDig = Object.values(nextStepDigests)[0];
-    if (anyDig && anyDig.accountBlindId !== "local_bypass") {
+    const compactionAccount = params.stateDb.resolveAccountAtTimestamp(
+      nowMs,
+      params.fallbackAccountOrBypass,
+    );
+    if (compactionAccount !== "local_bypass") {
+      const orderedDigests = Object.entries(nextStepDigests)
+        .sort((a, b) => Number(b[0]) - Number(a[0]))
+        .map(([, d]) => d);
+      const targetDig =
+        orderedDigests.find((d) => d.accountBlindId === compactionAccount) ??
+        orderedDigests[0];
+      const compactionHourKeyMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
       rollupDeltas.push({
-        hourKeyMs: anyDig.hourKeyMs,
-        accountBlindId: anyDig.accountBlindId,
+        hourKeyMs: targetDig?.hourKeyMs ?? compactionHourKeyMs,
+        accountBlindId: compactionAccount,
         rootSessionKey,
-        bucketId: anyDig.bucketId,
-        modelNormalized: anyDig.model,
+        bucketId: targetDig?.bucketId ?? "3p-5h",
+        modelNormalized: targetDig?.model ?? "unknown",
         dSteps: 0,
         dIn: 0,
         dOut: 0,
@@ -1748,6 +1738,7 @@ export async function scanTranscriptIncremental(
         dProv: 0,
       });
     }
+    remainingCompactionDelta = 0;
   }
 
   // Commit checkpoint, rollup deltas, and outbound queue atomically in a single SQLite transaction

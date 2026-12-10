@@ -341,6 +341,13 @@
                   <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">匿名哈希标准模式（Coming Soon · 暂未开放）</option>
                 </select>
               </label>
+              <label class="field">
+                <span class="field__label" data-i18n="bootAdminAntigravityFieldLabel">管理员本人 Antigravity 权限</span>
+                <span class="device-chip">
+                  <input id="boot-admin-antigravity" type="checkbox" checked />
+                  <span data-i18n="bootAdminAntigravityLabel">管理员本人开通 Antigravity AI 权限</span>
+                </span>
+              </label>
               <div class="field field--end">
                 <button id="btn-submit-bootstrap" type="submit" class="btn btn--primary" data-i18n="btnBootstrap">初始化家庭中心</button>
               </div>
@@ -433,8 +440,23 @@
                     <span id="recon-status-pill" class="pill pill--ok" data-i18n="reconOkPill">账实一致</span>
                   </div>
                 </div>
-                <div class="panel__body">
+                <div class="panel__body stack-list">
+                  <div id="recon-analysis-banner" class="stack-list"></div>
                   <div id="recon-bars-host" class="stack-list"></div>
+                </div>
+              </article>
+
+              <!-- Public Fair Violation & Anti-Tamper Integrity Feed (Visible to ALL Family Members & Admin) -->
+              <article id="fair-violations-card" class="panel" aria-labelledby="violations-heading">
+                <div class="panel__head">
+                  <div class="panel__title-wrap">
+                    <h2 id="violations-heading" class="panel__title" data-i18n="violationsTitle">全组公平违规与防篡改动态</h2>
+                    <p class="panel__desc" data-i18n="violationsDesc">公开透明、全员只读可见（管理员亦不可删除）：记录无权限使用尝试、插件文件篡改或 Hook 异常告警。</p>
+                  </div>
+                  <span id="violations-count-pill" class="pill pill--ok mono">0</span>
+                </div>
+                <div class="panel__body">
+                  <div id="violations-list" class="stack-list"></div>
                 </div>
               </article>
             </div>
@@ -632,8 +654,9 @@
               </div>
               <div class="grid-form">
                 <label class="field">
-                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID）</span>
+                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID 与脱敏前缀）</span>
                   <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
+                  <span id="member-email-masked-preview" class="meta-note mono"></span>
                 </label>
                 <label class="field">
                   <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
@@ -669,6 +692,26 @@
                   <span class="field__label" data-i18n="memberExpiresDateLabel">自动到期日（可选）</span>
                   <input id="member-expires-date" type="date" class="input mono" />
                 </label>
+              </div>
+
+              <!-- Structured Shared Family Permissions & Custom Tags (v0.5.0 E2EE Profile v2) -->
+              <div id="member-perms-tags-wrap" class="policy-4bucket-wrap">
+                <div class="policy-4bucket-head">
+                  <span class="field__label" data-i18n="memberPermsSectionTitle">家庭共享权益权限与自定义标签（端到端加密 · 全员可见）</span>
+                </div>
+                <div class="chip-grid" id="member-perms-checkboxes">
+                  <label class="device-chip"><input id="perm-antigravity" type="checkbox" checked /><span data-i18n="permAntigravity">Antigravity AI</span></label>
+                  <label class="device-chip"><input id="perm-googleOne" type="checkbox" checked /><span data-i18n="permGoogleOne">Google One 云盘</span></label>
+                  <label class="device-chip"><input id="perm-youtubePremium" type="checkbox" /><span data-i18n="permYoutubePremium">YouTube Premium</span></label>
+                  <label class="device-chip"><input id="perm-geminiPro" type="checkbox" checked /><span data-i18n="permGeminiPro">Gemini Pro / Ultra</span></label>
+                  <label class="device-chip"><input id="perm-playFamily" type="checkbox" /><span data-i18n="permPlayFamily">Play 家庭媒体库</span></label>
+                </div>
+                <label class="field">
+                  <span class="field__label" data-i18n="memberTagsInputLabel">自定义标签（逗号分隔，最多 8 个短标签）</span>
+                  <input id="member-tags-input" type="text" class="input" data-i18n-placeholder="memberTagsPlaceholder" placeholder="例如：主力开发, 影音共享, 夜间使用" maxlength="200" />
+                </label>
+                <div id="member-tags-preview" class="chip-grid"></div>
+                <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">公平治理模式：管理员设为受限 (0%) 后仍保留完整网页管理权限，但本人使用 Antigravity 将被同等拦截并向全员公开告警。</p>
               </div>
 
               <!-- All-4-Bucket Policy Configuration Matrix -->
@@ -730,9 +773,9 @@
               <table class="data-table data-table--responsive">
                 <thead>
                   <tr>
-                    <th data-i18n="thMember">席位成员（解密昵称 / 盲化 ID）</th>
-                    <th data-i18n="thRolePolicy">授权与状态</th>
-                    <th data-i18n="thPluginInstalled">插件装载状态</th>
+                    <th data-i18n="thMember">席位成员（昵称 / 脱敏邮箱）</th>
+                    <th data-i18n="thRolePolicy">角色、权限与标签</th>
+                    <th data-i18n="thPluginInstalled">插件在线与完整性</th>
                     <th data-i18n="thFloorBurst">保底额度与弹性上限</th>
                     <th data-i18n="thTodayUsage">当前整体用量（6 档色）</th>
                     <th id="th-quick-tune" data-i18n="thQuickTune">快捷管理操作</th>
@@ -1089,6 +1132,8 @@
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="prompt_credits_drop" checked /><span data-i18n="whEvCreditsDrop">付费积分异常下降</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="slot_queue_ready" checked /><span data-i18n="whEvSlotReady">排麦就绪提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="policy_violation" checked /><span data-i18n="whEvPolicyViolation">无权限违规告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">防篡改完整性告警</span></label>
                     </div>
                   </div>
                   <div class="btn-row btn-row--end">
@@ -1326,6 +1371,28 @@
                 </div>
               </article>
             </section>
+
+            <!-- Owner-Only Plugin Build Integrity Whitelist (v0.5.0) -->
+            <article id="integrity-hashes-card" class="panel is-hidden" aria-labelledby="integrity-hashes-heading">
+              <div class="panel__head">
+                <div class="panel__title-wrap">
+                  <h2 id="integrity-hashes-heading" class="panel__title" data-i18n="integrityWhitelistTitle">插件构建完整性白名单（防篡改校验）</h2>
+                  <p class="panel__desc" data-i18n="integrityWhitelistDesc">配置受信任客户端构建的 64 位 SHA-256 清单哈希（每行一个，支持自建与多版本并存）。留空表示暂不限制构建哈希。</p>
+                </div>
+                <span id="integrity-hashes-count-pill" class="pill pill--muted mono">0</span>
+              </div>
+              <div class="panel__body">
+                <form id="form-integrity-hashes" class="stack-form">
+                  <label class="field">
+                    <span class="field__label" data-i18n="integrityHashesInputLabel">受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）</span>
+                    <textarea id="integrity-hashes-input" class="input input--mono textarea" rows="3" data-i18n-placeholder="integrityHashesPlaceholder" placeholder="每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单"></textarea>
+                  </label>
+                  <div class="btn-row btn-row--end">
+                    <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存完整性白名单</button>
+                  </div>
+                </form>
+              </div>
+            </article>
           </div>
         </div>
 
@@ -1443,7 +1510,7 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.4.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
       </footer>
     </div>
   </div>

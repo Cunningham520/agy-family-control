@@ -36,6 +36,7 @@ for (const target of targets) {
     target: 'node22',
     format: 'esm',
     external: ['node:*'],
+    minify: true,
     sourcemap: false,
     legalComments: 'none',
     logLevel: 'warning',

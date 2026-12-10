@@ -1,11 +1,14 @@
 /**
- * Lightweight Antigravity Desktop Sidecar (`配额简栏`, v0.4.0) for agy-family-control on Windows.
+ * Lightweight Antigravity Desktop Sidecar (`配额简栏`, v0.5.0) for agy-family-control on Windows.
  *
  * HONEST ARCHITECTURE DISCLOSURE (`U02`):
  *   - This auxiliary pane monitor itself reads ONLY local pre-computed `${PLUGIN_DATA}`
  *     JSON snapshots (`quota-state.json`, `config.json`, `account-profiles.json`,
  *     `local-grants-view.json`) with zero external network calls and zero Google OAuth
  *     or credential access.
+ *   - Runs a lightweight local-only account switch watcher (`fs.watch` on `%APPDATA%\Antigravity\app_storage.json`
+ *     + 3s loopback LS `GetUserStatus` check) that spawns `sync-detached.mjs --mode identity-probe` ONLY when
+ *     local identity changes (0 cloud traffic in personal bypass).
  *   - It optionally hosts `composer-hud-bridge.mjs`, an optional UI enhancement layer that
  *     passively connects to an already-open local loopback `DevToolsActivePort` (`127.0.0.1`)
  *     solely for inline Composer HUD overlays (zero `.lnk` shortcut tampering, zero V8
@@ -15,8 +18,20 @@
  *     when no DevTools port is present.
  */
 
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  watch as fsWatch,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -27,7 +42,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.4.0';
+export const SIDECAR_VERSION = '0.5.0';
 export const DEFAULT_LOCALE = 'zh-CN';
 
 const CONFIG_SETTING_KEYS = [
@@ -755,7 +770,7 @@ function readJsonBody(req, maxBytes = 4096) {
 
 /**
  * Renders the self-contained bilingual (`zh-CN` default + `中文 | EN` switch) HTML UI
- * for the Antigravity Desktop auxiliary pane (`配额简栏` / `Quota Mini`, v0.4.0).
+ * for the Antigravity Desktop auxiliary pane (`配额简栏` / `Quota Mini`, v0.5.0).
  */
 export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
   const initialLocale = normalizeLocale(locale) || DEFAULT_LOCALE;
@@ -1290,7 +1305,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.4.0' : '配额简栏 · v0.4.0'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.5.0' : '配额简栏 · v0.5.0'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1382,7 +1397,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
     <div class="cta-card">
       <span class="cta-title" id="cta-title">${isEn ? 'Need full governance & controls?' : '打开完整「家庭配额控制」控制舱'}</span>
-      <span class="cta-desc" id="cta-desc">${isEn ? 'Switch to the "Family Quota Control" MCP App pane or run /family-control for voting, E2EE chat, account switching, Family Ledger & Health Doctor.' : '切至「家庭配额控制」MCP 面板或在对话输入 /family-control，可使用民主表决、E2EE 群聊、合规切号、家庭台账与健康体检。'}</span>
+      <span class="cta-desc" id="cta-desc">${isEn ? 'Switch to "Family Quota Control" or run /family-control for live family roster & permissions, votes, E2EE chat, accounts, and integrity checks.' : '切至「家庭配额控制」或在对话输入 /family-control，可查看实时家庭成员权限、提额投票、E2EE 群聊、账号管理与完整性自检。'}</span>
     </div>
 
     <div class="flags" id="flags-box"></div>
@@ -1403,7 +1418,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.4.0',
+          subTag: '配额简栏 · v0.5.0',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1444,7 +1459,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           dndBtnOn: '取消静音',
           dndBtnOff: '专注 1h 静音',
           ctaTitle: '打开完整「家庭配额控制」控制舱',
-          ctaDesc: '切至右侧「家庭配额控制」MCP 面板或在对话输入 /family-control，可使用民主表决、E2EE 群聊、合规切号、家庭台账与健康体检。',
+          ctaDesc: '切至右侧「家庭配额控制」MCP 面板或在对话输入 /family-control，可查看实时家庭成员权限、提额投票、E2EE 群聊、账号管理与完整性自检。',
           updatedNever: '尚未采样',
           updatedJustNow: '刚刚更新',
           updatedMinAgo: function (m) { return '更新于 ' + m + ' 分钟前'; },
@@ -1495,7 +1510,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.4.0',
+          subTag: 'Quota Mini · v0.5.0',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -1536,7 +1551,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           dndBtnOn: 'Unmute',
           dndBtnOff: 'Focus 1h Mute',
           ctaTitle: 'Open Full "Family Quota Control" Panel',
-          ctaDesc: 'Switch to the "Family Quota Control" MCP App pane or run /family-control for voting, E2EE chat, compliant switching, Family Ledger & Health Doctor.',
+          ctaDesc: 'Switch to the "Family Quota Control" MCP App pane or run /family-control for live family roster & permissions, votes, E2EE chat, accounts, and integrity checks.',
           updatedNever: 'Not sampled',
           updatedJustNow: 'Updated just now',
           updatedMinAgo: function (m) { return 'Updated ' + m + 'm ago'; },
@@ -2160,6 +2175,237 @@ function verifySidecarToken(req, url, expectedToken) {
   return timingSafeEqual(providedBuf, expectedBuf);
 }
 
+function hashIdentityLocal(rawEmail) {
+  const norm = String(rawEmail || '').trim().toLowerCase();
+  if (!norm) return '';
+  return createHash('sha256').update(norm, 'utf8').digest('hex');
+}
+
+function readAppStorageIdentityFingerprint(appStoragePath) {
+  if (!appStoragePath || !existsSync(appStoragePath)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(appStoragePath, 'utf8'));
+    if (!raw || typeof raw !== 'object') return null;
+    const candidate =
+      (typeof raw['agy.onboarding.lastLoginUsername'] === 'string' && raw['agy.onboarding.lastLoginUsername']) ||
+      (typeof raw['jetski.onboarding.lastLoginUsername'] === 'string' && raw['jetski.onboarding.lastLoginUsername']) ||
+      '';
+    const fp = hashIdentityLocal(candidate);
+    return fp || 'signed_out';
+  } catch {
+    return null;
+  }
+}
+
+function discoverLocalLsLoopback(env = process.env) {
+  const envAddr = typeof env.ANTIGRAVITY_LS_ADDRESS === 'string' ? env.ANTIGRAVITY_LS_ADDRESS.trim() : '';
+  const envCsrf = typeof env.ANTIGRAVITY_CSRF_TOKEN === 'string' ? env.ANTIGRAVITY_CSRF_TOKEN.trim() : '';
+  if (envAddr && envCsrf) {
+    const baseUrl = /^https?:\/\//i.test(envAddr) ? envAddr.replace(/\/+$/, '') : `http://${envAddr.replace(/\/+$/, '')}`;
+    return { baseUrl, csrfToken: envCsrf };
+  }
+  const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
+  const daemonDir = join(userHome, '.gemini', 'antigravity', 'daemon');
+  if (!existsSync(daemonDir)) return null;
+  try {
+    const candidates = readdirSync(daemonDir)
+      .filter((name) => /^hub_\d+\.json$/i.test(name))
+      .map((name) => {
+        const fullPath = join(daemonDir, name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = statSync(fullPath).mtimeMs;
+        } catch {}
+        return { fullPath, mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const item of candidates.slice(0, 6)) {
+      const parsed = readLocalJsonSafe(item.fullPath);
+      const pid = Number(parsed?.pid || 0);
+      if (pid > 0) {
+        try {
+          process.kill(pid, 0);
+        } catch (err) {
+          if (err && err.code !== 'EPERM') continue;
+        }
+      }
+      const httpPort = Number(parsed?.httpPort || 0);
+      const csrfToken = typeof parsed?.csrfToken === 'string' ? parsed.csrfToken.trim() : '';
+      if (httpPort > 0 && httpPort <= 65535 && csrfToken) {
+        return { baseUrl: `http://127.0.0.1:${httpPort}`, csrfToken };
+      }
+    }
+  } catch {
+    // Ignore daemon scan errors
+  }
+  return null;
+}
+
+async function probeLocalLsIdentityFingerprint(env = process.env, fetchImpl = globalThis.fetch) {
+  const conn = discoverLocalLsLoopback(env);
+  if (!conn || typeof fetchImpl !== 'function') return null;
+  try {
+    const res = await fetchImpl(`${conn.baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        'x-codeium-csrf-token': conn.csrfToken,
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(450),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const email = typeof data?.userStatus?.email === 'string' ? data.userStatus.email : '';
+    const fp = hashIdentityLocal(email);
+    return fp || 'signed_out';
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lightweight local-only real-time account switch watcher (v0.5.0):
+ * - Watches `%APPDATA%\Antigravity\app_storage.json` via `fs.watch` (debounced)
+ * - Runs a 3s loopback-only LS `GetUserStatus` check (0 external network bytes)
+ * - Triggers `sync-detached.mjs --mode identity-probe` ONLY when the active identity fingerprint changes!
+ */
+export function startLightweightIdentityWatcher({
+  pluginDataDir,
+  pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'),
+  env = process.env,
+  pollIntervalMs = 3000,
+  fetchImpl = globalThis.fetch,
+  onIdentityChanged = null,
+} = {}) {
+  const appDataDir =
+    (typeof env.APPDATA === 'string' && env.APPDATA.trim()) ||
+    join((typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir(), 'AppData', 'Roaming');
+  const agyDir = join(appDataDir, 'Antigravity');
+  const appStoragePath = join(agyDir, 'app_storage.json');
+  const syncDetachedPath = join(pluginRootDir, 'dist', 'hooks', 'sync-detached.mjs');
+
+  let stopped = false;
+  let watcher = null;
+  let debounceTimer = null;
+  let pollTimer = null;
+  let probeInFlight = false;
+  let lastObservedFingerprint = null;
+
+  // Establish initial baseline from `active-identity.json` or `app_storage.json` without firing false probes
+  const existingActive = readLocalJsonSafe(join(pluginDataDir, 'active-identity.json'));
+  if (typeof existingActive?.localFingerprint === 'string' && existingActive.localFingerprint.trim()) {
+    lastObservedFingerprint = existingActive.localFingerprint.trim();
+  } else {
+    lastObservedFingerprint = readAppStorageIdentityFingerprint(appStoragePath);
+  }
+
+  function triggerIdentityProbe() {
+    if (stopped || probeInFlight || !existsSync(syncDetachedPath)) return;
+    probeInFlight = true;
+    try {
+      const child = spawn(process.execPath, [syncDetachedPath, '--mode', 'identity-probe'], {
+        shell: false,
+        windowsHide: true,
+        stdio: 'ignore',
+        env: {
+          ...env,
+          PLUGIN_DATA: pluginDataDir,
+          AGY_FC_PLUGIN_DATA: pluginDataDir,
+        },
+      });
+      const resetGuard = () => {
+        probeInFlight = false;
+        if (!stopped && typeof onIdentityChanged === 'function') {
+          try {
+            onIdentityChanged();
+          } catch {}
+        }
+      };
+      child.once('exit', resetGuard);
+      child.once('error', resetGuard);
+      child.unref?.();
+    } catch {
+      probeInFlight = false;
+    }
+  }
+
+  function observeFingerprint(nextFp) {
+    if (!nextFp || stopped) return false;
+    if (lastObservedFingerprint === null) {
+      lastObservedFingerprint = nextFp;
+      return false;
+    }
+    if (nextFp !== lastObservedFingerprint) {
+      lastObservedFingerprint = nextFp;
+      triggerIdentityProbe();
+      return true;
+    }
+    return false;
+  }
+
+  function checkStorageNow() {
+    if (stopped) return;
+    const fp = readAppStorageIdentityFingerprint(appStoragePath);
+    if (fp) observeFingerprint(fp);
+  }
+
+  if (existsSync(agyDir)) {
+    try {
+      watcher = fsWatch(agyDir, { persistent: false }, (_eventType, filename) => {
+        if (stopped) return;
+        if (filename && String(filename).toLowerCase() !== 'app_storage.json') return;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          debounceTimer = null;
+          checkStorageNow();
+        }, 150);
+        debounceTimer.unref?.();
+      });
+      watcher.on('error', () => {
+        // Degrade gracefully to 3s LS poll if fs.watch encounters an OS error
+      });
+    } catch {
+      watcher = null;
+    }
+  }
+
+  pollTimer = setInterval(() => {
+    if (stopped) return;
+    void probeLocalLsIdentityFingerprint(env, fetchImpl).then((lsFp) => {
+      if (lsFp) {
+        observeFingerprint(lsFp);
+      } else {
+        checkStorageNow();
+      }
+    });
+  }, Math.max(500, Number(pollIntervalMs) || 3000));
+  pollTimer.unref?.();
+
+  return {
+    stop() {
+      stopped = true;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (watcher) {
+        try {
+          watcher.close();
+        } catch {}
+        watcher = null;
+      }
+    },
+    getLastObservedFingerprint: () => lastObservedFingerprint,
+  };
+}
+
 /**
  * Starts the monitor sidecar using `sidecar_sdk` when available inside Antigravity Desktop,
  * or falls back cleanly to a loopback-only `node:http` server (or no-op if no port is set).
@@ -2181,6 +2427,7 @@ export async function startMonitorSidecar({
 
   let runtimeLocaleOverride = null;
   let hudBridge = null;
+  let identityWatcher = null;
   let heartbeatTimer = null;
   let heartbeatCleaned = false;
   let sidecarPrefs = readSidecarPrefs(pluginDataDir);
@@ -2225,6 +2472,8 @@ export async function startMonitorSidecar({
   function cleanupSidecarHeartbeat() {
     if (heartbeatCleaned) return;
     heartbeatCleaned = true;
+    identityWatcher?.stop();
+    identityWatcher = null;
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
@@ -2304,6 +2553,26 @@ export async function startMonitorSidecar({
       dndUntilMs: sidecarPrefs.dndUntilMs,
       quietHours: cfg?.quietHours ?? null,
     };
+  }
+
+  function maybeStartIdentityWatcher(defaultShouldStart) {
+    const shouldStart =
+      env.AGY_FC_DISABLE_IDENTITY_WATCHER === '1'
+        ? false
+        : env.AGY_FC_ENABLE_IDENTITY_WATCHER === '1'
+          ? true
+          : defaultShouldStart;
+    if (!shouldStart) return;
+    const pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    identityWatcher = startLightweightIdentityWatcher({
+      pluginDataDir,
+      pluginRootDir,
+      env,
+      pollIntervalMs: 3000,
+      onIdentityChanged: () => {
+        hudBridge?.pushNow?.();
+      },
+    });
   }
 
   function maybeStartHudBridge(defaultShouldStart) {
@@ -2414,11 +2683,13 @@ export async function startMonitorSidecar({
       );
       const server = await app.run();
       maybeStartHudBridge(true);
+      maybeStartIdentityWatcher(true);
       startHeartbeatLoop();
       return {
         mode: 'sidecar_sdk',
         port: server.address()?.port ?? port,
         close: () => {
+          identityWatcher?.stop();
           hudBridge?.stop();
           cleanupSidecarHeartbeat();
           return app.close();
@@ -2587,11 +2858,13 @@ export async function startMonitorSidecar({
       const addr = server.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : port;
       maybeStartHudBridge(!hasExplicitListenPort);
+      maybeStartIdentityWatcher(!hasExplicitListenPort);
       startHeartbeatLoop();
       resolveServer({
         mode: 'fallback_http',
         port: boundPort,
         close: () => {
+          identityWatcher?.stop();
           hudBridge?.stop();
           cleanupSidecarHeartbeat();
           return new Promise((done) => server.close(() => done()));

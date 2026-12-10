@@ -1,9 +1,10 @@
 // ============================================================================
-// @agy-family-control/core Complete Public Barrel Exports (v0.4.0)
+// @agy-family-control/core Complete Public Barrel Exports (v0.5.0)
 // ============================================================================
 
 export * from "./schemas.ts";
 export * from "./crypto-e2ee.ts";
+export * from "./integrity.ts";
 export * from "./win32-dpapi.ts";
 export * from "./win32-fs-safe.ts";
 export * from "./bucket-labels.ts";

@@ -1,5 +1,5 @@
 /**
- * Optional Passive Loopback Composer HUD Bridge for Antigravity on Windows (`v0.4.0`).
+ * Optional Passive Loopback Composer HUD Bridge for Antigravity on Windows (`v0.5.0`).
  *
  * HONEST DISCLOSURE (`U02`):
  *   - Core plugin features (Lifecycle Hooks, MCP App control panel, Monitor Sidecar,

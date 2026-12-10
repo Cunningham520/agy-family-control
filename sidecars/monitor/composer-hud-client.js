@@ -1,6 +1,6 @@
 /**
  * Antigravity Optional Passive-CDP Composer Inline HUD + Floating Sidebar Account Switcher +
- * Local-Only Context/Speed Popovers + Compliant Switch Preflight & Vote Modals (`v0.4.0`).
+ * Local-Only Context/Speed Popovers + Direct Account Actions & Vote Modals (`v0.5.0`).
  *
  * Design language: "Slate Instrument" — machined slate surfaces, crisp 1px borders,
  * cool brushed teal accent (#2DD4BF), tabular numerals, unified 6-tier Antigravity
@@ -9,14 +9,14 @@
  *
  * Strictly zero external resources, zero HTML string injection sinks (100% DOM
  * createElement / createElementNS / textContent), zero V8 Debugger hooks, and zero
- * Google OAuth token/credential access. Account switching provides a compliant 4-point
- * preflight modal with official Antigravity Sign-Out / Sign-In guidance only.
+ * Google OAuth token/credential access. Account switching is non-blocking (Antigravity
+ * supports mid-conversation switching seamlessly) with direct official menu triggers.
  * Antigravity-only quotas (Flow buckets filtered out; never claims auto-downgrade).
  */
 (function () {
   'use strict';
 
-  var HUD_VERSION = '0.4.0';
+  var HUD_VERSION = '0.5.0';
   if (window.__agyFcHud && window.__agyFcHud.version === HUD_VERSION) {
     return;
   }
@@ -197,51 +197,32 @@
       acctAliasPlaceholder: '例如：主号 / 副号 / 工作号',
       acctAliasSave: '保存',
       acctAliasCancel: '取消',
-      acctFootGuide: '管理账号别名 / 添加账号引导',
-      acctFootPreflight: '刷新安全预检',
+      acctFootGuide: '编辑别名 / 管理缓存',
+      acctFootOpenMenu: '触发官方账户菜单',
       acctFootHide: '隐藏侧栏切换入口',
-      // Switch Preflight Modal
-      pfTitle: '合规切号安全预检确认',
-      pfInspectTitle: '本地切号安全预检状态',
-      pfZeroCredNote: '零凭据操作声明：本插件绝不提取、保存、修改或上传任何 Google OAuth 凭据，仅协助检查运行安全并引导使用官方账户菜单切换。',
-      pfTargetFamilyNote: '家庭共享账号 · 切入登录后将自动恢复端到端加密配额同步。',
-      pfTargetPersonalNote: '个人独享静默直通（0 字节上传）· 切入后云同步自动物理断连，绝不采集或上传数据。',
-      pfCheckTop: '顶层主对话空闲',
-      pfCheckChild: '子代理与 Swarm 空闲',
-      pfCheckLocks: '本地会话文件锁已释放',
-      pfCheckPeers: '家庭他人无重型租约',
-      pfStatusChecking: '检测中…',
-      pfStatusUnknown: '未知（需手动确认）',
-      pfStatusPass: '已通过',
-      pfStatusRunningFmt: function (n) { return n + ' 项运行中'; },
-      pfStatusLocksFmt: function (n) { return n + ' 个锁占用'; },
-      pfStatusLeasesFmt: function (n) { return n + ' 个租约活跃'; },
-      pfSummarySafe: '4 项安全指标全部通过，可安全通过官方账户菜单切换。',
-      pfSummaryUnknown: '未能完整验证本地运行状态（LS 离线或存储未核验），请确认无活跃任务后再切换。',
-      pfSummaryBlocked: '检测到活跃任务或租约，建议等待结束后再退出当前账号。',
-      pfSummaryPending: '正在读取本机实时运行状态，请稍候或点击重新检测。',
-      pfStepsTitle: '官方合规切号步骤',
-      pfSteps: [
-        '核对上方 4 项安全预检均为「已通过」，防止中断正在进行的对话或 Swarm 子代理。',
-        '点击下方「触发官方账户菜单」（或点击左下角官方设置图标），退出当前 Google 账号。',
-        '在 Antigravity 官方登录流程中登入目标账号，插件将自动更新本地只读快照（个人号 0 上传直通）。',
-      ],
-      pfRecheckBtn: '重新检测',
-      pfOpenMenuBtn: '触发官方账户菜单',
-      pfOpenMenuFallbackMsg: '未匹配到官方设置按钮，请手动点击窗口左下角的 Antigravity 设置/账户图标。',
-      pfCancelBtn: '关闭',
-      // Add Account & Alias Guide Modal
-      guideTitle: '账号别名与添加账号引导',
-      guideAliasSection: '当前账号本地别名（仅留存本机，绝不上传）',
-      guideAliasUnavailable: '请先刷新生成当前账号的本地快照后，即可为其设置本地别名标签。',
-      guideSavedSection: '已缓存的本地账号快照',
-      guideRemoveBtn: '移出缓存',
-      guideRemoveConfirmBtn: '确认移出？',
-      guideStepsTitle: '如何合规添加第二个账号',
+      // Direct Account Quick Actions Modal (v0.5.0 — zero blocking preflight essays)
+      switchModalTitle: '快速切换与管理账号',
+      switchIsolationBadge: '换号实时隔离中',
+      switchZeroCredNote: '支持对话中途自由切换，个人号自动 0 字节直通，绝不接触 OAuth 凭据。',
+      switchTargetFamilyNote: '家庭共享号 · 切换后自动恢复端到端加密配额同步。',
+      switchTargetRestrictedNote: '无权限家庭号 · 未开放 Antigravity 权限，调用将触发提醒与拦截。',
+      switchTargetPersonalNote: '个人独享号 · 切换后自动物理断连家庭云（0 字节上传）。',
+      switchOpenMenuBtn: '触发官方账户菜单',
+      switchRefreshBtn: '刷新账号',
+      switchEditAliasBtn: '编辑别名',
+      switchOpenMenuFallbackMsg: '未找到官方账户按钮，请直接点击左下角 Antigravity 账户/设置图标切换。',
+      switchCloseBtn: '关闭',
+      // Add Account & Alias Modal
+      guideTitle: '管理本地账号别名与缓存',
+      guideAliasSection: '当前账号本地别名（仅存本机）',
+      guideAliasUnavailable: '点击「刷新账号」后即可设置本地别名。',
+      guideSavedSection: '已缓存的本机账号',
+      guideRemoveBtn: '移出记录',
+      guideRemoveConfirmBtn: '确认移出',
+      guideStepsTitle: '添加其他账号',
       guideSteps: [
-        '使用 Antigravity 官方账户菜单退出当前账号，并登录你想纳管的另一 Google 账号。',
-        '登录完成后等待数秒或点击刷新，插件会自动在本机生成只读配额摘要（不含任何 OAuth 令牌）。',
-        '若该账号为非家庭个人号，插件自动进入静默直通模式（0 字节上传）。',
+        '通过 Antigravity 官方账户菜单登录其他 Google 账号，无需关闭当前对话。',
+        '点击「刷新账号」自动更新本机只读配额快照（零 OAuth 凭据读取）。',
       ],
       genericPool: 'Antigravity 配额池',
       thirdPartyPrefix: '第三方模型 ',
@@ -394,51 +375,32 @@
       acctAliasPlaceholder: 'e.g. Primary / Backup / Work',
       acctAliasSave: 'Save',
       acctAliasCancel: 'Cancel',
-      acctFootGuide: 'Manage Aliases / Add Account Guide',
-      acctFootPreflight: 'Refresh Switch Preflight',
+      acctFootGuide: 'Edit Aliases / Saved Accounts',
+      acctFootOpenMenu: 'Open Official Account Menu',
       acctFootHide: 'Hide Sidebar Switcher',
-      // Switch Preflight Modal
-      pfTitle: 'Compliant Switch Safety Preflight',
-      pfInspectTitle: 'Local Switch Safety Preflight',
-      pfZeroCredNote: 'Zero-credential guarantee: this plugin never reads, stores, alters, or uploads Google OAuth credentials. Switching uses Antigravity official Sign-Out / Sign-In only.',
-      pfTargetFamilyNote: 'Family shared pool · E2EE quota sync resumes automatically after official sign-in.',
-      pfTargetPersonalNote: 'Personal silent bypass (0 bytes uploaded) · Cloud sync stays physically disconnected.',
-      pfCheckTop: 'Top-level conversations idle',
-      pfCheckChild: 'Subagents & Swarm idle',
-      pfCheckLocks: 'Local session file locks clear',
-      pfCheckPeers: 'No active peer heavy leases',
-      pfStatusChecking: 'Checking...',
-      pfStatusUnknown: 'Unknown (verify)',
-      pfStatusPass: 'Clear',
-      pfStatusRunningFmt: function (n) { return n + ' running'; },
-      pfStatusLocksFmt: function (n) { return n + ' locked'; },
-      pfStatusLeasesFmt: function (n) { return n + ' active'; },
-      pfSummarySafe: 'All 4 safety checks passed. Safe to switch via the official account menu.',
-      pfSummaryUnknown: 'Unable to fully verify local execution state (LS offline or storage unverified). Confirm no turns are active before signing out.',
-      pfSummaryBlocked: 'Active local runs or peer leases detected. Wait until clear before signing out.',
-      pfSummaryPending: 'Reading live local execution state. Wait a moment or click Re-check.',
-      pfStepsTitle: 'Official Switch Steps',
-      pfSteps: [
-        'Confirm all 4 preflight indicators above are Clear so running turns or Swarms are not interrupted.',
-        'Click Open Official Account Menu below (or Antigravity Settings at bottom-left) and sign out.',
-        'Sign in to your target account through the official flow. Local read-only snapshots update automatically.',
-      ],
-      pfRecheckBtn: 'Re-check',
-      pfOpenMenuBtn: 'Open Official Account Menu',
-      pfOpenMenuFallbackMsg: 'Could not locate the settings button automatically — please click the bottom-left Antigravity Settings / Account icon manually.',
-      pfCancelBtn: 'Close',
-      // Add Account & Alias Guide Modal
-      guideTitle: 'Account Alias & Add Guide',
-      guideAliasSection: 'Active Account Local Alias (on-device only, never uploaded)',
-      guideAliasUnavailable: 'Refresh once to cache the active account snapshot before setting a local alias.',
-      guideSavedSection: 'Cached Local Account Snapshots',
+      // Direct Account Quick Actions Modal (v0.5.0 — zero blocking preflight essays)
+      switchModalTitle: 'Switch & Manage Account',
+      switchIsolationBadge: 'Live Switch Isolation',
+      switchZeroCredNote: 'Switch freely even mid-conversation. Personal accounts stay 0-byte air-gapped; zero OAuth credentials accessed.',
+      switchTargetFamilyNote: 'Family shared seat · E2EE quota sync resumes automatically.',
+      switchTargetRestrictedNote: 'Restricted family seat · No Antigravity permission; usage triggers alerts.',
+      switchTargetPersonalNote: 'Personal solo account · Physically disconnected from Family Hub (0 bytes uploaded).',
+      switchOpenMenuBtn: 'Open Official Account Menu',
+      switchRefreshBtn: 'Refresh Account',
+      switchEditAliasBtn: 'Edit Alias',
+      switchOpenMenuFallbackMsg: 'Account button not matched — click the bottom-left Antigravity Settings / Account icon directly.',
+      switchCloseBtn: 'Close',
+      // Add Account & Alias Modal
+      guideTitle: 'Local Account Aliases & Cache',
+      guideAliasSection: 'Active Account Local Alias (On-Device Only)',
+      guideAliasUnavailable: 'Click Refresh Account first to cache the active account snapshot.',
+      guideSavedSection: 'Cached Local Accounts',
       guideRemoveBtn: 'Remove',
-      guideRemoveConfirmBtn: 'Confirm?',
-      guideStepsTitle: 'How to Add Another Account Safely',
+      guideRemoveConfirmBtn: 'Confirm',
+      guideStepsTitle: 'Add Another Account',
       guideSteps: [
-        'Sign out via Antigravity official account menu and sign in with another Google account.',
-        'Wait a few seconds or click Refresh to cache its read-only quota snapshot locally (zero OAuth tokens stored).',
-        'Non-family personal accounts stay in Silent Bypass automatically with 0 bytes uploaded.',
+        'Sign in with another Google account via Antigravity official Account menu anytime (no need to close chats).',
+        'Click Refresh Account to update local read-only quota snapshots (zero OAuth tokens stored).',
       ],
       genericPool: 'Antigravity Quota Pool',
       thirdPartyPrefix: 'Third-Party ',
@@ -478,7 +440,6 @@
     summary: null,
     localTelemetry: null,
     accountProfiles: null,
-    switchPreflight: null,
     pendingGrants: [],
     reconciliation: [],
     reminders: [],
@@ -730,12 +691,16 @@
     return chars[0] + '***';
   }
 
+  // Unified `maskEmailPrefix3` rule: local >=4 -> first 3 + ***@domain; len 3 -> first 2; len <=2 -> first 1
   function maskEmail(email) {
     var raw = String(email || '').trim();
     if (!raw) return '';
     var at = raw.indexOf('@');
     if (at <= 0) return '***';
-    return raw.charAt(0) + '***' + raw.slice(at);
+    var local = raw.slice(0, at);
+    var domain = raw.slice(at + 1);
+    var keep = local.length >= 4 ? 3 : local.length === 3 ? 2 : 1;
+    return local.slice(0, keep) + '***@' + domain;
   }
 
   // `U27`: Mask avatar initial as `•` when privacy blur is enabled!
@@ -2631,7 +2596,6 @@
             return;
           }
           closePopover();
-          sendToHost({ action: 'switch_preflight' });
           openModal({ kind: 'switch', profile: profile });
         };
 
@@ -2794,6 +2758,15 @@
     pop.appendChild(listEl);
 
     var foot = el('div', 'agyfc-acct-foot');
+    var openMenuFootBtn = el('button', 'agyfc-acct-foot-btn');
+    openMenuFootBtn.type = 'button';
+    openMenuFootBtn.appendChild(iconShieldCheck(14));
+    openMenuFootBtn.appendChild(el('span', '', t.acctFootOpenMenu));
+    openMenuFootBtn.addEventListener('click', function () {
+      closePopover();
+      triggerOfficialAccountMenu(t);
+    });
+
     var guideBtn = el('button', 'agyfc-acct-foot-btn');
     guideBtn.type = 'button';
     guideBtn.appendChild(iconUserPlus(14));
@@ -2801,16 +2774,6 @@
     guideBtn.addEventListener('click', function () {
       closePopover();
       openModal({ kind: 'add-guide' });
-    });
-
-    var pfBtn = el('button', 'agyfc-acct-foot-btn');
-    pfBtn.type = 'button';
-    pfBtn.appendChild(iconShieldCheck(14));
-    pfBtn.appendChild(el('span', '', t.acctFootPreflight));
-    pfBtn.addEventListener('click', function () {
-      closePopover();
-      sendToHost({ action: 'switch_preflight' });
-      openModal({ kind: 'switch', profile: null });
     });
 
     var hideBtn = el('button', 'agyfc-acct-foot-btn');
@@ -2834,8 +2797,8 @@
       });
     });
 
+    foot.appendChild(openMenuFootBtn);
     foot.appendChild(guideBtn);
-    foot.appendChild(pfBtn);
     foot.appendChild(hideBtn);
     pop.appendChild(foot);
   }
@@ -2987,17 +2950,30 @@
     renderActionModal();
   }
 
-  function renderSwitchPreflightModal(modal, profile) {
+  function triggerOfficialAccountMenu(t) {
+    var clicked = false;
+    try {
+      var settingsBtn = findSettingsButton();
+      if (settingsBtn && typeof settingsBtn.click === 'function') {
+        settingsBtn.click();
+        clicked = true;
+      }
+    } catch (_) {}
+    if (!clicked) {
+      showToast({ message: t.switchOpenMenuFallbackMsg, tone: 'warn', durationMs: 5000 });
+    }
+  }
+
+  function renderQuickSwitchModal(modal, profile) {
     var t = getCopy();
-    var pf = state.switchPreflight && typeof state.switchPreflight === 'object' ? state.switchPreflight : null;
 
     var head = el('div', 'agyfc-modal-head');
     var titleWrap = el('div', 'agyfc-modal-title-wrap');
     titleWrap.appendChild(iconShieldCheck(17));
-    titleWrap.appendChild(el('span', 'agyfc-modal-title', profile ? t.pfTitle : t.pfInspectTitle));
+    titleWrap.appendChild(el('span', 'agyfc-modal-title', t.switchModalTitle));
     var closeBtn = el('button', 'agyfc-icon-btn');
     closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', t.pfCancelBtn);
+    closeBtn.setAttribute('aria-label', t.switchCloseBtn);
     closeBtn.appendChild(iconClose(14));
     closeBtn.addEventListener('click', closeModal);
     head.appendChild(titleWrap);
@@ -3018,134 +2994,57 @@
       if (profile.alias) nRow.appendChild(el('span', 'agyfc-tag-sm', profile.alias));
       var mb = modeBadgeInfo(profile);
       nRow.appendChild(el('span', mb.cls, mb.text));
+      nRow.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-green', t.switchIsolationBadge));
       mCol.appendChild(nRow);
       if (profile.email) {
-        mCol.appendChild(el('div', 'agyfc-pop-sub', acctPrivacyMode ? maskEmail(profile.email) : profile.email));
+        mCol.appendChild(el('div', 'agyfc-pop-sub', maskEmail(profile.email)));
       }
       row.appendChild(mCol);
       targetWell.appendChild(row);
       body.appendChild(targetWell);
 
+      var isRestricted = profile.mode === 'restricted_family';
       var isFamily = profile.isFamilyAccount && profile.mode !== 'personal_bypass';
-      body.appendChild(el('div', isFamily ? 'agyfc-info-note is-teal' : 'agyfc-info-note', isFamily ? t.pfTargetFamilyNote : t.pfTargetPersonalNote));
+      body.appendChild(
+        el(
+          'div',
+          isRestricted ? 'agyfc-info-note is-warn' : isFamily ? 'agyfc-info-note is-teal' : 'agyfc-info-note',
+          isRestricted ? t.switchTargetRestrictedNote : isFamily ? t.switchTargetFamilyNote : t.switchTargetPersonalNote
+        )
+      );
     }
 
-    var isUnknown = Boolean(pf && (pf.status === 'unknown' || pf.lsReachable === false || pf.storageUnverified === true));
-    var checks = [
-      { label: t.pfCheckTop, count: pf && typeof pf.activeLocalConversations === 'number' ? pf.activeLocalConversations : null, busyText: t.pfStatusRunningFmt },
-      { label: t.pfCheckChild, count: pf && typeof pf.activeChildConversations === 'number' ? pf.activeChildConversations : null, busyText: t.pfStatusRunningFmt },
-      { label: t.pfCheckLocks, count: pf && typeof pf.activePresenceLocks === 'number' ? pf.activePresenceLocks : null, busyText: t.pfStatusLocksFmt },
-      { label: t.pfCheckPeers, count: pf && typeof pf.peerActiveLeases === 'number' ? pf.peerActiveLeases : null, busyText: t.pfStatusLeasesFmt },
-    ];
-
-    var checkList = el('div', 'agyfc-check-list');
-    var allClear = Boolean(pf && !isUnknown);
-    for (var i = 0; i < checks.length; i++) {
-      var chk = checks[i];
-      var cRow = el('div', 'agyfc-check-row');
-      var cLeft = el('div', 'agyfc-check-left');
-      var dot = el('span', 'agyfc-dot');
-      var st = el('span', 'agyfc-check-state');
-      if (chk.count === null) {
-        allClear = false;
-        dot.style.background = '#64748B';
-        st.style.color = '#8B95A6';
-        st.textContent = t.pfStatusChecking;
-      } else if (isUnknown && i < 2) {
-        allClear = false;
-        dot.style.background = '#EAB308';
-        st.style.color = '#EAB308';
-        st.textContent = t.pfStatusUnknown;
-      } else if (chk.count === 0) {
-        dot.style.background = '#10B981';
-        st.style.color = '#10B981';
-        st.textContent = t.pfStatusPass;
-      } else {
-        allClear = false;
-        dot.style.background = '#F97316';
-        st.style.color = '#F97316';
-        st.textContent = chk.busyText(chk.count);
-      }
-      cLeft.appendChild(dot);
-      cLeft.appendChild(el('span', '', chk.label));
-      cRow.appendChild(cLeft);
-      cRow.appendChild(st);
-      checkList.appendChild(cRow);
-    }
-    body.appendChild(checkList);
-
-    var safeNow = Boolean(pf && pf.safeToSwitch !== false && !isUnknown && allClear);
-    var checkedRelObj = pf && typeof pf.checkedAtMs === 'number' ? formatRelativeSync(pf.checkedAtMs) : { text: '' };
-    var checkedRel = checkedRelObj.text ? ' (' + checkedRelObj.text + ')' : '';
-    var summaryText = !pf
-      ? t.pfSummaryPending
-      : isUnknown
-        ? t.pfSummaryUnknown
-        : safeNow
-          ? t.pfSummarySafe
-          : t.pfSummaryBlocked;
-    var summaryNote = el(
-      'div',
-      !pf ? 'agyfc-info-note' : safeNow ? 'agyfc-info-note is-teal' : 'agyfc-info-note is-warn',
-      summaryText + checkedRel
-    );
-    body.appendChild(summaryNote);
-
-    if (pf && Array.isArray(pf.blockers) && pf.blockers.length > 0) {
-      for (var bi = 0; bi < pf.blockers.length; bi++) {
-        var bAlert = el('div', 'agyfc-alert-box');
-        var bLeft = el('div', 'agyfc-alert-left');
-        bLeft.appendChild(iconAlertTriangle(14));
-        bLeft.appendChild(el('span', '', String(pf.blockers[bi])));
-        bAlert.appendChild(bLeft);
-        body.appendChild(bAlert);
-      }
-    }
-
-    body.appendChild(el('div', 'agyfc-field-label', t.pfStepsTitle));
-    var ol = el('ol', 'agyfc-steps');
-    for (var si = 0; si < t.pfSteps.length; si++) {
-      ol.appendChild(el('li', '', t.pfSteps[si]));
-    }
-    body.appendChild(ol);
-    body.appendChild(el('div', 'agyfc-info-note', t.pfZeroCredNote));
+    body.appendChild(el('div', 'agyfc-info-note', t.switchZeroCredNote));
     modal.appendChild(body);
 
     var foot = el('div', 'agyfc-modal-foot');
-    var recheckBtn = el('button', 'agyfc-btn');
-    recheckBtn.type = 'button';
-    recheckBtn.appendChild(iconRefresh(13));
-    recheckBtn.appendChild(el('span', '', t.pfRecheckBtn));
-    recheckBtn.addEventListener('click', function () {
-      state.switchPreflight = null;
-      renderActionModal();
-      sendToHost({ action: 'switch_preflight' });
+
+    var refreshBtn = el('button', 'agyfc-btn');
+    refreshBtn.type = 'button';
+    refreshBtn.appendChild(iconRefresh(13));
+    refreshBtn.appendChild(el('span', '', t.switchRefreshBtn));
+    refreshBtn.addEventListener('click', function () {
+      closeModal();
+      sendToHost({ action: 'refresh' });
     });
 
-    var cancelBtn = el('button', 'agyfc-btn agyfc-btn-ghost', t.pfCancelBtn);
-    cancelBtn.type = 'button';
-    cancelBtn.addEventListener('click', closeModal);
+    var aliasBtn = el('button', 'agyfc-btn agyfc-btn-ghost');
+    aliasBtn.type = 'button';
+    aliasBtn.appendChild(iconEdit(13));
+    aliasBtn.appendChild(el('span', '', t.switchEditAliasBtn));
+    aliasBtn.addEventListener('click', function () {
+      openModal({ kind: 'add-guide' });
+    });
 
-    // `U35`: Multi-selector settings button lookup + friendly manual fallback Toast!
-    var openMenuBtn = el('button', safeNow ? 'agyfc-btn agyfc-btn-primary' : 'agyfc-btn agyfc-btn-warn', t.pfOpenMenuBtn);
+    var openMenuBtn = el('button', 'agyfc-btn agyfc-btn-primary', t.switchOpenMenuBtn);
     openMenuBtn.type = 'button';
     openMenuBtn.addEventListener('click', function () {
       closeModal();
-      var clicked = false;
-      try {
-        var settingsBtn = findSettingsButton();
-        if (settingsBtn && typeof settingsBtn.click === 'function') {
-          settingsBtn.click();
-          clicked = true;
-        }
-      } catch (_) {}
-      if (!clicked) {
-        showToast({ message: t.pfOpenMenuFallbackMsg, tone: 'warn', durationMs: 5500 });
-      }
+      triggerOfficialAccountMenu(t);
     });
 
-    foot.appendChild(recheckBtn);
-    foot.appendChild(cancelBtn);
+    foot.appendChild(aliasBtn);
+    foot.appendChild(refreshBtn);
     foot.appendChild(openMenuBtn);
     modal.appendChild(foot);
   }
@@ -3162,7 +3061,7 @@
     titleWrap.appendChild(el('span', 'agyfc-modal-title', t.guideTitle));
     var closeBtn = el('button', 'agyfc-icon-btn');
     closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', t.pfCancelBtn);
+    closeBtn.setAttribute('aria-label', t.switchCloseBtn);
     closeBtn.appendChild(iconClose(14));
     closeBtn.addEventListener('click', closeModal);
     head.appendChild(titleWrap);
@@ -3245,11 +3144,11 @@
       ol.appendChild(el('li', '', t.guideSteps[si]));
     }
     body.appendChild(ol);
-    body.appendChild(el('div', 'agyfc-info-note', t.pfZeroCredNote));
+    body.appendChild(el('div', 'agyfc-info-note', t.switchZeroCredNote));
     modal.appendChild(body);
 
     var foot = el('div', 'agyfc-modal-foot');
-    var doneBtn = el('button', 'agyfc-btn', t.pfCancelBtn);
+    var doneBtn = el('button', 'agyfc-btn', t.switchCloseBtn);
     doneBtn.type = 'button';
     doneBtn.addEventListener('click', closeModal);
     foot.appendChild(doneBtn);
@@ -3288,7 +3187,7 @@
       modal.replaceChildren();
     }
     applyThemeAttr(backdrop);
-    if (activeModal.kind === 'switch') renderSwitchPreflightModal(modal, activeModal.profile);
+    if (activeModal.kind === 'switch') renderQuickSwitchModal(modal, activeModal.profile);
     else if (activeModal.kind === 'add-guide') renderAddGuideModal(modal);
 
     if (isNew) {
@@ -3624,7 +3523,7 @@
       if (summary && summary.personalBypass) {
         tierColor = '#10B981';
         quotaText = t.bypass;
-        quotaTooltip = t.pfTargetPersonalNote;
+        quotaTooltip = t.switchTargetPersonalNote;
       } else if (summary && summary.zeroCreditBurnLocked) {
         tierColor = '#BE123C';
         quotaText = t.locked;
@@ -3965,7 +3864,6 @@
       if ('summary' in payload) state.summary = payload.summary;
       if ('localTelemetry' in payload) state.localTelemetry = payload.localTelemetry;
       if ('accountProfiles' in payload) state.accountProfiles = payload.accountProfiles;
-      if ('switchPreflight' in payload) state.switchPreflight = payload.switchPreflight;
       if (Array.isArray(payload.pendingGrants)) state.pendingGrants = payload.pendingGrants;
       if (Array.isArray(payload.reconciliation)) state.reconciliation = payload.reconciliation;
       if (Array.isArray(payload.reminders)) state.reminders = payload.reminders;

@@ -8,7 +8,7 @@ import {
 } from "./ls-client.ts";
 import type { ActiveLease, UiLocale } from "./schemas.ts";
 
-export const SWITCH_COOLDOWN_MS = 120_000; // 120s mandatory anti-automation cooldown (`docs/02` §2.2)
+export const SWITCH_COOLDOWN_MS = 0; // v0.5.0: Removed 120s cooldown block — Antigravity supports seamless mid-conversation switching
 
 export type SwitchTargetMode = "personal" | "family";
 export type SwitchSafetyStatus = "safe" | "blocked" | "unknown";
@@ -30,11 +30,11 @@ export interface SwitchSafetyCheckResult {
 }
 
 /**
- * Windows 3-Tier Compliant Account Switch Preflight (`docs/01` §2.3, `docs/02` §2.2 & `B-24`):
- * - Distinguishes `targetMode: "personal" | "family"` (family peer leases only block switching into a shared family account!)
- * - Filters peer leases strictly to `heavy_swarm | heavy_goal` excluding `isOwnOtherDevice`
- * - Reports `status: "unknown"` (and `safeToSwitch: false`) when LS is offline/unreachable rather than fail-open `safe`
- * - Exposes `storageUnverified` when `app_storage.json` is absent
+ * Windows Account Switch Status Check (v0.5.0):
+ * - Antigravity supports seamless mid-conversation account switching, so active local conversations,
+ *   Swarm child workers, and `presence/*.lock` files NEVER block switching (`blockers` stays clear!).
+ * - Exposes real `lsReachable`, `activeLocalConversations`, `activeChildConversations`, `activePresenceLocks`,
+ *   and `peerActiveLeases` (filtering to `heavy_swarm | heavy_goal` excluding `isOwnOtherDevice`).
  */
 export async function checkWindowsAccountSwitchSafety(params?: {
   conn?: LocalLsConnection | null;
@@ -66,92 +66,40 @@ export async function checkWindowsAccountSwitchSafety(params?: {
   ).length;
 
   const blockers: string[] = [];
-  if (activeTop > 0) {
-    blockers.push(
-      isEn
-        ? `${activeTop} top-level conversation(s) are still running locally (RUN_STATE_RUNNING). Wait for active replies to finish before switching accounts.`
-        : `本机仍有 ${activeTop} 个主对话处于运行态 (RUN_STATE_RUNNING)，请等待当前回复收尾后再切号。`,
-    );
-  }
-  if (activeChildren > 0) {
-    blockers.push(
-      isEn
-        ? `${activeChildren} subagent / Swarm worker(s) are still running in the background. Switching now would interrupt tasks and risk credential collision.`
-        : `本机仍有 ${activeChildren} 个子代理 / Swarm Worker 正在后台执行，强行切号会导致任务中断与凭据串号。`,
-    );
-  }
-  if (activeLocks > 0) {
-    blockers.push(
-      isEn
-        ? `Detected ${activeLocks} active session presence lock(s) (presence/*.lock). Finish active tasks before switching.`
-        : `检测到 ${activeLocks} 个活跃会话占用锁 (presence/*.lock)，请先结束活跃任务。`,
-    );
-  }
   if (targetMode === "family" && activeHeavyPeers > 0) {
     blockers.push(
       isEn
-        ? `${activeHeavyPeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into the shared family account now risks HTTP 429 contention (or queue in Slot Queue first).`
-        : `家庭共享池当前有 ${activeHeavyPeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，此时切入家庭共享号易引发 429 撞车（建议先在「排麦队列」预约或稍候）。`,
+        ? `${activeHeavyPeers} peer heavy-workload lease(s) (/swarm or /goal) are active in the shared family pool. Switching into the shared family account now risks HTTP 429 contention.`
+        : `家庭共享池当前有 ${activeHeavyPeers} 个他人高负载任务租约 (/swarm 或 /goal) 正在运行，此时切入家庭共享号易引发 429 撞车。`,
     );
   }
   if (!activity.lsReachable) {
     blockers.push(
       isEn
-        ? "Local Antigravity Language Server is offline or unreachable; active conversation state is unverified (status: unknown)."
-        : "本机 Antigravity Language Server 当前离线或不可达，无法实时核验活跃对话状态（状态：未知）。",
+        ? "Local Antigravity Language Server is offline or unreachable (status: unknown)."
+        : "本机 Antigravity Language Server 当前离线或不可达（状态：未知）。",
     );
   }
 
-  const localIdle =
-    activeTop === 0 && activeChildren === 0 && activeLocks === 0;
   const peerBlocked = targetMode === "family" && activeHeavyPeers > 0;
-  const status: SwitchSafetyStatus =
-    !localIdle || peerBlocked
-      ? "blocked"
-      : !activity.lsReachable
-        ? "unknown"
-        : "safe";
+  const status: SwitchSafetyStatus = peerBlocked
+    ? "blocked"
+    : !activity.lsReachable
+      ? "unknown"
+      : "safe";
   const safeToSwitch = status === "safe";
-  const tier1Ready = localIdle && !peerBlocked && activity.lsReachable;
+  const tier1Ready = !peerBlocked && activity.lsReachable;
   const recommendedTier: 1 | 2 | 3 = params?.needConcurrentDualOpen ? 2 : 1;
 
-  const steps: string[] = params?.needConcurrentDualOpen
-    ? isEn
-      ? [
-          "[Tier 2 Concurrent Dual-Account Guide] On Windows, the primary OAuth token is stored in OS-user-scoped Win32 Credential Manager under fixed key gemini:antigravity. Never dual-open different accounts under the same Windows user via --user-data-dir alone!",
-          "Option A: Create a separate local Windows OS user account (using Windows Fast User Switching) for 100% kernel and Credential Manager isolation.",
-          "Option B: Sign in and run agy CLI inside a separate WSL2 Linux distribution for your personal account without affecting the Windows desktop family account.",
-        ]
-      : [
-          "【Tier 2 真并发双开指引】Windows 下主账号凭据位于当前系统用户全局 Win32 CredMan 固定键 gemini:antigravity，切勿在同一 Windows 用户下用 --user-data-dir 双开不同账号！",
-          "方案 A：创建独立的 Windows 本地系统账户（使用 Windows 快速用户切换），实现内核与凭据管理器 100% 物理隔离。",
-          "方案 B：在独立 WSL2 Linux 发行版内登录并运行 agy CLI 承载个人号任务，与 Windows 桌面家庭号互不干扰。",
-        ]
-    : status === "safe" || status === "unknown"
-      ? isEn
-        ? [
-            status === "safe"
-              ? "1. Preflight passed (top-level conversations, Swarm workers, presence locks, and peer heavy leases are clear)."
-              : "1. Preflight passed locally, but Language Server is offline (status: unknown — visually confirm all IDE windows are idle before signing out).",
-            '2. Click official "Sign Out" in Antigravity top-right Account Settings.',
-            "3. Complete official Google OAuth sign-in for the target account in your system browser.",
-            "4. If you sign into a personal non-family account, the plugin immediately disconnects from the family cloud hub (0 network telemetry) and enters silent Personal Bypass mode.",
-          ]
-        : [
-            status === "safe"
-              ? "1. 预检已通过（本机主对话、Swarm 子代理、文件锁与同伴重型租约全部空闲）。"
-              : "1. 本地文件锁预检已通过，但 Language Server 离线（状态未知——请在登出前人工确认所有 IDE 窗口均已停机）。",
-            "2. 在 Antigravity 右上角账户设置中点击原生「Sign Out（退出登录）」。",
-            "3. 通过自动弹出的系统默认浏览器完成目标 Google 账号官方 OAuth 登录。",
-            "4. 若切换至个人非家庭账号，插件检测到新身份后将 0 秒物理断开家庭云连接并进入无限制直通模式（Bypass）。",
-          ]
-      : isEn
-        ? [
-            "Resolve the active local conversations, Swarm workers, or peer heavy-workload lease blockers listed above, re-run preflight until green, and then perform official Sign-Out / Sign-In.",
-          ]
-        : [
-            "请先等待上方列出的本机对话、Swarm 子代理或同伴重型租约收尾，重新运行预检全绿后再执行原生登出/重登。",
-          ];
+  const steps: string[] = isEn
+    ? [
+        "Antigravity allows seamless mid-conversation account switching without stopping active chats.",
+        "Sign out/in via the official top-right account menu; real-time isolation updates automatically.",
+      ]
+    : [
+        "Antigravity 支持在对话进行中随时自由切号，无需等待对话结束。",
+        "在右上角官方账户菜单完成切号后，实时隔离监听器将自动切换归属边界。",
+      ];
 
   return {
     status,
@@ -226,6 +174,7 @@ export function verifyTier3ColdSwapEligibility(params: {
 
   const nowMs = params.nowMs ?? Date.now();
   if (
+    SWITCH_COOLDOWN_MS > 0 &&
     params.lastSwitchAtMs > 0 &&
     nowMs - params.lastSwitchAtMs < SWITCH_COOLDOWN_MS
   ) {
@@ -236,8 +185,8 @@ export function verifyTier3ColdSwapEligibility(params: {
       drained: false,
       runningTargetProcesses: [],
       reason: isEn
-        ? `Within 120s anti-automation switch cooldown. Please wait ${waitSec}s before retrying.`
-        : `处于 120 秒防风控切号冷却期，请等待 ${waitSec} 秒后再试。`,
+        ? `Within switch cooldown. Please wait ${waitSec}s before retrying.`
+        : `处于切号冷却期，请等待 ${waitSec} 秒后再试。`,
     };
   }
 

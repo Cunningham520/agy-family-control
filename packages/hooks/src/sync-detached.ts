@@ -20,16 +20,24 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  ACTIVE_IDENTITY_FILENAME,
   canRecordQuota,
   checkWindowsAccountSwitchSafety,
   collectLocalSessionTelemetry,
+  computeStateSealMac,
+  deriveLocalSealKey,
   deriveSubkeysFromMasterKey,
   discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
+  extractActiveIdentitySecurityFields,
+  extractConfigSecurityFields,
+  extractQuotaStateSecurityFields,
   FamilyControlRuntime,
   getDefaultVaultProvider,
   getUserStatusAndBlindIdentity,
   importEd25519PrivateKeyFromPkcs8,
   LocalConfigSchema,
+  LocalStateDatabase,
+  readAppStorageAccountInfoSync,
   removeLocalAccountProfile,
   resolveDefaultOutboundAuditLogPath,
   retrieveUserQuotaSummary,
@@ -38,8 +46,11 @@ import {
   sendAgentIdentityProbe,
   setLocalAccountAlias,
   upsertLocalAccountProfile,
+  verifyPluginIntegrity,
+  writeLocalSealKeySync,
   type LsClientOptions,
   type LocalConfig,
+  type PolicyViolationKind,
   type RuntimeLeaseActionInput,
   type SyncTransportContext,
   type VaultProvider,
@@ -51,6 +62,7 @@ import {
 } from "@agy-family-control/core/src/quota-engine.ts";
 import type {
   AccountRuntimeMode,
+  ActiveIdentitySnapshot,
   QuotaStateSnapshot,
 } from "@agy-family-control/core/src/schemas.ts";
 import { atomicWriteFileSync } from "@agy-family-control/core/src/win32-fs-safe.ts";
@@ -61,6 +73,7 @@ import {
   type DetachedWorkloadArg,
   parseQuotaStateSnapshotFast,
   resolveHookPluginDataDir,
+  resolveHookPluginRootDir,
 } from "./hook-runner.ts";
 
 const WORKER_MAX_LIFETIME_MS = 25_000;
@@ -141,6 +154,9 @@ export function resolveSyncLockFilePath(
   }
   if (mode === "list-grants") {
     return path.join(pluginDataDir, "sync-detached.list-grants.lock");
+  }
+  if (mode === "report-violation") {
+    return path.join(pluginDataDir, "sync-detached.report-violation.lock");
   }
   if (leaseOp !== "none") {
     return path.join(pluginDataDir, "sync-detached.lease.lock");
@@ -289,14 +305,25 @@ export interface ParsedDetachedCliArgs {
   readonly workload?: DetachedWorkloadArg;
   readonly leaseId?: string;
   readonly bucketId?: string;
+  readonly violationKind?: PolicyViolationKind;
+  readonly detailCode?: string;
   readonly transcriptPath?: string;
   readonly conversationId?: string;
 }
 
+const VALID_VIOLATION_KINDS = new Set<PolicyViolationKind>([
+  "restricted_usage_attempt",
+  "restricted_usage_recorded",
+  "integrity_mismatch",
+  "state_tamper_detected",
+  "hook_bypass_suspect",
+]);
+
 /**
  * Parses CLI argv (`process.argv.slice(2)`) supporting:
  *   - `--action <name> [...args]` (Sidecar/HUD bridge)
- *   - `--mode <sync|identity-probe|list-grants>`
+ *   - `--mode <sync|identity-probe|list-grants|report-violation>`
+ *   - `--violation-kind <restricted_usage_attempt|...>` & `--detail-code <code>`
  *   - `--lease-op <none|acquire|renew|release>`
  *   - `--workload <heavy_swarm|heavy_goal|standard>`
  *   - `--lease-id <uuid>` & `--bucket-id <bucketId>`
@@ -315,6 +342,8 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
   let workload: DetachedWorkloadArg | undefined;
   let leaseId: string | undefined;
   let bucketId: string | undefined;
+  let violationKind: PolicyViolationKind | undefined;
+  let detailCode: string | undefined;
   let transcriptPath: string | undefined;
   let conversationId: string | undefined;
   const positionals: string[] = [];
@@ -328,9 +357,22 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
 
     if (token === "--mode") {
       const v = nextVal();
-      if (v === "identity-probe" || v === "list-grants" || v === "sync") {
+      if (
+        v === "identity-probe" ||
+        v === "list-grants" ||
+        v === "report-violation" ||
+        v === "sync"
+      ) {
         mode = v;
       }
+    } else if (token === "--violation-kind") {
+      const v = nextVal();
+      if (VALID_VIOLATION_KINDS.has(v as PolicyViolationKind)) {
+        violationKind = v as PolicyViolationKind;
+      }
+    } else if (token === "--detail-code") {
+      const v = nextVal();
+      if (v) detailCode = v.slice(0, 128);
     } else if (token === "--lease-op") {
       const v = nextVal();
       if (v === "none" || v === "acquire" || v === "renew" || v === "release") {
@@ -374,6 +416,8 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
     ...(workload ? { workload } : {}),
     ...(leaseId ? { leaseId } : {}),
     ...(bucketId ? { bucketId } : {}),
+    ...(violationKind ? { violationKind } : {}),
+    ...(detailCode ? { detailCode } : {}),
     ...(transcriptPath ? { transcriptPath } : {}),
     ...(conversationId ? { conversationId } : {}),
   };
@@ -482,22 +526,106 @@ export async function identityProbeOnly(
 
   const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
   const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+  const kSeal = deriveLocalSealKey(secrets.kMasterRaw, config.deviceId);
+  try {
+    writeLocalSealKeySync(pluginDataDir, kSeal);
+  } catch {
+    // Non-fatal
+  }
   derived.zeroizeMasterKey();
   secrets.kMasterRaw.fill(0);
   secrets.ed25519PrivateKeyPkcs8.fill(0);
 
+  const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
+  const boundaryMs = Math.min(
+    appStorageInfo.mtimeMs && appStorageInfo.mtimeMs > 0
+      ? appStorageInfo.mtimeMs
+      : nowMs,
+    nowMs,
+  );
+
   const userStatus = await getUserStatusAndBlindIdentity(conn, {
     kBlind: derived.kBlind,
     personalAccountBlindIds: config.personalAccountBlindIds,
+    knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
     lsOptions: lsOpts,
   });
+
+  const persistConfigSigned = (nextCfg: LocalConfig): void => {
+    const knownSet = new Set(
+      nextCfg.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
+    );
+    const cleaned = LocalConfigSchema.parse({
+      ...nextCfg,
+      personalAccountBlindIds: nextCfg.personalAccountBlindIds.filter(
+        (id) => !knownSet.has(id.toLowerCase()),
+      ),
+      reportingPaused: false,
+    });
+    const signed: LocalConfig = {
+      ...cleaned,
+      sealMac: computeStateSealMac(
+        kSeal,
+        "config",
+        extractConfigSecurityFields(cleaned),
+      ),
+    };
+    atomicWriteFileSync(configPath, JSON.stringify(signed, null, 2));
+  };
+
+  const persistActiveIdentity = (
+    nextMode: AccountRuntimeMode,
+    activeBlindId: string | null,
+  ): void => {
+    try {
+      const base: Omit<ActiveIdentitySnapshot, "sealMac"> = {
+        localFingerprint:
+          userStatus.localIdentityFingerprint ??
+          appStorageInfo.localIdentityFingerprint,
+        accountBlindId: nextMode === "personal_bypass" ? null : activeBlindId,
+        mode: nextMode,
+        detectedAtMs: nowMs,
+        appStorageMtimeMs: appStorageInfo.mtimeMs,
+      };
+      const signed: ActiveIdentitySnapshot = {
+        ...base,
+        sealMac: computeStateSealMac(
+          kSeal,
+          "active-identity",
+          extractActiveIdentitySecurityFields(base),
+        ),
+      };
+      atomicWriteFileSync(
+        path.join(pluginDataDir, ACTIVE_IDENTITY_FILENAME),
+        JSON.stringify(signed, null, 2),
+      );
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const recordTimelineBoundary = (
+    accountOrBypass: string,
+    tsMs: number,
+  ): void => {
+    let db: LocalStateDatabase | null = null;
+    try {
+      db = new LocalStateDatabase(pluginDataDir);
+      db.recordAccountTimelineTransition(accountOrBypass, tsMs);
+    } catch {
+      // Non-fatal
+    } finally {
+      db?.close();
+    }
+  };
 
   const persistSnapshotMode = (
     nextMode: AccountRuntimeMode,
     activeBlindId: string | null,
   ): void => {
+    persistActiveIdentity(nextMode, activeBlindId);
     if (!existing) return;
-    const nextSnap: QuotaStateSnapshot = {
+    const unsignedSnap: QuotaStateSnapshot = {
       ...existing,
       updatedAtMs: nowMs,
       lsVersion: conn.lsVersion ?? existing.lsVersion,
@@ -505,13 +633,25 @@ export async function identityProbeOnly(
       activeAccountBlindId: nextMode === "personal_bypass" ? null : activeBlindId,
       confirmedAccountFingerprint: userStatus.storageConfirmedFingerprint,
       storageUnverified: userStatus.storageUnverified,
+      reportingPaused: false,
+    };
+    const nextSnap: QuotaStateSnapshot = {
+      ...unsignedSnap,
+      sealMac: computeStateSealMac(
+        kSeal,
+        "quota-state",
+        extractQuotaStateSecurityFields(unsignedSnap),
+      ),
     };
     atomicWriteFileSync(statePath, JSON.stringify(nextSnap, null, 2));
   };
 
   if (!userStatus.signedIn || !userStatus.accountBlindId) {
+    recordTimelineBoundary("local_bypass", boundaryMs);
     if (existing && existing.mode !== "signed_out") {
       persistSnapshotMode("signed_out", null);
+    } else {
+      persistActiveIdentity("signed_out", null);
     }
     return {
       ok: true,
@@ -519,20 +659,6 @@ export async function identityProbeOnly(
       recovered: false,
       networkProbed: false,
       status: "signed_out",
-    };
-  }
-
-  if (userStatus.isPreRegisteredPersonalBypass) {
-    if (existing && existing.mode !== "personal_bypass") {
-      persistSnapshotMode("personal_bypass", null);
-    }
-    return {
-      ok: true,
-      mode: "personal_bypass",
-      recovered: false,
-      networkProbed: false,
-      accountMatched: false,
-      status: "still_personal_bypass",
     };
   }
 
@@ -544,9 +670,11 @@ export async function identityProbeOnly(
     existing.mode === "signed_out" ||
     existing.mode === "local_only";
 
+  // v0.5.0 L3: `knownFamilyAccountBlindIds` STRICTLY takes precedence over `personalAccountBlindIds`!
   if (knownFamilySet.has(normalizedBlind)) {
     const nextMode: AccountRuntimeMode =
       existing?.mode === "restricted_family" ? "restricted_family" : "authorized_family";
+    recordTimelineBoundary(normalizedBlind, nowMs);
     persistSnapshotMode(nextMode, normalizedBlind);
     if (wasBypassOrOffline && options.triggerSyncOnRecover !== false) {
       await runDetachedSync({
@@ -570,6 +698,26 @@ export async function identityProbeOnly(
     };
   }
 
+  if (userStatus.isPreRegisteredPersonalBypass) {
+    recordTimelineBoundary("local_bypass", boundaryMs);
+    if (existing && existing.mode !== "personal_bypass") {
+      persistSnapshotMode("personal_bypass", null);
+    } else {
+      persistActiveIdentity("personal_bypass", null);
+    }
+    return {
+      ok: true,
+      mode: "personal_bypass",
+      recovered: false,
+      networkProbed: false,
+      accountMatched: false,
+      status: "still_personal_bypass",
+    };
+  }
+
+  // Pessimistic boundary BEFORE probing an unconfirmed account so zero non-family tokens spill
+  recordTimelineBoundary("local_bypass", boundaryMs);
+
   // Unknown account: send strictly zero-telemetry `POST /api/v1/agent/identity-probe` (`B-18`)
   const effectiveEnv = options.localAppDataDir
     ? { ...env, LOCALAPPDATA: options.localAppDataDir }
@@ -588,7 +736,7 @@ export async function identityProbeOnly(
     onClockOffsetUpdated: (nextOffsetMs) => {
       if (config.clockOffsetMs !== nextOffsetMs) {
         config = LocalConfigSchema.parse({ ...config, clockOffsetMs: nextOffsetMs });
-        atomicWriteFileSync(configPath, JSON.stringify(config, null, 2));
+        persistConfigSigned(config);
       }
     },
   };
@@ -608,7 +756,7 @@ export async function identityProbeOnly(
           ...config,
           personalAccountBlindIds: nextPersonal,
         });
-        atomicWriteFileSync(configPath, JSON.stringify(config, null, 2));
+        persistConfigSigned(config);
         persistSnapshotMode("personal_bypass", null);
         return {
           ok: true,
@@ -627,12 +775,13 @@ export async function identityProbeOnly(
         ...config,
         knownFamilyAccountBlindIds: nextKnown,
       });
-      atomicWriteFileSync(configPath, JSON.stringify(config, null, 2));
+      persistConfigSigned(config);
 
       const nextMode: AccountRuntimeMode =
         probeRes.response.accessPolicy === "restricted"
           ? "restricted_family"
           : "authorized_family";
+      recordTimelineBoundary(normalizedBlind, nowMs);
       persistSnapshotMode(nextMode, normalizedBlind);
 
       if (
@@ -740,6 +889,7 @@ async function refreshLocalAccountProfileFromLs(
 
 export interface DetachedWorkerOptions {
   readonly pluginDataDir?: string;
+  readonly pluginRootDir?: string;
   readonly localAppDataDir?: string;
   readonly userHomeDir?: string;
   readonly appDataDir?: string;
@@ -750,6 +900,8 @@ export interface DetachedWorkerOptions {
   readonly workload?: DetachedWorkloadArg | WorkloadKind;
   readonly leaseId?: string;
   readonly bucketId?: string;
+  readonly violationKind?: PolicyViolationKind;
+  readonly detailCode?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly vaultProvider?: VaultProvider;
   readonly fetchImpl?: typeof globalThis.fetch;
@@ -759,6 +911,7 @@ export interface DetachedWorkerOptions {
   readonly coreRuntimeLoader?: () => Promise<{
     runDetachedSync?: (opts: {
       pluginDataDir: string;
+      pluginRootDir?: string;
       localAppDataDir?: string;
       userHomeDir?: string;
       appDataDir?: string;
@@ -863,6 +1016,7 @@ async function discoverLocalLanguageServer(
 async function defaultLoadCoreRuntime(): Promise<{
   runDetachedSync?: (opts: {
     pluginDataDir: string;
+    pluginRootDir?: string;
     localAppDataDir?: string;
     userHomeDir?: string;
     appDataDir?: string;
@@ -989,6 +1143,7 @@ export async function executeDetachedSyncWorker(
   const mode: DetachedSyncMode = options.mode ?? "sync";
   const leaseOp: DetachedLeaseOp = options.leaseOp ?? "none";
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
   const localAppDataDir =
     options.localAppDataDir ??
     (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
@@ -1052,6 +1207,35 @@ export async function executeDetachedSyncWorker(
       }
     }
 
+    // Mode 2b: Policy Violation / Anti-Tamper Report (`v0.5.0` Option A Fairness & L2)
+    if (mode === "report-violation") {
+      const runtime = new FamilyControlRuntime({
+        pluginDataDir,
+        pluginRootDir,
+        localAppDataDir,
+        userHomeDir,
+        appDataDir,
+        env,
+        vaultProvider: options.vaultProvider,
+        fetchImpl: options.fetchImpl,
+        allowLocalhostHttp: options.allowLocalhostHttp,
+        enableRealtimeWs: false,
+      });
+      try {
+        const res = await runtime.reportPolicyViolation({
+          violationKind: options.violationKind ?? "restricted_usage_attempt",
+          ...(options.bucketId ? { bucketId: options.bucketId } : {}),
+          ...(options.detailCode ? { detailCode: options.detailCode } : {}),
+        });
+        return {
+          delegatedToCore: true,
+          status: res?.ok ? "violation_reported" : "violation_skipped",
+        };
+      } finally {
+        runtime.close();
+      }
+    }
+
     // Mode 3: Full delta sync + explicit `leaseAction` (default `{ op: "none" }`, `B-09`)
     const leaseAction = buildRuntimeLeaseAction({
       leaseOp,
@@ -1065,6 +1249,7 @@ export async function executeDetachedSyncWorker(
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
       await coreMod.runDetachedSync({
         pluginDataDir,
+        ...(pluginRootDir ? { pluginRootDir } : {}),
         ...(localAppDataDir ? { localAppDataDir } : {}),
         ...(userHomeDir !== os.homedir() ? { userHomeDir } : {}),
         ...(appDataDir ? { appDataDir } : {}),
@@ -1244,6 +1429,12 @@ export async function executeDetachedAction(
     return { ...res };
   }
 
+  if (action === "verify-integrity") {
+    const rootDir = resolveHookPluginRootDir(env);
+    const res = await verifyPluginIntegrity(rootDir);
+    return { ok: true, ...res };
+  }
+
   return { ok: false, error: `unknown_action:${action}` };
 }
 
@@ -1282,6 +1473,8 @@ if (isDirectCliExecution) {
         workload: parsed.workload,
         leaseId: parsed.leaseId,
         bucketId: parsed.bucketId,
+        violationKind: parsed.violationKind,
+        detailCode: parsed.detailCode,
         transcriptPath: parsed.transcriptPath,
         conversationId: parsed.conversationId,
       });

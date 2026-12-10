@@ -18,6 +18,7 @@ import {
   FamilyControlRuntime,
   generateFamilyPasskey,
   InMemoryVaultProvider,
+  maskEmailPrefix3,
   QUOTA_ALERT_TIERS,
   QuotaStateSnapshotSchema,
   resolveSafeNodeExecutable,
@@ -56,14 +57,14 @@ const repoRoot = path.resolve(__dirname, "..", "..", "..");
 const distAppHtmlPath = path.join(repoRoot, "dist", "mcp-app", "app.html");
 const distServerMjsPath = path.join(repoRoot, "dist", "mcp-app", "server.mjs");
 
-describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite", () => {
+describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & UI Suite", () => {
   let tempRootDir = "";
   let pluginDataDir = "";
   let localAppDataDir = "";
 
   before(() => {
     tempRootDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "agy-fc-mcp-app-v04-test-"),
+      path.join(os.tmpdir(), "agy-fc-mcp-app-v05-test-"),
     );
     pluginDataDir = path.join(tempRootDir, "plugin_data");
     localAppDataDir = path.join(tempRootDir, "local_appdata");
@@ -77,9 +78,15 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
     }
   });
 
-  it("1. verifies single-file dist/mcp-app/app.html (<512 KiB / <<10 MiB), QUOTA_TIER_SPEC parity, theme tokens, and 0 CDNs/emojis", () => {
-    assert.equal(APP_VERSION, "0.4.0");
+  it("1. verifies single-file dist/mcp-app/app.html (<512 KiB), v0.5.0 roster UI, zero Tier 3/blocker/reportingPaused bloat, maskEmailPrefix3 & Sidecar/HUD v0.5.0", () => {
+    assert.equal(APP_VERSION, "0.5.0");
     assert.equal(DEFAULT_UI_LOCALE, "zh-CN");
+
+    // v0.5.0 uniform first-3-char email masking
+    assert.equal(maskEmailPrefix3("alex.chen@example.com"), "ale***@example.com");
+    assert.equal(maskEmailPrefix3("abc@example.org"), "ab***@example.org");
+    assert.equal(maskEmailPrefix3("ab@example.com"), "a***@example.com");
+    assert.equal(maskEmailPrefix3("a@example.com"), "a***@example.com");
 
     // `U37`: `normalizeUiLocale` matches any `en*` variant
     assert.equal(normalizeUiLocale("en"), "en");
@@ -167,19 +174,62 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
       assert.equal(html.toLowerCase().includes(forbiddenCdn), false);
     }
 
-    // Verify v0.4.0 UI markers: light media query (`U13`), color-mix, privacy blur (`U27`),
-    // scrollable tabs (`U34`), adaptive SVG emblem (`U35`), zero applyHostFonts, zero raw emoji chrome
+    // Verify v0.5.0 UI markers: light media query, color-mix, privacy blur, scrollable tabs,
+    // adaptive SVG emblem, real-time family roster & permissions/tags UI, collapsible more-ops, zero raw emoji chrome
     assert.ok(html.includes("prefers-color-scheme: light"));
     assert.ok(html.includes("color-mix("));
     assert.ok(html.includes("fc-privacy-blur"));
     assert.ok(html.includes("overflow-x: auto"));
     assert.ok(html.includes("fc-emblem"));
     assert.equal(html.includes("data:image/jpeg;base64,"), false);
-    assert.ok(html.includes("0.4.0"));
+    assert.ok(html.includes("0.5.0"));
     assert.ok(html.includes("family-control://quota/current"));
     assert.ok(html.includes("Zero-Credit-Burn"));
     assert.ok(html.includes("Generic Webhook"));
     assert.ok(html.includes("Telegram Bot"));
+
+    // v0.5.0 Family Roster, Permissions, Online/Install, Integrity & Collapsible More-Ops
+    for (const requiredMarker of [
+      "ui_get_roster",
+      "家庭成员",
+      "Antigravity AI",
+      "Google One 云盘",
+      "YouTube Premium",
+      "Gemini Pro/Ultra",
+      "Play 家庭媒体库",
+      "已安装·在线",
+      "未安装插件",
+      "插件被修改",
+      "状态篡改",
+      "Hook 异常",
+      "换号实时隔离中",
+      "fc-more-ops",
+      "更多诊断与运维",
+    ]) {
+      assert.ok(
+        html.includes(requiredMarker),
+        `app.html must contain v0.5.0 marker "${requiredMarker}"`,
+      );
+    }
+
+    // v0.5.0 Removals: ZERO Tier 3, ZERO switch blocker essays, ZERO reportingPaused bypass button
+    for (const forbiddenLegacy of [
+      "Windows 合规切号实时安全预检",
+      "当前切号阻塞提示",
+      "申请解锁 Tier 3",
+      "tier3UnlockArmed",
+      "presence/*.lock",
+      "toggle-reporting-paused",
+      "ui_toggle_reporting_paused",
+      "暂停上报",
+    ]) {
+      assert.equal(
+        html.includes(forbiddenLegacy),
+        false,
+        `app.html must NOT contain removed legacy string "${forbiddenLegacy}"`,
+      );
+    }
+
     for (const forbiddenEmoji of ["✅", "❌", "📊", "🟢", "⚠"]) {
       assert.equal(
         html.includes(forbiddenEmoji),
@@ -187,9 +237,30 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
         `app.html must not contain raw emoji chrome "${forbiddenEmoji}"`,
       );
     }
+
+    // Build hardening: no .map files emitted alongside dist/mcp-app/server.mjs or app.html
+    assert.equal(fs.existsSync(`${distServerMjsPath}.map`), false);
+    assert.equal(fs.existsSync(`${distAppHtmlPath}.map`), false);
+
+    // Sidecar & HUD v0.5.0 contract: version 0.5.0, no 4-check preflight blocking modal, lightweight watcher present
+    const hudClientSrc = fs.readFileSync(
+      path.join(repoRoot, "sidecars", "monitor", "composer-hud-client.js"),
+      "utf8",
+    );
+    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.5.0'"));
+    assert.equal(hudClientSrc.includes("renderSwitchPreflightModal"), false);
+    assert.equal(hudClientSrc.includes("pfCheckLocks"), false);
+    assert.ok(hudClientSrc.includes("triggerOfficialAccountMenu"));
+
+    const sidecarMainSrc = fs.readFileSync(
+      path.join(repoRoot, "sidecars", "monitor", "main.mjs"),
+      "utf8",
+    );
+    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.5.0'"));
+    assert.ok(sidecarMainSrc.includes("startLightweightIdentityWatcher"));
   });
 
-  it("2. registers v0.4.0 server, renamed aux_pane '家庭配额控制', read-only quota resource, and strict visibility/length caps", async () => {
+  it("2. registers v0.5.0 server, ui_get_roster (app-only), removes ui_toggle_reporting_paused, and enforces visibility/length caps", async () => {
     const vault = new InMemoryVaultProvider();
     const runtime = new FallbackLocalRuntimeAdapter({
       pluginDataDir,
@@ -213,12 +284,21 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
 
     try {
       // Version check
-      assert.equal(client.getServerVersion()?.version, "0.4.0");
+      assert.equal(client.getServerVersion()?.version, "0.5.0");
 
       const { tools } = await client.listTools();
       assert.equal(
         tools.length,
         MODEL_VISIBLE_TOOL_NAMES.length + UI_ONLY_TOOL_NAMES.length,
+      );
+      assert.ok(
+        tools.some((item) => item.name === "ui_get_roster"),
+        "ui_get_roster must be registered",
+      );
+      assert.equal(
+        tools.some((item) => item.name === "ui_toggle_reporting_paused"),
+        false,
+        "ui_toggle_reporting_paused bypass tool must be removed",
       );
 
       for (const modelToolName of MODEL_VISIBLE_TOOL_NAMES) {
@@ -289,7 +369,7 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
     const mockFetch: typeof globalThis.fetch = async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/healthz")) {
-        return new Response(JSON.stringify({ ok: true, version: "0.4.0" }), {
+        return new Response(JSON.stringify({ ok: true, version: "0.5.0" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -439,7 +519,7 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
       path.join(pluginDataDir, "sidecar-heartbeat.json"),
       JSON.stringify({
         pid: process.pid,
-        version: "0.4.0",
+        version: "0.5.0",
         heartbeatMs: nowMs,
         hudAttached: true,
         activeTargets: 2,
@@ -589,15 +669,19 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
         true,
       );
 
-      const pauseRes = await client.callTool({
-        name: "ui_toggle_reporting_paused",
-        arguments: { paused: true },
+      const switchRes = await client.callTool({
+        name: "switch_check",
+        arguments: { targetMode: "family", locale: "zh-CN" },
       });
-      assert.notEqual(pauseRes.isError, true);
-      assert.equal(
-        (pauseRes.structuredContent as { reportingPaused: boolean }).reportingPaused,
-        true,
-      );
+      assert.notEqual(switchRes.isError, true);
+      const switchStruct = switchRes.structuredContent as {
+        status: string;
+        safeToSwitch: boolean;
+        blockers: string[];
+      };
+      assert.equal(switchStruct.status, "safe");
+      assert.equal(switchStruct.safeToSwitch, true);
+      assert.equal(switchStruct.blockers.length, 0);
 
       const cardRes = await client.callTool({
         name: "ui_copy_status_card",
@@ -640,7 +724,7 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
     }
   });
 
-  it("4. runs REAL non-mock FamilyControlRuntime contract tests for B-05 (ui_vote_grant, ui_web_handoff, ui_list_grants, ui_withdraw_grant, slot-queue & B-19 self-erase)", async () => {
+  it("4. runs REAL non-mock FamilyControlRuntime contract tests for v0.5.0 ui_get_roster (E2EE v2 profile + admin fair violation), grants, handoff, slot-queue & self-erase", async () => {
     const realDataDir = path.join(tempRootDir, "real_rt_data");
     const realAppDataDir = path.join(tempRootDir, "real_rt_appdata");
     fs.mkdirSync(realDataDir, { recursive: true });
@@ -648,12 +732,14 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
 
     const familyId = "22222222-3333-4444-8555-666666666666";
     const accountBlindId = "c".repeat(64);
+    const notInstalledBlindId = "d".repeat(64);
+    const restrictedAdminBlindId = "e".repeat(64);
     const grantId = "33333333-4444-4555-8666-777777777777";
     const windowResetAtMs = Date.now() + 3 * 3_600_000;
     const passkey = generateFamilyPasskey();
     const secretGrantReason = "REAL_E2EE_REASON_MILESTONE_VERIFY";
 
-    // Pre-encrypt a grant reason blob using the exact family passkey & AAD that real `FamilyControlRuntime` will derive!
+    // Pre-encrypt grant reason & v2 member profile blobs using exact family passkey & AAD!
     const derived = await deriveFamilyKeys(passkey, familyId);
     const encryptedReasonBlob = await encryptE2eeBlob(
       derived.kE2ee,
@@ -664,6 +750,48 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
         grantId,
         accountBlindId,
         windowResetAtMs,
+      },
+    );
+    const memberProfileV2Blob = await encryptE2eeBlob(
+      derived.kE2ee,
+      {
+        v: 2,
+        nickname: "林晨",
+        emailMasked: maskEmailPrefix3("alex.chen@example.com"),
+        permissions: {
+          antigravity: true,
+          googleOne: true,
+          youtubePremium: false,
+          geminiPro: true,
+          playFamily: false,
+        },
+        tags: ["主力开发", "云盘共享"],
+      },
+      {
+        familyId,
+        recordType: "member_profile",
+        accountBlindId,
+      },
+    );
+    const pendingProfileV2Blob = await encryptE2eeBlob(
+      derived.kE2ee,
+      {
+        v: 2,
+        nickname: "周远",
+        emailMasked: maskEmailPrefix3("liam.dev@example.org"),
+        permissions: {
+          antigravity: true,
+          googleOne: false,
+          youtubePremium: true,
+          geminiPro: false,
+          playFamily: true,
+        },
+        tags: ["待装插件"],
+      },
+      {
+        familyId,
+        recordType: "member_profile",
+        accountBlindId: notInstalledBlindId,
       },
     );
 
@@ -683,6 +811,83 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
       if (url.endsWith("/api/v1/agent/enroll")) {
         return new Response(
           JSON.stringify({ ok: true, familyId, deviceId: bodyJson?.deviceId }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/v1/agent/roster")) {
+        return new Response(
+          JSON.stringify({
+            serverTimeMs: Date.now(),
+            familyId,
+            policyRevision: 3,
+            members: [
+              {
+                accountBlindId,
+                role: "member",
+                accessPolicy: "authorized",
+                status: "active",
+                e2eeProfileBlob: memberProfileV2Blob,
+                pluginInstalled: true,
+                activeStatus: "installed_online",
+                lastSeenMs: Date.now() - 15_000,
+                integrityStatus: "verified",
+                clientVersion: "0.5.0",
+                todayUsage: { stepsCount: 12, totalTokens: 84_000, costMicroUsd: 950_000 },
+                liveWindowUsedPct: 18.5,
+              },
+              {
+                accountBlindId: notInstalledBlindId,
+                role: "member",
+                accessPolicy: "authorized",
+                status: "active",
+                e2eeProfileBlob: pendingProfileV2Blob,
+                pluginInstalled: false,
+                activeStatus: "not_installed",
+                lastSeenMs: null,
+                integrityStatus: "unknown",
+                clientVersion: null,
+                todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 },
+                liveWindowUsedPct: null,
+              },
+            ],
+            reconciliation: [
+              {
+                bucketId: "3p-5h",
+                officialUsedPct: 50,
+                reportedTotalUsedPct: 20,
+                unattributedGapPct: 30,
+                ghostDropPct: 0,
+                status: "alert_unattributed",
+                suspectCount: 1,
+                authorizedNotInstalledBlindIds: [notInstalledBlindId],
+                authorizedOfflineOrSuspectBlindIds: [],
+                restrictedViolationBlindIds: [],
+                analysisSeverity: "critical_unattributed",
+              },
+            ],
+            unmonitoredAnalysis: {
+              analysisSeverity: "critical_unattributed",
+              authorizedNotInstalledBlindIds: [notInstalledBlindId],
+              authorizedOfflineOrSuspectBlindIds: [],
+              restrictedViolationBlindIds: [],
+              worstBucketId: "3p-5h",
+              officialUsedPct: 50,
+              reportedTotalUsedPct: 20,
+              unattributedGapPct: 30,
+              ghostDropPct: 0,
+            },
+            recentViolations: [
+              {
+                alertId: "vio-admin-01",
+                accountBlindId: restrictedAdminBlindId,
+                actorRole: "admin",
+                violationKind: "restricted_usage_attempt",
+                bucketId: "3p-5h",
+                detailCode: "admin_restricted_block",
+                occurredAtMs: Date.now() - 5_000,
+              },
+            ],
+          }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
@@ -916,6 +1121,63 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
         }),
       );
 
+      // 1b) v0.5.0: `ui_get_roster` decrypts real AES-256-GCM v2 member profiles (emailMasked, permissions, tags) + fair violations!
+      const rosterRes = await client.callTool({ name: "ui_get_roster", arguments: {} });
+      assert.notEqual(
+        rosterRes.isError,
+        true,
+        `ui_get_roster failed: ${JSON.stringify(rosterRes.structuredContent)}`,
+      );
+      const roster = (
+        rosterRes.structuredContent as {
+          roster: {
+            enrolled: boolean;
+            members: Array<{
+              accountBlindId: string;
+              nickname: string;
+              emailMasked: string;
+              permissions: { antigravity: boolean; googleOne: boolean; youtubePremium: boolean };
+              tags: string[];
+              activeStatus: string;
+              integrityStatus: string;
+            }>;
+            unmonitoredAnalysis: {
+              analysisSeverity: string;
+              authorizedNotInstalledBlindIds: string[];
+              unattributedGapPct: number;
+            } | null;
+            recentViolations: Array<{
+              actorRole: string;
+              violationKind: string;
+            }>;
+          };
+        }
+      ).roster;
+      assert.equal(roster.enrolled, true);
+      assert.equal(roster.members.length, 2);
+      const firstMember = roster.members.find((m) => m.accountBlindId === accountBlindId);
+      assert.ok(firstMember);
+      assert.equal(firstMember.nickname, "林晨");
+      assert.equal(firstMember.emailMasked, "ale***@example.com");
+      assert.equal(firstMember.permissions.antigravity, true);
+      assert.equal(firstMember.permissions.googleOne, true);
+      assert.equal(firstMember.permissions.youtubePremium, false);
+      assert.deepEqual(firstMember.tags, ["主力开发", "云盘共享"]);
+      assert.equal(firstMember.activeStatus, "installed_online");
+      assert.equal(firstMember.integrityStatus, "verified");
+
+      const pendingMember = roster.members.find((m) => m.accountBlindId === notInstalledBlindId);
+      assert.ok(pendingMember);
+      assert.equal(pendingMember.emailMasked, "lia***@example.org");
+      assert.equal(pendingMember.activeStatus, "not_installed");
+
+      assert.equal(roster.unmonitoredAnalysis?.analysisSeverity, "critical_unattributed");
+      assert.deepEqual(roster.unmonitoredAnalysis?.authorizedNotInstalledBlindIds, [
+        notInstalledBlindId,
+      ]);
+      assert.equal(roster.recentViolations[0]?.actorRole, "admin");
+      assert.equal(roster.recentViolations[0]?.violationKind, "restricted_usage_attempt");
+
       // 2) `B-05` + `U08`: `ui_list_grants` decrypts real AES-256-GCM reason into BOTH `reasonText` and `decryptedReason`!
       const listRes = await client.callTool({ name: "ui_list_grants", arguments: {} });
       assert.notEqual(listRes.isError, true);
@@ -1026,7 +1288,7 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
     }
   });
 
-  it("5. boots standalone bundled dist/mcp-app/server.mjs over stdio with v0.4.0 tools & quota resource", async () => {
+  it("5. boots standalone bundled dist/mcp-app/server.mjs over stdio with v0.5.0 tools & quota resource", async () => {
     const stdioDataDir = path.join(tempRootDir, "stdio_plugin_data");
     const stdioAppDataDir = path.join(tempRootDir, "stdio_local_appdata");
     fs.mkdirSync(stdioDataDir, { recursive: true });
@@ -1049,7 +1311,7 @@ describe("@agy-family-control/mcp-app v0.4.0 Full Contract, Isolation & UI Suite
     const client = new Client({ name: "stdio-smoke-test", version: "1.0.0" });
     await client.connect(transport);
     try {
-      assert.equal(client.getServerVersion()?.version, "0.4.0");
+      assert.equal(client.getServerVersion()?.version, "0.5.0");
       const { tools } = await client.listTools();
       assert.equal(
         tools.length,
