@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.5.1
+
+- Preserve encrypted records, account identifiers and the analytics key pair across dashboard credential rotation.
+- Require per-member keys in private chats. Persist device keys and track the encryption version of each new message.
+- Enforce device bindings for realtime subscriptions and disconnect revoked dashboard sessions.
+- Keep the vault inactivity timer tied to user input. Surface failed dashboard refreshes.
+- Validate staged Windows upgrades and reject non-plugin target directories.
+
+
 All notable changes to `agy-family-control` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

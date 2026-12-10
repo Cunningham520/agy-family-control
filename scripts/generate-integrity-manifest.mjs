@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = resolve(__dirname, '..');
 
-export const INTEGRITY_VERSION = '0.5.0';
+export const INTEGRITY_VERSION = '0.5.1';
 
 export const TRACKED_INTEGRITY_FILES = [
   'plugin.json',
@@ -25,6 +25,11 @@ export const TRACKED_INTEGRITY_FILES = [
   'dist/mcp-app/server.mjs',
   'dist/mcp-app/app.html',
   'sidecars/monitor/main.mjs',
+  'sidecars/monitor/composer-hud-bridge.mjs',
+  'sidecars/monitor/composer-hud-client.js',
+  'sidecars/monitor/win32-toast.mjs',
+  'sidecars/monitor/win32-vote-popup.mjs',
+  'sidecars/monitor/sidecar.json',
 ];
 
 export function computeClientBuildHash(filesMap) {

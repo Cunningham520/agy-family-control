@@ -642,6 +642,7 @@ export const AgentChatRoomCreateSchema = strictObject({
 export type AgentChatRoomCreate = z.infer<typeof AgentChatRoomCreateSchema>;
 
 export const AgentChatMessageCreateSchema = strictObject({
+  keyVersion: z.number().int().positive().optional(),
   familyId: UuidV4Schema,
   roomId: UuidV4Schema,
   msgId: UuidV4Schema,
@@ -665,16 +666,7 @@ export type AgentWebHandoffRequest = z.infer<
 export const AgentIdentityProbeRequestSchema = strictObject({
   accountBlindId: Hex64Schema,
   familyId: UuidV4Schema.optional(),
-  memberEcdhPublicJwk: z
-    .object({
-      kty: z.literal("EC"),
-      crv: z.literal("P-256"),
-      x: z.string().min(16).max(128),
-      y: z.string().min(16).max(128),
-      ext: z.boolean().optional(),
-    })
-    .strict()
-    .optional(),
+  memberEcdhPublicJwk: z.string().min(20).max(2048).optional(),
 });
 export type AgentIdentityProbeRequest = z.infer<
   typeof AgentIdentityProbeRequestSchema

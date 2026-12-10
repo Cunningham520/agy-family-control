@@ -204,7 +204,10 @@ function Assert-SafeTargetPath {
             }
         }
     }
-    if ($fullCandidate -ieq $fullSource) {
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    if ($fullCandidate -ieq $fullSource -or
+        $fullCandidate.StartsWith($fullSource + $separator, [StringComparison]::OrdinalIgnoreCase) -or
+        $fullSource.StartsWith($fullCandidate + $separator, [StringComparison]::OrdinalIgnoreCase)) {
         throw "Unsafe TargetDir '$CandidatePath': TargetDir cannot be the source repository itself."
     }
 }
@@ -572,6 +575,19 @@ if ($targetExists) {
     $targetHasEntries = ($existingItems.Count -gt 0)
 }
 
+if ($targetHasEntries -and $Force) {
+    $marker = Join-Path $resolvedTarget 'plugin.json'
+    if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
+        (Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).name -cne 'agy-family-control') {
+        throw 'Choose an empty directory or an existing agy-family-control installation.'
+    }
+}
+$targetPrefix = $resolvedTarget.TrimEnd('\', '/') + '\'
+$dataPrefix = $resolvedData.TrimEnd('\', '/') + '\'
+if ($dataPrefix.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+    $targetPrefix.StartsWith($dataPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Plugin and persistent data directories must be separate.'
+}
 if ($targetHasEntries -and (-not $Force)) {
     if ($DryRun) {
         Write-Host "[DryRun] Target directory '$resolvedTarget' already exists (pass -Force during real install to overwrite)."
@@ -628,40 +644,85 @@ if ($DryRun) {
     exit 0
 }
 
-function Sync-CleanTargetRoot {
-    param(
-        [Parameter(Mandatory = $true)][string]$TargetRoot,
-        [Parameter(Mandatory = $true)][string[]]$AllowedRootFiles,
-        [Parameter(Mandatory = $true)][string[]]$AllowedRootDirs
-    )
-    if (-not (Test-Path -LiteralPath $TargetRoot -PathType Container)) {
-        return
-    }
-    $allowedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($f in $AllowedRootFiles) { [void]$allowedSet.Add($f) }
-    foreach ($d in $AllowedRootDirs) { [void]$allowedSet.Add($d) }
-
-    # Prune stale root entries not belonging to the runtime allowlist without rmdir'ing active live sidecar CWDs
-    $existingRootEntries = @(Get-ChildItem -LiteralPath $TargetRoot -Force -ErrorAction SilentlyContinue)
-    foreach ($entry in $existingRootEntries) {
-        if (-not $allowedSet.Contains($entry.Name)) {
-            if ($entry.PSIsContainer) {
-                Remove-TreeSafe -DirectoryPath $entry.FullName
-            } else {
-                Invoke-FsWithRetry -OperationName "remove stale file '$($entry.FullName)'" -Action {
-                    [System.IO.File]::SetAttributes($entry.FullName, [System.IO.FileAttributes]::Normal)
-                    [System.IO.File]::Delete($entry.FullName)
-                }
-            }
+# Validate the candidate in a sibling directory before replacing a working installation.
+if ($targetHasEntries -and $Force) {
+    $parentDir = Split-Path -Parent $resolvedTarget
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $stageDir = Join-Path $parentDir ('.agy-stage-' + $suffix)
+    $previousDir = Join-Path $parentDir ('.agy-previous-' + $suffix)
+    foreach ($candidate in @($resolvedTarget, $stageDir, $previousDir)) {
+        if ((Split-Path -Parent ([IO.Path]::GetFullPath($candidate))) -ine $parentDir) {
+            throw 'Upgrade directory boundary mismatch.'
         }
     }
+    if ((Get-Item -LiteralPath $resolvedTarget).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Choose a physical plugin directory for upgrade.'
+    }
+    try {
+        & $PSCommandPath -SourceDir $resolvedSource -TargetDir $stageDir -DataDir $resolvedData -SkipHotReload
+        try {
+            [IO.Directory]::Move($resolvedTarget, $previousDir)
+            $directoryMoved = $true
+        } catch [IO.IOException] {
+            $directoryMoved = $false
+        } catch [UnauthorizedAccessException] {
+            $directoryMoved = $false
+        }
+        if ($directoryMoved) {
+            try { [IO.Directory]::Move($stageDir, $resolvedTarget) }
+            catch { [IO.Directory]::Move($previousDir, $resolvedTarget); throw }
+            Remove-Item -LiteralPath $previousDir -Force -Recurse
+        } else {
+            # The host can retain the installation as its working directory even when disabled.
+            # Stage and journal file replacements on the same volume. Leave unrelated files alone.
+            $targetPrefix = $resolvedTarget.TrimEnd('\') + '\'
+            $stagePrefix = $stageDir.TrimEnd('\') + '\'
+            $journal = [Collections.Generic.List[object]]::new()
+            foreach ($item in Get-ChildItem -LiteralPath $resolvedTarget -Force -Recurse) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                    throw 'Cannot upgrade an installation containing a reparse point.'
+                }
+            }
+            [IO.Directory]::CreateDirectory($previousDir) | Out-Null
+            try {
+                foreach ($file in Get-ChildItem -LiteralPath $stageDir -File -Recurse) {
+                    $relative = $file.FullName.Substring($stagePrefix.Length)
+                    $destination = [IO.Path]::GetFullPath((Join-Path $resolvedTarget $relative))
+                    if (-not $destination.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                        throw 'Unexpected file outside the installation.'
+                    }
+                    $saved = Join-Path $previousDir $relative
+                    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+                    $existed = [IO.File]::Exists($destination)
+                    if ($existed) {
+                        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved)) | Out-Null
+                        [IO.File]::Replace($file.FullName, $destination, $saved)
+                    } else {
+                        [IO.File]::Move($file.FullName, $destination)
+                    }
+                    $journal.Add(@{ Destination = $destination; Backup = $saved; Existed = $existed })
+                }
+            } catch {
+                for ($i = $journal.Count - 1; $i -ge 0; $i--) {
+                    $entry = $journal[$i]
+                    if ($entry.Existed) { [IO.File]::Copy($entry.Backup, $entry.Destination, $true) }
+                    else { [IO.File]::Delete($entry.Destination) }
+                }
+                throw
+            }
+            Remove-Item -LiteralPath $previousDir -Force -Recurse
+        }
+    } finally {
+        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    }
+    if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
+        [void](Invoke-BestEffortMcpHotReload -ServerName 'agy-family-control_fc')
+    }
+    Write-Host '[Install] Validated upgrade installed.'
+    return
 }
 
 # 6. Perform clean runtime copy & stale-file pruning with retry on AV/indexer locks
-if ($targetHasEntries -and $Force) {
-    Write-Host "[Install] Upgrading existing installation in-place at '$resolvedTarget' (-Force)... / 正在原位覆盖升级..."
-    Sync-CleanTargetRoot -TargetRoot $resolvedTarget -AllowedRootFiles $runtimeFiles.ToArray() -AllowedRootDirs $runtimeDirs
-}
 New-DirectorySafe -Path $resolvedTarget
 
 foreach ($fileRel in $runtimeFiles) {
@@ -703,8 +764,8 @@ if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
 }
 
 Write-Host ""
-Write-Host "[Install] Successfully installed agy-family-control v0.5.0 to '$resolvedTarget' (Node.js v$rawNodeVer)." -ForegroundColor Green
-Write-Host "          已成功安装 agy-family-control v0.5.0（Node.js v$rawNodeVer）。" -ForegroundColor Green
+Write-Host "[Install] Successfully installed agy-family-control v0.5.1 to '$resolvedTarget' (Node.js v$rawNodeVer)." -ForegroundColor Green
+Write-Host "          已成功安装 agy-family-control v0.5.1（Node.js v$rawNodeVer）。" -ForegroundColor Green
 Write-Host "[Next]    Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
 Write-Host "          下一步：打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
 exit 0

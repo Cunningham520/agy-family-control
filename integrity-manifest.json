@@ -1,15 +1,20 @@
 {
-  "version": "0.5.0",
-  "generatedAtMs": 1796875521892,
+  "version": "0.5.1",
+  "generatedAtMs": 1796886615208,
   "files": {
-    "plugin.json": "74643bf75c48ad982b87b0911dff0776fa3d69ceb82b2b4e87dcb427bd75a959",
+    "plugin.json": "8f5bf011c847e452f6bcf83fd43697defccf072a9a8868f5567e4d4490b6aca0",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
     "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
-    "dist/hooks/hook-runner.mjs": "becdd7ca2c975ee02dc994c8822d40bcee059ccd554d279c17e97412439fea80",
-    "dist/hooks/sync-detached.mjs": "58aef2ce8148877ca8702156205f92f20524a5bc86f732dae4d21238473d1179",
-    "dist/mcp-app/server.mjs": "4a69616c085d92584af52c61ec3d6e33e11398d7ea6df63a20ae34b604918b82",
-    "dist/mcp-app/app.html": "fb9e8edaa126daebbb5e9c853ea587ef23c5b40cd96ce32239d932b72a4c2b5a",
-    "sidecars/monitor/main.mjs": "dbc90ace092ce0d38fef4a6efef6a3a7b03049dc5eb1814709c366235dd303a1"
+    "dist/hooks/hook-runner.mjs": "3ae4cbdb1d209dc90d67210392ddf6d378158e43c1cfe3cc7573f6bca17a29c7",
+    "dist/hooks/sync-detached.mjs": "9e2bce3e79cb651b973a2845c3a90addc631c050412b50077cecee419e857a56",
+    "dist/mcp-app/server.mjs": "3aab1550d8367431c724a6d99cd6c5e66c290958daca415fe6eef8dc4e34bb1c",
+    "dist/mcp-app/app.html": "0afa894b0870ee13861148207f33529fc2314809a1e223a66dd5d67aee9b43bf",
+    "sidecars/monitor/main.mjs": "d3abf60f009fc91bdd1976889c66b80048d443d23829d60ba7345df127768e5f",
+    "sidecars/monitor/composer-hud-bridge.mjs": "0132af003fad56ac4aae2a52bcec5378bb3d010e4a1f7e8b28d024fc919e3deb",
+    "sidecars/monitor/composer-hud-client.js": "a1b344c8d34c350cb09ab661d1cd0572fc56d6117ab08600430be478d01c0738",
+    "sidecars/monitor/win32-toast.mjs": "96d01121f38b320bc82db0a0ee4576e77e056d56e76b442c2e1455673c8403bf",
+    "sidecars/monitor/win32-vote-popup.mjs": "7463a45aa62953cc4f84226201c1740575934815e81ef972ccc6adf6066f0d22",
+    "sidecars/monitor/sidecar.json": "183bde641960edec270acbf7a98814e9fe99e71b2dd074194286503630d44b69"
   },
-  "clientBuildHash": "d0cb078c8e73b138db153f729116692a66d1e2c6697630fc8021c1f9f09d030d"
+  "clientBuildHash": "e60dfa5755bf5903a03fed35afeda468a6d39c0be33bd2ede2d68de5db99118e"
 }

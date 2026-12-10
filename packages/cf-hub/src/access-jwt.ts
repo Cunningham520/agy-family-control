@@ -153,6 +153,7 @@ export function clearJwksCacheForTests(): void {
 
 export interface AuthenticatedDashboardMember {
   kind: "member";
+  validUntilMs?: number;
   familyId: string;
   accountBlindId: string;
   role: "admin" | "member";
@@ -598,6 +599,7 @@ export async function authenticateDashboardAccessRequest(
         principal: {
           kind: "member",
           familyId: accountRow.family_id,
+          validUntilMs: accountRow.expires_at_ms ?? undefined,
           accountBlindId: accountRow.account_blind_id,
           role: accountRow.role,
           accessPolicy: accountRow.access_policy,
@@ -872,6 +874,7 @@ export async function authenticateDashboardAccessRequest(
       };
     }
 
+    let sessionExpiresAt: number | undefined;
     let boundAccountBlindId = "";
     let boundAccessPolicy: "authorized" | "restricted" | null = null;
     if (providedMemberSession) {
@@ -881,6 +884,7 @@ export async function authenticateDashboardAccessRequest(
       );
       try {
         let sessRow: {
+          session_expiry: number;
           account_blind_id: string;
           access_policy: "authorized" | "restricted";
           status?: "active" | "paused" | "expired";
@@ -888,7 +892,7 @@ export async function authenticateDashboardAccessRequest(
         } | null = null;
         try {
           sessRow = await env.DB.prepare(
-            `SELECT s.account_blind_id, a.access_policy, a.status, a.expires_at_ms
+            `SELECT s.expires_at_ms AS session_expiry, s.account_blind_id, a.access_policy, a.status, a.expires_at_ms
              FROM web_member_sessions s
              JOIN family_accounts a
                ON a.family_id = s.family_id AND a.account_blind_id = s.account_blind_id
@@ -899,7 +903,7 @@ export async function authenticateDashboardAccessRequest(
             .first();
         } catch {
           sessRow = await env.DB.prepare(
-            `SELECT s.account_blind_id, a.access_policy
+            `SELECT s.expires_at_ms AS session_expiry, s.account_blind_id, a.access_policy
              FROM web_member_sessions s
              JOIN family_accounts a
                ON a.family_id = s.family_id AND a.account_blind_id = s.account_blind_id
@@ -914,6 +918,7 @@ export async function authenticateDashboardAccessRequest(
             (sessRow.status ?? "active") === "active" &&
             (sessRow.expires_at_ms == null || sessRow.expires_at_ms > nowMs);
           if (isActive) {
+            sessionExpiresAt = Math.min(sessRow.session_expiry, sessRow.expires_at_ms ?? Infinity);
             boundAccountBlindId = sessRow.account_blind_id;
             boundAccessPolicy = sessRow.access_policy;
           }
@@ -929,6 +934,7 @@ export async function authenticateDashboardAccessRequest(
       principal: {
         kind: "member",
         familyId: keyRow.family_id,
+        validUntilMs: sessionExpiresAt,
         accountBlindId: boundAccountBlindId,
         role: "member",
         accessPolicy: boundAccessPolicy,

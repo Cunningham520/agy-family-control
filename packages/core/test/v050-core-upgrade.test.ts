@@ -530,8 +530,11 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
     fs.mkdirSync(agyAppDir, { recursive: true });
     fs.mkdirSync(localAppDataDir, { recursive: true });
 
-    // Create the 8 tracked plugin files
-    fs.writeFileSync(path.join(pluginRootDir, "plugin.json"), JSON.stringify({ name: "agy-family-control", version: "0.5.0" }), "utf8");
+    for (const file of ["composer-hud-bridge.mjs", "composer-hud-client.js", "win32-toast.mjs", "win32-vote-popup.mjs", "sidecar.json"]) {
+      fs.writeFileSync(path.join(pluginRootDir, "sidecars", "monitor", file), "{}", "utf8");
+    }
+    // Create the tracked plugin entry points
+    fs.writeFileSync(path.join(pluginRootDir, "plugin.json"), JSON.stringify({ name: "agy-family-control", version: "0.5.1" }), "utf8");
     fs.writeFileSync(path.join(pluginRootDir, "hooks.json"), JSON.stringify({ "agy-family-control": {} }), "utf8");
     fs.writeFileSync(path.join(pluginRootDir, "mcp_config.json"), JSON.stringify({ mcpServers: {} }), "utf8");
     fs.writeFileSync(path.join(pluginRootDir, "dist", "hooks", "hook-runner.mjs"), "// runner v0.5.0\n", "utf8");
@@ -550,8 +553,8 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
       };
     };
     const generated = genMod.generateIntegrityManifest({ rootDir: pluginRootDir });
-    assert.equal(generated.manifest.version, "0.5.0");
-    assert.equal(Object.keys(generated.manifest.files).length, 8);
+    assert.equal(generated.manifest.version, "0.5.1");
+    assert.equal(Object.keys(generated.manifest.files).length, 13);
 
     const cleanCheck = await verifyPluginIntegrity(pluginRootDir);
     assert.equal(cleanCheck.status, "verified");
@@ -834,7 +837,7 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
       });
 
       // Verify pulse sent `clientIntegrity` with verified build hash!
-      assert.equal(lastClientIntegrity?.clientVersion, "0.5.0");
+      assert.equal(lastClientIntegrity?.clientVersion, "0.5.1");
       assert.equal(lastClientIntegrity?.manifestHash, generated.manifest.clientBuildHash);
 
       // Next refresh replies to `nextAttestNonce`!

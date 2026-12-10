@@ -1041,7 +1041,7 @@ export async function generateOwnerAsymmetricKeyPair(): Promise<GeneratedOwnerAs
 export async function wrapSecretWithOwnerKey(
   kOwnerWrap: webcrypto.CryptoKey,
   plaintextObj: unknown,
-  purpose: "owner_ecdh_priv" | "owner_family_key",
+  purpose: "owner_ecdh_priv" | "owner_family_key" | "family_data_key",
   familyId: string,
 ): Promise<string> {
   const iv = new Uint8Array(12);
@@ -1065,7 +1065,7 @@ export async function wrapSecretWithOwnerKey(
 export async function unwrapSecretWithOwnerKey<T = unknown>(
   kOwnerWrap: webcrypto.CryptoKey,
   wrappedBlob: string,
-  purpose: "owner_ecdh_priv" | "owner_family_key",
+  purpose: "owner_ecdh_priv" | "owner_family_key" | "family_data_key",
   familyId: string,
 ): Promise<T> {
   const parts = wrappedBlob.split(".");

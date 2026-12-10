@@ -325,6 +325,7 @@ async function createV4Harness(envOverrides?: Partial<Env>) {
     readFileSync(MIGRATION_0001, "utf8"),
     readFileSync(MIGRATION_0002, "utf8"),
     readFileSync(MIGRATION_0003, "utf8"),
+    readFileSync(resolve(PACKAGE_ROOT, "migrations", "0005_key_continuity.sql"), "utf8"),
   ].join("\n");
   const d1 = new MockD1(fullSql);
   const doNs = new MockDoNs();
@@ -1046,6 +1047,7 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
         roomId,
         msgId,
         msgKind: "text",
+        keyVersion: 1,
         e2eeBodyBlob: VALID_E2EE_BLOB,
         clientSentAtMs,
       },
@@ -1109,10 +1111,22 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
           "X-Agy-Family-Proof": famKeys.memberAuthProofHex,
           "X-Agy-Member-Session": bobSess,
         },
-        body: { roomId, op: "remove", accountBlindId: bob },
+        body: { roomId, op: "remove", accountBlindId: bob, expectedKeyVersion: 1, roomKeyWraps: [{ accountBlindId: alice, wrappedKeyBlob: VALID_SEALED_BLOB }] },
       },
     );
     assert.equal(bobSelfLeave.status, 200);
+    const history = await h.dashFetch("GET", "/api/v1/dashboard/chat/messages?roomId=" + roomId, { headers: { "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex } });
+    assert.equal((await history.json() as { messages: { keyVersion: number }[] }).messages[0]?.keyVersion, 1);
+    const stale = await h.dashFetch("POST", "/api/v1/dashboard/chat/messages", {
+      headers: { "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex },
+      body: { roomId, keyVersion: 1, e2eeBodyBlob: VALID_E2EE_BLOB },
+    });
+    assert.equal(stale.status, 409);
+    const revoked = await h.dashFetch("POST", "/api/v1/dashboard/sessions/revoke-all", {
+      headers: { "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex }, body: { accountBlindId: bob },
+    });
+    assert.equal(revoked.status, 200);
+    assert.equal(bobWs.closed, true);
     assert.equal(((await bobSelfLeave.json()) as { keyVersion: number }).keyVersion, 2);
   });
 
@@ -1649,7 +1663,8 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
     assert.equal(transferResp.status, 200);
 
     // Key rotation records `family_key_versions` and revokes ALL web sessions!
-    const famKeys1 = await coreCrypto.deriveFamilyKeys(coreCrypto.generateFamilyPasskey(), familyId);
+    const originalDataPass = coreCrypto.generateFamilyPasskey();
+    const famKeys1 = await coreCrypto.deriveFamilyKeys(originalDataPass, familyId);
     const ownKeys1 = await coreCrypto.deriveOwnerKeys(coreCrypto.generateOwnerMasterKey(), familyId);
     const ecdh1 = await coreCrypto.generateOwnerAsymmetricKeyPair();
     await h.dashFetch("POST", "/api/v1/dashboard/v2-keys", {
@@ -1673,11 +1688,15 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
     });
     const { sessionToken } = (await claimBefore.json()) as { sessionToken: string };
 
-    const famKeys2 = await coreCrypto.deriveFamilyKeys(coreCrypto.generateFamilyPasskey(), familyId);
+    const newPass = coreCrypto.generateFamilyPasskey();
+    const famKeys2 = await coreCrypto.deriveFamilyKeys(newPass, familyId);
+    const continuityBlob = await coreCrypto.wrapSecretWithOwnerKey(famKeys2.kE2ee, { familyKey: originalDataPass }, "family_data_key", familyId);
     const ownKeys2 = await coreCrypto.deriveOwnerKeys(coreCrypto.generateOwnerMasterKey(), familyId);
     const rotResp = await h.dashFetch("POST", "/api/v1/dashboard/keys/rotate", {
       headers: adminHdr,
       body: {
+        previousKeyVersion: 1,
+        wrappedDataKeyBlob: continuityBlob,
         memberAuthProofHex: famKeys2.memberAuthProofHex,
         ownerAuthProofHex: ownKeys2.ownerAuthProofHex,
         adminPublicKeySpkiB64: ecdh1.publicKeySpkiB64,
@@ -1688,6 +1707,16 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
     assert.equal(rotResp.status, 200);
     const rotJson = (await rotResp.json()) as { keyVersion: number; revokedSessions: number };
     assert.equal(rotJson.keyVersion, 2);
+    const info = await h.dashFetch("GET", "/api/v1/dashboard/family-info", {});
+    const envelope = (await info.json() as { wrappedDataKeyBlob: string }).wrappedDataKeyBlob;
+    const recovered = await coreCrypto.unwrapSecretWithOwnerKey<{ familyKey: string }>(famKeys2.kE2ee, envelope, "family_data_key", familyId);
+    assert.equal(recovered.familyKey, originalDataPass);
+    const existingId = await coreCrypto.computeAccountBlindId(famKeys1.kBlind, "history@example.com");
+    const recoveredKeys = await coreCrypto.deriveFamilyKeys(recovered.familyKey, familyId);
+    assert.equal(await coreCrypto.computeAccountBlindId(recoveredKeys.kBlind, "history@example.com"), existingId);
+    const context = { familyId, recordType: "member_profile" as const, accountBlindId: existingId };
+    const encrypted = await coreCrypto.encryptE2eeBlob(famKeys1.kE2ee, { nickname: "Demo" }, context);
+    assert.deepEqual(await coreCrypto.decryptE2eeBlob(recoveredKeys.kE2ee, encrypted, context), { nickname: "Demo" });
     assert.ok(rotJson.revokedSessions >= 1);
 
     // Old web session is gone (revoked!)
@@ -2387,6 +2416,7 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
       body: {
         roomId,
         e2eeRoomNameBlob: roomNameBlob,
+        roomKeyWraps: [alice, bob].map(accountBlindId => ({ accountBlindId, wrappedKeyBlob: VALID_SEALED_BLOB })),
         memberAccountBlindIds: [alice, bob],
       },
     });
@@ -2398,6 +2428,7 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
         roomId,
         msgId,
         msgKind: "text",
+        keyVersion: 1,
         e2eeBodyBlob: msgBodyBlob,
       },
     });

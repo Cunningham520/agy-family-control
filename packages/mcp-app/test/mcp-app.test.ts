@@ -79,7 +79,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
   });
 
   it("1. verifies single-file dist/mcp-app/app.html (<512 KiB), v0.5.0 roster UI, zero Tier 3/blocker/reportingPaused bloat, maskEmailPrefix3 & Sidecar/HUD v0.5.0", () => {
-    assert.equal(APP_VERSION, "0.5.0");
+    assert.equal(APP_VERSION, "0.5.1");
     assert.equal(DEFAULT_UI_LOCALE, "zh-CN");
 
     // v0.5.0 uniform first-3-char email masking
@@ -182,7 +182,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     assert.ok(html.includes("overflow-x: auto"));
     assert.ok(html.includes("fc-emblem"));
     assert.equal(html.includes("data:image/jpeg;base64,"), false);
-    assert.ok(html.includes("0.5.0"));
+    assert.ok(html.includes("0.5.1"));
     assert.ok(html.includes("family-control://quota/current"));
     assert.ok(html.includes("Zero-Credit-Burn"));
     assert.ok(html.includes("Generic Webhook"));
@@ -247,7 +247,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(repoRoot, "sidecars", "monitor", "composer-hud-client.js"),
       "utf8",
     );
-    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.5.0'"));
+    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.5.1'"));
     assert.equal(hudClientSrc.includes("renderSwitchPreflightModal"), false);
     assert.equal(hudClientSrc.includes("pfCheckLocks"), false);
     assert.ok(hudClientSrc.includes("triggerOfficialAccountMenu"));
@@ -256,7 +256,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(repoRoot, "sidecars", "monitor", "main.mjs"),
       "utf8",
     );
-    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.5.0'"));
+    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.5.1'"));
     assert.ok(sidecarMainSrc.includes("startLightweightIdentityWatcher"));
   });
 
@@ -284,7 +284,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
 
     try {
       // Version check
-      assert.equal(client.getServerVersion()?.version, "0.5.0");
+      assert.equal(client.getServerVersion()?.version, "0.5.1");
 
       const { tools } = await client.listTools();
       assert.equal(
@@ -369,7 +369,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     const mockFetch: typeof globalThis.fetch = async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/healthz")) {
-        return new Response(JSON.stringify({ ok: true, version: "0.5.0" }), {
+        return new Response(JSON.stringify({ ok: true, version: "0.5.1" }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -519,7 +519,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(pluginDataDir, "sidecar-heartbeat.json"),
       JSON.stringify({
         pid: process.pid,
-        version: "0.5.0",
+        version: "0.5.1",
         heartbeatMs: nowMs,
         hudAttached: true,
         activeTargets: 2,
@@ -1311,7 +1311,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     const client = new Client({ name: "stdio-smoke-test", version: "1.0.0" });
     await client.connect(transport);
     try {
-      assert.equal(client.getServerVersion()?.version, "0.5.0");
+      assert.equal(client.getServerVersion()?.version, "0.5.1");
       const { tools } = await client.listTools();
       assert.equal(
         tools.length,

@@ -114,7 +114,7 @@ function stageValidPluginFixture(baseDir) {
     join(baseDir, 'integrity-manifest.json'),
     JSON.stringify(
       {
-        version: '0.5.0',
+        version: '0.5.1',
         generatedAtMs: 1765324800000,
         files: {
           'plugin.json': 'a'.repeat(64),
@@ -161,12 +161,12 @@ test('PowerShell AST parser validates all .ps1 scripts with 0 syntax errors', ()
   }
 });
 
-test('version consistency across root package.json, plugin.json, and workspace packages (0.5.0)', () => {
+test('version consistency across root package.json, plugin.json, and workspace packages (0.5.1)', () => {
   const rootPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.5.0', 'Root package.json must be version 0.5.0');
-  assert.equal(pluginManifest.version, '0.5.0', 'plugin.json must be version 0.5.0');
+  assert.equal(rootPkg.version, '0.5.1', 'Root package.json must be version 0.5.1');
+  assert.equal(pluginManifest.version, '0.5.1', 'plugin.json must be version 0.5.1');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
 
   const packagesDir = join(REPO_ROOT, 'packages');
@@ -390,7 +390,7 @@ test('root integrity-manifest.json is present (v0.5.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.5.0');
+  assert.equal(manifest.version, '0.5.1');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 8, `Expected >= 8 tracked integrity files, got ${entries.length}`);
@@ -652,6 +652,13 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
   stageValidPluginFixture(sourceDir);
   mkdirSync(join(sourceDir, 'scripts'), { recursive: true });
   writeFileSync(join(sourceDir, 'scripts', 'dev-only.mjs'), '// should not be copied\n', 'utf8');
+
+  const unrelated = join(sandboxRoot, 'unrelated');
+  mkdirSync(unrelated);
+  writeFileSync(join(unrelated, 'keep.txt'), 'preserve');
+  const refused = spawnSync(psExe, ['-NoProfile', '-File', INSTALL_PS1, '-SourceDir', sourceDir, '-TargetDir', unrelated, '-DataDir', dataDir, '-Force', '-SkipHotReload'], { encoding: 'utf8' });
+  assert.notEqual(refused.status, 0);
+  assert.equal(readFileSync(join(unrelated, 'keep.txt'), 'utf8'), 'preserve');
 
   // 1. DryRun against staged source must succeed with zero mutations
   const dryRunRes = spawnSync(
