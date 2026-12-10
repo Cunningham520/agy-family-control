@@ -7353,7 +7353,7 @@ export async function decryptE2eeObject(kE2ee, aadBytes, blob) {
 }
 
 async function resolveRoomAesKey(familyId, roomObj, version = roomObj?.keyVersion || 1) {
-  if (!roomObj) return null;
+  if (!roomObj || !vaultState.unlocked || vaultState.familyId !== familyId) return null;
   const roomId = roomObj.roomId;
   const kv = Number(version);
   const cacheKey = [familyId, appState.summary?.viewer?.accountBlindId, roomId, kv].join(":");
@@ -11259,6 +11259,7 @@ async function renderChatSection(familyId, memberNameMap) {
 }
 
 async function renderChatMessages(familyIdArg, memberNameMapArg) {
+  const generation = dashboardGeneration;
   const box = document.getElementById("chat-messages-box");
   if (!box) return;
   clearChildren(box);
@@ -11321,6 +11322,7 @@ async function renderChatMessages(familyIdArg, memberNameMapArg) {
       }
       if (decBody && typeof decBody.text === "string") { bodyText = decBody.text; break; }
     }
+    if (generation !== dashboardGeneration) return;
     const isQuotaCard = m.msgKind === "quota_card";
     const bubbleCls = isQuotaCard
       ? "chat-bubble chat-bubble--quota"
