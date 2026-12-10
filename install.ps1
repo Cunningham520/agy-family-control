@@ -601,7 +601,7 @@ $runtimeFiles = [System.Collections.Generic.List[string]]::new()
 foreach ($reqRootFile in @('plugin.json', 'hooks.json', 'mcp_config.json', 'integrity-manifest.json', 'uninstall.ps1', 'LICENSE', 'PRIVACY.md', 'README.md')) {
     $runtimeFiles.Add($reqRootFile)
 }
-foreach ($optRootFile in @('README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md')) {
+foreach ($optRootFile in @('README.zh-CN.md', 'CHANGELOG.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md')) {
     if (Test-Path -LiteralPath (Join-Path -Path $resolvedSource -ChildPath $optRootFile) -PathType Leaf) {
         $runtimeFiles.Add($optRootFile)
     }
