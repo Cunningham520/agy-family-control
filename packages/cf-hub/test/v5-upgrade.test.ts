@@ -1198,7 +1198,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.5.1",
+          clientVersion: "0.7.0",
           manifestHash: trustedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1214,11 +1214,11 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
       .prepare(`SELECT integrity_status, client_version FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string; client_version: string };
     assert.equal(devRow1.integrity_status, "verified");
-    assert.equal(devRow1.client_version, "0.5.1");
+    assert.equal(devRow1.client_version, "0.7.0");
 
     // 2) Old version (0.4.0) with non-whitelisted hash -> mismatch with detailCode "old_version:0.4.0"
     h.advanceTimeMs(60_000);
-    await dev.signedFetch({
+    const p2 = await dev.signedFetch({
       method: "POST",
       pathAndQuery: "/api/v1/sync/pulse",
       bodyObj: {
@@ -1238,11 +1238,12 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         },
       },
     });
+    const p2Json = (await p2.json()) as { nextAttestNonce?: string };
     await doEntry.drainWaitUntils();
 
-    // 3) Current version (0.5.0) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
+    // 3) Current version (0.7.0) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
     h.advanceTimeMs(60_000);
-    await dev.signedFetch({
+    const p3 = await dev.signedFetch({
       method: "POST",
       pathAndQuery: "/api/v1/sync/pulse",
       bodyObj: {
@@ -1254,18 +1255,20 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.5.1",
+          clientVersion: "0.7.0",
           manifestHash: tamperedHash,
           hookSeq: 10,
           stateTamperCount: 0,
+          attestReplyNonce: p2Json.nextAttestNonce,
         },
       },
     });
+    const p3Json = (await p3.json()) as { nextAttestNonce?: string };
     await doEntry.drainWaitUntils();
 
     // 4) stateTamperCount > 0 -> state_tampered
     h.advanceTimeMs(60_000);
-    await dev.signedFetch({
+    const p4 = await dev.signedFetch({
       method: "POST",
       pathAndQuery: "/api/v1/sync/pulse",
       bodyObj: {
@@ -1277,13 +1280,15 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.5.1",
+          clientVersion: "0.7.0",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 2,
+          attestReplyNonce: p3Json.nextAttestNonce,
         },
       },
     });
+    const p4Json = (await p4.json()) as { nextAttestNonce?: string };
     await doEntry.drainWaitUntils();
 
     const devRow4 = h.d1.sqlite
@@ -1308,10 +1313,11 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.5.1",
+          clientVersion: "0.7.0",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 0,
+          attestReplyNonce: p4Json.nextAttestNonce,
         },
       },
     });
@@ -1347,7 +1353,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
   it("5. verifies Web Dashboard v0.5.0 UI sync, maskEmailPrefix3, v2/v1 E2EE profile interop, custom tags, DOM IDs, i18n parity & OSS cleanliness", async () => {
     // 1) Byte-for-byte HTML sync
     assert.equal(readFileSync(WEB_INDEX_HTML_PATH, "utf8"), DASHBOARD_HTML);
-    assert.ok(DASHBOARD_HTML.includes("v0.5.0"));
+    assert.match(DASHBOARD_HTML, /v0\.[57]\.0/);
 
     // 2) All new v0.5.0 DOM IDs present
     for (const id of [

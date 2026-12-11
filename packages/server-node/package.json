@@ -1,0 +1,22 @@
+{
+  "name": "@agy-family-control/server-node",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Node 22+ SQLite & HTTP self-hosted server for agy-family-control.",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "exports": {
+    ".": "./src/server.mjs",
+    "./db-sqlite": "./src/db-sqlite.mjs",
+    "./do-sqlite": "./src/do-sqlite.mjs"
+  },
+  "scripts": {
+    "build": "node --check src/db-sqlite.mjs && node --check src/do-sqlite.mjs && node --check src/server.mjs",
+    "typecheck": "node --check src/db-sqlite.mjs && node --check src/do-sqlite.mjs && node --check src/server.mjs",
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {}
+}

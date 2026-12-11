@@ -1,23 +1,52 @@
 /**
  * Antigravity Optional Passive-CDP Composer Inline HUD + Floating Sidebar Account Switcher +
- * Local-Only Context/Speed Popovers + Direct Account Actions & Vote Modals (`v0.5.0`).
+ * Local-Only Context/Speed Popovers + Direct Account Actions & Vote Modals (`v0.7.0`).
  *
  * Design language: "Slate Instrument" — machined slate surfaces, crisp 1px borders,
  * cool brushed teal accent (#2DD4BF), tabular numerals, unified 6-tier Antigravity
- * quota alert scale (`50/70/85/95/100%`: 充裕/正常/注意/预警/危急/已锁定), dynamic host
- * background luminance theme detection, and zero raw emoji chrome in toolbar buttons.
+ * quota alert scale (`50/70/85/95/100%`: 充裕/正常/注意/预警/危急/已锁定) with WCAG AA
+ * theme-aware ink tokens, dynamic host background luminance theme detection,
+ * `prefers-reduced-motion` support, and zero raw emoji chrome in toolbar buttons.
  *
  * Strictly zero external resources, zero HTML string injection sinks (100% DOM
- * createElement / createElementNS / textContent), zero V8 Debugger hooks, and zero
+ * createElement / createElementNS / textContent), zero V8 Debugger hooks, zero global
+ * renderer bridge binding exposure (uses a per-session non-enumerable closure token), and zero
  * Google OAuth token/credential access. Account switching is non-blocking (Antigravity
  * supports mid-conversation switching seamlessly) with direct official menu triggers.
  * Antigravity-only quotas (Flow buckets filtered out; never claims auto-downgrade).
  */
-(function () {
+(function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.5.1';
-  if (window.__agyFcHud && window.__agyFcHud.version === HUD_VERSION) {
+  var HUD_VERSION = '0.7.0';
+  var _sessionToken =
+    bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
+      ? bridgeBootstrap.sessionToken
+      : '';
+  var _bindingName =
+    bridgeBootstrap && typeof bridgeBootstrap.bindingName === 'string'
+      ? bridgeBootstrap.bindingName
+      : '';
+  var _hostSendFn = null;
+  if (_bindingName && typeof window[_bindingName] === 'function') {
+    _hostSendFn = window[_bindingName];
+    try {
+      delete window[_bindingName];
+    } catch (_) {
+      try {
+        Object.defineProperty(window, _bindingName, {
+          value: undefined,
+          enumerable: false,
+          configurable: true,
+          writable: false,
+        });
+      } catch (__) {
+        // Ignore non-configurable binding cleanup error
+      }
+    }
+  }
+
+  if (window.__agyFcHud && window.__agyFcHud.version === HUD_VERSION && !_hostSendFn) {
     return;
   }
   if (window.__agyFcHud && typeof window.__agyFcHud.destroy === 'function') {
@@ -58,14 +87,14 @@
     'button[aria-label*="账户"]',
   ];
 
-  // Unified `@agy-family-control/core` v0.4.0 6-tier SSOT (`U14`)
+  // Unified `@agy-family-control/core` 6-tier SSOT (`U14`) with WCAG AA theme-aware ink tokens
   var TIERS = [
-    { minUsed: 100, id: 'L6', color: '#BE123C', zh: '已锁定', en: 'Locked' },
-    { minUsed: 95, id: 'L5', color: '#EF4444', zh: '危急', en: 'Critical' },
-    { minUsed: 85, id: 'L4', color: '#F97316', zh: '预警', en: 'Warning' },
-    { minUsed: 70, id: 'L3', color: '#EAB308', zh: '注意', en: 'Notice' },
-    { minUsed: 50, id: 'L2', color: '#0EA5E9', zh: '正常', en: 'Normal' },
-    { minUsed: 0, id: 'L1', color: '#10B981', zh: '充裕', en: 'Plenty' },
+    { minUsed: 100, id: 'L6', color: 'var(--agyfc-tier-l6)', ink: 'var(--agyfc-tier-l6-ink)', zh: '已锁定', en: 'Locked' },
+    { minUsed: 95, id: 'L5', color: 'var(--agyfc-tier-l5)', ink: 'var(--agyfc-tier-l5-ink)', zh: '危急', en: 'Critical' },
+    { minUsed: 85, id: 'L4', color: 'var(--agyfc-tier-l4)', ink: 'var(--agyfc-tier-l4-ink)', zh: '预警', en: 'Warning' },
+    { minUsed: 70, id: 'L3', color: 'var(--agyfc-tier-l3)', ink: 'var(--agyfc-tier-l3-ink)', zh: '注意', en: 'Notice' },
+    { minUsed: 50, id: 'L2', color: 'var(--agyfc-tier-l2)', ink: 'var(--agyfc-tier-l2-ink)', zh: '正常', en: 'Normal' },
+    { minUsed: 0, id: 'L1', color: 'var(--agyfc-tier-l1)', ink: 'var(--agyfc-tier-l1-ink)', zh: '充裕', en: 'Plenty' },
   ];
 
   var COPY = {
@@ -73,6 +102,14 @@
       quotaTitle: 'Antigravity 家庭配额',
       quotaSub: '不含 Flow 积分 / 绝不自动降档',
       localOnlyBadge: '仅本地 · 绝不上传',
+      localOnlyEnrollBadge: '本地离线 · 绑定家庭组',
+      localOnlyEnrollTitle: '当前为纯本地离线模式',
+      localOnlyEnrollDesc: '本机配额监测与防扣硬锁已就绪。绑定自托管家庭中枢后可实时同步成员名册、提额投票与 180s 并发租约。',
+      localOnlyEnrollBtn: '查看绑定步骤',
+      localOnlyEnrollHideBtn: '收起指引',
+      localOnlyEnrollSteps: '打开 MCP App「家庭配额控制」->「绑定与安全」标签页，粘贴管理员发来的 agy-join://v1/... 加入串与家庭口令；或在终端运行：agy-family-control join "agy-join://v1/..."',
+      localOnlyEnrollCopyBtn: '复制 CLI 命令',
+      localOnlyEnrollCopied: '已复制 CLI 绑定命令模板',
       noData: '待机中',
       bypass: '个人直通',
       locked: '已锁定',
@@ -251,6 +288,14 @@
       quotaTitle: 'Antigravity Family Quota',
       quotaSub: 'Excludes Flow credits / Never auto-downgrades',
       localOnlyBadge: 'Local-Only · Never Uploaded',
+      localOnlyEnrollBadge: 'Local Only · Connect Hub',
+      localOnlyEnrollTitle: 'Running in Local-Only Mode',
+      localOnlyEnrollDesc: 'Local quota tracking and Zero-Credit hard-lock are active. Connect your self-hosted Family Hub to sync roster, override votes, and 180s leases.',
+      localOnlyEnrollBtn: 'Connect Family Hub',
+      localOnlyEnrollHideBtn: 'Hide Steps',
+      localOnlyEnrollSteps: 'Open the "Family Quota Control" MCP App -> "Sync & Safety" tab and paste your agy-join://v1/... join string + Family Passkey, or run: agy-family-control join "agy-join://v1/..."',
+      localOnlyEnrollCopyBtn: 'Copy CLI Command',
+      localOnlyEnrollCopied: 'Copied CLI join command template',
       noData: 'Standby',
       bypass: 'Personal',
       locked: 'Locked',
@@ -464,6 +509,7 @@
   var draftGrantBucket = '';
   var draftGrantExtraPct = 20;
   var draftGrantReason = '';
+  var localEnrollGuideOpen = false;
   // Split snooze vs session mute (`U03`) — NEVER removes pending vote red badge!
   var snoozedGrantUntilMs = Object.create(null);
   var mutedSessionGrantIds = Object.create(null);
@@ -476,8 +522,8 @@
 
   function sendToHost(payload) {
     try {
-      if (typeof window.__agyFcSend === 'function') {
-        window.__agyFcSend(JSON.stringify(payload));
+      if (typeof _hostSendFn === 'function' && _sessionToken) {
+        _hostSendFn(JSON.stringify({ __agyFcToken: _sessionToken, payload: payload }));
       }
     } catch (_) {
       // Ignore if host binding is momentarily unavailable
@@ -1021,6 +1067,18 @@
       '  --agyfc-card-hover:#151A23;',
       '  --agyfc-shadow:0 18px 44px rgba(0,0,0,0.62);',
       '  --agyfc-backdrop:rgba(6,8,11,0.62);',
+      '  --agyfc-tier-l1:#10B981;',
+      '  --agyfc-tier-l2:#0EA5E9;',
+      '  --agyfc-tier-l3:#EAB308;',
+      '  --agyfc-tier-l4:#F97316;',
+      '  --agyfc-tier-l5:#EF4444;',
+      '  --agyfc-tier-l6:#BE123C;',
+      '  --agyfc-tier-l1-ink:#34D399;',
+      '  --agyfc-tier-l2-ink:#38BDF8;',
+      '  --agyfc-tier-l3-ink:#FACC15;',
+      '  --agyfc-tier-l4-ink:#FB923C;',
+      '  --agyfc-tier-l5-ink:#F87171;',
+      '  --agyfc-tier-l6-ink:#FB7185;',
       '  --agyfc-font:"Microsoft YaHei UI","PingFang SC","Inter","Segoe UI",system-ui,-apple-system,sans-serif;',
       '}',
       '[data-agyfc-theme="light"]{',
@@ -1048,6 +1106,18 @@
       '  --agyfc-card-hover:#EEF2F6;',
       '  --agyfc-shadow:0 16px 38px rgba(15,23,42,0.18);',
       '  --agyfc-backdrop:rgba(15,23,42,0.38);',
+      '  --agyfc-tier-l1:#059669;',
+      '  --agyfc-tier-l2:#0284C7;',
+      '  --agyfc-tier-l3:#CA8A04;',
+      '  --agyfc-tier-l4:#EA580C;',
+      '  --agyfc-tier-l5:#DC2626;',
+      '  --agyfc-tier-l6:#BE123C;',
+      '  --agyfc-tier-l1-ink:#047857;',
+      '  --agyfc-tier-l2-ink:#0369A1;',
+      '  --agyfc-tier-l3-ink:#854D0E;',
+      '  --agyfc-tier-l4-ink:#C2410C;',
+      '  --agyfc-tier-l5-ink:#B91C1C;',
+      '  --agyfc-tier-l6-ink:#9F1239;',
       '}',
       '@keyframes agyfcSpin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}',
       '.agyfc-ico{display:inline-block;flex-shrink:0;vertical-align:middle;}',
@@ -1061,7 +1131,7 @@
       '.agyfc-speed-btn{color:var(--agyfc-inline-speed);}',
       '.agyfc-speed-val{font-weight:600;font-variant-numeric:tabular-nums;}',
       '.agyfc-vote-badge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#BE123C;color:#FFF1F2;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;}',
-      '.agyfc-lease-pill{display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background:rgba(249,115,22,0.18);border:1px solid rgba(249,115,22,0.46);color:#F97316;font-size:11px;font-weight:600;line-height:1;}',
+      '.agyfc-lease-pill{display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background:rgba(249,115,22,0.18);border:1px solid rgba(249,115,22,0.46);color:var(--agyfc-tier-l4-ink);font-size:11px;font-weight:600;line-height:1;}',
       /* Floating toast */
       '.agyfc-toast{position:fixed;right:18px;bottom:20px;z-index:2147483600;max-width:440px;padding:9px 12px;border-radius:9px;border:1px solid var(--agyfc-accent-border);background:var(--agyfc-surface);color:var(--agyfc-ink);box-shadow:var(--agyfc-shadow);font-family:var(--agyfc-font);font-size:12.5px;line-height:1.4;display:flex;align-items:center;gap:9px;}',
       '.agyfc-toast.is-error{border-color:rgba(239,68,68,0.52);}',
@@ -1074,19 +1144,19 @@
       '.agyfc-pop-title-col{display:flex;flex-direction:column;gap:2px;min-width:0;}',
       '.agyfc-pop-title{font-size:13.5px;font-weight:600;color:var(--agyfc-ink);letter-spacing:-0.015em;}',
       '.agyfc-pop-sub{font-size:11.5px;color:var(--agyfc-ink-meta);display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
-      '.agyfc-stale{color:#F97316;font-weight:600;}',
+      '.agyfc-stale{color:var(--agyfc-tier-l4-ink);font-weight:600;}',
       '.agyfc-pop-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px 14px;display:flex;flex-direction:column;gap:7px;}',
       '.agyfc-pop-foot{flex-shrink:0;padding:8px 14px;border-top:1px solid var(--agyfc-border);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}',
       '.agyfc-chip{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:1px 7px;border-radius:4px;border:1px solid var(--agyfc-border);background:var(--agyfc-well);color:var(--agyfc-ink-2);font-size:11.5px;font-weight:600;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;}',
       '.agyfc-chip-teal{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
-      '.agyfc-chip-green{border-color:rgba(16,185,129,0.42);background:rgba(16,185,129,0.12);color:#10B981;}',
-      '.agyfc-chip-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.12);color:#F97316;}',
-      '.agyfc-chip-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.12);color:#EF4444;}',
+      '.agyfc-chip-green{border-color:rgba(16,185,129,0.42);background:rgba(16,185,129,0.12);color:var(--agyfc-tier-l1-ink);}',
+      '.agyfc-chip-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.12);color:var(--agyfc-tier-l4-ink);}',
+      '.agyfc-chip-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.12);color:var(--agyfc-tier-l5-ink);}',
       '.agyfc-tag-sm{display:inline-flex;align-items:center;min-height:20px;padding:1px 6px;border-radius:4px;border:1px solid var(--agyfc-border);background:var(--agyfc-elevated);color:var(--agyfc-ink-2);font-size:11.5px;font-weight:500;line-height:1.1;white-space:nowrap;flex-shrink:0;}',
       '.agyfc-tag-teal{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
-      '.agyfc-tag-green{border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.12);color:#10B981;}',
-      '.agyfc-tag-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.13);color:#F97316;}',
-      '.agyfc-tag-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.13);color:#EF4444;}',
+      '.agyfc-tag-green{border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.12);color:var(--agyfc-tier-l1-ink);}',
+      '.agyfc-tag-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.13);color:var(--agyfc-tier-l4-ink);}',
+      '.agyfc-tag-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.13);color:var(--agyfc-tier-l5-ink);}',
       /* Pending vote inline card inside quota popover */
       '.agyfc-vote-card{padding:8px 10px;border-radius:7px;background:rgba(190,18,60,0.09);border:1px solid rgba(239,68,68,0.38);display:flex;flex-direction:column;gap:5px;}',
       '.agyfc-vote-card-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:600;}',
@@ -1117,8 +1187,8 @@
       '.agyfc-switch[aria-checked="true"]::after{transform:translateX(14px);background:var(--agyfc-accent-ink);}',
       '.agyfc-switch:disabled{cursor:not-allowed;}',
       /* Alerts, forms, >=28px touch targets (`U34`) */
-      '.agyfc-alert-box{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;padding:8px 10px;border-radius:6px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.38);color:#F87171;font-size:12px;line-height:1.4;}',
-      '.agyfc-alert-box.is-warn{background:rgba(249,115,22,0.12);border-color:rgba(249,115,22,0.4);color:#F97316;}',
+      '.agyfc-alert-box{display:flex;align-items:flex-start;justify-content:space-between;gap:7px;padding:8px 10px;border-radius:6px;background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.38);color:var(--agyfc-tier-l5-ink);font-size:12px;line-height:1.4;}',
+      '.agyfc-alert-box.is-warn{background:rgba(249,115,22,0.12);border-color:rgba(249,115,22,0.4);color:var(--agyfc-tier-l4-ink);}',
       '.agyfc-alert-left{display:flex;align-items:flex-start;gap:7px;min-width:0;flex:1;}',
       '.agyfc-grant-box{padding:8px 10px;border-radius:7px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);display:flex;flex-direction:column;gap:6px;}',
       '.agyfc-field-label{font-size:12px;font-weight:500;color:var(--agyfc-ink-2);display:flex;align-items:center;justify-content:space-between;gap:6px;}',
@@ -1131,8 +1201,8 @@
       '.agyfc-btn-ghost:hover{background:var(--agyfc-elevated);color:var(--agyfc-ink);}',
       '.agyfc-btn-primary{background:var(--agyfc-accent);border-color:var(--agyfc-accent);color:var(--agyfc-accent-ink);font-weight:600;}',
       '.agyfc-btn-primary:hover{opacity:0.92;border-color:var(--agyfc-accent);}',
-      '.agyfc-btn-warn{background:rgba(249,115,22,0.14);border-color:rgba(249,115,22,0.46);color:#F97316;font-weight:600;}',
-      '.agyfc-btn-danger{background:rgba(239,68,68,0.13);border-color:rgba(239,68,68,0.44);color:#EF4444;font-weight:600;}',
+      '.agyfc-btn-warn{background:rgba(249,115,22,0.14);border-color:rgba(249,115,22,0.46);color:var(--agyfc-tier-l4-ink);font-weight:600;}',
+      '.agyfc-btn-danger{background:rgba(239,68,68,0.13);border-color:rgba(239,68,68,0.44);color:var(--agyfc-tier-l5-ink);font-weight:600;}',
       '.agyfc-btn-sm{min-height:28px;padding:0 8px;font-size:11.5px;}',
       '.agyfc-icon-btn{appearance:none;min-width:28px;min-height:28px;padding:0 4px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-ink-2);display:inline-flex;align-items:center;justify-content:center;gap:3px;cursor:pointer;transition:background 130ms ease,color 130ms ease,border-color 130ms ease;}',
       '.agyfc-icon-btn:hover{background:var(--agyfc-elevated);color:var(--agyfc-ink);border-color:var(--agyfc-border);}',
@@ -1228,10 +1298,20 @@
       '.agyfc-check-state{font-size:12px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;}',
       '.agyfc-info-note{padding:8px 10px;border-radius:6px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);color:var(--agyfc-ink-2);font-size:12px;line-height:1.45;}',
       '.agyfc-info-note.is-teal{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-ink);}',
-      '.agyfc-info-note.is-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.12);color:#F97316;}',
+      '.agyfc-info-note.is-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.12);color:var(--agyfc-tier-l4-ink);}',
+      '.agyfc-enroll-banner{padding:8px 10px;border-radius:7px;border:1px solid var(--agyfc-accent-border);background:var(--agyfc-accent-dim);display:flex;flex-direction:column;gap:6px;}',
+      '.agyfc-enroll-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
+      '.agyfc-enroll-title{font-size:12px;font-weight:600;color:var(--agyfc-ink);}',
+      '.agyfc-enroll-desc{font-size:11.5px;color:var(--agyfc-ink-2);line-height:1.45;}',
+      '.agyfc-enroll-steps{padding:6px 8px;border-radius:6px;background:var(--agyfc-surface);border:1px solid var(--agyfc-border);font-size:11.5px;color:var(--agyfc-ink);line-height:1.5;word-break:break-word;}',
+      '.agyfc-enroll-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}',
       '.agyfc-steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--agyfc-ink-2);line-height:1.5;}',
       '.agyfc-reason-card{padding:10px 11px;border-radius:7px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);color:var(--agyfc-ink);font-size:12.5px;line-height:1.5;word-break:break-word;}',
       '.agyfc-saved-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:6px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);}',
+      '@media (prefers-reduced-motion: reduce){',
+      '  .agyfc-is-spinning .agyfc-ico{animation:none !important;}',
+      '  .agyfc-inline-btn,.agyfc-tick-seg,.agyfc-switch,.agyfc-switch::after,.agyfc-btn,.agyfc-icon-btn,.agyfc-acct-trigger,.agyfc-acct-card,.agyfc-mini-fill,.agyfc-acct-foot-btn{transition:none !important;}',
+      '}',
     ].join('\n');
     if (hostRoot === document) {
       (document.head || document.documentElement).appendChild(style);
@@ -1612,10 +1692,10 @@
     var summary = state.summary;
     var t = getCopy();
     if (summary && summary.personalBypass) {
-      return { color: '#10B981', pctText: t.bypass, poolTooltip: t.pfTargetPersonalNote };
+      return { color: 'var(--agyfc-tier-l1)', ink: 'var(--agyfc-tier-l1-ink)', pctText: t.bypass, poolTooltip: t.switchTargetPersonalNote };
     }
     if (summary && summary.zeroCreditBurnLocked) {
-      return { color: '#BE123C', pctText: t.locked, poolTooltip: t.hardLockActive };
+      return { color: 'var(--agyfc-tier-l6)', ink: 'var(--agyfc-tier-l6-ink)', pctText: t.locked, poolTooltip: t.hardLockActive };
     }
     var poolLines = [];
     if (profile && Array.isArray(profile.buckets) && profile.buckets.length > 0) {
@@ -1630,8 +1710,10 @@
       }
       if (minSlot) {
         var abbr = bucketAbbrev(minSlot.bucketId);
+        var minTier = tierForRemainingPct(minSlot.pct, minSlot.pct <= 0);
         return {
-          color: tierForRemainingPct(minSlot.pct, minSlot.pct <= 0).color,
+          color: minTier.color,
+          ink: minTier.ink,
           pctText: abbr + ' ' + (minSlot.estimatedReset ? '≈' : '') + minSlot.pct + '%',
           poolTooltip: poolLines.join(' | '),
         };
@@ -1640,13 +1722,15 @@
     if (summary && typeof summary.primaryPercent === 'number') {
       var pct = clampPct(summary.primaryPercent);
       var pAbbr = summary.primaryBucketId ? bucketAbbrev(summary.primaryBucketId) + ' ' : '';
+      var pTier = tierForRemainingPct(pct, pct <= 0);
       return {
-        color: tierForRemainingPct(pct, pct <= 0).color,
+        color: pTier.color,
+        ink: pTier.ink,
         pctText: pAbbr + pct + '%',
         poolTooltip: poolLines.join(' | '),
       };
     }
-    return { color: '#64748B', pctText: '--', poolTooltip: '' };
+    return { color: '#64748B', ink: 'var(--agyfc-ink-2)', pctText: '--', poolTooltip: '' };
   }
 
   // `U03`: ALL pending grants for badge & quota popover list (NEVER cleared by snooze/mute!)
@@ -1870,7 +1954,7 @@
     tDot.style.background = primaryTier.color;
     tierChip.appendChild(tDot);
     tierChip.appendChild(el('span', '', primaryTier.id + ' · ' + (state.locale === 'en' ? primaryTier.en : primaryTier.zh)));
-    tierChip.style.color = primaryTier.color;
+    tierChip.style.color = primaryTier.ink;
     tierChip.style.borderColor = primaryTier.color;
     head.appendChild(tierChip);
     pop.appendChild(head);
@@ -1991,7 +2075,7 @@
     }
 
     if (summary && summary.personalBypass) {
-      body.appendChild(el('div', 'agyfc-info-note', t.pfTargetPersonalNote));
+      body.appendChild(el('div', 'agyfc-info-note', t.switchTargetPersonalNote));
     } else if (!buckets.length) {
       body.appendChild(el('div', 'agyfc-empty-note', t.noData));
     } else {
@@ -2016,7 +2100,7 @@
 
           var bRight = el('div', 'agyfc-bucket-right');
           var bTier = el('span', 'agyfc-tag-sm', tier.id + ' ' + (state.locale === 'en' ? tier.en : tier.zh));
-          bTier.style.color = tier.color;
+          bTier.style.color = tier.ink;
           bTier.style.borderColor = tier.color;
           bRight.appendChild(bTier);
 
@@ -2056,7 +2140,7 @@
               ? (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '% left'
               : '余 ' + (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '%'
           );
-          remSpan.style.color = tier.color;
+          remSpan.style.color = tier.ink;
           var usedExtra =
             burnInfo && typeof burnInfo.minutesToExhaust === 'number' && burnInfo.minutesToExhaust > 0 && burnInfo.willExhaustBeforeReset
               ? ' · ' + t.etaFmt(burnInfo.minutesToExhaust)
@@ -2209,6 +2293,41 @@
       });
       grantBox.appendChild(reqBtn);
       body.appendChild(grantBox);
+    } else if (!summary || summary.mode === 'local_only') {
+      // Clear clickable Local-Only enrollment guidance inside popover when unenrolled
+      var enrollBanner = el('div', 'agyfc-enroll-banner');
+      var enrollHead = el('div', 'agyfc-enroll-head');
+      enrollHead.appendChild(el('span', 'agyfc-enroll-title', t.localOnlyEnrollTitle));
+      var enrollToggleBtn = el(
+        'button',
+        'agyfc-btn agyfc-btn-primary agyfc-btn-sm',
+        localEnrollGuideOpen ? t.localOnlyEnrollHideBtn : t.localOnlyEnrollBtn
+      );
+      enrollToggleBtn.type = 'button';
+      enrollToggleBtn.setAttribute('aria-expanded', localEnrollGuideOpen ? 'true' : 'false');
+      enrollToggleBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        localEnrollGuideOpen = !localEnrollGuideOpen;
+        rerenderActivePopover(true);
+      });
+      enrollHead.appendChild(enrollToggleBtn);
+      enrollBanner.appendChild(enrollHead);
+      enrollBanner.appendChild(el('div', 'agyfc-enroll-desc', t.localOnlyEnrollDesc));
+      if (localEnrollGuideOpen) {
+        enrollBanner.appendChild(el('div', 'agyfc-enroll-steps', t.localOnlyEnrollSteps));
+        var enrollActs = el('div', 'agyfc-enroll-actions');
+        var copyJoinBtn = el('button', 'agyfc-btn agyfc-btn-sm', t.localOnlyEnrollCopyBtn);
+        copyJoinBtn.type = 'button';
+        copyJoinBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          copyTextSafe('agy-family-control join "agy-join://v1/..."').then(function (ok) {
+            showToast({ message: ok ? t.localOnlyEnrollCopied : t.copyCardFail, tone: ok ? 'ok' : 'warn' });
+          });
+        });
+        enrollActs.appendChild(copyJoinBtn);
+        enrollBanner.appendChild(enrollActs);
+      }
+      body.appendChild(enrollBanner);
     }
 
     pop.appendChild(body);
@@ -2727,7 +2846,7 @@
             var sHead = el('div', 'agyfc-acct-slot-head');
             sHead.appendChild(el('span', 'agyfc-acct-slot-lbl', formatBucketTitle(sl.bucketId, 'short')));
             var pctEl = el('span', 'agyfc-acct-slot-pct', (sl.estimatedReset ? '≈' : '') + sl.pct + '%');
-            pctEl.style.color = tier.color;
+            pctEl.style.color = tier.ink;
             sHead.appendChild(pctEl);
 
             var track = el('div', 'agyfc-mini-track');
@@ -3729,7 +3848,7 @@
     pDot.style.background = badge5h.color;
     pctWrap.appendChild(pDot);
     pctWrap.appendChild(el('span', '', badge5h.pctText));
-    pctWrap.style.color = badge5h.color;
+    pctWrap.style.color = badge5h.ink || badge5h.color;
     btn.appendChild(pctWrap);
 
     var chev = iconChevronVertical(14);
@@ -3850,7 +3969,7 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  window.__agyFcHud = {
+  var hudApi = {
     version: HUD_VERSION,
     update: function (payload) {
       if (!payload || typeof payload !== 'object') return;
@@ -3912,4 +4031,15 @@
       removeBySelectorEverywhere('#' + STYLE_ID);
     },
   };
-})();
+
+  try {
+    Object.defineProperty(window, '__agyFcHud', {
+      value: hudApi,
+      enumerable: false,
+      configurable: true,
+      writable: false,
+    });
+  } catch (_) {
+    window.__agyFcHud = hudApi;
+  }
+})(typeof __agyFcBootstrap !== 'undefined' ? __agyFcBootstrap : null);

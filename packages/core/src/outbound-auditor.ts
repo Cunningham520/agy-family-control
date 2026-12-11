@@ -43,9 +43,42 @@ let cachedWinSystemProxy: { expiresAtMs: number; proxyUrl: string | null } | nul
 
 export function resolveDefaultOutboundAuditLogPath(
   env: NodeJS.ProcessEnv = process.env,
+  opts?: { platform?: NodeJS.Platform; userHomeDir?: string },
 ): string {
+  // v0.7.0 (P2-1): Never pollute live user %LOCALAPPDATA% during `node --test` runs unless caller explicitly overrides LOCALAPPDATA.
+  const hasExplicitCustomLocalAppData =
+    env !== process.env &&
+    typeof env.LOCALAPPDATA === "string" &&
+    env.LOCALAPPDATA.trim().length > 0 &&
+    env.LOCALAPPDATA !== process.env.LOCALAPPDATA;
+  if (env.NODE_TEST_CONTEXT && !hasExplicitCustomLocalAppData) {
+    return path.join(
+      os.tmpdir(),
+      "agy-family-control-test-audit",
+      "outbound-audit.jsonl",
+    );
+  }
+  const platform = opts?.platform ?? process.platform;
+  const home = opts?.userHomeDir ?? os.homedir();
+  if (platform === "darwin" && !env.LOCALAPPDATA) {
+    return path.join(
+      home,
+      "Library",
+      "Application Support",
+      "agy-family-control",
+      "audit",
+      "outbound-audit.jsonl",
+    );
+  }
+  if (platform !== "win32" && !env.LOCALAPPDATA) {
+    const xdgState =
+      env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0
+        ? env.XDG_STATE_HOME.trim()
+        : path.join(home, ".local", "state");
+    return path.join(xdgState, "agy-family-control", "audit", "outbound-audit.jsonl");
+  }
   const localAppData =
-    env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    env.LOCALAPPDATA || path.join(home, "AppData", "Local");
   return path.join(
     localAppData,
     "agy-family-control",

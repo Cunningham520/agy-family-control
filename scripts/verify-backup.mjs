@@ -8,18 +8,21 @@
  *   2. Full SQL restore inside `:memory:` SQLite (never mutates any live database)
  *   3. `PRAGMA integrity_check` === 'ok'
  *   4. `PRAGMA foreign_key_check` === []
- *   5. Per-table row count summary across all user tables (0001..0003 schema coverage)
+ *   5. Per-table row count summary across all user tables (dynamically covering 0001..latest migrations)
  *   6. Optional exact comparison against `[expected-counts.json]`
  */
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-export const KNOWN_D1_TABLES = [
+const __dirname = dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_MIGRATIONS_DIR = resolve(__dirname, '..', 'packages', 'cf-hub', 'migrations');
+
+const BASE_KNOWN_D1_TABLES = [
   // 0001_init.sql
   'families',
   'family_accounts',
@@ -50,7 +53,51 @@ export const KNOWN_D1_TABLES = [
   'pin_lockouts',
   'family_notification_webhooks',
   'admin_audit_events',
+  // 0004_v5_roster_integrity_fairness.sql
+  'policy_violation_alerts',
 ];
+
+/**
+ * Dynamically discovers all numbered SQL migration files (`0001_*.sql` .. latest) in sorted order.
+ */
+export function discoverMigrationFiles(migrationsDir = DEFAULT_MIGRATIONS_DIR) {
+  const dir = resolve(migrationsDir);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^\d{4}_.+\.sql$/i.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ name, path: join(dir, name) }));
+}
+
+/**
+ * Computes the authoritative final table list across all discovered migrations (`0001..latest`)
+ * by applying them in an isolated `:memory:` SQLite instance (accurately handling `DROP TABLE`
+ * and `ALTER TABLE ... RENAME TO` migrations like `0006_v7_hardening_forensics.sql`).
+ */
+export function discoverSchemaTablesFromMigrations(migrationsDir = DEFAULT_MIGRATIONS_DIR) {
+  const migrations = discoverMigrationFiles(migrationsDir);
+  if (migrations.length === 0) {
+    return [...BASE_KNOWN_D1_TABLES];
+  }
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    for (const mig of migrations) {
+      db.exec(readFileSync(mig.path, 'utf8'));
+    }
+    const rows = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name ASC"
+      )
+      .all();
+    return rows.map((row) => String(row.name));
+  } finally {
+    db.close();
+  }
+}
+
+export const KNOWN_D1_TABLES = discoverSchemaTablesFromMigrations(DEFAULT_MIGRATIONS_DIR);
 
 function parseSha256File(rawText) {
   const firstLine = rawText
@@ -124,8 +171,9 @@ export function verifyBackupSql({
       counts[tableName] = Number(row?.n ?? 0);
     }
 
-    const knownPresent = KNOWN_D1_TABLES.filter((t) => Object.prototype.hasOwnProperty.call(counts, t));
-    const knownMissing = KNOWN_D1_TABLES.filter((t) => !Object.prototype.hasOwnProperty.call(counts, t));
+    const knownTables = discoverSchemaTablesFromMigrations(DEFAULT_MIGRATIONS_DIR);
+    const knownPresent = knownTables.filter((t) => Object.prototype.hasOwnProperty.call(counts, t));
+    const knownMissing = knownTables.filter((t) => !Object.prototype.hasOwnProperty.call(counts, t));
 
     let expectedCountsMatch = null;
     if (expectedCountsPath) {
@@ -142,7 +190,7 @@ export function verifyBackupSql({
       foreignKeys: 'ok',
       totalTables: discoveredNames.length,
       knownSchemaTablesPresent: knownPresent.length,
-      knownSchemaTablesTotal: KNOWN_D1_TABLES.length,
+      knownSchemaTablesTotal: knownTables.length,
       missingKnownTables: knownMissing,
       counts,
       expectedCountsMatch,

@@ -62,7 +62,12 @@
             <span id="rail-brand-sub" class="rail-brand__sub" data-i18n="brandSubtitle">精密配额仪表台</span>
           </div>
         </div>
+        <div class="rail-view-switch" role="group" aria-label="视图模式" data-i18n-aria-label="viewModeAria">
+          <button id="btn-view-focused" type="button" class="rail-view-btn is-active" data-view-mode="focused" aria-pressed="true" data-i18n="viewModeFocused">聚焦视图</button>
+          <button id="btn-view-all" type="button" class="rail-view-btn" data-view-mode="all" aria-pressed="false" data-i18n="viewModeAll">全页视图</button>
+        </div>
         <nav class="rail-nav" id="rail-nav" aria-label="控制台分区" data-i18n-aria-label="navSectionsAria">
+          <div class="rail-group-label" data-i18n="navGroupDaily">日常监测与协同</div>
           <a class="rail-nav__link is-active" href="#sec-overview" data-nav="sec-overview">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="5" rx="1.5" /><rect x="13" y="10" width="8" height="11" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /></svg>
@@ -90,6 +95,7 @@
             </span>
             <span id="rail-chat-unread" class="rail-count rail-count--alert mono is-hidden">0</span>
           </a>
+          <div class="rail-group-label" data-i18n="navGroupAdmin">治理与管理设置</div>
           <a class="rail-nav__link" href="#sec-governance" data-nav="sec-governance">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
@@ -251,6 +257,16 @@
             <span data-i18n="handoffPendingHint">已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。</span>
           </div>
 
+          <div id="auth-bootstrap-guide" class="bootstrap-guide is-hidden" role="region" aria-labelledby="auth-boot-guide-title">
+            <strong id="auth-boot-guide-title" class="bootstrap-guide__title" data-i18n="authBootGuideTitle">首次部署引导 · 3 步启用零知识家庭中心</strong>
+            <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">当前云端尚未创建家庭组，已自动切换至「部署管理员令牌」标签页：</p>
+            <ol class="bootstrap-steps">
+              <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">在下方粘贴部署时生成的 DASHBOARD_ADMIN_TOKEN 并点击「解锁控制台」。</span></li>
+              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">完成首次家庭组初始化，并离线备份自动生成的双密钥（家庭共享密钥 + 主号管理员密钥）。</span></li>
+              <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成一次性 agy-join:// 加入串，在本地插件「绑定与安全」页粘贴并输入家庭共享密钥完成入组。</span></li>
+            </ol>
+          </div>
+
           <p class="panel__desc" data-i18n="adminAuthDesc">明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。</p>
 
           <div class="kdf-grid">
@@ -308,7 +324,7 @@
             <button id="btn-auth-open-demo" type="button" class="btn btn--secondary btn--sm" data-i18n="btnOpenDemo">打开离线演示</button>
           </div>
           <div class="win-guide-strip">
-            <span class="meta-note" data-i18n="winClientGuide">Windows 10/11 客户端插件：请解压官方 win-x64 发行包并以 PowerShell 运行 install.ps1（支持免编译安装与一键加入串）。</span>
+            <span class="meta-note" data-i18n="winClientGuide">客户端插件安装：Windows 10/11 请从 GitHub Releases 下载运行 install-from-release.ps1（或解压发行包运行 install.ps1）；macOS / Linux 请运行 scripts/install.sh（支持免编译安装与 agy-join:// 一键入组）。</span>
           </div>
         </section>
 
@@ -456,6 +472,7 @@
                   <span id="violations-count-pill" class="pill pill--ok mono">0</span>
                 </div>
                 <div class="panel__body">
+                  <div id="forensics-summary-host" class="forensics-summary-grid is-hidden"></div>
                   <div id="violations-list" class="stack-list"></div>
                 </div>
               </article>
@@ -926,6 +943,11 @@
                     <div id="chat-active-members-chips" class="chip-grid"></div>
                   </div>
 
+                  <div id="chat-rekey-banner" class="rekey-banner is-hidden" role="alert">
+                    <span id="chat-rekey-text" data-i18n="chatRekeyBannerText">该私有群聊因成员变动需重新封装房间密钥后方可继续加密发言。</span>
+                    <button id="btn-chat-rekey-room" type="button" class="btn btn--primary btn--sm" data-i18n="btnChatRekeyRoom">立即重新封装密钥</button>
+                  </div>
+
                   <div class="chat-layout">
                     <aside class="chat-sidebar" aria-label="群聊房间" data-i18n-aria-label="chatRoomsAria">
                       <div id="chat-rooms-list" class="room-list"></div>
@@ -1074,12 +1096,12 @@
             </div>
           </section>
 
-          <!-- Zero-PII External Notifications (Generic + Telegram ONLY) & Browser DND -->
+          <!-- Zero-PII External Notifications (6 Platforms) & Browser DND -->
           <section id="sec-notify" class="two-col-grid section-anchor" aria-labelledby="notify-heading">
             <article id="admin-webhooks-card" class="panel" aria-labelledby="notify-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Generic Webhook & Telegram）</h2>
+                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）</h2>
                   <p class="panel__desc" data-i18n="whDesc">离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。</p>
                 </div>
                 <button id="btn-toggle-wh-form" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnAddWebhook">+ 添加推送渠道</button>
@@ -1097,6 +1119,10 @@
                       <select id="wh-channel-type" class="input">
                         <option value="generic" data-i18n="whChanGeneric">Generic Webhook (HTTPS JSON)</option>
                         <option value="telegram" data-i18n="whChanTelegram">Telegram Bot</option>
+                        <option value="feishu" data-i18n="whChanFeishu">飞书机器人 (Feishu / Lark)</option>
+                        <option value="dingtalk" data-i18n="whChanDingtalk">钉钉机器人 (DingTalk)</option>
+                        <option value="wecom" data-i18n="whChanWecom">企业微信机器人 (WeCom)</option>
+                        <option value="discord" data-i18n="whChanDiscord">Discord Webhook</option>
                       </select>
                     </label>
                     <label class="field">
@@ -1134,6 +1160,7 @@
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="policy_violation" checked /><span data-i18n="whEvPolicyViolation">无权限违规告警</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">防篡改完整性告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="forensics_alert" checked /><span data-i18n="whEvForensicsAlert">零 PII 取证异常告警</span></label>
                     </div>
                   </div>
                   <div class="btn-row btn-row--end">
@@ -1220,7 +1247,14 @@
                     <h2 id="trends-heading" class="panel__title" data-i18n="trendsTitle">30 天日预聚合趋势（仅主号可见）</h2>
                     <p class="panel__desc" data-i18n="trendsDesc">读取日预聚合卷表（单次加载 D1 总读行 &lt;1,000 行，普通成员不可见历史时间线）。</p>
                   </div>
-                  <span id="trends-total-pill" class="pill pill--muted mono">$0.00 · 0 步</span>
+                  <div class="btn-row">
+                    <div id="trends-range-tabs" class="seg-tabs" role="tablist" aria-label="趋势时间范围" data-i18n-aria-label="trendsRangeAria">
+                      <button type="button" class="seg-tab" role="tab" aria-selected="false" data-trends-range="24h" data-i18n="range24h">24h</button>
+                      <button type="button" class="seg-tab" role="tab" aria-selected="false" data-trends-range="7d" data-i18n="range7d">7天</button>
+                      <button type="button" class="seg-tab is-active" role="tab" aria-selected="true" data-trends-range="30d" data-i18n="range30d">30天</button>
+                    </div>
+                    <span id="trends-total-pill" class="pill pill--muted mono">$0.00 · 0 步</span>
+                  </div>
                 </div>
                 <div class="panel__body">
                   <div id="trends-chart-host" class="svg-chart-host"></div>
@@ -1285,10 +1319,12 @@
                   </div>
                   <div class="btn-row">
                     <span id="price-catalog-version-pill" class="pill pill--muted mono">v1</span>
+                    <button id="btn-sync-pricing-now" type="button" class="btn btn--ghost btn--sm" data-i18n="btnSyncPricingNow">立即同步价目</button>
                     <button id="btn-toggle-price-edit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddPrice">+ 维护价格</button>
                   </div>
                 </div>
                 <div class="panel__body stack-list">
+                  <span id="pricing-sync-meta" class="meta-note is-hidden"></span>
                   <div id="pool-calibrations-host" class="chip-grid"></div>
                   <form id="form-price-entry" class="stack-form subpanel is-hidden">
                     <div class="inline-pair">
@@ -1372,7 +1408,7 @@
               </article>
             </section>
 
-            <!-- Owner-Only Plugin Build Integrity Whitelist (v0.5.0) -->
+            <!-- Owner-Only Plugin Build Integrity Whitelist & Min Client Version Gate (v0.7.0) -->
             <article id="integrity-hashes-card" class="panel is-hidden" aria-labelledby="integrity-hashes-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
@@ -1389,6 +1425,21 @@
                   </label>
                   <div class="btn-row btn-row--end">
                     <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存完整性白名单</button>
+                  </div>
+                </form>
+
+                <form id="form-min-client-version" class="min-version-bar">
+                  <div class="subpanel-head-row">
+                    <div>
+                      <h3 class="subhead" data-i18n="minVersionTitle">最低客户端版本门禁（HTTP 426 升级要求）</h3>
+                      <p class="meta-note" data-i18n="minVersionDesc">低于该 SemVer 版本的插件同步请求将被服务端返回 426 并提示更新；留空则关闭门禁。</p>
+                    </div>
+                    <span id="min-client-version-pill" class="pill pill--muted mono" data-i18n="minVersionUnset">未限制</span>
+                  </div>
+                  <div class="input-action-row">
+                    <input id="min-client-version-input" type="text" class="input input--mono" data-i18n-placeholder="minVersionPlaceholder" placeholder="例如：0.7.0（留空关闭）" maxlength="32" spellcheck="false" />
+                    <button id="btn-clear-min-version" type="button" class="btn btn--ghost btn--sm" data-i18n="btnClearMinVersion">清除门禁</button>
+                    <button id="btn-save-min-version" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveMinVersion">保存最低版本</button>
                   </div>
                 </form>
               </div>
@@ -1481,9 +1532,22 @@
                 </div>
               </div>
 
+              <div class="epoch-option-row">
+                <label class="device-chip">
+                  <input id="v2-rotate-epoch-cb" type="checkbox" />
+                  <span data-i18n="epochRotateCheckboxLabel">启用前向保密纪元轮换 (Epoch Rotation)</span>
+                </label>
+                <span class="meta-note" data-i18n="epochRotateHint">开启后将创建全新加密纪元（使用新密钥封包上一纪元密钥以保留历史数据），移除旧成员后其无法解密未来新密文。</span>
+              </div>
+
               <div id="key-versions-wrap" class="stack-list is-hidden">
                 <span class="field__label" data-i18n="keyVersionsTitle">密钥版本记录</span>
                 <div id="key-versions-list" class="chip-grid"></div>
+              </div>
+
+              <div id="key-epochs-wrap" class="stack-list is-hidden">
+                <span class="field__label" data-i18n="keyEpochsTitle">前向保密加密纪元链 (Key Epochs)</span>
+                <div id="key-epochs-list" class="chip-grid"></div>
               </div>
 
               <div class="two-col-grid admin-sec-grid">
@@ -1510,14 +1574,14 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
       </footer>
     </div>
   </div>
 
   <!-- Accessible Zero-Inline In-App Modal System (Confirm / PIN / 12m Cooldown / Mandatory Backup) -->
   <div id="app-modal-backdrop" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
-    <div class="modal-card">
+    <div class="modal-card" tabindex="-1">
       <div class="modal-card__head">
         <h3 id="app-modal-title" class="panel__title"></h3>
         <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="Close" data-i18n-aria-label="btnClose">×</button>

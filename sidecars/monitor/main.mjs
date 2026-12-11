@@ -1,5 +1,5 @@
 /**
- * Lightweight Antigravity Desktop Sidecar (`配额简栏`, v0.5.0) for agy-family-control on Windows.
+ * Lightweight Antigravity Desktop Sidecar (`配额简栏`, v0.7.0) for agy-family-control.
  *
  * HONEST ARCHITECTURE DISCLOSURE (`U02`):
  *   - This auxiliary pane monitor itself reads ONLY local pre-computed `${PLUGIN_DATA}`
@@ -8,13 +8,12 @@
  *     or credential access.
  *   - Runs a lightweight local-only account switch watcher (`fs.watch` on `%APPDATA%\Antigravity\app_storage.json`
  *     + 3s loopback LS `GetUserStatus` check) that spawns `sync-detached.mjs --mode identity-probe` ONLY when
- *     local identity changes (0 cloud traffic in personal bypass).
+ *     local identity changes (0 cloud traffic in personal bypass), using a standalone `node` binary resolver.
  *   - It optionally hosts `composer-hud-bridge.mjs`, an optional UI enhancement layer that
- *     passively connects to an already-open local loopback `DevToolsActivePort` (`127.0.0.1`)
- *     solely for inline Composer HUD overlays (zero `.lnk` shortcut tampering, zero V8
- *     debuggers, zero credential access). Live `hudAttached` & `activeTargets` status is
- *     exposed honestly via `/api/quota-status` and `${PLUGIN_DATA}/sidecar-heartbeat.json`.
- *   - All core guardrails, MCP App controls, and Windows notifications work natively even
+ *     passively connects ONLY to verified Antigravity workbench targets on an already-open local loopback
+ *     `DevToolsActivePort` (`127.0.0.1`) solely for inline Composer HUD overlays (zero `.lnk` shortcut
+ *     tampering, zero V8 debuggers, zero credential access, masked emails, closure-token authenticated).
+ *   - All core guardrails, MCP App controls, and native OS notifications work natively even
  *     when no DevTools port is present.
  */
 
@@ -37,13 +36,39 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { startComposerHudBridge } from './composer-hud-bridge.mjs';
+import { resolveSafeNodeExecutable, startComposerHudBridge } from './composer-hud-bridge.mjs';
 import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.5.1';
+export const SIDECAR_VERSION = '0.7.0';
 export const DEFAULT_LOCALE = 'zh-CN';
+const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
+const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
+const SHARED_SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms) {
+  if (ms > 0) {
+    Atomics.wait(SHARED_SLEEP_BUF, 0, 0, ms);
+  }
+}
+
+function withWin32FsRetrySync(op) {
+  let lastErr;
+  for (let attempt = 0; attempt <= WIN32_FS_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      return op();
+    } catch (err) {
+      lastErr = err;
+      const code = err && typeof err === 'object' ? err.code : '';
+      if (!TRANSIENT_FS_CODES.has(code) || attempt === WIN32_FS_RETRY_DELAYS_MS.length) {
+        throw err;
+      }
+      sleepSyncMs(WIN32_FS_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+  throw lastErr;
+}
 
 const CONFIG_SETTING_KEYS = [
   'composerHudEnabled',
@@ -101,20 +126,75 @@ export function parseSidecarArgs(argv = process.argv.slice(2)) {
 }
 
 /**
- * Resolves `${PLUGIN_DATA}` directory path safely on Windows without hardcoding usernames.
+ * Resolves the canonical surface-agnostic state directory (`%LOCALAPPDATA%\agy-family-control\state`
+ * on Windows, `~/Library/Application Support/agy-family-control/state` on macOS,
+ * `$XDG_STATE_HOME/agy-family-control` or `~/.local/state/agy-family-control` on Linux).
  */
-export function resolvePluginDataDir({ dataDir = '', env = process.env } = {}) {
+export function resolveCanonicalStateDir(env = process.env, platform = process.platform) {
+  const userHome =
+    (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
+    (typeof env.HOME === 'string' && env.HOME.trim()) ||
+    homedir();
+  if (platform === 'win32') {
+    const localAppData =
+      (typeof env.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim()) ||
+      join(userHome, 'AppData', 'Local');
+    return join(localAppData, 'agy-family-control', 'state');
+  }
+  if (platform === 'darwin') {
+    return join(userHome, 'Library', 'Application Support', 'agy-family-control', 'state');
+  }
+  const xdgState =
+    (typeof env.XDG_STATE_HOME === 'string' && env.XDG_STATE_HOME.trim()) ||
+    join(userHome, '.local', 'state');
+  return join(xdgState, 'agy-family-control');
+}
+
+const SURFACE_SCOPED_PLUGIN_DATA_RE =
+  /(?:^|[\\/])\.gemini[\\/]antigravity(?:-(?:cli|ide|acp))?[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+
+/**
+ * Resolves `${PLUGIN_DATA}` directory path safely without hardcoding usernames, matching
+ * `packages/hooks` and `packages/mcp-app` (`P1-L3`):
+ * - Honors explicit `--data-dir`, `AGY_FC_DATA_DIR_OVERRIDE`, `AGY_FC_STATE_DIR`, or custom
+ *   (non-surface-scoped) `PLUGIN_DATA` / `AGY_FC_PLUGIN_DATA` sandboxes;
+ * - Redirects surface-scoped Antigravity Desktop/CLI/IDE/ACP `plugin_data` paths to the unified
+ *   canonical state directory (falling back to populated legacy `~/.gemini/antigravity/plugin_data`
+ *   only when canonical has neither `config.json` nor `quota-state.json`).
+ */
+export function resolvePluginDataDir({ dataDir = '', env = process.env, platform = process.platform } = {}) {
   if (typeof dataDir === 'string' && dataDir.trim()) {
     return dataDir.trim();
   }
-  if (typeof env.PLUGIN_DATA === 'string' && env.PLUGIN_DATA.trim()) {
-    return env.PLUGIN_DATA.trim();
+  const override =
+    (typeof env.AGY_FC_DATA_DIR_OVERRIDE === 'string' && env.AGY_FC_DATA_DIR_OVERRIDE.trim()) ||
+    (typeof env.AGY_FC_STATE_DIR === 'string' && env.AGY_FC_STATE_DIR.trim()) ||
+    '';
+  if (override) {
+    return resolve(override);
   }
-  if (typeof env.AGY_FC_PLUGIN_DATA === 'string' && env.AGY_FC_PLUGIN_DATA.trim()) {
-    return env.AGY_FC_PLUGIN_DATA.trim();
+  for (const candidate of [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA]) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      const trimmed = candidate.trim();
+      if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
+        return trimmed;
+      }
+      break;
+    }
   }
-  const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
-  return join(userHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
+  const canonicalDir = resolveCanonicalStateDir(env, platform);
+  if (existsSync(join(canonicalDir, 'config.json')) || existsSync(join(canonicalDir, 'quota-state.json'))) {
+    return canonicalDir;
+  }
+  const userHome =
+    (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
+    (typeof env.HOME === 'string' && env.HOME.trim()) ||
+    homedir();
+  const legacyDir = join(userHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
+  if (existsSync(join(legacyDir, 'config.json')) || existsSync(join(legacyDir, 'quota-state.json'))) {
+    return legacyDir;
+  }
+  return canonicalDir;
 }
 
 /**
@@ -171,15 +251,18 @@ function atomicWriteJsonFile(filePath, payload) {
   let tempPath = '';
   try {
     const dir = dirname(filePath);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    if (!existsSync(dir)) {
+      withWin32FsRetrySync(() => mkdirSync(dir, { recursive: true }));
+    }
     tempPath = `${filePath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
-    writeFileSync(tempPath, JSON.stringify(payload, null, 2), 'utf8');
-    renameSync(tempPath, filePath);
+    const serialized = JSON.stringify(payload, null, 2);
+    withWin32FsRetrySync(() => writeFileSync(tempPath, serialized, { encoding: 'utf8', mode: 0o600 }));
+    withWin32FsRetrySync(() => renameSync(tempPath, filePath));
     return true;
   } catch {
     if (tempPath && existsSync(tempPath)) {
       try {
-        unlinkSync(tempPath);
+        withWin32FsRetrySync(() => unlinkSync(tempPath));
       } catch {
         // Ignore best-effort cleanup
       }
@@ -244,22 +327,35 @@ function readHudSettings(statePath, parsedState = null) {
   };
 }
 
-function atomicPatchJsonField(filePath, key, value) {
-  if (!existsSync(filePath)) return false;
+function atomicPatchJsonFields(filePath, fieldPatch) {
+  if (!existsSync(filePath) || !fieldPatch || typeof fieldPatch !== 'object') return false;
+  const entries = Object.entries(fieldPatch);
+  if (entries.length === 0) return true;
   try {
     const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
-    if (parsed[key] === value) return true;
-    parsed[key] = value;
+    let changed = false;
+    for (const [key, value] of entries) {
+      if (parsed[key] !== value) {
+        parsed[key] = value;
+        changed = true;
+      }
+    }
+    if (!changed) return true;
     return atomicWriteJsonFile(filePath, parsed);
   } catch {
     return false;
   }
 }
 
+function atomicPatchJsonField(filePath, key, value) {
+  return atomicPatchJsonFields(filePath, { [key]: value });
+}
+
 /**
  * Atomically patches `config.json` (initializing a complete valid v2 schema when absent — `B-20`)
- * and mirrors only strictly allowed snapshot flags to `quota-state.json`.
+ * and mirrors all allowed snapshot flags to `quota-state.json` in a SINGLE atomic RMW write
+ * (eliminating the 5x RMW race window under concurrent sync refreshes).
  */
 export function persistSettingsPatch(statePath, patch) {
   if (!patch || typeof patch !== 'object') return;
@@ -288,10 +384,14 @@ export function persistSettingsPatch(statePath, patch) {
     }
   }
 
+  const snapshotPatch = {};
   for (const key of SNAPSHOT_SETTING_KEYS) {
     if (typeof patch[key] === 'boolean') {
-      atomicPatchJsonField(statePath, key, patch[key]);
+      snapshotPatch[key] = patch[key];
     }
+  }
+  if (Object.keys(snapshotPatch).length > 0) {
+    atomicPatchJsonFields(statePath, snapshotPatch);
   }
 }
 
@@ -1305,7 +1405,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.5.1' : '配额简栏 · v0.5.1'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.0' : '配额简栏 · v0.7.0'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1418,7 +1518,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.5.1',
+          subTag: '配额简栏 · v0.7.0',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1510,7 +1610,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.5.1',
+          subTag: 'Quota Mini · v0.7.0',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -2156,23 +2256,65 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
       render(null);
       void refresh();
-      setInterval(refresh, 5000);
+      // Event-driven refresh only (no background polling): refresh when pane regains visibility
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) void refresh();
+      });
     })();
   </script>
 </body>
 </html>`;
 }
 
-function verifySidecarToken(req, url, expectedToken) {
+function verifySidecarToken(req, expectedToken) {
   if (!expectedToken) return true;
   const rawHeader = req.headers['x-sidecar-token'];
-  const provided = String(
-    (Array.isArray(rawHeader) ? rawHeader[0] : rawHeader) || url.searchParams.get('token') || ''
-  );
+  const provided = String(Array.isArray(rawHeader) ? rawHeader[0] : rawHeader || '');
+  if (!provided) return false;
   const providedBuf = Buffer.from(provided, 'utf8');
   const expectedBuf = Buffer.from(expectedToken, 'utf8');
   if (providedBuf.length !== expectedBuf.length) return false;
   return timingSafeEqual(providedBuf, expectedBuf);
+}
+
+function isLoopbackOriginUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Enforces strict loopback `Origin` / `Sec-Fetch-Site` CSRF defense on all fallback HTTP `POST` routes.
+ */
+export function verifyLoopbackPostOrigin(req) {
+  const headers = req?.headers || {};
+  const rawSecFetchSite = headers['sec-fetch-site'];
+  const secFetchSite = String(Array.isArray(rawSecFetchSite) ? rawSecFetchSite[0] : rawSecFetchSite || '').trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+
+  const rawOrigin = headers.origin;
+  const origin = String(Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin || '').trim();
+  if (origin) {
+    if (origin.toLowerCase() === 'null' || !isLoopbackOriginUrl(origin)) {
+      return false;
+    }
+  }
+
+  const rawReferer = headers.referer;
+  const referer = String(Array.isArray(rawReferer) ? rawReferer[0] : rawReferer || '').trim();
+  if (!origin && referer && !isLoopbackOriginUrl(referer)) {
+    return false;
+  }
+
+  return true;
 }
 
 function hashIdentityLocal(rawEmail) {
@@ -2306,7 +2448,8 @@ export function startLightweightIdentityWatcher({
     if (stopped || probeInFlight || !existsSync(syncDetachedPath)) return;
     probeInFlight = true;
     try {
-      const child = spawn(process.execPath, [syncDetachedPath, '--mode', 'identity-probe'], {
+      const safeNodeExe = resolveSafeNodeExecutable({ envOverride: env });
+      const child = spawn(safeNodeExe, [syncDetachedPath, '--mode', 'identity-probe'], {
         shell: false,
         windowsHide: true,
         stdio: 'ignore',
@@ -2372,17 +2515,9 @@ export function startLightweightIdentityWatcher({
     }
   }
 
-  pollTimer = setInterval(() => {
-    if (stopped) return;
-    void probeLocalLsIdentityFingerprint(env, fetchImpl).then((lsFp) => {
-      if (lsFp) {
-        observeFingerprint(lsFp);
-      } else {
-        checkStorageNow();
-      }
-    });
-  }, Math.max(500, Number(pollIntervalMs) || 3000));
-  pollTimer.unref?.();
+  // Pure event-driven (`fsWatch` on `app_storage.json` + one initial check):
+  // NEVER run continuous background polling loops.
+  checkStorageNow();
 
   return {
     stop() {
@@ -2493,9 +2628,9 @@ export async function startMonitorSidecar({
 
   function startHeartbeatLoop() {
     heartbeatCleaned = false;
+    // Event-driven liveness: write PID + timestamp once on startup (and on HUD attach/detach);
+    // consumers verify live PID via `process.kill(pid, 0)` without needing any polling timer.
     writeSidecarHeartbeat();
-    heartbeatTimer = setInterval(writeSidecarHeartbeat, 30_000);
-    heartbeatTimer.unref?.();
     process.once('exit', cleanupSidecarHeartbeat);
     process.once('SIGINT', () => {
       cleanupSidecarHeartbeat();
@@ -2726,7 +2861,7 @@ export async function startMonitorSidecar({
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/quota-status') {
-      if (!verifySidecarToken(req, url, cleanToken)) {
+      if (!verifySidecarToken(req, cleanToken)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
@@ -2738,7 +2873,12 @@ export async function startMonitorSidecar({
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/lang') {
-      if (!verifySidecarToken(req, url, cleanToken)) {
+      if (!verifyLoopbackPostOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'origin_forbidden' }));
+        return;
+      }
+      if (!verifySidecarToken(req, cleanToken)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
@@ -2759,7 +2899,12 @@ export async function startMonitorSidecar({
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/settings') {
-      if (!verifySidecarToken(req, url, cleanToken)) {
+      if (!verifyLoopbackPostOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'origin_forbidden' }));
+        return;
+      }
+      if (!verifySidecarToken(req, cleanToken)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
@@ -2778,7 +2923,12 @@ export async function startMonitorSidecar({
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/refresh') {
-      if (!verifySidecarToken(req, url, cleanToken)) {
+      if (!verifyLoopbackPostOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'origin_forbidden' }));
+        return;
+      }
+      if (!verifySidecarToken(req, cleanToken)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
@@ -2797,7 +2947,12 @@ export async function startMonitorSidecar({
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/dnd') {
-      if (!verifySidecarToken(req, url, cleanToken)) {
+      if (!verifyLoopbackPostOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'origin_forbidden' }));
+        return;
+      }
+      if (!verifySidecarToken(req, cleanToken)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
@@ -2816,7 +2971,12 @@ export async function startMonitorSidecar({
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/reminders') {
-      if (!verifySidecarToken(req, url, cleanToken)) {
+      if (!verifyLoopbackPostOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'origin_forbidden' }));
+        return;
+      }
+      if (!verifySidecarToken(req, cleanToken)) {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;

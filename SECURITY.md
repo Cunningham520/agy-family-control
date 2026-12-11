@@ -2,13 +2,14 @@
 
 ## 1. Supported Versions & Platform Scope
 
-`agy-family-control` is a **Windows-native** Antigravity plugin targeting **Windows 10 (21H2+) and Windows 11 (x64)** running **Node.js 22.5+** and **Antigravity 2.38+**, paired with an optional self-hosted Cloudflare Workers + SQLite Durable Objects + D1 backend.
+`agy-family-control` is a **cross-platform** Antigravity plugin targeting **Windows 10 (21H2+) / Windows 11**, **macOS**, and **Linux** running **Node.js 22.5+** and **Antigravity 2.38+**, paired with an optional self-hosted **Cloudflare Workers + SQLite Durable Objects + D1** hub or **Docker / Node 22 SQLite** self-hosted server (`packages/server-node`).
 
 | Version | Supported | Security Updates |
 | :--- | :---: | :--- |
-| `0.4.x` | Yes | Active |
-| `0.3.x` | No | Upgrade to `0.4.x` (includes `B-01`–`B-04` security hardening) |
-| `< 0.3.0` | No | Unsupported |
+| `0.7.x` | Yes | Active (CDP hardening, auth-gated key envelope, WS CSWSH defense, Epoch forward secrecy, Zero-PII forensics) |
+| `0.5.x` | No | Upgrade to `0.7.x` |
+| `0.4.x` | No | Upgrade to `0.7.x` |
+| `< 0.4.0` | No | Unsupported |
 
 ---
 
@@ -19,7 +20,7 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
 1. Use **GitHub Private Vulnerability Reporting (Security Advisories)** in this repository (`Security` tab -> `Report a vulnerability`) to open an encrypted private advisory directly with the maintainers.
 2. **Never attach real secrets or personal artifacts** in any report:
    - Redact or replace real domain names with `agy.example.com` / `agy-api.example.com` and emails with `user@example.com`.
-   - Never upload real `transcript.jsonl` logs, `conversations/*.db` files, Windows Credential Manager / DPAPI blobs, `Family Passkey` or `Owner Admin Key` strings, `DASHBOARD_ADMIN_TOKEN`, Telegram Bot tokens, enrollment codes, or OAuth tokens.
+   - Never upload real `transcript.jsonl` logs, `conversations/*.db` files, OS keychain/DPAPI blobs, `Family Passkey` or `Owner Admin Key` strings, `DASHBOARD_ADMIN_TOKEN`, webhook tokens, enrollment codes, or OAuth tokens.
 3. Expected response timeline:
    - **Acknowledgement**: within 72 hours of submission.
    - **Triage & reproduction assessment**: within 7 calendar days.
@@ -29,45 +30,57 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
 
 ## 3. Threat Model & Trust Boundaries
 
-### 3.1 User-Space Cooperative Guardrail & Honest Passive-CDP Disclosure
-- **100% Native Zero-CDP Core Plugin**: The core plugin (`MCP App`, `Monitor Sidecar`, `6 Lifecycle Hooks`, and `local LS Connect RPC`) runs strictly under the interactive logged-in Windows user account (`LeastPrivilege`). It installs zero `NT AUTHORITY\SYSTEM` background services, zero Windows Filtering Platform (WFP) network filter drivers, zero `.lnk` shortcut patches, zero V8 debuggers, zero TLS interception certificates, and never reads or handles Google OAuth tokens or browser cookies.
-- **Optional Passive Loopback CDP Enhancement (`sidecars/monitor/composer-hud-bridge.mjs`)**: The inline Composer HUD overlay is strictly an optional UI enhancement layer. When enabled and an already-open local loopback `DevToolsActivePort` is detected, it passively attaches solely to inject the local HUD overlay widget—never modifying `.lnk` shortcuts, never attaching V8 debuggers, and never accessing credentials or cookies. Live `isAttached` status is exposed in the Sidecar and Health Doctor, with an explicit disable toggle. Every core capability (quota monitoring, guardrails, voting, chat, ledger, switch preflight, webhooks, privacy audit) works 100% natively without it.
-- **Voluntary Budget Enforcement + Server Reconciliation**: Local hooks follow Antigravity's Fail-Open (`exit 0`) architecture to prevent IDE lockups, while enforcing `ZERO_CREDIT_BURN_HARD_LOCK` and `RESTRICTED_ZERO_QUOTA_ACCOUNT` across all `invocationNum >= 0` (`B-14c`). Intentional bypass by an unenrolled device on a shared family pool is detected non-intrusively via server-side reconciliation (`Shadow Drain Detection` with a 10-minute / 2-round delayed-upload grace period).
+### 3.1 User-Space Cooperative Guardrail & Hardened Passive-CDP Disclosure
+- **100% Native Zero-CDP Core Plugin**: The core plugin (`MCP App`, `Monitor Sidecar`, `6 Lifecycle Hooks`, `Unified CLI`, and `local LS Connect RPC`) runs strictly under the interactive logged-in user account (`LeastPrivilege`). It installs zero privileged OS services, zero network filter drivers, zero `.lnk` shortcut patches, zero V8 debuggers, zero TLS interception certificates, and never reads or handles Google OAuth tokens or browser cookies.
+- **Hardened Optional Passive Loopback CDP Enhancement (`sidecars/monitor/composer-hud-bridge.mjs`)**:
+  - Strictly optional UI enhancement layer that attaches **ONLY** to verified Antigravity workbench targets (`vscode-file://vscode-app/...` workbench HTML or `antigravity://workbench|app|jetski`) over a verified loopback debugger WebSocket (`127.0.0.1` / `[::1]`). `http(s)://localhost:*`, `http(s)://127.0.0.1:*`, `vscode-webview://`, external web origins, and title-substring wildcards are **strictly rejected**.
+  - All `accountProfiles[].email` fields are masked with prefix-3 redaction (`abc***@domain`) **before** entering CDP payloads — raw plaintext emails never enter the renderer DOM.
+  - Renderer-to-bridge callbacks do **not** expose a global `window.__agyFcSend` function; each session binds a random unguessable CDP binding name that is captured into a private closure and immediately deleted from `window`, paired with a 128-bit per-session closure token verified via `timingSafeEqual` and closed per-action schema validation.
+  - Sidecar fallback HTTP mode strictly requires the `X-Sidecar-Token` header (never `?token=` query parameters) and enforces loopback `Origin` / `Sec-Fetch-Site` CSRF validation on all `POST` endpoints.
 
-### 3.2 v0.4.0 Cryptographic, Authentication & Authorization Hardening (`B-01`–`B-04`)
-- **Client-Side Dual-Key Zero-Knowledge Hierarchy**:
-  - The 256-bit `Family Passkey` never leaves the member's machine. On Windows, derived secrets and device `Ed25519` private keys are sealed via **CurrentUser DPAPI** (`CryptProtectData` with `CRYPTPROTECT_UI_FORBIDDEN` and application entropy `"agy-fc-dpapi-v1:" + familyId`) inside Win32 Credential Manager (`agy-family-control:vault:<familyId>`). Secrets are transferred to the DPAPI helper strictly over `stdin` (never via environment variables / PEB), and decrypted `CryptoKey` handles are cached non-extractably in process memory.
-  - `PBKDF2-HMAC-SHA256` (600,000 iterations) + `HKDF-SHA256` derive independent keys for identity blinding (`K_blind`), payload encryption (`K_e2ee` using `AES-256-GCM` with fresh 96-bit random IVs and strict AAD binding), and device session pseudonymization (`K_sess`).
-  - Only the family owner holds the asymmetric **ECDH P-256 Admin Key (`s1.*` Sealed-Box)** used to locally decrypt multi-device per-account model usage summaries (`owner_sealed_model_usage_v2`).
-- **Per-Member ECDH Room Keys & Filtered WebSockets (`B-02`, `B-03`)**:
-  - Private E2EE chat rooms generate random per-room AES-256-GCM keys wrapped individually per member via ECDH (`chat_room_key_wraps`).
-  - Adding/removing room members is strictly restricted to family admins or the room creator (regular members may only remove themselves). Removing a member rotates `key_version`.
-  - `FamilyHubDO` WebSockets tag every connection with `acct:<blindId>` and `policy:<authorized|restricted>` and enforce RFC 6455 subprotocol negotiation (`agy-fc-ws-v1` / `agy-fc-dash-v2`). Room messages broadcast strictly to room members; voting and slot-queue frames broadcast strictly to authorized/admin connections.
-- **Device↔Seat Principal Binding & Replay Defense (`B-01`, `B-04`)**:
-  - Enrolled devices authenticate via asymmetric `Ed25519` signatures over a 7-line canonical string binding HTTP method, path, `X-Agy-Device-Id`, `X-Agy-Timestamp` (`±60s` window with automatic `401 clock_skew` calibration), `X-Agy-Nonce` (`120s` TTL deduplication in `FamilyHubDO` enforced on all Agent POST write routes), and `SHA-256` body digest.
-  - `device_bound_accounts` enforces server-side binding between each enrolled `deviceId` and its authorized `accountBlindId` (`403 device_account_mismatch` on cross-seat impersonation). Active leases verify original `deviceId` ownership (`403 lease_ownership_conflict`), `resetAtMs` is bounded to `<= now + 8d`, and chat `sentAtMs` drift is bounded to `±60s`.
-- **Dashboard Authentication, PIN Lockout & Edge Rate Limiting (`B-04`, `B-46`)**:
-  - Supports two deployment modes: **(A) Lightweight** (Dual-Key E2EE + high-entropy `DASHBOARD_ADMIN_TOKEN`) and **(B) Enterprise Dual-Layer Zero Trust** (`REQUIRE_CLOUDFLARE_ACCESS_EDGE=true`, enforcing mandatory Cloudflare Access Edge OIDC/OTP + in-Worker RS256 `Cf-Access-Jwt-Assertion` validation).
-  - Six-digit Member PIN verification uses **`PBKDF2-HMAC-SHA256` (100,000 iterations)** with per-`(familyId, accountBlindId)` brute-force lockout (`pin_lockouts`: 5 consecutive failures trigger a 15-minute `429 pin_locked` cooldown).
-  - Three Cloudflare Rate Limiters (`AGENT_RATE_LIMITER` keyed per `dev:<id>`, `ENROLL_RATE_LIMITER`, and `RL_DASHBOARD`) protect both subdomains alongside physical `Host` header isolation, same-origin CSRF checks, `workers_dev: false`, `preview_urls: false`, `default-src 'none'` CSP, and `timingSafeEqual` comparisons.
-- **SSRF-Guarded Zero-PII External Webhooks**:
-  - External notifications are strictly limited to **Generic Webhook (`generic`)** and **Telegram Bot (`telegram`)**.
-  - Destination URLs must use `https://` and pass strict SSRF filtering rejecting loopback, RFC 1918 private networks, link-local, carrier-grade NAT, cloud metadata endpoints, and IPv6 private/literal addresses, with per-event cooldown deduplication and zero-PII payloads.
-- **LLM Data Isolation & Complete Self-Erase (`B-19`, `B-28`)**:
-  - Model-visible MCP tools strip local account aliases/emails completely so remote LLMs never see local account profiles.
-  - `DELETE /api/v1/agent/self-erase` atomically purges device contributions across all `0001`–`0003` D1 tables and `FamilyHubDO` state; local vault keys are preserved if remote erasure fails unless explicitly forced (`forceLocalOnly`).
+### 3.2 6-Layer Anti-Tamper Integrity & Honest Local Seal Scope
+`agy-family-control` combines client-side defense-in-depth with server-side statistical forensics (`0004` + `0006`):
+
+- **L1 — Build Integrity Manifest (`integrity-manifest.json`)**: `pnpm build` computes per-file SHA-256 hashes and a canonical `clientBuildHash` across all 13 runtime files (minified, zero `.map` sourcemaps).
+- **L2 — Local State HMAC Seals (`K_seal`) — Honest Scope Disclosure**: `quota-state.json` (including `mode`, `activeAccountBlindId`, `buckets`, `aiCredits.unexpectedPromptCreditDrop`, `zeroCreditBurnEnabled`, `zeroCreditBurnLocked`, and `myBucketBudgets`), `active-identity.json`, and `config.json` are HMAC-SHA256 sealed and verified in `<0.3ms` on hook invocation. **Honest threat-model boundary**: because hooks run under the same OS user account as the developer, a local OS-user-level attacker with full shell access could read local seal material or bypass local hooks; therefore, local L2 seals defend against accidental corruption and casual edits, while intentional client tampering or hook bypass is caught **server-side** by Layers L4–L6 and Zero-PII forensics.
+- **L3 — Roster Precedence & Fair Restricted-Admin Enforcement**: Enrolled `knownFamilyAccountBlindIds` strictly override `personalAccountBlindIds`. Restricted accounts (including a `restricted` admin) cannot downgrade synchronously via unauthenticated `app_storage.json` edits and require verified sealed LS identity probes; any violation records an immutable `policy_violation_alerts` entry visible to all members.
+- **L4 — Server Challenge-Response (`attestReplyNonce`), `hooksConfigHash` & Monotonic `hookSeq`**: `FamilyHubDO` verifies every `attestReplyNonce` against the issued challenge, validates `hooksConfigHash` against `expected_hooks_hashes_json`, enforces `expected_client_hashes_json` without allowing omitted `clientIntegrity` bypasses, and enforces admin-configured `minClientVersion` via HTTP `426 Upgrade Required` with per-device recovery tracking (`device_version_recovery`).
+- **L5 — Server-Side Zero-PII Statistical Forensics (`0006_v7_hardening_forensics.sql`)**: Even against a modified client, the server enforces monotonic `MAX()` bucket high-water marks (`usage_bucket_high_water`, raising `bucket.rollback`), anonymous `K_blind`-salted per-session watermarks (`session_watermarks` -> `session.wipe`), `payload.anomaly` heuristics, `lock.bypassed` post-lock consumption checks, 14-day multi-drop intersection scoring (`forensics_drop_snapshots`), and 30-day solo-active-window `$/1%` peer calibration (`forensics_solo_samples`) to detect proportional under-reporting — all with **0 PII**.
+- **L6 — Trusted Client Build Hash Whitelist**: Admins manage `expected_client_hashes_json` in the Web Console to distinguish outdated official builds from modified clients.
+
+### 3.3 v0.7.0 Cryptographic, Authentication & Transport Hardening
+- **Client-Side Dual-Key Zero-Knowledge Hierarchy & Cross-OS Vault**:
+  - The 256-bit `Family Passkey` never leaves the member's machine. Secrets and device `Ed25519` private keys are sealed using OS-native vaults: **Windows CurrentUser DPAPI** (`stdin`-only transfer + CredMan `agy-family-control:vault:<familyId>`), **macOS Keychain** (`security`), or **Linux Secret Service (`secret-tool`) / `0600` encrypted keyfile fallback**. Decrypted `CryptoKey` handles are cached non-extractably in process memory (eliminating per-message DPAPI subprocess freezes).
+  - `PBKDF2-HMAC-SHA256` (600,000 iterations) + `HKDF-SHA256` derive domain-separated `K_blind`, `K_e2ee` (`AES-256-GCM` with 96-bit random IVs and strict AAD), and `K_sess`.
+  - Only the family owner holds the asymmetric **ECDH P-256 Admin Key (`s1.*` Sealed-Box)** for decrypting multi-device per-account model usage (`owner_sealed_model_usage_v2`).
+- **Auth-Gated Key Envelope (`wrappedDataKeyBlob`) & Forward-Secret Epoch Rotation (`0005` + `0006`)**:
+  - `wrappedDataKeyBlob` is **never** returned on unauthenticated endpoints (`/api/v1/dashboard/family-info` or `/api/v1/agent/enrollment-key`), eliminating offline `FamilyPasskey` cracking oracles. It is delivered strictly post-authentication (`GET /api/v1/dashboard/summary`, `/api/v1/dashboard/family-keys`, and `POST /api/v1/agent/enroll`).
+  - **Epoch Forward Secrecy (`family_key_epochs`, `POST /api/v1/dashboard/keys/rotate-epoch`)**: On member revocation, admins can mint a fresh cryptographic epoch key (wrapping the previous epoch key for retained history while preventing revoked members from decrypting any future ciphertexts).
+- **Per-Member ECDH Chat Rooms & Rekey Recovery**:
+  - Private chat rooms wrap random AES-256-GCM keys per member (`chat_room_key_wraps`) and expose `POST /api/v1/dashboard/chat/rooms/:roomId/rekey` (`op: "rekey"`) so membership removals or device replacements cleanly distribute the next `key_version` without stranding rooms.
+- **Transport Security, CSWSH Defense & Session Revocation**:
+  - Worker `fetch()` enforces HTTPS (redirecting/rejecting cleartext HTTP on non-loopback hosts) and emits `Strict-Transport-Security` on both Dashboard and Agent API responses.
+  - WebSocket upgrade on `/api/v1/dashboard/ws` enforces **exact `Origin` validation** (defending against Cross-Site WebSocket Hijacking under Cloudflare Access Edge).
+  - `FamilyHubDO` tags sockets with `acct:<blindId>`, `policy:`, and expiry, revokes hibernating **Agent WebSockets** immediately upon restrict/pause/expire, and excludes `dashboard:` WebSockets from `pluginInstalled` liveness status.
+  - `families` enforces a database-level singleton guard (`idx_families_singleton`); Member PIN lockout counters increment atomically in SQL (`pin_lockouts`) to prevent TOCTOU races; `POST /api/v1/dashboard/member-pin` logs to `admin_audit_events` and revokes active sessions.
+- **Strict CSP, Zero-`innerHTML` & CSV DDE Neutralization**:
+  - The Web Console maintains **0 `innerHTML` / `eval`** calls under `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'`. CSV exports neutralize leading `=`, `+`, `-`, `@`, `\t`, and `\r` formula-injection prefixes.
+  - The MCP App single-file bundle embeds a defense-in-depth `<meta http-equiv="Content-Security-Policy">` header alongside empty host CSP domains.
+- **SSRF-Guarded Zero-PII Webhooks (6 Channels)**:
+  - Supports `generic`, `telegram`, `feishu`, `dingtalk`, `wecom`, and `discord` with HTTPS-only URLs, strict IPv4/IPv6 SSRF blocking (including NAT64 `64:ff9b::`, 6to4 `2002::`, loopback, RFC1918, metadata, and self-host targets), masked webhook URLs/tokens in list APIs, explicit `AbortSignal.timeout`, JSON response error-code verification, and an 8 KiB response read cap.
+- **LLM Data Isolation & Complete Self-Erase (`0001`–`0006`)**:
+  - Model-visible MCP tools strip local account aliases/emails completely so remote LLMs never receive local account profiles.
+  - `DELETE /api/v1/agent/self-erase` atomically purges device/member contributions across all `0001`–`0006` D1 tables and `FamilyHubDO` live state; local vault keys are preserved if remote erasure fails unless explicitly forced (`forceLocalOnly`).
 
 ---
 
 ## 4. Supply Chain Integrity & SLSA Build Provenance
 
-To protect users against tampered release archives without intrusive system drivers:
-
-1. **Automated Reproducible CI Releases**: Official Windows release archives (`agy-family-control-win-x64.zip`) are built exclusively inside public GitHub Actions runners from tagged commits—never uploaded from a maintainer's workstation.
-2. **Strict SHA-256 Checksums & SLSA Attestations**: Every release publishes `SHA256SUMS.txt` alongside cryptographic **GitHub Artifact Attestations** (`actions/attest-build-provenance`, SLSA Build Level 2+). `scripts/install-from-release.ps1` verifies the SHA-256 digest before extracting and protects against Zip Slip path traversal.
-3. **Manual Verification**: Before installing a downloaded archive, verify both its SLSA provenance and SHA-256 hash:
+1. **Automated Reproducible CI Releases**: Official release bundles (`agy-family-control-win-x64.zip`), standalone installers (`install-from-release.ps1`, `install.sh`), and `SHA256SUMS.txt` are built and signed inside public GitHub Actions runners from tagged commits after passing both Windows (`windows-latest`) and cross-OS (`ubuntu-latest`, `macos-latest`) verification matrices plus `pnpm version:check` and `pnpm check:oss`.
+2. **Strict SHA-256 Checksums & SLSA Attestations**: Every release publishes `SHA256SUMS.txt` covering the zip archive AND standalone installer scripts alongside cryptographic **GitHub Artifact Attestations** (`actions/attest-build-provenance`, SLSA Build Level 2+). Both `install-from-release.ps1` and `install.sh` verify SHA-256 digests strictly before extracting and defend against path traversal.
+3. **Manual Verification**: Before installing a downloaded archive or installer script, verify both its SLSA provenance and SHA-256 hash:
 
    ```powershell
    gh attestation verify agy-family-control-win-x64.zip --owner Cunningham520
-   Get-FileHash -Algorithm SHA256 .\agy-family-control-win-x64.zip
+   Get-FileHash -Algorithm SHA256 .\agy-family-control-win-x64.zip, .\install-from-release.ps1
    ```

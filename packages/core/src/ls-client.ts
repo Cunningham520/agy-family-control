@@ -1,8 +1,14 @@
 import { spawn } from "node:child_process";
-import { createHash, type webcrypto } from "node:crypto";
+import type { webcrypto } from "node:crypto";
 import fs from "node:fs";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import {
+  readAppStorageAccountInfoFastSync,
+  resolveAntigravityAppStoragePathFast,
+  type AppStorageAccountInfo,
+} from "./app-storage-fast.ts";
 import {
   computeAccountBlindId,
   sha256Hex,
@@ -17,6 +23,8 @@ import type {
   LocalQuotaBucketState,
 } from "./schemas.ts";
 import { readConversationSummariesIndex } from "./sqlite-calibrator.ts";
+
+export type { AppStorageAccountInfo };
 
 export interface LocalLsConnection {
   readonly baseUrl: string;
@@ -61,18 +69,152 @@ function normalizeLsBaseUrl(rawAddr: string): string {
   return `http://${trimmed}`;
 }
 
+function isLoopbackHttpsTarget(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loopback-scoped HTTPS transport for Antigravity Language Server self-signed TLS certs (`P2-3`).
+ * `rejectUnauthorized: false` is STRICTLY scoped to `127.0.0.1` / `::1` and NEVER touches any remote host.
+ */
+async function fetchLoopbackSelfSignedHttps(
+  url: string,
+  init: {
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+): Promise<Response> {
+  if (!isLoopbackHttpsTarget(url)) {
+    throw new Error(`Refusing self-signed TLS on non-loopback URL: ${url}`);
+  }
+  const parsed = new URL(url);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  const port = parsed.port ? Number(parsed.port) : 443;
+
+  return new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const finishErr = (err: Error) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+
+    const reqHeaders: Record<string, string> = { ...(init.headers ?? {}) };
+    if (init.body !== undefined) {
+      reqHeaders["Content-Length"] = String(Buffer.byteLength(init.body, "utf8"));
+    }
+
+    const req = https.request(
+      {
+        host,
+        port,
+        path: `${parsed.pathname}${parsed.search}`,
+        method: init.method,
+        headers: reqHeaders,
+        rejectUnauthorized: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.once("end", () => {
+          cleanup();
+          if (!settled) {
+            settled = true;
+            const respHeaders = new Headers();
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (Array.isArray(v)) {
+                respHeaders.set(k, v.join(", "));
+              } else if (typeof v === "string") {
+                respHeaders.set(k, v);
+              }
+            }
+            const status = res.statusCode ?? 0;
+            const buf = Buffer.concat(chunks);
+            resolve(
+              new Response(status === 204 || status === 304 ? null : buf, {
+                status,
+                headers: respHeaders,
+              }),
+            );
+          }
+        });
+        res.once("error", (err) => {
+          cleanup();
+          finishErr(err);
+        });
+      },
+    );
+
+    const onAbort = () => {
+      req.destroy(new Error("Loopback HTTPS request aborted"));
+      finishErr(new Error("Loopback HTTPS request aborted"));
+    };
+    const cleanup = () => {
+      init.signal?.removeEventListener("abort", onAbort);
+    };
+
+    if (init.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    init.signal?.addEventListener("abort", onAbort, { once: true });
+
+    req.once("error", (err) => {
+      cleanup();
+      finishErr(err);
+    });
+    if (init.body !== undefined) {
+      req.write(init.body);
+    }
+    req.end();
+  });
+}
+
+async function dispatchLsHttpRequest(
+  url: string,
+  init: {
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+  fetchImpl?: typeof globalThis.fetch,
+): Promise<Response> {
+  if (!fetchImpl && isLoopbackHttpsTarget(url)) {
+    return fetchLoopbackSelfSignedHttps(url, init);
+  }
+  const fetchFn = fetchImpl ?? globalThis.fetch;
+  return fetchFn(url, init);
+}
+
 async function checkHealthz(
   baseUrl: string,
-  fetchFn: typeof globalThis.fetch,
+  fetchImpl: typeof globalThis.fetch | undefined,
   timeoutMs: number,
 ): Promise<boolean> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchFn(`${baseUrl}/healthz`, {
-      method: "GET",
-      signal: ctrl.signal,
-    });
+    const res = await dispatchLsHttpRequest(
+      `${baseUrl}/healthz`,
+      {
+        method: "GET",
+        signal: ctrl.signal,
+      },
+      fetchImpl,
+    );
     return res.status === 200;
   } catch {
     return false;
@@ -84,13 +226,13 @@ async function checkHealthz(
 async function checkLsGetUserStatusReachable(
   baseUrl: string,
   csrfToken: string,
-  fetchFn: typeof globalThis.fetch,
+  fetchImpl: typeof globalThis.fetch | undefined,
   timeoutMs: number,
 ): Promise<boolean> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetchFn(
+    const res = await dispatchLsHttpRequest(
       `${baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`,
       {
         method: "POST",
@@ -102,6 +244,7 @@ async function checkLsGetUserStatusReachable(
         body: "{}",
         signal: ctrl.signal,
       },
+      fetchImpl,
     );
     return res.status === 200;
   } catch {
@@ -114,13 +257,13 @@ async function checkLsGetUserStatusReachable(
 async function checkLsEndpointReachable(
   baseUrl: string,
   csrfToken: string,
-  fetchFn: typeof globalThis.fetch,
+  fetchImpl: typeof globalThis.fetch | undefined,
   timeoutMs: number,
 ): Promise<boolean> {
-  if (await checkHealthz(baseUrl, fetchFn, timeoutMs)) {
+  if (await checkHealthz(baseUrl, fetchImpl, timeoutMs)) {
     return true;
   }
-  return checkLsGetUserStatusReachable(baseUrl, csrfToken, fetchFn, timeoutMs);
+  return checkLsGetUserStatusReachable(baseUrl, csrfToken, fetchImpl, timeoutMs);
 }
 
 /**
@@ -133,13 +276,13 @@ export async function discoverLocalLanguageServer(
   opts?: LsClientOptions,
 ): Promise<LocalLsConnection | null> {
   const env = opts?.env ?? process.env;
-  const fetchFn = opts?.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = opts?.fetchImpl;
   const healthTimeoutMs = opts?.healthTimeoutMs ?? 200;
 
   if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
     const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
     const csrfToken = env.ANTIGRAVITY_CSRF_TOKEN.trim();
-    if (await checkLsEndpointReachable(baseUrl, csrfToken, fetchFn, healthTimeoutMs)) {
+    if (await checkLsEndpointReachable(baseUrl, csrfToken, fetchImpl, healthTimeoutMs)) {
       return {
         baseUrl,
         csrfToken,
@@ -211,7 +354,7 @@ export async function discoverLocalLanguageServer(
           await checkLsEndpointReachable(
             baseUrl,
             parsed.csrfToken,
-            fetchFn,
+            fetchImpl,
             healthTimeoutMs,
           )
         ) {
@@ -356,20 +499,23 @@ export async function callConnectJsonRpc<TRes>(params: {
   fetchImpl?: typeof globalThis.fetch;
   timeoutMs?: number;
 }): Promise<TRes> {
-  const fetchFn = params.fetchImpl ?? globalThis.fetch;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), params.timeoutMs ?? 500);
   try {
-    const res = await fetchFn(`${params.conn.baseUrl}${params.servicePath}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Connect-Protocol-Version": "1",
-        [params.csrfHeaderName]: params.conn.csrfToken,
+    const res = await dispatchLsHttpRequest(
+      `${params.conn.baseUrl}${params.servicePath}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          [params.csrfHeaderName]: params.conn.csrfToken,
+        },
+        body: JSON.stringify(params.body ?? {}),
+        signal: ctrl.signal,
       },
-      body: JSON.stringify(params.body ?? {}),
-      signal: ctrl.signal,
-    });
+      params.fetchImpl,
+    );
     if (!res.ok) {
       throw new Error(`Connect RPC ${params.servicePath} returned HTTP ${res.status}`);
     }
@@ -431,18 +577,12 @@ interface RawGetUserStatusResponse {
   };
 }
 
-export interface AppStorageAccountInfo {
-  readonly localIdentityFingerprint: string | null;
-  readonly mtimeMs: number | null;
-  readonly storagePath: string;
-}
-
 export function resolveAntigravityAppStoragePath(opts?: LsClientOptions): string {
-  const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os.homedir();
-  const appData =
-    opts?.appDataDir ?? env.APPDATA ?? path.join(home, "AppData", "Roaming");
-  return path.join(appData, "Antigravity", "app_storage.json");
+  return resolveAntigravityAppStoragePathFast({
+    env: opts?.env,
+    userHomeDir: opts?.userHomeDir,
+    appDataDir: opts?.appDataDir,
+  });
 }
 
 /**
@@ -452,42 +592,11 @@ export function resolveAntigravityAppStoragePath(opts?: LsClientOptions): string
 export function readAppStorageAccountInfoSync(
   opts?: LsClientOptions,
 ): AppStorageAccountInfo {
-  const storagePath = resolveAntigravityAppStoragePath(opts);
-  if (!fs.existsSync(storagePath)) {
-    return { localIdentityFingerprint: null, mtimeMs: null, storagePath };
-  }
-
-  try {
-    const stat = fs.statSync(storagePath);
-    const mtimeMs = Number.isFinite(stat.mtimeMs) ? Math.trunc(stat.mtimeMs) : null;
-    const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    const rawUser =
-      (typeof parsed["agy.onboarding.lastLoginUsername"] === "string"
-        ? parsed["agy.onboarding.lastLoginUsername"]
-        : null) ??
-      (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string"
-        ? parsed["jetski.onboarding.lastLoginUsername"]
-        : null);
-
-    if (!rawUser || !rawUser.includes("@")) {
-      return { localIdentityFingerprint: null, mtimeMs, storagePath };
-    }
-    const buf = Buffer.from(
-      `agy-fc-local-fp-v1:${rawUser.trim().toLowerCase()}`,
-      "utf8",
-    );
-    try {
-      const localIdentityFingerprint = createHash("sha256").update(buf).digest("hex");
-      return { localIdentityFingerprint, mtimeMs, storagePath };
-    } finally {
-      zeroizeBytes(buf);
-    }
-  } catch {
-    return { localIdentityFingerprint: null, mtimeMs: null, storagePath };
-  }
+  return readAppStorageAccountInfoFastSync({
+    env: opts?.env,
+    userHomeDir: opts?.userHomeDir,
+    appDataDir: opts?.appDataDir,
+  });
 }
 
 /**
@@ -922,12 +1031,12 @@ export async function inspectActiveConversationsAndSwarmTree(params?: {
     } catch {
       // v0.5.0: On LS v2.39+, `ConversationService/ListConversations` may return 404/error
       // even when the local Language Server is alive! Verify true LS reachability via `/healthz` or `GetUserStatus`.
-      const fetchFn = params?.lsOptions?.fetchImpl ?? globalThis.fetch;
+      const fetchImpl = params?.lsOptions?.fetchImpl;
       const timeoutMs = params?.lsOptions?.healthTimeoutMs ?? params?.lsOptions?.rpcTimeoutMs ?? 300;
       lsReachable = await checkLsEndpointReachable(
         resolvedConn.baseUrl,
         resolvedConn.csrfToken,
-        fetchFn,
+        fetchImpl,
         timeoutMs,
       );
     }

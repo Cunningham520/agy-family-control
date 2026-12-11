@@ -45,15 +45,46 @@ async function importSpaModule() {
     encodeJoinPackage: (input: { endpointUrl: string; familyId: string; enrollmentCode: string; dashboardUrl?: string }) => string;
     buildPureSvgQrMatrix: (text: string) => { size: number; modules: Uint8Array[] } | null;
     computeGooglePlayCooldownUnlockDate: (joinDateIso: string) => string;
+    escCsvCell: (value: unknown) => string;
+    formatViolationKindLabel: (kind: string, detail?: string) => { text: string; cls: string };
+    aggregateCadenceSeries: (
+      rows: Array<Record<string, unknown>>,
+      mode?: "24h" | "7d",
+    ) => Array<{
+      hourMs?: number;
+      hourKey?: string;
+      dayKey?: string;
+      stepsCount: number;
+      totalTokens: number;
+      costMicroUsd: number;
+    }>;
+    wrapSecretWithOwnerKey: (kWrap: CryptoKey, familyId: string, label: string, obj: unknown) => Promise<string>;
+    unlockFamilyCredentials: (
+      passkey: string,
+      familyId: string,
+      explicitEnvelope?: string | null,
+      iterations?: number,
+    ) => Promise<{
+      kBlind: CryptoKey;
+      kE2ee: CryptoKey;
+      kSess: CryptoKey;
+      kChatBase: CryptoKey;
+      memberAuthProofHex: string;
+      authKE2ee: CryptoKey | null;
+      dataKeyUnwrapped: boolean;
+    }>;
   };
 }
 
-describe("v0.4.0 Web Console Upgrade Invariants & Core Crypto Interop", () => {
-  it("1. enforces unified v0.4.0 6-tier quota labels, argon pool priority, 1000-char chat cap, Windows-only scope, disabled pseudonymous_standard, and generic+telegram only webhooks", async () => {
+describe("v0.7.0 Web Console Upgrade Invariants & Core Crypto Interop", () => {
+  it("1. enforces unified 6-tier quota labels, argon pool priority, 1000-char chat cap, disabled pseudonymous_standard, and all 6 Zero-PII webhook channels", async () => {
     const spa = await importSpaModule();
 
-    // Exact sync with disk web/index.html
-    assert.equal(readFileSync(WEB_INDEX_HTML_PATH, "utf8"), DASHBOARD_HTML);
+    // Exact normalized LF sync with disk web/index.html
+    assert.equal(
+      readFileSync(WEB_INDEX_HTML_PATH, "utf8").replace(/\r\n/g, "\n"),
+      DASHBOARD_HTML.replace(/\r\n/g, "\n"),
+    );
 
     // Unified 6-tier thresholds & bilingual labels
     assert.deepEqual(
@@ -87,14 +118,15 @@ describe("v0.4.0 Web Console Upgrade Invariants & Core Crypto Interop", () => {
     // pseudonymous_standard marked Coming Soon & disabled
     assert.match(DASHBOARD_HTML, /<option\s+value="pseudonymous_standard"\s+disabled\b/);
 
-    // Webhook channels strictly generic + telegram ONLY
+    // All 6 Zero-PII webhook channels supported in v0.7.0
     const whSelect = DASHBOARD_HTML.match(/<select\b[^>]*id="wh-channel-type"[^>]*>([\s\S]*?)<\/select>/);
     assert.ok(whSelect, "Expected <select id=\"wh-channel-type\">");
     const whOptions = Array.from(whSelect[1]!.matchAll(/value="([^"]+)"/g)).map((m) => m[1]);
-    assert.deepEqual(whOptions, ["generic", "telegram"]);
+    assert.deepEqual(whOptions, ["generic", "telegram", "feishu", "dingtalk", "wecom", "discord"]);
 
-    // No window.prompt() anywhere & no fake 100% green bar fallback for missing buckets
+    // No window.prompt() / window.confirm() anywhere & no fake 100% green bar fallback for missing buckets
     assert.equal(/\bwindow\.prompt\s*\(/.test(DASHBOARD_JS), false);
+    assert.equal(/\bwindow\.confirm\s*\(/.test(DASHBOARD_JS), false);
     assert.equal(DASHBOARD_JS.includes("officialRemPpm: 1_000_000, windowResetAtMs: 0"), false);
     assert.ok(DASHBOARD_JS.includes("unsampled: true"));
     assert.ok(DASHBOARD_JS.includes("captureHashHandoffOnBoot"));
@@ -237,5 +269,206 @@ describe("v0.4.0 Web Console Upgrade Invariants & Core Crypto Interop", () => {
     assert.match(spa.localizeErrorCode("pin_locked", "en", { retryAfterSec: 120 }), /120s/);
     assert.match(spa.localizeErrorCode("allocated_sum_exceeds_pool", "en"), /100%/);
     assert.match(spa.localizeErrorCode("invalid_webhook_url", "zh-CN"), /HTTPS/);
+    assert.match(spa.localizeErrorCode("client_upgrade_required", "en"), /upgrade/i);
+    assert.match(spa.localizeErrorCode("client_upgrade_required", "zh-CN"), /升级/);
+  });
+
+  it("4. enforces ZERO undefined var(--*) in DASHBOARD_CSS, WCAG light-theme tokens, prefers-reduced-motion, and mobile nav fixes", () => {
+    const definedVars = new Set(Array.from(DASHBOARD_CSS.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)).map((m) => m[1]!));
+    const usedVars = Array.from(
+      new Set(Array.from(DASHBOARD_CSS.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)).map((m) => m[1]!)),
+    );
+    const undefinedVars = usedVars.filter((v) => !definedVars.has(v));
+    assert.deepEqual(undefinedVars, [], `Found undefined CSS variables: ${undefinedVars.join(", ")}`);
+
+    // Regression guard against all 8 previously broken v0.5.0 variable names
+    for (const badVar of [
+      "--ink-secondary",
+      "--border-subtle",
+      "--surface-recessed",
+      "--ink-primary",
+      "--tier-L1",
+      "--tier-L2",
+      "--tier-L3",
+      "--tier-L5",
+    ]) {
+      assert.equal(DASHBOARD_CSS.includes(`var(${badVar})`), false, `Broken CSS var ${badVar} must not exist`);
+    }
+
+    // WCAG AA violet tag token defined for light & dark themes
+    assert.ok(definedVars.has("--tag-violet-ink"), "Expected --tag-violet-ink token");
+    assert.match(DASHBOARD_CSS, /\.tag-chip--2\s*\{[^}]*var\(--tag-violet-ink\)/);
+    assert.match(DASHBOARD_CSS, /html\[data-theme="light"\][\s\S]*--tag-violet-ink:\s*#4338CA/i);
+
+    // Reduced-motion & mobile responsive guards
+    assert.match(DASHBOARD_CSS, /@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)/);
+    assert.match(DASHBOARD_CSS, /\.telemetry-bar\s+\.v-sep\s*\{\s*display:\s*none;/);
+  });
+
+  it("5. enforces ZERO innerHTML/outerHTML/insertAdjacentHTML/eval/window.confirm/inline style/on*= handlers and accessible modal focus trap", () => {
+    // Strict CSP & DOM-API-only invariants
+    assert.equal(/\binnerHTML\b/.test(DASHBOARD_JS), false, "DASHBOARD_JS must not reference innerHTML");
+    assert.equal(/\bouterHTML\b/.test(DASHBOARD_JS), false, "DASHBOARD_JS must not reference outerHTML");
+    assert.equal(/\binsertAdjacentHTML\b/.test(DASHBOARD_JS), false, "DASHBOARD_JS must not reference insertAdjacentHTML");
+    assert.equal(/\beval\s*\(/.test(DASHBOARD_JS), false, "DASHBOARD_JS must not call eval()");
+    assert.equal(/\bwindow\.confirm\s*\(/.test(DASHBOARD_JS), false, "DASHBOARD_JS must not call window.confirm()");
+    assert.equal(/\bwindow\.prompt\s*\(/.test(DASHBOARD_JS), false, "DASHBOARD_JS must not call window.prompt()");
+    assert.equal(/\.style\./.test(DASHBOARD_JS), false, "DASHBOARD_JS must not assign inline .style.* properties");
+
+    assert.equal(/<style\b/i.test(DASHBOARD_HTML), false, "DASHBOARD_HTML must not contain inline <style>");
+    assert.equal(/\sstyle\s*=/i.test(DASHBOARD_HTML), false, "DASHBOARD_HTML must not contain inline style= attributes");
+    assert.equal(/\son[a-z]+\s*=/i.test(DASHBOARD_HTML), false, "DASHBOARD_HTML must not contain inline on*= handlers");
+
+    // Accessible modal focus trap & restoration checks
+    assert.ok(DASHBOARD_JS.includes("getModalFocusableElements"));
+    assert.ok(DASHBOARD_JS.includes("modalInvokingElement"));
+    assert.ok(DASHBOARD_JS.includes('e.key === "Tab"'));
+    assert.ok(DASHBOARD_JS.includes("e.shiftKey"));
+    assert.match(DASHBOARD_HTML, /class="modal-card"[^>]*tabindex="-1"/);
+  });
+
+  it("6. enforces 100% zh-CN / en i18n key parity, zero missing HTML data-i18n or JS t() keys, and v0.7.0 version sync", async () => {
+    const spa = await importSpaModule();
+    const zhKeys = new Set(Object.keys(spa.I18N["zh-CN"]));
+    const enKeys = new Set(Object.keys(spa.I18N.en));
+
+    const onlyZh = Array.from(zhKeys).filter((k) => !enKeys.has(k));
+    const onlyEn = Array.from(enKeys).filter((k) => !zhKeys.has(k));
+    assert.deepEqual(onlyZh, [], `Keys only in zh-CN: ${onlyZh.join(", ")}`);
+    assert.deepEqual(onlyEn, [], `Keys only in en: ${onlyEn.join(", ")}`);
+
+    const htmlKeys = Array.from(
+      new Set(Array.from(DASHBOARD_HTML.matchAll(/data-i18n(?:-[a-z-]+)?="([^"]+)"/g)).map((m) => m[1]!)),
+    );
+    const missingHtml = htmlKeys.filter((k) => !zhKeys.has(k) || !enKeys.has(k));
+    assert.deepEqual(missingHtml, [], `Missing HTML data-i18n keys: ${missingHtml.join(", ")}`);
+
+    const jsTKeys = Array.from(
+      new Set(Array.from(DASHBOARD_JS.matchAll(/(?<![a-zA-Z0-9_$.])t\(\s*"([^"]+)"/g)).map((m) => m[1]!)),
+    );
+    const missingJs = jsTKeys.filter((k) => !zhKeys.has(k) || !enKeys.has(k));
+    assert.deepEqual(missingJs, [], `Missing JS t() keys: ${missingJs.join(", ")}`);
+
+    // v0.7.0 version sync across HTML footer, zh/en i18n footers, and key backup card
+    assert.match(DASHBOARD_HTML, /agy-family-control v0\.7\.0/);
+    assert.match(spa.I18N["zh-CN"].footerNote!, /v0\.7\.0/);
+    assert.match(spa.I18N.en.footerNote!, /v0\.7\.0/);
+    assert.match(DASHBOARD_JS, /agy-family-control v0\.7\.0 Offline Zero-Knowledge Key Backup Card/);
+  });
+
+  it("7. verifies CSV DDE formula neutralization, post-auth wrappedDataKeyBlob unlock flow, and v0.7.0 dashboard contract", async () => {
+    const spa = await importSpaModule();
+
+    // CSV DDE neutralization for =, +, -, @, \t, \r
+    assert.equal(spa.escCsvCell("=CMD|' /C calc'!A0"), "\"'=CMD|' /C calc'!A0\"");
+    assert.equal(spa.escCsvCell("+1+1"), "\"'+1+1\"");
+    assert.equal(spa.escCsvCell("-2+3"), "\"'-2+3\"");
+    assert.equal(spa.escCsvCell("@SUM(1,2)"), "\"'@SUM(1,2)\"");
+    assert.equal(spa.escCsvCell("\t=1+1"), "\"'\t=1+1\"");
+    assert.equal(spa.escCsvCell("\r=1+1"), "\"'\r=1+1\"");
+    assert.equal(spa.escCsvCell('Alice "Admin"'), '"Alice ""Admin"""');
+    assert.equal(spa.escCsvCell("normal-text"), '"normal-text"');
+
+    // Post-auth wrappedDataKeyBlob unlock flow (pre-auth returns memberAuthProofHex + authKE2ee without needing unauth blob)
+    const familyId = "00000000-0000-4000-8000-000000007070";
+    const originalPasskey = "agy-fam-v1-b3JpZ2luYWxfZGF0YV9rZXlfMzJieXRlc18xMjM0NTY";
+    const rotatedPasskey = "agy-fam-v1-cm90YXRlZF9sb2dpbl9rZXlfMzJieXRlc18xMjM0NTY";
+
+    const preAuth = await spa.unlockFamilyCredentials(rotatedPasskey, familyId, null, 10000);
+    assert.equal(preAuth.dataKeyUnwrapped, false);
+    assert.ok(preAuth.authKE2ee, "Expected non-extractable authKE2ee for post-auth unwrap");
+    assert.match(preAuth.memberAuthProofHex, /^[0-9a-f]{64}$/);
+
+    // Post-auth envelope unwrap derives original data keys while retaining rotated memberAuthProofHex
+    const envelope = await spa.wrapSecretWithOwnerKey(preAuth.authKE2ee!, familyId, "family_data_key", {
+      familyKey: originalPasskey,
+    });
+    const postAuth = await spa.unlockFamilyCredentials(rotatedPasskey, familyId, envelope, 10000);
+    assert.equal(postAuth.dataKeyUnwrapped, true);
+    assert.equal(postAuth.authKE2ee, null);
+    assert.equal(postAuth.memberAuthProofHex, preAuth.memberAuthProofHex);
+
+    const directOrig = await spa.deriveFamilyKeys(originalPasskey, familyId, 10000);
+    const aad = spa.AAD_BUILDERS.familyName(familyId);
+    const ct = await spa.encryptE2eeObject(directOrig.kE2ee, aad, { name: "Post-Auth Verified" });
+    const pt = await spa.decryptE2eeObject(postAuth.kE2ee, aad, ct);
+    assert.equal(pt?.name, "Post-Auth Verified");
+
+    // Verify v0.7.0 endpoints, onboarding guide, drill-down, touch charts & forensics UI hooks exist
+    assert.ok(DASHBOARD_HTML.includes('id="auth-bootstrap-guide"'));
+    assert.ok(DASHBOARD_HTML.includes("install-from-release.ps1"));
+    assert.ok(DASHBOARD_HTML.includes("install.sh"));
+    assert.ok(DASHBOARD_HTML.includes('id="chat-rekey-banner"'));
+    assert.ok(DASHBOARD_HTML.includes('id="trends-range-tabs"'));
+    assert.ok(DASHBOARD_HTML.includes('id="btn-sync-pricing-now"'));
+    assert.ok(DASHBOARD_HTML.includes('id="form-min-client-version"'));
+    assert.ok(DASHBOARD_HTML.includes('id="v2-rotate-epoch-cb"'));
+    assert.ok(DASHBOARD_HTML.includes('id="forensics-summary-host"'));
+    assert.ok(DASHBOARD_JS.includes("IntersectionObserver"));
+    assert.ok(DASHBOARD_JS.includes("/api/v1/dashboard/members/"));
+    assert.ok(DASHBOARD_JS.includes("/detail"));
+    assert.ok(DASHBOARD_JS.includes("/rekey"));
+    assert.ok(DASHBOARD_JS.includes("/api/v1/dashboard/keys/rotate-epoch"));
+    assert.ok(DASHBOARD_JS.includes("/api/v1/dashboard/min-client-version"));
+    assert.ok(DASHBOARD_JS.includes("/api/v1/dashboard/pricing-sync"));
+
+    // Cross-package backend contract alignment checks (members/:blindId/detail & forensics.ts)
+    const h1 = Date.UTC(2026, 11, 11, 10, 0, 0);
+    const h2 = Date.UTC(2026, 11, 11, 11, 0, 0);
+    const agg24 = spa.aggregateCadenceSeries(
+      [
+        { hourMs: h2, bucketId: "3p-5h", stepsCount: 3, totalTokens: 1000, costMicroUsd: 200 },
+        { hourMs: h1, bucketId: "3p-5h", stepsCount: 2, totalTokens: 500, costMicroUsd: 100 },
+        { hourMs: h1, bucketId: "gemini-5h", stepsCount: 4, totalTokens: 700, costMicroUsd: 150 },
+      ],
+      "24h",
+    );
+    assert.equal(agg24.length, 2);
+    assert.equal(agg24[0]!.hourMs, h1);
+    assert.equal(agg24[0]!.stepsCount, 6);
+    assert.equal(agg24[0]!.totalTokens, 1200);
+    assert.equal(agg24[0]!.costMicroUsd, 250);
+    assert.match(agg24[0]!.hourKey!, /^\d{2}:00$/);
+
+    const agg7d = spa.aggregateCadenceSeries(
+      [
+        { dayKey: "2026-12-11", bucketId: "3p-5h", stepsCount: 5, totalTokens: 2000, costMicroUsd: 400 },
+        { dayKey: "2026-12-10", bucketId: "gemini-5h", stepsCount: 1, totalTokens: 300, costMicroUsd: 50 },
+        { dayKey: "2026-12-11", bucketId: "gemini-5h", stepsCount: 2, totalTokens: 600, costMicroUsd: 100 },
+      ],
+      "7d",
+    );
+    assert.equal(agg7d.length, 2);
+    assert.equal(agg7d[0]!.dayKey, "2026-12-10");
+    assert.equal(agg7d[1]!.dayKey, "2026-12-11");
+    assert.equal(agg7d[1]!.stepsCount, 7);
+    assert.equal(agg7d[1]!.costMicroUsd, 500);
+
+    // All 10 live ForensicsEventKind values must map explicitly (never fall through to violationRestrictedAttempt)
+    const fallbackLabel = spa.I18N["zh-CN"].violationRestrictedAttempt;
+    for (const fKind of [
+      "bucket.rollback",
+      "session.wipe",
+      "payload.anomaly",
+      "lock.bypassed",
+      "version.downgrade",
+      "solo.underreport",
+      "drop.suspect",
+      "attest.nonce_mismatch",
+      "hooks.hash_mismatch",
+      "integrity.omitted",
+    ]) {
+      const mapped = spa.formatViolationKindLabel(fKind);
+      assert.notEqual(mapped.text, fallbackLabel, `Forensics kind ${fKind} must not fall through to default`);
+    }
+
+    // Backend member detail field alignment checks
+    assert.ok(DASHBOARD_JS.includes("item.sealedBlob || item.sealedModelBlob"));
+    assert.ok(DASHBOARD_JS.includes("d.versionRecovery"));
+    assert.ok(DASHBOARD_JS.includes("vr.recoveredAtMs == null"));
+    assert.ok(DASHBOARD_JS.includes("vr?.requiredVersion"));
+    assert.ok(DASHBOARD_JS.includes("mForensics.soloRate.samples"));
+    assert.ok(DASHBOARD_JS.includes("mForensics.dropCorrelation?.hits"));
+    assert.ok(DASHBOARD_JS.includes("mForensics.dropCorrelation?.total"));
   });
 });

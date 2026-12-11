@@ -6,14 +6,20 @@
   //   pwsh ./scripts/setup-cloudflare.ps1
   // NEVER commit real domains, D1 database UUIDs, or Access AUD tags to Git.
   // Inject secrets ONLY via `npx wrangler secret put`:
-  //   - SERVER_ACCESS_PEPPER  (32-byte random secret for Access email HMAC)
-  //   - EPHEMERAL_RL_SECRET   (32-byte random secret for zero-IP rate limiting)
-  //   - DASHBOARD_ADMIN_TOKEN (optional >=24-char admin token when Access edge is off)
+  //   - SERVER_ACCESS_PEPPER   (32-byte random secret for Access email HMAC)
+  //   - EPHEMERAL_RL_SECRET    (32-byte random secret for zero-IP rate limiting)
+  //   - WEBHOOK_ENCRYPTION_KEY (optional 32-byte secret for encrypting webhook secrets at rest)
+  //   - DASHBOARD_ADMIN_TOKEN  (optional >=24-char admin token when Access edge is off)
   // ============================================================================
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "agy-family-control-hub",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+
+  // 6-hour live model pricing catalog ETag refresh (`models.dev` -> `litellm` fallback)
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  },
 
   // Disable public *.workers.dev and preview URLs so all traffic enters strictly
   // through the two isolated Custom Domains below.

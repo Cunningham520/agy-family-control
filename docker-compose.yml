@@ -1,0 +1,25 @@
+services:
+  agy-family-control-hub:
+    build: .
+    container_name: agy-family-control-hub
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-8787}:8787"
+    environment:
+      DASHBOARD_ADMIN_TOKEN: "${DASHBOARD_ADMIN_TOKEN:?Set a >=24-char random DASHBOARD_ADMIN_TOKEN in .env}"
+      SERVER_ACCESS_PEPPER: "${SERVER_ACCESS_PEPPER:?Set a 32-byte random SERVER_ACCESS_PEPPER in .env}"
+      EPHEMERAL_RL_SECRET: "${EPHEMERAL_RL_SECRET:-}"
+      WEBHOOK_ENCRYPTION_KEY: "${WEBHOOK_ENCRYPTION_KEY:-}"
+      PUBLIC_HOST: "${PUBLIC_HOST:-}"
+      TRUST_PROXY: "${TRUST_PROXY:-true}"
+      ALLOW_INSECURE_HTTP: "${ALLOW_INSECURE_HTTP:-false}"
+      DB_PATH: /data/agy-family-control.db
+    volumes:
+      - agy_fc_data:/data
+
+volumes:
+  agy_fc_data:

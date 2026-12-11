@@ -44,7 +44,7 @@ import type { UiLocale } from "./ui/i18n.ts";
 
 export type { UiLocale };
 
-export const APP_VERSION = "0.5.1";
+export const APP_VERSION = "0.7.0";
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
@@ -226,6 +226,7 @@ export interface ChatRoomsDecryptedResult {
     isDefaultFamilyRoom: boolean;
     memberAccountBlindIds: string[];
     createdAtMs: number;
+    needsRekey?: boolean;
   }>;
   familyMembers: Array<{
     accountBlindId: string;
@@ -339,6 +340,10 @@ export interface RuntimeAdapter {
     keyVersion?: number;
   }): Promise<{ ok: boolean; msgId: string }>;
   issueWebHandoffLink(): Promise<WebHandoffLinkResult>;
+  clearRecoveredTamperState?(): Promise<{
+    cleared: boolean;
+    stateTamperDetected: boolean;
+  }>;
   startIdentityWatcher?(): void;
   stopIdentityWatcher?(): void;
   isRealtimeWsConnected?(): boolean;

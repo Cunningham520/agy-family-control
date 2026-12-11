@@ -302,6 +302,28 @@ export async function computeAccountBlindId(
 }
 
 /**
+ * Computes a `K_blind`-salted anonymous session digest for `session.wipe` forensics
+ * (`HMAC-SHA256(K_blind, "agy-fc-session-watermark-v1:" + sessionId)` -> 64-hex).
+ * Raw conversation UUID never leaves the local device!
+ */
+export async function computeSessionWatermarkDigest(
+  kBlind: webcrypto.CryptoKey,
+  sessionId: string,
+): Promise<string> {
+  const clean = sessionId.trim();
+  if (!clean) {
+    throw new Error("Session ID is required for session watermark digest");
+  }
+  const inputBytes = textEncoder.encode(`agy-fc-session-watermark-v1:${clean}`);
+  try {
+    const mac = await subtle.sign("HMAC", kBlind, inputBytes);
+    return bytesToHex(new Uint8Array(mac));
+  } finally {
+    zeroizeBytes(inputBytes);
+  }
+}
+
+/**
  * `device_pseudonym_key = HMAC-SHA256(K_sess, UTF8(device_id))` (`docs/03` §4.1)
  */
 export async function deriveDevicePseudonymKey(
@@ -1957,8 +1979,160 @@ export function verifyStateSealMac(
   }
 }
 
+// ============================================================================
+// Layer 5.5 (v0.7.0): Epoch Forward-Secrecy Key-Chain Helpers (`P1-C2`)
+// ============================================================================
+
+export interface WrappedEpochKeyRecord {
+  readonly epoch: number;
+  readonly wrappedPrevKeyBlob?: string | null;
+  readonly wrappedPrevEpochKeyBlob?: string | null;
+  readonly wrappedEpochKeyBlob?: string | null;
+  readonly createdAtMs?: number;
+}
+
 /**
- * Canonical security-critical subset of `quota-state.json` protected by `sealMac` (`L2` anti-tamper).
+ * Wraps the previous epoch's `familyKey_v(N-1)` under `familyKey_vN` with explicit
+ * family & epoch transition AAD binding so current family members retain historical
+ * readability while removed members holding only `familyKey_v(N-1)` cannot decrypt epoch `N+`.
+ */
+export async function wrapEpochKey(params: {
+  familyId: string;
+  newEpoch: number;
+  newFamilyKey: string | webcrypto.CryptoKey;
+  prevFamilyKey: string;
+  iterations?: number;
+}): Promise<string> {
+  if (!Number.isInteger(params.newEpoch) || params.newEpoch < 2) {
+    throw new RangeError(`Epoch wrap requires integer newEpoch >= 2, got ${params.newEpoch}`);
+  }
+  const prevTrimmed = params.prevFamilyKey.trim();
+  if (prevTrimmed.length < 12) {
+    throw new Error("Previous epoch familyKey must be at least 12 characters");
+  }
+  const normalizedFamilyId = params.familyId.trim().toLowerCase();
+  const prevEpoch = params.newEpoch - 1;
+
+  let wrapKey: webcrypto.CryptoKey;
+  let derivedToZero: DerivedFamilyKeys | null = null;
+  if (typeof params.newFamilyKey === "string") {
+    derivedToZero = await deriveFamilyKeys(
+      params.newFamilyKey,
+      normalizedFamilyId,
+      params.iterations,
+    );
+    wrapKey = derivedToZero.kE2ee;
+  } else {
+    wrapKey = params.newFamilyKey;
+  }
+
+  const iv = new Uint8Array(12);
+  webcrypto.getRandomValues(iv);
+  const aad = textEncoder.encode(
+    `agy-fc-epoch-wrap-v1|${normalizedFamilyId}|${params.newEpoch}->${prevEpoch}`,
+  );
+  const plain = textEncoder.encode(
+    JSON.stringify({ epoch: prevEpoch, familyKey: prevTrimmed }),
+  );
+  try {
+    const ct = await subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+      wrapKey,
+      plain,
+    );
+    return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ct))}`;
+  } finally {
+    zeroizeBytes(plain);
+    derivedToZero?.zeroizeMasterKey();
+  }
+}
+
+/**
+ * Walks an append-only forward-secret epoch chain backwards from `currentEpoch` down to `1`,
+ * unwrapping `familyKey_v(N-1)` from `familyKey_vN` at each step.
+ * Returns a `Map<epochNumber, familyKeyString>` containing `currentEpoch` and all unwrapped historical epochs.
+ */
+export async function unwrapEpochKeyChain(params: {
+  familyId: string;
+  currentEpoch: number;
+  currentFamilyKey: string;
+  epochChain: readonly WrappedEpochKeyRecord[];
+  iterations?: number;
+}): Promise<Map<number, string>> {
+  if (!Number.isInteger(params.currentEpoch) || params.currentEpoch < 1) {
+    throw new RangeError(
+      `Expected integer currentEpoch >= 1, got ${params.currentEpoch}`,
+    );
+  }
+  const normalizedFamilyId = params.familyId.trim().toLowerCase();
+  const resolved = new Map<number, string>();
+  let activeKeyStr = params.currentFamilyKey.trim();
+  resolved.set(params.currentEpoch, activeKeyStr);
+
+  const byEpoch = new Map<number, WrappedEpochKeyRecord>();
+  for (const rec of params.epochChain) {
+    if (Number.isInteger(rec.epoch) && rec.epoch >= 2) {
+      byEpoch.set(rec.epoch, rec);
+    }
+  }
+
+  for (let ep = params.currentEpoch; ep >= 2; ep--) {
+    const rec = byEpoch.get(ep);
+    const wrappedBlob =
+      rec?.wrappedPrevKeyBlob ?? rec?.wrappedPrevEpochKeyBlob ?? null;
+    if (!wrappedBlob) {
+      break;
+    }
+    const parts = wrappedBlob.split(".");
+    if (parts.length !== 3 || parts[0] !== "v1") {
+      throw new Error(`Malformed wrapped epoch key blob at epoch ${ep}`);
+    }
+    const iv = base64UrlToBytes(parts[1]!);
+    const ct = base64UrlToBytes(parts[2]!);
+    const prevEpoch = ep - 1;
+    const aad = textEncoder.encode(
+      `agy-fc-epoch-wrap-v1|${normalizedFamilyId}|${ep}->${prevEpoch}`,
+    );
+
+    const derived = await deriveFamilyKeys(
+      activeKeyStr,
+      normalizedFamilyId,
+      params.iterations,
+    );
+    let plainBytes: Uint8Array | null = null;
+    try {
+      const plainBuf = await subtle.decrypt(
+        { name: "AES-GCM", iv, additionalData: aad, tagLength: 128 },
+        derived.kE2ee,
+        ct,
+      );
+      plainBytes = new Uint8Array(plainBuf);
+      const parsed = JSON.parse(textDecoder.decode(plainBytes)) as {
+        epoch?: unknown;
+        familyKey?: unknown;
+      };
+      if (
+        parsed.epoch !== prevEpoch ||
+        typeof parsed.familyKey !== "string" ||
+        parsed.familyKey.trim().length < 12
+      ) {
+        throw new Error(`Invalid unwrapped epoch key payload at epoch ${ep}`);
+      }
+      activeKeyStr = parsed.familyKey.trim();
+      resolved.set(prevEpoch, activeKeyStr);
+    } finally {
+      zeroizeBytes(plainBytes);
+      derived.zeroizeMasterKey();
+    }
+  }
+
+  return resolved;
+}
+
+/**
+ * Canonical security-critical subset of `quota-state.json` protected by `sealMac` (`L2` anti-tamper / `BS-2`).
+ * Seals `buckets` (normalized `bucketId`, `remainingPpm`, `resetAtMs`), `zeroCreditBurnLocked`,
+ * `aiCredits.unexpectedPromptCreditDrop`, `lsVersion`, and `lockedBuckets` alongside core mode & budgets.
  */
 export function extractQuotaStateSecurityFields(
   snapshot: Pick<
@@ -1968,13 +2142,54 @@ export function extractQuotaStateSecurityFields(
     | "zeroCreditBurnEnabled"
     | "reportingPaused"
     | "myBucketBudgets"
-  >,
+  > &
+    Partial<
+      Pick<
+        QuotaStateSnapshot,
+        | "buckets"
+        | "lsVersion"
+        | "promptCreditsUnexpectedDrop"
+        | "zeroCreditBurnLocked"
+        | "lockedBuckets"
+      >
+    > & {
+      aiCredits?: { unexpectedPromptCreditDrop?: boolean } | null;
+    },
 ): Record<string, unknown> {
+  const normalizedBuckets = (snapshot.buckets ?? [])
+    .map((b) => ({
+      bucketId: b.bucketId,
+      remainingPpm: b.remainingPpm,
+      resetAtMs: b.resetAtMs ?? null,
+    }))
+    .sort((a, b) => (a.bucketId < b.bucketId ? -1 : a.bucketId > b.bucketId ? 1 : 0));
+
+  const unexpectedPromptCreditDrop = Boolean(
+    snapshot.aiCredits?.unexpectedPromptCreditDrop ??
+      snapshot.promptCreditsUnexpectedDrop,
+  );
+  const zeroCreditBurnLocked = Boolean(
+    snapshot.zeroCreditBurnLocked ??
+      (Boolean(snapshot.zeroCreditBurnEnabled) &&
+        (unexpectedPromptCreditDrop ||
+          normalizedBuckets.some((b) => b.remainingPpm <= 10_000))),
+  );
+
   return {
     mode: snapshot.mode,
     activeAccountBlindId: snapshot.activeAccountBlindId ?? null,
     zeroCreditBurnEnabled: Boolean(snapshot.zeroCreditBurnEnabled),
+    zeroCreditBurnLocked,
     reportingPaused: Boolean(snapshot.reportingPaused),
+    lsVersion: snapshot.lsVersion ?? null,
+    aiCredits: {
+      unexpectedPromptCreditDrop,
+    },
+    buckets: normalizedBuckets,
+    lockedBuckets: [...(snapshot.lockedBuckets ?? [])]
+      .map((b) => b.trim().toLowerCase())
+      .filter((b) => b.length > 0)
+      .sort(),
     myBucketBudgets: (snapshot.myBucketBudgets ?? [])
       .map((b) => ({
         bucketId: b.bucketId,

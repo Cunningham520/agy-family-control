@@ -246,7 +246,8 @@ export type PolicyViolationKind = z.infer<typeof PolicyViolationKindSchema>;
 
 export const ClientIntegrityPayloadSchema = strictObject({
   clientVersion: z.string().min(1).max(32),
-  manifestHash: Hex64Schema,
+  manifestHash: Hex64Schema.nullable().optional(),
+  integrityUnavailable: z.boolean().optional(),
   hooksConfigHash: Hex64Schema.nullable().optional(),
   hookSeq: NonNegativeSafeIntSchema,
   hookLastAtMs: NonNegativeSafeIntSchema.nullable().optional(),
@@ -304,12 +305,32 @@ export const AgentRosterMemberSchema = strictObject({
 });
 export type AgentRosterMember = z.infer<typeof AgentRosterMemberSchema>;
 
+export const VIOLATION_DETAIL_CODE_RE = /^[a-z0-9._:-]{1,64}$/i;
+
+export function sanitizeViolationDetailCode(
+  raw: string | null | undefined,
+): string | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const cleaned = raw
+    .trim()
+    .replace(/[^a-z0-9._:-]+/gi, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 64);
+  if (!cleaned || !VIOLATION_DETAIL_CODE_RE.test(cleaned)) {
+    return undefined;
+  }
+  return cleaned;
+}
+
 export const AgentViolationReportRequestSchema = strictObject({
   familyId: UuidV4Schema,
   accountBlindId: Hex64Schema,
   violationKind: PolicyViolationKindSchema,
   bucketId: BucketIdSchema.optional(),
-  detailCode: z.string().max(128).optional(),
+  detailCode: z.string().regex(VIOLATION_DETAIL_CODE_RE).max(64).optional(),
 });
 export type AgentViolationReportRequest = z.infer<
   typeof AgentViolationReportRequestSchema
@@ -465,6 +486,12 @@ export const SlotQueueItemSchema = strictObject({
 });
 export type SlotQueueItem = z.infer<typeof SlotQueueItemSchema>;
 
+export const SessionWatermarkItemSchema = strictObject({
+  sessionDigest: Hex64Schema,
+  totalTokens: NonNegativeSafeIntSchema,
+});
+export type SessionWatermarkItem = z.infer<typeof SessionWatermarkItemSchema>;
+
 export const SyncPulseRequestSchema = strictObject({
   schemaVersion: z.literal(2),
   familyId: UuidV4Schema,
@@ -479,6 +506,7 @@ export const SyncPulseRequestSchema = strictObject({
   knownPriceCatalogVersion: NonNegativeSafeIntSchema.optional(),
   reportingPaused: z.boolean().optional(),
   clientIntegrity: ClientIntegrityPayloadSchema.optional(),
+  sessionWatermarks: z.array(SessionWatermarkItemSchema).max(64).optional(),
 });
 export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
 
@@ -582,6 +610,8 @@ export const SyncPulseMatchedResponseSchema = strictObject({
   rosterRevision: NonNegativeSafeIntSchema.optional(),
   unmonitoredAnalysis: UnmonitoredUsageAnalysisSchema.nullable().optional(),
   recentViolations: z.array(PolicyViolationAlertSchema).optional(),
+  lockedBuckets: z.array(BucketIdSchema).max(32).optional(),
+  wrappedDataKeyBlob: E2eeCipherBlobSchema.nullable().optional(),
 });
 
 export const SyncPulseUnmatchedResponseSchema = strictObject({
@@ -709,6 +739,10 @@ export const LocalSyncHealthSchema = strictObject({
   consecutiveFailures: NonNegativeSafeIntSchema.default(0),
   clockOffsetMs: z.number().int().min(-86_400_000).max(86_400_000).default(0),
   proxyActive: z.boolean().default(false),
+  upgradeRequired: z.boolean().optional(),
+  minClientVersion: z.string().max(32).nullable().optional(),
+  authRevoked: z.boolean().optional(),
+  deadLetterCount: NonNegativeSafeIntSchema.optional(),
 });
 export type LocalSyncHealth = z.infer<typeof LocalSyncHealthSchema>;
 
@@ -815,6 +849,8 @@ export const QuotaStateSnapshotSchema = strictObject({
   promptCreditsUnexpectedDrop: z.boolean().optional(),
   previousAvailablePromptCredits: z.number().nullable().optional(),
   zeroCreditBurnEnabled: z.boolean(),
+  zeroCreditBurnLocked: z.boolean().optional(),
+  lockedBuckets: z.array(BucketIdSchema).max(32).optional(),
   economyAutopilotEnabled: z.boolean().default(false),
   economyAutoActivateBelowPpm: PpmIntSchema.default(150_000),
   economyTargetModel: z.string().min(1).max(128).default("gemini-2.5-pro"),

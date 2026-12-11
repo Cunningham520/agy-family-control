@@ -1,8 +1,8 @@
 {
   "name": "agy-family-control",
   "displayName": "家庭配额与护栏控制 (Family Control)",
-  "version": "0.5.1",
-  "description": "Windows 版 Antigravity 家庭配额插件，支持本地用量、账号切换隔离、加密名册与成员私聊，可连接自托管 Cloudflare 控制台。",
+  "version": "0.7.0",
+  "description": "跨平台零知识 Antigravity 家庭配额插件，支持 0-Token /fc 指令、账号切换隔离、加密名册与私聊、零隐私反作弊对账，可连接自托管 Cloudflare 或 Docker 控制台。",
   "author": "agy-family-control contributors",
   "homepage": "https://github.com/Cunningham520/agy-family-control",
   "repository": "https://github.com/Cunningham520/agy-family-control",

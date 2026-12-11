@@ -17,6 +17,7 @@ import {
   ClientIntegrityPayloadSchema,
   computeAccountBlindId,
   computeStateSealMac,
+  CORE_CLIENT_VERSION,
   deriveDevicePseudonymKey,
   deriveFamilyKeys,
   deriveLocalSealKey,
@@ -837,7 +838,7 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
       });
 
       // Verify pulse sent `clientIntegrity` with verified build hash!
-      assert.equal(lastClientIntegrity?.clientVersion, "0.5.1");
+      assert.equal(lastClientIntegrity?.clientVersion, CORE_CLIENT_VERSION);
       assert.equal(lastClientIntegrity?.manifestHash, generated.manifest.clientBuildHash);
 
       // Next refresh replies to `nextAttestNonce`!

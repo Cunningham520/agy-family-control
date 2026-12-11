@@ -30,6 +30,7 @@ import {
   PrivacyPolicyViolationError,
   QuotaOverrideRequestOutboundSchema,
   ReconciliationBucketStatusSchema,
+  sanitizeViolationDetailCode,
   SlotQueueItemSchema,
   SyncPulseRequestSchema,
   SyncPulseResponseSchema,
@@ -59,6 +60,7 @@ import {
   type PromptCreditsSample,
   type QuotaOverrideRequestOutbound,
   type ReconciliationBucketStatus,
+  type SessionWatermarkItem,
   type SlotQueueItem,
   type SyncPulseRequest,
   type SyncPulseResponse,
@@ -93,12 +95,26 @@ export interface SyncTransportContext {
 export class SyncHttpError extends Error {
   public readonly statusCode: number;
   public readonly errorCode: string;
+  public readonly minClientVersion: string | null;
+  public readonly permanentAuthRevoked: boolean;
 
-  constructor(message: string, statusCode: number, errorCode: string) {
+  constructor(
+    message: string,
+    statusCode: number,
+    errorCode: string,
+    opts?: {
+      minClientVersion?: string | null;
+      permanentAuthRevoked?: boolean;
+    },
+  ) {
     super(message);
     this.name = "SyncHttpError";
     this.statusCode = statusCode;
     this.errorCode = errorCode;
+    this.minClientVersion = opts?.minClientVersion ?? null;
+    this.permanentAuthRevoked =
+      opts?.permanentAuthRevoked ??
+      ((statusCode === 401 || statusCode === 403) && errorCode !== "clock_skew");
   }
 }
 
@@ -116,17 +132,30 @@ function sleepMs(ms: number): Promise<void> {
 
 async function tryParseErrorPayload(
   response: Response,
-): Promise<{ error?: string; serverTimeMs?: number } | null> {
+): Promise<{
+  error?: string;
+  serverTimeMs?: number;
+  minClientVersion?: string;
+} | null> {
   try {
     const text = await response.clone().text();
     if (!text) return null;
-    const parsed = JSON.parse(text) as { error?: unknown; serverTimeMs?: unknown };
+    const parsed = JSON.parse(text) as {
+      error?: unknown;
+      serverTimeMs?: unknown;
+      minClientVersion?: unknown;
+    };
     return {
       error: typeof parsed.error === "string" ? parsed.error : undefined,
       serverTimeMs:
         typeof parsed.serverTimeMs === "number" &&
         Number.isFinite(parsed.serverTimeMs)
           ? parsed.serverTimeMs
+          : undefined,
+      minClientVersion:
+        typeof parsed.minClientVersion === "string" &&
+        parsed.minClientVersion.trim().length > 0
+          ? parsed.minClientVersion.trim()
           : undefined,
     };
   } catch {
@@ -257,18 +286,44 @@ function buildApiUrl(baseUrl: string, apiPath: string): {
 }
 
 /**
- * Enrolls this device's newly generated `Ed25519` public key using a 15-minute one-time enrollment code (`docs/03` §4.2).
- * Private key never leaves Win32 CurrentUser DPAPI!
+ * Fetches `wrappedDataKeyBlob` via authenticated post-enrollment request when `ctx` is available.
+ * Pre-enrollment callers MUST read `wrappedDataKeyBlob` directly from `POST /api/v1/agent/enroll` response
+ * (Hub auth-gates `/api/v1/agent/enrollment-key` in v0.7.0, returning 401/403/404 to unauthenticated requests).
  */
 export async function getEnrollmentEnvelope(params: {
-  hubApiBaseUrl: string; familyId: string; auditFilePath: string; allowLocalhostHttp?: boolean;
-  fetchImpl?: typeof fetch; proxyUrl?: string | null;
+  ctx?: SyncTransportContext | null;
+  hubApiBaseUrl: string;
+  familyId: string;
+  auditFilePath?: string;
+  allowLocalhostHttp?: boolean;
+  fetchImpl?: typeof fetch;
+  proxyUrl?: string | null;
 }): Promise<string | null> {
-  const { fullUrl } = buildApiUrl(params.hubApiBaseUrl, "/api/v1/agent/enrollment-key?familyId=" + encodeURIComponent(params.familyId));
-  const { response } = await auditedFetch({ ...params, method: "GET", url: fullUrl });
-  if (response?.status === 404) return null;
-  if (!response?.ok) throw new Error("Could not verify family enrollment keys");
-  const data = await response.json() as { wrappedDataKeyBlob?: string };
+  const apiPath = `/api/v1/agent/enrollment-key?familyId=${encodeURIComponent(params.familyId)}`;
+  const res = params.ctx
+    ? await signedAuditedFetch({
+        ctx: params.ctx,
+        method: "GET",
+        apiPath,
+      })
+    : await auditedFetch({
+        ...params,
+        method: "GET",
+        url: buildApiUrl(params.hubApiBaseUrl, apiPath).fullUrl,
+      });
+  const response = res.response;
+  if (
+    !response ||
+    response.status === 401 ||
+    response.status === 403 ||
+    response.status === 404
+  ) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`Could not verify family enrollment keys (HTTP ${response.status})`);
+  }
+  const data = (await response.json()) as { wrappedDataKeyBlob?: string | null };
   return data.wrappedDataKeyBlob ?? null;
 }
 
@@ -331,10 +386,27 @@ export async function enrollDeviceWithFamilyHub(params: {
   const ok = Boolean(res.response && res.response.ok);
   if (!ok) {
     const status = res.response?.status ?? 0;
-    throw new Error(`Device enrollment rejected by Family Hub (HTTP ${status})`);
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    throw new SyncHttpError(
+      `Device enrollment rejected by Family Hub (HTTP ${status})`,
+      status,
+      errBody?.error ?? `http_${status}`,
+      { minClientVersion: errBody?.minClientVersion ?? null },
+    );
   }
-  const result = await res.response!.json() as { wrappedDataKeyBlob?: string | null };
-  return { enrolled: true, statusCode: res.response!.status, wrappedDataKeyBlob: result.wrappedDataKeyBlob };
+  let wrappedDataKeyBlob: string | null = null;
+  try {
+    const result = (await res.response!.json()) as {
+      wrappedDataKeyBlob?: string | null;
+    };
+    wrappedDataKeyBlob =
+      typeof result?.wrappedDataKeyBlob === "string"
+        ? result.wrappedDataKeyBlob
+        : null;
+  } catch {
+    wrappedDataKeyBlob = null;
+  }
+  return { enrolled: true, statusCode: res.response!.status, wrappedDataKeyBlob };
 }
 
 export interface SendSyncPulseResult {
@@ -343,6 +415,7 @@ export interface SendSyncPulseResult {
   readonly response: SyncPulseResponse | null;
   readonly syncedEventsCount: number;
   readonly droppedRestrictedCount?: number;
+  readonly deadLetteredCount?: number;
   readonly chunksSent?: number;
   readonly proxyUsed?: boolean;
 }
@@ -398,6 +471,8 @@ export async function sendStatelessSyncPulse(params: {
   knownPriceCatalogVersion?: number;
   reportingPaused?: boolean;
   clientIntegrity?: ClientIntegrityPayload;
+  /** `K_blind`-salted session watermarks (`{ sessionDigest, totalTokens }`) for `session.wipe` detection. */
+  sessionWatermarks?: readonly SessionWatermarkItem[];
   stateDb: LocalStateDatabase;
   dryRun?: boolean;
   nowMs?: number;
@@ -421,6 +496,7 @@ export async function sendStatelessSyncPulse(params: {
       response: null,
       syncedEventsCount: 0,
       droppedRestrictedCount: 0,
+      deadLetteredCount: 0,
       chunksSent: 0,
     };
   }
@@ -440,6 +516,7 @@ export async function sendStatelessSyncPulse(params: {
 
   let totalSynced = 0;
   let totalDroppedRestricted = 0;
+  let totalDeadLettered = 0;
   let chunksSent = 0;
   let lastResponse: SyncPulseResponse | null = null;
   let proxyUsed = false;
@@ -491,13 +568,38 @@ export async function sendStatelessSyncPulse(params: {
       ...(isFirstChunk && params.clientIntegrity
         ? { clientIntegrity: params.clientIntegrity }
         : {}),
+      ...(isFirstChunk &&
+      params.sessionWatermarks &&
+      params.sessionWatermarks.length > 0 &&
+      !params.reportingPaused
+        ? { sessionWatermarks: [...params.sessionWatermarks].slice(0, 64) }
+        : {}),
     };
 
-    const packedBatch = packEventsBatchWithinByteCap(
+    // Quarantine any single oversized row (`> 63.5 KiB`) so healthy queued events keep draining cleanly!
+    const workingCandidates = [...rawCandidates];
+    let packedBatch = packEventsBatchWithinByteCap(
       baseEnvelope,
-      rawCandidates,
+      workingCandidates,
       maxChunkBytes,
     );
+    while (packedBatch.length === 0 && workingCandidates.length > 0) {
+      const poisoned = workingCandidates.shift()!;
+      params.stateDb.markEventIdsDeadLetter(
+        [poisoned.eventId],
+        "oversized_payload",
+      );
+      totalDeadLettered += 1;
+      packedBatch = packEventsBatchWithinByteCap(
+        baseEnvelope,
+        workingCandidates,
+        maxChunkBytes,
+      );
+    }
+
+    if (!isFirstChunk && packedBatch.length === 0) {
+      break;
+    }
 
     const pulseBody: SyncPulseRequest = SyncPulseRequestSchema.parse({
       ...baseEnvelope,
@@ -524,6 +626,7 @@ export async function sendStatelessSyncPulse(params: {
           response: null,
           syncedEventsCount: 0,
           droppedRestrictedCount: 0,
+          deadLetteredCount: totalDeadLettered,
           chunksSent: 0,
         };
       }
@@ -535,6 +638,7 @@ export async function sendStatelessSyncPulse(params: {
           `Sync pulse failed with HTTP ${fetchRes.response.status} (${code})`,
           fetchRes.response.status,
           code,
+          { minClientVersion: errBody?.minClientVersion ?? null },
         );
       }
 
@@ -552,6 +656,7 @@ export async function sendStatelessSyncPulse(params: {
           response: pulseRes,
           syncedEventsCount: 0,
           droppedRestrictedCount: 0,
+          deadLetteredCount: totalDeadLettered,
           chunksSent,
           proxyUsed,
         };
@@ -588,14 +693,28 @@ export async function sendStatelessSyncPulse(params: {
         }
       }
 
-      // Stop draining if we had fewer candidates than packed (queue drained!) or no progress possible
-      if (rawCandidates.length <= packedBatch.length || packedBatch.length === 0) {
+      // Stop draining if all remaining candidates were packed or no progress possible
+      if (workingCandidates.length <= packedBatch.length || packedBatch.length === 0) {
         break;
       }
     } catch (err) {
-      // Single backoff write on error (`B-14a` / `B-33`: eliminates duplicate `>=500` backoff!)
       if (packedBatch.length > 0 && !params.dryRun) {
-        params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);
+        if (err instanceof SyncHttpError && err.permanentAuthRevoked) {
+          // Permanent 401/403 device revocation: DO NOT spin retry backoff; caller halts sync!
+        } else if (
+          err instanceof SyncHttpError &&
+          (err.statusCode === 400 || err.statusCode === 413)
+        ) {
+          // Permanent payload/size rejection: dead-letter poisoned batch so future events drain cleanly!
+          params.stateDb.markEventIdsDeadLetter(
+            packedBatch.map((r) => r.eventId),
+            err.errorCode || `http_${err.statusCode}`,
+          );
+          totalDeadLettered += packedBatch.length;
+        } else {
+          // Transient error or HTTP 426 upgrade required: single backoff write (zero duplicate backoff!)
+          params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);
+        }
       }
       throw err;
     }
@@ -607,6 +726,7 @@ export async function sendStatelessSyncPulse(params: {
     response: lastResponse,
     syncedEventsCount: totalSynced,
     droppedRestrictedCount: totalDroppedRestricted,
+    deadLetteredCount: totalDeadLettered,
     chunksSent,
     proxyUsed,
   };
@@ -978,6 +1098,7 @@ export interface RemoteChatRoomSummary {
   readonly memberAccountBlindIds: string[];
   readonly createdAtMs: number;
   readonly wrappedKeyBlob?: string | null;
+  readonly needsRekey?: boolean;
 }
 
 export interface RemoteChatMessageRecord {
@@ -1209,13 +1330,14 @@ export async function sendAgentViolationReport(params: {
   detailCode?: string;
   nowMs?: number;
 }): Promise<AgentViolationReportResponse> {
+  const cleanDetailCode = sanitizeViolationDetailCode(params.detailCode);
   const payload: AgentViolationReportRequest =
     AgentViolationReportRequestSchema.parse({
       familyId: params.ctx.familyId,
       accountBlindId: params.accountBlindId,
       violationKind: params.violationKind,
       ...(params.bucketId ? { bucketId: params.bucketId } : {}),
-      ...(params.detailCode ? { detailCode: params.detailCode.slice(0, 128) } : {}),
+      ...(cleanDetailCode ? { detailCode: cleanDetailCode } : {}),
     });
   const res = await signedAuditedFetch({
     ctx: params.ctx,
@@ -1248,6 +1370,7 @@ export interface HibernatingWsPushCallbacks {
   onPolicyUpdated?: (data: {
     policyRevision: number;
     myBucketBudgets?: MemberBucketBudgetView[];
+    lockedBuckets?: string[];
   }) => void;
   onGrantEvent?: (data: {
     eventType: "GRANT_REQUEST_CREATED" | "GRANT_VOTE_UPDATED" | "GRANT_DECIDED";
@@ -1265,43 +1388,101 @@ export interface HibernatingWsPushCallbacks {
     serverTimeMs?: number;
   }) => void;
   onViolationAlert?: (alert: PolicyViolationAlert) => void;
+  onAuthHalted?: (info: {
+    closeCode?: number;
+    reason?: string;
+  }) => void;
   onDisconnect?: () => void;
+}
+
+/**
+ * Full-jitter exponential backoff (`[500ms, min(60_000, 2_000 * 2^attempt)]`) preventing thundering herd reconnects.
+ */
+export function computeWsReconnectDelayMs(
+  attempt: number,
+  randFn: () => number = Math.random,
+): number {
+  const capMs = Math.min(60_000, 2_000 * Math.pow(2, Math.min(5, Math.max(0, attempt))));
+  const r = Math.min(1, Math.max(0, randFn()));
+  return Math.max(500, Math.floor(r * capMs));
+}
+
+function isWsAuthRevocationClose(closeCode?: number, reason?: string): boolean {
+  if (closeCode === 1008 || closeCode === 4401 || closeCode === 4403) {
+    return true;
+  }
+  const lower = (reason ?? "").toLowerCase();
+  return (
+    lower.includes("401") ||
+    lower.includes("403") ||
+    lower.includes("unauthorized") ||
+    lower.includes("forbidden") ||
+    lower.includes("revoked")
+  );
 }
 
 export class FamilyHibernatingWsClient {
   private ws: WebSocket | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private pongWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private closedExplicitly = false;
+  private authHalted = false;
   private lastConnectArgs: {
     ctx: SyncTransportContext;
     activeAccountBlindId: string;
     callbacks: HibernatingWsPushCallbacks;
     autoReconnect: boolean;
+    keepaliveIntervalMs: number;
+    pongTimeoutMs: number;
+    randomFn: () => number;
   } | null = null;
 
   public get isConnected(): boolean {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
 
+  public get isAuthHalted(): boolean {
+    return this.authHalted;
+  }
+
   public async connect(
     ctx: SyncTransportContext,
     activeAccountBlindId: string,
     callbacks: HibernatingWsPushCallbacks,
-    opts?: { autoReconnect?: boolean },
+    opts?: {
+      autoReconnect?: boolean;
+      keepaliveIntervalMs?: number;
+      pongTimeoutMs?: number;
+      randomFn?: () => number;
+    },
   ): Promise<boolean> {
     this.disconnect();
     this.closedExplicitly = false;
+    this.authHalted = false;
     this.reconnectAttempt = 0;
     const autoReconnect = opts?.autoReconnect ?? true;
+    const keepaliveIntervalMs = Math.max(50, opts?.keepaliveIntervalMs ?? 45_000);
+    const pongTimeoutMs = Math.max(20, opts?.pongTimeoutMs ?? 15_000);
+    const randomFn = opts?.randomFn ?? Math.random;
     this.lastConnectArgs = {
       ctx,
       activeAccountBlindId,
       callbacks,
       autoReconnect,
+      keepaliveIntervalMs,
+      pongTimeoutMs,
+      randomFn,
     };
-    return this.openSocketOnce(ctx, activeAccountBlindId, callbacks, autoReconnect);
+    return this.openSocketOnce(
+      ctx,
+      activeAccountBlindId,
+      callbacks,
+      autoReconnect,
+      keepaliveIntervalMs,
+      pongTimeoutMs,
+    );
   }
 
   private async openSocketOnce(
@@ -1309,6 +1490,8 @@ export class FamilyHibernatingWsClient {
     activeAccountBlindId: string,
     callbacks: HibernatingWsPushCallbacks,
     autoReconnect: boolean,
+    keepaliveIntervalMs: number,
+    pongTimeoutMs: number,
   ): Promise<boolean> {
     const wsBase = ctx.hubApiBaseUrl
       .trim()
@@ -1384,18 +1567,41 @@ export class FamilyHibernatingWsClient {
         ]);
         this.ws = socket;
 
+        const clearPongWatchdog = () => {
+          if (this.pongWatchdogTimer) {
+            clearTimeout(this.pongWatchdogTimer);
+            this.pongWatchdogTimer = null;
+          }
+        };
+
         socket.addEventListener("open", () => {
           everOpened = true;
           this.reconnectAttempt = 0;
           // `B-40`: Defer WS outbound audit logging until socket actually opens!
           logWsAudit("ws_hibernation_open", 101);
 
-          // Edge 0-cost auto-response keepalive (`WebSocketRequestResponsePair("ping", "pong")`)
+          // Edge 0-cost auto-response keepalive (`WebSocketRequestResponsePair("ping", "pong")`) + pong watchdog!
           this.keepaliveTimer = setInterval(() => {
-            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-              this.ws.send("ping");
+            if (this.ws === socket && socket.readyState === WebSocket.OPEN) {
+              clearPongWatchdog();
+              this.pongWatchdogTimer = setTimeout(() => {
+                this.pongWatchdogTimer = null;
+                if (this.ws === socket && socket.readyState === WebSocket.OPEN) {
+                  try {
+                    socket.close(4000, "pong_timeout");
+                  } catch {
+                    // Ignore close error
+                  }
+                }
+              }, pongTimeoutMs);
+              this.pongWatchdogTimer.unref?.();
+              try {
+                socket.send("ping");
+              } catch {
+                clearPongWatchdog();
+              }
             }
-          }, 45_000);
+          }, keepaliveIntervalMs);
           this.keepaliveTimer.unref?.();
 
           if (!settled) {
@@ -1405,6 +1611,8 @@ export class FamilyHibernatingWsClient {
         });
 
         socket.addEventListener("message", (ev) => {
+          // Any inbound frame (including `"pong"`) proves socket liveness -> reset pong watchdog!
+          clearPongWatchdog();
           const text = typeof ev.data === "string" ? ev.data : "";
           if (!text || text === "pong") {
             return;
@@ -1417,6 +1625,7 @@ export class FamilyHibernatingWsClient {
               peerActiveLeases?: unknown[];
               policyRevision?: number;
               myBucketBudgets?: unknown[];
+              lockedBuckets?: unknown[];
               grant?: unknown;
               roomId?: string;
               message?: RemoteChatMessageRecord;
@@ -1442,9 +1651,15 @@ export class FamilyHibernatingWsClient {
                     MemberBucketBudgetViewSchema.parse(b),
                   )
                 : undefined;
+              const lockedBuckets = Array.isArray(msg.lockedBuckets)
+                ? msg.lockedBuckets.filter(
+                    (b): b is string => typeof b === "string" && b.trim().length > 0,
+                  )
+                : undefined;
               callbacks.onPolicyUpdated?.({
                 policyRevision: msg.policyRevision,
                 myBucketBudgets: budgets,
+                ...(lockedBuckets ? { lockedBuckets } : {}),
               });
             } else if (
               (msg.type === "GRANT_REQUEST_CREATED" ||
@@ -1504,11 +1719,17 @@ export class FamilyHibernatingWsClient {
           }
         });
 
-        const handleClose = (isError: boolean) => {
+        const handleClose = (
+          isError: boolean,
+          closeCode?: number,
+          closeReason?: string,
+        ) => {
           if (closedHandled) return;
           closedHandled = true;
           this.cleanupKeepalive();
-          this.ws = null;
+          if (this.ws === socket) {
+            this.ws = null;
+          }
           logWsAudit(
             everOpened
               ? "ws_hibernation_close"
@@ -1522,15 +1743,43 @@ export class FamilyHibernatingWsClient {
             resolve(false);
           }
           if (!this.closedExplicitly) {
+            if (isWsAuthRevocationClose(closeCode, closeReason)) {
+              this.authHalted = true;
+              this.lastConnectArgs = null;
+              this.cleanupTimers();
+              callbacks.onAuthHalted?.({ closeCode, reason: closeReason });
+              callbacks.onDisconnect?.();
+              return;
+            }
             callbacks.onDisconnect?.();
-            if (autoReconnect && this.lastConnectArgs) {
+            if (autoReconnect && this.lastConnectArgs && !this.authHalted) {
               this.scheduleReconnect();
             }
           }
         };
 
-        socket.addEventListener("error", () => handleClose(true));
-        socket.addEventListener("close", () => handleClose(false));
+        socket.addEventListener("error", (ev: unknown) => {
+          const rec =
+            ev && typeof ev === "object"
+              ? (ev as { message?: unknown; error?: { message?: unknown } })
+              : null;
+          const msg =
+            typeof rec?.message === "string"
+              ? rec.message
+              : typeof rec?.error?.message === "string"
+                ? rec.error.message
+                : undefined;
+          handleClose(true, undefined, msg);
+        });
+        socket.addEventListener("close", (ev: unknown) => {
+          const rec =
+            ev && typeof ev === "object"
+              ? (ev as { code?: unknown; reason?: unknown })
+              : null;
+          const code = typeof rec?.code === "number" ? rec.code : undefined;
+          const reason = typeof rec?.reason === "string" ? rec.reason : undefined;
+          handleClose(false, code, reason);
+        });
       } catch {
         logWsAudit("ws_hibernation_error", null);
         this.disconnect();
@@ -1540,20 +1789,32 @@ export class FamilyHibernatingWsClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.closedExplicitly || this.reconnectTimer || !this.lastConnectArgs) {
+    if (
+      this.closedExplicitly ||
+      this.authHalted ||
+      this.reconnectTimer ||
+      !this.lastConnectArgs
+    ) {
       return;
     }
-    const delayMs = Math.min(60_000, 2_000 * Math.pow(2, Math.min(5, this.reconnectAttempt)));
+    const delayMs = computeWsReconnectDelayMs(
+      this.reconnectAttempt,
+      this.lastConnectArgs.randomFn,
+    );
     this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.closedExplicitly || !this.lastConnectArgs) return;
+      if (this.closedExplicitly || this.authHalted || !this.lastConnectArgs) {
+        return;
+      }
       const args = this.lastConnectArgs;
       void this.openSocketOnce(
         args.ctx,
         args.activeAccountBlindId,
         args.callbacks,
         args.autoReconnect,
+        args.keepaliveIntervalMs,
+        args.pongTimeoutMs,
       );
     }, delayMs);
     this.reconnectTimer.unref?.();
@@ -1563,6 +1824,10 @@ export class FamilyHibernatingWsClient {
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
+    }
+    if (this.pongWatchdogTimer) {
+      clearTimeout(this.pongWatchdogTimer);
+      this.pongWatchdogTimer = null;
     }
   }
 

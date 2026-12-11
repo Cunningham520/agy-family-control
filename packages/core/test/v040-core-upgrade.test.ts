@@ -19,6 +19,7 @@ import {
   computeLedgerRenewalReminders,
   computePayloadHash,
   convertWirePriceCatalogItems,
+  CORE_CLIENT_VERSION,
   createDefaultFamilyCovenant,
   decodeGenMetadataBlob,
   decodeJoinPackage,
@@ -61,6 +62,7 @@ import {
   PrivacyPolicyViolationError,
   QUOTA_TIER_SPEC,
   readRecentOutboundAuditEntries,
+  recordLsSchemaFallback,
   resetGlobalLsSchemaHealth,
   resolveEffectiveContextWindow,
   resolveOutboundProxyUrl,
@@ -472,7 +474,7 @@ describe("v0.4.0 Core Upgrade — B-11 Protobuf Tag 5/9/13 & D-10 Schema Drift",
     assert.equal(priced.costMicroUsd, 676_000);
     assert.equal(priced.pricingStatus, "priced");
 
-    // Inject unknown wire tags to verify D-10 drift detection
+    // Additive unknown wire tags with healthy decode stay `ok` (v0.7.0 P0-9: drift is failure-driven, NOT additive tag noise)
     const driftedBlob = encodeGenMetadataBlob({
       inputTokens: 1000,
       outputTokens: 500,
@@ -484,11 +486,17 @@ describe("v0.4.0 Core Upgrade — B-11 Protobuf Tag 5/9/13 & D-10 Schema Drift",
     });
     const decDrift1 = decodeGenMetadataBlob(driftedBlob);
     assert.deepEqual(decDrift1?.unknownUsageTags, [21, 22]);
-    assert.equal(getGlobalLsSchemaHealth().status, "degraded");
-
-    decodeGenMetadataBlob(driftedBlob); // now >= 3 unknown tag observations -> drift_detected
-    assert.equal(getGlobalLsSchemaHealth().status, "drift_detected");
+    assert.equal(getGlobalLsSchemaHealth().status, "ok");
     assert.deepEqual(getGlobalLsSchemaHealth().unknownTagsSample, [21, 22]);
+
+    // Actual decode failures drive `degraded` (>=2 streak) -> `drift_detected` (>=5 streak)
+    recordLsSchemaFallback();
+    recordLsSchemaFallback();
+    assert.equal(getGlobalLsSchemaHealth().status, "degraded");
+    recordLsSchemaFallback();
+    recordLsSchemaFallback();
+    recordLsSchemaFallback();
+    assert.equal(getGlobalLsSchemaHealth().status, "drift_detected");
     resetGlobalLsSchemaHealth();
   });
 });
@@ -621,6 +629,7 @@ describe("v0.4.0 Core Upgrade — B-12 Dual-Bucket, D-05 2026-12 Pricing, B-39 S
     const blindId = "c".repeat(64);
     try {
       const now = 1_765_272_000_000;
+      stateDb.recordAccountTimelineTransition(blindId, now - 10_000);
       const windowResets = new Map<string, number>([
         ["3p-5h", now + 18_000_000],
         ["3p-weekly", now + 7 * 86_400_000],
@@ -2032,7 +2041,7 @@ describe("v0.4.0 Core Upgrade — Compliant New Helper Modules", () => {
         fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
       });
 
-      assert.equal(report.coreVersion, "0.5.1");
+      assert.equal(report.coreVersion, CORE_CLIENT_VERSION);
       assert.ok(report.checks.some((c) => c.id === "node_version" && c.status === "ok"));
       assert.ok(report.checks.some((c) => c.id === "config_integrity" && c.status === "ok"));
       assert.ok(report.checks.some((c) => c.id === "sidecar_alive" && c.status === "ok"));

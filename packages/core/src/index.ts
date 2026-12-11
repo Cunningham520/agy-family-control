@@ -1,7 +1,9 @@
 // ============================================================================
-// @agy-family-control/core Complete Public Barrel Exports (v0.5.0)
+// @agy-family-control/core Complete Public Barrel Exports (v0.7.0)
 // ============================================================================
 
+export * from "./quiet-sqlite-warning.ts";
+export * from "./app-storage-fast.ts";
 export * from "./schemas.ts";
 export * from "./crypto-e2ee.ts";
 export * from "./integrity.ts";

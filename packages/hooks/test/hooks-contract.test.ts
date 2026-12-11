@@ -335,7 +335,7 @@ test("§6.2 Test 4: Fail-Open exit 0 on corrupt state/stdin & <150ms cutoff on 5
   assert.ok(p99 < p99LimitMs, `Expected hot-path PreInvocation P99 < ${p99LimitMs}ms, got ${p99.toFixed(2)}ms`);
 });
 
-test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or additionalContext", async (t) => {
+test("Zero systemMessage.metadata & zero additionalContext across ALL lsVersions (P1-L1 protobuf panic fix)", async (t) => {
   assert.equal(supportsUserMarkdownMetadata("2.35.0"), false);
   assert.equal(supportsUserMarkdownMetadata("2.37.9"), false);
   assert.equal(supportsUserMarkdownMetadata(null), false);
@@ -361,7 +361,7 @@ test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or add
     },
   ];
 
-  // Case A: lsVersion 2.35.0 without economy steering -> `{}` (zero metadata, zero additionalContext)
+  // Case A: lsVersion 2.35.0 -> emits plain systemMessage.systemMessage with ZERO metadata & ZERO additionalContext
   fs.writeFileSync(
     path.join(sandbox, "quota-state.json"),
     JSON.stringify(
@@ -384,33 +384,11 @@ test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or add
     nowMs: NOW_MS,
   });
   assertStrictProtoJsonKeys(oldNoEco);
-  assert.deepEqual(oldNoEco, {});
+  assert.equal(oldNoEco.terminationBehavior, "");
+  assert.equal("metadata" in (oldNoEco.injectSteps?.[0]?.systemMessage ?? {}), false);
+  assert.ok((oldNoEco.injectSteps?.[0]?.systemMessage?.systemMessage ?? "").includes("96.0%"));
 
-  // Case B: lsVersion 2.35.0 never injects auto-downgrade or user_markdown metadata
-  fs.writeFileSync(
-    path.join(sandbox, "quota-state.json"),
-    JSON.stringify(
-      buildSnapshot({
-        lsVersion: "2.35.0",
-        myBucketBudgets: sprintBudget,
-      }),
-    ),
-    "utf8",
-  );
-  const oldWithEco = await executeHookEvent({
-    eventName: "PreInvocation",
-    input: {
-      conversationId: "22222222-3333-4444-8555-666666666662",
-      invocationNum: 0,
-      modelName: "claude-opus-4-6",
-    },
-    pluginDataDir: sandbox,
-    nowMs: NOW_MS,
-  });
-  assertStrictProtoJsonKeys(oldWithEco);
-  assert.deepEqual(oldWithEco, {});
-
-  // Case C: lsVersion 2.38.0 -> emits 0-Token metadata.user_markdown (L4/L5 alert) with empty systemMessage
+  // Case B: lsVersion 2.38.0 -> emits plain systemMessage.systemMessage with ZERO metadata (never user_markdown!)
   fs.writeFileSync(
     path.join(sandbox, "quota-state.json"),
     JSON.stringify(
@@ -419,7 +397,7 @@ test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or add
         myBucketBudgets: [
           {
             ...sprintBudget[0]!,
-            myUsedPpm: 210_000, // 84% -> L5 critical alert
+            myUsedPpm: 210_000, // 84% -> L3/L4 alert
           },
         ],
       }),
@@ -438,10 +416,10 @@ test("lsVersion >= 2.38 gating: 2.35.0 never emits metadata.user_markdown or add
   });
   assertStrictProtoJsonKeys(modernOut);
   assert.equal(modernOut.terminationBehavior, "");
-  assert.equal(modernOut.injectSteps?.[0]?.systemMessage?.systemMessage, "");
+  assert.equal("metadata" in (modernOut.injectSteps?.[0]?.systemMessage ?? {}), false);
   assert.ok(
-    modernOut.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown.includes("84.0%"),
-    "Expected zero-context user_markdown banner on lsVersion >= 2.38",
+    (modernOut.injectSteps?.[0]?.systemMessage?.systemMessage ?? "").includes("84.0%"),
+    "Expected plain metadata-free systemMessage banner on lsVersion >= 2.38",
   );
 });
 
@@ -650,9 +628,10 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
     nowMs: NOW_MS + 2_000,
   });
   assert.ok(
-    firstWarnL5.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown.includes("96.8%"),
+    (firstWarnL5.injectSteps?.[0]?.systemMessage?.systemMessage ?? "").includes("96.8%"),
     "Escalating from L4 band to L5 band must fire critical alert once",
   );
+  assert.equal("metadata" in (firstWarnL5.injectSteps?.[0]?.systemMessage ?? {}), false);
 
   // Drop back to healthy L2 -> clears debounce record
   fs.writeFileSync(
@@ -898,16 +877,17 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
   assertStrictProtoJsonKeys(sessionOut);
   assert.equal(spawned.length, 1);
   assert.equal(spawned[0]?.reason, "session_start");
-  const sessionMarkdown =
-    sessionOut.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
+  const sessionMsg =
+    sessionOut.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+  assert.equal("metadata" in (sessionOut.injectSteps?.[0]?.systemMessage ?? {}), false);
   assert.ok(
-    sessionMarkdown.includes("Claude / GPT 第三方模型 · 5小时限额"),
-    `Expected readable bilingual bucket title in SessionStart markdown, got: ${sessionMarkdown}`,
+    sessionMsg.includes("Claude / GPT 第三方模型 · 5小时限额"),
+    `Expected readable bilingual bucket title in SessionStart message, got: ${sessionMsg}`,
   );
   assert.equal(
-    sessionMarkdown.includes("3p-5h"),
+    sessionMsg.includes("3p-5h"),
     false,
-    `Raw bucket ID 3p-5h must not appear in user-visible markdown: ${sessionMarkdown}`,
+    `Raw bucket ID 3p-5h must not appear in user-visible message: ${sessionMsg}`,
   );
 
   // 2. PostInvocation: normal invocationNum < 10 returns `{}`, runaway invocationNum >= 10 piercing 105% terminates!
@@ -1145,10 +1125,11 @@ test("v0.3.0 hooks emit readable bucket titles + dual reset times and expose syn
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
   });
-  const warnMd = warnOut.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
-  assert.ok(warnMd.includes("Claude / GPT 第三方模型 · 5小时限额"));
-  assert.equal(warnMd.includes("3p-5h"), false);
-  assert.match(warnMd, /\d{2}:\d{2}/, "Expected exact clock reset time in dual reset formatting");
+  const warnMsg = warnOut.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+  assert.equal("metadata" in (warnOut.injectSteps?.[0]?.systemMessage ?? {}), false);
+  assert.ok(warnMsg.includes("Claude / GPT 第三方模型 · 5小时限额"));
+  assert.equal(warnMsg.includes("3p-5h"), false);
+  assert.match(warnMsg, /\d{2}:\d{2}/, "Expected exact clock reset time in dual reset formatting");
 
   // 2. Seed two local profiles & exercise set-account-alias / remove-account-profile / switch-preflight via bundled CLI
   const profilesPath = path.join(dataDir, "account-profiles.json");

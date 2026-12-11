@@ -1,4 +1,4 @@
-// AUTO-GENERATED & 100% SYNCED WITH packages/cf-hub/web/index.html (v0.4.0)
+// AUTO-GENERATED & 100% SYNCED WITH packages/cf-hub/web/index.html (v0.7.0)
 // Strict Same-Origin CSP · Direction 1: Slate Instrument · Zero external CDN / inline scripts / inline styles
 
 export const DASHBOARD_HTML = `<!DOCTYPE html>
@@ -65,7 +65,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span id="rail-brand-sub" class="rail-brand__sub" data-i18n="brandSubtitle">精密配额仪表台</span>
           </div>
         </div>
+        <div class="rail-view-switch" role="group" aria-label="视图模式" data-i18n-aria-label="viewModeAria">
+          <button id="btn-view-focused" type="button" class="rail-view-btn is-active" data-view-mode="focused" aria-pressed="true" data-i18n="viewModeFocused">聚焦视图</button>
+          <button id="btn-view-all" type="button" class="rail-view-btn" data-view-mode="all" aria-pressed="false" data-i18n="viewModeAll">全页视图</button>
+        </div>
         <nav class="rail-nav" id="rail-nav" aria-label="控制台分区" data-i18n-aria-label="navSectionsAria">
+          <div class="rail-group-label" data-i18n="navGroupDaily">日常监测与协同</div>
           <a class="rail-nav__link is-active" href="#sec-overview" data-nav="sec-overview">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="5" rx="1.5" /><rect x="13" y="10" width="8" height="11" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /></svg>
@@ -93,6 +98,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </span>
             <span id="rail-chat-unread" class="rail-count rail-count--alert mono is-hidden">0</span>
           </a>
+          <div class="rail-group-label" data-i18n="navGroupAdmin">治理与管理设置</div>
           <a class="rail-nav__link" href="#sec-governance" data-nav="sec-governance">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
@@ -254,6 +260,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <span data-i18n="handoffPendingHint">已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。</span>
           </div>
 
+          <div id="auth-bootstrap-guide" class="bootstrap-guide is-hidden" role="region" aria-labelledby="auth-boot-guide-title">
+            <strong id="auth-boot-guide-title" class="bootstrap-guide__title" data-i18n="authBootGuideTitle">首次部署引导 · 3 步启用零知识家庭中心</strong>
+            <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">当前云端尚未创建家庭组，已自动切换至「部署管理员令牌」标签页：</p>
+            <ol class="bootstrap-steps">
+              <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">在下方粘贴部署时生成的 DASHBOARD_ADMIN_TOKEN 并点击「解锁控制台」。</span></li>
+              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">完成首次家庭组初始化，并离线备份自动生成的双密钥（家庭共享密钥 + 主号管理员密钥）。</span></li>
+              <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成一次性 agy-join:// 加入串，在本地插件「绑定与安全」页粘贴并输入家庭共享密钥完成入组。</span></li>
+            </ol>
+          </div>
+
           <p class="panel__desc" data-i18n="adminAuthDesc">明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。</p>
 
           <div class="kdf-grid">
@@ -311,7 +327,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="btn-auth-open-demo" type="button" class="btn btn--secondary btn--sm" data-i18n="btnOpenDemo">打开离线演示</button>
           </div>
           <div class="win-guide-strip">
-            <span class="meta-note" data-i18n="winClientGuide">Windows 10/11 客户端插件：请解压官方 win-x64 发行包并以 PowerShell 运行 install.ps1（支持免编译安装与一键加入串）。</span>
+            <span class="meta-note" data-i18n="winClientGuide">客户端插件安装：Windows 10/11 请从 GitHub Releases 下载运行 install-from-release.ps1（或解压发行包运行 install.ps1）；macOS / Linux 请运行 scripts/install.sh（支持免编译安装与 agy-join:// 一键入组）。</span>
           </div>
         </section>
 
@@ -459,6 +475,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <span id="violations-count-pill" class="pill pill--ok mono">0</span>
                 </div>
                 <div class="panel__body">
+                  <div id="forensics-summary-host" class="forensics-summary-grid is-hidden"></div>
                   <div id="violations-list" class="stack-list"></div>
                 </div>
               </article>
@@ -929,6 +946,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <div id="chat-active-members-chips" class="chip-grid"></div>
                   </div>
 
+                  <div id="chat-rekey-banner" class="rekey-banner is-hidden" role="alert">
+                    <span id="chat-rekey-text" data-i18n="chatRekeyBannerText">该私有群聊因成员变动需重新封装房间密钥后方可继续加密发言。</span>
+                    <button id="btn-chat-rekey-room" type="button" class="btn btn--primary btn--sm" data-i18n="btnChatRekeyRoom">立即重新封装密钥</button>
+                  </div>
+
                   <div class="chat-layout">
                     <aside class="chat-sidebar" aria-label="群聊房间" data-i18n-aria-label="chatRoomsAria">
                       <div id="chat-rooms-list" class="room-list"></div>
@@ -1077,12 +1099,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </div>
           </section>
 
-          <!-- Zero-PII External Notifications (Generic + Telegram ONLY) & Browser DND -->
+          <!-- Zero-PII External Notifications (6 Platforms) & Browser DND -->
           <section id="sec-notify" class="two-col-grid section-anchor" aria-labelledby="notify-heading">
             <article id="admin-webhooks-card" class="panel" aria-labelledby="notify-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Generic Webhook & Telegram）</h2>
+                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）</h2>
                   <p class="panel__desc" data-i18n="whDesc">离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。</p>
                 </div>
                 <button id="btn-toggle-wh-form" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnAddWebhook">+ 添加推送渠道</button>
@@ -1100,6 +1122,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <select id="wh-channel-type" class="input">
                         <option value="generic" data-i18n="whChanGeneric">Generic Webhook (HTTPS JSON)</option>
                         <option value="telegram" data-i18n="whChanTelegram">Telegram Bot</option>
+                        <option value="feishu" data-i18n="whChanFeishu">飞书机器人 (Feishu / Lark)</option>
+                        <option value="dingtalk" data-i18n="whChanDingtalk">钉钉机器人 (DingTalk)</option>
+                        <option value="wecom" data-i18n="whChanWecom">企业微信机器人 (WeCom)</option>
+                        <option value="discord" data-i18n="whChanDiscord">Discord Webhook</option>
                       </select>
                     </label>
                     <label class="field">
@@ -1137,6 +1163,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="policy_violation" checked /><span data-i18n="whEvPolicyViolation">无权限违规告警</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">防篡改完整性告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="forensics_alert" checked /><span data-i18n="whEvForensicsAlert">零 PII 取证异常告警</span></label>
                     </div>
                   </div>
                   <div class="btn-row btn-row--end">
@@ -1223,7 +1250,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <h2 id="trends-heading" class="panel__title" data-i18n="trendsTitle">30 天日预聚合趋势（仅主号可见）</h2>
                     <p class="panel__desc" data-i18n="trendsDesc">读取日预聚合卷表（单次加载 D1 总读行 &lt;1,000 行，普通成员不可见历史时间线）。</p>
                   </div>
-                  <span id="trends-total-pill" class="pill pill--muted mono">$0.00 · 0 步</span>
+                  <div class="btn-row">
+                    <div id="trends-range-tabs" class="seg-tabs" role="tablist" aria-label="趋势时间范围" data-i18n-aria-label="trendsRangeAria">
+                      <button type="button" class="seg-tab" role="tab" aria-selected="false" data-trends-range="24h" data-i18n="range24h">24h</button>
+                      <button type="button" class="seg-tab" role="tab" aria-selected="false" data-trends-range="7d" data-i18n="range7d">7天</button>
+                      <button type="button" class="seg-tab is-active" role="tab" aria-selected="true" data-trends-range="30d" data-i18n="range30d">30天</button>
+                    </div>
+                    <span id="trends-total-pill" class="pill pill--muted mono">$0.00 · 0 步</span>
+                  </div>
                 </div>
                 <div class="panel__body">
                   <div id="trends-chart-host" class="svg-chart-host"></div>
@@ -1288,10 +1322,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </div>
                   <div class="btn-row">
                     <span id="price-catalog-version-pill" class="pill pill--muted mono">v1</span>
+                    <button id="btn-sync-pricing-now" type="button" class="btn btn--ghost btn--sm" data-i18n="btnSyncPricingNow">立即同步价目</button>
                     <button id="btn-toggle-price-edit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddPrice">+ 维护价格</button>
                   </div>
                 </div>
                 <div class="panel__body stack-list">
+                  <span id="pricing-sync-meta" class="meta-note is-hidden"></span>
                   <div id="pool-calibrations-host" class="chip-grid"></div>
                   <form id="form-price-entry" class="stack-form subpanel is-hidden">
                     <div class="inline-pair">
@@ -1375,7 +1411,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </article>
             </section>
 
-            <!-- Owner-Only Plugin Build Integrity Whitelist (v0.5.0) -->
+            <!-- Owner-Only Plugin Build Integrity Whitelist & Min Client Version Gate (v0.7.0) -->
             <article id="integrity-hashes-card" class="panel is-hidden" aria-labelledby="integrity-hashes-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
@@ -1392,6 +1428,21 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </label>
                   <div class="btn-row btn-row--end">
                     <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存完整性白名单</button>
+                  </div>
+                </form>
+
+                <form id="form-min-client-version" class="min-version-bar">
+                  <div class="subpanel-head-row">
+                    <div>
+                      <h3 class="subhead" data-i18n="minVersionTitle">最低客户端版本门禁（HTTP 426 升级要求）</h3>
+                      <p class="meta-note" data-i18n="minVersionDesc">低于该 SemVer 版本的插件同步请求将被服务端返回 426 并提示更新；留空则关闭门禁。</p>
+                    </div>
+                    <span id="min-client-version-pill" class="pill pill--muted mono" data-i18n="minVersionUnset">未限制</span>
+                  </div>
+                  <div class="input-action-row">
+                    <input id="min-client-version-input" type="text" class="input input--mono" data-i18n-placeholder="minVersionPlaceholder" placeholder="例如：0.7.0（留空关闭）" maxlength="32" spellcheck="false" />
+                    <button id="btn-clear-min-version" type="button" class="btn btn--ghost btn--sm" data-i18n="btnClearMinVersion">清除门禁</button>
+                    <button id="btn-save-min-version" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveMinVersion">保存最低版本</button>
                   </div>
                 </form>
               </div>
@@ -1484,9 +1535,22 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 </div>
               </div>
 
+              <div class="epoch-option-row">
+                <label class="device-chip">
+                  <input id="v2-rotate-epoch-cb" type="checkbox" />
+                  <span data-i18n="epochRotateCheckboxLabel">启用前向保密纪元轮换 (Epoch Rotation)</span>
+                </label>
+                <span class="meta-note" data-i18n="epochRotateHint">开启后将创建全新加密纪元（使用新密钥封包上一纪元密钥以保留历史数据），移除旧成员后其无法解密未来新密文。</span>
+              </div>
+
               <div id="key-versions-wrap" class="stack-list is-hidden">
                 <span class="field__label" data-i18n="keyVersionsTitle">密钥版本记录</span>
                 <div id="key-versions-list" class="chip-grid"></div>
+              </div>
+
+              <div id="key-epochs-wrap" class="stack-list is-hidden">
+                <span class="field__label" data-i18n="keyEpochsTitle">前向保密加密纪元链 (Key Epochs)</span>
+                <div id="key-epochs-list" class="chip-grid"></div>
               </div>
 
               <div class="two-col-grid admin-sec-grid">
@@ -1513,14 +1577,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
       </footer>
     </div>
   </div>
 
   <!-- Accessible Zero-Inline In-App Modal System (Confirm / PIN / 12m Cooldown / Mandatory Backup) -->
   <div id="app-modal-backdrop" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
-    <div class="modal-card">
+    <div class="modal-card" tabindex="-1">
       <div class="modal-card__head">
         <h3 id="app-modal-title" class="panel__title"></h3>
         <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="Close" data-i18n-aria-label="btnClose">×</button>
@@ -1534,7 +1598,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 `;
 
 export const DASHBOARD_CSS = `/* ==========================================================================
-   agy-family-control v0.4.0 · Direction 1: Slate Instrument (精密光学仪器)
+   agy-family-control v0.7.0 · Direction 1: Slate Instrument (精密光学仪器)
    Strict zero-inline CSP stylesheet (/app.css) · Dark default + Light theme
    ========================================================================== */
 
@@ -1595,6 +1659,7 @@ html[data-theme="dark"] {
   --tier-l4-ink: #FB923C;
   --tier-l5-ink: #F87171;
   --tier-l6-ink: #FDA4AF;
+  --tag-violet-ink: #A5B4FC;
 
   /* CNC Titanium Inline SVG Emblem Tokens (Dark) */
   --logo-body-top: #323946;
@@ -1683,6 +1748,7 @@ html[data-theme="light"] {
   --tier-l4-ink: #C2410C;
   --tier-l5-ink: #B91C1C;
   --tier-l6-ink: #9F1239;
+  --tag-violet-ink: #4338CA;
 
   /* CNC Titanium Inline SVG Emblem Tokens (Light) */
   --logo-body-top: #F1F5F9;
@@ -4152,7 +4218,7 @@ body.privacy-blur #models-breakdown-host {
   font-size: 13.5px;
 }
 
-/* 30-Day Trend SVG Chart */
+/* 30-Day / 7-Day / 24-Hour Interactive Trend SVG Chart */
 .svg-chart-host {
   width: 100%;
   min-height: 224px;
@@ -4161,8 +4227,10 @@ body.privacy-blur #models-breakdown-host {
   border-radius: var(--r-md);
   padding: 10px;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: center;
+  gap: 8px;
 }
 
 .trend-svg {
@@ -4197,8 +4265,93 @@ body.privacy-blur #models-breakdown-host {
   stroke-width: 2;
 }
 
+.chart-dot--active {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.chart-crosshair {
+  stroke: var(--accent);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 3;
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.chart-bar {
+  fill: var(--accent);
+  opacity: 0.68;
+  transition: opacity 0.12s ease;
+}
+
+.chart-bar--active {
+  fill: var(--accent-hover);
+  opacity: 1;
+}
+
 .chart-hit {
   fill: transparent;
+  cursor: pointer;
+}
+
+.chart-hit:focus-visible {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  outline: none;
+}
+
+.chart-popover {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-medium);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.chart-popover__meta {
+  font-size: 12px;
+  color: var(--ink-meta);
+}
+
+.seg-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.seg-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.seg-tab:hover {
+  color: var(--ink);
+}
+
+.seg-tab.is-active {
+  background: var(--surface);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
 }
 
 /* Collapsible Keyring Drawer */
@@ -4389,11 +4542,16 @@ body.privacy-blur #models-breakdown-host {
   }
 
   .app-rail {
-    position: static;
+    position: sticky;
+    top: 0;
+    left: auto;
+    bottom: auto;
     width: 100%;
+    z-index: 35;
     border-right: none;
     border-bottom: 1px solid var(--border);
     overflow-y: visible;
+    background: var(--rail);
   }
 
   .rail-top {
@@ -4403,20 +4561,32 @@ body.privacy-blur #models-breakdown-host {
 
   .rail-brand {
     height: auto;
-    padding: 12px 16px;
+    padding: 8px 14px;
+  }
+
+  .rail-brand__sub {
+    display: none;
+  }
+
+  .rail-view-switch {
+    padding: 0 12px 6px;
+  }
+
+  .rail-group-label {
+    display: none;
   }
 
   .rail-nav {
     flex-direction: row;
     overflow-x: auto;
-    padding: 8px 12px;
+    padding: 6px 12px;
     gap: 4px;
   }
 
   .rail-nav__link {
-    height: 34px;
+    height: 32px;
     padding: 0 10px;
-    font-size: 13.5px;
+    font-size: 13px;
   }
 
   .rail-nav__link.is-active::before {
@@ -4432,13 +4602,12 @@ body.privacy-blur #models-breakdown-host {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 16px;
+    padding: 6px 14px;
     flex-wrap: wrap;
   }
 
   .rail-policy {
-    flex-direction: row;
-    gap: 12px;
+    display: none;
   }
 
   .rail-vault-btn {
@@ -4451,7 +4620,16 @@ body.privacy-blur #models-breakdown-host {
   }
 
   .telemetry-bar {
+    position: static;
     padding: 8px 16px;
+  }
+
+  .telemetry-bar .v-sep {
+    display: none;
+  }
+
+  .section-anchor {
+    scroll-margin-top: 108px;
   }
 
   .canvas {
@@ -4558,13 +4736,22 @@ body.privacy-blur #models-breakdown-host {
     color: var(--ink-meta);
     flex-shrink: 0;
   }
+
+  .data-table--responsive td.member-detail-cell {
+    display: block;
+    padding: 0;
+  }
+
+  .data-table--responsive td.member-detail-cell::before {
+    display: none;
+  }
 }
 
-/* v0.5.0 Roster Permissions, Masked Email, Custom Tags, Integrity & Fair Violations */
+/* v0.7.0 Roster Permissions, Masked Email, Custom Tags, Integrity, Drill-Down, IA & Forensics */
 .seat-user__email {
   display: block;
   font-size: 11.5px;
-  color: var(--ink-secondary);
+  color: var(--ink-2);
   margin-top: 1px;
 }
 
@@ -4583,26 +4770,26 @@ body.privacy-blur #models-breakdown-host {
   border-radius: 999px;
   font-size: 11px;
   line-height: 1.3;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   white-space: nowrap;
 }
 
 .perm-badge--yes {
   background: rgba(16, 185, 129, 0.12);
   border-color: rgba(16, 185, 129, 0.35);
-  color: var(--tier-L1);
+  color: var(--tier-l1-ink);
 }
 
 .perm-badge--no {
   background: rgba(148, 163, 184, 0.08);
-  border-color: var(--border-subtle);
+  border-color: var(--border);
   color: var(--ink-meta);
 }
 
 .perm-badge--no-strong {
   background: rgba(239, 68, 68, 0.11);
   border-color: rgba(239, 68, 68, 0.34);
-  color: var(--tier-L5);
+  color: var(--tier-l5-ink);
 }
 
 .tag-chip {
@@ -4618,25 +4805,25 @@ body.privacy-blur #models-breakdown-host {
 .tag-chip--0 {
   background: rgba(45, 212, 191, 0.13);
   border-color: rgba(45, 212, 191, 0.32);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .tag-chip--1 {
   background: rgba(14, 165, 233, 0.13);
   border-color: rgba(14, 165, 233, 0.32);
-  color: var(--tier-L2);
+  color: var(--tier-l2-ink);
 }
 
 .tag-chip--2 {
   background: rgba(129, 140, 248, 0.14);
   border-color: rgba(129, 140, 248, 0.34);
-  color: #818CF8;
+  color: var(--tag-violet-ink);
 }
 
 .tag-chip--3 {
   background: rgba(234, 179, 8, 0.13);
   border-color: rgba(234, 179, 8, 0.32);
-  color: var(--tier-L3);
+  color: var(--tier-l3-ink);
 }
 
 .integrity-col {
@@ -4652,14 +4839,14 @@ body.privacy-blur #models-breakdown-host {
   gap: 5px;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+  background: var(--recess);
 }
 
 .violation-item--admin {
   border-color: rgba(239, 68, 68, 0.45);
   border-left-width: 3px;
-  border-left-color: var(--tier-L5);
+  border-left-color: var(--tier-l5-ink);
 }
 
 .violation-item__head {
@@ -4685,7 +4872,7 @@ body.privacy-blur #models-breakdown-host {
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -4693,30 +4880,344 @@ body.privacy-blur #models-breakdown-host {
 .recon-analysis-strip--info {
   background: rgba(14, 165, 233, 0.08);
   border-color: rgba(14, 165, 233, 0.28);
-  color: var(--ink-primary);
+  color: var(--ink);
 }
 
 .recon-analysis-strip--warn {
   background: rgba(249, 115, 22, 0.1);
   border-color: rgba(249, 115, 22, 0.35);
-  color: var(--ink-primary);
+  color: var(--ink);
 }
 
 .recon-analysis-strip--danger {
   background: rgba(239, 68, 68, 0.11);
   border-color: rgba(239, 68, 68, 0.4);
-  color: var(--ink-primary);
+  color: var(--ink);
+}
+
+/* Rail IA Grouping & View Scope Switcher */
+.rail-view-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 10px 10px 2px;
+}
+
+.rail-view-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: var(--ink-2);
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 6px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.rail-view-btn:hover {
+  color: var(--ink);
+  border-color: var(--border-medium);
+}
+
+.rail-view-btn.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.rail-group-label {
+  padding: 10px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-meta);
+}
+
+.view-hidden {
+  display: none !important;
+}
+
+.split-5-7.split-single {
+  grid-template-columns: 1fr;
+}
+
+/* First-Time Unbootstrapped 3-Step Guide Banner */
+.bootstrap-guide {
+  padding: 13px 15px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bootstrap-guide__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.bootstrap-guide__sub {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+.bootstrap-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bootstrap-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ink);
+  line-height: 1.45;
+}
+
+.bootstrap-step__num {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink-on-accent);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Member Row Click-to-Expand & 3-Column Drill-Down Drawer */
+.seat-row-expandable {
+  transition: background 0.12s ease;
+}
+
+.seat-row-expandable:hover,
+.seat-row-expandable.is-expanded {
+  background: var(--well);
+}
+
+.seat-expand-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: var(--ink-2);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.seat-expand-btn:hover {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.seat-expand-btn[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.seat-expand-btn svg {
+  transition: transform 0.14s ease;
+}
+
+.bucket-origin-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--ink-meta);
+  white-space: nowrap;
+}
+
+.member-detail-row td.member-detail-cell {
+  padding: 0;
+  background: var(--recess);
+  border-bottom: 1px solid var(--border-medium);
+}
+
+.member-detail-panel {
+  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1080px) {
+  .member-detail-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+.detail-col {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.detail-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.detail-bucket-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  border: 1px solid var(--border);
+}
+
+.detail-bucket-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.detail-mini-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.version-recovery-card {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.forensics-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.forensics-metric-card {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--recess);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.forensics-metric-card--alert {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.forensics-metric-card__k {
+  font-size: 11px;
+  color: var(--ink-meta);
+}
+
+.forensics-metric-card__v {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rekey-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: 12.5px;
+}
+
+.min-version-bar {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.epoch-option-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+/* Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 `;
 
 export const DASHBOARD_JS = `// ============================================================================
-// agy-family-control v0.5.0 Zero-Knowledge Browser SPA (/app.js)
+// agy-family-control v0.7.0 Zero-Knowledge Browser SPA (/app.js)
 // Direction 1 · Slate Instrument (精密光学仪器)
 // Bilingual (zh-CN Default + Instant 中文 / EN Switch)
-// Dual-Key WebCrypto (Family Key + Owner Master Key + ECDH P-256 Sealed-Box)
-// 6-Tier Quota Alerts · Anti-Carpool Reconciliation · Majority Voting
-// 6-Member E2EE Chat · E2EE Family Lifecycle Ledger & Soft Governance
-// Zero-PII Webhooks (Generic + Telegram) · Slot Queue · Dynamic Price Catalog
+// Dual-Key WebCrypto (Family Key + Owner Master Key + ECDH P-256 + Key Epochs)
+// 6-Tier Quota Alerts · Anti-Carpool Reconciliation · Zero-PII Forensics
+// 6-Member E2EE Chat + Room Rekey · Member Drill-Down · Touch SVG Charts
+// Zero-PII Webhooks (6 Platforms) · Slot Queue · Live ETag Price Catalog
 // Strict CSP: zero external requests, zero inline styles/scripts, zero DOM HTML sinks
 // ============================================================================
 
@@ -4725,6 +5226,7 @@ const dec = new TextDecoder();
 
 const LOCALE_STORAGE_KEY = "agy_fc_locale";
 const THEME_STORAGE_KEY = "agy_fc_theme";
+const VIEW_MODE_STORAGE_KEY = "agy_fc_view_mode";
 const PRIVACY_BLUR_STORAGE_KEY = "agy_fc_privacy_blur";
 const ANON_VIEW_STORAGE_KEY = "agy_fc_anon_view";
 const AUTOLOCK_MIN_STORAGE_KEY = "agy_fc_autolock_min";
@@ -4771,6 +5273,11 @@ export const I18N = {
     logoAria: "家庭配额控制徽标",
     navAria: "主导航",
     navSectionsAria: "控制台分区",
+    viewModeAria: "控制台视图模式",
+    viewModeFocused: "聚焦视图",
+    viewModeAll: "全页视图",
+    navGroupDaily: "日常监测与协同",
+    navGroupAdmin: "治理与管理设置",
     collabAria: "协同决策与加密群聊",
     chatRoomsAria: "群聊房间",
     navOverview: "实时总览",
@@ -4787,6 +5294,7 @@ export const I18N = {
     modeConnecting: "连接中…",
     modeDemo: "离线演示模式",
     modeNeedAdminToken: "需输入加密密钥解锁",
+    modeNeedBootstrapToken: "待初始化 · 请输入部署令牌",
     modeNeedBootstrap: "待首次初始化",
     modeAdminTokenOk: "管理员令牌已验证",
     modeOwnerKeyOk: "主号管理员已解锁",
@@ -4832,11 +5340,16 @@ export const I18N = {
     adminAuthSub: "家庭共享密钥 · 主号管理员密钥 · 部署令牌",
     adminAuthDesc: "明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。",
     handoffPendingHint: "已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。",
+    authBootGuideTitle: "首次部署引导 · 3 步启用零知识家庭中心",
+    authBootGuideSub: "当前云端尚未创建家庭组，已自动切换至「部署管理员令牌」标签页：",
+    authBootStep1: "在下方粘贴部署时生成的 DASHBOARD_ADMIN_TOKEN 并点击「解锁控制台」。",
+    authBootStep2: "完成首次家庭组初始化，并离线备份自动生成的双密钥（家庭共享密钥 + 主号管理员密钥）。",
+    authBootStep3: "生成一次性 agy-join:// 加入串，在本地插件「绑定与安全」页粘贴并输入家庭共享密钥完成入组。",
     kdfLabelAlgo: "本地密钥派生",
     kdfLabelCipher: "端到端加密信封",
     authDemoHint: "想先浏览精密仪表台与离线交互？",
     btnOpenDemo: "打开离线演示",
-    winClientGuide: "Windows 10/11 客户端插件：请解压官方 win-x64 发行包并以 PowerShell 运行 install.ps1（支持免编译安装与一键加入串）。",
+    winClientGuide: "客户端插件安装：Windows 10/11 请从 GitHub Releases 下载运行 install-from-release.ps1（或解压发行包运行 install.ps1）；macOS / Linux 请运行 scripts/install.sh（支持免编译安装与 agy-join:// 一键入组）。",
     tabAuthFamily: "家庭共享密钥",
     tabAuthOwner: "主号管理员密钥",
     tabAuthToken: "部署管理员令牌",
@@ -4874,6 +5387,9 @@ export const I18N = {
     btnGenDualKeys: "生成一对新密钥",
     btnSaveDualKeys: "初始化 / 轮换并生效",
     keyVersionsTitle: "密钥版本记录",
+    epochRotateCheckboxLabel: "启用前向保密纪元轮换 (Epoch Rotation)",
+    epochRotateHint: "开启后将创建全新加密纪元（使用新密钥封包上一纪元密钥以保留历史数据），移除旧成员后其无法解密未来新密文。",
+    keyEpochsTitle: "前向保密加密纪元链 (Key Epochs)",
     ownerTransferTitle: "两步移交主号所有权",
     ownerTransferDesc: "将主号所有权移交给另一位处于活跃已授权状态的成员席位（目标席位将自动升为管理员）。",
     btnTransferOwner: "移交主号",
@@ -5277,13 +5793,17 @@ export const I18N = {
     btnCopyDiplomacy: "复制温和话术",
     btnSendToChat: "发至当前群聊",
 
-    whTitle: "零 PII 外部异步推送渠道（Generic Webhook & Telegram）",
+    whTitle: "零 PII 外部异步推送渠道（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）",
     whDesc: "离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。",
     btnAddWebhook: "+ 添加推送渠道",
     whZeroPiiNote: "严格零 PII 载荷保证：外发仅包含事件枚举、剩余百分比、重置时间戳与控制台根域名；严禁携带邮箱、昵称、Prompt、代码、IP 或群聊原文。目标 URL 强制 HTTPS 与防内网 SSRF 校验。",
     whChannelLabel: "推送渠道类型",
     whChanGeneric: "Generic Webhook (HTTPS JSON)",
     whChanTelegram: "Telegram Bot",
+    whChanFeishu: "飞书机器人 (Feishu / Lark)",
+    whChanDingtalk: "钉钉机器人 (DingTalk)",
+    whChanWecom: "企业微信机器人 (WeCom)",
+    whChanDiscord: "Discord Webhook",
     whLabelField: "渠道备注名",
     whLabelPlaceholder: "例如：家庭通知群 Bot",
     whUrlLabel: "HTTPS 目标地址",
@@ -5302,8 +5822,9 @@ export const I18N = {
     whEvRenewal: "续费周期提醒",
     whEvPolicyViolation: "无权限违规告警",
     whEvIntegrityAlert: "防篡改完整性告警",
+    whEvForensicsAlert: "零 PII 取证异常告警",
     btnSaveWebhook: "保存推送渠道",
-    whEmpty: "尚未配置外部推送渠道。主号管理员可添加 Generic Webhook 或 Telegram Bot。",
+    whEmpty: "尚未配置外部推送渠道。主号管理员可添加 Generic Webhook、Telegram、飞书、钉钉、企业微信或 Discord 零 PII 推送渠道。",
     whMemberReadOnly: "外部推送渠道仅由主号管理员维护。您可以在右侧开启本机浏览器桌面提醒与免打扰时段。",
     whEnabledTag: "已启用",
     whDisabledTag: "已停用",
@@ -5399,8 +5920,14 @@ export const I18N = {
     integrityHashesInputLabel: "受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）",
     integrityHashesPlaceholder: "每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单",
     btnSaveIntegrityHashes: "保存完整性白名单",
+    minVersionTitle: "最低客户端版本门禁（HTTP 426 升级要求）",
+    minVersionDesc: "低于该 SemVer 版本的插件同步请求将被服务端返回 426 并提示更新；留空则关闭门禁。",
+    minVersionUnset: "未限制",
+    minVersionPlaceholder: "例如：0.7.0（留空关闭）",
+    btnClearMinVersion: "清除门禁",
+    btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
+    footerNote: "agy-family-control v0.7.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -5524,6 +6051,62 @@ export const I18N = {
     msgCopiedGeneric: "已复制到剪贴板。",
     msgIntegrityHashesSaved: "插件构建完整性白名单已更新并立即生效。",
     msgIntegrityHashesInvalid: "请每行输入有效的 64 位十六进制 SHA-256 构建哈希（或留空以清空白名单）。",
+    chatRekeyBannerText: "该私有群聊因成员变动需重新封装房间密钥后方可继续加密发言。",
+    btnChatRekeyRoom: "立即重新封装密钥",
+    msgChatRekeyOk: "私有群聊房间密钥已重新封装并升级版本。",
+    btnChatRefreshKeys: "重新封装房间密钥",
+    modalReplaceEcdhTitle: "确认更换本席位聊天设备公钥",
+    modalReplaceEcdhDesc: "将聊天公钥更换为本机后，私有子群需由群主重新封装分发房间密钥才能解密新消息。",
+    trendsRangeAria: "趋势时间范围",
+    range24h: "24h",
+    range7d: "7天",
+    range30d: "30天",
+    chartTapHint: "点击或轻触任意数据点查看明细",
+    trends24hEmpty: "近 24 小时暂无小时级聚合记录，可切换至 7 天或 30 天视图。",
+    chartShareOfRange: "占比 ",
+    btnSyncPricingNow: "立即同步价目",
+    msgPricingSyncing: "正在从云端 ETag 价目源同步最新模型单价…",
+    msgPricingSyncUpdated: "价目同步完成，已更新模型数：",
+    msgPricingSyncNotModified: "云端价目未变更（ETag 304 缓存命中），当前已是最新。",
+    msgPricingSyncCooldown: "距离上次同步冷却期未满，请稍后再试或使用手动覆盖。",
+    msgPricingSyncFail: "价目同步失败：",
+    msgMinVersionSaved: "最低客户端版本门禁已更新。",
+    msgMinVersionInvalid: "请输入有效的 SemVer 版本号（例如 0.7.0），或留空关闭。",
+    msgEpochRotatedOk: "已启用前向保密纪元轮换并注销全体旧会话，请妥善保存离线备份。",
+    forensicsAlerts7dLabel: "近 7 天取证告警",
+    forensicsSoloFlaggedLabel: "单人燃速校准异常",
+    forensicsDrops14dLabel: "14 天掉额交叉样本",
+    forensicsVersionBlockedLabel: "426 版本受阻设备",
+    forensicsBucketRollback: "桶用量回退 (bucket.rollback)",
+    forensicsSessionWipe: "会话记录清除 (session.wipe)",
+    forensicsPayloadAnomaly: "上报载荷异常 (payload.anomaly)",
+    forensicsLockBypassed: "硬锁绕过尝试 (lock.bypassed)",
+    forensicsVersionDowngrade: "客户端版本回退 (version.downgrade)",
+    forensicsSoloRate: "单人燃速偏离 (solo.underreport)",
+    forensicsDropIntersection: "多窗口掉额交集嫌疑 (drop.suspect)",
+    forensicsAttestNonceMismatch: "挑战随机数校验失败 (attest.nonce_mismatch)",
+    forensicsHooksHashMismatch: "Hooks 配置哈希不匹配 (hooks.hash_mismatch)",
+    forensicsIntegrityOmitted: "缺失构建完整性声明 (integrity.omitted)",
+    memberDetailExpandAria: "展开或收起成员明细面板",
+    memberDetailLoading: "正在加载零 PII 成员明细与设备状态…",
+    memberDetailError: "加载成员明细失败：",
+    memberDetailBucketsTitle: "4 窗口用量与策略明细",
+    memberDetailCadenceTitle: "活跃节律与绑定设备",
+    memberDetailDevicesTitle: "已绑定设备与版本健康",
+    memberDetailForensicsTitle: "防篡改与零 PII 取证信号",
+    memberDetailModelsTitle: "主号解密模型分布",
+    memberDetailLockedBucket: "已锁定",
+    memberDetailNoDevices: "该席位暂未绑定已注册设备。",
+    memberDetailNoForensics: "暂无该成员的违规或取证异常信号。",
+    memberDetailNoModels: "当前窗口暂无已封包的模型分布记录。",
+    memberDetailOwnerOnlyModels: "仅主号管理员密钥 (ECDH P-256) 可解密成员模型分布。",
+    memberDetailRefreshBtn: "刷新明细",
+    versionRecoveryTitle: "版本门禁受阻 (HTTP 426)",
+    versionRecoveryDesc: "当前设备客户端低于最低要求版本，请更新插件后自动恢复同步。",
+    soloRateLabel: "30天单人 $/1% 校准：",
+    dropIntersectLabel: "14天掉额交集命中：",
+    detailBucketPeakPrefix: "峰值窗口：",
+    weeklyPolicyShort: "周 ",
   },
 
   en: {
@@ -5533,6 +6116,11 @@ export const I18N = {
     logoAria: "Family Quota Control Emblem",
     navAria: "Primary navigation",
     navSectionsAria: "Dashboard sections",
+    viewModeAria: "Console view mode",
+    viewModeFocused: "Focused",
+    viewModeAll: "All Views",
+    navGroupDaily: "Daily Telemetry",
+    navGroupAdmin: "Admin & Settings",
     collabAria: "Democratic voting and encrypted group chat",
     chatRoomsAria: "Encrypted chat rooms",
     navOverview: "Live Overview",
@@ -5549,6 +6137,7 @@ export const I18N = {
     modeConnecting: "Connecting…",
     modeDemo: "Offline Demo Mode",
     modeNeedAdminToken: "Key Unlock Required",
+    modeNeedBootstrapToken: "Setup Needed · Enter Admin Token",
     modeNeedBootstrap: "Awaiting Bootstrap",
     modeAdminTokenOk: "Admin Token Verified",
     modeOwnerKeyOk: "Owner Key Unlocked",
@@ -5594,11 +6183,16 @@ export const I18N = {
     adminAuthSub: "Family Key · Owner Master Key · Deploy Token",
     adminAuthDesc: "Plaintext keys stay strictly in browser RAM via local PBKDF2-600k derivation and are never uploaded. Family Key unlocks real-time overall seat usage (zero models or timestamps); Owner Master Key unseals per-account model summaries.",
     handoffPendingHint: "PIN-less Seat Claim Link detected. Unlock with your Family Shared Key below to claim your seat automatically.",
+    authBootGuideTitle: "First-Time Setup · 3 Steps to Launch Your Zero-Knowledge Hub",
+    authBootGuideSub: "No family group exists in cloud D1 yet — switched automatically to Deploy Admin Token:",
+    authBootStep1: "Paste your DASHBOARD_ADMIN_TOKEN (from deployment output or Worker secrets) below and click Unlock Dashboard.",
+    authBootStep2: "Complete initial family bootstrap and back up your generated Dual Keys (Family Shared Key + Owner Master Key) offline.",
+    authBootStep3: "Issue a one-time agy-join:// package and paste it with your Family Shared Key in the plugin's Sync & Safety tab.",
     kdfLabelAlgo: "Key Derivation",
     kdfLabelCipher: "E2EE Envelope",
     authDemoHint: "Want to inspect the instrument console offline first?",
     btnOpenDemo: "Open Offline Demo",
-    winClientGuide: "Windows 10/11 client plugin: extract the win-x64 release archive and run install.ps1 in PowerShell (zero-compile setup & one-click join string supported).",
+    winClientGuide: "Client plugin setup: on Windows 10/11, download & run install-from-release.ps1 from GitHub Releases (or extract the release archive and run install.ps1); on macOS / Linux, run scripts/install.sh (zero-compile setup & agy-join:// supported).",
     tabAuthFamily: "Family Shared Key",
     tabAuthOwner: "Owner Master Key",
     tabAuthToken: "Deploy Admin Token",
@@ -5636,6 +6230,9 @@ export const I18N = {
     btnGenDualKeys: "Generate Key Pair",
     btnSaveDualKeys: "Provision / Rotate & Activate",
     keyVersionsTitle: "Key Version History",
+    epochRotateCheckboxLabel: "Enable Forward-Secret Epoch Rotation",
+    epochRotateHint: "Creates a new encryption epoch (wrapping the previous epoch key for history continuity) so revoked members cannot decrypt future ciphertexts.",
+    keyEpochsTitle: "Forward-Secret Key Epoch Chain",
     ownerTransferTitle: "Two-Step Owner Transfer",
     ownerTransferDesc: "Transfer family ownership to another active authorized seat (automatically promotes target to Admin).",
     btnTransferOwner: "Transfer Owner",
@@ -6039,13 +6636,17 @@ export const I18N = {
     btnCopyDiplomacy: "Copy Message",
     btnSendToChat: "Post to Active Room",
 
-    whTitle: "Zero-PII External Notifications (Generic Webhook & Telegram)",
+    whTitle: "Zero-PII External Notifications (Generic / Telegram / Feishu / DingTalk / WeCom / Discord)",
     whDesc: "Receive offline alerts for override votes, pool thresholds, quota resets, slot readiness, and renewal reminders.",
     btnAddWebhook: "+ Add Channel",
     whZeroPiiNote: "Strict Zero-PII Guarantee: outbound payloads carry only event enums, remaining %, reset timestamps, and console origin — never emails, nicknames, prompts, code, IPs, or chat plaintext. HTTPS & SSRF checks enforced.",
     whChannelLabel: "Channel Type",
     whChanGeneric: "Generic Webhook (HTTPS JSON)",
     whChanTelegram: "Telegram Bot",
+    whChanFeishu: "Feishu / Lark Bot",
+    whChanDingtalk: "DingTalk Bot",
+    whChanWecom: "WeCom Bot",
+    whChanDiscord: "Discord Webhook",
     whLabelField: "Channel Label",
     whLabelPlaceholder: "e.g. Family Alerts Bot",
     whUrlLabel: "HTTPS Target URL",
@@ -6064,8 +6665,9 @@ export const I18N = {
     whEvRenewal: "Renewal Reminder",
     whEvPolicyViolation: "Policy Violation Alert",
     whEvIntegrityAlert: "Anti-Tamper Integrity Alert",
+    whEvForensicsAlert: "Zero-PII Forensics Alert",
     btnSaveWebhook: "Save Channel",
-    whEmpty: "No external webhooks configured yet. Owners can add Generic Webhook or Telegram Bot channels.",
+    whEmpty: "No external webhooks configured yet. Owners can add Generic, Telegram, Feishu, DingTalk, WeCom, or Discord zero-PII channels.",
     whMemberReadOnly: "External webhooks are managed by the family Owner. You can enable local browser alerts & quiet hours on the right.",
     whEnabledTag: "Enabled",
     whDisabledTag: "Disabled",
@@ -6161,8 +6763,14 @@ export const I18N = {
     integrityHashesInputLabel: "Trusted clientBuildHash list (one 64-hex SHA-256 per line, max 16)",
     integrityHashesPlaceholder: "Paste one 64-hex SHA-256 build hash per line, or leave empty to clear",
     btnSaveIntegrityHashes: "Save Integrity Whitelist",
+    minVersionTitle: "Minimum Client Version Gate (HTTP 426 Upgrade Required)",
+    minVersionDesc: "Older plugin builds below this SemVer receive HTTP 426 asking them to upgrade; leave empty to disable.",
+    minVersionUnset: "Disabled",
+    minVersionPlaceholder: "e.g. 0.7.0 (empty to disable)",
+    btnClearMinVersion: "Clear Gate",
+    btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.5.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
+    footerNote: "agy-family-control v0.7.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -6286,6 +6894,62 @@ export const I18N = {
     msgCopiedGeneric: "Copied to clipboard.",
     msgIntegrityHashesSaved: "Client build integrity whitelist saved and active.",
     msgIntegrityHashesInvalid: "Enter valid 64-hex SHA-256 build hashes (one per line), or leave empty to clear.",
+    chatRekeyBannerText: "This private chat room requires re-wrapping room keys after membership changes before new messages can be sent.",
+    btnChatRekeyRoom: "Rekey Room Now",
+    msgChatRekeyOk: "Private chat room keys re-wrapped and version bumped.",
+    btnChatRefreshKeys: "Rekey Room Keys",
+    modalReplaceEcdhTitle: "Replace Chat Device Public Key?",
+    modalReplaceEcdhDesc: "Registering this device's chat key replaces your previous key. Private room owners will need to rekey rooms for this device to decrypt new messages.",
+    trendsRangeAria: "Trend time range",
+    range24h: "24h",
+    range7d: "7d",
+    range30d: "30d",
+    chartTapHint: "Tap or click any point to inspect details",
+    trends24hEmpty: "No 24-hour hourly buckets available yet — switch to 7d or 30d view.",
+    chartShareOfRange: "Share ",
+    btnSyncPricingNow: "Sync Pricing Now",
+    msgPricingSyncing: "Refreshing live pricing catalog via ETag feed…",
+    msgPricingSyncUpdated: "Pricing catalog synced — updated models: ",
+    msgPricingSyncNotModified: "Pricing catalog already up to date (ETag 304 Not Modified).",
+    msgPricingSyncCooldown: "Pricing sync is in cooldown window — retry later or add a manual override.",
+    msgPricingSyncFail: "Pricing sync failed: ",
+    msgMinVersionSaved: "Minimum client version gate updated.",
+    msgMinVersionInvalid: "Enter a valid SemVer version (e.g. 0.7.0), or leave empty to disable.",
+    msgEpochRotatedOk: "Forward-secret key epoch rotated and all old sessions revoked. Keep your backup safe.",
+    forensicsAlerts7dLabel: "7d Forensics Alerts",
+    forensicsSoloFlaggedLabel: "Solo-Rate Outliers",
+    forensicsDrops14dLabel: "14d Drop Samples",
+    forensicsVersionBlockedLabel: "426 Blocked Devices",
+    forensicsBucketRollback: "Bucket Rollback (bucket.rollback)",
+    forensicsSessionWipe: "Session Wipe (session.wipe)",
+    forensicsPayloadAnomaly: "Payload Anomaly (payload.anomaly)",
+    forensicsLockBypassed: "Lock Bypassed (lock.bypassed)",
+    forensicsVersionDowngrade: "Version Downgrade (version.downgrade)",
+    forensicsSoloRate: "Solo-Rate Underreport (solo.underreport)",
+    forensicsDropIntersection: "Drop Intersection Suspect (drop.suspect)",
+    forensicsAttestNonceMismatch: "Attestation Nonce Mismatch (attest.nonce_mismatch)",
+    forensicsHooksHashMismatch: "Hooks Config Hash Mismatch (hooks.hash_mismatch)",
+    forensicsIntegrityOmitted: "Client Integrity Omitted (integrity.omitted)",
+    memberDetailExpandAria: "Expand or collapse member detail panel",
+    memberDetailLoading: "Loading zero-PII member telemetry and device health…",
+    memberDetailError: "Failed to load member detail: ",
+    memberDetailBucketsTitle: "4-Bucket Usage & Policy",
+    memberDetailCadenceTitle: "Activity Cadence & Devices",
+    memberDetailDevicesTitle: "Bound Devices & Version Health",
+    memberDetailForensicsTitle: "Integrity & Zero-PII Forensics",
+    memberDetailModelsTitle: "Owner-Decrypted Model Mix",
+    memberDetailLockedBucket: "Locked",
+    memberDetailNoDevices: "No enrolled devices bound to this seat yet.",
+    memberDetailNoForensics: "No policy violations or forensics anomalies for this seat.",
+    memberDetailNoModels: "No sealed model breakdown recorded for this seat yet.",
+    memberDetailOwnerOnlyModels: "Owner Master Key (ECDH P-256) required to decrypt member model mix.",
+    memberDetailRefreshBtn: "Refresh",
+    versionRecoveryTitle: "Version Gate Blocked (HTTP 426)",
+    versionRecoveryDesc: "Client build is below the family minimum version. Upgrade the plugin to resume sync.",
+    soloRateLabel: "30d Solo $/1% Calibration: ",
+    dropIntersectLabel: "14d Drop Intersection Hits: ",
+    detailBucketPeakPrefix: "Peak: ",
+    weeklyPolicyShort: "7d ",
   },
 };
 
@@ -6316,7 +6980,12 @@ const ERROR_CODE_DICTIONARY = {
   cannot_withdraw_other_grant: { zh: "仅申请人本人或主号管理员可撤回该提额申请。", en: "Only the requester or an admin can withdraw this grant." },
   cannot_request_grant_for_other_member: { zh: "普通成员仅可为本人认领的席位发起提额申请。", en: "Members can only request overrides for their own claimed seat." },
   invalid_webhook_url: { zh: "推送地址不合规：仅允许公网 HTTPS，禁止内网 / 本地回环地址 (SSRF 防护)。", en: "Invalid webhook URL: public HTTPS required (private/loopback blocked)." },
-  unsupported_webhook_channel: { zh: "当前仅支持 Generic Webhook 与 Telegram Bot 两种推送渠道。", en: "Only Generic Webhook and Telegram Bot channels are supported." },
+  unsupported_webhook_channel: { zh: "不支持的推送渠道类型（支持 Generic / Telegram / 飞书 / 钉钉 / 企业微信 / Discord）。", en: "Unsupported webhook channel (supported: generic, telegram, feishu, dingtalk, wecom, discord)." },
+  client_upgrade_required: { zh: "客户端插件版本低于家庭最低要求，请升级至最新版本后重试。", en: "Plugin version is below the family minimum client version. Please upgrade." },
+  room_version_changed: { zh: "房间密钥版本已变更，请刷新群聊列表后重试。", en: "Room key version changed concurrently. Refresh and retry." },
+  room_keys_required: { zh: "私有群聊需要为全体当前成员封装房间密钥。", en: "Private rooms require wrapped keys for all current members." },
+  https_required: { zh: "服务端强制要求 HTTPS 加密传输。", en: "HTTPS transport is strictly required." },
+  origin_forbidden: { zh: "请求来源 Origin 校验未通过。", en: "Request Origin validation failed." },
   webhook_limit_exceeded: { zh: "已达推送渠道数量上限，请删除旧渠道后再添加。", en: "Maximum webhook channel limit reached." },
   chat_room_member_limit_exceeded: { zh: "单个加密群聊最多仅支持 6 位成员。", en: "Chat rooms are limited to 6 family members." },
   not_a_room_member: { zh: "您不在该私有加密群聊的成员列表中。", en: "You are not a member of this private chat room." },
@@ -6357,6 +7026,11 @@ const AUDIT_ACTION_LABELS = {
   webhook_deleted: { zh: "删除推送渠道", en: "Webhook Deleted" },
   pin_lockout_triggered: { zh: "触发 PIN 暴力锁定", en: "PIN Lockout Triggered" },
   integrity_hashes_updated: { zh: "更新构建完整性白名单", en: "Integrity Whitelist Updated" },
+  min_client_version_updated: { zh: "更新最低版本门禁 (426)", en: "Min Client Version Updated" },
+  key_epoch_rotated: { zh: "前向保密纪元轮换", en: "Forward-Secret Epoch Rotated" },
+  chat_room_rekeyed: { zh: "重封私有群聊房间密钥", en: "Private Chat Room Rekeyed" },
+  pricing_synced: { zh: "云端 ETag 价目同步", en: "Live ETag Pricing Synced" },
+  member_pin_updated: { zh: "更新成员 6 位 PIN", en: "Member 6-PIN Updated" },
 };
 
 function formatAuditAction(actionEnum) {
@@ -6519,6 +7193,22 @@ function writeStashedHandoff(token) {
   } catch { /* ignore */ }
 }
 
+function readViewMode() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const v = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+      if (v === "focused" || v === "all") return v;
+    }
+  } catch { /* ignore */ }
+  return "focused";
+}
+
+function writeViewMode(mode) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch { /* ignore */ }
+}
+
 /** Volatile RAM-only Dual-Key E2EE keyring — never written to localStorage/cookies. */
 let vaultState = {
   unlocked: false,
@@ -6528,6 +7218,9 @@ let vaultState = {
   kSess: null,
   kChatBase: null,
   memberAuthProofHex: "",
+  authKE2ee: null,
+  dataKeyUnwrapped: false,
+  epochKeys: new Map(),
   ownerUnlocked: false,
   ownerAuthProofHex: "",
   kOwnerWrap: null,
@@ -6538,6 +7231,9 @@ let vaultState = {
 
 let appState = {
   locale: resolveInitialLocale(),
+  viewMode: readViewMode(),
+  activeNav: "sec-overview",
+  authTabUserPicked: false,
   isDemo:
     new URLSearchParams(
       typeof window !== "undefined" ? window.location.search : "",
@@ -6550,8 +7246,13 @@ let appState = {
   autoLockMinutes: readAutoLockMinutes(),
   summary: null,
   trends: null,
+  trendsRange: "30d",
+  trendsSelectedIdx: -1,
   ownerModels: null,
   membersData: null,
+  expandedMemberBlindId: "",
+  memberDetailCache: new Map(),
+  memberDetailRange: "7d",
   grants: [],
   votingSettings: { votingQuorumMode: "all", votingTtlMinutes: 30 },
   requiresAuthorizedSeatClaim: false,
@@ -6571,7 +7272,11 @@ let appState = {
   webhooks: [],
   editingWebhookId: "",
   priceCatalog: { priceCatalogVersion: 1, entries: [] },
+  pricingSyncStatusText: "",
   keyVersions: [],
+  keyEpochs: [],
+  minClientVersion: null,
+  forensicsSummary: null,
   eventsLoaded: false,
   events: [],
   eventsCurrentCursor: null,
@@ -6605,6 +7310,10 @@ let lastMemberProfileMap = new Map();
 let dashboardGeneration = 0;
 let lastActivityMs = Date.now();
 let activeModalCloseCb = null;
+let modalInvokingElement = null;
+let modalHideClose = false;
+let sectionObserver = null;
+let authTabSetter = null;
 
 // ============================================================================
 // v0.5.0 Masked Email, Structured Permissions & Custom Tags Helpers (E2EE v2)
@@ -7007,13 +7716,76 @@ export async function deriveFamilyKeys(passkey, familyId, iterations = 600000) {
   };
 }
 
-async function unlockFamilyCredentials(passkey, familyId) {
-  const auth = await deriveFamilyKeys(passkey, familyId);
-  const envelope = appState.familyInfo?.wrappedDataKeyBlob;
-  if (!envelope) return auth;
-  const stable = await unwrapSecretWithOwnerKey(auth.kE2ee, familyId, "family_data_key", envelope);
+export function escCsvCell(value) {
+  let str = String(value ?? "");
+  if (/^[=+\\-@\\t\\r]/.test(str)) {
+    str = "'" + str;
+  }
+  return '"' + str.replace(/"/g, '""') + '"';
+}
+
+export async function unlockFamilyCredentials(passkey, familyId, explicitEnvelope = null, iterations = 600000) {
+  const auth = await deriveFamilyKeys(passkey, familyId, iterations);
+  const envelope = explicitEnvelope || appState.summary?.wrappedDataKeyBlob || appState.familyInfo?.wrappedDataKeyBlob || null;
+  if (!envelope) {
+    return { ...auth, authKE2ee: auth.kE2ee, dataKeyUnwrapped: false };
+  }
+  const stable =
+    (await unwrapSecretWithOwnerKey(auth.kE2ee, familyId, "family_data_key", envelope)) ||
+    (await unwrapSecretWithOwnerKey(auth.kE2ee, familyId, "family_epoch_key", envelope));
   if (!stable?.familyKey) throw new Error(t("msgNeedIdAndPasskey"));
-  return { ...await deriveFamilyKeys(stable.familyKey, familyId), memberAuthProofHex: auth.memberAuthProofHex };
+  return {
+    ...(await deriveFamilyKeys(stable.familyKey, familyId, iterations)),
+    memberAuthProofHex: auth.memberAuthProofHex,
+    authKE2ee: null,
+    dataKeyUnwrapped: true,
+  };
+}
+
+async function unwrapPostAuthDataKeyEnvelope(familyId, summary) {
+  if (!familyId || !summary) return;
+  const epochs = Array.isArray(summary.keyEpochs) ? summary.keyEpochs : [];
+  const latestEpochWrap =
+    epochs.length > 0
+      ? [...epochs].sort((a, b) => Number(b.epoch || 0) - Number(a.epoch || 0))[0]?.wrappedEpochKeyBlob
+      : null;
+  const envelope = summary.wrappedDataKeyBlob || latestEpochWrap || appState.familyInfo?.wrappedDataKeyBlob || null;
+  if (envelope && vaultState.authKE2ee && !vaultState.dataKeyUnwrapped) {
+    const stable =
+      (await unwrapSecretWithOwnerKey(vaultState.authKE2ee, familyId, "family_data_key", envelope)) ||
+      (await unwrapSecretWithOwnerKey(vaultState.authKE2ee, familyId, "family_epoch_key", envelope));
+    if (stable?.familyKey) {
+      const derived = await deriveFamilyKeys(stable.familyKey, familyId);
+      vaultState = {
+        ...vaultState,
+        unlocked: true,
+        familyId,
+        ...derived,
+        memberAuthProofHex: vaultState.memberAuthProofHex || derived.memberAuthProofHex,
+        authKE2ee: null,
+        dataKeyUnwrapped: true,
+      };
+    }
+  }
+  // Unwrap forward-secret key epochs chain if present
+  appState.keyEpochs = epochs;
+  if (epochs.length > 0 && vaultState.kE2ee) {
+    const sortedDesc = [...epochs].sort((a, b) => Number(b.epoch || 0) - Number(a.epoch || 0));
+    let curWrapKey = vaultState.kE2ee;
+    const epochMap = new Map(vaultState.epochKeys || []);
+    for (const ep of sortedDesc) {
+      if (!ep?.wrappedPrevEpochKeyBlob || !curWrapKey) continue;
+      const prevObj = await unwrapSecretWithOwnerKey(curWrapKey, familyId, "family_epoch_prev", ep.wrappedPrevEpochKeyBlob);
+      if (prevObj?.familyKey) {
+        const prevDerived = await deriveFamilyKeys(prevObj.familyKey, familyId);
+        epochMap.set(Number(ep.epoch || 1) - 1, prevDerived);
+        curWrapKey = prevDerived.kE2ee;
+      } else {
+        break;
+      }
+    }
+    vaultState.epochKeys = epochMap;
+  }
 }
 
 export async function deriveOwnerKeys(ownerMasterKey, familyId, iterations = 600000) {
@@ -7866,9 +8638,24 @@ function showBanner(message, tone = "ok") {
   banner.textContent = message;
 }
 
+function getModalFocusableElements(container) {
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll(
+      'button:not([disabled]):not(.is-hidden), [href]:not(.is-hidden), input:not([disabled]):not([type="hidden"]):not(.is-hidden), select:not([disabled]):not(.is-hidden), textarea:not([disabled]):not(.is-hidden), [tabindex]:not([tabindex="-1"]):not(.is-hidden)',
+    ),
+  ).filter((node) => node.offsetParent !== null || typeof window === "undefined");
+}
+
 function closeModal() {
   const bd = document.getElementById("app-modal-backdrop");
   if (bd) bd.classList.add("is-hidden");
+  modalHideClose = false;
+  const invoker = modalInvokingElement;
+  modalInvokingElement = null;
+  if (invoker && typeof invoker.focus === "function" && invoker.isConnected) {
+    try { invoker.focus(); } catch { /* ignore */ }
+  }
   if (typeof activeModalCloseCb === "function") {
     const cb = activeModalCloseCb;
     activeModalCloseCb = null;
@@ -7883,14 +8670,25 @@ function openModal({ title, buildBody, buildFooter, hideClose = false, onClose =
   const footEl = document.getElementById("app-modal-foot");
   const closeBtn = document.getElementById("app-modal-close");
   if (!bd || !titleEl || !bodyEl || !footEl) return;
+  if (bd.classList.contains("is-hidden")) {
+    modalInvokingElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
+  modalHideClose = Boolean(hideClose);
   titleEl.textContent = title;
   clearChildren(bodyEl);
   clearChildren(footEl);
-  if (closeBtn) closeBtn.classList.toggle("is-hidden", Boolean(hideClose));
+  if (closeBtn) closeBtn.classList.toggle("is-hidden", modalHideClose);
   activeModalCloseCb = onClose;
   if (typeof buildBody === "function") buildBody(bodyEl);
   if (typeof buildFooter === "function") buildFooter(footEl);
   bd.classList.remove("is-hidden");
+  const card = bd.querySelector(".modal-card");
+  const bodyFocusables = getModalFocusableElements(bodyEl);
+  const footFocusables = getModalFocusableElements(footEl);
+  const initialTarget = bodyFocusables[0] || footFocusables[0] || (!modalHideClose ? closeBtn : null) || card;
+  if (initialTarget && typeof initialTarget.focus === "function") {
+    try { initialTarget.focus(); } catch { /* ignore */ }
+  }
 }
 
 function openConfirmModal({ title, desc, danger = false, confirmLabel, onConfirm }) {
@@ -8064,7 +8862,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.5.1 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.7.0 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -8914,6 +9712,24 @@ async function buildOfflineDemoDataset() {
     });
   }
 
+  const hourly24h = [];
+  const hourCurve = [
+    0.1, 0.05, 0.0, 0.0, 0.0, 0.08, 0.25, 0.6, 1.1, 1.45, 1.3, 0.95,
+    0.72, 1.25, 1.68, 1.52, 1.18, 0.85, 0.62, 0.92, 1.34, 1.15, 0.78, 0.64,
+  ];
+  for (let h = 23; h >= 0; h--) {
+    const ts = nowMs - h * 3_600_000;
+    const dt = new Date(ts);
+    const f = hourCurve[23 - h] || 0.2;
+    hourly24h.push({
+      hourKey: pad2(dt.getHours()) + ":00",
+      hourStartMs: Math.floor(ts / 3_600_000) * 3_600_000,
+      stepsCount: Math.round(12 * f),
+      totalTokens: Math.round(210_000 * f),
+      costMicroUsd: Math.round(320_000 * f),
+    });
+  }
+
   const rawEvents = [
     { id: "60000000-0000-4000-8000-000000000001", who: s1Id, bucketId: "3p-5h", ts: nowMs - 4 * 60_000, tokens: 128_400, cost: 380_000, status: "priced", model: "claude-sonnet-4-6" },
     { id: "60000000-0000-4000-8000-000000000002", who: s2Id, bucketId: "3p-5h", ts: nowMs - 11 * 60_000, tokens: 96_200, cost: 440_000, status: "priced", model: "claude-opus-4-6" },
@@ -9046,6 +9862,27 @@ async function buildOfflineDemoDataset() {
   };
 
   appState.votingSettings = { votingQuorumMode: "all", votingTtlMinutes: 30 };
+  appState.minClientVersion = "0.7.0";
+  appState.forensicsSummary = {
+    totalAlerts7d: 2,
+    byKind: { "bucket.rollback": 0, "session.wipe": 1, "payload.anomaly": 0, "lock.bypassed": 0, "version.downgrade": 0 },
+    flaggedSoloMembers: 0,
+    dropSnapshots14d: 3,
+    versionBlockedDevices: 0,
+    recentEvents: [
+      {
+        eventId: "f-demo-1",
+        accountBlindId: s5Id,
+        kind: "session.wipe",
+        bucketId: "3p-5h",
+        detailCode: "watermark_drop",
+        occurredAtMs: nowMs - 7_200_000,
+      },
+    ],
+  };
+  appState.keyEpochs = [
+    { epoch: 1, reason: "initial", createdAtMs: nowMs - 86_400_000 * 30 },
+  ];
   appState.violations = [
     {
       alertId: "v-demo-1",
@@ -9062,10 +9899,10 @@ async function buildOfflineDemoDataset() {
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.5.1", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
       { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "3p-weekly", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "gemini-5h", allocatedPpm: 100_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-weekly", allocatedPpm: 100_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
       { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
@@ -9076,7 +9913,7 @@ async function buildOfflineDemoDataset() {
       boundAccountBlindIds: [boundId],
       lastFlushedAtMs: lastSeen,
       integrityStatus: "verified",
-      clientVersion: "0.5.1",
+      clientVersion: "0.7.0",
       e2eeDeviceLabel: devBlobs[idx],
     })),
   };
@@ -9132,7 +9969,7 @@ async function buildOfflineDemoDataset() {
   appState.priceCatalog = {
     priceCatalogVersion: 3,
     entries: [
-      { modelPattern: "claude-opus-4-6", bucketGroup: "3p", inputPerM: 15, outputPerM: 75, cacheReadPerM: 1.5, cacheWritePerM: 18.75 },
+      { modelPattern: "claude-opus-4-6", bucketGroup: "3p", inputPerM: 5, outputPerM: 25, cacheReadPerM: 0.5, cacheWritePerM: 6.25 },
       { modelPattern: "claude-sonnet-4-6", bucketGroup: "3p", inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3.75 },
       { modelPattern: "gemini-4-neon", bucketGroup: "gemini", inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.125, cacheWritePerM: 1.5 },
       { modelPattern: "gemini-2.5-pro", bucketGroup: "gemini", inputPerM: 1.25, outputPerM: 10, cacheReadPerM: 0.31, cacheWritePerM: 1.5 },
@@ -9160,6 +9997,7 @@ async function buildOfflineDemoDataset() {
 
   appState.trends = {
     dailySeries,
+    hourly24h,
     memberRankings: [
       { accountBlindId: s1Id, stepsCount: 540, totalTokens: 11_400_000, costMicroUsd: 16_200_000 },
       { accountBlindId: s2Id, stepsCount: 410, totalTokens: 8_700_000, costMicroUsd: 13_400_000 },
@@ -9665,6 +10503,19 @@ function syncSoftDiplomacyPreview() {
   }
 }
 
+const SUPPORTED_WEBHOOK_CHANNELS = new Set(["generic", "telegram", "feishu", "dingtalk", "wecom", "discord"]);
+
+function formatWebhookChannelLabel(channelType) {
+  switch (String(channelType || "").toLowerCase()) {
+    case "telegram": return "Telegram";
+    case "feishu": return appState.locale === "en" ? "Feishu" : "飞书";
+    case "dingtalk": return appState.locale === "en" ? "DingTalk" : "钉钉";
+    case "wecom": return appState.locale === "en" ? "WeCom" : "企业微信";
+    case "discord": return "Discord";
+    default: return "Generic";
+  }
+}
+
 function renderNotificationsModule(isAdmin) {
   document.getElementById("btn-toggle-wh-form")?.classList.toggle("is-hidden", !isAdmin);
   const whHost = document.getElementById("webhooks-list");
@@ -9680,7 +10531,7 @@ function renderNotificationsModule(isAdmin) {
         const hd = el("div", "wh-card__head");
         const left = el("div", "btn-row");
         left.appendChild(el("strong", "", w.label));
-        left.appendChild(el("span", "pill pill--accent mono", w.channelType === "telegram" ? "Telegram" : "Generic"));
+        left.appendChild(el("span", "pill pill--accent mono", formatWebhookChannelLabel(w.channelType)));
         left.appendChild(
           makeDotPill(
             w.enabled ? "pill--ok" : "pill--muted",
@@ -9769,9 +10620,14 @@ function renderNotificationsModule(isAdmin) {
 }
 
 function renderOwnerOpsPanels(memberNameMap) {
-  // Pool Calibrations & Price Catalog
+  // Pool Calibrations, Live Pricing Sync Meta & Price Catalog
   const verPill = document.getElementById("price-catalog-version-pill");
   if (verPill) verPill.textContent = "v" + (appState.priceCatalog?.priceCatalogVersion || appState.summary?.family?.priceCatalogVersion || 1);
+  const syncMetaEl = document.getElementById("pricing-sync-meta");
+  if (syncMetaEl) {
+    syncMetaEl.textContent = appState.pricingSyncStatusText || "";
+    syncMetaEl.classList.toggle("is-hidden", !appState.pricingSyncStatusText);
+  }
 
   const calHost = document.getElementById("pool-calibrations-host");
   const calibs = appState.summary?.calibrations || [];
@@ -9850,7 +10706,7 @@ function renderOwnerOpsPanels(memberNameMap) {
   if (auditNext) auditNext.disabled = !appState.auditNextCursor;
   if (auditPageLbl) auditPageLbl.textContent = t("pageLabelFmt").replace("{n}", String(appState.auditPageStack.length + 1));
 
-  // Key Versions & Owner Transfer Select
+  // Key Versions, Forward-Secret Key Epochs & Owner Transfer Select
   const kvWrap = document.getElementById("key-versions-wrap");
   const kvList = document.getElementById("key-versions-list");
   if (kvWrap && kvList) {
@@ -9859,6 +10715,18 @@ function renderOwnerOpsPanels(memberNameMap) {
     clearChildren(kvList);
     for (const v of vers) {
       kvList.appendChild(el("span", "pill pill--muted mono", "v" + v.keyVersion + " · " + formatLocalDateTime(v.createdAtMs)));
+    }
+  }
+
+  const keWrap = document.getElementById("key-epochs-wrap");
+  const keList = document.getElementById("key-epochs-list");
+  if (keWrap && keList) {
+    const epochs = appState.keyEpochs || [];
+    keWrap.classList.toggle("is-hidden", epochs.length === 0);
+    clearChildren(keList);
+    for (const ep of epochs) {
+      const lbl = "Epoch #" + (ep.epoch ?? 1) + (ep.reason ? " (" + ep.reason + ")" : "") + (ep.createdAtMs ? " · " + formatLocalDateTime(ep.createdAtMs) : "");
+      keList.appendChild(el("span", "pill pill--accent mono", lbl));
     }
   }
 
@@ -9892,6 +10760,63 @@ function renderIntegrityHashesPanel() {
   if (textarea && document.activeElement !== textarea) {
     textarea.value = hashes.join("\\n");
   }
+  const minVerPill = document.getElementById("min-client-version-pill");
+  const minVerInput = document.getElementById("min-client-version-input");
+  const minVer = appState.minClientVersion || null;
+  if (minVerPill) {
+    minVerPill.textContent = minVer ? ">= v" + minVer : t("minVersionUnset");
+    minVerPill.className = minVer ? "pill pill--accent mono" : "pill pill--muted mono";
+  }
+  if (minVerInput && document.activeElement !== minVerInput) {
+    minVerInput.value = minVer || "";
+  }
+}
+
+export function formatViolationKindLabel(kind, detail = "") {
+  const k = String(kind || "");
+  if (k === "restricted_usage_recorded") return { text: t("violationRestrictedRecorded"), cls: "pill--danger" };
+  if (k === "integrity_mismatch") {
+    if (String(detail || "").startsWith("old_version:")) return { text: t("violationOldVersion"), cls: "pill--warn" };
+    return { text: t("violationIntegrityMismatch"), cls: "pill--danger" };
+  }
+  if (k === "state_tamper_detected") return { text: t("violationStateTamper"), cls: "pill--danger" };
+  if (k === "hook_bypass_suspect") return { text: t("violationHookSuspect"), cls: "pill--danger" };
+  if (k === "bucket.rollback" || k === "bucket_rollback") return { text: t("forensicsBucketRollback"), cls: "pill--danger" };
+  if (k === "session.wipe" || k === "session_wipe") return { text: t("forensicsSessionWipe"), cls: "pill--warn" };
+  if (k === "payload.anomaly" || k === "payload_anomaly") return { text: t("forensicsPayloadAnomaly"), cls: "pill--danger" };
+  if (k === "lock.bypassed" || k === "lock_bypassed") return { text: t("forensicsLockBypassed"), cls: "pill--danger" };
+  if (k === "version.downgrade" || k === "version_downgrade") return { text: t("forensicsVersionDowngrade"), cls: "pill--warn" };
+  if (k === "solo.underreport" || k === "solo-rate" || k === "solo_rate") return { text: t("forensicsSoloRate"), cls: "pill--warn" };
+  if (k === "drop.suspect" || k === "drop-intersection" || k === "drop_intersection") return { text: t("forensicsDropIntersection"), cls: "pill--danger" };
+  if (k === "attest.nonce_mismatch") return { text: t("forensicsAttestNonceMismatch"), cls: "pill--danger" };
+  if (k === "hooks.hash_mismatch") return { text: t("forensicsHooksHashMismatch"), cls: "pill--danger" };
+  if (k === "integrity.omitted") return { text: t("forensicsIntegrityOmitted"), cls: "pill--danger" };
+  return { text: t("violationRestrictedAttempt"), cls: "pill--danger" };
+}
+
+function renderForensicsSummaryStrip() {
+  const host = document.getElementById("forensics-summary-host");
+  if (!host) return;
+  const fs = appState.forensicsSummary || appState.summary?.forensicsSummary || null;
+  if (!fs) {
+    host.classList.add("is-hidden");
+    clearChildren(host);
+    return;
+  }
+  clearChildren(host);
+  const cards = [
+    [t("forensicsAlerts7dLabel"), Number(fs.totalAlerts7d || 0), Number(fs.totalAlerts7d || 0) > 0],
+    [t("forensicsSoloFlaggedLabel"), Number(fs.flaggedSoloMembers || 0), Number(fs.flaggedSoloMembers || 0) > 0],
+    [t("forensicsDrops14dLabel"), Number(fs.dropSnapshots14d || 0), false],
+    [t("forensicsVersionBlockedLabel"), Number(fs.versionBlockedDevices || 0), Number(fs.versionBlockedDevices || 0) > 0],
+  ];
+  for (const [label, val, isAlert] of cards) {
+    const cell = el("div", isAlert ? "forensics-metric-card forensics-metric-card--alert" : "forensics-metric-card");
+    cell.appendChild(el("span", "forensics-metric-card__k", label));
+    cell.appendChild(el("span", "forensics-metric-card__v mono", String(val)));
+    host.appendChild(cell);
+  }
+  host.classList.remove("is-hidden");
 }
 
 function buildIntegrityPill(integrityStatus, clientVersion) {
@@ -9912,12 +10837,32 @@ function buildIntegrityPill(integrityStatus, clientVersion) {
 }
 
 function renderViolationsFeed(memberNameMap, memberProfileMap) {
+  renderForensicsSummaryStrip();
   const host = document.getElementById("violations-list");
   const countPill = document.getElementById("violations-count-pill");
-  const rawList =
+  const baseViolations =
     Array.isArray(appState.violations) && appState.violations.length > 0
       ? appState.violations
       : (appState.summary?.liveState?.recentViolations || appState.membersData?.recentViolations || []);
+  const forensicEvents = (appState.forensicsSummary?.recentEvents || appState.summary?.forensicsSummary?.recentEvents || []).map((fe) => ({
+    alertId: fe.eventId || ("f-" + (fe.occurredAtMs || 0)),
+    accountBlindId: fe.accountBlindId || "",
+    actorRole: fe.actorRole || "member",
+    violationKind: fe.kind || fe.violationKind || "payload.anomaly",
+    bucketId: fe.bucketId || "",
+    detailCode: fe.detailCode || fe.kind || "",
+    occurredAtMs: fe.occurredAtMs || 0,
+  }));
+  const seenIds = new Set();
+  const rawList = [...baseViolations, ...forensicEvents]
+    .filter((item) => {
+      const k = String(item.alertId || (item.accountBlindId + ":" + item.violationKind + ":" + item.occurredAtMs));
+      if (seenIds.has(k)) return false;
+      seenIds.add(k);
+      return true;
+    })
+    .sort((a, b) => Number(b.occurredAtMs || 0) - Number(a.occurredAtMs || 0));
+
   if (countPill) {
     countPill.textContent = String(rawList.length);
     countPill.className = rawList.length > 0 ? "pill pill--danger mono" : "pill pill--ok mono";
@@ -9934,8 +10879,8 @@ function renderViolationsFeed(memberNameMap, memberProfileMap) {
     const card = el("div", isAdminActor ? "violation-item violation-item--admin" : "violation-item");
     const hd = el("div", "violation-item__head");
     const left = el("div", "btn-row");
-    const name = memberNameMap.get(v.accountBlindId) || shortHex(v.accountBlindId);
-    const prof = memberProfileMap.get(v.accountBlindId);
+    const name = v.accountBlindId ? (memberNameMap.get(v.accountBlindId) || shortHex(v.accountBlindId)) : "-";
+    const prof = v.accountBlindId ? memberProfileMap.get(v.accountBlindId) : null;
     const whoLabel = prof?.emailMasked ? name + " (" + prof.emailMasked + ")" : name;
     left.appendChild(el("strong", "privacy-sensitive", whoLabel));
     left.appendChild(
@@ -9948,23 +10893,8 @@ function renderViolationsFeed(memberNameMap, memberProfileMap) {
     hd.appendChild(left);
 
     const detail = String(v.detailCode || "");
-    let kindText = t("violationRestrictedAttempt");
-    let kindPillCls = "pill--danger";
-    if (v.violationKind === "restricted_usage_recorded") {
-      kindText = t("violationRestrictedRecorded");
-    } else if (v.violationKind === "integrity_mismatch") {
-      if (detail.startsWith("old_version:")) {
-        kindText = t("violationOldVersion");
-        kindPillCls = "pill--warn";
-      } else {
-        kindText = t("violationIntegrityMismatch");
-      }
-    } else if (v.violationKind === "state_tamper_detected") {
-      kindText = t("violationStateTamper");
-    } else if (v.violationKind === "hook_bypass_suspect") {
-      kindText = t("violationHookSuspect");
-    }
-    hd.appendChild(makeDotPill(kindPillCls, kindPillCls === "pill--warn" ? "status-dot--warn" : "status-dot--danger", kindText));
+    const formatted = formatViolationKindLabel(v.violationKind, detail);
+    hd.appendChild(makeDotPill(formatted.cls, formatted.cls === "pill--warn" ? "status-dot--warn" : "status-dot--danger", formatted.text));
     card.appendChild(hd);
 
     const meta = el("div", "violation-item__meta mono");
@@ -10003,6 +10933,104 @@ function syncRestrictedAdminHint() {
   hint.classList.toggle("is-hidden", !(isAdminRole && isRestricted));
 }
 
+const NAV_SECTION_IDS = [
+  "sec-overview",
+  "sec-seats",
+  "sec-votes",
+  "sec-chat",
+  "sec-governance",
+  "sec-notify",
+  "sec-owner",
+  "sec-keyring",
+];
+
+function setActiveNavHighlight(sectionId) {
+  appState.activeNav = sectionId;
+  document.querySelectorAll("#rail-nav .rail-nav__link").forEach((link) => {
+    const isMatch = link.getAttribute("data-nav") === sectionId;
+    link.classList.toggle("is-active", isMatch);
+    if (isMatch) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
+
+function setupSectionObserver() {
+  if (sectionObserver) {
+    sectionObserver.disconnect();
+    sectionObserver = null;
+  }
+  if (typeof IntersectionObserver === "undefined" || appState.viewMode !== "all") return;
+  const targets = NAV_SECTION_IDS.map((id) => document.getElementById(id)).filter(Boolean);
+  if (targets.length === 0) return;
+  sectionObserver = new IntersectionObserver(
+    (entries) => {
+      if (appState.viewMode !== "all") return;
+      let best = null;
+      for (const entry of entries) {
+        if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+          best = entry;
+        }
+      }
+      if (best?.target?.id) {
+        setActiveNavHighlight(best.target.id);
+      }
+    },
+    { rootMargin: "-76px 0px -55% 0px", threshold: [0.1, 0.25, 0.5] },
+  );
+  for (const node of targets) sectionObserver.observe(node);
+}
+
+function applyDashboardViewMode() {
+  if (typeof document === "undefined") return;
+  const mode = appState.viewMode === "all" ? "all" : "focused";
+  const btnFocused = document.getElementById("btn-view-focused");
+  const btnAll = document.getElementById("btn-view-all");
+  if (btnFocused) {
+    btnFocused.classList.toggle("is-active", mode === "focused");
+    btnFocused.setAttribute("aria-pressed", mode === "focused" ? "true" : "false");
+  }
+  if (btnAll) {
+    btnAll.classList.toggle("is-active", mode === "all");
+    btnAll.setAttribute("aria-pressed", mode === "all" ? "true" : "false");
+  }
+
+  const active = NAV_SECTION_IDS.includes(appState.activeNav) ? appState.activeNav : "sec-overview";
+  setActiveNavHighlight(active);
+
+  const splitWrap = document.querySelector(".split-5-7");
+  const isWorkspaceShown = !(appState.needsAdminAuth && !appState.isDemo) && !(appState.needsBootstrap && !appState.needsAdminAuth);
+
+  if (mode === "all" || !isWorkspaceShown) {
+    for (const id of NAV_SECTION_IDS) {
+      document.getElementById(id)?.classList.remove("view-hidden");
+    }
+    if (splitWrap) {
+      splitWrap.classList.remove("view-hidden");
+      splitWrap.classList.remove("split-single");
+    }
+    setupSectionObserver();
+    return;
+  }
+
+  if (sectionObserver) {
+    sectionObserver.disconnect();
+    sectionObserver = null;
+  }
+
+  const keyringPriority = document.getElementById("sec-keyring")?.classList.contains("keyring-panel--priority");
+  for (const id of NAV_SECTION_IDS) {
+    const node = document.getElementById(id);
+    if (!node) continue;
+    const keepVisible = id === active || (id === "sec-keyring" && Boolean(keyringPriority));
+    node.classList.toggle("view-hidden", !keepVisible);
+  }
+  if (splitWrap) {
+    const showSplit = active === "sec-votes" || active === "sec-chat";
+    splitWrap.classList.toggle("view-hidden", !showSplit);
+    splitWrap.classList.toggle("split-single", showSplit);
+  }
+}
+
 // ============================================================================
 // Master Renderer (\`renderAll\`) & Chat / Owner Sub-Renderers
 // ============================================================================
@@ -10020,8 +11048,13 @@ async function renderAll() {
   const devices = appState.membersData?.devices || [];
   const nowMs = Date.now();
 
-  // Handoff pending hint on Auth Card (\`U04\`)
+  // Handoff pending hint & Unbootstrapped First-Time 3-Step Guide on Auth Card
   document.getElementById("auth-handoff-notice")?.classList.toggle("is-hidden", !readStashedHandoff());
+  const isUnbootstrappedAuth = showAuthCard && Boolean(appState.familyInfo?.needsBootstrap);
+  document.getElementById("auth-bootstrap-guide")?.classList.toggle("is-hidden", !isUnbootstrappedAuth);
+  if (isUnbootstrappedAuth && !appState.authTabUserPicked && typeof authTabSetter === "function") {
+    authTabSetter("token");
+  }
 
   // Synced timestamp pill
   const syncPill = document.getElementById("last-updated-pill");
@@ -10046,7 +11079,7 @@ async function renderAll() {
       pillCls = "pill pill--accent";
       dotCls = "status-dot status-dot--L1";
     } else if (appState.needsAdminAuth) {
-      modeText = t("modeNeedAdminToken");
+      modeText = appState.familyInfo?.needsBootstrap ? t("modeNeedBootstrapToken") : t("modeNeedAdminToken");
       pillCls = "pill pill--warn";
       dotCls = "status-dot status-dot--warn";
     } else if (appState.needsBootstrap) {
@@ -10083,6 +11116,7 @@ async function renderAll() {
     regEcdhBtn.textContent = vaultState.memberEcdhPublicJwk ? t("memberEcdhRegistered") : t("btnRegisterMemberEcdh");
   }
   applyKeyringDrawerState();
+  applyDashboardViewMode();
 
   document.getElementById("btn-clear-admin-token")?.classList.toggle(
     "is-hidden",
@@ -10830,13 +11864,15 @@ async function renderAll() {
     }
   }
 
-  // 6. 6-Seat Family Authority & Plugin Matrix (with Edit/Pause/Restrict/PIN/Remove)
+  // 6. 6-Seat Family Authority & Plugin Matrix (with Click-to-Expand Member Drill-Down & Quick Controls)
   const tbody = document.getElementById("members-tbody");
   if (tbody) {
     clearChildren(tbody);
     const liveLedger = summary?.liveState?.liveLedger || [];
+    const colCount = isAdmin ? 6 : 5;
     for (const m of members) {
-      const tr = el("tr");
+      const isExpanded = appState.expandedMemberBlindId === m.accountBlindId;
+      const tr = el("tr", "seat-row-expandable" + (isExpanded ? " is-expanded" : ""));
       const displayName = memberNameMap.get(m.accountBlindId) || shortHex(m.accountBlindId);
       const prof = memberProfileMap.get(m.accountBlindId) || normalizeMemberProfile(null, m.accessPolicy);
       const seatStatus = m.status || "active";
@@ -10844,6 +11880,18 @@ async function renderAll() {
       const tdWho = el("td");
       tdWho.setAttribute("data-label", t("thMember"));
       const userBox = el("div", "seat-user");
+      const expBtn = el("button", "seat-expand-btn");
+      expBtn.type = "button";
+      expBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+      expBtn.setAttribute("aria-label", t("memberDetailExpandAria") + " · " + displayName);
+      const chevSvg = svgEl("svg", { class: "icon-sm", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+      chevSvg.appendChild(svgEl("polyline", { points: "9 18 15 12 9 6" }));
+      expBtn.appendChild(chevSvg);
+      expBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void handleToggleMemberDetail(m.accountBlindId);
+      });
+      userBox.appendChild(expBtn);
       userBox.appendChild(el("span", "monogram", monogramChar(displayName)));
       const nameCol = el("div");
       nameCol.appendChild(el("span", "seat-user__name privacy-sensitive", displayName));
@@ -10853,6 +11901,7 @@ async function renderAll() {
       nameCol.appendChild(el("span", "seat-user__hash mono", shortHex(m.accountBlindId)));
       userBox.appendChild(nameCol);
       tdWho.appendChild(userBox);
+      tdWho.addEventListener("click", () => void handleToggleMemberDetail(m.accountBlindId));
       tr.appendChild(tdWho);
 
       const tdRole = el("td");
@@ -10955,7 +12004,9 @@ async function renderAll() {
         tdPol.appendChild(el("span", "meta-note", t("restrictedGuardText")));
       } else if (m.policies && m.policies.length > 0) {
         const p3p = m.policies.find((x) => x.bucketId === "3p-5h") || m.policies[0];
+        const p3pW = m.policies.find((x) => x.bucketId === "3p-weekly");
         const pGem = m.policies.find((x) => x.bucketId === "gemini-5h");
+        const pGemW = m.policies.find((x) => x.bucketId === "gemini-weekly");
         const line1 =
           formatBucketShortLabel(p3p.bucketId) +
           " " +
@@ -10972,6 +12023,12 @@ async function renderAll() {
             ),
           );
         }
+        if (p3pW || pGemW) {
+          const wParts = [];
+          if (p3pW) wParts.push("3P " + formatPctFromPpm(p3pW.allocatedPpm) + "/" + formatPctFromPpm(p3pW.burstMaxPpm));
+          if (pGemW) wParts.push("Gem " + formatPctFromPpm(pGemW.allocatedPpm) + "/" + formatPctFromPpm(pGemW.burstMaxPpm));
+          tdPol.appendChild(el("div", "meta-note mono", t("weeklyPolicyShort") + wParts.join(" · ")));
+        }
       } else {
         tdPol.textContent = t("defaultFloorBurstText");
       }
@@ -10980,7 +12037,15 @@ async function renderAll() {
       const tdUsage = el("td");
       tdUsage.setAttribute("data-label", t("thTodayUsage"));
       const memberLiveRows = liveLedger.filter((l) => l.accountBlindId === m.accountBlindId);
-      const maxUsedPpm = memberLiveRows.reduce((acc, r) => Math.max(acc, Number(r.usedEstimatedPpm || 0)), 0);
+      let maxUsedPpm = 0;
+      let peakBucketId = "";
+      for (const lr of memberLiveRows) {
+        const v = Number(lr.usedEstimatedPpm || 0);
+        if (v >= maxUsedPpm) {
+          maxUsedPpm = v;
+          peakBucketId = lr.bucketId || "";
+        }
+      }
       const usedPct = Math.min(
         100,
         m.liveWindowUsedPct != null ? Number(m.liveWindowUsedPct) : maxUsedPpm / 10_000,
@@ -10994,10 +12059,14 @@ async function renderAll() {
           usedPct.toFixed(1) + "% · " + (appState.locale === "zh-CN" ? tier.zh : tier.en),
         ),
       );
+      if (peakBucketId) {
+        usageWrap.appendChild(el("span", "bucket-origin-tag mono", t("detailBucketPeakPrefix") + formatBucketShortLabel(peakBucketId)));
+      }
       const barWrap = el("div", "usage-cell__bar");
       barWrap.appendChild(renderProgressBarSvg(usedPct, tier.colorHex, 120, 6));
       usageWrap.appendChild(barWrap);
       tdUsage.appendChild(usageWrap);
+      tdUsage.addEventListener("click", () => void handleToggleMemberDetail(m.accountBlindId));
       tr.appendChild(tdUsage);
 
       if (isAdmin) {
@@ -11043,6 +12112,11 @@ async function renderAll() {
         tr.appendChild(tdAct);
       }
       tbody.appendChild(tr);
+
+      if (isExpanded) {
+        const detailRow = await buildMemberDetailRow(m, isAdmin, familyId, memberNameMap, colCount);
+        tbody.appendChild(detailRow);
+      }
     }
   }
 
@@ -11136,6 +12210,484 @@ async function renderAll() {
   }
 }
 
+function roomNeedsRekey(roomObj) {
+  if (!roomObj || roomObj.isDefaultFamilyRoom) return false;
+  if (roomObj.needsRekey === true) return true;
+  if (Array.isArray(roomObj.roomKeyWraps) && Number(roomObj.keyVersion || 1) > 1) {
+    return !roomObj.roomKeyWraps.some((w) => Number(w.keyVersion) === Number(roomObj.keyVersion));
+  }
+  return false;
+}
+
+function compareSemverBasic(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+export function aggregateCadenceSeries(rows, mode = "7d") {
+  const list = Array.isArray(rows) ? rows : [];
+  if (list.length === 0) return [];
+  const byKey = new Map();
+  if (mode === "24h") {
+    for (const r of list) {
+      const ts = Number(r?.hourMs ?? r?.hourStartMs ?? 0);
+      const formattedKey =
+        typeof r?.hourKey === "string" && r.hourKey
+          ? r.hourKey
+          : ts > 0
+            ? pad2(new Date(ts).getHours()) + ":00"
+            : "";
+      const mapKey = ts > 0 ? "ms:" + ts : "k:" + (formattedKey || "unknown");
+      const prev = byKey.get(mapKey) || {
+        hourMs: ts,
+        hourKey: formattedKey || "--:--",
+        stepsCount: 0,
+        totalTokens: 0,
+        costMicroUsd: 0,
+      };
+      prev.stepsCount += Number(r?.stepsCount || 0);
+      prev.totalTokens += Number(r?.totalTokens || 0);
+      prev.costMicroUsd += Number(r?.costMicroUsd || 0);
+      byKey.set(mapKey, prev);
+    }
+    return Array.from(byKey.values()).sort(
+      (a, b) => (a.hourMs - b.hourMs) || String(a.hourKey).localeCompare(String(b.hourKey)),
+    );
+  }
+  for (const r of list) {
+    const dk = String(r?.dayKey || "");
+    if (!dk) continue;
+    const prev = byKey.get(dk) || {
+      dayKey: dk,
+      stepsCount: 0,
+      totalTokens: 0,
+      costMicroUsd: 0,
+    };
+    prev.stepsCount += Number(r?.stepsCount || 0);
+    prev.totalTokens += Number(r?.totalTokens || 0);
+    prev.costMicroUsd += Number(r?.costMicroUsd || 0);
+    byKey.set(dk, prev);
+  }
+  return Array.from(byKey.values()).sort((a, b) => String(a.dayKey).localeCompare(String(b.dayKey)));
+}
+
+function buildDemoMemberDetail(accountBlindId) {
+  const nowMs = Date.now();
+  const liveLedger = appState.summary?.liveState?.liveLedger || [];
+  const memberRows = liveLedger.filter((r) => r.accountBlindId === accountBlindId);
+  const buckets = CANONICAL_4_BUCKETS.map((bid) => {
+    const lr = memberRows.find((r) => r.bucketId === bid);
+    return {
+      bucketId: bid,
+      usedEstimatedPpm: lr ? lr.usedEstimatedPpm : 0,
+      officialRemPpm: lr ? lr.officialRemPpm : null,
+      windowResetAtMs: lr ? lr.windowResetAtMs : 0,
+    };
+  });
+  const daily7d = (appState.trends?.dailySeries || []).slice(-7).map((d, idx) => ({
+    dayKey: d.dayKey,
+    stepsCount: Math.max(0, Math.round((d.stepsCount || 10) * (0.22 + (idx % 3) * 0.06))),
+    totalTokens: Math.max(0, Math.round((d.totalTokens || 150_000) * 0.28)),
+    costMicroUsd: Math.max(0, Math.round((d.costMicroUsd || 300_000) * 0.28)),
+  }));
+  const hourly24h = (appState.trends?.hourly24h || []).map((h) => ({
+    ...h,
+    stepsCount: Math.max(0, Math.round((h.stepsCount || 0) * 0.35)),
+    totalTokens: Math.max(0, Math.round((h.totalTokens || 0) * 0.35)),
+    costMicroUsd: Math.max(0, Math.round((h.costMicroUsd || 0) * 0.35)),
+  }));
+  const devices = (appState.membersData?.devices || []).filter(
+    (d) => d.boundAccountBlindId === accountBlindId || (d.boundAccountBlindIds || []).includes(accountBlindId),
+  );
+  const violations = (appState.violations || []).filter((v) => v.accountBlindId === accountBlindId);
+  const fEvents = (appState.forensicsSummary?.recentEvents || []).filter((e) => e.accountBlindId === accountBlindId);
+  return {
+    serverTimeMs: nowMs,
+    accountBlindId,
+    buckets,
+    lockedBuckets: [],
+    hourly24h,
+    daily7d,
+    devices,
+    violations,
+    forensics: {
+      events: fEvents,
+      soloRate: { usdPerPct: 0.42, samples: 6, flagged: false },
+      dropCorrelation: { hits: fEvents.length, total: 3 },
+    },
+    e2eeDetailBlobs: [],
+    ownerSealedModelBlobs: [],
+  };
+}
+
+async function handleToggleMemberDetail(accountBlindId, forceRefresh = false) {
+  if (!forceRefresh && appState.expandedMemberBlindId === accountBlindId) {
+    appState.expandedMemberBlindId = "";
+    await renderAll();
+    return;
+  }
+  appState.expandedMemberBlindId = accountBlindId;
+  if (!forceRefresh && appState.memberDetailCache.has(accountBlindId) && !appState.memberDetailCache.get(accountBlindId)?.loading) {
+    await renderAll();
+    return;
+  }
+  if (appState.isDemo) {
+    appState.memberDetailCache.set(accountBlindId, { loading: false, error: "", data: buildDemoMemberDetail(accountBlindId) });
+    await renderAll();
+    return;
+  }
+  appState.memberDetailCache.set(accountBlindId, { loading: true, error: "", data: null });
+  await renderAll();
+  try {
+    const data = await apiFetch("/api/v1/dashboard/members/" + encodeURIComponent(accountBlindId) + "/detail");
+    appState.memberDetailCache.set(accountBlindId, { loading: false, error: "", data });
+  } catch (err) {
+    appState.memberDetailCache.set(accountBlindId, { loading: false, error: err.message || "Error", data: null });
+  }
+  if (appState.expandedMemberBlindId === accountBlindId) {
+    await renderAll();
+  }
+}
+
+function renderMiniCadenceSvg(points, popoverEl) {
+  const width = 320;
+  const height = 92;
+  const padL = 8;
+  const padR = 8;
+  const padT = 10;
+  const padB = 20;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+  const svg = svgEl("svg", { class: "detail-mini-svg", viewBox: "0 0 " + width + " " + height, role: "img" });
+  const maxVal = Math.max(1, ...points.map((p) => Number(p.costMicroUsd || p.totalTokens || p.stepsCount || 0)));
+  const count = Math.max(1, points.length);
+  const gap = 3;
+  const barW = Math.max(4, (plotW - gap * (count - 1)) / count);
+  const barNodes = [];
+
+  const formatPtLabel = (pt) => {
+    if (pt.dayKey) return pt.dayKey.slice(5);
+    if (pt.hourKey) return pt.hourKey;
+    const ts = Number(pt.hourMs ?? pt.hourStartMs ?? 0);
+    return ts > 0 ? pad2(new Date(ts).getHours()) + ":00" : "-";
+  };
+
+  const selectPoint = (idx) => {
+    const pt = points[idx];
+    if (!pt) return;
+    barNodes.forEach((b, bi) => b.setAttribute("class", bi === idx ? "chart-bar chart-bar--active" : "chart-bar"));
+    if (popoverEl) {
+      popoverEl.textContent =
+        formatPtLabel(pt) +
+        " · " +
+        formatUsdFromMicro(pt.costMicroUsd || 0) +
+        " · " +
+        formatCompactTokens(pt.totalTokens || 0) +
+        " (" +
+        Number(pt.stepsCount || 0) +
+        t("stepsUnit") +
+        ")";
+    }
+  };
+
+  points.forEach((pt, idx) => {
+    const val = Number(pt.costMicroUsd || pt.totalTokens || pt.stepsCount || 0);
+    const barH = Math.max(2, (val / maxVal) * plotH);
+    const x = padL + idx * (barW + gap);
+    const y = padT + plotH - barH;
+    const rect = svgEl("rect", {
+      class: idx === points.length - 1 ? "chart-bar chart-bar--active" : "chart-bar",
+      x: x.toFixed(1),
+      y: y.toFixed(1),
+      width: barW.toFixed(1),
+      height: barH.toFixed(1),
+      rx: 2,
+    });
+    barNodes.push(rect);
+    svg.appendChild(rect);
+
+    const hit = svgEl("rect", {
+      class: "chart-hit",
+      x: x.toFixed(1),
+      y: padT,
+      width: (barW + gap).toFixed(1),
+      height: plotH,
+      tabindex: "0",
+      role: "button",
+      "aria-label": formatPtLabel(pt) + " " + formatUsdFromMicro(pt.costMicroUsd || 0),
+    });
+    hit.addEventListener("pointerenter", () => selectPoint(idx));
+    hit.addEventListener("click", () => selectPoint(idx));
+    hit.addEventListener("touchstart", () => selectPoint(idx), { passive: true });
+    hit.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectPoint(idx); }
+    });
+    svg.appendChild(hit);
+
+    if (idx === 0 || idx === points.length - 1 || (points.length <= 8) || idx % Math.ceil(points.length / 4) === 0) {
+      const lbl = svgEl("text", {
+        class: "chart-axis-text",
+        x: (x + barW / 2).toFixed(1),
+        y: height - 4,
+        "text-anchor": "middle",
+        "font-size": "10",
+      });
+      lbl.textContent = pt.dayKey ? pt.dayKey.slice(5) : formatPtLabel(pt).slice(0, 2);
+      svg.appendChild(lbl);
+    }
+  });
+  if (points.length > 0) selectPoint(points.length - 1);
+  return svg;
+}
+
+async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, colCount) {
+  const tr = el("tr", "member-detail-row");
+  const td = el("td", "member-detail-cell");
+  td.colSpan = colCount;
+  const cached = appState.memberDetailCache.get(member.accountBlindId);
+
+  if (!cached || cached.loading) {
+    const box = el("div", "member-detail-panel");
+    box.appendChild(el("div", "empty-hint", t("memberDetailLoading")));
+    td.appendChild(box);
+    tr.appendChild(td);
+    return tr;
+  }
+  if (cached.error) {
+    const box = el("div", "member-detail-panel");
+    box.appendChild(el("div", "empty-hint", t("memberDetailError") + cached.error));
+    td.appendChild(box);
+    tr.appendChild(td);
+    return tr;
+  }
+
+  const detail = cached.data || {};
+  const panel = el("div", "member-detail-panel");
+
+  // Column 1: 4-Bucket Breakdown & Policies
+  const col1 = el("div", "detail-col");
+  const c1Head = el("div", "detail-col__head");
+  c1Head.appendChild(el("strong", "subhead", t("memberDetailBucketsTitle")));
+  const refBtn = el("button", "btn btn--ghost btn--sm", t("memberDetailRefreshBtn"));
+  refBtn.type = "button";
+  refBtn.addEventListener("click", () => void handleToggleMemberDetail(member.accountBlindId, true));
+  c1Head.appendChild(refBtn);
+  col1.appendChild(c1Head);
+
+  const lockedSet = new Set(Array.isArray(detail.lockedBuckets) ? detail.lockedBuckets : []);
+  const detailBuckets = Array.isArray(detail.buckets) ? detail.buckets : [];
+  const liveLedger = appState.summary?.liveState?.liveLedger || [];
+  for (const bid of CANONICAL_4_BUCKETS) {
+    const dbRow = detailBuckets.find((b) => b.bucketId === bid) || liveLedger.find((l) => l.accountBlindId === member.accountBlindId && l.bucketId === bid);
+    const pol = (member.policies || []).find((p) => p.bucketId === bid);
+    const usedPct = Math.min(100, Math.max(0, Number(dbRow?.usedEstimatedPpm ?? (dbRow?.usedPct != null ? dbRow.usedPct * 10_000 : 0)) / 10_000));
+    const tier = classifyQuotaAlertTier(usedPct);
+    const item = el("div", "detail-bucket-item");
+    const ih = el("div", "detail-bucket-item__head");
+    ih.appendChild(el("span", "mono", formatBucketShortLabel(bid)));
+    const rightBadges = el("div", "btn-row");
+    if (lockedSet.has(bid)) {
+      rightBadges.appendChild(el("span", "pill pill--danger", t("memberDetailLockedBucket")));
+    }
+    rightBadges.appendChild(
+      makeDotPill("pill--tier-" + tier.id, "status-dot--" + tier.id, usedPct.toFixed(1) + "%"),
+    );
+    ih.appendChild(rightBadges);
+    item.appendChild(ih);
+    item.appendChild(renderProgressBarSvg(usedPct, tier.colorHex, 240, 5));
+    if (pol) {
+      item.appendChild(
+        el("span", "meta-note mono", t("floorLabel") + formatPctFromPpm(pol.allocatedPpm) + t("burstLabel") + formatPctFromPpm(pol.burstMaxPpm)),
+      );
+    }
+    col1.appendChild(item);
+  }
+  panel.appendChild(col1);
+
+  // Column 2: 7d / 24h Cadence + Bound Devices & Version Recovery
+  const col2 = el("div", "detail-col");
+  const c2Head = el("div", "detail-col__head");
+  c2Head.appendChild(el("strong", "subhead", t("memberDetailCadenceTitle")));
+  const rangeTabs = el("div", "seg-tabs");
+  for (const rKey of ["24h", "7d"]) {
+    const b = el("button", "seg-tab" + (appState.memberDetailRange === rKey ? " is-active" : ""), rKey === "24h" ? t("range24h") : t("range7d"));
+    b.type = "button";
+    b.addEventListener("click", () => {
+      appState.memberDetailRange = rKey;
+      void renderAll();
+    });
+    rangeTabs.appendChild(b);
+  }
+  c2Head.appendChild(rangeTabs);
+  col2.appendChild(c2Head);
+
+  const series = appState.memberDetailRange === "24h"
+    ? aggregateCadenceSeries(detail.hourly24h, "24h")
+    : aggregateCadenceSeries(detail.daily7d, "7d");
+  if (series.length > 0) {
+    const pop = el("div", "meta-note mono", t("chartTapHint"));
+    col2.appendChild(pop);
+    col2.appendChild(renderMiniCadenceSvg(series, pop));
+  } else {
+    col2.appendChild(el("div", "meta-note", t("trendsEmpty")));
+  }
+
+  col2.appendChild(el("strong", "subhead", t("memberDetailDevicesTitle")));
+  const devs = Array.isArray(detail.devices) && detail.devices.length > 0
+    ? detail.devices
+    : (appState.membersData?.devices || []).filter(
+        (d) => d.boundAccountBlindId === member.accountBlindId || (d.boundAccountBlindIds || []).includes(member.accountBlindId),
+      );
+  if (devs.length === 0) {
+    col2.appendChild(el("div", "meta-note", t("memberDetailNoDevices")));
+  } else {
+    for (const d of devs) {
+      let devLabel = t("devicePrefix") + String(d.deviceId || "").slice(0, 8);
+      if (vaultState.unlocked && vaultState.familyId === familyId && d.e2eeDeviceLabel) {
+        const decDev = await decryptE2eeObject(vaultState.kE2ee, AAD_BUILDERS.deviceLabel(familyId, d.deviceId), d.e2eeDeviceLabel);
+        if (decDev?.label) devLabel = decDev.label;
+      }
+      const dCard = el("div", "detail-bucket-item");
+      const dh = el("div", "detail-bucket-item__head");
+      dh.appendChild(el("strong", "privacy-sensitive", devLabel));
+      dh.appendChild(buildIntegrityPill(d.integrityStatus || "unknown", d.clientVersion || null));
+      dCard.appendChild(dh);
+      if (d.lastFlushedAtMs || d.lastSeenMs) {
+        dCard.appendChild(el("span", "meta-note mono", t("deviceLastSeenPrefix") + formatLocalDateTime(d.lastFlushedAtMs || d.lastSeenMs)));
+      }
+      const vr = d.versionRecovery || null;
+      const vrBlocked = Boolean(vr && vr.recoveredAtMs == null && Number(vr.blockedCount || 0) > 0);
+      const requiredVer = vr?.requiredVersion || appState.minClientVersion || null;
+      const needsUpgrade =
+        vrBlocked ||
+        Boolean(d.versionBlocked || d.recoveryRequired || d.upgradeRequired) ||
+        Boolean(requiredVer && d.clientVersion && compareSemverBasic(d.clientVersion, requiredVer) < 0);
+      if (needsUpgrade) {
+        const rec = el("div", "version-recovery-card");
+        const verSuffix = requiredVer ? " (>= v" + String(requiredVer).replace(/^v/i, "") + ")" : "";
+        const cntSuffix = vrBlocked ? " · #" + Number(vr.blockedCount) : "";
+        rec.appendChild(el("strong", "", t("versionRecoveryTitle") + verSuffix + cntSuffix));
+        rec.appendChild(el("span", "", t("versionRecoveryDesc")));
+        dCard.appendChild(rec);
+      }
+      col2.appendChild(dCard);
+    }
+  }
+  panel.appendChild(col2);
+
+  // Column 3: Forensics Signals & Owner-Decrypted Model Breakdown
+  const col3 = el("div", "detail-col");
+  col3.appendChild(el("strong", "subhead", t("memberDetailForensicsTitle")));
+  const mForensics = detail.forensics || {};
+  if (mForensics.soloRate && mForensics.soloRate.usdPerPct != null) {
+    const soloSamples = Number(mForensics.soloRate.samples ?? mForensics.soloRate.sampleCount ?? 0);
+    col3.appendChild(
+      el(
+        "div",
+        mForensics.soloRate.flagged ? "pill pill--warn mono" : "pill pill--muted mono",
+        t("soloRateLabel") + "$" + Number(mForensics.soloRate.usdPerPct).toFixed(2) + "/1% (" + soloSamples + ")",
+      ),
+    );
+  }
+  const dropHits = Number(mForensics.dropCorrelation?.hits ?? mForensics.dropCorrelation?.hits14d ?? 0);
+  const dropTotal = Number(mForensics.dropCorrelation?.total ?? mForensics.dropCorrelation?.totalDrops14d ?? dropHits);
+  if (mForensics.dropCorrelation && dropHits > 0) {
+    col3.appendChild(
+      el(
+        "div",
+        "pill pill--danger mono",
+        t("dropIntersectLabel") + dropHits + " / " + dropTotal,
+      ),
+    );
+  }
+  const fItems = [
+    ...(Array.isArray(detail.violations) ? detail.violations : []),
+    ...(Array.isArray(mForensics.events) ? mForensics.events : []),
+  ];
+  if (fItems.length === 0) {
+    col3.appendChild(el("div", "meta-note", t("memberDetailNoForensics")));
+  } else {
+    for (const fi of fItems.slice(0, 5)) {
+      const fFmt = formatViolationKindLabel(fi.kind || fi.violationKind, fi.detailCode);
+      const row = el("div", "detail-bucket-item");
+      const rh = el("div", "detail-bucket-item__head");
+      rh.appendChild(makeDotPill(fFmt.cls, fFmt.cls === "pill--warn" ? "status-dot--warn" : "status-dot--danger", fFmt.text));
+      if (fi.occurredAtMs) rh.appendChild(el("span", "meta-note mono", formatShortTime(fi.occurredAtMs)));
+      row.appendChild(rh);
+      if (fi.detailCode) row.appendChild(el("span", "meta-note mono", fi.detailCode));
+      col3.appendChild(row);
+    }
+  }
+
+  col3.appendChild(el("strong", "subhead", t("memberDetailModelsTitle")));
+  if (!isAdmin) {
+    col3.appendChild(el("div", "meta-note", t("memberDetailOwnerOnlyModels")));
+  } else {
+    const modelMap = new Map();
+    if (appState.isDemo && appState.ownerModels?.demoDecrypted) {
+      const demoM = appState.ownerModels.demoDecrypted.find((x) => x.accountBlindId === member.accountBlindId);
+      if (demoM?.models) {
+        for (const [mName, st] of Object.entries(demoM.models)) {
+          modelMap.set(mName, { weight: Number(st.pct || 0), label: mName + " " + Number(st.pct || 0).toFixed(1) + "% (" + (st.steps || 0) + t("stepsUnit") + ")" });
+        }
+      }
+    } else {
+      const sealedList = Array.isArray(detail.ownerSealedModelBlobs) && detail.ownerSealedModelBlobs.length > 0
+        ? detail.ownerSealedModelBlobs
+        : (appState.ownerModels?.items || []).filter((x) => x.accountBlindId === member.accountBlindId);
+      if (vaultState.adminEcdhPrivateKey && sealedList.length > 0) {
+        for (const item of sealedList.slice(0, 16)) {
+          const aad = AAD_BUILDERS.ownerModelSummary(familyId, item.accountBlindId || member.accountBlindId, item.bucketId, item.scopeKey);
+          const plain = await unsealWithOwnerPrivateKey(vaultState.adminEcdhPrivateKey, item.sealedBlob || item.sealedModelBlob, aad);
+          if (plain?.models) {
+            for (const [mName, s] of Object.entries(plain.models)) {
+              const prev = modelMap.get(mName) || { cost: 0, steps: 0 };
+              prev.cost += Number(s.costMicroUsd || 0);
+              prev.steps += Number(s.steps || 0);
+              modelMap.set(mName, prev);
+            }
+          }
+        }
+      }
+      if (modelMap.size === 0 && vaultState.unlocked && Array.isArray(detail.e2eeDetailBlobs)) {
+        for (const b of detail.e2eeDetailBlobs.slice(0, 24)) {
+          if (!b?.e2eeDetailBlob) continue;
+          const decObj = await decryptE2eeObject(
+            vaultState.kE2ee,
+            AAD_BUILDERS.eventDetail(familyId, member.accountBlindId, b.eventId, b.occurredMinuteMs),
+            b.e2eeDetailBlob,
+          );
+          if (decObj?.model) {
+            const prev = modelMap.get(decObj.model) || { cost: 0, steps: 0 };
+            prev.cost += Number(b.costMicroUsd || 0);
+            prev.steps += 1;
+            modelMap.set(decObj.model, prev);
+          }
+        }
+      }
+    }
+    if (modelMap.size === 0) {
+      col3.appendChild(el("div", "meta-note", vaultState.adminEcdhPrivateKey || appState.isDemo ? t("memberDetailNoModels") : t("modelsLockedHint")));
+    } else {
+      const entries = Array.from(modelMap.entries()).map(([mName, v]) => ({
+        name: mName,
+        weight: Math.max(1, Number(v.weight ?? v.cost ?? v.steps ?? 1)),
+        chipText: v.label || (mName + " " + formatUsdFromMicro(v.cost || 0) + " (" + (v.steps || 0) + t("stepsUnit") + ")"),
+      }));
+      col3.appendChild(buildModelDistributionRow(memberNameMap.get(member.accountBlindId) || shortHex(member.accountBlindId), entries.length + "", entries));
+    }
+  }
+  panel.appendChild(col3);
+
+  td.appendChild(panel);
+  tr.appendChild(td);
+  return tr;
+}
+
 async function renderChatSection(familyId, memberNameMap) {
   const roomsHost = document.getElementById("chat-rooms-list");
   const cbHost = document.getElementById("chat-member-checkboxes");
@@ -11211,8 +12763,12 @@ async function renderChatSection(familyId, memberNameMap) {
     }
   }
 
-  // Room members management subpanel
+  // Room members management subpanel & Rekey Needed Banner
   const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === appState.activeChatRoomId);
+  const rekeyBanner = document.getElementById("chat-rekey-banner");
+  if (rekeyBanner) {
+    rekeyBanner.classList.toggle("is-hidden", !roomNeedsRekey(activeRoom));
+  }
   const kvPill = document.getElementById("chat-room-keyver-pill");
   const addSel = document.getElementById("chat-add-member-select");
   const chipsHost = document.getElementById("chat-active-members-chips");
@@ -11236,9 +12792,9 @@ async function renderChatSection(familyId, memberNameMap) {
     const myBlind = appState.summary?.viewer?.accountBlindId || "";
     const isAdmin = appState.isDemo || appState.summary?.viewer?.role === "admin";
     if (!activeRoom.isDefaultFamilyRoom && (isAdmin || myBlind === activeRoom.creatorAccountBlindId) && inRoom.size) {
-      const refresh = el("button", "btn btn--ghost btn--sm", appState.locale === "en" ? "Refresh room keys" : "更新房间密钥");
+      const refresh = el("button", "btn btn--ghost btn--sm", t("btnChatRefreshKeys"));
       refresh.type = "button";
-      refresh.onclick = () => handleUpdateChatRoomMember(activeRoom, "add", [...inRoom][0]);
+      refresh.addEventListener("click", () => void handleRekeyChatRoom(activeRoom));
       chipsHost.appendChild(refresh);
     }
     for (const id of activeRoom.memberAccountBlindIds || []) {
@@ -11342,22 +12898,62 @@ function renderTrendsSvgChart() {
   if (!host) return;
   clearChildren(host);
 
-  const series = appState.trends?.dailySeries || [];
+  // Sync range tab highlight
+  const range = appState.trendsRange || "30d";
+  document.querySelectorAll("#trends-range-tabs [data-trends-range]").forEach((btn) => {
+    const active = btn.getAttribute("data-trends-range") === range;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const isHourly = range === "24h";
+  let series = [];
+  if (isHourly) {
+    const aggHourly = aggregateCadenceSeries(appState.trends?.hourly24h || appState.summary?.hourly24h || [], "24h");
+    series = aggHourly.map((h) => ({
+      labelKey: h.hourKey,
+      axisLabel: String(h.hourKey || "").slice(0, 5),
+      costMicroUsd: Number(h.costMicroUsd || 0),
+      totalTokens: Number(h.totalTokens || 0),
+      stepsCount: Number(h.stepsCount || 0),
+    }));
+  } else {
+    const rawDaily = appState.trends?.dailySeries || [];
+    const sliced = range === "7d" ? rawDaily.slice(-7) : rawDaily;
+    series = sliced.map((d) => ({
+      labelKey: d.dayKey || "",
+      axisLabel: String(d.dayKey || "").slice(5),
+      costMicroUsd: Number(d.costMicroUsd || 0),
+      totalTokens: Number(d.totalTokens || 0),
+      stepsCount: Number(d.stepsCount || 0),
+    }));
+  }
+
   if (series.length === 0) {
-    host.appendChild(el("div", "empty-hint", t("trendsEmpty")));
+    host.appendChild(el("div", "empty-hint", isHourly ? t("trends24hEmpty") : t("trendsEmpty")));
     if (totalPill) totalPill.textContent = "$0.00 · 0" + t("stepsUnit");
     return;
   }
 
   let totalCost = 0;
   let totalSteps = 0;
-  let maxDayCost = 1;
-  for (const d of series) {
-    totalCost += d.costMicroUsd;
-    totalSteps += d.stepsCount;
-    if (d.costMicroUsd > maxDayCost) maxDayCost = d.costMicroUsd;
+  let maxVal = 1;
+  for (const pt of series) {
+    totalCost += pt.costMicroUsd;
+    totalSteps += pt.stepsCount;
+    if (pt.costMicroUsd > maxVal) maxVal = pt.costMicroUsd;
   }
   if (totalPill) totalPill.textContent = formatUsdFromMicro(totalCost) + " · " + totalSteps + t("stepsUnit");
+
+  // Touch/Click Interactive Detail Popover (zero hover-only <title>, zero inline styles!)
+  const popover = el("div", "chart-popover");
+  popover.id = "trends-chart-popover";
+  popover.setAttribute("aria-live", "polite");
+  const popLeft = el("strong", "mono", "");
+  const popRight = el("span", "chart-popover__meta mono", t("chartTapHint"));
+  popover.appendChild(popLeft);
+  popover.appendChild(popRight);
+  host.appendChild(popover);
 
   const width = 580;
   const height = 216;
@@ -11386,19 +12982,38 @@ function renderTrendsSvgChart() {
     const y = Math.round(padTop + plotH * (1 - frac)) + 0.5;
     svg.appendChild(svgEl("line", { class: "chart-grid-line", x1: padLeft, y1: y, x2: width - padRight, y2: y }));
     const yLbl = svgEl("text", { class: "chart-axis-text", x: padLeft - 8, y: y + 4, "text-anchor": "end", "font-size": "12" });
-    yLbl.textContent = formatUsdFromMicro(maxDayCost * frac);
+    yLbl.textContent = formatUsdFromMicro(maxVal * frac);
     svg.appendChild(yLbl);
   }
 
   const denom = Math.max(1, series.length - 1);
-  const coords = series.map((day, idx) => {
-    const ratio = Math.max(0, day.costMicroUsd / maxDayCost);
+  const coords = series.map((pt, idx) => {
+    const ratio = Math.max(0, pt.costMicroUsd / maxVal);
     const x = series.length === 1 ? padLeft + plotW / 2 : padLeft + (plotW * idx) / denom;
     const y = padTop + plotH * (1 - ratio);
-    return { x, y, day, idx };
+    return { x, y, pt, idx };
   });
 
-  if (coords.length > 1) {
+  const barRects = [];
+  if (isHourly) {
+    const gap = 3;
+    const barW = Math.max(6, (plotW - gap * (series.length - 1)) / series.length);
+    for (const c of coords) {
+      const bx = padLeft + c.idx * (barW + gap);
+      const bh = Math.max(2, padTop + plotH - c.y);
+      c.x = bx + barW / 2;
+      const bar = svgEl("rect", {
+        class: "chart-bar",
+        x: bx.toFixed(1),
+        y: (padTop + plotH - bh).toFixed(1),
+        width: barW.toFixed(1),
+        height: bh.toFixed(1),
+        rx: 2,
+      });
+      barRects.push(bar);
+      svg.appendChild(bar);
+    }
+  } else if (coords.length > 1) {
     const linePts = coords.map((c) => c.x.toFixed(1) + "," + c.y.toFixed(1)).join(" ");
     const baseY = (padTop + plotH).toFixed(1);
     const areaD =
@@ -11409,12 +13024,54 @@ function renderTrendsSvgChart() {
     svg.appendChild(svgEl("polyline", { class: "chart-line", points: linePts }));
   }
 
-  const stepLabel = Math.max(1, Math.ceil(series.length / 5));
-  const hitW = Math.max(10, plotW / Math.max(1, series.length));
+  const crosshair = svgEl("line", {
+    class: "chart-crosshair",
+    x1: coords[coords.length - 1].x.toFixed(1),
+    y1: padTop,
+    x2: coords[coords.length - 1].x.toFixed(1),
+    y2: padTop + plotH,
+  });
+  svg.appendChild(crosshair);
+
+  const activeDot = svgEl("circle", {
+    class: "chart-dot chart-dot--active",
+    cx: coords[coords.length - 1].x.toFixed(1),
+    cy: coords[coords.length - 1].y.toFixed(1),
+    r: 4.5,
+  });
+
+  const selectIndex = (idx) => {
+    const c = coords[idx];
+    if (!c) return;
+    appState.trendsSelectedIdx = idx;
+    crosshair.setAttribute("x1", c.x.toFixed(1));
+    crosshair.setAttribute("x2", c.x.toFixed(1));
+    activeDot.setAttribute("cx", c.x.toFixed(1));
+    activeDot.setAttribute("cy", c.y.toFixed(1));
+    if (isHourly) {
+      barRects.forEach((b, bi) => b.setAttribute("class", bi === idx ? "chart-bar chart-bar--active" : "chart-bar"));
+    }
+    const sharePct = totalCost > 0 ? ((c.pt.costMicroUsd / totalCost) * 100).toFixed(1) : "0.0";
+    popLeft.textContent = c.pt.labelKey + " · " + formatUsdFromMicro(c.pt.costMicroUsd);
+    popRight.textContent =
+      formatCompactTokens(c.pt.totalTokens) +
+      " · " +
+      c.pt.stepsCount +
+      t("stepsUnit") +
+      " · " +
+      t("chartShareOfRange") +
+      sharePct +
+      "%";
+  };
+
+  const stepLabel = Math.max(1, Math.ceil(series.length / 6));
+  const hitW = Math.max(12, plotW / Math.max(1, series.length));
   for (const c of coords) {
-    const showDot = c.idx === coords.length - 1 || c.idx % Math.max(1, Math.floor(series.length / 10)) === 0;
-    if (showDot) {
-      svg.appendChild(svgEl("circle", { class: "chart-dot", cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: 3.2 }));
+    if (!isHourly) {
+      const showDot = c.idx === coords.length - 1 || c.idx % Math.max(1, Math.floor(series.length / 10)) === 0;
+      if (showDot) {
+        svg.appendChild(svgEl("circle", { class: "chart-dot", cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: 3 }));
+      }
     }
     const hit = svgEl("rect", {
       class: "chart-hit",
@@ -11422,11 +13079,16 @@ function renderTrendsSvgChart() {
       y: padTop,
       width: hitW.toFixed(1),
       height: plotH,
+      tabindex: "0",
+      role: "button",
+      "aria-label": c.pt.labelKey + " " + formatUsdFromMicro(c.pt.costMicroUsd),
     });
-    const ttl = svgEl("title");
-    ttl.textContent =
-      c.day.dayKey + ": " + formatUsdFromMicro(c.day.costMicroUsd) + " · " + formatCompactTokens(c.day.totalTokens) + " (" + c.day.stepsCount + t("stepsUnit") + ")";
-    hit.appendChild(ttl);
+    hit.addEventListener("pointerenter", () => selectIndex(c.idx));
+    hit.addEventListener("click", () => selectIndex(c.idx));
+    hit.addEventListener("touchstart", () => selectIndex(c.idx), { passive: true });
+    hit.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectIndex(c.idx); }
+    });
     svg.appendChild(hit);
 
     if (c.idx === 0 || c.idx === series.length - 1 || (c.idx % stepLabel === 0 && series.length - 1 - c.idx >= 2)) {
@@ -11437,10 +13099,13 @@ function renderTrendsSvgChart() {
         "text-anchor": c.idx === 0 ? "start" : c.idx === series.length - 1 ? "end" : "middle",
         "font-size": "12",
       });
-      lbl.textContent = c.day.dayKey.slice(5);
+      lbl.textContent = c.pt.axisLabel;
       svg.appendChild(lbl);
     }
   }
+  if (!isHourly) svg.appendChild(activeDot);
+  const initialIdx = appState.trendsSelectedIdx >= 0 && appState.trendsSelectedIdx < coords.length ? appState.trendsSelectedIdx : coords.length - 1;
+  selectIndex(initialIdx);
   host.appendChild(svg);
 }
 
@@ -11714,8 +13379,16 @@ async function loadLiveDashboard(quiet = false) {
     appState.needsBootstrap = false;
     appState.summary = summary;
     appState.slotQueue = summary?.liveState?.slotQueue || [];
+    appState.minClientVersion = summary?.minClientVersion ?? null;
+    appState.forensicsSummary = summary?.forensicsSummary ?? null;
+    if (Array.isArray(summary?.keyEpochs)) {
+      appState.keyEpochs = summary.keyEpochs;
+    }
     const isAdmin = summary?.viewer?.role === "admin";
     const familyId = summary?.family?.familyId || "";
+
+    // Post-auth wrappedDataKeyBlob unwrap (closed unauth offline cracking oracle!)
+    await unwrapPostAuthDataKeyEnvelope(familyId, summary);
 
     if (isAdmin && vaultState.ownerUnlocked && vaultState.kOwnerWrap && !vaultState.unlocked && summary.wrappedFamilyKeyForOwnerBlob) {
       const unwrappedFam = await unwrapSecretWithOwnerKey(
@@ -11726,7 +13399,8 @@ async function loadLiveDashboard(quiet = false) {
       );
       if (unwrappedFam && unwrappedFam.familyKey) {
         const famKeys = await deriveFamilyKeys(unwrappedFam.familyKey, familyId, 600000);
-        vaultState = { ...vaultState, unlocked: true, familyId, ...famKeys };
+        vaultState = { ...vaultState, unlocked: true, familyId, ...famKeys, dataKeyUnwrapped: true };
+        await unwrapPostAuthDataKeyEnvelope(familyId, summary);
       }
     }
 
@@ -11851,9 +13525,18 @@ async function loadLiveDashboard(quiet = false) {
         err.errorCode === "invalid_owner_key_proof"
       ) {
         writeSessionAdminToken("");
+        if (err.errorCode === "invalid_family_key_proof" || err.errorCode === "invalid_owner_key_proof") {
+          vaultState.unlocked = false;
+          vaultState.memberAuthProofHex = "";
+          vaultState.authKE2ee = null;
+          vaultState.dataKeyUnwrapped = false;
+          vaultState.ownerUnlocked = false;
+          vaultState.ownerAuthProofHex = "";
+          vaultState.kOwnerWrap = null;
+        }
         showBanner(t("msgInvalidAdminToken"), "danger");
       } else {
-        showBanner(t("msgEnterAdminToken"), "warn");
+        showBanner(appState.familyInfo?.needsBootstrap ? t("authBootGuideSub") : t("msgEnterAdminToken"), "warn");
       }
       await renderAll();
       return;
@@ -12203,6 +13886,106 @@ async function makeRoomWraps(familyId, roomId, members, version) {
   } finally { raw.fill(0); }
 }
 
+async function handleRekeyChatRoom(roomObj) {
+  if (!roomObj || roomObj.isDefaultFamilyRoom) return;
+  const familyId = appState.summary?.family?.familyId || vaultState.familyId;
+  const members = Array.isArray(roomObj.memberAccountBlindIds) ? roomObj.memberAccountBlindIds : [];
+  if (members.length === 0) return;
+  if (appState.isDemo) {
+    roomObj.keyVersion = Number(roomObj.keyVersion || 1) + 1;
+    roomObj.needsRekey = false;
+    appState.chatRoomKeyCache.clear();
+    showBanner(t("msgChatRekeyOk"), "ok");
+    await renderChatSection(familyId, lastMemberNameMap);
+    return;
+  }
+  try {
+    const expectedKeyVersion = Number(roomObj.keyVersion || 1);
+    const targetKeyVersion = expectedKeyVersion + 1;
+    const roomKeyWraps = await makeRoomWraps(familyId, roomObj.roomId, members, targetKeyVersion);
+    await apiFetch("/api/v1/dashboard/chat/rooms/" + encodeURIComponent(roomObj.roomId) + "/rekey", {
+      method: "POST",
+      body: JSON.stringify({ expectedKeyVersion, roomKeyWraps }),
+    });
+    appState.chatRoomKeyCache.clear();
+    showBanner(t("msgChatRekeyOk"), "ok");
+    const res = await apiFetch("/api/v1/dashboard/chat/rooms");
+    appState.chatRooms = res.rooms || [];
+    await renderChatSection(familyId, lastMemberNameMap);
+  } catch (err) {
+    showBanner(t("msgChatFail") + err.message, "danger");
+  }
+}
+
+async function handlePricingSyncNow() {
+  const btn = document.getElementById("btn-sync-pricing-now");
+  if (btn) btn.disabled = true;
+  showBanner(t("msgPricingSyncing"), "ok");
+  try {
+    if (appState.isDemo) {
+      appState.priceCatalog.priceCatalogVersion = Number(appState.priceCatalog.priceCatalogVersion || 1) + 1;
+      appState.pricingSyncStatusText = t("msgPricingSyncUpdated") + (appState.priceCatalog.entries?.length || 0) + " (models.dev · " + formatShortTime(Date.now()) + ")";
+      showBanner(appState.pricingSyncStatusText, "ok");
+      renderOwnerOpsPanels(lastMemberNameMap);
+      return;
+    }
+    const res = await apiFetch("/api/v1/dashboard/pricing-sync", {
+      method: "POST",
+      body: JSON.stringify({ force: true, source: "auto" }),
+    });
+    if (res.skippedCooldown) {
+      appState.pricingSyncStatusText = t("msgPricingSyncCooldown");
+      showBanner(t("msgPricingSyncCooldown"), "warn");
+    } else if (res.notModified) {
+      appState.pricingSyncStatusText = t("msgPricingSyncNotModified") + (res.source ? " (" + res.source + ")" : "");
+      showBanner(appState.pricingSyncStatusText, "ok");
+    } else if (res.ok) {
+      appState.pricingSyncStatusText =
+        t("msgPricingSyncUpdated") +
+        Number(res.syncedModelsCount || 0) +
+        (res.source ? " · " + res.source : "") +
+        " · " +
+        formatShortTime(res.syncedAtMs || Date.now());
+      showBanner(appState.pricingSyncStatusText, "ok");
+      await loadLiveDashboard(true);
+    } else {
+      showBanner(t("msgPricingSyncFail") + (res.error || "unknown"), "warn");
+    }
+    renderOwnerOpsPanels(lastMemberNameMap);
+  } catch (err) {
+    showBanner(t("msgPricingSyncFail") + err.message, "danger");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleSaveMinClientVersion(rawVal) {
+  const clean = String(rawVal || "").trim().replace(/^v/i, "");
+  if (clean && !/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/.test(clean)) {
+    showBanner(t("msgMinVersionInvalid"), "warn");
+    return;
+  }
+  const minClientVersion = clean || null;
+  if (appState.isDemo) {
+    appState.minClientVersion = minClientVersion;
+    renderIntegrityHashesPanel();
+    showBanner(t("msgMinVersionSaved"), "ok");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/v1/dashboard/min-client-version", {
+      method: "PUT",
+      body: JSON.stringify({ minClientVersion }),
+    });
+    appState.minClientVersion = res.minClientVersion ?? minClientVersion;
+    renderIntegrityHashesPanel();
+    showBanner(t("msgMinVersionSaved"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
 async function handleUpdateChatRoomMember(roomObj, op, accountBlindId) {
   if (appState.isDemo) {
     if (op === "add") {
@@ -12440,13 +14223,12 @@ async function exportDecryptedEvents(format) {
   if (format === "json") {
     downloadBlobFile("agy-reconciliation-" + stamp + ".json", JSON.stringify(rows, null, 2), "application/json;charset=utf-8");
   } else {
-    const escCsv = (s) => '"' + String(s ?? "").replace(/"/g, '""') + '"';
     const header = ["LocalTime", "UTC", "Member", "PoolWindow", "TotalTokens", "CostUSD", "PricingStatus", "Model"];
     const csvLines = [header.join(",")];
     for (const r of rows) {
       csvLines.push(
         [r.localTime, r.utcIso, r.member, r.poolWindow, r.totalTokens, r.costUsd, r.pricingStatus, r.model]
-          .map(escCsv)
+          .map(escCsvCell)
           .join(","),
       );
     }
@@ -12505,25 +14287,41 @@ async function memberDeviceKey(familyId, accountId, create = false) {
   } finally { db.close(); }
 }
 
-async function handleRegisterMemberEcdh() {
+async function commitMemberEcdhRegistration(kp, previousPublicKey) {
   try {
-  const kp = await memberDeviceKey(vaultState.familyId, appState.summary?.viewer?.accountBlindId, true);
-  if (!kp) throw new Error(t("chatErrNeedSeatClaim"));
-  vaultState.memberEcdhPrivateKey = kp.privateKey;
-  vaultState.memberEcdhPublicJwk = kp.publicKeyJwkStr;
-  if (appState.isDemo) {
-    showBanner(t("msgMemberEcdhSaved"), "ok");
-    await renderAll();
-    return;
-  }
-    const previousPublicKey = appState.chatFamilyMembers?.find(m => m.accountBlindId === appState.summary?.viewer?.accountBlindId)?.memberEcdhPublicJwk || undefined;
-    if (previousPublicKey && previousPublicKey !== kp.publicKeyJwkStr && !window.confirm(appState.locale === "en" ? "Register this device instead? New private room keys will need to be distributed again." : "将聊天公钥更换为本机？更换后需由群主重新分发房间密钥。")) return;
     await apiFetch("/api/v1/dashboard/members/ecdh-key", {
       method: "POST",
       body: JSON.stringify({ memberEcdhPublicJwk: kp.publicKeyJwkStr, previousPublicKey }),
     });
     showBanner(t("msgMemberEcdhSaved"), "ok");
     await renderAll();
+  } catch (err) {
+    showBanner(t("msgApiStatusPrefix") + err.message, "danger");
+  }
+}
+
+async function handleRegisterMemberEcdh() {
+  try {
+    const kp = await memberDeviceKey(vaultState.familyId, appState.summary?.viewer?.accountBlindId, true);
+    if (!kp) throw new Error(t("chatErrNeedSeatClaim"));
+    vaultState.memberEcdhPrivateKey = kp.privateKey;
+    vaultState.memberEcdhPublicJwk = kp.publicKeyJwkStr;
+    if (appState.isDemo) {
+      showBanner(t("msgMemberEcdhSaved"), "ok");
+      await renderAll();
+      return;
+    }
+    const previousPublicKey = appState.chatFamilyMembers?.find(m => m.accountBlindId === appState.summary?.viewer?.accountBlindId)?.memberEcdhPublicJwk || undefined;
+    if (previousPublicKey && previousPublicKey !== kp.publicKeyJwkStr) {
+      openConfirmModal({
+        title: t("modalReplaceEcdhTitle"),
+        desc: t("modalReplaceEcdhDesc"),
+        danger: true,
+        onConfirm: () => commitMemberEcdhRegistration(kp, previousPublicKey),
+      });
+      return;
+    }
+    await commitMemberEcdhRegistration(kp, previousPublicKey);
   } catch (err) {
     showBanner(t("msgApiStatusPrefix") + err.message, "danger");
   }
@@ -12544,6 +14342,9 @@ async function zeroizeVaultAndSignOut(reasonKey) {
     kSess: null,
     kChatBase: null,
     memberAuthProofHex: "",
+    authKE2ee: null,
+    dataKeyUnwrapped: false,
+    epochKeys: new Map(),
     ownerUnlocked: false,
     ownerAuthProofHex: "",
     kOwnerWrap: null,
@@ -12552,8 +14353,11 @@ async function zeroizeVaultAndSignOut(reasonKey) {
     memberEcdhPublicJwk: "",
   };
   appState.authMode = "none";
+  appState.authTabUserPicked = false;
   appState.summary = null;
   appState.membersData = null;
+  appState.expandedMemberBlindId = "";
+  appState.memberDetailCache.clear();
   appState.chatMessages = [];
   appState.chatRooms = [];
   appState.needsAdminAuth = true;
@@ -12567,6 +14371,10 @@ async function zeroizeVaultAndSignOut(reasonKey) {
   appState.decryptedFamilyName = "";
   appState.violations = [];
   appState.expectedClientHashes = [];
+  appState.minClientVersion = null;
+  appState.forensicsSummary = null;
+  appState.keyEpochs = [];
+  appState.pricingSyncStatusText = "";
   writeSessionAdminToken("");
   writeMemberSessionToken("");
   teardownWebSocket();
@@ -12577,9 +14385,12 @@ async function zeroizeVaultAndSignOut(reasonKey) {
 }
 
 function openAndScrollToKeyring() {
+  appState.activeNav = "sec-keyring";
   appState.keyringExpanded = true;
   applyKeyringDrawerState();
-  document.getElementById("sec-keyring")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  applyDashboardViewMode();
+  const prefersReduced = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById("sec-keyring")?.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "start" });
 }
 
 async function runWithDerivingState(btnId, fn) {
@@ -12630,12 +14441,40 @@ function wireEvents() {
     }
   });
 
-  // Modal close handlers
+  // Accessible Modal close, Escape check on open backdrop & Tab / Shift+Tab Focus Trap
   document.getElementById("app-modal-close")?.addEventListener("click", closeModal);
+  document.getElementById("app-modal-backdrop")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget && !modalHideClose) closeModal();
+  });
   document.addEventListener("keydown", (e) => {
+    const bd = document.getElementById("app-modal-backdrop");
+    if (!bd || bd.classList.contains("is-hidden")) return;
     if (e.key === "Escape") {
-      const closeBtn = document.getElementById("app-modal-close");
-      if (closeBtn && !closeBtn.classList.contains("is-hidden")) closeModal();
+      if (!modalHideClose) {
+        e.preventDefault();
+        closeModal();
+      }
+      return;
+    }
+    if (e.key === "Tab") {
+      const card = bd.querySelector(".modal-card");
+      const focusables = getModalFocusableElements(card);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        card?.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !card?.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !card?.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 
@@ -12679,25 +14518,60 @@ function wireEvents() {
     await renderAll();
   });
 
-  // Rail anchor highlighting
-  document.querySelectorAll("#rail-nav .rail-nav__link").forEach((link) => {
-    link.addEventListener("click", () => {
-      document.querySelectorAll("#rail-nav .rail-nav__link").forEach((n) => n.classList.remove("is-active"));
-      link.classList.add("is-active");
+  // Rail View Switcher (Focused Tabs vs All Sections with IntersectionObserver)
+  document.querySelectorAll(".rail-view-switch [data-view-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-view-mode") === "all" ? "all" : "focused";
+      appState.viewMode = mode;
+      writeViewMode(mode);
+      applyDashboardViewMode();
     });
   });
+
+  // Rail navigation links (Tab switch in Focused mode, smooth jump + scroll-spy in All mode)
+  document.querySelectorAll("#rail-nav .rail-nav__link").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      const targetId = link.getAttribute("data-nav") || "sec-overview";
+      appState.activeNav = targetId;
+      if (targetId === "sec-keyring") {
+        appState.keyringExpanded = true;
+        applyKeyringDrawerState();
+      }
+      if (appState.viewMode === "focused") {
+        e.preventDefault();
+        applyDashboardViewMode();
+        const prefersReduced = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        window.scrollTo({ top: 0, behavior: prefersReduced ? "auto" : "smooth" });
+      } else {
+        setActiveNavHighlight(targetId);
+      }
+    });
+  });
+
+  if (typeof window !== "undefined") {
+    const syncHashNav = () => {
+      const hashId = String(window.location.hash || "").replace(/^#/, "");
+      if (NAV_SECTION_IDS.includes(hashId)) {
+        appState.activeNav = hashId;
+        if (hashId === "sec-keyring") {
+          appState.keyringExpanded = true;
+          applyKeyringDrawerState();
+        }
+        applyDashboardViewMode();
+      }
+    };
+    window.addEventListener("hashchange", syncHashNav);
+    syncHashNav();
+  }
 
   // Keyring drawer toggles
   document.getElementById("btn-toggle-keyring")?.addEventListener("click", () => {
     const currentlyExpanded = document.getElementById("btn-toggle-keyring")?.getAttribute("aria-expanded") === "true";
     appState.keyringExpanded = !currentlyExpanded;
     applyKeyringDrawerState();
+    applyDashboardViewMode();
   });
   document.getElementById("btn-toggle-keyring-rail")?.addEventListener("click", openAndScrollToKeyring);
-  document.getElementById("nav-link-keyring")?.addEventListener("click", () => {
-    appState.keyringExpanded = true;
-    applyKeyringDrawerState();
-  });
 
   // Password show/hide toggles
   bindPasswordVisibilityToggle("btn-toggle-family-key-vis", "input-login-family-key");
@@ -12720,9 +14594,10 @@ function wireEvents() {
       }
     }
   };
-  document.getElementById("tab-auth-family")?.addEventListener("click", () => setAuthTab("family"));
-  document.getElementById("tab-auth-owner")?.addEventListener("click", () => setAuthTab("owner"));
-  document.getElementById("tab-auth-token")?.addEventListener("click", () => setAuthTab("token"));
+  authTabSetter = setAuthTab;
+  document.getElementById("tab-auth-family")?.addEventListener("click", () => { appState.authTabUserPicked = true; setAuthTab("family"); });
+  document.getElementById("tab-auth-owner")?.addEventListener("click", () => { appState.authTabUserPicked = true; setAuthTab("owner"); });
+  document.getElementById("tab-auth-token")?.addEventListener("click", () => { appState.authTabUserPicked = true; setAuthTab("token"); });
 
   document.getElementById("form-family-key-login")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -12864,8 +14739,10 @@ function wireEvents() {
     if (!familyId || !famKey || !ownKey) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
 
     const isRotation = Boolean(appState.summary?.v2KeysConfigured);
-    const nextVersion = (appState.familyInfo?.keyVersion || 0) + 1;
+    const useEpochRotation = isRotation && Boolean(document.getElementById("v2-rotate-epoch-cb")?.checked);
+    const nextVersion = (appState.familyInfo?.keyVersion || appState.summary?.keyVersion || 0) + 1;
     let stablePasskey = famKey;
+    let prevEpochKeyForWrap = "";
     let preservedPair = null;
     if (isRotation) {
       if (!vaultState.ownerUnlocked) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
@@ -12875,7 +14752,12 @@ function wireEvents() {
         showBanner(appState.locale === "en" ? "Sign in with the current owner key before rotating." : "请用当前管理员主密钥登录后再轮换。", "warn");
         return;
       }
-      stablePasskey = oldFamily.familyKey;
+      if (useEpochRotation) {
+        prevEpochKeyForWrap = oldFamily.familyKey;
+        stablePasskey = famKey;
+      } else {
+        stablePasskey = oldFamily.familyKey;
+      }
       preservedPair = { privateKeyPkcs8B64: oldPrivate.pkcs8B64, privateKey: await importOwnerEcdhPrivateKey(oldPrivate.pkcs8B64), publicKeySpkiB64: appState.ownerModels.adminPublicKeySpkiB64 };
     } else {
       const originalPass = document.getElementById("input-passkey")?.value?.trim() || famKey;
@@ -12894,7 +14776,16 @@ function wireEvents() {
       ownerKey: ownKey,
       keyVersion: nextVersion,
       onAck: async () => {
-        if (appState.isDemo) { showBanner(t("msgDualKeysSaved"), "ok"); return; }
+        if (appState.isDemo) {
+          if (useEpochRotation) {
+            appState.keyEpochs.push({ epoch: (appState.keyEpochs.length || 1) + 1, reason: "owner_epoch_rotation", createdAtMs: Date.now() });
+            showBanner(t("msgEpochRotatedOk"), "ok");
+            renderOwnerOpsPanels(lastMemberNameMap);
+          } else {
+            showBanner(t("msgDualKeysSaved"), "ok");
+          }
+          return;
+        }
         await runWithDerivingState("btn-save-dual-keys", async () => {
           try {
             const [famDerived, ownDerived, ecdhPair] = await Promise.all([
@@ -12906,33 +14797,59 @@ function wireEvents() {
               wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_ecdh_priv", { pkcs8B64: ecdhPair.privateKeyPkcs8B64 }),
               wrapSecretWithOwnerKey(ownDerived.kOwnerWrap, familyId, "owner_family_key", { familyKey: stablePasskey }),
             ]);
-            const endpoint = isRotation ? "/api/v1/dashboard/keys/rotate" : "/api/v1/dashboard/v2-keys";
-            await apiFetch(endpoint, {
-              method: "POST",
-              body: JSON.stringify({
-                ...(isRotation || stablePasskey !== famKey ? { wrappedDataKeyBlob: await wrapSecretWithOwnerKey(famDerived.kE2ee, familyId, "family_data_key", { familyKey: stablePasskey }) } : {}),
-                ...(isRotation ? { previousKeyVersion: nextVersion - 1 } : {}),
-                memberAuthProofHex: famDerived.memberAuthProofHex,
-                ownerAuthProofHex: ownDerived.ownerAuthProofHex,
-                adminPublicKeySpkiB64: ecdhPair.publicKeySpkiB64,
-                wrappedAdminPrivateKeyBlob,
-                wrappedFamilyKeyForOwnerBlob,
-                ownerEcdhPublicJwk: ecdhPair.publicKeyJwkStr,
-                keyVersion: nextVersion,
-              }),
-            });
+            if (useEpochRotation) {
+              const [wrappedEpochKeyBlob, wrappedPrevEpochKeyBlob] = await Promise.all([
+                wrapSecretWithOwnerKey(famDerived.kE2ee, familyId, "family_epoch_key", { familyKey: stablePasskey }),
+                prevEpochKeyForWrap
+                  ? wrapSecretWithOwnerKey(famDerived.kE2ee, familyId, "family_epoch_prev", { familyKey: prevEpochKeyForWrap })
+                  : Promise.resolve(null),
+              ]);
+              await apiFetch("/api/v1/dashboard/keys/rotate-epoch", {
+                method: "POST",
+                body: JSON.stringify({
+                  previousKeyVersion: nextVersion - 1,
+                  wrappedEpochKeyBlob,
+                  wrappedPrevEpochKeyBlob,
+                  memberAuthProofHex: famDerived.memberAuthProofHex,
+                  ownerAuthProofHex: ownDerived.ownerAuthProofHex,
+                  adminPublicKeySpkiB64: ecdhPair.publicKeySpkiB64,
+                  wrappedAdminPrivateKeyBlob,
+                  wrappedFamilyKeyForOwnerBlob,
+                  ...(ecdhPair.publicKeyJwkStr ? { ownerEcdhPublicJwk: ecdhPair.publicKeyJwkStr } : {}),
+                  reason: "owner_epoch_rotation",
+                }),
+              });
+            } else {
+              const endpoint = isRotation ? "/api/v1/dashboard/keys/rotate" : "/api/v1/dashboard/v2-keys";
+              await apiFetch(endpoint, {
+                method: "POST",
+                body: JSON.stringify({
+                  ...(isRotation || stablePasskey !== famKey ? { wrappedDataKeyBlob: await wrapSecretWithOwnerKey(famDerived.kE2ee, familyId, "family_data_key", { familyKey: stablePasskey }) } : {}),
+                  ...(isRotation ? { previousKeyVersion: nextVersion - 1 } : {}),
+                  memberAuthProofHex: famDerived.memberAuthProofHex,
+                  ownerAuthProofHex: ownDerived.ownerAuthProofHex,
+                  adminPublicKeySpkiB64: ecdhPair.publicKeySpkiB64,
+                  wrappedAdminPrivateKeyBlob,
+                  wrappedFamilyKeyForOwnerBlob,
+                  ...(ecdhPair.publicKeyJwkStr ? { ownerEcdhPublicJwk: ecdhPair.publicKeyJwkStr } : {}),
+                  keyVersion: nextVersion,
+                }),
+              });
+            }
             vaultState = {
               ...vaultState,
               unlocked: true,
               familyId,
               ...await deriveFamilyKeys(stablePasskey, familyId),
               memberAuthProofHex: famDerived.memberAuthProofHex,
+              authKE2ee: null,
+              dataKeyUnwrapped: true,
               ownerUnlocked: true,
               ownerAuthProofHex: ownDerived.ownerAuthProofHex,
               kOwnerWrap: ownDerived.kOwnerWrap,
               adminEcdhPrivateKey: ecdhPair.privateKey,
             };
-            showBanner(t("msgDualKeysSaved"), "ok");
+            showBanner(useEpochRotation ? t("msgEpochRotatedOk") : t("msgDualKeysSaved"), "ok");
             await loadLiveDashboard(true);
           } catch (err) {
             showBanner(t("msgDualKeysFail") + err.message, "danger");
@@ -13314,6 +15231,11 @@ function wireEvents() {
     if (!activeRoom || !memberId) return;
     await handleUpdateChatRoomMember(activeRoom, "add", memberId);
   });
+  document.getElementById("btn-chat-rekey-room")?.addEventListener("click", async () => {
+    const activeRoom = (appState.chatRooms || []).find((r) => r.roomId === appState.activeChatRoomId);
+    if (!activeRoom) return;
+    await handleRekeyChatRoom(activeRoom);
+  });
 
   document.getElementById("form-new-chat-room")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -13634,7 +15556,7 @@ function wireEvents() {
     if (await sendChatText(text, "text")) showBanner(t("msgCopiedGeneric"), "ok");
   });
 
-  // Zero-PII Webhooks (Generic + Telegram ONLY) & Browser DND
+  // Zero-PII Webhooks (6 Platforms: Generic, Telegram, Feishu, DingTalk, WeCom, Discord) & Browser DND
   document.getElementById("btn-toggle-wh-form")?.addEventListener("click", () => {
     document.getElementById("form-webhook")?.classList.toggle("is-hidden");
   });
@@ -13643,7 +15565,8 @@ function wireEvents() {
   });
   document.getElementById("form-webhook")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const channelType = document.getElementById("wh-channel-type")?.value === "telegram" ? "telegram" : "generic";
+    const rawChan = String(document.getElementById("wh-channel-type")?.value || "generic").toLowerCase();
+    const channelType = SUPPORTED_WEBHOOK_CHANNELS.has(rawChan) ? rawChan : "generic";
     const label = document.getElementById("wh-label")?.value?.trim() || "";
     const targetUrl = document.getElementById("wh-target-url")?.value?.trim() || "";
     const secretToken = document.getElementById("wh-secret-token")?.value?.trim() || "";
@@ -13738,7 +15661,18 @@ function wireEvents() {
   document.getElementById("btn-export-events-csv")?.addEventListener("click", () => exportDecryptedEvents("csv"));
   document.getElementById("btn-export-events-json")?.addEventListener("click", () => exportDecryptedEvents("json"));
 
-  // Dynamic Price Catalog & Audit Log Pagination
+  // Interactive Trends Quick Range Tabs (24h / 7d / 30d)
+  document.querySelectorAll("#trends-range-tabs [data-trends-range]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextRange = btn.getAttribute("data-trends-range") || "30d";
+      appState.trendsRange = nextRange;
+      appState.trendsSelectedIdx = -1;
+      renderTrendsSvgChart();
+    });
+  });
+
+  // Dynamic Price Catalog, Live ETag Sync & Audit Log Pagination
+  document.getElementById("btn-sync-pricing-now")?.addEventListener("click", () => void handlePricingSyncNow());
   document.getElementById("btn-toggle-price-edit")?.addEventListener("click", () => {
     document.getElementById("form-price-entry")?.classList.toggle("is-hidden");
   });
@@ -13826,6 +15760,18 @@ function wireEvents() {
     } catch (err) {
       showBanner(t("msgApiStatusPrefix") + err.message, "danger");
     }
+  });
+
+  // v0.7.0 Minimum Client Version Gate (HTTP 426)
+  document.getElementById("form-min-client-version")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById("min-client-version-input")?.value || "";
+    await handleSaveMinClientVersion(raw);
+  });
+  document.getElementById("btn-clear-min-version")?.addEventListener("click", async () => {
+    const inp = document.getElementById("min-client-version-input");
+    if (inp) inp.value = "";
+    await handleSaveMinClientVersion("");
   });
 }
 

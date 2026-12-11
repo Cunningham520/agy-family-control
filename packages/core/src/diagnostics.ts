@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { CORE_CLIENT_VERSION } from "./integrity.ts";
 import { discoverLocalLanguageServer, type LsClientOptions } from "./ls-client.ts";
 import { resolveOutboundProxyUrl } from "./outbound-auditor.ts";
 import { getGlobalLsSchemaHealth } from "./protobuf-lite.ts";
@@ -37,7 +38,7 @@ export interface HealthDoctorCheck {
 
 export interface HealthDoctorReport {
   readonly generatedAtMs: number;
-  readonly coreVersion: "0.5.1";
+  readonly coreVersion: typeof CORE_CLIENT_VERSION;
   readonly platform: string;
   readonly overallStatus: "healthy" | "warning" | "error";
   readonly checks: readonly HealthDoctorCheck[];
@@ -630,7 +631,7 @@ export async function runHealthDoctor(
   // Build strictly redacted diagnostics object (verified via assertZeroForbiddenOutboundData!)
   const redactedPayload = {
     schemaVersion: 1,
-    coreVersion: "0.5.1",
+    coreVersion: CORE_CLIENT_VERSION,
     generatedAtMs: nowMs,
     platform: process.platform,
     overallStatus,
@@ -645,7 +646,7 @@ export async function runHealthDoctor(
 
   return {
     generatedAtMs: nowMs,
-    coreVersion: "0.5.1",
+    coreVersion: CORE_CLIENT_VERSION,
     platform: process.platform,
     overallStatus,
     checks,

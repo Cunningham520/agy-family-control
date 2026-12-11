@@ -1,23 +1,23 @@
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>Windows-native zero-knowledge family quota control, real-time account switch isolation, fair governance &amp; 6-layer anti-tamper integrity for Antigravity</strong></p>
-  <p><em>v0.5.1 · Windows 10/11 x64 Native Plugin · Zero-Friction Switch Isolation · Pre-Enrolled E2EE Roster (3-Char Masked Emails, Permissions &amp; Tags) · Fair Restricted-Admin Enforcement · 6-Layer Anti-Tamper</em></p>
+  <p><strong>Cross-platform zero-knowledge family quota control, real-time account switch isolation, Zero-PII forensics &amp; fair governance for Antigravity</strong></p>
+  <p><em>v0.7.0 · Windows / macOS / Linux · 0-Token <code>/fc</code> Command &amp; Unified CLI · Hardened Zero-Knowledge E2EE &amp; Epoch Forward Secrecy · Zero-PII Server Forensics · Cloudflare Workers or Docker/Node 22 Self-Hosting</em></p>
 
   <p>
     <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/文档-简体中文%20README-2563EB?style=flat-square" alt="Chinese README" /></a>
-    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.5.1-10B981?style=flat-square" alt="Version v0.5.1" /></a>
-    <a href="#6-windows-quickstart--cloudflare-self-hosting"><img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square" alt="Platform Windows x64" /></a>
-    <a href="#4-architecture--native-surfaces"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
+    <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/Version-v0.7.0-10B981?style=flat-square" alt="Version v0.7.0" /></a>
+    <a href="#6-quickstart-windows--macos--linux--self-hosting"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
+    <a href="#4-architecture--native-surfaces"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
-    <a href="#63-self-hosted-cloudflare-hub-workers--d1--do"><img src="https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1%20%2F%20DO%20(%3C1%25%20Free)-F38020?style=flat-square" alt="Cloudflare Workers + D1/DO" /></a>
+    <a href="#64-self-hosted-hub-cloudflare-workers--workersdev--docker--node-22"><img src="https://img.shields.io/badge/Self--Host-Cloudflare%20%7C%20Docker%20%7C%20Node%2022-F38020?style=flat-square" alt="Cloudflare or Docker Self-Hosting" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
+  <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a> · <a href="./CONTRIBUTING.md">Contributing</a></p>
 </div>
 
-**v0.5.1 security update** · Dashboard credential rotation preserves account identifiers, encrypted records and enrolled devices. Private rooms use per-member keys. Use **Refresh room keys** in the members panel for existing rooms or after changing devices.
+**v0.7.0 release highlights** · Cross-OS support (`Windows / macOS / Linux`) with unified state dir & zero-dependency `agy-family-control` CLI, 0-token `/fc` chat command, optional `workers.dev` & Docker/Node 22 SQLite self-hosting, Zero-PII server forensics (`0006_v7_hardening_forensics.sql`), Epoch forward secrecy, auth-gated key envelopes, WebSocket CSWSH & CDP bridge hardening, 6-channel Zero-PII webhooks, and Member Detail Drill-Down in the Web Console.
 
 ---
 
@@ -31,7 +31,7 @@ Google One AI Pro / Ultra family groups share a **single combined 5-hour rolling
 4. **Privacy vs. Transparency Tension**: Family members want fair pool coordination without exposing personal emails, repository paths, prompts, code, or off-hours personal-account coding—and without awkward group-chat callouts.
 5. **Google Play 12-Month Cross-Family Cooldown & Renewal Bookkeeping**: Removing a member without checking their join date can lock them out of joining another Google family group for 12 months, while renewal dates and cost splits live in ad-hoc spreadsheets.
 
-> **Platform & Scope**: `agy-family-control` is a **Windows-native Antigravity plugin** (Windows 10 21H2+ / Windows 11 x64). It works **100% offline out of the box** and optionally syncs via a self-hosted **Cloudflare Workers + Durable Objects + D1** hub running well within the Cloudflare Free Tier (`< 1%` daily usage). It tracks Antigravity model quotas and paid Prompt Credits only (**Flow Credits excluded**) and **never auto-downgrades** your selected model.
+> **Platform & Scope**: `agy-family-control` is a **cross-platform Antigravity plugin** (**Windows 10/11**, **macOS**, and **Linux**). It works **100% offline out of the box** (including offline Swarm cost trees via 3-way attribution) and optionally syncs via your choice of a self-hosted **Cloudflare Workers + Durable Objects + D1** hub (`< 1%` Free Tier; dual-subdomain or optional `workers.dev`) OR a self-hosted **Docker / Node 22 SQLite** server (`packages/server-node`, zero Cloudflare account needed). It tracks Antigravity model quotas and paid Prompt Credits only (**Flow Credits excluded**) and **never auto-downgrades** your selected model.
 
 ---
 
@@ -55,15 +55,15 @@ Google One AI Pro / Ultra family groups share a **single combined 5-hour rolling
 
 ---
 
-## 2. What's New & Flagship Capabilities in `v0.5.0`
+## 2. What's New & Flagship Capabilities in `v0.7.0`
 
-### 2.0 Six Major Upgrades in `v0.5.0`
-- **Zero-Friction Account Switching & `<2s` Real-Time Switch Isolation**: Aligned with Antigravity's native mid-conversation account switching—removed active-conversation switch blockers, `120s` cooldown locks, the 24-hour `presence/*.lock` false-positive bug, and false `lsReachable` offline reports. A dual-probe watcher (`fs.watch` on `app_storage.json` + local loopback `GetUserStatus` with 0 outbound traffic) flushes prior family steps on switch, writes an immediate pessimistic `local_bypass` boundary at `min(appStorageMtimeMs, nowMs)`, drops family WebSocket sync on non-family accounts, and fixes mid-conversation compaction misattribution.
-- **Pre-Enrolled E2EE Family Roster (3-Char Masked Emails + Multi-Service Permissions + Custom Tags on Web & Plugin)**: Admins can enroll family seats before members install the plugin with `maskEmailPrefix3` (`ale***@example.com`, short-local-part safe), explicit `✅ Yes / ⛔ No` permissions (`Antigravity AI`, `Google One`, `YouTube Premium`, `Gemini Pro / Ultra`, `Play Family`), and up to 8 custom tags—all encrypted inside `e2ee_profile_blob` v2 with Family Shared Key (**0 plaintext email and 0 plaintext masked email in D1**). Synced in real time to both Web Console and the MCP App **Family** view via `GET /api/v1/agent/roster` and `ROSTER_UPDATED` WebSocket frames with live install/online/integrity badges.
-- **Usage-Linked "Authorized Yet Uninstalled" Reconciliation Alerts**: Combines official pool drops, reported usage totals, Antigravity permissions, and live plugin status—showing a calm pending-install hint when the pool is untouched, and a quantitative breakdown (`officialUsed% / reported% / unattributed%`) explicitly listing **Antigravity-authorized members without the plugin installed** (plus offline/tampered suspects) whenever unattributed drain occurs.
-- **Absolute Fairness — Restricted Admin Decoupling & Public Violation Ledger (`0004`)**: Decouples `role = 'admin'` from `access_policy` so admins can set themselves to `restricted` (0% quota, excluded from override-vote denominators) without losing Web Console admin login or `access_login_hash`. Any restricted usage attempt or recorded consumption by a restricted admin triggers identical 0-token blocking and append-only `policy_violation_alerts` visible across Web & Plugin to all family members.
-- **Streamlined Button-First Plugin UI (MCP App & Sidecar HUD)**: Removed switch-preflight essays, Tier 1/2/3 cards, Tier 3 unlock button, Sidecar 4-check blocking modal, and member-side `reportingPaused` bypass toggle. Organized into 5 crisp tabs (`Quota` · `Family` · `Account` · `Chat & Votes` · `Setup & Security`) with concise verb+object buttons and a collapsible low-frequency tools drawer.
-- **6-Layer Anti-Tamper & Integrity Hardening (`<0.3ms` Hook Overhead)**: (L1) build-time `integrity-manifest.json` (`clientBuildHash` + per-file SHA-256, minified zero-sourcemap bundles); (L2) DPAPI-derived `K_seal` HMAC-SHA256 seals on `quota-state.json` & `config.json` verified in `<0.3ms` by `hook-runner.mjs`; (L3) strict family-roster precedence over `personalAccountBlindIds`; (L4) `attestNonce` + monotonic signed `hookSeq` liveness proofs; (L5) honest-peer cross-reconciliation; and (L6) admin-managed `expectedClientHashes` whitelist distinguishing outdated versions from modified plugin builds.
+### 2.0 Key Upgrades in `v0.7.0`
+- **Cross-Platform (`Windows / macOS / Linux`), Unified State & Zero-Dep CLI**: Unifies state across Antigravity Desktop, IDE, and `agy` CLI (`%LOCALAPPDATA%\agy-family-control\state` on Windows, Application Support on macOS, XDG state on Linux); ships macOS Keychain / Linux secret vault adapters, native cross-OS notifications (`WinRT Toast` / `osascript` / `notify-send`), `scripts/install.sh`, and the zero-dependency Node 22 CLI (`agy-family-control status | doctor | join | deploy | open | host | install`).
+- **0-Token `/fc` Chat Command & Multi-Surface SQLite Scanning**: Type `/fc` (`/fc status`, `/fc 7d`, `/fc open`, `/fc audit`, `/fc sync`, `/fc join`) directly in chat for instant quota/status output at **0 LLM tokens** (`PreInvocation` without `systemMessage.metadata` panic risk). Pairs every Antigravity surface (`antigravity`, `antigravity-cli`, `antigravity-ide`, Orca, T3 Code, ACP) with its own `conversations/*.db`, retains compacted `status = 5` billed steps, and separates 3-way attribution (`personal_bypass` vs `local_only` vs enrolled family seat).
+- **Zero-PII Server Forensics & Forward-Secret Epochs (`0006_v7_hardening_forensics.sql`)**: Adds monotonic `MAX()` high-water marks (`bucket.rollback`), `K_blind`-salted `session.wipe`, `payload.anomaly`, `lock.bypassed`, 14-day drop-intersection scoring, 30-day solo-rate `$/1%` peer calibration, `minClientVersion` HTTP `426` gate, per-pool `lockedBuckets`, live 3-tier ETag pricing sync, Epoch forward secrecy (`POST /api/v1/dashboard/keys/rotate-epoch`), and private chat room `rekey` recovery.
+- **Security Hardening Across Cloud, Web & Passive-CDP**: Auth-gates `wrappedDataKeyBlob` post-login (eliminating offline `FamilyPasskey` oracles); enforces HTTPS + HSTS + exact `Origin` WS CSWSH checks; locks passive-CDP strictly to verified Antigravity workbench URLs (`vscode-file://vscode-app/...`), masks emails (`maskEmailPrefix3`) before DOM push, and replaces `window.__agyFcSend` with a per-session non-enumerable closure token + closed schema validation; neutralizes CSV DDE formulas and fixes all 14 Web CSS tokens.
+- **Member Detail Drill-Down, Touch Charts & Streamlined 5-Tab Cockpit**: Web Console groups Daily Telemetry vs Admin & Settings with Focused Tabs / All Views + `IntersectionObserver` scroll-spy, click-to-expand 3-column Member Detail Drill-Down (`24h/7d/30d` touch charts), and modal focus traps. MCP App fixes offline dead-ends and focus/IME/scroll stability across its 5 unified tabs (`Quota` · `Family` · `Account` · `Chat & Votes` · **`Sync & Safety`**).
+- **Pre-Enrolled E2EE Family Roster, Usage-Linked Uninstalled Alerts & Absolute Fairness (`0004`–`0006`)**: Pre-enroll family seats with E2EE `maskEmailPrefix3`, 5-service permissions, and custom tags; decouple `role = 'admin'` from `access_policy` so restricted admins receive identical 0-token blocking and public `policy_violation_alerts`; detect authorized-yet-uninstalled members quantitatively whenever unattributed pool drain occurs.
 
 ### 2.1 Zero-Knowledge Dual-Key E2EE & Hardened Trust Model (`B-01`–`B-04`)
 - **Dual-Key Separation of Privilege**:
@@ -95,11 +95,11 @@ Google One AI Pro / Ultra family groups share a **single combined 5-hour rolling
 - **Renewal & Cost-Splitting Ledger**: E2EE tracking for monthly/annual renewal cycles, custom split weights/amounts, paid flags, and automatic `T-7 / T-3 / T-1` neutral reminders.
 - **Family Covenant Card & Soft-Diplomacy Templates**: Shared E2EE **Family Covenant** visible on onboarding (including Google One pitfall tips such as two individual AI Pro plans not stacking in one family group), plus `"private-first, group-second"` non-shaming bilingual templates and a **One-Click Copy Zero-PII Status Card** for chat apps.
 
-### 2.4 Zero-PII External Notifications (Generic Webhook + Telegram Bot) & Windows Toast
-- **Strictly Generic Webhook (`generic`) + Telegram Bot (`telegram`)**: Dispatched asynchronously by your self-hosted Cloudflare Worker/DO with strict **HTTPS-only SSRF protection** (blocks loopback/RFC1918/link-local/metadata IPs) and per-event cooldown deduplication.
+### 2.4 Zero-PII External Notifications (6 Channels) & Cross-OS Desktop Alerts
+- **6 Zero-PII Channels (`generic`, `telegram`, `feishu`, `dingtalk`, `wecom`, `discord`)**: Dispatched asynchronously by your self-hosted Hub with strict **HTTPS-only SSRF protection** (blocks loopback/RFC1918/link-local/NAT64/6to4/metadata/self-host IPs), JSON response error-code verification, 8 KiB response cap, and per-event cooldown deduplication.
 - **Guaranteed Zero-PII Payloads**: Emits event enums, rounded percentages, reset timestamps, anonymous counts, and dashboard root URL only—**never emails, plaintext nicknames, prompts, paths, IPs, or chat messages**.
-- **5 Actionable Event Feeds + Renewals**: New override vote, vote decided, pool threshold crossed, reconciliation / burn-rate alert, **Quota Window Reset ("Back Online")**, and renewal reminders (`T-7/T-3/T-1`).
-- **Non-Intrusive Windows Desktop Alerts**: Prefers non-focus-stealing **Windows WinRT Toast**, with a hardened DPI-aware Win32 fallback popup (default focus on `Later` / `CancelButton`, auto-closes on external decision), DND quiet hours, 1-hour focus mute, and a per-bucket/lease reminder bell.
+- **Actionable Event Feeds + Renewals**: New override vote, vote decided, pool threshold crossed, reconciliation / forensics / burn-rate alert, **Quota Window Reset ("Back Online")**, and renewal reminders (`T-7/T-3/T-1`).
+- **Non-Intrusive Cross-OS Desktop Alerts**: Prefers non-focus-stealing **Windows WinRT Toast** (absolute `%SystemRoot%` PowerShell) + HiDPI & Light/Dark-aware Win32 fallback vote popup, **`osascript` notifications on macOS**, and **`notify-send` on Linux** — all honoring Quiet Hours, 1-hour focus mute, and per-bucket/lease reminder bells.
 
 ### 2.5 Slot Queue, One-Click Onboarding, Health Doctor & Native MCP Power-Ups
 - **Slot Queue**: Reserve heavy `/swarm` or overnight `/goal` slots and send polite `gracePeriodSec` handoff requests without killing peers' runs.
@@ -116,7 +116,7 @@ We maintain strict transparency between the **native core plugin** and the **opt
 | Layer | Mechanism | Uses CDP? | Modifies `.lnk` / Touches Credentials? | Behavior When Unavailable / Disabled |
 | :--- | :--- | :---: | :---: | :--- |
 | **Core Plugin** (MCP App "Family Quota Control" · Sidecar "Quota Strip" · 6 Hooks · LS Connect RPC) | 100% native Windows user-space; `127.0.0.1` CSRF Connect HTTP+JSON; Win32 DPAPI vault | **No (100% Zero-CDP)** | **No** | Every core capability (monitoring, guardrails, voting, chat, ledger, switch preflight, Health Doctor, webhooks) runs natively |
-| **Optional Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches only to an already-open local loopback `DevToolsActivePort` to render the inline composer meter & switcher popover | **Yes (passive loopback only)** | **No (zero `.lnk` edits, zero V8 debuggers, zero OAuth/cookies)** | Live `isAttached` badge visible in Sidecar & Health Doctor with explicit disable toggle; silently degrades with zero feature loss |
+| **Optional Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches **only** to verified Antigravity workbench URLs (`vscode-file://vscode-app/...`) on an already-open loopback `DevToolsActivePort`; masks emails (`maskEmailPrefix3`) & authenticates callbacks via a per-session closure token | **Yes (passive loopback workbench only)** | **No (zero `.lnk` edits, zero V8 debuggers, zero `localhost` attach, zero OAuth/cookies)** | Live `isAttached` badge visible in Sidecar & Health Doctor with explicit disable toggle; silently degrades with zero feature loss |
 
 ---
 
@@ -163,8 +163,8 @@ flowchart TB
         SubUI["Web Console (agy.example.com) · Dual-Mode Auth · RL_DASHBOARD · Strict CSP · Local WebCrypto"]
         SubAPI["Agent API (agy-api.example.com) · Ed25519 + Roster & Violation APIs · Nonce Defense · Per-Device RL"]
         DO["FamilyHubDO (SQLite DO) · ROSTER/VIOLATION WS · Usage-Linked Uninstalled Alerts · 180s Leases · 5m alarm"]
-        D1[("Cloudflare D1 (0001..0005) · Zero Plaintext Email · Zero IP · Fair Violation Ledger · Key Continuity")]
-        Notify["Zero-PII Async Alerts · Generic Webhook & Telegram Bot (HTTPS SSRF Guard · Cooldown Dedupe)"]
+        D1[("Cloudflare D1 (0001..0006) or Node 22 SQLite · Zero Plaintext Email · Zero IP · Forensics & Epochs")]
+        Notify["Zero-PII Async Alerts · 6 Channels (Generic/Telegram/Feishu/DingTalk/WeCom/Discord · SSRF Guard)"]
     end
 
     Probe -->|"Yes · Optional HTTP CONNECT Proxy"| SubAPI
@@ -185,75 +185,136 @@ Built with pure TypeScript and Node.js `>= 22.5.0` built-in `node:sqlite` + WebC
 | `packages/core` | Core runtime & crypto engine: `<15ms` LS Connect client (accurate `lsReachable`), `<2s` real-time switch watcher & pessimistic `local_bypass` timeline isolation, fixed compaction attribution, `maskEmailPrefix3` & E2EE Profile v2, DPAPI-HMAC (`K_seal`) state seals & `integrity-manifest.json` checker, 6-tier `QUOTA_TIER_SPEC`, EWMA ETA, Prompt Credits hard-lock, E2EE ledger, ECDH room keys, proxy & Health Doctor. |
 | `packages/hooks` → `dist/hooks/` | 6-event Lifecycle Hooks runner (`hook-runner.mjs`, `sync-detached.mjs`, minified zero-sourcemap): `<0.3ms` state HMAC verification, `active-identity.json` switch awareness, monotonic `hookSeq` liveness, role-agnostic restricted blocking + violation reporting, `PreToolUse` `force_ask`, and `PostToolUse` 180s leases. |
 | `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`server.mjs`, short key `fc`) & streamlined 5-tab zero-CDN MCP App (`app.html`, `aux_pane` title "Family Quota Control"): real-time Family roster & permissions (`ui_get_roster`), uncluttered account view, usage-linked uninstalled-plugin alerts, fair violation feed, integrity status & collapsible maintenance drawer. |
-| `packages/cf-hub` | Self-hosted Cloudflare zero-knowledge hub: dual-subdomain `Host`-isolated Worker, `FamilyHubDO`, D1 migrations (`0001`–`0005`, adding `policy_violation_alerts`, device integrity columns & credential-rotation key continuity), `GET /api/v1/agent/roster` & `POST /api/v1/agent/violation`, restricted-admin decoupling, `expectedClientHashes` whitelist, zero-PII Generic/Telegram webhooks, and dark/light responsive Web Console. |
-| `sidecars/monitor` | Lightweight Windows desktop sidecar: `sidecar.json` ("Quota Strip"), `main.mjs` (`app_storage.json` live switch probe, 30s heartbeat, reminders, DND), `win32-toast.mjs`, `win32-vote-popup.mjs`, and streamlined optional passive-CDP `composer-hud-bridge.mjs` / `composer-hud-client.js` (no blocking switch modal). |
-| `rules/` & `skills/` | `< 500 bytes` plugin rule `rules/AGENTS.md`, bilingual skill `skills/family-control/SKILL.md`, and reviewable `automation-weekly-report.template.json`. |
-| `scripts/` | `generate-integrity-manifest.mjs` (`integrity-manifest.json` & `clientBuildHash` generator), `install-from-release.ps1`, `setup-cloudflare.ps1`, `backup-d1.ps1` & `verify-backup.mjs`, `check-oss-clean.mjs` (6-rule OSS privacy gate), and `test-ops.test.mjs`. |
+| `packages/cf-hub` | Self-hosted Cloudflare zero-knowledge hub: HTTPS/HSTS-enforced Worker, `FamilyHubDO`, D1 migrations (`0001`–`0006`, adding Zero-PII forensics, Epoch forward secrecy, `minClientVersion` HTTP `426`, live pricing sync, and 6-channel webhooks), Member Detail Drill-Down API, and zero-`innerHTML` dark/light Web Console. |
+| `packages/server-node` | Self-hosted Node 22 `node:sqlite` + Docker hub server (`Dockerfile` / `docker-compose.yml`) for families running on a home NAS or VPS without Cloudflare. |
+| `packages/cli` | Zero-dependency Node 22 ESM unified cross-OS CLI (`@agy-family-control/cli`: `status`, `doctor`, `join`, `deploy`, `open`, `host`, `install`). |
+| `sidecars/monitor` | Lightweight cross-OS monitor sidecar: `sidecar.json` ("Quota Strip"), `main.mjs` (retried batched settings writes, header-only token & loopback CSRF guard, unified state dir), cross-OS `win32-toast.mjs` (`WinRT` / `osascript` / `notify-send`), HiDPI + Light/Dark `win32-vote-popup.mjs`, and hardened passive-CDP `composer-hud-bridge.mjs` / `composer-hud-client.js` (strict workbench allowlist, masked emails, closure token, adaptive idle backoff, WCAG AA light contrast, `prefers-reduced-motion`). |
+| `rules/` & `skills/` | `< 500 bytes` plugin rule `rules/AGENTS.md`, bilingual skill `skills/family-control/SKILL.md` (covering `/fc` 0-token command & unified `Sync & Safety` tab), and reviewable `automation-weekly-report.template.json`. |
+| `scripts/` | `generate-integrity-manifest.mjs`, `sync-version.mjs`, `install-from-release.ps1`, `install.sh` (macOS/Linux), `setup-cloudflare.ps1` (dynamic `0001..latest` migrations), `backup-d1.ps1` & `verify-backup.mjs`, `check-oss-clean.mjs` (6-rule OSS privacy gate), and `test-ops.test.mjs`. |
 
 ---
 
-## 6. Windows Quickstart & Cloudflare Self-Hosting
+## 6. Quickstart (Windows / macOS / Linux) & Self-Hosting
 
-> **Requirements**: Windows 10 (21H2+) or Windows 11 (x64), Node.js `>= 22.5.0` (Node 24 LTS recommended: `winget install OpenJS.NodeJS.LTS`), Antigravity `2.38+`.
+> **Requirements**: Windows 10/11, macOS, or Linux; **Node.js `>= 22.5.0`** (Node 24 LTS recommended: `winget install OpenJS.NodeJS.LTS` / `brew install node`); Antigravity `2.38+`.
 
-### 6.1 End-Users (Family Members): Zero-Build Release Install (Recommended)
+### 6.1 End-Users (Zero Git, Zero `pnpm`): Verified GitHub Release Install (Recommended)
 
-No Git or `pnpm` needed. Downloads `agy-family-control-win-x64.zip` + `SHA256SUMS.txt` from GitHub Releases, verifies SHA-256 strictly, validates via `agy.exe plugin validate --strict`, and attempts best-effort MCP hot-reload:
+Standalone installer scripts (`install-from-release.ps1` and `install.sh`) are published directly as **GitHub Release assets** alongside `agy-family-control-win-x64.zip`, `SHA256SUMS.txt`, and SLSA provenance attestations.
+
+**Windows (PowerShell — download, verify SHA-256, then install):**
 
 ```powershell
-# Install latest verified Windows release bundle
-powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Force
+$base = "https://github.com/Cunningham520/agy-family-control/releases/latest/download"
+Invoke-WebRequest -Uri "$base/install-from-release.ps1" -OutFile .\install-from-release.ps1
+Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile .\SHA256SUMS.txt
 
-# Or pin a specific release tag (e.g. v0.5.1)
-powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.5.1 -Force
+# Verify script SHA-256 against SHA256SUMS.txt before executing:
+(Get-FileHash -LiteralPath .\install-from-release.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
+
+# Install latest verified release (downloads zip, verifies SHA-256, runs agy plugin validate --strict)
+powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
+
+# Optional: pin a specific release tag (e.g. v0.7.0) or stage a join URI hint:
+powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.0 -JoinPackage "agy-join://v1/..." -Force
+```
+
+**macOS & Linux (Bash — download, verify SHA-256, then install):**
+
+```bash
+BASE="https://github.com/Cunningham520/agy-family-control/releases/latest/download"
+curl -fsSLO "$BASE/install.sh" && curl -fsSLO "$BASE/SHA256SUMS.txt"
+
+# Verify script SHA-256 against SHA256SUMS.txt before executing:
+grep "install.sh" SHA256SUMS.txt && (sha256sum install.sh 2>/dev/null || shasum -a 256 install.sh)
+
+# Install latest verified release (supports --version v0.7.0 and --join "agy-join://v1/...")
+bash ./install.sh --from-release --force
 ```
 
 > Offline installation from pre-downloaded release files is also supported:
 > ```powershell
-> powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -AssetZipPath .\agy-family-control-win-x64.zip -ChecksumsPath .\SHA256SUMS.txt -Force
+> powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -AssetZipPath .\agy-family-control-win-x64.zip -ChecksumsPath .\SHA256SUMS.txt -Force
 > ```
 
-### 6.2 Developers: Build & Install from Source
+### 6.2 Unified CLI & 0-Token `/fc` Chat Command
 
-```powershell
-# Requires pnpm >= 10
+After installing, use the **0-token `/fc` command** directly inside Antigravity chat (`/fc`, `/fc status`, `/fc 7d`, `/fc open`, `/fc audit`, `/fc sync`, `/fc help`) — or run the cross-OS CLI (`packages/cli`):
+
+```bash
+# Inspect live quota mode, buckets, hard-lock & sidecar status
+node ./packages/cli/bin/agy-family-control.mjs status
+
+# Run local health & integrity-manifest.json diagnostics
+node ./packages/cli/bin/agy-family-control.mjs doctor
+
+# Stage a Family Hub join URI (Family Passkey always stays out-of-band!)
+node ./packages/cli/bin/agy-family-control.mjs join "agy-join://v1/..."
+
+# Manage multiple Family Hubs or open the active Web Console
+node ./packages/cli/bin/agy-family-control.mjs host ls
+node ./packages/cli/bin/agy-family-control.mjs open
+
+# Guided deployment for Cloudflare Workers, Docker SQLite, or Node 22
+node ./packages/cli/bin/agy-family-control.mjs deploy --target cloudflare
+node ./packages/cli/bin/agy-family-control.mjs deploy --target docker
+```
+
+To connect your device to a Family Hub in the GUI, open the Antigravity MCP App **"Family Quota Control"** (`家庭配额控制`) -> **`Sync & Safety`** (`绑定与安全`) tab, paste your `agy-join://v1/...` join string + out-of-band **Family Passkey**, and click Enroll.
+
+### 6.3 Developers: Build & Install from Source
+
+```bash
+# Requires Node.js >= 22.5.0 and pnpm >= 10
 pnpm install
 pnpm build
 pnpm typecheck
+pnpm version:check
 pnpm test
-node ./scripts/check-oss-clean.mjs
-
-# Zero-privilege install/upgrade (excludes preview-*.png, bundles uninstall.ps1, attempts MCP hot-reload)
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Force
+pnpm check:oss
 ```
 
-Uninstall cleanly (preserves `${PLUGIN_DATA}` and local audit logs by default):
+Install or upgrade locally (excludes `assets/preview-*.png`, prunes stale files safely even when locked):
 
 ```powershell
-# Standard uninstall (keeps local state & keys)
+# Windows
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Force
+
+# Standard uninstall (keeps unified state & keys)
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
 
-# Full purge including local data and Win32 CredMan vault slots (strictly agy-family-control:vault:* only)
+# Full purge (cleans unified %LOCALAPPDATA%\agy-family-control\state, legacy antigravity* plugin_data, audit logs & agy-family-control:vault:* slots)
 powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1" -PurgeData -PurgeCredentials
 ```
 
-### 6.3 Self-Hosted Cloudflare Hub (Workers + D1 + DO)
-
-Local-only offline mode works immediately after install with zero outbound traffic. To enable 2–6 member family sync, run the interactive setup wizard:
-
-```powershell
-# Choose between two deployment modes:
-#   (A) lightweight — Dual-Key E2EE + high-entropy DASHBOARD_ADMIN_TOKEN (Cloudflare Access optional)
-#   (B) enterprise  — Mandatory Cloudflare Access Edge OIDC/OTP (REQUIRE_CLOUDFLARE_ACCESS_EDGE=true)
-powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
+```bash
+# macOS / Linux local install & uninstall
+bash ./scripts/install.sh --force
+bash ./scripts/install.sh --uninstall --purge-data
 ```
 
-The wizard runs `wrangler whoami` preflight, creates D1, renders your git-ignored `packages/cf-hub/wrangler.jsonc` (with `RL_DASHBOARD` bound), applies migrations `0001`–`0005`, deploys the Worker **before** uploading secrets, and pipes 256-bit CSPRNG secrets directly from RAM (`SERVER_ACCESS_PEPPER`, `EPHEMERAL_RL_SECRET`, `DASHBOARD_ADMIN_TOKEN`).
+### 6.4 Self-Hosted Hub (Cloudflare Workers / `workers.dev` / Docker / Node 22)
 
-D1 backup & automated SQLite integrity verification:
+Local-only offline mode works immediately after install with zero outbound traffic (including offline Swarm cost trees). To enable 2–6 member family sync, choose any of three zero-knowledge self-hosting options:
+
+1. **Cloudflare Workers + D1 + FamilyHubDO (Dual-Subdomain Recommended, `<1%` Free Tier)**:
+   ```powershell
+   # Interactive wizard: supports (A) lightweight Dual-Key E2EE and (B) enterprise Cloudflare Access Edge
+   # Dynamically discovers & applies ALL migrations (0001..0006+), deploys before secret upload, pipes 256-bit secrets from RAM
+   powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
+   ```
+2. **Cloudflare Zero-Domain Lightweight Option (`*.workers.dev`)**:
+   - Don't own a custom domain? Copy `packages/cf-hub/wrangler.workers-dev.jsonc.example` to git-ignored `packages/cf-hub/wrangler.jsonc` for single-origin lightweight E2EE + `DASHBOARD_ADMIN_TOKEN` deployment with strict `/api/v1/agent/*` vs `/` path separation.
+3. **Self-Hosted Docker / Node 22 SQLite (Zero Cloudflare Account Needed)**:
+   ```bash
+   # Runs packages/server-node with built-in node:sqlite WAL persistence
+   docker compose up -d --build
+   ```
+
+D1 backup & automated `:memory:` SQLite integrity verification (dynamically covering `0001`–`0006`+):
 
 ```powershell
-# Exports remote D1 to .local-ops/backups/, writes .sha256, and verifies PRAGMA integrity_check & foreign_key_check
 powershell -ExecutionPolicy Bypass -File .\scripts\backup-d1.ps1
 ```
 
@@ -264,12 +325,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup-d1.ps1
 | Document | Description |
 | :--- | :--- |
 | [README.zh-CN.md](./README.zh-CN.md) | 简体中文旗舰说明文档与快速上手指南 (Simplified Chinese README & Quickstart) |
-| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.5.1`, `v0.5.0`, `v0.4.0`, `v0.3.0`, `v0.2.0`, `v0.1.0`) |
-| [PRIVACY.md](./PRIVACY.md) | 12-category zero-exfiltration denylist, true personal-account physical silence, local audit log & self-erase |
-| [SECURITY.md](./SECURITY.md) | Private vulnerability disclosure, threat model (6-layer anti-tamper integrity, device-seat binding, PIN lockout, ECDH rooms, SSRF guard, honest passive-CDP disclosure) & SLSA provenance |
+| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.7.0`, `v0.5.1`, `v0.5.0`, `v0.4.0`, `v0.3.0`, `v0.2.0`, `v0.1.0`) |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | Contributor setup, quality gates (`pnpm version:check`, `pnpm check:oss`) & compliance invariants |
+| [PRIVACY.md](./PRIVACY.md) | 12-category zero-exfiltration denylist, 3-way attribution, masked local profiles, Zero-PII forensics & `0001`–`0006` self-erase |
+| [SECURITY.md](./SECURITY.md) | Private vulnerability disclosure, 6-layer anti-tamper & honest L2 local seal scope, auth-gated key envelopes, WS CSWSH & CDP hardening, Epoch forward secrecy & SLSA provenance |
 | [docs/01-整体可行性与风险合规审核报告.md](./docs/01-整体可行性与风险合规审核报告.md) | User-space architecture feasibility, Win32 CredMan boundary analysis, Cloudflare Free Tier math & ToS compliance |
-| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | Baseline PRD & native Antigravity enhancement spec (PRD v2.2 with v0.5.0 evolution specs) |
-| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | Engineering spec: plugin manifests, Hooks ProtoJSON contracts, dual-track scanner, §5.6 v0.5.0 roster/fairness/integrity & Cloudflare topology |
+| [docs/02-需求机制优化与Antigravity原生增强方案.md](./docs/02-需求机制优化与Antigravity原生增强方案.md) | Baseline PRD & native Antigravity enhancement spec |
+| [docs/03-功能构建蓝图与技术架构规格书.md](./docs/03-功能构建蓝图与技术架构规格书.md) | Engineering spec: plugin manifests, Hooks ProtoJSON contracts, dual-track scanner & Cloudflare topology |
 | [audit/](./audit/) | Independent security, native mechanism, privacy & build verification audit reports (`01`–`06`) |
 
 ---

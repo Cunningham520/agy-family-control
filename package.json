@@ -1,9 +1,9 @@
 {
   "name": "agy-family-control-monorepo",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
-  "description": "Windows-native zero-knowledge Antigravity family quota control, real-time account switch isolation, pre-enrolled E2EE family roster & permissions, fair restricted-admin enforcement, and 6-layer anti-tamper integrity.",
+  "description": "Cross-OS zero-knowledge Antigravity family quota control, real-time account switch isolation, pre-enrolled E2EE family roster & permissions, fair restricted-admin enforcement, Zero-PII forensics, unified CLI, and Cloudflare/Docker self-hosting.",
   "license": "MIT",
   "engines": {
     "node": ">=22.5.0"
@@ -12,6 +12,8 @@
     "build": "pnpm -r build && node ./scripts/generate-integrity-manifest.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && node ./scripts/test-ops.test.mjs",
+    "version:sync": "node ./scripts/sync-version.mjs --sync",
+    "version:check": "node ./scripts/sync-version.mjs --check",
     "check:oss": "node ./scripts/check-oss-clean.mjs"
   },
   "devDependencies": {

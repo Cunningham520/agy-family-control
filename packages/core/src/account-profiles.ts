@@ -11,12 +11,26 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { isFlowBucket } from "./bucket-labels.ts";
+import { maskEmailPrefix3 } from "./schemas.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export const MAX_LOCAL_ACCOUNT_PROFILES = 16;
 export const MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
 const MAX_PROFILE_STORE_BYTES = 256 * 1024;
 const PPM_FULL = 1_000_000;
+const PROFILE_KEY_HEX16_RE = /^[0-9a-f]{16}$/;
+const ALREADY_MASKED_EMAIL_RE = /^[^@\s]{1,3}\*\*\*@[^@\s]+$/;
+
+function maskLocalProfileEmail(rawEmail: string): string {
+  const clean = rawEmail.trim().toLowerCase();
+  if (!clean) {
+    return "";
+  }
+  if (ALREADY_MASKED_EMAIL_RE.test(clean)) {
+    return clean;
+  }
+  return maskEmailPrefix3(clean);
+}
 
 export interface LocalAccountQuotaSlot {
   readonly bucketId: string;
@@ -163,11 +177,16 @@ function sanitizeStoredProfile(raw: unknown): LocalAccountProfile | null {
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  const email = typeof obj.email === "string" ? obj.email.trim().toLowerCase() : "";
-  if (!email || !email.includes("@")) {
+  const rawEmail = typeof obj.email === "string" ? obj.email.trim().toLowerCase() : "";
+  if (!rawEmail || !rawEmail.includes("@")) {
     return null;
   }
-  const profileKey = deriveLocalProfileKey(email);
+  const storedKey =
+    typeof obj.profileKey === "string" ? obj.profileKey.trim().toLowerCase() : "";
+  const profileKey = PROFILE_KEY_HEX16_RE.test(storedKey)
+    ? storedKey
+    : deriveLocalProfileKey(rawEmail);
+  const email = maskLocalProfileEmail(rawEmail);
   const fallbackName = email.split("@")[0] || email;
   const displayName =
     typeof obj.displayName === "string" && obj.displayName.trim().length > 0
@@ -272,16 +291,18 @@ export function upsertLocalAccountProfile(
   input: UpsertLocalAccountProfileInput,
   nowMs: number = Date.now(),
 ): LocalAccountProfilesStore {
-  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-  if (!email || !email.includes("@")) {
+  const rawEmail = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!rawEmail || !rawEmail.includes("@")) {
     throw new Error("Valid email address is required for local account profile cache");
   }
 
   const ts = normalizeEpochMs(nowMs);
   const store = readLocalAccountProfiles(filePath);
-  const profileKey = deriveLocalProfileKey(email);
+  // Derive deterministic profile key from normalized input BEFORE masking, then NEVER write plaintext email to disk.
+  const profileKey = deriveLocalProfileKey(rawEmail);
+  const maskedEmail = maskLocalProfileEmail(rawEmail);
   const existing = store.profiles.find((p) => p.profileKey === profileKey);
-  const fallbackName = email.split("@")[0] || email;
+  const fallbackName = maskedEmail.split("@")[0] || maskedEmail;
 
   const displayName =
     typeof input.displayName === "string" && input.displayName.trim().length > 0
@@ -306,7 +327,7 @@ export function upsertLocalAccountProfile(
   const nextProfile: LocalAccountProfile = {
     profileKey,
     displayName,
-    email,
+    email: maskedEmail,
     planTier,
     alias,
     isFamilyAccount: input.isFamilyAccount ?? existing?.isFamilyAccount ?? false,

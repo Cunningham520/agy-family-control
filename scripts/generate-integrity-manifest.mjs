@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Build-time Plugin Integrity Manifest Generator (v0.5.0 · L1 Anti-Tamper).
+ * Build-time Plugin Integrity Manifest Generator (v0.7.0 · L1 Anti-Tamper).
  *
  * Computes SHA-256 digests of core runtime files and emits `<root>/integrity-manifest.json`:
- *   { version: "0.5.0", generatedAtMs, files: Record<relPath, sha256>, clientBuildHash }
+ *   { version: "0.7.0", generatedAtMs, files: Record<relPath, sha256>, clientBuildHash }
  */
 
 import { createHash } from 'node:crypto';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = resolve(__dirname, '..');
 
-export const INTEGRITY_VERSION = '0.5.1';
+export const INTEGRITY_VERSION = '0.7.0';
 
 export const TRACKED_INTEGRITY_FILES = [
   'plugin.json',

@@ -1,7 +1,8 @@
 import { createHash, type webcrypto } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import {
   computeIdempotentEventId,
   computePayloadHash,
@@ -9,6 +10,7 @@ import {
   encryptE2eeBlob,
 } from "./crypto-e2ee.ts";
 import { priceTokenUsage, type PriceCatalogEntry } from "./pricing-catalog.ts";
+import { loadSqliteSync } from "./quiet-sqlite-warning.ts";
 import {
   assertZeroForbiddenOutboundData,
   OutboundUsageEventSchema,
@@ -17,13 +19,101 @@ import {
 } from "./schemas.ts";
 import {
   calibrateSessionFromSqlite,
+  extractStepsFromConversationSqlite,
   type SqliteScanBatchBudget,
 } from "./sqlite-calibrator.ts";
 import { ensureDirSync } from "./win32-fs-safe.ts";
 
 export const LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days (`docs/03` §3.2)
 export const SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days for already-synced outbound queue rows
+export const FIVE_HOUR_WINDOW_MS = 5 * 3_600_000;
+export const WEEKLY_WINDOW_MS = 7 * 86_400_000;
+export const PRE_TIMELINE_GRACE_MS = 60_000;
 const HEAD_HASH_BYTES = 4096;
+
+/**
+ * 3-Way Attribution Targets (v0.7.0 P0-11 / BS-4):
+ * - `"personal_bypass"` (and legacy `"local_bypass"`): skip BOTH `local_hourly_rollups` & `outbound_events_queue`.
+ * - `"local_only"`: write `local_hourly_rollups` ONLY, NEVER enqueue `outbound_events_queue`.
+ * - `<64-hex accountBlindId>`: write BOTH `local_hourly_rollups` & `outbound_events_queue`.
+ */
+export type AccountAttributionTarget = "personal_bypass" | "local_only" | string;
+export const PERSONAL_BYPASS_ACCOUNT = "personal_bypass";
+export const LOCAL_ONLY_ACCOUNT = "local_only";
+export const LEGACY_LOCAL_BYPASS_ACCOUNT = "local_bypass";
+const HEX64_ACCOUNT_RE = /^[0-9a-f]{64}$/;
+
+export function normalizeAttributionAccount(
+  raw: string,
+): AccountAttributionTarget {
+  const clean = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (
+    !clean ||
+    clean === PERSONAL_BYPASS_ACCOUNT ||
+    clean === LEGACY_LOCAL_BYPASS_ACCOUNT
+  ) {
+    return PERSONAL_BYPASS_ACCOUNT;
+  }
+  if (clean === LOCAL_ONLY_ACCOUNT) {
+    return LOCAL_ONLY_ACCOUNT;
+  }
+  return clean;
+}
+
+export function isPersonalBypassAttribution(raw: string): boolean {
+  return normalizeAttributionAccount(raw) === PERSONAL_BYPASS_ACCOUNT;
+}
+
+export function isLocalOnlyAttribution(raw: string): boolean {
+  return normalizeAttributionAccount(raw) === LOCAL_ONLY_ACCOUNT;
+}
+
+export function isFamilyAccountAttribution(raw: string): boolean {
+  return HEX64_ACCOUNT_RE.test(normalizeAttributionAccount(raw));
+}
+
+/**
+ * Stamps `activeResetAtMs` ONLY when the step belongs to the active quota window
+ * (`(occurredMinuteMs > activeResetAtMs - windowDurationMs || stepCreatedAtMs > activeResetAtMs - windowDurationMs) && occurredMinuteMs <= activeResetAtMs`).
+ * Historical steps from earlier windows receive an aligned historical window boundary so old steps
+ * never corrupt active 5h or weekly budgets!
+ */
+export function resolveStepWindowResetAtMs(
+  occurredMinuteMs: number,
+  stepCreatedAtMs: number,
+  activeResetAtMs: number | undefined,
+  windowDurationMs: number,
+): number {
+  if (
+    typeof activeResetAtMs !== "number" ||
+    !Number.isFinite(activeResetAtMs) ||
+    activeResetAtMs <= 0
+  ) {
+    return occurredMinuteMs + windowDurationMs;
+  }
+  const activeStartMs = activeResetAtMs - windowDurationMs;
+  if (
+    (occurredMinuteMs > activeStartMs || stepCreatedAtMs > activeStartMs) &&
+    occurredMinuteMs <= activeResetAtMs
+  ) {
+    return activeResetAtMs;
+  }
+  if (occurredMinuteMs <= activeStartMs) {
+    const periodsBehind = Math.max(
+      1,
+      Math.floor((activeResetAtMs - occurredMinuteMs) / windowDurationMs),
+    );
+    const historicalReset = activeResetAtMs - periodsBehind * windowDurationMs;
+    return historicalReset >= occurredMinuteMs
+      ? historicalReset
+      : historicalReset + windowDurationMs;
+  }
+  const periodsAhead = Math.max(
+    1,
+    Math.ceil((occurredMinuteMs - activeResetAtMs) / windowDurationMs),
+  );
+  return activeResetAtMs + periodsAhead * windowDurationMs;
+}
 
 export interface StepDigestSnapshot {
   readonly hash: string;
@@ -82,6 +172,17 @@ export interface SwarmTreeBillingSummary {
   readonly compactionTokens: number;
 }
 
+export interface FastCheckpointEntry {
+  readonly fileLen: number;
+  readonly mtimeMs: number;
+  readonly safeNewlineOffset: number;
+  readonly inheritedModel?: string;
+  readonly walMtimeMs?: number;
+  readonly walSize?: number;
+  readonly lastContextTokens?: number | null;
+  readonly lastCacheHitRatio?: number;
+}
+
 export interface SingleFileScanSummary {
   readonly skippedO1: boolean;
   readonly fullRescanned: boolean;
@@ -89,8 +190,197 @@ export interface SingleFileScanSummary {
   readonly inheritedModel: string;
   readonly bypassDroppedSteps: number;
   readonly upsertedQueueEvents: number;
-  readonly activeContextTokens: number;
+  /** `null` when no context window has been observed yet or fast-skipped without cached value (never clobbers live UI with misleading 0!). */
+  readonly activeContextTokens: number | null;
   readonly activeCacheHitRatio: number;
+}
+
+export type AntigravityUsageSource =
+  | "desktop"
+  | "ide"
+  | "cli"
+  | "orca"
+  | "t3code"
+  | "acp";
+
+export interface AntigravityUsageRoot {
+  readonly source: AntigravityUsageSource;
+  readonly rootId: string;
+  readonly baseDir: string;
+  readonly brainDir: string;
+  readonly conversationsDir: string;
+}
+
+function getFileInodeKey(filePath: string): string | null {
+  try {
+    const stat = fs.statSync(filePath);
+    if (typeof stat.ino === "number" && stat.ino > 0) {
+      return `${stat.dev}:${stat.ino}`;
+    }
+    return fs.realpathSync(filePath).toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function getWalMeta(dbPath: string): { walMtimeMs: number; walSize: number } {
+  try {
+    const walStat = fs.statSync(`${dbPath}-wal`);
+    return {
+      walMtimeMs: Number.isFinite(walStat.mtimeMs)
+        ? Math.trunc(walStat.mtimeMs)
+        : 0,
+      walSize: walStat.size,
+    };
+  } catch {
+    return { walMtimeMs: 0, walSize: 0 };
+  }
+}
+
+/**
+ * Discovers all local & hosted Antigravity roots (`antigravity`, `antigravity-ide`, `antigravity-cli`,
+ * `orca`, `t3code`, `antigravity-acp`), pairing EACH root with its OWN `brain/` and `conversations/`
+ * directories and deduplicating aliased paths by filesystem inode (`dev:ino`).
+ */
+export function discoverAntigravityUsageRoots(opts?: {
+  userHomeDir?: string;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+}): AntigravityUsageRoot[] {
+  const home = opts?.userHomeDir ?? os.homedir();
+  const platform = opts?.platform ?? process.platform;
+  const env =
+    opts?.env ?? (opts?.userHomeDir && opts.userHomeDir !== os.homedir() ? {} : process.env);
+
+  const candidates: Array<{
+    source: AntigravityUsageSource;
+    rootId: string;
+    baseDir: string;
+  }> = [
+    {
+      source: "desktop",
+      rootId: "default",
+      baseDir: path.join(home, ".gemini", "antigravity"),
+    },
+    {
+      source: "ide",
+      rootId: "ide",
+      baseDir: path.join(home, ".gemini", "antigravity-ide"),
+    },
+    {
+      source: "cli",
+      rootId: "cli",
+      baseDir: path.join(home, ".gemini", "antigravity-cli"),
+    },
+  ];
+
+  const addSlots = (
+    source: AntigravityUsageSource,
+    parent: string,
+    suffix: readonly string[],
+    slotPattern: RegExp,
+    prefix = "",
+  ) => {
+    try {
+      if (!fs.existsSync(parent)) return;
+      for (const slot of fs.readdirSync(parent, { withFileTypes: true })) {
+        if (slot.isDirectory() && !slot.isSymbolicLink() && slotPattern.test(slot.name)) {
+          candidates.push({
+            source,
+            rootId: `${prefix}${slot.name}`,
+            baseDir: path.join(parent, slot.name, ...suffix),
+          });
+        }
+      }
+    } catch {
+      // Ignore unreadable optional host directories
+    }
+  };
+
+  let orcaDir = env.ORCA_USER_DATA_PATH?.trim() || "";
+  if (!orcaDir) {
+    if (platform === "darwin") {
+      orcaDir = path.join(home, "Library", "Application Support", "orca");
+    } else if (platform === "win32") {
+      const appData = env.APPDATA || path.join(home, "AppData", "Roaming");
+      orcaDir = path.join(appData, "orca");
+    } else {
+      orcaDir = path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "orca");
+    }
+  }
+  if (orcaDir) {
+    addSlots("orca", path.join(orcaDir, "agy-sessions"), [], /^[a-f0-9]{32}$/i);
+    if (platform === "win32") {
+      const userHome =
+        env.USERPROFILE ||
+        (env.HOMEDRIVE && env.HOMEPATH ? `${env.HOMEDRIVE}${env.HOMEPATH}` : home);
+      addSlots(
+        "orca",
+        path.join(userHome, ".gemini", "sessions"),
+        [],
+        /^[a-f0-9]{32}$/i,
+        "sessions/",
+      );
+    }
+    for (const folder of ["antigravity-chat", "antigravity-agy-chat"]) {
+      candidates.push({
+        source: "orca",
+        rootId: folder,
+        baseDir: path.join(orcaDir, folder, "antigravity-acp"),
+      });
+    }
+  }
+
+  const t3Home = env.T3CODE_HOME?.trim() || path.join(home, ".t3");
+  for (const state of env.T3CODE_HOME?.trim() ? ["userdata"] : ["userdata", "dev"]) {
+    addSlots(
+      "t3code",
+      path.join(t3Home, state, "providers", "antigravity"),
+      ["antigravity-acp"],
+      /^[a-f0-9]{64}$/i,
+      `${state}/`,
+    );
+  }
+
+  const defaultGemini = path.join(home, ".gemini");
+  const configuredGemini = env.GEMINI_HOME?.trim()
+    ? env.GEMINI_HOME.trim().replace(/^~(?=$|[\\/])/, () => home)
+    : null;
+  const geminiBases = new Set<string>([defaultGemini]);
+  if (configuredGemini) {
+    geminiBases.add(configuredGemini);
+  }
+  for (const base of geminiBases) {
+    candidates.push({
+      source: "acp",
+      rootId: base === defaultGemini ? "default" : "configured",
+      baseDir: path.join(base, "antigravity-acp"),
+    });
+  }
+
+  const deduped: AntigravityUsageRoot[] = [];
+  const seenKeys = new Set<string>();
+  for (const cand of candidates) {
+    const resolvedBase = path.resolve(cand.baseDir);
+    const brainDir = path.join(resolvedBase, "brain");
+    const conversationsDir = path.join(resolvedBase, "conversations");
+    const baseExists = fs.existsSync(resolvedBase);
+    const dedupKey = baseExists
+      ? (getFileInodeKey(resolvedBase) ?? resolvedBase.toLowerCase())
+      : resolvedBase.toLowerCase();
+    if (seenKeys.has(dedupKey)) {
+      continue;
+    }
+    seenKeys.add(dedupKey);
+    deduped.push({
+      source: cand.source,
+      rootId: cand.rootId,
+      baseDir: resolvedBase,
+      brainDir,
+      conversationsDir,
+    });
+  }
+  return deduped;
 }
 
 function fastSha256Hex(input: string | Uint8Array): string {
@@ -177,7 +467,8 @@ export class LocalStateDatabase {
   constructor(pluginDataDir: string) {
     ensureDirSync(pluginDataDir);
     this.dbPath = path.join(pluginDataDir, "local-state.db");
-    this.db = new DatabaseSync(this.dbPath, { open: true });
+    const { DatabaseSync: SqliteDatabaseSync } = loadSqliteSync();
+    this.db = new SqliteDatabaseSync(this.dbPath, { open: true });
     this.initSchema();
   }
 
@@ -261,7 +552,7 @@ export class LocalStateDatabase {
         ON local_quota_samples (bucket_id, sampled_at_ms DESC);
     `);
 
-    // Additive column for session-level compaction delta tracking (`B-39`)
+    // Additive columns for compaction delta, WAL cache keys, preserved context window, and dead-letter queue
     try {
       const cols = new Set(
         (
@@ -275,30 +566,115 @@ export class LocalStateDatabase {
           "ALTER TABLE scanner_checkpoints ADD COLUMN compaction_tokens_recorded INTEGER NOT NULL DEFAULT 0;",
         );
       }
+      if (!cols.has("wal_mtime_ms")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN wal_mtime_ms INTEGER NOT NULL DEFAULT 0;",
+        );
+      }
+      if (!cols.has("wal_size")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN wal_size INTEGER NOT NULL DEFAULT 0;",
+        );
+      }
+      if (!cols.has("last_context_tokens")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN last_context_tokens INTEGER;",
+        );
+      }
+      if (!cols.has("last_cache_hit_ratio")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN last_cache_hit_ratio REAL NOT NULL DEFAULT 1;",
+        );
+      }
     } catch {
       // Non-fatal schema upgrade check
+    }
+
+    try {
+      const queueCols = new Set(
+        (
+          this.db
+            .prepare("PRAGMA table_info(outbound_events_queue)")
+            .all() as Array<{ name?: string }>
+        ).map((c) => String(c.name ?? "")),
+      );
+      if (!queueCols.has("dead_letter")) {
+        this.db.exec(
+          "ALTER TABLE outbound_events_queue ADD COLUMN dead_letter INTEGER NOT NULL DEFAULT 0;",
+        );
+      }
+      if (!queueCols.has("dead_letter_reason")) {
+        this.db.exec(
+          "ALTER TABLE outbound_events_queue ADD COLUMN dead_letter_reason TEXT;",
+        );
+      }
+    } catch {
+      // Non-fatal schema upgrade check
+    }
+
+    // Seed baseline `("local_bypass", 0)` row on fresh DB init so pre-enrollment history NEVER leaks onto a family account!
+    try {
+      const cntRow = this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM account_timeline")
+        .get() as { cnt?: number } | undefined;
+      if (Number(cntRow?.cnt ?? 0) === 0) {
+        this.db
+          .prepare(
+            "INSERT INTO account_timeline (account_blind_id, since_ms) VALUES (?, 0)",
+          )
+          .run(LEGACY_LOCAL_BYPASS_ACCOUNT);
+      }
+    } catch {
+      // Non-fatal baseline seed
+    }
+  }
+
+  public checkpointWal(mode: "PASSIVE" | "TRUNCATE" = "PASSIVE"): {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  } {
+    try {
+      const row = this.db
+        .prepare(`PRAGMA wal_checkpoint(${mode})`)
+        .get() as
+        | { busy?: number; log?: number; checkpointed?: number }
+        | undefined;
+      return {
+        busy: Number(row?.busy ?? 0),
+        log: Number(row?.log ?? 0),
+        checkpointed: Number(row?.checkpointed ?? 0),
+      };
+    } catch {
+      return { busy: 0, log: 0, checkpointed: 0 };
     }
   }
 
   public close(): void {
+    this.checkpointWal("TRUNCATE");
     this.db.close();
   }
 
   /**
-   * Appends a new `(account_blind_id | 'local_bypass', since_ms)` transition to `account_timeline`
-   * only when the active account actually changed.
+   * Appends a new `(account_blind_id | 'personal_bypass' | 'local_only' | 'local_bypass', since_ms)` transition
+   * to `account_timeline` when the active account changes (or when recording the first real `since_ms > 0` boundary).
    */
   public recordAccountTimelineTransition(
     accountBlindIdOrBypass: string,
     sinceMs: number = Date.now(),
   ): void {
+    const normalizedNext = normalizeAttributionAccount(accountBlindIdOrBypass);
     const latest = this.db
       .prepare(
         "SELECT account_blind_id, since_ms FROM account_timeline ORDER BY since_ms DESC, id DESC LIMIT 1",
       )
       .get() as { account_blind_id?: string; since_ms?: number } | undefined;
 
-    if (latest?.account_blind_id === accountBlindIdOrBypass) {
+    if (
+      latest?.account_blind_id &&
+      Number(latest.since_ms ?? 0) > 0 &&
+      normalizeAttributionAccount(latest.account_blind_id) === normalizedNext
+    ) {
       return;
     }
     this.db
@@ -308,45 +684,91 @@ export class LocalStateDatabase {
       .run(accountBlindIdOrBypass, Math.trunc(sinceMs));
   }
 
+  /**
+   * Resolves 3-way attribution (`"personal_bypass"` | `"local_only"` | `<64-hex accountBlindId>`) for a timestamp:
+   * - If a real timeline entry (`since_ms > 0`) covers `occurredAtMs`, returns it.
+   * - If `occurredAtMs` predates the earliest real timeline entry by `> 60_000 ms`, returns `"personal_bypass"`
+   *   (NEVER falls back to `activeAccountBlindId`, blocking all pre-enrollment historical leaks!).
+   * - If no real timeline entry exists yet, allows `"local_only"` when explicitly requested; otherwise returns `"personal_bypass"`.
+   */
   public resolveAccountAtTimestamp(
     occurredAtMs: number,
     fallbackAccountOrBypass: string,
-  ): string {
+  ): AccountAttributionTarget {
+    const ts = Math.trunc(occurredAtMs);
     const row = this.db
       .prepare(
-        "SELECT account_blind_id FROM account_timeline WHERE since_ms <= ? ORDER BY since_ms DESC, id DESC LIMIT 1",
+        "SELECT account_blind_id, since_ms FROM account_timeline WHERE since_ms <= ? ORDER BY since_ms DESC, id DESC LIMIT 1",
       )
-      .get(Math.trunc(occurredAtMs)) as
-      | { account_blind_id?: string }
-      | undefined;
+      .get(ts) as { account_blind_id?: string; since_ms?: number } | undefined;
 
-    return row?.account_blind_id ?? fallbackAccountOrBypass;
+    if (
+      row?.account_blind_id &&
+      typeof row.since_ms === "number" &&
+      row.since_ms > 0
+    ) {
+      return normalizeAttributionAccount(row.account_blind_id);
+    }
+
+    const earliestReal = this.db
+      .prepare(
+        "SELECT account_blind_id, since_ms FROM account_timeline WHERE since_ms > 0 ORDER BY since_ms ASC, id ASC LIMIT 1",
+      )
+      .get() as { account_blind_id?: string; since_ms?: number } | undefined;
+
+    if (
+      earliestReal?.account_blind_id &&
+      typeof earliestReal.since_ms === "number"
+    ) {
+      if (earliestReal.since_ms - ts > PRE_TIMELINE_GRACE_MS) {
+        return PERSONAL_BYPASS_ACCOUNT;
+      }
+      return normalizeAttributionAccount(earliestReal.account_blind_id);
+    }
+
+    if (isLocalOnlyAttribution(fallbackAccountOrBypass)) {
+      return LOCAL_ONLY_ACCOUNT;
+    }
+    return PERSONAL_BYPASS_ACCOUNT;
   }
 
-  public preloadCheckpointFastIndex(): Map<
-    string,
-    { fileLen: number; mtimeMs: number; safeNewlineOffset: number }
-  > {
+  public preloadCheckpointFastIndex(): Map<string, FastCheckpointEntry> {
     const rows = this.db
       .prepare(
-        "SELECT path_hash, file_len, mtime_ms, safe_newline_offset FROM scanner_checkpoints",
+        `SELECT path_hash, file_len, mtime_ms, safe_newline_offset,
+                current_inherited_model, wal_mtime_ms, wal_size,
+                last_context_tokens, last_cache_hit_ratio
+         FROM scanner_checkpoints`,
       )
       .all() as Array<{
       path_hash: string;
       file_len: number;
       mtime_ms: number;
       safe_newline_offset: number;
+      current_inherited_model?: string;
+      wal_mtime_ms?: number;
+      wal_size?: number;
+      last_context_tokens?: number | null;
+      last_cache_hit_ratio?: number;
     }>;
 
-    const map = new Map<
-      string,
-      { fileLen: number; mtimeMs: number; safeNewlineOffset: number }
-    >();
+    const map = new Map<string, FastCheckpointEntry>();
     for (const r of rows) {
       map.set(r.path_hash, {
         fileLen: r.file_len,
         mtimeMs: r.mtime_ms,
         safeNewlineOffset: r.safe_newline_offset,
+        inheritedModel: r.current_inherited_model ?? "unknown",
+        walMtimeMs: Number(r.wal_mtime_ms ?? 0),
+        walSize: Number(r.wal_size ?? 0),
+        lastContextTokens:
+          typeof r.last_context_tokens === "number" && r.last_context_tokens > 0
+            ? r.last_context_tokens
+            : null,
+        lastCacheHitRatio:
+          typeof r.last_cache_hit_ratio === "number"
+            ? r.last_cache_hit_ratio
+            : 1,
       });
     }
     return map;
@@ -366,6 +788,7 @@ export class LocalStateDatabase {
             `SELECT event_id, account_blind_id, bucket_id, occurred_minute_ms, payload_json, payload_hash, retry_count
              FROM outbound_events_queue
              WHERE account_blind_id = ?
+               AND COALESCE(dead_letter, 0) = 0
                AND (synced_hash IS NULL OR synced_hash != payload_hash)
                AND next_retry_at_ms <= ?
              ORDER BY occurred_minute_ms ASC
@@ -384,7 +807,8 @@ export class LocalStateDatabase {
           .prepare(
             `SELECT event_id, account_blind_id, bucket_id, occurred_minute_ms, payload_json, payload_hash, retry_count
              FROM outbound_events_queue
-             WHERE (synced_hash IS NULL OR synced_hash != payload_hash)
+             WHERE COALESCE(dead_letter, 0) = 0
+               AND (synced_hash IS NULL OR synced_hash != payload_hash)
                AND next_retry_at_ms <= ?
              ORDER BY occurred_minute_ms ASC
              LIMIT ?`,
@@ -400,19 +824,135 @@ export class LocalStateDatabase {
         }>);
 
     const out: QueuedOutboundEventRow[] = [];
+    const corruptIds: string[] = [];
     for (const r of rows) {
-      const parsed = OutboundUsageEventSchema.parse(JSON.parse(r.payload_json));
-      out.push({
-        eventId: r.event_id,
-        accountBlindId: r.account_blind_id,
-        bucketId: r.bucket_id,
-        occurredMinuteMs: r.occurred_minute_ms,
-        event: parsed,
-        payloadHash: r.payload_hash,
-        retryCount: r.retry_count,
-      });
+      try {
+        const parsed = OutboundUsageEventSchema.parse(JSON.parse(r.payload_json));
+        out.push({
+          eventId: r.event_id,
+          accountBlindId: r.account_blind_id,
+          bucketId: r.bucket_id,
+          occurredMinuteMs: r.occurred_minute_ms,
+          event: parsed,
+          payloadHash: r.payload_hash,
+          retryCount: r.retry_count,
+        });
+      } catch {
+        // Quarantine corrupt JSON / invalid schema rows so healthy events keep draining!
+        corruptIds.push(r.event_id);
+      }
+    }
+    if (corruptIds.length > 0) {
+      this.markEventIdsDeadLetter(corruptIds, "corrupt_payload");
     }
     return out;
+  }
+
+  public markEventIdsDeadLetter(
+    eventIds: readonly string[],
+    reason: string,
+  ): void {
+    if (eventIds.length === 0) return;
+    const cleanReason = reason.trim().slice(0, 64) || "dead_letter";
+    const stmt = this.db.prepare(
+      `UPDATE outbound_events_queue
+       SET dead_letter = 1, dead_letter_reason = ?, next_retry_at_ms = 0
+       WHERE event_id = ?`,
+    );
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const eid of eventIds) {
+        stmt.run(cleanReason, eid);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  public countDeadLetterOutboundEvents(accountBlindId?: string): number {
+    const row = accountBlindId
+      ? (this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE account_blind_id = ? AND COALESCE(dead_letter, 0) = 1`,
+          )
+          .get(accountBlindId) as { cnt?: number } | undefined)
+      : (this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM outbound_events_queue
+             WHERE COALESCE(dead_letter, 0) = 1`,
+          )
+          .get() as { cnt?: number } | undefined);
+    return Number(row?.cnt ?? 0);
+  }
+
+  /**
+   * Computes per-session total tokens for an account from checkpoint step digests
+   * so sync pulses can emit `K_blind`-salted `sessionWatermarks` for `session.wipe` anomaly detection.
+   */
+  public queryAccountSessionTokenTotals(
+    accountBlindId: string,
+    limit = 64,
+  ): Array<{ sessionId: string; totalTokens: number; latestMinuteMs: number }> {
+    const normalized = accountBlindId.trim().toLowerCase();
+    if (!isFamilyAccountAttribution(normalized)) {
+      return [];
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT session_id, step_digests_json
+         FROM scanner_checkpoints
+         WHERE step_digests_json LIKE ?`,
+      )
+      .all(`%"${normalized}"%`) as Array<{
+      session_id: string;
+      step_digests_json: string;
+    }>;
+
+    const totalsBySession = new Map<
+      string,
+      { totalTokens: number; latestMinuteMs: number }
+    >();
+
+    for (const r of rows) {
+      let digests: Record<string, StepDigestSnapshot>;
+      try {
+        digests = JSON.parse(r.step_digests_json) as Record<
+          string,
+          StepDigestSnapshot
+        >;
+      } catch {
+        continue;
+      }
+      for (const dig of Object.values(digests)) {
+        if (dig.accountBlindId.toLowerCase() !== normalized) {
+          continue;
+        }
+        const prev = totalsBySession.get(r.session_id) ?? {
+          totalTokens: 0,
+          latestMinuteMs: 0,
+        };
+        prev.totalTokens += Math.max(0, Math.trunc(dig.totalTokens));
+        if (dig.occurredMinuteMs > prev.latestMinuteMs) {
+          prev.latestMinuteMs = dig.occurredMinuteMs;
+        }
+        totalsBySession.set(r.session_id, prev);
+      }
+    }
+
+    return [...totalsBySession.entries()]
+      .filter(([, v]) => v.totalTokens > 0)
+      .map(([sessionId, v]) => ({
+        sessionId,
+        totalTokens: v.totalTokens,
+        latestMinuteMs: v.latestMinuteMs,
+      }))
+      .sort((a, b) => b.latestMinuteMs - a.latestMinuteMs)
+      .slice(0, Math.max(1, Math.min(64, limit)));
   }
 
   public markBatchSynced(
@@ -490,6 +1030,7 @@ export class LocalStateDatabase {
             `SELECT COUNT(*) AS cnt
              FROM outbound_events_queue
              WHERE account_blind_id = ?
+               AND COALESCE(dead_letter, 0) = 0
                AND (synced_hash IS NULL OR synced_hash != payload_hash)`,
           )
           .get(accountBlindId) as { cnt?: number } | undefined)
@@ -497,7 +1038,8 @@ export class LocalStateDatabase {
           .prepare(
             `SELECT COUNT(*) AS cnt
              FROM outbound_events_queue
-             WHERE synced_hash IS NULL OR synced_hash != payload_hash`,
+             WHERE COALESCE(dead_letter, 0) = 0
+               AND (synced_hash IS NULL OR synced_hash != payload_hash)`,
           )
           .get() as { cnt?: number } | undefined);
     return Number(row?.cnt ?? 0);
@@ -1009,10 +1551,7 @@ export interface ScanTranscriptParams {
   /** Force dual 5h + weekly outbound event emission even without `windowResetByBucketId` weekly keys. */
   readonly emitWeeklyBucket?: boolean;
   readonly priceCatalog?: readonly PriceCatalogEntry[];
-  readonly fastCheckpointIndex?: ReadonlyMap<
-    string,
-    { fileLen: number; mtimeMs: number; safeNewlineOffset: number }
-  >;
+  readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
   readonly nowMs?: number;
 }
 
@@ -1037,7 +1576,7 @@ export async function scanTranscriptIncremental(
       inheritedModel: "unknown",
       bypassDroppedSteps: 0,
       upsertedQueueEvents: 0,
-      activeContextTokens: 0,
+      activeContextTokens: null,
       activeCacheHitRatio: 1,
     };
   }
@@ -1047,7 +1586,7 @@ export async function scanTranscriptIncremental(
   const mtimeMs = Math.trunc(stat.mtimeMs);
   const pHash = canonicalPathHash(resolvedPath);
 
-  // Fast O(1) pre-indexed skip (no SQLite per-file query needed when unchanged & cleanly newline-aligned!)
+  // Fast O(1) pre-indexed skip (preserves cached context tokens / model instead of clobbering with misleading 0!)
   const fastCp = params.fastCheckpointIndex?.get(pHash);
   if (
     fastCp &&
@@ -1059,17 +1598,22 @@ export async function scanTranscriptIncremental(
       skippedO1: true,
       fullRescanned: false,
       safeNewlineOffset: fastCp.safeNewlineOffset,
-      inheritedModel: "unknown",
+      inheritedModel: fastCp.inheritedModel ?? "unknown",
       bypassDroppedSteps: 0,
       upsertedQueueEvents: 0,
-      activeContextTokens: 0,
-      activeCacheHitRatio: 1,
+      activeContextTokens:
+        typeof fastCp.lastContextTokens === "number" &&
+        fastCp.lastContextTokens > 0
+          ? fastCp.lastContextTokens
+          : null,
+      activeCacheHitRatio: fastCp.lastCacheHitRatio ?? 1,
     };
   }
 
   const existingCp = params.stateDb.db
     .prepare(
-      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json, compaction_tokens_recorded
+      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model,
+              step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio
        FROM scanner_checkpoints WHERE path_hash = ?`,
     )
     .get(pHash) as
@@ -1081,6 +1625,8 @@ export async function scanTranscriptIncremental(
         current_inherited_model: string;
         step_digests_json: string;
         compaction_tokens_recorded?: number;
+        last_context_tokens?: number | null;
+        last_cache_hit_ratio?: number;
       }
     | undefined;
 
@@ -1097,8 +1643,15 @@ export async function scanTranscriptIncremental(
       inheritedModel: existingCp.current_inherited_model,
       bypassDroppedSteps: 0,
       upsertedQueueEvents: 0,
-      activeContextTokens: 0,
-      activeCacheHitRatio: 1,
+      activeContextTokens:
+        typeof existingCp.last_context_tokens === "number" &&
+        existingCp.last_context_tokens > 0
+          ? existingCp.last_context_tokens
+          : null,
+      activeCacheHitRatio:
+        typeof existingCp.last_cache_hit_ratio === "number"
+          ? existingCp.last_cache_hit_ratio
+          : 1,
     };
   }
 
@@ -1344,8 +1897,16 @@ export async function scanTranscriptIncremental(
 
   let bypassDroppedSteps = 0;
   let upsertedQueueEvents = 0;
-  let activeContextTokens = 0;
-  let activeCacheHitRatio = 1;
+  let activeContextTokens: number | null =
+    !fullRescanned &&
+    typeof existingCp?.last_context_tokens === "number" &&
+    existingCp.last_context_tokens > 0
+      ? existingCp.last_context_tokens
+      : null;
+  let activeCacheHitRatio =
+    !fullRescanned && typeof existingCp?.last_cache_hit_ratio === "number"
+      ? existingCp.last_cache_hit_ratio
+      : 1;
 
   const pendingQueueUpserts: Array<{
     event: OutboundUsageEvent;
@@ -1479,7 +2040,7 @@ export async function scanTranscriptIncremental(
       params.fallbackAccountOrBypass,
     );
 
-    if (resolvedAccount === "local_bypass") {
+    if (isPersonalBypassAttribution(resolvedAccount)) {
       bypassDroppedSteps++;
       continue;
     }
@@ -1526,12 +2087,19 @@ export async function scanTranscriptIncremental(
 
     const occurredMinuteMs = Math.floor(step.createdAtMs / 60_000) * 60_000;
     const hourKeyMs = Math.floor(step.createdAtMs / 3_600_000) * 3_600_000;
-    const windowResetAtMs =
-      params.windowResetByBucketId?.get(bucketId) ??
-      occurredMinuteMs + 5 * 3_600_000;
+    const windowResetAtMs = resolveStepWindowResetAtMs(
+      occurredMinuteMs,
+      step.createdAtMs,
+      params.windowResetByBucketId?.get(bucketId),
+      FIVE_HOUR_WINDOW_MS,
+    );
     const weeklyWindowResetAtMs = weeklyBucketId
-      ? (params.windowResetByBucketId?.get(weeklyBucketId) ??
-        occurredMinuteMs + 7 * 86_400_000)
+      ? resolveStepWindowResetAtMs(
+          occurredMinuteMs,
+          step.createdAtMs,
+          params.windowResetByBucketId?.get(weeklyBucketId),
+          WEEKLY_WINDOW_MS,
+        )
       : null;
 
     const eventId = await computeIdempotentEventId(
@@ -1630,7 +2198,8 @@ export async function scanTranscriptIncremental(
     });
 
     // Only enqueue into `outbound_events_queue` when a real 64-hex `accountBlindId` & `familyId` are configured
-    if (params.familyId && /^[0-9a-f]{64}$/.test(resolvedAccount)) {
+    // (`"local_only"` writes `local_hourly_rollups` above but NEVER queues outbound!)
+    if (params.familyId && isFamilyAccountAttribution(resolvedAccount)) {
       const emitTargets: Array<{
         eventId: string;
         bucketId: string;
@@ -1712,7 +2281,7 @@ export async function scanTranscriptIncremental(
       nowMs,
       params.fallbackAccountOrBypass,
     );
-    if (compactionAccount !== "local_bypass") {
+    if (!isPersonalBypassAttribution(compactionAccount)) {
       const orderedDigests = Object.entries(nextStepDigests)
         .sort((a, b) => Number(b[0]) - Number(a[0]))
         .map(([, d]) => d);
@@ -1746,8 +2315,9 @@ export async function scanTranscriptIncremental(
     INSERT INTO scanner_checkpoints (
       path_hash, transcript_path, session_id, root_session_id,
       file_len, mtime_ms, head_sha256, safe_newline_offset,
-      current_inherited_model, step_digests_json, compaction_tokens_recorded
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      current_inherited_model, step_digests_json, compaction_tokens_recorded,
+      last_context_tokens, last_cache_hit_ratio
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
@@ -1758,7 +2328,9 @@ export async function scanTranscriptIncremental(
       safe_newline_offset = excluded.safe_newline_offset,
       current_inherited_model = excluded.current_inherited_model,
       step_digests_json = excluded.step_digests_json,
-      compaction_tokens_recorded = excluded.compaction_tokens_recorded
+      compaction_tokens_recorded = excluded.compaction_tokens_recorded,
+      last_context_tokens = excluded.last_context_tokens,
+      last_cache_hit_ratio = excluded.last_cache_hit_ratio
   `);
 
   const upsertRollupStmt = params.stateDb.db.prepare(`
@@ -1819,6 +2391,8 @@ export async function scanTranscriptIncremental(
       inheritedModel,
       JSON.stringify(nextStepDigests),
       Math.max(prevCompactionRecorded, currCompactionTotal),
+      activeContextTokens,
+      activeCacheHitRatio,
     );
 
     for (const d of rollupDeltas) {
@@ -1875,6 +2449,601 @@ export async function scanTranscriptIncremental(
   };
 }
 
+export interface ScanConversationDbParams {
+  readonly stateDb: LocalStateDatabase;
+  readonly sessionDbPath: string;
+  readonly sessionId?: string;
+  readonly rootSessionId?: string;
+  readonly rootByConversationId?: ReadonlyMap<string, string>;
+  readonly sqliteBatchBudget?: SqliteScanBatchBudget;
+  readonly fallbackAccountOrBypass: string;
+  readonly familyId?: string | null;
+  readonly privacyMode?: PrivacyMode;
+  readonly devicePseudonymKey: webcrypto.CryptoKey;
+  readonly kE2ee?: webcrypto.CryptoKey | null;
+  readonly windowResetByBucketId?: ReadonlyMap<string, number>;
+  readonly activeBucketIds?: ReadonlySet<string>;
+  readonly emitWeeklyBucket?: boolean;
+  readonly priceCatalog?: readonly PriceCatalogEntry[];
+  readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
+  readonly nowMs?: number;
+}
+
+/**
+ * Direct `conversations/*.db` fallback incremental scanner (v0.7.0 P0-12 / 01-P0-3):
+ * Scans Antigravity conversation SQLite files directly when a session has no `transcript*.jsonl`,
+ * preserving lock-free Windows `%TEMP%` snapshot copy, retaining `status = 5` compacted billed steps,
+ * and incorporating `-wal` mtime + size into O(1) incremental cache keys.
+ */
+export async function scanConversationDbIncremental(
+  params: ScanConversationDbParams,
+): Promise<SingleFileScanSummary> {
+  const resolvedPath = path.resolve(params.sessionDbPath);
+  if (!fs.existsSync(resolvedPath)) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: 0,
+      inheritedModel: "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens: null,
+      activeCacheHitRatio: 1,
+    };
+  }
+
+  const stat = fs.statSync(resolvedPath);
+  const fileLen = stat.size;
+  const mtimeMs = Math.trunc(stat.mtimeMs);
+  const { walMtimeMs, walSize } = getWalMeta(resolvedPath);
+  const pHash = canonicalPathHash(resolvedPath);
+
+  const fastCp = params.fastCheckpointIndex?.get(pHash);
+  if (
+    fastCp &&
+    fastCp.fileLen === fileLen &&
+    fastCp.mtimeMs === mtimeMs &&
+    (fastCp.walMtimeMs ?? 0) === walMtimeMs &&
+    (fastCp.walSize ?? 0) === walSize
+  ) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: fileLen,
+      inheritedModel: fastCp.inheritedModel ?? "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens:
+        typeof fastCp.lastContextTokens === "number" &&
+        fastCp.lastContextTokens > 0
+          ? fastCp.lastContextTokens
+          : null,
+      activeCacheHitRatio: fastCp.lastCacheHitRatio ?? 1,
+    };
+  }
+
+  const existingCp = params.stateDb.db
+    .prepare(
+      `SELECT file_len, mtime_ms, wal_mtime_ms, wal_size, current_inherited_model,
+              step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio
+       FROM scanner_checkpoints WHERE path_hash = ?`,
+    )
+    .get(pHash) as
+    | {
+        file_len: number;
+        mtime_ms: number;
+        wal_mtime_ms?: number;
+        wal_size?: number;
+        current_inherited_model: string;
+        step_digests_json: string;
+        compaction_tokens_recorded?: number;
+        last_context_tokens?: number | null;
+        last_cache_hit_ratio?: number;
+      }
+    | undefined;
+
+  if (
+    existingCp &&
+    existingCp.file_len === fileLen &&
+    existingCp.mtime_ms === mtimeMs &&
+    Number(existingCp.wal_mtime_ms ?? 0) === walMtimeMs &&
+    Number(existingCp.wal_size ?? 0) === walSize
+  ) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: fileLen,
+      inheritedModel: existingCp.current_inherited_model,
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens:
+        typeof existingCp.last_context_tokens === "number" &&
+        existingCp.last_context_tokens > 0
+          ? existingCp.last_context_tokens
+          : null,
+      activeCacheHitRatio:
+        typeof existingCp.last_cache_hit_ratio === "number"
+          ? existingCp.last_cache_hit_ratio
+          : 1,
+    };
+  }
+
+  const sessionId =
+    params.sessionId ?? path.basename(resolvedPath, path.extname(resolvedPath));
+  const rootSessionId =
+    params.rootSessionId ??
+    params.rootByConversationId?.get(sessionId) ??
+    sessionId;
+
+  const extracted = extractStepsFromConversationSqlite(
+    resolvedPath,
+    params.sqliteBatchBudget,
+  );
+  if (!extracted.ok) {
+    return {
+      skippedO1: false,
+      fullRescanned: false,
+      safeNewlineOffset: fileLen,
+      inheritedModel: existingCp?.current_inherited_model ?? "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens:
+        typeof existingCp?.last_context_tokens === "number" &&
+        existingCp.last_context_tokens > 0
+          ? existingCp.last_context_tokens
+          : null,
+      activeCacheHitRatio:
+        typeof existingCp?.last_cache_hit_ratio === "number"
+          ? existingCp.last_cache_hit_ratio
+          : 1,
+    };
+  }
+
+  const oldStepDigests: Record<string, StepDigestSnapshot> = existingCp
+    ? (JSON.parse(existingCp.step_digests_json) as Record<
+        string,
+        StepDigestSnapshot
+      >)
+    : {};
+  const nextStepDigests: Record<string, StepDigestSnapshot> = { ...oldStepDigests };
+  const rootSessionKey = await computePseudonymousSessionKey(
+    params.devicePseudonymKey,
+    rootSessionId,
+  );
+
+  const nowMs = params.nowMs ?? Date.now();
+  let bypassDroppedSteps = 0;
+  let upsertedQueueEvents = 0;
+  let inheritedModel = existingCp?.current_inherited_model ?? "unknown";
+  let activeContextTokens: number | null =
+    typeof existingCp?.last_context_tokens === "number" &&
+    existingCp.last_context_tokens > 0
+      ? existingCp.last_context_tokens
+      : null;
+  let activeCacheHitRatio =
+    typeof existingCp?.last_cache_hit_ratio === "number"
+      ? existingCp.last_cache_hit_ratio
+      : 1;
+
+  const pendingQueueUpserts: Array<{
+    event: OutboundUsageEvent;
+    payloadJson: string;
+  }> = [];
+  const rollupDeltas: Array<{
+    hourKeyMs: number;
+    accountBlindId: string;
+    rootSessionKey: string;
+    bucketId: string;
+    modelNormalized: string;
+    dSteps: number;
+    dIn: number;
+    dOut: number;
+    dCr: number;
+    dCw: number;
+    dThinking: number;
+    dCompaction: number;
+    dTotal: number;
+    dCost: number;
+    dProv: number;
+  }> = [];
+
+  for (const step of extracted.steps) {
+    const promptWindow = step.inputTokens + step.cacheReadTokens;
+    if (promptWindow > 0) {
+      activeContextTokens = promptWindow;
+      activeCacheHitRatio = step.cacheReadTokens / promptWindow;
+    }
+    if (step.model && step.model !== "unknown") {
+      inheritedModel = step.model;
+    }
+
+    const resolvedAccount = params.stateDb.resolveAccountAtTimestamp(
+      step.createdAtMs,
+      params.fallbackAccountOrBypass,
+    );
+    if (isPersonalBypassAttribution(resolvedAccount)) {
+      bypassDroppedSteps++;
+      continue;
+    }
+
+    const oldDig = oldStepDigests[String(step.stepIndex)];
+    const rawModel =
+      step.model !== "unknown"
+        ? step.model
+        : inheritedModel !== "unknown"
+          ? inheritedModel
+          : oldDig && oldDig.model !== "unknown"
+            ? oldDig.model
+            : "unknown";
+    const standaloneThinking = step.thinkingAlreadyInOutput
+      ? 0
+      : step.thinkingTokens;
+
+    const priced = priceTokenUsage({
+      model: rawModel,
+      occurredAtMs: step.createdAtMs,
+      catalog: params.priceCatalog,
+      usage: {
+        inputTokens: step.inputTokens,
+        outputTokens: step.outputTokens,
+        cacheReadTokens: step.cacheReadTokens,
+        cacheWriteTokens: 0,
+        thinkingTokens: standaloneThinking,
+        thinkingAlreadyInOutput: standaloneThinking === 0,
+      },
+    });
+
+    const bucketId = priced.defaultFiveHourBucketId;
+    const weeklyCandidateId = priced.defaultWeeklyBucketId;
+    const shouldEmitWeekly =
+      Boolean(params.emitWeeklyBucket) ||
+      Boolean(params.windowResetByBucketId?.has(weeklyCandidateId)) ||
+      Boolean(params.activeBucketIds?.has(weeklyCandidateId));
+    const weeklyBucketId = shouldEmitWeekly ? weeklyCandidateId : null;
+
+    const occurredMinuteMs = Math.floor(step.createdAtMs / 60_000) * 60_000;
+    const hourKeyMs = Math.floor(step.createdAtMs / 3_600_000) * 3_600_000;
+    const windowResetAtMs = resolveStepWindowResetAtMs(
+      occurredMinuteMs,
+      step.createdAtMs,
+      params.windowResetByBucketId?.get(bucketId),
+      FIVE_HOUR_WINDOW_MS,
+    );
+    const weeklyWindowResetAtMs = weeklyBucketId
+      ? resolveStepWindowResetAtMs(
+          occurredMinuteMs,
+          step.createdAtMs,
+          params.windowResetByBucketId?.get(weeklyBucketId),
+          WEEKLY_WINDOW_MS,
+        )
+      : null;
+
+    const eventId = await computeIdempotentEventId(
+      params.devicePseudonymKey,
+      sessionId,
+      step.stepIndex,
+    );
+    const weeklyEventId = weeklyBucketId
+      ? await computeIdempotentEventId(
+          params.devicePseudonymKey,
+          `${sessionId}#bucket:${weeklyBucketId}`,
+          step.stepIndex,
+        )
+      : null;
+
+    const stepHash = await computePayloadHash({
+      accountBlindId: resolvedAccount,
+      bucketId,
+      weeklyBucketId,
+      model: priced.normalizedModel,
+      in: step.inputTokens,
+      out: step.outputTokens,
+      cr: step.cacheReadTokens,
+      cw: 0,
+      th: standaloneThinking,
+      cost: priced.costMicroUsd,
+      status: priced.pricingStatus,
+      occurredMinuteMs,
+      windowResetAtMs,
+      weeklyWindowResetAtMs,
+    });
+
+    const newDig: StepDigestSnapshot = {
+      hash: stepHash,
+      model: priced.normalizedModel,
+      bucketId,
+      weeklyBucketId,
+      accountBlindId: resolvedAccount,
+      inTokens: step.inputTokens,
+      outTokens: step.outputTokens,
+      crTokens: step.cacheReadTokens,
+      cwTokens: 0,
+      thinkingTokens: standaloneThinking,
+      totalTokens: priced.totalTokens,
+      costMicroUsd: priced.costMicroUsd,
+      isProvisional: priced.pricingStatus === "provisional_priced" ? 1 : 0,
+      occurredMinuteMs,
+      hourKeyMs,
+      windowResetAtMs,
+      weeklyWindowResetAtMs,
+      eventId,
+      weeklyEventId,
+    };
+    nextStepDigests[String(step.stepIndex)] = newDig;
+
+    if (oldDig && oldDig.hash === newDig.hash) {
+      continue;
+    }
+
+    if (oldDig) {
+      rollupDeltas.push({
+        hourKeyMs: oldDig.hourKeyMs,
+        accountBlindId: oldDig.accountBlindId,
+        rootSessionKey,
+        bucketId: oldDig.bucketId,
+        modelNormalized: oldDig.model,
+        dSteps: -1,
+        dIn: -oldDig.inTokens,
+        dOut: -oldDig.outTokens,
+        dCr: -oldDig.crTokens,
+        dCw: -oldDig.cwTokens,
+        dThinking: -oldDig.thinkingTokens,
+        dCompaction: 0,
+        dTotal: -oldDig.totalTokens,
+        dCost: -oldDig.costMicroUsd,
+        dProv: -oldDig.isProvisional,
+      });
+    }
+    rollupDeltas.push({
+      hourKeyMs: newDig.hourKeyMs,
+      accountBlindId: newDig.accountBlindId,
+      rootSessionKey,
+      bucketId: newDig.bucketId,
+      modelNormalized: newDig.model,
+      dSteps: 1,
+      dIn: newDig.inTokens,
+      dOut: newDig.outTokens,
+      dCr: newDig.crTokens,
+      dCw: 0,
+      dThinking: newDig.thinkingTokens,
+      dCompaction: 0,
+      dTotal: newDig.totalTokens,
+      dCost: newDig.costMicroUsd,
+      dProv: newDig.isProvisional,
+    });
+
+    if (params.familyId && isFamilyAccountAttribution(resolvedAccount)) {
+      const emitTargets: Array<{
+        eventId: string;
+        bucketId: string;
+        windowResetAtMs: number;
+      }> = [{ eventId, bucketId, windowResetAtMs }];
+      if (weeklyBucketId && weeklyEventId && weeklyWindowResetAtMs !== null) {
+        emitTargets.push({
+          eventId: weeklyEventId,
+          bucketId: weeklyBucketId,
+          windowResetAtMs: weeklyWindowResetAtMs,
+        });
+      }
+
+      for (const tgt of emitTargets) {
+        const shouldEncrypt =
+          (params.privacyMode ?? "e2ee_strict") === "e2ee_strict" &&
+          Boolean(params.kE2ee);
+        const e2eeDetailBlob =
+          shouldEncrypt && params.kE2ee
+            ? await encryptE2eeBlob(
+                params.kE2ee,
+                {
+                  model: priced.normalizedModel,
+                  in: step.inputTokens,
+                  out: step.outputTokens,
+                  cr: step.cacheReadTokens,
+                  cw: 0,
+                  th: standaloneThinking,
+                  rootKey: rootSessionKey.slice(0, 16),
+                },
+                {
+                  familyId: params.familyId,
+                  recordType: "event_detail",
+                  accountBlindId: resolvedAccount,
+                  eventId: tgt.eventId,
+                  occurredMinuteMs,
+                },
+              )
+            : null;
+        const unsignedCore = {
+          eventId: tgt.eventId,
+          accountBlindId: resolvedAccount,
+          bucketId: tgt.bucketId,
+          occurredMinuteMs,
+          windowResetAtMs: tgt.windowResetAtMs,
+          totalTokens: priced.totalTokens,
+          costMicroUsd: priced.costMicroUsd,
+          pricingStatus: priced.pricingStatus,
+          e2eeDetailBlob,
+        };
+        const payloadHash = await computePayloadHash(unsignedCore);
+        const outboundEvent = OutboundUsageEventSchema.parse({
+          ...unsignedCore,
+          payloadHash,
+        });
+        assertZeroForbiddenOutboundData(outboundEvent, "$.queuedOutboundEvent");
+        pendingQueueUpserts.push({
+          event: outboundEvent,
+          payloadJson: JSON.stringify(outboundEvent),
+        });
+      }
+    }
+  }
+
+  const prevCompactionRecorded = Number(
+    existingCp?.compaction_tokens_recorded ?? 0,
+  );
+  const currCompactionTotal = extracted.compactionTokensTotal;
+  const compactionDelta = Math.max(0, currCompactionTotal - prevCompactionRecorded);
+  if (compactionDelta > 0) {
+    const compactionAccount = params.stateDb.resolveAccountAtTimestamp(
+      nowMs,
+      params.fallbackAccountOrBypass,
+    );
+    if (!isPersonalBypassAttribution(compactionAccount)) {
+      const orderedDigests = Object.entries(nextStepDigests)
+        .sort((a, b) => Number(b[0]) - Number(a[0]))
+        .map(([, d]) => d);
+      const targetDig =
+        orderedDigests.find((d) => d.accountBlindId === compactionAccount) ??
+        orderedDigests[0];
+      const compactionHourKeyMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
+      rollupDeltas.push({
+        hourKeyMs: targetDig?.hourKeyMs ?? compactionHourKeyMs,
+        accountBlindId: compactionAccount,
+        rootSessionKey,
+        bucketId: targetDig?.bucketId ?? "3p-5h",
+        modelNormalized: targetDig?.model ?? "unknown",
+        dSteps: 0,
+        dIn: 0,
+        dOut: 0,
+        dCr: 0,
+        dCw: 0,
+        dThinking: 0,
+        dCompaction: compactionDelta,
+        dTotal: 0,
+        dCost: 0,
+        dProv: 0,
+      });
+    }
+  }
+
+  const upsertCpStmt = params.stateDb.db.prepare(`
+    INSERT INTO scanner_checkpoints (
+      path_hash, transcript_path, session_id, root_session_id,
+      file_len, mtime_ms, head_sha256, safe_newline_offset,
+      current_inherited_model, step_digests_json, compaction_tokens_recorded,
+      wal_mtime_ms, wal_size, last_context_tokens, last_cache_hit_ratio
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(path_hash) DO UPDATE SET
+      transcript_path = excluded.transcript_path,
+      session_id = excluded.session_id,
+      root_session_id = excluded.root_session_id,
+      file_len = excluded.file_len,
+      mtime_ms = excluded.mtime_ms,
+      head_sha256 = excluded.head_sha256,
+      safe_newline_offset = excluded.safe_newline_offset,
+      current_inherited_model = excluded.current_inherited_model,
+      step_digests_json = excluded.step_digests_json,
+      compaction_tokens_recorded = excluded.compaction_tokens_recorded,
+      wal_mtime_ms = excluded.wal_mtime_ms,
+      wal_size = excluded.wal_size,
+      last_context_tokens = excluded.last_context_tokens,
+      last_cache_hit_ratio = excluded.last_cache_hit_ratio
+  `);
+  const upsertRollupStmt = params.stateDb.db.prepare(`
+    INSERT INTO local_hourly_rollups (
+      hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized,
+      steps_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+      thinking_tokens, compaction_tokens, total_tokens, cost_micro_usd, provisional_count
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(hour_key_ms, account_blind_id, root_session_key, bucket_id, model_normalized) DO UPDATE SET
+      steps_count = MAX(0, local_hourly_rollups.steps_count + excluded.steps_count),
+      input_tokens = MAX(0, local_hourly_rollups.input_tokens + excluded.input_tokens),
+      output_tokens = MAX(0, local_hourly_rollups.output_tokens + excluded.output_tokens),
+      cache_read_tokens = MAX(0, local_hourly_rollups.cache_read_tokens + excluded.cache_read_tokens),
+      cache_write_tokens = MAX(0, local_hourly_rollups.cache_write_tokens + excluded.cache_write_tokens),
+      thinking_tokens = MAX(0, local_hourly_rollups.thinking_tokens + excluded.thinking_tokens),
+      compaction_tokens = MAX(0, local_hourly_rollups.compaction_tokens + excluded.compaction_tokens),
+      total_tokens = MAX(0, local_hourly_rollups.total_tokens + excluded.total_tokens),
+      cost_micro_usd = MAX(0, local_hourly_rollups.cost_micro_usd + excluded.cost_micro_usd),
+      provisional_count = MAX(0, local_hourly_rollups.provisional_count + excluded.provisional_count)
+  `);
+  const upsertQueueStmt = params.stateDb.db.prepare(`
+    INSERT INTO outbound_events_queue (
+      event_id, account_blind_id, bucket_id, occurred_minute_ms,
+      payload_json, payload_hash, synced_hash, retry_count, next_retry_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, 0)
+    ON CONFLICT(event_id) DO UPDATE SET
+      account_blind_id = excluded.account_blind_id,
+      bucket_id = excluded.bucket_id,
+      occurred_minute_ms = excluded.occurred_minute_ms,
+      payload_json = excluded.payload_json,
+      payload_hash = excluded.payload_hash,
+      retry_count = CASE
+        WHEN outbound_events_queue.payload_hash != excluded.payload_hash THEN 0
+        ELSE outbound_events_queue.retry_count
+      END,
+      next_retry_at_ms = CASE
+        WHEN outbound_events_queue.payload_hash != excluded.payload_hash THEN 0
+        ELSE outbound_events_queue.next_retry_at_ms
+      END
+  `);
+
+  params.stateDb.db.exec("BEGIN IMMEDIATE");
+  try {
+    upsertCpStmt.run(
+      pHash,
+      resolvedPath,
+      sessionId,
+      rootSessionId,
+      fileLen,
+      mtimeMs,
+      "",
+      fileLen,
+      inheritedModel,
+      JSON.stringify(nextStepDigests),
+      Math.max(prevCompactionRecorded, currCompactionTotal),
+      walMtimeMs,
+      walSize,
+      activeContextTokens,
+      activeCacheHitRatio,
+    );
+    for (const d of rollupDeltas) {
+      upsertRollupStmt.run(
+        d.hourKeyMs,
+        d.accountBlindId,
+        d.rootSessionKey,
+        d.bucketId,
+        d.modelNormalized,
+        d.dSteps,
+        d.dIn,
+        d.dOut,
+        d.dCr,
+        d.dCw,
+        d.dThinking,
+        d.dCompaction,
+        d.dTotal,
+        d.dCost,
+        d.dProv,
+      );
+    }
+    for (const q of pendingQueueUpserts) {
+      upsertQueueStmt.run(
+        q.event.eventId,
+        q.event.accountBlindId,
+        q.event.bucketId,
+        q.event.occurredMinuteMs,
+        q.payloadJson,
+        q.event.payloadHash,
+      );
+      upsertedQueueEvents++;
+    }
+    params.stateDb.db.exec("COMMIT");
+  } catch (err) {
+    params.stateDb.db.exec("ROLLBACK");
+    throw err;
+  }
+
+  return {
+    skippedO1: false,
+    fullRescanned: false,
+    safeNewlineOffset: fileLen,
+    inheritedModel,
+    bypassDroppedSteps,
+    upsertedQueueEvents,
+    activeContextTokens,
+    activeCacheHitRatio,
+  };
+}
+
 export interface BrainDirectoryScanSummary {
   readonly totalSessionsChecked: number;
   readonly skippedO1Count: number;
@@ -1886,12 +3055,15 @@ export interface BrainDirectoryScanSummary {
 }
 
 /**
- * Scans all `<brainDir>/<conv-uuid>/.system_generated/logs/transcript*.jsonl` sessions using a single
+ * Scans all paired Antigravity usage roots (`brain/` + per-root `conversations/`), using a single
  * preloaded checkpoint index so 1,000 unchanged historical sessions skip in `<15ms` (`O(1)` per session!).
+ * Falls back to direct `conversations/*.db` scanning whenever a session lacks `transcript*.jsonl`.
  */
 export async function scanBrainDirectoryIncremental(params: {
   stateDb: LocalStateDatabase;
   brainRootDirs: readonly string[];
+  /** Explicit per-root `(brainDir, conversationsDir)` pairs (preferred over single legacy `conversationsDbDir`). */
+  usageRoots?: readonly AntigravityUsageRoot[];
   conversationsDbDir?: string | null;
   rootByConversationId?: ReadonlyMap<string, string>;
   fallbackAccountOrBypass: string;
@@ -1908,89 +3080,230 @@ export async function scanBrainDirectoryIncremental(params: {
   const fastCheckpointIndex = params.stateDb.preloadCheckpointFastIndex();
   const sqliteBatchBudget: SqliteScanBatchBudget = { bytesCopiedSoFar: 0 };
   const seenSessions = new Set<string>();
+  const seenDbInodes = new Set<string>();
 
   let totalSessionsChecked = 0;
   let skippedO1Count = 0;
   let scannedCount = 0;
   let upsertedQueueEvents = 0;
   let bypassDroppedSteps = 0;
-  let latestContextTokens = 0;
-  let latestCacheHitRatio = 1;
+  let scannedContextTokens = 0;
+  let scannedCacheHitRatio = 1;
+  let cachedContextTokens = 0;
+  let cachedCacheHitRatio = 1;
 
-  for (const brainDir of params.brainRootDirs) {
-    if (!fs.existsSync(brainDir)) {
-      continue;
-    }
-    let dirEntries: fs.Dirent[];
-    try {
-      dirEntries = fs.readdirSync(brainDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+  // Build deduplicated `(brainDir, conversationsDir)` root pairs
+  const rootPairs: Array<{
+    brainDir: string;
+    conversationsDir: string | null;
+  }> = [];
+  const seenBrainKeys = new Set<string>();
 
-    for (const ent of dirEntries) {
-      if (!ent.isDirectory() || ent.isSymbolicLink()) {
-        continue;
-      }
-      const sessionId = ent.name;
-      if (seenSessions.has(sessionId)) {
-        continue;
-      }
-
-      const logsDir = path.join(
-        brainDir,
-        sessionId,
-        ".system_generated",
-        "logs",
-      );
-      const fullJsonl = path.join(logsDir, "transcript_full.jsonl");
-      const compactJsonl = path.join(logsDir, "transcript.jsonl");
-      const transcriptPath = fs.existsSync(fullJsonl)
-        ? fullJsonl
-        : fs.existsSync(compactJsonl)
-          ? compactJsonl
-          : null;
-
-      if (!transcriptPath) {
-        continue;
-      }
-
-      seenSessions.add(sessionId);
-      totalSessionsChecked++;
-
-      const sessionSqliteDbPath = params.conversationsDbDir
-        ? path.join(params.conversationsDbDir, `${sessionId}.db`)
-        : null;
-
-      const res = await scanTranscriptIncremental({
-        stateDb: params.stateDb,
-        transcriptPath,
-        sessionId,
-        rootByConversationId: params.rootByConversationId,
-        sessionSqliteDbPath,
-        sqliteBatchBudget,
-        fallbackAccountOrBypass: params.fallbackAccountOrBypass,
-        familyId: params.familyId,
-        privacyMode: params.privacyMode,
-        devicePseudonymKey: params.devicePseudonymKey,
-        kE2ee: params.kE2ee,
-        windowResetByBucketId: params.windowResetByBucketId,
-        activeBucketIds: params.activeBucketIds,
-        emitWeeklyBucket: params.emitWeeklyBucket,
-        priceCatalog: params.priceCatalog,
-        fastCheckpointIndex,
-        nowMs: params.nowMs,
+  if (params.usageRoots && params.usageRoots.length > 0) {
+    for (const root of params.usageRoots) {
+      const bKey =
+        (fs.existsSync(root.brainDir) ? getFileInodeKey(root.brainDir) : null) ??
+        path.resolve(root.brainDir).toLowerCase();
+      if (seenBrainKeys.has(bKey)) continue;
+      seenBrainKeys.add(bKey);
+      rootPairs.push({
+        brainDir: root.brainDir,
+        conversationsDir: root.conversationsDir,
       });
+    }
+  } else {
+    const singleRootLegacyConv =
+      params.brainRootDirs.length === 1 && params.conversationsDbDir
+        ? params.conversationsDbDir
+        : null;
+    for (const brainDir of params.brainRootDirs) {
+      const resolvedBrain = path.resolve(brainDir);
+      const bKey =
+        (fs.existsSync(resolvedBrain) ? getFileInodeKey(resolvedBrain) : null) ??
+        resolvedBrain.toLowerCase();
+      if (seenBrainKeys.has(bKey)) continue;
+      seenBrainKeys.add(bKey);
+      const siblingConvDir = path.join(
+        path.dirname(resolvedBrain),
+        "conversations",
+      );
+      const conversationsDir =
+        singleRootLegacyConv ??
+        (fs.existsSync(siblingConvDir)
+          ? siblingConvDir
+          : (params.conversationsDbDir ?? null));
+      rootPairs.push({
+        brainDir: resolvedBrain,
+        conversationsDir,
+      });
+    }
+  }
 
-      if (res.skippedO1) {
-        skippedO1Count++;
-      } else {
-        scannedCount++;
-        upsertedQueueEvents += res.upsertedQueueEvents;
-        bypassDroppedSteps += res.bypassDroppedSteps;
-        if (res.activeContextTokens > 0) {
-          latestContextTokens = res.activeContextTokens;
-          latestCacheHitRatio = res.activeCacheHitRatio;
+  for (const pair of rootPairs) {
+    const rootConvDir = pair.conversationsDir;
+    const convDirExists = Boolean(rootConvDir && fs.existsSync(rootConvDir));
+
+    // Pass 1: Tier-A `brain/<session>/.system_generated/logs/transcript*.jsonl` paired with THIS root's `conversations/<session>.db`
+    if (fs.existsSync(pair.brainDir)) {
+      let dirEntries: fs.Dirent[];
+      try {
+        dirEntries = fs.readdirSync(pair.brainDir, { withFileTypes: true });
+      } catch {
+        dirEntries = [];
+      }
+
+      for (const ent of dirEntries) {
+        if (!ent.isDirectory() || ent.isSymbolicLink()) {
+          continue;
+        }
+        const sessionId = ent.name;
+        if (seenSessions.has(sessionId)) {
+          continue;
+        }
+
+        const logsDir = path.join(
+          pair.brainDir,
+          sessionId,
+          ".system_generated",
+          "logs",
+        );
+        const fullJsonl = path.join(logsDir, "transcript_full.jsonl");
+        const compactJsonl = path.join(logsDir, "transcript.jsonl");
+        const transcriptPath = fs.existsSync(fullJsonl)
+          ? fullJsonl
+          : fs.existsSync(compactJsonl)
+            ? compactJsonl
+            : null;
+
+        if (!transcriptPath) {
+          continue;
+        }
+
+        seenSessions.add(sessionId);
+        totalSessionsChecked++;
+
+        const sessionSqliteDbPath =
+          convDirExists && rootConvDir
+            ? path.join(rootConvDir, `${sessionId}.db`)
+            : null;
+
+        const res = await scanTranscriptIncremental({
+          stateDb: params.stateDb,
+          transcriptPath,
+          sessionId,
+          rootByConversationId: params.rootByConversationId,
+          sessionSqliteDbPath,
+          sqliteBatchBudget,
+          fallbackAccountOrBypass: params.fallbackAccountOrBypass,
+          familyId: params.familyId,
+          privacyMode: params.privacyMode,
+          devicePseudonymKey: params.devicePseudonymKey,
+          kE2ee: params.kE2ee,
+          windowResetByBucketId: params.windowResetByBucketId,
+          activeBucketIds: params.activeBucketIds,
+          emitWeeklyBucket: params.emitWeeklyBucket,
+          priceCatalog: params.priceCatalog,
+          fastCheckpointIndex,
+          nowMs: params.nowMs,
+        });
+
+        if (res.skippedO1) {
+          skippedO1Count++;
+          if (
+            res.activeContextTokens !== null &&
+            res.activeContextTokens > 0 &&
+            cachedContextTokens === 0
+          ) {
+            cachedContextTokens = res.activeContextTokens;
+            cachedCacheHitRatio = res.activeCacheHitRatio;
+          }
+        } else {
+          scannedCount++;
+          upsertedQueueEvents += res.upsertedQueueEvents;
+          bypassDroppedSteps += res.bypassDroppedSteps;
+          if (res.activeContextTokens !== null && res.activeContextTokens > 0) {
+            scannedContextTokens = res.activeContextTokens;
+            scannedCacheHitRatio = res.activeCacheHitRatio;
+          }
+        }
+      }
+    }
+
+    // Pass 2: Direct `conversations/*.db` fallback for sessions lacking `transcript*.jsonl`
+    if (convDirExists && rootConvDir) {
+      let dbFiles: fs.Dirent[];
+      try {
+        dbFiles = fs.readdirSync(rootConvDir, { withFileTypes: true });
+      } catch {
+        dbFiles = [];
+      }
+
+      for (const dbEnt of dbFiles) {
+        if (
+          !dbEnt.isFile() ||
+          dbEnt.isSymbolicLink() ||
+          !dbEnt.name.toLowerCase().endsWith(".db")
+        ) {
+          continue;
+        }
+        const lowerName = dbEnt.name.toLowerCase();
+        if (lowerName === "conversation_summaries.db") {
+          continue;
+        }
+        const sessionId = dbEnt.name.slice(0, -3);
+        if (!sessionId || seenSessions.has(sessionId)) {
+          continue;
+        }
+
+        const fullDbPath = path.join(rootConvDir, dbEnt.name);
+        const inodeKey = getFileInodeKey(fullDbPath);
+        if (inodeKey) {
+          if (seenDbInodes.has(inodeKey)) {
+            continue;
+          }
+          seenDbInodes.add(inodeKey);
+        }
+
+        seenSessions.add(sessionId);
+        totalSessionsChecked++;
+
+        const res = await scanConversationDbIncremental({
+          stateDb: params.stateDb,
+          sessionDbPath: fullDbPath,
+          sessionId,
+          rootByConversationId: params.rootByConversationId,
+          sqliteBatchBudget,
+          fallbackAccountOrBypass: params.fallbackAccountOrBypass,
+          familyId: params.familyId,
+          privacyMode: params.privacyMode,
+          devicePseudonymKey: params.devicePseudonymKey,
+          kE2ee: params.kE2ee,
+          windowResetByBucketId: params.windowResetByBucketId,
+          activeBucketIds: params.activeBucketIds,
+          emitWeeklyBucket: params.emitWeeklyBucket,
+          priceCatalog: params.priceCatalog,
+          fastCheckpointIndex,
+          nowMs: params.nowMs,
+        });
+
+        if (res.skippedO1) {
+          skippedO1Count++;
+          if (
+            res.activeContextTokens !== null &&
+            res.activeContextTokens > 0 &&
+            cachedContextTokens === 0
+          ) {
+            cachedContextTokens = res.activeContextTokens;
+            cachedCacheHitRatio = res.activeCacheHitRatio;
+          }
+        } else {
+          scannedCount++;
+          upsertedQueueEvents += res.upsertedQueueEvents;
+          bypassDroppedSteps += res.bypassDroppedSteps;
+          if (res.activeContextTokens !== null && res.activeContextTokens > 0) {
+            scannedContextTokens = res.activeContextTokens;
+            scannedCacheHitRatio = res.activeCacheHitRatio;
+          }
         }
       }
     }
@@ -2002,7 +3315,9 @@ export async function scanBrainDirectoryIncremental(params: {
     scannedCount,
     upsertedQueueEvents,
     bypassDroppedSteps,
-    latestContextTokens,
-    latestCacheHitRatio,
+    latestContextTokens:
+      scannedContextTokens > 0 ? scannedContextTokens : cachedContextTokens,
+    latestCacheHitRatio:
+      scannedContextTokens > 0 ? scannedCacheHitRatio : cachedCacheHitRatio,
   };
 }

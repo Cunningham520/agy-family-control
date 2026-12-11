@@ -1,19 +1,92 @@
 /**
- * Native Windows Non-Focus-Stealing WinRT Toast Notification Helper (Zero Temp Files, Zero `.lnk` Writes).
+ * Cross-OS Non-Focus-Stealing Native Notification Helper (`v0.7.0`, Zero Temp Files, Zero `.lnk` Writes).
  *
- * Uses Windows 10/11 built-in `Windows.UI.Notifications.ToastNotificationManager` via
- * `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand`
- * with the standard Windows PowerShell AppUserModelID so notifications appear cleanly
- * in Windows Action Center without creating Start Menu shortcuts or stealing keyboard focus.
+ * - Windows 10/11: Uses built-in `Windows.UI.Notifications.ToastNotificationManager` via absolute
+ *   `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand`.
+ * - macOS: Uses `/usr/bin/osascript` `display notification` (strictly escaped, `shell: false`).
+ * - Linux: Uses `notify-send` (`shell: false`, `--` argument terminator).
  *
- * Respects user Quiet Hours and Focus-1h DND state. Windows-only.
+ * Respects user Quiet Hours and Focus-1h DND state uniformly across all operating systems.
  */
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 const WINDOWS_POWERSHELL_AUMID =
   '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
+
+/**
+ * Resolves the absolute Windows PowerShell 5.1 binary under `%SystemRoot%` to avoid PATH hijacking.
+ */
+export function resolveWin32PowerShellExecutable(env = process.env, existsSyncImpl = existsSync) {
+  const sysRoot = (typeof env?.SystemRoot === 'string' && env.SystemRoot.trim()) ||
+    (typeof env?.WINDIR === 'string' && env.WINDIR.trim()) ||
+    'C:\\Windows';
+  const candidate = join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  if (existsSyncImpl(candidate)) {
+    return candidate;
+  }
+  return 'powershell.exe';
+}
+
+function escapeAppleScriptString(text) {
+  return String(text ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+}
+
+/**
+ * Builds safe `osascript` argv for macOS notifications (`shell: false`).
+ */
+export function buildMacOsNotificationArgs({
+  title = 'Antigravity Family Quota',
+  body = '',
+  attribution = 'Antigravity Family Control',
+  silent = false,
+} = {}) {
+  const cleanTitle = stripControlChars(title, 100) || 'Antigravity Family Quota';
+  const cleanBody = stripControlChars(body, 320);
+  const cleanAttr = stripControlChars(attribution, 80);
+  const parts = [
+    `display notification "${escapeAppleScriptString(cleanBody || cleanTitle)}"`,
+    `with title "${escapeAppleScriptString(cleanTitle)}"`,
+  ];
+  if (cleanAttr) {
+    parts.push(`subtitle "${escapeAppleScriptString(cleanAttr)}"`);
+  }
+  if (!silent) {
+    parts.push('sound name "default"');
+  }
+  return ['-e', parts.join(' ')];
+}
+
+/**
+ * Builds safe `notify-send` argv for Linux notifications (`shell: false`).
+ */
+export function buildLinuxNotifySendArgs({
+  title = 'Antigravity Family Quota',
+  body = '',
+  attribution = 'Antigravity Family Control',
+  silent = false,
+} = {}) {
+  const cleanTitle = stripControlChars(title, 100) || 'Antigravity Family Quota';
+  const cleanBody = stripControlChars(body, 320);
+  const cleanAttr = stripControlChars(attribution, 80) || 'Antigravity Family Control';
+  const args = [
+    '--app-name',
+    cleanAttr,
+    '--urgency',
+    silent ? 'low' : 'normal',
+    '--',
+    cleanTitle,
+  ];
+  if (cleanBody) {
+    args.push(cleanBody);
+  }
+  return args;
+}
 
 function encodePsUtf8Base64(text) {
   return Buffer.from(String(text ?? ''), 'utf8').toString('base64');
@@ -118,13 +191,14 @@ export function buildWin32ToastScript({
 }
 
 /**
- * Displays a non-focus-stealing Windows Toast notification via WinRT.
- * Never steals keyboard focus and never throws on unavailable WinRT or disabled Focus Assist.
+ * Displays a non-focus-stealing native OS notification:
+ * - Windows: WinRT Toast via absolute `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`
+ * - macOS: `/usr/bin/osascript` (`display notification`)
+ * - Linux: `notify-send`
+ *
+ * Respects Quiet Hours & DND on all platforms and never throws.
  */
 export function showWin32Toast(options = {}) {
-  if (process.platform !== 'win32') {
-    return Promise.resolve({ shown: false, reason: 'non_win32' });
-  }
   if (
     !options.ignoreDnd &&
     isInQuietHoursOrDnd({
@@ -136,8 +210,74 @@ export function showWin32Toast(options = {}) {
     return Promise.resolve({ shown: false, reason: 'dnd_suppressed' });
   }
 
+  const platform = options.platformOverride || process.platform;
+
+  if (platform === 'darwin') {
+    const args = buildMacOsNotificationArgs(options);
+    const osaExe = existsSync('/usr/bin/osascript') ? '/usr/bin/osascript' : 'osascript';
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      let child = null;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(result);
+      };
+      try {
+        child = spawn(osaExe, args, { shell: false, stdio: ['ignore', 'ignore', 'ignore'] });
+        timer = setTimeout(() => {
+          try { child.kill(); } catch {}
+          finish({ shown: false, reason: 'timeout', platform: 'darwin' });
+        }, 6000);
+        timer.unref?.();
+        child.once('error', () => finish({ shown: false, reason: 'spawn_error', platform: 'darwin' }));
+        child.once('close', (code) => {
+          finish(code === 0 ? { shown: true, reason: 'shown', platform: 'darwin' } : { shown: false, reason: `exit_${code}`, platform: 'darwin' });
+        });
+      } catch {
+        finish({ shown: false, reason: 'spawn_exception', platform: 'darwin' });
+      }
+    });
+  }
+
+  if (platform === 'linux') {
+    const args = buildLinuxNotifySendArgs(options);
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+      let child = null;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(result);
+      };
+      try {
+        child = spawn('notify-send', args, { shell: false, stdio: ['ignore', 'ignore', 'ignore'] });
+        timer = setTimeout(() => {
+          try { child.kill(); } catch {}
+          finish({ shown: false, reason: 'timeout', platform: 'linux' });
+        }, 6000);
+        timer.unref?.();
+        child.once('error', () => finish({ shown: false, reason: 'notify_send_unavailable', platform: 'linux' }));
+        child.once('close', (code) => {
+          finish(code === 0 ? { shown: true, reason: 'shown', platform: 'linux' } : { shown: false, reason: `exit_${code}`, platform: 'linux' });
+        });
+      } catch {
+        finish({ shown: false, reason: 'spawn_exception', platform: 'linux' });
+      }
+    });
+  }
+
+  if (platform !== 'win32') {
+    return Promise.resolve({ shown: false, reason: 'unsupported_platform', platform });
+  }
+
   const psScript = buildWin32ToastScript(options);
   const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+  const psExe = resolveWin32PowerShellExecutable(options.env || process.env);
 
   return new Promise((resolve) => {
     let settled = false;
@@ -153,7 +293,7 @@ export function showWin32Toast(options = {}) {
 
     try {
       child = spawn(
-        'powershell.exe',
+        psExe,
         ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
         { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
       );
@@ -167,19 +307,19 @@ export function showWin32Toast(options = {}) {
         } catch {
           // Ignore kill error
         }
-        finish({ shown: false, reason: 'timeout' });
+        finish({ shown: false, reason: 'timeout', platform: 'win32' });
       }, 6000);
       timer.unref?.();
 
-      child.once('error', () => finish({ shown: false, reason: 'spawn_error' }));
+      child.once('error', () => finish({ shown: false, reason: 'spawn_error', platform: 'win32' }));
       child.once('close', () => {
         const trimmed = out.trim();
-        if (trimmed === 'shown') finish({ shown: true, reason: 'shown' });
-        else if (trimmed === 'disabled') finish({ shown: false, reason: 'disabled_or_focus_assist' });
-        else finish({ shown: false, reason: trimmed || 'failed' });
+        if (trimmed === 'shown') finish({ shown: true, reason: 'shown', platform: 'win32' });
+        else if (trimmed === 'disabled') finish({ shown: false, reason: 'disabled_or_focus_assist', platform: 'win32' });
+        else finish({ shown: false, reason: trimmed || 'failed', platform: 'win32' });
       });
     } catch {
-      finish({ shown: false, reason: 'spawn_exception' });
+      finish({ shown: false, reason: 'spawn_exception', platform: 'win32' });
     }
   });
 }

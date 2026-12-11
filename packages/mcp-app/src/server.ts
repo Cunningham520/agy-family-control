@@ -11,6 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { suppressSqliteExperimentalWarning } from "@agy-family-control/core/quiet-sqlite-warning";
 import {
   archiveOldConversationsSafely,
   assertZeroForbiddenOutboundData,
@@ -121,7 +122,10 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_archive_old_conversations",
   "ui_swarm_tree_rollups",
   "ui_safety_stats",
+  "ui_clear_tamper_state",
 ] as const;
+
+suppressSqliteExperimentalWarning();
 
 const PanelTabSchema = z.enum([
   "quota",
@@ -360,6 +364,18 @@ function clampPayloadToOneMiB(
         },
       };
     }
+  }
+  if (Array.isArray(trimmed.messages) && trimmed.messages.length > 0) {
+    const msgs = [...trimmed.messages];
+    while (
+      msgs.length > 1 &&
+      Buffer.byteLength(JSON.stringify({ ...trimmed, messages: msgs }), "utf8") >
+        MAX_TOOL_RESULT_BYTES - 8192
+    ) {
+      msgs.shift();
+    }
+    trimmed.messages = msgs;
+    trimmed.messagesTruncated = true;
   }
   return trimmed;
 }
@@ -702,7 +718,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制交互面板（v0.5.1，默认中文，支持中文/英文与暗亮主题切换；含双窗口 20 段刻度条、实时家庭成员与权限/防篡改视图、账号实时切换隔离、群聊与民主投票、Prompt Credits 硬锁及零知识隐私审计）。",
+        "打开家庭配额与护栏控制交互面板（v0.7.0，默认中文，支持中文/英文与暗亮主题切换；含双窗口 20 段刻度条、实时家庭成员与权限/防篡改视图、账号实时切换隔离、群聊与民主投票、Prompt Credits 硬锁及零知识隐私审计）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -748,6 +764,7 @@ export async function createFamilyControlMcpServer(
         });
         // `B-28`: Completely strip `accountProfiles`, `localTelemetry`, `auditFileUri` from model-visible `panel`!
         const modelSafeView = buildModelSafePanelView(view);
+        const panelConfig = loadOrCreateLocalConfig(dirs.pluginDataDir);
         return toStructuredToolResult(
           summarizeQuotaText({
             locale: view.locale,
@@ -755,6 +772,9 @@ export async function createFamilyControlMcpServer(
             mode: view.snapshot.mode,
             enrolled: view.hub.enrolled,
             zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
+            reportingPaused: Boolean(
+              view.snapshot.reportingPaused ?? panelConfig.reportingPaused,
+            ),
             buckets: view.snapshot.buckets,
             weeklyPace: view.weeklyPace,
             activePeerLeases: view.activePeerLeases,
@@ -1012,11 +1032,15 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const nowMs = Date.now();
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
         const snapshot = await runtime.getSnapshot();
         const loc = await currentLocale(args?.locale);
         const isZh = loc === "zh-CN";
         const workerCount = args?.workerCount ?? 1;
         const estimatedDurationMin = args?.estimatedDurationMin;
+        const peerVisibilityBlind =
+          !enrolled && snapshot.mode !== "personal_bypass";
 
         const decision = evaluateTurnGuardrail({
           state: snapshot,
@@ -1096,12 +1120,27 @@ export async function createFamilyControlMcpServer(
               ? `，预计耗尽 ${etaMinutes} 分钟`
               : `, ETA ~${etaMinutes}m`
             : "";
+        const offlineWarning = peerVisibilityBlind
+          ? isZh
+            ? "离线盲区警告：当前处于纯本地离线模式（未绑定家庭组），无法探测其他家庭成员的重型 /swarm 或 /goal 租约，并发启动仍可能撞车 429 限流（请在「绑定与安全」页绑定家庭中枢）。"
+            : "OFFLINE PEER-VISIBILITY BLIND: Running in Local-Only mode (unenrolled); family peer heavy /swarm & /goal leases CANNOT be seen and concurrent runs may collide with HTTP 429 (enroll in the 'Sync & Safety' tab)."
+          : null;
+        const peerText = peerVisibilityBlind
+          ? isZh
+            ? "同伴重型租约: 盲区（本地离线未绑定）"
+            : "Peer heavy leases: BLIND (offline/unenrolled)"
+          : isZh
+            ? `同伴重型租约 ${peerActiveLeases}`
+            : `Peer heavy leases: ${peerActiveLeases}`;
         const summary = isZh
-          ? `[${recommendation.toUpperCase()}] ${bucketName} 剩余 ${remLabel}${etaPart} | 同伴重型租约 ${peerActiveLeases} | 付费积分硬锁: ${creditHardLockActive ? "激活" : "未触发"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonZh}` : ""}`
-          : `[${recommendation.toUpperCase()}] ${bucketName} ${remLabel} left${etaPart} | Peer heavy leases: ${peerActiveLeases} | Credit hard-lock: ${creditHardLockActive ? "ACTIVE" : "clear"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonEn}` : ""}`;
+          ? `[${recommendation.toUpperCase()}] ${bucketName} 剩余 ${remLabel}${etaPart} | ${peerText} | 付费积分硬锁: ${creditHardLockActive ? "激活" : "未触发"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonZh}` : ""}${offlineWarning ? `\n⚠️ ${offlineWarning}` : ""}`
+          : `[${recommendation.toUpperCase()}] ${bucketName} ${remLabel} left${etaPart} | ${peerText} | Credit hard-lock: ${creditHardLockActive ? "ACTIVE" : "clear"}${geminiFallbackHint?.recommended ? ` | ${geminiFallbackHint.reasonEn}` : ""}${offlineWarning ? `\n⚠️ ${offlineWarning}` : ""}`;
 
         return toStructuredToolResult(summary, {
           recommendation,
+          enrolled,
+          peerVisibilityBlind,
+          offlineWarning,
           bindingBucketId,
           remainingPct,
           etaMinutes,
@@ -1234,25 +1273,61 @@ export async function createFamilyControlMcpServer(
         const isZh = loc === "zh-CN";
         const bucketId = args.bucketId ?? "3p-5h";
         const workloadKind = args.workloadKind ?? "heavy_swarm";
+        const config = loadOrCreateLocalConfig(dirs.pluginDataDir);
+        const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
 
         if (args.action === "status") {
           const snap = await runtime.getSnapshot();
-          const qRes = await runtime.getSlotQueue().catch(() => ({
-            slotQueue: snap.slotQueue ?? [],
-            serverTimeMs: Date.now(),
-          }));
+          const qRes = enrolled
+            ? await runtime.getSlotQueue().catch(() => ({
+                slotQueue: snap.slotQueue ?? [],
+                serverTimeMs: Date.now(),
+              }))
+            : { slotQueue: [], serverTimeMs: Date.now() };
           const nowMs = Date.now();
           const activeLeases = snap.peerActiveLeases.filter(
             (l) => l.expiresAtMs > nowMs,
           );
-          const text = isZh
-            ? `活跃并发租约: ${activeLeases.length} | 排麦队列: ${qRes.slotQueue.length}`
-            : `Active leases: ${activeLeases.length} | Slot queue entries: ${qRes.slotQueue.length}`;
+          const peerVisibilityBlind = !enrolled && snap.mode !== "personal_bypass";
+          const text = peerVisibilityBlind
+            ? isZh
+              ? `当前为纯本地离线模式（未绑定家庭组）：无法感知同伴活跃租约与排麦队列（本机缓存租约: ${activeLeases.length}）。请在「绑定与安全」页绑定家庭中枢。`
+              : `Local-Only offline mode (unenrolled): family peer leases and slot queue are unavailable (cached local entries: ${activeLeases.length}). Enroll in 'Sync & Safety' to coordinate leases.`
+            : isZh
+              ? `活跃并发租约: ${activeLeases.length} | 排麦队列: ${qRes.slotQueue.length}`
+              : `Active leases: ${activeLeases.length} | Slot queue entries: ${qRes.slotQueue.length}`;
           return toStructuredToolResult(text, {
+            ok: true,
+            enrolled,
+            peerVisibilityBlind,
             action: "status",
             activeLeases,
             slotQueue: qRes.slotQueue,
             serverTimeMs: qRes.serverTimeMs,
+          });
+        }
+
+        // `P1-8`: Never pretend lease/queue actions succeeded when unenrolled or outside `authorized_family`!
+        const currentSnap = await runtime.getSnapshot();
+        if (!enrolled || currentSnap.mode !== "authorized_family") {
+          const reason = !enrolled ? "not_enrolled" : `mode_${currentSnap.mode}`;
+          const offlineText = !enrolled
+            ? isZh
+              ? `无法执行协同租约动作 [${args.action}]：当前处于纯本地离线模式（尚未绑定家庭组）。180 秒防撞车租约与排麦队列需先在 MCP App「绑定与安全」页粘贴 agy-join:// 串完成入组。`
+              : `Cannot execute family lease action [${args.action}]: plugin is in Local-Only offline mode (unenrolled). Open the MCP App 'Sync & Safety' tab and enroll with your agy-join:// package to coordinate 180s family leases.`
+            : isZh
+              ? `无法执行协同租约动作 [${args.action}]：当前账号处于 ${currentSnap.mode} 模式（仅已授权家庭共享账号支持云端协同租约）。`
+              : `Cannot execute family lease action [${args.action}]: active account mode is '${currentSnap.mode}' (cloud leases require an authorized_family seat).`;
+          return toStructuredToolResult(offlineText, {
+            ok: false,
+            offline: !enrolled,
+            enrolled,
+            mode: currentSnap.mode,
+            reason,
+            action: args.action,
+            bucketId,
+            activeLeases: [],
+            slotQueue: [],
           });
         }
 
@@ -1277,6 +1352,7 @@ export async function createFamilyControlMcpServer(
           return toStructuredToolResult(text, {
             action: args.action,
             ok: res.ok,
+            enrolled: true,
             queueId: res.queueId ?? null,
             slotQueue: res.slotQueue,
             serverTimeMs: res.serverTimeMs,
@@ -1297,6 +1373,8 @@ export async function createFamilyControlMcpServer(
           ? `已执行租约动作 [${args.action}]（${bucketLabel}），当前活跃租约 ${snap.peerActiveLeases.length} 个。`
           : `Executed lease action [${args.action}] on ${bucketLabel}; active leases: ${snap.peerActiveLeases.length}.`;
         return toStructuredToolResult(text, {
+          ok: true,
+          enrolled: true,
           action: args.action,
           bucketId,
           activeLeases: snap.peerActiveLeases,
@@ -1934,9 +2012,12 @@ export async function createFamilyControlMcpServer(
           args.keyVersion ?? 1,
           args.limit ?? 50,
         );
+        // App-only local decrypted E2EE messages: bypass `stripForbiddenKeysRecursive`
+        // (which strips top-level `messages` for outbound zero-exfiltration) while
+        // strictly enforcing the 1 MiB MCP Apps CallToolResult cap.
         return {
           content: [{ type: "text", text: "chat_messages_loaded" }],
-          structuredContent: { messages },
+          structuredContent: clampPayloadToOneMiB({ messages }),
         };
       } catch (err) {
         return toErrorToolResult(err, await currentLocale().catch(() => "zh-CN" as const));
@@ -2577,6 +2658,46 @@ export async function createFamilyControlMcpServer(
     },
   );
 
+  // Tool UI-31 (`P0-8`): `ui_clear_tamper_state` -> Non-sticky local tamper recovery when manifest & seals pass
+  registerAppTool(
+    server,
+    "ui_clear_tamper_state",
+    {
+      title: "UI Verify & Clear Recovered Tamper State",
+      description:
+        "Re-verify local build manifest and state seals; if all checks pass, clear stale stateTamperDetected state.",
+      inputSchema: {
+        tab: PanelTabSchema.optional(),
+        locale: UiLocaleParamSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const result = runtime.clearRecoveredTamperState
+          ? await runtime.clearRecoveredTamperState()
+          : { cleared: false, stateTamperDetected: false };
+        const view = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: (args?.tab as PanelTabId | undefined) ?? "privacy",
+          explicitLocale: args?.locale,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+        });
+        return toAppViewToolResult("tamper_state_checked", {
+          ok: !result.stateTamperDetected,
+          cleared: result.cleared,
+          stateTamperDetected: result.stateTamperDetected,
+          state: view,
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
   // Sanity guards:
   // - All model-visible tools fit under the strict 46-char LLM function-calling budget
   // - All tools (including `visibility: ["app"]`) fit strictly under the 64-char platform cap
@@ -2606,6 +2727,60 @@ export async function createFamilyControlMcpServer(
   };
 }
 
+export const SIDECAR_OWNERSHIP_STALE_MS = 30_000;
+
+/**
+ * Checks whether the Monitor Sidecar (`sidecars/monitor/main.mjs`) currently owns background
+ * identity watching & passive-CDP HUD attachment (live PID via `process.kill(pid, 0)` or fresh
+ * heartbeat `< 30s`), avoiding duplicate watchers and HUD lock contention (`03-P1-4`).
+ */
+export function isSidecarHeartbeatFreshForOwnership(
+  pluginDataDir: string,
+  nowMs: number = Date.now(),
+  staleMs: number = SIDECAR_OWNERSHIP_STALE_MS,
+): boolean {
+  try {
+    const hbPath = path.join(pluginDataDir, "sidecar-heartbeat.json");
+    if (!fs.existsSync(hbPath)) {
+      return false;
+    }
+    const st = fs.statSync(hbPath);
+    if (!st.isFile() || st.size > 16 * 1024) {
+      return false;
+    }
+    const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return false;
+    }
+    const rawPid = typeof parsed.pid === "number" ? parsed.pid : null;
+    if (rawPid !== null && Number.isInteger(rawPid) && rawPid > 0) {
+      try {
+        process.kill(rawPid, 0);
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "EPERM") {
+          return true;
+        }
+        // Fall through to timestamp freshness check (e.g. synthetic test fixtures)
+      }
+    }
+    const rawTs =
+      typeof parsed.heartbeatMs === "number"
+        ? parsed.heartbeatMs
+        : typeof parsed.heartbeatAtMs === "number"
+          ? parsed.heartbeatAtMs
+          : typeof parsed.updatedAtMs === "number"
+            ? parsed.updatedAtMs
+            : null;
+    if (rawTs === null || !Number.isFinite(rawTs)) {
+      return false;
+    }
+    return nowMs - rawTs < staleMs && rawTs <= nowMs + 60_000;
+  } catch {
+    return false;
+  }
+}
+
 export async function startStdioMcpServer(
   options?: CreateFamilyControlMcpServerOptions,
 ): Promise<void> {
@@ -2628,129 +2803,195 @@ export async function startStdioMcpServer(
   });
   const { server, runtime, pluginDataDir } = created;
 
-  // Auto-attach optional passive-CDP Composer Input Box HUD in live Antigravity sessions
-  // (never mutates .lnk, never accesses OAuth/cookies; skipped in hermetic temp test dirs)
+  // Coordinate background ownership with Monitor Sidecar (`03-P1-4`):
+  // - Skip starting duplicate identity watcher & passive-CDP HUD bridge when sidecar heartbeat is fresh (<30s).
+  // - Automatically fail over if sidecar heartbeat goes stale (>=30s), and yield back if sidecar recovers!
   const tmpNorm = path.resolve(os.tmpdir()).toLowerCase();
   const dataNorm = path.resolve(pluginDataDir).toLowerCase();
   const isTempTest = dataNorm.startsWith(tmpNorm);
-  if (!isTempTest && process.env.AGY_FC_DISABLE_COMPOSER_HUD !== "1") {
-    const pluginRoot = path.resolve(
-      options?.pluginRootDir ||
-        process.env.AGY_FC_PLUGIN_ROOT ||
-        path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".."),
-    );
-    const bridgePath = path.join(pluginRoot, "sidecars", "monitor", "composer-hud-bridge.mjs");
-    const sidecarMainPath = path.join(pluginRoot, "sidecars", "monitor", "main.mjs");
-    if (fs.existsSync(bridgePath) && fs.existsSync(sidecarMainPath)) {
-      try {
-        const [bridgeMod, sidecarMod] = await Promise.all([
-          import(pathToFileURL(bridgePath).href) as Promise<{
-            startComposerHudBridge?: (opts: Record<string, unknown>) => {
-              pushNow?: () => void;
-              stop?: () => void;
-              isAttached?: () => boolean;
-              getAttachedTargetCount?: () => number;
-              getAttachedCount?: () => number;
-            };
-          }>,
-          import(pathToFileURL(sidecarMainPath).href) as Promise<{
-            readQuotaStateSummary?: (opts: { statePath: string }) => Record<string, unknown>;
-          }>,
-        ]);
-        if (typeof bridgeMod.startComposerHudBridge === "function") {
-          const statePath = path.join(pluginDataDir, "quota-state.json");
-          const readJsonSafe = (p: string): unknown => {
-            if (!fs.existsSync(p)) return null;
-            try {
-              return JSON.parse(fs.readFileSync(p, "utf8"));
-            } catch {
-              return null;
-            }
+  let backupWatcherActive = false;
+  let hudStartInFlight = false;
+  let sidecarHbWatcher: fs.FSWatcher | null = null;
+  let sidecarHbDebounce: ReturnType<typeof setTimeout> | null = null;
+
+  const startBackupHudBridge = async (): Promise<void> => {
+    if (
+      hudBridge ||
+      hudStartInFlight ||
+      isTempTest ||
+      process.env.AGY_FC_DISABLE_COMPOSER_HUD === "1"
+    ) {
+      return;
+    }
+    hudStartInFlight = true;
+    try {
+      const pluginRoot = path.resolve(
+        options?.pluginRootDir ||
+          process.env.AGY_FC_PLUGIN_ROOT ||
+          path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".."),
+      );
+      const bridgePath = path.join(pluginRoot, "sidecars", "monitor", "composer-hud-bridge.mjs");
+      const sidecarMainPath = path.join(pluginRoot, "sidecars", "monitor", "main.mjs");
+      if (!fs.existsSync(bridgePath) || !fs.existsSync(sidecarMainPath)) {
+        return;
+      }
+      const [bridgeMod, sidecarMod] = await Promise.all([
+        import(pathToFileURL(bridgePath).href) as Promise<{
+          startComposerHudBridge?: (opts: Record<string, unknown>) => {
+            pushNow?: () => void;
+            stop?: () => void;
+            isAttached?: () => boolean;
+            getAttachedTargetCount?: () => number;
+            getAttachedCount?: () => number;
           };
-          hudBridge = bridgeMod.startComposerHudBridge({
-            pluginDataDir,
-            pluginRootDir: pluginRoot,
-            getHudPayload: () => {
-              const summary = sidecarMod.readQuotaStateSummary?.({ statePath }) ?? null;
-              const rawState = (readJsonSafe(statePath) as Record<string, unknown> | null) ?? {};
-              const localTelemetry = readJsonSafe(
-                path.join(pluginDataDir, "local-session-telemetry.json"),
-              );
-              const grantsView = readJsonSafe(
-                path.join(pluginDataDir, "local-grants-view.json"),
-              ) as { grants?: unknown[] } | null;
-              const pendingGrants = Array.isArray(grantsView?.grants)
-                ? grantsView.grants
-                : Array.isArray(rawState.pendingGrants)
-                  ? rawState.pendingGrants
-                  : [];
-              const reconciliation = Array.isArray(rawState.reconciliation)
-                ? rawState.reconciliation
+        }>,
+        import(pathToFileURL(sidecarMainPath).href) as Promise<{
+          readQuotaStateSummary?: (opts: { statePath: string }) => Record<string, unknown>;
+        }>,
+      ]);
+      if (typeof bridgeMod.startComposerHudBridge === "function") {
+        const statePath = path.join(pluginDataDir, "quota-state.json");
+        const readJsonSafe = (p: string): unknown => {
+          if (!fs.existsSync(p)) return null;
+          try {
+            return JSON.parse(fs.readFileSync(p, "utf8"));
+          } catch {
+            return null;
+          }
+        };
+        hudBridge = bridgeMod.startComposerHudBridge({
+          pluginDataDir,
+          pluginRootDir: pluginRoot,
+          getHudPayload: () => {
+            const summary = sidecarMod.readQuotaStateSummary?.({ statePath }) ?? null;
+            const rawState = (readJsonSafe(statePath) as Record<string, unknown> | null) ?? {};
+            const localTelemetry = readJsonSafe(
+              path.join(pluginDataDir, "local-session-telemetry.json"),
+            );
+            const grantsView = readJsonSafe(
+              path.join(pluginDataDir, "local-grants-view.json"),
+            ) as { grants?: unknown[] } | null;
+            const pendingGrants = Array.isArray(grantsView?.grants)
+              ? grantsView.grants
+              : Array.isArray(rawState.pendingGrants)
+                ? rawState.pendingGrants
                 : [];
-              const baseSettings =
-                (summary?.settings as Record<string, unknown> | undefined) ?? {};
-              const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
-              return {
-                locale: (summary?.locale as string | undefined) ?? "zh-CN",
-                settings: {
-                  composerHudEnabled: true,
-                  composerLocalStatsEnabled: true,
-                  votePopupEnabled: true,
-                  composerCoexistCompact: true,
-                  sidebarAccountSwitcherEnabled: true,
-                  ...baseSettings,
-                },
-                summary,
-                localTelemetry,
-                accountProfiles,
-                pendingGrants,
-                reconciliation,
-              };
-            },
-            onSettingsPatch: (patch: Record<string, unknown>) => {
-              void runtime
-                .updateLocalPolicy({
-                  ...(typeof patch.composerHudEnabled === "boolean"
-                    ? { composerHudEnabled: patch.composerHudEnabled }
-                    : {}),
-                  ...(typeof patch.composerCoexistCompact === "boolean"
-                    ? { composerCoexistCompact: patch.composerCoexistCompact }
-                    : {}),
-                  ...(typeof patch.composerLocalStatsEnabled === "boolean"
-                    ? { composerLocalStatsEnabled: patch.composerLocalStatsEnabled }
-                    : {}),
-                  ...(typeof patch.sidebarAccountSwitcherEnabled === "boolean"
-                    ? {
-                        sidebarAccountSwitcherEnabled:
-                          patch.sidebarAccountSwitcherEnabled,
-                      }
-                    : {}),
-                  ...(typeof patch.votePopupEnabled === "boolean"
-                    ? { votePopupEnabled: patch.votePopupEnabled }
-                    : {}),
-                  ...(typeof patch.privacyBlurEnabled === "boolean"
-                    ? { privacyBlurEnabled: patch.privacyBlurEnabled }
-                    : {}),
-                })
-                .then(() => {
-                  hudBridge?.pushNow?.();
-                })
-                .catch(() => {});
-            },
-          });
+            const reconciliation = Array.isArray(rawState.reconciliation)
+              ? rawState.reconciliation
+              : [];
+            const baseSettings =
+              (summary?.settings as Record<string, unknown> | undefined) ?? {};
+            const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
+            return {
+              locale: (summary?.locale as string | undefined) ?? "zh-CN",
+              settings: {
+                composerHudEnabled: true,
+                composerLocalStatsEnabled: true,
+                votePopupEnabled: true,
+                composerCoexistCompact: true,
+                sidebarAccountSwitcherEnabled: true,
+                ...baseSettings,
+              },
+              summary,
+              localTelemetry,
+              accountProfiles,
+              pendingGrants,
+              reconciliation,
+            };
+          },
+          onSettingsPatch: (patch: Record<string, unknown>) => {
+            void runtime
+              .updateLocalPolicy({
+                ...(typeof patch.composerHudEnabled === "boolean"
+                  ? { composerHudEnabled: patch.composerHudEnabled }
+                  : {}),
+                ...(typeof patch.composerCoexistCompact === "boolean"
+                  ? { composerCoexistCompact: patch.composerCoexistCompact }
+                  : {}),
+                ...(typeof patch.composerLocalStatsEnabled === "boolean"
+                  ? { composerLocalStatsEnabled: patch.composerLocalStatsEnabled }
+                  : {}),
+                ...(typeof patch.sidebarAccountSwitcherEnabled === "boolean"
+                  ? {
+                      sidebarAccountSwitcherEnabled:
+                        patch.sidebarAccountSwitcherEnabled,
+                    }
+                  : {}),
+                ...(typeof patch.votePopupEnabled === "boolean"
+                  ? { votePopupEnabled: patch.votePopupEnabled }
+                  : {}),
+                ...(typeof patch.privacyBlurEnabled === "boolean"
+                  ? { privacyBlurEnabled: patch.privacyBlurEnabled }
+                  : {}),
+              })
+              .then(() => {
+                hudBridge?.pushNow?.();
+              })
+              .catch(() => {});
+          },
+        });
+      }
+    } catch {
+      // Degrade silently if optional passive-CDP HUD bridge is unavailable
+    } finally {
+      hudStartInFlight = false;
+    }
+  };
+
+  const reconcileSidecarOwnership = async (): Promise<void> => {
+    if (isTempTest) return;
+    const sidecarOwns = isSidecarHeartbeatFreshForOwnership(pluginDataDir);
+    if (sidecarOwns) {
+      if (backupWatcherActive) {
+        try {
+          runtime.stopIdentityWatcher?.();
+        } catch {
+          // Non-fatal
         }
+        backupWatcherActive = false;
+      }
+      if (hudBridge) {
+        try {
+          hudBridge.stop?.();
+        } catch {
+          // Non-fatal
+        }
+        hudBridge = null;
+      }
+      return;
+    }
+
+    // Sidecar heartbeat missing or stale (>=30s) -> MCP server takes over cleanly!
+    if (!backupWatcherActive) {
+      try {
+        runtime.startIdentityWatcher?.();
+        backupWatcherActive = true;
       } catch {
-        // Degrade silently if optional passive-CDP HUD bridge is unavailable
+        // Non-fatal in constrained host environments
       }
     }
-  }
+    await startBackupHudBridge();
+  };
 
-  // Start real-time account switch identity watcher (v0.5.0: fs.watch on app_storage.json + LS fallback)
   if (!isTempTest) {
+    await reconcileSidecarOwnership();
+    // Event-driven failover via `fs.watch` on `sidecar-heartbeat.json` (ZERO background polling timers!)
     try {
-      runtime.startIdentityWatcher?.();
+      if (fs.existsSync(pluginDataDir)) {
+        sidecarHbWatcher = fs.watch(pluginDataDir, { persistent: false }, (_ev, filename) => {
+          const lower = filename ? String(filename).toLowerCase() : "";
+          if (lower && lower !== "sidecar-heartbeat.json") return;
+          if (sidecarHbDebounce) clearTimeout(sidecarHbDebounce);
+          sidecarHbDebounce = setTimeout(() => {
+            sidecarHbDebounce = null;
+            void reconcileSidecarOwnership();
+          }, 300);
+          sidecarHbDebounce.unref?.();
+        });
+        sidecarHbWatcher.on("error", () => {});
+      }
     } catch {
-      // Non-fatal in constrained host environments
+      sidecarHbWatcher = null;
     }
   }
 
@@ -2758,12 +2999,26 @@ export async function startStdioMcpServer(
   const cleanupAll = (): void => {
     if (shutdownDone) return;
     shutdownDone = true;
+    if (sidecarHbDebounce !== null) {
+      clearTimeout(sidecarHbDebounce);
+      sidecarHbDebounce = null;
+    }
+    if (sidecarHbWatcher !== null) {
+      try {
+        sidecarHbWatcher.close();
+      } catch {
+        // Ignore shutdown error
+      }
+      sidecarHbWatcher = null;
+    }
     try {
       runtime.stopIdentityWatcher?.();
     } catch {
       // Ignore shutdown error
     }
+    backupWatcherActive = false;
     hudBridge?.stop?.();
+    hudBridge = null;
     runtime.close?.();
   };
 

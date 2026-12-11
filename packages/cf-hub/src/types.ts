@@ -11,6 +11,9 @@ export interface Env {
   SERVER_ACCESS_PEPPER: string;
   DASHBOARD_ADMIN_TOKEN?: string;
   EPHEMERAL_RL_SECRET?: string;
+  WEBHOOK_ENCRYPTION_KEY?: string;
+  ALLOW_INSECURE_HTTP_FOR_TESTS?: string;
+  SINGLE_ORIGIN_MODE?: string;
   AGENT_RATE_LIMITER?: RateLimit;
   ENROLL_RATE_LIMITER?: RateLimit;
   RL_DASHBOARD?: RateLimit;
@@ -20,6 +23,11 @@ export interface Env {
   __TEST_JWKS_FETCHER?: (url: string) => Promise<Response>;
   /** Optional outbound webhook fetch override used exclusively by unit tests. */
   __TEST_WEBHOOK_FETCHER?: (
+    url: string,
+    init?: RequestInit,
+  ) => Promise<Response>;
+  /** Optional live pricing catalog fetch override used exclusively by unit tests. */
+  __TEST_PRICING_FETCHER?: (
     url: string,
     init?: RequestInit,
   ) => Promise<Response>;
@@ -185,7 +193,14 @@ export const AnalysisSeveritySchema = z.enum([
   "critical_violation",
 ]);
 export const VotingQuorumModeSchema = z.enum(["all", "active_24h", "online"]);
-export const WebhookChannelTypeSchema = z.enum(["generic", "telegram"]);
+export const WebhookChannelTypeSchema = z.enum([
+  "generic",
+  "telegram",
+  "feishu",
+  "dingtalk",
+  "wecom",
+  "discord",
+]);
 export const WebhookEventTypeSchema = z.enum([
   "grant_created",
   "grant_decided",
@@ -524,7 +539,8 @@ export type OwnerSealedModelItem = z.infer<typeof OwnerSealedModelItemSchema>;
 export const ClientIntegrityPayloadSchema = z
   .object({
     clientVersion: z.string().min(1).max(32),
-    manifestHash: Hex64Schema,
+    manifestHash: Hex64Schema.nullable().optional(),
+    integrityUnavailable: z.boolean().optional(),
     hooksConfigHash: Hex64Schema.nullable().optional(),
     hookSeq: z.number().int().min(0),
     hookLastAtMs: z.number().int().min(0).nullable().optional(),
@@ -534,6 +550,15 @@ export const ClientIntegrityPayloadSchema = z
   .strict();
 
 export type ClientIntegrityPayload = z.infer<typeof ClientIntegrityPayloadSchema>;
+
+export const SessionWatermarkItemSchema = z
+  .object({
+    sessionDigest: Hex64Schema,
+    totalTokens: z.number().int().min(0),
+  })
+  .strict();
+
+export type SessionWatermarkItem = z.infer<typeof SessionWatermarkItemSchema>;
 
 export const AgentViolationReportRequestSchema = z
   .object({
@@ -622,6 +647,7 @@ export const SyncPulseRequestSchema = z
     knownPriceCatalogVersion: z.number().int().min(0).optional(),
     reportingPaused: z.boolean().optional(),
     clientIntegrity: ClientIntegrityPayloadSchema.nullable().optional(),
+    sessionWatermarks: z.array(SessionWatermarkItemSchema).max(64).optional(),
   })
   .strict();
 
@@ -767,6 +793,7 @@ export type SyncPulseResponse =
       rosterRevision?: number;
       unmonitoredAnalysis?: UnmonitoredUsageAnalysis;
       recentViolations?: PolicyViolationAlert[];
+      lockedBuckets?: string[];
     };
 
 // ============================================================================
@@ -941,6 +968,40 @@ export const DashboardKeysRotateSchema = z
   })
   .strict();
 
+export const DashboardKeysRotateEpochSchema = z
+  .object({
+    wrappedEpochKeyBlob: E2eeCiphertextSchema.optional(),
+    wrappedDataKeyBlob: E2eeCiphertextSchema.optional(),
+    wrappedPrevEpochKeyBlob: E2eeCiphertextSchema.nullable().optional(),
+    wrappedPrevEpochBlob: E2eeCiphertextSchema.nullable().optional(),
+    previousKeyVersion: z.number().int().positive(),
+    memberAuthProofHex: Hex64Schema,
+    ownerAuthProofHex: Hex64Schema,
+    adminPublicKeySpkiB64: z.string().min(32).max(512),
+    wrappedAdminPrivateKeyBlob: E2eeCiphertextSchema,
+    wrappedFamilyKeyForOwnerBlob: E2eeCiphertextSchema,
+    ownerEcdhPublicJwk: z.string().min(20).max(2048).optional(),
+    reason: z.string().min(1).max(64).optional(),
+  })
+  .strict()
+  .refine(
+    (d) => Boolean(d.wrappedEpochKeyBlob || d.wrappedDataKeyBlob),
+    "wrappedEpochKeyBlob or wrappedDataKeyBlob is required",
+  );
+
+export const DashboardMinClientVersionSchema = z
+  .object({
+    minClientVersion: z.string().max(32).nullable(),
+  })
+  .strict();
+
+export const DashboardPricingSyncSchema = z
+  .object({
+    force: z.boolean().optional(),
+    source: z.enum(["auto", "models.dev", "litellm"]).optional(),
+  })
+  .strict();
+
 export const DashboardSessionsRevokeSchema = z
   .object({
     accountBlindId: Hex64Schema.optional(),
@@ -994,12 +1055,26 @@ export const DashboardChatRoomMembersUpdateSchema = z
   .object({
     expectedKeyVersion: z.number().int().positive().optional(),
     roomId: UuidLikeSchema,
-    op: z.enum(["add", "remove"]),
-    accountBlindId: Hex64Schema,
+    op: z.enum(["add", "remove", "rekey"]),
+    accountBlindId: Hex64Schema.optional(),
     roomKeyWraps: z
       .array(ChatRoomKeyWrapItemSchema)
       .max(MAX_CHAT_ROOM_MEMBERS)
       .optional(),
+  })
+  .strict()
+  .refine(
+    (d) => d.op === "rekey" || Boolean(d.accountBlindId),
+    "accountBlindId is required for add/remove",
+  );
+
+export const DashboardChatRoomRekeySchema = z
+  .object({
+    expectedKeyVersion: z.number().int().positive(),
+    roomKeyWraps: z
+      .array(ChatRoomKeyWrapItemSchema)
+      .min(1)
+      .max(MAX_CHAT_ROOM_MEMBERS),
   })
   .strict();
 
@@ -1209,140 +1284,6 @@ export function timingSafeEqualStrings(a: string, b: string): boolean {
   return timingSafeEqualBytes(aBytes, bBytes);
 }
 
-// ============================================================================
-// Zero-PII Notification Webhooks: Strict SSRF Guard & Formatters (generic + telegram)
-// ============================================================================
-
-function isPrivateOrReservedIpv4Octets(
-  a: number,
-  b: number,
-  c: number,
-  d: number,
-): boolean {
-  if (
-    [a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)
-  ) {
-    return true;
-  }
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 127) return true; // 127.0.0.0/8 loopback
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / TEST-NET-1
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
-  if (a >= 224) return true; // multicast & reserved (224.0.0.0+)
-  return false;
-}
-
-function isBlockedIpv6Literal(bare: string): boolean {
-  const lower = bare.toLowerCase();
-  if (lower === "::" || lower === "::1" || /^0*:0*:0*:0*:0*:0*:0*:0*1?$/.test(lower)) {
-    return true;
-  }
-  // Unique local fc00::/7 (fc.. or fd..), link-local fe80::/10 (fe8.. - feb..), multicast ff00::/8
-  if (/^(?:fc|fd|fe[89ab]|ff)[0-9a-f]{0,2}:/i.test(lower)) {
-    return true;
-  }
-  // IPv4-mapped ::ffff:a.b.c.d or ::ffff:xxxx:yyyy
-  const mappedDotted = lower.match(/^::ffff:(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (mappedDotted) {
-    return isPrivateOrReservedIpv4Octets(
-      Number(mappedDotted[1]),
-      Number(mappedDotted[2]),
-      Number(mappedDotted[3]),
-      Number(mappedDotted[4]),
-    );
-  }
-  const mappedHex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (mappedHex) {
-    const hi = Number.parseInt(mappedHex[1]!, 16);
-    const lo = Number.parseInt(mappedHex[2]!, 16);
-    return isPrivateOrReservedIpv4Octets(
-      (hi >> 8) & 0xff,
-      hi & 0xff,
-      (lo >> 8) & 0xff,
-      lo & 0xff,
-    );
-  }
-  // Reject loopback/unspecified embedded forms like 0:0:0:0:0:ffff:...
-  if (lower.includes(":ffff:") || lower.startsWith("0:")) {
-    return true;
-  }
-  return false;
-}
-
-export function validateWebhookTargetUrl(
-  rawUrl: string,
-): { ok: true; normalizedUrl: string } | { ok: false; error: string } {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    return { ok: false, error: "invalid_webhook_url" };
-  }
-
-  if (parsed.protocol !== "https:") {
-    return { ok: false, error: "webhook_https_required" };
-  }
-  if (parsed.username || parsed.password) {
-    return { ok: false, error: "webhook_credentials_in_url_forbidden" };
-  }
-
-  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
-  if (!host) {
-    return { ok: false, error: "invalid_webhook_host" };
-  }
-
-  // IPv6 literal wrapped in [...] by URL parser
-  if (host.startsWith("[") || host.includes(":")) {
-    const bare = host.replace(/^\[|\]$/g, "");
-    if (isBlockedIpv6Literal(bare)) {
-      return { ok: false, error: "webhook_ssrf_blocked" };
-    }
-    return { ok: true, normalizedUrl: parsed.toString() };
-  }
-
-  // Reject localhost and internal/local suffixes
-  if (
-    host === "localhost" ||
-    host === "metadata" ||
-    host === "metadata.google.internal" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host.endsWith(".home.arpa") ||
-    host.endsWith(".lan")
-  ) {
-    return { ok: false, error: "webhook_ssrf_blocked" };
-  }
-
-  // Reject single-label hostnames (no dot) or obfuscated integer/hex IP literals
-  if (!host.includes(".")) {
-    return { ok: false, error: "webhook_ssrf_blocked" };
-  }
-
-  // Check dotted numeric / hex / octal IPv4 forms
-  if (/^(?:\d+|0x[0-9a-f]+)(?:\.(?:\d+|0x[0-9a-f]+))*$/i.test(host)) {
-    const parts = host.split(".");
-    if (parts.length !== 4) {
-      return { ok: false, error: "webhook_ssrf_blocked" };
-    }
-    // Reject hex or leading-zero octal octets
-    if (parts.some((p) => /^0x/i.test(p) || (p.length > 1 && p.startsWith("0")))) {
-      return { ok: false, error: "webhook_ssrf_blocked" };
-    }
-    const nums = parts.map((p) => Number(p));
-    if (isPrivateOrReservedIpv4Octets(nums[0]!, nums[1]!, nums[2]!, nums[3]!)) {
-      return { ok: false, error: "webhook_ssrf_blocked" };
-    }
-  }
-
-  return { ok: true, normalizedUrl: parsed.toString() };
-}
-
 export interface ZeroPiiWebhookEvent {
   eventType: WebhookEventType | "test_ping";
   severity: "info" | "warning" | "critical";
@@ -1364,235 +1305,12 @@ export interface ZeroPiiWebhookEvent {
   occurredAtMs: number;
 }
 
-function escapeTelegramMarkdownV2(input: string): string {
-  return input.replace(/([_*\[\]()~`>#+\-=|{}.!\\])/g, "\\$1");
-}
-
-function summarizeZeroPiiEventLines(
-  event: ZeroPiiWebhookEvent,
-  dashboardUrl: string,
-): { title: string; lines: string[] } {
-  const bucketText = event.bucketId ? `Pool: ${event.bucketId}` : "";
-  const resetIso =
-    event.resetAtMs && event.resetAtMs > 0
-      ? new Date(event.resetAtMs).toISOString().replace(/\.\d{3}Z$/, "Z")
-      : null;
-
-  switch (event.eventType) {
-    case "grant_created":
-      return {
-        title: "Quota Override Vote Requested",
-        lines: [
-          bucketText,
-          typeof event.extraPct === "number"
-            ? `Requested Extra: +${event.extraPct}%`
-            : "",
-          typeof event.requiredApprovals === "number"
-            ? `Approvals Needed: ${event.approveCount ?? 1}/${event.requiredApprovals}`
-            : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "grant_decided":
-      return {
-        title: `Quota Override ${(event.grantStatus ?? "decided").toUpperCase()}`,
-        lines: [
-          bucketText,
-          typeof event.extraPct === "number" ? `Extra: +${event.extraPct}%` : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "pool_threshold":
-      return {
-        title: "Shared Quota Threshold Alert",
-        lines: [
-          bucketText,
-          typeof event.remainingPct === "number"
-            ? `Official Remaining: ${event.remainingPct}%`
-            : "",
-          resetIso ? `Next Reset (UTC): ${resetIso}` : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "reconciliation_alert":
-      return {
-        title: "Pool Reconciliation Drift Alert",
-        lines: [
-          bucketText,
-          typeof event.unattributedGapPct === "number"
-            ? `Unattributed Gap: ${event.unattributedGapPct}%`
-            : "",
-          typeof event.ghostDropPct === "number" && event.ghostDropPct > 0
-            ? `Shadow Drop: ${event.ghostDropPct}%`
-            : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "quota_reset":
-      return {
-        title: "Quota Pool Refreshed",
-        lines: [
-          bucketText,
-          typeof event.remainingPct === "number"
-            ? `Remaining Now: ${event.remainingPct}%`
-            : "",
-          resetIso ? `Window Until (UTC): ${resetIso}` : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "prompt_credits_drop":
-      return {
-        title: "AI Credits Unexpected Decrease",
-        lines: [
-          "Paid AI Prompt Credits decreased unexpectedly; hard-lock check recommended.",
-          `Console: ${dashboardUrl}`,
-        ],
-      };
-    case "slot_queue_ready":
-      return {
-        title: "Shared Slot Queue Ready",
-        lines: [
-          bucketText,
-          typeof event.queueDepth === "number"
-            ? `Active Queue Depth: ${event.queueDepth}`
-            : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "renewal_reminder":
-      return {
-        title: "Family Plan Renewal Reminder",
-        lines: [
-          typeof event.daysRemaining === "number"
-            ? `Upcoming Cycle In: ${event.daysRemaining} day(s)`
-            : "Upcoming family subscription renewal window.",
-          `Console: ${dashboardUrl}`,
-        ],
-      };
-    case "policy_violation":
-      return {
-        title: "Fair Policy Violation Alert",
-        lines: [
-          event.actorRole ? `Actor Role: ${event.actorRole}` : "",
-          event.violationKind ? `Violation: ${event.violationKind}` : "",
-          bucketText,
-          event.detailCode ? `Code: ${event.detailCode}` : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "integrity_alert":
-      return {
-        title: "Plugin Integrity / Anti-Tamper Alert",
-        lines: [
-          event.actorRole ? `Actor Role: ${event.actorRole}` : "",
-          event.violationKind ? `Signal: ${event.violationKind}` : "",
-          event.detailCode ? `Code: ${event.detailCode}` : "",
-          `Console: ${dashboardUrl}`,
-        ].filter(Boolean),
-      };
-    case "test_ping":
-    default:
-      return {
-        title: "AGY Family Control Webhook Test",
-        lines: [
-          "Zero-PII notification channel verified.",
-          `Console: ${dashboardUrl}`,
-        ],
-      };
-  }
-}
-
-export async function formatZeroPiiWebhookPayload(
-  channelType: WebhookChannelType,
-  event: ZeroPiiWebhookEvent,
-  opts: { secretToken?: string | null; dashboardHost: string },
-): Promise<{
-  contentType: string;
-  body: string;
-  headers: Record<string, string>;
-}> {
-  const dashboardUrl = `https://${opts.dashboardHost.trim().toLowerCase()}/`;
-  const occurredAtIso = new Date(event.occurredAtMs).toISOString();
-  const familyIdShort = event.familyId.slice(0, 8);
-  const { title, lines } = summarizeZeroPiiEventLines(event, dashboardUrl);
-
-  if (channelType === "telegram") {
-    const mdLines = [
-      `*${escapeTelegramMarkdownV2(title)}*`,
-      ...lines.map((l) => escapeTelegramMarkdownV2(l)),
-      escapeTelegramMarkdownV2(`Time: ${occurredAtIso}`),
-    ];
-    const tgPayload: Record<string, unknown> = {
-      text: mdLines.join("\n"),
-      parse_mode: "MarkdownV2",
-      disable_web_page_preview: true,
-    };
-    const secretTrim = opts.secretToken?.trim() ?? "";
-    if (/^-?\d{5,20}$/.test(secretTrim)) {
-      tgPayload.chat_id = secretTrim;
-    }
-    return {
-      contentType: "application/json; charset=utf-8",
-      body: JSON.stringify(tgPayload),
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-      },
-    };
-  }
-
-  // Generic zero-PII JSON webhook
-  const genericPayload: Record<string, unknown> = {
-    schema: "agy-fc-webhook-v1",
-    eventType: event.eventType,
-    severity: event.severity,
-    familyIdShort,
-    title,
-    ...(event.bucketId ? { bucketId: event.bucketId } : {}),
-    ...(typeof event.remainingPct === "number"
-      ? { remainingPct: event.remainingPct }
-      : {}),
-    ...(event.resetAtMs && event.resetAtMs > 0
-      ? { resetAtIso: new Date(event.resetAtMs).toISOString() }
-      : {}),
-    ...(event.grantStatus ? { grantStatus: event.grantStatus } : {}),
-    ...(typeof event.extraPct === "number" ? { extraPct: event.extraPct } : {}),
-    ...(typeof event.approveCount === "number"
-      ? { approveCount: event.approveCount }
-      : {}),
-    ...(typeof event.requiredApprovals === "number"
-      ? { requiredApprovals: event.requiredApprovals }
-      : {}),
-    ...(typeof event.unattributedGapPct === "number"
-      ? { unattributedGapPct: event.unattributedGapPct }
-      : {}),
-    ...(typeof event.ghostDropPct === "number"
-      ? { ghostDropPct: event.ghostDropPct }
-      : {}),
-    ...(typeof event.daysRemaining === "number"
-      ? { daysRemaining: event.daysRemaining }
-      : {}),
-    ...(typeof event.queueDepth === "number"
-      ? { queueDepth: event.queueDepth }
-      : {}),
-    ...(event.violationKind ? { violationKind: event.violationKind } : {}),
-    ...(event.actorRole ? { actorRole: event.actorRole } : {}),
-    ...(event.detailCode ? { detailCode: event.detailCode } : {}),
-    dashboardUrl,
-    occurredAtIso,
-  };
-
-  const body = JSON.stringify(genericPayload);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json; charset=utf-8",
-    "X-Agy-Event": event.eventType,
-  };
-  if (opts.secretToken && opts.secretToken.trim().length > 0) {
-    const sigHex = await hmacSha256Hex(opts.secretToken.trim(), body);
-    headers["X-Agy-Webhook-Signature"] = `sha256=${sigHex}`;
-  }
-  return {
-    contentType: "application/json; charset=utf-8",
-    body,
-    headers,
-  };
-}
+export {
+  MAX_WEBHOOK_RESPONSE_BYTES,
+  WEBHOOK_FETCH_TIMEOUT_MS,
+  formatZeroPiiWebhookPayload,
+  maskWebhookTargetUrl,
+  readBoundedResponseText,
+  validateWebhookTargetUrl,
+  verifyWebhookResponseSuccess,
+} from "./webhooks.ts";

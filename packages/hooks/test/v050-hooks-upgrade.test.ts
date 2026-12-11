@@ -144,14 +144,14 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
     eventName: "PostInvocation",
     input: { conversationId: "conv-1", invocationNum: 0, modelName: "claude-opus-5-5" },
     pluginDataDir: dataDir,
-    nowMs: NOW_MS + 100,
+    nowMs: NOW_MS + 6_000,
     onSpawnDetached: (req) => spawnedClean.push(req),
   });
   assert.equal(readLocalTamperStateSync(dataDir).stateTamperCount, 0);
   const hb = JSON.parse(
     fs.readFileSync(path.join(dataDir, HOOK_HEARTBEAT_FILENAME), "utf8"),
   ) as { version: string; hookSeq: number; sealMac?: string };
-  assert.equal(hb.version, "0.5.1");
+  assert.equal(hb.version, "0.7.0");
   assert.equal(hb.hookSeq, 2, "hookSeq must increment monotonically across hook calls");
   assert.ok(hb.sealMac && /^[0-9a-f]{64}$/.test(hb.sealMac), "hook-heartbeat.json must be HMAC-sealed");
 
@@ -311,7 +311,10 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
   assert.deepEqual(stopA, { decision: "allow" });
   assert.equal(spawnsA.some((s) => s.reason === "stop_idle"), false, "Stop MUST NOT run family sync when switched to personal!");
 
-  // Case B: No active-identity.json yet, but app_storage.json mtime & email changed -> immediately triggers detached identity-probe and does NOT apply stale family state!
+  // Case B: No active-identity.json yet, and app_storage.json mtime & email changed:
+  //   - For `restricted_family` (`P1-L4`): MUST keep blocking synchronously (never bypass via unauthenticated app_storage.json!),
+  //     while STILL spawning detached `identity-probe` so genuine switches get verified via LS `GetUserStatus`!
+  //   - For `authorized_family`: immediately triggers detached `identity-probe` and avoids applying stale family quota.
   fs.unlinkSync(path.join(dataDir, ACTIVE_IDENTITY_FILENAME));
   const storagePath = path.join(appDataDir, "Antigravity", "app_storage.json");
   fs.writeFileSync(
@@ -321,6 +324,34 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
   );
   const newMtime = new Date(NOW_MS - 500);
   fs.utimesSync(storagePath, newMtime, newMtime);
+
+  const spawnsRestricted: DetachedSpawnRequest[] = [];
+  const preRestricted = await executeHookEvent({
+    eventName: "PreInvocation",
+    input: { conversationId: "conv-p2-r", invocationNum: 0, modelName: "claude-opus-5-5" },
+    pluginDataDir: dataDir,
+    nowMs: NOW_MS,
+    env: { ...process.env, APPDATA: appDataDir },
+    onSpawnDetached: (req) => spawnsRestricted.push(req),
+  });
+  assert.equal(
+    preRestricted.terminationBehavior,
+    "terminate",
+    "P1-L4: restricted_family MUST NOT be bypassed by touching app_storage.json alone!",
+  );
+  assert.ok(
+    spawnsRestricted.some((s) => s.mode === "identity-probe"),
+    "Changing app_storage.json MUST still trigger detached identity-probe for restricted_family!",
+  );
+
+  // Authorized family snapshot -> avoids applying stale family state on app_storage change while probing
+  const staleAuthorized = makeSignedSnapshot(sealKey, {
+    mode: "authorized_family",
+    confirmedAccountFingerprint: localEmailFp("old.family@example.com"),
+    quotaUpdatedAtMs: NOW_MS - 10_000,
+    updatedAtMs: NOW_MS - 10_000,
+  });
+  fs.writeFileSync(path.join(dataDir, "quota-state.json"), JSON.stringify(staleAuthorized), "utf8");
 
   const spawnsB: DetachedSpawnRequest[] = [];
   const preB = await executeHookEvent({

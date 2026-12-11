@@ -14,6 +14,24 @@ import {
   upsertPoolCalibration,
   utcDayKeyFromMs,
 } from "./d1-storage.ts";
+import { isMissingSchemaError } from "./db-adapter.ts";
+import {
+  checkAndUpdateSessionWatermarks,
+  computeMemberLockedBuckets,
+  detectLockBypass,
+  detectPayloadAnomaly,
+  getFamilyExpectedHooksHashes,
+  getFamilyMinClientVersion,
+  invalidateOverlappingSoloSamples,
+  isClientVersionBlocked,
+  markDeviceVersionRecovered,
+  recordDeviceVersionBlocked,
+  recordDropSnapshot,
+  recordForensicsEvent,
+  recordSoloWindowSample,
+  upsertBucketHighWaterMonotonic,
+} from "./forensics.ts";
+import { HUB_VERSION, compareSemver } from "./security.ts";
 import {
   type AnalysisSeverity,
   D1_PRUNE_INTERVAL_MS,
@@ -85,8 +103,18 @@ interface CachedFamilyPolicySnapshot {
   poolFullMicroUsd: Map<string, number>; // key: "<bucketId>"
   adminPublicKeySpkiB64: string | null;
   expectedClientHashes: string[];
+  expectedHooksHashes: string[];
+  minClientVersion: string | null;
   installedAccountsFromD1: Set<string>;
   recentViolations: PolicyViolationAlert[];
+}
+
+/** Sentinel error thrown inside `transactionSync` to guarantee full SQLite rollback on lease hijack (`P1-10`). */
+class LeaseHijackRollbackError extends Error {
+  constructor() {
+    super("lease_hijack_rollback");
+    this.name = "LeaseHijackRollbackError";
+  }
 }
 
 const ANALYSIS_SEVERITY_RANK: Record<AnalysisSeverity, number> = {
@@ -448,6 +476,16 @@ export class FamilyHubDO implements DurableObject {
       )
     `);
 
+    // 13. Per-member locked bucket timestamps (for `lock.bypassed` 3-minute grace window)
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS member_locked_buckets (
+        account_blind_id TEXT NOT NULL,
+        bucket_id        TEXT NOT NULL,
+        locked_since_ms  INTEGER NOT NULL,
+        PRIMARY KEY (account_blind_id, bucket_id)
+      )
+    `);
+
     this.schemaReady = true;
   }
 
@@ -565,6 +603,8 @@ export class FamilyHubDO implements DurableObject {
       grantVotesRes,
       catalogRes,
       expectedClientHashes,
+      expectedHooksHashes,
+      minClientVersion,
       installedD1Res,
       recentViolations,
     ] = await Promise.all([
@@ -633,6 +673,8 @@ export class FamilyHubDO implements DurableObject {
         wireCatalog: [] as PriceCatalogWireItem[],
       })),
       getFamilyExpectedClientHashes(this.env.DB, familyId),
+      getFamilyExpectedHooksHashes(this.env.DB, familyId),
+      getFamilyMinClientVersion(this.env.DB, familyId),
       this.env.DB.prepare(
         `SELECT account_blind_id FROM family_member_identities
          WHERE family_id = ? AND plugin_installed = 1`,
@@ -717,6 +759,8 @@ export class FamilyHubDO implements DurableObject {
       poolFullMicroUsd,
       adminPublicKeySpkiB64: v2KeysRow?.admin_public_key_spki_b64 ?? null,
       expectedClientHashes,
+      expectedHooksHashes,
+      minClientVersion,
       installedAccountsFromD1,
       recentViolations,
     };
@@ -809,21 +853,100 @@ export class FamilyHubDO implements DurableObject {
 
   private liveSockets(): WebSocket[] {
     const now = getNowMs(this.env);
-    return this.ctx.getWebSockets().filter(ws => {
+    return this.ctx.getWebSockets().filter((ws) => {
       const tags = this.ctx.getTags(ws);
-      if (!tags.some(tag => tag.startsWith("dashboard:"))) return true;
-      const expires = Number(tags.find(tag => tag.startsWith("expires:"))?.slice(8));
-      if (expires > now) return true;
-      ws.close(1008, "session_expired");
+      const isDashboard = tags.some((tag) => tag.startsWith("dashboard:"));
+      const isAgent = tags.some(
+        (tag) => tag.startsWith("agent:") || tag.startsWith("device:"),
+      );
+      if (!isDashboard && !isAgent) return true;
+      const expiresTag = tags.find((tag) => tag.startsWith("expires:"));
+      if (!expiresTag) {
+        // Dashboard sockets always require valid expires; legacy agent sockets without expires stay open until closed
+        if (!isDashboard) return true;
+        try {
+          ws.close(1008, "session_expired");
+        } catch {
+          // Ignore already closed
+        }
+        return false;
+      }
+      const expires = Number(expiresTag.slice(8));
+      if (Number.isFinite(expires) && expires > now) return true;
+      try {
+        ws.close(1008, "session_expired");
+      } catch {
+        // Ignore already closed
+      }
       return false;
     });
+  }
+
+  /**
+   * Returns account blind IDs with an ACTIVE Agent WebSocket (`P1-6`):
+   * strictly excludes `dashboard:*` web sockets so browser viewers are never falsely
+   * marked as `pluginInstalled = true`.
+   */
+  private getOnlineAgentAccountBlindIds(): Set<string> {
+    const onlineWsSet = new Set<string>();
+    for (const ws of this.liveSockets()) {
+      const tags = this.ctx.getTags(ws);
+      if (tags.some((t) => t.startsWith("dashboard:"))) continue;
+      if (!tags.some((t) => t.startsWith("agent:") || t.startsWith("device:"))) {
+        continue;
+      }
+      for (const tag of tags) {
+        if (tag.startsWith("acct:")) {
+          const acctId = tag.slice(5);
+          if (acctId) onlineWsSet.add(acctId);
+        }
+      }
+    }
+    return onlineWsSet;
   }
 
   private closeDashboardSockets(accountId?: string): void {
     for (const ws of this.ctx.getWebSockets()) {
       const tags = this.ctx.getTags(ws);
-      if (tags.some(tag => tag.startsWith("dashboard:")) && (!accountId || tags.includes("acct:" + accountId))) {
+      if (
+        tags.some((tag) => tag.startsWith("dashboard:")) &&
+        (!accountId || tags.includes("acct:" + accountId))
+      ) {
+        try {
+          ws.close(1008, "authorization_changed");
+        } catch {
+          // Ignore already closed
+        }
+      }
+    }
+  }
+
+  /**
+   * Revokes hibernating Agent WebSockets on member restrict/pause/expire/revoke (`P1-4`).
+   */
+  private closeAgentSockets(opts?: {
+    accountId?: string;
+    deviceId?: string;
+  }): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      const tags = this.ctx.getTags(ws);
+      if (tags.some((tag) => tag.startsWith("dashboard:"))) continue;
+      const isAgent = tags.some(
+        (tag) => tag.startsWith("agent:") || tag.startsWith("device:"),
+      );
+      if (!isAgent) continue;
+      if (opts?.accountId && !tags.includes(`acct:${opts.accountId}`)) continue;
+      if (
+        opts?.deviceId &&
+        !tags.includes(`device:${opts.deviceId}`) &&
+        !tags.includes(`agent:${opts.deviceId}`)
+      ) {
+        continue;
+      }
+      try {
         ws.close(1008, "authorization_changed");
+      } catch {
+        // Ignore already closed
       }
     }
   }
@@ -1028,15 +1151,7 @@ export class FamilyHubDO implements DurableObject {
       }
     }
 
-    const onlineWsSet = new Set<string>();
-    for (const ws of this.ctx.getWebSockets()) {
-      for (const tag of this.ctx.getTags(ws)) {
-        if (tag.startsWith("acct:")) {
-          const acctId = tag.slice(5);
-          if (acctId) onlineWsSet.add(acctId);
-        }
-      }
-    }
+    const onlineWsSet = this.getOnlineAgentAccountBlindIds();
 
     const integrityRows = sql
       .exec<{ account_blind_id: string; integrity_status: IntegrityStatus }>(
@@ -2063,7 +2178,14 @@ export class FamilyHubDO implements DurableObject {
     nowMs: number,
   ): Promise<{
     status: number;
-    body: SyncPulseResponse | { error: string; serverTimeMs: number };
+    body:
+      | SyncPulseResponse
+      | {
+          error: string;
+          serverTimeMs: number;
+          minClientVersion?: string;
+          clientVersion?: string | null;
+        };
   }> {
     this.ensureSchema();
     await this.rememberFamilyId(envelope.familyId);
@@ -2125,6 +2247,42 @@ export class FamilyHubDO implements DurableObject {
       };
     }
 
+    // v0.6.0/v0.7.0 `minClientVersion` HTTP 426 Upgrade Required gate + recovery tracking
+    if (policySnap.minClientVersion) {
+      const incomingVersion = pulse.clientIntegrity?.clientVersion ?? null;
+      const gate = isClientVersionBlocked(
+        incomingVersion,
+        policySnap.minClientVersion,
+      );
+      if (gate.blocked && gate.requiredVersion && activeMember.role !== "admin") {
+        await recordDeviceVersionBlocked(this.env.DB, {
+          familyId: envelope.familyId,
+          deviceId: envelope.deviceId,
+          accountBlindId: pulse.activeAccountBlindId,
+          clientVersion: incomingVersion,
+          requiredVersion: gate.requiredVersion,
+          nowMs,
+        });
+        return {
+          status: 426,
+          body: {
+            error: "client_upgrade_required",
+            minClientVersion: gate.requiredVersion,
+            clientVersion: incomingVersion,
+            serverTimeMs: nowMs,
+          },
+        };
+      }
+      if (!gate.blocked && incomingVersion) {
+        await markDeviceVersionRecovered(this.env.DB, {
+          familyId: envelope.familyId,
+          deviceId: envelope.deviceId,
+          clientVersion: incomingVersion,
+          nowMs,
+        });
+      }
+    }
+
     const sql = this.ctx.storage.sql;
     let leaseChanged = false;
     let leaseHijackDetected = false;
@@ -2135,8 +2293,38 @@ export class FamilyHubDO implements DurableObject {
       string,
       { accountBlindId: string; actorRole: "admin" | "member"; bucketId: string }
     >();
+    const amendedShrinkObservations: Array<{
+      bucketId: string;
+      priorTokens: number;
+      incomingTokens: number;
+    }> = [];
+    const touchedWindowBuckets = new Map<
+      string,
+      { bucketId: string; windowResetAtMs: number; deltaCost: number; deltaTokens: number }
+    >();
 
-    this.ctx.storage.transactionSync(() => {
+    // Snapshot previous active lock timestamps BEFORE updating live ledger so lock.bypassed checks prior locks
+    const prevLockedRows = sql
+      .exec<{ bucket_id: string; locked_since_ms: number }>(
+        `SELECT bucket_id, locked_since_ms FROM member_locked_buckets WHERE account_blind_id = ?`,
+        pulse.activeAccountBlindId,
+      )
+      .toArray();
+    const prevLockSinceByBucket = new Map<string, number>(
+      prevLockedRows.map((r) => [r.bucket_id, r.locked_since_ms]),
+    );
+    const prePulseBudgets = this.computeMyBucketBudgets(
+      pulse.activeAccountBlindId,
+      activeMember.accessPolicy,
+      policySnap,
+    );
+    const prePulseLockedBuckets = computeMemberLockedBuckets(
+      activeMember.accessPolicy,
+      prePulseBudgets,
+    );
+
+    try {
+      this.ctx.storage.transactionSync(() => {
       // 0. Record active plugin heartbeat for this family seat + device (`B-27` + v0.5.0 first-online detect)
       const prevActivity = sql
         .exec<{ last_pulse_at_ms: number }>(
@@ -2278,7 +2466,7 @@ export class FamilyHubDO implements DurableObject {
             existingLease.expires_at_ms > nowMs
           ) {
             leaseHijackDetected = true;
-            return;
+            throw new LeaseHijackRollbackError();
           }
 
           const requestedExpiry =
@@ -2469,10 +2657,30 @@ export class FamilyHubDO implements DurableObject {
           );
 
           ack.inserted += 1;
+          const tbKey = `${ev.bucketId}|${normEventResetMs}`;
+          const prevTb = touchedWindowBuckets.get(tbKey) ?? {
+            bucketId: ev.bucketId,
+            windowResetAtMs: normEventResetMs,
+            deltaCost: 0,
+            deltaTokens: 0,
+          };
+          prevTb.deltaCost += ev.costMicroUsd;
+          prevTb.deltaTokens += ev.totalTokens;
+          touchedWindowBuckets.set(tbKey, prevTb);
         } else if (existingIngested.payload_hash === ev.payloadHash) {
           ack.unchanged += 1;
         } else {
           // Case 3: Step amendment or pricing calibration (`updated`, exact new - old delta!)
+          if (
+            ev.totalTokens < existingIngested.total_tokens ||
+            ev.costMicroUsd < existingIngested.cost_micro_usd
+          ) {
+            amendedShrinkObservations.push({
+              bucketId: ev.bucketId,
+              priorTokens: existingIngested.total_tokens,
+              incomingTokens: ev.totalTokens,
+            });
+          }
           const oldIsProv =
             existingIngested.pricing_status === "provisional_priced" ? 1 : 0;
           const rollupKeyChanged =
@@ -2506,7 +2714,7 @@ export class FamilyHubDO implements DurableObject {
           );
 
           if (rollupKeyChanged) {
-            // Deduct full old amounts from old live window & old rollup key (`B-26`)
+            // Deduct full old amounts from old live window & apply new (`B-26`)
             this.applyLiveWindowDeltaSync(
               existingIngested.account_blind_id,
               existingIngested.bucket_id,
@@ -2523,20 +2731,65 @@ export class FamilyHubDO implements DurableObject {
               nowMs,
               policySnap,
             );
-            sql.exec(
-              `INSERT INTO pending_d1_rollup_adjustments (
-                 adj_id, day_key, account_blind_id, bucket_id,
-                 delta_steps, delta_tokens, delta_cost, delta_prov, created_at_ms
-               ) VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?)`,
-              `${envelope.deviceId}:${ev.eventId}:${nowMs}`,
-              existingIngested.day_key,
-              existingIngested.account_blind_id,
-              existingIngested.bucket_id,
-              -existingIngested.total_tokens,
-              -existingIngested.cost_micro_usd,
-              -oldIsProv,
-              nowMs,
-            );
+
+            // P1-10 Fix: Check whether the event is still unflushed in `pending_d1_flush`
+            // BEFORE inserting a negative adjustment into `pending_d1_rollup_adjustments`!
+            const pendingOldRow = sql
+              .exec<{
+                delta_steps_count: number;
+                delta_total_tokens: number;
+                delta_cost_micro_usd: number;
+                delta_provisional: number;
+              }>(
+                `SELECT delta_steps_count, delta_total_tokens, delta_cost_micro_usd, delta_provisional
+                 FROM pending_d1_flush
+                 WHERE device_id = ? AND event_id = ?`,
+                envelope.deviceId,
+                ev.eventId,
+              )
+              .toArray()[0];
+
+            if (!pendingOldRow) {
+              // Full old event was already flushed to D1 -> reverse full old key in D1
+              sql.exec(
+                `INSERT INTO pending_d1_rollup_adjustments (
+                   adj_id, day_key, account_blind_id, bucket_id,
+                   delta_steps, delta_tokens, delta_cost, delta_prov, created_at_ms
+                 ) VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?)`,
+                `${envelope.deviceId}:${ev.eventId}:${nowMs}`,
+                existingIngested.day_key,
+                existingIngested.account_blind_id,
+                existingIngested.bucket_id,
+                -existingIngested.total_tokens,
+                -existingIngested.cost_micro_usd,
+                -oldIsProv,
+                nowMs,
+              );
+            } else if (pendingOldRow.delta_steps_count <= 0) {
+              // Earlier version was flushed to D1, plus an unflushed in-place amendment was queued:
+              // reverse ONLY the portion actually committed to D1 so we never double-deduct!
+              const flushedTokens =
+                existingIngested.total_tokens - pendingOldRow.delta_total_tokens;
+              const flushedCost =
+                existingIngested.cost_micro_usd - pendingOldRow.delta_cost_micro_usd;
+              const flushedProv = oldIsProv - pendingOldRow.delta_provisional;
+              sql.exec(
+                `INSERT INTO pending_d1_rollup_adjustments (
+                   adj_id, day_key, account_blind_id, bucket_id,
+                   delta_steps, delta_tokens, delta_cost, delta_prov, created_at_ms
+                 ) VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?)`,
+                `${envelope.deviceId}:${ev.eventId}:${nowMs}`,
+                existingIngested.day_key,
+                existingIngested.account_blind_id,
+                existingIngested.bucket_id,
+                -flushedTokens,
+                -flushedCost,
+                -flushedProv,
+                nowMs,
+              );
+            }
+            // Else (`pendingOldRow.delta_steps_count > 0`): old key was NEVER flushed to D1 yet,
+            // so overwriting `pending_d1_flush` below moves the entire pending insert cleanly with 0 negative adjustment!
 
             sql.exec(
               `INSERT INTO pending_d1_flush (
@@ -2660,7 +2913,14 @@ export class FamilyHubDO implements DurableObject {
           }
         }
       }
-    });
+      });
+    } catch (err) {
+      if (err instanceof LeaseHijackRollbackError) {
+        leaseHijackDetected = true;
+      } else {
+        throw err;
+      }
+    }
 
     if (leaseHijackDetected) {
       return {
@@ -2705,14 +2965,13 @@ export class FamilyHubDO implements DurableObject {
       });
     }
 
-    // Track unexpected paid Prompt Credits drop -> trigger zero-PII webhook (`B-22`, `B-36`)
+    // Track unexpected paid Prompt Credits drop per account (`P1-10` fix: prevents cross-member false alerts!)
     if (
       pulse.promptCredits &&
       activeMember.accessPolicy === "authorized"
     ) {
-      const prevCredits = await this.ctx.storage.get<number>(
-        "meta:last_prompt_credits_available",
-      );
+      const creditsKey = `meta:last_prompt_credits_available:${pulse.activeAccountBlindId}`;
+      const prevCredits = await this.ctx.storage.get<number>(creditsKey);
       const curAvailable = pulse.promptCredits.available;
       const unexpectedDrop =
         pulse.promptCredits.unexpectedDrop === true ||
@@ -2720,10 +2979,7 @@ export class FamilyHubDO implements DurableObject {
           prevCredits !== undefined &&
           curAvailable < prevCredits);
       if (curAvailable !== null) {
-        await this.ctx.storage.put(
-          "meta:last_prompt_credits_available",
-          curAvailable,
-        );
+        await this.ctx.storage.put(creditsKey, curAvailable);
       }
       if (unexpectedDrop) {
         this.triggerWebhookAsync({
@@ -2840,33 +3096,52 @@ export class FamilyHubDO implements DurableObject {
       Boolean(pulse.quotaSample && !pulse.reportingPaused),
     );
 
-    // v0.5.0 Anti-Tamper Integrity Verification & Per-Device Challenge Nonce (`nextAttestNonce`)
+    // v0.5.0/v0.7.0 Anti-Tamper Integrity Verification & Per-Device Challenge Nonce (`nextAttestNonce`)
     const nextAttestNonce = generateAttestNonce();
+    const prevDevInt = sql
+      .exec<{
+        integrity_status: IntegrityStatus;
+        client_version: string | null;
+        last_manifest_hash: string | null;
+        last_hook_seq: number;
+        state_tamper_count: number;
+        expected_attest_nonce: string | null;
+        stagnant_drop_streak: number;
+        updated_at_ms: number;
+      }>(
+        `SELECT integrity_status, client_version, last_manifest_hash,
+                last_hook_seq, state_tamper_count, expected_attest_nonce,
+                stagnant_drop_streak, updated_at_ms
+         FROM device_integrity_state
+         WHERE device_id = ?`,
+        envelope.deviceId,
+      )
+      .toArray()[0];
+
+    // Count other recently active authorized members (for P1-5 multi-member hook_bypass_suspect & 30d solo-rate!)
+    const recentOtherMembersRows = sql
+      .exec<{ account_blind_id: string }>(
+        `SELECT DISTINCT account_blind_id
+         FROM (
+           SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
+           UNION ALL
+           SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
+         )
+         WHERE account_blind_id != ? AND last_pulse_at_ms >= ?`,
+        pulse.activeAccountBlindId,
+        nowMs - 30 * 60_000,
+      )
+      .toArray();
+    const otherActiveAuthorizedCount = recentOtherMembersRows.filter((r) => {
+      const m = policySnap.members.get(r.account_blind_id);
+      return Boolean(m && m.status === "active" && m.accessPolicy === "authorized");
+    }).length;
+
     if (pulse.clientIntegrity) {
       const ci = pulse.clientIntegrity;
-      const normalizedManifest = ci.manifestHash.toLowerCase();
+      const normalizedManifest = ci.manifestHash ? ci.manifestHash.toLowerCase() : null;
       const normalizedHooksHash = ci.hooksConfigHash?.toLowerCase() ?? null;
       const stateTamperCount = ci.stateTamperCount ?? 0;
-
-      const prevDevInt = sql
-        .exec<{
-          integrity_status: IntegrityStatus;
-          client_version: string | null;
-          last_manifest_hash: string | null;
-          last_hook_seq: number;
-          state_tamper_count: number;
-          expected_attest_nonce: string | null;
-          stagnant_drop_streak: number;
-          updated_at_ms: number;
-        }>(
-          `SELECT integrity_status, client_version, last_manifest_hash,
-                  last_hook_seq, state_tamper_count, expected_attest_nonce,
-                  stagnant_drop_streak, updated_at_ms
-           FROM device_integrity_state
-           WHERE device_id = ?`,
-          envelope.deviceId,
-        )
-        .toArray()[0];
 
       const integrityViolationsToRecord: Array<{
         kind: ViolationKind;
@@ -2887,16 +3162,40 @@ export class FamilyHubDO implements DurableObject {
         }
       }
 
-      // 2) Trusted clientBuildHash whitelist check (distinguish old version vs modified files)
+      // 2) Verify per-device challenge-response `attestReplyNonce` (`P0-5`!)
+      if (
+        prevDevInt?.expected_attest_nonce &&
+        ci.attestReplyNonce !== prevDevInt.expected_attest_nonce
+      ) {
+        if (nextStatus === "verified") {
+          nextStatus = "mismatch";
+        }
+        integrityViolationsToRecord.push({
+          kind: "integrity_mismatch",
+          detailCode: "attest_nonce_mismatch",
+        });
+        await recordForensicsEvent(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          deviceId: envelope.deviceId,
+          kind: "attest.nonce_mismatch",
+          severity: "high",
+          detailCode: ci.attestReplyNonce ? "nonce_wrong" : "nonce_missing",
+          occurredAtMs: nowMs,
+        });
+      }
+
+      // 3) Trusted clientBuildHash whitelist check (distinguish old version vs modified files)
       if (
         policySnap.expectedClientHashes.length > 0 &&
-        !policySnap.expectedClientHashes.includes(normalizedManifest)
+        (!normalizedManifest ||
+          !policySnap.expectedClientHashes.includes(normalizedManifest))
       ) {
         if (nextStatus === "verified") {
           nextStatus = "mismatch";
         }
         const detailCode =
-          ci.clientVersion && ci.clientVersion !== "0.5.1"
+          ci.clientVersion && ci.clientVersion !== HUB_VERSION
             ? `old_version:${ci.clientVersion.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24)}`
             : "manifest_hash_mismatch";
         if (
@@ -2911,16 +3210,73 @@ export class FamilyHubDO implements DurableObject {
         }
       }
 
-      // 3) Hook liveness check: pool dropped >=5% while online device had stagnant hookSeq & 0 events
+      // 4) Optional `hooksConfigHash` verification when family configures an allowlist (`P0-5`)
+      if (
+        policySnap.expectedHooksHashes.length > 0 &&
+        (!normalizedHooksHash ||
+          !policySnap.expectedHooksHashes.includes(normalizedHooksHash))
+      ) {
+        if (nextStatus === "verified") {
+          nextStatus = "mismatch";
+        }
+        integrityViolationsToRecord.push({
+          kind: "integrity_mismatch",
+          detailCode: "hooks_config_hash_mismatch",
+        });
+        await recordForensicsEvent(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          deviceId: envelope.deviceId,
+          kind: "hooks.hash_mismatch",
+          severity: "high",
+          detailCode: normalizedHooksHash ? "hooks_hash_wrong" : "hooks_hash_missing",
+          occurredAtMs: nowMs,
+        });
+      }
+
+      // 5) `version.downgrade` detection (semver rollback on the same device)
+      if (prevDevInt?.client_version && ci.clientVersion) {
+        const cmp = compareSemver(ci.clientVersion, prevDevInt.client_version);
+        if (cmp !== null && cmp < 0) {
+          await recordForensicsEvent(this.env.DB, {
+            familyId: envelope.familyId,
+            accountBlindId: pulse.activeAccountBlindId,
+            deviceId: envelope.deviceId,
+            kind: "version.downgrade",
+            severity: "high",
+            detailCode: `${prevDevInt.client_version}->${ci.clientVersion}`.slice(0, 64),
+            occurredAtMs: nowMs,
+          });
+        }
+      }
+
+      // 6) Hook liveness check (`P1-5` fix):
+      //    NEVER falsely accuse an innocent idle peer in a multi-member family!
+      //    Evaluate against UNATTRIBUTED gap (after subtracting peers' reported usage) AND
+      //    only when this member is the sole active authorized device OR reports local events
+      //    without `hookSeq` advancing (or `hookSeq` rolls back).
       const hookSeqRolledBack =
         Boolean(prevDevInt) && ci.hookSeq < prevDevInt!.last_hook_seq;
-      const officialDropWithSilentHooks =
+      const hasUnattributedPoolDrop =
+        reconOutcome.unmonitoredAnalysis.unattributedGapPct >= 5 ||
+        reconOutcome.unmonitoredAnalysis.ghostDropPct >= 5;
+      const localEventsWithoutHookAdvance =
         Boolean(prevDevInt) &&
+        pulse.eventsBatch.length > 0 &&
+        ci.hookSeq <= prevDevInt!.last_hook_seq;
+      const soleActiveOfficialDropSilentHooks =
+        Boolean(prevDevInt) &&
+        otherActiveAuthorizedCount === 0 &&
+        hasUnattributedPoolDrop &&
         reconOutcome.maxOfficialDropThisPulsePpm >= 50_000 &&
         pulse.eventsBatch.length === 0 &&
         ci.hookSeq <= prevDevInt!.last_hook_seq;
 
-      if (hookSeqRolledBack || officialDropWithSilentHooks) {
+      if (
+        hookSeqRolledBack ||
+        localEventsWithoutHookAdvance ||
+        soleActiveOfficialDropSilentHooks
+      ) {
         nextStagnantStreak += 1;
         if (nextStatus === "verified") {
           nextStatus = "hook_suspect";
@@ -2930,7 +3286,9 @@ export class FamilyHubDO implements DurableObject {
             kind: "hook_bypass_suspect",
             detailCode: hookSeqRolledBack
               ? "hook_seq_rollback"
-              : "hook_seq_stagnant_on_drop",
+              : localEventsWithoutHookAdvance
+                ? "events_without_hook_advance"
+                : "hook_seq_stagnant_on_drop",
           });
         }
       } else if (prevDevInt && ci.hookSeq > prevDevInt.last_hook_seq) {
@@ -3033,8 +3391,77 @@ export class FamilyHubDO implements DurableObject {
           unmonitoredAnalysis: refreshed.unmonitoredAnalysis,
         };
       }
+    } else if (policySnap.expectedClientHashes.length > 0) {
+      // P0-5 Fix: Reject omitted `clientIntegrity` whenever `expectedClientHashes` is configured!
+      // Explicitly downgrades `integrity_status` to `'mismatch'` (never preserving prior `'verified'`).
+      sql.exec(
+        `INSERT INTO device_integrity_state (
+           device_id, account_blind_id, integrity_status,
+           expected_attest_nonce, last_attest_issued_ms, updated_at_ms
+         ) VALUES (?, ?, 'mismatch', ?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           account_blind_id = excluded.account_blind_id,
+           integrity_status = 'mismatch',
+           expected_attest_nonce = excluded.expected_attest_nonce,
+           last_attest_issued_ms = excluded.last_attest_issued_ms,
+           updated_at_ms = excluded.updated_at_ms`,
+        envelope.deviceId,
+        pulse.activeAccountBlindId,
+        nextAttestNonce,
+        nowMs,
+        nowMs,
+      );
+      await updateDeviceIntegrityTelemetry(this.env.DB, {
+        familyId: envelope.familyId,
+        deviceId: envelope.deviceId,
+        integrityStatus: "mismatch",
+        clientVersion: prevDevInt?.client_version ?? null,
+        lastManifestHash: null,
+        lastHookSeq: prevDevInt?.last_hook_seq ?? 0,
+        lastIntegrityAtMs: nowMs,
+      });
+      if (prevDevInt?.integrity_status !== "mismatch") {
+        const alert = await recordPolicyViolationAlert(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          actorRole: activeMember.role,
+          violationKind: "integrity_mismatch",
+          bucketId: reconOutcome.unmonitoredAnalysis.worstBucketId,
+          detailCode: "client_integrity_omitted",
+          occurredAtMs: nowMs,
+        });
+        policySnap.recentViolations = [alert, ...policySnap.recentViolations].slice(0, 30);
+        this.broadcastGenericFrame(
+          { type: "VIOLATION_ALERT", serverTimeMs: nowMs, alert },
+          { kind: "all" },
+        );
+        this.triggerWebhookAsync({
+          eventType: "integrity_alert",
+          severity: "critical",
+          familyId: envelope.familyId,
+          violationKind: "integrity_mismatch",
+          actorRole: activeMember.role,
+          detailCode: "client_integrity_omitted",
+          occurredAtMs: nowMs,
+        });
+      }
+      await recordForensicsEvent(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        deviceId: envelope.deviceId,
+        kind: "integrity.omitted",
+        severity: "critical",
+        detailCode: "client_integrity_omitted",
+        occurredAtMs: nowMs,
+      });
+      const refreshed = this.computeReconciliationStatuses(nowMs, policySnap, false);
+      reconOutcome = {
+        ...reconOutcome,
+        statuses: refreshed.statuses,
+        unmonitoredAnalysis: refreshed.unmonitoredAnalysis,
+      };
     } else {
-      // Track issued challenge nonce even before client begins sending clientIntegrity
+      // No hash whitelist configured: issue challenge nonce & keep unknown state
       sql.exec(
         `INSERT INTO device_integrity_state (
            device_id, account_blind_id, integrity_status,
@@ -3050,6 +3477,245 @@ export class FamilyHubDO implements DurableObject {
         nowMs,
         nowMs,
       );
+    }
+
+    // =========================================================================
+    // v0.6.0 / v0.7.0 Zero-PII Server Forensics Signals
+    // =========================================================================
+
+    // F1: Monotonic MAX() bucket high-water marks & `bucket.rollback`
+    for (const shrink of amendedShrinkObservations) {
+      await recordForensicsEvent(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        deviceId: envelope.deviceId,
+        kind: "bucket.rollback",
+        severity: "high",
+        bucketId: shrink.bucketId,
+        detailCode: "event_tokens_shrunk",
+        metricNum: Math.max(0, shrink.priorTokens - shrink.incomingTokens),
+        occurredAtMs: nowMs,
+      });
+    }
+    for (const tb of touchedWindowBuckets.values()) {
+      const totalsRow = sql
+        .exec<{ sum_tokens: number; sum_cost: number; cnt_steps: number }>(
+          `SELECT COALESCE(SUM(total_tokens), 0) AS sum_tokens,
+                  COALESCE(SUM(cost_micro_usd), 0) AS sum_cost,
+                  COUNT(*) AS cnt_steps
+           FROM ingested_events
+           WHERE account_blind_id = ? AND bucket_id = ? AND window_reset_at_ms = ?`,
+          pulse.activeAccountBlindId,
+          tb.bucketId,
+          tb.windowResetAtMs,
+        )
+        .toArray()[0];
+      const hw = await upsertBucketHighWaterMonotonic(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        bucketId: tb.bucketId,
+        windowResetAtMs: tb.windowResetAtMs,
+        totalTokens: totalsRow?.sum_tokens ?? 0,
+        costMicroUsd: totalsRow?.sum_cost ?? 0,
+        stepsCount: totalsRow?.cnt_steps ?? 0,
+        nowMs,
+      });
+      if (hw.rolledBack) {
+        await recordForensicsEvent(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          deviceId: envelope.deviceId,
+          kind: "bucket.rollback",
+          severity: "high",
+          bucketId: tb.bucketId,
+          detailCode: "monotonic_floor_breach",
+          metricNum: Math.max(0, hw.priorTokens - (totalsRow?.sum_tokens ?? 0)),
+          occurredAtMs: nowMs,
+        });
+      }
+      if (tb.deltaCost > 0) {
+        // Invalidate any peer solo samples taken within the overlapping 5-minute window
+        await invalidateOverlappingSoloSamples(this.env.DB, {
+          familyId: envelope.familyId,
+          activeAccountBlindId: pulse.activeAccountBlindId,
+          bucketId: tb.bucketId,
+          nowMs,
+        });
+        // If this member is the SOLE active authorized member AND observed a clean official drop,
+        // record a 30-day solo-active-window $/1% & tokens/1% calibration sample!
+        const dropPct = reconOutcome.maxOfficialDropThisPulsePpm / 10_000;
+        if (otherActiveAuthorizedCount === 0 && dropPct >= 3 && dropPct <= 80) {
+          await recordSoloWindowSample(this.env.DB, {
+            familyId: envelope.familyId,
+            accountBlindId: pulse.activeAccountBlindId,
+            bucketId: tb.bucketId,
+            dropPct,
+            deltaMicroUsd: tb.deltaCost,
+            deltaTokens: tb.deltaTokens,
+            nowMs,
+          });
+        }
+      }
+    }
+
+    // F2: `payload.anomaly` (zeroing / scaling mod detection)
+    const anomaly = detectPayloadAnomaly(pulse.eventsBatch);
+    if (anomaly.flagged) {
+      await recordForensicsEvent(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        deviceId: envelope.deviceId,
+        kind: "payload.anomaly",
+        severity: "high",
+        bucketId: pulse.eventsBatch[0]?.bucketId ?? null,
+        detailCode: anomaly.detailCode,
+        metricNum: anomaly.avgTokens,
+        occurredAtMs: nowMs,
+      });
+    }
+
+    // F3: Anonymous `K_blind`-salted `session_watermarks` (`session.wipe` detection)
+    if (pulse.sessionWatermarks && pulse.sessionWatermarks.length > 0) {
+      const wipes = await checkAndUpdateSessionWatermarks(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        deviceId: envelope.deviceId,
+        watermarks: pulse.sessionWatermarks,
+        nowMs,
+      });
+      for (const w of wipes) {
+        await recordForensicsEvent(this.env.DB, {
+          familyId: envelope.familyId,
+          accountBlindId: pulse.activeAccountBlindId,
+          deviceId: envelope.deviceId,
+          kind: "session.wipe",
+          severity: "high",
+          detailCode: `digest:${w.sessionDigest.slice(0, 12)}`,
+          metricNum: Math.max(0, w.priorTokens - w.incomingTokens),
+          occurredAtMs: nowMs,
+        });
+      }
+    }
+
+    // F4: Per-pool `lockedBuckets` + `lock.bypassed` (3-minute grace window)
+    const lockBypassHits = detectLockBypass({
+      lockedBuckets: prePulseLockedBuckets,
+      lockSinceByBucketMs: prevLockSinceByBucket,
+      events: pulse.eventsBatch,
+      nowMs,
+    });
+    for (const hit of lockBypassHits) {
+      await recordForensicsEvent(this.env.DB, {
+        familyId: envelope.familyId,
+        accountBlindId: pulse.activeAccountBlindId,
+        deviceId: envelope.deviceId,
+        kind: "lock.bypassed",
+        severity: "critical",
+        bucketId: hit.bucketId,
+        detailCode: `steps_${hit.steps}_tokens_${hit.totalTokens}`.slice(0, 64),
+        metricNum: hit.costMicroUsd,
+        occurredAtMs: nowMs,
+      });
+    }
+
+    const lockedBuckets = computeMemberLockedBuckets(
+      activeMember.accessPolicy,
+      myBucketBudgets,
+    );
+    const lockedSet = new Set(lockedBuckets);
+    this.ctx.storage.transactionSync(() => {
+      for (const bId of lockedBuckets) {
+        sql.exec(
+          `INSERT OR IGNORE INTO member_locked_buckets (
+             account_blind_id, bucket_id, locked_since_ms
+           ) VALUES (?, ?, ?)`,
+          pulse.activeAccountBlindId,
+          bId,
+          nowMs,
+        );
+      }
+      for (const prevBId of prevLockSinceByBucket.keys()) {
+        if (!lockedSet.has(prevBId)) {
+          sql.exec(
+            `DELETE FROM member_locked_buckets
+             WHERE account_blind_id = ? AND bucket_id = ?`,
+            pulse.activeAccountBlindId,
+            prevBId,
+          );
+        }
+      }
+    });
+
+    // F5: 14-day multi-drop intersection suspect snapshot (Zero-PII member state vector)
+    if (
+      reconOutcome.shouldBroadcastAlert &&
+      reconOutcome.unmonitoredAnalysis.worstBucketId &&
+      reconOutcome.unmonitoredAnalysis.unattributedGapPct >= 15
+    ) {
+      const worstBucketId = reconOutcome.unmonitoredAnalysis.worstBucketId;
+      const worstStatus = reconOutcome.statuses.find(
+        (s) => s.bucketId === worstBucketId,
+      );
+      const recentActiveMap = new Map<string, number>();
+      for (const r of sql
+        .exec<{ account_blind_id: string; last_pulse_at_ms: number }>(
+          `SELECT account_blind_id, MAX(last_pulse_at_ms) AS last_pulse_at_ms
+           FROM (
+             SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
+             UNION ALL
+             SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
+           )
+           GROUP BY account_blind_id`,
+        )
+        .toArray()) {
+        recentActiveMap.set(r.account_blind_id, r.last_pulse_at_ms);
+      }
+      const reportedRecentSet = new Set<string>(
+        sql
+          .exec<{ account_blind_id: string }>(
+            `SELECT DISTINCT account_blind_id FROM window_ledger_live
+             WHERE bucket_id = ? AND used_cost_micro_usd > 0`,
+            worstBucketId,
+          )
+          .toArray()
+          .map((r) => r.account_blind_id),
+      );
+      const memberStates: Array<{
+        accountBlindId: string;
+        state: "reported" | "ghost" | "offline" | "restricted";
+      }> = [];
+      for (const m of policySnap.members.values()) {
+        if (m.accessPolicy === "restricted") {
+          memberStates.push({
+            accountBlindId: m.accountBlindId,
+            state: "restricted",
+          });
+        } else if (reportedRecentSet.has(m.accountBlindId)) {
+          memberStates.push({
+            accountBlindId: m.accountBlindId,
+            state: "reported",
+          });
+        } else {
+          const lastSeen = recentActiveMap.get(m.accountBlindId) ?? 0;
+          const isOnline = lastSeen > 0 && nowMs - lastSeen <= 30 * 60_000;
+          memberStates.push({
+            accountBlindId: m.accountBlindId,
+            state: isOnline ? "ghost" : "offline",
+          });
+        }
+      }
+      await recordDropSnapshot(this.env.DB, {
+        familyId: envelope.familyId,
+        bucketId: worstBucketId,
+        dropPct: Math.max(
+          reconOutcome.maxOfficialDropThisPulsePpm / 10_000,
+          worstStatus?.ghostDropPct ?? 0,
+        ),
+        remainingPct: Math.max(0, 100 - (worstStatus?.officialUsedPct ?? 0)),
+        unattributedPct: reconOutcome.unmonitoredAnalysis.unattributedGapPct,
+        memberStates,
+        nowMs,
+      });
     }
 
     if (reconOutcome.shouldBroadcastAlert) {
@@ -3121,6 +3787,7 @@ export class FamilyHubDO implements DurableObject {
         rosterRevision: policySnap.policyRevision,
         unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,
         recentViolations: policySnap.recentViolations,
+        ...(lockedBuckets.length > 0 ? { lockedBuckets } : {}),
       },
     };
   }
@@ -3709,6 +4376,67 @@ export class FamilyHubDO implements DurableObject {
         if (statements.length > 0) {
           await this.env.DB.batch(statements);
         }
+
+        // Best-effort update of pre-aggregated hourly rollups (`0006+` Member Detail Drill-Down)
+        const hourlyAgg = new Map<
+          string,
+          {
+            hourMs: number;
+            accountBlindId: string;
+            bucketId: string;
+            deltaSteps: number;
+            deltaTokens: number;
+            deltaCost: number;
+          }
+        >();
+        for (const row of chunk) {
+          const hourMs = Math.floor(row.occurred_minute_ms / 3_600_000) * 3_600_000;
+          const hk = `${hourMs}|${row.account_blind_id}|${row.bucket_id}`;
+          const cur = hourlyAgg.get(hk) ?? {
+            hourMs,
+            accountBlindId: row.account_blind_id,
+            bucketId: row.bucket_id,
+            deltaSteps: 0,
+            deltaTokens: 0,
+            deltaCost: 0,
+          };
+          cur.deltaSteps += row.delta_steps_count;
+          cur.deltaTokens += row.delta_total_tokens;
+          cur.deltaCost += row.delta_cost_micro_usd;
+          hourlyAgg.set(hk, cur);
+        }
+        if (hourlyAgg.size > 0) {
+          const hourlyStmts = Array.from(hourlyAgg.values()).map((h) =>
+            this.env.DB.prepare(
+              `INSERT INTO usage_rollups_hourly (
+                 family_id, hour_ms, account_blind_id, bucket_id,
+                 steps_count, total_tokens, cost_micro_usd, updated_at_ms
+               ) VALUES (?, ?, ?, ?, MAX(0, ?), MAX(0, ?), MAX(0, ?), ?)
+               ON CONFLICT(family_id, hour_ms, account_blind_id, bucket_id) DO UPDATE SET
+                 steps_count = MAX(0, usage_rollups_hourly.steps_count + ?),
+                 total_tokens = MAX(0, usage_rollups_hourly.total_tokens + ?),
+                 cost_micro_usd = MAX(0, usage_rollups_hourly.cost_micro_usd + ?),
+                 updated_at_ms = excluded.updated_at_ms`,
+            ).bind(
+              familyId,
+              h.hourMs,
+              h.accountBlindId,
+              h.bucketId,
+              h.deltaSteps,
+              h.deltaTokens,
+              h.deltaCost,
+              nowMs,
+              h.deltaSteps,
+              h.deltaTokens,
+              h.deltaCost,
+            ),
+          );
+          try {
+            await this.env.DB.batch(hourlyStmts);
+          } catch (err) {
+            if (!isMissingSchemaError(err)) throw err;
+          }
+        }
         this.ctx.storage.transactionSync(() => {
           for (const row of chunk) {
             sql.exec(
@@ -3953,10 +4681,19 @@ export class FamilyHubDO implements DurableObject {
       const pair = new WebSocketPair();
       const clientWs = pair[0];
       const serverWs = pair[1];
+      const validUntilHeader = Number(
+        request.headers.get("X-Internal-Valid-Until") ?? "",
+      );
+      const agentValidUntilMs =
+        Number.isFinite(validUntilHeader) && validUntilHeader > nowMs
+          ? validUntilHeader
+          : nowMs + 12 * 3_600_000;
       const tags = [
+        `agent:${deviceId}`,
         `family:${familyId}`,
         `device:${deviceId}`,
         `policy:${accessPolicy}`,
+        `expires:${agentValidUntilMs}`,
         ...(accountBlindId ? [`acct:${accountBlindId}`] : []),
       ];
       this.ctx.acceptWebSocket(serverWs, tags);
@@ -4020,9 +4757,23 @@ export class FamilyHubDO implements DurableObject {
     ) {
       const payload = (await request.json()) as InternalPolicyNotifyRequest;
       await this.rememberFamilyId(payload.familyId);
-      await this.loadPolicySnapshot(payload.familyId, true);
-      if (payload.reason === "v2_keys_updated") this.closeDashboardSockets();
-      if (payload.reason === "member_updated" && payload.accountBlindId) this.closeDashboardSockets(payload.accountBlindId);
+      const refreshedSnap = await this.loadPolicySnapshot(payload.familyId, true);
+      if (payload.reason === "v2_keys_updated") {
+        this.closeDashboardSockets();
+        this.closeAgentSockets();
+      }
+      if (payload.reason === "member_updated" && payload.accountBlindId) {
+        this.closeDashboardSockets(payload.accountBlindId);
+        // P1-4: Revoke hibernating Agent WSs whenever a member is restricted, paused, expired, or removed!
+        const updatedMember = refreshedSnap.members.get(payload.accountBlindId);
+        if (
+          !updatedMember ||
+          updatedMember.status !== "active" ||
+          updatedMember.accessPolicy !== "authorized"
+        ) {
+          this.closeAgentSockets({ accountId: payload.accountBlindId });
+        }
+      }
       this.broadcastPolicyUpdated(nowMs, payload);
       return Response.json({ ok: true, serverTimeMs: nowMs }, { status: 200 });
     }
@@ -4187,15 +4938,7 @@ export class FamilyHubDO implements DurableObject {
         memberLastSeenMs[m.account_blind_id] = m.last_pulse_at_ms;
       }
 
-      const onlineWsSet = new Set<string>();
-      for (const ws of this.ctx.getWebSockets()) {
-        for (const tag of this.ctx.getTags(ws)) {
-          if (tag.startsWith("acct:")) {
-            const acctId = tag.slice(5);
-            if (acctId) onlineWsSet.add(acctId);
-          }
-        }
-      }
+      const onlineWsSet = this.getOnlineAgentAccountBlindIds();
 
       const devIntRows = sql
         .exec<{
@@ -4289,7 +5032,11 @@ export class FamilyHubDO implements DurableObject {
         ? message
         : new TextDecoder().decode(message);
     const tags = this.ctx.getTags(ws);
-    if (tags.some(tag => tag.startsWith("dashboard:")) && !(Number(tags.find(tag => tag.startsWith("expires:"))?.slice(8)) > getNowMs(this.env))) {
+    const expiresTag = tags.find((tag) => tag.startsWith("expires:"));
+    if (
+      expiresTag &&
+      !(Number(expiresTag.slice(8)) > getNowMs(this.env))
+    ) {
       ws.close(1008, "session_expired");
       return;
     }

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Interactive Windows PowerShell wizard for self-hosting the agy-family-control v0.4.0
+  Interactive Windows PowerShell wizard for self-hosting the agy-family-control v0.7.0
   Zero-Knowledge Cloudflare Hub (Worker + SQLite FamilyHubDO + D1 + Rate Limiters).
 
 .DESCRIPTION
@@ -10,12 +10,13 @@
                        (REQUIRE_CLOUDFLARE_ACCESS_EDGE=true)
 
   Safely executes:
-    1. Verifies .gitignore protects private packages/cf-hub/wrangler.jsonc & migrations 0001..0003 exist
+    1. Verifies .gitignore protects private packages/cf-hub/wrangler.jsonc & discovers ALL D1 migrations (0001..latest)
     2. Runs `npx wrangler whoami` preflight check
     3. Collects dual-subdomain hostnames (DASHBOARD_HOST & AGENT_API_HOST) and mode settings
+       (or explains optional single-origin workers.dev / Docker Node 22 self-hosting alternatives)
     4. Provisions or attaches Cloudflare D1 database
     5. Renders git-ignored wrangler.jsonc (with RL_DASHBOARD, AGENT_RATE_LIMITER, ENROLL_RATE_LIMITER)
-       and applies D1 migrations 0001 + 0002 + 0003
+       and applies all discovered D1 migrations
     6. Runs `npx wrangler deploy` BEFORE uploading secrets (prevents fresh-Worker secret failure!)
     7. Generates 256-bit CSPRNG secrets in RAM and injects via `npx wrangler secret put`
        (SERVER_ACCESS_PEPPER, EPHEMERAL_RL_SECRET, and DASHBOARD_ADMIN_TOKEN)
@@ -131,30 +132,39 @@ if (-not (Test-Path -LiteralPath $TemplatePath -PathType Leaf)) {
 }
 
 Write-Host '========================================================================' -ForegroundColor DarkCyan
-Write-Host ' agy-family-control v0.4.0 · Zero-Knowledge Cloudflare Setup Wizard' -ForegroundColor White
+Write-Host ' agy-family-control v0.7.0 · Zero-Knowledge Cloudflare Setup Wizard' -ForegroundColor White
 Write-Host ' 零知识 Cloudflare 家庭中枢自托管向导（支持轻量双密钥 / Access 双层模式）' -ForegroundColor Gray
 Write-Host '========================================================================' -ForegroundColor DarkCyan
 
-# 1. Verify gitignore protects private wrangler.jsonc & all 3 migrations exist
-Write-Step 'Step 1/7: Verifying .gitignore protection and D1 migrations (0001..0003)'
+# 1. Verify gitignore protects private wrangler.jsonc & dynamically discover ALL D1 migrations (0001..latest)
+if (-not (Test-Path -LiteralPath $MigrationsDir -PathType Container)) {
+  throw "D1 migrations directory not found: $MigrationsDir"
+}
+$discoveredMigrationFiles = @(Get-ChildItem -LiteralPath $MigrationsDir -Filter '*.sql' -File |
+  Where-Object { $_.Name -match '^\d{4}_.+\.sql$' } |
+  Sort-Object -Property Name)
+if ($discoveredMigrationFiles.Count -lt 5) {
+  throw "Expected at least 5 numbered D1 migrations (0001..0005+) in '$MigrationsDir', found $($discoveredMigrationFiles.Count)."
+}
+$migrationNames = @($discoveredMigrationFiles | ForEach-Object { $_.Name })
+$firstMigTag = $migrationNames[0].Substring(0, 4)
+$lastMigTag = $migrationNames[$migrationNames.Count - 1].Substring(0, 4)
+$migrationRangeLabel = "$firstMigTag..$lastMigTag"
+$migrationSummaryList = ($migrationNames -join ' + ')
+
+Write-Step "Step 1/7: Verifying .gitignore protection and D1 migrations ($migrationRangeLabel)"
 if (Test-Path -LiteralPath $GitIgnorePath -PathType Leaf) {
   $gitIgnoreText = Get-Content -LiteralPath $GitIgnorePath -Raw -Encoding UTF8
   if ($gitIgnoreText -notmatch 'wrangler\.jsonc') {
     throw "Refusing to proceed: .gitignore does not ignore wrangler.jsonc! Add 'packages/cf-hub/wrangler.jsonc' to .gitignore first."
   }
 }
-$requiredMigrations = @(
-  '0001_init.sql',
-  '0002_v2_family_upgrade.sql',
-  '0003_v4_family_upgrade.sql'
-)
-foreach ($mig in $requiredMigrations) {
-  $migPath = Join-Path -Path $MigrationsDir -ChildPath $mig
-  if (-not (Test-Path -LiteralPath $migPath -PathType Leaf)) {
-    throw "Required D1 migration missing: $migPath"
+foreach ($migFile in $discoveredMigrationFiles) {
+  if ((Get-Item -LiteralPath $migFile.FullName).Length -le 0) {
+    throw "D1 migration file is empty: $($migFile.FullName)"
   }
 }
-Write-Host '  [OK] Private packages/cf-hub/wrangler.jsonc is git-ignored; migrations 0001 + 0002 + 0003 verified.' -ForegroundColor Green
+Write-Host "  [OK] Private packages/cf-hub/wrangler.jsonc is git-ignored; $($discoveredMigrationFiles.Count) migrations verified ($migrationSummaryList)." -ForegroundColor Green
 
 # 2. Preflight `wrangler whoami` check
 Write-Step 'Step 2/7: Running Cloudflare Wrangler authentication preflight (wrangler whoami)'
@@ -233,8 +243,8 @@ if ($DatabaseId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
   throw "Invalid D1 database_id UUID format: $DatabaseId"
 }
 
-# 5. Render private packages/cf-hub/wrangler.jsonc & apply D1 migrations (0001 + 0002 + 0003)
-Write-Step 'Step 5/7: Rendering private wrangler.jsonc (with RL_DASHBOARD) & applying D1 migrations (0001 + 0002 + 0003)'
+# 5. Render private packages/cf-hub/wrangler.jsonc & apply ALL discovered D1 migrations
+Write-Step "Step 5/7: Rendering private wrangler.jsonc (with RL_DASHBOARD) & applying D1 migrations ($migrationRangeLabel)"
 $rendered = Get-Content -LiteralPath $TemplatePath -Raw -Encoding UTF8
 $rendered = $rendered.Replace('"agy.example.com"', "`"$DashboardHost`"")
 $rendered = $rendered.Replace('"agy-api.example.com"', "`"$AgentApiHost`"")
@@ -262,7 +272,7 @@ foreach ($rlName in @('AGENT_RATE_LIMITER', 'ENROLL_RATE_LIMITER', 'RL_DASHBOARD
 
 if ($DryRun) {
   Write-Host "  [DRY-RUN] Verified template substitution cleanly (Mode=$Mode, REQUIRE_CLOUDFLARE_ACCESS_EDGE=$requireAccessEdge, RL_DASHBOARD bound)." -ForegroundColor Yellow
-  Write-Host "  [DRY-RUN] Would run: npx wrangler d1 migrations apply $DatabaseName --remote (0001_init.sql + 0002_v2_family_upgrade.sql + 0003_v4_family_upgrade.sql + 0004_v5_roster_integrity_fairness.sql + 0005_key_continuity.sql)" -ForegroundColor Yellow
+  Write-Host "  [DRY-RUN] Would run: npx wrangler d1 migrations apply $DatabaseName --remote ($migrationSummaryList)" -ForegroundColor Yellow
 } else {
   [System.IO.File]::WriteAllText($TargetConfigPath, $rendered, (New-Object System.Text.UTF8Encoding($false)))
   Write-Host "  [OK] Wrote local git-ignored config: $TargetConfigPath" -ForegroundColor Green
@@ -271,9 +281,9 @@ if ($DryRun) {
   try {
     & npx wrangler d1 migrations apply $DatabaseName --remote
     if ($LASTEXITCODE -ne 0) {
-      throw "D1 remote migration (0001..0003) failed with exit code $LASTEXITCODE"
+      throw "D1 remote migration ($migrationRangeLabel) failed with exit code $LASTEXITCODE"
     }
-    Write-Host '  [OK] Applied D1 migrations (0001 + 0002 + 0003).' -ForegroundColor Green
+    Write-Host "  [OK] Applied $($discoveredMigrationFiles.Count) D1 migrations ($migrationSummaryList)." -ForegroundColor Green
   } finally {
     Pop-Location
   }
@@ -361,6 +371,13 @@ Write-Host '2. Verify physical Host routing isolation (must return 404 Not Found
 Write-Host "   curl.exe -i https://$AgentApiHost/api/v1/dashboard/summary"
 Write-Host '3. Verify browser Origin header block on Agent API (must return 403 Forbidden):'
 Write-Host "   curl.exe -i -H `"Origin: https://evil.example`" -X POST https://$AgentApiHost/api/v1/sync/pulse"
-Write-Host '4. Schedule regular D1 backups & integrity checks:'
+Write-Host '4. Enroll your own machine right after bootstrap (avoid staying in Local-Only mode!):' -ForegroundColor Cyan
+Write-Host '   -> In the Web Console, generate an enrollment code / one-click agy-join://v1/... string.'
+Write-Host '   -> Open Antigravity MCP App ("Family Quota Control") -> "Sync & Safety" (绑定与安全) tab'
+Write-Host '      and paste the join string + Family Passkey, OR run: agy-family-control join "<agy-join://v1/...>"'
+Write-Host '5. Optional zero-domain / self-hosted notes:'
+Write-Host '   -> Prefer no custom domain? Copy packages/cf-hub/wrangler.workers-dev.jsonc.example for optional single-origin workers.dev mode,'
+Write-Host '      or self-host on Docker / Node 22 SQLite via `docker compose up -d` (packages/server-node).'
+Write-Host '6. Schedule regular D1 backups & integrity checks:'
 Write-Host '   .\scripts\backup-d1.ps1'
 Write-Host ''

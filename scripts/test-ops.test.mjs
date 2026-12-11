@@ -17,14 +17,17 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { resolveDefaultAgyExecutable, runOssCleanCheck } from './check-oss-clean.mjs';
-import { KNOWN_D1_TABLES, verifyBackupSql } from './verify-backup.mjs';
+import { checkVersions, syncVersions } from './sync-version.mjs';
+import { discoverMigrationFiles, KNOWN_D1_TABLES, verifyBackupSql } from './verify-backup.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
+const IS_WIN = process.platform === 'win32';
 const CHECK_OSS_SCRIPT = join(REPO_ROOT, 'scripts', 'check-oss-clean.mjs');
 const VERIFY_BACKUP_SCRIPT = join(REPO_ROOT, 'scripts', 'verify-backup.mjs');
 const INSTALL_PS1 = join(REPO_ROOT, 'install.ps1');
 const UNINSTALL_PS1 = join(REPO_ROOT, 'uninstall.ps1');
+const INSTALL_SH = join(REPO_ROOT, 'scripts', 'install.sh');
 const INSTALL_RELEASE_PS1 = join(REPO_ROOT, 'scripts', 'install-from-release.ps1');
 const SETUP_CF_PS1 = join(REPO_ROOT, 'scripts', 'setup-cloudflare.ps1');
 const BACKUP_D1_PS1 = join(REPO_ROOT, 'scripts', 'backup-d1.ps1');
@@ -114,7 +117,7 @@ function stageValidPluginFixture(baseDir) {
     join(baseDir, 'integrity-manifest.json'),
     JSON.stringify(
       {
-        version: '0.5.1',
+        version: '0.7.0',
         generatedAtMs: 1765324800000,
         files: {
           'plugin.json': 'a'.repeat(64),
@@ -138,7 +141,11 @@ function stageValidPluginFixture(baseDir) {
   );
 }
 
-test('PowerShell AST parser validates all .ps1 scripts with 0 syntax errors', () => {
+test('PowerShell AST parser validates all .ps1 scripts and generated Win32 vote/toast scripts with 0 syntax errors', async (t) => {
+  if (!IS_WIN) {
+    t.skip('PowerShell AST check runs on Windows runners');
+    return;
+  }
   const psExe = resolvePowerShellExe();
   const scriptsToCheck = [INSTALL_PS1, UNINSTALL_PS1, INSTALL_RELEASE_PS1, SETUP_CF_PS1, BACKUP_D1_PS1];
   for (const scriptPath of scriptsToCheck) {
@@ -159,28 +166,74 @@ test('PowerShell AST parser validates all .ps1 scripts with 0 syntax errors', ()
     });
     assert.equal(res.status, 0, `PowerShell syntax error in ${scriptPath}:\n${res.stderr || res.stdout}`);
   }
+
+  // Also parse-check dynamically generated Win32 vote popup & toast PowerShell scripts
+  const { buildWin32VotePopupScript } = await import('../sidecars/monitor/win32-vote-popup.mjs');
+  const { buildWin32ToastScript } = await import('../sidecars/monitor/win32-toast.mjs');
+  const tmpDir = makeTempDir('agy-fc-ps-ast-');
+  t.after(() => rmSync(tmpDir, { recursive: true, force: true }));
+  const generatedScripts = [
+    ['vote-popup.ps1', buildWin32VotePopupScript({ locale: 'zh-CN', grantId: 'g1', requesterName: 'Alex', bucketId: '3p-5h', currentRemainingPct: 12, extraPct: 20, reason: 'Run tests' })],
+    ['toast.ps1', buildWin32ToastScript({ title: 'Quota Alert', body: 'Test body', tag: 'test-1' })],
+  ];
+  for (const [name, content] of generatedScripts) {
+    const p = join(tmpDir, name);
+    writeFileSync(p, content, 'utf8');
+    const cmd = `$tokens = $null; $errors = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${p.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors); if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }; Write-Output "OK"`;
+    const res = spawnSync(psExe, ['-NoProfile', '-Command', cmd], { encoding: 'utf8', shell: false, windowsHide: true });
+    assert.equal(res.status, 0, `Generated PowerShell syntax error in ${name}:\n${res.stderr || res.stdout}`);
+  }
 });
 
-test('version consistency across root package.json, plugin.json, and workspace packages (0.5.1)', () => {
+test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logic', (t) => {
   const rootPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
+  const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.5.1', 'Root package.json must be version 0.5.1');
-  assert.equal(pluginManifest.version, '0.5.1', 'plugin.json must be version 0.5.1');
+  assert.equal(rootPkg.version, '0.7.0', 'Root package.json must be version 0.7.0');
+  assert.equal(pluginManifest.version, '0.7.0', 'plugin.json must be version 0.7.0');
+  assert.equal(cliPkg.version, '0.7.0', 'packages/cli/package.json must be version 0.7.0');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
+  assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
+  assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
 
-  const packagesDir = join(REPO_ROOT, 'packages');
-  for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const pkgPath = join(packagesDir, entry.name, 'package.json');
-    if (!existsSync(pkgPath)) continue;
-    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-    assert.equal(
-      pkg.version,
-      rootPkg.version,
-      `Workspace package ${entry.name}/package.json version (${pkg.version}) must match root (${rootPkg.version})`
-    );
-  }
+  // Test sync-version.mjs checkVersions & syncVersions end-to-end on an isolated workspace fixture
+  const fixture = makeTempDir('agy-fc-ver-sync-');
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  mkdirSync(join(fixture, 'packages', 'cli', 'src'), { recursive: true });
+  mkdirSync(join(fixture, 'packages', 'cf-hub', 'src'), { recursive: true });
+  mkdirSync(join(fixture, 'sidecars', 'monitor'), { recursive: true });
+  mkdirSync(join(fixture, 'skills', 'family-control'), { recursive: true });
+  mkdirSync(join(fixture, 'scripts'), { recursive: true });
+
+  writeFileSync(join(fixture, 'package.json'), JSON.stringify({ name: 'root', version: '0.7.0' }, null, 2));
+  writeFileSync(join(fixture, 'plugin.json'), JSON.stringify({ name: 'agy-family-control', version: '0.5.1' }, null, 2));
+  writeFileSync(join(fixture, 'packages', 'cli', 'package.json'), JSON.stringify({ name: '@agy-family-control/cli', version: '0.5.1' }, null, 2));
+  writeFileSync(join(fixture, 'packages', 'cli', 'src', 'state.mjs'), "export const CLI_VERSION = '0.5.1';\n");
+  writeFileSync(join(fixture, 'sidecars', 'monitor', 'main.mjs'), "export const SIDECAR_VERSION = '0.5.1';\n// 配额简栏 · v0.5.1\n// Quota Mini · v0.5.1\n");
+  writeFileSync(join(fixture, 'sidecars', 'monitor', 'composer-hud-client.js'), "var HUD_VERSION = '0.5.1';\n");
+  writeFileSync(join(fixture, 'sidecars', 'monitor', 'sidecar.json'), JSON.stringify({ description: '测试（v0.5.1）' }));
+  writeFileSync(join(fixture, 'skills', 'family-control', 'SKILL.md'), 'Antigravity v0.5.1\n# (`family-control` · `v0.5.1`)\n');
+  writeFileSync(join(fixture, 'install.ps1'), 'Antigravity plugin (v0.5.1)\nagy-family-control v0.5.1\n');
+  writeFileSync(join(fixture, 'uninstall.ps1'), 'Antigravity plugin (v0.5.1)\n');
+  writeFileSync(join(fixture, 'scripts', 'install.sh'), 'VERSION_LABEL="0.5.1"\n');
+  writeFileSync(join(fixture, 'scripts', 'install-from-release.ps1'), 'Release Installer (v0.5.1)\n-Version v0.5.1\n');
+  writeFileSync(join(fixture, 'scripts', 'setup-cloudflare.ps1'), 'agy-family-control v0.5.1\n');
+  writeFileSync(join(fixture, 'scripts', 'backup-d1.ps1'), 'Verification (v0.5.1)\n');
+  writeFileSync(join(fixture, 'scripts', 'generate-integrity-manifest.mjs'), "export const INTEGRITY_VERSION = '0.5.1';\n");
+  writeFileSync(
+    join(fixture, 'packages', 'cf-hub', 'src', 'web-assets.ts'),
+    'footerNote: "agy-family-control v0.5.0 · 零知识双密钥家庭配额协同中心"\nfooterNote: "agy-family-control v0.5.0 · Zero-Knowledge Dual-Key Hub"\n'
+  );
+
+  const before = checkVersions({ rootDir: fixture });
+  assert.equal(before.ok, false, 'Expected stale fixture versions to be detected');
+  assert.ok(before.mismatches.length >= 10);
+
+  const synced = syncVersions({ rootDir: fixture, targetVersion: '0.7.0' });
+  assert.equal(synced.ok, true, `Expected syncVersions to reconcile all targets, got: ${JSON.stringify(synced.mismatches)}`);
+  const after = checkVersions({ rootDir: fixture });
+  assert.equal(after.ok, true, `Expected checkVersions to pass after sync, got: ${JSON.stringify(after.mismatches)}`);
 });
 
 test('check-oss-clean passes 100% on a clean plugin fixture (including real agy.exe --strict)', (t) => {
@@ -325,21 +378,23 @@ test('check-oss-clean catches all 6 categories of dirty OSS violations (incl. lo
   );
 });
 
-test('verify-backup.mjs validates full 0001+0002+0003 D1 SQL dump in :memory: SQLite & rejects checksum tampering', (t) => {
+test('verify-backup.mjs dynamically discovers and validates ALL 0001..latest D1 migrations (incl. 0004, 0005, 0006) & rejects checksum tampering', (t) => {
   const backupDir = makeTempDir('agy-fc-d1-backup-');
   t.after(() => rmSync(backupDir, { recursive: true, force: true }));
 
   const migrationsDir = join(REPO_ROOT, 'packages', 'cf-hub', 'migrations');
-  const m1 = readFileSync(join(migrationsDir, '0001_init.sql'), 'utf8');
-  const m2 = readFileSync(join(migrationsDir, '0002_v2_family_upgrade.sql'), 'utf8');
-  const m3 = readFileSync(join(migrationsDir, '0003_v4_family_upgrade.sql'), 'utf8');
-  const dumpSql = `${m1}\n\n${m2}\n\n${m3}\n`;
+  const discovered = discoverMigrationFiles(migrationsDir);
+  assert.ok(discovered.length >= 6, `Expected >= 6 migrations (0001..0006+), found ${discovered.length}`);
+  assert.ok(discovered.some((m) => m.name.startsWith('0004_')), 'Must discover 0004 migration');
+  assert.ok(discovered.some((m) => m.name.startsWith('0005_')), 'Must discover 0005 migration');
+  assert.ok(discovered.some((m) => m.name.startsWith('0006_')), 'Must discover 0006 migration');
 
-  const sqlPath = join(backupDir, 'agy-d1-test.sql');
+  const dumpSql = discovered.map((m) => readFileSync(m.path, 'utf8')).join('\n\n') + '\n';
+  const sqlPath = join(backupDir, 'agy-d1-full-test.sql');
   const shaPath = `${sqlPath}.sha256`;
   writeFileSync(sqlPath, dumpSql, 'utf8');
   const sha = createHash('sha256').update(Buffer.from(dumpSql, 'utf8')).digest('hex');
-  writeFileSync(shaPath, `${sha}  agy-d1-test.sql\n`, 'utf8');
+  writeFileSync(shaPath, `${sha}  agy-d1-full-test.sql\n`, 'utf8');
 
   const report = verifyBackupSql({ sqlPath, writeReport: true });
   assert.equal(report.ok, true);
@@ -348,6 +403,12 @@ test('verify-backup.mjs validates full 0001+0002+0003 D1 SQL dump in :memory: SQ
   assert.equal(report.knownSchemaTablesPresent, KNOWN_D1_TABLES.length);
   assert.deepEqual(report.missingKnownTables, []);
   assert.ok(report.counts.price_catalog >= 20, `Expected seeded price_catalog rows >= 20, got ${report.counts.price_catalog}`);
+  assert.equal(Object.prototype.hasOwnProperty.call(report.counts, 'policy_violation_alerts'), true, '0004 table must be present');
+  assert.equal(Object.prototype.hasOwnProperty.call(report.counts, 'family_key_epochs'), true, '0006 family_key_epochs must be present');
+  assert.equal(Object.prototype.hasOwnProperty.call(report.counts, 'forensics_events'), true, '0006 forensics_events must be present');
+  assert.equal(Object.prototype.hasOwnProperty.call(report.counts, 'usage_bucket_high_water'), true, '0006 usage_bucket_high_water must be present');
+  assert.equal(Object.prototype.hasOwnProperty.call(report.counts, 'session_watermarks'), true, '0006 session_watermarks must be present');
+  assert.equal(Object.prototype.hasOwnProperty.call(report.counts, 'usage_rollups_hourly'), true, '0006 usage_rollups_hourly must be present');
   assert.equal(existsSync(`${sqlPath}.verified.json`), true);
 
   // CLI verification pass
@@ -359,41 +420,30 @@ test('verify-backup.mjs validates full 0001+0002+0003 D1 SQL dump in :memory: SQ
   assert.equal(cliOk.status, 0, `verify-backup.mjs CLI failed: ${cliOk.stderr || cliOk.stdout}`);
 
   // Tampered checksum must fail
-  writeFileSync(shaPath, `${'0'.repeat(64)}  agy-d1-test.sql\n`, 'utf8');
+  writeFileSync(shaPath, `${'0'.repeat(64)}  agy-d1-full-test.sql\n`, 'utf8');
   assert.throws(() => verifyBackupSql({ sqlPath, writeReport: false }), /checksum mismatch/i);
 
-  // backup-d1.ps1 -DryRun smoke check
-  const psExe = resolvePowerShellExe();
-  const backupDry = spawnSync(
-    psExe,
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP_D1_PS1, '-OutputFile', join(backupDir, 'dry.sql'), '-DryRun'],
-    { encoding: 'utf8', shell: false, windowsHide: true }
-  );
-  assert.equal(backupDry.status, 0, `backup-d1.ps1 -DryRun failed: ${backupDry.stderr || backupDry.stdout}`);
-  assert.ok(backupDry.stdout.includes('wrangler d1 export'));
-
-  // v0.5.0 additive migration 0004 applies cleanly on top of 0001+0002+0003
-  const m4 = readFileSync(join(migrationsDir, '0004_v5_roster_integrity_fairness.sql'), 'utf8');
-  const v5DumpSql = `${m1}\n\n${m2}\n\n${m3}\n\n${m4}\n`;
-  const v5SqlPath = join(backupDir, 'agy-d1-v5-test.sql');
-  const v5Sha = createHash('sha256').update(Buffer.from(v5DumpSql, 'utf8')).digest('hex');
-  writeFileSync(v5SqlPath, v5DumpSql, 'utf8');
-  writeFileSync(`${v5SqlPath}.sha256`, `${v5Sha}  agy-d1-v5-test.sql\n`, 'utf8');
-  const v5Report = verifyBackupSql({ sqlPath: v5SqlPath, writeReport: false });
-  assert.equal(v5Report.ok, true);
-  assert.equal(v5Report.integrity, 'ok');
-  assert.equal(v5Report.foreignKeys, 'ok');
-  assert.equal(Object.prototype.hasOwnProperty.call(v5Report.counts, 'policy_violation_alerts'), true);
+  // backup-d1.ps1 -DryRun smoke check (Windows)
+  if (IS_WIN) {
+    const psExe = resolvePowerShellExe();
+    const backupDry = spawnSync(
+      psExe,
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', BACKUP_D1_PS1, '-OutputFile', join(backupDir, 'dry.sql'), '-DryRun'],
+      { encoding: 'utf8', shell: false, windowsHide: true }
+    );
+    assert.equal(backupDry.status, 0, `backup-d1.ps1 -DryRun failed: ${backupDry.stderr || backupDry.stdout}`);
+    assert.ok(backupDry.stdout.includes('wrangler d1 export'));
+  }
 });
 
-test('root integrity-manifest.json is present (v0.5.0) and matches actual SHA-256 of all tracked runtime files', () => {
+test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-256 of all tracked runtime files', () => {
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.5.1');
+  assert.equal(manifest.version, '0.7.0');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
-  assert.ok(entries.length >= 8, `Expected >= 8 tracked integrity files, got ${entries.length}`);
+  assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
   for (const [relPath, expectedHash] of entries) {
     const absPath = join(REPO_ROOT, relPath);
     assert.equal(existsSync(absPath), true, `Tracked integrity file missing: ${relPath}`);
@@ -402,7 +452,11 @@ test('root integrity-manifest.json is present (v0.5.0) and matches actual SHA-25
   }
 });
 
-test('setup-cloudflare.ps1 supports lightweight and enterprise modes, whoami preflight, 0001..0003 migrations, RL_DASHBOARD, and deploy-before-secrets ordering', () => {
+test('setup-cloudflare.ps1 supports lightweight and enterprise modes, dynamic 0001..latest migrations, RL_DASHBOARD, and deploy-before-secrets ordering', (t) => {
+  if (!IS_WIN) {
+    t.skip('setup-cloudflare.ps1 execution check runs on Windows runners');
+    return;
+  }
   const psExe = resolvePowerShellExe();
 
   // Mode A: Lightweight (Cloudflare Access optional)
@@ -427,8 +481,12 @@ test('setup-cloudflare.ps1 supports lightweight and enterprise modes, whoami pre
   assert.equal(lightRes.status, 0, `setup-cloudflare.ps1 lightweight -DryRun failed:\n${lightRes.stdout}\n${lightRes.stderr}`);
   assert.ok(lightRes.stdout.includes('REQUIRE_CLOUDFLARE_ACCESS_EDGE=false'));
   assert.ok(lightRes.stdout.includes('DASHBOARD_ADMIN_TOKEN'));
-  assert.ok(lightRes.stdout.includes('0003_v4_family_upgrade.sql'));
+  assert.ok(lightRes.stdout.includes('0004_v5_roster_integrity_fairness.sql'));
+  assert.ok(lightRes.stdout.includes('0005_key_continuity.sql'));
+  assert.ok(lightRes.stdout.includes('0006_v7_hardening_forensics.sql'));
   assert.ok(lightRes.stdout.includes('RL_DASHBOARD'));
+  assert.ok(lightRes.stdout.includes('Sync & Safety'));
+  assert.ok(lightRes.stdout.includes('workers.dev'));
 
   // Mode B: Enterprise (mandatory Cloudflare Access Edge)
   const entRes = spawnSync(
@@ -489,9 +547,14 @@ test('setup-cloudflare.ps1 supports lightweight and enterprise modes, whoami pre
   assert.ok(deployIdx > 0 && secretIdx > 0 && deployIdx < secretIdx, 'wrangler deploy must run BEFORE wrangler secret put');
 });
 
-test('ci.yml deduplicates tests, dry-runs wrangler, and publishes release assets with contents: write', () => {
+test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and publishes release installers + SHA256SUMS', () => {
   const ciText = readFileSync(CI_YML, 'utf8');
   assert.equal(ciText.includes('node --test scripts/test-ops.test.mjs'), false, 'ci.yml must not duplicate test-ops.test.mjs alongside pnpm test');
+  assert.ok(ciText.includes('ubuntu-latest'), 'ci.yml must include ubuntu-latest cross-OS job');
+  assert.ok(ciText.includes('macos-latest'), 'ci.yml must include macos-latest cross-OS job');
+  assert.ok(ciText.includes('pnpm version:check'), 'ci.yml must enforce pnpm version:check');
+  assert.ok(ciText.includes('install-from-release.ps1'), 'ci.yml must publish install-from-release.ps1 as GitHub Release asset');
+  assert.ok(ciText.includes('install.sh'), 'ci.yml must publish install.sh as GitHub Release asset');
   assert.ok(ciText.includes('npx --yes wrangler deploy --dry-run --config $tmpWrangler'), 'ci.yml must dry-run Cloudflare Worker deploy via temporary .jsonc config');
   assert.ok(ciText.includes('wrangler.ci-dryrun.jsonc'), 'ci.yml must stage temporary .jsonc file for Wrangler 4.x compatibility');
   assert.ok(ciText.includes('wrangler.jsonc.example'), 'ci.yml must copy wrangler.jsonc.example into temporary .jsonc config');
@@ -499,10 +562,213 @@ test('ci.yml deduplicates tests, dry-runs wrangler, and publishes release assets
   assert.ok(ciText.includes('contents: write'), 'release-provenance must grant contents: write');
   assert.ok(ciText.includes('actions/upload-artifact@v4'), 'release-provenance must upload workflow artifact');
   assert.ok(ciText.includes('actions/attest-build-provenance@v2'), 'release-provenance must keep SLSA attestation');
-  assert.ok(ciText.includes('gh release'), 'release-provenance must attach zip and SHA256SUMS.txt to GitHub Release');
+  assert.ok(ciText.includes('gh release'), 'release-provenance must attach zip, installers and SHA256SUMS.txt to GitHub Release');
   assert.ok(ciText.includes('preview-*.png'), 'ci.yml must verify preview-*.png exclusion');
   assert.ok(ciText.includes('rules\\AGENTS.md'), 'ci.yml must verify rules/AGENTS.md inclusion');
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
+  assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
+  const installShText = readFileSync(INSTALL_SH, 'utf8');
+  assert.ok(installShText.includes('VERSION_LABEL="0.7.0"'));
+  assert.ok(installShText.includes('Sync & Safety'));
+});
+
+test('P0-6 CDP bridge security, email masking, closure token schema, safe Node resolver & HUD client invariants', async () => {
+  const {
+    isAllowedAntigravityCdpTarget,
+    maskEmailPrefix3,
+    resolveSafeNodeExecutable,
+    sanitizeAccountProfilesForCdp,
+    validateClientBridgeEnvelope,
+  } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+
+  // 1. Strict CDP target allowlist (rejects localhost, 127.0.0.1, external title wildcards, webviews, remote WS)
+  assert.equal(
+    isAllowedAntigravityCdpTarget(
+      {
+        type: 'page',
+        url: 'vscode-file://vscode-app/c:/Program%20Files/Antigravity/resources/app/out/vs/code/electron-sandbox/workbench/workbench.html',
+        title: 'Workspace',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/abc',
+      },
+      9222
+    ),
+    true
+  );
+  assert.equal(
+    isAllowedAntigravityCdpTarget(
+      {
+        type: 'page',
+        url: 'http://localhost:3000/',
+        title: 'Antigravity Dev App',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/abc',
+      },
+      9222
+    ),
+    false,
+    'http://localhost:* must be rejected even if title contains Antigravity'
+  );
+  assert.equal(
+    isAllowedAntigravityCdpTarget(
+      {
+        type: 'page',
+        url: 'https://127.0.0.1:8443/app',
+        title: 'Antigravity',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/abc',
+      },
+      9222
+    ),
+    false,
+    'https://127.0.0.1:* must be rejected'
+  );
+  assert.equal(
+    isAllowedAntigravityCdpTarget(
+      {
+        type: 'page',
+        url: 'https://evil.example/phish',
+        title: 'Antigravity Portal',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/abc',
+      },
+      9222
+    ),
+    false,
+    'Title wildcard must be rejected'
+  );
+  assert.equal(
+    isAllowedAntigravityCdpTarget(
+      {
+        type: 'page',
+        url: 'vscode-webview://1234/index.html',
+        title: 'Antigravity Webview',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/abc',
+      },
+      9222
+    ),
+    false
+  );
+  assert.equal(
+    isAllowedAntigravityCdpTarget(
+      {
+        type: 'page',
+        url: 'vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html',
+        title: 'Antigravity',
+        webSocketDebuggerUrl: 'ws://evil.example:9222/devtools/page/abc',
+      },
+      9222
+    ),
+    false,
+    'Non-loopback WS debugger URL must be rejected'
+  );
+
+  // 2. Prefix-3 email masking before CDP push
+  assert.equal(maskEmailPrefix3('alice.smith@example.com'), 'ali***@example.com');
+  assert.equal(maskEmailPrefix3('bob@example.com'), 'bo***@example.com');
+  assert.equal(maskEmailPrefix3('ab@example.com'), 'a***@example.com');
+  assert.equal(maskEmailPrefix3('ali***@example.com'), 'ali***@example.com');
+  const sanitizedProfiles = sanitizeAccountProfilesForCdp({
+    activeProfileKey: 'abcd1234',
+    profiles: [
+      { profileKey: 'abcd1234', email: 'alice.smith@example.com', rawEmail: 'alice.smith@example.com', displayName: 'Alice' },
+    ],
+  });
+  assert.equal(sanitizedProfiles.profiles[0].email, 'ali***@example.com');
+  assert.equal('rawEmail' in sanitizedProfiles.profiles[0], false);
+
+  // 3. Per-session closure token & closed schema validation
+  const tok = '0123456789abcdef0123456789abcdef';
+  assert.equal(validateClientBridgeEnvelope(JSON.stringify({ action: 'refresh' }), tok), null, 'Unauthenticated payload must be rejected');
+  assert.equal(validateClientBridgeEnvelope(JSON.stringify({ __agyFcToken: 'wrongtoken0000000000000000000000', payload: { action: 'refresh' } }), tok), null);
+  assert.deepEqual(
+    validateClientBridgeEnvelope(JSON.stringify({ __agyFcToken: tok, payload: { action: 'vote_grant', grantId: 'grant-1234', vote: 'approve' } }), tok),
+    { action: 'vote_grant', grantId: 'grant-1234', vote: 'approve' }
+  );
+  assert.equal(
+    validateClientBridgeEnvelope(JSON.stringify({ __agyFcToken: tok, payload: { action: 'vote_grant', grantId: 'grant-1234', vote: 'evil' } }), tok),
+    null,
+    'Invalid vote enum must be rejected (never default to approve)'
+  );
+  assert.equal(
+    validateClientBridgeEnvelope(JSON.stringify({ __agyFcToken: tok, payload: { action: 'refresh', extraKey: 1 } }), tok),
+    null,
+    'Unknown extra keys must be rejected'
+  );
+
+  // 4. Safe Node executable resolver prefers standalone node.exe over Electron Antigravity.exe
+  const resolvedNode = resolveSafeNodeExecutable({
+    execPathOverride: 'C:\\Program Files\\Antigravity\\Antigravity.exe',
+    envOverride: { ProgramFiles: 'C:\\Program Files', PATH: 'C:\\Program Files\\nodejs' },
+    platformOverride: 'win32',
+    existsSyncImpl: (p) => p.toLowerCase().endsWith('\\nodejs\\node.exe'),
+  });
+  assert.equal(resolvedNode.toLowerCase().endsWith('\\nodejs\\node.exe'), true);
+
+  // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
+  const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.0'"), true);
+  assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
+  assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
+  assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
+  assert.equal(hudSrc.includes('--agyfc-tier-l3-ink:#854D0E'), true, 'Light theme L3 ink must meet WCAG AA >= 4.5:1');
+  assert.equal(hudSrc.includes('prefers-reduced-motion: reduce'), true, 'HUD must support prefers-reduced-motion');
+  assert.equal(hudSrc.includes('localOnlyEnrollTitle'), true, 'HUD must include clickable Local-Only enrollment hint');
+
+  // Verify 100% zh-CN / en COPY key parity in composer-hud-client.js
+  const zhStart = hudSrc.indexOf("    'zh-CN': {");
+  const enStart = hudSrc.indexOf('    en: {', zhStart);
+  const copyEnd = hudSrc.indexOf('  var state = {', enStart);
+  assert.ok(zhStart > 0 && enStart > zhStart && copyEnd > enStart);
+  const extractKeys = (block) =>
+    new Set(
+      [...block.matchAll(/^\s{6}([A-Za-z0-9_]+)\s*:/gm)].map((m) => m[1])
+    );
+  const zhKeys = extractKeys(hudSrc.slice(zhStart, enStart));
+  const enKeys = extractKeys(hudSrc.slice(enStart, copyEnd));
+  assert.deepEqual([...zhKeys].sort(), [...enKeys].sort(), 'composer-hud-client.js zh-CN and en COPY keys must have 100% parity');
+});
+
+test('cross-OS notifications (win32-toast & win32-vote-popup): absolute SystemRoot powershell, macOS/Linux args, HiDPI Add_Shown & Light theme', async () => {
+  const {
+    buildLinuxNotifySendArgs,
+    buildMacOsNotificationArgs,
+    resolveWin32PowerShellExecutable,
+    showWin32Toast,
+  } = await import('../sidecars/monitor/win32-toast.mjs');
+  const { buildWin32VotePopupScript, showWin32VotePopup } = await import('../sidecars/monitor/win32-vote-popup.mjs');
+
+  const psResolved = resolveWin32PowerShellExecutable(
+    { SystemRoot: 'C:\\Windows' },
+    (p) => p.toLowerCase().endsWith('\\system32\\windowspowershell\\v1.0\\powershell.exe')
+  );
+  assert.equal(psResolved.toLowerCase(), 'c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe');
+
+  const macArgs = buildMacOsNotificationArgs({ title: 'Quota "Warning"', body: '5h left 10%', silent: false });
+  assert.equal(macArgs[0], '-e');
+  assert.ok(macArgs[1].includes('display notification'));
+  assert.ok(macArgs[1].includes('\\"Warning\\"'));
+
+  const linuxArgs = buildLinuxNotifySendArgs({ title: 'Quota Warning', body: '5h left 10%', silent: true });
+  assert.ok(linuxArgs.includes('--urgency'));
+  assert.ok(linuxArgs.includes('low'));
+  assert.ok(linuxArgs.includes('--'));
+
+  // DND suppresses notifications on all platforms
+  const dndRes = await showWin32Toast({
+    platformOverride: 'darwin',
+    title: 'Test',
+    dndUntilMs: Date.now() + 60_000,
+  });
+  assert.equal(dndRes.shown, false);
+  assert.equal(dndRes.reason, 'dnd_suppressed');
+
+  // Win32 vote popup uses post-DPI Add_Shown positioning & AppsUseLightTheme
+  const popupScript = buildWin32VotePopupScript({ locale: 'en', grantId: 'g-1', extraPct: 20 });
+  assert.ok(popupScript.includes('$f.Add_Shown('), 'Vote popup must position inside Add_Shown post-DPI');
+  assert.ok(popupScript.includes('$wa.Right - $f.Width - 16'), 'Vote popup must compute X from post-DPI $f.Width');
+  assert.ok(popupScript.includes('$wa.Bottom - $f.Height - 16'), 'Vote popup must compute Y from post-DPI $f.Height');
+  assert.ok(popupScript.includes('AppsUseLightTheme'), 'Vote popup must respect Windows Light/Dark theme');
+
+  // Non-Win32 vote popup degrades cleanly without spawning WinForms
+  const nonWinChoice = await showWin32VotePopup({ platformOverride: 'linux', skipNonWin32Toast: true });
+  assert.equal(nonWinChoice, 'dismiss_session');
 });
 
 test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en switching, and degrades gracefully without sidecar_sdk', async (t) => {
@@ -510,10 +776,44 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
     formatTabTitle,
     readQuotaStateSummary,
     renderMonitorHtml,
+    resolvePluginDataDir,
     startMonitorSidecar,
   } = await import('../sidecars/monitor/main.mjs');
   const dataDir = makeTempDir('agy-fc-sidecar-');
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+
+  // 0. Canonical state dir & surface-scoped PLUGIN_DATA redirect (`P1-L3` anti-split-brain parity with hooks/mcp-app)
+  const fakeHome = join(dataDir, 'fake-home');
+  const fakeLocalAppData = join(fakeHome, 'AppData', 'Local');
+  const fakeCanonical = join(fakeLocalAppData, 'agy-family-control', 'state');
+  const fakeLegacy = join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
+  const fakeCliSurface = join(fakeHome, '.gemini', 'antigravity-cli', 'plugin_data', 'agy-family-control');
+  const fakeIdeSurface = join(fakeHome, '.gemini', 'antigravity-ide', 'plugin_data', 'agy-family-control');
+  const fakeAcpSurface = join(fakeHome, '.gemini', 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const fakeCustomSandbox = join(dataDir, 'custom-sandbox');
+  const fakeOverrideDir = join(dataDir, 'explicit-override');
+  const baseEnv = { USERPROFILE: fakeHome, HOME: fakeHome, LOCALAPPDATA: fakeLocalAppData };
+
+  // Surface-scoped PLUGIN_DATA / AGY_FC_PLUGIN_DATA must redirect to canonical state dir when neither dir is populated
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeIdeSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeAcpSurface }, platform: 'win32' }), fakeCanonical);
+
+  // Empty canonical dir + populated legacy dir -> must fall back to legacy dir until canonical gets config/quota-state
+  mkdirSync(fakeCanonical, { recursive: true });
+  mkdirSync(fakeLegacy, { recursive: true });
+  writeFileSync(join(fakeLegacy, 'config.json'), '{}', 'utf8');
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeLegacy);
+
+  // Populated canonical dir -> prefers canonical over legacy
+  writeFileSync(join(fakeCanonical, 'quota-state.json'), '{}', 'utf8');
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
+
+  // Explicit AGY_FC_DATA_DIR_OVERRIDE, AGY_FC_STATE_DIR, and non-surface custom PLUGIN_DATA are honored
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_DATA_DIR_OVERRIDE: fakeOverrideDir, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeOverrideDir));
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: fakeOverrideDir, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), resolve(fakeOverrideDir));
+  assert.equal(resolvePluginDataDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCustomSandbox }, platform: 'win32' }), fakeCustomSandbox);
 
   // 1. Missing quota-state.json -> Chinese Standby by default + English via locale override
   const missingSummary = readQuotaStateSummary({ statePath: join(dataDir, 'quota-state.json') });
@@ -603,6 +903,23 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
   const unauthRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status`);
   assert.equal(unauthRes.status, 401);
 
+  // Query-string ?token= MUST be rejected (X-Sidecar-Token header only!)
+  const queryTokenRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status?token=unit-test-sidecar-token`);
+  assert.equal(queryTokenRes.status, 401, 'Query-string ?token= must be rejected');
+
+  // Cross-origin POST MUST be rejected with 403 origin_forbidden even with valid token
+  const crossOriginRes = await fetch(`http://127.0.0.1:${httpHandle.port}/api/settings`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Sidecar-Token': 'unit-test-sidecar-token',
+      Origin: 'https://evil.example',
+      'Sec-Fetch-Site': 'cross-site',
+    },
+    body: JSON.stringify({ composerHudEnabled: false }),
+  });
+  assert.equal(crossOriginRes.status, 403, 'Cross-origin POST must be rejected with 403');
+
   const authResZh = await fetch(`http://127.0.0.1:${httpHandle.port}/api/quota-status`, {
     headers: { 'X-Sidecar-Token': 'unit-test-sidecar-token' },
   });
@@ -639,6 +956,10 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
 });
 
 test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rules/, prunes stale files), install-from-release.ps1, and uninstall.ps1 work cleanly', (t) => {
+  if (!IS_WIN) {
+    t.skip('Windows PowerShell installer tests run on Windows runners');
+    return;
+  }
   const psExe = resolvePowerShellExe();
 
   const sandboxRoot = makeTempDir('agy-fc-ps-家庭测试-');
@@ -732,11 +1053,13 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
   assert.equal(existsSync(join(targetDir, 'packages')), false, 'Source packages/ must not be copied');
   assert.equal(existsSync(dataDir), true, 'DataDir must be initialized on install');
 
-  // Plant stale files inside target subdirs and verify -Force prunes them while preserving DataDir
+  // Plant stale root & subdir files (including legacy README.en.md) and verify -Force prunes them while preserving DataDir
   const stalePreview = join(targetDir, 'assets', 'preview-legacy.png');
   const staleDistFile = join(targetDir, 'dist', 'hooks', 'obsolete.mjs');
+  const staleReadmeEn = join(targetDir, 'README.en.md');
   writeFileSync(stalePreview, 'old', 'utf8');
   writeFileSync(staleDistFile, 'old', 'utf8');
+  writeFileSync(staleReadmeEn, 'legacy readme', 'utf8');
   const stateSentinel = join(dataDir, 'quota-state.json');
   writeFileSync(stateSentinel, '{"status":"ok"}', 'utf8');
 
@@ -760,6 +1083,19 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
   );
   assert.notEqual(noForceRes.status, 0, 'Expected install without -Force over existing TargetDir to fail');
 
+  const syntheticJoinUri =
+    'agy-join://v1/' +
+    Buffer.from(
+      JSON.stringify({
+        v: 1,
+        endpointUrl: 'https://agy-api.example.com',
+        dashboardUrl: 'https://agy.example.com',
+        familyId: '11111111-2222-4333-8444-555555555555',
+        enrollmentCode: 'FAM-TEST-JOIN-01',
+      }),
+      'utf8'
+    ).toString('base64url');
+
   const forceRes = spawnSync(
     psExe,
     [
@@ -774,6 +1110,8 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
       targetDir,
       '-DataDir',
       dataDir,
+      '-JoinPackage',
+      syntheticJoinUri,
       '-Force',
       '-SkipHotReload',
     ],
@@ -783,6 +1121,9 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
   assert.equal(existsSync(stateSentinel), true, '-Force upgrade must preserve ${PLUGIN_DATA}');
   assert.equal(existsSync(stalePreview), false, '-Force upgrade must prune stale assets/preview-*.png');
   assert.equal(existsSync(staleDistFile), false, '-Force upgrade must prune stale files inside subdirs');
+  assert.equal(existsSync(staleReadmeEn), false, '-Force upgrade must prune stale root files like README.en.md');
+  assert.equal(existsSync(join(dataDir, 'pending-join.json')), true, '-JoinPackage must stage pending-join.json');
+  assert.ok(forceRes.stdout.includes('Sync & Safety'), 'install.ps1 [Next] must reference Sync & Safety / 绑定与安全');
 
   // 3. Test install-from-release.ps1 (SHA-256 verification + offline zip extract + install)
   const releaseDir = join(sandboxRoot, 'release-stage');
@@ -968,6 +1309,10 @@ test('install.ps1 (Unicode, excludes preview-*.png, includes uninstall.ps1 & rul
 });
 
 test('real %LOCALAPPDATA%\\agy\\bin\\agy.exe plugin validate --strict passes against root repo with 0 warnings', (t) => {
+  if (!IS_WIN) {
+    t.skip('agy.exe validation check runs on Windows');
+    return;
+  }
   const agyExe = resolveDefaultAgyExecutable();
   if ((!agyExe || !existsSync(agyExe)) && process.env.CI) {
     t.skip('agy.exe is not installed on ephemeral CI runners');

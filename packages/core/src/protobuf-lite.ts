@@ -3,13 +3,15 @@ import type { LsSchemaHealth } from "./schemas.ts";
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 const textEncoder = new TextEncoder();
 
-// Verified Antigravity `ChatModelMetadata.usage` wire tags (`B-11` / `D-10`)
-const KNOWN_USAGE_WIRE_TAGS = new Set([2, 3, 5, 6, 9, 10, 13]);
+// Verified Antigravity `ChatModelMetadata.usage` wire tags (`B-11` / `D-10` / LS v2.39.0)
+// Includes additive v2.39.0 tags [1, 7, 8, 11, 12] alongside core billing tags [2, 3, 5, 6, 9, 10, 13].
+const KNOWN_USAGE_WIRE_TAGS = new Set([1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
 
 class LsSchemaHealthTracker {
   private unknownTagCount = 0;
   private readonly unknownTagSet = new Set<number>();
   private fallbackStreak = 0;
+  private totalFallbacks = 0;
   private totalDecoded = 0;
   private lastUpdatedAtMs = 0;
 
@@ -27,14 +29,21 @@ class LsSchemaHealthTracker {
 
   public recordFallback(nowMs = Date.now()): void {
     this.fallbackStreak += 1;
+    this.totalFallbacks += 1;
     this.lastUpdatedAtMs = nowMs;
   }
 
   public snapshot(): LsSchemaHealth {
+    // Protobuf is forward-compatible with additive unknown wire tags:
+    // drive `drift_detected` / `degraded` strictly from actual decode failures
+    // (`fallbackStreak` or high fallback ratio), NEVER additive unknown tags when `fallbackStreak === 0`!
+    const totalAttempts = this.totalDecoded + this.totalFallbacks;
+    const fallbackRatio =
+      totalAttempts >= 10 ? this.totalFallbacks / totalAttempts : 0;
     const status: LsSchemaHealth["status"] =
-      this.unknownTagCount >= 3 || this.fallbackStreak >= 5
+      this.fallbackStreak >= 5 || (totalAttempts >= 10 && fallbackRatio >= 0.5)
         ? "drift_detected"
-        : this.unknownTagCount > 0 || this.fallbackStreak >= 2
+        : this.fallbackStreak >= 2 || (totalAttempts >= 10 && fallbackRatio >= 0.2)
           ? "degraded"
           : "ok";
     return {
@@ -51,6 +60,7 @@ class LsSchemaHealthTracker {
     this.unknownTagCount = 0;
     this.unknownTagSet.clear();
     this.fallbackStreak = 0;
+    this.totalFallbacks = 0;
     this.totalDecoded = 0;
     this.lastUpdatedAtMs = 0;
   }
@@ -344,24 +354,37 @@ export function decodeGenMetadataBlob(blob: Uint8Array): DecodedGenMetadata {
 // STRICTLY FOR LOCAL COMPOSER HUD DISPLAY — NEVER UPLOADED TO CLOUD!
 // ============================================================================
 
-const KNOWN_AGY_MODEL_ENUMS: ReadonlyMap<number, string> = new Map([
+export const KNOWN_AGY_MODEL_ENUMS: ReadonlyMap<number, string> = new Map([
   [342, "GPT-OSS 120B (Medium)"],
   [1016, "Gemini 3.1 Pro (High)"],
+  [1018, "Gemini 3 Flash"],
+  [1019, "Gemini 3.5 Flash Lite"],
+  [1021, "Gemini 3.1 Flash Image"],
   [1026, "Claude Opus 4.6 (Thinking)"],
+  [1028, "Gemini 3.5 Flash Lite"],
   [1035, "Claude Sonnet 4.6 (Thinking)"],
+  [1037, "Claude Opus 4.5"],
+  [1050, "Gemini 3.1 Flash Lite"],
   [1071, "Gemini 3.6 Flash (High)"],
   [1132, "Gemini 3.5 Flash (High)"],
+  [1198, "Gemini 3.5 Flash Lite"],
   [1298, "Gemini 3.7 Flash"],
   [1318, "Gemini 3.8 Flash (High)"],
   [1319, "Gemini 3.8 Flash (Medium)"],
   [1320, "Gemini 3.8 Flash"],
+  [1322, "Gemini 3.8 Flash"],
+  [1400, "Claude Opus 5.5"],
   [1401, "Claude Opus 5.5 (Medium)"],
   [1402, "Claude Opus 5.5 (High)"],
+  [1403, "Claude Sonnet 5.5"],
+  [1404, "Claude Sonnet 5.5"],
+  [1405, "Claude Sonnet 5.5"],
   [1417, "Gemini 4 Argon (High)"],
   [1418, "Gemini 4 Argon (Medium)"],
   [1419, "Gemini 4 Argon (Low)"],
   [1427, "Gemini 4 Carbon (High)"],
   [1437, "Gemini 4 Carbon (Medium)"],
+  [1438, "Gemini 4 Carbon"],
   [1525, "Gemini 4 Hydrogen (High)"],
   [1526, "Gemini 4 Hydrogen (Medium)"],
   [1527, "Gemini 4 Hydrogen (Low)"],
@@ -370,12 +393,113 @@ const KNOWN_AGY_MODEL_ENUMS: ReadonlyMap<number, string> = new Map([
   [1531, "Gemini 4 Hydrogen (XHigh)"],
   [1532, "Gemini 4 Neon (High)"],
   [1533, "Gemini 4 Neon (Medium)"],
+  [1534, "Gemini 4 Neon"],
   [1535, "Gemini 4 Neon (XHigh)"],
   [1537, "Orchestrator (Neon)"],
+  [1578, "Gemini 4 Hydrogen"],
   [1667, "Orchestrator (Carbon)"],
   [1668, "Orchestrator (Argon)"],
   [1669, "Gemini 4 Hydrogen (Orchestrator)"],
+  [1681, "Gemini 4 Argon"],
 ]);
+
+export function resolveAgyModelEnum(enumId: number): string | null {
+  if (!Number.isInteger(enumId)) {
+    return null;
+  }
+  return KNOWN_AGY_MODEL_ENUMS.get(enumId) ?? null;
+}
+
+export interface DecodedDirectStepUsage {
+  readonly timestampMs: number | null;
+  readonly modelName: string | null;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly thinkingTokens: number;
+}
+
+function decodeProtoTimestampMs(bytes: Uint8Array | undefined): number | null {
+  if (!bytes || bytes.byteLength === 0) return null;
+  const f = scanProtoFields(bytes, 8);
+  if (!f) return null;
+  let seconds: number | null = null;
+  let nanos = 0;
+  for (const field of f) {
+    if (field.tag === 1 && field.varintValue !== undefined) {
+      const s = Number(BigInt.asIntN(64, field.varintValue));
+      if (Number.isFinite(s) && s > 0) seconds = s;
+    } else if (field.tag === 2 && field.varintValue !== undefined) {
+      const n = Number(BigInt.asIntN(64, field.varintValue));
+      if (Number.isFinite(n) && n >= 0) nanos = n;
+    }
+  }
+  return seconds !== null ? Math.round(seconds * 1000 + nanos / 1e6) : null;
+}
+
+/**
+ * Decodes direct numeric usage embedded in `steps (step_type = 15)` `metadata` blobs
+ * (field 9 -> usage: tag 1 modelEnum, tag 2 input, tag 3 output, tag 5 cacheRead, tag 9/10 thinking;
+ * timestamp from field 8 / 7 / 1). Used for DB-only sessions when `transcript*.jsonl` is absent.
+ */
+export function decodeStepDirectUsageMetadata(
+  blob: Uint8Array,
+): DecodedDirectStepUsage | null {
+  if (!blob || blob.byteLength === 0) return null;
+  const topFields = scanProtoFields(blob, 256);
+  if (!topFields) return null;
+
+  const usageBytes = topFields.find((f) => f.tag === 9 && f.wireType === 2 && f.bytesValue)?.bytesValue;
+  if (!usageBytes) return null;
+  const usageFields = scanProtoFields(usageBytes, 64);
+  if (!usageFields) return null;
+
+  let modelEnum = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cacheReadTokens = 0;
+  let thinkingTokens = 0;
+
+  for (const uf of usageFields) {
+    if (uf.tag === 1 && uf.varintValue !== undefined) {
+      modelEnum = toSafeNonNegativeInt(uf.varintValue) ?? modelEnum;
+    } else if (uf.tag === 2 && uf.varintValue !== undefined) {
+      inputTokens = toSafeNonNegativeInt(uf.varintValue) ?? inputTokens;
+    } else if (uf.tag === 3 && uf.varintValue !== undefined) {
+      outputTokens = toSafeNonNegativeInt(uf.varintValue) ?? outputTokens;
+    } else if (uf.tag === 5 && uf.varintValue !== undefined) {
+      cacheReadTokens = toSafeNonNegativeInt(uf.varintValue) ?? cacheReadTokens;
+    } else if ((uf.tag === 9 || uf.tag === 10) && uf.varintValue !== undefined) {
+      thinkingTokens = Math.max(
+        thinkingTokens,
+        toSafeNonNegativeInt(uf.varintValue) ?? 0,
+      );
+    }
+  }
+
+  if (inputTokens + outputTokens + cacheReadTokens === 0) {
+    return null;
+  }
+
+  const ts8 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 8 && f.wireType === 2)?.bytesValue,
+  );
+  const ts7 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 7 && f.wireType === 2)?.bytesValue,
+  );
+  const ts1 = decodeProtoTimestampMs(
+    topFields.find((f) => f.tag === 1 && f.wireType === 2)?.bytesValue,
+  );
+
+  return {
+    timestampMs: ts8 ?? ts7 ?? ts1 ?? null,
+    modelName: KNOWN_AGY_MODEL_ENUMS.get(modelEnum) ?? null,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    thinkingTokens,
+  };
+}
 
 export interface LocalContextCategoryMetric {
   readonly label: string;
@@ -680,6 +804,7 @@ function concatUint8Arrays(chunks: readonly Uint8Array[]): Uint8Array {
 }
 
 export function encodeGenMetadataBlob(input: {
+  modelEnum?: number;
   baseModel?: string;
   tieredModel?: string;
   inputTokens?: number;
@@ -720,6 +845,9 @@ export function encodeGenMetadataBlob(input: {
   }
 
   const chatParts: Uint8Array[] = [];
+  if (input.modelEnum !== undefined && input.modelEnum > 0) {
+    chatParts.push(encodeVarintField(3, input.modelEnum));
+  }
   if (usageParts.length > 0) {
     chatParts.push(encodeLengthDelimitedField(4, concatUint8Arrays(usageParts)));
   }
@@ -734,6 +862,45 @@ export function encodeGenMetadataBlob(input: {
     );
   }
   return encodeLengthDelimitedField(1, concatUint8Arrays(chatParts));
+}
+
+export function encodeStepDirectUsageMetadataBlob(input: {
+  modelEnum?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  thinkingTokens?: number;
+  timestampMs?: number;
+}): Uint8Array {
+  const usageParts: Uint8Array[] = [];
+  if (input.modelEnum !== undefined && input.modelEnum > 0) {
+    usageParts.push(encodeVarintField(1, input.modelEnum));
+  }
+  if (input.inputTokens !== undefined) {
+    usageParts.push(encodeVarintField(2, input.inputTokens));
+  }
+  if (input.outputTokens !== undefined) {
+    usageParts.push(encodeVarintField(3, input.outputTokens));
+  }
+  if (input.cacheReadTokens !== undefined) {
+    usageParts.push(encodeVarintField(5, input.cacheReadTokens));
+  }
+  if (input.thinkingTokens !== undefined) {
+    usageParts.push(encodeVarintField(10, input.thinkingTokens));
+  }
+
+  const topParts: Uint8Array[] = [];
+  if (input.timestampMs !== undefined && input.timestampMs > 0) {
+    const secs = Math.floor(input.timestampMs / 1000);
+    const nanos = Math.round((input.timestampMs % 1000) * 1e6);
+    const tsPayload = concatUint8Arrays([
+      encodeVarintField(1, secs),
+      ...(nanos > 0 ? [encodeVarintField(2, nanos)] : []),
+    ]);
+    topParts.push(encodeLengthDelimitedField(8, tsPayload));
+  }
+  topParts.push(encodeLengthDelimitedField(9, concatUint8Arrays(usageParts)));
+  return concatUint8Arrays(topParts);
 }
 
 export function encodeStepGenIndexMetadataBlob(genIdx: number): Uint8Array {

@@ -1,0 +1,23 @@
+{
+  "name": "@agy-family-control/cli",
+  "version": "0.7.0",
+  "private": false,
+  "type": "module",
+  "description": "Zero-dependency cross-OS unified CLI for agy-family-control (status, doctor, join, deploy, open, host, install).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "agy-family-control": "./bin/agy-family-control.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/"
+  ],
+  "scripts": {
+    "build": "node --check ./bin/agy-family-control.mjs && node --check ./src/cli.mjs && node --check ./src/state.mjs && node --check ./src/commands.mjs",
+    "typecheck": "node --check ./bin/agy-family-control.mjs && node --check ./src/cli.mjs && node --check ./src/state.mjs && node --check ./src/commands.mjs",
+    "test": "node --test test/cli.test.mjs"
+  }
+}

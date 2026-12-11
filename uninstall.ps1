@@ -1,14 +1,17 @@
 ﻿<#
 .SYNOPSIS
-  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.5.0).
+  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.7.0).
 
 .DESCRIPTION
   Removes the installed agy-family-control plugin bundle while preserving user
-  persistent state by default. Detects running Monitor Sidecar processes that may
-  lock sidecars\monitor before removal and prints clear bilingual guidance.
+  persistent state by default. Detects running Monitor Sidecar & MCP processes
+  (both `node.exe` and `Antigravity.exe` plus `sidecar-heartbeat.json` / `composer-hud.lock` PIDs)
+  that may lock `sidecars\monitor` before removal and prints clear bilingual guidance.
 
   Optional switches:
-    -PurgeData        Also deletes ${PLUGIN_DATA} and %LOCALAPPDATA%\agy-family-control\audit
+    -PurgeData        Also deletes unified `%LOCALAPPDATA%\agy-family-control\state`,
+                      outbound audit logs, and legacy `antigravity` / `antigravity-cli` /
+                      `antigravity-ide` plugin_data directories
     -PurgeCredentials Also deletes agy-family-control:vault:* entries from Win32 Credential Manager
                       (strictly scoped; never touches Antigravity's own gemini:antigravity credential)
     -DryRun           Previews all actions with zero filesystem or credential mutations
@@ -19,10 +22,13 @@ param(
     [string]$TargetDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'),
 
     [Parameter()]
-    [string]$DataDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data\agy-family-control'),
+    [string]$DataDir = (Join-Path -Path $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }) -ChildPath 'agy-family-control\state'),
 
     [Parameter()]
-    [string]$AuditRootDir = (Join-Path -Path $env:LOCALAPPDATA -ChildPath 'agy-family-control'),
+    [string]$AuditRootDir = (Join-Path -Path $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }) -ChildPath 'agy-family-control'),
+
+    [Parameter()]
+    [string[]]$ExtraDataDirs = @(),
 
     [Parameter()]
     [string]$CredentialPrefix = 'agy-family-control:vault:',
@@ -85,7 +91,11 @@ function Assert-SafeRemovalPath {
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config'),
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins'),
         (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity'),
-        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data')
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-cli'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-cli\plugin_data'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide\plugin_data')
     )) {
         if (-not [string]::IsNullOrWhiteSpace($protected)) {
             $normProtected = [System.IO.Path]::GetFullPath($protected).TrimEnd('\', '/')
@@ -98,25 +108,67 @@ function Assert-SafeRemovalPath {
 
 function Find-LockingPluginProcesses {
     param(
-        [Parameter(Mandatory = $true)][string]$PluginRootPath
+        [Parameter(Mandatory = $true)][string]$PluginRootPath,
+        [Parameter()][string[]]$StateDirs = @()
     )
     $foundProcs = [System.Collections.Generic.List[object]]::new()
+    $seenPids = [System.Collections.Generic.HashSet[int]]::new()
     $normTarget = [System.IO.Path]::GetFullPath($PluginRootPath).TrimEnd('\', '/')
     $normTargetSlash = $normTarget.Replace('\', '/')
     $defaultLivePlugin = [System.IO.Path]::GetFullPath((Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control')).TrimEnd('\', '/')
+
+    # 1. Inspect `sidecar-heartbeat.json` and `composer-hud.lock` PIDs across state directories
+    foreach ($sDir in $StateDirs) {
+        if ([string]::IsNullOrWhiteSpace($sDir) -or (-not (Test-Path -LiteralPath $sDir -PathType Container))) {
+            continue
+        }
+        foreach ($pidFile in @('sidecar-heartbeat.json', 'composer-hud.lock')) {
+            $fullPidFile = Join-Path -Path $sDir -ChildPath $pidFile
+            if (-not (Test-Path -LiteralPath $fullPidFile -PathType Leaf)) {
+                continue
+            }
+            try {
+                $parsed = Get-Content -LiteralPath $fullPidFile -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($null -ne $parsed -and $null -ne $parsed.pid) {
+                    $candidatePid = [int]$parsed.pid
+                    if ($candidatePid -gt 0 -and $candidatePid -ne $PID -and $seenPids.Add($candidatePid)) {
+                        $liveProc = Get-Process -Id $candidatePid -ErrorAction SilentlyContinue
+                        if ($null -ne $liveProc) {
+                            $foundProcs.Add([pscustomobject]@{
+                                ProcessId   = $candidatePid
+                                CommandLine = "$($liveProc.ProcessName) (from $pidFile)"
+                            })
+                        }
+                    }
+                }
+            } catch {
+                # Ignore corrupt or transient lock/heartbeat json
+            }
+        }
+    }
+
+    # 2. Scan both `node.exe` AND `Antigravity.exe` sidecar/MCP processes via CIM
     try {
-        $procs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop)
+        $procs = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe' OR Name='Antigravity.exe'" -ErrorAction Stop)
         foreach ($p in $procs) {
+            $procId = [int]$p.ProcessId
+            if ($procId -le 0 -or $procId -eq $PID) {
+                continue
+            }
             $cmd = [string]$p.CommandLine
             if ([string]::IsNullOrWhiteSpace($cmd)) {
                 continue
             }
             $cmdSlash = $cmd.Replace('\', '/')
             $hitsTarget = ($cmdSlash.IndexOf($normTargetSlash, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
-            $hitsSidecar = ($cmdSlash -imatch 'agy-family-control/sidecars/monitor/' -or $cmdSlash -imatch 'agy-family-control/dist/mcp-app/server\.mjs')
-            if ($hitsTarget -or ($hitsSidecar -and ($normTarget -ieq $defaultLivePlugin))) {
+            $hitsSidecar = (
+                $cmdSlash -imatch 'agy-family-control/sidecars/monitor/' -or
+                $cmdSlash -imatch 'agy-family-control/dist/mcp-app/server\.mjs' -or
+                ($p.Name -ieq 'Antigravity.exe' -and $cmdSlash -imatch 'sidecar_sdk' -and $cmdSlash -imatch '\bmain\.mjs\b')
+            )
+            if (($hitsTarget -or ($hitsSidecar -and ($normTarget -ieq $defaultLivePlugin))) -and $seenPids.Add($procId)) {
                 $foundProcs.Add([pscustomobject]@{
-                    ProcessId   = $p.ProcessId
+                    ProcessId   = $procId
                     CommandLine = $cmd
                 })
             }
@@ -264,10 +316,34 @@ $resolvedTarget = [System.IO.Path]::GetFullPath($TargetDir)
 $resolvedData = [System.IO.Path]::GetFullPath($DataDir)
 $resolvedAuditRoot = [System.IO.Path]::GetFullPath($AuditRootDir)
 $resolvedAuditSubdir = Join-Path -Path $resolvedAuditRoot -ChildPath 'audit'
+$resolvedUnifiedStateSubdir = Join-Path -Path $resolvedAuditRoot -ChildPath 'state'
+$defaultLiveTarget = [System.IO.Path]::GetFullPath((Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'))
+$isDefaultLiveUninstall = ($resolvedTarget -ieq $defaultLiveTarget) -and (-not $PSBoundParameters.ContainsKey('DataDir')) -and (-not $PSBoundParameters.ContainsKey('AuditRootDir'))
+
+$dataDirsToInspect = [System.Collections.Generic.List[string]]::new()
+$seenDataDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($candDir in @(
+    $resolvedData,
+    $resolvedUnifiedStateSubdir
+) + @($ExtraDataDirs) + $(if ($isDefaultLiveUninstall) {
+    @(
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data\agy-family-control'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-cli\plugin_data\agy-family-control'),
+        (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity-ide\plugin_data\agy-family-control')
+    )
+} else { @() })) {
+    if ([string]::IsNullOrWhiteSpace($candDir)) { continue }
+    $fullDir = [System.IO.Path]::GetFullPath($candDir)
+    if ($seenDataDirs.Add($fullDir)) {
+        $dataDirsToInspect.Add($fullDir)
+    }
+}
 
 Assert-SafeRemovalPath -CandidatePath $resolvedTarget -Label 'TargetDir'
 if ($PurgeData) {
-    Assert-SafeRemovalPath -CandidatePath $resolvedData -Label 'DataDir'
+    foreach ($d in $dataDirsToInspect) {
+        Assert-SafeRemovalPath -CandidatePath $d -Label 'DataDir'
+    }
     Assert-SafeRemovalPath -CandidatePath $resolvedAuditRoot -Label 'AuditRootDir'
 }
 if ($PurgeCredentials) {
@@ -277,7 +353,7 @@ if ($PurgeCredentials) {
 }
 
 # 0. Check for running plugin Sidecar / MCP processes that may hold locks on sidecars\monitor
-$lockingProcs = @(Find-LockingPluginProcesses -PluginRootPath $resolvedTarget | Where-Object { $null -ne $_ })
+$lockingProcs = @(Find-LockingPluginProcesses -PluginRootPath $resolvedTarget -StateDirs $dataDirsToInspect.ToArray() | Where-Object { $null -ne $_ })
 if ($lockingProcs.Count -gt 0) {
     $pidList = ($lockingProcs | ForEach-Object { $_.ProcessId }) -join ', '
     Write-Host "[Warning / 警告] Detected running agy-family-control process(es) (PID: $pidList) that may lock files under '$resolvedTarget\sidecars\monitor'." -ForegroundColor Yellow
@@ -307,17 +383,19 @@ if (Test-Path -LiteralPath $resolvedTarget) {
     Write-Host "[Uninstall] Plugin directory not found (already clean) / 插件目录不存在（无需清理）: $resolvedTarget"
 }
 
-# 2. Optional purge of ${PLUGIN_DATA} and local outbound audit log directory
+# 2. Optional purge of unified state, legacy surface plugin_data dirs, and local outbound audit logs
 if ($PurgeData) {
-    if (Test-Path -LiteralPath $resolvedData) {
-        if ($DryRun) {
-            Write-Host "[DryRun] Would purge persistent plugin_data directory / 将清除用户数据目录: $resolvedData"
-        } else {
-            Remove-TreeSafe -DirectoryPath $resolvedData
-            Write-Host "[Uninstall] Purged persistent plugin_data directory / 已清除用户数据目录: $resolvedData"
+    foreach ($dirToPurge in $dataDirsToInspect) {
+        if (Test-Path -LiteralPath $dirToPurge) {
+            if ($DryRun) {
+                Write-Host "[DryRun] Would purge persistent plugin_data directory / 将清除用户数据目录: $dirToPurge"
+            } else {
+                Remove-TreeSafe -DirectoryPath $dirToPurge
+                Write-Host "[Uninstall] Purged persistent plugin_data directory / 已清除用户数据目录: $dirToPurge"
+            }
+        } elseif ($dirToPurge -ieq $resolvedData) {
+            Write-Host "[Uninstall] Persistent plugin_data directory not present / 用户数据目录不存在: $dirToPurge"
         }
-    } else {
-        Write-Host "[Uninstall] Persistent plugin_data directory not present / 用户数据目录不存在: $resolvedData"
     }
 
     if (Test-Path -LiteralPath $resolvedAuditSubdir) {

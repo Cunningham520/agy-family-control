@@ -13,10 +13,10 @@
   family members on Windows 10/11 x64.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Force
+  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\install-from-release.ps1 -Version v0.4.0 -Force
+  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.0 -Force
 #>
 [CmdletBinding()]
 param(
@@ -30,7 +30,10 @@ param(
     [string]$TargetDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'),
 
     [Parameter()]
-    [string]$DataDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data\agy-family-control'),
+    [string]$DataDir = (Join-Path -Path $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }) -ChildPath 'agy-family-control\state'),
+
+    [Parameter()]
+    [string]$JoinPackage = '',
 
     [Parameter()]
     [string]$AssetZipPath = '',
@@ -228,7 +231,7 @@ if ($Version -ieq 'latest') {
 } else {
     $normalizedTag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
     if ($normalizedTag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9_.-]+)?$') {
-        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.4.0'."
+        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.7.0'."
     }
     $baseReleaseUrl = "https://github.com/$Repo/releases/download/$normalizedTag"
 }
@@ -237,7 +240,7 @@ $zipUrl = "$baseReleaseUrl/$assetName"
 $checksumsUrl = "$baseReleaseUrl/$checksumFileName"
 
 Write-Host "==================================================================" -ForegroundColor DarkCyan
-Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.4.0)" -ForegroundColor White
+Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.7.0)" -ForegroundColor White
 Write-Host " Windows 免编译发行包安装器（SHA-256 严格校验 · 零管理员权限）" -ForegroundColor Gray
 Write-Host "==================================================================" -ForegroundColor DarkCyan
 
@@ -342,6 +345,7 @@ try {
         TargetDir = $resolvedTarget
         DataDir   = $resolvedData
     }
+    if (-not [string]::IsNullOrWhiteSpace($JoinPackage)) { $installParams['JoinPackage'] = $JoinPackage }
     if ($Force) { $installParams['Force'] = $true }
     if ($SkipHotReload) { $installParams['SkipHotReload'] = $true }
 
@@ -357,8 +361,10 @@ try {
     Write-Host "1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
     Write-Host "   打开 Antigravity -> Plugins Manager，确认 'agy-family-control' 已启用。"
     Write-Host "2. Offline mode works immediately! To join a family hub, open the MCP App panel"
-    Write-Host "   ('家庭配额控制') -> Sync tab -> paste the admin's one-click join string (agy-join://v1/...)."
-    Write-Host "   离线单机模式立即可用！如需加入家庭组，打开「家庭配额控制」面板 -> 同步页 -> 粘贴管理员发来的一键加入串（agy-join://v1/...）。"
+    Write-Host "   ('Family Quota Control' / '家庭配额控制') -> 'Sync & Safety' (绑定与安全) tab"
+    Write-Host "   and paste the admin's one-click join string (agy-join://v1/...) + Family Passkey,"
+    Write-Host "   or run in terminal: agy-family-control join `"agy-join://v1/...`""
+    Write-Host "   离线单机模式立即可用！如需加入家庭组，打开「家庭配额控制」面板 ->「绑定与安全」标签页，粘贴加入串与家庭口令即可。"
     Write-Host "3. To uninstall later, run:"
     Write-Host "   如需卸载，请运行：powershell -ExecutionPolicy Bypass -File `"$resolvedTarget\uninstall.ps1`""
     Write-Host ""

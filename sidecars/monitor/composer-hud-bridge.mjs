@@ -1,23 +1,26 @@
 /**
- * Optional Passive Loopback Composer HUD Bridge for Antigravity on Windows (`v0.5.0`).
+ * Optional Passive Loopback Composer HUD Bridge for Antigravity (`v0.7.0`).
  *
  * HONEST DISCLOSURE (`U02`):
  *   - Core plugin features (Lifecycle Hooks, MCP App control panel, Monitor Sidecar,
  *     and Local LS RPC quota tracking) are 100% native and zero-CDP.
  *   - This bridge is an OPTIONAL UI enhancement layer that passively reads an already-open
  *     `%APPDATA%\Antigravity\DevToolsActivePort` on loopback `127.0.0.1` (zero `.lnk` shortcut
- *     tampering, zero V8 debuggers, zero Google OAuth / credential access) to render inline
- *     composer readouts and in-app vote modals.
+ *     tampering, zero V8 debuggers, zero Google OAuth / credential access) and attaches ONLY
+ *     to verified Antigravity workbench targets (`vscode-file://vscode-app/...`), masking all
+ *     emails before push and authenticating renderer callbacks via a per-session closure token.
  *   - Exposes live `isAttached()` & `activeTargets` status to `/api/quota-status` and
  *     `${PLUGIN_DATA}/sidecar-heartbeat.json` so UIs and Health Doctor always report honestly.
- *   - When no DevTools port is active, degrades silently with zero errors and uses Windows
- *     non-focus-stealing WinRT Toasts + hardened non-focus-stealing WinForms fallback popups.
+ *   - When no DevTools port is active, degrades silently with zero errors and uses native
+ *     non-focus-stealing OS notifications (WinRT Toast + hardened WinForms fallback on Windows,
+ *     `osascript` on macOS, `notify-send` on Linux).
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isInQuietHoursOrDnd, showWin32Toast } from './win32-toast.mjs';
@@ -26,6 +29,13 @@ import { showWin32VotePopup } from './win32-vote-popup.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIENT_SCRIPT_PATH = join(__dirname, 'composer-hud-client.js');
 const PROFILE_KEY_RE = /^[a-f0-9]{8,64}$/i;
+const GRANT_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+const BUCKET_ID_RE = /^(?:\*|[a-z0-9][a-z0-9._-]{0,47})$/i;
+const MAX_CLIENT_BRIDGE_MSG_BYTES = 4096;
+const TELEMETRY_ACTIVE_MIN_INTERVAL_MS = 8_000;
+const TELEMETRY_IDLE_INITIAL_INTERVAL_MS = 45_000;
+const TELEMETRY_IDLE_MAX_INTERVAL_MS = 180_000;
+
 const SETTING_KEYS = [
   'composerHudEnabled',
   'composerLocalStatsEnabled',
@@ -34,6 +44,426 @@ const SETTING_KEYS = [
   'votePopupEnabled',
   'privacyBlurEnabled',
 ];
+const SETTING_KEY_SET = new Set(SETTING_KEYS);
+const ALLOWED_CLIENT_ACTIONS = new Set([
+  'set_settings',
+  'set_dnd',
+  'set_reminder',
+  'cancel_reminder',
+  'snooze_grant',
+  'refresh',
+  'identity_probe',
+  'switch_preflight',
+  'set_account_alias',
+  'remove_account_profile',
+  'vote_grant',
+  'request_grant',
+]);
+
+function isPureAscii(str) {
+  for (let i = 0; i < str.length; i++) {
+    if (str.charCodeAt(i) > 127) return false;
+  }
+  return true;
+}
+
+function isRealNodeBinaryPath(candidate) {
+  if (typeof candidate !== 'string' || !candidate.trim()) return false;
+  if (/\.(?:cmd|bat)$/i.test(candidate)) return false;
+  return /^node(?:\.exe)?$/i.test(basename(candidate));
+}
+
+/**
+ * Resolves a real standalone `node.exe` / `node` binary suitable for `spawn(..., { shell: false })`.
+ * Strictly prefers standalone Node.js over host Electron binaries (`Antigravity.exe`) and
+ * rejects `.cmd`/`.bat` batch wrappers (safe across non-ASCII Windows user profiles).
+ */
+export function resolveSafeNodeExecutable({
+  execPathOverride = process.execPath,
+  envOverride = process.env,
+  platformOverride = process.platform,
+  existsSyncImpl = existsSync,
+} = {}) {
+  const env = envOverride || process.env;
+  const currentExec = typeof execPathOverride === 'string' ? execPathOverride.trim() : '';
+  const isWin = platformOverride === 'win32';
+  const binName = isWin ? 'node.exe' : 'node';
+
+  const preferredCandidates = [];
+  const fallbackCandidates = [];
+
+  if (isRealNodeBinaryPath(currentExec)) {
+    if (!isWin || isPureAscii(currentExec)) preferredCandidates.push(currentExec);
+    else fallbackCandidates.push(currentExec);
+  }
+
+  if (isWin) {
+    const stdPaths = [
+      env.ProgramFiles ? join(env.ProgramFiles, 'nodejs', 'node.exe') : 'C:\\Program Files\\nodejs\\node.exe',
+      env['ProgramFiles(x86)'] ? join(env['ProgramFiles(x86)'], 'nodejs', 'node.exe') : '',
+      env.NVM_SYMLINK ? join(env.NVM_SYMLINK, 'node.exe') : '',
+      env.FNM_MULTISHELL_PATH ? join(env.FNM_MULTISHELL_PATH, 'node.exe') : '',
+      env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'nodejs', 'node.exe') : '',
+    ].filter(Boolean);
+    for (const p of stdPaths) {
+      if (isPureAscii(p)) preferredCandidates.push(p);
+      else fallbackCandidates.push(p);
+    }
+  } else {
+    for (const p of ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']) {
+      preferredCandidates.push(p);
+    }
+  }
+
+  const pathEnv = typeof env.PATH === 'string' ? env.PATH : typeof env.Path === 'string' ? env.Path : '';
+  if (pathEnv) {
+    for (const dir of pathEnv.split(delimiter)) {
+      const trimmed = dir.trim();
+      if (!trimmed) continue;
+      const cand = join(trimmed, binName);
+      if (!isWin || isPureAscii(cand)) preferredCandidates.push(cand);
+      else fallbackCandidates.push(cand);
+    }
+  }
+
+  const seen = new Set();
+  for (const cand of [...preferredCandidates, ...fallbackCandidates]) {
+    const key = isWin ? cand.toLowerCase() : cand;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (isRealNodeBinaryPath(cand) && existsSyncImpl(cand)) {
+      return cand;
+    }
+  }
+
+  return binName;
+}
+
+/**
+ * Masks an email address with prefix-3 redaction (`abc***@domain`, short-local-part safe, idempotent).
+ * Ensures raw plaintext Google emails are NEVER pushed into renderer CDP DOM payloads.
+ */
+export function maskEmailPrefix3(rawEmail) {
+  const raw = String(rawEmail ?? '').trim();
+  if (!raw) return '';
+  const at = raw.indexOf('@');
+  if (at <= 0 || at === raw.length - 1) return '***';
+  const local = raw.slice(0, at);
+  const domain = raw.slice(at + 1);
+  if (local.endsWith('***')) {
+    return `${local}@${domain}`;
+  }
+  const keep = local.length >= 4 ? 3 : local.length === 3 ? 2 : 1;
+  return `${local.slice(0, keep)}***@${domain}`;
+}
+
+function sanitizeSingleAccountProfileForCdp(profile) {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return profile;
+  const clone = { ...profile };
+  if ('rawEmail' in clone) delete clone.rawEmail;
+  if (typeof clone.email === 'string' && clone.email.trim()) {
+    clone.email = maskEmailPrefix3(clone.email);
+  }
+  if (typeof clone.accountEmail === 'string' && clone.accountEmail.trim()) {
+    clone.accountEmail = maskEmailPrefix3(clone.accountEmail);
+  }
+  return clone;
+}
+
+/**
+ * Produces a deep-cloned `accountProfiles` view safe for CDP renderer injection with all emails masked.
+ */
+export function sanitizeAccountProfilesForCdp(accountProfiles) {
+  if (!accountProfiles) return null;
+  if (Array.isArray(accountProfiles)) {
+    return accountProfiles.map(sanitizeSingleAccountProfileForCdp);
+  }
+  if (typeof accountProfiles !== 'object') return null;
+  const clone = { ...accountProfiles };
+  if (Array.isArray(clone.profiles)) {
+    clone.profiles = clone.profiles.map(sanitizeSingleAccountProfileForCdp);
+  }
+  if (clone.activeAccount && typeof clone.activeAccount === 'object') {
+    clone.activeAccount = sanitizeSingleAccountProfileForCdp(clone.activeAccount);
+  }
+  if (typeof clone.email === 'string' && clone.email.trim()) {
+    clone.email = maskEmailPrefix3(clone.email);
+  }
+  return clone;
+}
+
+function sanitizeSummaryForCdp(summary) {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return summary ?? null;
+  const clone = { ...summary };
+  if ('rawEmail' in clone) delete clone.rawEmail;
+  if (typeof clone.email === 'string' && clone.email.trim()) {
+    clone.email = maskEmailPrefix3(clone.email);
+  }
+  if (typeof clone.activeAccountEmail === 'string' && clone.activeAccountEmail.trim()) {
+    clone.activeAccountEmail = maskEmailPrefix3(clone.activeAccountEmail);
+  }
+  return clone;
+}
+
+/**
+ * Strict CDP target allowlist (P0-6):
+ * ONLY attaches to verified Antigravity Electron workbench targets (`vscode-file://vscode-app/...`
+ * or `antigravity://workbench|app|jetski/...`) over a loopback WebSocket debugger URL.
+ * Strictly REJECTS `http(s)://localhost:*`, `http(s)://127.0.0.1:*`, `vscode-webview://`,
+ * external origins, and title-substring wildcards.
+ */
+export function isAllowedAntigravityCdpTarget(item, expectedPort = null) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.type !== 'page') return false;
+  if (typeof item.webSocketDebuggerUrl !== 'string' || !item.webSocketDebuggerUrl.trim()) return false;
+
+  // Verify debugger WebSocket itself is strictly loopback (and matches expected DevTools port if given)
+  let wsParsed;
+  try {
+    wsParsed = new URL(item.webSocketDebuggerUrl);
+  } catch {
+    return false;
+  }
+  if (wsParsed.protocol !== 'ws:' && wsParsed.protocol !== 'wss:') return false;
+  const wsHost = wsParsed.hostname.toLowerCase();
+  if (wsHost !== '127.0.0.1' && wsHost !== '::1' && wsHost !== '[::1]') return false;
+  if (expectedPort !== null && expectedPort !== undefined) {
+    const wsPort = Number.parseInt(wsParsed.port || '', 10);
+    if (wsPort !== Number(expectedPort)) return false;
+  }
+
+  const rawUrl = typeof item.url === 'string' ? item.url.trim() : '';
+  if (!rawUrl) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  const protocol = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  let decodedPath = '';
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname || '').replace(/\\/g, '/').toLowerCase();
+  } catch {
+    return false;
+  }
+
+  if (decodedPath.includes('..') || decodedPath.includes('\0')) return false;
+
+  if (protocol === 'vscode-file:') {
+    if (host !== 'vscode-app') return false;
+    if (decodedPath.includes('/extensions/') || decodedPath.includes('/webview/') || decodedPath.includes('/webviews/')) {
+      return false;
+    }
+    const isWorkbenchHtml =
+      /\/vs\/code\/electron-(?:sandbox|browser)\/workbench\/[^/]+\.html$/i.test(decodedPath) ||
+      /\/(?:workbench|jetski|antigravity)[^/]*\.html$/i.test(decodedPath);
+    return isWorkbenchHtml;
+  }
+
+  if (protocol === 'antigravity:') {
+    if (host !== 'workbench' && host !== 'app' && host !== 'jetski') return false;
+    return !decodedPath.includes('/webview');
+  }
+
+  return false;
+}
+
+function stripBridgeControlChars(raw, maxLen) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function hasOnlyKeys(obj, allowedSet) {
+  for (const key of Object.keys(obj)) {
+    if (!allowedSet.has(key)) return false;
+  }
+  return true;
+}
+
+/**
+ * Validates and authenticates a renderer-to-bridge CDP binding envelope using a per-session
+ * CSPRNG token (`timingSafeEqual`) plus strict per-action closed schema validation.
+ */
+export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
+  if (typeof rawJson !== 'string' || rawJson.length === 0 || Buffer.byteLength(rawJson, 'utf8') > MAX_CLIENT_BRIDGE_MSG_BYTES) {
+    return null;
+  }
+  if (typeof expectedSessionToken !== 'string' || expectedSessionToken.length < 16) {
+    return null;
+  }
+
+  let envelope;
+  try {
+    envelope = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return null;
+  if (!hasOnlyKeys(envelope, new Set(['__agyFcToken', 'payload']))) return null;
+
+  const providedToken = typeof envelope.__agyFcToken === 'string' ? envelope.__agyFcToken : '';
+  const providedBuf = Buffer.from(providedToken, 'utf8');
+  const expectedBuf = Buffer.from(expectedSessionToken, 'utf8');
+  if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
+    return null;
+  }
+
+  const msg = envelope.payload;
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return null;
+  const action = typeof msg.action === 'string' ? msg.action : '';
+  if (!ALLOWED_CLIENT_ACTIONS.has(action)) return null;
+
+  switch (action) {
+    case 'refresh':
+    case 'identity_probe':
+    case 'switch_preflight': {
+      if (!hasOnlyKeys(msg, new Set(['action']))) return null;
+      return { action };
+    }
+    case 'set_settings': {
+      const allowed = new Set(['action', ...SETTING_KEYS]);
+      if (!hasOnlyKeys(msg, allowed)) return null;
+      const patch = {};
+      for (const key of SETTING_KEYS) {
+        if (key in msg) {
+          if (typeof msg[key] !== 'boolean') return null;
+          patch[key] = msg[key];
+        }
+      }
+      if (Object.keys(patch).length === 0) return null;
+      return { action, patch };
+    }
+    case 'set_dnd': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'minutes']))) return null;
+      if (typeof msg.minutes !== 'number' || !Number.isFinite(msg.minutes)) return null;
+      const minutes = Math.max(0, Math.min(480, Math.round(msg.minutes)));
+      return { action, minutes };
+    }
+    case 'set_reminder':
+    case 'cancel_reminder': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'kind', 'bucketId', 'targetAtMs', 'toggle']))) return null;
+      const kind = msg.kind === 'lease_release' ? 'lease_release' : msg.kind === 'bucket_reset' ? 'bucket_reset' : null;
+      if (!kind) return null;
+      const bucketId = typeof msg.bucketId === 'string' ? msg.bucketId.trim().toLowerCase() : '*';
+      if (!BUCKET_ID_RE.test(bucketId)) return null;
+      let targetAtMs = null;
+      if (msg.targetAtMs !== undefined && msg.targetAtMs !== null) {
+        if (typeof msg.targetAtMs !== 'number' || !Number.isFinite(msg.targetAtMs) || msg.targetAtMs <= 0) return null;
+        targetAtMs = Math.round(msg.targetAtMs);
+      }
+      if (msg.toggle !== undefined && typeof msg.toggle !== 'boolean') return null;
+      return { action, kind, bucketId, targetAtMs, toggle: msg.toggle === true };
+    }
+    case 'snooze_grant': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'grantId', 'mode']))) return null;
+      const grantId = typeof msg.grantId === 'string' ? msg.grantId.trim() : '';
+      if (!GRANT_ID_RE.test(grantId)) return null;
+      if (msg.mode !== undefined && msg.mode !== 'snooze_10m' && msg.mode !== 'dismiss_session') return null;
+      return { action, grantId, mode: msg.mode === 'dismiss_session' ? 'dismiss_session' : 'snooze_10m' };
+    }
+    case 'set_account_alias': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'profileKey', 'alias']))) return null;
+      const profileKey = typeof msg.profileKey === 'string' ? msg.profileKey.trim().toLowerCase() : '';
+      if (!PROFILE_KEY_RE.test(profileKey)) return null;
+      if (typeof msg.alias !== 'string') return null;
+      return { action, profileKey, alias: stripBridgeControlChars(msg.alias, 32) };
+    }
+    case 'remove_account_profile': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'profileKey']))) return null;
+      const profileKey = typeof msg.profileKey === 'string' ? msg.profileKey.trim().toLowerCase() : '';
+      if (!PROFILE_KEY_RE.test(profileKey)) return null;
+      return { action, profileKey };
+    }
+    case 'vote_grant': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'grantId', 'vote']))) return null;
+      const grantId = typeof msg.grantId === 'string' ? msg.grantId.trim() : '';
+      if (!GRANT_ID_RE.test(grantId)) return null;
+      if (msg.vote !== 'approve' && msg.vote !== 'reject') return null;
+      return { action, grantId, vote: msg.vote };
+    }
+    case 'request_grant': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'bucketId', 'extraPpm', 'reason']))) return null;
+      const bucketId = typeof msg.bucketId === 'string' ? msg.bucketId.trim().toLowerCase() : '';
+      if (!BUCKET_ID_RE.test(bucketId) || bucketId === '*') return null;
+      if (typeof msg.extraPpm !== 'number' || !Number.isFinite(msg.extraPpm)) return null;
+      const rounded = Math.round(msg.extraPpm);
+      if (rounded < 50_000 || rounded > 1_000_000) return null;
+      if (msg.reason !== undefined && typeof msg.reason !== 'string') return null;
+      const reason = typeof msg.reason === 'string' ? stripBridgeControlChars(msg.reason, 160) : '';
+      return { action, bucketId, extraPpm: rounded, reason };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Lightweight mtime probe for conversation/transcript/hook activity (zero child spawns).
+ * Used to gate `refresh-telemetry` so idle hosts back off to >= 45s instead of spawning every 8s.
+ */
+export function probeConversationActivityStamp({ env = process.env, pluginDataDir = '' } = {}) {
+  const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
+  const geminiRoot = join(userHome, '.gemini');
+  const roots = [
+    join(geminiRoot, 'antigravity', 'conversations'),
+    join(geminiRoot, 'antigravity', 'brain'),
+    join(geminiRoot, 'antigravity-cli', 'conversations'),
+    join(geminiRoot, 'antigravity-ide', 'conversations'),
+  ];
+
+  let maxMtimeMs = 0;
+  let totalFiles = 0;
+  let totalSize = 0;
+
+  for (const dirPath of roots) {
+    if (!existsSync(dirPath)) continue;
+    try {
+      const dirSt = statSync(dirPath);
+      if (dirSt.mtimeMs > maxMtimeMs) maxMtimeMs = dirSt.mtimeMs;
+      const entries = readdirSync(dirPath);
+      totalFiles += entries.length;
+      // Sample up to 24 entries (preferring -wal and .db files which mutate on active turns)
+      let inspected = 0;
+      for (const name of entries) {
+        if (inspected >= 24) break;
+        if (!name.endsWith('.db-wal') && !name.endsWith('.db') && !dirPath.endsWith('brain')) continue;
+        inspected++;
+        try {
+          const st = statSync(join(dirPath, name));
+          if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+          totalSize += st.size;
+        } catch {
+          // Ignore transient file race
+        }
+      }
+    } catch {
+      // Ignore unreadable directory
+    }
+  }
+
+  if (pluginDataDir) {
+    for (const file of ['hook-heartbeat.json', 'quota-state.json', 'active-identity.json']) {
+      try {
+        const p = join(pluginDataDir, file);
+        if (existsSync(p)) {
+          const st = statSync(p);
+          if (st.mtimeMs > maxMtimeMs) maxMtimeMs = st.mtimeMs;
+          totalSize += st.size;
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  return `${Math.trunc(maxMtimeMs)}:${totalFiles}:${totalSize}`;
+}
 
 const ERROR_COPY = {
   device_account_mismatch: {
@@ -195,6 +625,14 @@ class PassiveCdpTargetClient {
     this.ready = false;
     this.injected = false;
     this.injectedScriptMtimeMs = 0;
+    this.bindingName = '';
+    this.sessionToken = '';
+    this.rotateSessionCredentials();
+  }
+
+  rotateSessionCredentials() {
+    this.bindingName = `__agyFcB_${randomBytes(12).toString('hex')}`;
+    this.sessionToken = randomBytes(16).toString('hex');
   }
 
   connect() {
@@ -226,9 +664,10 @@ class PassiveCdpTargetClient {
             else p.resolve(msg.result);
           } else if (
             msg.method === 'Runtime.bindingCalled' &&
-            msg.params?.name === '__agyFcSend'
+            this.bindingName &&
+            msg.params?.name === this.bindingName
           ) {
-            this.onBindingCalled(String(msg.params.payload || ''));
+            this.onBindingCalled(String(msg.params.payload || ''), this.sessionToken);
           } else if (msg.method === 'Runtime.executionContextDestroyed') {
             this.injected = false;
           }
@@ -474,6 +913,8 @@ export function startComposerHudBridge({
   let lastAttachedCount = 0;
   let lastPayloadJson = '';
   let lastTelemetryRefreshMs = 0;
+  let lastTelemetryActivityStamp = '';
+  let telemetryIdleIntervalMs = TELEMETRY_IDLE_INITIAL_INTERVAL_MS;
   let lastGrantsSyncMs = 0;
   let lastRawGrantsSig = '';
 
@@ -499,18 +940,20 @@ export function startComposerHudBridge({
   function buildFullPayload() {
     const raw = typeof getHudPayload === 'function' ? getHudPayload() : {};
     const base = raw && typeof raw === 'object' ? raw : {};
-    const accountProfiles =
+    const rawAccountProfiles =
       'accountProfiles' in base
         ? base.accountProfiles ?? null
         : readLocalJsonSafe(pluginDataDir ? join(pluginDataDir, 'account-profiles.json') : '');
+    const accountProfiles = sanitizeAccountProfilesForCdp(rawAccountProfiles);
+    const sanitizedSummary = sanitizeSummaryForCdp(base.summary ?? null);
     const switchPreflight =
       'switchPreflight' in base
         ? base.switchPreflight ?? null
         : readLocalJsonSafe(pluginDataDir ? join(pluginDataDir, 'switch-preflight.json') : '');
     const enrichedGrants = enrichPendingGrants(
       base.pendingGrants,
-      base.summary,
-      base.activeAccountBlindId || base.summary?.activeAccountBlindId || null
+      sanitizedSummary,
+      base.activeAccountBlindId || sanitizedSummary?.activeAccountBlindId || null
     );
     return {
       locale: base.locale === 'en' ? 'en' : 'zh-CN',
@@ -523,7 +966,7 @@ export function startComposerHudBridge({
         privacyBlurEnabled: false,
         ...(base.settings && typeof base.settings === 'object' ? base.settings : {}),
       },
-      summary: base.summary ?? null,
+      summary: sanitizedSummary,
       localTelemetry: base.localTelemetry ?? null,
       accountProfiles,
       switchPreflight,
@@ -638,7 +1081,8 @@ export function startComposerHudBridge({
       };
 
       try {
-        child = spawn(process.execPath, [syncDetachedPath, ...args], {
+        const safeNodeExe = resolveSafeNodeExecutable({ envOverride: env });
+        child = spawn(safeNodeExe, [syncDetachedPath, ...args], {
           shell: false,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -792,29 +1236,20 @@ export function startComposerHudBridge({
     return finalNotice;
   }
 
-  function handleClientMessage(rawJson) {
-    let msg = null;
-    try {
-      msg = JSON.parse(rawJson);
-    } catch {
-      return;
-    }
-    if (!msg || typeof msg !== 'object') return;
+  function handleClientMessage(rawJson, expectedSessionToken) {
+    const msg = validateClientBridgeEnvelope(rawJson, expectedSessionToken);
+    if (!msg) return;
     const curPayload = buildFullPayload();
     const locale = curPayload.locale || 'zh-CN';
     const isEn = locale === 'en';
 
     if (msg.action === 'set_settings' && typeof onSettingsPatch === 'function') {
-      const patch = {};
-      for (const key of SETTING_KEYS) {
-        if (typeof msg[key] === 'boolean') patch[key] = msg[key];
-      }
-      if (Object.keys(patch).length > 0) {
-        onSettingsPatch(patch);
+      if (Object.keys(msg.patch).length > 0) {
+        onSettingsPatch(msg.patch);
       }
       triggerForcedPush();
     } else if (msg.action === 'set_dnd' && typeof onDndChange === 'function') {
-      const minutes = Math.max(0, Math.min(480, Number(msg.minutes) || 0));
+      const minutes = msg.minutes;
       const untilMs = minutes > 0 ? Date.now() + minutes * 60_000 : null;
       onDndChange(untilMs);
       triggerForcedPush();
@@ -838,20 +1273,20 @@ export function startComposerHudBridge({
         remove: msg.action === 'cancel_reminder',
         toggle: msg.toggle === true,
       });
-      const added = nextList.some((r) => r.id === `${msg.kind === 'lease_release' ? 'lease_release' : 'bucket_reset'}:${String(msg.bucketId || '*').toLowerCase()}`);
+      const added = nextList.some((r) => r.id === `${msg.kind}:${msg.bucketId}`);
       void broadcastHudNotify({
         ok: true,
         action: msg.action,
         message: added
           ? isEn
-            ? 'Reminder set — Windows Toast will alert you when ready'
-            : '已订阅提醒，到点将通过 Windows 通知提醒您'
+            ? 'Reminder set — desktop notification will alert you when ready'
+            : '已订阅提醒，到点将通过系统通知提醒您'
           : isEn
             ? 'Reminder cancelled'
             : '已取消提醒',
       });
-    } else if (msg.action === 'snooze_grant' && typeof msg.grantId === 'string' && msg.grantId.trim()) {
-      const gid = msg.grantId.trim();
+    } else if (msg.action === 'snooze_grant') {
+      const gid = msg.grantId;
       if (msg.mode === 'dismiss_session') {
         grantMutedSessionIds.add(gid);
       } else {
@@ -877,35 +1312,23 @@ export function startComposerHudBridge({
         notifyClient: true,
         successMessage: isEn ? 'Switch safety preflight updated' : '切号安全预检已更新',
       }).then(() => triggerForcedPush());
-    } else if (
-      msg.action === 'set_account_alias' &&
-      typeof msg.profileKey === 'string' &&
-      PROFILE_KEY_RE.test(msg.profileKey.trim()) &&
-      typeof msg.alias === 'string'
-    ) {
-      const profileKey = msg.profileKey.trim().toLowerCase();
-      const alias = msg.alias.trim().slice(0, 32);
-      void runDetachedAction(['--action', 'set-account-alias', profileKey, alias], {
+    } else if (msg.action === 'set_account_alias') {
+      void runDetachedAction(['--action', 'set-account-alias', msg.profileKey, msg.alias], {
         action: 'set_account_alias',
         locale,
         notifyClient: true,
         successMessage: isEn ? 'Local account alias saved' : '本地账号别名已保存',
       }).then(() => triggerForcedPush());
-    } else if (
-      msg.action === 'remove_account_profile' &&
-      typeof msg.profileKey === 'string' &&
-      PROFILE_KEY_RE.test(msg.profileKey.trim())
-    ) {
-      const profileKey = msg.profileKey.trim().toLowerCase();
-      void runDetachedAction(['--action', 'remove-account-profile', profileKey], {
+    } else if (msg.action === 'remove_account_profile') {
+      void runDetachedAction(['--action', 'remove-account-profile', msg.profileKey], {
         action: 'remove_account_profile',
         locale,
         notifyClient: true,
         successMessage: isEn ? 'Cached profile removed' : '已移出本地账号缓存',
       }).then(() => triggerForcedPush());
-    } else if (msg.action === 'vote_grant' && typeof msg.grantId === 'string' && msg.grantId.trim()) {
-      const gid = msg.grantId.trim();
-      const vote = msg.vote === 'reject' ? 'reject' : 'approve';
+    } else if (msg.action === 'vote_grant') {
+      const gid = msg.grantId;
+      const vote = msg.vote;
       void runDetachedAction(['--action', 'vote-grant', gid, vote], {
         action: 'vote_grant',
         locale,
@@ -919,12 +1342,10 @@ export function startComposerHudBridge({
               ? 'Rejection vote submitted'
               : '已提交「拒绝」表决',
       }).then(() => refreshGrantsListIfEligible(buildFullPayload(), true));
-    } else if (msg.action === 'request_grant' && typeof msg.bucketId === 'string' && msg.bucketId.trim()) {
-      const rawExtra = Number(msg.extraPpm);
-      const safeExtra = Number.isFinite(rawExtra) && rawExtra >= 50_000 && rawExtra <= 1_000_000 ? Math.round(rawExtra) : 200_000;
-      const reason = typeof msg.reason === 'string' ? msg.reason.trim().slice(0, 160) : '';
-      const args = ['--action', 'request-grant', msg.bucketId.trim(), String(safeExtra)];
-      if (reason) args.push(reason);
+    } else if (msg.action === 'request_grant') {
+      const safeExtra = msg.extraPpm;
+      const args = ['--action', 'request-grant', msg.bucketId, String(safeExtra)];
+      if (msg.reason) args.push(msg.reason);
       void runDetachedAction(args, {
         action: 'request_grant',
         locale,
@@ -941,9 +1362,15 @@ export function startComposerHudBridge({
     loadClientScriptIfNeeded();
     try {
       if (!client.injected || client.injectedScriptMtimeMs !== clientScriptMtimeMs) {
+        client.rotateSessionCredentials();
         await client.send('Runtime.enable').catch(() => {});
-        await client.send('Runtime.addBinding', { name: '__agyFcSend' }).catch(() => {});
-        await client.send('Runtime.evaluate', { expression: clientScript, returnByValue: false });
+        await client.send('Runtime.addBinding', { name: client.bindingName }).catch(() => {});
+        const bootstrapMeta = JSON.stringify({
+          bindingName: client.bindingName,
+          sessionToken: client.sessionToken,
+        });
+        const wrappedExpr = `(function(__agyFcBootstrap){\n${clientScript}\n})(${bootstrapMeta});`;
+        await client.send('Runtime.evaluate', { expression: wrappedExpr, returnByValue: false });
         client.injected = true;
         client.injectedScriptMtimeMs = clientScriptMtimeMs;
       }
@@ -983,27 +1410,7 @@ export function startComposerHudBridge({
 
     const validIds = new Set();
     for (const item of list) {
-      if (!item || item.type !== 'page' || typeof item.webSocketDebuggerUrl !== 'string') continue;
-      const url = String(item.url || '');
-      const title = String(item.title || '');
-      if (
-        url.startsWith('devtools://') ||
-        url.startsWith('chrome-extension://') ||
-        url.startsWith('data:') ||
-        url.startsWith('about:') ||
-        url.startsWith('blob:') ||
-        url.startsWith('plugin://')
-      ) {
-        continue;
-      }
-      if (
-        !url.startsWith('https://127.0.0.1:') &&
-        !url.startsWith('http://127.0.0.1:') &&
-        !url.startsWith('https://localhost:') &&
-        !url.startsWith('http://localhost:') &&
-        !url.startsWith('vscode-file://') &&
-        !title.toLowerCase().includes('antigravity')
-      ) {
+      if (!isAllowedAntigravityCdpTarget(item, port)) {
         continue;
       }
       const targetId = String(item.id || item.webSocketDebuggerUrl);
@@ -1294,25 +1701,37 @@ export function startComposerHudBridge({
     const now = Date.now();
     const payload = buildFullPayload();
 
-    // `U18`: ONLY run local SQLite telemetry refresh when HUD is attached, NOT personalBypass,
-    // `composerLocalStatsEnabled !== false`, AND no previous child process is still running!
+    // `U18` / `P1-L5`: Gate `refresh-telemetry` on actual conversation/transcript/hook mtime changes
+    // with adaptive idle backoff (>= 45s -> 90s -> 180s) instead of an unconditional 8s spawn loop.
     if (
       targets.size > 0 &&
       !payload?.summary?.personalBypass &&
       payload?.settings?.composerLocalStatsEnabled !== false &&
-      !telemetryRefreshInFlight &&
-      now - lastTelemetryRefreshMs >= 8000
+      !telemetryRefreshInFlight
     ) {
-      lastTelemetryRefreshMs = now;
-      telemetryRefreshInFlight = true;
-      void runDetachedAction(['--action', 'refresh-telemetry'], {
-        action: 'refresh_telemetry',
-        locale: payload.locale,
-        notifyClient: false,
-        timeoutMs: 10_000,
-      }).finally(() => {
-        telemetryRefreshInFlight = false;
-      });
+      const elapsed = now - lastTelemetryRefreshMs;
+      const activityStamp = probeConversationActivityStamp({ env, pluginDataDir });
+      const activityChanged = Boolean(activityStamp && activityStamp !== lastTelemetryActivityStamp);
+      const shouldRefresh =
+        (activityChanged && elapsed >= TELEMETRY_ACTIVE_MIN_INTERVAL_MS) ||
+        elapsed >= telemetryIdleIntervalMs;
+
+      if (shouldRefresh) {
+        lastTelemetryRefreshMs = now;
+        lastTelemetryActivityStamp = activityStamp;
+        telemetryIdleIntervalMs = activityChanged
+          ? TELEMETRY_IDLE_INITIAL_INTERVAL_MS
+          : Math.min(TELEMETRY_IDLE_MAX_INTERVAL_MS, telemetryIdleIntervalMs * 2);
+        telemetryRefreshInFlight = true;
+        void runDetachedAction(['--action', 'refresh-telemetry'], {
+          action: 'refresh_telemetry',
+          locale: payload.locale,
+          notifyClient: false,
+          timeoutMs: 10_000,
+        }).finally(() => {
+          telemetryRefreshInFlight = false;
+        });
+      }
     }
 
     // `B-10`: Detect raw pendingGrants changes (e.g. WS nudge) or periodic 30s refresh to decrypt reasons & myVote
@@ -1339,25 +1758,77 @@ export function startComposerHudBridge({
     await maybeNotifyOrShowWin32VoteFallback(payload);
   }
 
-  // Initial attach + delayed startup grants sync + light polling loop
-  void discoverAndAttachTargets().then(() => pushStateToAllTargets(true));
+  // Event-driven architecture (ZERO continuous `setInterval` polling loops):
+  // 1. Initial attach + push once on startup
+  // 2. `fs.watch` on `pluginDataDir` pushes updates immediately when hooks/runtime write state files
+  // 3. `fs.watch` on Antigravity user-data dir re-attaches when `DevToolsActivePort` changes
+  let stateWatchDebounce = null;
+  let cdpWatchDebounce = null;
+  let stateDirWatcher = null;
+  let cdpDirWatcher = null;
 
-  const startupGrantsTimer = setTimeout(() => {
-    if (!stopped) {
-      void refreshGrantsListIfEligible(buildFullPayload(), true);
+  const WATCHED_STATE_FILES = new Set([
+    'quota-state.json',
+    'config.json',
+    'local-session-telemetry.json',
+    'account-profiles.json',
+    'local-grants-view.json',
+    'active-identity.json',
+  ]);
+
+  const scheduleStatePush = (force = false) => {
+    if (stopped) return;
+    if (stateWatchDebounce) clearTimeout(stateWatchDebounce);
+    stateWatchDebounce = setTimeout(() => {
+      stateWatchDebounce = null;
+      if (!stopped) void pushStateToAllTargets(force);
+    }, 250);
+    stateWatchDebounce.unref?.();
+  };
+
+  const scheduleCdpDiscover = () => {
+    if (stopped) return;
+    if (cdpWatchDebounce) clearTimeout(cdpWatchDebounce);
+    cdpWatchDebounce = setTimeout(() => {
+      cdpWatchDebounce = null;
+      if (!stopped) void discoverAndAttachTargets().then(() => pushStateToAllTargets(false));
+    }, 500);
+    cdpWatchDebounce.unref?.();
+  };
+
+  try {
+    if (existsSync(pluginDataDir)) {
+      stateDirWatcher = fsWatch(pluginDataDir, { persistent: false }, (_eventType, filename) => {
+        if (stopped) return;
+        const lower = filename ? String(filename).toLowerCase() : '';
+        if (!lower || WATCHED_STATE_FILES.has(lower)) {
+          scheduleStatePush(false);
+        }
+      });
+      stateDirWatcher.on('error', () => {});
     }
-  }, 2000);
-  startupGrantsTimer.unref?.();
+  } catch {
+    stateDirWatcher = null;
+  }
 
-  const discoverTimer = setInterval(() => {
-    void discoverAndAttachTargets();
-  }, 6000);
-  discoverTimer.unref?.();
+  try {
+    const appDataDir = env.APPDATA || join(homedir(), 'AppData', 'Roaming');
+    const agyUserDataDir = join(appDataDir, 'Antigravity');
+    if (existsSync(agyUserDataDir)) {
+      cdpDirWatcher = fsWatch(agyUserDataDir, { persistent: false }, (_eventType, filename) => {
+        if (stopped) return;
+        const lower = filename ? String(filename).toLowerCase() : '';
+        if (!lower || lower === 'devtoolsactiveport') {
+          scheduleCdpDiscover();
+        }
+      });
+      cdpDirWatcher.on('error', () => {});
+    }
+  } catch {
+    cdpDirWatcher = null;
+  }
 
-  const pushTimer = setInterval(() => {
-    void pushStateToAllTargets(false);
-  }, 2500);
-  pushTimer.unref?.();
+  void discoverAndAttachTargets().then(() => pushStateToAllTargets(true));
 
   return {
     isAttached: () => targets.size > 0,
@@ -1372,9 +1843,22 @@ export function startComposerHudBridge({
     pushNow: () => void pushStateToAllTargets(true),
     stop: () => {
       stopped = true;
-      clearTimeout(startupGrantsTimer);
-      clearInterval(discoverTimer);
-      clearInterval(pushTimer);
+      if (stateWatchDebounce) {
+        clearTimeout(stateWatchDebounce);
+        stateWatchDebounce = null;
+      }
+      if (cdpWatchDebounce) {
+        clearTimeout(cdpWatchDebounce);
+        cdpWatchDebounce = null;
+      }
+      if (stateDirWatcher) {
+        try { stateDirWatcher.close(); } catch {}
+        stateDirWatcher = null;
+      }
+      if (cdpDirWatcher) {
+        try { cdpDirWatcher.close(); } catch {}
+        cdpDirWatcher = null;
+      }
       if (activeWin32PopupAbort) {
         try { activeWin32PopupAbort.abort(); } catch {}
       }

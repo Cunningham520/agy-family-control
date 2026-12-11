@@ -2,6 +2,7 @@ import {
   type AuthenticatedDashboardMember,
   authenticateDashboardAccessRequest,
   computeAccessLoginHashHex,
+  isCloudflareAccessEdgeRequired,
 } from "./access-jwt.ts";
 import {
   type EnrolledDeviceRecord,
@@ -34,6 +35,7 @@ import {
   listChatMessagesInD1,
   listChatRoomsForAccount,
   listEnrollmentCodes,
+  listFamilyKeyEpochs,
   listFamilyKeyVersions,
   listFamilyWebhooks,
   listGrantsWithVotes,
@@ -46,14 +48,17 @@ import {
   queryDashboardMembers,
   queryDashboardSummary,
   queryDashboardTrends30d,
+  queryMemberDetailFromD1,
   queryOwnerSealedModels,
   recordAdminAuditEvent,
   recordPolicyViolationAlert,
   redeemWebHandoffToken,
+  rekeyChatRoomInD1,
   removeFamilyMember,
   revokeEnrollmentCode,
   revokeFamilySessions,
   revokeWebSessionByToken,
+  rotateFamilyKeyEpoch,
   rotateFamilyV2Keys,
   setMemberEcdhPublicKey,
   setMemberPinHash,
@@ -70,6 +75,7 @@ import {
   withdrawMajorityGrant,
   zeroMemberQuotaPoliciesForRestricted,
 } from "./d1-storage.ts";
+import { isMissingSchemaError } from "./db-adapter.ts";
 import {
   FamilyHubDO,
   type InternalBroadcastRequest,
@@ -78,6 +84,24 @@ import {
   type InternalPulseEnvelope,
   type InternalSlotQueueRequest,
 } from "./family-hub-do.ts";
+import {
+  computeMemberLockedBuckets,
+  getFamilyMinClientVersion,
+  queryForensicsSummary,
+  queryMemberForensicsDetail,
+  setFamilyMinClientVersion,
+} from "./forensics.ts";
+import { syncPricingCatalogWithD1 } from "./pricing-sync.ts";
+import {
+  HUB_VERSION,
+  buildAgentHeaders,
+  buildDashboardSecurityHeaders,
+  enforceHttpsTransport,
+  isSingleOriginMode,
+  serveStaticAssetWithEtag,
+  validateDashboardMutationGuard,
+  validateDashboardWsOrigin,
+} from "./security.ts";
 import {
   AgentChatMessageCreateSchema,
   AgentChatRoomCreateSchema,
@@ -95,20 +119,24 @@ import {
   DashboardChatMessageCreateSchema,
   DashboardChatRoomCreateSchema,
   DashboardChatRoomMembersUpdateSchema,
+  DashboardChatRoomRekeySchema,
   DashboardDeviceActionSchema,
   DashboardEnrollCodeCreateSchema,
   DashboardFamilyLedgerUpdateSchema,
   DashboardGrantActionSchema,
   DashboardHandoffRedeemSchema,
   DashboardIntegrityHashesUpdateSchema,
+  DashboardKeysRotateEpochSchema,
   DashboardKeysRotateSchema,
   DashboardMemberEcdhKeySchema,
   DashboardMemberPatchSchema,
   DashboardMemberPinSetSchema,
   DashboardMemberUpsertSchema,
+  DashboardMinClientVersionSchema,
   DashboardOwnerTransferSchema,
   DashboardPoliciesUpsertSchema,
   DashboardPriceCatalogUpdateSchema,
+  DashboardPricingSyncSchema,
   DashboardSeatClaimSchema,
   DashboardSessionsRevokeSchema,
   DashboardV2KeysSetupSchema,
@@ -135,9 +163,6 @@ import {
 import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS } from "./web-assets.ts";
 
 export { FamilyHubDO };
-
-const DASHBOARD_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
 
 // Isolate-local fallback token-bucket rate limiter when Cloudflare `RateLimit` binding is absent.
 // Scoped via WeakMap<D1Database, ...> so separate unit-test harnesses never cross-contaminate!
@@ -224,41 +249,6 @@ async function checkAuthenticatedDeviceRateLimit(
     60_000,
     nowMs,
   );
-}
-
-function buildDashboardSecurityHeaders(
-  contentType: string,
-  extraHeaders?: Record<string, string>,
-): Headers {
-  const headers = new Headers();
-  headers.set("Content-Type", contentType);
-  headers.set("Content-Security-Policy", DASHBOARD_CSP);
-  headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("X-Frame-Options", "DENY");
-  headers.set("Referrer-Policy", "no-referrer");
-  headers.set(
-    "Permissions-Policy",
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-  );
-  headers.set(
-    "Strict-Transport-Security",
-    "max-age=63072000; includeSubDomains; preload",
-  );
-  headers.set("Cache-Control", "no-store");
-  if (extraHeaders) {
-    for (const [k, v] of Object.entries(extraHeaders)) {
-      headers.set(k, v);
-    }
-  }
-  return headers;
-}
-
-function buildAgentHeaders(): Headers {
-  const headers = new Headers();
-  headers.set("Content-Type", "application/json; charset=utf-8");
-  headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Cache-Control", "no-store");
-  return headers;
 }
 
 function dashboardJson(
@@ -769,12 +759,48 @@ async function handleAgentApiHost(
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
+  // P0-2 Fix: Gate `GET /api/v1/agent/enrollment-key` behind Ed25519 device auth
+  // (closes unauthenticated offline FamilyPasskey cracking oracle!)
   if (method === "GET" && path === "/api/v1/agent/enrollment-key") {
-    const familyId = url.searchParams.get("familyId") ?? "";
-    if (!UuidLikeSchema.safeParse(familyId).success) return agentJson({ error: "invalid_family_id" }, 400);
-    if (!await checkEphemeralIpRateLimit(env.ENROLL_RATE_LIMITER, request, env, "enrollment-key", 20, nowMs)) return agentJson({ error: "rate_limited" }, 429);
-    const row = await getFamilyV2Keys(env.DB, familyId);
-    return agentJson({ wrappedDataKeyBlob: row?.wrapped_data_key_blob ?? null });
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: new Uint8Array(0),
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(
+        env,
+        auth.device.device_id,
+        nowMs,
+      ))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const queryFamilyId = url.searchParams.get("familyId")?.trim() ?? "";
+    if (
+      queryFamilyId &&
+      (!UuidLikeSchema.safeParse(queryFamilyId).success ||
+        queryFamilyId.toLowerCase() !== auth.device.family_id.toLowerCase())
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const [row, keyEpochs] = await Promise.all([
+      getFamilyV2Keys(env.DB, auth.device.family_id),
+      listFamilyKeyEpochs(env.DB, auth.device.family_id),
+    ]);
+    return agentJson({
+      wrappedDataKeyBlob: row?.wrapped_data_key_blob ?? null,
+      keyVersion: row?.key_version ?? 0,
+      keyEpochs,
+      serverTimeMs: nowMs,
+    });
   }
 
   // 1. One-time enrollment: `POST /api/v1/agent/enroll` (IP rate-limited)
@@ -834,10 +860,15 @@ async function handleAgentApiHost(
       );
     }
 
+    const [v2KeysRow, keyEpochs] = await Promise.all([
+      getFamilyV2Keys(env.DB, enrollRes.familyId),
+      listFamilyKeyEpochs(env.DB, enrollRes.familyId),
+    ]);
     return agentJson(
       {
         enrolled: true,
-        wrappedDataKeyBlob: (await getFamilyV2Keys(env.DB, enrollRes.familyId))?.wrapped_data_key_blob ?? undefined,
+        wrappedDataKeyBlob: v2KeysRow?.wrapped_data_key_blob ?? undefined,
+        ...(keyEpochs.length > 0 ? { keyEpochs } : {}),
         familyId: enrollRes.familyId,
         deviceId: validated.data.deviceId,
         ...(enrollRes.boundAccountBlindId
@@ -1119,19 +1150,23 @@ async function handleAgentApiHost(
 
     let wsAccountBlindId = "";
     let wsAccessPolicy: "authorized" | "restricted" = "restricted";
+    let agentValidUntilMs = nowMs + 12 * 3_600_000;
     if (hasV3 && boundAccounts.length === 0) return agentJson({ error: "device_account_mismatch" }, 403);
     if (requestedAcct) {
       if (!boundAccounts.includes(requestedAcct)) {
         return agentJson({ error: "device_account_mismatch", serverTimeMs: nowMs }, 403);
       }
       const account = await env.DB.prepare(
-        `SELECT access_policy FROM family_accounts WHERE family_id = ? AND account_blind_id = ?
+        `SELECT access_policy, expires_at_ms FROM family_accounts WHERE family_id = ? AND account_blind_id = ?
          AND status = 'active' AND (expires_at_ms IS NULL OR expires_at_ms > ?)`,
       ).bind(auth.device.family_id, requestedAcct, nowMs)
-        .first<{ access_policy: "authorized" | "restricted" }>();
+        .first<{ access_policy: "authorized" | "restricted"; expires_at_ms: number | null }>();
       if (!account) return agentJson({ error: "account_not_authorized", serverTimeMs: nowMs }, 403);
       wsAccountBlindId = requestedAcct;
       wsAccessPolicy = account.access_policy;
+      if (account.expires_at_ms !== null && account.expires_at_ms > nowMs) {
+        agentValidUntilMs = Math.min(agentValidUntilMs, account.expires_at_ms);
+      }
     }
     const stub = getFamilyHubStub(env, auth.device.family_id);
     return await stub.fetch("https://do.internal/internal/ws", {
@@ -1143,6 +1178,7 @@ async function handleAgentApiHost(
         "X-Internal-Nonce": auth.nonce,
         "X-Internal-Account-Blind-Id": wsAccountBlindId,
         "X-Internal-Access-Policy": wsAccessPolicy,
+        "X-Internal-Valid-Until": String(agentValidUntilMs),
         ...(auth.requestedWsSubprotocol
           ? { "X-Internal-Ws-Subprotocol": auth.requestedWsSubprotocol }
           : {}),
@@ -2217,6 +2253,53 @@ async function handleAgentApiHost(
       return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
     }
 
+    // P1-11 Fix: Enforce Device <-> Principal binding on `GET /api/v1/agent/roster`
+    // so paused, expired, restricted, or unbound devices CANNOT read the live family roster!
+    const hasV3 = auth.device.bound_account_blind_id !== undefined;
+    const boundAccounts = hasV3
+      ? await getDeviceBoundAccounts(
+          env.DB,
+          auth.device.device_id,
+          auth.device.bound_account_blind_id,
+        )
+      : [];
+    const queryAcct = (url.searchParams.get("accountBlindId") ?? "")
+      .trim()
+      .toLowerCase();
+    const candidateAcct =
+      (/^[0-9a-f]{64}$/.test(queryAcct) ? queryAcct : "") ||
+      (boundAccounts[0] ?? "");
+    if (hasV3 && !candidateAcct) {
+      return agentJson(
+        { error: "device_account_mismatch", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    if (candidateAcct) {
+      const binding = await checkDevicePrincipalBinding(
+        env.DB,
+        auth.device,
+        candidateAcct,
+        {
+          allowLazyBind: false,
+          allowUnmatchedFamilyAccount: false,
+          nowMs,
+        },
+      );
+      if (!binding.ok) {
+        return agentJson(
+          { error: binding.errorCode, serverTimeMs: nowMs },
+          binding.status,
+        );
+      }
+      if (binding.accessPolicy !== "authorized") {
+        return agentJson(
+          { error: "account_not_authorized", serverTimeMs: nowMs },
+          403,
+        );
+      }
+    }
+
     const stub = getFamilyHubStub(env, auth.device.family_id);
     const [membersPayload, doLiveResp, recentViolations, famRow] =
       await Promise.all([
@@ -2491,29 +2574,10 @@ async function handleAgentApiHost(
 // Subdomain 2: `DASHBOARD_HOST` Handler (Zero-Trust + Strict CSP + RL_DASHBOARD)
 // ============================================================================
 
-function validateDashboardMutationGuard(
-  request: Request,
-  expectedDashboardHost: string,
-): string | null {
-  const xrw = request.headers.get("X-Requested-With")?.trim();
-  if (xrw !== "agy-fc-dashboard") {
-    return "csrf_header_required";
-  }
-  const origin = request.headers.get("Origin")?.trim();
-  if (origin) {
-    try {
-      const originHost = new URL(origin).hostname.toLowerCase();
-      if (originHost !== expectedDashboardHost) {
-        return "origin_mismatch";
-      }
-    } catch {
-      return "origin_mismatch";
-    }
-  }
-  return null;
-}
-
 const DASHBOARD_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b1220"/><circle cx="32" cy="32" r="20" fill="none" stroke="#38bdf8" stroke-width="5" stroke-dasharray="96 32"/><circle cx="32" cy="32" r="11" fill="none" stroke="#34d399" stroke-width="5" stroke-dasharray="52 18"/></svg>`;
+
+const VERSIONED_CSS_RE = /^\/app\.[0-9a-f]{8,32}\.css$/i;
+const VERSIONED_JS_RE = /^\/app\.[0-9a-f]{8,32}\.js$/i;
 
 async function handleDashboardHost(
   request: Request,
@@ -2524,6 +2588,9 @@ async function handleDashboardHost(
   const nowMs = getNowMs(env);
   const path = url.pathname;
   const method = request.method.toUpperCase();
+  const effectiveDashboardHost =
+    (env.DASHBOARD_HOST ?? "").trim().toLowerCase() ||
+    extractNormalizedHostname(request);
 
   // Never serve agent endpoints on DASHBOARD_HOST
   if (
@@ -2534,13 +2601,17 @@ async function handleDashboardHost(
   }
 
   // B-04: Enforce `RL_DASHBOARD` (with safe fallback bucket) across ALL dashboard routes!
+  const isVersionedCss = method === "GET" && VERSIONED_CSS_RE.test(path);
+  const isVersionedJs = method === "GET" && VERSIONED_JS_RE.test(path);
   const isStaticShellRoute =
     method === "GET" &&
     (path === "/" ||
       path === "/index.html" ||
       path === "/app.css" ||
       path === "/app.js" ||
-      path === "/favicon.ico");
+      path === "/favicon.ico" ||
+      isVersionedCss ||
+      isVersionedJs);
 
   const dashAllowed = await checkEphemeralIpRateLimit(
     env.RL_DASHBOARD,
@@ -2554,11 +2625,14 @@ async function handleDashboardHost(
     return dashboardJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
   }
 
+  const cfAccessRequired = isCloudflareAccessEdgeRequired(env);
+
   if (isStaticShellRoute) {
     const hasAuthHeader =
       Boolean(request.headers.get("Cf-Access-Jwt-Assertion")?.trim()) ||
       Boolean(request.headers.get("X-Agy-Admin-Token")?.trim());
-    if (hasAuthHeader) {
+    // P1-11 Fix: Enforce CF Access Edge unconditionally on static shell routes when required!
+    if (cfAccessRequired || hasAuthHeader) {
       const shellAuth = await authenticateDashboardAccessRequest(request, env);
       if (!shellAuth.ok) {
         return dashboardJson(
@@ -2569,33 +2643,48 @@ async function handleDashboardHost(
     }
 
     if (path === "/" || path === "/index.html") {
+      // Keep `/` strictly `Cache-Control: no-store`
       return new Response(DASHBOARD_HTML, {
         status: 200,
         headers: buildDashboardSecurityHeaders("text/html; charset=utf-8"),
       });
     }
-    if (path === "/app.css") {
-      return new Response(DASHBOARD_CSS, {
-        status: 200,
-        headers: buildDashboardSecurityHeaders("text/css; charset=utf-8"),
+    if (path === "/app.css" || isVersionedCss) {
+      return await serveStaticAssetWithEtag(request, {
+        assetKey: "app.css",
+        body: DASHBOARD_CSS,
+        contentType: "text/css; charset=utf-8",
+        immutable: isVersionedCss,
       });
     }
-    if (path === "/app.js") {
-      return new Response(DASHBOARD_JS, {
-        status: 200,
-        headers: buildDashboardSecurityHeaders(
-          "application/javascript; charset=utf-8",
-        ),
+    if (path === "/app.js" || isVersionedJs) {
+      return await serveStaticAssetWithEtag(request, {
+        assetKey: "app.js",
+        body: DASHBOARD_JS,
+        contentType: "application/javascript; charset=utf-8",
+        immutable: isVersionedJs,
       });
     }
-    return new Response(DASHBOARD_FAVICON_SVG, {
-      status: 200,
-      headers: buildDashboardSecurityHeaders("image/svg+xml; charset=utf-8"),
+    return await serveStaticAssetWithEtag(request, {
+      assetKey: "favicon.ico",
+      body: DASHBOARD_FAVICON_SVG,
+      contentType: "image/svg+xml; charset=utf-8",
     });
   }
 
-  // Public zero-PII family identifier endpoint so browsers can derive PBKDF2 Dual-Key proofs locally
+  // Public zero-PII family identifier endpoint so browsers can derive PBKDF2 Dual-Key proofs locally.
+  // P0-2 Fix: NEVER return `wrappedDataKeyBlob` here (closed unauthenticated offline cracking oracle!).
+  // P1-11 Fix: Enforce CF Access Edge unconditionally when `REQUIRE_CLOUDFLARE_ACCESS_EDGE === "true"`.
   if (method === "GET" && path === "/api/v1/dashboard/family-info") {
+    if (cfAccessRequired) {
+      const edgeAuth = await authenticateDashboardAccessRequest(request, env);
+      if (!edgeAuth.ok) {
+        return dashboardJson(
+          { error: edgeAuth.errorCode, serverTimeMs: nowMs },
+          edgeAuth.status,
+        );
+      }
+    }
     const fam = await env.DB.prepare(
       `SELECT family_id FROM families LIMIT 1`,
     ).first<{ family_id: string }>();
@@ -2613,14 +2702,22 @@ async function handleDashboardHost(
       needsBootstrap: false,
       familyId: fam.family_id,
       v2KeysConfigured: Boolean(v2Keys),
-      wrappedDataKeyBlob: v2Keys?.wrapped_data_key_blob ?? null,
       keyVersion: v2Keys?.key_version ?? 0,
       serverTimeMs: nowMs,
     });
   }
 
-  // Dashboard live WebSocket (`GET /api/v1/dashboard/ws`) with B-07 subprotocol echo + B-03 tags
+  // Dashboard live WebSocket (`GET /api/v1/dashboard/ws`) with P0-3 CSWSH Origin guard + B-07 subprotocol echo
   if (method === "GET" && path === "/api/v1/dashboard/ws") {
+    const wsOriginErr = validateDashboardWsOrigin(
+      request,
+      effectiveDashboardHost,
+      url,
+      env,
+    );
+    if (wsOriginErr) {
+      return dashboardJson({ error: wsOriginErr, serverTimeMs: nowMs }, 403);
+    }
     const upgrade = request.headers.get("Upgrade")?.toLowerCase();
     if (upgrade !== "websocket") {
       return dashboardJson(
@@ -2711,7 +2808,9 @@ async function handleDashboardHost(
   if (method !== "GET" && method !== "HEAD") {
     const csrfErr = validateDashboardMutationGuard(
       request,
-      env.DASHBOARD_HOST.toLowerCase(),
+      effectiveDashboardHost,
+      url,
+      env,
     );
     if (csrfErr) {
       return dashboardJson({ error: csrfErr, serverTimeMs: nowMs }, 403);
@@ -2777,75 +2876,88 @@ async function handleDashboardHost(
     const initialBurst = adminAccessPolicy === "authorized" ? 500000 : 0;
     const initialFreeze = adminAccessPolicy === "authorized" ? 200000 : 1000000;
 
+    // P1-13 Fix: Atomic singleton family guard (`WHERE NOT EXISTS` + 0006 `idx_families_singleton`)
+    // prevents concurrent bootstrap race from creating orphaned duplicate families!
+    let insertedFamily = false;
     try {
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO families (
-             family_id, privacy_mode, policy_revision, created_at_ms, owner_account_blind_id
-           ) VALUES (?, ?, 1, ?, ?)`,
-        ).bind(familyId, privacyMode, nowMs, adminAccountBlindId),
-        env.DB.prepare(
-          `INSERT INTO family_accounts (
-             account_blind_id, family_id, role, access_policy,
-             access_login_hash, e2ee_profile_blob, updated_at_ms
-           ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
-        ).bind(
-          adminAccountBlindId,
-          familyId,
-          adminAccessPolicy,
-          accessAuth.principal.loginHashHex,
-          e2eeProfileBlob ?? null,
-          nowMs,
-        ),
-        env.DB.prepare(
-          `INSERT INTO member_quota_policies (
-             family_id, account_blind_id, bucket_id, allocated_ppm,
-             burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-           ) VALUES (?, ?, '3p-5h', ?, ?, ?, 1, ?)`,
-        ).bind(
-          familyId,
-          adminAccountBlindId,
-          initialAlloc,
-          initialBurst,
-          initialFreeze,
-          nowMs,
-        ),
-      ]);
-    } catch {
-      // Pre-0003 schema fallback (without owner_account_blind_id)
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO families (family_id, privacy_mode, policy_revision, created_at_ms)
-           VALUES (?, ?, 1, ?)`,
-        ).bind(familyId, privacyMode, nowMs),
-        env.DB.prepare(
-          `INSERT INTO family_accounts (
-             account_blind_id, family_id, role, access_policy,
-             access_login_hash, e2ee_profile_blob, updated_at_ms
-           ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
-        ).bind(
-          adminAccountBlindId,
-          familyId,
-          adminAccessPolicy,
-          accessAuth.principal.loginHashHex,
-          e2eeProfileBlob ?? null,
-          nowMs,
-        ),
-        env.DB.prepare(
-          `INSERT INTO member_quota_policies (
-             family_id, account_blind_id, bucket_id, allocated_ppm,
-             burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-           ) VALUES (?, ?, '3p-5h', ?, ?, ?, 1, ?)`,
-        ).bind(
-          familyId,
-          adminAccountBlindId,
-          initialAlloc,
-          initialBurst,
-          initialFreeze,
-          nowMs,
-        ),
-      ]);
+      const famRes = await env.DB.prepare(
+        `INSERT INTO families (
+           family_id, privacy_mode, policy_revision, created_at_ms,
+           owner_account_blind_id, singleton_key
+         ) SELECT ?, ?, 1, ?, ?, 1
+         WHERE NOT EXISTS (SELECT 1 FROM families)`,
+      )
+        .bind(familyId, privacyMode, nowMs, adminAccountBlindId)
+        .run();
+      insertedFamily = (famRes.meta?.changes ?? 0) === 1;
+    } catch (err) {
+      if (isMissingSchemaError(err)) {
+        try {
+          const famRes = await env.DB.prepare(
+            `INSERT INTO families (
+               family_id, privacy_mode, policy_revision, created_at_ms, owner_account_blind_id
+             ) SELECT ?, ?, 1, ?, ?
+             WHERE NOT EXISTS (SELECT 1 FROM families)`,
+          )
+            .bind(familyId, privacyMode, nowMs, adminAccountBlindId)
+            .run();
+          insertedFamily = (famRes.meta?.changes ?? 0) === 1;
+        } catch (v3Err) {
+          if (!isMissingSchemaError(v3Err)) throw v3Err;
+          const famRes = await env.DB.prepare(
+            `INSERT INTO families (family_id, privacy_mode, policy_revision, created_at_ms)
+             SELECT ?, ?, 1, ?
+             WHERE NOT EXISTS (SELECT 1 FROM families)`,
+          )
+            .bind(familyId, privacyMode, nowMs)
+            .run();
+          insertedFamily = (famRes.meta?.changes ?? 0) === 1;
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/UNIQUE|constraint/i.test(msg)) {
+          insertedFamily = false;
+        } else {
+          throw err;
+        }
+      }
     }
+
+    if (!insertedFamily) {
+      return dashboardJson(
+        { error: "already_bootstrapped", serverTimeMs: nowMs },
+        409,
+      );
+    }
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO family_accounts (
+           account_blind_id, family_id, role, access_policy,
+           access_login_hash, e2ee_profile_blob, updated_at_ms
+         ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
+      ).bind(
+        adminAccountBlindId,
+        familyId,
+        adminAccessPolicy,
+        accessAuth.principal.loginHashHex,
+        e2eeProfileBlob ?? null,
+        nowMs,
+      ),
+      env.DB.prepare(
+        `INSERT INTO member_quota_policies (
+           family_id, account_blind_id, bucket_id, allocated_ppm,
+           burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+         ) VALUES (?, ?, '3p-5h', ?, ?, ?, 1, ?)`,
+      ).bind(
+        familyId,
+        adminAccountBlindId,
+        initialAlloc,
+        initialBurst,
+        initialFreeze,
+        nowMs,
+      ),
+    ]);
 
     return dashboardJson(
       {
@@ -2874,14 +2986,18 @@ async function handleDashboardHost(
 
   const member: AuthenticatedDashboardMember = accessAuth.principal;
 
-  // 1. `GET /api/v1/dashboard/summary`
+  // 1. `GET /api/v1/dashboard/summary` (Post-auth: includes `wrappedDataKeyBlob`, `keyEpochs`, `minClientVersion`, `forensicsSummary`)
   if (method === "GET" && path === "/api/v1/dashboard/summary") {
     const stub = getFamilyHubStub(env, member.familyId);
-    const [d1Summary, doLiveResp, v2Keys] = await Promise.all([
-      queryDashboardSummary(env.DB, member.familyId, nowMs),
-      stub.fetch("https://do.internal/internal/live-state", { method: "GET" }),
-      getFamilyV2Keys(env.DB, member.familyId),
-    ]);
+    const [d1Summary, doLiveResp, v2Keys, keyEpochs, minClientVersion, forensicsSummary] =
+      await Promise.all([
+        queryDashboardSummary(env.DB, member.familyId, nowMs),
+        stub.fetch("https://do.internal/internal/live-state", { method: "GET" }),
+        getFamilyV2Keys(env.DB, member.familyId),
+        listFamilyKeyEpochs(env.DB, member.familyId),
+        getFamilyMinClientVersion(env.DB, member.familyId),
+        queryForensicsSummary(env.DB, member.familyId, nowMs),
+      ]);
     const liveStateRaw = (
       doLiveResp.ok ? await doLiveResp.json() : null
     ) as Record<string, unknown> | null;
@@ -2912,6 +3028,11 @@ async function handleDashboardHost(
         viewerAccessPolicy: member.accessPolicy,
         family: d1Summary.family,
         v2KeysConfigured: Boolean(v2Keys),
+        keyVersion: v2Keys?.key_version ?? 0,
+        wrappedDataKeyBlob: v2Keys?.wrapped_data_key_blob ?? null,
+        keyEpochs,
+        minClientVersion,
+        forensicsSummary,
         todayKey: d1Summary.todayKey,
         todayTotals: d1Summary.todayTotals,
         calibrations: d1Summary.calibrations,
@@ -2946,6 +3067,11 @@ async function handleDashboardHost(
       },
       viewerAccessPolicy: member.accessPolicy,
       v2KeysConfigured: Boolean(v2Keys),
+      keyVersion: v2Keys?.key_version ?? 0,
+      wrappedDataKeyBlob: v2Keys?.wrapped_data_key_blob ?? null,
+      keyEpochs,
+      minClientVersion,
+      forensicsSummary,
       wrappedFamilyKeyForOwnerBlob:
         member.authScope === "owner_key"
           ? (v2Keys?.wrapped_family_key_for_owner_blob ?? null)
@@ -2953,6 +3079,31 @@ async function handleDashboardHost(
       ...d1Summary,
       unmonitoredAnalysis,
       liveState: liveStateRaw,
+    });
+  }
+
+  // 1b. Authenticated Family Keys Endpoint (`P0-2`): `GET /api/v1/dashboard/family-keys`
+  if (method === "GET" && path === "/api/v1/dashboard/family-keys") {
+    const [v2Keys, keyEpochs] = await Promise.all([
+      getFamilyV2Keys(env.DB, member.familyId),
+      listFamilyKeyEpochs(env.DB, member.familyId),
+    ]);
+    return dashboardJson({
+      familyId: member.familyId,
+      v2KeysConfigured: Boolean(v2Keys),
+      keyVersion: v2Keys?.key_version ?? 0,
+      wrappedDataKeyBlob: v2Keys?.wrapped_data_key_blob ?? null,
+      keyEpochs,
+      adminPublicKeySpkiB64: v2Keys?.admin_public_key_spki_b64 ?? null,
+      ...(member.role === "admin" || member.authScope === "owner_key"
+        ? {
+            wrappedFamilyKeyForOwnerBlob:
+              v2Keys?.wrapped_family_key_for_owner_blob ?? null,
+            wrappedAdminPrivateKeyBlob:
+              v2Keys?.wrapped_admin_private_key_blob ?? null,
+          }
+        : {}),
+      serverTimeMs: nowMs,
     });
   }
 
@@ -3051,6 +3202,142 @@ async function handleDashboardHost(
     });
     if (!registered) return dashboardJson({ error: "chat_device_key_exists" }, 409);
     return dashboardJson({ ok: true, serverTimeMs: nowMs });
+  }
+
+  // 3c. Member Detail Drill-Down (v0.6.0/v0.7.0, Zero-PII): `GET /api/v1/dashboard/members/:blindId/detail`
+  const memberDetailMatch = path.match(
+    /^\/api\/v1\/dashboard\/members\/([0-9a-f]{64})\/detail$/i,
+  );
+  if (memberDetailMatch && method === "GET") {
+    const targetBlindId = memberDetailMatch[1]!.toLowerCase();
+    if (member.role !== "admin" && member.accountBlindId !== targetBlindId) {
+      return dashboardJson(
+        { error: "admin_or_self_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const stub = getFamilyHubStub(env, member.familyId);
+    const [d1Detail, forensicsDetail, doLiveResp] = await Promise.all([
+      queryMemberDetailFromD1(env.DB, {
+        familyId: member.familyId,
+        accountBlindId: targetBlindId,
+        nowMs,
+        includeOwnerSealed: member.role === "admin",
+      }),
+      queryMemberForensicsDetail(env.DB, member.familyId, targetBlindId, nowMs),
+      stub.fetch("https://do.internal/internal/live-state", { method: "GET" }),
+    ]);
+    if (!d1Detail.memberExists) {
+      return dashboardJson(
+        { error: "member_not_found", serverTimeMs: nowMs },
+        404,
+      );
+    }
+    const liveState = (
+      doLiveResp.ok ? await doLiveResp.json() : null
+    ) as DoLiveStateOverlay | null;
+    const devIntByDev = liveState?.deviceIntegrityByDeviceId ?? {};
+    const liveByBucket = new Map<
+      string,
+      {
+        windowResetAtMs: number;
+        usedCostMicroUsd: number;
+        usedEstimatedPpm: number;
+        officialRemPpm: number | null;
+      }
+    >();
+    for (const row of liveState?.liveLedger ?? []) {
+      if (row.accountBlindId === targetBlindId) {
+        liveByBucket.set(row.bucketId, {
+          windowResetAtMs: row.windowResetAtMs,
+          usedCostMicroUsd: row.usedCostMicroUsd,
+          usedEstimatedPpm: row.usedEstimatedPpm,
+          officialRemPpm: row.officialRemPpm,
+        });
+      }
+    }
+    const bucketIds = new Set<string>([
+      ...d1Detail.policies.map((p) => p.bucketId),
+      ...liveByBucket.keys(),
+    ]);
+    const policyByBucket = new Map(d1Detail.policies.map((p) => [p.bucketId, p]));
+    const budgetViews = Array.from(bucketIds)
+      .sort()
+      .map((bucketId) => {
+        const pol = policyByBucket.get(bucketId);
+        const live = liveByBucket.get(bucketId);
+        const allocatedPpm =
+          d1Detail.accessPolicy === "restricted" ? 0 : (pol?.allocatedPpm ?? 250_000);
+        const burstMaxPpm =
+          d1Detail.accessPolicy === "restricted" ? 0 : (pol?.burstMaxPpm ?? 500_000);
+        const elasticFreezeFloorPpm = pol?.elasticFreezeFloorPpm ?? 200_000;
+        const officialRemPpm = live?.officialRemPpm ?? 1_000_000;
+        const elasticFrozen =
+          d1Detail.accessPolicy === "restricted" ||
+          officialRemPpm < elasticFreezeFloorPpm;
+        return {
+          bucketId,
+          windowResetAtMs: live?.windowResetAtMs ?? 0,
+          allocatedPpm,
+          burstMaxPpm,
+          elasticFreezeFloorPpm,
+          approvedExtraPpm: 0,
+          myUsedPpm: live?.usedEstimatedPpm ?? 0,
+          poolOfficialRemainingPpm: officialRemPpm,
+          elasticFrozen,
+          hardBlockEnabled: pol?.hardBlockEnabled ?? true,
+        };
+      });
+    const lockedBuckets = computeMemberLockedBuckets(
+      d1Detail.accessPolicy ?? "restricted",
+      budgetViews,
+    );
+    const lockedSet = new Set(lockedBuckets);
+    const buckets = budgetViews.map((bv) => {
+      const live = liveByBucket.get(bv.bucketId);
+      return {
+        bucketId: bv.bucketId,
+        windowResetAtMs: bv.windowResetAtMs,
+        allocatedPpm: bv.allocatedPpm,
+        burstMaxPpm: bv.burstMaxPpm,
+        usedCostMicroUsd: live?.usedCostMicroUsd ?? 0,
+        usedEstimatedPpm: bv.myUsedPpm,
+        officialRemPpm: live?.officialRemPpm ?? null,
+        locked: lockedSet.has(bv.bucketId),
+      };
+    });
+    const devices = d1Detail.devices.map((d) => {
+      const doInfo = devIntByDev[d.deviceId];
+      return {
+        ...d,
+        integrityStatus:
+          doInfo && doInfo.integrityStatus !== "unknown"
+            ? doInfo.integrityStatus
+            : d.integrityStatus,
+        clientVersion: doInfo?.clientVersion ?? d.clientVersion,
+        lastManifestHash: doInfo?.lastManifestHash ?? d.lastManifestHash,
+        lastHookSeq: Math.max(d.lastHookSeq, doInfo?.lastHookSeq ?? 0),
+        versionRecovery:
+          forensicsDetail.versionRecoveryByDeviceId[d.deviceId] ?? null,
+      };
+    });
+    return dashboardJson({
+      serverTimeMs: nowMs,
+      accountBlindId: targetBlindId,
+      buckets,
+      lockedBuckets,
+      hourly24h: d1Detail.hourly24h,
+      daily7d: d1Detail.daily7d,
+      devices,
+      violations: d1Detail.violations,
+      forensics: {
+        events: forensicsDetail.events,
+        soloRate: forensicsDetail.soloRate,
+        dropCorrelation: forensicsDetail.dropCorrelation,
+      },
+      e2eeDetailBlobs: d1Detail.e2eeDetailBlobs,
+      ownerSealedModelBlobs: d1Detail.ownerSealedModelBlobs,
+    });
   }
 
   // 4. `POST|PUT /api/v1/dashboard/members` (Admin upserts blind member slot with last-admin guard)
@@ -4371,6 +4658,75 @@ async function handleDashboardHost(
     });
   }
 
+  if (method === "POST" && path === "/api/v1/dashboard/keys/rotate-epoch") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardKeysRotateEpochSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_key_epoch_rotation_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const prior = await getFamilyV2Keys(env.DB, member.familyId);
+    if (
+      !prior ||
+      parsed.data.previousKeyVersion !== prior.key_version ||
+      prior.admin_public_key_spki_b64 !== parsed.data.adminPublicKeySpkiB64
+    ) {
+      return dashboardJson({ error: "key_version_conflict", serverTimeMs: nowMs }, 409);
+    }
+    const wrappedEpochKeyBlob =
+      parsed.data.wrappedEpochKeyBlob ?? parsed.data.wrappedDataKeyBlob!;
+    const wrappedPrevEpochKeyBlob =
+      parsed.data.wrappedPrevEpochKeyBlob ??
+      parsed.data.wrappedPrevEpochBlob ??
+      null;
+    const rotated = await rotateFamilyKeyEpoch(env.DB, env.SERVER_ACCESS_PEPPER, {
+      familyId: member.familyId,
+      rotatedByBlindId: member.accountBlindId || null,
+      previousKeyVersion: parsed.data.previousKeyVersion,
+      wrappedEpochKeyBlob,
+      wrappedPrevEpochKeyBlob,
+      memberAuthProofHex: parsed.data.memberAuthProofHex,
+      ownerAuthProofHex: parsed.data.ownerAuthProofHex,
+      adminPublicKeySpkiB64: parsed.data.adminPublicKeySpkiB64,
+      wrappedAdminPrivateKeyBlob: parsed.data.wrappedAdminPrivateKeyBlob,
+      wrappedFamilyKeyForOwnerBlob: parsed.data.wrappedFamilyKeyForOwnerBlob,
+      ownerEcdhPublicJwk: parsed.data.ownerEcdhPublicJwk,
+      reason: parsed.data.reason,
+      nowMs,
+    });
+    if (!rotated.ok) {
+      return dashboardJson(
+        { error: rotated.errorCode, serverTimeMs: nowMs },
+        rotated.status,
+      );
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "key_epoch_rotated",
+      targetId: `epoch:${rotated.epoch}:v${rotated.keyVersion}`,
+      policyRevision: rotated.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: rotated.policyRevision,
+      reason: "v2_keys_updated",
+    });
+    return dashboardJson({
+      ok: true,
+      keyVersion: rotated.keyVersion,
+      epoch: rotated.epoch,
+      revokedSessions: rotated.revokedSessions,
+      policyRevision: rotated.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
   if (method === "GET" && path === "/api/v1/dashboard/keys/versions") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
@@ -4402,6 +4758,7 @@ async function handleDashboardHost(
   }
 
   // 14. `POST /api/v1/dashboard/member-pin` (Admin sets 6-digit personal Web PIN, PBKDF2-SHA256)
+  // P1-13 Fix: Writes `admin_audit_events` AND revokes active web sessions & dashboard WSs for that member!
   if (method === "POST" && path === "/api/v1/dashboard/member-pin") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
@@ -4416,7 +4773,24 @@ async function handleDashboardHost(
       memberPin: parsed.data.memberPin,
       nowMs,
     });
-    return dashboardJson({ ok: true, serverTimeMs: nowMs });
+    const revokedSessions = await revokeFamilySessions(
+      env.DB,
+      member.familyId,
+      parsed.data.accountBlindId,
+    );
+    await disconnectDashboardSessions(
+      env,
+      member.familyId,
+      parsed.data.accountBlindId,
+    );
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "member_pin_updated",
+      targetId: parsed.data.accountBlindId,
+      occurredAtMs: nowMs,
+    });
+    return dashboardJson({ ok: true, revokedSessions, serverTimeMs: nowMs });
   }
 
   // 15. `POST /api/v1/dashboard/seat-claim` (Member claims seat with 6-digit PIN + 5-fail lockout `B-04`)
@@ -4561,6 +4935,56 @@ async function handleDashboardHost(
     }
     return dashboardJson({
       ok: true,
+      keyVersion: res.keyVersion,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  const chatRoomRekeyMatch = path.match(
+    /^\/api\/v1\/dashboard\/chat\/rooms\/([0-9a-f-]{36})\/rekey$/i,
+  );
+  if (chatRoomRekeyMatch && method === "POST") {
+    if (!member.accountBlindId) {
+      return dashboardJson(
+        { error: "seat_claim_required", serverTimeMs: nowMs },
+        403,
+      );
+    }
+    const roomId = chatRoomRekeyMatch[1]!.toLowerCase();
+    const parsed = DashboardChatRoomRekeySchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_chat_rekey_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const res = await rekeyChatRoomInD1(env.DB, {
+      familyId: member.familyId,
+      roomId,
+      actorAccountBlindId: member.accountBlindId,
+      actorIsAdmin: member.role === "admin",
+      expectedKeyVersion: parsed.data.expectedKeyVersion,
+      roomKeyWraps: parsed.data.roomKeyWraps,
+      nowMs,
+    });
+    if (!res.ok) {
+      return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
+    }
+    await broadcastDoEvent(env, {
+      familyId: member.familyId,
+      audience: {
+        kind: "accounts",
+        accountBlindIds: res.memberAccountBlindIds,
+      },
+      frame: {
+        type: "CHAT_ROOM_REKEYED",
+        roomId,
+        keyVersion: res.keyVersion,
+      },
+    });
+    return dashboardJson({
+      ok: true,
+      roomId,
       keyVersion: res.keyVersion,
       serverTimeMs: nowMs,
     });
@@ -4743,12 +5167,56 @@ async function handleDashboardHost(
     });
   }
 
-  // 20. Zero-PII External Notification Webhooks (`B-36`, scoped to `generic` + `telegram`)
+  // 19b. 3-Tier ETag Live Pricing Sync (v0.6.0/v0.7.0): `POST /api/v1/dashboard/pricing-sync`
+  if (method === "POST" && path === "/api/v1/dashboard/pricing-sync") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardPricingSyncSchema.safeParse(parsedMutationData ?? {});
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_pricing_sync_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const syncRes = await syncPricingCatalogWithD1(env, {
+      force: parsed.data.force ?? true,
+      source: parsed.data.source ?? "auto",
+      familyId: member.familyId,
+      nowMs,
+    });
+    if (syncRes.updated) {
+      const revRow = await env.DB.prepare(
+        `SELECT policy_revision FROM families WHERE family_id = ?`,
+      )
+        .bind(member.familyId)
+        .first<{ policy_revision: number }>();
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "price_catalog_synced",
+        targetId: `${syncRes.source ?? "auto"}:${syncRes.syncedModelsCount}`,
+        policyRevision: revRow?.policy_revision ?? 1,
+        occurredAtMs: nowMs,
+      });
+      await notifyDoPolicyUpdated(env, {
+        familyId: member.familyId,
+        policyRevision: revRow?.policy_revision ?? 1,
+        reason: "price_catalog_updated",
+      });
+    }
+    return dashboardJson({
+      ...syncRes,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 20. Zero-PII External Notification Webhooks (`B-36` + v0.7.0 6-channel Zero-PII hardened)
   if (method === "GET" && path === "/api/v1/dashboard/webhooks") {
     if (member.role !== "admin") {
       return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
     }
-    const webhooks = await listFamilyWebhooks(env.DB, member.familyId);
+    const webhooks = await listFamilyWebhooks(env.DB, member.familyId, env);
     return dashboardJson({ serverTimeMs: nowMs, webhooks });
   }
 
@@ -4764,18 +5232,22 @@ async function handleDashboardHost(
       );
     }
     const webhookId = (parsed.data.webhookId ?? crypto.randomUUID()).toLowerCase();
-    const res = await createFamilyWebhook(env.DB, {
-      familyId: member.familyId,
-      webhookId,
-      channelType: parsed.data.channelType,
-      label: parsed.data.label,
-      targetUrl: parsed.data.targetUrl,
-      secretToken: parsed.data.secretToken ?? null,
-      events: parsed.data.events,
-      enabled: parsed.data.enabled,
-      cooldownSec: parsed.data.cooldownSec,
-      nowMs,
-    });
+    const res = await createFamilyWebhook(
+      env.DB,
+      {
+        familyId: member.familyId,
+        webhookId,
+        channelType: parsed.data.channelType,
+        label: parsed.data.label,
+        targetUrl: parsed.data.targetUrl,
+        secretToken: parsed.data.secretToken ?? null,
+        events: parsed.data.events,
+        enabled: parsed.data.enabled,
+        cooldownSec: parsed.data.cooldownSec,
+        nowMs,
+      },
+      env,
+    );
     if (!res.ok) {
       return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
@@ -4861,12 +5333,16 @@ async function handleDashboardHost(
         400,
       );
     }
-    const res = await updateFamilyWebhook(env.DB, {
-      familyId: member.familyId,
-      webhookId,
-      patch: parsed.data,
-      nowMs,
-    });
+    const res = await updateFamilyWebhook(
+      env.DB,
+      {
+        familyId: member.familyId,
+        webhookId,
+        patch: parsed.data,
+        nowMs,
+      },
+      env,
+    );
     if (!res.ok) {
       return dashboardJson({ error: res.errorCode, serverTimeMs: nowMs }, res.status);
     }
@@ -4994,11 +5470,65 @@ async function handleDashboardHost(
     });
   }
 
+  // 24. Admin Minimum Client Version HTTP 426 Gate (v0.6.0/v0.7.0): `GET|PUT /api/v1/dashboard/min-client-version`
+  if (method === "GET" && path === "/api/v1/dashboard/min-client-version") {
+    const minClientVersion = await getFamilyMinClientVersion(
+      env.DB,
+      member.familyId,
+    );
+    return dashboardJson({
+      minClientVersion,
+      hubVersion: HUB_VERSION,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (method === "PUT" && path === "/api/v1/dashboard/min-client-version") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardMinClientVersionSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_min_client_version", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const updated = await setFamilyMinClientVersion(
+      env.DB,
+      member.familyId,
+      parsed.data.minClientVersion,
+    );
+    if (!updated.ok) {
+      return dashboardJson({ error: updated.errorCode, serverTimeMs: nowMs }, 400);
+    }
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum: "min_client_version_updated",
+      targetId: updated.minClientVersion ?? "disabled",
+      policyRevision: updated.policyRevision,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: updated.policyRevision,
+      reason: "policy_updated",
+    });
+    return dashboardJson({
+      ok: true,
+      minClientVersion: updated.minClientVersion,
+      policyRevision: updated.policyRevision,
+      serverTimeMs: nowMs,
+    });
+  }
+
   return dashboardJson({ error: "not_found" }, 404);
 }
 
 // ============================================================================
-// Worker Entrypoint — Strict Physical `Host` Header Isolation
+// Worker Entrypoint — Strict Physical `Host` Isolation, Optional Single-Origin
+// (`workers.dev` / Node 22), HTTPS Enforcement, Error Boundary & 6h Cron
 // ============================================================================
 
 export default {
@@ -5007,26 +5537,80 @@ export default {
     env: Env,
     ctx?: ExecutionContext,
   ): Promise<Response> {
-    const url = new URL(request.url);
-    const hostname = extractNormalizedHostname(request);
-    const agentHost = (env.AGENT_API_HOST ?? "").trim().toLowerCase();
-    const dashboardHost = (env.DASHBOARD_HOST ?? "").trim().toLowerCase();
+    try {
+      const url = new URL(request.url);
+      const hostname = extractNormalizedHostname(request);
+      const agentHost = (env.AGENT_API_HOST ?? "").trim().toLowerCase();
+      const dashboardHost = (env.DASHBOARD_HOST ?? "").trim().toLowerCase();
+      const singleOrigin = isSingleOriginMode(env);
 
-    if (agentHost && hostname === agentHost) {
-      return await handleAgentApiHost(request, url, env, ctx);
+      // Optional single-origin mode (`workers.dev` quick-deploy & Node 22 self-hosting)
+      if (singleOrigin) {
+        const expectedHost = dashboardHost || agentHost;
+        if (expectedHost && hostname !== expectedHost) {
+          return new Response(JSON.stringify({ error: "not_found" }), {
+            status: 404,
+            headers: buildAgentHeaders(),
+          });
+        }
+        const path = url.pathname;
+        if (request.method.toUpperCase() === "GET" && path === "/health") {
+          return dashboardJson({
+            ok: true,
+            version: HUB_VERSION,
+            mode: "single_origin",
+            serverTimeMs: getNowMs(env),
+          });
+        }
+        const isAgentPath =
+          path.startsWith("/api/v1/agent/") || path.startsWith("/api/v1/sync/");
+        const httpsBlock = enforceHttpsTransport(
+          url,
+          env,
+          isAgentPath ? "agent" : "dashboard",
+        );
+        if (httpsBlock) return httpsBlock;
+        if (isAgentPath) {
+          return await handleAgentApiHost(request, url, env, ctx);
+        }
+        return await handleDashboardHost(request, url, env, ctx);
+      }
+
+      // Default production mode: Strict two-subdomain physical Host isolation
+      if (agentHost && hostname === agentHost) {
+        const httpsBlock = enforceHttpsTransport(url, env, "agent");
+        if (httpsBlock) return httpsBlock;
+        return await handleAgentApiHost(request, url, env, ctx);
+      }
+
+      if (dashboardHost && hostname === dashboardHost) {
+        const httpsBlock = enforceHttpsTransport(url, env, "dashboard");
+        if (httpsBlock) return httpsBlock;
+        return await handleDashboardHost(request, url, env, ctx);
+      }
+
+      return new Response(JSON.stringify({ error: "not_found" }), {
+        status: 404,
+        headers: buildAgentHeaders(),
+      });
+    } catch {
+      return new Response(JSON.stringify({ error: "internal_error" }), {
+        status: 500,
+        headers: buildAgentHeaders(),
+      });
     }
+  },
 
-    if (dashboardHost && hostname === dashboardHost) {
-      return await handleDashboardHost(request, url, env, ctx);
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    const task = syncPricingCatalogWithD1(env, { force: false }).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(task);
+    } else {
+      await task;
     }
-
-    return new Response(JSON.stringify({ error: "not_found" }), {
-      status: 404,
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "no-store",
-      },
-    });
   },
 };

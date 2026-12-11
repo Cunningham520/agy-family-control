@@ -39,6 +39,9 @@ jobs:
       - name: Strict TypeScript typecheck
         run: pnpm typecheck
 
+      - name: Verify cross-file version synchronization
+        run: pnpm version:check
+
       - name: Run workspace, canary & operations test suites
         run: pnpm -r --workspace-concurrency=1 test && node ./scripts/test-ops.test.mjs
 
@@ -75,9 +78,65 @@ jobs:
           }
           ./uninstall.ps1 -TargetDir $tempStage -DataDir $tempData -PurgeData
 
+  cross-os-verify:
+    name: Cross-OS Verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '12.4.1'
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages
+        run: pnpm build
+
+      - name: Strict TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: Verify cross-file version synchronization
+        run: pnpm version:check
+
+      - name: Run cross-OS workspace & operations tests
+        run: pnpm -r --workspace-concurrency=1 test && node ./scripts/test-ops.test.mjs
+
+      - name: Run OSS Zero-PII & domain neutrality gate
+        run: node scripts/check-oss-clean.mjs --skip-agy-validate
+
+      - name: Smoke test macOS/Linux installer script (scripts/install.sh)
+        shell: bash
+        run: |
+          bash -n ./scripts/install.sh
+          TMP_TARGET="${RUNNER_TEMP}/agy-fc-unix-plugin"
+          TMP_DATA="${RUNNER_TEMP}/agy-fc-unix-data"
+          bash ./scripts/install.sh --target "${TMP_TARGET}" --data-dir "${TMP_DATA}" --dry-run
+          bash ./scripts/install.sh --target "${TMP_TARGET}" --data-dir "${TMP_DATA}" --force
+          test -f "${TMP_TARGET}/plugin.json"
+          test -f "${TMP_TARGET}/rules/AGENTS.md"
+          test -f "${TMP_TARGET}/dist/hooks/hook-runner.mjs"
+          test -f "${TMP_TARGET}/dist/mcp-app/app.html"
+          test ! -f "${TMP_TARGET}/assets/preview-web-dark.png"
+          bash ./scripts/install.sh --uninstall --target "${TMP_TARGET}" --data-dir "${TMP_DATA}" --purge-data
+          test ! -d "${TMP_TARGET}"
+
   release-provenance:
     name: Package Release Bundle, SLSA Attestation & GitHub Release
-    needs: windows-verify
+    needs: [windows-verify, cross-os-verify]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
@@ -103,9 +162,10 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
+          pnpm version:check
           node scripts/check-oss-clean.mjs
 
-      - name: Stage clean plugin archive & SHA256SUMS.txt
+      - name: Stage clean plugin archive, standalone installers & SHA256SUMS.txt
         shell: pwsh
         run: |
           $bundleDir = Join-Path $env:RUNNER_TEMP 'agy-family-control-bundle'
@@ -113,6 +173,9 @@ jobs:
           ./install.ps1 -TargetDir $bundleDir -DataDir $dataDir -Force -SkipHotReload
           Copy-Item -LiteralPath './install.ps1' -Destination (Join-Path $bundleDir 'install.ps1') -Force
           Copy-Item -LiteralPath './uninstall.ps1' -Destination (Join-Path $bundleDir 'uninstall.ps1') -Force
+          if (Test-Path -LiteralPath './scripts/install.sh') {
+            Copy-Item -LiteralPath './scripts/install.sh' -Destination (Join-Path $bundleDir 'install.sh') -Force
+          }
           if (Test-Path -LiteralPath './THIRD_PARTY_NOTICES.md') {
             Copy-Item -LiteralPath './THIRD_PARTY_NOTICES.md' -Destination (Join-Path $bundleDir 'THIRD_PARTY_NOTICES.md') -Force
           }
@@ -124,7 +187,7 @@ jobs:
           }
 
           # Verify bundle hygiene (rules/ & uninstall.ps1 present, preview-*.png excluded)
-          foreach ($mustExist in @('plugin.json', 'install.ps1', 'uninstall.ps1', 'rules\AGENTS.md', 'assets\logo.svg')) {
+          foreach ($mustExist in @('plugin.json', 'install.ps1', 'uninstall.ps1', 'rules\AGENTS.md', 'assets\logo.svg', 'sidecars\monitor\win32-toast.mjs')) {
             if (-not (Test-Path -LiteralPath (Join-Path $bundleDir $mustExist))) {
               throw "Release bundle missing required file: $mustExist"
             }
@@ -136,20 +199,39 @@ jobs:
 
           $zipPath = Join-Path $PWD 'agy-family-control-win-x64.zip'
           Compress-Archive -Path (Join-Path $bundleDir '*') -DestinationPath $zipPath -Force
-          $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -LiteralPath (Join-Path $PWD 'SHA256SUMS.txt') -Value "$hash  agy-family-control-win-x64.zip" -Encoding utf8NoBOM
+
+          # Stage standalone zero-Git installer assets alongside the zip
+          $winInstallerOut = Join-Path $PWD 'install-from-release.ps1'
+          $unixInstallerOut = Join-Path $PWD 'install.sh'
+          Copy-Item -LiteralPath './scripts/install-from-release.ps1' -Destination $winInstallerOut -Force
+          Copy-Item -LiteralPath './scripts/install.sh' -Destination $unixInstallerOut -Force
+
+          $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $winInstHash = (Get-FileHash -LiteralPath $winInstallerOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          $unixInstHash = (Get-FileHash -LiteralPath $unixInstallerOut -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksumLines = @(
+            "$zipHash  agy-family-control-win-x64.zip",
+            "$winInstHash  install-from-release.ps1",
+            "$unixInstHash  install.sh"
+          ) -join "`n"
+          Set-Content -LiteralPath (Join-Path $PWD 'SHA256SUMS.txt') -Value $checksumLines -Encoding utf8NoBOM
 
       - name: Attest SLSA build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: 'agy-family-control-win-x64.zip'
+          subject-path: |
+            agy-family-control-win-x64.zip
+            install-from-release.ps1
+            install.sh
 
       - name: Upload workflow release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: agy-family-control-win-x64
+          name: agy-family-control-release-assets
           path: |
             agy-family-control-win-x64.zip
+            install-from-release.ps1
+            install.sh
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -161,9 +243,9 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag 'agy-family-control-win-x64.zip' 'SHA256SUMS.txt' --clobber
+            gh release upload $tag 'agy-family-control-win-x64.zip' 'install-from-release.ps1' 'install.sh' 'SHA256SUMS.txt' --clobber
           } else {
-            gh release create $tag 'agy-family-control-win-x64.zip' 'SHA256SUMS.txt' `
+            gh release create $tag 'agy-family-control-win-x64.zip' 'install-from-release.ps1' 'install.sh' 'SHA256SUMS.txt' `
               --title "agy-family-control $tag" `
               --generate-notes
           }

@@ -566,7 +566,16 @@ async function createTestHarness(opts?: { includeV2Migration?: boolean }) {
   clearJwksCacheForTests();
   const migrationSql = readFileSync(MIGRATION_SQL_PATH, "utf8");
   const migrationV2Sql = opts?.includeV2Migration
-    ? "\n" + readFileSync(MIGRATION_V2_SQL_PATH, "utf8") + "\n" + readFileSync(resolve(PACKAGE_ROOT, "migrations", "0003_v4_family_upgrade.sql"), "utf8").match(/CREATE TABLE IF NOT EXISTS chat_room_key_wraps[^;]+;/)![0] + "\n" + readFileSync(resolve(PACKAGE_ROOT, "migrations", "0005_key_continuity.sql"), "utf8")
+    ? "\n" +
+      readFileSync(MIGRATION_V2_SQL_PATH, "utf8") +
+      "\n" +
+      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0003_v4_family_upgrade.sql"), "utf8") +
+      "\n" +
+      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0004_v5_roster_integrity_fairness.sql"), "utf8") +
+      "\n" +
+      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0005_key_continuity.sql"), "utf8") +
+      "\n" +
+      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0006_v7_hardening_forensics.sql"), "utf8")
     : "";
   const d1 = new MockD1Database(migrationSql + migrationV2Sql);
   const doNs = new MockFamilyHubNamespace();
@@ -2894,8 +2903,45 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     assert.equal(reqGrantJson.requiredApprovals, 3);
     assert.equal(reqGrantJson.approveCount, 1); // Requester auto-voted approve
 
+    // Enroll distinct member devices for B-01 Principal Binding (0003..0006 active!)
+    async function enrollMemberDevice(deviceId: string, boundAccountBlindId: string) {
+      const cResp = await worker.fetch(
+        new Request("https://agy.example.com/api/v1/dashboard/enroll-code", {
+          method: "POST",
+          headers: {
+            Host: "agy.example.com",
+            "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex,
+            "X-Requested-With": "agy-fc-dashboard",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ boundAccountBlindId }),
+        }),
+        h.env,
+      );
+      assert.equal(cResp.status, 200);
+      const { enrollmentCode: eCode } = (await cResp.json()) as { enrollmentCode: string };
+      const d = await h.generateDeviceIdentity(deviceId);
+      const eResp = await worker.fetch(
+        new Request("https://agy-api.example.com/api/v1/agent/enroll", {
+          method: "POST",
+          headers: { Host: "agy-api.example.com", "Content-Type": "application/json" },
+          body: JSON.stringify({
+            enrollmentCode: eCode,
+            deviceId: d.deviceId,
+            publicKeySpkiB64: d.publicKeySpkiB64,
+          }),
+        }),
+        h.env,
+      );
+      assert.equal(eResp.status, 200);
+      return d;
+    }
+    const devM3 = await enrollMemberDevice("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0003", m3Blind);
+    const devM4 = await enrollMemberDevice("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0004", m4Blind);
+    const devRest6 = await enrollMemberDevice("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee0006", rest6Blind);
+
     // Restricted seat #6 MUST be forbidden (403) from viewing or voting!
-    const restVote = await dev.signedAgentFetch({
+    const restVote = await devRest6.signedAgentFetch({
       method: "POST",
       pathAndQuery: "/api/v1/agent/grant-vote",
       bodyObj: { familyId, grantId, voterAccountBlindId: rest6Blind, vote: "approve" },
@@ -2912,19 +2958,21 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     assert.equal(((await dupVote.json()) as { approveCount: number }).approveCount, 1);
 
     // Member 3 approves -> 2/3 (still pending!)
-    const voteM3 = await dev.signedAgentFetch({
+    const voteM3 = await devM3.signedAgentFetch({
       method: "POST",
       pathAndQuery: "/api/v1/agent/grant-vote",
       bodyObj: { familyId, grantId, voterAccountBlindId: m3Blind, vote: "approve" },
     });
+    assert.equal(voteM3.status, 200);
     assert.equal(((await voteM3.json()) as { status: string }).status, "pending");
 
     // Member 4 approves -> 3/3 (STRICT MAJORITY REACHED -> IMMEDIATELY APPROVED!)
-    const voteM4 = await dev.signedAgentFetch({
+    const voteM4 = await devM4.signedAgentFetch({
       method: "POST",
       pathAndQuery: "/api/v1/agent/grant-vote",
       bodyObj: { familyId, grantId, voterAccountBlindId: m4Blind, vote: "approve" },
     });
+    assert.equal(voteM4.status, 200);
     const voteM4Json = (await voteM4.json()) as { status: string; approveCount: number };
     assert.equal(voteM4Json.status, "approved");
     assert.equal(voteM4Json.approveCount, 3);

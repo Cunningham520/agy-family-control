@@ -2,14 +2,16 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import {
   decodeCompactionCheckpointTokens,
   decodeGenMetadataBlob,
+  decodeStepDirectUsageMetadata,
   decodeStepGenMetadataIndex,
   getGlobalLsSchemaHealth,
 } from "./protobuf-lite.ts";
+import { loadSqliteSync } from "./quiet-sqlite-warning.ts";
 import type { LsSchemaHealth } from "./schemas.ts";
 import {
   ensureDirSync,
@@ -84,7 +86,8 @@ function copyHotDbSnapshotAndQuery<T>(
     budget.bytesCopiedSoFar += totalCopyBytes;
 
     // Open isolated snapshot copy in `%TEMP%` so WAL merges locally with 0 locks on the live IDE session DB!
-    db = new DatabaseSync(snapDbPath, { open: true });
+    const { DatabaseSync: SqliteDatabaseSync } = loadSqliteSync();
+    db = new SqliteDatabaseSync(snapDbPath, { open: true });
     return queryFn(db);
   } finally {
     try {
@@ -126,7 +129,8 @@ export function openReadOnlyDatabase<T>(
     const fpBefore = buildStatFingerprint(statBefore);
     let roDb: DatabaseSync | null = null;
     try {
-      roDb = new DatabaseSync(toImmutableSqliteUri(resolvedDbPath), {
+      const { DatabaseSync: SqliteDatabaseSync } = loadSqliteSync();
+      roDb = new SqliteDatabaseSync(toImmutableSqliteUri(resolvedDbPath), {
         open: true,
         readOnly: true,
       });
@@ -275,13 +279,24 @@ export function calibrateSessionFromSqlite(
         let compactionTokensTotal = 0;
 
         if (tableNames.has("steps")) {
+          const stepCols = new Set(
+            (
+              db
+                .prepare("PRAGMA table_info(steps)")
+                .all() as Array<{ name?: string }>
+            ).map((c) => String(c.name ?? "")),
+          );
+          const hasStatusCol = stepCols.has("status");
           const stepRows = db
             .prepare(
-              "SELECT idx, step_type, metadata FROM steps WHERE step_type IN (15, 23)",
+              hasStatusCol
+                ? "SELECT idx, step_type, status, metadata FROM steps WHERE step_type IN (15, 23)"
+                : "SELECT idx, step_type, metadata FROM steps WHERE step_type IN (15, 23)",
             )
             .all() as Array<{
             idx?: number;
             step_type?: number;
+            status?: number | null;
             metadata?: unknown;
           }>;
 
@@ -292,6 +307,17 @@ export function calibrateSessionFromSqlite(
             if (sRow.step_type === 23 && metaBytes) {
               compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
             } else if (sRow.step_type === 15 && stepIdx >= 0) {
+              // Retain `status = 5` (compacted billed steps) along with completed/terminal statuses (3, 6, 7) or null.
+              if (
+                hasStatusCol &&
+                typeof sRow.status === "number" &&
+                sRow.status !== 3 &&
+                sRow.status !== 5 &&
+                sRow.status !== 6 &&
+                sRow.status !== 7
+              ) {
+                continue;
+              }
               const linkedGenIdx = metaBytes
                 ? (decodeStepGenMetadataIndex(metaBytes) ?? stepIdx)
                 : stepIdx;
@@ -461,4 +487,304 @@ export function readConversationSummariesIndex(
     rootByConversationId: rootMap,
     notFullyIdleConversationIds: notIdleSet,
   };
+}
+
+export interface ExtractedConversationDbStep {
+  readonly stepIndex: number;
+  readonly model: string;
+  readonly createdAtMs: number;
+  readonly status: number | null;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly thinkingTokens: number;
+  readonly thinkingAlreadyInOutput: boolean;
+}
+
+export interface ExtractedConversationDbResult {
+  readonly ok: boolean;
+  readonly steps: readonly ExtractedConversationDbStep[];
+  readonly compactionTokensTotal: number;
+  readonly schemaHealth?: LsSchemaHealth;
+}
+
+function normalizeDbTimestampMs(raw: unknown, fallbackMs: number): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    // Handle Unix seconds vs milliseconds
+    return raw < 10_000_000_000 ? Math.trunc(raw * 1000) : Math.trunc(raw);
+  }
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const trimmed = raw.trim();
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      const num = Number(trimmed);
+      if (Number.isFinite(num) && num > 0) {
+        return num < 10_000_000_000 ? Math.trunc(num * 1000) : Math.trunc(num);
+      }
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.trunc(parsed);
+    }
+  }
+  return fallbackMs;
+}
+
+const BILLED_STEP_STATUSES = new Set([3, 5, 6, 7]);
+
+/**
+ * Direct `conversations/*.db` fallback extractor (v0.7.0 P0-12 / 01-P0-3):
+ * Used when a session has no `transcript*.jsonl` (e.g., IDE/CLI/hosted roots that only emit SQLite DBs).
+ * Preserves lock-free Windows `%TEMP%` snapshot copy via `openReadOnlyDatabase()` and retains `status = 5`
+ * compacted billed steps alongside completed statuses (3, 6, 7).
+ */
+export function extractStepsFromConversationSqlite(
+  sessionDbPath: string,
+  batchBudget?: SqliteScanBatchBudget,
+): ExtractedConversationDbResult {
+  const emptyResult: ExtractedConversationDbResult = {
+    ok: false,
+    steps: [],
+    compactionTokensTotal: 0,
+    schemaHealth: getGlobalLsSchemaHealth(),
+  };
+
+  if (!fs.existsSync(sessionDbPath)) {
+    return emptyResult;
+  }
+
+  let fallbackTimeMs = Date.now();
+  try {
+    const stat = fs.statSync(sessionDbPath);
+    if (Number.isFinite(stat.mtimeMs) && stat.mtimeMs > 0) {
+      fallbackTimeMs = Math.trunc(stat.mtimeMs);
+    }
+  } catch {
+    // Keep Date.now() fallback
+  }
+
+  try {
+    return openReadOnlyDatabase(
+      sessionDbPath,
+      (db) => {
+        const tablesRows = db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .all() as Array<{ name?: string }>;
+        const tableNames = new Set(
+          tablesRows.map((r) => String(r.name ?? "")),
+        );
+
+        const genByIdx = new Map<
+          number,
+          {
+            modelName: string | null;
+            inputTokens: number;
+            outputTokens: number;
+            cacheReadTokens: number;
+            thinkingTokens: number;
+            thinkingAlreadyInOutput: boolean;
+          }
+        >();
+
+        if (tableNames.has("gen_metadata")) {
+          const genRows = db
+            .prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC")
+            .all() as Array<{ idx?: number; data?: unknown }>;
+          for (const row of genRows) {
+            if (typeof row.idx !== "number") {
+              continue;
+            }
+            const bytes = toUint8Array(row.data);
+            if (!bytes) {
+              continue;
+            }
+            const decoded = decodeGenMetadataBlob(bytes);
+            const think = decoded.thinkingTokens ?? 0;
+            const outTok = decoded.outputTokens ?? 0;
+            const respTok = decoded.responseTokens ?? 0;
+            const thinkingAlreadyInOutput =
+              think > 0 && respTok > 0 && outTok >= think + respTok;
+            genByIdx.set(row.idx, {
+              modelName: decoded.modelName,
+              inputTokens: decoded.inputTokens ?? 0,
+              outputTokens: outTok,
+              cacheReadTokens: decoded.cacheReadTokens ?? 0,
+              thinkingTokens: think,
+              thinkingAlreadyInOutput,
+            });
+          }
+        }
+
+        const extractedSteps: ExtractedConversationDbStep[] = [];
+        const consumedGenIndices = new Set<number>();
+        let compactionTokensTotal = 0;
+
+        if (tableNames.has("steps")) {
+          const stepCols = new Set(
+            (
+              db
+                .prepare("PRAGMA table_info(steps)")
+                .all() as Array<{ name?: string }>
+            ).map((c) => String(c.name ?? "")),
+          );
+          const hasStatus = stepCols.has("status");
+          const timeCol = stepCols.has("created_at_ms")
+            ? "created_at_ms"
+            : stepCols.has("created_at")
+              ? "created_at"
+              : stepCols.has("updated_at_ms")
+                ? "updated_at_ms"
+                : stepCols.has("updated_at")
+                  ? "updated_at"
+                  : stepCols.has("timestamp")
+                    ? "timestamp"
+                    : null;
+
+          const selectParts = [
+            "idx",
+            "step_type",
+            ...(hasStatus ? ["status"] : []),
+            ...(timeCol ? [`${timeCol} AS ts_val`] : []),
+            "metadata",
+          ];
+          const stepRows = db
+            .prepare(
+              `SELECT ${selectParts.join(", ")} FROM steps WHERE step_type IN (15, 23) ORDER BY idx ASC`,
+            )
+            .all() as Array<{
+            idx?: number;
+            step_type?: number;
+            status?: number | null;
+            ts_val?: unknown;
+            metadata?: unknown;
+          }>;
+
+          for (const sRow of stepRows) {
+            const stepIdx = typeof sRow.idx === "number" ? sRow.idx : -1;
+            const metaBytes = toUint8Array(sRow.metadata);
+
+            if (sRow.step_type === 23 && metaBytes) {
+              compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+              continue;
+            }
+            if (sRow.step_type !== 15 || stepIdx < 0) {
+              continue;
+            }
+            // Retain status = 5 (compacted billed steps) plus 3, 6, 7 or null/absent.
+            if (
+              hasStatus &&
+              typeof sRow.status === "number" &&
+              !BILLED_STEP_STATUSES.has(sRow.status)
+            ) {
+              continue;
+            }
+
+            const linkedGenIdx = metaBytes
+              ? (decodeStepGenMetadataIndex(metaBytes) ?? stepIdx)
+              : stepIdx;
+            const gen = genByIdx.get(linkedGenIdx) ?? genByIdx.get(stepIdx);
+            if (gen) {
+              consumedGenIndices.add(
+                genByIdx.has(linkedGenIdx) ? linkedGenIdx : stepIdx,
+              );
+            }
+            const direct = metaBytes
+              ? decodeStepDirectUsageMetadata(metaBytes)
+              : null;
+
+            const inputTokens = Math.max(
+              0,
+              gen?.inputTokens && gen.inputTokens > 0
+                ? gen.inputTokens
+                : (direct?.inputTokens ?? 0),
+            );
+            const outputTokens = Math.max(
+              0,
+              gen?.outputTokens && gen.outputTokens > 0
+                ? gen.outputTokens
+                : (direct?.outputTokens ?? 0),
+            );
+            const cacheReadTokens = Math.max(
+              0,
+              gen?.cacheReadTokens && gen.cacheReadTokens > 0
+                ? gen.cacheReadTokens
+                : (direct?.cacheReadTokens ?? 0),
+            );
+            const thinkingTokens = Math.max(
+              0,
+              gen?.thinkingTokens && gen.thinkingTokens > 0
+                ? gen.thinkingTokens
+                : (direct?.thinkingTokens ?? 0),
+            );
+            const thinkingAlreadyInOutput = gen
+              ? gen.thinkingAlreadyInOutput
+              : false;
+
+            if (
+              inputTokens === 0 &&
+              outputTokens === 0 &&
+              cacheReadTokens === 0 &&
+              thinkingTokens === 0
+            ) {
+              continue;
+            }
+
+            const model = gen?.modelName ?? direct?.modelName ?? "unknown";
+            const createdAtMs = normalizeDbTimestampMs(
+              sRow.ts_val ?? direct?.timestampMs,
+              fallbackTimeMs,
+            );
+            extractedSteps.push({
+              stepIndex: stepIdx,
+              model,
+              createdAtMs,
+              status: typeof sRow.status === "number" ? sRow.status : null,
+              inputTokens,
+              outputTokens,
+              cacheReadTokens,
+              thinkingTokens,
+              thinkingAlreadyInOutput,
+            });
+          }
+        }
+
+        // Handle DBs with direct `gen_metadata` entries when `steps` table is empty or omitted
+        if (extractedSteps.length === 0 && genByIdx.size > 0) {
+          for (const [gIdx, gen] of genByIdx.entries()) {
+            if (consumedGenIndices.has(gIdx)) {
+              continue;
+            }
+            if (
+              gen.inputTokens === 0 &&
+              gen.outputTokens === 0 &&
+              gen.cacheReadTokens === 0 &&
+              gen.thinkingTokens === 0
+            ) {
+              continue;
+            }
+            extractedSteps.push({
+              stepIndex: gIdx,
+              model: gen.modelName ?? "unknown",
+              createdAtMs: fallbackTimeMs,
+              status: null,
+              inputTokens: gen.inputTokens,
+              outputTokens: gen.outputTokens,
+              cacheReadTokens: gen.cacheReadTokens,
+              thinkingTokens: gen.thinkingTokens,
+              thinkingAlreadyInOutput: gen.thinkingAlreadyInOutput,
+            });
+          }
+        }
+
+        return {
+          ok: true,
+          steps: extractedSteps,
+          compactionTokensTotal,
+          schemaHealth: getGlobalLsSchemaHealth(),
+        };
+      },
+      batchBudget,
+    );
+  } catch {
+    return emptyResult;
+  }
 }

@@ -305,20 +305,20 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     effectiveFromMs: 0,
     bucketGroup: "3p",
     isFlagshipFallback: false,
-    inMicroPer1M: 15_000_000,
-    outMicroPer1M: 75_000_000,
-    cacheReadMicroPer1M: 1_500_000,
-    cacheWriteMicroPer1M: 18_750_000,
+    inMicroPer1M: 5_000_000,
+    outMicroPer1M: 25_000_000,
+    cacheReadMicroPer1M: 500_000,
+    cacheWriteMicroPer1M: 6_250_000,
   },
   {
     modelPattern: "claude-opus-4-6",
     effectiveFromMs: 0,
     bucketGroup: "3p",
     isFlagshipFallback: false,
-    inMicroPer1M: 15_000_000,
-    outMicroPer1M: 75_000_000,
-    cacheReadMicroPer1M: 1_500_000,
-    cacheWriteMicroPer1M: 18_750_000,
+    inMicroPer1M: 5_000_000,
+    outMicroPer1M: 25_000_000,
+    cacheReadMicroPer1M: 500_000,
+    cacheWriteMicroPer1M: 6_250_000,
   },
   {
     modelPattern: "gpt-4.1",
@@ -365,10 +365,10 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     effectiveFromMs: 0,
     bucketGroup: "3p",
     isFlagshipFallback: false,
-    inMicroPer1M: 10_000_000,
-    outMicroPer1M: 40_000_000,
-    cacheReadMicroPer1M: 2_500_000,
-    cacheWriteMicroPer1M: 10_000_000,
+    inMicroPer1M: 2_000_000,
+    outMicroPer1M: 8_000_000,
+    cacheReadMicroPer1M: 500_000,
+    cacheWriteMicroPer1M: 2_000_000,
   },
   {
     modelPattern: "o4-mini",
@@ -403,10 +403,12 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
 ];
 
 const TIER_SUFFIX_RE =
-  /(?:-(?:high|medium|low|thinking|tiered|preview|experimental|latest|exp|\d{8}))+$/i;
+  /(?:-(?:high|medium|low|xhigh|thinking|tiered|preview|experimental|latest|exp|\d{8}))+$/i;
+const PAREN_TIER_SUFFIX_RE = /\s*\([^)]*\)\s*$/;
 
 /**
- * Strips tier/date suffixes (e.g. `claude-sonnet-4-6-thinking-high` -> `claude-sonnet-4-6`)
+ * Strips tier/date suffixes (e.g. `claude-sonnet-4-6-thinking-high` -> `claude-sonnet-4-6`,
+ * `"Claude Opus 4.5"` -> `claude-opus-4-5`, `"Claude Opus 4.6 (Thinking)"` -> `claude-opus-4-6`)
  * while preserving base version numbers (`audit/01` §1.2 `pricing.ts`).
  */
 export function normalizeModelIdentifier(rawModel: string | null | undefined): string {
@@ -414,8 +416,10 @@ export function normalizeModelIdentifier(rawModel: string | null | undefined): s
   if (!cleaned || cleaned === "unknown" || cleaned === "auto") {
     return "unknown";
   }
-  const stripped = cleaned.replace(TIER_SUFFIX_RE, "");
-  return stripped || cleaned;
+  const withoutParens = cleaned.replace(PAREN_TIER_SUFFIX_RE, "").trim();
+  const hyphenated = withoutParens.replace(/\s+/g, "-");
+  const stripped = hyphenated.replace(TIER_SUFFIX_RE, "");
+  return stripped || hyphenated || cleaned;
 }
 
 /**
@@ -500,12 +504,15 @@ export function resolvePriceCatalogEntry(
   const eligible = catalog.filter((c) => c.effectiveFromMs <= occurredAtMs);
 
   if (normalizedModel !== "unknown") {
+    const dottedToHyphen = normalizedModel.replace(/\./g, "-");
     // 1. Exact match
     const exactMatches = eligible
       .filter(
         (c) =>
           (!c.isFlagshipFallback || c.modelPattern === normalizedModel) &&
-          (c.modelPattern === normalizedModel || c.modelPattern === rawLower),
+          (c.modelPattern === normalizedModel ||
+            c.modelPattern === dottedToHyphen ||
+            c.modelPattern === rawLower),
       )
       .sort((a, b) => b.effectiveFromMs - a.effectiveFromMs);
 
@@ -523,6 +530,7 @@ export function resolvePriceCatalogEntry(
         (c) =>
           !c.isFlagshipFallback &&
           (normalizedModel.startsWith(c.modelPattern) ||
+            dottedToHyphen.startsWith(c.modelPattern) ||
             rawLower.startsWith(c.modelPattern)),
       )
       .sort((a, b) => {
@@ -634,6 +642,91 @@ export interface PersistedPriceCatalogFile {
   readonly version: number;
   readonly updatedAtMs: number;
   readonly entries: readonly PriceCatalogEntry[];
+  readonly etag?: string | null;
+  readonly source?: string | null;
+}
+
+export interface MergeLivePriceCatalogParams {
+  readonly liveItems?: readonly DynamicPriceCatalogItem[];
+  readonly liveEntries?: readonly PriceCatalogEntry[];
+  readonly manualOverrides?: readonly PriceCatalogEntry[];
+  readonly baseCatalog?: readonly PriceCatalogEntry[];
+  readonly etag?: string | null;
+  readonly source?: string | null;
+  readonly version?: number;
+  readonly updatedAtMs?: number;
+}
+
+export interface MergeLivePriceCatalogResult {
+  readonly catalog: PriceCatalogEntry[];
+  readonly persisted: PersistedPriceCatalogFile;
+  readonly changedCount: number;
+}
+
+/**
+ * Cleanly merges live ETag-synced pricing catalog updates (`models.dev` / `litellm` / Hub D1)
+ * with strict precedence: `manualOverrides` > `liveEntries`/`liveItems` > `baseCatalog` (`DEFAULT_PRICE_CATALOG`).
+ */
+export function mergeLiveSyncedPriceCatalog(
+  params: MergeLivePriceCatalogParams,
+): MergeLivePriceCatalogResult {
+  const baseCatalog = params.baseCatalog ?? DEFAULT_PRICE_CATALOG;
+  const convertedLive = params.liveItems
+    ? convertWirePriceCatalogItems(params.liveItems)
+    : [];
+  const combinedLive = [...convertedLive, ...(params.liveEntries ?? [])];
+
+  const baseByKey = new Map<string, PriceCatalogEntry>();
+  for (const entry of baseCatalog) {
+    baseByKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+
+  const mergedByKey = new Map<string, PriceCatalogEntry>(baseByKey);
+  let changedCount = 0;
+
+  const applyEntry = (entry: PriceCatalogEntry) => {
+    const key = `${entry.modelPattern}@${entry.effectiveFromMs}`;
+    const prev = mergedByKey.get(key);
+    if (
+      !prev ||
+      prev.inMicroPer1M !== entry.inMicroPer1M ||
+      prev.outMicroPer1M !== entry.outMicroPer1M ||
+      prev.cacheReadMicroPer1M !== entry.cacheReadMicroPer1M ||
+      prev.cacheWriteMicroPer1M !== entry.cacheWriteMicroPer1M ||
+      prev.bucketGroup !== entry.bucketGroup
+    ) {
+      changedCount += 1;
+    }
+    mergedByKey.set(key, entry);
+  };
+
+  for (const entry of combinedLive) {
+    applyEntry(entry);
+  }
+  for (const override of params.manualOverrides ?? []) {
+    applyEntry(override);
+  }
+
+  const dynamicEntries = [
+    ...combinedLive,
+    ...(params.manualOverrides ?? []),
+  ];
+  const dedupDynamic = new Map<string, PriceCatalogEntry>();
+  for (const entry of dynamicEntries) {
+    dedupDynamic.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+  }
+
+  return {
+    catalog: [...mergedByKey.values()],
+    persisted: {
+      version: params.version ?? 1,
+      updatedAtMs: params.updatedAtMs ?? Date.now(),
+      entries: [...dedupDynamic.values()],
+      ...(params.etag !== undefined ? { etag: params.etag } : {}),
+      ...(params.source !== undefined ? { source: params.source } : {}),
+    },
+    changedCount,
+  };
 }
 
 function normalizeFamilyBucketToGroup(familyBucket: string): ModelBucketGroup {
@@ -722,6 +815,12 @@ export function loadDynamicPriceCatalog(
       version: parsed.version,
       updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : 0,
       entries: validEntries,
+      ...(typeof parsed.etag === "string" || parsed.etag === null
+        ? { etag: parsed.etag }
+        : {}),
+      ...(typeof parsed.source === "string" || parsed.source === null
+        ? { source: parsed.source }
+        : {}),
     };
   } catch {
     return null;

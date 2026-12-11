@@ -1,15 +1,17 @@
 /**
- * Antigravity Lifecycle Hook Runner v0.4.0
+ * Antigravity Lifecycle Hook Runner v0.7.0
  * (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop`).
  *
- * Enforces the 3 Unbreakable Hook Engineering Rules (`docs/03` §2.1):
+ * Enforces the Unbreakable Hook Engineering Rules (`02-TECHNICAL-MAINTENANCE` #3):
  *   1. Fail-Open `exit 0`: Any error, corrupt state, unknown event, or timeout outputs the strict
  *      event-aware pass-through payload (`{"decision":"allow"}` for `PreToolUse`/`Stop`, `{}` otherwise) and exits `0`.
  *   2. `<20ms` Hot Path & `280ms` Hard Internal Timeout (well under `hooks.json` 5s timeout, resisting Windows Defender spikes):
- *      Zero external HTTP calls, zero SQLite opens on synchronous hooks; reads only `${PLUGIN_DATA}/quota-state.json`.
- *   3. `lsVersion >= 2.38` Gating, `sidecar://` Heartbeat Liveness Gate, & Isolated Per-Conversation+Bucket Debounce:
- *      Never emits `metadata.user_markdown` on `lsVersion < 2.38`, NEVER emits `additionalContext` on any version,
- *      NEVER auto-downgrades models (`overwrite.model` permanently removed), and isolates debounce keys in
+ *      Zero external HTTP calls, ZERO `node:sqlite`, ZERO `node:net`, ZERO `zod`; reads only `${PLUGIN_DATA}/quota-state.json`.
+ *   3. ProtoJSON Safety & Zero-Token UX:
+ *      NEVER emits `systemMessage.metadata` (prevents Antigravity protobuf map-walker panic / fail-open),
+ *      NEVER emits `additionalContext`, NEVER auto-downgrades models (`overwrite.model` permanently removed),
+ *      evaluates guardrails BEFORE throttled non-fsync heartbeat writes, supports 0-token `/fc` slash commands,
+ *      enforces per-pool `lockedBuckets` alongside account-wide Paid Prompt Credits hard-lock, and isolates debounce keys in
  *      `<artifactDirectoryPath>/scratch/.agy-fc-notified.json` (`${conversationId}:${bucketId}` & `lease:${conversationId}`).
  */
 
@@ -22,25 +24,20 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  readActiveIdentityFastSync,
+  readAppStorageAccountInfoFastSync,
+} from "@agy-family-control/core/app-storage-fast";
+import {
   formatBucketTitle,
   formatDualResetTime,
   isFlowBucket,
 } from "@agy-family-control/core/src/bucket-labels.ts";
 import {
   computeStateSealMac,
-  extractActiveIdentitySecurityFields,
   extractHookHeartbeatSecurityFields,
   extractQuotaStateSecurityFields,
   verifyStateSealMac,
 } from "@agy-family-control/core/src/crypto-e2ee.ts";
-import {
-  ACTIVE_IDENTITY_FILENAME,
-  CORE_CLIENT_VERSION,
-  HOOK_HEARTBEAT_FILENAME,
-  readLocalSealKeySync,
-  recordLocalTamperEventSync,
-} from "@agy-family-control/core/src/integrity.ts";
-import { readAppStorageAccountInfoSync } from "@agy-family-control/core/src/ls-client.ts";
 import {
   classifyModelBucketGroup,
   defaultFiveHourBucketForGroup,
@@ -49,6 +46,7 @@ import {
 import {
   classifyQuotaAlertTier,
   computeEffectiveMemberBudget,
+  doesBucketLockApply,
   evaluateTurnGuardrail,
   formatQuotaTierLabel,
   HARD_LOCK_CLOCK_GRACE_MS,
@@ -57,7 +55,6 @@ import {
 } from "@agy-family-control/core/src/quota-engine.ts";
 import type {
   AccountRuntimeMode,
-  ActiveIdentitySnapshot,
   ActiveLease,
   LocalQuotaBucketState,
   MemberBucketBudgetView,
@@ -70,9 +67,15 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
+export const HOOK_CLIENT_VERSION = "0.7.0";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
+export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
 export const LEASE_RENEW_INTERVAL_MS = 50_000;
+const HOOK_HEARTBEAT_FILENAME = "hook-heartbeat.json";
+const LOCAL_SEAL_KEY_FILENAME = "local-seal.key";
+const TAMPER_STATE_FILENAME = "tamper-state.json";
+const SEAL_MIGRATED_MARKER_FILENAME = ".seal-v1-migrated";
 const LEASE_MAX_TTL_MS = 180_000;
 const MAX_STATE_FILE_BYTES = 128 * 1024;
 const MAX_HEARTBEAT_FILE_BYTES = 8 * 1024;
@@ -83,15 +86,19 @@ const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 
 const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
 const SWARM_INTENT_RE = /(?:^|\s)\/swarm\b/i;
+const FC_SLASH_CMD_RE = /^\/fc(?:\s+(status|leases|doctor|open|help|\?))?\s*$/i;
+const SURFACE_SCOPED_PLUGIN_DATA_RE =
+  /(?:^|[\\/])\.gemini[\\/]antigravity(?:-(?:cli|ide|acp))?[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
 
 /**
- * Hard-lock and restricted reason codes that MUST block immediately on ANY `invocationNum >= 0`
- * in BOTH `PreInvocation` and `PostInvocation` (`B-14c`).
+ * Hard-lock, per-pool lock, and restricted reason codes that MUST block immediately on ANY `invocationNum >= 0`
+ * in BOTH `PreInvocation` and `PostInvocation` (`B-14c`, `01-P1-14`).
  */
 const IMMEDIATE_HARD_BLOCK_REASONS = new Set<string>([
   "ZERO_CREDIT_BURN_HARD_LOCK",
   "PROMPT_CREDITS_DROP_LOCK",
   "RESTRICTED_ZERO_QUOTA_ACCOUNT",
+  "POOL_BUCKET_LOCKED",
 ]);
 
 export type SupportedHookEventName =
@@ -146,9 +153,6 @@ export interface InjectStepItem {
   };
   readonly systemMessage?: {
     readonly systemMessage: string;
-    readonly metadata?: {
-      readonly user_markdown: string;
-    };
   };
 }
 
@@ -198,7 +202,7 @@ export interface LocalActiveLeaseState {
 }
 
 export interface HookHeartbeatRecord {
-  readonly version: "0.5.1";
+  readonly version: string;
   readonly hookSeq: number;
   readonly lastTriggeredAtMs: number;
   readonly lastEvent: string;
@@ -243,20 +247,93 @@ export function defaultPassThroughOutput(
 }
 
 /**
- * Resolves `${PLUGIN_DATA}` directory consistently across Hook, MCP Server, and Sidecar environments.
+ * Resolves the unified canonical user-level plugin data directory (`P1-L3`),
+ * matching `@agy-family-control/core`'s `resolveCanonicalPluginDataDir`:
+ *   - Windows: `%LOCALAPPDATA%\agy-family-control\state`
+ *   - macOS: `~/Library/Application Support/agy-family-control`
+ *   - Linux: `$XDG_CONFIG_HOME/agy-family-control` or `~/.config/agy-family-control`
  */
-export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
-  for (const c of candidates) {
-    if (typeof c === "string" && c.trim().length > 0) {
-      return c.trim();
-    }
+export function resolveCanonicalHookDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const override =
+    env.AGY_FC_DATA_DIR_OVERRIDE?.trim() || env.AGY_FC_STATE_DIR?.trim();
+  if (override) {
+    return path.resolve(override);
   }
   const home =
     (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
       ? env.USERPROFILE.trim()
-      : "") || os.homedir();
-  return path.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
+      : typeof env.HOME === "string" && env.HOME.trim().length > 0
+        ? env.HOME.trim()
+        : "") || os.homedir();
+  if (platform === "win32") {
+    const localAppData =
+      (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim().length > 0
+        ? env.LOCALAPPDATA.trim()
+        : "") || path.join(home, "AppData", "Local");
+    return path.join(localAppData, "agy-family-control", "state");
+  }
+  if (platform === "darwin") {
+    return path.join(
+      home,
+      "Library",
+      "Application Support",
+      "agy-family-control",
+      "state",
+    );
+  }
+  const xdgState =
+    typeof env.XDG_STATE_HOME === "string" && env.XDG_STATE_HOME.trim().length > 0
+      ? env.XDG_STATE_HOME.trim()
+      : path.join(home, ".local", "state");
+  return path.join(xdgState, "agy-family-control");
+}
+
+/**
+ * Resolves `${PLUGIN_DATA}` directory consistently across Hook, MCP Server, and Sidecar environments.
+ * Redirects surface-scoped Antigravity `plugin_data` dirs (`antigravity`, `antigravity-cli`, `antigravity-ide`)
+ * to the unified canonical data directory to eliminate Desktop vs. CLI split-brain (`P1-L3`),
+ * while preserving explicit custom paths (e.g., `AGY_FC_DATA_DIR_OVERRIDE` or isolated test sandboxes).
+ */
+export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  const override =
+    env.AGY_FC_DATA_DIR_OVERRIDE?.trim() || env.AGY_FC_STATE_DIR?.trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().length > 0) {
+      const trimmed = c.trim();
+      if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
+        return trimmed;
+      }
+      break;
+    }
+  }
+  const canonical = resolveCanonicalHookDataDir(env);
+  if (
+    fs.existsSync(path.join(canonical, "quota-state.json")) ||
+    fs.existsSync(path.join(canonical, "config.json"))
+  ) {
+    return canonical;
+  }
+  const home =
+    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
+      ? env.USERPROFILE.trim()
+      : typeof env.HOME === "string" && env.HOME.trim().length > 0
+        ? env.HOME.trim()
+        : "") || os.homedir();
+  const legacyDir = path.join(home, ".gemini", "antigravity", "plugin_data", "agy-family-control");
+  if (
+    fs.existsSync(path.join(legacyDir, "quota-state.json")) ||
+    fs.existsSync(path.join(legacyDir, "config.json"))
+  ) {
+    return legacyDir;
+  }
+  return canonical;
 }
 
 export function resolveHookPluginRootDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -290,6 +367,18 @@ export function isSidecarHeartbeatFresh(
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return false;
     }
+    const rawPid = typeof parsed.pid === "number" ? parsed.pid : null;
+    if (rawPid !== null && Number.isInteger(rawPid) && rawPid > 0) {
+      try {
+        process.kill(rawPid, 0);
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === "EPERM") {
+          return true;
+        }
+        // Fall through to timestamp freshness check (e.g. synthetic test fixtures)
+      }
+    }
     const rawTs =
       typeof parsed.heartbeatMs === "number"
         ? parsed.heartbeatMs
@@ -307,77 +396,220 @@ export function isSidecarHeartbeatFresh(
   }
 }
 
-function readActiveIdentityFast(
-  pluginDataDir: string,
-  sealKey: Buffer | null,
-): { identity: ActiveIdentitySnapshot | null; tampered: boolean } {
+const sealKeyReadCache = new Map<
+  string,
+  { mtimeMs: number; size: number; key: Buffer }
+>();
+
+/**
+ * Zero-dep `<0.1ms` reader for `${PLUGIN_DATA}/local-seal.key` (`mtime + size` cached).
+ * Keeps `hook-runner.mjs` completely free of `zod`, `node:net`, and `node:sqlite`.
+ */
+function readLocalSealKeyFastSync(pluginDataDir: string): Buffer | null {
+  const keyPath = path.join(pluginDataDir, LOCAL_SEAL_KEY_FILENAME);
   try {
-    const filePath = path.join(pluginDataDir, ACTIVE_IDENTITY_FILENAME);
+    if (!fs.existsSync(keyPath)) {
+      sealKeyReadCache.delete(keyPath);
+      return null;
+    }
+    const st = fs.statSync(keyPath);
+    if (!st.isFile() || st.size > 256) {
+      return null;
+    }
+    const cached = sealKeyReadCache.get(keyPath);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.key;
+    }
+    const raw = fs.readFileSync(keyPath, "utf8").trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(raw)) {
+      return null;
+    }
+    const key = Buffer.from(raw, "hex");
+    sealKeyReadCache.set(keyPath, { mtimeMs: st.mtimeMs, size: st.size, key });
+    return key;
+  } catch {
+    return null;
+  }
+}
+
+function readLocalTamperCountFastSync(pluginDataDir: string): {
+  stateTamperCount: number;
+  lastTamperAtMs: number | null;
+  lastDetailCode: string | null;
+} {
+  const filePath = path.join(pluginDataDir, TAMPER_STATE_FILENAME);
+  try {
     if (!fs.existsSync(filePath)) {
-      return { identity: null, tampered: false };
+      return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
     const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size > MAX_HEARTBEAT_FILE_BYTES) {
-      return { identity: null, tampered: false };
+    if (!st.isFile() || st.size > 16 * 1024) {
+      return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<
       string,
       unknown
     > | null;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { identity: null, tampered: false };
+      return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
     }
-    if (
-      typeof parsed.mode !== "string" ||
-      !VALID_MODES.has(parsed.mode as AccountRuntimeMode) ||
-      typeof parsed.detectedAtMs !== "number" ||
-      !Number.isFinite(parsed.detectedAtMs)
-    ) {
-      return { identity: null, tampered: false };
-    }
-    const identity: ActiveIdentitySnapshot = {
-      localFingerprint:
-        typeof parsed.localFingerprint === "string" ? parsed.localFingerprint : null,
-      accountBlindId:
-        typeof parsed.accountBlindId === "string" ? parsed.accountBlindId : null,
-      mode: parsed.mode as AccountRuntimeMode,
-      detectedAtMs: Math.trunc(parsed.detectedAtMs),
-      appStorageMtimeMs:
-        typeof parsed.appStorageMtimeMs === "number" &&
-        Number.isFinite(parsed.appStorageMtimeMs)
-          ? Math.trunc(parsed.appStorageMtimeMs)
+    return {
+      stateTamperCount:
+        typeof parsed.stateTamperCount === "number" &&
+        Number.isInteger(parsed.stateTamperCount) &&
+        parsed.stateTamperCount >= 0
+          ? parsed.stateTamperCount
+          : 0,
+      lastTamperAtMs:
+        typeof parsed.lastTamperAtMs === "number" &&
+        Number.isFinite(parsed.lastTamperAtMs)
+          ? Math.trunc(parsed.lastTamperAtMs)
           : null,
-      ...(typeof parsed.sealMac === "string" ? { sealMac: parsed.sealMac } : {}),
+      lastDetailCode:
+        typeof parsed.lastDetailCode === "string"
+          ? parsed.lastDetailCode.slice(0, 64)
+          : null,
     };
-    if (sealKey) {
-      const ok = verifyStateSealMac(
-        sealKey,
-        "active-identity",
-        extractActiveIdentitySecurityFields(identity),
-        identity.sealMac,
-      );
-      if (!ok) {
-        return { identity: null, tampered: true };
-      }
-    }
-    return { identity, tampered: false };
   } catch {
-    return { identity: null, tampered: false };
+    return { stateTamperCount: 0, lastTamperAtMs: null, lastDetailCode: null };
+  }
+}
+
+function recordLocalTamperEventFastSync(
+  pluginDataDir: string,
+  detailCode: string,
+  nowMs: number = Date.now(),
+): void {
+  const current = readLocalTamperCountFastSync(pluginDataDir);
+  const next = {
+    stateTamperCount: current.stateTamperCount + 1,
+    lastTamperAtMs: Math.trunc(nowMs),
+    lastDetailCode: detailCode.slice(0, 64),
+  };
+  try {
+    if (fs.existsSync(pluginDataDir)) {
+      atomicWriteFileSync(
+        path.join(pluginDataDir, TAMPER_STATE_FILENAME),
+        JSON.stringify(next),
+      );
+    }
+  } catch {
+    // Non-fatal
   }
 }
 
 /**
- * Verifies the local DPAPI-HMAC seal on `quota-state.json` in `<0.3ms` (`v0.5.0` L2 anti-tamper).
- * Preserves backward compatibility with unsigned legacy v0.4.0 fixtures (only flags tamper when
- * a seal key exists or a `sealMac` is present!).
+ * Fast non-fsync tmp+rename write for high-frequency hook metadata (`hook-heartbeat.json`).
+ * Deliberately avoids `fs.fsyncSync` and `Atomics.wait` sleep backoff so concurrent `/swarm`
+ * hook invocations NEVER hit the 280ms internal fail-open deadline (`P1-L2`).
+ */
+function writeHeartbeatFastNoFsync(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    try {
+      fs.renameSync(tmpPath, filePath);
+    } catch {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      fs.writeFileSync(filePath, content, "utf8");
+    }
+  } catch {
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.unlinkSync(tmpPath);
+      }
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+}
+
+function hasCompletedSealMigration(pluginDataDir: string): boolean {
+  const markerPath = path.join(pluginDataDir, SEAL_MIGRATED_MARKER_FILENAME);
+  if (fs.existsSync(markerPath)) {
+    return true;
+  }
+  const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
+  try {
+    if (fs.existsSync(hbPath)) {
+      const st = fs.statSync(hbPath);
+      if (st.isFile() && st.size <= MAX_HEARTBEAT_FILE_BYTES) {
+        const parsed = JSON.parse(fs.readFileSync(hbPath, "utf8")) as Record<
+          string,
+          unknown
+        > | null;
+        if (parsed && typeof parsed.sealMac === "string" && /^[0-9a-f]{64}$/.test(parsed.sealMac)) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt heartbeat
+  }
+  return false;
+}
+
+function markSealMigrationCompletedBestEffort(pluginDataDir: string): void {
+  try {
+    if (!fs.existsSync(pluginDataDir)) return;
+    const markerPath = path.join(pluginDataDir, SEAL_MIGRATED_MARKER_FILENAME);
+    if (!fs.existsSync(markerPath)) {
+      writeHeartbeatFastNoFsync(markerPath, `v1\n`);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+function migrateUnsignedLegacyQuotaStateOnDiskBestEffort(
+  pluginDataDir: string,
+  sealKey: Buffer,
+  state: QuotaStateSnapshot,
+): void {
+  try {
+    const statePath = path.join(pluginDataDir, "quota-state.json");
+    if (!fs.existsSync(statePath)) return;
+    const raw = JSON.parse(fs.readFileSync(statePath, "utf8")) as Record<
+      string,
+      unknown
+    > | null;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof raw.sealMac === "string") {
+      return;
+    }
+    const sealMac = computeStateSealMac(
+      sealKey,
+      "quota-state",
+      extractQuotaStateSecurityFields(state),
+    );
+    writeHeartbeatFastNoFsync(statePath, JSON.stringify({ ...raw, sealMac }, null, 2));
+  } catch {
+    // Non-fatal one-time migration
+  }
+}
+
+/**
+ * Verifies the local DPAPI-HMAC seal on `quota-state.json` in `<0.3ms` (`v0.7.0` L2 anti-tamper).
+ * - Preserves backward compatibility with unsigned legacy v0.4.0 fixtures (no `local-seal.key` and no `sealMac`).
+ * - Implements `P0-8` one-time v0.4 -> v0.5+/v0.7 seal migration grace: when `local-seal.key` exists and
+ *   a first-seen legacy `quota-state.json` has no `sealMac` before migration has completed, seals it in place
+ *   instead of permanently latching `quota_state_seal_stripped`. Subsequent stripping IS detected as tamper!
  */
 export function verifyQuotaStateSealFast(
   state: QuotaStateSnapshot,
   pluginDataDir: string,
-): { valid: boolean; detailCode: string | null } {
-  const sealKey = readLocalSealKeySync(pluginDataDir);
+): { valid: boolean; detailCode: string | null; legacyMigrated?: boolean } {
+  const sealKey = readLocalSealKeyFastSync(pluginDataDir);
   if (sealKey) {
     if (!state.sealMac) {
+      if (!hasCompletedSealMigration(pluginDataDir)) {
+        migrateUnsignedLegacyQuotaStateOnDiskBestEffort(pluginDataDir, sealKey, state);
+        markSealMigrationCompletedBestEffort(pluginDataDir);
+        return { valid: true, detailCode: null, legacyMigrated: true };
+      }
       return { valid: false, detailCode: "quota_state_seal_stripped" };
     }
     const ok = verifyStateSealMac(
@@ -386,9 +618,10 @@ export function verifyQuotaStateSealFast(
       extractQuotaStateSecurityFields(state),
       state.sealMac,
     );
-    return ok
-      ? { valid: true, detailCode: null }
-      : { valid: false, detailCode: "quota_state_seal_mismatch" };
+    if (ok) {
+      return { valid: true, detailCode: null };
+    }
+    return { valid: false, detailCode: "quota_state_seal_mismatch" };
   }
   if (state.sealMac) {
     return { valid: false, detailCode: "local_seal_key_missing" };
@@ -398,13 +631,18 @@ export function verifyQuotaStateSealFast(
 
 /**
  * Records signed monotonic `hookSeq` and last hook trigger timestamp in `${PLUGIN_DATA}/hook-heartbeat.json`
- * (`v0.5.0` L4 Hook liveness attestation + Health Doctor `U23`). Runs in `<0.5ms`.
+ * (`v0.7.0` L4 Hook liveness attestation + Health Doctor `U23`).
+ * Runs POST-evaluation with zero `fsyncSync` and 5s throttling on high-frequency non-blocking hooks (`P1-L2`).
  */
 function recordHookHeartbeatBestEffort(
   pluginDataDir: string,
   eventName: string,
   nowMs: number,
   sealKey: Buffer | null,
+  opts?: {
+    readonly isBlockingDecision?: boolean;
+    readonly invocationNum?: number;
+  },
 ): void {
   if (!eventName) {
     return;
@@ -415,6 +653,7 @@ function recordHookHeartbeatBestEffort(
     }
     const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
     let prevSeq = 0;
+    let prevLastTriggeredAtMs: number | null = null;
     if (fs.existsSync(hbPath)) {
       try {
         const st = fs.statSync(hbPath);
@@ -430,6 +669,12 @@ function recordHookHeartbeatBestEffort(
               prev.hookSeq >= 0
                 ? prev.hookSeq
                 : 0;
+            const rawTs =
+              typeof prev.lastTriggeredAtMs === "number" &&
+              Number.isFinite(prev.lastTriggeredAtMs)
+                ? prev.lastTriggeredAtMs
+                : null;
+            prevLastTriggeredAtMs = rawTs;
             if (sealKey && typeof prev.sealMac === "string") {
               const validPrev = verifyStateSealMac(
                 sealKey,
@@ -438,19 +683,16 @@ function recordHookHeartbeatBestEffort(
                   version:
                     typeof prev.version === "string"
                       ? prev.version
-                      : CORE_CLIENT_VERSION,
+                      : HOOK_CLIENT_VERSION,
                   hookSeq: rawSeq,
-                  lastTriggeredAtMs:
-                    typeof prev.lastTriggeredAtMs === "number"
-                      ? prev.lastTriggeredAtMs
-                      : 0,
+                  lastTriggeredAtMs: rawTs ?? 0,
                   lastEvent:
                     typeof prev.lastEvent === "string" ? prev.lastEvent : "",
                 }),
                 prev.sealMac,
               );
               if (!validPrev) {
-                recordLocalTamperEventSync(
+                recordLocalTamperEventFastSync(
                   pluginDataDir,
                   "hook_heartbeat_seal_mismatch",
                   nowMs,
@@ -465,9 +707,28 @@ function recordHookHeartbeatBestEffort(
       }
     }
 
+    const isCriticalEvent =
+      eventName === "SessionStart" ||
+      eventName === "Stop" ||
+      (eventName === "PreInvocation" && (opts?.invocationNum ?? 0) === 0);
+    const isBlockingDecision = Boolean(opts?.isBlockingDecision);
+    const elapsedMs =
+      prevLastTriggeredAtMs !== null
+        ? nowMs - prevLastTriggeredAtMs
+        : Number.POSITIVE_INFINITY;
+    const shouldWrite =
+      prevLastTriggeredAtMs === null ||
+      isCriticalEvent ||
+      isBlockingDecision ||
+      elapsedMs >= HOOK_HEARTBEAT_THROTTLE_MS ||
+      elapsedMs < 0;
+    if (!shouldWrite) {
+      return;
+    }
+
     const nextSeq = prevSeq + 1;
     const baseRecord: Omit<HookHeartbeatRecord, "sealMac"> = {
-      version: "0.5.1",
+      version: HOOK_CLIENT_VERSION,
       hookSeq: nextSeq,
       lastTriggeredAtMs: nowMs,
       lastEvent: eventName,
@@ -483,7 +744,7 @@ function recordHookHeartbeatBestEffort(
           ),
         }
       : baseRecord;
-    atomicWriteFileSync(hbPath, JSON.stringify(record));
+    writeHeartbeatFastNoFsync(hbPath, JSON.stringify(record));
   } catch {
     // Non-fatal: heartbeat write failure must never disrupt a hook
   }
@@ -783,6 +1044,26 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
       : {}),
     ...(typeof obj.promptCreditsUnexpectedDrop === "boolean"
       ? { promptCreditsUnexpectedDrop: obj.promptCreditsUnexpectedDrop }
+      : obj.aiCredits &&
+          typeof obj.aiCredits === "object" &&
+          !Array.isArray(obj.aiCredits) &&
+          typeof (obj.aiCredits as Record<string, unknown>).unexpectedPromptCreditDrop === "boolean"
+        ? {
+            promptCreditsUnexpectedDrop: Boolean(
+              (obj.aiCredits as Record<string, unknown>).unexpectedPromptCreditDrop,
+            ),
+          }
+        : {}),
+    ...(typeof obj.zeroCreditBurnLocked === "boolean"
+      ? { zeroCreditBurnLocked: obj.zeroCreditBurnLocked }
+      : {}),
+    ...(Array.isArray(obj.lockedBuckets)
+      ? {
+          lockedBuckets: (obj.lockedBuckets as unknown[])
+            .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+            .map((b) => b.trim())
+            .slice(0, 32),
+        }
       : {}),
     ...(typeof obj.previousAvailablePromptCredits === "number" &&
     Number.isFinite(obj.previousAvailablePromptCredits)
@@ -881,6 +1162,16 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     ...(typeof obj.stateTamperDetected === "boolean"
       ? { stateTamperDetected: obj.stateTamperDetected }
       : {}),
+    ...(typeof obj.localIntegrityStatus === "string"
+      ? { localIntegrityStatus: obj.localIntegrityStatus as QuotaStateSnapshot["localIntegrityStatus"] }
+      : {}),
+    ...(Array.isArray(obj.localIntegrityModifiedFiles)
+      ? {
+          localIntegrityModifiedFiles: (obj.localIntegrityModifiedFiles as unknown[])
+            .filter((f): f is string => typeof f === "string")
+            .slice(0, 32),
+        }
+      : {}),
     ...(typeof obj.sealMac === "string" ? { sealMac: obj.sealMac } : {}),
   };
 }
@@ -904,11 +1195,39 @@ async function defaultReadStateFileAsync(
   }
 }
 
-function resolveNotifiedFilePath(artifactDirectoryPath: string | undefined): string | null {
-  if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath.trim().length === 0) {
-    return null;
+const MAX_NOTIFIED_ENTRIES = 200;
+const NOTIFIED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function resolveNotifiedFilePath(
+  artifactDirectoryPath: string | undefined,
+  pluginDataDir?: string,
+): string | null {
+  if (typeof artifactDirectoryPath === "string" && artifactDirectoryPath.trim().length > 0) {
+    return path.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
   }
-  return path.join(artifactDirectoryPath.trim(), "scratch", ".agy-fc-notified.json");
+  if (typeof pluginDataDir === "string" && pluginDataDir.trim().length > 0) {
+    return path.join(pluginDataDir.trim(), "notified-conversations.json");
+  }
+  return null;
+}
+
+function pruneNotifiedStore(store: NotifiedStoreMap, nowMs: number): void {
+  const keys = Object.keys(store);
+  for (const k of keys) {
+    const entry = store[k];
+    if (!entry || typeof entry.updatedAtMs !== "number" || nowMs - entry.updatedAtMs > NOTIFIED_TTL_MS) {
+      delete store[k];
+    }
+  }
+  const remaining = Object.keys(store);
+  if (remaining.length > MAX_NOTIFIED_ENTRIES) {
+    remaining
+      .sort((a, b) => (store[a]?.updatedAtMs ?? 0) - (store[b]?.updatedAtMs ?? 0))
+      .slice(0, remaining.length - MAX_NOTIFIED_ENTRIES)
+      .forEach((k) => {
+        delete store[k];
+      });
+  }
 }
 
 function readNotifiedStore(notifiedPath: string): NotifiedStoreMap {
@@ -930,21 +1249,25 @@ function readNotifiedStore(notifiedPath: string): NotifiedStoreMap {
   }
 }
 
-function writeNotifiedStore(notifiedPath: string, store: NotifiedStoreMap): void {
+function writeNotifiedStore(notifiedPath: string, store: NotifiedStoreMap, nowMs: number = Date.now()): void {
   try {
+    pruneNotifiedStore(store, nowMs);
     atomicWriteFileSync(notifiedPath, JSON.stringify(store));
   } catch {
-    // Non-fatal: never block a hook if scratch dir is read-only
+    // Non-fatal: never block a hook if scratch/state dir is read-only
   }
 }
 
 /**
- * Checks and updates isolated per-key debounce state in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`.
- * Keys are isolated as `${conversationId}:${bucketId}` for 5h/weekly quota banners and `lease:${conversationId}`
- * for peer lease banners (`B-29` / `B-32`), so `SessionStart` and `PreInvocation` never clobber each other!
+ * Checks and updates isolated per-key debounce state in `<artifactDirectoryPath>/scratch/.agy-fc-notified.json`
+ * (falling back to `<pluginDataDir>/notified-conversations.json` when `artifactDirectoryPath` is absent so
+ * once-per-conversation deduplication NEVER silently turns off!).
+ * Keys are isolated as `${conversationId}:${bucketId}` for 5h/weekly quota banners, `lease:${conversationId}`
+ * for peer lease banners, and `heavy_preflight:${conversationId}` for once-per-conversation preflight alerts.
  */
 function filterAndRecordDebouncedBands(params: {
   artifactDirectoryPath: string | undefined;
+  pluginDataDir?: string;
   debounceKey: string | undefined;
   additionalClearKeys?: readonly string[];
   candidateBands: readonly string[];
@@ -954,6 +1277,7 @@ function filterAndRecordDebouncedBands(params: {
 }): Set<string> {
   const {
     artifactDirectoryPath,
+    pluginDataDir,
     debounceKey,
     additionalClearKeys,
     candidateBands,
@@ -961,7 +1285,7 @@ function filterAndRecordDebouncedBands(params: {
     allClearNow,
     nowMs,
   } = params;
-  const notifiedPath = resolveNotifiedFilePath(artifactDirectoryPath);
+  const notifiedPath = resolveNotifiedFilePath(artifactDirectoryPath, pluginDataDir);
   if (!notifiedPath || !debounceKey) {
     return new Set(candidateBands);
   }
@@ -978,7 +1302,7 @@ function filterAndRecordDebouncedBands(params: {
       }
     }
     if (changed) {
-      writeNotifiedStore(notifiedPath, store);
+      writeNotifiedStore(notifiedPath, store, nowMs);
     }
     return new Set();
   }
@@ -1009,7 +1333,7 @@ function filterAndRecordDebouncedBands(params: {
       windowResetAtMs,
       updatedAtMs: nowMs,
     };
-    writeNotifiedStore(notifiedPath, store);
+    writeNotifiedStore(notifiedPath, store, nowMs);
   }
 
   return newlyTriggered;
@@ -1138,16 +1462,16 @@ function spawnDetachedSyncWorker(
 
 function isBucketStillEnforceable(
   bucket: LocalQuotaBucketState | undefined,
-  snapshotUpdatedAtMs: number,
+  _snapshotUpdatedAtMs: number,
   nowMs: number,
 ): boolean {
   if (!bucket) return false;
   if (bucket.resetAtMs === null) return true;
   if (bucket.resetAtMs > nowMs) return true;
+  // Fail-closed (`02-P1-7`): never unlock an exhausted bucket (`<= 1%`) on delayed provider resets
+  // until a fresh RPC reports `remainingPpm > 10_000` or advances `resetAtMs` into the future.
   if (bucket.remainingPpm <= 10_000) {
-    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 10_000;
-    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS;
-    return !(rpcConfirmedAfterReset && pastGrace);
+    return true;
   }
   return false;
 }
@@ -1168,7 +1492,9 @@ function evaluateSingleWindowBudget(params: {
   memberBudget: MemberBucketBudgetView | undefined;
   snapshotQuotaTs: number;
   nowMs: number;
+  clockOffsetMs?: number;
 }): EvaluatedWindowBudget {
+  const effectiveNowMs = params.nowMs + (params.clockOffsetMs ?? 0);
   const activeBucket = isBucketStillEnforceable(
     params.bucket,
     params.snapshotQuotaTs,
@@ -1177,7 +1503,8 @@ function evaluateSingleWindowBudget(params: {
     ? params.bucket
     : undefined;
   const activeMemberBudget =
-    params.memberBudget && params.memberBudget.windowResetAtMs > params.nowMs
+    params.memberBudget &&
+    params.memberBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS > effectiveNowMs
       ? params.memberBudget
       : undefined;
 
@@ -1258,12 +1585,14 @@ function evaluatePreToolPoolState(
   const fiveHourBucketId = fiveHourBucket?.bucketId ?? preferred5h;
   const weeklyBucketId = weeklyBucket?.bucketId ?? preferredWeekly;
 
+  const clockOffsetMs = state.syncHealth?.clockOffsetMs ?? 0;
   const eval5h = evaluateSingleWindowBudget({
     bucketId: fiveHourBucketId,
     bucket: fiveHourBucket,
     memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === fiveHourBucketId),
     snapshotQuotaTs,
     nowMs,
+    clockOffsetMs,
   });
   const evalWeekly = evaluateSingleWindowBudget({
     bucketId: weeklyBucketId,
@@ -1271,6 +1600,7 @@ function evaluatePreToolPoolState(
     memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === weeklyBucketId),
     snapshotQuotaTs,
     nowMs,
+    clockOffsetMs,
   });
 
   const candidates: EvaluatedWindowBudget[] = [eval5h, evalWeekly];
@@ -1288,6 +1618,7 @@ function evaluatePreToolPoolState(
           memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === b.bucketId),
           snapshotQuotaTs,
           nowMs,
+          clockOffsetMs,
         }),
       );
     }
@@ -1301,6 +1632,7 @@ function evaluatePreToolPoolState(
           memberBudget: mb,
           snapshotQuotaTs,
           nowMs,
+          clockOffsetMs,
         }),
       );
     }
@@ -1357,22 +1689,48 @@ function handleSessionStart(params: {
 }): HookProtoJsonOutput {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
 
+  const cfg = readLocalEnrollmentSummaryFast(pluginDataDir);
+
   // `B-08`: Allow lightweight zero-telemetry identity-probe on SessionStart while in personal_bypass
-  // so switching back to a family account recovers automatically without leaking personal quota!
+  // ONLY when actually enrolled in a family hub!
   if (state?.mode === "personal_bypass") {
-    spawnDetachedSyncWorker(
-      {
-        transcriptPath: input.transcriptPath ?? "",
-        conversationId: input.conversationId ?? "",
-        pluginDataDir,
-        pluginRootDir,
-        reason: "session_start_identity_probe",
-        mode: "identity-probe",
-        leaseOp: "none",
-      },
-      env,
-      onSpawnDetached,
-    );
+    if (cfg.enrolled || !cfg.hasConfigFile) {
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "session_start_identity_probe",
+          mode: "identity-probe",
+          leaseOp: "none",
+        },
+        env,
+        onSpawnDetached,
+      );
+    }
+    return {};
+  }
+
+  // Strictly enforce family guardrails & peer-lease alerts ONLY on bound family accounts!
+  const isFamilyBound = isStrictlyBoundFamilyAccount(state, pluginDataDir, cfg);
+  if (!isFamilyBound) {
+    const quotaTs = state ? (state.quotaUpdatedAtMs ?? state.updatedAtMs) : 0;
+    if (!state || nowMs - quotaTs > SESSION_WARMUP_STALE_MS) {
+      spawnDetachedSyncWorker(
+        {
+          transcriptPath: input.transcriptPath ?? "",
+          conversationId: input.conversationId ?? "",
+          pluginDataDir,
+          pluginRootDir,
+          reason: "session_start",
+          mode: "sync",
+          leaseOp: "none",
+        },
+        env,
+        onSpawnDetached,
+      );
+    }
     return {};
   }
 
@@ -1410,6 +1768,7 @@ function handleSessionStart(params: {
   if (activeHeavyPeerLeases.length === 0) {
     filterAndRecordDebouncedBands({
       artifactDirectoryPath: input.artifactDirectoryPath,
+      pluginDataDir,
       debounceKey: leaseDebounceKey,
       candidateBands: [],
       windowResetAtMs: null,
@@ -1419,47 +1778,423 @@ function handleSessionStart(params: {
     return {};
   }
 
-  if (supportsUserMarkdownMetadata(state.lsVersion)) {
-    const fired = filterAndRecordDebouncedBands({
-      artifactDirectoryPath: input.artifactDirectoryPath,
-      debounceKey: leaseDebounceKey,
-      candidateBands: ["peer_lease"],
-      windowResetAtMs: activeHeavyPeerLeases[0]!.expiresAtMs,
-      allClearNow: false,
-      nowMs,
-    });
-    if (fired.has("peer_lease")) {
-      const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
-      const bucketsText = [
-        ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle(l.bucketId, locale, "full"))),
-      ].join(locale === "en" ? ", " : "、");
-      const sidecarLive = isSidecarHeartbeatFresh(pluginDataDir, nowMs);
-      const panelSuffix = sidecarLive
-        ? locale === "en"
-          ? "check the [Family Quota Panel](sidecar://agy-family-control/monitor/)."
-          : "查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。"
-        : locale === "en"
-          ? "call the `fc_panel` tool to inspect live quota and leases."
-          : "调用 `fc_panel` 工具查看实时配额与租约状态。";
-      return {
-        injectSteps: [
-          {
-            systemMessage: {
-              systemMessage: "",
-              metadata: {
-                user_markdown:
-                  locale === "en"
-                    ? `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} **Shared Family Pool Busy**: Another family member is running a heavy task (\`/swarm\` or \`/goal\`) on **${bucketsText}**. Consider staggering concurrent runs or ${panelSuffix}`
-                    : `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} **家庭共享号忙碌提示**：当前其他家庭成员正在 **${bucketsText}** 运行高负载任务（\`/swarm\` 或 \`/goal\`）。建议错峰并发或${panelSuffix}`,
-              },
-            },
+  const fired = filterAndRecordDebouncedBands({
+    artifactDirectoryPath: input.artifactDirectoryPath,
+    pluginDataDir,
+    debounceKey: leaseDebounceKey,
+    candidateBands: ["peer_lease"],
+    windowResetAtMs: activeHeavyPeerLeases[0]!.expiresAtMs,
+    allClearNow: false,
+    nowMs,
+  });
+  if (fired.has("peer_lease")) {
+    const locale: "zh-CN" | "en" = state.locale === "en" ? "en" : "zh-CN";
+    const bucketsText = [
+      ...new Set(activeHeavyPeerLeases.map((l) => formatBucketTitle(l.bucketId, locale, "full"))),
+    ].join(locale === "en" ? ", " : "、");
+    const sidecarLive = isSidecarHeartbeatFresh(pluginDataDir, nowMs);
+    const panelSuffix = sidecarLive
+      ? locale === "en"
+        ? "check the [Family Quota Panel](sidecar://agy-family-control/monitor/)."
+        : "查看右侧 [家庭配额面板](sidecar://agy-family-control/monitor/)。"
+      : locale === "en"
+        ? "call the `fc_panel` tool to inspect live quota and leases."
+        : "调用 `fc_panel` 工具查看实时配额与租约状态。";
+    // `P1-L1`: NEVER emit `systemMessage.metadata` (prevents Antigravity protobuf map-walker panic / fail-open)
+    return {
+      injectSteps: [
+        {
+          systemMessage: {
+            systemMessage:
+              locale === "en"
+                ? `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} Shared Family Pool Busy: Another family member is running a heavy task (/swarm or /goal) on ${bucketsText}. Consider staggering concurrent runs or ${panelSuffix}`
+                : `${QUOTA_ALERT_TIERS.L4_WARNING.emoji} 家庭共享号忙碌提示：当前其他家庭成员正在 ${bucketsText} 运行高负载任务（/swarm 或 /goal）。建议错峰并发或${panelSuffix}`,
           },
-        ],
-      };
-    }
+        },
+      ],
+    };
   }
 
   return {};
+}
+
+export type FcSlashSubcommand = "status" | "leases" | "doctor" | "open" | "help";
+
+/**
+ * Matches bare `/fc` and `/fc [status|leases|doctor|open|help]` for 0-token instant `PreInvocation` replies (`01-P1-13`).
+ */
+export function parseFcSlashCommand(
+  lastUserInput: string | null | undefined,
+): FcSlashSubcommand | null {
+  if (typeof lastUserInput !== "string") {
+    return null;
+  }
+  const m = FC_SLASH_CMD_RE.exec(lastUserInput.trim());
+  if (!m) {
+    return null;
+  }
+  const raw = (m[1] ?? "status").toLowerCase();
+  if (raw === "?" || raw === "help") return "help";
+  if (raw === "leases" || raw === "doctor" || raw === "open") return raw;
+  return "status";
+}
+
+function readLocalEnrollmentSummaryFast(pluginDataDir: string): {
+  hasConfigFile: boolean;
+  enrolled: boolean;
+  dashboardBaseUrl: string | null;
+  hubApiBaseUrl: string | null;
+} {
+  try {
+    const cfgPath = path.join(pluginDataDir, "config.json");
+    if (!fs.existsSync(cfgPath)) {
+      return { hasConfigFile: false, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
+    }
+    const st = fs.statSync(cfgPath);
+    if (!st.isFile() || st.size > 64 * 1024) {
+      return { hasConfigFile: true, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
+    }
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { hasConfigFile: true, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
+    }
+    const familyId = typeof parsed.familyId === "string" && parsed.familyId.trim().length > 0;
+    const hubApiBaseUrl =
+      typeof parsed.hubApiBaseUrl === "string" && parsed.hubApiBaseUrl.trim().length > 0
+        ? parsed.hubApiBaseUrl.trim()
+        : null;
+    const dashboardBaseUrl =
+      typeof parsed.dashboardBaseUrl === "string" && parsed.dashboardBaseUrl.trim().length > 0
+        ? parsed.dashboardBaseUrl.trim()
+        : null;
+    return {
+      hasConfigFile: true,
+      enrolled: Boolean(familyId && hubApiBaseUrl),
+      dashboardBaseUrl,
+      hubApiBaseUrl,
+    };
+  } catch {
+    return { hasConfigFile: false, enrolled: false, dashboardBaseUrl: null, hubApiBaseUrl: null };
+  }
+}
+
+/**
+ * Returns `true` ONLY when the active account is strictly bound to a real family group
+ * (`authorized_family` or `restricted_family`) AND — if `config.json` exists on disk — the device
+ * is actively enrolled (`familyId` + `hubApiBaseUrl`).
+ * Unenrolled (`local_only`), `signed_out`, and `personal_bypass` accounts MUST NEVER be throttled
+ * or blocked on `/goal`, `/swarm`, or tool invocations.
+ */
+function isStrictlyBoundFamilyAccount(
+  state: QuotaStateSnapshot | null,
+  pluginDataDir: string,
+  prefetchedCfg?: ReturnType<typeof readLocalEnrollmentSummaryFast>,
+): boolean {
+  if (!state) {
+    return false;
+  }
+  if (state.mode !== "authorized_family" && state.mode !== "restricted_family") {
+    return false;
+  }
+  const cfg = prefetchedCfg ?? readLocalEnrollmentSummaryFast(pluginDataDir);
+  if (cfg.hasConfigFile && !cfg.enrolled) {
+    return false;
+  }
+  return true;
+}
+
+function formatModeLabel(mode: AccountRuntimeMode | null, enrolled: boolean, isEn: boolean): string {
+  if (mode === "personal_bypass") {
+    return isEn ? "Personal Bypass (Zero-Network)" : "个人账号物理直通（零网络）";
+  }
+  if (mode === "restricted_family") {
+    return isEn ? "Restricted Family Account (0-Quota Lock)" : "家庭受限账号（0配额硬锁）";
+  }
+  if (mode === "signed_out") {
+    return isEn ? "Signed Out" : "未登录";
+  }
+  if (mode === "authorized_family" && enrolled) {
+    return isEn ? "Enrolled · Authorized Family" : "已绑定家庭组 · 正常同步";
+  }
+  return isEn ? "Local-Only Offline Mode" : "纯本地离线模式";
+}
+
+function handleFcSlashCommand(params: {
+  subcommand: FcSlashSubcommand;
+  state: QuotaStateSnapshot | null;
+  pluginDataDir: string;
+  nowMs: number;
+}): HookProtoJsonOutput {
+  const { subcommand, state, pluginDataDir, nowMs } = params;
+  const locale: "zh-CN" | "en" = state?.locale === "en" ? "en" : "zh-CN";
+  const isEn = locale === "en";
+  const cfg = readLocalEnrollmentSummaryFast(pluginDataDir);
+  const sidecarLive = isSidecarHeartbeatFresh(pluginDataDir, nowMs);
+  const lines: string[] = [];
+
+  if (subcommand === "help") {
+    if (isEn) {
+      lines.push(
+        `🛡️ Antigravity Family Control v${HOOK_CLIENT_VERSION} · 0-Token Commands`,
+        "- `/fc` or `/fc status` — Live 6-tier quota summary, bottleneck bucket & mode",
+        "- `/fc leases` — Active family peer heavy leases & local lease status",
+        "- `/fc doctor` — Local runtime, LS protobuf health, integrity & sync status",
+        "- `/fc open` — Dashboard link, sidecar panel & quick enrollment instructions",
+        "- `/fc help` — Show this 0-token command reference",
+        "",
+        "(Instant local reply · 0 LLM tokens consumed)",
+      );
+    } else {
+      lines.push(
+        `🛡️ 家庭配额与护栏控制 v${HOOK_CLIENT_VERSION} · 0-Token 快捷指令`,
+        "- `/fc` 或 `/fc status` — 查看实时 6 级配额水位、瓶颈池与当前模式",
+        "- `/fc leases` — 查看家庭成员活跃重型租约与本机租约",
+        "- `/fc doctor` — 查看本机健康状态（LS 协议健康、完整性与同步状态）",
+        "- `/fc open` — 获取网页控制台入口、侧栏面板与快速绑定指引",
+        "- `/fc help` — 查看本帮助菜单",
+        "",
+        "（本机毫秒级直出 · 消耗 0 LLM Token）",
+      );
+    }
+    return {
+      injectSteps: [{ errorMessage: { userMessage: lines.join("\n") } }],
+      terminationBehavior: "terminate",
+    };
+  }
+
+  if (subcommand === "open") {
+    lines.push(
+      isEn
+        ? `🧭 Antigravity Family Control v${HOOK_CLIENT_VERSION} · Dashboard & Enrollment`
+        : `🧭 家庭配额与护栏控制 v${HOOK_CLIENT_VERSION} · 面板与快速绑定`,
+    );
+    if (sidecarLive) {
+      lines.push(
+        isEn
+          ? "- Sidecar Monitor: [Open Family Quota Panel](sidecar://agy-family-control/monitor/)"
+          : "- 侧边栏监控面板：[打开家庭配额面板](sidecar://agy-family-control/monitor/)",
+      );
+    } else {
+      lines.push(
+        isEn
+          ? "- MCP App Panel: call `fc_panel` (or open the Family Control side pane)"
+          : "- MCP App 面板：可调用 `fc_panel` 工具打开五标签完整面板",
+      );
+    }
+    if (cfg.enrolled && cfg.dashboardBaseUrl) {
+      lines.push(
+        isEn
+          ? `- Family Web Dashboard: ${cfg.dashboardBaseUrl}`
+          : `- 家庭组网页控制台：${cfg.dashboardBaseUrl}`,
+      );
+    } else if (cfg.enrolled) {
+      lines.push(
+        isEn
+          ? `- Enrolled to Family Hub (${cfg.hubApiBaseUrl ?? "configured"})`
+          : `- 已绑定至家庭中枢（${cfg.hubApiBaseUrl ?? "已配置"}）`,
+      );
+    } else {
+      lines.push(
+        isEn
+          ? "- Status: Local-Only Mode (not enrolled yet)."
+          : "- 当前状态：纯本地离线模式（尚未绑定家庭组）。",
+        isEn
+          ? "- How to enroll: Open MCP App -> tab \"Sync & Safety\" -> paste your `agy-join://v1/...` string + Family Passkey, or run `agy-fc join \"agy-join://...\"`."
+          : "- 快速绑定方式：打开 MCP App ->「绑定与安全」页（顶部）-> 粘贴 `agy-join://v1/...` 一键加入串与家庭口令，或执行 `agy-fc join \"agy-join://...\"`。",
+      );
+    }
+    lines.push(isEn ? "\n(0 LLM tokens consumed)" : "\n（消耗 0 LLM Token）");
+    return {
+      injectSteps: [{ errorMessage: { userMessage: lines.join("\n") } }],
+      terminationBehavior: "terminate",
+    };
+  }
+
+  if (subcommand === "leases") {
+    const activePeerLeases = (state?.peerActiveLeases ?? []).filter(
+      (l) => !l.isOwnOtherDevice && l.expiresAtMs > nowMs,
+    );
+    const localLease = readLocalActiveLease(pluginDataDir, nowMs);
+    lines.push(
+      isEn
+        ? `⚡ Family Heavy Leases · v${HOOK_CLIENT_VERSION} [${formatModeLabel(state?.mode ?? null, cfg.enrolled, true)}]`
+        : `⚡ 家庭重型任务租约 · v${HOOK_CLIENT_VERSION} [${formatModeLabel(state?.mode ?? null, cfg.enrolled, false)}]`,
+    );
+    if (!cfg.enrolled || state?.mode === "local_only") {
+      lines.push(
+        isEn
+          ? "⚠️ Offline Local-Only Mode: Peer heavy-lease collision visibility is BLIND until enrolled in a Family Hub (run `/fc open` for enrollment steps)."
+          : "⚠️ 当前处于纯本地离线模式：无法感知其他家庭成员的重型 `/swarm` / `/goal` 租约（防撞车盲区），输入 `/fc open` 查看绑定指引。",
+      );
+    } else if (activePeerLeases.length === 0) {
+      lines.push(
+        isEn
+          ? "✅ Peer Leases: 0 active heavy peer leases — shared pools are clear."
+          : "✅ 家庭成员活跃重型租约：0 个，当前无并发撞车风险。",
+      );
+    } else {
+      lines.push(
+        isEn
+          ? `⚠️ Peer Leases (${activePeerLeases.length} active):`
+          : `⚠️ 检测到 ${activePeerLeases.length} 个家庭成员活跃重型租约：`,
+      );
+      for (const l of activePeerLeases.slice(0, 8)) {
+        const remSec = Math.max(0, Math.round((l.expiresAtMs - nowMs) / 1000));
+        const label = formatBucketTitle(l.bucketId, locale, "full");
+        lines.push(`  - ${label} · ${l.workloadKind} · ${remSec}s`);
+      }
+    }
+    if (localLease) {
+      const remSec = Math.max(
+        0,
+        Math.round((localLease.lastRenewedAtMs + LEASE_MAX_TTL_MS - nowMs) / 1000),
+      );
+      const label = formatBucketTitle(localLease.bucketId, locale, "full");
+      lines.push(
+        isEn
+          ? `• Local Device Lease: ${label} (${localLease.workloadKind}, ~${remSec}s left)`
+          : `• 本机活跃租约：${label}（${localLease.workloadKind}，剩余约 ${remSec}s）`,
+      );
+    }
+    lines.push(isEn ? "\n(0 LLM tokens consumed)" : "\n（消耗 0 LLM Token）");
+    return {
+      injectSteps: [{ errorMessage: { userMessage: lines.join("\n") } }],
+      terminationBehavior: "terminate",
+    };
+  }
+
+  if (subcommand === "doctor") {
+    const tamper = readLocalTamperCountFastSync(pluginDataDir);
+    const syncHealth = state?.syncHealth;
+    const lsSchemaStatus = state?.lsSchemaHealth?.status ?? "unknown";
+    const integrityStatus = state?.localIntegrityStatus ?? "unknown";
+    lines.push(
+      isEn
+        ? `🩺 Family Control Quick Doctor · v${HOOK_CLIENT_VERSION}`
+        : `🩺 家庭配额快速体检 · v${HOOK_CLIENT_VERSION}`,
+      isEn
+        ? `- Mode: ${formatModeLabel(state?.mode ?? null, cfg.enrolled, true)}`
+        : `- 运行模式：${formatModeLabel(state?.mode ?? null, cfg.enrolled, false)}`,
+      isEn
+        ? `- Language Server: ${state?.lsVersion ?? "unknown"} (protobuf schema: ${lsSchemaStatus})`
+        : `- Language Server：${state?.lsVersion ?? "未知"}（Protobuf 协议健康：${lsSchemaStatus}）`,
+      isEn
+        ? `- Sidecar Monitor: ${sidecarLive ? "live (heartbeat fresh)" : "offline / stale"}`
+        : `- 侧边栏 Sidecar：${sidecarLive ? "运行正常（心跳新鲜）" : "离线或心跳超时"}`,
+      isEn
+        ? `- Integrity & Seal: ${integrityStatus} · tamperCount=${tamper.stateTamperCount}${state?.stateTamperDetected ? " (tamper flag active)" : ""}`
+        : `- 本地完整性与封签：${integrityStatus} · tamperCount=${tamper.stateTamperCount}${state?.stateTamperDetected ? "（异常标记中）" : ""}`,
+      isEn
+        ? `- Cloud Sync: ${!cfg.enrolled ? "unenrolled (local-only)" : syncHealth?.upgradeRequired ? `UPGRADE REQUIRED (>= v${syncHealth.minClientVersion ?? "?"})` : syncHealth?.authRevoked ? "AUTH REVOKED" : syncHealth?.lastSuccessAtMs ? `OK (last sync ${Math.max(0, Math.round((nowMs - syncHealth.lastSuccessAtMs) / 1000))}s ago)` : "pending first sync"}`
+        : `- 云端同步：${!cfg.enrolled ? "未绑定家庭组（纯本地模式）" : syncHealth?.upgradeRequired ? `需要升级客户端（最低要求 v${syncHealth.minClientVersion ?? "?"}）` : syncHealth?.authRevoked ? "设备凭据已吊销" : syncHealth?.lastSuccessAtMs ? `正常（${Math.max(0, Math.round((nowMs - syncHealth.lastSuccessAtMs) / 1000))}s 前成功）` : "等待首次同步"}`,
+      isEn
+        ? `- Tip: Run \`fc_privacy_audit\` or \`agy-fc doctor\` for the full 12-check diagnostic.`
+        : `- 提示：可调用 \`fc_privacy_audit\` 或执行 \`agy-fc doctor\` 获取完整 12 项体检。`,
+      isEn ? "\n(0 LLM tokens consumed)" : "\n（消耗 0 LLM Token）",
+    );
+    return {
+      injectSteps: [{ errorMessage: { userMessage: lines.join("\n") } }],
+      terminationBehavior: "terminate",
+    };
+  }
+
+  // Default: `/fc` or `/fc status`
+  lines.push(
+    isEn
+      ? `🛡️ Antigravity Family Control v${HOOK_CLIENT_VERSION} [${formatModeLabel(state?.mode ?? null, cfg.enrolled, true)}]`
+      : `🛡️ 家庭配额与护栏控制 v${HOOK_CLIENT_VERSION} [${formatModeLabel(state?.mode ?? null, cfg.enrolled, false)}]`,
+  );
+
+  if (!state) {
+    lines.push(
+      isEn
+        ? "No local quota snapshot cached yet. Open the side panel or send a normal message to warm up local telemetry."
+        : "本地尚无配额快照缓存。打开侧边栏面板或发起任意对话后将自动完成首次本地采集。",
+    );
+  } else {
+    const creditGuard = state.zeroCreditBurnEnabled
+      ? state.promptCreditsUnexpectedDrop
+        ? isEn
+          ? "⚠️ HARD LOCK ACTIVE (Prompt Credits Drop)"
+          : "⚠️ 付费扣减硬锁生效中"
+        : isEn
+          ? "ON"
+          : "已开启"
+      : isEn
+        ? "OFF"
+        : "已关闭";
+    const activePeerCount = state.peerActiveLeases.filter(
+      (l) => !l.isOwnOtherDevice && l.expiresAtMs > nowMs,
+    ).length;
+    lines.push(
+      isEn
+        ? `Zero-Credit-Burn Guard: ${creditGuard} · Peer Leases: ${cfg.enrolled ? activePeerCount : "blind (offline)"}`
+        : `防超额扣费硬锁：${creditGuard} · 成员重型租约：${cfg.enrolled ? `${activePeerCount} 个` : "离线盲区"}`,
+    );
+
+    if (state.syncHealth?.upgradeRequired) {
+      lines.push(
+        isEn
+          ? `⚠️ Client upgrade required: Hub requires >= v${state.syncHealth.minClientVersion ?? "latest"}.`
+          : `⚠️ 需要升级客户端：家庭中枢最低版本要求 v${state.syncHealth.minClientVersion ?? "latest"}。`,
+      );
+    }
+
+    if (state.lockedBuckets && state.lockedBuckets.length > 0) {
+      lines.push(
+        isEn
+          ? `🔒 Locked Pools: ${state.lockedBuckets.join(", ")}`
+          : `🔒 已锁定模型池：${state.lockedBuckets.join("、")}`,
+      );
+    }
+
+    const nonFlowBuckets = state.buckets.filter((b) => !isFlowBucket(b.bucketId));
+    if (nonFlowBuckets.length === 0) {
+      lines.push(isEn ? "• No quota buckets reported yet." : "• 暂无可用配额池数据。");
+    } else {
+      let bottleneck: { id: string; usedPpm: number } | null = null;
+      for (const b of nonFlowBuckets) {
+        const usedPpm = Math.max(0, PPM_SCALE - b.remainingPpm);
+        const tier = classifyQuotaAlertTier({
+          utilizationPpm: usedPpm,
+          officialRemainingPpm: b.remainingPpm,
+          hardLocked: state.zeroCreditBurnEnabled && b.remainingPpm <= 10_000,
+          promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop,
+        });
+        const tierLabel = formatQuotaTierLabel(tier.tier, locale);
+        const title = formatBucketTitle(b.bucketId, locale, "short");
+        const remPct = (b.remainingPpm / 10_000).toFixed(0);
+        const resetText = formatResetCountdownHint(b.resetAtMs, nowMs, locale);
+        const isLocked = Boolean(doesBucketLockApply(state.lockedBuckets, [b.bucketId]));
+        const lockSuffix = isLocked ? (isEn ? " [LOCKED]" : " [已锁定]") : "";
+        const isBinding = state.bindingBucketId === b.bucketId;
+        const bindMark = isBinding ? (isEn ? " ★bottleneck" : " ★瓶颈") : "";
+        lines.push(
+          `${tier.emoji} ${title}: ${remPct}% ${isEn ? "left" : "剩余"} (${tierLabel} · ${resetText})${lockSuffix}${bindMark}`,
+        );
+        if (!bottleneck || usedPpm > bottleneck.usedPpm) {
+          bottleneck = { id: b.bucketId, usedPpm };
+        }
+      }
+      if (!state.bindingBucketId && bottleneck) {
+        lines.push(
+          isEn
+            ? `• Current Bottleneck: ${formatBucketTitle(bottleneck.id, locale, "full")}`
+            : `• 当前瓶颈池：${formatBucketTitle(bottleneck.id, locale, "full")}`,
+        );
+      }
+    }
+  }
+
+  lines.push(
+    isEn
+      ? "\n(0-token local reply · `/fc [status|leases|doctor|open|help]`)"
+      : "\n（本机 0-Token 直出 · 指令：`/fc [status|leases|doctor|open|help]`）",
+  );
+  return {
+    injectSteps: [{ errorMessage: { userMessage: lines.join("\n") } }],
+    terminationBehavior: "terminate",
+  };
 }
 
 /**
@@ -1499,9 +2234,9 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
 
   const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
   const { identity: activeIdentity, tampered: identityTampered } =
-    readActiveIdentityFast(pluginDataDir, sealKey);
+    readActiveIdentityFastSync(pluginDataDir, sealKey);
   if (identityTampered) {
-    recordLocalTamperEventSync(
+    recordLocalTamperEventFastSync(
       pluginDataDir,
       "active_identity_seal_mismatch",
       nowMs,
@@ -1527,11 +2262,18 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
   let switchedAwayFromStaleFamily = false;
   let shouldSpawnIdentityProbe = false;
 
+  // `P1-L4`: Lifting a `restricted_family` block REQUIRES an LS-confirmed, HMAC-sealed `active-identity.json`
+  // verified against `local-seal.key` (never an unauthenticated file or `app_storage.json` mtime alone!).
+  const activeIdentityVerifiedSealed = Boolean(
+    activeIdentity && !identityTampered && sealKey && typeof activeIdentity.sealMac === "string",
+  );
+
   // 1. Check authoritative real-time `active-identity.json` written by the dual-probe watcher
   if (activeIdentity && activeIdentity.detectedAtMs >= stateTs) {
     if (
       activeIdentity.mode === "personal_bypass" &&
-      (state.mode === "authorized_family" || state.mode === "restricted_family")
+      (state.mode === "authorized_family" ||
+        (state.mode === "restricted_family" && activeIdentityVerifiedSealed))
     ) {
       effectiveState = {
         ...state,
@@ -1551,7 +2293,8 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
       shouldSpawnIdentityProbe = true;
     } else if (
       activeIdentity.mode === "signed_out" &&
-      (state.mode === "authorized_family" || state.mode === "restricted_family")
+      (state.mode === "authorized_family" ||
+        (state.mode === "restricted_family" && activeIdentityVerifiedSealed))
     ) {
       effectiveState = {
         ...state,
@@ -1566,12 +2309,14 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
         state.activeAccountBlindId.toLowerCase()
     ) {
       shouldSpawnIdentityProbe = true;
-      switchedAwayFromStaleFamily = true;
+      if (state.mode !== "restricted_family" || activeIdentityVerifiedSealed) {
+        switchedAwayFromStaleFamily = true;
+      }
     }
   }
 
-  // 2. Check `%APPDATA%\Antigravity\app_storage.json` mtime & local fingerprint directly (`<0.2ms`)
-  const appStorageInfo = readAppStorageAccountInfoSync({ env });
+  // 2. Check `%APPDATA%\Antigravity\app_storage.json` mtime & local fingerprint directly (`<0.2ms`, zero-dep)
+  const appStorageInfo = readAppStorageAccountInfoFastSync({ env });
   const latestKnownStorageTs = Math.max(
     stateTs,
     activeIdentity?.appStorageMtimeMs ?? 0,
@@ -1589,12 +2334,11 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
       state.confirmedAccountFingerprint &&
       appStorageInfo.localIdentityFingerprint !== state.confirmedAccountFingerprint
     ) {
-      // Account changed on disk away from cached family snapshot!
+      // Account changed on disk away from cached family snapshot -> probe LS asynchronously!
       shouldSpawnIdentityProbe = true;
-      if (
-        effectiveState.mode === "authorized_family" ||
-        effectiveState.mode === "restricted_family"
-      ) {
+      // `P1-L4`: NEVER optimistically downgrade `restricted_family` to `personal_bypass` from unauthenticated
+      // `app_storage.json` mtime alone — only `authorized_family` avoids stale family attribution while probing.
+      if (effectiveState.mode === "authorized_family") {
         switchedAwayFromStaleFamily = true;
         effectiveState = {
           ...effectiveState,
@@ -1650,14 +2394,33 @@ function handlePreInvocation(params: {
       sealKey,
       onSpawnDetached,
     });
-  if (!state || switchedAwayFromStaleFamily || state.mode === "personal_bypass") {
-    return {};
-  }
-
   const invocationNum =
     typeof input.invocationNum === "number" && Number.isFinite(input.invocationNum)
       ? Math.max(0, Math.floor(input.invocationNum))
       : 0;
+
+  // `01-P1-13`: Intercept bare `/fc` and `/fc [status|leases|doctor|open|help]` with 0 LLM tokens!
+  if (invocationNum === 0) {
+    const fcCmd = parseFcSlashCommand(input.lastUserInput);
+    if (fcCmd) {
+      return handleFcSlashCommand({
+        subcommand: fcCmd,
+        state: state ?? params.state,
+        pluginDataDir,
+        nowMs,
+      });
+    }
+  }
+
+  // Strict family-bound enforcement ONLY: unenrolled (`local_only`), `signed_out`, and `personal_bypass`
+  // accounts MUST NEVER be throttled, blocked on `/goal` or `/swarm`, or injected with family banners.
+  if (
+    !state ||
+    switchedAwayFromStaleFamily ||
+    !isStrictlyBoundFamilyAccount(state, pluginDataDir)
+  ) {
+    return {};
+  }
 
   const decision = evaluateTurnGuardrail({
     state,
@@ -1676,7 +2439,28 @@ function handlePreInvocation(params: {
   // Branch A: Immediate Hard Block (`B-14c`) + Turn-Start 100% Block + Runaway >= 105% Fuse
   // - `ZERO_CREDIT_BURN_HARD_LOCK` (<=1% free pool OR Prompt Credits drop) and `RESTRICTED_ZERO_QUOTA_ACCOUNT`
   //   block IMMEDIATELY on ANY `invocationNum >= 0` (role-agnostic: applies identically to restricted admins!).
+  // - `HEAVY_TASK_LOW_QUOTA_PREFLIGHT` is strictly deduplicated to AT MOST ONCE per conversation so `/goal`
+  //   or `/swarm` continuations NEVER spam repeated reminders or bloat context!
   if (decision.action === "block_terminate") {
+    if (decision.reasonCode === "HEAVY_TASK_LOW_QUOTA_PREFLIGHT") {
+      const convKey =
+        typeof input.conversationId === "string" && input.conversationId.trim().length > 0
+          ? `heavy_preflight:${input.conversationId.trim()}`
+          : "heavy_preflight:__default__";
+      const firedPreflight = filterAndRecordDebouncedBands({
+        artifactDirectoryPath: input.artifactDirectoryPath,
+        pluginDataDir,
+        debounceKey: convKey,
+        candidateBands: ["heavy_preflight"],
+        windowResetAtMs: null,
+        allClearNow: false,
+        nowMs,
+      });
+      if (!firedPreflight.has("heavy_preflight")) {
+        return {};
+      }
+    }
+
     const isImmediateHardBlock = IMMEDIATE_HARD_BLOCK_REASONS.has(decision.reasonCode);
     if (
       isImmediateHardBlock ||
@@ -1798,6 +2582,7 @@ function handlePreInvocation(params: {
 
   const newlyTriggeredQuota = filterAndRecordDebouncedBands({
     artifactDirectoryPath: input.artifactDirectoryPath,
+    pluginDataDir,
     debounceKey: quotaDebounceKey,
     additionalClearKeys: groupQuotaClearKeys,
     candidateBands: quotaCandidateBands,
@@ -1809,6 +2594,7 @@ function handlePreInvocation(params: {
   const hasPeerLeases = decision.peerCollisionLeases.length > 0;
   const newlyTriggeredLease = filterAndRecordDebouncedBands({
     artifactDirectoryPath: input.artifactDirectoryPath,
+    pluginDataDir,
     debounceKey: leaseDebounceKey,
     candidateBands: hasPeerLeases ? ["peer_lease"] : [],
     windowResetAtMs: decision.peerCollisionLeases[0]?.expiresAtMs ?? null,
@@ -1849,21 +2635,14 @@ function handlePreInvocation(params: {
     );
   }
 
-  const canRenderUserMarkdown = supportsUserMarkdownMetadata(state.lsVersion);
-  // Strict lsVersion < 2.38 downgrade: NEVER emit `metadata.user_markdown` or `additionalContext`!
-  if (!canRenderUserMarkdown) {
-    return {};
-  }
-
+  // `P1-L1`: NEVER emit `systemMessage.metadata` (prevents Antigravity protobuf map-walker panic / fail-open)
+  // and NEVER emit `additionalContext`. Plain `{ systemMessage: { systemMessage } }` works safely on all versions.
   if (markdownSegments.length > 0) {
     return {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: "",
-            metadata: {
-              user_markdown: markdownSegments.join("\n\n"),
-            },
+            systemMessage: markdownSegments.join("\n\n"),
           },
         },
       ],
@@ -1897,7 +2676,12 @@ function handlePreToolUse(params: {
       sealKey,
       onSpawnDetached,
     });
-  if (!state || switchedAwayFromStaleFamily || state.mode === "personal_bypass") {
+  // Strict family-bound enforcement ONLY: never block or prompt tools for unenrolled / personal accounts!
+  if (
+    !state ||
+    switchedAwayFromStaleFamily ||
+    !isStrictlyBoundFamilyAccount(state, pluginDataDir)
+  ) {
     return { decision: "allow" };
   }
 
@@ -1995,6 +2779,25 @@ function handlePreToolUse(params: {
         locale === "en"
           ? `${lockedEmoji} Antigravity free pool (${hardLockLabel}) has <=1% remaining (${hardLockReset}). Paid AI Credits protection lock engaged; ${isScheduleTool ? "scheduled task" : "subagent spawning"} is blocked.`
           : `${lockedEmoji} Antigravity 免费配额池（${hardLockLabel}）剩余不足 1%（${hardLockReset}），已触发付费 AI Credits 防扣硬锁，禁止${isScheduleTool ? "创建定时任务" : "派生子代理"}。`,
+    };
+  }
+
+  // 3b. Hard DENY: Per-pool server-issued `lockedBuckets` (`01-P1-14`: Claude/3P lock allows Gemini turns/tools)
+  const matchedLockedBucket = doesBucketLockApply(state.lockedBuckets, [
+    pool.fiveHourBucketId,
+    pool.weeklyBucketId,
+    ...(isScheduleTool && explicitModel === null
+      ? state.buckets.filter((b) => !isFlowBucket(b.bucketId)).map((b) => b.bucketId)
+      : []),
+  ]);
+  if (matchedLockedBucket) {
+    const lockedPoolLabel = formatBucketTitle(matchedLockedBucket, locale, "full");
+    return {
+      decision: "deny",
+      reason:
+        locale === "en"
+          ? `${lockedEmoji} [Pool Quota Locked] ${lockedPoolLabel} is locked by family policy. Other unlocked model pools remain available.`
+          : `${lockedEmoji} [指定模型池已锁定] 当前 ${lockedPoolLabel} 已被家庭策略锁定，已拦截该模型池的并发任务。您仍可切换至其他未锁定模型池。`,
     };
   }
 
@@ -2121,7 +2924,11 @@ function handlePostToolUse(params: {
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, state, pluginDataDir, pluginRootDir, nowMs, env, onSpawnDetached } = params;
-  if (!state || state.mode !== "authorized_family") {
+  if (
+    !state ||
+    state.mode !== "authorized_family" ||
+    !isStrictlyBoundFamilyAccount(state, pluginDataDir)
+  ) {
     return {};
   }
 
@@ -2238,7 +3045,12 @@ function handlePostInvocation(params: {
       sealKey,
       onSpawnDetached,
     });
-  if (!state || switchedAwayFromStaleFamily || state.mode === "personal_bypass") {
+  // Strict family-bound enforcement ONLY: never terminate or spawn continuous refreshes for unenrolled / personal accounts!
+  if (
+    !state ||
+    switchedAwayFromStaleFamily ||
+    !isStrictlyBoundFamilyAccount(state, pluginDataDir)
+  ) {
     return {};
   }
 
@@ -2432,14 +3244,14 @@ export async function executeHookEvent(
     const rawStateText = await reader(stateFilePath);
     const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
     const eventName = (options.eventName || options.input.hookEventName || "").trim();
-    const sealKey = readLocalSealKeySync(pluginDataDir);
+    const sealKey = readLocalSealKeyFastSync(pluginDataDir);
 
-    // v0.5.0 L2: `<0.3ms` synchronous DPAPI-HMAC seal verification on `quota-state.json`
+    // v0.7.0 L2: `<0.3ms` synchronous DPAPI-HMAC seal verification on `quota-state.json` (with v0.4->v0.5/v0.7 migration grace)
     if (state) {
       const sealCheck = verifyQuotaStateSealFast(state, pluginDataDir);
       if (!sealCheck.valid) {
         const detailCode = sealCheck.detailCode ?? "quota_state_seal_mismatch";
-        recordLocalTamperEventSync(pluginDataDir, detailCode, nowMs);
+        recordLocalTamperEventFastSync(pluginDataDir, detailCode, nowMs);
         spawnDetachedSyncWorker(
           {
             transcriptPath: options.input.transcriptPath ?? "",
@@ -2471,11 +3283,12 @@ export async function executeHookEvent(
       }
     }
 
-    recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs, sealKey);
-
+    // `P1-L2`: Evaluate guardrails BEFORE recording hook heartbeat so disk/AV contention can NEVER
+    // trip the 280ms timeout prior to enforcing a hard lock!
+    let result: HookProtoJsonOutput;
     switch (eventName) {
       case "SessionStart":
-        return handleSessionStart({
+        result = handleSessionStart({
           input: options.input,
           state,
           pluginDataDir,
@@ -2484,8 +3297,9 @@ export async function executeHookEvent(
           env,
           onSpawnDetached: options.onSpawnDetached,
         });
+        break;
       case "PreInvocation":
-        return handlePreInvocation({
+        result = handlePreInvocation({
           input: options.input,
           state,
           pluginDataDir,
@@ -2495,8 +3309,9 @@ export async function executeHookEvent(
           sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
+        break;
       case "PreToolUse":
-        return handlePreToolUse({
+        result = handlePreToolUse({
           input: options.input,
           state,
           pluginDataDir,
@@ -2506,8 +3321,9 @@ export async function executeHookEvent(
           sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
+        break;
       case "PostToolUse":
-        return handlePostToolUse({
+        result = handlePostToolUse({
           input: options.input,
           state,
           pluginDataDir,
@@ -2516,8 +3332,9 @@ export async function executeHookEvent(
           env,
           onSpawnDetached: options.onSpawnDetached,
         });
+        break;
       case "PostInvocation":
-        return handlePostInvocation({
+        result = handlePostInvocation({
           input: options.input,
           state,
           pluginDataDir,
@@ -2527,8 +3344,9 @@ export async function executeHookEvent(
           sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
+        break;
       case "Stop":
-        return handleStop({
+        result = handleStop({
           input: options.input,
           state,
           pluginDataDir,
@@ -2538,9 +3356,27 @@ export async function executeHookEvent(
           sealKey,
           onSpawnDetached: options.onSpawnDetached,
         });
+        break;
       default:
-        return defaultPassThroughOutput(eventName);
+        result = defaultPassThroughOutput(eventName);
+        break;
     }
+
+    const isBlockingDecision =
+      result.terminationBehavior === "terminate" ||
+      result.decision === "deny" ||
+      result.decision === "force_ask";
+    const invocationNum =
+      typeof options.input.invocationNum === "number" &&
+      Number.isFinite(options.input.invocationNum)
+        ? Math.max(0, Math.floor(options.input.invocationNum))
+        : 0;
+    recordHookHeartbeatBestEffort(pluginDataDir, eventName, nowMs, sealKey, {
+      isBlockingDecision,
+      invocationNum,
+    });
+
+    return result;
   })().catch((): HookProtoJsonOutput => failOpenPayload);
 
   try {

@@ -8,7 +8,9 @@ import {
   atomicWriteFileSync,
   auditedFetch,
   buildSoftDiplomacyNotice,
+  clearRecoveredTamperState as clearRecoveredTamperStateFile,
   computeEffectiveMemberBudget,
+  computeStateSealMac,
   createDefaultFamilyCovenant,
   createEmptySafetyLogCursorState,
   DEFAULT_USD_TO_CNY_RATE,
@@ -18,6 +20,8 @@ import {
   encryptE2eeBlob,
   ensureDirSync,
   estimateCacheSavingsUsd,
+  extractConfigSecurityFields,
+  extractQuotaStateSecurityFields,
   FamilyControlRuntime,
   formatUsdAndCny,
   generateDeviceEd25519KeyPair,
@@ -30,13 +34,17 @@ import {
   PPM_SCALE,
   QuotaOverrideRequestOutboundSchema,
   QuotaStateSnapshotSchema,
+  readLocalSealKeySync,
   readLocalSessionTelemetry,
+  readLocalTamperStateSync,
   readRecentOutboundAuditEntries,
   recordOutboundAudit,
   removeLocalAccountProfile,
+  resolveRuntimeDirectories as resolveCoreRuntimeDirectories,
   signCanonicalRequest,
   SyncPulseRequestSchema,
   verifyPluginIntegrity,
+  verifyStateSealMac,
   weeklyPaceSummary,
   withWindowsFsRetrySync,
   type AiCreditsSnapshot,
@@ -133,35 +141,59 @@ const DEFAULT_LIFECYCLE_PREFS: LocalLifecycleReminderPrefs = {
   currency: "CNY",
 };
 
+const SURFACE_SCOPED_PLUGIN_DATA_RE =
+  /(?:^|[\\/])\.gemini[\\/]antigravity(?:-(?:cli|ide|acp))?[\\/]plugin_data[\\/]agy-family-control[\\/]?$/i;
+
 export function resolveRuntimeDirectories(
   opts?: Pick<RuntimeAdapterOptions, "pluginDataDir" | "localAppDataDir">,
   env: NodeJS.ProcessEnv = process.env,
 ): { pluginDataDir: string; localAppDataDir: string; auditFilePath: string } {
   const home = os.homedir();
-  const pluginDataDir = path.resolve(
-    opts?.pluginDataDir ||
-      env.AGY_FC_PLUGIN_DATA ||
-      env.PLUGIN_DATA ||
-      path.join(
-        home,
-        ".gemini",
-        "antigravity",
-        "plugin_data",
-        "agy-family-control",
-      ),
-  );
   const localAppDataDir = path.resolve(
     opts?.localAppDataDir ||
       env.LOCALAPPDATA ||
       path.join(home, "AppData", "Local"),
   );
-  const auditFilePath = path.join(
+
+  // Honor explicit opts.pluginDataDir, AGY_FC_DATA_DIR_OVERRIDE, AGY_FC_STATE_DIR, or custom (non-surface-scoped) test sandboxes;
+  // redirect surface-scoped Antigravity Desktop/CLI/IDE `plugin_data` paths to core's unified canonical state dir!
+  const explicitOverride =
+    opts?.pluginDataDir?.trim() ||
+    env.AGY_FC_DATA_DIR_OVERRIDE?.trim() ||
+    env.AGY_FC_STATE_DIR?.trim() ||
+    "";
+  const envPluginData =
+    env.AGY_FC_PLUGIN_DATA?.trim() || env.PLUGIN_DATA?.trim() || "";
+  const useCustomEnvDir =
+    !explicitOverride &&
+    envPluginData.length > 0 &&
+    !SURFACE_SCOPED_PLUGIN_DATA_RE.test(envPluginData);
+
+  const useWinLocalAppData =
+    process.platform === "win32" || Boolean(opts?.localAppDataDir);
+  const coreDirs = resolveCoreRuntimeDirectories({
+    ...(explicitOverride
+      ? { pluginDataDir: explicitOverride }
+      : useCustomEnvDir
+        ? { pluginDataDir: envPluginData }
+        : {}),
+    ...(useWinLocalAppData ? { localAppDataDir } : {}),
+    env,
+  });
+
+  const auditFilePath = useWinLocalAppData
+    ? path.join(
+        localAppDataDir,
+        "agy-family-control",
+        "audit",
+        "outbound-audit.jsonl",
+      )
+    : coreDirs.auditFilePath;
+  return {
+    pluginDataDir: coreDirs.pluginDataDir,
     localAppDataDir,
-    "agy-family-control",
-    "audit",
-    "outbound-audit.jsonl",
-  );
-  return { pluginDataDir, localAppDataDir, auditFilePath };
+    auditFilePath,
+  };
 }
 
 function readRawJsonObject(filePath: string): Record<string, unknown> | null {
@@ -1071,6 +1103,13 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     return this.inner.issueWebHandoffLink();
   }
 
+  public clearRecoveredTamperState(): Promise<{
+    cleared: boolean;
+    stateTamperDetected: boolean;
+  }> {
+    return this.inner.clearRecoveredTamperState();
+  }
+
   public isRealtimeWsConnected(): boolean {
     return this.inner.isRealtimeWsConnected;
   }
@@ -1117,6 +1156,7 @@ export async function createDefaultRuntimeAdapter(
 
 export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   public readonly pluginDataDir: string;
+  public readonly pluginRootDir?: string;
   public readonly localAppDataDir: string;
   public readonly auditFilePath: string;
   private readonly vaultProvider: VaultProvider;
@@ -1127,6 +1167,7 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   constructor(opts?: RuntimeAdapterOptions) {
     const dirs = resolveRuntimeDirectories(opts);
     this.pluginDataDir = dirs.pluginDataDir;
+    this.pluginRootDir = opts?.pluginRootDir;
     this.localAppDataDir = dirs.localAppDataDir;
     this.auditFilePath = dirs.auditFilePath;
     this.vaultProvider = opts?.vaultProvider ?? getDefaultVaultProvider();
@@ -1297,7 +1338,7 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
         reportingPaused:
           currentConfig.familyId && currentConfig.hubApiBaseUrl
             ? false
-            : currentConfig.reportingPaused,
+            : Boolean(currentConfig.reportingPaused || currentSnap.reportingPaused),
         privacyBlurEnabled:
           patch.privacyBlurEnabled ?? currentConfig.privacyBlurEnabled,
         cnyRate: patch.cnyRate ?? currentConfig.cnyRate,
@@ -1871,6 +1912,71 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     };
   }
 
+  public async clearRecoveredTamperState(): Promise<{
+    cleared: boolean;
+    stateTamperDetected: boolean;
+  }> {
+    const config = loadOrCreateLocalConfig(this.pluginDataDir);
+    const snap = await this.getSnapshot();
+    const sealKey = readLocalSealKeySync(this.pluginDataDir);
+    const buildCheck = this.pluginRootDir
+      ? await verifyPluginIntegrity(this.pluginRootDir).catch(() => null)
+      : null;
+
+    const configOk =
+      !config.sealMac ||
+      (sealKey !== null &&
+        verifyStateSealMac(
+          sealKey,
+          "config",
+          extractConfigSecurityFields(config),
+          config.sealMac,
+        ));
+    const snapOk =
+      !snap.sealMac ||
+      (sealKey !== null &&
+        verifyStateSealMac(
+          sealKey,
+          "quota-state",
+          extractQuotaStateSecurityFields(snap),
+          snap.sealMac,
+        ));
+    const buildOk =
+      !buildCheck ||
+      (buildCheck.status !== "mismatch" && buildCheck.status !== "state_tampered");
+
+    if (!configOk || !snapOk || !buildOk) {
+      return { cleared: false, stateTamperDetected: true };
+    }
+
+    const hadTamper =
+      readLocalTamperStateSync(this.pluginDataDir).stateTamperCount > 0 ||
+      Boolean(snap.stateTamperDetected);
+    clearRecoveredTamperStateFile(this.pluginDataDir);
+    const nextSnap: QuotaStateSnapshot = {
+      ...snap,
+      ...(buildCheck
+        ? {
+            localIntegrityStatus: buildCheck.status,
+            localIntegrityModifiedFiles: buildCheck.modifiedFiles,
+          }
+        : {}),
+      stateTamperDetected: false,
+    };
+    const sealedNext: QuotaStateSnapshot = sealKey
+      ? {
+          ...nextSnap,
+          sealMac: computeStateSealMac(
+            sealKey,
+            "quota-state",
+            extractQuotaStateSecurityFields(nextSnap),
+          ),
+        }
+      : nextSnap;
+    atomicWriteFileSync(this.quotaStatePath, JSON.stringify(sealedNext, null, 2));
+    return { cleared: hadTamper, stateTamperDetected: false };
+  }
+
   public isRealtimeWsConnected(): boolean {
     return false;
   }
@@ -2101,8 +2207,15 @@ export function computeWeeklyPaceAndMemberBars(params: {
 export async function readLocalPluginIntegrity(
   pluginRootDir: string | undefined,
   snapshot: QuotaStateSnapshot,
+  pluginDataDir?: string,
 ): Promise<LocalIntegrityView | null> {
-  const tamperDetected = Boolean(snapshot.stateTamperDetected);
+  // Non-sticky tamper check (`P0-8`): combine current snapshot flag and live `tamper-state.json` counter
+  // so once `clearRecoveredTamperState()` resets both, `state_tampered` clears cleanly!
+  const tamperFileCount = pluginDataDir
+    ? readLocalTamperStateSync(pluginDataDir).stateTamperCount
+    : 0;
+  const tamperDetected =
+    Boolean(snapshot.stateTamperDetected) || tamperFileCount > 0;
   if (!pluginRootDir) {
     if (snapshot.localIntegrityStatus || tamperDetected) {
       return {
@@ -2180,7 +2293,11 @@ export async function buildUiAppViewState(params: {
   const [switchSafety, auditLog, localIntegrity] = await Promise.all([
     params.runtime.checkSwitchSafety({ locale }),
     params.runtime.readOutboundAuditLog(20),
-    readLocalPluginIntegrity(params.pluginRootDir, snapshot),
+    readLocalPluginIntegrity(
+      params.pluginRootDir,
+      snapshot,
+      params.pluginDataDir,
+    ),
   ]);
 
   const { nonFlowBuckets, weeklyPace, memberBars, activePeerLeases } =

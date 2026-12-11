@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { suppressSqliteExperimentalWarning } from "@agy-family-control/core/quiet-sqlite-warning";
 import {
   ACTIVE_IDENTITY_FILENAME,
   canRecordQuota,
@@ -42,7 +43,9 @@ import {
   resolveDefaultOutboundAuditLogPath,
   retrieveUserQuotaSummary,
   runDetachedSync,
+  sanitizeViolationDetailCode,
   saveLocalSessionTelemetry,
+  sealUnsignedLegacyStateFilesSync,
   sendAgentIdentityProbe,
   setLocalAccountAlias,
   upsertLocalAccountProfile,
@@ -56,6 +59,8 @@ import {
   type VaultProvider,
   type WorkloadKind,
 } from "@agy-family-control/core";
+
+suppressSqliteExperimentalWarning();
 import {
   normalizeOfficialQuotaBuckets,
   type RawLsQuotaSummaryLike,
@@ -372,7 +377,7 @@ export function parseDetachedCliArgs(argv: readonly string[]): ParsedDetachedCli
       }
     } else if (token === "--detail-code") {
       const v = nextVal();
-      if (v) detailCode = v.slice(0, 128);
+      if (v) detailCode = sanitizeViolationDetailCode(v) ?? undefined;
     } else if (token === "--lease-op") {
       const v = nextVal();
       if (v === "none" || v === "acquire" || v === "renew" || v === "release") {
@@ -528,6 +533,7 @@ export async function identityProbeOnly(
   const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
   const kSeal = deriveLocalSealKey(secrets.kMasterRaw, config.deviceId);
   try {
+    sealUnsignedLegacyStateFilesSync(pluginDataDir, kSeal);
     writeLocalSealKeySync(pluginDataDir, kSeal);
   } catch {
     // Non-fatal

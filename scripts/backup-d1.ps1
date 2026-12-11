@@ -4,7 +4,7 @@
   checksum and runs automated SQLite integrity & foreign-key verification.
 
 .DESCRIPTION
-  Parity operational script for agy-family-control v0.4.0.
+  Parity operational script for agy-family-control v0.7.0.
   By default writes timestamped dumps into git-ignored `.local-ops/backups/`,
   redacts any signed object-storage URL query strings from terminal logs, writes
   a `<file>.sha256` checksum, and invokes `scripts/verify-backup.mjs` using Node's
@@ -60,7 +60,7 @@ $resolvedOutput = [System.IO.Path]::GetFullPath($OutputFile)
 $shaPath = "$resolvedOutput.sha256"
 
 Write-Host '====================================================================' -ForegroundColor DarkCyan
-Write-Host ' agy-family-control · Cloudflare D1 Backup & Verification (v0.4.0)' -ForegroundColor White
+Write-Host ' agy-family-control · Cloudflare D1 Backup & Verification (v0.7.0)' -ForegroundColor White
 Write-Host '====================================================================' -ForegroundColor DarkCyan
 Write-Host "  Database : $DatabaseName"
 Write-Host "  Config   : $resolvedConfig"

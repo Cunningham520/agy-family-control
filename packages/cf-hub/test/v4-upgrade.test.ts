@@ -960,6 +960,7 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
           method: "GET",
           headers: {
             Host: h.env.DASHBOARD_HOST,
+            Origin: `https://${h.env.DASHBOARD_HOST}`,
             Upgrade: "websocket",
             "Sec-WebSocket-Protocol": `agy-fc-dash-v2, proof.${proofB64}`,
           },
@@ -1707,8 +1708,16 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
     assert.equal(rotResp.status, 200);
     const rotJson = (await rotResp.json()) as { keyVersion: number; revokedSessions: number };
     assert.equal(rotJson.keyVersion, 2);
+    // P0-2: Unauthenticated /family-info MUST NOT expose wrappedDataKeyBlob;
+    // post-auth /family-keys (and /summary) delivers it once authenticated!
     const info = await h.dashFetch("GET", "/api/v1/dashboard/family-info", {});
-    const envelope = (await info.json() as { wrappedDataKeyBlob: string }).wrappedDataKeyBlob;
+    const infoJson = (await info.json()) as { wrappedDataKeyBlob?: string };
+    assert.equal(infoJson.wrappedDataKeyBlob, undefined);
+    const keysResp = await h.dashFetch("GET", "/api/v1/dashboard/family-keys", {
+      headers: { "X-Agy-Family-Proof": famKeys2.memberAuthProofHex },
+    });
+    assert.equal(keysResp.status, 200);
+    const envelope = ((await keysResp.json()) as { wrappedDataKeyBlob: string }).wrappedDataKeyBlob;
     const recovered = await coreCrypto.unwrapSecretWithOwnerKey<{ familyKey: string }>(famKeys2.kE2ee, envelope, "family_data_key", familyId);
     assert.equal(recovered.familyKey, originalDataPass);
     const existingId = await coreCrypto.computeAccountBlindId(famKeys1.kBlind, "history@example.com");
@@ -2505,6 +2514,7 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
         method: "GET",
         headers: {
           Host: h.env.DASHBOARD_HOST,
+          Origin: `https://${h.env.DASHBOARD_HOST}`,
           Upgrade: "websocket",
           "Sec-WebSocket-Protocol": "agy-fc-dash-v2",
           ...adminHdr,

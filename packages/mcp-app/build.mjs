@@ -79,6 +79,7 @@ async function buildUiSingleFileHtml() {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
   <title>家庭配额与护栏控制 · Family Control</title>
   <style id="fc-app-inline-styles">${inlineCss}</style>
 </head>

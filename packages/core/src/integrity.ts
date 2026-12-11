@@ -12,14 +12,21 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
+  computeStateSealMac,
+  extractConfigSecurityFields,
+  extractQuotaStateSecurityFields,
+} from "./crypto-e2ee.ts";
+import {
   Hex64Schema,
   NonNegativeSafeIntSchema,
   strictObject,
   type IntegrityStatus,
+  type LocalConfig,
+  type QuotaStateSnapshot,
 } from "./schemas.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.5.1";
+export const CORE_CLIENT_VERSION = "0.7.0";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",
@@ -305,7 +312,85 @@ export function readLocalSealKeySync(pluginDataDir: string): Buffer | null {
 }
 
 /**
+ * One-time atomic migration helper (`P0-8`): seals any pre-existing unsigned v0.4
+ * `quota-state.json` and `config.json` BEFORE `local-seal.key` becomes visible on disk,
+ * preventing false-positive `quota_state_seal_stripped` alerts during v0.4 -> v0.5+/v0.7 upgrades.
+ */
+export function sealUnsignedLegacyStateFilesSync(
+  pluginDataDir: string,
+  sealKey: Uint8Array | Buffer,
+): { sealedQuotaState: boolean; sealedConfig: boolean } {
+  let sealedQuotaState = false;
+  let sealedConfig = false;
+  if (sealKey.byteLength !== 32 || !fs.existsSync(pluginDataDir)) {
+    return { sealedQuotaState, sealedConfig };
+  }
+
+  const snapshotPath = path.join(pluginDataDir, "quota-state.json");
+  try {
+    if (fs.existsSync(snapshotPath)) {
+      const parsed = JSON.parse(
+        fs.readFileSync(snapshotPath, "utf8"),
+      ) as Record<string, unknown> | null;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        typeof parsed.sealMac !== "string" &&
+        typeof parsed.mode === "string"
+      ) {
+        const sealMac = computeStateSealMac(
+          sealKey,
+          "quota-state",
+          extractQuotaStateSecurityFields(parsed as unknown as QuotaStateSnapshot),
+        );
+        atomicWriteFileSync(
+          snapshotPath,
+          JSON.stringify({ ...parsed, sealMac }, null, 2),
+        );
+        sealedQuotaState = true;
+      }
+    }
+  } catch {
+    // Non-fatal legacy migration attempt
+  }
+
+  const configPath = path.join(pluginDataDir, "config.json");
+  try {
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(
+        fs.readFileSync(configPath, "utf8"),
+      ) as Record<string, unknown> | null;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        typeof parsed.sealMac !== "string" &&
+        typeof parsed.deviceId === "string"
+      ) {
+        const sealMac = computeStateSealMac(
+          sealKey,
+          "config",
+          extractConfigSecurityFields(parsed as unknown as LocalConfig),
+        );
+        atomicWriteFileSync(
+          configPath,
+          JSON.stringify({ ...parsed, sealMac }, null, 2),
+        );
+        sealedConfig = true;
+      }
+    }
+  } catch {
+    // Non-fatal legacy migration attempt
+  }
+
+  return { sealedQuotaState, sealedConfig };
+}
+
+/**
  * Ensures a device-local 32-byte seal key exists in air-gapped local mode when no family vault is configured.
+ * Atomically seals pre-existing unsigned v0.4 `quota-state.json` / `config.json` BEFORE writing `local-seal.key`
+ * so concurrent hooks never flag a false-positive `quota_state_seal_stripped` tamper event (`P0-8`).
  */
 export function ensureLocalSealKeySync(pluginDataDir: string): Buffer {
   const existing = readLocalSealKeySync(pluginDataDir);
@@ -313,6 +398,7 @@ export function ensureLocalSealKeySync(pluginDataDir: string): Buffer {
     return existing;
   }
   const generated = randomBytes(32);
+  sealUnsignedLegacyStateFilesSync(pluginDataDir, generated);
   writeLocalSealKeySync(pluginDataDir, generated);
   return generated;
 }
@@ -395,6 +481,29 @@ export function recordLocalTamperEventSync(
     // Non-fatal
   }
   return next;
+}
+
+/**
+ * Clears recovered local tamper state (`tamper-state.json`) once seals and manifest files
+ * have been re-verified cleanly (`P0-8` non-sticky tamper recovery).
+ */
+export function clearRecoveredTamperState(
+  pluginDataDir: string,
+): LocalTamperState {
+  const clean: LocalTamperState = {
+    stateTamperCount: 0,
+    lastTamperAtMs: null,
+    lastDetailCode: null,
+  };
+  const filePath = resolveTamperStatePath(pluginDataDir);
+  try {
+    if (fs.existsSync(filePath)) {
+      atomicWriteFileSync(filePath, JSON.stringify(clean));
+    }
+  } catch {
+    // Best-effort clear
+  }
+  return clean;
 }
 
 export function readHookHeartbeatSync(

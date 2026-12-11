@@ -548,7 +548,8 @@ export interface BurnRateSamplePoint {
 }
 
 /**
- * Computes 15m/1h EWMA burn rate (`estBurnPpmPerMin`) and projected exhaustion timestamp (`Runway ETA`, `B-42`).
+ * Computes continuous-time EWMA burn rate (`estBurnPpmPerMin`) with `alpha = 1 - Math.exp(-dtMin / tauMin)`,
+ * idle exponential decay from the last sample to `nowMs`, and `resetAtMs` shift detection (`>60_000 ms`) (`B-42` / `P2-2`).
  */
 export function computeBucketBurnRateEwma(params: {
   bucketId: string;
@@ -556,8 +557,15 @@ export function computeBucketBurnRateEwma(params: {
   currentRemainingPpm: number;
   resetAtMs: number | null;
   nowMs?: number;
+  tauMin?: number;
 }): BucketBurnRateSummary {
   const nowMs = params.nowMs ?? Date.now();
+  const tauMin =
+    typeof params.tauMin === "number" &&
+    Number.isFinite(params.tauMin) &&
+    params.tauMin > 0
+      ? params.tauMin
+      : 10;
   const windowStartMs = nowMs - 60 * 60_000;
   const recent = params.samples
     .filter((s) => s.sampledAtMs >= windowStartMs && s.sampledAtMs <= nowMs)
@@ -565,26 +573,49 @@ export function computeBucketBurnRateEwma(params: {
 
   let ewmaPpmPerMin = 0;
   let validIntervals = 0;
+  let lastValidSampleAtMs: number | null = null;
 
   for (let i = 1; i < recent.length; i++) {
     const prev = recent[i - 1]!;
     const curr = recent[i]!;
     const dtMin = (curr.sampledAtMs - prev.sampledAtMs) / 60_000;
     if (dtMin < 0.25) continue;
-    // Reset jump -> restart EWMA cleanly
-    if (curr.remainingPpm - prev.remainingPpm >= 100_000) {
+    // Detect window reset via EITHER >=10% remaining jump OR resetAtMs shift (>60_000 ms)!
+    const resetShifted =
+      prev.resetAtMs !== null &&
+      curr.resetAtMs !== null &&
+      Math.abs(curr.resetAtMs - prev.resetAtMs) > 60_000;
+    if (curr.remainingPpm - prev.remainingPpm >= 100_000 || resetShifted) {
       ewmaPpmPerMin = 0;
       validIntervals = 0;
+      lastValidSampleAtMs = curr.sampledAtMs;
       continue;
     }
     const drop = Math.max(0, prev.remainingPpm - curr.remainingPpm);
     const rate = drop / dtMin;
-    // Shorter decay alpha for recent 15m samples vs 15..60m samples
-    const ageMin = (nowMs - curr.sampledAtMs) / 60_000;
-    const alpha = ageMin <= 15 ? 0.55 : 0.3;
+    // Continuous-time exponential decay normalized by interval duration `dtMin`
+    const alpha = 1 - Math.exp(-dtMin / tauMin);
     ewmaPpmPerMin =
       validIntervals === 0 ? rate : alpha * rate + (1 - alpha) * ewmaPpmPerMin;
     validIntervals += 1;
+    lastValidSampleAtMs = curr.sampledAtMs;
+  }
+
+  // Detect reset shift between last historical sample and live `params.resetAtMs`
+  const lastSample = recent.length > 0 ? recent[recent.length - 1]! : null;
+  if (
+    lastSample &&
+    lastSample.resetAtMs !== null &&
+    params.resetAtMs !== null &&
+    Math.abs(params.resetAtMs - lastSample.resetAtMs) > 60_000
+  ) {
+    ewmaPpmPerMin = 0;
+  } else if (lastValidSampleAtMs !== null && nowMs > lastValidSampleAtMs) {
+    // Apply continuous-time idle decay from last sample to `nowMs`
+    const idleMin = (nowMs - lastValidSampleAtMs) / 60_000;
+    if (idleMin > 0) {
+      ewmaPpmPerMin *= Math.exp(-idleMin / tauMin);
+    }
   }
 
   const roundedRate = Number(Math.max(0, ewmaPpmPerMin).toFixed(2));
@@ -799,6 +830,7 @@ export type GuardrailReasonCode =
   | "RESTRICTED_ZERO_QUOTA_ACCOUNT"
   | "ZERO_CREDIT_BURN_HARD_LOCK"
   | "PROMPT_CREDITS_DROP_LOCK"
+  | "POOL_BUCKET_LOCKED"
   | "HEAVY_TASK_LOW_QUOTA_PREFLIGHT"
   | "QUIET_HOURS_CAP_REACHED"
   | "BUDGET_L3_NOTICE"
@@ -894,20 +926,55 @@ function selectTargetBucketsForModel(
   };
 }
 
+/**
+ * Matches a server-issued per-pool `lockedBuckets` list against a model's target bucket IDs.
+ * Supports exact bucket IDs (e.g. `"3p-5h"`, `"3p-weekly"`) as well as pool prefixes
+ * (e.g. `"3p"` matches `"3p-5h"` and `"3p-weekly"`, `"gemini"` matches `"gemini-*"`, `"*"` / `"all"` matches all).
+ * Ensures locking Claude/3P does NOT block Gemini while keeping Paid Prompt Credits hard-lock strictly account-wide.
+ */
+export function doesBucketLockApply(
+  lockedBuckets: readonly string[] | null | undefined,
+  targetBucketIds: readonly string[],
+): string | null {
+  if (!lockedBuckets || lockedBuckets.length === 0) {
+    return null;
+  }
+  const normalizedLocks = lockedBuckets
+    .map((b) => b.trim().toLowerCase())
+    .filter((b) => b.length > 0);
+  if (normalizedLocks.length === 0) {
+    return null;
+  }
+  for (const targetRaw of targetBucketIds) {
+    const target = targetRaw.trim().toLowerCase();
+    if (!target) continue;
+    for (const lock of normalizedLocks) {
+      if (
+        lock === "*" ||
+        lock === "all" ||
+        lock === target ||
+        target.startsWith(`${lock}-`)
+      ) {
+        return target;
+      }
+    }
+  }
+  return null;
+}
+
 function isBucketStillEnforceable(
   bucket: LocalQuotaBucketState | undefined,
-  snapshotUpdatedAtMs: number,
+  _snapshotUpdatedAtMs: number,
   nowMs: number,
 ): boolean {
   if (!bucket) return false;
   if (bucket.resetAtMs === null) return true;
   if (bucket.resetAtMs > nowMs) return true;
-  // `B-21`: NEVER auto-unlock an exhausted hard-lock bucket solely because local PC clock passed `resetAtMs`!
-  // Hold enforcement until a fresh RPC after `resetAtMs` confirms reset OR past clock-skew grace window.
+  // `P1-C6` / `B-21`: NEVER unlock an exhausted bucket (`remainingPpm <= 10_000`) when a post-reset
+  // RPC still reports `<= 10_000` (e.g. delayed provider reset)! Stay fail-closed until a fresh RPC
+  // actually reports `remainingPpm > 10_000` or advances `resetAtMs` into the future.
   if (bucket.remainingPpm <= 10_000) {
-    const rpcConfirmedAfterReset = snapshotUpdatedAtMs > bucket.resetAtMs + 10_000;
-    const pastGrace = nowMs - bucket.resetAtMs > HARD_LOCK_CLOCK_GRACE_MS;
-    return !(rpcConfirmedAfterReset && pastGrace);
+    return true;
   }
   return false;
 }
@@ -927,12 +994,21 @@ export function evaluateTurnGuardrail(params: {
   modelName?: string | null;
   lastUserInput?: string | null;
   nowMs?: number;
+  clockOffsetMs?: number;
+  lockedBuckets?: readonly string[];
 }): TurnGuardrailDecision {
   const { state, invocationNum } = params;
   const nowMs = params.nowMs ?? Date.now();
+  const effectiveNowMs =
+    nowMs + (params.clockOffsetMs ?? state.syncHealth?.clockOffsetMs ?? 0);
   const snapshotQuotaTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
 
-  if (state.mode === "personal_bypass") {
+  // Strict family-bound enforcement ONLY: unenrolled (`local_only`), `signed_out`, and `personal_bypass`
+  // accounts are NEVER throttled, NEVER blocked on `/goal` or `/swarm`, and NEVER shown family vote prompts.
+  if (
+    state.mode !== "authorized_family" &&
+    state.mode !== "restricted_family"
+  ) {
     return {
       action: "allow_silent_bypass",
       reasonCode: "PERSONAL_BYPASS",
@@ -1074,6 +1150,39 @@ export function evaluateTurnGuardrail(params: {
     };
   }
 
+  // 2c. Per-Pool Server-Issued Lock (`lockedBuckets`: e.g., Claude/3P locked while Gemini stays open!)
+  const matchedLockedBucket = doesBucketLockApply(
+    params.lockedBuckets ?? state.lockedBuckets,
+    [targetBucketId, weeklyBucketId],
+  );
+  if (matchedLockedBucket) {
+    const lockedLabel = formatBucketTitle(matchedLockedBucket, locale, "full");
+    return {
+      action: "block_terminate",
+      reasonCode: "POOL_BUCKET_LOCKED",
+      alertTier: { ...QUOTA_ALERT_TIERS.L6_LOCKED, creditHardLockActive: false },
+      targetBucketId: matchedLockedBucket,
+      bindingBucketId: matchedLockedBucket,
+      creditHardLockActive: false,
+      utilizationPpm: PPM_SCALE,
+      officialRemainingPpm:
+        matchedLockedBucket === weeklyBucketId
+          ? (activeWeekly?.remainingPpm ?? null)
+          : (activeFiveHour?.remainingPpm ?? null),
+      resetAtMs:
+        matchedLockedBucket === weeklyBucketId
+          ? (activeWeekly?.resetAtMs ?? weeklyMemberBudget?.windowResetAtMs ?? null)
+          : (activeFiveHour?.resetAtMs ?? fiveHourMemberBudget?.windowResetAtMs ?? null),
+      peerCollisionLeases,
+      contextBloatWarning,
+      geminiFallbackHint,
+      shouldInjectEconomySteering: false,
+      userMessage: isEn
+        ? `🟣 [Pool Quota Locked · 0-Token Block] ${lockedLabel} is currently locked by family policy. Other unlocked model pools remain available, or wait for reset / request an override vote.`
+        : `🟣 [指定模型池已锁定 · 0-Token 拦截] 当前 ${lockedLabel} 已被家庭策略锁定。您仍可切换至其他未锁定的模型池继续工作，或等待窗口重置 / 发起临时提额投票。`,
+    };
+  }
+
   // Evaluate BOTH 5h and weekly official pools + member budgets (`Math.max`, `B-21`)
   const inFlightReserve = Math.max(0, state.inFlightReservedPpm ?? 0);
   const fiveHourOfficialUtil =
@@ -1090,7 +1199,11 @@ export function evaluateTurnGuardrail(params: {
   let fiveHourHardBlock = true;
   let weeklyHardBlock = true;
 
-  if (fiveHourMemberBudget && fiveHourMemberBudget.windowResetAtMs > nowMs) {
+  // Apply `HARD_LOCK_CLOCK_GRACE_MS` + `clockOffsetMs` to personal budget windowResetAtMs checks (`P1-C6`)
+  if (
+    fiveHourMemberBudget &&
+    fiveHourMemberBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS > effectiveNowMs
+  ) {
     const eff5h = computeEffectiveMemberBudget({
       allocatedPpm: fiveHourMemberBudget.allocatedPpm,
       burstMaxPpm: fiveHourMemberBudget.burstMaxPpm,
@@ -1107,7 +1220,10 @@ export function evaluateTurnGuardrail(params: {
     fiveHourHardBlock = fiveHourMemberBudget.hardBlockEnabled;
   }
 
-  if (weeklyMemberBudget && weeklyMemberBudget.windowResetAtMs > nowMs) {
+  if (
+    weeklyMemberBudget &&
+    weeklyMemberBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS > effectiveNowMs
+  ) {
     const effWk = computeEffectiveMemberBudget({
       allocatedPpm: weeklyMemberBudget.allocatedPpm,
       burstMaxPpm: weeklyMemberBudget.burstMaxPpm,

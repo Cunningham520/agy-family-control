@@ -1,17 +1,48 @@
 # Changelog
 
-## v0.5.1
+All notable changes to `agy-family-control` are documented in this file.
 
-- Preserve encrypted records, account identifiers and the analytics key pair across dashboard credential rotation.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.7.0] - 2026-12-11
+
+Major security hardening, cross-platform (`Windows / macOS / Linux`) & self-hosting expansion, Zero-PII server forensics, Hook/MCP/Web UX overhaul, unified CLI, and zero-Git onboarding fixes.
+
+### Security
+- **CDP Bridge Hardening (`P0-6`)**: Locked `sidecars/monitor/composer-hud-bridge.mjs` target attachment strictly to verified Antigravity workbench URLs (`vscode-file://vscode-app/...` / `antigravity://workbench|app|jetski`) over loopback debugger sockets — removed `http(s)://localhost:*`, `http(s)://127.0.0.1:*`, and title-substring wildcards completely. Masked `accountProfiles[].email` with `maskEmailPrefix3` before CDP push, replaced global `window.__agyFcSend` with a per-session non-enumerable closure token + closed schema validation (`validateClientBridgeEnvelope`), and hardened fallback HTTP mode (`X-Sidecar-Token` header only, dropped `?token=`, loopback `Origin`/`Sec-Fetch-Site` CSRF defense on all `POST` endpoints).
+- **Auth-Gated Key Envelope & Forward-Secret Epochs (`0006_v7_hardening_forensics.sql`)**: Removed `wrappedDataKeyBlob` from unauthenticated `/dashboard/family-info` and `/agent/enrollment-key` endpoints (eliminating offline `FamilyPasskey` cracking oracles); added forward-secret `family_key_epochs` (`POST /api/v1/dashboard/keys/rotate-epoch`) and private chat room `rekey` (`POST /api/v1/dashboard/chat/rooms/:roomId/rekey`) so member removal/device switches never brick rooms.
+- **Transport, WebSocket CSWSH & Session Hardening**: Enforced HTTPS redirect/rejection + HSTS on both Dashboard and Agent API responses; enforced exact `Origin` validation on `/api/v1/dashboard/ws`; revoked hibernating Agent WebSockets on restrict/pause/expire; excluded `dashboard:` WSs from `pluginInstalled`; enforced DB-level singleton family guard, atomic SQL PIN lockout increments, and audited `member-pin` session revocation.
+- **Anti-Tamper Verification & Expanded State Seals**: Enforced server-side `attestReplyNonce` and `hooksConfigHash` verification, blocked omitted `clientIntegrity` bypasses when `expectedClientHashes` is active, included `buckets`, `aiCredits.unexpectedPromptCreditDrop`, and `zeroCreditBurnLocked` in `extractQuotaStateSecurityFields`, and documented honest local L2 seal boundaries in `SECURITY.md`.
+- **Restricted Account Bypass Fix & CSV DDE Protection**: Prevented synchronous downgrade of `restricted_family` locks from unauthenticated `app_storage.json` mtime edits (requiring sealed LS identity verification); neutralized Excel/Sheets formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) in Web Console CSV exports.
+
+### Added
+- **Zero-PII Server Forensics & `minClientVersion` HTTP `426` Gate (`0006_v7_hardening_forensics.sql`)**: Added monotonic `MAX()` bucket high-water marks (`usage_bucket_high_water` / `bucket.rollback`), anonymous `K_blind`-salted session watermarks (`session_watermarks` / `session.wipe`), `payload.anomaly`, `lock.bypassed`, 14-day multi-drop intersection snapshots (`forensics_drop_snapshots`), 30-day solo-active-window `$/1%` peer calibration (`forensics_solo_samples`), per-pool `lockedBuckets`, `minClientVersion` HTTP `426` gate with recovery tracking (`device_version_recovery`), and 3-tier ETag live pricing sync (`models.dev`/`litellm` + Cron).
+- **6-Channel Zero-PII Webhooks**: Expanded SSRF-guarded Zero-PII external notifications to `generic`, `telegram`, `feishu`, `dingtalk`, `wecom`, and `discord` with masked token listings, explicit fetch timeouts, JSON error-code verification, and an 8 KiB response read cap.
+- **Unified Cross-OS CLI (`packages/cli`, `@agy-family-control/cli`)**: Zero-dependency Node 22 ESM CLI (`agy-family-control`) supporting `status`, `doctor`, `join <agy-join://v1/...>`, `deploy` (Cloudflare Workers / Docker SQLite / Node 22), `open`, `host [ls|add|use|rm]`, `install`, `--version`, and `--help`.
+- **0-Token `/fc` Slash Command & Cross-OS Support**: Added 0-token `/fc` chat command interception in `PreInvocation`; added macOS & Linux secret vault providers, native cross-OS notifications (`osascript` on macOS, `notify-send` on Linux, absolute `SystemRoot` `powershell.exe` on Windows), `scripts/install.sh`, `ubuntu-latest` + `macos-latest` CI matrix, optional `workers.dev` single-origin profile, and self-hosted Docker / Node 22 SQLite server (`packages/server-node`).
+- **Web Dashboard Member Drill-Down, Touch Charts & Navigation**: Grouped left rail into Daily Telemetry vs Admin & Settings with Focused Tabs / All Views switcher + `IntersectionObserver` scroll-spy; added 3-column Member Detail Drill-Down (`GET /api/v1/dashboard/members/:blindId/detail`), `24h / 7d / 30d` touch-friendly SVG trends charts, modal `Tab` focus trap & focus restoration, and 3-step unbootstrapped onboarding wizard.
+- **Automated Version Sync & Contributor Governance**: Added `scripts/sync-version.mjs` (`pnpm version:sync` / `pnpm version:check`), `CONTRIBUTING.md`, and dynamic `0001..latest` migration discovery in `setup-cloudflare.ps1`, `verify-backup.mjs`, and `test-ops.test.mjs`.
+
+### Fixed
+- **Strict Family-Bound Enforcement Only (Zero Personal/Offline Throttling)**: Unenrolled (`local_only`), `signed_out`, and `personal_bypass` accounts are now strictly exempt from all quota throttling, `/goal` / `/swarm` preflight blocking, and `PreToolUse` prompts across `evaluateTurnGuardrail` and all 6 lifecycle hooks — family limits apply **only** to accounts bound to an enrolled family group (`authorized_family` / `restricted_family`).
+- **Once-Per-Conversation Alert Deduplication & Pure Event-Driven Zero Polling**: Persisted per-conversation deduplication (`<artifactDir>/scratch/.agy-fc-notified.json` with `<stateDir>/notified-conversations.json` fallback) ensures `HEAVY_TASK_LOW_QUOTA_PREFLIGHT` and soft quota/lease banners fire **at most once per conversation**, eliminating repeated banner spam and context bloat. Replaced all continuous background `setInterval` polling loops in `core/runtime`, `sidecars/monitor/main.mjs`, `composer-hud-bridge.mjs`, and `mcp-app/server.ts` with pure event-driven `fs.watch`, `visibilitychange`, and live PID checks.
+- **Live False Positives (`stateTamperDetected` & LS v2.39.0 `drift_detected`)**: Added v0.4→v0.5 seal migration grace & non-sticky tamper recovery; added 16 missing protobuf model enums and LS v2.39.0 additive wire tags (`[1, 7, 8, 11, 12]`) so `drift_detected` triggers strictly on actual decode fallbacks (`fallbackStreak`), restoring Health Doctor to green.
+- **Hook Panic, Cold-Start Latency & Multi-Surface Scanning**: Removed `systemMessage.metadata` across advisory hooks to prevent Antigravity protobuf map-walker panics; stripped `node:sqlite`/`node:net` and pre-eval `fsyncSync` from `hook-runner.mjs`; paired every surface root (`antigravity`, `antigravity-cli`, `antigravity-ide`, Orca, T3 Code, ACP) with its own `conversations/*.db` + direct DB scan & `status = 5` retention; reconciled `claude-opus-4-5/4-6` (3×) and `o3` (5×) offline/online pricing.
+- **3-Way Attribution & Pre-Enrollment History Isolation**: Separated `"personal_bypass"` vs `"local_only"` vs enrolled `<accountBlindId>` so offline `swarm_cost_summary` / `local_hourly_rollups` work with 0 outbound packets while pre-enrollment personal steps never leak on enrollment; unified canonical state directory (`%LOCALAPPDATA%\agy-family-control\state` / OS app state dir) eliminating Desktop vs CLI split-brain.
+- **Sidecar, Win32 HiDPI & Installer Reliability**: Replaced raw `process.execPath` spawns with standalone `node` resolver (`resolveSafeNodeExecutable`); replaced unconditional 8s idle `refresh-telemetry` loop with mtime-gated adaptive idle backoff (`>= 45s`); batched `persistSettingsPatch` into a single atomic retried RMW write; fixed Win32 Vote Popup HiDPI bottom-right clipping (`Add_Shown` post-DPI placement) and Windows Light/High-Contrast theming; fixed Composer HUD Light-theme WCAG AA `--agyfc-tier-l*-ink` contrast (`>= 4.5:1`), `prefers-reduced-motion`, and clickable `Local Only` enrollment banner; fixed all 14 undefined v0.5.0 Web CSS variables; fixed MCP App offline dead-ends, focus/IME/scroll loss on re-render, and `lease_manage` offline honesty; fixed `install.ps1` locked-upgrade stale-file pruning + `-JoinPackage` + `win32-toast.mjs` precheck, `uninstall.ps1` `Antigravity.exe` / PID-file detection & multi-surface `-PurgeData`, and published `install-from-release.ps1` + `install.sh` directly to GitHub Releases with SHA-256 checksums.
+- **Backend Correctness**: Fixed inverted Zero-Credit-Burn unlock on delayed resets, DO pre-flush rollup double-deduction, `leaseHijack` partial commit, per-account `prompt_credits_drop`, sync queue poison-pill quarantine, private chat DPAPI key caching (eliminating N+1 event-loop freezes), and periodic SQLite WAL checkpointing.
+
+---
+
+## [0.5.1] - 2026-12-10
+
+- Preserve encrypted records, account identifiers and the analytics key pair across dashboard credential rotation (`0005_key_continuity.sql`).
 - Require per-member keys in private chats. Persist device keys and track the encryption version of each new message.
 - Enforce device bindings for realtime subscriptions and disconnect revoked dashboard sessions.
 - Keep the vault inactivity timer tied to user input. Surface failed dashboard refreshes.
 - Validate staged Windows upgrades and reject non-plugin target directories.
-
-
-All notable changes to `agy-family-control` are documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 

@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { runCli } from '../src/cli.mjs';
+import { CLI_VERSION, JOIN_PACKAGE_PREFIX, parseJoinPackageUri, resolveStateDir } from '../src/state.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const BIN_PATH = resolve(__dirname, '..', 'bin', 'agy-family-control.mjs');
+
+function makeTempDir(prefix) {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function makeSyntheticJoinUri(overrides = {}) {
+  const payload = {
+    v: 1,
+    endpointUrl: 'https://agy-api.example.com',
+    dashboardUrl: 'https://agy.example.com',
+    familyId: '11111111-2222-4333-8444-555555555555',
+    enrollmentCode: 'FAM-JOIN-2026-OK',
+    ...overrides,
+  };
+  return `${JOIN_PACKAGE_PREFIX}${Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')}`;
+}
+
+async function captureCli(argv, ctxOverrides = {}) {
+  let stdout = '';
+  let stderr = '';
+  const code = await runCli(argv, {
+    ...ctxOverrides,
+    writeOut: (s) => { stdout += s; },
+    writeErr: (s) => { stderr += s; },
+  });
+  return { code, stdout, stderr };
+}
+
+test('CLI bin --version, --help, and unknown command handling', () => {
+  const ver = spawnSync(process.execPath, [BIN_PATH, '--version'], { encoding: 'utf8', shell: false });
+  assert.equal(ver.status, 0);
+  assert.equal(ver.stdout.trim(), `agy-family-control v${CLI_VERSION}`);
+
+  const help = spawnSync(process.execPath, [BIN_PATH, '--help'], { encoding: 'utf8', shell: false });
+  assert.equal(help.status, 0);
+  assert.ok(help.stdout.includes('status'));
+  assert.ok(help.stdout.includes('doctor'));
+  assert.ok(help.stdout.includes('join'));
+  assert.ok(help.stdout.includes('deploy'));
+  assert.ok(help.stdout.includes('open'));
+  assert.ok(help.stdout.includes('host'));
+  assert.ok(help.stdout.includes('install'));
+
+  const bad = spawnSync(process.execPath, [BIN_PATH, 'nonexistent-cmd'], { encoding: 'utf8', shell: false });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /Unknown command/);
+});
+
+test('status reports local-only standby and active quota buckets (JSON & text)', async (t) => {
+  const dir = makeTempDir('agy-cli-status-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const emptyRes = await captureCli(['status', '--data-dir', dir, '--json']);
+  assert.equal(emptyRes.code, 0);
+  const emptyJson = JSON.parse(emptyRes.stdout);
+  assert.equal(emptyJson.mode, 'local_only');
+  assert.equal(emptyJson.enrolled, false);
+  assert.deepEqual(emptyJson.buckets, []);
+
+  writeFileSync(
+    join(dir, 'config.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      deviceId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      familyId: '11111111-2222-4333-8444-555555555555',
+      hubApiBaseUrl: 'https://agy-api.example.com',
+      dashboardBaseUrl: 'https://agy.example.com',
+      zeroCreditBurnEnabled: true,
+    }),
+    'utf8'
+  );
+  writeFileSync(
+    join(dir, 'quota-state.json'),
+    JSON.stringify({
+      mode: 'authorized_family',
+      zeroCreditBurnLocked: false,
+      buckets: [
+        { bucketId: '3p-5h', remainingPpm: 620_000, resetAtMs: Date.now() + 3_600_000 },
+        { bucketId: 'gemini-5h', remainingPpm: 910_000, resetAtMs: Date.now() + 7_200_000 },
+        { bucketId: 'flow-credits', remainingPpm: 100_000 },
+      ],
+      peerActiveLeases: [{ leaseId: 'l1', expiresAtMs: Date.now() + 60_000, isOwnOtherDevice: false }],
+    }),
+    'utf8'
+  );
+
+  const liveRes = await captureCli(['status', '--data-dir', dir, '--json']);
+  assert.equal(liveRes.code, 0);
+  const live = JSON.parse(liveRes.stdout);
+  assert.equal(live.enrolled, true);
+  assert.equal(live.mode, 'authorized_family');
+  assert.equal(live.peerLeaseCount, 1);
+  assert.equal(live.buckets.length, 2, 'Flow bucket must be filtered out');
+  assert.equal(live.buckets[0].remainingPercent, 62);
+});
+
+test('doctor verifies integrity-manifest.json SHA-256 and detects modified plugin files', async (t) => {
+  const dir = makeTempDir('agy-cli-doctor-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const pluginDir = join(dir, 'plugin');
+  const stateDir = join(dir, 'state');
+  mkdirSync(pluginDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+
+  const pluginJsonBytes = JSON.stringify({ name: 'agy-family-control', version: CLI_VERSION });
+  writeFileSync(join(pluginDir, 'plugin.json'), pluginJsonBytes, 'utf8');
+  const hash = createHash('sha256').update(Buffer.from(pluginJsonBytes, 'utf8')).digest('hex');
+  writeFileSync(
+    join(pluginDir, 'integrity-manifest.json'),
+    JSON.stringify({ version: CLI_VERSION, files: { 'plugin.json': hash } }),
+    'utf8'
+  );
+
+  const okRes = await captureCli(['doctor', '--target', pluginDir, '--data-dir', stateDir, '--json']);
+  assert.equal(okRes.code, 0);
+  const okReport = JSON.parse(okRes.stdout);
+  const intCheck = okReport.checks.find((c) => c.id === 'plugin_integrity');
+  assert.equal(intCheck?.status, 'ok');
+
+  // Tamper with tracked file -> doctor must fail with error
+  writeFileSync(join(pluginDir, 'plugin.json'), '{"name":"agy-family-control","version":"tampered"}', 'utf8');
+  const badRes = await captureCli(['doctor', '--target', pluginDir, '--data-dir', stateDir, '--json']);
+  assert.equal(badRes.code, 1);
+  const badReport = JSON.parse(badRes.stdout);
+  assert.equal(badReport.overallStatus, 'error');
+  assert.equal(badReport.checks.find((c) => c.id === 'plugin_integrity')?.status, 'error');
+});
+
+test('join validates agy-join://v1/... URIs, rejects unsafe payloads, and stages host + pending-join.json', async (t) => {
+  const dir = makeTempDir('agy-cli-join-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Reject non-https and unexpected secret fields
+  assert.throws(() => parseJoinPackageUri('https://example.com'), /agy-join:\/\/v1\//);
+  assert.throws(() => parseJoinPackageUri(makeSyntheticJoinUri({ endpointUrl: 'http://agy-api.example.com' })), /https:\/\//);
+  assert.throws(
+    () => parseJoinPackageUri(makeSyntheticJoinUri({ familyPasskey: 'should-never-be-embedded' })),
+    /Unexpected field/
+  );
+
+  const validUri = makeSyntheticJoinUri();
+  const joinRes = await captureCli(['join', validUri, '--label', 'HomeHub', '--data-dir', dir, '--json']);
+  assert.equal(joinRes.code, 0, joinRes.stderr);
+  const parsed = JSON.parse(joinRes.stdout);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.label, 'HomeHub');
+  assert.equal(parsed.passkeyRequiredOutOfBand, true);
+
+  const staged = JSON.parse(readFileSync(join(dir, 'pending-join.json'), 'utf8'));
+  assert.equal(staged.endpointUrl, 'https://agy-api.example.com');
+  assert.equal('familyPasskey' in staged, false);
+
+  // host ls / add / use / open --print / rm lifecycle
+  const ls1 = await captureCli(['host', 'ls', '--data-dir', dir, '--json']);
+  assert.equal(ls1.code, 0);
+  assert.equal(JSON.parse(ls1.stdout).hosts.length, 1);
+
+  const add2 = await captureCli([
+    'host', 'add', 'WorkHub',
+    '--api', 'https://work-api.example.org',
+    '--dashboard', 'https://work.example.org',
+    '--data-dir', dir,
+    '--json',
+  ]);
+  assert.equal(add2.code, 0, add2.stderr);
+
+  const openRes = await captureCli(['open', '--print', '--data-dir', dir]);
+  assert.equal(openRes.code, 0);
+  assert.equal(openRes.stdout.trim(), 'https://work.example.org');
+
+  const use1 = await captureCli(['host', 'use', 'HomeHub', '--data-dir', dir, '--json']);
+  assert.equal(use1.code, 0);
+  const open1 = await captureCli(['open', '--print', '--data-dir', dir]);
+  assert.equal(open1.stdout.trim(), 'https://agy.example.com');
+
+  const rmRes = await captureCli(['host', 'rm', 'WorkHub', '--data-dir', dir, '--json']);
+  assert.equal(rmRes.code, 0);
+  const ls2 = await captureCli(['host', 'ls', '--data-dir', dir, '--json']);
+  assert.equal(JSON.parse(ls2.stdout).hosts.length, 1);
+});
+
+test('deploy and install generate clean cross-OS plans for cloudflare, docker, node, win32, darwin, and linux', async () => {
+  for (const target of ['cloudflare', 'docker', 'node']) {
+    const res = await captureCli(['deploy', '--target', target, '--dry-run', '--json']);
+    assert.equal(res.code, 0, `deploy --target ${target} failed: ${res.stderr}`);
+    const body = JSON.parse(res.stdout);
+    assert.equal(body.ok, true);
+    assert.equal(body.target, target);
+  }
+
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    const res = await captureCli(['install', '--dry-run', '--force', '--json'], { platform });
+    assert.equal(res.code, 0, `install --dry-run on ${platform} failed: ${res.stderr}`);
+    const body = JSON.parse(res.stdout);
+    assert.equal(body.ok, true);
+    assert.equal(body.platform, platform);
+    assert.equal(body.command, platform === 'win32' ? 'powershell.exe' : 'bash');
+    assert.equal(existsSync(BIN_PATH), true);
+  }
+});
+
+test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and handles empty canonical + populated legacy fallback', (t) => {
+  const dir = makeTempDir('agy-cli-statedir-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const fakeHome = join(dir, 'home');
+  const fakeLocalAppData = join(fakeHome, 'AppData', 'Local');
+  const fakeCanonical = join(fakeLocalAppData, 'agy-family-control', 'state');
+  const fakeLegacy = join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
+  const fakeCliSurface = join(fakeHome, '.gemini', 'antigravity-cli', 'plugin_data', 'agy-family-control');
+  const fakeIdeSurface = join(fakeHome, '.gemini', 'antigravity-ide', 'plugin_data', 'agy-family-control');
+  const fakeAcpSurface = join(fakeHome, '.gemini', 'antigravity-acp', 'plugin_data', 'agy-family-control');
+  const customSandbox = join(dir, 'custom-sandbox');
+  const overrideDir = join(dir, 'override-dir');
+  const baseEnv = { USERPROFILE: fakeHome, HOME: fakeHome, LOCALAPPDATA: fakeLocalAppData };
+
+  // Surface-scoped Desktop/CLI/IDE/ACP plugin_data env vars redirect to canonical dir
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeIdeSurface }, platform: 'win32' }), fakeCanonical);
+  assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_PLUGIN_DATA: fakeAcpSurface }, platform: 'win32' }), fakeCanonical);
+
+  // Empty canonical dir must not mask populated legacy dir
+  mkdirSync(fakeCanonical, { recursive: true });
+  mkdirSync(fakeLegacy, { recursive: true });
+  writeFileSync(join(fakeLegacy, 'config.json'), '{}', 'utf8');
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeCliSurface }, platform: 'win32' }), fakeLegacy);
+
+  // Once canonical has config.json or quota-state.json, canonical wins
+  writeFileSync(join(fakeCanonical, 'quota-state.json'), '{}', 'utf8');
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: fakeLegacy }, platform: 'win32' }), fakeCanonical);
+
+  // Explicit overrides and custom non-surface PLUGIN_DATA are preserved
+  assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_DATA_DIR_OVERRIDE: overrideDir, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(overrideDir));
+  assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: overrideDir, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(overrideDir));
+  assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(customSandbox));
+});

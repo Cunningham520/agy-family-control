@@ -10,6 +10,7 @@ import {
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
 import { isFlowBucket } from "./bucket-labels.ts";
 import {
+  computeSessionWatermarkDigest,
   computeStateSealMac,
   decryptE2eeBlob,
   deriveChatRoomKey,
@@ -33,6 +34,7 @@ import {
 } from "./crypto-e2ee.ts";
 import {
   ACTIVE_IDENTITY_FILENAME,
+  clearRecoveredTamperState as clearRecoveredTamperStateFile,
   CORE_CLIENT_VERSION,
   deleteLocalSealKeySync,
   ensureLocalSealKeySync,
@@ -40,6 +42,7 @@ import {
   readLocalSealKeySync,
   readLocalTamperStateSync,
   recordLocalTamperEventSync,
+  sealUnsignedLegacyStateFilesSync,
   verifyPluginIntegrity,
   writeLocalSealKeySync,
   type PluginIntegrityResult,
@@ -108,6 +111,7 @@ import {
   type QuietHoursConfig,
   type QuotaStateSnapshot,
   type ReconciliationBucketStatus,
+  type SessionWatermarkItem,
   type SlotQueueItem,
   type SpikeAlertState,
   type UiLocale,
@@ -117,7 +121,6 @@ import {
 import {
   createAgentChatRoom,
   enrollDeviceWithFamilyHub,
-  getEnrollmentEnvelope,
   FamilyHibernatingWsClient,
   fetchAgentChatMessages,
   fetchAgentChatRooms,
@@ -141,7 +144,10 @@ import {
   type SyncTransportContext,
 } from "./sync-client.ts";
 import {
+  discoverAntigravityUsageRoots,
+  LOCAL_ONLY_ACCOUNT,
   LocalStateDatabase,
+  PERSONAL_BYPASS_ACCOUNT,
   scanBrainDirectoryIncremental,
   scanTranscriptIncremental,
   type SwarmTreeBillingSummary,
@@ -158,8 +164,175 @@ import {
 
 export const MAX_CHAT_PLAINTEXT_CHARS = 1_000;
 
-export interface FamilyControlRuntimeOptions {
+export interface ResolveRuntimeDirectoriesOptions {
+  readonly pluginDataDir?: string;
+  readonly localAppDataDir?: string;
+  readonly userHomeDir?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
+  /** Disable legacy copy-migration when caller only wants path calculation. */
+  readonly migrateLegacyIfEmpty?: boolean;
+}
+
+export interface ResolvedRuntimeDirectories {
   readonly pluginDataDir: string;
+  readonly legacyPluginDataDir: string;
+  readonly auditFilePath: string;
+  readonly migratedFiles: readonly string[];
+}
+
+const LEGACY_MIGRATION_STATE_FILES = [
+  "config.json",
+  "local-state.db",
+  "local-state.db-wal",
+  "local-state.db-shm",
+  "quota-state.json",
+  "account-profiles.json",
+  "local-seal.key",
+  "price-catalog.json",
+  ACTIVE_IDENTITY_FILENAME,
+] as const;
+
+/**
+ * Resolves the unified canonical user-level `${PLUGIN_DATA}` directory (`P1-L3`):
+ * - Explicit `pluginDataDir` option takes precedence;
+ * - Else `AGY_FC_DATA_DIR_OVERRIDE` or `AGY_FC_STATE_DIR` env var;
+ * - Else canonical OS state directory:
+ *   - Windows: `%LOCALAPPDATA%\agy-family-control\state`
+ *   - macOS: `~/Library/Application Support/agy-family-control/state`
+ *   - Linux: `${XDG_STATE_HOME:-~/.local/state}/agy-family-control`
+ */
+export function resolveCanonicalPluginDataDir(
+  opts?: ResolveRuntimeDirectoriesOptions,
+): string {
+  if (typeof opts?.pluginDataDir === "string" && opts.pluginDataDir.trim().length > 0) {
+    return path.resolve(opts.pluginDataDir.trim());
+  }
+  const env = opts?.env ?? process.env;
+  const override = env.AGY_FC_DATA_DIR_OVERRIDE?.trim() || env.AGY_FC_STATE_DIR?.trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  const platform = opts?.platform ?? process.platform;
+  const home = opts?.userHomeDir ?? os.homedir();
+  if (platform === "win32") {
+    const localAppData =
+      opts?.localAppDataDir ??
+      env.LOCALAPPDATA ??
+      path.join(home, "AppData", "Local");
+    return path.join(localAppData, "agy-family-control", "state");
+  }
+  if (platform === "darwin") {
+    return path.join(home, "Library", "Application Support", "agy-family-control", "state");
+  }
+  const xdgState =
+    env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0
+      ? env.XDG_STATE_HOME.trim()
+      : path.join(home, ".local", "state");
+  return path.join(xdgState, "agy-family-control");
+}
+
+function migrateLegacyPluginDataIfCanonicalEmpty(
+  canonicalDir: string,
+  legacyDir: string,
+): string[] {
+  const migrated: string[] = [];
+  if (path.resolve(canonicalDir).toLowerCase() === path.resolve(legacyDir).toLowerCase()) {
+    return migrated;
+  }
+  if (!fs.existsSync(legacyDir)) {
+    return migrated;
+  }
+  // Only run one-time copy-migration when canonical dir does not yet have config.json or local-state.db
+  if (
+    fs.existsSync(path.join(canonicalDir, "config.json")) ||
+    fs.existsSync(path.join(canonicalDir, "local-state.db"))
+  ) {
+    return migrated;
+  }
+
+  let legacyEntries: string[] = [];
+  try {
+    legacyEntries = fs.readdirSync(legacyDir);
+  } catch {
+    return migrated;
+  }
+  const candidates = new Set<string>();
+  for (const name of LEGACY_MIGRATION_STATE_FILES) {
+    if (legacyEntries.includes(name)) {
+      candidates.add(name);
+    }
+  }
+  for (const name of legacyEntries) {
+    if (/^chat-[0-9a-f]{64}\.dpapi$/i.test(name)) {
+      candidates.add(name);
+    }
+  }
+  if (candidates.size === 0) {
+    return migrated;
+  }
+
+  ensureDirSync(canonicalDir);
+  for (const fileName of candidates) {
+    const src = path.join(legacyDir, fileName);
+    const dst = path.join(canonicalDir, fileName);
+    if (fs.existsSync(dst)) {
+      continue;
+    }
+    try {
+      const stat = fs.statSync(src);
+      if (stat.isFile()) {
+        safeCopyFileSync(src, dst);
+        migrated.push(fileName);
+      }
+    } catch {
+      // Best-effort non-destructive migration
+    }
+  }
+  return migrated;
+}
+
+/**
+ * Resolves unified runtime directories and performs automatic one-time non-destructive copy-migration
+ * from legacy `~/.gemini/antigravity/plugin_data/agy-family-control` when the canonical state dir is empty.
+ */
+export function resolveRuntimeDirectories(
+  opts?: ResolveRuntimeDirectoriesOptions,
+): ResolvedRuntimeDirectories {
+  const env = opts?.env ?? process.env;
+  const home = opts?.userHomeDir ?? os.homedir();
+  const pluginDataDir = resolveCanonicalPluginDataDir(opts);
+  const legacyPluginDataDir = path.join(
+    home,
+    ".gemini",
+    "antigravity",
+    "plugin_data",
+    "agy-family-control",
+  );
+  const shouldMigrate =
+    opts?.migrateLegacyIfEmpty !== false && !opts?.pluginDataDir;
+  const migratedFiles = shouldMigrate
+    ? migrateLegacyPluginDataIfCanonicalEmpty(pluginDataDir, legacyPluginDataDir)
+    : [];
+
+  const effectiveEnv = opts?.localAppDataDir
+    ? { ...env, LOCALAPPDATA: opts.localAppDataDir }
+    : env;
+  const auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv, {
+    platform: opts?.platform,
+    userHomeDir: home,
+  });
+
+  return {
+    pluginDataDir,
+    legacyPluginDataDir,
+    auditFilePath,
+    migratedFiles,
+  };
+}
+
+export interface FamilyControlRuntimeOptions {
+  readonly pluginDataDir?: string;
   readonly pluginRootDir?: string;
   readonly localAppDataDir?: string;
   readonly userHomeDir?: string;
@@ -327,6 +500,8 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
     promptCreditsUnexpectedDrop: false,
     previousAvailablePromptCredits: null,
     zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+    zeroCreditBurnLocked: false,
+    lockedBuckets: [],
     economyAutopilotEnabled: false,
     economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
     economyTargetModel: config.economyTargetModel,
@@ -393,8 +568,19 @@ export class FamilyControlRuntime {
   private stateDbInstance: LocalStateDatabase | null = null;
   private readonly wsClient = new FamilyHibernatingWsClient();
   private cachedCrypto: CachedCryptoMaterial | null = null;
+  private readonly chatDeviceKeyCache = new Map<
+    string,
+    {
+      privateKey: webcrypto.CryptoKey;
+      publicJwk: string;
+      mtimeMs: number;
+      size: number;
+    }
+  >();
+  private readonly chatRoomKeyCache = new Map<string, webcrypto.CryptoKey>();
   private knownPolicyRevision = 0;
   private lastLocalPruneAtMs = 0;
+  private lastWalCheckpointAtMs = 0;
   private wsConnectedAccountBlindId: string | null = null;
   private identityFsWatcher: fs.FSWatcher | null = null;
   private identityDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -405,20 +591,21 @@ export class FamilyControlRuntime {
   private lastObservedIdentity: ActiveIdentitySnapshot | null = null;
   private lastIdentityActivityAtMs = 0;
 
-  constructor(options: FamilyControlRuntimeOptions) {
+  constructor(options: FamilyControlRuntimeOptions = {}) {
     this.opts = options;
-    this.pluginDataDir = path.resolve(options.pluginDataDir);
+    const dirs = resolveRuntimeDirectories({
+      pluginDataDir: options.pluginDataDir,
+      localAppDataDir: options.localAppDataDir,
+      userHomeDir: options.userHomeDir,
+      env: options.env,
+    });
+    this.pluginDataDir = dirs.pluginDataDir;
     ensureDirSync(this.pluginDataDir);
     this.configPath = path.join(this.pluginDataDir, "config.json");
     this.snapshotPath = path.join(this.pluginDataDir, "quota-state.json");
     this.activeIdentityPath = path.join(this.pluginDataDir, ACTIVE_IDENTITY_FILENAME);
     this.accountProfilesPath = path.join(this.pluginDataDir, "account-profiles.json");
-
-    const env = options.env ?? process.env;
-    const effectiveEnv = options.localAppDataDir
-      ? { ...env, LOCALAPPDATA: options.localAppDataDir }
-      : env;
-    this.auditFilePath = resolveDefaultOutboundAuditLogPath(effectiveEnv);
+    this.auditFilePath = dirs.auditFilePath;
     this.vault = options.vaultProvider ?? getDefaultVaultProvider();
   }
 
@@ -442,7 +629,7 @@ export class FamilyControlRuntime {
   public close(): void {
     this.stopIdentityWatcher();
     this.stopRealtimeWs();
-    this.cachedCrypto = null;
+    this.invalidateCryptoCache();
     if (this.stateDbInstance) {
       this.stateDbInstance.close();
       this.stateDbInstance = null;
@@ -656,8 +843,14 @@ export class FamilyControlRuntime {
     return payload;
   }
 
+  private clearChatCryptoCache(): void {
+    this.chatDeviceKeyCache.clear();
+    this.chatRoomKeyCache.clear();
+  }
+
   private invalidateCryptoCache(): void {
     this.cachedCrypto = null;
+    this.clearChatCryptoCache();
   }
 
   private getEffectivePriceCatalog(): {
@@ -710,8 +903,14 @@ export class FamilyControlRuntime {
           // v0.5.0 L2: Derive synchronous K_seal from DPAPI-protected K_master before zeroizing!
           const kSeal = deriveLocalSealKey(secrets.kMasterRaw, config.deviceId);
           const existingDiskSeal = readLocalSealKeySync(this.pluginDataDir);
-          if (
-            existingDiskSeal &&
+          if (!existingDiskSeal) {
+            // One-time v0.4 -> v0.7 migration grace: atomically seal pre-existing unsigned state files before writing key!
+            try {
+              sealUnsignedLegacyStateFilesSync(this.pluginDataDir, kSeal);
+            } catch {
+              // Non-fatal
+            }
+          } else if (
             !existingDiskSeal.equals(kSeal) &&
             fs.existsSync(this.snapshotPath)
           ) {
@@ -836,9 +1035,17 @@ export class FamilyControlRuntime {
             this.knownPolicyRevision,
             data.policyRevision,
           );
-          if (data.myBucketBudgets) {
+          if (data.myBucketBudgets || data.lockedBuckets) {
             void this.getSnapshot().then((s) =>
-              this.saveSnapshot({ ...s, myBucketBudgets: data.myBucketBudgets! }),
+              this.saveSnapshot({
+                ...s,
+                ...(data.myBucketBudgets
+                  ? { myBucketBudgets: data.myBucketBudgets }
+                  : {}),
+                ...(data.lockedBuckets
+                  ? { lockedBuckets: data.lockedBuckets }
+                  : {}),
+              }),
             );
           }
           callbacks?.onPolicyUpdated?.(data);
@@ -897,6 +1104,28 @@ export class FamilyControlRuntime {
           });
           callbacks?.onViolationAlert?.(alert);
         },
+        onAuthHalted: (info) => {
+          this.wsConnectedAccountBlindId = null;
+          void this.getSnapshot().then((s) =>
+            this.saveSnapshot({
+              ...s,
+              syncHealth: {
+                ...(s.syncHealth ?? {
+                  lastSuccessAtMs: null,
+                  lastAttemptAtMs: Date.now(),
+                  lastErrorCode: null,
+                  pendingQueueCount: 0,
+                  consecutiveFailures: 0,
+                  clockOffsetMs: 0,
+                  proxyActive: false,
+                }),
+                authRevoked: true,
+                lastErrorCode: info.reason?.slice(0, 128) || "ws_auth_revoked",
+              },
+            }),
+          );
+          callbacks?.onAuthHalted?.(info);
+        },
         onDisconnect: () => {
           callbacks?.onDisconnect?.();
         },
@@ -934,17 +1163,10 @@ export class FamilyControlRuntime {
     }
     try {
       const home = this.opts.userHomeDir ?? os.homedir();
-      const conversationsDbDir = path.join(
-        home,
-        ".gemini",
-        "antigravity",
-        "conversations",
-      );
-      const brainRoots = [
-        path.join(home, ".gemini", "antigravity", "brain"),
-        path.join(home, ".gemini", "antigravity-cli", "brain"),
-        path.join(home, ".gemini", "antigravity-ide", "brain"),
-      ];
+      const usageRoots = discoverAntigravityUsageRoots({
+        userHomeDir: home,
+        env: this.opts.env ?? process.env,
+      });
       const windowResetByBucketId = new Map<string, number>();
       const activeBucketIds = new Set<string>();
       for (const b of params.buckets) {
@@ -957,8 +1179,8 @@ export class FamilyControlRuntime {
       const effectiveCatalog = this.getEffectivePriceCatalog();
       await scanBrainDirectoryIncremental({
         stateDb: params.stateDb,
-        brainRootDirs: brainRoots,
-        conversationsDbDir,
+        brainRootDirs: usageRoots.map((r) => r.brainDir),
+        usageRoots,
         fallbackAccountOrBypass: params.priorAccountBlindId,
         familyId: params.config.familyId,
         privacyMode: params.config.privacyMode,
@@ -996,8 +1218,6 @@ export class FamilyControlRuntime {
     const storageDir = path.dirname(storagePath);
     const storageBaseLower = path.basename(storagePath).toLowerCase();
     const debounceMs = Math.max(10, opts?.debounceMs ?? 60);
-    const activePollMs = Math.max(200, opts?.activePollMs ?? 2_000);
-    const idlePollMs = Math.max(activePollMs, opts?.idlePollMs ?? 5_000);
 
     const scheduleDebouncedProbe = () => {
       if (!this.identityWatcherRunning) return;
@@ -1029,33 +1249,17 @@ export class FamilyControlRuntime {
           },
         );
         this.identityFsWatcher.on("error", () => {
-          // Non-fatal fs.watch error; fallback timer continues cleanly
+          // Non-fatal fs.watch error; identity probes still run on-demand via hooks & panel refresh
         });
       }
     } catch {
       this.identityFsWatcher = null;
     }
 
-    const scheduleNextPoll = () => {
-      if (!this.identityWatcherRunning) return;
-      const isActive = Date.now() - this.lastIdentityActivityAtMs < 60_000;
-      const delayMs = isActive ? activePollMs : idlePollMs;
-      this.identityPollTimer = setTimeout(async () => {
-        this.identityPollTimer = null;
-        if (!this.identityWatcherRunning) return;
-        await this.probeIdentityChangeNow("ls_poll", opts?.onIdentityChanged).catch(
-          () => {},
-        );
-        scheduleNextPoll();
-      }, delayMs);
-      this.identityPollTimer.unref?.();
-    };
-
-    // Perform an initial local-only identity check without blocking caller
+    // Pure event-driven (`fs.watch` + on-demand): NEVER run continuous 2s/5s background LS polling loops.
     void this.probeIdentityChangeNow("watcher_init", opts?.onIdentityChanged).catch(
       () => {},
     );
-    scheduleNextPoll();
   }
 
   public stopIdentityWatcher(): void {
@@ -1209,13 +1413,15 @@ export class FamilyControlRuntime {
       if (!isEnrolled) {
         nextMode = "local_only";
         if (identityChanged) {
+          this.clearChatCryptoCache();
           this.stopRealtimeWs();
-          stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+          stateDb.recordAccountTimelineTransition(LOCAL_ONLY_ACCOUNT, boundaryMs);
         }
       } else if (!signedIn || !localFingerprint) {
         nextMode = "signed_out";
+        this.clearChatCryptoCache();
         this.stopRealtimeWs();
-        stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+        stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, boundaryMs);
       } else if (normalizedBlind && knownFamilySet.has(normalizedBlind)) {
         // Strict family roster precedence (L3): NEVER let personalAccountBlindIds override a known family seat!
         nextMode =
@@ -1224,14 +1430,16 @@ export class FamilyControlRuntime {
             ? "restricted_family"
             : "authorized_family";
         if (identityChanged) {
+          this.clearChatCryptoCache();
           stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
         }
       } else {
-        // Non-family OR unconfirmed new account: IMMEDIATELY write pessimistic `'local_bypass'` boundary
+        // Non-family OR unconfirmed new account: IMMEDIATELY write pessimistic `'personal_bypass'` boundary
         // at `min(appStorageMtimeMs, nowMs)` and disconnect WS so ZERO non-family tokens ever spill!
         nextMode = "personal_bypass";
+        this.clearChatCryptoCache();
         this.stopRealtimeWs();
-        stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+        stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, boundaryMs);
         if (
           normalizedBlind &&
           !personalSet.has(normalizedBlind) &&
@@ -1418,6 +1626,8 @@ export class FamilyControlRuntime {
     conversationId?: string;
     leaseAction?: RuntimeLeaseActionInput | LeaseAction;
     inFlightReservedPpm?: number;
+    /** Explicit enrollment timestamp recorded in `account_timeline` so pre-enrollment history never leaks. */
+    enrollmentAtMs?: number;
   }): Promise<QuotaStateSnapshot> {
     let config = this.loadOrCreateConfig();
     const prevSnapshot = await this.getSnapshot();
@@ -1428,8 +1638,9 @@ export class FamilyControlRuntime {
     const effectiveCatalog = this.getEffectivePriceCatalog();
     const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
 
-    // v0.5.0 L2: Verify on-disk config.json & quota-state.json seals against DPAPI-derived kSeal
-    let stateTamperDetected = Boolean(prevSnapshot.stateTamperDetected);
+    // v0.7.0 L2: Compute `stateTamperDetected` dynamically (non-sticky once seals & files re-verify cleanly!)
+    let configSealBroken = false;
+    let snapshotSealBroken = false;
     if (isEnrolled) {
       if (
         config.sealMac &&
@@ -1441,7 +1652,7 @@ export class FamilyControlRuntime {
         )
       ) {
         recordLocalTamperEventSync(this.pluginDataDir, "config_seal_mismatch", nowMs);
-        stateTamperDetected = true;
+        configSealBroken = true;
       }
       if (
         prevSnapshot.sealMac &&
@@ -1453,7 +1664,7 @@ export class FamilyControlRuntime {
         )
       ) {
         recordLocalTamperEventSync(this.pluginDataDir, "quota_state_seal_mismatch", nowMs);
-        stateTamperDetected = true;
+        snapshotSealBroken = true;
       }
       // v0.5.0 L3: Disable member-side reportingPaused bypass in enrolled family mode
       if (config.reportingPaused) {
@@ -1462,12 +1673,17 @@ export class FamilyControlRuntime {
       }
     }
 
-    // Daily local SQLite retention pruning (`B-43`)
+    // Periodic WAL checkpoint (every 30m) + daily SQLite retention pruning (`B-43` / `P2-1`)
+    if (nowMs - this.lastWalCheckpointAtMs > 30 * 60_000) {
+      this.lastWalCheckpointAtMs = nowMs;
+      stateDb.checkpointWal("PASSIVE");
+    }
     if (nowMs - this.lastLocalPruneAtMs > 24 * 3_600_000) {
       this.lastLocalPruneAtMs = nowMs;
       try {
         stateDb.pruneOldLocalRollups(nowMs);
         stateDb.pruneSyncedOutboundQueue(nowMs);
+        stateDb.checkpointWal("PASSIVE");
       } catch {
         // Non-fatal maintenance
       }
@@ -1535,8 +1751,12 @@ export class FamilyControlRuntime {
           activeAccountBlindId = null;
           confirmedFingerprint = null;
           pendingSwitch = false;
+          this.clearChatCryptoCache();
           this.stopRealtimeWs();
-          stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+          stateDb.recordAccountTimelineTransition(
+            isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
+            boundaryMs,
+          );
         } else {
           activeAccountBlindId = userStatus.accountBlindId;
           confirmedFingerprint = userStatus.storageConfirmedFingerprint;
@@ -1557,7 +1777,7 @@ export class FamilyControlRuntime {
 
           if (!isEnrolled) {
             mode = "local_only";
-            stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+            stateDb.recordAccountTimelineTransition(LOCAL_ONLY_ACCOUNT, boundaryMs);
           } else if (isKnownFamily) {
             // v0.5.0 L3: `knownFamilyAccountBlindIds` STRICTLY takes precedence over `personalAccountBlindIds`!
             if (
@@ -1568,17 +1788,28 @@ export class FamilyControlRuntime {
               mode = "authorized_family";
             }
             if (!pendingSwitch) {
-              stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
+              stateDb.recordAccountTimelineTransition(
+                normalizedBlind,
+                opts?.enrollmentAtMs ?? nowMs,
+              );
             }
           } else if (userStatus.isPreRegisteredPersonalBypass) {
             mode = "personal_bypass";
+            this.clearChatCryptoCache();
             this.stopRealtimeWs();
-            stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+            stateDb.recordAccountTimelineTransition(
+              PERSONAL_BYPASS_ACCOUNT,
+              boundaryMs,
+            );
           } else {
             // Unconfirmed account: pessimistically isolate timeline first so ZERO non-family tokens spill!
             if (switchedFromPriorFamily) {
+              this.clearChatCryptoCache();
               this.stopRealtimeWs();
-              stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+              stateDb.recordAccountTimelineTransition(
+                PERSONAL_BYPASS_ACCOUNT,
+                boundaryMs,
+              );
             }
 
             // `B-08` & `B-18`: Recover from `personal_bypass` OR probe unknown accounts with ZERO telemetry first!
@@ -1593,9 +1824,13 @@ export class FamilyControlRuntime {
                   if (!probeRes.response.accountMatched) {
                     // Confirmed non-family personal account with 0 quota/events sent (`B-18`)!
                     mode = "personal_bypass";
+                    this.clearChatCryptoCache();
                     this.stopRealtimeWs();
                     stateDb.purgeAccountOutboundQueue(normalizedBlind);
-                    stateDb.recordAccountTimelineTransition("local_bypass", boundaryMs);
+                    stateDb.recordAccountTimelineTransition(
+                      PERSONAL_BYPASS_ACCOUNT,
+                      boundaryMs,
+                    );
                     const nextPersonal = Array.from(
                       new Set([...config.personalAccountBlindIds, normalizedBlind]),
                     ).slice(0, 32);
@@ -1649,7 +1884,7 @@ export class FamilyControlRuntime {
             ) {
               stateDb.recordAccountTimelineTransition(
                 activeAccountBlindId,
-                nowMs,
+                opts?.enrollmentAtMs ?? nowMs,
               );
             }
           }
@@ -1705,28 +1940,36 @@ export class FamilyControlRuntime {
     const fallbackAccountOrBypass =
       mode === "authorized_family" && activeAccountBlindId && !pendingSwitch
         ? activeAccountBlindId
-        : "local_bypass";
+        : mode === "local_only"
+          ? LOCAL_ONLY_ACCOUNT
+          : PERSONAL_BYPASS_ACCOUNT;
 
     const home = this.opts.userHomeDir ?? os.homedir();
-    const conversationsDbDir = path.join(
-      home,
-      ".gemini",
-      "antigravity",
-      "conversations",
-    );
+    const usageRoots = discoverAntigravityUsageRoots({
+      userHomeDir: home,
+      env: this.opts.env ?? process.env,
+    });
 
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
 
     if (opts?.transcriptPath && fs.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
+      // Pair single transcript path with its own root's `conversations/<sid>.db`
+      const resolvedTp = path.resolve(opts.transcriptPath);
+      const normTp = resolvedTp.replace(/\\/g, "/");
+      const brainMarker = normTp.toLowerCase().lastIndexOf("/brain/");
+      const siblingRootBase =
+        brainMarker > 0 ? resolvedTp.slice(0, brainMarker) : path.join(home, ".gemini", "antigravity");
+      const pairedConversationsDir = path.join(siblingRootBase, "conversations");
+
       const singleRes = await scanTranscriptIncremental({
         stateDb,
         transcriptPath: opts.transcriptPath,
         sessionId: sid,
         rootByConversationId: swarmTopo.rootByConversationId,
         sessionSqliteDbPath: sid
-          ? path.join(conversationsDbDir, `${sid}.db`)
+          ? path.join(pairedConversationsDir, `${sid}.db`)
           : null,
         fallbackAccountOrBypass,
         familyId: config.familyId,
@@ -1738,20 +1981,15 @@ export class FamilyControlRuntime {
         priceCatalog: effectiveCatalog.entries,
         nowMs,
       });
-      if (singleRes.activeContextTokens > 0) {
+      if (singleRes.activeContextTokens !== null && singleRes.activeContextTokens > 0) {
         activeLocalContextTokens = singleRes.activeContextTokens;
         activeLocalCacheHitRatio = singleRes.activeCacheHitRatio;
       }
     } else {
-      const brainRoots = [
-        path.join(home, ".gemini", "antigravity", "brain"),
-        path.join(home, ".gemini", "antigravity-cli", "brain"),
-        path.join(home, ".gemini", "antigravity-ide", "brain"),
-      ];
       const dirRes = await scanBrainDirectoryIncremental({
         stateDb,
-        brainRootDirs: brainRoots,
-        conversationsDbDir,
+        brainRootDirs: usageRoots.map((r) => r.brainDir),
+        usageRoots,
         rootByConversationId: swarmTopo.rootByConversationId,
         fallbackAccountOrBypass,
         familyId: config.familyId,
@@ -1856,6 +2094,7 @@ export class FamilyControlRuntime {
     const swarmTreeRollups = stateDb.querySwarmTreeRollups(8);
 
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
+    let lockedBuckets: string[] = [...(prevSnapshot.lockedBuckets ?? [])];
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
     let reconciliation: ReconciliationBucketStatus[] =
       prevSnapshot.reconciliation ?? [];
@@ -1885,10 +2124,25 @@ export class FamilyControlRuntime {
       localIntegrityModifiedFiles = integrityResult.modifiedFiles;
     }
     const hookHb = readHookHeartbeatSync(this.pluginDataDir);
-    const tamperState = readLocalTamperStateSync(this.pluginDataDir);
-    if (tamperState.stateTamperCount > 0) {
-      stateTamperDetected = true;
+    let tamperState = readLocalTamperStateSync(this.pluginDataDir);
+    // Auto-clear one-time v0.4 -> v0.7 legacy `quota_state_seal_stripped` false alarm once seals verify cleanly!
+    if (
+      tamperState.stateTamperCount > 0 &&
+      tamperState.lastDetailCode === "quota_state_seal_stripped" &&
+      !configSealBroken &&
+      !snapshotSealBroken &&
+      Boolean(prevSnapshot.sealMac) &&
+      localIntegrityStatus !== "mismatch" &&
+      localIntegrityStatus !== "state_tampered"
+    ) {
+      clearRecoveredTamperStateFile(this.pluginDataDir);
+      tamperState = readLocalTamperStateSync(this.pluginDataDir);
     }
+    const stateTamperDetected =
+      configSealBroken ||
+      snapshotSealBroken ||
+      tamperState.stateTamperCount > 0;
+
     if (integrityResult) {
       clientIntegrityPayload = {
         clientVersion: CORE_CLIENT_VERSION,
@@ -1906,9 +2160,10 @@ export class FamilyControlRuntime {
           : {}),
       };
     } else if (hookHb || tamperState.stateTamperCount > 0 || prevSnapshot.nextAttestNonce) {
+      // v0.7.0 (P0-8): Omit manifestHash and flag `integrityUnavailable: true` instead of bogus `"0".repeat(64)`!
       clientIntegrityPayload = {
         clientVersion: CORE_CLIENT_VERSION,
-        manifestHash: "0".repeat(64),
+        integrityUnavailable: true,
         hookSeq: hookHb?.hookSeq ?? 0,
         ...(hookHb?.lastTriggeredAtMs
           ? { hookLastAtMs: hookHb.lastTriggeredAtMs }
@@ -1988,6 +2243,33 @@ export class FamilyControlRuntime {
           buckets,
         );
 
+        let sessionWatermarks: SessionWatermarkItem[] | undefined;
+        if (
+          mode === "authorized_family" &&
+          !config.reportingPaused &&
+          cryptoMat.kBlind
+        ) {
+          try {
+            const sessionTotals = stateDb.queryAccountSessionTokenTotals(
+              activeAccountBlindId,
+              64,
+            );
+            if (sessionTotals.length > 0) {
+              sessionWatermarks = await Promise.all(
+                sessionTotals.map(async (item) => ({
+                  sessionDigest: await computeSessionWatermarkDigest(
+                    cryptoMat.kBlind!,
+                    item.sessionId,
+                  ),
+                  totalTokens: item.totalTokens,
+                })),
+              );
+            }
+          } catch {
+            sessionWatermarks = undefined;
+          }
+        }
+
         const pulseOut = await sendStatelessSyncPulse({
           ctx: cryptoMat.syncCtx,
           mode,
@@ -2007,6 +2289,7 @@ export class FamilyControlRuntime {
           ...(clientIntegrityPayload
             ? { clientIntegrity: clientIntegrityPayload }
             : {}),
+          ...(sessionWatermarks ? { sessionWatermarks } : {}),
           stateDb,
           dryRun: opts?.dryRunSync,
           nowMs,
@@ -2023,22 +2306,30 @@ export class FamilyControlRuntime {
             pendingQueueCount: stateDb.countPendingOutboundEvents(
               activeAccountBlindId,
             ),
+            deadLetterCount: stateDb.countDeadLetterOutboundEvents(
+              activeAccountBlindId,
+            ),
             consecutiveFailures: 0,
             clockOffsetMs: config.clockOffsetMs,
             proxyActive: Boolean(pulseOut.proxyUsed || config.proxyUrl),
+            upgradeRequired: false,
+            minClientVersion: null,
+            authRevoked: false,
           };
 
           if (!pulseOut.response.accountMatched) {
             // Unmatched -> transition immediately to Personal Non-Family Physical Disconnect Bypass & cache locally (`B-18`)!
             mode = "personal_bypass";
             myBucketBudgets = [];
+            lockedBuckets = [];
             peerActiveLeases = [];
             reconciliation = [];
             pendingGrants = [];
             slotQueue = [];
             unreadChatCount = 0;
+            this.clearChatCryptoCache();
             this.stopRealtimeWs();
-            stateDb.recordAccountTimelineTransition("local_bypass", nowMs);
+            stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, nowMs);
             const nextPersonal = Array.from(
               new Set([
                 ...config.personalAccountBlindIds,
@@ -2053,7 +2344,13 @@ export class FamilyControlRuntime {
               pulseOut.response.accessPolicy === "restricted"
                 ? "restricted_family"
                 : "authorized_family";
+            if (mode === "restricted_family") {
+              this.clearChatCryptoCache();
+            }
             myBucketBudgets = pulseOut.response.myBucketBudgets;
+            lockedBuckets = Array.isArray(pulseOut.response.lockedBuckets)
+              ? [...pulseOut.response.lockedBuckets]
+              : [];
             peerActiveLeases = pulseOut.response.peerActiveLeases;
             if (Array.isArray(pulseOut.response.reconciliation)) {
               reconciliation = pulseOut.response.reconciliation;
@@ -2159,13 +2456,20 @@ export class FamilyControlRuntime {
           }
         }
       } catch (err) {
-        // Offline / transient network error: fail-safe keep cached family policy & record local syncHealth (`B-33`)
+        // Offline / transient network error / HTTP 426 / permanent 401/403 revocation (`B-33` / `P1-C9`)
         const errCode =
           err instanceof SyncHttpError
             ? err.errorCode
             : err instanceof Error
               ? err.name || "network_error"
               : "network_error";
+        const isUpgradeRequired =
+          err instanceof SyncHttpError && err.statusCode === 426;
+        const isAuthRevoked =
+          err instanceof SyncHttpError && err.permanentAuthRevoked;
+        if (isAuthRevoked) {
+          this.stopRealtimeWs();
+        }
         syncHealth = {
           lastSuccessAtMs: syncHealth.lastSuccessAtMs,
           lastAttemptAtMs: nowMs,
@@ -2173,13 +2477,26 @@ export class FamilyControlRuntime {
           pendingQueueCount: stateDb.countPendingOutboundEvents(
             activeAccountBlindId,
           ),
+          deadLetterCount: stateDb.countDeadLetterOutboundEvents(
+            activeAccountBlindId,
+          ),
           consecutiveFailures: (syncHealth.consecutiveFailures ?? 0) + 1,
           clockOffsetMs: this.loadOrCreateConfig().clockOffsetMs,
           proxyActive: Boolean(config.proxyUrl),
+          upgradeRequired: isUpgradeRequired
+            ? true
+            : (syncHealth.upgradeRequired ?? false),
+          minClientVersion: isUpgradeRequired
+            ? err.minClientVersion
+            : (syncHealth.minClientVersion ?? null),
+          authRevoked: isAuthRevoked
+            ? true
+            : (syncHealth.authRevoked ?? false),
         };
       }
     } else if (mode === "personal_bypass" || mode === "local_only") {
       myBucketBudgets = [];
+      lockedBuckets = [];
       peerActiveLeases = [];
       reconciliation = [];
       pendingGrants = [];
@@ -2217,6 +2534,13 @@ export class FamilyControlRuntime {
       }
     }
 
+    const zeroCreditBurnLocked =
+      config.zeroCreditBurnEnabled &&
+      (promptCreditsUnexpectedDrop ||
+        buckets.some(
+          (b) => !isFlowBucket(b.bucketId) && b.remainingPpm <= 10_000,
+        ));
+
     const updatedSnapshot: QuotaStateSnapshot = {
       schemaVersion: 2,
       locale: config.locale,
@@ -2236,6 +2560,8 @@ export class FamilyControlRuntime {
       promptCreditsUnexpectedDrop,
       previousAvailablePromptCredits: currCreditsAvailable,
       zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+      zeroCreditBurnLocked,
+      lockedBuckets,
       economyAutopilotEnabled: false,
       economyAutoActivateBelowPpm: config.economyAutoActivateBelowPpm,
       economyTargetModel: config.economyTargetModel,
@@ -2444,18 +2770,8 @@ export class FamilyControlRuntime {
     const kp = await generateDeviceEd25519KeyPair();
 
     try {
-      const envelope = input.dryRun ? null : await getEnrollmentEnvelope({
-        hubApiBaseUrl: endpointUrl, familyId, auditFilePath: this.auditFilePath,
-        allowLocalhostHttp: this.opts.allowLocalhostHttp, fetchImpl: this.opts.fetchImpl, proxyUrl: config.proxyUrl,
-      });
-      if (envelope) {
-        const stable = await unwrapSecretWithOwnerKey<{ familyKey: string }>(
-          derived.kE2ee, envelope, "family_data_key", familyId,
-        );
-        derived.zeroizeMasterKey();
-        derived = await deriveFamilyKeys(stable.familyKey, familyId);
-      }
-
+      // v0.7.0 (P0-2): Auth-gated wrappedDataKeyBlob is returned directly by POST /api/v1/agent/enroll
+      // instead of unauthenticated GET /api/v1/agent/enrollment-key!
       const enrollRes = await enrollDeviceWithFamilyHub({
         hubApiBaseUrl: endpointUrl,
         familyId,
@@ -2475,18 +2791,29 @@ export class FamilyControlRuntime {
         return { deviceId: config.deviceId, enrolled: false };
       }
 
-      // Seal K_master & Ed25519 private key inside Win32 CredMan / CurrentUser DPAPI (Passkey NEVER saved in plaintext!)
+      if (enrollRes.wrappedDataKeyBlob) {
+        const stable = await unwrapSecretWithOwnerKey<{ familyKey: string }>(
+          derived.kE2ee,
+          enrollRes.wrappedDataKeyBlob,
+          "family_data_key",
+          familyId,
+        );
+        derived.zeroizeMasterKey();
+        derived = await deriveFamilyKeys(stable.familyKey, familyId);
+      }
+
+      const enrolledAtMs = Date.now();
+      // Seal K_master & Ed25519 private key inside OS Vault (Passkey NEVER saved in plaintext!)
       this.vault.saveFamilyVault(familyId, {
         kMasterRaw: derived.kMasterRaw,
         ed25519PrivateKeyPkcs8: kp.privateKeyPkcs8Bytes,
-        createdAtMs: Date.now(),
+        createdAtMs: enrolledAtMs,
       });
-      // Immediately persist DPAPI-derived local K_seal so config.json & quota-state.json are signed from enrollment onward
+      // Immediately seal any legacy unsigned files & persist DPAPI-derived local K_seal from enrollment onward
       try {
-        writeLocalSealKeySync(
-          this.pluginDataDir,
-          deriveLocalSealKey(derived.kMasterRaw, config.deviceId),
-        );
+        const nextSealKey = deriveLocalSealKey(derived.kMasterRaw, config.deviceId);
+        sealUnsignedLegacyStateFilesSync(this.pluginDataDir, nextSealKey);
+        writeLocalSealKeySync(this.pluginDataDir, nextSealKey);
       } catch {
         // Non-fatal
       }
@@ -2500,7 +2827,7 @@ export class FamilyControlRuntime {
         lastConfigSalvageWarning: null,
       });
 
-      await this.refreshNow();
+      await this.refreshNow({ enrollmentAtMs: enrolledAtMs });
       return { deviceId: config.deviceId, enrolled: true };
     } finally {
       derived.zeroizeMasterKey();
@@ -2757,6 +3084,63 @@ export class FamilyControlRuntime {
     return res;
   }
 
+  /**
+   * Verifies current `config.json`, `quota-state.json`, and plugin build integrity; if all re-verify cleanly,
+   * clears local `tamper-state.json` and resets `stateTamperDetected` to `false` (non-sticky recovery, `P0-8`).
+   */
+  public async clearRecoveredTamperState(): Promise<{
+    cleared: boolean;
+    stateTamperDetected: boolean;
+  }> {
+    const config = this.loadOrCreateConfig();
+    const snap = await this.getSnapshot();
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    const rootDir = this.resolvePluginRootDir();
+    const buildCheck = rootDir
+      ? await verifyPluginIntegrity(rootDir).catch(() => null)
+      : null;
+
+    const configOk =
+      !config.sealMac ||
+      verifyStateSealMac(
+        cryptoMat.kSeal,
+        "config",
+        extractConfigSecurityFields(config),
+        config.sealMac,
+      );
+    const snapOk =
+      !snap.sealMac ||
+      verifyStateSealMac(
+        cryptoMat.kSeal,
+        "quota-state",
+        extractQuotaStateSecurityFields(snap),
+        snap.sealMac,
+      );
+    const buildOk =
+      !buildCheck ||
+      (buildCheck.status !== "mismatch" && buildCheck.status !== "state_tampered");
+
+    if (!configOk || !snapOk || !buildOk) {
+      return { cleared: false, stateTamperDetected: true };
+    }
+
+    const hadTamper =
+      readLocalTamperStateSync(this.pluginDataDir).stateTamperCount > 0 ||
+      Boolean(snap.stateTamperDetected);
+    clearRecoveredTamperStateFile(this.pluginDataDir);
+    this.saveSnapshot({
+      ...snap,
+      ...(buildCheck
+        ? {
+            localIntegrityStatus: buildCheck.status,
+            localIntegrityModifiedFiles: buildCheck.modifiedFiles,
+          }
+        : {}),
+      stateTamperDetected: false,
+    });
+    return { cleared: hadTamper, stateTamperDetected: false };
+  }
+
   public async listGrantsDecrypted(): Promise<
     Array<
       PendingGrantSummary & {
@@ -2916,9 +3300,21 @@ export class FamilyControlRuntime {
 
   private async chatDeviceKey(familyId: string, accountId: string, create: boolean) {
     if (!/^[0-9a-f]{64}$/.test(accountId)) throw new Error("Invalid chat account");
+    const cacheKey = `${familyId}:${accountId}`;
     const entropy = Buffer.from("agy-chat-device:" + familyId + ":" + accountId);
     const keyFile = path.join(this.pluginDataDir, "chat-" + accountId + ".dpapi");
-    if (!fs.existsSync(keyFile)) {
+
+    if (fs.existsSync(keyFile)) {
+      try {
+        const stat = fs.statSync(keyFile);
+        const cached = this.chatDeviceKeyCache.get(cacheKey);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          return { privateKey: cached.privateKey, publicJwk: cached.publicJwk };
+        }
+      } catch {
+        // Fall through to full read
+      }
+    } else {
       if (!create) return null;
       const pair = await generateMemberEcdhKeyPair();
       const staging = keyFile + "." + randomUUID();
@@ -2933,11 +3329,20 @@ export class FamilyControlRuntime {
         fs.rmSync(staging, { force: true });
       }
     }
+
+    const stat = fs.statSync(keyFile);
     const raw = this.vault.unprotectBytes(fs.readFileSync(keyFile), entropy);
     try {
       const data = JSON.parse(Buffer.from(raw).toString("utf8"));
       const privateKey = await webcrypto.subtle.importKey("pkcs8", Buffer.from(data.pkcs8, "base64"), { name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-      return { privateKey, publicJwk: JSON.stringify(data.jwk) };
+      const publicJwk = JSON.stringify(data.jwk);
+      this.chatDeviceKeyCache.set(cacheKey, {
+        privateKey,
+        publicJwk,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      });
+      return { privateKey, publicJwk };
     } finally { raw.fill(0); }
   }
 
@@ -2957,11 +3362,32 @@ export class FamilyControlRuntime {
   private async chatMessageKey(room: RemoteChatRoomSummary, accountId: string, familyId: string,
     base: webcrypto.CryptoKey, version: number, legacy: boolean) {
     const wrap = room.roomKeyWraps?.find(w => w.keyVersion === version && w.accountBlindId === accountId);
+    const roomCacheKey = `${familyId}:${accountId}:${room.roomId}:v${version}:${legacy ? "legacy" : "std"}:${wrap ? wrap.wrappedKeyBlob.slice(0, 24) : "base"}`;
+    const cachedRoomKey = this.chatRoomKeyCache.get(roomCacheKey);
+    if (cachedRoomKey) {
+      return cachedRoomKey;
+    }
+
     if (wrap) {
       const key = await this.chatDeviceKey(familyId, accountId, false);
-      if (key) return unwrapRoomKeyForMember({ memberPrivateKey: key.privateKey, wrappedKeyBlob: wrap.wrappedKeyBlob, familyId, roomId: room.roomId, keyVersion: version, recipientAccountBlindId: accountId });
+      if (key) {
+        const unwrapped = await unwrapRoomKeyForMember({
+          memberPrivateKey: key.privateKey,
+          wrappedKeyBlob: wrap.wrappedKeyBlob,
+          familyId,
+          roomId: room.roomId,
+          keyVersion: version,
+          recipientAccountBlindId: accountId,
+        });
+        this.chatRoomKeyCache.set(roomCacheKey, unwrapped);
+        return unwrapped;
+      }
     }
-    if (room.isDefaultFamilyRoom || legacy) return deriveChatRoomKey(base, room.roomId, version);
+    if (room.isDefaultFamilyRoom || legacy) {
+      const derivedKey = await deriveChatRoomKey(base, room.roomId, version);
+      this.chatRoomKeyCache.set(roomCacheKey, derivedKey);
+      return derivedKey;
+    }
     throw new Error("请在已登记聊天密钥的设备上打开私聊，或在网页更新房间密钥。");
   }
 
@@ -3315,7 +3741,7 @@ export class FamilyControlRuntime {
  * Accepts explicit `leaseAction` (defaults to `{ op: "none" }`, NO LONGER hardcoded `release` — `B-09`)!
  */
 export async function runDetachedSync(opts: {
-  pluginDataDir: string;
+  pluginDataDir?: string;
   pluginRootDir?: string;
   localAppDataDir?: string;
   transcriptPath?: string;

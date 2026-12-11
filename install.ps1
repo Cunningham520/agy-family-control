@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.5.0).
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.7.0).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
@@ -11,8 +11,9 @@
   - Core plugin (MCP App, Monitor Sidecar, Lifecycle Hooks, local LS Connect RPC)
     is 100% native and zero-CDP with zero Google OAuth/cookie contact.
   - Optional Composer HUD enhancement (sidecars/monitor/composer-hud-bridge.mjs)
-    passively attaches to an already-open local loopback DevToolsActivePort solely
-    for inline UI overlay when available; all core features work natively without it.
+    passively attaches ONLY to verified Antigravity workbench targets on an already-open
+    local loopback DevToolsActivePort solely for inline UI overlay when available;
+    all core features work natively without it.
 #>
 [CmdletBinding()]
 param(
@@ -23,7 +24,10 @@ param(
     [string]$SourceDir = '',
 
     [Parameter()]
-    [string]$DataDir = (Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\antigravity\plugin_data\agy-family-control'),
+    [string]$DataDir = (Join-Path -Path $(if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }) -ChildPath 'agy-family-control\state'),
+
+    [Parameter()]
+    [string]$JoinPackage = '',
 
     [Parameter()]
     [switch]$DryRun,
@@ -466,6 +470,40 @@ $resolvedData = [System.IO.Path]::GetFullPath($DataDir)
 $defaultLiveTarget = [System.IO.Path]::GetFullPath((Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'))
 Assert-SafeTargetPath -CandidatePath $resolvedTarget -RepoSourcePath $resolvedSource
 
+function Parse-JoinPackagePreview {
+    param([string]$RawJoinUri)
+    $trimmed = if ($null -eq $RawJoinUri) { '' } else { $RawJoinUri.Trim() }
+    if ([string]::IsNullOrWhiteSpace($trimmed)) {
+        return $null
+    }
+    if (-not $trimmed.StartsWith('agy-join://v1/', [System.StringComparison]::Ordinal)) {
+        throw "Invalid -JoinPackage URI: must start with 'agy-join://v1/'. / 无效的加入串，必须以 agy-join://v1/ 开头。"
+    }
+    $b64Url = $trimmed.Substring('agy-join://v1/'.Length)
+    if ([string]::IsNullOrWhiteSpace($b64Url) -or $b64Url -notmatch '^[A-Za-z0-9_-]+$' -or $b64Url.Length -gt 2048) {
+        throw "Malformed -JoinPackage payload encoding."
+    }
+    $b64 = $b64Url.Replace('-', '+').Replace('_', '/')
+    switch ($b64.Length % 4) {
+        2 { $b64 += '==' }
+        3 { $b64 += '=' }
+    }
+    $jsonText = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64))
+    $parsed = $jsonText | ConvertFrom-Json
+    if ($null -eq $parsed -or [int]$parsed.v -ne 1 -or [string]::IsNullOrWhiteSpace([string]$parsed.endpointUrl) -or [string]::IsNullOrWhiteSpace([string]$parsed.familyId) -or [string]::IsNullOrWhiteSpace([string]$parsed.enrollmentCode)) {
+        throw "Invalid -JoinPackage JSON payload (missing v=1, endpointUrl, familyId, or enrollmentCode)."
+    }
+    return [pscustomobject]@{
+        JoinUri        = $trimmed
+        EndpointUrl    = [string]$parsed.endpointUrl
+        FamilyId       = [string]$parsed.familyId
+        EnrollmentCode = [string]$parsed.enrollmentCode
+        DashboardUrl   = if ($parsed.PSObject.Properties['dashboardUrl']) { [string]$parsed.dashboardUrl } else { '' }
+    }
+}
+
+$parsedJoinPackage = Parse-JoinPackagePreview -RawJoinUri $JoinPackage
+
 # 3. Verify all required static plugin files exist in SourceDir
 $requiredStaticFiles = @(
     'plugin.json',
@@ -478,6 +516,7 @@ $requiredStaticFiles = @(
     'sidecars\monitor\main.mjs',
     'sidecars\monitor\composer-hud-bridge.mjs',
     'sidecars\monitor\composer-hud-client.js',
+    'sidecars\monitor\win32-toast.mjs',
     'sidecars\monitor\win32-vote-popup.mjs',
     'skills\family-control\SKILL.md',
     'LICENSE',
@@ -578,7 +617,7 @@ if ($targetExists) {
 if ($targetHasEntries -and $Force) {
     $marker = Join-Path $resolvedTarget 'plugin.json'
     if (-not (Test-Path -LiteralPath $marker -PathType Leaf) -or
-        (Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json).name -cne 'agy-family-control') {
+        (Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json).name -cne 'agy-family-control') {
         throw 'Choose an empty directory or an existing agy-family-control installation.'
     }
 }
@@ -640,8 +679,62 @@ if ($DryRun) {
     if (-not $SkipHotReload) {
         Write-Host "[DryRun] Would attempt best-effort RefreshMcpServers RPC when installing to default live plugin directory."
     }
+    if ($null -ne $parsedJoinPackage) {
+        Write-Host "[DryRun] JoinPackage validated: Hub=$($parsedJoinPackage.EndpointUrl), FamilyId=$($parsedJoinPackage.FamilyId) (passkey stays out-of-band)."
+    }
     Write-Host '[DryRun] Core plugin is 100% native user-space (zero .lnk edits, zero Windows Services, zero WFP drivers; optional Composer HUD uses passive loopback DevToolsActivePort only when available).'
     exit 0
+}
+
+function Write-NextEnrollmentInstructions {
+    param(
+        [string]$InstalledTarget,
+        [string]$NodeVer,
+        $JoinInfo = $null,
+        [bool]$IsUpgrade = $false
+    )
+    Write-Host ""
+    if ($IsUpgrade) {
+        Write-Host "[Install] Validated upgrade to agy-family-control v0.7.0 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已安全升级至 agy-family-control v0.7.0（Node.js v$NodeVer）。" -ForegroundColor Green
+    } else {
+        Write-Host "[Install] Successfully installed agy-family-control v0.7.0 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已成功安装 agy-family-control v0.7.0（Node.js v$NodeVer）。" -ForegroundColor Green
+    }
+    Write-Host "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
+    Write-Host "             打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
+    if ($null -ne $JoinInfo) {
+        Write-Host "[Next]    2. Staged join package for Hub '$($JoinInfo.EndpointUrl)' (Family $($JoinInfo.FamilyId))." -ForegroundColor Cyan
+        Write-Host "             Complete enrollment with your out-of-band Family Passkey in MCP App 'Family Quota Control' -> 'Sync & Safety' tab," -ForegroundColor Cyan
+        Write-Host "             or run: agy-family-control join `"$($JoinInfo.JoinUri)`"" -ForegroundColor Cyan
+        Write-Host "             已暂存加入串（中枢：$($JoinInfo.EndpointUrl)），请打开「家庭配额控制」->「绑定与安全」标签页输入家庭口令完成绑定，或在终端运行上述命令。" -ForegroundColor Cyan
+    } else {
+        Write-Host "[Next]    2. Offline local-only mode works immediately! To connect a Family Hub, open MCP App"
+        Write-Host "             'Family Quota Control' -> 'Sync & Safety' tab (or run 'agy-family-control join <agy-join://v1/...>')."
+        Write-Host "             离线单机模式立即可用！如需接入家庭云端中枢，打开「家庭配额控制」->「绑定与安全」标签页粘贴加入串与口令（或使用 CLI）。"
+    }
+}
+
+function Save-StagedJoinHint {
+    param(
+        [string]$StateDir,
+        $JoinInfo
+    )
+    if ($null -eq $JoinInfo) { return }
+    New-DirectorySafe -Path $StateDir
+    $hintPath = Join-Path -Path $StateDir -ChildPath 'pending-join.json'
+    $hintObj = @{
+        version     = 1
+        joinUri     = $JoinInfo.JoinUri
+        endpointUrl = $JoinInfo.EndpointUrl
+        familyId    = $JoinInfo.FamilyId
+        stagedAtIso = [DateTimeOffset]::UtcNow.ToString('o')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($JoinInfo.DashboardUrl)) {
+        $hintObj['dashboardUrl'] = $JoinInfo.DashboardUrl
+    }
+    $hintJson = ($hintObj | ConvertTo-Json -Depth 4) + "`n"
+    [System.IO.File]::WriteAllText($hintPath, $hintJson, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 # Validate the candidate in a sibling directory before replacing a working installation.
@@ -674,10 +767,13 @@ if ($targetHasEntries -and $Force) {
             Remove-Item -LiteralPath $previousDir -Force -Recurse
         } else {
             # The host can retain the installation as its working directory even when disabled.
-            # Stage and journal file replacements on the same volume. Leave unrelated files alone.
+            # Stage and journal BOTH file replacements AND stale-file pruning on the same volume
+            # so removed files (e.g., orphaned README.en.md or old dist/ artifacts) are cleaned
+            # while preserving full rollback safety on any IO error.
             $targetPrefix = $resolvedTarget.TrimEnd('\') + '\'
             $stagePrefix = $stageDir.TrimEnd('\') + '\'
             $journal = [Collections.Generic.List[object]]::new()
+            $stagedRelSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($item in Get-ChildItem -LiteralPath $resolvedTarget -Force -Recurse) {
                 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                     throw 'Cannot upgrade an installation containing a reparse point.'
@@ -687,6 +783,7 @@ if ($targetHasEntries -and $Force) {
             try {
                 foreach ($file in Get-ChildItem -LiteralPath $stageDir -File -Recurse) {
                     $relative = $file.FullName.Substring($stagePrefix.Length)
+                    [void]$stagedRelSet.Add($relative)
                     $destination = [IO.Path]::GetFullPath((Join-Path $resolvedTarget $relative))
                     if (-not $destination.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
                         throw 'Unexpected file outside the installation.'
@@ -700,25 +797,53 @@ if ($targetHasEntries -and $Force) {
                     } else {
                         [IO.File]::Move($file.FullName, $destination)
                     }
-                    $journal.Add(@{ Destination = $destination; Backup = $saved; Existed = $existed })
+                    $journal.Add(@{ Destination = $destination; Backup = $saved; Existed = $existed; Action = 'replace' })
+                }
+
+                # Journaled stale-file pruning: remove files present in $resolvedTarget that are absent from $stageDir
+                foreach ($existingFile in @(Get-ChildItem -LiteralPath $resolvedTarget -File -Recurse -Force)) {
+                    $existingRel = $existingFile.FullName.Substring($targetPrefix.Length)
+                    if (-not $stagedRelSet.Contains($existingRel)) {
+                        $savedStale = Join-Path $previousDir (Join-Path '_pruned' $existingRel)
+                        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($savedStale)) | Out-Null
+                        [IO.File]::Move($existingFile.FullName, $savedStale)
+                        $journal.Add(@{ Destination = $existingFile.FullName; Backup = $savedStale; Existed = $true; Action = 'pruned' })
+                    }
                 }
             } catch {
                 for ($i = $journal.Count - 1; $i -ge 0; $i--) {
                     $entry = $journal[$i]
-                    if ($entry.Existed) { [IO.File]::Copy($entry.Backup, $entry.Destination, $true) }
-                    else { [IO.File]::Delete($entry.Destination) }
+                    if ($entry.Action -eq 'pruned') {
+                        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($entry.Destination)) | Out-Null
+                        [IO.File]::Move($entry.Backup, $entry.Destination)
+                    } elseif ($entry.Existed) {
+                        [IO.File]::Copy($entry.Backup, $entry.Destination, $true)
+                    } else {
+                        if ([IO.File]::Exists($entry.Destination)) { [IO.File]::Delete($entry.Destination) }
+                    }
                 }
                 throw
+            }
+            # Clean up any empty stale subdirectories best-effort after commit
+            foreach ($dirItem in @(Get-ChildItem -LiteralPath $resolvedTarget -Directory -Recurse -Force | Sort-Object { $_.FullName.Length } -Descending)) {
+                try {
+                    if (@(Get-ChildItem -LiteralPath $dirItem.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                        [IO.Directory]::Delete($dirItem.FullName, $false)
+                    }
+                } catch {
+                    # Best-effort empty directory cleanup
+                }
             }
             Remove-Item -LiteralPath $previousDir -Force -Recurse
         }
     } finally {
         if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
     }
+    Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
     if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
         [void](Invoke-BestEffortMcpHotReload -ServerName 'agy-family-control_fc')
     }
-    Write-Host '[Install] Validated upgrade installed.'
+    Write-NextEnrollmentInstructions -InstalledTarget $resolvedTarget -NodeVer $rawNodeVer -JoinInfo $parsedJoinPackage -IsUpgrade $true
     return
 }
 
@@ -758,14 +883,12 @@ if ($null -ne $agyExe) {
     }
 }
 
+Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
+
 # 9. Best-effort MCP Server hot-reload (only for live user plugin directory unless skipped)
 if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
     [void](Invoke-BestEffortMcpHotReload -ServerName 'agy-family-control_fc')
 }
 
-Write-Host ""
-Write-Host "[Install] Successfully installed agy-family-control v0.5.1 to '$resolvedTarget' (Node.js v$rawNodeVer)." -ForegroundColor Green
-Write-Host "          已成功安装 agy-family-control v0.5.1（Node.js v$rawNodeVer）。" -ForegroundColor Green
-Write-Host "[Next]    Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
-Write-Host "          下一步：打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
+Write-NextEnrollmentInstructions -InstalledTarget $resolvedTarget -NodeVer $rawNodeVer -JoinInfo $parsedJoinPackage -IsUpgrade $false
 exit 0

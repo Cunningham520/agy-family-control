@@ -1,5 +1,5 @@
 /**
- * Hardened Native Windows WinForms Vote Popup Fallback (Zero Temp Files, Non-Focus-Stealing, Safe Default Focus).
+ * Hardened Native Windows WinForms Vote Popup Fallback (`v0.7.0`, Non-Focus-Stealing, Safe Default Focus).
  *
  * Triggered ONLY when:
  *   1. `votePopupEnabled === true`
@@ -7,17 +7,19 @@
  *   3. An authorized family member has an unvoted, non-self pending temporary quota override grant
  *   4. No passive-CDP Composer HUD window is attached to show the in-app modal.
  *
- * Hardening (`v0.4.0` / `U01` / `U08`):
+ * Hardening (`v0.7.0` / `U01` / `U08` / `P1-U6` / `P2-2`):
+ *   - Resolves absolute `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` (never bare PATH lookup).
  *   - Uses `ShowWithoutActivation` + `SW_SHOWNOACTIVATE` so it NEVER steals keyboard focus while coding.
  *   - Default focus & `CancelButton` are pinned to `稍后 10 分钟` (`snooze_10m`), NEVER `同意开放` (`AcceptButton = $null`).
- *   - Per-DPI `AutoScaleMode = Dpi` + `Microsoft YaHei UI` font + safe UTF-8 Base64 text decoding (preserves quotes/$).
- *   - Rich voting context: requester nickname, target pool + current remaining %, extra %, live countdown, approve/reject/required counts.
- *   - Live 1s timer for countdown, max-duration auto-close (`timeout`), and external-decision auto-close (`external_closed`)
- *     watching an optional JSON signal/grants file so `win32PopupInFlight` NEVER blocks subsequent votes!
+ *   - Per-DPI `AutoScaleMode = Dpi` + post-DPI bottom-right positioning inside `$f.Add_Shown` using scaled `$f.Width` / `$f.Height` (fixes 150%–200% HiDPI clipping).
+ *   - Respects Windows Light/Dark theme (`HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` `AppsUseLightTheme`) and Windows High Contrast mode safely.
+ *   - On macOS / Linux (non-Win32), emits a native `osascript` / `notify-send` notification guiding the member to vote in the MCP App ("Family Quota Control") or Web Console, then returns `'dismiss_session'`.
+ *   - Live 1s timer for countdown, max-duration auto-close (`timeout`), and external-decision auto-close (`external_closed`).
  *   - Distinct return values: `'approve' | 'reject' | 'snooze_10m' | 'dismiss_session' | 'timeout' | 'external_closed'`.
  */
 
 import { spawn } from 'node:child_process';
+import { resolveWin32PowerShellExecutable, showWin32Toast } from './win32-toast.mjs';
 
 export const WIN32_VOTE_RESULTS = Object.freeze([
   'approve',
@@ -182,15 +184,81 @@ export function buildWin32VotePopupScript({
     '$f.AutoScaleDimensions = New-Object System.Drawing.SizeF(96, 96)',
     '$f.ClientSize = New-Object System.Drawing.Size(496, 306)',
     '$f.StartPosition = "Manual"',
-    '$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea',
-    '$f.Location = New-Object System.Drawing.Point([Math]::Max(16, $wa.Right - 520), [Math]::Max(16, $wa.Bottom - 360))',
     '$f.TopMost = $true',
     '$f.FormBorderStyle = "FixedDialog"',
     '$f.MaximizeBox = $false',
     '$f.MinimizeBox = $false',
     '$f.ShowInTaskbar = $true',
-    '$f.BackColor = [System.Drawing.Color]::FromArgb(19, 22, 28)',
-    '$f.ForeColor = [System.Drawing.Color]::FromArgb(238, 241, 246)',
+    // Respect Windows Light/Dark app theme (`AppsUseLightTheme`) and High Contrast safely
+    '$isLightTheme = $false',
+    '$isHighContrast = $false',
+    'try { $isHighContrast = [System.Windows.Forms.SystemInformation]::HighContrast } catch {}',
+    'if (-not $isHighContrast) {',
+    '  try {',
+    '    $pers = Get-ItemProperty -Path "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize" -Name "AppsUseLightTheme" -ErrorAction Stop',
+    '    if ($null -ne $pers -and [int]$pers.AppsUseLightTheme -eq 1) { $isLightTheme = $true }',
+    '  } catch {}',
+    '}',
+    'if ($isHighContrast) {',
+    '  $clrBg = [System.Drawing.SystemColors]::Window',
+    '  $clrFg = [System.Drawing.SystemColors]::WindowText',
+    '  $clrHeader = [System.Drawing.SystemColors]::Highlight',
+    '  $clrMeta = [System.Drawing.SystemColors]::WindowText',
+    '  $clrCountdown = [System.Drawing.SystemColors]::Highlight',
+    '  $clrWellBg = [System.Drawing.SystemColors]::Control',
+    '  $clrWellFg = [System.Drawing.SystemColors]::ControlText',
+    '  $clrSafe = [System.Drawing.SystemColors]::GrayText',
+    '  $clrSnoozeBg = [System.Drawing.SystemColors]::Control',
+    '  $clrSnoozeFg = [System.Drawing.SystemColors]::ControlText',
+    '  $clrSnoozeBorder = [System.Drawing.SystemColors]::WindowFrame',
+    '  $clrMuteBg = [System.Drawing.SystemColors]::Control',
+    '  $clrMuteFg = [System.Drawing.SystemColors]::ControlText',
+    '  $clrMuteBorder = [System.Drawing.SystemColors]::WindowFrame',
+    '  $clrRejectBg = [System.Drawing.SystemColors]::Control',
+    '  $clrRejectFg = [System.Drawing.SystemColors]::ControlText',
+    '  $clrApproveBg = [System.Drawing.SystemColors]::Highlight',
+    '  $clrApproveFg = [System.Drawing.SystemColors]::HighlightText',
+    '} elseif ($isLightTheme) {',
+    '  $clrBg = [System.Drawing.Color]::FromArgb(255, 255, 255)',
+    '  $clrFg = [System.Drawing.Color]::FromArgb(17, 21, 28)',
+    '  $clrHeader = [System.Drawing.Color]::FromArgb(15, 118, 110)',
+    '  $clrMeta = [System.Drawing.Color]::FromArgb(58, 67, 82)',
+    '  $clrCountdown = [System.Drawing.Color]::FromArgb(180, 83, 9)',
+    '  $clrWellBg = [System.Drawing.Color]::FromArgb(245, 247, 250)',
+    '  $clrWellFg = [System.Drawing.Color]::FromArgb(17, 21, 28)',
+    '  $clrSafe = [System.Drawing.Color]::FromArgb(71, 81, 97)',
+    '  $clrSnoozeBg = [System.Drawing.Color]::FromArgb(51, 65, 85)',
+    '  $clrSnoozeFg = [System.Drawing.Color]::White',
+    '  $clrSnoozeBorder = [System.Drawing.Color]::FromArgb(71, 85, 105)',
+    '  $clrMuteBg = [System.Drawing.Color]::FromArgb(233, 237, 243)',
+    '  $clrMuteFg = [System.Drawing.Color]::FromArgb(17, 21, 28)',
+    '  $clrMuteBorder = [System.Drawing.Color]::FromArgb(148, 163, 184)',
+    '  $clrRejectBg = [System.Drawing.Color]::FromArgb(185, 28, 28)',
+    '  $clrRejectFg = [System.Drawing.Color]::White',
+    '  $clrApproveBg = [System.Drawing.Color]::FromArgb(4, 120, 87)',
+    '  $clrApproveFg = [System.Drawing.Color]::White',
+    '} else {',
+    '  $clrBg = [System.Drawing.Color]::FromArgb(19, 22, 28)',
+    '  $clrFg = [System.Drawing.Color]::FromArgb(238, 241, 246)',
+    '  $clrHeader = [System.Drawing.Color]::FromArgb(45, 212, 191)',
+    '  $clrMeta = [System.Drawing.Color]::FromArgb(203, 213, 225)',
+    '  $clrCountdown = [System.Drawing.Color]::FromArgb(245, 158, 11)',
+    '  $clrWellBg = [System.Drawing.Color]::FromArgb(13, 16, 21)',
+    '  $clrWellFg = [System.Drawing.Color]::FromArgb(238, 241, 246)',
+    '  $clrSafe = [System.Drawing.Color]::FromArgb(148, 163, 184)',
+    '  $clrSnoozeBg = [System.Drawing.Color]::FromArgb(51, 65, 85)',
+    '  $clrSnoozeFg = [System.Drawing.Color]::White',
+    '  $clrSnoozeBorder = [System.Drawing.Color]::FromArgb(100, 116, 139)',
+    '  $clrMuteBg = [System.Drawing.Color]::FromArgb(30, 35, 45)',
+    '  $clrMuteFg = [System.Drawing.Color]::FromArgb(203, 213, 225)',
+    '  $clrMuteBorder = [System.Drawing.Color]::FromArgb(71, 85, 105)',
+    '  $clrRejectBg = [System.Drawing.Color]::FromArgb(220, 38, 38)',
+    '  $clrRejectFg = [System.Drawing.Color]::White',
+    '  $clrApproveBg = [System.Drawing.Color]::FromArgb(16, 185, 129)',
+    '  $clrApproveFg = [System.Drawing.Color]::FromArgb(7, 20, 18)',
+    '}',
+    '$f.BackColor = $clrBg',
+    '$f.ForeColor = $clrFg',
     '$fontHeader = New-Object System.Drawing.Font("Microsoft YaHei UI", 10.5, [System.Drawing.FontStyle]::Bold)',
     '$fontBody = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.0, [System.Drawing.FontStyle]::Regular)',
     '$fontMeta = New-Object System.Drawing.Font("Microsoft YaHei UI", 8.5, [System.Drawing.FontStyle]::Regular)',
@@ -201,7 +269,7 @@ export function buildWin32VotePopupScript({
     '$lblHeader.Location = New-Object System.Drawing.Point(18, 14)',
     '$lblHeader.Size = New-Object System.Drawing.Size(460, 26)',
     '$lblHeader.Font = $fontHeader',
-    '$lblHeader.ForeColor = [System.Drawing.Color]::FromArgb(45, 212, 191)',
+    '$lblHeader.ForeColor = $clrHeader',
     '$lblHeader.Text = $headerText',
     '$f.Controls.Add($lblHeader)',
 
@@ -209,7 +277,7 @@ export function buildWin32VotePopupScript({
     '$lblMeta.Location = New-Object System.Drawing.Point(18, 44)',
     '$lblMeta.Size = New-Object System.Drawing.Size(460, 44)',
     '$lblMeta.Font = $fontBody',
-    '$lblMeta.ForeColor = [System.Drawing.Color]::FromArgb(203, 213, 225)',
+    '$lblMeta.ForeColor = $clrMeta',
     '$lblMeta.Text = "$poolText`r`n$progressText"',
     '$f.Controls.Add($lblMeta)',
 
@@ -217,7 +285,7 @@ export function buildWin32VotePopupScript({
     '$lblCountdown.Location = New-Object System.Drawing.Point(18, 92)',
     '$lblCountdown.Size = New-Object System.Drawing.Size(460, 22)',
     '$lblCountdown.Font = $fontMeta',
-    '$lblCountdown.ForeColor = [System.Drawing.Color]::FromArgb(245, 158, 11)',
+    '$lblCountdown.ForeColor = $clrCountdown',
     '$f.Controls.Add($lblCountdown)',
 
     '$txtReason = New-Object System.Windows.Forms.TextBox',
@@ -228,8 +296,8 @@ export function buildWin32VotePopupScript({
     '$txtReason.TabStop = $false',
     '$txtReason.ScrollBars = "Vertical"',
     '$txtReason.BorderStyle = "FixedSingle"',
-    '$txtReason.BackColor = [System.Drawing.Color]::FromArgb(13, 16, 21)',
-    '$txtReason.ForeColor = [System.Drawing.Color]::FromArgb(238, 241, 246)',
+    '$txtReason.BackColor = $clrWellBg',
+    '$txtReason.ForeColor = $clrWellFg',
     '$txtReason.Font = $fontBody',
     '$txtReason.Text = $reasonText',
     '$f.Controls.Add($txtReason)',
@@ -238,7 +306,7 @@ export function buildWin32VotePopupScript({
     '$lblSafe.Location = New-Object System.Drawing.Point(18, 212)',
     '$lblSafe.Size = New-Object System.Drawing.Size(460, 22)',
     '$lblSafe.Font = $fontMeta',
-    '$lblSafe.ForeColor = [System.Drawing.Color]::FromArgb(148, 163, 184)',
+    '$lblSafe.ForeColor = $clrSafe',
     '$lblSafe.Text = $safetyText',
     '$f.Controls.Add($lblSafe)',
 
@@ -249,10 +317,10 @@ export function buildWin32VotePopupScript({
     '$b3.Size = New-Object System.Drawing.Size(134, 38)',
     '$b3.TabIndex = 0',
     '$b3.Font = $fontBtn',
-    '$b3.BackColor = [System.Drawing.Color]::FromArgb(51, 65, 85)',
-    '$b3.ForeColor = [System.Drawing.Color]::White',
+    '$b3.BackColor = $clrSnoozeBg',
+    '$b3.ForeColor = $clrSnoozeFg',
     '$b3.FlatStyle = "Flat"',
-    '$b3.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(100, 116, 139)',
+    '$b3.FlatAppearance.BorderColor = $clrSnoozeBorder',
     '$b3.Add_Click({ $script:res = "snooze_10m"; $f.Close() })',
     '$f.Controls.Add($b3)',
 
@@ -262,10 +330,10 @@ export function buildWin32VotePopupScript({
     '$b4.Size = New-Object System.Drawing.Size(102, 38)',
     '$b4.TabIndex = 1',
     '$b4.Font = $fontBody',
-    '$b4.BackColor = [System.Drawing.Color]::FromArgb(30, 35, 45)',
-    '$b4.ForeColor = [System.Drawing.Color]::FromArgb(203, 213, 225)',
+    '$b4.BackColor = $clrMuteBg',
+    '$b4.ForeColor = $clrMuteFg',
     '$b4.FlatStyle = "Flat"',
-    '$b4.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(71, 85, 105)',
+    '$b4.FlatAppearance.BorderColor = $clrMuteBorder',
     '$b4.Add_Click({ $script:res = "dismiss_session"; $f.Close() })',
     '$f.Controls.Add($b4)',
 
@@ -275,8 +343,8 @@ export function buildWin32VotePopupScript({
     '$b2.Size = New-Object System.Drawing.Size(92, 38)',
     '$b2.TabIndex = 2',
     '$b2.Font = $fontBtn',
-    '$b2.BackColor = [System.Drawing.Color]::FromArgb(220, 38, 38)',
-    '$b2.ForeColor = [System.Drawing.Color]::White',
+    '$b2.BackColor = $clrRejectBg',
+    '$b2.ForeColor = $clrRejectFg',
     '$b2.FlatStyle = "Flat"',
     '$b2.FlatAppearance.BorderSize = 0',
     '$b2.Add_Click({ $script:res = "reject"; $f.Close() })',
@@ -288,8 +356,8 @@ export function buildWin32VotePopupScript({
     '$b1.Size = New-Object System.Drawing.Size(108, 38)',
     '$b1.TabIndex = 3',
     '$b1.Font = $fontBtn',
-    '$b1.BackColor = [System.Drawing.Color]::FromArgb(16, 185, 129)',
-    '$b1.ForeColor = [System.Drawing.Color]::FromArgb(7, 20, 18)',
+    '$b1.BackColor = $clrApproveBg',
+    '$b1.ForeColor = $clrApproveFg',
     '$b1.FlatStyle = "Flat"',
     '$b1.FlatAppearance.BorderSize = 0',
     '$b1.Add_Click({ $script:res = "approve"; $f.Close() })',
@@ -297,7 +365,15 @@ export function buildWin32VotePopupScript({
 
     '$f.CancelButton = $b3',
     '$f.AcceptButton = $null',
-    '$f.Add_Shown({ $b3.Focus() })',
+    // Compute bottom-right position post-DPI scaling inside Load & Shown so 150%-200% displays never clip!
+    '$positionBottomRight = {',
+    '  $wa = [System.Windows.Forms.Screen]::FromControl($f).WorkingArea',
+    '  $posX = [Math]::Max($wa.Left + 16, $wa.Right - $f.Width - 16)',
+    '  $posY = [Math]::Max($wa.Top + 16, $wa.Bottom - $f.Height - 16)',
+    '  $f.Location = New-Object System.Drawing.Point($posX, $posY)',
+    '}',
+    '$f.Add_Load($positionBottomRight)',
+    '$f.Add_Shown({ & $positionBottomRight; $b3.Focus() })',
 
     // Auto-close timer: updates countdown + detects external grant resolution or timeout
     '$timer = New-Object System.Windows.Forms.Timer',
@@ -363,17 +439,39 @@ export function buildWin32VotePopupScript({
 
 /**
  * Displays the hardened non-focus-stealing native Windows vote dialog.
+ * On macOS/Linux (non-Win32), fires a native desktop notification directing the user to vote
+ * in the MCP App ("Family Quota Control") or Web Console and resolves `'dismiss_session'`.
  * Resolves strictly to `'approve' | 'reject' | 'snooze_10m' | 'dismiss_session' | 'timeout' | 'external_closed'`.
  */
-export function showWin32VotePopup(options = {}) {
-  if (process.platform !== 'win32') {
-    return Promise.resolve('dismiss_session');
+export async function showWin32VotePopup(options = {}) {
+  const platform = options.platformOverride || process.platform;
+  if (platform !== 'win32') {
+    if (!options.skipNonWin32Toast && (platform === 'darwin' || platform === 'linux')) {
+      const isEn = options.locale === 'en';
+      const requester = cleanText(options.requesterName || (isEn ? 'Family Member' : '家庭成员'), 48);
+      const pctNum = Number.isFinite(Number(options.extraPct)) ? Math.round(Number(options.extraPct)) : 20;
+      const bucket = cleanText(options.bucketId || '3p-5h', 64);
+      await showWin32Toast({
+        platformOverride: platform,
+        title: isEn
+          ? `Family Vote Pending: ${requester} (+${pctNum}%)`
+          : `待处理的家庭提额表决：${requester} (+${pctNum}%)`,
+        body: isEn
+          ? `${bucket} — Open the Antigravity MCP App ("Family Quota Control") or Web Console to approve/reject.`
+          : `${bucket} — 请在 Antigravity「家庭配额控制」MCP 面板或网页控制台完成赞成/拒绝表决。`,
+        tag: `vote-fallback:${options.grantId || 'pending'}`,
+        quietHours: options.quietHours ?? null,
+        dndUntilMs: options.dndUntilMs ?? null,
+      }).catch(() => {});
+    }
+    return 'dismiss_session';
   }
 
   const psScript = buildWin32VotePopupScript(options);
   const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
   const maxDurationMs = Math.max(15_000, Math.min(600_000, Number(options.maxDurationMs) || 120_000));
   const signal = options.signal || null;
+  const psExe = resolveWin32PowerShellExecutable(options.env || process.env);
 
   return new Promise((resolve) => {
     let settled = false;
@@ -412,7 +510,7 @@ export function showWin32VotePopup(options = {}) {
 
     try {
       child = spawn(
-        'powershell.exe',
+        psExe,
         ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
         { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
       );

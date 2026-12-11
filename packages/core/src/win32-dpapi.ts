@@ -1,6 +1,16 @@
 import { spawnSync } from "node:child_process";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  hkdfSync,
+  pbkdf2Sync,
+  randomBytes,
+} from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { atomicWriteFileSync, ensureDirSync } from "./win32-fs-safe.ts";
 
 const textEncoder = new TextEncoder();
 
@@ -9,7 +19,7 @@ export const WIN32_VAULT_TARGET_PREFIX = "agy-family-control:vault:";
 export function buildVaultTargetName(familyId: string): string {
   const norm = familyId.trim().toLowerCase();
   if (!/^[a-z0-9-]{4,64}$/.test(norm)) {
-    throw new Error(`Invalid familyId for Win32 CredMan target: ${familyId}`);
+    throw new Error(`Invalid familyId for vault target: ${familyId}`);
   }
   return `${WIN32_VAULT_TARGET_PREFIX}${norm}`;
 }
@@ -32,6 +42,43 @@ export interface VaultProvider {
   deleteFamilyVault(familyId: string): boolean;
 }
 
+/** Cross-OS alias for `VaultProvider` (`01-P1-20`). */
+export type SecretVaultProvider = VaultProvider;
+
+interface InnerVaultPayload {
+  km: string; // Base64 32-byte K_master
+  pk: string; // Base64 PKCS8 Ed25519 private key
+  ts: number; // createdAtMs
+}
+
+function serializeInnerVaultPayload(secrets: FamilyVaultSecrets): Buffer {
+  if (secrets.kMasterRaw.byteLength !== 32) {
+    throw new Error("kMasterRaw must be 32 bytes");
+  }
+  const inner: InnerVaultPayload = {
+    km: Buffer.from(secrets.kMasterRaw).toString("base64"),
+    pk: Buffer.from(secrets.ed25519PrivateKeyPkcs8).toString("base64"),
+    ts: secrets.createdAtMs,
+  };
+  return Buffer.from(JSON.stringify(inner), "utf8");
+}
+
+function parseInnerVaultPayload(plainBytes: Uint8Array): FamilyVaultSecrets {
+  const inner = JSON.parse(
+    Buffer.from(plainBytes).toString("utf8"),
+  ) as InnerVaultPayload;
+  return {
+    kMasterRaw: new Uint8Array(Buffer.from(inner.km, "base64")),
+    ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(inner.pk, "base64")),
+    createdAtMs: inner.ts,
+  };
+}
+
+// ============================================================================
+// 1. Windows CurrentUser DPAPI (Zero-Compile `System.Security.Cryptography.ProtectedData`)
+//    + Win32 Credential Manager (`P0-7` / `P2-4`)
+// ============================================================================
+
 /**
  * Resolves the built-in Windows PowerShell executable using an explicit absolute path (`shell: false`).
  */
@@ -51,29 +98,56 @@ function resolvePowerShellExecutable(): string {
 }
 
 /**
- * Self-contained C# P/Invoke wrapper for `Crypt32.dll` (`CryptProtectData` / `CryptUnprotectData` with
- * `CRYPTPROTECT_UI_FORBIDDEN = 0x1`) and `Advapi32.dll` (`CredWriteW` / `CredReadW` / `CredDeleteW`).
- * Secrets are passed strictly over child-process `stdin` (NEVER via environment variables / PEB, `B-31`)
- * and `vault_save` / `vault_load` combine DPAPI + CredMan in a single PowerShell invocation.
+ * Fast zero-compile DPAPI script (`protect` / `unprotect`):
+ * Loads built-in .NET `System.Security` assembly directly (NO `Add-Type -TypeDefinition` / NO `csc.exe` compile!)
+ * and explicitly zeroizes all byte arrays in `finally` (`P2-4`).
  */
-const WIN32_VAULT_CSHARP_SCRIPT = `
+const WIN32_DPAPI_FAST_SCRIPT = `
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+$stdinRaw = [Console]::In.ReadToEnd()
+$req = ConvertFrom-Json -InputObject $stdinRaw
+$op = [string]$req.op
+$data = [Convert]::FromBase64String([string]$req.dataB64)
+$ent = [Convert]::FromBase64String([string]$req.entB64)
+$scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
+$out = $null
+try {
+    if ($op -eq 'protect') {
+        $out = [System.Security.Cryptography.ProtectedData]::Protect($data, $ent, $scope)
+    } elseif ($op -eq 'unprotect') {
+        $out = [System.Security.Cryptography.ProtectedData]::Unprotect($data, $ent, $scope)
+    } else {
+        throw "Unknown DPAPI operation: $op"
+    }
+    [Console]::Out.Write([Convert]::ToBase64String($out))
+} finally {
+    if ($null -ne $data) { [Array]::Clear($data, 0, $data.Length) }
+    if ($null -ne $ent) { [Array]::Clear($ent, 0, $ent.Length) }
+    if ($null -ne $out) { [Array]::Clear($out, 0, $out.Length) }
+}
+`;
+
+const ENCODED_WIN32_DPAPI_FAST_SCRIPT = Buffer.from(
+  WIN32_DPAPI_FAST_SCRIPT,
+  "utf16le",
+).toString("base64");
+
+/**
+ * Win32 Credential Manager + `ProtectedData` script (`vault_save` / `vault_load` / `cred_*`).
+ * Uses built-in .NET `ProtectedData` for DPAPI and zeroes all native & managed buffers in `finally`.
+ */
+const WIN32_CREDMAN_VAULT_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
 Add-Type -TypeDefinition @"
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Text;
 
-public static class AgyFcWin32Vault {
-    private const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+public static class AgyFcWin32CredMan {
     private const uint CRED_TYPE_GENERIC = 1;
     private const uint CRED_PERSIST_LOCAL_MACHINE = 2;
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct DATA_BLOB {
-        public int cbData;
-        public IntPtr pbData;
-    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct CREDENTIAL {
@@ -91,29 +165,6 @@ public static class AgyFcWin32Vault {
         public string UserName;
     }
 
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptProtectData(
-        ref DATA_BLOB pPlainText,
-        string szDescription,
-        ref DATA_BLOB pEntropy,
-        IntPtr pReserved,
-        IntPtr pPrompt,
-        int dwFlags,
-        out DATA_BLOB pCipherText);
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptUnprotectData(
-        ref DATA_BLOB pCipherText,
-        IntPtr ppszDescription,
-        ref DATA_BLOB pEntropy,
-        IntPtr pReserved,
-        IntPtr pPrompt,
-        int dwFlags,
-        out DATA_BLOB pPlainText);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr hMem);
-
     [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CredWrite([In] ref CREDENTIAL userCredential, [In] uint flags);
 
@@ -126,51 +177,14 @@ public static class AgyFcWin32Vault {
     [DllImport("advapi32.dll", EntryPoint = "CredFree", SetLastError = true)]
     private static extern void CredFree([In] IntPtr cred);
 
-    public static byte[] Protect(byte[] plain, byte[] entropy) {
-        DATA_BLOB inBlob = new DATA_BLOB();
-        DATA_BLOB entBlob = new DATA_BLOB();
-        DATA_BLOB outBlob = new DATA_BLOB();
-        inBlob.cbData = plain.Length;
-        inBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, plain.Length));
-        if (plain.Length > 0) Marshal.Copy(plain, 0, inBlob.pbData, plain.Length);
-        entBlob.cbData = entropy.Length;
-        entBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, entropy.Length));
-        if (entropy.Length > 0) Marshal.Copy(entropy, 0, entBlob.pbData, entropy.Length);
-        try {
-            if (!CryptProtectData(ref inBlob, "agy-family-control", ref entBlob, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob)) {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
-            byte[] res = new byte[outBlob.cbData];
-            if (outBlob.cbData > 0) Marshal.Copy(outBlob.pbData, res, 0, outBlob.cbData);
-            return res;
-        } finally {
-            Marshal.FreeHGlobal(inBlob.pbData);
-            Marshal.FreeHGlobal(entBlob.pbData);
-            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
-        }
-    }
-
-    public static byte[] Unprotect(byte[] cipher, byte[] entropy) {
-        DATA_BLOB inBlob = new DATA_BLOB();
-        DATA_BLOB entBlob = new DATA_BLOB();
-        DATA_BLOB outBlob = new DATA_BLOB();
-        inBlob.cbData = cipher.Length;
-        inBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, cipher.Length));
-        if (cipher.Length > 0) Marshal.Copy(cipher, 0, inBlob.pbData, cipher.Length);
-        entBlob.cbData = entropy.Length;
-        entBlob.pbData = Marshal.AllocHGlobal(Math.Max(1, entropy.Length));
-        if (entropy.Length > 0) Marshal.Copy(entropy, 0, entBlob.pbData, entropy.Length);
-        try {
-            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, ref entBlob, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out outBlob)) {
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
-            byte[] res = new byte[outBlob.cbData];
-            if (outBlob.cbData > 0) Marshal.Copy(outBlob.pbData, res, 0, outBlob.cbData);
-            return res;
-        } finally {
-            Marshal.FreeHGlobal(inBlob.pbData);
-            Marshal.FreeHGlobal(entBlob.pbData);
-            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+    private static void ZeroNative(IntPtr ptr, int length) {
+        if (ptr == IntPtr.Zero || length <= 0) return;
+        byte[] zeros = new byte[Math.Min(length, 4096)];
+        int offset = 0;
+        while (offset < length) {
+            int chunk = Math.Min(zeros.Length, length - offset);
+            Marshal.Copy(zeros, 0, IntPtr.Add(ptr, offset), chunk);
+            offset += chunk;
         }
     }
 
@@ -191,6 +205,7 @@ public static class AgyFcWin32Vault {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             }
         } finally {
+            ZeroNative(blobPtr, blob.Length);
             Marshal.FreeHGlobal(blobPtr);
         }
     }
@@ -228,56 +243,71 @@ public static class AgyFcWin32Vault {
 $stdinRaw = [Console]::In.ReadToEnd()
 $req = ConvertFrom-Json -InputObject $stdinRaw
 $op = [string]$req.op
+$scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
 switch ($op) {
-    'protect' {
-        $p = [Convert]::FromBase64String([string]$req.dataB64)
-        $e = [Convert]::FromBase64String([string]$req.entB64)
-        $c = [AgyFcWin32Vault]::Protect($p, $e)
-        [Console]::Out.Write([Convert]::ToBase64String($c))
-    }
-    'unprotect' {
-        $c = [Convert]::FromBase64String([string]$req.dataB64)
-        $e = [Convert]::FromBase64String([string]$req.entB64)
-        $p = [AgyFcWin32Vault]::Unprotect($c, $e)
-        [Console]::Out.Write([Convert]::ToBase64String($p))
-    }
     'vault_save' {
         $p = [Convert]::FromBase64String([string]$req.dataB64)
         $e = [Convert]::FromBase64String([string]$req.entB64)
-        $c = [AgyFcWin32Vault]::Protect($p, $e)
-        $envJson = '{"v":1,"ct":"' + [Convert]::ToBase64String($c) + '"}'
-        $envBytes = [System.Text.Encoding]::UTF8.GetBytes($envJson)
-        [AgyFcWin32Vault]::WriteCred([string]$req.target, $envBytes)
-        [Console]::Out.Write('OK')
+        $c = $null
+        $envBytes = $null
+        try {
+            $c = [System.Security.Cryptography.ProtectedData]::Protect($p, $e, $scope)
+            $envJson = '{"v":1,"ct":"' + [Convert]::ToBase64String($c) + '"}'
+            $envBytes = [System.Text.Encoding]::UTF8.GetBytes($envJson)
+            [AgyFcWin32CredMan]::WriteCred([string]$req.target, $envBytes)
+            [Console]::Out.Write('OK')
+        } finally {
+            if ($null -ne $p) { [Array]::Clear($p, 0, $p.Length) }
+            if ($null -ne $e) { [Array]::Clear($e, 0, $e.Length) }
+            if ($null -ne $c) { [Array]::Clear($c, 0, $c.Length) }
+            if ($null -ne $envBytes) { [Array]::Clear($envBytes, 0, $envBytes.Length) }
+        }
     }
     'vault_load' {
-        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
+        $b = [AgyFcWin32CredMan]::ReadCred([string]$req.target)
         if ($null -eq $b) {
             [Console]::Out.Write('NOT_FOUND')
         } else {
-            $envText = [System.Text.Encoding]::UTF8.GetString($b)
-            $envObj = ConvertFrom-Json -InputObject $envText
-            if ([int]$envObj.v -ne 1 -or [string]::IsNullOrEmpty([string]$envObj.ct)) {
-                throw 'Unsupported Win32 CredMan vault envelope version'
+            $c = $null
+            $e = $null
+            $p = $null
+            try {
+                $envText = [System.Text.Encoding]::UTF8.GetString($b)
+                $envObj = ConvertFrom-Json -InputObject $envText
+                if ([int]$envObj.v -ne 1 -or [string]::IsNullOrEmpty([string]$envObj.ct)) {
+                    throw 'Unsupported Win32 CredMan vault envelope version'
+                }
+                $c = [Convert]::FromBase64String([string]$envObj.ct)
+                $e = [Convert]::FromBase64String([string]$req.entB64)
+                $p = [System.Security.Cryptography.ProtectedData]::Unprotect($c, $e, $scope)
+                [Console]::Out.Write([Convert]::ToBase64String($p))
+            } finally {
+                if ($null -ne $b) { [Array]::Clear($b, 0, $b.Length) }
+                if ($null -ne $c) { [Array]::Clear($c, 0, $c.Length) }
+                if ($null -ne $e) { [Array]::Clear($e, 0, $e.Length) }
+                if ($null -ne $p) { [Array]::Clear($p, 0, $p.Length) }
             }
-            $c = [Convert]::FromBase64String([string]$envObj.ct)
-            $e = [Convert]::FromBase64String([string]$req.entB64)
-            $p = [AgyFcWin32Vault]::Unprotect($c, $e)
-            [Console]::Out.Write([Convert]::ToBase64String($p))
         }
     }
     'cred_write' {
         $b = [Convert]::FromBase64String([string]$req.dataB64)
-        [AgyFcWin32Vault]::WriteCred([string]$req.target, $b)
-        [Console]::Out.Write('OK')
+        try {
+            [AgyFcWin32CredMan]::WriteCred([string]$req.target, $b)
+            [Console]::Out.Write('OK')
+        } finally {
+            if ($null -ne $b) { [Array]::Clear($b, 0, $b.Length) }
+        }
     }
     'cred_read' {
-        $b = [AgyFcWin32Vault]::ReadCred([string]$req.target)
+        $b = [AgyFcWin32CredMan]::ReadCred([string]$req.target)
         if ($null -eq $b) { [Console]::Out.Write('NOT_FOUND') }
-        else { [Console]::Out.Write([Convert]::ToBase64String($b)) }
+        else {
+            try { [Console]::Out.Write([Convert]::ToBase64String($b)) }
+            finally { [Array]::Clear($b, 0, $b.Length) }
+        }
     }
     'cred_delete' {
-        $ok = [AgyFcWin32Vault]::DeleteCred([string]$req.target)
+        $ok = [AgyFcWin32CredMan]::DeleteCred([string]$req.target)
         if ($ok) { [Console]::Out.Write('DELETED') } else { [Console]::Out.Write('NOT_FOUND') }
     }
     default {
@@ -286,8 +316,8 @@ switch ($op) {
 }
 `;
 
-const ENCODED_WIN32_VAULT_SCRIPT = Buffer.from(
-  WIN32_VAULT_CSHARP_SCRIPT,
+const ENCODED_WIN32_CREDMAN_VAULT_SCRIPT = Buffer.from(
+  WIN32_CREDMAN_VAULT_SCRIPT,
   "utf16le",
 ).toString("base64");
 
@@ -310,6 +340,10 @@ function invokeWin32VaultOp(request: Win32VaultStdinRequest): string {
     throw new Error("Win32DpapiVaultProvider requires Windows (win32)");
   }
   const psExe = resolvePowerShellExecutable();
+  const encodedScript =
+    request.op === "protect" || request.op === "unprotect"
+      ? ENCODED_WIN32_DPAPI_FAST_SCRIPT
+      : ENCODED_WIN32_CREDMAN_VAULT_SCRIPT;
   // Pass all secret material strictly via stdin pipe (zero secret env vars in child PEB, `B-31`)
   const stdinJson = JSON.stringify(request);
   const res = spawnSync(
@@ -320,7 +354,7 @@ function invokeWin32VaultOp(request: Win32VaultStdinRequest): string {
       "-ExecutionPolicy",
       "Bypass",
       "-EncodedCommand",
-      ENCODED_WIN32_VAULT_SCRIPT,
+      encodedScript,
     ],
     {
       input: stdinJson,
@@ -342,15 +376,10 @@ function invokeWin32VaultOp(request: Win32VaultStdinRequest): string {
   return (res.stdout || "").trim();
 }
 
-interface InnerVaultPayload {
-  km: string; // Base64 32-byte K_master
-  pk: string; // Base64 PKCS8 Ed25519 private key
-  ts: number; // createdAtMs
-}
-
 /**
  * Production Windows CurrentUser DPAPI + Win32 Credential Manager Vault Provider (`docs/03` §4.1 & `B-31`).
- * Passes secrets strictly via stdin and combines DPAPI + CredMan into single PowerShell calls.
+ * Uses zero-compile `System.Security.Cryptography.ProtectedData` for DPAPI protect/unprotect and passes
+ * all secrets strictly over child-process `stdin` with `finally` buffer zeroization.
  */
 export class Win32DpapiVaultProvider implements VaultProvider {
   public protectBytes(plaintext: Uint8Array, entropy: Uint8Array): Uint8Array {
@@ -375,17 +404,9 @@ export class Win32DpapiVaultProvider implements VaultProvider {
   }
 
   public saveFamilyVault(familyId: string, secrets: FamilyVaultSecrets): void {
-    if (secrets.kMasterRaw.byteLength !== 32) {
-      throw new Error("kMasterRaw must be 32 bytes");
-    }
     const target = buildVaultTargetName(familyId);
     const entropy = buildDpapiEntropyBytes(familyId);
-    const inner: InnerVaultPayload = {
-      km: Buffer.from(secrets.kMasterRaw).toString("base64"),
-      pk: Buffer.from(secrets.ed25519PrivateKeyPkcs8).toString("base64"),
-      ts: secrets.createdAtMs,
-    };
-    const innerBytes = Buffer.from(JSON.stringify(inner), "utf8");
+    const innerBytes = serializeInnerVaultPayload(secrets);
     try {
       invokeWin32VaultOp({
         op: "vault_save",
@@ -411,14 +432,7 @@ export class Win32DpapiVaultProvider implements VaultProvider {
     }
     const plainBytes = Buffer.from(rawOut, "base64");
     try {
-      const inner = JSON.parse(
-        plainBytes.toString("utf8"),
-      ) as InnerVaultPayload;
-      return {
-        kMasterRaw: new Uint8Array(Buffer.from(inner.km, "base64")),
-        ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(inner.pk, "base64")),
-        createdAtMs: inner.ts,
-      };
+      return parseInnerVaultPayload(plainBytes);
     } finally {
       plainBytes.fill(0);
     }
@@ -433,6 +447,616 @@ export class Win32DpapiVaultProvider implements VaultProvider {
     return res === "DELETED";
   }
 }
+
+// ============================================================================
+// 2. Shared AES-256-GCM Entropy-Bound Byte Protection (for macOS & Linux Vaults)
+// ============================================================================
+
+const OS_VAULT_MAGIC = Buffer.from("AGYV", "ascii"); // 4-byte header: AGYV + 12B IV + 16B tag + ciphertext
+
+function aesGcmProtectWithMaster(
+  masterKey: Uint8Array | Buffer,
+  plaintext: Uint8Array,
+  entropy: Uint8Array,
+): Uint8Array {
+  const derivedKey = Buffer.from(
+    hkdfSync(
+      "sha256",
+      masterKey,
+      entropy.byteLength > 0 ? entropy : Buffer.from("agy-fc-empty-entropy"),
+      Buffer.from("agy-fc/v7/os-vault-protect", "utf8"),
+      32,
+    ),
+  );
+  const iv = randomBytes(12);
+  try {
+    const cipher = createCipheriv("aes-256-gcm", derivedKey, iv);
+    cipher.setAAD(Buffer.from(entropy));
+    const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return new Uint8Array(Buffer.concat([OS_VAULT_MAGIC, iv, tag, ct]));
+  } finally {
+    derivedKey.fill(0);
+  }
+}
+
+function aesGcmUnprotectWithMaster(
+  masterKey: Uint8Array | Buffer,
+  ciphertext: Uint8Array,
+  entropy: Uint8Array,
+): Uint8Array {
+  const buf = Buffer.from(ciphertext);
+  if (
+    buf.byteLength < OS_VAULT_MAGIC.byteLength + 12 + 16 ||
+    !buf.subarray(0, 4).equals(OS_VAULT_MAGIC)
+  ) {
+    throw new Error("Corrupted OS vault ciphertext envelope");
+  }
+  const iv = buf.subarray(4, 16);
+  const tag = buf.subarray(16, 32);
+  const ct = buf.subarray(32);
+  const derivedKey = Buffer.from(
+    hkdfSync(
+      "sha256",
+      masterKey,
+      entropy.byteLength > 0 ? entropy : Buffer.from("agy-fc-empty-entropy"),
+      Buffer.from("agy-fc/v7/os-vault-protect", "utf8"),
+      32,
+    ),
+  );
+  try {
+    const decipher = createDecipheriv("aes-256-gcm", derivedKey, iv);
+    decipher.setAAD(Buffer.from(entropy));
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ct), decipher.final()]);
+    return new Uint8Array(plain);
+  } finally {
+    derivedKey.fill(0);
+  }
+}
+
+// ============================================================================
+// 3. macOS Keychain Vault Provider (`security` CLI on `darwin`, `01-P1-20`)
+// ============================================================================
+
+export type VaultCliRunner = (
+  cmd: string,
+  args: readonly string[],
+  input?: string,
+) => { status: number | null; stdout: string; stderr: string; error?: Error };
+
+function defaultCliRunner(
+  cmd: string,
+  args: readonly string[],
+  input?: string,
+): { status: number | null; stdout: string; stderr: string; error?: Error } {
+  const res = spawnSync(cmd, [...args], {
+    input,
+    encoding: "utf8",
+    shell: false,
+    windowsHide: true,
+    timeout: 15_000,
+  });
+  return {
+    status: res.status,
+    stdout: res.stdout || "",
+    stderr: res.stderr || "",
+    error: res.error,
+  };
+}
+
+const MACOS_KEYCHAIN_SERVICE = "agy-family-control";
+const MACOS_MASTER_WRAP_ACCOUNT = "agy-family-control:master-wrap-v1";
+
+/**
+ * macOS Keychain Vault Provider backed by `/usr/bin/security` (`find/add/delete-generic-password`).
+ * Persists family secrets and a 32-byte master wrap key in the user's login Keychain across restarts.
+ */
+export class MacOsKeychainVaultProvider implements VaultProvider {
+  private readonly securityExe: string;
+  private readonly runner: VaultCliRunner;
+  private cachedMasterKey: Buffer | null = null;
+
+  constructor(opts?: { securityExecutable?: string; runner?: VaultCliRunner }) {
+    this.securityExe =
+      opts?.securityExecutable ??
+      (fs.existsSync("/usr/bin/security") ? "/usr/bin/security" : "security");
+    this.runner = opts?.runner ?? defaultCliRunner;
+  }
+
+  private readKeychainSecret(account: string): string | null {
+    const res = this.runner(this.securityExe, [
+      "find-generic-password",
+      "-s",
+      MACOS_KEYCHAIN_SERVICE,
+      "-a",
+      account,
+      "-w",
+    ]);
+    if (res.error) {
+      throw new Error(`macOS Keychain CLI error: ${res.error.message}`);
+    }
+    if (res.status !== 0) {
+      // Exit code 44 = errSecItemNotFound
+      if (res.status === 44 || /could not be found/i.test(res.stderr)) {
+        return null;
+      }
+      throw new Error(
+        `macOS Keychain read failed (exit ${res.status}): ${res.stderr.trim()}`,
+      );
+    }
+    return res.stdout.trim();
+  }
+
+  private writeKeychainSecret(account: string, secretValue: string): void {
+    // Use interactive `-i` mode with stdin so secret value NEVER appears in process argv (`ps`)!
+    const escapedSvc = MACOS_KEYCHAIN_SERVICE.replace(/"/g, '\\"');
+    const escapedAcct = account.replace(/"/g, '\\"');
+    const escapedVal = secretValue.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const batchCmd = `add-generic-password -U -s "${escapedSvc}" -a "${escapedAcct}" -w "${escapedVal}"\n`;
+    const res = this.runner(this.securityExe, ["-i"], batchCmd);
+    if (res.error) {
+      throw new Error(`macOS Keychain CLI error: ${res.error.message}`);
+    }
+    if (res.status !== 0) {
+      throw new Error(
+        `macOS Keychain write failed (exit ${res.status}): ${res.stderr.trim()}`,
+      );
+    }
+  }
+
+  private deleteKeychainSecret(account: string): boolean {
+    const res = this.runner(this.securityExe, [
+      "delete-generic-password",
+      "-s",
+      MACOS_KEYCHAIN_SERVICE,
+      "-a",
+      account,
+    ]);
+    if (res.error) {
+      throw new Error(`macOS Keychain CLI error: ${res.error.message}`);
+    }
+    if (res.status !== 0) {
+      if (res.status === 44 || /could not be found/i.test(res.stderr)) {
+        return false;
+      }
+      throw new Error(
+        `macOS Keychain delete failed (exit ${res.status}): ${res.stderr.trim()}`,
+      );
+    }
+    return true;
+  }
+
+  private getOrCreateMasterKey(): Buffer {
+    if (this.cachedMasterKey && this.cachedMasterKey.byteLength === 32) {
+      return this.cachedMasterKey;
+    }
+    const existingHex = this.readKeychainSecret(MACOS_MASTER_WRAP_ACCOUNT);
+    if (existingHex && /^[0-9a-f]{64}$/i.test(existingHex)) {
+      this.cachedMasterKey = Buffer.from(existingHex, "hex");
+      return this.cachedMasterKey;
+    }
+    const fresh = randomBytes(32);
+    this.writeKeychainSecret(MACOS_MASTER_WRAP_ACCOUNT, fresh.toString("hex"));
+    this.cachedMasterKey = fresh;
+    return fresh;
+  }
+
+  public protectBytes(plaintext: Uint8Array, entropy: Uint8Array): Uint8Array {
+    return aesGcmProtectWithMaster(
+      this.getOrCreateMasterKey(),
+      plaintext,
+      entropy,
+    );
+  }
+
+  public unprotectBytes(
+    ciphertext: Uint8Array,
+    entropy: Uint8Array,
+  ): Uint8Array {
+    return aesGcmUnprotectWithMaster(
+      this.getOrCreateMasterKey(),
+      ciphertext,
+      entropy,
+    );
+  }
+
+  public saveFamilyVault(familyId: string, secrets: FamilyVaultSecrets): void {
+    const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const plainBytes = serializeInnerVaultPayload(secrets);
+    try {
+      const protectedBytes = this.protectBytes(plainBytes, entropy);
+      const envJson = JSON.stringify({
+        v: 1,
+        ct: Buffer.from(protectedBytes).toString("base64"),
+      });
+      this.writeKeychainSecret(target, envJson);
+    } finally {
+      plainBytes.fill(0);
+    }
+  }
+
+  public loadFamilyVault(familyId: string): FamilyVaultSecrets | null {
+    const target = buildVaultTargetName(familyId);
+    const raw = this.readKeychainSecret(target);
+    if (!raw) {
+      return null;
+    }
+    const envObj = JSON.parse(raw) as { v?: number; ct?: string };
+    if (envObj.v !== 1 || typeof envObj.ct !== "string") {
+      throw new Error("Unsupported macOS Keychain vault envelope version");
+    }
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const plainBytes = this.unprotectBytes(
+      new Uint8Array(Buffer.from(envObj.ct, "base64")),
+      entropy,
+    );
+    try {
+      return parseInnerVaultPayload(plainBytes);
+    } finally {
+      plainBytes.fill(0);
+    }
+  }
+
+  public deleteFamilyVault(familyId: string): boolean {
+    const target = buildVaultTargetName(familyId);
+    return this.deleteKeychainSecret(target);
+  }
+}
+
+// ============================================================================
+// 4. Linux `secret-tool` (libsecret) + `0o600` PBKDF2-AES-256-GCM Keyfile Fallback
+// ============================================================================
+
+const LINUX_LIBSECRET_SERVICE = "agy-family-control";
+const LINUX_MASTER_WRAP_TARGET = "agy-family-control:master-wrap-v1";
+const KEYFILE_PBKDF2_ITERS = 210_000;
+
+interface EncryptedKeyfileStore {
+  readonly v: 1;
+  readonly saltB64: string;
+  readonly ivB64: string;
+  readonly tagB64: string;
+  readonly ctB64: string;
+}
+
+/**
+ * Linux/POSIX Vault Provider (`01-P1-20`):
+ * 1) Uses `secret-tool` (`libsecret` / GNOME Keyring / KWallet) passing secrets strictly via `stdin` when available;
+ * 2) Falls back cleanly to a persistent `0o600` PBKDF2-HMAC-SHA256 + AES-256-GCM encrypted keyfile
+ *    under `$XDG_CONFIG_HOME/agy-family-control/` (`~/.config/agy-family-control/`) on headless/CI hosts
+ *    so sealed keys persist cleanly across process restarts (never silently falling back to ephemeral memory!).
+ */
+export class LinuxSecretVaultProvider implements VaultProvider {
+  private readonly vaultDir: string;
+  private readonly keyfilePath: string;
+  private readonly keyfileSeedPath: string;
+  private readonly runner: VaultCliRunner;
+  private readonly preferLibsecret: boolean;
+  private libsecretAvailable: boolean | null = null;
+  private cachedMasterKey: Buffer | null = null;
+
+  constructor(opts?: {
+    vaultDir?: string;
+    runner?: VaultCliRunner;
+    preferLibsecret?: boolean;
+  }) {
+    const defaultConfigRoot =
+      process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config");
+    this.vaultDir = path.resolve(
+      opts?.vaultDir ?? path.join(defaultConfigRoot, "agy-family-control"),
+    );
+    this.keyfilePath = path.join(this.vaultDir, "vault.enc.json");
+    this.keyfileSeedPath = path.join(this.vaultDir, ".vault-kdf.seed");
+    this.runner = opts?.runner ?? defaultCliRunner;
+    this.preferLibsecret = opts?.preferLibsecret ?? true;
+  }
+
+  private canUseLibsecret(): boolean {
+    if (!this.preferLibsecret) {
+      return false;
+    }
+    if (this.libsecretAvailable !== null) {
+      return this.libsecretAvailable;
+    }
+    const probe = this.runner("secret-tool", ["--version"]);
+    this.libsecretAvailable = !probe.error && probe.status === 0;
+    return this.libsecretAvailable;
+  }
+
+  private tryLibsecretLookup(target: string): { ok: boolean; value: string | null } {
+    if (!this.canUseLibsecret()) {
+      return { ok: false, value: null };
+    }
+    const res = this.runner("secret-tool", [
+      "lookup",
+      "service",
+      LINUX_LIBSECRET_SERVICE,
+      "target",
+      target,
+    ]);
+    if (res.error) {
+      this.libsecretAvailable = false;
+      return { ok: false, value: null };
+    }
+    if (res.status === 0) {
+      return { ok: true, value: res.stdout.trim() || null };
+    }
+    // Exit 1 with empty stderr = item not found; D-Bus failure -> fallback to keyfile
+    if (/dbus|cannot autolaunch|no such secret|keyring/i.test(res.stderr)) {
+      this.libsecretAvailable = false;
+      return { ok: false, value: null };
+    }
+    return { ok: true, value: null };
+  }
+
+  private tryLibsecretStore(target: string, secretValue: string): boolean {
+    if (!this.canUseLibsecret()) {
+      return false;
+    }
+    const res = this.runner(
+      "secret-tool",
+      [
+        "store",
+        `--label=agy-family-control (${target})`,
+        "service",
+        LINUX_LIBSECRET_SERVICE,
+        "target",
+        target,
+      ],
+      secretValue,
+    );
+    if (res.error || res.status !== 0) {
+      if (
+        res.error ||
+        /dbus|cannot autolaunch|no such secret|keyring/i.test(res.stderr)
+      ) {
+        this.libsecretAvailable = false;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private tryLibsecretClear(target: string): { ok: boolean; deleted: boolean } {
+    if (!this.canUseLibsecret()) {
+      return { ok: false, deleted: false };
+    }
+    const existing = this.tryLibsecretLookup(target);
+    if (!existing.ok) {
+      return { ok: false, deleted: false };
+    }
+    if (!existing.value) {
+      return { ok: true, deleted: false };
+    }
+    const res = this.runner("secret-tool", [
+      "clear",
+      "service",
+      LINUX_LIBSECRET_SERVICE,
+      "target",
+      target,
+    ]);
+    if (res.error || res.status !== 0) {
+      return { ok: false, deleted: false };
+    }
+    return { ok: true, deleted: true };
+  }
+
+  private getOrCreateKeyfilePassphrase(): Buffer {
+    ensureDirSync(this.vaultDir);
+    let seedHex: string;
+    if (fs.existsSync(this.keyfileSeedPath)) {
+      const raw = fs.readFileSync(this.keyfileSeedPath, "utf8").trim();
+      if (/^[0-9a-f]{64}$/i.test(raw)) {
+        seedHex = raw;
+      } else {
+        seedHex = randomBytes(32).toString("hex");
+        atomicWriteFileSync(this.keyfileSeedPath, `${seedHex}\n`);
+      }
+    } else {
+      seedHex = randomBytes(32).toString("hex");
+      atomicWriteFileSync(this.keyfileSeedPath, `${seedHex}\n`);
+    }
+    try {
+      fs.chmodSync(this.keyfileSeedPath, 0o600);
+    } catch {
+      // Best-effort POSIX permissions
+    }
+    const userInfo = (() => {
+      try {
+        return os.userInfo().username;
+      } catch {
+        return "local";
+      }
+    })();
+    return createHash("sha256")
+      .update(`agy-fc-linux-keyfile-v1:${userInfo}:${seedHex}`, "utf8")
+      .digest();
+  }
+
+  private readKeyfileMap(): Record<string, string> {
+    if (!fs.existsSync(this.keyfilePath)) {
+      return {};
+    }
+    const envObj = JSON.parse(
+      fs.readFileSync(this.keyfilePath, "utf8"),
+    ) as EncryptedKeyfileStore;
+    if (envObj.v !== 1 || !envObj.saltB64 || !envObj.ivB64 || !envObj.tagB64 || !envObj.ctB64) {
+      throw new Error("Corrupted Linux encrypted vault keyfile");
+    }
+    const passBuf = this.getOrCreateKeyfilePassphrase();
+    const salt = Buffer.from(envObj.saltB64, "base64");
+    const iv = Buffer.from(envObj.ivB64, "base64");
+    const tag = Buffer.from(envObj.tagB64, "base64");
+    const ct = Buffer.from(envObj.ctB64, "base64");
+    const key = pbkdf2Sync(passBuf, salt, KEYFILE_PBKDF2_ITERS, 32, "sha256");
+    let plain: Buffer | null = null;
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAAD(Buffer.from("agy-fc-linux-vault-v1", "utf8"));
+      decipher.setAuthTag(tag);
+      plain = Buffer.concat([decipher.update(ct), decipher.final()]);
+      const parsed = JSON.parse(plain.toString("utf8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {};
+      }
+      return parsed as Record<string, string>;
+    } finally {
+      passBuf.fill(0);
+      key.fill(0);
+      plain?.fill(0);
+    }
+  }
+
+  private writeKeyfileMap(map: Record<string, string>): void {
+    ensureDirSync(this.vaultDir);
+    const passBuf = this.getOrCreateKeyfilePassphrase();
+    const salt = randomBytes(16);
+    const iv = randomBytes(12);
+    const key = pbkdf2Sync(passBuf, salt, KEYFILE_PBKDF2_ITERS, 32, "sha256");
+    const plain = Buffer.from(JSON.stringify(map), "utf8");
+    try {
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      cipher.setAAD(Buffer.from("agy-fc-linux-vault-v1", "utf8"));
+      const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      const envelope: EncryptedKeyfileStore = {
+        v: 1,
+        saltB64: salt.toString("base64"),
+        ivB64: iv.toString("base64"),
+        tagB64: tag.toString("base64"),
+        ctB64: ct.toString("base64"),
+      };
+      atomicWriteFileSync(this.keyfilePath, JSON.stringify(envelope, null, 2));
+      try {
+        fs.chmodSync(this.keyfilePath, 0o600);
+      } catch {
+        // Best-effort POSIX permissions
+      }
+    } finally {
+      passBuf.fill(0);
+      key.fill(0);
+      plain.fill(0);
+    }
+  }
+
+  private readSecret(target: string): string | null {
+    const libRes = this.tryLibsecretLookup(target);
+    if (libRes.ok && libRes.value !== null) {
+      return libRes.value;
+    }
+    const map = this.readKeyfileMap();
+    return typeof map[target] === "string" ? map[target]! : null;
+  }
+
+  private writeSecret(target: string, secretValue: string): void {
+    if (this.tryLibsecretStore(target, secretValue)) {
+      return;
+    }
+    const map = this.readKeyfileMap();
+    map[target] = secretValue;
+    this.writeKeyfileMap(map);
+  }
+
+  private deleteSecret(target: string): boolean {
+    let deleted = false;
+    const libRes = this.tryLibsecretClear(target);
+    if (libRes.ok && libRes.deleted) {
+      deleted = true;
+    }
+    if (fs.existsSync(this.keyfilePath)) {
+      const map = this.readKeyfileMap();
+      if (Object.prototype.hasOwnProperty.call(map, target)) {
+        delete map[target];
+        this.writeKeyfileMap(map);
+        deleted = true;
+      }
+    }
+    return deleted;
+  }
+
+  private getOrCreateMasterKey(): Buffer {
+    if (this.cachedMasterKey && this.cachedMasterKey.byteLength === 32) {
+      return this.cachedMasterKey;
+    }
+    const existingHex = this.readSecret(LINUX_MASTER_WRAP_TARGET);
+    if (existingHex && /^[0-9a-f]{64}$/i.test(existingHex)) {
+      this.cachedMasterKey = Buffer.from(existingHex, "hex");
+      return this.cachedMasterKey;
+    }
+    const fresh = randomBytes(32);
+    this.writeSecret(LINUX_MASTER_WRAP_TARGET, fresh.toString("hex"));
+    this.cachedMasterKey = fresh;
+    return fresh;
+  }
+
+  public protectBytes(plaintext: Uint8Array, entropy: Uint8Array): Uint8Array {
+    return aesGcmProtectWithMaster(
+      this.getOrCreateMasterKey(),
+      plaintext,
+      entropy,
+    );
+  }
+
+  public unprotectBytes(
+    ciphertext: Uint8Array,
+    entropy: Uint8Array,
+  ): Uint8Array {
+    return aesGcmUnprotectWithMaster(
+      this.getOrCreateMasterKey(),
+      ciphertext,
+      entropy,
+    );
+  }
+
+  public saveFamilyVault(familyId: string, secrets: FamilyVaultSecrets): void {
+    const target = buildVaultTargetName(familyId);
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const plainBytes = serializeInnerVaultPayload(secrets);
+    try {
+      const protectedBytes = this.protectBytes(plainBytes, entropy);
+      const envJson = JSON.stringify({
+        v: 1,
+        ct: Buffer.from(protectedBytes).toString("base64"),
+      });
+      this.writeSecret(target, envJson);
+    } finally {
+      plainBytes.fill(0);
+    }
+  }
+
+  public loadFamilyVault(familyId: string): FamilyVaultSecrets | null {
+    const target = buildVaultTargetName(familyId);
+    const raw = this.readSecret(target);
+    if (!raw) {
+      return null;
+    }
+    const envObj = JSON.parse(raw) as { v?: number; ct?: string };
+    if (envObj.v !== 1 || typeof envObj.ct !== "string") {
+      throw new Error("Unsupported Linux vault envelope version");
+    }
+    const entropy = buildDpapiEntropyBytes(familyId);
+    const plainBytes = this.unprotectBytes(
+      new Uint8Array(Buffer.from(envObj.ct, "base64")),
+      entropy,
+    );
+    try {
+      return parseInnerVaultPayload(plainBytes);
+    } finally {
+      plainBytes.fill(0);
+    }
+  }
+
+  public deleteFamilyVault(familyId: string): boolean {
+    const target = buildVaultTargetName(familyId);
+    return this.deleteSecret(target);
+  }
+}
+
+// ============================================================================
+// 5. Deterministic In-Memory Test Provider (for Unit Tests ONLY)
+// ============================================================================
 
 /**
  * Deterministic in-memory VaultProvider for fast unit/CI tests (simulates entropy-bound DPAPI & CredMan isolation).
@@ -481,15 +1105,12 @@ export class InMemoryVaultProvider implements VaultProvider {
   public saveFamilyVault(familyId: string, secrets: FamilyVaultSecrets): void {
     const target = buildVaultTargetName(familyId);
     const entropy = buildDpapiEntropyBytes(familyId);
-    const jsonBytes = Buffer.from(
-      JSON.stringify({
-        km: Buffer.from(secrets.kMasterRaw).toString("base64"),
-        pk: Buffer.from(secrets.ed25519PrivateKeyPkcs8).toString("base64"),
-        ts: secrets.createdAtMs,
-      }),
-      "utf8",
-    );
-    this.store.set(target, this.protectBytes(jsonBytes, entropy));
+    const jsonBytes = serializeInnerVaultPayload(secrets);
+    try {
+      this.store.set(target, this.protectBytes(jsonBytes, entropy));
+    } finally {
+      jsonBytes.fill(0);
+    }
   }
 
   public loadFamilyVault(familyId: string): FamilyVaultSecrets | null {
@@ -500,14 +1121,11 @@ export class InMemoryVaultProvider implements VaultProvider {
     }
     const entropy = buildDpapiEntropyBytes(familyId);
     const plain = this.unprotectBytes(stored, entropy);
-    const parsed = JSON.parse(
-      Buffer.from(plain).toString("utf8"),
-    ) as InnerVaultPayload;
-    return {
-      kMasterRaw: new Uint8Array(Buffer.from(parsed.km, "base64")),
-      ed25519PrivateKeyPkcs8: new Uint8Array(Buffer.from(parsed.pk, "base64")),
-      createdAtMs: parsed.ts,
-    };
+    try {
+      return parseInnerVaultPayload(plain);
+    } finally {
+      plain.fill(0);
+    }
   }
 
   public deleteFamilyVault(familyId: string): boolean {
@@ -518,12 +1136,27 @@ export class InMemoryVaultProvider implements VaultProvider {
 
 let defaultVaultProvider: VaultProvider | null = null;
 
+/**
+ * Selects the real OS-native persistent `SecretVaultProvider`:
+ * - Windows (`win32`): `Win32DpapiVaultProvider` (DPAPI `ProtectedData` + Credential Manager)
+ * - macOS (`darwin`): `MacOsKeychainVaultProvider` (`security` Keychain CLI)
+ * - Linux/POSIX (`linux`+): `LinuxSecretVaultProvider` (`secret-tool` libsecret + `0o600` PBKDF2-AES-GCM keyfile fallback)
+ */
+export function createPlatformVaultProvider(
+  platform: NodeJS.Platform = process.platform,
+): VaultProvider {
+  if (platform === "win32") {
+    return new Win32DpapiVaultProvider();
+  }
+  if (platform === "darwin") {
+    return new MacOsKeychainVaultProvider();
+  }
+  return new LinuxSecretVaultProvider();
+}
+
 export function getDefaultVaultProvider(): VaultProvider {
   if (!defaultVaultProvider) {
-    defaultVaultProvider =
-      process.platform === "win32"
-        ? new Win32DpapiVaultProvider()
-        : new InMemoryVaultProvider();
+    defaultVaultProvider = createPlatformVaultProvider(process.platform);
   }
   return defaultVaultProvider;
 }

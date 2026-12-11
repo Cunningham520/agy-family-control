@@ -7,6 +7,9 @@ import {
   verifyMemberPinHash,
 } from "./access-jwt.ts";
 import type { EnrolledDeviceRecord } from "./auth-ed25519.ts";
+import { isMissingSchemaError } from "./db-adapter.ts";
+import { recordManualPriceOverridePatterns } from "./pricing-sync.ts";
+import { decryptServerSecret, encryptServerSecret } from "./security.ts";
 import {
   type AgentEnrollRequest,
   CHAT_RETENTION_MS,
@@ -31,6 +34,7 @@ import {
   type PriceCatalogWireItem,
   type ViolationKind,
   type VotingQuorumMode,
+  WEBHOOK_FETCH_TIMEOUT_MS,
   WEB_HANDOFF_TTL_MS,
   WEB_MEMBER_SESSION_TTL_MS,
   type WebhookChannelType,
@@ -39,9 +43,11 @@ import {
   bytesToBase64Url,
   formatZeroPiiWebhookPayload,
   isSameQuotaWindow,
+  maskWebhookTargetUrl,
   normalizeWindowResetAtMs,
   sha256Hex,
   validateWebhookTargetUrl,
+  verifyWebhookResponseSuccess,
 } from "./types.ts";
 
 export interface FamilyRow {
@@ -2759,37 +2765,71 @@ export async function upsertFamilyV2Keys(
     computeV2KeyAuthHashHex(pepper, "owner", params.ownerAuthProofHex),
   ]);
 
-  const write = await db
-    .prepare(
-      `INSERT INTO family_v2_keys (
-         family_id, member_auth_hash, owner_auth_hash, admin_public_key_spki_b64,
-         wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
-         key_version, updated_at_ms, wrapped_data_key_blob
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(family_id) DO UPDATE SET
-         member_auth_hash = excluded.member_auth_hash,
-         owner_auth_hash = excluded.owner_auth_hash,
-         admin_public_key_spki_b64 = excluded.admin_public_key_spki_b64,
-         wrapped_admin_private_key_blob = excluded.wrapped_admin_private_key_blob,
-         wrapped_family_key_for_owner_blob = excluded.wrapped_family_key_for_owner_blob,
-         key_version = excluded.key_version,
-         updated_at_ms = excluded.updated_at_ms,
-         wrapped_data_key_blob = excluded.wrapped_data_key_blob
-       WHERE family_v2_keys.key_version = ?`,
-    )
-    .bind(
-      params.familyId,
-      memberAuthHash,
-      ownerAuthHash,
-      params.adminPublicKeySpkiB64,
-      params.wrappedAdminPrivateKeyBlob,
-      params.wrappedFamilyKeyForOwnerBlob,
-      params.keyVersion,
-      params.nowMs,
-      params.wrappedDataKeyBlob ?? null,
-      params.previousKeyVersion ?? -1,
-    )
-    .run();
+  let write: D1Result<unknown>;
+  try {
+    write = await db
+      .prepare(
+        `INSERT INTO family_v2_keys (
+           family_id, member_auth_hash, owner_auth_hash, admin_public_key_spki_b64,
+           wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
+           key_version, updated_at_ms, wrapped_data_key_blob
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(family_id) DO UPDATE SET
+           member_auth_hash = excluded.member_auth_hash,
+           owner_auth_hash = excluded.owner_auth_hash,
+           admin_public_key_spki_b64 = excluded.admin_public_key_spki_b64,
+           wrapped_admin_private_key_blob = excluded.wrapped_admin_private_key_blob,
+           wrapped_family_key_for_owner_blob = excluded.wrapped_family_key_for_owner_blob,
+           key_version = excluded.key_version,
+           updated_at_ms = excluded.updated_at_ms,
+           wrapped_data_key_blob = excluded.wrapped_data_key_blob
+         WHERE family_v2_keys.key_version = ?`,
+      )
+      .bind(
+        params.familyId,
+        memberAuthHash,
+        ownerAuthHash,
+        params.adminPublicKeySpkiB64,
+        params.wrappedAdminPrivateKeyBlob,
+        params.wrappedFamilyKeyForOwnerBlob,
+        params.keyVersion,
+        params.nowMs,
+        params.wrappedDataKeyBlob ?? null,
+        params.previousKeyVersion ?? -1,
+      )
+      .run();
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    write = await db
+      .prepare(
+        `INSERT INTO family_v2_keys (
+           family_id, member_auth_hash, owner_auth_hash, admin_public_key_spki_b64,
+           wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
+           key_version, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(family_id) DO UPDATE SET
+           member_auth_hash = excluded.member_auth_hash,
+           owner_auth_hash = excluded.owner_auth_hash,
+           admin_public_key_spki_b64 = excluded.admin_public_key_spki_b64,
+           wrapped_admin_private_key_blob = excluded.wrapped_admin_private_key_blob,
+           wrapped_family_key_for_owner_blob = excluded.wrapped_family_key_for_owner_blob,
+           key_version = excluded.key_version,
+           updated_at_ms = excluded.updated_at_ms
+         WHERE family_v2_keys.key_version = ?`,
+      )
+      .bind(
+        params.familyId,
+        memberAuthHash,
+        ownerAuthHash,
+        params.adminPublicKeySpkiB64,
+        params.wrappedAdminPrivateKeyBlob,
+        params.wrappedFamilyKeyForOwnerBlob,
+        params.keyVersion,
+        params.nowMs,
+        params.previousKeyVersion ?? -1,
+      )
+      .run();
+  }
   if (!write.meta.changes) throw new Error("key_version_conflict");
 
   // Also record into `family_key_versions` ring when 0003 is present
@@ -2809,7 +2849,25 @@ export async function upsertFamilyV2Keys(
       params.nowMs,
     )
     .run()
-    .catch(() => {});
+    .catch((err) => {
+      if (!isMissingSchemaError(err)) throw err;
+    });
+
+  // Seed epoch 1 when wrappedDataKeyBlob is provided on initial v2 key setup (0006+)
+  if (params.wrappedDataKeyBlob) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO family_key_epochs (
+           family_id, epoch, wrapped_epoch_key_blob, wrapped_prev_epoch_blob,
+           rotated_by_blind_id, reason, created_at_ms
+         ) VALUES (?, 1, ?, NULL, NULL, 'initial_setup', ?)`,
+      )
+      .bind(params.familyId, params.wrappedDataKeyBlob, params.nowMs)
+      .run()
+      .catch((err) => {
+        if (!isMissingSchemaError(err)) throw err;
+      });
+  }
 }
 
 export async function rotateFamilyV2Keys(
@@ -2835,18 +2893,34 @@ export async function rotateFamilyV2Keys(
     computeV2KeyAuthHashHex(pepper, "owner", params.ownerAuthProofHex),
   ]);
   // Insert the unique version first: a concurrent/stale attempt aborts the entire batch.
-  const result = await db.batch([
-    db.prepare(`INSERT INTO family_key_versions (family_id, key_version, family_key_verifier, owner_key_verifier, owner_ecdh_public_jwk, created_at_ms)
-      VALUES (?, ?, ?, ?, ?, ?)`).bind(params.familyId, nextVersion, memberHash, ownerHash, params.ownerEcdhPublicJwk ?? params.adminPublicKeySpkiB64, params.nowMs),
-    db.prepare(`UPDATE family_v2_keys SET member_auth_hash = ?, owner_auth_hash = ?, wrapped_admin_private_key_blob = ?,
-        wrapped_family_key_for_owner_blob = ?, wrapped_data_key_blob = ?, key_version = ?, updated_at_ms = ?
-      WHERE family_id = ? AND key_version = ? AND admin_public_key_spki_b64 = ?`)
-      .bind(memberHash, ownerHash, params.wrappedAdminPrivateKeyBlob, params.wrappedFamilyKeyForOwnerBlob, params.wrappedDataKeyBlob, nextVersion, params.nowMs, params.familyId, params.previousKeyVersion, params.adminPublicKeySpkiB64),
-    db.prepare("DELETE FROM web_member_sessions WHERE family_id = ?").bind(params.familyId),
-    db.prepare("DELETE FROM web_handoff_tokens WHERE family_id = ? AND consumed_at_ms IS NULL").bind(params.familyId),
-    db.prepare("UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?").bind(params.familyId),
-  ]);
-  const revokedSessions = result[2]!.meta.changes + result[3]!.meta.changes;
+  let result: D1Result<unknown>[];
+  try {
+    result = await db.batch([
+      db.prepare(`INSERT INTO family_key_versions (family_id, key_version, family_key_verifier, owner_key_verifier, owner_ecdh_public_jwk, created_at_ms)
+        VALUES (?, ?, ?, ?, ?, ?)`).bind(params.familyId, nextVersion, memberHash, ownerHash, params.ownerEcdhPublicJwk ?? params.adminPublicKeySpkiB64, params.nowMs),
+      db.prepare(`UPDATE family_v2_keys SET member_auth_hash = ?, owner_auth_hash = ?, wrapped_admin_private_key_blob = ?,
+          wrapped_family_key_for_owner_blob = ?, wrapped_data_key_blob = ?, key_version = ?, updated_at_ms = ?
+        WHERE family_id = ? AND key_version = ? AND admin_public_key_spki_b64 = ?`)
+        .bind(memberHash, ownerHash, params.wrappedAdminPrivateKeyBlob, params.wrappedFamilyKeyForOwnerBlob, params.wrappedDataKeyBlob, nextVersion, params.nowMs, params.familyId, params.previousKeyVersion, params.adminPublicKeySpkiB64),
+      db.prepare("DELETE FROM web_member_sessions WHERE family_id = ?").bind(params.familyId),
+      db.prepare("DELETE FROM web_handoff_tokens WHERE family_id = ? AND consumed_at_ms IS NULL").bind(params.familyId),
+      db.prepare("UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?").bind(params.familyId),
+    ]);
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    result = await db.batch([
+      db.prepare(`INSERT INTO family_key_versions (family_id, key_version, family_key_verifier, owner_key_verifier, owner_ecdh_public_jwk, created_at_ms)
+        VALUES (?, ?, ?, ?, ?, ?)`).bind(params.familyId, nextVersion, memberHash, ownerHash, params.ownerEcdhPublicJwk ?? params.adminPublicKeySpkiB64, params.nowMs),
+      db.prepare(`UPDATE family_v2_keys SET member_auth_hash = ?, owner_auth_hash = ?, wrapped_admin_private_key_blob = ?,
+          wrapped_family_key_for_owner_blob = ?, key_version = ?, updated_at_ms = ?
+        WHERE family_id = ? AND key_version = ? AND admin_public_key_spki_b64 = ?`)
+        .bind(memberHash, ownerHash, params.wrappedAdminPrivateKeyBlob, params.wrappedFamilyKeyForOwnerBlob, nextVersion, params.nowMs, params.familyId, params.previousKeyVersion, params.adminPublicKeySpkiB64),
+      db.prepare("DELETE FROM web_member_sessions WHERE family_id = ?").bind(params.familyId),
+      db.prepare("DELETE FROM web_handoff_tokens WHERE family_id = ? AND consumed_at_ms IS NULL").bind(params.familyId),
+      db.prepare("UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?").bind(params.familyId),
+    ]);
+  }
+  const revokedSessions = (result[2]?.meta.changes ?? 0) + (result[3]?.meta.changes ?? 0);
   const revRow = await db
     .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
     .bind(params.familyId)
@@ -2854,6 +2928,197 @@ export async function rotateFamilyV2Keys(
 
   return {
     keyVersion: nextVersion,
+    revokedSessions,
+    policyRevision: revRow?.policy_revision ?? 1,
+  };
+}
+
+export interface FamilyKeyEpochView {
+  epoch: number;
+  wrappedEpochKeyBlob: string;
+  wrappedPrevEpochKeyBlob: string | null;
+  reason: string;
+  createdAtMs: number;
+}
+
+export async function listFamilyKeyEpochs(
+  db: D1Database,
+  familyId: string,
+): Promise<FamilyKeyEpochView[]> {
+  try {
+    const res = await db
+      .prepare(
+        `SELECT epoch, wrapped_epoch_key_blob, wrapped_prev_epoch_blob, reason, created_at_ms
+         FROM family_key_epochs
+         WHERE family_id = ?
+         ORDER BY epoch ASC
+         LIMIT 64`,
+      )
+      .bind(familyId)
+      .all<{
+        epoch: number;
+        wrapped_epoch_key_blob: string;
+        wrapped_prev_epoch_blob: string | null;
+        reason: string;
+        created_at_ms: number;
+      }>();
+    return (res.results ?? []).map((r) => ({
+      epoch: r.epoch,
+      wrappedEpochKeyBlob: r.wrapped_epoch_key_blob,
+      wrappedPrevEpochKeyBlob: r.wrapped_prev_epoch_blob,
+      reason: r.reason,
+      createdAtMs: r.created_at_ms,
+    }));
+  } catch (err) {
+    if (isMissingSchemaError(err)) return [];
+    throw err;
+  }
+}
+
+/**
+ * Forward-secret Key Epoch rotation (`P1-3`): mints a new cryptographic epoch `familyKey_vN`
+ * that wraps `familyKey_v(N-1)` for history continuity among current members while evicting
+ * any revoked member who cached a prior epoch's `familyKey`.
+ */
+export async function rotateFamilyKeyEpoch(
+  db: D1Database,
+  pepper: string,
+  params: {
+    familyId: string;
+    rotatedByBlindId: string | null;
+    memberAuthProofHex: string;
+    ownerAuthProofHex: string;
+    adminPublicKeySpkiB64: string;
+    wrappedAdminPrivateKeyBlob: string;
+    wrappedFamilyKeyForOwnerBlob: string;
+    ownerEcdhPublicJwk?: string;
+    previousKeyVersion: number;
+    wrappedEpochKeyBlob: string;
+    wrappedPrevEpochKeyBlob?: string | null;
+    reason?: string;
+    nowMs: number;
+  },
+): Promise<{
+  ok: true;
+  keyVersion: number;
+  epoch: number;
+  revokedSessions: number;
+  policyRevision: number;
+} | { ok: false; status: 400 | 409; errorCode: string }> {
+  let maxEpoch = 0;
+  try {
+    const epRow = await db
+      .prepare(`SELECT MAX(epoch) AS max_ep FROM family_key_epochs WHERE family_id = ?`)
+      .bind(params.familyId)
+      .first<{ max_ep: number | null }>();
+    maxEpoch = Number(epRow?.max_ep ?? 0);
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { ok: false, status: 400, errorCode: "migration_0006_required" };
+    }
+    throw err;
+  }
+
+  const nextEpoch = maxEpoch + 1;
+  const nextVersion = params.previousKeyVersion + 1;
+  const [memberHash, ownerHash] = await Promise.all([
+    computeV2KeyAuthHashHex(pepper, "member", params.memberAuthProofHex),
+    computeV2KeyAuthHashHex(pepper, "owner", params.ownerAuthProofHex),
+  ]);
+
+  let result: D1Result<unknown>[];
+  try {
+    result = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO family_key_versions (
+             family_id, key_version, family_key_verifier, owner_key_verifier,
+             owner_ecdh_public_jwk, created_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          params.familyId,
+          nextVersion,
+          memberHash,
+          ownerHash,
+          params.ownerEcdhPublicJwk ?? params.adminPublicKeySpkiB64,
+          params.nowMs,
+        ),
+      db
+        .prepare(
+          `INSERT INTO family_key_epochs (
+             family_id, epoch, wrapped_epoch_key_blob, wrapped_prev_epoch_blob,
+             rotated_by_blind_id, reason, created_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          params.familyId,
+          nextEpoch,
+          params.wrappedEpochKeyBlob,
+          params.wrappedPrevEpochKeyBlob ?? null,
+          params.rotatedByBlindId,
+          (params.reason ?? "member_revocation").trim().slice(0, 64),
+          params.nowMs,
+        ),
+      db
+        .prepare(
+          `UPDATE family_v2_keys
+           SET member_auth_hash = ?, owner_auth_hash = ?, wrapped_admin_private_key_blob = ?,
+               wrapped_family_key_for_owner_blob = ?, wrapped_data_key_blob = ?,
+               key_version = ?, updated_at_ms = ?
+           WHERE family_id = ? AND key_version = ? AND admin_public_key_spki_b64 = ?`,
+        )
+        .bind(
+          memberHash,
+          ownerHash,
+          params.wrappedAdminPrivateKeyBlob,
+          params.wrappedFamilyKeyForOwnerBlob,
+          params.wrappedEpochKeyBlob,
+          nextVersion,
+          params.nowMs,
+          params.familyId,
+          params.previousKeyVersion,
+          params.adminPublicKeySpkiB64,
+        ),
+      db
+        .prepare(`DELETE FROM web_member_sessions WHERE family_id = ?`)
+        .bind(params.familyId),
+      db
+        .prepare(
+          `DELETE FROM web_handoff_tokens WHERE family_id = ? AND consumed_at_ms IS NULL`,
+        )
+        .bind(params.familyId),
+      db
+        .prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        )
+        .bind(params.familyId),
+    ]);
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { ok: false, status: 400, errorCode: "migration_0006_required" };
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/UNIQUE|constraint/i.test(msg)) {
+      return { ok: false, status: 409, errorCode: "key_version_conflict" };
+    }
+    throw err;
+  }
+
+  if ((result[2]?.meta.changes ?? 0) === 0) {
+    return { ok: false, status: 409, errorCode: "key_version_conflict" };
+  }
+  const revokedSessions =
+    (result[3]?.meta.changes ?? 0) + (result[4]?.meta.changes ?? 0);
+  const revRow = await db
+    .prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+    .bind(params.familyId)
+    .first<{ policy_revision: number }>();
+
+  return {
+    ok: true,
+    keyVersion: nextVersion,
+    epoch: nextEpoch,
     revokedSessions,
     policyRevision: revRow?.policy_revision ?? 1,
   };
@@ -2909,8 +3174,24 @@ export async function getFamilyV2Keys(
       )
       .bind(familyId)
       .first<FamilyV2KeysRow>();
-  } catch {
-    return null;
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    try {
+      const legacy = await db
+        .prepare(
+          `SELECT family_id, member_auth_hash, owner_auth_hash, admin_public_key_spki_b64,
+                  wrapped_admin_private_key_blob, wrapped_family_key_for_owner_blob,
+                  key_version, updated_at_ms
+           FROM family_v2_keys
+           WHERE family_id = ?`,
+        )
+        .bind(familyId)
+        .first<Omit<FamilyV2KeysRow, "wrapped_data_key_blob">>();
+      return legacy ? { ...legacy, wrapped_data_key_blob: null } : null;
+    } catch (legacyErr) {
+      if (isMissingSchemaError(legacyErr)) return null;
+      throw legacyErr;
+    }
   }
 }
 
@@ -3143,40 +3424,52 @@ export async function claimWebMemberSessionWithPin(
 
   if (!verify.valid) {
     if (hasLockoutTable) {
-      const priorFailures =
-        lockoutRow &&
-        (lockoutRow.locked_until_ms == null ||
-          lockoutRow.locked_until_ms <= params.nowMs)
-          ? lockoutRow.locked_until_ms != null
-            ? 0
-            : lockoutRow.failed_attempts
-          : 0;
-      const nextFailures = priorFailures + 1;
-      const lockedUntilMs =
-        nextFailures >= PIN_MAX_FAILED_ATTEMPTS
-          ? params.nowMs + PIN_LOCKOUT_MS
-          : null;
-
-      await db
+      // P1-8: Atomic SQL increment & threshold lockout (eliminates concurrent TOCTOU race!)
+      const updatedLockout = await db
         .prepare(
           `INSERT INTO pin_lockouts (
              family_id, account_blind_id, failed_attempts, locked_until_ms, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?)
+           ) VALUES (
+             ?, ?, 1,
+             CASE WHEN 1 >= ? THEN ? + ? ELSE NULL END,
+             ?
+           )
            ON CONFLICT(family_id, account_blind_id) DO UPDATE SET
-             failed_attempts = excluded.failed_attempts,
-             locked_until_ms = excluded.locked_until_ms,
-             updated_at_ms = excluded.updated_at_ms`,
+             failed_attempts = CASE
+               WHEN pin_lockouts.locked_until_ms IS NOT NULL
+                 AND pin_lockouts.locked_until_ms <= excluded.updated_at_ms
+               THEN 1
+               ELSE pin_lockouts.failed_attempts + 1
+             END,
+             locked_until_ms = CASE
+               WHEN (
+                 CASE
+                   WHEN pin_lockouts.locked_until_ms IS NOT NULL
+                     AND pin_lockouts.locked_until_ms <= excluded.updated_at_ms
+                   THEN 1
+                   ELSE pin_lockouts.failed_attempts + 1
+                 END
+               ) >= ?
+               THEN excluded.updated_at_ms + ?
+               ELSE NULL
+             END,
+             updated_at_ms = excluded.updated_at_ms
+           RETURNING failed_attempts, locked_until_ms`,
         )
         .bind(
           params.familyId,
           params.accountBlindId,
-          nextFailures,
-          lockedUntilMs,
+          PIN_MAX_FAILED_ATTEMPTS,
           params.nowMs,
+          PIN_LOCKOUT_MS,
+          params.nowMs,
+          PIN_MAX_FAILED_ATTEMPTS,
+          PIN_LOCKOUT_MS,
         )
-        .run();
+        .first<{ failed_attempts: number; locked_until_ms: number | null }>();
 
-      if (lockedUntilMs !== null) {
+      const lockedUntilMs = updatedLockout?.locked_until_ms ?? null;
+      if (lockedUntilMs !== null && lockedUntilMs > params.nowMs) {
         await recordAdminAuditEvent(db, {
           familyId: params.familyId,
           actorBlindId: params.accountBlindId,
@@ -3188,7 +3481,10 @@ export async function claimWebMemberSessionWithPin(
           ok: false,
           status: 429,
           errorCode: "pin_locked",
-          retryAfterSec: Math.ceil(PIN_LOCKOUT_MS / 1000),
+          retryAfterSec: Math.max(
+            1,
+            Math.ceil((lockedUntilMs - params.nowMs) / 1000),
+          ),
         };
       }
     }
@@ -4726,10 +5022,14 @@ export async function listChatRoomsForAccount(
       wrappedKeyBlob: string;
     }>
   >();
+  const wrapCountsByRoomVersion = new Map<string, Set<string>>();
   for (const w of wrapsRes.results ?? []) {
-    if (
-      w.account_blind_id !== params.accountBlindId
-    ) {
+    const rvKey = `${w.room_id}|${w.key_version}`;
+    const covered = wrapCountsByRoomVersion.get(rvKey) ?? new Set<string>();
+    covered.add(w.account_blind_id);
+    wrapCountsByRoomVersion.set(rvKey, covered);
+
+    if (w.account_blind_id !== params.accountBlindId) {
       continue;
     }
     const list = wrapsByRoom.get(w.room_id) ?? [];
@@ -4749,16 +5049,27 @@ export async function listChatRoomsForAccount(
   );
 
   const rooms = (roomsRes.results ?? [])
-    .map((r) => ({
-      roomId: r.room_id,
-      e2eeRoomNameBlob: r.e2ee_room_name_blob,
-      creatorAccountBlindId: r.creator_account_blind_id,
-      keyVersion: r.key_version,
-      isDefaultFamilyRoom: r.is_default_family_room === 1,
-      memberAccountBlindIds: membersByRoom.get(r.room_id) ?? [],
-      roomKeyWraps: wrapsByRoom.get(r.room_id) ?? [],
-      createdAtMs: r.created_at_ms,
-    }))
+    .map((r) => {
+      const memberIds = membersByRoom.get(r.room_id) ?? [];
+      const isDefault = r.is_default_family_room === 1;
+      const coveredAtCurrent =
+        wrapCountsByRoomVersion.get(`${r.room_id}|${r.key_version}`) ?? new Set<string>();
+      const needsRekey =
+        !isDefault &&
+        memberIds.length > 0 &&
+        memberIds.some((id) => !coveredAtCurrent.has(id));
+      return {
+        roomId: r.room_id,
+        e2eeRoomNameBlob: r.e2ee_room_name_blob,
+        creatorAccountBlindId: r.creator_account_blind_id,
+        keyVersion: r.key_version,
+        isDefaultFamilyRoom: isDefault,
+        needsRekey,
+        memberAccountBlindIds: memberIds,
+        roomKeyWraps: wrapsByRoom.get(r.room_id) ?? [],
+        createdAtMs: r.created_at_ms,
+      };
+    })
     .filter((r) => {
       if (params.isAdmin && r.isDefaultFamilyRoom) return true;
       if (!params.accountBlindId) return false;
@@ -4885,16 +5196,153 @@ export async function createChatRoomInD1(
 }
 
 /**
+ * Re-keys a private chat room (`P1-2`): allows remaining room members (or admin) to upload
+ * freshly wrapped ECDH keys at `keyVersion = expectedKeyVersion + 1` so private rooms
+ * recover cleanly after `removeFamilyMember()` bumps `key_version`.
+ */
+export async function rekeyChatRoomInD1(
+  db: D1Database,
+  params: {
+    familyId: string;
+    roomId: string;
+    actorAccountBlindId: string;
+    actorIsAdmin: boolean;
+    expectedKeyVersion?: number;
+    roomKeyWraps?: ChatRoomKeyWrapItem[];
+    nowMs: number;
+  },
+): Promise<
+  | { ok: true; keyVersion: number; memberAccountBlindIds: string[] }
+  | { ok: false; status: 400 | 403 | 404 | 409; errorCode: string }
+> {
+  const roomRow = await db
+    .prepare(
+      `SELECT room_id, creator_account_blind_id, is_default_family_room, key_version
+       FROM chat_rooms
+       WHERE family_id = ? AND room_id = ?`,
+    )
+    .bind(params.familyId, params.roomId)
+    .first<{
+      room_id: string;
+      is_default_family_room: number;
+      creator_account_blind_id: string;
+      key_version: number;
+    }>();
+  if (!roomRow) {
+    return { ok: false, status: 404, errorCode: "room_not_found" };
+  }
+  if (roomRow.is_default_family_room) {
+    return { ok: false, status: 400, errorCode: "family_room_members_fixed" };
+  }
+  const current = await listChatRoomMemberIds(db, params.familyId, params.roomId);
+  if (!params.actorIsAdmin && !current.includes(params.actorAccountBlindId)) {
+    return { ok: false, status: 403, errorCode: "not_room_member" };
+  }
+  if (params.expectedKeyVersion !== roomRow.key_version) {
+    return { ok: false, status: 409, errorCode: "room_version_changed" };
+  }
+  if (current.length === 0) {
+    return { ok: false, status: 400, errorCode: "room_has_no_members" };
+  }
+  if (!hasCompleteWraps(current, params.roomKeyWraps)) {
+    return { ok: false, status: 400, errorCode: "room_keys_required" };
+  }
+
+  const revision = roomRow.key_version + 1;
+  const change = crypto.randomUUID();
+  const scope = [params.familyId, params.roomId, change];
+  const guard =
+    "EXISTS (SELECT 1 FROM chat_rooms WHERE family_id = ? AND room_id = ? AND membership_change_id = ?)";
+
+  try {
+    const writes: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `UPDATE chat_rooms
+           SET key_version = ?, membership_change_id = ?
+           WHERE family_id = ? AND room_id = ? AND key_version = ?`,
+        )
+        .bind(revision, change, params.familyId, params.roomId, roomRow.key_version),
+    ];
+    for (const wrap of params.roomKeyWraps ?? []) {
+      writes.push(
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO chat_room_key_wraps (
+               family_id, room_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
+             ) SELECT ?, ?, ?, ?, ?, ? WHERE ${guard}`,
+          )
+          .bind(
+            params.familyId,
+            params.roomId,
+            revision,
+            wrap.accountBlindId,
+            wrap.wrappedKeyBlob,
+            params.nowMs,
+            ...scope,
+          ),
+      );
+    }
+    const [commit] = await db.batch(writes);
+    if (!commit?.meta.changes) {
+      return { ok: false, status: 409, errorCode: "room_version_changed" };
+    }
+    return { ok: true, keyVersion: revision, memberAccountBlindIds: current };
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    // Pre-0005 fallback without `membership_change_id`
+    const legacyGuard =
+      "EXISTS (SELECT 1 FROM chat_rooms WHERE family_id = ? AND room_id = ? AND key_version = ?)";
+    const writes: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `UPDATE chat_rooms
+           SET key_version = ?
+           WHERE family_id = ? AND room_id = ? AND key_version = ?`,
+        )
+        .bind(revision, params.familyId, params.roomId, roomRow.key_version),
+    ];
+    for (const wrap of params.roomKeyWraps ?? []) {
+      writes.push(
+        db
+          .prepare(
+            `INSERT OR REPLACE INTO chat_room_key_wraps (
+               family_id, room_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms
+             ) SELECT ?, ?, ?, ?, ?, ? WHERE ${legacyGuard}`,
+          )
+          .bind(
+            params.familyId,
+            params.roomId,
+            revision,
+            wrap.accountBlindId,
+            wrap.wrappedKeyBlob,
+            params.nowMs,
+            params.familyId,
+            params.roomId,
+            revision,
+          ),
+      );
+    }
+    const [commit] = await db.batch(writes);
+    if (!commit?.meta.changes) {
+      return { ok: false, status: 409, errorCode: "room_version_changed" };
+    }
+    return { ok: true, keyVersion: revision, memberAccountBlindIds: current };
+  }
+}
+
+/**
  * Enforces `B-02` membership authorization (admin or room creator only;
- * ordinary members may ONLY remove themselves) and `B-03` key_version rotation on kick!
+ * ordinary members may ONLY remove themselves), `B-03` key_version rotation on kick,
+ * and `P1-2` explicit `rekey` op!
  */
 export async function updateChatRoomMemberInD1(
   db: D1Database,
   params: {
     familyId: string;
     roomId: string;
-    op: "add" | "remove";
-    accountBlindId: string;
+    op: "add" | "remove" | "rekey";
+    accountBlindId?: string;
     actorAccountBlindId: string;
     actorIsAdmin: boolean;
     expectedKeyVersion?: number;
@@ -4905,6 +5353,23 @@ export async function updateChatRoomMemberInD1(
   | { ok: true; keyVersion: number }
   | { ok: false; status: 400 | 403 | 404 | 409; errorCode: string }
 > {
+  if (params.op === "rekey") {
+    const res = await rekeyChatRoomInD1(db, {
+      familyId: params.familyId,
+      roomId: params.roomId,
+      actorAccountBlindId: params.actorAccountBlindId,
+      actorIsAdmin: params.actorIsAdmin,
+      expectedKeyVersion: params.expectedKeyVersion,
+      roomKeyWraps: params.roomKeyWraps,
+      nowMs: params.nowMs,
+    });
+    if (!res.ok) return res;
+    return { ok: true, keyVersion: res.keyVersion };
+  }
+  const targetAccountBlindId = params.accountBlindId;
+  if (!targetAccountBlindId) {
+    return { ok: false, status: 400, errorCode: "account_blind_id_required" };
+  }
   const roomRow = await db
     .prepare(
       `SELECT room_id, creator_account_blind_id, is_default_family_room, key_version
@@ -4927,7 +5392,7 @@ export async function updateChatRoomMemberInD1(
     roomRow.creator_account_blind_id === params.actorAccountBlindId;
   const isSelfLeave =
     params.op === "remove" &&
-    params.accountBlindId === params.actorAccountBlindId;
+    targetAccountBlindId === params.actorAccountBlindId;
 
   if (!params.actorIsAdmin && !isCreator && !isSelfLeave) {
     return {
@@ -4942,38 +5407,65 @@ export async function updateChatRoomMemberInD1(
   const current = await listChatRoomMemberIds(db, params.familyId, params.roomId);
   if (params.op === "add") {
     const account = await db.prepare("SELECT account_blind_id FROM family_accounts WHERE family_id = ? AND account_blind_id = ?")
-      .bind(params.familyId, params.accountBlindId).first();
+      .bind(params.familyId, targetAccountBlindId).first();
     if (!account) return { ok: false, status: 403, errorCode: "member_not_in_family" };
-  } else if (!current.includes(params.accountBlindId)) {
+  } else if (!current.includes(targetAccountBlindId)) {
     return { ok: false, status: 404, errorCode: "not_room_member" };
   }
-  const remaining = params.op === "add" ? [...new Set([...current, params.accountBlindId])] : current.filter(id => id !== params.accountBlindId);
+  const remaining = params.op === "add" ? [...new Set([...current, targetAccountBlindId])] : current.filter(id => id !== targetAccountBlindId);
   if (remaining.length > MAX_CHAT_ROOM_MEMBERS) return { ok: false, status: 400, errorCode: "room_member_limit_exceeded" };
   if (!hasCompleteWraps(remaining, params.roomKeyWraps)) return { ok: false, status: 400, errorCode: "room_keys_required" };
   const revision = roomRow.key_version + 1;
   const change = crypto.randomUUID();
   const scope = [params.familyId, params.roomId, change];
   const guard = "EXISTS (SELECT 1 FROM chat_rooms WHERE family_id = ? AND room_id = ? AND membership_change_id = ?)";
-  const writes = [
-    db.prepare("UPDATE chat_rooms SET key_version = ?, membership_change_id = ? WHERE family_id = ? AND room_id = ? AND key_version = ?")
-      .bind(revision, change, params.familyId, params.roomId, roomRow.key_version),
-  ];
-  if (params.op === "add") {
-    writes.push(db.prepare("INSERT OR IGNORE INTO chat_room_members (family_id, room_id, account_blind_id, joined_at_ms) SELECT ?, ?, ?, ? WHERE " + guard)
-      .bind(params.familyId, params.roomId, params.accountBlindId, params.nowMs, ...scope));
-  } else {
-    for (const table of ["chat_room_members", "chat_room_key_wraps"]) {
-      writes.push(db.prepare("DELETE FROM " + table + " WHERE family_id = ? AND room_id = ? AND account_blind_id = ? AND " + guard)
-        .bind(params.familyId, params.roomId, params.accountBlindId, ...scope));
+  try {
+    const writes = [
+      db.prepare("UPDATE chat_rooms SET key_version = ?, membership_change_id = ? WHERE family_id = ? AND room_id = ? AND key_version = ?")
+        .bind(revision, change, params.familyId, params.roomId, roomRow.key_version),
+    ];
+    if (params.op === "add") {
+      writes.push(db.prepare("INSERT OR IGNORE INTO chat_room_members (family_id, room_id, account_blind_id, joined_at_ms) SELECT ?, ?, ?, ? WHERE " + guard)
+        .bind(params.familyId, params.roomId, targetAccountBlindId, params.nowMs, ...scope));
+    } else {
+      for (const table of ["chat_room_members", "chat_room_key_wraps"]) {
+        writes.push(db.prepare("DELETE FROM " + table + " WHERE family_id = ? AND room_id = ? AND account_blind_id = ? AND " + guard)
+          .bind(params.familyId, params.roomId, targetAccountBlindId, ...scope));
+      }
     }
+    for (const wrap of params.roomKeyWraps ?? []) {
+      writes.push(db.prepare("INSERT INTO chat_room_key_wraps (family_id, room_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms) SELECT ?, ?, ?, ?, ?, ? WHERE " + guard)
+        .bind(params.familyId, params.roomId, revision, wrap.accountBlindId, wrap.wrappedKeyBlob, params.nowMs, ...scope));
+    }
+    const [commit] = await db.batch(writes);
+    if (!commit?.meta.changes) return { ok: false, status: 409, errorCode: "room_version_changed" };
+    return { ok: true, keyVersion: revision };
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    // Pre-0005 fallback without `membership_change_id`
+    const legacyScope = [params.familyId, params.roomId, revision];
+    const legacyGuard = "EXISTS (SELECT 1 FROM chat_rooms WHERE family_id = ? AND room_id = ? AND key_version = ?)";
+    const writes = [
+      db.prepare("UPDATE chat_rooms SET key_version = ? WHERE family_id = ? AND room_id = ? AND key_version = ?")
+        .bind(revision, params.familyId, params.roomId, roomRow.key_version),
+    ];
+    if (params.op === "add") {
+      writes.push(db.prepare("INSERT OR IGNORE INTO chat_room_members (family_id, room_id, account_blind_id, joined_at_ms) SELECT ?, ?, ?, ? WHERE " + legacyGuard)
+        .bind(params.familyId, params.roomId, targetAccountBlindId, params.nowMs, ...legacyScope));
+    } else {
+      for (const table of ["chat_room_members", "chat_room_key_wraps"]) {
+        writes.push(db.prepare("DELETE FROM " + table + " WHERE family_id = ? AND room_id = ? AND account_blind_id = ? AND " + legacyGuard)
+          .bind(params.familyId, params.roomId, targetAccountBlindId, ...legacyScope));
+      }
+    }
+    for (const wrap of params.roomKeyWraps ?? []) {
+      writes.push(db.prepare("INSERT INTO chat_room_key_wraps (family_id, room_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms) SELECT ?, ?, ?, ?, ?, ? WHERE " + legacyGuard)
+        .bind(params.familyId, params.roomId, revision, wrap.accountBlindId, wrap.wrappedKeyBlob, params.nowMs, ...legacyScope));
+    }
+    const [commit] = await db.batch(writes);
+    if (!commit?.meta.changes) return { ok: false, status: 409, errorCode: "room_version_changed" };
+    return { ok: true, keyVersion: revision };
   }
-  for (const wrap of params.roomKeyWraps ?? []) {
-    writes.push(db.prepare("INSERT INTO chat_room_key_wraps (family_id, room_id, key_version, account_blind_id, wrapped_key_blob, created_at_ms) SELECT ?, ?, ?, ?, ?, ? WHERE " + guard)
-      .bind(params.familyId, params.roomId, revision, wrap.accountBlindId, wrap.wrappedKeyBlob, params.nowMs, ...scope));
-  }
-  const [commit] = await db.batch(writes);
-  if (!commit?.meta.changes) return { ok: false, status: 409, errorCode: "room_version_changed" };
-  return { ok: true, keyVersion: revision };
 }
 
 export async function listChatMessagesInD1(
@@ -5032,26 +5524,58 @@ export async function listChatMessagesInD1(
   }
 
   const lim = Math.min(100, Math.max(1, Math.floor(params.limit ?? 50)));
-  const res = await db
-    .prepare(
-      `SELECT msg_id, room_id, sender_account_blind_id, msg_kind, e2ee_body_blob, sent_at_ms, key_version
-       FROM chat_messages
-       WHERE family_id = ? AND room_id = ?
-       ORDER BY sent_at_ms DESC
-       LIMIT ?`,
-    )
-    .bind(params.familyId, params.roomId, lim)
-    .all<{
-      key_version: number | null;
-      msg_id: string;
-      room_id: string;
-      sender_account_blind_id: string;
-      msg_kind: "text" | "quota_card" | "grant_ref";
-      e2ee_body_blob: string;
-      sent_at_ms: number;
-    }>();
+  let rawRows: Array<{
+    key_version: number | null;
+    msg_id: string;
+    room_id: string;
+    sender_account_blind_id: string;
+    msg_kind: "text" | "quota_card" | "grant_ref";
+    e2ee_body_blob: string;
+    sent_at_ms: number;
+  }> = [];
+  try {
+    const res = await db
+      .prepare(
+        `SELECT msg_id, room_id, sender_account_blind_id, msg_kind, e2ee_body_blob, sent_at_ms, key_version
+         FROM chat_messages
+         WHERE family_id = ? AND room_id = ?
+         ORDER BY sent_at_ms DESC
+         LIMIT ?`,
+      )
+      .bind(params.familyId, params.roomId, lim)
+      .all<{
+        key_version: number | null;
+        msg_id: string;
+        room_id: string;
+        sender_account_blind_id: string;
+        msg_kind: "text" | "quota_card" | "grant_ref";
+        e2ee_body_blob: string;
+        sent_at_ms: number;
+      }>();
+    rawRows = res.results ?? [];
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    const legacy = await db
+      .prepare(
+        `SELECT msg_id, room_id, sender_account_blind_id, msg_kind, e2ee_body_blob, sent_at_ms
+         FROM chat_messages
+         WHERE family_id = ? AND room_id = ?
+         ORDER BY sent_at_ms DESC
+         LIMIT ?`,
+      )
+      .bind(params.familyId, params.roomId, lim)
+      .all<{
+        msg_id: string;
+        room_id: string;
+        sender_account_blind_id: string;
+        msg_kind: "text" | "quota_card" | "grant_ref";
+        e2ee_body_blob: string;
+        sent_at_ms: number;
+      }>();
+    rawRows = (legacy.results ?? []).map((r) => ({ ...r, key_version: null }));
+  }
 
-  const messages = (res.results ?? [])
+  const messages = rawRows
     .map((m) => ({
       keyVersion: m.key_version,
       msgId: m.msg_id,
@@ -5093,27 +5617,7 @@ export async function insertChatMessageAndPrune(
   }
 
   const cutoffMs = params.nowMs - CHAT_RETENTION_MS;
-  const [insert] = await db.batch([
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO chat_messages (
-           msg_id, room_id, family_id, sender_account_blind_id,
-           msg_kind, e2ee_body_blob, sent_at_ms, key_version
-         ) SELECT ?, ?, ?, ?, ?, ?, ?, r.key_version FROM chat_rooms r
-           WHERE r.family_id = ? AND r.room_id = ? AND (r.key_version = ? OR (r.is_default_family_room = 1 AND ? IS NULL))
-             AND EXISTS (SELECT 1 FROM chat_room_members WHERE room_id = r.room_id AND account_blind_id = ?)
-             AND (r.is_default_family_room = 1 OR EXISTS (SELECT 1 FROM chat_room_key_wraps WHERE room_id = r.room_id AND key_version = r.key_version AND account_blind_id = ?))`,
-      )
-      .bind(
-        params.msgId,
-        params.roomId,
-        params.familyId,
-        params.senderAccountBlindId,
-        params.msgKind,
-        params.e2eeBodyBlob,
-        params.sentAtMs, params.familyId, params.roomId, params.keyVersion ?? null, params.keyVersion ?? null,
-        params.senderAccountBlindId, params.senderAccountBlindId,
-      ),
+  const pruneStmts: D1PreparedStatement[] = [
     db
       .prepare(
         `DELETE FROM chat_messages
@@ -5137,7 +5641,70 @@ export async function insertChatMessageAndPrune(
         params.roomId,
         MAX_CHAT_MESSAGES_PER_ROOM,
       ),
-  ]);
+  ];
+
+  let insert: D1Result<unknown> | undefined;
+  try {
+    [insert] = await db.batch([
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO chat_messages (
+             msg_id, room_id, family_id, sender_account_blind_id,
+             msg_kind, e2ee_body_blob, sent_at_ms, key_version
+           ) SELECT ?, ?, ?, ?, ?, ?, ?, r.key_version FROM chat_rooms r
+             WHERE r.family_id = ? AND r.room_id = ? AND (r.key_version = ? OR (r.is_default_family_room = 1 AND ? IS NULL))
+               AND EXISTS (SELECT 1 FROM chat_room_members WHERE room_id = r.room_id AND account_blind_id = ?)
+               AND (r.is_default_family_room = 1 OR EXISTS (SELECT 1 FROM chat_room_key_wraps WHERE room_id = r.room_id AND key_version = r.key_version AND account_blind_id = ?))`,
+        )
+        .bind(
+          params.msgId,
+          params.roomId,
+          params.familyId,
+          params.senderAccountBlindId,
+          params.msgKind,
+          params.e2eeBodyBlob,
+          params.sentAtMs,
+          params.familyId,
+          params.roomId,
+          params.keyVersion ?? null,
+          params.keyVersion ?? null,
+          params.senderAccountBlindId,
+          params.senderAccountBlindId,
+        ),
+      ...pruneStmts,
+    ]);
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+    // Pre-0005 fallback without `chat_messages.key_version`
+    [insert] = await db.batch([
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO chat_messages (
+             msg_id, room_id, family_id, sender_account_blind_id,
+             msg_kind, e2ee_body_blob, sent_at_ms
+           ) SELECT ?, ?, ?, ?, ?, ?, ? FROM chat_rooms r
+             WHERE r.family_id = ? AND r.room_id = ? AND (r.key_version = ? OR (r.is_default_family_room = 1 AND ? IS NULL))
+               AND EXISTS (SELECT 1 FROM chat_room_members WHERE room_id = r.room_id AND account_blind_id = ?)
+               AND (r.is_default_family_room = 1 OR EXISTS (SELECT 1 FROM chat_room_key_wraps WHERE room_id = r.room_id AND key_version = r.key_version AND account_blind_id = ?))`,
+        )
+        .bind(
+          params.msgId,
+          params.roomId,
+          params.familyId,
+          params.senderAccountBlindId,
+          params.msgKind,
+          params.e2eeBodyBlob,
+          params.sentAtMs,
+          params.familyId,
+          params.roomId,
+          params.keyVersion ?? null,
+          params.keyVersion ?? null,
+          params.senderAccountBlindId,
+          params.senderAccountBlindId,
+        ),
+      ...pruneStmts,
+    ]);
+  }
 
   if (!insert?.meta.changes) return { ok: false, status: 409, errorCode: "room_version_changed" };
   return { ok: true, msgId: params.msgId, memberAccountBlindIds: members };
@@ -5341,6 +5908,10 @@ export async function upsertPriceCatalogEntries(
   });
 
   await db.batch(stmts);
+  await recordManualPriceOverridePatterns(
+    db,
+    entries.map((e) => e.modelPattern),
+  );
 
   try {
     await db
@@ -5420,7 +5991,8 @@ export async function upsertPoolCalibration(
 }
 
 // ============================================================================
-// Zero-PII Notification Webhooks CRUD & Dispatch (`B-36`: generic + telegram)
+// Zero-PII Notification Webhooks CRUD & Hardened Multi-Platform Dispatch
+// (`generic`, `telegram`, `feishu`, `dingtalk`, `wecom`, `discord`)
 // ============================================================================
 
 function parseEventsJson(raw: string): WebhookEventType[] {
@@ -5432,7 +6004,24 @@ function parseEventsJson(raw: string): WebhookEventType[] {
   }
 }
 
-export async function listFamilyWebhooks(db: D1Database, familyId: string) {
+function shouldEncryptWebhookUrl(channelType: WebhookChannelType, url: string): boolean {
+  if (channelType !== "generic") return true;
+  return /\/bot[^/]+\/|[?&](?:access_token|key|token)=/i.test(url);
+}
+
+function webhookUrlAad(familyId: string, webhookId: string): string {
+  return `wh-url:${familyId}:${webhookId}`;
+}
+
+function webhookSecretAad(familyId: string, webhookId: string): string {
+  return `wh-sec:${familyId}:${webhookId}`;
+}
+
+export async function listFamilyWebhooks(
+  db: D1Database,
+  familyId: string,
+  env?: Partial<Env>,
+) {
   try {
     const res = await db
       .prepare(
@@ -5458,21 +6047,33 @@ export async function listFamilyWebhooks(db: D1Database, familyId: string) {
         updated_at_ms: number;
       }>();
 
-    return (res.results ?? []).map((r) => ({
-      webhookId: r.webhook_id,
-      channelType: r.channel_type,
-      label: r.label,
-      targetUrl: r.target_url,
-      hasSecret: r.has_secret === 1,
-      events: parseEventsJson(r.events_json),
-      enabled: r.enabled === 1,
-      cooldownSec: r.cooldown_sec,
-      lastSentAtMs: r.last_sent_at_ms,
-      createdAtMs: r.created_at_ms,
-      updatedAtMs: r.updated_at_ms,
-    }));
-  } catch {
-    return [];
+    const rows = res.results ?? [];
+    const out = [];
+    for (const r of rows) {
+      const decryptedUrl =
+        (await decryptServerSecret(
+          env,
+          r.target_url,
+          webhookUrlAad(familyId, r.webhook_id),
+        )) ?? r.target_url;
+      out.push({
+        webhookId: r.webhook_id,
+        channelType: r.channel_type,
+        label: r.label,
+        targetUrl: maskWebhookTargetUrl(r.channel_type, decryptedUrl),
+        hasSecret: r.has_secret === 1,
+        events: parseEventsJson(r.events_json),
+        enabled: r.enabled === 1,
+        cooldownSec: r.cooldown_sec,
+        lastSentAtMs: r.last_sent_at_ms,
+        createdAtMs: r.created_at_ms,
+        updatedAtMs: r.updated_at_ms,
+      });
+    }
+    return out;
+  } catch (err) {
+    if (isMissingSchemaError(err)) return [];
+    throw err;
   }
 }
 
@@ -5490,11 +6091,14 @@ export async function createFamilyWebhook(
     cooldownSec: number;
     nowMs: number;
   },
+  env?: Partial<Env>,
 ): Promise<
   | { ok: true; webhookId: string; targetUrl: string }
   | { ok: false; status: 400; errorCode: string }
 > {
-  const urlCheck = validateWebhookTargetUrl(params.targetUrl);
+  const urlCheck = validateWebhookTargetUrl(params.targetUrl, {
+    blockedHosts: [env?.DASHBOARD_HOST, env?.AGENT_API_HOST],
+  });
   if (!urlCheck.ok) {
     return { ok: false, status: 400, errorCode: urlCheck.error };
   }
@@ -5509,33 +6113,57 @@ export async function createFamilyWebhook(
     return { ok: false, status: 400, errorCode: "webhook_limit_exceeded" };
   }
 
+  const storedUrl = shouldEncryptWebhookUrl(
+    params.channelType,
+    urlCheck.normalizedUrl,
+  )
+    ? ((await encryptServerSecret(
+        env,
+        urlCheck.normalizedUrl,
+        webhookUrlAad(params.familyId, params.webhookId),
+      )) ?? urlCheck.normalizedUrl)
+    : urlCheck.normalizedUrl;
+  const storedSecret = await encryptServerSecret(
+    env,
+    params.secretToken ?? null,
+    webhookSecretAad(params.familyId, params.webhookId),
+  );
+
   const uniqueEvents = Array.from(new Set(params.events));
-  await db
-    .prepare(
-      `INSERT INTO family_notification_webhooks (
-         webhook_id, family_id, channel_type, label, target_url, secret_token,
-         events_json, enabled, cooldown_sec, last_sent_at_ms, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-    )
-    .bind(
-      params.webhookId,
-      params.familyId,
-      params.channelType,
-      params.label.trim(),
-      urlCheck.normalizedUrl,
-      params.secretToken ?? null,
-      JSON.stringify(uniqueEvents),
-      params.enabled ? 1 : 0,
-      params.cooldownSec,
-      params.nowMs,
-      params.nowMs,
-    )
-    .run();
+  try {
+    await db
+      .prepare(
+        `INSERT INTO family_notification_webhooks (
+           webhook_id, family_id, channel_type, label, target_url, secret_token,
+           events_json, enabled, cooldown_sec, last_sent_at_ms, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      )
+      .bind(
+        params.webhookId,
+        params.familyId,
+        params.channelType,
+        params.label.trim(),
+        storedUrl,
+        storedSecret,
+        JSON.stringify(uniqueEvents),
+        params.enabled ? 1 : 0,
+        params.cooldownSec,
+        params.nowMs,
+        params.nowMs,
+      )
+      .run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/CHECK constraint/i.test(msg)) {
+      return { ok: false, status: 400, errorCode: "migration_0006_required" };
+    }
+    throw err;
+  }
 
   return {
     ok: true,
     webhookId: params.webhookId,
-    targetUrl: urlCheck.normalizedUrl,
+    targetUrl: maskWebhookTargetUrl(params.channelType, urlCheck.normalizedUrl),
   };
 }
 
@@ -5555,6 +6183,7 @@ export async function updateFamilyWebhook(
     };
     nowMs: number;
   },
+  env?: Partial<Env>,
 ): Promise<{ ok: true } | { ok: false; status: 400 | 404; errorCode: string }> {
   const existing = await db
     .prepare(
@@ -5569,20 +6198,32 @@ export async function updateFamilyWebhook(
     return { ok: false, status: 404, errorCode: "webhook_not_found" };
   }
 
+  const nextChannel = params.patch.channelType ?? existing.channel_type;
   let nextUrl = existing.target_url;
   if (params.patch.targetUrl !== undefined) {
-    const check = validateWebhookTargetUrl(params.patch.targetUrl);
+    const check = validateWebhookTargetUrl(params.patch.targetUrl, {
+      blockedHosts: [env?.DASHBOARD_HOST, env?.AGENT_API_HOST],
+    });
     if (!check.ok) {
       return { ok: false, status: 400, errorCode: check.error };
     }
-    nextUrl = check.normalizedUrl;
+    nextUrl = shouldEncryptWebhookUrl(nextChannel, check.normalizedUrl)
+      ? ((await encryptServerSecret(
+          env,
+          check.normalizedUrl,
+          webhookUrlAad(params.familyId, params.webhookId),
+        )) ?? check.normalizedUrl)
+      : check.normalizedUrl;
   }
 
-  const nextChannel = params.patch.channelType ?? existing.channel_type;
   const nextLabel = params.patch.label?.trim() ?? existing.label;
   const nextSecret =
     params.patch.secretToken !== undefined
-      ? params.patch.secretToken
+      ? await encryptServerSecret(
+          env,
+          params.patch.secretToken,
+          webhookSecretAad(params.familyId, params.webhookId),
+        )
       : existing.secret_token;
   const nextEventsJson =
     params.patch.events !== undefined
@@ -5596,26 +6237,34 @@ export async function updateFamilyWebhook(
       : existing.enabled;
   const nextCooldown = params.patch.cooldownSec ?? existing.cooldown_sec;
 
-  await db
-    .prepare(
-      `UPDATE family_notification_webhooks
-       SET channel_type = ?, label = ?, target_url = ?, secret_token = ?,
-           events_json = ?, enabled = ?, cooldown_sec = ?, updated_at_ms = ?
-       WHERE family_id = ? AND webhook_id = ?`,
-    )
-    .bind(
-      nextChannel,
-      nextLabel,
-      nextUrl,
-      nextSecret,
-      nextEventsJson,
-      nextEnabled,
-      nextCooldown,
-      params.nowMs,
-      params.familyId,
-      params.webhookId,
-    )
-    .run();
+  try {
+    await db
+      .prepare(
+        `UPDATE family_notification_webhooks
+         SET channel_type = ?, label = ?, target_url = ?, secret_token = ?,
+             events_json = ?, enabled = ?, cooldown_sec = ?, updated_at_ms = ?
+         WHERE family_id = ? AND webhook_id = ?`,
+      )
+      .bind(
+        nextChannel,
+        nextLabel,
+        nextUrl,
+        nextSecret,
+        nextEventsJson,
+        nextEnabled,
+        nextCooldown,
+        params.nowMs,
+        params.familyId,
+        params.webhookId,
+      )
+      .run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/CHECK constraint/i.test(msg)) {
+      return { ok: false, status: 400, errorCode: "migration_0006_required" };
+    }
+    throw err;
+  }
 
   return { ok: true };
 }
@@ -5633,8 +6282,9 @@ export async function deleteFamilyWebhook(
       .bind(familyId, webhookId)
       .run();
     return (res.meta?.changes ?? 0) > 0;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isMissingSchemaError(err)) return false;
+    throw err;
   }
 }
 
@@ -5642,7 +6292,14 @@ export async function dispatchZeroPiiWebhooks(
   env: Env,
   event: ZeroPiiWebhookEvent,
   opts?: { webhookId?: string; bypassCooldown?: boolean },
-): Promise<Array<{ webhookId: string; delivered: boolean; statusCode: number }>> {
+): Promise<
+  Array<{
+    webhookId: string;
+    delivered: boolean;
+    statusCode: number;
+    errorDetail?: string;
+  }>
+> {
   let rows: FamilyWebhookRow[] = [];
   try {
     const res = opts?.webhookId
@@ -5663,14 +6320,16 @@ export async function dispatchZeroPiiWebhooks(
           .bind(event.familyId)
           .all<FamilyWebhookRow>();
     rows = res.results ?? [];
-  } catch {
-    return [];
+  } catch (err) {
+    if (isMissingSchemaError(err)) return [];
+    throw err;
   }
 
   const results: Array<{
     webhookId: string;
     delivered: boolean;
     statusCode: number;
+    errorDetail?: string;
   }> = [];
 
   for (const wh of rows) {
@@ -5691,35 +6350,60 @@ export async function dispatchZeroPiiWebhooks(
       continue;
     }
 
+    const plainTargetUrl =
+      (await decryptServerSecret(
+        env,
+        wh.target_url,
+        webhookUrlAad(event.familyId, wh.webhook_id),
+      )) ?? "";
+    const plainSecretToken = await decryptServerSecret(
+      env,
+      wh.secret_token,
+      webhookSecretAad(event.familyId, wh.webhook_id),
+    );
+
     // Defense-in-depth SSRF re-validation before outbound fetch
-    const urlCheck = validateWebhookTargetUrl(wh.target_url);
+    const urlCheck = validateWebhookTargetUrl(plainTargetUrl, {
+      blockedHosts: [env.DASHBOARD_HOST, env.AGENT_API_HOST],
+    });
     if (!urlCheck.ok) {
-      results.push({ webhookId: wh.webhook_id, delivered: false, statusCode: 0 });
+      results.push({
+        webhookId: wh.webhook_id,
+        delivered: false,
+        statusCode: 0,
+        errorDetail: urlCheck.error,
+      });
       continue;
     }
 
     const formatted = await formatZeroPiiWebhookPayload(wh.channel_type, event, {
-      secretToken: wh.secret_token,
+      secretToken: plainSecretToken,
       dashboardHost: env.DASHBOARD_HOST || "agy.example.com",
     });
 
     let delivered = false;
     let statusCode = 0;
+    let errorDetail: string | undefined;
     try {
       const init: RequestInit = {
         method: "POST",
         headers: formatted.headers,
         body: formatted.body,
         redirect: "error",
+        signal: AbortSignal.timeout(WEBHOOK_FETCH_TIMEOUT_MS),
       };
       const resp = env.__TEST_WEBHOOK_FETCHER
         ? await env.__TEST_WEBHOOK_FETCHER(urlCheck.normalizedUrl, init)
         : await fetch(urlCheck.normalizedUrl, init);
-      statusCode = resp.status;
-      delivered = resp.ok;
-    } catch {
+      const verified = await verifyWebhookResponseSuccess(wh.channel_type, resp);
+      statusCode = verified.statusCode;
+      delivered = verified.delivered;
+      errorDetail = verified.errorDetail;
+    } catch (err) {
       delivered = false;
       statusCode = 0;
+      errorDetail =
+        err instanceof Error ? err.name || "fetch_error" : "fetch_error";
     }
 
     if (delivered && !opts?.bypassCooldown) {
@@ -5733,8 +6417,365 @@ export async function dispatchZeroPiiWebhooks(
         .catch(() => {});
     }
 
-    results.push({ webhookId: wh.webhook_id, delivered, statusCode });
+    results.push({
+      webhookId: wh.webhook_id,
+      delivered,
+      statusCode,
+      ...(errorDetail ? { errorDetail } : {}),
+    });
   }
 
   return results;
+}
+
+// ============================================================================
+// Member Detail Drill-Down Query (Zero-PII: hourly24h, daily7d, devices, blobs)
+// ============================================================================
+
+export async function queryMemberDetailFromD1(
+  db: D1Database,
+  params: {
+    familyId: string;
+    accountBlindId: string;
+    nowMs: number;
+    includeOwnerSealed: boolean;
+  },
+): Promise<{
+  memberExists: boolean;
+  accessPolicy: "authorized" | "restricted" | null;
+  policies: Array<{
+    bucketId: string;
+    allocatedPpm: number;
+    burstMaxPpm: number;
+    elasticFreezeFloorPpm: number;
+    hardBlockEnabled: boolean;
+  }>;
+  hourly24h: Array<{
+    hourMs: number;
+    bucketId: string;
+    stepsCount: number;
+    totalTokens: number;
+    costMicroUsd: number;
+  }>;
+  daily7d: Array<{
+    dayKey: string;
+    bucketId: string;
+    stepsCount: number;
+    totalTokens: number;
+    costMicroUsd: number;
+  }>;
+  devices: Array<{
+    deviceId: string;
+    status: "active" | "revoked";
+    e2eeDeviceLabel: string | null;
+    integrityStatus: IntegrityStatus;
+    clientVersion: string | null;
+    lastManifestHash: string | null;
+    lastHookSeq: number;
+    lastFlushedAtMs: number;
+  }>;
+  violations: PolicyViolationAlert[];
+  e2eeDetailBlobs: Array<{
+    eventId: string;
+    bucketId: string;
+    occurredMinuteMs: number;
+    totalTokens: number;
+    costMicroUsd: number;
+    e2eeDetailBlob: string | null;
+  }>;
+  ownerSealedModelBlobs: Array<{
+    deviceId: string;
+    bucketId: string;
+    scopeType: string;
+    scopeKey: string;
+    sealedBlob: string;
+    updatedAtMs: number;
+  }>;
+}> {
+  const acctRow = await db
+    .prepare(
+      `SELECT account_blind_id, access_policy
+       FROM family_accounts
+       WHERE family_id = ? AND account_blind_id = ?`,
+    )
+    .bind(params.familyId, params.accountBlindId)
+    .first<{ account_blind_id: string; access_policy: "authorized" | "restricted" }>();
+
+  if (!acctRow) {
+    return {
+      memberExists: false,
+      accessPolicy: null,
+      policies: [],
+      hourly24h: [],
+      daily7d: [],
+      devices: [],
+      violations: [],
+      e2eeDetailBlobs: [],
+      ownerSealedModelBlobs: [],
+    };
+  }
+
+  const cutoff24h = Math.floor((params.nowMs - 24 * 3_600_000) / 3_600_000) * 3_600_000;
+  const start7dKey = utcDayKeyFromMs(params.nowMs - 6 * 86_400_000);
+
+  const [polRes, dailyRes, evRes, violRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT bucket_id, allocated_ppm, burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled
+         FROM member_quota_policies
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .all<{
+        bucket_id: string;
+        allocated_ppm: number;
+        burst_max_ppm: number;
+        elastic_freeze_floor_ppm: number;
+        hard_block_enabled: number;
+      }>(),
+    db
+      .prepare(
+        `SELECT day_key, bucket_id, steps_count, total_tokens, cost_micro_usd
+         FROM usage_rollups_daily
+         WHERE family_id = ? AND account_blind_id = ? AND day_key >= ?
+         ORDER BY day_key ASC, bucket_id ASC`,
+      )
+      .bind(params.familyId, params.accountBlindId, start7dKey)
+      .all<{
+        day_key: string;
+        bucket_id: string;
+        steps_count: number;
+        total_tokens: number;
+        cost_micro_usd: number;
+      }>(),
+    db
+      .prepare(
+        `SELECT event_id, bucket_id, occurred_minute_ms, total_tokens, cost_micro_usd, e2ee_detail_blob
+         FROM usage_events
+         WHERE family_id = ? AND account_blind_id = ?
+         ORDER BY occurred_minute_ms DESC
+         LIMIT 50`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .all<{
+        event_id: string;
+        bucket_id: string;
+        occurred_minute_ms: number;
+        total_tokens: number;
+        cost_micro_usd: number;
+        e2ee_detail_blob: string | null;
+      }>(),
+    db
+      .prepare(
+        `SELECT alert_id, account_blind_id, actor_role, violation_kind, bucket_id, detail_code, occurred_at_ms
+         FROM policy_violation_alerts
+         WHERE family_id = ? AND account_blind_id = ?
+         ORDER BY occurred_at_ms DESC
+         LIMIT 30`,
+      )
+      .bind(params.familyId, params.accountBlindId)
+      .all<{
+        alert_id: string;
+        account_blind_id: string;
+        actor_role: "admin" | "member";
+        violation_kind: ViolationKind;
+        bucket_id: string | null;
+        detail_code: string | null;
+        occurred_at_ms: number;
+      }>()
+      .catch((err) => {
+        if (isMissingSchemaError(err)) return { results: [] };
+        throw err;
+      }),
+  ]);
+
+  // 24h hourly rollups: prefer pre-aggregated `usage_rollups_hourly` (0006+), else derive from `usage_events`
+  let hourly24h: Array<{
+    hourMs: number;
+    bucketId: string;
+    stepsCount: number;
+    totalTokens: number;
+    costMicroUsd: number;
+  }> = [];
+  try {
+    const hrRes = await db
+      .prepare(
+        `SELECT hour_ms, bucket_id, steps_count, total_tokens, cost_micro_usd
+         FROM usage_rollups_hourly
+         WHERE family_id = ? AND account_blind_id = ? AND hour_ms >= ?
+         ORDER BY hour_ms ASC, bucket_id ASC`,
+      )
+      .bind(params.familyId, params.accountBlindId, cutoff24h)
+      .all<{
+        hour_ms: number;
+        bucket_id: string;
+        steps_count: number;
+        total_tokens: number;
+        cost_micro_usd: number;
+      }>();
+    hourly24h = (hrRes.results ?? []).map((r) => ({
+      hourMs: r.hour_ms,
+      bucketId: r.bucket_id,
+      stepsCount: r.steps_count,
+      totalTokens: r.total_tokens,
+      costMicroUsd: r.cost_micro_usd,
+    }));
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+
+  if (hourly24h.length === 0) {
+    const byHourBucket = new Map<
+      string,
+      { hourMs: number; bucketId: string; stepsCount: number; totalTokens: number; costMicroUsd: number }
+    >();
+    for (const ev of evRes.results ?? []) {
+      if (ev.occurred_minute_ms < cutoff24h) continue;
+      const hourMs = Math.floor(ev.occurred_minute_ms / 3_600_000) * 3_600_000;
+      const k = `${hourMs}|${ev.bucket_id}`;
+      const cur = byHourBucket.get(k) ?? {
+        hourMs,
+        bucketId: ev.bucket_id,
+        stepsCount: 0,
+        totalTokens: 0,
+        costMicroUsd: 0,
+      };
+      cur.stepsCount += 1;
+      cur.totalTokens += ev.total_tokens;
+      cur.costMicroUsd += ev.cost_micro_usd;
+      byHourBucket.set(k, cur);
+    }
+    hourly24h = Array.from(byHourBucket.values()).sort(
+      (a, b) => a.hourMs - b.hourMs || a.bucketId.localeCompare(b.bucketId),
+    );
+  }
+
+  // Bound devices for this member (via `devices.bound_account_blind_id` OR `device_bound_accounts`)
+  let devices: Array<{
+    deviceId: string;
+    status: "active" | "revoked";
+    e2eeDeviceLabel: string | null;
+    integrityStatus: IntegrityStatus;
+    clientVersion: string | null;
+    lastManifestHash: string | null;
+    lastHookSeq: number;
+    lastFlushedAtMs: number;
+  }> = [];
+  try {
+    const devRes = await db
+      .prepare(
+        `SELECT DISTINCT d.device_id, d.status, d.e2ee_device_label,
+                d.integrity_status, d.client_version, d.last_manifest_hash,
+                d.last_hook_seq, d.last_flushed_at_ms
+         FROM devices d
+         LEFT JOIN device_bound_accounts dba
+           ON dba.device_id = d.device_id AND dba.family_id = d.family_id
+         WHERE d.family_id = ?
+           AND (d.bound_account_blind_id = ? OR dba.account_blind_id = ?)
+         ORDER BY d.last_flushed_at_ms DESC`,
+      )
+      .bind(params.familyId, params.accountBlindId, params.accountBlindId)
+      .all<{
+        device_id: string;
+        status: "active" | "revoked";
+        e2ee_device_label: string | null;
+        integrity_status: IntegrityStatus;
+        client_version: string | null;
+        last_manifest_hash: string | null;
+        last_hook_seq: number;
+        last_flushed_at_ms: number;
+      }>();
+    devices = (devRes.results ?? []).map((d) => ({
+      deviceId: d.device_id,
+      status: d.status,
+      e2eeDeviceLabel: d.e2ee_device_label,
+      integrityStatus: d.integrity_status ?? "unknown",
+      clientVersion: d.client_version ?? null,
+      lastManifestHash: d.last_manifest_hash ?? null,
+      lastHookSeq: Number(d.last_hook_seq ?? 0),
+      lastFlushedAtMs: d.last_flushed_at_ms,
+    }));
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+
+  // Owner-only sealed model blobs (strictly omitted for non-admins!)
+  let ownerSealedModelBlobs: Array<{
+    deviceId: string;
+    bucketId: string;
+    scopeType: string;
+    scopeKey: string;
+    sealedBlob: string;
+    updatedAtMs: number;
+  }> = [];
+  if (params.includeOwnerSealed) {
+    try {
+      const sealedRes = await db
+        .prepare(
+          `SELECT device_id, bucket_id, scope_type, scope_key, sealed_blob, updated_at_ms
+           FROM owner_sealed_model_usage_v2
+           WHERE family_id = ? AND account_blind_id = ?
+           ORDER BY updated_at_ms DESC
+           LIMIT 32`,
+        )
+        .bind(params.familyId, params.accountBlindId)
+        .all<{
+          device_id: string;
+          bucket_id: string;
+          scope_type: string;
+          scope_key: string;
+          sealed_blob: string;
+          updated_at_ms: number;
+        }>();
+      ownerSealedModelBlobs = (sealedRes.results ?? []).map((r) => ({
+        deviceId: r.device_id,
+        bucketId: r.bucket_id,
+        scopeType: r.scope_type,
+        scopeKey: r.scope_key,
+        sealedBlob: r.sealed_blob,
+        updatedAtMs: r.updated_at_ms,
+      }));
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+  }
+
+  return {
+    memberExists: true,
+    accessPolicy: acctRow.access_policy,
+    policies: (polRes.results ?? []).map((p) => ({
+      bucketId: p.bucket_id,
+      allocatedPpm: p.allocated_ppm,
+      burstMaxPpm: p.burst_max_ppm,
+      elasticFreezeFloorPpm: p.elastic_freeze_floor_ppm,
+      hardBlockEnabled: p.hard_block_enabled === 1,
+    })),
+    hourly24h,
+    daily7d: (dailyRes.results ?? []).map((d) => ({
+      dayKey: d.day_key,
+      bucketId: d.bucket_id,
+      stepsCount: d.steps_count,
+      totalTokens: d.total_tokens,
+      costMicroUsd: d.cost_micro_usd,
+    })),
+    devices,
+    violations: (violRes.results ?? []).map((v) => ({
+      alertId: v.alert_id,
+      accountBlindId: v.account_blind_id,
+      actorRole: v.actor_role,
+      violationKind: v.violation_kind,
+      bucketId: v.bucket_id,
+      detailCode: v.detail_code,
+      occurredAtMs: v.occurred_at_ms,
+    })),
+    e2eeDetailBlobs: (evRes.results ?? []).map((e) => ({
+      eventId: e.event_id,
+      bucketId: e.bucket_id,
+      occurredMinuteMs: e.occurred_minute_ms,
+      totalTokens: e.total_tokens,
+      costMicroUsd: e.cost_micro_usd,
+      e2eeDetailBlob: e.e2ee_detail_blob,
+    })),
+    ownerSealedModelBlobs,
+  };
 }

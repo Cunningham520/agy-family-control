@@ -155,11 +155,11 @@ function makeSnapshot(overrides: Partial<QuotaStateSnapshot> = {}): QuotaStateSn
 }
 
 test("v0.4.0 packaging contracts: hooks.json 6 events, relative paths, package version, rules/AGENTS.md <500B, SKILL.md & schedule template", () => {
-  // 1. packages/hooks/package.json version == "0.5.0"
+  // 1. packages/hooks/package.json version == "0.7.0"
   const pkgJson = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, "packages", "hooks", "package.json"), "utf8"),
   ) as { version: string };
-  assert.equal(pkgJson.version, "0.5.1");
+  assert.equal(pkgJson.version, "0.7.0");
   assert.equal(HOOK_INTERNAL_TIMEOUT_MS, 280);
 
   // 2. hooks.json registers all 6 native events using relative `./dist/hooks/hook-runner.mjs` (NEVER `${PLUGIN_ROOT}`)
@@ -756,9 +756,10 @@ test("D-07 sidecar:// heartbeat liveness gate, hook-heartbeat.json, and B-29/B-3
     nowMs: NOW_MS,
     onSpawnDetached: () => {},
   });
-  const noHbMd = noHbSession.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
-  assert.equal(noHbMd.includes("sidecar://"), false, "Must NOT emit dead sidecar:// link when heartbeat missing");
-  assert.ok(noHbMd.includes("fc_panel"), "Must recommend fc_panel when sidecar is offline");
+  const noHbMsg = noHbSession.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+  assert.equal("metadata" in (noHbSession.injectSteps?.[0]?.systemMessage ?? {}), false);
+  assert.equal(noHbMsg.includes("sidecar://"), false, "Must NOT emit dead sidecar:// link when heartbeat missing");
+  assert.ok(noHbMsg.includes("fc_panel"), "Must recommend fc_panel when sidecar is offline");
 
   // Verify hook-heartbeat.json was written cleanly!
   const hookHbPath = path.join(dataDir, "hook-heartbeat.json");
@@ -768,14 +769,14 @@ test("D-07 sidecar:// heartbeat liveness gate, hook-heartbeat.json, and B-29/B-3
     lastTriggeredAtMs: number;
     lastEvent: string;
   };
-  assert.equal(hookHb.version, "0.5.1");
+  assert.equal(hookHb.version, "0.7.0");
   assert.equal(hookHb.lastTriggeredAtMs, NOW_MS);
   assert.equal(hookHb.lastEvent, "SessionStart");
 
-  // 2. Stale sidecar-heartbeat.json (>= 90s old) -> still omit sidecar://
+  // 2. Dead PID + stale sidecar-heartbeat.json (>= 90s old) -> omit sidecar://
   fs.writeFileSync(
     path.join(dataDir, "sidecar-heartbeat.json"),
-    JSON.stringify({ pid: process.pid, version: "0.4.0", heartbeatMs: NOW_MS - SIDECAR_HEARTBEAT_STALE_MS - 1_000 }),
+    JSON.stringify({ pid: 999_999_999, version: "0.7.0", heartbeatMs: NOW_MS - SIDECAR_HEARTBEAT_STALE_MS - 1_000 }),
     "utf8",
   );
   assert.equal(isSidecarHeartbeatFresh(dataDir, NOW_MS), false);
@@ -786,14 +787,15 @@ test("D-07 sidecar:// heartbeat liveness gate, hook-heartbeat.json, and B-29/B-3
     nowMs: NOW_MS,
     onSpawnDetached: () => {},
   });
-  const staleMd = staleHbSession.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
-  assert.equal(staleMd.includes("sidecar://"), false);
-  assert.ok(staleMd.includes("fc_panel"));
+  const staleMsg = staleHbSession.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+  assert.equal("metadata" in (staleHbSession.injectSteps?.[0]?.systemMessage ?? {}), false);
+  assert.equal(staleMsg.includes("sidecar://"), false);
+  assert.ok(staleMsg.includes("fc_panel"));
 
   // 3. Fresh sidecar-heartbeat.json (< 90s old) -> emit sidecar:// pill!
   fs.writeFileSync(
     path.join(dataDir, "sidecar-heartbeat.json"),
-    JSON.stringify({ pid: process.pid, version: "0.4.0", heartbeatMs: NOW_MS - 15_000 }),
+    JSON.stringify({ pid: process.pid, version: "0.7.0", heartbeatMs: NOW_MS - 15_000 }),
     "utf8",
   );
   assert.equal(isSidecarHeartbeatFresh(dataDir, NOW_MS), true);
@@ -805,10 +807,11 @@ test("D-07 sidecar:// heartbeat liveness gate, hook-heartbeat.json, and B-29/B-3
     nowMs: NOW_MS,
     onSpawnDetached: () => {},
   });
-  const freshMd = freshHbSession.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
+  const freshMsg = freshHbSession.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+  assert.equal("metadata" in (freshHbSession.injectSteps?.[0]?.systemMessage ?? {}), false);
   assert.ok(
-    freshMd.includes("[家庭配额面板](sidecar://agy-family-control/monitor/)"),
-    `Expected live sidecar:// pill when heartbeat is fresh, got: ${freshMd}`,
+    freshMsg.includes("[家庭配额面板](sidecar://agy-family-control/monitor/)"),
+    `Expected live sidecar:// pill when heartbeat is fresh, got: ${freshMsg}`,
   );
 
   // 4. Debounce key isolation: SessionStart wrote `lease:${freshConv}`; PreInvocation L4 on 3p-5h writes `${freshConv}:3p-5h`;
@@ -847,9 +850,10 @@ test("D-07 sidecar:// heartbeat liveness gate, hook-heartbeat.json, and B-29/B-3
     nowMs: NOW_MS + 1_000,
   });
   // L4 fires while peer_lease is already debounced by SessionStart!
-  const preWarnMd = preWarn.injectSteps?.[0]?.systemMessage?.metadata?.user_markdown ?? "";
-  assert.ok(preWarnMd.includes("88.0%"));
-  assert.equal(preWarnMd.includes("协同租约防撞车"), false, "Already notified via SessionStart lease key");
+  const preWarnMsg = preWarn.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+  assert.equal("metadata" in (preWarn.injectSteps?.[0]?.systemMessage ?? {}), false);
+  assert.ok(preWarnMsg.includes("88.0%"));
+  assert.equal(preWarnMsg.includes("协同租约防撞车"), false, "Already notified via SessionStart lease key");
 
   const notifiedPath = path.join(artifactDir, "scratch", ".agy-fc-notified.json");
   const storeAfterWarn = JSON.parse(fs.readFileSync(notifiedPath, "utf8")) as Record<string, unknown>;
