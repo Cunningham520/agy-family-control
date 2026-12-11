@@ -289,13 +289,21 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
     "utf8",
   );
 
+  const storagePath = path.join(appDataDir, "Antigravity", "app_storage.json");
+  const testEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    APPDATA: appDataDir,
+    XDG_CONFIG_HOME: appDataDir,
+    AGY_FC_APP_STORAGE_PATH: storagePath,
+  };
+
   const spawnsA: DetachedSpawnRequest[] = [];
   const preA = await executeHookEvent({
     eventName: "PreInvocation",
     input: { conversationId: "conv-p1", invocationNum: 0, modelName: "claude-opus-5-5" },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: (req) => spawnsA.push(req),
   });
   assert.deepEqual(preA, {}, "MUST NOT block personal account using stale restricted family state!");
@@ -305,7 +313,7 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
     input: { conversationId: "conv-p1", fullyIdle: true },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: (req) => spawnsA.push(req),
   });
   assert.deepEqual(stopA, { decision: "allow" });
@@ -316,7 +324,6 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
   //     while STILL spawning detached `identity-probe` so genuine switches get verified via LS `GetUserStatus`!
   //   - For `authorized_family`: immediately triggers detached `identity-probe` and avoids applying stale family quota.
   fs.unlinkSync(path.join(dataDir, ACTIVE_IDENTITY_FILENAME));
-  const storagePath = path.join(appDataDir, "Antigravity", "app_storage.json");
   fs.writeFileSync(
     storagePath,
     JSON.stringify({ "agy.onboarding.lastLoginUsername": "brandnew.personal@example.org" }),
@@ -331,7 +338,7 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
     input: { conversationId: "conv-p2-r", invocationNum: 0, modelName: "claude-opus-5-5" },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: (req) => spawnsRestricted.push(req),
   });
   assert.equal(
@@ -359,7 +366,7 @@ test("v0.5.0 Real-time switch check in hooks: active-identity.json & app_storage
     input: { conversationId: "conv-p2", invocationNum: 0, modelName: "claude-opus-5-5" },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: (req) => spawnsB.push(req),
   });
   assert.deepEqual(preB, {});

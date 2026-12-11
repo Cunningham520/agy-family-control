@@ -104,14 +104,21 @@ export function resolveAntigravityAppStoragePathFast(
   opts?: AppStorageFastOptions,
 ): string {
   const env = opts?.env ?? process.env;
-  const home = opts?.userHomeDir ?? os.homedir();
   const platform = opts?.platform ?? process.platform;
+  const envHome =
+    platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  const home = opts?.userHomeDir ?? envHome ?? os.homedir();
 
+  if (typeof env.AGY_FC_APP_STORAGE_PATH === "string" && env.AGY_FC_APP_STORAGE_PATH.trim().length > 0) {
+    return env.AGY_FC_APP_STORAGE_PATH.trim();
+  }
   if (opts?.appDataDir) {
     return path.join(opts.appDataDir, "Antigravity", "app_storage.json");
   }
   if (platform === "win32") {
-    const appData = env.APPDATA ?? path.join(home, "AppData", "Roaming");
+    const appData = env.APPDATA?.trim() || path.join(home, "AppData", "Roaming");
     return path.join(appData, "Antigravity", "app_storage.json");
   }
   if (platform === "darwin") {

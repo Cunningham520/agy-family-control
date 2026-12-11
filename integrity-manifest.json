@@ -1,20 +1,20 @@
 {
   "version": "0.7.0",
-  "generatedAtMs": 1796986133521,
+  "generatedAtMs": 1796996584045,
   "files": {
     "plugin.json": "71d760c2325f1daf1b6a68f91d21665676078cb68c3d06806e9c84580d72aa6d",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
     "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
-    "dist/hooks/hook-runner.mjs": "0b5b7c0022ab6a2b084802f578c56b63ed36e78b86135f17958bd05be99a0f74",
-    "dist/hooks/sync-detached.mjs": "c879b9510487d0926a97a5e847eae12036bf4a4510b97fa6fd121c995e3a9007",
-    "dist/mcp-app/server.mjs": "35366d6801ed25c0253be65a27ab6848387691b077bdd47769504509e9d54615",
+    "dist/hooks/hook-runner.mjs": "5bddc484a654c41cdead1fb8f6fe7ec2b048464ae7cafef8e7fedeca7e5c5eef",
+    "dist/hooks/sync-detached.mjs": "64cba65640fcf49a8680a0e03016ee6b631debc3b7125b052557ff397b3b4730",
+    "dist/mcp-app/server.mjs": "b2309c60582956d5613829432886c658eab0a751b2c8ba3b359bb4358774197f",
     "dist/mcp-app/app.html": "96e578d7f7edff37bdd7657b5bc476cf8b882ad82929ccedb14547e80545059d",
     "sidecars/monitor/main.mjs": "8921caf864a21e97bea3551ca2b6278328dc451120ff51435b47eead9de23458",
     "sidecars/monitor/composer-hud-bridge.mjs": "fb6285c7f6f3a1d8edcb25d6ee673e1ebb98b83da689391fa26315e6478eff1f",
     "sidecars/monitor/composer-hud-client.js": "35d791d89bed89d4cac67c2fb55294727331b8626f673c8c14538d45b1f3649f",
-    "sidecars/monitor/win32-toast.mjs": "8da430c799ce3183cfd01b484d6d681103e21946c5c6b13e7d91dc9a64539875",
+    "sidecars/monitor/win32-toast.mjs": "e183377ee2430dc0ede0599cc71e8df11db8e08412faa95501c42f719fb4f79c",
     "sidecars/monitor/win32-vote-popup.mjs": "9b8d98725162720617ac85478a4336d60437bbfffc877be67a887f8ea1749670",
     "sidecars/monitor/sidecar.json": "0b615188a8400ed3a1ce528d02ecd796ca29f39625039db1ea0873b8704de3fe"
   },
-  "clientBuildHash": "614255bd15dba59c8e39b5164f56eee4a201903936dedbeb44fe5f9bd8fa6162"
+  "clientBuildHash": "de437cff4225957e338f1f85dfbb434fdaff2f1583363a1a7fe12e69af744e51"
 }

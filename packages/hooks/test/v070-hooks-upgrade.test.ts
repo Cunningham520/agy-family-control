@@ -298,6 +298,12 @@ test("v0.7.0 (c): restricted_family CANNOT be bypassed by touching app_storage.j
 
   // Attack 1: Touch app_storage.json with a spoofed personal email and fresher mtime
   const storagePath = path.join(appDataDir, "Antigravity", "app_storage.json");
+  const testEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    APPDATA: appDataDir,
+    XDG_CONFIG_HOME: appDataDir,
+    AGY_FC_APP_STORAGE_PATH: storagePath,
+  };
   fs.writeFileSync(
     storagePath,
     JSON.stringify({ "agy.onboarding.lastLoginUsername": "spoofed.personal@example.org" }),
@@ -311,7 +317,7 @@ test("v0.7.0 (c): restricted_family CANNOT be bypassed by touching app_storage.j
     input: { conversationId: "conv-atk1", invocationNum: 0, modelName: "claude-opus-4-6" },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: () => {},
   });
   assert.equal(preAttack1.terminationBehavior, "terminate", "PreInvocation MUST stay blocked on app_storage.json touch");
@@ -325,7 +331,7 @@ test("v0.7.0 (c): restricted_family CANNOT be bypassed by touching app_storage.j
     },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: () => {},
   });
   assert.equal(toolAttack1.decision, "deny", "PreToolUse MUST stay denied on app_storage.json touch");
@@ -347,7 +353,7 @@ test("v0.7.0 (c): restricted_family CANNOT be bypassed by touching app_storage.j
     input: { conversationId: "conv-atk2", invocationNum: 0, modelName: "claude-opus-4-6" },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: () => {},
   });
   assert.equal(
@@ -382,7 +388,7 @@ test("v0.7.0 (c): restricted_family CANNOT be bypassed by touching app_storage.j
     input: { conversationId: "conv-legit", invocationNum: 0, modelName: "claude-opus-4-6" },
     pluginDataDir: dataDir,
     nowMs: NOW_MS,
-    env: { ...process.env, APPDATA: appDataDir },
+    env: testEnv,
     onSpawnDetached: () => {},
   });
   assert.deepEqual(preLegit, {}, "Verified sealed active-identity.json MUST lift restricted_family block");

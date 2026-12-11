@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { win32 as win32Path } from 'node:path';
 
 const WINDOWS_POWERSHELL_AUMID =
   '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';
@@ -24,7 +24,7 @@ export function resolveWin32PowerShellExecutable(env = process.env, existsSyncIm
   const sysRoot = (typeof env?.SystemRoot === 'string' && env.SystemRoot.trim()) ||
     (typeof env?.WINDIR === 'string' && env.WINDIR.trim()) ||
     'C:\\Windows';
-  const candidate = join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const candidate = win32Path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   if (existsSyncImpl(candidate)) {
     return candidate;
   }
