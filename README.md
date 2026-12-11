@@ -14,7 +14,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a> · <a href="./CONTRIBUTING.md">Contributing</a></p>
+  <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册 (ZH)</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a> · <a href="./CONTRIBUTING.md">Contributing</a></p>
 </div>
 
 **v0.7.0 release highlights** · Cross-OS support (`Windows / macOS / Linux`) with unified state dir & zero-dependency `agy-family-control` CLI, 0-token `/fc` chat command, optional `workers.dev` & Docker/Node 22 SQLite self-hosting, Zero-PII server forensics (`0006_v7_hardening_forensics.sql`), Epoch forward secrecy, auth-gated key envelopes, WebSocket CSWSH & CDP bridge hardening, 6-channel Zero-PII webhooks, and Member Detail Drill-Down in the Web Console.

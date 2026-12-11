@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { dirname, join, posix as posixPath, resolve, win32 as win32Path } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isInQuietHoursOrDnd, showWin32Toast } from './win32-toast.mjs';
@@ -67,10 +67,11 @@ function isPureAscii(str) {
   return true;
 }
 
-function isRealNodeBinaryPath(candidate) {
+function isRealNodeBinaryPath(candidate, isWin = process.platform === 'win32') {
   if (typeof candidate !== 'string' || !candidate.trim()) return false;
   if (/\.(?:cmd|bat)$/i.test(candidate)) return false;
-  return /^node(?:\.exe)?$/i.test(basename(candidate));
+  const base = (isWin ? win32Path.basename : posixPath.basename)(candidate);
+  return /^node(?:\.exe)?$/i.test(base);
 }
 
 /**
@@ -87,23 +88,25 @@ export function resolveSafeNodeExecutable({
   const env = envOverride || process.env;
   const currentExec = typeof execPathOverride === 'string' ? execPathOverride.trim() : '';
   const isWin = platformOverride === 'win32';
+  const pathApi = isWin ? win32Path : posixPath;
+  const pathDelimiter = isWin ? ';' : ':';
   const binName = isWin ? 'node.exe' : 'node';
 
   const preferredCandidates = [];
   const fallbackCandidates = [];
 
-  if (isRealNodeBinaryPath(currentExec)) {
+  if (isRealNodeBinaryPath(currentExec, isWin)) {
     if (!isWin || isPureAscii(currentExec)) preferredCandidates.push(currentExec);
     else fallbackCandidates.push(currentExec);
   }
 
   if (isWin) {
     const stdPaths = [
-      env.ProgramFiles ? join(env.ProgramFiles, 'nodejs', 'node.exe') : 'C:\\Program Files\\nodejs\\node.exe',
-      env['ProgramFiles(x86)'] ? join(env['ProgramFiles(x86)'], 'nodejs', 'node.exe') : '',
-      env.NVM_SYMLINK ? join(env.NVM_SYMLINK, 'node.exe') : '',
-      env.FNM_MULTISHELL_PATH ? join(env.FNM_MULTISHELL_PATH, 'node.exe') : '',
-      env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'nodejs', 'node.exe') : '',
+      env.ProgramFiles ? pathApi.join(env.ProgramFiles, 'nodejs', 'node.exe') : 'C:\\Program Files\\nodejs\\node.exe',
+      env['ProgramFiles(x86)'] ? pathApi.join(env['ProgramFiles(x86)'], 'nodejs', 'node.exe') : '',
+      env.NVM_SYMLINK ? pathApi.join(env.NVM_SYMLINK, 'node.exe') : '',
+      env.FNM_MULTISHELL_PATH ? pathApi.join(env.FNM_MULTISHELL_PATH, 'node.exe') : '',
+      env.LOCALAPPDATA ? pathApi.join(env.LOCALAPPDATA, 'Programs', 'nodejs', 'node.exe') : '',
     ].filter(Boolean);
     for (const p of stdPaths) {
       if (isPureAscii(p)) preferredCandidates.push(p);
@@ -117,10 +120,10 @@ export function resolveSafeNodeExecutable({
 
   const pathEnv = typeof env.PATH === 'string' ? env.PATH : typeof env.Path === 'string' ? env.Path : '';
   if (pathEnv) {
-    for (const dir of pathEnv.split(delimiter)) {
+    for (const dir of pathEnv.split(pathDelimiter)) {
       const trimmed = dir.trim();
       if (!trimmed) continue;
-      const cand = join(trimmed, binName);
+      const cand = pathApi.join(trimmed, binName);
       if (!isWin || isPureAscii(cand)) preferredCandidates.push(cand);
       else fallbackCandidates.push(cand);
     }
@@ -131,7 +134,7 @@ export function resolveSafeNodeExecutable({
     const key = isWin ? cand.toLowerCase() : cand;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (isRealNodeBinaryPath(cand) && existsSyncImpl(cand)) {
+    if (isRealNodeBinaryPath(cand, isWin) && existsSyncImpl(cand)) {
       return cand;
     }
   }

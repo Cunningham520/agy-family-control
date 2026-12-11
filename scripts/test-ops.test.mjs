@@ -692,7 +692,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
     'Unknown extra keys must be rejected'
   );
 
-  // 4. Safe Node executable resolver prefers standalone node.exe over Electron Antigravity.exe
+  // 4. Safe Node executable resolver prefers standalone node over Electron host binary on both Win32 & POSIX
   const resolvedNode = resolveSafeNodeExecutable({
     execPathOverride: 'C:\\Program Files\\Antigravity\\Antigravity.exe',
     envOverride: { ProgramFiles: 'C:\\Program Files', PATH: 'C:\\Program Files\\nodejs' },
@@ -700,6 +700,14 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
     existsSyncImpl: (p) => p.toLowerCase().endsWith('\\nodejs\\node.exe'),
   });
   assert.equal(resolvedNode.toLowerCase().endsWith('\\nodejs\\node.exe'), true);
+
+  const resolvedPosixNode = resolveSafeNodeExecutable({
+    execPathOverride: '/Applications/Antigravity.app/Contents/MacOS/Antigravity',
+    envOverride: { PATH: '/opt/custom/bin:/usr/bin' },
+    platformOverride: 'darwin',
+    existsSyncImpl: (p) => p === '/opt/custom/bin/node',
+  });
+  assert.equal(resolvedPosixNode, '/opt/custom/bin/node');
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');

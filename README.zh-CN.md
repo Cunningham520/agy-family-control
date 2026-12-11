@@ -14,7 +14,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">零知识隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a> · <a href="./CONTRIBUTING.md">贡献指南</a></p>
+  <p><a href="./README.md">English</a> · <strong>简体中文</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">零知识隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a> · <a href="./CONTRIBUTING.md">贡献指南</a></p>
 </div>
 
 **v0.7.0 旗舰升级** · 全面扩展至 **Windows / macOS / Linux** 跨平台并统一状态目录，新增零依赖 `agy-family-control` 统一 CLI、0-Token `/fc` 聊天快捷指令、可选 `workers.dev` 与 **Docker / Node 22 SQLite 自托管**、零隐私服务端统计取证（`0006_v7_hardening_forensics.sql`）、纪元前向保密（Epoch Forward Secrecy）、登录后下发密钥信封、WS CSWSH 与 CDP 严格白名单加固、6 通道零 PII Webhook 及 Web 成员详情下钻面板。
