@@ -60,8 +60,8 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 | Antigravity 右侧插件「配额」页 | 输入框点击展开详情浮层（可选） |
 | :---: | :---: |
-| ![插件侧栏配额星盘与状态](./assets/preview-mcp-app.png) | ![输入框展开详情浮层](./assets/preview-host-popover.png) |
-| *在 IDE 内直接查看云海星盘、双池余量、未归因差额、同伴 180 秒重任务提示与一键复制状态卡* | *点击输入框状态条展开多窗口倒计时、家庭占用与免打扰开关* |
+| ![插件侧栏配额星盘与状态](./assets/preview-mcp-app.png) | ![输入框展开详情浮层](./assets/preview-composer-popover.png) |
+| *在 IDE 内直接查看云海星盘、双池余量、未归因差额、同伴 180 秒重任务提示与一键复制状态卡* | *点击输入框状态条展开云海星衡详情浮层：同伴租约提醒、四窗口刻度、上下文开关与快捷提额* |
 
 ---
 
@@ -83,8 +83,8 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 | 插件「账号」页 · 换号实时隔离 | 输入框行内余量条 & 左下角切号器 |
 | :---: | :---: |
-| ![插件账号隔离与个人直通](./assets/preview-mcp-personal.png) | ![输入框行内余量条与左下角切号器](./assets/preview-host-hud.png) |
-| *清晰标识「家庭共享」与「个人直通」，个人账号完全本地隔离不上传* | *输入框旁实时显示余量与速度，左下角快捷查看本地各账号余额* |
+| ![插件账号隔离与个人直通](./assets/preview-mcp-personal.png) | ![输入框行内余量条与左下角切号器](./assets/preview-composer-hud.png) |
+| *清晰标识「家庭共享」与「个人直通」，个人账号完全本地隔离不上传* | *输入框旁实时显示余量、租约与速率，左下角云海星衡切号浮层清晰区分家庭共享与个人独享* |
 
 ![插件绑定与安全护栏开关及隐私状态](./assets/preview-mcp-safety.png)
 *插件「绑定与安全」页：集中管理防扣硬锁、低配额提醒、输入框浮窗、投票提醒与隐私保护状态，支持粘贴加入串快速入组*
@@ -166,8 +166,8 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 - **0-Token 秒查状态**：在 Antigravity 对话框直接输入 `/fc`、`/fc leases`、`/fc doctor`、`/fc open` 或 `/fc help`，本地立即返回余量、排麦与体检结果，**不消耗任何模型 Token**。
 - **分池独立限流**：当仅 Claude 达到上限时只温和拦截 Claude，**Gemini 池仍可正常切换继续工作**。
 
-![聊天框 0-Token /fc 快捷指令与分池独立护栏实测](./assets/preview-chat-fc-lock.png)
-*对话框真实输出：`/fc`、`/fc leases`、`/fc doctor` 均 0-Token 秒回；单池锁定时原位温和提示切换可用池或发起提额投票*
+![聊天框 0-Token /fc 快捷指令与分池独立护栏实测](./assets/preview-fc-commands.png)
+*对话框 0-Token 本地指令输出：`/fc`、`/fc leases`、`/fc doctor` 秒回状态；单池锁定时原位温和提示切换 Gemini、发起提额或切至个人号*
 
 ---
 

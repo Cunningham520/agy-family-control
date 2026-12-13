@@ -60,8 +60,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 | Antigravity Native Plugin — `Quota` Tab | Optional Inline Popover Detail Card |
 | :---: | :---: |
-| ![MCP App Quota Tab](./assets/preview-en-mcp-app.png) | ![Composer Popover Detail](./assets/preview-host-popover.png) |
-| *Live Cloud & Tide astrolabe, dual-pool bars, unattributed gap warning, 180s peer heavy-task lease & one-click status card copy* | *Click the composer strip to expand multi-window countdowns, active family leases & quick Do-Not-Disturb toggles* |
+| ![MCP App Quota Tab](./assets/preview-en-mcp-app.png) | ![Composer Popover Detail](./assets/preview-en-composer-popover.png) |
+| *Live Cloud & Tide astrolabe, dual-pool bars, unattributed gap warning, 180s peer heavy-task lease & one-click status card copy* | *Click the composer strip to expand the Cloud & Tide detail popover: active peer leases, 4-window gauges, local stats & quick controls* |
 
 ---
 
@@ -83,8 +83,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 | Plugin `Accounts` Tab — Live Isolation | Inline Composer Strip & Account Switcher |
 | :---: | :---: |
-| ![MCP App Personal Isolation](./assets/preview-en-mcp-personal.png) | ![Inline Composer HUD & Switcher](./assets/preview-host-hud.png) |
-| *Clearly separates Family Shared vs. Personal Solo accounts—personal accounts stay strictly local* | *Optional inline quota readout by the composer and floating multi-account balance viewer* |
+| ![MCP App Personal Isolation](./assets/preview-en-mcp-personal.png) | ![Inline Composer HUD & Switcher](./assets/preview-en-composer-hud.png) |
+| *Clearly separates Family Shared vs. Personal Solo accounts—personal accounts stay strictly local* | *Inline composer bar for live quota, leases & throughput, plus the Cloud & Tide floating account switcher separating Family Shared and Personal Solo accounts* |
 
 ![Plugin Sync and Safety Guardrails Tab](./assets/preview-en-mcp-safety.png)
 *Plugin `Sync & Safety` tab: toggle Zero-Credit-Burn lock, low-quota reminders, Composer HUD, and vote popups alongside live integrity checks and privacy status*
@@ -166,8 +166,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 - **Instant 0-Token Status in Chat**: Send `/fc`, `/fc leases`, `/fc doctor`, `/fc open`, or `/fc help` directly in chat to check quotas and peer leases at **0 LLM tokens**.
 - **Per-Pool Locking**: Hitting your Claude cap blocks Claude gently while leaving **Gemini completely open**.
 
-![0-Token /fc Chat Commands and Per-Pool Independent Lock](./assets/preview-en-chat-fc-lock.png)
-*Real hook output: `/fc`, `/fc leases`, and `/fc doctor` respond locally at 0 tokens; locking only Claude gently guides you to Gemini, an override vote, or a personal account*
+![0-Token /fc Chat Commands and Per-Pool Independent Lock](./assets/preview-en-fc-commands.png)
+*Local 0-token chat outputs: `/fc`, `/fc leases`, and `/fc doctor` reply instantly; locking only Claude gently guides you to Gemini, an override vote, or a personal account*
 
 ---
 
