@@ -26,7 +26,7 @@ import {
 } from "./schemas.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.7.0";
+export const CORE_CLIENT_VERSION = "0.7.1";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",

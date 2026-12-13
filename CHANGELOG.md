@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.1] - 2026-12-13
+
+Cloud & Tide ("云海星衡") visual redesign, unified comparative quota charts, simplified plain-language copy across Web & Plugin, silent audio-free UI, multi-family read-only viewing, and refreshed bilingual documentation.
+
+### Changed
+- **Cloud & Tide Visual Console & High-Density Layout**: Rebuilt the Web Console, MCP App, and Composer HUD with vector textures, optional starry-sky motion, unified 4-window comparative bars (with elapsed-time markers, burn-rate ETA, 6-tier pips, and unattributed gap stripes), member policy bars with guaranteed floor / burst-cap ticks, smooth Bézier trend curves with period-average lines, and unified cross-member model breakdowns.
+- **Plain-Language UI Copy & Silent Experience**: Simplified verbose technical/cryptographic jargon across Web Console and MCP App (`zh-CN` & `en`) into concise user-oriented descriptions, and removed interface audio/chimes from both Web and Plugin.
+- **Multi-Family Read-Only Viewing & Identity Hardening**: Added scoped read-only cross-family viewing (`docs/05-切号与多家庭只读查询.md`) and tightened account-switching isolation boundaries across Core, CLI, Sidecar, and Hub.
+- **Fresh Bilingual Feature Gallery**: Replaced all legacy screenshots with 40 fresh Cloud & Tide `zh-CN` / `en` captures covering every Web, Plugin, IDE HUD, and `/fc` feature.
+
+---
+
 ## [0.7.0] - 2026-12-11
 
 Major security hardening, cross-platform (`Windows / macOS / Linux`) & self-hosting expansion, Zero-PII server forensics, Hook/MCP/Web UX overhaul, unified CLI, and zero-Git onboarding fixes.

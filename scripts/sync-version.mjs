@@ -219,7 +219,7 @@ function buildFileRules(version) {
       relPath: 'packages/cf-hub/src/web-assets.ts',
       required: false,
       check(text) {
-        const footerMatches = text.match(/agy-family-control v(\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?)\s*·\s*(?:零知识双密钥家庭配额协同中心|Zero-Knowledge Dual-Key Hub)/g) || [];
+        const footerMatches = text.match(/agy-family-control v(\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?)\s*·\s*(?:家庭 AI 配额协同控制台|Family AI Quota Console|零知识双密钥家庭配额协同中心|Zero-Knowledge Dual-Key Hub)/g) || [];
         if (footerMatches.length === 0) {
           return 'web-assets.ts footer version marker not found';
         }
@@ -229,10 +229,15 @@ function buildFileRules(version) {
           : `web-assets.ts footer has ${stale.length} stale version string(s) (expected v${version})`;
       },
       sync(text) {
-        return text.replace(
-          /(agy-family-control v)\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?(\s*·\s*(?:零知识双密钥家庭配额协同中心|Zero-Knowledge Dual-Key Hub))/g,
-          `$1${version}$2`
-        );
+        return text
+          .replace(
+            /(agy-family-control v)\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?(\s*·\s*(?:家庭 AI 配额协同控制台|Family AI Quota Console|零知识双密钥家庭配额协同中心|Zero-Knowledge Dual-Key Hub))/g,
+            `$1${version}$2`
+          )
+          .replace(
+            /(agy-family-control v)\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?( Offline Zero-Knowledge Key Backup Card)/g,
+            `$1${version}$2`
+          );
       },
     },
   ];

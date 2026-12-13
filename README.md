@@ -2,11 +2,11 @@
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
   <p><strong>Antigravity 家庭组配额实时监控、防撞车协作治理与云海星衡可视化控制套件</strong></p>
-  <p><em>v0.7.0 · Windows / macOS / Linux 全平台 · 严格区分家庭号与个人号 · 0-Token <code>/fc</code> 快捷查额 · 绝不擅自降档模型 · 离线可用 / 支持自建云端同步</em></p>
+  <p><em>v0.7.1 · Windows / macOS / Linux 全平台 · 严格区分家庭号与个人号 · 0-Token <code>/fc</code> 快捷查额 · 绝不擅自降档模型 · 离线可用 / 支持自建云端同步</em></p>
 
   <p>
     <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.0"><img src="https://img.shields.io/badge/Release-v0.7.0-10B981?style=flat-square" alt="Release v0.7.0" /></a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.1"><img src="https://img.shields.io/badge/Release-v0.7.1-10B981?style=flat-square" alt="Release v0.7.1" /></a>
     <a href="#4-快速安装windows--macos--linux与自托管部署"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
     <a href="#2-功能全景与实拍截图"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -14,7 +14,7 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.0">下载 v0.7.0</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
+  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.1">下载 v0.7.1</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
 
 > **一句话定位**：`agy-family-control` 是一款支持 **Windows / macOS / Linux** 的 **Antigravity 家庭组配额控制与协作插件**。未加入家庭或切换到个人号时完全隔离、零上传、不限流；绑定家庭后可一站式实现**双周期配额星盘与对比图、用量核对、重任务错峰排麦、临时提额民主投票、6 人加密群聊、12 个月冷却期台账、续费分摊与多渠道离线提醒**。**仅统计 Antigravity 模型配额与付费 AI Credits（不含 Flow 积分），且绝不擅自降档你选择的模型。**
@@ -35,7 +35,7 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 ## 2. 功能全景与实拍截图
 
-> 以下全部为 **`v0.7.0` 云海星衡（Cloud & Tide）真实界面中文实拍**（使用脱敏演示数据，`agy.example.com` 占位域名）；全端支持 `中文 / English` 一键切换与暗色星空 / 亮色宣纸双主题，安静无打扰。查看全套英文文档与截图请切换 **[English README](./README.en.md)**。
+> 以下全部为 **`v0.7.1` 云海星衡（Cloud & Tide）真实界面中文实拍**（使用脱敏演示数据，`agy.example.com` 占位域名）；全端支持 `中文 / English` 一键切换与暗色星空 / 亮色宣纸双主题，安静无打扰。查看全套英文文档与截图请切换 **[English README](./README.en.md)**。
 
 ### 2.1 配额星盘总览与综合对比图（暗色星空 / 亮色宣纸）
 
@@ -281,7 +281,7 @@ Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 # 可选：指定版本或顺带暂存一键加入串
-powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.0 -JoinPackage "agy-join://v1/..." -Force
+powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.1 -JoinPackage "agy-join://v1/..." -Force
 ```
 
 **macOS / Linux（Bash）：**
@@ -343,11 +343,11 @@ bash ./scripts/install.sh --uninstall --purge-data
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [README.en.md](./README.en.md) | English README & full English `v0.7.0` screenshot showcase（英文版文档与截图） |
+| [README.en.md](./README.en.md) | English README & full English `v0.7.1` screenshot showcase（英文版文档与截图） |
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | 完整用户操作手册、分步上手指南、排障速查与已知限制说明 |
 | [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | 切号隔离、多家庭只读授权查询与设备回执说明 |
 | [docs/06-ui.md](./docs/06-ui.md) | 云海星衡（Cloud & Tide）界面设计规范与校验说明 |
-| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.1.0` – `v0.7.0`） |
+| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.1.0` – `v0.7.1`） |
 | [PRIVACY.md](./PRIVACY.md) | 隐私边界、零隐私外泄清单与退出清除机制说明 |
 | [SECURITY.md](./SECURITY.md) | 安全架构、漏洞披露与构建校验说明 |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | 开发者贡献指南与质量门禁 |
