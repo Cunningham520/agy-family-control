@@ -236,4 +236,53 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
       await inst.close();
     }
   });
+
+  it("3. persists scoped read-only grants across restarts, rotates and revokes them over HTTP", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "agy-node-views-"));
+    const familyId = "12121212-3434-4545-8686-787878787878";
+    const options = {
+      host: "127.0.0.1", port: 0, dbPath: join(tmpDir, "hub.db"),
+      allowInsecureHttp: "true", disableBackgroundJobs: true,
+      dashboardAdminToken: "node-server-test-admin-token-32bytes",
+      serverAccessPepper: "node-server-test-pepper-32bytes-secret",
+      ephemeralRlSecret: "node-server-test-rl-32bytes-secret", webhookEncryptionKey: "",
+    };
+    let inst = await startNodeServer(options);
+    const origin = () => `http://127.0.0.1:${inst.port}`;
+    const endpoint = (name) => `${origin()}/api/v1/dashboard/${name}`;
+    const post = (name, body) => fetch(endpoint(name), {
+      method: "POST", body: JSON.stringify(body), headers: {
+        "X-Requested-With": "agy-fc-dashboard", "Content-Type": "application/json",
+        "X-Agy-Admin-Token": options.dashboardAdminToken, Origin: origin(),
+      },
+    });
+    const preview = (code) => fetch(endpoint("usage-preview"), {
+      headers: { "X-Agy-View-Code": code, "X-Agy-View-Family": familyId },
+    });
+    try {
+      const boot = await post("bootstrap", { familyId, adminAccountBlindId: "a".repeat(64) });
+      assert.equal(boot.status, 201);
+      const info = await (await fetch(endpoint("family-info"))).json();
+      assert.equal(info.realtimeAvailable, false);
+      const issue = await post("view-access", { action: "issue" });
+      assert.equal(issue.status, 200);
+      const grant = await issue.json();
+      assert.ok(grant.expiresAtMs > Date.now() && grant.expiresAtMs <= Date.now() + 900000);
+      await inst.close();
+      inst = await startNodeServer(options);
+      const view = await preview(grant.code);
+      assert.equal(view.status, 200);
+      assert.equal(view.headers.get("cache-control"), "no-store");
+      assert.deepEqual(Object.keys(await view.json()).sort(),
+        ["buckets", "familyId", "online", "serverTimeMs", "steps", "todayKey", "tokens"]);
+      const next = await (await post("view-access", { action: "issue" })).json();
+      assert.equal((await preview(grant.code)).status, 403);
+      assert.equal((await preview(next.code)).status, 200);
+      assert.equal((await post("view-access", { action: "revoke" })).status, 200);
+      assert.equal((await preview(next.code)).status, 403);
+    } finally {
+      await inst.close();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -705,6 +705,7 @@ export type AgentIdentityProbeRequest = z.infer<
 export const AgentIdentityProbeResponseSchema = strictObject({
   ok: z.boolean(),
   accountMatched: z.boolean(),
+  realtimeAvailable: z.boolean().optional(),
   accessPolicy: AccessPolicySchema.nullable().optional(),
   serverTimeMs: NonNegativeSafeIntSchema,
 });
@@ -720,6 +721,7 @@ export type AgentGrantWithdrawRequest = z.infer<
 >;
 
 export const AgentSlotQueueActionRequestSchema = strictObject({
+  accountBlindId: Hex64Schema.optional(),
   op: z.enum(["reserve", "release", "request_grace"]),
   bucketId: BucketIdSchema,
   workloadKind: WorkloadKindSchema,
@@ -837,6 +839,11 @@ export const QuotaStateSnapshotSchema = strictObject({
   locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
   quotaUpdatedAtMs: NonNegativeSafeIntSchema.optional(),
+  quotaSource: z.enum(["desktop", "cli"]).optional(),
+  quotaError: z.enum(["identity_pending", "ls_unavailable", "quota_unavailable", "signed_out"]).optional(),
+  identityGeneration: NonNegativeSafeIntSchema.optional(),
+  realtimeAvailable: z.boolean().optional(),
+  identityError: z.string().max(128).optional(),
   grantsUpdatedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
   lsVersion: z.string().nullable(),
   mode: AccountRuntimeModeSchema,

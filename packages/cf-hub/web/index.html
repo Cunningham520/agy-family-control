@@ -1,97 +1,53 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
   <title>家庭配额与护栏中心 · 零知识管理控制台</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%2313161C' stroke='%23525D70' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%232DD4BF' stroke-width='4.5' stroke-linecap='round' stroke-dasharray='76 37' transform='rotate(-120 32 32)'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%23CBD5E1' stroke-width='3.5' stroke-linecap='round' stroke-dasharray='46 23' transform='rotate(45 32 32)'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%232DD4BF'/%3E%3C/svg%3E" />
+  <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/app.css" />
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <div class="app-shell">
-    <!-- Fixed 236px Instrument Navigation Rail -->
+    <!-- Cloud & Tide navigation -->
     <aside class="app-rail" aria-label="主导航" data-i18n-aria-label="navAria">
       <div class="rail-top">
         <div class="rail-brand">
-          <svg class="rail-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria">
-            <defs>
-              <linearGradient id="logo-rail-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-body-top" />
-                <stop offset="48%" class="logo-stop-body-mid" />
-                <stop offset="100%" class="logo-stop-body-bot" />
-              </linearGradient>
-              <linearGradient id="logo-rail-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-well-top" />
-                <stop offset="100%" class="logo-stop-well-bot" />
-              </linearGradient>
-              <linearGradient id="logo-rail-teal" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-arc-outer-a" />
-                <stop offset="100%" class="logo-stop-arc-outer-b" />
-              </linearGradient>
-              <linearGradient id="logo-rail-silver" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-arc-inner-a" />
-                <stop offset="100%" class="logo-stop-arc-inner-b" />
-              </linearGradient>
-              <linearGradient id="logo-rail-hub" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-hub-top" />
-                <stop offset="100%" class="logo-stop-hub-bot" />
-              </linearGradient>
-            </defs>
-            <rect class="logo-housing" fill="url(#logo-rail-body)" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
-            <rect class="logo-chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
-            <circle class="logo-screw" cx="27" cy="27" r="1.8" />
-            <circle class="logo-screw" cx="101" cy="27" r="1.8" />
-            <circle class="logo-screw" cx="27" cy="101" r="1.8" />
-            <circle class="logo-screw" cx="101" cy="101" r="1.8" />
-            <circle class="logo-well" fill="url(#logo-rail-well)" cx="64" cy="64" r="39" stroke-width="1.2" />
-            <line class="logo-tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
-            <line class="logo-tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-            <line class="logo-tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
-            <line class="logo-tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-            <circle class="logo-groove" cx="64" cy="64" r="30" stroke-width="6.5" />
-            <circle stroke="url(#logo-rail-teal)" cx="64" cy="64" r="30" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="98 18 46 27" transform="rotate(-128 64 64)" />
-            <circle class="logo-groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
-            <circle stroke="url(#logo-rail-silver)" cx="64" cy="64" r="19.5" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="58 14 28 23" transform="rotate(42 64 64)" />
-            <circle class="logo-hub" fill="url(#logo-rail-hub)" cx="64" cy="64" r="8.8" stroke-width="1.6" />
-            <circle class="logo-hub-core" cx="64" cy="64" r="3.4" />
-          </svg>
+          <svg class="rail-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria"></svg>
+          <span class="th-wordmark">AGY Family</span>
           <div class="rail-brand__text">
             <span id="rail-brand-title" class="rail-brand__title" data-i18n="brandTitle">家庭配额控制</span>
             <span id="rail-brand-sub" class="rail-brand__sub" data-i18n="brandSubtitle">精密配额仪表台</span>
           </div>
-        </div>
-        <div class="rail-view-switch" role="group" aria-label="视图模式" data-i18n-aria-label="viewModeAria">
-          <button id="btn-view-focused" type="button" class="rail-view-btn is-active" data-view-mode="focused" aria-pressed="true" data-i18n="viewModeFocused">聚焦视图</button>
-          <button id="btn-view-all" type="button" class="rail-view-btn" data-view-mode="all" aria-pressed="false" data-i18n="viewModeAll">全页视图</button>
         </div>
         <nav class="rail-nav" id="rail-nav" aria-label="控制台分区" data-i18n-aria-label="navSectionsAria">
           <div class="rail-group-label" data-i18n="navGroupDaily">日常监测与协同</div>
           <a class="rail-nav__link is-active" href="#sec-overview" data-nav="sec-overview">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="5" rx="1.5" /><rect x="13" y="10" width="8" height="11" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /></svg>
-              <span data-i18n="navOverview">实时总览</span>
+              <span data-i18n="navOverview">总览</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-seats" data-nav="sec-seats">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-              <span data-i18n="navSeats">家庭席位</span>
+              <span data-i18n="navSeats">成员</span>
             </span>
             <span id="rail-seats-count" class="rail-count mono">0</span>
           </a>
           <a class="rail-nav__link" href="#sec-votes" data-nav="sec-votes">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
-              <span data-i18n="navVotes">民主投票</span>
+              <span data-i18n="navVotes">投票</span>
             </span>
             <span id="rail-vote-count" class="rail-count rail-count--alert mono is-hidden">0</span>
           </a>
           <a class="rail-nav__link" href="#sec-chat" data-nav="sec-chat">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-              <span data-i18n="navChat">加密群聊</span>
+              <span data-i18n="navChat">群聊</span>
             </span>
             <span id="rail-chat-unread" class="rail-count rail-count--alert mono is-hidden">0</span>
           </a>
@@ -99,45 +55,38 @@
           <a class="rail-nav__link" href="#sec-governance" data-nav="sec-governance">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
-              <span data-i18n="navGovernance">台账与公约</span>
+              <span data-i18n="navGovernance">公约</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-notify" data-nav="sec-notify">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
-              <span data-i18n="navNotify">推送与免打扰</span>
+              <span data-i18n="navNotify">通知</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-owner" data-nav="sec-owner">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18" /><path d="M7 15l4-4 4 2 5-6" /></svg>
-              <span data-i18n="navOwner">主号洞察</span>
+              <span data-i18n="navOwner">洞察</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-keyring" id="nav-link-keyring" data-nav="sec-keyring">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-              <span data-i18n="navKeyring">密钥箱设置</span>
+              <span data-i18n="navKeyring">密钥箱</span>
             </span>
           </a>
         </nav>
       </div>
 
-      <div class="rail-bottom">
-        <div class="rail-policy">
-          <span data-i18n="railPolicyLine1">不含 Flow 积分</span>
-          <span data-i18n="railPolicyLine2">仅护栏提醒 · 不自动降档</span>
-        </div>
-        <button id="btn-toggle-keyring-rail" type="button" class="rail-vault-btn" data-i18n-aria-label="navKeyring" aria-label="密钥箱设置">
-          <span id="vault-badge" class="pill pill--warn">未解锁密钥箱（密文视图）</span>
-        </button>
-      </div>
     </aside>
 
     <!-- Main Right Workspace -->
     <div class="app-main">
-      <!-- Sticky 54px Top Telemetry Strip -->
+      <!-- Session controls -->
       <header class="telemetry-bar">
+        <div class="telemetry-bar__right">
+          <div id="topbar-secondary" class="topbar-secondary">
         <div class="telemetry-bar__left">
           <span class="host-chip">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
@@ -152,9 +101,21 @@
           </button>
           <span id="last-updated-pill" class="pill pill--muted mono is-hidden"></span>
         </div>
-        <div class="telemetry-bar__right">
-          <div id="topbar-secondary" class="topbar-secondary">
-            <button id="btn-copy-status-card" type="button" class="btn btn--ghost btn--sm" data-i18n-title="btnCopyStatusCardTitle" title="复制零 PII 脱敏配额状态卡（适配微信 / QQ / Telegram / Discord）">
+        <div class="rail-view-switch" role="group" aria-label="控制台视图模式" data-i18n-aria-label="viewModeAria">
+          <button id="btn-view-focused" type="button" class="rail-view-btn is-active" data-view-mode="focused" aria-pressed="true" data-i18n="viewModeFocused">聚焦视图</button>
+          <button id="btn-view-all" type="button" class="rail-view-btn" data-view-mode="all" aria-pressed="false" data-i18n="viewModeAll">全页视图</button>
+        </div>
+      <div class="rail-bottom">
+        <div class="rail-policy">
+          <span data-i18n="railPolicyLine1">不含 Flow 积分</span>
+          <span data-i18n="railPolicyLine2">仅护栏提醒 · 不自动降档</span>
+        </div>
+        <button id="btn-toggle-keyring-rail" type="button" class="rail-vault-btn" data-i18n-aria-label="navKeyring" aria-label="密钥箱">
+          <span id="vault-badge" class="pill pill--warn">密钥箱未解锁</span>
+        </button>
+      </div>
+            <button type="button" class="btn btn--ghost btn--sm" id="th-motion" aria-pressed="true" data-i18n="tideMotion">星轨动效</button>
+            <button id="btn-copy-status-card" type="button" class="btn btn--ghost btn--sm" data-i18n-title="btnCopyStatusCardTitle" title="复制脱敏配额摘要，可直接发到聊天群">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
               <span class="btn__label" data-i18n="btnCopyStatusCard">复制状态卡</span>
             </button>
@@ -196,89 +157,37 @@
         <section id="drift-banner" class="banner banner--danger is-hidden" role="alert">
           <svg class="icon banner__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
           <div class="banner__body">
-            <strong data-i18n="driftTitle">反拼车账实差额 / 幽灵掉额告警：</strong>
-            <span id="drift-banner-detail" data-i18n="driftDesc">检测到 Antigravity 官方总剩余额度下降幅度明显大于已装插件成员回传的消耗总和，可能存在拼车其他成员或未装插件设备正在消耗额度。</span>
+            <strong data-i18n="driftTitle">未归因用量提醒：</strong>
+            <span id="drift-banner-detail" data-i18n="driftDesc">官方已用额度明显高于已装插件成员的回传总和，可能有未装插件的成员或设备正在使用。</span>
           </div>
         </section>
 
         <!-- Centered Dual-Key Zero-Knowledge Auth Console -->
         <section id="admin-auth-card" class="auth-card is-hidden" aria-labelledby="admin-auth-heading">
           <div class="auth-card__head">
-            <svg class="auth-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria">
-              <defs>
-                <linearGradient id="logo-auth-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-body-top" />
-                  <stop offset="48%" class="logo-stop-body-mid" />
-                  <stop offset="100%" class="logo-stop-body-bot" />
-                </linearGradient>
-                <linearGradient id="logo-auth-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-well-top" />
-                  <stop offset="100%" class="logo-stop-well-bot" />
-                </linearGradient>
-                <linearGradient id="logo-auth-teal" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-arc-outer-a" />
-                  <stop offset="100%" class="logo-stop-arc-outer-b" />
-                </linearGradient>
-                <linearGradient id="logo-auth-silver" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-arc-inner-a" />
-                  <stop offset="100%" class="logo-stop-arc-inner-b" />
-                </linearGradient>
-                <linearGradient id="logo-auth-hub" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-hub-top" />
-                  <stop offset="100%" class="logo-stop-hub-bot" />
-                </linearGradient>
-              </defs>
-              <rect class="logo-housing" fill="url(#logo-auth-body)" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
-              <rect class="logo-chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
-              <circle class="logo-screw" cx="27" cy="27" r="1.8" />
-              <circle class="logo-screw" cx="101" cy="27" r="1.8" />
-              <circle class="logo-screw" cx="27" cy="101" r="1.8" />
-              <circle class="logo-screw" cx="101" cy="101" r="1.8" />
-              <circle class="logo-well" fill="url(#logo-auth-well)" cx="64" cy="64" r="39" stroke-width="1.2" />
-              <line class="logo-tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
-              <line class="logo-tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-              <line class="logo-tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
-              <line class="logo-tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-              <circle class="logo-groove" cx="64" cy="64" r="30" stroke-width="6.5" />
-              <circle stroke="url(#logo-auth-teal)" cx="64" cy="64" r="30" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="98 18 46 27" transform="rotate(-128 64 64)" />
-              <circle class="logo-groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
-              <circle stroke="url(#logo-auth-silver)" cx="64" cy="64" r="19.5" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="58 14 28 23" transform="rotate(42 64 64)" />
-              <circle class="logo-hub" fill="url(#logo-auth-hub)" cx="64" cy="64" r="8.8" stroke-width="1.6" />
-              <circle class="logo-hub-core" cx="64" cy="64" r="3.4" />
-            </svg>
+            <svg class="auth-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria"></svg>
             <div class="auth-card__titles">
-              <h2 id="admin-auth-heading" class="auth-card__title" data-i18n="adminAuthTitle">零知识双密钥加密解锁</h2>
-              <p class="auth-card__sub" data-i18n="adminAuthSub">家庭共享密钥 · 主号管理员密钥 · 部署令牌</p>
+              <h2 id="admin-auth-heading" class="auth-card__title" data-i18n="adminAuthTitle">解锁家庭控制台</h2>
+              <p class="auth-card__sub" data-i18n="adminAuthSub">支持家庭共享密钥、主号密钥或部署令牌</p>
             </div>
           </div>
 
           <div id="auth-handoff-notice" class="alert-strip alert-strip--info is-hidden">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
-            <span data-i18n="handoffPendingHint">已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。</span>
+            <span data-i18n="handoffPendingHint">检测到免密认领链接，输入家庭共享密钥后将自动绑定您的席位。</span>
           </div>
 
           <div id="auth-bootstrap-guide" class="bootstrap-guide is-hidden" role="region" aria-labelledby="auth-boot-guide-title">
-            <strong id="auth-boot-guide-title" class="bootstrap-guide__title" data-i18n="authBootGuideTitle">首次部署引导 · 3 步启用零知识家庭中心</strong>
-            <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">当前云端尚未创建家庭组，已自动切换至「部署管理员令牌」标签页：</p>
+            <strong id="auth-boot-guide-title" class="bootstrap-guide__title" data-i18n="authBootGuideTitle">首次部署 · 3 步开启家庭中心</strong>
+            <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">尚未创建家庭组，请先使用部署管理员令牌初始化：</p>
             <ol class="bootstrap-steps">
-              <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">在下方粘贴部署时生成的 DASHBOARD_ADMIN_TOKEN 并点击「解锁控制台」。</span></li>
-              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">完成首次家庭组初始化，并离线备份自动生成的双密钥（家庭共享密钥 + 主号管理员密钥）。</span></li>
-              <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成一次性 agy-join:// 加入串，在本地插件「绑定与安全」页粘贴并输入家庭共享密钥完成入组。</span></li>
+              <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">粘贴部署时生成的管理员令牌，点击「解锁控制台」。</span></li>
+              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">填写初始信息，并妥善保存生成的家庭共享密钥与主号密钥。</span></li>
+              <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成设备加入串，在本地插件「绑定与安全」中粘贴即可入组。</span></li>
             </ol>
           </div>
 
-          <p class="panel__desc" data-i18n="adminAuthDesc">明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。</p>
-
-          <div class="kdf-grid">
-            <div class="kdf-cell">
-              <span class="kdf-cell__k" data-i18n="kdfLabelAlgo">本地密钥派生</span>
-              <span class="kdf-cell__v mono">PBKDF2-SHA256 · 600,000</span>
-            </div>
-            <div class="kdf-cell">
-              <span class="kdf-cell__k" data-i18n="kdfLabelCipher">端到端加密信封</span>
-              <span class="kdf-cell__v mono">AES-256-GCM · ECDH P-256</span>
-            </div>
-          </div>
+          <p class="panel__desc" data-i18n="adminAuthDesc">密钥仅在当前浏览器本地解密，不会上传服务器。成员可查看整体配额与投票，主号可查看完整统计与管理设置。</p>
 
           <div class="auth-tabs" role="tablist">
             <button id="tab-auth-family" type="button" class="auth-tab is-active" role="tab" aria-selected="true" data-i18n="tabAuthFamily">家庭共享密钥</button>
@@ -286,33 +195,37 @@
             <button id="tab-auth-token" type="button" class="auth-tab" role="tab" aria-selected="false" data-i18n="tabAuthToken">部署管理员令牌</button>
           </div>
 
+          <label id="login-family-selector" class="field is-hidden">
+            <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
+            <input id="login-family-id" class="input input--mono" autocomplete="off" maxlength="36" />
+          </label>
           <form id="form-family-key-login" class="auth-form" autocomplete="off">
             <label class="field">
-              <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥（同家庭一致 · 仅本地派生）</span>
+              <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥</span>
               <div class="input-action-row">
                 <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v1-… 家庭共享密钥" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-family-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
-            <button id="btn-submit-family-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockFamilyView">解锁成员实时视图</button>
+            <button id="btn-submit-family-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockFamilyView">进入成员视图</button>
           </form>
 
           <form id="form-owner-key-login" class="auth-form is-hidden" autocomplete="off">
             <label class="field">
-              <span class="field__label" data-i18n="ownerKeyLoginLabel">家庭主号管理员密钥（仅主号持有）</span>
+              <span class="field__label" data-i18n="ownerKeyLoginLabel">主号管理员密钥</span>
               <div class="input-action-row">
                 <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-owner-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
-            <button id="btn-submit-owner-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockOwnerView">解锁主号管理员视图</button>
+            <button id="btn-submit-owner-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockOwnerView">进入主号视图</button>
           </form>
 
           <form id="form-admin-token" class="auth-form is-hidden" autocomplete="off">
             <label class="field">
-              <span class="field__label" data-i18n="adminTokenLabel">控制台管理员令牌 (Break-Glass)</span>
+              <span class="field__label" data-i18n="adminTokenLabel">部署管理员令牌</span>
               <div class="input-action-row">
-                <input id="input-admin-token" type="password" class="input input--mono" data-i18n-placeholder="adminTokenPlaceholder" placeholder="粘贴高熵 DASHBOARD_ADMIN_TOKEN…" autocomplete="off" spellcheck="false" />
+                <input id="input-admin-token" type="password" class="input input--mono" data-i18n-placeholder="adminTokenPlaceholder" placeholder="粘贴部署管理员令牌…" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-admin-token-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
@@ -320,11 +233,11 @@
           </form>
 
           <div class="auth-card__foot">
-            <span class="meta-note" data-i18n="authDemoHint">想先浏览精密仪表台与离线交互？</span>
+            <span class="meta-note" data-i18n="authDemoHint">想先体验完整界面与交互？</span>
             <button id="btn-auth-open-demo" type="button" class="btn btn--secondary btn--sm" data-i18n="btnOpenDemo">打开离线演示</button>
           </div>
           <div class="win-guide-strip">
-            <span class="meta-note" data-i18n="winClientGuide">客户端插件安装：Windows 10/11 请从 GitHub Releases 下载运行 install-from-release.ps1（或解压发行包运行 install.ps1）；macOS / Linux 请运行 scripts/install.sh（支持免编译安装与 agy-join:// 一键入组）。</span>
+            <span class="meta-note" data-i18n="winClientGuide">插件安装：Windows 运行 install-from-release.ps1（或 install.ps1），macOS / Linux 运行 scripts/install.sh。</span>
           </div>
         </section>
 
@@ -332,29 +245,29 @@
         <section id="bootstrap-card" class="panel panel--accent is-hidden" aria-labelledby="bootstrap-heading">
           <div class="panel__head">
             <div class="panel__title-wrap">
-              <h2 id="bootstrap-heading" class="panel__title" data-i18n="bootTitle">首次自建家庭中心初始化</h2>
-              <p class="panel__desc" data-i18n="bootDesc">当前 D1 数据库尚未创建家庭组。请使用浏览器本地派生的盲化 ID 完成零知识家庭组初始化。</p>
+              <h2 id="bootstrap-heading" class="panel__title" data-i18n="bootTitle">初始化家庭中心</h2>
+              <p class="panel__desc" data-i18n="bootDesc">尚未创建家庭组，填写主号信息即可开始使用。</p>
             </div>
           </div>
           <div class="panel__body">
             <form id="form-bootstrap" class="grid-form">
               <label class="field">
-                <span class="field__label" data-i18n="bootEmailLabel">您的 Antigravity 账号邮箱（仅本地计算盲化哈希，绝不上传）</span>
+                <span class="field__label" data-i18n="bootEmailLabel">您的 Antigravity 账号邮箱（仅本地匿名处理，不上传原文）</span>
                 <input id="boot-admin-email" type="email" class="input" placeholder="admin@example.com" required />
               </label>
               <label class="field">
-                <span class="field__label" data-i18n="bootNickLabel">管理员显示昵称（浏览器本地端到端加密）</span>
+                <span class="field__label" data-i18n="bootNickLabel">管理员昵称</span>
                 <input id="boot-admin-nickname" type="text" class="input" data-i18n-placeholder="bootNickPlaceholder" placeholder="管理员（主账号）" maxlength="48" required />
               </label>
               <label class="field">
-                <span class="field__label" data-i18n="bootFamilyNameLabel">家庭组名称（可选 · 浏览器本地端到端加密）</span>
+                <span class="field__label" data-i18n="bootFamilyNameLabel">家庭组名称（可选）</span>
                 <input id="boot-family-name" type="text" class="input" data-i18n-placeholder="bootFamilyNamePlaceholder" placeholder="例如：家庭 AI 共享中心" maxlength="48" />
               </label>
               <label class="field">
                 <span class="field__label" data-i18n="bootPrivacyLabel">隐私模式</span>
                 <select id="boot-privacy-mode" class="input">
-                  <option value="e2ee_strict" data-i18n="bootPrivacyStrict">严格端到端加密（推荐 · 加密模型明细与成员备注）</option>
-                  <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">匿名哈希标准模式（Coming Soon · 暂未开放）</option>
+                  <option value="e2ee_strict" data-i18n="bootPrivacyStrict">全端到端加密（推荐）</option>
+                  <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">标准模式（暂未开放）</option>
                 </select>
               </label>
               <label class="field">
@@ -375,18 +288,18 @@
         <section id="seat-claim-card" class="panel panel--accent is-hidden" aria-labelledby="seat-claim-heading">
           <div class="panel__head">
             <div class="panel__title-wrap">
-              <h2 id="seat-claim-heading" class="panel__title" data-i18n="seatClaimTitle">认领您的家庭席位（用于提额民主投票、排麦与 6 人群聊）</h2>
-              <p class="panel__desc" data-i18n="seatClaimDesc">普通查看家庭实时整体用量无需认领；参与投票、排麦或进入 6 人群聊前，请从 Antigravity 插件打开「免 PIN 认领直达链接」，或在下方选择席位并输入 6 位个人 PIN 码。</p>
+              <h2 id="seat-claim-heading" class="panel__title" data-i18n="seatClaimTitle">认领您的家庭席位</h2>
+              <p class="panel__desc" data-i18n="seatClaimDesc">仅看配额无需认领；参与投票、排麦或群聊前，可从插件直达认领，或在下方用 6 位 PIN 绑定。</p>
             </div>
           </div>
           <div class="panel__body">
             <form id="form-seat-claim" class="grid-form" autocomplete="off">
               <label class="field">
-                <span class="field__label" data-i18n="seatClaimSelectLabel">选择您的家庭席位</span>
+                <span class="field__label" data-i18n="seatClaimSelectLabel">选择您的席位</span>
                 <select id="claim-seat-select" class="input"></select>
               </label>
               <label class="field">
-                <span class="field__label" data-i18n="seatClaimPinLabel">6 位个人成员 PIN 码</span>
+                <span class="field__label" data-i18n="seatClaimPinLabel">6 位个人 PIN 码</span>
                 <div class="input-action-row">
                   <input id="claim-seat-pin" type="password" inputmode="numeric" maxlength="6" class="input input--mono" placeholder="••••••" required />
                   <button id="btn-toggle-claim-pin-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
@@ -402,15 +315,73 @@
 
         <!-- Active Dashboard Workspace -->
         <div id="dashboard-workspace" class="workspace">
-          <!-- Asymmetric 8:4 Primary Master Instrument Grid -->
+          <div class="th-cover" id="th-cover" hidden><h1 id="th-section"></h1></div>
+          <!-- Model comparison and linked usage details -->
           <section id="sec-overview" class="master-grid section-anchor" aria-labelledby="buckets-heading">
-            <div class="master-left">
+            <div class="th-scene">
+              <canvas id="th-dust" aria-hidden="true" hidden></canvas>
+              <div class="th-stage">
+                <div class="th-heading">
+                  <button id="th-family" type="button" aria-controls="family-views" aria-expanded="false" data-i18n-title="otherFamilyTitle"><span class="privacy-sensitive" id="th-name"></span></button>
+                  <span id="th-role"></span>
+                </div>
+                <div class="th-presence"><span id="th-faces" aria-hidden="true"></span><span id="th-status"></span></div>
+                <div id="th-meter"></div>
+              </div>
+              <div class="th-surf" aria-hidden="true"></div>
+            </div>
+              <!-- Summary of the current window -->
+              <article class="th-ledger" aria-label="KPI">
+                <div class="kpi-list">
+                  <button type="button" data-overview-target="qc-windows" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiTodayCost">选中窗口已用</span>
+                      <span id="kpi-primary-bucket-hint" class="kpi-hint">—</span>
+                    </span>
+                    <strong id="kpi-today-cost" class="kpi-value mono">—</strong>
+                  </button>
+                  <button type="button" data-overview-target="reconciliation-card" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiTodaySteps">插件回传 / 未归因</span>
+                      <span class="kpi-hint" id="qc-recon-hint">与官方总消耗实时比对</span>
+                    </span>
+                    <strong id="kpi-today-steps" class="kpi-value kpi-value--compact mono">— / —</strong>
+                  </button>
+                  <button type="button" data-overview-target="sec-seats" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiMembersCount">授权席位 / 已安装</span>
+                      <span id="kpi-seats-hint" class="kpi-hint" data-i18n="kpiSeatsHintAllOk">所有授权席位均已装载插件</span>
+                    </span>
+                    <strong id="kpi-members-devices" class="kpi-value mono">0 / 0</strong>
+                  </button>
+                  <button type="button" data-overview-target="sec-votes" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiPendingGrants">待表决提额</span>
+                      <span id="kpi-grants-hint" class="kpi-hint" data-i18n="kpiGrantsHint">授权成员过半同意生效</span>
+                    </span>
+                    <strong id="kpi-pending-grants" class="kpi-value mono">0</strong>
+                  </button>
+                </div>
+              </article>
+
+            <div class="th-paper">
+              <section id="th-trends" hidden>
+                <div class="th-line"><h2 data-i18n="tideTrend">用量趋势</h2>
+                  <div class="th-range"><button type="button" data-period="7" data-i18n="tideWeek">近 7 天</button><button type="button" data-period="30" data-i18n="tideMonth">近 30 天</button></div>
+                </div>
+                <div id="th-graph"></div>
+              </section>
+              <section id="th-activity">
+                <div class="th-line"><h2 data-i18n="tideMembers">家庭成员</h2><button id="th-seats" type="button" data-i18n="tideAll">查看全部 →</button></div>
+                <div id="th-feed"></div>
+              </section>
+            </div>
               <!-- Antigravity Dual-Cycle Precision Quota Instruments -->
-              <article class="panel">
+              <article class="panel th-pools" tabindex="-1" id="qc-windows">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h1 id="buckets-heading" class="panel__title" data-i18n="bucketsTitle">Antigravity 双周期精密配额仪</h1>
-                    <p class="panel__desc" data-i18n="bucketsDesc">仅追踪 Antigravity 额度（不含 Flow 积分），按 6 档多色标尺实时预警，绝不自动降档模型。</p>
+                    <h1 id="buckets-heading" class="panel__title" data-i18n="bucketsTitle">模型配额</h1>
+                    <p class="panel__desc" data-i18n="bucketsDesc">按 5 小时和每周窗口分别统计，不含 Flow 积分。</p>
                   </div>
                   <div class="btn-row">
                     <span id="calibration-status-pill" class="pill pill--muted" data-i18n="calibPendingPill">池容量校准中</span>
@@ -420,7 +391,7 @@
                 <div class="panel__body">
                   <div id="gemini-fallback-banner" class="alert-strip alert-strip--info is-hidden">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
-                    <span id="gemini-fallback-text" data-i18n="geminiFallbackTip">当前 Claude / GPT 共享池余量偏紧，而 Gemini 模型池余量充裕。常规问答可手动切换至 Gemini 池（仅温和建议，绝不自动降档）。</span>
+                    <span id="gemini-fallback-text" data-i18n="geminiFallbackTip">Claude / GPT 余量偏紧，Gemini 池余量充裕，日常任务可手动切至 Gemini（仅建议，不自动切换）。</span>
                   </div>
 
                   <div id="bucket-gauges" class="pool-stack"></div>
@@ -428,8 +399,8 @@
                   <!-- Strictly Separate Paid AI Credits (Prompt Credits) Guardrail Panel -->
                   <div id="prompt-credits-panel" class="credits-strip">
                     <div class="credits-strip__left">
-                      <span class="credits-strip__k" data-i18n="promptCreditsTitle">付费 AI Credits（与基础套餐配额严格分列）</span>
-                      <span id="prompt-credits-detail" class="meta-note" data-i18n="promptCreditsStandby">等待桌面端上报 Prompt Credits 采样 · 建议在账号设置中保持 AI Credit Overages = Never</span>
+                      <span class="credits-strip__k" data-i18n="promptCreditsTitle">付费 AI Credits（与套餐配额分开统计）</span>
+                      <span id="prompt-credits-detail" class="meta-note" data-i18n="promptCreditsStandby">等待桌面端同步 · 建议在账号设置中保持 AI Credit Overages = Never</span>
                     </div>
                     <span id="prompt-credits-pill" class="pill pill--ok" data-i18n="promptCreditsGuardOk">防扣硬锁就绪</span>
                   </div>
@@ -439,17 +410,17 @@
                       <span class="legend-item"><span class="swatch swatch--accent"></span><span data-i18n="gaugeLegendRemain">亮色刻度表示剩余可用</span></span>
                       <span class="legend-item"><span class="swatch swatch--used"></span><span data-i18n="gaugeLegendUsed">暗槽刻度表示当前已用</span></span>
                     </div>
-                    <span class="meta-note" data-i18n="gaugeScaleCaption">28 格精密光学标尺 · 不自动降档</span>
+                    <span class="meta-note" data-i18n="gaugeScaleCaption">每条标尺 28 格 · 不自动降档</span>
                   </div>
                 </div>
               </article>
 
               <!-- Anti-Carpool Reconciliation Optical Ruler -->
-              <article id="reconciliation-card" class="panel" aria-labelledby="recon-heading">
+              <article id="reconciliation-card" tabindex="-1" class="panel" aria-labelledby="recon-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="recon-heading" class="panel__title" data-i18n="reconTitle">反拼车账实对账光学标尺</h2>
-                    <p class="panel__desc" data-i18n="reconDesc">实时比对官方总消耗与已装插件家庭成员回传消耗之和，若出现偏差或零步数掉额立即标示斜纹告警段。</p>
+                    <h2 id="recon-heading" class="panel__title" data-i18n="reconTitle">用量核对</h2>
+                    <p class="panel__desc" data-i18n="reconDesc">对照官方用量与成员回传记录，斜纹标出未归因差额。</p>
                   </div>
                   <div class="btn-row">
                     <button id="btn-toggle-anon-view" type="button" class="btn btn--ghost btn--sm" aria-pressed="false" data-i18n="btnAnonView">匿名占比视图</button>
@@ -463,62 +434,24 @@
               </article>
 
               <!-- Public Fair Violation & Anti-Tamper Integrity Feed (Visible to ALL Family Members & Admin) -->
-              <article id="fair-violations-card" class="panel" aria-labelledby="violations-heading">
-                <div class="panel__head">
-                  <div class="panel__title-wrap">
-                    <h2 id="violations-heading" class="panel__title" data-i18n="violationsTitle">全组公平违规与防篡改动态</h2>
-                    <p class="panel__desc" data-i18n="violationsDesc">公开透明、全员只读可见（管理员亦不可删除）：记录无权限使用尝试、插件文件篡改或 Hook 异常告警。</p>
-                  </div>
-                  <span id="violations-count-pill" class="pill pill--ok mono">0</span>
-                </div>
-                <div class="panel__body">
-                  <div id="forensics-summary-host" class="forensics-summary-grid is-hidden"></div>
-                  <div id="violations-list" class="stack-list"></div>
-                </div>
-              </article>
-            </div>
-
-            <div class="master-right">
-              <!-- Stacked KPI Numerical Ledger -->
-              <article class="panel" aria-label="KPI">
-                <div class="kpi-list">
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiTodayCost">当前窗口整体已用</span>
-                      <span id="kpi-primary-bucket-hint" class="kpi-hint" data-i18n="bucketShort3p5h">Claude / GPT 5小时</span>
-                    </div>
-                    <strong id="kpi-today-cost" class="kpi-value mono">0.0%</strong>
-                  </div>
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiTodaySteps">插件回传 / 未归因差额</span>
-                      <span class="kpi-hint" data-i18n="kpiReconHint">与官方总消耗实时比对</span>
-                    </div>
-                    <strong id="kpi-today-steps" class="kpi-value kpi-value--compact mono">0.0% / 0.0%</strong>
-                  </div>
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiMembersCount">授权席位 / 已装插件</span>
-                      <span id="kpi-seats-hint" class="kpi-hint" data-i18n="kpiSeatsHintAllOk">6 席位上限管理</span>
-                    </div>
-                    <strong id="kpi-members-devices" class="kpi-value mono">0 / 0</strong>
-                  </div>
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiPendingGrants">进行中提额民主投票</span>
-                      <span id="kpi-grants-hint" class="kpi-hint" data-i18n="kpiGrantsHint">授权成员过半同意生效</span>
-                    </div>
-                    <strong id="kpi-pending-grants" class="kpi-value mono">0</strong>
-                  </div>
-                </div>
-              </article>
-
+          <details id="family-views" class="panel">
+            <summary data-i18n="otherFamilyTitle">查看其他家庭用量（只读）</summary>
+            <p class="meta-note" data-i18n="otherFamilyHelp">可临时授权查看同一站点下的其他家庭（仅只读，关闭即清除）。</p>
+            <form id="family-view-form" class="btn-row" autocomplete="off">
+              <input class="input input--mono" aria-label="Family ID" placeholder="Family ID" id="view-family-id" required maxlength="36" />
+              <input class="input" type="password" autocomplete="off" aria-label="View code" placeholder="fcv1-…" id="view-family-key" required minlength="16" />
+              <button type="submit" class="btn btn--secondary" data-i18n="otherFamilyAdd">授权查看</button>
+            </form>
+            <p id="family-view-status" class="meta-note" role="status"></p>
+            <div id="family-view-list" class="chip-grid"></div>
+          </details>
+            <div class="master-left">
               <!-- 180s Cooperative Anti-Collision Leases & Slot Queue ("排麦 / 预约") -->
               <article class="panel lease-panel" aria-labelledby="leases-heading">
                 <div class="panel__head panel__head--compact">
                   <div class="panel__title-inline">
                     <span class="status-dot status-dot--L2" aria-hidden="true"></span>
-                    <h2 id="leases-heading" class="panel__title" data-i18n="leasesTitle">180 秒防撞车租约与排麦队列</h2>
+                    <h2 id="leases-heading" class="panel__title" data-i18n="leasesTitle">任务租约与队列</h2>
                   </div>
                   <div class="btn-row">
                     <span id="leases-count-pill" class="pill pill--ok">0 个活跃</span>
@@ -577,21 +510,37 @@
 
                   <div class="privacy-note-box">
                     <svg class="icon-sm privacy-note-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                    <span data-i18n="leasesDesc">协议层自动隐去发起账号 ID 与启动时刻，仅提示成员错峰发起重型并发任务。</span>
+                    <span data-i18n="leasesDesc">匿名提示当前重任务占用与排队预约，方便成员错峰使用。</span>
                   </div>
                 </div>
               </article>
 
               <!-- Device Enrollment Code & One-Click Join Package Bay (Admin Only) -->
+              <article id="fair-violations-card" class="panel" aria-labelledby="violations-heading">
+                <div class="panel__head">
+                  <div class="panel__title-wrap">
+                    <h2 id="violations-heading" class="panel__title" data-i18n="violationsTitle">违规与异常记录</h2>
+                    <p class="panel__desc" data-i18n="violationsDesc">全员公开只读（管理员不可删），记录越权使用与插件异常。</p>
+                  </div>
+                  <span id="violations-count-pill" class="pill pill--ok mono">0</span>
+                </div>
+                <div class="panel__body">
+                  <div id="forensics-summary-host" class="forensics-summary-grid is-hidden"></div>
+                  <div id="violations-list" class="stack-list"></div>
+                </div>
+              </article>
+            </div>
+
+            <div class="master-right">
               <article id="admin-enroll-wrap" class="panel" aria-labelledby="enroll-heading">
                 <div class="panel__head panel__head--compact">
                   <div class="panel__title-inline">
                     <svg class="icon icon--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-                    <h2 id="enroll-heading" class="panel__title" data-i18n="enrollTitle">一次性设备绑定码与加入串</h2>
+                    <h2 id="enroll-heading" class="panel__title" data-i18n="enrollTitle">添加设备</h2>
                   </div>
                 </div>
                 <div class="panel__body panel__body--compact stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">服务端仅存 SHA-256 哈希。支持生成 Windows 一键加入串与二维码（不含家庭口令）。</p>
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">生成一次性绑定码、加入串或二维码（不含家庭口令，需单独告知）。</p>
                   <div class="enroll-controls-grid">
                     <label class="field">
                       <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
@@ -612,7 +561,7 @@
                       </select>
                     </label>
                     <label class="field enroll-controls-grid__full">
-                      <span class="field__label" data-i18n="enrollBindSeatLabel">绑定目标席位（推荐 · 防止跨席位冒充）</span>
+                      <span class="field__label" data-i18n="enrollBindSeatLabel">预绑定席位（推荐）</span>
                       <select id="enroll-bound-seat-select" class="input"></select>
                     </label>
                   </div>
@@ -633,7 +582,7 @@
                       <summary data-i18n="enrollJoinDetailSummary">查看一键加入串与二维码（不含口令）</summary>
                       <div class="enroll-join-box">
                         <label class="field">
-                          <span class="field__label" data-i18n="enrollApiHostLabel">Agent 同步接口地址 (AGENT_API_HOST)</span>
+                          <span class="field__label" data-i18n="enrollApiHostLabel">同步服务地址</span>
                           <input id="enroll-api-endpoint" type="url" class="input input--mono" placeholder="https://agy-api.example.com" spellcheck="false" />
                         </label>
                         <code id="enroll-join-uri" class="mono-code"></code>
@@ -655,54 +604,54 @@
           <section id="sec-seats" class="panel section-anchor" aria-labelledby="members-heading">
             <div class="panel__head">
               <div class="panel__title-wrap">
-                <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">家庭 6 席位权限与插件装载矩阵</h2>
-                <p class="panel__desc" data-i18n="membersDesc">清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、4 窗口独立保底弹性策略与当前整体用量。</p>
+                <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">席位与权限</h2>
+                <p class="panel__desc" data-i18n="membersDesc">管理 6 个家庭席位的授权、插件状态与各窗口配额比例。</p>
               </div>
               <div class="btn-row">
-                <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图 · 可管理策略</span>
-                <button id="btn-toggle-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddMember">+ 授权 / 限制成员槽位</button>
+                <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图</span>
+                <button id="btn-toggle-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddMember">+ 添加 / 编辑席位</button>
               </div>
             </div>
 
             <form id="form-add-member" class="stack-form subpanel subpanel--inset is-hidden">
               <div class="member-form-head">
-                <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭成员席位与 4 窗口配额策略</strong>
+                <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭席位</strong>
                 <button id="btn-cancel-member-edit" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCancel">取消</button>
               </div>
               <div class="grid-form">
                 <label class="field">
-                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID 与脱敏前缀）</span>
+                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（仅本地匿名处理）</span>
                   <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
                   <span id="member-email-masked-preview" class="meta-note mono"></span>
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
+                  <span class="field__label" data-i18n="memberBlindIdLabel">或填入匿名席位 ID</span>
                   <input id="member-blind-id" type="text" class="input input--mono" data-i18n-placeholder="memberBlindIdPlaceholder" placeholder="解锁密钥箱后输入邮箱将自动填充" />
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberNickLabel">成员昵称备注（本地端到端加密）</span>
+                  <span class="field__label" data-i18n="memberNickLabel">成员昵称</span>
                   <input id="member-nickname" type="text" class="input" data-i18n-placeholder="memberNickPlaceholder" placeholder="例如：林栖（后端开发）" maxlength="48" />
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberPolicyLabel">访问授权策略</span>
+                  <span class="field__label" data-i18n="memberPolicyLabel">Antigravity 权限</span>
                   <select id="member-access-policy" class="input">
-                    <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底配额 + 公共弹性共享池）</option>
-                    <option value="restricted" data-i18n="memberPolicyRestOpt">受限号位（0% 额度 · 原位拦截）</option>
+                    <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底 + 弹性共享）</option>
+                    <option value="restricted" data-i18n="memberPolicyRestOpt">受限（0% 额度 · 自动拦截）</option>
                   </select>
                 </label>
                 <label class="field">
                   <span class="field__label" data-i18n="memberRoleLabel">成员角色</span>
                   <select id="member-role" class="input">
-                    <option value="member" data-i18n="roleMemberOpt">普通成员 (Member)</option>
-                    <option value="admin" data-i18n="roleAdminOpt">管理员 (Admin)</option>
+                    <option value="member" data-i18n="roleMemberOpt">普通成员</option>
+                    <option value="admin" data-i18n="roleAdminOpt">管理员</option>
                   </select>
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberStatusLabel">席位生命周期状态</span>
+                  <span class="field__label" data-i18n="memberStatusLabel">席位状态</span>
                   <select id="member-status" class="input">
-                    <option value="active" data-i18n="memberStatusActive">正常活跃 (Active)</option>
-                    <option value="paused" data-i18n="memberStatusPaused">暂时停用 (Paused)</option>
-                    <option value="expired" data-i18n="memberStatusExpired">已到期停用 (Expired)</option>
+                    <option value="active" data-i18n="memberStatusActive">正常活跃</option>
+                    <option value="paused" data-i18n="memberStatusPaused">暂时停用</option>
+                    <option value="expired" data-i18n="memberStatusExpired">已到期</option>
                   </select>
                 </label>
                 <label class="field">
@@ -714,7 +663,7 @@
               <!-- Structured Shared Family Permissions & Custom Tags (v0.5.0 E2EE Profile v2) -->
               <div id="member-perms-tags-wrap" class="policy-4bucket-wrap">
                 <div class="policy-4bucket-head">
-                  <span class="field__label" data-i18n="memberPermsSectionTitle">家庭共享权益权限与自定义标签（端到端加密 · 全员可见）</span>
+                  <span class="field__label" data-i18n="memberPermsSectionTitle">共享服务权限与标签（全员可见）</span>
                 </div>
                 <div class="chip-grid" id="member-perms-checkboxes">
                   <label class="device-chip"><input id="perm-antigravity" type="checkbox" checked /><span data-i18n="permAntigravity">Antigravity AI</span></label>
@@ -724,11 +673,11 @@
                   <label class="device-chip"><input id="perm-playFamily" type="checkbox" /><span data-i18n="permPlayFamily">Play 家庭媒体库</span></label>
                 </div>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberTagsInputLabel">自定义标签（逗号分隔，最多 8 个短标签）</span>
+                  <span class="field__label" data-i18n="memberTagsInputLabel">自定义标签（逗号分隔，最多 8 个）</span>
                   <input id="member-tags-input" type="text" class="input" data-i18n-placeholder="memberTagsPlaceholder" placeholder="例如：主力开发, 影音共享, 夜间使用" maxlength="200" />
                 </label>
                 <div id="member-tags-preview" class="chip-grid"></div>
-                <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">公平治理模式：管理员设为受限 (0%) 后仍保留完整网页管理权限，但本人使用 Antigravity 将被同等拦截并向全员公开告警。</p>
+                <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">设为受限后，管理员仍可管理网页，但本人使用 Antigravity 会被同等拦截并公示。</p>
               </div>
 
               <!-- All-4-Bucket Policy Configuration Matrix -->
@@ -782,7 +731,7 @@
               </div>
 
               <div class="btn-row btn-row--end">
-                <button id="btn-save-member" type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与 4 窗口策略</button>
+                <button id="btn-save-member" type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与配额策略</button>
               </div>
             </form>
 
@@ -790,12 +739,12 @@
               <table class="data-table data-table--responsive">
                 <thead>
                   <tr>
-                    <th data-i18n="thMember">席位成员（昵称 / 脱敏邮箱）</th>
-                    <th data-i18n="thRolePolicy">角色、权限与标签</th>
-                    <th data-i18n="thPluginInstalled">插件在线与完整性</th>
-                    <th data-i18n="thFloorBurst">保底额度与弹性上限</th>
-                    <th data-i18n="thTodayUsage">当前整体用量（6 档色）</th>
-                    <th id="th-quick-tune" data-i18n="thQuickTune">快捷管理操作</th>
+                    <th data-i18n="thMember">成员</th>
+                    <th data-i18n="thRolePolicy">权限与标签</th>
+                    <th data-i18n="thPluginInstalled">插件状态</th>
+                    <th data-i18n="thFloorBurst">保底 / 上限</th>
+                    <th data-i18n="thTodayUsage">当前用量</th>
+                    <th id="th-quick-tune" data-i18n="thQuickTune">操作</th>
                   </tr>
                 </thead>
                 <tbody id="members-tbody"></tbody>
@@ -804,11 +753,16 @@
 
             <div class="table-foot">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
-              <span id="seats-foot-text" data-i18n="seatsFootOwner">当前为主号管理员视图；普通成员使用家庭共享密钥登录时，模型分布与使用时刻将自动严格隐藏。</span>
+              <span id="seats-foot-text" data-i18n="seatsFootOwner">主号可管理席位与策略；普通成员看不到模型明细与具体使用时间。</span>
             </div>
 
             <div id="admin-devices-wrap" class="devices-tray">
-              <h3 class="subhead" data-i18n="devicesSubhead">已注册 Ed25519 设备（零主机名 · 零公网 IP · 支持绑定与远程吊销）</h3>
+              <div class="btn-row" id="view-access-controls">
+                <button class="btn btn--ghost btn--sm" type="button" id="issue-view" data-i18n="issueView">签发只读码（15 分钟，替换旧码）</button>
+                <button class="btn btn--ghost btn--sm" type="button" id="revoke-view" data-i18n="revokeView">撤销只读码</button>
+                <output id="view-code" class="mono privacy-sensitive"></output>
+              </div>
+              <h3 class="subhead" data-i18n="devicesSubhead">已绑定设备（不记录主机名与 IP，支持远程解绑或吊销）</h3>
               <div id="devices-list" class="chip-grid"></div>
             </div>
           </section>
@@ -819,8 +773,8 @@
             <article id="sec-votes" class="panel section-anchor" aria-labelledby="grants-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="grants-heading" class="panel__title" data-i18n="grantsTitle">单窗口临时提额民主表决</h2>
-                  <p class="panel__desc" data-i18n="grantsDesc">仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，支持撤回与法定人数配置。</p>
+                  <h2 id="grants-heading" class="panel__title" data-i18n="grantsTitle">临时提额投票</h2>
+                  <p class="panel__desc" data-i18n="grantsDesc">授权成员一人一票，过半同意立即生效，支持撤回与规则设置。</p>
                 </div>
                 <div class="btn-row">
                   <button id="btn-toggle-voting-settings" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnVotingSettings">投票规则</button>
@@ -832,11 +786,11 @@
                 <form id="form-voting-settings" class="stack-form subpanel is-hidden">
                   <div class="inline-pair">
                     <label class="field">
-                      <span class="field__label" data-i18n="votingQuorumLabel">法定人数口径</span>
+                      <span class="field__label" data-i18n="votingQuorumLabel">过半计算方式</span>
                       <select id="voting-quorum-mode" class="input">
-                        <option value="all" data-i18n="quorumAll">全体授权成员 (all)</option>
-                        <option value="active_24h" data-i18n="quorumActive24h">近 24 小时活跃成员 (active_24h)</option>
-                        <option value="online" data-i18n="quorumOnline">当前在线成员 (online)</option>
+                        <option value="all" data-i18n="quorumAll">全体授权成员</option>
+                        <option value="active_24h" data-i18n="quorumActive24h">近 24 小时活跃成员</option>
+                        <option value="online" data-i18n="quorumOnline">当前在线成员</option>
                       </select>
                     </label>
                     <label class="field">
@@ -857,7 +811,7 @@
 
                 <form id="form-request-grant" class="stack-form subpanel is-hidden">
                   <label class="field">
-                    <span class="field__label" data-i18n="grantMemberSelectLabel">申请提额的家庭席位</span>
+                    <span class="field__label" data-i18n="grantMemberSelectLabel">申请提额的席位</span>
                     <select id="grant-blind-id" class="input" required></select>
                   </label>
                   <div class="inline-pair-wide">
@@ -876,18 +830,18 @@
                     </label>
                   </div>
                   <div class="field">
-                    <span class="field__label" data-i18n="grantResetLabel">自动匹配的窗口重置时间</span>
+                    <span class="field__label" data-i18n="grantResetLabel">当前窗口重置时间</span>
                     <div id="grant-reset-display" class="reset-readout mono" data-i18n="untouchedFull">未使用（满额 100%）</div>
                     <details class="advanced-epoch">
-                      <summary data-i18n="grantResetAdvanced">高级：查看 / 调整 UTC 毫秒时间戳</summary>
+                      <summary data-i18n="grantResetAdvanced">高级：手动调整时间戳</summary>
                       <input id="grant-reset-ms" type="number" class="input input--mono" required />
                     </details>
                   </div>
                   <label class="field">
-                    <span class="field__label" data-i18n="grantReasonLabel">用途说明（端到端加密 · 供授权成员投票参考）</span>
+                    <span class="field__label" data-i18n="grantReasonLabel">申请说明（加密发送，供投票参考）</span>
                     <input id="grant-reason-note" type="text" class="input" data-i18n-placeholder="grantReasonPlaceholder" placeholder="例如：正在收尾发版前全量回归测试" maxlength="120" />
                   </label>
-                  <p id="grant-vault-locked-warn" class="alert-strip is-hidden" data-i18n="grantVaultLockedWarn">密钥箱当前未解锁，用途说明无法本地加密，请先解锁密钥箱否则理由不会被附加。</p>
+                  <p id="grant-vault-locked-warn" class="alert-strip is-hidden" data-i18n="grantVaultLockedWarn">密钥箱未解锁，申请说明将不会附带，请先解锁密钥箱。</p>
                   <div class="btn-row btn-row--end">
                     <button type="submit" class="btn btn--primary" data-i18n="btnSubmitGrant">提交提额申请</button>
                   </div>
@@ -902,13 +856,13 @@
               <article id="chat-card" class="panel panel--stretch" aria-labelledby="chat-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="chat-heading" class="panel__title" data-i18n="chatTitle">家庭 6 人端到端加密群聊</h2>
-                    <p class="panel__desc" data-i18n="chatDesc">房间独立 AES-256-GCM 密钥与成员 ECDH 封装，网页与桌面插件实时互通。</p>
+                    <h2 id="chat-heading" class="panel__title" data-i18n="chatTitle">家庭加密群聊</h2>
+                    <p class="panel__desc" data-i18n="chatDesc">家庭成员端到端加密沟通，网页与插件实时同步。</p>
                   </div>
                   <div class="btn-row">
                     <span class="pill pill--accent">
                       <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-                      <span data-i18n="chatE2eeBadge">E2EE 加密</span>
+                      <span data-i18n="chatE2eeBadge">端到端加密</span>
                     </span>
                     <button id="btn-toggle-room-members" type="button" class="btn btn--ghost btn--sm" data-i18n="btnRoomMembers">群成员</button>
                     <button id="btn-toggle-new-room" type="button" class="btn btn--secondary btn--sm" data-i18n="btnNewChatRoom">+ 新建群聊</button>
@@ -919,15 +873,15 @@
                   <form id="form-new-chat-room" class="stack-form subpanel is-hidden">
                     <div class="inline-pair-wide">
                       <label class="field">
-                        <span class="field__label" data-i18n="chatRoomNameLabel">群聊名称（端到端加密）</span>
+                        <span class="field__label" data-i18n="chatRoomNameLabel">群聊名称</span>
                         <input id="chat-new-room-name" type="text" class="input" data-i18n-placeholder="chatRoomNamePlaceholder" placeholder="例如：今晚发版协同小群" maxlength="48" required />
                       </label>
                       <div class="field field--end">
-                        <button type="submit" class="btn btn--primary" data-i18n="btnCreateChatRoom">创建加密群聊</button>
+                        <button type="submit" class="btn btn--primary" data-i18n="btnCreateChatRoom">创建群聊</button>
                       </div>
                     </div>
                     <div class="field">
-                      <span class="field__label" data-i18n="chatSelectMembersLabel">勾选群成员（上限 6 人）</span>
+                      <span class="field__label" data-i18n="chatSelectMembersLabel">选择群成员（上限 6 人）</span>
                       <div id="chat-member-checkboxes" class="chip-grid"></div>
                     </div>
                   </form>
@@ -944,8 +898,8 @@
                   </div>
 
                   <div id="chat-rekey-banner" class="rekey-banner is-hidden" role="alert">
-                    <span id="chat-rekey-text" data-i18n="chatRekeyBannerText">该私有群聊因成员变动需重新封装房间密钥后方可继续加密发言。</span>
-                    <button id="btn-chat-rekey-room" type="button" class="btn btn--primary btn--sm" data-i18n="btnChatRekeyRoom">立即重新封装密钥</button>
+                    <span id="chat-rekey-text" data-i18n="chatRekeyBannerText">群成员有变动，需由群主刷新群密钥后才能继续发言。</span>
+                    <button id="btn-chat-rekey-room" type="button" class="btn btn--primary btn--sm" data-i18n="btnChatRekeyRoom">刷新群密钥</button>
                   </div>
 
                   <div class="chat-layout">
@@ -955,7 +909,7 @@
                     <div class="chat-main">
                       <div id="chat-messages-box" class="chat-messages" aria-live="polite"></div>
                       <form id="form-chat-send" class="chat-composer" autocomplete="off">
-                        <input id="chat-msg-input" type="text" class="input" data-i18n-placeholder="chatMsgPlaceholder" placeholder="输入加密群聊消息（回车发送）…" maxlength="1000" />
+                        <input id="chat-msg-input" type="text" class="input" data-i18n-placeholder="chatMsgPlaceholder" placeholder="输入消息（回车发送）…" maxlength="1000" />
                         <span id="chat-char-counter" class="chat-char-counter mono">0/1000</span>
                         <button id="btn-chat-share-quota" type="button" class="btn btn--ghost btn--sm" data-i18n="btnChatShareQuota">发配额卡</button>
                         <button id="btn-chat-send" type="submit" class="btn btn--primary btn--sm" data-i18n="btnChatSend">发送</button>
@@ -971,12 +925,12 @@
           <section id="sec-governance" class="panel section-anchor" aria-labelledby="governance-heading">
             <div class="panel__head">
               <div class="panel__title-wrap">
-                <h2 id="governance-heading" class="panel__title" data-i18n="govTitle">家庭生命周期台账、共享公约与软治理套件（全端到端加密）</h2>
-                <p class="panel__desc" data-i18n="govDesc">所有入组日、12 个月 Google Play 跨组冷却解锁日、分摊续费记录、家庭名称与公约均由家庭密钥本地 AES-256-GCM 加密，服务端永不可见明文。</p>
+                <h2 id="governance-heading" class="panel__title" data-i18n="govTitle">台账、公约与沟通助手</h2>
+                <p class="panel__desc" data-i18n="govDesc">记录入组日期、冷却期、分摊续费与家庭公约，所有内容均在本地加密保存。</p>
               </div>
               <div class="btn-row">
                 <button id="btn-edit-family-name" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnEditFamilyName">设置家庭组名</button>
-                <button id="btn-save-ledger-all" type="button" class="btn btn--primary btn--sm is-hidden" data-i18n="btnSaveLedger">加密保存台账</button>
+                <button id="btn-save-ledger-all" type="button" class="btn btn--primary btn--sm is-hidden" data-i18n="btnSaveLedger">保存台账</button>
               </div>
             </div>
             <div class="panel__body stack-list">
@@ -984,12 +938,12 @@
               <div class="pitfall-card" role="note">
                 <div class="pitfall-card__head">
                   <svg class="icon icon--warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
-                  <strong data-i18n="pitfallTitle">入组与共享必读避坑提示（Google One 家庭组规则）</strong>
+                  <strong data-i18n="pitfallTitle">Google One 家庭组注意事项</strong>
                 </div>
                 <ul class="pitfall-list">
-                  <li data-i18n="pitfallRule1">双独立 AI Pro 订阅加入同一家庭组可能不会叠加 Antigravity 共享池配额，入组前请确认避免重复付费。</li>
-                  <li data-i18n="pitfallRule2">退出家庭组受 Google Play 12 个月跨组冷却期限制（期间仅可重回原家庭组，无法加入其他新家庭组）。</li>
-                  <li data-i18n="pitfallRule3">仅限彼此信任的真实家庭成员，留意家庭付款方式边界；各成员 Gmail、Drive 与 AI 对话正文彼此严格隔离。</li>
+                  <li data-i18n="pitfallRule1">同一家庭组内多个独立 AI 订阅通常不会叠加配额，入组前请确认避免重复付费。</li>
+                  <li data-i18n="pitfallRule2">退出家庭组后有 12 个月冷却期，期间不能加入其他家庭组（仅可重回原组）。</li>
+                  <li data-i18n="pitfallRule3">仅与信任的亲友共享，留意家庭付款方式；各人的邮件、云盘与 AI 对话彼此独立。</li>
                 </ul>
               </div>
 
@@ -997,7 +951,7 @@
                 <!-- Left: Seat Lifecycle & Billing Ledger -->
                 <div class="subpanel subpanel--flush-mb stack-list">
                   <div class="subpanel-head-row">
-                    <h3 class="subhead" data-i18n="ledgerCardTitle">席位生命周期与分摊续费台账（E2EE）</h3>
+                    <h3 class="subhead" data-i18n="ledgerCardTitle">席位周期与分摊台账</h3>
                     <span id="ledger-status-pill" class="pill pill--muted" data-i18n="ledgerLockedPill">需解锁密钥箱</span>
                   </div>
 
@@ -1005,8 +959,8 @@
                     <label class="field">
                       <span class="field__label" data-i18n="ledgerCycleLabel">续费周期</span>
                       <select id="ledger-billing-cycle" class="input">
-                        <option value="monthly" data-i18n="cycleMonthly">按月 (Monthly)</option>
-                        <option value="yearly" data-i18n="cycleYearly">按年 (Yearly)</option>
+                        <option value="monthly" data-i18n="cycleMonthly">按月</option>
+                        <option value="yearly" data-i18n="cycleYearly">按年</option>
                       </select>
                     </label>
                     <label class="field">
@@ -1025,7 +979,7 @@
                   <div id="ledger-members-host" class="stack-list"></div>
 
                   <div id="ledger-renewal-actions" class="renewal-notify-bar is-hidden">
-                    <span class="meta-note" data-i18n="renewalQuickSendLabel">一键向已配置外部推送发送零 PII 温和续费提醒：</span>
+                    <span class="meta-note" data-i18n="renewalQuickSendLabel">一键发送温和续费提醒：</span>
                     <div class="btn-row">
                       <button type="button" class="btn btn--ghost btn--sm" data-renewal-days="7" data-i18n="btnNotifyT7">T-7 提醒</button>
                       <button type="button" class="btn btn--ghost btn--sm" data-renewal-days="3" data-i18n="btnNotifyT3">T-3 提醒</button>
@@ -1038,7 +992,7 @@
                 <div class="stack-list">
                   <div class="subpanel subpanel--flush-mb stack-list">
                     <div class="subpanel-head-row">
-                      <h3 class="subhead" data-i18n="covenantCardTitle">家庭共享公约卡（E2EE · 全体成员可见）</h3>
+                      <h3 class="subhead" data-i18n="covenantCardTitle">家庭共享公约</h3>
                       <div class="btn-row">
                         <span id="covenant-overage-pill" class="pill pill--ok" data-i18n="overageNeverBadge">推荐 Overages = Never</span>
                         <button id="btn-toggle-covenant-edit" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnEditCovenant">编辑公约</button>
@@ -1054,7 +1008,7 @@
                       <label class="field">
                         <span class="field__label" data-i18n="covenantOverageLabel">建议 AI Credit Overages 设置</span>
                         <select id="covenant-overage-select" class="input">
-                          <option value="never" data-i18n="overageOptNever">Never（严格关闭付费积分超额扣费 · 推荐）</option>
+                          <option value="never" data-i18n="overageOptNever">Never（关闭付费积分超额扣费 · 推荐）</option>
                           <option value="ask" data-i18n="overageOptAsk">Ask（超额前逐次确认）</option>
                           <option value="custom" data-i18n="overageOptCustom">Custom（家庭自定义约定）</option>
                         </select>
@@ -1064,7 +1018,7 @@
                         <input id="covenant-quiet-input" type="text" class="input" maxlength="200" />
                       </label>
                       <div class="btn-row btn-row--end">
-                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveCovenant">加密保存公约</button>
+                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveCovenant">保存公约</button>
                       </div>
                     </form>
                   </div>
@@ -1072,11 +1026,11 @@
                   <!-- Private-First, Group-Second Soft-Diplomacy Generator -->
                   <div class="subpanel subpanel--flush-mb stack-list">
                     <div class="subpanel-head-row">
-                      <h3 class="subhead" data-i18n="diplomacyTitle">「先私后群」软治理温和话术生成器</h3>
+                      <h3 class="subhead" data-i18n="diplomacyTitle">温和提醒话术</h3>
                       <span id="diplomacy-scope-pill" class="pill pill--accent" data-i18n="scopePrivateFirst">优先私信沟通</span>
                     </div>
                     <label class="field">
-                      <span class="field__label" data-i18n="diplomacyScenarioLabel">选择提醒场景（零指责 · 纯数据中性措辞）</span>
+                      <span class="field__label" data-i18n="diplomacyScenarioLabel">选择提醒场景</span>
                       <select id="diplomacy-scenario-select" class="input">
                         <option value="personal_budget_nudge" data-i18n="scenBudgetNudge">个人配额节奏温和私信</option>
                         <option value="renewal_reminder" data-i18n="scenRenewal">共享订阅续费温和提醒</option>
@@ -1101,15 +1055,15 @@
             <article id="admin-webhooks-card" class="panel" aria-labelledby="notify-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）</h2>
-                  <p class="panel__desc" data-i18n="whDesc">离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。</p>
+                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">外部通知推送</h2>
+                  <p class="panel__desc" data-i18n="whDesc">支持 Webhook、Telegram、飞书、钉钉、企微与 Discord，离线也能收到投票和配额提醒。</p>
                 </div>
                 <button id="btn-toggle-wh-form" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnAddWebhook">+ 添加推送渠道</button>
               </div>
               <div class="panel__body stack-list">
                 <div class="privacy-note-box privacy-note-box--flush">
                   <svg class="icon-sm privacy-note-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                  <span data-i18n="whZeroPiiNote">严格零 PII 载荷保证：外发仅包含事件枚举、剩余百分比、重置时间戳与控制台根域名；严禁携带邮箱、昵称、Prompt、代码、IP 或群聊原文。目标 URL 强制 HTTPS 与防内网 SSRF 校验。</span>
+                  <span data-i18n="whZeroPiiNote">仅推送事件类型、剩余比例与重置时间，不携带邮箱、昵称、代码或聊天内容。</span>
                 </div>
 
                 <form id="form-webhook" class="stack-form subpanel is-hidden">
@@ -1148,7 +1102,7 @@
                     </label>
                   </div>
                   <div class="field">
-                    <span class="field__label" data-i18n="whEventsLabel">订阅零 PII 事件</span>
+                    <span class="field__label" data-i18n="whEventsLabel">订阅通知事件</span>
                     <div class="chip-grid" id="wh-events-checkboxes">
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="grant_created" checked /><span data-i18n="whEvGrantCreated">提额新投票</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="grant_decided" checked /><span data-i18n="whEvGrantDecided">投票结果</span></label>
@@ -1159,8 +1113,8 @@
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="slot_queue_ready" checked /><span data-i18n="whEvSlotReady">排麦就绪提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="policy_violation" checked /><span data-i18n="whEvPolicyViolation">无权限违规告警</span></label>
-                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">防篡改完整性告警</span></label>
-                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="forensics_alert" checked /><span data-i18n="whEvForensicsAlert">零 PII 取证异常告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">插件异常告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="forensics_alert" checked /><span data-i18n="whEvForensicsAlert">安全取证提醒</span></label>
                     </div>
                   </div>
                   <div class="btn-row btn-row--end">
@@ -1177,21 +1131,21 @@
             <article id="browser-notify-card" class="panel" aria-labelledby="browser-notify-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="browser-notify-heading" class="panel__title" data-i18n="browserNotifyTitle">浏览器桌面提醒与本地免打扰 (DND)</h2>
-                  <p class="panel__desc" data-i18n="browserNotifyDesc">挂在后台标签页时，通过浏览器原生 Notification API 低打扰推送新投票、排麦到号与群聊未读提醒。</p>
+                  <h2 id="browser-notify-heading" class="panel__title" data-i18n="browserNotifyTitle">浏览器桌面提醒与免打扰</h2>
+                  <p class="panel__desc" data-i18n="browserNotifyDesc">网页挂在后台时，温和提醒新投票、排麦到号与群聊消息。</p>
                 </div>
                 <span id="browser-notify-pill" class="pill pill--muted" data-i18n="notifyOffPill">未开启</span>
               </div>
               <div class="panel__body stack-list">
                 <div class="list-item">
-                  <span data-i18n="browserNotifySwitchDesc">允许本机浏览器弹出非抢占系统提醒</span>
+                  <span data-i18n="browserNotifySwitchDesc">允许浏览器弹出系统提醒</span>
                   <button id="btn-toggle-browser-notify" type="button" class="btn btn--secondary btn--sm" data-i18n="btnEnableBrowserNotify">开启桌面提醒</button>
                 </div>
                 <div class="subpanel subpanel--flush-mb stack-list">
                   <div class="subpanel-head-row">
                     <label class="device-chip">
                       <input id="dnd-enabled" type="checkbox" />
-                      <span data-i18n="dndEnableLabel">启用本地免打扰时段 (Quiet Hours)</span>
+                      <span data-i18n="dndEnableLabel">启用本地免打扰时段</span>
                     </label>
                     <button id="btn-focus-mute-1h" type="button" class="btn btn--ghost btn--sm" data-i18n="btnFocusMute1h">专注静音 1 小时</button>
                   </div>
@@ -1218,9 +1172,9 @@
               <div class="lock-medallion" aria-hidden="true">
                 <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
               </div>
-              <h2 id="owner-locked-heading" class="owner-locked__title" data-i18n="ownerLockedTitle">主号专属洞察已加密隔离</h2>
-              <p class="owner-locked__desc" data-i18n="ownerLockedDesc">基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势、价目表管理或分页对账明细。</p>
-              <span class="pill pill--muted mono">ECDH P-256 · Zero-Knowledge Isolation</span>
+              <h2 id="owner-locked-heading" class="owner-locked__title" data-i18n="ownerLockedTitle">仅主号可查看</h2>
+              <p class="owner-locked__desc" data-i18n="ownerLockedDesc">此页面包含成员模型分布、历史趋势、对账明细与版本管理，需使用主号管理员密钥解锁。</p>
+              <span class="pill pill--muted" data-i18n="ownerLockedBadge">主号专属区域</span>
             </article>
 
             <!-- Owner-Only Charts & Model Breakdown -->
@@ -1228,11 +1182,11 @@
               <article class="panel" aria-labelledby="models-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="models-heading" class="panel__title" data-i18n="modelsTitle">主号专属：各账号模型分布与用量汇总</h2>
-                    <p class="panel__desc" data-i18n="modelsDesc">使用主号 ECDH P-256 公钥独立封包（支持多设备合并聚合），仅主号密钥可解密；严禁采集对话内容。</p>
+                    <h2 id="models-heading" class="panel__title" data-i18n="modelsTitle">各成员模型分布</h2>
+                    <p class="panel__desc" data-i18n="modelsDesc">按成员汇总各模型用量占比（不含对话内容），仅主号可见。</p>
                   </div>
                   <div class="legend-inline">
-                    <span class="legend-item"><span class="swatch swatch--gem"></span><span data-i18n="poolShortGemini">Gemini</span></span>
+                    <span class="legend-item"><span class="swatch swatch--gem"></span><span data-i18n="poolShortGemini">Gemini 模型</span></span>
                     <span class="legend-item"><span class="swatch swatch--tp"></span><span data-i18n="poolShort3p">Claude / GPT</span></span>
                   </div>
                 </div>
@@ -1244,8 +1198,8 @@
               <article class="panel" aria-labelledby="trends-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="trends-heading" class="panel__title" data-i18n="trendsTitle">30 天日预聚合趋势（仅主号可见）</h2>
-                    <p class="panel__desc" data-i18n="trendsDesc">读取日预聚合卷表（单次加载 D1 总读行 &lt;1,000 行，普通成员不可见历史时间线）。</p>
+                    <h2 id="trends-heading" class="panel__title" data-i18n="trendsTitle">用量趋势</h2>
+                    <p class="panel__desc" data-i18n="trendsDesc">按小时或按天查看家庭历史消耗变化，仅主号可见。</p>
                   </div>
                   <div class="btn-row">
                     <div id="trends-range-tabs" class="seg-tabs" role="tablist" aria-label="趋势时间范围" data-i18n-aria-label="trendsRangeAria">
@@ -1266,8 +1220,8 @@
             <section id="owner-events-section" class="panel" aria-labelledby="events-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="events-heading" class="panel__title" data-i18n="eventsTitle">主号对账明细（游标真分页 · 筛选与解密导出）</h2>
-                  <p class="panel__desc" data-i18n="eventsDesc">仅主号管理员可按需调阅对账并本地解密导出 UTF-8 BOM CSV 或 JSON，时间已转为本机时区（悬停显示 UTC）。</p>
+                  <h2 id="events-heading" class="panel__title" data-i18n="eventsTitle">对账明细与导出</h2>
+                  <p class="panel__desc" data-i18n="eventsDesc">按成员、模型池和日期筛选同步记录，支持本地导出 CSV 或 JSON。</p>
                 </div>
                 <div class="btn-row">
                   <button id="btn-export-events-csv" type="button" class="btn btn--ghost btn--sm" data-i18n="btnExportCsv">导出 CSV</button>
@@ -1295,7 +1249,7 @@
                       <th data-i18n="thEvMember">归属成员</th>
                       <th data-i18n="thEvBucket">模型与限额窗口</th>
                       <th data-i18n="thEvTokensCost">Token / 等效消耗</th>
-                      <th data-i18n="thEvDetail">本地 E2EE 解密详情 / 状态</th>
+                      <th data-i18n="thEvDetail">详情 / 状态</th>
                     </tr>
                   </thead>
                   <tbody id="events-tbody"></tbody>
@@ -1314,8 +1268,8 @@
               <article id="price-catalog-card" class="panel" aria-labelledby="price-catalog-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="price-catalog-heading" class="panel__title" data-i18n="priceTitle">动态模型价目表与池容量校准</h2>
-                    <p class="panel__desc" data-i18n="priceDesc">服务端版本化下发至各端自动平账；滚动中位数校准达 6 样本后自动标记已校准。</p>
+                    <h2 id="price-catalog-heading" class="panel__title" data-i18n="priceTitle">模型单价与容量校准</h2>
+                    <p class="panel__desc" data-i18n="priceDesc">维护各模型参考单价，用于估算配额占比并自动校准池容量。</p>
                   </div>
                   <div class="btn-row">
                     <span id="price-catalog-version-pill" class="pill pill--muted mono">v1</span>
@@ -1329,14 +1283,14 @@
                   <form id="form-price-entry" class="stack-form subpanel is-hidden">
                     <div class="inline-pair">
                       <label class="field">
-                        <span class="field__label" data-i18n="priceModelLabel">模型标识 (Pattern)</span>
+                        <span class="field__label" data-i18n="priceModelLabel">模型名称</span>
                         <input id="price-model-pattern" type="text" class="input input--mono" placeholder="claude-opus-5-5" required />
                       </label>
                       <label class="field">
                         <span class="field__label" data-i18n="priceGroupLabel">所属配额池</span>
                         <select id="price-bucket-group" class="input">
                           <option value="3p" data-i18n="poolShort3p">Claude / GPT</option>
-                          <option value="gemini" data-i18n="poolShortGemini">Gemini</option>
+                          <option value="gemini" data-i18n="poolShortGemini">Gemini 模型</option>
                           <option value="argon" data-i18n="poolTitleArgon">前沿实验模型</option>
                         </select>
                       </label>
@@ -1360,7 +1314,7 @@
                       </label>
                     </div>
                     <div class="btn-row btn-row--end">
-                      <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSavePrice">保存并递增价目版本</button>
+                      <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSavePrice">保存单价</button>
                     </div>
                   </form>
                   <div class="table-wrap table-wrap--compact">
@@ -1382,10 +1336,10 @@
               <article id="audit-log-card" class="panel" aria-labelledby="audit-log-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="audit-log-heading" class="panel__title" data-i18n="auditTitle">零 PII 管理员治理审计日志</h2>
-                    <p class="panel__desc" data-i18n="auditDesc">记录成员变更、策略修改、设备吊销、密钥轮换与 PIN 锁定事件（仅枚举与盲化 ID）。</p>
+                    <h2 id="audit-log-heading" class="panel__title" data-i18n="auditTitle">管理员操作记录</h2>
+                    <p class="panel__desc" data-i18n="auditDesc">记录成员变更、配额调整、设备吊销与密钥轮换等关键操作。</p>
                   </div>
-                  <button id="btn-load-audit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRefreshAudit">刷新审计</button>
+                  <button id="btn-load-audit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRefreshAudit">刷新记录</button>
                 </div>
                 <div class="table-wrap table-wrap--compact">
                   <table class="data-table data-table--dense">
@@ -1412,33 +1366,33 @@
             <article id="integrity-hashes-card" class="panel is-hidden" aria-labelledby="integrity-hashes-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="integrity-hashes-heading" class="panel__title" data-i18n="integrityWhitelistTitle">插件构建完整性白名单（防篡改校验）</h2>
-                  <p class="panel__desc" data-i18n="integrityWhitelistDesc">配置受信任客户端构建的 64 位 SHA-256 清单哈希（每行一个，支持自建与多版本并存）。留空表示暂不限制构建哈希。</p>
+                  <h2 id="integrity-hashes-heading" class="panel__title" data-i18n="integrityWhitelistTitle">插件版本校验白名单</h2>
+                  <p class="panel__desc" data-i18n="integrityWhitelistDesc">可选填入受信任的插件构建指纹（每行一条），留空表示不限制。</p>
                 </div>
                 <span id="integrity-hashes-count-pill" class="pill pill--muted mono">0</span>
               </div>
               <div class="panel__body">
                 <form id="form-integrity-hashes" class="stack-form">
                   <label class="field">
-                    <span class="field__label" data-i18n="integrityHashesInputLabel">受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）</span>
-                    <textarea id="integrity-hashes-input" class="input input--mono textarea" rows="3" data-i18n-placeholder="integrityHashesPlaceholder" placeholder="每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单"></textarea>
+                    <span class="field__label" data-i18n="integrityHashesInputLabel">受信任构建指纹（每行一条，最多 16 条）</span>
+                    <textarea id="integrity-hashes-input" class="input input--mono textarea" rows="3" data-i18n-placeholder="integrityHashesPlaceholder" placeholder="每行粘贴一条构建指纹，留空则不限制"></textarea>
                   </label>
                   <div class="btn-row btn-row--end">
-                    <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存完整性白名单</button>
+                    <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存白名单</button>
                   </div>
                 </form>
 
                 <form id="form-min-client-version" class="min-version-bar">
                   <div class="subpanel-head-row">
                     <div>
-                      <h3 class="subhead" data-i18n="minVersionTitle">最低客户端版本门禁（HTTP 426 升级要求）</h3>
-                      <p class="meta-note" data-i18n="minVersionDesc">低于该 SemVer 版本的插件同步请求将被服务端返回 426 并提示更新；留空则关闭门禁。</p>
+                      <h3 class="subhead" data-i18n="minVersionTitle">最低插件版本要求</h3>
+                      <p class="meta-note" data-i18n="minVersionDesc">低于该版本的客户端将被提示升级后再同步，留空表示不限制。</p>
                     </div>
                     <span id="min-client-version-pill" class="pill pill--muted mono" data-i18n="minVersionUnset">未限制</span>
                   </div>
                   <div class="input-action-row">
                     <input id="min-client-version-input" type="text" class="input input--mono" data-i18n-placeholder="minVersionPlaceholder" placeholder="例如：0.7.0（留空关闭）" maxlength="32" spellcheck="false" />
-                    <button id="btn-clear-min-version" type="button" class="btn btn--ghost btn--sm" data-i18n="btnClearMinVersion">清除门禁</button>
+                    <button id="btn-clear-min-version" type="button" class="btn btn--ghost btn--sm" data-i18n="btnClearMinVersion">清除限制</button>
                     <button id="btn-save-min-version" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveMinVersion">保存最低版本</button>
                   </div>
                 </form>
@@ -1452,7 +1406,7 @@
           <button id="btn-toggle-keyring" type="button" class="keyring-trigger" aria-expanded="false" aria-controls="keyring-body">
             <span class="keyring-trigger__left">
               <svg class="icon icon--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-              <span id="keyring-heading" class="panel__title" data-i18n="keyringTitle">本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 可配自动锁）</span>
+              <span id="keyring-heading" class="panel__title" data-i18n="keyringTitle">本地密钥箱与安全设置</span>
             </span>
             <span class="keyring-trigger__right">
               <span id="keyring-state-chip" class="pill pill--warn">未解锁</span>
@@ -1463,7 +1417,7 @@
 
           <div id="keyring-body" class="panel__body keyring-body is-hidden">
             <div class="keyring-intro">
-              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">PBKDF2-HMAC-SHA256（600,000 次迭代）→ HKDF-SHA256 → AES-256-GCM 与 ECDH P-256 非对称信封。明文密钥永不离开浏览器内存。</p>
+              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">密钥仅保存在浏览器内存中，支持定时自动锁定，不会上传明文。</p>
               <div class="btn-row">
                 <label class="autolock-select-wrap">
                   <span class="meta-note" data-i18n="autoLockLabel">自动锁定</span>
@@ -1473,9 +1427,9 @@
                     <option value="60">60m</option>
                   </select>
                 </label>
-                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">生成全新 256 位口令</button>
+                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">随机生成新口令</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
-                <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并擦除内存</button>
+                <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并清除内存</button>
               </div>
             </div>
 
@@ -1485,29 +1439,29 @@
                 <input id="input-family-id" type="text" class="input input--mono" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
               </label>
               <label class="field field--grow">
-                <span class="field__label" data-i18n="passkeyLabel">家庭共享口令 (Family Key)</span>
+                <span class="field__label" data-i18n="passkeyLabel">家庭共享口令</span>
                 <input id="input-passkey" type="password" class="input input--mono" placeholder="agy-fam-v1-…" autocomplete="off" spellcheck="false" />
               </label>
               <div class="keyring-form__btns">
                 <button id="btn-toggle-passkey-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
-                <button id="btn-unlock-vault" type="submit" class="btn btn--primary" data-i18n="btnUnlockVault">派生密钥并本地解密</button>
+                <button id="btn-unlock-vault" type="submit" class="btn btn--primary" data-i18n="btnUnlockVault">解锁密钥箱</button>
               </div>
             </form>
 
             <!-- Member ECDH Public Key Bar (for private room per-member key wraps) -->
             <div id="member-ecdh-bar" class="list-item is-hidden">
               <div>
-                <strong data-i18n="memberEcdhTitle">私有群聊 ECDH P-256 成员公钥</strong>
-                <p class="meta-note" data-i18n="memberEcdhDesc">注册本席位非对称公钥后，私有子群可按成员独立封装房间密钥，踢人轮换后前成员无法解密新消息。</p>
+                <strong data-i18n="memberEcdhTitle">私有群聊设备密钥</strong>
+                <p class="meta-note" data-i18n="memberEcdhDesc">登记本机密钥后可加入私有加密群聊，成员移出后自动隔离新消息。</p>
               </div>
-              <button id="btn-register-member-ecdh" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRegisterMemberEcdh">生成并登记公钥</button>
+              <button id="btn-register-member-ecdh" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRegisterMemberEcdh">生成并登记密钥</button>
             </div>
 
             <!-- Admin-Only Dual-Key Provisioning, Rotation, Owner Transfer & Session Revocation Panel -->
             <div id="v2-keys-setup-panel" class="subpanel is-hidden stack-list">
               <div>
-                <h3 class="subhead" data-i18n="dualKeySetupTitle">主号双密钥初始化 / 安全轮换向导（ECDH P-256 非对称模型隔离）</h3>
-                <p class="panel__desc" data-i18n="dualKeySetupDesc">一键生成家庭共享密钥与主号管理员密钥。轮换将记录密钥版本并立即注销全体网页会话，操作前会强制弹出离线备份卡。</p>
+                <h3 class="subhead" data-i18n="dualKeySetupTitle">双密钥配置与轮换</h3>
+                <p class="panel__desc" data-i18n="dualKeySetupDesc">生成或更换家庭共享密钥与主号密钥。轮换后需重新登录网页，操作前会提示离线备份。</p>
               </div>
               <div class="grid-form">
                 <label class="field">
@@ -1527,7 +1481,7 @@
                 <div class="field field--end">
                   <div class="btn-row">
                     <button id="btn-gen-dual-keys" type="button" class="btn btn--secondary" data-i18n="btnGenDualKeys">生成一对新密钥</button>
-                    <button id="btn-save-dual-keys" type="button" class="btn btn--primary" data-i18n="btnSaveDualKeys">初始化 / 轮换并生效</button>
+                    <button id="btn-save-dual-keys" type="button" class="btn btn--primary" data-i18n="btnSaveDualKeys">保存并生效</button>
                   </div>
                 </div>
               </div>
@@ -1535,9 +1489,9 @@
               <div class="epoch-option-row">
                 <label class="device-chip">
                   <input id="v2-rotate-epoch-cb" type="checkbox" />
-                  <span data-i18n="epochRotateCheckboxLabel">启用前向保密纪元轮换 (Epoch Rotation)</span>
+                  <span data-i18n="epochRotateCheckboxLabel">启用新加密纪元（旧成员无法解密后续数据）</span>
                 </label>
-                <span class="meta-note" data-i18n="epochRotateHint">开启后将创建全新加密纪元（使用新密钥封包上一纪元密钥以保留历史数据），移除旧成员后其无法解密未来新密文。</span>
+                <span class="meta-note" data-i18n="epochRotateHint">开启后将切换为新纪元，历史数据仍可正常查看，被移除成员无法解密之后的新内容。</span>
               </div>
 
               <div id="key-versions-wrap" class="stack-list is-hidden">
@@ -1546,14 +1500,14 @@
               </div>
 
               <div id="key-epochs-wrap" class="stack-list is-hidden">
-                <span class="field__label" data-i18n="keyEpochsTitle">前向保密加密纪元链 (Key Epochs)</span>
+                <span class="field__label" data-i18n="keyEpochsTitle">加密纪元记录</span>
                 <div id="key-epochs-list" class="chip-grid"></div>
               </div>
 
               <div class="two-col-grid admin-sec-grid">
                 <form id="form-owner-transfer" class="subpanel subpanel--flush-mb stack-form">
-                  <h4 class="subhead" data-i18n="ownerTransferTitle">两步移交主号所有权</h4>
-                  <p class="meta-note" data-i18n="ownerTransferDesc">将主号所有权移交给另一位处于活跃已授权状态的成员席位（目标席位将自动升为管理员）。</p>
+                  <h4 class="subhead" data-i18n="ownerTransferTitle">移交主号权限</h4>
+                  <p class="meta-note" data-i18n="ownerTransferDesc">将主号身份移交给另一位已授权成员，目标成员将自动升为管理员。</p>
                   <div class="input-action-row">
                     <select id="owner-transfer-select" class="input"></select>
                     <button id="btn-owner-transfer" type="submit" class="btn btn--danger btn--sm" data-i18n="btnTransferOwner">移交主号</button>
@@ -1561,8 +1515,8 @@
                 </form>
 
                 <div class="subpanel subpanel--flush-mb stack-form">
-                  <h4 class="subhead" data-i18n="sessionsRevokeTitle">网页会话应急安全管理</h4>
-                  <p class="meta-note" data-i18n="sessionsRevokeDesc">当成员设备丢失或移除席位后，可一键使全体已认领的网页会话与未消费直达令牌立即失效。</p>
+                  <h4 class="subhead" data-i18n="sessionsRevokeTitle">注销全部网页登录</h4>
+                  <p class="meta-note" data-i18n="sessionsRevokeDesc">设备丢失或成员退出时，可一键让所有已登录网页会话立即失效。</p>
                   <div class="btn-row">
                     <button id="btn-revoke-all-sessions" type="button" class="btn btn--danger btn--sm" data-i18n="btnRevokeAllSessions">注销全体网页会话</button>
                   </div>
@@ -1574,7 +1528,7 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.0 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -1584,7 +1538,7 @@
     <div class="modal-card" tabindex="-1">
       <div class="modal-card__head">
         <h3 id="app-modal-title" class="panel__title"></h3>
-        <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="Close" data-i18n-aria-label="btnClose">×</button>
+        <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="关闭" data-i18n-aria-label="btnClose">×</button>
       </div>
       <div id="app-modal-body" class="modal-card__body stack-list"></div>
       <div id="app-modal-foot" class="modal-card__foot btn-row btn-row--end"></div>

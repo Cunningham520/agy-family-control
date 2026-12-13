@@ -779,6 +779,75 @@ test('cross-OS notifications (win32-toast & win32-vote-popup): absolute SystemRo
   assert.equal(nonWinChoice, 'dismiss_session');
 });
 
+test('composer diagnostics distinguish an unavailable host from a host with only an MCP panel', { skip: !IS_WIN }, async t => {
+  const { startComposerHudBridge } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const dir = makeTempDir('agy-fc-hud-state-');
+  const host = join(dir, 'Antigravity');
+  mkdirSync(host);
+  writeFileSync(join(host, 'DevToolsActivePort'), '9222');
+  const originalFetch = globalThis.fetch;
+  let available = false;
+  globalThis.fetch = async () => {
+    if (!available) throw new Error('offline');
+    return Response.json([{ type: 'page', title: 'Antigravity',
+      url: 'https://127.0.0.1:4443/view/mcp-app%2Fpanel',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/fixture' }]);
+  };
+  const bridge = startComposerHudBridge({ pluginDataDir: dir, pluginRootDir: dir,
+    env: { APPDATA: dir }, getHudPayload: () => ({ summary: { personalBypass: true } }) });
+  t.after(() => { bridge.stop(); globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }); });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bridge.getStatus().hudReason, 'host_unreachable');
+  available = true;
+  bridge.pushNow();
+  for (let i = 0; i < 50 && bridge.getStatus().hudReason !== 'no_eligible_workbench'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(bridge.getStatus().hudReason, 'no_eligible_workbench');
+  assert.equal(bridge.getStatus().hudAttached, false);
+  assert.equal(bridge.getStatus().activeTargets, 0);
+});
+
+test('monitor follows the Core fingerprint through login, no-op rewrites and logout without repeated probes', async t => {
+  const { startLightweightIdentityWatcher } = await import('../sidecars/monitor/main.mjs');
+  const dir = makeTempDir('agy-sidecar-switch-');
+  const storage = join(dir, 'Antigravity', 'app_storage.json');
+  const active = join(dir, 'active-identity.json');
+  mkdirSync(dirname(storage));
+  mkdirSync(join(dir, 'dist', 'hooks'), { recursive: true });
+  const login = value => writeFileSync(storage, JSON.stringify({ 'agy.onboarding.lastLoginUsername': value }));
+  login('USER@example.test');
+  writeFileSync(active, JSON.stringify({ localFingerprint: null }));
+  writeFileSync(join(dir, 'quota-state.json'), JSON.stringify({ pendingSwitch: false }));
+  writeFileSync(join(dir, 'dist', 'hooks', 'sync-detached.mjs'), `
+    import {readFileSync,writeFileSync} from 'node:fs';
+    import {join} from 'node:path';
+    import {createHash} from 'node:crypto';
+    const dir = process.env.PLUGIN_DATA;
+    const user = JSON.parse(readFileSync(join(dir,'Antigravity','app_storage.json')))["agy.onboarding.lastLoginUsername"];
+    const localFingerprint = user ? createHash('sha256').update('agy-fc-local-fp-v1:' + user.toLowerCase()).digest('hex') : null;
+    writeFileSync(join(dir, 'active-identity.json'), JSON.stringify({localFingerprint}));
+  `);
+  let completed = 0;
+  const watcher = startLightweightIdentityWatcher({ pluginDataDir: dir, pluginRootDir: dir,
+    env: { APPDATA: dir }, onIdentityChanged: () => { completed++; } });
+  t.after(() => { watcher.stop(); rmSync(dir, {recursive: true, force: true}); });
+  const waitFor = async n => {
+    for (let i = 0; i < 100 && completed < n; i++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(completed, n);
+  };
+  await waitFor(1);
+  assert.ok(JSON.parse(readFileSync(active)).localFingerprint);
+  login('user@example.test');
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(completed, 1);
+  login('');
+  await waitFor(2);
+  assert.equal(JSON.parse(readFileSync(active)).localFingerprint, null);
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert.equal(completed, 2);
+});
+
 test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en switching, and degrades gracefully without sidecar_sdk', async (t) => {
   const {
     formatTabTitle,

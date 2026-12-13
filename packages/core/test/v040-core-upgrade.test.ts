@@ -1461,8 +1461,10 @@ describe("v0.4.0 Core Upgrade — Runtime Lifecycle (B-08/B-18/B-09/B-19/B-20/B-
           res.end(JSON.stringify({ ok: true, status: "withdrawn" }));
           return;
         }
-        if (url === "/api/v1/agent/slot-queue") {
+        if (url === `/api/v1/agent/slot-queue?accountBlindId=${familyBlindId}` ||
+            (req.method === "POST" && url === "/api/v1/agent/slot-queue")) {
           if (req.method === "POST") {
+            assert.equal(body.accountBlindId, familyBlindId);
             lastSlotOp = String(body.op ?? "");
           }
           res.writeHead(200, { "Content-Type": "application/json" });
@@ -1541,7 +1543,10 @@ describe("v0.4.0 Core Upgrade — Runtime Lifecycle (B-08/B-18/B-09/B-19/B-20/B-
 
       const vaultProvider = new InMemoryVaultProvider();
       const isolatedAppDataDir = path.join(tmpDir, "appdata");
-      fs.mkdirSync(isolatedAppDataDir, { recursive: true });
+      fs.mkdirSync(path.join(isolatedAppDataDir,"Antigravity"), {recursive:true});
+      const mirrorLogin = () => fs.writeFileSync(path.join(isolatedAppDataDir,"Antigravity","app_storage.json"),
+        JSON.stringify({"agy.onboarding.lastLoginUsername":activeLsEmail}));
+      mirrorLogin();
       rt = new FamilyControlRuntime({
         pluginDataDir,
         localAppDataDir: tmpDir,
@@ -1645,6 +1650,7 @@ describe("v0.4.0 Core Upgrade — Runtime Lifecycle (B-08/B-18/B-09/B-19/B-20/B-
 
       // B-18: Switch to unregistered personal account -> identity-probe intercepts BEFORE any SyncPulse!
       activeLsEmail = "personal-only@example.test";
+      mirrorLogin();
       const personalSnap = await rt.refreshNow();
       assert.equal(personalSnap.mode, "personal_bypass");
       assert.equal(pulseCallsForPersonal, 0, "Personal account MUST send 0 SyncPulse requests!");
@@ -1653,6 +1659,7 @@ describe("v0.4.0 Core Upgrade — Runtime Lifecycle (B-08/B-18/B-09/B-19/B-20/B-
 
       // B-08: Switch BACK to family account -> recovers from personal_bypass -> authorized_family!
       activeLsEmail = "family-member@example.test";
+      mirrorLogin();
       const recoveredSnap = await rt.refreshNow();
       assert.equal(recoveredSnap.mode, "authorized_family");
 

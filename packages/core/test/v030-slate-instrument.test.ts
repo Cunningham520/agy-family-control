@@ -235,9 +235,9 @@ describe("v0.3.0 Slate Instrument — core contracts", () => {
       assert.equal(s2.profiles[0]?.alias, "Main Family");
       assert.equal(s2.profiles[0]?.buckets[0]?.window, "weekly");
 
-      // resolveEffectiveBucketSlot projects 1_000_000 when elapsed without mutating stored value
+      // resolveEffectiveBucketSlot keeps the observed value when elapsed without mutating stored value
       assert.deepEqual(resolveEffectiveBucketSlot(s2.profiles[0]!.buckets[0]!, nowMs), {
-        remainingPpm: 1_000_000,
+        remainingPpm: 800_000,
         estimatedReset: true,
       });
       assert.deepEqual(resolveEffectiveBucketSlot(s1.profiles[0]!.buckets[0]!, nowMs), {

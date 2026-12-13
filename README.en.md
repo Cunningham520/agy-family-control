@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="./assets/logo.svg" alt="agy-family-control Slate Instrument Emblem" width="76" height="76" />
+  <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>Real-time quota control, collision-free collaboration &amp; zero-knowledge governance for Antigravity family groups</strong></p>
-  <p><em>v0.7.0 · Windows / macOS / Linux · Strict Family-Only Isolation · 0-Token <code>/fc</code> Commands · Never Auto-Downgrades · Offline-Ready or Self-Hosted Sync</em></p>
+  <p><strong>Real-time quota monitoring, collision-free coordination &amp; Cloud &amp; Tide visual console for Antigravity family groups</strong></p>
+  <p><em>v0.7.0 · Windows / macOS / Linux · Strict Family vs. Personal Isolation · 0-Token <code>/fc</code> Commands · Never Auto-Downgrades · Offline-Ready or Self-Hosted</em></p>
 
   <p>
     <a href="./README.md"><img src="https://img.shields.io/badge/文档-简体中文（默认）-2563EB?style=flat-square" alt="Chinese README (Default)" /></a>
@@ -17,129 +17,170 @@
   <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.0">Download v0.7.0</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
 
-> **Overview**: `agy-family-control` is a cross-platform (**Windows / macOS / Linux**) zero-knowledge family quota plugin for Antigravity. Unenrolled standalone setups and personal accounts are **never throttled, never blocked, and upload zero bytes**. Once enrolled in a family hub, members share dual-window alerts, collision-free `/swarm` & `/goal` slot queues, democratic override votes, 6-member encrypted chat, Google Play 12-month cooldown tracking, and renewal splitting. **Tracks Antigravity model quotas and paid Prompt Credits only (Flow Credits excluded) and never auto-downgrades your selected model.**
+> **Overview**: `agy-family-control` is a cross-platform (**Windows / macOS / Linux**) Antigravity plugin and self-hosted dashboard for family groups. Standalone setups and personal accounts stay **100% isolated (never throttled, zero uploads)**. Once joined to a family hub, members get **unified dual-window comparison meters, usage reconciliation, heavy-task slot queues, democratic override votes, 6-member encrypted chat, 12-month cooldown & renewal ledgers, and multi-channel offline alerts**. **Tracks Antigravity model quotas and Paid AI Credits only (Flow Credits excluded) and never auto-downgrades your model.**
 
 ---
 
 ## 1. Why `agy-family-control`?
 
-Google One AI Pro / Ultra family groups share a **single combined 5-hour rolling pool + 7-day weekly quota pool** inside Antigravity, causing five common friction points:
+Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7-day weekly pool** inside Antigravity, leading to five everyday frustrations:
 
-1. **Opaque Shared Pools**: Without per-member budgets or live shares, one heavy session can exhaust the 5-hour pool or push the entire group into a multi-day weekly lock.
-2. **`/swarm` & `/goal` Collisions**: Parallel multi-agent runs and unattended tasks collide, burning through shared capacity quickly and triggering 429 rate limits.
-3. **Accidental Paid Credit Burn**: Once the free base pool hits zero, long agent loops can silently drain paid Prompt Credits if overages are enabled.
-4. **Personal Privacy Boundaries**: Members want fair coordination without exposing personal emails, paths, prompts, or off-hours personal coding—and without awkward group-chat callouts.
-5. **12-Month Cross-Family Cooldown & Renewal Bookkeeping**: Removing a seat without checking join dates risks triggering Google Play's 12-month family-switching cooldown, while shared renewals live in ad-hoc notes.
+1. **Opaque Shared Pools**: Without live shares or per-seat budgets, one heavy run can drain the 5-hour pool or lock the weekly pool for days.
+2. **`/swarm` & `/goal` Collisions**: Parallel multi-agent sessions and long runs collide and trigger rate limits.
+3. **Accidental Paid Credit Burn**: Once the base pool runs dry, unattended loops can silently burn paid Prompt Credits if overages are enabled.
+4. **Personal Privacy Boundaries**: Members want fair coordination without exposing personal accounts, emails, paths, code, or chat content.
+5. **12-Month Cooldown & Cost Sharing**: Removing a seat without checking join dates risks Google Play's 12-month family cooldown, while shared billing lives in scattered notes.
 
 ---
 
 ## 2. Features & Live Screenshots
 
-> All screenshots below are **real `v0.7.0` captures in English** using zero-PII synthetic demo data (`agy.example.com`). Every UI supports instant `中文 / English` toggling and Dark / High-Contrast Light themes. For the default Chinese documentation and Chinese UI gallery, see **[简体中文 README](./README.md)**.
+> All screenshots below are **real `v0.7.0` Cloud & Tide UI captures in English** using synthetic zero-PII demo data (`agy.example.com`). Every screen supports instant `中文 / English` switching and Starry Dark / Warm Light themes with zero audio distractions. For the Chinese guide and Chinese UI gallery, see **[简体中文 README](./README.md)**.
 
-### 2.1 Real-Time Quota Monitoring & Smart Alerts
+### 2.1 Unified Quota Astrolabe & Comparative Overview (Dark & Light)
 
-- **Live Dual-Window Balances**: View remaining **5-hour rolling** and **7-day weekly** quotas plus reset countdowns for both Claude / GPT and Gemini simultaneously.
-- **6-Tier Color Alerts & Burn-Rate Runway**: Six unified alert tiers (`L1 Plenty` → `L6 Locked`) with automatic time-to-exhaustion estimates and daily pacing guidance.
-- **Paid Credit Burn Protection**: Automatically intercepts at `<= 1%` free pool remaining or unexpected Prompt Credits drops so long runs never burn paid credits by mistake.
-- **Never Auto-Downgrades Models**: Surfaces clear alerts and recommendations only—never silently alters your selected model.
+- **All 4 Windows Compared at Once**: Displays Gemini and Claude / GPT **5-hour** and **Weekly** usage on one unified scale with elapsed-time pace markers, unattributed-gap stripes, 6-tier status badges, and burn-rate ETA.
+- **Linked Astrolabe & Member Policy Bars**: Clicking any window updates the astrolabe dial, KPI strip, 7d / 30d usage trend, and per-member share bars with guaranteed floor and burst-cap markers.
 
-![Web Console Dark Overview: Dual-Window Gauges, 6-Tier Alerts & Paid Credit Guard](./assets/preview-en-web-dark.png)
-*Web Console (Dark Theme): 28-segment precision gauges for Gemini and Claude / GPT (5h & 7d), binding bucket badge, runway ETA, daily pacing, 180s cooperative lease & slot queue, Paid AI Credits lock status, and one-click join codes*
+| Web Console · Starry Dark Theme | Web Console · Warm Light Theme |
+| :---: | :---: |
+| ![Web Console Dark Overview](./assets/preview-en-web-dark.png) | ![Web Console Light Overview](./assets/preview-en-web-light.png) |
+| *Starry Dark overview: unified 4-window meter, linked astrolabe, 4-metric KPI strip, 7d usage trend & member floor/cap bars* | *Daylight Light theme: one-click toggle with crisp readability and high information density* |
 
-| Native MCP App Cockpit — `Quota` Tab | Optional Inline Popover Detail Card |
+---
+
+### 2.2 Precision Model Gauges, Paid Credit Guard & Usage Reconciliation
+
+- **Dual-Cycle Precision Gauges**: Tracks all 4 windows with 28-segment bars, 6-tier alerts, daily pace guidance, and reset timestamps—plus a gentle suggestion to switch to Gemini when Claude / GPT runs low (never auto-downgraded).
+- **Separate Paid AI Credits Protection**: Monitors paid credits separately and activates a hard-lock when free pools drop to `<= 1%` or credits drop unexpectedly.
+- **Usage Reconciliation Ruler**: Compares official total consumption against reported plugin totals, highlighting any unattributed gap and pointing out authorized seats without the plugin installed.
+
+![Model Quotas, Paid Credit Guard and Usage Reconciliation](./assets/preview-en-web-reconciliation.png)
+*Left: 28-segment precision gauges for Gemini and Claude / GPT plus Paid AI Credits guardrail. Right: official vs. plugin-reported reconciliation ruler and uninstalled-seat alerts*
+
+| Antigravity Native Plugin — `Quota` Tab | Optional Inline Popover Detail Card |
 | :---: | :---: |
 | ![MCP App Quota Tab](./assets/preview-en-mcp-app.png) | ![Composer Popover Detail](./assets/preview-host-popover.png) |
-| *Live burn rate, estimated minutes to exhaust, 7-day pace status, personal sub-budget & reset reminder bells* | *Click-to-expand multi-bucket countdowns, active family lease & quick Do-Not-Disturb toggles* |
+| *Live Cloud & Tide astrolabe, dual-pool bars, unattributed gap warning, 180s peer heavy-task lease & one-click status card copy* | *Click the composer strip to expand multi-window countdowns, active family leases & quick Do-Not-Disturb toggles* |
 
 ---
 
-### 2.2 Strict Family vs. Personal Account Isolation
+### 2.3 Heavy-Task Leases & Slot Queue, Public Integrity Log & Add Device
 
-- **Enrolled Family Accounts Only**: Standalone unenrolled accounts and switched personal accounts are **100% exempt**—never throttled, never blocking `/goal` or `/swarm`, with zero outbound data.
-- **Once-Per-Conversation Anti-Spam**: Low-quota preflight banners fire **at most once per conversation**, avoiding repeated banners or context bloat.
-- **Quiet, Zero-Polling Operation**: Continuous background polling timers are completely removed in favor of event-driven updates (conversation start/end, account switch, or manual refresh), plus customizable Quiet Hours.
+- **180s Leases & Cooperative Slot Queue**: Anonymously broadcasts active `/swarm` or `/goal` occupancy with countdowns and upcoming reservations—plus polite handover requests to avoid collisions.
+- **Public Violations & Integrity Feed**: Read-only for every member and admin (cannot be deleted), logging unauthorized usage attempts and client tamper alerts fairly.
+- **One-Click Device Onboarding**: Issue one-time enrollment codes, `agy-join://` strings, and QR codes (never embedding the Family Passkey) with optional seat pre-binding.
 
-| MCP App `Account` Tab — Personal Bypass Active | Inline Composer Strip & Account Switcher |
+![Task Leases, Violations Feed and Add Device Panel](./assets/preview-en-web-leases.png)
+*Overview bottom strip: active 180s heavy-task lease & slot queue (left), public violations & safety feed (center), and one-time enrollment code / join package issuer (right)*
+
+---
+
+### 2.4 Family vs. Personal Account Isolation & Plugin Guardrails
+
+- **Instant Personal Account Isolation**: Standalone setups and personal accounts disconnect automatically—zero blocking, zero uploads, switch freely mid-chat.
+- **Safety Guardrails & Checks**: Manage the `<= 1%` Zero-Credit-Burn lock, `/goal` & `/swarm` low-quota reminders, optional Composer HUD, vote popups, join setup, and privacy checks in one clean tab.
+
+| Plugin `Accounts` Tab — Live Isolation | Inline Composer Strip & Account Switcher |
 | :---: | :---: |
-| ![MCP App Personal Bypass](./assets/preview-en-mcp-personal.png) | ![Inline Composer HUD & Switcher](./assets/preview-host-hud.png) |
-| *Clear separation between Family Shared and Personal Bypass accounts—instant air-gap (0 blocks, 0 uploads)* | *Passive inline composer quota indicator and quick multi-account switcher state* |
+| ![MCP App Personal Isolation](./assets/preview-en-mcp-personal.png) | ![Inline Composer HUD & Switcher](./assets/preview-host-hud.png) |
+| *Clearly separates Family Shared vs. Personal Solo accounts—personal accounts stay strictly local* | *Optional inline quota readout by the composer and floating multi-account balance viewer* |
 
-<details>
-<summary>Expand: MCP App <code>Sync &amp; Safety</code> Guardrail Toggles &amp; 12/12 Zero-PII Boundary</summary>
-
-![MCP App Sync and Safety Tab](./assets/preview-en-mcp-safety.png)
-*Toggle Paid Credit hard-lock, `/goal` & `/swarm` low-quota reminders, optional inline HUD, and vote popups alongside live integrity status and the 12-category zero-exfiltration boundary*
-
-</details>
+![Plugin Sync and Safety Guardrails Tab](./assets/preview-en-mcp-safety.png)
+*Plugin `Sync & Safety` tab: toggle Zero-Credit-Burn lock, low-quota reminders, Composer HUD, and vote popups alongside live integrity checks and privacy status*
 
 ---
 
-### 2.3 Family Collaboration & Collision-Free Governance
+### 2.5 Temporary Boost Votes & 6-Member Encrypted Group Chat
 
-- **Heavy-Run Leases & Slot Queue**: Running large `/swarm` or `/goal` jobs broadcasts a 180-second occupancy lease and polite handoff queue (never remotely kills a peer's session) to prevent simultaneous 429 spikes.
-- **Democratic Temporary Override Votes**: Need extra headroom for a release push? Request a single-window boost and unlock automatically once a majority of eligible family members approve.
-- **Private Encrypted Family Chat**: Built-in end-to-end encrypted chat for up to 6 members (shared lobby plus private sub-rooms) with one-click status cards.
-- **Per-Pool Independent Locking**: Hitting your Claude pool cap locks Claude only—**Gemini remains completely open**.
+- **Democratic Override Voting**: One vote per authorized member; majority approval unlocks temporary extra quota immediately (auto-expiring at window reset), with encrypted reasons, withdrawals, and configurable quorum rules.
+- **6-Member End-to-End Encrypted Chat**: Supports a shared family lobby and private sub-rooms with one-click anonymized quota status cards, synced live between Web and IDE.
 
-| Single-Window Override Votes (Web Console) | 6-Member Encrypted Family Chat (Web Console) |
+| Web Console · Temporary Quota Votes | Web Console · Family Encrypted Chat |
 | :---: | :---: |
 | ![Web Console Override Votes](./assets/preview-en-web-votes.png) | ![Web Console Encrypted Chat](./assets/preview-en-web-chat.png) |
-| *Majority tally bar with locally encrypted reason; approve, reject, owner-approve, or withdraw* | *Lobby and custom private rooms with end-to-end encryption synced live with the plugin panel* |
+| *Majority tally bar with encrypted reason; approve, reject, withdraw, or owner-approve* | *Multi-room encrypted group chat with one-click quota cards, synced live with the plugin* |
 
 ![MCP App Chat and Votes Tab](./assets/preview-en-mcp-votes-chat.png)
-*Request quota boosts, vote on pending proposals, and chat directly inside the Antigravity right-side pane*
+*Request quota boosts, vote on pending proposals, generate PIN-less dashboard links, and chat directly inside Antigravity*
 
 ---
 
-### 2.4 Member Seats, Ledger & Alerts
+### 2.6 6-Seat Permissions Matrix & Click-to-Expand Drill-Down
 
-- **Per-Seat Permissions & Budgets**: Pre-enroll member seats with 5 service permission flags, custom tags, and individual 5-hour / weekly budget caps; restricted admins (`0` quota) stay subject to the exact same blocking rules while retaining dashboard governance.
-- **12-Month Cooldown Tracker & Renewal Ledger**: Track member join dates with live **Google Play 12-month cross-family cooldown** countdowns alongside monthly/annual cost splits and paid flags.
-- **Family Covenant & Anomaly Detection**: Editable shared Family Covenant card and neutral "private-first" reminder templates; surfaces unattributed pool drain, authorized-yet-uninstalled members, forensic anomalies, and outdated clients.
-- **Multi-Channel Offline Notifications**: Zero-PII asynchronous alerts for **Telegram, Feishu, DingTalk, WeCom, Discord**, and generic webhooks—covering votes, thresholds, pool resets, and renewal reminders.
+- **Family Seats & Budgets**: Manage all 6 Google One family seats with 5 service permission flags (Antigravity, Google One, YouTube, Gemini, Play Family), custom tags, and per-window floor/burst limits.
+- **3-Column Member Drill-Down**: Expand any member row for 4-window usage vs. policy bars, 24h / 7d activity chart, bound device health, safety checks, and owner-only model distribution.
 
-![6-Seat Permissions Matrix & Click-to-Expand Member Detail Drill-Down](./assets/preview-en-web-seats-drilldown.png)
-*Click any member row to expand the 3-column drill-down: 4-window budget bars, 24h / 7d activity chart, bound device health, 30-day calibration & owner-decrypted model mix*
+![6-Seat Permissions Matrix and Expanded Member Drill-Down](./assets/preview-en-web-seats-drilldown.png)
+*Seats matrix with expanded 3-column drill-down: 4-window usage & policy (left), activity cadence & bound devices (center), safety alerts & model mix (right)*
 
-| 12-Month Cooldown, Renewal Ledger & Covenant | MCP App `Family` Tab & Uninstalled-Plugin Alert |
-| :---: | :---: |
-| ![Web Console Governance Ledger](./assets/preview-en-web-governance.png) | ![MCP App Family Roster](./assets/preview-en-mcp-family.png) |
-| *Cooldown unlock countdowns, split-billing flags, Family Covenant card & gentle diplomacy templates* | *Real-time member permissions, plugin online status & usage-linked alerts for uninstalled seats* |
-
-| Multi-Channel Alerts & Quiet Hours (DND) | Owner Insights & 30-Day Interactive Trend Chart |
-| :---: | :---: |
-| ![Web Console Notifications and DND](./assets/preview-en-web-notify.png) | ![Web Console Owner Insights](./assets/preview-en-web-owner.png) |
-| *Telegram, Feishu, DingTalk, WeCom, Discord webhooks plus local Quiet Hours and 1-hour focus mute* | *Owner-only decrypted per-seat model breakdowns, 24h / 7d / 30d trend charts & ledger export* |
+![MCP App Family Roster Tab](./assets/preview-en-mcp-family.png)
+*Plugin `Family` tab: live member permissions, plugin online/integrity status, uninstalled-plugin usage alerts, and public fairness log*
 
 ---
 
-### 2.5 Multi-Surface Access & Zero-Friction Setup
+### 2.7 12-Month Cooldown Ledger, Family Covenant & Gentle Templates
 
-- **0-Token `/fc` Chat Command**: Send `/fc` (`/fc status`, `/fc leases`, `/fc doctor`, `/fc open`, `/fc help`) straight in chat for instant balances, peer leases, and health checks at **0 LLM tokens**.
-- **Native Side Panel & Web Console**: Full `中文 / English` localization, Dark / High-Contrast Light themes, Focused / All Views switcher, and touch-friendly trend charts.
-- **One-Click Join & Prebuilt Installers**: Generate one-time `agy-join://` join strings for family onboarding; first-time deployments automatically open a 3-step guided setup screen; prebuilt zero-compile installers cover **Windows, macOS, and Linux**, working offline or with self-hosted sync.
+- **Lifecycle & Cost-Share Ledger**: Record join dates to track Google Play's 12-month cross-family cooldown automatically alongside monthly/annual cost splits, settled flags, and T-7 / T-3 / T-1 renewal reminders.
+- **Shared Covenant & Message Templates**: Editable family rules card plus 5 blame-free, data-neutral message templates ready to copy or post directly to chat.
 
-![0-Token /fc Slash Commands & Per-Pool Independent Lock Output](./assets/preview-en-chat-fc-lock.png)
-*Real hook execution output: `/fc`, `/fc leases`, and `/fc doctor` respond locally at 0 tokens; locking only the Claude 5h pool blocks Claude gently while leaving Gemini open*
-
-| Web Console — High-Contrast Light Theme | First-Time Deploy — 3-Step Guided Setup |
-| :---: | :---: |
-| ![Web Console Light Theme](./assets/preview-en-web-light.png) | ![Web Console Bootstrap Guide](./assets/preview-en-web-bootstrap.png) |
-| *One-click daylight high-contrast UI with zero external CDNs and strict CSP* | *Automatically selects Admin Token mode with a 3-step wizard on fresh hubs* |
+![Cooldown Ledger, Family Covenant and Gentle Message Templates](./assets/preview-en-web-governance.png)
+*Ledger tab: Google One sharing tips at top, seat lifecycle & renewal ledger on the left, Shared Family Covenant and Gentle Message Templates on the right*
 
 ---
 
-### 2.6 Unified 6-Tier Alert Scale
+### 2.8 Multi-Channel External Alerts & Browser Quiet Hours
+
+- **6 Offline Notification Platforms**: Connect **Telegram, Feishu, DingTalk, WeCom, Discord**, or any HTTPS Webhook to receive votes, threshold alerts, reconciliation drift, quota resets, and renewal reminders (status-only, never private data).
+- **Browser Alerts & Quiet Hours**: Enable gentle background desktop alerts, schedule daily Quiet Hours, or trigger a 1-hour Focus Mute.
+
+![External Notifications and Browser Quiet Hours](./assets/preview-en-web-notify.png)
+*Alerts tab: 6-platform external notification channels & event toggles (left) plus browser desktop alerts, quiet hours & 1-hour focus mute (right)*
+
+---
+
+### 2.9 Owner Insights, Usage Trends, Export & Version Controls
+
+- **Strict Role Separation**: Members see overall pool status and votes only; the Owner unlocks per-member model shares on a unified scale, a 30-day comparative leaderboard, 24h / 7d / 30d smooth Bézier trend charts, and filterable CSV / JSON exports.
+- **Pricing, Activity Log & Version Gate**: Sync or customize model rates, review admin activity logs, and optionally restrict trusted plugin build hashes or set a minimum plugin version.
+
+![Owner Insights: Member Model Breakdown and Usage Trends](./assets/preview-en-web-owner.png)
+*Insights tab: unified-scale member model breakdown & 30-day leaderboard (left), interactive smooth trend curve with period-average line (right), plus filterable event log & CSV/JSON export below*
+
+---
+
+### 2.10 Local Keyring, Dual-Key Rotation & 3-Step First-Run Guide
+
+- **Browser-Memory Keyring & Auto-Lock**: Keys decrypt locally in browser memory with configurable 15 / 30 / 60-minute auto-lock; supports dual-key rotation, forward-secret encryption epochs, owner transfer, and emergency session sign-out.
+- **Guided First-Run Setup**: Fresh hubs automatically present a clean 3-step onboarding card and a one-click Offline Demo mode to explore everything before deploying.
+
+| Local Keyring & Security Settings | Clean Sign-In & 3-Step Setup Guide |
+| :---: | :---: |
+| ![Local Keyring and Dual-Key Rotation](./assets/preview-en-web-keyring.png) | ![Sign-In and First-Time Setup Guide](./assets/preview-en-web-bootstrap.png) |
+| *Manage auto-lock timeout, private chat device keys, dual-key rotation, new epochs, ownership transfer & global session sign-out* | *Clean sign-in card: detects fresh hubs with a 3-step guide and offers one-click Offline Demo preview* |
+
+---
+
+### 2.11 0-Token `/fc` Chat Commands & Per-Pool Independent Locking
+
+- **Instant 0-Token Status in Chat**: Send `/fc`, `/fc leases`, `/fc doctor`, `/fc open`, or `/fc help` directly in chat to check quotas and peer leases at **0 LLM tokens**.
+- **Per-Pool Locking**: Hitting your Claude cap blocks Claude gently while leaving **Gemini completely open**.
+
+![0-Token /fc Chat Commands and Per-Pool Independent Lock](./assets/preview-en-chat-fc-lock.png)
+*Real hook output: `/fc`, `/fc leases`, and `/fc doctor` respond locally at 0 tokens; locking only Claude gently guides you to Gemini, an override vote, or a personal account*
+
+---
+
+### 2.12 Unified 6-Tier Alert Scale
 
 | Tier | Used % | Color | Behavior |
 | :---: | :---: | :---: | :--- |
 | **`L1 Plenty`** | `0% – 49%` | Emerald (`#10B981`) | Normal usage, 7-day pace guidance & prompt cache savings estimate |
 | **`L2 Normal`** | `50% – 69%` | Sky (`#0EA5E9`) | Steady consumption |
-| **`L3 Notice`** | `70% – 84%` | Amber (`#EAB308`) | Highlights binding bucket (5h vs. 7d) & projected runway ETA |
+| **`L3 Notice`** | `70% – 84%` | Amber (`#EAB308`) | Highlights lowest-balance window (5h vs. 7d) & projected runway ETA |
 | **`L4 Warning`** | `85% – 94%` | Orange (`#F97316`) | Once-per-conversation gentle alert, OS notification & Gemini headroom hint |
 | **`L5 Critical`** | `95% – 99%` | Red (`#EF4444`) | Near exhaustion (`<= 1%` arms Paid Credit hard-lock); confirms heavy tool calls |
-| **`L6 Locked`** | `100%` | Crimson (`#BE123C`) | 0-token gentle intercept on the locked pool for enrolled family seats only (switch personal / request override vote / wait for reset) |
+| **`L6 Locked`** | `100%` | Crimson (`#BE123C`) | 0-token gentle intercept on the locked pool for enrolled family seats only (switch pool / request vote / switch personal) |
 
 ---
 
@@ -147,28 +188,28 @@ Google One AI Pro / Ultra family groups share a **single combined 5-hour rolling
 
 | Layer | Mechanism | Uses CDP? | Modifies Shortcuts / Touches Credentials? | When Unavailable / Disabled |
 | :--- | :--- | :---: | :---: | :--- |
-| **Core Plugin** (MCP App "Family Quota Control" · Sidecar "Quota Strip" · 6 Hooks · Local Read-Only Quota RPC) | Standard unprivileged user-space, OS credential vault, event-driven zero background polling | **No (100% Zero-CDP)** | **No** | All core features (monitoring, hard-locks, voting, chat, ledger, personal bypass, doctor, webhooks) work natively |
-| **Optional Inline Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches only to verified Antigravity workbench targets on an already-open loopback port; masks emails & validates callbacks via a per-session closure token | **Yes (loopback workbench only)** | **No (zero `.lnk` edits, zero OAuth / cookies)** | Explicit toggle in panel; silently degrades with zero feature loss |
+| **Core Plugin** (MCP App "Family Quota Control" · Sidecar · 6 Hooks · Local Read-Only Quota RPC) | Standard unprivileged user-space, OS credential vault, event-driven zero background polling | **No (100% Zero-CDP)** | **No** | All core features (monitoring, hard-locks, voting, chat, ledger, personal isolation, health check, alerts) work natively |
+| **Optional Inline Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches only to an already-open local loopback Antigravity workbench page; masks emails | **Yes (loopback page only)** | **No (zero shortcut edits, zero OAuth / cookies)** | Explicit toggle in panel; silently degrades with zero feature loss |
 
 <details>
 <summary>Expand: System Topology &amp; Monorepo Layout</summary>
 
 ```mermaid
 flowchart TB
-    subgraph LocalUser["Windows / macOS / Linux User-Space (Unprivileged · Event-Driven Zero Polling)"]
-        subgraph AgyHost["Antigravity Desktop / IDE / CLI / Orca / T3 / ACP"]
-            LS["Local Language Server · 127.0.0.1 RPC (<15ms Quota & Prompt Credits)"]
-            Logs["Per-Surface Local Logs & Lock-Free Read-Only DB Snapshots"]
-            NativeUI["Native UI · 5-Tab MCP App Cockpit · Sidecar Quota Strip"]
-            OptHUD["Optional Layer · Passive Loopback CDP Composer HUD (toggleable)"]
+    subgraph LocalUser["Windows / macOS / Linux User-Space (Unprivileged · Event-Driven)"]
+        subgraph AgyHost["Antigravity Desktop / IDE / CLI"]
+            LS["Local Language Server (Read-Only Quota & Paid Credits)"]
+            Logs["Local Logs & Read-Only Session Snapshots"]
+            NativeUI["Native UI · 5-Tab MCP App Cockpit · Sidecar Strip"]
+            OptHUD["Optional Layer · Inline Composer Quota HUD (toggleable)"]
         end
 
         subgraph Plugin["agy-family-control Native Plugin"]
-            Hooks["6 Lifecycle Hooks + 0-Token /fc Commands + Per-Conversation Dedup"]
-            Core["Core Engine (packages/core) · 3-Way Attribution · 6-Tier Alerts · EWMA · Integrity · E2EE Ledger"]
-            Sidecar["Monitor Sidecar · WinRT / osascript / notify-send Alerts"]
-            Crypto["Zero-Knowledge Gateway · OS Vault · PBKDF2/HKDF · AES-256-GCM · ECDH · outbound-audit.jsonl"]
-            MCP["Local stdio MCP Server (fc) · 7 Model Tools + 30 UI-Private Tools"]
+            Hooks["6 Lifecycle Hooks + 0-Token /fc Commands + Per-Chat Dedup"]
+            Core["Core Engine (packages/core) · Account Isolation · 6-Tier Alerts · Runway ETA · Integrity · Ledger"]
+            Sidecar["Monitor Sidecar · Native OS Alerts & Vote Popups"]
+            Crypto["End-to-End Encryption & Privacy Filter · OS Vault · Local Sync Log"]
+            MCP["Local stdio MCP Server (fc) · 7 Model Tools + 30 UI Tools"]
         end
 
         LS <--> Core
@@ -182,20 +223,20 @@ flowchart TB
         Core --> Crypto
     end
 
-    subgraph BypassGate["Personal vs. Family Air-Gap"]
-        Probe{"Zero-Telemetry Blinded Probe: Enrolled Family Seat?"}
-        Silent["Personal / Standalone Account · Physical Silence (0 Blocks · 0 Throttling · 0 Outbound Bytes)"]
+    subgraph BypassGate["Personal vs. Family Isolation Boundary"]
+        Probe{"Matches Enrolled Family Seat?"}
+        Silent["Personal / Standalone Account · Complete Local Isolation (0 Blocks · 0 Uploads)"]
     end
 
     Crypto --> Probe
     Probe -->|"No"| Silent
 
-    subgraph CloudHub["Optional Self-Hosted Zero-Knowledge Hub (Cloudflare Workers Free Tier or Docker / Node 22)"]
-        SubUI["Web Console (agy.example.com) · Local Dual-Key WebCrypto · Strict CSP"]
-        SubAPI["Agent API (agy-api.example.com) · Ed25519 + Replay Defense + Rate Limits"]
-        DO["Realtime Coordinator · Hibernating WS · 180s Leases · Uninstalled-Plugin Alerts"]
-        DB[("Cloudflare D1 (0001..0006) or Node 22 SQLite · Zero Plaintext Email · Zero IP · Forensics & Epochs")]
-        Notify["Zero-PII Webhooks · 6 Channels (Generic / Telegram / Feishu / DingTalk / WeCom / Discord)"]
+    subgraph CloudHub["Optional Self-Hosted Hub (Cloudflare Workers Free Tier / Docker / Node 22)"]
+        SubUI["Web Console (agy.example.com) · Local Browser Decryption · Strict CSP"]
+        SubAPI["Device Sync API (agy-api.example.com) · Device Signatures + Rate Limits"]
+        DO["Realtime Coordinator · Live Updates · 180s Leases · Votes & Chat"]
+        DB[("Cloudflare D1 or Node 22 SQLite · Zero Plaintext Emails · Zero IPs")]
+        Notify["External Alerts · 6 Channels (Webhook / Telegram / Feishu / DingTalk / WeCom / Discord)"]
     end
 
     Probe -->|"Yes"| SubAPI
@@ -207,15 +248,15 @@ flowchart TB
 
 | Path | Responsibility |
 | :--- | :--- |
-| `packages/core` | Core runtime & zero-knowledge crypto, 6-surface read-only SQLite calibration, 3-way attribution, 6-tier alerts & EWMA ETA, Paid Credit hard-lock, E2EE ledger, cross-OS vaults & Health Doctor |
-| `packages/hooks` → `dist/hooks/` | 6-event Lifecycle Hooks (`hook-runner.mjs`, `sync-detached.mjs`), strict family-only blocking, persistent once-per-conversation dedup & 0-token `/fc` commands |
-| `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`fc`) and zero-CDN single-file 5-tab MCP App (`app.html`, `242.7 KiB`) |
-| `packages/cf-hub` | Self-hosted Cloudflare Workers + Durable Objects + D1 hub (`0001`–`0006` migrations, Zero-PII forensics, 6h ETag pricing sync, 6-channel webhooks & bilingual Web Console) |
+| `packages/core` | Core runtime, end-to-end encryption, read-only session calibration, account isolation, 6-tier alerts & burn-rate ETA, Paid Credit hard-lock, ledger & Health Check |
+| `packages/hooks` → `dist/hooks/` | 6-event Lifecycle Hooks (`hook-runner.mjs`, `sync-detached.mjs`), strict family-only blocking, once-per-conversation dedup & 0-token `/fc` commands |
+| `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`fc`) and zero-CDN single-file 5-tab MCP App (`app.html`, `266.7 KiB`) |
+| `packages/cf-hub` | Self-hosted Cloudflare Workers + Durable Objects + D1 hub and bilingual Cloud & Tide Web Console |
 | `packages/server-node` | Zero-dependency Node 22 `node:sqlite` + Docker self-hosted server (no Cloudflare account required) |
 | `packages/cli` | Zero-dependency cross-OS unified CLI (`status` / `doctor` / `join` / `deploy` / `open` / `host` / `install`) |
-| `sidecars/monitor` | Cross-OS monitor sidecar, native OS notifications (`WinRT` / `osascript` / `notify-send`), HiDPI vote popup & hardened optional passive-CDP inline HUD |
-| `rules/` & `skills/` | Minimal `<500 B` `rules/AGENTS.md`, bilingual `skills/family-control/SKILL.md` & weekly report automation template |
-| `scripts/` | Integrity manifest generator, version sync, release installers (`install-from-release.ps1` / `install.sh`), Cloudflare wizard, D1 backup/verify, 6-rule OSS privacy gate & ops test suite |
+| `sidecars/monitor` | Cross-OS monitor sidecar, native OS notifications, HiDPI vote popup & optional inline Composer HUD |
+| `rules/` & `skills/` | Minimal `rules/AGENTS.md`, bilingual `skills/family-control/SKILL.md` & weekly report template |
+| `scripts/` | Integrity manifest, version sync, release installers, Cloudflare wizard, D1 backup/verify & OSS privacy gate |
 
 </details>
 
@@ -256,11 +297,11 @@ bash ./install.sh --from-release --force
 
 ### 4.2 0-Token `/fc` Chat Command & Unified CLI
 
-Use `/fc`, `/fc status`, `/fc leases`, `/fc doctor`, `/fc open`, or `/fc help` directly inside Antigravity chat at **0 LLM tokens**. To enroll with a family hub, open **"Family Quota Control"** → **`Sync & Safety`** and paste your `agy-join://v1/...` URI plus the out-of-band **Family Passkey**.
+Use `/fc`, `/fc status`, `/fc leases`, `/fc doctor`, `/fc open`, or `/fc help` directly inside Antigravity chat at **0 LLM tokens**. To join a family hub, open **"Family Quota Control"** → **`Sync & Safety`** and paste your `agy-join://v1/...` string plus your **Family Passkey**.
 
 ```bash
-node ./packages/cli/bin/agy-family-control.mjs status    # Live quota mode, pools & sidecar health
-node ./packages/cli/bin/agy-family-control.mjs doctor    # Environment checks & SHA-256 manifest audit
+node ./packages/cli/bin/agy-family-control.mjs status    # Live quota mode, pools & sync health
+node ./packages/cli/bin/agy-family-control.mjs doctor    # Environment checks & file integrity audit
 node ./packages/cli/bin/agy-family-control.mjs join "agy-join://v1/..."
 node ./packages/cli/bin/agy-family-control.mjs open      # Open active Web Console
 ```
@@ -285,7 +326,7 @@ bash ./scripts/install.sh --uninstall --purge-data
 
 ### 4.4 Self-Hosted Hub (Cloudflare Workers / `workers.dev` / Docker / Node 22)
 
-Offline standalone mode works immediately with zero outbound requests. For 2–6 member zero-knowledge sync, pick any of three options:
+Offline standalone mode works immediately with zero outbound requests. For 2–6 member encrypted sync, pick any of three options:
 
 1. **Cloudflare Workers + D1 + Durable Objects (Dual-Subdomain Recommended, `<1%` Free Tier)**:
    ```powershell
@@ -305,9 +346,11 @@ Offline standalone mode works immediately with zero outbound requests. For 2–6
 | :--- | :--- |
 | [README.md](./README.md) | 简体中文说明文档与全套中文 `v0.7.0` 实拍截图（默认首页） |
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | Complete Chinese operations manual, onboarding guide & known limitations |
+| [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | Account switching, multi-family read-only viewing & device receipts |
+| [docs/06-ui.md](./docs/06-ui.md) | Cloud & Tide visual design system guide & verification |
 | [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.1.0` – `v0.7.0`) |
-| [PRIVACY.md](./PRIVACY.md) | 12-category zero-exfiltration denylist, 3-way attribution, Zero-PII forensics & self-erase |
-| [SECURITY.md](./SECURITY.md) | Security architecture, vulnerability disclosure, Epoch forward secrecy & SLSA verification |
+| [PRIVACY.md](./PRIVACY.md) | Privacy boundaries, zero-exfiltration rules & self-erase details |
+| [SECURITY.md](./SECURITY.md) | Security architecture, vulnerability disclosure & build verification |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Contributor guidelines & verification gates |
 
 ---

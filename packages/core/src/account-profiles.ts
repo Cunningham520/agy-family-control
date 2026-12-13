@@ -75,6 +75,7 @@ export interface UpsertLocalAccountProfileInput {
   readonly mode?: string;
   readonly needsRelogin?: boolean;
   readonly setActive?: boolean;
+  readonly preserveQuota?: boolean;
   readonly buckets: readonly LocalAccountQuotaSlotInput[];
 }
 
@@ -333,8 +334,8 @@ export function upsertLocalAccountProfile(
     isFamilyAccount: input.isFamilyAccount ?? existing?.isFamilyAccount ?? false,
     mode,
     needsRelogin: input.needsRelogin ?? false,
-    syncedAtMs: ts,
-    buckets: sanitizeQuotaSlots(input.buckets),
+    syncedAtMs: input.preserveQuota ? existing?.syncedAtMs ?? 0 : ts,
+    buckets: input.preserveQuota ? existing?.buckets ?? [] : sanitizeQuotaSlots(input.buckets),
   };
 
   const nextActiveKey = input.setActive === false ? store.activeProfileKey : profileKey;
@@ -440,7 +441,7 @@ export function resolveEffectiveBucketSlot(
 ): { remainingPpm: number; estimatedReset: boolean } {
   if (slot.resetAtMs !== null && slot.resetAtMs <= nowMs) {
     return {
-      remainingPpm: PPM_FULL,
+      remainingPpm: clampPpm(slot.remainingPpm),
       estimatedReset: true,
     };
   }

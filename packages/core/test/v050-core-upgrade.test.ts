@@ -737,7 +737,7 @@ describe("v0.5.0 Core Upgrade — Deliverables 2 & 4: Real-Time Watcher, Compact
           );
           return;
         }
-        if (url === "/api/v1/agent/roster") {
+        if (url === `/api/v1/agent/roster?accountBlindId=${familyBlindId}`) {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(
             JSON.stringify({

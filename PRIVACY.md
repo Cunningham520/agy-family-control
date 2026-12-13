@@ -58,16 +58,14 @@ To keep offline analytics functional without ever leaking personal or pre-enroll
 
 ---
 
-## 5. Personal Account Bypass Guarantee (Zero-Telemetry Probe & Physical Silence)
+## 5. Personal accounts, switching and read-only dashboards
 
-When a family member signs out of a shared family Google account and signs into a personal, school, or work Google account on the same machine (Antigravity supports mid-conversation switching seamlessly):
-
-1. If the personal account hash is pre-registered locally (and does not match any enrolled family seat — family roster precedence prevents spoofing), `personal_bypass` triggers offline with **0 network packets**.
-2. Otherwise, the client sends only a minimal zero-telemetry identity probe (`POST /api/v1/agent/identity-probe` carrying only the blinded `accountBlindId`—no quota sample and no usage events).
-3. On `accountMatched: false`, synchronization **physically stops immediately**—any open WebSocket closes, `Stop` hooks enqueue zero usage events, and **zero `"non_family_bypass"` heartbeat packets are transmitted**. From the server's perspective, a member working on a personal account is **100% indistinguishable from a powered-off computer**.
-4. When the user later switches back to their enrolled family Google account, `SessionStart` / real-time `<2s` identity watcher detection triggers a lightweight probe and automatically restores family sync and guardrails without leaking any prior personal activity.
-
-*(Note: Member-side "One-Click Pause Reporting" was intentionally removed in `v0.5.0` to preserve family fairness; personal accounts already achieve complete zero-byte physical silence automatically.)*
+1. A locally recognized personal profile outside the known family roster enters `personal_bypass` without contacting the Family Hub. Local Antigravity status and quota queries may continue.
+2. For an unknown login on an enrolled device, `POST /api/v1/agent/identity-probe` carries a blinded account ID and device authentication. No quota sample or usage event is included. A rejected or inconclusive probe pauses family synchronization.
+3. A negative roster match closes the family WebSocket and disables automatic family reads and reporting. Requests already delivered before a login change cannot be recalled. Late responses are checked against the current identity generation.
+4. Returning to a family seat requires separate authorization for that account on this device. Detection depends on host events and local services. The user can refresh manually. The local switch target expires after 15 minutes and does not include a login credential.
+5. A user can separately open an authorized read-only dashboard. Each code grants access to one family's aggregate usage for up to 15 minutes. Reissuing or revoking it invalidates the old code. The Hub keeps a keyed digest and expiration. The browser holds viewing codes in memory and verifies an open view every minute. CLI queries use interactive hidden input and do not store the code in host profiles.
+6. An administrator can request an update from an authorized, connected device. The Hub retains the latest request ID, device and blinded account scope, timestamps and completion state per device to match a receipt and enforce the cooldown. Returning to a personal login stops new family requests. Unanswered requests time out after 60 seconds.
 
 ---
 

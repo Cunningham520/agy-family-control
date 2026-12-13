@@ -535,7 +535,7 @@ export async function retrieveUserQuotaSummary(
       "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
     csrfHeaderName: "x-codeium-csrf-token",
     fetchImpl: opts?.fetchImpl,
-    timeoutMs: opts?.rpcTimeoutMs ?? 500,
+    timeoutMs: opts?.rpcTimeoutMs ?? 2000,
   });
   return normalizeOfficialQuotaBuckets(raw, opts?.nowMs);
 }
@@ -635,7 +635,7 @@ export async function getUserStatusAndBlindIdentity(
     servicePath: "/exa.language_server_pb.LanguageServerService/GetUserStatus",
     csrfHeaderName: "x-codeium-csrf-token",
     fetchImpl: params?.lsOptions?.fetchImpl,
-    timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 500,
+    timeoutMs: params?.lsOptions?.rpcTimeoutMs ?? 2000,
   });
 
   const us = raw.userStatus;

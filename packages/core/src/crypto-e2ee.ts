@@ -2146,6 +2146,10 @@ export function extractQuotaStateSecurityFields(
     Partial<
       Pick<
         QuotaStateSnapshot,
+        | "identityGeneration"
+        | "pendingSwitch"
+        | "confirmedAccountFingerprint"
+        | "syncHealth"
         | "buckets"
         | "lsVersion"
         | "promptCreditsUnexpectedDrop"
@@ -2176,6 +2180,13 @@ export function extractQuotaStateSecurityFields(
   );
 
   return {
+    // Keep the legacy seal payload stable until the first identity claim.
+    ...(snapshot.identityGeneration ? {
+      identityGeneration: snapshot.identityGeneration,
+      pendingSwitch: Boolean(snapshot.pendingSwitch),
+      confirmedAccountFingerprint: snapshot.confirmedAccountFingerprint ?? null,
+      authRevoked: Boolean(snapshot.syncHealth?.authRevoked),
+    } : {}),
     mode: snapshot.mode,
     activeAccountBlindId: snapshot.activeAccountBlindId ?? null,
     zeroCreditBurnEnabled: Boolean(snapshot.zeroCreditBurnEnabled),

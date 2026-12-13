@@ -16,8 +16,8 @@
     "src/"
   ],
   "scripts": {
-    "build": "node --check ./bin/agy-family-control.mjs && node --check ./src/cli.mjs && node --check ./src/state.mjs && node --check ./src/commands.mjs",
-    "typecheck": "node --check ./bin/agy-family-control.mjs && node --check ./src/cli.mjs && node --check ./src/state.mjs && node --check ./src/commands.mjs",
+    "build": "node --check ./bin/agy-family-control.mjs && node --check ./src/cli.mjs && node --check ./src/state.mjs && node --check ./src/commands.mjs && node --check ./src/views.mjs",
+    "typecheck": "node --check ./bin/agy-family-control.mjs && node --check ./src/cli.mjs && node --check ./src/state.mjs && node --check ./src/commands.mjs && node --check ./src/views.mjs",
     "test": "node --test test/cli.test.mjs"
   }
 }

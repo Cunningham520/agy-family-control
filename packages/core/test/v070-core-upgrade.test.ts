@@ -1050,7 +1050,9 @@ describe("v0.7.0 Deliverable 7: Private-Chat CryptoKey Caching & Cross-OS Vault"
 
     const derived = await deriveFamilyKeys("v070-chat-passkey", FAMILY_ID, 5_000);
     const kp = await generateDeviceEd25519KeyPair();
-    const myBlindId = "d".repeat(64);
+    const myBlindId = await computeAccountBlindId(derived.kBlind,"chat@example.test");
+    fs.mkdirSync(path.join(tmpDir,"Antigravity"));
+    fs.writeFileSync(path.join(tmpDir,"Antigravity","app_storage.json"),JSON.stringify({"agy.onboarding.lastLoginUsername":"chat@example.test"}));
     const roomId = "22222222-3333-4444-8555-666666666666";
 
     try {
@@ -1131,10 +1133,17 @@ describe("v0.7.0 Deliverable 7: Private-Chat CryptoKey Caching & Cross-OS Vault"
 
       const rt = new FamilyControlRuntime({
         pluginDataDir: tmpDir,
+        appDataDir: tmpDir,
+        localAppDataDir: tmpDir,
+        userHomeDir: tmpDir,
         vaultProvider: countingVault,
+        env:{ANTIGRAVITY_LS_ADDRESS:"127.0.0.1:40880",ANTIGRAVITY_CSRF_TOKEN:"test"},
         allowLocalhostHttp: true,
         fetchImpl: async (url) => {
           const u = String(url);
+          if (u.includes(":40880/healthz")) return Response.json({});
+          if (u.includes("GetUserStatus")) return Response.json({userStatus:{email:"chat@example.test"}});
+          if (u.endsWith("/identity-probe")) return Response.json({ok:true,accountMatched:true,accessPolicy:"authorized",serverTimeMs:Date.now()});
           if (u.includes("/api/v1/agent/chat/messages")) {
             return new Response(JSON.stringify({ messages: encryptedMessages }), { status: 200 });
           }
@@ -1183,16 +1192,8 @@ describe("v0.7.0 Deliverable 7: Private-Chat CryptoKey Caching & Cross-OS Vault"
           }),
           "utf8",
         );
-        fs.writeFileSync(
-          rt.snapshotPath,
-          JSON.stringify(
-            makeBaseSnapshot({
-              mode: "authorized_family",
-              activeAccountBlindId: myBlindId,
-            }),
-          ),
-          "utf8",
-        );
+        const verified = await rt.refreshNow({identityOnly:true});
+        assert.equal(verified.mode,"authorized_family",verified.identityError);
 
         unprotectCalls = 0;
         const tStart = performance.now();
@@ -1557,6 +1558,7 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
         if (u.includes("/api/v1/agent/identity-probe")) {
           return new Response(
             JSON.stringify({
+              ok: true,
               accountMatched: true,
               accessPolicy: "authorized",
               serverTimeMs: Date.now(),
@@ -1604,7 +1606,19 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
     });
 
     try {
-      // Write a transcript step right at enrollment time
+      const enrolled = await rt.enrollFamilyHub({
+        endpointUrl: "http://127.0.0.1:19876",
+        familyId: FAMILY_ID,
+        familyPasskey: passkey,
+        enrollmentCode: "ENROLL-CODE-V070",
+      });
+      assert.equal(enrolled.enrolled, true);
+      assert.equal(enrollmentKeyCalls, 0, "MUST NOT call unauthenticated /enrollment-key!");
+      const firstPulse = lastPulseBody as Record<string, unknown> | null;
+      assert.ok(firstPulse);
+      assert.equal(firstPulse.activeAccountBlindId, expectedBlindId);
+      assert.equal(firstPulse.sessionWatermarks, undefined);
+      // Write a transcript step after enrollment time
       fs.writeFileSync(
         brainSessionLog,
         `${JSON.stringify({
@@ -1619,25 +1633,11 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
         "utf8",
       );
 
-      const enrolled = await rt.enrollFamilyHub({
-        endpointUrl: "http://127.0.0.1:19876",
-        familyId: FAMILY_ID,
-        familyPasskey: passkey,
-        enrollmentCode: "ENROLL-CODE-V070",
-      });
-      assert.equal(enrolled.enrolled, true);
-      assert.equal(enrollmentKeyCalls, 0, "MUST NOT call unauthenticated /enrollment-key!");
-      const firstPulse = lastPulseBody as Record<string, unknown> | null;
-      assert.ok(firstPulse);
-      assert.equal(firstPulse.activeAccountBlindId, expectedBlindId);
-      assert.deepEqual(firstPulse.sessionWatermarks, [
-        { sessionDigest: expectedSessionDigest, totalTokens: 5_500 },
-      ]);
-
       // Refresh again (now replying to nextAttestNonce WITHOUT pluginRootDir!) -> integrityUnavailable: true, NO manifestHash!
       const snapOk = await rt.refreshNow();
       assert.deepEqual(snapOk.lockedBuckets, ["3p-5h"]);
       const secondPulse = lastPulseBody as Record<string, unknown> | null;
+      assert.deepEqual(secondPulse?.sessionWatermarks, [{sessionDigest:expectedSessionDigest,totalTokens:5500}]);
       const ci = secondPulse?.clientIntegrity as Record<string, unknown> | undefined;
       assert.ok(ci);
       assert.equal(ci.clientVersion, CORE_CLIENT_VERSION);
@@ -1917,6 +1917,27 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
       assert.equal(halted, true);
       assert.equal(ws2.isAuthHalted, true);
       ws2.disconnect();
+
+      // A delayed 4401 from account A must not halt the new socket for B.
+      const ws3 = new FamilyHibernatingWsClient();
+      let oldCallback = false;
+      await ws3.connect(ctx, "a".repeat(64), { onAuthHalted: () => { oldCallback = true; } });
+      const previous = sockets.at(-1)!;
+      const delayedClose = previous.close.bind(previous);
+      previous.close = () => {};
+      await ws3.connect(ctx, "b".repeat(64), { onRefreshRequested: async () => true });
+      const newSocket = sockets.at(-1)!;
+      const requestId = "12121212-3434-4545-8686-787878787878";
+      newSocket.dispatchEvent(new MessageEvent("message", {
+        data: JSON.stringify({ type: "REFRESH_REQUESTED", requestId }),
+      }));
+      await Promise.resolve();
+      assert.deepEqual(JSON.parse(newSocket.sent[0]!), { type: "REFRESH_RESULT", requestId, status: "completed" });
+      delayedClose(4401, "device_revoked");
+      assert.equal(ws3.isConnected, true);
+      assert.equal(ws3.isAuthHalted, false);
+      assert.equal(oldCallback, false);
+      ws3.disconnect();
     } finally {
       (globalThis as { WebSocket: unknown }).WebSocket = OrigWebSocket;
       kp.zeroizePrivateKey();

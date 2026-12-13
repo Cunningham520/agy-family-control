@@ -22,6 +22,7 @@ Commands:
   deploy [--target cf|docker|node] [--exec]
                               Guide or run Cloudflare Workers / Docker SQLite / Node 22 hub deployment
   open [host-id|label]        Open the active Family Hub Web Console in your browser
+  host overview <labels...>   Read authorized summaries from separate HTTPS dashboards
   host [ls|add|use|rm]        Manage multiple saved Family Hub endpoints
   install [--exec] [--force] [--from-release] [--uninstall]
                               Preview or run the OS-native plugin installer (Windows / macOS / Linux)

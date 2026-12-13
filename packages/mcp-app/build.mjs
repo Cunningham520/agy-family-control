@@ -73,6 +73,9 @@ async function buildUiSingleFileHtml() {
     inlineCss = "";
   }
 
+  // Remove source-only annotations and indentation while keeping the inline sheet readable.
+  inlineCss = inlineCss.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^[ \t]+/gm, "").replace(/\n{2,}/g, "\n");
+
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>

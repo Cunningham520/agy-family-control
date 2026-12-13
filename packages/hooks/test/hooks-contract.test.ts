@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
   deriveLocalProfileKey,
   encodeGenMetadataBlob,
+  readAppStorageAccountInfoSync,
   readLocalAccountProfiles,
   upsertLocalAccountProfile,
 } from "@agy-family-control/core";
@@ -1264,7 +1265,7 @@ test("v0.3.0 hooks emit readable bucket titles + dual reset times and expose syn
   const addr = mockLs.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
 
-  const refreshRes = await new Promise<{ status: number | null; stdout: string; stderr: string }>(
+  const refreshTelemetry = () => new Promise<{ status: number | null; stdout: string; stderr: string }>(
     (resolve, reject) => {
       const child = spawn(
         process.execPath,
@@ -1293,6 +1294,18 @@ test("v0.3.0 hooks emit readable bucket titles + dual reset times and expose syn
       child.on("close", (status) => resolve({ status, stdout, stderr }));
     },
   );
+  // The seeded snapshot is for another identity. Reject that update before
+  // confirming that the same bridge refreshes a matching login successfully.
+  const mismatch = await refreshTelemetry();
+  assert.equal(mismatch.status, 0);
+  assert.equal(JSON.parse(mismatch.stdout.trim()).profileUpdated, false);
+  assert.equal(readLocalAccountProfiles(profilesPath).activeProfileKey, activeKey);
+  const { localIdentityFingerprint } = readAppStorageAccountInfoSync({ appDataDir });
+  assert.ok(localIdentityFingerprint);
+  fs.writeFileSync(path.join(dataDir, "quota-state.json"), JSON.stringify(buildSnapshot({
+    confirmedAccountFingerprint: localIdentityFingerprint,
+  })));
+  const refreshRes = await refreshTelemetry();
   assert.equal(refreshRes.status, 0, `refresh-telemetry failed: ${refreshRes.stderr}`);
   const refreshJson = JSON.parse(refreshRes.stdout.trim()) as {
     ok: boolean;

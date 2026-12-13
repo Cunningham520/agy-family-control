@@ -1,3 +1,4 @@
+import { mountTide, windows } from "./tide/dial.ts";
 import {
   App,
   applyDocumentTheme,
@@ -29,7 +30,7 @@ import {
   type UiWeeklyPaceView,
   type UnmonitoredUsageAnalysis,
 } from "../types.ts";
-import { EMBLEM_ADAPTIVE_SVG } from "./emblem.ts";
+import { crest, drawCover, drawSurf } from "./tide/engraving.ts";
 import {
   DEFAULT_UI_LOCALE,
   formatBucketLabel,
@@ -1227,6 +1228,7 @@ class FamilyControlUiController {
   private readonly isStandalone: boolean;
   private locale: UiLocale;
   private view: UiAppViewState;
+  private tideSelected = 0;
   private activeTab: VisibleTabId = "quota";
   private accountWindow: AccountWindowKey = "5h";
   private accountGeminiOnly = false;
@@ -1406,8 +1408,49 @@ class FamilyControlUiController {
     // Primary stylesheet (`APP_CSS`) is pre-inlined into `<style id="fc-app-inline-styles">` by `build.mjs`.
   }
 
+  private switchPollKey = 0;
+  private switchPollCount = 0;
+  private switchNextPoll = 0;
+  private switchReading = false;
+
+  private async readSwitchProgress(onReturn = false): Promise<void> {
+    if (!this.connected || !this.hostCaps?.serverTools || document.hidden || this.busyAction || this.switchReading) return;
+    const intent = this.view.switchIntent;
+    const now = Date.now();
+    if (intent && intent.startedAtMs !== this.switchPollKey) {
+      this.switchPollKey = intent.startedAtMs;
+      this.switchPollCount = 0;
+      this.switchNextPoll = 0;
+    }
+    const snap = this.view.snapshot;
+    const complete = intent && this.view.accountProfiles?.activeProfileKey === intent.target &&
+      !snap.pendingSwitch && !snap.quotaError && (snap.quotaUpdatedAtMs ?? 0) >= intent.startedAtMs &&
+      (this.view.hub.airGapped || (snap.syncHealth?.lastSuccessAtMs ?? 0) >= intent.startedAtMs);
+    if (intent && now - intent.startedAtMs >= 900000) {
+      this.view.switchIntent = null;
+      this.render(true);
+      return;
+    }
+    if (!onReturn && (!intent || complete || this.switchPollCount >= 8 || now < this.switchNextPoll)) return;
+    if (onReturn && !intent && this.activeTab !== "switch") return;
+    const tab = this.activeTab;
+    this.switchReading = true;
+    this.switchNextPoll = now + Math.min(15000, 1000 * 2 ** this.switchPollCount++);
+    try {
+      // Read cached state only. Never initiate a new login, pulse or chat read here.
+      const result = await this.app.callServerTool({ name: "ui_get_state", arguments: { tab } });
+      if (result.isError || !result.structuredContent || this.busyAction || this.activeTab !== tab ||
+          this.view.switchIntent?.startedAtMs !== intent?.startedAtMs) return;
+      this.ingestServerState(result.structuredContent as Record<string, unknown>);
+    } catch { /* A manual refresh is still available. */ }
+    finally { this.switchReading = false; }
+  }
+
   private startCountdownTicker(): void {
+    window.addEventListener("focus", () => { void this.readSwitchProgress(true); });
+    document.addEventListener("visibilitychange", () => { void this.readSwitchProgress(true); });
     setInterval(() => {
+      if (this.view.switchIntent) void this.readSwitchProgress();
       const nowMs = Date.now();
       this.rootEl.querySelectorAll<HTMLElement>("[data-reset-ms]").forEach((node) => {
         const raw = node.getAttribute("data-reset-ms");
@@ -1680,10 +1723,6 @@ class FamilyControlUiController {
   }
 
   private ingestServerState(payload: Record<string, unknown>): void {
-    if (payload.roster && typeof payload.roster === "object") {
-      this.loadedRoster = payload.roster as FamilyRosterViewResult;
-    }
-
     const candidateState =
       payload.snapshot && payload.policy && payload.hub
         ? (payload as unknown as UiAppViewState)
@@ -1691,7 +1730,23 @@ class FamilyControlUiController {
           ? (payload.state as UiAppViewState)
           : null;
 
+    let resetDrafts = false;
     if (candidateState) {
+      const next = candidateState.snapshot;
+      const prev = this.view.snapshot;
+      if (next.identityGeneration && prev.identityGeneration && next.identityGeneration < prev.identityGeneration) return;
+      if (next.identityGeneration !== prev.identityGeneration || next.activeAccountBlindId !== prev.activeAccountBlindId ||
+          next.mode !== prev.mode || next.pendingSwitch !== prev.pendingSwitch ||
+          candidateState.hub.airGapped !== this.view.hub.airGapped) {
+        resetDrafts = true;
+        this.loadedRoster = null;
+        this.loadedGrants = [];
+        this.chatMessages = [];
+        this.chatRooms = [];
+        this.chatFamilyMembers = [];
+        this.activeChatRoomId = "";
+        this.chatDraftLength = 0;
+      }
       const serverLocale = normalizeUiLocale(
         candidateState.locale ??
           candidateState.policy?.locale ??
@@ -1705,7 +1760,7 @@ class FamilyControlUiController {
         this.syncDocumentLanguage();
       }
 
-      const prevDryRun = this.view.dryRunPreview;
+      const prevDryRun = resetDrafts ? null : this.view.dryRunPreview;
       const incomingProfiles =
         candidateState.accountProfiles !== undefined &&
         candidateState.accountProfiles !== null
@@ -1740,9 +1795,9 @@ class FamilyControlUiController {
         accountProfiles: incomingProfiles,
         slotQueue: candidateState.slotQueue ?? this.view.slotQueue ?? [],
         unmonitoredAnalysis:
-          candidateState.unmonitoredAnalysis ?? this.view.unmonitoredAnalysis ?? null,
+          candidateState.unmonitoredAnalysis ?? null,
         recentViolations:
-          candidateState.recentViolations ?? this.view.recentViolations ?? [],
+          candidateState.recentViolations ?? [],
         localIntegrity:
           candidateState.localIntegrity ?? this.view.localIntegrity ?? null,
         swarmTreeRollups: candidateState.swarmTreeRollups ?? this.view.swarmTreeRollups ?? [],
@@ -1764,7 +1819,10 @@ class FamilyControlUiController {
         this.activeTab = normalizePanelTab(candidateState.activeTab);
       }
     }
-    this.render(true);
+    if (!resetDrafts && !this.view.hub.airGapped && payload.roster && typeof payload.roster === "object") {
+      this.loadedRoster = payload.roster as FamilyRosterViewResult;
+    }
+    this.render(!resetDrafts);
   }
 
   private setToast(
@@ -1792,6 +1850,9 @@ class FamilyControlUiController {
       return null;
     }
 
+    const familyRequest = /^ui_(get_roster|chat_|list_grants|vote_grant|slot_queue)/.test(toolName);
+    if (familyRequest && this.view.hub.airGapped) return null;
+    const generation = this.view.snapshot.identityGeneration;
     this.busyAction = toolName;
     this.render(true);
     try {
@@ -1816,6 +1877,7 @@ class FamilyControlUiController {
         this.render(true);
         return null;
       }
+      if (familyRequest && (generation !== this.view.snapshot.identityGeneration || this.view.hub.airGapped)) return null;
       const structured = (res.structuredContent ?? {}) as Record<string, unknown>;
       this.ingestServerState(structured);
       return structured;
@@ -2226,6 +2288,19 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "switch-target" || action === "cancel-switch") {
+        const profile = this.view.accountProfiles?.profiles.find(p => p.profileKey === target.dataset.profileKey);
+        void this.callUiTool("ui_switch_check", action === "cancel-switch" ? {cancel:true} : {
+          targetProfile: profile?.profileKey, targetMode: profile?.isFamilyAccount ? "family" : "personal",
+          refreshHubLeases:false,locale:this.locale,
+        }).then(result => {
+          if (result && profile) {
+            this.setToast("info",t(this.locale,"toast_account_menu_guide"));
+            this.render(true);
+          }
+        });
+        return;
+      }
       if (action === "open-menu-guide") {
         this.setToast("info", t(this.locale, "toast_account_menu_guide"));
         this.render(true);
@@ -2338,7 +2413,11 @@ class FamilyControlUiController {
           locale: this.locale,
         }).then((res) => {
           if (res) {
-            this.setToast("success", t(this.locale, "toast_refreshed"));
+            const snap = this.view.snapshot;
+            if (snap.quotaError || snap.pendingSwitch) {
+              this.setToast("warning", (this.locale === "zh-CN" ? "未完成刷新 · " : "Refresh incomplete · ") +
+                (snap.identityError ?? snap.quotaError ?? "pending"));
+            } else this.setToast("success", t(this.locale, "toast_refreshed"));
             if (this.activeTab === "family") {
               void this.autoLoadRoster(true);
             }
@@ -3329,6 +3408,7 @@ class FamilyControlUiController {
 
   private resolveActiveAccountBadge(): string {
     const mode = this.view.snapshot.mode;
+    if (this.view.snapshot.pendingSwitch || mode === "local_only" || mode === "signed_out") return "";
     const isPersonal = mode === "personal_bypass";
     const isRestricted = mode === "restricted_family";
     const store = this.view.accountProfiles;
@@ -3349,6 +3429,7 @@ class FamilyControlUiController {
   }
 
   private renderModeBadge(): string {
+    if (this.view.snapshot.pendingSwitch) return `<span class="fc-badge fc-badge-info">${this.locale === "zh-CN" ? "身份待确认" : "Verifying account"}</span>`;
     const mode = this.view.snapshot.mode;
     if (mode === "personal_bypass") {
       return `<span class="fc-badge fc-badge-info"><span class="fc-dot"></span>${escapeHtml(t(this.locale, "mode_personal_bypass"))}</span>`;
@@ -4574,9 +4655,7 @@ class FamilyControlUiController {
     nowMs: number,
   ): string {
     const estimatedReset = slot.resetAtMs !== null && slot.resetAtMs <= nowMs;
-    const remPct = estimatedReset
-      ? 100
-      : Math.min(100, Math.max(0, slot.remainingPpm / 10_000));
+    const remPct = Math.min(100, Math.max(0, slot.remainingPpm / 10_000));
     const remStr = formatPctCompact(remPct);
     const tier = getAlertTierMeta(remPct, this.locale);
     const label = formatBucketLabel(slot.bucketId, this.locale, true);
@@ -4643,7 +4722,7 @@ class FamilyControlUiController {
         : profile.isFamilyAccount
           ? "fc-badge-success"
           : "fc-badge-info";
-    const modeBadgeText =
+    const modeBadgeText = profile.mode === "local_only" ? t(this.locale,"mode_local_only") :
       profile.mode === "restricted_family"
         ? t(this.locale, "accounts_badge_restricted")
         : profile.isFamilyAccount
@@ -4703,7 +4782,8 @@ class FamilyControlUiController {
               : ""
           }
         </div>
-        ${!profile.isFamilyAccount ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_personal_note"))}</span>` : ""}
+        ${allowEdit && !isActive ? `<button type="button" class="fc-btn fc-btn-sm" data-action="switch-target" data-profile-key="${escapeHtml(profile.profileKey)}">${this.locale === "zh-CN" ? "设为切换目标" : "Select target"}</button>` : ""}
+        ${profile.mode === "personal_bypass" ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_personal_note"))}</span>` : ""}
       </article>
     `;
   }
@@ -4714,7 +4794,6 @@ class FamilyControlUiController {
     const hasSaved = Boolean(store && store.profiles.length > 0);
     const activeProfile =
       store?.profiles.find((p) => p.profileKey === store.activeProfileKey) ??
-      store?.profiles[0] ??
       null;
 
     const activeName =
@@ -4732,7 +4811,8 @@ class FamilyControlUiController {
         : mode === "restricted_family"
           ? "fc-badge-danger"
           : "fc-badge-accent";
-    const modeText =
+    const modeText = this.view.snapshot.pendingSwitch ? (this.locale === "zh-CN" ? "身份待确认" : "Verifying") :
+      mode === "local_only" ? t(this.locale,"mode_local_only") : mode === "signed_out" ? t(this.locale,"mode_signed_out") :
       mode === "personal_bypass"
         ? t(this.locale, "acct_badge_personal")
         : mode === "restricted_family"
@@ -4749,10 +4829,10 @@ class FamilyControlUiController {
             email: "",
             planTier: "",
             alias: "",
-            isFamilyAccount: this.view.snapshot.mode !== "personal_bypass",
+            isFamilyAccount: mode === "authorized_family" || mode === "restricted_family",
             mode: this.view.snapshot.mode,
             needsRelogin: false,
-            syncedAtMs: this.view.snapshot.updatedAtMs,
+            syncedAtMs: this.view.snapshot.quotaUpdatedAtMs ?? 0,
             buckets: this.view.snapshot.buckets
               .filter((b) => !isFlowBucketId(b.bucketId))
               .map((b) => ({
@@ -4769,8 +4849,22 @@ class FamilyControlUiController {
           },
         ];
     const activeKey = hasSaved ? store!.activeProfileKey : "active-session";
+    const intent = this.view.switchIntent;
+    const target = store?.profiles.find(p=>p.profileKey===intent?.target);
+    const zh = this.locale === "zh-CN";
+    const snap = this.view.snapshot;
+    const safety = this.view.switchSafety;
+    const subStatus = !intent ? "" : snap.pendingSwitch ? (zh?"身份待确认":"Verifying") :
+      activeKey === intent.target ? [zh?"账号已确认":"Account confirmed",
+        snap.quotaError || (snap.quotaUpdatedAtMs ?? 0) < intent.startedAtMs ? (zh?"配额待刷新":"Quota pending") : (zh?"配额已更新":"Quota updated"),
+        !this.view.hub.airGapped ? (snap.syncHealth?.lastSuccessAtMs ?? 0) >= intent.startedAtMs ? (zh?"家庭已同步":"Synced") : (zh?"家庭同步待确认":"Sync pending") : ""].filter(Boolean).join(" · ") :
+      !activeKey || activeKey === intent.from ? t(this.locale,"toast_account_menu_guide") : (zh?"当前登录与目标不符":"Different account detected");
 
     return `
+      ${intent && target ? `<section class="fc-card"><strong>${zh?"切换目标":"Target"} · ${escapeHtml(target.alias || target.displayName || maskEmailAddress(target.email))}</strong>
+        <p>${escapeHtml(subStatus)}</p><p>${zh?"本机任务 / 家庭占用":"Local tasks / family leases"} · ${safety?.activeLocalConversations ?? "—"} / ${this.view.hub.airGapped ? "—" : safety?.peerActiveLeases ?? "—"}</p>
+        <button type="button" class="fc-btn fc-btn-sm" data-action="refresh">${zh?"重新检测":"Check again"}</button>
+        <button type="button" class="fc-btn fc-btn-sm" data-action="cancel-switch">${zh?"结束核对":"Dismiss"}</button></section>` : ""}
       <section class="fc-acct-live-bar">
         <div class="fc-acct-live-meta">
           <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(activeName))}</span>
@@ -5879,7 +5973,10 @@ class FamilyControlUiController {
 
     const drafts = preserveFormDrafts ? this.captureFormDrafts() : null;
     const savedFocusScroll = preserveFormDrafts ? this.captureFocusAndScroll() : null;
-    const updatedClock = formatClockHm(this.view.snapshot.updatedAtMs);
+    const sampleTime = this.view.snapshot.quotaUpdatedAtMs ?? this.view.snapshot.updatedAtMs;
+    const updatedClock = (sampleTime ? formatClockHm(sampleTime) : "—") +
+      (this.view.snapshot.quotaSource === "cli" ? " · CLI" : "") +
+      (this.view.snapshot.quotaError || (sampleTime && Date.now() - sampleTime > 900000) ? (this.locale === "zh-CN" ? " · 待刷新" : " · stale") : "");
     const pendingVoteCount = this.getVisibleGrants().filter(
       (g) => g.status === "pending",
     ).length;
@@ -6042,12 +6139,15 @@ class FamilyControlUiController {
       },
     ];
 
+    const cover = this.activeTab === "quota"
+      ? '<div class="fc-atlas"><div class="th-scene"><div class="th-surf"></div></div><div id="fc-astrolabe"></div></div>'
+      : `<div class="fc-gallery fc-gallery-${this.activeTab}">${escapeHtml(t(this.locale, tabs.find(tab => tab.id === this.activeTab)!.longKey))}</div>`;
     this.rootEl.innerHTML = `
       <div class="fc-viewport${isBlurOn ? " fc-privacy-blur" : ""}">
         <div class="fc-shell">
           <header class="fc-header">
             <div class="fc-brand">
-              ${EMBLEM_ADAPTIVE_SVG}
+              <svg class="fc-emblem" fill="none" aria-hidden="true"></svg>
               <div class="fc-brand-titles">
                 <div class="fc-title-row">
                   <h1 class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</h1>
@@ -6129,12 +6229,31 @@ class FamilyControlUiController {
             ${syncErrorHtml}
             ${toastHtml}
             ${copyFallbackHtml}
+            ${cover}
             ${bodyHtml}
           </main>
         </div>
       </div>
     `;
 
+    const emblem = this.rootEl.querySelector(".fc-emblem");
+    if (emblem) crest(emblem);
+    const gallery = this.rootEl.querySelector<HTMLElement>(".fc-gallery");
+    if (gallery) drawCover(gallery, this.activeTab, true);
+    const surf = this.rootEl.querySelector(".th-surf");
+    if (surf) drawSurf(surf, true);
+    const meter = this.rootEl.querySelector<HTMLElement>("#fc-astrolabe");
+    if (meter) {
+      mountTide(meter, {
+        locale: this.locale,
+        selected: this.tideSelected,
+        onPick: (index) => { this.tideSelected = index; },
+        samples: windows.map(id => {
+          const bucket = this.findBucket(id);
+          return { ppm: bucket?.remainingPpm, reset: bucket?.resetAtMs };
+        }),
+      });
+    }
     if (drafts) {
       this.restoreFormDrafts(drafts);
     }

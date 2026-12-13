@@ -14,6 +14,7 @@ export interface Env {
   WEBHOOK_ENCRYPTION_KEY?: string;
   ALLOW_INSECURE_HTTP_FOR_TESTS?: string;
   SINGLE_ORIGIN_MODE?: string;
+  REALTIME_DISABLED?: string;
   AGENT_RATE_LIMITER?: RateLimit;
   ENROLL_RATE_LIMITER?: RateLimit;
   RL_DASHBOARD?: RateLimit;
@@ -856,7 +857,8 @@ export const DashboardOwnerTransferSchema = z
 export const DashboardDeviceActionSchema = z
   .object({
     deviceId: UuidLikeSchema,
-    action: z.enum(["revoke", "update_label", "bind_account", "unbind_account"]),
+    action: z.enum(["revoke", "update_label", "bind_account", "unbind_account", "request_refresh", "refresh_status"]),
+    requestId: UuidLikeSchema.optional(),
     e2eeDeviceLabel: E2eeCiphertextSchema.nullable().optional(),
     accountBlindId: Hex64Schema.optional(),
   })

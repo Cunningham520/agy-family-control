@@ -21,41 +21,24 @@ import { fileURLToPath } from "node:url";
 
 import { suppressSqliteExperimentalWarning } from "@agy-family-control/core/quiet-sqlite-warning";
 import {
-  ACTIVE_IDENTITY_FILENAME,
   canRecordQuota,
   checkWindowsAccountSwitchSafety,
   collectLocalSessionTelemetry,
-  computeStateSealMac,
-  deriveLocalSealKey,
-  deriveSubkeysFromMasterKey,
   discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
-  extractActiveIdentitySecurityFields,
-  extractConfigSecurityFields,
-  extractQuotaStateSecurityFields,
   FamilyControlRuntime,
-  getDefaultVaultProvider,
   getUserStatusAndBlindIdentity,
-  importEd25519PrivateKeyFromPkcs8,
-  LocalConfigSchema,
-  LocalStateDatabase,
   readAppStorageAccountInfoSync,
   removeLocalAccountProfile,
-  resolveDefaultOutboundAuditLogPath,
   retrieveUserQuotaSummary,
   runDetachedSync,
   sanitizeViolationDetailCode,
   saveLocalSessionTelemetry,
-  sealUnsignedLegacyStateFilesSync,
-  sendAgentIdentityProbe,
   setLocalAccountAlias,
   upsertLocalAccountProfile,
   verifyPluginIntegrity,
-  writeLocalSealKeySync,
   type LsClientOptions,
-  type LocalConfig,
   type PolicyViolationKind,
   type RuntimeLeaseActionInput,
-  type SyncTransportContext,
   type VaultProvider,
   type WorkloadKind,
 } from "@agy-family-control/core";
@@ -67,7 +50,6 @@ import {
 } from "@agy-family-control/core/src/quota-engine.ts";
 import type {
   AccountRuntimeMode,
-  ActiveIdentitySnapshot,
   QuotaStateSnapshot,
 } from "@agy-family-control/core/src/schemas.ts";
 import { atomicWriteFileSync } from "@agy-family-control/core/src/win32-fs-safe.ts";
@@ -82,7 +64,7 @@ import {
 } from "./hook-runner.ts";
 
 const WORKER_MAX_LIFETIME_MS = 25_000;
-const LS_RPC_TIMEOUT_MS = 350;
+const LS_RPC_TIMEOUT_MS = 2000;
 export const SYNC_DETACHED_LOCK_STALE_MS = 60_000;
 
 const UUID_RE =
@@ -461,377 +443,24 @@ export async function identityProbeOnly(
   options: IdentityProbeOnlyOptions = {},
 ): Promise<IdentityProbeOnlyResult> {
   const env = options.env ?? process.env;
-  const nowMs = options.nowMs ?? Date.now();
   const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
-  const configPath = path.join(pluginDataDir, "config.json");
-  const statePath = path.join(pluginDataDir, "quota-state.json");
-  const existing = readExistingSnapshotFast(pluginDataDir);
-
-  if (!fs.existsSync(configPath)) {
-    return {
-      ok: true,
-      mode: existing?.mode ?? "local_only",
-      recovered: false,
-      networkProbed: false,
-      status: "not_enrolled",
-    };
-  }
-
-  let config: LocalConfig;
+  const runtime = new FamilyControlRuntime({...options, pluginDataDir, env});
   try {
-    config = LocalConfigSchema.parse(JSON.parse(fs.readFileSync(configPath, "utf8")));
-  } catch {
-    return {
-      ok: false,
-      mode: existing?.mode ?? "local_only",
-      recovered: false,
-      networkProbed: false,
-      status: "config_invalid",
-    };
-  }
-
-  if (!config.familyId || !config.hubApiBaseUrl) {
-    return {
-      ok: true,
-      mode: "local_only",
-      recovered: false,
-      networkProbed: false,
-      status: "not_enrolled",
-    };
-  }
-
-  const lsOpts = buildWorkerLsOptions(env, {
-    userHomeDir: options.userHomeDir,
-    appDataDir: options.appDataDir,
-    localAppDataDir: options.localAppDataDir,
-    fetchImpl: options.fetchImpl,
-  });
-  const conn = await discoverCoreLocalLanguageServer(lsOpts);
-  if (!conn) {
-    return {
-      ok: false,
-      mode: existing?.mode ?? "local_only",
-      recovered: false,
-      networkProbed: false,
-      status: "ls_offline",
-    };
-  }
-
-  const vault = options.vaultProvider ?? getDefaultVaultProvider();
-  const secrets = vault.loadFamilyVault(config.familyId);
-  if (!secrets) {
-    return {
-      ok: false,
-      mode: existing?.mode ?? "local_only",
-      recovered: false,
-      networkProbed: false,
-      status: "vault_missing",
-    };
-  }
-
-  const derived = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, config.familyId);
-  const edPriv = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
-  const kSeal = deriveLocalSealKey(secrets.kMasterRaw, config.deviceId);
-  try {
-    sealUnsignedLegacyStateFilesSync(pluginDataDir, kSeal);
-    writeLocalSealKeySync(pluginDataDir, kSeal);
-  } catch {
-    // Non-fatal
-  }
-  derived.zeroizeMasterKey();
-  secrets.kMasterRaw.fill(0);
-  secrets.ed25519PrivateKeyPkcs8.fill(0);
-
-  const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
-  const boundaryMs = Math.min(
-    appStorageInfo.mtimeMs && appStorageInfo.mtimeMs > 0
-      ? appStorageInfo.mtimeMs
-      : nowMs,
-    nowMs,
-  );
-
-  const userStatus = await getUserStatusAndBlindIdentity(conn, {
-    kBlind: derived.kBlind,
-    personalAccountBlindIds: config.personalAccountBlindIds,
-    knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
-    lsOptions: lsOpts,
-  });
-
-  const persistConfigSigned = (nextCfg: LocalConfig): void => {
-    const knownSet = new Set(
-      nextCfg.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
-    );
-    const cleaned = LocalConfigSchema.parse({
-      ...nextCfg,
-      personalAccountBlindIds: nextCfg.personalAccountBlindIds.filter(
-        (id) => !knownSet.has(id.toLowerCase()),
-      ),
-      reportingPaused: false,
-    });
-    const signed: LocalConfig = {
-      ...cleaned,
-      sealMac: computeStateSealMac(
-        kSeal,
-        "config",
-        extractConfigSecurityFields(cleaned),
-      ),
-    };
-    atomicWriteFileSync(configPath, JSON.stringify(signed, null, 2));
-  };
-
-  const persistActiveIdentity = (
-    nextMode: AccountRuntimeMode,
-    activeBlindId: string | null,
-  ): void => {
-    try {
-      const base: Omit<ActiveIdentitySnapshot, "sealMac"> = {
-        localFingerprint:
-          userStatus.localIdentityFingerprint ??
-          appStorageInfo.localIdentityFingerprint,
-        accountBlindId: nextMode === "personal_bypass" ? null : activeBlindId,
-        mode: nextMode,
-        detectedAtMs: nowMs,
-        appStorageMtimeMs: appStorageInfo.mtimeMs,
-      };
-      const signed: ActiveIdentitySnapshot = {
-        ...base,
-        sealMac: computeStateSealMac(
-          kSeal,
-          "active-identity",
-          extractActiveIdentitySecurityFields(base),
-        ),
-      };
-      atomicWriteFileSync(
-        path.join(pluginDataDir, ACTIVE_IDENTITY_FILENAME),
-        JSON.stringify(signed, null, 2),
-      );
-    } catch {
-      // Non-fatal
+    const before = await runtime.getSnapshot();
+    let networkProbed = false;
+    const next = await runtime.refreshNow({identityOnly:true, onIdentityProbe:()=>{networkProbed=true;}});
+    const accountMatched = !next.pendingSwitch && (next.mode === "authorized_family" || next.mode === "restricted_family");
+    const recovered = accountMatched && (before.pendingSwitch || before.mode !== next.mode ||
+      before.activeAccountBlindId !== next.activeAccountBlindId);
+    const switched = before.identityGeneration !== next.identityGeneration || before.pendingSwitch ||
+      (!next.quotaUpdatedAtMs && Boolean(next.confirmedAccountFingerprint));
+    if ((recovered || switched) && !next.pendingSwitch && next.mode !== "signed_out" && options.triggerSyncOnRecover !== false) {
+      await runtime.refreshNow({leaseAction:{op:"none"}}).catch(()=>{});
     }
-  };
-
-  const recordTimelineBoundary = (
-    accountOrBypass: string,
-    tsMs: number,
-  ): void => {
-    let db: LocalStateDatabase | null = null;
-    try {
-      db = new LocalStateDatabase(pluginDataDir);
-      db.recordAccountTimelineTransition(accountOrBypass, tsMs);
-    } catch {
-      // Non-fatal
-    } finally {
-      db?.close();
-    }
-  };
-
-  const persistSnapshotMode = (
-    nextMode: AccountRuntimeMode,
-    activeBlindId: string | null,
-  ): void => {
-    persistActiveIdentity(nextMode, activeBlindId);
-    if (!existing) return;
-    const unsignedSnap: QuotaStateSnapshot = {
-      ...existing,
-      updatedAtMs: nowMs,
-      lsVersion: conn.lsVersion ?? existing.lsVersion,
-      mode: nextMode,
-      activeAccountBlindId: nextMode === "personal_bypass" ? null : activeBlindId,
-      confirmedAccountFingerprint: userStatus.storageConfirmedFingerprint,
-      storageUnverified: userStatus.storageUnverified,
-      reportingPaused: false,
-    };
-    const nextSnap: QuotaStateSnapshot = {
-      ...unsignedSnap,
-      sealMac: computeStateSealMac(
-        kSeal,
-        "quota-state",
-        extractQuotaStateSecurityFields(unsignedSnap),
-      ),
-    };
-    atomicWriteFileSync(statePath, JSON.stringify(nextSnap, null, 2));
-  };
-
-  if (!userStatus.signedIn || !userStatus.accountBlindId) {
-    recordTimelineBoundary("local_bypass", boundaryMs);
-    if (existing && existing.mode !== "signed_out") {
-      persistSnapshotMode("signed_out", null);
-    } else {
-      persistActiveIdentity("signed_out", null);
-    }
-    return {
-      ok: true,
-      mode: "signed_out",
-      recovered: false,
-      networkProbed: false,
-      status: "signed_out",
-    };
-  }
-
-  const normalizedBlind = userStatus.accountBlindId.toLowerCase();
-  const knownFamilySet = new Set(config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()));
-  const wasBypassOrOffline =
-    !existing ||
-    existing.mode === "personal_bypass" ||
-    existing.mode === "signed_out" ||
-    existing.mode === "local_only";
-
-  // v0.5.0 L3: `knownFamilyAccountBlindIds` STRICTLY takes precedence over `personalAccountBlindIds`!
-  if (knownFamilySet.has(normalizedBlind)) {
-    const nextMode: AccountRuntimeMode =
-      existing?.mode === "restricted_family" ? "restricted_family" : "authorized_family";
-    recordTimelineBoundary(normalizedBlind, nowMs);
-    persistSnapshotMode(nextMode, normalizedBlind);
-    if (wasBypassOrOffline && options.triggerSyncOnRecover !== false) {
-      await runDetachedSync({
-        pluginDataDir,
-        localAppDataDir: options.localAppDataDir,
-        userHomeDir: options.userHomeDir,
-        appDataDir: options.appDataDir,
-        vaultProvider: options.vaultProvider,
-        fetchImpl: options.fetchImpl,
-        allowLocalhostHttp: options.allowLocalhostHttp,
-        leaseAction: { op: "none" },
-      }).catch(() => {});
-    }
-    return {
-      ok: true,
-      mode: nextMode,
-      recovered: wasBypassOrOffline,
-      networkProbed: false,
-      accountMatched: true,
-      status: wasBypassOrOffline ? "recovered_known_family" : "already_family",
-    };
-  }
-
-  if (userStatus.isPreRegisteredPersonalBypass) {
-    recordTimelineBoundary("local_bypass", boundaryMs);
-    if (existing && existing.mode !== "personal_bypass") {
-      persistSnapshotMode("personal_bypass", null);
-    } else {
-      persistActiveIdentity("personal_bypass", null);
-    }
-    return {
-      ok: true,
-      mode: "personal_bypass",
-      recovered: false,
-      networkProbed: false,
-      accountMatched: false,
-      status: "still_personal_bypass",
-    };
-  }
-
-  // Pessimistic boundary BEFORE probing an unconfirmed account so zero non-family tokens spill
-  recordTimelineBoundary("local_bypass", boundaryMs);
-
-  // Unknown account: send strictly zero-telemetry `POST /api/v1/agent/identity-probe` (`B-18`)
-  const effectiveEnv = options.localAppDataDir
-    ? { ...env, LOCALAPPDATA: options.localAppDataDir }
-    : env;
-  const syncCtx: SyncTransportContext = {
-    hubApiBaseUrl: config.hubApiBaseUrl,
-    familyId: config.familyId,
-    deviceId: config.deviceId,
-    ed25519PrivateKey: edPriv,
-    kE2ee: derived.kE2ee,
-    auditFilePath: resolveDefaultOutboundAuditLogPath(effectiveEnv),
-    allowLocalhostHttp: options.allowLocalhostHttp,
-    fetchImpl: options.fetchImpl,
-    clockOffsetMs: config.clockOffsetMs,
-    proxyUrl: config.proxyUrl,
-    onClockOffsetUpdated: (nextOffsetMs) => {
-      if (config.clockOffsetMs !== nextOffsetMs) {
-        config = LocalConfigSchema.parse({ ...config, clockOffsetMs: nextOffsetMs });
-        persistConfigSigned(config);
-      }
-    },
-  };
-
-  try {
-    const probeRes = await sendAgentIdentityProbe({
-      ctx: syncCtx,
-      accountBlindId: normalizedBlind,
-      nowMs,
-    });
-    if (probeRes.response) {
-      if (!probeRes.response.accountMatched) {
-        const nextPersonal = Array.from(
-          new Set([...config.personalAccountBlindIds, normalizedBlind]),
-        ).slice(0, 32);
-        config = LocalConfigSchema.parse({
-          ...config,
-          personalAccountBlindIds: nextPersonal,
-        });
-        persistConfigSigned(config);
-        persistSnapshotMode("personal_bypass", null);
-        return {
-          ok: true,
-          mode: "personal_bypass",
-          recovered: false,
-          networkProbed: true,
-          accountMatched: false,
-          status: "classified_personal_bypass",
-        };
-      }
-
-      const nextKnown = Array.from(
-        new Set([...config.knownFamilyAccountBlindIds, normalizedBlind]),
-      ).slice(0, 16);
-      config = LocalConfigSchema.parse({
-        ...config,
-        knownFamilyAccountBlindIds: nextKnown,
-      });
-      persistConfigSigned(config);
-
-      const nextMode: AccountRuntimeMode =
-        probeRes.response.accessPolicy === "restricted"
-          ? "restricted_family"
-          : "authorized_family";
-      recordTimelineBoundary(normalizedBlind, nowMs);
-      persistSnapshotMode(nextMode, normalizedBlind);
-
-      if (
-        wasBypassOrOffline &&
-        nextMode === "authorized_family" &&
-        options.triggerSyncOnRecover !== false
-      ) {
-        await runDetachedSync({
-          pluginDataDir,
-          localAppDataDir: options.localAppDataDir,
-          userHomeDir: options.userHomeDir,
-          appDataDir: options.appDataDir,
-          vaultProvider: options.vaultProvider,
-          fetchImpl: options.fetchImpl,
-          allowLocalhostHttp: options.allowLocalhostHttp,
-          leaseAction: { op: "none" },
-        }).catch(() => {});
-      }
-
-      return {
-        ok: true,
-        mode: nextMode,
-        recovered: wasBypassOrOffline,
-        networkProbed: true,
-        accountMatched: true,
-        status: wasBypassOrOffline ? "recovered_via_probe" : "confirmed_family",
-      };
-    }
-
-    return {
-      ok: false,
-      mode: existing?.mode ?? "local_only",
-      recovered: false,
-      networkProbed: true,
-      status: probeRes.notSupported404 ? "probe_not_supported" : "probe_empty",
-    };
-  } catch {
-    return {
-      ok: false,
-      mode: existing?.mode ?? "local_only",
-      recovered: false,
-      networkProbed: true,
-      status: "probe_network_error",
-    };
+    return {ok:!next.pendingSwitch, mode:next.mode, recovered, networkProbed, accountMatched,
+      status:next.identityError ?? (recovered ? "recovered_family" : next.mode)};
+  } finally {
+    runtime.close();
   }
 }
 
@@ -867,8 +496,10 @@ async function refreshLocalAccountProfileFromLs(
       return false;
     }
     const existing = readExistingSnapshotFast(pluginDataDir);
+    if (existing?.pendingSwitch || (existing?.confirmedAccountFingerprint && existing.confirmedAccountFingerprint !== status.localIdentityFingerprint)) return false;
     const mode = existing?.mode ?? "local_only";
     const buckets = await retrieveUserQuotaSummary(conn, { ...lsOpts, nowMs });
+    if (!buckets.length || readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== status.localIdentityFingerprint) return false;
     upsertLocalAccountProfile(
       path.join(pluginDataDir, "account-profiles.json"),
       {
@@ -1078,6 +709,7 @@ async function runFallbackLocalQuotaRefresh(
 
   const nowMs = Date.now();
   const buckets = normalizeOfficialQuotaBuckets(rawJson, nowMs);
+  if (!buckets.length || existing?.pendingSwitch || (existing && existing.mode !== "local_only")) return {mode:"fallback_noop"};
 
   const nextSnapshot: QuotaStateSnapshot = existing
     ? {

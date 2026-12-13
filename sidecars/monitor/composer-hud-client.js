@@ -2,8 +2,8 @@
  * Antigravity Optional Passive-CDP Composer Inline HUD + Floating Sidebar Account Switcher +
  * Local-Only Context/Speed Popovers + Direct Account Actions & Vote Modals (`v0.7.0`).
  *
- * Design language: "Slate Instrument" — machined slate surfaces, crisp 1px borders,
- * cool brushed teal accent (#2DD4BF), tabular numerals, unified 6-tier Antigravity
+ * Cloud & Tide companion surfaces. Host-aware ink, brass, quiet teal highlights,
+ * tabular numerals and a unified 6-tier Antigravity
  * quota alert scale (`50/70/85/95/100%`: 充裕/正常/注意/预警/危急/已锁定) with WCAG AA
  * theme-aware ink tokens, dynamic host background luminance theme detection,
  * `prefers-reduced-motion` support, and zero raw emoji chrome in toolbar buttons.
@@ -1308,6 +1308,16 @@
       '.agyfc-steps{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--agyfc-ink-2);line-height:1.5;}',
       '.agyfc-reason-card{padding:10px 11px;border-radius:7px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);color:var(--agyfc-ink);font-size:12.5px;line-height:1.5;word-break:break-word;}',
       '.agyfc-saved-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:6px;background:var(--agyfc-well);border:1px solid var(--agyfc-border);}',
+      /* Cloud & Tide. Scope all surface overrides to our own UI, never the composer. */
+      '[data-agyfc-root][data-agyfc-theme="dark"]{--agyfc-surface:#112531;--agyfc-elevated:#1e3945;--agyfc-well:#0e202c;--agyfc-accent:#8acdc6;--agyfc-accent-border:#80b8ac69;--agyfc-ink-meta:#adbec3;--agyfc-metal:#e1bc81}',
+      '[data-agyfc-root][data-agyfc-theme="light"]{--agyfc-surface:#fff9ed;--agyfc-elevated:#efe6d6;--agyfc-well:#f6efe1;--agyfc-accent:#165569;--agyfc-accent-border:#20566a59;--agyfc-ink-meta:#62584c;--agyfc-metal:#956234}',
+      '.agyfc-popover{background-image:repeating-radial-gradient(circle at 97% 2%,transparent 0 8px,#bc955911 8.5px 9px);border-radius:9px}',
+      '.agyfc-acct-pop-head,.agyfc-pop-head{background:linear-gradient(95deg,#0c2536fa,#0b23349c 74%,#10152155),repeating-radial-gradient(ellipse at 88% 140%,#c99361 0 1px,transparent 1px 6px),linear-gradient(110deg,#173653,#993724 72%,#147987),#102837;border-bottom:1px solid #c59d67;color:#fae2b6;--agyfc-ink:#fff0ce;--agyfc-ink-2:#d4e1e2;--agyfc-ink-meta:#d0dbdb;--agyfc-well:#112432;--agyfc-elevated:#254554;--agyfc-accent:#efc580;--agyfc-border:#d2b78066}',
+      '.agyfc-acct-pop-head{flex-wrap:wrap}.agyfc-acct-pop-head:before{content:"AGY Family";flex-basis:100%;font:600 16px/24px Georgia,serif;letter-spacing:.015em;padding-left:31px;background:repeating-radial-gradient(circle at 50% 100%,#efca88 0 1px,transparent 1px 3px) left center/22px 16px no-repeat}',
+      '.agyfc-pop-title{font-family:Georgia,"Songti SC",serif;font-size:15px;letter-spacing:.025em}.agyfc-acct-card{border-radius:5px}.agyfc-acct-card.is-active{background-image:linear-gradient(108deg,#609d9c1c,#daa34e18);border-color:var(--agyfc-metal)}',
+      '.agyfc-inline-btn[aria-expanded="true"],.agyfc-acct-trigger[aria-expanded="true"]{box-shadow:inset 0 -1px var(--agyfc-metal)}',
+      '@media(prefers-reduced-motion:no-preference){.agyfc-acct-card:hover{transform:translateY(-1px)}.agyfc-acct-card{transition:transform .18s,background .18s}.agyfc-popover{animation:agyfc-ink-in .15s ease-out}}',
+      '@keyframes agyfc-ink-in{from{opacity:.3;translate:0 3px}}',
       '@media (prefers-reduced-motion: reduce){',
       '  .agyfc-is-spinning .agyfc-ico{animation:none !important;}',
       '  .agyfc-inline-btn,.agyfc-tick-seg,.agyfc-switch,.agyfc-switch::after,.agyfc-btn,.agyfc-icon-btn,.agyfc-acct-trigger,.agyfc-acct-card,.agyfc-mini-fill,.agyfc-acct-foot-btn{transition:none !important;}',

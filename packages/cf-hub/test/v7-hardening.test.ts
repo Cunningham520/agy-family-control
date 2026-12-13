@@ -683,6 +683,29 @@ describe("packages/cf-hub v0.7.0 Hardening, Forensics, Pricing & Portability Sui
     };
     assert.equal(summaryJson.wrappedDataKeyBlob, wrappedBlob);
     assert.equal(summaryJson.keyEpochs.length, 1);
+    const access = (action:string) => h.dashFetch("POST", "/api/v1/dashboard/view-access", {
+      headers:{"X-Agy-Owner-Proof":ownKeys.ownerAuthProofHex},body:{action},
+    });
+    const issue = await access("issue");
+    assert.equal(issue.status,200);
+    const {code} = await issue.json() as {code:string};
+    const preview = (id:string) => h.dashFetch("GET", "/api/v1/dashboard/usage-preview", {
+      headers: {"X-Agy-View-Code":code,"X-Agy-View-Family":id},
+    });
+    assert.equal((await preview("99999999-9999-4999-8999-999999999999")).status,403);
+    const view = await preview(familyId);
+    assert.equal(view.status,200);
+    const previewBody = await view.json() as Record<string,unknown>;
+    assert.equal(previewBody.familyId,familyId);
+    assert.deepEqual(Object.keys(previewBody).sort(),["buckets","familyId","online","serverTimeMs","steps","todayKey","tokens"]);
+    assert.equal((await access("revoke")).status,200);
+    assert.equal((await preview(familyId)).status,403);
+    const wrongDevice = await h.dashFetch("POST", "/api/v1/dashboard/devices", {
+      headers:{"X-Agy-Owner-Proof":ownKeys.ownerAuthProofHex},
+      body:{action:"request_refresh",deviceId:"00000000-1111-4111-8111-000000000000"},
+    });
+    assert.equal(wrongDevice.status,404);
+
 
     const famKeysResp = await h.dashFetch("GET", "/api/v1/dashboard/family-keys", {
       headers: { "X-Agy-Family-Proof": famKeys.memberAuthProofHex },
@@ -1402,6 +1425,55 @@ describe("packages/cf-hub v0.7.0 Hardening, Forensics, Pricing & Portability Sui
       boundAccountBlindId: bob,
     });
     const doEntry = h.doNs.getEntry(familyId);
+    const requestRefresh=async()=>{
+      const res=await h.dashFetch("POST","/api/v1/dashboard/devices",{
+        headers:h.adminHdr,body:{deviceId:devA.deviceId,action:"request_refresh"},
+      });
+      assert.equal(res.status,200);
+      return await res.json() as {delivered:boolean; reason?:string; requestId:string};
+    };
+    assert.equal((await requestRefresh()).reason,"offline");
+    const sender = new MockWsEndpoint();
+    sender.peer = new MockWsEndpoint();
+    const socketTags=[`agent:${devA.deviceId}`,`family:${familyId}`,`device:${devA.deviceId}`,`acct:${alice}`];
+    doEntry.sockets.set(sender,[...socketTags,"policy:restricted"]);
+    assert.equal((await requestRefresh()).delivered,false);
+    doEntry.sockets.set(sender,[...socketTags,"policy:authorized"]);
+    const request = await requestRefresh();
+    assert.equal(request.delivered, true);
+    assert.equal((await requestRefresh()).reason, "cooldown");
+    assert.equal(sender.peer.receivedFrames.length, 1);
+    const frame = JSON.parse(sender.peer.receivedFrames[0]);
+    assert.equal(frame.type, "REFRESH_REQUESTED");
+    assert.equal(frame.requestId, request.requestId);
+    const status = async (requestId: string) => {
+      const res = await h.dashFetch("POST", "/api/v1/dashboard/devices", {
+        headers: h.adminHdr, body: { deviceId: devA.deviceId, action: "refresh_status", requestId },
+      });
+      assert.equal(res.status, 200);
+      return (await res.json() as {status: string}).status;
+    };
+    const ack = (requestId: string, result: string) => doEntry.instance.webSocketMessage(
+      sender as unknown as WebSocket, JSON.stringify({ type: "REFRESH_RESULT", requestId, status: result }),
+    );
+    await ack(crypto.randomUUID(), "completed");
+    doEntry.sockets.set(sender, [...socketTags, "policy:restricted"]);
+    await ack(request.requestId, "completed");
+    assert.equal(await status(request.requestId), "pending");
+    doEntry.sockets.set(sender, [...socketTags, "policy:authorized"]);
+    await ack(request.requestId, "completed");
+    await ack(request.requestId, "failed");
+    assert.equal(await status(request.requestId), "completed");
+    h.advanceMs(61_000);
+    const missed = await requestRefresh();
+    h.advanceMs(61_000);
+    await ack(missed.requestId, "completed");
+    assert.equal(await status(missed.requestId), "expired");
+    const failed = await requestRefresh();
+    await ack(failed.requestId, "failed");
+    assert.equal(await status(failed.requestId), "failed");
+    doEntry.sockets.delete(sender);
+
     const resetMs = h.getNowMs() + 5 * 3_600_000;
     const evId = "9".repeat(64);
     const sharedLeaseId = "88888888-6666-4666-8666-666666666666";

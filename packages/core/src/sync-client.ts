@@ -76,6 +76,8 @@ const MAX_CLOCK_OFFSET_MS = 86_400_000; // ±24h bounded clock offset clamp (`B-
 const MAX_PULSE_DRAIN_CHUNKS = 10;
 
 export interface SyncTransportContext {
+  /** Rechecked for every signed request, chunk, retry and socket connection. */
+  readonly isCurrent?: () => boolean;
   readonly hubApiBaseUrl: string;
   readonly familyId: string;
   readonly deviceId: string;
@@ -205,6 +207,7 @@ async function signedAuditedFetch<TPayload = undefined>(params: {
     });
 
     try {
+      if (params.ctx.isCurrent && !params.ctx.isCurrent()) throw new Error("identity_changed");
       const fetchRes = await auditedFetch({
         url: fullUrl,
         method: params.method,
@@ -220,6 +223,7 @@ async function signedAuditedFetch<TPayload = undefined>(params: {
         detectSystemProxy: params.ctx.detectSystemProxy,
       });
 
+      if (params.ctx.isCurrent && !params.ctx.isCurrent()) throw new Error("identity_changed");
       if (params.dryRun || !fetchRes.response) {
         return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
       }
@@ -619,6 +623,7 @@ export async function sendStatelessSyncPulse(params: {
       });
       if (fetchRes.proxyUsed) proxyUsed = true;
 
+      if (params.ctx.isCurrent && !params.ctx.isCurrent()) throw new Error("identity_changed");
       if (params.dryRun || !fetchRes.response) {
         return {
           skippedPhysicalSilent: false,
@@ -825,12 +830,15 @@ export async function sendAgentGrantWithdraw(params: {
  */
 export async function fetchAgentSlotQueue(params: {
   ctx: SyncTransportContext;
+  accountBlindId?: string;
   nowMs?: number;
 }): Promise<{ slotQueue: SlotQueueItem[]; serverTimeMs: number }> {
   const res = await signedAuditedFetch({
     ctx: params.ctx,
     method: "GET",
-    apiPath: "/api/v1/agent/slot-queue",
+    apiPath: params.accountBlindId
+      ? `/api/v1/agent/slot-queue?accountBlindId=${encodeURIComponent(params.accountBlindId)}`
+      : "/api/v1/agent/slot-queue",
     nowMs: params.nowMs,
   });
   if (!res.response || !res.response.ok) {
@@ -860,6 +868,7 @@ export async function fetchAgentSlotQueue(params: {
  */
 export async function sendAgentSlotQueueAction(params: {
   ctx: SyncTransportContext;
+  accountBlindId?: string;
   op: "reserve" | "release" | "request_grace";
   bucketId: string;
   workloadKind: WorkloadKind;
@@ -875,6 +884,7 @@ export async function sendAgentSlotQueueAction(params: {
 }> {
   const payload: AgentSlotQueueActionRequest =
     AgentSlotQueueActionRequestSchema.parse({
+      ...(params.accountBlindId ? { accountBlindId: params.accountBlindId } : {}),
       op: params.op,
       bucketId: params.bucketId,
       workloadKind: params.workloadKind,
@@ -1296,12 +1306,15 @@ export async function issueAgentWebHandoff(params: {
  */
 export async function fetchAgentRoster(params: {
   ctx: SyncTransportContext;
+  accountBlindId?: string;
   nowMs?: number;
 }): Promise<AgentRosterResponse> {
   const res = await signedAuditedFetch({
     ctx: params.ctx,
     method: "GET",
-    apiPath: "/api/v1/agent/roster",
+    apiPath: params.accountBlindId
+      ? `/api/v1/agent/roster?accountBlindId=${encodeURIComponent(params.accountBlindId)}`
+      : "/api/v1/agent/roster",
     nowMs: params.nowMs,
     timeoutMs: params.ctx.timeoutMs ?? 6_000,
   });
@@ -1366,6 +1379,7 @@ export async function sendAgentViolationReport(params: {
 // ============================================================================
 
 export interface HibernatingWsPushCallbacks {
+  onRefreshRequested?: () => Promise<boolean | null> | void;
   onLeaseUpdated?: (leases: ActiveLease[]) => void;
   onPolicyUpdated?: (data: {
     policyRevision: number;
@@ -1510,6 +1524,8 @@ export class FamilyHibernatingWsClient {
       timestampMs: nowMs,
     });
 
+    if (this.closedExplicitly || this.lastConnectArgs?.callbacks !== callbacks ||
+        (ctx.isCurrent && !ctx.isCurrent())) return false;
     const targetUrl = `${wsBase}${pathOnly}`;
     const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(
       targetUrl,
@@ -1575,6 +1591,10 @@ export class FamilyHibernatingWsClient {
         };
 
         socket.addEventListener("open", () => {
+          if (this.ws !== socket || (ctx.isCurrent && !ctx.isCurrent())) {
+            socket.close(1000, "identity_changed");
+            return;
+          }
           everOpened = true;
           this.reconnectAttempt = 0;
           // `B-40`: Defer WS outbound audit logging until socket actually opens!
@@ -1582,6 +1602,7 @@ export class FamilyHibernatingWsClient {
 
           // Edge 0-cost auto-response keepalive (`WebSocketRequestResponsePair("ping", "pong")`) + pong watchdog!
           this.keepaliveTimer = setInterval(() => {
+            if (ctx.isCurrent && !ctx.isCurrent()) { this.disconnect(); return; }
             if (this.ws === socket && socket.readyState === WebSocket.OPEN) {
               clearPongWatchdog();
               this.pongWatchdogTimer = setTimeout(() => {
@@ -1611,6 +1632,10 @@ export class FamilyHibernatingWsClient {
         });
 
         socket.addEventListener("message", (ev) => {
+          if (this.ws !== socket || (ctx.isCurrent && !ctx.isCurrent())) {
+            socket.close(1000, "identity_changed");
+            return;
+          }
           // Any inbound frame (including `"pong"`) proves socket liveness -> reset pong watchdog!
           clearPongWatchdog();
           const text = typeof ev.data === "string" ? ev.data : "";
@@ -1634,7 +1659,16 @@ export class FamilyHibernatingWsClient {
               alert?: unknown;
               violation?: unknown;
             };
-            if (
+            if (msg.type === "REFRESH_REQUESTED") {
+              const requestId = (msg as {requestId?: string}).requestId;
+              if (!requestId || !/^[0-9a-f-]{36}$/.test(requestId)) return;
+              const result = callbacks.onRefreshRequested?.();
+              if (result) void result.then(ok => {
+                if (ok === null || this.ws !== socket || socket.readyState !== WebSocket.OPEN ||
+                    (ctx.isCurrent && !ctx.isCurrent())) return;
+                socket.send(JSON.stringify({ type: "REFRESH_RESULT", requestId, status: ok ? "completed" : "failed" }));
+              }).catch(() => {});
+            } else if (
               msg.type === "LEASE_UPDATED" &&
               Array.isArray(msg.peerActiveLeases)
             ) {
@@ -1726,6 +1760,12 @@ export class FamilyHibernatingWsClient {
         ) => {
           if (closedHandled) return;
           closedHandled = true;
+          // A close event from an old socket can arrive after its replacement opened.
+          // Do not clear the new connection's timers or revoke its authorization.
+          if (this.ws !== socket) {
+            if (!settled) resolve(false);
+            return;
+          }
           this.cleanupKeepalive();
           if (this.ws === socket) {
             this.ws = null;
@@ -1742,7 +1782,7 @@ export class FamilyHibernatingWsClient {
             settled = true;
             resolve(false);
           }
-          if (!this.closedExplicitly) {
+          if (!this.closedExplicitly && (!ctx.isCurrent || ctx.isCurrent())) {
             if (isWsAuthRevocationClose(closeCode, closeReason)) {
               this.authHalted = true;
               this.lastConnectArgs = null;

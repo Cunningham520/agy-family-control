@@ -1037,6 +1037,8 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     confirmedAccountFingerprint:
       typeof obj.confirmedAccountFingerprint === "string" ? obj.confirmedAccountFingerprint : null,
     pendingSwitch: Boolean(obj.pendingSwitch),
+    ...(typeof obj.identityGeneration === "number" && Number.isSafeInteger(obj.identityGeneration) && obj.identityGeneration > 0
+      ? { identityGeneration: obj.identityGeneration } : {}),
     ...(typeof obj.storageUnverified === "boolean" ? { storageUnverified: obj.storageUnverified } : {}),
     ...(typeof obj.reportingPaused === "boolean" ? { reportingPaused: obj.reportingPaused } : {}),
     ...(typeof obj.inFlightReservedPpm === "number" && Number.isFinite(obj.inFlightReservedPpm)

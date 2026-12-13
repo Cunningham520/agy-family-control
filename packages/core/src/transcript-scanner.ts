@@ -28,7 +28,7 @@ export const LOCAL_ROLLUP_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 90 days (`
 export const SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days for already-synced outbound queue rows
 export const FIVE_HOUR_WINDOW_MS = 5 * 3_600_000;
 export const WEEKLY_WINDOW_MS = 7 * 86_400_000;
-export const PRE_TIMELINE_GRACE_MS = 60_000;
+export const PRE_TIMELINE_GRACE_MS = 0;
 const HEAD_HASH_BYTES = 4096;
 
 /**
@@ -478,6 +478,9 @@ export class LocalStateDatabase {
       PRAGMA synchronous = NORMAL;
       PRAGMA busy_timeout = 2500;
 
+      CREATE TABLE IF NOT EXISTS identity_generation (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL, scope TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS scanner_checkpoints (
         path_hash                TEXT PRIMARY KEY,
         transcript_path          TEXT NOT NULL,
@@ -650,6 +653,38 @@ export class LocalStateDatabase {
     }
   }
 
+  /** A change of binding/login invalidates earlier work across processes. */
+  public claimIdentity(scope: string): number {
+    const row = this.db.prepare(`INSERT INTO identity_generation VALUES(1,1,?)
+      ON CONFLICT(singleton) DO UPDATE SET
+        generation = generation + (scope <> excluded.scope), scope = excluded.scope
+      RETURNING generation`).get(scope) as {generation: number};
+    return row.generation;
+  }
+
+  public invalidateIdentity(expected: number): number {
+    const row = this.db.prepare(`UPDATE identity_generation SET generation=generation+1
+      WHERE singleton=1 AND generation=? RETURNING generation`).get(expected) as {generation:number}|undefined;
+    return row?.generation ?? expected;
+  }
+
+  /** Serialize short, synchronous file commits with identity changes in other processes. */
+  public withCurrentIdentity<T>(generation: number, commit: () => T): T | undefined {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.identityIsCurrent(generation) ? commit() : undefined;
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  public identityIsCurrent(generation: number): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM identity_generation WHERE singleton=1 AND generation=?").get(generation));
+  }
+
   public close(): void {
     this.checkpointWal("TRUNCATE");
     this.db.close();
@@ -687,7 +722,7 @@ export class LocalStateDatabase {
   /**
    * Resolves 3-way attribution (`"personal_bypass"` | `"local_only"` | `<64-hex accountBlindId>`) for a timestamp:
    * - If a real timeline entry (`since_ms > 0`) covers `occurredAtMs`, returns it.
-   * - If `occurredAtMs` predates the earliest real timeline entry by `> 60_000 ms`, returns `"personal_bypass"`
+   * - If `occurredAtMs` predates the earliest real timeline entry by any duration, returns `"personal_bypass"`
    *   (NEVER falls back to `activeAccountBlindId`, blocking all pre-enrollment historical leaks!).
    * - If no real timeline entry exists yet, allows `"local_only"` when explicitly requested; otherwise returns `"personal_bypass"`.
    */
@@ -1139,7 +1174,7 @@ export class LocalStateDatabase {
         `SELECT bucket_id, sampled_at_ms, remaining_ppm, reset_at_ms
          FROM local_quota_samples
          WHERE bucket_id = ? AND sampled_at_ms >= ?
-         ORDER BY sampled_at_ms ASC
+         ORDER BY sampled_at_ms DESC, id DESC
          LIMIT ?`,
       )
       .all(bucketId, Math.trunc(sinceMs), Math.max(1, Math.min(500, limit))) as Array<{
@@ -1148,7 +1183,7 @@ export class LocalStateDatabase {
       remaining_ppm: number;
       reset_at_ms: number | null;
     }>;
-    return rows.map((r) => ({
+    return rows.reverse().map((r) => ({
       bucketId: r.bucket_id,
       sampledAtMs: Number(r.sampled_at_ms),
       remainingPpm: Number(r.remaining_ppm),

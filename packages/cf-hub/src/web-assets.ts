@@ -1,100 +1,59 @@
-// AUTO-GENERATED & 100% SYNCED WITH packages/cf-hub/web/index.html (v0.7.0)
-// Strict Same-Origin CSP · Direction 1: Slate Instrument · Zero external CDN / inline scripts / inline styles
+// DASHBOARD_HTML must stay byte-identical to web/index.html.
+import { dialStyle } from "./tide/dial-style.ts";
+import { comparisonStyle } from "./tide/comparison-style.ts";
+import { consoleStyle } from "./tide/console-style.ts";
+import { tideClient } from "./tide/tide.generated.ts";
 
 export const DASHBOARD_HTML = `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
   <title>家庭配额与护栏中心 · 零知识管理控制台</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%2313161C' stroke='%23525D70' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%232DD4BF' stroke-width='4.5' stroke-linecap='round' stroke-dasharray='76 37' transform='rotate(-120 32 32)'/%3E%3Ccircle cx='32' cy='32' r='11' fill='none' stroke='%23CBD5E1' stroke-width='3.5' stroke-linecap='round' stroke-dasharray='46 23' transform='rotate(45 32 32)'/%3E%3Ccircle cx='32' cy='32' r='3.5' fill='%232DD4BF'/%3E%3C/svg%3E" />
+  <link rel="icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/app.css" />
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <div class="app-shell">
-    <!-- Fixed 236px Instrument Navigation Rail -->
+    <!-- Cloud & Tide navigation -->
     <aside class="app-rail" aria-label="主导航" data-i18n-aria-label="navAria">
       <div class="rail-top">
         <div class="rail-brand">
-          <svg class="rail-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria">
-            <defs>
-              <linearGradient id="logo-rail-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-body-top" />
-                <stop offset="48%" class="logo-stop-body-mid" />
-                <stop offset="100%" class="logo-stop-body-bot" />
-              </linearGradient>
-              <linearGradient id="logo-rail-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-well-top" />
-                <stop offset="100%" class="logo-stop-well-bot" />
-              </linearGradient>
-              <linearGradient id="logo-rail-teal" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-arc-outer-a" />
-                <stop offset="100%" class="logo-stop-arc-outer-b" />
-              </linearGradient>
-              <linearGradient id="logo-rail-silver" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-arc-inner-a" />
-                <stop offset="100%" class="logo-stop-arc-inner-b" />
-              </linearGradient>
-              <linearGradient id="logo-rail-hub" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" class="logo-stop-hub-top" />
-                <stop offset="100%" class="logo-stop-hub-bot" />
-              </linearGradient>
-            </defs>
-            <rect class="logo-housing" fill="url(#logo-rail-body)" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
-            <rect class="logo-chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
-            <circle class="logo-screw" cx="27" cy="27" r="1.8" />
-            <circle class="logo-screw" cx="101" cy="27" r="1.8" />
-            <circle class="logo-screw" cx="27" cy="101" r="1.8" />
-            <circle class="logo-screw" cx="101" cy="101" r="1.8" />
-            <circle class="logo-well" fill="url(#logo-rail-well)" cx="64" cy="64" r="39" stroke-width="1.2" />
-            <line class="logo-tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
-            <line class="logo-tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-            <line class="logo-tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
-            <line class="logo-tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-            <circle class="logo-groove" cx="64" cy="64" r="30" stroke-width="6.5" />
-            <circle stroke="url(#logo-rail-teal)" cx="64" cy="64" r="30" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="98 18 46 27" transform="rotate(-128 64 64)" />
-            <circle class="logo-groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
-            <circle stroke="url(#logo-rail-silver)" cx="64" cy="64" r="19.5" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="58 14 28 23" transform="rotate(42 64 64)" />
-            <circle class="logo-hub" fill="url(#logo-rail-hub)" cx="64" cy="64" r="8.8" stroke-width="1.6" />
-            <circle class="logo-hub-core" cx="64" cy="64" r="3.4" />
-          </svg>
+          <svg class="rail-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria"></svg>
+          <span class="th-wordmark">AGY Family</span>
           <div class="rail-brand__text">
             <span id="rail-brand-title" class="rail-brand__title" data-i18n="brandTitle">家庭配额控制</span>
             <span id="rail-brand-sub" class="rail-brand__sub" data-i18n="brandSubtitle">精密配额仪表台</span>
           </div>
-        </div>
-        <div class="rail-view-switch" role="group" aria-label="视图模式" data-i18n-aria-label="viewModeAria">
-          <button id="btn-view-focused" type="button" class="rail-view-btn is-active" data-view-mode="focused" aria-pressed="true" data-i18n="viewModeFocused">聚焦视图</button>
-          <button id="btn-view-all" type="button" class="rail-view-btn" data-view-mode="all" aria-pressed="false" data-i18n="viewModeAll">全页视图</button>
         </div>
         <nav class="rail-nav" id="rail-nav" aria-label="控制台分区" data-i18n-aria-label="navSectionsAria">
           <div class="rail-group-label" data-i18n="navGroupDaily">日常监测与协同</div>
           <a class="rail-nav__link is-active" href="#sec-overview" data-nav="sec-overview">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="5" rx="1.5" /><rect x="13" y="10" width="8" height="11" rx="1.5" /><rect x="3" y="13" width="8" height="8" rx="1.5" /></svg>
-              <span data-i18n="navOverview">实时总览</span>
+              <span data-i18n="navOverview">总览</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-seats" data-nav="sec-seats">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-              <span data-i18n="navSeats">家庭席位</span>
+              <span data-i18n="navSeats">成员</span>
             </span>
             <span id="rail-seats-count" class="rail-count mono">0</span>
           </a>
           <a class="rail-nav__link" href="#sec-votes" data-nav="sec-votes">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
-              <span data-i18n="navVotes">民主投票</span>
+              <span data-i18n="navVotes">投票</span>
             </span>
             <span id="rail-vote-count" class="rail-count rail-count--alert mono is-hidden">0</span>
           </a>
           <a class="rail-nav__link" href="#sec-chat" data-nav="sec-chat">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
-              <span data-i18n="navChat">加密群聊</span>
+              <span data-i18n="navChat">群聊</span>
             </span>
             <span id="rail-chat-unread" class="rail-count rail-count--alert mono is-hidden">0</span>
           </a>
@@ -102,45 +61,38 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <a class="rail-nav__link" href="#sec-governance" data-nav="sec-governance">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
-              <span data-i18n="navGovernance">台账与公约</span>
+              <span data-i18n="navGovernance">公约</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-notify" data-nav="sec-notify">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.73 21a2 2 0 0 1-3.46 0" /></svg>
-              <span data-i18n="navNotify">推送与免打扰</span>
+              <span data-i18n="navNotify">通知</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-owner" data-nav="sec-owner">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18" /><path d="M7 15l4-4 4 2 5-6" /></svg>
-              <span data-i18n="navOwner">主号洞察</span>
+              <span data-i18n="navOwner">洞察</span>
             </span>
           </a>
           <a class="rail-nav__link" href="#sec-keyring" id="nav-link-keyring" data-nav="sec-keyring">
             <span class="rail-nav__left">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-              <span data-i18n="navKeyring">密钥箱设置</span>
+              <span data-i18n="navKeyring">密钥箱</span>
             </span>
           </a>
         </nav>
       </div>
 
-      <div class="rail-bottom">
-        <div class="rail-policy">
-          <span data-i18n="railPolicyLine1">不含 Flow 积分</span>
-          <span data-i18n="railPolicyLine2">仅护栏提醒 · 不自动降档</span>
-        </div>
-        <button id="btn-toggle-keyring-rail" type="button" class="rail-vault-btn" data-i18n-aria-label="navKeyring" aria-label="密钥箱设置">
-          <span id="vault-badge" class="pill pill--warn">未解锁密钥箱（密文视图）</span>
-        </button>
-      </div>
     </aside>
 
     <!-- Main Right Workspace -->
     <div class="app-main">
-      <!-- Sticky 54px Top Telemetry Strip -->
+      <!-- Session controls -->
       <header class="telemetry-bar">
+        <div class="telemetry-bar__right">
+          <div id="topbar-secondary" class="topbar-secondary">
         <div class="telemetry-bar__left">
           <span class="host-chip">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
@@ -155,9 +107,21 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </button>
           <span id="last-updated-pill" class="pill pill--muted mono is-hidden"></span>
         </div>
-        <div class="telemetry-bar__right">
-          <div id="topbar-secondary" class="topbar-secondary">
-            <button id="btn-copy-status-card" type="button" class="btn btn--ghost btn--sm" data-i18n-title="btnCopyStatusCardTitle" title="复制零 PII 脱敏配额状态卡（适配微信 / QQ / Telegram / Discord）">
+        <div class="rail-view-switch" role="group" aria-label="控制台视图模式" data-i18n-aria-label="viewModeAria">
+          <button id="btn-view-focused" type="button" class="rail-view-btn is-active" data-view-mode="focused" aria-pressed="true" data-i18n="viewModeFocused">聚焦视图</button>
+          <button id="btn-view-all" type="button" class="rail-view-btn" data-view-mode="all" aria-pressed="false" data-i18n="viewModeAll">全页视图</button>
+        </div>
+      <div class="rail-bottom">
+        <div class="rail-policy">
+          <span data-i18n="railPolicyLine1">不含 Flow 积分</span>
+          <span data-i18n="railPolicyLine2">仅护栏提醒 · 不自动降档</span>
+        </div>
+        <button id="btn-toggle-keyring-rail" type="button" class="rail-vault-btn" data-i18n-aria-label="navKeyring" aria-label="密钥箱">
+          <span id="vault-badge" class="pill pill--warn">密钥箱未解锁</span>
+        </button>
+      </div>
+            <button type="button" class="btn btn--ghost btn--sm" id="th-motion" aria-pressed="true" data-i18n="tideMotion">星轨动效</button>
+            <button id="btn-copy-status-card" type="button" class="btn btn--ghost btn--sm" data-i18n-title="btnCopyStatusCardTitle" title="复制脱敏配额摘要，可直接发到聊天群">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
               <span class="btn__label" data-i18n="btnCopyStatusCard">复制状态卡</span>
             </button>
@@ -199,89 +163,37 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <section id="drift-banner" class="banner banner--danger is-hidden" role="alert">
           <svg class="icon banner__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
           <div class="banner__body">
-            <strong data-i18n="driftTitle">反拼车账实差额 / 幽灵掉额告警：</strong>
-            <span id="drift-banner-detail" data-i18n="driftDesc">检测到 Antigravity 官方总剩余额度下降幅度明显大于已装插件成员回传的消耗总和，可能存在拼车其他成员或未装插件设备正在消耗额度。</span>
+            <strong data-i18n="driftTitle">未归因用量提醒：</strong>
+            <span id="drift-banner-detail" data-i18n="driftDesc">官方已用额度明显高于已装插件成员的回传总和，可能有未装插件的成员或设备正在使用。</span>
           </div>
         </section>
 
         <!-- Centered Dual-Key Zero-Knowledge Auth Console -->
         <section id="admin-auth-card" class="auth-card is-hidden" aria-labelledby="admin-auth-heading">
           <div class="auth-card__head">
-            <svg class="auth-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria">
-              <defs>
-                <linearGradient id="logo-auth-body" x1="18" y1="14" x2="110" y2="114" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-body-top" />
-                  <stop offset="48%" class="logo-stop-body-mid" />
-                  <stop offset="100%" class="logo-stop-body-bot" />
-                </linearGradient>
-                <linearGradient id="logo-auth-well" x1="64" y1="24" x2="64" y2="104" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-well-top" />
-                  <stop offset="100%" class="logo-stop-well-bot" />
-                </linearGradient>
-                <linearGradient id="logo-auth-teal" x1="30" y1="28" x2="98" y2="100" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-arc-outer-a" />
-                  <stop offset="100%" class="logo-stop-arc-outer-b" />
-                </linearGradient>
-                <linearGradient id="logo-auth-silver" x1="40" y1="38" x2="88" y2="90" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-arc-inner-a" />
-                  <stop offset="100%" class="logo-stop-arc-inner-b" />
-                </linearGradient>
-                <linearGradient id="logo-auth-hub" x1="56" y1="54" x2="72" y2="74" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" class="logo-stop-hub-top" />
-                  <stop offset="100%" class="logo-stop-hub-bot" />
-                </linearGradient>
-              </defs>
-              <rect class="logo-housing" fill="url(#logo-auth-body)" x="14" y="14" width="100" height="100" rx="25" stroke-width="2" />
-              <rect class="logo-chamfer" x="17" y="17" width="94" height="94" rx="22" stroke-width="1.2" />
-              <circle class="logo-screw" cx="27" cy="27" r="1.8" />
-              <circle class="logo-screw" cx="101" cy="27" r="1.8" />
-              <circle class="logo-screw" cx="27" cy="101" r="1.8" />
-              <circle class="logo-screw" cx="101" cy="101" r="1.8" />
-              <circle class="logo-well" fill="url(#logo-auth-well)" cx="64" cy="64" r="39" stroke-width="1.2" />
-              <line class="logo-tick" x1="64" y1="27.5" x2="64" y2="30.5" stroke-width="1.4" stroke-linecap="round" />
-              <line class="logo-tick" x1="100.5" y1="64" x2="97.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-              <line class="logo-tick" x1="64" y1="100.5" x2="64" y2="97.5" stroke-width="1.4" stroke-linecap="round" />
-              <line class="logo-tick" x1="27.5" y1="64" x2="30.5" y2="64" stroke-width="1.4" stroke-linecap="round" />
-              <circle class="logo-groove" cx="64" cy="64" r="30" stroke-width="6.5" />
-              <circle stroke="url(#logo-auth-teal)" cx="64" cy="64" r="30" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="98 18 46 27" transform="rotate(-128 64 64)" />
-              <circle class="logo-groove" cx="64" cy="64" r="19.5" stroke-width="5.2" />
-              <circle stroke="url(#logo-auth-silver)" cx="64" cy="64" r="19.5" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="58 14 28 23" transform="rotate(42 64 64)" />
-              <circle class="logo-hub" fill="url(#logo-auth-hub)" cx="64" cy="64" r="8.8" stroke-width="1.6" />
-              <circle class="logo-hub-core" cx="64" cy="64" r="3.4" />
-            </svg>
+            <svg class="auth-emblem brand-logo-svg" xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 128 128" fill="none" role="img" aria-label="家庭配额控制徽标" data-i18n-aria-label="logoAria"></svg>
             <div class="auth-card__titles">
-              <h2 id="admin-auth-heading" class="auth-card__title" data-i18n="adminAuthTitle">零知识双密钥加密解锁</h2>
-              <p class="auth-card__sub" data-i18n="adminAuthSub">家庭共享密钥 · 主号管理员密钥 · 部署令牌</p>
+              <h2 id="admin-auth-heading" class="auth-card__title" data-i18n="adminAuthTitle">解锁家庭控制台</h2>
+              <p class="auth-card__sub" data-i18n="adminAuthSub">支持家庭共享密钥、主号密钥或部署令牌</p>
             </div>
           </div>
 
           <div id="auth-handoff-notice" class="alert-strip alert-strip--info is-hidden">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
-            <span data-i18n="handoffPendingHint">已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。</span>
+            <span data-i18n="handoffPendingHint">检测到免密认领链接，输入家庭共享密钥后将自动绑定您的席位。</span>
           </div>
 
           <div id="auth-bootstrap-guide" class="bootstrap-guide is-hidden" role="region" aria-labelledby="auth-boot-guide-title">
-            <strong id="auth-boot-guide-title" class="bootstrap-guide__title" data-i18n="authBootGuideTitle">首次部署引导 · 3 步启用零知识家庭中心</strong>
-            <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">当前云端尚未创建家庭组，已自动切换至「部署管理员令牌」标签页：</p>
+            <strong id="auth-boot-guide-title" class="bootstrap-guide__title" data-i18n="authBootGuideTitle">首次部署 · 3 步开启家庭中心</strong>
+            <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">尚未创建家庭组，请先使用部署管理员令牌初始化：</p>
             <ol class="bootstrap-steps">
-              <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">在下方粘贴部署时生成的 DASHBOARD_ADMIN_TOKEN 并点击「解锁控制台」。</span></li>
-              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">完成首次家庭组初始化，并离线备份自动生成的双密钥（家庭共享密钥 + 主号管理员密钥）。</span></li>
-              <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成一次性 agy-join:// 加入串，在本地插件「绑定与安全」页粘贴并输入家庭共享密钥完成入组。</span></li>
+              <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">粘贴部署时生成的管理员令牌，点击「解锁控制台」。</span></li>
+              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">填写初始信息，并妥善保存生成的家庭共享密钥与主号密钥。</span></li>
+              <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成设备加入串，在本地插件「绑定与安全」中粘贴即可入组。</span></li>
             </ol>
           </div>
 
-          <p class="panel__desc" data-i18n="adminAuthDesc">明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。</p>
-
-          <div class="kdf-grid">
-            <div class="kdf-cell">
-              <span class="kdf-cell__k" data-i18n="kdfLabelAlgo">本地密钥派生</span>
-              <span class="kdf-cell__v mono">PBKDF2-SHA256 · 600,000</span>
-            </div>
-            <div class="kdf-cell">
-              <span class="kdf-cell__k" data-i18n="kdfLabelCipher">端到端加密信封</span>
-              <span class="kdf-cell__v mono">AES-256-GCM · ECDH P-256</span>
-            </div>
-          </div>
+          <p class="panel__desc" data-i18n="adminAuthDesc">密钥仅在当前浏览器本地解密，不会上传服务器。成员可查看整体配额与投票，主号可查看完整统计与管理设置。</p>
 
           <div class="auth-tabs" role="tablist">
             <button id="tab-auth-family" type="button" class="auth-tab is-active" role="tab" aria-selected="true" data-i18n="tabAuthFamily">家庭共享密钥</button>
@@ -289,33 +201,37 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <button id="tab-auth-token" type="button" class="auth-tab" role="tab" aria-selected="false" data-i18n="tabAuthToken">部署管理员令牌</button>
           </div>
 
+          <label id="login-family-selector" class="field is-hidden">
+            <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
+            <input id="login-family-id" class="input input--mono" autocomplete="off" maxlength="36" />
+          </label>
           <form id="form-family-key-login" class="auth-form" autocomplete="off">
             <label class="field">
-              <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥（同家庭一致 · 仅本地派生）</span>
+              <span class="field__label" data-i18n="familyKeyLoginLabel">家庭共享密钥</span>
               <div class="input-action-row">
                 <input id="input-login-family-key" type="password" class="input input--mono" data-i18n-placeholder="familyKeyLoginPlaceholder" placeholder="输入 agy-fam-v1-… 家庭共享密钥" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-family-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
-            <button id="btn-submit-family-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockFamilyView">解锁成员实时视图</button>
+            <button id="btn-submit-family-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockFamilyView">进入成员视图</button>
           </form>
 
           <form id="form-owner-key-login" class="auth-form is-hidden" autocomplete="off">
             <label class="field">
-              <span class="field__label" data-i18n="ownerKeyLoginLabel">家庭主号管理员密钥（仅主号持有）</span>
+              <span class="field__label" data-i18n="ownerKeyLoginLabel">主号管理员密钥</span>
               <div class="input-action-row">
                 <input id="input-login-owner-key" type="password" class="input input--mono" data-i18n-placeholder="ownerKeyLoginPlaceholder" placeholder="输入 agy-own-v2-… 主号管理员密钥" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-owner-key-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
-            <button id="btn-submit-owner-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockOwnerView">解锁主号管理员视图</button>
+            <button id="btn-submit-owner-login" type="submit" class="btn btn--primary btn--block" data-i18n="btnUnlockOwnerView">进入主号视图</button>
           </form>
 
           <form id="form-admin-token" class="auth-form is-hidden" autocomplete="off">
             <label class="field">
-              <span class="field__label" data-i18n="adminTokenLabel">控制台管理员令牌 (Break-Glass)</span>
+              <span class="field__label" data-i18n="adminTokenLabel">部署管理员令牌</span>
               <div class="input-action-row">
-                <input id="input-admin-token" type="password" class="input input--mono" data-i18n-placeholder="adminTokenPlaceholder" placeholder="粘贴高熵 DASHBOARD_ADMIN_TOKEN…" autocomplete="off" spellcheck="false" />
+                <input id="input-admin-token" type="password" class="input input--mono" data-i18n-placeholder="adminTokenPlaceholder" placeholder="粘贴部署管理员令牌…" autocomplete="off" spellcheck="false" />
                 <button id="btn-toggle-admin-token-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
               </div>
             </label>
@@ -323,11 +239,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           </form>
 
           <div class="auth-card__foot">
-            <span class="meta-note" data-i18n="authDemoHint">想先浏览精密仪表台与离线交互？</span>
+            <span class="meta-note" data-i18n="authDemoHint">想先体验完整界面与交互？</span>
             <button id="btn-auth-open-demo" type="button" class="btn btn--secondary btn--sm" data-i18n="btnOpenDemo">打开离线演示</button>
           </div>
           <div class="win-guide-strip">
-            <span class="meta-note" data-i18n="winClientGuide">客户端插件安装：Windows 10/11 请从 GitHub Releases 下载运行 install-from-release.ps1（或解压发行包运行 install.ps1）；macOS / Linux 请运行 scripts/install.sh（支持免编译安装与 agy-join:// 一键入组）。</span>
+            <span class="meta-note" data-i18n="winClientGuide">插件安装：Windows 运行 install-from-release.ps1（或 install.ps1），macOS / Linux 运行 scripts/install.sh。</span>
           </div>
         </section>
 
@@ -335,29 +251,29 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <section id="bootstrap-card" class="panel panel--accent is-hidden" aria-labelledby="bootstrap-heading">
           <div class="panel__head">
             <div class="panel__title-wrap">
-              <h2 id="bootstrap-heading" class="panel__title" data-i18n="bootTitle">首次自建家庭中心初始化</h2>
-              <p class="panel__desc" data-i18n="bootDesc">当前 D1 数据库尚未创建家庭组。请使用浏览器本地派生的盲化 ID 完成零知识家庭组初始化。</p>
+              <h2 id="bootstrap-heading" class="panel__title" data-i18n="bootTitle">初始化家庭中心</h2>
+              <p class="panel__desc" data-i18n="bootDesc">尚未创建家庭组，填写主号信息即可开始使用。</p>
             </div>
           </div>
           <div class="panel__body">
             <form id="form-bootstrap" class="grid-form">
               <label class="field">
-                <span class="field__label" data-i18n="bootEmailLabel">您的 Antigravity 账号邮箱（仅本地计算盲化哈希，绝不上传）</span>
+                <span class="field__label" data-i18n="bootEmailLabel">您的 Antigravity 账号邮箱（仅本地匿名处理，不上传原文）</span>
                 <input id="boot-admin-email" type="email" class="input" placeholder="admin@example.com" required />
               </label>
               <label class="field">
-                <span class="field__label" data-i18n="bootNickLabel">管理员显示昵称（浏览器本地端到端加密）</span>
+                <span class="field__label" data-i18n="bootNickLabel">管理员昵称</span>
                 <input id="boot-admin-nickname" type="text" class="input" data-i18n-placeholder="bootNickPlaceholder" placeholder="管理员（主账号）" maxlength="48" required />
               </label>
               <label class="field">
-                <span class="field__label" data-i18n="bootFamilyNameLabel">家庭组名称（可选 · 浏览器本地端到端加密）</span>
+                <span class="field__label" data-i18n="bootFamilyNameLabel">家庭组名称（可选）</span>
                 <input id="boot-family-name" type="text" class="input" data-i18n-placeholder="bootFamilyNamePlaceholder" placeholder="例如：家庭 AI 共享中心" maxlength="48" />
               </label>
               <label class="field">
                 <span class="field__label" data-i18n="bootPrivacyLabel">隐私模式</span>
                 <select id="boot-privacy-mode" class="input">
-                  <option value="e2ee_strict" data-i18n="bootPrivacyStrict">严格端到端加密（推荐 · 加密模型明细与成员备注）</option>
-                  <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">匿名哈希标准模式（Coming Soon · 暂未开放）</option>
+                  <option value="e2ee_strict" data-i18n="bootPrivacyStrict">全端到端加密（推荐）</option>
+                  <option value="pseudonymous_standard" disabled data-i18n="bootPrivacyStd">标准模式（暂未开放）</option>
                 </select>
               </label>
               <label class="field">
@@ -378,18 +294,18 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         <section id="seat-claim-card" class="panel panel--accent is-hidden" aria-labelledby="seat-claim-heading">
           <div class="panel__head">
             <div class="panel__title-wrap">
-              <h2 id="seat-claim-heading" class="panel__title" data-i18n="seatClaimTitle">认领您的家庭席位（用于提额民主投票、排麦与 6 人群聊）</h2>
-              <p class="panel__desc" data-i18n="seatClaimDesc">普通查看家庭实时整体用量无需认领；参与投票、排麦或进入 6 人群聊前，请从 Antigravity 插件打开「免 PIN 认领直达链接」，或在下方选择席位并输入 6 位个人 PIN 码。</p>
+              <h2 id="seat-claim-heading" class="panel__title" data-i18n="seatClaimTitle">认领您的家庭席位</h2>
+              <p class="panel__desc" data-i18n="seatClaimDesc">仅看配额无需认领；参与投票、排麦或群聊前，可从插件直达认领，或在下方用 6 位 PIN 绑定。</p>
             </div>
           </div>
           <div class="panel__body">
             <form id="form-seat-claim" class="grid-form" autocomplete="off">
               <label class="field">
-                <span class="field__label" data-i18n="seatClaimSelectLabel">选择您的家庭席位</span>
+                <span class="field__label" data-i18n="seatClaimSelectLabel">选择您的席位</span>
                 <select id="claim-seat-select" class="input"></select>
               </label>
               <label class="field">
-                <span class="field__label" data-i18n="seatClaimPinLabel">6 位个人成员 PIN 码</span>
+                <span class="field__label" data-i18n="seatClaimPinLabel">6 位个人 PIN 码</span>
                 <div class="input-action-row">
                   <input id="claim-seat-pin" type="password" inputmode="numeric" maxlength="6" class="input input--mono" placeholder="••••••" required />
                   <button id="btn-toggle-claim-pin-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
@@ -405,15 +321,73 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
         <!-- Active Dashboard Workspace -->
         <div id="dashboard-workspace" class="workspace">
-          <!-- Asymmetric 8:4 Primary Master Instrument Grid -->
+          <div class="th-cover" id="th-cover" hidden><h1 id="th-section"></h1></div>
+          <!-- Model comparison and linked usage details -->
           <section id="sec-overview" class="master-grid section-anchor" aria-labelledby="buckets-heading">
-            <div class="master-left">
+            <div class="th-scene">
+              <canvas id="th-dust" aria-hidden="true" hidden></canvas>
+              <div class="th-stage">
+                <div class="th-heading">
+                  <button id="th-family" type="button" aria-controls="family-views" aria-expanded="false" data-i18n-title="otherFamilyTitle"><span class="privacy-sensitive" id="th-name"></span></button>
+                  <span id="th-role"></span>
+                </div>
+                <div class="th-presence"><span id="th-faces" aria-hidden="true"></span><span id="th-status"></span></div>
+                <div id="th-meter"></div>
+              </div>
+              <div class="th-surf" aria-hidden="true"></div>
+            </div>
+              <!-- Summary of the current window -->
+              <article class="th-ledger" aria-label="KPI">
+                <div class="kpi-list">
+                  <button type="button" data-overview-target="qc-windows" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiTodayCost">选中窗口已用</span>
+                      <span id="kpi-primary-bucket-hint" class="kpi-hint">—</span>
+                    </span>
+                    <strong id="kpi-today-cost" class="kpi-value mono">—</strong>
+                  </button>
+                  <button type="button" data-overview-target="reconciliation-card" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiTodaySteps">插件回传 / 未归因</span>
+                      <span class="kpi-hint" id="qc-recon-hint">与官方总消耗实时比对</span>
+                    </span>
+                    <strong id="kpi-today-steps" class="kpi-value kpi-value--compact mono">— / —</strong>
+                  </button>
+                  <button type="button" data-overview-target="sec-seats" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiMembersCount">授权席位 / 已安装</span>
+                      <span id="kpi-seats-hint" class="kpi-hint" data-i18n="kpiSeatsHintAllOk">所有授权席位均已装载插件</span>
+                    </span>
+                    <strong id="kpi-members-devices" class="kpi-value mono">0 / 0</strong>
+                  </button>
+                  <button type="button" data-overview-target="sec-votes" class="kpi-row">
+                    <span class="kpi-row__meta">
+                      <span class="kpi-label" data-i18n="kpiPendingGrants">待表决提额</span>
+                      <span id="kpi-grants-hint" class="kpi-hint" data-i18n="kpiGrantsHint">授权成员过半同意生效</span>
+                    </span>
+                    <strong id="kpi-pending-grants" class="kpi-value mono">0</strong>
+                  </button>
+                </div>
+              </article>
+
+            <div class="th-paper">
+              <section id="th-trends" hidden>
+                <div class="th-line"><h2 data-i18n="tideTrend">用量趋势</h2>
+                  <div class="th-range"><button type="button" data-period="7" data-i18n="tideWeek">近 7 天</button><button type="button" data-period="30" data-i18n="tideMonth">近 30 天</button></div>
+                </div>
+                <div id="th-graph"></div>
+              </section>
+              <section id="th-activity">
+                <div class="th-line"><h2 data-i18n="tideMembers">家庭成员</h2><button id="th-seats" type="button" data-i18n="tideAll">查看全部 →</button></div>
+                <div id="th-feed"></div>
+              </section>
+            </div>
               <!-- Antigravity Dual-Cycle Precision Quota Instruments -->
-              <article class="panel">
+              <article class="panel th-pools" tabindex="-1" id="qc-windows">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h1 id="buckets-heading" class="panel__title" data-i18n="bucketsTitle">Antigravity 双周期精密配额仪</h1>
-                    <p class="panel__desc" data-i18n="bucketsDesc">仅追踪 Antigravity 额度（不含 Flow 积分），按 6 档多色标尺实时预警，绝不自动降档模型。</p>
+                    <h1 id="buckets-heading" class="panel__title" data-i18n="bucketsTitle">模型配额</h1>
+                    <p class="panel__desc" data-i18n="bucketsDesc">按 5 小时和每周窗口分别统计，不含 Flow 积分。</p>
                   </div>
                   <div class="btn-row">
                     <span id="calibration-status-pill" class="pill pill--muted" data-i18n="calibPendingPill">池容量校准中</span>
@@ -423,7 +397,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <div class="panel__body">
                   <div id="gemini-fallback-banner" class="alert-strip alert-strip--info is-hidden">
                     <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
-                    <span id="gemini-fallback-text" data-i18n="geminiFallbackTip">当前 Claude / GPT 共享池余量偏紧，而 Gemini 模型池余量充裕。常规问答可手动切换至 Gemini 池（仅温和建议，绝不自动降档）。</span>
+                    <span id="gemini-fallback-text" data-i18n="geminiFallbackTip">Claude / GPT 余量偏紧，Gemini 池余量充裕，日常任务可手动切至 Gemini（仅建议，不自动切换）。</span>
                   </div>
 
                   <div id="bucket-gauges" class="pool-stack"></div>
@@ -431,8 +405,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <!-- Strictly Separate Paid AI Credits (Prompt Credits) Guardrail Panel -->
                   <div id="prompt-credits-panel" class="credits-strip">
                     <div class="credits-strip__left">
-                      <span class="credits-strip__k" data-i18n="promptCreditsTitle">付费 AI Credits（与基础套餐配额严格分列）</span>
-                      <span id="prompt-credits-detail" class="meta-note" data-i18n="promptCreditsStandby">等待桌面端上报 Prompt Credits 采样 · 建议在账号设置中保持 AI Credit Overages = Never</span>
+                      <span class="credits-strip__k" data-i18n="promptCreditsTitle">付费 AI Credits（与套餐配额分开统计）</span>
+                      <span id="prompt-credits-detail" class="meta-note" data-i18n="promptCreditsStandby">等待桌面端同步 · 建议在账号设置中保持 AI Credit Overages = Never</span>
                     </div>
                     <span id="prompt-credits-pill" class="pill pill--ok" data-i18n="promptCreditsGuardOk">防扣硬锁就绪</span>
                   </div>
@@ -442,17 +416,17 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <span class="legend-item"><span class="swatch swatch--accent"></span><span data-i18n="gaugeLegendRemain">亮色刻度表示剩余可用</span></span>
                       <span class="legend-item"><span class="swatch swatch--used"></span><span data-i18n="gaugeLegendUsed">暗槽刻度表示当前已用</span></span>
                     </div>
-                    <span class="meta-note" data-i18n="gaugeScaleCaption">28 格精密光学标尺 · 不自动降档</span>
+                    <span class="meta-note" data-i18n="gaugeScaleCaption">每条标尺 28 格 · 不自动降档</span>
                   </div>
                 </div>
               </article>
 
               <!-- Anti-Carpool Reconciliation Optical Ruler -->
-              <article id="reconciliation-card" class="panel" aria-labelledby="recon-heading">
+              <article id="reconciliation-card" tabindex="-1" class="panel" aria-labelledby="recon-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="recon-heading" class="panel__title" data-i18n="reconTitle">反拼车账实对账光学标尺</h2>
-                    <p class="panel__desc" data-i18n="reconDesc">实时比对官方总消耗与已装插件家庭成员回传消耗之和，若出现偏差或零步数掉额立即标示斜纹告警段。</p>
+                    <h2 id="recon-heading" class="panel__title" data-i18n="reconTitle">用量核对</h2>
+                    <p class="panel__desc" data-i18n="reconDesc">对照官方用量与成员回传记录，斜纹标出未归因差额。</p>
                   </div>
                   <div class="btn-row">
                     <button id="btn-toggle-anon-view" type="button" class="btn btn--ghost btn--sm" aria-pressed="false" data-i18n="btnAnonView">匿名占比视图</button>
@@ -466,62 +440,24 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </article>
 
               <!-- Public Fair Violation & Anti-Tamper Integrity Feed (Visible to ALL Family Members & Admin) -->
-              <article id="fair-violations-card" class="panel" aria-labelledby="violations-heading">
-                <div class="panel__head">
-                  <div class="panel__title-wrap">
-                    <h2 id="violations-heading" class="panel__title" data-i18n="violationsTitle">全组公平违规与防篡改动态</h2>
-                    <p class="panel__desc" data-i18n="violationsDesc">公开透明、全员只读可见（管理员亦不可删除）：记录无权限使用尝试、插件文件篡改或 Hook 异常告警。</p>
-                  </div>
-                  <span id="violations-count-pill" class="pill pill--ok mono">0</span>
-                </div>
-                <div class="panel__body">
-                  <div id="forensics-summary-host" class="forensics-summary-grid is-hidden"></div>
-                  <div id="violations-list" class="stack-list"></div>
-                </div>
-              </article>
-            </div>
-
-            <div class="master-right">
-              <!-- Stacked KPI Numerical Ledger -->
-              <article class="panel" aria-label="KPI">
-                <div class="kpi-list">
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiTodayCost">当前窗口整体已用</span>
-                      <span id="kpi-primary-bucket-hint" class="kpi-hint" data-i18n="bucketShort3p5h">Claude / GPT 5小时</span>
-                    </div>
-                    <strong id="kpi-today-cost" class="kpi-value mono">0.0%</strong>
-                  </div>
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiTodaySteps">插件回传 / 未归因差额</span>
-                      <span class="kpi-hint" data-i18n="kpiReconHint">与官方总消耗实时比对</span>
-                    </div>
-                    <strong id="kpi-today-steps" class="kpi-value kpi-value--compact mono">0.0% / 0.0%</strong>
-                  </div>
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiMembersCount">授权席位 / 已装插件</span>
-                      <span id="kpi-seats-hint" class="kpi-hint" data-i18n="kpiSeatsHintAllOk">6 席位上限管理</span>
-                    </div>
-                    <strong id="kpi-members-devices" class="kpi-value mono">0 / 0</strong>
-                  </div>
-                  <div class="kpi-row">
-                    <div class="kpi-row__meta">
-                      <span class="kpi-label" data-i18n="kpiPendingGrants">进行中提额民主投票</span>
-                      <span id="kpi-grants-hint" class="kpi-hint" data-i18n="kpiGrantsHint">授权成员过半同意生效</span>
-                    </div>
-                    <strong id="kpi-pending-grants" class="kpi-value mono">0</strong>
-                  </div>
-                </div>
-              </article>
-
+          <details id="family-views" class="panel">
+            <summary data-i18n="otherFamilyTitle">查看其他家庭用量（只读）</summary>
+            <p class="meta-note" data-i18n="otherFamilyHelp">可临时授权查看同一站点下的其他家庭（仅只读，关闭即清除）。</p>
+            <form id="family-view-form" class="btn-row" autocomplete="off">
+              <input class="input input--mono" aria-label="Family ID" placeholder="Family ID" id="view-family-id" required maxlength="36" />
+              <input class="input" type="password" autocomplete="off" aria-label="View code" placeholder="fcv1-…" id="view-family-key" required minlength="16" />
+              <button type="submit" class="btn btn--secondary" data-i18n="otherFamilyAdd">授权查看</button>
+            </form>
+            <p id="family-view-status" class="meta-note" role="status"></p>
+            <div id="family-view-list" class="chip-grid"></div>
+          </details>
+            <div class="master-left">
               <!-- 180s Cooperative Anti-Collision Leases & Slot Queue ("排麦 / 预约") -->
               <article class="panel lease-panel" aria-labelledby="leases-heading">
                 <div class="panel__head panel__head--compact">
                   <div class="panel__title-inline">
                     <span class="status-dot status-dot--L2" aria-hidden="true"></span>
-                    <h2 id="leases-heading" class="panel__title" data-i18n="leasesTitle">180 秒防撞车租约与排麦队列</h2>
+                    <h2 id="leases-heading" class="panel__title" data-i18n="leasesTitle">任务租约与队列</h2>
                   </div>
                   <div class="btn-row">
                     <span id="leases-count-pill" class="pill pill--ok">0 个活跃</span>
@@ -580,21 +516,37 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
                   <div class="privacy-note-box">
                     <svg class="icon-sm privacy-note-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                    <span data-i18n="leasesDesc">协议层自动隐去发起账号 ID 与启动时刻，仅提示成员错峰发起重型并发任务。</span>
+                    <span data-i18n="leasesDesc">匿名提示当前重任务占用与排队预约，方便成员错峰使用。</span>
                   </div>
                 </div>
               </article>
 
               <!-- Device Enrollment Code & One-Click Join Package Bay (Admin Only) -->
+              <article id="fair-violations-card" class="panel" aria-labelledby="violations-heading">
+                <div class="panel__head">
+                  <div class="panel__title-wrap">
+                    <h2 id="violations-heading" class="panel__title" data-i18n="violationsTitle">违规与异常记录</h2>
+                    <p class="panel__desc" data-i18n="violationsDesc">全员公开只读（管理员不可删），记录越权使用与插件异常。</p>
+                  </div>
+                  <span id="violations-count-pill" class="pill pill--ok mono">0</span>
+                </div>
+                <div class="panel__body">
+                  <div id="forensics-summary-host" class="forensics-summary-grid is-hidden"></div>
+                  <div id="violations-list" class="stack-list"></div>
+                </div>
+              </article>
+            </div>
+
+            <div class="master-right">
               <article id="admin-enroll-wrap" class="panel" aria-labelledby="enroll-heading">
                 <div class="panel__head panel__head--compact">
                   <div class="panel__title-inline">
                     <svg class="icon icon--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg>
-                    <h2 id="enroll-heading" class="panel__title" data-i18n="enrollTitle">一次性设备绑定码与加入串</h2>
+                    <h2 id="enroll-heading" class="panel__title" data-i18n="enrollTitle">添加设备</h2>
                   </div>
                 </div>
                 <div class="panel__body panel__body--compact stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">服务端仅存 SHA-256 哈希。支持生成 Windows 一键加入串与二维码（不含家庭口令）。</p>
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">生成一次性绑定码、加入串或二维码（不含家庭口令，需单独告知）。</p>
                   <div class="enroll-controls-grid">
                     <label class="field">
                       <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
@@ -615,7 +567,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       </select>
                     </label>
                     <label class="field enroll-controls-grid__full">
-                      <span class="field__label" data-i18n="enrollBindSeatLabel">绑定目标席位（推荐 · 防止跨席位冒充）</span>
+                      <span class="field__label" data-i18n="enrollBindSeatLabel">预绑定席位（推荐）</span>
                       <select id="enroll-bound-seat-select" class="input"></select>
                     </label>
                   </div>
@@ -636,7 +588,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <summary data-i18n="enrollJoinDetailSummary">查看一键加入串与二维码（不含口令）</summary>
                       <div class="enroll-join-box">
                         <label class="field">
-                          <span class="field__label" data-i18n="enrollApiHostLabel">Agent 同步接口地址 (AGENT_API_HOST)</span>
+                          <span class="field__label" data-i18n="enrollApiHostLabel">同步服务地址</span>
                           <input id="enroll-api-endpoint" type="url" class="input input--mono" placeholder="https://agy-api.example.com" spellcheck="false" />
                         </label>
                         <code id="enroll-join-uri" class="mono-code"></code>
@@ -658,54 +610,54 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <section id="sec-seats" class="panel section-anchor" aria-labelledby="members-heading">
             <div class="panel__head">
               <div class="panel__title-wrap">
-                <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">家庭 6 席位权限与插件装载矩阵</h2>
-                <p class="panel__desc" data-i18n="membersDesc">清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、4 窗口独立保底弹性策略与当前整体用量。</p>
+                <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">席位与权限</h2>
+                <p class="panel__desc" data-i18n="membersDesc">管理 6 个家庭席位的授权、插件状态与各窗口配额比例。</p>
               </div>
               <div class="btn-row">
-                <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图 · 可管理策略</span>
-                <button id="btn-toggle-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddMember">+ 授权 / 限制成员槽位</button>
+                <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图</span>
+                <button id="btn-toggle-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddMember">+ 添加 / 编辑席位</button>
               </div>
             </div>
 
             <form id="form-add-member" class="stack-form subpanel subpanel--inset is-hidden">
               <div class="member-form-head">
-                <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭成员席位与 4 窗口配额策略</strong>
+                <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭席位</strong>
                 <button id="btn-cancel-member-edit" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCancel">取消</button>
               </div>
               <div class="grid-form">
                 <label class="field">
-                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（浏览器本地派生 64 位盲化 ID 与脱敏前缀）</span>
+                  <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（仅本地匿名处理）</span>
                   <input id="member-email-local" type="email" class="input" placeholder="member@example.com" />
                   <span id="member-email-masked-preview" class="meta-note mono"></span>
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberBlindIdLabel">或直接填入 64 位盲化 ID</span>
+                  <span class="field__label" data-i18n="memberBlindIdLabel">或填入匿名席位 ID</span>
                   <input id="member-blind-id" type="text" class="input input--mono" data-i18n-placeholder="memberBlindIdPlaceholder" placeholder="解锁密钥箱后输入邮箱将自动填充" />
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberNickLabel">成员昵称备注（本地端到端加密）</span>
+                  <span class="field__label" data-i18n="memberNickLabel">成员昵称</span>
                   <input id="member-nickname" type="text" class="input" data-i18n-placeholder="memberNickPlaceholder" placeholder="例如：林栖（后端开发）" maxlength="48" />
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberPolicyLabel">访问授权策略</span>
+                  <span class="field__label" data-i18n="memberPolicyLabel">Antigravity 权限</span>
                   <select id="member-access-policy" class="input">
-                    <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底配额 + 公共弹性共享池）</option>
-                    <option value="restricted" data-i18n="memberPolicyRestOpt">受限号位（0% 额度 · 原位拦截）</option>
+                    <option value="authorized" data-i18n="memberPolicyAuthOpt">已授权（保底 + 弹性共享）</option>
+                    <option value="restricted" data-i18n="memberPolicyRestOpt">受限（0% 额度 · 自动拦截）</option>
                   </select>
                 </label>
                 <label class="field">
                   <span class="field__label" data-i18n="memberRoleLabel">成员角色</span>
                   <select id="member-role" class="input">
-                    <option value="member" data-i18n="roleMemberOpt">普通成员 (Member)</option>
-                    <option value="admin" data-i18n="roleAdminOpt">管理员 (Admin)</option>
+                    <option value="member" data-i18n="roleMemberOpt">普通成员</option>
+                    <option value="admin" data-i18n="roleAdminOpt">管理员</option>
                   </select>
                 </label>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberStatusLabel">席位生命周期状态</span>
+                  <span class="field__label" data-i18n="memberStatusLabel">席位状态</span>
                   <select id="member-status" class="input">
-                    <option value="active" data-i18n="memberStatusActive">正常活跃 (Active)</option>
-                    <option value="paused" data-i18n="memberStatusPaused">暂时停用 (Paused)</option>
-                    <option value="expired" data-i18n="memberStatusExpired">已到期停用 (Expired)</option>
+                    <option value="active" data-i18n="memberStatusActive">正常活跃</option>
+                    <option value="paused" data-i18n="memberStatusPaused">暂时停用</option>
+                    <option value="expired" data-i18n="memberStatusExpired">已到期</option>
                   </select>
                 </label>
                 <label class="field">
@@ -717,7 +669,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <!-- Structured Shared Family Permissions & Custom Tags (v0.5.0 E2EE Profile v2) -->
               <div id="member-perms-tags-wrap" class="policy-4bucket-wrap">
                 <div class="policy-4bucket-head">
-                  <span class="field__label" data-i18n="memberPermsSectionTitle">家庭共享权益权限与自定义标签（端到端加密 · 全员可见）</span>
+                  <span class="field__label" data-i18n="memberPermsSectionTitle">共享服务权限与标签（全员可见）</span>
                 </div>
                 <div class="chip-grid" id="member-perms-checkboxes">
                   <label class="device-chip"><input id="perm-antigravity" type="checkbox" checked /><span data-i18n="permAntigravity">Antigravity AI</span></label>
@@ -727,11 +679,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <label class="device-chip"><input id="perm-playFamily" type="checkbox" /><span data-i18n="permPlayFamily">Play 家庭媒体库</span></label>
                 </div>
                 <label class="field">
-                  <span class="field__label" data-i18n="memberTagsInputLabel">自定义标签（逗号分隔，最多 8 个短标签）</span>
+                  <span class="field__label" data-i18n="memberTagsInputLabel">自定义标签（逗号分隔，最多 8 个）</span>
                   <input id="member-tags-input" type="text" class="input" data-i18n-placeholder="memberTagsPlaceholder" placeholder="例如：主力开发, 影音共享, 夜间使用" maxlength="200" />
                 </label>
                 <div id="member-tags-preview" class="chip-grid"></div>
-                <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">公平治理模式：管理员设为受限 (0%) 后仍保留完整网页管理权限，但本人使用 Antigravity 将被同等拦截并向全员公开告警。</p>
+                <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">设为受限后，管理员仍可管理网页，但本人使用 Antigravity 会被同等拦截并公示。</p>
               </div>
 
               <!-- All-4-Bucket Policy Configuration Matrix -->
@@ -785,7 +737,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
 
               <div class="btn-row btn-row--end">
-                <button id="btn-save-member" type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与 4 窗口策略</button>
+                <button id="btn-save-member" type="submit" class="btn btn--primary" data-i18n="btnSaveMember">保存成员与配额策略</button>
               </div>
             </form>
 
@@ -793,12 +745,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <table class="data-table data-table--responsive">
                 <thead>
                   <tr>
-                    <th data-i18n="thMember">席位成员（昵称 / 脱敏邮箱）</th>
-                    <th data-i18n="thRolePolicy">角色、权限与标签</th>
-                    <th data-i18n="thPluginInstalled">插件在线与完整性</th>
-                    <th data-i18n="thFloorBurst">保底额度与弹性上限</th>
-                    <th data-i18n="thTodayUsage">当前整体用量（6 档色）</th>
-                    <th id="th-quick-tune" data-i18n="thQuickTune">快捷管理操作</th>
+                    <th data-i18n="thMember">成员</th>
+                    <th data-i18n="thRolePolicy">权限与标签</th>
+                    <th data-i18n="thPluginInstalled">插件状态</th>
+                    <th data-i18n="thFloorBurst">保底 / 上限</th>
+                    <th data-i18n="thTodayUsage">当前用量</th>
+                    <th id="th-quick-tune" data-i18n="thQuickTune">操作</th>
                   </tr>
                 </thead>
                 <tbody id="members-tbody"></tbody>
@@ -807,11 +759,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
             <div class="table-foot">
               <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="16" x2="12" y2="12" /><line x1="12" y1="8" x2="12.01" y2="8" /></svg>
-              <span id="seats-foot-text" data-i18n="seatsFootOwner">当前为主号管理员视图；普通成员使用家庭共享密钥登录时，模型分布与使用时刻将自动严格隐藏。</span>
+              <span id="seats-foot-text" data-i18n="seatsFootOwner">主号可管理席位与策略；普通成员看不到模型明细与具体使用时间。</span>
             </div>
 
             <div id="admin-devices-wrap" class="devices-tray">
-              <h3 class="subhead" data-i18n="devicesSubhead">已注册 Ed25519 设备（零主机名 · 零公网 IP · 支持绑定与远程吊销）</h3>
+              <div class="btn-row" id="view-access-controls">
+                <button class="btn btn--ghost btn--sm" type="button" id="issue-view" data-i18n="issueView">签发只读码（15 分钟，替换旧码）</button>
+                <button class="btn btn--ghost btn--sm" type="button" id="revoke-view" data-i18n="revokeView">撤销只读码</button>
+                <output id="view-code" class="mono privacy-sensitive"></output>
+              </div>
+              <h3 class="subhead" data-i18n="devicesSubhead">已绑定设备（不记录主机名与 IP，支持远程解绑或吊销）</h3>
               <div id="devices-list" class="chip-grid"></div>
             </div>
           </section>
@@ -822,8 +779,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <article id="sec-votes" class="panel section-anchor" aria-labelledby="grants-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="grants-heading" class="panel__title" data-i18n="grantsTitle">单窗口临时提额民主表决</h2>
-                  <p class="panel__desc" data-i18n="grantsDesc">仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，支持撤回与法定人数配置。</p>
+                  <h2 id="grants-heading" class="panel__title" data-i18n="grantsTitle">临时提额投票</h2>
+                  <p class="panel__desc" data-i18n="grantsDesc">授权成员一人一票，过半同意立即生效，支持撤回与规则设置。</p>
                 </div>
                 <div class="btn-row">
                   <button id="btn-toggle-voting-settings" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnVotingSettings">投票规则</button>
@@ -835,11 +792,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <form id="form-voting-settings" class="stack-form subpanel is-hidden">
                   <div class="inline-pair">
                     <label class="field">
-                      <span class="field__label" data-i18n="votingQuorumLabel">法定人数口径</span>
+                      <span class="field__label" data-i18n="votingQuorumLabel">过半计算方式</span>
                       <select id="voting-quorum-mode" class="input">
-                        <option value="all" data-i18n="quorumAll">全体授权成员 (all)</option>
-                        <option value="active_24h" data-i18n="quorumActive24h">近 24 小时活跃成员 (active_24h)</option>
-                        <option value="online" data-i18n="quorumOnline">当前在线成员 (online)</option>
+                        <option value="all" data-i18n="quorumAll">全体授权成员</option>
+                        <option value="active_24h" data-i18n="quorumActive24h">近 24 小时活跃成员</option>
+                        <option value="online" data-i18n="quorumOnline">当前在线成员</option>
                       </select>
                     </label>
                     <label class="field">
@@ -860,7 +817,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
                 <form id="form-request-grant" class="stack-form subpanel is-hidden">
                   <label class="field">
-                    <span class="field__label" data-i18n="grantMemberSelectLabel">申请提额的家庭席位</span>
+                    <span class="field__label" data-i18n="grantMemberSelectLabel">申请提额的席位</span>
                     <select id="grant-blind-id" class="input" required></select>
                   </label>
                   <div class="inline-pair-wide">
@@ -879,18 +836,18 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </label>
                   </div>
                   <div class="field">
-                    <span class="field__label" data-i18n="grantResetLabel">自动匹配的窗口重置时间</span>
+                    <span class="field__label" data-i18n="grantResetLabel">当前窗口重置时间</span>
                     <div id="grant-reset-display" class="reset-readout mono" data-i18n="untouchedFull">未使用（满额 100%）</div>
                     <details class="advanced-epoch">
-                      <summary data-i18n="grantResetAdvanced">高级：查看 / 调整 UTC 毫秒时间戳</summary>
+                      <summary data-i18n="grantResetAdvanced">高级：手动调整时间戳</summary>
                       <input id="grant-reset-ms" type="number" class="input input--mono" required />
                     </details>
                   </div>
                   <label class="field">
-                    <span class="field__label" data-i18n="grantReasonLabel">用途说明（端到端加密 · 供授权成员投票参考）</span>
+                    <span class="field__label" data-i18n="grantReasonLabel">申请说明（加密发送，供投票参考）</span>
                     <input id="grant-reason-note" type="text" class="input" data-i18n-placeholder="grantReasonPlaceholder" placeholder="例如：正在收尾发版前全量回归测试" maxlength="120" />
                   </label>
-                  <p id="grant-vault-locked-warn" class="alert-strip is-hidden" data-i18n="grantVaultLockedWarn">密钥箱当前未解锁，用途说明无法本地加密，请先解锁密钥箱否则理由不会被附加。</p>
+                  <p id="grant-vault-locked-warn" class="alert-strip is-hidden" data-i18n="grantVaultLockedWarn">密钥箱未解锁，申请说明将不会附带，请先解锁密钥箱。</p>
                   <div class="btn-row btn-row--end">
                     <button type="submit" class="btn btn--primary" data-i18n="btnSubmitGrant">提交提额申请</button>
                   </div>
@@ -905,13 +862,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <article id="chat-card" class="panel panel--stretch" aria-labelledby="chat-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="chat-heading" class="panel__title" data-i18n="chatTitle">家庭 6 人端到端加密群聊</h2>
-                    <p class="panel__desc" data-i18n="chatDesc">房间独立 AES-256-GCM 密钥与成员 ECDH 封装，网页与桌面插件实时互通。</p>
+                    <h2 id="chat-heading" class="panel__title" data-i18n="chatTitle">家庭加密群聊</h2>
+                    <p class="panel__desc" data-i18n="chatDesc">家庭成员端到端加密沟通，网页与插件实时同步。</p>
                   </div>
                   <div class="btn-row">
                     <span class="pill pill--accent">
                       <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-                      <span data-i18n="chatE2eeBadge">E2EE 加密</span>
+                      <span data-i18n="chatE2eeBadge">端到端加密</span>
                     </span>
                     <button id="btn-toggle-room-members" type="button" class="btn btn--ghost btn--sm" data-i18n="btnRoomMembers">群成员</button>
                     <button id="btn-toggle-new-room" type="button" class="btn btn--secondary btn--sm" data-i18n="btnNewChatRoom">+ 新建群聊</button>
@@ -922,15 +879,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <form id="form-new-chat-room" class="stack-form subpanel is-hidden">
                     <div class="inline-pair-wide">
                       <label class="field">
-                        <span class="field__label" data-i18n="chatRoomNameLabel">群聊名称（端到端加密）</span>
+                        <span class="field__label" data-i18n="chatRoomNameLabel">群聊名称</span>
                         <input id="chat-new-room-name" type="text" class="input" data-i18n-placeholder="chatRoomNamePlaceholder" placeholder="例如：今晚发版协同小群" maxlength="48" required />
                       </label>
                       <div class="field field--end">
-                        <button type="submit" class="btn btn--primary" data-i18n="btnCreateChatRoom">创建加密群聊</button>
+                        <button type="submit" class="btn btn--primary" data-i18n="btnCreateChatRoom">创建群聊</button>
                       </div>
                     </div>
                     <div class="field">
-                      <span class="field__label" data-i18n="chatSelectMembersLabel">勾选群成员（上限 6 人）</span>
+                      <span class="field__label" data-i18n="chatSelectMembersLabel">选择群成员（上限 6 人）</span>
                       <div id="chat-member-checkboxes" class="chip-grid"></div>
                     </div>
                   </form>
@@ -947,8 +904,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </div>
 
                   <div id="chat-rekey-banner" class="rekey-banner is-hidden" role="alert">
-                    <span id="chat-rekey-text" data-i18n="chatRekeyBannerText">该私有群聊因成员变动需重新封装房间密钥后方可继续加密发言。</span>
-                    <button id="btn-chat-rekey-room" type="button" class="btn btn--primary btn--sm" data-i18n="btnChatRekeyRoom">立即重新封装密钥</button>
+                    <span id="chat-rekey-text" data-i18n="chatRekeyBannerText">群成员有变动，需由群主刷新群密钥后才能继续发言。</span>
+                    <button id="btn-chat-rekey-room" type="button" class="btn btn--primary btn--sm" data-i18n="btnChatRekeyRoom">刷新群密钥</button>
                   </div>
 
                   <div class="chat-layout">
@@ -958,7 +915,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <div class="chat-main">
                       <div id="chat-messages-box" class="chat-messages" aria-live="polite"></div>
                       <form id="form-chat-send" class="chat-composer" autocomplete="off">
-                        <input id="chat-msg-input" type="text" class="input" data-i18n-placeholder="chatMsgPlaceholder" placeholder="输入加密群聊消息（回车发送）…" maxlength="1000" />
+                        <input id="chat-msg-input" type="text" class="input" data-i18n-placeholder="chatMsgPlaceholder" placeholder="输入消息（回车发送）…" maxlength="1000" />
                         <span id="chat-char-counter" class="chat-char-counter mono">0/1000</span>
                         <button id="btn-chat-share-quota" type="button" class="btn btn--ghost btn--sm" data-i18n="btnChatShareQuota">发配额卡</button>
                         <button id="btn-chat-send" type="submit" class="btn btn--primary btn--sm" data-i18n="btnChatSend">发送</button>
@@ -974,12 +931,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <section id="sec-governance" class="panel section-anchor" aria-labelledby="governance-heading">
             <div class="panel__head">
               <div class="panel__title-wrap">
-                <h2 id="governance-heading" class="panel__title" data-i18n="govTitle">家庭生命周期台账、共享公约与软治理套件（全端到端加密）</h2>
-                <p class="panel__desc" data-i18n="govDesc">所有入组日、12 个月 Google Play 跨组冷却解锁日、分摊续费记录、家庭名称与公约均由家庭密钥本地 AES-256-GCM 加密，服务端永不可见明文。</p>
+                <h2 id="governance-heading" class="panel__title" data-i18n="govTitle">台账、公约与沟通助手</h2>
+                <p class="panel__desc" data-i18n="govDesc">记录入组日期、冷却期、分摊续费与家庭公约，所有内容均在本地加密保存。</p>
               </div>
               <div class="btn-row">
                 <button id="btn-edit-family-name" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnEditFamilyName">设置家庭组名</button>
-                <button id="btn-save-ledger-all" type="button" class="btn btn--primary btn--sm is-hidden" data-i18n="btnSaveLedger">加密保存台账</button>
+                <button id="btn-save-ledger-all" type="button" class="btn btn--primary btn--sm is-hidden" data-i18n="btnSaveLedger">保存台账</button>
               </div>
             </div>
             <div class="panel__body stack-list">
@@ -987,12 +944,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <div class="pitfall-card" role="note">
                 <div class="pitfall-card__head">
                   <svg class="icon icon--warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
-                  <strong data-i18n="pitfallTitle">入组与共享必读避坑提示（Google One 家庭组规则）</strong>
+                  <strong data-i18n="pitfallTitle">Google One 家庭组注意事项</strong>
                 </div>
                 <ul class="pitfall-list">
-                  <li data-i18n="pitfallRule1">双独立 AI Pro 订阅加入同一家庭组可能不会叠加 Antigravity 共享池配额，入组前请确认避免重复付费。</li>
-                  <li data-i18n="pitfallRule2">退出家庭组受 Google Play 12 个月跨组冷却期限制（期间仅可重回原家庭组，无法加入其他新家庭组）。</li>
-                  <li data-i18n="pitfallRule3">仅限彼此信任的真实家庭成员，留意家庭付款方式边界；各成员 Gmail、Drive 与 AI 对话正文彼此严格隔离。</li>
+                  <li data-i18n="pitfallRule1">同一家庭组内多个独立 AI 订阅通常不会叠加配额，入组前请确认避免重复付费。</li>
+                  <li data-i18n="pitfallRule2">退出家庭组后有 12 个月冷却期，期间不能加入其他家庭组（仅可重回原组）。</li>
+                  <li data-i18n="pitfallRule3">仅与信任的亲友共享，留意家庭付款方式；各人的邮件、云盘与 AI 对话彼此独立。</li>
                 </ul>
               </div>
 
@@ -1000,7 +957,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <!-- Left: Seat Lifecycle & Billing Ledger -->
                 <div class="subpanel subpanel--flush-mb stack-list">
                   <div class="subpanel-head-row">
-                    <h3 class="subhead" data-i18n="ledgerCardTitle">席位生命周期与分摊续费台账（E2EE）</h3>
+                    <h3 class="subhead" data-i18n="ledgerCardTitle">席位周期与分摊台账</h3>
                     <span id="ledger-status-pill" class="pill pill--muted" data-i18n="ledgerLockedPill">需解锁密钥箱</span>
                   </div>
 
@@ -1008,8 +965,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <label class="field">
                       <span class="field__label" data-i18n="ledgerCycleLabel">续费周期</span>
                       <select id="ledger-billing-cycle" class="input">
-                        <option value="monthly" data-i18n="cycleMonthly">按月 (Monthly)</option>
-                        <option value="yearly" data-i18n="cycleYearly">按年 (Yearly)</option>
+                        <option value="monthly" data-i18n="cycleMonthly">按月</option>
+                        <option value="yearly" data-i18n="cycleYearly">按年</option>
                       </select>
                     </label>
                     <label class="field">
@@ -1028,7 +985,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <div id="ledger-members-host" class="stack-list"></div>
 
                   <div id="ledger-renewal-actions" class="renewal-notify-bar is-hidden">
-                    <span class="meta-note" data-i18n="renewalQuickSendLabel">一键向已配置外部推送发送零 PII 温和续费提醒：</span>
+                    <span class="meta-note" data-i18n="renewalQuickSendLabel">一键发送温和续费提醒：</span>
                     <div class="btn-row">
                       <button type="button" class="btn btn--ghost btn--sm" data-renewal-days="7" data-i18n="btnNotifyT7">T-7 提醒</button>
                       <button type="button" class="btn btn--ghost btn--sm" data-renewal-days="3" data-i18n="btnNotifyT3">T-3 提醒</button>
@@ -1041,7 +998,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <div class="stack-list">
                   <div class="subpanel subpanel--flush-mb stack-list">
                     <div class="subpanel-head-row">
-                      <h3 class="subhead" data-i18n="covenantCardTitle">家庭共享公约卡（E2EE · 全体成员可见）</h3>
+                      <h3 class="subhead" data-i18n="covenantCardTitle">家庭共享公约</h3>
                       <div class="btn-row">
                         <span id="covenant-overage-pill" class="pill pill--ok" data-i18n="overageNeverBadge">推荐 Overages = Never</span>
                         <button id="btn-toggle-covenant-edit" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnEditCovenant">编辑公约</button>
@@ -1057,7 +1014,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <label class="field">
                         <span class="field__label" data-i18n="covenantOverageLabel">建议 AI Credit Overages 设置</span>
                         <select id="covenant-overage-select" class="input">
-                          <option value="never" data-i18n="overageOptNever">Never（严格关闭付费积分超额扣费 · 推荐）</option>
+                          <option value="never" data-i18n="overageOptNever">Never（关闭付费积分超额扣费 · 推荐）</option>
                           <option value="ask" data-i18n="overageOptAsk">Ask（超额前逐次确认）</option>
                           <option value="custom" data-i18n="overageOptCustom">Custom（家庭自定义约定）</option>
                         </select>
@@ -1067,7 +1024,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                         <input id="covenant-quiet-input" type="text" class="input" maxlength="200" />
                       </label>
                       <div class="btn-row btn-row--end">
-                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveCovenant">加密保存公约</button>
+                        <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveCovenant">保存公约</button>
                       </div>
                     </form>
                   </div>
@@ -1075,11 +1032,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <!-- Private-First, Group-Second Soft-Diplomacy Generator -->
                   <div class="subpanel subpanel--flush-mb stack-list">
                     <div class="subpanel-head-row">
-                      <h3 class="subhead" data-i18n="diplomacyTitle">「先私后群」软治理温和话术生成器</h3>
+                      <h3 class="subhead" data-i18n="diplomacyTitle">温和提醒话术</h3>
                       <span id="diplomacy-scope-pill" class="pill pill--accent" data-i18n="scopePrivateFirst">优先私信沟通</span>
                     </div>
                     <label class="field">
-                      <span class="field__label" data-i18n="diplomacyScenarioLabel">选择提醒场景（零指责 · 纯数据中性措辞）</span>
+                      <span class="field__label" data-i18n="diplomacyScenarioLabel">选择提醒场景</span>
                       <select id="diplomacy-scenario-select" class="input">
                         <option value="personal_budget_nudge" data-i18n="scenBudgetNudge">个人配额节奏温和私信</option>
                         <option value="renewal_reminder" data-i18n="scenRenewal">共享订阅续费温和提醒</option>
@@ -1104,15 +1061,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <article id="admin-webhooks-card" class="panel" aria-labelledby="notify-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">零 PII 外部异步推送渠道（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）</h2>
-                  <p class="panel__desc" data-i18n="whDesc">离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。</p>
+                  <h2 id="notify-heading" class="panel__title" data-i18n="whTitle">外部通知推送</h2>
+                  <p class="panel__desc" data-i18n="whDesc">支持 Webhook、Telegram、飞书、钉钉、企微与 Discord，离线也能收到投票和配额提醒。</p>
                 </div>
                 <button id="btn-toggle-wh-form" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnAddWebhook">+ 添加推送渠道</button>
               </div>
               <div class="panel__body stack-list">
                 <div class="privacy-note-box privacy-note-box--flush">
                   <svg class="icon-sm privacy-note-box__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                  <span data-i18n="whZeroPiiNote">严格零 PII 载荷保证：外发仅包含事件枚举、剩余百分比、重置时间戳与控制台根域名；严禁携带邮箱、昵称、Prompt、代码、IP 或群聊原文。目标 URL 强制 HTTPS 与防内网 SSRF 校验。</span>
+                  <span data-i18n="whZeroPiiNote">仅推送事件类型、剩余比例与重置时间，不携带邮箱、昵称、代码或聊天内容。</span>
                 </div>
 
                 <form id="form-webhook" class="stack-form subpanel is-hidden">
@@ -1151,7 +1108,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </label>
                   </div>
                   <div class="field">
-                    <span class="field__label" data-i18n="whEventsLabel">订阅零 PII 事件</span>
+                    <span class="field__label" data-i18n="whEventsLabel">订阅通知事件</span>
                     <div class="chip-grid" id="wh-events-checkboxes">
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="grant_created" checked /><span data-i18n="whEvGrantCreated">提额新投票</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="grant_decided" checked /><span data-i18n="whEvGrantDecided">投票结果</span></label>
@@ -1162,8 +1119,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="slot_queue_ready" checked /><span data-i18n="whEvSlotReady">排麦就绪提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="renewal_reminder" checked /><span data-i18n="whEvRenewal">续费周期提醒</span></label>
                       <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="policy_violation" checked /><span data-i18n="whEvPolicyViolation">无权限违规告警</span></label>
-                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">防篡改完整性告警</span></label>
-                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="forensics_alert" checked /><span data-i18n="whEvForensicsAlert">零 PII 取证异常告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="integrity_alert" checked /><span data-i18n="whEvIntegrityAlert">插件异常告警</span></label>
+                      <label class="device-chip"><input type="checkbox" class="wh-ev-cb" value="forensics_alert" checked /><span data-i18n="whEvForensicsAlert">安全取证提醒</span></label>
                     </div>
                   </div>
                   <div class="btn-row btn-row--end">
@@ -1180,21 +1137,21 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <article id="browser-notify-card" class="panel" aria-labelledby="browser-notify-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="browser-notify-heading" class="panel__title" data-i18n="browserNotifyTitle">浏览器桌面提醒与本地免打扰 (DND)</h2>
-                  <p class="panel__desc" data-i18n="browserNotifyDesc">挂在后台标签页时，通过浏览器原生 Notification API 低打扰推送新投票、排麦到号与群聊未读提醒。</p>
+                  <h2 id="browser-notify-heading" class="panel__title" data-i18n="browserNotifyTitle">浏览器桌面提醒与免打扰</h2>
+                  <p class="panel__desc" data-i18n="browserNotifyDesc">网页挂在后台时，温和提醒新投票、排麦到号与群聊消息。</p>
                 </div>
                 <span id="browser-notify-pill" class="pill pill--muted" data-i18n="notifyOffPill">未开启</span>
               </div>
               <div class="panel__body stack-list">
                 <div class="list-item">
-                  <span data-i18n="browserNotifySwitchDesc">允许本机浏览器弹出非抢占系统提醒</span>
+                  <span data-i18n="browserNotifySwitchDesc">允许浏览器弹出系统提醒</span>
                   <button id="btn-toggle-browser-notify" type="button" class="btn btn--secondary btn--sm" data-i18n="btnEnableBrowserNotify">开启桌面提醒</button>
                 </div>
                 <div class="subpanel subpanel--flush-mb stack-list">
                   <div class="subpanel-head-row">
                     <label class="device-chip">
                       <input id="dnd-enabled" type="checkbox" />
-                      <span data-i18n="dndEnableLabel">启用本地免打扰时段 (Quiet Hours)</span>
+                      <span data-i18n="dndEnableLabel">启用本地免打扰时段</span>
                     </label>
                     <button id="btn-focus-mute-1h" type="button" class="btn btn--ghost btn--sm" data-i18n="btnFocusMute1h">专注静音 1 小时</button>
                   </div>
@@ -1221,9 +1178,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <div class="lock-medallion" aria-hidden="true">
                 <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
               </div>
-              <h2 id="owner-locked-heading" class="owner-locked__title" data-i18n="ownerLockedTitle">主号专属洞察已加密隔离</h2>
-              <p class="owner-locked__desc" data-i18n="ownerLockedDesc">基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势、价目表管理或分页对账明细。</p>
-              <span class="pill pill--muted mono">ECDH P-256 · Zero-Knowledge Isolation</span>
+              <h2 id="owner-locked-heading" class="owner-locked__title" data-i18n="ownerLockedTitle">仅主号可查看</h2>
+              <p class="owner-locked__desc" data-i18n="ownerLockedDesc">此页面包含成员模型分布、历史趋势、对账明细与版本管理，需使用主号管理员密钥解锁。</p>
+              <span class="pill pill--muted" data-i18n="ownerLockedBadge">主号专属区域</span>
             </article>
 
             <!-- Owner-Only Charts & Model Breakdown -->
@@ -1231,11 +1188,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <article class="panel" aria-labelledby="models-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="models-heading" class="panel__title" data-i18n="modelsTitle">主号专属：各账号模型分布与用量汇总</h2>
-                    <p class="panel__desc" data-i18n="modelsDesc">使用主号 ECDH P-256 公钥独立封包（支持多设备合并聚合），仅主号密钥可解密；严禁采集对话内容。</p>
+                    <h2 id="models-heading" class="panel__title" data-i18n="modelsTitle">各成员模型分布</h2>
+                    <p class="panel__desc" data-i18n="modelsDesc">按成员汇总各模型用量占比（不含对话内容），仅主号可见。</p>
                   </div>
                   <div class="legend-inline">
-                    <span class="legend-item"><span class="swatch swatch--gem"></span><span data-i18n="poolShortGemini">Gemini</span></span>
+                    <span class="legend-item"><span class="swatch swatch--gem"></span><span data-i18n="poolShortGemini">Gemini 模型</span></span>
                     <span class="legend-item"><span class="swatch swatch--tp"></span><span data-i18n="poolShort3p">Claude / GPT</span></span>
                   </div>
                 </div>
@@ -1247,8 +1204,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <article class="panel" aria-labelledby="trends-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="trends-heading" class="panel__title" data-i18n="trendsTitle">30 天日预聚合趋势（仅主号可见）</h2>
-                    <p class="panel__desc" data-i18n="trendsDesc">读取日预聚合卷表（单次加载 D1 总读行 &lt;1,000 行，普通成员不可见历史时间线）。</p>
+                    <h2 id="trends-heading" class="panel__title" data-i18n="trendsTitle">用量趋势</h2>
+                    <p class="panel__desc" data-i18n="trendsDesc">按小时或按天查看家庭历史消耗变化，仅主号可见。</p>
                   </div>
                   <div class="btn-row">
                     <div id="trends-range-tabs" class="seg-tabs" role="tablist" aria-label="趋势时间范围" data-i18n-aria-label="trendsRangeAria">
@@ -1269,8 +1226,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <section id="owner-events-section" class="panel" aria-labelledby="events-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="events-heading" class="panel__title" data-i18n="eventsTitle">主号对账明细（游标真分页 · 筛选与解密导出）</h2>
-                  <p class="panel__desc" data-i18n="eventsDesc">仅主号管理员可按需调阅对账并本地解密导出 UTF-8 BOM CSV 或 JSON，时间已转为本机时区（悬停显示 UTC）。</p>
+                  <h2 id="events-heading" class="panel__title" data-i18n="eventsTitle">对账明细与导出</h2>
+                  <p class="panel__desc" data-i18n="eventsDesc">按成员、模型池和日期筛选同步记录，支持本地导出 CSV 或 JSON。</p>
                 </div>
                 <div class="btn-row">
                   <button id="btn-export-events-csv" type="button" class="btn btn--ghost btn--sm" data-i18n="btnExportCsv">导出 CSV</button>
@@ -1298,7 +1255,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <th data-i18n="thEvMember">归属成员</th>
                       <th data-i18n="thEvBucket">模型与限额窗口</th>
                       <th data-i18n="thEvTokensCost">Token / 等效消耗</th>
-                      <th data-i18n="thEvDetail">本地 E2EE 解密详情 / 状态</th>
+                      <th data-i18n="thEvDetail">详情 / 状态</th>
                     </tr>
                   </thead>
                   <tbody id="events-tbody"></tbody>
@@ -1317,8 +1274,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <article id="price-catalog-card" class="panel" aria-labelledby="price-catalog-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="price-catalog-heading" class="panel__title" data-i18n="priceTitle">动态模型价目表与池容量校准</h2>
-                    <p class="panel__desc" data-i18n="priceDesc">服务端版本化下发至各端自动平账；滚动中位数校准达 6 样本后自动标记已校准。</p>
+                    <h2 id="price-catalog-heading" class="panel__title" data-i18n="priceTitle">模型单价与容量校准</h2>
+                    <p class="panel__desc" data-i18n="priceDesc">维护各模型参考单价，用于估算配额占比并自动校准池容量。</p>
                   </div>
                   <div class="btn-row">
                     <span id="price-catalog-version-pill" class="pill pill--muted mono">v1</span>
@@ -1332,14 +1289,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   <form id="form-price-entry" class="stack-form subpanel is-hidden">
                     <div class="inline-pair">
                       <label class="field">
-                        <span class="field__label" data-i18n="priceModelLabel">模型标识 (Pattern)</span>
+                        <span class="field__label" data-i18n="priceModelLabel">模型名称</span>
                         <input id="price-model-pattern" type="text" class="input input--mono" placeholder="claude-opus-5-5" required />
                       </label>
                       <label class="field">
                         <span class="field__label" data-i18n="priceGroupLabel">所属配额池</span>
                         <select id="price-bucket-group" class="input">
                           <option value="3p" data-i18n="poolShort3p">Claude / GPT</option>
-                          <option value="gemini" data-i18n="poolShortGemini">Gemini</option>
+                          <option value="gemini" data-i18n="poolShortGemini">Gemini 模型</option>
                           <option value="argon" data-i18n="poolTitleArgon">前沿实验模型</option>
                         </select>
                       </label>
@@ -1363,7 +1320,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       </label>
                     </div>
                     <div class="btn-row btn-row--end">
-                      <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSavePrice">保存并递增价目版本</button>
+                      <button type="submit" class="btn btn--primary btn--sm" data-i18n="btnSavePrice">保存单价</button>
                     </div>
                   </form>
                   <div class="table-wrap table-wrap--compact">
@@ -1385,10 +1342,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <article id="audit-log-card" class="panel" aria-labelledby="audit-log-heading">
                 <div class="panel__head">
                   <div class="panel__title-wrap">
-                    <h2 id="audit-log-heading" class="panel__title" data-i18n="auditTitle">零 PII 管理员治理审计日志</h2>
-                    <p class="panel__desc" data-i18n="auditDesc">记录成员变更、策略修改、设备吊销、密钥轮换与 PIN 锁定事件（仅枚举与盲化 ID）。</p>
+                    <h2 id="audit-log-heading" class="panel__title" data-i18n="auditTitle">管理员操作记录</h2>
+                    <p class="panel__desc" data-i18n="auditDesc">记录成员变更、配额调整、设备吊销与密钥轮换等关键操作。</p>
                   </div>
-                  <button id="btn-load-audit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRefreshAudit">刷新审计</button>
+                  <button id="btn-load-audit" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRefreshAudit">刷新记录</button>
                 </div>
                 <div class="table-wrap table-wrap--compact">
                   <table class="data-table data-table--dense">
@@ -1415,33 +1372,33 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <article id="integrity-hashes-card" class="panel is-hidden" aria-labelledby="integrity-hashes-heading">
               <div class="panel__head">
                 <div class="panel__title-wrap">
-                  <h2 id="integrity-hashes-heading" class="panel__title" data-i18n="integrityWhitelistTitle">插件构建完整性白名单（防篡改校验）</h2>
-                  <p class="panel__desc" data-i18n="integrityWhitelistDesc">配置受信任客户端构建的 64 位 SHA-256 清单哈希（每行一个，支持自建与多版本并存）。留空表示暂不限制构建哈希。</p>
+                  <h2 id="integrity-hashes-heading" class="panel__title" data-i18n="integrityWhitelistTitle">插件版本校验白名单</h2>
+                  <p class="panel__desc" data-i18n="integrityWhitelistDesc">可选填入受信任的插件构建指纹（每行一条），留空表示不限制。</p>
                 </div>
                 <span id="integrity-hashes-count-pill" class="pill pill--muted mono">0</span>
               </div>
               <div class="panel__body">
                 <form id="form-integrity-hashes" class="stack-form">
                   <label class="field">
-                    <span class="field__label" data-i18n="integrityHashesInputLabel">受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）</span>
-                    <textarea id="integrity-hashes-input" class="input input--mono textarea" rows="3" data-i18n-placeholder="integrityHashesPlaceholder" placeholder="每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单"></textarea>
+                    <span class="field__label" data-i18n="integrityHashesInputLabel">受信任构建指纹（每行一条，最多 16 条）</span>
+                    <textarea id="integrity-hashes-input" class="input input--mono textarea" rows="3" data-i18n-placeholder="integrityHashesPlaceholder" placeholder="每行粘贴一条构建指纹，留空则不限制"></textarea>
                   </label>
                   <div class="btn-row btn-row--end">
-                    <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存完整性白名单</button>
+                    <button id="btn-save-integrity-hashes" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveIntegrityHashes">保存白名单</button>
                   </div>
                 </form>
 
                 <form id="form-min-client-version" class="min-version-bar">
                   <div class="subpanel-head-row">
                     <div>
-                      <h3 class="subhead" data-i18n="minVersionTitle">最低客户端版本门禁（HTTP 426 升级要求）</h3>
-                      <p class="meta-note" data-i18n="minVersionDesc">低于该 SemVer 版本的插件同步请求将被服务端返回 426 并提示更新；留空则关闭门禁。</p>
+                      <h3 class="subhead" data-i18n="minVersionTitle">最低插件版本要求</h3>
+                      <p class="meta-note" data-i18n="minVersionDesc">低于该版本的客户端将被提示升级后再同步，留空表示不限制。</p>
                     </div>
                     <span id="min-client-version-pill" class="pill pill--muted mono" data-i18n="minVersionUnset">未限制</span>
                   </div>
                   <div class="input-action-row">
                     <input id="min-client-version-input" type="text" class="input input--mono" data-i18n-placeholder="minVersionPlaceholder" placeholder="例如：0.7.0（留空关闭）" maxlength="32" spellcheck="false" />
-                    <button id="btn-clear-min-version" type="button" class="btn btn--ghost btn--sm" data-i18n="btnClearMinVersion">清除门禁</button>
+                    <button id="btn-clear-min-version" type="button" class="btn btn--ghost btn--sm" data-i18n="btnClearMinVersion">清除限制</button>
                     <button id="btn-save-min-version" type="submit" class="btn btn--primary btn--sm" data-i18n="btnSaveMinVersion">保存最低版本</button>
                   </div>
                 </form>
@@ -1455,7 +1412,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <button id="btn-toggle-keyring" type="button" class="keyring-trigger" aria-expanded="false" aria-controls="keyring-body">
             <span class="keyring-trigger__left">
               <svg class="icon icon--muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-              <span id="keyring-heading" class="panel__title" data-i18n="keyringTitle">本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 可配自动锁）</span>
+              <span id="keyring-heading" class="panel__title" data-i18n="keyringTitle">本地密钥箱与安全设置</span>
             </span>
             <span class="keyring-trigger__right">
               <span id="keyring-state-chip" class="pill pill--warn">未解锁</span>
@@ -1466,7 +1423,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
           <div id="keyring-body" class="panel__body keyring-body is-hidden">
             <div class="keyring-intro">
-              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">PBKDF2-HMAC-SHA256（600,000 次迭代）→ HKDF-SHA256 → AES-256-GCM 与 ECDH P-256 非对称信封。明文密钥永不离开浏览器内存。</p>
+              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">密钥仅保存在浏览器内存中，支持定时自动锁定，不会上传明文。</p>
               <div class="btn-row">
                 <label class="autolock-select-wrap">
                   <span class="meta-note" data-i18n="autoLockLabel">自动锁定</span>
@@ -1476,9 +1433,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <option value="60">60m</option>
                   </select>
                 </label>
-                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">生成全新 256 位口令</button>
+                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">随机生成新口令</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
-                <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并擦除内存</button>
+                <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并清除内存</button>
               </div>
             </div>
 
@@ -1488,29 +1445,29 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <input id="input-family-id" type="text" class="input input--mono" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
               </label>
               <label class="field field--grow">
-                <span class="field__label" data-i18n="passkeyLabel">家庭共享口令 (Family Key)</span>
+                <span class="field__label" data-i18n="passkeyLabel">家庭共享口令</span>
                 <input id="input-passkey" type="password" class="input input--mono" placeholder="agy-fam-v1-…" autocomplete="off" spellcheck="false" />
               </label>
               <div class="keyring-form__btns">
                 <button id="btn-toggle-passkey-vis" type="button" class="btn btn--ghost" data-i18n="btnShow">显示</button>
-                <button id="btn-unlock-vault" type="submit" class="btn btn--primary" data-i18n="btnUnlockVault">派生密钥并本地解密</button>
+                <button id="btn-unlock-vault" type="submit" class="btn btn--primary" data-i18n="btnUnlockVault">解锁密钥箱</button>
               </div>
             </form>
 
             <!-- Member ECDH Public Key Bar (for private room per-member key wraps) -->
             <div id="member-ecdh-bar" class="list-item is-hidden">
               <div>
-                <strong data-i18n="memberEcdhTitle">私有群聊 ECDH P-256 成员公钥</strong>
-                <p class="meta-note" data-i18n="memberEcdhDesc">注册本席位非对称公钥后，私有子群可按成员独立封装房间密钥，踢人轮换后前成员无法解密新消息。</p>
+                <strong data-i18n="memberEcdhTitle">私有群聊设备密钥</strong>
+                <p class="meta-note" data-i18n="memberEcdhDesc">登记本机密钥后可加入私有加密群聊，成员移出后自动隔离新消息。</p>
               </div>
-              <button id="btn-register-member-ecdh" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRegisterMemberEcdh">生成并登记公钥</button>
+              <button id="btn-register-member-ecdh" type="button" class="btn btn--secondary btn--sm" data-i18n="btnRegisterMemberEcdh">生成并登记密钥</button>
             </div>
 
             <!-- Admin-Only Dual-Key Provisioning, Rotation, Owner Transfer & Session Revocation Panel -->
             <div id="v2-keys-setup-panel" class="subpanel is-hidden stack-list">
               <div>
-                <h3 class="subhead" data-i18n="dualKeySetupTitle">主号双密钥初始化 / 安全轮换向导（ECDH P-256 非对称模型隔离）</h3>
-                <p class="panel__desc" data-i18n="dualKeySetupDesc">一键生成家庭共享密钥与主号管理员密钥。轮换将记录密钥版本并立即注销全体网页会话，操作前会强制弹出离线备份卡。</p>
+                <h3 class="subhead" data-i18n="dualKeySetupTitle">双密钥配置与轮换</h3>
+                <p class="panel__desc" data-i18n="dualKeySetupDesc">生成或更换家庭共享密钥与主号密钥。轮换后需重新登录网页，操作前会提示离线备份。</p>
               </div>
               <div class="grid-form">
                 <label class="field">
@@ -1530,7 +1487,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <div class="field field--end">
                   <div class="btn-row">
                     <button id="btn-gen-dual-keys" type="button" class="btn btn--secondary" data-i18n="btnGenDualKeys">生成一对新密钥</button>
-                    <button id="btn-save-dual-keys" type="button" class="btn btn--primary" data-i18n="btnSaveDualKeys">初始化 / 轮换并生效</button>
+                    <button id="btn-save-dual-keys" type="button" class="btn btn--primary" data-i18n="btnSaveDualKeys">保存并生效</button>
                   </div>
                 </div>
               </div>
@@ -1538,9 +1495,9 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <div class="epoch-option-row">
                 <label class="device-chip">
                   <input id="v2-rotate-epoch-cb" type="checkbox" />
-                  <span data-i18n="epochRotateCheckboxLabel">启用前向保密纪元轮换 (Epoch Rotation)</span>
+                  <span data-i18n="epochRotateCheckboxLabel">启用新加密纪元（旧成员无法解密后续数据）</span>
                 </label>
-                <span class="meta-note" data-i18n="epochRotateHint">开启后将创建全新加密纪元（使用新密钥封包上一纪元密钥以保留历史数据），移除旧成员后其无法解密未来新密文。</span>
+                <span class="meta-note" data-i18n="epochRotateHint">开启后将切换为新纪元，历史数据仍可正常查看，被移除成员无法解密之后的新内容。</span>
               </div>
 
               <div id="key-versions-wrap" class="stack-list is-hidden">
@@ -1549,14 +1506,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
 
               <div id="key-epochs-wrap" class="stack-list is-hidden">
-                <span class="field__label" data-i18n="keyEpochsTitle">前向保密加密纪元链 (Key Epochs)</span>
+                <span class="field__label" data-i18n="keyEpochsTitle">加密纪元记录</span>
                 <div id="key-epochs-list" class="chip-grid"></div>
               </div>
 
               <div class="two-col-grid admin-sec-grid">
                 <form id="form-owner-transfer" class="subpanel subpanel--flush-mb stack-form">
-                  <h4 class="subhead" data-i18n="ownerTransferTitle">两步移交主号所有权</h4>
-                  <p class="meta-note" data-i18n="ownerTransferDesc">将主号所有权移交给另一位处于活跃已授权状态的成员席位（目标席位将自动升为管理员）。</p>
+                  <h4 class="subhead" data-i18n="ownerTransferTitle">移交主号权限</h4>
+                  <p class="meta-note" data-i18n="ownerTransferDesc">将主号身份移交给另一位已授权成员，目标成员将自动升为管理员。</p>
                   <div class="input-action-row">
                     <select id="owner-transfer-select" class="input"></select>
                     <button id="btn-owner-transfer" type="submit" class="btn btn--danger btn--sm" data-i18n="btnTransferOwner">移交主号</button>
@@ -1564,8 +1521,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 </form>
 
                 <div class="subpanel subpanel--flush-mb stack-form">
-                  <h4 class="subhead" data-i18n="sessionsRevokeTitle">网页会话应急安全管理</h4>
-                  <p class="meta-note" data-i18n="sessionsRevokeDesc">当成员设备丢失或移除席位后，可一键使全体已认领的网页会话与未消费直达令牌立即失效。</p>
+                  <h4 class="subhead" data-i18n="sessionsRevokeTitle">注销全部网页登录</h4>
+                  <p class="meta-note" data-i18n="sessionsRevokeDesc">设备丢失或成员退出时，可一键让所有已登录网页会话立即失效。</p>
                   <div class="btn-row">
                     <button id="btn-revoke-all-sessions" type="button" class="btn btn--danger btn--sm" data-i18n="btnRevokeAllSessions">注销全体网页会话</button>
                   </div>
@@ -1577,7 +1534,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.0 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -1587,7 +1544,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="modal-card" tabindex="-1">
       <div class="modal-card__head">
         <h3 id="app-modal-title" class="panel__title"></h3>
-        <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="Close" data-i18n-aria-label="btnClose">×</button>
+        <button id="app-modal-close" type="button" class="btn btn--ghost btn--sm" aria-label="关闭" data-i18n-aria-label="btnClose">×</button>
       </div>
       <div id="app-modal-body" class="modal-card__body stack-list"></div>
       <div id="app-modal-foot" class="modal-card__foot btn-row btn-row--end"></div>
@@ -5208,11 +5165,15 @@ body.privacy-blur #models-breakdown-host {
     transition-duration: 0.01ms !important;
   }
 }
+${dialStyle}
+${consoleStyle}
+${comparisonStyle}
 `;
 
-export const DASHBOARD_JS = `// ============================================================================
+export const DASHBOARD_JS = `${tideClient}
+// ============================================================================
 // agy-family-control v0.7.0 Zero-Knowledge Browser SPA (/app.js)
-// Direction 1 · Slate Instrument (精密光学仪器)
+// Cloud & Tide · 云海星衡
 // Bilingual (zh-CN Default + Instant 中文 / EN Switch)
 // Dual-Key WebCrypto (Family Key + Owner Master Key + ECDH P-256 + Key Epochs)
 // 6-Tier Quota Alerts · Anti-Carpool Reconciliation · Zero-PII Forensics
@@ -5239,7 +5200,7 @@ const HANDOFF_STASH_SESSION_KEY = "agy_fc_pending_handoff";
 
 const TICK_COUNT = 28;
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MEMBER_PALETTE = ["#2DD4BF", "#0EA5E9", "#10B981", "#818CF8", "#EAB308", "#38BDF8"];
+const MEMBER_PALETTE = ["#1f8f82", "#2d6ea3", "#c98b32", "#755fa8", "#c85a3a", "#2b879e"];
 const LEASE_TOTAL_SEC = 180;
 const CHAT_MAX_CHARS = 1000;
 const CANONICAL_4_BUCKETS = ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"];
@@ -5280,14 +5241,15 @@ export const I18N = {
     navGroupAdmin: "治理与管理设置",
     collabAria: "协同决策与加密群聊",
     chatRoomsAria: "群聊房间",
-    navOverview: "实时总览",
-    navSeats: "家庭席位",
-    navVotes: "民主投票",
-    navChat: "加密群聊",
-    navGovernance: "台账与公约",
-    navNotify: "推送与免打扰",
-    navOwner: "主号洞察",
-    navKeyring: "密钥箱设置",
+    tideMotion: "星轨动效", tideTrend: "用量趋势", tideWeek: "近 7 天", tideMonth: "近 30 天", tideMembers: "家庭成员", tideAll: "查看全部 →",
+    navOverview: "总览",
+    navSeats: "成员",
+    navVotes: "投票",
+    navChat: "群聊",
+    navGovernance: "公约",
+    navNotify: "通知",
+    navOwner: "洞察",
+    navKeyring: "密钥箱",
     railPolicyLine1: "不含 Flow 积分",
     railPolicyLine2: "仅护栏提醒 · 不自动降档",
 
@@ -5307,14 +5269,14 @@ export const I18N = {
     wsReconnectingSuffix: "s)…",
     wsReconnectTitle: "点击重新连接实时推送",
     lastUpdatedPrefix: "同步于 ",
-    vaultLocked: "未解锁密钥箱（密文视图）",
-    vaultUnlocked: "密钥箱已解锁（内存解密）",
+    vaultLocked: "密钥箱未解锁",
+    vaultUnlocked: "密钥箱已解锁",
     keyringChipLocked: "未解锁",
     keyringChipUnlocked: "已解锁",
     btnExpand: "展开",
     btnCollapse: "收起",
     btnCopyStatusCard: "复制状态卡",
-    btnCopyStatusCardTitle: "复制零 PII 脱敏配额状态卡（适配微信 / QQ / Telegram / Discord）",
+    btnCopyStatusCardTitle: "复制脱敏配额摘要，可直接发到聊天群",
     btnPrivacyBlur: "防窥模糊",
     btnPrivacyBlurOn: "已开启防窥",
     btnSignOutToken: "退出登录",
@@ -5336,96 +5298,98 @@ export const I18N = {
     vaultAutoLockWarnPrefix: "本地密钥箱将在 ",
     vaultAutoLockWarnSuffix: " 秒后自动锁定并清零内存密钥。",
 
-    adminAuthTitle: "零知识双密钥加密解锁",
-    adminAuthSub: "家庭共享密钥 · 主号管理员密钥 · 部署令牌",
-    adminAuthDesc: "明文密钥仅留在浏览器内存参与本地 PBKDF2-600k 派生，绝不上传服务端。成员输入家庭共享密钥可实时查看各席位整体用量（不可见模型与使用时间）；主号输入管理员主密钥可额外解密各账号模型分布。",
-    handoffPendingHint: "已检测到免 PIN 认领直达链接，输入家庭共享密钥解锁后将自动认领您的家庭席位。",
-    authBootGuideTitle: "首次部署引导 · 3 步启用零知识家庭中心",
-    authBootGuideSub: "当前云端尚未创建家庭组，已自动切换至「部署管理员令牌」标签页：",
-    authBootStep1: "在下方粘贴部署时生成的 DASHBOARD_ADMIN_TOKEN 并点击「解锁控制台」。",
-    authBootStep2: "完成首次家庭组初始化，并离线备份自动生成的双密钥（家庭共享密钥 + 主号管理员密钥）。",
-    authBootStep3: "生成一次性 agy-join:// 加入串，在本地插件「绑定与安全」页粘贴并输入家庭共享密钥完成入组。",
-    kdfLabelAlgo: "本地密钥派生",
-    kdfLabelCipher: "端到端加密信封",
-    authDemoHint: "想先浏览精密仪表台与离线交互？",
+    adminAuthTitle: "解锁家庭控制台",
+    adminAuthSub: "支持家庭共享密钥、主号密钥或部署令牌",
+    adminAuthDesc: "密钥仅在当前浏览器本地解密，不会上传服务器。成员可查看整体配额与投票，主号可查看完整统计与管理设置。",
+    handoffPendingHint: "检测到免密认领链接，输入家庭共享密钥后将自动绑定您的席位。",
+    authBootGuideTitle: "首次部署 · 3 步开启家庭中心",
+    authBootGuideSub: "尚未创建家庭组，请先使用部署管理员令牌初始化：",
+    authBootStep1: "粘贴部署时生成的管理员令牌，点击「解锁控制台」。",
+    authBootStep2: "填写初始信息，并妥善保存生成的家庭共享密钥与主号密钥。",
+    authBootStep3: "生成设备加入串，在本地插件「绑定与安全」中粘贴即可入组。",
+    kdfLabelAlgo: "本地解密",
+    kdfLabelCipher: "端到端加密",
+    authDemoHint: "想先体验完整界面与交互？",
     btnOpenDemo: "打开离线演示",
-    winClientGuide: "客户端插件安装：Windows 10/11 请从 GitHub Releases 下载运行 install-from-release.ps1（或解压发行包运行 install.ps1）；macOS / Linux 请运行 scripts/install.sh（支持免编译安装与 agy-join:// 一键入组）。",
+    winClientGuide: "插件安装：Windows 运行 install-from-release.ps1（或 install.ps1），macOS / Linux 运行 scripts/install.sh。",
     tabAuthFamily: "家庭共享密钥",
     tabAuthOwner: "主号管理员密钥",
     tabAuthToken: "部署管理员令牌",
-    familyKeyLoginLabel: "家庭共享密钥（同家庭一致 · 仅本地派生）",
+    familyKeyLoginLabel: "家庭共享密钥",
     familyKeyLoginPlaceholder: "输入 agy-fam-v1-… 家庭共享密钥",
-    btnUnlockFamilyView: "解锁成员实时视图",
-    ownerKeyLoginLabel: "家庭主号管理员密钥（仅主号持有）",
+    btnUnlockFamilyView: "进入成员视图",
+    ownerKeyLoginLabel: "主号管理员密钥",
     ownerKeyLoginPlaceholder: "输入 agy-own-v2-… 主号管理员密钥",
-    btnUnlockOwnerView: "解锁主号管理员视图",
-    adminTokenLabel: "控制台管理员令牌 (Break-Glass)",
-    adminTokenPlaceholder: "粘贴高熵 DASHBOARD_ADMIN_TOKEN…",
+    btnUnlockOwnerView: "进入主号视图",
+    adminTokenLabel: "部署管理员令牌",
+    adminTokenPlaceholder: "粘贴部署管理员令牌…",
     btnUnlockDashboard: "解锁控制台",
-    btnDerivingKey: "正在执行 PBKDF2-600k 本地派生…",
+    btnDerivingKey: "正在本地解密验证…",
 
-    driftTitle: "反拼车账实差额 / 幽灵掉额告警：",
-    driftDesc: "检测到 Antigravity 官方总剩余额度下降幅度明显大于已装插件成员回传的消耗总和，可能存在未装插件席位或其他设备正在消耗额度。",
+    driftTitle: "未归因用量提醒：",
+    driftDesc: "官方已用额度明显高于已装插件成员的回传总和，可能有未装插件的成员或设备正在使用。",
 
-    keyringTitle: "本地 WebCrypto 端到端加密密钥箱（仅驻留内存 · 可配自动锁）",
-    keyringDesc: "PBKDF2-HMAC-SHA256（600,000 次迭代）→ HKDF-SHA256 → AES-256-GCM 与 ECDH P-256 非对称信封。明文密钥永不离开浏览器内存。",
+    keyringTitle: "本地密钥箱与安全设置",
+    keyringDesc: "密钥仅保存在浏览器内存中，支持定时自动锁定，不会上传明文。",
     autoLockLabel: "自动锁定",
-    btnGenPasskey: "生成全新 256 位口令",
+    btnGenPasskey: "随机生成新口令",
     btnSetupDualKeys: "配置 / 轮换双密钥",
-    btnLockVault: "锁定并擦除内存",
+    btnLockVault: "锁定并清除内存",
+    issueView:"签发只读码（15 分钟，替换旧码）", revokeView:"撤销只读码",
+    otherFamilyTitle:"查看其他家庭用量（只读）", otherFamilyHelp:"可临时授权查看同一站点下的其他家庭（仅只读，关闭即清除）。", otherFamilyAdd:"授权查看",
     familyIdLabel: "家庭组 ID",
-    passkeyLabel: "家庭共享口令 (Family Key)",
-    btnUnlockVault: "派生密钥并本地解密",
-    memberEcdhTitle: "私有群聊 ECDH P-256 成员公钥",
-    memberEcdhDesc: "注册本席位非对称公钥后，私有子群可按成员独立封装房间密钥，踢人轮换后前成员无法解密新消息。",
-    btnRegisterMemberEcdh: "生成并登记公钥",
-    memberEcdhRegistered: "已登记本会话公钥",
-    dualKeySetupTitle: "主号双密钥初始化 / 安全轮换向导（ECDH P-256 非对称模型隔离）",
-    dualKeySetupDesc: "一键生成家庭共享密钥与主号管理员密钥。轮换将记录密钥版本并立即注销全体网页会话，操作前会强制弹出离线备份卡。",
+    passkeyLabel: "家庭共享口令",
+    btnUnlockVault: "解锁密钥箱",
+    memberEcdhTitle: "私有群聊设备密钥",
+    memberEcdhDesc: "登记本机密钥后可加入私有加密群聊，成员移出后自动隔离新消息。",
+    btnRegisterMemberEcdh: "生成并登记密钥",
+    memberEcdhRegistered: "已登记本机密钥",
+    dualKeySetupTitle: "双密钥配置与轮换",
+    dualKeySetupDesc: "生成或更换家庭共享密钥与主号密钥。轮换后需重新登录网页，操作前会提示离线备份。",
     dualKeyFamilyOutLabel: "家庭共享密钥（发给家庭成员）",
     dualKeyOwnerOutLabel: "主号管理员密钥（仅主号私存）",
     btnGenDualKeys: "生成一对新密钥",
-    btnSaveDualKeys: "初始化 / 轮换并生效",
+    btnSaveDualKeys: "保存并生效",
     keyVersionsTitle: "密钥版本记录",
-    epochRotateCheckboxLabel: "启用前向保密纪元轮换 (Epoch Rotation)",
-    epochRotateHint: "开启后将创建全新加密纪元（使用新密钥封包上一纪元密钥以保留历史数据），移除旧成员后其无法解密未来新密文。",
-    keyEpochsTitle: "前向保密加密纪元链 (Key Epochs)",
-    ownerTransferTitle: "两步移交主号所有权",
-    ownerTransferDesc: "将主号所有权移交给另一位处于活跃已授权状态的成员席位（目标席位将自动升为管理员）。",
+    epochRotateCheckboxLabel: "启用新加密纪元（旧成员无法解密后续数据）",
+    epochRotateHint: "开启后将切换为新纪元，历史数据仍可正常查看，被移除成员无法解密之后的新内容。",
+    keyEpochsTitle: "加密纪元记录",
+    ownerTransferTitle: "移交主号权限",
+    ownerTransferDesc: "将主号身份移交给另一位已授权成员，目标成员将自动升为管理员。",
     btnTransferOwner: "移交主号",
-    sessionsRevokeTitle: "网页会话应急安全管理",
-    sessionsRevokeDesc: "当成员设备丢失或移除席位后，可一键使全体已认领的网页会话与未消费直达令牌立即失效。",
+    sessionsRevokeTitle: "注销全部网页登录",
+    sessionsRevokeDesc: "设备丢失或成员退出时，可一键让所有已登录网页会话立即失效。",
     btnRevokeAllSessions: "注销全体网页会话",
 
-    bootTitle: "首次自建家庭中心初始化",
-    bootDesc: "当前 D1 数据库尚未创建家庭组。请使用浏览器本地派生的盲化 ID 完成零知识家庭组初始化。",
-    bootEmailLabel: "您的 Antigravity 账号邮箱（仅本地计算盲化哈希，绝不上传）",
-    bootNickLabel: "管理员显示昵称（浏览器本地端到端加密）",
+    bootTitle: "初始化家庭中心",
+    bootDesc: "尚未创建家庭组，填写主号信息即可开始使用。",
+    bootEmailLabel: "您的 Antigravity 账号邮箱（仅本地匿名处理，不上传原文）",
+    bootNickLabel: "管理员昵称",
     bootNickPlaceholder: "管理员（主账号）",
-    bootFamilyNameLabel: "家庭组名称（可选 · 浏览器本地端到端加密）",
+    bootFamilyNameLabel: "家庭组名称（可选）",
     bootFamilyNamePlaceholder: "例如：家庭 AI 共享中心",
     bootPrivacyLabel: "隐私模式",
-    bootPrivacyStrict: "严格端到端加密（推荐 · 加密模型明细与成员备注）",
-    bootPrivacyStd: "匿名哈希标准模式（Coming Soon · 暂未开放）",
+    bootPrivacyStrict: "全端到端加密（推荐）",
+    bootPrivacyStd: "标准模式（暂未开放）",
     bootAdminAntigravityFieldLabel: "管理员本人 Antigravity 权限",
     bootAdminAntigravityLabel: "管理员本人开通 Antigravity AI 权限",
     btnBootstrap: "初始化家庭中心",
 
-    kpiTodayCost: "当前窗口整体已用",
-    kpiTodaySteps: "插件回传 / 未归因差额",
+    kpiTodayCost: "选中窗口已用",
+    kpiTodaySteps: "插件回传 / 未归因",
     kpiReconHint: "与官方总消耗实时比对",
-    kpiMembersCount: "授权席位 / 已装插件",
+    kpiMembersCount: "授权席位 / 已安装",
     kpiSeatsHintAllOk: "所有授权席位均已装载插件",
     kpiSeatsHintMissingSuffix: " 位授权席位尚未装载插件",
-    kpiPendingGrants: "进行中提额民主投票",
+    kpiPendingGrants: "待表决提额",
     kpiGrantsHint: "授权成员过半同意生效",
     kpiGrantsHintQuorumPrefix: "需过半同意（",
     kpiGrantsHintQuorumSuffix: " 票）",
 
-    poolTitleGemini: "Gemini 模型",
-    poolSubGemini: "覆盖 Gemini 4 Neon / Gemini Pro / Flash 等 Google 模型",
-    poolTitle3p: "Claude / GPT 第三方模型",
-    poolSub3p: "覆盖 Claude Opus / Sonnet、GPT 等第三方模型",
+    poolTitleGemini: "Gemini",
+    poolSubGemini: "Gemini Pro 与 Flash 共享",
+    poolTitle3p: "Claude / GPT",
+    poolSub3p: "Claude、GPT 等第三方模型共享",
     poolTitleArgon: "前沿实验模型",
     poolSubArgon: "前沿实验模型独立配额池",
     poolTitleOther: "其他 Antigravity 配额",
@@ -5444,14 +5408,14 @@ export const I18N = {
     bucketShortGemini5h: "Gemini 5小时",
     bucketShortGeminiWeekly: "Gemini 周限额",
 
-    bucketsTitle: "Antigravity 双周期精密配额仪",
-    bucketsDesc: "仅追踪 Antigravity 额度（不含 Flow 积分），按 6 档多色标尺实时预警，绝不自动降档模型。",
+    bucketsTitle: "模型配额",
+    bucketsDesc: "按 5 小时和每周窗口分别统计，不含 Flow 积分。",
     calibPendingPill: "池容量校准中",
     calibReadyPill: "池容量已校准",
     policyRevPrefix: "策略版本 #",
-    geminiFallbackTip: "当前 Claude / GPT 共享池余量偏紧，而 Gemini 模型池余量充裕。常规问答可手动切换至 Gemini 池（仅温和建议，绝不自动降档）。",
-    promptCreditsTitle: "付费 AI Credits（与基础套餐配额严格分列）",
-    promptCreditsStandby: "等待桌面端上报 Prompt Credits 采样 · 建议在账号设置中保持 AI Credit Overages = Never",
+    geminiFallbackTip: "Claude / GPT 余量偏紧，Gemini 池余量充裕，日常任务可手动切至 Gemini（仅建议，不自动切换）。",
+    promptCreditsTitle: "付费 AI Credits（与套餐配额分开统计）",
+    promptCreditsStandby: "等待桌面端同步 · 建议在账号设置中保持 AI Credit Overages = Never",
     promptCreditsGuardOk: "防扣硬锁就绪",
     promptCreditsGuardActive: "1% 防误扣硬锁已激活",
     promptCreditsDropAlert: "检测到付费积分异常下降",
@@ -5461,7 +5425,7 @@ export const I18N = {
     unsampledPct: "--%",
     unsampledBadge: "待采样",
     unsampledFoot: "尚无客户端上报此窗口采样",
-    bindingConstraintTag: "当前瓶颈窗口",
+    bindingConstraintTag: "余量最低",
     creditHardLockReadyTag: "1% 付费积分防误扣硬锁就绪",
     creditHardLockActiveTag: "付费积分防误扣硬锁生效中",
     dailyPaceLabel: "日均建议可用",
@@ -5476,10 +5440,10 @@ export const I18N = {
     elasticFrozenTag: "弹性池已冻结 (<20%)",
     gaugeLegendRemain: "亮色刻度表示剩余可用",
     gaugeLegendUsed: "暗槽刻度表示当前已用",
-    gaugeScaleCaption: "28 格精密光学标尺 · 不自动降档",
+    gaugeScaleCaption: "每条标尺 28 格 · 不自动降档",
 
-    reconTitle: "反拼车账实对账光学标尺",
-    reconDesc: "实时比对官方总消耗与已装插件家庭成员回传消耗之和，若出现偏差或零步数掉额立即标示斜纹告警段。",
+    reconTitle: "用量核对",
+    reconDesc: "对照官方用量与成员回传记录，斜纹标出未归因差额。",
     btnAnonView: "匿名占比视图",
     btnAnonViewOn: "已匿名展示",
     anonSeatPrefix: "席位 ",
@@ -5492,18 +5456,18 @@ export const I18N = {
     reconReportedLbl: "已装插件回传",
     reconGapLbl: "未归因差额",
     reconSuspectHint: "检测到差额，未装插件席位：",
-    reconSuspectNote: "。系统不猜测个人具体用量，建议提醒装载插件。",
-    reconRulerAria: "账实对账光学标尺",
-    reconPendingInstallTitle: "待安装插件提醒（当前共享池尚未掉额）",
-    reconPendingInstallDesc: "以下拥有 Antigravity 权限的成员尚未安装插件，可提醒其尽快安装以便纳入对账：",
-    reconActiveUnmonitoredTitle: "检测到未归因消耗 · 请重点核查未装插件授权成员",
-    reconActiveUnmonitoredDesc: "官方总已用超过已装插件回传之和；尚未安装插件的 Antigravity 授权成员：",
-    reconOfflineSuspectPrefix: "离线或完整性异常授权成员：",
-    reconRestrictedViolationPrefix: "受限席位异常上报记录：",
+    reconSuspectNote: "。不猜测个人具体消耗，建议提醒安装插件。",
+    reconRulerAria: "用量核对标尺",
+    reconPendingInstallTitle: "待安装插件提醒",
+    reconPendingInstallDesc: "以下有使用权限的成员尚未安装插件，可提醒其安装以便核对：",
+    reconActiveUnmonitoredTitle: "存在未归因用量 · 请核对未装插件成员",
+    reconActiveUnmonitoredDesc: "官方已用超过成员回传总和，尚未安装插件的授权成员：",
+    reconOfflineSuspectPrefix: "离线或状态异常的授权成员：",
+    reconRestrictedViolationPrefix: "无权限席位异常记录：",
 
-    violationsTitle: "全组公平违规与防篡改动态",
-    violationsDesc: "公开透明、全员只读可见（管理员亦不可删除）：记录无权限使用尝试、插件文件篡改或 Hook 异常告警。",
-    violationsEmpty: "当前全组运行正常，暂无无权限违规或防篡改告警记录。",
+    violationsTitle: "违规与异常记录",
+    violationsDesc: "全员公开只读（管理员不可删），记录越权使用与插件异常。",
+    violationsEmpty: "运行正常，暂无违规或异常记录。",
     violationActorAdmin: "管理员",
     violationActorMember: "成员",
     violationRestrictedAttempt: "无权限使用尝试（已拦截）",
@@ -5513,10 +5477,10 @@ export const I18N = {
     violationStateTamper: "本地状态文件被篡改",
     violationHookSuspect: "Hook 异常或疑似绕过",
 
-    leasesTitle: "180 秒防撞车租约与排麦队列",
-    leasesDesc: "协议层自动隐去发起账号 ID 与启动时刻，仅提示成员错峰发起重型并发任务。",
+    leasesTitle: "任务租约与队列",
+    leasesDesc: "匿名提示当前重任务占用与排队预约，方便成员错峰使用。",
     leasesActiveSuffix: " 个活跃",
-    leasesEmpty: "当前无正在运行的 /swarm 或 /goal 高负载租约，可正常发起任务。",
+    leasesEmpty: "当前没有正在进行的重任务，可直接开始。",
     leaseRemainPrefix: "剩余 ",
     leaseRemainSuffix: " / 180 秒",
     leaseKeyPool: "占用模型池",
@@ -5541,27 +5505,27 @@ export const I18N = {
     btnSlotReserveSubmit: "加入排麦",
     btnSlotRequestGrace: "发送温和交接宽限请求",
     slotQueueSubhead: "错峰排麦预约队列",
-    slotQueueEmpty: "当前暂无排队预约，直接发起任务或点击右上角预约重型任务时段。",
+    slotQueueEmpty: "暂无排队预约，可直接发起任务或提前占坑。",
     slotReleaseBtn: "取消预约",
     slotGraceRequested: "已请求温和交接",
     slotOwnTag: "我的预约",
     slotOtherMemberTag: "家庭成员预约",
 
-    enrollTitle: "一次性设备绑定码与加入串",
-    enrollDesc: "服务端仅存 SHA-256 哈希。支持生成 Windows 一键加入串与二维码（不含家庭口令）。",
+    enrollTitle: "添加设备",
+    enrollDesc: "生成一次性绑定码、加入串或二维码（不含家庭口令，需单独告知）。",
     enrollTtlLabel: "有效期",
     enrollTtl15m: "15 分钟",
     enrollTtl1h: "1 小时",
     enrollTtl24h: "24 小时",
     enrollCountLabel: "数量",
-    enrollBindSeatLabel: "绑定目标席位（推荐 · 防止跨席位冒充）",
+    enrollBindSeatLabel: "预绑定席位（推荐）",
     enrollUnboundSeatOpt: "不预绑定（兼容任意席位）",
     btnIssueEnroll: "生成一次性绑定码与加入串",
     enrollRawCodeLabel: "绑定码",
     btnCopyCode: "复制绑定码",
     btnCopyJoinUri: "复制一键加入串",
     enrollJoinDetailSummary: "查看一键加入串与二维码（不含口令）",
-    enrollApiHostLabel: "Agent 同步接口地址 (AGENT_API_HOST)",
+    enrollApiHostLabel: "同步服务地址",
     enrollActiveListSummary: "查看未消费绑定码列表与撤销",
     enrollActiveEmpty: "当前无未消费的绑定码。",
     enrollRevokeBtn: "撤销",
@@ -5572,33 +5536,33 @@ export const I18N = {
     enrollCountdownPrefix: "剩余 ",
     enrollExpiredTag: "已过期",
 
-    seatClaimTitle: "认领您的家庭席位（用于提额民主投票、排麦与 6 人群聊）",
-    seatClaimDesc: "普通查看家庭实时整体用量无需认领；参与投票、排麦或进入 6 人群聊前，请从 Antigravity 插件打开「免 PIN 认领直达链接」，或在下方选择席位并输入 6 位个人 PIN 码。",
-    seatClaimSelectLabel: "选择您的家庭席位",
-    seatClaimPinLabel: "6 位个人成员 PIN 码",
+    seatClaimTitle: "认领您的家庭席位",
+    seatClaimDesc: "仅看配额无需认领；参与投票、排麦或群聊前，可从插件直达认领，或在下方用 6 位 PIN 绑定。",
+    seatClaimSelectLabel: "选择您的席位",
+    seatClaimPinLabel: "6 位个人 PIN 码",
     btnClaimSeat: "验证并绑定席位",
 
-    grantsTitle: "单窗口临时提额民主表决",
-    grantsDesc: "仅限授权成员参与，一人一票且同意过半即在 100ms 内开放本窗口限额，支持撤回与法定人数配置。",
+    grantsTitle: "临时提额投票",
+    grantsDesc: "授权成员一人一票，过半同意立即生效，支持撤回与规则设置。",
     btnVotingSettings: "投票规则",
-    votingQuorumLabel: "法定人数口径",
-    quorumAll: "全体授权成员 (all)",
-    quorumActive24h: "近 24 小时活跃成员 (active_24h)",
-    quorumOnline: "当前在线成员 (online)",
+    votingQuorumLabel: "过半计算方式",
+    quorumAll: "全体授权成员",
+    quorumActive24h: "近 24 小时活跃成员",
+    quorumOnline: "当前在线成员",
     votingTtlLabel: "默认投票超时",
     btnSaveVotingSettings: "保存投票规则",
     btnNewGrant: "+ 发起提额申请",
-    grantMemberSelectLabel: "申请提额的家庭席位",
+    grantMemberSelectLabel: "申请提额的席位",
     grantBucketLabel: "目标模型与限额窗口",
-    grantResetLabel: "自动匹配的窗口重置时间",
-    grantResetAdvanced: "高级：查看 / 调整 UTC 毫秒时间戳",
+    grantResetLabel: "当前窗口重置时间",
+    grantResetAdvanced: "高级：手动调整时间戳",
     grantExtraPctLabel: "额外额度 (%)",
-    grantReasonLabel: "用途说明（端到端加密 · 供授权成员投票参考）",
+    grantReasonLabel: "申请说明（加密发送，供投票参考）",
     grantReasonPlaceholder: "例如：正在收尾发版前全量回归测试",
-    grantVaultLockedWarn: "密钥箱当前未解锁，用途说明无法本地加密，请先解锁密钥箱否则理由不会被附加。",
+    grantVaultLockedWarn: "密钥箱未解锁，申请说明将不会附带，请先解锁密钥箱。",
     btnSubmitGrant: "提交提额申请",
-    grantsEmpty: "当前窗口周期内暂无临时提额申请单。",
-    grantsNeedClaimHint: "单窗口提额投票仅限拥有 Antigravity 使用权限的家庭成员查看与参与。请在上方认领您的授权席位（或从插件打开免 PIN 认领直达链接）。",
+    grantsEmpty: "当前周期内暂无临时提额申请。",
+    grantsNeedClaimHint: "仅限有 Antigravity 权限的成员参与投票，请先认领席位。",
     grantWindowResetPrefix: "窗口重置：",
     grantPoolRemPrefix: "当前池余 ",
     grantExpiresPrefix: "投票截止：",
@@ -5620,19 +5584,19 @@ export const I18N = {
     grantStatusWithdrawn: "申请人已撤回",
     grantStatusPending: "投票中",
 
-    chatTitle: "家庭 6 人端到端加密群聊",
-    chatDesc: "房间独立 AES-256-GCM 密钥与成员 ECDH 封装，网页与桌面插件实时互通。",
-    chatE2eeBadge: "E2EE 加密",
+    chatTitle: "家庭加密群聊",
+    chatDesc: "家庭成员端到端加密沟通，网页与插件实时同步。",
+    chatE2eeBadge: "端到端加密",
     btnRoomMembers: "群成员",
     btnNewChatRoom: "+ 新建群聊",
-    chatRoomNameLabel: "群聊名称（端到端加密）",
+    chatRoomNameLabel: "群聊名称",
     chatRoomNamePlaceholder: "例如：今晚发版协同小群",
-    btnCreateChatRoom: "创建加密群聊",
-    chatSelectMembersLabel: "勾选群成员（上限 6 人）",
+    btnCreateChatRoom: "创建群聊",
+    chatSelectMembersLabel: "选择群成员（上限 6 人）",
     btnChatAddMember: "拉人进群",
     btnChatRemoveMember: "移出",
     btnChatLeaveRoom: "退出该群",
-    chatMsgPlaceholder: "输入加密群聊消息（回车发送）…",
+    chatMsgPlaceholder: "输入消息（回车发送）…",
     btnChatShareQuota: "发配额卡",
     btnChatSend: "发送",
     chatRoomsEmpty: "暂无加密群聊，点击右上角新建（最多邀 6 人）。",
@@ -5646,18 +5610,18 @@ export const I18N = {
     chatNoCandidates: "全部家庭成员均已在群内",
     chatDecryptFailed: "[密文无法解密 · 请确认家庭口令或房间密钥版本]",
 
-    membersTitle: "家庭 6 席位权限与插件装载矩阵",
-    membersDesc: "清晰掌握 6 个家庭席位的 Antigravity 授权状态、插件装载健康度、4 窗口独立保底弹性策略与当前整体用量。",
-    seatsViewOwnerPill: "主号视图 · 可管理策略",
-    seatsViewMemberPill: "成员视图 · 已隐藏模型与时刻",
-    seatsFootOwner: "当前为主号管理员视图；普通成员使用家庭共享密钥登录时，模型分布与使用时刻将自动严格隐藏。",
-    seatsFootMember: "当前处于家庭共享密钥成员视图，仅展示各席位实时整体用量与插件装载健康度，不包含模型或历史时刻。",
-    btnAddMember: "+ 授权 / 限制成员槽位",
-    memberFormTitleAdd: "新增家庭成员席位与 4 窗口配额策略",
-    memberFormTitleEdit: "编辑家庭成员席位与 4 窗口配额策略",
-    memberEmailLabel: "成员邮箱（浏览器本地派生 64 位盲化 ID 与脱敏前缀）",
+    membersTitle: "席位与权限",
+    membersDesc: "管理 6 个家庭席位的授权、插件状态与各窗口配额比例。",
+    seatsViewOwnerPill: "主号视图",
+    seatsViewMemberPill: "成员视图",
+    seatsFootOwner: "主号可管理席位与策略；普通成员看不到模型明细与具体使用时间。",
+    seatsFootMember: "成员视图仅展示各席位整体用量与插件状态，不公开模型明细与使用时间。",
+    btnAddMember: "+ 添加 / 编辑席位",
+    memberFormTitleAdd: "新增家庭席位",
+    memberFormTitleEdit: "编辑家庭席位",
+    memberEmailLabel: "成员邮箱（仅本地匿名处理）",
     memberEmailMaskedPrefix: "本地脱敏预览：",
-    memberPermsSectionTitle: "家庭共享权益权限与自定义标签（端到端加密 · 全员可见）",
+    memberPermsSectionTitle: "共享服务权限与标签（全员可见）",
     permAntigravity: "Antigravity AI",
     permGoogleOne: "Google One 云盘",
     permYoutubePremium: "YouTube Premium",
@@ -5670,34 +5634,34 @@ export const I18N = {
     permShortPlayFamily: "Play 家庭库",
     permYes: "有",
     permNo: "无",
-    memberTagsInputLabel: "自定义标签（逗号分隔，最多 8 个短标签）",
+    memberTagsInputLabel: "自定义标签（逗号分隔，最多 8 个）",
     memberTagsPlaceholder: "例如：主力开发, 影音共享, 夜间使用",
-    memberRestrictedAdminHint: "公平治理模式：管理员设为受限 (0%) 后仍保留完整网页管理权限，但本人使用 Antigravity 将被同等拦截并向全员公开告警。",
-    memberBlindIdLabel: "或直接填入 64 位盲化 ID",
+    memberRestrictedAdminHint: "设为受限后，管理员仍可管理网页，但本人使用 Antigravity 会被同等拦截并公示。",
+    memberBlindIdLabel: "或填入匿名席位 ID",
     memberBlindIdPlaceholder: "解锁密钥箱后输入邮箱将自动填充",
-    memberNickLabel: "成员昵称备注（本地端到端加密）",
+    memberNickLabel: "成员昵称",
     memberNickPlaceholder: "例如：林栖（后端开发）",
-    memberPolicyLabel: "访问授权策略",
-    memberPolicyAuthOpt: "已授权（保底配额 + 公共弹性共享池）",
-    memberPolicyRestOpt: "受限号位（0% 额度 · 原位拦截）",
+    memberPolicyLabel: "Antigravity 权限",
+    memberPolicyAuthOpt: "已授权（保底 + 弹性共享）",
+    memberPolicyRestOpt: "受限（0% 额度 · 自动拦截）",
     memberRoleLabel: "成员角色",
-    roleMemberOpt: "普通成员 (Member)",
-    roleAdminOpt: "管理员 (Admin)",
-    memberStatusLabel: "席位生命周期状态",
-    memberStatusActive: "正常活跃 (Active)",
-    memberStatusPaused: "暂时停用 (Paused)",
-    memberStatusExpired: "已到期停用 (Expired)",
+    roleMemberOpt: "普通成员",
+    roleAdminOpt: "管理员",
+    memberStatusLabel: "席位状态",
+    memberStatusActive: "正常活跃",
+    memberStatusPaused: "暂时停用",
+    memberStatusExpired: "已到期",
     memberExpiresDateLabel: "自动到期日（可选）",
-    member4BucketTitle: "全 4 窗口独立保底比例 (%) / 弹性上限 (%)（约束：上限 >= 保底，全组保底总和 <= 100%）",
+    member4BucketTitle: "4 个窗口配额比例：保底 (%) / 弹性上限 (%)（上限 ≥ 保底，全组保底和 ≤ 100%）",
     policyErrBurstBelowFloor: "弹性上限不可低于保底比例，请调整后再保存。",
     policyErrSumExceeds100: "全组保底比例总和超过 100%，请降低部分席位保底值。",
-    btnSaveMember: "保存成员与 4 窗口策略",
-    thMember: "席位成员（昵称 / 脱敏邮箱）",
-    thRolePolicy: "角色、权限与标签",
-    thPluginInstalled: "插件在线与完整性",
-    thFloorBurst: "保底额度与弹性上限",
-    thTodayUsage: "当前整体用量（6 档色）",
-    thQuickTune: "快捷管理操作",
+    btnSaveMember: "保存成员与配额策略",
+    thMember: "成员",
+    thRolePolicy: "权限与标签",
+    thPluginInstalled: "插件状态",
+    thFloorBurst: "保底 / 上限",
+    thTodayUsage: "当前用量",
+    thQuickTune: "操作",
     blindPrefix: "盲化号 #",
     roleAdmin: "管理员",
     roleRestrictedAdmin: "受限管理员 (0%)",
@@ -5729,8 +5693,8 @@ export const I18N = {
     btnRestrictZero: "设为受限",
     btnSetPin: "设 6 位 PIN",
     btnRemoveSeat: "移除席位",
-    devicesSubhead: "已注册 Ed25519 设备（零主机名 · 零公网 IP · 支持绑定与远程吊销）",
-    devicesEmpty: "暂无已绑定设备，可在右上角生成一次性绑定码与加入串。",
+    devicesSubhead: "已绑定设备（不记录主机名与 IP，支持远程解绑或吊销）",
+    devicesEmpty: "暂无已绑定设备，可在总览页生成一次性绑定码加入。",
     devicePrefix: "设备 ",
     deviceStatusActive: "正常在线",
     deviceStatusRevoked: "已吊销",
@@ -5740,20 +5704,20 @@ export const I18N = {
     deviceUnbindBtn: "解绑",
     deviceRevokeBtn: "吊销设备",
 
-    govTitle: "家庭生命周期台账、共享公约与软治理套件（全端到端加密）",
-    govDesc: "所有入组日、12 个月 Google Play 跨组冷却解锁日、分摊续费记录、家庭名称与公约均由家庭密钥本地 AES-256-GCM 加密，服务端永不可见明文。",
+    govTitle: "台账、公约与沟通助手",
+    govDesc: "记录入组日期、冷却期、分摊续费与家庭公约，所有内容均在本地加密保存。",
     btnEditFamilyName: "设置家庭组名",
-    btnSaveLedger: "加密保存台账",
-    pitfallTitle: "入组与共享必读避坑提示（Google One 家庭组规则）",
-    pitfallRule1: "双独立 AI Pro 订阅加入同一家庭组可能不会叠加 Antigravity 共享池配额，入组前请确认避免重复付费。",
-    pitfallRule2: "退出家庭组受 Google Play 12 个月跨组冷却期限制（期间仅可重回原家庭组，无法加入其他新家庭组）。",
-    pitfallRule3: "仅限彼此信任的真实家庭成员，留意家庭付款方式边界；各成员 Gmail、Drive 与 AI 对话正文彼此严格隔离。",
-    ledgerCardTitle: "席位生命周期与分摊续费台账（E2EE）",
+    btnSaveLedger: "保存台账",
+    pitfallTitle: "Google One 家庭组注意事项",
+    pitfallRule1: "同一家庭组内多个独立 AI 订阅通常不会叠加配额，入组前请确认避免重复付费。",
+    pitfallRule2: "退出家庭组后有 12 个月冷却期，期间不能加入其他家庭组（仅可重回原组）。",
+    pitfallRule3: "仅与信任的亲友共享，留意家庭付款方式；各人的邮件、云盘与 AI 对话彼此独立。",
+    ledgerCardTitle: "席位周期与分摊台账",
     ledgerLockedPill: "需解锁密钥箱",
-    ledgerSyncedPill: "已端到端解密",
+    ledgerSyncedPill: "已解密",
     ledgerCycleLabel: "续费周期",
-    cycleMonthly: "按月 (Monthly)",
-    cycleYearly: "按年 (Yearly)",
+    cycleMonthly: "按月",
+    cycleYearly: "按年",
     ledgerCurrencyLabel: "计价币种",
     ledgerRenewalDayLabel: "每月续费日",
     ledgerJoinDateLabel: "入组日期",
@@ -5765,26 +5729,26 @@ export const I18N = {
     ledgerCooldownUnset: "未登记入组日",
     ledgerPaidOk: "当期已结清",
     ledgerPaidDue: "待续费分摊",
-    renewalQuickSendLabel: "一键向已配置外部推送发送零 PII 温和续费提醒：",
+    renewalQuickSendLabel: "一键发送温和续费提醒：",
     btnNotifyT7: "T-7 提醒",
     btnNotifyT3: "T-3 提醒",
     btnNotifyT1: "T-1 提醒",
-    covenantCardTitle: "家庭共享公约卡（E2EE · 全体成员可见）",
+    covenantCardTitle: "家庭共享公约",
     overageNeverBadge: "推荐 Overages = Never",
     overageAskBadge: "约定 Overages = Ask",
     overageCustomBadge: "自定义超额约定",
     btnEditCovenant: "编辑公约",
     covenantRulesInputLabel: "公约条款（每行一条）",
     covenantOverageLabel: "建议 AI Credit Overages 设置",
-    overageOptNever: "Never（严格关闭付费积分超额扣费 · 推荐）",
+    overageOptNever: "Never（关闭付费积分超额扣费 · 推荐）",
     overageOptAsk: "Ask（超额前逐次确认）",
     overageOptCustom: "Custom（家庭自定义约定）",
     covenantQuietNoteLabel: "夜间与错峰补充说明",
-    btnSaveCovenant: "加密保存公约",
-    diplomacyTitle: "「先私后群」软治理温和话术生成器",
+    btnSaveCovenant: "保存公约",
+    diplomacyTitle: "温和提醒话术",
     scopePrivateFirst: "优先私信沟通",
     scopeGroupNeutral: "群内中性播报",
-    diplomacyScenarioLabel: "选择提醒场景（零指责 · 纯数据中性措辞）",
+    diplomacyScenarioLabel: "选择提醒场景",
     scenBudgetNudge: "个人配额节奏温和私信",
     scenRenewal: "共享订阅续费温和提醒",
     scenPoolBroadcast: "群内中性水位同步播报",
@@ -5793,10 +5757,10 @@ export const I18N = {
     btnCopyDiplomacy: "复制温和话术",
     btnSendToChat: "发至当前群聊",
 
-    whTitle: "零 PII 外部异步推送渠道（Webhook / Telegram / 飞书 / 钉钉 / 企微 / Discord）",
-    whDesc: "离线时也能及时收到提额投票、池水位告警、配额重置回血、排麦就绪与续费提醒。",
+    whTitle: "外部通知推送",
+    whDesc: "支持 Webhook、Telegram、飞书、钉钉、企微与 Discord，离线也能收到投票和配额提醒。",
     btnAddWebhook: "+ 添加推送渠道",
-    whZeroPiiNote: "严格零 PII 载荷保证：外发仅包含事件枚举、剩余百分比、重置时间戳与控制台根域名；严禁携带邮箱、昵称、Prompt、代码、IP 或群聊原文。目标 URL 强制 HTTPS 与防内网 SSRF 校验。",
+    whZeroPiiNote: "仅推送事件类型、剩余比例与重置时间，不携带邮箱、昵称、代码或聊天内容。",
     whChannelLabel: "推送渠道类型",
     whChanGeneric: "Generic Webhook (HTTPS JSON)",
     whChanTelegram: "Telegram Bot",
@@ -5811,7 +5775,7 @@ export const I18N = {
     whSecretLabel: "签名密钥 / Telegram Chat ID（可选）",
     whSecretPlaceholder: "HMAC Secret 或 Telegram 群组 chat_id",
     whCooldownLabel: "防刷屏冷却 (秒, 30-86400)",
-    whEventsLabel: "订阅零 PII 事件",
+    whEventsLabel: "订阅通知事件",
     whEvGrantCreated: "提额新投票",
     whEvGrantDecided: "投票结果",
     whEvPoolThreshold: "水位阈值预警",
@@ -5821,11 +5785,11 @@ export const I18N = {
     whEvSlotReady: "排麦就绪提醒",
     whEvRenewal: "续费周期提醒",
     whEvPolicyViolation: "无权限违规告警",
-    whEvIntegrityAlert: "防篡改完整性告警",
-    whEvForensicsAlert: "零 PII 取证异常告警",
+    whEvIntegrityAlert: "插件异常告警",
+    whEvForensicsAlert: "安全取证提醒",
     btnSaveWebhook: "保存推送渠道",
-    whEmpty: "尚未配置外部推送渠道。主号管理员可添加 Generic Webhook、Telegram、飞书、钉钉、企业微信或 Discord 零 PII 推送渠道。",
-    whMemberReadOnly: "外部推送渠道仅由主号管理员维护。您可以在右侧开启本机浏览器桌面提醒与免打扰时段。",
+    whEmpty: "尚未配置外部推送渠道。主号管理员可添加 Webhook、Telegram、飞书、钉钉、企微或 Discord。",
+    whMemberReadOnly: "外部推送由主号管理员维护。您可以在右侧开启浏览器桌面提醒与免打扰时段。",
     whEnabledTag: "已启用",
     whDisabledTag: "已停用",
     whBtnTest: "测试推送",
@@ -5835,36 +5799,37 @@ export const I18N = {
     whCooldownShortPrefix: "冷却 ",
     whCooldownShortSuffix: "s",
 
-    browserNotifyTitle: "浏览器桌面提醒与本地免打扰 (DND)",
-    browserNotifyDesc: "挂在后台标签页时，通过浏览器原生 Notification API 低打扰推送新投票、排麦到号与群聊未读提醒。",
+    browserNotifyTitle: "浏览器桌面提醒与免打扰",
+    browserNotifyDesc: "网页挂在后台时，温和提醒新投票、排麦到号与群聊消息。",
     notifyOffPill: "未开启",
     notifyOnPill: "桌面提醒已开启",
     notifyDeniedPill: "浏览器已拒绝权限",
     notifyUnsupportedPill: "当前环境不支持",
-    browserNotifySwitchDesc: "允许本机浏览器弹出非抢占系统提醒",
+    browserNotifySwitchDesc: "允许浏览器弹出系统提醒",
     btnEnableBrowserNotify: "开启桌面提醒",
     btnDisableBrowserNotify: "关闭桌面提醒",
-    dndEnableLabel: "启用本地免打扰时段 (Quiet Hours)",
+    dndEnableLabel: "启用本地免打扰时段",
     btnFocusMute1h: "专注静音 1 小时",
     btnCancelFocusMute: "解除专注静音",
     dndStartLabel: "开始时间",
     dndEndLabel: "结束时间",
-    dndStatusActive: "当前处于本地免打扰静音期，仅在页内静默更新徽标。",
+    dndStatusActive: "当前处于免打扰时段，仅静默更新页内徽标。",
     dndStatusIdle: "当前不在免打扰时段，将按设定温和推送。",
 
-    ownerLockedTitle: "主号专属洞察已加密隔离",
-    ownerLockedDesc: "基于零知识 ECDH P-256 非对称密钥隔离机制，家庭共享密钥视图仅展示实时整体配额、匿名防撞车租约与民主投票进度，无法查看各账号模型分布、30 天历史趋势、价目表管理或分页对账明细。",
-    trendsTitle: "30 天日预聚合趋势（仅主号可见）",
-    trendsDesc: "读取日预聚合卷表（单次加载 D1 总读行 <1,000 行，普通成员不可见历史时间线）。",
-    trendsEmpty: "最近 30 天暂无日预聚合账单记录。",
-    trendsAria: "30 天日预聚合消耗趋势图",
-    modelsTitle: "主号专属：各账号模型分布与用量汇总",
-    modelsDesc: "使用主号 ECDH P-256 公钥独立封包（支持多设备合并聚合），仅主号密钥可解密；严禁采集对话内容。",
-    modelsLockedHint: "请使用主号管理员密钥 (Owner Master Key) 解锁，即可独家解密各账号的模型分布与用量汇总。",
+    ownerLockedTitle: "仅主号可查看",
+    ownerLockedDesc: "此页面包含成员模型分布、历史趋势、对账明细与版本管理，需使用主号管理员密钥解锁。",
+    ownerLockedBadge: "主号专属区域",
+    trendsTitle: "用量趋势",
+    trendsDesc: "按小时或按天查看家庭历史消耗变化，仅主号可见。",
+    trendsEmpty: "最近 30 天暂无历史记录。",
+    trendsAria: "30 天消耗趋势图",
+    modelsTitle: "各成员模型分布",
+    modelsDesc: "按成员汇总各模型用量占比（不含对话内容），仅主号可见。",
+    modelsLockedHint: "请使用主号管理员密钥解锁查看各成员模型分布。",
     member30dSuffix: "（30天合计）",
 
-    eventsTitle: "主号对账明细（游标真分页 · 筛选与解密导出）",
-    eventsDesc: "仅主号管理员可按需调阅对账并本地解密导出 UTF-8 BOM CSV 或 JSON，时间已转为本机时区（悬停显示 UTC）。",
+    eventsTitle: "对账明细与导出",
+    eventsDesc: "按成员、模型池和日期筛选同步记录，支持本地导出 CSV 或 JSON。",
     btnExportCsv: "导出 CSV",
     btnExportJson: "导出 JSON",
     btnLoadEvents: "查询事件明细",
@@ -5878,56 +5843,56 @@ export const I18N = {
     thEvMember: "归属成员",
     thEvBucket: "模型与限额窗口",
     thEvTokensCost: "Token / 等效消耗",
-    thEvDetail: "本地 E2EE 解密详情 / 状态",
-    eventsEmpty: "点击右上角「查询事件明细」按需加载游标分页对账记录。",
-    eventsNoneRecorded: "当前筛选条件下暂无已刷盘的同步事件明细。",
+    thEvDetail: "详情 / 状态",
+    eventsEmpty: "点击「查询事件明细」加载历史记录。",
+    eventsNoneRecorded: "当前筛选条件下暂无记录。",
     btnPrevPage: "上一页",
     btnNextPage: "下一页",
     pageLabelFmt: "第 {n} 页",
     pricingPriced: "精确计价",
-    pricingProvisional: "旗舰兜底预扣",
-    eventBlobLocked: "密文未解锁",
+    pricingProvisional: "参考估算",
+    eventBlobLocked: "未解锁",
 
-    priceTitle: "动态模型价目表与池容量校准",
-    priceDesc: "服务端版本化下发至各端自动平账；滚动中位数校准达 6 样本后自动标记已校准。",
+    priceTitle: "模型单价与容量校准",
+    priceDesc: "维护各模型参考单价，用于估算配额占比并自动校准池容量。",
     btnAddPrice: "+ 维护价格",
-    priceModelLabel: "模型标识 (Pattern)",
+    priceModelLabel: "模型名称",
     priceGroupLabel: "所属配额池",
     priceInLabel: "输入 ($/1M)",
     priceOutLabel: "输出 ($/1M)",
     priceCrLabel: "缓存读 ($/1M)",
     priceCwLabel: "缓存写 ($/1M)",
-    btnSavePrice: "保存并递增价目版本",
+    btnSavePrice: "保存单价",
     thPriceModel: "模型",
     thPriceGroup: "池",
     thPriceRates: "入 / 出 / 缓读 ($/1M)",
-    priceEmpty: "当前使用默认内置 2026 模型价目表，点击右上角可新增或覆盖单价。",
+    priceEmpty: "当前使用默认模型价目表，点击右上角可新增或调整单价。",
     calibSampleUnit: " 样本",
     calibStatusCalibrated: "已校准",
     calibStatusLearning: "校准中",
 
-    auditTitle: "零 PII 管理员治理审计日志",
-    auditDesc: "记录成员变更、策略修改、设备吊销、密钥轮换与 PIN 锁定事件（仅枚举与盲化 ID）。",
-    btnRefreshAudit: "刷新审计",
+    auditTitle: "管理员操作记录",
+    auditDesc: "记录成员变更、配额调整、设备吊销与密钥轮换等关键操作。",
+    btnRefreshAudit: "刷新记录",
     thAuditTime: "时间（本机）",
     thAuditAction: "操作事件",
     thAuditActor: "执行席位",
     thAuditRev: "版本",
-    auditEmpty: "暂无治理审计记录。",
+    auditEmpty: "暂无操作记录。",
 
-    integrityWhitelistTitle: "插件构建完整性白名单（防篡改校验）",
-    integrityWhitelistDesc: "配置受信任客户端构建的 64 位 SHA-256 清单哈希（每行一个，支持自建与多版本并存）。留空表示暂不限制构建哈希。",
-    integrityHashesInputLabel: "受信任 clientBuildHash 列表（每行一个 64 位十六进制 SHA-256，上限 16 条）",
-    integrityHashesPlaceholder: "每行粘贴一个 64 位 SHA-256 构建哈希，留空则清空白名单",
-    btnSaveIntegrityHashes: "保存完整性白名单",
-    minVersionTitle: "最低客户端版本门禁（HTTP 426 升级要求）",
-    minVersionDesc: "低于该 SemVer 版本的插件同步请求将被服务端返回 426 并提示更新；留空则关闭门禁。",
+    integrityWhitelistTitle: "插件版本校验白名单",
+    integrityWhitelistDesc: "可选填入受信任的插件构建指纹（每行一条），留空表示不限制。",
+    integrityHashesInputLabel: "受信任构建指纹（每行一条，最多 16 条）",
+    integrityHashesPlaceholder: "每行粘贴一条构建指纹，留空则不限制",
+    btnSaveIntegrityHashes: "保存白名单",
+    minVersionTitle: "最低插件版本要求",
+    minVersionDesc: "低于该版本的客户端将被提示升级后再同步，留空表示不限制。",
     minVersionUnset: "未限制",
     minVersionPlaceholder: "例如：0.7.0（留空关闭）",
-    btnClearMinVersion: "清除门禁",
+    btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.0 · 零知识双密钥家庭配额协同中心 · 严格同源 CSP（零第三方请求）",
+    footerNote: "agy-family-control v0.7.0 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -5938,8 +5903,8 @@ export const I18N = {
     relInDaysHoursSuffix: " 小时",
     relInDaysSuffix: " 天后",
 
-    modalPinTitle: "设置 6 位个人成员 Web PIN 码",
-    modalPinDesc: "成员可使用该 6 位数字 PIN 在网页认领席位参与投票、排麦与加密群聊（服务端仅保存 PBKDF2 加盐哈希）。",
+    modalPinTitle: "设置 6 位个人 PIN 码",
+    modalPinDesc: "成员可用此 6 位 PIN 在网页认领席位，参与投票、排麦与群聊。",
     modalPinInputLabel: "6 位数字 PIN 码",
     modalPinGenBtn: "随机生成 6 位 PIN",
     modalPinCopyGuideBtn: "复制登录指引",
@@ -5949,24 +5914,24 @@ export const I18N = {
     modalRemoveCheckLabel: "我已与该家庭成员沟通确认 Google Play 12 个月跨组冷却期影响，确认移除此席位。",
     modalRemoveConfirmBtn: "确认永久移除席位",
     modalRestrictTitle: "确认将该席位设为受限 (0%)",
-    modalRestrictDesc: "设为受限后，该席位所有 Antigravity 配额保底与弹性上限将归零并开启原位拦截，且不再拥有投票资格。",
+    modalRestrictDesc: "设为受限后，该席位 Antigravity 配额将归零并自动拦截，且不再拥有投票资格。",
     modalRevokeDeviceTitle: "确认远程吊销该设备",
-    modalRevokeDeviceDesc: "吊销后该设备的 Ed25519 签名凭证立即失效，无法再同步或拉取家庭策略，需重新扫码/使用新绑定码加入。",
+    modalRevokeDeviceDesc: "吊销后该设备将立即停止同步，如需恢复请重新生成绑定码加入。",
     modalTransferTitle: "两步确认：移交家庭主号所有权",
-    modalTransferDesc: "移交后目标成员将升级为主号管理员，您仍需在线下安全交接或轮换主号管理员密钥 (Owner Master Key)。",
+    modalTransferDesc: "移交后目标成员将升级为主号管理员，您仍需在线下安全交接或轮换主号密钥。",
     modalRevokeSessionsTitle: "确认注销全体网页会话",
-    modalRevokeSessionsDesc: "将使所有成员当前已认领的网页会话令牌与未消费免 PIN 直达链接立即失效。",
+    modalRevokeSessionsDesc: "将使所有成员当前已登录的网页会话与未使用的免密链接立即失效。",
     modalBackupTitle: "强制离线备份：双密钥与家庭组凭证",
-    modalBackupWarn: "服务端实行零知识设计，绝不保存明文密钥，丢失后无法找回！请立即复制或导出至离线密码管理器后再继续。",
+    modalBackupWarn: "服务端不保存明文密钥，丢失无法找回！请先复制或导出备份文件。",
     modalBackupExportBtn: "导出 .txt 备份卡",
-    modalBackupCheckLabel: "我已将上述密钥安全备份到离线密码管理器（如 Bitwarden / 1Password / 纸质备份）。",
-    modalBackupDoneBtn: "已完成离线备份，进入控制台",
-    modalFamilyNameTitle: "设置端到端加密家庭组名称",
-    modalFamilyNameLabel: "家庭组显示名称（将使用家庭密钥本地 AES-256-GCM 加密保存）",
-    modalBindDeviceTitle: "为共享电脑绑定额外家庭席位",
-    modalBindDeviceDesc: "同一台 Windows 共用电脑可绑定多个家庭席位，便于多账号各自上报用量。",
+    modalBackupCheckLabel: "我已将上述密钥安全备份到离线密码管理器或安全位置。",
+    modalBackupDoneBtn: "已完成备份，进入控制台",
+    modalFamilyNameTitle: "设置家庭组名称",
+    modalFamilyNameLabel: "家庭组显示名称",
+    modalBindDeviceTitle: "为共享电脑绑定额外席位",
+    modalBindDeviceDesc: "同一台共用电脑可绑定多个家庭席位，便于多账号各自上报用量。",
     modalDirectApproveTitle: "主号直接裁决提额申请",
-    modalDirectApproveDesc: "主号直接通过将跳过剩余民主投票并在 100ms 内生效，并写入零 PII 管理员审计日志。",
+    modalDirectApproveDesc: "主号直接通过将跳过剩余投票并立即生效，同时记入操作记录。",
 
     demoFamilyName: "星屿家庭 AI 共享组",
     demoSeat1Name: "陈屿",
@@ -5996,39 +5961,39 @@ export const I18N = {
     msgTokenSaved: "凭证已验证并仅存于当前标签页内存/会话，正在加载视图…",
     msgTokenCleared: "已安全退出并擦除本地内存中的所有密钥与会话。",
     msgPasskeyGenerated: "已在浏览器内存中生成全新 256 位家庭共享口令，请务必离线妥善保存。",
-    msgVaultLocked: "已从浏览器内存中彻底清零派生的 WebCrypto 密钥。",
+    msgVaultLocked: "密钥箱已锁定并清除内存中的密钥。",
     msgVaultExtended: "本地密钥箱自动锁定时长已延长 15 分钟。",
-    msgNeedIdAndPasskey: "请同时输入家庭组 ID 与家庭共享口令以派生解密密钥。",
-    msgVaultUnlocked: "已通过 PBKDF2-600k + HKDF-SHA256 在本地派生家庭加密子密钥。",
-    msgDualKeysSaved: "双密钥与主号 ECDH P-256 公钥已安全写入，请务必离线备份。",
+    msgNeedIdAndPasskey: "请同时输入家庭组 ID 与家庭共享口令。",
+    msgVaultUnlocked: "密钥箱已解锁，已自动解密页面内容。",
+    msgDualKeysSaved: "双密钥已保存生效，请妥善保管离线备份。",
     msgDualKeysFail: "双密钥配置/轮换失败：",
-    msgSeatClaimOk: "席位验证成功，您现在可以参与单窗口提额民主投票、排麦与 6 人加密群聊。",
+    msgSeatClaimOk: "席位验证成功，您现在可以参与提额投票、排麦与加密群聊。",
     msgSeatClaimFail: "席位验证失败：",
-    msgHandoffExpired: "免 PIN 认领直达链接已失效或已使用，请在 Antigravity 插件重新生成或输入 6 位 PIN 码。",
-    msgPinSaved: "已为该成员设置 6 位个人 Web PIN 码（仅存 PBKDF2 加盐哈希）。",
+    msgHandoffExpired: "免密认领链接已失效或已使用，请在插件重新生成或输入 6 位 PIN 码。",
+    msgPinSaved: "已保存该成员的 6 位 PIN 码。",
     msgPinInvalid: "请输入准确的 6 位数字 PIN 码。",
     msgBootstrapOk: "家庭协同中心初始化成功，请先完成离线密钥备份。",
     msgBootstrapFail: "初始化失败：",
     msgEnrollFail: "生成设备绑定码失败：",
     msgEnrollCopied: "已将一次性设备绑定码复制到剪贴板。",
-    msgJoinUriCopied: "已复制 Windows 一键加入串（不含家庭共享口令，请单独渠道告知口令）。",
-    msgEnrollRevoked: "已撤销该未消费绑定码。",
-    msgStatusCardCopied: "已复制零 PII 脱敏配额状态卡，可直接粘贴至微信 / QQ / Telegram / Discord。",
-    msgGrantDemoOk: "演示模式：投票已记录并模拟通过休眠 WebSocket 广播。",
-    msgGrantLiveOk: "投票/审批已生效并实时推送至在线家庭成员的 Antigravity。",
+    msgJoinUriCopied: "已复制一键加入串（不含家庭口令，请单独告知口令）。",
+    msgEnrollRevoked: "已撤销该绑定码。",
+    msgStatusCardCopied: "已复制脱敏配额状态卡，可直接发到微信 / QQ / Telegram / Discord。",
+    msgGrantDemoOk: "演示模式：投票已记录。",
+    msgGrantLiveOk: "投票已提交并实时同步至家庭成员。",
     msgGrantWithdrawn: "提额申请已撤回。",
     msgGrantFail: "提额投票操作失败：",
-    msgVotingSettingsSaved: "投票法定人数与超时规则已更新。",
-    msgChatRoomCreated: "加密群聊创建成功。",
-    msgChatMemberUpdated: "群聊成员与房间密钥版本已更新。",
+    msgVotingSettingsSaved: "投票规则已更新。",
+    msgChatRoomCreated: "群聊创建成功。",
+    msgChatMemberUpdated: "群成员已更新。",
     msgChatFail: "群聊操作失败：",
     msgChatLimitMax6: "单个群聊最多只能邀请 6 位家庭成员。",
-    msgPolicyDemoOk: "演示模式：成员 4 窗口配额策略已更新。",
-    msgPolicyLiveOk: "成员与 4 窗口配额策略已保存并广播至 FamilyHubDO。",
+    msgPolicyDemoOk: "演示模式：成员配额策略已更新。",
+    msgPolicyLiveOk: "成员与配额策略已保存并同步生效。",
     msgPolicyFail: "策略更新失败：",
-    msgMemberRemoved: "家庭席位已永久移除并释放 6 席位名额。",
+    msgMemberRemoved: "家庭席位已永久移除。",
     msgDeviceUpdated: "设备状态/绑定已更新。",
-    msgNeedValidBlindId: "请先解锁密钥箱以便从邮箱派生 64 位盲化 ID，或直接粘贴 64 位十六进制盲化 ID。",
+    msgNeedValidBlindId: "请先解锁密钥箱再输入邮箱，或直接填入成员匿名 ID。",
     msgMemberFail: "成员管理操作失败：",
     msgEventsFail: "加载事件明细失败：",
     msgExportedOk: "已导出本地解密对账文件。",
@@ -6046,63 +6011,63 @@ export const I18N = {
     msgPriceSaved: "动态模型价目表已保存并递增版本号，正在推送至各客户端。",
     msgOwnerTransferred: "主号所有权已移交，请及时完成密钥交接或轮换。",
     msgSessionsRevoked: "已注销全部网页会话。",
-    msgMemberEcdhSaved: "已生成并登记本席位 ECDH P-256 成员公钥。",
-    msgAutoLocked: "已超过设定无操作时间，系统已自动锁定并擦除内存密钥。",
+    msgMemberEcdhSaved: "已登记本机私有群聊密钥。",
+    msgAutoLocked: "已超过设定无操作时间，系统已自动锁定并清除内存密钥。",
     msgCopiedGeneric: "已复制到剪贴板。",
-    msgIntegrityHashesSaved: "插件构建完整性白名单已更新并立即生效。",
-    msgIntegrityHashesInvalid: "请每行输入有效的 64 位十六进制 SHA-256 构建哈希（或留空以清空白名单）。",
-    chatRekeyBannerText: "该私有群聊因成员变动需重新封装房间密钥后方可继续加密发言。",
-    btnChatRekeyRoom: "立即重新封装密钥",
-    msgChatRekeyOk: "私有群聊房间密钥已重新封装并升级版本。",
-    btnChatRefreshKeys: "重新封装房间密钥",
-    modalReplaceEcdhTitle: "确认更换本席位聊天设备公钥",
-    modalReplaceEcdhDesc: "将聊天公钥更换为本机后，私有子群需由群主重新封装分发房间密钥才能解密新消息。",
+    msgIntegrityHashesSaved: "插件版本白名单已更新并生效。",
+    msgIntegrityHashesInvalid: "请每行输入一条 64 位构建指纹，或留空关闭校验。",
+    chatRekeyBannerText: "群成员有变动，需由群主刷新群密钥后才能继续发言。",
+    btnChatRekeyRoom: "刷新群密钥",
+    msgChatRekeyOk: "群聊密钥已刷新。",
+    btnChatRefreshKeys: "刷新群密钥",
+    modalReplaceEcdhTitle: "确认更换本机聊天密钥",
+    modalReplaceEcdhDesc: "更换为本机后，私有子群需由群主刷新群密钥才能解密后续新消息。",
     trendsRangeAria: "趋势时间范围",
     range24h: "24h",
     range7d: "7天",
     range30d: "30天",
     chartTapHint: "点击或轻触任意数据点查看明细",
-    trends24hEmpty: "近 24 小时暂无小时级聚合记录，可切换至 7 天或 30 天视图。",
+    trends24hEmpty: "近 24 小时暂无记录，可切换至 7 天或 30 天查看。",
     chartShareOfRange: "占比 ",
     btnSyncPricingNow: "立即同步价目",
-    msgPricingSyncing: "正在从云端 ETag 价目源同步最新模型单价…",
+    msgPricingSyncing: "正在同步最新模型参考单价…",
     msgPricingSyncUpdated: "价目同步完成，已更新模型数：",
-    msgPricingSyncNotModified: "云端价目未变更（ETag 304 缓存命中），当前已是最新。",
-    msgPricingSyncCooldown: "距离上次同步冷却期未满，请稍后再试或使用手动覆盖。",
+    msgPricingSyncNotModified: "当前价目表已是最新，无需更新。",
+    msgPricingSyncCooldown: "距离上次同步冷却期未满，请稍后再试或手动调整。",
     msgPricingSyncFail: "价目同步失败：",
-    msgMinVersionSaved: "最低客户端版本门禁已更新。",
-    msgMinVersionInvalid: "请输入有效的 SemVer 版本号（例如 0.7.0），或留空关闭。",
-    msgEpochRotatedOk: "已启用前向保密纪元轮换并注销全体旧会话，请妥善保存离线备份。",
-    forensicsAlerts7dLabel: "近 7 天取证告警",
-    forensicsSoloFlaggedLabel: "单人燃速校准异常",
-    forensicsDrops14dLabel: "14 天掉额交叉样本",
-    forensicsVersionBlockedLabel: "426 版本受阻设备",
-    forensicsBucketRollback: "桶用量回退 (bucket.rollback)",
-    forensicsSessionWipe: "会话记录清除 (session.wipe)",
-    forensicsPayloadAnomaly: "上报载荷异常 (payload.anomaly)",
-    forensicsLockBypassed: "硬锁绕过尝试 (lock.bypassed)",
-    forensicsVersionDowngrade: "客户端版本回退 (version.downgrade)",
-    forensicsSoloRate: "单人燃速偏离 (solo.underreport)",
-    forensicsDropIntersection: "多窗口掉额交集嫌疑 (drop.suspect)",
-    forensicsAttestNonceMismatch: "挑战随机数校验失败 (attest.nonce_mismatch)",
-    forensicsHooksHashMismatch: "Hooks 配置哈希不匹配 (hooks.hash_mismatch)",
-    forensicsIntegrityOmitted: "缺失构建完整性声明 (integrity.omitted)",
+    msgMinVersionSaved: "最低插件版本要求已更新。",
+    msgMinVersionInvalid: "请输入有效版本号（例如 0.7.0），或留空关闭。",
+    msgEpochRotatedOk: "已启用新加密纪元并注销全部旧会话，请妥善保存备份。",
+    forensicsAlerts7dLabel: "近 7 天异常提醒",
+    forensicsSoloFlaggedLabel: "燃速校准异常",
+    forensicsDrops14dLabel: "14 天异常掉额",
+    forensicsVersionBlockedLabel: "版本受限设备",
+    forensicsBucketRollback: "用量回退异常",
+    forensicsSessionWipe: "会话记录被清除",
+    forensicsPayloadAnomaly: "上报数据异常",
+    forensicsLockBypassed: "疑似绕过护栏",
+    forensicsVersionDowngrade: "插件版本回退",
+    forensicsSoloRate: "单人燃速偏离",
+    forensicsDropIntersection: "多窗口异常掉额",
+    forensicsAttestNonceMismatch: "设备校验未通过",
+    forensicsHooksHashMismatch: "Hook 配置异常",
+    forensicsIntegrityOmitted: "缺少完整性校验",
     memberDetailExpandAria: "展开或收起成员明细面板",
-    memberDetailLoading: "正在加载零 PII 成员明细与设备状态…",
+    memberDetailLoading: "正在加载成员详情与设备状态…",
     memberDetailError: "加载成员明细失败：",
-    memberDetailBucketsTitle: "4 窗口用量与策略明细",
-    memberDetailCadenceTitle: "活跃节律与绑定设备",
-    memberDetailDevicesTitle: "已绑定设备与版本健康",
-    memberDetailForensicsTitle: "防篡改与零 PII 取证信号",
-    memberDetailModelsTitle: "主号解密模型分布",
+    memberDetailBucketsTitle: "4 窗口用量与策略",
+    memberDetailCadenceTitle: "活跃节律与设备",
+    memberDetailDevicesTitle: "已绑定设备与版本状态",
+    memberDetailForensicsTitle: "异常与安全提醒",
+    memberDetailModelsTitle: "模型使用分布",
     memberDetailLockedBucket: "已锁定",
-    memberDetailNoDevices: "该席位暂未绑定已注册设备。",
-    memberDetailNoForensics: "暂无该成员的违规或取证异常信号。",
-    memberDetailNoModels: "当前窗口暂无已封包的模型分布记录。",
-    memberDetailOwnerOnlyModels: "仅主号管理员密钥 (ECDH P-256) 可解密成员模型分布。",
+    memberDetailNoDevices: "该席位暂未绑定设备。",
+    memberDetailNoForensics: "暂无异常或安全提醒。",
+    memberDetailNoModels: "当前窗口暂无模型分布记录。",
+    memberDetailOwnerOnlyModels: "需使用主号密钥解锁后查看模型分布。",
     memberDetailRefreshBtn: "刷新明细",
-    versionRecoveryTitle: "版本门禁受阻 (HTTP 426)",
-    versionRecoveryDesc: "当前设备客户端低于最低要求版本，请更新插件后自动恢复同步。",
+    versionRecoveryTitle: "需要更新插件版本",
+    versionRecoveryDesc: "当前插件低于家庭最低版本要求，请更新后自动恢复同步。",
     soloRateLabel: "30天单人 $/1% 校准：",
     dropIntersectLabel: "14天掉额交集命中：",
     detailBucketPeakPrefix: "峰值窗口：",
@@ -6123,14 +6088,15 @@ export const I18N = {
     navGroupAdmin: "Admin & Settings",
     collabAria: "Democratic voting and encrypted group chat",
     chatRoomsAria: "Encrypted chat rooms",
-    navOverview: "Live Overview",
-    navSeats: "Family Seats",
-    navVotes: "Majority Votes",
-    navChat: "Encrypted Chat",
-    navGovernance: "Ledger & Covenant",
-    navNotify: "Alerts & DND",
-    navOwner: "Owner Insights",
-    navKeyring: "Keyring Settings",
+    tideMotion: "Star motion", tideTrend: "Usage", tideWeek: "7 days", tideMonth: "30 days", tideMembers: "Members", tideAll: "View all →",
+    navOverview: "Overview",
+    navSeats: "Seats",
+    navVotes: "Votes",
+    navChat: "Chat",
+    navGovernance: "Ledger",
+    navNotify: "Alerts",
+    navOwner: "Insights",
+    navKeyring: "Keyring",
     railPolicyLine1: "Flow credits excluded",
     railPolicyLine2: "Alerts only · No auto-downgrade",
 
@@ -6150,14 +6116,14 @@ export const I18N = {
     wsReconnectingSuffix: "s)…",
     wsReconnectTitle: "Click to reconnect real-time feed",
     lastUpdatedPrefix: "Synced ",
-    vaultLocked: "Vault Locked (Ciphertext)",
-    vaultUnlocked: "Vault Unlocked (RAM-Only)",
+    vaultLocked: "Keyring Locked",
+    vaultUnlocked: "Keyring Unlocked",
     keyringChipLocked: "Locked",
     keyringChipUnlocked: "Unlocked",
     btnExpand: "Expand",
     btnCollapse: "Collapse",
     btnCopyStatusCard: "Copy Status Card",
-    btnCopyStatusCardTitle: "Copy zero-PII quota status card for WeChat / QQ / Telegram / Discord",
+    btnCopyStatusCardTitle: "Copy anonymized quota summary for group chats",
     btnPrivacyBlur: "Privacy Blur",
     btnPrivacyBlurOn: "Blur Active",
     btnSignOutToken: "Sign Out",
@@ -6179,96 +6145,98 @@ export const I18N = {
     vaultAutoLockWarnPrefix: "Local keyring auto-locks and zeroizes RAM keys in ",
     vaultAutoLockWarnSuffix: "s.",
 
-    adminAuthTitle: "Zero-Knowledge Dual-Key Unlock",
-    adminAuthSub: "Family Key · Owner Master Key · Deploy Token",
-    adminAuthDesc: "Plaintext keys stay strictly in browser RAM via local PBKDF2-600k derivation and are never uploaded. Family Key unlocks real-time overall seat usage (zero models or timestamps); Owner Master Key unseals per-account model summaries.",
-    handoffPendingHint: "PIN-less Seat Claim Link detected. Unlock with your Family Shared Key below to claim your seat automatically.",
-    authBootGuideTitle: "First-Time Setup · 3 Steps to Launch Your Zero-Knowledge Hub",
-    authBootGuideSub: "No family group exists in cloud D1 yet — switched automatically to Deploy Admin Token:",
-    authBootStep1: "Paste your DASHBOARD_ADMIN_TOKEN (from deployment output or Worker secrets) below and click Unlock Dashboard.",
-    authBootStep2: "Complete initial family bootstrap and back up your generated Dual Keys (Family Shared Key + Owner Master Key) offline.",
-    authBootStep3: "Issue a one-time agy-join:// package and paste it with your Family Shared Key in the plugin's Sync & Safety tab.",
-    kdfLabelAlgo: "Key Derivation",
-    kdfLabelCipher: "E2EE Envelope",
-    authDemoHint: "Want to inspect the instrument console offline first?",
+    adminAuthTitle: "Sign in to Family Hub",
+    adminAuthSub: "Family Key · Owner Key · Admin Token",
+    adminAuthDesc: "Keys decrypt locally in your browser and are never uploaded. Members see shared quotas and votes; Owners unlock full insights and settings.",
+    handoffPendingHint: "Seat claim link detected. Unlock with your Family Key to bind your seat automatically.",
+    authBootGuideTitle: "First-Time Setup · 3 Steps",
+    authBootGuideSub: "No family group yet — start with your Deploy Admin Token:",
+    authBootStep1: "Paste your deploy Admin Token below and click Unlock Dashboard.",
+    authBootStep2: "Complete setup and back up your generated Family Key and Owner Key.",
+    authBootStep3: "Generate a join string and paste it into the plugin's Sync & Safety tab.",
+    kdfLabelAlgo: "Local Decrypt",
+    kdfLabelCipher: "End-to-End Encrypted",
+    authDemoHint: "Want to try the dashboard offline first?",
     btnOpenDemo: "Open Offline Demo",
-    winClientGuide: "Client plugin setup: on Windows 10/11, download & run install-from-release.ps1 from GitHub Releases (or extract the release archive and run install.ps1); on macOS / Linux, run scripts/install.sh (zero-compile setup & agy-join:// supported).",
+    winClientGuide: "Plugin setup: run install-from-release.ps1 (or install.ps1) on Windows, or scripts/install.sh on macOS / Linux.",
     tabAuthFamily: "Family Shared Key",
     tabAuthOwner: "Owner Master Key",
     tabAuthToken: "Deploy Admin Token",
-    familyKeyLoginLabel: "Family Shared Key (Shared across family · Derived locally)",
+    familyKeyLoginLabel: "Family Shared Key",
     familyKeyLoginPlaceholder: "Enter agy-fam-v1-… Family Key",
-    btnUnlockFamilyView: "Unlock Member Snapshot",
-    ownerKeyLoginLabel: "Family Owner Master Key (Main account only)",
+    btnUnlockFamilyView: "Open Member View",
+    ownerKeyLoginLabel: "Owner Master Key",
     ownerKeyLoginPlaceholder: "Enter agy-own-v2-… Owner Master Key",
-    btnUnlockOwnerView: "Unlock Owner Admin View",
-    adminTokenLabel: "Dashboard Admin Token (Break-Glass)",
-    adminTokenPlaceholder: "Paste high-entropy DASHBOARD_ADMIN_TOKEN…",
+    btnUnlockOwnerView: "Open Owner View",
+    adminTokenLabel: "Deploy Admin Token",
+    adminTokenPlaceholder: "Paste deploy admin token…",
     btnUnlockDashboard: "Unlock Dashboard",
-    btnDerivingKey: "Deriving keys locally (PBKDF2-600k)…",
+    btnDerivingKey: "Verifying locally…",
 
-    driftTitle: "Anti-Carpool Reconciliation / Ghost Drop Alert:",
-    driftDesc: "Official Antigravity remaining quota dropped noticeably more than the sum reported by installed plugins. An unmonitored seat or external device may be consuming quota.",
+    driftTitle: "Unattributed Usage Alert:",
+    driftDesc: "Official usage dropped more than reported plugin totals — an unmonitored seat or device may be active.",
 
-    keyringTitle: "Local WebCrypto E2EE Keyring (RAM-Only · Configurable Auto-Lock)",
-    keyringDesc: "PBKDF2-HMAC-SHA256 (600,000 iter) → HKDF-SHA256 → AES-256-GCM & ECDH P-256 Sealed-Box. Plaintext keys never leave browser memory.",
+    keyringTitle: "Keyring & Security",
+    keyringDesc: "Keys stay strictly in browser memory with automatic lock timeout — never uploaded.",
     autoLockLabel: "Auto-Lock",
-    btnGenPasskey: "Generate New 256-bit Key",
+    btnGenPasskey: "Generate New Key",
     btnSetupDualKeys: "Setup / Rotate Dual Keys",
-    btnLockVault: "Lock & Zeroize RAM",
+    btnLockVault: "Lock & Clear RAM",
+    issueView:"Issue 15-minute view code (replaces prior code)", revokeView:"Revoke view code",
+    otherFamilyTitle:"Other families (read only)", otherFamilyHelp:"Optionally view another family on this hub (read-only; cleared when closed).", otherFamilyAdd:"Authorize view",
     familyIdLabel: "Family ID",
-    passkeyLabel: "Family Passkey (Family Key)",
-    btnUnlockVault: "Derive Keys & Decrypt",
-    memberEcdhTitle: "Private Chat ECDH P-256 Member Public Key",
-    memberEcdhDesc: "Register your seat's public key so private sub-rooms wrap room keys per member and revoke removed seats cleanly.",
+    passkeyLabel: "Family Passkey",
+    btnUnlockVault: "Unlock Keyring",
+    memberEcdhTitle: "Private Chat Device Key",
+    memberEcdhDesc: "Register this device to join private encrypted rooms cleanly.",
     btnRegisterMemberEcdh: "Generate & Register Key",
-    memberEcdhRegistered: "Session public key registered",
-    dualKeySetupTitle: "Owner Dual-Key Provisioning & Safe Rotation Wizard (ECDH P-256)",
-    dualKeySetupDesc: "Generate a Family Shared Key and Owner Master Key. Rotation increments keyVersion and revokes all active web sessions after mandatory offline backup.",
+    memberEcdhRegistered: "Device key registered",
+    dualKeySetupTitle: "Dual-Key Setup & Rotation",
+    dualKeySetupDesc: "Generate or rotate your Family Key and Owner Key. Rotating signs out all web sessions after offline backup.",
     dualKeyFamilyOutLabel: "Family Shared Key (Share with members)",
     dualKeyOwnerOutLabel: "Owner Master Key (Keep strictly private)",
     btnGenDualKeys: "Generate Key Pair",
-    btnSaveDualKeys: "Provision / Rotate & Activate",
+    btnSaveDualKeys: "Save & Activate",
     keyVersionsTitle: "Key Version History",
-    epochRotateCheckboxLabel: "Enable Forward-Secret Epoch Rotation",
-    epochRotateHint: "Creates a new encryption epoch (wrapping the previous epoch key for history continuity) so revoked members cannot decrypt future ciphertexts.",
-    keyEpochsTitle: "Forward-Secret Key Epoch Chain",
-    ownerTransferTitle: "Two-Step Owner Transfer",
-    ownerTransferDesc: "Transfer family ownership to another active authorized seat (automatically promotes target to Admin).",
+    epochRotateCheckboxLabel: "Start new encryption epoch (blocks removed members)",
+    epochRotateHint: "Historical data stays readable while removed members cannot decrypt any future entries.",
+    keyEpochsTitle: "Encryption Epochs",
+    ownerTransferTitle: "Transfer Ownership",
+    ownerTransferDesc: "Transfer family ownership to another active authorized member.",
     btnTransferOwner: "Transfer Owner",
-    sessionsRevokeTitle: "Emergency Web Session Revocation",
-    sessionsRevokeDesc: "Immediately invalidate all claimed member web sessions and unredeemed handoff links if a device is lost.",
+    sessionsRevokeTitle: "Sign Out All Web Sessions",
+    sessionsRevokeDesc: "Immediately expire all active web sessions and unused claim links.",
     btnRevokeAllSessions: "Revoke All Web Sessions",
 
-    bootTitle: "First-Run Self-Hosted Hub Initialization",
-    bootDesc: "No family group exists in D1 yet. Initialize your zero-knowledge family group using your locally derived blind ID.",
-    bootEmailLabel: "Your Antigravity Account Email (hashed locally, never uploaded)",
-    bootNickLabel: "Admin Display Nickname (E2EE encrypted locally)",
+    bootTitle: "Initialize Family Hub",
+    bootDesc: "No family group exists yet. Enter your owner details to get started.",
+    bootEmailLabel: "Your Antigravity email (anonymized locally, never uploaded)",
+    bootNickLabel: "Admin Nickname",
     bootNickPlaceholder: "Admin (Owner)",
-    bootFamilyNameLabel: "Family Group Name (Optional · E2EE encrypted locally)",
+    bootFamilyNameLabel: "Family Group Name (Optional)",
     bootFamilyNamePlaceholder: "e.g. Home AI Quota Hub",
     bootPrivacyLabel: "Privacy Mode",
-    bootPrivacyStrict: "E2EE Strict (Recommended · Encrypted model & member metadata)",
-    bootPrivacyStd: "Pseudonymous Standard (Coming Soon)",
+    bootPrivacyStrict: "End-to-End Encrypted (Recommended)",
+    bootPrivacyStd: "Standard Mode (Coming Soon)",
     bootAdminAntigravityFieldLabel: "Admin Antigravity Permission",
     bootAdminAntigravityLabel: "Enable Antigravity AI permission for Admin",
     btnBootstrap: "Bootstrap Family Hub",
 
-    kpiTodayCost: "Current Window Pool Used",
-    kpiTodaySteps: "Reported / Unattributed Gap",
+    kpiTodayCost: "Selected usage",
+    kpiTodaySteps: "Reported / Unattributed",
     kpiReconHint: "Reconciled against official pool",
-    kpiMembersCount: "Authorized / Plugin Installed",
+    kpiMembersCount: "Seats / Installed",
     kpiSeatsHintAllOk: "All authorized seats reporting",
     kpiSeatsHintMissingSuffix: " authorized seat missing plugin",
-    kpiPendingGrants: "Active Majority Override Votes",
+    kpiPendingGrants: "Pending votes",
     kpiGrantsHint: "Unlocks on majority approval",
     kpiGrantsHintQuorumPrefix: "Majority needed (",
     kpiGrantsHintQuorumSuffix: " votes)",
 
-    poolTitleGemini: "Gemini Models",
-    poolSubGemini: "Google Gemini 4 Neon, Pro & Flash pool",
-    poolTitle3p: "Claude / GPT Third-Party",
-    poolSub3p: "Claude Opus / Sonnet, GPT & third-party models",
+    poolTitleGemini: "Gemini",
+    poolSubGemini: "Gemini Pro and Flash pool",
+    poolTitle3p: "Claude / GPT",
+    poolSub3p: "Shared by third-party models",
     poolTitleArgon: "Frontier Experimental",
     poolSubArgon: "Dedicated frontier experimental quota pool",
     poolTitleOther: "Additional Antigravity Pools",
@@ -6287,14 +6255,14 @@ export const I18N = {
     bucketShortGemini5h: "Gemini 5h",
     bucketShortGeminiWeekly: "Gemini Weekly",
 
-    bucketsTitle: "Antigravity Dual-Cycle Quota Instrument",
-    bucketsDesc: "Tracks Antigravity quota only (Flow credits excluded) on a 6-tier alert scale with zero automatic model downgrades.",
+    bucketsTitle: "Model quotas",
+    bucketsDesc: "Five-hour and weekly windows, excluding Flow credits.",
     calibPendingPill: "Pool Calibrating",
     calibReadyPill: "Pool Calibrated",
     policyRevPrefix: "Policy rev #",
-    geminiFallbackTip: "Claude / GPT shared pool is running low while Gemini still has plenty left. Consider manually switching routine queries to Gemini (advisory only; never auto-downgraded).",
-    promptCreditsTitle: "Paid AI Credits (Strictly Separate from Base Plan Quota)",
-    promptCreditsStandby: "Waiting for desktop Prompt Credits telemetry · Keep AI Credit Overages = Never in account settings",
+    geminiFallbackTip: "Claude / GPT is running low while Gemini has plenty left. Consider switching routine tasks to Gemini (advisory only).",
+    promptCreditsTitle: "Paid AI Credits (Tracked Separately)",
+    promptCreditsStandby: "Waiting for desktop sync · Keep AI Credit Overages = Never in settings",
     promptCreditsGuardOk: "Hard-Lock Guard Ready",
     promptCreditsGuardActive: "1% Credit Hard-Lock Active",
     promptCreditsDropAlert: "Unexpected Paid Credits Drop",
@@ -6304,7 +6272,7 @@ export const I18N = {
     unsampledPct: "--%",
     unsampledBadge: "Unsampled",
     unsampledFoot: "Awaiting desktop client telemetry for this window",
-    bindingConstraintTag: "Binding Constraint",
+    bindingConstraintTag: "Lowest balance",
     creditHardLockReadyTag: "1% Credit Hard-Lock Ready",
     creditHardLockActiveTag: "Credit Hard-Lock Active",
     dailyPaceLabel: "Suggested daily pace",
@@ -6319,10 +6287,10 @@ export const I18N = {
     elasticFrozenTag: "Elastic Frozen (<20%)",
     gaugeLegendRemain: "Lit segments = remaining",
     gaugeLegendUsed: "Recessed slots = used",
-    gaugeScaleCaption: "28-segment precision scale · No auto-downgrade",
+    gaugeScaleCaption: "28 segments · No automatic downgrade",
 
-    reconTitle: "Anti-Carpool Reconciliation Ruler",
-    reconDesc: "Compares official pool consumption against the sum reported by installed plugins, hatching any unattributed gap.",
+    reconTitle: "Usage reconciliation",
+    reconDesc: "Compare official usage with member reports. Hatched areas indicate unattributed usage.",
     btnAnonView: "Anonymized Shares",
     btnAnonViewOn: "Anonymized On",
     anonSeatPrefix: "Seat ",
@@ -6335,18 +6303,18 @@ export const I18N = {
     reconReportedLbl: "Plugins Reported",
     reconGapLbl: "Unattributed Gap",
     reconSuspectHint: "Drift detected. Unmonitored seats: ",
-    reconSuspectNote: ". Individual unmonitored usage is never guessed; ask them to install the plugin.",
-    reconRulerAria: "Quota reconciliation stacked calibration bar",
-    reconPendingInstallTitle: "Pending Plugin Installation (No Pool Consumption Yet)",
-    reconPendingInstallDesc: "These Antigravity-authorized seats have not installed the plugin yet:",
-    reconActiveUnmonitoredTitle: "Unattributed Usage Detected · Review Uninstalled Authorized Seats",
-    reconActiveUnmonitoredDesc: "Official pool drop exceeds reported plugin usage. Authorized seats missing plugin: ",
+    reconSuspectNote: ". Individual unmonitored usage is never guessed; remind them to install the plugin.",
+    reconRulerAria: "Usage reconciliation bar",
+    reconPendingInstallTitle: "Pending Plugin Installs",
+    reconPendingInstallDesc: "These authorized seats have not installed the plugin yet:",
+    reconActiveUnmonitoredTitle: "Unattributed Usage · Check Uninstalled Seats",
+    reconActiveUnmonitoredDesc: "Official usage exceeds plugin reports. Authorized seats without the plugin: ",
     reconOfflineSuspectPrefix: "Offline or integrity-suspect authorized seats: ",
     reconRestrictedViolationPrefix: "Restricted seats with recorded usage: ",
 
-    violationsTitle: "Family Fair Violation & Anti-Tamper Feed",
-    violationsDesc: "Public, read-only for every member and admin (cannot be deleted): tracks restricted usage attempts, file tampering, and hook anomalies.",
-    violationsEmpty: "All clear — no policy violations or client tampering alerts recorded.",
+    violationsTitle: "Violations & integrity",
+    violationsDesc: "Public and read-only for everyone (cannot be deleted): tracks unauthorized usage and tamper alerts.",
+    violationsEmpty: "All clear — no violations or alerts recorded.",
     violationActorAdmin: "Admin",
     violationActorMember: "Member",
     violationRestrictedAttempt: "Restricted Usage Attempt (Blocked)",
@@ -6356,10 +6324,10 @@ export const I18N = {
     violationStateTamper: "Local State File Tampered",
     violationHookSuspect: "Hook Bypass / Anomaly Suspect",
 
-    leasesTitle: "180s Cooperative Leases & Slot Queue",
-    leasesDesc: "Account IDs and start timestamps are omitted by protocol so members can stagger heavy workloads privately.",
+    leasesTitle: "Task leases & queue",
+    leasesDesc: "Anonymously shows active heavy tasks and queued slots so members can stagger workloads.",
     leasesActiveSuffix: " Active",
-    leasesEmpty: "No heavy /swarm or /goal leases active right now.",
+    leasesEmpty: "No heavy tasks running right now.",
     leaseRemainPrefix: "Left ",
     leaseRemainSuffix: " / 180s",
     leaseKeyPool: "Model Pool",
@@ -6384,27 +6352,27 @@ export const I18N = {
     btnSlotReserveSubmit: "Join Queue",
     btnSlotRequestGrace: "Request Gentle Handover",
     slotQueueSubhead: "Upcoming Heavy-Task Slot Queue",
-    slotQueueEmpty: "No reservations queued. Start normally or reserve a heavy /swarm or /goal window.",
+    slotQueueEmpty: "No reservations queued. Start now or reserve a slot ahead.",
     slotReleaseBtn: "Release",
     slotGraceRequested: "Grace handover requested",
     slotOwnTag: "Your Slot",
     slotOtherMemberTag: "Family Member Slot",
 
-    enrollTitle: "One-Time Enrollment Code & Join Package",
-    enrollDesc: "Server stores SHA-256 only. Generates Windows one-click join string & inline SVG QR (zero passkeys embedded).",
+    enrollTitle: "Add a device",
+    enrollDesc: "Issue a one-time code, join string, or QR (passkey is never embedded).",
     enrollTtlLabel: "TTL",
     enrollTtl15m: "15 min",
     enrollTtl1h: "1 hour",
     enrollTtl24h: "24 hours",
     enrollCountLabel: "Batch",
-    enrollBindSeatLabel: "Bind Target Seat (Recommended · Prevents impersonation)",
+    enrollBindSeatLabel: "Bind Target Seat (Recommended)",
     enrollUnboundSeatOpt: "Unbound (Any seat)",
     btnIssueEnroll: "Generate Code & Join Package",
     enrollRawCodeLabel: "Code",
     btnCopyCode: "Copy Code",
     btnCopyJoinUri: "Copy Join String",
-    enrollJoinDetailSummary: "Inspect One-Click Join String & SVG QR (No Passkey)",
-    enrollApiHostLabel: "Agent API Endpoint (AGENT_API_HOST)",
+    enrollJoinDetailSummary: "Inspect One-Click Join String & QR (No Passkey)",
+    enrollApiHostLabel: "Sync Server URL",
     enrollActiveListSummary: "View Unconsumed Codes & Revoke",
     enrollActiveEmpty: "No unconsumed enrollment codes.",
     enrollRevokeBtn: "Revoke",
@@ -6415,33 +6383,33 @@ export const I18N = {
     enrollCountdownPrefix: "Expires in ",
     enrollExpiredTag: "Expired",
 
-    seatClaimTitle: "Claim Your Family Seat (Voting, Slot Queue & 6-Member Chat)",
-    seatClaimDesc: "Viewing overall usage needs no seat claim. To vote, reserve slots, or chat, open the PIN-less Seat Claim Link from your Antigravity plugin or enter your 6-digit Member PIN below.",
-    seatClaimSelectLabel: "Select Your Family Seat",
-    seatClaimPinLabel: "6-Digit Personal Member PIN",
+    seatClaimTitle: "Claim Your Family Seat",
+    seatClaimDesc: "Viewing quotas needs no sign-in. Claim your seat via the plugin link or your 6-digit PIN to vote, reserve slots, or chat.",
+    seatClaimSelectLabel: "Select Your Seat",
+    seatClaimPinLabel: "6-Digit Personal PIN",
     btnClaimSeat: "Verify & Bind Seat",
 
-    grantsTitle: "Single-Window Majority Override Vote",
-    grantsDesc: "Restricted to authorized seats. Strict 1-person-1-vote majority unlocks extra quota within 100ms, with requester withdrawal and quorum rules.",
+    grantsTitle: "Temporary Quota Votes",
+    grantsDesc: "One vote per authorized member; majority approval unlocks extra quota immediately.",
     btnVotingSettings: "Voting Rules",
     votingQuorumLabel: "Quorum Mode",
-    quorumAll: "All Authorized Seats (all)",
-    quorumActive24h: "Active Last 24h (active_24h)",
-    quorumOnline: "Currently Online (online)",
+    quorumAll: "All Authorized Members",
+    quorumActive24h: "Active in Last 24h",
+    quorumOnline: "Currently Online",
     votingTtlLabel: "Default Vote Timeout",
     btnSaveVotingSettings: "Save Voting Rules",
     btnNewGrant: "+ New Request",
-    grantMemberSelectLabel: "Requesting Family Seat",
+    grantMemberSelectLabel: "Requesting Seat",
     grantBucketLabel: "Target Pool & Limit Window",
-    grantResetLabel: "Auto-Synced Window Reset Time",
-    grantResetAdvanced: "Advanced: inspect / override UTC epoch ms",
+    grantResetLabel: "Window Reset Time",
+    grantResetAdvanced: "Advanced: Adjust Timestamp",
     grantExtraPctLabel: "Extra (%)",
-    grantReasonLabel: "Purpose note (E2EE encrypted for eligible voters)",
+    grantReasonLabel: "Reason (Encrypted, optional)",
     grantReasonPlaceholder: "e.g. Finishing pre-release regression verification",
-    grantVaultLockedWarn: "Vault is locked — your purpose note cannot be E2EE encrypted and will be omitted until unlocked.",
+    grantVaultLockedWarn: "Keyring locked — unlock first if you want to attach an encrypted note.",
     btnSubmitGrant: "Submit Request",
-    grantsEmpty: "No temporary quota override votes in the current window.",
-    grantsNeedClaimHint: "Override voting is restricted to authorized family members. Claim your authorized seat above or open the PIN-less Seat Claim Link from your plugin.",
+    grantsEmpty: "No temporary quota votes in this window.",
+    grantsNeedClaimHint: "Only authorized members can vote. Claim your seat above first.",
     grantWindowResetPrefix: "Resets: ",
     grantPoolRemPrefix: "Pool Left ",
     grantExpiresPrefix: "Vote ends: ",
@@ -6463,19 +6431,19 @@ export const I18N = {
     grantStatusWithdrawn: "Withdrawn",
     grantStatusPending: "Voting",
 
-    chatTitle: "6-Member E2EE Family Group Chat",
-    chatDesc: "Room-scoped AES-256-GCM keys with optional per-member ECDH wraps, synced live between Web and desktop plugin.",
-    chatE2eeBadge: "E2EE",
+    chatTitle: "Family Encrypted Chat",
+    chatDesc: "End-to-end encrypted group chat synced live with the desktop plugin.",
+    chatE2eeBadge: "Encrypted",
     btnRoomMembers: "Members",
     btnNewChatRoom: "+ New Group",
-    chatRoomNameLabel: "Group Chat Name (E2EE Encrypted)",
+    chatRoomNameLabel: "Group Name",
     chatRoomNamePlaceholder: "e.g. Release Sprint Squad",
-    btnCreateChatRoom: "Create E2EE Group",
+    btnCreateChatRoom: "Create Group",
     chatSelectMembersLabel: "Select Members (Max 6)",
     btnChatAddMember: "Add Member",
     btnChatRemoveMember: "Remove",
     btnChatLeaveRoom: "Leave Room",
-    chatMsgPlaceholder: "Type an E2EE message (Enter to send)…",
+    chatMsgPlaceholder: "Type a message (Enter to send)…",
     btnChatShareQuota: "Share Quota",
     btnChatSend: "Send",
     chatRoomsEmpty: "No E2EE group chats yet. Click + New Group.",
@@ -6489,18 +6457,18 @@ export const I18N = {
     chatNoCandidates: "All family members are already in this room",
     chatDecryptFailed: "[Ciphertext unreadable · Verify Family Key or room key version]",
 
-    membersTitle: "6-Seat Family Authority & Plugin Matrix",
-    membersDesc: "Inspect authorization, plugin telemetry health, 4-bucket guaranteed floors/ceilings, lifecycle status, and overall 6-tier usage across all 6 seats.",
-    seatsViewOwnerPill: "Owner View · Policy Controls",
-    seatsViewMemberPill: "Member View · Models & Times Hidden",
-    seatsFootOwner: "Viewing as Owner admin. Family Shared Key members cannot see model distributions or usage timestamps.",
-    seatsFootMember: "Viewing with Family Shared Key. Only real-time overall seat usage and plugin installation health are exposed.",
-    btnAddMember: "+ Authorize / Restrict Slot",
-    memberFormTitleAdd: "Add Family Seat & 4-Window Quota Policy",
-    memberFormTitleEdit: "Edit Family Seat & 4-Window Quota Policy",
-    memberEmailLabel: "Member Email (hashed locally to 64-hex blind ID & masked prefix)",
+    membersTitle: "Seats & permissions",
+    membersDesc: "Manage all 6 family seats, plugin status, and per-window quota limits.",
+    seatsViewOwnerPill: "Owner View",
+    seatsViewMemberPill: "Member View",
+    seatsFootOwner: "Owner view with policy controls. Members cannot see model breakdowns or timestamps.",
+    seatsFootMember: "Member view shows overall seat usage and plugin status only.",
+    btnAddMember: "+ Add / Edit Seat",
+    memberFormTitleAdd: "Add Family Seat",
+    memberFormTitleEdit: "Edit Family Seat",
+    memberEmailLabel: "Member Email (anonymized locally)",
     memberEmailMaskedPrefix: "Local masked preview: ",
-    memberPermsSectionTitle: "Shared Family Permissions & Custom Tags (E2EE · Visible to All)",
+    memberPermsSectionTitle: "Shared Permissions & Tags (Visible to All)",
     permAntigravity: "Antigravity AI",
     permGoogleOne: "Google One Storage",
     permYoutubePremium: "YouTube Premium",
@@ -6513,33 +6481,33 @@ export const I18N = {
     permShortPlayFamily: "Play Family",
     permYes: "Yes",
     permNo: "No",
-    memberTagsInputLabel: "Custom Tags (comma-separated, up to 8 short tags)",
+    memberTagsInputLabel: "Custom Tags (comma-separated, up to 8)",
     memberTagsPlaceholder: "e.g. Core Dev, Media Share, Night Shift",
-    memberRestrictedAdminHint: "Fair Governance: A restricted (0%) admin keeps full Web Dashboard admin access, but any Antigravity usage by them is blocked identically with a public family alert.",
-    memberBlindIdLabel: "Or Pre-Computed 64-Hex Blind ID",
-    memberBlindIdPlaceholder: "Auto-filled from email when vault unlocked",
-    memberNickLabel: "Nickname (E2EE encrypted locally)",
+    memberRestrictedAdminHint: "Restricted admins keep dashboard access, but their own Antigravity usage is still blocked and logged publicly.",
+    memberBlindIdLabel: "Or Anonymous Seat ID",
+    memberBlindIdPlaceholder: "Auto-filled from email when keyring unlocked",
+    memberNickLabel: "Nickname",
     memberNickPlaceholder: "e.g. Lin Qi (Backend)",
-    memberPolicyLabel: "Access Policy",
-    memberPolicyAuthOpt: "Authorized (Guaranteed Floor + Elastic Burst)",
-    memberPolicyRestOpt: "Restricted (0% Quota · In-Place Block)",
+    memberPolicyLabel: "Antigravity Access",
+    memberPolicyAuthOpt: "Authorized (Floor + Burst)",
+    memberPolicyRestOpt: "Restricted (0% · Blocked)",
     memberRoleLabel: "Role",
     roleMemberOpt: "Member",
     roleAdminOpt: "Admin",
-    memberStatusLabel: "Lifecycle Status",
+    memberStatusLabel: "Seat Status",
     memberStatusActive: "Active",
     memberStatusPaused: "Paused",
     memberStatusExpired: "Expired",
     memberExpiresDateLabel: "Auto-Expiry Date (Optional)",
-    member4BucketTitle: "All 4-Window Floor (%) / Burst Cap (%) (Rule: Cap >= Floor, Family Floor SUM <= 100%)",
+    member4BucketTitle: "4-Window Quotas: Floor (%) / Burst Cap (%) (Cap >= Floor, Family Floors <= 100%)",
     policyErrBurstBelowFloor: "Burst cap cannot be lower than guaranteed floor.",
     policyErrSumExceeds100: "Family guaranteed floor sum exceeds 100% for one or more windows.",
-    btnSaveMember: "Save Member & 4-Window Policy",
-    thMember: "Member (Nickname / Masked Email)",
-    thRolePolicy: "Role, Permissions & Tags",
-    thPluginInstalled: "Plugin Status & Integrity",
-    thFloorBurst: "Floor & Burst Ceiling",
-    thTodayUsage: "Current Overall Usage (6-Tier)",
+    btnSaveMember: "Save Member & Policy",
+    thMember: "Member",
+    thRolePolicy: "Access & Tags",
+    thPluginInstalled: "Plugin Status",
+    thFloorBurst: "Floor / Cap",
+    thTodayUsage: "Current Usage",
     thQuickTune: "Actions",
     blindPrefix: "Blind #",
     roleAdmin: "Admin",
@@ -6572,8 +6540,8 @@ export const I18N = {
     btnRestrictZero: "Restrict 0%",
     btnSetPin: "Set 6-PIN",
     btnRemoveSeat: "Remove Seat",
-    devicesSubhead: "Enrolled Ed25519 Devices (Zero Hostnames · Zero IPs · Bind & Revoke)",
-    devicesEmpty: "No enrolled devices yet. Issue a one-time enrollment code above.",
+    devicesSubhead: "Bound Devices (No hostnames or IPs · Bind or revoke anytime)",
+    devicesEmpty: "No bound devices yet. Generate an enrollment code on the Overview tab.",
     devicePrefix: "Device ",
     deviceStatusActive: "Active",
     deviceStatusRevoked: "Revoked",
@@ -6583,17 +6551,17 @@ export const I18N = {
     deviceUnbindBtn: "Unbind",
     deviceRevokeBtn: "Revoke",
 
-    govTitle: "E2EE Family Lifecycle Ledger, Shared Covenant & Soft Governance",
-    govDesc: "Join dates, 12-month Google Play cross-family cooldown unlocks, renewal split records, family name, and covenant are encrypted locally via AES-256-GCM; the server never sees plaintext.",
+    govTitle: "Ledger, Covenant & Templates",
+    govDesc: "Track join dates, cooldowns, cost sharing, and family rules — all encrypted locally.",
     btnEditFamilyName: "Set Family Name",
-    btnSaveLedger: "Encrypt & Save Ledger",
-    pitfallTitle: "Google One Family Sharing Pitfall Reminders",
-    pitfallRule1: "Joining the same family group with two separate AI Pro plans may not stack Antigravity pool quotas — verify before paying twice.",
-    pitfallRule2: "Leaving a family group triggers Google Play's 12-month cross-family cooldown (only rejoining the original group is allowed during cooldown).",
-    pitfallRule3: "Share only with trusted family members and mind family payment boundaries; Gmail, Drive, and AI chat histories remain strictly private.",
-    ledgerCardTitle: "Seat Lifecycle & Cost-Share Ledger (E2EE)",
-    ledgerLockedPill: "Unlock Vault to View",
-    ledgerSyncedPill: "E2EE Decrypted",
+    btnSaveLedger: "Save Ledger",
+    pitfallTitle: "Google One Family Notes",
+    pitfallRule1: "Separate AI subscriptions in the same family group may not stack quotas — verify before paying twice.",
+    pitfallRule2: "Leaving triggers a 12-month Google Play cooldown before joining another family group.",
+    pitfallRule3: "Share only with trusted family; Gmail, Drive, and AI chat histories stay private.",
+    ledgerCardTitle: "Seat Lifecycle & Cost Ledger",
+    ledgerLockedPill: "Unlock Keyring",
+    ledgerSyncedPill: "Decrypted",
     ledgerCycleLabel: "Billing Cycle",
     cycleMonthly: "Monthly",
     cycleYearly: "Yearly",
@@ -6608,11 +6576,11 @@ export const I18N = {
     ledgerCooldownUnset: "Join date unset",
     ledgerPaidOk: "Settled",
     ledgerPaidDue: "Due",
-    renewalQuickSendLabel: "Send neutral zero-PII renewal reminder via configured webhooks:",
+    renewalQuickSendLabel: "Send gentle renewal reminder:",
     btnNotifyT7: "T-7 Remind",
     btnNotifyT3: "T-3 Remind",
     btnNotifyT1: "T-1 Remind",
-    covenantCardTitle: "Shared Family Covenant (E2EE · Visible to All Members)",
+    covenantCardTitle: "Shared Family Covenant",
     overageNeverBadge: "Suggested Overages = Never",
     overageAskBadge: "Agreed Overages = Ask",
     overageCustomBadge: "Custom Overage Rule",
@@ -6623,11 +6591,11 @@ export const I18N = {
     overageOptAsk: "Ask (Confirm before paid overages)",
     overageOptCustom: "Custom (Family-defined agreement)",
     covenantQuietNoteLabel: "Quiet Hours & Staggering Note",
-    btnSaveCovenant: "Encrypt & Save Covenant",
-    diplomacyTitle: "Private-First, Group-Second Soft-Diplomacy Toolkit",
+    btnSaveCovenant: "Save Covenant",
+    diplomacyTitle: "Gentle Message Templates",
     scopePrivateFirst: "Private DM First",
     scopeGroupNeutral: "Neutral Group Update",
-    diplomacyScenarioLabel: "Choose Scenario (Blame-free, data-neutral wording)",
+    diplomacyScenarioLabel: "Choose Scenario",
     scenBudgetNudge: "Gentle Personal Budget Pace Nudge",
     scenRenewal: "Neutral Subscription Renewal Reminder",
     scenPoolBroadcast: "Neutral Group Pool Waterline Update",
@@ -6636,10 +6604,10 @@ export const I18N = {
     btnCopyDiplomacy: "Copy Message",
     btnSendToChat: "Post to Active Room",
 
-    whTitle: "Zero-PII External Notifications (Generic / Telegram / Feishu / DingTalk / WeCom / Discord)",
-    whDesc: "Receive offline alerts for override votes, pool thresholds, quota resets, slot readiness, and renewal reminders.",
+    whTitle: "External Notifications",
+    whDesc: "Get offline alerts on Telegram, Discord, Feishu, DingTalk, WeCom, or any HTTPS Webhook.",
     btnAddWebhook: "+ Add Channel",
-    whZeroPiiNote: "Strict Zero-PII Guarantee: outbound payloads carry only event enums, remaining %, reset timestamps, and console origin — never emails, nicknames, prompts, code, IPs, or chat plaintext. HTTPS & SSRF checks enforced.",
+    whZeroPiiNote: "Sends only event status, remaining %, and reset time — never emails, names, code, or chat text.",
     whChannelLabel: "Channel Type",
     whChanGeneric: "Generic Webhook (HTTPS JSON)",
     whChanTelegram: "Telegram Bot",
@@ -6654,7 +6622,7 @@ export const I18N = {
     whSecretLabel: "HMAC Secret / Telegram Chat ID (Optional)",
     whSecretPlaceholder: "HMAC secret or Telegram group chat_id",
     whCooldownLabel: "Cooldown (sec, 30-86400)",
-    whEventsLabel: "Subscribed Zero-PII Events",
+    whEventsLabel: "Subscribed Events",
     whEvGrantCreated: "Vote Created",
     whEvGrantDecided: "Vote Decided",
     whEvPoolThreshold: "Pool Threshold",
@@ -6664,11 +6632,11 @@ export const I18N = {
     whEvSlotReady: "Slot Queue Ready",
     whEvRenewal: "Renewal Reminder",
     whEvPolicyViolation: "Policy Violation Alert",
-    whEvIntegrityAlert: "Anti-Tamper Integrity Alert",
-    whEvForensicsAlert: "Zero-PII Forensics Alert",
+    whEvIntegrityAlert: "Plugin Integrity Alert",
+    whEvForensicsAlert: "Safety Forensics Alert",
     btnSaveWebhook: "Save Channel",
-    whEmpty: "No external webhooks configured yet. Owners can add Generic, Telegram, Feishu, DingTalk, WeCom, or Discord zero-PII channels.",
-    whMemberReadOnly: "External webhooks are managed by the family Owner. You can enable local browser alerts & quiet hours on the right.",
+    whEmpty: "No external channels configured yet. Owners can add Webhook, Telegram, Feishu, DingTalk, WeCom, or Discord.",
+    whMemberReadOnly: "External channels are managed by the Owner. You can enable browser desktop alerts on the right.",
     whEnabledTag: "Enabled",
     whDisabledTag: "Disabled",
     whBtnTest: "Test Ping",
@@ -6678,36 +6646,37 @@ export const I18N = {
     whCooldownShortPrefix: "Cooldown ",
     whCooldownShortSuffix: "s",
 
-    browserNotifyTitle: "Browser Desktop Notifications & Local DND",
-    browserNotifyDesc: "When kept in a background tab, uses the native Notification API for gentle alerts on votes, slot turns, and unread chat.",
+    browserNotifyTitle: "Browser Alerts & Quiet Hours",
+    browserNotifyDesc: "Gentle background desktop alerts for votes, slot turns, and new chat messages.",
     notifyOffPill: "Off",
     notifyOnPill: "Desktop Alerts On",
     notifyDeniedPill: "Permission Denied",
     notifyUnsupportedPill: "Unsupported",
-    browserNotifySwitchDesc: "Allow gentle browser desktop notifications on this device",
+    browserNotifySwitchDesc: "Allow browser desktop notifications",
     btnEnableBrowserNotify: "Enable Alerts",
     btnDisableBrowserNotify: "Disable Alerts",
-    dndEnableLabel: "Enable Local Quiet Hours (DND)",
+    dndEnableLabel: "Enable Local Quiet Hours",
     btnFocusMute1h: "Focus Mute 1h",
     btnCancelFocusMute: "End Focus Mute",
     dndStartLabel: "Start Time",
     dndEndLabel: "End Time",
-    dndStatusActive: "Local DND active — desktop popups silenced; in-page badges continue updating.",
+    dndStatusActive: "Quiet hours active — desktop popups silenced; in-page badges keep updating.",
     dndStatusIdle: "Outside quiet hours — gentle browser alerts allowed.",
 
-    ownerLockedTitle: "Owner Insights Encrypted & Isolated",
-    ownerLockedDesc: "Zero-knowledge ECDH P-256 separation ensures Family Shared Key sessions only display live pool totals, anonymous anti-collision leases, and majority override votes — never per-account model mix, 30-day timelines, price catalog, or audit rows.",
-    trendsTitle: "30-Day Daily Rollup Trend (Owner Only)",
-    trendsDesc: "100% read from pre-aggregated daily rollups (<1,000 D1 rows_read; hidden from regular members).",
-    trendsEmpty: "No daily rollup rows recorded in the last 30 days.",
-    trendsAria: "30-day usage rollup trend chart",
-    modelsTitle: "Owner Exclusive: Per-Account Model Summary",
-    modelsDesc: "Sealed with Owner ECDH P-256 public key (multi-device aggregated) so only Owner Master Key can decrypt aggregate model usage (zero prompts or code).",
-    modelsLockedHint: "Unlock with Owner Master Key to decrypt per-account model distribution summaries.",
+    ownerLockedTitle: "Owner Insights Locked",
+    ownerLockedDesc: "Per-member model breakdown, usage trends, audit logs, and version controls require the Owner Master Key.",
+    ownerLockedBadge: "Owner Only",
+    trendsTitle: "Usage Trends",
+    trendsDesc: "Hourly and daily family usage history; visible to Owner only.",
+    trendsEmpty: "No usage records in the last 30 days.",
+    trendsAria: "30-day usage trend chart",
+    modelsTitle: "Member Model Breakdown",
+    modelsDesc: "Per-member model share across devices (zero chat content); visible to Owner only.",
+    modelsLockedHint: "Unlock with the Owner Master Key to view member model breakdown.",
     member30dSuffix: " (30d total)",
 
-    eventsTitle: "Owner Audit Reconciliation Events (Cursor Pagination & Export)",
-    eventsDesc: "Strictly restricted to the family Owner account. Local-timezone timestamps (hover for UTC) with client-decrypted UTF-8 BOM CSV & JSON export.",
+    eventsTitle: "Usage Log & Export",
+    eventsDesc: "Filter synced usage events by member, pool, or date and export locally as CSV or JSON.",
     btnExportCsv: "Export CSV",
     btnExportJson: "Export JSON",
     btnLoadEvents: "Query Events",
@@ -6721,56 +6690,56 @@ export const I18N = {
     thEvMember: "Member",
     thEvBucket: "Pool & Limit Window",
     thEvTokensCost: "Tokens / Cost",
-    thEvDetail: "Local E2EE Detail / Status",
-    eventsEmpty: "Click “Query Events” to inspect cursor-paginated reconciliation records.",
-    eventsNoneRecorded: "No flushed usage events match the current filter.",
+    thEvDetail: "Details / Status",
+    eventsEmpty: "Click “Query Events” to load usage records.",
+    eventsNoneRecorded: "No usage records match the current filter.",
     btnPrevPage: "Prev",
     btnNextPage: "Next",
     pageLabelFmt: "Page {n}",
     pricingPriced: "Priced",
-    pricingProvisional: "Provisional",
-    eventBlobLocked: "E2EE locked",
+    pricingProvisional: "Estimated",
+    eventBlobLocked: "Locked",
 
-    priceTitle: "Dynamic Model Price Catalog & Pool Calibration",
-    priceDesc: "Versioned catalog pushed to clients for reconciliation; rolling median calibration locks after 6 samples.",
+    priceTitle: "Model Pricing & Calibration",
+    priceDesc: "Maintain model rates for fair share estimates and automatic pool calibration.",
     btnAddPrice: "+ Edit Rate",
-    priceModelLabel: "Model Pattern",
+    priceModelLabel: "Model Name",
     priceGroupLabel: "Quota Pool",
     priceInLabel: "Input ($/1M)",
     priceOutLabel: "Output ($/1M)",
     priceCrLabel: "Cache Rd ($/1M)",
     priceCwLabel: "Cache Wr ($/1M)",
-    btnSavePrice: "Save & Bump Catalog Version",
+    btnSavePrice: "Save Rate",
     thPriceModel: "Model",
     thPriceGroup: "Pool",
     thPriceRates: "In / Out / CacheRd ($/1M)",
-    priceEmpty: "Using built-in 2026 default catalog. Click + Edit Rate to override or add a model.",
+    priceEmpty: "Using built-in model rates. Click + Edit Rate to add or adjust a model.",
     calibSampleUnit: " samples",
     calibStatusCalibrated: "Calibrated",
     calibStatusLearning: "Calibrating",
 
-    auditTitle: "Zero-PII Admin Governance Audit Log",
-    auditDesc: "Tracks member changes, policy updates, device revocations, key rotations, and PIN lockouts (enums & blind IDs only).",
-    btnRefreshAudit: "Refresh Audit",
+    auditTitle: "Admin Activity Log",
+    auditDesc: "Logs member changes, quota updates, device revocations, and key rotations.",
+    btnRefreshAudit: "Refresh Log",
     thAuditTime: "Time (Local)",
     thAuditAction: "Action",
     thAuditActor: "Actor Seat",
     thAuditRev: "Rev",
-    auditEmpty: "No governance audit events recorded yet.",
+    auditEmpty: "No activity recorded yet.",
 
-    integrityWhitelistTitle: "Client Build Integrity Whitelist (Anti-Tamper)",
-    integrityWhitelistDesc: "Trusted 64-hex SHA-256 client build manifest hashes (one per line; supports self-hosted & multiple versions). Leave empty to disable hash enforcement.",
-    integrityHashesInputLabel: "Trusted clientBuildHash list (one 64-hex SHA-256 per line, max 16)",
-    integrityHashesPlaceholder: "Paste one 64-hex SHA-256 build hash per line, or leave empty to clear",
-    btnSaveIntegrityHashes: "Save Integrity Whitelist",
-    minVersionTitle: "Minimum Client Version Gate (HTTP 426 Upgrade Required)",
-    minVersionDesc: "Older plugin builds below this SemVer receive HTTP 426 asking them to upgrade; leave empty to disable.",
+    integrityWhitelistTitle: "Trusted Plugin Builds",
+    integrityWhitelistDesc: "Optional list of trusted plugin build hashes (one per line); leave empty to allow any build.",
+    integrityHashesInputLabel: "Trusted build hashes (one per line, max 16)",
+    integrityHashesPlaceholder: "Paste one build hash per line, or leave empty",
+    btnSaveIntegrityHashes: "Save Whitelist",
+    minVersionTitle: "Minimum Plugin Version",
+    minVersionDesc: "Older plugin versions will be asked to upgrade before syncing; leave empty to disable.",
     minVersionUnset: "Disabled",
     minVersionPlaceholder: "e.g. 0.7.0 (empty to disable)",
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.0 · Zero-Knowledge Dual-Key Hub · Strict Same-Origin CSP (Zero Third-Party Requests)",
+    footerNote: "agy-family-control v0.7.0 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -6781,8 +6750,8 @@ export const I18N = {
     relInDaysHoursSuffix: "h",
     relInDaysSuffix: "d",
 
-    modalPinTitle: "Set 6-Digit Personal Member Web PIN",
-    modalPinDesc: "Members use this 6-digit PIN to claim their seat for voting, slot reservations, and E2EE chat (server stores PBKDF2 salted hash only).",
+    modalPinTitle: "Set 6-Digit Personal PIN",
+    modalPinDesc: "Members use this 6-digit PIN to claim their seat for voting, slots, and chat.",
     modalPinInputLabel: "6-Digit Numeric PIN",
     modalPinGenBtn: "Generate Random 6-PIN",
     modalPinCopyGuideBtn: "Copy Sign-In Guide",
@@ -6792,24 +6761,24 @@ export const I18N = {
     modalRemoveCheckLabel: "I have discussed the 12-month Google Play cross-family cooldown with this member and confirm seat removal.",
     modalRemoveConfirmBtn: "Permanently Remove Seat",
     modalRestrictTitle: "Confirm Restricting Seat to 0%",
-    modalRestrictDesc: "Restricting sets all Antigravity floors & burst caps to 0%, activates in-place guardrails, and revokes voting eligibility.",
+    modalRestrictDesc: "Restricting sets Antigravity quotas to 0%, blocks usage automatically, and revokes voting rights.",
     modalRevokeDeviceTitle: "Confirm Remote Device Revocation",
-    modalRevokeDeviceDesc: "Revoking invalidates this device's Ed25519 signing key immediately. The device must re-enroll with a fresh code.",
+    modalRevokeDeviceDesc: "Revoking stops this device from syncing immediately; re-enroll with a new code to restore.",
     modalTransferTitle: "Two-Step Confirmation: Transfer Family Owner",
     modalTransferDesc: "Transfers ownership to the selected active authorized seat (promoting them to Admin). Hand over or rotate the Owner Master Key offline afterward.",
     modalRevokeSessionsTitle: "Confirm Revoking All Web Sessions",
-    modalRevokeSessionsDesc: "Immediately invalidates all claimed member web sessions and unredeemed PIN-less handoff links.",
+    modalRevokeSessionsDesc: "Immediately invalidates all active web sessions and unused claim links.",
     modalBackupTitle: "Mandatory Offline Backup: Dual Keys & Family ID",
-    modalBackupWarn: "Zero-knowledge architecture: plaintext keys are NEVER stored on the server and cannot be recovered if lost. Back them up offline now before continuing.",
+    modalBackupWarn: "Plaintext keys are never saved on the server and cannot be recovered if lost. Back them up now.",
     modalBackupExportBtn: "Export .txt Backup Card",
-    modalBackupCheckLabel: "I have backed up these keys securely offline (e.g. Bitwarden / 1Password / printed copy).",
+    modalBackupCheckLabel: "I have backed up these keys securely offline.",
     modalBackupDoneBtn: "Backup Confirmed · Continue",
-    modalFamilyNameTitle: "Set E2EE Family Group Display Name",
-    modalFamilyNameLabel: "Family Display Name (encrypted locally with AES-256-GCM)",
+    modalFamilyNameTitle: "Set Family Group Name",
+    modalFamilyNameLabel: "Family Display Name",
     modalBindDeviceTitle: "Bind Additional Seat to Shared Computer",
-    modalBindDeviceDesc: "A shared Windows computer can bind multiple family seats so each account reports independently.",
+    modalBindDeviceDesc: "A shared computer can bind multiple family seats so each account reports independently.",
     modalDirectApproveTitle: "Owner Direct Approval Override",
-    modalDirectApproveDesc: "Directly approving bypasses remaining ballots, activates within 100ms, and logs a zero-PII audit entry.",
+    modalDirectApproveDesc: "Direct approval skips remaining votes, takes effect immediately, and is logged.",
 
     demoFamilyName: "Starlight Family AI Group",
     demoSeat1Name: "Chen Yu",
@@ -6839,39 +6808,39 @@ export const I18N = {
     msgTokenSaved: "Credential verified in volatile session RAM. Loading view…",
     msgTokenCleared: "Signed out and zeroized all keys and sessions from browser memory.",
     msgPasskeyGenerated: "Generated fresh 256-bit Family Key in browser memory. Back it up offline.",
-    msgVaultLocked: "Zeroized derived WebCrypto keys from browser RAM.",
+    msgVaultLocked: "Keyring locked and keys cleared from memory.",
     msgVaultExtended: "Keyring auto-lock extended by 15 minutes.",
-    msgNeedIdAndPasskey: "Enter both Family ID and Family Key to derive decryption keys.",
-    msgVaultUnlocked: "Derived Family E2EE subkeys locally via PBKDF2-600k + HKDF-SHA256.",
-    msgDualKeysSaved: "Dual keys & Owner ECDH P-256 public key saved. Keep your offline backup safe.",
+    msgNeedIdAndPasskey: "Enter both Family ID and Family Key.",
+    msgVaultUnlocked: "Keyring unlocked and data decrypted locally.",
+    msgDualKeysSaved: "Dual keys saved. Keep your offline backup safe.",
     msgDualKeysFail: "Failed to provision/rotate dual keys: ",
-    msgSeatClaimOk: "Seat verified. You can now vote on overrides, reserve slots, and join 6-member E2EE chat.",
+    msgSeatClaimOk: "Seat verified. You can now vote on overrides, reserve slots, and join encrypted chat.",
     msgSeatClaimFail: "Seat verification failed: ",
-    msgHandoffExpired: "PIN-less Seat Claim Link expired or already used. Re-open from the Antigravity plugin or enter your 6-digit PIN.",
-    msgPinSaved: "Saved 6-digit personal Web PIN for member (PBKDF2 salted hash only).",
+    msgHandoffExpired: "Seat claim link expired or already used. Re-open from the plugin or enter your 6-digit PIN.",
+    msgPinSaved: "Saved 6-digit personal PIN.",
     msgPinInvalid: "Please enter an exact 6-digit numeric PIN.",
     msgBootstrapOk: "Family Hub initialized. Please complete offline key backup.",
     msgBootstrapFail: "Bootstrap failed: ",
     msgEnrollFail: "Failed to issue enrollment code: ",
     msgEnrollCopied: "Copied one-time enrollment code to clipboard.",
-    msgJoinUriCopied: "Copied Windows one-click join string (no Family Key embedded — share key separately).",
-    msgEnrollRevoked: "Unconsumed enrollment code revoked.",
-    msgStatusCardCopied: "Copied zero-PII quota status card for WeChat / QQ / Telegram / Discord.",
-    msgGrantDemoOk: "Demo: Majority vote recorded and broadcast via simulated WebSocket.",
-    msgGrantLiveOk: "Vote recorded and pushed live to online family Antigravity instances.",
+    msgJoinUriCopied: "Copied join string (no Family Key embedded — share key separately).",
+    msgEnrollRevoked: "Enrollment code revoked.",
+    msgStatusCardCopied: "Copied anonymized quota status card for WeChat / QQ / Telegram / Discord.",
+    msgGrantDemoOk: "Demo: Vote recorded.",
+    msgGrantLiveOk: "Vote recorded and synced live to family members.",
     msgGrantWithdrawn: "Grant request withdrawn.",
     msgGrantFail: "Grant vote failed: ",
-    msgVotingSettingsSaved: "Voting quorum & timeout settings saved.",
-    msgChatRoomCreated: "E2EE group chat room created.",
-    msgChatMemberUpdated: "Room membership and key version updated.",
+    msgVotingSettingsSaved: "Voting rules saved.",
+    msgChatRoomCreated: "Group chat created.",
+    msgChatMemberUpdated: "Group members updated.",
     msgChatFail: "Group chat action failed: ",
     msgChatLimitMax6: "A group chat room can include at most 6 family members.",
-    msgPolicyDemoOk: "Demo: Member 4-window quota policy updated.",
-    msgPolicyLiveOk: "Member & 4-window policy saved and broadcast to FamilyHubDO.",
+    msgPolicyDemoOk: "Demo: Member quota policy updated.",
+    msgPolicyLiveOk: "Member and quota policy saved and synced.",
     msgPolicyFail: "Policy update failed: ",
-    msgMemberRemoved: "Family seat permanently removed and slot freed.",
+    msgMemberRemoved: "Family seat permanently removed.",
     msgDeviceUpdated: "Device status/binding updated.",
-    msgNeedValidBlindId: "Unlock vault to derive 64-hex blind ID from email, or paste a 64-hex blind ID.",
+    msgNeedValidBlindId: "Unlock keyring to enter an email, or paste an anonymous seat ID.",
     msgMemberFail: "Member operation failed: ",
     msgEventsFail: "Failed to load events: ",
     msgExportedOk: "Exported locally decrypted reconciliation file.",
@@ -6889,63 +6858,63 @@ export const I18N = {
     msgPriceSaved: "Dynamic price catalog saved and version bumped.",
     msgOwnerTransferred: "Ownership transferred. Hand over or rotate the Owner Master Key offline.",
     msgSessionsRevoked: "All web sessions revoked.",
-    msgMemberEcdhSaved: "Generated and registered your seat's ECDH P-256 public key.",
-    msgAutoLocked: "Auto-locked after inactivity timeout; RAM keys wiped.",
+    msgMemberEcdhSaved: "Registered this device's private chat key.",
+    msgAutoLocked: "Auto-locked after inactivity; keys cleared from memory.",
     msgCopiedGeneric: "Copied to clipboard.",
-    msgIntegrityHashesSaved: "Client build integrity whitelist saved and active.",
-    msgIntegrityHashesInvalid: "Enter valid 64-hex SHA-256 build hashes (one per line), or leave empty to clear.",
-    chatRekeyBannerText: "This private chat room requires re-wrapping room keys after membership changes before new messages can be sent.",
-    btnChatRekeyRoom: "Rekey Room Now",
-    msgChatRekeyOk: "Private chat room keys re-wrapped and version bumped.",
-    btnChatRefreshKeys: "Rekey Room Keys",
-    modalReplaceEcdhTitle: "Replace Chat Device Public Key?",
-    modalReplaceEcdhDesc: "Registering this device's chat key replaces your previous key. Private room owners will need to rekey rooms for this device to decrypt new messages.",
+    msgIntegrityHashesSaved: "Trusted plugin build whitelist saved.",
+    msgIntegrityHashesInvalid: "Enter one 64-char build hash per line, or leave empty to clear.",
+    chatRekeyBannerText: "Room membership changed — refresh room keys before sending new messages.",
+    btnChatRekeyRoom: "Refresh Room Keys",
+    msgChatRekeyOk: "Room keys refreshed.",
+    btnChatRefreshKeys: "Refresh Room Keys",
+    modalReplaceEcdhTitle: "Replace Chat Device Key?",
+    modalReplaceEcdhDesc: "Registering this device replaces your previous chat key. Private room owners will need to refresh room keys for this device.",
     trendsRangeAria: "Trend time range",
     range24h: "24h",
     range7d: "7d",
     range30d: "30d",
     chartTapHint: "Tap or click any point to inspect details",
-    trends24hEmpty: "No 24-hour hourly buckets available yet — switch to 7d or 30d view.",
+    trends24hEmpty: "No 24-hour records available yet — switch to 7d or 30d view.",
     chartShareOfRange: "Share ",
     btnSyncPricingNow: "Sync Pricing Now",
-    msgPricingSyncing: "Refreshing live pricing catalog via ETag feed…",
+    msgPricingSyncing: "Syncing latest model pricing…",
     msgPricingSyncUpdated: "Pricing catalog synced — updated models: ",
-    msgPricingSyncNotModified: "Pricing catalog already up to date (ETag 304 Not Modified).",
-    msgPricingSyncCooldown: "Pricing sync is in cooldown window — retry later or add a manual override.",
+    msgPricingSyncNotModified: "Pricing catalog is already up to date.",
+    msgPricingSyncCooldown: "Pricing sync is in cooldown — retry later or add a manual override.",
     msgPricingSyncFail: "Pricing sync failed: ",
-    msgMinVersionSaved: "Minimum client version gate updated.",
-    msgMinVersionInvalid: "Enter a valid SemVer version (e.g. 0.7.0), or leave empty to disable.",
-    msgEpochRotatedOk: "Forward-secret key epoch rotated and all old sessions revoked. Keep your backup safe.",
-    forensicsAlerts7dLabel: "7d Forensics Alerts",
-    forensicsSoloFlaggedLabel: "Solo-Rate Outliers",
+    msgMinVersionSaved: "Minimum plugin version updated.",
+    msgMinVersionInvalid: "Enter a valid version (e.g. 0.7.0), or leave empty to disable.",
+    msgEpochRotatedOk: "New encryption epoch activated and old sessions signed out. Keep your backup safe.",
+    forensicsAlerts7dLabel: "7d Safety Alerts",
+    forensicsSoloFlaggedLabel: "Burn-Rate Outliers",
     forensicsDrops14dLabel: "14d Drop Samples",
-    forensicsVersionBlockedLabel: "426 Blocked Devices",
-    forensicsBucketRollback: "Bucket Rollback (bucket.rollback)",
-    forensicsSessionWipe: "Session Wipe (session.wipe)",
-    forensicsPayloadAnomaly: "Payload Anomaly (payload.anomaly)",
-    forensicsLockBypassed: "Lock Bypassed (lock.bypassed)",
-    forensicsVersionDowngrade: "Version Downgrade (version.downgrade)",
-    forensicsSoloRate: "Solo-Rate Underreport (solo.underreport)",
-    forensicsDropIntersection: "Drop Intersection Suspect (drop.suspect)",
-    forensicsAttestNonceMismatch: "Attestation Nonce Mismatch (attest.nonce_mismatch)",
-    forensicsHooksHashMismatch: "Hooks Config Hash Mismatch (hooks.hash_mismatch)",
-    forensicsIntegrityOmitted: "Client Integrity Omitted (integrity.omitted)",
+    forensicsVersionBlockedLabel: "Outdated Devices",
+    forensicsBucketRollback: "Usage Rollback",
+    forensicsSessionWipe: "Session Cleared",
+    forensicsPayloadAnomaly: "Report Anomaly",
+    forensicsLockBypassed: "Guardrail Bypass",
+    forensicsVersionDowngrade: "Version Downgrade",
+    forensicsSoloRate: "Burn-Rate Outlier",
+    forensicsDropIntersection: "Drop Suspect",
+    forensicsAttestNonceMismatch: "Device Check Failed",
+    forensicsHooksHashMismatch: "Hooks Config Mismatch",
+    forensicsIntegrityOmitted: "Integrity Unverified",
     memberDetailExpandAria: "Expand or collapse member detail panel",
-    memberDetailLoading: "Loading zero-PII member telemetry and device health…",
+    memberDetailLoading: "Loading member details and devices…",
     memberDetailError: "Failed to load member detail: ",
     memberDetailBucketsTitle: "4-Bucket Usage & Policy",
     memberDetailCadenceTitle: "Activity Cadence & Devices",
     memberDetailDevicesTitle: "Bound Devices & Version Health",
-    memberDetailForensicsTitle: "Integrity & Zero-PII Forensics",
-    memberDetailModelsTitle: "Owner-Decrypted Model Mix",
+    memberDetailForensicsTitle: "Safety & Integrity Alerts",
+    memberDetailModelsTitle: "Model Distribution",
     memberDetailLockedBucket: "Locked",
-    memberDetailNoDevices: "No enrolled devices bound to this seat yet.",
-    memberDetailNoForensics: "No policy violations or forensics anomalies for this seat.",
-    memberDetailNoModels: "No sealed model breakdown recorded for this seat yet.",
-    memberDetailOwnerOnlyModels: "Owner Master Key (ECDH P-256) required to decrypt member model mix.",
+    memberDetailNoDevices: "No devices bound to this seat yet.",
+    memberDetailNoForensics: "No safety or integrity alerts for this seat.",
+    memberDetailNoModels: "No model distribution recorded for this seat yet.",
+    memberDetailOwnerOnlyModels: "Owner Master Key required to view model mix.",
     memberDetailRefreshBtn: "Refresh",
-    versionRecoveryTitle: "Version Gate Blocked (HTTP 426)",
-    versionRecoveryDesc: "Client build is below the family minimum version. Upgrade the plugin to resume sync.",
+    versionRecoveryTitle: "Plugin Update Required",
+    versionRecoveryDesc: "This plugin is below the family minimum version. Update to resume sync.",
     soloRateLabel: "30d Solo $/1% Calibration: ",
     dropIntersectLabel: "14d Drop Intersection Hits: ",
     detailBucketPeakPrefix: "Peak: ",
@@ -6961,7 +6930,7 @@ const ERROR_CODE_DICTIONARY = {
   invalid_family_key_proof: { zh: "家庭共享密钥校验失败，请确认口令与家庭组 ID 匹配。", en: "Family Shared Key verification failed." },
   invalid_owner_key_proof: { zh: "主号管理员密钥校验失败，请核对主号密钥。", en: "Owner Master Key verification failed." },
   admin_required: { zh: "该操作仅限家庭主号或管理员执行。", en: "This action requires family Admin/Owner permission." },
-  owner_key_required: { zh: "该区域受主号 ECDH 隔离保护，请使用主号管理员密钥解锁。", en: "Owner Master Key required to access this view." },
+  owner_key_required: { zh: "此区域仅限主号查看，请使用主号管理员密钥解锁。", en: "Owner Master Key required to access this view." },
   account_not_authorized: { zh: "您的席位尚未获授权或处于受限状态，无权执行此操作。", en: "Your seat is not authorized or is currently restricted." },
   seat_claim_required: { zh: "请先认领您的家庭席位（免 PIN 直达链接或 6 位 PIN）。", en: "Please claim your family seat first (PIN-less link or 6-digit PIN)." },
   family_seat_limit_exceeded: { zh: "家庭组已达 Google One 上限 6 个席位，请先移除空置席位再添加。", en: "Google One 6-seat family limit reached. Remove a seat first." },
@@ -9090,11 +9059,11 @@ function renderStackedReconBarSvg(segments, rowIndex, isGhost) {
     patternUnits: "userSpaceOnUse",
     patternTransform: "rotate(-45)",
   });
-  pat.appendChild(svgEl("rect", { x: 0, y: 0, width: 10, height: 10, fill: isGhost ? "#991B1B" : "#9A3412" }));
-  pat.appendChild(svgEl("rect", { x: 0, y: 0, width: 5, height: 10, fill: isGhost ? "#EF4444" : "#F97316" }));
+  pat.appendChild(svgEl("rect", { x: 0, y: 0, width: 10, height: 10, fill: isGhost ? "#8f1d28" : "#a83b24" }));
+  pat.appendChild(svgEl("rect", { x: 0, y: 0, width: 4, height: 10, fill: isGhost ? "#f47a7a" : "#f6a27b" }));
   defs.appendChild(pat);
   svg.appendChild(defs);
-  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(148,163,184,0.14)" }));
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(122,110,88,0.16)" }));
 
   let cursor = 0;
   for (const seg of segments) {
@@ -9117,30 +9086,35 @@ function renderStackedReconBarSvg(segments, rowIndex, isGhost) {
     cursor += drawW + 1.5;
     if (cursor >= width) break;
   }
+  for (const frac of [0.2, 0.4, 0.6, 0.8]) {
+    const gx = (width * frac).toFixed(1);
+    svg.appendChild(svgEl("line", { x1: gx, x2: gx, y1: 0, y2: height, stroke: "currentColor", "stroke-opacity": "0.18", "stroke-width": "1" }));
+  }
   return svg;
 }
 
-function renderProportionalBarSvg(parts) {
+function renderProportionalBarSvg(parts, scaleTotal = 0) {
   const width = 400;
-  const height = 8;
-  const total = parts.reduce((sum, p) => sum + Math.max(0, p.value), 0) || 1;
+  const height = 10;
+  const sumParts = parts.reduce((sum, p) => sum + Math.max(0, p.value), 0);
+  const denom = Math.max(scaleTotal > 0 ? scaleTotal : sumParts, 1);
   const svg = svgEl("svg", {
     class: "ruler-svg",
     viewBox: "0 0 " + width + " " + height,
     preserveAspectRatio: "none",
     role: "img",
   });
-  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(148,163,184,0.14)" }));
+  svg.appendChild(svgEl("rect", { x: 0, y: 0, width, height, rx: 2, fill: "rgba(122,110,88,0.15)" }));
   let cursor = 0;
   for (const part of parts) {
     if (part.value <= 0) continue;
-    const rawW = (width * part.value) / total;
-    const drawW = Math.min(width - cursor, Math.max(3, rawW - 2));
+    const rawW = (width * part.value) / denom;
+    const drawW = Math.min(width - cursor, Math.max(3, rawW - 1.5));
     const rect = svgEl("rect", {
       x: cursor.toFixed(1),
-      y: 0,
+      y: 1,
       width: drawW.toFixed(1),
-      height,
+      height: height - 2,
       rx: 1.5,
       fill: part.color,
     });
@@ -9148,8 +9122,12 @@ function renderProportionalBarSvg(parts) {
     ttl.textContent = part.label;
     rect.appendChild(ttl);
     svg.appendChild(rect);
-    cursor += drawW + 2;
+    cursor += drawW + 1.5;
     if (cursor >= width) break;
+  }
+  for (const frac of [0.25, 0.5, 0.75]) {
+    const gx = (width * frac).toFixed(1);
+    svg.appendChild(svgEl("line", { x1: gx, x2: gx, y1: 0, y2: height, stroke: "currentColor", "stroke-opacity": "0.16", "stroke-width": "1" }));
   }
   return svg;
 }
@@ -9225,6 +9203,7 @@ function tickLiveTimers() {
     }
   });
 
+  TideConsole.tickComparison(nowMs);
   document.querySelectorAll("[data-bucket-reset-ms]").forEach((node) => {
     const resetMs = Number(node.getAttribute("data-bucket-reset-ms") || 0);
     if (resetMs > 0) node.textContent = formatResetCountdown(resetMs, nowMs);
@@ -9395,6 +9374,12 @@ function scheduleWsReconnect() {
 }
 
 function connectDashboardWebSocket(isRetry = false) {
+  if (appState.familyInfo?.realtimeAvailable === false) {
+    teardownWebSocket();
+    appState.wsState = "idle";
+    updateWsStatusIndicator();
+    return;
+  }
   if (appState.isDemo || typeof WebSocket === "undefined") return;
   if (!isRetry) appState.wsReconnectAttempt = 0;
   teardownWebSocket();
@@ -10996,6 +10981,13 @@ function applyDashboardViewMode() {
 
   const active = NAV_SECTION_IDS.includes(appState.activeNav) ? appState.activeNav : "sec-overview";
   setActiveNavHighlight(active);
+  const cover = document.getElementById("th-cover");
+  if (cover) {
+    cover.hidden = mode === "all" || active === "sec-overview";
+    cover.dataset.section = active;
+    if (!cover.hidden) TideConsole.sectionCover(cover, active);
+    document.getElementById("th-section").textContent = document.querySelector('[data-nav="' + active + '"] [data-i18n]')?.textContent || "";
+  }
 
   const splitWrap = document.querySelector(".split-5-7");
   const isWorkspaceShown = !(appState.needsAdminAuth && !appState.isDemo) && !(appState.needsBootstrap && !appState.needsAdminAuth);
@@ -11067,6 +11059,7 @@ async function renderAll() {
     }
   }
 
+  document.body.classList.toggle("th-demo", appState.isDemo);
   // Telemetry connection mode pill
   const modeBadge = document.getElementById("mode-badge");
   if (modeBadge) {
@@ -11233,14 +11226,8 @@ async function renderAll() {
 
   // KPI ledger & rail live counters
   const recons = summary?.liveState?.reconciliation || [];
-  const primaryRecon = recons[0] || {
-    bucketId: "3p-5h",
-    officialUsedPct: 0,
-    reportedTotalUsedPct: 0,
-    unattributedGapPct: 0,
-  };
   const authMemberCount = members.filter((m) => m.accessPolicy === "authorized").length;
-  const installedCount = members.filter((m) => m.pluginInstalled).length;
+  const installedCount = members.filter((m) => m.accessPolicy === "authorized" && m.pluginInstalled).length;
   const missingAuthPluginCount = members.filter((m) => m.accessPolicy === "authorized" && !m.pluginInstalled).length;
   const pendingGrantCount = (appState.grants || []).filter((g) => g.status === "pending").length;
 
@@ -11252,19 +11239,6 @@ async function renderAll() {
     railVotes.classList.toggle("is-hidden", pendingGrantCount === 0);
   }
 
-  const kpiBucketHint = document.getElementById("kpi-primary-bucket-hint");
-  if (kpiBucketHint) kpiBucketHint.textContent = formatBucketShortLabel(primaryRecon.bucketId);
-  const kpiCost = document.getElementById("kpi-today-cost");
-  if (kpiCost) kpiCost.textContent = Number(primaryRecon.officialUsedPct || 0).toFixed(1) + "%";
-  const kpiSteps = document.getElementById("kpi-today-steps");
-  if (kpiSteps) {
-    const gapVal = Number(primaryRecon.unattributedGapPct || 0);
-    kpiSteps.textContent =
-      Number(primaryRecon.reportedTotalUsedPct || 0).toFixed(1) + "% / " + gapVal.toFixed(1) + "%";
-    kpiSteps.classList.remove("kpi-value--warn", "kpi-value--danger");
-    if (gapVal >= 8) kpiSteps.classList.add("kpi-value--danger");
-    else if (gapVal > 0.5) kpiSteps.classList.add("kpi-value--warn");
-  }
   const kpiMembers = document.getElementById("kpi-members-devices");
   if (kpiMembers) kpiMembers.textContent = authMemberCount + " / " + installedCount;
   const kpiSeatsHint = document.getElementById("kpi-seats-hint");
@@ -11300,6 +11274,17 @@ async function renderAll() {
   // 1. Dual-Cycle 28-Segment Precision Tick-Bar Gauges (NO FAKE 100% GREEN BARS! U07)
   const gaugeHost = document.getElementById("bucket-gauges");
   const byBucket = getBucketMapFromSummary();
+  if (!showWorkspace) TideConsole.clearComparison();
+  if (showWorkspace && document.getElementById("th-meter")) {
+    TideConsole.renderOverview({
+      records: byBucket, locale: appState.locale, admin: isAdmin, members, recons,
+      ledger: isAdmin ? (summary?.liveState?.liveLedger || []) : [],
+      name: (!appState.anonymizedShareView && appState.decryptedFamilyName) || t("brandTitle"),
+      names: appState.anonymizedShareView ? anonIndexMap : memberNameMap,
+      last: appState.lastSyncedAtMs, time: formatShortTime,
+      daily: isAdmin ? (appState.trends?.dailySeries || []) : [],
+    });
+  }
   if (gaugeHost) {
     clearChildren(gaugeHost);
     for (const defaultId of CANONICAL_4_BUCKETS) {
@@ -11348,6 +11333,7 @@ async function renderAll() {
       }
 
       const section = el("div", "pool-group");
+      section.dataset.pool = grp.key;
       const head = el("div", "pool-group__head");
       const titles = el("div");
       titles.appendChild(el("h2", "pool-group__title", grp.title));
@@ -12007,28 +11993,19 @@ async function renderAll() {
         const p3pW = m.policies.find((x) => x.bucketId === "3p-weekly");
         const pGem = m.policies.find((x) => x.bucketId === "gemini-5h");
         const pGemW = m.policies.find((x) => x.bucketId === "gemini-weekly");
-        const line1 =
-          formatBucketShortLabel(p3p.bucketId) +
-          " " +
-          formatPctFromPpm(p3p.allocatedPpm) +
-          "/" +
-          formatPctFromPpm(p3p.burstMaxPpm);
-        tdPol.appendChild(el("div", "mono", line1));
-        if (pGem && pGem !== p3p) {
-          tdPol.appendChild(
-            el(
-              "div",
-              "meta-note mono",
-              formatBucketShortLabel(pGem.bucketId) + " " + formatPctFromPpm(pGem.allocatedPpm) + "/" + formatPctFromPpm(pGem.burstMaxPpm),
-            ),
-          );
-        }
-        if (p3pW || pGemW) {
-          const wParts = [];
-          if (p3pW) wParts.push("3P " + formatPctFromPpm(p3pW.allocatedPpm) + "/" + formatPctFromPpm(p3pW.burstMaxPpm));
-          if (pGemW) wParts.push("Gem " + formatPctFromPpm(pGemW.allocatedPpm) + "/" + formatPctFromPpm(pGemW.burstMaxPpm));
-          tdPol.appendChild(el("div", "meta-note mono", t("weeklyPolicyShort") + wParts.join(" · ")));
-        }
+        const pm = el("div", "policy-matrix mono");
+        const addPolRow = (tagTxt, rowObj, isPrimary) => {
+          if (!rowObj) return;
+          const r = el("div", isPrimary ? "policy-matrix__row policy-matrix__row--main" : "policy-matrix__row");
+          r.appendChild(el("span", "policy-matrix__k", tagTxt));
+          r.appendChild(el("span", "policy-matrix__v", formatPctFromPpm(rowObj.allocatedPpm) + " / " + formatPctFromPpm(rowObj.burstMaxPpm)));
+          pm.appendChild(r);
+        };
+        addPolRow(formatBucketShortLabel(p3p.bucketId), p3p, true);
+        if (pGem && pGem !== p3p) addPolRow(formatBucketShortLabel(pGem.bucketId), pGem, false);
+        if (p3pW) addPolRow(formatBucketShortLabel("3p-weekly"), p3pW, false);
+        if (pGemW) addPolRow(formatBucketShortLabel("gemini-weekly"), pGemW, false);
+        tdPol.appendChild(pm);
       } else {
         tdPol.textContent = t("defaultFloorBurstText");
       }
@@ -12162,6 +12139,19 @@ async function renderAll() {
           chip.appendChild(ls);
         }
         if (d.status === "active") {
+          const zh = appState.locale === "zh-CN";
+          const seen = d.lastSeenMs || d.lastFlushedAtMs;
+          const age = seen ? Math.max(0,Math.floor(((appState.summary?.serverTimeMs||Date.now())-seen)/60000)) : null;
+          chip.appendChild(el("span","meta-note",age===null?(zh?"暂无设备回执":"No receipt"):
+            (zh?"最近回执 ":"Last receipt ")+age+(zh?" 分钟前":" min ago")+(age>15?(zh?" · 数据可能过期":" · possibly stale"):"")));
+          if (!appState.isDemo && appState.familyInfo?.realtimeAvailable !== false && boundIds.length) {
+            const refresh = el("button", "btn btn--ghost btn--sm", zh ? "请求更新" : "Request refresh");
+            refresh.type = "button";
+            attachDeviceRefresh(refresh, familyId, d.deviceId);
+            chip.appendChild(refresh);
+          } else if (appState.familyInfo?.realtimeAvailable === false) {
+            chip.appendChild(el("span","meta-note",zh?"此服务使用手动刷新":"Manual refresh only"));
+          }
           const bindBtn = el("button", "btn btn--ghost btn--sm", t("deviceBindSeatBtn"));
           bindBtn.type = "button";
           bindBtn.addEventListener("click", () => openBindDeviceModal(d.deviceId, boundIds));
@@ -12973,15 +12963,21 @@ function renderTrendsSvgChart() {
 
   const defs = svgEl("defs");
   const grad = svgEl("linearGradient", { id: "trend-area-grad", x1: "0", y1: "0", x2: "0", y2: "1" });
-  grad.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#2DD4BF", "stop-opacity": "0.28" }));
-  grad.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#2DD4BF", "stop-opacity": "0.01" }));
+  grad.appendChild(svgEl("stop", { offset: "0%", "stop-color": "#155875", "stop-opacity": "0.52" }));
+  grad.appendChild(svgEl("stop", { offset: "45%", "stop-color": "#279486", "stop-opacity": "0.40" }));
+  grad.appendChild(svgEl("stop", { offset: "86%", "stop-color": "#dbad65", "stop-opacity": "0.28" }));
+  grad.appendChild(svgEl("stop", { offset: "100%", "stop-color": "#c76242", "stop-opacity": "0.14" }));
   defs.appendChild(grad);
   svg.appendChild(defs);
+
+  const avgCost = series.length > 0 ? totalCost / series.length : 0;
+  const avgY = padTop + plotH * (1 - Math.max(0, Math.min(1, avgCost / maxVal)));
+  const zhLocale = appState.locale === "zh-CN";
 
   for (const frac of [0, 0.5, 1]) {
     const y = Math.round(padTop + plotH * (1 - frac)) + 0.5;
     svg.appendChild(svgEl("line", { class: "chart-grid-line", x1: padLeft, y1: y, x2: width - padRight, y2: y }));
-    const yLbl = svgEl("text", { class: "chart-axis-text", x: padLeft - 8, y: y + 4, "text-anchor": "end", "font-size": "12" });
+    const yLbl = svgEl("text", { class: "chart-axis-text", x: padLeft - 8, y: y + 4, "text-anchor": "end", "font-size": "11" });
     yLbl.textContent = formatUsdFromMicro(maxVal * frac);
     svg.appendChild(yLbl);
   }
@@ -12995,33 +12991,70 @@ function renderTrendsSvgChart() {
   });
 
   const barRects = [];
+  const baseYNum = padTop + plotH;
   if (isHourly) {
     const gap = 3;
     const barW = Math.max(6, (plotW - gap * (series.length - 1)) / series.length);
     for (const c of coords) {
       const bx = padLeft + c.idx * (barW + gap);
-      const bh = Math.max(2, padTop + plotH - c.y);
+      const bh = Math.max(2, baseYNum - c.y);
       c.x = bx + barW / 2;
       const bar = svgEl("rect", {
         class: "chart-bar",
         x: bx.toFixed(1),
-        y: (padTop + plotH - bh).toFixed(1),
+        y: (baseYNum - bh).toFixed(1),
         width: barW.toFixed(1),
         height: bh.toFixed(1),
-        rx: 2,
+        rx: 1.5,
       });
       barRects.push(bar);
       svg.appendChild(bar);
     }
   } else if (coords.length > 1) {
-    const linePts = coords.map((c) => c.x.toFixed(1) + "," + c.y.toFixed(1)).join(" ");
-    const baseY = (padTop + plotH).toFixed(1);
+    const smoothD = coords.reduce((acc, c, idx) => {
+      if (idx === 0) return "M " + c.x.toFixed(1) + " " + c.y.toFixed(1);
+      const prev = coords[idx - 1];
+      const midX = ((prev.x + c.x) / 2).toFixed(1);
+      return acc + " C " + midX + " " + prev.y.toFixed(1) + " " + midX + " " + c.y.toFixed(1) + " " + c.x.toFixed(1) + " " + c.y.toFixed(1);
+    }, "");
+    const baseY = baseYNum.toFixed(1);
     const areaD =
-      "M " + coords[0].x.toFixed(1) + " " + baseY + " " +
-      coords.map((c) => "L " + c.x.toFixed(1) + " " + c.y.toFixed(1)).join(" ") +
-      " L " + coords[coords.length - 1].x.toFixed(1) + " " + baseY + " Z";
+      smoothD +
+      " L " + coords[coords.length - 1].x.toFixed(1) + " " + baseY +
+      " L " + coords[0].x.toFixed(1) + " " + baseY + " Z";
     svg.appendChild(svgEl("path", { d: areaD, fill: "url(#trend-area-grad)" }));
-    svg.appendChild(svgEl("polyline", { class: "chart-line", points: linePts }));
+    for (let layer = 1; layer <= 14; layer++) {
+      const k = 1 - layer / 15;
+      svg.appendChild(svgEl("path", {
+        d: smoothD,
+        transform: "translate(0 " + (baseYNum * (1 - k)).toFixed(2) + ") scale(1 " + k.toFixed(4) + ")",
+        fill: "none",
+        stroke: layer % 4 === 0 ? "#f8e1a4" : "#fff9df",
+        "stroke-width": "0.7",
+        opacity: layer % 4 === 0 ? "0.42" : "0.22",
+      }));
+    }
+    svg.appendChild(svgEl("path", { class: "chart-line", d: smoothD, fill: "none" }));
+  }
+
+  // Period average reference line
+  if (avgCost > 0) {
+    svg.appendChild(svgEl("line", {
+      class: "chart-avg-line",
+      x1: padLeft,
+      x2: width - padRight,
+      y1: avgY.toFixed(1),
+      y2: avgY.toFixed(1),
+    }));
+    const avgTag = svgEl("text", {
+      class: "chart-avg-label",
+      x: width - padRight,
+      y: (padTop - 4).toFixed(1),
+      "text-anchor": "end",
+      "font-size": "10.5",
+    });
+    avgTag.textContent = "— — " + (zhLocale ? "周期均值 " : "Avg ") + formatUsdFromMicro(avgCost);
+    svg.appendChild(avgTag);
   }
 
   const crosshair = svgEl("line", {
@@ -13037,7 +13070,7 @@ function renderTrendsSvgChart() {
     class: "chart-dot chart-dot--active",
     cx: coords[coords.length - 1].x.toFixed(1),
     cy: coords[coords.length - 1].y.toFixed(1),
-    r: 4.5,
+    r: 4.8,
   });
 
   const selectIndex = (idx) => {
@@ -13052,7 +13085,9 @@ function renderTrendsSvgChart() {
       barRects.forEach((b, bi) => b.setAttribute("class", bi === idx ? "chart-bar chart-bar--active" : "chart-bar"));
     }
     const sharePct = totalCost > 0 ? ((c.pt.costMicroUsd / totalCost) * 100).toFixed(1) : "0.0";
-    popLeft.textContent = c.pt.labelKey + " · " + formatUsdFromMicro(c.pt.costMicroUsd);
+    const deltaAvg = avgCost > 0 ? ((c.pt.costMicroUsd / avgCost - 1) * 100) : 0;
+    const deltaStr = (zhLocale ? "较均值 " : "vs avg ") + (deltaAvg > 0 ? "+" : "") + deltaAvg.toFixed(0) + "%";
+    popLeft.textContent = c.pt.labelKey + " · " + formatUsdFromMicro(c.pt.costMicroUsd) + " (" + deltaStr + ")";
     popRight.textContent =
       formatCompactTokens(c.pt.totalTokens) +
       " · " +
@@ -13111,13 +13146,13 @@ function renderTrendsSvgChart() {
 
 function modelFamilyColor(modelName) {
   const low = String(modelName || "").toLowerCase();
-  if (low.includes("argon")) return "#818CF8";
-  if (low.includes("gemini")) return "#10B981";
-  if (low.includes("claude") || low.includes("gpt") || low.includes("o1") || low.includes("o3")) return "#0EA5E9";
-  return "#818CF8";
+  if (low.includes("argon")) return "#7a60a8";
+  if (low.includes("gemini")) return "#1e8f82";
+  if (low.includes("claude") || low.includes("gpt") || low.includes("o1") || low.includes("o3")) return "#2c6ea4";
+  return "#c48435";
 }
 
-function buildModelDistributionRow(titleText, badgeText, entries) {
+function buildModelDistributionRow(titleText, badgeText, entries, scaleTotal = 0) {
   const card = el("div", "dist-card");
   const head = el("div", "dist-card__head");
   head.appendChild(el("strong", "", titleText));
@@ -13130,7 +13165,7 @@ function buildModelDistributionRow(titleText, badgeText, entries) {
     color: modelFamilyColor(entry.name),
   }));
   const track = el("div", "dist-card__track");
-  track.appendChild(renderProportionalBarSvg(parts));
+  track.appendChild(renderProportionalBarSvg(parts, scaleTotal));
   card.appendChild(track);
 
   const chips = el("div", "dist-card__chips mono");
@@ -13157,17 +13192,62 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
   if (!host) return;
   clearChildren(host);
 
+  const appendRankings = () => {
+    const ranks = (appState.trends?.memberRankings || []).slice(0, 6);
+    if (ranks.length === 0) return;
+    const maxCost = Math.max(1, ...ranks.map((r) => Number(r.costMicroUsd || 0)));
+    const totalCostAll = ranks.reduce((s, r) => s + Number(r.costMicroUsd || 0), 0) || 1;
+    const wrap = el("div", "owner-rank-list");
+    const zh = appState.locale === "zh-CN";
+    const hdr = el("div", "owner-rank-head");
+    hdr.appendChild(el("span", "", zh ? "30 天成员消耗对比" : "30-day member comparison"));
+    hdr.appendChild(el("span", "mono", formatUsdFromMicro(totalCostAll)));
+    wrap.appendChild(hdr);
+    ranks.forEach((rk, idx) => {
+      const row = el("div", "owner-rank-row");
+      const who = memberNameMap.get(rk.accountBlindId) || t("blindPrefix") + shortHex(rk.accountBlindId);
+      const share = ((Number(rk.costMicroUsd || 0) / totalCostAll) * 100).toFixed(0) + "%";
+      row.appendChild(el("span", "owner-rank-name privacy-sensitive", who));
+      const barBox = el("div", "owner-rank-bar");
+      barBox.appendChild(
+        renderProportionalBarSvg(
+          [{ label: who + " " + formatUsdFromMicro(rk.costMicroUsd), value: Number(rk.costMicroUsd || 0), color: MEMBER_PALETTE[idx % MEMBER_PALETTE.length] }],
+          maxCost,
+        ),
+      );
+      row.appendChild(barBox);
+      row.appendChild(
+        el("span", "owner-rank-val mono", formatUsdFromMicro(rk.costMicroUsd) + " · " + share + " · " + rk.stepsCount + t("stepsUnit")),
+      );
+      wrap.appendChild(row);
+    });
+    host.appendChild(wrap);
+  };
+
   if (appState.isDemo && appState.ownerModels?.demoDecrypted) {
-    for (const item of appState.ownerModels.demoDecrypted) {
-      const who = memberNameMap.get(item.accountBlindId) || shortHex(item.accountBlindId);
+    const demoRows = appState.ownerModels.demoDecrypted.map((item) => {
       const entries = Object.entries(item.models).map(([mName, stats]) => ({
         name: mName,
         weight: Number(stats.pct || 0),
         chipText: mName + " " + Number(stats.pct || 0).toFixed(1) + "% (" + (stats.steps || 0) + t("stepsUnit") + ")",
       }));
+      const totalWeight = entries.reduce((s, e) => s + e.weight, 0);
       const totalSteps = Object.values(item.models).reduce((s, x) => s + Number(x.steps || 0), 0);
-      host.appendChild(buildModelDistributionRow(who + " · " + formatBucketShortLabel(item.bucketId), totalSteps + t("stepsUnit"), entries));
+      return { item, entries, totalWeight, totalSteps };
+    });
+    const maxWeight = Math.max(1, ...demoRows.map((r) => r.totalWeight));
+    for (const r of demoRows) {
+      const who = memberNameMap.get(r.item.accountBlindId) || shortHex(r.item.accountBlindId);
+      host.appendChild(
+        buildModelDistributionRow(
+          who + " · " + formatBucketShortLabel(r.item.bucketId),
+          r.totalWeight.toFixed(1) + "% · " + r.totalSteps + t("stepsUnit"),
+          r.entries,
+          maxWeight,
+        ),
+      );
     }
+    appendRankings();
     return;
   }
 
@@ -13192,14 +13272,26 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
         grouped.set(gk, agg);
       }
     }
-    for (const agg of grouped.values()) {
-      const who = memberNameMap.get(agg.accountBlindId) || shortHex(agg.accountBlindId);
+    const aggRows = Array.from(grouped.values()).map((agg) => {
       const entries = Object.entries(agg.models).map(([mName, s]) => ({
         name: mName,
         weight: Math.max(1, Number(s.costMicroUsd || s.steps || 0)),
         chipText: mName + " " + formatUsdFromMicro(s.costMicroUsd) + " (" + s.steps + t("stepsUnit") + ")",
       }));
-      host.appendChild(buildModelDistributionRow(who + " · " + formatBucketShortLabel(agg.bucketId), agg.scopeKey, entries));
+      const totalWeight = entries.reduce((sum, e) => sum + e.weight, 0);
+      return { agg, entries, totalWeight };
+    });
+    const maxWeight = Math.max(1, ...aggRows.map((r) => r.totalWeight));
+    for (const r of aggRows) {
+      const who = memberNameMap.get(r.agg.accountBlindId) || shortHex(r.agg.accountBlindId);
+      host.appendChild(
+        buildModelDistributionRow(
+          who + " · " + formatBucketShortLabel(r.agg.bucketId),
+          r.agg.scopeKey,
+          r.entries,
+          maxWeight,
+        ),
+      );
     }
   }
 
@@ -13227,6 +13319,7 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
           t("modelsTitle"),
           formatUsdFromMicro(totalMicro),
           sorted.map(([mName, micro]) => ({ name: mName, weight: micro, chipText: mName + " " + formatUsdFromMicro(micro) })),
+          totalMicro,
         ),
       );
     }
@@ -13234,13 +13327,7 @@ async function renderOwnerModelBreakdown(familyId, memberNameMap) {
 
   if (unsealedCount === 0) host.appendChild(el("div", "empty-hint", t("modelsLockedHint")));
 
-  for (const rk of (appState.trends?.memberRankings || []).slice(0, 6)) {
-    const row = el("div", "list-item");
-    const who = memberNameMap.get(rk.accountBlindId) || t("blindPrefix") + shortHex(rk.accountBlindId);
-    row.appendChild(el("span", "", who + t("member30dSuffix")));
-    row.appendChild(el("span", "pill pill--muted mono", formatUsdFromMicro(rk.costMicroUsd) + " · " + rk.stepsCount + t("stepsUnit")));
-    host.appendChild(row);
-  }
+  appendRankings();
 }
 
 async function renderEventsTable(familyId, memberNameMap) {
@@ -13315,11 +13402,170 @@ async function renderEventsTable(familyId, memberNameMap) {
 // ============================================================================
 // Live Data Loading & All Action Handlers
 // ============================================================================
+// Independent, memory-only authorizations. Never reuse the primary dashboard
+// headers, decryption keys, member session or device identity for a second family.
+const familyViews = new Map();
+// Keep a status across device list re-renders, never across sign-out or family changes.
+const deviceRefreshes = new Map();
+function clearDeviceRefreshes() {
+  for (const op of deviceRefreshes.values()) clearTimeout(op.timer);
+  deviceRefreshes.clear();
+}
+function attachDeviceRefresh(button, familyId, deviceId) {
+  const key = familyId + "/" + deviceId;
+  const labels = {
+    sending: ["正在发送", "Sending"], pending: ["已发送，等待回执", "Awaiting receipt"],
+    completed: ["设备已刷新并同步", "Updated and synced"], failed: ["设备刷新失败", "Refresh failed"],
+    expired: ["回执超时", "Receipt timed out"], offline: ["设备未连接", "Device offline"],
+    cooldown: ["稍后重试", "Try later"], unavailable: ["无法确认回执", "Receipt unavailable"],
+  };
+  function paint(op) {
+    op.button.disabled = op.status === "sending" || op.status === "pending";
+    op.button.textContent = (labels[op.status] || labels.unavailable)[appState.locale === "zh-CN" ? 0 : 1];
+  }
+  const last = deviceRefreshes.get(key);
+  if (last) { last.button = button; paint(last); }
+  button.onclick = async () => {
+    const op = { button, status: "sending", timer: null };
+    deviceRefreshes.set(key, op);
+    paint(op);
+    const current = () => deviceRefreshes.get(key) === op && appState.summary?.family?.familyId === familyId &&
+      appState.summary?.viewer?.role === "admin" && !appState.isDemo;
+    const send = body => apiFetch("/api/v1/dashboard/devices", {
+      method: "POST", body: JSON.stringify({ deviceId, ...body }), signal: AbortSignal.timeout(8000),
+    });
+    try {
+      const result = await send({ action: "request_refresh" });
+      if (!current()) return;
+      op.status = result.delivered ? "pending" : result.reason;
+      paint(op);
+      if (!result.delivered) return;
+      if (!result.requestId) { op.status = "unavailable"; paint(op); return; }
+      for (const delay of [2000, 4000, 8000, 16000, 31000]) {
+        await new Promise(resolve => { op.timer = setTimeout(resolve, delay); });
+        if (!current()) return;
+        const receipt = await send({ action: "refresh_status", requestId: result.requestId });
+        if (!current()) return;
+        op.status = receipt.requestId === result.requestId ? receipt.status : "unavailable";
+        paint(op);
+        if (op.status !== "pending") return;
+      }
+      op.status = "expired";
+    } catch { op.status = "unavailable"; }
+    if (current()) paint(op);
+  };
+}
+let viewsEpoch = 0;
+function clearFamilyViews() {
+  ++viewsEpoch;
+  for (const record of familyViews.values()) { clearTimeout(record.timer); record.abort?.abort(); }
+  familyViews.clear();
+  document.getElementById("family-view-list")?.replaceChildren();
+  const output = document.getElementById("view-code");
+  if (output) output.textContent="";
+  const key = document.getElementById("view-family-key");
+  if (key) key.value = "";
+  const status = document.getElementById("family-view-status");
+  if (status) status.textContent = "";
+}
+async function updateFamilyView(id, record) {
+  const zh = appState.locale === "zh-CN";
+  const status = document.getElementById("family-view-status");
+  record.abort?.abort();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  record.abort = controller;
+  const current = () => familyViews.get(id) === record && record.abort === controller;
+  try {
+    const resp = await fetch("/api/v1/dashboard/usage-preview",{redirect:"error",cache:"no-store",signal:controller.signal,
+      headers:{"X-Agy-View-Code":record.code,"X-Agy-View-Family":id,Accept:"application/json"}});
+    const data = await resp.json();
+    if (!current()) return;
+    if (!resp.ok || data.familyId !== id) throw new Error("authorization");
+    const card = record.card;
+    card.replaceChildren(el("strong","mono",id.slice(0,8)+"…"+id.slice(-6)));
+    card.appendChild(el("span","meta-note",data.todayKey+" · "+data.tokens+" tokens · "+data.steps+(zh?" 步":" steps")));
+    card.appendChild(el("span","meta-note",(zh?"查询时间 ":"Fetched ")+formatLocalDateTime(data.serverTimeMs)));
+    for (const b of data.buckets || []) {
+      const stale = data.serverTimeMs-b.updatedAtMs > 900000;
+      card.appendChild(el("span","meta-note",b.bucketId+" · "+(b.remainingPpm/10000).toFixed(1)+"% · "+
+        formatLocalDateTime(b.updatedAtMs)+(stale?(zh?" · 已过期":" · stale"):"")));
+    }
+    const refresh = el("button","btn btn--ghost btn--sm",zh?"重新核对":"Refresh");
+    refresh.type="button";
+    refresh.onclick=()=>updateFamilyView(id,record);
+    const remove = el("button","btn btn--ghost btn--sm",zh?"移除":"Remove");
+    remove.type="button";
+    remove.onclick=()=>{ familyViews.delete(id); clearTimeout(record.timer); record.abort?.abort(); card.remove(); };
+    card.append(refresh,remove);
+    clearTimeout(record.timer);
+    record.timer=setTimeout(()=>{if(current()) void updateFamilyView(id,record);},60000);
+    status.textContent="";
+  } catch {
+    if (!current()) return;
+    record.card.remove();
+    familyViews.delete(id);
+    status.textContent=zh?"无法确认授权或网络不可用，已移除该家庭的数据。":"Unable to verify access. This view was cleared.";
+  } finally { clearTimeout(timeout); }
+}
+function bindFamilyViews() {
+  window.addEventListener("pagehide", clearDeviceRefreshes);
+  for (const action of ["issue","revoke"]) {
+    const button = document.getElementById(action+"-view");
+    button?.addEventListener("click",async()=>{
+      if (appState.isDemo || appState.summary?.viewer?.role!=="admin") return;
+      const id = appState.summary.family.familyId;
+      const output = document.getElementById("view-code");
+      output.textContent="";
+      button.disabled=true;
+      try {
+        const result=await apiFetch("/api/v1/dashboard/view-access",{method:"POST",body:JSON.stringify({action})});
+        if (id!==appState.summary?.family?.familyId || id!==result.familyId) return;
+        output.textContent=result.code || (appState.locale==="zh-CN"?"已撤销":"Revoked");
+        setTimeout(()=>{if (output.textContent===result.code) output.textContent="";},60000);
+      } catch (error) { showBanner(error.message,"warn"); }
+      finally { button.disabled=false; }
+    });
+  }
+  const panel = document.getElementById("family-views");
+  panel?.addEventListener("toggle",()=>{
+    document.getElementById("th-family")?.setAttribute("aria-expanded",String(panel.open));
+    if(!panel.open) clearFamilyViews();
+  });
+  window.addEventListener("pagehide",clearFamilyViews);
+  document.getElementById("family-view-form")?.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const idInput=document.getElementById("view-family-id");
+    const keyInput=document.getElementById("view-family-key");
+    const id=idInput.value.trim().toLowerCase();
+    const key=keyInput.value.trim();
+    keyInput.value="";
+    const epoch=viewsEpoch;
+    const status=document.getElementById("family-view-status");
+    const zh=appState.locale==="zh-CN";
+    if (appState.isDemo || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ||
+        id === appState.summary?.family?.familyId || familyViews.size >= 8 || familyViews.has(id)) {
+      status.textContent=zh?"请在正式看板输入其他家庭的有效 ID，最多 8 个。":"Enter a different valid ID on the live dashboard (max 8).";
+      return;
+    }
+    try {
+      if (!/^fcv1-[a-f0-9-]{36}$/.test(key)) throw new Error("invalid_code");
+      if (viewsEpoch !== epoch || !panel.open || familyViews.has(id) || familyViews.size>=8) return;
+      const record={code:key,card:el("div","device-chip",zh?"核对中…":"Checking…")};
+      familyViews.set(id,record);
+      document.getElementById("family-view-list").appendChild(record.card);
+      idInput.value="";
+      await updateFamilyView(id,record);
+    } catch { if (viewsEpoch===epoch) status.textContent=zh?"无法核对家庭。":"Unable to verify family."; }
+  });
+}
+
 async function fetchFamilyInfoQuiet() {
   try {
     const resp = await fetch("/api/v1/dashboard/family-info", { headers: { Accept: "application/json" }, redirect: "error" });
     if (resp.ok) {
       appState.familyInfo = await resp.json();
+      document.getElementById("login-family-selector")?.classList.toggle("is-hidden", !appState.familyInfo.requiresFamilyId);
       const famInput = document.getElementById("input-family-id");
       if (famInput && !famInput.value && appState.familyInfo?.familyId) {
         famInput.value = appState.familyInfo.familyId;
@@ -13377,6 +13623,11 @@ async function loadLiveDashboard(quiet = false) {
     }
 
     appState.needsBootstrap = false;
+    const returnedFamilyId = summary?.family?.familyId;
+    if (vaultState.familyId && returnedFamilyId && vaultState.familyId !== returnedFamilyId) {
+      await zeroizeVaultAndSignOut("msgInvalidAdminToken");
+      return;
+    }
     appState.summary = summary;
     appState.slotQueue = summary?.liveState?.slotQueue || [];
     appState.minClientVersion = summary?.minClientVersion ?? null;
@@ -13506,14 +13757,17 @@ async function loadLiveDashboard(quiet = false) {
     if (!quiet || !appState.ws) connectDashboardWebSocket();
     await renderAll();
   } catch (err) {
+    if (generation !== dashboardGeneration) return;
     if (
-      err.status === 401 ||
+      err.status === 401 || err.status === 403 ||
       err.errorCode === "missing_access_jwt" ||
       err.errorCode === "admin_token_required" ||
       err.errorCode === "invalid_admin_token" ||
       err.errorCode === "invalid_family_key_proof" ||
       err.errorCode === "invalid_owner_key_proof"
     ) {
+      clearDeviceRefreshes();
+      clearFamilyViews();
       appState.needsAdminAuth = true;
       appState.needsBootstrap = false;
       appState.summary = null;
@@ -14328,6 +14582,8 @@ async function handleRegisterMemberEcdh() {
 }
 
 async function zeroizeVaultAndSignOut(reasonKey) {
+  clearDeviceRefreshes();
+  clearFamilyViews();
   ++dashboardGeneration;
   const hasMemberSess = Boolean(readMemberSessionToken());
   if (!appState.isDemo && hasMemberSess) {
@@ -14426,6 +14682,7 @@ function bindPasswordVisibilityToggle(btnId, inputId) {
 // Event Wiring & Application Bootstrap
 // ============================================================================
 function wireEvents() {
+  TideConsole.bind();
   ["click", "keydown", "mousemove"].forEach((evt) => {
     document.addEventListener(evt, () => { lastActivityMs = Date.now(); }, { passive: true });
   });
@@ -14604,7 +14861,7 @@ function wireEvents() {
     const rawKey = document.getElementById("input-login-family-key")?.value?.trim() || "";
     if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
-    const familyId = appState.familyInfo?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
+    const familyId = appState.familyInfo?.familyId || document.getElementById("login-family-id")?.value?.trim().toLowerCase() || document.getElementById("input-family-id")?.value?.trim() || "";
     if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
     await runWithDerivingState("btn-submit-family-login", async () => {
       const keys = await unlockFamilyCredentials(rawKey, familyId);
@@ -14623,7 +14880,7 @@ function wireEvents() {
     const rawKey = document.getElementById("input-login-owner-key")?.value?.trim() || "";
     if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
-    const familyId = appState.familyInfo?.familyId || document.getElementById("input-family-id")?.value?.trim() || "";
+    const familyId = appState.familyInfo?.familyId || document.getElementById("login-family-id")?.value?.trim().toLowerCase() || document.getElementById("input-family-id")?.value?.trim() || "";
     if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
     await runWithDerivingState("btn-submit-owner-login", async () => {
       const ownerKeys = await deriveOwnerKeys(rawKey, familyId, 600000);
@@ -14701,7 +14958,11 @@ function wireEvents() {
     await loadLiveDashboard();
   });
 
-  document.getElementById("btn-refresh")?.addEventListener("click", () => loadLiveDashboard(true));
+  bindFamilyViews();
+  document.getElementById("btn-refresh")?.addEventListener("click", () => {
+    void loadLiveDashboard(true);
+    for (const [id,record] of familyViews) void updateFamilyView(id,record);
+  });
 
   // Keyring, Dual-Key Rotation, Owner Transfer, Session Revocation
   document.getElementById("btn-generate-passkey")?.addEventListener("click", () => {

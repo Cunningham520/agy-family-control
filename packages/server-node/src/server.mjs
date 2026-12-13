@@ -80,6 +80,7 @@ export async function startNodeServer({
     DB: d1,
     FAMILY_HUB: doNs,
     SINGLE_ORIGIN_MODE: "true",
+    REALTIME_DISABLED: "true",
     DASHBOARD_HOST: publicHost,
     AGENT_API_HOST: publicHost,
     SERVER_ACCESS_PEPPER: effectivePepper,

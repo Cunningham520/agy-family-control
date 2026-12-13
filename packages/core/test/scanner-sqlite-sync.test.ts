@@ -660,6 +660,11 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
         if (parsed.pathname === "/api/v1/agent/enroll") {
           return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
+        if (parsed.pathname === "/api/v1/agent/identity-probe") {
+          const {accountBlindId} = JSON.parse(String(init?.body));
+          return Response.json({ok:true,accountMatched:accountBlindId === expectedFamilyBlindId,
+            accessPolicy:"authorized",serverTimeMs:Date.now()});
+        }
         if (parsed.pathname === "/api/v1/sync/pulse") {
           pulseCalls++;
           const bodyObj = JSON.parse(String(init?.body ?? "{}"));
@@ -746,6 +751,20 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
     });
 
     try {
+      await runtime.updateLocalPolicy({
+        personalAccountBlindIds: [personalBlindId],
+      });
+
+      const enrolled = await runtime.enrollFamilyHub({
+        endpointUrl: "https://agy-api.example.com",
+        familyId,
+        familyPasskey: passkey,
+        enrollmentCode: "ENROLL-CODE-15MIN-XYZ",
+        deviceLabel: "Living-Room-PC",
+      });
+      assert.equal(enrolled.enrolled, true);
+      assert.equal(pulseCalls, 1);
+      assert.equal(lastPulseEventsCount, 0);
       // Write Swarm Coordinator & Child Worker steps while logged into Family Account
       const nowIso = new Date().toISOString();
       fs.writeFileSync(
@@ -775,19 +794,8 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
         "utf8",
       );
 
-      await runtime.updateLocalPolicy({
-        personalAccountBlindIds: [personalBlindId],
-      });
-
-      const enrolled = await runtime.enrollFamilyHub({
-        endpointUrl: "https://agy-api.example.com",
-        familyId,
-        familyPasskey: passkey,
-        enrollmentCode: "ENROLL-CODE-15MIN-XYZ",
-        deviceLabel: "Living-Room-PC",
-      });
-      assert.equal(enrolled.enrolled, true);
-      assert.equal(pulseCalls, 1);
+      await runtime.refreshNow();
+      assert.equal(pulseCalls, 2);
       assert.equal(
         lastPulseEventsCount,
         2,

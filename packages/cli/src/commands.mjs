@@ -1,3 +1,4 @@
+import { showViews } from './views.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -82,6 +83,12 @@ function formatNodeMinCheck(nodeVerStr = process.versions.node) {
   return { ok, version: nodeVerStr };
 }
 
+export function sidecarAlive(hb, nowMs = Date.now()) {
+  if (!Number.isSafeInteger(hb?.heartbeatMs) || hb.heartbeatMs <= 0 || hb.heartbeatMs > nowMs + 5000) return false;
+  if (!Number.isSafeInteger(hb.pid) || hb.pid <= 0) return nowMs - hb.heartbeatMs <= 90000;
+  try { process.kill(hb.pid, 0); return true; } catch (err) { return err?.code === 'EPERM' || nowMs - hb.heartbeatMs <= 90000; }
+}
+
 export function cmdStatus(ctx, argv) {
   const { flags } = parseFlags(argv);
   const stateDir = resolveStateDir({
@@ -101,7 +108,7 @@ export function cmdStatus(ctx, argv) {
     : typeof snapshot?.mode === 'string'
       ? snapshot.mode
       : enrolled
-        ? 'authorized_family'
+        ? 'signed_out'
         : 'local_only';
 
   const rawBuckets = Array.isArray(snapshot?.buckets) ? snapshot.buckets : [];
@@ -127,13 +134,18 @@ export function cmdStatus(ctx, argv) {
     ? snapshot.peerActiveLeases.filter((l) => l && !l.isOwnOtherDevice && (typeof l.expiresAtMs !== 'number' || l.expiresAtMs > nowMs)).length
     : 0;
   const sidecarFresh =
-    typeof sidecarHb?.heartbeatMs === 'number' && nowMs - sidecarHb.heartbeatMs <= 90_000;
+    sidecarAlive(sidecarHb, nowMs);
 
   const payload = {
     version: CLI_VERSION,
     stateDir,
     enrolled,
     mode,
+    pendingSwitch: Boolean(snapshot?.pendingSwitch),
+    quotaUpdatedAtMs: snapshot?.quotaUpdatedAtMs || null,
+    quotaSource: snapshot?.quotaSource || null,
+    quotaError: snapshot?.quotaError || null,
+    identityError: snapshot?.identityError || null,
     hubApiBaseUrl: config?.hubApiBaseUrl || null,
     dashboardBaseUrl: config?.dashboardBaseUrl || activeHost?.dashboardUrl || null,
     activeHost: activeHost ? { id: activeHost.id, label: activeHost.label, dashboardUrl: activeHost.dashboardUrl } : null,
@@ -143,7 +155,7 @@ export function cmdStatus(ctx, argv) {
     sidecarOnline: sidecarFresh,
     hudAttached: Boolean(sidecarFresh && sidecarHb?.hudAttached),
     buckets,
-    updatedAtMs: snapshot?.quotaUpdatedAtMs || snapshot?.updatedAtMs || null,
+    updatedAtMs: (snapshot?.quotaUpdatedAtMs ?? snapshot?.updatedAtMs) || null,
   };
 
   if (flags.json) {
@@ -153,7 +165,7 @@ export function cmdStatus(ctx, argv) {
 
   ctx.writeOut(`agy-family-control v${CLI_VERSION} · Status\n`);
   ctx.writeOut(`  State Dir : ${stateDir}\n`);
-  ctx.writeOut(`  Mode      : ${mode}${enrolled ? ' (enrolled)' : ' [Local-Only Offline Mode]'}\n`);
+  ctx.writeOut(`  Mode      : ${payload.pendingSwitch ? 'identity_pending' : mode}${enrolled ? ' (enrolled)' : ' [Local-Only Offline Mode]'}\n`);
   if (payload.hubApiBaseUrl) ctx.writeOut(`  Hub API   : ${payload.hubApiBaseUrl}\n`);
   if (payload.dashboardBaseUrl) ctx.writeOut(`  Dashboard : ${payload.dashboardBaseUrl}\n`);
   ctx.writeOut(`  Hard-Lock : ${payload.zeroCreditBurnLocked ? 'ACTIVE (Locked)' : payload.zeroCreditBurnEnabled ? 'Armed' : 'Disabled'}\n`);
@@ -175,7 +187,7 @@ export function cmdStatus(ctx, argv) {
   return 0;
 }
 
-export function cmdDoctor(ctx, argv) {
+export async function cmdDoctor(ctx, argv) {
   const { flags } = parseFlags(argv);
   const stateDir = resolveStateDir({
     dataDir: typeof flags['data-dir'] === 'string' ? flags['data-dir'] : '',
@@ -274,7 +286,7 @@ export function cmdDoctor(ctx, argv) {
 
   // 5. Heartbeats
   const hookHb = readJsonSafe(join(stateDir, 'hook-heartbeat.json'));
-  const hookAt = typeof hookHb?.lastHookAtMs === 'number' ? hookHb.lastHookAtMs : typeof hookHb?.updatedAtMs === 'number' ? hookHb.updatedAtMs : 0;
+  const hookAt = typeof hookHb?.lastTriggeredAtMs === 'number' ? hookHb.lastTriggeredAtMs : typeof hookHb?.lastHookAtMs === 'number' ? hookHb.lastHookAtMs : typeof hookHb?.updatedAtMs === 'number' ? hookHb.updatedAtMs : 0;
   checks.push({
     id: 'hook_heartbeat',
     status: hookAt > 0 ? 'ok' : 'warn',
@@ -282,7 +294,7 @@ export function cmdDoctor(ctx, argv) {
   });
 
   const sidecarHb = readJsonSafe(join(stateDir, 'sidecar-heartbeat.json'));
-  const sidecarFresh = typeof sidecarHb?.heartbeatMs === 'number' && nowMs - sidecarHb.heartbeatMs <= 90_000;
+  const sidecarFresh = sidecarAlive(sidecarHb, nowMs);
   checks.push({
     id: 'sidecar_liveness',
     status: sidecarFresh ? 'ok' : 'warn',
@@ -293,22 +305,42 @@ export function cmdDoctor(ctx, argv) {
 
   // 6. Local Antigravity Language Server daemon discovery
   const daemonDir = join(getUserHome(ctx.env), '.gemini', 'antigravity', 'daemon');
-  let liveDaemons = 0;
+  const ports = new Set();
   if (existsSync(daemonDir)) {
     try {
-      for (const name of readdirSync(daemonDir)) {
-        if (!/^hub_\d+\.json$/i.test(name)) continue;
-        const parsed = readJsonSafe(join(daemonDir, name));
-        if (parsed?.httpPort && parsed?.csrfToken) liveDaemons++;
+      const latest = readdirSync(daemonDir).filter(name => /^hub_\d+\.json$/i.test(name))
+        .map(name => ({name,mtime:statSync(join(daemonDir,name)).mtimeMs})).sort((a,b)=>b.mtime-a.mtime);
+      for (const {name} of latest) {
+        const descriptor = readJsonSafe(join(daemonDir,name));
+        if (!Number.isSafeInteger(descriptor?.pid) || descriptor.pid <= 0) continue;
+        try { process.kill(descriptor.pid,0); } catch (e) { if (e.code !== 'EPERM') continue; }
+        const port = Number(descriptor.httpPort);
+        if (Number.isInteger(port) && port > 0 && port <= 65535) ports.add(port);
+        if (ports.size === 12) break;
       }
-    } catch {
-      // Ignore
-    }
+    } catch { /* Report unavailable below */ }
   }
+  const checksByPort = await Promise.all([...ports].map(async port => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/healthz`, {redirect:'error',signal:AbortSignal.timeout(750)});
+      await res.body?.cancel();
+      return res.ok;
+    } catch { return false; }
+  }));
+  const liveDaemons = checksByPort.filter(Boolean).length;
+  checks.push({id:'local_ls_discovery',status:liveDaemons ? 'ok':'warn',
+    detail:`${liveDaemons} healthy Language Server endpoint(s), ${ports.size} distinct descriptor port(s)`});
+  const hudDetails = new Map([
+    ['host_not_exposed', 'Host has no available composer endpoint'],
+    ['host_unreachable', 'Composer endpoint is not responding'],
+    ['no_eligible_workbench', 'Host responded without an eligible workbench. The sidebar remains available.'],
+    ['bridge_failed', 'Composer bridge could not start. The sidebar remains available.'],
+    ['disconnected', 'Workbench closed. Reopen the workspace and refresh.'],
+  ]);
   checks.push({
-    id: 'local_ls_discovery',
-    status: liveDaemons > 0 ? 'ok' : 'warn',
-    detail: liveDaemons > 0 ? `Found ${liveDaemons} local Language Server hub descriptor(s)` : 'No running Antigravity Language Server descriptor found',
+    id: 'composer_hud', status: sidecarFresh && sidecarHb.hudAttached ? 'ok' : 'warn',
+    detail: !sidecarFresh ? 'Sidecar offline' : sidecarHb.hudAttached ? 'Composer connected'
+      : hudDetails.get(sidecarHb.hudReason) || 'Composer detached. The sidebar remains available.',
   });
 
   // 7. Outbound privacy audit log
@@ -446,6 +478,7 @@ export function cmdHost(ctx, argv) {
   });
   const store = loadHostsStore(stateDir);
 
+  if (sub === 'overview') return showViews(ctx,store,positionals.slice(1),flags.json);
   if (sub === 'ls' || sub === 'list') {
     if (flags.json) {
       ctx.writeOut(`${JSON.stringify({ activeId: store.activeId, hosts: store.hosts }, null, 2)}\n`);
@@ -515,7 +548,7 @@ export function cmdHost(ctx, argv) {
     store.activeId = match.id;
     saveHostsStore(stateDir, store);
     if (flags.json) ctx.writeOut(`${JSON.stringify({ ok: true, activeId: match.id, host: match }, null, 2)}\n`);
-    else ctx.writeOut(`[host] Switched active hub to '${match.label}' (${match.id}) -> ${match.dashboardUrl || match.apiUrl}\n`);
+    else ctx.writeOut(`[host] Selected dashboard (reporting binding unchanged) '${match.label}' (${match.id}) -> ${match.dashboardUrl || match.apiUrl}\n`);
     return 0;
   }
 

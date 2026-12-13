@@ -267,7 +267,7 @@ export async function runHealthDoctor(
   });
 
   // 5. Hooks & quota snapshot freshness
-  const quotaTs = snapshot?.quotaUpdatedAtMs ?? snapshot?.updatedAtMs ?? null;
+  const quotaTs = (snapshot?.quotaUpdatedAtMs ?? snapshot?.updatedAtMs) || null;
   const quotaAgeSec =
     quotaTs !== null ? Math.max(0, Math.round((nowMs - quotaTs) / 1000)) : null;
   const hooksStatus: HealthCheckStatus =

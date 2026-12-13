@@ -35,6 +35,7 @@ import {
   type DetachedSpawnRequest,
   executeHookEvent,
   verifyQuotaStateSealFast,
+  parseQuotaStateSnapshotFast,
 } from "../src/hook-runner.ts";
 import {
   executeDetachedSyncWorker,
@@ -128,7 +129,13 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
   writeLocalSealKeySync(dataDir, sealKey);
 
   // 1. Clean signed snapshot passes verification with 0 tamper events & increments monotonic hookSeq
-  const cleanSnap = makeSignedSnapshot(sealKey);
+  const cleanSnap = makeSignedSnapshot(sealKey, { identityGeneration: 7 });
+  const parsed = parseQuotaStateSnapshotFast(JSON.stringify(cleanSnap));
+  assert.ok(parsed);
+  assert.equal(parsed.identityGeneration, 7);
+  assert.ok(verifyQuotaStateSealFast(parsed, dataDir).valid);
+  assert.equal(verifyQuotaStateSealFast({ ...parsed, pendingSwitch: true }, dataDir).valid, false);
+  assert.equal(verifyQuotaStateSealFast({ ...parsed, identityGeneration: 8 }, dataDir).valid, false);
   fs.writeFileSync(path.join(dataDir, "quota-state.json"), JSON.stringify(cleanSnap), "utf8");
   assert.equal(verifyQuotaStateSealFast(cleanSnap, dataDir).valid, true);
 
@@ -511,6 +518,7 @@ test("v0.5.0 sync-detached: report-violation mode, L3 precedence in identityProb
       makeSignedSnapshot(sealKey, {
         mode: "restricted_family",
         activeAccountBlindId: familyBlindId,
+        confirmedAccountFingerprint: localEmailFp(familyEmail),
       }),
     ),
     "utf8",

@@ -1115,7 +1115,23 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
   }
 
   public startIdentityWatcher(): void {
-    this.inner.startIdentityWatcher();
+    this.inner.startIdentityWatcher({
+      onIdentityChanged: next => {
+        if (next.localFingerprint && next.mode !== "signed_out") {
+          void this.inner.refreshNow().catch(() => {});
+        }
+      },
+    });
+  }
+
+  public async reconcileRealtime(): Promise<void> {
+    const state = await this.inner.getSnapshot();
+    if (state.mode !== "authorized_family" || state.pendingSwitch || state.realtimeAvailable === false ||
+        state.syncHealth?.authRevoked || !state.quotaUpdatedAtMs) {
+      this.inner.stopRealtimeWs();
+      return;
+    }
+    await this.inner.startRealtimeWs();
   }
 
   public stopIdentityWatcher(): void {
@@ -2359,7 +2375,7 @@ export async function buildUiAppViewState(params: {
   const hub: UiHubStatusView = {
     enrolled,
     airGapped:
-      !enrolled ||
+      !enrolled || snapshot.pendingSwitch || snapshot.mode === "signed_out" ||
       snapshot.mode === "personal_bypass" ||
       snapshot.mode === "local_only",
     privacyMode: config.privacyMode,
@@ -2403,6 +2419,14 @@ export async function buildUiAppViewState(params: {
   const localTelemetry =
     params.runtime.getLocalSessionTelemetry() ??
     readLocalSessionTelemetry(params.pluginDataDir);
+  let switchIntent: UiAppViewState["switchIntent"] = null;
+  try {
+    const rec = JSON.parse(fs.readFileSync(path.join(params.pluginDataDir,"switch-intent.json"),"utf8"));
+    if (rec && /^[a-f0-9]{16}$/.test(rec.target) && Number.isSafeInteger(rec.startedAtMs) &&
+        nowMs - rec.startedAtMs < 900000 && rec.startedAtMs <= nowMs) {
+      switchIntent = {target:rec.target,from:rec.from,startedAtMs:rec.startedAtMs};
+    }
+  } catch { /* No local switch request. */ }
   const accountProfiles = readLocalAccountProfilesSafe(params.pluginDataDir);
   const sidecarHud = readSidecarHudStatus(params.pluginDataDir, {
     liveHudBridge: params.liveHudBridge,
@@ -2470,7 +2494,11 @@ export async function buildUiAppViewState(params: {
     softDiplomacyTemplates,
     lifecyclePrefs: extPrefs.lifecyclePrefs,
     localTelemetry,
-    accountProfiles,
+    switchIntent: switchIntent && accountProfiles?.profiles.some(p => p.profileKey === switchIntent?.target) ? switchIntent : null,
+    accountProfiles: accountProfiles && (snapshot.mode === "signed_out" || snapshot.pendingSwitch ||
+      snapshot.quotaError === "signed_out" || snapshot.quotaSource === "cli" ||
+      (snapshot.identityGeneration && !snapshot.quotaUpdatedAtMs && !snapshot.quotaError))
+      ? {...accountProfiles, activeProfileKey:null} : accountProfiles,
     switchSafety,
     auditFileUri,
     auditSummary: {

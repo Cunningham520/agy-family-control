@@ -220,6 +220,15 @@ export interface InternalSlotQueueRequest {
   action: SlotQueueAction;
 }
 
+interface DeviceRefreshReceipt {
+  requestId: string;
+  familyId: string;
+  accountId: string;
+  sentAtMs: number;
+  completedAtMs?: number;
+  status: "pending" | "completed" | "failed";
+}
+
 /**
  * `FamilyHubDO` — Single-family SQLite Durable Object coordinator (v0.4.0).
  *
@@ -4579,10 +4588,62 @@ export class FamilyHubDO implements DurableObject {
     await this.scheduleNextAlarmIfNeeded(nowMs);
   }
 
+
   public async fetch(request: Request): Promise<Response> {
     this.ensureSchema();
     const url = new URL(request.url);
     const nowMs = getNowMs(this.env);
+
+    if (request.method === "POST" && url.pathname === "/internal/view-access") {
+      const {action,digest,expiresAtMs} = await request.json() as {action:string;digest:string|null;expiresAtMs:number};
+      const key = "usage-view-v1";
+      if (action === "check") {
+        const grant = await this.ctx.storage.get<{digest:string;expiresAtMs:number}>(key);
+        const valid = grant && digest && grant.expiresAtMs > nowMs && grant.digest === digest;
+        return Response.json({valid:Boolean(valid)}, {status:valid?200:403});
+      }
+      if (action === "revoke") await this.ctx.storage.put(key,{digest:null,expiresAtMs:0});
+      else if (action === "issue" && digest && expiresAtMs > nowMs && expiresAtMs <= nowMs+900000) {
+        await this.ctx.storage.put(key,{digest,expiresAtMs});
+      } else return Response.json({error:"invalid_grant"},{status:400});
+      return Response.json({ok:true});
+    }
+
+    if (request.method === "POST" && url.pathname === "/internal/request-refresh") {
+      const { familyId, deviceId, bound, requestId } = await request.json() as {
+        familyId: string; deviceId: string; bound: string[]; requestId?: string;
+      };
+      const key = `refresh:${deviceId}`;
+      // A single durable record per device survives hibernation. Readback never
+      // discloses the connected account or a previous device owner's receipts.
+      const last = await this.ctx.storage.get<DeviceRefreshReceipt>(key);
+      if (requestId) {
+        if (!last || last.requestId !== requestId || last.familyId !== familyId || !bound.includes(last.accountId)) {
+          return Response.json({ error: "refresh_not_found" }, { status: 404 });
+        }
+        const expired = last.status === "pending" && nowMs >= last.sentAtMs + 60_000;
+        return Response.json({ requestId, status: expired ? "expired" : last.status,
+          completedAtMs: last.completedAtMs ?? null, serverTimeMs: nowMs });
+      }
+      if (last && nowMs < last.sentAtMs + 60_000) {
+        return Response.json({ delivered: false, reason: "cooldown", serverTimeMs: nowMs });
+      }
+      for (const socket of this.liveSockets()) {
+        const tags = this.ctx.getTags(socket);
+        const accountId = bound.find(id => tags.includes(`acct:${id}`));
+        if (!accountId || !tags.includes(`family:${familyId}`) || !tags.includes(`agent:${deviceId}`) ||
+            !tags.includes("policy:authorized")) continue;
+        const receipt: DeviceRefreshReceipt = {
+          requestId: crypto.randomUUID(), familyId, accountId, sentAtMs: nowMs, status: "pending",
+        };
+        try {
+          socket.send(JSON.stringify({ type: "REFRESH_REQUESTED", requestId: receipt.requestId, serverTimeMs: nowMs }));
+        } catch { continue; }
+        await this.ctx.storage.put(key, receipt);
+        return Response.json({ delivered: true, requestId: receipt.requestId, serverTimeMs: nowMs });
+      }
+      return Response.json({ delivered: false, reason: "offline", serverTimeMs: nowMs });
+    }
 
     if (request.method === "POST" && url.pathname === "/internal/pulse") {
       const envelope = (await request.json()) as InternalPulseEnvelope;
@@ -4914,6 +4975,7 @@ export class FamilyHubDO implements DurableObject {
           used_cost_micro_usd: number;
           used_estimated_ppm: number;
           official_rem_ppm: number | null;
+          official_sampled_at_ms: number;
           updated_at_ms: number;
         }>(`SELECT * FROM window_ledger_live`)
         .toArray();
@@ -5000,6 +5062,7 @@ export class FamilyHubDO implements DurableObject {
               usedCostMicroUsd: r.used_cost_micro_usd,
               usedEstimatedPpm: r.used_estimated_ppm,
               officialRemPpm: r.official_rem_ppm,
+              officialSampledAtMs: r.official_sampled_at_ms,
               updatedAtMs: r.updated_at_ms,
             })),
           activeLeases,
@@ -5044,6 +5107,18 @@ export class FamilyHubDO implements DurableObject {
       ws.send("pong");
       return;
     }
+    const agent = tags.find(tag => tag.startsWith("agent:"));
+    if (!agent || !tags.includes("policy:authorized") || text.length > 256) return;
+    let ack: { type?: string; requestId?: string; status?: string };
+    try { ack = JSON.parse(text); } catch { return; }
+    if (ack?.type !== "REFRESH_RESULT" || (ack.status !== "completed" && ack.status !== "failed")) return;
+    const key = `refresh:${agent.slice(6)}`;
+    const current = await this.ctx.storage.get<DeviceRefreshReceipt>(key);
+    const nowMs = getNowMs(this.env);
+    if (!current || current.requestId !== ack.requestId || current.status !== "pending" ||
+        current.sentAtMs + 60_000 <= nowMs || !tags.includes(`family:${current.familyId}`) ||
+        !tags.includes(`acct:${current.accountId}`)) return;
+    await this.ctx.storage.put(key, { ...current, status: ack.status, completedAtMs: nowMs });
   }
 
   public async webSocketClose(

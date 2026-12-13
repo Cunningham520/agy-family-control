@@ -914,6 +914,8 @@ export function startComposerHudBridge({
   let grantsSyncInFlight = false;
   let lastDevToolsPort = null;
   let lastAttachedCount = 0;
+  let hudReason = 'discovering';
+  let lastReason = '';
   let lastPayloadJson = '';
   let lastTelemetryRefreshMs = 0;
   let lastTelemetryActivityStamp = '';
@@ -921,13 +923,21 @@ export function startComposerHudBridge({
   let lastGrantsSyncMs = 0;
   let lastRawGrantsSig = '';
 
+  function attachmentStatus() {
+    const activeTargets = [...targets.values()].filter(client => client.ready && client.injected).length;
+    return { hudAttached: activeTargets > 0, activeTargets, devToolsPort: lastDevToolsPort,
+      hudReason: activeTargets ? 'attached' : hudReason };
+  }
+
   function notifyAttachmentIfChanged() {
-    const count = targets.size;
-    if (count !== lastAttachedCount) {
+    const status = attachmentStatus();
+    const count = status.activeTargets;
+    if (count !== lastAttachedCount || status.hudReason !== lastReason) {
+      lastReason = status.hudReason;
       lastAttachedCount = count;
       if (typeof onAttachmentChange === 'function') {
         try {
-          onAttachmentChange({ hudAttached: count > 0, activeTargets: count, devToolsPort: lastDevToolsPort });
+          onAttachmentChange(status);
         } catch {
           // Non-fatal
         }
@@ -1373,17 +1383,21 @@ export function startComposerHudBridge({
           sessionToken: client.sessionToken,
         });
         const wrappedExpr = `(function(__agyFcBootstrap){\n${clientScript}\n})(${bootstrapMeta});`;
-        await client.send('Runtime.evaluate', { expression: wrappedExpr, returnByValue: false });
+        const result = await client.send('Runtime.evaluate', { expression: wrappedExpr, returnByValue: false });
+        if (result?.exceptionDetails) throw new Error('hud_unavailable');
         client.injected = true;
         client.injectedScriptMtimeMs = clientScriptMtimeMs;
       }
-      await client.send('Runtime.evaluate', {
-        expression: `window.__agyFcHud && window.__agyFcHud.update(${payloadJson});`,
-        returnByValue: false,
+      const updated = await client.send('Runtime.evaluate', {
+        expression: `Boolean(window.__agyFcHud && (window.__agyFcHud.update(${payloadJson}), true))`,
+        returnByValue: true,
       });
+      if (updated?.exceptionDetails || updated?.result?.value !== true) throw new Error('hud_update_failed');
     } catch {
       client.injected = false;
+      hudReason = 'bridge_failed';
     }
+    notifyAttachmentIfChanged();
   }
 
   async function discoverAndAttachTargets() {
@@ -1391,25 +1405,30 @@ export function startComposerHudBridge({
     const port = readDevToolsPort(env);
     lastDevToolsPort = port;
     if (!port) {
+      hudReason = 'host_not_exposed';
       if (targets.size > 0) {
         for (const client of targets.values()) client.close();
         targets.clear();
-        notifyAttachmentIfChanged();
       }
+      notifyAttachmentIfChanged();
       return;
     }
 
     let list = [];
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(1500), redirect: 'error',
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error('host_unreachable');
       list = await res.json();
+      if (!Array.isArray(list)) throw new Error('invalid_targets');
     } catch {
+      hudReason = 'host_unreachable';
+      notifyAttachmentIfChanged();
       return;
     }
-    if (!Array.isArray(list)) return;
+    if (stopped) return;
+    hudReason = 'no_eligible_workbench';
 
     const validIds = new Set();
     for (const item of list) {
@@ -1418,25 +1437,32 @@ export function startComposerHudBridge({
       }
       const targetId = String(item.id || item.webSocketDebuggerUrl);
       validIds.add(targetId);
-      if (targets.has(targetId)) continue;
+      if (targets.has(targetId)) {
+        const existing = targets.get(targetId);
+        if (existing.ready && !existing.injected) await ensureInjectedAndPush(existing, JSON.stringify(buildFullPayload()));
+        continue;
+      }
 
       const client = new PassiveCdpTargetClient(
         item.webSocketDebuggerUrl,
         handleClientMessage,
         () => {
+          if (targets.get(targetId) !== client) return;
           targets.delete(targetId);
+          hudReason = 'disconnected';
           notifyAttachmentIfChanged();
         }
       );
       targets.set(targetId, client);
       try {
         await client.connect();
-        notifyAttachmentIfChanged();
+        if (stopped || targets.get(targetId) !== client) { client.close(); continue; }
         const payload = buildFullPayload();
         const payloadJson = JSON.stringify(payload);
         await ensureInjectedAndPush(client, payloadJson);
       } catch {
-        targets.delete(targetId);
+        hudReason = 'bridge_failed';
+        if (targets.get(targetId) === client) targets.delete(targetId);
         client.close();
         notifyAttachmentIfChanged();
       }
@@ -1655,7 +1681,7 @@ export function startComposerHudBridge({
     }
 
     // When in-app CDP HUD is attached, let the in-app modal handle voting
-    if (targets.size > 0) return;
+    if (attachmentStatus().hudAttached) return;
 
     win32PopupInFlight = true;
     activeWin32PopupGrantId = nextGrant.grantId;
@@ -1834,16 +1860,15 @@ export function startComposerHudBridge({
   void discoverAndAttachTargets().then(() => pushStateToAllTargets(true));
 
   return {
-    isAttached: () => targets.size > 0,
-    getAttachedTargetCount: () => targets.size,
-    getStatus: () => ({
-      hudAttached: targets.size > 0,
-      activeTargets: targets.size,
-      devToolsPort: lastDevToolsPort,
-    }),
+    isAttached: () => attachmentStatus().hudAttached,
+    getAttachedTargetCount: () => attachmentStatus().activeTargets,
+    getStatus: attachmentStatus,
     triggerManualRefresh,
     toggleReminder,
-    pushNow: () => void pushStateToAllTargets(true),
+    pushNow: () => {
+      if (!attachmentStatus().hudAttached) scheduleCdpDiscover();
+      else void pushStateToAllTargets(true);
+    },
     stop: () => {
       stopped = true;
       if (stateWatchDebounce) {

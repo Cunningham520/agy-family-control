@@ -160,6 +160,7 @@ import {
   getNowMs,
   hmacSha256Hex,
 } from "./types.ts";
+import { motionModule } from "./tide/tide-motion.generated.ts";
 import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS } from "./web-assets.ts";
 
 export { FamilyHubDO };
@@ -354,6 +355,28 @@ function getFamilyHubStub(env: Env, familyId: string): DurableObjectStub {
   const doId = env.FAMILY_HUB.idFromName(familyId);
   return env.FAMILY_HUB.get(doId);
 }
+
+function viewDigest(env: Env, familyId: string, code: string) {
+  return hmacSha256Hex(env.SERVER_ACCESS_PEPPER, `family-usage-view:v1:${familyId}:${code}`);
+}
+
+async function usagePreview(env: Env, familyId: string, nowMs: number): Promise<Response> {
+    const [summary, live] = await Promise.all([
+      queryDashboardSummary(env.DB,familyId,nowMs),
+      getFamilyHubStub(env,familyId).fetch("https://do.internal/internal/live-state"),
+    ]);
+    const state = live.ok ? await live.json() as {onlineWsAccountBlindIds?:string[];
+      liveLedger?:{bucketId:string;officialSampledAtMs:number;officialRemPpm:number|null;windowResetAtMs:number}[]} : null;
+    const latest = new Map<string,{bucketId:string;updatedAtMs:number;remainingPpm:number;resetAtMs:number}>();
+    for (const row of state?.liveLedger ?? []) {
+      if (row.windowResetAtMs <= nowMs || row.officialRemPpm == null || !row.officialSampledAtMs || row.officialSampledAtMs <= (latest.get(row.bucketId)?.updatedAtMs ?? 0)) continue;
+      latest.set(row.bucketId,{bucketId:row.bucketId,updatedAtMs:row.officialSampledAtMs,remainingPpm:row.officialRemPpm,resetAtMs:row.windowResetAtMs});
+    }
+    return dashboardJson({familyId:familyId,serverTimeMs:nowMs,todayKey:summary.todayKey,
+      steps:summary.todayTotals.stepsCount, tokens:summary.todayTotals.totalTokens,
+      online:env.REALTIME_DISABLED === "true" ? null : state?.onlineWsAccountBlindIds?.length ?? null,
+      buckets:[...latest.values()]});
+  }
 
 async function enforceAgentNonce(
   env: Env,
@@ -969,6 +992,7 @@ async function handleAgentApiHost(
       ok: true,
       accountMatched: true,
       accessPolicy: binding.accessPolicy,
+      ...(env.REALTIME_DISABLED === "true" ? {realtimeAvailable:false} : {}),
       serverTimeMs: nowMs,
     });
   }
@@ -2608,6 +2632,7 @@ async function handleDashboardHost(
     (path === "/" ||
       path === "/index.html" ||
       path === "/app.css" ||
+      path === "/tide-motion.js" ||
       path === "/app.js" ||
       path === "/favicon.ico" ||
       isVersionedCss ||
@@ -2657,6 +2682,13 @@ async function handleDashboardHost(
         immutable: isVersionedCss,
       });
     }
+    if (path === "/tide-motion.js") {
+      return await serveStaticAssetWithEtag(request, {
+        assetKey: "tide-motion.js",
+        body: motionModule,
+        contentType: "application/javascript; charset=utf-8",
+      });
+    }
     if (path === "/app.js" || isVersionedJs) {
       return await serveStaticAssetWithEtag(request, {
         assetKey: "app.js",
@@ -2685,9 +2717,14 @@ async function handleDashboardHost(
         );
       }
     }
-    const fam = await env.DB.prepare(
-      `SELECT family_id FROM families LIMIT 1`,
-    ).first<{ family_id: string }>();
+    // Do not disclose a directory of IDs or silently select a different family.
+    const candidates = await env.DB.prepare(`SELECT family_id FROM families LIMIT 2`)
+      .all<{family_id:string}>();
+    if (candidates.results.length > 1) {
+      return dashboardJson({needsBootstrap:false, familyId:null, requiresFamilyId:true,
+        realtimeAvailable:env.REALTIME_DISABLED !== "true",serverTimeMs:nowMs});
+    }
+    const fam = candidates.results[0];
     if (!fam) {
       return dashboardJson({
         needsBootstrap: true,
@@ -2701,10 +2738,29 @@ async function handleDashboardHost(
     return dashboardJson({
       needsBootstrap: false,
       familyId: fam.family_id,
+      realtimeAvailable:env.REALTIME_DISABLED !== "true",
       v2KeysConfigured: Boolean(v2Keys),
       keyVersion: v2Keys?.key_version ?? 0,
       serverTimeMs: nowMs,
     });
+  }
+
+  // A view code authorizes this projection only, never a dashboard session.
+  if (method === "GET" && path === "/api/v1/dashboard/usage-preview") {
+    const familyId = request.headers.get("X-Agy-View-Family") ?? "";
+    const code = request.headers.get("X-Agy-View-Code") ?? "";
+    const denied = () => dashboardJson({error:"family_view_denied",serverTimeMs:nowMs},403);
+    if (!UuidLikeSchema.safeParse(familyId).success || !/^fcv1-[a-f0-9-]{36}$/.test(code)) return denied();
+    if (cfAccessRequired && !(await authenticateDashboardAccessRequest(request,env)).ok) return denied();
+    const family = await env.DB.prepare("SELECT family_id FROM families WHERE family_id=?").bind(familyId).first();
+    if (!family) return denied();
+    const digest = await viewDigest(env,familyId,code);
+    const check = () => getFamilyHubStub(env,familyId).fetch("https://do.internal/internal/view-access", {
+      method:"POST",body:JSON.stringify({action:"check",digest}),
+    });
+    if (!(await check()).ok) return denied();
+    const preview = await usagePreview(env,familyId,nowMs);
+    return (await check()).ok ? preview : denied();
   }
 
   // Dashboard live WebSocket (`GET /api/v1/dashboard/ws`) with P0-3 CSWSH Origin guard + B-07 subprotocol echo
@@ -2985,6 +3041,20 @@ async function handleDashboardHost(
   }
 
   const member: AuthenticatedDashboardMember = accessAuth.principal;
+
+  if (method === "POST" && path === "/api/v1/dashboard/view-access") {
+    if (member.role !== "admin") return dashboardJson({error:"admin_required"},403);
+    const action = (parsedMutationData as {action?:string}|null)?.action;
+    if (action !== "issue" && action !== "revoke") return dashboardJson({error:"invalid_action"},400);
+    const code = action === "issue" ? `fcv1-${crypto.randomUUID()}` : null;
+    const digest = code ? await viewDigest(env,member.familyId,code) : null;
+    const expiresAtMs = nowMs + 15 * 60_000;
+    const result = await getFamilyHubStub(env,member.familyId).fetch("https://do.internal/internal/view-access",{
+      method:"POST",body:JSON.stringify({action,digest,expiresAtMs}),
+    });
+    if (!result.ok) return dashboardJson({error:"view_access_failed"},503);
+    return dashboardJson({familyId:member.familyId,code,expiresAtMs:code ? expiresAtMs : null});
+  }
 
   // 1. `GET /api/v1/dashboard/summary` (Post-auth: includes `wrappedDataKeyBlob`, `keyEpochs`, `minClientVersion`, `forensicsSummary`)
   if (method === "GET" && path === "/api/v1/dashboard/summary") {
@@ -3763,6 +3833,23 @@ async function handleDashboardHost(
       );
     }
     const devId = parsed.data.deviceId.toLowerCase();
+    if (parsed.data.action === "request_refresh" || parsed.data.action === "refresh_status") {
+      const statusOnly = parsed.data.action === "refresh_status";
+      if (statusOnly && !parsed.data.requestId) return dashboardJson({ error: "request_id_required" }, 400);
+      const device = await lookupEnrolledDevice(env.DB, devId);
+      if (!device || device.family_id !== member.familyId || device.status !== "active") {
+        return dashboardJson({error:"active_device_required",serverTimeMs:nowMs},404);
+      }
+      if (env.REALTIME_DISABLED === "true") return dashboardJson({delivered:false,reason:"realtime_unavailable",serverTimeMs:nowMs});
+      const bound = await getDeviceBoundAccounts(env.DB,devId,device.bound_account_blind_id);
+      const result = await getFamilyHubStub(env,member.familyId).fetch("https://do.internal/internal/request-refresh",{
+        method: "POST", body: JSON.stringify({
+          familyId: member.familyId, deviceId: devId, bound,
+          ...(statusOnly ? { requestId: parsed.data.requestId } : {}),
+        }),
+      });
+      return dashboardJson(await result.json() as Record<string,unknown>,result.status);
+    }
     if (parsed.data.action === "revoke") {
       await env.DB.prepare(
         `UPDATE devices SET status = 'revoked' WHERE family_id = ? AND device_id = ?`,

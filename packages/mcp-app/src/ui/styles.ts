@@ -1,5 +1,7 @@
+import { dialStyle } from "../../../cf-hub/src/tide/dial-style.ts";
+import { panelStyle } from "./tide/panel-style.ts";
 /**
- * Direction 1 · Slate Instrument ("精密光学仪器") self-contained CSS for the
+ * Cloud & Tide self-contained CSS for the
  * 3-surface Antigravity MCP App (`global`, `conversation`, `aux_pane`) — v0.5.0.
  * Zero external fonts/CDN URLs, zero neon glow, zero glass blur, zero left-stripe cards.
  * Supports Antigravity host CSS variables (`applyHostStyleVariables`), automatic
@@ -1857,4 +1859,6 @@ a.fc-handoff-link:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+${dialStyle}
+${panelStyle}
 `;

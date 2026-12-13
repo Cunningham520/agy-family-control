@@ -14,6 +14,8 @@ import { z } from "zod";
 import { suppressSqliteExperimentalWarning } from "@agy-family-control/core/quiet-sqlite-warning";
 import {
   archiveOldConversationsSafely,
+  atomicWriteFileSync,
+  readLocalAccountProfiles,
   assertZeroForbiddenOutboundData,
   BucketIdSchema,
   classifyModelBucketGroup,
@@ -407,6 +409,7 @@ export function buildModelSafePanelView(
 ): Record<string, unknown> {
   const copy: Record<string, unknown> = { ...(view as unknown as Record<string, unknown>) };
   delete copy.accountProfiles;
+  delete copy.switchIntent;
   delete copy.localTelemetry;
   delete copy.auditFileUri;
   return copy;
@@ -1454,7 +1457,7 @@ export async function createFamilyControlMcpServer(
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         return toAppViewToolResult(
-          "refreshed",
+          snap.quotaError ? "quota_unavailable" : "refreshed",
           view as unknown as Record<string, unknown>,
         );
       } catch (err) {
@@ -1706,6 +1709,8 @@ export async function createFamilyControlMcpServer(
       title: "UI Switch Status Check",
       description: "Query live account switch isolation status from the UI.",
       inputSchema: {
+        targetProfile: z.string().regex(/^[a-f0-9]{16}$/).optional(),
+        cancel: z.boolean().optional(),
         targetMode: z.enum(["family", "personal"]).optional(),
         refreshHubLeases: z.boolean().optional(),
         locale: UiLocaleParamSchema.optional(),
@@ -1715,6 +1720,14 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const loc = await currentLocale(args?.locale);
+        const intentPath = path.join(dirs.pluginDataDir, "switch-intent.json");
+        if (args?.cancel) {
+          atomicWriteFileSync(intentPath,"null");
+        } else if (args?.targetProfile) {
+          const store = readLocalAccountProfiles(path.join(dirs.pluginDataDir,"account-profiles.json"));
+          if (!store.profiles.some(p=>p.profileKey===args.targetProfile)) throw new Error("unknown_profile");
+          atomicWriteFileSync(intentPath,JSON.stringify({target:args.targetProfile,from:store.activeProfileKey,startedAtMs:Date.now()}));
+        }
         const switchSafety = await runtime.checkSwitchSafety({
           locale: loc,
           targetMode: args?.targetMode ?? "family",
@@ -2814,6 +2827,21 @@ export async function startStdioMcpServer(
   let sidecarHbWatcher: fs.FSWatcher | null = null;
   let sidecarHbDebounce: ReturnType<typeof setTimeout> | null = null;
 
+  // The sidecar uses a short-lived sync worker. This long-lived process owns
+  // the websocket and follows completed identity transitions from that worker.
+  let realtimeDebounce: ReturnType<typeof setTimeout> | null = null;
+  let realtimeKey = "";
+  const reconcileRealtime = async () => {
+    if (options?.enableRealtimeWs === false || !runtime.reconcileRealtime) return;
+    const s = await runtime.getSnapshot();
+    const key = JSON.stringify([s.identityGeneration, s.mode, s.pendingSwitch,
+      s.syncHealth?.authRevoked, s.realtimeAvailable, Boolean(s.quotaUpdatedAtMs)]);
+    if (realtimeKey === key) return;
+    realtimeKey = key;
+    try { await runtime.reconcileRealtime(); }
+    catch { if (realtimeKey === key) realtimeKey = ""; }
+  };
+
   const startBackupHudBridge = async (): Promise<void> => {
     if (
       hudBridge ||
@@ -2975,11 +3003,17 @@ export async function startStdioMcpServer(
 
   if (!isTempTest) {
     await reconcileSidecarOwnership();
+    void reconcileRealtime().catch(() => {});
     // Event-driven failover via `fs.watch` on `sidecar-heartbeat.json` (ZERO background polling timers!)
     try {
       if (fs.existsSync(pluginDataDir)) {
         sidecarHbWatcher = fs.watch(pluginDataDir, { persistent: false }, (_ev, filename) => {
           const lower = filename ? String(filename).toLowerCase() : "";
+          if (!lower || lower === "quota-state.json") {
+            if (realtimeDebounce) clearTimeout(realtimeDebounce);
+            realtimeDebounce = setTimeout(() => { void reconcileRealtime().catch(() => {}); }, 300);
+            realtimeDebounce.unref?.();
+          }
           if (lower && lower !== "sidecar-heartbeat.json") return;
           if (sidecarHbDebounce) clearTimeout(sidecarHbDebounce);
           sidecarHbDebounce = setTimeout(() => {
@@ -2999,6 +3033,7 @@ export async function startStdioMcpServer(
   const cleanupAll = (): void => {
     if (shutdownDone) return;
     shutdownDone = true;
+    if (realtimeDebounce) clearTimeout(realtimeDebounce);
     if (sidecarHbDebounce !== null) {
       clearTimeout(sidecarHbDebounce);
       sidecarHbDebounce = null;

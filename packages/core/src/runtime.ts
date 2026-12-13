@@ -78,7 +78,6 @@ import {
 import { getGlobalLsSchemaHealth } from "./protobuf-lite.ts";
 import {
   analyzeQuotaCheckpointSegment,
-  canRecordQuota,
   computeBindingBucketAndFallbackHint,
   computeBucketBurnRateEwma,
   detectShortWindowSpike,
@@ -487,7 +486,7 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
     schemaVersion: 2,
     locale: config.locale,
     updatedAtMs: nowMs,
-    quotaUpdatedAtMs: nowMs,
+    quotaUpdatedAtMs: 0,
     grantsUpdatedAtMs: null,
     lsVersion: null,
     mode: config.familyId && config.hubApiBaseUrl ? "signed_out" : "local_only",
@@ -582,14 +581,15 @@ export class FamilyControlRuntime {
   private lastLocalPruneAtMs = 0;
   private lastWalCheckpointAtMs = 0;
   private wsConnectedAccountBlindId: string | null = null;
+  private wsGeneration: number | null = null;
   private identityFsWatcher: fs.FSWatcher | null = null;
   private identityDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private identityPollTimer: ReturnType<typeof setTimeout> | null = null;
   private identityWatcherRunning = false;
   private identityProbePromise: Promise<ActiveIdentitySnapshot> | null = null;
   private identityProbeRerunRequested = false;
-  private lastObservedIdentity: ActiveIdentitySnapshot | null = null;
   private lastIdentityActivityAtMs = 0;
+  private lastRemoteRefreshMs = 0;
 
   constructor(options: FamilyControlRuntimeOptions = {}) {
     this.opts = options;
@@ -772,6 +772,10 @@ export class FamilyControlRuntime {
   }
 
   public async getSnapshot(): Promise<QuotaStateSnapshot> {
+    return this.readSnapshotSync();
+  }
+
+  private readSnapshotSync(): QuotaStateSnapshot {
     if (fs.existsSync(this.snapshotPath)) {
       try {
         const raw = JSON.parse(fs.readFileSync(this.snapshotPath, "utf8")) as Record<
@@ -839,7 +843,6 @@ export class FamilyControlRuntime {
         : {}),
     });
     atomicWriteFileSync(this.activeIdentityPath, JSON.stringify(payload, null, 2));
-    this.lastObservedIdentity = payload;
     return payload;
   }
 
@@ -871,7 +874,7 @@ export class FamilyControlRuntime {
    * Loads and caches unwrapped non-extractable `CryptoKey`s in process memory (`B-31`)
    * so repeated refresh/vote/chat calls do not re-spawn Win32 DPAPI PowerShell!
    */
-  private async loadCryptoMaterial(config: LocalConfig): Promise<{
+  private async loadCryptoMaterial(config: LocalConfig, snapshot?: QuotaStateSnapshot): Promise<{
     kBlind: webcrypto.CryptoKey | null;
     kE2ee: webcrypto.CryptoKey | null;
     kChatBase: webcrypto.CryptoKey | null;
@@ -879,7 +882,7 @@ export class FamilyControlRuntime {
     kSeal: Buffer;
     syncCtx: SyncTransportContext | null;
   }> {
-    const cacheKey = `${config.familyId ?? "local"}:${config.deviceId}`;
+    const cacheKey = `${config.hubApiBaseUrl}:${config.familyId ?? "local"}:${config.deviceId}`;
     let mat =
       this.cachedCrypto && this.cachedCrypto.cacheKey === cacheKey
         ? this.cachedCrypto
@@ -965,9 +968,25 @@ export class FamilyControlRuntime {
       }
     }
 
+    const isCurrent = () => {
+      if (!snapshot) return true;
+      const binding = this.loadOrCreateConfig();
+      if (binding.familyId !== config.familyId || binding.hubApiBaseUrl !== config.hubApiBaseUrl || binding.deviceId !== config.deviceId) return false;
+      if (!snapshot.activeAccountBlindId || snapshot.pendingSwitch || snapshot.syncHealth?.authRevoked ||
+          (snapshot.mode !== "authorized_family" && snapshot.mode !== "restricted_family")) return false;
+      if (!snapshot.identityGeneration || !this.getStateDb().identityIsCurrent(snapshot.identityGeneration)) return false;
+      if (!snapshot.sealMac || !verifyStateSealMac(mat!.kSeal,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac)) return false;
+      const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+      if (!fp || fp !== snapshot.confirmedAccountFingerprint) return false;
+      const active = this.readActiveIdentitySnapshot();
+      return Boolean(active?.sealMac && active.localFingerprint === fp &&
+        active.accountBlindId === snapshot.activeAccountBlindId && active.mode === snapshot.mode &&
+        verifyStateSealMac(mat!.kSeal,"active-identity",extractActiveIdentitySecurityFields(active),active.sealMac));
+    };
     const syncCtx: SyncTransportContext | null =
-      config.familyId && config.hubApiBaseUrl && mat.ed25519PrivateKey
+      config.familyId && config.hubApiBaseUrl && mat.ed25519PrivateKey && isCurrent()
         ? {
+            isCurrent,
             hubApiBaseUrl: config.hubApiBaseUrl,
             familyId: config.familyId,
             deviceId: config.deviceId,
@@ -1002,128 +1021,126 @@ export class FamilyControlRuntime {
   ): Promise<boolean> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (
       !cryptoMat.syncCtx ||
       !snap.activeAccountBlindId ||
       snap.mode !== "authorized_family" ||
-      snap.pendingSwitch
+      snap.pendingSwitch || snap.realtimeAvailable === false
     ) {
       this.stopRealtimeWs();
       return false;
     }
     if (
       this.wsClient.isConnected &&
-      this.wsConnectedAccountBlindId === snap.activeAccountBlindId
+      this.wsConnectedAccountBlindId === snap.activeAccountBlindId &&
+      this.wsGeneration === snap.identityGeneration
     ) {
       return true;
     }
 
+    const generation = snap.identityGeneration!;
+    const isCurrent = cryptoMat.syncCtx.isCurrent!;
+    if (!isCurrent()) return false;
     this.wsConnectedAccountBlindId = snap.activeAccountBlindId;
+    this.wsGeneration = generation;
+    // Never apply callbacks to a new login, even after switching back to the same account.
+    const update = (patch: (s: QuotaStateSnapshot) => Partial<QuotaStateSnapshot>) => {
+      if (this.wsGeneration !== generation || !isCurrent()) return false;
+      return this.getStateDb().withCurrentIdentity(generation, () => {
+        const current = this.readSnapshotSync();
+        if (current.identityGeneration !== generation || current.pendingSwitch ||
+            current.activeAccountBlindId !== snap.activeAccountBlindId || current.mode !== "authorized_family") return false;
+        this.saveSnapshot({ ...current, ...patch(current) });
+        return true;
+      });
+    };
     return this.wsClient.connect(
       cryptoMat.syncCtx,
       snap.activeAccountBlindId,
       {
+        onRefreshRequested: async () => {
+          const started = Date.now();
+          if (started - this.lastRemoteRefreshMs < 60_000 || !isCurrent()) return null;
+          this.lastRemoteRefreshMs = started;
+          try {
+            const refreshed = await this.refreshNow();
+            if (!isCurrent() || refreshed.identityGeneration !== generation) return null;
+            return !refreshed.quotaError && (refreshed.quotaUpdatedAtMs ?? 0) >= started &&
+              (refreshed.syncHealth?.lastSuccessAtMs ?? 0) >= started;
+          } catch { return false; }
+        },
         onLeaseUpdated: (leases) => {
-          void this.getSnapshot().then((s) =>
-            this.saveSnapshot({ ...s, peerActiveLeases: leases }),
-          );
-          callbacks?.onLeaseUpdated?.(leases);
+          if (update(() => ({ peerActiveLeases: leases }))) callbacks?.onLeaseUpdated?.(leases);
         },
         onPolicyUpdated: (data) => {
-          this.knownPolicyRevision = Math.max(
-            this.knownPolicyRevision,
-            data.policyRevision,
-          );
+          if (!isCurrent() || data.policyRevision < this.knownPolicyRevision) return;
+          this.knownPolicyRevision = data.policyRevision;
           if (data.myBucketBudgets || data.lockedBuckets) {
-            void this.getSnapshot().then((s) =>
-              this.saveSnapshot({
-                ...s,
-                ...(data.myBucketBudgets
-                  ? { myBucketBudgets: data.myBucketBudgets }
-                  : {}),
-                ...(data.lockedBuckets
-                  ? { lockedBuckets: data.lockedBuckets }
-                  : {}),
-              }),
-            );
+            if (!update(() => ({
+              ...(data.myBucketBudgets ? { myBucketBudgets: data.myBucketBudgets } : {}),
+              ...(data.lockedBuckets ? { lockedBuckets: data.lockedBuckets } : {}),
+            }))) return;
           }
           callbacks?.onPolicyUpdated?.(data);
         },
         onGrantEvent: (data) => {
-          void this.getSnapshot().then((s) => {
-            const existing = (s.pendingGrants ?? []).filter(
-              (g) => g.grantId !== data.grant.grantId,
-            );
-            const next =
-              data.grant.status === "pending"
-                ? [data.grant, ...existing]
-                : existing;
-            this.saveSnapshot({
-              ...s,
-              pendingGrants: next,
+          if (!update((s) => {
+            const others = (s.pendingGrants ?? []).filter(g => g.grantId !== data.grant.grantId);
+            return {
+              pendingGrants: data.grant.status === "pending" ? [data.grant, ...others] : others,
               grantsUpdatedAtMs: Date.now(),
-            });
-          });
+            };
+          })) return;
           callbacks?.onGrantEvent?.(data);
         },
         onChatMessage: (data) => {
-          void this.getSnapshot().then((s) =>
-            this.saveSnapshot({
-              ...s,
-              unreadChatCount: (s.unreadChatCount ?? 0) + 1,
-            }),
-          );
-          callbacks?.onChatMessage?.(data);
+          if (update(s => ({ unreadChatCount: (s.unreadChatCount ?? 0) + 1 }))) callbacks?.onChatMessage?.(data);
         },
         onReconciliationAlert: (rec) => {
-          void this.getSnapshot().then((s) =>
-            this.saveSnapshot({ ...s, reconciliation: rec }),
-          );
-          callbacks?.onReconciliationAlert?.(rec);
+          if (update(() => ({ reconciliation: rec }))) callbacks?.onReconciliationAlert?.(rec);
         },
         onSlotQueueUpdated: (queue) => {
-          void this.getSnapshot().then((s) =>
-            this.saveSnapshot({ ...s, slotQueue: queue }),
-          );
-          callbacks?.onSlotQueueUpdated?.(queue);
+          if (update(() => ({ slotQueue: queue }))) callbacks?.onSlotQueueUpdated?.(queue);
         },
         onRosterUpdated: (data) => {
+          if (!isCurrent()) return;
           void this.getFamilyRoster().catch(() => {});
           callbacks?.onRosterUpdated?.(data);
         },
         onViolationAlert: (alert) => {
-          void this.getSnapshot().then((s) => {
-            const existing = (s.recentViolations ?? []).filter(
-              (v) => v.alertId !== alert.alertId,
-            );
-            this.saveSnapshot({
-              ...s,
-              recentViolations: [alert, ...existing].slice(0, 30),
-            });
-          });
+          if (!update(s => ({
+            recentViolations: [alert, ...(s.recentViolations ?? []).filter(v => v.alertId !== alert.alertId)].slice(0, 30),
+          }))) return;
           callbacks?.onViolationAlert?.(alert);
         },
         onAuthHalted: (info) => {
-          this.wsConnectedAccountBlindId = null;
-          void this.getSnapshot().then((s) =>
-            this.saveSnapshot({
-              ...s,
+          if (!update(s => {
+            const db = this.getStateDb();
+            const identityGeneration = db.invalidateIdentity(generation);
+            db.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, Date.now());
+            this.writeActiveIdentityAtomic({
+              mode: "signed_out", accountBlindId: null, detectedAtMs: Date.now(),
+              localFingerprint: s.confirmedAccountFingerprint ?? null,
+              appStorageMtimeMs: this.readActiveIdentitySnapshot()?.appStorageMtimeMs ?? null,
+            });
+            return {
+              ...createInitialQuotaSnapshot(config), identityGeneration,
+              buckets: s.buckets, quotaSource: s.quotaSource, quotaUpdatedAtMs: s.quotaUpdatedAtMs,
+              confirmedAccountFingerprint: s.confirmedAccountFingerprint,
+              pendingSwitch: true, identityError: "auth_revoked", mode: "signed_out",
+              activeAccountBlindId: null, rosterRevision: undefined, nextAttestNonce: null,
               syncHealth: {
-                ...(s.syncHealth ?? {
-                  lastSuccessAtMs: null,
-                  lastAttemptAtMs: Date.now(),
-                  lastErrorCode: null,
-                  pendingQueueCount: 0,
-                  consecutiveFailures: 0,
-                  clockOffsetMs: 0,
-                  proxyActive: false,
-                }),
+                ...(s.syncHealth ?? { lastSuccessAtMs: null, lastAttemptAtMs: Date.now(),
+                  pendingQueueCount: 0, consecutiveFailures: 0, clockOffsetMs: 0, proxyActive: false }),
                 authRevoked: true,
                 lastErrorCode: info.reason?.slice(0, 128) || "ws_auth_revoked",
               },
-            }),
-          );
+            };
+          })) return;
+          this.clearChatCryptoCache();
+          this.wsConnectedAccountBlindId = null;
+          this.wsGeneration = null;
           callbacks?.onAuthHalted?.(info);
         },
         onDisconnect: () => {
@@ -1135,6 +1152,7 @@ export class FamilyControlRuntime {
   }
 
   public stopRealtimeWs(): void {
+    this.wsGeneration = null;
     this.wsConnectedAccountBlindId = null;
     this.wsClient.disconnect();
   }
@@ -1143,74 +1161,12 @@ export class FamilyControlRuntime {
     return this.wsClient.isConnected;
   }
 
-  /**
-   * Flushes and advances completed transcript steps belonging to the prior family account
-   * BEFORE recording a new `local_bypass` or cross-account timeline boundary (`v0.5.0`).
-   */
-  private async flushPriorFamilyStepsBeforeSwitch(params: {
-    priorAccountBlindId: string;
-    config: LocalConfig;
-    cryptoMat: {
-      kE2ee: webcrypto.CryptoKey | null;
-      devicePseudonymKey: webcrypto.CryptoKey;
-    };
-    stateDb: LocalStateDatabase;
-    buckets: readonly { bucketId: string; resetAtMs: number | null }[];
-    nowMs: number;
-  }): Promise<void> {
-    if (!/^[0-9a-f]{64}$/.test(params.priorAccountBlindId)) {
-      return;
-    }
-    try {
-      const home = this.opts.userHomeDir ?? os.homedir();
-      const usageRoots = discoverAntigravityUsageRoots({
-        userHomeDir: home,
-        env: this.opts.env ?? process.env,
-      });
-      const windowResetByBucketId = new Map<string, number>();
-      const activeBucketIds = new Set<string>();
-      for (const b of params.buckets) {
-        if (isFlowBucket(b.bucketId)) continue;
-        activeBucketIds.add(b.bucketId);
-        if (b.resetAtMs !== null) {
-          windowResetByBucketId.set(b.bucketId, b.resetAtMs);
-        }
-      }
-      const effectiveCatalog = this.getEffectivePriceCatalog();
-      await scanBrainDirectoryIncremental({
-        stateDb: params.stateDb,
-        brainRootDirs: usageRoots.map((r) => r.brainDir),
-        usageRoots,
-        fallbackAccountOrBypass: params.priorAccountBlindId,
-        familyId: params.config.familyId,
-        privacyMode: params.config.privacyMode,
-        devicePseudonymKey: params.cryptoMat.devicePseudonymKey,
-        kE2ee: params.cryptoMat.kE2ee,
-        windowResetByBucketId,
-        activeBucketIds,
-        priceCatalog: effectiveCatalog.entries,
-        nowMs: params.nowMs,
-      });
-    } catch {
-      // Best-effort flush before boundary transition
-    }
-  }
-
-  /**
-   * Starts the dual-probe real-time identity watcher (`v0.5.0`):
-   *   1) `fs.watch` on `%APPDATA%\Antigravity` (debounced) catching `app_storage.json` updates in `<100ms`;
-   *   2) Lightweight local loopback LS `GetUserStatus` polling (`2s` active / `5s` idle, ZERO external traffic!).
-   *
-   * On any account switch: flushes prior family steps first, immediately writes pessimistic `'local_bypass'`
-   * boundary at `Math.min(appStorageMtimeMs || nowMs, nowMs)` for non-family/unconfirmed accounts, disconnects
-   * family WS immediately, and writes `${PLUGIN_DATA}/active-identity.json` atomically.
-   */
+  /** File events are coalesced. The next scan resolves timestamps on both sides of the boundary. */
   public startIdentityWatcher(opts?: IdentityWatcherOptions): void {
     if (this.identityWatcherRunning) {
       return;
     }
     this.identityWatcherRunning = true;
-    this.lastObservedIdentity = this.readActiveIdentitySnapshot();
     this.lastIdentityActivityAtMs = Date.now();
 
     const lsOpts = this.getLsOptions();
@@ -1288,270 +1244,34 @@ export class FamilyControlRuntime {
    * Coalesces concurrent triggers without ever dropping a switch event that arrives mid-probe.
    */
   public async probeIdentityChangeNow(
-    trigger: string = "manual",
-    onIdentityChanged?: (
-      next: ActiveIdentitySnapshot,
-      prev: ActiveIdentitySnapshot | null,
-    ) => void,
+    _trigger = "manual",
+    onIdentityChanged?: (next: ActiveIdentitySnapshot, prev: ActiveIdentitySnapshot | null) => void,
   ): Promise<ActiveIdentitySnapshot> {
     if (this.identityProbePromise) {
       this.identityProbeRerunRequested = true;
-      await this.identityProbePromise.catch(() => {});
+      return this.identityProbePromise;
     }
-    const run = this.executeIdentityProbeOnce(trigger, onIdentityChanged);
-    this.identityProbePromise = run;
-    try {
-      const result = await run;
-      if (this.identityProbeRerunRequested) {
+    this.identityProbePromise = (async () => {
+      let next: ActiveIdentitySnapshot;
+      do {
         this.identityProbeRerunRequested = false;
-        const rerun = this.executeIdentityProbeOnce(
-          `${trigger}:rerun`,
-          onIdentityChanged,
-        );
-        this.identityProbePromise = rerun;
-        return await rerun;
-      }
-      return result;
-    } finally {
-      if (this.identityProbePromise === run) {
-        this.identityProbePromise = null;
-      }
-    }
+        const prev = this.readActiveIdentitySnapshot();
+        await this.refreshNow({identityOnly: true});
+        const identity = this.readActiveIdentitySnapshot();
+        if (!identity) throw new Error("identity_not_resolved");
+        next = identity;
+        if (prev?.localFingerprint !== next.localFingerprint || prev?.mode !== next.mode ||
+            prev?.accountBlindId !== next.accountBlindId) {
+          this.lastIdentityActivityAtMs = Date.now();
+          onIdentityChanged?.(next, prev);
+        }
+      } while (this.identityProbeRerunRequested);
+      return next;
+    })();
+    try { return await this.identityProbePromise; }
+    finally { this.identityProbePromise = null; }
   }
 
-  private async executeIdentityProbeOnce(
-    _trigger: string,
-    onIdentityChanged?: (
-      next: ActiveIdentitySnapshot,
-      prev: ActiveIdentitySnapshot | null,
-    ) => void,
-  ): Promise<ActiveIdentitySnapshot> {
-    {
-      const nowMs = Date.now();
-      let config = this.loadOrCreateConfig();
-      const prevSnap = await this.getSnapshot();
-      const prevIdentity =
-        this.lastObservedIdentity ?? this.readActiveIdentitySnapshot();
-      const lsOpts = this.getLsOptions();
-      const cryptoMat = await this.loadCryptoMaterial(config);
-      const stateDb = this.getStateDb();
-
-      const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
-      const conn = await discoverLocalLanguageServer(lsOpts);
-
-      let localFingerprint: string | null = appStorageInfo.localIdentityFingerprint;
-      let accountBlindId: string | null = null;
-      let signedIn = Boolean(localFingerprint);
-
-      if (conn) {
-        try {
-          const userStatus = await getUserStatusAndBlindIdentity(conn, {
-            kBlind: cryptoMat.kBlind,
-            personalAccountBlindIds: config.personalAccountBlindIds,
-            knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
-            lsOptions: lsOpts,
-          });
-          signedIn = userStatus.signedIn;
-          localFingerprint =
-            userStatus.localIdentityFingerprint ?? appStorageInfo.localIdentityFingerprint;
-          accountBlindId = userStatus.accountBlindId;
-        } catch {
-          // Keep app_storage.json fingerprint fallback on transient LS hiccup
-        }
-      }
-
-      const prevFingerprint =
-        prevIdentity?.localFingerprint ?? prevSnap.confirmedAccountFingerprint ?? null;
-      const prevBlindId =
-        prevIdentity?.accountBlindId ?? prevSnap.activeAccountBlindId ?? null;
-      const prevMode = prevIdentity?.mode ?? prevSnap.mode;
-
-      const identityChanged =
-        (localFingerprint !== null &&
-          prevFingerprint !== null &&
-          localFingerprint !== prevFingerprint) ||
-        (accountBlindId !== null &&
-          prevBlindId !== null &&
-          accountBlindId.toLowerCase() !== prevBlindId.toLowerCase()) ||
-        (!signedIn && prevMode !== "signed_out" && prevMode !== "local_only");
-
-      const boundaryMs = Math.min(
-        appStorageInfo.mtimeMs && appStorageInfo.mtimeMs > 0
-          ? appStorageInfo.mtimeMs
-          : nowMs,
-        nowMs,
-      );
-
-      // Step 1: On account change away from a prior family account, flush completed steps for the prior family account FIRST!
-      if (
-        identityChanged &&
-        prevBlindId &&
-        (prevMode === "authorized_family" || prevMode === "restricted_family")
-      ) {
-        await this.flushPriorFamilyStepsBeforeSwitch({
-          priorAccountBlindId: prevBlindId,
-          config,
-          cryptoMat,
-          stateDb,
-          buckets: prevSnap.buckets,
-          nowMs: Math.max(0, boundaryMs - 1),
-        });
-      }
-
-      const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
-      const knownFamilySet = new Set(
-        config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
-      );
-      const personalSet = new Set(
-        config.personalAccountBlindIds.map((id) => id.toLowerCase()),
-      );
-      const normalizedBlind = accountBlindId?.toLowerCase() ?? null;
-
-      let nextMode: AccountRuntimeMode;
-      let needsRemoteProbe = false;
-
-      if (!isEnrolled) {
-        nextMode = "local_only";
-        if (identityChanged) {
-          this.clearChatCryptoCache();
-          this.stopRealtimeWs();
-          stateDb.recordAccountTimelineTransition(LOCAL_ONLY_ACCOUNT, boundaryMs);
-        }
-      } else if (!signedIn || !localFingerprint) {
-        nextMode = "signed_out";
-        this.clearChatCryptoCache();
-        this.stopRealtimeWs();
-        stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, boundaryMs);
-      } else if (normalizedBlind && knownFamilySet.has(normalizedBlind)) {
-        // Strict family roster precedence (L3): NEVER let personalAccountBlindIds override a known family seat!
-        nextMode =
-          prevMode === "restricted_family" &&
-          prevBlindId?.toLowerCase() === normalizedBlind
-            ? "restricted_family"
-            : "authorized_family";
-        if (identityChanged) {
-          this.clearChatCryptoCache();
-          stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
-        }
-      } else {
-        // Non-family OR unconfirmed new account: IMMEDIATELY write pessimistic `'personal_bypass'` boundary
-        // at `min(appStorageMtimeMs, nowMs)` and disconnect WS so ZERO non-family tokens ever spill!
-        nextMode = "personal_bypass";
-        this.clearChatCryptoCache();
-        this.stopRealtimeWs();
-        stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, boundaryMs);
-        if (
-          normalizedBlind &&
-          !personalSet.has(normalizedBlind) &&
-          !personalSet.has(localFingerprint.toLowerCase()) &&
-          cryptoMat.syncCtx
-        ) {
-          needsRemoteProbe = true;
-        }
-      }
-
-      if (identityChanged) {
-        this.lastIdentityActivityAtMs = nowMs;
-      }
-
-      let persisted = this.writeActiveIdentityAtomic({
-        localFingerprint,
-        accountBlindId: nextMode === "personal_bypass" ? null : normalizedBlind,
-        mode: nextMode,
-        detectedAtMs: nowMs,
-        appStorageMtimeMs: appStorageInfo.mtimeMs,
-      });
-
-      // Immediately update snapshot mode when switching to personal_bypass / signed_out so hooks never use stale family state!
-      if (
-        identityChanged &&
-        (nextMode === "personal_bypass" || nextMode === "signed_out")
-      ) {
-        this.saveSnapshot({
-          ...prevSnap,
-          updatedAtMs: nowMs,
-          mode: nextMode,
-          activeAccountBlindId: null,
-          confirmedAccountFingerprint: appStorageInfo.localIdentityFingerprint,
-          pendingSwitch: false,
-          myBucketBudgets: [],
-          peerActiveLeases: [],
-          reconciliation: [],
-          pendingGrants: [],
-          slotQueue: [],
-          unreadChatCount: 0,
-        });
-      }
-
-      // If unconfirmed new account while enrolled, run zero-telemetry identity-probe AFTER pessimistic isolation is already active
-      if (needsRemoteProbe && normalizedBlind && cryptoMat.syncCtx) {
-        try {
-          const probeRes = await sendAgentIdentityProbe({
-            ctx: cryptoMat.syncCtx,
-            accountBlindId: normalizedBlind,
-            nowMs,
-          });
-          if (probeRes.response) {
-            if (!probeRes.response.accountMatched) {
-              const nextPersonal = Array.from(
-                new Set([...config.personalAccountBlindIds, normalizedBlind]),
-              ).slice(0, 32);
-              config = { ...config, personalAccountBlindIds: nextPersonal };
-              this.saveConfig(config);
-              stateDb.purgeAccountOutboundQueue(normalizedBlind);
-            } else {
-              const confirmedMode: AccountRuntimeMode =
-                probeRes.response.accessPolicy === "restricted"
-                  ? "restricted_family"
-                  : "authorized_family";
-              const nextKnown = Array.from(
-                new Set([...config.knownFamilyAccountBlindIds, normalizedBlind]),
-              ).slice(0, 16);
-              config = { ...config, knownFamilyAccountBlindIds: nextKnown };
-              this.saveConfig(config);
-              stateDb.recordAccountTimelineTransition(normalizedBlind, nowMs);
-              persisted = this.writeActiveIdentityAtomic({
-                localFingerprint,
-                accountBlindId: normalizedBlind,
-                mode: confirmedMode,
-                detectedAtMs: Date.now(),
-                appStorageMtimeMs: appStorageInfo.mtimeMs,
-              });
-              this.saveSnapshot({
-                ...prevSnap,
-                updatedAtMs: Date.now(),
-                mode: confirmedMode,
-                activeAccountBlindId: normalizedBlind,
-                confirmedAccountFingerprint: appStorageInfo.localIdentityFingerprint,
-              });
-            }
-          }
-        } catch {
-          // Keep pessimistic local_bypass on offline probe failure (zero token spill!)
-        }
-      }
-
-      if (
-        identityChanged ||
-        !prevIdentity ||
-        prevIdentity.mode !== persisted.mode ||
-        prevIdentity.accountBlindId !== persisted.accountBlindId
-      ) {
-        try {
-          onIdentityChanged?.(persisted, prevIdentity);
-        } catch {
-          // Non-fatal callback error
-        }
-      }
-
-      return persisted;
-    }
-  }
-
-  /**
-   * Builds owner-only ECDH P-256 sealed per-model usage summaries (`s1.*`) from local_hourly_rollups.
-   * Contains ONLY model names + token/cost aggregates — ZERO prompts, ZERO timestamps, ZERO paths.
-   */
   private async buildOwnerSealedModelBlobs(params: {
     stateDb: LocalStateDatabase;
     familyId: string;
@@ -1622,6 +1342,8 @@ export class FamilyControlRuntime {
    */
   public async refreshNow(opts?: {
     dryRunSync?: boolean;
+    identityOnly?: boolean;
+    onIdentityProbe?: () => void;
     transcriptPath?: string;
     conversationId?: string;
     leaseAction?: RuntimeLeaseActionInput | LeaseAction;
@@ -1630,7 +1352,7 @@ export class FamilyControlRuntime {
     enrollmentAtMs?: number;
   }): Promise<QuotaStateSnapshot> {
     let config = this.loadOrCreateConfig();
-    const prevSnapshot = await this.getSnapshot();
+    let prevSnapshot = await this.getSnapshot();
     const lsOpts = this.getLsOptions();
     const cryptoMat = await this.loadCryptoMaterial(config);
     const stateDb = this.getStateDb();
@@ -1690,222 +1412,189 @@ export class FamilyControlRuntime {
     }
 
     const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
+    const storedFp = appStorageInfo.localIdentityFingerprint;
+    const binding = config;
+    let identityGeneration = stateDb.claimIdentity(JSON.stringify([
+      config.hubApiBaseUrl, config.familyId, config.deviceId, storedFp,
+    ]));
+    const current = () => {
+      if (!stateDb.identityIsCurrent(identityGeneration) || readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== storedFp) return false;
+      const active = this.loadOrCreateConfig();
+      return active.deviceId === binding.deviceId && active.familyId === binding.familyId && active.hubApiBaseUrl === binding.hubApiBaseUrl;
+    };
+    const boundaryMs = Math.min(nowMs, appStorageInfo.mtimeMs || nowMs);
+    const previousFp = prevSnapshot.confirmedAccountFingerprint ?? this.readActiveIdentitySnapshot()?.localFingerprint;
+    const invalidate = () => stateDb.withCurrentIdentity(identityGeneration, () => {
+      this.stopRealtimeWs();
+      this.clearChatCryptoCache();
+      this.knownPolicyRevision = 0;
+      for (const name of ["active-lease-state.json", "local-grants-view.json"]) {
+        try { fs.unlinkSync(path.join(this.pluginDataDir, name)); } catch { /* absent */ }
+      }
+      // Establish the cutoff BEFORE scanning. Earlier events still resolve through
+      // the original timeline, later events cannot be charged to the old seat.
+      stateDb.recordAccountTimelineTransition(isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT, boundaryMs);
+      prevSnapshot = this.saveSnapshot({ ...createInitialQuotaSnapshot(config),
+        pendingSwitch: true, identityGeneration, confirmedAccountFingerprint: storedFp });
+      this.writeActiveIdentityAtomic({localFingerprint:storedFp, accountBlindId:null,
+        detectedAtMs:nowMs, appStorageMtimeMs:appStorageInfo.mtimeMs, mode:prevSnapshot.mode});
+    });
+    let changed = Boolean((previousFp && previousFp !== storedFp) ||
+      (prevSnapshot.identityGeneration && prevSnapshot.identityGeneration !== identityGeneration));
+    if (changed) invalidate();
     const conn = await discoverLocalLanguageServer(lsOpts);
-    let lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
-    let buckets = prevSnapshot.buckets;
-    let credits = prevSnapshot.credits;
-    let mode: AccountRuntimeMode = isEnrolled ? prevSnapshot.mode : "local_only";
-    let activeAccountBlindId = prevSnapshot.activeAccountBlindId;
-    let confirmedFingerprint = prevSnapshot.confirmedAccountFingerprint;
-    let localIdentityFp: string | null = appStorageInfo.localIdentityFingerprint;
-    let pendingSwitch = prevSnapshot.pendingSwitch;
-    let storageUnverified = prevSnapshot.storageUnverified ?? false;
+    const lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
     let localProfileEmail: string | null = null;
     let localProfileDisplayName: string | null = null;
-
-    if (conn) {
-      try {
-        const userStatus = await getUserStatusAndBlindIdentity(conn, {
-          kBlind: cryptoMat.kBlind,
-          personalAccountBlindIds: config.personalAccountBlindIds,
-          knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
-          lsOptions: lsOpts,
-          onLocalIdentityResolved: (identity) => {
-            localProfileEmail = identity.email;
-            localProfileDisplayName = identity.displayName;
-          },
-        });
-        credits = userStatus.credits;
-        storageUnverified = userStatus.storageUnverified;
-        localIdentityFp =
-          userStatus.localIdentityFingerprint ?? appStorageInfo.localIdentityFingerprint;
-
-        const boundaryMs = Math.min(
-          appStorageInfo.mtimeMs && appStorageInfo.mtimeMs > 0
-            ? appStorageInfo.mtimeMs
-            : nowMs,
-          nowMs,
-        );
-        const switchedFromPriorFamily =
-          Boolean(prevSnapshot.activeAccountBlindId) &&
-          (prevSnapshot.mode === "authorized_family" ||
-            prevSnapshot.mode === "restricted_family") &&
-          (!userStatus.signedIn ||
-            !userStatus.accountBlindId ||
-            userStatus.accountBlindId.toLowerCase() !==
-              prevSnapshot.activeAccountBlindId!.toLowerCase());
-
-        if (switchedFromPriorFamily && prevSnapshot.activeAccountBlindId) {
-          await this.flushPriorFamilyStepsBeforeSwitch({
-            priorAccountBlindId: prevSnapshot.activeAccountBlindId,
-            config,
-            cryptoMat,
-            stateDb,
-            buckets: prevSnapshot.buckets,
-            nowMs: Math.max(0, boundaryMs - 1),
-          });
-        }
-
-        if (!userStatus.signedIn || !userStatus.accountBlindId) {
-          mode = isEnrolled ? "signed_out" : "local_only";
-          activeAccountBlindId = null;
-          confirmedFingerprint = null;
-          pendingSwitch = false;
-          this.clearChatCryptoCache();
-          this.stopRealtimeWs();
-          stateDb.recordAccountTimelineTransition(
-            isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
-            boundaryMs,
-          );
-        } else {
-          activeAccountBlindId = userStatus.accountBlindId;
-          confirmedFingerprint = userStatus.storageConfirmedFingerprint;
-          pendingSwitch =
-            !userStatus.storageUnverified &&
-            !canRecordQuota({
-              pendingSwitch: false,
-              lsAccountBlindId: userStatus.localIdentityFingerprint,
-              confirmedStorageAccountBlindId:
-                userStatus.storageConfirmedFingerprint,
-            });
-
-          const knownFamilySet = new Set(
-            config.knownFamilyAccountBlindIds.map((id) => id.toLowerCase()),
-          );
-          const normalizedBlind = activeAccountBlindId.toLowerCase();
-          const isKnownFamily = knownFamilySet.has(normalizedBlind);
-
-          if (!isEnrolled) {
-            mode = "local_only";
-            stateDb.recordAccountTimelineTransition(LOCAL_ONLY_ACCOUNT, boundaryMs);
-          } else if (isKnownFamily) {
-            // v0.5.0 L3: `knownFamilyAccountBlindIds` STRICTLY takes precedence over `personalAccountBlindIds`!
-            if (
-              mode === "local_only" ||
-              mode === "signed_out" ||
-              mode === "personal_bypass"
-            ) {
-              mode = "authorized_family";
-            }
-            if (!pendingSwitch) {
-              stateDb.recordAccountTimelineTransition(
-                normalizedBlind,
-                opts?.enrollmentAtMs ?? nowMs,
-              );
-            }
-          } else if (userStatus.isPreRegisteredPersonalBypass) {
-            mode = "personal_bypass";
-            this.clearChatCryptoCache();
-            this.stopRealtimeWs();
-            stateDb.recordAccountTimelineTransition(
-              PERSONAL_BYPASS_ACCOUNT,
-              boundaryMs,
-            );
+    const userStatus = conn ? await getUserStatusAndBlindIdentity(conn, {
+      kBlind: cryptoMat.kBlind,
+      personalAccountBlindIds: config.personalAccountBlindIds,
+      knownFamilyAccountBlindIds: config.knownFamilyAccountBlindIds,
+      lsOptions: lsOpts,
+      onLocalIdentityResolved: identity => {
+        localProfileEmail = identity.email;
+        localProfileDisplayName = identity.displayName;
+      },
+    }).catch(() => null) : null;
+    if (!current()) return this.getSnapshot();
+    const localIdentityFp = userStatus?.localIdentityFingerprint ?? storedFp;
+    const storageUnverified = !storedFp;
+    const confirmedFingerprint = storedFp;
+    const blind = userStatus?.accountBlindId?.toLowerCase() ?? null;
+    const conflict = Boolean(userStatus?.signedIn && (storedFp !== localIdentityFp ||
+      userStatus.storageConfirmedFingerprint !== storedFp));
+    if (!changed && ((blind && prevSnapshot.activeAccountBlindId && blind !== prevSnapshot.activeAccountBlindId) ||
+        (userStatus && !userStatus.signedIn && prevSnapshot.activeAccountBlindId) || conflict)) {
+      // LS can sign out or disagree before the storage fingerprint changes.
+      // Invalidate earlier requests even if the file still belongs to the same login.
+      identityGeneration = stateDb.invalidateIdentity(identityGeneration);
+      if (!current()) return this.getSnapshot();
+      changed = true;
+      invalidate();
+    }
+    let activeAccountBlindId: string | null = null;
+    let mode: AccountRuntimeMode = isEnrolled ? "signed_out" : "local_only";
+    let identityError: string | undefined;
+    let realtimeAvailable = prevSnapshot.realtimeAvailable;
+    const sameRestricted = prevSnapshot.mode === "restricted_family" && !changed &&
+      (prevSnapshot.activeAccountBlindId === blind || (!userStatus && storedFp && storedFp === previousFp));
+    if (!userStatus) {
+      if (isEnrolled || storedFp) identityError = "ls_unavailable";
+    } else if (conflict || (isEnrolled && userStatus.signedIn && !storedFp)) {
+      identityError = "identity_mismatch";
+    } else if (userStatus.signedIn && blind) {
+      if (!isEnrolled) {
+        activeAccountBlindId = blind;
+      } else if (!cryptoMat.kBlind || !cryptoMat.syncCtx) {
+        identityError = "binding_key_missing";
+      } else if (userStatus.isPreRegisteredPersonalBypass) {
+        mode = "personal_bypass";
+      } else if ((opts?.identityOnly || opts?.dryRunSync) && !prevSnapshot.pendingSwitch &&
+          prevSnapshot.activeAccountBlindId === blind && !changed && !snapshotSealBroken &&
+          (sameRestricted || (prevSnapshot.mode === "authorized_family" && prevSnapshot.identityGeneration === identityGeneration))) {
+        mode = prevSnapshot.mode;
+        activeAccountBlindId = blind;
+      } else if (opts?.dryRunSync) {
+        identityError = "identity_pending";
+      } else {
+        try {
+          opts?.onIdentityProbe?.();
+          const probe = await sendAgentIdentityProbe({ctx:{...cryptoMat.syncCtx, isCurrent:current}, accountBlindId:blind, nowMs});
+          if (!current()) return this.getSnapshot();
+          const reply = probe.response;
+          if (!reply?.ok || (reply.accountMatched && !reply.accessPolicy)) {
+            identityError = probe.notSupported404 ? "probe_unsupported" : "invalid_probe";
           } else {
-            // Unconfirmed account: pessimistically isolate timeline first so ZERO non-family tokens spill!
-            if (switchedFromPriorFamily) {
-              this.clearChatCryptoCache();
-              this.stopRealtimeWs();
-              stateDb.recordAccountTimelineTransition(
-                PERSONAL_BYPASS_ACCOUNT,
-                boundaryMs,
-              );
+            config = this.loadOrCreateConfig();
+            const known = config.knownFamilyAccountBlindIds.filter(id => id.toLowerCase() !== blind);
+            const personal = config.personalAccountBlindIds.filter(id => id.toLowerCase() !== blind);
+            realtimeAvailable = reply.realtimeAvailable ?? true;
+            if (reply.accountMatched) {
+              mode = reply.accessPolicy === "restricted" ? "restricted_family" : "authorized_family";
+              activeAccountBlindId = blind;
+              known.unshift(blind);
+            } else {
+              mode = "personal_bypass";
+              personal.unshift(blind);
+              stateDb.purgeAccountOutboundQueue(blind);
             }
-
-            // `B-08` & `B-18`: Recover from `personal_bypass` OR probe unknown accounts with ZERO telemetry first!
-            if (cryptoMat.syncCtx && !opts?.dryRunSync) {
-              try {
-                const probeRes = await sendAgentIdentityProbe({
-                  ctx: cryptoMat.syncCtx,
-                  accountBlindId: normalizedBlind,
-                  nowMs,
-                });
-                if (probeRes.response) {
-                  if (!probeRes.response.accountMatched) {
-                    // Confirmed non-family personal account with 0 quota/events sent (`B-18`)!
-                    mode = "personal_bypass";
-                    this.clearChatCryptoCache();
-                    this.stopRealtimeWs();
-                    stateDb.purgeAccountOutboundQueue(normalizedBlind);
-                    stateDb.recordAccountTimelineTransition(
-                      PERSONAL_BYPASS_ACCOUNT,
-                      boundaryMs,
-                    );
-                    const nextPersonal = Array.from(
-                      new Set([...config.personalAccountBlindIds, normalizedBlind]),
-                    ).slice(0, 32);
-                    config = { ...config, personalAccountBlindIds: nextPersonal };
-                    this.saveConfig(config);
-                  } else {
-                    // Confirmed family account -> recover immediately from personal_bypass / local_only / signed_out (`B-08`)!
-                    mode =
-                      probeRes.response.accessPolicy === "restricted"
-                        ? "restricted_family"
-                        : "authorized_family";
-                    const nextKnown = Array.from(
-                      new Set([...config.knownFamilyAccountBlindIds, normalizedBlind]),
-                    ).slice(0, 16);
-                    config = { ...config, knownFamilyAccountBlindIds: nextKnown };
-                    this.saveConfig(config);
-                  }
-                } else if (probeRes.notSupported404) {
-                  // Legacy v0.3 hub without identity-probe: allow recovery to authorized_family and let pulse classify
-                  if (
-                    mode === "local_only" ||
-                    mode === "signed_out" ||
-                    mode === "personal_bypass"
-                  ) {
-                    mode = "authorized_family";
-                  }
-                }
-              } catch {
-                // Offline/transient probe failure: stay pessimistic on switch to prevent cross-account attribution
-                if (switchedFromPriorFamily) {
-                  mode = "personal_bypass";
-                } else if (
-                  mode === "local_only" ||
-                  mode === "signed_out" ||
-                  mode === "personal_bypass"
-                ) {
-                  mode = "authorized_family";
-                }
-              }
-            } else if (
-              mode === "local_only" ||
-              mode === "signed_out" ||
-              mode === "personal_bypass"
-            ) {
-              mode = "authorized_family";
-            }
-
-            if (
-              (mode === "authorized_family" || mode === "restricted_family") &&
-              !pendingSwitch
-            ) {
-              stateDb.recordAccountTimelineTransition(
-                activeAccountBlindId,
-                opts?.enrollmentAtMs ?? nowMs,
-              );
-            }
+            const updated = {...config, personalAccountBlindIds: personal.slice(0,32), knownFamilyAccountBlindIds:known.slice(0,16)};
+            if (JSON.stringify(updated) !== JSON.stringify(config)) this.saveConfig(updated);
+            config = updated;
           }
+        } catch (err) {
+          identityError = err instanceof SyncHttpError ? `probe_${err.statusCode}` : "probe_unavailable";
         }
-
-        if (!pendingSwitch) {
-          buckets = await retrieveUserQuotaSummary(conn, {
-            ...lsOpts,
-            nowMs,
-          });
-        }
-      } catch {
-        // Keep last valid snapshot on transient local RPC hiccup
-      }
-    } else {
-      // Secondary offline CLI fallback (`agy.exe usage --json`)
-      const cliBuckets = await probeQuotaViaAgyCli(lsOpts);
-      if (cliBuckets && cliBuckets.length > 0) {
-        buckets = cliBuckets;
       }
     }
+    if (!current()) return this.getSnapshot();
+    let pendingSwitch = Boolean(identityError);
+    if (pendingSwitch && sameRestricted) {
+      mode = "restricted_family";
+      activeAccountBlindId = prevSnapshot.activeAccountBlindId;
+    }
+    const familyConfirmed = !pendingSwitch && (mode === "authorized_family" || mode === "restricted_family");
+    if (!familyConfirmed || mode !== prevSnapshot.mode) {
+      this.stopRealtimeWs();
+      this.clearChatCryptoCache();
+    }
+    const wasFamily = prevSnapshot.mode === "authorized_family" || prevSnapshot.mode === "restricted_family";
+    if (!changed && wasFamily && (pendingSwitch || mode !== prevSnapshot.mode)) {
+      identityGeneration = stateDb.invalidateIdentity(identityGeneration);
+      if (!current()) return this.getSnapshot();
+      const prior = prevSnapshot;
+      prevSnapshot = {
+        ...createInitialQuotaSnapshot(config), buckets: prior.buckets,
+        quotaUpdatedAtMs: prior.quotaUpdatedAtMs, quotaSource: prior.quotaSource,
+      };
+    }
+    const identityState = {
+      identityGeneration, identityError, realtimeAvailable, mode, activeAccountBlindId,
+      confirmedAccountFingerprint: confirmedFingerprint, pendingSwitch, storageUnverified,
+    };
+    const staged = stateDb.withCurrentIdentity(identityGeneration, () => {
+      stateDb.recordAccountTimelineTransition(
+        familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
+          isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
+        familyConfirmed ? opts?.enrollmentAtMs ?? nowMs : changed ? boundaryMs : nowMs,
+      );
+      this.writeActiveIdentityAtomic({
+        localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
+        mode, detectedAtMs: nowMs, appStorageMtimeMs: appStorageInfo.mtimeMs,
+      });
+      if (opts?.identityOnly || mode !== prevSnapshot.mode || pendingSwitch || changed ||
+          prevSnapshot.pendingSwitch || !prevSnapshot.identityGeneration) {
+        return this.saveSnapshot({ ...prevSnapshot, ...identityState, updatedAtMs: nowMs });
+      }
+      return prevSnapshot;
+    });
+    if (!staged) return this.getSnapshot();
+    if (opts?.identityOnly) return staged;
+    let buckets = prevSnapshot.buckets.map(b=>({...b, likelyReset:b.resetAtMs !== null && b.resetAtMs <= nowMs}));
+    const credits = userStatus?.credits ?? null;
+    let sampled = false;
+    let quotaSource = prevSnapshot.quotaSource;
+    let quotaError: QuotaStateSnapshot["quotaError"] = !userStatus ? "ls_unavailable" :
+      !userStatus.signedIn ? "signed_out" : conflict ? "identity_pending" : "quota_unavailable";
+    if (conn && userStatus?.signedIn && !conflict) {
+      const fresh = await retrieveUserQuotaSummary(conn, {...lsOpts,nowMs}).catch(()=>null);
+      if (fresh?.length) {
+        buckets = fresh;
+        sampled = true;
+        quotaSource = "desktop";
+        quotaError = undefined;
+      }
+    } else if (!conn && !isEnrolled && !storedFp) {
+      // CLI and desktop can have different logins. Never mix them or upload CLI results.
+      const cli = await probeQuotaViaAgyCli(lsOpts);
+      if (cli?.length) {
+        buckets = cli;
+        sampled = true;
+        quotaSource = "cli";
+        quotaError = undefined;
+      }
+    }
+    if (!current()) return this.getSnapshot();
 
     // Track unexpected drop in Paid Prompt Credits (`B-22`) — Flow Credits remain strictly excluded/null
     const prevCreditsAvailable =
@@ -2013,18 +1702,21 @@ export class FamilyControlRuntime {
     let spikeAlert: SpikeAlertState | null = null;
     const sampledAtMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
 
-    if (!pendingSwitch && buckets.length > 0) {
+    if (sampled && quotaSource === "desktop" && !pendingSwitch && localIdentityFp && buckets.length > 0) {
       for (const b of buckets) {
         if (isFlowBucket(b.bucketId)) continue;
+        // Versioned composite keys leave legacy, unscoped rows unattributed.
+        const sampleKey = JSON.stringify([2, config.hubApiBaseUrl, config.familyId, config.deviceId,
+          localIdentityFp, b.bucketId, b.window, b.resetAtMs]);
         stateDb.recordQuotaSamplePoint({
-          bucketId: b.bucketId,
+          bucketId: sampleKey,
           sampledAtMs: nowMs,
           remainingPpm: b.remainingPpm,
           resetAtMs: b.resetAtMs,
         });
 
         const recentSamples = stateDb.queryRecentQuotaSamples(
-          b.bucketId,
+          sampleKey,
           nowMs - 60 * 60_000,
           120,
         );
@@ -2049,7 +1741,7 @@ export class FamilyControlRuntime {
         }
 
         // Compare against previous checkpoint via `analyzeQuotaCheckpointSegment` (`B-12`)
-        const prevCp = stateDb.getQuotaCheckpoint(b.bucketId);
+        const prevCp = stateDb.getQuotaCheckpoint(sampleKey);
         const cumTotals = stateDb.queryBucketLocalCumulativeTotals(
           b.bucketId,
           activeAccountBlindId ?? undefined,
@@ -2079,7 +1771,7 @@ export class FamilyControlRuntime {
           }
         }
         stateDb.upsertQuotaCheckpoint({
-          bucketId: b.bucketId,
+          bucketId: sampleKey,
           remainingPpm: b.remainingPpm,
           resetAtMs: b.resetAtMs,
           sampledAtMs: nowMs,
@@ -2270,12 +1962,13 @@ export class FamilyControlRuntime {
           }
         }
 
+        if (!current()) return this.getSnapshot();
         const pulseOut = await sendStatelessSyncPulse({
-          ctx: cryptoMat.syncCtx,
+          ctx: {...cryptoMat.syncCtx, isCurrent:current},
           mode,
           activeAccountBlindId,
           knownPolicyRevision: this.knownPolicyRevision,
-          buckets,
+          buckets: sampled ? buckets : [],
           leaseAction: wireLeaseAction,
           ownerSealedModelBlobs,
           promptCredits: promptCreditsPayload,
@@ -2295,6 +1988,7 @@ export class FamilyControlRuntime {
           nowMs,
         });
 
+        if (!current()) return this.getSnapshot();
         // Re-read config in case `onClockOffsetUpdated` updated clockOffsetMs
         config = this.loadOrCreateConfig();
 
@@ -2467,8 +2161,14 @@ export class FamilyControlRuntime {
           err instanceof SyncHttpError && err.statusCode === 426;
         const isAuthRevoked =
           err instanceof SyncHttpError && err.permanentAuthRevoked;
-        if (isAuthRevoked) {
+        if (isAuthRevoked && current()) {
+          pendingSwitch = true;
+          identityError = "auth_revoked";
+          identityGeneration = stateDb.invalidateIdentity(identityGeneration);
+          if (mode !== "restricted_family") mode = "signed_out";
+          this.clearChatCryptoCache();
           this.stopRealtimeWs();
+          stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, Date.now());
         }
         syncHealth = {
           lastSuccessAtMs: syncHealth.lastSuccessAtMs,
@@ -2494,7 +2194,11 @@ export class FamilyControlRuntime {
             : (syncHealth.authRevoked ?? false),
         };
       }
-    } else if (mode === "personal_bypass" || mode === "local_only") {
+    }
+    if (pendingSwitch || mode === "personal_bypass" || mode === "local_only" || mode === "signed_out") {
+      if (mode === "personal_bypass" || mode === "signed_out") activeAccountBlindId = null;
+      nextAttestNonce = null;
+      rosterRevision = undefined;
       myBucketBudgets = [];
       lockedBuckets = [];
       peerActiveLeases = [];
@@ -2508,12 +2212,14 @@ export class FamilyControlRuntime {
     }
 
     // Strictly LOCAL-ONLY multi-account profile cache (NEVER uploaded, zero OAuth tokens/secrets!)
-    if (localProfileEmail && !pendingSwitch) {
+    if (!current()) return this.getSnapshot();
+    if (localProfileEmail && !conflict && userStatus?.signedIn) {
       try {
         upsertLocalAccountProfile(
           this.accountProfilesPath,
           {
             email: localProfileEmail,
+            preserveQuota: !sampled,
             displayName: localProfileDisplayName,
             planTier: credits?.userTierName ?? credits?.userTierId ?? "",
             isFamilyAccount:
@@ -2545,7 +2251,8 @@ export class FamilyControlRuntime {
       schemaVersion: 2,
       locale: config.locale,
       updatedAtMs: nowMs,
-      quotaUpdatedAtMs: nowMs,
+      quotaUpdatedAtMs: sampled ? nowMs : prevSnapshot.quotaUpdatedAtMs ?? 0,
+      quotaSource, quotaError, identityGeneration, identityError, realtimeAvailable,
       grantsUpdatedAtMs: prevSnapshot.grantsUpdatedAtMs ?? null,
       lsVersion,
       mode,
@@ -2607,16 +2314,19 @@ export class FamilyControlRuntime {
       stateTamperDetected,
     };
 
-    const saved = this.saveSnapshot(updatedSnapshot);
-
-    // Keep fast active-identity.json in sync with every refresh
-    this.writeActiveIdentityAtomic({
-      localFingerprint: localIdentityFp,
-      accountBlindId: saved.activeAccountBlindId,
-      mode: saved.mode,
-      detectedAtMs: nowMs,
-      appStorageMtimeMs: appStorageInfo.mtimeMs,
+    if (!current()) return this.getSnapshot();
+    const saved = stateDb.withCurrentIdentity(identityGeneration, () => {
+      const result = this.saveSnapshot(updatedSnapshot);
+      this.writeActiveIdentityAtomic({
+        localFingerprint: localIdentityFp,
+        accountBlindId: result.activeAccountBlindId,
+        mode: result.mode,
+        detectedAtMs: nowMs,
+        appStorageMtimeMs: appStorageInfo.mtimeMs,
+      });
+      return result;
     });
+    if (!saved) return this.getSnapshot();
 
     if (shouldRefreshRosterAfterSave && !opts?.dryRunSync) {
       void this.getFamilyRoster().catch(() => {});
@@ -2765,6 +2475,15 @@ export class FamilyControlRuntime {
     const config = this.loadOrCreateConfig();
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
+    if (!input.dryRun && config.familyId && config.hubApiBaseUrl &&
+        (config.familyId !== familyId || new URL(config.hubApiBaseUrl).origin !== new URL(endpointUrl).origin)) {
+      const existing = this.vault.loadFamilyVault(config.familyId);
+      if (existing) {
+        existing.kMasterRaw.fill(0);
+        existing.ed25519PrivateKeyPkcs8.fill(0);
+        throw new Error("An active reporting binding already exists. Use a read-only view for another family.");
+      }
+    }
 
     let derived = await deriveFamilyKeys(input.familyPasskey, familyId);
     const kp = await generateDeviceEd25519KeyPair();
@@ -2870,7 +2589,7 @@ export class FamilyControlRuntime {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const isEn = (input.locale ?? snap.locale ?? config.locale ?? "zh-CN") === "en";
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
 
     if (
       !cryptoMat.syncCtx ||
@@ -2953,12 +2672,15 @@ export class FamilyControlRuntime {
   public async getFamilyRoster(): Promise<DecryptedFamilyRoster | null> {
     let config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
-    if (!cryptoMat.syncCtx || !config.familyId) {
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
+    if (!cryptoMat.syncCtx || !config.familyId || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
       return null;
     }
 
-    const roster = await fetchAgentRoster({ ctx: cryptoMat.syncCtx });
+    const roster = await fetchAgentRoster({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId,
+    });
     const members: DecryptedRosterMember[] = [];
     const rosterBlindIds: string[] = [];
 
@@ -2997,11 +2719,13 @@ export class FamilyControlRuntime {
       });
     }
 
-    // L3 anti-bypass: sync full family seat list into `knownFamilyAccountBlindIds`
-    // and strip any family blind ID from `personalAccountBlindIds`!
-    const nextKnown = Array.from(
-      new Set([...config.knownFamilyAccountBlindIds.map((x) => x.toLowerCase()), ...rosterBlindIds]),
-    ).slice(0, 16);
+    const latest = await this.getSnapshot();
+    if (!cryptoMat.syncCtx.isCurrent?.() || roster.familyId !== config.familyId ||
+        latest.identityGeneration !== snap.identityGeneration) return null;
+    config = this.loadOrCreateConfig();
+    // The roster endpoint returns the complete set, including restricted seats.
+    // Replace historical entries so departed seats cannot crowd out current ones.
+    const nextKnown = Array.from(new Set(rosterBlindIds)).slice(0, 16);
     const knownSet = new Set(nextKnown);
     const nextPersonal = config.personalAccountBlindIds.filter(
       (id) => !knownSet.has(id.toLowerCase()),
@@ -3014,7 +2738,7 @@ export class FamilyControlRuntime {
     this.saveConfig(config);
 
     this.saveSnapshot({
-      ...snap,
+      ...latest,
       reconciliation: roster.reconciliation,
       unmonitoredAnalysis: roster.unmonitoredAnalysis,
       recentViolations: roster.recentViolations,
@@ -3044,7 +2768,7 @@ export class FamilyControlRuntime {
   }): Promise<AgentViolationReportResponse | null> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (!cryptoMat.syncCtx || !config.familyId) {
       return null;
     }
@@ -3094,7 +2818,7 @@ export class FamilyControlRuntime {
   }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     const rootDir = this.resolvePluginRootDir();
     const buildCheck = rootDir
       ? await verifyPluginIntegrity(rootDir).catch(() => null)
@@ -3151,7 +2875,7 @@ export class FamilyControlRuntime {
   > {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (
       !cryptoMat.syncCtx ||
       !snap.activeAccountBlindId ||
@@ -3193,8 +2917,10 @@ export class FamilyControlRuntime {
       out.push({ ...g, reasonText, decryptedReason: reasonText });
     }
     // `B-29`: Separate `grantsUpdatedAtMs` from `quotaUpdatedAtMs` — NEVER fake fresh quota timestamps!
+    const latest = await this.getSnapshot();
+    if (!cryptoMat.syncCtx.isCurrent?.()) return [];
     this.saveSnapshot({
-      ...snap,
+      ...latest,
       pendingGrants: grants,
       grantsUpdatedAtMs: Date.now(),
     });
@@ -3221,7 +2947,7 @@ export class FamilyControlRuntime {
         : inputOrGrantId;
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || snap.mode !== "authorized_family") {
       throw new Error("Only enrolled authorized family members can vote on quota overrides");
     }
@@ -3240,7 +2966,7 @@ export class FamilyControlRuntime {
   ): Promise<{ ok: boolean; grantId: string; status: string }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (
       !cryptoMat.syncCtx ||
       !snap.activeAccountBlindId ||
@@ -3262,12 +2988,17 @@ export class FamilyControlRuntime {
   }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
       return { slotQueue: [], serverTimeMs: Date.now() };
     }
-    const res = await fetchAgentSlotQueue({ ctx: cryptoMat.syncCtx });
-    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
+    const res = await fetchAgentSlotQueue({
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId!,
+    });
+    const latest = await this.getSnapshot();
+    if (!cryptoMat.syncCtx.isCurrent?.()) throw new Error("identity_changed");
+    this.saveSnapshot({ ...latest, slotQueue: res.slotQueue });
     return res;
   }
 
@@ -3286,15 +3017,18 @@ export class FamilyControlRuntime {
   }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (!cryptoMat.syncCtx || snap.mode !== "authorized_family") {
       throw new Error("Only enrolled authorized family members can use the slot queue");
     }
     const res = await sendAgentSlotQueueAction({
-      ctx: cryptoMat.syncCtx,
       ...input,
+      ctx: cryptoMat.syncCtx,
+      accountBlindId: snap.activeAccountBlindId!,
     });
-    this.saveSnapshot({ ...snap, slotQueue: res.slotQueue });
+    const latest = await this.getSnapshot();
+    if (!cryptoMat.syncCtx.isCurrent?.()) throw new Error("identity_changed");
+    this.saveSnapshot({ ...latest, slotQueue: res.slotQueue });
     return res;
   }
 
@@ -3401,8 +3135,8 @@ export class FamilyControlRuntime {
   }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
-    if (!cryptoMat.syncCtx || !snap.activeAccountBlindId || !config.familyId) {
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
+    if (snap.mode !== "authorized_family" || !cryptoMat.syncCtx || !snap.activeAccountBlindId || !config.familyId) {
       return { rooms: [], familyMembers: [] };
     }
     const raw = await this.chatDirectory(cryptoMat.syncCtx, snap.activeAccountBlindId);
@@ -3460,7 +3194,7 @@ export class FamilyControlRuntime {
       });
     }
 
-    return { rooms, familyMembers };
+    return cryptoMat.syncCtx.isCurrent?.() ? { rooms, familyMembers } : {rooms:[],familyMembers:[]};
   }
 
   public async createChatRoomEncrypted(input: {
@@ -3469,8 +3203,8 @@ export class FamilyControlRuntime {
   }): Promise<{ ok: boolean; roomId: string }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
-    if (!cryptoMat.syncCtx || !cryptoMat.kE2ee || !snap.activeAccountBlindId || !config.familyId) {
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
+    if (snap.mode !== "authorized_family" || !cryptoMat.syncCtx || !cryptoMat.kE2ee || !snap.activeAccountBlindId || !config.familyId) {
       throw new Error("Family hub enrollment required to create group chat");
     }
     const members = Array.from(
@@ -3515,8 +3249,8 @@ export class FamilyControlRuntime {
   ): Promise<Array<RemoteChatMessageRecord & { text: string }>> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
-    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
+    if (snap.mode !== "authorized_family" || !cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
       return [];
     }
     const raw = await fetchAgentChatMessages({
@@ -3547,7 +3281,7 @@ export class FamilyControlRuntime {
       }
       out.push({ ...m, text });
     }
-    return out;
+    return cryptoMat.syncCtx.isCurrent?.() ? out : [];
   }
 
   public async sendChatMessageEncrypted(input: {
@@ -3559,8 +3293,8 @@ export class FamilyControlRuntime {
   }): Promise<{ ok: boolean; msgId: string }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
-    if (!cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
+    if (snap.mode !== "authorized_family" || !cryptoMat.syncCtx || !cryptoMat.kChatBase || !snap.activeAccountBlindId || !config.familyId) {
       throw new Error("Family hub enrollment required to send chat message");
     }
     // Unified 1,000-character plaintext cap across all surfaces (removed silent `.slice(0, 500)` truncation!)
@@ -3610,7 +3344,7 @@ export class FamilyControlRuntime {
   }> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config);
+    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (!cryptoMat.syncCtx || !snap.activeAccountBlindId) {
       throw new Error("Family hub enrollment required");
     }
@@ -3725,6 +3459,8 @@ export class FamilyControlRuntime {
     this.saveConfig(freshConfig);
 
     const stateDb = this.getStateDb();
+    stateDb.claimIdentity(JSON.stringify([null,null,freshConfig.deviceId,null]));
+    stateDb.recordAccountTimelineTransition(LOCAL_ONLY_ACCOUNT, Date.now());
     stateDb.db.exec("DELETE FROM outbound_events_queue;");
 
     this.saveSnapshot(createInitialQuotaSnapshot(freshConfig));

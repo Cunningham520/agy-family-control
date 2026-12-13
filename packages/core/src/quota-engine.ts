@@ -230,6 +230,8 @@ export interface RawLsQuotaSummaryLike {
         group_name?: string;
         groupName?: string;
         buckets?: Array<{
+          id?: string;
+          name?: string;
           bucket_id?: string;
           bucketId?: string;
           display_name?: string;
@@ -277,7 +279,9 @@ export function normalizeOfficialQuotaBuckets(
       const rawId =
         (b as { bucketId?: string; bucket_id?: string }).bucketId ??
         (b as { bucket_id?: string }).bucket_id ??
+        (b as { id?: string }).id ??
         "";
+      if (typeof rawId !== "string") continue;
       const bucketId = sanitizeBucketId(rawId);
       // Strictly tracks Antigravity model quota pools only — ignore any Flow credit buckets
       if (bucketId.length < 2 || seenIds.has(bucketId) || isFlowBucket(bucketId)) {
@@ -287,12 +291,9 @@ export function normalizeOfficialQuotaBuckets(
       const rawFrac =
         (b as { remainingFraction?: number; remaining_fraction?: number })
           .remainingFraction ??
-        (b as { remaining_fraction?: number }).remaining_fraction ??
-        1;
-      const remainingFraction = Math.min(
-        1,
-        Math.max(0, Number.isFinite(rawFrac) ? rawFrac : 1),
-      );
+        (b as { remaining_fraction?: number }).remaining_fraction;
+      if (typeof rawFrac !== "number" || !Number.isFinite(rawFrac)) continue;
+      const remainingFraction = Math.min(1, Math.max(0, rawFrac));
       const remainingPpm = Math.round(remainingFraction * PPM_SCALE);
 
       const rawReset =
@@ -313,6 +314,7 @@ export function normalizeOfficialQuotaBuckets(
       const displayName =
         (b as { displayName?: string; display_name?: string }).displayName ??
         (b as { display_name?: string }).display_name ??
+        (b as { name?: string }).name ??
         bucketId;
       const windowStr =
         b.window ?? (bucketId.includes("weekly") ? "7d" : "5h");

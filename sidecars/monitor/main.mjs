@@ -523,18 +523,21 @@ function computeBindingBucketId(parsed, buckets) {
   return sorted[0]?.bucketId ?? null;
 }
 
-function readActiveAccountBadge(pluginDataDir, mode, personalBypass) {
+function readActiveAccountBadge(pluginDataDir, mode, personalBypass, pending = false) {
   const profilesStore = readLocalJsonSafe(join(pluginDataDir, 'account-profiles.json'));
   const profiles = Array.isArray(profilesStore?.profiles) ? profilesStore.profiles : [];
   const activeKey = typeof profilesStore?.activeProfileKey === 'string' ? profilesStore.activeProfileKey.toLowerCase() : '';
-  const active = profiles.find((p) => p && String(p.profileKey || '').toLowerCase() === activeKey) || profiles[0] || null;
+  const active = pending || mode === 'signed_out' || mode === 'local_standby' ? null :
+    profiles.find((p) => p && String(p.profileKey || '').toLowerCase() === activeKey) || null;
   const isFamily =
     !personalBypass &&
     (mode === 'authorized_family' || mode === 'family_synced' || mode === 'restricted_family');
   return {
     isFamily,
-    labelZh: personalBypass ? '个人独享' : isFamily ? '家庭共享池' : '本地离线',
-    labelEn: personalBypass ? 'Personal Only' : isFamily ? 'Family Shared' : 'Local Only',
+    labelZh: pending ? '身份待确认' : personalBypass ? '个人独享' : mode === 'restricted_family' ? '家庭受限' :
+      isFamily ? '家庭共享池' : mode === 'signed_out' ? '已退出' : '仅本机',
+    labelEn: pending ? 'Verifying' : personalBypass ? 'Personal Only' : mode === 'restricted_family' ? 'Restricted' :
+      isFamily ? 'Family Shared' : mode === 'signed_out' ? 'Signed out' : 'Local Only',
     displayName: typeof active?.displayName === 'string' ? active.displayName : '',
     alias: typeof active?.alias === 'string' ? active.alias : '',
   };
@@ -755,7 +758,7 @@ export function readQuotaStateSummary({
       : Array.isArray(parsed?.pendingGrants)
         ? parsed.pendingGrants
         : [];
-    const pendingGrantCount = allGrants.filter((g) => {
+    const pendingGrantCount = parsed.pendingSwitch || mode !== 'authorized_family' ? 0 : allGrants.filter((g) => {
       if (!g || g.status !== 'pending' || g.myVote) return false;
       const reqId = String(g.requesterAccountBlindId || g.accountBlindId || '').toLowerCase();
       if (activeAccountBlindId && reqId && reqId === activeAccountBlindId.toLowerCase()) return false;
@@ -785,7 +788,7 @@ export function readQuotaStateSummary({
       pendingGrantCount,
       reconciliationAlert,
       activeAccountBlindId,
-      accountBadge: readActiveAccountBadge(pluginDataDir, mode, false),
+      accountBadge: readActiveAccountBadge(pluginDataDir, mode, false, parsed.pendingSwitch),
       settings,
       updatedAtMs,
       quotaUpdatedAtMs,
@@ -1394,6 +1397,18 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
       flex-shrink: 0;
     }
     .flag-item.alert .flag-dot { background: #EF4444; }
+    /* Small companion panel. Leave the original tier and alert colors intact. */
+    :root { --si-ground:#0c1d28; --si-surface:#112733; --si-well:#10222e; --si-elevated:#1d3542; --si-accent:#8bcfc9; }
+    @media (prefers-color-scheme:light) {
+      :root:not([data-theme="dark"]) { --si-ground:#f4eedf; --si-surface:#fff9eb; --si-well:#f8f0df; --si-elevated:#eee5d3; --si-accent:#1e5363; }
+    }
+    :root[data-theme="light"] { --si-ground:#f4eedf; --si-surface:#fff9eb; --si-well:#f8f0df; --si-elevated:#eee5d3; --si-accent:#1e5363; }
+    .panel { background-image:repeating-radial-gradient(circle at 92% 0%,transparent 0 9px,#b98e5810 9.5px 10px); }
+    .header { margin:-12px -12px 0; padding:14px 12px; border-radius:9px 9px 0 0; flex-wrap:wrap; background:linear-gradient(95deg,#0a2436ee,#112d4188),repeating-radial-gradient(ellipse at 78% 140%,#d8b573 0 1px,transparent 1px 7px),linear-gradient(100deg,#132a38,#197b76),#102738; border-bottom:1px solid #b99865; --si-ink:#ffe4b8; --si-ink-2:#dae7e6; --si-ink-meta:#c8dce0; --si-well:#122839; --si-elevated:#1d3b4a; --si-accent:#9cded5; }
+    .header h1 { font-family:Georgia,"Songti SC",serif; color:#ffebc6; letter-spacing:.04em; }
+    .header-actions { flex-wrap:wrap; }
+    @media(prefers-reduced-motion:no-preference) { .panel button { transition:background-color .2s, color .2s; } }
+
   </style>
 </head>
 <body>
@@ -2009,7 +2024,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
         if (!data) return;
 
-        renderUpdatedAge(data.quotaUpdatedAtMs || data.updatedAtMs, t);
+        renderUpdatedAge(data.quotaUpdatedAtMs ?? data.updatedAtMs, t);
 
         if (data.settings) {
           chkHudEl.checked = data.settings.composerHudEnabled !== false;
@@ -2319,8 +2334,8 @@ export function verifyLoopbackPostOrigin(req) {
 
 function hashIdentityLocal(rawEmail) {
   const norm = String(rawEmail || '').trim().toLowerCase();
-  if (!norm) return '';
-  return createHash('sha256').update(norm, 'utf8').digest('hex');
+  if (!norm.includes('@')) return null;
+  return createHash('sha256').update(`agy-fc-local-fp-v1:${norm}`, 'utf8').digest('hex');
 }
 
 function readAppStorageIdentityFingerprint(appStoragePath) {
@@ -2328,12 +2343,9 @@ function readAppStorageIdentityFingerprint(appStoragePath) {
   try {
     const raw = JSON.parse(readFileSync(appStoragePath, 'utf8'));
     if (!raw || typeof raw !== 'object') return null;
-    const candidate =
-      (typeof raw['agy.onboarding.lastLoginUsername'] === 'string' && raw['agy.onboarding.lastLoginUsername']) ||
-      (typeof raw['jetski.onboarding.lastLoginUsername'] === 'string' && raw['jetski.onboarding.lastLoginUsername']) ||
-      '';
-    const fp = hashIdentityLocal(candidate);
-    return fp || 'signed_out';
+    const current = raw['agy.onboarding.lastLoginUsername'];
+    const legacy = raw['jetski.onboarding.lastLoginUsername'];
+    return hashIdentityLocal(typeof current === 'string' ? current : legacy);
   } catch {
     return null;
   }
@@ -2434,65 +2446,62 @@ export function startLightweightIdentityWatcher({
   let debounceTimer = null;
   let pollTimer = null;
   let probeInFlight = false;
+  let probeQueued = false;
+  let retryIndex = 0;
+  const delays = [250, 1000, 2000, 5000];
   let lastObservedFingerprint = null;
 
   // Establish initial baseline from `active-identity.json` or `app_storage.json` without firing false probes
   const existingActive = readLocalJsonSafe(join(pluginDataDir, 'active-identity.json'));
-  if (typeof existingActive?.localFingerprint === 'string' && existingActive.localFingerprint.trim()) {
-    lastObservedFingerprint = existingActive.localFingerprint.trim();
+  if (existingActive && 'localFingerprint' in existingActive) {
+    lastObservedFingerprint = existingActive.localFingerprint || null;
   } else {
     lastObservedFingerprint = readAppStorageIdentityFingerprint(appStoragePath);
   }
 
   function triggerIdentityProbe() {
-    if (stopped || probeInFlight || !existsSync(syncDetachedPath)) return;
+    if (stopped || !existsSync(syncDetachedPath)) return;
+    if (probeInFlight) { probeQueued = true; return; }
     probeInFlight = true;
-    try {
-      const safeNodeExe = resolveSafeNodeExecutable({ envOverride: env });
-      const child = spawn(safeNodeExe, [syncDetachedPath, '--mode', 'identity-probe'], {
-        shell: false,
-        windowsHide: true,
-        stdio: 'ignore',
-        env: {
-          ...env,
-          PLUGIN_DATA: pluginDataDir,
-          AGY_FC_PLUGIN_DATA: pluginDataDir,
-        },
-      });
-      const resetGuard = () => {
-        probeInFlight = false;
-        if (!stopped && typeof onIdentityChanged === 'function') {
-          try {
-            onIdentityChanged();
-          } catch {}
-        }
-      };
-      child.once('exit', resetGuard);
-      child.once('error', resetGuard);
-      child.unref?.();
-    } catch {
+    let finished = false;
+    const finish = (code) => {
+      if (finished || stopped) return;
+      finished = true;
       probeInFlight = false;
-    }
-  }
-
-  function observeFingerprint(nextFp) {
-    if (!nextFp || stopped) return false;
-    if (lastObservedFingerprint === null) {
-      lastObservedFingerprint = nextFp;
-      return false;
-    }
-    if (nextFp !== lastObservedFingerprint) {
-      lastObservedFingerprint = nextFp;
-      triggerIdentityProbe();
-      return true;
-    }
-    return false;
+      if (probeQueued) {
+        probeQueued = false;
+        triggerIdentityProbe();
+        return;
+      }
+      const snapshot = readLocalJsonSafe(join(pluginDataDir, 'quota-state.json'));
+      const active = readLocalJsonSafe(join(pluginDataDir, 'active-identity.json'));
+      const waiting = code !== 0 || !snapshot || snapshot.pendingSwitch ||
+        active?.localFingerprint !== lastObservedFingerprint;
+      if (waiting && retryIndex < delays.length) {
+        pollTimer = setTimeout(triggerIdentityProbe, delays[retryIndex++]);
+        pollTimer.unref?.();
+      }
+      try { onIdentityChanged?.(); } catch {}
+    };
+    try {
+      const child = spawn(resolveSafeNodeExecutable({envOverride:env}), [syncDetachedPath, '--mode', 'identity-probe'], {
+        shell:false, windowsHide:true, stdio:'ignore',
+        env:{...env,PLUGIN_DATA:pluginDataDir,AGY_FC_PLUGIN_DATA:pluginDataDir},
+      });
+      child.once('exit', finish);
+      child.once('error', () => finish(-1));
+      child.unref?.();
+    } catch { finish(-1); }
   }
 
   function checkStorageNow() {
     if (stopped) return;
-    const fp = readAppStorageIdentityFingerprint(appStoragePath);
-    if (fp) observeFingerprint(fp);
+    const next = readAppStorageIdentityFingerprint(appStoragePath);
+    if (next === lastObservedFingerprint) return;
+    lastObservedFingerprint = next;
+    if (pollTimer) clearTimeout(pollTimer);
+    retryIndex = 0;
+    triggerIdentityProbe();
   }
 
   if (existsSync(agyDir)) {
@@ -2508,7 +2517,7 @@ export function startLightweightIdentityWatcher({
         debounceTimer.unref?.();
       });
       watcher.on('error', () => {
-        // Degrade gracefully to 3s LS poll if fs.watch encounters an OS error
+        // The next hook or manual refresh can still resolve the identity.
       });
     } catch {
       watcher = null;
@@ -2517,7 +2526,8 @@ export function startLightweightIdentityWatcher({
 
   // Pure event-driven (`fsWatch` on `app_storage.json` + one initial check):
   // NEVER run continuous background polling loops.
-  checkStorageNow();
+  if (lastObservedFingerprint !== readAppStorageIdentityFingerprint(appStoragePath)) checkStorageNow();
+  else if (readLocalJsonSafe(join(pluginDataDir, 'quota-state.json'))?.pendingSwitch) triggerIdentityProbe();
 
   return {
     stop() {
@@ -2527,7 +2537,7 @@ export function startLightweightIdentityWatcher({
         debounceTimer = null;
       }
       if (pollTimer) {
-        clearInterval(pollTimer);
+        clearTimeout(pollTimer);
         pollTimer = null;
       }
       if (watcher) {
@@ -2589,6 +2599,7 @@ export async function startMonitorSidecar({
       version: SIDECAR_VERSION,
       heartbeatMs: now,
       hudAttached: Boolean(st.hudAttached),
+      hudReason: st.hudReason ?? (st.hudAttached ? 'attached' : 'not_attached'),
       activeTargets: Number(st.activeTargets || 0),
     };
     atomicWriteJsonFile(heartbeatPath, payload);

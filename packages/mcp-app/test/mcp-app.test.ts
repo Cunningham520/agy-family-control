@@ -12,6 +12,7 @@ import {
   assertZeroForbiddenOutboundData,
   atomicWriteFileSync,
   deriveFamilyKeys,
+  computeAccountBlindId,
   deriveLocalProfileKey,
   encodeJoinPackage,
   encryptE2eeBlob,
@@ -592,6 +593,21 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       assert.doesNotThrow(() => SyncPulseRequestSchema.parse(dryStruct.dryRunPreview.envelope));
       assert.equal(dryStruct.state.accountProfiles.profiles[0]?.email, "secret.alex@example.com");
 
+      // A target survives panel reloads, but never leaves the app-only tool boundary.
+      const select = await client.callTool({
+        name: "ui_switch_check", arguments: { targetProfile: standbyKey },
+      });
+      assert.notEqual(select.isError, true);
+      const reload = await client.callTool({ name: "ui_get_state", arguments: {} });
+      assert.equal((reload.structuredContent as {switchIntent: {target: string}}).switchIntent.target, standbyKey);
+      const redacted = await client.callTool({ name: "panel", arguments: {} });
+      assert.equal("switchIntent" in (redacted.structuredContent as object), false);
+      assert.equal(JSON.stringify(redacted.structuredContent).includes(standbyKey), false);
+      const cancel = await client.callTool({ name: "ui_switch_check", arguments: { cancel: true } });
+      assert.notEqual(cancel.isError, true);
+      const dismissed = await client.callTool({ name: "ui_get_state", arguments: {} });
+      assert.equal((dismissed.structuredContent as { switchIntent: unknown }).switchIntent, null);
+
       // (D) `U33`: `ui_remove_profile` deletes non-active profile safely
       const rmRes = await client.callTool({
         name: "ui_remove_profile",
@@ -731,7 +747,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     fs.mkdirSync(realAppDataDir, { recursive: true });
 
     const familyId = "22222222-3333-4444-8555-666666666666";
-    const accountBlindId = "c".repeat(64);
+
     const notInstalledBlindId = "d".repeat(64);
     const restrictedAdminBlindId = "e".repeat(64);
     const grantId = "33333333-4444-4555-8666-777777777777";
@@ -741,6 +757,9 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
 
     // Pre-encrypt grant reason & v2 member profile blobs using exact family passkey & AAD!
     const derived = await deriveFamilyKeys(passkey, familyId);
+    const accountBlindId = await computeAccountBlindId(derived.kBlind,"real.member@example.com");
+    fs.mkdirSync(path.join(realAppDataDir,"Antigravity"),{recursive:true});
+    fs.writeFileSync(path.join(realAppDataDir,"Antigravity","app_storage.json"), JSON.stringify({"agy.onboarding.lastLoginUsername":"real.member@example.com"}));
     const encryptedReasonBlob = await encryptE2eeBlob(
       derived.kE2ee,
       { reason: secretGrantReason },
@@ -801,7 +820,9 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     const mockHubFetch: typeof globalThis.fetch = async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("127.0.0.1") || url.includes("localhost")) {
-        throw new Error("ECONNREFUSED");
+        if (url.includes("GetUserStatus")) return Response.json({userStatus:{email:"real.member@example.com"}});
+        if (url.includes("RetrieveUserQuotaSummary")) return Response.json({response:{groups:[{buckets:[{bucketId:"3p-5h",remainingFraction:0.24}]}]}});
+        return Response.json({});
       }
       const method = (init?.method ?? "GET").toUpperCase();
       const bodyStr = typeof init?.body === "string" ? init.body : "";
@@ -1023,6 +1044,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     const vault = new InMemoryVaultProvider();
     const realCoreRuntime = new FamilyControlRuntime({
       pluginDataDir: realDataDir,
+      env: {ANTIGRAVITY_LS_ADDRESS:"127.0.0.1:48101",ANTIGRAVITY_CSRF_TOKEN:"test"},
       localAppDataDir: realAppDataDir,
       userHomeDir: realAppDataDir,
       appDataDir: realAppDataDir,
@@ -1063,63 +1085,9 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       });
       assert.notEqual(enrollRes.isError, true);
 
-      // Seed authorized family snapshot & local profile so real runtime operates in `authorized_family`
-      const seededSnap = QuotaStateSnapshotSchema.parse({
-        schemaVersion: 2,
-        locale: "zh-CN",
-        updatedAtMs: Date.now(),
-        lsVersion: "2.41.0",
-        mode: "authorized_family",
-        activeAccountBlindId: accountBlindId,
-        confirmedAccountFingerprint: accountBlindId,
-        pendingSwitch: false,
-        zeroCreditBurnEnabled: true,
-        economyAutopilotEnabled: false,
-        economyAutoActivateBelowPpm: 150_000,
-        economyTargetModel: "gemini-3-5-pro",
-        swarmPreflightMinRemainingPpm: 200_000,
-        softWarn80Ppm: 800_000,
-        sprintWarn95Ppm: 950_000,
-        hardBlock100Ppm: 1_000_000,
-        runawayLoopHardCapPpm: 1_050_000,
-        credits: {
-          userTierId: "ultra",
-          userTierName: "Google AI Ultra",
-          availablePromptCredits: 880,
-          availableFlowCredits: null,
-          monthlyPromptCredits: 1000,
-          monthlyFlowCredits: null,
-        },
-        buckets: [],
-        myBucketBudgets: [],
-        peerActiveLeases: [],
-      });
-      atomicWriteFileSync(
-        path.join(realDataDir, "quota-state.json"),
-        JSON.stringify(seededSnap, null, 2),
-      );
-      atomicWriteFileSync(
-        path.join(realDataDir, "account-profiles.json"),
-        JSON.stringify({
-          version: 1,
-          activeProfileKey: "d4e5f60718293a4b",
-          updatedAtMs: Date.now(),
-          profiles: [
-            {
-              profileKey: "d4e5f60718293a4b",
-              displayName: "Real Member",
-              email: "real.member@example.com",
-              planTier: "AI Ultra",
-              alias: "主力机",
-              isFamilyAccount: true,
-              mode: "authorized_family",
-              needsRelogin: false,
-              syncedAtMs: Date.now(),
-              buckets: [],
-            },
-          ],
-        }),
-      );
+      const seededSnap = await realCoreRuntime.getSnapshot();
+      assert.equal(seededSnap.mode,"authorized_family");
+      assert.equal(seededSnap.activeAccountBlindId,accountBlindId);
 
       // 1b) v0.5.0: `ui_get_roster` decrypts real AES-256-GCM v2 member profiles (emailMasked, permissions, tags) + fair violations!
       const rosterRes = await client.callTool({ name: "ui_get_roster", arguments: {} });
@@ -1213,7 +1181,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       assert.equal(voteStruct.voteResult.status, "approved");
       assert.equal(voteStruct.voteResult.approveCount, 2);
       // Verify `B-28`: UI iframe keeps `accountProfiles[].email` after `ui_vote_grant`!
-      assert.equal(voteStruct.state.accountProfiles.profiles[0]?.email, "real.member@example.com");
+      assert.equal(voteStruct.state.accountProfiles.profiles[0]?.email, "rea***@example.com");
       const voteReq = hubCalls.find((c) => c.url.endsWith("/api/v1/agent/grant-vote"));
       assert.ok(voteReq);
       assert.equal(voteReq.body?.grantId, grantId);

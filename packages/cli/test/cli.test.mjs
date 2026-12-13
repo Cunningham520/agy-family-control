@@ -250,3 +250,31 @@ test('resolveStateDir redirects surface-scoped PLUGIN_DATA to canonical dir and 
   assert.equal(resolveStateDir({ env: { ...baseEnv, AGY_FC_STATE_DIR: overrideDir, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(overrideDir));
   assert.equal(resolveStateDir({ env: { ...baseEnv, PLUGIN_DATA: customSandbox }, platform: 'win32' }), resolve(customSandbox));
 });
+
+test('overview isolates authorizations, denied hosts and offline hosts, without leaking credentials', async()=>{
+  const {queryViews}=await import('../src/views.mjs');
+  const hosts=['one','two','three','four'].map((label,i)=>({label,dashboardUrl:`https://${label}.example.test`,familyId:`${i}1111111-2222-4333-8444-555555555555`}));
+  const views=await queryViews(hosts,async (_origin,id)=>'fcv1-'+id,async(url,init)=>{
+    const id=init.headers['X-Agy-View-Family'];
+    const host=hosts.find(h=>h.familyId===id);
+    assert.equal(url,host.dashboardUrl+'/api/v1/dashboard/usage-preview');
+    assert.equal(init.headers['X-Agy-View-Code'],'fcv1-'+id);
+    assert.equal(init.redirect,'error');
+    if(host.label==='three') throw new Error('offline');
+    if(host.label==='four') return Response.json({familyId:hosts[0].familyId,buckets:[]});
+    return Response.json({familyId:id,buckets:[],tokens:host.label==='one'?11:22,private:'forbidden'});
+  });
+  assert.deepEqual(views.map(v=>v.tokens??v.error),[11,22,'unavailable','scope_mismatch']);
+  assert.doesNotMatch(JSON.stringify(views),/fcv1-|forbidden/);
+});
+
+test('doctor distinguishes the hook clock, a live idle sidecar and an unattached HUD',async t=>{
+  const dir=makeTempDir('fc-cli-health-');
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,'hook-heartbeat.json'),JSON.stringify({lastTriggeredAtMs:Date.now()-10000}));
+  writeFileSync(join(dir,'sidecar-heartbeat.json'),JSON.stringify({pid:process.pid,heartbeatMs:Date.now()-3600000,hudAttached:false,hudReason:'no_eligible_workbench'}));
+  const {stdout}=await captureCli(['doctor','--json','--data-dir',dir]);
+  const checks=JSON.parse(stdout).checks;
+  assert.match(checks.find(c => c.id === 'composer_hud').detail, /without an eligible workbench/);
+  assert.deepEqual(['hook_heartbeat','sidecar_liveness','composer_hud'].map(id=>checks.find(c=>c.id===id).status),['ok','ok','warn']);
+});

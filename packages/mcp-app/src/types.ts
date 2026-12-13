@@ -345,6 +345,7 @@ export interface RuntimeAdapter {
     stateTamperDetected: boolean;
   }>;
   startIdentityWatcher?(): void;
+  reconcileRealtime?(): Promise<void>;
   stopIdentityWatcher?(): void;
   isRealtimeWsConnected?(): boolean;
   close?(): void;
@@ -478,6 +479,7 @@ export interface UiAppViewState {
   lifecyclePrefs: LocalLifecycleReminderPrefs;
   localTelemetry: LocalSessionTelemetrySnapshot | null;
   accountProfiles: LocalAccountProfilesStore | null;
+  switchIntent?: {target: string; from: string | null; startedAtMs: number} | null;
   switchSafety: SwitchSafetyReport;
   auditFileUri?: string | null;
   auditSummary: {
