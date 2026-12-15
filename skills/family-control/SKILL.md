@@ -1,10 +1,10 @@
 ---
 name: family-control
 description: >-
-  查询家庭组与小团队 Antigravity v0.7.5 实时配额余量（支持 0-Token `/fc` 快捷指令、6 档统一告警、绝不自动降档、仅统计 Antigravity 配额与 Prompt Credits 防扣硬锁、不统计 Flow 额度、结合用量的有权限未装插件精准警醒）、查看管理员预录入家庭成员脱敏邮箱（前 3 位+后缀）/多服务权限与自定义标签及实时插件在线/防篡改完整性与零隐私服务端反作弊取证状态、执行重型 `/swarm`/`/goal` 事前预检与 180s 排麦租约管理、发起或参与过半民主临时提额表决、使用 6 人端到端加密家庭群聊与公平违规台账（管理员无权限同样拦截公示）、零阻塞自由切号与 <2s 实时防串账隔离、运行一键 Health Doctor 健康体检及外发隐私审计。支持跨平台（Windows/macOS/Linux）与中英双语（默认简体中文，可一键自由切换中文 / EN）。Use when the user asks in Chinese or English about Antigravity quota, `/fc` command, 6-tier alerts, Prompt Credits protection, pre-enrolled family roster & permissions/tags, uninstalled-plugin usage alerts, restricted-admin fairness, anti-tamper integrity & forensics, preflight checks, swarm costs, slot queue, majority-vote overrides, E2EE family chat, Health Doctor diagnostics, seamless account switching isolation, or outbound privacy audits.
+  查询家庭组与小团队 Antigravity v0.7.6 实时配额余量（支持 0-Token `/fc` 快捷指令、6 档统一告警、绝不自动降档、仅统计 Antigravity 配额与 Prompt Credits 防扣硬锁、不统计 Flow 额度、结合用量的有权限未装插件精准警醒）、查看管理员预录入家庭成员脱敏邮箱（前 3 位+后缀）/多服务权限与自定义标签及实时插件在线/防篡改完整性与零隐私服务端反作弊取证状态、执行重型 `/swarm`/`/goal` 事前预检与 180s 排麦租约管理、发起或参与过半民主临时提额表决、使用 6 人端到端加密家庭群聊与公平违规台账（管理员无权限同样拦截公示）、零阻塞自由切号与 <2s 实时防串账隔离、运行一键 Health Doctor 健康体检及外发隐私审计。支持跨平台（Windows/macOS/Linux）与中英双语（默认简体中文，可一键自由切换中文 / EN）。Use when the user asks in Chinese or English about Antigravity quota, `/fc` command, 6-tier alerts, Prompt Credits protection, pre-enrolled family roster & permissions/tags, uninstalled-plugin usage alerts, restricted-admin fairness, anti-tamper integrity & forensics, preflight checks, swarm costs, slot queue, majority-vote overrides, E2EE family chat, Health Doctor diagnostics, seamless account switching isolation, or outbound privacy audits.
 ---
 
-# 家庭配额与护栏控制 (`family-control` · `v0.7.5` · 默认中文 / Bilingual `zh-CN` & `EN`)
+# 家庭配额与护栏控制 (`family-control` · `v0.7.6` · 默认中文 / Bilingual `zh-CN` & `EN`)
 
 Use this skill to answer natural-language family or team quota questions (defaulting to Simplified Chinese unless the user asks in English), explain the 0-token `/fc` chat command & unified `agy-family-control` CLI, inspect real-time family roster permissions/tags & uninstalled-plugin usage alerts, run preflight checks before heavy `/swarm`/`/goal` work, route users to the streamlined 5-tab MCP App (`配额` · `家庭成员` · `账号` · `群聊投票` · `绑定与安全`), verify seamless real-time account switch isolation & anti-tamper integrity, run Health Doctor diagnostics, inspect local outbound privacy logs, and guide reviewable weekly report automations.
 

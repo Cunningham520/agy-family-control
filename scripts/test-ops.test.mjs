@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.7.5', 'Root package.json must be version 0.7.5');
-  assert.equal(pluginManifest.version, '0.7.5', 'plugin.json must be version 0.7.5');
-  assert.equal(cliPkg.version, '0.7.5', 'packages/cli/package.json must be version 0.7.5');
+  assert.equal(rootPkg.version, '0.7.6', 'Root package.json must be version 0.7.6');
+  assert.equal(pluginManifest.version, '0.7.6', 'plugin.json must be version 0.7.6');
+  assert.equal(cliPkg.version, '0.7.6', 'packages/cli/package.json must be version 0.7.6');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.7.5');
+  assert.equal(manifest.version, '0.7.6');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.7.5"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.7.6"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -711,7 +711,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.5'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.6'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -806,6 +806,40 @@ test('composer diagnostics distinguish an unavailable host from a host with only
   assert.equal(bridge.getStatus().hudReason, 'no_eligible_workbench');
   assert.equal(bridge.getStatus().hudAttached, false);
   assert.equal(bridge.getStatus().activeTargets, 0);
+});
+
+test('HUD keeps looking for a late workbench on the same port with bounded backoff, then stops', { skip: !IS_WIN }, async t => {
+  const { startComposerHudBridge } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const dir = makeTempDir('agy-hud-late-');
+  const host = join(dir, 'Antigravity');
+  mkdirSync(host);
+  writeFileSync(join(host, 'DevToolsActivePort'), '9222');
+  t.mock.timers.enable({apis: ['setTimeout']});
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return {ok: true, json: async () => []};
+  });
+  const bridge = startComposerHudBridge({pluginDataDir: dir, pluginRootDir: dir,
+    env: {APPDATA: dir}, getHudPayload: () => ({summary: {personalBypass: true}})});
+  t.after(() => {bridge.stop(); rmSync(dir, {recursive: true, force: true});});
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  assert.equal(calls, 1);
+  for (const delay of [1000, 2000, 3000, 4000, 15000, 30000, 60000, 60000]) {
+    const before = calls;
+    t.mock.timers.tick(delay - 1);
+    await flush();
+    assert.equal(calls, before);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(calls, before + 1);
+  }
+  assert.equal(bridge.getStatus().hudReason, 'no_eligible_workbench');
+  bridge.stop();
+  t.mock.timers.tick(120_000);
+  await flush();
+  assert.equal(calls, 9);
 });
 
 test('monitor follows the Core fingerprint through login, no-op rewrites and logout without repeated probes', async t => {
@@ -1422,9 +1456,15 @@ test('2.41 workbench requires a verified desktop origin and matching debugger ta
 
 
 test('personal alerts at 80 and 95 percent only once per window and ceiling', async () => {
-  const {nextPersonalWarning} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const {nextPersonalWarning, personalMeter} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
   const b = {allocatedPpm:250000, windowResetAtMs:2000, poolOfficialRemainingPpm:200000, myUsedPpm:199999};
   assert.equal(nextPersonalWarning(b,null,1000),null);
+  const over = {...b,myUsedPpm:258489};
+  const live = {resetAtMs:2000, remainingPpm:923876};
+  const meter = personalMeter(over,1000,live);
+  assert.equal(meter.percent,30.4);
+  assert.equal(nextPersonalWarning(over,null,1000,live),null);
+  assert.equal(nextPersonalWarning(over,null,1000,{personalMeter:meter}),null);
   const first=nextPersonalWarning({...b,myUsedPpm:200000},null,1000);
   assert.equal(first.tier,80);
   assert.equal(nextPersonalWarning({...b,myUsedPpm:230000},first,1000),null);

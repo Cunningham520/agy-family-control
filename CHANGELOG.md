@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.6] - 2026-12-16
+
+- Check both the desktop reading and the family ledger for the same quota window. Preserve separate weekly and five-hour shares, including previously confirmed limits during a sampling outage.
+- Request a background refresh even on blocked turns. After 15 minutes without an official sample, cost estimates alone cannot start a new personal lock. Explicit zero allocations, restrictions and credit protection remain active.
+- Recheck JSONL and SQLite checkpoints before committing usage. Parallel scans of one step now count once. Separate sessions still count independently.
+- Restore the HUD when a workbench reopens on the same port and use the reconciled meter for personal alerts. Reduce redundant heartbeat writes.
+
 ## [0.7.5] - 2026-12-15
 
 - Show each member’s estimated use relative to their own allocation, with the family pool shown separately. Limit same-window estimates to the observed pool consumption and avoid charging pending reservations or unexplained drops to members.

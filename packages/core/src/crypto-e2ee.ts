@@ -2155,6 +2155,8 @@ export function extractQuotaStateSecurityFields(
         | "promptCreditsUnexpectedDrop"
         | "zeroCreditBurnLocked"
         | "lockedBuckets"
+        | "quotaUpdatedAtMs"
+        | "confirmedMemberUsage"
       >
     > & {
       aiCredits?: { unexpectedPromptCreditDrop?: boolean } | null;
@@ -2186,6 +2188,13 @@ export function extractQuotaStateSecurityFields(
       pendingSwitch: Boolean(snapshot.pendingSwitch),
       confirmedAccountFingerprint: snapshot.confirmedAccountFingerprint ?? null,
       authRevoked: Boolean(snapshot.syncHealth?.authRevoked),
+    } : {}),
+    // Preserve the previous seal until a new runtime writes quota evidence.
+    ...(snapshot.confirmedMemberUsage ? {
+      confirmedMemberUsage: snapshot.confirmedMemberUsage,
+      quotaUpdatedAtMs: snapshot.quotaUpdatedAtMs ?? 0,
+      officialRemaining: snapshot.myBucketBudgets.map(b => [b.bucketId, b.poolOfficialRemainingPpm] as const)
+        .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
     } : {}),
     mode: snapshot.mode,
     activeAccountBlindId: snapshot.activeAccountBlindId ?? null,

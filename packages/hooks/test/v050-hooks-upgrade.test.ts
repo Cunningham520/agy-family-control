@@ -133,6 +133,13 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
   const parsed = parseQuotaStateSnapshotFast(JSON.stringify(cleanSnap));
   assert.ok(parsed);
   assert.equal(parsed.identityGeneration, 7);
+  const withEvidence = makeSignedSnapshot(sealKey, {identityGeneration: 7, confirmedMemberUsage: [
+    {bucketId:"gemini-5h", windowResetAtMs:NOW_MS + 60_000, usedPpm:76_124},
+  ]});
+  const parsedEvidence = parseQuotaStateSnapshotFast(JSON.stringify(withEvidence))!;
+  assert.ok(verifyQuotaStateSealFast(parsedEvidence, dataDir).valid);
+  assert.equal(verifyQuotaStateSealFast({...parsedEvidence,quotaUpdatedAtMs:0}, dataDir).valid, false);
+  assert.equal(verifyQuotaStateSealFast({...parsedEvidence,confirmedMemberUsage:[]}, dataDir).valid, false);
   assert.ok(verifyQuotaStateSealFast(parsed, dataDir).valid);
   assert.equal(verifyQuotaStateSealFast({ ...parsed, pendingSwitch: true }, dataDir).valid, false);
   assert.equal(verifyQuotaStateSealFast({ ...parsed, identityGeneration: 8 }, dataDir).valid, false);
@@ -158,7 +165,7 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
   const hb = JSON.parse(
     fs.readFileSync(path.join(dataDir, HOOK_HEARTBEAT_FILENAME), "utf8"),
   ) as { version: string; hookSeq: number; sealMac?: string };
-  assert.equal(hb.version, "0.7.5");
+  assert.equal(hb.version, "0.7.6");
   assert.equal(hb.hookSeq, 2, "hookSeq must increment monotonically across hook calls");
   assert.ok(hb.sealMac && /^[0-9a-f]{64}$/.test(hb.sealMac), "hook-heartbeat.json must be HMAC-sealed");
 

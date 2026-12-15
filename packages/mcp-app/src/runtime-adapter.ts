@@ -2194,7 +2194,7 @@ export function computeWeeklyPaceAndMemberBars(params: {
     .filter((mb) => !mb.bucketId.toLowerCase().includes("flow"))
     .map((raw) => {
       const liveBucket = nonFlowBuckets.find((b) => b.bucketId === raw.bucketId);
-      const mb = currentMemberBudget(raw, liveBucket, nowMs + (snapshot.syncHealth?.clockOffsetMs ?? 0)) ??
+      const mb = currentMemberBudget(raw, liveBucket, nowMs + (snapshot.syncHealth?.clockOffsetMs ?? 0), snapshot, nowMs) ??
         {...raw, windowResetAtMs:0, myUsedPpm:0, approvedExtraPpm:0, poolOfficialRemainingPpm:null};
       const poolRem =
         mb.poolOfficialRemainingPpm ?? liveBucket?.remainingPpm ?? null;

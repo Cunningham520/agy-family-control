@@ -844,6 +844,10 @@ export const QuotaStateSnapshotSchema = strictObject({
   locale: UiLocaleSchema,
   updatedAtMs: NonNegativeSafeIntSchema,
   quotaUpdatedAtMs: NonNegativeSafeIntSchema.optional(),
+  // Last successful joint desktop sample + member ledger, scoped to this identity.
+  confirmedMemberUsage: z.array(strictObject({
+    bucketId: BucketIdSchema, windowResetAtMs: NonNegativeSafeIntSchema, usedPpm: PpmIntSchema,
+  })).max(32).optional(),
   quotaSource: z.enum(["desktop", "cli"]).optional(),
   quotaError: z.enum(["identity_pending", "ls_unavailable", "quota_unavailable", "signed_out"]).optional(),
   identityGeneration: NonNegativeSafeIntSchema.optional(),

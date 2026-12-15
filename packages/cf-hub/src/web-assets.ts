@@ -1562,7 +1562,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.5 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.6 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5930,7 +5930,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.5 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.7.6 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6788,7 +6788,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.5 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.7.6 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -8905,7 +8905,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.7.5 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.7.6 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,

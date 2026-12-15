@@ -84,13 +84,25 @@ export function reconcileWindowUsage(rows: readonly LedgerUsage[]) {
   const reset = rows.reduce((max, r) => Math.max(max, normalizeWindowResetAtMs(r.window_reset_at_ms)), 0);
   const current = rows.filter(r => isSameQuotaWindow(r.window_reset_at_ms, reset));
   const latest = current.filter(r => r.official_rem_ppm !== null).sort((a, b) =>
-    b.official_sampled_at_ms - a.official_sampled_at_ms || b.updated_at_ms - a.updated_at_ms)[0];
+    // Cost-only updates also change updated_at_ms. They never make a meter newer.
+    b.official_sampled_at_ms - a.official_sampled_at_ms || b.official_rem_ppm! - a.official_rem_ppm!)[0];
   const remaining = latest?.official_rem_ppm ?? null;
   const estimated = current.reduce((sum, r) => sum + r.used_estimated_ppm, 0);
   const reported = remaining === null ? 0 : Math.min(estimated, 1_000_000 - remaining);
   const used = new Map(current.map(r => [r.account_blind_id,
     estimated ? Math.floor(r.used_estimated_ppm * reported / estimated) : 0]));
   return {reset, remaining, reported, used, sampledAt: latest?.official_sampled_at_ms ?? 0};
+}
+
+// A cost-only pulse can update the display but must not create a new block
+// or a bypass accusation during an outage. The wire format stays unchanged.
+export function canEnforceMemberEstimate(bucketId: string, reset: number, sampledAt: number,
+  nowMs: number, lockedSince?: number): boolean {
+  if (sampledAt <= 0 || sampledAt > nowMs + 150_000) return false;
+  if (nowMs - sampledAt <= 15 * 60_000) return true;
+  const duration = bucketId.endsWith("-5h") ? 5 * 3600_000 : 7 * 86400_000;
+  return lockedSince != null && lockedSince >= reset - duration - 150_000 &&
+    lockedSince <= sampledAt + 60_000 && lockedSince < reset;
 }
 
 interface CachedMemberMeta {
@@ -2335,6 +2347,7 @@ export class FamilyHubDO implements DurableObject {
       pulse.activeAccountBlindId,
       activeMember.accessPolicy,
       policySnap,
+      undefined, {nowMs, prevLockSinceByBucket},
     );
     const prePulseLockedBuckets = computeMemberLockedBuckets(
       activeMember.accessPolicy,
@@ -3119,6 +3132,7 @@ export class FamilyHubDO implements DurableObject {
       pulse.activeAccountBlindId,
       activeMember.accessPolicy,
       policySnap,
+      undefined, {nowMs, prevLockSinceByBucket},
     );
     const peerActiveLeases = this.listPeerLeasesForDevice(
       envelope.deviceId,
@@ -3917,6 +3931,7 @@ export class FamilyHubDO implements DurableObject {
     accessPolicy: "authorized" | "restricted",
     policySnap: CachedFamilyPolicySnapshot,
     ledger?: Array<LedgerUsage & {bucket_id: string}>,
+    pulse?: {nowMs: number; prevLockSinceByBucket: ReadonlyMap<string, number>},
   ): MyBucketBudgetView[] {
     const sql = this.ctx.storage.sql;
     const allLiveRows = ledger ?? sql
@@ -3956,7 +3971,7 @@ export class FamilyHubDO implements DurableObject {
     const out: MyBucketBudgetView[] = [];
     for (const bucketId of Array.from(bucketIds).sort()) {
       const bucketRows = allLiveRows.filter((r) => r.bucket_id === bucketId);
-      const {reset: currentWindowResetAtMs, remaining: poolOfficialRemainingPpm, used} =
+      const {reset: currentWindowResetAtMs, remaining: poolOfficialRemainingPpm, used, sampledAt} =
         reconcileWindowUsage(bucketRows);
       const myUsedPpm = used.get(accountBlindId) ?? 0;
 
@@ -4022,7 +4037,10 @@ export class FamilyHubDO implements DurableObject {
         myUsedPpm,
         poolOfficialRemainingPpm,
         elasticFrozen,
-        hardBlockEnabled: configuredPolicy.hardBlockEnabled,
+        hardBlockEnabled: configuredPolicy.hardBlockEnabled && (!pulse ||
+          (configuredPolicy.allocatedPpm === 0 && approvedExtraPpm === 0) ||
+          canEnforceMemberEstimate(bucketId, currentWindowResetAtMs, sampledAt,
+            pulse.nowMs, pulse.prevLockSinceByBucket.get(bucketId))),
       });
     }
 

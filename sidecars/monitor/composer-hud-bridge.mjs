@@ -893,19 +893,29 @@ function enrichPendingGrants(rawGrants, summary, activeAccountBlindId) {
 
 // Thresholds use the personal denominator. Store only the highest band per
 // account, pool, window and ceiling, so restarts and fluctuating samples stay quiet.
-export function personalMeter(b, nowMs, live) {
+export function personalMeter(b, nowMs, live, state) {
   if (!b || !Number.isFinite(b.poolOfficialRemainingPpm) || !Number.isFinite(b.windowResetAtMs) ||
       b.windowResetAtMs <= nowMs || !Number.isFinite(b.myUsedPpm) || !(b.allocatedPpm > 0)) return null;
   if (live && (live.likelyReset || live.resetAtMs > b.windowResetAtMs + 150_000 ||
       (live.resetAtMs == null && live.remainingPpm === 1_000_000))) return null;
   const cap = Math.min(1_000_000, b.allocatedPpm + (b.approvedExtraPpm || 0));
-  const used = Math.min(b.myUsedPpm, 1_000_000 - b.poolOfficialRemainingPpm);
+  let used = Math.min(b.myUsedPpm, 1_000_000 - b.poolOfficialRemainingPpm);
+  if (Number.isFinite(live?.remainingPpm) && live.resetAtMs != null &&
+      Math.abs(live.resetAtMs - b.windowResetAtMs) <= 150_000) {
+    used = Math.min(used, 1_000_000 - live.remainingPpm);
+  }
+  if (state && nowMs - (state.quotaUpdatedAtMs ?? state.updatedAtMs ?? 0) > 900_000) {
+    const last = state.confirmedMemberUsage?.find(row => row.bucketId === b.bucketId && row.windowResetAtMs === b.windowResetAtMs);
+    if (last) used = Math.min(used, last.usedPpm);
+  }
   const percent = Math.floor(used * 1000 / cap) / 10;
   return {cap, percent, remaining: Math.max(0, Math.ceil(100 - percent))};
 }
 
 export function nextPersonalWarning(b, previous, nowMs, live) {
-  const meter = personalMeter(b, nowMs, live);
+  // The summary is already reconciled with the raw desktop sample. Never
+  // recalculate warnings from the uncorrected server value or a rounded bar.
+  const meter = live?.personalMeter ?? personalMeter(b, nowMs, live);
   if (!meter) return null;
   const {cap, percent} = meter;
   const tier = percent >= 100 ? 100 : percent >= 95 ? 95 : percent >= 80 ? 80 : 0;
@@ -1607,7 +1617,8 @@ export function startComposerHudBridge({
         personalIds.add(b.bucketId);
         const key = `${payload.summary.activeAccountBlindId}:${b.bucketId}`;
         const live = buckets.find(row => row.bucketId === b.bucketId);
-        if (live && live.personalRemainingPercent == null) continue;
+        const sampleTime = payload.summary.quotaUpdatedAtMs ?? payload.summary.updatedAtMs ?? 0;
+        if (!live || live.personalRemainingPercent == null || !sampleTime || now - sampleTime > 900_000) continue;
         const warning = nextPersonalWarning(b, personalWarnings[key], now, live);
         if (!warning) continue;
         personalWarnings[key] = warning;
@@ -1953,7 +1964,12 @@ export function startComposerHudBridge({
     await discoverAndAttachTargets();
     if (stopped) return;
     if (attachmentStatus().hudAttached) attempts = 0;
-    else if (lastDevToolsPort && attempts++ < 4) scheduleCdpDiscover(1000 * attempts);
+    else if (lastDevToolsPort) {
+      // A workbench may reopen long after the last page closes on the same port.
+      // No port-file event occurs in that case. Stop retries as soon as attached.
+      attempts = Math.min(7, attempts + 1);
+      scheduleCdpDiscover(attempts <= 4 ? attempts * 1000 : 15_000 * 2 ** (attempts - 5));
+    }
     await pushStateToAllTargets(false);
   }
   const scheduleCdpDiscover = (delay = 500) => {

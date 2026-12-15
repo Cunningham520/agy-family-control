@@ -791,6 +791,7 @@ describe("v0.7.0 Deliverable 5: Quota Engine Fail-Closed Unlock, Clock Grace, Co
 
     // 2. Personal 5h budget clock grace (`HARD_LOCK_CLOCK_GRACE_MS`)
     const graceSnap = makeBaseSnapshot({
+      quotaUpdatedAtMs: nowMs,
       buckets: [], // offline: no newer official window is known
       myBucketBudgets: [
         {
@@ -2100,6 +2101,7 @@ it("personal 25% shares: independent windows, reservations, reconciliation and r
   const run = () => evaluateTurnGuardrail({state,modelName:"gemini-2.5-pro", invocationNum:0,nowMs});
   assert.equal(run().utilizationPpm,672_932);
   b.poolOfficialRemainingPpm=50_000;
+  Object.assign(state.buckets.find(row => row.bucketId === b.bucketId)!, {remainingPpm:50_000,remainingFraction:0.05});
   b.myUsedPpm=100_000;
   assert.equal(run().utilizationPpm,400_000);
   b.myUsedPpm=249_999;
@@ -2116,4 +2118,50 @@ it("personal 25% shares: independent windows, reservations, reconciliation and r
   b.approvedExtraPpm=0;
   b.windowResetAtMs=nowMs-30_000;
   assert.notEqual(run().action,"block_terminate");
+});
+
+
+it("limits member estimates to same-window official consumption and retains confirmed limits on stale samples", () => {
+  const nowMs = Date.now();
+  const state = makeBaseSnapshot({updatedAtMs: nowMs, quotaUpdatedAtMs: nowMs - 3_722_000,
+    realtimeAvailable: false, quotaSource: "desktop", lockedBuckets: ["gemini-5h"]});
+  const live = state.buckets.find(row => row.bucketId === "gemini-5h")!;
+  const reset = nowMs + 3_600_000;
+  Object.assign(live, {remainingPpm: 923_876, remainingFraction: 0.923876, resetAtMs: reset});
+  const budget = {bucketId: live.bucketId, allocatedPpm: 250_000, burstMaxPpm: 250_000,
+    hardBlockEnabled: true, elasticFrozen: false, windowResetAtMs: reset, myUsedPpm: 258_489,
+    poolOfficialRemainingPpm: 923_876, approvedExtraPpm: 0};
+  const week = {...budget, bucketId: "gemini-weekly", windowResetAtMs: nowMs + 5*86400000,
+    poolOfficialRemainingPpm: 941_482, myUsedPpm: 51_698};
+  state.myBucketBudgets = [budget, week];
+  const run = () => evaluateTurnGuardrail({state, modelName:"gemini-3-pro", invocationNum:0, nowMs});
+  assert.equal(run().utilizationPpm, 304_496);
+  assert.notEqual(run().action, "block_terminate");
+  budget.poolOfficialRemainingPpm = 500_000;
+  assert.equal(run().utilizationPpm, 304_496, "an older Hub reading must not override the smaller desktop bound");
+  live.remainingPpm = 510_000;
+  assert.notEqual(run().action, "block_terminate", "cost-only growth cannot start a lock after a 62-minute outage");
+  state.confirmedMemberUsage = [{bucketId: budget.bucketId, windowResetAtMs: reset, usedPpm: 76_124}];
+  assert.equal(run().utilizationPpm, 304_496);
+  state.confirmedMemberUsage[0]!.usedPpm = 250_000;
+  assert.equal(run().action, "block_terminate", "an already confirmed lock survives loss of connectivity");
+  state.confirmedMemberUsage[0]!.windowResetAtMs -= 5 * 3600000;
+  assert.notEqual(run().action, "block_terminate");
+  state.quotaUpdatedAtMs = nowMs;
+  assert.equal(run().action, "block_terminate");
+  live.resetAtMs = reset + 5 * 3600000;
+  live.remainingPpm = 1_000_000;
+  assert.equal(run().utilizationPpm, 206_792, "the 5h reset preserves weekly usage");
+  week.myUsedPpm = 250_000;
+  week.poolOfficialRemainingPpm = 650_000;
+  assert.equal(run().action, "block_terminate");
+  assert.equal(run().bindingBucketId, "gemini-weekly");
+  state.quotaUpdatedAtMs = 0;
+  budget.allocatedPpm = 0;
+  budget.burstMaxPpm = 0;
+  assert.equal(run().action, "block_terminate", "explicit zero is policy, not an estimate");
+  live.remainingPpm = 0;
+  assert.equal(run().reasonCode, "ZERO_CREDIT_BURN_HARD_LOCK");
+  state.mode = "restricted_family";
+  assert.equal(run().reasonCode, "RESTRICTED_ZERO_QUOTA_ACCOUNT");
 });

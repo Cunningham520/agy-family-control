@@ -14,6 +14,9 @@ import {
   deriveDevicePseudonymKey,
   deriveFamilyKeys,
   encodeCompactionCheckpointBlob,
+  encodeStepDirectUsageMetadataBlob,
+  scanConversationDbIncremental,
+  priceTokenUsage,
   encodeGenMetadataBlob,
   encodeStepGenIndexMetadataBlob,
   FamilyControlRuntime,
@@ -32,6 +35,75 @@ import {
 } from "../src/index.ts";
 
 describe("1. Incremental JSONL Scanner State Machine (docs/03 §3.2 & §6.2 Test 2)", () => {
+  it("commits each step once across concurrent scanners, including amendments, separate sessions and WAL fallback", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-parallel-"));
+    const nowMs = Date.now();
+    const familyId = randomUUID();
+    const keys = await deriveFamilyKeys(generateFamilyPasskey(), familyId, 10_000);
+    const account = "a".repeat(64);
+    const db = new LocalStateDatabase(dir);
+    const second = new LocalStateDatabase(dir);
+    const sessionDbPath = path.join(dir, "other.db");
+    const conversation = new DatabaseSync(sessionDbPath);
+    try {
+      db.recordAccountTimelineTransition(account, nowMs - 180_000);
+      const options = {
+        nowMs, familyId, fallbackAccountOrBypass: account, kE2ee: keys.kE2ee,
+        devicePseudonymKey: await deriveDevicePseudonymKey(keys.kSess, randomUUID()),
+        emitWeeklyBucket: true,
+        windowResetByBucketId: new Map([["gemini-5h", nowMs + 3600000], ["gemini-weekly", nowMs + 86400000]]),
+      };
+      const rootSessionId = randomUUID();
+      const model = "gemini-3-pro";
+      const line = (output: number) => JSON.stringify({
+        type: "PLANNER_RESPONSE", status: "DONE", step_index: 1, model,
+        created_at: new Date(nowMs - 30_000).toISOString(), input_tokens: 2500,
+        output_tokens: output, cache_read_tokens: 28000,
+      }) + "\n";
+      const scan = (stateDb: LocalStateDatabase, sessionId = rootSessionId) =>
+        scanTranscriptIncremental({...options, stateDb, sessionId, rootSessionId,
+          transcriptPath: path.join(dir, sessionId + ".jsonl")});
+      const file = path.join(dir, rootSessionId + ".jsonl");
+      fs.writeFileSync(file, line(600));
+      const results = await Promise.all([scan(db), scan(second), scan(db)]);
+      const initial = db.queryLocalTotalSummary(account);
+      assert.equal(initial.stepsCount, 1);
+      assert.equal(initial.cacheReadTokens, 28000);
+      assert.equal(initial.costMicroUsd, priceTokenUsage({model, occurredAtMs: nowMs - 30_000,
+        usage: {inputTokens: 2500, outputTokens: 600, cacheReadTokens: 28000}}).costMicroUsd);
+      assert.equal(results.reduce((n, r) => n + r.upsertedQueueEvents, 0), 2);
+      fs.appendFileSync(file, line(950));
+      await Promise.all([scan(second), scan(db), scan(second)]);
+      assert.equal(db.queryLocalTotalSummary(account).outputTokens, 950);
+      assert.equal(db.countPendingOutboundEvents(account), 2);
+      await Promise.all([randomUUID(), randomUUID()].map(id => {
+        fs.writeFileSync(path.join(dir, id + ".jsonl"), line(600));
+        return scan(db, id);
+      }));
+      assert.equal(db.queryLocalTotalSummary(account).stepsCount, 3);
+      assert.equal(db.countPendingOutboundEvents(account), 6);
+      conversation.exec(`PRAGMA journal_mode = WAL;
+        CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, created_at_ms INTEGER, metadata BLOB);
+        CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);`);
+      const sessionId = randomUUID();
+      for (const idx of [1, 2]) {
+        conversation.prepare("INSERT INTO steps VALUES (?,15,3,?,?)").run(idx, nowMs - 1000,
+          encodeStepDirectUsageMetadataBlob({modelEnum: 1018, inputTokens: 1000, outputTokens: 50,
+            cacheReadTokens: 1700, timestampMs: nowMs - 1000}));
+        await Promise.all([db, second, db].map(stateDb => scanConversationDbIncremental({
+          ...options, stateDb, sessionId, sessionDbPath,
+        })));
+        const totals = db.queryLocalTotalSummary(account);
+        assert.equal(totals.stepsCount, 3 + idx);
+        assert.equal(totals.cacheReadTokens, 84000 + idx * 1700);
+        assert.equal(db.countPendingOutboundEvents(account), 6 + idx * 2);
+      }
+    } finally {
+      conversation.close(); second.close(); db.close(); keys.zeroizeMasterKey();
+      safeRemoveRecursiveSync(dir);
+    }
+  });
+
   it("handles 3-chunk partial streaming lines, 500-line USER_INPUT model inheritance, 3x step_index amendments, and truncation rewrite identically to cold full scan", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-fc-scan-"));
     const incPluginData = path.join(tmpDir, "plugin-data-inc");

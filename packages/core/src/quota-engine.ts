@@ -964,10 +964,15 @@ export function doesBucketLockApply(
   return null;
 }
 
+export const MEMBER_SAMPLE_MAX_AGE_MS = 15 * 60_000;
+const WINDOW_SKEW_MS = 150_000; // Hub rounds provider reset times to five minutes.
+
 // Old snapshots may contain a raw cost estimate larger than all observed
 // family usage. Never carry that estimate (or its derived lock) into a new window.
 export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
-  bucket: LocalQuotaBucketState | undefined, nowMs: number): MemberBucketBudgetView | undefined {
+  bucket: LocalQuotaBucketState | undefined, nowMs: number,
+  snapshot?: QuotaStateSnapshot, localNowMs = nowMs,
+): MemberBucketBudgetView | undefined {
   if (!b) return undefined;
   if (b.allocatedPpm === 0 && !b.approvedExtraPpm) return b;
   const reset = bucket?.resetAtMs;
@@ -975,10 +980,28 @@ export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
     return {...b, myUsedPpm:0, poolOfficialRemainingPpm:PPM_SCALE, approvedExtraPpm:0, windowResetAtMs:0};
   }
   if (b.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS <= nowMs ||
-      (reset && reset > b.windowResetAtMs + 150_000)) return undefined;
-  const rem = b.poolOfficialRemainingPpm;
-  if (rem === null) return {...b, myUsedPpm: 0};
-  return {...b, myUsedPpm: Math.min(b.myUsedPpm, PPM_SCALE - rem)};
+      (reset && reset > b.windowResetAtMs + WINDOW_SKEW_MS)) return undefined;
+  if (b.poolOfficialRemainingPpm === null) return {...b, myUsedPpm: 0};
+  // Without a per-bucket Hub timestamp, use the smaller of both observed
+  // consumption bounds. Never borrow a reading from the previous window.
+  const sameWindow = bucket?.bucketId === b.bucketId && reset != null &&
+    Math.abs(reset - b.windowResetAtMs) <= WINDOW_SKEW_MS;
+  const rem = sameWindow ? Math.max(b.poolOfficialRemainingPpm, bucket.remainingPpm)
+    : b.poolOfficialRemainingPpm;
+  let myUsedPpm = Math.min(b.myUsedPpm, PPM_SCALE - rem);
+  let hardBlockEnabled = b.hardBlockEnabled;
+  if (snapshot) {
+    const at = snapshot.quotaUpdatedAtMs ?? snapshot.updatedAtMs;
+    if (!at || localNowMs - at > MEMBER_SAMPLE_MAX_AGE_MS || at > localNowMs + WINDOW_SKEW_MS) {
+      const last = snapshot.confirmedMemberUsage?.find(row => row.bucketId === b.bucketId &&
+        row.windowResetAtMs === b.windowResetAtMs);
+      // Keep a previously confirmed exhausted share, but never create a new
+      // lock from costs arriving while the official meter is unavailable.
+      if (last) myUsedPpm = Math.min(myUsedPpm, last.usedPpm);
+      else hardBlockEnabled = false;
+    }
+  }
+  return {...b, myUsedPpm, hardBlockEnabled, poolOfficialRemainingPpm: rem};
 }
 
 export function currentBucketLocks(state: QuotaStateSnapshot, nowMs: number) {
@@ -986,7 +1009,7 @@ export function currentBucketLocks(state: QuotaStateSnapshot, nowMs: number) {
     // Keep explicit policy locks (including wildcards) and restricted accounts.
     const raw = state.myBucketBudgets.find(b => b.bucketId === id);
     if (!raw || state.mode === "restricted_family") return true;
-    const b = currentMemberBudget(raw, state.buckets.find(row => row.bucketId === id), nowMs + (state.syncHealth?.clockOffsetMs ?? 0));
+    const b = currentMemberBudget(raw, state.buckets.find(row => row.bucketId === id), nowMs + (state.syncHealth?.clockOffsetMs ?? 0), state, nowMs);
     return !!b && b.hardBlockEnabled && computeEffectiveMemberBudget({...b, serverElasticFrozen:b.elasticFrozen}).remainingMemberPpm === 0;
   });
 }
@@ -1064,8 +1087,8 @@ export function evaluateTurnGuardrail(params: {
     targetBucketId,
     weeklyBucketId,
   } = selectTargetBucketsForModel(state, params.modelName);
-  const fiveHourMemberBudget = currentMemberBudget(rawFiveHourBudget, fiveHourBucket, effectiveNowMs);
-  const weeklyMemberBudget = currentMemberBudget(rawWeeklyBudget, weeklyBucket, effectiveNowMs);
+  const fiveHourMemberBudget = currentMemberBudget(rawFiveHourBudget, fiveHourBucket, effectiveNowMs, state, nowMs);
+  const weeklyMemberBudget = currentMemberBudget(rawWeeklyBudget, weeklyBucket, effectiveNowMs, state, nowMs);
   const locale = state.locale === "en" ? "en" : "zh-CN";
   const isEn = locale === "en";
 

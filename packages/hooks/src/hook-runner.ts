@@ -68,7 +68,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.7.5";
+export const HOOK_CLIENT_VERSION = "0.7.6";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -175,6 +175,7 @@ export interface DetachedSpawnRequest {
     | "session_start"
     | "session_start_identity_probe"
     | "account_switch_identity_probe"
+    | "pre_invocation_refresh"
     | "pre_invocation_lease"
     | "post_tool_use_lease"
     | "post_invocation"
@@ -516,7 +517,7 @@ function writeHeartbeatFastNoFsync(filePath: string, content: string): void {
       } catch {
         // Ignore cleanup failure
       }
-      fs.writeFileSync(filePath, content, "utf8");
+      // Leave the previous complete signed record in place on sharing violations.
     }
   } catch {
     try {
@@ -654,6 +655,7 @@ function recordHookHeartbeatBestEffort(
     }
     const hbPath = path.join(pluginDataDir, HOOK_HEARTBEAT_FILENAME);
     let prevSeq = 0;
+    let previousWasTurnStart = false;
     let prevLastTriggeredAtMs: number | null = null;
     if (fs.existsSync(hbPath)) {
       try {
@@ -675,7 +677,8 @@ function recordHookHeartbeatBestEffort(
               Number.isFinite(prev.lastTriggeredAtMs)
                 ? prev.lastTriggeredAtMs
                 : null;
-            prevLastTriggeredAtMs = rawTs;
+            previousWasTurnStart = prev.lastEvent === "PreInvocation" && prev.version === HOOK_CLIENT_VERSION;
+            prevLastTriggeredAtMs = sealKey && !prev.sealMac ? null : rawTs;
             if (sealKey && typeof prev.sealMac === "string") {
               const validPrev = verifyStateSealMac(
                 sealKey,
@@ -709,7 +712,7 @@ function recordHookHeartbeatBestEffort(
     const isCriticalEvent =
       eventName === "SessionStart" ||
       eventName === "Stop" ||
-      (eventName === "PreInvocation" && (opts?.invocationNum ?? 0) === 0);
+      (eventName === "PreInvocation" && !previousWasTurnStart && (opts?.invocationNum ?? 0) === 0);
     const isBlockingDecision = Boolean(opts?.isBlockingDecision);
     const elapsedMs =
       prevLastTriggeredAtMs !== null
@@ -1022,6 +1025,9 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     schemaVersion: 2,
     locale,
     updatedAtMs,
+    ...(Array.isArray(obj.confirmedMemberUsage) ? {
+      confirmedMemberUsage: obj.confirmedMemberUsage as QuotaStateSnapshot["confirmedMemberUsage"],
+    } : {}),
     ...(typeof obj.quotaUpdatedAtMs === "number" && Number.isFinite(obj.quotaUpdatedAtMs)
       ? { quotaUpdatedAtMs: obj.quotaUpdatedAtMs }
       : {}),
@@ -1470,6 +1476,7 @@ interface EvaluatedWindowBudget {
 }
 
 function evaluateSingleWindowBudget(params: {
+  state: QuotaStateSnapshot;
   bucketId: string;
   bucket: LocalQuotaBucketState | undefined;
   memberBudget: MemberBucketBudgetView | undefined;
@@ -1485,7 +1492,7 @@ function evaluateSingleWindowBudget(params: {
   )
     ? params.bucket
     : undefined;
-  const activeMemberBudget = currentMemberBudget(params.memberBudget, params.bucket, effectiveNowMs);
+  const activeMemberBudget = currentMemberBudget(params.memberBudget, params.bucket, effectiveNowMs, params.state, params.nowMs);
 
   const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
   const officialUtilPpm =
@@ -1566,6 +1573,7 @@ function evaluatePreToolPoolState(
 
   const clockOffsetMs = state.syncHealth?.clockOffsetMs ?? 0;
   const eval5h = evaluateSingleWindowBudget({
+    state,
     bucketId: fiveHourBucketId,
     bucket: fiveHourBucket,
     memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === fiveHourBucketId),
@@ -1574,6 +1582,7 @@ function evaluatePreToolPoolState(
     clockOffsetMs,
   });
   const evalWeekly = evaluateSingleWindowBudget({
+    state,
     bucketId: weeklyBucketId,
     bucket: weeklyBucket,
     memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === weeklyBucketId),
@@ -1592,6 +1601,7 @@ function evaluatePreToolPoolState(
       seenIds.add(b.bucketId);
       candidates.push(
         evaluateSingleWindowBudget({
+          state,
           bucketId: b.bucketId,
           bucket: b,
           memberBudget: state.myBucketBudgets.find((mb) => mb.bucketId === b.bucketId),
@@ -1606,6 +1616,7 @@ function evaluatePreToolPoolState(
       seenIds.add(mb.bucketId);
       candidates.push(
         evaluateSingleWindowBudget({
+          state,
           bucketId: mb.bucketId,
           bucket: state.buckets.find((b) => b.bucketId === mb.bucketId),
           memberBudget: mb,
@@ -2363,6 +2374,24 @@ function repeatedQuotaStop(input: HookStdinPayload, pluginDataDir: string, state
   }).has(band);
 }
 
+// A blocked turn may have no PostInvocation. Use an exclusive cross-process
+// claim so concurrent sessions request a single asynchronous refresh.
+function claimQuotaRefresh(dir: string, nowMs: number): boolean {
+  const marker = path.join(dir, ".quota-refresh");
+  const lock = marker + ".lock";
+  try {
+    if (fs.existsSync(lock) && Date.now() - fs.statSync(lock).mtimeMs > 60_000) fs.unlinkSync(lock);
+    fs.writeFileSync(lock, "", {flag: "wx", mode: 0o600});
+    try {
+      const previous = fs.existsSync(marker) ? Number(fs.readFileSync(marker, "utf8")) : 0;
+      if (previous > 0 && previous <= nowMs && nowMs - previous < POST_INVOCATION_REFRESH_STALE_MS) return false;
+      // Transient scheduling hint only. No fsync on the hook hot path.
+      fs.writeFileSync(marker, String(nowMs), {mode: 0o600});
+      return true;
+    } finally { fs.unlinkSync(lock); }
+  } catch { return false; }
+}
+
 function handlePreInvocation(params: {
   input: HookStdinPayload;
   state: QuotaStateSnapshot | null;
@@ -2412,6 +2441,15 @@ function handlePreInvocation(params: {
     !isStrictlyBoundFamilyAccount(state, pluginDataDir)
   ) {
     return {};
+  }
+
+  if (state.mode === "authorized_family" && !state.pendingSwitch &&
+      nowMs - (state.quotaUpdatedAtMs ?? state.updatedAtMs) > SESSION_WARMUP_STALE_MS &&
+      claimQuotaRefresh(pluginDataDir, nowMs)) {
+    spawnDetachedSyncWorker({
+      transcriptPath: input.transcriptPath ?? "", conversationId: input.conversationId ?? "",
+      pluginDataDir, pluginRootDir, reason: "pre_invocation_refresh", mode: "sync", leaseOp: "none",
+    }, env, onSpawnDetached);
   }
 
   const decision = evaluateTurnGuardrail({
@@ -3073,7 +3111,7 @@ function handlePostInvocation(params: {
       env,
       onSpawnDetached,
     );
-  } else if (nowMs - quotaTs > POST_INVOCATION_REFRESH_STALE_MS) {
+  } else if (nowMs - quotaTs > POST_INVOCATION_REFRESH_STALE_MS && claimQuotaRefresh(pluginDataDir, nowMs)) {
     spawnDetachedSyncWorker(
       {
         transcriptPath: input.transcriptPath ?? "",

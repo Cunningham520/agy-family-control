@@ -205,7 +205,7 @@ test("v0.7.0 (b): dist/hooks/hook-runner.mjs has ZERO node:sqlite, ZERO node:net
       `hook-runner.mjs MUST ONLY import node:* built-ins, found '${spec}'`,
     );
   }
-  assert.equal(HOOK_CLIENT_VERSION, "0.7.5");
+  assert.equal(HOOK_CLIENT_VERSION, "0.7.6");
 });
 
 test("v0.7.0 (a): ZERO hook output ever emits non-empty systemMessage.metadata across SessionStart & PreInvocation", async (t) => {
@@ -621,7 +621,7 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
     onSpawnDetached: () => {},
   });
   const hb1 = JSON.parse(fs.readFileSync(hbPath, "utf8")) as { hookSeq: number; version: string };
-  assert.equal(hb1.version, "0.7.5");
+  assert.equal(hb1.version, "0.7.6");
   assert.equal(hb1.hookSeq, 1);
 
   // Rapid non-blocking PreToolUse calls within 5s are throttled (hookSeq stays 1, always emits decision:"allow")
@@ -942,4 +942,29 @@ test("v0.7.0 (h): HEAVY_TASK_LOW_QUOTA_PREFLIGHT & advisories fire AT MOST ONCE 
       `${rel} MUST NOT contain continuous setInterval() background polling loops!`,
     );
   }
+});
+
+
+test("PreInvocation refreshes a stalled locked desktop before termination and coalesces parallel retries", async t => {
+  const data = makeTempDir("agy-refresh-locked-");
+  t.after(() => fs.rmSync(data, {recursive:true, force:true}));
+  const file = path.join(data, "quota-state.json");
+  const snap = makeSnapshot({quotaUpdatedAtMs: NOW_MS - 3_722_000, updatedAtMs: NOW_MS,
+    lockedBuckets:["gemini-5h"], realtimeAvailable:false});
+  fs.writeFileSync(file, JSON.stringify(snap));
+  const requests: DetachedSpawnRequest[] = [];
+  const run = (nowMs: number) => executeHookEvent({eventName:"PreInvocation", pluginDataDir:data,
+    nowMs, input:{invocationNum:0, conversationId:"test-refresh", modelName:"gemini-3-pro"},
+    onSpawnDetached: req => requests.push(req)});
+  const first = await run(NOW_MS);
+  assert.equal(first.terminationBehavior, "terminate");
+  await Promise.all([run(NOW_MS + 1), run(NOW_MS + 2)]);
+  assert.deepEqual(requests.map(r => r.reason), ["pre_invocation_refresh"]);
+  await run(NOW_MS + 31_000);
+  assert.equal(requests.length, 2);
+  fs.writeFileSync(file, JSON.stringify({...snap, lockedBuckets: [], quotaUpdatedAtMs:NOW_MS + 60_000}));
+  assert.notEqual((await run(NOW_MS + 62_000)).terminationBehavior, "terminate");
+  fs.writeFileSync(file, JSON.stringify({...snap, mode:"personal_bypass",activeAccountBlindId:null}));
+  await run(NOW_MS + 93_000);
+  assert.equal(requests.filter(r => r.mode === "sync").length, 2);
 });

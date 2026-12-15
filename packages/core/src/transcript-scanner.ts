@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import {
   computeIdempotentEventId,
   computePayloadHash,
@@ -1610,6 +1611,12 @@ export interface ScanTranscriptParams {
 export async function scanTranscriptIncremental(
   params: ScanTranscriptParams,
 ): Promise<SingleFileScanSummary> {
+  return scanTranscriptIncrementalAttempt(params, 3);
+}
+
+async function scanTranscriptIncrementalAttempt(
+  params: ScanTranscriptParams, retries: number,
+): Promise<SingleFileScanSummary> {
   const resolvedPath = path.resolve(params.transcriptPath);
   if (!fs.existsSync(resolvedPath)) {
     return {
@@ -1653,7 +1660,7 @@ export async function scanTranscriptIncremental(
     };
   }
 
-  const existingCp = params.stateDb.db
+  const readCheckpoint = () => params.stateDb.db
     .prepare(
       `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model,
               step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio
@@ -1672,6 +1679,8 @@ export async function scanTranscriptIncremental(
         last_cache_hit_ratio?: number;
       }
     | undefined;
+
+  const existingCp = readCheckpoint();
 
   if (
     existingCp &&
@@ -2422,6 +2431,13 @@ export async function scanTranscriptIncremental(
 
   params.stateDb.db.exec("BEGIN IMMEDIATE");
   try {
+    // Parsing and encryption await outside the write transaction. Another
+    // hook may have committed these exact deltas, even on a different connection.
+    if (!isDeepStrictEqual(existingCp, readCheckpoint())) {
+      params.stateDb.db.exec("ROLLBACK");
+      if (retries === 0) return Promise.reject(new Error("scanner_checkpoint_busy"));
+      return scanTranscriptIncrementalAttempt({...params, fastCheckpointIndex: undefined}, retries - 1);
+    }
     upsertCpStmt.run(
       pHash,
       resolvedPath,
@@ -2521,6 +2537,12 @@ export interface ScanConversationDbParams {
 export async function scanConversationDbIncremental(
   params: ScanConversationDbParams,
 ): Promise<SingleFileScanSummary> {
+  return scanConversationDbIncrementalAttempt(params, 3);
+}
+
+async function scanConversationDbIncrementalAttempt(
+  params: ScanConversationDbParams, retries: number,
+): Promise<SingleFileScanSummary> {
   const resolvedPath = path.resolve(params.sessionDbPath);
   if (!fs.existsSync(resolvedPath)) {
     return {
@@ -2565,7 +2587,7 @@ export async function scanConversationDbIncremental(
     };
   }
 
-  const existingCp = params.stateDb.db
+  const readCheckpoint = () => params.stateDb.db
     .prepare(
       `SELECT file_len, mtime_ms, wal_mtime_ms, wal_size, current_inherited_model,
               step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio
@@ -2584,6 +2606,8 @@ export async function scanConversationDbIncremental(
         last_cache_hit_ratio?: number;
       }
     | undefined;
+
+  const existingCp = readCheckpoint();
 
   if (
     existingCp &&
@@ -3022,6 +3046,13 @@ export async function scanConversationDbIncremental(
 
   params.stateDb.db.exec("BEGIN IMMEDIATE");
   try {
+    // Parsing and encryption await outside the write transaction. Another
+    // hook may have committed these exact deltas, even on a different connection.
+    if (!isDeepStrictEqual(existingCp, readCheckpoint())) {
+      params.stateDb.db.exec("ROLLBACK");
+      if (retries === 0) return Promise.reject(new Error("scanner_checkpoint_busy"));
+      return scanConversationDbIncrementalAttempt({...params, fastCheckpointIndex: undefined}, retries - 1);
+    }
     upsertCpStmt.run(
       pHash,
       resolvedPath,

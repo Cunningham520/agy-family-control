@@ -82,6 +82,7 @@ import {
   analyzeQuotaCheckpointSegment,
   computeBindingBucketAndFallbackHint,
   computeBucketBurnRateEwma,
+  currentMemberBudget,
   detectShortWindowSpike,
 } from "./quota-engine.ts";
 import {
@@ -1887,6 +1888,8 @@ export class FamilyControlRuntime {
       computeBindingBucketAndFallbackHint(buckets, nowMs);
     const swarmTreeRollups = stateDb.querySwarmTreeRollups(8);
 
+    let confirmedMemberUsage = activeAccountBlindId === prevSnapshot.activeAccountBlindId
+      ? prevSnapshot.confirmedMemberUsage ?? [] : [];
     let myBucketBudgets = prevSnapshot.myBucketBudgets;
     let lockedBuckets: string[] = [...(prevSnapshot.lockedBuckets ?? [])];
     let peerActiveLeases = prevSnapshot.peerActiveLeases;
@@ -2148,6 +2151,15 @@ export class FamilyControlRuntime {
               this.clearChatCryptoCache();
             }
             myBucketBudgets = pulseOut.response.myBucketBudgets;
+            if (sampled && quotaSource === "desktop" && mode === "authorized_family") {
+              confirmedMemberUsage = myBucketBudgets.flatMap(raw => {
+                const live = buckets.find(item => item.bucketId === raw.bucketId);
+                if (live?.resetAtMs == null || Math.abs(live.resetAtMs - raw.windowResetAtMs) > 150_000 ||
+                    raw.poolOfficialRemainingPpm === null) return [];
+                const b = currentMemberBudget(raw, live, nowMs + config.clockOffsetMs);
+                return b ? [{bucketId: b.bucketId, windowResetAtMs: b.windowResetAtMs, usedPpm: b.myUsedPpm}] : [];
+              });
+            }
             lockedBuckets = Array.isArray(pulseOut.response.lockedBuckets)
               ? [...pulseOut.response.lockedBuckets]
               : [];
@@ -2358,6 +2370,7 @@ export class FamilyControlRuntime {
       locale: config.locale,
       updatedAtMs: nowMs,
       quotaUpdatedAtMs: sampled ? nowMs : prevSnapshot.quotaUpdatedAtMs ?? 0,
+      confirmedMemberUsage: mode === "authorized_family" && !pendingSwitch ? confirmedMemberUsage : [],
       quotaSource, quotaError, identityGeneration, identityError, realtimeAvailable,
       grantsUpdatedAtMs: prevSnapshot.grantsUpdatedAtMs ?? null,
       lsVersion,
