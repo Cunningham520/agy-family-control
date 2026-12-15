@@ -1,12 +1,12 @@
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>Real-time quota monitoring, collision-free coordination &amp; Cloud &amp; Tide visual console for Antigravity family groups</strong></p>
-  <p><em>v0.7.4 · Windows / macOS / Linux · Strict Family vs. Personal Isolation · 0-Token <code>/fc</code> Commands · Never Auto-Downgrades · Offline-Ready or Self-Hosted</em></p>
+  <p><strong>Antigravity plugin and self-hosted dashboard for family quotas</strong></p>
+  <p><em>Track your share and the family balance across five-hour and weekly windows, and request extra quota when needed.</em></p>
 
   <p>
     <a href="./README.md"><img src="https://img.shields.io/badge/文档-简体中文（默认）-2563EB?style=flat-square" alt="Chinese README (Default)" /></a>
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4"><img src="https://img.shields.io/badge/Release-v0.7.4-10B981?style=flat-square" alt="Release v0.7.4" /></a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest"><img src="https://img.shields.io/github/v/release/Cunningham520/agy-family-control?style=flat-square&amp;label=Release&amp;color=10B981" alt="Latest stable release" /></a>
     <a href="#4-quickstart-windows--macos--linux--self-hosting"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
     <a href="#2-features--live-screenshots"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -14,8 +14,12 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4">Download v0.7.4</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
+  <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download latest release</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
+
+**[Quota fixes in v0.7.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6)** Concurrent scans now count each conversation step once. The plugin caps personal estimates at the observed family usage for the same window. After 15 minutes without a fresh reading, new estimates alone cannot trigger a new personal lock.
+
+**Already installed?** Open **Family Control → Check → Update now**. The plugin waits for idle conversations and keeps your existing enrollment and settings.
 
 **Illustrated guides**  [中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 
@@ -34,17 +38,17 @@ Choose **家庭配额控制** in the sidebar. The **User guide** button follows 
 
 ![Family Control toolbar with User guide highlighted](./docs/guides/guide-button-en.png)
 
-Open **Sync & Safety**. Paste this device’s join string, click **Parse & Fill**, check the sync address and use **Test Link**. Enter your Family Shared Key separately and click **Enroll Device**. Each computer needs its own join string. All fields shown here are fictional.
+In **Sync & Safety**, paste the **Device invitation** from your administrator, enter the **Family Passkey** sent separately, and select **Enroll Device**. Use a separate invitation for each device. Open **Device name and connection test** if you need to troubleshoot. The screenshot below shows the older form.
 
 ![Demo enrollment form with separate join string and family passkey fields](./docs/guides/enrollment-en.png)
 
 </details>
 
-**Updates and linked families** — Default installations check GitHub for stable releases every six hours. Select **Update now** in Family Control to download and verify a release. Installation and plugin reload wait for idle conversations. Re-enable the plugin later if the host cannot reload it or to refresh a resident sidecar.
+**Update notifications** — Starting with v0.7.5, your family hub can flag a new release during sync. The plugin checks GitHub before showing a banner in an open panel. Default installations also check every six hours. If your host cannot reload the plugin, re-enable it after installation.
 
-Switch to an unbound account and use its own join string under Binding & Security. Returning to a linked login restores its family. The Members tab shows previously authorized families as read-only usage cards. Reporting and enforcement follow only the active account.
+**Switching accounts** — Use the new account’s device invitation under **Sync & Safety**. Switching back restores the linked family. The Members tab shows other authorized families in read-only mode. Only the active account reports usage and follows its quota policy.
 
-> **Overview**: `agy-family-control` is a cross-platform (**Windows / macOS / Linux**) Antigravity plugin and self-hosted dashboard for family groups. Standalone setups and personal accounts stay **100% isolated (never throttled, zero uploads)**. Once joined to a family hub, members get **unified dual-window comparison meters, usage reconciliation, heavy-task slot queues, democratic override votes, 6-member encrypted chat, 12-month cooldown & renewal ledgers, and multi-channel offline alerts**. **Tracks Antigravity model quotas and Paid AI Credits only (Flow Credits excluded) and never auto-downgrades your model.**
+Family limits apply only to linked family accounts. Switching to a personal account stops usage reports to the family hub. Use `/fc` to check quota locally without a model call. The plugin tracks paid AI Credits separately, excludes Flow credits, and never switches models automatically.
 
 ---
 
@@ -80,7 +84,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 - **Dual-Cycle Precision Gauges**: Tracks all 4 windows with 28-segment bars, 6-tier alerts, daily pace guidance, and reset timestamps—plus a gentle suggestion to switch to Gemini when Claude / GPT runs low (never auto-downgraded).
 - **Separate Paid AI Credits Protection**: Monitors paid credits separately and activates a hard-lock when free pools drop to `<= 1%` or credits drop unexpectedly.
-- **Usage Reconciliation Ruler**: Compares official total consumption against reported plugin totals, highlighting any unattributed gap and pointing out authorized seats without the plugin installed.
+- **Personal progress and family balance** appear separately. With a 25% allocation, 100% on your meter means you have used your 25% share. If the entire family has used just 7.6124% in that window, your meter can show at most about 30.45%.
+- **Usage reconciliation** compares the observed pool total with member estimates. Unattributed usage stays separate. Confirmed limits, zero allocations, account restrictions and credit protection remain in effect during sampling outages.
 
 ![Model Quotas, Paid Credit Guard and Usage Reconciliation](./assets/preview-en-web-reconciliation.png)
 *Left: 28-segment precision gauges for Gemini and Claude / GPT plus Paid AI Credits guardrail. Right: official vs. plugin-reported reconciliation ruler and uninstalled-seat alerts*
@@ -96,7 +101,7 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 - **180s Leases & Cooperative Slot Queue**: Anonymously broadcasts active `/swarm` or `/goal` occupancy with countdowns and upcoming reservations—plus polite handover requests to avoid collisions.
 - **Public Violations & Integrity Feed**: Read-only for every member and admin (cannot be deleted), logging unauthorized usage attempts and client tamper alerts fairly.
-- **One-Click Device Onboarding**: Issue one-time enrollment codes, `agy-join://` strings, and QR codes (never embedding the Family Passkey) with optional seat pre-binding.
+- **Device invitations** are issued separately for each device. Send the family passkey through a separate channel. It is not part of the invitation.
 
 ![Task Leases, Violations Feed and Add Device Panel](./assets/preview-en-web-leases.png)
 *Overview bottom strip: active 180s heavy-task lease & slot queue (left), public violations & safety feed (center), and one-time enrollment code / join package issuer (right)*
@@ -120,7 +125,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 ### 2.5 Temporary Boost Votes & 6-Member Encrypted Group Chat
 
-- **Democratic Override Voting**: One vote per authorized member; majority approval unlocks temporary extra quota immediately (auto-expiring at window reset), with encrypted reasons, withdrawals, and configurable quorum rules.
+- **Five-hour boosts** let each member raise their limit to 50% of the pool once per model pool per five-hour window, across all devices. The provider’s five-hour reset leaves weekly usage and limits unchanged.
+- **Weekly increases** require a vote. Review members’ current usage before voting. Approved increases expire when the corresponding window resets.
 - **6-Member End-to-End Encrypted Chat**: Supports a shared family lobby and private sub-rooms with one-click anonymized quota status cards, synced live between Web and IDE.
 
 | Web Console · Temporary Quota Votes | Web Console · Family Encrypted Chat |
@@ -168,7 +174,7 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 ### 2.9 Owner Insights, Usage Trends, Export & Version Controls
 
-- **Strict Role Separation**: Members see overall pool status and votes only; the Owner unlocks per-member model shares on a unified scale, a 30-day comparative leaderboard, 24h / 7d / 30d smooth Bézier trend charts, and filterable CSV / JSON exports.
+- **Member and owner access** — Members can review current usage when voting. Owners can also unlock model breakdowns, 30-day member comparisons, historical trends and CSV or JSON exports.
 - **Pricing, Activity Log & Version Gate**: Sync or customize model rates, review admin activity logs, and optionally restrict trusted plugin build hashes or set a minimum plugin version.
 
 ![Owner Insights: Member Model Breakdown and Usage Trends](./assets/preview-en-web-owner.png)
@@ -199,6 +205,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 ---
 
 ### 2.12 Unified 6-Tier Alert Scale
+
+Personal alerts fire once per threshold at **80%, 95% and 100%** of your allowance in each window. The table below describes the separate meter colors.
 
 | Tier | Used % | Color | Behavior |
 | :---: | :---: | :---: | :--- |
@@ -308,8 +316,8 @@ Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile .\SHA256SUMS.txt
 Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
-# Optional: pin version or pre-stage a family join URI
-powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.4 -JoinPackage "agy-join://v1/..." -Force
+# To stage a device invitation during installation, use this command instead with your own invitation.
+# powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -JoinPackage "agy-join://v1/..." -Force
 ```
 
 **macOS / Linux (Bash):**
@@ -375,7 +383,7 @@ Offline standalone mode works immediately with zero outbound requests. For 2–6
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | Complete Chinese operations manual, onboarding guide & known limitations |
 | [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | Account switching, multi-family read-only viewing & device receipts |
 | [docs/06-ui.md](./docs/06-ui.md) | Cloud & Tide visual design system guide & verification |
-| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.1.0` – `v0.7.4`) |
+| [CHANGELOG.md](./CHANGELOG.md) | Full release history |
 | [PRIVACY.md](./PRIVACY.md) | Privacy boundaries, zero-exfiltration rules & self-erase details |
 | [SECURITY.md](./SECURITY.md) | Security architecture, vulnerability disclosure & build verification |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Contributor guidelines & verification gates |

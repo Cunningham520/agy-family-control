@@ -1,12 +1,12 @@
 <div align="center">
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
-  <p><strong>Antigravity 家庭组配额实时监控、防撞车协作治理与云海星衡可视化控制套件</strong></p>
-  <p><em>v0.7.4 · Windows / macOS / Linux 全平台 · 严格区分家庭号与个人号 · 0-Token <code>/fc</code> 快捷查额 · 绝不擅自降档模型 · 离线可用 / 支持自建云端同步</em></p>
+  <p><strong>Antigravity 家庭配额管理插件与自托管看板</strong></p>
+  <p><em>分开查看个人份额与家庭余量，跟踪 5 小时和每周用量，按需申请临时提额。</em></p>
 
   <p>
     <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4"><img src="https://img.shields.io/badge/Release-v0.7.4-10B981?style=flat-square" alt="Release v0.7.4" /></a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/latest"><img src="https://img.shields.io/github/v/release/Cunningham520/agy-family-control?style=flat-square&amp;label=Release&amp;color=10B981" alt="最新正式版" /></a>
     <a href="#4-快速安装windows--macos--linux与自托管部署"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
     <a href="#2-功能全景与实拍截图"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -14,8 +14,12 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4">下载 v0.7.4</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
+  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载最新正式版</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
+
+**[v0.7.6 配额修复](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6)**　修复并发扫描同一会话导致的重复记账，并用同一窗口的官方整池消耗校正个人用量估算。官方读数超过 15 分钟未刷新时，仅凭新增估算不会触发新的个人限额锁定。
+
+**已安装插件？** 打开「家庭配额控制」→「检查更新」→「一键更新」。插件会在对话空闲后安装，保留绑定和设置。
 
 **使用教程**　[中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 
@@ -34,17 +38,17 @@
 
 ![插件顶部使用教程按钮](./docs/guides/guide-button-zh-CN.png)
 
-打开「绑定与安全」，粘贴本机加入串，点「解析填充」。核对同步地址并「测试连通」，单独填入家庭共享密钥，再点「绑定设备」。每台电脑需要独立的加入串。下图均为虚构示例。
+在「绑定与安全」粘贴管理员发来的**设备邀请**，输入另行收到的**家庭共享口令**，点击「绑定设备」。每台设备使用独立邀请。需要排查连接时，再展开「设备名称和连接测试」。下图为旧版示例。
 
 ![一键加入字符串、家庭共享口令和绑定设备按钮](./docs/guides/enrollment-zh-CN.png)
 
 </details>
 
-**更新与切号**　打开家庭配额控制，点击版本旁的「检查更新」，或等新版本通知出现后点「一键更新」。默认安装每 6 小时向 GitHub 检查一次稳定版。插件校验下载包后等待对话空闲，单独重载插件服务。若主机不支持热重载或需要更新常驻侧栏，可在方便时重新启用插件。
+**更新提醒**　从 v0.7.5 起，家庭同步服务可以在同步时提示有新版。插件向 GitHub 核实正式版本后，在已打开的面板显示提醒。默认安装也会每 6 小时检查一次。若宿主不支持热重载，可在安装完成后重新启用插件。
 
-换到未绑定账号后，在「绑定与安全」用该家庭的新加入串绑定一次。返回原账号时自动恢复原家庭。打开「家庭成员」可以查看仍授权的旧家庭用量，只有当前账号参与上报和配额限制。
+**切换账号**　新账号可在「绑定与安全」使用对应家庭的设备邀请绑定。切回已绑定账号时自动恢复原家庭。「家庭成员」中仍获授权的其他家庭用量仅供查看，只有当前账号参与上报和配额限制。
 
-> **一句话定位**：`agy-family-control` 是一款支持 **Windows / macOS / Linux** 的 **Antigravity 家庭组配额控制与协作插件**。未加入家庭或切换到个人号时完全隔离、零上传、不限流；绑定家庭后可一站式实现**双周期配额星盘与对比图、用量核对、重任务错峰排麦、临时提额民主投票、6 人加密群聊、12 个月冷却期台账、续费分摊与多渠道离线提醒**。**仅统计 Antigravity 模型配额与付费 AI Credits（不含 Flow 积分），且绝不擅自降档你选择的模型。**
+家庭策略仅对已绑定的家庭账号生效。切换到个人账号后，插件停止向家庭服务上报用量。可用 `/fc` 在本地查额，无需调用模型。插件单独跟踪付费 AI Credits，不包含 Flow 积分，也不会自动切换模型。
 
 ---
 
@@ -80,7 +84,8 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 - **双周期精细刻度**：清晰展示 4 个模型池余量、6 档预警色标、日均建议可用配速及具体重置时刻，并在 Claude / GPT 偏紧而 Gemini 充裕时给出温和切换建议（绝不自动降档）。
 - **付费 AI Credits 分列防误扣**：单独监测付费积分余量，免费池临近见底（`<= 1%`）或积分异常减少时自动拦停防误扣。
-- **账实用量核对**：将官方总消耗与已装插件成员回传之和并排比对，斜纹标出未归因差额，并定位未装插件席位，绝不凭空猜测个人消耗。
+- **个人进度与家庭余量**分开显示。若个人份额为整池的 25%，个人进度达到 100% 表示用完了这 25%。例如同一窗口整池只用了 7.6124%，个人进度最多约为 30.45%。
+- **用量核对**将官方整池消耗与成员上报的估算值对比。未归因差额单独标出，不分摊给成员。已确认的限额、零配额、账号限制和付费积分保护在采样中断时仍生效。
 
 ![模型配额刻度、付费防误扣与用量核对](./assets/preview-web-reconciliation.png)
 *网页端模型配额与用量核对：左栏 28 格精密刻度与付费 AI Credits 护栏状态，右栏官方总已用 vs 成员回传对比标尺与未装插件提醒*
@@ -96,7 +101,7 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 - **180 秒租约与排麦队列**：运行 `/swarm` 或 `/goal` 等重任务时匿名展示占用倒计时与排队预约，支持发送礼貌交接请求，避免多人同时撞车。
 - **全员公开异常记录**：越权使用尝试、异常掉额或插件文件改动均对全组只读公开（管理员也无法私自删除），确保公平透明。
-- **一键添加设备**：快速生成一次性绑定码、一键加入串与二维码（不含家庭口令，避免单渠道泄露），并可预设绑定席位与有效期。
+- **添加设备**时，管理员为每台设备生成一份邀请。邀请不含家庭共享口令，请通过另一渠道发送口令。
 
 ![重任务租约与排麦队列、违规与异常记录及添加设备](./assets/preview-web-leases.png)
 *总览下栏三联工作区：左侧 180 秒重任务租约与排麦队列，中间全员公开异常与违规记录，右侧一次性绑定码与加入串签发*
@@ -120,7 +125,8 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 ### 2.5 单窗口临时提额投票与 6 人加密群聊
 
-- **临时提额民主表决**：授权成员一人一票，同意过半即在当前窗口临时放宽额度（到期自动恢复），支持附带加密申请说明、随时撤回与自定义法定人数规则。
+- **5 小时临时提额**　每个模型池的 5 小时窗口内，每位成员有一次自助提额机会，可将个人上限提高至整池的 50%。同一成员的多台设备共用这次机会。官方窗口刷新后，5 小时用量重置，周用量和周上限保持不变。
+- **周额度提额**需要投票。投票前可以查看成员当前用量。获批的临时额度只在对应窗口内有效。
 - **6 人端到端加密群聊**：支持大厅群与自定义私有小组，一键发送脱敏配额状态卡，网页端与插件侧栏实时同步。
 
 | 网页端 · 临时提额民主表决 | 网页端 · 6 人家庭加密群聊 |
@@ -168,7 +174,7 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 ### 2.9 主号专属洞察、趋势分析与客户端版本管理
 
-- **严格权限隔离**：普通成员仅见整体配额与投票，主号使用主号密钥解锁后方可查看各成员模型占比、统一比例 30 天成员消耗对比、24h / 7 天 / 30 天交互式趋势曲线与对账导出（CSV / JSON）。
+- **成员与主号权限**　成员可在投票时查看当前用量。主号解锁后还可查看各成员的模型占比、30 天消耗对比和历史趋势，并导出 CSV 或 JSON 对账数据。
 - **价目校准与版本要求**：支持在线同步或自定义模型参考单价、查看管理员操作记录，并可按需设置受信任插件指纹白名单与最低插件版本要求。
 
 ![主号专属洞察：各成员模型分布、30 天消耗对比与趋势曲线](./assets/preview-web-owner.png)
@@ -199,6 +205,8 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 ---
 
 ### 2.12 全端统一 6 档预警刻度
+
+个人份额用到 **80%、95% 和 100%** 时，插件在对应窗口的每个阈值提醒一次。下表说明配额条的颜色分档。
 
 | 告警档位 | 已用比例 | 色标 | 行为说明 |
 | :---: | :---: | :---: | :--- |
@@ -307,8 +315,8 @@ Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile .\SHA256SUMS.txt
 Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
-# 可选：指定版本或顺带暂存一键加入串
-powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.4 -JoinPackage "agy-join://v1/..." -Force
+# 如需在安装时暂存设备邀请，可改用以下命令。请将示例替换为本机邀请。
+# powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -JoinPackage "agy-join://v1/..." -Force
 ```
 
 **macOS / Linux（Bash）：**
@@ -374,7 +382,7 @@ bash ./scripts/install.sh --uninstall --purge-data
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | 完整用户操作手册、分步上手指南、排障速查与已知限制说明 |
 | [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | 切号隔离、多家庭只读授权查询与设备回执说明 |
 | [docs/06-ui.md](./docs/06-ui.md) | 云海星衡（Cloud & Tide）界面设计规范与校验说明 |
-| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.1.0` – `v0.7.4`） |
+| [CHANGELOG.md](./CHANGELOG.md) | 完整版本更新记录 |
 | [PRIVACY.md](./PRIVACY.md) | 隐私边界、零隐私外泄清单与退出清除机制说明 |
 | [SECURITY.md](./SECURITY.md) | 安全架构、漏洞披露与构建校验说明 |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | 开发者贡献指南与质量门禁 |
