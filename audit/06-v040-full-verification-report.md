@@ -1,5 +1,7 @@
 # 06 — `v0.4.0` 全仓独立 QA、安全与发布就绪终审报告
 
+> 历史资料。本文保留当时的设计、版本和验收结果。当前操作、故障处理及下载入口请查阅[维护中的文档](../docs/README.md)。
+
 - **项目名称**：`agy-family-control`（Windows 原生零知识 Antigravity 家庭配额协同、0-Token 预算护栏与合规账号管理插件）
 - **被审版本**：`v0.4.0` 全栈 Monorepo（`packages/core`、`packages/cf-hub`、`packages/hooks`、`packages/mcp-app`、`sidecars/monitor`、`rules/AGENTS.md`、`skills/family-control`、`install.ps1`、`uninstall.ps1`、`scripts/*`、`.github/workflows/ci.yml` 及全套双语文档）
 - **审计角色**：独立 QA、安全与发布就绪验证员（`qa-verifier`）

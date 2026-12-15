@@ -1,5 +1,7 @@
 # Antigravity Windows 原生扩展机制与 `agy-powertools` 深度技术审计报告
 
+> 历史资料。本文保留当时的设计、版本和验收结果。当前操作、故障处理及下载入口请查阅[维护中的文档](../docs/README.md)。
+
 > **文档编号**：`02-antigravity-mechanisms-and-powertools-audit`
 > **审计范围**：`agy-powertools`（v2.20.0 全量源码）、Antigravity 2.x 官方内置规范（Builtin Skills / Official Docs / Builtin Plugins / `sidecar_sdk`）以及 Windows 11 本机运行时实测（CLI / Language Server Connect RPC / SQLite Schema / `transcript.jsonl` / Win32 凭据与目录边界）。
 > **目标产品**：`agy-family-control` —— 面向 Windows 平台、准备在 GitHub 开源的原生 Antigravity 家庭配额监控、增量用量上报、预算熔断控制与合规账号管理插件。

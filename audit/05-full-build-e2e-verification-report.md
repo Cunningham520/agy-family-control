@@ -1,5 +1,7 @@
 # 05 — `v0.1.0` 全量生产构建、无依赖独立安装与端到端联调独立终审报告
 
+> 历史资料。本文保留当时的设计、版本和验收结果。当前操作、故障处理及下载入口请查阅[维护中的文档](../docs/README.md)。
+
 - **项目名称**：`agy-family-control`（Windows 原生零知识 Antigravity 家庭与小团队配额协同、0-Token 预算熔断护栏与合规账号管理插件）
 - **被审版本**：`v0.1.0` 全栈生产代码库（`packages/core`、`packages/hooks`、`packages/mcp-app`、`packages/cf-hub`、`sidecars/monitor`、`skills/family-control`、`install.ps1`、`uninstall.ps1`、`scripts/*`）
 - **审计角色**：独立技术、安全与开源质量保证审计员（`verifier` · Independent Technical, Security & Open-Source QA Auditor）

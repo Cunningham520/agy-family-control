@@ -1,5 +1,7 @@
 # `agy-family-control` 独立技术、安全与开源合规质量核验报告（QA Certificate）
 
+> 历史资料。本文保留当时的设计、版本和验收结果。当前操作、故障处理及下载入口请查阅[维护中的文档](../docs/README.md)。
+
 - **文档编号**：`audit/04-independent-verification-report`
 - **核验角色**：`verifier`（独立技术架构、密码学安全与 GitHub 开源质量审计员）
 - **核验范围**：`agy-family-control` 全量交付物（[`README.md`](../README.md)、[`docs/01`](../docs/01-整体可行性与风险合规审核报告.md)、[`docs/02`](../docs/02-需求机制优化与Antigravity原生增强方案.md)、[`docs/03`](../docs/03-功能构建蓝图与技术架构规格书.md)、[`audit/01`](./01-existing-docs-and-monitor-audit.md)、[`audit/02`](./02-antigravity-mechanisms-and-powertools-audit.md)、[`audit/03`](./03-cloudflare-domain-privacy-and-oss-audit.md)）及同级既有工作区隔离性

@@ -1,5 +1,7 @@
 # `agy-family-control` 专项审计报告（03）：Cloudflare 双域名零冲突部署、免费额度精算、零知识隐私加密与 GitHub 开源合规审核
 
+> 历史资料。本文保留当时的设计、版本和验收结果。当前操作、故障处理及下载入口请查阅[维护中的文档](../docs/README.md)。
+
 - **审计角色**：`cf-privacy-auditor`
 - **审计对象**：Windows 专属开源 Antigravity 家庭/小团队配额协同与合规切号插件 `agy-family-control`
 - **审计基线**：

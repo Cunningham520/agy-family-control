@@ -21,6 +21,8 @@
 
 **Already installed?** Open **Family Control → Check → Update now**. The plugin waits for idle conversations and keeps your existing enrollment and settings.
 
+**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [Documentation index](./docs/README.md)
+
 **Illustrated guides**  [中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 
 See page 2 for Antigravity → Plugins → Installed and page 3 for enrollment. Open **User guide** in the plugin or **User guides** on the dashboard. Sign in as an administrator on your dashboard to download the full handbook in either language.
@@ -110,7 +112,7 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 ### 2.4 Family vs. Personal Account Isolation & Plugin Guardrails
 
-- **Instant Personal Account Isolation**: Standalone setups and personal accounts disconnect automatically—zero blocking, zero uploads, switch freely mid-chat.
+- **Personal accounts** stop reporting usage to the family hub once identified. Family limits no longer apply. See [Privacy](./PRIVACY.md) for identity checks and GitHub requests.
 - **Safety Guardrails & Checks**: Manage the `<= 1%` Zero-Credit-Burn lock, `/goal` & `/swarm` low-quota reminders, optional Composer HUD, vote popups, join setup, and privacy checks in one clean tab.
 
 | Plugin `Accounts` Tab — Live Isolation | Inline Composer Strip & Account Switcher |
@@ -223,7 +225,7 @@ Personal alerts fire once per threshold at **80%, 95% and 100%** of your allowan
 
 | Layer | Mechanism | Uses CDP? | Modifies Shortcuts / Touches Credentials? | When Unavailable / Disabled |
 | :--- | :--- | :---: | :---: | :--- |
-| **Core Plugin** (MCP App "Family Quota Control" · Sidecar · 6 Hooks · Local Read-Only Quota RPC) | Standard unprivileged user-space, OS credential vault, event-driven with a 30-minute conversation activity window | **No (100% Zero-CDP)** | **No** | All core features (monitoring, hard-locks, voting, chat, ledger, personal isolation, health check, alerts) work natively |
+| **Core Plugin** (MCP App "Family Quota Control" · Sidecar · 6 Hooks · Local Read-Only Quota RPC) | Standard unprivileged user-space, OS credential vault, event-driven with a 30-minute conversation activity window | **No (100% Zero-CDP)** | **No** | Local data remains available. Sync, votes and chat need a connection |
 | **Optional Inline Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches only to an already-open local loopback Antigravity workbench page; masks emails | **Yes (loopback page only)** | **No (zero shortcut edits, zero OAuth / cookies)** | Explicit toggle in panel; silently degrades with zero feature loss |
 
 <details>
@@ -244,7 +246,7 @@ flowchart TB
             Core["Core Engine (packages/core) · Account Isolation · 6-Tier Alerts · Runway ETA · Integrity · Ledger"]
             Sidecar["Monitor Sidecar · Native OS Alerts & Vote Popups"]
             Crypto["End-to-End Encryption & Privacy Filter · OS Vault · Local Sync Log"]
-            MCP["Local stdio MCP Server (fc) · 7 Model Tools + 30 UI Tools"]
+            MCP["Local stdio MCP Server (fc) · Model and app-only tools"]
         end
 
         LS <--> Core
@@ -260,7 +262,7 @@ flowchart TB
 
     subgraph BypassGate["Personal vs. Family Isolation Boundary"]
         Probe{"Matches Enrolled Family Seat?"}
-        Silent["Personal / Standalone Account · Complete Local Isolation (0 Blocks · 0 Uploads)"]
+        Silent["Personal / Standalone Account · No family usage reporting or limits"]
     end
 
     Crypto --> Probe
@@ -285,7 +287,7 @@ flowchart TB
 | :--- | :--- |
 | `packages/core` | Core runtime, end-to-end encryption, read-only session calibration, account isolation, 6-tier alerts & burn-rate ETA, Paid Credit hard-lock, ledger & Health Check |
 | `packages/hooks` → `dist/hooks/` | 6-event Lifecycle Hooks (`hook-runner.mjs`, `sync-detached.mjs`), strict family-only blocking, once-per-conversation dedup & 0-token `/fc` commands |
-| `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`fc`) and zero-CDN single-file 5-tab MCP App (`app.html`, `266.7 KiB`) |
+| `packages/mcp-app` → `dist/mcp-app/` | Local stdio MCP Server (`fc`) and zero-CDN single-file 5-tab MCP App (`app.html`) |
 | `packages/cf-hub` | Self-hosted Cloudflare Workers + Durable Objects + D1 hub and bilingual Cloud & Tide Web Console |
 | `packages/server-node` | Zero-dependency Node 22 `node:sqlite` + Docker self-hosted server (no Cloudflare account required) |
 | `packages/cli` | Zero-dependency cross-OS unified CLI (`status` / `doctor` / `join` / `deploy` / `open` / `host` / `install`) |
@@ -350,20 +352,22 @@ pnpm install && pnpm build && pnpm typecheck && pnpm version:check && pnpm test 
 ```powershell
 # Windows local install / uninstall (add -PurgeData -PurgeCredentials for a full purge)
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Force
-powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
+# Uninstall only when needed
+# powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
 ```
 
 ```bash
 # macOS / Linux local install / uninstall
 bash ./scripts/install.sh --force
-bash ./scripts/install.sh --uninstall --purge-data
+# Optional uninstall, keeping local data
+# bash ./scripts/install.sh --uninstall
 ```
 
 ### 4.4 Self-Hosted Hub (Cloudflare Workers / `workers.dev` / Docker / Node 22)
 
-Offline standalone mode works immediately with zero outbound requests. For 2–6 member encrypted sync, pick any of three options:
+Local data is available offline. Standard installations check GitHub for releases. The following options support self-hosted family sync.
 
-1. **Cloudflare Workers + D1 + Durable Objects (Dual-Subdomain Recommended, `<1%` Free Tier)**:
+1. **Cloudflare Workers + D1 + Durable Objects (dual subdomains)**:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
    ```
@@ -386,6 +390,7 @@ Offline standalone mode works immediately with zero outbound requests. For 2–6
 | [CHANGELOG.md](./CHANGELOG.md) | Full release history |
 | [PRIVACY.md](./PRIVACY.md) | Privacy boundaries, zero-exfiltration rules & self-erase details |
 | [SECURITY.md](./SECURITY.md) | Security architecture, vulnerability disclosure & build verification |
+| [Maintenance map](./AI-MAINTENANCE.md) | Source, documentation, verification and issue history (Chinese) |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Contributor guidelines & verification gates |
 
 ---

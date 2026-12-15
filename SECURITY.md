@@ -2,6 +2,8 @@
 
 ## 1. Supported Versions & Platform Scope
 
+The current documentation covers [v0.7.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6). Use the [latest stable release](https://github.com/Cunningham520/agy-family-control/releases/latest) for new installations.
+
 `agy-family-control` is a **cross-platform** Antigravity plugin targeting **Windows 10 (21H2+) / Windows 11**, **macOS**, and **Linux** running **Node.js 22.5+** and **Antigravity 2.38+**, paired with an optional self-hosted **Cloudflare Workers + SQLite Durable Objects + D1** hub or **Docker / Node 22 SQLite** self-hosted server (`packages/server-node`).
 
 | Version | Supported | Security Updates |
@@ -48,7 +50,7 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
 - **L5 — Server-Side Zero-PII Statistical Forensics (`0006_v7_hardening_forensics.sql`)**: Even against a modified client, the server enforces monotonic `MAX()` bucket high-water marks (`usage_bucket_high_water`, raising `bucket.rollback`), anonymous `K_blind`-salted per-session watermarks (`session_watermarks` -> `session.wipe`), `payload.anomaly` heuristics, `lock.bypassed` post-lock consumption checks, 14-day multi-drop intersection scoring (`forensics_drop_snapshots`), and 30-day solo-active-window `$/1%` peer calibration (`forensics_solo_samples`) to detect proportional under-reporting — all with **0 PII**.
 - **L6 — Trusted Client Build Hash Whitelist**: Admins manage `expected_client_hashes_json` in the Web Console to distinguish outdated official builds from modified clients.
 
-### 3.3 v0.7.0 Cryptographic, Authentication & Transport Hardening
+### 3.3 Cryptographic, Authentication & Transport Hardening
 - **Client-Side Dual-Key Zero-Knowledge Hierarchy & Cross-OS Vault**:
   - The 256-bit `Family Passkey` never leaves the member's machine. Secrets and device `Ed25519` private keys are sealed using OS-native vaults: **Windows CurrentUser DPAPI** (`stdin`-only transfer + CredMan `agy-family-control:vault:<familyId>`), **macOS Keychain** (`security`), or **Linux Secret Service (`secret-tool`) / `0600` encrypted keyfile fallback**. Decrypted `CryptoKey` handles are cached non-extractably in process memory (eliminating per-message DPAPI subprocess freezes).
   - `PBKDF2-HMAC-SHA256` (600,000 iterations) + `HKDF-SHA256` derive domain-separated `K_blind`, `K_e2ee` (`AES-256-GCM` with 96-bit random IVs and strict AAD), and `K_sess`.

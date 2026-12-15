@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.7.6] - 2026-12-16
 
+[Release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6) · [Current guides](./docs/README.md) · [Reported issues and regression cases](./docs/07-问题记录与排查.md)
+
 - Check both the desktop reading and the family ledger for the same quota window. Preserve separate weekly and five-hour shares, including previously confirmed limits during a sampling outage.
 - Request a background refresh even on blocked turns. After 15 minutes without an official sample, cost estimates alone cannot start a new personal lock. Explicit zero allocations, restrictions and credit protection remain active.
 - Recheck JSONL and SQLite checkpoints before committing usage. Parallel scans of one step now count once. Separate sessions still count independently.

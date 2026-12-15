@@ -1,6 +1,6 @@
 # Zero-Knowledge Privacy Whitepaper (`PRIVACY.md`)
 
-`agy-family-control` (`v0.7.0`) is engineered from first principles around **Zero-PII**, **Client-Side Dual-Key End-to-End Encryption (E2EE)**, and **Verifiable User Sovereignty**. Even if your self-hosted Cloudflare D1 or self-hosted Node 22 SQLite hub database were dumped in full, neither an external attacker nor the server operator can recover member emails, workspace paths, prompts, code, family renewal finances, chat messages, or personal-account activity.
+This document describes `agy-family-control` v0.7.6. The family hub stores usage counters and pseudonymous identifiers. Personal account usage stays out of the family usage queue. The sections below distinguish shared encrypted content, operational metadata and local records.
 
 ---
 
@@ -8,8 +8,8 @@
 
 The hub determines online status from the timestamps of conversation steps it already receives. A member with a reported step in the last 30 minutes appears online. Opening the plugin or refreshing quota alone does not count. No additional heartbeat, prompt text or model request is needed. The visible member list checks for updates every 30 minutes.
 
-- **100% Offline Air-Gapped Default**: Immediately after installation on Windows, macOS, or Linux, the plugin operates in **Local-Only Mode**. It makes **zero** external network requests—all `<15ms` local Language Server quota monitoring, EWMA burn-rate ETA calculations, Paid Prompt Credits hard-locks, offline Swarm cost rollups (`local_hourly_rollups`), and 429/safety-classifier local attribution run strictly against `127.0.0.1` and your unified local state directory.
-- **Update checks**. Standard installations check the public GitHub Releases redirect on startup and at six-hour intervals with a shared local cache. Failed checks can retry after 30 minutes. A click downloads SHA256SUMS.txt and the selected ZIP from GitHub. These requests expose normal network metadata including IP address and user agent to GitHub. They carry no family, account, conversation, or device identifiers. No analytics or crash telemetry is sent.
+- **Local mode.** Before enrollment, the plugin can calculate local usage without sending usage events to a family hub. Release checks are separate network requests.
+- **Update checks**. Standard installations check the public GitHub Releases redirect on startup and at six-hour intervals with a shared local cache. A release hint in an authenticated sync response can trigger an earlier check. Failed checks can retry after 30 minutes. A click downloads SHA256SUMS.txt and the selected ZIP from GitHub. These requests expose normal network metadata including IP address and user agent to GitHub. They carry no family, account, conversation, or device identifiers. No analytics or crash telemetry is sent.
 - **Transparent Local Architecture**: The core plugin (MCP App, Monitor Sidecar, 6 Lifecycle Hooks, Unified CLI, LS RPC) is 100% native zero-CDP. The optional Composer HUD enhancement (`sidecars/monitor/composer-hud-bridge.mjs`) passively attaches **only** to verified Antigravity workbench targets on an already-open local loopback `DevToolsActivePort`, masks all account emails (`maskEmailPrefix3`) before pushing into renderer payloads, transmits zero network data, never modifies `.lnk` shortcuts, and never reads OAuth tokens or cookies.
 
 ---
@@ -41,7 +41,7 @@ To keep offline analytics functional without ever leaking personal or pre-enroll
 
 | Attribution State | Writes Local `local_hourly_rollups` (Swarm Cost Tree)? | Writes `outbound_events_queue` (Cloud Sync)? | Behavior |
 | :--- | :---: | :---: | :--- |
-| **`personal_bypass`** (non-family personal/work/school account) | **No** | **No usage reporting** | Immediate `<2s` air-gap on switch; prior family steps flush first, and a pessimistic boundary prevents compaction or delayed steps from crossing accounts. |
+| **`personal_bypass`** (non-family personal/work/school account) | **No** | **No usage reporting** | Previous family steps can finish syncing during a switch. The account boundary prevents delayed steps from being attributed to another account. |
 | **`local_only`** (unenrolled offline mode) | **Yes** | **No (0 bytes)** | Enables local Swarm cost trees and cache savings fully offline while guaranteeing zero queued outbound packets. |
 | **`<64-hex accountBlindId>`** (enrolled family seat) | **Yes** | **Yes** | Attributes only steps occurring *after* enrollment and within the active quota window; pre-enrollment personal history is NEVER back-attributed to a newly enrolled family seat. |
 

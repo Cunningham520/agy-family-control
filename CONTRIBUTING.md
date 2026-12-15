@@ -4,6 +4,8 @@ Thank you for helping improve `agy-family-control`! This guide explains the work
 
 ---
 
+Review the [maintenance map](./AI-MAINTENANCE.md) and [issue history](./docs/07-问题记录与排查.md) before changing behavior or guides.
+
 ## 1. Prerequisites
 
 - **Node.js `>= 22.5.0`** (Node 24 LTS recommended — uses built-in `node:sqlite` and WebCrypto with zero native C++ addons)
@@ -19,7 +21,7 @@ Thank you for helping improve `agy-family-control`! This guide explains the work
 | :--- | :--- |
 | `packages/core` | Core TypeScript runtime, local LS Connect RPC client, multi-surface SQLite/JSONL scanner, PBKDF2/HKDF/AES-GCM/ECDH E2EE crypto, cross-OS secret vault, 6-tier quota engine, and Health Doctor. |
 | `packages/hooks` | 6-event Antigravity lifecycle hooks (`hook-runner.mjs`, `sync-detached.mjs`) plus 0-token `/fc` chat command interception. |
-| `packages/mcp-app` | Local stdio MCP server (`fc`: 7 model-visible + 30 app-private tools) and single-file zero-CDN MCP App (`dist/mcp-app/app.html`). |
+| `packages/mcp-app` | Local stdio MCP server (`fc` with model-visible and app-private tools) and single-file zero-CDN MCP App (`dist/mcp-app/app.html`). |
 | `packages/cf-hub` | Self-hosted Cloudflare Workers + SQLite Durable Object (`FamilyHubDO`) + D1 migrations (`0001`–`0006`) + zero-`innerHTML` Web Console. |
 | `packages/server-node` | Self-hosted Node 22 `node:sqlite` + Docker hub runtime (no Cloudflare account required). |
 | `packages/cli` | Zero-dependency Node 22 ESM unified cross-OS CLI (`agy-family-control`). |

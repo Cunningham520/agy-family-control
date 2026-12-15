@@ -21,6 +21,8 @@
 
 **已安装插件？** 打开「家庭配额控制」→「检查更新」→「一键更新」。插件会在对话空闲后安装，保留绑定和设置。
 
+**[问题记录与排查](./docs/07-问题记录与排查.md)**　[文档导航](./docs/README.md)
+
 **使用教程**　[中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 
 第 2 页图解 Antigravity「插件 → 已安装」和启用状态，第 3 页开始绑定设备。网页和插件顶部都有「使用教程」。管理员用主号登录看板后，可下载中英文完整版。
@@ -110,7 +112,7 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 ### 2.4 严格区分家庭号与个人号，护栏按需开关
 
-- **个人号零上传隔离**：未加入家庭或切换到个人号时自动断连，不执行家庭限流、不上传任何数据，支持对话中途随时换号。
+- **个人账号隔离**。识别为个人账号后，停止向家庭服务上报用量，不执行家庭限额。身份核对和 GitHub 更新检查见[隐私说明](./PRIVACY.md)。
 - **安全护栏与自检**：在插件「绑定与安全」页一键控制付费防误扣硬锁、重任务低配额提醒、输入框配额浮窗、投票轻提醒，并可随时自查隐私边界与同步记录。
 
 | 插件「账号」页 · 换号实时隔离 | 输入框行内余量条 & 左下角切号器 |
@@ -223,7 +225,7 @@ Google One AI Pro / Ultra 家庭组在 Antigravity 中共享**同一套 5 小时
 
 | 运行层级 | 工作方式 | 是否使用 CDP | 是否改快捷方式 / 碰凭据 | 离线 / 关闭后表现 |
 | :--- | :--- | :---: | :---: | :--- |
-| **核心插件层**（MCP App「家庭配额控制」· Sidecar 侧栏 · 6 事件 Hooks · 本机只读接口） | 标准用户态零提权，系统凭据库本地加密，事件驱动，按最近 30 分钟的对话判断在线状态 | **否（100% 零 CDP）** | **否** | 所有核心功能（配额监控、防误扣硬锁、投票、群聊、台账、个人号隔离、体检、告警）全部正常可用 |
+| **核心插件层**（MCP App「家庭配额控制」· Sidecar 侧栏 · 6 事件 Hooks · 本机只读接口） | 标准用户态零提权，系统凭据库本地加密，事件驱动，按最近 30 分钟的对话判断在线状态 | **否（100% 零 CDP）** | **否** | 可查看本机数据。家庭同步、投票和聊天需要联网 |
 | **可选输入框浮窗增强层**（`sidecars/monitor/composer-hud-bridge.mjs`） | 仅被动读取已开启的本机 Antigravity 页面，邮箱前 3 位脱敏 | **是（仅本机回环页面）** | **否（绝不改快捷方式、不碰登录凭据与 Cookie）** | 面板内可随时开关，关闭后静默退回核心模式，零功能损失 |
 
 <details>
@@ -244,7 +246,7 @@ flowchart TB
             Core["核心引擎 (packages/core) · 账号隔离 · 6 档预警 · 燃速预测 · 自检 · 台账"]
             Sidecar["Monitor Sidecar · 系统桌面通知与投票轻弹窗"]
             Crypto["端到端加密与隐私过滤 · 系统凭据库 · 本地同步自查日志"]
-            MCP["本地 MCP Server (fc) · 7 个模型工具 + 30 个面板工具"]
+            MCP["本地 MCP Server (fc) · 模型工具与面板专用工具"]
         end
 
         LS <--> Core
@@ -260,7 +262,7 @@ flowchart TB
 
     subgraph BypassGate["公私账号隔离边界"]
         Probe{"是否命中已绑定家庭席位？"}
-        Silent["个人号 / 未绑定单机 · 完全本地隔离（0 限流 · 0 上传）"]
+        Silent["个人号 / 未绑定单机 · 不执行家庭限流或家庭用量上报"]
     end
 
     Crypto --> Probe
@@ -285,7 +287,7 @@ flowchart TB
 | :--- | :--- |
 | `packages/core` | 核心运行时、端到端加密、多端只读校准、账号隔离、6 档预警与燃速预测、付费防误扣、台账与健康体检 |
 | `packages/hooks` → `dist/hooks/` | 6 事件原生 Hooks（`hook-runner.mjs`、`sync-detached.mjs`）、严格家庭号限定拦截、单对话去重与 0-Token `/fc` 指令 |
-| `packages/mcp-app` → `dist/mcp-app/` | 本地 MCP Server（`fc`）与零外链单文件 5 栏控制面板（`app.html`，`266.7 KiB`） |
+| `packages/mcp-app` → `dist/mcp-app/` | 本地 MCP Server（`fc`）与零外链单文件 5 栏控制面板（`app.html`） |
 | `packages/cf-hub` | 自托管 Cloudflare Workers + Durable Objects + D1 服务端与云海星衡双主题 Web 控制台 |
 | `packages/server-node` | 零依赖 Node 22 `node:sqlite` + Docker 私有化服务端（无需 Cloudflare 账号） |
 | `packages/cli` | 零依赖跨平台统一 CLI（`status` / `doctor` / `join` / `deploy` / `open` / `host` / `install`） |
@@ -349,20 +351,22 @@ pnpm install && pnpm build && pnpm typecheck && pnpm version:check && pnpm test 
 ```powershell
 # Windows 本机安装 / 卸载（加 -PurgeData -PurgeCredentials 彻底清理状态与密钥）
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Force
-powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
+# 仅在需要卸载时单独执行
+# powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\plugins\agy-family-control\uninstall.ps1"
 ```
 
 ```bash
 # macOS / Linux 本机安装 / 卸载
 bash ./scripts/install.sh --force
-bash ./scripts/install.sh --uninstall --purge-data
+# 如需卸载并保留本地数据，单独执行下一行
+# bash ./scripts/install.sh --uninstall
 ```
 
 ### 4.4 云端与本地自托管部署（Cloudflare Workers / `workers.dev` / Docker / Node 22）
 
-默认安装即可**离线单机免费使用（零外网请求）**；如需 2–6 人家庭组协同，支持三种自托管方式：
+单机可查看本地数据。正式安装版会检查 GitHub 更新。家庭同步支持以下三种自托管方式。
 
-1. **Cloudflare Workers + D1 + Durable Objects（双子域推荐，免费层用量 `<1%`）**：
+1. **Cloudflare Workers + D1 + Durable Objects（双子域）**：
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\setup-cloudflare.ps1
    ```
@@ -385,6 +389,7 @@ bash ./scripts/install.sh --uninstall --purge-data
 | [CHANGELOG.md](./CHANGELOG.md) | 完整版本更新记录 |
 | [PRIVACY.md](./PRIVACY.md) | 隐私边界、零隐私外泄清单与退出清除机制说明 |
 | [SECURITY.md](./SECURITY.md) | 安全架构、漏洞披露与构建校验说明 |
+| [维护接续说明](./AI-MAINTENANCE.md) | 源码、文档、验收与持续记录的对应关系 |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | 开发者贡献指南与质量门禁 |
 
 ---

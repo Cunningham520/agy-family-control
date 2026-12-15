@@ -1,5 +1,7 @@
 # `agy-family-control` 技术与产品深度审计报告（01）：既有需求文档与 `agy-family-monitor` 1.0 代码库全景核查
 
+> 历史资料。本文保留当时的设计、版本和验收结果。当前操作、故障处理及下载入口请查阅[维护中的文档](../docs/README.md)。
+
 > **审计范围**：
 > 1. `agy-family-monitor` 仓库源码与工程文档（v0.1.0 → v0.4.0，含 `SPEC.md`、`SECURITY.md`、`AGENTS.md`、`CHANGELOG.md`、`docs/*`、`crates/agy-usage-core`、`agent`、`apps/worker`、`apps/web`、`scripts`）。
 > 2. `需求文档.pdf`（共 11 页）与 `Agy Family Monitor 2.0 功能需求文档（账号级绑定、实时配额管控与合规切号方案）.docx`（全量章节与策略矩阵表）。
