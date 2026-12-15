@@ -240,6 +240,14 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     ]);
 
     try {
+      const invitation = "agy-join://v1/" + Buffer.from(JSON.stringify({
+        v: 1, familyId: "11111111-2222-4333-8444-555555555555", endpointUrl: "https://hub.example.com",
+        enrollmentCode: "already-used-code",
+      })).toString("base64url");
+      const invited = await client.callTool({ name: "ui_enroll_hub", arguments: {
+        joinPackage: invitation, familyPasskey: "test-only-passkey",
+      }});
+      assert.equal((invited.structuredContent as { errorCode: string }).errorCode, "enrollment_code_already_consumed");
       const duplicate = await client.callTool({
         name: "ui_enroll_hub",
         arguments: {

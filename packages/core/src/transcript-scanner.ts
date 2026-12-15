@@ -351,6 +351,14 @@ export function discoverAntigravityUsageRoots(opts?: {
     geminiBases.add(configuredGemini);
   }
   for (const base of geminiBases) {
+    if (base !== defaultGemini && path.isAbsolute(base)) {
+      candidates.push({source:"desktop",rootId:"configured",baseDir:path.join(base,"antigravity")},
+        {source:"ide",rootId:"configured",baseDir:path.join(base,"antigravity-ide")});
+    }
+    if (platform === "linux" && path.isAbsolute(base)) {
+      candidates.push({source:"ide",rootId:base === defaultGemini ? "remote" : "configured-remote",
+        baseDir:path.join(base,"antigravity-remote")});
+    }
     candidates.push({
       source: "acp",
       rootId: base === defaultGemini ? "default" : "configured",

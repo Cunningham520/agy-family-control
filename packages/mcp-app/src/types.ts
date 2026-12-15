@@ -44,7 +44,7 @@ import type { UiLocale } from "./ui/i18n.ts";
 
 export type { UiLocale };
 
-export const APP_VERSION = "0.7.4";
+export const APP_VERSION = "0.7.5";
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
@@ -151,6 +151,7 @@ export interface SwitchSafetyReport {
 }
 
 export interface RequestQuotaOverrideInput {
+  selfBoost?: boolean;
   bucketId: string;
   extraPpm: number;
   reason?: string;
@@ -264,6 +265,7 @@ export interface DecryptedRosterMember {
   integrityStatus: IntegrityStatus;
   clientVersion: string | null;
   todayUsage: AgentRosterMemberTodayUsage;
+  usageWindows?: Array<{bucketId:string; windowResetAtMs:number; usedPpm:number; ceilingPpm:number}>;
   liveWindowUsedPct: number | null;
 }
 

@@ -118,13 +118,21 @@ export function normalizeProxyUrl(raw: string | null | undefined): string | null
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return null;
   }
-  if (!parsed.hostname) return null;
+  if (!parsed.hostname || parsed.pathname !== "/" || parsed.search || parsed.hash) return null;
+  if (parsed.username || parsed.password) {
+    try {
+      const user = decodeURIComponent(parsed.username);
+      const password = decodeURIComponent(parsed.password);
+      if (!user || user.includes(":") || /[\x00-\x1f\x7f]/.test(user + password)) return null;
+    } catch { return null; }
+  }
   const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
   const host = parsed.hostname.includes(":") && !parsed.hostname.startsWith("[")
     ? `[${parsed.hostname}]`
     : parsed.hostname;
-  return `${parsed.protocol}//${host}:${port}`;
+  const auth = parsed.username ? `${parsed.username}:${parsed.password}@` : "";
+  return `${parsed.protocol}//${auth}${host}:${port}`;
 }
 
 /**
@@ -248,9 +256,8 @@ export async function resolveOutboundProxyUrl(params: {
     return null;
   }
   const explicit = normalizeProxyUrl(params.proxyUrl);
-  if (explicit) {
-    return explicit;
-  }
+  if (explicit) return explicit;
+  if (params.proxyUrl?.trim()) throw new Error("Invalid HTTP proxy configuration");
   for (const key of PROXY_ENV_KEYS) {
     const envVal = normalizeProxyUrl(env[key]);
     if (envVal) {
@@ -273,9 +280,35 @@ export async function resolveOutboundProxyUrl(params: {
   return null;
 }
 
+export class ProxyAuthenticationError extends Error {
+  constructor() {
+    super("HTTP 407 · 代理需要身份验证，请检查代理用户名和密码。Check the proxy username and password (Basic).");
+  }
+}
+
+// Only the release updater can inspect redirect responses. The caller validates
+// each Location before making a new request. Never send Hub headers or bodies.
+export async function fetchReleaseResource(params: {
+  targetUrl: string;
+  proxyUrl?: string | null;
+  signal: AbortSignal;
+  maxBytes: number;
+}): Promise<Response> {
+  const url = new URL(params.targetUrl);
+  if (url.username || url.password ||
+      !["https://github.com", "https://release-assets.githubusercontent.com"].includes(url.origin)) {
+    throw new Error("Unexpected release host");
+  }
+  const proxyUrl = await resolveOutboundProxyUrl(params);
+  const headers = { "User-Agent": "agy-family-control-updater" };
+  if (!proxyUrl) return fetch(url.href, { headers, signal: params.signal, redirect: "manual" });
+  return fetchThroughHttpProxy({ targetUrl: url.href, proxyUrl, headers, method: "GET", body: null,
+    signal: params.signal, releaseLimit: params.maxBytes });
+}
+
 /**
  * Zero-dependency HTTPS-over-HTTP-CONNECT proxy transport returning a standard Web `Response`,
- * enforcing `redirect: "error"` and `AbortSignal` (`B-30`).
+ * enforcing `redirect: "error"` for Hub requests and `AbortSignal` (`B-30`).
  */
 async function fetchThroughHttpProxy(params: {
   targetUrl: string;
@@ -284,9 +317,14 @@ async function fetchThroughHttpProxy(params: {
   headers: Record<string, string>;
   body: string | null;
   signal: AbortSignal;
+  releaseLimit?: number;
 }): Promise<Response> {
   const target = new URL(params.targetUrl);
   const proxy = new URL(params.proxyUrl);
+  // Credentials belong exclusively to the CONNECT request, never the origin or audit record.
+  const proxyAuth = proxy.username
+    ? Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`, "utf8").toString("base64")
+    : null;
   const targetPort = target.port
     ? Number(target.port)
     : target.protocol === "https:"
@@ -306,7 +344,13 @@ async function fetchThroughHttpProxy(params: {
         reject(err);
       }
     };
-    const onAbort = () => fail(new Error("Proxy request aborted"));
+    let tunnel: import("node:stream").Duplex | undefined;
+    let pending: http.ClientRequest | undefined;
+    const onAbort = () => {
+      pending?.destroy();
+      tunnel?.destroy();
+      fail(new Error("Proxy request aborted"));
+    };
     if (params.signal.aborted) {
       onAbort();
       return;
@@ -317,13 +361,15 @@ async function fetchThroughHttpProxy(params: {
       params.signal.removeEventListener("abort", onAbort);
     };
 
-    const connectReq = http.request({
-      host: proxy.hostname,
+    const transport = proxy.protocol === "https:" ? https : http;
+    const connectReq = pending = transport.request({
+      host: proxy.hostname.replace(/^\[|\]$/g, ""),
       port: proxyPort,
       method: "CONNECT",
       path: `${target.hostname}:${targetPort}`,
       headers: {
         Host: `${target.hostname}:${targetPort}`,
+        ...(proxyAuth ? { "Proxy-Authorization": `Basic ${proxyAuth}` } : {}),
       },
     });
 
@@ -333,11 +379,13 @@ async function fetchThroughHttpProxy(params: {
     });
 
     connectReq.once("connect", (proxyRes, socket) => {
+      tunnel = socket;
+      if (settled) { socket.destroy(); return; }
       if (proxyRes.statusCode !== 200) {
         socket.destroy();
         cleanup();
         fail(
-          new Error(
+          proxyRes.statusCode === 407 ? new ProxyAuthenticationError() : new Error(
             `Proxy CONNECT failed with status ${proxyRes.statusCode ?? 0}`,
           ),
         );
@@ -353,7 +401,7 @@ async function fetchThroughHttpProxy(params: {
           : socket;
 
       const reqModule = target.protocol === "https:" ? https : http;
-      const innerReq = reqModule.request(
+      const innerReq = pending = reqModule.request(
         {
           host: target.hostname,
           port: targetPort,
@@ -361,6 +409,7 @@ async function fetchThroughHttpProxy(params: {
           method: params.method,
           headers: {
             Host: target.host,
+            Connection: "close",
             ...params.headers,
             ...(params.body !== null
               ? { "Content-Length": String(Buffer.byteLength(params.body, "utf8")) }
@@ -370,16 +419,31 @@ async function fetchThroughHttpProxy(params: {
         },
         (res) => {
           const status = res.statusCode ?? 0;
-          // Iron rule: reject all 3xx redirects (`redirect: "error"`)
+          // Never follow redirects. Hub requests reject all 3xx responses.
           if (status >= 300 && status < 400) {
             res.resume();
             tlsSocket.destroy();
             cleanup();
+            if (params.releaseLimit !== undefined) {
+              settled = true;
+              resolve(new Response(null, { status, headers: { location: res.headers.location ?? "" } }));
+              return;
+            }
             fail(new Error(`Redirect response (${status}) blocked by redirect:error policy`));
             return;
           }
           const chunks: Buffer[] = [];
-          res.on("data", (c: Buffer) => chunks.push(c));
+          let size = 0;
+          res.on("data", (c: Buffer) => {
+            size += c.length;
+            if (params.releaseLimit !== undefined && size > params.releaseLimit) {
+              cleanup();
+              fail(new Error("Release exceeds size limit"));
+              res.destroy();
+              return;
+            }
+            chunks.push(c);
+          });
           res.once("end", () => {
             cleanup();
             if (!settled) {
@@ -660,6 +724,9 @@ export async function auditedFetch<TPayload = undefined>(
       ...(params.headers ?? {}),
     };
 
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === "proxy-authorization") delete (headers as Record<string, string>)[key];
+    }
     let response: Response;
     let proxyUsed = false;
     const resolvedProxy = !params.fetchImpl
@@ -718,6 +785,7 @@ export async function auditedFetch<TPayload = undefined>(
       proxyUsed,
     };
   } catch (err) {
+    if (err instanceof ProxyAuthenticationError) statusCode = 407;
     // Record attempted outbound payload even when transport fails/aborts so user has 100% visibility
     recordOutboundAudit(
       {

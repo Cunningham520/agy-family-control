@@ -4111,6 +4111,9 @@ export async function createMajorityGrant(
     eligibleVoterCount = Math.max(1, onlineSet.size);
   }
 
+  const weekly = /-(weekly|7d)$/i.test(params.bucketId);
+  // The requester is counted as one vote. A weekly increase always needs an independent vote.
+  if (weekly) eligibleVoterCount = Math.max(2, eligibleVoterCount);
   const requiredApprovals = Math.floor(eligibleVoterCount / 2) + 1;
   const timeoutCap = params.nowMs + ttlMs;
   const expiresAtMs =
@@ -4591,7 +4594,7 @@ export async function castMajorityGrantVote(
   const requiredApprovals = metaRow.required_approvals;
   const majorityReached =
     approveCount >= requiredApprovals &&
-    (eligibleVoterCount <= 1 || nonRequesterApproved);
+    ((!/-(weekly|7d)$/i.test(grantRow.bucket_id) && eligibleVoterCount <= 1) || nonRequesterApproved);
   const majorityImpossible =
     rejectCount > eligibleVoterCount - requiredApprovals;
 
@@ -4829,6 +4832,10 @@ export async function adminDecideGrant(
   }
   if (grantRow.status !== "pending") {
     return { ok: false, status: 409, errorCode: "grant_already_decided" };
+  }
+
+  if (params.decision === "approved" && /-(weekly|7d)$/i.test(grantRow.bucket_id)) {
+    return {ok:false, status:409, errorCode:"weekly_vote_required"};
   }
 
   // Optimistic terminal-state guard (`WHERE status = 'pending'`) (`B-23`)

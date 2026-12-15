@@ -798,6 +798,7 @@ describe("v0.4.0 Core Upgrade — B-21/B-22/B-34/B-42 Guardrails, Burn-Rate, Spi
     // 2. Weekly member budget enforcement when 5h is fine (`B-21`)
     const now = new Date(2026, 11, 10, 23, 30, 0).getTime(); // 23:30 local time (inside 23:00-08:00 quiet hours)
     const weeklyExhaustedSnap = makeBaseSnapshot({
+      buckets: makeBaseSnapshot().buckets.map(b => ({...b, resetAtMs: now + (b.window === "7d" ? 4 * 86_400_000 : 2 * 3_600_000)})),
       updatedAtMs: now,
       quotaUpdatedAtMs: now,
       myBucketBudgets: [
@@ -820,7 +821,7 @@ describe("v0.4.0 Core Upgrade — B-21/B-22/B-34/B-42 Guardrails, Burn-Rate, Spi
           burstMaxPpm: 300_000,
           approvedExtraPpm: 0,
           myUsedPpm: 310_000, // weekly > 100%!
-          poolOfficialRemainingPpm: 800_000,
+          poolOfficialRemainingPpm: 600_000,
           elasticFreezeFloorPpm: 200_000,
           elasticFrozen: false,
           hardBlockEnabled: true,

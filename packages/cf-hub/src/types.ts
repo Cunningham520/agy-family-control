@@ -413,6 +413,7 @@ export const AgentGrantRequestSchema = z
     accountBlindId: Hex64Schema,
     bucketId: BucketIdSchema,
     windowResetAtMs: z.number().int().min(0),
+    selfBoost: z.literal(true).optional(),
     requestedExtraPpm: z.number().int().min(10_000).max(1_000_000),
     e2eeReasonBlob: E2eeCiphertextSchema.nullable().optional(),
   })
@@ -621,6 +622,7 @@ export interface AgentRosterMember {
     totalTokens: number;
     costMicroUsd: number;
   };
+  usageWindows?: Array<{bucketId:string; windowResetAtMs:number; usedPpm:number; ceilingPpm:number}>;
   liveWindowUsedPct: number;
 }
 
@@ -748,7 +750,7 @@ export interface MyBucketBudgetView {
   elasticFreezeFloorPpm: number;
   approvedExtraPpm: number;
   myUsedPpm: number;
-  poolOfficialRemainingPpm: number;
+  poolOfficialRemainingPpm: number | null;
   elasticFrozen: boolean;
   hardBlockEnabled: boolean;
 }

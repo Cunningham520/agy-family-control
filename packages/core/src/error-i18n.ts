@@ -488,6 +488,19 @@ export const ERROR_CODE_DICTIONARY: Readonly<Record<string, BilingualErrorSpec>>
         recoveryHint: "Verify your proxy URL or local proxy client status.",
       },
     },
+    http_407: {
+      category: "network",
+      zh: {
+        title: "代理身份验证失败（407）",
+        detail: "代理没有接受当前的用户名和密码。",
+        recoveryHint: "请检查 HTTPS_PROXY 的 Basic 账号密码，特殊字符需用 URL 编码。",
+      },
+      en: {
+        title: "Proxy authentication failed (407)",
+        detail: "The proxy rejected the supplied credentials.",
+        recoveryHint: "Check Basic credentials in HTTPS_PROXY and URL-encode special characters.",
+      },
+    },
     http_400: {
       category: "local",
       zh: {

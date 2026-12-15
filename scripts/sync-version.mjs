@@ -215,6 +215,27 @@ function buildFileRules(version) {
         );
       },
     },
+    ...[
+      ['packages/core/src/integrity.ts', 'CORE_CLIENT_VERSION = "'],
+      ['packages/hooks/src/hook-runner.ts', 'HOOK_CLIENT_VERSION = "'],
+      ['packages/mcp-app/src/types.ts', 'APP_VERSION = "'],
+      ['packages/mcp-app/src/server.ts', '打开家庭配额与护栏控制面板（v'],
+      ['packages/cf-hub/src/security.ts', 'HUB_VERSION = "'],
+      ['packages/cf-hub/src/pricing-sync.ts', 'agy-family-control-pricing-sync/'],
+      ['packages/cf-hub/web/index.html', 'agy-family-control v'],
+    ].map(([relPath, prefix]) => ({
+      relPath,
+      required: false,
+      check(text) {
+        return text.includes(prefix) && this.sync(text) === text ? null : `Expected ${prefix}${version}`;
+      },
+      sync(text) {
+        const at = text.indexOf(prefix);
+        if (at === -1) return text;
+        const pos = at + prefix.length;
+        return text.slice(0, pos) + text.slice(pos).replace(/^\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?/, version);
+      },
+    })),
     {
       relPath: 'packages/cf-hub/src/web-assets.ts',
       required: false,

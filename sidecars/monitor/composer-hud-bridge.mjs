@@ -16,7 +16,7 @@
  *     `osascript` on macOS, `notify-send` on Linux).
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -212,10 +212,47 @@ function sanitizeSummaryForCdp(summary) {
  * Strict CDP target allowlist (P0-6):
  * ONLY attaches to verified Antigravity Electron workbench targets (`vscode-file://vscode-app/...`
  * or `antigravity://workbench|app|jetski/...`) over a loopback WebSocket debugger URL.
- * Strictly REJECTS `http(s)://localhost:*`, `http(s)://127.0.0.1:*`, `vscode-webview://`,
+ * Rejects unverified loopback HTTP targets, `vscode-webview://`,
  * external origins, and title-substring wildcards.
  */
-export function isAllowedAntigravityCdpTarget(item, expectedPort = null) {
+// 2.41 serves its desktop UI from a random port owned by the bundled LS.
+// A page title or a localhost URL is never sufficient proof of ownership.
+export function desktopWorkbenchOrigin(item) {
+  if (item?.type !== 'page' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/.test(item.url)) return null;
+  try {
+    const url = new URL(item.url);
+    return url.port && url.href === item.url ? url.origin : null;
+  } catch { return null; }
+}
+
+export async function verifyDesktopWorkbench(origin, debugPort) {
+  if (process.platform !== 'win32' || !Number.isInteger(debugPort) || debugPort <= 0 || debugPort > 65535 ||
+      !origin || desktopWorkbenchOrigin({ type: 'page', url: origin + '/' }) !== origin) return false;
+  const uiPort = Number(new URL(origin).port);
+  if (uiPort === debugPort) return false;
+  // Only validated integer ports enter this command. No command lines or session data leave the process.
+  const check = String.raw`
+    $ErrorActionPreference = 'Stop'
+    $sockets = Get-NetTCPConnection -LocalPort ${debugPort},${uiPort} -LocalAddress 127.0.0.1 -State Listen
+    function OwnerOf($portNumber) {
+      $ownerId = [int]($sockets | Where-Object LocalPort -eq $portNumber).OwningProcess
+      if (!$ownerId) { throw 'unavailable' }
+      Get-CimInstance Win32_Process -Filter "ProcessId=$ownerId" -Property ProcessId,ParentProcessId,ExecutablePath
+    }
+    $hostApp = OwnerOf ${debugPort}
+    $ls = OwnerOf ${uiPort}
+    if ($hostApp.ExecutablePath -and (Split-Path $hostApp.ExecutablePath -Leaf) -eq 'Antigravity.exe' -and
+        $ls.ParentProcessId -eq $hostApp.ProcessId -and
+        $ls.ExecutablePath -eq (Join-Path (Split-Path $hostApp.ExecutablePath) 'resources\bin\language_server.exe')) { 'verified' }`;
+  return new Promise(resolveCheck => {
+    execFile(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', check],
+      { windowsHide: true, timeout: 12000, maxBuffer: 4096 },
+      (err, stdout) => resolveCheck(!err && stdout.trim() === 'verified'));
+  });
+}
+
+export function isAllowedAntigravityCdpTarget(item, expectedPort = null, verifiedOrigin = null) {
   if (!item || typeof item !== 'object') return false;
   if (item.type !== 'page') return false;
   if (typeof item.webSocketDebuggerUrl !== 'string' || !item.webSocketDebuggerUrl.trim()) return false;
@@ -255,6 +292,11 @@ export function isAllowedAntigravityCdpTarget(item, expectedPort = null) {
   }
 
   if (decodedPath.includes('..') || decodedPath.includes('\0')) return false;
+
+  if (verifiedOrigin && expectedPort && desktopWorkbenchOrigin(item) === verifiedOrigin) {
+    return !wsParsed.username && !wsParsed.password && /^[a-f0-9]+$/i.test(item.id) &&
+      wsParsed.pathname === '/devtools/page/' + item.id && !wsParsed.search && !wsParsed.hash;
+  }
 
   if (protocol === 'vscode-file:') {
     if (host !== 'vscode-app') return false;
@@ -671,8 +713,9 @@ class PassiveCdpTargetClient {
             msg.params?.name === this.bindingName
           ) {
             this.onBindingCalled(String(msg.params.payload || ''), this.sessionToken);
-          } else if (msg.method === 'Runtime.executionContextDestroyed') {
+          } else if (msg.method === 'Runtime.executionContextsCleared') {
             this.injected = false;
+            this.onReload?.();
           }
         } catch {
           // Ignore malformed CDP frame
@@ -699,6 +742,10 @@ class PassiveCdpTargetClient {
 
   send(method, params = {}) {
     if (!this.ws || !this.ready) return Promise.reject(new Error('not_connected'));
+    if (method === 'Runtime.evaluate' && this.verifiedOrigin) {
+      // Also guard every evaluation against navigation after discovery.
+      params = { ...params, expression: `location.origin === ${JSON.stringify(this.verifiedOrigin)} && location.pathname === '/' && (${params.expression.replace(/;$/, '')})` };
+    }
     const id = this.nextId++;
     return new Promise((resolveSend, rejectSend) => {
       const timer = setTimeout(() => {
@@ -801,7 +848,7 @@ function enrichPendingGrants(rawGrants, summary, activeAccountBlindId) {
   const bucketPpmMap = new Map();
   for (const b of buckets) {
     if (!b || !b.bucketId) continue;
-    const remPct = typeof b.remainingPercent === 'number' ? b.remainingPercent : null;
+    const remPct = b.poolRemainingPercent ?? b.remainingPercent;
     if (remPct !== null && Number.isFinite(remPct)) {
       bucketPpmMap.set(String(b.bucketId).toLowerCase(), Math.round(remPct * 10_000));
     }
@@ -842,6 +889,28 @@ function enrichPendingGrants(rawGrants, summary, activeAccountBlindId) {
     });
   }
   return out;
+}
+
+// Thresholds use the personal denominator. Store only the highest band per
+// account, pool, window and ceiling, so restarts and fluctuating samples stay quiet.
+export function personalMeter(b, nowMs, live) {
+  if (!b || !Number.isFinite(b.poolOfficialRemainingPpm) || !Number.isFinite(b.windowResetAtMs) ||
+      b.windowResetAtMs <= nowMs || !Number.isFinite(b.myUsedPpm) || !(b.allocatedPpm > 0)) return null;
+  if (live && (live.likelyReset || live.resetAtMs > b.windowResetAtMs + 150_000 ||
+      (live.resetAtMs == null && live.remainingPpm === 1_000_000))) return null;
+  const cap = Math.min(1_000_000, b.allocatedPpm + (b.approvedExtraPpm || 0));
+  const used = Math.min(b.myUsedPpm, 1_000_000 - b.poolOfficialRemainingPpm);
+  const percent = Math.floor(used * 1000 / cap) / 10;
+  return {cap, percent, remaining: Math.max(0, Math.ceil(100 - percent))};
+}
+
+export function nextPersonalWarning(b, previous, nowMs, live) {
+  const meter = personalMeter(b, nowMs, live);
+  if (!meter) return null;
+  const {cap, percent} = meter;
+  const tier = percent >= 100 ? 100 : percent >= 95 ? 95 : percent >= 80 ? 80 : 0;
+  if (!tier || (previous?.reset === b.windowResetAtMs && previous.cap === cap && previous.tier >= tier)) return null;
+  return {reset:b.windowResetAtMs, cap, tier, percent};
 }
 
 export function startComposerHudBridge({
@@ -886,14 +955,34 @@ export function startComposerHudBridge({
 
   const lock = tryAcquireHudLock(pluginDataDir);
   if (!lock.acquired) {
+    // During an in-place upgrade Antigravity can start the new sidecar before
+    // retiring the old one. Wait for ownership without touching a live lock.
+    let active = null;
+    let delay = 400;
+    let retry;
+    function retryOwnership() {
+      if (stopped) return;
+      const prior = readLocalJsonSafe(join(pluginDataDir, 'composer-hud.lock'));
+      if (prior?.pid && isProcessAlive(Number(prior.pid))) {
+        delay = Math.min(15000, delay * 2);
+        retry = setTimeout(retryOwnership, delay);
+        retry.unref?.();
+        return;
+      }
+      active = startComposerHudBridge({pluginDataDir, pluginRootDir, env, getHudPayload,
+        onSettingsPatch, onAttachmentChange, onDndChange, onRemindersChange, getReminders});
+      onAttachmentChange?.(active.getStatus());
+    }
+    retry = setTimeout(retryOwnership, delay);
+    retry.unref?.();
     return {
-      stop: () => {},
-      pushNow: () => {},
-      isAttached: () => false,
-      getAttachedTargetCount: () => 0,
-      getStatus: () => ({ hudAttached: false, activeTargets: 0, devToolsPort: null }),
-      triggerManualRefresh: () => Promise.resolve({ ok: false, message: 'lock_held' }),
-      toggleReminder: () => [],
+      stop: () => { stopped = true; clearTimeout(retry); active?.stop(); },
+      pushNow: () => active?.pushNow(),
+      isAttached: () => active?.isAttached() ?? false,
+      getAttachedTargetCount: () => active?.getAttachedTargetCount() ?? 0,
+      getStatus: () => active?.getStatus() ?? {hudAttached:false, hudReason:'waiting_for_previous_sidecar', activeTargets:0, devToolsPort:null},
+      triggerManualRefresh: (...args) => active?.triggerManualRefresh(...args) ?? Promise.resolve({ok:false, message:'lock_held'}),
+      toggleReminder: (...args) => active?.toggleReminder(...args) ?? [],
     };
   }
 
@@ -905,6 +994,9 @@ export function startComposerHudBridge({
   const grantSnoozeUntilMs = new Map(); // grantId -> epochMs
   const grantMutedSessionIds = new Set(); // grantId -> muted popup for session (badge stays visible!)
   const grantToastedAtMs = new Map(); // grantId -> epochMs
+  const warningsPath = pluginDataDir ? join(pluginDataDir,'personal-warnings.json') : null;
+  const personalWarnings = (warningsPath && readLocalJsonSafe(warningsPath)) || {};
+  let personalBudgets = [];
   const quotaWarnToastedAtMs = new Map(); // `${bucketId}:${tier}` -> epochMs
 
   let win32PopupInFlight = false;
@@ -959,6 +1051,7 @@ export function startComposerHudBridge({
         : readLocalJsonSafe(pluginDataDir ? join(pluginDataDir, 'account-profiles.json') : '');
     const accountProfiles = sanitizeAccountProfilesForCdp(rawAccountProfiles);
     const sanitizedSummary = sanitizeSummaryForCdp(base.summary ?? null);
+    personalBudgets = Array.isArray(base.personalBudgets) ? base.personalBudgets : [];
     const switchPreflight =
       'switchPreflight' in base
         ? base.switchPreflight ?? null
@@ -995,8 +1088,9 @@ export function startComposerHudBridge({
     };
   }
 
-  async function broadcastHudNotify(notification) {
-    if (stopped || targets.size === 0) return;
+  async function broadcastHudNotify(notification, visibleOnly = false) {
+    if (stopped || targets.size === 0) return false;
+    let delivered = false;
     const json = JSON.stringify({
       ok: Boolean(notification?.ok),
       action: String(notification?.action || ''),
@@ -1006,13 +1100,13 @@ export function startComposerHudBridge({
     });
     for (const client of targets.values()) {
       if (!client.ready || !client.injected) continue;
-      await client
-        .send('Runtime.evaluate', {
-          expression: `window.__agyFcHud && typeof window.__agyFcHud.notify === 'function' && window.__agyFcHud.notify(${json});`,
-          returnByValue: false,
-        })
-        .catch(() => {});
+      const result = await client.send('Runtime.evaluate', {
+        expression: `${visibleOnly ? '!document.hidden && ' : ''}window.__agyFcHud && typeof window.__agyFcHud.notify === 'function' && (window.__agyFcHud.notify(${json}), true)`,
+        returnByValue: true,
+      }).catch(() => null);
+      if (result?.result?.value === true) delivered = true;
     }
+    return delivered;
   }
 
   function triggerForcedPush() {
@@ -1385,17 +1479,21 @@ export function startComposerHudBridge({
         const wrappedExpr = `(function(__agyFcBootstrap){\n${clientScript}\n})(${bootstrapMeta});`;
         const result = await client.send('Runtime.evaluate', { expression: wrappedExpr, returnByValue: false });
         if (result?.exceptionDetails) throw new Error('hud_unavailable');
+        if (result?.result?.value === false) throw new Error('workbench_navigated');
         client.injected = true;
         client.injectedScriptMtimeMs = clientScriptMtimeMs;
       }
       const updated = await client.send('Runtime.evaluate', {
-        expression: `Boolean(window.__agyFcHud && (window.__agyFcHud.update(${payloadJson}), true))`,
+        expression: `window.__agyFcHud && (window.__agyFcHud.update(${payloadJson}), document.hidden ? 'background' : 'visible')`,
         returnByValue: true,
       });
-      if (updated?.exceptionDetails || updated?.result?.value !== true) throw new Error('hud_update_failed');
-    } catch {
+      if (updated?.exceptionDetails) throw new Error('hud_update_failed');
+      if (!['background', 'visible'].includes(updated?.result?.value)) throw new Error('hud_not_mounted');
+    } catch (err) {
       client.injected = false;
-      hudReason = 'bridge_failed';
+      // Report only an allowlisted phase code, never renderer exceptions or payload data.
+      hudReason = ['hud_unavailable', 'workbench_navigated', 'hud_update_failed', 'hud_not_mounted',
+        'cdp_closed', 'cdp_timeout', 'not_connected'].includes(err?.message) ? err.message : 'bridge_push_failed';
     }
     notifyAttachmentIfChanged();
   }
@@ -1432,8 +1530,18 @@ export function startComposerHudBridge({
 
     const validIds = new Set();
     for (const item of list) {
-      if (!isAllowedAntigravityCdpTarget(item, port)) {
+      const origin = desktopWorkbenchOrigin(item);
+      if (!isAllowedAntigravityCdpTarget(item, port, origin)) continue;
+      const prior = targets.get(item.id);
+      if (origin && !(prior?.verifiedOrigin === origin && prior.wsUrl === item.webSocketDebuggerUrl) &&
+          !(await verifyDesktopWorkbench(origin, port))) {
+        hudReason = 'unverified_workbench';
         continue;
+      }
+      if (stopped || port !== readDevToolsPort(env)) return;
+      if (prior && (prior.verifiedOrigin !== origin || prior.wsUrl !== item.webSocketDebuggerUrl)) {
+        targets.delete(item.id);
+        prior.close();
       }
       const targetId = String(item.id || item.webSocketDebuggerUrl);
       validIds.add(targetId);
@@ -1450,9 +1558,12 @@ export function startComposerHudBridge({
           if (targets.get(targetId) !== client) return;
           targets.delete(targetId);
           hudReason = 'disconnected';
+          scheduleCdpDiscover();
           notifyAttachmentIfChanged();
         }
       );
+      client.verifiedOrigin = origin;
+      client.onReload = scheduleCdpDiscover;
       targets.set(targetId, client);
       try {
         await client.connect();
@@ -1461,7 +1572,7 @@ export function startComposerHudBridge({
         const payloadJson = JSON.stringify(payload);
         await ensureInjectedAndPush(client, payloadJson);
       } catch {
-        hudReason = 'bridge_failed';
+        hudReason = client.ready ? 'bridge_payload_failed' : 'bridge_connect_failed';
         if (targets.get(targetId) === client) targets.delete(targetId);
         client.close();
         notifyAttachmentIfChanged();
@@ -1490,8 +1601,30 @@ export function startComposerHudBridge({
 
     // 1. Non-focus-stealing Windows Toast for L4/L5 & Zero-Credit-Burn alerts (30m cooldown per bucket/tier)
     if (!dndSuppressed && payload?.summary?.status === 'ok') {
-      for (const b of buckets) {
+      const personalIds = new Set();
+      for (const b of personalBudgets) {
+        if (!b?.bucketId) continue;
+        personalIds.add(b.bucketId);
+        const key = `${payload.summary.activeAccountBlindId}:${b.bucketId}`;
+        const live = buckets.find(row => row.bucketId === b.bucketId);
+        if (live && live.personalRemainingPercent == null) continue;
+        const warning = nextPersonalWarning(b, personalWarnings[key], now, live);
+        if (!warning) continue;
+        personalWarnings[key] = warning;
+        for (const k of Object.keys(personalWarnings)) if (personalWarnings[k]?.reset <= now) delete personalWarnings[k];
+        try { if (warningsPath) writeFileSync(warningsPath,JSON.stringify(personalWarnings),{mode:0o600}); } catch {}
+        const label = formatBucketLabel(b.bucketId, payload.locale);
+        const title = isEn ? `${label} · ${warning.percent}% of personal quota used` : `${label} · 个人额度已用 ${warning.percent}%`;
+        const boost = b.bucketId.endsWith('-5h') && warning.cap < 500_000;
+        const body = boost ? (isEn ? 'One boost to 50% is available in the quota panel. Weekly quota stays fixed.' : '可在配额面板主动破限一次至总池的 50%，周限额不变。') :
+          (isEn ? 'Request a temporary increase by vote or wait for reset.' : '需要更多额度可申请提额投票，或等待本窗口刷新。');
+        const delivered = await broadcastHudNotify({ok:true, action:'reminder',message:`${title} · ${body}`}, true);
+        if (!delivered) void showWin32Toast({title,body,tag:`personal-${b.bucketId}`,silent:warning.tier===80,quietHours:payload.quietHours,dndUntilMs:payload.dndUntilMs,nowMs:now});
+      }
+      for (const row of buckets) {
+        const b = row?.poolRemainingPercent == null ? row : {...row, remainingPercent:row.poolRemainingPercent};
         if (!b || b.likelyReset || typeof b.remainingPercent !== 'number') continue;
+        if (personalIds.has(b.bucketId) && b.remainingPercent > 1) continue;
         const used = Math.max(0, 100 - Math.round(b.remainingPercent));
         const tierKey =
           payload.summary.zeroCreditBurnLocked || b.remainingPercent <= 0
@@ -1558,7 +1691,7 @@ export function startComposerHudBridge({
           );
           const timeReached = typeof rem.targetAtMs === 'number' && rem.targetAtMs > 0 && now >= rem.targetAtMs;
           const bucketReset = Boolean(
-            matchedBucket && (matchedBucket.likelyReset || matchedBucket.remainingPercent >= 95)
+            matchedBucket && (matchedBucket.likelyReset || (matchedBucket.poolRemainingPercent ?? matchedBucket.remainingPercent) >= 95)
           );
           if (timeReached || bucketReset) {
             triggered = true;
@@ -1815,13 +1948,21 @@ export function startComposerHudBridge({
     stateWatchDebounce.unref?.();
   };
 
-  const scheduleCdpDiscover = () => {
+  let attempts = 0;
+  async function refreshTargets() {
+    await discoverAndAttachTargets();
+    if (stopped) return;
+    if (attachmentStatus().hudAttached) attempts = 0;
+    else if (lastDevToolsPort && attempts++ < 4) scheduleCdpDiscover(1000 * attempts);
+    await pushStateToAllTargets(false);
+  }
+  const scheduleCdpDiscover = (delay = 500) => {
     if (stopped) return;
     if (cdpWatchDebounce) clearTimeout(cdpWatchDebounce);
     cdpWatchDebounce = setTimeout(() => {
       cdpWatchDebounce = null;
-      if (!stopped) void discoverAndAttachTargets().then(() => pushStateToAllTargets(false));
-    }, 500);
+      if (!stopped) void refreshTargets();
+    }, delay);
     cdpWatchDebounce.unref?.();
   };
 
@@ -1857,7 +1998,7 @@ export function startComposerHudBridge({
     cdpDirWatcher = null;
   }
 
-  void discoverAndAttachTargets().then(() => pushStateToAllTargets(true));
+  void refreshTargets();
 
   return {
     isAttached: () => attachmentStatus().hudAttached,

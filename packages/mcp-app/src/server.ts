@@ -15,6 +15,8 @@ import { z } from "zod";
 import { suppressSqliteExperimentalWarning } from "@agy-family-control/core/quiet-sqlite-warning";
 import {
   archiveOldConversationsSafely,
+  auditedFetch,
+  ProxyAuthenticationError,
   atomicWriteFileSync,
   readLocalAccountProfiles,
   assertZeroForbiddenOutboundData,
@@ -724,7 +726,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.7.4，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.7.5，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -1429,7 +1431,9 @@ export async function createFamilyControlMcpServer(
       try {
         if (args?.identityOnly) {
           const snap = await runtime.getSnapshot();
+          const update = updater.get();
           return toAppViewToolResult("local_identity", { generation:snap.identityGeneration ?? 0,
+            availableVersion: update.phase === "available" ? update.version : undefined,
             mode:snap.mode, pending:Boolean(snap.pendingSwitch), quotaAt:snap.quotaUpdatedAtMs ?? 0 });
         }
         const view = await buildUiAppViewState({
@@ -1690,10 +1694,11 @@ export async function createFamilyControlMcpServer(
       description:
         "Derive E2EE subkeys into Win32 CredMan/DPAPI and enroll Ed25519 public key with Family Hub.",
       inputSchema: {
-        endpointUrl: z.string().url().max(256),
-        familyId: UuidV4Schema,
+        joinPackage: z.string().max(4096).optional(),
+        endpointUrl: z.string().url().max(256).optional(),
+        familyId: UuidV4Schema.optional(),
         familyPasskey: z.string().min(12).max(256),
-        enrollmentCode: z.string().min(12).max(128),
+        enrollmentCode: z.string().min(12).max(128).optional(),
         deviceLabel: z.string().max(64).optional(),
         dashboardUrl: z.string().url().max(256).optional(),
       },
@@ -1701,13 +1706,17 @@ export async function createFamilyControlMcpServer(
     },
     async (args) => {
       try {
+        const invitation = args.joinPackage
+          ? decodeJoinPackage(args.joinPackage, { allowLocalhostHttp: options?.allowLocalhostHttp })
+          : args;
+        const { endpointUrl, familyId, enrollmentCode, dashboardUrl } = invitation;
+        if (!endpointUrl || !familyId || !enrollmentCode || enrollmentCode.length < 12) {
+          throw new Error("请粘贴完整的设备邀请。Paste the complete device invitation.");
+        }
         const enrollment = await runtime.enrollFamilyHub({
-          endpointUrl: args.endpointUrl,
-          familyId: args.familyId,
+          endpointUrl, familyId, enrollmentCode, dashboardUrl,
           familyPasskey: args.familyPasskey,
-          enrollmentCode: args.enrollmentCode,
           deviceLabel: args.deviceLabel,
-          dashboardUrl: args.dashboardUrl,
         });
         const state = await buildUiAppViewState({
           runtime,
@@ -1789,6 +1798,7 @@ export async function createFamilyControlMcpServer(
         "Submit an E2EE temporary quota override request for the current window.",
       inputSchema: {
         bucketId: BucketIdSchema,
+        selfBoost: z.boolean().optional(),
         extraPpm: z.number().int().min(10_000).max(1_000_000),
         reason: z.string().max(240).optional(),
       },
@@ -1797,6 +1807,7 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const grantResult = await runtime.requestQuotaOverride({
+          selfBoost:args.selfBoost,
           bucketId: args.bucketId,
           extraPpm: args.extraPpm,
           reason: args.reason,
@@ -1806,7 +1817,7 @@ export async function createFamilyControlMcpServer(
           pluginDataDir: dirs.pluginDataDir,
           pluginRootDir: resolvedPluginRootDir,
           auditFilePath: dirs.auditFilePath,
-          activeTab: "chat",
+          activeTab: args.selfBoost ? "quota" : "chat",
           liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
         });
         // `B-28`: Use `toAppViewToolResult` so UI iframe retains `accountProfiles[].email`!
@@ -2442,21 +2453,16 @@ export async function createFamilyControlMcpServer(
           let statusCode: number | null = null;
           let reachable = false;
           try {
-            const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 4_000);
-            try {
-              const resp = await fetchFn(`${targetEndpoint}/healthz`, {
-                method: "GET",
-                redirect: "error",
-                signal: ctrl.signal,
-              });
-              statusCode = resp.status;
-              const ct = resp.headers.get("content-type") ?? "";
-              reachable = resp.ok && !ct.toLowerCase().includes("text/html");
-            } finally {
-              clearTimeout(timer);
-            }
-          } catch {
+            const { response } = await auditedFetch({
+              method: "GET", url: `${targetEndpoint}/healthz`, timeoutMs: 4000,
+              auditFilePath: dirs.auditFilePath, allowLocalhostHttp: options?.allowLocalhostHttp,
+              proxyUrl: loadOrCreateLocalConfig(dirs.pluginDataDir).proxyUrl,
+              fetchImpl: options?.fetchImpl,
+            });
+            statusCode = response?.status ?? null;
+            reachable = Boolean(response?.ok && !response.headers.get("content-type")?.toLowerCase().includes("text/html"));
+          } catch (error) {
+            if (error instanceof ProxyAuthenticationError) throw error;
             reachable = false;
           }
           const latencyMs = Math.max(0, Date.now() - startMs);
@@ -3035,6 +3041,10 @@ export async function startStdioMcpServer(
       if (fs.existsSync(pluginDataDir)) {
         sidecarHbWatcher = fs.watch(pluginDataDir, { persistent: false }, (_ev, filename) => {
           const lower = filename ? String(filename).toLowerCase() : "";
+          if (lower === "release-hint.json") {
+            void created.updater.check().catch(() => {});
+            return;
+          }
           if (!lower || lower === "quota-state.json") {
             if (realtimeDebounce) clearTimeout(realtimeDebounce);
             realtimeDebounce = setTimeout(() => { void reconcileRealtime().catch(() => {}); }, 300);

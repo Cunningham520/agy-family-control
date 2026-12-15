@@ -64,7 +64,7 @@ def run(browser, url):
     assert page.locator('#kpi-today-steps').inner_text() == '68% / 10%'
     assert page.locator('#kpi-today-cost').inner_text() == '78%'
     assert '64 个百分点' in page.locator('.qc-insight').inner_text()
-    assert page.locator('.qc-share').first.inner_text() == '24%'
+    assert page.locator('.qc-share').first.inner_text() == '80%'  # 24 / 30 of this member’s 5h allocation
     assert page.locator('.qc-average').count() == 1
     assert not any(u.endswith('/tide-motion.js') for u in requests)
     assert page.locator('#th-motion').is_disabled()
@@ -74,13 +74,13 @@ def run(browser, url):
     assert '本周' in page.locator('.th-period').inner_text()
     assert page.locator('#kpi-today-cost').inner_text() == '72%'
     assert page.locator('#kpi-today-steps').inner_text() == '— / —'
-    assert page.locator('.qc-share').first.inner_text() == '34%'
+    assert page.locator('.qc-share').first.inner_text() == '113.3%'  # weekly 34 / 30
     page.locator('.th-read').press('Space')
     assert '5 小时' in page.locator('.th-period').inner_text()
     assert page.locator('#kpi-today-steps').inner_text() == '68% / 10%'
     page.locator('.qc-chart [data-window="gemini-5h"]').press('Enter')
     assert page.locator('#kpi-today-steps').inner_text() == '14% / 0%'
-    assert page.locator('.qc-share').first.inner_text() == '6%'
+    assert page.locator('.qc-share').first.inner_text() == '20%'  # Gemini 6 / 30
     assert page.evaluate('notes') == 0
     page.locator('#btn-topbar-more').press('Enter')
     page.keyboard.press('Escape')

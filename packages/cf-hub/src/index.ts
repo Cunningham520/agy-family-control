@@ -455,6 +455,8 @@ interface DoLiveStateOverlay {
     windowResetAtMs: number;
     usedCostMicroUsd: number;
     usedEstimatedPpm: number;
+    effectiveCeilingPpm?: number;
+    approvedExtraPpm?: number;
     officialRemPpm: number | null;
     updatedAtMs: number;
   }>;
@@ -549,27 +551,11 @@ function mergeMembersWithLiveState(
     }
   }
 
-  const doIntegrityByMember = new Map<
-    string,
-    Array<{
-      integrityStatus: IntegrityStatus;
-      clientVersion: string | null;
-      updatedAtMs: number;
-    }>
-  >();
-  for (const info of Object.values(devIntByDev)) {
-    const list = doIntegrityByMember.get(info.accountBlindId) ?? [];
-    list.push({
-      integrityStatus: info.integrityStatus,
-      clientVersion: info.clientVersion,
-      updatedAtMs: info.updatedAtMs,
-    });
-    doIntegrityByMember.set(info.accountBlindId, list);
-  }
-
+  // Reconcile each active device once. A recovered device must not compete with
+  // its own stale database row, and revoked devices cannot flag a member forever.
   const devices = membersPayload.devices.map((d) => {
     const doInfo = devIntByDev[d.deviceId];
-    if (!doInfo) return d;
+    if (!doInfo || doInfo.updatedAtMs < (d.lastIntegrityAtMs ?? 0)) return d;
     return {
       ...d,
       integrityStatus:
@@ -600,15 +586,12 @@ function mergeMembersWithLiveState(
       nowMs,
     });
 
-    const doEntries = doIntegrityByMember.get(m.accountBlindId) ?? [];
-    const integrityStatus = pickWorstIntegrityStatus([
-      m.integrityStatus,
-      ...doEntries.map((e) => e.integrityStatus),
-    ]);
-    const latestDoVer = [...doEntries]
-      .filter((e) => e.clientVersion)
-      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)[0]?.clientVersion;
-    const clientVersion = latestDoVer ?? m.clientVersion ?? null;
+    const reportingDevices = devices.filter(d => d.status === "active" &&
+      (d.boundAccountBlindIds.includes(m.accountBlindId) || devIntByDev[d.deviceId]?.accountBlindId === m.accountBlindId));
+    const integrityStatus = reportingDevices.length
+      ? pickWorstIntegrityStatus(reportingDevices.map(d => d.integrityStatus)) : m.integrityStatus;
+    const clientVersion = reportingDevices.filter(d => d.clientVersion)
+      .sort((a, b) => (b.lastIntegrityAtMs ?? 0) - (a.lastIntegrityAtMs ?? 0))[0]?.clientVersion ?? m.clientVersion;
     const liveWindowUsedPct = liveUsedPctByMember.get(m.accountBlindId) ?? 0;
 
     return {
@@ -1298,6 +1281,15 @@ async function handleAgentApiHost(
         { error: "account_not_authorized", serverTimeMs: nowMs },
         403,
       );
+    }
+
+    if (validated.data.selfBoost) {
+      const result = await getFamilyHubStub(env, auth.device.family_id).fetch("https://do.internal/internal/self-boost", {
+        method:"POST", body:JSON.stringify({familyId:auth.device.family_id,
+          accountBlindId:validated.data.accountBlindId, bucketId:validated.data.bucketId,
+          windowResetAtMs:validated.data.windowResetAtMs}),
+      });
+      return agentJson({...await result.json() as Record<string,unknown>, serverTimeMs:nowMs}, result.status);
     }
 
     const onlineMembers = await fetchOnlineMembersFromDo(
@@ -2365,6 +2357,12 @@ async function handleAgentApiHost(
       clientVersion: m.clientVersion,
       todayUsage: m.todayUsage,
       liveWindowUsedPct: m.liveWindowUsedPct,
+      ...(url.searchParams.get("windows") === "1" ? {
+        usageWindows: (liveState?.liveLedger ?? []).filter(r => r.accountBlindId === m.accountBlindId &&
+          r.windowResetAtMs > nowMs && r.officialRemPpm != null && r.effectiveCeilingPpm != null)
+          .slice(0, 64).map(r => ({bucketId: r.bucketId, windowResetAtMs: r.windowResetAtMs,
+            usedPpm: r.usedEstimatedPpm, ceilingPpm: r.effectiveCeilingPpm!})),
+      } : {}),
     }));
 
     const responseBody: AgentRosterResponse = {
@@ -3101,6 +3099,7 @@ async function handleDashboardHost(
               bucketId: r.bucketId,
               windowResetAtMs: r.windowResetAtMs,
               usedEstimatedPpm: r.usedEstimatedPpm,
+              effectiveCeilingPpm: r.effectiveCeilingPpm,
               officialRemPpm: r.officialRemPpm,
             }),
           )
@@ -3330,6 +3329,8 @@ async function handleDashboardHost(
         windowResetAtMs: number;
         usedCostMicroUsd: number;
         usedEstimatedPpm: number;
+    effectiveCeilingPpm?: number;
+    approvedExtraPpm?: number;
         officialRemPpm: number | null;
       }
     >();
@@ -3339,6 +3340,7 @@ async function handleDashboardHost(
           windowResetAtMs: row.windowResetAtMs,
           usedCostMicroUsd: row.usedCostMicroUsd,
           usedEstimatedPpm: row.usedEstimatedPpm,
+          approvedExtraPpm: row.approvedExtraPpm,
           officialRemPpm: row.officialRemPpm,
         });
       }
@@ -3356,7 +3358,7 @@ async function handleDashboardHost(
         const allocatedPpm =
           d1Detail.accessPolicy === "restricted" ? 0 : (pol?.allocatedPpm ?? 250_000);
         const burstMaxPpm =
-          d1Detail.accessPolicy === "restricted" ? 0 : (pol?.burstMaxPpm ?? 500_000);
+          /-(5h|weekly|7d)$/.test(bucketId) ? allocatedPpm : (pol?.burstMaxPpm ?? allocatedPpm);
         const elasticFreezeFloorPpm = pol?.elasticFreezeFloorPpm ?? 200_000;
         const officialRemPpm = live?.officialRemPpm ?? 1_000_000;
         const elasticFrozen =
@@ -3368,7 +3370,7 @@ async function handleDashboardHost(
           allocatedPpm,
           burstMaxPpm,
           elasticFreezeFloorPpm,
-          approvedExtraPpm: 0,
+          approvedExtraPpm: live?.approvedExtraPpm ?? 0,
           myUsedPpm: live?.usedEstimatedPpm ?? 0,
           poolOfficialRemainingPpm: officialRemPpm,
           elasticFrozen,

@@ -796,7 +796,7 @@ export function computeEffectiveMemberBudget(params: {
     baseCeiling = params.burstMaxPpm;
   }
 
-  const effectiveCeilingPpm = Math.min(2_000_000, baseCeiling + approvedExtra);
+  const effectiveCeilingPpm = Math.min(PPM_SCALE, baseCeiling + approvedExtra);
   const remainingMemberPpm = Math.max(0, effectiveCeilingPpm - params.myUsedPpm);
   const utilizationPpm =
     effectiveCeilingPpm <= 0
@@ -964,6 +964,33 @@ export function doesBucketLockApply(
   return null;
 }
 
+// Old snapshots may contain a raw cost estimate larger than all observed
+// family usage. Never carry that estimate (or its derived lock) into a new window.
+export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
+  bucket: LocalQuotaBucketState | undefined, nowMs: number): MemberBucketBudgetView | undefined {
+  if (!b) return undefined;
+  if (b.allocatedPpm === 0 && !b.approvedExtraPpm) return b;
+  const reset = bucket?.resetAtMs;
+  if (bucket?.untouched && bucket.remainingPpm === PPM_SCALE && reset === null) {
+    return {...b, myUsedPpm:0, poolOfficialRemainingPpm:PPM_SCALE, approvedExtraPpm:0, windowResetAtMs:0};
+  }
+  if (b.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS <= nowMs ||
+      (reset && reset > b.windowResetAtMs + 150_000)) return undefined;
+  const rem = b.poolOfficialRemainingPpm;
+  if (rem === null) return {...b, myUsedPpm: 0};
+  return {...b, myUsedPpm: Math.min(b.myUsedPpm, PPM_SCALE - rem)};
+}
+
+export function currentBucketLocks(state: QuotaStateSnapshot, nowMs: number) {
+  return state.lockedBuckets?.filter(id => {
+    // Keep explicit policy locks (including wildcards) and restricted accounts.
+    const raw = state.myBucketBudgets.find(b => b.bucketId === id);
+    if (!raw || state.mode === "restricted_family") return true;
+    const b = currentMemberBudget(raw, state.buckets.find(row => row.bucketId === id), nowMs + (state.syncHealth?.clockOffsetMs ?? 0));
+    return !!b && b.hardBlockEnabled && computeEffectiveMemberBudget({...b, serverElasticFrozen:b.elasticFrozen}).remainingMemberPpm === 0;
+  });
+}
+
 function isBucketStillEnforceable(
   bucket: LocalQuotaBucketState | undefined,
   _snapshotUpdatedAtMs: number,
@@ -987,7 +1014,7 @@ function isBucketStillEnforceable(
  * - Enforces `Restricted` 0-quota gentle 0-Token termination
  * - Enforces `Zero-Credit-Burn` hard lock on <=1% free pool OR unexpected `availablePromptCredits` drop (`B-22`)
  * - Evaluates BOTH 5h AND weekly member budgets (`Math.max`), respecting `elasticFreezeFloorPpm` & server `elasticFrozen` (`B-21`)
- * - Accounts for local `inFlightReservedPpm` & optional `quietHours` cap (`B-34`)
+ * - Ignores speculative reservations and honors the optional `quietHours` cap (`B-34`)
  * - Exposes explicit `bindingBucketId` and non-intrusive `geminiFallbackHint`
  */
 export function evaluateTurnGuardrail(params: {
@@ -1032,11 +1059,13 @@ export function evaluateTurnGuardrail(params: {
   const {
     fiveHourBucket,
     weeklyBucket,
-    fiveHourMemberBudget,
-    weeklyMemberBudget,
+    fiveHourMemberBudget: rawFiveHourBudget,
+    weeklyMemberBudget: rawWeeklyBudget,
     targetBucketId,
     weeklyBucketId,
   } = selectTargetBucketsForModel(state, params.modelName);
+  const fiveHourMemberBudget = currentMemberBudget(rawFiveHourBudget, fiveHourBucket, effectiveNowMs);
+  const weeklyMemberBudget = currentMemberBudget(rawWeeklyBudget, weeklyBucket, effectiveNowMs);
   const locale = state.locale === "en" ? "en" : "zh-CN";
   const isEn = locale === "en";
 
@@ -1154,7 +1183,7 @@ export function evaluateTurnGuardrail(params: {
 
   // 2c. Per-Pool Server-Issued Lock (`lockedBuckets`: e.g., Claude/3P locked while Gemini stays open!)
   const matchedLockedBucket = doesBucketLockApply(
-    params.lockedBuckets ?? state.lockedBuckets,
+    params.lockedBuckets ?? currentBucketLocks(state, nowMs),
     [targetBucketId, weeklyBucketId],
   );
   if (matchedLockedBucket) {
@@ -1185,66 +1214,18 @@ export function evaluateTurnGuardrail(params: {
     };
   }
 
-  // Evaluate BOTH 5h and weekly official pools + member budgets (`Math.max`, `B-21`)
-  const inFlightReserve = Math.max(0, state.inFlightReservedPpm ?? 0);
-  const fiveHourOfficialUtil =
-    activeFiveHour !== undefined
-      ? PPM_SCALE - activeFiveHour.remainingPpm
-      : 0;
-  const weeklyOfficialUtil =
-    activeWeekly !== undefined
-      ? PPM_SCALE - activeWeekly.remainingPpm
-      : 0;
-
-  let fiveHourUtil = fiveHourOfficialUtil;
-  let weeklyUtil = weeklyOfficialUtil;
-  let fiveHourHardBlock = true;
-  let weeklyHardBlock = true;
-
-  // Apply `HARD_LOCK_CLOCK_GRACE_MS` + `clockOffsetMs` to personal budget windowResetAtMs checks (`P1-C6`)
-  if (
-    fiveHourMemberBudget &&
-    fiveHourMemberBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS > effectiveNowMs
-  ) {
-    const eff5h = computeEffectiveMemberBudget({
-      allocatedPpm: fiveHourMemberBudget.allocatedPpm,
-      burstMaxPpm: fiveHourMemberBudget.burstMaxPpm,
-      approvedExtraPpm: fiveHourMemberBudget.approvedExtraPpm,
-      myUsedPpm: fiveHourMemberBudget.myUsedPpm,
-      poolOfficialRemainingPpm:
-        fiveHourMemberBudget.poolOfficialRemainingPpm ??
-        activeFiveHour?.remainingPpm ??
-        null,
-      elasticFreezeFloorPpm: fiveHourMemberBudget.elasticFreezeFloorPpm,
-      serverElasticFrozen: fiveHourMemberBudget.elasticFrozen,
-    });
-    fiveHourUtil = Math.max(fiveHourUtil, eff5h.utilizationPpm);
-    fiveHourHardBlock = fiveHourMemberBudget.hardBlockEnabled;
-  }
-
-  if (
-    weeklyMemberBudget &&
-    weeklyMemberBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS > effectiveNowMs
-  ) {
-    const effWk = computeEffectiveMemberBudget({
-      allocatedPpm: weeklyMemberBudget.allocatedPpm,
-      burstMaxPpm: weeklyMemberBudget.burstMaxPpm,
-      approvedExtraPpm: weeklyMemberBudget.approvedExtraPpm,
-      myUsedPpm: weeklyMemberBudget.myUsedPpm,
-      poolOfficialRemainingPpm:
-        weeklyMemberBudget.poolOfficialRemainingPpm ??
-        activeWeekly?.remainingPpm ??
-        null,
-      elasticFreezeFloorPpm: weeklyMemberBudget.elasticFreezeFloorPpm,
-      serverElasticFrozen: weeklyMemberBudget.elasticFrozen,
-    });
-    weeklyUtil = Math.max(weeklyUtil, effWk.utilizationPpm);
-    weeklyHardBlock = weeklyMemberBudget.hardBlockEnabled;
-  }
-
-  const weeklyIsBinding =
-    weeklyUtil > fiveHourUtil &&
-    (activeWeekly !== undefined || weeklyMemberBudget !== undefined);
+  // Only measured member usage can exhaust a member budget. A reservation is
+  // not consumption. Free-pool credit protection is checked independently above.
+  const utilization = (b: MemberBucketBudgetView | undefined, pool: LocalQuotaBucketState | undefined) =>
+    b ? computeEffectiveMemberBudget({...b, serverElasticFrozen:b.elasticFrozen}).utilizationPpm
+      : pool ? PPM_SCALE - pool.remainingPpm : 0;
+  const fiveHourUtil = utilization(fiveHourMemberBudget, activeFiveHour);
+  const weeklyUtil = utilization(weeklyMemberBudget, activeWeekly);
+  const fiveHourHardBlock = fiveHourMemberBudget?.hardBlockEnabled ?? true;
+  const weeklyHardBlock = weeklyMemberBudget?.hardBlockEnabled ?? true;
+  const fiveHourBlocked = fiveHourHardBlock && fiveHourUtil >= PPM_SCALE;
+  const weeklyBlocked = weeklyHardBlock && weeklyUtil >= PPM_SCALE;
+  const weeklyIsBinding = weeklyBlocked !== fiveHourBlocked ? weeklyBlocked : weeklyUtil > fiveHourUtil;
   const bindingBucketId = weeklyIsBinding ? weeklyBucketId : targetBucketId;
   const bindingLabel = formatBucketTitle(bindingBucketId, locale, "full");
   const officialRemainingPpm = weeklyIsBinding
@@ -1256,14 +1237,14 @@ export function evaluateTurnGuardrail(params: {
 
   const utilizationPpm = Math.min(
     2_000_000,
-    Math.max(fiveHourUtil, weeklyUtil) + inFlightReserve,
+    weeklyIsBinding ? weeklyUtil : fiveHourUtil,
   );
   const hardBlockEnabled = weeklyIsBinding ? weeklyHardBlock : fiveHourHardBlock;
 
   const alertTier = classifyQuotaAlertTier({
     utilizationPpm,
     officialRemainingPpm,
-    hardLocked: hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm,
+    hardLocked: hardBlockEnabled && utilizationPpm >= PPM_SCALE,
     promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop,
   });
 
@@ -1328,7 +1309,7 @@ export function evaluateTurnGuardrail(params: {
   }
 
   // 4. L6 100% Soft/Hard Dual-Gate Circuit Breaker
-  if (hardBlockEnabled && utilizationPpm >= state.hardBlock100Ppm) {
+  if (hardBlockEnabled && utilizationPpm >= PPM_SCALE) {
     if (invocationNum === 0) {
       return {
         action: "block_terminate",

@@ -21,6 +21,7 @@ import {
   encryptE2eeBlob,
   extractActiveIdentitySecurityFields,
   extractConfigSecurityFields,
+  extractHookHeartbeatSecurityFields,
   extractQuotaStateSecurityFields,
   generateDeviceEd25519KeyPair,
   generateMemberEcdhKeyPair,
@@ -38,6 +39,7 @@ import {
   CORE_CLIENT_VERSION,
   deleteLocalSealKeySync,
   ensureLocalSealKeySync,
+  HOOK_HEARTBEAT_FILENAME,
   readHookHeartbeatSync,
   readLocalSealKeySync,
   readLocalTamperStateSync,
@@ -637,6 +639,23 @@ export class FamilyControlRuntime {
     }
   }
 
+  private isRemoteHost(): boolean {
+    const env = this.opts.env ?? process.env;
+    return Boolean(env.SSH_CONNECTION || env.SSH_TTY || /^hub-/i.test(env.ANTIGRAVITY_LS_VERSION ?? "") ||
+      (process.platform === "linux" && env.ANTIGRAVITY_LS_ADDRESS && !env.DISPLAY && !env.WAYLAND_DISPLAY));
+  }
+
+  // Headless sessions have no app_storage.json. Always obtain a fresh authenticated
+  // login before a signed operation. A previous snapshot alone cannot confirm it.
+  private async remoteFingerprint(): Promise<string | null> {
+    if (!this.isRemoteHost()) return null;
+    const lsOptions = this.getLsOptions();
+    const conn = await discoverLocalLanguageServer(lsOptions);
+    if (!conn) return null;
+    const status = await getUserStatusAndBlindIdentity(conn, {lsOptions}).catch(() => null);
+    return status?.signedIn ? status.localIdentityFingerprint : null;
+  }
+
   private getLsOptions(): LsClientOptions {
     return {
       env: this.opts.env ?? process.env,
@@ -958,10 +977,8 @@ export class FamilyControlRuntime {
           ) {
             recordLocalTamperEventSync(this.pluginDataDir, "local_seal_key_mismatch");
           }
-          try {
-            writeLocalSealKeySync(this.pluginDataDir, kSeal);
-          } catch {
-            // Non-fatal
+          if (!existingDiskSeal?.equals(kSeal)) {
+            try { writeLocalSealKeySync(this.pluginDataDir, kSeal); } catch { /* best effort */ }
           }
           derived.zeroizeMasterKey();
           secrets.kMasterRaw.fill(0);
@@ -1007,6 +1024,8 @@ export class FamilyControlRuntime {
       }
     }
 
+    const remoteFp = snapshot && !readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint
+      ? await this.remoteFingerprint() : null;
     const isCurrent = () => {
       if (!snapshot) return true;
       const binding = this.loadOrCreateConfig();
@@ -1015,7 +1034,7 @@ export class FamilyControlRuntime {
           (snapshot.mode !== "authorized_family" && snapshot.mode !== "restricted_family")) return false;
       if (!snapshot.identityGeneration || !this.getStateDb().identityIsCurrent(snapshot.identityGeneration)) return false;
       if (!snapshot.sealMac || !verifyStateSealMac(mat!.kSeal,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac)) return false;
-      const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+      const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint ?? remoteFp;
       if (!fp || fp !== snapshot.confirmedAccountFingerprint) return false;
       const active = this.readActiveIdentitySnapshot();
       return Boolean(active?.sealMac && active.localFingerprint === fp &&
@@ -1036,6 +1055,12 @@ export class FamilyControlRuntime {
             fetchImpl: this.opts.fetchImpl,
             clockOffsetMs: config.clockOffsetMs,
             proxyUrl: config.proxyUrl,
+            onReleaseHint: (version) => {
+              if (version === CORE_CLIENT_VERSION) return;
+              const file = path.join(this.pluginDataDir, "release-hint.json");
+              const hint = JSON.stringify({ version });
+              if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== hint) atomicWriteFileSync(file, hint);
+            },
             onClockOffsetUpdated: (nextOffsetMs) => {
               const latest = this.loadOrCreateConfig();
               if (latest.clockOffsetMs !== nextOffsetMs) {
@@ -1402,7 +1427,10 @@ export class FamilyControlRuntime {
       this.saveConfig(config);
       config = this.loadOrCreateConfig();
     }
-    const fp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
+    const desktopFp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
+    const remoteHost = !desktopFp && this.isRemoteHost();
+    const remoteFp = remoteHost ? await this.remoteFingerprint() : null;
+    const fp = desktopFp ?? remoteFp;
     const route = fp && config.familyLinks?.find(link => link.accounts.some(a => a.fingerprint === fp));
     if (route && route.familyId !== config.familyId && this.validLinks(config) && !opts?.enrollmentAtMs) {
       this.stopRealtimeWs();
@@ -1418,12 +1446,16 @@ export class FamilyControlRuntime {
     const effectiveCatalog = this.getEffectivePriceCatalog();
     const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
 
-    // v0.7.0 L2: Compute `stateTamperDetected` dynamically (non-sticky once seals & files re-verify cleanly!)
+    // Use the input files for recovery. A refresh may replace the snapshot or identity below.
+    const initialTamper = readLocalTamperStateSync(this.pluginDataDir);
+    const recoveryCandidate = initialTamper.stateTamperCount > 0 &&
+      (initialTamper.lastTamperAtMs ?? 0) < nowMs && this.currentSealsValid(config, prevSnapshot, cryptoMat.kSeal);
+    // Verify the original state, including stripped signatures once a binding is established.
     let configSealBroken = false;
     let snapshotSealBroken = false;
     if (isEnrolled) {
       if (
-        config.sealMac &&
+        (config.sealMac || config.familyLinks?.length) &&
         !verifyStateSealMac(
           cryptoMat.kSeal,
           "config",
@@ -1435,7 +1467,7 @@ export class FamilyControlRuntime {
         configSealBroken = true;
       }
       if (
-        prevSnapshot.sealMac &&
+        (prevSnapshot.sealMac || config.familyLinks?.length) &&
         !verifyStateSealMac(
           cryptoMat.kSeal,
           "quota-state",
@@ -1470,14 +1502,14 @@ export class FamilyControlRuntime {
     }
 
     const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
-    const storedFp = appStorageInfo.localIdentityFingerprint;
+    const storedFp = appStorageInfo.localIdentityFingerprint ?? remoteFp;
     if (fp !== storedFp || this.loadOrCreateConfig().deviceId !== config.deviceId) return this.getSnapshot();
     const binding = config;
     let identityGeneration = stateDb.claimIdentity(JSON.stringify([
       config.hubApiBaseUrl, config.familyId, config.deviceId, storedFp,
     ]));
     const current = () => {
-      if (!stateDb.identityIsCurrent(identityGeneration) || readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== storedFp) return false;
+      if (!stateDb.identityIsCurrent(identityGeneration) || readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== desktopFp) return false;
       const active = this.loadOrCreateConfig();
       return active.deviceId === binding.deviceId && active.familyId === binding.familyId && active.hubApiBaseUrl === binding.hubApiBaseUrl;
     };
@@ -1521,7 +1553,7 @@ export class FamilyControlRuntime {
     const confirmedFingerprint = storedFp;
     const blind = userStatus?.accountBlindId?.toLowerCase() ?? null;
     const conflict = Boolean(userStatus?.signedIn && (storedFp !== localIdentityFp ||
-      userStatus.storageConfirmedFingerprint !== storedFp));
+      userStatus.storageConfirmedFingerprint !== desktopFp));
     if (!changed && ((blind && prevSnapshot.activeAccountBlindId && blind !== prevSnapshot.activeAccountBlindId) ||
         (userStatus && !userStatus.signedIn && prevSnapshot.activeAccountBlindId) || conflict)) {
       // LS can sign out or disagree before the storage fingerprint changes.
@@ -1538,7 +1570,8 @@ export class FamilyControlRuntime {
     const sameRestricted = prevSnapshot.mode === "restricted_family" && !changed &&
       (prevSnapshot.activeAccountBlindId === blind || (!userStatus && storedFp && storedFp === previousFp));
     if (!userStatus) {
-      if (isEnrolled || storedFp) identityError = "ls_unavailable";
+      if (isEnrolled || storedFp || remoteHost) identityError = remoteHost && !conn && lsOpts.env?.ANTIGRAVITY_LS_ADDRESS &&
+          !lsOpts.env.ANTIGRAVITY_CSRF_TOKEN ? "remote_ls_auth_missing" : "ls_unavailable";
     } else if (conflict || (isEnrolled && userStatus.signedIn && !storedFp)) {
       identityError = "identity_mismatch";
     } else if (userStatus.signedIn && blind) {
@@ -1645,7 +1678,7 @@ export class FamilyControlRuntime {
         quotaSource = "desktop";
         quotaError = undefined;
       }
-    } else if (!conn && !isEnrolled && !storedFp) {
+    } else if (!conn && !isEnrolled && !storedFp && !remoteHost) {
       // CLI and desktop can have different logins. Never mix them or upload CLI results.
       const cli = await probeQuotaViaAgyCli(lsOpts);
       if (cli?.length) {
@@ -1656,6 +1689,14 @@ export class FamilyControlRuntime {
       }
     }
     if (!current()) return this.getSnapshot();
+
+    if (remoteFp && familyConfirmed && await this.remoteFingerprint() !== remoteFp) {
+      if (current()) {
+        identityGeneration = stateDb.invalidateIdentity(identityGeneration);
+        invalidate();
+      }
+      return this.getSnapshot();
+    }
 
     // Track unexpected drop in Paid Prompt Credits (`B-22`) — Flow Credits remain strictly excluded/null
     const prevCreditsAvailable =
@@ -1878,16 +1919,13 @@ export class FamilyControlRuntime {
     }
     const hookHb = readHookHeartbeatSync(this.pluginDataDir);
     let tamperState = readLocalTamperStateSync(this.pluginDataDir);
-    // Auto-clear one-time v0.4 -> v0.7 legacy `quota_state_seal_stripped` false alarm once seals verify cleanly!
-    if (
-      tamperState.stateTamperCount > 0 &&
-      tamperState.lastDetailCode === "quota_state_seal_stripped" &&
-      !configSealBroken &&
-      !snapshotSealBroken &&
-      Boolean(prevSnapshot.sealMac) &&
-      localIntegrityStatus !== "mismatch" &&
-      localIntegrityStatus !== "state_tampered"
-    ) {
+    // A past incident remains in the audit trail. Only retire the local alert after a
+    // clean independent check, never during the refresh that detected the change.
+    if (recoveryCandidate && isEnrolled && cryptoMat.kBlind && integrityResult?.status === "verified" &&
+        !configSealBroken && !snapshotSealBroken &&
+        tamperState.lastTamperAtMs === initialTamper.lastTamperAtMs &&
+        tamperState.stateTamperCount === initialTamper.stateTamperCount &&
+        this.currentSealsValid(this.loadOrCreateConfig(), this.readSnapshotSync(), cryptoMat.kSeal)) {
       clearRecoveredTamperStateFile(this.pluginDataDir);
       tamperState = readLocalTamperStateSync(this.pluginDataDir);
     }
@@ -2023,6 +2061,13 @@ export class FamilyControlRuntime {
           }
         }
 
+        if (remoteFp && await this.remoteFingerprint() !== remoteFp) {
+          if (current()) {
+            identityGeneration = stateDb.invalidateIdentity(identityGeneration);
+            invalidate();
+          }
+          return this.getSnapshot();
+        }
         if (!current()) return this.getSnapshot();
         const pulseOut = await sendStatelessSyncPulse({
           ctx: {...cryptoMat.syncCtx, isCurrent:current},
@@ -2622,6 +2667,18 @@ export class FamilyControlRuntime {
             this.saveSnapshot(local, nextSealKey);
           }
         }
+        if (localKey && !localKey.equals(nextSealKey)) {
+          const hb = readHookHeartbeatSync(this.pluginDataDir);
+          if (hb?.sealMac && verifyStateSealMac(localKey, "hook-heartbeat", extractHookHeartbeatSecurityFields(hb), hb.sealMac)) {
+            const sealMac = computeStateSealMac(nextSealKey, "hook-heartbeat", extractHookHeartbeatSecurityFields(hb));
+            atomicWriteFileSync(path.join(this.pluginDataDir, HOOK_HEARTBEAT_FILENAME), JSON.stringify({ ...hb, sealMac }));
+          }
+          const active = this.readActiveIdentitySnapshot();
+          if (active?.sealMac && verifyStateSealMac(localKey, "active-identity", extractActiveIdentitySecurityFields(active), active.sealMac)) {
+            const sealMac = computeStateSealMac(nextSealKey, "active-identity", extractActiveIdentitySecurityFields(active));
+            atomicWriteFileSync(this.activeIdentityPath, JSON.stringify({ ...active, sealMac }));
+          }
+        }
         if (!localKey) sealUnsignedLegacyStateFilesSync(this.pluginDataDir, nextSealKey);
         writeLocalSealKeySync(this.pluginDataDir, nextSealKey);
       } catch {
@@ -2672,6 +2729,7 @@ export class FamilyControlRuntime {
 
   public async requestQuotaOverride(input: {
     bucketId: string;
+    selfBoost?: boolean;
     extraPpm: number;
     reason?: string;
     dryRun?: boolean;
@@ -2707,6 +2765,11 @@ export class FamilyControlRuntime {
       targetBucket?.resetAtMs ??
       Date.now() + 5 * 3_600_000;
 
+    if (input.selfBoost && (snap.mode !== "authorized_family" || !/^(gemini|3p|argon)-5h$/.test(input.bucketId) ||
+        !targetBudget || targetBudget.windowResetAtMs <= Date.now() || targetBudget.poolOfficialRemainingPpm === null ||
+        targetBudget.allocatedPpm <= 0 || targetBudget.allocatedPpm + targetBudget.approvedExtraPpm >= 500_000)) {
+      return {requested:false,message:isEn ? "5h boost unavailable for this window." : "本窗口无法再次破限，请刷新配额。"};
+    }
     const grantId = randomUUID();
     const res = await sendQuotaOverrideRequest({
       ctx: cryptoMat.syncCtx,
@@ -2714,11 +2777,19 @@ export class FamilyControlRuntime {
       accountBlindId: snap.activeAccountBlindId,
       bucketId: input.bucketId,
       windowResetAtMs,
-      requestedExtraPpm: input.extraPpm,
+      requestedExtraPpm: input.selfBoost ? 500_000 : input.extraPpm,
+      selfBoost:input.selfBoost,
       reason: input.reason,
       dryRun: input.dryRun,
     });
 
+    if (input.selfBoost && res.requested) {
+      const refreshed = await this.refreshNow();
+      const applied = refreshed.activeAccountBlindId === snap.activeAccountBlindId && refreshed.myBucketBudgets.some(b =>
+        b.bucketId === input.bucketId && b.windowResetAtMs === windowResetAtMs && b.allocatedPpm+b.approvedExtraPpm >= 500_000);
+      return {requested:applied,message:applied ? (isEn ? "5h share raised to 50%. Weekly limit unchanged." : "本轮 5 小时上限已提高到总池的 50%，周限额不变。") :
+        (isEn ? "Boost accepted. Refresh to confirm." : "服务端已接受破限，请刷新确认当前窗口额度。")};
+    }
     return {
       requested: res.requested,
       grantId: res.grantId,
@@ -2923,6 +2994,15 @@ export class FamilyControlRuntime {
     return res;
   }
 
+  private currentSealsValid(config: LocalConfig, snap: QuotaStateSnapshot, key: Buffer): boolean {
+    const active = this.readActiveIdentitySnapshot();
+    return Boolean(readLocalSealKeySync(this.pluginDataDir)?.equals(key) &&
+      verifyStateSealMac(key, "config", extractConfigSecurityFields(config), config.sealMac) &&
+      verifyStateSealMac(key, "quota-state", extractQuotaStateSecurityFields(snap), snap.sealMac) &&
+      (active ? verifyStateSealMac(key, "active-identity", extractActiveIdentitySecurityFields(active), active.sealMac)
+              : !fs.existsSync(this.activeIdentityPath) && !snap.confirmedAccountFingerprint));
+  }
+
   /**
    * Verifies current `config.json`, `quota-state.json`, and plugin build integrity; if all re-verify cleanly,
    * clears local `tamper-state.json` and resets `stateTamperDetected` to `false` (non-sticky recovery, `P0-8`).
@@ -2958,7 +3038,7 @@ export class FamilyControlRuntime {
       );
     const buildOk = buildCheck?.status === "verified" || (!enrolled && !rootDir);
 
-    if (!configOk || !snapOk || !buildOk || (enrolled && !cryptoMat.kBlind)) {
+    if (!configOk || !snapOk || !buildOk || (enrolled && (!cryptoMat.kBlind || !this.currentSealsValid(config, snap, cryptoMat.kSeal)))) {
       return { cleared: false, stateTamperDetected: true };
     }
 

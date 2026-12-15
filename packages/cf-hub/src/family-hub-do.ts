@@ -19,6 +19,7 @@ import { isMissingSchemaError } from "./db-adapter.ts";
 import {
   checkAndUpdateSessionWatermarks,
   computeMemberLockedBuckets,
+  memberCeilingPpm,
   detectLockBypass,
   detectPayloadAnomaly,
   getFamilyExpectedHooksHashes,
@@ -67,6 +68,30 @@ import {
   isSameQuotaWindow,
   normalizeWindowResetAtMs,
 } from "./types.ts";
+
+interface LedgerUsage {
+  account_blind_id: string;
+  window_reset_at_ms: number;
+  used_estimated_ppm: number;
+  official_rem_ppm: number | null;
+  official_sampled_at_ms: number;
+  updated_at_ms: number;
+}
+
+// A model-cost estimate is not an official quota meter. Only scale down: an
+// unexplained official drop must never be assigned to a reporting member.
+export function reconcileWindowUsage(rows: readonly LedgerUsage[]) {
+  const reset = rows.reduce((max, r) => Math.max(max, normalizeWindowResetAtMs(r.window_reset_at_ms)), 0);
+  const current = rows.filter(r => isSameQuotaWindow(r.window_reset_at_ms, reset));
+  const latest = current.filter(r => r.official_rem_ppm !== null).sort((a, b) =>
+    b.official_sampled_at_ms - a.official_sampled_at_ms || b.updated_at_ms - a.updated_at_ms)[0];
+  const remaining = latest?.official_rem_ppm ?? null;
+  const estimated = current.reduce((sum, r) => sum + r.used_estimated_ppm, 0);
+  const reported = remaining === null ? 0 : Math.min(estimated, 1_000_000 - remaining);
+  const used = new Map(current.map(r => [r.account_blind_id,
+    estimated ? Math.floor(r.used_estimated_ppm * reported / estimated) : 0]));
+  return {reset, remaining, reported, used, sampledAt: latest?.official_sampled_at_ms ?? 0};
+}
 
 interface CachedMemberMeta {
   accountBlindId: string;
@@ -133,7 +158,7 @@ function generateAttestNonce(): string {
 }
 
 const DEFAULT_allocatedPpm = 250_000;
-const DEFAULT_burstMaxPpm = 500_000;
+const DEFAULT_burstMaxPpm = DEFAULT_allocatedPpm;
 const DEFAULT_elasticFreezeFloorPpm = 200_000;
 
 function defaultFullPoolMicroUsd(bucketId: string): number {
@@ -307,6 +332,11 @@ export class FamilyHubDO implements DurableObject {
     this.execAlterSafe(
       `ALTER TABLE window_ledger_live ADD COLUMN official_sampled_at_ms INTEGER NOT NULL DEFAULT 0`,
     );
+
+    // One row per member and model, shared by every device in this family.
+    sql.exec(`CREATE TABLE IF NOT EXISTS member_self_boost (
+      account_blind_id TEXT NOT NULL, bucket_id TEXT NOT NULL, window_reset_at_ms INTEGER NOT NULL,
+      PRIMARY KEY(account_blind_id, bucket_id))`);
 
     // 3. Cross-flush 90-day idempotent deduplication & step-amendment baseline table
     sql.exec(`
@@ -1250,35 +1280,9 @@ export class FamilyHubDO implements DurableObject {
     for (const [bucketId, rows] of Array.from(byBucket.entries()).sort((a, b) =>
       a[0].localeCompare(b[0]),
     )) {
-      let currentWindow = 0;
-      let latestOfficialRemPpm: number | null = null;
-      let latestSampledTs = -1;
-      let latestUpdatedTs = -1;
-
-      for (const r of rows) {
-        const normReset = normalizeWindowResetAtMs(r.window_reset_at_ms);
-        if (normReset > currentWindow) {
-          currentWindow = normReset;
-        }
-        if (
-          r.official_rem_ppm !== null &&
-          (r.official_sampled_at_ms > latestSampledTs ||
-            (r.official_sampled_at_ms === latestSampledTs &&
-              r.updated_at_ms > latestUpdatedTs))
-        ) {
-          latestSampledTs = r.official_sampled_at_ms;
-          latestUpdatedTs = r.updated_at_ms;
-          latestOfficialRemPpm = r.official_rem_ppm;
-        }
-      }
+      const {reset: currentWindow, remaining: latestOfficialRemPpm,
+        reported: reportedTotalPpm} = reconcileWindowUsage(rows);
       if (latestOfficialRemPpm === null) continue;
-
-      let reportedTotalPpm = 0;
-      for (const r of rows) {
-        if (isSameQuotaWindow(r.window_reset_at_ms, currentWindow)) {
-          reportedTotalPpm += r.used_estimated_ppm;
-        }
-      }
 
       const prevState = sql
         .exec<{
@@ -2334,7 +2338,7 @@ export class FamilyHubDO implements DurableObject {
     );
     const prePulseLockedBuckets = computeMemberLockedBuckets(
       activeMember.accessPolicy,
-      prePulseBudgets,
+      prePulseBudgets, nowMs,
     );
 
     try {
@@ -2414,6 +2418,15 @@ export class FamilyHubDO implements DurableObject {
             )
             .toArray()[0];
 
+          // A freshly replenished pool may have no next reset timestamp until
+          // first use. An expired 5h allowance must not survive that interval.
+          if (b.resetAtMs === null && b.remainingPpm === 1_000_000 && b.bucketId.endsWith("-5h")) {
+            sql.exec(`UPDATE window_ledger_live SET used_cost_micro_usd=0, used_estimated_ppm=0,
+              official_rem_ppm=1000000, official_sampled_at_ms=?, window_reset_at_ms=0, updated_at_ms=?
+              WHERE bucket_id=? AND window_reset_at_ms <= ? AND official_sampled_at_ms <= ?`,
+              sampledAtMs, nowMs, b.bucketId, nowMs + 150_000, sampledAtMs);
+            if (existing) continue;
+          }
           if (!existing) {
             sql.exec(
               `INSERT INTO window_ledger_live (
@@ -2429,7 +2442,7 @@ export class FamilyHubDO implements DurableObject {
               nowMs,
             );
           } else if (
-            normResetMs > 0 &&
+            normResetMs > 0 && sampledAtMs >= existing.official_sampled_at_ms &&
             isNewQuotaWindow(normResetMs, existing.window_reset_at_ms)
           ) {
             // Genuine window rollover (> prev + 120s) -> reset current live window counters
@@ -2449,7 +2462,8 @@ export class FamilyHubDO implements DurableObject {
               pulse.activeAccountBlindId,
               b.bucketId,
             );
-          } else if (sampledAtMs >= existing.official_sampled_at_ms) {
+          } else if (isSameQuotaWindow(normResetMs, existing.window_reset_at_ms) &&
+                     sampledAtMs >= existing.official_sampled_at_ms) {
             // Monotonic sampledAtMinuteMs guard: ignore stale offline samples (`B-13`)
             sql.exec(
               `UPDATE window_ledger_live
@@ -3641,7 +3655,7 @@ export class FamilyHubDO implements DurableObject {
 
     const lockedBuckets = computeMemberLockedBuckets(
       activeMember.accessPolicy,
-      myBucketBudgets,
+      myBucketBudgets, nowMs,
     );
     const lockedSet = new Set(lockedBuckets);
     this.ctx.storage.transactionSync(() => {
@@ -3902,9 +3916,10 @@ export class FamilyHubDO implements DurableObject {
     accountBlindId: string,
     accessPolicy: "authorized" | "restricted",
     policySnap: CachedFamilyPolicySnapshot,
+    ledger?: Array<LedgerUsage & {bucket_id: string}>,
   ): MyBucketBudgetView[] {
     const sql = this.ctx.storage.sql;
-    const allLiveRows = sql
+    const allLiveRows = ledger ?? sql
       .exec<{
         account_blind_id: string;
         bucket_id: string;
@@ -3941,50 +3956,9 @@ export class FamilyHubDO implements DurableObject {
     const out: MyBucketBudgetView[] = [];
     for (const bucketId of Array.from(bucketIds).sort()) {
       const bucketRows = allLiveRows.filter((r) => r.bucket_id === bucketId);
-      const myLive = bucketRows.find(
-        (r) => r.account_blind_id === accountBlindId,
-      );
-
-      let latestOfficialRemPpm: number | null = null;
-      let latestOfficialSampleMs = -1;
-      let latestOfficialUpdatedMs = -1;
-      let currentWindowResetAtMs = normalizeWindowResetAtMs(
-        myLive?.window_reset_at_ms ?? 0,
-      );
-      let totalFamilyUsedPpm = 0;
-
-      for (const r of bucketRows) {
-        const norm = normalizeWindowResetAtMs(r.window_reset_at_ms);
-        if (norm > currentWindowResetAtMs) {
-          currentWindowResetAtMs = norm;
-        }
-      }
-
-      for (const r of bucketRows) {
-        if (isSameQuotaWindow(r.window_reset_at_ms, currentWindowResetAtMs)) {
-          totalFamilyUsedPpm += r.used_estimated_ppm;
-        }
-        if (
-          r.official_rem_ppm !== null &&
-          (r.official_sampled_at_ms > latestOfficialSampleMs ||
-            (r.official_sampled_at_ms === latestOfficialSampleMs &&
-              r.updated_at_ms > latestOfficialUpdatedMs))
-        ) {
-          latestOfficialSampleMs = r.official_sampled_at_ms;
-          latestOfficialUpdatedMs = r.updated_at_ms;
-          latestOfficialRemPpm = r.official_rem_ppm;
-        }
-      }
-
-      const poolOfficialRemainingPpm =
-        latestOfficialRemPpm ??
-        Math.max(0, 1_000_000 - Math.min(1_000_000, totalFamilyUsedPpm));
-
-      const myUsedPpm =
-        myLive &&
-        isSameQuotaWindow(myLive.window_reset_at_ms, currentWindowResetAtMs)
-          ? myLive.used_estimated_ppm
-          : 0;
+      const {reset: currentWindowResetAtMs, remaining: poolOfficialRemainingPpm, used} =
+        reconcileWindowUsage(bucketRows);
+      const myUsedPpm = used.get(accountBlindId) ?? 0;
 
       if (accessPolicy === "restricted") {
         out.push({
@@ -4024,14 +3998,25 @@ export class FamilyHubDO implements DurableObject {
       }
       approvedExtraPpm = Math.min(1_000_000, approvedExtraPpm);
 
+      // 5h and weekly personal shares do not automatically borrow unused family quota.
+      const fixedShare = /-(5h|weekly|7d)$/.test(bucketId);
+      if (bucketId.endsWith("-5h") && configuredPolicy.allocatedPpm > 0) {
+        const boost = sql.exec<{window_reset_at_ms:number}>(
+          `SELECT window_reset_at_ms FROM member_self_boost WHERE account_blind_id=? AND bucket_id=?`,
+          accountBlindId, bucketId).toArray()[0];
+        if (boost && isSameQuotaWindow(boost.window_reset_at_ms, currentWindowResetAtMs)) {
+          approvedExtraPpm = Math.max(approvedExtraPpm, 500_000 - configuredPolicy.allocatedPpm);
+        }
+      }
+
       const elasticFrozen =
-        poolOfficialRemainingPpm < configuredPolicy.elasticFreezeFloorPpm;
+        poolOfficialRemainingPpm !== null && poolOfficialRemainingPpm < configuredPolicy.elasticFreezeFloorPpm;
 
       out.push({
         bucketId,
         windowResetAtMs: currentWindowResetAtMs,
         allocatedPpm: configuredPolicy.allocatedPpm,
-        burstMaxPpm: configuredPolicy.burstMaxPpm,
+        burstMaxPpm: fixedShare ? configuredPolicy.allocatedPpm : configuredPolicy.burstMaxPpm,
         elasticFreezeFloorPpm: configuredPolicy.elasticFreezeFloorPpm,
         approvedExtraPpm,
         myUsedPpm,
@@ -4657,6 +4642,36 @@ export class FamilyHubDO implements DurableObject {
       return Response.json({ delivered: false, reason: "offline", serverTimeMs: nowMs });
     }
 
+    if (request.method === "POST" && url.pathname === "/internal/self-boost") {
+      const {familyId, accountBlindId, bucketId, windowResetAtMs} = await request.json() as {
+        familyId:string; accountBlindId:string; bucketId:string; windowResetAtMs:number;
+      };
+      if (!/^(gemini|3p|argon)-5h$/.test(bucketId)) {
+        return Response.json({error:"five_hour_only"}, {status:400});
+      }
+      const policy = await this.loadPolicySnapshot(familyId, true);
+      const member = policy.members.get(accountBlindId);
+      if (member?.accessPolicy !== "authorized" || member.status !== "active" ||
+          (member.expiresAtMs !== null && member.expiresAtMs <= nowMs)) {
+        return Response.json({error:"account_not_authorized"}, {status:403});
+      }
+      const error = this.ctx.storage.transactionSync(() => {
+        const budget = this.computeMyBucketBudgets(accountBlindId, "authorized", policy).find(b => b.bucketId === bucketId);
+        if (!budget || budget.poolOfficialRemainingPpm === null || budget.windowResetAtMs <= nowMs ||
+            !isSameQuotaWindow(budget.windowResetAtMs, windowResetAtMs)) return "window_changed";
+        if (budget.allocatedPpm <= 0 || memberCeilingPpm(budget) >= 500_000) return "boost_unavailable";
+        const sql = this.ctx.storage.sql;
+        const prior = sql.exec<{window_reset_at_ms:number}>(
+          `SELECT window_reset_at_ms FROM member_self_boost WHERE account_blind_id=? AND bucket_id=?`,
+          accountBlindId, bucketId).toArray()[0];
+        if (prior && !isNewQuotaWindow(budget.windowResetAtMs, prior.window_reset_at_ms)) return "boost_unavailable";
+        sql.exec(`INSERT OR REPLACE INTO member_self_boost(account_blind_id,bucket_id,window_reset_at_ms) VALUES(?,?,?)`,
+          accountBlindId, bucketId, budget.windowResetAtMs);
+        return null;
+      });
+      return error ? Response.json({error}, {status:409}) : Response.json({ok:true, ceilingPpm:500_000});
+    }
+
     if (request.method === "POST" && url.pathname === "/internal/pulse") {
       const envelope = (await request.json()) as InternalPulseEnvelope;
       const result = await this.handlePulse(envelope, nowMs);
@@ -5062,22 +5077,34 @@ export class FamilyHubDO implements DurableObject {
         false,
       );
       const slotQueue = this.listActiveSlotQueue(nowMs, null);
-
+      const budgets = new Map<string, MyBucketBudgetView>();
+      if (policySnap) {
+        for (const id of new Set(liveLedger.map(r => r.account_blind_id))) {
+          const access = policySnap.members.get(id)?.accessPolicy ?? "restricted";
+          for (const budget of this.computeMyBucketBudgets(id, access, policySnap, liveLedger)) {
+            budgets.set(`${id}|${budget.bucketId}`, budget);
+          }
+        }
+      }
       return Response.json(
         {
           serverTimeMs: nowMs,
-          liveLedger: liveLedger
-            .filter((r) => !r.bucket_id.toLowerCase().includes("flow"))
-            .map((r) => ({
+          liveLedger: liveLedger.flatMap(r => {
+            const b = budgets.get(`${r.account_blind_id}|${r.bucket_id}`);
+            if (!b || b.windowResetAtMs <= nowMs || !isSameQuotaWindow(r.window_reset_at_ms, b.windowResetAtMs)) return [];
+            return [{
               accountBlindId: r.account_blind_id,
               bucketId: r.bucket_id,
-              windowResetAtMs: r.window_reset_at_ms,
+              windowResetAtMs: b.windowResetAtMs,
               usedCostMicroUsd: r.used_cost_micro_usd,
-              usedEstimatedPpm: r.used_estimated_ppm,
-              officialRemPpm: r.official_rem_ppm,
+              usedEstimatedPpm: b.myUsedPpm,
+              effectiveCeilingPpm: memberCeilingPpm(b),
+              approvedExtraPpm: b.approvedExtraPpm,
+              officialRemPpm: b.poolOfficialRemainingPpm,
               officialSampledAtMs: r.official_sampled_at_ms,
               updatedAtMs: r.updated_at_ms,
-            })),
+            }];
+          }),
           activeLeases,
           reconciliation: reconOutcome.statuses,
           unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,

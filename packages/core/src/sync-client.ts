@@ -6,6 +6,7 @@ import {
 } from "./crypto-e2ee.ts";
 import {
   auditedFetch,
+  ProxyAuthenticationError,
   recordOutboundAudit,
   validateOutboundTargetUrl,
   type AuditedFetchResult,
@@ -89,6 +90,7 @@ export interface SyncTransportContext {
   readonly timeoutMs?: number;
   readonly clockOffsetMs?: number;
   readonly onClockOffsetUpdated?: (nextOffsetMs: number) => void;
+  readonly onReleaseHint?: (version: string) => void;
   readonly proxyUrl?: string | null;
   readonly detectSystemProxy?: boolean;
   readonly maxTransientRetries?: number;
@@ -228,6 +230,13 @@ async function signedAuditedFetch<TPayload = undefined>(params: {
         return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
       }
 
+      if (fetchRes.response.ok && params.ctx.onReleaseHint) {
+        const version = fetchRes.response.headers?.get?.("x-agy-release");
+        if (version && /^\d{1,7}\.\d{1,7}\.\d{1,7}$/.test(version)) {
+          try { params.ctx.onReleaseHint(version); } catch { /* Updates never block sync. */ }
+        }
+      }
+
       // `B-25`: Catch 401 `clock_skew`, persist bounded offset, re-sign with fresh nonce, retry ONCE!
       if (fetchRes.response.status === 401 && !clockSkewRetried) {
         const errBody = await tryParseErrorPayload(fetchRes.response);
@@ -262,7 +271,7 @@ async function signedAuditedFetch<TPayload = undefined>(params: {
       return { ...fetchRes, effectiveClockOffsetMs: clockOffsetMs };
     } catch (err) {
       // Never retry privacy violations or payload cap errors
-      if (err instanceof PrivacyPolicyViolationError || err instanceof RangeError) {
+      if (err instanceof ProxyAuthenticationError || err instanceof PrivacyPolicyViolationError || err instanceof RangeError) {
         throw err;
       }
       if (attempt < maxRetries) {
@@ -941,6 +950,7 @@ export async function sendQuotaOverrideRequest(params: {
   accountBlindId: string;
   bucketId: string;
   windowResetAtMs: number;
+  selfBoost?: boolean;
   requestedExtraPpm: number;
   reason?: string;
   dryRun?: boolean;
@@ -970,6 +980,7 @@ export async function sendQuotaOverrideRequest(params: {
       bucketId: params.bucketId,
       windowResetAtMs: params.windowResetAtMs,
       requestedExtraPpm: params.requestedExtraPpm,
+      ...(params.selfBoost ? {selfBoost:true} : {}),
       e2eeReasonBlob,
     });
 
@@ -1313,8 +1324,8 @@ export async function fetchAgentRoster(params: {
     ctx: params.ctx,
     method: "GET",
     apiPath: params.accountBlindId
-      ? `/api/v1/agent/roster?accountBlindId=${encodeURIComponent(params.accountBlindId)}`
-      : "/api/v1/agent/roster",
+      ? `/api/v1/agent/roster?accountBlindId=${encodeURIComponent(params.accountBlindId)}&windows=1`
+      : "/api/v1/agent/roster?windows=1",
     nowMs: params.nowMs,
     timeoutMs: params.ctx.timeoutMs ?? 6_000,
   });

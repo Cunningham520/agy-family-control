@@ -79,10 +79,6 @@
         </nav>
       </div>
 
-    </aside>
-
-    <!-- Main Right Workspace -->
-    <div class="app-main">
       <!-- Session controls -->
       <header class="telemetry-bar">
         <div class="telemetry-bar__right">
@@ -142,6 +138,10 @@
           <button id="btn-topbar-more" type="button" class="btn btn--ghost btn--sm topbar-more-btn" aria-expanded="false" aria-controls="topbar-secondary" data-i18n="btnMoreMenu">更多</button>
         </div>
       </header>
+    </aside>
+
+    <!-- Main Right Workspace -->
+    <div class="app-main">
 
       <dialog id="guide-dialog" class="panel" aria-labelledby="guide-title">
         <div class="panel__body stack-list">
@@ -566,14 +566,16 @@
                   </div>
                 </div>
                 <div class="panel__body panel__body--compact stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">每台设备使用一个独立的加入串，口令需单独告知。给不同成员预绑定席位时，请分别生成。</p>
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">将邀请发给成员，在插件中粘贴并输入家庭口令。每台设备用一次，默认 24 小时有效。请单独发送口令。</p>
+                  <details class="advanced-epoch">
+                    <summary data-i18n="enrollOptions">有效期、批量邀请和指定成员</summary>
                   <div class="enroll-controls-grid">
                     <label class="field">
                       <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
                       <select id="enroll-ttl-select" class="input">
-                        <option value="900" selected data-i18n="enrollTtl15m">15 分钟</option>
+                        <option value="900" data-i18n="enrollTtl15m">15 分钟</option>
                         <option value="3600" data-i18n="enrollTtl1h">1 小时</option>
-                        <option value="86400" data-i18n="enrollTtl24h">24 小时</option>
+                        <option value="86400" selected data-i18n="enrollTtl24h">24 小时</option>
                       </select>
                     </label>
                     <label class="field">
@@ -591,21 +593,20 @@
                       <select id="enroll-bound-seat-select" class="input"></select>
                     </label>
                   </div>
-                  <button id="btn-issue-enroll" type="button" class="btn btn--primary btn--block" data-i18n="btnIssueEnroll">生成一次性绑定码与加入串</button>
+                  </details>
+                  <button id="btn-issue-enroll" type="button" class="btn btn--primary btn--block" data-i18n="btnIssueEnroll">生成设备邀请</button>
 
                   <div id="enroll-output" class="code-callout is-hidden">
                     <div class="code-callout__meta">
-                      <span class="meta-note" data-i18n="enrollRawCodeLabel">绑定码</span>
+                      <span class="meta-note" data-i18n="enrollRawCodeLabel">设备邀请已生成</span>
                       <span id="enroll-expiry-text" class="mono"></span>
                     </div>
-                    <code id="enroll-code-text" class="mono-code"></code>
                     <div id="enroll-batch-list" class="stack-list is-hidden"></div>
-                    <div class="btn-row">
-                      <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制绑定码</button>
-                      <button id="btn-copy-join-uri" type="button" class="btn btn--secondary btn--sm" data-i18n="btnCopyJoinUri">复制一键加入串</button>
-                    </div>
-                    <details class="advanced-epoch">
-                      <summary data-i18n="enrollJoinDetailSummary">查看一键加入串与二维码（不含口令）</summary>
+                    <button id="btn-copy-join-uri" type="button" class="btn btn--secondary btn--block" data-i18n="btnCopyJoinUri">复制设备邀请</button>
+                    <details id="enroll-advanced-output" class="advanced-epoch">
+                      <summary data-i18n="enrollJoinDetailSummary">二维码、服务地址和旧版绑定码</summary>
+                      <code id="enroll-code-text" class="mono-code"></code>
+                      <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制旧版绑定码</button>
                       <div class="enroll-join-box">
                         <label class="field">
                           <span class="field__label" data-i18n="enrollApiHostLabel">同步服务地址</span>
@@ -618,7 +619,7 @@
                   </div>
 
                   <details id="enroll-history-details" class="advanced-epoch">
-                    <summary data-i18n="enrollActiveListSummary">查看绑定码使用状态与撤销</summary>
+                    <summary data-i18n="enrollActiveListSummary">管理待使用的邀请</summary>
                     <div id="enroll-active-list" class="stack-list"></div>
                   </details>
                 </div>
@@ -709,7 +710,7 @@
               <!-- All-4-Bucket Policy Configuration Matrix -->
               <div id="member-4bucket-wrap" class="policy-4bucket-wrap">
                 <div class="policy-4bucket-head">
-                  <span class="field__label" data-i18n="member4BucketTitle">全 4 窗口独立保底比例 (%) / 弹性上限 (%)（约束：上限 >= 保底，全组保底总和 <= 100%）</span>
+                  <span class="field__label" data-i18n="member4BucketTitle">各窗口的个人份额（总池 %）。5 小时可主动破限一次，周提额须投票。</span>
                 </div>
                 <div class="policy-4bucket-grid">
                   <div class="policy-bucket-card">
@@ -719,7 +720,7 @@
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Floor %" />
-                      <input id="member-burst-pct" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT 5h Cap %" />
+                      <input id="member-burst-pct" type="hidden" value="25" />
                     </div>
                   </div>
                   <div class="policy-bucket-card">
@@ -729,7 +730,7 @@
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Floor %" />
-                      <input id="member-burst-3p-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT Weekly Cap %" />
+                      <input id="member-burst-3p-weekly" type="hidden" value="25" />
                     </div>
                   </div>
                   <div class="policy-bucket-card">
@@ -739,7 +740,7 @@
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Floor %" />
-                      <input id="member-burst-gemini-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini 5h Cap %" />
+                      <input id="member-burst-gemini-5h" type="hidden" value="25" />
                     </div>
                   </div>
                   <div class="policy-bucket-card">
@@ -749,7 +750,7 @@
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Floor %" />
-                      <input id="member-burst-gemini-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini Weekly Cap %" />
+                      <input id="member-burst-gemini-weekly" type="hidden" value="25" />
                     </div>
                   </div>
                 </div>
@@ -768,7 +769,7 @@
                     <th data-i18n="thMember">成员</th>
                     <th data-i18n="thRolePolicy">权限与标签</th>
                     <th data-i18n="thPluginInstalled">插件状态</th>
-                    <th data-i18n="thFloorBurst">保底 / 上限</th>
+                    <th data-i18n="thFloorBurst">基础份额</th>
                     <th data-i18n="thTodayUsage">当前用量</th>
                     <th id="th-quick-tune" data-i18n="thQuickTune">操作</th>
                   </tr>
@@ -1555,7 +1556,7 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.4 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.5 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>

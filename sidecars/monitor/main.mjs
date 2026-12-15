@@ -36,12 +36,12 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { resolveSafeNodeExecutable, startComposerHudBridge } from './composer-hud-bridge.mjs';
+import { personalMeter, resolveSafeNodeExecutable, startComposerHudBridge } from './composer-hud-bridge.mjs';
 import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.7.4';
+export const SIDECAR_VERSION = '0.7.5';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -470,11 +470,16 @@ function normalizeBuckets(rawState, nowMs) {
           : bucketId.endsWith('-weekly')
             ? '7d'
             : '';
+    const budget = rawState.mode === 'authorized_family' && !rawState.pendingSwitch && rawState.activeAccountBlindId &&
+      Array.isArray(rawState.myBucketBudgets) && rawState.myBucketBudgets.find(b => b?.bucketId === bucketId);
+    const meter = personalMeter(budget, nowMs, {...item, resetAtMs, likelyReset});
     normalized.push({
       bucketId,
       displayName: typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : bucketId,
       window: windowLabel,
-      remainingPercent,
+      remainingPercent: meter?.remaining ?? remainingPercent,
+      ...(meter ? {personalRemainingPercent: meter.remaining, poolRemainingPercent: remainingPercent,
+        personalCapPercent: meter.cap / 10_000} : {}),
       resetAtMs,
       likelyReset,
     });
@@ -708,14 +713,14 @@ export function readQuotaStateSummary({
     const creditHardLockActive = Boolean(
       promptCredits.unexpectedDrop ||
         (parsed?.zeroCreditBurnEnabled !== false &&
-          buckets.some((b) => !b.likelyReset && b.remainingPercent <= 1))
+          buckets.some((b) => !b.likelyReset && (b.poolRemainingPercent ?? b.remainingPercent) <= 1))
     );
     const zeroCreditBurnLocked = Boolean(
       parsed?.zeroCreditBurnLocked === true ||
         parsed?.creditsGuardTriggered === true ||
         parsed?.circuitBreaker?.locked === true ||
         promptCredits.unexpectedDrop === true ||
-        buckets.some((b) => !b.likelyReset && b.remainingPercent <= 0)
+        buckets.some((b) => !b.likelyReset && (b.poolRemainingPercent ?? b.remainingPercent) <= 0)
     );
 
     const peerLeases = Array.isArray(parsed?.peerActiveLeases)
@@ -1420,7 +1425,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.4' : '配额简栏 · v0.7.4'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.5' : '配额简栏 · v0.7.5'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1533,7 +1538,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.7.4',
+          subTag: '配额简栏 · v0.7.5',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1625,7 +1630,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.7.4',
+          subTag: 'Quota Mini · v0.7.5',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -1893,6 +1898,9 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         const nameSpan = document.createElement('span');
         nameSpan.className = 'bucket-name';
         nameSpan.textContent = formatBucketLabel(bucket.bucketId, t, false);
+        if (bucket.poolRemainingPercent != null) nameSpan.textContent += currentLang === 'en'
+          ? ' · My share (est.) · Pool ' + bucket.poolRemainingPercent + '% left'
+          : ' · 个人（估算）· 总池余 ' + bucket.poolRemainingPercent + '%';
         nameWrap.appendChild(nameSpan);
 
         const rightWrap = document.createElement('div');
@@ -2689,6 +2697,8 @@ export async function startMonitorSidecar({
     return {
       locale: summary.locale,
       activeAccountBlindId: summary.activeAccountBlindId,
+      personalBudgets: rawState.mode === 'authorized_family' && !rawState.pendingSwitch &&
+        rawState.activeAccountBlindId === summary.activeAccountBlindId ? rawState.myBucketBudgets : [],
       settings: summary.settings || readHudSettings(statePath, rawState),
       summary,
       localTelemetry,

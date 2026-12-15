@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.7.4', 'Root package.json must be version 0.7.4');
-  assert.equal(pluginManifest.version, '0.7.4', 'plugin.json must be version 0.7.4');
-  assert.equal(cliPkg.version, '0.7.4', 'packages/cli/package.json must be version 0.7.4');
+  assert.equal(rootPkg.version, '0.7.5', 'Root package.json must be version 0.7.5');
+  assert.equal(pluginManifest.version, '0.7.5', 'plugin.json must be version 0.7.5');
+  assert.equal(cliPkg.version, '0.7.5', 'packages/cli/package.json must be version 0.7.5');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.7.4');
+  assert.equal(manifest.version, '0.7.5');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.7.4"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.7.5"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -711,7 +711,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.4'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.5'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -1406,4 +1406,73 @@ test('real %LOCALAPPDATA%\\agy\\bin\\agy.exe plugin validate --strict passes aga
   const combined = `${res.stdout || ''}${res.stderr || ''}`.trim();
   assert.equal(res.status, 0, `agy.exe plugin validate --strict exited with ${res.status}:\n${combined}`);
   assert.equal(combined.includes('\u26A0'), false, `Expected zero warnings (⚠), got:\n${combined}`);
+});
+
+
+test('2.41 workbench requires a verified desktop origin and matching debugger target', async () => {
+  const {isAllowedAntigravityCdpTarget, desktopWorkbenchOrigin} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const item = {type:'page', id:'ABC123', url:'http://127.0.0.1:10946/',webSocketDebuggerUrl:'ws://127.0.0.1:9222/devtools/page/ABC123'};
+  const origin = desktopWorkbenchOrigin(item);
+  assert.equal(isAllowedAntigravityCdpTarget(item,9222), false);
+  assert.equal(isAllowedAntigravityCdpTarget(item,9222,origin), true);
+  for (const change of [{url:item.url+'webview'},{url:item.url+'?redirect=x'},{id:'DEF'},{url:'http://127.0.0.1:9001/'},{type:'iframe'}]) {
+    assert.equal(isAllowedAntigravityCdpTarget({...item,...change},9222,origin), false);
+  }
+});
+
+
+test('personal alerts at 80 and 95 percent only once per window and ceiling', async () => {
+  const {nextPersonalWarning} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const b = {allocatedPpm:250000, windowResetAtMs:2000, poolOfficialRemainingPpm:200000, myUsedPpm:199999};
+  assert.equal(nextPersonalWarning(b,null,1000),null);
+  const first=nextPersonalWarning({...b,myUsedPpm:200000},null,1000);
+  assert.equal(first.tier,80);
+  assert.equal(nextPersonalWarning({...b,myUsedPpm:230000},first,1000),null);
+  const next=nextPersonalWarning({...b,myUsedPpm:237500},first,1000);
+  assert.equal(next.tier,95);
+  assert.equal(nextPersonalWarning({...b,myUsedPpm:238000},next,1000),null);
+  assert.equal(nextPersonalWarning({...b,myUsedPpm:238000,approvedExtraPpm:250000},next,1000),null);
+  assert.equal(nextPersonalWarning({...b,myUsedPpm:238000,windowResetAtMs:5000},next,3000).tier,95);
+});
+
+
+test('upgrading sidecar automatically resumes when the previous live owner releases the HUD', async t => {
+  const {startComposerHudBridge} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const dir = makeTempDir('agy-hud-handoff-');
+  const file = join(dir,'composer-hud.lock');
+  writeFileSync(file,JSON.stringify({pid:process.ppid}));
+  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:dir,env:{APPDATA:dir},
+    getHudPayload:()=>({summary:{personalBypass:true}})});
+  t.after(()=>{bridge.stop();rmSync(dir,{recursive:true,force:true});});
+  assert.equal(bridge.getStatus().hudReason,'waiting_for_previous_sidecar');
+  writeFileSync(file,JSON.stringify({pid:0}));
+  for(let i=0;i<50 && bridge.getStatus().hudReason==='waiting_for_previous_sidecar';i++) await new Promise(r=>setTimeout(r,30));
+  assert.equal(JSON.parse(readFileSync(file,'utf8')).pid,process.pid);
+  assert.equal(bridge.getStatus().hudReason,'host_not_exposed');
+});
+
+
+test('personal sidebar uses the allocated share but never mistakes its exhaustion for an empty family pool', async t => {
+  const {readQuotaStateSummary} = await import('../sidecars/monitor/main.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'agy-personal-hud-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const statePath = join(dir,'quota-state.json');
+  const nowMs = Date.now();
+  const bucketId = 'gemini-5h';
+  const resetAtMs = nowMs + 3_600_000;
+  function read(myUsedPpm, approvedExtraPpm = 0, next = false) {
+    writeFileSync(statePath, JSON.stringify({mode:'authorized_family', activeAccountBlindId:'member',
+      buckets:[{bucketId, remainingPpm:next ? 1_000_000 : 600_000, resetAtMs:next ? null : resetAtMs}],
+      myBucketBudgets:[{bucketId, allocatedPpm:250_000, approvedExtraPpm, myUsedPpm,
+        poolOfficialRemainingPpm:600_000, windowResetAtMs:resetAtMs}]}));
+    return readQuotaStateSummary({statePath,nowMs});
+  }
+  assert.equal(read(100_000).primaryPercent,60);
+  assert.equal(read(200_000).primaryPercent,20);
+  assert.equal(read(249_999).primaryPercent,1);
+  assert.equal(read(250_000).primaryPercent,0);
+  assert.equal(read(250_000).zeroCreditBurnLocked,false);
+  assert.equal(read(250_000).buckets[0].poolRemainingPercent,60);
+  assert.equal(read(250_000,250_000).primaryPercent,50);
+  assert.equal(read(250_000,250_000,true).primaryPercent,100);
 });

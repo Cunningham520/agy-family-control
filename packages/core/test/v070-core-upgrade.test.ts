@@ -3,11 +3,18 @@ import { generateKeyPairSync, sign as cryptoSign, webcrypto } from "node:crypto"
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import tls from "node:tls";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
+  auditedFetch,
+  fetchReleaseResource,
+  extractHookHeartbeatSecurityFields,
+  readHookHeartbeatSync,
+  readLocalSealKeySync,
+  normalizeProxyUrl,
   clearRecoveredTamperState,
   computeAccountBlindId,
   computeBucketBurnRateEwma,
@@ -180,7 +187,7 @@ function makeBaseSnapshot(
 /**
  * Generates a minimal self-signed DER X.509 certificate for 127.0.0.1 using pure Node crypto (no openssl CLI!).
  */
-function createLoopbackSelfSignedCert(): { key: string; cert: string } {
+function createLoopbackSelfSignedCert(host = "127.0.0.1"): { key: string; cert: string } {
   // Use RSA 2048 + minimal DER X.509 v3 cert builder
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
@@ -235,7 +242,7 @@ function createLoopbackSelfSignedCert(): { key: string; cert: string } {
     oid([1, 2, 840, 113549, 1, 1, 11]),
     Buffer.from([0x05, 0x00]),
   );
-  const cnName = seq(set(seq(oid([2, 5, 4, 3]), utf8("127.0.0.1"))));
+  const cnName = seq(set(seq(oid([2, 5, 4, 3]), utf8(host))));
   const validity = seq(utcTime("250101000000Z"), utcTime("350101000000Z"));
   const tbs = seq(
     wrap(0xa0, intBuf(Buffer.from([2]))), // v3
@@ -784,6 +791,7 @@ describe("v0.7.0 Deliverable 5: Quota Engine Fail-Closed Unlock, Clock Grace, Co
 
     // 2. Personal 5h budget clock grace (`HARD_LOCK_CLOCK_GRACE_MS`)
     const graceSnap = makeBaseSnapshot({
+      buckets: [], // offline: no newer official window is known
       myBucketBudgets: [
         {
           bucketId: "3p-5h",
@@ -1445,6 +1453,88 @@ describe("v0.7.0 Deliverable 8: Canonical PLUGIN_DATA Migration, WAL Checkpointi
   });
 });
 
+it("checks release redirects over an authenticated proxy without following or forwarding credentials", async t => {
+  if (typeof tls.setDefaultCACertificates !== "function") return t.skip("requires local test CA support");
+  // Never bypass the in-process test proxy, even on hosts with a global NO_PROXY rule.
+  for (const key of ["NO_PROXY", "no_proxy"]) {
+    const original = process.env[key];
+    process.env[key] = "";
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+    if (process.platform === "win32") break;
+  }
+  const old = tls.getCACertificates();
+  const cert = createLoopbackSelfSignedCert("github.com");
+  const proxy = http.createServer();
+  const target = https.createServer(cert, (req, res) => {
+    assert.equal(req.headers["proxy-authorization"], undefined);
+    if (req.url === "/latest") res.writeHead(302, {location:"https://example.test/untrusted"});
+    res.end("bounded payload");
+  });
+  let tunnels = 0;
+  proxy.on("connect", (req, socket) => {
+    tunnels++;
+    assert.equal(req.url, "github.com:443");
+    assert.equal(req.headers["proxy-authorization"], "Basic " + Buffer.from("demo:pw@1").toString("base64"));
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    target.emit("connection", socket);
+  });
+  await new Promise<void>(resolve => proxy.listen(0, "127.0.0.1", resolve));
+  t.after(() => { tls.setDefaultCACertificates(old); proxy.close(); target.close(); });
+  tls.setDefaultCACertificates([cert.cert]);
+  const proxyUrl = "http://demo:pw%401@127.0.0.1:" + (proxy.address() as AddressInfo).port;
+  const get = (targetUrl: string, maxBytes = 128) => fetchReleaseResource({targetUrl, proxyUrl,
+    maxBytes, signal: AbortSignal.timeout(3000)});
+  const result = await get("https://github.com/latest");
+  assert.equal(result.status, 302);
+  assert.equal(result.headers.get("location"), "https://example.test/untrusted");
+  await assert.rejects(get(result.headers.get("location")!), /Unexpected release host/);
+  await assert.rejects(get("https://github.com/download", 4), /size limit/);
+  assert.equal(await (await get("https://github.com/download")).text(), "bounded payload");
+  assert.equal(tunnels, 3);
+});
+
+it("authenticates only the CONNECT hop, including escaped credentials and 407s", async (t) => {
+  const dir = makeTempDir("agy-proxy-");
+  const auditFilePath = path.join(dir, "audit.jsonl");
+  const proxy = http.createServer();
+  const cert = createLoopbackSelfSignedCert("hub.example.test");
+  const origin = https.createServer(cert, (req, res) => {
+    assert.equal(req.headers["proxy-authorization"], undefined);
+    assert.equal(req.url, "/healthz");
+    res.end("origin reached");
+  });
+  const expected = Buffer.from("demo:pa@ss:word%1").toString("base64");
+  proxy.on("connect", (req, socket) => {
+    assert.equal(req.url, "hub.example.test:443");
+    if (req.headers["proxy-authorization"] !== `Basic ${expected}`) {
+      socket.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic\r\n\r\n");
+      return;
+    }
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    origin.emit("connection", socket);
+  });
+  await new Promise<void>(resolve => proxy.listen(0, "127.0.0.1", resolve));
+  t.after(() => { proxy.close(); origin.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const port = (proxy.address() as AddressInfo).port;
+  const request = (auth: string) => auditedFetch({ method: "GET", url: "https://hub.example.test/healthz",
+    proxyUrl: `http://${auth}127.0.0.1:${port}`, auditFilePath, timeoutMs: 3000 });
+  assert.equal(normalizeProxyUrl("http://a:%0d%0a@localhost:8888"), null);
+  await assert.rejects(request(""), /407/);
+  await assert.rejects(request("demo:invalid@"), /407/);
+  if (typeof tls.setDefaultCACertificates === "function") {
+    const previous = tls.getCACertificates();
+    try {
+      tls.setDefaultCACertificates([cert.cert]);
+      const result = await request("demo:pa%40ss%3Aword%251@");
+      assert.equal(result.proxyUsed, true);
+      assert.equal(await result.response?.text(), "origin reached");
+    } finally { tls.setDefaultCACertificates(previous); }
+  }
+  const audit = fs.readFileSync(auditFilePath, "utf8");
+  assert.match(audit, /407/);
+  assert.ok(!audit.includes(expected) && !audit.includes("demo") && !audit.includes("pa%40"));
+});
+
 describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/401/403, detailCode, sessionWatermarks & WS Resilience", () => {
   for (const altered of [false, true]) {
     it(`first enrollment preserves integrity of a ${altered ? "modified" : "valid"} local snapshot`, async () => {
@@ -1457,7 +1547,10 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
         fetchImpl: async () => Response.json({ enrolled: true }),
       });
       try {
-        ensureLocalSealKeySync(pluginDataDir);
+        const oldKey = ensureLocalSealKeySync(pluginDataDir);
+        const heartbeat = { version: "0.7.1", hookSeq: 42, lastTriggeredAtMs: Date.now(), lastEvent: "Stop", pid: 1234 };
+        fs.writeFileSync(path.join(pluginDataDir, "hook-heartbeat.json"), JSON.stringify({ ...heartbeat,
+          sealMac: computeStateSealMac(oldKey, "hook-heartbeat", extractHookHeartbeatSecurityFields(heartbeat)) }));
         const local = await rt.getSnapshot();
         assert.ok(local.sealMac);
         if (altered) {
@@ -1468,9 +1561,16 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
           endpointUrl: "https://hub.example.com", familyId: FAMILY_ID,
           familyPasskey: "test-only-passkey", enrollmentCode: "ENROLL-CODE-V070",
         });
+        const migrated = readHookHeartbeatSync(pluginDataDir)!;
+        assert.equal(migrated.hookSeq, 42);
+        assert.equal(verifyStateSealMac(readLocalSealKeySync(pluginDataDir)!, "hook-heartbeat",
+          extractHookHeartbeatSecurityFields(migrated), migrated.sealMac), true);
         assert.equal((await rt.getSnapshot()).stateTamperDetected, altered);
         assert.equal(readLocalTamperStateSync(pluginDataDir).stateTamperCount, altered ? 1 : 0);
         if (!altered) {
+          recordLocalTamperEventSync(pluginDataDir, "hook_heartbeat_seal_mismatch", Date.now() - 5000);
+          assert.equal((await rt.refreshNow()).stateTamperDetected, false);
+          assert.equal(readLocalTamperStateSync(pluginDataDir).stateTamperCount, 0);
           // Existing 0.7.1 installations can recover after a clean recheck.
           recordLocalTamperEventSync(pluginDataDir, "quota_state_seal_mismatch");
           const file = path.join(pluginDataDir, "quota-state.json");
@@ -1988,4 +2088,32 @@ describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/4
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+});
+
+
+it("personal 25% shares: independent windows, reservations, reconciliation and rollover", () => {
+  const nowMs = Date.now();
+  const state = makeBaseSnapshot({inFlightReservedPpm: 500_000, lockedBuckets:["gemini-5h"]});
+  const b = {bucketId:"gemini-5h",windowResetAtMs:nowMs+3_600_000,allocatedPpm:250_000,burstMaxPpm:250_000,
+    approvedExtraPpm:0,myUsedPpm:482_390,poolOfficialRemainingPpm:831_767,elasticFrozen:false,hardBlockEnabled:true};
+  state.myBucketBudgets = [b];
+  const run = () => evaluateTurnGuardrail({state,modelName:"gemini-2.5-pro", invocationNum:0,nowMs});
+  assert.equal(run().utilizationPpm,672_932);
+  b.poolOfficialRemainingPpm=50_000;
+  b.myUsedPpm=100_000;
+  assert.equal(run().utilizationPpm,400_000);
+  b.myUsedPpm=249_999;
+  assert.notEqual(run().action,"block_terminate");
+  b.myUsedPpm=250_000;
+  assert.equal(run().action,"block_terminate");
+  b.approvedExtraPpm=50_000;
+  assert.notEqual(run().action,"block_terminate");
+  const weekly = {...b,bucketId:"gemini-weekly",approvedExtraPpm:0,windowResetAtMs:nowMs+5*86400000};
+  state.myBucketBudgets.push(weekly);
+  assert.equal(run().bindingBucketId,"gemini-weekly");
+  assert.equal(run().action,"block_terminate");
+  weekly.myUsedPpm=249_999;
+  b.approvedExtraPpm=0;
+  b.windowResetAtMs=nowMs-30_000;
+  assert.notEqual(run().action,"block_terminate");
 });

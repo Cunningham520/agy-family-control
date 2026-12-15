@@ -10,6 +10,7 @@ import {
   buildSoftDiplomacyNotice,
   clearRecoveredTamperState as clearRecoveredTamperStateFile,
   computeEffectiveMemberBudget,
+  currentMemberBudget,
   computeStateSealMac,
   createDefaultFamilyCovenant,
   createEmptySafetyLogCursorState,
@@ -981,6 +982,7 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     input: RequestQuotaOverrideInput,
   ): Promise<RequestQuotaOverrideResult> {
     return this.inner.requestQuotaOverride({
+      selfBoost: input.selfBoost,
       bucketId: input.bucketId,
       extraPpm: input.extraPpm,
       reason: input.reason,
@@ -1544,6 +1546,7 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   public async requestQuotaOverride(
     input: RequestQuotaOverrideInput,
   ): Promise<RequestQuotaOverrideResult> {
+    if (input.selfBoost) return {requested:false, message:"需要连接家庭服务 / Connect to the family hub"};
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
     const snap = await this.getSnapshot();
     const isZh =
@@ -2189,15 +2192,18 @@ export function computeWeeklyPaceAndMemberBars(params: {
 
   const memberBars: UiBudgetFloorBarView[] = snapshot.myBucketBudgets
     .filter((mb) => !mb.bucketId.toLowerCase().includes("flow"))
-    .map((mb) => {
-      const liveBucket = nonFlowBuckets.find((b) => b.bucketId === mb.bucketId);
+    .map((raw) => {
+      const liveBucket = nonFlowBuckets.find((b) => b.bucketId === raw.bucketId);
+      const mb = currentMemberBudget(raw, liveBucket, nowMs + (snapshot.syncHealth?.clockOffsetMs ?? 0)) ??
+        {...raw, windowResetAtMs:0, myUsedPpm:0, approvedExtraPpm:0, poolOfficialRemainingPpm:null};
       const poolRem =
         mb.poolOfficialRemainingPpm ?? liveBucket?.remainingPpm ?? null;
+      const used = poolRem === null ? 0 : Math.min(mb.myUsedPpm, 1_000_000 - poolRem);
       const eff = computeEffectiveMemberBudget({
         allocatedPpm: mb.allocatedPpm,
         burstMaxPpm: mb.burstMaxPpm,
         approvedExtraPpm: mb.approvedExtraPpm,
-        myUsedPpm: mb.myUsedPpm,
+        myUsedPpm: used,
         poolOfficialRemainingPpm: poolRem,
         elasticFreezeFloorPpm: mb.elasticFreezeFloorPpm,
         serverElasticFrozen: mb.elasticFrozen,
@@ -2208,10 +2214,8 @@ export function computeWeeklyPaceAndMemberBars(params: {
         burstMaxPct: Number((mb.burstMaxPpm / 10_000).toFixed(1)),
         approvedExtraPct: Number((mb.approvedExtraPpm / 10_000).toFixed(1)),
         effectiveCeilingPct: Number((eff.effectiveCeilingPpm / 10_000).toFixed(1)),
-        myUsedOfPoolPct: Number((mb.myUsedPpm / 10_000).toFixed(1)),
-        utilizationOfCeilingPct: Number(
-          (eff.utilizationPpm / 10_000).toFixed(1),
-        ),
+        myUsedOfPoolPct: Math.floor(used / 100) / 100,
+        utilizationOfCeilingPct: Math.floor(eff.utilizationPpm / 1000) / 10,
         poolOfficialRemainingPct:
           poolRem !== null ? Number((poolRem / 10_000).toFixed(1)) : null,
         elasticFrozen: eff.elasticFrozen || mb.elasticFrozen,

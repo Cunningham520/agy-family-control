@@ -617,8 +617,8 @@ const ZH_CN_MESSAGES = {
   privacy_device_label: "设备 ID",
 
   enroll_card_title: "加入家庭组",
-  enroll_card_desc: "每台设备需单独的加入串。粘贴后自动填充，口令仅存本机。",
-  join_pkg_label: "一键加入字符串",
+  enroll_card_desc: "粘贴管理员发来的设备邀请，再输入家庭口令。每台设备只需绑定一次。",
+  join_pkg_label: "设备邀请",
   join_pkg_placeholder: "粘贴 agy-join://v1/...",
   btn_parse_join: "解析填充",
   btn_test_connection: "测试连通",
@@ -1105,8 +1105,8 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   privacy_device_label: "Device",
 
   enroll_card_title: "Join Family Hub",
-  enroll_card_desc: "Paste a unique join string for this device. Your passkey stays on this device.",
-  join_pkg_label: "Join String",
+  enroll_card_desc: "Paste the invitation from your admin and enter the family passkey. Bind each device once.",
+  join_pkg_label: "Device invitation",
   join_pkg_placeholder: "Paste agy-join://v1/...",
   btn_parse_join: "Parse & Fill",
   btn_test_connection: "Test Link",

@@ -49,7 +49,8 @@ import {
   doesBucketLockApply,
   evaluateTurnGuardrail,
   formatQuotaTierLabel,
-  HARD_LOCK_CLOCK_GRACE_MS,
+  currentBucketLocks,
+  currentMemberBudget,
   PPM_SCALE,
   QUOTA_ALERT_TIERS,
 } from "@agy-family-control/core/src/quota-engine.ts";
@@ -67,7 +68,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.7.4";
+export const HOOK_CLIENT_VERSION = "0.7.5";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -665,8 +666,8 @@ function recordHookHeartbeatBestEffort(
           if (prev && typeof prev === "object" && !Array.isArray(prev)) {
             const rawSeq =
               typeof prev.hookSeq === "number" &&
-              Number.isInteger(prev.hookSeq) &&
-              prev.hookSeq >= 0
+              Number.isSafeInteger(prev.hookSeq) &&
+              prev.hookSeq >= 0 && prev.hookSeq < Number.MAX_SAFE_INTEGER
                 ? prev.hookSeq
                 : 0;
             const rawTs =
@@ -692,11 +693,9 @@ function recordHookHeartbeatBestEffort(
                 prev.sealMac,
               );
               if (!validPrev) {
-                recordLocalTamperEventFastSync(
-                  pluginDataDir,
-                  "hook_heartbeat_seal_mismatch",
-                  nowMs,
-                );
+                // Old enrollment keys can leave a stale heartbeat. Never trust its
+                // timestamp to suppress this write. Liveness is checked independently by the hub.
+                prevLastTriggeredAtMs = null;
               }
             }
             prevSeq = rawSeq;
@@ -1367,33 +1366,15 @@ function buildTerminationMessage(
   const bucketLabel = formatBucketTitle(targetBucketId, locale, "full");
   const resetHint = formatResetCountdownHint(resetAtMs, nowMs, locale);
   const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;
-  const lockedLabel = formatQuotaTierLabel("L6_LOCKED", locale);
 
-  if (baseMessage && (baseMessage.includes("出路") || baseMessage.includes("Options to continue:"))) {
-    return `${baseMessage}${wrapParenthetical(resetHint, locale)}`;
+  if (baseMessage && !/POOL_BUCKET_LOCKED|已被家庭策略锁定|locked by family policy|个人限额已达|allocation for/i.test(baseMessage)) {
+    return `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}`;
   }
-  const header =
-    baseMessage
-      ? `${baseMessage}${resetAtMs !== null ? wrapParenthetical(resetHint, locale) : ""}`
-      : isEn
-        ? `${lockedEmoji} [Family Quota ${lockedLabel} · 0-Token Block] Your allocation for ${bucketLabel} has reached its limit (${resetHint}).`
-        : `${lockedEmoji} [家庭配额${lockedLabel} · 0-Token 安全拦截] 当前 ${bucketLabel} 的个人限额已达上限（${resetHint}）。`;
-  if (isEn) {
-    return (
-      `${header}\n\n` +
-      "Choose any option in the Family Quota side panel to continue:\n" +
-      "1. Request a single-window temporary override vote (>50% approval from eligible family members unlocks immediately);\n" +
-      "2. Switch cleanly to a personal non-family account (instant zero-network bypass);\n" +
-      "3. Wait for this window to reset automatically."
-    );
-  }
-  return (
-    `${header}\n\n` +
-    "您可通过右侧「家庭配额控制」面板任选以下出路立即恢复工作：\n" +
-    "1. 一键发起「单窗口临时提额申请」（说明用途，超过半数有权限的家庭成员同意后秒级开放限额）；\n" +
-    "2. 合规切换至个人非家庭账号（0 秒进入物理断连直通模式）；\n" +
-    "3. 等待本窗口自动重置。"
-  );
+  const weekly = /-(weekly|7d)$/.test(targetBucketId);
+  const options = weekly ? (isEn ? "Weekly increases require a vote." : "周提额须投票通过。") :
+    (isEn ? "Check the panel for a 5h boost or request a vote." : "请在配额面板查看本轮破限机会或发起投票。");
+  return `${lockedEmoji} [0-Token] ${bucketLabel} ${isEn ? "locked" : "已锁定"}${resetAtMs !== null ? wrapParenthetical(resetHint,locale) : ""} ${options}`;
+
 }
 
 function spawnDetachedSyncWorker(
@@ -1504,11 +1485,7 @@ function evaluateSingleWindowBudget(params: {
   )
     ? params.bucket
     : undefined;
-  const activeMemberBudget =
-    params.memberBudget &&
-    params.memberBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS > effectiveNowMs
-      ? params.memberBudget
-      : undefined;
+  const activeMemberBudget = currentMemberBudget(params.memberBudget, params.bucket, effectiveNowMs);
 
   const officialRemainingPpm = activeBucket?.remainingPpm ?? null;
   const officialUtilPpm =
@@ -1528,7 +1505,7 @@ function evaluateSingleWindowBudget(params: {
       elasticFreezeFloorPpm: activeMemberBudget.elasticFreezeFloorPpm,
       serverElasticFrozen: activeMemberBudget.elasticFrozen,
     });
-    utilizationPpm = Math.max(utilizationPpm, eff.utilizationPpm);
+    utilizationPpm = eff.utilizationPpm;
     hardBlockEnabled = activeMemberBudget.hardBlockEnabled;
   }
 
@@ -2167,7 +2144,7 @@ function handleFcSlashCommand(params: {
         const title = formatBucketTitle(b.bucketId, locale, "short");
         const remPct = (b.remainingPpm / 10_000).toFixed(0);
         const resetText = formatResetCountdownHint(b.resetAtMs, nowMs, locale);
-        const isLocked = Boolean(doesBucketLockApply(state.lockedBuckets, [b.bucketId]));
+        const isLocked = Boolean(doesBucketLockApply(currentBucketLocks(state, nowMs), [b.bucketId]));
         const lockSuffix = isLocked ? (isEn ? " [LOCKED]" : " [已锁定]") : "";
         const isBinding = state.bindingBucketId === b.bucketId;
         const bindMark = isBinding ? (isEn ? " ★bottleneck" : " ★瓶颈") : "";
@@ -2373,6 +2350,19 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
   return { effectiveState, switchedAwayFromStaleFamily };
 }
 
+function repeatedQuotaStop(input: HookStdinPayload, pluginDataDir: string, state: QuotaStateSnapshot,
+  decision: ReturnType<typeof evaluateTurnGuardrail>, nowMs: number): boolean {
+  if (!["POOL_BUCKET_LOCKED", "BUDGET_100_TURN_START", "RUNAWAY_LOOP_HARD_FUSE", "ZERO_CREDIT_BURN_HARD_LOCK"].includes(decision.reasonCode)) return false;
+  const bucket = decision.bindingBucketId || decision.targetBucketId;
+  const band = state.promptCreditsUnexpectedDrop ? "credit_drop" : decision.creditHardLockActive ? "credits" : "quota";
+  const conversation = input.conversationId || input.transcriptPath || "default";
+  return !filterAndRecordDebouncedBands({
+    artifactDirectoryPath: input.artifactDirectoryPath, pluginDataDir,
+    debounceKey: `stop:${state.activeAccountBlindId}:${conversation}:${bucket}`,
+    candidateBands: [band], windowResetAtMs: decision.resetAtMs, allClearNow: false, nowMs,
+  }).has(band);
+}
+
 function handlePreInvocation(params: {
   input: HookStdinPayload;
   state: QuotaStateSnapshot | null;
@@ -2488,6 +2478,7 @@ function handlePreInvocation(params: {
           onSpawnDetached,
         );
       }
+      if (repeatedQuotaStop(input, pluginDataDir, state, decision, nowMs)) return { terminationBehavior: "terminate" };
       return {
         injectSteps: [
           {
@@ -2785,7 +2776,7 @@ function handlePreToolUse(params: {
   }
 
   // 3b. Hard DENY: Per-pool server-issued `lockedBuckets` (`01-P1-14`: Claude/3P lock allows Gemini turns/tools)
-  const matchedLockedBucket = doesBucketLockApply(state.lockedBuckets, [
+  const matchedLockedBucket = doesBucketLockApply(currentBucketLocks(state, nowMs), [
     pool.fiveHourBucketId,
     pool.weeklyBucketId,
     ...(isScheduleTool && explicitModel === null
@@ -3142,6 +3133,7 @@ function handlePostInvocation(params: {
         onSpawnDetached,
       );
     }
+    if (repeatedQuotaStop(input, pluginDataDir, state, decision, nowMs)) return { terminationBehavior: "terminate" };
     const bucketLabel = formatBucketTitle(bucketId, locale, "full");
     const resetHint = formatResetCountdownHint(decision.resetAtMs, nowMs, locale);
     const lockedEmoji = QUOTA_ALERT_TIERS.L6_LOCKED.emoji;

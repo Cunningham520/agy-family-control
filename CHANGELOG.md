@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.5] - 2026-12-15
+
+- Show each member’s estimated use relative to their own allocation, with the family pool shown separately. Limit same-window estimates to the observed pool consumption and avoid charging pending reservations or unexplained drops to members.
+- Warn once at 80%, 95% and exhaustion of each personal allowance. A member can raise their own five-hour ceiling to 50% once per model pool and provider window, shared across devices. Weekly increases require voting. A five-hour refresh preserves the weekly allowance and usage.
+- Show current member usage when considering a vote. Simplify joining with a single invitation and a separate family passphrase, reduce panel redraws, and keep handbook links clear of navigation.
+- Reconcile verified local state after enrollment, support authenticated HTTP CONNECT proxies, and discover authenticated Language Server sessions on remote hosts.
+- Use normal authenticated sync responses to prompt a fresh check for official updates, including on VPS servers without WebSockets. An open panel shows a verified release on its next identity check. The updater uses the configured proxy and retries suppressed notifications. Updates still require user action.
+- Detect the Windows Antigravity 2.41 desktop and restore the account switcher above Settings. Retry attachment while the previous plugin instance exits.
+
 ## [0.7.4] - 2026-12-15
 
 - Added illustrated member guides in English and Simplified Chinese, including the Antigravity plugin manager, device enrollment and sign-in troubleshooting.

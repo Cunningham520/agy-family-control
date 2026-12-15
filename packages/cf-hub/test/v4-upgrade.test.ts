@@ -1790,6 +1790,68 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
     assert.equal(((await tryRevoked.json()) as { error: string }).error, "enrollment_code_revoked");
   });
 
+  it("one 5h boost across devices, weekly voting, independent provider resets", async () => {
+    const h = await createV4Harness();
+    const admin = {"Cf-Access-Jwt-Assertion":await h.signAccessJwt("admin@example.com")};
+    const familyId = "00000000-0000-4000-8000-000000004090";
+    const alice = "1".repeat(64);
+    const week = h.getNowMs()+604_800_000;
+    const reset = h.getNowMs()+18_000_000;
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {headers:admin,
+      body:{familyId,adminAccountBlindId:alice,privacyMode:"e2ee_strict"}});
+    const devices = [await h.enrollDevice(admin,"11111111-1111-4111-8111-bbbbbbbbbba1",alice),
+      await h.enrollDevice(admin,"11111111-1111-4111-8111-bbbbbbbbbba2",alice)];
+    const pulse = async (resetAtMs:number|null,remainingPpm:number) => {
+      const response = await devices[0]!.signedFetch({method:"POST",path:"/api/v1/sync/pulse",body:{
+        schemaVersion:2, familyId, activeAccountBlindId:alice, knownPolicyRevision:1,
+        quotaSample:{sampledAtMinuteMs:h.getNowMs(),buckets:[{bucketId:"gemini-5h",resetAtMs,remainingPpm},
+          {bucketId:"gemini-weekly",resetAtMs:week,remainingPpm:800000}]},
+        eventsBatch:resetAtMs===reset ? ["gemini-5h","gemini-weekly"].map((bucketId,i)=>({
+          eventId:(i?"e":"d").repeat(64),accountBlindId:alice,bucketId,occurredMinuteMs:h.getNowMs(),
+          windowResetAtMs:i?week:reset,totalTokens:10000,costMicroUsd:2_000_000,pricingStatus:"priced",payloadHash:"f".repeat(64)})):[],
+      }});
+      assert.equal(response.status,200);
+      assert.match(response.headers.get("x-agy-release") ?? "", /^\d+\.\d+\.\d+$/);
+      const result = await response.json() as {myBucketBudgets:Array<{bucketId:string;myUsedPpm:number;approvedExtraPpm:number;allocatedPpm:number;burstMaxPpm:number}>;lockedBuckets:string[]};
+      return {five:result.myBucketBudgets.find(b=>b.bucketId==="gemini-5h")!,weekly:result.myBucketBudgets.find(b=>b.bucketId==="gemini-weekly")!,locked:result.lockedBuckets ?? []};
+    };
+    const boost = (idx:number,bucketId:string,windowResetAtMs:number) => devices[idx]!.signedFetch({method:"POST",path:"/api/v1/agent/grant-request",body:{
+      grantId:crypto.randomUUID(), familyId, accountBlindId:alice,bucketId,windowResetAtMs,requestedExtraPpm:999999,selfBoost:true}});
+    const first = await pulse(reset,700000);
+    assert.equal(first.five.allocatedPpm,250000);
+    assert.equal(first.five.burstMaxPpm,250000);
+    assert.ok(first.weekly.myUsedPpm>0);
+    assert.ok(first.locked.includes("gemini-5h"));
+    assert.equal((await boost(0,"gemini-weekly",week)).status,400);
+    const race = await Promise.all([boost(0,"gemini-5h",reset),boost(1,"gemini-5h",reset)]);
+    assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+    const active = await pulse(reset,700000);
+    assert.equal(active.five.approvedExtraPpm,250000);
+    assert.equal(active.weekly.approvedExtraPpm,0);
+    assert.equal(active.weekly.myUsedPpm,first.weekly.myUsedPpm);
+    assert.ok(!active.locked.includes("gemini-5h"));
+    const vote = await h.dashFetch("POST","/api/v1/dashboard/grants",{headers:admin,body:{op:"request",accountBlindId:alice,
+      bucketId:"gemini-weekly",windowResetAtMs:week,extraPpm:100000}});
+    const pending = await vote.json() as {grantId:string;status:string};
+    assert.equal(pending.status,"pending");
+    const adminAttempt = await h.dashFetch("POST","/api/v1/dashboard/grants",{headers:admin,body:{op:"decide",grantId:pending.grantId,decision:"approved"}});
+    assert.equal(adminAttempt.status,409);
+    h.advanceMs(18_000_000);
+    const idle = await pulse(null,1000000);
+    assert.equal(idle.five.myUsedPpm,0);
+    assert.equal(idle.five.approvedExtraPpm,0);
+    assert.equal(idle.weekly.myUsedPpm,first.weekly.myUsedPpm);
+    assert.equal((await boost(0,"gemini-5h",reset)).status,409);
+    const nextReset = reset + 18_000_000;
+    const next = await pulse(nextReset,1000000);
+    assert.equal(next.five.approvedExtraPpm,0);
+    assert.equal(next.five.myUsedPpm,0);
+    assert.equal(next.weekly.myUsedPpm,first.weekly.myUsedPpm);
+    assert.equal(next.weekly.burstMaxPpm,250000);
+    assert.equal((await boost(0,"gemini-5h",reset)).status,409);
+    assert.equal((await boost(1,"gemini-5h",nextReset)).status,200);
+  });
+
   it("7. verifies B-23 1-member auto-approve, duplicate guard, withdraw, terminal decide lock, and B-35 cooperative slot queue with alarm promotion", async () => {
     const h = await createV4Harness();
     const adminJwt = await h.signAccessJwt("admin@example.com");

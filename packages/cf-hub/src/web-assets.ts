@@ -85,10 +85,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </nav>
       </div>
 
-    </aside>
-
-    <!-- Main Right Workspace -->
-    <div class="app-main">
       <!-- Session controls -->
       <header class="telemetry-bar">
         <div class="telemetry-bar__right">
@@ -148,6 +144,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <button id="btn-topbar-more" type="button" class="btn btn--ghost btn--sm topbar-more-btn" aria-expanded="false" aria-controls="topbar-secondary" data-i18n="btnMoreMenu">更多</button>
         </div>
       </header>
+    </aside>
+
+    <!-- Main Right Workspace -->
+    <div class="app-main">
 
       <dialog id="guide-dialog" class="panel" aria-labelledby="guide-title">
         <div class="panel__body stack-list">
@@ -572,14 +572,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </div>
                 </div>
                 <div class="panel__body panel__body--compact stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">每台设备使用一个独立的加入串，口令需单独告知。给不同成员预绑定席位时，请分别生成。</p>
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">将邀请发给成员，在插件中粘贴并输入家庭口令。每台设备用一次，默认 24 小时有效。请单独发送口令。</p>
+                  <details class="advanced-epoch">
+                    <summary data-i18n="enrollOptions">有效期、批量邀请和指定成员</summary>
                   <div class="enroll-controls-grid">
                     <label class="field">
                       <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
                       <select id="enroll-ttl-select" class="input">
-                        <option value="900" selected data-i18n="enrollTtl15m">15 分钟</option>
+                        <option value="900" data-i18n="enrollTtl15m">15 分钟</option>
                         <option value="3600" data-i18n="enrollTtl1h">1 小时</option>
-                        <option value="86400" data-i18n="enrollTtl24h">24 小时</option>
+                        <option value="86400" selected data-i18n="enrollTtl24h">24 小时</option>
                       </select>
                     </label>
                     <label class="field">
@@ -597,21 +599,20 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <select id="enroll-bound-seat-select" class="input"></select>
                     </label>
                   </div>
-                  <button id="btn-issue-enroll" type="button" class="btn btn--primary btn--block" data-i18n="btnIssueEnroll">生成一次性绑定码与加入串</button>
+                  </details>
+                  <button id="btn-issue-enroll" type="button" class="btn btn--primary btn--block" data-i18n="btnIssueEnroll">生成设备邀请</button>
 
                   <div id="enroll-output" class="code-callout is-hidden">
                     <div class="code-callout__meta">
-                      <span class="meta-note" data-i18n="enrollRawCodeLabel">绑定码</span>
+                      <span class="meta-note" data-i18n="enrollRawCodeLabel">设备邀请已生成</span>
                       <span id="enroll-expiry-text" class="mono"></span>
                     </div>
-                    <code id="enroll-code-text" class="mono-code"></code>
                     <div id="enroll-batch-list" class="stack-list is-hidden"></div>
-                    <div class="btn-row">
-                      <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制绑定码</button>
-                      <button id="btn-copy-join-uri" type="button" class="btn btn--secondary btn--sm" data-i18n="btnCopyJoinUri">复制一键加入串</button>
-                    </div>
-                    <details class="advanced-epoch">
-                      <summary data-i18n="enrollJoinDetailSummary">查看一键加入串与二维码（不含口令）</summary>
+                    <button id="btn-copy-join-uri" type="button" class="btn btn--secondary btn--block" data-i18n="btnCopyJoinUri">复制设备邀请</button>
+                    <details id="enroll-advanced-output" class="advanced-epoch">
+                      <summary data-i18n="enrollJoinDetailSummary">二维码、服务地址和旧版绑定码</summary>
+                      <code id="enroll-code-text" class="mono-code"></code>
+                      <button id="btn-copy-enroll" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCopyCode">复制旧版绑定码</button>
                       <div class="enroll-join-box">
                         <label class="field">
                           <span class="field__label" data-i18n="enrollApiHostLabel">同步服务地址</span>
@@ -624,7 +625,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </div>
 
                   <details id="enroll-history-details" class="advanced-epoch">
-                    <summary data-i18n="enrollActiveListSummary">查看绑定码使用状态与撤销</summary>
+                    <summary data-i18n="enrollActiveListSummary">管理待使用的邀请</summary>
                     <div id="enroll-active-list" class="stack-list"></div>
                   </details>
                 </div>
@@ -715,7 +716,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <!-- All-4-Bucket Policy Configuration Matrix -->
               <div id="member-4bucket-wrap" class="policy-4bucket-wrap">
                 <div class="policy-4bucket-head">
-                  <span class="field__label" data-i18n="member4BucketTitle">全 4 窗口独立保底比例 (%) / 弹性上限 (%)（约束：上限 >= 保底，全组保底总和 <= 100%）</span>
+                  <span class="field__label" data-i18n="member4BucketTitle">各窗口的个人份额（总池 %）。5 小时可主动破限一次，周提额须投票。</span>
                 </div>
                 <div class="policy-4bucket-grid">
                   <div class="policy-bucket-card">
@@ -725,7 +726,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Floor %" />
-                      <input id="member-burst-pct" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT 5h Cap %" />
+                      <input id="member-burst-pct" type="hidden" value="25" />
                     </div>
                   </div>
                   <div class="policy-bucket-card">
@@ -735,7 +736,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Floor %" />
-                      <input id="member-burst-3p-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT Weekly Cap %" />
+                      <input id="member-burst-3p-weekly" type="hidden" value="25" />
                     </div>
                   </div>
                   <div class="policy-bucket-card">
@@ -745,7 +746,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Floor %" />
-                      <input id="member-burst-gemini-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini 5h Cap %" />
+                      <input id="member-burst-gemini-5h" type="hidden" value="25" />
                     </div>
                   </div>
                   <div class="policy-bucket-card">
@@ -755,7 +756,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     </div>
                     <div class="inline-pair">
                       <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Floor %" />
-                      <input id="member-burst-gemini-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini Weekly Cap %" />
+                      <input id="member-burst-gemini-weekly" type="hidden" value="25" />
                     </div>
                   </div>
                 </div>
@@ -774,7 +775,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <th data-i18n="thMember">成员</th>
                     <th data-i18n="thRolePolicy">权限与标签</th>
                     <th data-i18n="thPluginInstalled">插件状态</th>
-                    <th data-i18n="thFloorBurst">保底 / 上限</th>
+                    <th data-i18n="thFloorBurst">基础份额</th>
                     <th data-i18n="thTodayUsage">当前用量</th>
                     <th id="th-quick-tune" data-i18n="thQuickTune">操作</th>
                   </tr>
@@ -1561,7 +1562,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.4 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.5 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5548,7 +5549,8 @@ export const I18N = {
     slotOtherMemberTag: "家庭成员预约",
 
     enrollTitle: "添加设备",
-    enrollDesc: "每台设备使用一个独立的加入串，口令需单独告知。给不同成员预绑定席位时，请分别生成。",
+    enrollDesc: "将邀请发给成员，在插件中粘贴并输入家庭口令。每台设备用一次，默认 24 小时有效。请单独发送口令。",
+    enrollOptions: "有效期、批量邀请和指定成员",
     enrollTtlLabel: "有效期",
     enrollTtl15m: "15 分钟",
     enrollTtl1h: "1 小时",
@@ -5556,14 +5558,14 @@ export const I18N = {
     enrollCountLabel: "数量",
     enrollBindSeatLabel: "预绑定席位（推荐）",
     enrollUnboundSeatOpt: "不预绑定（兼容任意席位）",
-    btnIssueEnroll: "生成一次性绑定码与加入串",
-    enrollRawCodeLabel: "绑定码",
-    btnCopyCode: "复制绑定码",
-    btnCopyJoinUri: "复制一键加入串",
-    enrollJoinDetailSummary: "查看一键加入串与二维码（不含口令）",
+    btnIssueEnroll: "生成设备邀请",
+    enrollRawCodeLabel: "设备邀请已生成",
+    btnCopyCode: "复制旧版绑定码",
+    btnCopyJoinUri: "复制设备邀请",
+    enrollJoinDetailSummary: "二维码、服务地址和旧版绑定码",
     enrollApiHostLabel: "同步服务地址",
-    enrollActiveListSummary: "查看绑定码使用状态与撤销",
-    enrollActiveEmpty: "暂无绑定码记录。",
+    enrollActiveListSummary: "管理待使用的邀请",
+    enrollActiveEmpty: "没有待使用的邀请。",
     enrollRevokeBtn: "撤销",
     enrollStatusActive: "待使用",
     enrollStatusConsumed: "已使用",
@@ -5688,14 +5690,14 @@ export const I18N = {
     memberStatusPaused: "暂时停用",
     memberStatusExpired: "已到期",
     memberExpiresDateLabel: "自动到期日（可选）",
-    member4BucketTitle: "4 个窗口配额比例：保底 (%) / 弹性上限 (%)（上限 ≥ 保底，全组保底和 ≤ 100%）",
+    member4BucketTitle: "各窗口的个人份额（总池 %）。5 小时可主动破限一次，周提额须投票。",
     policyErrBurstBelowFloor: "弹性上限不可低于保底比例，请调整后再保存。",
     policyErrSumExceeds100: "全组保底比例总和超过 100%，请降低部分席位保底值。",
     btnSaveMember: "保存成员与配额策略",
     thMember: "成员",
     thRolePolicy: "权限与标签",
     thPluginInstalled: "插件状态",
-    thFloorBurst: "保底 / 上限",
+    thFloorBurst: "基础份额",
     thTodayUsage: "当前用量",
     thQuickTune: "操作",
     blindPrefix: "盲化号 #",
@@ -5928,7 +5930,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.4 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.7.5 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6019,7 +6021,7 @@ export const I18N = {
     msgBootstrapFail: "初始化失败：",
     msgEnrollFail: "生成设备绑定码失败：",
     msgEnrollCopied: "已将一次性设备绑定码复制到剪贴板。",
-    msgJoinUriCopied: "已复制一键加入串（不含家庭口令，请单独告知口令）。",
+    msgJoinUriCopied: "已复制设备邀请，请单独发送家庭口令。",
     msgEnrollRevoked: "已撤销该绑定码。",
     msgStatusCardCopied: "已复制脱敏配额状态卡，可直接发到微信 / QQ / Telegram / Discord。",
     msgGrantDemoOk: "演示模式：投票已记录。",
@@ -6405,22 +6407,23 @@ export const I18N = {
     slotOtherMemberTag: "Family Member Slot",
 
     enrollTitle: "Add a device",
-    enrollDesc: "Use a unique join string for each device. Share the passkey separately. Issue separate batches for different seats.",
-    enrollTtlLabel: "TTL",
+    enrollDesc: "Paste the invitation in the plugin and enter the family passkey. One use per device, valid for 24 hours by default. Share the passkey separately.",
+    enrollOptions: "Expiry, quantity and member",
+    enrollTtlLabel: "Expires after",
     enrollTtl15m: "15 min",
     enrollTtl1h: "1 hour",
     enrollTtl24h: "24 hours",
     enrollCountLabel: "Batch",
     enrollBindSeatLabel: "Bind Target Seat (Recommended)",
     enrollUnboundSeatOpt: "Unbound (Any seat)",
-    btnIssueEnroll: "Generate Code & Join Package",
-    enrollRawCodeLabel: "Code",
+    btnIssueEnroll: "Create invitation",
+    enrollRawCodeLabel: "Invitation ready",
     btnCopyCode: "Copy Code",
-    btnCopyJoinUri: "Copy Join String",
-    enrollJoinDetailSummary: "Inspect One-Click Join String & QR (No Passkey)",
+    btnCopyJoinUri: "Copy invitation",
+    enrollJoinDetailSummary: "QR, service address and legacy code",
     enrollApiHostLabel: "Sync Server URL",
-    enrollActiveListSummary: "View code status and revoke unused codes",
-    enrollActiveEmpty: "No enrollment codes yet.",
+    enrollActiveListSummary: "Manage unused invitations",
+    enrollActiveEmpty: "No unused invitations.",
     enrollRevokeBtn: "Revoke",
     enrollStatusActive: "Active",
     enrollStatusConsumed: "Consumed",
@@ -6545,14 +6548,14 @@ export const I18N = {
     memberStatusPaused: "Paused",
     memberStatusExpired: "Expired",
     memberExpiresDateLabel: "Auto-Expiry Date (Optional)",
-    member4BucketTitle: "4-Window Quotas: Floor (%) / Burst Cap (%) (Cap >= Floor, Family Floors <= 100%)",
+    member4BucketTitle: "Personal share of each pool (%). One boost per 5h window. Weekly increases require a vote.",
     policyErrBurstBelowFloor: "Burst cap cannot be lower than guaranteed floor.",
     policyErrSumExceeds100: "Family guaranteed floor sum exceeds 100% for one or more windows.",
     btnSaveMember: "Save Member & Policy",
     thMember: "Member",
     thRolePolicy: "Access & Tags",
     thPluginInstalled: "Plugin Status",
-    thFloorBurst: "Floor / Cap",
+    thFloorBurst: "Base share",
     thTodayUsage: "Current Usage",
     thQuickTune: "Actions",
     blindPrefix: "Blind #",
@@ -6785,7 +6788,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.4 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.7.5 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -6876,7 +6879,7 @@ export const I18N = {
     msgBootstrapFail: "Bootstrap failed: ",
     msgEnrollFail: "Failed to issue enrollment code: ",
     msgEnrollCopied: "Copied one-time enrollment code to clipboard.",
-    msgJoinUriCopied: "Copied join string (no Family Key embedded — share key separately).",
+    msgJoinUriCopied: "Invitation copied. Send the passkey separately.",
     msgEnrollRevoked: "Enrollment code revoked.",
     msgStatusCardCopied: "Copied anonymized quota status card for WeChat / QQ / Telegram / Discord.",
     msgGrantDemoOk: "Demo: Vote recorded.",
@@ -8902,7 +8905,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.7.4 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.7.5 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -9284,6 +9287,10 @@ function tickLiveTimers() {
   document.querySelectorAll("[data-vote-expires-ms]").forEach((node) => {
     const expMs = Number(node.getAttribute("data-vote-expires-ms") || 0);
     if (expMs > 0) {
+      if (expMs <= nowMs) {
+        node.closest(".enroll-code-row")?.remove();
+        node.closest("#enroll-output")?.classList.add("is-hidden");
+      }
       node.textContent =
         expMs > nowMs
           ? t("grantExpiresPrefix") + formatDurationShort(expMs - nowMs)
@@ -9294,6 +9301,10 @@ function tickLiveTimers() {
   document.querySelectorAll("[data-enroll-expires-ms]").forEach((node) => {
     const expMs = Number(node.getAttribute("data-enroll-expires-ms") || 0);
     if (expMs > 0) {
+      if (expMs <= nowMs) {
+        node.closest(".enroll-code-row")?.remove();
+        node.closest("#enroll-output")?.classList.add("is-hidden");
+      }
       node.textContent =
         expMs > nowMs
           ? t("enrollCountdownPrefix") + formatDurationShort(expMs - nowMs)
@@ -10300,12 +10311,12 @@ function renderEnrollmentPanel(familyId, memberNameMap) {
   const activeHost = document.getElementById("enroll-active-list");
   if (activeHost) {
     clearChildren(activeHost);
-    const codes = appState.enrollmentCodes || [];
+    const codes = (appState.enrollmentCodes || []).filter(c => c.status === "active" && c.expiresAtMs > Date.now());
     if (codes.length === 0) {
       activeHost.appendChild(el("div", "meta-note", t("enrollActiveEmpty")));
     } else {
       const nowMs = Date.now();
-      for (const c of codes.slice(0, 12)) {
+      for (const c of codes) {
         const row = el("div", "enroll-code-row");
         const left = el("div");
         const boundName = c.boundAccountBlindId
@@ -10316,23 +10327,13 @@ function renderEnrollmentPanel(familyId, memberNameMap) {
         row.appendChild(left);
 
         const right = el("div", "btn-row");
-        if (c.status === "active" && c.expiresAtMs > nowMs) {
-          const cd = el("span", "pill pill--ok mono", t("enrollCountdownPrefix") + formatDurationShort(c.expiresAtMs - nowMs));
-          cd.setAttribute("data-enroll-expires-ms", String(c.expiresAtMs));
-          right.appendChild(cd);
-          const revBtn = el("button", "btn btn--danger btn--sm", t("enrollRevokeBtn"));
-          revBtn.type = "button";
-          revBtn.addEventListener("click", () => handleRevokeEnrollCode(c.codeHash));
-          right.appendChild(revBtn);
-        } else {
-          const stLbl =
-            c.status === "consumed"
-              ? t("enrollStatusConsumed")
-              : c.status === "revoked"
-                ? t("enrollStatusRevoked")
-                : t("enrollStatusExpired");
-          right.appendChild(el("span", "pill pill--muted", stLbl));
-        }
+        const cd = el("span", "pill pill--ok mono", t("enrollCountdownPrefix") + formatDurationShort(c.expiresAtMs - nowMs));
+        cd.setAttribute("data-enroll-expires-ms", String(c.expiresAtMs));
+        right.appendChild(cd);
+        const revBtn = el("button", "btn btn--danger btn--sm", t("enrollRevokeBtn"));
+        revBtn.type = "button";
+        revBtn.addEventListener("click", () => handleRevokeEnrollCode(c.codeHash));
+        right.appendChild(revBtn);
         row.appendChild(right);
         activeHost.appendChild(row);
       }
@@ -10357,7 +10358,12 @@ function refreshJoinUriAndQr(familyId) {
   const qrHost = document.getElementById("enroll-qr-host");
   if (!codeText || !uriEl || !qrHost) return;
   const joinUri = joinUriForCode(codeText, familyId);
-  uriEl.textContent = joinUri;
+  const changed = uriEl.textContent !== joinUri;
+  if (changed) uriEl.textContent = joinUri;
+  if (!document.getElementById("enroll-advanced-output")?.open || (!changed && qrHost.childElementCount)) {
+    if (changed) clearChildren(qrHost);
+    return;
+  }
   clearChildren(qrHost);
   qrHost.appendChild(renderQrSvg(joinUri));
 }
@@ -10373,12 +10379,9 @@ function update4BucketPolicySums() {
     ["gemini-weekly", "member-alloc-gemini-weekly", "member-burst-gemini-weekly", "sum-gemini-weekly"],
   ];
 
-  let burstError = false;
   let sumError = false;
   for (const [bId, floorElId, burstElId, pillId] of bucketFields) {
     const floorPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(floorElId)?.value || 0)));
-    const burstPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(burstElId)?.value || 0)));
-    if (!isRestricted && burstPct < floorPct) burstError = true;
     let othersPct = 0;
     for (const m of members) {
       if (m.accountBlindId.toLowerCase() === editingId) continue;
@@ -10397,17 +10400,14 @@ function update4BucketPolicySums() {
   const msgEl = document.getElementById("policy-validation-msg");
   const saveBtn = document.getElementById("btn-save-member");
   if (msgEl) {
-    if (burstError) {
-      msgEl.textContent = t("policyErrBurstBelowFloor");
-      msgEl.classList.remove("is-hidden");
-    } else if (sumError) {
+    if (sumError) {
       msgEl.textContent = t("policyErrSumExceeds100");
       msgEl.classList.remove("is-hidden");
     } else {
       msgEl.classList.add("is-hidden");
     }
   }
-  if (saveBtn) saveBtn.disabled = burstError || sumError;
+  if (saveBtn) saveBtn.disabled = sumError;
 }
 
 function renderGovernanceModule(isAdmin, memberNameMap) {
@@ -11469,7 +11469,7 @@ async function renderAll() {
   if (showWorkspace && document.getElementById("th-meter")) {
     TideConsole.renderOverview({
       records: byBucket, locale: appState.locale, admin: isAdmin, members, recons,
-      ledger: isAdmin ? (summary?.liveState?.liveLedger || []) : [],
+      ledger: summary?.liveState?.liveLedger || [],
       name: (!appState.anonymizedShareView && appState.decryptedFamilyName) || t("brandTitle"),
       names: appState.anonymizedShareView ? anonIndexMap : memberNameMap,
       last: appState.lastSyncedAtMs, time: formatShortTime,
@@ -11927,6 +11927,13 @@ async function renderAll() {
         targetBar.appendChild(el("span", "", leftTxt));
         targetBar.appendChild(el("span", "vote-card__delta mono", "+" + formatPctFromPpm(g.extraPpm)));
         card.appendChild(targetBar);
+        const usage = (summary?.liveState?.liveLedger || []).find(row => row.accountBlindId === (g.requesterAccountBlindId || g.accountBlindId) &&
+          row.bucketId === g.bucketId && row.windowResetAtMs === g.windowResetAtMs && row.officialRemPpm != null);
+        if (usage?.effectiveCeilingPpm > 0) {
+          const personal = Math.floor(usage.usedEstimatedPpm * 1000 / usage.effectiveCeilingPpm) / 10;
+          card.appendChild(el("div", "meta-note mono", (appState.locale === "zh-CN" ? "申请人个人已用（估算） " : "Requester usage (est.) ") + personal +
+            "% · " + formatPctFromPpm(usage.usedEstimatedPpm) + " / " + formatPctFromPpm(usage.effectiveCeilingPpm)));
+        }
 
         let noteDisplay = "";
         if (vaultState.unlocked && vaultState.familyId === familyId && g.e2eeReasonBlob) {
@@ -11997,7 +12004,7 @@ async function renderAll() {
             wdBtn.addEventListener("click", () => handleGrantWithdraw(g.grantId));
             actions.appendChild(wdBtn);
           }
-          if (isAdmin) {
+          if (isAdmin && !/-(weekly|7d)$/i.test(g.bucketId)) {
             const dirBtn = el("button", "btn btn--secondary btn--sm", t("btnAdminDirectApprove"));
             dirBtn.type = "button";
             dirBtn.addEventListener("click", () =>
@@ -12151,7 +12158,7 @@ async function renderAll() {
           if (!rowObj) return;
           const r = el("div", isPrimary ? "policy-matrix__row policy-matrix__row--main" : "policy-matrix__row");
           r.appendChild(el("span", "policy-matrix__k", tagTxt));
-          r.appendChild(el("span", "policy-matrix__v", formatPctFromPpm(rowObj.allocatedPpm) + " / " + formatPctFromPpm(rowObj.burstMaxPpm)));
+          r.appendChild(el("span", "policy-matrix__v", formatPctFromPpm(rowObj.allocatedPpm)));
           pm.appendChild(r);
         };
         addPolRow(formatBucketShortLabel(p3p.bucketId), p3p, true);
@@ -12170,7 +12177,7 @@ async function renderAll() {
       let maxUsedPpm = 0;
       let peakBucketId = "";
       for (const lr of memberLiveRows) {
-        const v = Number(lr.usedEstimatedPpm || 0);
+        const v = lr.effectiveCeilingPpm > 0 ? Math.floor(lr.usedEstimatedPpm * 1000000 / lr.effectiveCeilingPpm) : 0;
         if (v >= maxUsedPpm) {
           maxUsedPpm = v;
           peakBucketId = lr.bucketId || "";
@@ -12178,7 +12185,7 @@ async function renderAll() {
       }
       const usedPct = Math.min(
         100,
-        m.liveWindowUsedPct != null ? Number(m.liveWindowUsedPct) : maxUsedPpm / 10_000,
+        memberLiveRows.length ? maxUsedPpm / 10_000 : Number(m.liveWindowUsedPct || 0),
       );
       const tier = classifyQuotaAlertTier(usedPct);
       const usageWrap = el("div", "usage-cell");
@@ -12627,7 +12634,8 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
   for (const bid of CANONICAL_4_BUCKETS) {
     const dbRow = detailBuckets.find((b) => b.bucketId === bid) || liveLedger.find((l) => l.accountBlindId === member.accountBlindId && l.bucketId === bid);
     const pol = (member.policies || []).find((p) => p.bucketId === bid);
-    const usedPct = Math.min(100, Math.max(0, Number(dbRow?.usedEstimatedPpm ?? (dbRow?.usedPct != null ? dbRow.usedPct * 10_000 : 0)) / 10_000));
+    const cap = liveLedger.find(l => l.accountBlindId === member.accountBlindId && l.bucketId === bid)?.effectiveCeilingPpm ?? pol?.allocatedPpm;
+    const usedPct = cap > 0 ? Math.floor((dbRow?.usedEstimatedPpm ?? 0) * 1000 / cap) / 10 : 0;
     const tier = classifyQuotaAlertTier(usedPct);
     const item = el("div", "detail-bucket-item");
     const ih = el("div", "detail-bucket-item__head");
@@ -12644,7 +12652,7 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
     item.appendChild(renderProgressBarSvg(usedPct, tier.colorHex, 240, 5));
     if (pol) {
       item.appendChild(
-        el("span", "meta-note mono", t("floorLabel") + formatPctFromPpm(pol.allocatedPpm) + t("burstLabel") + formatPctFromPpm(pol.burstMaxPpm)),
+        el("span", "meta-note mono", t("floorLabel") + formatPctFromPpm(pol.allocatedPpm) + t("burstLabel") + formatPctFromPpm(cap)),
       );
     }
     col1.appendChild(item);
@@ -15502,28 +15510,30 @@ function wireEvents() {
   });
 
   // Enrollment Codes + One-Click Join String + Pure Inline SVG QR (\`U32\`)
+  document.getElementById("enroll-advanced-output")?.addEventListener("toggle", () => {
+    refreshJoinUriAndQr(appState.summary?.family?.familyId);
+  });
   document.getElementById("enroll-api-endpoint")?.addEventListener("input", (e) => {
     const val = e.currentTarget.value.trim();
     try { localStorage.setItem(ENROLL_API_HOST_STORAGE_KEY, val); } catch { /* ignore */ }
     refreshJoinUriAndQr(appState.summary?.family?.familyId || vaultState.familyId);
   });
 
-  document.getElementById("btn-issue-enroll")?.addEventListener("click", async () => {
+  document.getElementById("btn-issue-enroll")?.addEventListener("click", async (event) => {
+    const issueButton = event.currentTarget;
     const outBox = document.getElementById("enroll-output");
     const codeEl = document.getElementById("enroll-code-text");
     const expEl = document.getElementById("enroll-expiry-text");
     const batchHost = document.getElementById("enroll-batch-list");
-    const ttlSeconds = Number(document.getElementById("enroll-ttl-select")?.value || 900);
+    const ttlSeconds = Number(document.getElementById("enroll-ttl-select")?.value || 86400);
     const count = Number(document.getElementById("enroll-count-select")?.value || 1);
     const boundAccountBlindId = document.getElementById("enroll-bound-seat-select")?.value || "";
 
     const renderIssued = (codes) => {
       const first = codes[0];
-      // Batch rows own their copy actions. Do not offer a duplicate button for #1.
-      for (const id of ["btn-copy-enroll", "btn-copy-join-uri"]) {
-        document.getElementById(id)?.classList.toggle("is-hidden", codes.length > 1);
-      }
-      codeEl?.classList.toggle("is-hidden", codes.length > 1);
+      const advanced = document.getElementById("enroll-advanced-output");
+      if (advanced) advanced.open = false;
+      document.getElementById("btn-copy-join-uri")?.classList.toggle("is-hidden", codes.length > 1);
       if (codeEl) codeEl.textContent = first.enrollmentCode;
       if (expEl) {
         expEl.setAttribute("data-enroll-expires-ms", String(first.expiresAtMs));
@@ -15535,13 +15545,7 @@ function wireEvents() {
           batchHost.classList.remove("is-hidden");
           codes.forEach((c, i) => {
             const row = el("div", "enroll-code-row");
-            row.appendChild(el("code", "mono-code", "#" + (i + 1) + " " + c.enrollmentCode));
-            const cp = el("button", "btn btn--ghost btn--sm", t("btnCopyCode"));
-            cp.type = "button";
-            cp.addEventListener("click", async () => {
-              if (await copyTextSafe(c.enrollmentCode)) showBanner(t("msgEnrollCopied"), "ok");
-            });
-            row.appendChild(cp);
+            row.appendChild(el("span", "meta-note", "#" + (i + 1)));
             const copyJoin = el("button", "btn btn--secondary btn--sm", t("btnCopyJoinUri") + " #" + (i + 1));
             copyJoin.type = "button";
             copyJoin.addEventListener("click", async () => {
@@ -15575,6 +15579,7 @@ function wireEvents() {
     }
 
     try {
+      issueButton.disabled = true;
       const body = { ttlSeconds, count };
       if (boundAccountBlindId) body.boundAccountBlindId = boundAccountBlindId;
       const res = await apiFetch("/api/v1/dashboard/enroll-code", { method: "POST", body: JSON.stringify(body) });
@@ -15587,6 +15592,8 @@ function wireEvents() {
       }
     } catch (err) {
       showBanner(t("msgEnrollFail") + err.message, "danger");
+    } finally {
+      issueButton.disabled = false;
     }
   });
 
@@ -15928,8 +15935,7 @@ function wireEvents() {
     const readPair = (fId, bId) => {
       if (accessPolicy === "restricted") return { allocatedPpm: 0, burstMaxPpm: 0 };
       const f = Math.max(0, Math.min(100, Number(document.getElementById(fId)?.value || 0)));
-      const b = Math.max(f, Math.min(100, Number(document.getElementById(bId)?.value || 0)));
-      return { allocatedPpm: Math.round(f * 10_000), burstMaxPpm: Math.round(b * 10_000) };
+      return { allocatedPpm: Math.round(f * 10_000), burstMaxPpm: Math.round(f * 10_000) };
     };
     const policies = [
       { accountBlindId, bucketId: "3p-5h", ...readPair("member-alloc-pct", "member-burst-pct"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },

@@ -156,6 +156,11 @@ export function detectPayloadAnomaly(
   return { flagged: false, detailCode: null, avgTokens, stepCount };
 }
 
+export function memberCeilingPpm(b: MyBucketBudgetView): number {
+  const base = b.allocatedPpm <= 0 || b.elasticFrozen ? b.allocatedPpm : Math.max(b.allocatedPpm, b.burstMaxPpm);
+  return Math.min(1_000_000, base + b.approvedExtraPpm);
+}
+
 /**
  * Computes per-pool `lockedBuckets` for a member based on their accessPolicy and
  * live bucket budgets (`myUsedPpm >= effectiveCap` with `hardBlockEnabled`).
@@ -163,6 +168,7 @@ export function detectPayloadAnomaly(
 export function computeMemberLockedBuckets(
   accessPolicy: "authorized" | "restricted",
   budgets: ReadonlyArray<MyBucketBudgetView>,
+  nowMs = Date.now(),
 ): string[] {
   const locked = new Set<string>();
   for (const b of budgets) {
@@ -171,9 +177,9 @@ export function computeMemberLockedBuckets(
       continue;
     }
     if (!b.hardBlockEnabled) continue;
-    const baseCap = b.elasticFrozen ? b.allocatedPpm : Math.max(b.allocatedPpm, b.burstMaxPpm);
-    const effectiveCap = Math.min(1_000_000, baseCap + b.approvedExtraPpm);
-    if (b.myUsedPpm >= effectiveCap && effectiveCap >= 0) {
+    const effectiveCap = memberCeilingPpm(b);
+    if (effectiveCap > 0 && (b.windowResetAtMs <= nowMs || b.poolOfficialRemainingPpm === null)) continue;
+    if (b.myUsedPpm >= effectiveCap) {
       locked.add(b.bucketId);
     }
   }

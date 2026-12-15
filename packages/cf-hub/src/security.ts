@@ -8,7 +8,7 @@ import {
   utf8Bytes,
 } from "./types.ts";
 
-export const HUB_VERSION = "0.7.4";
+export const HUB_VERSION = "0.7.5";
 
 export const DASHBOARD_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
@@ -64,6 +64,8 @@ export function buildDashboardSecurityHeaders(
 
 export function buildAgentHeaders(): Headers {
   const headers = new Headers();
+  // A header leaves older strict response schemas intact, including on Node hosts without WS.
+  headers.set("X-Agy-Release", HUB_VERSION);
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Strict-Transport-Security", HSTS_HEADER_VALUE);

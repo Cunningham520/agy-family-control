@@ -1261,7 +1261,9 @@ class FamilyControlUiController {
   private chatDraftLength = 0;
   private lastHandoffUrl: string | null = null;
   private lastHandoffExpiresAtMs: number | null = null;
-  private pendingEnrollDashboardUrl: string | null = null;
+  private manualEnrollment = false;
+  // Only the static engraving is reused. Never retain account data or form nodes here.
+  private readonly artwork = new Map<VisibleTabId, Element>();
   private joinPackageWarning: string | null = null;
   private connectionTestSummary: { reachable: boolean; message: string } | null = null;
   private healthDoctorReport: HealthDoctorReport | null = null;
@@ -1453,6 +1455,7 @@ class FamilyControlUiController {
       installed: [v + " 已安装，重新打开面板查看新版",v + " installed. Reopen the panel to see changes."],
       reload_pending: [v + " 已安装，稍后重新启用插件即可生效",v + " installed. Re-enable the plugin when convenient."],
       failed: ({
+        proxy:["代理认证失败（407），请检查代理用户名和密码","Proxy authentication failed (407). Check your proxy credentials."],
         network:["无法连接 GitHub，请稍后重试","Could not reach GitHub. Try again later."],
         integrity:["更新包校验失败，已停止安装","Verification failed. Installation stopped."],
         location:["仅支持默认目录的正式安装","Automatic updates require the default installation folder."],
@@ -1516,6 +1519,8 @@ class FamilyControlUiController {
         const result = await this.app.callServerTool({name:"ui_get_state",arguments:{identityOnly:true}});
         const local = result.structuredContent, snap = this.view.snapshot;
         if (!local || local.generation === undefined || this.busyAction || tab !== this.activeTab) return;
+        // Reuse the lightweight identity poll to surface a verified release in an open panel.
+        if (local.availableVersion && local.availableVersion !== this.update.version) void this.readUpdate();
         const changed = local.generation !== (snap.identityGeneration ?? 0) ||
           local.mode !== snap.mode || local.pending !== Boolean(snap.pendingSwitch);
         if (!changed && (tab !== "quota" || local.quotaAt === (snap.quotaUpdatedAtMs ?? 0))) return;
@@ -1527,6 +1532,7 @@ class FamilyControlUiController {
     window.addEventListener("focus", () => { void this.readSwitchProgress(true); void this.readUpdate(); });
     document.addEventListener("visibilitychange", () => { void this.readSwitchProgress(true); });
     setInterval(() => {
+      if (document.hidden && !this.reminders.size) return;
       if (Date.now() - lastIdentityRead >= 15000) void checkIdentity();
       if (!document.hidden && Date.now() >= this.updateNext && !this.busyAction) void this.readUpdate();
       if (this.view.switchIntent) void this.readSwitchProgress();
@@ -1536,32 +1542,16 @@ class FamilyControlUiController {
         lastRosterCheck = nowMs;
         void this.autoLoadRoster(true);
       }
-      this.rootEl.querySelectorAll<HTMLElement>("[data-reset-ms]").forEach((node) => {
-        const raw = node.getAttribute("data-reset-ms");
-        const ms = raw && raw.length > 0 ? Number(raw) : Number.NaN;
-        node.textContent = Number.isFinite(ms)
-          ? formatCountdownLocalized(ms, nowMs, this.locale)
-          : t(this.locale, "countdown_untouched");
-      });
-      this.rootEl
-        .querySelectorAll<HTMLElement>("[data-reset-short-ms]")
-        .forEach((node) => {
-          const raw = node.getAttribute("data-reset-short-ms");
-          const ms = raw && raw.length > 0 ? Number(raw) : Number.NaN;
-          node.textContent = Number.isFinite(ms)
-            ? formatCountdownShortLocalized(ms, nowMs, this.locale)
-            : formatCountdownShortLocalized(null, nowMs, this.locale);
+      if (!document.hidden) {
+        this.rootEl.querySelectorAll<HTMLElement>("[data-reset-ms], [data-reset-short-ms]").forEach((node) => {
+          const short = node.hasAttribute("data-reset-short-ms");
+          const raw = short ? node.dataset.resetShortMs : node.dataset.resetMs;
+          const ms = raw ? Number(raw) : Number.NaN;
+          const text = short ? formatCountdownShortLocalized(Number.isFinite(ms) ? ms : null, nowMs, this.locale)
+            : Number.isFinite(ms) ? formatCountdownLocalized(ms, nowMs, this.locale) : t(this.locale, "countdown_untouched");
+          if (node.textContent !== text) node.textContent = text;
         });
-      this.rootEl
-        .querySelectorAll<HTMLElement>("[data-reset-exact-ms]")
-        .forEach((node) => {
-          const raw = node.getAttribute("data-reset-exact-ms");
-          const ms = raw && raw.length > 0 ? Number(raw) : Number.NaN;
-          const exact = Number.isFinite(ms)
-            ? formatExactResetLocalized(ms, nowMs, this.locale)
-            : "";
-          node.textContent = exact ? `${t(this.locale, "exact_reset_label")} ${exact}` : "";
-        });
+      }
 
       let firedAny = false;
       for (const [key, rem] of this.reminders.entries()) {
@@ -1939,7 +1929,7 @@ class FamilyControlUiController {
     if (familyRequest && this.view.hub.airGapped && !readOnlyRoster) return null;
     const generation = this.view.snapshot.identityGeneration;
     this.busyAction = toolName;
-    this.render(true);
+    if (!silent) this.render(true);
     try {
       const res = await this.app.callServerTool({
         name: toolName,
@@ -1966,7 +1956,7 @@ class FamilyControlUiController {
       const structured = (res.structuredContent ?? {}) as Record<string, unknown>;
       if (toolName === "ui_get_roster" && structured.generation !== undefined &&
           structured.generation !== (this.view.snapshot.identityGeneration ?? 0)) return null;
-      this.ingestServerState(structured);
+      if (toolName !== "ui_get_roster") this.ingestServerState(structured);
       return structured;
     } catch (err) {
       this.busyAction = null;
@@ -2253,6 +2243,17 @@ class FamilyControlUiController {
       const action = target.getAttribute("data-action");
       if (!action) return;
 
+      if (action === "self-boost") {
+        const bucketId = target.getAttribute("data-bucket");
+        if (!bucketId || this.busyAction || !this.connected) return;
+        void this.callUiTool("ui_request_grant", {bucketId, extraPpm:500_000, selfBoost:true}).then(res => {
+          const result = res?.grantResult as {requested:boolean; message:string} | undefined;
+          if (result) this.setToast(result.requested ? "success" : "warning", result.message);
+          this.render(false);
+        });
+        return;
+      }
+
       if (action === "user-guide") {
         void this.openUserGuide();
         return;
@@ -2322,6 +2323,8 @@ class FamilyControlUiController {
           this.rootEl.querySelector<HTMLInputElement>("#fc-join-pkg-input") ??
           this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-endpoint");
         if (focusEl) {
+          const parent = focusEl.closest("details");
+          if (parent) parent.open = true;
           focusEl.scrollIntoView?.({ block: "center" });
           focusEl.focus();
         }
@@ -2367,6 +2370,7 @@ class FamilyControlUiController {
           if (tab === "family") {
             void this.autoLoadRoster(true);
           } else if (tab === "chat") {
+            void this.autoLoadRoster(true);
             void this.autoLoadGrants(true);
             void this.autoLoadChat(true);
             this.scrollChatFeedToBottom();
@@ -2707,7 +2711,15 @@ class FamilyControlUiController {
         return;
       }
 
-      if (action === "parse-join-pkg" || action === "test-hub-connection") {
+      if (action === "toggle-enroll-mode") {
+        this.manualEnrollment = !this.manualEnrollment;
+        this.joinPackageWarning = null;
+        this.connectionTestSummary = null;
+        this.render(true);
+        return;
+      }
+
+      if (action === "test-hub-connection") {
         const rawJoin =
           this.rootEl.querySelector<HTMLInputElement>("#fc-join-pkg-input")?.value.trim() ??
           "";
@@ -2724,23 +2736,7 @@ class FamilyControlUiController {
           locale: this.locale,
         }).then((res) => {
           if (!res) return;
-          const parsed = res.parsed as {
-            endpointUrl?: string;
-            familyId?: string;
-            enrollmentCode?: string;
-            dashboardUrl?: string;
-          } | null;
-          this.joinPackageWarning =
-            typeof res.warning === "string" ? res.warning : null;
-          if (parsed) {
-            const epEl = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-endpoint");
-            const famEl = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-family");
-            const codeEl = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-code");
-            if (epEl && parsed.endpointUrl) epEl.value = parsed.endpointUrl;
-            if (famEl && parsed.familyId) famEl.value = parsed.familyId;
-            if (codeEl && parsed.enrollmentCode) codeEl.value = parsed.enrollmentCode;
-            this.pendingEnrollDashboardUrl = parsed.dashboardUrl ?? null;
-          }
+          this.joinPackageWarning = typeof res.warning === "string" ? res.warning : null;
           const ct = res.connectionTest as {
             reachable: boolean;
             message: string;
@@ -2751,8 +2747,7 @@ class FamilyControlUiController {
               message: ct.message,
             };
             this.setToast(ct.reachable ? "success" : "warning", ct.message);
-          } else if (parsed) {
-            this.setToast("success", t(this.locale, "toast_join_parsed"));
+
           }
           this.render(true);
         });
@@ -3441,21 +3436,17 @@ class FamilyControlUiController {
           form.querySelector<HTMLInputElement>("#fc-enroll-label")?.value.trim() ||
           undefined;
 
+        const joinPackage = form.querySelector<HTMLInputElement>("#fc-join-pkg-input")?.value.trim();
         void this.callUiTool("ui_enroll_hub", {
-          endpointUrl,
-          familyId,
-          familyPasskey,
-          enrollmentCode,
-          deviceLabel,
-          ...(this.pendingEnrollDashboardUrl
-            ? { dashboardUrl: this.pendingEnrollDashboardUrl }
-            : {}),
+          ...(this.manualEnrollment ? { endpointUrl, familyId, enrollmentCode } : { joinPackage }),
+          familyPasskey, deviceLabel,
         }).then((res) => {
           if (res?.enrollment) {
             const pk = this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-passkey");
             if (pk) pk.value = "";
             this.showPasskeyPlain = false;
-            this.pendingEnrollDashboardUrl = null;
+            this.manualEnrollment = false;
+            this.connectionTestSummary = null;
             this.joinPackageWarning = null;
             this.setToast("success", t(this.locale, "toast_enrolled_ok"));
             this.render(false);
@@ -3757,7 +3748,7 @@ class FamilyControlUiController {
     fiveHour: LocalQuotaBucketState | undefined;
     weekly: LocalQuotaBucketState | undefined;
     pace: UiWeeklyPaceView | undefined;
-    floorBar: UiBudgetFloorBarView | undefined;
+    floorBars: UiBudgetFloorBarView[];
   }): string {
     const nowMs = Date.now();
     const bindingId = this.view.snapshot.bindingBucketId ?? null;
@@ -3821,9 +3812,7 @@ class FamilyControlUiController {
       return `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="arm-reminder" data-rem-key="${escapeHtml(remKey)}" data-rem-label="${escapeHtml(lbl)}" data-rem-ms="${resetMs}">${fcIcon("bell", 12)}${escapeHtml(armed ? t(this.locale, "btn_remind_armed") : t(this.locale, "btn_remind_reset"))}</button>`;
     };
 
-    const floorHtml = params.floorBar
-      ? this.renderFloorBarBlock(params.floorBar)
-      : "";
+    const floorHtml = params.floorBars.map(b => this.renderFloorBarBlock(b)).join("");
 
     return `
       <section class="fc-card${isCardBinding ? " fc-card-binding" : ""}">
@@ -4102,49 +4091,39 @@ class FamilyControlUiController {
   }
 
   private renderFloorBarBlock(bar: UiBudgetFloorBarView): string {
-    const floorLeft = Math.min(100, Math.max(0, bar.allocatedPct));
-    const elasticWidth = Math.max(
-      0,
-      Math.min(100, bar.effectiveCeilingPct) - floorLeft,
-    );
-    const fillWidth = Math.min(100, Math.max(0, bar.myUsedOfPoolPct));
-    const fillColor =
-      bar.utilizationOfCeilingPct >= 95
-        ? "var(--l5)"
-        : bar.utilizationOfCeilingPct >= 80
-          ? "var(--l4)"
-          : "var(--l1)";
-
-    return `
-      <div class="fc-floor-box">
-        <div class="fc-row-between">
-          <span class="fc-label" style="color:var(--ink);">${escapeHtml(t(this.locale, "floor_bar_title"))}</span>
-          ${
-            bar.elasticFrozen
-              ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "floor_frozen_badge"))}</span>`
-              : `<span class="fc-badge fc-badge-neutral fc-mono">${escapeHtml(t(this.locale, "floor_ceiling_prefix"))} ${bar.effectiveCeilingPct.toFixed(0)}%</span>`
-          }
-        </div>
-        <div class="fc-elastic-track" role="img" aria-label="${escapeHtml(t(this.locale, "floor_my_used_prefix"))} ${bar.myUsedOfPoolPct.toFixed(0)}%, ${escapeHtml(t(this.locale, "floor_guaranteed_prefix"))} ${bar.allocatedPct.toFixed(0)}%, ${escapeHtml(t(this.locale, "floor_burst_prefix"))} ${bar.burstMaxPct.toFixed(0)}%">
-          ${
-            !bar.elasticFrozen && elasticWidth > 0
-              ? `<div class="fc-elastic-zone" style="left:${floorLeft}%;width:${elasticWidth}%;"></div>`
-              : ""
-          }
-          <div class="fc-elastic-floor" style="left:${floorLeft}%;"></div>
-          <div class="fc-elastic-fill" style="width:${fillWidth}%;background:${fillColor};"></div>
-        </div>
-        <div class="fc-legend-row">
-          <span>${escapeHtml(t(this.locale, "floor_my_used_prefix"))} <strong class="fc-mono" style="color:var(--ink);">${bar.myUsedOfPoolPct.toFixed(1)}%</strong> (${bar.utilizationOfCeilingPct.toFixed(0)}% ${escapeHtml(t(this.locale, "floor_of_cap_suffix"))})</span>
-          <span class="fc-mono">${escapeHtml(t(this.locale, "floor_guaranteed_prefix"))} ${bar.allocatedPct.toFixed(0)}% / ${escapeHtml(t(this.locale, "floor_burst_prefix"))} ${bar.burstMaxPct.toFixed(0)}%${bar.approvedExtraPct > 0 ? ` (+${bar.approvedExtraPct.toFixed(0)}% ${escapeHtml(t(this.locale, "floor_grant_suffix"))})` : ""}</span>
-        </div>
-      </div>
-    `;
+    const label = formatBucketLabel(bar.bucketId, this.locale, true);
+    const en = this.locale === "en";
+    const full = this.findBucket(bar.bucketId)?.untouched && bar.poolOfficialRemainingPct === 100;
+    const pending = !full && (bar.poolOfficialRemainingPct === null || bar.windowResetAtMs <= Date.now());
+    const pct = bar.utilizationOfCeilingPct;
+    const caption = pending ? (en ? "Awaiting sample" : "待采样") : bar.effectiveCeilingPct <= 0 ?
+      (en ? "No allocation" : "无配额") : `${pct.toFixed(1)}%`;
+    const boostAvailable = !full && !pending && this.view.snapshot.mode === "authorized_family" &&
+      /^(gemini|3p|argon)-5h$/.test(bar.bucketId) && bar.effectiveCeilingPct > 0 && bar.effectiveCeilingPct < 50;
+    return `<div class="fc-floor-box">
+      <div class="fc-row-between"><span>${escapeHtml(label)} · ${en ? "My usage (est.)" : "个人已用（估算）"}</span><strong class="fc-mono">${caption}</strong></div>
+      ${pending ? "" : `<div class="fc-elastic-track" role="img" aria-label="${escapeHtml(label)} ${caption}">
+        <div class="fc-elastic-fill" style="width:${Math.min(100,pct)}%;background:var(--l${pct >= 95 ? 5 : pct >= 80 ? 4 : 1});"></div></div>
+        <div class="fc-legend-row">${en ? "Share of family pool · used / limit" : "占家庭总池 · 已用 / 上限"} ${bar.myUsedOfPoolPct}% / ${bar.effectiveCeilingPct}%${bar.approvedExtraPct ? ` (+${bar.approvedExtraPct}%)` : ""}</div>`}
+      ${boostAvailable ? `<button type="button" class="fc-btn fc-btn-sm" data-action="self-boost" data-bucket="${escapeHtml(bar.bucketId)}" ${!this.connected || this.busyAction ? "disabled" : ""}>${en ? "Raise to 50% · once this 5h window" : "本轮破限至 50% · 仅限 5 小时，限一次"}</button>` : ""}
+      ${!pending && bar.bucketId.endsWith("-weekly") && pct >= 80 ? `<button type="button" class="fc-btn fc-btn-sm" data-action="switch-tab" data-tab="chat">${en ? "Request a weekly increase by vote" : "申请周提额投票"}</button>` : ""}
+    </div>`;
   }
 
   // ==========================================================================
   // Tab 1: Quota Overview
   // ==========================================================================
+
+  private renderMemberUsage(id: string, bucketId?: string): string {
+    const windows = this.loadedRoster?.members.find(m => m.accountBlindId === id)?.usageWindows;
+    if (!windows) return "";
+    const rows = windows.filter(w => (!bucketId || w.bucketId === bucketId) && w.windowResetAtMs > Date.now());
+    if (!rows.length) return this.locale === "en" ? "Awaiting sample" : "待采样";
+    return rows.map(w => {
+      const pct = w.ceilingPpm ? `${Math.floor(w.usedPpm * 1000 / w.ceilingPpm) / 10}%` : "—";
+      return `<div class="fc-reset-line"><span>${escapeHtml(formatBucketLabel(w.bucketId, this.locale, true))} · ${this.locale === "en" ? "Personal (est.)" : "个人已用（估算）"}</span><strong>${pct}</strong><span>${Math.floor(w.usedPpm / 100) / 100}% / ${w.ceilingPpm / 10000}% ${this.locale === "en" ? "of pool" : "总池"}</span></div>`;
+    }).join("");
+  }
 
   private renderTabQuota(): string {
     const nowMs = Date.now();
@@ -4159,8 +4138,8 @@ class FamilyControlUiController {
     const claudePace = this.view.weeklyPace.find(
       (p) => p.bucketId === "3p-weekly",
     );
-    const geminiBar = this.view.memberBars.find((m) => m.bucketId === "gemini-5h");
-    const claudeBar = this.view.memberBars.find((m) => m.bucketId === "3p-5h");
+    const geminiBar = this.view.memberBars.filter(m => m.bucketId.startsWith("gemini-"));
+    const claudeBar = this.view.memberBars.filter(m => m.bucketId.startsWith("3p-"));
 
     const extraBuckets = this.view.snapshot.buckets.filter(
       (b) =>
@@ -4263,6 +4242,7 @@ class FamilyControlUiController {
 
     return `
       ${this.renderOfflineEnrollBanner()}
+      ${this.view.snapshot.identityError === "remote_ls_auth_missing" ? `<div class="fc-card" role="status">${this.locale === "en" ? "Remote session detected. Reconnect Remote-SSH from the signed-in Antigravity window so the host can authenticate its local language service. Reporting is paused until verified." : "已识别远程会话，宿主未提供本机语言服务认证。请从已登录的 Antigravity 窗口重新连接 Remote-SSH。身份验证通过后将自动同步。"}</div>` : ""}
       ${this.renderReconciliationBanner()}
       ${this.renderSpikeAndFallbackBanners()}
       ${this.renderPeerLeaseAlertBanner()}
@@ -4281,7 +4261,7 @@ class FamilyControlUiController {
           fiveHour: gemini5h,
           weekly: gemini7d,
           pace: geminiPace,
-          floorBar: geminiBar,
+          floorBars: geminiBar,
         })}
         ${this.renderPoolCard({
           poolTitle: t(this.locale, "pool_claude_title"),
@@ -4289,11 +4269,12 @@ class FamilyControlUiController {
           fiveHour: claude5h,
           weekly: claude7d,
           pace: claudePace,
-          floorBar: claudeBar,
+          floorBars: claudeBar,
         })}
       </div>
 
       ${extraBucketsHtml}
+      ${this.view.memberBars.filter(b => !/^(3p|gemini)-/.test(b.bucketId)).map(b => this.renderFloorBarBlock(b)).join("")}
 
       ${this.renderPromptCreditsCard()}
 
@@ -4635,7 +4616,7 @@ class FamilyControlUiController {
         </div>
 
         <div class="fc-row-between" style="padding-top:4px;border-top:1px solid var(--border);margin-top:auto;">
-          <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_window_label"))}: <strong style="color:var(--ink);">${escapeHtml(windowPctStr)}</strong></span>
+          ${this.renderMemberUsage(m.accountBlindId) || `<span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_window_label"))}: <strong>${escapeHtml(windowPctStr)}</strong></span>`}
           <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_today_label"))}: <strong style="color:var(--ink);">${m.todayUsage.stepsCount}</strong></span>
         </div>
       </article>
@@ -5182,6 +5163,7 @@ class FamilyControlUiController {
                           <span>${escapeHtml(t(this.locale, "vote_requester_label"))}: <strong class="fc-blur-target">${escapeHtml(requesterName)}</strong></span>
                           <span class="fc-mono">${escapeHtml(t(this.locale, "vote_pool_rem_label"))}: <strong>${escapeHtml(poolRemText)}</strong></span>
                         </div>
+                        ${this.renderMemberUsage(reqBlind, g.bucketId)}
                         <div class="fc-reset-line">
                           <span>${escapeHtml(t(this.locale, "vote_quorum_label"))}: ${escapeHtml(this.localizeQuorumMode(g.quorumMode))}</span>
                           ${
@@ -5530,35 +5512,8 @@ class FamilyControlUiController {
           </div>
         </div>
 
-        <div class="fc-well-row" style="gap:8px;">
-          <label class="fc-label" for="fc-join-pkg-input">${escapeHtml(t(this.locale, "join_pkg_label"))}</label>
-          <div class="fc-chat-compose">
-            <input
-              id="fc-join-pkg-input"
-              type="text"
-              class="fc-input fc-input-sm fc-mono"
-              placeholder="${escapeHtml(t(this.locale, "join_pkg_placeholder"))}"
-            />
-            <button type="button" class="fc-btn fc-btn-sm" data-action="parse-join-pkg" ${this.busyAction === "ui_parse_join_package" ? "disabled" : ""}>
-              ${fcIcon("link", 12)}${escapeHtml(t(this.locale, "btn_parse_join"))}
-            </button>
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="test-hub-connection" ${this.busyAction === "ui_parse_join_package" ? "disabled" : ""}>
-              ${fcIcon("activity", 12)}${escapeHtml(t(this.locale, "btn_test_connection"))}
-            </button>
-          </div>
-          ${
-            this.joinPackageWarning
-              ? `<div class="fc-banner fc-banner-warning"><div class="fc-banner-body">${escapeHtml(this.joinPackageWarning)}</div></div>`
-              : ""
-          }
-          ${
-            this.connectionTestSummary
-              ? `<div class="fc-banner ${this.connectionTestSummary.reachable ? "fc-banner-success" : "fc-banner-warning"}"><div class="fc-banner-body">${escapeHtml(this.connectionTestSummary.message)}</div></div>`
-              : ""
-          }
-        </div>
-
         <form id="fc-enroll-form" class="fc-form-grid" autocomplete="off">
+          ${this.manualEnrollment ? `
           <div class="fc-field">
             <label class="fc-label" for="fc-enroll-endpoint">${escapeHtml(t(this.locale, "enroll_endpoint_label"))}</label>
             <input
@@ -5583,6 +5538,24 @@ class FamilyControlUiController {
           </div>
 
           <div class="fc-field">
+            <label class="fc-label" for="fc-enroll-code">${escapeHtml(t(this.locale, "enroll_code_label"))}</label>
+            <input
+              id="fc-enroll-code"
+              type="text"
+              required
+              minlength="12"
+              class="fc-input fc-mono"
+              placeholder="${escapeHtml(t(this.locale, "enroll_code_placeholder"))}"
+            />
+          </div>
+
+          ` : `
+          <div class="fc-field fc-field-full">
+            <label class="fc-label" for="fc-join-pkg-input">${escapeHtml(t(this.locale, "join_pkg_label"))}</label>
+            <input id="fc-join-pkg-input" type="text" class="fc-input fc-mono" required spellcheck="false"
+              maxlength="4096" pattern="agy-join://v1/.+" placeholder="${escapeHtml(t(this.locale, "join_pkg_placeholder"))}" />
+          </div>`}
+          <div class="fc-field fc-field-full">
             <label class="fc-label" for="fc-enroll-passkey">${escapeHtml(t(this.locale, "enroll_passkey_label"))}</label>
             <div class="fc-alias-form">
               <input
@@ -5597,18 +5570,8 @@ class FamilyControlUiController {
             </div>
           </div>
 
-          <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-code">${escapeHtml(t(this.locale, "enroll_code_label"))}</label>
-            <input
-              id="fc-enroll-code"
-              type="text"
-              required
-              minlength="12"
-              class="fc-input fc-mono"
-              placeholder="${escapeHtml(t(this.locale, "enroll_code_placeholder"))}"
-            />
-          </div>
-
+          <details class="fc-field-full" id="fc-enroll-advanced">
+            <summary>${this.locale === "en" ? "Device name and connection test" : "设备名称和连接测试"}</summary>
           <div class="fc-field fc-field-full">
             <label class="fc-label" for="fc-enroll-label">${escapeHtml(t(this.locale, "enroll_device_label"))}</label>
             <input
@@ -5620,6 +5583,15 @@ class FamilyControlUiController {
             />
           </div>
 
+            <button type="button" class="fc-btn fc-btn-sm" data-action="test-hub-connection">${escapeHtml(t(this.locale, "btn_test_connection"))}</button>
+          </details>
+          ${this.joinPackageWarning ? `<p class="fc-field-full">${escapeHtml(this.joinPackageWarning)}</p>` : ""}
+          ${this.connectionTestSummary ? `<p class="fc-field-full">${escapeHtml(this.connectionTestSummary.message)}</p>` : ""}
+          <div class="fc-field fc-field-full">
+            <button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="toggle-enroll-mode">
+              ${this.manualEnrollment ? (this.locale === "en" ? "Use an invitation" : "使用设备邀请") : (this.locale === "en" ? "Enter a legacy code manually" : "手动填写旧版绑定码")}
+            </button>
+          </div>
           <div class="fc-field fc-field-full" style="align-items:flex-end;">
             <button
               type="submit"
@@ -5774,7 +5746,7 @@ class FamilyControlUiController {
         </div>
       </section>
 
-      ${hub.enrolled ? enrollmentCardHtml : ""}
+      ${hub.enrolled ? `<details id="fc-add-family"><summary>${this.locale === "en" ? "Join another family" : "加入其他家庭"}</summary>${enrollmentCardHtml}</details>` : ""}
 
       <details class="fc-more-ops">
         <summary class="fc-more-ops-summary">
@@ -6092,6 +6064,8 @@ class FamilyControlUiController {
       return;
     }
 
+    const expanded = preserveFormDrafts
+      ? Array.from(this.rootEl.querySelectorAll<HTMLDetailsElement>("details[open][id]"), el => el.id) : [];
     const drafts = preserveFormDrafts ? this.captureFormDrafts() : null;
     const savedFocusScroll = preserveFormDrafts ? this.captureFocusAndScroll() : null;
     const sampleTime = this.view.snapshot.quotaUpdatedAtMs ?? this.view.snapshot.updatedAtMs;
@@ -6360,13 +6334,24 @@ class FamilyControlUiController {
         </div>
       </div>
     `;
+    for (const id of expanded) {
+      const details = document.getElementById(id);
+      if (details instanceof HTMLDetailsElement) details.open = true;
+    }
 
     const emblem = this.rootEl.querySelector(".fc-emblem");
     if (emblem) crest(emblem);
-    const gallery = this.rootEl.querySelector<HTMLElement>(".fc-gallery");
-    if (gallery) drawCover(gallery, this.activeTab, true);
-    const surf = this.rootEl.querySelector(".th-surf");
-    if (surf) drawSurf(surf, true);
+    const artHost = this.rootEl.querySelector<HTMLElement>(".fc-gallery, .th-surf");
+    if (artHost) {
+      const cached = this.artwork.get(this.activeTab);
+      if (cached) artHost.appendChild(cached);
+      else {
+        if (this.activeTab === "quota") drawSurf(artHost, true);
+        else drawCover(artHost, this.activeTab, true);
+        const print = artHost.querySelector(".th-print");
+        if (print) this.artwork.set(this.activeTab, print);
+      }
+    }
     const meter = this.rootEl.querySelector<HTMLElement>("#fc-astrolabe");
     if (meter) {
       mountTide(meter, {

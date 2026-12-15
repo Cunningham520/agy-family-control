@@ -301,6 +301,10 @@ export const AgentRosterMemberSchema = strictObject({
   integrityStatus: IntegrityStatusSchema,
   clientVersion: z.string().max(32).nullable(),
   todayUsage: AgentRosterMemberTodayUsageSchema,
+  usageWindows: z.array(strictObject({
+    bucketId: z.string().min(1).max(100), windowResetAtMs: NonNegativeSafeIntSchema,
+    usedPpm: PpmIntSchema, ceilingPpm: PpmIntSchema,
+  })).max(64).optional(),
   liveWindowUsedPct: z.number().min(0).max(200).nullable(),
 });
 export type AgentRosterMember = z.infer<typeof AgentRosterMemberSchema>;
@@ -639,6 +643,7 @@ export const QuotaOverrideRequestOutboundSchema = strictObject({
   accountBlindId: Hex64Schema,
   bucketId: BucketIdSchema,
   windowResetAtMs: NonNegativeSafeIntSchema,
+  selfBoost: z.literal(true).optional(),
   requestedExtraPpm: z.number().int().min(10_000).max(1_000_000),
   e2eeReasonBlob: E2eeCipherBlobSchema.nullable(),
 });

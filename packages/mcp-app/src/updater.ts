@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { unzipSync } from "fflate/browser";
 import {
-  atomicWriteFileSync, callConnectJsonRpc, discoverLocalLanguageServer,
+  atomicWriteFileSync, callConnectJsonRpc, discoverLocalLanguageServer, fetchReleaseResource, ProxyAuthenticationError,
   inspectActiveConversationsAndSwarmTree, isLoopbackHost, verifyPluginIntegrity,
 } from "@agy-family-control/core";
 import { APP_VERSION } from "./types.ts";
@@ -22,22 +22,21 @@ export type UpdatePhase = "idle" | "current" | "available" | "checking" | "downl
 export interface UpdateState {
   phase: UpdatePhase;
   version?: string;
-  reason?: "network" | "integrity" | "install" | "location" | "busy";
+  reason?: "network" | "proxy" | "integrity" | "install" | "location" | "busy";
 }
-interface Cache { checked: number; version?: string; notified?: string; retryAfter?: number }
+interface Cache { checked: number; version?: string; notified?: string; retryAfter?: number; hintChecked?: number }
 export function newer(candidate: string, current: string) {
   if (!stable.test(candidate) || !stable.test(current)) return false;
   const a = candidate.split(".").map(Number), b = current.split(".").map(Number);
   const i = a.findIndex((n, j) => n !== b[j]);
   return i >= 0 && a[i] > b[i];
 }
-const request = (url: string, ms: number) => fetch(url, {
-  redirect: "manual", signal: AbortSignal.timeout(ms), headers: { "User-Agent": "agy-family-control-updater" },
-});
+const request = (targetUrl: string, ms: number, maxBytes: number, proxyUrl?: string) =>
+  fetchReleaseResource({ targetUrl, signal: AbortSignal.timeout(ms), maxBytes, proxyUrl });
 
 // GitHub's public latest redirect excludes drafts and prereleases and does not consume API quota.
-export async function latestVersion() {
-  const r = await request(releases + "/latest", 15000);
+export async function latestVersion(proxyUrl?: string) {
+  const r = await request(releases + "/latest", 15000, 16384, proxyUrl);
   await r.body?.cancel();
   const location = r.headers.get("location") ?? "";
   const prefix = releases + "/tag/v";
@@ -47,15 +46,15 @@ export async function latestVersion() {
   return version;
 }
 
-async function asset(version: string, name: string, limit: number) {
+async function asset(version: string, name: string, limit: number, proxyUrl?: string) {
   if (!stable.test(version)) throw Error("Invalid tag");
-  let r = await request(releases + "/download/v" + version + "/" + name, 15000);
+  let r = await request(releases + "/download/v" + version + "/" + name, 15000, limit, proxyUrl);
   if ([301,302,307,308].includes(r.status)) {
     await r.body?.cancel();
     const url = new URL(r.headers.get("location") ?? "");
     if (url.origin !== "https://release-assets.githubusercontent.com" || url.username || url.password)
       throw Error("Unexpected redirect");
-    r = await request(url.href, 60000);
+    r = await request(url.href, 60000, limit, proxyUrl);
   }
   if (!r.ok || !r.body || Number(r.headers.get("content-length")) > limit) {
     await r.body?.cancel();
@@ -73,9 +72,9 @@ async function asset(version: string, name: string, limit: number) {
   return Buffer.concat(parts);
 }
 
-export async function downloadRelease(version: string) {
-  const checks = await asset(version, "SHA256SUMS.txt", 16384);
-  const bytes = await asset(version, archive, 24 * MB);
+export async function downloadRelease(version: string, proxyUrl?: string) {
+  const checks = await asset(version, "SHA256SUMS.txt", 16384, proxyUrl);
+  const bytes = await asset(version, archive, 24 * MB, proxyUrl);
   return { checks: checks.toString("utf8"), bytes };
 }
 
@@ -152,7 +151,7 @@ async function notify(root: string, state: string, version: string) {
     tag: "release-" + version, quietHours: config.quietHours,
     dndUntilMs: readJson(path.join(state,"sidecar-prefs.json")).dndUntilMs,
   });
-  return result.reason !== "dnd_suppressed";
+  return result.shown === true;
 }
 
 const defaults = {
@@ -178,10 +177,14 @@ export class PluginUpdater {
     this.lock = this.cacheFile + ".lock";
     this.supported = path.relative(installRoot, root) === "" && fs.existsSync(root) && !fs.lstatSync(root).isSymbolicLink();
   }
+  private proxyUrl(): string | undefined {
+    const value = readJson(path.join(this.state, "config.json")).proxyUrl;
+    return typeof value === "string" ? value : undefined;
+  }
   private cache(): Cache {
     const c = readJson(this.cacheFile);
     return { checked: Number(c.checked) || 0, version: typeof c.version === "string" && stable.test(c.version) ? c.version : undefined,
-      notified: c.notified, retryAfter: Number(c.retryAfter) || 0 };
+      notified: c.notified, retryAfter: Number(c.retryAfter) || 0, hintChecked: Number(c.hintChecked) || 0 };
   }
   private claim() {
     fs.mkdirSync(this.state, {recursive:true});
@@ -220,17 +223,23 @@ export class PluginUpdater {
     if (this.status.phase === "installed" || this.status.phase === "reload_pending") return this.status;
     await this.task(async () => {
       const c = this.cache(), now = Date.now();
-      if (force || !c.version || now - c.checked >= SIX_HOURS || now < c.checked) {
+      // Hints can only shorten the cache interval. The source, stable tag and
+      // notification still come exclusively from the pinned GitHub repository.
+      const hint = readJson(path.join(this.state, "release-hint.json")).version;
+      const hinted = typeof hint === "string" && newer(hint, APP_VERSION) &&
+        (!c.version || newer(hint, c.version)) && now - (c.hintChecked ?? 0) >= 15 * 60_000;
+      if (force || hinted || !c.version || now - c.checked >= SIX_HOURS || now < c.checked) {
         if (!force && (c.retryAfter ?? 0) > now) return;
+        if (hinted) c.hintChecked = now;
         this.status = {phase:"checking"};
         try {
-          c.version = await this.ops.latestVersion();
+          c.version = await this.ops.latestVersion(this.proxyUrl());
           c.checked = now;
           c.retryAfter = 0;
-        } catch {
+        } catch (error) {
           c.retryAfter = now + 30 * 60_000;
           atomicWriteFileSync(this.cacheFile, JSON.stringify(c));
-          this.status = {phase:"failed",reason:"network"};
+          this.status = {phase:"failed",reason:error instanceof ProxyAuthenticationError ? "proxy" : "network"};
           return;
         }
       }
@@ -251,7 +260,7 @@ export class PluginUpdater {
       const stage = fs.mkdtempSync(path.join(os.tmpdir(),"agy-fc-update-"));
       let reason: UpdateState["reason"] = "network";
       try {
-        const release = await this.ops.downloadRelease(version);
+        const release = await this.ops.downloadRelease(version, this.proxyUrl());
         reason = "integrity";
         await this.ops.prepareRelease(stage,version,release.checks,release.bytes);
         reason = "install";
@@ -271,7 +280,7 @@ export class PluginUpdater {
           await this.waitUntilIdle();
           await this.ops.reloadPlugin();
         } catch { this.status = {phase:"reload_pending",version}; }
-      } catch { this.status = {phase:"failed",reason,version}; }
+      } catch (error) { this.status = {phase:"failed",reason:error instanceof ProxyAuthenticationError ? "proxy" : reason,version}; }
       finally { try { fs.rmSync(stage,{recursive:true,force:true}); } catch {} }
     });
     return this.status;

@@ -61,3 +61,62 @@ test("check cache survives restart, notify once, wait for idle, never auto-insta
   assert.deepEqual([installs,probes],[1,3]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root,"plugin.json"),"utf8")).version,APP_VERSION);
 });
+
+
+test("a sync hint bypasses the six hour cache, verifies GitHub and never auto-installs", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fc-release-hint-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let checks = 0;
+  const notices: string[] = [];
+  const updater = new PluginUpdater(root, root, {
+    latestVersion: async () => ++checks === 1 ? APP_VERSION : "1.2.3",
+    notify: async (_r, _s, version) => { notices.push(version); return true; },
+  }, root);
+  await updater.check();
+  const send = (version: string) => fs.writeFileSync(path.join(root,"release-hint.json"),JSON.stringify({version}));
+  send("https://invalid.example/release");
+  await updater.check();
+  assert.equal(checks, 1);
+  send("9.9.9");
+  await updater.check();
+  await updater.check();
+  assert.equal(checks, 2);
+  assert.deepEqual(notices, ["1.2.3"]);
+  assert.equal(updater.get().phase, "available");
+});
+
+test("a suppressed desktop toast is retried, and a successful one is deduplicated", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-notice-"));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const sidecar = path.join(dir,"sidecars","monitor");
+  fs.mkdirSync(sidecar,{recursive:true});
+  fs.writeFileSync(path.join(sidecar,"win32-toast.mjs"), `let attempts=0;
+    export function showWin32Toast(){return ++attempts===1 ? {shown:false,reason:"disabled_or_focus_assist"} : {shown:true,reason:"shown"};}`);
+  const updater = new PluginUpdater(dir,dir,{latestVersion:async()=>"1.2.3"},dir);
+  const cache = () => JSON.parse(fs.readFileSync(path.join(dir,"release-check.json"),"utf8"));
+  assert.equal((await updater.check()).phase,"available");
+  assert.equal(cache().notified,undefined);
+  await updater.check();
+  assert.equal(cache().notified,"1.2.3");
+});
+
+test("checks and downloads use the configured proxy without storing credentials in release metadata",async t=>{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"fc-check-proxy-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {ProxyAuthenticationError} = await import("@agy-family-control/core");
+  const proxyUrl = "http://demo:pw%401@localhost:8888";
+  fs.writeFileSync(path.join(dir,"config.json"),JSON.stringify({proxyUrl}));
+  const seen: Array<string|undefined> = [];
+  const updater = new PluginUpdater(dir,dir,{
+    latestVersion: async proxy => {seen.push(proxy); if(seen.length===1) throw new ProxyAuthenticationError(); return "1.2.3";},
+    downloadRelease: async (_v,proxy) => {seen.push(proxy); throw new ProxyAuthenticationError();},
+    notify:async()=>true,
+  },dir);
+  assert.equal((await updater.check()).reason,"proxy");
+  assert.equal((await updater.check(true)).phase,"available");
+  updater.install("1.2.3");
+  await new Promise(r=>setImmediate(r));
+  assert.equal(updater.get().reason,"proxy");
+  assert.deepEqual(seen,[proxyUrl,proxyUrl,proxyUrl]);
+  assert.doesNotMatch(fs.readFileSync(path.join(dir,"release-check.json"),"utf8"), /demo|pw%40/);
+});

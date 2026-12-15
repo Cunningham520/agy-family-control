@@ -32,7 +32,7 @@ test('no grace before enrollment and latest 120 samples are chronological', t =>
   assert.deepEqual([recent[0].sampledAtMs, recent.at(-1)?.sampledAtMs], [21,140]);
 });
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, remote=false, authenticated=true) {
   const dir = sandbox(t);
   const familyId = randomUUID();
   const keys = await deriveFamilyKeys('synthetic-test-only', familyId);
@@ -49,9 +49,9 @@ async function fixture(t: TestContext) {
     state.index=index;
     fs.writeFileSync(path.join(dir,'Antigravity','app_storage.json'),JSON.stringify({'agy.onboarding.lastLoginUsername':emails[index]}));
   }
-  login(0);
+  if (!remote) login(0);
   const rt = new FamilyControlRuntime({pluginDataDir:dir,userHomeDir:dir,appDataDir:dir,localAppDataDir:dir,vaultProvider:vault,
-    env:{ANTIGRAVITY_LS_ADDRESS:'127.0.0.1:48888', ANTIGRAVITY_CSRF_TOKEN:'fixture'},
+    env:{ANTIGRAVITY_LS_ADDRESS:'127.0.0.1:48888', ...(authenticated ? {ANTIGRAVITY_CSRF_TOKEN:'fixture'} : {}), ...(remote ? {SSH_CONNECTION:'test'} : {})},
     fetchImpl: async (input,init)=>{
       const url = new URL(String(input));
       if (url.hostname==='127.0.0.1') {
@@ -213,4 +213,25 @@ test('revoked pulse clears access, blocks reads, and supports subsequent re-veri
   state.pulseStatus=400;
   assert.equal((await rt.refreshNow()).mode,'authorized_family');
   assert.equal(state.calls[0], '/api/v1/agent/identity-probe');
+});
+
+test('headless host confirms LS login, samples and isolates account switches without desktop storage',async t=>{
+  const {rt,state,ids}=await fixture(t,true);
+  const first=await rt.refreshNow();
+  assert.equal(first.mode,'authorized_family');
+  assert.equal(first.activeAccountBlindId, ids[0]);
+  assert.equal(first.buckets[0]?.remainingPpm,920000);
+  assert.equal(state.pulses.length,1);
+  assert.ok(await rt.getFamilyRoster());
+  state.index=2;
+  assert.equal(await rt.getFamilyRoster(),null);
+  assert.equal((await rt.refreshNow()).mode,'personal_bypass');
+  assert.equal(state.pulses.length,1);
+});
+test('address-only remote session cannot claim an identity or publish usage',async t=>{
+  const {rt,state}=await fixture(t,true,false);
+  const snap=await rt.refreshNow();
+  assert.equal(snap.identityError,'remote_ls_auth_missing');
+  assert.equal(snap.pendingSwitch,true);
+  assert.equal(state.calls.length,0);
 });

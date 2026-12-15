@@ -46,7 +46,8 @@ export interface LsClientOptions {
 
 function resolveAntigravityRootDir(opts?: LsClientOptions): string {
   const home = opts?.userHomeDir ?? os.homedir();
-  return path.join(home, ".gemini", "antigravity");
+  const configured = (opts?.env ?? process.env).GEMINI_HOME?.trim()?.replace(/^~(?=$|[\\/])/, () => home);
+  return path.join(configured && path.isAbsolute(configured) ? configured : path.join(home, ".gemini"), "antigravity");
 }
 
 function isPidAlive(pid: number): boolean {
@@ -196,7 +197,7 @@ async function dispatchLsHttpRequest(
     return fetchLoopbackSelfSignedHttps(url, init);
   }
   const fetchFn = fetchImpl ?? globalThis.fetch;
-  return fetchFn(url, init);
+  return fetchFn(url, {...init, redirect:"error"});
 }
 
 async function checkHealthz(
@@ -282,7 +283,8 @@ export async function discoverLocalLanguageServer(
   if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
     const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
     const csrfToken = env.ANTIGRAVITY_CSRF_TOKEN.trim();
-    if (await checkLsEndpointReachable(baseUrl, csrfToken, fetchImpl, healthTimeoutMs)) {
+    if (csrfToken && /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/i.test(baseUrl) &&
+        await checkLsEndpointReachable(baseUrl, csrfToken, fetchImpl, healthTimeoutMs)) {
       return {
         baseUrl,
         csrfToken,
@@ -293,25 +295,24 @@ export async function discoverLocalLanguageServer(
     }
   }
 
-  const daemonDir = path.join(resolveAntigravityRootDir(opts), "daemon");
-  if (!fs.existsSync(daemonDir)) {
-    return null;
-  }
-
-  let hubFiles: Array<{ fullPath: string; mtimeMs: number }> = [];
-  try {
-    hubFiles = fs
-      .readdirSync(daemonDir)
-      .filter((name) => /^hub_\d+\.json$/i.test(name))
-      .map((name) => {
-        const fullPath = path.join(daemonDir, name);
+  const home = opts?.userHomeDir ?? os.homedir();
+  const defaultRoot = path.join(home, ".gemini");
+  const roots = new Set([resolveAntigravityRootDir(opts), path.join(defaultRoot, "antigravity"),
+    path.join(defaultRoot, "antigravity-ide"), path.join(defaultRoot, "antigravity-remote")]);
+  const hubFiles: Array<{fullPath:string; mtimeMs:number}> = [];
+  for (const root of roots) {
+    const daemonDir = path.join(root, "daemon");
+    try {
+      for (const file of fs.readdirSync(daemonDir,{withFileTypes:true})) {
+        if (!file.isFile() || !/^hub_\d+\.json$/i.test(file.name)) continue;
+        const fullPath = path.join(daemonDir, file.name);
         const stat = fs.statSync(fullPath);
-        return { fullPath, mtimeMs: stat.mtimeMs };
-      })
-      .sort((a, b) => b.mtimeMs - a.mtimeMs);
-  } catch {
-    return null;
+        if (stat.size > 65536 || (process.getuid && stat.uid !== process.getuid())) continue;
+        hubFiles.push({fullPath,mtimeMs:stat.mtimeMs});
+      }
+    } catch { /* not every host has each directory */ }
   }
+  hubFiles.sort((a,b) => b.mtimeMs-a.mtimeMs);
 
   for (const hf of hubFiles) {
     try {
@@ -350,6 +351,9 @@ export async function discoverLocalLanguageServer(
         candidateUrls.push(`https://127.0.0.1:${parsed.httpsPort}`);
       }
       for (const baseUrl of candidateUrls) {
+        // An explicitly advertised Remote-SSH session must never attach to a different login.
+        if (env.ANTIGRAVITY_LS_ADDRESS && !env.ANTIGRAVITY_CSRF_TOKEN &&
+            normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS).replace("//localhost:", "//127.0.0.1:") !== baseUrl) continue;
         if (
           await checkLsEndpointReachable(
             baseUrl,

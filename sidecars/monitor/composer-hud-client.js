@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.7.4';
+  var HUD_VERSION = '0.7.5';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken
@@ -1331,6 +1331,19 @@
   }
 
   // Scoped shadow-aware selector helpers (`U06`: avoid redundant full-tree scans)
+  // Discover open shadow roots once per render, even when none of the fallback
+  // selectors exist (for example on Antigravity's plugin catalog page).
+  var shadowCache = null;
+  function childShadows(root) {
+    if (shadowCache && shadowCache.has(root)) return shadowCache.get(root);
+    var roots = [];
+    var all = root.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].shadowRoot) roots.push(all[i].shadowRoot);
+    }
+    if (shadowCache) shadowCache.set(root, roots);
+    return roots;
+  }
   function collectBySelector(root, selector, out, depth) {
     if (!root || !root.querySelectorAll || (depth || 0) > 4) return;
     try {
@@ -1339,11 +1352,9 @@
         if (out.indexOf(matches[i]) === -1) out.push(matches[i]);
       }
       if (out.length > 0 && root === document) return; // Fast-path when light DOM matched!
-      var all = root.querySelectorAll('*');
-      for (var j = 0; j < all.length; j++) {
-        if (all[j].shadowRoot) {
-          collectBySelector(all[j].shadowRoot, selector, out, (depth || 0) + 1);
-        }
+      var roots = childShadows(root);
+      for (var j = 0; j < roots.length; j++) {
+        collectBySelector(roots[j], selector, out, (depth || 0) + 1);
       }
     } catch (_) {
       // Ignore unsupported selector syntax
@@ -1355,12 +1366,10 @@
     try {
       var direct = root.querySelector(selector);
       if (direct) return direct;
-      var all = root.querySelectorAll('*');
-      for (var i = 0; i < all.length; i++) {
-        if (all[i].shadowRoot) {
-          var found = findFirstBySelector(all[i].shadowRoot, selector, (depth || 0) + 1);
-          if (found) return found;
-        }
+      var roots = childShadows(root);
+      for (var i = 0; i < roots.length; i++) {
+        var found = findFirstBySelector(roots[i], selector, (depth || 0) + 1);
+        if (found) return found;
       }
     } catch (_) {}
     return null;
@@ -1573,6 +1582,13 @@
     return buckets[0] || null;
   }
 
+  function personalCaption(b) {
+    if (b.poolRemainingPercent == null) return '';
+    return state.locale === 'en'
+      ? ' · My share (est.) · Limit ' + b.personalCapPercent + '% of pool · Pool ' + b.poolRemainingPercent + '% left'
+      : ' · 个人（估算）· 上限占总池 ' + b.personalCapPercent + '% · 总池余 ' + b.poolRemainingPercent + '%';
+  }
+
   function effectiveSummaryBucket(b) {
     var estimated = Boolean(b.likelyReset || (typeof b.resetAtMs === 'number' && b.resetAtMs > 0 && b.resetAtMs <= Date.now()));
     var rem = estimated ? 100 : clampPct(typeof b.remainingPercent === 'number' ? b.remainingPercent : 100);
@@ -1713,7 +1729,7 @@
       for (var i = 0; i < profile.buckets.length; i++) {
         var eff = effectiveProfileSlot(profile.buckets[i]);
         if (!eff || isFlowBucket(eff.bucketId)) continue;
-        poolLines.push(formatBucketTitle(eff.bucketId, 'short') + ': ' + (eff.estimatedReset ? '≈' : '') + eff.pct + '%');
+        poolLines.push(formatBucketTitle(eff.bucketId, 'short') + ': ' + (eff.estimatedReset ? '≈' : '') + eff.pct + '%' + personalCaption(findBucketById(summary?.buckets || [],eff.bucketId) || {}));
         if (!isWeeklyBucket(eff.bucketId, eff.window)) {
           if (!minSlot || eff.pct < minSlot.pct) minSlot = eff;
         }
@@ -2102,7 +2118,7 @@
           var bHead = el('div', 'agyfc-bucket-head');
           var bTitleWrap = el('div', 'agyfc-bucket-title-wrap');
           var nameEl = el('span', 'agyfc-bucket-name', formatBucketTitle(eff.bucketId, 'full'));
-          nameEl.title = formatBucketTitle(eff.bucketId, 'full');
+          nameEl.title = formatBucketTitle(eff.bucketId, 'full') + personalCaption(rawBucket);
           bTitleWrap.appendChild(nameEl);
           if (isFollowed) bTitleWrap.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-teal', t.currentModelTag));
           if (isBinding) bTitleWrap.appendChild(el('span', 'agyfc-tag-sm agyfc-tag-warn', t.bindingTag));
@@ -2169,6 +2185,9 @@
           bFoot.appendChild(usage);
           bFoot.appendChild(resetEl);
           card.appendChild(bFoot);
+          if (rawBucket.poolRemainingPercent != null) {
+            card.appendChild(el('div', 'agyfc-bucket-used-muted', personalCaption(rawBucket).slice(3)));
+          }
           body.appendChild(card);
         })(buckets[i]);
       }
@@ -2725,7 +2744,7 @@
             return;
           }
           closePopover();
-          openModal({ kind: 'switch', profile: profile });
+          triggerOfficialAccountMenu(t);
         };
 
         card.addEventListener('click', activateCard);
@@ -3086,6 +3105,15 @@
       if (settingsBtn && typeof settingsBtn.click === 'function') {
         settingsBtn.click();
         clicked = true;
+        // Navigate only to the official Account tab. The user chooses the login there.
+        var tries = 0;
+        function openAccountTab() {
+          if (disposed) return;
+          var tab = document.querySelector('[role="dialog"] button[data-testid="settings-nav-item-Account"]');
+          if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+          else if (!tab && ++tries < 6) setTimeout(openAccountTab, 100);
+        }
+        setTimeout(openAccountTab, 60);
       }
     } catch (_) {}
     if (!clicked) {
@@ -3666,7 +3694,7 @@
           : t.inline5hFmt(eff.remainingPercent, eff.estimatedReset);
         var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
         quotaTooltip =
-          formatBucketTitle(eff.bucketId, 'full') +
+          formatBucketTitle(eff.bucketId, 'full') + personalCaption(picked) +
           ' · ' +
           t.usagePairFmt(eff.remainingPercent, eff.usedPercent, eff.estimatedReset) +
           ' · ' +
@@ -3755,7 +3783,10 @@
         refNode = refNode.parentElement;
       }
     } else if (settingsBtn && settingsBtn.parentElement) {
-      refNode = settingsBtn;
+      // The 2.41 button shares a horizontal row with other actions. Insert above it.
+      var row = settingsBtn.parentElement;
+      refNode = row.matches('.flex.items-center') && row.parentElement &&
+        row.parentElement.matches('.flex.flex-col') ? row : settingsBtn;
     }
 
     if (!refNode || !refNode.parentElement) {
@@ -3874,8 +3905,15 @@
     parent.insertBefore(wrap, refNode);
   }
 
+  var mountedOnce = false;
   function syncDom() {
-    if (disposed) return;
+    if (disposed || (document.hidden && mountedOnce)) return;
+    mountedOnce = true;
+    shadowCache = new WeakMap();
+    try { syncVisibleDom(); } finally { shadowCache = null; }
+  }
+
+  function syncVisibleDom() {
     hostTheme = detectHostTheme();
     ensureStyle();
     renderVoteModalIfNeeded();
@@ -3965,6 +4003,18 @@
   document.addEventListener('keydown', handleKeyDown, true);
   window.addEventListener('resize', handleResize);
 
+  var mountSelector = MODEL_SELECTOR_CANDIDATES.concat(SETTINGS_BUTTON_CANDIDATES,
+    ['[data-testid="agy-account-switcher-trigger"]', '[data-agyfc-root="hud-bar"]', '[data-agyfc-root="acct-trigger-wrap"]']).join(',');
+  function touchesMount(nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.nodeType !== 1) continue;
+      if (node.shadowRoot || node.matches(mountSelector) || node.querySelector(mountSelector)) return true;
+    }
+    return false;
+  }
+  document.addEventListener('visibilitychange', syncDom);
+
   // `U06`: Observe `childList` ONLY (no character-level text watching) so streaming text never spams observer!
   if (typeof MutationObserver === 'function' && document.body) {
     observer = new MutationObserver(function (mutations) {
@@ -3972,6 +4022,7 @@
         var rawTarget = mutations[i].target;
         var target = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
         if (target && target.closest && target.closest('[data-agyfc-root]')) continue;
+        if (document.hidden || (!touchesMount(mutations[i].addedNodes) && !touchesMount(mutations[i].removedNodes))) continue;
         scheduleSync();
         break;
       }
@@ -4022,6 +4073,7 @@
       disposed = true;
       document.removeEventListener('click', handleDocClick, true);
       document.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('visibilitychange', syncDom);
       window.removeEventListener('resize', handleResize);
       clearRefreshFallbackTimers();
       if (toastTimer) {

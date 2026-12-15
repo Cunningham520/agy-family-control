@@ -525,6 +525,7 @@ test("PreInvocation 0-Token circuit-breaker on turn start vs mid-turn safe compl
     path.join(dataDir, "quota-state.json"),
     JSON.stringify(
       buildSnapshot({
+        myBucketBudgets: [], // Test shared-pool fallback when no individual budget exists.
         buckets: [
           {
             bucketId: "3p-5h",

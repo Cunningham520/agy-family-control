@@ -440,55 +440,43 @@ export function renderOverview({
   feed.replaceChildren();
   function showMembers(sample, title) {
     const usage = new Map();
+    const shares = new Map();
     const policyMap = new Map();
-    if (admin) {
-      for (const m of members) {
-        const pol = Array.isArray(m.policies)
-          ? m.policies.find((p) => p.bucketId === sample.id)
-          : null;
-        if (
-          pol &&
-          Number.isFinite(pol.allocatedPpm) &&
-          Number.isFinite(pol.burstMaxPpm)
-        ) {
-          policyMap.set(m.accountBlindId, {
-            floor: Math.min(100, Math.max(0, pol.allocatedPpm / 10000)),
-            cap: Math.min(100, Math.max(0, pol.burstMaxPpm / 10000)),
-          });
-        }
-      }
-      if (sample.rem != null && sample.reset) {
-        for (const entry of ledger) {
-          if (
-            entry.bucketId !== sample.id ||
-            entry.windowResetAtMs !== sample.reset ||
-            !Number.isFinite(entry.usedEstimatedPpm) ||
-            entry.usedEstimatedPpm < 0
-          )
-            continue;
-          usage.set(entry.accountBlindId, entry.usedEstimatedPpm / 10000);
-        }
+    if (sample.rem != null && sample.reset) {
+      for (const entry of ledger) {
+        if (entry.bucketId !== sample.id || entry.windowResetAtMs !== sample.reset ||
+            !Number.isFinite(entry.usedEstimatedPpm) || entry.usedEstimatedPpm < 0) continue;
+        const cap = entry.effectiveCeilingPpm;
+        const policy = members.find(m => m.accountBlindId === entry.accountBlindId)?.policies?.find(p => p.bucketId === sample.id);
+        const limit = cap ?? policy?.allocatedPpm;
+        if (!Number.isFinite(limit) || limit <= 0) continue;
+        usage.set(entry.accountBlindId, Math.floor(entry.usedEstimatedPpm * 1000 / limit) / 10);
+        shares.set(entry.accountBlindId, `${entry.usedEstimatedPpm / 10000}% / ${limit / 10000}%`);
+        if (policy?.allocatedPpm > 0 && limit > policy.allocatedPpm) policyMap.set(entry.accountBlindId, {
+          floor: Math.min(100, policy.allocatedPpm * 100 / limit), cap: 100,
+        });
       }
     }
+    const showUsage = admin || shares.size > 0;
     feed.replaceChildren();
     const intro = html("div", "qc-members-title");
-    if (admin) {
+    if (showUsage) {
       const leftHead = html(
         "span",
         "",
-        title + (zh ? " · 回传占池比例" : " · reported share")
+        title + (zh ? " · 个人额度已用（估算）" : " · personal usage (est.)")
       );
       const rightHead = html("span", "qc-members-legend");
       if (policyMap.size > 0) {
         rightHead.append(
-          html("span", "qc-floor-key", zh ? "保底 / 弹性上限" : "Floor / cap")
+          html("span", "qc-floor-key", zh ? "基础份额 / 当前上限" : "Base / limit")
         );
       }
       rightHead.append(html("span", "", zh ? "最近在线" : "Last seen"));
       intro.append(leftHead, rightHead);
       feed.append(intro);
     }
-    for (const { m, i } of order.slice(0, 6)) {
+    for (const { m, i } of order) {
       const row = html("div", "th-entry");
       const state = html("span", m.activeStatus === "installed_online" ? "th-online" : "", statusLabel(m, zh));
       state.dataset.memberPresence = m.accountBlindId;
@@ -498,7 +486,7 @@ export function renderOverview({
         html("b", "privacy-sensitive", memberLabel),
         state
       );
-      if (admin) {
+      if (showUsage) {
         const n = usage.get(m.accountBlindId);
         const pol = policyMap.get(m.accountBlindId);
         const scale = svg("svg", {
@@ -566,11 +554,8 @@ export function renderOverview({
         }
         const pctTxt =
           n == null ? "—" : (n > 0 && n < 0.1 ? "<0.1" : +n.toFixed(1)) + "%";
-        if (pol) {
-          row.title = zh
-            ? `${memberLabel} · 回传 ${pctTxt} · 保底 ${+pol.floor.toFixed(0)}% / 弹性上限 ${+pol.cap.toFixed(0)}%`
-            : `${memberLabel} · Reported ${pctTxt} · Floor ${+pol.floor.toFixed(0)}% / Cap ${+pol.cap.toFixed(0)}%`;
-        }
+        const share = shares.get(m.accountBlindId);
+        if (share) row.title = `${memberLabel} · ${pctTxt} · ${zh ? "占总池用量 / 上限" : "Pool usage / limit"} ${share}`;
         const number = html("strong", "qc-share", pctTxt);
         row.append(
           scale,
