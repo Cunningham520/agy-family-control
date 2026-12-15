@@ -188,13 +188,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">尚未创建家庭组，请先使用部署管理员令牌初始化：</p>
             <ol class="bootstrap-steps">
               <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">粘贴部署时生成的管理员令牌，点击「解锁控制台」。</span></li>
-              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">填写初始信息，并妥善保存生成的家庭共享密钥与主号密钥。</span></li>
+              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">填写初始信息并备份建组口令，再到密钥箱生成、备份并保存网页登录双密钥。</span></li>
               <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成设备加入串，在本地插件「绑定与安全」中粘贴即可入组。</span></li>
             </ol>
           </div>
 
           <p class="panel__desc" data-i18n="adminAuthDesc">密钥仅在当前浏览器本地解密，不会上传服务器。成员可查看整体配额与投票，主号可查看完整统计与管理设置。</p>
 
+          <p id="auth-keys-pending" class="alert-strip alert-strip--info is-hidden" data-i18n="keysPending"></p>
           <div class="auth-tabs" role="tablist">
             <button id="tab-auth-family" type="button" class="auth-tab is-active" role="tab" aria-selected="true" data-i18n="tabAuthFamily">家庭共享密钥</button>
             <button id="tab-auth-owner" type="button" class="auth-tab" role="tab" aria-selected="false" data-i18n="tabAuthOwner">主号管理员密钥</button>
@@ -1423,7 +1424,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
           <div id="keyring-body" class="panel__body keyring-body is-hidden">
             <div class="keyring-intro">
-              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">密钥仅保存在浏览器内存中，支持定时自动锁定，不会上传明文。</p>
+              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">自动锁定会清除本页的解密密钥，不会更换家庭共享密钥。已启用的登录密钥可重复使用，直到管理员主动更换。</p>
               <div class="btn-row">
                 <label class="autolock-select-wrap">
                   <span class="meta-note" data-i18n="autoLockLabel">自动锁定</span>
@@ -1433,19 +1434,20 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <option value="60">60m</option>
                   </select>
                 </label>
-                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">随机生成新口令</button>
+                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnGenPasskey">随机生成新口令</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
                 <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并清除内存</button>
               </div>
             </div>
 
+            <p id="key-setup-guide" class="alert-strip alert-strip--info is-hidden" data-i18n="keySetupGuide"></p>
             <form id="form-unlock-vault" class="keyring-form" autocomplete="off">
               <label class="field field--id">
                 <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
                 <input id="input-family-id" type="text" class="input input--mono" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
               </label>
               <label class="field field--grow">
-                <span class="field__label" data-i18n="passkeyLabel">家庭共享口令</span>
+                <span id="vault-passkey-label" class="field__label" data-i18n="passkeyLabel">家庭共享口令</span>
                 <input id="input-passkey" type="password" class="input input--mono" placeholder="agy-fam-v1-…" autocomplete="off" spellcheck="false" />
               </label>
               <div class="keyring-form__btns">
@@ -1467,7 +1469,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <div id="v2-keys-setup-panel" class="subpanel is-hidden stack-list">
               <div>
                 <h3 class="subhead" data-i18n="dualKeySetupTitle">双密钥配置与轮换</h3>
-                <p class="panel__desc" data-i18n="dualKeySetupDesc">生成或更换家庭共享密钥与主号密钥。轮换后需重新登录网页，操作前会提示离线备份。</p>
+                <p class="panel__desc" data-i18n="dualKeySetupDesc">下面是待保存的新密钥。请先离线备份，保存成功后再单独发送家庭共享密钥。主号密钥和完整备份仅限管理员保管。</p>
               </div>
               <div class="grid-form">
                 <label class="field">
@@ -5305,7 +5307,7 @@ export const I18N = {
     authBootGuideTitle: "首次部署 · 3 步开启家庭中心",
     authBootGuideSub: "尚未创建家庭组，请先使用部署管理员令牌初始化：",
     authBootStep1: "粘贴部署时生成的管理员令牌，点击「解锁控制台」。",
-    authBootStep2: "填写初始信息，并妥善保存生成的家庭共享密钥与主号密钥。",
+    authBootStep2: "填写初始信息并备份建组口令，再到密钥箱生成、备份并保存网页登录双密钥。",
     authBootStep3: "生成设备加入串，在本地插件「绑定与安全」中粘贴即可入组。",
     kdfLabelAlgo: "本地解密",
     kdfLabelCipher: "端到端加密",
@@ -5330,7 +5332,7 @@ export const I18N = {
     driftDesc: "官方已用额度明显高于已装插件成员的回传总和，可能有未装插件的成员或设备正在使用。",
 
     keyringTitle: "本地密钥箱与安全设置",
-    keyringDesc: "密钥仅保存在浏览器内存中，支持定时自动锁定，不会上传明文。",
+    keyringDesc: "自动锁定会清除本页的解密密钥，不会更换家庭共享密钥。已启用的登录密钥可重复使用，直到管理员主动更换。",
     autoLockLabel: "自动锁定",
     btnGenPasskey: "随机生成新口令",
     btnSetupDualKeys: "配置 / 轮换双密钥",
@@ -5345,7 +5347,7 @@ export const I18N = {
     btnRegisterMemberEcdh: "生成并登记密钥",
     memberEcdhRegistered: "已登记本机密钥",
     dualKeySetupTitle: "双密钥配置与轮换",
-    dualKeySetupDesc: "生成或更换家庭共享密钥与主号密钥。轮换后需重新登录网页，操作前会提示离线备份。",
+    dualKeySetupDesc: "下面是待保存的新密钥。请先离线备份，保存成功后再单独发送家庭共享密钥。主号密钥和完整备份仅限管理员保管。",
     dualKeyFamilyOutLabel: "家庭共享密钥（发给家庭成员）",
     dualKeyOwnerOutLabel: "主号管理员密钥（仅主号私存）",
     btnGenDualKeys: "生成一对新密钥",
@@ -5953,14 +5955,21 @@ export const I18N = {
     demoChatR2M1: "今晚回归清单已同步，多代理 /swarm 租约预计 2 分钟后释放。",
     demoChatR2M2: "好的，等租约释放后我再启动打包验证，避免撞车。",
 
-    msgInvalidAdminToken: "密钥或令牌验证失败，请核对后重试。",
+    keysPending: "家庭已创建，尚未启用密钥登录。请管理员用部署管理员令牌登录，在密钥箱完成一次配置。成员无需反复尝试原口令。",
+    keySetupGuide: "首次启用网页登录：输入建组时备份的原始口令并解锁，再生成一对新密钥、备份并保存。已绑定设备可继续使用。新设备和成员登录使用保存后的家庭共享密钥。",
+    originalKeyLabel: "建组时的原始口令（用于解密）",
+    wrongVaultKey: "无法解密家庭资料。请核对家庭组 ID 和原口令，当前密钥未更改。",
+    wrongFamilyKey: "家庭共享密钥未通过验证。请使用上次成功保存的家庭共享密钥，主号密钥请在主号入口输入。",
+    wrongOwnerKey: "主号密钥未通过验证。请使用主号管理员密钥，家庭共享密钥请在成员入口输入。",
+    msgInvalidAdminToken: "部署管理员令牌验证失败。请核对令牌，勿在此输入家庭或主号密钥。",
+    keyGroupMismatch: "返回的家庭组与所选家庭组不一致，请核对家庭组 ID。",
     msgEnterAdminToken: "请输入家庭共享密钥、主号管理员密钥或部署管理员令牌，或点击「打开离线演示」。",
     msgApiStatusPrefix: "控制台接口提示：",
     msgApiStatusTip: "（可点击右上角「离线演示」直接体验完整交互）",
     msgTokenTooShort: "密钥或令牌长度不足，请核对完整粘贴。",
-    msgTokenSaved: "凭证已验证并仅存于当前标签页内存/会话，正在加载视图…",
+    msgTokenSaved: "正在验证登录凭证…",
     msgTokenCleared: "已安全退出并擦除本地内存中的所有密钥与会话。",
-    msgPasskeyGenerated: "已在浏览器内存中生成全新 256 位家庭共享口令，请务必离线妥善保存。",
+    msgPasskeyGenerated: "已生成建组口令草稿，请离线备份。建组后还需单独启用网页登录。",
     msgVaultLocked: "密钥箱已锁定并清除内存中的密钥。",
     msgVaultExtended: "本地密钥箱自动锁定时长已延长 15 分钟。",
     msgNeedIdAndPasskey: "请同时输入家庭组 ID 与家庭共享口令。",
@@ -6152,7 +6161,7 @@ export const I18N = {
     authBootGuideTitle: "First-Time Setup · 3 Steps",
     authBootGuideSub: "No family group yet — start with your Deploy Admin Token:",
     authBootStep1: "Paste your deploy Admin Token below and click Unlock Dashboard.",
-    authBootStep2: "Complete setup and back up your generated Family Key and Owner Key.",
+    authBootStep2: "Back up the creation key, then generate, back up and save both web login keys in the Keyring.",
     authBootStep3: "Generate a join string and paste it into the plugin's Sync & Safety tab.",
     kdfLabelAlgo: "Local Decrypt",
     kdfLabelCipher: "End-to-End Encrypted",
@@ -6177,7 +6186,7 @@ export const I18N = {
     driftDesc: "Official usage dropped more than reported plugin totals — an unmonitored seat or device may be active.",
 
     keyringTitle: "Keyring & Security",
-    keyringDesc: "Keys stay strictly in browser memory with automatic lock timeout — never uploaded.",
+    keyringDesc: "Auto-lock clears decryption keys from this page. Login keys stay valid until the administrator changes them.",
     autoLockLabel: "Auto-Lock",
     btnGenPasskey: "Generate New Key",
     btnSetupDualKeys: "Setup / Rotate Dual Keys",
@@ -6192,7 +6201,7 @@ export const I18N = {
     btnRegisterMemberEcdh: "Generate & Register Key",
     memberEcdhRegistered: "Device key registered",
     dualKeySetupTitle: "Dual-Key Setup & Rotation",
-    dualKeySetupDesc: "Generate or rotate your Family Key and Owner Key. Rotating signs out all web sessions after offline backup.",
+    dualKeySetupDesc: "These are draft keys. Back them up offline and share only the family key after saving succeeds. Keep the owner key and complete backup private.",
     dualKeyFamilyOutLabel: "Family Shared Key (Share with members)",
     dualKeyOwnerOutLabel: "Owner Master Key (Keep strictly private)",
     btnGenDualKeys: "Generate Key Pair",
@@ -6800,14 +6809,21 @@ export const I18N = {
     demoChatR2M1: "Release regression checklist is queued; active /swarm lease expires in about 2 minutes.",
     demoChatR2M2: "Sounds good, I will trigger the packaging verification run once the lease clears.",
 
-    msgInvalidAdminToken: "Invalid key or token. Please double-check and try again.",
+    keysPending: "This family exists but key login is not enabled. The administrator must sign in with the deployment token and set up both keys in the Keyring.",
+    keySetupGuide: "To enable web login, unlock with the original family creation key, generate a pair, back it up and save. Existing devices stay bound. Use the saved family key for new devices and member sign-ins.",
+    originalKeyLabel: "Original family creation key (decryption only)",
+    wrongVaultKey: "Cannot decrypt family data. Check the family ID and original key. No keys were changed.",
+    wrongFamilyKey: "Use the last saved family key for member login, or switch to the owner tab for an owner key.",
+    wrongOwnerKey: "Use the owner master key for owner login, or switch to the member tab for a family key.",
+    msgInvalidAdminToken: "Deployment token rejected. Use the deployment token here, not a family or owner key.",
+    keyGroupMismatch: "The returned family differs from the selection. Check the family ID.",
     msgEnterAdminToken: "Enter your Family Shared Key, Owner Master Key, or Admin Token below, or open Offline Demo.",
     msgApiStatusPrefix: "Dashboard API status: ",
     msgApiStatusTip: " (Tip: click Demo Preview to explore the full UI offline)",
     msgTokenTooShort: "Key or token looks too short — please paste the full value.",
-    msgTokenSaved: "Credential verified in volatile session RAM. Loading view…",
+    msgTokenSaved: "Checking login credentials…",
     msgTokenCleared: "Signed out and zeroized all keys and sessions from browser memory.",
-    msgPasskeyGenerated: "Generated fresh 256-bit Family Key in browser memory. Back it up offline.",
+    msgPasskeyGenerated: "Back up this draft creation key. Web login requires a separate setup after creating the family.",
     msgVaultLocked: "Keyring locked and keys cleared from memory.",
     msgVaultExtended: "Keyring auto-lock extended by 15 minutes.",
     msgNeedIdAndPasskey: "Enter both Family ID and Family Key.",
@@ -7693,6 +7709,18 @@ export function escCsvCell(value) {
   return '"' + str.replace(/"/g, '""') + '"';
 }
 
+export function needsLoginKeys(info) {
+  return Boolean(info?.familyId && !info.needsBootstrap && info.v2KeysConfigured === false);
+}
+
+// A successful key derivation alone says nothing about whether the passphrase is correct.
+export async function checkVaultProfile(keys, familyId, members) {
+  const profile = members.find(m => m.role === "admin" && m.e2eeProfileBlob)
+    || members.find(m => m.e2eeProfileBlob);
+  if (!profile) return false;
+  return Boolean(await decryptE2eeObject(keys.kE2ee, AAD_BUILDERS.memberProfile(familyId, profile.accountBlindId), profile.e2eeProfileBlob));
+}
+
 export async function unlockFamilyCredentials(passkey, familyId, explicitEnvelope = null, iterations = 600000) {
   const auth = await deriveFamilyKeys(passkey, familyId, iterations);
   const envelope = explicitEnvelope || appState.summary?.wrappedDataKeyBlob || appState.familyInfo?.wrappedDataKeyBlob || null;
@@ -7702,7 +7730,7 @@ export async function unlockFamilyCredentials(passkey, familyId, explicitEnvelop
   const stable =
     (await unwrapSecretWithOwnerKey(auth.kE2ee, familyId, "family_data_key", envelope)) ||
     (await unwrapSecretWithOwnerKey(auth.kE2ee, familyId, "family_epoch_key", envelope));
-  if (!stable?.familyKey) throw new Error(t("msgNeedIdAndPasskey"));
+  if (!stable?.familyKey) throw new Error(t("wrongVaultKey"));
   return {
     ...(await deriveFamilyKeys(stable.familyKey, familyId, iterations)),
     memberAuthProofHex: auth.memberAuthProofHex,
@@ -8619,6 +8647,10 @@ function getModalFocusableElements(container) {
 function closeModal() {
   const bd = document.getElementById("app-modal-backdrop");
   if (bd) bd.classList.add("is-hidden");
+  if (document.getElementById("modal-backup-ack-cb")) {
+    document.getElementById("app-modal-body")?.replaceChildren();
+    document.getElementById("app-modal-foot")?.replaceChildren();
+  }
   modalHideClose = false;
   const invoker = modalInvokingElement;
   modalInvokingElement = null;
@@ -8823,7 +8855,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
         body.appendChild(box);
       };
       addKeyBlock(t("familyIdLabel"), familyId);
-      addKeyBlock(t("dualKeyFamilyOutLabel"), familyKey);
+      addKeyBlock(t(ownerKey ? "dualKeyFamilyOutLabel" : "originalKeyLabel"), familyKey);
       if (ownerKey) addKeyBlock(t("dualKeyOwnerOutLabel"), ownerKey);
 
       const expBtn = el("button", "btn btn--secondary btn--sm", t("modalBackupExportBtn"));
@@ -8835,15 +8867,15 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
-          "Key Version: v" + keyVersion,
+          ownerKey ? "Key Version: v" + keyVersion : "Family creation backup (web login not yet configured)",
           "",
-          "Family Shared Key (Share with trusted family members):",
+          ownerKey ? "Family Shared Key (Share with trusted family members after activation):" : "Original creation key (keep private, required to enable web login):",
           familyKey,
           ownerKey ? "\\nOwner Master Key (STRICTLY PRIVATE - OWNER ONLY):\\n" + ownerKey : "",
           "",
           "Keep this file in an encrypted password manager and delete plain copies from Downloads.",
         ].join("\\n");
-        downloadBlobFile("agy-family-keys-v" + keyVersion + ".txt", content, "text/plain;charset=utf-8");
+        downloadBlobFile(ownerKey ? "agy-family-keys-v" + keyVersion + ".txt" : "agy-family-creation.txt", content, "text/plain;charset=utf-8");
       });
       body.appendChild(expBtn);
 
@@ -9171,7 +9203,8 @@ function applyKeyringDrawerState() {
   if (!section || !body || !trigger) return;
 
   const isAuthScreen = appState.needsAdminAuth && !appState.isDemo;
-  const shouldPriority = !isAuthScreen && (!vaultState.unlocked || appState.needsBootstrap);
+  const pendingSetup = appState.summary?.viewer?.role === "admin" && appState.summary?.v2KeysConfigured === false;
+  const shouldPriority = !isAuthScreen && (!vaultState.unlocked || appState.needsBootstrap || pendingSetup);
   const expanded = appState.keyringExpanded !== null ? appState.keyringExpanded : shouldPriority;
 
   section.classList.toggle("keyring-panel--priority", shouldPriority);
@@ -11125,8 +11158,10 @@ async function renderAll() {
   document.getElementById("auth-handoff-notice")?.classList.toggle("is-hidden", !readStashedHandoff());
   const isUnbootstrappedAuth = showAuthCard && Boolean(appState.familyInfo?.needsBootstrap);
   document.getElementById("auth-bootstrap-guide")?.classList.toggle("is-hidden", !isUnbootstrappedAuth);
-  if (isUnbootstrappedAuth && !appState.authTabUserPicked && typeof authTabSetter === "function") {
-    authTabSetter("token");
+  const pendingKeys = showAuthCard && needsLoginKeys(appState.familyInfo);
+  document.getElementById("auth-keys-pending")?.classList.toggle("is-hidden", !pendingKeys);
+  if (showAuthCard && !appState.authTabUserPicked && typeof authTabSetter === "function") {
+    authTabSetter(isUnbootstrappedAuth || pendingKeys ? "token" : "family");
   }
 
   // Synced timestamp pill
@@ -11183,7 +11218,18 @@ async function renderAll() {
     vaultBadge.appendChild(el("span", "", vaultState.unlocked ? t("vaultUnlocked") : t("vaultLocked")));
   }
   document.getElementById("btn-lock-vault")?.classList.toggle("is-hidden", !vaultState.unlocked);
-  document.getElementById("btn-open-v2-keys")?.classList.toggle("is-hidden", !isAdmin || appState.needsAdminAuth || appState.needsBootstrap);
+  const canManageKeys = isAdmin && showWorkspace;
+  const firstSetup = canManageKeys && summary?.v2KeysConfigured === false;
+  document.getElementById("key-setup-guide")?.classList.toggle("is-hidden", !firstSetup);
+  document.getElementById("btn-generate-passkey")?.classList.toggle("is-hidden", !showBootstrap);
+  document.getElementById("btn-open-v2-keys")?.classList.toggle("is-hidden", !canManageKeys || firstSetup);
+  const setupPanel = document.getElementById("v2-keys-setup-panel");
+  if (!canManageKeys || firstSetup) setupPanel?.classList.toggle("is-hidden", !firstSetup);
+  const vaultLabel = document.getElementById("vault-passkey-label");
+  if (vaultLabel) vaultLabel.textContent = t(firstSetup ? "originalKeyLabel" : "passkeyLabel");
+  const familyField = document.getElementById("input-family-id");
+  if (familyField && summary?.family?.familyId) familyField.value = summary.family.familyId;
+  if (familyField) familyField.readOnly = Boolean(summary?.family?.familyId);
   document.getElementById("member-ecdh-bar")?.classList.toggle("is-hidden", !showWorkspace || !summary?.viewer?.accountBlindId);
   const regEcdhBtn = document.getElementById("btn-register-member-ecdh");
   if (regEcdhBtn) {
@@ -13651,6 +13697,8 @@ async function loadLiveDashboard(quiet = false) {
     const summary = await apiFetch("/api/v1/dashboard/summary");
     if (generation !== dashboardGeneration) return;
     appState.needsAdminAuth = false;
+    const banner = document.getElementById("status-banner");
+    if (banner?.textContent === t("msgTokenSaved")) banner.classList.add("is-hidden");
     if (summary.needsBootstrap) {
       appState.needsBootstrap = true;
       appState.summary = null;
@@ -13659,7 +13707,7 @@ async function loadLiveDashboard(quiet = false) {
       const passInput = document.getElementById("input-passkey");
       if (passInput && !passInput.value) {
         passInput.value = generateFamilyPasskey();
-        passInput.type = "text";
+        passInput.type = "password";
       }
       await renderAll();
       return;
@@ -13668,7 +13716,7 @@ async function loadLiveDashboard(quiet = false) {
     appState.needsBootstrap = false;
     const returnedFamilyId = summary?.family?.familyId;
     if (vaultState.familyId && returnedFamilyId && vaultState.familyId !== returnedFamilyId) {
-      await zeroizeVaultAndSignOut("msgInvalidAdminToken");
+      await zeroizeVaultAndSignOut("keyGroupMismatch");
       return;
     }
     appState.summary = summary;
@@ -13831,9 +13879,11 @@ async function loadLiveDashboard(quiet = false) {
           vaultState.ownerAuthProofHex = "";
           vaultState.kOwnerWrap = null;
         }
-        showBanner(t("msgInvalidAdminToken"), "danger");
+        const reason = err.errorCode === "invalid_family_key_proof" ? "wrongFamilyKey"
+          : err.errorCode === "invalid_owner_key_proof" ? "wrongOwnerKey" : "msgInvalidAdminToken";
+        showBanner(t(reason), "danger");
       } else {
-        showBanner(appState.familyInfo?.needsBootstrap ? t("authBootGuideSub") : t("msgEnterAdminToken"), "warn");
+        showBanner(needsLoginKeys(appState.familyInfo) ? t("keysPending") : appState.familyInfo?.needsBootstrap ? t("authBootGuideSub") : t("msgEnterAdminToken"), "warn");
       }
       await renderAll();
       return;
@@ -14624,6 +14674,19 @@ async function handleRegisterMemberEcdh() {
   }
 }
 
+function clearKeyInputs() {
+  for (const id of ["input-passkey", "v2-setup-family-key", "v2-setup-owner-key", "input-login-family-key", "input-login-owner-key", "input-admin-token"]) {
+    const field = document.getElementById(id);
+    if (field) field.value = "";
+  }
+  for (const [id, btn] of [["input-passkey", "btn-toggle-passkey-vis"], ["input-login-family-key", "btn-toggle-family-key-vis"], ["input-login-owner-key", "btn-toggle-owner-key-vis"], ["input-admin-token", "btn-toggle-admin-token-vis"]]) {
+    const field = document.getElementById(id);
+    if (field) field.type = "password";
+    const toggle = document.getElementById(btn);
+    if (toggle) toggle.textContent = t("btnShow");
+  }
+}
+
 async function zeroizeVaultAndSignOut(reasonKey) {
   clearDeviceRefreshes();
   clearFamilyViews();
@@ -14632,7 +14695,9 @@ async function zeroizeVaultAndSignOut(reasonKey) {
   if (!appState.isDemo && hasMemberSess) {
     void apiFetch("/api/v1/dashboard/logout", { method: "POST", body: "{}" }).catch(() => {});
   }
-  document.querySelectorAll('input[type="password"], #input-passkey, #v2-setup-family-key, #v2-setup-owner-key, #input-login-family-key, #input-login-owner-key, #input-admin-token').forEach(input => { input.value = ""; });
+  clearKeyInputs();
+  document.querySelectorAll('input[type="password"]').forEach(input => { input.value = ""; });
+  closeModal();
   vaultState = {
     unlocked: false,
     familyId: "",
@@ -14680,7 +14745,7 @@ async function zeroizeVaultAndSignOut(reasonKey) {
   appState.wsState = "idle";
   updateWsStatusIndicator();
   await renderAll();
-  if (reasonKey) showBanner(t(reasonKey), "ok");
+  if (reasonKey) showBanner(t(reasonKey), reasonKey === "keyGroupMismatch" ? "danger" : "ok");
 }
 
 function openAndScrollToKeyring() {
@@ -14905,6 +14970,7 @@ function wireEvents() {
     const rawKey = document.getElementById("input-login-family-key")?.value?.trim() || "";
     if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
+    if (needsLoginKeys(appState.familyInfo)) { showBanner(t("keysPending"), "warn"); return; }
     const familyId = appState.familyInfo?.familyId || document.getElementById("login-family-id")?.value?.trim().toLowerCase() || document.getElementById("input-family-id")?.value?.trim() || "";
     if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
     await runWithDerivingState("btn-submit-family-login", async () => {
@@ -14924,6 +14990,7 @@ function wireEvents() {
     const rawKey = document.getElementById("input-login-owner-key")?.value?.trim() || "";
     if (rawKey.length < 16) { showBanner(t("msgTokenTooShort"), "warn"); return; }
     await fetchFamilyInfoQuiet();
+    if (needsLoginKeys(appState.familyInfo)) { showBanner(t("keysPending"), "warn"); return; }
     const familyId = appState.familyInfo?.familyId || document.getElementById("login-family-id")?.value?.trim().toLowerCase() || document.getElementById("input-family-id")?.value?.trim() || "";
     if (!familyId) { showBanner(t("msgNeedIdAndPasskey"), "warn"); openAndScrollToKeyring(); return; }
     await runWithDerivingState("btn-submit-owner-login", async () => {
@@ -14948,6 +15015,10 @@ function wireEvents() {
     e.preventDefault();
     const tok = document.getElementById("input-admin-token")?.value?.trim() || "";
     if (tok.length < 24) { showBanner(t("msgTokenTooShort"), "warn"); return; }
+    if (tok.startsWith("agy-fam-") || tok.startsWith("agy-own-")) {
+      showBanner(needsLoginKeys(appState.familyInfo) ? t("keysPending") : t("msgInvalidAdminToken"), "warn");
+      return;
+    }
     writeSessionAdminToken(tok);
     appState.authMode = "admin_token";
     appState.isDemo = false;
@@ -15010,10 +15081,11 @@ function wireEvents() {
 
   // Keyring, Dual-Key Rotation, Owner Transfer, Session Revocation
   document.getElementById("btn-generate-passkey")?.addEventListener("click", () => {
+    if (!appState.needsBootstrap || appState.needsAdminAuth) return;
     const passInput = document.getElementById("input-passkey");
     const famInput = document.getElementById("input-family-id");
     if (famInput && !famInput.value) famInput.value = crypto.randomUUID();
-    if (passInput) { passInput.value = generateFamilyPasskey(); passInput.type = "text"; }
+    if (passInput) { passInput.value = generateFamilyPasskey(); passInput.type = "password"; }
     showBanner(t("msgPasskeyGenerated"), "ok");
   });
 
@@ -15045,7 +15117,7 @@ function wireEvents() {
 
     const isRotation = Boolean(appState.summary?.v2KeysConfigured);
     const useEpochRotation = isRotation && Boolean(document.getElementById("v2-rotate-epoch-cb")?.checked);
-    const nextVersion = (appState.familyInfo?.keyVersion || appState.summary?.keyVersion || 0) + 1;
+    const nextVersion = (appState.summary?.keyVersion ?? appState.familyInfo?.keyVersion ?? 0) + 1;
     let stablePasskey = famKey;
     let prevEpochKeyForWrap = "";
     let preservedPair = null;
@@ -15065,11 +15137,11 @@ function wireEvents() {
       }
       preservedPair = { privateKeyPkcs8B64: oldPrivate.pkcs8B64, privateKey: await importOwnerEcdhPrivateKey(oldPrivate.pkcs8B64), publicKeySpkiB64: appState.ownerModels.adminPublicKeySpkiB64 };
     } else {
-      const originalPass = document.getElementById("input-passkey")?.value?.trim() || famKey;
+      const originalPass = document.getElementById("input-passkey")?.value?.trim() || "";
+      if (!originalPass) { showBanner(t("keySetupGuide"), "warn"); return; }
       const initialKeys = await deriveFamilyKeys(originalPass, familyId);
-      const owner = appState.membersData?.members?.find(m => m.e2eeProfileBlob);
-      if (owner && !await decryptE2eeObject(initialKeys.kE2ee, AAD_BUILDERS.memberProfile(familyId, owner.accountBlindId), owner.e2eeProfileBlob)) {
-        showBanner(appState.locale === "en" ? "Enter the original family key in the vault before configuring login keys." : "请先在密钥箱输入初始化家庭时备份的密钥，再设置登录密钥。", "warn");
+      if (!await checkVaultProfile(initialKeys, familyId, appState.membersData?.members || [])) {
+        showBanner(t("wrongVaultKey"), "warn");
         return;
       }
       stablePasskey = originalPass;
@@ -15154,6 +15226,10 @@ function wireEvents() {
               kOwnerWrap: ownDerived.kOwnerWrap,
               adminEcdhPrivateKey: ecdhPair.privateKey,
             };
+            appState.authMode = "owner_key";
+            writeSessionAdminToken("");
+            clearKeyInputs();
+            document.getElementById("v2-keys-setup-panel")?.classList.add("is-hidden");
             showBanner(useEpochRotation ? t("msgEpochRotatedOk") : t("msgDualKeysSaved"), "ok");
             await loadLiveDashboard(true);
           } catch (err) {
@@ -15220,10 +15296,15 @@ function wireEvents() {
     if (!familyId || !passkey) { showBanner(t("msgNeedIdAndPasskey"), "warn"); return; }
     await runWithDerivingState("btn-unlock-vault", async () => {
       const keys = await unlockFamilyCredentials(passkey, familyId);
+      if (!appState.needsBootstrap && !await checkVaultProfile(keys, familyId, appState.membersData?.members || [])) {
+        showBanner(t("wrongVaultKey"), "danger");
+        return;
+      }
       vaultState = { ...vaultState, unlocked: true, familyId: familyId.toLowerCase(), ...keys };
       appState.keyringExpanded = null;
       await decryptFamilyLedgerBlobs(familyId.toLowerCase());
       await redeemStashedHandoffIfPresent();
+      if (appState.summary?.v2KeysConfigured === false) openAndScrollToKeyring();
       showBanner(t("msgVaultUnlocked"), "ok");
       await renderAll();
     });

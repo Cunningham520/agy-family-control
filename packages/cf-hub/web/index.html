@@ -182,13 +182,14 @@
             <p class="bootstrap-guide__sub" data-i18n="authBootGuideSub">尚未创建家庭组，请先使用部署管理员令牌初始化：</p>
             <ol class="bootstrap-steps">
               <li><span class="bootstrap-step__num mono">1</span><span data-i18n="authBootStep1">粘贴部署时生成的管理员令牌，点击「解锁控制台」。</span></li>
-              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">填写初始信息，并妥善保存生成的家庭共享密钥与主号密钥。</span></li>
+              <li><span class="bootstrap-step__num mono">2</span><span data-i18n="authBootStep2">填写初始信息并备份建组口令，再到密钥箱生成、备份并保存网页登录双密钥。</span></li>
               <li><span class="bootstrap-step__num mono">3</span><span data-i18n="authBootStep3">生成设备加入串，在本地插件「绑定与安全」中粘贴即可入组。</span></li>
             </ol>
           </div>
 
           <p class="panel__desc" data-i18n="adminAuthDesc">密钥仅在当前浏览器本地解密，不会上传服务器。成员可查看整体配额与投票，主号可查看完整统计与管理设置。</p>
 
+          <p id="auth-keys-pending" class="alert-strip alert-strip--info is-hidden" data-i18n="keysPending"></p>
           <div class="auth-tabs" role="tablist">
             <button id="tab-auth-family" type="button" class="auth-tab is-active" role="tab" aria-selected="true" data-i18n="tabAuthFamily">家庭共享密钥</button>
             <button id="tab-auth-owner" type="button" class="auth-tab" role="tab" aria-selected="false" data-i18n="tabAuthOwner">主号管理员密钥</button>
@@ -1417,7 +1418,7 @@
 
           <div id="keyring-body" class="panel__body keyring-body is-hidden">
             <div class="keyring-intro">
-              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">密钥仅保存在浏览器内存中，支持定时自动锁定，不会上传明文。</p>
+              <p class="panel__desc panel__desc--flush" data-i18n="keyringDesc">自动锁定会清除本页的解密密钥，不会更换家庭共享密钥。已启用的登录密钥可重复使用，直到管理员主动更换。</p>
               <div class="btn-row">
                 <label class="autolock-select-wrap">
                   <span class="meta-note" data-i18n="autoLockLabel">自动锁定</span>
@@ -1427,19 +1428,20 @@
                     <option value="60">60m</option>
                   </select>
                 </label>
-                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm" data-i18n="btnGenPasskey">随机生成新口令</button>
+                <button id="btn-generate-passkey" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnGenPasskey">随机生成新口令</button>
                 <button id="btn-open-v2-keys" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnSetupDualKeys">配置 / 轮换双密钥</button>
                 <button id="btn-lock-vault" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnLockVault">锁定并清除内存</button>
               </div>
             </div>
 
+            <p id="key-setup-guide" class="alert-strip alert-strip--info is-hidden" data-i18n="keySetupGuide"></p>
             <form id="form-unlock-vault" class="keyring-form" autocomplete="off">
               <label class="field field--id">
                 <span class="field__label" data-i18n="familyIdLabel">家庭组 ID</span>
                 <input id="input-family-id" type="text" class="input input--mono" placeholder="00000000-0000-0000-0000-000000000000" spellcheck="false" />
               </label>
               <label class="field field--grow">
-                <span class="field__label" data-i18n="passkeyLabel">家庭共享口令</span>
+                <span id="vault-passkey-label" class="field__label" data-i18n="passkeyLabel">家庭共享口令</span>
                 <input id="input-passkey" type="password" class="input input--mono" placeholder="agy-fam-v1-…" autocomplete="off" spellcheck="false" />
               </label>
               <div class="keyring-form__btns">
@@ -1461,7 +1463,7 @@
             <div id="v2-keys-setup-panel" class="subpanel is-hidden stack-list">
               <div>
                 <h3 class="subhead" data-i18n="dualKeySetupTitle">双密钥配置与轮换</h3>
-                <p class="panel__desc" data-i18n="dualKeySetupDesc">生成或更换家庭共享密钥与主号密钥。轮换后需重新登录网页，操作前会提示离线备份。</p>
+                <p class="panel__desc" data-i18n="dualKeySetupDesc">下面是待保存的新密钥。请先离线备份，保存成功后再单独发送家庭共享密钥。主号密钥和完整备份仅限管理员保管。</p>
               </div>
               <div class="grid-form">
                 <label class="field">

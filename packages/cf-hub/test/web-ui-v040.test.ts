@@ -32,7 +32,10 @@ async function importSpaModule() {
     deriveChatRoomKey: (kChatBase: CryptoKey, roomId: string, keyVersion?: number) => Promise<CryptoKey>;
     wrapRoomKeyForMember: (rawRoomKey: Uint8Array, recipientPubJwk: string, aad: Uint8Array) => Promise<string>;
     unwrapRoomKeyForMember: (privKey: CryptoKey, wrapped: string, aad: Uint8Array) => Promise<CryptoKey | null>;
+    needsLoginKeys: (info: Record<string, unknown> | null) => boolean;
+    checkVaultProfile: (keys: { kE2ee: CryptoKey }, familyId: string, members: Array<Record<string, unknown>>) => Promise<boolean>;
     AAD_BUILDERS: {
+      memberProfile: (familyId: string, accountBlindId: string) => Uint8Array;
       chatMsg: (familyId: string, roomId: string, msgId: string) => Uint8Array;
       chatMsgLegacy: (familyId: string, roomId: string, msgId: string, sentAtMs: number) => Uint8Array;
       chatRoomKey: (familyId: string, roomId: string, recipient: string, keyVersion?: number) => Uint8Array;
@@ -77,6 +80,30 @@ async function importSpaModule() {
 }
 
 describe("v0.7.0 Web Console Upgrade Invariants & Core Crypto Interop", () => {
+  it("distinguishes an existing family without login keys from bootstrap and multi-family discovery", async () => {
+    const spa = await importSpaModule();
+    assert.equal(spa.needsLoginKeys(null), false);
+    assert.equal(spa.needsLoginKeys({ requiresFamilyId: true, familyId: null }), false);
+    assert.equal(spa.needsLoginKeys({ needsBootstrap: true, v2KeysConfigured: false }), false);
+    assert.equal(spa.needsLoginKeys({ familyId: "demo", v2KeysConfigured: false }), true);
+    assert.equal(spa.needsLoginKeys({ familyId: "demo", v2KeysConfigured: true }), false);
+  });
+
+  it("only accepts a vault key that decrypts the existing family profile before first setup", async () => {
+    const spa = await importSpaModule();
+    const familyId = crypto.randomUUID();
+    const accountBlindId = "a".repeat(64);
+    const original = await spa.deriveFamilyKeys("original-test-key", familyId, 10000);
+    const draft = await spa.deriveFamilyKeys("new-draft-test-key", familyId, 10000);
+    const aad = spa.AAD_BUILDERS.memberProfile(familyId, accountBlindId);
+    const e2eeProfileBlob = await spa.encryptE2eeObject(original.kE2ee, aad, { nickname: "Demo" });
+    const members = [{ role: "admin", accountBlindId, e2eeProfileBlob }];
+    assert.equal(await spa.checkVaultProfile(original, familyId, members), true);
+    assert.equal(await spa.checkVaultProfile(draft, familyId, members), false);
+    assert.equal(await spa.checkVaultProfile(original, crypto.randomUUID(), members), false);
+    assert.equal(await spa.checkVaultProfile(original, familyId, []), false);
+  });
+
   it("1. enforces unified 6-tier quota labels, argon pool priority, 1000-char chat cap, disabled pseudonymous_standard, and all 6 Zero-PII webhook channels", async () => {
     const spa = await importSpaModule();
 
