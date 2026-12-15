@@ -21,6 +21,25 @@
 
 See page 2 for Antigravity → Plugins → Installed and page 3 for enrollment. Open **User guide** in the plugin or **User guides** on the dashboard. Sign in as an administrator on your dashboard to download the full handbook in either language.
 
+### Configure Antigravity
+
+[Download the plugin](https://github.com/Cunningham520/agy-family-control/releases/latest) and follow the installation steps on page 1. Open **Plugins → Installed**, find **Family Control**, then open its three-dot menu. If it says **Disable**, the plugin is already on. Click **Enable** only if that option appears.
+
+![Offline illustration of the Antigravity Installed tab and plugin menu](./docs/guides/antigravity-en.png)
+
+<details>
+<summary>Open Family Control and enroll a device · 2 screenshots</summary>
+
+Choose **家庭配额控制** in the sidebar. The **User guide** button follows your panel language.
+
+![Family Control toolbar with User guide highlighted](./docs/guides/guide-button-en.png)
+
+Open **Sync & Safety**. Paste this device’s join string, click **Parse & Fill**, check the sync address and use **Test Link**. Enter your Family Shared Key separately and click **Enroll Device**. Each computer needs its own join string. All fields shown here are fictional.
+
+![Demo enrollment form with separate join string and family passkey fields](./docs/guides/enrollment-en.png)
+
+</details>
+
 **Updates and linked families** — Default installations check GitHub for stable releases every six hours. Select **Update now** in Family Control to download and verify a release. Installation and plugin reload wait for idle conversations. Re-enable the plugin later if the host cannot reload it or to refresh a resident sidecar.
 
 Switch to an unbound account and use its own join string under Binding & Security. Returning to a linked login restores its family. The Members tab shows previously authorized families as read-only usage cards. Reporting and enforcement follow only the active account.
