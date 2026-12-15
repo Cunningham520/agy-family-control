@@ -67,7 +67,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.7.1";
+export const HOOK_CLIENT_VERSION = "0.7.2";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;

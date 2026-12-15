@@ -439,7 +439,7 @@ const ZH_CN_MESSAGES = {
 
   // Tab 2: NEW Real-Time Family Members, Permissions, Tags, Usage Analysis & Fair Violations
   family_card_title: "家庭成员与权限",
-  family_card_desc: "查看成员权限、标签、插件在线状态与用量核对。",
+  family_card_desc: "最近 30 分钟有对话记录的成员显示在线。列表每 30 分钟刷新一次。",
   btn_reload_roster: "刷新成员",
   btn_reload_roster_title: "拉取最新成员名册与状态",
   family_empty_unenrolled: "当前为本地模式，加入家庭组后即可查看全组成员与权限。",
@@ -459,7 +459,7 @@ const ZH_CN_MESSAGES = {
   family_status_not_installed: "未安装插件",
   family_integrity_verified: "正常",
   family_integrity_mismatch: "插件被修改",
-  family_integrity_state_tampered: "状态篡改",
+  family_integrity_state_tampered: "本地状态校验异常",
   family_integrity_hook_suspect: "Hook 异常",
   family_integrity_unknown: "待校验",
   family_usage_window_label: "当前窗口已用",
@@ -617,7 +617,7 @@ const ZH_CN_MESSAGES = {
   privacy_device_label: "设备 ID",
 
   enroll_card_title: "加入家庭组",
-  enroll_card_desc: "粘贴管理员发的加入串自动填充，口令仅存本机。",
+  enroll_card_desc: "每台设备需单独的加入串。粘贴后自动填充，口令仅存本机。",
   join_pkg_label: "一键加入字符串",
   join_pkg_placeholder: "粘贴 agy-join://v1/...",
   btn_parse_join: "解析填充",
@@ -738,7 +738,7 @@ const ZH_CN_MESSAGES = {
   auth_revoked_title: "设备连接已失效",
   auth_revoked_body: "当前设备已被移出或吊销，同步已暂停。请前往「绑定与安全」重新绑定。",
   btn_clear_tamper_state: "核验并清除误报标记",
-  toast_tamper_cleared: "所有清单与状态封签核验通过，已清除历史篡改标记。",
+  toast_tamper_cleared: "本机核验通过。请刷新配额，再刷新成员列表以更新云端状态。",
   toast_tamper_still_invalid: "核验未通过：仍存在文件修改或封签不匹配，无法清除。",
   toast_doctor_done: "健康体检完成。",
   toast_disk_scanned: "磁盘扫描完成。",
@@ -927,7 +927,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
 
   // Tab 2: NEW Real-Time Family Members, Permissions, Tags, Usage Analysis & Fair Violations
   family_card_title: "Family Members & Permissions",
-  family_card_desc: "View member permissions, tags, plugin status, and usage checks.",
+  family_card_desc: "Members with conversation activity in the last 30 minutes appear online. This list refreshes every 30 minutes.",
   btn_reload_roster: "Refresh Roster",
   btn_reload_roster_title: "Fetch latest family roster & online status",
   family_empty_unenrolled: "Local mode. Connect your Family Hub to view members & permissions.",
@@ -947,7 +947,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   family_status_not_installed: "Not Installed",
   family_integrity_verified: "Verified",
   family_integrity_mismatch: "Modified",
-  family_integrity_state_tampered: "State Tampered",
+  family_integrity_state_tampered: "Local state check failed",
   family_integrity_hook_suspect: "Hook Suspect",
   family_integrity_unknown: "Pending",
   family_usage_window_label: "Window Used",
@@ -1105,7 +1105,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   privacy_device_label: "Device",
 
   enroll_card_title: "Join Family Hub",
-  enroll_card_desc: "Paste your invite string to auto-fill; passkey stays on this device.",
+  enroll_card_desc: "Paste a unique join string for this device. Your passkey stays on this device.",
   join_pkg_label: "Join String",
   join_pkg_placeholder: "Paste agy-join://v1/...",
   btn_parse_join: "Parse & Fill",
@@ -1226,7 +1226,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   auth_revoked_title: "Device Disconnected",
   auth_revoked_body: "This device was revoked or reset by the Family Hub. Open Sync & Safety to re-enroll.",
   btn_clear_tamper_state: "Verify & Clear Tamper Flag",
-  toast_tamper_cleared: "All manifest and state seals verified cleanly; stale tamper flag cleared.",
+  toast_tamper_cleared: "Local checks passed. Refresh quota, then refresh members to update the shared status.",
   toast_tamper_still_invalid: "Verification failed: modified files or seal mismatches still remain.",
   toast_doctor_done: "Health Doctor completed.",
   toast_disk_scanned: "Disk scan completed.",

@@ -1446,6 +1446,50 @@ describe("v0.7.0 Deliverable 8: Canonical PLUGIN_DATA Migration, WAL Checkpointi
 });
 
 describe("v0.7.0 Deliverable 9: Auth-Gated Enroll, Dead-Letter Quarantine, 426/401/403, detailCode, sessionWatermarks & WS Resilience", () => {
+  for (const altered of [false, true]) {
+    it(`first enrollment preserves integrity of a ${altered ? "modified" : "valid"} local snapshot`, async () => {
+      const home = makeTempDir("agy-enroll-seal-");
+      const pluginDataDir = path.join(home, "state");
+      const rt = new FamilyControlRuntime({
+        pluginDataDir, userHomeDir: home, appDataDir: home, env: {},
+        pluginRootDir: path.resolve(import.meta.dirname, "../../.."),
+        vaultProvider: new InMemoryVaultProvider(),
+        fetchImpl: async () => Response.json({ enrolled: true }),
+      });
+      try {
+        ensureLocalSealKeySync(pluginDataDir);
+        const local = await rt.getSnapshot();
+        assert.ok(local.sealMac);
+        if (altered) {
+          fs.writeFileSync(path.join(pluginDataDir, "quota-state.json"),
+            JSON.stringify({ ...local, sealMac: "0".repeat(64) }));
+        }
+        await rt.enrollFamilyHub({
+          endpointUrl: "https://hub.example.com", familyId: FAMILY_ID,
+          familyPasskey: "test-only-passkey", enrollmentCode: "ENROLL-CODE-V070",
+        });
+        assert.equal((await rt.getSnapshot()).stateTamperDetected, altered);
+        assert.equal(readLocalTamperStateSync(pluginDataDir).stateTamperCount, altered ? 1 : 0);
+        if (!altered) {
+          // Existing 0.7.1 installations can recover after a clean recheck.
+          recordLocalTamperEventSync(pluginDataDir, "quota_state_seal_mismatch");
+          const file = path.join(pluginDataDir, "quota-state.json");
+          const clean = fs.readFileSync(file, "utf8");
+          const unsigned = JSON.parse(clean);
+          delete unsigned.sealMac;
+          fs.writeFileSync(file, JSON.stringify(unsigned));
+          assert.equal((await rt.clearRecoveredTamperState()).cleared, false);
+          fs.writeFileSync(file, clean);
+          assert.equal((await rt.clearRecoveredTamperState()).cleared, true);
+          assert.equal(readLocalTamperStateSync(pluginDataDir).stateTamperCount, 0);
+        }
+      } finally {
+        rt.close();
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    });
+  }
+
   it("reads wrappedDataKeyBlob from POST /enroll (0 calls to /enrollment-key), omits manifestHash with integrityUnavailable:true, sends sessionWatermarks, and handles 426 & 401", async () => {
     const tmpHome = makeTempDir("agy-v070-d9-rt-");
     const pluginDataDir = path.join(tmpHome, "state");

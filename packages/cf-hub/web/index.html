@@ -540,7 +540,7 @@
                   </div>
                 </div>
                 <div class="panel__body panel__body--compact stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">生成一次性绑定码、加入串或二维码（不含家庭口令，需单独告知）。</p>
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">每台设备使用一个独立的加入串，口令需单独告知。给不同成员预绑定席位时，请分别生成。</p>
                   <div class="enroll-controls-grid">
                     <label class="field">
                       <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
@@ -592,7 +592,7 @@
                   </div>
 
                   <details id="enroll-history-details" class="advanced-epoch">
-                    <summary data-i18n="enrollActiveListSummary">查看未消费绑定码列表与撤销</summary>
+                    <summary data-i18n="enrollActiveListSummary">查看绑定码使用状态与撤销</summary>
                     <div id="enroll-active-list" class="stack-list"></div>
                   </details>
                 </div>
@@ -605,7 +605,7 @@
             <div class="panel__head">
               <div class="panel__title-wrap">
                 <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">席位与权限</h2>
-                <p class="panel__desc" data-i18n="membersDesc">管理 6 个家庭席位的授权、插件状态与各窗口配额比例。</p>
+                <p class="panel__desc" data-i18n="membersDesc">最近 30 分钟有对话记录的成员显示在线。列表每 30 分钟刷新一次。</p>
               </div>
               <div class="btn-row">
                 <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图</span>
@@ -1528,7 +1528,7 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.1 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.2 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>

@@ -365,7 +365,7 @@ async function usagePreview(env: Env, familyId: string, nowMs: number): Promise<
       queryDashboardSummary(env.DB,familyId,nowMs),
       getFamilyHubStub(env,familyId).fetch("https://do.internal/internal/live-state"),
     ]);
-    const state = live.ok ? await live.json() as {onlineWsAccountBlindIds?:string[];
+    const state = live.ok ? await live.json() as {recentConversationIds?:string[];
       liveLedger?:{bucketId:string;officialSampledAtMs:number;officialRemPpm:number|null;windowResetAtMs:number}[]} : null;
     const latest = new Map<string,{bucketId:string;updatedAtMs:number;remainingPpm:number;resetAtMs:number}>();
     for (const row of state?.liveLedger ?? []) {
@@ -374,7 +374,7 @@ async function usagePreview(env: Env, familyId: string, nowMs: number): Promise<
     }
     return dashboardJson({familyId:familyId,serverTimeMs:nowMs,todayKey:summary.todayKey,
       steps:summary.todayTotals.stepsCount, tokens:summary.todayTotals.totalTokens,
-      online:env.REALTIME_DISABLED === "true" ? null : state?.onlineWsAccountBlindIds?.length ?? null,
+      online:state?.recentConversationIds?.length ?? null,
       buckets:[...latest.values()]});
   }
 
@@ -461,6 +461,7 @@ interface DoLiveStateOverlay {
   reconciliation?: ReconciliationBucketStatus[];
   unmonitoredAnalysis?: UnmonitoredUsageAnalysis;
   memberLastSeenMs?: Record<string, number>;
+  recentConversationIds?: string[];
   onlineWsAccountBlindIds?: string[];
   deviceIntegrityByDeviceId?: Record<
     string,
@@ -533,6 +534,7 @@ function mergeMembersWithLiveState(
   nowMs: number,
 ) {
   const memberLastSeenMap = liveState?.memberLastSeenMs ?? {};
+  const recentConversations = new Set(liveState?.recentConversationIds ?? []);
   const onlineWsSet = new Set(liveState?.onlineWsAccountBlindIds ?? []);
   const devIntByDev = liveState?.deviceIntegrityByDeviceId ?? {};
   const liveLedger = liveState?.liveLedger ?? [];
@@ -593,6 +595,7 @@ function mergeMembersWithLiveState(
     const activeStatus = classifyMemberLiveActiveStatus({
       pluginInstalled,
       isWsOnline,
+      recentConversation: recentConversations.has(m.accountBlindId),
       lastSeenMs,
       nowMs,
     });

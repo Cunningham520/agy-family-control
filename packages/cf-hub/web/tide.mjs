@@ -376,6 +376,42 @@ function chart(data, zh) {
   figure.append(ticks, plot, list);
   host.append(summary, figure, axis);
 }
+function statusLabel(m, zh) {
+  if (m.activeStatus === "installed_online") return zh ? "在线" : "Online";
+  if (m.activeStatus === "installed_idle") return zh ? "空闲" : "Idle";
+  if (m.pluginInstalled) return zh ? "离线" : "Offline";
+  return zh ? "未安装" : "Not installed";
+}
+
+export function renderPresence({ members, locale, admin, last, time }) {
+  const zh = locale === "zh-CN";
+  const online = (m) => m.activeStatus === "installed_online";
+  const order = members.map((m, i) => ({ m, i }));
+  if (admin)
+    order.sort((a, b) => (b.m.lastSeenMs || 0) - (a.m.lastSeenMs || 0));
+  const present = order.filter(({ m }) => online(m));
+  get("th-faces").replaceChildren(
+    ...present.slice(0, 5).map(({ i }) => avatar(i))
+  );
+  get("th-status").textContent =
+    (members.length
+      ? present.length + (zh ? " 人在线" : " online") + "   │   "
+      : "") +
+    (last
+      ? (zh ? "已同步 " : "Synced ") + time(last)
+      : zh
+      ? "等待同步"
+      : "Awaiting sync");
+  const byId = new Map(members.map(m => [m.accountBlindId, m]));
+  for (const node of get("th-feed").querySelectorAll("[data-member-presence]")) {
+    const member = byId.get(node.dataset.memberPresence);
+    if (!member) continue;
+    node.textContent = statusLabel(member, zh);
+    node.classList.toggle("th-online", online(member));
+  }
+  return order;
+}
+
 export function renderOverview({
   records,
   locale,
@@ -399,23 +435,7 @@ export function renderOverview({
     : zh
     ? "成员"
     : "Member";
-  const online = (m) => m.activeStatus === "installed_online";
-  const order = members.map((m, i) => ({ m, i }));
-  if (admin)
-    order.sort((a, b) => (b.m.lastSeenMs || 0) - (a.m.lastSeenMs || 0));
-  const present = order.filter(({ m }) => online(m));
-  get("th-faces").replaceChildren(
-    ...present.slice(0, 5).map(({ i }) => avatar(i))
-  );
-  get("th-status").textContent =
-    (members.length
-      ? present.length + (zh ? " 人在线" : " online") + "   │   "
-      : "") +
-    (last
-      ? (zh ? "已同步 " : "Synced ") + time(last)
-      : zh
-      ? "等待同步"
-      : "Awaiting sync");
+  const order = renderPresence({ members, locale, admin, last, time });
   const feed = get("th-feed");
   feed.replaceChildren();
   function showMembers(sample, title) {
@@ -470,22 +490,13 @@ export function renderOverview({
     }
     for (const { m, i } of order.slice(0, 6)) {
       const row = html("div", "th-entry");
-      const state = online(m)
-        ? zh
-          ? "在线"
-          : "Online"
-        : m.pluginInstalled
-        ? zh
-          ? "离线"
-          : "Offline"
-        : zh
-        ? "未安装"
-        : "Not installed";
+      const state = html("span", m.activeStatus === "installed_online" ? "th-online" : "", statusLabel(m, zh));
+      state.dataset.memberPresence = m.accountBlindId;
       const memberLabel = names.get(m.accountBlindId);
       row.append(
         avatar(i),
         html("b", "privacy-sensitive", memberLabel),
-        html("span", online(m) ? "th-online" : "", state)
+        state
       );
       if (admin) {
         const n = usage.get(m.accountBlindId);

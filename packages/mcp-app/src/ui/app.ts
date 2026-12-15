@@ -1447,11 +1447,17 @@ class FamilyControlUiController {
   }
 
   private startCountdownTicker(): void {
+    let lastRosterCheck = Date.now();
     window.addEventListener("focus", () => { void this.readSwitchProgress(true); });
     document.addEventListener("visibilitychange", () => { void this.readSwitchProgress(true); });
     setInterval(() => {
       if (this.view.switchIntent) void this.readSwitchProgress();
       const nowMs = Date.now();
+      if (this.activeTab === "family" && !document.hidden && !this.busyAction &&
+          this.view.snapshot.mode === "authorized_family" && nowMs - lastRosterCheck >= 30 * 60_000) {
+        lastRosterCheck = nowMs;
+        void this.autoLoadRoster(true);
+      }
       this.rootEl.querySelectorAll<HTMLElement>("[data-reset-ms]").forEach((node) => {
         const raw = node.getAttribute("data-reset-ms");
         const ms = raw && raw.length > 0 ? Number(raw) : Number.NaN;
@@ -2221,18 +2227,7 @@ class FamilyControlUiController {
 
       if (action === "clear-tamper-state") {
         if (!this.connected) {
-          if (this.view.localIntegrity) {
-            this.view = {
-              ...this.view,
-              localIntegrity: {
-                ...this.view.localIntegrity,
-                status: "verified",
-                localMatchesManifest: true,
-                stateTamperDetected: false,
-              },
-            };
-          }
-          this.setToast("success", t(this.locale, "toast_tamper_cleared"));
+          this.setToast("danger", t(this.locale, "toast_disconnected_error"));
           this.render(true);
           return;
         }
@@ -5390,7 +5385,10 @@ class FamilyControlUiController {
       : integrityVerified
         ? "fc-badge-success"
         : "fc-badge-neutral";
-    const integrityLabel = integrityTampered
+    const integrityLabel = integrity?.status === "state_tampered" &&
+      !integrity.modifiedFiles.length && !integrity.missingFiles.length
+      ? t(this.locale, "family_integrity_state_tampered")
+      : integrityTampered
       ? t(this.locale, "integrity_status_modified")
       : integrityVerified
         ? t(this.locale, "integrity_status_ok")

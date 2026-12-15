@@ -546,7 +546,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </div>
                 </div>
                 <div class="panel__body panel__body--compact stack-list">
-                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">生成一次性绑定码、加入串或二维码（不含家庭口令，需单独告知）。</p>
+                  <p class="panel__desc panel__desc--flush" data-i18n="enrollDesc">每台设备使用一个独立的加入串，口令需单独告知。给不同成员预绑定席位时，请分别生成。</p>
                   <div class="enroll-controls-grid">
                     <label class="field">
                       <span class="field__label" data-i18n="enrollTtlLabel">有效期</span>
@@ -598,7 +598,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                   </div>
 
                   <details id="enroll-history-details" class="advanced-epoch">
-                    <summary data-i18n="enrollActiveListSummary">查看未消费绑定码列表与撤销</summary>
+                    <summary data-i18n="enrollActiveListSummary">查看绑定码使用状态与撤销</summary>
                     <div id="enroll-active-list" class="stack-list"></div>
                   </details>
                 </div>
@@ -611,7 +611,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             <div class="panel__head">
               <div class="panel__title-wrap">
                 <h2 id="members-heading" class="panel__title" data-i18n="membersTitle">席位与权限</h2>
-                <p class="panel__desc" data-i18n="membersDesc">管理 6 个家庭席位的授权、插件状态与各窗口配额比例。</p>
+                <p class="panel__desc" data-i18n="membersDesc">最近 30 分钟有对话记录的成员显示在线。列表每 30 分钟刷新一次。</p>
               </div>
               <div class="btn-row">
                 <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图</span>
@@ -1534,7 +1534,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.1 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.2 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5474,7 +5474,7 @@ export const I18N = {
     violationRestrictedRecorded: "无权限产生消耗记录",
     violationIntegrityMismatch: "插件文件被修改（哈希不匹配）",
     violationOldVersion: "客户端版本过旧（建议更新）",
-    violationStateTamper: "本地状态文件被篡改",
+    violationStateTamper: "本地状态校验异常",
     violationHookSuspect: "Hook 异常或疑似绕过",
 
     leasesTitle: "任务租约与队列",
@@ -5512,7 +5512,7 @@ export const I18N = {
     slotOtherMemberTag: "家庭成员预约",
 
     enrollTitle: "添加设备",
-    enrollDesc: "生成一次性绑定码、加入串或二维码（不含家庭口令，需单独告知）。",
+    enrollDesc: "每台设备使用一个独立的加入串，口令需单独告知。给不同成员预绑定席位时，请分别生成。",
     enrollTtlLabel: "有效期",
     enrollTtl15m: "15 分钟",
     enrollTtl1h: "1 小时",
@@ -5526,11 +5526,11 @@ export const I18N = {
     btnCopyJoinUri: "复制一键加入串",
     enrollJoinDetailSummary: "查看一键加入串与二维码（不含口令）",
     enrollApiHostLabel: "同步服务地址",
-    enrollActiveListSummary: "查看未消费绑定码列表与撤销",
-    enrollActiveEmpty: "当前无未消费的绑定码。",
+    enrollActiveListSummary: "查看绑定码使用状态与撤销",
+    enrollActiveEmpty: "暂无绑定码记录。",
     enrollRevokeBtn: "撤销",
     enrollStatusActive: "待使用",
-    enrollStatusConsumed: "已消费",
+    enrollStatusConsumed: "已使用",
     enrollStatusRevoked: "已撤销",
     enrollStatusExpired: "已过期",
     enrollCountdownPrefix: "剩余 ",
@@ -5611,7 +5611,7 @@ export const I18N = {
     chatDecryptFailed: "[密文无法解密 · 请确认家庭口令或房间密钥版本]",
 
     membersTitle: "席位与权限",
-    membersDesc: "管理 6 个家庭席位的授权、插件状态与各窗口配额比例。",
+    membersDesc: "最近 30 分钟有对话记录的成员显示在线。列表每 30 分钟刷新一次。",
     seatsViewOwnerPill: "主号视图",
     seatsViewMemberPill: "成员视图",
     seatsFootOwner: "主号可管理席位与策略；普通成员看不到模型明细与具体使用时间。",
@@ -5678,7 +5678,7 @@ export const I18N = {
     pluginNotRequired: "受限席位 · 无需装机",
     integrityVerified: "完整性正常",
     integrityMismatch: "插件被修改",
-    integrityStateTampered: "状态被篡改",
+    integrityStateTampered: "本地状态校验异常",
     integrityHookSuspect: "Hook 异常",
     integrityUnknown: "待校验",
     integrityOldVersion: "版本过旧",
@@ -5892,7 +5892,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.1 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.7.2 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6321,7 +6321,7 @@ export const I18N = {
     violationRestrictedRecorded: "Restricted Usage Recorded",
     violationIntegrityMismatch: "Client Files Modified (Hash Mismatch)",
     violationOldVersion: "Outdated Client Version (Update Recommended)",
-    violationStateTamper: "Local State File Tampered",
+    violationStateTamper: "Local state check failed",
     violationHookSuspect: "Hook Bypass / Anomaly Suspect",
 
     leasesTitle: "Task leases & queue",
@@ -6359,7 +6359,7 @@ export const I18N = {
     slotOtherMemberTag: "Family Member Slot",
 
     enrollTitle: "Add a device",
-    enrollDesc: "Issue a one-time code, join string, or QR (passkey is never embedded).",
+    enrollDesc: "Use a unique join string for each device. Share the passkey separately. Issue separate batches for different seats.",
     enrollTtlLabel: "TTL",
     enrollTtl15m: "15 min",
     enrollTtl1h: "1 hour",
@@ -6373,8 +6373,8 @@ export const I18N = {
     btnCopyJoinUri: "Copy Join String",
     enrollJoinDetailSummary: "Inspect One-Click Join String & QR (No Passkey)",
     enrollApiHostLabel: "Sync Server URL",
-    enrollActiveListSummary: "View Unconsumed Codes & Revoke",
-    enrollActiveEmpty: "No unconsumed enrollment codes.",
+    enrollActiveListSummary: "View code status and revoke unused codes",
+    enrollActiveEmpty: "No enrollment codes yet.",
     enrollRevokeBtn: "Revoke",
     enrollStatusActive: "Active",
     enrollStatusConsumed: "Consumed",
@@ -6458,7 +6458,7 @@ export const I18N = {
     chatDecryptFailed: "[Ciphertext unreadable · Verify Family Key or room key version]",
 
     membersTitle: "Seats & permissions",
-    membersDesc: "Manage all 6 family seats, plugin status, and per-window quota limits.",
+    membersDesc: "Members with conversation activity in the last 30 minutes appear online. This list refreshes every 30 minutes.",
     seatsViewOwnerPill: "Owner View",
     seatsViewMemberPill: "Member View",
     seatsFootOwner: "Owner view with policy controls. Members cannot see model breakdowns or timestamps.",
@@ -6525,7 +6525,7 @@ export const I18N = {
     pluginNotRequired: "Restricted · Optional",
     integrityVerified: "Verified",
     integrityMismatch: "Files Modified",
-    integrityStateTampered: "State Tampered",
+    integrityStateTampered: "Local state check failed",
     integrityHookSuspect: "Hook Anomaly",
     integrityUnknown: "Unverified",
     integrityOldVersion: "Old Version",
@@ -6739,7 +6739,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.1 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.7.2 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -8831,7 +8831,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.7.1 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.7.2 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -10266,17 +10266,21 @@ function renderEnrollmentPanel(familyId, memberNameMap) {
   refreshJoinUriAndQr(familyId);
 }
 
-function refreshJoinUriAndQr(familyId) {
-  const codeText = document.getElementById("enroll-code-text")?.textContent?.trim() || "";
-  const uriEl = document.getElementById("enroll-join-uri");
-  const qrHost = document.getElementById("enroll-qr-host");
-  if (!codeText || !uriEl || !qrHost) return;
+function joinUriForCode(enrollmentCode, familyId) {
   const endpointUrl =
     document.getElementById("enroll-api-endpoint")?.value?.trim() ||
     (typeof window !== "undefined" ? window.location.origin : "https://agy-api.example.com");
   const dashboardUrl = typeof window !== "undefined" ? window.location.origin : undefined;
   const fid = familyId || appState.summary?.family?.familyId || vaultState.familyId || "00000000-0000-4000-8000-000000000001";
-  const joinUri = encodeJoinPackage({ endpointUrl, familyId: fid, enrollmentCode: codeText, dashboardUrl });
+  return encodeJoinPackage({ endpointUrl, familyId: fid, enrollmentCode, dashboardUrl });
+}
+
+function refreshJoinUriAndQr(familyId) {
+  const codeText = document.getElementById("enroll-code-text")?.textContent?.trim() || "";
+  const uriEl = document.getElementById("enroll-join-uri");
+  const qrHost = document.getElementById("enroll-qr-host");
+  if (!codeText || !uriEl || !qrHost) return;
+  const joinUri = joinUriForCode(codeText, familyId);
   uriEl.textContent = joinUri;
   clearChildren(qrHost);
   qrHost.appendChild(renderQrSvg(joinUri));
@@ -10802,6 +10806,83 @@ function renderForensicsSummaryStrip() {
     host.appendChild(cell);
   }
   host.classList.remove("is-hidden");
+}
+
+function buildPluginStatus(m) {
+  const plugCol = el("div", "integrity-col");
+  const rawStatus = m.activeStatus || (m.pluginInstalled ? "installed_online" : "not_installed");
+  const normStatus = rawStatus === "installed_active" ? "installed_online" : rawStatus;
+  if (m.accessPolicy === "restricted" && !m.pluginInstalled) {
+    plugCol.appendChild(el("span", "pill pill--muted", t("pluginNotRequired")));
+  } else {
+    const pText =
+      normStatus === "installed_online"
+        ? t("pluginInstalledOnline")
+        : normStatus === "installed_idle"
+          ? t("pluginInstalledIdle")
+          : normStatus === "installed_offline"
+            ? t("pluginInstalledOffline")
+            : t("pluginNotInstalled");
+    const pCls =
+      normStatus === "installed_online"
+        ? "pill--ok"
+        : normStatus === "installed_idle"
+          ? "pill--warn"
+          : normStatus === "installed_offline"
+            ? "pill--muted"
+            : "pill--danger";
+    const dCls =
+      normStatus === "installed_online"
+        ? "status-dot--ok"
+        : normStatus === "installed_idle"
+          ? "status-dot--warn"
+          : normStatus === "installed_offline"
+            ? "status-dot--muted"
+            : "status-dot--danger";
+    const stPill = makeDotPill(pCls, dCls, pText);
+    if (m.lastSeenMs) {
+      stPill.setAttribute("title", t("deviceLastSeenPrefix") + formatLocalDateTime(m.lastSeenMs));
+    }
+    plugCol.appendChild(stPill);
+  }
+  if (m.pluginInstalled || (m.integrityStatus && m.integrityStatus !== "unknown")) {
+    plugCol.appendChild(buildIntegrityPill(m.integrityStatus || "unknown", m.clientVersion || null));
+  }
+  plugCol.dataset.presenceId = m.accountBlindId;
+  return plugCol;
+}
+
+// A presence update must not re-render open forms, chat or enrollment codes.
+let checkingPresence = false;
+async function refreshVisibleMembers() {
+  if (checkingPresence || document.hidden || appState.isDemo || appState.needsAdminAuth ||
+      !appState.summary?.family?.familyId || !appState.membersData?.members) return;
+  const table = document.getElementById("members-tbody");
+  if (!table || (!table.getClientRects().length && !document.getElementById("th-status")?.getClientRects().length)) return;
+  const generation = dashboardGeneration;
+  checkingPresence = true;
+  try {
+    const next = await apiFetch("/api/v1/dashboard/members");
+    if (generation !== dashboardGeneration || appState.isDemo || !Array.isArray(next?.members)) return;
+    const byId = new Map(next.members.map(m => [m.accountBlindId, m]));
+    for (const m of appState.membersData.members) {
+      const fresh = byId.get(m.accountBlindId);
+      if (!fresh) continue;
+      for (const key of ["pluginInstalled", "activeStatus", "lastSeenMs", "integrityStatus", "clientVersion"]) {
+        m[key] = fresh[key];
+      }
+    }
+    for (const cell of table.querySelectorAll("[data-presence-id]")) {
+      const fresh = byId.get(cell.dataset.presenceId);
+      if (fresh) cell.replaceWith(buildPluginStatus(fresh));
+    }
+    TideConsole.renderPresence({
+      members: appState.membersData.members, locale: appState.locale,
+      admin: appState.summary?.viewer?.role === "admin",
+      last: appState.lastSyncedAtMs, time: formatShortTime,
+    });
+  } catch { /* Keep the last confirmed status until the next successful refresh. */ }
+  finally { checkingPresence = false; }
 }
 
 function buildIntegrityPill(integrityStatus, clientVersion) {
@@ -11942,45 +12023,7 @@ async function renderAll() {
 
       const tdPlugin = el("td");
       tdPlugin.setAttribute("data-label", t("thPluginInstalled"));
-      const plugCol = el("div", "integrity-col");
-      const rawStatus = m.activeStatus || (m.pluginInstalled ? "installed_online" : "not_installed");
-      const normStatus = rawStatus === "installed_active" ? "installed_online" : rawStatus;
-      if (m.accessPolicy === "restricted" && !m.pluginInstalled) {
-        plugCol.appendChild(el("span", "pill pill--muted", t("pluginNotRequired")));
-      } else {
-        const pText =
-          normStatus === "installed_online"
-            ? t("pluginInstalledOnline")
-            : normStatus === "installed_idle"
-              ? t("pluginInstalledIdle")
-              : normStatus === "installed_offline"
-                ? t("pluginInstalledOffline")
-                : t("pluginNotInstalled");
-        const pCls =
-          normStatus === "installed_online"
-            ? "pill--ok"
-            : normStatus === "installed_idle"
-              ? "pill--warn"
-              : normStatus === "installed_offline"
-                ? "pill--muted"
-                : "pill--danger";
-        const dCls =
-          normStatus === "installed_online"
-            ? "status-dot--ok"
-            : normStatus === "installed_idle"
-              ? "status-dot--warn"
-              : normStatus === "installed_offline"
-                ? "status-dot--muted"
-                : "status-dot--danger";
-        const stPill = makeDotPill(pCls, dCls, pText);
-        if (m.lastSeenMs) {
-          stPill.setAttribute("title", t("deviceLastSeenPrefix") + formatLocalDateTime(m.lastSeenMs));
-        }
-        plugCol.appendChild(stPill);
-      }
-      if (m.pluginInstalled || (m.integrityStatus && m.integrityStatus !== "unknown")) {
-        plugCol.appendChild(buildIntegrityPill(m.integrityStatus || "unknown", m.clientVersion || null));
-      }
+      const plugCol = buildPluginStatus(m);
       tdPlugin.appendChild(plugCol);
       tr.appendChild(tdPlugin);
 
@@ -14687,6 +14730,7 @@ function wireEvents() {
     document.addEventListener(evt, () => { lastActivityMs = Date.now(); }, { passive: true });
   });
   setInterval(tickLiveTimers, 1_000);
+  setInterval(refreshVisibleMembers, 30 * 60_000);
 
   // Wake refresh & WS reconnect on tab visibility return (\`B-07\`)
   document.addEventListener("visibilitychange", () => {
@@ -15314,6 +15358,11 @@ function wireEvents() {
 
     const renderIssued = (codes) => {
       const first = codes[0];
+      // Batch rows own their copy actions. Do not offer a duplicate button for #1.
+      for (const id of ["btn-copy-enroll", "btn-copy-join-uri"]) {
+        document.getElementById(id)?.classList.toggle("is-hidden", codes.length > 1);
+      }
+      codeEl?.classList.toggle("is-hidden", codes.length > 1);
       if (codeEl) codeEl.textContent = first.enrollmentCode;
       if (expEl) {
         expEl.setAttribute("data-enroll-expires-ms", String(first.expiresAtMs));
@@ -15326,12 +15375,22 @@ function wireEvents() {
           codes.forEach((c, i) => {
             const row = el("div", "enroll-code-row");
             row.appendChild(el("code", "mono-code", "#" + (i + 1) + " " + c.enrollmentCode));
-            const cp = el("button", "btn btn--ghost btn--sm", t("btnCopyShort"));
+            const cp = el("button", "btn btn--ghost btn--sm", t("btnCopyCode"));
             cp.type = "button";
             cp.addEventListener("click", async () => {
               if (await copyTextSafe(c.enrollmentCode)) showBanner(t("msgEnrollCopied"), "ok");
             });
             row.appendChild(cp);
+            const copyJoin = el("button", "btn btn--secondary btn--sm", t("btnCopyJoinUri") + " #" + (i + 1));
+            copyJoin.type = "button";
+            copyJoin.addEventListener("click", async () => {
+              if (codeEl) codeEl.textContent = c.enrollmentCode;
+              refreshJoinUriAndQr(appState.summary?.family?.familyId || vaultState.familyId);
+              if (await copyTextSafe(joinUriForCode(c.enrollmentCode))) {
+                showBanner("#" + (i + 1) + " · " + t("msgJoinUriCopied"), "ok");
+              }
+            });
+            row.appendChild(copyJoin);
             batchHost.appendChild(row);
           });
         } else {

@@ -28,6 +28,7 @@ import {
   QuotaStateSnapshotSchema,
   recordLocalTamperEventSync,
   safeRemoveRecursiveSync,
+  SyncHttpError,
   writeLocalSealKeySync,
 } from "@agy-family-control/core";
 import {
@@ -202,7 +203,9 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
       getSnapshot: () => baseRuntime.getSnapshot(),
       refreshNow: (o) => baseRuntime.refreshNow(o),
       updateLocalPolicy: (p) => baseRuntime.updateLocalPolicy(p),
-      enrollFamilyHub: (i) => baseRuntime.enrollFamilyHub(i),
+      enrollFamilyHub: async () => {
+        throw new SyncHttpError("HTTP 409", 409, "enrollment_code_already_consumed");
+      },
       checkSwitchSafety: (o) => baseRuntime.checkSwitchSafety(o),
       requestQuotaOverride: (i) => baseRuntime.requestQuotaOverride(i),
       readOutboundAuditLog: (l) => baseRuntime.readOutboundAuditLog(l),
@@ -237,6 +240,20 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
     ]);
 
     try {
+      const duplicate = await client.callTool({
+        name: "ui_enroll_hub",
+        arguments: {
+          familyId: "11111111-2222-4333-8444-555555555555",
+          endpointUrl: "https://hub.example.com",
+          familyPasskey: "test-only-passkey",
+          enrollmentCode: "already-used-code",
+        },
+      });
+      assert.equal(duplicate.isError, true);
+      const conflict = duplicate.structuredContent as { errorCode: string; recoveryHint: string };
+      assert.equal(conflict.errorCode, "enrollment_code_already_consumed");
+      assert.match(conflict.recoveryHint, /new join string|新的加入串/);
+
       // (a) Offline lease_manage (`acquire`, `renew`, `release`, `reserve`, `request_grace`) -> ok: false + clear guidance!
       for (const action of ["acquire", "renew", "release", "reserve", "request_grace"] as const) {
         const res = await client.callTool({

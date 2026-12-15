@@ -796,9 +796,11 @@ export class FamilyControlRuntime {
     return this.saveSnapshot(initial);
   }
 
-  private saveSnapshot(snapshot: QuotaStateSnapshot): QuotaStateSnapshot {
+  private saveSnapshot(
+    snapshot: QuotaStateSnapshot,
+    sealKey = this.getCachedOrDiskSealKey(),
+  ): QuotaStateSnapshot {
     const parsed = QuotaStateSnapshotSchema.parse(snapshot);
-    const sealKey = this.getCachedOrDiskSealKey();
     const validated: QuotaStateSnapshot = sealKey
       ? QuotaStateSnapshotSchema.parse({
           ...parsed,
@@ -2531,7 +2533,20 @@ export class FamilyControlRuntime {
       // Immediately seal any legacy unsigned files & persist DPAPI-derived local K_seal from enrollment onward
       try {
         const nextSealKey = deriveLocalSealKey(derived.kMasterRaw, config.deviceId);
-        sealUnsignedLegacyStateFilesSync(this.pluginDataDir, nextSealKey);
+        // First enrollment replaces the local-only key. Never re-sign an invalid
+        // snapshot or clear existing tamper history during this transition.
+        const localKey = !config.familyId
+          ? readLocalSealKeySync(this.pluginDataDir)
+          : null;
+        if (localKey && !localKey.equals(nextSealKey) && fs.existsSync(this.snapshotPath)) {
+          const local = this.readSnapshotSync();
+          if (local.sealMac && verifyStateSealMac(
+            localKey, "quota-state", extractQuotaStateSecurityFields(local), local.sealMac,
+          )) {
+            this.saveSnapshot(local, nextSealKey);
+          }
+        }
+        if (!localKey) sealUnsignedLegacyStateFilesSync(this.pluginDataDir, nextSealKey);
         writeLocalSealKeySync(this.pluginDataDir, nextSealKey);
       } catch {
         // Non-fatal
@@ -2824,8 +2839,9 @@ export class FamilyControlRuntime {
       ? await verifyPluginIntegrity(rootDir).catch(() => null)
       : null;
 
+    const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
     const configOk =
-      !config.sealMac ||
+      (!enrolled && !config.sealMac) ||
       verifyStateSealMac(
         cryptoMat.kSeal,
         "config",
@@ -2833,18 +2849,16 @@ export class FamilyControlRuntime {
         config.sealMac,
       );
     const snapOk =
-      !snap.sealMac ||
+      (!enrolled && !snap.sealMac) ||
       verifyStateSealMac(
         cryptoMat.kSeal,
         "quota-state",
         extractQuotaStateSecurityFields(snap),
         snap.sealMac,
       );
-    const buildOk =
-      !buildCheck ||
-      (buildCheck.status !== "mismatch" && buildCheck.status !== "state_tampered");
+    const buildOk = buildCheck?.status === "verified" || (!enrolled && !rootDir);
 
-    if (!configOk || !snapOk || !buildOk) {
+    if (!configOk || !snapOk || !buildOk || (enrolled && !cryptoMat.kBlind)) {
       return { cleared: false, stateTamperDetected: true };
     }
 
@@ -2852,6 +2866,9 @@ export class FamilyControlRuntime {
       readLocalTamperStateSync(this.pluginDataDir).stateTamperCount > 0 ||
       Boolean(snap.stateTamperDetected);
     clearRecoveredTamperStateFile(this.pluginDataDir);
+    if (readLocalTamperStateSync(this.pluginDataDir).stateTamperCount > 0) {
+      return { cleared: false, stateTamperDetected: true };
+    }
     this.saveSnapshot({
       ...snap,
       ...(buildCheck

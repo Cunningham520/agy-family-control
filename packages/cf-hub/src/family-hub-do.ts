@@ -6,6 +6,7 @@ import {
   listGrantsWithVotes,
   listPolicyViolationAlerts,
   markMemberPluginInstalled,
+  MEMBER_ONLINE_WINDOW_MS,
   pickWorstIntegrityStatus,
   pruneExpiredD1Records,
   recordPolicyViolationAlert,
@@ -409,6 +410,10 @@ export class FamilyHubDO implements DurableObject {
         PRIMARY KEY (account_blind_id, device_id)
       )
     `);
+
+    this.execAlterSafe(
+      `ALTER TABLE member_device_activity_live ADD COLUMN last_conversation_ms INTEGER NOT NULL DEFAULT 0`,
+    );
 
     // 8. Durable encrypted daily rollup breakdowns (survives DO eviction/hibernation, B-26)
     sql.exec(`
@@ -2354,14 +2359,21 @@ export class FamilyHubDO implements DurableObject {
         envelope.deviceId,
         nowMs,
       );
+      // Use event time, not upload time. An empty refresh, an old offline batch
+      // or a connected WebSocket must not restart the conversation window.
+      const lastConversation = pulse.eventsBatch.reduce((latest, event) =>
+        event.accountBlindId === pulse.activeAccountBlindId && event.occurredMinuteMs <= nowMs
+          ? Math.max(latest, event.occurredMinuteMs) : latest, 0);
       sql.exec(
-        `INSERT INTO member_device_activity_live (account_blind_id, device_id, last_pulse_at_ms)
-         VALUES (?, ?, ?)
+        `INSERT INTO member_device_activity_live (account_blind_id, device_id, last_pulse_at_ms, last_conversation_ms)
+         VALUES (?, ?, ?, ?)
          ON CONFLICT(account_blind_id, device_id) DO UPDATE SET
-           last_pulse_at_ms = excluded.last_pulse_at_ms`,
+           last_pulse_at_ms = excluded.last_pulse_at_ms,
+           last_conversation_ms = MAX(last_conversation_ms, excluded.last_conversation_ms)`,
         pulse.activeAccountBlindId,
         envelope.deviceId,
         nowMs,
+        lastConversation,
       );
 
       // 1. Reclaim expired leases first
@@ -4985,12 +4997,13 @@ export class FamilyHubDO implements DurableObject {
           .exec<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM pending_d1_flush`)
           .toArray()[0]?.cnt ?? 0;
       const memberActivityLive = sql
-        .exec<{ account_blind_id: string; last_pulse_at_ms: number }>(
-          `SELECT account_blind_id, MAX(last_pulse_at_ms) AS last_pulse_at_ms
+        .exec<{ account_blind_id: string; last_pulse_at_ms: number; last_conversation_ms: number }>(
+          `SELECT account_blind_id, MAX(last_pulse_at_ms) AS last_pulse_at_ms,
+                  MAX(last_conversation_ms) AS last_conversation_ms
            FROM (
-             SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
+             SELECT account_blind_id, last_pulse_at_ms, last_conversation_ms FROM member_device_activity_live
              UNION ALL
-             SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
+             SELECT account_blind_id, last_pulse_at_ms, 0 FROM member_activity_live
            )
            GROUP BY account_blind_id`,
         )
@@ -5073,6 +5086,9 @@ export class FamilyHubDO implements DurableObject {
             (m) => m.account_blind_id,
           ),
           memberLastSeenMs,
+          recentConversationIds: memberActivityLive
+            .filter(m => m.last_conversation_ms > 0 && m.last_conversation_ms > nowMs - MEMBER_ONLINE_WINDOW_MS)
+            .map(m => m.account_blind_id),
           onlineWsAccountBlindIds: Array.from(onlineWsSet),
           deviceIntegrityByDeviceId,
           recentViolations: policySnap?.recentViolations ?? [],

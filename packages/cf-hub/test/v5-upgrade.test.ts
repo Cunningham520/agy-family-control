@@ -1086,11 +1086,42 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
     const adminItem = rosterParsed.members.find((m) => m.accountBlindId === adminBlind);
     const missingItem = rosterParsed.members.find((m) => m.accountBlindId === authNotInstalledBlind);
     assert.equal(adminItem?.pluginInstalled, true);
-    assert.equal(adminItem?.activeStatus, "installed_online");
+    assert.equal(adminItem?.activeStatus, "installed_idle", "quota refresh alone is not conversation activity");
     assert.equal(missingItem?.pluginInstalled, false);
     assert.equal(missingItem?.activeStatus, "not_installed");
     assert.equal(rosterParsed.recentViolations.length, 1);
     assert.equal(rosterParsed.recentViolations[0]?.violationKind, "restricted_usage_attempt");
+
+    const readStatus = async () => {
+      const r = await devAdmin.signedFetch({ method: "GET", pathAndQuery: "/api/v1/agent/roster" });
+      return coreSchemas.AgentRosterResponseSchema.parse(await r.json()).members
+        .find(m => m.accountBlindId === adminBlind)?.activeStatus;
+    };
+    const occurredMinuteMs = Math.floor(h.getNowMs() / 60_000) * 60_000;
+    const sendStep = async (id: string, time: number) => {
+      const r = await devAdmin.signedFetch({
+        method: "POST", pathAndQuery: "/api/v1/sync/pulse",
+        bodyObj: {
+          schemaVersion: 2, familyId, activeAccountBlindId: adminBlind, knownPolicyRevision: 0,
+          quotaSample: null, leaseAction: { op: "none" },
+          eventsBatch: [{
+            eventId: id.repeat(64), accountBlindId: adminBlind, bucketId: "3p-5h",
+            occurredMinuteMs: time, windowResetAtMs: resetMs, totalTokens: 500,
+            costMicroUsd: 5_000, pricingStatus: "priced", e2eeDetailBlob: null, payloadHash: "b".repeat(64),
+          }],
+        },
+      });
+      assert.equal(r.status, 200);
+    };
+    await sendStep("a", occurredMinuteMs);
+    assert.equal(await readStatus(), "installed_online");
+    h.advanceTimeMs(occurredMinuteMs + 30 * 60_000 - h.getNowMs() - 1);
+    await sendStep("c", occurredMinuteMs - 60 * 60_000);
+    assert.equal(await readStatus(), "installed_online", "backfill cannot move a recent step backwards");
+    h.advanceTimeMs(1);
+    assert.equal(await readStatus(), "installed_idle", "old uploads and roster reads cannot extend the window");
+    await sendStep("d", occurredMinuteMs + 30 * 60_000);
+    assert.equal(await readStatus(), "installed_online");
   });
 
   it("4. enforces Anti-Tamper Integrity Whitelist, old-version vs modified-files differentiation, state_tampered, and hook_suspect detection", async () => {
@@ -1198,7 +1229,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.1",
+          clientVersion: "0.7.2",
           manifestHash: trustedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1214,7 +1245,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
       .prepare(`SELECT integrity_status, client_version FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string; client_version: string };
     assert.equal(devRow1.integrity_status, "verified");
-    assert.equal(devRow1.client_version, "0.7.1");
+    assert.equal(devRow1.client_version, "0.7.2");
 
     // 2) Old version (0.4.0) with non-whitelisted hash -> mismatch with detailCode "old_version:0.4.0"
     h.advanceTimeMs(60_000);
@@ -1255,7 +1286,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.1",
+          clientVersion: "0.7.2",
           manifestHash: tamperedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1280,7 +1311,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.1",
+          clientVersion: "0.7.2",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 2,
@@ -1313,7 +1344,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.1",
+          clientVersion: "0.7.2",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 0,

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.2] - 2026-12-15
+
+- Fixed a false local state warning on first enrollment. The plugin verifies the old quota snapshot before signing it with the family key. Existing warnings can be checked under **Binding & Security**. Refresh quota and members after verification.
+- Online status now reflects conversation steps during the past 30 minutes. An open app without recent conversation activity appears idle. Visible member lists refresh every 30 minutes without extra device heartbeats.
+- Each device now has its own copy button for batched invitations. Reusing a one-time code shows how to recover from HTTP 409.
+
 ## [0.7.1] - 2026-12-13
 
 Cloud & Tide ("云海星衡") visual redesign, unified comparative quota charts, simplified plain-language copy across Web & Plugin, silent audio-free UI, multi-family read-only viewing, and refreshed bilingual documentation.

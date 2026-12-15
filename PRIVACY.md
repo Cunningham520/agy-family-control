@@ -6,6 +6,8 @@
 
 ## 1. Zero Telemetry to Maintainers Guarantee
 
+The hub determines online status from the timestamps of conversation steps it already receives. A member with a reported step in the last 30 minutes appears online. Opening the plugin or refreshing quota alone does not count. No additional heartbeat, prompt text or model request is needed. The visible member list checks for updates every 30 minutes.
+
 - **100% Offline Air-Gapped Default**: Immediately after installation on Windows, macOS, or Linux, the plugin operates in **Local-Only Mode**. It makes **zero** external network requests—all `<15ms` local Language Server quota monitoring, EWMA burn-rate ETA calculations, Paid Prompt Credits hard-locks, offline Swarm cost rollups (`local_hourly_rollups`), and 429/safety-classifier local attribution run strictly against `127.0.0.1` and your unified local state directory.
 - **Zero Maintainer Beacons**: This codebase contains **no analytics, no crash telemetry, no remote feature flags, and no automatic update pings** to the project authors or any third-party CDN. Network synchronization activates **only** if you explicitly enroll the device against your own self-hosted Cloudflare Worker or Docker/Node 22 hub URL.
 - **Transparent Local Architecture**: The core plugin (MCP App, Monitor Sidecar, 6 Lifecycle Hooks, Unified CLI, LS RPC) is 100% native zero-CDP. The optional Composer HUD enhancement (`sidecars/monitor/composer-hud-bridge.mjs`) passively attaches **only** to verified Antigravity workbench targets on an already-open local loopback `DevToolsActivePort`, masks all account emails (`maskEmailPrefix3`) before pushing into renderer payloads, transmits zero network data, never modifies `.lnk` shortcuts, and never reads OAuth tokens or cookies.

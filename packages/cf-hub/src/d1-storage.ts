@@ -157,11 +157,12 @@ export function utcDayKeyDaysAgo(nowMs: number, daysAgo: number): string {
   return utcDayKeyFromMs(nowMs - daysAgo * 86_400_000);
 }
 
-export const MEMBER_ONLINE_WINDOW_MS = 10 * 60_000; // 10 minutes
+export const MEMBER_ONLINE_WINDOW_MS = 30 * 60_000;
 export const MEMBER_IDLE_WINDOW_MS = 24 * 60 * 60_000; // 24 hours
 
 export function classifyMemberLiveActiveStatus(params: {
   pluginInstalled: boolean;
+  recentConversation?: boolean;
   isWsOnline?: boolean;
   lastSeenMs: number | null;
   nowMs: number;
@@ -169,18 +170,13 @@ export function classifyMemberLiveActiveStatus(params: {
   if (!params.pluginInstalled) {
     return "not_installed";
   }
-  if (
-    params.isWsOnline ||
-    (params.lastSeenMs !== null &&
-      params.lastSeenMs > 0 &&
-      params.nowMs - params.lastSeenMs <= MEMBER_ONLINE_WINDOW_MS)
-  ) {
+  if (params.recentConversation) {
     return "installed_online";
   }
   if (
-    params.lastSeenMs !== null &&
+    params.isWsOnline || (params.lastSeenMs !== null &&
     params.lastSeenMs > 0 &&
-    params.nowMs - params.lastSeenMs <= MEMBER_IDLE_WINDOW_MS
+    params.nowMs - params.lastSeenMs <= MEMBER_IDLE_WINDOW_MS)
   ) {
     return "installed_idle";
   }

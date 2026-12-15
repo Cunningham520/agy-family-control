@@ -111,6 +111,19 @@ export const ERROR_CODE_DICTIONARY: Readonly<Record<string, BilingualErrorSpec>>
         recoveryHint: "Request a fresh join package or enrollment code from the family admin.",
       },
     },
+    enrollment_code_already_consumed: {
+      category: "auth",
+      zh: {
+        title: "一次性绑定码已使用 (HTTP 409)",
+        detail: "每个加入串只能绑定一台设备，重复提交也会触发此提示。",
+        recoveryHint: "先确认本机是否已绑定。若仍显示“仅本机”，请管理员为这台设备生成新的加入串。",
+      },
+      en: {
+        title: "One-time code already used (HTTP 409)",
+        detail: "Each join string can enroll one device. Duplicate submissions also trigger this message.",
+        recoveryHint: "Check whether this device is already enrolled. If still local-only, ask the admin for a new join string.",
+      },
+    },
     enrollment_code_expired: {
       category: "auth",
       zh: {
