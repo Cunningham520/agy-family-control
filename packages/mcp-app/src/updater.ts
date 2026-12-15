@@ -1,0 +1,289 @@
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
+import { unzipSync } from "fflate/browser";
+import {
+  atomicWriteFileSync, callConnectJsonRpc, discoverLocalLanguageServer,
+  inspectActiveConversationsAndSwarmTree, isLoopbackHost, verifyPluginIntegrity,
+} from "@agy-family-control/core";
+import { APP_VERSION } from "./types.ts";
+
+const releases = "https://github.com/Cunningham520/agy-family-control/releases";
+const archive = "agy-family-control-win-x64.zip";
+const stable = /^(0|[1-9]\d{0,6})\.(0|[1-9]\d{0,6})\.(0|[1-9]\d{0,6})$/;
+const SIX_HOURS = 6 * 3600_000;
+const MB = 1024 * 1024;
+export type UpdatePhase = "idle" | "current" | "available" | "checking" | "downloading" |
+  "waiting" | "installing" | "installed" | "reload_pending" | "failed";
+export interface UpdateState {
+  phase: UpdatePhase;
+  version?: string;
+  reason?: "network" | "integrity" | "install" | "location" | "busy";
+}
+interface Cache { checked: number; version?: string; notified?: string; retryAfter?: number }
+export function newer(candidate: string, current: string) {
+  if (!stable.test(candidate) || !stable.test(current)) return false;
+  const a = candidate.split(".").map(Number), b = current.split(".").map(Number);
+  const i = a.findIndex((n, j) => n !== b[j]);
+  return i >= 0 && a[i] > b[i];
+}
+const request = (url: string, ms: number) => fetch(url, {
+  redirect: "manual", signal: AbortSignal.timeout(ms), headers: { "User-Agent": "agy-family-control-updater" },
+});
+
+// GitHub's public latest redirect excludes drafts and prereleases and does not consume API quota.
+export async function latestVersion() {
+  const r = await request(releases + "/latest", 15000);
+  await r.body?.cancel();
+  const location = r.headers.get("location") ?? "";
+  const prefix = releases + "/tag/v";
+  const version = location.slice(prefix.length);
+  if (![301,302,307,308].includes(r.status) || !location.startsWith(prefix) || !stable.test(version))
+    throw Error("Invalid release");
+  return version;
+}
+
+async function asset(version: string, name: string, limit: number) {
+  if (!stable.test(version)) throw Error("Invalid tag");
+  let r = await request(releases + "/download/v" + version + "/" + name, 15000);
+  if ([301,302,307,308].includes(r.status)) {
+    await r.body?.cancel();
+    const url = new URL(r.headers.get("location") ?? "");
+    if (url.origin !== "https://release-assets.githubusercontent.com" || url.username || url.password)
+      throw Error("Unexpected redirect");
+    r = await request(url.href, 60000);
+  }
+  if (!r.ok || !r.body || Number(r.headers.get("content-length")) > limit) {
+    await r.body?.cancel();
+    throw Error("Invalid asset");
+  }
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const reader = r.body.getReader();
+  for (;;) {
+    const { done, value: chunk } = await reader.read();
+    if (done) break;
+    if ((size += chunk.byteLength) > limit) { await reader.cancel(); throw Error("Size limit"); }
+    parts.push(chunk);
+  }
+  return Buffer.concat(parts);
+}
+
+export async function downloadRelease(version: string) {
+  const checks = await asset(version, "SHA256SUMS.txt", 16384);
+  const bytes = await asset(version, archive, 24 * MB);
+  return { checks: checks.toString("utf8"), bytes };
+}
+
+export async function prepareRelease(dir: string, version: string, checks: string, bytes: Buffer) {
+  const entries = checks.trim().split(/\r?\n/).map(line => line.trim().split(/\s+/)).filter(x => x[1] === archive);
+  if (entries.length !== 1 || createHash("sha256").update(bytes).digest("hex") !== entries[0][0])
+    throw Error("SHA-256 mismatch");
+  let total = 0;
+  const paths = new Set<string>();
+  const files = unzipSync(bytes, { filter(file) {
+    const rel = file.name.replaceAll("\\", "/").replace(/\/$/, "");
+    if ((total += file.originalSize) > 80 * MB || paths.size >= 1500 || paths.has(rel.toLowerCase()) ||
+        rel.split("/").some(p => !p || p === "." || p === ".." || /[:\x00-\x1f]|[. ]$/.test(p)))
+      throw Error("Invalid archive entry");
+    paths.add(rel.toLowerCase());
+    return !/[\\/]$/.test(file.name);
+  }});
+  for (const [name, data] of Object.entries(files)) {
+    const dest = path.resolve(dir, name.replaceAll("\\", "/"));
+    if (!dest.startsWith(path.resolve(dir) + path.sep)) throw Error("Invalid path");
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data, { flag: "wx" });
+  }
+  const info = JSON.parse(fs.readFileSync(path.join(dir, "plugin.json"), "utf8"));
+  const integrity = await verifyPluginIntegrity(dir);
+  if (info.name !== "agy-family-control" || info.version !== version || integrity.version !== version ||
+      integrity.status !== "verified") throw Error("Invalid build");
+}
+
+export async function applyRelease(dir: string, root: string, state: string) {
+  const win = process.platform === "win32";
+  const pwsh = path.join(process.env.ProgramFiles || "C:\\Program Files","PowerShell","7","pwsh.exe");
+  const exe = win ? fs.existsSync(pwsh) ? pwsh : path.join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe") : "/bin/bash";
+  const args = win
+    ? ["-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned","-File",path.join(dir,"install.ps1"),"-SourceDir",dir,
+       "-TargetDir",root,"-DataDir",state,"-Force","-SkipHotReload"]
+    : [path.join(dir,"install.sh"),"--source",dir,"--target",root,"--data-dir",state,"--force"];
+  await promisify(execFile)(exe, args, { windowsHide: true, cwd: dir, timeout: 180000 });
+}
+
+export async function safeToSwitch() {
+  const conn = await discoverLocalLanguageServer();
+  if (!conn || !isLoopbackHost(new URL(conn.baseUrl).hostname)) return false;
+  const activity = await inspectActiveConversationsAndSwarmTree({ conn, lsOptions: { rpcTimeoutMs: 1500 } });
+  if (!activity.lsReachable || activity.activeTopConversationIds.length || activity.activeChildConversationIds.length)
+    return false;
+  // Discovery's health fallback alone cannot prove that the conversation list was readable.
+  const live = await callConnectJsonRpc<{conversations?: {state?: {runState?:string}}[]}>({
+    conn, servicePath:"/product.v1.ConversationService/ListConversations",
+    csrfHeaderName:"x-antigravity-csrf-token", body:{}, timeoutMs:2000,
+  });
+  return Array.isArray(live.conversations) && live.conversations.every(c => c.state?.runState === "RUN_STATE_IDLE");
+}
+
+async function reloadPlugin() {
+  const conn = await discoverLocalLanguageServer();
+  if (!conn || !isLoopbackHost(new URL(conn.baseUrl).hostname)) throw Error("No local host");
+  await callConnectJsonRpc({ conn, servicePath: "/exa.language_server_pb.LanguageServerService/RefreshMcpServers",
+    csrfHeaderName: "x-codeium-csrf-token", body: { serverName: "agy-family-control_fc" }, timeoutMs: 3000 });
+}
+
+function readJson(file: string) {
+  try { return JSON.parse(fs.readFileSync(file,"utf8")) ?? {}; } catch { return {}; }
+}
+
+async function notify(root: string, state: string, version: string) {
+  const config = readJson(path.join(state,"config.json"));
+  const mod = await import(pathToFileURL(path.join(root,"sidecars/monitor/win32-toast.mjs")).href);
+  const en = config.locale === "en";
+  const result = await mod.showWin32Toast({
+    title: (en ? "Family Control update · v" : "家庭配额控制有新版本 · v") + version,
+    body: en ? "Open Family Control and select Update. Installation waits for conversations to finish."
+      : "打开家庭配额控制，点击「一键更新」。对话结束后自动切换。",
+    tag: "release-" + version, quietHours: config.quietHours,
+    dndUntilMs: readJson(path.join(state,"sidecar-prefs.json")).dndUntilMs,
+  });
+  return result.reason !== "dnd_suppressed";
+}
+
+const defaults = {
+  latestVersion, downloadRelease, prepareRelease, applyRelease, safeToSwitch, reloadPlugin, notify,
+  sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+};
+
+export class PluginUpdater {
+  private status: UpdateState = { phase: "idle" };
+  private readonly cacheFile: string;
+  private readonly lock: string;
+  private readonly ops: typeof defaults;
+  private running = false;
+  private readonly supported: boolean;
+  private readonly root: string;
+  private readonly state: string;
+  constructor(root: string, state: string,
+              overrides: Partial<typeof defaults> = {}, installRoot = path.join(os.homedir(),".gemini/config/plugins/agy-family-control")) {
+    this.root = root;
+    this.state = state;
+    this.ops = { ...defaults, ...overrides };
+    this.cacheFile = path.join(state,"release-check.json");
+    this.lock = this.cacheFile + ".lock";
+    this.supported = path.relative(installRoot, root) === "" && fs.existsSync(root) && !fs.lstatSync(root).isSymbolicLink();
+  }
+  private cache(): Cache {
+    const c = readJson(this.cacheFile);
+    return { checked: Number(c.checked) || 0, version: typeof c.version === "string" && stable.test(c.version) ? c.version : undefined,
+      notified: c.notified, retryAfter: Number(c.retryAfter) || 0 };
+  }
+  private claim() {
+    fs.mkdirSync(this.state, {recursive:true});
+    const pid = readJson(this.lock).pid;
+    if (Number.isSafeInteger(pid) && pid > 0) {
+      try { process.kill(pid, 0); return false; }
+      catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") fs.unlinkSync(this.lock); }
+    }
+    try { fs.writeFileSync(this.lock,JSON.stringify({pid:process.pid}),{flag:"wx"}); return true; }
+    catch { return false; }
+  }
+  private async task(fn: () => Promise<void>) {
+    if (this.running) return;
+    this.running = true;
+    let acquired = false;
+    try {
+      acquired = this.claim();
+      if (acquired) await fn();
+      else this.status = {phase:"failed",reason:"busy"};
+    } catch { this.status = {phase:"failed",reason:"install"}; }
+    finally {
+      if (acquired) { try { fs.unlinkSync(this.lock); } catch {} }
+      this.running = false;
+    }
+  }
+  start() {
+    if (!this.supported) return;
+    void this.check();
+    const timer = setInterval(() => void this.check(), 30 * 60_000);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+  get() { return this.status; }
+  async check(force = false) {
+    if (!this.supported) return this.status = {phase:"failed",reason:"location"};
+    if (this.status.phase === "installed" || this.status.phase === "reload_pending") return this.status;
+    await this.task(async () => {
+      const c = this.cache(), now = Date.now();
+      if (force || !c.version || now - c.checked >= SIX_HOURS || now < c.checked) {
+        if (!force && (c.retryAfter ?? 0) > now) return;
+        this.status = {phase:"checking"};
+        try {
+          c.version = await this.ops.latestVersion();
+          c.checked = now;
+          c.retryAfter = 0;
+        } catch {
+          c.retryAfter = now + 30 * 60_000;
+          atomicWriteFileSync(this.cacheFile, JSON.stringify(c));
+          this.status = {phase:"failed",reason:"network"};
+          return;
+        }
+      }
+      const version = c.version;
+      const available = newer(version, APP_VERSION);
+      if (available && version !== c.notified && await this.ops.notify(this.root,this.state,version).catch(()=>false))
+        c.notified = version;
+      atomicWriteFileSync(this.cacheFile, JSON.stringify(c));
+      this.status = {phase:available ? "available" : "current",version};
+    });
+    return this.status;
+  }
+  install(version: string) {
+    if (!this.supported || this.status.phase !== "available" || version !== this.status.version || !newer(version,APP_VERSION))
+      return this.status;
+    void this.task(async () => {
+      this.status = { phase:"downloading",version };
+      const stage = fs.mkdtempSync(path.join(os.tmpdir(),"agy-fc-update-"));
+      let reason: UpdateState["reason"] = "network";
+      try {
+        const release = await this.ops.downloadRelease(version);
+        reason = "integrity";
+        await this.ops.prepareRelease(stage,version,release.checks,release.bytes);
+        reason = "install";
+        this.status = {phase:"waiting",version};
+        await this.waitUntilIdle();
+        const current = readJson(path.join(this.root,"plugin.json"));
+        if (current.version !== APP_VERSION || current.name !== "agy-family-control" || fs.lstatSync(this.root).isSymbolicLink())
+          throw Error("Installation changed");
+        reason = "install";
+        this.status = {phase:"installing",version};
+        await this.ops.applyRelease(stage,this.root,this.state);
+        try { fs.rmSync(stage,{recursive:true,force:true}); } catch { /* Retry in finally */ }
+        const installed = await verifyPluginIntegrity(this.root);
+        if (installed.status !== "verified" || installed.version !== version) throw Error("Invalid installed version");
+        this.status = {phase:"installed",version};
+        try {
+          await this.waitUntilIdle();
+          await this.ops.reloadPlugin();
+        } catch { this.status = {phase:"reload_pending",version}; }
+      } catch { this.status = {phase:"failed",reason,version}; }
+      finally { try { fs.rmSync(stage,{recursive:true,force:true}); } catch {} }
+    });
+    return this.status;
+  }
+  private async waitUntilIdle() {
+    for (let i = 0; i < 720; i++) {
+      if (await this.ops.safeToSwitch().catch(()=>false)) {
+        await this.ops.sleep(1800);
+        if (await this.ops.safeToSwitch().catch(()=>false)) return;
+      }
+      await this.ops.sleep(15000);
+    }
+    throw Error("Idle timeout");
+  }
+}

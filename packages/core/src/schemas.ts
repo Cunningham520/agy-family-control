@@ -911,7 +911,18 @@ export const ActiveIdentitySnapshotSchema = strictObject({
 });
 export type ActiveIdentitySnapshot = z.infer<typeof ActiveIdentitySnapshotSchema>;
 
+// Device keys remain in the OS vault. The first binding anchors this installation's state MAC.
+export const FamilyLinkSchema = strictObject({
+  familyId: UuidV4Schema, deviceId: UuidV4Schema,
+  hubApiBaseUrl: z.string().url(), dashboardBaseUrl: z.string().url().nullable(),
+  accounts: z.array(strictObject({
+    fingerprint: Hex64Schema, blind: Hex64Schema, authorized: z.boolean(),
+  })).max(16),
+});
+export type FamilyLink = z.infer<typeof FamilyLinkSchema>;
+
 export const LocalConfigSchema = strictObject({
+  familyLinks: z.array(FamilyLinkSchema).max(16).optional(),
   schemaVersion: z.literal(2),
   locale: UiLocaleSchema,
   deviceId: UuidV4Schema,

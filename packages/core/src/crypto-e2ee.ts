@@ -2225,6 +2225,7 @@ export function extractConfigSecurityFields(
     | "deviceId"
     | "familyId"
     | "hubApiBaseUrl"
+    | "familyLinks"
     | "knownFamilyAccountBlindIds"
     | "personalAccountBlindIds"
     | "zeroCreditBurnEnabled"
@@ -2235,6 +2236,7 @@ export function extractConfigSecurityFields(
     deviceId: config.deviceId,
     familyId: config.familyId ?? null,
     hubApiBaseUrl: config.hubApiBaseUrl ?? null,
+    ...(config.familyLinks?.length ? { familyLinks: config.familyLinks } : {}),
     knownFamilyAccountBlindIds: [...(config.knownFamilyAccountBlindIds ?? [])]
       .map((id) => id.toLowerCase())
       .sort(),

@@ -98,6 +98,7 @@ import {
   type IntegrityStatus,
   type LeaseAction,
   type LocalConfig,
+  type FamilyLink,
   type LocalSyncHealth,
   type MemberProfileV2,
   type MemberServicePermissions,
@@ -738,6 +739,42 @@ export class FamilyControlRuntime {
     return fresh;
   }
 
+  private rememberAccount(config: LocalConfig, fingerprint: string, blind: string, authorized: boolean) {
+    if (!config.familyId || !config.hubApiBaseUrl) return config;
+    const links = [...(config.familyLinks ?? [])];
+    const i = links.findIndex(x => x.familyId === config.familyId);
+    const accounts = links[i]?.accounts ?? [];
+    const entry: FamilyLink = {
+      familyId: config.familyId, deviceId: config.deviceId, hubApiBaseUrl: config.hubApiBaseUrl,
+      dashboardBaseUrl: config.dashboardBaseUrl,
+      accounts: [{fingerprint, blind, authorized}, ...accounts.filter(a => a.fingerprint !== fingerprint)].slice(0,16),
+    };
+    links[i < 0 ? links.length : i] = entry;
+    return {...config, familyLinks: links};
+  }
+
+  private selectLink(config: LocalConfig, link: FamilyLink): LocalConfig {
+    return {...config, familyId: link.familyId, hubApiBaseUrl: link.hubApiBaseUrl,
+      dashboardBaseUrl: link.dashboardBaseUrl, deviceId: link.deviceId, clockOffsetMs: 0,
+      knownFamilyAccountBlindIds: link.accounts.map(a => a.blind), personalAccountBlindIds: [],
+      adminPublicKeySpkiB64: null, knownPolicyRevision: 0, knownPriceCatalogVersion: 0};
+  }
+
+  private validLinks(config: LocalConfig): boolean {
+    const key = readLocalSealKeySync(this.pluginDataDir);
+    return Boolean(key && config.sealMac && verifyStateSealMac(key,"config",extractConfigSecurityFields(config),config.sealMac));
+  }
+
+  // State belongs to the installation, while signing and data keys belong to a family.
+  private installationSeal(config: LocalConfig, master: Uint8Array): Buffer {
+    const anchor = config.familyLinks?.[0];
+    if (!anchor || anchor.familyId === config.familyId) return deriveLocalSealKey(master,config.deviceId);
+    const secret = this.vault.loadFamilyVault(anchor.familyId);
+    if (!secret) throw Error("Missing original installation key");
+    try { return deriveLocalSealKey(secret.kMasterRaw,anchor.deviceId); }
+    finally { secret.kMasterRaw.fill(0); secret.ed25519PrivateKeyPkcs8.fill(0); }
+  }
+
   private getCachedOrDiskSealKey(): Buffer | null {
     return this.cachedCrypto?.kSeal ?? readLocalSealKeySync(this.pluginDataDir);
   }
@@ -906,7 +943,7 @@ export class FamilyControlRuntime {
             secrets.ed25519PrivateKeyPkcs8,
           );
           // v0.5.0 L2: Derive synchronous K_seal from DPAPI-protected K_master before zeroizing!
-          const kSeal = deriveLocalSealKey(secrets.kMasterRaw, config.deviceId);
+          const kSeal = this.installationSeal(config, secrets.kMasterRaw);
           const existingDiskSeal = readLocalSealKeySync(this.pluginDataDir);
           if (!existingDiskSeal) {
             // One-time v0.4 -> v0.7 migration grace: atomically seal pre-existing unsigned state files before writing key!
@@ -1354,8 +1391,27 @@ export class FamilyControlRuntime {
     enrollmentAtMs?: number;
   }): Promise<QuotaStateSnapshot> {
     let config = this.loadOrCreateConfig();
-    let prevSnapshot = await this.getSnapshot();
+    let prevSnapshot = this.readSnapshotSync();
     const lsOpts = this.getLsOptions();
+    // Upgrade a verified legacy binding before an account transition can discard the old identity.
+    const previousKey = !config.familyLinks?.length && config.familyId ? readLocalSealKeySync(this.pluginDataDir) : null;
+    if (previousKey && this.validLinks(config) &&
+        prevSnapshot.confirmedAccountFingerprint && prevSnapshot.activeAccountBlindId && !prevSnapshot.pendingSwitch &&
+        prevSnapshot.sealMac && verifyStateSealMac(previousKey,"quota-state",extractQuotaStateSecurityFields(prevSnapshot),prevSnapshot.sealMac)) {
+      config = this.rememberAccount(config,prevSnapshot.confirmedAccountFingerprint,prevSnapshot.activeAccountBlindId,prevSnapshot.mode === "authorized_family");
+      this.saveConfig(config);
+      config = this.loadOrCreateConfig();
+    }
+    const fp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
+    const route = fp && config.familyLinks?.find(link => link.accounts.some(a => a.fingerprint === fp));
+    if (route && route.familyId !== config.familyId && this.validLinks(config) && !opts?.enrollmentAtMs) {
+      this.stopRealtimeWs();
+      this.invalidateCryptoCache();
+      this.knownPolicyRevision = 0;
+      config = this.selectLink(config,route);
+      this.saveConfig(config);
+      config = this.loadOrCreateConfig();
+    }
     const cryptoMat = await this.loadCryptoMaterial(config);
     const stateDb = this.getStateDb();
     const nowMs = Date.now();
@@ -1415,6 +1471,7 @@ export class FamilyControlRuntime {
 
     const appStorageInfo = readAppStorageAccountInfoSync(lsOpts);
     const storedFp = appStorageInfo.localIdentityFingerprint;
+    if (fp !== storedFp || this.loadOrCreateConfig().deviceId !== config.deviceId) return this.getSnapshot();
     const binding = config;
     let identityGeneration = stateDb.claimIdentity(JSON.stringify([
       config.hubApiBaseUrl, config.familyId, config.deviceId, storedFp,
@@ -1489,7 +1546,7 @@ export class FamilyControlRuntime {
         activeAccountBlindId = blind;
       } else if (!cryptoMat.kBlind || !cryptoMat.syncCtx) {
         identityError = "binding_key_missing";
-      } else if (userStatus.isPreRegisteredPersonalBypass) {
+      } else if (userStatus.isPreRegisteredPersonalBypass && !opts?.enrollmentAtMs) {
         mode = "personal_bypass";
       } else if ((opts?.identityOnly || opts?.dryRunSync) && !prevSnapshot.pendingSwitch &&
           prevSnapshot.activeAccountBlindId === blind && !changed && !snapshotSealBroken &&
@@ -1520,7 +1577,9 @@ export class FamilyControlRuntime {
               personal.unshift(blind);
               stateDb.purgeAccountOutboundQueue(blind);
             }
-            const updated = {...config, personalAccountBlindIds: personal.slice(0,32), knownFamilyAccountBlindIds:known.slice(0,16)};
+            const linked = reply.accountMatched && storedFp && !configSealBroken
+              ? this.rememberAccount(config,storedFp,blind,mode === "authorized_family") : config;
+            const updated = {...linked, personalAccountBlindIds: personal.slice(0,32), knownFamilyAccountBlindIds:known.slice(0,16)};
             if (JSON.stringify(updated) !== JSON.stringify(config)) this.saveConfig(updated);
             config = updated;
           }
@@ -2474,18 +2533,24 @@ export class FamilyControlRuntime {
     dashboardUrl?: string;
     dryRun?: boolean;
   }): Promise<{ deviceId: string; enrolled: boolean }> {
-    const config = this.loadOrCreateConfig();
+    let config = this.loadOrCreateConfig();
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
-    if (!input.dryRun && config.familyId && config.hubApiBaseUrl &&
-        (config.familyId !== familyId || new URL(config.hubApiBaseUrl).origin !== new URL(endpointUrl).origin)) {
-      const existing = this.vault.loadFamilyVault(config.familyId);
-      if (existing) {
-        existing.kMasterRaw.fill(0);
-        existing.ed25519PrivateKeyPkcs8.fill(0);
-        throw new Error("An active reporting binding already exists. Use a read-only view for another family.");
-      }
+    const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
+    const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
+    if (!input.dryRun && config.familyId === familyId && config.hubApiBaseUrl &&
+        new URL(config.hubApiBaseUrl).origin !== new URL(endpointUrl).origin)
+      throw Error("This family is already bound to another endpoint.");
+    if (extra) {
+      await this.refreshNow({identityOnly:true});
+      config = this.loadOrCreateConfig();
+      const identity = this.readSnapshotSync();
+      if (!fp || fp !== identity.confirmedAccountFingerprint || identity.pendingSwitch || identity.mode !== "personal_bypass" ||
+          !this.validLinks(config) || !config.familyLinks?.length || config.familyLinks.length >= 16 ||
+          config.familyLinks.some(l => l.familyId === familyId || l.accounts.some(a => a.fingerprint === fp)))
+        throw Error("请切换到未绑定的账号，再加入另一个家庭。Switch to an unbound account first.");
     }
+    const deviceId = extra ? randomUUID() : config.deviceId;
 
     let derived = await deriveFamilyKeys(input.familyPasskey, familyId);
     const kp = await generateDeviceEd25519KeyPair();
@@ -2496,7 +2561,7 @@ export class FamilyControlRuntime {
       const enrollRes = await enrollDeviceWithFamilyHub({
         hubApiBaseUrl: endpointUrl,
         familyId,
-        deviceId: config.deviceId,
+        deviceId,
         enrollmentCode: input.enrollmentCode,
         publicKeySpkiB64: kp.publicKeySpkiB64,
         deviceLabel: input.deviceLabel,
@@ -2523,6 +2588,17 @@ export class FamilyControlRuntime {
         derived = await deriveFamilyKeys(stable.familyKey, familyId);
       }
 
+      if (extra) {
+        const latest = this.loadOrCreateConfig();
+        if (latest.deviceId !== config.deviceId || !this.validLinks(latest) ||
+            fp !== readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint)
+          throw Error("Account changed during enrollment");
+        const next: FamilyLink = {familyId,deviceId,hubApiBaseUrl:endpointUrl,
+          dashboardBaseUrl:input.dashboardUrl?.trim() || null,accounts:[]};
+        config = this.selectLink({...latest,familyLinks:[...(latest.familyLinks ?? []),next]},next);
+        this.stopRealtimeWs();
+        this.knownPolicyRevision = 0;
+      }
       const enrolledAtMs = Date.now();
       // Seal K_master & Ed25519 private key inside OS Vault (Passkey NEVER saved in plaintext!)
       this.vault.saveFamilyVault(familyId, {
@@ -2532,7 +2608,7 @@ export class FamilyControlRuntime {
       });
       // Immediately seal any legacy unsigned files & persist DPAPI-derived local K_seal from enrollment onward
       try {
-        const nextSealKey = deriveLocalSealKey(derived.kMasterRaw, config.deviceId);
+        const nextSealKey = this.installationSeal(config, derived.kMasterRaw);
         // First enrollment replaces the local-only key. Never re-sign an invalid
         // snapshot or clear existing tamper history during this transition.
         const localKey = !config.familyId
@@ -2696,21 +2772,79 @@ export class FamilyControlRuntime {
       ctx: cryptoMat.syncCtx,
       accountBlindId: snap.activeAccountBlindId,
     });
+    const members = await this.decryptRosterMembers(roster, cryptoMat.kE2ee);
+    const rosterBlindIds = members.map(m => m.accountBlindId.toLowerCase());
+    const latest = await this.getSnapshot();
+    if (!cryptoMat.syncCtx.isCurrent?.() || roster.familyId !== config.familyId ||
+        latest.identityGeneration !== snap.identityGeneration) return null;
+    config = this.loadOrCreateConfig();
+    const nextKnown = Array.from(new Set(rosterBlindIds)).slice(0, 16);
+    const knownSet = new Set(nextKnown);
+    this.saveConfig({...config, knownFamilyAccountBlindIds: nextKnown,
+      personalAccountBlindIds: config.personalAccountBlindIds.filter(id => !knownSet.has(id.toLowerCase()))});
+    this.saveSnapshot({...latest, reconciliation: roster.reconciliation,
+      unmonitoredAnalysis: roster.unmonitoredAnalysis, recentViolations: roster.recentViolations,
+      rosterRevision: roster.policyRevision});
+    return {...roster, members};
+  }
+
+  // The inactive binding may only sign a roster GET. Never substitute it in the
+  // reporting context or publish its leases, limits, chat or reconciliation.
+  public async getReadOnlyFamilies(): Promise<{familyId:string; members:DecryptedRosterMember[]; unavailable:boolean}[]> {
+    const config = this.loadOrCreateConfig();
+    const snapshot = this.readSnapshotSync();
+    const fp = snapshot.confirmedAccountFingerprint;
+    const key = readLocalSealKeySync(this.pluginDataDir);
+    if (!config.familyLinks?.length || !fp || snapshot.pendingSwitch || snapshot.mode === "signed_out" ||
+        !key || !snapshot.sealMac || !verifyStateSealMac(key,"quota-state",extractQuotaStateSecurityFields(snapshot),snapshot.sealMac) ||
+        !this.validLinks(config)) return [];
+    const current = () => this.getStateDb().identityIsCurrent(snapshot.identityGeneration ?? 0) &&
+      readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint === fp &&
+      this.loadOrCreateConfig().deviceId === config.deviceId;
+    if (!current()) return [];
+    const links = config.familyLinks.filter(l =>
+      (snapshot.mode === "personal_bypass" || l.familyId !== config.familyId) && l.accounts.some(a => a.authorized));
+    const results = await Promise.all(links.map(async link => {
+      const familyId = link.familyId;
+      const accountBlindId = link.accounts.find(a => a.authorized)!.blind;
+      try {
+        const secrets = this.vault.loadFamilyVault(familyId);
+        if (!secrets) throw Error("Missing vault");
+        try {
+          const keys = await deriveSubkeysFromMasterKey(secrets.kMasterRaw, familyId);
+          try {
+            const ed25519PrivateKey = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
+            const roster = await fetchAgentRoster({accountBlindId,ctx:{
+              familyId,deviceId:link.deviceId,hubApiBaseUrl:link.hubApiBaseUrl,
+              ed25519PrivateKey,kE2ee:keys.kE2ee,isCurrent:current,fetchImpl:this.opts.fetchImpl,
+              auditFilePath:this.auditFilePath,allowLocalhostHttp:this.opts.allowLocalhostHttp,proxyUrl:config.proxyUrl,
+            }});
+            if (roster.familyId !== familyId || !roster.members.some(m =>
+                m.accountBlindId === accountBlindId && m.accessPolicy === "authorized")) throw Error("No seat");
+            return {familyId,members:await this.decryptRosterMembers(roster,keys.kE2ee),unavailable:false};
+          } finally { keys.zeroizeMasterKey(); }
+        } finally { secrets.kMasterRaw.fill(0); secrets.ed25519PrivateKeyPkcs8.fill(0); }
+      } catch { return {familyId,members:[],unavailable:true}; }
+    }));
+    const latest = this.loadOrCreateConfig();
+    return current() && this.validLinks(latest) && JSON.stringify(latest.familyLinks) === JSON.stringify(config.familyLinks)
+      ? results : [];
+  }
+
+  private async decryptRosterMembers(roster: Awaited<ReturnType<typeof fetchAgentRoster>>, kE2ee: webcrypto.CryptoKey | null) {
     const members: DecryptedRosterMember[] = [];
-    const rosterBlindIds: string[] = [];
 
     for (const m of roster.members) {
       const normBlind = m.accountBlindId.toLowerCase();
-      rosterBlindIds.push(normBlind);
       const fallbackNickname = `成员 ${normBlind.slice(0, 6)}`;
       let rawProfile: unknown = null;
-      if (cryptoMat.kE2ee && m.e2eeProfileBlob) {
+      if (kE2ee && m.e2eeProfileBlob) {
         try {
           rawProfile = await decryptE2eeBlob<unknown>(
-            cryptoMat.kE2ee,
+            kE2ee,
             m.e2eeProfileBlob,
             {
-              familyId: config.familyId,
+              familyId: roster.familyId,
               recordType: "member_profile",
               accountBlindId: normBlind,
             },
@@ -2734,41 +2868,7 @@ export class FamilyControlRuntime {
       });
     }
 
-    const latest = await this.getSnapshot();
-    if (!cryptoMat.syncCtx.isCurrent?.() || roster.familyId !== config.familyId ||
-        latest.identityGeneration !== snap.identityGeneration) return null;
-    config = this.loadOrCreateConfig();
-    // The roster endpoint returns the complete set, including restricted seats.
-    // Replace historical entries so departed seats cannot crowd out current ones.
-    const nextKnown = Array.from(new Set(rosterBlindIds)).slice(0, 16);
-    const knownSet = new Set(nextKnown);
-    const nextPersonal = config.personalAccountBlindIds.filter(
-      (id) => !knownSet.has(id.toLowerCase()),
-    );
-    config = {
-      ...config,
-      knownFamilyAccountBlindIds: nextKnown,
-      personalAccountBlindIds: nextPersonal,
-    };
-    this.saveConfig(config);
-
-    this.saveSnapshot({
-      ...latest,
-      reconciliation: roster.reconciliation,
-      unmonitoredAnalysis: roster.unmonitoredAnalysis,
-      recentViolations: roster.recentViolations,
-      rosterRevision: roster.policyRevision,
-    });
-
-    return {
-      serverTimeMs: roster.serverTimeMs,
-      familyId: roster.familyId,
-      policyRevision: roster.policyRevision,
-      members,
-      reconciliation: roster.reconciliation,
-      unmonitoredAnalysis: roster.unmonitoredAnalysis,
-      recentViolations: roster.recentViolations,
-    };
+    return members;
   }
 
   /**
@@ -3447,6 +3547,26 @@ export class FamilyControlRuntime {
       };
     }
 
+    const remaining = config.familyLinks?.filter(link => link.familyId !== config.familyId) ?? [];
+    if (remaining.length && this.validLinks(config)) {
+      const next = this.selectLink({...config, familyLinks:remaining}, remaining[0]);
+      const secret = this.vault.loadFamilyVault(remaining[0].familyId);
+      if (!secret) throw Error("Missing saved family key");
+      const seal = this.installationSeal(next,secret.kMasterRaw);
+      secret.kMasterRaw.fill(0);
+      secret.ed25519PrivateKeyPkcs8.fill(0);
+      this.invalidateCryptoCache();
+      writeLocalSealKeySync(this.pluginDataDir,seal);
+      this.saveConfig(next);
+      this.saveSnapshot(createInitialQuotaSnapshot(next),seal);
+      for (const name of ["active-identity.json","hook-heartbeat.json","active-lease-state.json","local-grants-view.json"]) {
+        try { fs.unlinkSync(path.join(this.pluginDataDir,name)); } catch { /* absent */ }
+      }
+      this.getStateDb().recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT,Date.now());
+      const localVaultCleared = this.vault.deleteFamilyVault(config.familyId!);
+      await this.refreshNow({identityOnly:true});
+      return {remoteErased,localVaultCleared};
+    }
     let localVaultCleared = false;
     if (config.familyId) {
       localVaultCleared = this.vault.deleteFamilyVault(config.familyId);
@@ -3465,6 +3585,7 @@ export class FamilyControlRuntime {
     const freshConfig = LocalConfigSchema.parse({
       ...config,
       deviceId: randomUUID(),
+      familyLinks: undefined,
       familyId: null,
       hubApiBaseUrl: null,
       dashboardBaseUrl: null,

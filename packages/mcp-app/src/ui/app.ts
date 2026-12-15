@@ -1,3 +1,4 @@
+import type { UpdateState } from "../updater.ts";
 import { mountTide, windows } from "./tide/dial.ts";
 import {
   App,
@@ -1408,6 +1409,65 @@ class FamilyControlUiController {
     // Primary stylesheet (`APP_CSS`) is pre-inlined into `<style id="fc-app-inline-styles">` by `build.mjs`.
   }
 
+  private update: UpdateState = {phase:"idle"};
+  private updateReading = false;
+  private updateNext = 0;
+  private updateShown = false;
+  private async readUpdate(action: "status" | "check" | "install" = "status") {
+    if (this.updateReading || !this.connected || !this.hostCaps?.serverTools) return;
+    this.updateReading = true;
+    const previous = this.update;
+    if (action !== "status") {
+      this.updateShown = true;
+      this.update = {phase:action === "check" ? "checking" : "downloading", version:previous.version};
+      this.render(true);
+    }
+    try {
+      const res = await this.app.callServerTool({ name:"ui_plugin_update", arguments:{ action, version:previous.version } });
+      const next = res.structuredContent?.update as UpdateState | undefined;
+      if (!next?.phase) throw Error("No update state");
+      this.update = next;
+      if (next.phase === "available" && previous.version !== next.version) this.updateShown = true;
+      if (previous.phase === "current" && next.phase === "current" && action === "status") this.updateShown = false;
+    } catch {
+      this.update = action === "status" ? previous : {phase:"failed",reason:"network"};
+    } finally {
+      this.updateReading = false;
+      this.updateNext = Date.now() + (["checking","installing","downloading","waiting"].includes(this.update.phase) ? 3000 : 300000);
+      if (action !== "status" || JSON.stringify(previous) !== JSON.stringify(this.update)) this.render(true);
+    }
+  }
+
+  private updateNotice(): string {
+    const {phase, version, reason} = this.update;
+    if (!this.updateShown || phase === "idle") return "";
+    const en = this.locale === "en";
+    const v = version ? "v" + escapeHtml(version) : "";
+    const messages = {
+      checking: ["正在检查更新…","Checking for updates…"],
+      current: ["已是最新版本","Up to date"],
+      available: ["发现新版本 " + v, "Update available · " + v],
+      downloading: ["正在下载并校验 " + v, "Downloading and verifying " + v],
+      waiting: ["已校验，等待对话空闲后自动安装","Verified. Waiting for conversations to finish."],
+      installing: ["正在安装 " + v, "Installing " + v],
+      installed: [v + " 已安装，重新打开面板查看新版",v + " installed. Reopen the panel to see changes."],
+      reload_pending: [v + " 已安装，稍后重新启用插件即可生效",v + " installed. Re-enable the plugin when convenient."],
+      failed: ({
+        network:["无法连接 GitHub，请稍后重试","Could not reach GitHub. Try again later."],
+        integrity:["更新包校验失败，已停止安装","Verification failed. Installation stopped."],
+        location:["仅支持默认目录的正式安装","Automatic updates require the default installation folder."],
+        busy:["另一窗口正在检查或更新","Another window is checking or updating."],
+        install:["未能完成自动安装，请稍后重试","Automatic installation could not finish. Try again later."],
+      })[reason ?? "install"],
+    };
+    const busy = ["checking","installing","waiting","downloading"].includes(phase);
+    const btn = phase === "available" ? '<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="install-update">' + (en?"Update now":"一键更新") + '</button>' : "";
+    return '<div class="fc-banner fc-banner-' + (phase === "failed" ? "warning" : phase === "installed" || phase === "current" ? "success" : "info") +
+      '" role="status"><div class="fc-banner-top"><span class="fc-banner-title">' + messages[phase][en ? 1 : 0] +
+      '</span><div>' + btn + (busy ? "" : '<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="hide-update">' + (en?"Dismiss":"关闭") + '</button>') +
+      '</div></div>' + (phase === "available" ? '<div class="fc-banner-body">' + (en?"Download from GitHub. Applies when idle.":"从 GitHub 下载，等对话空闲后自动安装，保留绑定和设置。") + '</div>' : "") + '</div>';
+  }
+
   private switchPollKey = 0;
   private switchPollCount = 0;
   private switchNextPoll = 0;
@@ -1447,14 +1507,32 @@ class FamilyControlUiController {
   }
 
   private startCountdownTicker(): void {
-    let lastRosterCheck = Date.now();
-    window.addEventListener("focus", () => { void this.readSwitchProgress(true); });
+    let lastRosterCheck = Date.now(), lastIdentityRead = 0;
+    const checkIdentity = async () => {
+      if (document.hidden || this.busyAction || !this.connected || !this.hostCaps?.serverTools || this.switchReading) return;
+      lastIdentityRead = Date.now();
+      const tab = this.activeTab;
+      try {
+        const result = await this.app.callServerTool({name:"ui_get_state",arguments:{identityOnly:true}});
+        const local = result.structuredContent, snap = this.view.snapshot;
+        if (!local || local.generation === undefined || this.busyAction || tab !== this.activeTab) return;
+        const changed = local.generation !== (snap.identityGeneration ?? 0) ||
+          local.mode !== snap.mode || local.pending !== Boolean(snap.pendingSwitch);
+        if (!changed && (tab !== "quota" || local.quotaAt === (snap.quotaUpdatedAtMs ?? 0))) return;
+        await this.callUiTool("ui_get_state", { tab }, true);
+        if (changed && this.activeTab === "family" && !this.view.snapshot.pendingSwitch) void this.autoLoadRoster(true);
+      } catch { /* The plugin may be reloading. */ }
+    };
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkIdentity(); });
+    window.addEventListener("focus", () => { void this.readSwitchProgress(true); void this.readUpdate(); });
     document.addEventListener("visibilitychange", () => { void this.readSwitchProgress(true); });
     setInterval(() => {
+      if (Date.now() - lastIdentityRead >= 15000) void checkIdentity();
+      if (!document.hidden && Date.now() >= this.updateNext && !this.busyAction) void this.readUpdate();
       if (this.view.switchIntent) void this.readSwitchProgress();
       const nowMs = Date.now();
       if (this.activeTab === "family" && !document.hidden && !this.busyAction &&
-          this.view.snapshot.mode === "authorized_family" && nowMs - lastRosterCheck >= 30 * 60_000) {
+          this.view.hub.enrolled && !this.view.snapshot.pendingSwitch && this.view.snapshot.mode !== "signed_out" && nowMs - lastRosterCheck >= 30 * 60_000) {
         lastRosterCheck = nowMs;
         void this.autoLoadRoster(true);
       }
@@ -1857,7 +1935,8 @@ class FamilyControlUiController {
     }
 
     const familyRequest = /^ui_(get_roster|chat_|list_grants|vote_grant|slot_queue)/.test(toolName);
-    if (familyRequest && this.view.hub.airGapped) return null;
+    const readOnlyRoster = toolName === "ui_get_roster" && this.view.snapshot.mode === "personal_bypass";
+    if (familyRequest && this.view.hub.airGapped && !readOnlyRoster) return null;
     const generation = this.view.snapshot.identityGeneration;
     this.busyAction = toolName;
     this.render(true);
@@ -1883,8 +1962,10 @@ class FamilyControlUiController {
         this.render(true);
         return null;
       }
-      if (familyRequest && (generation !== this.view.snapshot.identityGeneration || this.view.hub.airGapped)) return null;
+      if (familyRequest && (generation !== this.view.snapshot.identityGeneration || (this.view.hub.airGapped && !readOnlyRoster))) return null;
       const structured = (res.structuredContent ?? {}) as Record<string, unknown>;
+      if (toolName === "ui_get_roster" && structured.generation !== undefined &&
+          structured.generation !== (this.view.snapshot.identityGeneration ?? 0)) return null;
       this.ingestServerState(structured);
       return structured;
     } catch (err) {
@@ -1901,6 +1982,7 @@ class FamilyControlUiController {
   private async autoLoadRoster(silent = true): Promise<void> {
     if (!this.connected || !this.hostCaps?.serverTools) return;
     const res = await this.callUiTool("ui_get_roster", {}, silent);
+    if (!res?.roster) { this.loadedRoster = null; this.render(true); return; }
     if (res && res.roster && typeof res.roster === "object") {
       this.loadedRoster = res.roster as FamilyRosterViewResult;
       if (!silent) {
@@ -2198,6 +2280,11 @@ class FamilyControlUiController {
         return;
       }
 
+      if (action === "check-update" || action === "install-update") {
+        void this.readUpdate(action === "check-update" ? "check" : "install");
+        return;
+      }
+      if (action === "hide-update") { this.updateShown = false; this.render(true); return; }
       if (action === "retry-connect") {
         void this.connectToHost();
         return;
@@ -4597,6 +4684,19 @@ class FamilyControlUiController {
     const violations =
       roster?.recentViolations ?? this.view.recentViolations ?? [];
     const enrolled = this.view.hub.enrolled || Boolean(roster?.enrolled);
+    const zh = this.locale !== "en";
+    const personal = this.view.snapshot.mode === "personal_bypass";
+    const currentLabel = personal ? (zh ? "当前账号 · 未加入家庭" : "Current account · Personal")
+      : t(this.locale, "family_card_title") + (roster?.familyId && !this.view.hub.airGapped
+        ? (zh ? " · 当前家庭 " : " · Active family ") + roster.familyId.slice(0,8) : "");
+    const otherCards = (roster?.readOnlyFamilies ?? []).map(f =>
+      `<section class="fc-card"><div class="fc-card-head">
+         <div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("users",15)}${zh?"已加入的家庭":"Saved family"} · ${escapeHtml(f.familyId.slice(0,8))}</h3>
+         <p class="fc-card-desc">${zh?"仅查看成员用量，不参与当前账号的配额和限制。":"Usage only. Does not affect the current account."}</p></div>
+         <span class="fc-badge fc-badge-neutral">${zh?"只读":"Read only"}</span></div>
+         ${f.unavailable ? '<div class="fc-meta-note">'+(zh?"暂时无法查看，请检查连接或成员权限。":"Unavailable. Check connection or access.")+'</div>'
+           : '<div class="fc-roster-grid">' + f.members.map(m=>this.renderRosterMemberCard(m)).join("") + '</div>'}
+       </section>`).join("");
 
     return `
       ${this.renderOfflineEnrollBanner()}
@@ -4605,7 +4705,7 @@ class FamilyControlUiController {
       <section class="fc-card">
         <div class="fc-card-head">
           <div class="fc-card-titles">
-            <h3 class="fc-card-title">${fcIcon("users", 15)}${escapeHtml(t(this.locale, "family_card_title"))}</h3>
+            <h3 class="fc-card-title">${fcIcon("users", 15)}${escapeHtml(currentLabel)}</h3>
             <p class="fc-card-desc">${escapeHtml(t(this.locale, "family_card_desc"))}</p>
           </div>
           <button
@@ -4620,10 +4720,10 @@ class FamilyControlUiController {
         </div>
 
         ${
-          !enrolled
+          !enrolled || personal
             ? `<div class="fc-well-row">
                  <div class="fc-row-between">
-                   <span class="fc-meta-note">${escapeHtml(t(this.locale, "family_empty_unenrolled"))}</span>
+                   <span class="fc-meta-note">${escapeHtml(personal ? (zh ? "此账号不向旧家庭上报用量，也不受旧家庭限制。" : "No usage reporting or limits from your previous family.") : t(this.locale, "family_empty_unenrolled"))}</span>
                    <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
                      ${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}
                    </button>
@@ -4637,7 +4737,8 @@ class FamilyControlUiController {
         }
       </section>
 
-      ${this.renderViolationsCard(violations, memberMap)}
+      ${personal ? "" : this.renderViolationsCard(violations, memberMap)}
+      ${otherCards}
     `;
   }
 
@@ -6149,7 +6250,7 @@ class FamilyControlUiController {
               <div class="fc-brand-titles">
                 <div class="fc-title-row">
                   <h1 class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</h1>
-                  <span class="fc-ver-pill">v${escapeHtml(this.view.appVersion || APP_VERSION)}</span>
+                  <button type="button" class="fc-ver-pill" data-action="check-update" title="${this.locale === "en" ? "Check for updates" : "检查更新"}" ${!this.connected ? "disabled" : ""}>v${escapeHtml(this.view.appVersion || APP_VERSION)} · ${this.locale === "en" ? "Check" : "检查更新"}</button>
                 </div>
                 <span class="fc-subtitle">
                   <span>${escapeHtml(t(this.locale, "updated_prefix"))} ${escapeHtml(updatedClock)}</span>
@@ -6222,6 +6323,7 @@ class FamilyControlUiController {
 
           <main class="fc-main">
             ${disconnectedHtml}
+            ${this.updateNotice()}
             ${upgradeBannerHtml}
             ${authRevokedBannerHtml}
             ${syncErrorHtml}

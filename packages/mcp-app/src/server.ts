@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
+import { PluginUpdater } from "./updater.ts";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -125,6 +126,7 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_swarm_tree_rollups",
   "ui_safety_stats",
   "ui_clear_tamper_state",
+  "ui_plugin_update",
 ] as const;
 
 suppressSqliteExperimentalWarning();
@@ -549,6 +551,7 @@ export async function createFamilyControlMcpServer(
   pluginDataDir: string;
   auditFilePath: string;
   appHtmlPath: string;
+  updater: PluginUpdater;
 }> {
   const dirs = resolveRuntimeDirectories(options);
   const resolvedPluginRootDir = path.resolve(
@@ -721,7 +724,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.7.2，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.7.3，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -1392,11 +1395,22 @@ export async function createFamilyControlMcpServer(
   // --------------------------------------------------------------------------
   // 3. UI-Private Tools (`visibility: ["app"]` — hidden from LLM tool list!)
   // --------------------------------------------------------------------------
+  const updater = new PluginUpdater(resolvedPluginRootDir, dirs.pluginDataDir);
   const APP_ONLY_META = {
     ui: {
       visibility: ["app" as const],
     },
   };
+
+  registerAppTool(server, "ui_plugin_update", {
+    title: "Plugin updates", description: "Check and install an official release while idle.",
+    inputSchema: { action: z.enum(["status","check","install"]), version: z.string().max(24).optional() },
+    _meta: APP_ONLY_META,
+  }, async ({ action, version }) => {
+    const update = action === "check" ? await updater.check(true)
+      : action === "install" ? updater.install(version ?? "") : updater.get();
+    return toAppViewToolResult("update", { update });
+  });
 
   registerAppTool(
     server,
@@ -1405,6 +1419,7 @@ export async function createFamilyControlMcpServer(
       title: "UI Get State",
       description: "Load current Family Control UI view state.",
       inputSchema: {
+        identityOnly: z.boolean().optional(),
         tab: PanelTabSchema.optional(),
         locale: UiLocaleParamSchema.optional(),
       },
@@ -1412,6 +1427,11 @@ export async function createFamilyControlMcpServer(
     },
     async (args) => {
       try {
+        if (args?.identityOnly) {
+          const snap = await runtime.getSnapshot();
+          return toAppViewToolResult("local_identity", { generation:snap.identityGeneration ?? 0,
+            mode:snap.mode, pending:Boolean(snap.pendingSwitch), quotaAt:snap.quotaUpdatedAtMs ?? 0 });
+        }
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
@@ -1478,8 +1498,13 @@ export async function createFamilyControlMcpServer(
     },
     async () => {
       try {
+        const before = await runtime.getSnapshot();
         const roster = await runtime.getFamilyRoster();
+        const after = await runtime.getSnapshot();
+        if (before.identityGeneration !== after.identityGeneration || before.mode !== after.mode ||
+            before.pendingSwitch !== after.pendingSwitch) return toAppViewToolResult("identity_changed", {ok:false});
         return toAppViewToolResult("roster_loaded", {
+          generation:after.identityGeneration ?? 0,
           ok: true,
           roster,
         });
@@ -2737,6 +2762,7 @@ export async function createFamilyControlMcpServer(
     pluginDataDir: dirs.pluginDataDir,
     auditFilePath: dirs.auditFilePath,
     appHtmlPath,
+    updater,
   };
 }
 
@@ -3029,10 +3055,12 @@ export async function startStdioMcpServer(
     }
   }
 
+  const stopUpdates = !isTempTest ? created.updater.start() : undefined;
   let shutdownDone = false;
   const cleanupAll = (): void => {
     if (shutdownDone) return;
     shutdownDone = true;
+    stopUpdates?.();
     if (realtimeDebounce) clearTimeout(realtimeDebounce);
     if (sidecarHbDebounce !== null) {
       clearTimeout(sidecarHbDebounce);

@@ -84,7 +84,7 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
       assert.equal(healthResp.status, 200);
       const healthJson = await healthResp.json();
       assert.equal(healthJson.ok, true);
-      assert.equal(healthJson.version, "0.7.2");
+      assert.equal(healthJson.version, "0.7.3");
 
       // 2) Static dashboard HTML + ETag 304 on /app.js
       const htmlResp = await fetch(`${baseUrl}/`);

@@ -60,6 +60,13 @@ async function fixture(t: TestContext) {
         return Response.json({});
       }
       state.calls.push(url.pathname);
+      if(url.pathname.endsWith("/enroll")) return Response.json({ok:true});
+      if(url.pathname.endsWith("/roster") && url.hostname === "hub.example.test") {
+        return Response.json({familyId,serverTimeMs:Date.now(),policyRevision:1,reconciliation:[],recentViolations:[],
+          unmonitoredAnalysis:null,members:[{accountBlindId:ids[0],role:"admin",accessPolicy:"authorized",status:"active",
+          pluginInstalled:true,activeStatus:"installed_online",e2eeProfileBlob:null,lastSeenMs:Date.now(),integrityStatus:"verified",
+          clientVersion:null,todayUsage:{stepsCount:7,totalTokens:700,costMicroUsd:10},liveWindowUsedPct:12}]});
+      }
       const body = JSON.parse(String(init?.body||'{}'));
       if(url.pathname.endsWith('/identity-probe')) {
         assert.deepEqual(Object.keys(body),['accountBlindId']);
@@ -95,6 +102,45 @@ test('known accounts recheck policy, keep independent samples, and personal mode
   assert.equal((await rt.refreshNow()).mode,'personal_bypass');
   assert.equal(await rt.getFamilyRoster(), null);
   assert.deepEqual(state.calls,[]);
+});
+
+test('personal and second-family logins keep the original authorized roster read-only',async t=>{
+  const {rt,login,config,state,ids}=await fixture(t);
+  assert.equal((await rt.refreshNow()).mode,'authorized_family');
+  const next = {familyId:randomUUID(),endpointUrl:'https://second.example.test',
+    familyPasskey:'synthetic-second-passphrase',enrollmentCode:'synthetic-enrollment-code'};
+  await assert.rejects(rt.enrollFamilyHub(next), /unbound account/);
+  login(2);
+  assert.equal((await rt.refreshNow()).mode,'personal_bypass');
+  state.calls=[];
+  const saved=await rt.getReadOnlyFamilies();
+  assert.equal(saved[0]?.members[0]?.todayUsage.stepsCount,7);
+  assert.deepEqual(state.calls, ['/api/v1/agent/roster']);
+  assert.equal((await rt.getSnapshot()).activeAccountBlindId,null);
+  const second=await rt.enrollFamilyHub(next);
+  assert.equal(second.enrolled,true);
+  assert.notEqual(second.deviceId,config.deviceId);
+  assert.equal(rt.loadOrCreateConfig().familyId,next.familyId);
+  const other = await rt.getSnapshot();
+  assert.equal(other.mode,'authorized_family');
+  assert.notEqual(other.activeAccountBlindId,ids[0]);
+  assert.equal((await rt.getReadOnlyFamilies())[0]?.familyId,config.familyId);
+  assert.equal((await rt.getSnapshot()).activeAccountBlindId,other.activeAccountBlindId);
+  login(0);
+  const restored=await rt.refreshNow();
+  assert.equal(restored.activeAccountBlindId,ids[0]);
+  assert.equal(rt.loadOrCreateConfig().deviceId,config.deviceId);
+  assert.equal(restored.stateTamperDetected,false);
+  assert.equal((await rt.getReadOnlyFamilies())[0]?.unavailable,true);
+  login(2);
+  const returned=await rt.refreshNow();
+  assert.equal(returned.activeAccountBlindId,other.activeAccountBlindId);
+  assert.equal(returned.stateTamperDetected,false);
+  assert.equal(rt.loadOrCreateConfig().deviceId,second.deviceId);
+  await rt.selfEraseAndLeaveFamily({forceLocalOnly:true});
+  assert.equal(rt.loadOrCreateConfig().familyId,config.familyId);
+  login(0);
+  assert.equal((await rt.refreshNow()).activeAccountBlindId,ids[0]);
 });
 
 test('failed RPC keeps old timestamp and does not resubmit quota',async t=>{

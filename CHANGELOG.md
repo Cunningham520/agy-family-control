@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.3] - 2026-12-15
+
+- Added native release notices and a one-click update in the Family Control panel. Only stable GitHub releases are offered. After verification, the plugin waits for idle conversations and requests a plugin-only reload.
+- Account switching now restores separately enrolled families. The active account determines reporting, quota and policy. Other authorized families appear as read-only member and usage cards.
+- Clarified web login setup for existing families and checked the original profile before unlocking the vault.
+
 ## [0.7.2] - 2026-12-15
 
 - Fixed a false local state warning on first enrollment. The plugin verifies the old quota snapshot before signing it with the family key. Existing warnings can be checked under **Binding & Security**. Refresh quota and members after verification.

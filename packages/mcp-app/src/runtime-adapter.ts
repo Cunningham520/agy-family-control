@@ -1039,10 +1039,16 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
     const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
     const raw = await this.inner.getFamilyRoster();
+    const readOnlyFamilies = (await this.inner.getReadOnlyFamilies()).map(family => ({
+      ...family, members:family.members.map(m => ({...m,
+        emailMasked: !m.emailMasked || m.emailMasked.includes("***") ? m.emailMasked : maskEmailPrefix3(m.emailMasked),
+      })),
+    }));
     if (!raw) {
       const snap = await this.getSnapshot();
       return {
         serverTimeMs: Date.now(),
+        readOnlyFamilies,
         familyId: config.familyId ?? null,
         policyRevision: config.knownPolicyRevision ?? 0,
         enrolled,
@@ -1054,6 +1060,7 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     }
     return {
       serverTimeMs: raw.serverTimeMs,
+      readOnlyFamilies,
       familyId: raw.familyId ?? config.familyId ?? null,
       policyRevision: raw.policyRevision ?? config.knownPolicyRevision ?? 0,
       enrolled,
