@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.7.3', 'Root package.json must be version 0.7.3');
-  assert.equal(pluginManifest.version, '0.7.3', 'plugin.json must be version 0.7.3');
-  assert.equal(cliPkg.version, '0.7.3', 'packages/cli/package.json must be version 0.7.3');
+  assert.equal(rootPkg.version, '0.7.4', 'Root package.json must be version 0.7.4');
+  assert.equal(pluginManifest.version, '0.7.4', 'plugin.json must be version 0.7.4');
+  assert.equal(cliPkg.version, '0.7.4', 'packages/cli/package.json must be version 0.7.4');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.7.3');
+  assert.equal(manifest.version, '0.7.4');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.7.3"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.7.4"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -711,7 +711,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.3'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.4'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');

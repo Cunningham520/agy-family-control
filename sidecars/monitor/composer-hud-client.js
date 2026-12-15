@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.7.3';
+  var HUD_VERSION = '0.7.4';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken

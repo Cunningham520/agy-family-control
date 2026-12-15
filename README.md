@@ -2,11 +2,11 @@
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
   <p><strong>Antigravity 家庭组配额实时监控、防撞车协作治理与云海星衡可视化控制套件</strong></p>
-  <p><em>v0.7.3 · Windows / macOS / Linux 全平台 · 严格区分家庭号与个人号 · 0-Token <code>/fc</code> 快捷查额 · 绝不擅自降档模型 · 离线可用 / 支持自建云端同步</em></p>
+  <p><em>v0.7.4 · Windows / macOS / Linux 全平台 · 严格区分家庭号与个人号 · 0-Token <code>/fc</code> 快捷查额 · 绝不擅自降档模型 · 离线可用 / 支持自建云端同步</em></p>
 
   <p>
     <a href="./README.en.md"><img src="https://img.shields.io/badge/Docs-English%20README-2563EB?style=flat-square" alt="English README" /></a>
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.3"><img src="https://img.shields.io/badge/Release-v0.7.3-10B981?style=flat-square" alt="Release v0.7.3" /></a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4"><img src="https://img.shields.io/badge/Release-v0.7.4-10B981?style=flat-square" alt="Release v0.7.4" /></a>
     <a href="#4-快速安装windows--macos--linux与自托管部署"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
     <a href="#2-功能全景与实拍截图"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -14,10 +14,14 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.3">下载 v0.7.3</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
+  <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4">下载 v0.7.4</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
 
-**v0.7.3 更新与切号**　打开家庭配额控制，点击版本旁的「检查更新」，或等新版本通知出现后点「一键更新」。默认安装每 6 小时向 GitHub 检查一次稳定版。插件校验下载包后等待对话空闲，单独重载插件服务。若主机不支持热重载或需要更新常驻侧栏，可在方便时重新启用插件。
+**使用教程**　[中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
+
+第 2 页图解 Antigravity「插件 → 已安装」和启用状态，第 3 页开始绑定设备。网页和插件顶部都有「使用教程」。管理员用主号登录看板后，可下载中英文完整版。
+
+**更新与切号**　打开家庭配额控制，点击版本旁的「检查更新」，或等新版本通知出现后点「一键更新」。默认安装每 6 小时向 GitHub 检查一次稳定版。插件校验下载包后等待对话空闲，单独重载插件服务。若主机不支持热重载或需要更新常驻侧栏，可在方便时重新启用插件。
 
 换到未绑定账号后，在「绑定与安全」用该家庭的新加入串绑定一次。返回原账号时自动恢复原家庭。打开「家庭成员」可以查看仍授权的旧家庭用量，只有当前账号参与上报和配额限制。
 
@@ -285,7 +289,7 @@ Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 # 可选：指定版本或顺带暂存一键加入串
-powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.3 -JoinPackage "agy-join://v1/..." -Force
+powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.4 -JoinPackage "agy-join://v1/..." -Force
 ```
 
 **macOS / Linux（Bash）：**
@@ -351,7 +355,7 @@ bash ./scripts/install.sh --uninstall --purge-data
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | 完整用户操作手册、分步上手指南、排障速查与已知限制说明 |
 | [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | 切号隔离、多家庭只读授权查询与设备回执说明 |
 | [docs/06-ui.md](./docs/06-ui.md) | 云海星衡（Cloud & Tide）界面设计规范与校验说明 |
-| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.1.0` – `v0.7.3`） |
+| [CHANGELOG.md](./CHANGELOG.md) | 完整版本演进日志（`v0.1.0` – `v0.7.4`） |
 | [PRIVACY.md](./PRIVACY.md) | 隐私边界、零隐私外泄清单与退出清除机制说明 |
 | [SECURITY.md](./SECURITY.md) | 安全架构、漏洞披露与构建校验说明 |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | 开发者贡献指南与质量门禁 |

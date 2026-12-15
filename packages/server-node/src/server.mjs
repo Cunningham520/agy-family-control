@@ -4,6 +4,7 @@
 // FamilyHubDO, Zero-PII forensics, 6-channel webhooks, 3-tier ETag pricing sync).
 
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,7 @@ export async function startNodeServer({
   port = Number(process.env.PORT || 8787),
   host = process.env.HOST || "0.0.0.0",
   dbPath = process.env.DB_PATH || resolve(process.cwd(), "data", "agy-family-control.db"),
+  guidesDir = resolve(dirname(dbPath), "admin-guides"),
   migrationsDir = DEFAULT_MIGRATIONS_DIR,
   dashboardAdminToken = String(process.env.DASHBOARD_ADMIN_TOKEN || "").trim(),
   serverAccessPepper = String(process.env.SERVER_ACCESS_PEPPER || "").trim(),
@@ -78,6 +80,17 @@ export async function startNodeServer({
 
   const env = {
     DB: d1,
+    ADMIN_GUIDES: {
+      async get(key) {
+        if (!["admin-zh-CN.pdf", "admin-en.pdf"].includes(key)) return null;
+        try {
+          return { body: await readFile(resolve(guidesDir, key)) };
+        } catch (error) {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        }
+      },
+    },
     FAMILY_HUB: doNs,
     SINGLE_ORIGIN_MODE: "true",
     REALTIME_DISABLED: "true",

@@ -139,6 +139,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             </button>
             <button id="btn-clear-admin-token" type="button" class="btn btn--ghost btn--sm is-hidden" data-i18n="btnSignOutToken">退出登录</button>
           </div>
+          <button type="button" class="btn btn--secondary btn--sm" id="btn-guides" data-i18n="guideTitle" aria-haspopup="dialog">使用教程</button>
           <button id="btn-toggle-lang" type="button" class="btn btn--secondary btn--sm" aria-label="切换语言 / Switch Language">中文 / EN</button>
           <button id="btn-refresh" type="button" class="btn btn--secondary btn--sm">
             <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10" /><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" /></svg>
@@ -148,7 +149,31 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
       </header>
 
+      <dialog id="guide-dialog" class="panel" aria-labelledby="guide-title">
+        <div class="panel__body stack-list">
+          <div class="btn-row">
+            <h2 id="guide-title" class="panel__title" data-i18n="guideTitle">使用教程</h2>
+            <button id="close-guides" type="button" class="btn btn--ghost btn--sm" data-i18n="guideClose">关闭</button>
+          </div>
+          <div id="guide-admin" class="is-hidden">
+            <p class="panel__desc" data-i18n="guideAdmin">管理员完整版 · PDF</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn--primary" data-guide-lang="zh-CN">中文</button>
+              <button type="button" class="btn btn--primary" data-guide-lang="en">English</button>
+            </div>
+          </div>
+          <div>
+            <p class="panel__desc" data-i18n="guideMember">成员使用指南 · PDF</p>
+            <div class="btn-row">
+              <a class="btn btn--secondary" target="_blank" rel="noopener noreferrer" href="https://github.com/Cunningham520/agy-family-control/blob/main/docs/guides/member-zh-CN.pdf">中文</a>
+              <a class="btn btn--secondary" target="_blank" rel="noopener noreferrer" href="https://github.com/Cunningham520/agy-family-control/blob/main/docs/guides/member-en.pdf">English</a>
+            </div>
+          </div>
+          <div id="guide-alert" role="status"></div>
+        </div>
+      </dialog>
       <main class="canvas">
+        <p class="alert-strip alert-strip--info is-hidden" id="guide-login" data-i18n="guideLogin">登录后将打开与你的权限对应的使用教程。</p>
         <!-- 60s Pre-Auto-Lock Warning Bar -->
         <section id="vault-autolock-bar" class="banner banner--warn is-hidden" role="alert">
           <svg class="icon banner__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
@@ -1536,7 +1561,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.3 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.4 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -2119,6 +2144,12 @@ body.privacy-blur #models-breakdown-host {
   flex-wrap: wrap;
 }
 
+#guide-dialog { margin: auto; width: min(380px, 92vw); max-height: 90vh; overflow: auto; }
+#guide-dialog:not([open]), #guide-alert:empty { display: none; }
+#guide-dialog::backdrop { background: rgb(8 21 30 / 55%); }
+#guide-dialog .btn-row { display:flex; gap:10px; justify-content:space-between; align-items:center; }
+#guide-dialog .btn-row > :is(a,button):not(#close-guides) { flex:1; }
+#guide-dialog .panel__desc { margin-bottom:8px; }
 .topbar-more-btn {
   display: none;
 }
@@ -5289,6 +5320,9 @@ export const I18N = {
     btnTheme: "主题",
     btnThemeAria: "切换亮色或暗色主题",
     btnRefresh: "刷新",
+    guideTitle: "使用教程", guideAdmin: "管理员完整版 · PDF", guideMember: "成员使用指南 · PDF",
+    guideClose: "关闭", guideLogin: "登录后将打开与你的权限对应的使用教程。",
+    guideError: "无法下载，请确认管理员登录状态及服务器上的教程文件。",
     btnMoreMenu: "更多",
     btnShow: "显示",
     btnHide: "隐藏",
@@ -5894,7 +5928,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.3 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.7.4 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6143,6 +6177,9 @@ export const I18N = {
     btnTheme: "Theme",
     btnThemeAria: "Toggle light or dark color theme",
     btnRefresh: "Refresh",
+    guideTitle: "User guides", guideAdmin: "Administrator handbook · PDF", guideMember: "Member guide · PDF",
+    guideClose: "Close", guideLogin: "Sign in to open the guides available to your role.",
+    guideError: "Download failed. Check your admin sign-in and the guide files on the server.",
     btnMoreMenu: "More",
     btnShow: "Show",
     btnHide: "Hide",
@@ -6393,7 +6430,7 @@ export const I18N = {
     enrollExpiredTag: "Expired",
 
     seatClaimTitle: "Claim Your Family Seat",
-    seatClaimDesc: "Viewing quotas needs no sign-in. Claim your seat via the plugin link or your 6-digit PIN to vote, reserve slots, or chat.",
+    seatClaimDesc: "Viewing quotas requires no seat claim. Claim your seat via the plugin link or your 6-digit PIN to vote, reserve slots, or chat.",
     seatClaimSelectLabel: "Select Your Seat",
     seatClaimPinLabel: "6-Digit Personal PIN",
     btnClaimSeat: "Verify & Bind Seat",
@@ -6748,7 +6785,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.3 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.7.4 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -7029,6 +7066,8 @@ function formatAuditAction(actionEnum) {
 // ============================================================================
 export function resolveInitialLocale() {
   try {
+    const requested = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("guide");
+    if (requested === "en" || requested === "zh-CN") return requested;
     if (typeof localStorage !== "undefined") {
       const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
       if (saved === "en" || saved === "zh-CN") return saved;
@@ -8863,7 +8902,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.7.3 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.7.4 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -9314,9 +9353,9 @@ function tickLiveTimers() {
 // ============================================================================
 // API Client & Resilient WebSocket Engine (B-07 + U07)
 // ============================================================================
-async function apiFetch(path, options = {}) {
+async function apiFetch(path, options = {}, pdf = false) {
   const headers = new Headers(options.headers || {});
-  headers.set("Accept", "application/json");
+  headers.set("Accept", pdf ? "application/pdf" : "application/json");
   if (vaultState.ownerUnlocked && vaultState.ownerAuthProofHex) {
     headers.set("X-Agy-Owner-Proof", vaultState.ownerAuthProofHex);
   } else if (appState.authMode === "family_key" && vaultState.memberAuthProofHex) {
@@ -9332,6 +9371,10 @@ async function apiFetch(path, options = {}) {
     headers.set("Content-Type", "application/json");
   }
   const resp = await fetch(path, { ...options, redirect: "error", headers });
+  if (pdf && resp.ok) {
+    if (resp.headers.get("Content-Type")?.split(";")[0] !== "application/pdf") throw new Error("invalid_pdf");
+    return resp.blob();
+  }
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     const code = data.error || "HTTP_" + resp.status;
@@ -11140,6 +11183,17 @@ function applyDashboardViewMode() {
 // ============================================================================
 // Master Renderer (\`renderAll\`) & Chat / Owner Sub-Renderers
 // ============================================================================
+function canDownloadAdminGuide() {
+  return !appState.isDemo && !appState.needsAdminAuth && !appState.needsBootstrap &&
+    appState.summary?.viewer?.role === "admin";
+}
+function openGuides() {
+  document.getElementById("guide-admin").classList.toggle("is-hidden", !canDownloadAdminGuide());
+  document.getElementById("guide-alert").textContent = "";
+  const dialog = document.getElementById("guide-dialog");
+  if (!dialog.open) dialog.showModal();
+}
+
 async function renderAll() {
   if (typeof document === "undefined") return;
   applyStaticI18nToDom();
@@ -11150,6 +11204,16 @@ async function renderAll() {
   const showAuthCard = appState.needsAdminAuth && !appState.isDemo;
   const showBootstrap = appState.needsBootstrap && !appState.needsAdminAuth;
   const showWorkspace = !showAuthCard && !showBootstrap;
+  document.getElementById("guide-admin")?.classList.toggle("is-hidden", !canDownloadAdminGuide());
+  const guideLang = new URLSearchParams(window.location.search).get("guide");
+  const requestedGuide = guideLang === "en" || guideLang === "zh-CN";
+  document.getElementById("guide-login")?.classList.toggle("is-hidden", !requestedGuide || !showAuthCard);
+  if (requestedGuide && !appState.isDemo && showWorkspace && summary?.viewer) {
+    const here = new URL(window.location.href);
+    here.searchParams.delete("guide");
+    window.history.replaceState(null, "", here);
+    openGuides();
+  }
   const members = appState.membersData?.members || [];
   const devices = appState.membersData?.devices || [];
   const nowMs = Date.now();
@@ -15033,6 +15097,22 @@ function wireEvents() {
     writeBoolPref(PRIVACY_BLUR_STORAGE_KEY, appState.privacyBlur);
     applyStaticI18nToDom();
   });
+
+  document.getElementById("btn-guides")?.addEventListener("click", openGuides);
+  document.getElementById("close-guides")?.addEventListener("click", () => document.getElementById("guide-dialog").close());
+  document.querySelectorAll("[data-guide-lang]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (!canDownloadAdminGuide()) return;
+    btn.disabled = true;
+    const status = document.getElementById("guide-alert");
+    status.textContent = "";
+    try {
+      const lang = btn.dataset.guideLang;
+      const blob = await apiFetch("/api/v1/dashboard/admin-guide?lang=" + lang, { cache: "no-store" }, true);
+      if (canDownloadAdminGuide()) downloadBlobFile("AGY-admin-" + lang + ".pdf", blob, "application/pdf");
+    } catch {
+      status.textContent = t("guideError");
+    } finally { btn.disabled = false; }
+  }));
 
   document.getElementById("btn-toggle-lang")?.addEventListener("click", async () => {
     appState.locale = appState.locale === "zh-CN" ? "en" : "zh-CN";

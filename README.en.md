@@ -2,11 +2,11 @@
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
   <p><strong>Real-time quota monitoring, collision-free coordination &amp; Cloud &amp; Tide visual console for Antigravity family groups</strong></p>
-  <p><em>v0.7.3 · Windows / macOS / Linux · Strict Family vs. Personal Isolation · 0-Token <code>/fc</code> Commands · Never Auto-Downgrades · Offline-Ready or Self-Hosted</em></p>
+  <p><em>v0.7.4 · Windows / macOS / Linux · Strict Family vs. Personal Isolation · 0-Token <code>/fc</code> Commands · Never Auto-Downgrades · Offline-Ready or Self-Hosted</em></p>
 
   <p>
     <a href="./README.md"><img src="https://img.shields.io/badge/文档-简体中文（默认）-2563EB?style=flat-square" alt="Chinese README (Default)" /></a>
-    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.3"><img src="https://img.shields.io/badge/Release-v0.7.3-10B981?style=flat-square" alt="Release v0.7.3" /></a>
+    <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4"><img src="https://img.shields.io/badge/Release-v0.7.4-10B981?style=flat-square" alt="Release v0.7.4" /></a>
     <a href="#4-quickstart-windows--macos--linux--self-hosting"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platform Windows macOS Linux" /></a>
     <a href="#2-features--live-screenshots"><img src="https://img.shields.io/badge/Antigravity-Native%20Plugin%20%2B%20MCP%20App%20%2B%20CLI-0EA5E9?style=flat-square" alt="Antigravity Plugin" /></a>
     <a href="./PRIVACY.md"><img src="https://img.shields.io/badge/Privacy-Zero--Knowledge%20E2EE-6366F1?style=flat-square" alt="Zero-Knowledge E2EE" /></a>
@@ -14,8 +14,12 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=flat-square" alt="License MIT" /></a>
   </p>
 
-  <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.3">Download v0.7.3</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
+  <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.4">Download v0.7.4</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
+
+**Illustrated guides**  [中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
+
+See page 2 for Antigravity → Plugins → Installed and page 3 for enrollment. Open **User guide** in the plugin or **User guides** on the dashboard. Sign in as an administrator on your dashboard to download the full handbook in either language.
 
 **Updates and linked families** — Default installations check GitHub for stable releases every six hours. Select **Update now** in Family Control to download and verify a release. Installation and plugin reload wait for idle conversations. Re-enable the plugin later if the host cannot reload it or to refresh a resident sidecar.
 
@@ -286,7 +290,7 @@ Select-String -Pattern "install-from-release\.ps1" -Path .\SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 # Optional: pin version or pre-stage a family join URI
-powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.3 -JoinPackage "agy-join://v1/..." -Force
+powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.7.4 -JoinPackage "agy-join://v1/..." -Force
 ```
 
 **macOS / Linux (Bash):**
@@ -352,7 +356,7 @@ Offline standalone mode works immediately with zero outbound requests. For 2–6
 | [docs/04-操作手册-功能介绍与已知限制.md](./docs/04-操作手册-功能介绍与已知限制.md) | Complete Chinese operations manual, onboarding guide & known limitations |
 | [docs/05-切号与多家庭只读查询.md](./docs/05-切号与多家庭只读查询.md) | Account switching, multi-family read-only viewing & device receipts |
 | [docs/06-ui.md](./docs/06-ui.md) | Cloud & Tide visual design system guide & verification |
-| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.1.0` – `v0.7.3`) |
+| [CHANGELOG.md](./CHANGELOG.md) | Full release history (`v0.1.0` – `v0.7.4`) |
 | [PRIVACY.md](./PRIVACY.md) | Privacy boundaries, zero-exfiltration rules & self-erase details |
 | [SECURITY.md](./SECURITY.md) | Security architecture, vulnerability disclosure & build verification |
 | [CONTRIBUTING.md](./CONTRIBUTING.md) | Contributor guidelines & verification gates |

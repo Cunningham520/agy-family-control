@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export interface Env {
+  /** Private PDF store. Only the authenticated admin route may access these objects. */
+  ADMIN_GUIDES?: { get(key: string): Promise<{ body: BodyInit } | null> };
   DB: D1Database;
   FAMILY_HUB: DurableObjectNamespace;
   DASHBOARD_HOST: string;

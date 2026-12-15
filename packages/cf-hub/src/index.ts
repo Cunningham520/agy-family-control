@@ -3045,6 +3045,20 @@ async function handleDashboardHost(
 
   const member: AuthenticatedDashboardMember = accessAuth.principal;
 
+  if (method === "GET" && path === "/api/v1/dashboard/admin-guide") {
+    if (member.role !== "admin") return dashboardJson({ error: "admin_required" }, 403);
+    const lang = url.searchParams.get("lang");
+    if (lang !== "zh-CN" && lang !== "en") return dashboardJson({ error: "invalid_language" }, 400);
+    const filename = "admin-" + lang + ".pdf";
+    const file = await env.ADMIN_GUIDES?.get(filename);
+    if (!file) return dashboardJson({ error: "guide_unavailable" }, 404);
+    const headers = buildDashboardSecurityHeaders("application/pdf", {
+      "Content-Disposition": 'attachment; filename="' + filename + '"',
+      "Cache-Control": "private, no-store",
+    });
+    return new Response(file.body, { headers });
+  }
+
   if (method === "POST" && path === "/api/v1/dashboard/view-access") {
     if (member.role !== "admin") return dashboardJson({error:"admin_required"},403);
     const action = (parsedMutationData as {action?:string}|null)?.action;

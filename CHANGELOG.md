@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.4] - 2026-12-15
+
+- Added illustrated member guides in English and Simplified Chinese, including the Antigravity plugin manager, device enrollment and sign-in troubleshooting.
+- Added guide links to the plugin and dashboard. The dashboard checks administrator authorization before serving the full handbook and disables caching of private downloads.
+- Self-hosted Node deployments can supply admin-en.pdf and admin-zh-CN.pdf in the private admin-guides directory beside the database. Workers can use a private ADMIN_GUIDES object binding with the same keys.
+
 ## [0.7.3] - 2026-12-15
 
 - Added native release notices and a one-click update in the Family Control panel. Only stable GitHub releases are offered. After verification, the plugin waits for idle conversations and requests a plugin-only reload.

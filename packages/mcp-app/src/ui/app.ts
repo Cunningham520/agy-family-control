@@ -2125,6 +2125,24 @@ class FamilyControlUiController {
     this.render(true);
   }
 
+  private async openUserGuide(): Promise<void> {
+    const { hub, snapshot } = this.view;
+    const lang = this.locale === "en" ? "en" : "zh-CN";
+    let url = "https://github.com/Cunningham520/agy-family-control/blob/main/docs/guides/member-" + lang + ".pdf";
+    if (this.connected && hub.enrolled && !hub.airGapped && !snapshot.pendingSwitch &&
+        snapshot.activeAccountBlindId && hub.dashboardOrigin?.startsWith("https://")) {
+      if (!this.loadedRoster?.enrolled) await this.autoLoadRoster(true);
+      if (this.view.snapshot.identityGeneration !== snapshot.identityGeneration ||
+          this.view.snapshot.activeAccountBlindId !== snapshot.activeAccountBlindId ||
+          this.view.hub.dashboardOrigin !== hub.dashboardOrigin || this.view.hub.airGapped) return;
+      // The roster is only a navigation hint. The dashboard checks the signed-in role again.
+      if (this.loadedRoster?.members.some(m => m.accountBlindId === snapshot.activeAccountBlindId && m.role === "admin")) {
+        url = hub.dashboardOrigin + "/?guide=" + lang;
+      }
+    }
+    await this.handleOpenExternalLink(url);
+  }
+
   private async handleOpenExternalLink(url: string): Promise<void> {
     if (!url) return;
     if (this.connected && this.hostCaps?.openLinks) {
@@ -2235,6 +2253,10 @@ class FamilyControlUiController {
       const action = target.getAttribute("data-action");
       if (!action) return;
 
+      if (action === "user-guide") {
+        void this.openUserGuide();
+        return;
+      }
       if (action === "set-locale") {
         const nextLoc = target.getAttribute("data-locale");
         if (nextLoc === "zh-CN" || nextLoc === "en") {
@@ -6280,6 +6302,9 @@ class FamilyControlUiController {
               >
                 ${fcIcon(themeOverride === "light" ? "sun" : "moon", 13)}
                 <span>${escapeHtml(themeLabel)}</span>
+              </button>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="user-guide">
+                ${fcIcon("external", 13)}${this.locale === "en" ? "User guide" : "使用教程"}
               </button>
               ${this.renderLanguageTogglePill()}
               <button

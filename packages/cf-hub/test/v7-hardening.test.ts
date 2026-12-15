@@ -683,6 +683,24 @@ describe("packages/cf-hub v0.7.0 Hardening, Forensics, Pricing & Portability Sui
     };
     assert.equal(summaryJson.wrappedDataKeyBlob, wrappedBlob);
     assert.equal(summaryJson.keyEpochs.length, 1);
+    const guide = (lang: string, headers: Record<string, string> = {}) =>
+      h.dashFetch("GET", "/api/v1/dashboard/admin-guide?lang=" + lang, { headers });
+    const owner = { "X-Agy-Owner-Proof": ownKeys.ownerAuthProofHex };
+    const member = { "X-Agy-Family-Proof": famKeys.memberAuthProofHex };
+    assert.equal((await guide("en")).status, 401);
+    assert.equal((await guide("en", owner)).status, 404);
+    const requested: string[] = [];
+    h.env.ADMIN_GUIDES = { async get(key) { requested.push(key); return { body: "%PDF-" + key }; } };
+    for (const lang of ["en", "zh-CN"]) {
+      assert.equal((await guide(lang, member)).status, 403);
+      const pdf = await guide(lang, owner);
+      assert.equal(pdf.status, 200);
+      assert.equal(pdf.headers.get("content-type"), "application/pdf");
+      assert.match(pdf.headers.get("cache-control")!, /no-store/);
+      assert.equal(await pdf.text(), "%PDF-admin-" + lang + ".pdf");
+    }
+    assert.equal((await guide("fr", owner)).status, 400);
+    assert.deepEqual(requested, ["admin-en.pdf", "admin-zh-CN.pdf"]);
     const access = (action:string) => h.dashFetch("POST", "/api/v1/dashboard/view-access", {
       headers:{"X-Agy-Owner-Proof":ownKeys.ownerAuthProofHex},body:{action},
     });
