@@ -9,6 +9,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import {
   ACTIVE_ANTIGRAVITY_CRED_TARGET,
+  ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
   analyzeQuotaCheckpointSegment,
   buildPosixProcessMatchers,
   completeAddLocalAccount,
@@ -468,6 +469,53 @@ describe("v0.8.0 OS-keyring account switching, avatars, Ultra 20x/5x tiers & mul
         fs.readFileSync(path.join(ptDir, "accounts.json"), "utf8"),
       ) as { activeId: string };
       assert.equal(syncedPtAfterSwitch.activeId, "acct-22222222");
+
+      // Antigravity 2.41.1+ unified credential target (`gemini:antigravity-unified`): backs up active account even when legacy `gemini:antigravity` is absent, and updates BOTH targets on switch!
+      const emailUnifiedOnly = "unified.only@example.com";
+      const keyUnifiedOnly = deriveLocalProfileKey(emailUnifiedOnly);
+      vault.removeTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET);
+      vault.seedTarget(
+        ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+        makeCredBlob(emailUnifiedOnly, "1//rt-unified-only"),
+      );
+      upsertLocalAccountProfile(
+        path.join(dataDir, "account-profiles.json"),
+        { email: emailUnifiedOnly, planTier: "Ultra 20x", setActive: true, buckets: [] },
+        nowMs + 1000,
+      );
+      const unifiedSync = syncLocalAccountVaultAndPowertoolsInterop({
+        pluginDataDir: dataDir,
+        userHomeDir: homeDir,
+        powertoolsDataDir: ptDir,
+        vault,
+        nowMs: nowMs + 1000,
+      });
+      assert.equal(unifiedSync.activeBackedUp, true);
+      const unifiedProf = unifiedSync.store.profiles.find((p) => p.profileKey === keyUnifiedOnly);
+      assert.equal(unifiedProf?.hasCredential, true);
+      assert.equal(unifiedProf?.needsRelogin, false);
+
+      relaunchedTarget = "";
+      const switchBackRes = await switchLocalAccount({
+        pluginDataDir: dataDir,
+        pluginRootDir: tmpRoot,
+        profileKey: key2,
+        userHomeDir: homeDir,
+        appDataDir: appData,
+        powertoolsDataDir: ptDir,
+        env: { APPDATA: appData, LOCALAPPDATA: tmpRoot },
+        vault,
+        targetOverride: fakeExe,
+        spawnProcess: mockWorkerLauncher,
+        ackTimeoutMs: 2000,
+        nowMs: nowMs + 2000,
+      });
+      assert.equal(switchBackRes.ok, true);
+      for (let i = 0; i < 40 && !relaunchedTarget; i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.equal(vault.inspectTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET).profileKey, key2);
+      assert.equal(vault.inspectTarget(ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET).profileKey, key2);
 
       // Test prepareAddLocalAccount + completeAddLocalAccount for a brand-new 4th account
       const prep = prepareAddLocalAccount({

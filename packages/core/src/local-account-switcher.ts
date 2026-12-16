@@ -44,6 +44,7 @@ import {
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export const ACTIVE_ANTIGRAVITY_CRED_TARGET = "gemini:antigravity";
+export const ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET = "gemini:antigravity-unified";
 export const FC_ACCOUNT_CRED_PREFIX = "agy-family-control:account:";
 export const PT_ACCOUNT_CRED_PREFIX = "agy-powertools:account:";
 
@@ -127,12 +128,54 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, Math.max(0, ms)));
 }
 
+function canonicalizePathForCompare(p: string): string {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    try {
+      const parentReal = fs.realpathSync.native(path.dirname(resolved));
+      return path.join(parentReal, path.basename(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
 function samePath(a: string, b: string): boolean {
-  const ra = path.resolve(a);
-  const rb = path.resolve(b);
-  return process.platform === "win32"
+  const ra = canonicalizePathForCompare(a);
+  const rb = canonicalizePathForCompare(b);
+  return process.platform === "win32" || process.platform === "darwin"
     ? ra.toLowerCase() === rb.toLowerCase()
     : ra === rb;
+}
+
+function pickActiveAntigravityCredential(
+  inspected: ReadonlyMap<string, InspectedCredentialSlot>,
+  preferredProfileKey?: string | null,
+): { target: string; slot: InspectedCredentialSlot | undefined } {
+  const unified = inspected.get(ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET);
+  const legacy = inspected.get(ACTIVE_ANTIGRAVITY_CRED_TARGET);
+  const validUnified = Boolean(unified?.ok && unified.exists && !unified.emailConflict && unified.profileKey);
+  const validLegacy = Boolean(legacy?.ok && legacy.exists && !legacy.emailConflict && legacy.profileKey);
+  if (preferredProfileKey) {
+    if (validUnified && unified!.profileKey === preferredProfileKey) {
+      return { target: ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET, slot: unified };
+    }
+    if (validLegacy && legacy!.profileKey === preferredProfileKey) {
+      return { target: ACTIVE_ANTIGRAVITY_CRED_TARGET, slot: legacy };
+    }
+  }
+  if (validUnified) {
+    return { target: ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET, slot: unified };
+  }
+  if (validLegacy) {
+    return { target: ACTIVE_ANTIGRAVITY_CRED_TARGET, slot: legacy };
+  }
+  if (unified?.exists) {
+    return { target: ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET, slot: unified };
+  }
+  return { target: ACTIVE_ANTIGRAVITY_CRED_TARGET, slot: legacy };
 }
 
 function normalizeCredEmail(raw: unknown): string {
@@ -321,6 +364,9 @@ export function ptVaultTargetForAccountId(ptAccountId: string): string {
 function splitPosixCredTarget(target: string): { service: string; account: string } {
   if (target === ACTIVE_ANTIGRAVITY_CRED_TARGET) {
     return { service: "gemini", account: "antigravity" };
+  }
+  if (target === ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET) {
+    return { service: "gemini", account: "antigravity-unified" };
   }
   if (target.startsWith(FC_ACCOUNT_CRED_PREFIX)) {
     const key = target.slice(FC_ACCOUNT_CRED_PREFIX.length).trim().toLowerCase();
@@ -756,7 +802,8 @@ class Win32CredManAccountVault implements AccountCredentialVault {
         dst: dstTarget,
         userName: opts?.dstUser ?? "antigravity",
         comment:
-          dstTarget === ACTIVE_ANTIGRAVITY_CRED_TARGET
+          dstTarget === ACTIVE_ANTIGRAVITY_CRED_TARGET ||
+          dstTarget === ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET
             ? ""
             : "agy-family-control local account backup",
         dataB64: rawBuf.toString("base64"),
@@ -1409,8 +1456,11 @@ export function syncLocalAccountVaultAndPowertoolsInterop(
     ? (ptState.accounts as RawPowertoolsAccount[])
     : [];
 
-  // Build single batched keyring inspection list
-  const targetsToInspect = new Set<string>([ACTIVE_ANTIGRAVITY_CRED_TARGET]);
+  // Build single batched keyring inspection list (covering both Antigravity 2.41+ unified target and legacy target)
+  const targetsToInspect = new Set<string>([
+    ACTIVE_ANTIGRAVITY_CRED_TARGET,
+    ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+  ]);
   for (const p of store.profiles) {
     if (PROFILE_KEY_HEX16_RE.test(p.profileKey)) {
       targetsToInspect.add(fcVaultTargetForProfileKey(p.profileKey));
@@ -1434,10 +1484,13 @@ export function syncLocalAccountVaultAndPowertoolsInterop(
     ? vault.inspectMany([...targetsToInspect])
     : new Map<string, InspectedCredentialSlot>();
 
-  const activeCred = inspected.get(ACTIVE_ANTIGRAVITY_CRED_TARGET);
+  const hintProfileKey = hintEmail ? deriveLocalProfileKey(hintEmail) : store.activeProfileKey;
+  const pickedActive = pickActiveAntigravityCredential(inspected, hintProfileKey);
+  const activeCredTarget = pickedActive.target;
+  const activeCred = pickedActive.slot;
   let activeBackedUp = false;
 
-  // 1. Back up active `gemini:antigravity` credential to `agy-family-control:account:<profileKey>`
+  // 1. Back up active `gemini:antigravity[-unified]` credential to `agy-family-control:account:<profileKey>`
   if (
     vaultSupported &&
     activeCred?.ok &&
@@ -1467,7 +1520,7 @@ export function syncLocalAccountVaultAndPowertoolsInterop(
         existingSlot.hash !== activeCred.hash ||
         existingSlot.profileKey !== activeKey
       ) {
-        const copied = vault.copyTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET, dstTarget, {
+        const copied = vault.copyTarget(activeCredTarget, dstTarget, {
           dstUser: "antigravity",
           expectedProfileKey: activeKey,
           ...(activeCred.hash ? { expectedHash: activeCred.hash } : {}),
@@ -1519,7 +1572,7 @@ export function syncLocalAccountVaultAndPowertoolsInterop(
             const ptCopied =
               ptSlot?.exists && ptSlot.hash === activeCred.hash && ptSlot.profileKey === activeKey
                 ? { ok: true, hash: ptSlot.hash, refreshHash: ptSlot.refreshHash }
-                : vault.copyTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET, ptTarget, {
+                : vault.copyTarget(activeCredTarget, ptTarget, {
                     dstUser: "antigravity",
                     expectedProfileKey: activeKey,
                     ...(activeCred.hash ? { expectedHash: activeCred.hash } : {}),
@@ -2503,6 +2556,7 @@ export async function runRelaunchWorkerJob(
           runSpawn: deps.runCommand,
         });
       const srcTarget = fcVaultTargetForProfileKey(sw.profileKey);
+      const unifiedBefore = vault.inspectTarget(ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET);
       const copied = vault.copyTarget(srcTarget, ACTIVE_ANTIGRAVITY_CRED_TARGET, {
         dstUser: "antigravity",
         expectedProfileKey: sw.profileKey,
@@ -2521,6 +2575,29 @@ export async function runRelaunchWorkerJob(
           restoreFailedReason = "credential-readback-mismatch";
         } else {
           restoredEmail = readback.email;
+          if (unifiedBefore.exists) {
+            const unifiedCopied = vault.copyTarget(
+              srcTarget,
+              ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+              {
+                dstUser: "antigravity-unified",
+                expectedProfileKey: sw.profileKey,
+                expectedHash: sw.expectedHash,
+              },
+            );
+            const unifiedReadback = unifiedCopied.ok
+              ? vault.inspectTarget(ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET)
+              : null;
+            if (
+              !unifiedCopied.ok ||
+              !unifiedReadback?.ok ||
+              !unifiedReadback.exists ||
+              unifiedReadback.profileKey !== sw.profileKey ||
+              unifiedReadback.hash !== sw.expectedHash
+            ) {
+              restoreFailedReason = "credential-unified-readback-mismatch";
+            }
+          }
         }
       }
     }
@@ -2765,9 +2842,10 @@ export async function scheduleAntigravityRelaunchJob(
   const clearScopePath = path.join(profileDir, "credential-user-scope");
 
   fs.mkdirSync(opts.pluginDataDir, { recursive: true });
-  const jobPath = path.join(opts.pluginDataDir, "relaunch-job.json");
-  const ackPath = path.join(opts.pluginDataDir, "relaunch-ack.json");
-  const logPath = path.join(opts.pluginDataDir, "relaunch-worker.log");
+  const canonicalDataDir = canonicalizePathForCompare(opts.pluginDataDir);
+  const jobPath = path.join(canonicalDataDir, "relaunch-job.json");
+  const ackPath = path.join(canonicalDataDir, "relaunch-ack.json");
+  const logPath = path.join(canonicalDataDir, "relaunch-worker.log");
   const nonce = randomUUID();
 
   const job: RelaunchWorkerJob = {
@@ -3044,14 +3122,20 @@ export async function switchLocalAccount(
     };
   }
 
-  const activeCred = vault.inspectTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET);
-  if (
-    targetKey === store.activeProfileKey &&
-    activeCred.ok &&
-    activeCred.exists &&
-    !activeCred.emailConflict &&
-    activeCred.profileKey === targetKey
-  ) {
+  const activeInspected = vault.inspectMany([
+    ACTIVE_ANTIGRAVITY_CRED_TARGET,
+    ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+  ]);
+  const legacyActive = activeInspected.get(ACTIVE_ANTIGRAVITY_CRED_TARGET);
+  const unifiedActive = activeInspected.get(ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET);
+  const hasAnyActive = Boolean(legacyActive?.exists || unifiedActive?.exists);
+  const allPresentMatchTarget =
+    hasAnyActive &&
+    (!legacyActive?.exists ||
+      (legacyActive.ok && !legacyActive.emailConflict && legacyActive.profileKey === targetKey)) &&
+    (!unifiedActive?.exists ||
+      (unifiedActive.ok && !unifiedActive.emailConflict && unifiedActive.profileKey === targetKey));
+  if (targetKey === store.activeProfileKey && allPresentMatchTarget) {
     return {
       ok: true,
       profileKey: targetKey,
@@ -3221,7 +3305,13 @@ export function prepareAddLocalAccount(opts: PrepareAddLocalAccountOptions): {
     nowMs,
   });
   const activeCred = vault.isSupported()
-    ? vault.inspectTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET)
+    ? pickActiveAntigravityCredential(
+        vault.inspectMany([
+          ACTIVE_ANTIGRAVITY_CRED_TARGET,
+          ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+        ]),
+        synced.store.activeProfileKey,
+      ).slot ?? null
     : null;
   const prevProfileKey =
     (activeCred?.exists && !activeCred.emailConflict && activeCred.profileKey) ||
@@ -3306,9 +3396,12 @@ export async function completeAddLocalAccount(
       platform: opts.platform,
       env: opts.env,
     });
-  const activeCred = vault.isSupported()
-    ? vault.inspectTarget(ACTIVE_ANTIGRAVITY_CRED_TARGET)
-    : null;
+  const inspectedAddTargets = vault.isSupported()
+    ? vault.inspectMany([
+        ACTIVE_ANTIGRAVITY_CRED_TARGET,
+        ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+      ])
+    : new Map<string, InspectedCredentialSlot>();
 
   // Probe live LS for displayName, avatar, tier, and fresh buckets if available
   const lsOpts: LsClientOptions = opts.lsOptions ?? {
@@ -3346,6 +3439,38 @@ export async function completeAddLocalAccount(
     }
   } catch {
     // Non-fatal if LS is still rotating
+  }
+
+  // Prefer LS-matched target first, then whichever target changed away from `prevProfileKey` / `prevCredHash`!
+  const candidateTargets = [
+    ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+    ACTIVE_ANTIGRAVITY_CRED_TARGET,
+  ] as const;
+  const lsKeyHint = lsEmail ? deriveLocalProfileKey(lsEmail) : null;
+  let activeCredTargetForNew: string = ACTIVE_ANTIGRAVITY_CRED_TARGET;
+  let activeCred: InspectedCredentialSlot | null = null;
+  if (vault.isSupported()) {
+    const validEntries = candidateTargets
+      .map((t) => ({ target: t, slot: inspectedAddTargets.get(t) }))
+      .filter(
+        (e): e is { target: (typeof candidateTargets)[number]; slot: InspectedCredentialSlot } =>
+          Boolean(e.slot?.ok && e.slot.exists && !e.slot.emailConflict && e.slot.profileKey),
+      );
+    const chosen =
+      (lsKeyHint ? validEntries.find((e) => e.slot.profileKey === lsKeyHint) : undefined) ??
+      (prevProfileKey
+        ? validEntries.find((e) => e.slot.profileKey !== prevProfileKey)
+        : undefined) ??
+      (prevCredHash ? validEntries.find((e) => e.slot.hash !== prevCredHash) : undefined) ??
+      validEntries[0];
+    if (chosen) {
+      activeCredTargetForNew = chosen.target;
+      activeCred = chosen.slot;
+    } else {
+      const fallback = pickActiveAntigravityCredential(inspectedAddTargets, lsKeyHint);
+      activeCredTargetForNew = fallback.target;
+      activeCred = fallback.slot ?? null;
+    }
   }
 
   const effectiveEmail =
@@ -3394,7 +3519,7 @@ export async function completeAddLocalAccount(
     }
 
     const copied = vault.copyTarget(
-      ACTIVE_ANTIGRAVITY_CRED_TARGET,
+      activeCredTargetForNew,
       fcVaultTargetForProfileKey(newProfileKey),
       {
         dstUser: "antigravity",

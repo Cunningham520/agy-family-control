@@ -738,14 +738,25 @@ function Save-StagedJoinHint {
     [System.IO.File]::WriteAllText($hintPath, $hintJson, (New-Object System.Text.UTF8Encoding($false)))
 }
 
-# Validate the candidate in a sibling directory before replacing a working installation.
+# Validate the candidate in a same-volume staging directory before replacing a working installation.
+# When upgrading inside `...\config\plugins\<name>`, stage one level up (`...\config\.agy-stage-*`) so Antigravity's
+# live plugin directory watcher never scans `.agy-stage-*` as a separate plugin.
 if ($targetHasEntries -and $Force) {
     $parentDir = Split-Path -Parent $resolvedTarget
+    $grandParentDir = Split-Path -Parent $parentDir
+    $stageParentDir = if (((Split-Path -Leaf $parentDir) -ieq 'plugins') -and (-not [string]::IsNullOrWhiteSpace($grandParentDir)) -and (Test-Path -LiteralPath $grandParentDir -PathType Container)) {
+        $grandParentDir
+    } else {
+        $parentDir
+    }
     $suffix = [Guid]::NewGuid().ToString('N')
-    $stageDir = Join-Path $parentDir ('.agy-stage-' + $suffix)
-    $previousDir = Join-Path $parentDir ('.agy-previous-' + $suffix)
-    foreach ($candidate in @($resolvedTarget, $stageDir, $previousDir)) {
-        if ((Split-Path -Parent ([IO.Path]::GetFullPath($candidate))) -ine $parentDir) {
+    $stageDir = Join-Path $stageParentDir ('.agy-stage-' + $suffix)
+    $previousDir = Join-Path $stageParentDir ('.agy-previous-' + $suffix)
+    if ((Split-Path -Parent ([IO.Path]::GetFullPath($resolvedTarget))) -ine $parentDir) {
+        throw 'Upgrade directory boundary mismatch.'
+    }
+    foreach ($candidate in @($stageDir, $previousDir)) {
+        if ((Split-Path -Parent ([IO.Path]::GetFullPath($candidate))) -ine $stageParentDir) {
             throw 'Upgrade directory boundary mismatch.'
         }
     }
@@ -838,7 +849,13 @@ if ($targetHasEntries -and $Force) {
             Remove-Item -LiteralPath $previousDir -Force -Recurse
         }
     } finally {
-        if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+        if (Test-Path -LiteralPath $stageDir) {
+            for ($rmTry = 1; $rmTry -le 5; $rmTry++) {
+                Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path -LiteralPath $stageDir)) { break }
+                Start-Sleep -Milliseconds (120 * $rmTry)
+            }
+        }
     }
     Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
     if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
