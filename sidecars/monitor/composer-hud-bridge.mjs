@@ -58,12 +58,18 @@ const ALLOWED_CLIENT_ACTIONS = new Set([
   'identity_probe',
   'switch_preflight',
   'select_target',
+  'switch_account',
+  'prepare_add_account',
+  'complete_add_account',
   'conversation_activity',
   'set_account_alias',
   'remove_account_profile',
   'vote_grant',
   'request_grant',
 ]);
+
+const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_AVATAR_DATA_URL_CHARS = 49_152;
 
 function isPureAscii(str) {
   for (let i = 0; i < str.length; i++) {
@@ -169,11 +175,21 @@ function sanitizeSingleAccountProfileForCdp(profile) {
   if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return profile;
   const clone = { ...profile };
   if ('rawEmail' in clone) delete clone.rawEmail;
+  if ('credHash' in clone) delete clone.credHash;
+  if ('refreshHash' in clone) delete clone.refreshHash;
   if (typeof clone.email === 'string' && clone.email.trim()) {
     clone.email = maskEmailPrefix3(clone.email);
   }
   if (typeof clone.accountEmail === 'string' && clone.accountEmail.trim()) {
     clone.accountEmail = maskEmailPrefix3(clone.accountEmail);
+  }
+  if ('avatarDataUrl' in clone) {
+    const rawAv = typeof clone.avatarDataUrl === 'string' ? clone.avatarDataUrl.trim() : '';
+    if (rawAv && rawAv.length <= MAX_AVATAR_DATA_URL_CHARS && SAFE_AVATAR_DATA_URL_RE.test(rawAv)) {
+      clone.avatarDataUrl = rawAv;
+    } else {
+      delete clone.avatarDataUrl;
+    }
   }
   return clone;
 }
@@ -382,9 +398,16 @@ export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
   switch (action) {
     case 'refresh':
     case 'identity_probe':
-    case 'switch_preflight': {
+    case 'switch_preflight':
+    case 'complete_add_account': {
       if (!hasOnlyKeys(msg, new Set(['action']))) return null;
       return { action };
+    }
+    case 'prepare_add_account': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'alias']))) return null;
+      if (msg.alias !== undefined && typeof msg.alias !== 'string') return null;
+      const alias = typeof msg.alias === 'string' ? stripBridgeControlChars(msg.alias, 32) : '';
+      return { action, alias };
     }
     case 'set_settings': {
       const allowed = new Set(['action', ...SETTING_KEYS]);
@@ -439,6 +462,7 @@ export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
       return {action, ids:msg.ids, running:msg.running, ...(msg.watching === undefined ? {} : {watching:msg.watching})};
     }
     case 'select_target':
+    case 'switch_account':
     case 'remove_account_profile': {
       if (!hasOnlyKeys(msg, new Set(['action', 'profileKey']))) return null;
       const profileKey = typeof msg.profileKey === 'string' ? msg.profileKey.trim().toLowerCase() : '';
@@ -691,14 +715,35 @@ function localizeActionError(rawCodeOrMsg, locale) {
   };
 }
 
-function readDevToolsPort(env = process.env) {
-  if (process.platform !== 'win32') return null;
-  const appData =
-    (typeof env.APPDATA === 'string' && env.APPDATA.trim()) ||
-    join(homedir(), 'AppData', 'Roaming');
+export function resolveAntigravityUserDataDir(
+  env = process.env,
+  platform = process.platform,
+  userHome = homedir(),
+) {
+  if (typeof env.ANTIGRAVITY_USER_DATA_DIR === 'string' && env.ANTIGRAVITY_USER_DATA_DIR.trim()) {
+    return env.ANTIGRAVITY_USER_DATA_DIR.trim();
+  }
+  if (platform === 'win32' || (typeof env.APPDATA === 'string' && env.APPDATA.trim())) {
+    const appData =
+      (typeof env.APPDATA === 'string' && env.APPDATA.trim()) ||
+      join(userHome, 'AppData', 'Roaming');
+    return join(appData, 'Antigravity');
+  }
+  if (platform === 'darwin') {
+    return join(userHome, 'Library', 'Application Support', 'Antigravity');
+  }
+  const xdgConfig =
+    (typeof env.XDG_CONFIG_HOME === 'string' && env.XDG_CONFIG_HOME.trim()) ||
+    join(userHome, '.config');
+  return join(xdgConfig, 'Antigravity');
+}
+
+function readDevToolsPort(env = process.env, platform = process.platform) {
+  const agyDir = resolveAntigravityUserDataDir(env, platform);
+  const parentDir = dirname(agyDir);
   const candidates = [
-    join(appData, 'Antigravity', 'DevToolsActivePort'),
-    join(appData, 'Antigravity - Insiders', 'DevToolsActivePort'),
+    join(agyDir, 'DevToolsActivePort'),
+    join(parentDir, 'Antigravity - Insiders', 'DevToolsActivePort'),
   ];
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -954,10 +999,75 @@ export function personalMeter(b, nowMs, live, state) {
       b.windowResetAtMs <= nowMs || !Number.isFinite(b.myUsedPpm) || !(b.allocatedPpm > 0)) return null;
   if (live && (live.likelyReset || live.resetAtMs > b.windowResetAtMs + 150_000 ||
       (live.resetAtMs == null && live.remainingPpm === 1_000_000))) return null;
-  const cap = Math.min(1_000_000, b.allocatedPpm + (b.approvedExtraPpm || 0));
+  const sameWindowLive =
+    Number.isFinite(live?.remainingPpm) &&
+    live.resetAtMs != null &&
+    Math.abs(live.resetAtMs - b.windowResetAtMs) <= 150_000;
+  const effectivePoolRem = sameWindowLive
+    ? Math.max(b.poolOfficialRemainingPpm, live.remainingPpm)
+    : b.poolOfficialRemainingPpm;
+
+  const freezeFloorPpm = Number.isFinite(b.elasticFreezeFloorPpm)
+    ? b.elasticFreezeFloorPpm
+    : 600_000;
+  const tailPoolFloorPpm = Number.isFinite(b.tailPoolFloorPpm)
+    ? b.tailPoolFloorPpm
+    : 500_000;
+  const bucketStr =
+    typeof b.bucketId === 'string'
+      ? b.bucketId
+      : typeof live?.bucketId === 'string'
+        ? live.bucketId
+        : '';
+  const defaultTailMins = /-(weekly|7d)$/i.test(bucketStr)
+    ? 1440
+    : /-5h$/i.test(bucketStr)
+      ? 45
+      : 0;
+  const tailWindowMinutes = Number.isFinite(b.tailWindowMinutes)
+    ? Math.max(0, Math.min(10_080, Math.round(b.tailWindowMinutes)))
+    : defaultTailMins;
+
+  const hasDynamicElasticFields =
+    Number.isFinite(b.burstMaxPpm) ||
+    Number.isFinite(b.tailBurstMaxPpm) ||
+    typeof b.tailReleaseActive === 'boolean';
+  const configuredBurst = Number.isFinite(b.burstMaxPpm)
+    ? Math.max(b.allocatedPpm, b.burstMaxPpm)
+    : b.allocatedPpm;
+  const configuredTailBurst = hasDynamicElasticFields
+    ? Math.max(
+        configuredBurst,
+        Number.isFinite(b.tailBurstMaxPpm)
+          ? b.tailBurstMaxPpm
+          : tailWindowMinutes > 0 && configuredBurst > b.allocatedPpm
+            ? 400_000
+            : configuredBurst,
+      )
+    : b.allocatedPpm;
+
+  const inTailWindow =
+    tailWindowMinutes > 0 &&
+    b.windowResetAtMs > nowMs &&
+    b.windowResetAtMs - nowMs <= tailWindowMinutes * 60_000;
+  const tailReleaseActive =
+    configuredTailBurst > b.allocatedPpm &&
+    inTailWindow &&
+    effectivePoolRem > tailPoolFloorPpm;
+  const localFrozen = effectivePoolRem < freezeFloorPpm;
+  const elasticFrozen = tailReleaseActive
+    ? false
+    : Boolean(b.elasticFrozen) || localFrozen;
+
+  const baseCeiling = tailReleaseActive
+    ? configuredTailBurst
+    : elasticFrozen || configuredBurst <= b.allocatedPpm
+      ? b.allocatedPpm
+      : configuredBurst;
+  const cap = Math.min(1_000_000, baseCeiling + (b.approvedExtraPpm || 0));
+
   let used = Math.min(b.myUsedPpm, 1_000_000 - b.poolOfficialRemainingPpm);
-  if (Number.isFinite(live?.remainingPpm) && live.resetAtMs != null &&
-      Math.abs(live.resetAtMs - b.windowResetAtMs) <= 150_000) {
+  if (sameWindowLive) {
     used = Math.min(used, 1_000_000 - live.remainingPpm);
   }
   if (state && nowMs - (state.quotaUpdatedAtMs ?? state.updatedAtMs ?? 0) > 900_000) {
@@ -965,7 +1075,18 @@ export function personalMeter(b, nowMs, live, state) {
     if (last) used = Math.min(used, last.usedPpm);
   }
   const percent = Math.floor(used * 1000 / cap) / 10;
-  return {cap, percent, remaining: Math.max(0, Math.round((100 - percent) * 10) / 10)};
+  return {
+    cap,
+    percent,
+    remaining: Math.max(0, Math.round((100 - percent) * 10) / 10),
+    allocatedPpm: b.allocatedPpm,
+    burstMaxPpm: configuredBurst,
+    tailBurstMaxPpm: configuredTailBurst,
+    freezeFloorPpm,
+    tailPoolFloorPpm,
+    elasticFrozen,
+    tailReleaseActive,
+  };
 }
 
 export function nextPersonalWarning(b, previous, nowMs, live) {
@@ -989,6 +1110,7 @@ export function startComposerHudBridge({
   onDndChange,
   onRemindersChange,
   getReminders,
+  disableBackgroundSync = false,
 } = {}) {
   let stopped = false;
   let clientScript = '';
@@ -1036,7 +1158,7 @@ export function startComposerHudBridge({
         return;
       }
       active = startComposerHudBridge({pluginDataDir, pluginRootDir, env, getHudPayload,
-        onSettingsPatch, onAttachmentChange, onDndChange, onRemindersChange, getReminders});
+        onSettingsPatch, onAttachmentChange, onDndChange, onRemindersChange, getReminders, disableBackgroundSync});
       onAttachmentChange?.(active.getStatus());
     }
     retry = setTimeout(retryOwnership, delay);
@@ -1055,6 +1177,7 @@ export function startComposerHudBridge({
   const syncDetachedPath = join(pluginRootDir, 'dist', 'hooks', 'sync-detached.mjs');
   const grantsViewPath = pluginDataDir ? join(pluginDataDir, 'local-grants-view.json') : '';
   const targets = new Map(); // targetId -> PassiveCdpTargetClient
+  const activeDetachedChildren = new Set(); // ChildProcess set terminated on stop()
 
   // Snooze & notification dedupe state (`U03`, `U22`)
   const grantSnoozeUntilMs = new Map(); // grantId -> epochMs
@@ -1126,6 +1249,7 @@ export function startComposerHudBridge({
     leaseTimer.unref?.();
   }
   let grantsSyncInFlight = false;
+  let policySyncInFlight = false;
   let lastDevToolsPort = null;
   let lastAttachedCount = 0;
   let hudReason = 'discovering';
@@ -1135,6 +1259,7 @@ export function startComposerHudBridge({
   let lastTelemetryActivityStamp = '';
   let telemetryIdleIntervalMs = TELEMETRY_IDLE_INITIAL_INTERVAL_MS;
   let lastGrantsSyncMs = 0;
+  let lastPolicySyncMs = 0;
   let lastRawGrantsSig = '';
 
   function attachmentStatus() {
@@ -1213,11 +1338,16 @@ export function startComposerHudBridge({
   async function broadcastHudNotify(notification, visibleOnly = false) {
     if (stopped || targets.size === 0) return false;
     let delivered = false;
+    const rawData = notification?.data && typeof notification.data === 'object' ? notification.data : null;
     const json = JSON.stringify({
       ok: Boolean(notification?.ok),
       action: String(notification?.action || ''),
       message: String(notification?.message || ''),
       errorCode: notification?.errorCode ? String(notification.errorCode) : null,
+      relaunching: Boolean(rawData?.relaunching),
+      needsRelogin: Boolean(rawData?.needsRelogin),
+      unchanged: Boolean(rawData?.unchanged),
+      profileKey: typeof rawData?.profileKey === 'string' ? rawData.profileKey : '',
       atMs: Date.now(),
     });
     for (const client of targets.values()) {
@@ -1247,6 +1377,10 @@ export function startComposerHudBridge({
     const timeoutMs = Math.max(4000, Math.min(30_000, Number(opts.timeoutMs) || 22_000));
 
     return new Promise((resolveRun) => {
+      if (stopped) {
+        resolveRun({ ok: false, action: actionName, code: -1, errorCode: 'stopped', message: 'stopped', data: null });
+        return;
+      }
       if (!existsSync(syncDetachedPath)) {
         const err = localizeActionError('missing_worker', locale);
         const res = { ok: false, action: actionName, code: -1, errorCode: err.code, message: err.message, data: null };
@@ -1265,6 +1399,7 @@ export function startComposerHudBridge({
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
+        if (child) activeDetachedChildren.delete(child);
 
         const parsed = parseTrailingJson(stdout);
         let ok = false;
@@ -1321,6 +1456,7 @@ export function startComposerHudBridge({
             AGY_FC_PLUGIN_DATA: pluginDataDir,
           },
         });
+        activeDetachedChildren.add(child);
         child.stdout.on('data', (chunk) => {
           if (stdout.length < 16_384) stdout += chunk.toString('utf8');
         });
@@ -1359,6 +1495,48 @@ export function startComposerHudBridge({
       });
     } finally {
       grantsSyncInFlight = false;
+      if (!stopped) {
+        triggerForcedPush();
+      }
+    }
+  }
+
+  async function refreshFamilyPolicyIfEligible(payload) {
+    if (
+      stopped ||
+      disableBackgroundSync ||
+      policySyncInFlight ||
+      env.NODE_TEST_CONTEXT ||
+      process.env.NODE_TEST_CONTEXT ||
+      targets.size === 0
+    ) {
+      return;
+    }
+    const summary = payload?.summary;
+    if (
+      !summary ||
+      summary.personalBypass ||
+      summary.mode !== 'authorized_family' ||
+      summary.realtimeAvailable !== false
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const lastSyncAt = typeof summary.lastSyncAtMs === 'number' ? summary.lastSyncAtMs : 0;
+    if (now - lastPolicySyncMs < 60_000 || (lastSyncAt > 0 && now - lastSyncAt < 55_000)) {
+      return;
+    }
+    policySyncInFlight = true;
+    lastPolicySyncMs = now;
+    try {
+      await runDetachedAction(['--action', 'refresh-accounts'], {
+        action: 'refresh_policy_periodic',
+        locale: payload?.locale || 'zh-CN',
+        notifyClient: false,
+        timeoutMs: 16_000,
+      });
+    } finally {
+      policySyncInFlight = false;
       if (!stopped) {
         triggerForcedPush();
       }
@@ -1405,25 +1583,43 @@ export function startComposerHudBridge({
     const isBypass = Boolean(payload?.summary?.personalBypass);
 
     if (isBypass) {
-      // Lightweight zero-telemetry identity probe to allow personal_bypass -> family recovery (`B-08`)
+      // Zero-outbound-telemetry refresh in personal_bypass: updates live local LS quotas, avatars, tiers & OS keyring slots!
+      const bypassTasks = [
+        runDetachedAction(['--action', 'refresh-accounts'], {
+          action: 'refresh',
+          locale,
+          notifyClient: false,
+        }),
+      ];
       if (payload.settings?.composerLocalStatsEnabled !== false && !telemetryRefreshInFlight) {
         telemetryRefreshInFlight = true;
         lastTelemetryRefreshMs = Date.now();
-        void runDetachedAction(telemetryArgs(), {action:'refresh_telemetry', locale, notifyClient:false})
-          .finally(() => { telemetryRefreshInFlight = false; });
+        bypassTasks.push(
+          runDetachedAction(telemetryArgs(), { action: 'refresh_telemetry', locale, notifyClient: false })
+            .finally(() => { telemetryRefreshInFlight = false; })
+        );
       }
-      const probeRes = await runDetachedAction(['--action', 'identity-probe'], {
+      const bypassResults = await Promise.all(bypassTasks);
+      const acctRes = bypassResults[0] || { ok: true };
+      const bypassNotice = {
+        ok: Boolean(acctRes.ok),
         action: 'refresh',
-        locale,
-        notifyClient,
-        successMessage: isEn ? 'Account status checked' : '已检查当前账号状态',
-      });
+        errorCode: acctRes.ok ? null : acctRes.errorCode || 'refresh_failed',
+        message: acctRes.ok
+          ? isEn
+            ? 'Quota & local accounts refreshed'
+            : '配额与本机账号状态已刷新'
+          : acctRes.message,
+      };
       triggerForcedPush();
-      return probeRes;
+      if (notifyClient) {
+        await broadcastHudNotify(bypassNotice);
+      }
+      return bypassNotice;
     }
 
     const tasks = [
-      runDetachedAction([], {
+      runDetachedAction(['--action', 'refresh-accounts'], {
         action: 'refresh',
         locale,
         notifyClient: false,
@@ -1509,6 +1705,44 @@ export function startComposerHudBridge({
         action:'select_target', locale, notifyClient:true,
         successMessage:isEn ? 'Target saved. Complete login in Antigravity.' : '已记录切换目标，请在宿主完成登录。',
       });
+      return;
+    }
+    if (msg.action === 'switch_account') {
+      void runDetachedAction(['--action', 'switch-account', msg.profileKey], {
+        action: 'switch_account',
+        locale,
+        notifyClient: true,
+        timeoutMs: 20_000,
+        successMessage: isEn
+          ? 'Credentials verified — restarting Antigravity to switch account…'
+          : '系统凭据校验通过，正在安全重启 Antigravity 切换账号…',
+      }).then(() => triggerForcedPush());
+      return;
+    }
+    if (msg.action === 'prepare_add_account') {
+      const pArgs = ['--action', 'prepare-add-account'];
+      if (msg.alias) pArgs.push(msg.alias);
+      void runDetachedAction(pArgs, {
+        action: 'prepare_add_account',
+        locale,
+        notifyClient: true,
+        timeoutMs: 15_000,
+        successMessage: isEn
+          ? 'Current credentials backed up — complete Google sign-in…'
+          : '当前账号凭据已备份，请完成 Google 登录…',
+      }).then(() => triggerForcedPush());
+      return;
+    }
+    if (msg.action === 'complete_add_account') {
+      void runDetachedAction(['--action', 'complete-add-account'], {
+        action: 'complete_add_account',
+        locale,
+        notifyClient: true,
+        timeoutMs: 22_000,
+        successMessage: isEn
+          ? 'Account & quota snapshot saved to OS Keyring'
+          : '新账号凭据与配额快照已保存至系统凭据库',
+      }).then(() => triggerForcedPush());
       return;
     }
     if (msg.action === 'set_settings' && typeof onSettingsPatch === 'function') {
@@ -2103,6 +2337,9 @@ export function startComposerHudBridge({
     if (grantsChanged || now - lastGrantsSyncMs >= 30_000) {
       void refreshGrantsListIfEligible(payload, grantsChanged);
     }
+    if (targets.size > 0 && now - lastPolicySyncMs >= 60_000) {
+      void refreshFamilyPolicyIfEligible(payload);
+    }
 
     const payloadJson = JSON.stringify(payload);
     if (targets.size > 0 && (force || payloadJson !== lastPayloadJson)) {
@@ -2193,8 +2430,7 @@ export function startComposerHudBridge({
   }
 
   try {
-    const appDataDir = env.APPDATA || join(homedir(), 'AppData', 'Roaming');
-    const agyUserDataDir = join(appDataDir, 'Antigravity');
+    const agyUserDataDir = resolveAntigravityUserDataDir(env);
     if (existsSync(agyUserDataDir)) {
       cdpDirWatcher = fsWatch(agyUserDataDir, { persistent: false }, (_eventType, filename) => {
         if (stopped) return;
@@ -2210,6 +2446,21 @@ export function startComposerHudBridge({
   }
 
   void refreshTargets();
+  const bootAccountsSyncTimer =
+    !disableBackgroundSync && !env.NODE_TEST_CONTEXT && !process.env.NODE_TEST_CONTEXT
+      ? setTimeout(() => {
+          if (!stopped && existsSync(syncDetachedPath)) {
+            void runDetachedAction(['--action', 'refresh-accounts'], {
+              action: 'refresh_accounts_boot',
+              notifyClient: false,
+              timeoutMs: 20_000,
+            }).then(() => {
+              if (!stopped) triggerForcedPush();
+            });
+          }
+        }, 1200)
+      : null;
+  bootAccountsSyncTimer?.unref?.();
 
   return {
     isAttached: () => attachmentStatus().hudAttached,
@@ -2223,6 +2474,7 @@ export function startComposerHudBridge({
     },
     stop: () => {
       stopped = true;
+      clearTimeout(bootAccountsSyncTimer);
       clearTimeout(leaseTimer);
       clearTimeout(activityTimer);
       if (stateWatchDebounce) {
@@ -2244,6 +2496,10 @@ export function startComposerHudBridge({
       if (activeWin32PopupAbort) {
         try { activeWin32PopupAbort.abort(); } catch {}
       }
+      for (const child of activeDetachedChildren) {
+        try { child.kill(); } catch {}
+      }
+      activeDetachedChildren.clear();
       for (const client of targets.values()) {
         client.close();
       }

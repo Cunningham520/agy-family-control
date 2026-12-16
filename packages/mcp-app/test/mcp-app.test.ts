@@ -44,7 +44,9 @@ import {
   QUOTA_CURRENT_RESOURCE_URI,
 } from "../src/types.ts";
 import {
+  compareClientSemver,
   DEFAULT_UI_LOCALE,
+  evaluateRosterMemberCardPresentation,
   formatBucketLabel,
   formatCountdownLocalized,
   formatExactResetLocalized,
@@ -80,7 +82,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
   });
 
   it("1. verifies single-file dist/mcp-app/app.html (<512 KiB), v0.5.0 roster UI, zero Tier 3/blocker/reportingPaused bloat, maskEmailPrefix3 & Sidecar/HUD v0.5.0", () => {
-    assert.equal(APP_VERSION, "0.8.0");
+    assert.equal(APP_VERSION, "0.8.1");
     assert.equal(DEFAULT_UI_LOCALE, "zh-CN");
 
     // v0.5.0 uniform first-3-char email masking
@@ -183,7 +185,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     assert.ok(html.includes("overflow-x: auto"));
     assert.ok(html.includes("fc-emblem"));
     assert.equal(html.includes("data:image/jpeg;base64,"), false);
-    assert.ok(html.includes("0.8.0"));
+    assert.ok(html.includes("0.8.1"));
     assert.ok(html.includes("family-control://quota/current"));
     assert.ok(html.includes("Zero-Credit-Burn"));
     assert.ok(html.includes("Generic Webhook"));
@@ -250,7 +252,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(repoRoot, "sidecars", "monitor", "composer-hud-client.js"),
       "utf8",
     );
-    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.8.0'"));
+    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.8.1'"));
     assert.equal(hudClientSrc.includes("renderSwitchPreflightModal"), false);
     assert.equal(hudClientSrc.includes("pfCheckLocks"), false);
     assert.ok(hudClientSrc.includes("triggerOfficialAccountMenu"));
@@ -259,7 +261,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(repoRoot, "sidecars", "monitor", "main.mjs"),
       "utf8",
     );
-    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.8.0'"));
+    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.8.1'"));
     assert.ok(sidecarMainSrc.includes("startLightweightIdentityWatcher"));
   });
 
@@ -287,7 +289,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
 
     try {
       // Version check
-      assert.equal(client.getServerVersion()?.version, "0.8.0");
+      assert.equal(client.getServerVersion()?.version, "0.8.1");
 
       const { tools } = await client.listTools();
       assert.equal(
@@ -1310,7 +1312,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     const client = new Client({ name: "stdio-smoke-test", version: "1.0.0" });
     await client.connect(transport);
     try {
-      assert.equal(client.getServerVersion()?.version, "0.8.0");
+      assert.equal(client.getServerVersion()?.version, "0.8.1");
       const { tools } = await client.listTools();
       assert.equal(
         tools.length,
@@ -1340,5 +1342,129 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     } finally {
       await client.close();
     }
+  });
+
+  it("6. differentiates multi-device roster integrity attribution (this PC verified vs secondary device outdated/flagged, online device counts, and state_tampered danger)", () => {
+    const myBlind = "a".repeat(64);
+    const peerBlind = "b".repeat(64);
+
+    assert.ok(compareClientSemver("0.7.9", "0.8.0") < 0);
+    assert.equal(compareClientSemver("v0.8.0", "0.8.0"), 0);
+    assert.ok(compareClientSemver("0.8.1", "0.8.0") > 0);
+
+    // 1) Own active seat: current PC is verified v0.8.0, secondary machine reported v0.7.9 mismatch/unknown -> amber warn (NOT red danger!), reassuring self multi-device note + online device count
+    const selfMultiZh = evaluateRosterMemberCardPresentation({
+      locale: "zh-CN",
+      appVersion: "0.8.0",
+      activeAccountBlindId: myBlind,
+      localIntegrityStatus: "verified",
+      member: {
+        accountBlindId: myBlind,
+        pluginInstalled: true,
+        activeStatus: "installed_online",
+        integrityStatus: "mismatch",
+        clientVersion: "0.7.9",
+        activeDeviceCount: 3,
+        latestClientVersion: "0.8.0",
+        issueOnOtherDevice: true,
+        antigravityPermitted: true,
+        stepsToday: 18,
+      },
+    });
+    assert.equal(selfMultiZh.isDangerCard, false);
+    assert.equal(selfMultiZh.isWarnCard, true);
+    assert.equal(selfMultiZh.cardExtraCls, " fc-roster-card-warn");
+    assert.equal(selfMultiZh.badgeVariant, "warning");
+    assert.equal(selfMultiZh.displayVersion, "0.8.0");
+    assert.equal(selfMultiZh.runtimeStatusLine, "在线 · 3 台设备 · 今日步骤 18");
+    assert.match(selfMultiZh.multiDeviceNote ?? "", /本机 v0\.8\.0 已校验 · 另一台设备异常\/待更新 \(v0\.7\.9\)/);
+
+    const selfMultiEn = evaluateRosterMemberCardPresentation({
+      locale: "en",
+      appVersion: "0.8.1",
+      activeAccountBlindId: myBlind,
+      localIntegrityStatus: "verified",
+      member: {
+        accountBlindId: myBlind,
+        pluginInstalled: true,
+        activeStatus: "installed_online",
+        integrityStatus: "unknown",
+        clientVersion: "0.7.9",
+        activeDeviceCount: 2,
+        antigravityPermitted: true,
+        stepsToday: 7,
+      },
+    });
+    assert.equal(selfMultiEn.isDangerCard, false);
+    assert.equal(selfMultiEn.cardExtraCls, " fc-roster-card-warn");
+    assert.equal(selfMultiEn.badgeLabel, "Other device outdated");
+    assert.equal(selfMultiEn.runtimeStatusLine, "Online · 2 devices · Steps today 7");
+    assert.match(
+      selfMultiEn.multiDeviceNote ?? "",
+      /This device v0\.8\.1 verified · Another device needs update\/check \(v0\.7\.9\)/,
+    );
+
+    // 2) Single-device older client with `integrityStatus: "unknown"` -> `旧版待更新 v0.7.9` / `Update needed v0.7.9` (never "插件被修改")
+    const outdatedZh = evaluateRosterMemberCardPresentation({
+      locale: "zh-CN",
+      appVersion: "0.8.1",
+      activeAccountBlindId: myBlind,
+      localIntegrityStatus: "verified",
+      member: {
+        accountBlindId: peerBlind,
+        pluginInstalled: true,
+        activeStatus: "installed_idle",
+        integrityStatus: "unknown",
+        clientVersion: "0.7.9",
+        activeDeviceCount: 1,
+        antigravityPermitted: true,
+        stepsToday: 3,
+      },
+    });
+    assert.equal(outdatedZh.isDangerCard, false);
+    assert.equal(outdatedZh.cardExtraCls, " fc-roster-card-warn");
+    assert.equal(outdatedZh.badgeLabel, "旧版待更新 v0.7.9");
+    assert.equal(outdatedZh.displayVersion, null);
+    assert.equal(outdatedZh.runtimeStatusLine, "后台待机 · 今日步骤 3");
+
+    // 3) Current-device `mismatch` or any `state_tampered` MUST stay red `fc-roster-card-danger`
+    const tamperedSelf = evaluateRosterMemberCardPresentation({
+      locale: "zh-CN",
+      appVersion: "0.8.1",
+      activeAccountBlindId: myBlind,
+      localIntegrityStatus: "verified",
+      member: {
+        accountBlindId: myBlind,
+        pluginInstalled: true,
+        activeStatus: "installed_online",
+        integrityStatus: "state_tampered",
+        clientVersion: "0.8.1",
+        issueOnOtherDevice: true,
+        antigravityPermitted: true,
+        stepsToday: 5,
+      },
+    });
+    assert.equal(tamperedSelf.isDangerCard, true);
+    assert.equal(tamperedSelf.cardExtraCls, " fc-roster-card-danger");
+    assert.equal(tamperedSelf.badgeVariant, "danger");
+
+    const singleMismatch = evaluateRosterMemberCardPresentation({
+      locale: "zh-CN",
+      appVersion: "0.8.1",
+      activeAccountBlindId: myBlind,
+      localIntegrityStatus: "mismatch",
+      member: {
+        accountBlindId: myBlind,
+        pluginInstalled: true,
+        activeStatus: "installed_online",
+        integrityStatus: "mismatch",
+        clientVersion: "0.8.1",
+        antigravityPermitted: true,
+        stepsToday: 5,
+      },
+    });
+    assert.equal(singleMismatch.isDangerCard, true);
+    assert.equal(singleMismatch.cardExtraCls, " fc-roster-card-danger");
+    assert.equal(singleMismatch.badgeLabel, "插件被修改");
   });
 });

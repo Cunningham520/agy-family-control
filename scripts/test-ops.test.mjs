@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.8.0', 'Root package.json must be version 0.8.0');
-  assert.equal(pluginManifest.version, '0.8.0', 'plugin.json must be version 0.8.0');
-  assert.equal(cliPkg.version, '0.8.0', 'packages/cli/package.json must be version 0.8.0');
+  assert.equal(rootPkg.version, '0.8.1', 'Root package.json must be version 0.8.1');
+  assert.equal(pluginManifest.version, '0.8.1', 'plugin.json must be version 0.8.1');
+  assert.equal(cliPkg.version, '0.8.1', 'packages/cli/package.json must be version 0.8.1');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.8.0');
+  assert.equal(manifest.version, '0.8.1');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.8.0"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.8.1"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -735,7 +735,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.0'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.1'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -817,7 +817,7 @@ test('composer diagnostics distinguish an unavailable host from a host with only
       url: 'https://127.0.0.1:4443/view/mcp-app%2Fpanel',
       webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/fixture' }]);
   };
-  const bridge = startComposerHudBridge({ pluginDataDir: dir, pluginRootDir: dir,
+  const bridge = startComposerHudBridge({ pluginDataDir: dir, pluginRootDir: dir, disableBackgroundSync: true,
     env: { APPDATA: dir }, getHudPayload: () => ({ summary: { personalBypass: true } }) });
   t.after(() => { bridge.stop(); globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }); });
   await new Promise(resolve => setImmediate(resolve));
@@ -844,7 +844,7 @@ test('HUD keeps looking for a late workbench on the same port with bounded backo
     calls++;
     return {ok: true, json: async () => []};
   });
-  const bridge = startComposerHudBridge({pluginDataDir: dir, pluginRootDir: dir,
+  const bridge = startComposerHudBridge({pluginDataDir: dir, pluginRootDir: dir, disableBackgroundSync: true,
     env: {APPDATA: dir}, getHudPayload: () => ({summary: {personalBypass: true}})});
   t.after(() => {bridge.stop(); rmSync(dir, {recursive: true, force: true});});
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -887,7 +887,7 @@ test('HUD retries when a lease refresh loses its last page, even without file or
     }
     close() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
   };
-  const bridge = startComposerHudBridge({pluginDataDir:dir, pluginRootDir:dir, env:{APPDATA:dir},
+  const bridge = startComposerHudBridge({pluginDataDir:dir, pluginRootDir:dir, env:{APPDATA:dir}, disableBackgroundSync:true,
     getHudPayload:()=>({summary:{personalBypass:true}, settings:{composerLocalStatsEnabled:false}})});
   t.after(() => {bridge.stop(); globalThis.WebSocket = WS; rmSync(dir,{recursive:true,force:true});});
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -943,10 +943,10 @@ test('HUD follows visible WAL writes without a Stop button or binding event and 
     }
     close() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
   };
-  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:REPO_ROOT,
+  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:REPO_ROOT,disableBackgroundSync:true,
     env:{...process.env,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,AGY_FC_STATE_DIR:dir,AGY_FC_DATA_DIR_OVERRIDE:dir},
     getHudPayload:()=>({summary:{personalBypass:true},settings:{composerLocalStatsEnabled:enabled},localTelemetry:read()})});
-  t.after(() => {bridge.stop();globalThis.WebSocket = WS;db.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});});
+  t.after(() => {bridge.stop();globalThis.WebSocket = WS;db.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
   async function waitForStep(n) {
     for (let i=0;i<120 && pushedSteps!==n;i++) await sleep(50);
     assert.equal(pushedSteps,n);
@@ -1648,7 +1648,7 @@ test('upgrading sidecar automatically resumes when the previous live owner relea
   const dir = makeTempDir('agy-hud-handoff-');
   const file = join(dir,'composer-hud.lock');
   writeFileSync(file,JSON.stringify({pid:process.ppid}));
-  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:dir,env:{APPDATA:dir},
+  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:dir,env:{APPDATA:dir},disableBackgroundSync:true,
     getHudPayload:()=>({summary:{personalBypass:true}})});
   t.after(()=>{bridge.stop();rmSync(dir,{recursive:true,force:true});});
   assert.equal(bridge.getStatus().hudReason,'waiting_for_previous_sidecar');
@@ -1725,6 +1725,41 @@ test('HUD activity only accepts bounded conversation IDs and known action fields
   const selection = {action:'select_target', profileKey:'a'.repeat(16)};
   assert.deepEqual(parse(selection), selection);
   assert.equal(parse({...selection,profileKey:'../sample'}),null);
+  assert.deepEqual(parse({action:'switch_account', profileKey:'B'.repeat(16)}), {action:'switch_account', profileKey:'b'.repeat(16)});
+  assert.equal(parse({action:'switch_account', profileKey:'bad-key'}), null);
+  assert.deepEqual(parse({action:'prepare_add_account', alias:'  主号  '}), {action:'prepare_add_account', alias:'主号'});
+  assert.deepEqual(parse({action:'complete_add_account'}), {action:'complete_add_account'});
+  assert.equal(parse({action:'complete_add_account', extra:true}), null);
+});
+
+test('HUD CDP sanitizer preserves valid base64 data:image avatars while stripping remote URLs and credential hashes', async () => {
+  const {sanitizeAccountProfilesForCdp} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const validPng = 'data:image/png;base64,' + Buffer.from('png').toString('base64');
+  const sanitized = sanitizeAccountProfilesForCdp({
+    version: 1,
+    activeProfileKey: 'a'.repeat(16),
+    profiles: [
+      {
+        profileKey: 'a'.repeat(16),
+        email: 'alice.user@example.com',
+        avatarDataUrl: validPng,
+        hasCredential: true,
+        credHash: 'ABCDEF012345',
+        refreshHash: '012345abcdef',
+      },
+      {
+        profileKey: 'b'.repeat(16),
+        email: 'bob.user@example.com',
+        avatarDataUrl: 'https://example.com/leak.png',
+        hasCredential: false,
+      },
+    ],
+  });
+  assert.equal(sanitized.profiles[0].email, 'ali***@example.com');
+  assert.equal(sanitized.profiles[0].avatarDataUrl, validPng);
+  assert.equal('credHash' in sanitized.profiles[0], false);
+  assert.equal('refreshHash' in sanitized.profiles[0], false);
+  assert.equal('avatarDataUrl' in sanitized.profiles[1], false);
 });
 
 test('HUD preserves tenths and does not turn a state write into an official reading', async t => {
@@ -1737,4 +1772,80 @@ test('HUD preserves tenths and does not turn a state write into an official read
   const summary = readQuotaStateSummary({statePath});
   assert.equal(summary.quotaUpdatedAtMs,null);
   assert.deepEqual(summary.buckets.map(b => b.remainingPercent),[81.6,89]);
+});
+
+test('v0.8.1 Cross-OS Antigravity user-data dir resolution & dynamic elastic/tail-window HUD meter', async (t) => {
+  const { personalMeter, resolveAntigravityUserDataDir } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const { readQuotaStateSummary } = await import('../sidecars/monitor/main.mjs');
+
+  assert.equal(
+    resolveAntigravityUserDataDir({}, 'darwin', '/home/macfixture'),
+    join('/home/macfixture', 'Library', 'Application Support', 'Antigravity'),
+  );
+  assert.equal(
+    resolveAntigravityUserDataDir({ XDG_CONFIG_HOME: '/tmp/xdg-cfg' }, 'linux', '/home/linuxfixture'),
+    join('/tmp/xdg-cfg', 'Antigravity'),
+  );
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-v081-dynamic-hud-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const statePath = join(dir, 'quota-state.json');
+  const nowMs = 1_781_000_000_000;
+
+  // Tail-window precedence: 30m before 5h reset with 55% pool (>50% tailPoolFloor, <60% normal freezeFloor) -> 40% ceiling!
+  const tailMeter = personalMeter(
+    {
+      bucketId: '3p-5h',
+      allocatedPpm: 250_000,
+      burstMaxPpm: 350_000,
+      tailBurstMaxPpm: 400_000,
+      tailPoolFloorPpm: 500_000,
+      elasticFreezeFloorPpm: 600_000,
+      tailWindowMinutes: 45,
+      approvedExtraPpm: 0,
+      myUsedPpm: 200_000,
+      poolOfficialRemainingPpm: 550_000,
+      windowResetAtMs: nowMs + 30 * 60_000,
+    },
+    nowMs,
+  );
+  assert.equal(tailMeter.tailReleaseActive, true);
+  assert.equal(tailMeter.elasticFrozen, false);
+  assert.equal(tailMeter.cap, 400_000);
+  assert.equal(tailMeter.remaining, 50);
+
+  // Custom Web-Admin policy synced to quota-state.json reflects dynamic 48% burst immediately in summary
+  writeFileSync(
+    statePath,
+    JSON.stringify({
+      mode: 'authorized_family',
+      realtimeAvailable: false,
+      activeAccountBlindId: 'a'.repeat(64),
+      buckets: [{ bucketId: 'gemini-5h', remainingPpm: 720_000, resetAtMs: nowMs + 120 * 60_000 }],
+      myBucketBudgets: [
+        {
+          bucketId: 'gemini-5h',
+          allocatedPpm: 250_000,
+          burstMaxPpm: 480_000,
+          elasticFreezeFloorPpm: 550_000,
+          tailBurstMaxPpm: 600_000,
+          tailPoolFloorPpm: 450_000,
+          tailWindowMinutes: 45,
+          approvedExtraPpm: 0,
+          myUsedPpm: 240_000,
+          poolOfficialRemainingPpm: 720_000,
+          elasticFrozen: false,
+          hardBlockEnabled: true,
+          windowResetAtMs: nowMs + 120 * 60_000,
+        },
+      ],
+    }),
+    'utf8',
+  );
+  const summary = readQuotaStateSummary({ statePath, nowMs });
+  assert.equal(summary.realtimeAvailable, false);
+  assert.equal(summary.buckets[0].personalCapPercent, 48);
+  assert.equal(summary.buckets[0].personalBurstPercent, 48);
+  assert.equal(summary.buckets[0].personalRemainingPercent, 50);
+  assert.equal(summary.buckets[0].personalElasticFrozen, false);
 });

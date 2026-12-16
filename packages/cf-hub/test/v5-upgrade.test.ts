@@ -12,6 +12,7 @@ import {
 } from "../src/auth-ed25519.ts";
 import { FamilyHubDO } from "../src/family-hub-do.ts";
 import worker from "../src/index.ts";
+import { HUB_VERSION } from "../src/security.ts";
 import {
   type Env,
   bytesToBase64Url,
@@ -1229,7 +1230,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.8.0",
+          clientVersion: HUB_VERSION,
           manifestHash: trustedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1245,9 +1246,9 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
       .prepare(`SELECT integrity_status, client_version FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string; client_version: string };
     assert.equal(devRow1.integrity_status, "verified");
-    assert.equal(devRow1.client_version, "0.8.0");
+    assert.equal(devRow1.client_version, HUB_VERSION);
 
-    // 2) Old version (0.4.0) with non-whitelisted hash -> mismatch with detailCode "old_version:0.4.0"
+    // 2) Old unmodified version (0.4.0 < HUB_VERSION) with non-whitelisted hash -> "unknown" (NOT "mismatch" and ZERO integrity_mismatch violation alert!)
     h.advanceTimeMs(60_000);
     const p2 = await dev.signedFetch({
       method: "POST",
@@ -1271,8 +1272,12 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
     });
     const p2Json = (await p2.json()) as { nextAttestNonce?: string };
     await doEntry.drainWaitUntils();
+    const devRow2 = h.d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(dev.deviceId) as { integrity_status: string };
+    assert.equal(devRow2.integrity_status, "unknown");
 
-    // 3) Current version (0.8.0) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
+    // 3) Current version (HUB_VERSION) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
     h.advanceTimeMs(60_000);
     const p3 = await dev.signedFetch({
       method: "POST",
@@ -1286,7 +1291,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.8.0",
+          clientVersion: HUB_VERSION,
           manifestHash: tamperedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1311,7 +1316,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.8.0",
+          clientVersion: HUB_VERSION,
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 2,
@@ -1344,7 +1349,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.8.0",
+          clientVersion: HUB_VERSION,
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 0,
@@ -1369,7 +1374,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
           quotaSample:{sampledAtMinuteMs:Math.floor(h.getNowMs()/60_000)*60_000,
             buckets:[{bucketId:"3p-5h",remainingPpm:800_000,resetAtMs:resetMs}]},
           leaseAction:{op:"none"},eventsBatch:[],
-          clientIntegrity:{clientVersion:"0.8.0",manifestHash:trustedHash,hookSeq,
+          clientIntegrity:{clientVersion:HUB_VERSION,manifestHash:trustedHash,hookSeq,
             integrityUnavailable:mismatch,stateTamperCount:0,attestReplyNonce:nonce},
         },
       });
@@ -1386,10 +1391,12 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         `SELECT violation_kind, detail_code FROM policy_violation_alerts WHERE family_id = ? ORDER BY occurred_at_ms ASC`,
       )
       .all(familyId) as Array<{ violation_kind: string; detail_code: string | null }>;
-    assert.ok(
+    assert.equal(
       alerts.some(
         (a) => a.violation_kind === "integrity_mismatch" && a.detail_code === "old_version:0.4.0",
       ),
+      false,
+      "Unmodified older versions must NOT trigger integrity_mismatch violation alerts",
     );
     assert.ok(
       alerts.some(

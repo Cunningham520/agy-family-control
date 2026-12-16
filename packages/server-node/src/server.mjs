@@ -41,6 +41,15 @@ export async function startNodeServer({
   ephemeralRlSecret = String(process.env.EPHEMERAL_RL_SECRET || "").trim(),
   webhookEncryptionKey = String(process.env.WEBHOOK_ENCRYPTION_KEY || "").trim(),
   publicHost = String(process.env.PUBLIC_HOST || "").trim(),
+  dashboardHost = String(process.env.DASHBOARD_HOST || "").trim(),
+  agentApiHost = String(process.env.AGENT_API_HOST || "").trim(),
+  singleOriginMode = String(process.env.SINGLE_ORIGIN_MODE || "").trim(),
+  realtimeDisabled = String(process.env.REALTIME_DISABLED || "").trim(),
+  cfAccessTeamDomain = String(process.env.CF_ACCESS_TEAM_DOMAIN || "").trim(),
+  cfAccessAud = String(process.env.CF_ACCESS_AUD || "").trim(),
+  requireCloudflareAccessEdge = String(
+    process.env.REQUIRE_CLOUDFLARE_ACCESS_EDGE || "",
+  ).trim(),
   trustProxy = process.env.TRUST_PROXY || "",
   allowInsecureHttp = String(process.env.ALLOW_INSECURE_HTTP || "").trim(),
   disableBackgroundJobs = dbPath === ":memory:",
@@ -79,6 +88,19 @@ export async function startNodeServer({
     FamilyHubDOClass,
   });
 
+  const resolvedDashboardHost = dashboardHost || publicHost;
+  const resolvedAgentApiHost = agentApiHost || publicHost;
+  const hasDistinctDualHosts =
+    Boolean(resolvedDashboardHost) &&
+    Boolean(resolvedAgentApiHost) &&
+    resolvedDashboardHost.toLowerCase() !== resolvedAgentApiHost.toLowerCase();
+  const resolvedSingleOriginMode = singleOriginMode
+    ? singleOriginMode
+    : hasDistinctDualHosts
+      ? "false"
+      : "true";
+  const resolvedRealtimeDisabled = realtimeDisabled || "true";
+
   const env = {
     DB: d1,
     ADMIN_GUIDES: {
@@ -93,13 +115,20 @@ export async function startNodeServer({
       },
     },
     FAMILY_HUB: doNs,
-    SINGLE_ORIGIN_MODE: "true",
-    REALTIME_DISABLED: "true",
-    DASHBOARD_HOST: publicHost,
-    AGENT_API_HOST: publicHost,
+    SINGLE_ORIGIN_MODE: resolvedSingleOriginMode,
+    REALTIME_DISABLED: resolvedRealtimeDisabled,
+    DASHBOARD_HOST: resolvedDashboardHost,
+    AGENT_API_HOST: resolvedAgentApiHost,
     SERVER_ACCESS_PEPPER: effectivePepper,
     EPHEMERAL_RL_SECRET: effectiveRlSecret,
     DASHBOARD_ADMIN_TOKEN: effectiveAdminToken,
+    ...(cfAccessTeamDomain
+      ? { CF_ACCESS_TEAM_DOMAIN: cfAccessTeamDomain }
+      : {}),
+    ...(cfAccessAud ? { CF_ACCESS_AUD: cfAccessAud } : {}),
+    ...(requireCloudflareAccessEdge
+      ? { REQUIRE_CLOUDFLARE_ACCESS_EDGE: requireCloudflareAccessEdge }
+      : {}),
     ...(webhookEncryptionKey
       ? { WEBHOOK_ENCRYPTION_KEY: webhookEncryptionKey }
       : {}),
@@ -150,6 +179,9 @@ export async function startNodeServer({
         const lk = k.toLowerCase();
         if (!trustProxyEnabled && PROXY_HEADERS_ALL.has(lk)) continue;
         headers.set(k, Array.isArray(v) ? v.join(", ") : v);
+      }
+      if (candidateHost) {
+        headers.set("host", candidateHost);
       }
 
       let body = undefined;

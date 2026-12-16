@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.1] - 2026-12-16
+
+### Added
+- **Cross-OS Native Keyring One-Click Account Switching (`Windows` / `macOS` / `Linux`)**: Added native OS-keyring multi-account backup, one-click switching, and `+ Add Account` redirect sign-in across Windows Credential Manager (`agy-family-control:account:<profileKey>`), macOS Keychain (`security`, `service: agy-family-control-account`), and Linux Secret Service (`secret-tool`), with graceful localized guidance on headless Linux / Remote-SSH hosts.
+- **Process-Safe Relaunch, Anti-Chimera Guard & `agy-powertools` Interop**: Detached relaunch worker waits for `Antigravity` and `language_server` processes to exit cleanly on Windows and POSIX (`pgrep` / graceful close) before swapping `gemini:antigravity`, verifies deterministic profile ownership and `refreshHash` non-collision, clears scoped token caches, updates Antigravity `2.41.1` Account page detection, and imports co-installed `agy-powertools` snapshots/backups one-way locally with zero plaintext emails or tokens written to disk.
+- **Local Base64 Avatars, `Ultra 20x` / `Ultra 5x` Badges & All-Account Quotas**: Rendered circular `data:image/*;base64` profile avatars from local LS `GetUserStatus` (zero external image requests, respecting one-click privacy blur), distinguished `Ultra 20x` vs `Ultra 5x` vs `Pro` subscription badges, fused live local quotas in `personal_bypass` mode (0 outbound bytes), and promoted elapsed reset windows on saved inactive accounts to `≈100%` / `100%` full bars.
+- **Dynamic Web-Admin Elastic Family Quota & Real-Time Plugin Sync (`0007` Migration)**: Replaced static `25%` fixed-share clamping on `-5h` and `-weekly` pools with a 100% admin-configurable 3-stage elastic budget engine synced in real time to Web Console, MCP App, and Composer HUD (`POLICY_UPDATED` WebSocket push + ~60s active-workbench HTTP sync for WebSocket-disabled Node/Docker hubs):
+  - **Initial Defaults**: `25%` guaranteed base share (`allocatedPpm`) -> `35%` normal elastic ceiling (`burstMaxPpm`) when official family pool remaining `>= 60%` (`elasticFreezeFloorPpm`) -> `40%` tail-window waste-prevention release (`tailBurstMaxPpm`) during the pre-reset tail window (`<= 45m` for `5h` pools, `<= 24h` for `weekly` pools) when pool remaining `> 50%` (`tailPoolFloorPpm`), snapping back to `25%` base (`+ approvedExtraPpm`) whenever pool drops below threshold.
+  - **Per-Seat & Batch Web Admin Controls**: Family admins can customize every threshold (`allocatedPct`, `burstMaxPct`, `elasticFreezeFloorPct`, `tailBurstMaxPct`, `tailPoolFloorPct`, `tailWindowMinutes`, `hardBlockEnabled`) per member/bucket or batch-apply across all authorized seats; non-destructive migration `0007` upgrades untouched legacy `25%/25%/20%` default rows automatically.
+- **Upgraded Smart Pool Calibration (`Ultra 20x` Ready) & Unattributed Gap Isolation**:
+  - Raised auto-calibration ceiling from `$500` to `$5,000` (`5,000,000,000` micro-USD) with `$800` weekly / `$200` 5h initial baselines, lowered eligible single-member calibration drop thresholds to `0.5%` (`5,000 PPM`) weekly and `1.5%` (`15,000 PPM`) 5h across both Client and Server, widened cache-variance outlier tolerance to `35%` (`>= 4` clean samples), dynamically re-estimated live window `used_estimated_ppm` from `used_cost_micro_usd`, and added manual Admin full-pool USD baseline pin/reset controls in the Web Console.
+  - Isolated unattributed official pool drops (`unattributed_ppm`) from unmonitored, uninstalled, or offline seats so reporting plugin users are never over-charged for unexplained pool drops or jittered by 7-day rolling window rebounds.
+
+### Fixed
+- **Multi-Device Integrity Attribution & Legacy Version Disambiguation**: Distinguished the current machine from secondary devices on Family Roster cards (`本机已校验 · 其他设备待更新/异常` / `This device verified · Another device needs update/check`), stopped classifying older unmodified client versions or pre-`0.8.0` Linux CRLF builds as `插件被修改` (`mismatch`), added a 60-second dual-nonce grace window for overlapping same-device sync pulses, and rendered accurate multi-device online/idle counts on roster cards.
+
+---
+
 ## [0.8.0] - 2026-12-16
 
 - Detect newer builds of the same stable release, verify their checksums and core files, then request an idle MCP and monitor reload. Older version-only clients need a one-time reinstall for equal tags.

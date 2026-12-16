@@ -449,11 +449,16 @@
                     <p class="panel__desc" data-i18n="reconDesc">对照官方用量与成员回传记录，斜纹标出未归因差额。</p>
                   </div>
                   <div class="btn-row">
+                    <button id="btn-jump-pool-calib" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnJumpPoolCalib">校准满池基准 ($)</button>
                     <button id="btn-toggle-anon-view" type="button" class="btn btn--ghost btn--sm" aria-pressed="false" data-i18n="btnAnonView">匿名占比视图</button>
                     <span id="recon-status-pill" class="pill pill--ok" data-i18n="reconOkPill">账实一致</span>
                   </div>
                 </div>
                 <div class="panel__body stack-list">
+                  <div id="recon-isolation-note" class="alert-strip alert-strip--info">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+                    <span data-i18n="reconIsolationNote">未归因缺口隔离保护已启用：未装插件或离线席位的官方池消耗将独立隔离统计，绝不摊派或倒扣到如实上报的插件成员。</span>
+                  </div>
                   <div id="recon-analysis-banner" class="stack-list"></div>
                   <div id="recon-bars-host" class="stack-list"></div>
                 </div>
@@ -636,6 +641,7 @@
               </div>
               <div class="btn-row">
                 <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图</span>
+                <button id="btn-batch-family-policy" type="button" class="btn btn--ghost btn--sm" data-i18n="btnBatchFamilyPolicy">批量配置全组弹性配额</button>
                 <button id="btn-toggle-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddMember">+ 添加 / 编辑席位</button>
               </div>
             </div>
@@ -645,6 +651,7 @@
                 <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭席位</strong>
                 <button id="btn-cancel-member-edit" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCancel">取消</button>
               </div>
+              <div id="member-identity-fields-wrap" class="stack-list">
               <div class="grid-form">
                 <label class="field">
                   <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（仅本地匿名处理）</span>
@@ -706,11 +713,19 @@
                 <div id="member-tags-preview" class="chip-grid"></div>
                 <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">设为受限后，管理员仍可管理网页，但本人使用 Antigravity 会被同等拦截并公示。</p>
               </div>
+              </div>
 
-              <!-- All-4-Bucket Policy Configuration Matrix -->
+              <!-- All-4-Bucket Dynamic Elastic Policy Configuration Matrix -->
               <div id="member-4bucket-wrap" class="policy-4bucket-wrap">
-                <div class="policy-4bucket-head">
-                  <span class="field__label" data-i18n="member4BucketTitle">各窗口的个人份额（总池 %）。5 小时可主动破限一次，周提额须投票。</span>
+                <div class="policy-4bucket-head policy-head-actions">
+                  <span class="field__label" data-i18n="member4BucketTitle">动态弹性配额策略（总池 %，保存后实时同步插件）。5 小时可自助破限一次，周提额须投票。</span>
+                  <div class="btn-row">
+                    <button id="btn-fill-recommended-policy" type="button" class="btn btn--ghost btn--sm" data-i18n="btnFillRecommendedPolicy">填入推荐默认 (25% / 35% / 尾 40%)</button>
+                    <label class="device-chip policy-batch-chip">
+                      <input id="member-policy-apply-all" type="checkbox" />
+                      <span data-i18n="memberPolicyApplyAllLabel">同时应用到全体已授权成员</span>
+                    </label>
+                  </div>
                 </div>
                 <div class="policy-4bucket-grid">
                   <div class="policy-bucket-card">
@@ -718,40 +733,152 @@
                       <span data-i18n="bucketShort3p5h">Claude / GPT 5小时</span>
                       <span id="sum-3p-5h" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Floor %" />
-                      <input id="member-burst-pct" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-pct" type="number" min="0" max="100" value="35" class="input mono" aria-label="Claude/GPT 5h Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-3p-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Claude/GPT 5h Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-3p-5h" type="number" min="0" max="100" value="40" class="input mono" aria-label="Claude/GPT 5h Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-3p-5h" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT 5h Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-3p-5h" type="number" min="0" max="10080" value="45" class="input mono" aria-label="Claude/GPT 5h Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-3p-5h" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                   <div class="policy-bucket-card">
                     <div class="policy-bucket-card__head">
                       <span data-i18n="bucketShort3pWeekly">Claude / GPT 周限额</span>
                       <span id="sum-3p-weekly" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Floor %" />
-                      <input id="member-burst-3p-weekly" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-3p-weekly" type="number" min="0" max="100" value="35" class="input mono" aria-label="Claude/GPT Weekly Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-3p-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Claude/GPT Weekly Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-3p-weekly" type="number" min="0" max="100" value="40" class="input mono" aria-label="Claude/GPT Weekly Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-3p-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT Weekly Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-3p-weekly" type="number" min="0" max="10080" value="1440" class="input mono" aria-label="Claude/GPT Weekly Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-3p-weekly" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                   <div class="policy-bucket-card">
                     <div class="policy-bucket-card__head">
                       <span data-i18n="bucketShortGemini5h">Gemini 5小时</span>
                       <span id="sum-gemini-5h" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Floor %" />
-                      <input id="member-burst-gemini-5h" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-gemini-5h" type="number" min="0" max="100" value="35" class="input mono" aria-label="Gemini 5h Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-gemini-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini 5h Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-gemini-5h" type="number" min="0" max="100" value="40" class="input mono" aria-label="Gemini 5h Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-gemini-5h" type="number" min="0" max="100" value="50" class="input mono" aria-label="Gemini 5h Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-gemini-5h" type="number" min="0" max="10080" value="45" class="input mono" aria-label="Gemini 5h Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-gemini-5h" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                   <div class="policy-bucket-card">
                     <div class="policy-bucket-card__head">
                       <span data-i18n="bucketShortGeminiWeekly">Gemini 周限额</span>
                       <span id="sum-gemini-weekly" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Floor %" />
-                      <input id="member-burst-gemini-weekly" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-gemini-weekly" type="number" min="0" max="100" value="35" class="input mono" aria-label="Gemini Weekly Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-gemini-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini Weekly Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-gemini-weekly" type="number" min="0" max="100" value="40" class="input mono" aria-label="Gemini Weekly Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-gemini-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Gemini Weekly Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-gemini-weekly" type="number" min="0" max="10080" value="1440" class="input mono" aria-label="Gemini Weekly Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-gemini-weekly" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                 </div>
                 <p id="policy-validation-msg" class="alert-strip is-hidden"></p>
@@ -1306,7 +1433,11 @@
                 </div>
                 <div class="panel__body stack-list">
                   <span id="pricing-sync-meta" class="meta-note is-hidden"></span>
-                  <div id="pool-calibrations-host" class="chip-grid"></div>
+                  <div class="calib-section-intro">
+                    <strong class="subhead" data-i18n="calibManagerSubhead">各配额池满池参考基准（USD · 支持手动指定或自动校准）</strong>
+                    <p class="meta-note" data-i18n="calibManagerHint">默认周池 $800 / 5小时池 $200。Google AI Ultra 20x 周池实测约 $1,500–$2,100（Ultra 5x 约 $400）；手动指定后将锁定基准并立即重算实时占比，点击「恢复自动」可切回动态中位数校准。</p>
+                  </div>
+                  <div id="pool-calibrations-host" class="calib-manager-grid"></div>
                   <form id="form-price-entry" class="stack-form subpanel is-hidden">
                     <div class="inline-pair">
                       <label class="field">
@@ -1556,7 +1687,7 @@
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.8.0 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.1 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>

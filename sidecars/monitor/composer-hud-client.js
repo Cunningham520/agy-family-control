@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.8.0';
+  var HUD_VERSION = '0.8.1';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken
@@ -242,21 +242,34 @@
       acctAliasPlaceholder: '例如：主号 / 副号 / 工作号',
       acctAliasSave: '保存',
       acctAliasCancel: '取消',
+      acctFootAdd: '添加账号',
       acctFootGuide: '编辑别名 / 管理缓存',
       acctFootOpenMenu: '触发官方账户菜单',
       acctFootHide: '隐藏侧栏切换入口',
-      // Direct Account Quick Actions Modal (v0.5.0 — zero blocking preflight essays)
-      switchModalTitle: '快速切换与管理账号',
+      // Direct Account Quick Actions & OS-Keyring Switch Modals
+      switchModalTitle: '确认切换账号',
       switchIsolationBadge: '换号实时隔离中',
-      switchZeroCredNote: '支持对话中途自由切换，个人号自动 0 字节直通，绝不接触 OAuth 凭据。',
+      switchZeroCredNote: '凭据仅加密保存在系统凭据库（OS Keyring），个人号自动 0 字节物理直通，绝不外传任何令牌。',
       switchTargetFamilyNote: '家庭共享号 · 切换后自动恢复端到端加密配额同步。',
       switchTargetRestrictedNote: '无权限家庭号 · 未开放 Antigravity 权限，调用将触发提醒与拦截。',
       switchTargetPersonalNote: '个人独享号 · 切换后自动物理断连家庭云（0 字节上传）。',
+      switchConfirmBtn: '确认切换',
+      switchSwitchingBtn: '正在切换…',
+      switchRestartHint: '确认后将自动安全重启 Antigravity 并切换系统凭据（当前会话记录完整保留）。',
+      switchRunningWarn: '当前窗口仍有生成中的对话，切换账号会中断本轮生成，请确认后继续。',
+      switchReloginHint: '该账号尚未保存有效系统凭据或需更新登录，点击下方按钮登录一次即可一键切换。',
+      switchReloginBtn: '立即重新登录',
       switchOpenMenuBtn: '触发官方账户菜单',
       switchRefreshBtn: '刷新账号',
       switchEditAliasBtn: '编辑别名',
       switchOpenMenuFallbackMsg: '未找到官方账户按钮，请直接点击左下角 Antigravity 账户/设置图标切换。',
       switchCloseBtn: '关闭',
+      // Add Account Modal
+      addModalTitle: '添加或重新登录账号',
+      addModalDesc: '将先自动备份当前账号的系统凭据，随后拉起 Antigravity 官方 Google 登录流程；登录完成后自动保存新凭据并安全重启生效。',
+      addModalAliasLabel: '账号本地别名（可选）',
+      addModalSubmitBtn: '备份并开始登录',
+      addModalWaitingBtn: '等待浏览器登录…',
       // Add Account & Alias Modal
       guideTitle: '管理本地账号别名与缓存',
       guideAliasSection: '当前账号本地别名（仅存本机）',
@@ -434,21 +447,34 @@
       acctAliasPlaceholder: 'e.g. Primary / Backup / Work',
       acctAliasSave: 'Save',
       acctAliasCancel: 'Cancel',
+      acctFootAdd: 'Add Account',
       acctFootGuide: 'Edit Aliases / Saved Accounts',
       acctFootOpenMenu: 'Open Official Account Menu',
       acctFootHide: 'Hide Sidebar Switcher',
-      // Direct Account Quick Actions Modal (v0.5.0 — zero blocking preflight essays)
-      switchModalTitle: 'Switch & Manage Account',
+      // Direct Account Quick Actions & OS-Keyring Switch Modals
+      switchModalTitle: 'Confirm Account Switch',
       switchIsolationBadge: 'Live Switch Isolation',
-      switchZeroCredNote: 'Switch freely even mid-conversation. Personal accounts stay 0-byte air-gapped; zero OAuth credentials accessed.',
+      switchZeroCredNote: 'Credentials stay strictly inside your local OS Keyring; personal accounts remain 0-byte air-gapped.',
       switchTargetFamilyNote: 'Family shared seat · E2EE quota sync resumes automatically.',
       switchTargetRestrictedNote: 'Restricted family seat · No Antigravity permission; usage triggers alerts.',
       switchTargetPersonalNote: 'Personal solo account · Physically disconnected from Family Hub (0 bytes uploaded).',
+      switchConfirmBtn: 'Switch Now',
+      switchSwitchingBtn: 'Switching…',
+      switchRestartHint: 'Antigravity will safely restart and swap OS keyring credentials (open conversations stay preserved).',
+      switchRunningWarn: 'A turn is currently running in this window; switching now will interrupt it.',
+      switchReloginHint: 'This account needs a fresh Google sign-in once to enable one-click OS-keyring switching.',
+      switchReloginBtn: 'Sign In Now',
       switchOpenMenuBtn: 'Open Official Account Menu',
       switchRefreshBtn: 'Refresh Account',
       switchEditAliasBtn: 'Edit Alias',
       switchOpenMenuFallbackMsg: 'Account button not matched — click the bottom-left Antigravity Settings / Account icon directly.',
       switchCloseBtn: 'Close',
+      // Add Account Modal
+      addModalTitle: 'Add or Re-authenticate Account',
+      addModalDesc: 'Current account credentials will be backed up to your OS Keyring first, followed by official Google sign-in and a clean restart.',
+      addModalAliasLabel: 'Local alias for account (optional)',
+      addModalSubmitBtn: 'Back Up & Start Sign-In',
+      addModalWaitingBtn: 'Waiting for Google Sign-In…',
       // Add Account & Alias Modal
       guideTitle: 'Local Account Aliases & Cache',
       guideAliasSection: 'Active Account Local Alias (On-Device Only)',
@@ -512,12 +538,15 @@
   var activeConversationId = '';
   var activeModelBucketId = '';
   var activeCardOtherPluginPresent = false;
-  var activeModal = null; // { kind: 'switch', profile: obj | null } | { kind: 'add-guide' } | null
+  var activeModal = null; // { kind: 'switch', profile: obj | null } | { kind: 'add-account', alias?: string } | { kind: 'add-guide' } | null
   var previousFocusEl = null;
   var acctWinMode = '5h'; // '5h' | 'weekly'
   var acctGeminiOnly = false;
   var acctPrivacyMode = false;
   var acctRefreshing = false;
+  var acctSwitchingKey = '';
+  var addAccountWaiting = false;
+  var pendingAddAliasDraft = '';
   var quotaRefreshing = false;
   var editingAliasKey = null;
   var pendingRemoveConfirmKey = null;
@@ -768,6 +797,8 @@
     return local.slice(0, keep) + '***@' + domain;
   }
 
+  var AVATAR_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
   // `U27`: Mask avatar initial as `•` when privacy blur is enabled!
   function avatarInitial(name, email) {
     if (acctPrivacyMode) return '•';
@@ -776,13 +807,45 @@
     return (chars[0] || 'A').toUpperCase();
   }
 
+  function hasValidAvatarPhoto(profile) {
+    if (acctPrivacyMode || !profile || typeof profile.avatarDataUrl !== 'string') return false;
+    var url = profile.avatarDataUrl.trim();
+    return url.length > 0 && url.length <= 49152 && AVATAR_DATA_URL_RE.test(url);
+  }
+
+  function makeAvatarEl(profile, cls) {
+    var baseCls = cls || 'agyfc-avatar';
+    if (hasValidAvatarPhoto(profile)) {
+      var wrap = el('span', baseCls + ' has-photo');
+      var img = document.createElement('img');
+      img.className = 'agyfc-avatar-img';
+      img.src = profile.avatarDataUrl.trim();
+      img.alt = '';
+      img.draggable = false;
+      img.addEventListener('error', function () {
+        wrap.classList.remove('has-photo');
+        wrap.replaceChildren();
+        wrap.textContent = avatarInitial(profile.displayName, profile.email);
+      });
+      wrap.appendChild(img);
+      return wrap;
+    }
+    return el('span', baseCls, avatarInitial(profile && profile.displayName, profile && profile.email));
+  }
+
   function formatPlanLabel(planTier) {
     var raw = String(planTier || '').trim();
     if (!raw) return '';
     var low = raw.toLowerCase();
-    if (low.indexOf('ultra') !== -1) return low.indexOf('5x') !== -1 ? 'Ultra 5x' : 'Ultra';
-    if (low.indexOf('pro') !== -1) return 'Pro';
-    if (low.indexOf('free') !== -1) return 'Free';
+    if (low.indexOf('ultra') !== -1) {
+      if (/(?:^|[\s_-])20\s*[x×](?:$|[\W_])/i.test(raw)) return 'Ultra 20x';
+      if (/(?:^|[\s_-])5\s*[x×](?:$|[\W_])/i.test(raw) || /ultra[\s_-]*lite/i.test(raw)) return 'Ultra 5x';
+      return 'Ultra';
+    }
+    if (/\bpro\b/i.test(low)) return 'Pro';
+    if (/\bplus\b/i.test(low)) return 'Plus';
+    if (/\b(?:team|business|enterprise)\b/i.test(low)) return 'Team';
+    if (/\b(?:free|standard|default)\b/i.test(low)) return 'Free';
     return raw.slice(0, 14);
   }
 
@@ -1259,9 +1322,11 @@
       '.agyfc-acct-trigger{appearance:none;width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:7px;padding:6px 8px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--agyfc-inline-ink);font-family:var(--agyfc-font);font-size:12px;text-align:left;cursor:pointer;transition:background 130ms ease,border-color 130ms ease;}',
       '.agyfc-acct-trigger.is-compact{padding:5px 7px;gap:6px;border-radius:6px;}',
       '.agyfc-acct-trigger:hover,.agyfc-acct-trigger[aria-expanded="true"]{background:var(--agyfc-inline-hover);border-color:var(--agyfc-border);}',
-      '.agyfc-avatar{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--agyfc-elevated);border:1px solid var(--agyfc-border-strong);color:var(--agyfc-ink);font-size:12px;font-weight:600;flex-shrink:0;}',
+      '.agyfc-avatar{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--agyfc-elevated);border:1px solid var(--agyfc-border-strong);color:var(--agyfc-ink);font-size:12px;font-weight:600;flex-shrink:0;overflow:hidden;}',
       '.agyfc-avatar.is-sm{width:22px;height:22px;font-size:12px;}',
       '.agyfc-avatar.is-active{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);color:var(--agyfc-accent);}',
+      '.agyfc-avatar.has-photo{padding:0;background:transparent;}',
+      '.agyfc-avatar-img{width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;}',
       '.agyfc-acct-trig-info{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:2px;overflow:hidden;}',
       '.agyfc-acct-trig-row{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;}',
       '.agyfc-acct-trig-name{flex:0 1 auto;min-width:2.2em;font-size:12.5px;font-weight:600;color:var(--agyfc-inline-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}',
@@ -1640,9 +1705,27 @@
 
   function personalCaption(b) {
     if (b.poolRemainingPercent == null) return '';
-    return state.locale === 'en'
-      ? ' · My share left (est.) ' + b.personalRemainingPercent + '% · Pool left ' + b.poolRemainingPercent + '%'
-      : ' · 本人份额剩余（估算）' + b.personalRemainingPercent + '% · 全家剩余 ' + b.poolRemainingPercent + '%';
+    var en = state.locale === 'en';
+    var hasElastic =
+      typeof b.personalBurstPercent === 'number' &&
+      typeof b.personalBasePercent === 'number' &&
+      b.personalBurstPercent > b.personalBasePercent;
+    var capTag = b.personalTailReleaseActive
+      ? en
+        ? ' (Tail ' + b.personalCapPercent + '%)'
+        : '（尾盘放宽 ' + b.personalCapPercent + '%）'
+      : b.personalElasticFrozen && hasElastic
+        ? en
+          ? ' (Base ' + b.personalCapPercent + '%, <' + b.personalFreezeFloorPercent + '%)'
+          : '（收紧保底 ' + b.personalCapPercent + '%）'
+        : hasElastic
+          ? en
+            ? ' (Elastic ' + b.personalCapPercent + '%)'
+            : '（弹性 ' + b.personalCapPercent + '%）'
+          : '';
+    return en
+      ? ' · My share left (est.) ' + b.personalRemainingPercent + '%' + capTag + ' · Pool left ' + b.poolRemainingPercent + '%'
+      : ' · 本人份额剩余（估算）' + b.personalRemainingPercent + '%' + capTag + ' · 全家剩余 ' + b.poolRemainingPercent + '%';
   }
 
   function effectiveSummaryBucket(b) {
@@ -1658,22 +1741,29 @@
     };
   }
 
-  function effectiveProfileSlot(slot) {
+  function effectiveProfileSlot(slot, isActive, syncedAtMs) {
     if (!slot || typeof slot !== 'object') return null;
+    var nowMs = Date.now();
     var resetAtMs = typeof slot.resetAtMs === 'number' && isFinite(slot.resetAtMs) && slot.resetAtMs > 0 ? slot.resetAtMs : null;
-    var estimated = Boolean(resetAtMs !== null && resetAtMs <= Date.now());
     var rawPct =
       typeof slot.remainingPpm === 'number' && isFinite(slot.remainingPpm)
         ? (slot.remainingPpm / 1000000) * 100
         : typeof slot.remainingPercent === 'number' && isFinite(slot.remainingPercent)
           ? slot.remainingPercent
           : 100;
+    var clampedRaw = clampPct(rawPct);
+    var elapsed = Boolean(resetAtMs !== null && resetAtMs <= nowMs);
+    var snapshotAfterReset =
+      typeof syncedAtMs === 'number' && isFinite(syncedAtMs) && resetAtMs !== null && syncedAtMs >= resetAtMs;
+    var inactivePromoted = Boolean(!isActive && elapsed && !snapshotAfterReset && clampedRaw < 100);
+    var activePending = Boolean(isActive && elapsed && clampedRaw < 100);
     return {
       bucketId: String(slot.bucketId || ''),
       window: slot.window || (isWeeklyBucket(slot.bucketId, '') ? 'weekly' : '5h'),
-      pct: clampPct(rawPct),
+      pct: inactivePromoted ? 100 : clampedRaw,
+      approxResetFull: inactivePromoted,
       resetAtMs: resetAtMs,
-      estimatedReset: estimated,
+      estimatedReset: activePending,
     };
   }
 
@@ -1711,7 +1801,9 @@
       var rawBuckets = Array.isArray(p.buckets)
         ? p.buckets.filter(function (slot) { return slot && !isFlowBucket(slot.bucketId); })
         : [];
-      var fusedBuckets = isAct && summary && !summary.personalBypass ? liveSlots : rawBuckets;
+      var fusedBuckets = isAct && liveSlots.length > 0 ? liveSlots : rawBuckets;
+      var liveTs = Number(summary && summary.quotaUpdatedAtMs) || 0;
+      var storedTs = Number(p.syncedAtMs) || 0;
       list.push({
         profileKey: key,
         synthetic: false,
@@ -1720,10 +1812,12 @@
         email: String(p.email || '').trim(),
         planTier: String(p.planTier || '').trim(),
         alias: String(p.alias || '').trim(),
+        avatarDataUrl: typeof p.avatarDataUrl === 'string' ? p.avatarDataUrl.trim() : '',
+        hasCredential: typeof p.hasCredential === 'boolean' ? p.hasCredential : !p.needsRelogin,
         isFamilyAccount: p.isFamilyAccount !== false && p.mode !== 'personal_bypass',
         mode: isAct && summary && summary.mode ? summary.mode : String(p.mode || 'local_only'),
         needsRelogin: Boolean(p.needsRelogin),
-        syncedAtMs: isAct && summary && !summary.personalBypass ? Number(summary.quotaUpdatedAtMs) || 0 : Number(p.syncedAtMs) || 0,
+        syncedAtMs: isAct && liveSlots.length > 0 && liveTs > storedTs ? liveTs : storedTs,
         buckets: fusedBuckets,
       });
     }
@@ -1739,6 +1833,8 @@
         email: (summary && summary.activeEmail) || '',
         planTier: (summary && summary.planTier) || '',
         alias: '',
+        avatarDataUrl: '',
+        hasCredential: true,
         isFamilyAccount: sMode === 'personal_bypass' ? false : isFam || sMode === 'local_standby' || sMode === 'local_only',
         mode: sMode,
         needsRelogin: false,
@@ -1773,9 +1869,6 @@
   function getActivePrimary5hSummary(profile) {
     var summary = state.summary;
     var t = getCopy();
-    if (summary && summary.personalBypass) {
-      return { color: 'var(--agyfc-tier-l1)', ink: 'var(--agyfc-tier-l1-ink)', pctText: t.bypass, poolTooltip: t.switchTargetPersonalNote };
-    }
     if (summary && summary.zeroCreditBurnLocked) {
       return { color: 'var(--agyfc-tier-l6)', ink: 'var(--agyfc-tier-l6-ink)', pctText: t.locked, poolTooltip: t.hardLockActive };
     }
@@ -1783,7 +1876,7 @@
     if (profile && Array.isArray(profile.buckets) && profile.buckets.length > 0) {
       var minSlot = null;
       for (var i = 0; i < profile.buckets.length; i++) {
-        var eff = effectiveProfileSlot(profile.buckets[i]);
+        var eff = effectiveProfileSlot(profile.buckets[i], true, profile.syncedAtMs);
         if (!eff || isFlowBucket(eff.bucketId)) continue;
         poolLines.push(formatBucketTitle(eff.bucketId, 'short') + ': ' + (eff.estimatedReset ? t.pendingQuota : eff.pct + '%') + personalCaption(findBucketById(summary?.buckets || [],eff.bucketId) || {}));
         if (!isWeeklyBucket(eff.bucketId, eff.window)) {
@@ -1800,6 +1893,9 @@
           poolTooltip: poolLines.join(' | '),
         };
       }
+    }
+    if (summary && summary.personalBypass) {
+      return { color: 'var(--agyfc-tier-l1)', ink: 'var(--agyfc-tier-l1-ink)', pctText: t.bypass, poolTooltip: t.switchTargetPersonalNote };
     }
     if (summary && typeof summary.primaryPercent === 'number') {
       var pct = clampPct(summary.primaryPercent);
@@ -2746,7 +2842,7 @@
     var map = Object.create(null);
     var raw = Array.isArray(profile.buckets) ? profile.buckets : [];
     for (var i = 0; i < raw.length; i++) {
-      var eff = effectiveProfileSlot(raw[i]);
+      var eff = effectiveProfileSlot(raw[i], profile.isActive, profile.syncedAtMs);
       if (!eff || isFlowBucket(eff.bucketId)) continue;
       map[eff.bucketId.toLowerCase()] = eff;
     }
@@ -2857,11 +2953,20 @@
 
         var activateCard = function () {
           if (editingAliasKey && editingAliasKey === profile.profileKey) return;
-          if (!profile.isActive && !profile.synthetic) {
-            sendToHost({action: 'select_target', profileKey:profile.profileKey});
-          }
           closePopover();
-          triggerOfficialAccountMenu(t);
+          if (profile.isActive) {
+            if (profile.needsRelogin) {
+              openModal({ kind: 'add-account', alias: profile.alias || '' });
+            } else {
+              triggerOfficialAccountMenu(t);
+            }
+            return;
+          }
+          if (profile.synthetic || !profile.profileKey) {
+            triggerOfficialAccountMenu(t);
+            return;
+          }
+          openModal({ kind: 'switch', profile: profile });
         };
 
         card.addEventListener('click', activateCard);
@@ -2878,11 +2983,11 @@
         var planLabel = formatPlanLabel(profile.planTier);
         var modeBadge = modeBadgeInfo(profile);
         var relSync = formatRelativeSync(profile.syncedAtMs);
-        if (relSync.text) relSync.text = (state.locale === 'en' ? 'Sample · ' : '采样 · ') + relSync.text;
+        if (relSync.text && profile.isActive) relSync.text = (state.locale === 'en' ? 'Sample · ' : '采样 · ') + relSync.text;
 
         var top = el('div', 'agyfc-acct-top');
         var idWrap = el('div', 'agyfc-acct-id');
-        var av = el('span', profile.isActive ? 'agyfc-avatar is-active' : 'agyfc-avatar', avatarInitial(profile.displayName, profile.email));
+        var av = makeAvatarEl(profile, profile.isActive ? 'agyfc-avatar is-active' : 'agyfc-avatar');
         idWrap.appendChild(av);
 
         var meta = el('div', 'agyfc-acct-meta');
@@ -2890,7 +2995,9 @@
         nameRow.appendChild(el('span', 'agyfc-acct-name', shownName));
         if (planLabel) nameRow.appendChild(el('span', 'agyfc-tag-sm', planLabel));
         if (profile.alias) nameRow.appendChild(el('span', 'agyfc-tag-sm', profile.alias));
-        nameRow.appendChild(el('span', modeBadge.cls, modeBadge.text));
+        var modeTagEl = el('span', modeBadge.cls, modeBadge.text);
+        if (modeBadge.kind === 'personal') modeTagEl.title = t.acctPersonalZeroEgress;
+        nameRow.appendChild(modeTagEl);
         meta.appendChild(nameRow);
 
         if (shownEmail || relSync.text) {
@@ -2979,11 +3086,8 @@
           }, 0);
         }
 
-        // Compact 2-column side-by-side mini quota grid
+        // Compact 2-column side-by-side mini quota grid (zero bulky filler notes so 4+ accounts stay visible!)
         var grid = el('div', 'agyfc-acct-grid');
-        if (!profile.isFamilyAccount || profile.mode === 'personal_bypass') {
-          grid.appendChild(el('div', 'agyfc-acct-personal-note', t.acctPersonalZeroEgress));
-        }
         var slots = selectAccountCardSlots(profile);
         if (slots.length > 0) {
           for (var si = 0; si < slots.length; si++) {
@@ -2992,7 +3096,8 @@
             var cell = el('div', slots.length === 1 ? 'agyfc-acct-slot is-full' : 'agyfc-acct-slot');
             var sHead = el('div', 'agyfc-acct-slot-head');
             sHead.appendChild(el('span', 'agyfc-acct-slot-lbl', formatBucketTitle(sl.bucketId, 'short')));
-            var pctEl = el('span', 'agyfc-acct-slot-pct', sl.estimatedReset ? '—' : sl.pct + '%');
+            var pctLabel = sl.estimatedReset ? '—' : (sl.approxResetFull ? '≈' : '') + sl.pct + '%';
+            var pctEl = el('span', 'agyfc-acct-slot-pct', pctLabel);
             pctEl.style.color = tier.ink;
             sHead.appendChild(pctEl);
 
@@ -3002,8 +3107,10 @@
             fill.style.background = tier.color;
             track.appendChild(fill);
 
-            var rInfo = formatDualReset(sl.resetAtMs, sl.estimatedReset);
+            var hasFutureReset = typeof sl.resetAtMs === 'number' && sl.resetAtMs > Date.now();
+            var rInfo = formatDualReset(hasFutureReset ? sl.resetAtMs : null, sl.estimatedReset);
             if (sl.estimatedReset) rInfo.full = rInfo.compact = t.pendingQuota;
+            else if (sl.approxResetFull) rInfo.full = rInfo.compact = t.likelyReset;
             var rLine = el('div', 'agyfc-acct-slot-reset');
             rLine.title = rInfo.full;
             rLine.appendChild(iconClock(11));
@@ -3011,14 +3118,16 @@
 
             cell.appendChild(sHead);
             if (!sl.estimatedReset) cell.appendChild(track);
-            cell.appendChild(rLine);
+            if (profile.isActive || hasFutureReset || sl.estimatedReset) {
+              cell.appendChild(rLine);
+            }
             var current = profile.isActive && findBucketById(getSummaryBuckets(), sl.bucketId);
             if (current && !sl.estimatedReset && current.personalRemainingPercent != null) {
               cell.appendChild(el('div', 'agyfc-acct-slot-reset', (state.locale === 'en' ? 'My share left ' : '本人份额剩余 ') + current.personalRemainingPercent + '%'));
             }
             grid.appendChild(cell);
           }
-        } else if (profile.isFamilyAccount && profile.mode !== 'personal_bypass') {
+        } else {
           grid.appendChild(el('div', 'agyfc-acct-personal-note', t.acctNoBuckets));
         }
         card.appendChild(grid);
@@ -3029,6 +3138,15 @@
     pop.appendChild(listEl);
 
     var foot = el('div', 'agyfc-acct-foot');
+    var addAcctBtn = el('button', 'agyfc-acct-foot-btn');
+    addAcctBtn.type = 'button';
+    addAcctBtn.appendChild(iconUserPlus(14));
+    addAcctBtn.appendChild(el('span', '', '+ ' + t.acctFootAdd));
+    addAcctBtn.addEventListener('click', function () {
+      closePopover();
+      openModal({ kind: 'add-account', alias: '' });
+    });
+
     var openMenuFootBtn = el('button', 'agyfc-acct-foot-btn');
     openMenuFootBtn.type = 'button';
     openMenuFootBtn.appendChild(iconShieldCheck(14));
@@ -3040,7 +3158,7 @@
 
     var guideBtn = el('button', 'agyfc-acct-foot-btn');
     guideBtn.type = 'button';
-    guideBtn.appendChild(iconUserPlus(14));
+    guideBtn.appendChild(iconEdit(14));
     guideBtn.appendChild(el('span', '', t.acctFootGuide));
     guideBtn.addEventListener('click', function () {
       closePopover();
@@ -3068,8 +3186,9 @@
       });
     });
 
-    foot.appendChild(openMenuFootBtn);
+    foot.appendChild(addAcctBtn);
     foot.appendChild(guideBtn);
+    foot.appendChild(openMenuFootBtn);
     foot.appendChild(hideBtn);
     pop.appendChild(foot);
   }
@@ -3119,7 +3238,20 @@
     if (kind === 'account') {
       var profs = resolveAccountProfilesList();
       var pSig = profs
-        .map(function (p) { return JSON.stringify([p.profileKey, p.isActive, p.alias, p.mode, p.syncedAtMs, p.buckets.map(effectiveProfileSlot)]); })
+        .map(function (p) {
+          return JSON.stringify([
+            p.profileKey,
+            p.isActive,
+            p.alias,
+            p.planTier,
+            p.mode,
+            p.needsRelogin,
+            p.hasCredential,
+            p.avatarDataUrl ? p.avatarDataUrl.length : 0,
+            p.syncedAtMs,
+            p.buckets.map(function (b) { return effectiveProfileSlot(b, p.isActive, p.syncedAtMs); }),
+          ]);
+        })
         .join(',');
       return [
         hostTheme,
@@ -3213,6 +3345,7 @@
   function closeModal() {
     activeModal = null;
     pendingRemoveConfirmKey = null;
+    acctSwitchingKey = '';
     var old = document.querySelector('[data-agyfc-root="action-modal"]');
     if (old && old.parentNode) old.parentNode.removeChild(old);
     restorePreviousFocus();
@@ -3225,34 +3358,208 @@
     renderActionModal();
   }
 
+  function findNativeReactContextProviders() {
+    try {
+      var anchor =
+        document.querySelector('[aria-label="Message input"],[data-agy-original-aria-label="Message input"]') ||
+        document.querySelector('a[href="/customizations"]') ||
+        (document.querySelector('#root') && document.querySelector('#root').firstElementChild) ||
+        (document.body && document.body.firstElementChild);
+      if (!anchor) return [];
+      var keys = Object.keys(anchor);
+      var fiber = null;
+      for (var i = 0; i < keys.length; i++) {
+        if (keys[i].indexOf('__reactFiber$') === 0) {
+          fiber = anchor[keys[i]];
+          break;
+        }
+      }
+      var list = [];
+      var hops = 0;
+      while (fiber && hops < 160) {
+        if (fiber.tag === 10 && fiber.memoizedProps && fiber.memoizedProps.value !== undefined) {
+          list.push(fiber.memoizedProps.value);
+        }
+        fiber = fiber.return;
+        hops++;
+      }
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function readNativeCurrentEmail(providersList) {
+    try {
+      var list = providersList || findNativeReactContextProviders();
+      for (var i = 0; i < list.length; i++) {
+        var st = list[i] && list[i].store;
+        if (st && typeof st.getState === 'function') {
+          var s = st.getState();
+          var em = s && s.userStatus && typeof s.userStatus.email === 'string' ? s.userStatus.email.trim().toLowerCase() : '';
+          if (em) return em;
+        }
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function startNativeAntigravityAccountLogin(t) {
+    var list = findNativeReactContextProviders();
+    var auth = null;
+    var enableBusinessLogin = true;
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (!auth && v && v.core && v.core.authService && typeof v.core.authService.loginWithRedirect === 'function') {
+        auth = v.core.authService;
+      }
+      if (v && typeof v.getCache === 'function' && v.featureNames && typeof v.get === 'function') {
+        try {
+          var opt = v.get('loginOptions');
+          if (opt && typeof opt.enableBusinessLogin === 'boolean') enableBusinessLogin = opt.enableBusinessLogin;
+        } catch (_) {}
+      }
+    }
+    if (!auth) {
+      addAccountWaiting = false;
+      closeModal();
+      triggerOfficialAccountMenu(t);
+      return;
+    }
+    var prevEmail = readNativeCurrentEmail(list);
+    Promise.resolve()
+      .then(function () {
+        return auth.loginWithRedirect({
+          isGcpTos: false,
+          enableBusinessLogin: enableBusinessLogin,
+          additionalScopes: ['https://www.googleapis.com/auth/aicode'],
+        });
+      })
+      .then(function () {
+        return Promise.resolve(auth.refreshUserStatus && auth.refreshUserStatus()).catch(function () {});
+      })
+      .then(function () {
+        return Promise.resolve(auth.checkCurrentAuthStatus && auth.checkCurrentAuthStatus()).catch(function () {});
+      })
+      .then(function () {
+        return new Promise(function (resolveWait) {
+          var deadline = Date.now() + 5000;
+          function poll() {
+            var cur = readNativeCurrentEmail();
+            if ((cur && cur !== prevEmail) || Date.now() >= deadline) {
+              resolveWait();
+              return;
+            }
+            setTimeout(poll, 250);
+          }
+          poll();
+        });
+      })
+      .then(function () {
+        addAccountWaiting = false;
+        pendingAddAliasDraft = '';
+        closeModal();
+        sendToHost({ action: 'complete_add_account' });
+      })
+      .catch(function (err) {
+        addAccountWaiting = false;
+        if (activeModal && activeModal.kind === 'add-account') renderActionModal();
+        var msg = err && err.message ? String(err.message) : '';
+        if (msg && !/cancel/i.test(msg)) {
+          showToast({ message: msg, tone: 'error', durationMs: 4800 });
+        }
+      });
+  }
+
+  function isOfficialAccountDialogOpen() {
+    var dialogs = [];
+    collectBySelector(document, '[role="dialog"]:not([data-agyfc-root]), dialog[open]:not([data-agyfc-root])', dialogs, 0);
+    for (var i = 0; i < dialogs.length; i++) {
+      var dlg = dialogs[i];
+      if (!dlg.getClientRects().length || getComputedStyle(dlg).visibility === 'hidden') continue;
+      var headings = [];
+      collectBySelector(dlg, 'h1, h2, h3, [role="heading"]', headings, 0);
+      for (var h = 0; h < headings.length; h++) {
+        var hTxt = String(headings[h].textContent || '').trim();
+        if (/^(?:Account|账号|账户)(?:\s|$)/i.test(hTxt) && headings[h].getClientRects().length) {
+          return true;
+        }
+      }
+      var btns = [];
+      collectBySelector(dlg, 'button', btns, 0);
+      for (var b = 0; b < btns.length; b++) {
+        var bTxt = String(btns[b].textContent || '').trim();
+        if (/^(?:Sign Out|Sign in|Log Out|退出登录|登录)$/i.test(bTxt) && btns[b].getClientRects().length) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function findAccountItemInsideOpenDialog() {
+    var navSel = '[data-testid*="settings-nav-item-Account" i], [role="dialog"] [role="tab"][aria-label*="Account" i], [role="dialog"] [role="tab"][aria-label*="账号"], [role="dialog"] [role="tab"][aria-label*="账户"]';
+    var hits = [];
+    collectBySelector(document, navSel, hits, 0);
+    for (var i = 0; i < hits.length; i++) {
+      var item = hits[i];
+      if (!item.disabled && item.getAttribute('aria-disabled') !== 'true' && item.getClientRects().length && getComputedStyle(item).visibility !== 'hidden') {
+        return item;
+      }
+    }
+    var dialogs = [];
+    collectBySelector(document, '[role="dialog"]:not([data-agyfc-root]), dialog[open]:not([data-agyfc-root])', dialogs, 0);
+    for (var d = 0; d < dialogs.length; d++) {
+      var dlg = dialogs[d];
+      if (!dlg.getClientRects().length) continue;
+      var cands = [];
+      collectBySelector(dlg, 'button, [role="button"], a', cands, 0);
+      for (var c = 0; c < cands.length; c++) {
+        var btn = cands[c];
+        if (!btn.getClientRects().length || btn.disabled) continue;
+        var txt = String(btn.textContent || '').trim();
+        if (txt.length > 0 && txt.length <= 160 && (/@/.test(txt) || /^(?:Account|账号|账户)$/i.test(txt))) {
+          if (!/^(?:Sign Out|Delete All Data|Manage)$/i.test(txt)) {
+            return btn;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function triggerOfficialAccountMenu(t) {
-    var nav = '[data-testid="settings-nav-item-Account" i], [role="dialog"] [role="tab"][aria-label="Account" i], [role="dialog"] [role="tab"][aria-label="账号"], [role="dialog"] [role="tab"][aria-label="账户"]';
     var clicked = null;
     function check(attempt) {
       if (disposed) return;
-      var hits = [];
-      collectBySelector(document, nav, hits, 0);
-      var tab = hits.find(function (item) {
-        return !item.disabled && item.getAttribute('aria-disabled') !== 'true' &&
-          item.getClientRects().length && getComputedStyle(item).visibility !== 'hidden';
-      });
-      if (tab && (tab.getAttribute('aria-selected') === 'true' || tab.getAttribute('data-state') === 'active')) {
-        showToast({message:t.chooseLogin, tone:'ok', durationMs:4000});
+      if (isOfficialAccountDialogOpen()) {
+        showToast({ message: t.chooseLogin, tone: 'ok', durationMs: 4000 });
         return;
       }
-      if (tab && !clicked) { clicked = tab; tab.click(); }
+      var tab = findAccountItemInsideOpenDialog();
+      if (tab && (tab.getAttribute('aria-selected') === 'true' || tab.getAttribute('data-state') === 'active')) {
+        showToast({ message: t.chooseLogin, tone: 'ok', durationMs: 4000 });
+        return;
+      }
+      if (tab && !clicked) {
+        clicked = tab;
+        tab.click();
+      }
       if (!tab && !attempt) {
         var settings = findSettingsButton();
         if (settings) settings.click();
       }
       if (attempt < 20) setTimeout(function () { check(attempt + 1); }, 100);
-      else showToast({message:t.switchOpenMenuFallbackMsg, tone:'warn', durationMs:5000});
+      else if (isOfficialAccountDialogOpen()) showToast({ message: t.chooseLogin, tone: 'ok', durationMs: 4000 });
+      else showToast({ message: t.switchOpenMenuFallbackMsg, tone: 'warn', durationMs: 5000 });
     }
     check(0);
   }
 
   function renderQuickSwitchModal(modal, profile) {
     var t = getCopy();
+    var canDirectSwitch = Boolean(profile && profile.profileKey && !profile.isActive && !profile.needsRelogin && profile.hasCredential !== false);
+    var isSwitching = Boolean(profile && acctSwitchingKey && acctSwitchingKey === profile.profileKey);
 
     var head = el('div', 'agyfc-modal-head');
     var titleWrap = el('div', 'agyfc-modal-title-wrap');
@@ -3260,6 +3567,7 @@
     titleWrap.appendChild(el('span', 'agyfc-modal-title', t.switchModalTitle));
     var closeBtn = el('button', 'agyfc-icon-btn');
     closeBtn.type = 'button';
+    closeBtn.disabled = isSwitching;
     closeBtn.setAttribute('aria-label', t.switchCloseBtn);
     closeBtn.appendChild(iconClose(14));
     closeBtn.addEventListener('click', closeModal);
@@ -3272,7 +3580,7 @@
     if (profile) {
       var targetWell = el('div', 'agyfc-well');
       var row = el('div', 'agyfc-acct-id');
-      row.appendChild(el('span', 'agyfc-avatar', avatarInitial(profile.displayName, profile.email)));
+      row.appendChild(makeAvatarEl(profile, 'agyfc-avatar'));
       var mCol = el('div', 'agyfc-acct-meta');
       var nRow = el('div', 'agyfc-acct-name-row');
       nRow.appendChild(el('span', 'agyfc-acct-name', acctPrivacyMode ? maskName(profile.displayName) : profile.displayName));
@@ -3301,38 +3609,110 @@
       );
     }
 
+    if (runningTurns.size > 0 && canDirectSwitch) {
+      body.appendChild(el('div', 'agyfc-info-note is-warn', t.switchRunningWarn));
+    }
+
+    if (canDirectSwitch) {
+      body.appendChild(el('div', 'agyfc-info-note', t.switchRestartHint));
+    } else if (profile && !profile.isActive) {
+      body.appendChild(el('div', 'agyfc-info-note is-warn', t.switchReloginHint));
+    }
     body.appendChild(el('div', 'agyfc-info-note', t.switchZeroCredNote));
     modal.appendChild(body);
 
     var foot = el('div', 'agyfc-modal-foot');
 
-    var refreshBtn = el('button', 'agyfc-btn');
-    refreshBtn.type = 'button';
-    refreshBtn.appendChild(iconRefresh(13));
-    refreshBtn.appendChild(el('span', '', t.switchRefreshBtn));
-    refreshBtn.addEventListener('click', function () {
+    var cancelBtn = el('button', 'agyfc-btn agyfc-btn-ghost', t.acctAliasCancel);
+    cancelBtn.type = 'button';
+    cancelBtn.disabled = isSwitching;
+    cancelBtn.addEventListener('click', closeModal);
+    foot.appendChild(cancelBtn);
+
+    if (canDirectSwitch) {
+      var confirmSwitchBtn = el('button', 'agyfc-btn agyfc-btn-primary', isSwitching ? t.switchSwitchingBtn : t.switchConfirmBtn);
+      confirmSwitchBtn.type = 'button';
+      confirmSwitchBtn.disabled = isSwitching;
+      confirmSwitchBtn.addEventListener('click', function () {
+        if (!profile || !profile.profileKey || isSwitching) return;
+        acctSwitchingKey = profile.profileKey;
+        renderActionModal();
+        sendToHost({ action: 'switch_account', profileKey: profile.profileKey });
+      });
+      foot.appendChild(confirmSwitchBtn);
+    } else {
+      var reloginBtn = el('button', 'agyfc-btn agyfc-btn-primary', t.switchReloginBtn);
+      reloginBtn.type = 'button';
+      reloginBtn.addEventListener('click', function () {
+        openModal({ kind: 'add-account', alias: (profile && profile.alias) || '' });
+      });
+      foot.appendChild(reloginBtn);
+    }
+    modal.appendChild(foot);
+  }
+
+  function renderAddAccountModal(modal, initialAlias) {
+    var t = getCopy();
+    var head = el('div', 'agyfc-modal-head');
+    var titleWrap = el('div', 'agyfc-modal-title-wrap');
+    titleWrap.appendChild(iconUserPlus(16));
+    titleWrap.appendChild(el('span', 'agyfc-modal-title', t.addModalTitle));
+    var closeBtn = el('button', 'agyfc-icon-btn');
+    closeBtn.type = 'button';
+    closeBtn.disabled = addAccountWaiting;
+    closeBtn.setAttribute('aria-label', t.switchCloseBtn);
+    closeBtn.appendChild(iconClose(14));
+    closeBtn.addEventListener('click', function () {
+      addAccountWaiting = false;
       closeModal();
-      sendToHost({ action: 'refresh' });
     });
+    head.appendChild(titleWrap);
+    head.appendChild(closeBtn);
+    modal.appendChild(head);
 
-    var aliasBtn = el('button', 'agyfc-btn agyfc-btn-ghost');
-    aliasBtn.type = 'button';
-    aliasBtn.appendChild(iconEdit(13));
-    aliasBtn.appendChild(el('span', '', t.switchEditAliasBtn));
-    aliasBtn.addEventListener('click', function () {
-      openModal({ kind: 'add-guide' });
+    var body = el('div', 'agyfc-modal-body');
+    body.appendChild(el('div', 'agyfc-info-note is-teal', t.addModalDesc));
+    if (runningTurns.size > 0) {
+      body.appendChild(el('div', 'agyfc-info-note is-warn', t.switchRunningWarn));
+    }
+    body.appendChild(el('div', 'agyfc-field-label', t.addModalAliasLabel));
+    var aliasInput = el('input', 'agyfc-input');
+    aliasInput.type = 'text';
+    aliasInput.maxLength = 32;
+    aliasInput.disabled = addAccountWaiting;
+    aliasInput.value = pendingAddAliasDraft || initialAlias || '';
+    aliasInput.placeholder = t.acctAliasPlaceholder;
+    aliasInput.addEventListener('input', function () {
+      pendingAddAliasDraft = aliasInput.value;
     });
+    body.appendChild(aliasInput);
+    body.appendChild(el('div', 'agyfc-info-note', t.switchZeroCredNote));
+    modal.appendChild(body);
 
-    var openMenuBtn = el('button', 'agyfc-btn agyfc-btn-primary', t.switchOpenMenuBtn);
-    openMenuBtn.type = 'button';
-    openMenuBtn.addEventListener('click', function () {
+    var foot = el('div', 'agyfc-modal-foot');
+    var cancelBtn = el('button', 'agyfc-btn agyfc-btn-ghost', t.acctAliasCancel);
+    cancelBtn.type = 'button';
+    cancelBtn.disabled = addAccountWaiting;
+    cancelBtn.addEventListener('click', function () {
+      addAccountWaiting = false;
+      pendingAddAliasDraft = '';
       closeModal();
-      triggerOfficialAccountMenu(t);
     });
 
-    foot.appendChild(aliasBtn);
-    foot.appendChild(refreshBtn);
-    foot.appendChild(openMenuBtn);
+    var startBtn = el('button', 'agyfc-btn agyfc-btn-primary', addAccountWaiting ? t.addModalWaitingBtn : t.addModalSubmitBtn);
+    startBtn.type = 'button';
+    startBtn.disabled = addAccountWaiting;
+    startBtn.addEventListener('click', function () {
+      if (addAccountWaiting) return;
+      addAccountWaiting = true;
+      var chosenAlias = aliasInput.value.trim().slice(0, 32);
+      pendingAddAliasDraft = chosenAlias;
+      renderActionModal();
+      sendToHost({ action: 'prepare_add_account', alias: chosenAlias });
+    });
+
+    foot.appendChild(cancelBtn);
+    foot.appendChild(startBtn);
     modal.appendChild(foot);
   }
 
@@ -3391,12 +3771,15 @@
       for (var k = 0; k < inactiveSaved.length; k++) {
         (function (item) {
           var sRow = el('div', 'agyfc-saved-row');
+          var leftWrap = el('div', 'agyfc-acct-id');
+          leftWrap.appendChild(makeAvatarEl(item, 'agyfc-avatar is-sm'));
           var info = el('div', 'agyfc-acct-meta');
           var lbl = (acctPrivacyMode ? maskName(item.displayName) : item.displayName) + (item.alias ? ' · ' + item.alias : '');
           info.appendChild(el('span', 'agyfc-switch-label', lbl));
           if (item.email) {
             info.appendChild(el('span', 'agyfc-pop-sub', acctPrivacyMode ? maskEmail(item.email) : item.email));
           }
+          leftWrap.appendChild(info);
           // `U33`: Two-step confirmation before deleting cached profile!
           var armed = pendingRemoveConfirmKey === item.profileKey;
           var rmBtn = el('button', armed ? 'agyfc-btn agyfc-btn-danger agyfc-btn-sm' : 'agyfc-btn agyfc-btn-ghost agyfc-btn-sm');
@@ -3418,7 +3801,7 @@
             }
             renderActionModal();
           });
-          sRow.appendChild(info);
+          sRow.appendChild(leftWrap);
           sRow.appendChild(rmBtn);
           body.appendChild(sRow);
         })(inactiveSaved[k]);
@@ -3448,7 +3831,7 @@
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
       return;
     }
-    if (existing && activeModal.kind === 'add-guide' && isEditingInside(existing)) {
+    if (existing && (activeModal.kind === 'add-guide' || activeModal.kind === 'add-account') && isEditingInside(existing)) {
       return;
     }
     var backdrop = existing;
@@ -3463,7 +3846,7 @@
       backdrop.setAttribute('aria-modal', 'true');
       backdrop.setAttribute('translate', 'no');
       backdrop.addEventListener('click', function (ev) {
-        if (ev.target === backdrop) closeModal();
+        if (ev.target === backdrop && !acctSwitchingKey && !addAccountWaiting) closeModal();
       });
       modal = el('div', 'agyfc-modal');
       backdrop.appendChild(modal);
@@ -3475,6 +3858,7 @@
     }
     applyThemeAttr(backdrop);
     if (activeModal.kind === 'switch') renderQuickSwitchModal(modal, activeModal.profile);
+    else if (activeModal.kind === 'add-account') renderAddAccountModal(modal, activeModal.alias || '');
     else if (activeModal.kind === 'add-guide') renderAddGuideModal(modal);
 
     if (isNew) {
@@ -3981,6 +4365,7 @@
       badge5h.color,
       badge5h.pctText,
       initChar,
+      hasValidAvatarPhoto(active) ? active.avatarDataUrl.length : 0,
     ].join('|');
 
     var parent = refNode.parentElement;
@@ -4024,7 +4409,7 @@
     else titleParts.push(badge5h.pctText);
     btn.title = titleParts.join(' · ');
 
-    btn.appendChild(el('span', isCompact ? 'agyfc-avatar is-sm is-active' : 'agyfc-avatar is-active', initChar));
+    btn.appendChild(makeAvatarEl(active, isCompact ? 'agyfc-avatar is-sm is-active' : 'agyfc-avatar is-active'));
 
     var info = el('div', 'agyfc-acct-trig-info');
     var topRow = el('div', 'agyfc-acct-trig-row');
@@ -4287,6 +4672,30 @@
         if (activePopover === 'quota' || activePopover === 'account') {
           rerenderActivePopover(true);
         }
+      } else if (event.action === 'prepare_add_account') {
+        if (event.ok) {
+          startNativeAntigravityAccountLogin(getCopy());
+          return;
+        }
+        addAccountWaiting = false;
+        if (activeModal && activeModal.kind === 'add-account') renderActionModal();
+      } else if (event.action === 'switch_account') {
+        if (event.ok && (event.relaunching || event.unchanged)) {
+          acctSwitchingKey = '';
+          closeModal();
+        } else {
+          acctSwitchingKey = '';
+          if (event.needsRelogin) {
+            openModal({ kind: 'add-account', alias: '' });
+          } else if (activeModal) {
+            renderActionModal();
+          }
+        }
+      } else if (event.action === 'complete_add_account') {
+        addAccountWaiting = false;
+        pendingAddAliasDraft = '';
+        if (event.ok) closeModal();
+        else if (activeModal) renderActionModal();
       }
       if (event.message) {
         showToast({

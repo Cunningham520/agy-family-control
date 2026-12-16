@@ -575,7 +575,9 @@ async function createTestHarness(opts?: { includeV2Migration?: boolean }) {
       "\n" +
       readFileSync(resolve(PACKAGE_ROOT, "migrations", "0005_key_continuity.sql"), "utf8") +
       "\n" +
-      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0006_v7_hardening_forensics.sql"), "utf8")
+      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0006_v7_hardening_forensics.sql"), "utf8") +
+      "\n" +
+      readFileSync(resolve(PACKAGE_ROOT, "migrations", "0007_v8_dynamic_elastic_quota_calibration.sql"), "utf8")
     : "";
   const d1 = new MockD1Database(migrationSql + migrationV2Sql);
   const doNs = new MockFamilyHubNamespace();

@@ -20,6 +20,7 @@ export * from "./ls-client.ts";
 export * from "./transcript-scanner.ts";
 export * from "./account-guard.ts";
 export * from "./account-profiles.ts";
+export * from "./local-account-switcher.ts";
 export * from "./sync-client.ts";
 export * from "./runtime.ts";
 export * from "./safety-logs.ts";

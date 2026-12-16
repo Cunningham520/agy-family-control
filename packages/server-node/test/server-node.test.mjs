@@ -285,4 +285,305 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
       rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("4. verifies v0.8.1 dynamic elastic quota defaults, batch policy sync, manual pool USD calibration pin/reset, and dual-host Node routing", async () => {
+    const inst = await startNodeServer({
+      port: 0,
+      host: "127.0.0.1",
+      dbPath: ":memory:",
+      dashboardHost: "agy.example.com",
+      agentApiHost: "agy-api.example.com",
+      trustProxy: "true",
+      allowInsecureHttp: "true",
+      dashboardAdminToken: "node-server-v081-admin-token-32bytes",
+      serverAccessPepper: "node-server-v081-pepper-32bytes-secret",
+      disableBackgroundJobs: true,
+    });
+    assert.equal(inst.env.SINGLE_ORIGIN_MODE, "false");
+    assert.equal(inst.env.DASHBOARD_HOST, "agy.example.com");
+    assert.equal(inst.env.AGENT_API_HOST, "agy-api.example.com");
+
+    const baseUrl = `http://127.0.0.1:${inst.port}`;
+    const dashHeaders = {
+      "Content-Type": "application/json",
+      "X-Requested-With": "agy-fc-dashboard",
+      "X-Agy-Admin-Token": inst.dashboardAdminToken,
+      "X-Forwarded-Host": "agy.example.com",
+      "X-Forwarded-Proto": "https",
+      Origin: "https://agy.example.com",
+    };
+
+    try {
+      const familyId = "99999999-3434-4545-8686-787878787878";
+      const alice = "a".repeat(64);
+      const bob = "b".repeat(64);
+
+      // 1) Bootstrap seeds all 4 canonical buckets with 25% / 35% (>=60%) / 40% (tail >50%)
+      const bootResp = await fetch(`${baseUrl}/api/v1/dashboard/bootstrap`, {
+        method: "POST",
+        headers: dashHeaders,
+        body: JSON.stringify({
+          familyId,
+          adminAccountBlindId: alice,
+          privacyMode: "e2ee_strict",
+        }),
+      });
+      assert.equal(bootResp.status, 201);
+
+      const aliceDetail1 = await (
+        await fetch(`${baseUrl}/api/v1/dashboard/members/${alice}/detail`, {
+          headers: dashHeaders,
+        })
+      ).json();
+      assert.equal(aliceDetail1.buckets.length, 4);
+      const p3p5h = aliceDetail1.buckets.find((b) => b.bucketId === "3p-5h");
+      const p3pW = aliceDetail1.buckets.find((b) => b.bucketId === "3p-weekly");
+      assert.equal(p3p5h.allocatedPpm, 250_000);
+      assert.equal(p3p5h.burstMaxPpm, 350_000);
+      assert.equal(p3p5h.elasticFreezeFloorPpm, 600_000);
+      assert.equal(p3p5h.tailBurstMaxPpm, 400_000);
+      assert.equal(p3p5h.tailPoolFloorPpm, 500_000);
+      assert.equal(p3p5h.tailWindowMinutes, 45);
+      assert.equal(p3pW.tailWindowMinutes, 1440);
+
+      // 2) Add Bob and batch-apply custom dynamic elastic rules across all authorized seats
+      const addBob = await fetch(`${baseUrl}/api/v1/dashboard/members`, {
+        method: "POST",
+        headers: dashHeaders,
+        body: JSON.stringify({
+          accountBlindId: bob,
+          role: "member",
+          accessPolicy: "authorized",
+        }),
+      });
+      assert.equal(addBob.status, 200);
+
+      const batchPolResp = await fetch(`${baseUrl}/api/v1/dashboard/policies`, {
+        method: "PUT",
+        headers: dashHeaders,
+        body: JSON.stringify({
+          applyToAllAuthorized: true,
+          policies: [
+            {
+              accountBlindId: alice,
+              bucketId: "3p-weekly",
+              allocatedPpm: 250_000,
+              burstMaxPpm: 420_000,
+              elasticFreezeFloorPpm: 550_000,
+              tailBurstMaxPpm: 480_000,
+              tailPoolFloorPpm: 450_000,
+              tailWindowMinutes: 720,
+              hardBlockEnabled: true,
+            },
+          ],
+        }),
+      });
+      assert.equal(batchPolResp.status, 200);
+
+      const bobDetail = await (
+        await fetch(`${baseUrl}/api/v1/dashboard/members/${bob}/detail`, {
+          headers: dashHeaders,
+        })
+      ).json();
+      const bobWeekly = bobDetail.buckets.find((b) => b.bucketId === "3p-weekly");
+      assert.equal(bobWeekly.allocatedPpm, 250_000);
+      assert.equal(bobWeekly.burstMaxPpm, 420_000);
+      assert.equal(bobWeekly.elasticFreezeFloorPpm, 550_000);
+      assert.equal(bobWeekly.tailBurstMaxPpm, 480_000);
+      assert.equal(bobWeekly.tailPoolFloorPpm, 450_000);
+      assert.equal(bobWeekly.tailWindowMinutes, 720);
+
+      // 3) Admin manual pool USD calibration pin ($1,800 for Ultra 20x 3p-weekly) & reset back to auto ($800 default)
+      const setCalResp = await fetch(`${baseUrl}/api/v1/dashboard/pool-calibration`, {
+        method: "POST",
+        headers: dashHeaders,
+        body: JSON.stringify({
+          op: "set",
+          bucketId: "3p-weekly",
+          fullPoolMicroUsd: 1_800_000_000,
+        }),
+      });
+      assert.equal(setCalResp.status, 200);
+      const setCalJson = await setCalResp.json();
+      assert.equal(setCalJson.ok, true);
+      assert.equal(setCalJson.manualOverride, true);
+      assert.equal(setCalJson.medianFullPoolMicroUsd, 1_800_000_000);
+
+      const summaryAfterPin = await (
+        await fetch(`${baseUrl}/api/v1/dashboard/summary`, { headers: dashHeaders })
+      ).json();
+      const pinnedWeekly = summaryAfterPin.calibrations.find(
+        (c) => c.bucketId === "3p-weekly",
+      );
+      assert.equal(pinnedWeekly.manualOverride, true);
+      assert.equal(pinnedWeekly.medianFullPoolMicroUsd, 1_800_000_000);
+
+      const resetCalResp = await fetch(`${baseUrl}/api/v1/dashboard/pool-calibration`, {
+        method: "POST",
+        headers: dashHeaders,
+        body: JSON.stringify({
+          op: "reset",
+          bucketId: "3p-weekly",
+        }),
+      });
+      assert.equal(resetCalResp.status, 200);
+      const resetCalJson = await resetCalResp.json();
+      assert.equal(resetCalJson.manualOverride, false);
+      assert.equal(resetCalJson.medianFullPoolMicroUsd, 800_000_000);
+
+      // 4) Dual-host isolation rejects browser Origin on agent API host (403) and dashboard routes without Origin (404)
+      const wrongHostBrowserResp = await fetch(`${baseUrl}/api/v1/dashboard/summary`, {
+        headers: {
+          ...dashHeaders,
+          "X-Forwarded-Host": "agy-api.example.com",
+        },
+      });
+      assert.equal(wrongHostBrowserResp.status, 403);
+
+      const { Origin: _omitOrigin, ...nonBrowserHeaders } = dashHeaders;
+      const wrongHostNonBrowserResp = await fetch(`${baseUrl}/api/v1/dashboard/summary`, {
+        headers: {
+          ...nonBrowserHeaders,
+          "X-Forwarded-Host": "agy-api.example.com",
+        },
+      });
+      assert.equal(wrongHostNonBrowserResp.status, 404);
+    } finally {
+      await inst.close();
+    }
+  });
+
+  it("5. verifies evaluateWebDynamicBucketPolicy fixed-share tail guard and 3-stage elastic parity", async () => {
+    const { DASHBOARD_JS } = await import("../../cf-hub/src/web-assets.ts");
+    const spaMod = await import(
+      `data:text/javascript;base64,${Buffer.from(DASHBOARD_JS, "utf8").toString("base64")}`
+    );
+    const nowMs = 1_800_000_000_000;
+
+    // Fixed share (allocated = burst = tailBurst = 25%) inside tail window must NEVER mark tailReleaseActive
+    const fixedExplicit = spaMod.evaluateWebDynamicBucketPolicy({
+      bucketId: "3p-5h",
+      allocatedPpm: 250_000,
+      burstMaxPpm: 250_000,
+      elasticFreezeFloorPpm: 600_000,
+      tailBurstMaxPpm: 250_000,
+      tailPoolFloorPpm: 500_000,
+      tailWindowMinutes: 45,
+      poolOfficialRemainingPpm: 750_000,
+      windowResetAtMs: nowMs + 20 * 60_000,
+      nowMs,
+    });
+    assert.equal(fixedExplicit.tailReleaseActive, false);
+    assert.equal(fixedExplicit.burstMaxPpm, 250_000);
+
+    // Fixed share (allocated = burst = 25%) with omitted tailBurstMaxPpm must also stay 25% with tailReleaseActive = false
+    const fixedOmittedTail = spaMod.evaluateWebDynamicBucketPolicy({
+      bucketId: "3p-5h",
+      allocatedPpm: 250_000,
+      burstMaxPpm: 250_000,
+      elasticFreezeFloorPpm: 600_000,
+      poolOfficialRemainingPpm: 750_000,
+      windowResetAtMs: nowMs + 20 * 60_000,
+      nowMs,
+    });
+    assert.equal(fixedOmittedTail.tailBurstMaxPpm, 250_000);
+    assert.equal(fixedOmittedTail.tailReleaseActive, false);
+    assert.equal(fixedOmittedTail.burstMaxPpm, 250_000);
+
+    // Elastic tail-window release overrides 60% freeze floor when 50% < remaining < 60%
+    const tailOverride = spaMod.evaluateWebDynamicBucketPolicy({
+      bucketId: "3p-5h",
+      allocatedPpm: 250_000,
+      burstMaxPpm: 350_000,
+      elasticFreezeFloorPpm: 600_000,
+      tailBurstMaxPpm: 400_000,
+      tailPoolFloorPpm: 500_000,
+      tailWindowMinutes: 45,
+      poolOfficialRemainingPpm: 550_000,
+      windowResetAtMs: nowMs + 20 * 60_000,
+      nowMs,
+    });
+    assert.equal(tailOverride.tailReleaseActive, true);
+    assert.equal(tailOverride.elasticFrozen, false);
+    assert.equal(tailOverride.burstMaxPpm, 400_000);
+    assert.equal(tailOverride.effectiveCeilingPpm, 400_000);
+  });
+
+  it("6. verifies multi-device integrity attribution (other-device qualifier and older unknown -> Update Needed in zh-CN & en)", async () => {
+    const { DASHBOARD_JS } = await import("../../cf-hub/src/web-assets.ts");
+    const spaMod = await import(
+      `data:text/javascript;base64,${Buffer.from(DASHBOARD_JS, "utf8").toString("base64")}`
+    );
+
+    // Single older device with unknown status renders Update Needed (amber), never Files Modified
+    const zhOld = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
+      lang: "zh-CN",
+      hubVersion: "0.8.1",
+    });
+    assert.equal(zhOld.pillCls, "pill--warn");
+    assert.equal(zhOld.text, "旧版待更新 · v0.7.9");
+
+    const enOld = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
+      lang: "en",
+      hubVersion: "0.8.1",
+    });
+    assert.equal(enOld.pillCls, "pill--warn");
+    assert.equal(enOld.text, "Update Needed · v0.7.9");
+
+    // Multi-device secondary older device carries explicit Other device (vX.Y.Z) qualifier
+    const zhOther = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
+      lang: "zh-CN",
+      hubVersion: "0.8.1",
+      otherDevice: true,
+    });
+    assert.equal(zhOther.pillCls, "pill--warn");
+    assert.equal(zhOther.text, "其他设备 (v0.7.9) · 旧版待更新");
+
+    const enOther = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
+      lang: "en",
+      hubVersion: "0.8.1",
+      otherDevice: true,
+    });
+    assert.equal(enOther.pillCls, "pill--warn");
+    assert.equal(enOther.text, "Other device (v0.7.9) · Update Needed");
+
+    // Multi-device resolver infers 3 active devices + issueOnOtherDevice when primary PC is verified
+    const alice = "a".repeat(64);
+    const md = spaMod.resolveMemberMultiDeviceIntegrity(
+      {
+        accountBlindId: alice,
+        integrityStatus: "unknown",
+        clientVersion: "0.7.9",
+      },
+      [
+        {
+          deviceId: "dev-win-1",
+          status: "active",
+          boundAccountBlindIds: [alice],
+          integrityStatus: "verified",
+          clientVersion: "0.8.1",
+          lastIntegrityAtMs: 3_000,
+        },
+        {
+          deviceId: "dev-win-2",
+          status: "active",
+          boundAccountBlindIds: [alice],
+          integrityStatus: "verified",
+          clientVersion: "0.8.1",
+          lastIntegrityAtMs: 2_000,
+        },
+        {
+          deviceId: "dev-linux-3",
+          status: "active",
+          boundAccountBlindIds: [alice],
+          integrityStatus: "unknown",
+          clientVersion: "0.7.9",
+          lastIntegrityAtMs: 1_000,
+        },
+      ],
+    );
+    assert.equal(md.activeDeviceCount, 3);
+    assert.equal(md.latestClientVersion, "0.8.1");
+    assert.equal(md.issueOnOtherDevice, true);
+  });
 });

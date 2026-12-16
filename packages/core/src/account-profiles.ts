@@ -11,14 +11,17 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { isFlowBucket } from "./bucket-labels.ts";
+import { sanitizeAvatarDataUrl } from "./ls-client.ts";
 import { maskEmailPrefix3 } from "./schemas.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export const MAX_LOCAL_ACCOUNT_PROFILES = 16;
 export const MAX_LOCAL_ACCOUNT_ALIAS_LENGTH = 32;
-const MAX_PROFILE_STORE_BYTES = 256 * 1024;
+const MAX_PROFILE_STORE_BYTES = 2 * 1024 * 1024;
 const PPM_FULL = 1_000_000;
 const PROFILE_KEY_HEX16_RE = /^[0-9a-f]{16}$/;
+const CRED_SHORT_HASH_UPPER_RE = /^[0-9A-F]{12}$/;
+const REFRESH_SHORT_HASH_LOWER_RE = /^[0-9a-f]{12}$/;
 const ALREADY_MASKED_EMAIL_RE = /^[^@\s]{1,3}\*\*\*@[^@\s]+$/;
 
 function maskLocalProfileEmail(rawEmail: string): string {
@@ -45,6 +48,10 @@ export interface LocalAccountProfile {
   readonly email: string;
   readonly planTier: string;
   readonly alias: string;
+  readonly avatarDataUrl?: string;
+  readonly hasCredential?: boolean;
+  readonly credHash?: string;
+  readonly refreshHash?: string;
   readonly isFamilyAccount: boolean;
   readonly mode: string;
   readonly needsRelogin: boolean;
@@ -68,12 +75,18 @@ export interface LocalAccountQuotaSlotInput {
 
 export interface UpsertLocalAccountProfileInput {
   readonly email: string;
+  readonly profileKey?: string;
   readonly displayName?: string | null;
   readonly planTier?: string | null;
   readonly alias?: string;
+  readonly avatarDataUrl?: string | null;
+  readonly hasCredential?: boolean;
+  readonly credHash?: string | null;
+  readonly refreshHash?: string | null;
   readonly isFamilyAccount?: boolean;
   readonly mode?: string;
   readonly needsRelogin?: boolean;
+  readonly syncedAtMs?: number;
   readonly setActive?: boolean;
   readonly preserveQuota?: boolean;
   readonly buckets: readonly LocalAccountQuotaSlotInput[];
@@ -173,6 +186,16 @@ function sanitizeQuotaSlots(rawBuckets: unknown): LocalAccountQuotaSlot[] {
   return out;
 }
 
+function normalizeCredShortHash(raw: unknown): string {
+  const clean = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  return CRED_SHORT_HASH_UPPER_RE.test(clean) ? clean : "";
+}
+
+function normalizeRefreshShortHash(raw: unknown): string {
+  const clean = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return REFRESH_SHORT_HASH_LOWER_RE.test(clean) ? clean : "";
+}
+
 function sanitizeStoredProfile(raw: unknown): LocalAccountProfile | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
@@ -195,6 +218,9 @@ function sanitizeStoredProfile(raw: unknown): LocalAccountProfile | null {
       : fallbackName.slice(0, 64);
   const planTier = typeof obj.planTier === "string" ? obj.planTier.trim().slice(0, 64) : "";
   const alias = typeof obj.alias === "string" ? sanitizeAlias(obj.alias) : "";
+  const avatarDataUrl = sanitizeAvatarDataUrl(obj.avatarDataUrl);
+  const credHash = normalizeCredShortHash(obj.credHash);
+  const refreshHash = normalizeRefreshShortHash(obj.refreshHash);
   const mode =
     typeof obj.mode === "string" && obj.mode.trim().length > 0
       ? obj.mode.trim().slice(0, 32)
@@ -206,6 +232,12 @@ function sanitizeStoredProfile(raw: unknown): LocalAccountProfile | null {
     email,
     planTier,
     alias,
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
+    ...(typeof obj.hasCredential === "boolean"
+      ? { hasCredential: obj.hasCredential }
+      : {}),
+    ...(credHash ? { credHash } : {}),
+    ...(refreshHash ? { refreshHash } : {}),
     isFamilyAccount: Boolean(obj.isFamilyAccount),
     mode,
     needsRelogin: Boolean(obj.needsRelogin),
@@ -299,8 +331,12 @@ export function upsertLocalAccountProfile(
 
   const ts = normalizeEpochMs(nowMs);
   const store = readLocalAccountProfiles(filePath);
+  const explicitKey =
+    typeof input.profileKey === "string" ? input.profileKey.trim().toLowerCase() : "";
   // Derive deterministic profile key from normalized input BEFORE masking, then NEVER write plaintext email to disk.
-  const profileKey = deriveLocalProfileKey(rawEmail);
+  const profileKey = PROFILE_KEY_HEX16_RE.test(explicitKey)
+    ? explicitKey
+    : deriveLocalProfileKey(rawEmail);
   const maskedEmail = maskLocalProfileEmail(rawEmail);
   const existing = store.profiles.find((p) => p.profileKey === profileKey);
   const fallbackName = maskedEmail.split("@")[0] || maskedEmail;
@@ -320,10 +356,36 @@ export function upsertLocalAccountProfile(
   const alias =
     input.alias !== undefined ? sanitizeAlias(input.alias) : (existing?.alias ?? "");
 
+  const avatarDataUrl =
+    input.avatarDataUrl === ""
+      ? ""
+      : sanitizeAvatarDataUrl(input.avatarDataUrl) || existing?.avatarDataUrl || "";
+
+  const hasCredential =
+    typeof input.hasCredential === "boolean"
+      ? input.hasCredential
+      : existing?.hasCredential;
+
+  const credHash =
+    input.credHash === ""
+      ? ""
+      : normalizeCredShortHash(input.credHash) || existing?.credHash || "";
+
+  const refreshHash =
+    input.refreshHash === ""
+      ? ""
+      : normalizeRefreshShortHash(input.refreshHash) || existing?.refreshHash || "";
+
   const mode =
     typeof input.mode === "string" && input.mode.trim().length > 0
       ? input.mode.trim().slice(0, 32)
       : (existing?.mode ?? "local_only");
+
+  const nextSyncedAtMs = input.preserveQuota
+    ? existing?.syncedAtMs ?? 0
+    : typeof input.syncedAtMs === "number" && Number.isFinite(input.syncedAtMs) && input.syncedAtMs >= 0
+      ? normalizeEpochMs(input.syncedAtMs)
+      : ts;
 
   const nextProfile: LocalAccountProfile = {
     profileKey,
@@ -331,10 +393,14 @@ export function upsertLocalAccountProfile(
     email: maskedEmail,
     planTier,
     alias,
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
+    ...(typeof hasCredential === "boolean" ? { hasCredential } : {}),
+    ...(credHash ? { credHash } : {}),
+    ...(refreshHash ? { refreshHash } : {}),
     isFamilyAccount: input.isFamilyAccount ?? existing?.isFamilyAccount ?? false,
     mode,
-    needsRelogin: input.needsRelogin ?? false,
-    syncedAtMs: input.preserveQuota ? existing?.syncedAtMs ?? 0 : ts,
+    needsRelogin: input.needsRelogin ?? existing?.needsRelogin ?? false,
+    syncedAtMs: nextSyncedAtMs,
     buckets: input.preserveQuota ? existing?.buckets ?? [] : sanitizeQuotaSlots(input.buckets),
   };
 
@@ -438,15 +504,187 @@ export function removeLocalAccountProfile(
 export function resolveEffectiveBucketSlot(
   slot: LocalAccountQuotaSlot,
   nowMs: number,
+  opts?: {
+    readonly isActive?: boolean;
+    readonly syncedAtMs?: number;
+    readonly promoteInactiveResetToFull?: boolean;
+  },
 ): { remainingPpm: number; estimatedReset: boolean } {
+  const clamped = clampPpm(slot.remainingPpm);
   if (slot.resetAtMs !== null && slot.resetAtMs <= nowMs) {
+    if (opts?.promoteInactiveResetToFull && !opts.isActive) {
+      const snapshotAfterReset =
+        typeof opts.syncedAtMs === "number" &&
+        Number.isFinite(opts.syncedAtMs) &&
+        opts.syncedAtMs >= slot.resetAtMs;
+      if (!snapshotAfterReset && clamped < PPM_FULL) {
+        return {
+          remainingPpm: PPM_FULL,
+          estimatedReset: true,
+        };
+      }
+      return {
+        remainingPpm: clamped,
+        estimatedReset: false,
+      };
+    }
     return {
-      remainingPpm: clampPpm(slot.remainingPpm),
+      remainingPpm: clamped,
       estimatedReset: true,
     };
   }
   return {
-    remainingPpm: clampPpm(slot.remainingPpm),
+    remainingPpm: clamped,
     estimatedReset: false,
   };
+}
+
+/**
+ * Updates metadata fields on an existing cached local profile by `profileKey` without altering its masked email.
+ */
+export function patchLocalAccountProfileMeta(
+  filePath: string,
+  profileKey: string,
+  patch: {
+    readonly displayName?: string | null;
+    readonly planTier?: string | null;
+    readonly alias?: string;
+    readonly avatarDataUrl?: string | null;
+    readonly hasCredential?: boolean;
+    readonly credHash?: string | null;
+    readonly refreshHash?: string | null;
+    readonly isFamilyAccount?: boolean;
+    readonly mode?: string;
+    readonly needsRelogin?: boolean;
+    readonly setActive?: boolean;
+    readonly syncedAtMs?: number;
+    readonly buckets?: readonly LocalAccountQuotaSlotInput[];
+  },
+  nowMs: number = Date.now(),
+): LocalAccountProfilesStore {
+  const normalizedKey = profileKey.trim().toLowerCase();
+  const store = readLocalAccountProfiles(filePath);
+  const existing = store.profiles.find((p) => p.profileKey === normalizedKey);
+  if (!existing) {
+    return store;
+  }
+  const ts = normalizeEpochMs(nowMs);
+  const avatarDataUrl =
+    patch.avatarDataUrl === ""
+      ? ""
+      : sanitizeAvatarDataUrl(patch.avatarDataUrl) || existing.avatarDataUrl || "";
+  const hasCredential =
+    typeof patch.hasCredential === "boolean"
+      ? patch.hasCredential
+      : existing.hasCredential;
+  const credHash =
+    patch.credHash === ""
+      ? ""
+      : normalizeCredShortHash(patch.credHash) || existing.credHash || "";
+  const refreshHash =
+    patch.refreshHash === ""
+      ? ""
+      : normalizeRefreshShortHash(patch.refreshHash) || existing.refreshHash || "";
+
+  const updatedProfile: LocalAccountProfile = {
+    ...existing,
+    displayName:
+      typeof patch.displayName === "string" && patch.displayName.trim().length > 0
+        ? patch.displayName.trim().slice(0, 64)
+        : existing.displayName,
+    planTier:
+      typeof patch.planTier === "string" && patch.planTier.trim().length > 0
+        ? patch.planTier.trim().slice(0, 64)
+        : patch.planTier === ""
+          ? ""
+          : existing.planTier,
+    alias:
+      patch.alias !== undefined ? sanitizeAlias(patch.alias) : existing.alias,
+    isFamilyAccount: patch.isFamilyAccount ?? existing.isFamilyAccount,
+    mode:
+      typeof patch.mode === "string" && patch.mode.trim().length > 0
+        ? patch.mode.trim().slice(0, 32)
+        : existing.mode,
+    needsRelogin: patch.needsRelogin ?? existing.needsRelogin,
+    syncedAtMs:
+      typeof patch.syncedAtMs === "number" && Number.isFinite(patch.syncedAtMs)
+        ? normalizeEpochMs(patch.syncedAtMs)
+        : existing.syncedAtMs,
+    buckets: patch.buckets ? sanitizeQuotaSlots(patch.buckets) : existing.buckets,
+  };
+  delete (updatedProfile as { avatarDataUrl?: string }).avatarDataUrl;
+  delete (updatedProfile as { hasCredential?: boolean }).hasCredential;
+  delete (updatedProfile as { credHash?: string }).credHash;
+  delete (updatedProfile as { refreshHash?: string }).refreshHash;
+  const finalProfile: LocalAccountProfile = {
+    ...updatedProfile,
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
+    ...(typeof hasCredential === "boolean" ? { hasCredential } : {}),
+    ...(credHash ? { credHash } : {}),
+    ...(refreshHash ? { refreshHash } : {}),
+  };
+
+  const nextStore: LocalAccountProfilesStore = {
+    version: 1,
+    activeProfileKey:
+      patch.setActive === true ? normalizedKey : store.activeProfileKey,
+    updatedAtMs: ts,
+    profiles: store.profiles.map((p) =>
+      p.profileKey === normalizedKey ? finalProfile : p,
+    ),
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return nextStore;
+}
+
+/**
+ * Promotes elapsed reset windows on inactive accounts to `100%` (`1_000_000` ppm),
+ * matching `agy-powertools` `refreshLocalQuotas` so inactive accounts accurately reflect post-reset full quota.
+ */
+export function refreshInactiveLocalAccountQuotas(
+  filePath: string,
+  nowMs: number = Date.now(),
+): { store: LocalAccountProfilesStore; updatedBuckets: number } {
+  const store = readLocalAccountProfiles(filePath);
+  const ts = normalizeEpochMs(nowMs);
+  let updatedBuckets = 0;
+
+  const nextProfiles = store.profiles.map((profile) => {
+    if (profile.profileKey === store.activeProfileKey) {
+      return profile;
+    }
+    let profileMutated = false;
+    const nextBuckets = profile.buckets.map((slot) => {
+      const snapshotAfterReset =
+        slot.resetAtMs !== null && profile.syncedAtMs >= slot.resetAtMs;
+      if (
+        slot.resetAtMs !== null &&
+        !snapshotAfterReset &&
+        ts >= slot.resetAtMs &&
+        slot.remainingPpm < PPM_FULL
+      ) {
+        profileMutated = true;
+        updatedBuckets++;
+        return {
+          ...slot,
+          remainingPpm: PPM_FULL,
+        };
+      }
+      return slot;
+    });
+    return profileMutated ? { ...profile, buckets: nextBuckets } : profile;
+  });
+
+  if (updatedBuckets === 0) {
+    return { store, updatedBuckets: 0 };
+  }
+
+  const nextStore: LocalAccountProfilesStore = {
+    version: 1,
+    activeProfileKey: store.activeProfileKey,
+    updatedAtMs: ts,
+    profiles: nextProfiles,
+  };
+  writeStoreAtomic(filePath, nextStore);
+  return { store: nextStore, updatedBuckets };
 }

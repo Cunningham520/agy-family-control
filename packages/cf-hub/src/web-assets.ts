@@ -455,11 +455,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                     <p class="panel__desc" data-i18n="reconDesc">对照官方用量与成员回传记录，斜纹标出未归因差额。</p>
                   </div>
                   <div class="btn-row">
+                    <button id="btn-jump-pool-calib" type="button" class="btn btn--secondary btn--sm is-hidden" data-i18n="btnJumpPoolCalib">校准满池基准 ($)</button>
                     <button id="btn-toggle-anon-view" type="button" class="btn btn--ghost btn--sm" aria-pressed="false" data-i18n="btnAnonView">匿名占比视图</button>
                     <span id="recon-status-pill" class="pill pill--ok" data-i18n="reconOkPill">账实一致</span>
                   </div>
                 </div>
                 <div class="panel__body stack-list">
+                  <div id="recon-isolation-note" class="alert-strip alert-strip--info">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+                    <span data-i18n="reconIsolationNote">未归因缺口隔离保护已启用：未装插件或离线席位的官方池消耗将独立隔离统计，绝不摊派或倒扣到如实上报的插件成员。</span>
+                  </div>
                   <div id="recon-analysis-banner" class="stack-list"></div>
                   <div id="recon-bars-host" class="stack-list"></div>
                 </div>
@@ -642,6 +647,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               </div>
               <div class="btn-row">
                 <span id="seats-privacy-pill" class="pill pill--muted" data-i18n="seatsViewOwnerPill">主号视图</span>
+                <button id="btn-batch-family-policy" type="button" class="btn btn--ghost btn--sm" data-i18n="btnBatchFamilyPolicy">批量配置全组弹性配额</button>
                 <button id="btn-toggle-add-member" type="button" class="btn btn--secondary btn--sm" data-i18n="btnAddMember">+ 添加 / 编辑席位</button>
               </div>
             </div>
@@ -651,6 +657,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <strong id="member-form-mode-title" data-i18n="memberFormTitleAdd">新增家庭席位</strong>
                 <button id="btn-cancel-member-edit" type="button" class="btn btn--ghost btn--sm" data-i18n="btnCancel">取消</button>
               </div>
+              <div id="member-identity-fields-wrap" class="stack-list">
               <div class="grid-form">
                 <label class="field">
                   <span class="field__label" data-i18n="memberEmailLabel">成员邮箱（仅本地匿名处理）</span>
@@ -712,11 +719,19 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 <div id="member-tags-preview" class="chip-grid"></div>
                 <p id="member-restricted-admin-hint" class="alert-strip alert-strip--info is-hidden" data-i18n="memberRestrictedAdminHint">设为受限后，管理员仍可管理网页，但本人使用 Antigravity 会被同等拦截并公示。</p>
               </div>
+              </div>
 
-              <!-- All-4-Bucket Policy Configuration Matrix -->
+              <!-- All-4-Bucket Dynamic Elastic Policy Configuration Matrix -->
               <div id="member-4bucket-wrap" class="policy-4bucket-wrap">
-                <div class="policy-4bucket-head">
-                  <span class="field__label" data-i18n="member4BucketTitle">各窗口的个人份额（总池 %）。5 小时可主动破限一次，周提额须投票。</span>
+                <div class="policy-4bucket-head policy-head-actions">
+                  <span class="field__label" data-i18n="member4BucketTitle">动态弹性配额策略（总池 %，保存后实时同步插件）。5 小时可自助破限一次，周提额须投票。</span>
+                  <div class="btn-row">
+                    <button id="btn-fill-recommended-policy" type="button" class="btn btn--ghost btn--sm" data-i18n="btnFillRecommendedPolicy">填入推荐默认 (25% / 35% / 尾 40%)</button>
+                    <label class="device-chip policy-batch-chip">
+                      <input id="member-policy-apply-all" type="checkbox" />
+                      <span data-i18n="memberPolicyApplyAllLabel">同时应用到全体已授权成员</span>
+                    </label>
+                  </div>
                 </div>
                 <div class="policy-4bucket-grid">
                   <div class="policy-bucket-card">
@@ -724,40 +739,152 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                       <span data-i18n="bucketShort3p5h">Claude / GPT 5小时</span>
                       <span id="sum-3p-5h" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Floor %" />
-                      <input id="member-burst-pct" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-pct" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT 5h Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-pct" type="number" min="0" max="100" value="35" class="input mono" aria-label="Claude/GPT 5h Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-3p-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Claude/GPT 5h Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-3p-5h" type="number" min="0" max="100" value="40" class="input mono" aria-label="Claude/GPT 5h Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-3p-5h" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT 5h Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-3p-5h" type="number" min="0" max="10080" value="45" class="input mono" aria-label="Claude/GPT 5h Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-3p-5h" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                   <div class="policy-bucket-card">
                     <div class="policy-bucket-card__head">
                       <span data-i18n="bucketShort3pWeekly">Claude / GPT 周限额</span>
                       <span id="sum-3p-weekly" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Floor %" />
-                      <input id="member-burst-3p-weekly" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-3p-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Claude/GPT Weekly Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-3p-weekly" type="number" min="0" max="100" value="35" class="input mono" aria-label="Claude/GPT Weekly Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-3p-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Claude/GPT Weekly Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-3p-weekly" type="number" min="0" max="100" value="40" class="input mono" aria-label="Claude/GPT Weekly Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-3p-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Claude/GPT Weekly Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-3p-weekly" type="number" min="0" max="10080" value="1440" class="input mono" aria-label="Claude/GPT Weekly Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-3p-weekly" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                   <div class="policy-bucket-card">
                     <div class="policy-bucket-card__head">
                       <span data-i18n="bucketShortGemini5h">Gemini 5小时</span>
                       <span id="sum-gemini-5h" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Floor %" />
-                      <input id="member-burst-gemini-5h" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-gemini-5h" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini 5h Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-gemini-5h" type="number" min="0" max="100" value="35" class="input mono" aria-label="Gemini 5h Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-gemini-5h" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini 5h Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-gemini-5h" type="number" min="0" max="100" value="40" class="input mono" aria-label="Gemini 5h Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-gemini-5h" type="number" min="0" max="100" value="50" class="input mono" aria-label="Gemini 5h Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-gemini-5h" type="number" min="0" max="10080" value="45" class="input mono" aria-label="Gemini 5h Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-gemini-5h" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                   <div class="policy-bucket-card">
                     <div class="policy-bucket-card__head">
                       <span data-i18n="bucketShortGeminiWeekly">Gemini 周限额</span>
                       <span id="sum-gemini-weekly" class="pill pill--muted mono">0% / 100%</span>
                     </div>
-                    <div class="inline-pair">
-                      <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Floor %" />
-                      <input id="member-burst-gemini-weekly" type="hidden" value="25" />
+                    <div class="policy-fields-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBase">保底份额 (%)</span>
+                        <input id="member-alloc-gemini-weekly" type="number" min="0" max="100" value="25" class="input mono" aria-label="Gemini Weekly Base Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldBurst">池宽裕弹性上限 (%)</span>
+                        <input id="member-burst-gemini-weekly" type="number" min="0" max="100" value="35" class="input mono" aria-label="Gemini Weekly Elastic Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldFreezeFloor">池收紧警戒线 (≥%)</span>
+                        <input id="member-freeze-gemini-weekly" type="number" min="0" max="100" value="60" class="input mono" aria-label="Gemini Weekly Pool Freeze Floor %" />
+                      </label>
                     </div>
+                    <div class="policy-tail-grid">
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailBurst">尾盘放宽上限 (%)</span>
+                        <input id="member-tail-burst-gemini-weekly" type="number" min="0" max="100" value="40" class="input mono" aria-label="Gemini Weekly Tail Burst %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailFloor">尾盘池余线 (&gt;%)</span>
+                        <input id="member-tail-floor-gemini-weekly" type="number" min="0" max="100" value="50" class="input mono" aria-label="Gemini Weekly Tail Pool Floor %" />
+                      </label>
+                      <label class="field">
+                        <span class="field__label" data-i18n="policyFieldTailMins">尾盘窗口 (分)</span>
+                        <input id="member-tail-mins-gemini-weekly" type="number" min="0" max="10080" value="1440" class="input mono" aria-label="Gemini Weekly Tail Window Minutes" />
+                      </label>
+                    </div>
+                    <label class="policy-hardblock-toggle">
+                      <input id="member-hardblock-gemini-weekly" type="checkbox" checked />
+                      <span data-i18n="policyFieldHardBlock">超限启用客户端硬锁提醒</span>
+                    </label>
                   </div>
                 </div>
                 <p id="policy-validation-msg" class="alert-strip is-hidden"></p>
@@ -1312,7 +1439,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 </div>
                 <div class="panel__body stack-list">
                   <span id="pricing-sync-meta" class="meta-note is-hidden"></span>
-                  <div id="pool-calibrations-host" class="chip-grid"></div>
+                  <div class="calib-section-intro">
+                    <strong class="subhead" data-i18n="calibManagerSubhead">各配额池满池参考基准（USD · 支持手动指定或自动校准）</strong>
+                    <p class="meta-note" data-i18n="calibManagerHint">默认周池 $800 / 5小时池 $200。Google AI Ultra 20x 周池实测约 $1,500–$2,100（Ultra 5x 约 $400）；手动指定后将锁定基准并立即重算实时占比，点击「恢复自动」可切回动态中位数校准。</p>
+                  </div>
+                  <div id="pool-calibrations-host" class="calib-manager-grid"></div>
                   <form id="form-price-entry" class="stack-form subpanel is-hidden">
                     <div class="inline-pair">
                       <label class="field">
@@ -1562,7 +1693,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.8.0 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.1 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -3526,6 +3657,89 @@ body.privacy-blur #models-breakdown-host {
   color: var(--ink);
 }
 
+.policy-head-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.policy-batch-chip {
+  margin-top: 0;
+  cursor: pointer;
+}
+
+.policy-fields-grid,
+.policy-tail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.policy-tail-grid {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.policy-hardblock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+  padding-top: 2px;
+}
+
+.calib-section-intro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calib-manager-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.calib-bucket-card {
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.calib-bucket-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.calib-bucket-card__val {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.calib-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.calib-usd-input {
+  width: 112px;
+  min-width: 96px;
+}
+
 .table-wrap {
   overflow-x: auto;
 }
@@ -4636,6 +4850,9 @@ body.privacy-blur #models-breakdown-host {
   .inline-triple,
   .inline-quad,
   .policy-4bucket-grid,
+  .policy-fields-grid,
+  .policy-tail-grid,
+  .calib-manager-grid,
   .ledger-member-card__grid,
   .chat-layout {
     grid-template-columns: 1fr;
@@ -5474,13 +5691,21 @@ export const I18N = {
     resetTodayPrefix: "今日 ",
     resetTomorrowPrefix: "次日 ",
     untouchedFull: "未使用（满额 100%）",
-    elasticFrozenTag: "弹性池已冻结 (<20%)",
+    elasticFrozenTag: "池紧已收紧回保底",
+    elasticFrozenDynamicFmt: "池紧收紧回保底 (<{floor}%)",
+    tailReleaseDynamicFmt: "尾盘放宽中 ({cap}% · 池>{floor}%)",
     gaugeLegendRemain: "亮色刻度表示剩余可用",
     gaugeLegendUsed: "暗槽刻度表示当前已用",
     gaugeScaleCaption: "每条标尺 28 格 · 不自动降档",
 
     reconTitle: "用量核对",
     reconDesc: "对照官方用量与成员回传记录，斜纹标出未归因差额。",
+    btnJumpPoolCalib: "校准满池基准 ($)",
+    reconIsolationNote: "未归因缺口隔离保护已启用：未装插件或离线席位的官方池消耗将独立隔离统计，绝不摊派或倒扣到如实上报的插件成员。",
+    reconBaselineBadgePrefix: "满池基准 ",
+    reconBaselineManualTag: "手动锁定",
+    reconBaselineAutoTag: "自动校准",
+    reconBaselineDefaultTag: "默认基准",
     btnAnonView: "匿名占比视图",
     btnAnonViewOn: "已匿名展示",
     anonSeatPrefix: "席位 ",
@@ -5654,9 +5879,11 @@ export const I18N = {
     seatsViewMemberPill: "成员视图",
     seatsFootOwner: "主号可管理席位与策略；普通成员看不到模型明细与具体使用时间。",
     seatsFootMember: "成员视图仅展示各席位整体用量与插件状态，不公开模型明细与使用时间。",
+    btnBatchFamilyPolicy: "批量配置全组弹性配额",
     btnAddMember: "+ 添加 / 编辑席位",
     memberFormTitleAdd: "新增家庭席位",
     memberFormTitleEdit: "编辑家庭席位",
+    memberFormTitleBatch: "批量配置全体已授权成员 4 窗口动态弹性策略",
     memberEmailLabel: "成员邮箱（仅本地匿名处理）",
     memberEmailMaskedPrefix: "本地脱敏预览：",
     memberPermsSectionTitle: "共享服务权限与标签（全员可见）",
@@ -5690,14 +5917,24 @@ export const I18N = {
     memberStatusPaused: "暂时停用",
     memberStatusExpired: "已到期",
     memberExpiresDateLabel: "自动到期日（可选）",
-    member4BucketTitle: "各窗口的个人份额（总池 %）。5 小时可主动破限一次，周提额须投票。",
+    member4BucketTitle: "动态弹性配额策略（总池 %，保存后实时同步插件）。5 小时可自助破限一次，周提额须投票。",
+    btnFillRecommendedPolicy: "填入推荐默认 (25% / 35% / 尾 40%)",
+    memberPolicyApplyAllLabel: "同时应用到全体已授权成员",
+    policyFieldBase: "保底份额 (%)",
+    policyFieldBurst: "池宽裕弹性上限 (%)",
+    policyFieldFreezeFloor: "池收紧警戒线 (≥%)",
+    policyFieldTailBurst: "尾盘放宽上限 (%)",
+    policyFieldTailFloor: "尾盘池余线 (>%)",
+    policyFieldTailMins: "尾盘窗口 (分)",
+    policyFieldHardBlock: "超限启用客户端硬锁提醒",
     policyErrBurstBelowFloor: "弹性上限不可低于保底比例，请调整后再保存。",
+    policyErrTailBelowBurst: "尾盘放宽上限不可低于常规弹性上限（如需关闭额外尾盘放宽，请设为与弹性上限相同或将尾盘窗口设为 0）。",
     policyErrSumExceeds100: "全组保底比例总和超过 100%，请降低部分席位保底值。",
     btnSaveMember: "保存成员与配额策略",
     thMember: "成员",
     thRolePolicy: "权限与标签",
     thPluginInstalled: "插件状态",
-    thFloorBurst: "基础份额",
+    thFloorBurst: "保底 / 弹性策略",
     thTodayUsage: "当前用量",
     thQuickTune: "操作",
     blindPrefix: "盲化号 #",
@@ -5722,10 +5959,19 @@ export const I18N = {
     integrityHookSuspect: "Hook 异常",
     integrityUnknown: "待校验",
     integrityOldVersion: "版本过旧",
+    integrityUpdateNeeded: "旧版待更新",
+    integrityOtherDevicePrefix: "其他设备",
+    integrityLatestVerifiedPrefix: "当前设备已校验",
+    deviceCountSuffix: " 台设备",
     restrictedGuardText: "0% 硬护栏（无使用权限）",
     floorLabel: "保底 ",
     burstLabel: " / 上限 ",
-    defaultFloorBurstText: "默认保底 25.0% / 上限 50.0%",
+    tailLabelShort: " · 尾 ",
+    defaultFloorBurstText: "默认保底 25.0% / 弹性 35.0% (≥60%) / 尾盘 40.0%",
+    detailPolicyRuleFmt: "保底 {base} · 弹性 {burst} (池≥{floor}) · 尾盘 {tail} (池>{tailFloor}, ≤{mins}m)",
+    detailPolicyNoTailFmt: "保底 {base} · 弹性 {burst} (池≥{floor})",
+    detailTailActivePill: "尾盘放宽中",
+    detailFrozenPill: "已收紧回保底",
     stepsUnit: " 步",
     btnEditMember: "编辑",
     btnPauseMember: "暂停",
@@ -5907,9 +6153,17 @@ export const I18N = {
     thPriceGroup: "池",
     thPriceRates: "入 / 出 / 缓读 ($/1M)",
     priceEmpty: "当前使用默认模型价目表，点击右上角可新增或调整单价。",
+    calibManagerSubhead: "各配额池满池参考基准（USD · 支持手动指定或自动校准）",
+    calibManagerHint: "默认周池 $800 / 5小时池 $200。Google AI Ultra 20x 周池实测约 $1,500–$2,100（Ultra 5x 约 $400）；手动指定后将锁定基准并立即重算实时占比，点击「恢复自动」可切回动态中位数校准。",
     calibSampleUnit: " 样本",
     calibStatusCalibrated: "已校准",
     calibStatusLearning: "校准中",
+    calibStatusManual: "手动锁定",
+    calibStatusDefault: "默认基准",
+    calibDefaultRefPrefix: "初始默认 ",
+    calibUsdInputAria: "满池美元基准 (USD)",
+    btnCalibSetUsd: "设定基准",
+    btnCalibResetAuto: "恢复自动",
 
     auditTitle: "管理员操作记录",
     auditDesc: "记录成员变更、配额调整、设备吊销与密钥轮换等关键操作。",
@@ -5932,7 +6186,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.8.0 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.8.1 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6038,6 +6292,12 @@ export const I18N = {
     msgPolicyDemoOk: "演示模式：成员配额策略已更新。",
     msgPolicyLiveOk: "成员与配额策略已保存并同步生效。",
     msgPolicyFail: "策略更新失败：",
+    msgBatchPolicyNoAuth: "当前尚无已授权成员，请先添加或授权至少一个家庭席位。",
+    msgRecommendedPolicyFilled: "已填入推荐三段式弹性配额默认值（25% 保底 / 35% 弹性 ≥60% / 40% 尾盘 >50%），点击保存后生效。",
+    msgCalibSaved: "满池美元参考基准已更新并实时重算配额占比。",
+    msgCalibResetOk: "已恢复该窗口的自动滚动校准模式。",
+    msgCalibInvalidUsd: "请输入有效的满池美元金额（$1 – $20,000）。",
+    msgCalibFail: "池容量基准更新失败：",
     msgMemberRemoved: "家庭席位已永久移除。",
     msgDeviceUpdated: "设备状态/绑定已更新。",
     msgNeedValidBlindId: "请先解锁密钥箱再输入邮箱，或直接填入成员匿名 ID。",
@@ -6334,13 +6594,21 @@ export const I18N = {
     resetTodayPrefix: "Today ",
     resetTomorrowPrefix: "Tomorrow ",
     untouchedFull: "Untouched (100% ready)",
-    elasticFrozenTag: "Elastic Frozen (<20%)",
+    elasticFrozenTag: "Tightened to Base Floor",
+    elasticFrozenDynamicFmt: "Elastic Frozen (<{floor}%)",
+    tailReleaseDynamicFmt: "Tail Release ({cap}% · Pool>{floor}%)",
     gaugeLegendRemain: "Lit segments = remaining",
     gaugeLegendUsed: "Recessed slots = used",
     gaugeScaleCaption: "28 segments · No automatic downgrade",
 
     reconTitle: "Usage reconciliation",
     reconDesc: "Compare official usage with member reports. Hatched areas indicate unattributed usage.",
+    btnJumpPoolCalib: "Calibrate Pool ($)",
+    reconIsolationNote: "Unattributed Gap Isolation Active: Official pool drops from unmonitored or offline seats are isolated separately and never penalized onto reporting plugin members.",
+    reconBaselineBadgePrefix: "Full-Pool Baseline ",
+    reconBaselineManualTag: "Manual Pin",
+    reconBaselineAutoTag: "Auto Calibrated",
+    reconBaselineDefaultTag: "Default Baseline",
     btnAnonView: "Anonymized Shares",
     btnAnonViewOn: "Anonymized On",
     anonSeatPrefix: "Seat ",
@@ -6514,9 +6782,11 @@ export const I18N = {
     seatsViewMemberPill: "Member View",
     seatsFootOwner: "Owner view with policy controls. Members cannot see model breakdowns or timestamps.",
     seatsFootMember: "Member view shows overall seat usage and plugin status only.",
+    btnBatchFamilyPolicy: "Batch Family Quota Policy",
     btnAddMember: "+ Add / Edit Seat",
     memberFormTitleAdd: "Add Family Seat",
     memberFormTitleEdit: "Edit Family Seat",
+    memberFormTitleBatch: "Batch Configure 4-Window Dynamic Elastic Policy (All Authorized Seats)",
     memberEmailLabel: "Member Email (anonymized locally)",
     memberEmailMaskedPrefix: "Local masked preview: ",
     memberPermsSectionTitle: "Shared Permissions & Tags (Visible to All)",
@@ -6550,14 +6820,24 @@ export const I18N = {
     memberStatusPaused: "Paused",
     memberStatusExpired: "Expired",
     memberExpiresDateLabel: "Auto-Expiry Date (Optional)",
-    member4BucketTitle: "Personal share of each pool (%). One boost per 5h window. Weekly increases require a vote.",
+    member4BucketTitle: "Dynamic elastic quota policy (% of family pool, synced live to client plugins). One self-boost per 5h window; weekly increases require a vote.",
+    btnFillRecommendedPolicy: "Fill Defaults (25% / 35% / Tail 40%)",
+    memberPolicyApplyAllLabel: "Apply to all authorized members",
+    policyFieldBase: "Base Floor (%)",
+    policyFieldBurst: "Elastic Burst Cap (%)",
+    policyFieldFreezeFloor: "Pool Freeze Floor (≥%)",
+    policyFieldTailBurst: "Tail Burst Cap (%)",
+    policyFieldTailFloor: "Tail Pool (>%)",
+    policyFieldTailMins: "Tail Window (m)",
+    policyFieldHardBlock: "Enable client hard-lock guardrail when exceeded",
     policyErrBurstBelowFloor: "Burst cap cannot be lower than guaranteed floor.",
+    policyErrTailBelowBurst: "Tail burst cap cannot be lower than elastic burst cap (set equal to burst cap or tail window = 0 to disable extra tail release).",
     policyErrSumExceeds100: "Family guaranteed floor sum exceeds 100% for one or more windows.",
     btnSaveMember: "Save Member & Policy",
     thMember: "Member",
     thRolePolicy: "Access & Tags",
     thPluginInstalled: "Plugin Status",
-    thFloorBurst: "Base share",
+    thFloorBurst: "Base / Elastic Policy",
     thTodayUsage: "Current Usage",
     thQuickTune: "Actions",
     blindPrefix: "Blind #",
@@ -6582,10 +6862,19 @@ export const I18N = {
     integrityHookSuspect: "Hook Anomaly",
     integrityUnknown: "Unverified",
     integrityOldVersion: "Old Version",
+    integrityUpdateNeeded: "Update Needed",
+    integrityOtherDevicePrefix: "Other device",
+    integrityLatestVerifiedPrefix: "Latest verified",
+    deviceCountSuffix: " devices",
     restrictedGuardText: "0% Hard Guardrail (No Access)",
     floorLabel: "Floor ",
     burstLabel: " / Cap ",
-    defaultFloorBurstText: "Default Floor 25.0% / Cap 50.0%",
+    tailLabelShort: " · Tail ",
+    defaultFloorBurstText: "Default 25.0% Base / 35.0% Elastic (≥60%) / 40.0% Tail",
+    detailPolicyRuleFmt: "Base {base} · Elastic {burst} (Pool≥{floor}) · Tail {tail} (Pool>{tailFloor}, ≤{mins}m)",
+    detailPolicyNoTailFmt: "Base {base} · Elastic {burst} (Pool≥{floor})",
+    detailTailActivePill: "Tail Release",
+    detailFrozenPill: "Frozen to Base",
     stepsUnit: " steps",
     btnEditMember: "Edit",
     btnPauseMember: "Pause",
@@ -6767,9 +7056,17 @@ export const I18N = {
     thPriceGroup: "Pool",
     thPriceRates: "In / Out / CacheRd ($/1M)",
     priceEmpty: "Using built-in model rates. Click + Edit Rate to add or adjust a model.",
+    calibManagerSubhead: "Full-Pool USD Reference Baselines (Manual Pin or Auto Calibration)",
+    calibManagerHint: "Defaults: $800 weekly / $200 5h. Google AI Ultra 20x weekly pools typically calibrate around $1,500–$2,100 (~$400 on Ultra 5x). Manual USD overrides lock the baseline and recompute live shares immediately; Reset restores rolling auto-calibration.",
     calibSampleUnit: " samples",
     calibStatusCalibrated: "Calibrated",
     calibStatusLearning: "Calibrating",
+    calibStatusManual: "Manual Pin",
+    calibStatusDefault: "Default Baseline",
+    calibDefaultRefPrefix: "Default ",
+    calibUsdInputAria: "Full-pool USD baseline",
+    btnCalibSetUsd: "Set USD",
+    btnCalibResetAuto: "Reset Auto",
 
     auditTitle: "Admin Activity Log",
     auditDesc: "Logs member changes, quota updates, device revocations, and key rotations.",
@@ -6792,7 +7089,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.8.0 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.8.1 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -6898,6 +7195,12 @@ export const I18N = {
     msgPolicyDemoOk: "Demo: Member quota policy updated.",
     msgPolicyLiveOk: "Member and quota policy saved and synced.",
     msgPolicyFail: "Policy update failed: ",
+    msgBatchPolicyNoAuth: "No authorized family seats found yet. Add or authorize a seat first.",
+    msgRecommendedPolicyFilled: "Filled recommended 3-stage elastic defaults (25% base / 35% elastic ≥60% / 40% tail >50%). Click Save to apply.",
+    msgCalibSaved: "Full-pool USD baseline updated and live quota shares recomputed.",
+    msgCalibResetOk: "Restored automatic rolling calibration for this quota pool.",
+    msgCalibInvalidUsd: "Please enter a valid full-pool USD baseline ($1 – $20,000).",
+    msgCalibFail: "Pool calibration update failed: ",
     msgMemberRemoved: "Family seat permanently removed.",
     msgDeviceUpdated: "Device status/binding updated.",
     msgNeedValidBlindId: "Unlock keyring to enter an email, or paste an anonymous seat ID.",
@@ -6998,7 +7301,11 @@ const ERROR_CODE_DICTIONARY = {
   last_admin_cannot_be_removed: { zh: "无法移除最后一位活跃管理员。", en: "Cannot remove the last active admin." },
   transfer_owner_before_removal: { zh: "当前席位为家庭主号，请先在密钥箱中移交主号所有权后再移除。", en: "Transfer family ownership before removing the Owner seat." },
   burst_below_allocated: { zh: "弹性上限 (Burst Cap) 不能低于保底比例 (Floor)。", en: "Burst cap cannot be lower than guaranteed floor." },
+  tail_burst_below_allocated: { zh: "尾盘放宽上限不能低于保底份额。", en: "Tail burst cap cannot be lower than base guaranteed share." },
+  tail_burst_below_burst: { zh: "尾盘放宽上限不能低于常规弹性上限。", en: "Tail burst cap cannot be lower than regular elastic burst cap." },
   allocated_sum_exceeds_pool: { zh: "全体家庭成员该窗口保底比例之和超过 100%，请调低后保存。", en: "Sum of guaranteed floors across members exceeds 100%." },
+  no_authorized_members: { zh: "当前没有可批量应用策略的已授权成员。", en: "No authorized members available for batch policy update." },
+  invalid_calibration_payload: { zh: "满池美元基准参数无效，请输入合理数值。", en: "Invalid pool calibration baseline payload." },
   pin_locked: { zh: "PIN 码连续输错过多，已临时锁定，请稍后再试。", en: "Too many invalid PIN attempts. Seat temporarily locked." },
   invalid_member_pin: { zh: "6 位个人 PIN 码不正确，请核对后重试。", en: "Incorrect 6-digit personal PIN." },
   pin_not_set: { zh: "该席位尚未设置 6 位 PIN 码，请联系主号在席位矩阵中配置。", en: "No 6-digit PIN configured for this seat yet. Ask the Owner to set one." },
@@ -7060,6 +7367,8 @@ const AUDIT_ACTION_LABELS = {
   chat_room_rekeyed: { zh: "重封私有群聊房间密钥", en: "Private Chat Room Rekeyed" },
   pricing_synced: { zh: "云端 ETag 价目同步", en: "Live ETag Pricing Synced" },
   member_pin_updated: { zh: "更新成员 6 位 PIN", en: "Member 6-PIN Updated" },
+  pool_calibration_updated: { zh: "手动设定满池美元基准", en: "Pool USD Baseline Pinned" },
+  pool_calibration_reset: { zh: "恢复满池自动校准", en: "Pool Auto-Calibration Restored" },
 };
 
 function formatAuditAction(actionEnum) {
@@ -7320,6 +7629,7 @@ let appState = {
   auditNextCursor: null,
   editingMemberBlindId: "",
   editingMemberPrevEmailMasked: "",
+  batchPolicyOnly: false,
   violations: [],
   expectedClientHashes: [],
   privacyBlur: readBoolPref(PRIVACY_BLUR_STORAGE_KEY, false),
@@ -8663,6 +8973,102 @@ function formatPctFromPpm(ppm) {
   return (Number(ppm || 0) / 10_000).toFixed(1) + "%";
 }
 
+export function defaultBucketFullPoolMicroUsd(bucketId) {
+  const b = String(bucketId || "").toLowerCase();
+  return /-(weekly|7d)$/.test(b) || b.includes("weekly") ? 800_000_000 : 200_000_000;
+}
+
+export function defaultBucketTailWindowMinutes(bucketId) {
+  const b = String(bucketId || "").toLowerCase();
+  return /-(weekly|7d)$/.test(b) || b.includes("weekly") ? 1440 : 45;
+}
+
+export function evaluateWebDynamicBucketPolicy(params = {}) {
+  const bucketId = String(params.bucketId || "3p-5h");
+  const defTailMins = defaultBucketTailWindowMinutes(bucketId);
+  const accessPolicy = params.accessPolicy === "restricted" ? "restricted" : "authorized";
+  const rawAlloc = accessPolicy === "restricted" ? 0 : Number(params.allocatedPpm ?? 250_000);
+  const allocatedPpm = Math.max(0, Math.min(1_000_000, Math.round(Number.isFinite(rawAlloc) ? rawAlloc : 250_000)));
+  const approvedExtraPpm = Math.max(0, Math.round(Number(params.approvedExtraPpm || 0)));
+  if (allocatedPpm <= 0) {
+    return {
+      allocatedPpm: 0,
+      configuredBurstMaxPpm: 0,
+      burstMaxPpm: 0,
+      elasticFreezeFloorPpm: Number(params.elasticFreezeFloorPpm ?? 1_000_000),
+      tailBurstMaxPpm: 0,
+      tailPoolFloorPpm: Number(params.tailPoolFloorPpm ?? 500_000),
+      tailWindowMinutes: params.tailWindowMinutes != null ? Number(params.tailWindowMinutes) : defTailMins,
+      tailReleaseActive: false,
+      elasticFrozen: true,
+      effectiveCeilingPpm: Math.min(1_000_000, approvedExtraPpm),
+    };
+  }
+  const configuredBurstMaxPpm = Math.max(
+    allocatedPpm,
+    Math.min(1_000_000, Math.round(Number(params.burstMaxPpm ?? 350_000))),
+  );
+  const elasticFreezeFloorPpm = Math.max(
+    0,
+    Math.min(1_000_000, Math.round(Number(params.elasticFreezeFloorPpm ?? 600_000))),
+  );
+  const tailWindowMinutes =
+    params.tailWindowMinutes != null && Number.isFinite(Number(params.tailWindowMinutes))
+      ? Math.max(0, Math.min(10080, Math.round(Number(params.tailWindowMinutes))))
+      : defTailMins;
+  const fallbackTailBurstMaxPpm =
+    tailWindowMinutes > 0 && configuredBurstMaxPpm > allocatedPpm
+      ? Math.max(configuredBurstMaxPpm, 400_000)
+      : allocatedPpm;
+  const tailBurstMaxPpm = Math.max(
+    allocatedPpm,
+    Math.min(
+      1_000_000,
+      Math.round(Number(params.tailBurstMaxPpm ?? fallbackTailBurstMaxPpm)),
+    ),
+  );
+  const tailPoolFloorPpm = Math.max(
+    0,
+    Math.min(1_000_000, Math.round(Number(params.tailPoolFloorPpm ?? 500_000))),
+  );
+  const nowMs = Number(params.nowMs ?? Date.now());
+  const resetMs = Number(params.windowResetAtMs || 0);
+  const rem =
+    params.poolOfficialRemainingPpm === null || params.poolOfficialRemainingPpm === undefined
+      ? null
+      : Number(params.poolOfficialRemainingPpm);
+  const inTailTime = tailWindowMinutes > 0 && resetMs > nowMs && resetMs - nowMs <= tailWindowMinutes * 60_000;
+  const candidateTailBurstPpm = Math.max(configuredBurstMaxPpm, tailBurstMaxPpm);
+  const tailReleaseActive = Boolean(
+    inTailTime &&
+      candidateTailBurstPpm > allocatedPpm &&
+      rem !== null &&
+      Number.isFinite(rem) &&
+      rem > tailPoolFloorPpm,
+  );
+  const elasticFrozen = tailReleaseActive
+    ? false
+    : Boolean(rem !== null && Number.isFinite(rem) && rem < elasticFreezeFloorPpm);
+  const burstMaxPpm = tailReleaseActive
+    ? candidateTailBurstPpm
+    : elasticFrozen
+      ? allocatedPpm
+      : configuredBurstMaxPpm;
+  const effectiveCeilingPpm = Math.min(1_000_000, burstMaxPpm + approvedExtraPpm);
+  return {
+    allocatedPpm,
+    configuredBurstMaxPpm,
+    burstMaxPpm,
+    elasticFreezeFloorPpm,
+    tailBurstMaxPpm,
+    tailPoolFloorPpm,
+    tailWindowMinutes,
+    tailReleaseActive,
+    elasticFrozen,
+    effectiveCeilingPpm,
+  };
+}
+
 function formatWorkloadKind(kind) {
   if (kind === "heavy_swarm") return t("workloadHeavySwarm");
   if (kind === "heavy_goal") return t("workloadHeavyGoal");
@@ -8911,7 +9317,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.8.0 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.8.1 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -9865,9 +10271,10 @@ async function buildOfflineDemoDataset() {
     todayKey: new Date(nowMs).toISOString().slice(0, 10),
     todayTotals: { stepsCount: 112, totalTokens: 2_310_000, costMicroUsd: 3_180_000, buckets: [] },
     calibrations: [
-      { bucketId: "3p-5h", medianFullPoolMicroUsd: 6_200_000, sampleCount: 14, calibrated: true, updatedAtMs: nowMs },
-      { bucketId: "gemini-5h", medianFullPoolMicroUsd: 11_800_000, sampleCount: 9, calibrated: true, updatedAtMs: nowMs },
-      { bucketId: "3p-weekly", medianFullPoolMicroUsd: 28_500_000, sampleCount: 4, calibrated: false, updatedAtMs: nowMs },
+      { bucketId: "3p-5h", medianFullPoolMicroUsd: 320_000_000, defaultFullPoolMicroUsd: 200_000_000, sampleCount: 14, calibrated: true, manualOverride: false, updatedAtMs: nowMs },
+      { bucketId: "3p-weekly", medianFullPoolMicroUsd: 1_650_000_000, defaultFullPoolMicroUsd: 800_000_000, sampleCount: 8, calibrated: true, manualOverride: false, updatedAtMs: nowMs },
+      { bucketId: "gemini-5h", medianFullPoolMicroUsd: 240_000_000, defaultFullPoolMicroUsd: 200_000_000, sampleCount: 9, calibrated: true, manualOverride: false, updatedAtMs: nowMs },
+      { bucketId: "gemini-weekly", medianFullPoolMicroUsd: 800_000_000, defaultFullPoolMicroUsd: 800_000_000, sampleCount: 2, calibrated: false, manualOverride: false, updatedAtMs: nowMs },
     ],
     pendingGrants: [],
     liveState: {
@@ -9875,15 +10282,15 @@ async function buildOfflineDemoDataset() {
       promptCredits: { available: 1000, monthly: 1000, unexpectedDrop: false },
       slotQueue: appState.slotQueue,
       liveLedger: [
-        { accountBlindId: s1Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 60_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
-        { accountBlindId: s3Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 50_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
-        { accountBlindId: s4Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 30_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
-        { accountBlindId: s1Id, bucketId: "gemini-weekly", windowResetAtMs: resetGemWeeklyMs, usedEstimatedPpm: 140_000, officialRemPpm: 740_000, updatedAtMs: nowMs },
-        { accountBlindId: s1Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 240_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
-        { accountBlindId: s2Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 200_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
-        { accountBlindId: s3Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 150_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
-        { accountBlindId: s4Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 90_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
-        { accountBlindId: s1Id, bucketId: "3p-weekly", windowResetAtMs: reset3pWeeklyMs, usedEstimatedPpm: 340_000, officialRemPpm: 280_000, updatedAtMs: nowMs },
+        { accountBlindId: s1Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 60_000, effectiveCeilingPpm: 400_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
+        { accountBlindId: s3Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 50_000, effectiveCeilingPpm: 350_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
+        { accountBlindId: s4Id, bucketId: "gemini-5h", windowResetAtMs: resetGem5hMs, usedEstimatedPpm: 30_000, effectiveCeilingPpm: 300_000, officialRemPpm: 860_000, updatedAtMs: nowMs },
+        { accountBlindId: s1Id, bucketId: "gemini-weekly", windowResetAtMs: resetGemWeeklyMs, usedEstimatedPpm: 140_000, effectiveCeilingPpm: 400_000, officialRemPpm: 740_000, updatedAtMs: nowMs },
+        { accountBlindId: s1Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 240_000, effectiveCeilingPpm: 300_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s2Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 200_000, effectiveCeilingPpm: 250_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s3Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 150_000, effectiveCeilingPpm: 200_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s4Id, bucketId: "3p-5h", windowResetAtMs: reset3p5hMs, usedEstimatedPpm: 90_000, effectiveCeilingPpm: 150_000, officialRemPpm: 220_000, updatedAtMs: nowMs },
+        { accountBlindId: s1Id, bucketId: "3p-weekly", windowResetAtMs: reset3pWeeklyMs, usedEstimatedPpm: 260_000, effectiveCeilingPpm: 300_000, officialRemPpm: 280_000, updatedAtMs: nowMs },
       ],
       activeLeases: [
         {
@@ -9972,14 +10379,20 @@ async function buildOfflineDemoDataset() {
   ];
   appState.expectedClientHashes = [];
 
+  const makeDemoPols = (allocPpm, burstPpm, tailPpm) => [
+    { bucketId: "3p-5h", allocatedPpm: allocPpm, burstMaxPpm: burstPpm, elasticFreezeFloorPpm: 600_000, tailBurstMaxPpm: tailPpm, tailPoolFloorPpm: 500_000, tailWindowMinutes: 45, hardBlockEnabled: true },
+    { bucketId: "3p-weekly", allocatedPpm: allocPpm, burstMaxPpm: burstPpm, elasticFreezeFloorPpm: 600_000, tailBurstMaxPpm: tailPpm, tailPoolFloorPpm: 500_000, tailWindowMinutes: 1440, hardBlockEnabled: true },
+    { bucketId: "gemini-5h", allocatedPpm: allocPpm, burstMaxPpm: burstPpm, elasticFreezeFloorPpm: 600_000, tailBurstMaxPpm: tailPpm, tailPoolFloorPpm: 500_000, tailWindowMinutes: 45, hardBlockEnabled: true },
+    { bucketId: "gemini-weekly", allocatedPpm: allocPpm, burstMaxPpm: burstPpm, elasticFreezeFloorPpm: 600_000, tailBurstMaxPpm: tailPpm, tailPoolFloorPpm: 500_000, tailWindowMinutes: 1440, hardBlockEnabled: true },
+  ];
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: [{ bucketId: "3p-5h", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "3p-weekly", allocatedPpm: 300_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-5h", allocatedPpm: 300_000, burstMaxPpm: 650_000 }, { bucketId: "gemini-weekly", allocatedPpm: 300_000, burstMaxPpm: 650_000 }], todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: [{ bucketId: "3p-5h", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "3p-weekly", allocatedPpm: 250_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-5h", allocatedPpm: 250_000, burstMaxPpm: 600_000 }, { bucketId: "gemini-weekly", allocatedPpm: 250_000, burstMaxPpm: 600_000 }], todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: [{ bucketId: "3p-5h", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "3p-weekly", allocatedPpm: 200_000, burstMaxPpm: 450_000 }, { bucketId: "gemini-5h", allocatedPpm: 200_000, burstMaxPpm: 550_000 }, { bucketId: "gemini-weekly", allocatedPpm: 200_000, burstMaxPpm: 550_000 }], todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.7.0", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: [{ bucketId: "3p-5h", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "3p-weekly", allocatedPpm: 150_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-5h", allocatedPpm: 150_000, burstMaxPpm: 500_000 }, { bucketId: "gemini-weekly", allocatedPpm: 150_000, burstMaxPpm: 500_000 }], todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
-      { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: [{ bucketId: "3p-5h", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "3p-weekly", allocatedPpm: 100_000, burstMaxPpm: 300_000 }, { bucketId: "gemini-5h", allocatedPpm: 100_000, burstMaxPpm: 400_000 }, { bucketId: "gemini-weekly", allocatedPpm: 100_000, burstMaxPpm: 400_000 }], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: makeDemoPols(300_000, 400_000, 450_000), todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: makeDemoPols(250_000, 350_000, 400_000), todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: makeDemoPols(200_000, 350_000, 400_000), todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: makeDemoPols(150_000, 300_000, 350_000), todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: makeDemoPols(100_000, 250_000, 300_000), todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
       { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
     devices: devDefs.map(([deviceId, , boundId, lastSeen], idx) => ({
@@ -10200,10 +10613,42 @@ function buildChamberCard(bucketId, info, nowMs, isBinding = false) {
     const lockWrap = el("div");
     lockWrap.appendChild(makeDotPill("pill--tier-L6", "status-dot--L6", t("creditHardLockActiveTag")));
     chamber.appendChild(lockWrap);
-  } else if (remPct < 20) {
-    const frozenWrap = el("div");
-    frozenWrap.appendChild(makeDotPill("pill--tier-L5", "status-dot--L5", t("elasticFrozenTag")));
-    chamber.appendChild(frozenWrap);
+  }
+
+  // Dynamic elastic freeze / tail-window release badge derived from live member policy
+  if (remPct > 1) {
+    const refMember = (appState.membersData?.members || []).find(
+      (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
+    );
+    const refPol = (refMember?.policies || []).find((p) => p.bucketId === bucketId);
+    const dyn = evaluateWebDynamicBucketPolicy({
+      bucketId,
+      allocatedPpm: refPol?.allocatedPpm ?? 250_000,
+      burstMaxPpm: refPol?.burstMaxPpm ?? 350_000,
+      elasticFreezeFloorPpm: refPol?.elasticFreezeFloorPpm ?? 600_000,
+      tailBurstMaxPpm: refPol?.tailBurstMaxPpm ?? 400_000,
+      tailPoolFloorPpm: refPol?.tailPoolFloorPpm ?? 500_000,
+      tailWindowMinutes: refPol?.tailWindowMinutes ?? defaultBucketTailWindowMinutes(bucketId),
+      poolOfficialRemainingPpm: remPpm,
+      windowResetAtMs: resetMs,
+      nowMs,
+    });
+    if (dyn.tailReleaseActive) {
+      const tailWrap = el("div");
+      const tailTxt = t("tailReleaseDynamicFmt")
+        .replace("{cap}", String(Math.round(dyn.burstMaxPpm / 10_000)))
+        .replace("{floor}", String(Math.round(dyn.tailPoolFloorPpm / 10_000)));
+      tailWrap.appendChild(makeDotPill("pill--ok", "status-dot--ok", tailTxt));
+      chamber.appendChild(tailWrap);
+    } else if (dyn.elasticFrozen && dyn.configuredBurstMaxPpm > dyn.allocatedPpm) {
+      const frozenWrap = el("div");
+      const floorTxt = t("elasticFrozenDynamicFmt").replace(
+        "{floor}",
+        String(Math.round(dyn.elasticFreezeFloorPpm / 10_000)),
+      );
+      frozenWrap.appendChild(makeDotPill("pill--tier-L4", "status-dot--L4", floorTxt));
+      chamber.appendChild(frozenWrap);
+    }
   }
 
   // Burn-rate ETA calculation (5h & 7d windows)
@@ -10372,46 +10817,123 @@ function refreshJoinUriAndQr(familyId) {
   qrHost.appendChild(renderQrSvg(joinUri));
 }
 
+const BUCKET_POLICY_DOM_SPEC = [
+  {
+    bucketId: "3p-5h",
+    allocId: "member-alloc-pct",
+    burstId: "member-burst-pct",
+    freezeId: "member-freeze-3p-5h",
+    tailBurstId: "member-tail-burst-3p-5h",
+    tailFloorId: "member-tail-floor-3p-5h",
+    tailMinsId: "member-tail-mins-3p-5h",
+    hardBlockId: "member-hardblock-3p-5h",
+    sumPillId: "sum-3p-5h",
+    defTailMins: 45,
+  },
+  {
+    bucketId: "3p-weekly",
+    allocId: "member-alloc-3p-weekly",
+    burstId: "member-burst-3p-weekly",
+    freezeId: "member-freeze-3p-weekly",
+    tailBurstId: "member-tail-burst-3p-weekly",
+    tailFloorId: "member-tail-floor-3p-weekly",
+    tailMinsId: "member-tail-mins-3p-weekly",
+    hardBlockId: "member-hardblock-3p-weekly",
+    sumPillId: "sum-3p-weekly",
+    defTailMins: 1440,
+  },
+  {
+    bucketId: "gemini-5h",
+    allocId: "member-alloc-gemini-5h",
+    burstId: "member-burst-gemini-5h",
+    freezeId: "member-freeze-gemini-5h",
+    tailBurstId: "member-tail-burst-gemini-5h",
+    tailFloorId: "member-tail-floor-gemini-5h",
+    tailMinsId: "member-tail-mins-gemini-5h",
+    hardBlockId: "member-hardblock-gemini-5h",
+    sumPillId: "sum-gemini-5h",
+    defTailMins: 45,
+  },
+  {
+    bucketId: "gemini-weekly",
+    allocId: "member-alloc-gemini-weekly",
+    burstId: "member-burst-gemini-weekly",
+    freezeId: "member-freeze-gemini-weekly",
+    tailBurstId: "member-tail-burst-gemini-weekly",
+    tailFloorId: "member-tail-floor-gemini-weekly",
+    tailMinsId: "member-tail-mins-gemini-weekly",
+    hardBlockId: "member-hardblock-gemini-weekly",
+    sumPillId: "sum-gemini-weekly",
+    defTailMins: 1440,
+  },
+];
+
 function update4BucketPolicySums() {
   const members = appState.membersData?.members || [];
   const editingId = (document.getElementById("member-blind-id")?.value?.trim() || appState.editingMemberBlindId || "").toLowerCase();
-  const isRestricted = document.getElementById("member-access-policy")?.value === "restricted";
-  const bucketFields = [
-    ["3p-5h", "member-alloc-pct", "member-burst-pct", "sum-3p-5h"],
-    ["3p-weekly", "member-alloc-3p-weekly", "member-burst-3p-weekly", "sum-3p-weekly"],
-    ["gemini-5h", "member-alloc-gemini-5h", "member-burst-gemini-5h", "sum-gemini-5h"],
-    ["gemini-weekly", "member-alloc-gemini-weekly", "member-burst-gemini-weekly", "sum-gemini-weekly"],
-  ];
+  const applyToAll = Boolean(appState.batchPolicyOnly || document.getElementById("member-policy-apply-all")?.checked);
+  const isRestricted = !applyToAll && document.getElementById("member-access-policy")?.value === "restricted";
+  const activeAuthMembers = members.filter(
+    (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
+  );
 
   let sumError = false;
-  for (const [bId, floorElId, burstElId, pillId] of bucketFields) {
-    const floorPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(floorElId)?.value || 0)));
-    let othersPct = 0;
-    for (const m of members) {
-      if (m.accountBlindId.toLowerCase() === editingId) continue;
-      const p = (m.policies || []).find((x) => x.bucketId === bId);
-      if (p) othersPct += Number(p.allocatedPpm || 0) / 10_000;
+  let burstBelowFloorError = false;
+  let tailBelowBurstError = false;
+
+  for (const spec of BUCKET_POLICY_DOM_SPEC) {
+    const floorPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.allocId)?.value || 0)));
+    const burstPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.burstId)?.value || 0)));
+    const tailBurstPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.tailBurstId)?.value || 0)));
+    const tailMins = Math.max(0, Math.min(10080, Number(document.getElementById(spec.tailMinsId)?.value ?? spec.defTailMins)));
+
+    if (!isRestricted) {
+      if (burstPct + 1e-6 < floorPct) burstBelowFloorError = true;
+      if (tailBurstPct + 1e-6 < floorPct || (tailMins > 0 && tailBurstPct + 1e-6 < burstPct)) {
+        tailBelowBurstError = true;
+      }
     }
-    const totalPct = Math.round((othersPct + floorPct) * 10) / 10;
+
+    let totalPct = 0;
+    if (applyToAll) {
+      const seatCount = Math.max(1, activeAuthMembers.length);
+      totalPct = Math.round(floorPct * seatCount * 10) / 10;
+    } else {
+      let othersPct = 0;
+      for (const m of members) {
+        if (m.accountBlindId.toLowerCase() === editingId) continue;
+        if (m.accessPolicy === "restricted" || (m.status && m.status !== "active")) continue;
+        const p = (m.policies || []).find((x) => x.bucketId === spec.bucketId);
+        if (p) othersPct += Number(p.allocatedPpm || 0) / 10_000;
+      }
+      totalPct = Math.round((othersPct + floorPct) * 10) / 10;
+    }
     if (totalPct > 100) sumError = true;
-    const pill = document.getElementById(pillId);
+    const pill = document.getElementById(spec.sumPillId);
     if (pill) {
       pill.textContent = totalPct.toFixed(0) + "% / 100%";
       pill.className = totalPct > 100 ? "pill pill--danger mono" : "pill pill--muted mono";
     }
   }
 
+  const hasError = burstBelowFloorError || tailBelowBurstError || sumError;
   const msgEl = document.getElementById("policy-validation-msg");
   const saveBtn = document.getElementById("btn-save-member");
   if (msgEl) {
-    if (sumError) {
+    if (burstBelowFloorError) {
+      msgEl.textContent = t("policyErrBurstBelowFloor");
+      msgEl.classList.remove("is-hidden");
+    } else if (tailBelowBurstError) {
+      msgEl.textContent = t("policyErrTailBelowBurst");
+      msgEl.classList.remove("is-hidden");
+    } else if (sumError) {
       msgEl.textContent = t("policyErrSumExceeds100");
       msgEl.classList.remove("is-hidden");
     } else {
       msgEl.classList.add("is-hidden");
     }
   }
-  if (saveBtn) saveBtn.disabled = sumError;
+  if (saveBtn) saveBtn.disabled = hasError;
 }
 
 function renderGovernanceModule(isAdmin, memberNameMap) {
@@ -10688,6 +11210,98 @@ function renderNotificationsModule(isAdmin) {
   }
 }
 
+async function handlePoolCalibrationAction(op, bucketId, rawUsdStr) {
+  let fullPoolMicroUsd = undefined;
+  if (op === "set") {
+    const usd = Number(rawUsdStr);
+    if (!Number.isFinite(usd) || usd < 1 || usd > 20000) {
+      showBanner(t("msgCalibInvalidUsd"), "warn");
+      return;
+    }
+    fullPoolMicroUsd = Math.round(usd * 1_000_000);
+  }
+  if (appState.isDemo) {
+    const list = Array.isArray(appState.summary?.calibrations) ? appState.summary.calibrations : [];
+    const defMicro = defaultBucketFullPoolMicroUsd(bucketId);
+    const idx = list.findIndex((c) => c.bucketId === bucketId);
+    const nextItem =
+      op === "set"
+        ? {
+            bucketId,
+            medianFullPoolMicroUsd: fullPoolMicroUsd,
+            defaultFullPoolMicroUsd: defMicro,
+            sampleCount: idx >= 0 ? (list[idx].sampleCount || 0) : 0,
+            calibrated: true,
+            manualOverride: true,
+            updatedAtMs: Date.now(),
+          }
+        : {
+            bucketId,
+            medianFullPoolMicroUsd: defMicro,
+            defaultFullPoolMicroUsd: defMicro,
+            sampleCount: 0,
+            calibrated: false,
+            manualOverride: false,
+            updatedAtMs: Date.now(),
+          };
+    if (idx >= 0) list[idx] = nextItem;
+    else list.push(nextItem);
+    if (appState.summary) {
+      appState.summary.calibrations = list;
+      if (appState.summary.family) {
+        appState.summary.family.policyRevision = Number(appState.summary.family.policyRevision || 1) + 1;
+      }
+    }
+    showBanner(op === "set" ? t("msgCalibSaved") : t("msgCalibResetOk"), "ok");
+    await renderAll();
+    return;
+  }
+  try {
+    await apiFetch("/api/v1/dashboard/pool-calibration", {
+      method: "POST",
+      body: JSON.stringify({
+        op,
+        bucketId,
+        ...(op === "set" ? { fullPoolMicroUsd } : {}),
+      }),
+    });
+    showBanner(op === "set" ? t("msgCalibSaved") : t("msgCalibResetOk"), "ok");
+    await loadLiveDashboard(true);
+  } catch (err) {
+    showBanner(t("msgCalibFail") + err.message, "danger");
+  }
+}
+
+function getNormalizedCalibrationsList() {
+  const raw = Array.isArray(appState.summary?.calibrations) ? appState.summary.calibrations : [];
+  const byId = new Map();
+  for (const bid of CANONICAL_4_BUCKETS) {
+    const defMicro = defaultBucketFullPoolMicroUsd(bid);
+    byId.set(bid, {
+      bucketId: bid,
+      medianFullPoolMicroUsd: defMicro,
+      defaultFullPoolMicroUsd: defMicro,
+      sampleCount: 0,
+      calibrated: false,
+      manualOverride: false,
+    });
+  }
+  for (const c of raw) {
+    if (!c || !c.bucketId) continue;
+    const defMicro = Number(c.defaultFullPoolMicroUsd || defaultBucketFullPoolMicroUsd(c.bucketId));
+    const medMicro = Number(c.medianFullPoolMicroUsd) > 0 ? Number(c.medianFullPoolMicroUsd) : defMicro;
+    byId.set(c.bucketId, {
+      ...c,
+      defaultFullPoolMicroUsd: defMicro,
+      medianFullPoolMicroUsd: medMicro,
+      sampleCount: Number(c.sampleCount || 0),
+      calibrated: Boolean(c.calibrated || c.manualOverride),
+      manualOverride: Boolean(c.manualOverride),
+    });
+  }
+  return Array.from(byId.values());
+}
+
 function renderOwnerOpsPanels(memberNameMap) {
   // Pool Calibrations, Live Pricing Sync Meta & Price Catalog
   const verPill = document.getElementById("price-catalog-version-pill");
@@ -10699,22 +11313,62 @@ function renderOwnerOpsPanels(memberNameMap) {
   }
 
   const calHost = document.getElementById("pool-calibrations-host");
-  const calibs = appState.summary?.calibrations || [];
+  const calibs = getNormalizedCalibrationsList();
   if (calHost) {
     clearChildren(calHost);
     for (const c of calibs) {
-      const statusTxt = c.calibrated ? t("calibStatusCalibrated") : t("calibStatusLearning");
-      const chip = el("div", "device-chip");
-      chip.appendChild(el("span", "", formatBucketShortLabel(c.bucketId)));
-      chip.appendChild(el("span", "mono", formatUsdFromMicro(c.medianFullPoolMicroUsd)));
-      chip.appendChild(
-        makeDotPill(
-          c.calibrated ? "pill--ok" : "pill--warn",
-          c.calibrated ? "status-dot--ok" : "status-dot--warn",
-          statusTxt + " · " + (c.sampleCount || 0) + t("calibSampleUnit"),
+      const isManual = Boolean(c.manualOverride);
+      const isCalib = Boolean(c.calibrated);
+      const statusTxt = isManual
+        ? t("calibStatusManual")
+        : isCalib
+          ? t("calibStatusCalibrated") + " · " + (c.sampleCount || 0) + t("calibSampleUnit")
+          : (c.sampleCount || 0) > 0
+            ? t("calibStatusLearning") + " · " + (c.sampleCount || 0) + t("calibSampleUnit")
+            : t("calibStatusDefault");
+      const pillCls = isManual ? "pill--accent" : isCalib ? "pill--ok" : "pill--muted";
+      const dotCls = isManual ? "status-dot--L2" : isCalib ? "status-dot--ok" : "status-dot--muted";
+
+      const card = el("div", "calib-bucket-card");
+      const head = el("div", "calib-bucket-card__head");
+      head.appendChild(el("strong", "", formatBucketShortLabel(c.bucketId)));
+      head.appendChild(makeDotPill(pillCls, dotCls, statusTxt));
+      card.appendChild(head);
+
+      const valRow = el("div", "calib-bucket-card__head");
+      valRow.appendChild(el("span", "calib-bucket-card__val mono", formatUsdFromMicro(c.medianFullPoolMicroUsd)));
+      valRow.appendChild(
+        el(
+          "span",
+          "meta-note mono",
+          t("calibDefaultRefPrefix") + formatUsdFromMicro(c.defaultFullPoolMicroUsd),
         ),
       );
-      calHost.appendChild(chip);
+      card.appendChild(valRow);
+
+      const ctrlRow = el("div", "calib-input-row");
+      const usdIn = el("input", "input input--sm mono calib-usd-input");
+      usdIn.type = "number";
+      usdIn.min = "1";
+      usdIn.max = "20000";
+      usdIn.step = "1";
+      usdIn.value = String(Math.round((Number(c.medianFullPoolMicroUsd || 0) / 1_000_000) * 100) / 100);
+      usdIn.setAttribute("aria-label", formatBucketShortLabel(c.bucketId) + " " + t("calibUsdInputAria"));
+      ctrlRow.appendChild(usdIn);
+
+      const setBtn = el("button", "btn btn--secondary btn--sm", t("btnCalibSetUsd"));
+      setBtn.type = "button";
+      setBtn.addEventListener("click", () => void handlePoolCalibrationAction("set", c.bucketId, usdIn.value));
+      ctrlRow.appendChild(setBtn);
+
+      const resetBtn = el("button", "btn btn--ghost btn--sm", t("btnCalibResetAuto"));
+      resetBtn.type = "button";
+      resetBtn.disabled = !isManual && !isCalib && (c.sampleCount || 0) === 0;
+      resetBtn.addEventListener("click", () => void handlePoolCalibrationAction("reset", c.bucketId, ""));
+      ctrlRow.appendChild(resetBtn);
+
+      card.appendChild(ctrlRow);
+      calHost.appendChild(card);
     }
   }
 
@@ -10888,14 +11542,137 @@ function renderForensicsSummaryStrip() {
   host.classList.remove("is-hidden");
 }
 
+function resolveCurrentHubReleaseVersion(refVersion = null) {
+  if (refVersion) return String(refVersion).replace(/^v/i, "").trim();
+  const fromApi = appState.summary?.version || appState.familyInfo?.version || "";
+  if (fromApi) return String(fromApi).replace(/^v/i, "").trim();
+  const match = String(I18N.en?.footerNote || "").match(/v(\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?)/);
+  return match ? match[1] : "";
+}
+
+export function isOlderClientVersion(clientVersion, refVersion = null) {
+  if (!clientVersion) return false;
+  const clean = String(clientVersion).replace(/^v/i, "").trim();
+  if (!clean) return false;
+  const target = resolveCurrentHubReleaseVersion(refVersion);
+  if (target && compareSemverBasic(clean, target) < 0) return true;
+  if (appState.minClientVersion && compareSemverBasic(clean, appState.minClientVersion) < 0) {
+    return true;
+  }
+  return false;
+}
+
+export function resolveMemberMultiDeviceIntegrity(m, allDevices = null) {
+  const devList = Array.isArray(allDevices)
+    ? allDevices.filter(
+        (d) =>
+          d &&
+          d.status === "active" &&
+          (d.boundAccountBlindId === m.accountBlindId ||
+            (Array.isArray(d.boundAccountBlindIds) && d.boundAccountBlindIds.includes(m.accountBlindId))),
+      )
+    : [];
+  const sorted = [...devList].sort(
+    (a, b) =>
+      Number(b.lastIntegrityAtMs || b.lastFlushedAtMs || 0) -
+      Number(a.lastIntegrityAtMs || a.lastFlushedAtMs || 0),
+  );
+  const activeDeviceCount = Math.max(Number(m?.activeDeviceCount || 0), sorted.length);
+  const latestDev = sorted[0] || null;
+  const latestClientVersion = m?.latestClientVersion || latestDev?.clientVersion || null;
+  const inferredOtherDevice =
+    sorted.length > 1 &&
+    latestDev?.integrityStatus === "verified" &&
+    Boolean(
+      (m?.integrityStatus && m.integrityStatus !== "verified") ||
+        (m?.clientVersion && latestClientVersion && compareSemverBasic(m.clientVersion, latestClientVersion) < 0),
+    );
+  const issueOnOtherDevice = Boolean(m?.issueOnOtherDevice || inferredOtherDevice);
+  return {
+    activeDeviceCount,
+    latestClientVersion,
+    issueOnOtherDevice,
+  };
+}
+
+export function describeIntegrityBadge(integrityStatus, clientVersion, opts = {}) {
+  const lang = opts.lang || appState.locale || "zh-CN";
+  const dict = I18N[lang] || I18N["zh-CN"];
+  const tr = (key) => dict[key] ?? t(key);
+  const cleanVer = clientVersion ? String(clientVersion).replace(/^v/i, "").trim() : "";
+  const verSuffix = cleanVer ? " · v" + cleanVer : "";
+  const otherDev = Boolean(opts.otherDevice);
+  const otherPrefix = otherDev
+    ? tr("integrityOtherDevicePrefix") + (cleanVer ? " (v" + cleanVer + ") · " : " · ")
+    : "";
+  const tailVer = otherDev ? "" : verSuffix;
+  const older = isOlderClientVersion(cleanVer, opts.hubVersion || null);
+
+  if (integrityStatus === "verified") {
+    return {
+      pillCls: "pill--ok",
+      dotCls: "status-dot--ok",
+      text: otherPrefix + tr("integrityVerified") + tailVer,
+      title: "",
+    };
+  }
+  if (integrityStatus === "mismatch") {
+    return {
+      pillCls: otherDev ? "pill--warn" : "pill--danger",
+      dotCls: otherDev ? "status-dot--warn" : "status-dot--danger",
+      text: otherPrefix + tr("integrityMismatch") + tailVer,
+      title: "",
+    };
+  }
+  if (integrityStatus === "state_tampered") {
+    return {
+      pillCls: "pill--danger",
+      dotCls: "status-dot--danger",
+      text: otherPrefix + tr("integrityStateTampered") + tailVer,
+      title: tr("integrityStateHelp"),
+    };
+  }
+  if (integrityStatus === "hook_suspect") {
+    return {
+      pillCls: otherDev ? "pill--warn" : "pill--danger",
+      dotCls: otherDev ? "status-dot--warn" : "status-dot--danger",
+      text: otherPrefix + tr("integrityHookSuspect") + tailVer,
+      title: "",
+    };
+  }
+  if (older) {
+    return {
+      pillCls: "pill--warn",
+      dotCls: "status-dot--warn",
+      text: otherPrefix + tr("integrityUpdateNeeded") + tailVer,
+      title: "",
+    };
+  }
+  if (otherDev) {
+    return {
+      pillCls: "pill--warn",
+      dotCls: "status-dot--warn",
+      text: otherPrefix + tr("integrityUnknown") + tailVer,
+      title: "",
+    };
+  }
+  return {
+    pillCls: "pill--muted",
+    dotCls: "",
+    text: tr("integrityUnknown") + verSuffix,
+    title: "",
+  };
+}
+
 function buildPluginStatus(m) {
   const plugCol = el("div", "integrity-col");
   const rawStatus = m.activeStatus || (m.pluginInstalled ? "installed_online" : "not_installed");
   const normStatus = rawStatus === "installed_active" ? "installed_online" : rawStatus;
+  const md = resolveMemberMultiDeviceIntegrity(m, appState.membersData?.devices || null);
   if (m.accessPolicy === "restricted" && !m.pluginInstalled) {
     plugCol.appendChild(el("span", "pill pill--muted", t("pluginNotRequired")));
   } else {
-    const pText =
+    const baseText =
       normStatus === "installed_online"
         ? t("pluginInstalledOnline")
         : normStatus === "installed_idle"
@@ -10903,6 +11680,10 @@ function buildPluginStatus(m) {
           : normStatus === "installed_offline"
             ? t("pluginInstalledOffline")
             : t("pluginNotInstalled");
+    const pText =
+      md.activeDeviceCount > 1 && normStatus !== "not_installed"
+        ? baseText + " · " + md.activeDeviceCount + t("deviceCountSuffix")
+        : baseText;
     const pCls =
       normStatus === "installed_online"
         ? "pill--ok"
@@ -10926,7 +11707,19 @@ function buildPluginStatus(m) {
     plugCol.appendChild(stPill);
   }
   if (m.pluginInstalled || (m.integrityStatus && m.integrityStatus !== "unknown")) {
-    plugCol.appendChild(buildIntegrityPill(m.integrityStatus || "unknown", m.clientVersion || null));
+    if (md.issueOnOtherDevice) {
+      const latestVerSuffix = md.latestClientVersion
+        ? " · v" + String(md.latestClientVersion).replace(/^v/i, "").trim()
+        : "";
+      plugCol.appendChild(
+        makeDotPill("pill--ok", "status-dot--ok", t("integrityLatestVerifiedPrefix") + latestVerSuffix),
+      );
+      plugCol.appendChild(
+        buildIntegrityPill(m.integrityStatus || "unknown", m.clientVersion || null, { otherDevice: true }),
+      );
+    } else {
+      plugCol.appendChild(buildIntegrityPill(m.integrityStatus || "unknown", m.clientVersion || null));
+    }
   }
   plugCol.dataset.presenceId = m.accountBlindId;
   return plugCol;
@@ -10944,11 +11737,23 @@ async function refreshVisibleMembers() {
   try {
     const next = await apiFetch("/api/v1/dashboard/members");
     if (generation !== dashboardGeneration || appState.isDemo || !Array.isArray(next?.members)) return;
+    if (Array.isArray(next.devices) && next.devices.length > 0) {
+      appState.membersData.devices = next.devices;
+    }
     const byId = new Map(next.members.map(m => [m.accountBlindId, m]));
     for (const m of appState.membersData.members) {
       const fresh = byId.get(m.accountBlindId);
       if (!fresh) continue;
-      for (const key of ["pluginInstalled", "activeStatus", "lastSeenMs", "integrityStatus", "clientVersion"]) {
+      for (const key of [
+        "pluginInstalled",
+        "activeStatus",
+        "lastSeenMs",
+        "integrityStatus",
+        "clientVersion",
+        "activeDeviceCount",
+        "latestClientVersion",
+        "issueOnOtherDevice",
+      ]) {
         m[key] = fresh[key];
       }
     }
@@ -10965,23 +11770,15 @@ async function refreshVisibleMembers() {
   finally { checkingPresence = false; }
 }
 
-function buildIntegrityPill(integrityStatus, clientVersion) {
-  const verSuffix = clientVersion ? " · v" + String(clientVersion).replace(/^v/i, "") : "";
-  if (integrityStatus === "verified") {
-    return makeDotPill("pill--ok", "status-dot--ok", t("integrityVerified") + verSuffix);
+function buildIntegrityPill(integrityStatus, clientVersion, opts = {}) {
+  const desc = describeIntegrityBadge(integrityStatus, clientVersion, opts);
+  const pill = desc.dotCls
+    ? makeDotPill(desc.pillCls, desc.dotCls, desc.text)
+    : el("span", "pill " + desc.pillCls, desc.text);
+  if (desc.title) {
+    pill.setAttribute("title", desc.title);
   }
-  if (integrityStatus === "mismatch") {
-    return makeDotPill("pill--danger", "status-dot--danger", t("integrityMismatch") + verSuffix);
-  }
-  if (integrityStatus === "state_tampered") {
-    const pill = makeDotPill("pill--danger", "status-dot--danger", t("integrityStateTampered") + verSuffix);
-    pill.setAttribute("title", t("integrityStateHelp"));
-    return pill;
-  }
-  if (integrityStatus === "hook_suspect") {
-    return makeDotPill("pill--danger", "status-dot--danger", t("integrityHookSuspect") + verSuffix);
-  }
-  return el("span", "pill pill--muted", t("integrityUnknown") + verSuffix);
+  return pill;
 }
 
 function renderViolationsFeed(memberNameMap, memberProfileMap) {
@@ -11326,6 +12123,8 @@ async function renderAll() {
   document.getElementById("admin-enroll-wrap")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("admin-devices-wrap")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("btn-toggle-add-member")?.classList.toggle("is-hidden", !isAdmin);
+  document.getElementById("btn-batch-family-policy")?.classList.toggle("is-hidden", !isAdmin);
+  document.getElementById("btn-jump-pool-calib")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("th-quick-tune")?.classList.toggle("is-hidden", !isAdmin);
   document.getElementById("btn-toggle-voting-settings")?.classList.toggle("is-hidden", !isAdmin);
 
@@ -11724,6 +12523,22 @@ async function renderAll() {
 
         const hdr = el("div", "recon-header");
         hdr.appendChild(el("strong", "recon-header__title", formatBucketFullLabel(r.bucketId)));
+        const hdrBadges = el("div", "btn-row");
+        const calibEntry = getNormalizedCalibrationsList().find((c) => c.bucketId === r.bucketId);
+        if (calibEntry) {
+          const modeLbl = calibEntry.manualOverride
+            ? t("reconBaselineManualTag")
+            : calibEntry.calibrated
+              ? t("reconBaselineAutoTag")
+              : t("reconBaselineDefaultTag");
+          hdrBadges.appendChild(
+            el(
+              "span",
+              "pill pill--muted mono",
+              t("reconBaselineBadgePrefix") + formatUsdFromMicro(calibEntry.medianFullPoolMicroUsd) + " · " + modeLbl,
+            ),
+          );
+        }
         const badgeCls = isAlert ? "pill--danger" : isMinor ? "pill--warn" : "pill--ok";
         const dotCls = isAlert ? "status-dot--L4" : isMinor ? "status-dot--L3" : "status-dot--L1";
         const badgeTxt = isGhost
@@ -11733,7 +12548,8 @@ async function renderAll() {
             : isMinor
               ? Number(r.unattributedGapPct || 0).toFixed(1) + "% · " + t("reconWarnPill")
               : "0.0% · " + t("reconOkPill");
-        hdr.appendChild(makeDotPill(badgeCls, dotCls, badgeTxt));
+        hdrBadges.appendChild(makeDotPill(badgeCls, dotCls, badgeTxt));
+        hdr.appendChild(hdrBadges);
         card.appendChild(hdr);
 
         const segments = [];
@@ -12164,7 +12980,22 @@ async function renderAll() {
           if (!rowObj) return;
           const r = el("div", isPrimary ? "policy-matrix__row policy-matrix__row--main" : "policy-matrix__row");
           r.appendChild(el("span", "policy-matrix__k", tagTxt));
-          r.appendChild(el("span", "policy-matrix__v", formatPctFromPpm(rowObj.allocatedPpm)));
+          const allocTxt = formatPctFromPpm(rowObj.allocatedPpm);
+          const burstPpm = Math.max(Number(rowObj.allocatedPpm || 0), Number(rowObj.burstMaxPpm ?? 350_000));
+          const freezePct = Math.round(Number(rowObj.elasticFreezeFloorPpm ?? 600_000) / 10_000);
+          const tailPpm = Math.max(burstPpm, Number(rowObj.tailBurstMaxPpm ?? 400_000));
+          const tailMins =
+            rowObj.tailWindowMinutes != null
+              ? Number(rowObj.tailWindowMinutes)
+              : defaultBucketTailWindowMinutes(rowObj.bucketId);
+          let summaryTxt = allocTxt;
+          if (burstPpm > Number(rowObj.allocatedPpm || 0)) {
+            summaryTxt += " → " + formatPctFromPpm(burstPpm) + " (≥" + freezePct + "%)";
+          }
+          if (tailMins > 0 && tailPpm > burstPpm) {
+            summaryTxt += t("tailLabelShort") + formatPctFromPpm(tailPpm);
+          }
+          r.appendChild(el("span", "policy-matrix__v", summaryTxt));
           pm.appendChild(r);
         };
         addPolRow(formatBucketShortLabel(p3p.bucketId), p3p, true);
@@ -12639,9 +13470,24 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
   const detailBuckets = Array.isArray(detail.buckets) ? detail.buckets : [];
   const liveLedger = appState.summary?.liveState?.liveLedger || [];
   for (const bid of CANONICAL_4_BUCKETS) {
-    const dbRow = detailBuckets.find((b) => b.bucketId === bid) || liveLedger.find((l) => l.accountBlindId === member.accountBlindId && l.bucketId === bid);
+    const liveRow = liveLedger.find((l) => l.accountBlindId === member.accountBlindId && l.bucketId === bid);
+    const dbRow = detailBuckets.find((b) => b.bucketId === bid) || liveRow;
     const pol = (member.policies || []).find((p) => p.bucketId === bid);
-    const cap = liveLedger.find(l => l.accountBlindId === member.accountBlindId && l.bucketId === bid)?.effectiveCeilingPpm ?? pol?.allocatedPpm;
+    const dyn = evaluateWebDynamicBucketPolicy({
+      bucketId: bid,
+      accessPolicy: member.accessPolicy,
+      allocatedPpm: dbRow?.allocatedPpm ?? pol?.allocatedPpm ?? 250_000,
+      burstMaxPpm: pol?.burstMaxPpm ?? dbRow?.burstMaxPpm ?? 350_000,
+      elasticFreezeFloorPpm: dbRow?.elasticFreezeFloorPpm ?? pol?.elasticFreezeFloorPpm ?? 600_000,
+      tailBurstMaxPpm: dbRow?.tailBurstMaxPpm ?? pol?.tailBurstMaxPpm ?? 400_000,
+      tailPoolFloorPpm: dbRow?.tailPoolFloorPpm ?? pol?.tailPoolFloorPpm ?? 500_000,
+      tailWindowMinutes: dbRow?.tailWindowMinutes ?? pol?.tailWindowMinutes ?? defaultBucketTailWindowMinutes(bid),
+      poolOfficialRemainingPpm: dbRow?.officialRemPpm ?? liveRow?.officialRemPpm ?? null,
+      windowResetAtMs: dbRow?.windowResetAtMs ?? liveRow?.windowResetAtMs ?? 0,
+      nowMs: detail.serverTimeMs || Date.now(),
+      approvedExtraPpm: dbRow?.approvedExtraPpm ?? liveRow?.approvedExtraPpm ?? 0,
+    });
+    const cap = liveRow?.effectiveCeilingPpm ?? dbRow?.effectiveCeilingPpm ?? dyn.effectiveCeilingPpm;
     const usedPct = cap > 0 ? Math.floor((dbRow?.usedEstimatedPpm ?? 0) * 1000 / cap) / 10 : 0;
     const tier = classifyQuotaAlertTier(usedPct);
     const item = el("div", "detail-bucket-item");
@@ -12650,6 +13496,10 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
     const rightBadges = el("div", "btn-row");
     if (lockedSet.has(bid)) {
       rightBadges.appendChild(el("span", "pill pill--danger", t("memberDetailLockedBucket")));
+    } else if (dbRow?.tailReleaseActive || dyn.tailReleaseActive) {
+      rightBadges.appendChild(el("span", "pill pill--ok", t("detailTailActivePill")));
+    } else if ((dbRow?.elasticFrozen ?? dyn.elasticFrozen) && dyn.allocatedPpm > 0 && dyn.configuredBurstMaxPpm > dyn.allocatedPpm) {
+      rightBadges.appendChild(el("span", "pill pill--warn", t("detailFrozenPill")));
     }
     rightBadges.appendChild(
       makeDotPill("pill--tier-" + tier.id, "status-dot--" + tier.id, usedPct.toFixed(1) + "%"),
@@ -12657,10 +13507,24 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
     ih.appendChild(rightBadges);
     item.appendChild(ih);
     item.appendChild(renderProgressBarSvg(usedPct, tier.colorHex, 240, 5));
-    if (pol) {
+    if (member.accessPolicy !== "restricted") {
       item.appendChild(
-        el("span", "meta-note mono", t("floorLabel") + formatPctFromPpm(pol.allocatedPpm) + t("burstLabel") + formatPctFromPpm(cap)),
+        el("span", "meta-note mono", t("floorLabel") + formatPctFromPpm(dyn.allocatedPpm) + t("burstLabel") + formatPctFromPpm(cap)),
       );
+      const ruleTxt =
+        dyn.tailWindowMinutes > 0
+          ? t("detailPolicyRuleFmt")
+              .replace("{base}", formatPctFromPpm(dyn.allocatedPpm))
+              .replace("{burst}", formatPctFromPpm(dyn.configuredBurstMaxPpm))
+              .replace("{floor}", Math.round(dyn.elasticFreezeFloorPpm / 10_000) + "%")
+              .replace("{tail}", formatPctFromPpm(dyn.tailBurstMaxPpm))
+              .replace("{tailFloor}", Math.round(dyn.tailPoolFloorPpm / 10_000) + "%")
+              .replace("{mins}", String(dyn.tailWindowMinutes))
+          : t("detailPolicyNoTailFmt")
+              .replace("{base}", formatPctFromPpm(dyn.allocatedPpm))
+              .replace("{burst}", formatPctFromPpm(dyn.configuredBurstMaxPpm))
+              .replace("{floor}", Math.round(dyn.elasticFreezeFloorPpm / 10_000) + "%");
+      item.appendChild(el("span", "meta-note mono", ruleTxt));
     }
     col1.appendChild(item);
   }
@@ -14108,9 +14972,77 @@ async function handleRevokeEnrollCode(codeHash) {
   }
 }
 
+function populate4BucketPolicyInputs(policiesList) {
+  const polMap = new Map((policiesList || []).map((p) => [p.bucketId, p]));
+  for (const spec of BUCKET_POLICY_DOM_SPEC) {
+    const p = polMap.get(spec.bucketId);
+    const allocPct = p ? Math.round(Number(p.allocatedPpm ?? 250_000) / 10_000) : 25;
+    const burstPct = p ? Math.round(Number(p.burstMaxPpm ?? 350_000) / 10_000) : 35;
+    const freezePct = p ? Math.round(Number(p.elasticFreezeFloorPpm ?? 600_000) / 10_000) : 60;
+    const tailBurstPct = p
+      ? Math.round(Number(p.tailBurstMaxPpm ?? Math.max(Number(p.burstMaxPpm ?? 350_000), 400_000)) / 10_000)
+      : 40;
+    const tailFloorPct = p ? Math.round(Number(p.tailPoolFloorPpm ?? 500_000) / 10_000) : 50;
+    const tailMins = p && p.tailWindowMinutes != null ? Number(p.tailWindowMinutes) : spec.defTailMins;
+    const hardBlock = p && p.hardBlockEnabled != null ? Boolean(p.hardBlockEnabled) : true;
+
+    const setVal = (id, v) => {
+      const n = document.getElementById(id);
+      if (n) n.value = String(v);
+    };
+    setVal(spec.allocId, allocPct);
+    setVal(spec.burstId, Math.max(allocPct, burstPct));
+    setVal(spec.freezeId, freezePct);
+    setVal(spec.tailBurstId, Math.max(allocPct, tailBurstPct));
+    setVal(spec.tailFloorId, tailFloorPct);
+    setVal(spec.tailMinsId, tailMins);
+    const hbEl = document.getElementById(spec.hardBlockId);
+    if (hbEl) hbEl.checked = hardBlock;
+  }
+}
+
+function fillRecommendedElasticDefaults() {
+  populate4BucketPolicyInputs([]);
+  update4BucketPolicySums();
+  showBanner(t("msgRecommendedPolicyFilled"), "ok");
+}
+
+function openBatchFamilyPolicyDrawer() {
+  const members = appState.membersData?.members || [];
+  const authMembers = members.filter((m) => m.accessPolicy === "authorized" && (m.status || "active") === "active");
+  if (authMembers.length === 0) {
+    showBanner(t("msgBatchPolicyNoAuth"), "warn");
+    return;
+  }
+  const form = document.getElementById("form-add-member");
+  if (!form) return;
+  resetMemberFormDrawer();
+  appState.batchPolicyOnly = true;
+  appState.editingMemberBlindId = authMembers[0].accountBlindId;
+  document.getElementById("member-identity-fields-wrap")?.classList.add("is-hidden");
+  const titleEl = document.getElementById("member-form-mode-title");
+  if (titleEl) titleEl.textContent = t("memberFormTitleBatch");
+  const batchCb = document.getElementById("member-policy-apply-all");
+  if (batchCb) {
+    batchCb.checked = true;
+    batchCb.disabled = true;
+  }
+  populate4BucketPolicyInputs(authMembers[0].policies || []);
+  update4BucketPolicySums();
+  form.classList.remove("is-hidden");
+  form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 function openMemberEditDrawer(member, decryptedNickname) {
   const form = document.getElementById("form-add-member");
   if (!form) return;
+  appState.batchPolicyOnly = false;
+  document.getElementById("member-identity-fields-wrap")?.classList.remove("is-hidden");
+  const batchCb = document.getElementById("member-policy-apply-all");
+  if (batchCb) {
+    batchCb.checked = false;
+    batchCb.disabled = false;
+  }
   appState.editingMemberBlindId = member.accountBlindId;
   const prof = lastMemberProfileMap.get(member.accountBlindId) || normalizeMemberProfile(null, member.accessPolicy);
   appState.editingMemberPrevEmailMasked = prof.emailMasked || "";
@@ -14151,25 +15083,21 @@ function openMemberEditDrawer(member, decryptedNickname) {
   renderMemberTagsPreview();
   syncRestrictedAdminHint();
 
-  const polMap = new Map((member.policies || []).map((p) => [p.bucketId, p]));
-  const setPair = (bid, fId, bId, defF, defB) => {
-    const p = polMap.get(bid);
-    const fEl = document.getElementById(fId);
-    const bEl = document.getElementById(bId);
-    if (fEl) fEl.value = String(p ? Math.round(p.allocatedPpm / 10_000) : defF);
-    if (bEl) bEl.value = String(p ? Math.round(p.burstMaxPpm / 10_000) : defB);
-  };
-  setPair("3p-5h", "member-alloc-pct", "member-burst-pct", 25, 50);
-  setPair("3p-weekly", "member-alloc-3p-weekly", "member-burst-3p-weekly", 25, 50);
-  setPair("gemini-5h", "member-alloc-gemini-5h", "member-burst-gemini-5h", 25, 60);
-  setPair("gemini-weekly", "member-alloc-gemini-weekly", "member-burst-gemini-weekly", 25, 60);
+  populate4BucketPolicyInputs(member.policies || []);
   update4BucketPolicySums();
   form.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function resetMemberFormDrawer() {
+  appState.batchPolicyOnly = false;
   appState.editingMemberBlindId = "";
   appState.editingMemberPrevEmailMasked = "";
+  document.getElementById("member-identity-fields-wrap")?.classList.remove("is-hidden");
+  const batchCb = document.getElementById("member-policy-apply-all");
+  if (batchCb) {
+    batchCb.checked = false;
+    batchCb.disabled = false;
+  }
   const titleEl = document.getElementById("member-form-mode-title");
   if (titleEl) titleEl.textContent = t("memberFormTitleAdd");
   const blindIn = document.getElementById("member-blind-id");
@@ -14195,6 +15123,7 @@ function resetMemberFormDrawer() {
   setCb("perm-youtubePremium", false);
   setCb("perm-geminiPro", true);
   setCb("perm-playFamily", false);
+  populate4BucketPolicyInputs([]);
   renderMemberTagsPreview();
   syncRestrictedAdminHint();
   update4BucketPolicySums();
@@ -14241,7 +15170,10 @@ async function handleRestrictMember(accountBlindId) {
           bucketId,
           allocatedPpm: 0,
           burstMaxPpm: 0,
-          elasticFreezeFloorPpm: 200_000,
+          elasticFreezeFloorPpm: 1_000_000,
+          tailBurstMaxPpm: 0,
+          tailPoolFloorPpm: 1_000_000,
+          tailWindowMinutes: defaultBucketTailWindowMinutes(bucketId),
           hardBlockEnabled: true,
         })),
       }),
@@ -15893,13 +16825,31 @@ function wireEvents() {
     await sendChatText(buildZeroPiiStatusCardText(appState.locale), "quota_card");
   });
 
-  // Member 4-Bucket Form Wiring
+  // Jump from Overview Reconciliation directly to Pool USD Calibration manager
+  document.getElementById("btn-jump-pool-calib")?.addEventListener("click", () => {
+    appState.activeNav = "sec-owner";
+    applyDashboardViewMode();
+    const card = document.getElementById("price-catalog-card");
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "start" });
+      card.focus?.({ preventScroll: true });
+    }
+  });
+
+  // Member 4-Bucket Dynamic Elastic Form Wiring
+  document.getElementById("btn-batch-family-policy")?.addEventListener("click", () => {
+    openBatchFamilyPolicyDrawer();
+  });
+  document.getElementById("btn-fill-recommended-policy")?.addEventListener("click", () => {
+    fillRecommendedElasticDefaults();
+  });
+  document.getElementById("member-policy-apply-all")?.addEventListener("change", update4BucketPolicySums);
   document.getElementById("btn-toggle-add-member")?.addEventListener("click", () => {
     const form = document.getElementById("form-add-member");
     if (!form) return;
-    const willOpen = form.classList.contains("is-hidden");
-    if (willOpen) resetMemberFormDrawer();
-    form.classList.toggle("is-hidden");
+    const willOpen = form.classList.contains("is-hidden") || appState.batchPolicyOnly;
+    resetMemberFormDrawer();
+    form.classList.toggle("is-hidden", !willOpen);
   });
   document.getElementById("btn-cancel-member-edit")?.addEventListener("click", () => {
     resetMemberFormDrawer();
@@ -15936,27 +16886,53 @@ function wireEvents() {
   });
   document.getElementById("member-role")?.addEventListener("change", syncRestrictedAdminHint);
   document.getElementById("member-tags-input")?.addEventListener("input", renderMemberTagsPreview);
-  [
-    "member-alloc-pct", "member-burst-pct",
-    "member-alloc-3p-weekly", "member-burst-3p-weekly",
-    "member-alloc-gemini-5h", "member-burst-gemini-5h",
-    "member-alloc-gemini-weekly", "member-burst-gemini-weekly",
-  ].forEach((id) => {
-    document.getElementById(id)?.addEventListener("input", update4BucketPolicySums);
-    document.getElementById(id)?.addEventListener("change", update4BucketPolicySums);
-  });
+  for (const spec of BUCKET_POLICY_DOM_SPEC) {
+    for (const id of [
+      spec.allocId,
+      spec.burstId,
+      spec.freezeId,
+      spec.tailBurstId,
+      spec.tailFloorId,
+      spec.tailMinsId,
+      spec.hardBlockId,
+    ]) {
+      document.getElementById(id)?.addEventListener("input", update4BucketPolicySums);
+      document.getElementById(id)?.addEventListener("change", update4BucketPolicySums);
+    }
+  }
 
   document.getElementById("form-add-member")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const isBatchOnly = Boolean(appState.batchPolicyOnly);
+    const applyToAllAuthorized = Boolean(
+      isBatchOnly || document.getElementById("member-policy-apply-all")?.checked,
+    );
+    const authMembers = (appState.membersData?.members || []).filter(
+      (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
+    );
+
     const email = document.getElementById("member-email-local")?.value?.trim() || "";
     let accountBlindId = document.getElementById("member-blind-id")?.value?.trim().toLowerCase() || "";
-    if (!accountBlindId && email && vaultState.unlocked) {
-      accountBlindId = await computeAccountBlindId(vaultState.kBlind, email);
+    if (isBatchOnly) {
+      accountBlindId = authMembers[0]?.accountBlindId || "";
+      if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
+        showBanner(t("msgBatchPolicyNoAuth"), "warn");
+        return;
+      }
+    } else {
+      if (!accountBlindId && email && vaultState.unlocked) {
+        accountBlindId = await computeAccountBlindId(vaultState.kBlind, email);
+      }
+      if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
+        showBanner(t("msgNeedValidBlindId"), "warn");
+        return;
+      }
     }
-    if (!/^[0-9a-f]{64}$/.test(accountBlindId)) { showBanner(t("msgNeedValidBlindId"), "warn"); return; }
 
     const nickname = document.getElementById("member-nickname")?.value?.trim() || "";
-    const accessPolicy = document.getElementById("member-access-policy")?.value || "authorized";
+    const accessPolicy = isBatchOnly
+      ? "authorized"
+      : document.getElementById("member-access-policy")?.value || "authorized";
     const role = document.getElementById("member-role")?.value || "member";
     const status = document.getElementById("member-status")?.value || "active";
     const expDateStr = document.getElementById("member-expires-date")?.value?.trim() || "";
@@ -15971,21 +16947,55 @@ function wireEvents() {
     };
     const tags = parseCustomTagsInput(document.getElementById("member-tags-input")?.value || "");
 
-    const readPair = (fId, bId) => {
-      if (accessPolicy === "restricted") return { allocatedPpm: 0, burstMaxPpm: 0 };
-      const f = Math.max(0, Math.min(100, Number(document.getElementById(fId)?.value || 0)));
-      return { allocatedPpm: Math.round(f * 10_000), burstMaxPpm: Math.round(f * 10_000) };
+    const readBucketPolicy = (spec) => {
+      if (accessPolicy === "restricted") {
+        return {
+          accountBlindId,
+          bucketId: spec.bucketId,
+          allocatedPpm: 0,
+          burstMaxPpm: 0,
+          elasticFreezeFloorPpm: 1_000_000,
+          tailBurstMaxPpm: 0,
+          tailPoolFloorPpm: 1_000_000,
+          tailWindowMinutes: spec.defTailMins,
+          hardBlockEnabled: true,
+        };
+      }
+      const fPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.allocId)?.value || 0)));
+      const bPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.burstId)?.value || 0)));
+      const frPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.freezeId)?.value ?? 60)));
+      const tbPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.tailBurstId)?.value ?? 40)));
+      const tfPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.tailFloorId)?.value ?? 50)));
+      const tMins = Math.max(0, Math.min(10080, Math.round(Number(document.getElementById(spec.tailMinsId)?.value ?? spec.defTailMins))));
+      const hb = document.getElementById(spec.hardBlockId) ? Boolean(document.getElementById(spec.hardBlockId).checked) : true;
+      return {
+        accountBlindId,
+        bucketId: spec.bucketId,
+        allocatedPpm: Math.round(fPct * 10_000),
+        burstMaxPpm: Math.round(bPct * 10_000),
+        elasticFreezeFloorPpm: Math.round(frPct * 10_000),
+        tailBurstMaxPpm: Math.round(tbPct * 10_000),
+        tailPoolFloorPpm: Math.round(tfPct * 10_000),
+        tailWindowMinutes: tMins,
+        hardBlockEnabled: hb,
+      };
     };
-    const policies = [
-      { accountBlindId, bucketId: "3p-5h", ...readPair("member-alloc-pct", "member-burst-pct"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
-      { accountBlindId, bucketId: "3p-weekly", ...readPair("member-alloc-3p-weekly", "member-burst-3p-weekly"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
-      { accountBlindId, bucketId: "gemini-5h", ...readPair("member-alloc-gemini-5h", "member-burst-gemini-5h"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
-      { accountBlindId, bucketId: "gemini-weekly", ...readPair("member-alloc-gemini-weekly", "member-burst-gemini-weekly"), elasticFreezeFloorPpm: 200_000, hardBlockEnabled: true },
-    ];
+
+    const policies = BUCKET_POLICY_DOM_SPEC.map(readBucketPolicy);
+    for (const p of policies) {
+      if (p.burstMaxPpm < p.allocatedPpm) {
+        showBanner(t("policyErrBurstBelowFloor"), "warn");
+        return;
+      }
+      if (p.tailBurstMaxPpm < p.allocatedPpm || (p.tailWindowMinutes > 0 && p.tailBurstMaxPpm < p.burstMaxPpm)) {
+        showBanner(t("policyErrTailBelowBurst"), "warn");
+        return;
+      }
+    }
 
     const familyId = appState.summary?.family?.familyId || vaultState.familyId;
     let e2eeProfileBlob;
-    if (vaultState.unlocked && vaultState.familyId === familyId) {
+    if (!isBatchOnly && vaultState.unlocked && vaultState.familyId === familyId) {
       e2eeProfileBlob = await encryptE2eeObject(
         vaultState.kE2ee,
         AAD_BUILDERS.memberProfile(familyId, accountBlindId),
@@ -16000,16 +17010,25 @@ function wireEvents() {
     }
 
     if (appState.isDemo) {
-      const existing = appState.membersData?.members?.find((m) => m.accountBlindId === accountBlindId);
-      if (existing) {
-        existing.role = role; existing.accessPolicy = accessPolicy; existing.status = status; existing.expiresAtMs = expiresAtMs;
-        if (e2eeProfileBlob) existing.e2eeProfileBlob = e2eeProfileBlob;
-        existing.policies = accessPolicy === "restricted" ? [] : policies;
-      } else {
-        appState.membersData?.members?.push({
-          accountBlindId, role, accessPolicy, status, expiresAtMs, pluginInstalled: false, activeStatus: "not_installed",
-          hasPin: false, e2eeProfileBlob, policies: accessPolicy === "restricted" ? [] : policies, todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 },
-        });
+      if (!isBatchOnly) {
+        const existing = appState.membersData?.members?.find((m) => m.accountBlindId === accountBlindId);
+        if (existing) {
+          existing.role = role; existing.accessPolicy = accessPolicy; existing.status = status; existing.expiresAtMs = expiresAtMs;
+          if (e2eeProfileBlob) existing.e2eeProfileBlob = e2eeProfileBlob;
+          existing.policies = accessPolicy === "restricted" ? [] : policies;
+        } else {
+          appState.membersData?.members?.push({
+            accountBlindId, role, accessPolicy, status, expiresAtMs, pluginInstalled: false, activeStatus: "not_installed",
+            hasPin: false, e2eeProfileBlob, policies: accessPolicy === "restricted" ? [] : policies, todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 },
+          });
+        }
+      }
+      if (applyToAllAuthorized && accessPolicy !== "restricted") {
+        for (const m of appState.membersData?.members || []) {
+          if (m.accessPolicy === "authorized" && (m.status || "active") === "active") {
+            m.policies = policies.map((p) => ({ ...p, accountBlindId: m.accountBlindId }));
+          }
+        }
       }
       resetMemberFormDrawer();
       document.getElementById("form-add-member")?.classList.add("is-hidden");
@@ -16019,14 +17038,22 @@ function wireEvents() {
     }
 
     try {
-      await apiFetch("/api/v1/dashboard/members", {
-        method: "POST",
+      if (!isBatchOnly) {
+        await apiFetch("/api/v1/dashboard/members", {
+          method: "POST",
+          body: JSON.stringify({
+            accountBlindId, role, accessPolicy, status, expiresAtMs,
+            ...(e2eeProfileBlob ? { e2eeProfileBlob } : {}),
+          }),
+        });
+      }
+      await apiFetch("/api/v1/dashboard/policies", {
+        method: "PUT",
         body: JSON.stringify({
-          accountBlindId, role, accessPolicy, status, expiresAtMs,
-          ...(e2eeProfileBlob ? { e2eeProfileBlob } : {}),
+          policies,
+          ...(applyToAllAuthorized && accessPolicy !== "restricted" ? { applyToAllAuthorized: true } : {}),
         }),
       });
-      await apiFetch("/api/v1/dashboard/policies", { method: "PUT", body: JSON.stringify({ policies }) });
       resetMemberFormDrawer();
       document.getElementById("form-add-member")?.classList.add("is-hidden");
       showBanner(t("msgPolicyLiveOk"), "ok");

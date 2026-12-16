@@ -8,7 +8,16 @@
 
 import { isMissingSchemaError } from "./db-adapter.ts";
 import { HUB_VERSION, compareSemver, parseSemverTuple } from "./security.ts";
-import type { MyBucketBudgetView, OutboundUsageEvent } from "./types.ts";
+import {
+  DEFAULT_BURST_MAX_PPM,
+  DEFAULT_ELASTIC_FREEZE_FLOOR_PPM,
+  DEFAULT_TAIL_BURST_MAX_PPM,
+  DEFAULT_TAIL_POOL_FLOOR_PPM,
+  DEFAULT_TAIL_WINDOW_MINUTES_5H,
+  DEFAULT_TAIL_WINDOW_MINUTES_WEEKLY,
+  type MyBucketBudgetView,
+  type OutboundUsageEvent,
+} from "./types.ts";
 
 export type ForensicsEventKind =
   | "bucket.rollback"
@@ -156,8 +165,199 @@ export function detectPayloadAnomaly(
   return { flagged: false, detailCode: null, avgTokens, stepCount };
 }
 
+export function isWeeklyOr7dBucket(bucketId: string): boolean {
+  const lower = bucketId.toLowerCase();
+  return lower.includes("weekly") || lower.endsWith("-7d");
+}
+
+export function defaultFullPoolMicroUsd(bucketId: string): number {
+  return isWeeklyOr7dBucket(bucketId) ? 800_000_000 : 200_000_000;
+}
+
+export function defaultTailWindowMinutes(bucketId: string): number {
+  return isWeeklyOr7dBucket(bucketId)
+    ? DEFAULT_TAIL_WINDOW_MINUTES_WEEKLY
+    : DEFAULT_TAIL_WINDOW_MINUTES_5H;
+}
+
+export interface DynamicBucketBurstParams {
+  bucketId: string;
+  allocatedPpm: number;
+  burstMaxPpm?: number | null;
+  elasticFreezeFloorPpm?: number | null;
+  tailBurstMaxPpm?: number | null;
+  tailPoolFloorPpm?: number | null;
+  tailWindowMinutes?: number | null;
+  poolOfficialRemainingPpm: number | null;
+  windowResetAtMs: number;
+  nowMs: number;
+  approvedExtraPpm?: number;
+  accessPolicy?: "authorized" | "restricted";
+}
+
+export interface DynamicBucketBurstResult {
+  allocatedPpm: number;
+  configuredBurstMaxPpm: number;
+  burstMaxPpm: number;
+  elasticFreezeFloorPpm: number;
+  tailBurstMaxPpm: number;
+  tailPoolFloorPpm: number;
+  tailWindowMinutes: number;
+  tailReleaseActive: boolean;
+  elasticFrozen: boolean;
+  effectiveCeilingPpm: number;
+}
+
+export function computeDynamicBucketBurstPpm(
+  params: DynamicBucketBurstParams,
+): DynamicBucketBurstResult {
+  const isRestricted = params.accessPolicy === "restricted";
+  const approvedExtra = isRestricted
+    ? 0
+    : Math.max(0, Math.floor(params.approvedExtraPpm ?? 0));
+  if (isRestricted || params.allocatedPpm <= 0) {
+    const allocatedPpm = isRestricted
+      ? 0
+      : Math.max(0, Math.floor(params.allocatedPpm));
+    const elasticFreezeFloorPpm = isRestricted
+      ? 1_000_000
+      : Math.min(
+          1_000_000,
+          Math.max(
+            0,
+            Math.floor(
+              params.elasticFreezeFloorPpm ?? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM,
+            ),
+          ),
+        );
+    const tailPoolFloorPpm = Math.min(
+      1_000_000,
+      Math.max(
+        0,
+        Math.floor(params.tailPoolFloorPpm ?? DEFAULT_TAIL_POOL_FLOOR_PPM),
+      ),
+    );
+    const tailWindowMinutes = Math.min(
+      10_080,
+      Math.max(
+        0,
+        Math.floor(
+          params.tailWindowMinutes ?? defaultTailWindowMinutes(params.bucketId),
+        ),
+      ),
+    );
+    return {
+      allocatedPpm,
+      configuredBurstMaxPpm: 0,
+      burstMaxPpm: 0,
+      elasticFreezeFloorPpm,
+      tailBurstMaxPpm: 0,
+      tailPoolFloorPpm,
+      tailWindowMinutes,
+      tailReleaseActive: false,
+      elasticFrozen: true,
+      effectiveCeilingPpm: Math.min(1_000_000, allocatedPpm + approvedExtra),
+    };
+  }
+
+  const allocatedPpm = Math.min(
+    1_000_000,
+    Math.max(0, Math.floor(params.allocatedPpm)),
+  );
+  const configuredBurstMaxPpm = Math.min(
+    1_000_000,
+    Math.max(
+      allocatedPpm,
+      Math.floor(params.burstMaxPpm ?? DEFAULT_BURST_MAX_PPM),
+    ),
+  );
+  const elasticFreezeFloorPpm = Math.min(
+    1_000_000,
+    Math.max(
+      0,
+      Math.floor(
+        params.elasticFreezeFloorPpm ?? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM,
+      ),
+    ),
+  );
+  const tailBurstMaxPpm = Math.min(
+    1_000_000,
+    Math.max(
+      allocatedPpm,
+      params.tailBurstMaxPpm !== null && params.tailBurstMaxPpm !== undefined
+        ? Math.floor(params.tailBurstMaxPpm)
+        : Math.max(configuredBurstMaxPpm, DEFAULT_TAIL_BURST_MAX_PPM),
+    ),
+  );
+  const tailPoolFloorPpm = Math.min(
+    1_000_000,
+    Math.max(
+      0,
+      Math.floor(params.tailPoolFloorPpm ?? DEFAULT_TAIL_POOL_FLOOR_PPM),
+    ),
+  );
+  const tailWindowMinutes = Math.min(
+    10_080,
+    Math.max(
+      0,
+      Math.floor(
+        params.tailWindowMinutes ?? defaultTailWindowMinutes(params.bucketId),
+      ),
+    ),
+  );
+
+  const inTailWindow =
+    tailWindowMinutes > 0 &&
+    params.windowResetAtMs > params.nowMs &&
+    params.windowResetAtMs - params.nowMs <= tailWindowMinutes * 60_000;
+
+  const candidateTailBurstPpm = Math.max(
+    configuredBurstMaxPpm,
+    tailBurstMaxPpm,
+  );
+  const tailReleaseActive =
+    inTailWindow &&
+    candidateTailBurstPpm > allocatedPpm &&
+    params.poolOfficialRemainingPpm !== null &&
+    params.poolOfficialRemainingPpm > tailPoolFloorPpm;
+
+  const elasticFrozen = tailReleaseActive
+    ? false
+    : params.poolOfficialRemainingPpm !== null &&
+      params.poolOfficialRemainingPpm < elasticFreezeFloorPpm;
+
+  const burstMaxPpm = tailReleaseActive
+    ? candidateTailBurstPpm
+    : configuredBurstMaxPpm;
+
+  const baseCeiling = elasticFrozen ? allocatedPpm : burstMaxPpm;
+  const effectiveCeilingPpm = Math.min(1_000_000, baseCeiling + approvedExtra);
+
+  return {
+    allocatedPpm,
+    configuredBurstMaxPpm,
+    burstMaxPpm,
+    elasticFreezeFloorPpm,
+    tailBurstMaxPpm,
+    tailPoolFloorPpm,
+    tailWindowMinutes,
+    tailReleaseActive,
+    elasticFrozen,
+    effectiveCeilingPpm,
+  };
+}
+
 export function memberCeilingPpm(b: MyBucketBudgetView): number {
-  const base = b.allocatedPpm <= 0 || b.elasticFrozen ? b.allocatedPpm : Math.max(b.allocatedPpm, b.burstMaxPpm);
+  if (
+    typeof b.effectiveCeilingPpm === "number" &&
+    Number.isFinite(b.effectiveCeilingPpm)
+  ) {
+    return Math.min(1_000_000, Math.max(0, Math.floor(b.effectiveCeilingPpm)));
+  }
+  const base =
+    b.allocatedPpm <= 0 || b.elasticFrozen
+      ? b.allocatedPpm
+      : Math.max(b.allocatedPpm, b.burstMaxPpm);
   return Math.min(1_000_000, base + b.approvedExtraPpm);
 }
 

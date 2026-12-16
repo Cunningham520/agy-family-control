@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.0).
+# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.1).
 #
 # Supports:
 #   - Local repository install:
@@ -16,12 +16,13 @@
 
 set -euo pipefail
 
-VERSION_LABEL="0.8.0"
+VERSION_LABEL="0.8.1"
 REPO="Cunningham520/agy-family-control"
 RELEASE_VERSION="latest"
 FROM_RELEASE=0
 UNINSTALL=0
 PURGE_DATA=0
+PURGE_CREDENTIALS=0
 FORCE=0
 DRY_RUN=0
 SOURCE_DIR=""
@@ -45,7 +46,7 @@ DATA_DIR="${DEFAULT_DATA_DIR}"
 
 usage() {
   cat <<'EOF'
-agy-family-control macOS / Linux Installer & Uninstaller (v0.8.0)
+agy-family-control macOS / Linux Installer & Uninstaller (v0.8.1)
 
 Usage:
   ./scripts/install.sh [options]
@@ -63,6 +64,7 @@ Options:
   --force                  Overwrite/upgrade an existing agy-family-control installation
   --uninstall              Remove installed plugin bundle (preserves state unless --purge-data)
   --purge-data             With --uninstall: remove canonical state & legacy plugin_data dirs
+  --purge-credentials      With --uninstall: remove agy-family-control OS keyring backups
   --dry-run                Preview all actions without modifying the filesystem
   -h, --help               Show this help message
 EOF
@@ -82,6 +84,7 @@ while [ "$#" -gt 0 ]; do
     --force) FORCE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --purge-data) PURGE_DATA=1; shift ;;
+    --purge-credentials) PURGE_CREDENTIALS=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *)
@@ -101,13 +104,28 @@ assert_safe_dir() {
   fi
 }
 
+NODE_BIN=""
+resolve_node_bin() {
+  if command -v node >/dev/null 2>&1; then
+    NODE_BIN="$(command -v node)"
+    return 0
+  fi
+  for cand in /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
+    if [ -x "${cand}" ]; then
+      NODE_BIN="${cand}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 check_node_version() {
-  if ! command -v node >/dev/null 2>&1; then
+  if ! resolve_node_bin; then
     echo "[Error] Node.js >= 22.5.0 is required. Install Node 22/24 LTS first (https://nodejs.org/)." >&2
     exit 1
   fi
   local node_ver
-  node_ver="$(node -p 'process.versions.node')"
+  node_ver="$("${NODE_BIN}" -p 'process.versions.node')"
   local major minor
   major="$(printf '%s' "${node_ver}" | cut -d. -f1)"
   minor="$(printf '%s' "${node_ver}" | cut -d. -f2)"
@@ -115,7 +133,7 @@ check_node_version() {
     echo "[Error] Node.js >= 22.5.0 required (found v${node_ver})." >&2
     exit 1
   fi
-  echo "[Install] Verified Node.js v${node_ver} ($(command -v node))"
+  echo "[Install] Verified Node.js v${node_ver} (${NODE_BIN})"
 }
 
 compute_sha256() {
@@ -125,7 +143,7 @@ compute_sha256() {
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "${file_path}" | awk '{print tolower($1)}'
   else
-    node -e 'const fs=require("node:fs"),c=require("node:crypto");console.log(c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "${file_path}"
+    "${NODE_BIN:-node}" -e 'const fs=require("node:fs"),c=require("node:crypto");console.log(c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"))' "${file_path}"
   fi
 }
 
@@ -157,7 +175,7 @@ validate_join_package() {
   if [ -z "${raw}" ]; then
     return 0
   fi
-  node -e '
+  "${NODE_BIN:-node}" -e '
     const raw = (process.argv[1] || "").trim();
     if (!raw.startsWith("agy-join://v1/")) process.exit(1);
     const b64 = raw.slice("agy-join://v1/".length);
@@ -185,6 +203,20 @@ run_uninstall() {
     fi
   else
     echo "[Uninstall] Plugin directory not present (already clean): ${TARGET_DIR}"
+  fi
+
+  if [ "${PURGE_CREDENTIALS}" -eq 1 ]; then
+    if [ "${DRY_RUN}" -eq 1 ]; then
+      echo "[DryRun] Would purge scoped agy-family-control OS keyring entries (preserving active gemini:antigravity)."
+    elif [ "${OS_NAME}" = "Darwin" ] && [ -x /usr/bin/security ]; then
+      while /usr/bin/security delete-generic-password -s "agy-family-control-account" >/dev/null 2>&1; do :; done
+      while /usr/bin/security delete-generic-password -s "agy-family-control" >/dev/null 2>&1; do :; done
+      echo "[Uninstall] Purged scoped macOS Keychain entries."
+    elif command -v secret-tool >/dev/null 2>&1 && { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+      secret-tool clear service "agy-family-control-account" >/dev/null 2>&1 || true
+      secret-tool clear service "agy-family-control" >/dev/null 2>&1 || true
+      echo "[Uninstall] Purged scoped Linux Secret Service entries."
+    fi
   fi
 
   if [ "${PURGE_DATA}" -eq 1 ]; then
@@ -358,6 +390,7 @@ REQUIRED_STATIC=(
   "sidecars/monitor/main.mjs"
   "sidecars/monitor/composer-hud-bridge.mjs"
   "sidecars/monitor/composer-hud-client.js"
+  "sidecars/monitor/relaunch-antigravity.cmd"
   "sidecars/monitor/win32-toast.mjs"
   "sidecars/monitor/win32-vote-popup.mjs"
   "skills/family-control/SKILL.md"
@@ -451,9 +484,10 @@ for d in assets dist rules sidecars skills; do
   fi
 done
 
-# Exclude README preview screenshots, source maps, and OS junk
+# Exclude README preview screenshots, source maps, and OS junk; normalize POSIX read permissions
 find "${STAGE_DIR}/assets" -maxdepth 1 -type f -name 'preview-*.png' -delete 2>/dev/null || true
 find "${STAGE_DIR}" -type f \( -name '*.map' -o -name '.DS_Store' -o -name 'Thumbs.db' \) -delete 2>/dev/null || true
+chmod -R u+rwX,go-w "${STAGE_DIR}" 2>/dev/null || true
 
 if command -v agy >/dev/null 2>&1; then
   echo "[Install] Validating staged bundle with 'agy plugin validate --strict'..."
@@ -490,7 +524,7 @@ mkdir -p "${DATA_DIR}"
 chmod 700 "${DATA_DIR}" 2>/dev/null || true
 
 if [ -n "${JOIN_PACKAGE}" ]; then
-  node -e '
+  "${NODE_BIN:-node}" -e '
     const fs = require("node:fs");
     const path = require("node:path");
     const raw = process.argv[1].trim();

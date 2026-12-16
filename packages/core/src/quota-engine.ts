@@ -369,6 +369,12 @@ export function canRecordQuota(params: {
   );
 }
 
+export const MIN_WEEKLY_CALIBRATION_DELTA_PPM = 5_000; // >= 0.5% weekly drop
+export const MIN_FIVE_HOUR_CALIBRATION_DELTA_PPM = 15_000; // >= 1.5% 5h drop
+export const REMOTE_GAP_DETECTION_DELTA_PPM = 10_000; // >= 1.0% drop with 0 local steps
+export const MIN_CALIBRATION_FULL_POOL_MICRO_USD = 500_000; // $0.50 sanity floor
+export const MAX_CALIBRATION_FULL_POOL_MICRO_USD = 5_000_000_000; // $5,000 ceiling (supports Google AI Ultra 20x $1,500-$2,100 weekly pools)
+
 export interface QuotaSegmentAnalysis {
   readonly deltaPpm: number;
   readonly windowResetJump: boolean;
@@ -379,10 +385,15 @@ export interface QuotaSegmentAnalysis {
 }
 
 /**
- * Analyzes two consecutive quota checkpoints for a bucket (`audit/02` §1.2(2)2):
- * isolates remote family consumption (`hasRemoteGap`) so another member's usage never inflates local per-request capacity estimates.
+ * Analyzes two consecutive quota checkpoints for a bucket (`audit/02` §1.2(2)2 & v0.8.1 calibration rules):
+ * - Weekly/7d buckets qualify at `>= 5,000 PPM` (`0.5%`) drop; 5h/other buckets qualify at `>= 15,000 PPM` (`1.5%`) drop.
+ * - Enforces `$0.50 .. $5,000.00` (`500_000 .. 5_000_000_000` micro-USD) `impliedFull` sanity bounds so Google AI Ultra 20x
+ *   (`$1,500–$2,100` weekly) segments calibrate cleanly instead of being discarded.
+ * - Isolates remote family consumption (`hasRemoteGap`) so another member's usage never inflates local capacity estimates.
  */
 export function analyzeQuotaCheckpointSegment(params: {
+  bucketId?: string;
+  window?: string;
   prevRemainingPpm: number;
   prevResetAtMs: number | null;
   currRemainingPpm: number;
@@ -409,17 +420,34 @@ export function analyzeQuotaCheckpointSegment(params: {
   }
 
   const deltaPpm = Math.max(0, params.prevRemainingPpm - params.currRemainingPpm);
-  const significantDrop = deltaPpm >= 10_000; // >= 1.0%
-  const hasRemoteGap = significantDrop && params.localSegmentStepsCount === 0;
+  const hasRemoteGap =
+    deltaPpm >= REMOTE_GAP_DETECTION_DELTA_PPM &&
+    params.localSegmentStepsCount === 0;
 
-  const eligibleForLocalCalibration =
-    significantDrop &&
+  const isWeekly =
+    params.window === "7d" ||
+    params.window === "weekly" ||
+    (typeof params.bucketId === "string" && /-(weekly|7d)$/i.test(params.bucketId));
+  const minCalibrationDeltaPpm = isWeekly
+    ? MIN_WEEKLY_CALIBRATION_DELTA_PPM
+    : MIN_FIVE_HOUR_CALIBRATION_DELTA_PPM;
+
+  const rawEstimatedFullPoolMicroUsd =
+    deltaPpm >= minCalibrationDeltaPpm &&
     !hasRemoteGap &&
     params.localSegmentStepsCount >= 3 &&
-    params.localSegmentCostMicroUsd > 0;
+    params.localSegmentCostMicroUsd > 0
+      ? Math.round((params.localSegmentCostMicroUsd * PPM_SCALE) / deltaPpm)
+      : null;
 
-  const estimatedFullPoolMicroUsd = eligibleForLocalCalibration
-    ? Math.round((params.localSegmentCostMicroUsd * PPM_SCALE) / deltaPpm)
+  const withinSanityBounds =
+    rawEstimatedFullPoolMicroUsd !== null &&
+    rawEstimatedFullPoolMicroUsd >= MIN_CALIBRATION_FULL_POOL_MICRO_USD &&
+    rawEstimatedFullPoolMicroUsd <= MAX_CALIBRATION_FULL_POOL_MICRO_USD;
+
+  const eligibleForLocalCalibration = withinSanityBounds;
+  const estimatedFullPoolMicroUsd = withinSanityBounds
+    ? rawEstimatedFullPoolMicroUsd
     : null;
 
   return {
@@ -765,11 +793,38 @@ export function computeBindingBucketAndFallbackHint(
 }
 
 // ============================================================================
-// 4. 6-Choose-N Guaranteed Floor + Elastic Pool & `<20%` Freeze Calculator
+// 4. Dynamic 3-Stage Elastic Quota + Tail-Window Release & Freeze Calculator (v0.8.1)
 // ============================================================================
+
+export const DEFAULT_ALLOCATED_PPM = 250_000; // 25% guaranteed base share
+export const DEFAULT_BURST_MAX_PPM = 350_000; // 35% normal elastic ceiling (when pool >= 60%)
+export const DEFAULT_ELASTIC_FREEZE_FLOOR_PPM = 600_000; // <60% tightens back to base share
+export const DEFAULT_TAIL_BURST_MAX_PPM = 400_000; // 40% tail-window waste-prevention release
+export const DEFAULT_TAIL_POOL_FLOOR_PPM = 500_000; // >50% pool remaining unlocks tail-window release
+export const DEFAULT_FIVE_HOUR_TAIL_MINUTES = 45; // Last 45 minutes of 5h window
+export const DEFAULT_WEEKLY_TAIL_MINUTES = 1_440; // Last 24 hours of weekly/7d window
+
+export function defaultTailWindowMinutesForBucket(bucketId?: string): number {
+  if (typeof bucketId !== "string" || !bucketId.trim()) {
+    return 0;
+  }
+  if (/-(weekly|7d)$/i.test(bucketId)) {
+    return DEFAULT_WEEKLY_TAIL_MINUTES;
+  }
+  if (/-5h$/i.test(bucketId)) {
+    return DEFAULT_FIVE_HOUR_TAIL_MINUTES;
+  }
+  return 0;
+}
 
 export interface EffectiveBudgetCalculation {
   readonly elasticFrozen: boolean;
+  readonly tailReleaseActive: boolean;
+  readonly effectiveBurstPpm: number;
+  readonly effectiveTailBurstPpm: number;
+  readonly effectiveFreezeFloorPpm: number;
+  readonly tailPoolFloorPpm: number;
+  readonly tailWindowMinutes: number;
   readonly effectiveCeilingPpm: number;
   readonly remainingMemberPpm: number;
   /** Member's consumption relative to their effective ceiling (`1_000_000` = `100%` of member budget). */
@@ -777,8 +832,15 @@ export interface EffectiveBudgetCalculation {
 }
 
 export function computeEffectiveMemberBudget(params: {
+  bucketId?: string;
+  windowResetAtMs?: number | null;
+  nowMs?: number;
   allocatedPpm: number;
   burstMaxPpm: number;
+  tailBurstMaxPpm?: number;
+  tailPoolFloorPpm?: number;
+  tailWindowMinutes?: number;
+  tailReleaseActive?: boolean;
   approvedExtraPpm?: number;
   myUsedPpm: number;
   poolOfficialRemainingPpm: number | null;
@@ -786,20 +848,74 @@ export function computeEffectiveMemberBudget(params: {
   /** Respect server-computed `elasticFrozen` flag alongside local floor threshold (`B-21`). */
   serverElasticFrozen?: boolean;
 }): EffectiveBudgetCalculation {
-  const freezeFloor = params.elasticFreezeFloorPpm ?? 200_000; // <20% freezes shared elastic borrowing
+  const freezeFloor =
+    params.elasticFreezeFloorPpm ?? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM;
+  const tailPoolFloor =
+    params.tailPoolFloorPpm ?? DEFAULT_TAIL_POOL_FLOOR_PPM;
+  const tailWindowMinutes =
+    typeof params.tailWindowMinutes === "number" &&
+    Number.isFinite(params.tailWindowMinutes)
+      ? Math.max(0, Math.min(10_080, Math.round(params.tailWindowMinutes)))
+      : defaultTailWindowMinutesForBucket(params.bucketId);
   const approvedExtra = Math.max(0, params.approvedExtraPpm ?? 0);
+
+  const configuredBurst =
+    params.allocatedPpm > 0
+      ? Math.max(params.allocatedPpm, params.burstMaxPpm)
+      : 0;
+  const configuredTailBurst =
+    params.allocatedPpm > 0
+      ? Math.max(
+          configuredBurst,
+          params.tailBurstMaxPpm ??
+            ((tailWindowMinutes > 0 && configuredBurst > params.allocatedPpm) ||
+            Boolean(params.tailReleaseActive)
+              ? DEFAULT_TAIL_BURST_MAX_PPM
+              : configuredBurst),
+        )
+      : 0;
+
+  const hasValidWindowReset =
+    typeof params.windowResetAtMs === "number" &&
+    Number.isFinite(params.windowResetAtMs) &&
+    params.windowResetAtMs > 0;
+  const evalNowMs = params.nowMs ?? Date.now();
+  const inLocalTailWindow =
+    hasValidWindowReset &&
+    tailWindowMinutes > 0 &&
+    params.windowResetAtMs! > evalNowMs &&
+    params.windowResetAtMs! - evalNowMs <= tailWindowMinutes * 60_000;
+
+  const tailPoolEligible =
+    params.poolOfficialRemainingPpm !== null &&
+    params.poolOfficialRemainingPpm > tailPoolFloor;
+
+  // Tail-window precedence rule (v0.8.1): inside the tail window when pool > tailPoolFloor (default >50%),
+  // tail release overrides `<60%` normal elastic freeze so `50% < pool < 60%` expands cleanly to `tailBurstMaxPpm`!
+  const tailReleaseActive =
+    params.allocatedPpm > 0 &&
+    configuredTailBurst > params.allocatedPpm &&
+    (hasValidWindowReset
+      ? inLocalTailWindow && tailPoolEligible
+      : Boolean(params.tailReleaseActive) &&
+        (params.poolOfficialRemainingPpm === null || tailPoolEligible));
+
   const localFrozen =
     params.poolOfficialRemainingPpm !== null &&
     params.poolOfficialRemainingPpm < freezeFloor;
-  const elasticFrozen = Boolean(params.serverElasticFrozen) || localFrozen;
+  const elasticFrozen = tailReleaseActive
+    ? false
+    : Boolean(params.serverElasticFrozen) || localFrozen;
 
   let baseCeiling: number;
   if (params.allocatedPpm <= 0) {
     baseCeiling = 0;
-  } else if (elasticFrozen || params.burstMaxPpm <= params.allocatedPpm) {
+  } else if (tailReleaseActive) {
+    baseCeiling = configuredTailBurst;
+  } else if (elasticFrozen || configuredBurst <= params.allocatedPpm) {
     baseCeiling = params.allocatedPpm;
   } else {
-    baseCeiling = params.burstMaxPpm;
+    baseCeiling = configuredBurst;
   }
 
   const effectiveCeilingPpm = Math.min(PPM_SCALE, baseCeiling + approvedExtra);
@@ -813,6 +929,12 @@ export function computeEffectiveMemberBudget(params: {
 
   return {
     elasticFrozen,
+    tailReleaseActive,
+    effectiveBurstPpm: configuredBurst,
+    effectiveTailBurstPpm: configuredTailBurst,
+    effectiveFreezeFloorPpm: freezeFloor,
+    tailPoolFloorPpm: tailPoolFloor,
+    tailWindowMinutes,
     effectiveCeilingPpm,
     remainingMemberPpm,
     utilizationPpm,
@@ -1011,12 +1133,13 @@ export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
 }
 
 export function currentBucketLocks(state: QuotaStateSnapshot, nowMs: number) {
+  const evalNowMs = nowMs + (state.syncHealth?.clockOffsetMs ?? 0);
   return state.lockedBuckets?.filter(id => {
     // Keep explicit policy locks (including wildcards) and restricted accounts.
     const raw = state.myBucketBudgets.find(b => b.bucketId === id);
     if (!raw || state.mode === "restricted_family") return true;
-    const b = currentMemberBudget(raw, state.buckets.find(row => row.bucketId === id), nowMs + (state.syncHealth?.clockOffsetMs ?? 0), state, nowMs);
-    return !!b && b.hardBlockEnabled && computeEffectiveMemberBudget({...b, serverElasticFrozen:b.elasticFrozen}).remainingMemberPpm === 0;
+    const b = currentMemberBudget(raw, state.buckets.find(row => row.bucketId === id), evalNowMs, state, nowMs);
+    return !!b && b.hardBlockEnabled && computeEffectiveMemberBudget({...b, nowMs: evalNowMs, serverElasticFrozen:b.elasticFrozen}).remainingMemberPpm === 0;
   });
 }
 
@@ -1246,7 +1369,7 @@ export function evaluateTurnGuardrail(params: {
   // Only measured member usage can exhaust a member budget. A reservation is
   // not consumption. Free-pool credit protection is checked independently above.
   const utilization = (b: MemberBucketBudgetView | undefined, pool: LocalQuotaBucketState | undefined) =>
-    b ? computeEffectiveMemberBudget({...b, serverElasticFrozen:b.elasticFrozen}).utilizationPpm
+    b ? computeEffectiveMemberBudget({...b, nowMs: effectiveNowMs, serverElasticFrozen:b.elasticFrozen}).utilizationPpm
       : pool ? PPM_SCALE - pool.remainingPpm : 0;
   const fiveHourUtil = utilization(fiveHourMemberBudget, activeFiveHour);
   const weeklyUtil = utilization(weeklyMemberBudget, activeWeekly);

@@ -68,7 +68,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.8.0";
+export const HOOK_CLIENT_VERSION = "0.8.1";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -922,11 +922,26 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
     if (typeof mb.bucketId !== "string" || typeof mb.windowResetAtMs !== "number") {
       continue;
     }
-    myBucketBudgets.push({
+      myBucketBudgets.push({
       bucketId: mb.bucketId,
       windowResetAtMs: mb.windowResetAtMs,
       allocatedPpm: typeof mb.allocatedPpm === "number" ? mb.allocatedPpm : 250_000,
-      burstMaxPpm: typeof mb.burstMaxPpm === "number" ? mb.burstMaxPpm : 500_000,
+      burstMaxPpm: typeof mb.burstMaxPpm === "number" ? mb.burstMaxPpm : 350_000,
+      ...(typeof mb.tailBurstMaxPpm === "number" && Number.isFinite(mb.tailBurstMaxPpm)
+        ? { tailBurstMaxPpm: Math.max(0, Math.min(PPM_SCALE, Math.round(mb.tailBurstMaxPpm))) }
+        : {}),
+      ...(typeof mb.tailPoolFloorPpm === "number" && Number.isFinite(mb.tailPoolFloorPpm)
+        ? { tailPoolFloorPpm: Math.max(0, Math.min(PPM_SCALE, Math.round(mb.tailPoolFloorPpm))) }
+        : {}),
+      ...(typeof mb.tailWindowMinutes === "number" && Number.isFinite(mb.tailWindowMinutes)
+        ? { tailWindowMinutes: Math.max(0, Math.min(10_080, Math.round(mb.tailWindowMinutes))) }
+        : {}),
+      ...(typeof mb.tailReleaseActive === "boolean"
+        ? { tailReleaseActive: mb.tailReleaseActive }
+        : {}),
+      ...(typeof mb.effectiveCeilingPpm === "number" && Number.isFinite(mb.effectiveCeilingPpm)
+        ? { effectiveCeilingPpm: Math.max(0, Math.min(PPM_SCALE, Math.round(mb.effectiveCeilingPpm))) }
+        : {}),
       approvedExtraPpm: typeof mb.approvedExtraPpm === "number" ? mb.approvedExtraPpm : 0,
       myUsedPpm: typeof mb.myUsedPpm === "number" ? mb.myUsedPpm : 0,
       poolOfficialRemainingPpm:
@@ -1482,8 +1497,15 @@ function evaluateSingleWindowBudget(params: {
 
   if (activeMemberBudget) {
     const eff = computeEffectiveMemberBudget({
+      bucketId: activeMemberBudget.bucketId,
+      windowResetAtMs: activeMemberBudget.windowResetAtMs,
+      nowMs: effectiveNowMs,
       allocatedPpm: activeMemberBudget.allocatedPpm,
       burstMaxPpm: activeMemberBudget.burstMaxPpm,
+      tailBurstMaxPpm: activeMemberBudget.tailBurstMaxPpm,
+      tailPoolFloorPpm: activeMemberBudget.tailPoolFloorPpm,
+      tailWindowMinutes: activeMemberBudget.tailWindowMinutes,
+      tailReleaseActive: activeMemberBudget.tailReleaseActive,
       approvedExtraPpm: activeMemberBudget.approvedExtraPpm,
       myUsedPpm: activeMemberBudget.myUsedPpm,
       poolOfficialRemainingPpm:

@@ -34,6 +34,7 @@ import {
 import { crest, drawCover, drawSurf } from "./tide/engraving.ts";
 import {
   DEFAULT_UI_LOCALE,
+  evaluateRosterMemberCardPresentation,
   formatBucketLabel,
   formatCountdownLocalized,
   formatCountdownShortLocalized,
@@ -806,10 +807,15 @@ function createInitialPreviewViewState(
               bucketId: "gemini-5h",
               windowResetAtMs: g5h,
               allocatedPpm: 250_000,
-              burstMaxPpm: 500_000,
+              burstMaxPpm: 350_000,
+              tailBurstMaxPpm: 400_000,
+              tailPoolFloorPpm: 500_000,
+              tailWindowMinutes: 45,
+              tailReleaseActive: false,
               approvedExtraPpm: 0,
               myUsedPpm: 110_000,
               poolOfficialRemainingPpm: 860_000,
+              elasticFreezeFloorPpm: 600_000,
               elasticFrozen: false,
               hardBlockEnabled: true,
             },
@@ -817,11 +823,16 @@ function createInitialPreviewViewState(
               bucketId: "3p-5h",
               windowResetAtMs: c5h,
               allocatedPpm: 250_000,
-              burstMaxPpm: 500_000,
+              burstMaxPpm: 350_000,
+              tailBurstMaxPpm: 400_000,
+              tailPoolFloorPpm: 500_000,
+              tailWindowMinutes: 45,
+              tailReleaseActive: false,
               approvedExtraPpm: 0,
               myUsedPpm: 220_000,
               poolOfficialRemainingPpm: 420_000,
-              elasticFrozen: false,
+              elasticFreezeFloorPpm: 600_000,
+              elasticFrozen: true,
               hardBlockEnabled: true,
             },
           ]
@@ -938,11 +949,16 @@ function createInitialPreviewViewState(
           {
             bucketId: "gemini-5h",
             allocatedPct: 25,
-            burstMaxPct: 50,
+            burstMaxPct: 35,
+            tailBurstMaxPct: 40,
+            elasticFreezeFloorPct: 60,
+            tailPoolFloorPct: 50,
+            tailWindowMinutes: 45,
+            tailReleaseActive: false,
             approvedExtraPct: 0,
-            effectiveCeilingPct: 50,
+            effectiveCeilingPct: 35,
             myUsedOfPoolPct: 11,
-            utilizationOfCeilingPct: 22,
+            utilizationOfCeilingPct: 31.4,
             poolOfficialRemainingPct: 86,
             elasticFrozen: false,
             hardBlockEnabled: true,
@@ -951,13 +967,18 @@ function createInitialPreviewViewState(
           {
             bucketId: "3p-5h",
             allocatedPct: 25,
-            burstMaxPct: 50,
+            burstMaxPct: 35,
+            tailBurstMaxPct: 40,
+            elasticFreezeFloorPct: 60,
+            tailPoolFloorPct: 50,
+            tailWindowMinutes: 45,
+            tailReleaseActive: false,
             approvedExtraPct: 0,
-            effectiveCeilingPct: 50,
+            effectiveCeilingPct: 25,
             myUsedOfPoolPct: 22,
-            utilizationOfCeilingPct: 44,
+            utilizationOfCeilingPct: 88,
             poolOfficialRemainingPct: 42,
-            elasticFrozen: false,
+            elasticFrozen: true,
             hardBlockEnabled: true,
             windowResetAtMs: c5h,
           },
@@ -2415,6 +2436,27 @@ class FamilyControlUiController {
           return;
         }
         void this.autoLoadRoster(false);
+        return;
+      }
+
+      if (action === "switch-account-direct") {
+        const profileKey = (target.dataset.profileKey ?? "").trim().toLowerCase();
+        if (!profileKey) return;
+        const zh = this.locale === "zh-CN";
+        void this.callUiTool("ui_switch_account", {
+          profileKey,
+          locale: this.locale,
+        }).then((result) => {
+          if (result) {
+            this.setToast(
+              "success",
+              zh
+                ? "系统凭据校验通过，正在安全重启 Antigravity 切换账号…"
+                : "OS keyring verified — restarting Antigravity to switch account…",
+            );
+            this.render(true);
+          }
+        });
         return;
       }
 
@@ -4126,13 +4168,46 @@ class FamilyControlUiController {
     const pct = bar.utilizationOfCeilingPct;
     const caption = pending ? (en ? "Awaiting sample" : "待采样") : bar.effectiveCeilingPct <= 0 ?
       (en ? "No allocation" : "无配额") : `${pct.toFixed(1)}%`;
+    const freezeFloorPct = bar.elasticFreezeFloorPct ?? 60;
+    const tailPoolFloorPct = bar.tailPoolFloorPct ?? 50;
+    const tailBurstPct = bar.tailBurstMaxPct ?? bar.burstMaxPct;
+    const hasElasticPolicy = bar.burstMaxPct > bar.allocatedPct || tailBurstPct > bar.allocatedPct;
+    const stateBadgeText =
+      bar.allocatedPct <= 0
+        ? ""
+        : bar.tailReleaseActive
+          ? t(this.locale, "floor_tail_release_badge", {
+              tail: formatPctCompact(tailBurstPct),
+              tailFloor: formatPctCompact(tailPoolFloorPct),
+            })
+          : bar.elasticFrozen && hasElasticPolicy
+            ? t(this.locale, "floor_frozen_badge", {
+                base: formatPctCompact(bar.allocatedPct),
+                floor: formatPctCompact(freezeFloorPct),
+              })
+            : bar.burstMaxPct > bar.allocatedPct
+              ? t(this.locale, "floor_elastic_active_badge", {
+                  burst: formatPctCompact(bar.burstMaxPct),
+                  floor: formatPctCompact(freezeFloorPct),
+                })
+              : t(this.locale, "floor_base_only_badge", {
+                  base: formatPctCompact(bar.allocatedPct),
+                });
+    const stateBadgeCls = bar.tailReleaseActive
+      ? "fc-badge-success"
+      : bar.elasticFrozen && hasElasticPolicy
+        ? "fc-badge-warning"
+        : "fc-badge-info";
     const boostAvailable = !full && !pending && this.view.snapshot.mode === "authorized_family" &&
       /^(gemini|3p|argon)-5h$/.test(bar.bucketId) && bar.effectiveCeilingPct > 0 && bar.effectiveCeilingPct < 50;
     return `<div class="fc-floor-box">
       <div class="fc-row-between"><span>${escapeHtml(label)} · ${en ? "My usage (est.)" : "个人已用（估算）"}</span><strong class="fc-mono">${caption}</strong></div>
       ${pending ? "" : `<div class="fc-elastic-track" role="img" aria-label="${escapeHtml(label)} ${caption}">
         <div class="fc-elastic-fill" style="width:${Math.min(100,pct)}%;background:var(--l${pct >= 95 ? 5 : pct >= 80 ? 4 : 1});"></div></div>
-        <div class="fc-legend-row">${en ? "Share of family pool · used / limit" : "占家庭总池 · 已用 / 上限"} ${bar.myUsedOfPoolPct}% / ${bar.effectiveCeilingPct}%${bar.approvedExtraPct ? ` (+${bar.approvedExtraPct}%)` : ""}</div>`}
+        <div class="fc-legend-row" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <span>${en ? "Share of family pool · used / limit" : "占家庭总池 · 已用 / 上限"} ${bar.myUsedOfPoolPct}% / ${bar.effectiveCeilingPct}%${bar.approvedExtraPct ? ` (+${bar.approvedExtraPct}%)` : ""}</span>
+          ${stateBadgeText ? `<span class="fc-badge ${stateBadgeCls}" style="font-size:11px;">${escapeHtml(stateBadgeText)}</span>` : ""}
+        </div>`}
       ${boostAvailable ? `<button type="button" class="fc-btn fc-btn-sm" data-action="self-boost" data-bucket="${escapeHtml(bar.bucketId)}" ${!this.connected || this.busyAction ? "disabled" : ""}>${en ? "Raise to 50% · once this 5h window" : "本轮破限至 50% · 仅限 5 小时，限一次"}</button>` : ""}
       ${!pending && bar.bucketId.endsWith("-weekly") && pct >= 80 ? `<button type="button" class="fc-btn fc-btn-sm" data-action="switch-tab" data-tab="chat">${en ? "Request a weekly increase by vote" : "申请周提额投票"}</button>` : ""}
     </div>`;
@@ -4587,25 +4662,38 @@ class FamilyControlUiController {
       m.role === "admin"
         ? t(this.locale, "family_role_admin")
         : t(this.locale, "family_role_member");
-    const isDangerCard =
-      m.integrityStatus === "mismatch" ||
-      m.integrityStatus === "state_tampered";
-    const isWarnCard =
-      !isDangerCard &&
-      ((m.permissions.antigravity && !m.pluginInstalled) ||
-        m.integrityStatus === "hook_suspect");
-    const cardExtraCls = isDangerCard
-      ? " fc-roster-card-danger"
-      : isWarnCard
-        ? " fc-roster-card-warn"
-        : "";
+    const localIntegrityStatus =
+      this.view?.snapshot?.localIntegrityStatus &&
+      this.view.snapshot.localIntegrityStatus !== "unknown"
+        ? this.view.snapshot.localIntegrityStatus
+        : (this.view?.localIntegrity?.status ??
+          this.view?.snapshot?.localIntegrityStatus ??
+          null);
+    const pres = evaluateRosterMemberCardPresentation({
+      locale: this.locale,
+      appVersion: this.view?.appVersion || APP_VERSION,
+      activeAccountBlindId: this.view?.snapshot?.activeAccountBlindId ?? null,
+      localIntegrityStatus,
+      member: {
+        accountBlindId: m.accountBlindId,
+        pluginInstalled: m.pluginInstalled,
+        activeStatus: m.activeStatus,
+        integrityStatus: m.integrityStatus,
+        clientVersion: m.clientVersion,
+        activeDeviceCount: m.activeDeviceCount,
+        latestClientVersion: m.latestClientVersion,
+        issueOnOtherDevice: m.issueOnOtherDevice,
+        antigravityPermitted: m.permissions.antigravity,
+        stepsToday: m.todayUsage?.stepsCount ?? null,
+      },
+    });
     const windowPctStr =
       typeof m.liveWindowUsedPct === "number" && Number.isFinite(m.liveWindowUsedPct)
         ? `${m.liveWindowUsedPct.toFixed(1)}%`
         : "--";
 
     return `
-      <article class="fc-roster-card${cardExtraCls}">
+      <article class="fc-roster-card${pres.cardExtraCls}">
         <div class="fc-acct-top">
           <div class="fc-acct-ident">
             <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(m.nickname))}</span>
@@ -4619,13 +4707,17 @@ class FamilyControlUiController {
           </div>
           ${this.renderPluginStatusBadge(m.activeStatus)}
         </div>
-        <div class="fc-meta-note">${this.locale === "zh-CN" ? "插件运行状态待确认 · 今日步骤" : "Plugin status unconfirmed · Steps today"} ${m.todayUsage?.stepsCount ?? "—"}
-        </div>
+        <div class="fc-meta-note">${escapeHtml(pres.runtimeStatusLine)}</div>
+        ${
+          pres.multiDeviceNote
+            ? `<div class="fc-meta-note" style="color:var(--l3);font-weight:500;">${fcIcon("shield", 12)} ${escapeHtml(pres.multiDeviceNote)}</div>`
+            : ""
+        }
 
         <div class="fc-acct-badges">
-          <span class="fc-meta-note">${this.locale === "zh-CN" ? "最近联系" : "Last contact"} ${m.lastSeenMs ? escapeHtml(new Date(m.lastSeenMs).toLocaleString(this.locale)) : "—"}</span>
-          ${this.renderIntegrityBadge(m.integrityStatus)}
-          ${m.clientVersion ? `<span class="fc-badge fc-badge-neutral fc-mono">v${escapeHtml(m.clientVersion)}</span>` : ""}
+          <span class="fc-meta-note">${escapeHtml(t(this.locale, "family_last_contact"))} ${m.lastSeenMs ? escapeHtml(new Date(m.lastSeenMs).toLocaleString(this.locale)) : "—"}</span>
+          <span class="fc-badge fc-badge-${pres.badgeVariant}">${fcIcon(pres.badgeIcon, 12)}${escapeHtml(pres.badgeLabel)}</span>
+          ${pres.displayVersion ? `<span class="fc-badge fc-badge-neutral fc-mono">v${escapeHtml(pres.displayVersion)}</span>` : ""}
         </div>
 
         <div class="fc-perm-grid">
@@ -4780,16 +4872,40 @@ class FamilyControlUiController {
   // Tab 3: Accounts (Zero-bloat, action-only, NO Tier 1/2/3 or lock warnings!)
   // ==========================================================================
 
+  private renderAccountAvatarBadge(
+    avatarDataUrl: string | undefined,
+    fallbackTitle: string,
+  ): string {
+    const cleanUrl =
+      typeof avatarDataUrl === "string" &&
+      avatarDataUrl.length <= 49_152 &&
+      /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(avatarDataUrl.trim())
+        ? avatarDataUrl.trim()
+        : "";
+    if (!this.maskEmails && !this.view.policy.privacyBlurEnabled && cleanUrl) {
+      return `<span class="fc-monogram fc-has-avatar fc-blur-target" aria-hidden="true"><img class="fc-avatar-img" src="${escapeHtml(cleanUrl)}" alt="" draggable="false" /></span>`;
+    }
+    return `<span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(fallbackTitle))}</span>`;
+  }
+
   private renderAccountSlotRow(
     slot: LocalAccountQuotaSlot,
     nowMs: number,
+    isActive = false,
+    syncedAtMs = 0,
   ): string {
-    const estimatedReset = slot.resetAtMs !== null && slot.resetAtMs <= nowMs;
-    const remPct = Math.min(100, Math.max(0, slot.remainingPpm / 10_000));
+    const elapsed = slot.resetAtMs !== null && slot.resetAtMs <= nowMs;
+    const rawPct = Math.min(100, Math.max(0, slot.remainingPpm / 10_000));
+    const snapshotAfterReset =
+      slot.resetAtMs !== null && syncedAtMs >= slot.resetAtMs;
+    const inactivePromoted = !isActive && elapsed && !snapshotAfterReset && rawPct < 100;
+    const activePending = isActive && elapsed && rawPct < 100;
+    const remPct = inactivePromoted ? 100 : rawPct;
     const remStr = formatPctCompact(remPct);
     const tier = getAlertTierMeta(remPct, this.locale);
     const label = formatBucketLabel(slot.bucketId, this.locale, true);
-    const exact = estimatedReset
+    const hasFutureReset = slot.resetAtMs !== null && slot.resetAtMs > nowMs;
+    const exact = !hasFutureReset
       ? ""
       : formatExactResetLocalized(slot.resetAtMs, nowMs, this.locale);
 
@@ -4798,14 +4914,14 @@ class FamilyControlUiController {
         <div class="fc-row-between" style="font-size:12.5px;">
           <span style="color:var(--ink-2);">${escapeHtml(label)}</span>
           ${
-            estimatedReset
+            activePending
               ? `<span class="fc-badge fc-badge-success fc-mono">${escapeHtml(t(this.locale, "accounts_est_reset"))}</span>`
-              : `<span class="fc-mono" style="color:var(--ink);font-weight:600;">${escapeHtml(remStr)}%</span>`
+              : `<span class="fc-mono" style="color:var(--ink);font-weight:600;">${inactivePromoted ? "&approx;" : ""}${escapeHtml(remStr)}%</span>`
           }
         </div>
-        ${estimatedReset ? "" : renderTickBar(remPct, tier.color, `${label} ${remStr}%`, true)}
+        ${activePending ? "" : renderTickBar(remPct, tier.color, `${label} ${remStr}%`, true)}
         ${
-          !estimatedReset
+          hasFutureReset
             ? `<div class="fc-reset-line">
                  <span data-reset-short-ms="${slot.resetAtMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(slot.resetAtMs, nowMs, this.locale))}</span>
                  <span class="fc-mono">${escapeHtml(exact)}</span>
@@ -4863,7 +4979,7 @@ class FamilyControlUiController {
       <article class="fc-acct-card${isActive ? " fc-acct-card-active" : ""}">
         <div class="fc-acct-top">
           <div class="fc-acct-ident">
-            <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(primaryTitle))}</span>
+            ${this.renderAccountAvatarBadge(profile.avatarDataUrl, primaryTitle)}
             <div class="fc-brand-titles">
               <div class="fc-acct-name-row">
                 <span class="fc-acct-name fc-blur-target">${escapeHtml(primaryTitle)}</span>
@@ -4897,7 +5013,7 @@ class FamilyControlUiController {
           ${profile.needsRelogin ? `<span class="fc-badge fc-badge-danger">${escapeHtml(t(this.locale, "accounts_badge_relogin"))}</span>` : ""}
         </div>
 
-        ${matchingSlots.map((slot) => this.renderAccountSlotRow(slot, nowMs)).join("")}
+        ${matchingSlots.map((slot) => this.renderAccountSlotRow(slot, nowMs, isActive, profile.syncedAtMs)).join("")}
 
         <div class="fc-row-between" style="padding-top:4px;border-top:1px solid var(--border);margin-top:auto;">
           <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "accounts_synced_at", { time: profile.syncedAtMs ? formatLocalDateTime(profile.syncedAtMs) : "—" }))}</span>
@@ -4912,8 +5028,18 @@ class FamilyControlUiController {
               : ""
           }
         </div>
-        ${allowEdit && !isActive ? `<button type="button" class="fc-btn fc-btn-sm" data-action="switch-target" data-profile-key="${escapeHtml(profile.profileKey)}">${this.locale === "zh-CN" ? "设为切换目标" : "Select target"}</button>` : ""}
-        ${profile.mode === "personal_bypass" ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_personal_note"))}</span>` : ""}
+        ${
+          allowEdit && !isActive
+            ? `<div class="fc-row-actions">
+                 ${
+                   profile.hasCredential !== false && !profile.needsRelogin
+                     ? `<button type="button" class="fc-btn fc-btn-primary fc-btn-sm" data-action="switch-account-direct" data-profile-key="${escapeHtml(profile.profileKey)}" ${this.busyAction === "ui_switch_account" ? "disabled" : ""}>${this.locale === "zh-CN" ? "一键切换账号" : "Switch Now"}</button>`
+                     : ""
+                 }
+                 <button type="button" class="fc-btn fc-btn-sm" data-action="switch-target" data-profile-key="${escapeHtml(profile.profileKey)}">${this.locale === "zh-CN" ? "设为切换目标" : "Select target"}</button>
+               </div>`
+            : ""
+        }
       </article>
     `;
   }
@@ -4975,8 +5101,15 @@ class FamilyControlUiController {
               })),
           };
     const profiles: LocalAccountProfile[] = hasSaved
-      ? store!.profiles.map(profile => profile.profileKey === store!.activeProfileKey && mode !== "personal_bypass"
-        ? {...profile, buckets:live.buckets, syncedAtMs:live.syncedAtMs} : profile)
+      ? store!.profiles.map((profile) =>
+          profile.profileKey === store!.activeProfileKey && live.buckets.length > 0
+            ? {
+                ...profile,
+                buckets: live.buckets,
+                syncedAtMs: Math.max(live.syncedAtMs, profile.syncedAtMs),
+              }
+            : profile,
+        )
       : [live];
     const activeKey = hasSaved ? store!.activeProfileKey : "active-session";
     const intent = this.view.switchIntent;
@@ -4997,7 +5130,7 @@ class FamilyControlUiController {
         <button type="button" class="fc-btn fc-btn-sm" data-action="cancel-switch">${zh?"结束核对":"Dismiss"}</button></section>` : ""}
       <section class="fc-acct-live-bar">
         <div class="fc-acct-live-meta">
-          <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(activeName))}</span>
+          ${this.renderAccountAvatarBadge(activeProfile?.avatarDataUrl, activeName)}
           <div class="fc-brand-titles">
             <div class="fc-row-actions">
               <strong class="fc-acct-name fc-blur-target">${escapeHtml(activeName)}</strong>

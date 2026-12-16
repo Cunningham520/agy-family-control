@@ -419,6 +419,10 @@ function sanitizeAccountSlot(raw: unknown): LocalAccountQuotaSlot | null {
   return { bucketId, window, remainingPpm, resetAtMs };
 }
 
+const SAFE_UI_AVATAR_DATA_URL_RE =
+  /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_UI_AVATAR_DATA_URL_CHARS = 49_152;
+
 function sanitizeAccountProfile(raw: unknown): LocalAccountProfile | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
@@ -435,6 +439,14 @@ function sanitizeAccountProfile(raw: unknown): LocalAccountProfile | null {
     const slot = sanitizeAccountSlot(item);
     if (slot) buckets.push(slot);
   }
+  const rawAvatar =
+    typeof obj.avatarDataUrl === "string" ? obj.avatarDataUrl.trim() : "";
+  const avatarDataUrl =
+    rawAvatar &&
+    rawAvatar.length <= MAX_UI_AVATAR_DATA_URL_CHARS &&
+    SAFE_UI_AVATAR_DATA_URL_RE.test(rawAvatar)
+      ? rawAvatar
+      : "";
   return {
     profileKey,
     displayName:
@@ -443,6 +455,10 @@ function sanitizeAccountProfile(raw: unknown): LocalAccountProfile | null {
     planTier:
       typeof obj.planTier === "string" ? obj.planTier.slice(0, 64) : "",
     alias: typeof obj.alias === "string" ? obj.alias.trim().slice(0, 32) : "",
+    ...(avatarDataUrl ? { avatarDataUrl } : {}),
+    ...(typeof obj.hasCredential === "boolean"
+      ? { hasCredential: obj.hasCredential }
+      : {}),
     isFamilyAccount: Boolean(obj.isFamilyAccount),
     mode: typeof obj.mode === "string" ? obj.mode.slice(0, 48) : "local_only",
     needsRelogin: Boolean(obj.needsRelogin),
@@ -1046,6 +1062,9 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     const readOnlyFamilies = (await this.inner.getReadOnlyFamilies()).map(family => ({
       ...family, members:family.members.map(m => ({...m,
         emailMasked: !m.emailMasked || m.emailMasked.includes("***") ? m.emailMasked : maskEmailPrefix3(m.emailMasked),
+        ...(m.activeDeviceCount !== undefined ? { activeDeviceCount: m.activeDeviceCount } : {}),
+        ...(m.latestClientVersion !== undefined ? { latestClientVersion: m.latestClientVersion } : {}),
+        ...(m.issueOnOtherDevice !== undefined ? { issueOnOtherDevice: m.issueOnOtherDevice } : {}),
       })),
     }));
     if (!raw) {
@@ -1075,6 +1094,9 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
             ? m.emailMasked
             : maskEmailPrefix3(m.emailMasked)
           : "",
+        ...(m.activeDeviceCount !== undefined ? { activeDeviceCount: m.activeDeviceCount } : {}),
+        ...(m.latestClientVersion !== undefined ? { latestClientVersion: m.latestClientVersion } : {}),
+        ...(m.issueOnOtherDevice !== undefined ? { issueOnOtherDevice: m.issueOnOtherDevice } : {}),
       })),
       reconciliation: raw.reconciliation ?? [],
       unmonitoredAnalysis: raw.unmonitoredAnalysis ?? null,
@@ -2201,14 +2223,22 @@ export function computeWeeklyPaceAndMemberBars(params: {
     .filter((mb) => !mb.bucketId.toLowerCase().includes("flow"))
     .map((raw) => {
       const liveBucket = nonFlowBuckets.find((b) => b.bucketId === raw.bucketId);
-      const mb = currentMemberBudget(raw, liveBucket, nowMs + (snapshot.syncHealth?.clockOffsetMs ?? 0), snapshot, nowMs) ??
+      const effectiveNowMs = nowMs + (snapshot.syncHealth?.clockOffsetMs ?? 0);
+      const mb = currentMemberBudget(raw, liveBucket, effectiveNowMs, snapshot, nowMs) ??
         {...raw, windowResetAtMs:0, myUsedPpm:0, approvedExtraPpm:0, poolOfficialRemainingPpm:null};
       const poolRem =
         mb.poolOfficialRemainingPpm ?? liveBucket?.remainingPpm ?? null;
       const used = poolRem === null ? 0 : Math.min(mb.myUsedPpm, 1_000_000 - poolRem);
       const eff = computeEffectiveMemberBudget({
+        bucketId: mb.bucketId,
+        windowResetAtMs: mb.windowResetAtMs,
+        nowMs: effectiveNowMs,
         allocatedPpm: mb.allocatedPpm,
         burstMaxPpm: mb.burstMaxPpm,
+        tailBurstMaxPpm: mb.tailBurstMaxPpm,
+        tailPoolFloorPpm: mb.tailPoolFloorPpm,
+        tailWindowMinutes: mb.tailWindowMinutes,
+        tailReleaseActive: mb.tailReleaseActive,
         approvedExtraPpm: mb.approvedExtraPpm,
         myUsedPpm: used,
         poolOfficialRemainingPpm: poolRem,
@@ -2218,14 +2248,19 @@ export function computeWeeklyPaceAndMemberBars(params: {
       return {
         bucketId: mb.bucketId,
         allocatedPct: Number((mb.allocatedPpm / 10_000).toFixed(1)),
-        burstMaxPct: Number((mb.burstMaxPpm / 10_000).toFixed(1)),
+        burstMaxPct: Number((eff.effectiveBurstPpm / 10_000).toFixed(1)),
+        tailBurstMaxPct: Number((eff.effectiveTailBurstPpm / 10_000).toFixed(1)),
+        elasticFreezeFloorPct: Number((eff.effectiveFreezeFloorPpm / 10_000).toFixed(1)),
+        tailPoolFloorPct: Number((eff.tailPoolFloorPpm / 10_000).toFixed(1)),
+        tailWindowMinutes: eff.tailWindowMinutes,
+        tailReleaseActive: eff.tailReleaseActive,
         approvedExtraPct: Number((mb.approvedExtraPpm / 10_000).toFixed(1)),
         effectiveCeilingPct: Number((eff.effectiveCeilingPpm / 10_000).toFixed(1)),
         myUsedOfPoolPct: Math.floor(used / 100) / 100,
         utilizationOfCeilingPct: Math.floor(eff.utilizationPpm / 1000) / 10,
         poolOfficialRemainingPct:
           poolRem !== null ? Number((poolRem / 10_000).toFixed(1)) : null,
-        elasticFrozen: eff.elasticFrozen || mb.elasticFrozen,
+        elasticFrozen: eff.elasticFrozen,
         hardBlockEnabled: mb.hardBlockEnabled,
         windowResetAtMs: mb.windowResetAtMs,
       };

@@ -2216,6 +2216,21 @@ export function extractQuotaStateSecurityFields(
         windowResetAtMs: b.windowResetAtMs,
         allocatedPpm: b.allocatedPpm,
         burstMaxPpm: b.burstMaxPpm,
+        ...(b.tailBurstMaxPpm !== undefined
+          ? { tailBurstMaxPpm: b.tailBurstMaxPpm }
+          : {}),
+        ...(b.tailPoolFloorPpm !== undefined
+          ? { tailPoolFloorPpm: b.tailPoolFloorPpm }
+          : {}),
+        ...(b.tailWindowMinutes !== undefined
+          ? { tailWindowMinutes: b.tailWindowMinutes }
+          : {}),
+        ...(b.tailReleaseActive !== undefined
+          ? { tailReleaseActive: Boolean(b.tailReleaseActive) }
+          : {}),
+        ...(b.effectiveCeilingPpm !== undefined
+          ? { effectiveCeilingPpm: b.effectiveCeilingPpm }
+          : {}),
         approvedExtraPpm: b.approvedExtraPpm,
         myUsedPpm: b.myUsedPpm,
         elasticFrozen: Boolean(b.elasticFrozen),

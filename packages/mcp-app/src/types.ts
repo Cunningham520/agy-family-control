@@ -44,7 +44,7 @@ import type { UiLocale } from "./ui/i18n.ts";
 
 export type { UiLocale };
 
-export const APP_VERSION = "0.8.0";
+export const APP_VERSION = "0.8.1";
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
@@ -79,6 +79,8 @@ export interface LocalAccountProfile {
   readonly email: string;
   readonly planTier: string;
   readonly alias: string;
+  readonly avatarDataUrl?: string;
+  readonly hasCredential?: boolean;
   readonly isFamilyAccount: boolean;
   readonly mode: string;
   readonly needsRelogin: boolean;
@@ -264,6 +266,9 @@ export interface DecryptedRosterMember {
   lastSeenMs: number | null;
   integrityStatus: IntegrityStatus;
   clientVersion: string | null;
+  activeDeviceCount?: number;
+  latestClientVersion?: string | null;
+  issueOnOtherDevice?: boolean;
   todayUsage: AgentRosterMemberTodayUsage;
   usageWindows?: Array<{bucketId:string; windowResetAtMs:number; usedPpm:number; ceilingPpm:number}>;
   liveWindowUsedPct: number | null;
@@ -380,6 +385,11 @@ export interface UiBudgetFloorBarView {
   bucketId: string;
   allocatedPct: number;
   burstMaxPct: number;
+  tailBurstMaxPct?: number;
+  elasticFreezeFloorPct?: number;
+  tailPoolFloorPct?: number;
+  tailWindowMinutes?: number;
+  tailReleaseActive?: boolean;
   approvedExtraPct: number;
   effectiveCeilingPct: number;
   myUsedOfPoolPct: number;

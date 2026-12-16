@@ -19,6 +19,7 @@ import {
   ProxyAuthenticationError,
   atomicWriteFileSync,
   readLocalAccountProfiles,
+  switchLocalAccount,
   assertZeroForbiddenOutboundData,
   BucketIdSchema,
   classifyModelBucketGroup,
@@ -104,6 +105,7 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_set_policy",
   "ui_set_alias",
   "ui_remove_profile",
+  "ui_switch_account",
   "ui_enroll_hub",
   "ui_switch_check",
   "ui_request_grant",
@@ -729,7 +731,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.8.0，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.8.1，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -1792,6 +1794,52 @@ export async function createFamilyControlMcpServer(
             ...state,
             switchSafety,
           },
+        });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_switch_account",
+    {
+      title: "UI Switch Local Antigravity Account",
+      description:
+        "Switch to a saved local Antigravity account via the OS Keyring and safely restart Antigravity.",
+      inputSchema: {
+        profileKey: z.string().regex(/^[a-f0-9]{16}$/i),
+        locale: UiLocaleParamSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args.locale);
+        const switchRes = await switchLocalAccount({
+          pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
+          profileKey: args.profileKey.toLowerCase(),
+        });
+        const state = await buildUiAppViewState({
+          runtime,
+          pluginDataDir: dirs.pluginDataDir,
+          pluginRootDir: resolvedPluginRootDir,
+          auditFilePath: dirs.auditFilePath,
+          activeTab: "switch",
+          explicitLocale: loc,
+          liveHudBridge: options?.liveHudBridgeProvider?.() ?? null,
+        });
+        if (!switchRes.ok) {
+          throw new Error(switchRes.message || switchRes.errorCode || "switch_failed");
+        }
+        return toAppViewToolResult("account_switching", {
+          ok: true,
+          profileKey: switchRes.profileKey,
+          relaunching: switchRes.relaunching ?? false,
+          unchanged: switchRes.unchanged ?? false,
+          state,
         });
       } catch (err) {
         return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));

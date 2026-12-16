@@ -620,6 +620,110 @@ export async function retrieveUserQuotaSummary(
   return normalizeOfficialQuotaBuckets(raw, opts?.nowMs);
 }
 
+export const MAX_AVATAR_DATA_URL_CHARS = 49_152;
+const SAFE_AVATAR_DATA_URL_RE =
+  /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+/**
+ * Strictly validates local base64 `data:image/*` avatars returned by local LS `GetUserStatus`.
+ * Rejects `http(s)://`, `svg`, oversized strings, or malformed data URIs so zero external requests can ever occur.
+ */
+export function sanitizeAvatarDataUrl(raw: unknown): string {
+  if (typeof raw !== "string") {
+    return "";
+  }
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_AVATAR_DATA_URL_CHARS ||
+    !SAFE_AVATAR_DATA_URL_RE.test(trimmed)
+  ) {
+    return "";
+  }
+  return trimmed;
+}
+
+export interface RawUserTierLike {
+  readonly id?: string | null;
+  readonly name?: string | null;
+  readonly description?: string | null;
+  readonly multiplier?: number | null;
+  readonly upgradeSubscriptionText?: string | null;
+  readonly upgradeSubscriptionUri?: string | null;
+}
+
+/**
+ * Resolves exact subscription tier badge labels (`Ultra 20x`, `Ultra 5x`, `Ultra`, `Pro`, `Plus`, `Team`, `Free`),
+ * matching `agy-powertools` `subscriptionIdentity` (`g1-ultra-tier` / `subscribed to the best Google AI plan` vs `ultra-lite` / upgrade prompt).
+ */
+export function resolveSubscriptionTierLabel(
+  tier?: RawUserTierLike | null,
+): string {
+  if (!tier || typeof tier !== "object") {
+    return "";
+  }
+  const name = typeof tier.name === "string" ? tier.name.trim() : "";
+  const id = typeof tier.id === "string" ? tier.id.trim() : "";
+  const description =
+    typeof tier.description === "string" ? tier.description.trim() : "";
+  const values = [name, id, description].filter(Boolean).join(" ");
+  if (!values) {
+    return "";
+  }
+  const family = /ultra/i.test(values)
+    ? "ultra"
+    : /\bpro\b/i.test(values)
+      ? "pro"
+      : /\bplus\b/i.test(values)
+        ? "plus"
+        : /\b(?:team|business|enterprise)\b/i.test(values)
+          ? "team"
+          : /\b(?:free|standard|default)\b/i.test(values)
+            ? "free"
+            : "unknown";
+
+  if (family === "ultra") {
+    const explicitMatch = values.match(
+      /(?:\bultra[\s_-]*|\b)(20|5)\s*[x×](?=$|[\W_])/i,
+    );
+    const explicit =
+      tier.multiplier === 20 || tier.multiplier === 5
+        ? tier.multiplier
+        : Number(explicitMatch?.[1] || 0);
+    let multiplier: 20 | 5 | null =
+      explicit === 20 || explicit === 5 ? explicit : null;
+    if (!multiplier) {
+      const upgradeText =
+        typeof tier.upgradeSubscriptionText === "string"
+          ? tier.upgradeSubscriptionText.trim()
+          : "";
+      const upgradeUri =
+        typeof tier.upgradeSubscriptionUri === "string"
+          ? tier.upgradeSubscriptionUri.trim()
+          : "";
+      if (/\bsubscribed\s+to\s+the\s+best\s+google\s+ai\s+plan\b/i.test(upgradeText)) {
+        multiplier = 20;
+      } else if (
+        /ultra[\s_-]*lite/i.test(values) ||
+        /\bupgrade\b[\s\S]*\b(?:higher\s+google\s+ai\s+ultra|highest\s+rate\s+limits)\b/i.test(
+          upgradeText,
+        ) ||
+        Boolean(upgradeUri)
+      ) {
+        multiplier = 5;
+      } else if (/^g1-ultra-tier$/i.test(id)) {
+        multiplier = 20;
+      }
+    }
+    return multiplier ? `Ultra ${multiplier}x` : "Ultra";
+  }
+  if (family === "pro") return "Pro";
+  if (family === "plus") return "Plus";
+  if (family === "team") return "Team";
+  if (family === "free") return "Free";
+  return (name || id).slice(0, 64);
+}
+
 export interface BlindedUserStatusResult {
   readonly signedIn: boolean;
   /** `HMAC-SHA256(K_blind, email)` when `kBlind` is configured, else local-only `SHA-256` fingerprint. NEVER raw email! */
@@ -639,9 +743,13 @@ interface RawGetUserStatusResponse {
   userStatus?: {
     name?: string;
     email?: string;
+    profilePictureUrl?: string;
     userTier?: {
       id?: string;
       name?: string;
+      description?: string;
+      upgradeSubscriptionText?: string;
+      upgradeSubscriptionUri?: string;
     };
     planStatus?: {
       planInfo?: {
@@ -707,6 +815,8 @@ export async function getUserStatusAndBlindIdentity(
     onLocalIdentityResolved?: (identity: {
       readonly email: string;
       readonly displayName: string | null;
+      readonly avatarDataUrl: string | null;
+      readonly planTier: string | null;
     }) => void;
   },
 ): Promise<BlindedUserStatusResult> {
@@ -719,6 +829,8 @@ export async function getUserStatusAndBlindIdentity(
   });
 
   const us = raw.userStatus;
+  const resolvedPlanTier = resolveSubscriptionTierLabel(us?.userTier ?? null);
+  const resolvedAvatarDataUrl = sanitizeAvatarDataUrl(us?.profilePictureUrl);
   // v2.0 strictly records Antigravity quota only — Flow Credits are never collected or displayed
   const credits: AiCreditsSnapshot = {
     userTierId: us?.userTier?.id ?? null,
@@ -795,6 +907,12 @@ export async function getUserStatusAndBlindIdentity(
           typeof us.name === "string" && us.name.trim().length > 0
             ? us.name.trim()
             : null,
+        avatarDataUrl: resolvedAvatarDataUrl || null,
+        planTier:
+          resolvedPlanTier ||
+          us.userTier?.name?.trim() ||
+          us.userTier?.id?.trim() ||
+          null,
       });
     } catch {
       // Non-fatal local identity listener failure

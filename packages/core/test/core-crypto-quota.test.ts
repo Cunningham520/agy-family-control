@@ -729,21 +729,21 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
       false,
     );
 
-    // 6-Choose-N elastic pool auto-freezes when official pool remaining < 20% (180,000 PPM)
+    // v0.8.1 dynamic elastic pool auto-freezes when official pool remaining < 60% (default 600,000 PPM) outside tail window
     const unfrozen = computeEffectiveMemberBudget({
       allocatedPpm: 250_000,
-      burstMaxPpm: 500_000,
-      myUsedPpm: 300_000,
-      poolOfficialRemainingPpm: 450_000,
+      burstMaxPpm: 350_000,
+      myUsedPpm: 200_000,
+      poolOfficialRemainingPpm: 650_000,
     });
     assert.equal(unfrozen.elasticFrozen, false);
-    assert.equal(unfrozen.effectiveCeilingPpm, 500_000);
+    assert.equal(unfrozen.effectiveCeilingPpm, 350_000);
 
     const frozen = computeEffectiveMemberBudget({
       allocatedPpm: 250_000,
-      burstMaxPpm: 500_000,
+      burstMaxPpm: 350_000,
       myUsedPpm: 250_000,
-      poolOfficialRemainingPpm: 180_000,
+      poolOfficialRemainingPpm: 580_000,
     });
     assert.equal(frozen.elasticFrozen, true);
     assert.equal(frozen.effectiveCeilingPpm, 250_000);

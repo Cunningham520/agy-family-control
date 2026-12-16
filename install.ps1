@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.0).
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.1).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
@@ -516,6 +516,7 @@ $requiredStaticFiles = @(
     'sidecars\monitor\main.mjs',
     'sidecars\monitor\composer-hud-bridge.mjs',
     'sidecars\monitor\composer-hud-client.js',
+    'sidecars\monitor\relaunch-antigravity.cmd',
     'sidecars\monitor\win32-toast.mjs',
     'sidecars\monitor\win32-vote-popup.mjs',
     'skills\family-control\SKILL.md',
@@ -695,11 +696,11 @@ function Write-NextEnrollmentInstructions {
     )
     Write-Host ""
     if ($IsUpgrade) {
-        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.0 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已安全升级至 agy-family-control v0.8.0（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.1 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已安全升级至 agy-family-control v0.8.1（Node.js v$NodeVer）。" -ForegroundColor Green
     } else {
-        Write-Host "[Install] Successfully installed agy-family-control v0.8.0 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已成功安装 agy-family-control v0.8.0（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Successfully installed agy-family-control v0.8.1 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已成功安装 agy-family-control v0.8.1（Node.js v$NodeVer）。" -ForegroundColor Green
     }
     Write-Host "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
     Write-Host "             打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"

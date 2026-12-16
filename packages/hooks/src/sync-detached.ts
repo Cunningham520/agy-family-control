@@ -24,18 +24,23 @@ import {
   canRecordQuota,
   checkWindowsAccountSwitchSafety,
   collectLocalSessionTelemetry,
+  completeAddLocalAccount,
   discoverLocalLanguageServer as discoverCoreLocalLanguageServer,
   FamilyControlRuntime,
   getUserStatusAndBlindIdentity,
+  prepareAddLocalAccount,
   readAppStorageAccountInfoSync,
   removeLocalAccountProfile,
   readLocalAccountProfiles,
   retrieveUserQuotaSummary,
   runDetachedSync,
+  runRelaunchWorkerJob,
   readLocalTamperStateSync,
   sanitizeViolationDetailCode,
   saveLocalSessionTelemetry,
   setLocalAccountAlias,
+  switchLocalAccount,
+  syncLocalAccountVaultAndPowertoolsInterop,
   upsertLocalAccountProfile,
   verifyPluginIntegrity,
   type LsClientOptions,
@@ -479,11 +484,15 @@ async function refreshLocalAccountProfileFromLs(
     }
     let email: string | null = null;
     let displayName: string | null = null;
+    let avatarDataUrl: string | null = null;
+    let planTier: string | null = null;
     const status = await getUserStatusAndBlindIdentity(conn, {
       lsOptions: lsOpts,
       onLocalIdentityResolved: (identity) => {
         email = identity.email;
         displayName = identity.displayName;
+        avatarDataUrl = identity.avatarDataUrl;
+        planTier = identity.planTier;
       },
     });
     if (!status.signedIn || !email) {
@@ -507,7 +516,8 @@ async function refreshLocalAccountProfileFromLs(
       {
         email,
         displayName,
-        planTier: status.credits.userTierName ?? status.credits.userTierId ?? "",
+        avatarDataUrl,
+        planTier: planTier ?? status.credits.userTierName ?? status.credits.userTierId ?? "",
         isFamilyAccount: mode === "authorized_family" || mode === "restricted_family",
         mode,
         needsRelogin: false,
@@ -520,6 +530,13 @@ async function refreshLocalAccountProfileFromLs(
       },
       nowMs,
     );
+    syncLocalAccountVaultAndPowertoolsInterop({
+      pluginDataDir,
+      userHomeDir: resolveWorkerUserHomeDir(env),
+      activeEmailHint: email,
+      env,
+      nowMs,
+    });
     return true;
   } catch {
     return false;
@@ -1022,6 +1039,104 @@ export async function executeDetachedAction(
     return { ...res };
   }
 
+  if (action === "refresh-accounts") {
+    const nowMs = Date.now();
+    const pluginRootDir = resolveHookPluginRootDir(env);
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      pluginRootDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env,
+      enableRealtimeWs: false,
+    });
+    try {
+      const snap = await runtime
+        .refreshNow({ leaseAction: { op: "none" } })
+        .catch(() => null);
+      const synced = syncLocalAccountVaultAndPowertoolsInterop({
+        pluginDataDir,
+        userHomeDir,
+        env,
+        nowMs,
+      });
+      return {
+        ok: true,
+        mode: snap?.mode ?? readExistingSnapshotFast(pluginDataDir)?.mode ?? "local_only",
+        activeProfileKey: synced.store.activeProfileKey,
+        count: synced.store.profiles.length,
+        activeBackedUp: synced.activeBackedUp,
+        importedFromPowertools: synced.importedFromPowertools,
+        updatedResetBuckets: synced.updatedResetBuckets,
+      };
+    } finally {
+      runtime.close();
+    }
+  }
+
+  if (action === "switch-account") {
+    const profileKey = (actionArgs[1] ?? "").trim().toLowerCase();
+    const pluginRootDir = resolveHookPluginRootDir(env);
+    const res = await switchLocalAccount({
+      pluginDataDir,
+      pluginRootDir,
+      profileKey,
+      userHomeDir,
+      appDataDir,
+      env,
+    });
+    return {
+      ok: res.ok,
+      profileKey: res.profileKey,
+      unchanged: res.unchanged ?? false,
+      relaunching: res.relaunching ?? false,
+      manualRestartRequired: res.manualRestartRequired ?? false,
+      needsRelogin: res.needsRelogin ?? false,
+      ...(res.errorCode ? { error: res.errorCode, errorCode: res.errorCode } : {}),
+      ...(res.message ? { message: res.message } : {}),
+      count: res.store.profiles.length,
+    };
+  }
+
+  if (action === "prepare-add-account") {
+    const pendingAlias = actionArgs.slice(1).join(" ").trim().slice(0, 32);
+    const res = prepareAddLocalAccount({
+      pluginDataDir,
+      pendingAlias,
+      userHomeDir,
+      env,
+    });
+    return { ...res };
+  }
+
+  if (action === "complete-add-account") {
+    const pluginRootDir = resolveHookPluginRootDir(env);
+    const res = await completeAddLocalAccount({
+      pluginDataDir,
+      pluginRootDir,
+      userHomeDir,
+      appDataDir,
+      env,
+    });
+    return {
+      ok: res.ok,
+      profileKey: res.profileKey,
+      accountChanged: res.accountChanged,
+      relaunching: res.relaunching,
+      manualRestartRequired: res.manualRestartRequired,
+      ...(res.errorCode ? { error: res.errorCode, errorCode: res.errorCode } : {}),
+      ...(res.message ? { message: res.message } : {}),
+      count: res.store.profiles.length,
+    };
+  }
+
+  if (action === "relaunch-worker") {
+    const jobPath = (actionArgs[1] ?? "").trim();
+    const res = await runRelaunchWorkerJob(jobPath, { env });
+    return { ...res };
+  }
+
   if (action === "verify-integrity") {
     const rootDir = resolveHookPluginRootDir(env);
     const res = await verifyPluginIntegrity(rootDir);
@@ -1049,12 +1164,17 @@ const isDirectCliExecution = (() => {
 })();
 
 if (isDirectCliExecution) {
-  const safetyTimer = setTimeout(() => {
-    process.exit(0);
-  }, WORKER_MAX_LIFETIME_MS);
+  const parsed = parseDetachedCliArgs(process.argv.slice(2));
+  const isRelaunchWorker =
+    parsed.kind === "action" && parsed.actionArgs?.[0] === "relaunch-worker";
+  const safetyTimer = setTimeout(
+    () => {
+      process.exit(0);
+    },
+    isRelaunchWorker ? 65_000 : WORKER_MAX_LIFETIME_MS,
+  );
   safetyTimer.unref?.();
 
-  const parsed = parseDetachedCliArgs(process.argv.slice(2));
   try {
     if (parsed.kind === "action") {
       const result = await executeDetachedAction(parsed.actionArgs ?? [], process.env);

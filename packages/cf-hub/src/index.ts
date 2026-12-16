@@ -85,7 +85,10 @@ import {
   type InternalSlotQueueRequest,
 } from "./family-hub-do.ts";
 import {
+  computeDynamicBucketBurstPpm,
   computeMemberLockedBuckets,
+  defaultFullPoolMicroUsd,
+  defaultTailWindowMinutes,
   getFamilyMinClientVersion,
   queryForensicsSummary,
   queryMemberForensicsDetail,
@@ -96,6 +99,7 @@ import {
   HUB_VERSION,
   buildAgentHeaders,
   buildDashboardSecurityHeaders,
+  compareSemver,
   enforceHttpsTransport,
   isSingleOriginMode,
   serveStaticAssetWithEtag,
@@ -114,7 +118,13 @@ import {
   type AgentRosterResponse,
   AgentViolationReportRequestSchema,
   AgentWebHandoffRequestSchema,
+  CANONICAL_QUOTA_BUCKETS,
   CLOCK_SKEW_MAX_MS,
+  DEFAULT_ALLOCATED_PPM,
+  DEFAULT_BURST_MAX_PPM,
+  DEFAULT_ELASTIC_FREEZE_FLOOR_PPM,
+  DEFAULT_TAIL_BURST_MAX_PPM,
+  DEFAULT_TAIL_POOL_FLOOR_PPM,
   DashboardBootstrapRequestSchema,
   DashboardChatMessageCreateSchema,
   DashboardChatRoomCreateSchema,
@@ -135,6 +145,7 @@ import {
   DashboardMinClientVersionSchema,
   DashboardOwnerTransferSchema,
   DashboardPoliciesUpsertSchema,
+  DashboardPoolCalibrationSchema,
   DashboardPriceCatalogUpdateSchema,
   DashboardPricingSyncSchema,
   DashboardSeatClaimSchema,
@@ -580,8 +591,22 @@ function mergeMembersWithLiveState(
 
     const reportingDevices = devices.filter(d => d.status === "active" &&
       (d.boundAccountBlindIds.includes(m.accountBlindId) || devIntByDev[d.deviceId]?.accountBlindId === m.accountBlindId));
-    const {integrityStatus, clientVersion} = reportingDevices.length
-      ? summarizeMemberIntegrity(reportingDevices, nowMs) : m;
+    const summarized = (reportingDevices.length
+      ? summarizeMemberIntegrity(reportingDevices, nowMs)
+      : m) as {
+      integrityStatus: IntegrityStatus;
+      clientVersion: string | null;
+      activeDeviceCount?: number;
+      latestClientVersion?: string | null;
+      issueOnOtherDevice?: boolean;
+    };
+    const {
+      integrityStatus,
+      clientVersion,
+      activeDeviceCount,
+      latestClientVersion,
+      issueOnOtherDevice,
+    } = summarized;
     const liveWindowUsedPct = liveUsedPctByMember.get(m.accountBlindId) ?? 0;
 
     return {
@@ -591,6 +616,9 @@ function mergeMembersWithLiveState(
       lastSeenMs,
       integrityStatus,
       clientVersion,
+      ...(activeDeviceCount !== undefined ? { activeDeviceCount } : {}),
+      ...(latestClientVersion !== undefined ? { latestClientVersion } : {}),
+      ...(issueOnOtherDevice !== undefined ? { issueOnOtherDevice } : {}),
       liveWindowUsedPct,
     };
   });
@@ -2334,6 +2362,20 @@ async function handleAgentApiHost(
       liveState?.unmonitoredAnalysis ??
       buildFallbackUnmonitoredAnalysis(merged.members, recentViolations, nowMs);
 
+    const callerDev = merged.devices.find(
+      (d) => d.deviceId === auth.device.device_id && d.status === "active",
+    );
+    const callerVer =
+      liveState?.deviceIntegrityByDeviceId?.[auth.device.device_id]?.clientVersion ??
+      callerDev?.clientVersion ??
+      null;
+    const callerIsPreV081 =
+      callerVer !== null &&
+      (() => {
+        const cmp = compareSemver(callerVer, "0.8.1");
+        return cmp !== null && cmp < 0;
+      })();
+
     const rosterMembers: AgentRosterMember[] = merged.members.map((m) => ({
       accountBlindId: m.accountBlindId,
       role: m.role,
@@ -2345,6 +2387,19 @@ async function handleAgentApiHost(
       lastSeenMs: m.lastSeenMs,
       integrityStatus: m.integrityStatus,
       clientVersion: m.clientVersion,
+      ...(!callerIsPreV081
+        ? {
+            ...(m.activeDeviceCount !== undefined
+              ? { activeDeviceCount: m.activeDeviceCount }
+              : {}),
+            ...(m.latestClientVersion !== undefined
+              ? { latestClientVersion: m.latestClientVersion }
+              : {}),
+            ...(m.issueOnOtherDevice !== undefined
+              ? { issueOnOtherDevice: m.issueOnOtherDevice }
+              : {}),
+          }
+        : {}),
       todayUsage: m.todayUsage,
       liveWindowUsedPct: m.liveWindowUsedPct,
       ...(url.searchParams.get("windows") === "1" ? {
@@ -2919,9 +2974,14 @@ async function handleDashboardHost(
       e2eeProfileBlob,
     } = parsed.data;
     const familyId = parsed.data.familyId.trim().toLowerCase();
-    const initialAlloc = adminAccessPolicy === "authorized" ? 250000 : 0;
-    const initialBurst = adminAccessPolicy === "authorized" ? 500000 : 0;
-    const initialFreeze = adminAccessPolicy === "authorized" ? 200000 : 1000000;
+    const initialAlloc = adminAccessPolicy === "authorized" ? DEFAULT_ALLOCATED_PPM : 0;
+    const initialBurst = adminAccessPolicy === "authorized" ? DEFAULT_BURST_MAX_PPM : 0;
+    const initialFreeze =
+      adminAccessPolicy === "authorized" ? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM : 1_000_000;
+    const initialTailBurst =
+      adminAccessPolicy === "authorized" ? DEFAULT_TAIL_BURST_MAX_PPM : 0;
+    const initialTailFloor =
+      adminAccessPolicy === "authorized" ? DEFAULT_TAIL_POOL_FLOOR_PPM : 1_000_000;
 
     // P1-13 Fix: Atomic singleton family guard (`WHERE NOT EXISTS` + 0006 `idx_families_singleton`)
     // prevents concurrent bootstrap race from creating orphaned duplicate families!
@@ -2977,34 +3037,67 @@ async function handleDashboardHost(
       );
     }
 
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO family_accounts (
-           account_blind_id, family_id, role, access_policy,
-           access_login_hash, e2ee_profile_blob, updated_at_ms
-         ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
-      ).bind(
+    await env.DB.prepare(
+      `INSERT INTO family_accounts (
+         account_blind_id, family_id, role, access_policy,
+         access_login_hash, e2ee_profile_blob, updated_at_ms
+       ) VALUES (?, ?, 'admin', ?, ?, ?, ?)`,
+    )
+      .bind(
         adminAccountBlindId,
         familyId,
         adminAccessPolicy,
         accessAuth.principal.loginHashHex,
         e2eeProfileBlob ?? null,
         nowMs,
-      ),
-      env.DB.prepare(
-        `INSERT INTO member_quota_policies (
-           family_id, account_blind_id, bucket_id, allocated_ppm,
-           burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-         ) VALUES (?, ?, '3p-5h', ?, ?, ?, 1, ?)`,
-      ).bind(
-        familyId,
-        adminAccountBlindId,
-        initialAlloc,
-        initialBurst,
-        initialFreeze,
-        nowMs,
-      ),
-    ]);
+      )
+      .run();
+
+    try {
+      await env.DB.batch(
+        CANONICAL_QUOTA_BUCKETS.map((bucketId) =>
+          env.DB.prepare(
+            `INSERT INTO member_quota_policies (
+               family_id, account_blind_id, bucket_id, allocated_ppm,
+               burst_max_ppm, elastic_freeze_floor_ppm,
+               tail_burst_max_ppm, tail_pool_floor_ppm, tail_window_minutes,
+               hard_block_enabled, updated_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+          ).bind(
+            familyId,
+            adminAccountBlindId,
+            bucketId,
+            initialAlloc,
+            initialBurst,
+            initialFreeze,
+            initialTailBurst,
+            initialTailFloor,
+            defaultTailWindowMinutes(bucketId),
+            nowMs,
+          ),
+        ),
+      );
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      await env.DB.batch(
+        CANONICAL_QUOTA_BUCKETS.map((bucketId) =>
+          env.DB.prepare(
+            `INSERT INTO member_quota_policies (
+               family_id, account_blind_id, bucket_id, allocated_ppm,
+               burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+          ).bind(
+            familyId,
+            adminAccountBlindId,
+            bucketId,
+            initialAlloc,
+            initialBurst,
+            initialFreeze,
+            nowMs,
+          ),
+        ),
+      );
+    }
 
     return dashboardJson(
       {
@@ -3235,6 +3328,15 @@ async function handleDashboardHost(
           lastSeenMs: m.lastSeenMs,
           integrityStatus: m.integrityStatus,
           clientVersion: m.clientVersion,
+          ...(m.activeDeviceCount !== undefined
+            ? { activeDeviceCount: m.activeDeviceCount }
+            : {}),
+          ...(m.latestClientVersion !== undefined
+            ? { latestClientVersion: m.latestClientVersion }
+            : {}),
+          ...(m.issueOnOtherDevice !== undefined
+            ? { issueOnOtherDevice: m.issueOnOtherDevice }
+            : {}),
           memberEcdhPublicJwk: m.memberEcdhPublicJwk,
           e2eeProfileBlob: m.e2eeProfileBlob,
           policies: m.policies,
@@ -3339,31 +3441,56 @@ async function handleDashboardHost(
       ...d1Detail.policies.map((p) => p.bucketId),
       ...liveByBucket.keys(),
     ]);
-    const policyByBucket = new Map(d1Detail.policies.map((p) => [p.bucketId, p]));
+    type MemberDetailPolicyItem = (typeof d1Detail.policies)[number] & {
+      tailBurstMaxPpm?: number;
+      tailPoolFloorPpm?: number;
+      tailWindowMinutes?: number;
+    };
+    const policyByBucket = new Map<string, MemberDetailPolicyItem>(
+      (d1Detail.policies as MemberDetailPolicyItem[]).map((p) => [p.bucketId, p]),
+    );
     const budgetViews = Array.from(bucketIds)
       .sort()
       .map((bucketId) => {
         const pol = policyByBucket.get(bucketId);
         const live = liveByBucket.get(bucketId);
-        const allocatedPpm =
-          d1Detail.accessPolicy === "restricted" ? 0 : (pol?.allocatedPpm ?? 250_000);
-        const burstMaxPpm =
-          /-(5h|weekly|7d)$/.test(bucketId) ? allocatedPpm : (pol?.burstMaxPpm ?? allocatedPpm);
-        const elasticFreezeFloorPpm = pol?.elasticFreezeFloorPpm ?? 200_000;
-        const officialRemPpm = live?.officialRemPpm ?? 1_000_000;
-        const elasticFrozen =
-          d1Detail.accessPolicy === "restricted" ||
-          officialRemPpm < elasticFreezeFloorPpm;
+        const windowResetAtMs = live?.windowResetAtMs ?? 0;
+        const approvedExtraPpm = live?.approvedExtraPpm ?? 0;
+        const officialRemPpm = live?.officialRemPpm ?? null;
+        const dyn = computeDynamicBucketBurstPpm({
+          bucketId,
+          allocatedPpm:
+            d1Detail.accessPolicy === "restricted"
+              ? 0
+              : (pol?.allocatedPpm ?? DEFAULT_ALLOCATED_PPM),
+          burstMaxPpm: pol?.burstMaxPpm ?? DEFAULT_BURST_MAX_PPM,
+          elasticFreezeFloorPpm:
+            pol?.elasticFreezeFloorPpm ?? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM,
+          tailBurstMaxPpm: pol?.tailBurstMaxPpm,
+          tailPoolFloorPpm: pol?.tailPoolFloorPpm,
+          tailWindowMinutes: pol?.tailWindowMinutes,
+          poolOfficialRemainingPpm: officialRemPpm,
+          windowResetAtMs,
+          nowMs,
+          approvedExtraPpm,
+          accessPolicy: d1Detail.accessPolicy ?? "restricted",
+        });
         return {
           bucketId,
-          windowResetAtMs: live?.windowResetAtMs ?? 0,
-          allocatedPpm,
-          burstMaxPpm,
-          elasticFreezeFloorPpm,
-          approvedExtraPpm: live?.approvedExtraPpm ?? 0,
+          windowResetAtMs,
+          allocatedPpm: dyn.allocatedPpm,
+          configuredBurstMaxPpm: dyn.configuredBurstMaxPpm,
+          burstMaxPpm: dyn.burstMaxPpm,
+          elasticFreezeFloorPpm: dyn.elasticFreezeFloorPpm,
+          tailBurstMaxPpm: dyn.tailBurstMaxPpm,
+          tailPoolFloorPpm: dyn.tailPoolFloorPpm,
+          tailWindowMinutes: dyn.tailWindowMinutes,
+          tailReleaseActive: dyn.tailReleaseActive,
+          approvedExtraPpm,
           myUsedPpm: live?.usedEstimatedPpm ?? 0,
           poolOfficialRemainingPpm: officialRemPpm,
-          elasticFrozen,
+          elasticFrozen: dyn.elasticFrozen,
+          effectiveCeilingPpm: dyn.effectiveCeilingPpm,
           hardBlockEnabled: pol?.hardBlockEnabled ?? true,
         };
       });
@@ -3378,7 +3505,16 @@ async function handleDashboardHost(
         bucketId: bv.bucketId,
         windowResetAtMs: bv.windowResetAtMs,
         allocatedPpm: bv.allocatedPpm,
+        configuredBurstMaxPpm: bv.configuredBurstMaxPpm,
         burstMaxPpm: bv.burstMaxPpm,
+        elasticFreezeFloorPpm: bv.elasticFreezeFloorPpm,
+        tailBurstMaxPpm: bv.tailBurstMaxPpm,
+        tailPoolFloorPpm: bv.tailPoolFloorPpm,
+        tailWindowMinutes: bv.tailWindowMinutes,
+        tailReleaseActive: bv.tailReleaseActive,
+        elasticFrozen: bv.elasticFrozen,
+        approvedExtraPpm: bv.approvedExtraPpm,
+        effectiveCeilingPpm: bv.effectiveCeilingPpm,
         usedCostMicroUsd: live?.usedCostMicroUsd ?? 0,
         usedEstimatedPpm: bv.myUsedPpm,
         officialRemPpm: live?.officialRemPpm ?? null,
@@ -3956,8 +4092,59 @@ async function handleDashboardHost(
       );
     }
 
-    // B-34 Validation 1: `burstMaxPpm >= allocatedPpm`
-    for (const p of parsed.data.policies) {
+    let effectivePolicies = parsed.data.policies;
+    if (parsed.data.applyToAllAuthorized) {
+      let authBlindIds: string[] = [];
+      try {
+        const authRes = await env.DB.prepare(
+          `SELECT account_blind_id, status, expires_at_ms
+           FROM family_accounts
+           WHERE family_id = ? AND access_policy = 'authorized'`,
+        )
+          .bind(member.familyId)
+          .all<{
+            account_blind_id: string;
+            status?: string;
+            expires_at_ms?: number | null;
+          }>();
+        authBlindIds = (authRes.results ?? [])
+          .filter(
+            (r) =>
+              (!r.status || r.status === "active") &&
+              (r.expires_at_ms == null || r.expires_at_ms > nowMs),
+          )
+          .map((r) => r.account_blind_id);
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        const authRes = await env.DB.prepare(
+          `SELECT account_blind_id
+           FROM family_accounts
+           WHERE family_id = ? AND access_policy = 'authorized'`,
+        )
+          .bind(member.familyId)
+          .all<{ account_blind_id: string }>();
+        authBlindIds = (authRes.results ?? []).map((r) => r.account_blind_id);
+      }
+      if (authBlindIds.length === 0) {
+        return dashboardJson(
+          { error: "no_authorized_members", serverTimeMs: nowMs },
+          400,
+        );
+      }
+      const templateByBucket = new Map<string, (typeof parsed.data.policies)[number]>();
+      for (const p of parsed.data.policies) {
+        templateByBucket.set(p.bucketId, p);
+      }
+      effectivePolicies = [];
+      for (const blindId of authBlindIds) {
+        for (const tpl of templateByBucket.values()) {
+          effectivePolicies.push({ ...tpl, accountBlindId: blindId });
+        }
+      }
+    }
+
+    // B-34 + v0.8.1 Validation 1: `burstMaxPpm >= allocatedPpm` & dynamic tail bounds
+    for (const p of effectivePolicies) {
       if (p.burstMaxPpm < p.allocatedPpm) {
         return dashboardJson(
           {
@@ -3967,6 +4154,30 @@ async function handleDashboardHost(
           },
           400,
         );
+      }
+      if (p.tailBurstMaxPpm !== undefined) {
+        if (p.tailBurstMaxPpm < p.allocatedPpm) {
+          return dashboardJson(
+            {
+              error: "tail_burst_below_allocated",
+              bucketId: p.bucketId,
+              serverTimeMs: nowMs,
+            },
+            400,
+          );
+        }
+        const effTailMins =
+          p.tailWindowMinutes ?? defaultTailWindowMinutes(p.bucketId);
+        if (effTailMins > 0 && p.tailBurstMaxPpm < p.burstMaxPpm) {
+          return dashboardJson(
+            {
+              error: "tail_burst_below_burst",
+              bucketId: p.bucketId,
+              serverTimeMs: nowMs,
+            },
+            400,
+          );
+        }
       }
     }
 
@@ -3990,7 +4201,7 @@ async function handleDashboardHost(
       mergedByBucket.set(row.bucket_id, m);
     }
     const touchedBuckets = new Set<string>();
-    for (const p of parsed.data.policies) {
+    for (const p of effectivePolicies) {
       const m = mergedByBucket.get(p.bucketId) ?? new Map<string, number>();
       m.set(p.accountBlindId, p.allocatedPpm);
       mergedByBucket.set(p.bucketId, m);
@@ -4016,36 +4227,94 @@ async function handleDashboardHost(
       }
     }
 
-    const stmts: D1PreparedStatement[] = parsed.data.policies.map((p) =>
-      env.DB.prepare(
-        `INSERT INTO member_quota_policies (
-           family_id, account_blind_id, bucket_id, allocated_ppm,
-           burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(family_id, account_blind_id, bucket_id) DO UPDATE SET
-           allocated_ppm = excluded.allocated_ppm,
-           burst_max_ppm = excluded.burst_max_ppm,
-           elastic_freeze_floor_ppm = excluded.elastic_freeze_floor_ppm,
-           hard_block_enabled = excluded.hard_block_enabled,
-           updated_at_ms = excluded.updated_at_ms`,
-      ).bind(
-        member.familyId,
-        p.accountBlindId,
-        p.bucketId,
-        p.allocatedPpm,
-        p.burstMaxPpm,
-        p.elasticFreezeFloorPpm,
-        p.hardBlockEnabled ? 1 : 0,
-        nowMs,
-      ),
-    );
-    stmts.push(
-      env.DB.prepare(
-        `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-      ).bind(member.familyId),
-    );
+    const buildV8PolicyStmts = (): D1PreparedStatement[] => {
+      const stmts: D1PreparedStatement[] = effectivePolicies.map((p) => {
+        const effTailBurst =
+          p.tailBurstMaxPpm !== undefined
+            ? p.tailBurstMaxPpm
+            : p.allocatedPpm <= 0
+              ? 0
+              : Math.max(p.burstMaxPpm, DEFAULT_TAIL_BURST_MAX_PPM);
+        const effTailFloor =
+          p.tailPoolFloorPpm !== undefined
+            ? p.tailPoolFloorPpm
+            : DEFAULT_TAIL_POOL_FLOOR_PPM;
+        const effTailMins =
+          p.tailWindowMinutes !== undefined
+            ? p.tailWindowMinutes
+            : defaultTailWindowMinutes(p.bucketId);
+        return env.DB.prepare(
+          `INSERT INTO member_quota_policies (
+             family_id, account_blind_id, bucket_id, allocated_ppm,
+             burst_max_ppm, elastic_freeze_floor_ppm,
+             tail_burst_max_ppm, tail_pool_floor_ppm, tail_window_minutes,
+             hard_block_enabled, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, account_blind_id, bucket_id) DO UPDATE SET
+             allocated_ppm = excluded.allocated_ppm,
+             burst_max_ppm = excluded.burst_max_ppm,
+             elastic_freeze_floor_ppm = excluded.elastic_freeze_floor_ppm,
+             tail_burst_max_ppm = excluded.tail_burst_max_ppm,
+             tail_pool_floor_ppm = excluded.tail_pool_floor_ppm,
+             tail_window_minutes = excluded.tail_window_minutes,
+             hard_block_enabled = excluded.hard_block_enabled,
+             updated_at_ms = excluded.updated_at_ms`,
+        ).bind(
+          member.familyId,
+          p.accountBlindId,
+          p.bucketId,
+          p.allocatedPpm,
+          p.burstMaxPpm,
+          p.elasticFreezeFloorPpm,
+          effTailBurst,
+          effTailFloor,
+          effTailMins,
+          p.hardBlockEnabled ? 1 : 0,
+          nowMs,
+        );
+      });
+      stmts.push(
+        env.DB.prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        ).bind(member.familyId),
+      );
+      return stmts;
+    };
 
-    await env.DB.batch(stmts);
+    try {
+      await env.DB.batch(buildV8PolicyStmts());
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      const legacyStmts: D1PreparedStatement[] = effectivePolicies.map((p) =>
+        env.DB.prepare(
+          `INSERT INTO member_quota_policies (
+             family_id, account_blind_id, bucket_id, allocated_ppm,
+             burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, account_blind_id, bucket_id) DO UPDATE SET
+             allocated_ppm = excluded.allocated_ppm,
+             burst_max_ppm = excluded.burst_max_ppm,
+             elastic_freeze_floor_ppm = excluded.elastic_freeze_floor_ppm,
+             hard_block_enabled = excluded.hard_block_enabled,
+             updated_at_ms = excluded.updated_at_ms`,
+        ).bind(
+          member.familyId,
+          p.accountBlindId,
+          p.bucketId,
+          p.allocatedPpm,
+          p.burstMaxPpm,
+          p.elasticFreezeFloorPpm,
+          p.hardBlockEnabled ? 1 : 0,
+          nowMs,
+        ),
+      );
+      legacyStmts.push(
+        env.DB.prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        ).bind(member.familyId),
+      );
+      await env.DB.batch(legacyStmts);
+    }
     const revRow = await env.DB.prepare(
       `SELECT policy_revision FROM families WHERE family_id = ?`,
     )
@@ -5302,6 +5571,153 @@ async function handleDashboardHost(
     }
     return dashboardJson({
       ...syncRes,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 19c. Dynamic Full-Pool USD Reference Baseline Calibration (v0.8.1):
+  //      `GET|POST|PUT /api/v1/dashboard/pool-calibration`
+  if (method === "GET" && path === "/api/v1/dashboard/pool-calibration") {
+    const d1Summary = await queryDashboardSummary(env.DB, member.familyId, nowMs);
+    return dashboardJson({
+      ok: true,
+      calibrations: d1Summary.calibrations,
+      policyRevision: d1Summary.family?.policyRevision ?? 1,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (
+    (method === "POST" || method === "PUT") &&
+    path === "/api/v1/dashboard/pool-calibration"
+  ) {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardPoolCalibrationSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_calibration_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+
+    const stub = getFamilyHubStub(env, member.familyId);
+    const doResp = await stub.fetch("https://do.internal/internal/calibrate-pool", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        familyId: member.familyId,
+        op: parsed.data.op,
+        bucketId: parsed.data.bucketId,
+        fullPoolMicroUsd: parsed.data.fullPoolMicroUsd,
+        actorBlindId: member.accountBlindId || null,
+      }),
+    });
+    if (doResp.ok) {
+      const payload = (await doResp.json()) as Record<string, unknown>;
+      return dashboardJson({
+        ...payload,
+        serverTimeMs: nowMs,
+      });
+    }
+
+    if (doResp.status !== 404) {
+      const errJson = (await doResp.json().catch(() => null)) as
+        | { error?: string }
+        | null;
+      return dashboardJson(
+        {
+          error: errJson?.error ?? "pool_calibration_failed",
+          serverTimeMs: nowMs,
+        },
+        doResp.status >= 400 && doResp.status < 600 ? doResp.status : 500,
+      );
+    }
+
+    // Fallback D1 path if DO stub does not implement `/internal/calibrate-pool`
+    const defMicro = defaultFullPoolMicroUsd(parsed.data.bucketId);
+    const targetMicro =
+      parsed.data.op === "set"
+        ? (parsed.data.fullPoolMicroUsd ?? defMicro)
+        : defMicro;
+    if (parsed.data.op === "set") {
+      try {
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO pool_calibrations (
+               family_id, bucket_id, median_full_pool_micro_usd,
+               sample_count, unattributed_drift_streak, manual_override, updated_at_ms
+             ) VALUES (?, ?, ?, 0, 0, 1, ?)
+             ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+               median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+               manual_override = 1,
+               updated_at_ms = excluded.updated_at_ms`,
+          ).bind(member.familyId, parsed.data.bucketId, targetMicro, nowMs),
+          env.DB.prepare(
+            `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+          ).bind(member.familyId),
+        ]);
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO pool_calibrations (
+               family_id, bucket_id, median_full_pool_micro_usd,
+               sample_count, unattributed_drift_streak, updated_at_ms
+             ) VALUES (?, ?, ?, 6, 0, ?)
+             ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+               median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+               sample_count = MAX(pool_calibrations.sample_count, 6),
+               updated_at_ms = excluded.updated_at_ms`,
+          ).bind(member.familyId, parsed.data.bucketId, targetMicro, nowMs),
+          env.DB.prepare(
+            `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+          ).bind(member.familyId),
+        ]);
+      }
+    } else {
+      await env.DB.batch([
+        env.DB.prepare(
+          `DELETE FROM pool_calibrations WHERE family_id = ? AND bucket_id = ?`,
+        ).bind(member.familyId, parsed.data.bucketId),
+        env.DB.prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        ).bind(member.familyId),
+      ]);
+    }
+    const revRow = await env.DB.prepare(
+      `SELECT policy_revision FROM families WHERE family_id = ?`,
+    )
+      .bind(member.familyId)
+      .first<{ policy_revision: number }>();
+    const nextRev = revRow?.policy_revision ?? 1;
+    await recordAdminAuditEvent(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      actionEnum:
+        parsed.data.op === "set"
+          ? "pool_calibration_updated"
+          : "pool_calibration_reset",
+      targetId: parsed.data.bucketId,
+      policyRevision: nextRev,
+      occurredAtMs: nowMs,
+    });
+    await notifyDoPolicyUpdated(env, {
+      familyId: member.familyId,
+      policyRevision: nextRev,
+      reason: "policy_updated",
+      bucketId: parsed.data.bucketId,
+    });
+    return dashboardJson({
+      ok: true,
+      bucketId: parsed.data.bucketId,
+      medianFullPoolMicroUsd: targetMicro,
+      defaultFullPoolMicroUsd: defMicro,
+      manualOverride: parsed.data.op === "set",
+      calibrated: parsed.data.op === "set",
+      sampleCount: 0,
+      policyRevision: nextRev,
       serverTimeMs: nowMs,
     });
   }

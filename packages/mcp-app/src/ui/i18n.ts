@@ -372,7 +372,10 @@ const ZH_CN_MESSAGES = {
   no_flow_note: "仅统计 Antigravity 额度与付费积分，绝不自动切换模型。",
 
   floor_bar_title: "我的个人子预算",
-  floor_frozen_badge: "弹性冻结 (<20%)",
+  floor_frozen_badge: "池紧收紧回 {base}% 保底 (<{floor}%)",
+  floor_elastic_active_badge: "弹性上限 {burst}% (池≥{floor}%)",
+  floor_tail_release_badge: "尾盘放宽 {tail}% (池>{tailFloor}%)",
+  floor_base_only_badge: "保底份额 {base}%",
   floor_ceiling_prefix: "当前上限",
   floor_my_used_prefix: "我已用",
   floor_of_cap_suffix: "占上限",
@@ -462,6 +465,21 @@ const ZH_CN_MESSAGES = {
   family_integrity_state_tampered: "本地状态校验异常",
   family_integrity_hook_suspect: "Hook 异常",
   family_integrity_unknown: "待校验",
+  family_integrity_outdated: "旧版待更新",
+  family_integrity_outdated_ver: "旧版待更新 v{ver}",
+  family_integrity_other_device_update: "其他设备待更新",
+  family_integrity_other_device_check: "其他设备待排查",
+  family_multidevice_self_note_ver: "本机 v{localVer} 已校验 · 另一台设备异常/待更新 (v{otherVer})",
+  family_multidevice_self_note_nover: "本机 v{localVer} 已校验 · 另一台设备异常/待更新",
+  family_multidevice_peer_note_ver: "主设备 v{latestVer} 已校验 · 另一台设备异常/待更新 (v{otherVer})",
+  family_multidevice_peer_note_nover: "主设备已校验 · 另一台设备异常/待更新",
+  family_runtime_online: "在线",
+  family_runtime_idle: "后台待机",
+  family_runtime_offline: "离线",
+  family_runtime_unconfirmed: "插件运行状态待确认",
+  family_runtime_devices_suffix: " · {count} 台设备",
+  family_runtime_steps_today_suffix: " · 今日步骤 {steps}",
+  family_last_contact: "最近联系",
   family_usage_window_label: "当前窗口已用",
   family_usage_today_label: "今日步数",
   family_no_tags: "无自定义标签",
@@ -860,7 +878,10 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   no_flow_note: "Tracks Antigravity limits & paid credits only; never switches your model.",
 
   floor_bar_title: "My Sub-Budget",
-  floor_frozen_badge: "Elastic Frozen (<20%)",
+  floor_frozen_badge: "Frozen to {base}% Base (<{floor}%)",
+  floor_elastic_active_badge: "Elastic {burst}% (Pool ≥{floor}%)",
+  floor_tail_release_badge: "Tail Release {tail}% (Pool >{tailFloor}%)",
+  floor_base_only_badge: "Base Share {base}%",
   floor_ceiling_prefix: "Ceiling",
   floor_my_used_prefix: "Used",
   floor_of_cap_suffix: "of cap",
@@ -950,6 +971,21 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   family_integrity_state_tampered: "Local state check failed",
   family_integrity_hook_suspect: "Hook Suspect",
   family_integrity_unknown: "Pending",
+  family_integrity_outdated: "Update needed",
+  family_integrity_outdated_ver: "Update needed v{ver}",
+  family_integrity_other_device_update: "Other device outdated",
+  family_integrity_other_device_check: "Other device check",
+  family_multidevice_self_note_ver: "This device v{localVer} verified · Another device needs update/check (v{otherVer})",
+  family_multidevice_self_note_nover: "This device v{localVer} verified · Another device needs update/check",
+  family_multidevice_peer_note_ver: "Primary device v{latestVer} verified · Another device needs update/check (v{otherVer})",
+  family_multidevice_peer_note_nover: "Primary device verified · Another device needs update/check",
+  family_runtime_online: "Online",
+  family_runtime_idle: "Idle",
+  family_runtime_offline: "Offline",
+  family_runtime_unconfirmed: "Plugin status unconfirmed",
+  family_runtime_devices_suffix: " · {count} devices",
+  family_runtime_steps_today_suffix: " · Steps today {steps}",
+  family_last_contact: "Last contact",
   family_usage_window_label: "Window Used",
   family_usage_today_label: "Steps Today",
   family_no_tags: "No custom tags",
@@ -1303,4 +1339,221 @@ export function localizePaceBadge(
     return t(locale, "pace_ahead");
   }
   return t(locale, "pace_on_track");
+}
+
+export function compareClientSemver(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): number {
+  const parse = (raw: string | null | undefined): [number, number, number] | null => {
+    if (typeof raw !== "string") return null;
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(raw.trim());
+    if (!match) return null;
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa && !pb) return 0;
+  if (!pa) return -1;
+  if (!pb) return 1;
+  if (pa[0] !== pb[0]) return pa[0] - pb[0];
+  if (pa[1] !== pb[1]) return pa[1] - pb[1];
+  return pa[2] - pb[2];
+}
+
+export interface RosterMemberPresentationInput {
+  locale: UiLocale;
+  appVersion: string;
+  activeAccountBlindId: string | null;
+  localIntegrityStatus:
+    | "verified"
+    | "mismatch"
+    | "state_tampered"
+    | "hook_suspect"
+    | "unknown"
+    | null;
+  member: {
+    accountBlindId: string;
+    pluginInstalled: boolean;
+    activeStatus: string;
+    integrityStatus:
+      | "verified"
+      | "mismatch"
+      | "state_tampered"
+      | "hook_suspect"
+      | "unknown";
+    clientVersion: string | null;
+    activeDeviceCount?: number;
+    latestClientVersion?: string | null;
+    issueOnOtherDevice?: boolean;
+    antigravityPermitted: boolean;
+    stepsToday?: number | null;
+  };
+}
+
+export interface RosterMemberPresentationResult {
+  cardExtraCls: "" | " fc-roster-card-warn" | " fc-roster-card-danger";
+  isDangerCard: boolean;
+  isWarnCard: boolean;
+  otherDeviceIssue: boolean;
+  outdatedUnknownOnly: boolean;
+  badgeVariant: "success" | "warning" | "danger" | "neutral";
+  badgeIcon: "shield" | "alert" | "clock";
+  badgeLabel: string;
+  displayVersion: string | null;
+  multiDeviceNote: string | null;
+  runtimeStatusLine: string;
+}
+
+export function evaluateRosterMemberCardPresentation(
+  params: RosterMemberPresentationInput,
+): RosterMemberPresentationResult {
+  const { locale, member: m } = params;
+  const cleanVer = (raw?: string | null): string | null => {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim().replace(/^v/i, "");
+    return trimmed.length > 0 ? trimmed : null;
+  };
+
+  const curAppVer = cleanVer(params.appVersion) ?? "0.8.1";
+  const reportedVer = cleanVer(m.clientVersion);
+  const isOwnSeat = Boolean(
+    params.activeAccountBlindId &&
+      m.accountBlindId.toLowerCase() === params.activeAccountBlindId.toLowerCase(),
+  );
+  const thisDeviceVerified = isOwnSeat && params.localIntegrityStatus === "verified";
+  const latestVer = cleanVer(m.latestClientVersion) ?? (thisDeviceVerified ? curAppVer : null);
+  const referenceVer = latestVer ?? curAppVer;
+  const isOlderReportedVersion = Boolean(
+    reportedVer && compareClientSemver(reportedVer, referenceVer) < 0,
+  );
+
+  // Never downgrade `state_tampered` from danger; differentiate secondary/other-device anomalies or version lag
+  const otherDeviceIssue =
+    m.integrityStatus !== "state_tampered" &&
+    (Boolean(m.issueOnOtherDevice) ||
+      (thisDeviceVerified &&
+        (m.integrityStatus !== "verified" ||
+          (reportedVer !== null && reportedVer !== curAppVer))));
+
+  const outdatedUnknownOnly =
+    !otherDeviceIssue && m.integrityStatus === "unknown" && isOlderReportedVersion;
+
+  const isDangerCard =
+    m.integrityStatus === "state_tampered" ||
+    (m.integrityStatus === "mismatch" && !otherDeviceIssue);
+  const isWarnCard =
+    !isDangerCard &&
+    (otherDeviceIssue ||
+      outdatedUnknownOnly ||
+      m.integrityStatus === "hook_suspect" ||
+      (m.antigravityPermitted && !m.pluginInstalled));
+  const cardExtraCls = isDangerCard
+    ? " fc-roster-card-danger"
+    : isWarnCard
+      ? " fc-roster-card-warn"
+      : "";
+
+  let badgeVariant: RosterMemberPresentationResult["badgeVariant"] = "neutral";
+  let badgeIcon: RosterMemberPresentationResult["badgeIcon"] = "clock";
+  let badgeLabel = t(locale, "family_integrity_unknown");
+
+  if (m.integrityStatus === "state_tampered") {
+    badgeVariant = "danger";
+    badgeIcon = "alert";
+    badgeLabel = t(locale, "family_integrity_state_tampered");
+  } else if (otherDeviceIssue) {
+    badgeVariant = "warning";
+    badgeIcon = "alert";
+    badgeLabel =
+      m.integrityStatus === "unknown" && isOlderReportedVersion
+        ? t(locale, "family_integrity_other_device_update")
+        : t(locale, "family_integrity_other_device_check");
+  } else if (outdatedUnknownOnly) {
+    badgeVariant = "warning";
+    badgeIcon = "clock";
+    badgeLabel = reportedVer
+      ? t(locale, "family_integrity_outdated_ver", { ver: reportedVer })
+      : t(locale, "family_integrity_outdated");
+  } else if (m.integrityStatus === "verified") {
+    badgeVariant = "success";
+    badgeIcon = "shield";
+    badgeLabel = t(locale, "family_integrity_verified");
+  } else if (m.integrityStatus === "mismatch") {
+    badgeVariant = "danger";
+    badgeIcon = "alert";
+    badgeLabel = t(locale, "family_integrity_mismatch");
+  } else if (m.integrityStatus === "hook_suspect") {
+    badgeVariant = "warning";
+    badgeIcon = "alert";
+    badgeLabel = t(locale, "family_integrity_hook_suspect");
+  }
+
+  let multiDeviceNote: string | null = null;
+  if (otherDeviceIssue) {
+    if (thisDeviceVerified) {
+      multiDeviceNote = reportedVer
+        ? t(locale, "family_multidevice_self_note_ver", {
+            localVer: curAppVer,
+            otherVer: reportedVer,
+          })
+        : t(locale, "family_multidevice_self_note_nover", { localVer: curAppVer });
+    } else if (latestVer && reportedVer) {
+      multiDeviceNote = t(locale, "family_multidevice_peer_note_ver", {
+        latestVer,
+        otherVer: reportedVer,
+      });
+    } else {
+      multiDeviceNote = t(locale, "family_multidevice_peer_note_nover");
+    }
+  }
+
+  const displayVersion = thisDeviceVerified
+    ? curAppVer
+    : otherDeviceIssue && latestVer
+      ? latestVer
+      : outdatedUnknownOnly
+        ? null
+        : reportedVer;
+
+  let baseStatus = t(locale, "family_runtime_unconfirmed");
+  if (m.activeStatus === "installed_online" || m.activeStatus === "online") {
+    baseStatus = t(locale, "family_runtime_online");
+  } else if (m.activeStatus === "installed_idle" || m.activeStatus === "idle") {
+    baseStatus = t(locale, "family_runtime_idle");
+  } else if (m.activeStatus === "installed_offline" || m.activeStatus === "offline") {
+    baseStatus = t(locale, "family_runtime_offline");
+  }
+
+  const devCount =
+    typeof m.activeDeviceCount === "number" &&
+    Number.isFinite(m.activeDeviceCount) &&
+    m.activeDeviceCount > 1
+      ? Math.trunc(m.activeDeviceCount)
+      : 0;
+  const devSuffix =
+    devCount > 1
+      ? t(locale, "family_runtime_devices_suffix", { count: String(devCount) })
+      : "";
+  const stepsStr =
+    typeof m.stepsToday === "number" && Number.isFinite(m.stepsToday)
+      ? String(m.stepsToday)
+      : "—";
+  const stepsSuffix = t(locale, "family_runtime_steps_today_suffix", {
+    steps: stepsStr,
+  });
+
+  return {
+    cardExtraCls,
+    isDangerCard,
+    isWarnCard,
+    otherDeviceIssue,
+    outdatedUnknownOnly,
+    badgeVariant,
+    badgeIcon,
+    badgeLabel,
+    displayVersion,
+    multiDeviceNote,
+    runtimeStatusLine: `${baseStatus}${devSuffix}${stepsSuffix}`,
+  };
 }

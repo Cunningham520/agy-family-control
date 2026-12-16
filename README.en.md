@@ -2,7 +2,7 @@
   <img src="./assets/logo.svg" alt="agy-family-control Emblem" width="76" height="76" />
   <h1>agy-family-control</h1>
   <p><strong>Antigravity plugin and self-hosted dashboard for family quotas</strong></p>
-  <p><em>Track your share and the family balance across five-hour and weekly windows, and request extra quota when needed.</em></p>
+  <p><em>Track dynamic elastic shares and the family balance across five-hour and weekly windows, switch accounts in one click via the native OS keyring, and request extra quota when needed.</em></p>
 
   <p>
     <a href="./README.md"><img src="https://img.shields.io/badge/文档-简体中文（默认）-2563EB?style=flat-square" alt="Chinese README (Default)" /></a>
@@ -17,17 +17,16 @@
   <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download latest release</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
 
-**[v0.8.0 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.0)** · Check for updates from the version button. The updater now detects newer builds of the same release, verifies the download and waits for idle conversations before reloading. Member status distinguishes stale reports from core file changes. Remote SSH diagnostics explain missing host authentication.
+**[v0.8.1 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.1)**
+- **Cross-OS Native Keyring One-Click Account Switching (`Windows` CredMan / `macOS` Keychain / `Linux` Secret Service)** · One-click account switching and `+ Add Account` flow with automatic active credential backup, deterministic ownership + `refreshHash` anti-chimera collision guard, graceful process drain before swap, and seamless one-way local interop with co-installed `agy-powertools` (zero plaintext emails or tokens on disk).
+- **Local Base64 Profile Avatars, Exact `Ultra 20x` vs `Ultra 5x` Tier Detection & All-Account Actual Quotas** · Circular Google profile avatars (`data:image/*` base64 from local LS `GetUserStatus`, zero external requests, respecting one-click privacy blur), fine-grained `Ultra 20x` / `Ultra 5x` / `Pro` plan badges, live local quota fusion in `personal_bypass` mode (0 outbound bytes), and automatic `≈100%` post-reset bar promotion on saved inactive accounts.
+- **Dynamic Web-Admin Elastic Family Quota & Smart Pool Calibration Engine (`Ultra 20x` Ready)** · Every quota threshold is **100% dynamically configurable by the Admin in the Web Console** (per seat/bucket or batch-applied to all authorized members) and synced to client plugins in real time via WebSocket `POLICY_UPDATED` (plus ~60s active-workbench HTTP sync on WebSocket-disabled Node/Docker hubs)—never hardcoded static numbers. Initial defaults: **`25%` guaranteed base share** → **`35%` normal elastic ceiling** when family pool remaining `>= 60%` → **`40%` tail-window waste-prevention release** (`5h` last `45m` / `weekly` last `24h` when pool `> 50%`), tightening back to `25%` base when pool drops below threshold. Auto-calibration now supports Google AI Ultra 20x (`$5,000` ceiling, `0.5%` weekly / `1.5%` 5h segment threshold, `$800` weekly / `$200` 5h initial baselines, dynamic live cost-to-PPM re-estimation, manual Admin USD baseline pin/reset in Web Console) plus **Unattributed Gap Isolation** so unmonitored or offline members' pool drops are never dumped onto reporting plugin users.
 
-[Client fixes and remaining checks](./docs/07-问题记录与排查.md#v079-修复与验证) · Hide a reconciliation alert in the current panel without changing other devices or the ledger.
+**Self-hosting** · Back up your main database and `do-state` family ledger together before upgrading to `v0.8.1`. Non-destructive migration `0007` automatically upgrades untouched legacy `25%/25%/20%` default policy rows to the new `25% / 35% (>=60%) / 40% (tail >50%)` dynamic defaults and dynamically re-estimates live window usage against calibrated baselines. [v0.8.1 calibration & gap isolation guide (Chinese)](./docs/07-问题记录与排查.md#v081-弹性配额满池校准与未归因隔离) · [Same-tag reload checks (Chinese)](./docs/07-问题记录与排查.md#v080-同版本更新)
 
-**December 16 patch for v0.7.9** · The stats bar and sidebar account switcher recover after switching conversations or resizing a window. During long tasks, the stats card follows local session writes and shows the last read time. Steps can advance before new token counts and speed are available. Select the current conversation or a linked subagent to inspect its own metrics. Combined tokens and estimated API cost appear separately. Use the panel to upgrade to v0.8.0 and retain your enrollment.
+**Already installed?** Open **Family Control → Check → Update now**. The plugin waits for idle conversations and keeps your existing enrollment, settings, and OS-keyring account backups.
 
-**Self-hosting** · Upgrade the family service to get retry-safe daily counts for the same event on the same device, corrected hourly totals after pool changes and one pending weekly request per member, pool and window. Back up the main database and family ledger together first. [v0.7.8 server checks](./docs/07-问题记录与排查.md#v078-核查结果)
-
-**Already installed?** Open **Family Control → Check → Update now**. The plugin waits for idle conversations and keeps your existing enrollment and settings.
-
-**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [Disabled plugins, missing usage and live conversation stats (Chinese)](./docs/07-问题记录与排查.md#停用与重装问题清单)  [Current household checks (Chinese)](./docs/07-问题记录与排查.md#现行设计专项)  [Performance and network checks (Chinese)](./docs/07-问题记录与排查.md#修复前后验收)  [Documentation index](./docs/README.md)
+**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [v0.8.1 elastic quota, pool calibration & gap isolation (Chinese)](./docs/07-问题记录与排查.md#v081-弹性配额满池校准与未归因隔离)  [v0.7.9 client fixes (Chinese)](./docs/07-问题记录与排查.md#v079-修复与验证)  [Disabled plugins & live conversation stats (Chinese)](./docs/07-问题记录与排查.md#停用与重装问题清单)  [Current household checks (Chinese)](./docs/07-问题记录与排查.md#现行设计专项)  [Performance and network checks (Chinese)](./docs/07-问题记录与排查.md#修复前后验收)  [Documentation index](./docs/README.md)
 
 **Illustrated guides**  [中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 
@@ -54,7 +53,7 @@ In **Sync & Safety**, paste the **Device invitation** from your administrator, e
 
 **Update notifications** — Starting with v0.7.5, your family hub can flag a new release during sync. The plugin checks GitHub before showing a banner in an open panel. Default installations also check every six hours. If your host cannot reload the plugin, re-enable it after installation.
 
-**Switching accounts** — Use the new account’s device invitation under **Sync & Safety**. Switching back restores the linked family. The Members tab shows other authorized families in read-only mode. Only the active account reports usage and follows its quota policy.
+**Switching accounts** — Switch saved accounts in one click or use `+ Add Account` via the native OS keyring on Windows, macOS, and Linux (zero plaintext emails on disk). Enroll new family accounts under **Sync & Safety**; switching back restores the linked family automatically, while personal accounts enter `personal_bypass` with live local quota fusion and 0 outbound bytes. The Members tab shows other authorized families in read-only mode; only the active account reports usage and follows its quota policy.
 
 Family limits apply only to linked family accounts. Switching to a personal account stops usage reports to the family hub. Use `/fc` to check quota locally without a model call. The plugin tracks paid AI Credits separately, excludes Flow credits, and never switches models automatically.
 
@@ -92,8 +91,8 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 - **Dual-Cycle Precision Gauges**: Tracks all 4 windows with 28-segment bars, 6-tier alerts, daily pace guidance, and reset timestamps—plus a gentle suggestion to switch to Gemini when Claude / GPT runs low (never auto-downgraded).
 - **Separate Paid AI Credits Protection**: Monitors paid credits separately and activates a hard-lock when free pools drop to `<= 1%` or credits drop unexpectedly.
-- **Personal progress and family balance** appear separately. With a 25% allocation, 100% on your meter means you have used your 25% share. If the entire family has used just 7.6124% in that window, your meter can show at most about 30.45%.
-- **Usage reconciliation** compares the observed pool total with member estimates. Unattributed usage stays separate. Confirmed limits, zero allocations, account restrictions and credit protection remain in effect during sampling outages.
+- **Personal progress, dynamic 3-stage elastic shares, and family balance** appear separately. Admins can customize **Guaranteed Base Share** (default `25%`), **Normal Elastic Ceiling** (default `35%` when pool remaining `>= 60%`), and **Tail-Window Release** (default `40%` in the last `45m` of `5h` or last `24h` of `weekly` when pool `> 50%`) per seat or in batch on the Web Console, syncing live to plugins. When your active allowance is 25%, 100% on your personal meter means you have used that 25% share (if the entire family has used 7.6124% in that window, your meter shows at most ~30.45%).
+- **Smart pool calibration & unattributed gap isolation** compare observed official pool drops against dynamically re-estimated member usage (supporting `Google AI Ultra 20x` up to a `$5,000` ceiling, `$800` weekly / `$200` 5h initial baselines, `0.5%` weekly / `1.5%` 5h calibration segments, and manual Admin USD baseline pin/reset). Unmonitored or offline members' drops are isolated in the unattributed gap—never dumped onto reporting plugin users and never jittered by 7-day rolling window rebounds. Confirmed limits, zero allocations, account restrictions, and credit protection remain active during sampling outages.
 
 ![Model Quotas, Paid Credit Guard and Usage Reconciliation](./assets/preview-en-web-reconciliation.png)
 *Left: 28-segment precision gauges for Gemini and Claude / GPT plus Paid AI Credits guardrail. Right: official vs. plugin-reported reconciliation ruler and uninstalled-seat alerts*
@@ -118,7 +117,7 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 ### 2.4 Family vs. Personal Account Isolation & Plugin Guardrails
 
-- **Personal accounts** stop reporting usage to the family hub once identified. Family limits no longer apply. See [Privacy](./PRIVACY.md) for identity checks and GitHub requests.
+- **Cross-OS One-Click Switching & Personal Account Isolation**: Switch accounts in one click via Windows Credential Manager, macOS Keychain, or Linux Secret Service with `+ Add Account`, local Base64 circular avatars (privacy-blur aware), `Ultra 20x` / `Ultra 5x` badges, and co-installed `agy-powertools` interop. Personal accounts stop reporting usage to the family hub (0 outbound bytes) while still displaying live local quotas, and family limits no longer apply. See [Privacy](./PRIVACY.md) for identity checks and GitHub requests.
 - **Safety Guardrails & Checks**: Manage the `<= 1%` Zero-Credit-Burn lock, `/goal` & `/swarm` low-quota reminders, optional Composer HUD, vote popups, join setup, and privacy checks in one clean tab.
 
 | Plugin `Accounts` Tab — Live Isolation | Inline Composer Strip & Account Switcher |
@@ -149,7 +148,7 @@ Google One AI Pro / Ultra family groups share a **single 5-hour rolling pool + 7
 
 ### 2.6 6-Seat Permissions Matrix & Click-to-Expand Drill-Down
 
-- **Family Seats & Budgets**: Manage all 6 Google One family seats with 5 service permission flags (Antigravity, Google One, YouTube, Gemini, Play Family), custom tags, and per-window floor/burst limits.
+- **Family Seats & Dynamic Elastic Budgets**: Manage all 6 Google One family seats with 5 service permission flags (Antigravity, Google One, YouTube, Gemini, Play Family), custom tags, per-window or batch-applied **Base / Normal Elastic / Tail-Window** thresholds, and manual or automatic full-pool USD calibration baselines synced live to member plugins.
 - **3-Column Member Drill-Down**: Expand any member row for 4-window usage vs. policy bars, 24h / 7d activity chart, bound device health, safety checks, and owner-only model distribution.
 
 ![6-Seat Permissions Matrix and Expanded Member Drill-Down](./assets/preview-en-web-seats-drilldown.png)
@@ -231,7 +230,7 @@ Personal alerts fire once per threshold at **80%, 95% and 100%** of your allowan
 
 | Layer | Mechanism | Uses CDP? | Modifies Shortcuts / Touches Credentials? | When Unavailable / Disabled |
 | :--- | :--- | :---: | :---: | :--- |
-| **Core Plugin** (MCP App "Family Quota Control" · Sidecar · 6 Hooks · Local Read-Only Quota RPC) | Standard unprivileged user-space, OS credential vault, event-driven with a 30-minute conversation activity window | **No (100% Zero-CDP)** | **No** | Local data remains available. Sync, votes and chat need a connection |
+| **Core Plugin** (MCP App "Family Quota Control" · Sidecar · 6 Hooks · Local Read-Only Quota RPC · OS-Keyring Switcher) | Standard unprivileged user-space, native OS keyring local credential vault (zero plaintext on disk, zero cloud transfer), event-driven with a 30-minute conversation activity window | **No (100% Zero-CDP)** | **Zero shortcut edits; swaps local OS keyring only after host exit on explicit user switch** | Local data & local switching remain available. Sync, votes and chat need a connection |
 | **Optional Inline Composer HUD** (`sidecars/monitor/composer-hud-bridge.mjs`) | Passively attaches only to an already-open local loopback Antigravity workbench page; masks emails | **Yes (loopback page only)** | **No (zero shortcut edits, zero OAuth / cookies)** | Explicit toggle in panel; silently degrades with zero feature loss |
 
 <details>

@@ -8,12 +8,23 @@ import {
 } from "./access-jwt.ts";
 import type { EnrolledDeviceRecord } from "./auth-ed25519.ts";
 import { isMissingSchemaError } from "./db-adapter.ts";
+import {
+  defaultFullPoolMicroUsd,
+  defaultTailWindowMinutes,
+} from "./forensics.ts";
 import { recordManualPriceOverridePatterns } from "./pricing-sync.ts";
-import { decryptServerSecret, encryptServerSecret } from "./security.ts";
+import {
+  compareSemver,
+  decryptServerSecret,
+  encryptServerSecret,
+} from "./security.ts";
 import {
   type AgentEnrollRequest,
+  CANONICAL_QUOTA_BUCKETS,
   CHAT_RETENTION_MS,
   type ChatRoomKeyWrapItem,
+  DEFAULT_TAIL_BURST_MAX_PPM,
+  DEFAULT_TAIL_POOL_FLOOR_PPM,
   ENROLL_CODE_MAX_TTL_SEC,
   ENROLL_CODE_MIN_TTL_SEC,
   ENROLL_CODE_TTL_MS,
@@ -84,6 +95,9 @@ export interface MemberPolicyRow {
   allocated_ppm: number;
   burst_max_ppm: number;
   elastic_freeze_floor_ppm: number;
+  tail_burst_max_ppm?: number | null;
+  tail_pool_floor_ppm?: number | null;
+  tail_window_minutes?: number | null;
   hard_block_enabled: number;
   updated_at_ms: number;
 }
@@ -108,7 +122,44 @@ export interface PoolCalibrationRow {
   median_full_pool_micro_usd: number;
   sample_count: number;
   unattributed_drift_streak: number;
+  manual_override?: number;
   updated_at_ms: number;
+}
+
+export function resolvePolicyTailFields(p: {
+  bucket_id: string;
+  allocated_ppm: number;
+  burst_max_ppm: number;
+  tail_burst_max_ppm?: number | null;
+  tail_pool_floor_ppm?: number | null;
+  tail_window_minutes?: number | null;
+}): {
+  tailBurstMaxPpm: number;
+  tailPoolFloorPpm: number;
+  tailWindowMinutes: number;
+} {
+  const tailBurstMaxPpm =
+    p.allocated_ppm <= 0 && p.burst_max_ppm <= 0
+      ? 0
+      : p.tail_burst_max_ppm !== null && p.tail_burst_max_ppm !== undefined
+        ? Math.min(1_000_000, Math.max(0, Math.floor(p.tail_burst_max_ppm)))
+        : Math.min(
+            1_000_000,
+            Math.max(
+              p.allocated_ppm,
+              p.burst_max_ppm,
+              DEFAULT_TAIL_BURST_MAX_PPM,
+            ),
+          );
+  const tailPoolFloorPpm =
+    p.tail_pool_floor_ppm !== null && p.tail_pool_floor_ppm !== undefined
+      ? Math.min(1_000_000, Math.max(0, Math.floor(p.tail_pool_floor_ppm)))
+      : DEFAULT_TAIL_POOL_FLOOR_PPM;
+  const tailWindowMinutes =
+    p.tail_window_minutes !== null && p.tail_window_minutes !== undefined
+      ? Math.min(10_080, Math.max(0, Math.floor(p.tail_window_minutes)))
+      : defaultTailWindowMinutes(p.bucket_id);
+  return { tailBurstMaxPpm, tailPoolFloorPpm, tailWindowMinutes };
 }
 
 export interface DailyRollupRow {
@@ -205,18 +256,63 @@ export function pickWorstIntegrityStatus(
 
 // A member can have several installations. Pair the status with its own
 // version, and retain older findings in the device detail and audit trail.
-export function summarizeMemberIntegrity(devices: readonly {
+export function summarizeMemberIntegrity(
+  devices: readonly {
+    integrityStatus: IntegrityStatus;
+    lastIntegrityAtMs: number | null;
+    clientVersion: string | null;
+    status: string;
+  }[],
+  nowMs: number,
+): {
   integrityStatus: IntegrityStatus;
-  lastIntegrityAtMs: number | null;
   clientVersion: string | null;
-  status: string;
-}[], nowMs: number): {integrityStatus: IntegrityStatus; clientVersion: string | null} {
-  const active = devices.filter(d => d.status === "active")
-    .sort((a,b) => (b.lastIntegrityAtMs ?? 0) - (a.lastIntegrityAtMs ?? 0));
-  const current = active.filter(d => d.lastIntegrityAtMs !== null && d.lastIntegrityAtMs >= nowMs - MEMBER_IDLE_WINDOW_MS);
-  const integrityStatus = pickWorstIntegrityStatus(current.map(d => d.integrityStatus));
-  const source = current.find(d => d.integrityStatus === integrityStatus) ?? active[0];
-  return { integrityStatus, clientVersion: source?.clientVersion ?? null };
+  activeDeviceCount: number;
+  latestClientVersion: string | null;
+  issueOnOtherDevice: boolean;
+} {
+  const active = devices
+    .filter((d) => d.status === "active")
+    .sort((a, b) => (b.lastIntegrityAtMs ?? 0) - (a.lastIntegrityAtMs ?? 0));
+  const current = active.filter(
+    (d) =>
+      d.lastIntegrityAtMs !== null &&
+      d.lastIntegrityAtMs >= nowMs - MEMBER_IDLE_WINDOW_MS,
+  );
+  const integrityStatus = pickWorstIntegrityStatus(
+    current.map((d) => d.integrityStatus),
+  );
+  const source =
+    current.find((d) => d.integrityStatus === integrityStatus) ?? active[0];
+  const versionPool = current.length > 0 ? current : active;
+  let latestClientVersion: string | null = active[0]?.clientVersion ?? null;
+  for (const d of versionPool) {
+    if (!d.clientVersion) continue;
+    if (!latestClientVersion) {
+      latestClientVersion = d.clientVersion;
+      continue;
+    }
+    const cmp = compareSemver(d.clientVersion, latestClientVersion);
+    if (cmp !== null && cmp > 0) {
+      latestClientVersion = d.clientVersion;
+    }
+  }
+  const hasVerifiedCurrentDevice = current.some(
+    (d) => d.integrityStatus === "verified",
+  );
+  const issueOnOtherDevice = Boolean(
+    active.length > 1 &&
+      hasVerifiedCurrentDevice &&
+      integrityStatus !== "verified" &&
+      source !== undefined,
+  );
+  return {
+    integrityStatus,
+    clientVersion: source?.clientVersion ?? null,
+    activeDeviceCount: active.length,
+    latestClientVersion,
+    issueOnOtherDevice,
+  };
 }
 
 export function parseExpectedClientHashesJson(
@@ -247,18 +343,34 @@ export async function zeroMemberQuotaPoliciesForRestricted(
   accountBlindId: string,
   nowMs: number,
 ): Promise<void> {
-  await db
-    .prepare(
-      `UPDATE member_quota_policies
-       SET allocated_ppm = 0,
-           burst_max_ppm = 0,
-           hard_block_enabled = 1,
-           updated_at_ms = ?
-       WHERE family_id = ? AND account_blind_id = ?`,
-    )
-    .bind(nowMs, familyId, accountBlindId)
-    .run()
-    .catch(() => {});
+  try {
+    await db
+      .prepare(
+        `UPDATE member_quota_policies
+         SET allocated_ppm = 0,
+             burst_max_ppm = 0,
+             tail_burst_max_ppm = 0,
+             hard_block_enabled = 1,
+             updated_at_ms = ?
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(nowMs, familyId, accountBlindId)
+      .run();
+  } catch (err) {
+    if (!isMissingSchemaError(err)) return;
+    await db
+      .prepare(
+        `UPDATE member_quota_policies
+         SET allocated_ppm = 0,
+             burst_max_ppm = 0,
+             hard_block_enabled = 1,
+             updated_at_ms = ?
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .bind(nowMs, familyId, accountBlindId)
+      .run()
+      .catch(() => {});
+  }
 }
 
 // ============================================================================
@@ -2070,15 +2182,30 @@ export async function queryDashboardSummary(
         )
         .bind(familyId, todayKey)
         .all<DailyRollupRow>(),
-      db
-        .prepare(
-          `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
-                  unattributed_drift_streak, updated_at_ms
-           FROM pool_calibrations
-           WHERE family_id = ?`,
-        )
-        .bind(familyId)
-        .all<PoolCalibrationRow>(),
+      (async () => {
+        try {
+          return await db
+            .prepare(
+              `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+                      unattributed_drift_streak, manual_override, updated_at_ms
+               FROM pool_calibrations
+               WHERE family_id = ?`,
+            )
+            .bind(familyId)
+            .all<PoolCalibrationRow>();
+        } catch (err) {
+          if (!isMissingSchemaError(err)) throw err;
+          return await db
+            .prepare(
+              `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+                      unattributed_drift_streak, updated_at_ms
+               FROM pool_calibrations
+               WHERE family_id = ?`,
+            )
+            .bind(familyId)
+            .all<PoolCalibrationRow>();
+        }
+      })(),
       db
         .prepare(
           `SELECT grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
@@ -2127,15 +2254,35 @@ export async function queryDashboardSummary(
     todayByBucket.set(row.bucket_id, b);
   }
 
-  const calibrations = (calibrationsRes.results ?? []).map((c) => ({
-    bucketId: c.bucket_id,
-    medianFullPoolMicroUsd: c.median_full_pool_micro_usd,
-    sampleCount: c.sample_count,
-    calibrated: c.sample_count >= 6,
-    unattributedDriftStreak: c.unattributed_drift_streak,
-    unattributedDriftAlert: c.unattributed_drift_streak >= 2,
-    updatedAtMs: c.updated_at_ms,
-  }));
+  const calByBucket = new Map<string, PoolCalibrationRow>();
+  for (const c of calibrationsRes.results ?? []) {
+    calByBucket.set(c.bucket_id, c);
+  }
+  const orderedCalBuckets = Array.from(
+    new Set<string>([...CANONICAL_QUOTA_BUCKETS, ...calByBucket.keys()]),
+  );
+  const calibrations = orderedCalBuckets.map((bucketId) => {
+    const c = calByBucket.get(bucketId);
+    const defMicroUsd = defaultFullPoolMicroUsd(bucketId);
+    const manualOverride = (c?.manual_override ?? 0) === 1;
+    const sampleCount = c?.sample_count ?? 0;
+    const calibrated = manualOverride || sampleCount >= 4;
+    const medianFullPoolMicroUsd =
+      c && c.median_full_pool_micro_usd > 0
+        ? c.median_full_pool_micro_usd
+        : defMicroUsd;
+    return {
+      bucketId,
+      medianFullPoolMicroUsd,
+      defaultFullPoolMicroUsd: defMicroUsd,
+      sampleCount,
+      calibrated,
+      manualOverride,
+      unattributedDriftStreak: c?.unattributed_drift_streak ?? 0,
+      unattributedDriftAlert: (c?.unattributed_drift_streak ?? 0) >= 2,
+      updatedAtMs: c?.updated_at_ms ?? 0,
+    };
+  });
 
   return {
     family: family
@@ -2456,15 +2603,31 @@ export async function queryDashboardMembers(
   ] = await Promise.all([
     fetchAccounts(),
     fetchDevices(),
-    db
-      .prepare(
-        `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-         FROM member_quota_policies
-         WHERE family_id = ?`,
-      )
-      .bind(familyId)
-      .all<MemberPolicyRow>(),
+    (async () => {
+      try {
+        return await db
+          .prepare(
+            `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                    elastic_freeze_floor_ppm, tail_burst_max_ppm, tail_pool_floor_ppm,
+                    tail_window_minutes, hard_block_enabled, updated_at_ms
+             FROM member_quota_policies
+             WHERE family_id = ?`,
+          )
+          .bind(familyId)
+          .all<MemberPolicyRow>();
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        return await db
+          .prepare(
+            `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                    elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+             FROM member_quota_policies
+             WHERE family_id = ?`,
+          )
+          .bind(familyId)
+          .all<MemberPolicyRow>();
+      }
+    })(),
     db
       .prepare(
         `SELECT day_key, account_blind_id, bucket_id, steps_count, total_tokens,
@@ -2491,6 +2654,9 @@ export async function queryDashboardMembers(
       allocatedPpm: number;
       burstMaxPpm: number;
       elasticFreezeFloorPpm: number;
+      tailBurstMaxPpm: number;
+      tailPoolFloorPpm: number;
+      tailWindowMinutes: number;
       hardBlockEnabled: boolean;
       updatedAtMs: number;
     }>
@@ -2498,11 +2664,13 @@ export async function queryDashboardMembers(
 
   for (const p of policiesRes.results ?? []) {
     const list = policiesByMember.get(p.account_blind_id) ?? [];
+    const tailFields = resolvePolicyTailFields(p);
     list.push({
       bucketId: p.bucket_id,
       allocatedPpm: p.allocated_ppm,
       burstMaxPpm: p.burst_max_ppm,
       elasticFreezeFloorPpm: p.elastic_freeze_floor_ppm,
+      ...tailFields,
       hardBlockEnabled: p.hard_block_enabled === 1,
       updatedAtMs: p.updated_at_ms,
     });
@@ -2613,7 +2781,13 @@ export async function queryDashboardMembers(
       );
       if (lastDev) boundDevs.push(lastDev);
     }
-    const {integrityStatus, clientVersion} = summarizeMemberIntegrity(boundDevs, nowMs);
+    const {
+      integrityStatus,
+      clientVersion,
+      activeDeviceCount,
+      latestClientVersion,
+      issueOnOtherDevice,
+    } = summarizeMemberIntegrity(boundDevs, nowMs);
     return {
       accountBlindId: a.account_blind_id,
       role: a.role,
@@ -2628,6 +2802,9 @@ export async function queryDashboardMembers(
       lastSeenMs: ident?.lastSeenMs ?? null,
       integrityStatus,
       clientVersion,
+      activeDeviceCount,
+      latestClientVersion,
+      issueOnOtherDevice,
       memberEcdhPublicJwk: ident?.memberEcdhPublicJwk ?? null,
       e2eeProfileBlob: a.e2ee_profile_blob,
       updatedAtMs: a.updated_at_ms,
@@ -5941,30 +6118,144 @@ export async function upsertPoolCalibration(
     medianFullPoolMicroUsd: number;
     sampleCount: number;
     unattributedDriftStreak?: number;
+    manualOverride?: boolean;
     nowMs: number;
   },
 ): Promise<void> {
+  const isManual = params.manualOverride === true ? 1 : 0;
+  try {
+    if (isManual === 1) {
+      await db
+        .prepare(
+          `INSERT INTO pool_calibrations (
+             family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+             unattributed_drift_streak, manual_override, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, 1, ?)
+           ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+             median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+             sample_count = excluded.sample_count,
+             unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
+             manual_override = 1,
+             updated_at_ms = excluded.updated_at_ms`,
+        )
+        .bind(
+          params.familyId,
+          params.bucketId,
+          params.medianFullPoolMicroUsd,
+          params.sampleCount,
+          params.unattributedDriftStreak ?? 0,
+          params.nowMs,
+          params.unattributedDriftStreak ?? null,
+        )
+        .run();
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO pool_calibrations (
+             family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+             unattributed_drift_streak, manual_override, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, 0, ?)
+           ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+             median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+             sample_count = excluded.sample_count,
+             unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
+             updated_at_ms = excluded.updated_at_ms
+           WHERE COALESCE(pool_calibrations.manual_override, 0) = 0`,
+        )
+        .bind(
+          params.familyId,
+          params.bucketId,
+          params.medianFullPoolMicroUsd,
+          params.sampleCount,
+          params.unattributedDriftStreak ?? 0,
+          params.nowMs,
+          params.unattributedDriftStreak ?? null,
+        )
+        .run();
+    }
+  } catch (err) {
+    if (!isMissingSchemaError(err)) return;
+    await db
+      .prepare(
+        `INSERT INTO pool_calibrations (
+           family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+           unattributed_drift_streak, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+           median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+           sample_count = excluded.sample_count,
+           unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
+           updated_at_ms = excluded.updated_at_ms`,
+      )
+      .bind(
+        params.familyId,
+        params.bucketId,
+        params.medianFullPoolMicroUsd,
+        params.sampleCount,
+        params.unattributedDriftStreak ?? 0,
+        params.nowMs,
+        params.unattributedDriftStreak ?? null,
+      )
+      .run()
+      .catch(() => {});
+  }
+}
+
+export async function clearPoolCalibrationOverride(
+  db: D1Database,
+  params: {
+    familyId: string;
+    bucketId: string;
+    autoMedianFullPoolMicroUsd?: number | null;
+    autoSampleCount?: number;
+    nowMs: number;
+  },
+): Promise<void> {
+  if (
+    typeof params.autoMedianFullPoolMicroUsd === "number" &&
+    params.autoMedianFullPoolMicroUsd > 0 &&
+    (params.autoSampleCount ?? 0) >= 4
+  ) {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO pool_calibrations (
+             family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+             unattributed_drift_streak, manual_override, updated_at_ms
+           ) VALUES (?, ?, ?, ?, 0, 0, ?)
+           ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+             median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+             sample_count = excluded.sample_count,
+             manual_override = 0,
+             updated_at_ms = excluded.updated_at_ms`,
+        )
+        .bind(
+          params.familyId,
+          params.bucketId,
+          params.autoMedianFullPoolMicroUsd,
+          params.autoSampleCount ?? 0,
+          params.nowMs,
+        )
+        .run();
+      return;
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+    }
+    await upsertPoolCalibration(db, {
+      familyId: params.familyId,
+      bucketId: params.bucketId,
+      medianFullPoolMicroUsd: params.autoMedianFullPoolMicroUsd,
+      sampleCount: params.autoSampleCount ?? 0,
+      nowMs: params.nowMs,
+    });
+    return;
+  }
+
   await db
     .prepare(
-      `INSERT INTO pool_calibrations (
-         family_id, bucket_id, median_full_pool_micro_usd, sample_count,
-         unattributed_drift_streak, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(family_id, bucket_id) DO UPDATE SET
-         median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
-         sample_count = excluded.sample_count,
-         unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
-         updated_at_ms = excluded.updated_at_ms`,
+      `DELETE FROM pool_calibrations WHERE family_id = ? AND bucket_id = ?`,
     )
-    .bind(
-      params.familyId,
-      params.bucketId,
-      params.medianFullPoolMicroUsd,
-      params.sampleCount,
-      params.unattributedDriftStreak ?? 0,
-      params.nowMs,
-      params.unattributedDriftStreak ?? null,
-    )
+    .bind(params.familyId, params.bucketId)
     .run()
     .catch(() => {});
 }
@@ -6427,6 +6718,9 @@ export async function queryMemberDetailFromD1(
     allocatedPpm: number;
     burstMaxPpm: number;
     elasticFreezeFloorPpm: number;
+    tailBurstMaxPpm: number;
+    tailPoolFloorPpm: number;
+    tailWindowMinutes: number;
     hardBlockEnabled: boolean;
   }>;
   hourly24h: Array<{
@@ -6499,20 +6793,47 @@ export async function queryMemberDetailFromD1(
   const start7dKey = utcDayKeyFromMs(params.nowMs - 6 * 86_400_000);
 
   const [polRes, dailyRes, evRes, violRes] = await Promise.all([
-    db
-      .prepare(
-        `SELECT bucket_id, allocated_ppm, burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled
-         FROM member_quota_policies
-         WHERE family_id = ? AND account_blind_id = ?`,
-      )
-      .bind(params.familyId, params.accountBlindId)
-      .all<{
-        bucket_id: string;
-        allocated_ppm: number;
-        burst_max_ppm: number;
-        elastic_freeze_floor_ppm: number;
-        hard_block_enabled: number;
-      }>(),
+    (async () => {
+      try {
+        return await db
+          .prepare(
+            `SELECT bucket_id, allocated_ppm, burst_max_ppm, elastic_freeze_floor_ppm,
+                    tail_burst_max_ppm, tail_pool_floor_ppm, tail_window_minutes, hard_block_enabled
+             FROM member_quota_policies
+             WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(params.familyId, params.accountBlindId)
+          .all<{
+            bucket_id: string;
+            allocated_ppm: number;
+            burst_max_ppm: number;
+            elastic_freeze_floor_ppm: number;
+            tail_burst_max_ppm?: number | null;
+            tail_pool_floor_ppm?: number | null;
+            tail_window_minutes?: number | null;
+            hard_block_enabled: number;
+          }>();
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        return await db
+          .prepare(
+            `SELECT bucket_id, allocated_ppm, burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled
+             FROM member_quota_policies
+             WHERE family_id = ? AND account_blind_id = ?`,
+          )
+          .bind(params.familyId, params.accountBlindId)
+          .all<{
+            bucket_id: string;
+            allocated_ppm: number;
+            burst_max_ppm: number;
+            elastic_freeze_floor_ppm: number;
+            tail_burst_max_ppm?: number | null;
+            tail_pool_floor_ppm?: number | null;
+            tail_window_minutes?: number | null;
+            hard_block_enabled: number;
+          }>();
+      }
+    })(),
     db
       .prepare(
         `SELECT day_key, bucket_id, steps_count, total_tokens, cost_micro_usd
@@ -6731,6 +7052,7 @@ export async function queryMemberDetailFromD1(
       allocatedPpm: p.allocated_ppm,
       burstMaxPpm: p.burst_max_ppm,
       elasticFreezeFloorPpm: p.elastic_freeze_floor_ppm,
+      ...resolvePolicyTailFields(p),
       hardBlockEnabled: p.hard_block_enabled === 1,
     })),
     hourly24h,

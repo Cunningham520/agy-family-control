@@ -43,6 +43,7 @@ const MIGRATION_FILES = [
   "0004_v5_roster_integrity_fairness.sql",
   "0005_key_continuity.sql",
   "0006_v7_hardening_forensics.sql",
+  "0007_v8_dynamic_elastic_quota_calibration.sql",
 ] as const;
 
 const VALID_E2EE_BLOB = `v1.${"A".repeat(16)}.${"B".repeat(32)}`;

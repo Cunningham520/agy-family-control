@@ -36,12 +36,12 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { personalMeter, resolveSafeNodeExecutable, startComposerHudBridge } from './composer-hud-bridge.mjs';
+import { personalMeter, resolveAntigravityUserDataDir, resolveSafeNodeExecutable, startComposerHudBridge } from './composer-hud-bridge.mjs';
 import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.8.0';
+export const SIDECAR_VERSION = '0.8.1';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -479,8 +479,21 @@ function normalizeBuckets(rawState, nowMs) {
       displayName: typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : bucketId,
       window: windowLabel,
       remainingPercent,
-      ...(meter ? {personalMeter: meter, personalRemainingPercent: meter.remaining, poolRemainingPercent: remainingPercent,
-        personalCapPercent: meter.cap / 10_000} : {}),
+      ...(meter
+        ? {
+            personalMeter: meter,
+            personalRemainingPercent: meter.remaining,
+            poolRemainingPercent: remainingPercent,
+            personalCapPercent: Math.round((meter.cap / 10_000) * 10) / 10,
+            personalBasePercent: Math.round((meter.allocatedPpm / 10_000) * 10) / 10,
+            personalBurstPercent: Math.round((meter.burstMaxPpm / 10_000) * 10) / 10,
+            personalTailBurstPercent: Math.round((meter.tailBurstMaxPpm / 10_000) * 10) / 10,
+            personalFreezeFloorPercent: Math.round((meter.freezeFloorPpm / 10_000) * 10) / 10,
+            personalTailPoolFloorPercent: Math.round((meter.tailPoolFloorPpm / 10_000) * 10) / 10,
+            personalElasticFrozen: Boolean(meter.elasticFrozen),
+            personalTailReleaseActive: Boolean(meter.tailReleaseActive),
+          }
+        : {}),
       resetAtMs,
       likelyReset,
     });
@@ -793,6 +806,7 @@ export function readQuotaStateSummary({
       updatedAtMs,
       quotaUpdatedAtMs,
       lastSyncAtMs: parsed?.syncHealth?.lastSuccessAtMs ?? null,
+      realtimeAvailable: parsed?.realtimeAvailable !== false,
       buckets,
       ...extraBase,
     };
@@ -1421,7 +1435,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.0' : '配额简栏 · v0.8.0'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.1' : '配额简栏 · v0.8.1'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1534,7 +1548,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.8.0',
+          subTag: '配额简栏 · v0.8.1',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1626,7 +1640,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.8.0',
+          subTag: 'Quota Mini · v0.8.1',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -1894,9 +1908,19 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         const nameSpan = document.createElement('span');
         nameSpan.className = 'bucket-name';
         nameSpan.textContent = formatBucketLabel(bucket.bucketId, t, false);
-        if (bucket.poolRemainingPercent != null) nameSpan.textContent += currentLang === 'en'
-          ? ' · My share left (est.) ' + bucket.personalRemainingPercent + '% · Pool left ' + bucket.poolRemainingPercent + '%'
-          : ' · 本人份额剩余（估算）' + bucket.personalRemainingPercent + '% · 全家剩余 ' + bucket.poolRemainingPercent + '%';
+        if (bucket.poolRemainingPercent != null) {
+          const hasElastic = typeof bucket.personalBurstPercent === 'number' && typeof bucket.personalBasePercent === 'number' && bucket.personalBurstPercent > bucket.personalBasePercent;
+          const capTag = bucket.personalTailReleaseActive
+            ? (currentLang === 'en' ? ' (Tail ' + bucket.personalCapPercent + '%)' : '（尾盘放宽 ' + bucket.personalCapPercent + '%）')
+            : (bucket.personalElasticFrozen && hasElastic
+                ? (currentLang === 'en' ? ' (Base ' + bucket.personalCapPercent + '%, <' + bucket.personalFreezeFloorPercent + '%)' : '（收紧保底 ' + bucket.personalCapPercent + '%）')
+                : (hasElastic
+                    ? (currentLang === 'en' ? ' (Elastic ' + bucket.personalCapPercent + '%)' : '（弹性 ' + bucket.personalCapPercent + '%）')
+                    : ''));
+          nameSpan.textContent += currentLang === 'en'
+            ? ' · My share left (est.) ' + bucket.personalRemainingPercent + '%' + capTag + ' · Pool left ' + bucket.poolRemainingPercent + '%'
+            : ' · 本人份额剩余（估算）' + bucket.personalRemainingPercent + '%' + capTag + ' · 全家剩余 ' + bucket.poolRemainingPercent + '%';
+        }
         nameWrap.appendChild(nameSpan);
 
         const rightWrap = document.createElement('div');
@@ -2435,15 +2459,24 @@ export function startLightweightIdentityWatcher({
   pluginDataDir,
   pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'),
   env = process.env,
+  platform = process.platform,
   pollIntervalMs = 3000,
   fetchImpl = globalThis.fetch,
   onIdentityChanged = null,
 } = {}) {
-  const appDataDir =
-    (typeof env.APPDATA === 'string' && env.APPDATA.trim()) ||
-    join((typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir(), 'AppData', 'Roaming');
-  const agyDir = join(appDataDir, 'Antigravity');
-  const appStoragePath = join(agyDir, 'app_storage.json');
+  const appStoragePath =
+    (typeof env.AGY_FC_APP_STORAGE_PATH === 'string' && env.AGY_FC_APP_STORAGE_PATH.trim()) ||
+    join(
+      resolveAntigravityUserDataDir(
+        env,
+        platform,
+        (platform !== 'win32' && typeof env.HOME === 'string' && env.HOME.trim()) ||
+          (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
+          homedir(),
+      ),
+      'app_storage.json',
+    );
+  const agyDir = dirname(appStoragePath);
   const syncDetachedPath = join(pluginRootDir, 'dist', 'hooks', 'sync-detached.mjs');
 
   let stopped = false;
@@ -2485,6 +2518,17 @@ export function startLightweightIdentityWatcher({
       if (waiting && retryIndex < delays.length) {
         pollTimer = setTimeout(triggerIdentityProbe, delays[retryIndex++]);
         pollTimer.unref?.();
+      } else if (!waiting && existsSync(join(pluginDataDir, 'pending-add-account.json'))) {
+        try {
+          const addChild = spawn(resolveSafeNodeExecutable({ envOverride: env }), [syncDetachedPath, '--action', 'complete-add-account'], {
+            shell: false,
+            windowsHide: true,
+            stdio: 'ignore',
+            env: { ...env, PLUGIN_DATA: pluginDataDir, AGY_FC_PLUGIN_DATA: pluginDataDir },
+          });
+          addChild.on('error', () => {});
+          addChild.unref?.();
+        } catch {}
       }
       try { onIdentityChanged?.(); } catch {}
     };
@@ -2718,13 +2762,60 @@ export async function startMonitorSidecar({
     });
   }
 
-  function readCurrentSummary(reqLang = undefined) {
-    return readQuotaStateSummary({
+  let lastPanePolicyPulseMs = 0;
+  let panePolicyPulseInFlight = false;
+  function maybeTriggerNonRealtimePolicyPulse(summary) {
+    if (
+      panePolicyPulseInFlight ||
+      env.NODE_TEST_CONTEXT ||
+      process.env.NODE_TEST_CONTEXT ||
+      !summary ||
+      summary.personalBypass ||
+      summary.mode !== 'authorized_family' ||
+      summary.realtimeAvailable !== false
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const lastSyncAt = typeof summary.lastSyncAtMs === 'number' ? summary.lastSyncAtMs : 0;
+    if (now - lastPanePolicyPulseMs < 60_000 || (lastSyncAt > 0 && now - lastSyncAt < 55_000)) {
+      return;
+    }
+    const pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const syncDetachedPath = join(pluginRootDir, 'dist', 'hooks', 'sync-detached.mjs');
+    if (!existsSync(syncDetachedPath)) return;
+    panePolicyPulseInFlight = true;
+    lastPanePolicyPulseMs = now;
+    try {
+      const child = spawn(resolveSafeNodeExecutable({ envOverride: env }), [syncDetachedPath, '--action', 'refresh-accounts'], {
+        shell: false,
+        windowsHide: true,
+        stdio: 'ignore',
+        env: { ...env, PLUGIN_DATA: pluginDataDir, AGY_FC_PLUGIN_DATA: pluginDataDir },
+      });
+      const done = () => {
+        panePolicyPulseInFlight = false;
+        hudBridge?.pushNow?.();
+      };
+      child.once('exit', done);
+      child.once('error', done);
+      child.unref?.();
+    } catch {
+      panePolicyPulseInFlight = false;
+    }
+  }
+
+  function readCurrentSummary(reqLang = undefined, allowBackgroundPolicyPulse = false) {
+    const summary = readQuotaStateSummary({
       statePath,
       locale: reqLang || runtimeLocaleOverride,
       hudStatus: getHudStatusSnapshot(),
       sidecarPrefs,
     });
+    if (allowBackgroundPolicyPulse) {
+      maybeTriggerNonRealtimePolicyPulse(summary);
+    }
+    return summary;
   }
 
   function updateDnd(untilMs) {
@@ -2824,7 +2915,7 @@ export async function startMonitorSidecar({
       });
       app.api(
         '/api/quota-status',
-        (data) => readCurrentSummary(normalizeLocale(data?.lang)),
+        (data) => readCurrentSummary(normalizeLocale(data?.lang), true),
         'GET'
       );
       app.api(
@@ -2946,7 +3037,7 @@ export async function startMonitorSidecar({
         return;
       }
       const reqLang = normalizeLocale(url.searchParams.get('lang'));
-      const summary = readCurrentSummary(reqLang);
+      const summary = readCurrentSummary(reqLang, true);
       res.writeHead(200, privateJsonHeaders);
       res.end(JSON.stringify(summary));
       return;

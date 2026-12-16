@@ -818,6 +818,7 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
       localAppDataDir,
       userHomeDir: homeDir,
       appDataDir,
+      env: {},
       vaultProvider: vault,
       fetchImpl: mockFetch,
     });

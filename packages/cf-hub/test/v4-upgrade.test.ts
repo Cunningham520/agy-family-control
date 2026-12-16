@@ -1808,25 +1808,26 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
           {bucketId:"gemini-weekly",resetAtMs:week,remainingPpm:800000}]},
         eventsBatch:resetAtMs===reset ? ["gemini-5h","gemini-weekly"].map((bucketId,i)=>({
           eventId:(i?"e":"d").repeat(64),accountBlindId:alice,bucketId,occurredMinuteMs:h.getNowMs(),
-          windowResetAtMs:i?week:reset,totalTokens:10000,costMicroUsd:2_000_000,pricingStatus:"priced",payloadHash:"f".repeat(64)})):[],
+          windowResetAtMs:i?week:reset,totalTokens:10000,costMicroUsd:80_000_000,pricingStatus:"priced",payloadHash:"f".repeat(64)})):[],
       }});
       assert.equal(response.status,200);
       assert.match(response.headers.get("x-agy-release") ?? "", /^\d+\.\d+\.\d+$/);
-      const result = await response.json() as {myBucketBudgets:Array<{bucketId:string;myUsedPpm:number;approvedExtraPpm:number;allocatedPpm:number;burstMaxPpm:number}>;lockedBuckets:string[]};
+      const result = await response.json() as {myBucketBudgets:Array<{bucketId:string;myUsedPpm:number;approvedExtraPpm:number;allocatedPpm:number;burstMaxPpm:number;effectiveCeilingPpm?:number}>;lockedBuckets:string[]};
       return {five:result.myBucketBudgets.find(b=>b.bucketId==="gemini-5h")!,weekly:result.myBucketBudgets.find(b=>b.bucketId==="gemini-weekly")!,locked:result.lockedBuckets ?? []};
     };
     const boost = (idx:number,bucketId:string,windowResetAtMs:number) => devices[idx]!.signedFetch({method:"POST",path:"/api/v1/agent/grant-request",body:{
       grantId:crypto.randomUUID(), familyId, accountBlindId:alice,bucketId,windowResetAtMs,requestedExtraPpm:999999,selfBoost:true}});
-    const first = await pulse(reset,700000);
+    const first = await pulse(reset,600000);
     assert.equal(first.five.allocatedPpm,250000);
-    assert.equal(first.five.burstMaxPpm,250000);
+    assert.equal(first.five.burstMaxPpm,350000);
     assert.ok(first.weekly.myUsedPpm>0);
     assert.ok(first.locked.includes("gemini-5h"));
     assert.equal((await boost(0,"gemini-weekly",week)).status,400);
     const race = await Promise.all([boost(0,"gemini-5h",reset),boost(1,"gemini-5h",reset)]);
     assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
-    const active = await pulse(reset,700000);
-    assert.equal(active.five.approvedExtraPpm,250000);
+    const active = await pulse(reset,600000);
+    assert.equal(active.five.approvedExtraPpm,150000);
+    assert.equal(active.five.effectiveCeilingPpm,500000);
     assert.equal(active.weekly.approvedExtraPpm,0);
     assert.equal(active.weekly.myUsedPpm,first.weekly.myUsedPpm);
     assert.ok(!active.locked.includes("gemini-5h"));
@@ -1847,7 +1848,7 @@ describe("packages/cf-hub v0.4.0 Security, Reliability & Feature Upgrade Suite",
     assert.equal(next.five.approvedExtraPpm,0);
     assert.equal(next.five.myUsedPpm,0);
     assert.equal(next.weekly.myUsedPpm,first.weekly.myUsedPpm);
-    assert.equal(next.weekly.burstMaxPpm,250000);
+    assert.equal(next.weekly.burstMaxPpm,350000);
     assert.equal((await boost(0,"gemini-5h",reset)).status,409);
     assert.equal((await boost(1,"gemini-5h",nextReset)).status,200);
   });

@@ -63,6 +63,20 @@ export const PIN_LOCKOUT_MS = 15 * 60_000; // 15 minutes
 export const PIN_PBKDF2_ITERATIONS = 100_000;
 export const MAX_WEBHOOKS_PER_FAMILY = 10;
 
+export const DEFAULT_ALLOCATED_PPM = 250_000; // 25% guaranteed base share
+export const DEFAULT_BURST_MAX_PPM = 350_000; // 35% normal elastic burst ceiling (when pool >= 60%)
+export const DEFAULT_ELASTIC_FREEZE_FLOOR_PPM = 600_000; // <60% pool remaining tightens back to base share
+export const DEFAULT_TAIL_BURST_MAX_PPM = 400_000; // 40% tail-window waste-prevention burst ceiling
+export const DEFAULT_TAIL_POOL_FLOOR_PPM = 500_000; // >50% pool remaining required for tail-window release
+export const DEFAULT_TAIL_WINDOW_MINUTES_5H = 45; // Last 45m of 5h window
+export const DEFAULT_TAIL_WINDOW_MINUTES_WEEKLY = 1_440; // Last 24h (1440m) of weekly/7d window
+export const CANONICAL_QUOTA_BUCKETS = [
+  "3p-5h",
+  "3p-weekly",
+  "gemini-5h",
+  "gemini-weekly",
+] as const;
+
 export function normalizeWindowResetAtMs(
   rawMs: number | null | undefined,
 ): number {
@@ -618,6 +632,9 @@ export interface AgentRosterMember {
   lastSeenMs: number | null;
   integrityStatus: IntegrityStatus;
   clientVersion: string | null;
+  activeDeviceCount?: number;
+  latestClientVersion?: string | null;
+  issueOnOtherDevice?: boolean;
   todayUsage: {
     stepsCount: number;
     totalTokens: number;
@@ -749,6 +766,11 @@ export interface MyBucketBudgetView {
   allocatedPpm: number;
   burstMaxPpm: number;
   elasticFreezeFloorPpm: number;
+  tailBurstMaxPpm?: number;
+  tailPoolFloorPpm?: number;
+  tailWindowMinutes?: number;
+  tailReleaseActive?: boolean;
+  effectiveCeilingPpm?: number;
   approvedExtraPpm: number;
   myUsedPpm: number;
   poolOfficialRemainingPpm: number | null;
@@ -888,7 +910,15 @@ export const DashboardPolicyItemSchema = z
     bucketId: BucketIdSchema,
     allocatedPpm: z.number().int().min(0).max(1_000_000),
     burstMaxPpm: z.number().int().min(0).max(1_000_000),
-    elasticFreezeFloorPpm: z.number().int().min(0).max(1_000_000).default(200_000),
+    elasticFreezeFloorPpm: z
+      .number()
+      .int()
+      .min(0)
+      .max(1_000_000)
+      .default(DEFAULT_ELASTIC_FREEZE_FLOOR_PPM),
+    tailBurstMaxPpm: z.number().int().min(0).max(1_000_000).optional(),
+    tailPoolFloorPpm: z.number().int().min(0).max(1_000_000).optional(),
+    tailWindowMinutes: z.number().int().min(0).max(10_080).optional(),
     hardBlockEnabled: z.boolean().default(true),
   })
   .strict();
@@ -896,8 +926,30 @@ export const DashboardPolicyItemSchema = z
 export const DashboardPoliciesUpsertSchema = z
   .object({
     policies: z.array(DashboardPolicyItemSchema).min(1).max(64),
+    applyToAllAuthorized: z.boolean().optional(),
   })
   .strict();
+
+export const DashboardPoolCalibrationSchema = z
+  .object({
+    op: z.enum(["set", "reset"]),
+    bucketId: BucketIdSchema,
+    fullPoolMicroUsd: z
+      .number()
+      .int()
+      .min(500_000)
+      .max(50_000_000_000)
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (d) => d.op === "reset" || typeof d.fullPoolMicroUsd === "number",
+    "fullPoolMicroUsd is required when op === 'set'",
+  );
+
+export type DashboardPoolCalibrationRequest = z.infer<
+  typeof DashboardPoolCalibrationSchema
+>;
 
 export const DashboardGrantCreateSchema = z
   .object({

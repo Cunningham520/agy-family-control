@@ -8,6 +8,7 @@ import {
   type SwitchTargetMode,
 } from "./account-guard.ts";
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
+import { syncLocalAccountVaultAndPowertoolsInterop } from "./local-account-switcher.ts";
 import { isFlowBucket } from "./bucket-labels.ts";
 import {
   computeSessionWatermarkDigest,
@@ -596,6 +597,7 @@ export class FamilyControlRuntime {
   private identityProbeRerunRequested = false;
   private lastIdentityActivityAtMs = 0;
   private lastRemoteRefreshMs = 0;
+  private lastPolicyWsRefreshMs = 0;
 
   constructor(options: FamilyControlRuntimeOptions = {}) {
     this.opts = options;
@@ -1142,12 +1144,17 @@ export class FamilyControlRuntime {
         },
         onPolicyUpdated: (data) => {
           if (!isCurrent() || data.policyRevision < this.knownPolicyRevision) return;
+          const revisionAdvanced = data.policyRevision > this.knownPolicyRevision;
           this.knownPolicyRevision = data.policyRevision;
           if (data.myBucketBudgets || data.lockedBuckets) {
             if (!update(() => ({
               ...(data.myBucketBudgets ? { myBucketBudgets: data.myBucketBudgets } : {}),
               ...(data.lockedBuckets ? { lockedBuckets: data.lockedBuckets } : {}),
             }))) return;
+          }
+          if ((!data.myBucketBudgets || revisionAdvanced) && Date.now() - this.lastPolicyWsRefreshMs >= 1_500) {
+            this.lastPolicyWsRefreshMs = Date.now();
+            void this.refreshNow().catch(() => {});
           }
           callbacks?.onPolicyUpdated?.(data);
         },
@@ -1540,6 +1547,8 @@ export class FamilyControlRuntime {
     const lsVersion = conn?.lsVersion ?? prevSnapshot.lsVersion;
     let localProfileEmail: string | null = null;
     let localProfileDisplayName: string | null = null;
+    let localProfileAvatarDataUrl: string | null = null;
+    let localProfilePlanTier: string | null = null;
     const userStatus = conn ? await getUserStatusAndBlindIdentity(conn, {
       kBlind: cryptoMat.kBlind,
       personalAccountBlindIds: config.personalAccountBlindIds,
@@ -1548,6 +1557,8 @@ export class FamilyControlRuntime {
       onLocalIdentityResolved: identity => {
         localProfileEmail = identity.email;
         localProfileDisplayName = identity.displayName;
+        localProfileAvatarDataUrl = identity.avatarDataUrl;
+        localProfilePlanTier = identity.planTier;
       },
     }).catch(() => null) : null;
     if (!current()) return this.getSnapshot();
@@ -1846,12 +1857,13 @@ export class FamilyControlRuntime {
           spikeAlert = detectedSpike;
         }
 
-        // Compare against previous checkpoint via `analyzeQuotaCheckpointSegment` (`B-12`)
+        // Compare against previous checkpoint via `analyzeQuotaCheckpointSegment` (`B-12` & v0.8.1 multi-turn accumulation)
         const prevCp = stateDb.getQuotaCheckpoint(sampleKey);
         const cumTotals = stateDb.queryBucketLocalCumulativeTotals(
           b.bucketId,
           activeAccountBlindId ?? undefined,
         );
+        let shouldAdvanceCheckpoint = !prevCp || b.resetAtMs === null || mode !== "authorized_family";
         if (prevCp && b.resetAtMs !== null && mode === "authorized_family") {
           const segSteps = Math.max(0, cumTotals.stepsCount - prevCp.cumulativeSteps);
           const segCost = Math.max(
@@ -1859,6 +1871,8 @@ export class FamilyControlRuntime {
             cumTotals.costMicroUsd - prevCp.cumulativeCostMicroUsd,
           );
           const seg = analyzeQuotaCheckpointSegment({
+            bucketId: b.bucketId,
+            window: b.window,
             prevRemainingPpm: prevCp.remainingPpm,
             prevResetAtMs: prevCp.resetAtMs,
             currRemainingPpm: b.remainingPpm,
@@ -1875,15 +1889,39 @@ export class FamilyControlRuntime {
               sampledAtMinuteMs,
             });
           }
+          const isWeeklyWindow =
+            b.window === "7d" ||
+            b.window === "weekly" ||
+            /-(weekly|7d)$/i.test(b.bucketId);
+          const minCalibrationDeltaPpm = isWeeklyWindow ? 5_000 : 15_000;
+          const zeroStepRemoteDrop =
+            segSteps === 0 && b.remainingPpm < prevCp.remainingPpm;
+          const taintedThresholdReached =
+            segSteps >= 3 &&
+            seg.deltaPpm >= minCalibrationDeltaPpm &&
+            !seg.eligibleForLocalCalibration;
+          // Advance the baseline checkpoint when a sample is emitted, a window reset / minor 7d rolling rebound occurs,
+          // ANY zero-local-step remote drop occurs (including sub-1% peer drops so 0 local steps are lost and peer usage never pollutes local calibration),
+          // or a segment already crossed `>= 3` steps & `>= minCalibrationDeltaPpm` but failed sanity bounds (`taintedThresholdReached`).
+          // Sub-threshold local turns keep accumulating cleanly!
+          shouldAdvanceCheckpoint =
+            seg.windowResetJump ||
+            seg.hasRemoteGap ||
+            zeroStepRemoteDrop ||
+            taintedThresholdReached ||
+            seg.eligibleForLocalCalibration ||
+            b.remainingPpm > prevCp.remainingPpm;
         }
-        stateDb.upsertQuotaCheckpoint({
-          bucketId: sampleKey,
-          remainingPpm: b.remainingPpm,
-          resetAtMs: b.resetAtMs,
-          sampledAtMs: nowMs,
-          cumulativeSteps: cumTotals.stepsCount,
-          cumulativeCostMicroUsd: cumTotals.costMicroUsd,
-        });
+        if (shouldAdvanceCheckpoint) {
+          stateDb.upsertQuotaCheckpoint({
+            bucketId: sampleKey,
+            remainingPpm: b.remainingPpm,
+            resetAtMs: b.resetAtMs,
+            sampledAtMs: nowMs,
+            cumulativeSteps: cumTotals.stepsCount,
+            cumulativeCostMicroUsd: cumTotals.costMicroUsd,
+          });
+        }
       }
     }
 
@@ -2346,7 +2384,12 @@ export class FamilyControlRuntime {
             email: localProfileEmail,
             preserveQuota: !sampled,
             displayName: localProfileDisplayName,
-            planTier: credits?.userTierName ?? credits?.userTierId ?? "",
+            avatarDataUrl: localProfileAvatarDataUrl,
+            planTier:
+              localProfilePlanTier ??
+              credits?.userTierName ??
+              credits?.userTierId ??
+              "",
             isFamilyAccount:
               mode === "authorized_family" || mode === "restricted_family",
             mode,
@@ -2360,6 +2403,13 @@ export class FamilyControlRuntime {
           },
           nowMs,
         );
+        syncLocalAccountVaultAndPowertoolsInterop({
+          pluginDataDir: this.pluginDataDir,
+          userHomeDir: this.opts.userHomeDir ?? os.homedir(),
+          activeEmailHint: localProfileEmail,
+          env: this.opts.env ?? process.env,
+          nowMs,
+        });
       } catch {
         // Non-fatal local account display cache update
       }

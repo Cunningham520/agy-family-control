@@ -1391,7 +1391,7 @@ a.fc-handoff-link:focus-visible {
 .fc-monogram {
   width: 30px;
   height: 30px;
-  border-radius: var(--r-sm);
+  border-radius: 50%;
   border: 1px solid var(--border-medium);
   background: var(--elevated);
   color: var(--ink);
@@ -1401,6 +1401,20 @@ a.fc-handoff-link:focus-visible {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.fc-monogram.fc-has-avatar {
+  padding: 0;
+  background: transparent;
+}
+
+.fc-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
 }
 
 .fc-acct-name-row {
