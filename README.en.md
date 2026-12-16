@@ -17,11 +17,13 @@
   <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download latest release</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
 
-**[Quota fixes in v0.7.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6)** Concurrent scans now count each conversation step once. The plugin caps personal estimates at the observed family usage for the same window. After 15 minutes without a fresh reading, new estimates alone cannot trigger a new personal lock.
+**[v0.7.8 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.8)** · The plugin retries oversized uploads in smaller batches, reloads a verified update when idle and checks the active account on return. Weekly requests now require a confirmed reset time.
+
+**Self-hosting** · Upgrade the family service to get retry-safe daily counts, corrected hourly totals after pool changes and one pending weekly request per member, pool and window. Back up the main database and family ledger together first. [Review and verification](./docs/07-问题记录与排查.md#v078-核查结果)
 
 **Already installed?** Open **Family Control → Check → Update now**. The plugin waits for idle conversations and keeps your existing enrollment and settings.
 
-**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [Documentation index](./docs/README.md)
+**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [Current household checks (Chinese)](./docs/07-问题记录与排查.md#现行设计专项)  [Performance and network checks (Chinese)](./docs/07-问题记录与排查.md#修复前后验收)  [Documentation index](./docs/README.md)
 
 **Illustrated guides**  [中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 

@@ -2152,13 +2152,15 @@ export class FamilyControlRuntime {
             }
             myBucketBudgets = pulseOut.response.myBucketBudgets;
             if (sampled && quotaSource === "desktop" && mode === "authorized_family") {
-              confirmedMemberUsage = myBucketBudgets.flatMap(raw => {
+              const stillConfirmed = confirmedMemberUsage.filter(row => row.windowResetAtMs > nowMs + config.clockOffsetMs &&
+                !buckets.some(b => b.bucketId === row.bucketId));
+              confirmedMemberUsage = stillConfirmed.concat(myBucketBudgets.flatMap(raw => {
                 const live = buckets.find(item => item.bucketId === raw.bucketId);
                 if (live?.resetAtMs == null || Math.abs(live.resetAtMs - raw.windowResetAtMs) > 150_000 ||
                     raw.poolOfficialRemainingPpm === null) return [];
                 const b = currentMemberBudget(raw, live, nowMs + config.clockOffsetMs);
                 return b ? [{bucketId: b.bucketId, windowResetAtMs: b.windowResetAtMs, usedPpm: b.myUsedPpm}] : [];
-              });
+              }));
             }
             lockedBuckets = Array.isArray(pulseOut.response.lockedBuckets)
               ? [...pulseOut.response.lockedBuckets]

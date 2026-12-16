@@ -1429,7 +1429,7 @@ class FamilyControlUiController {
       const next = res.structuredContent?.update as UpdateState | undefined;
       if (!next?.phase) throw Error("No update state");
       this.update = next;
-      if (next.phase === "available" && previous.version !== next.version) this.updateShown = true;
+      if ((next.phase === "available" || next.phase === "reload_pending") && (previous.version !== next.version || previous.phase !== next.phase)) this.updateShown = true;
       if (previous.phase === "current" && next.phase === "current" && action === "status") this.updateShown = false;
     } catch {
       this.update = action === "status" ? previous : {phase:"failed",reason:"network"};
@@ -1453,7 +1453,7 @@ class FamilyControlUiController {
       waiting: ["已校验，等待对话空闲后自动安装","Verified. Waiting for conversations to finish."],
       installing: ["正在安装 " + v, "Installing " + v],
       installed: [v + " 已安装，重新打开面板查看新版",v + " installed. Reopen the panel to see changes."],
-      reload_pending: [v + " 已安装，稍后重新启用插件即可生效",v + " installed. Re-enable the plugin when convenient."],
+      reload_pending: [v + " 已安装，当前窗口还在使用旧版。空闲后可重载",v + " installed. Reload the old session when idle."],
       failed: ({
         proxy:["代理认证失败（407），请检查代理用户名和密码","Proxy authentication failed (407). Check your proxy credentials."],
         network:["无法连接 GitHub，请稍后重试","Could not reach GitHub. Try again later."],
@@ -1464,7 +1464,7 @@ class FamilyControlUiController {
       })[reason ?? "install"],
     };
     const busy = ["checking","installing","waiting","downloading"].includes(phase);
-    const btn = phase === "available" ? '<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="install-update">' + (en?"Update now":"一键更新") + '</button>' : "";
+    const btn = phase === "available" || phase === "reload_pending" ? '<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="install-update">' + (phase === "reload_pending" ? (en?"Reload":"重载插件") : (en?"Update now":"一键更新")) + '</button>' : "";
     return '<div class="fc-banner fc-banner-' + (phase === "failed" ? "warning" : phase === "installed" || phase === "current" ? "success" : "info") +
       '" role="status"><div class="fc-banner-top"><span class="fc-banner-title">' + messages[phase][en ? 1 : 0] +
       '</span><div>' + btn + (busy ? "" : '<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="hide-update">' + (en?"Dismiss":"关闭") + '</button>') +
@@ -1475,6 +1475,7 @@ class FamilyControlUiController {
   private switchPollCount = 0;
   private switchNextPoll = 0;
   private switchReading = false;
+  private switchLastProbe = 0;
 
   private async readSwitchProgress(onReturn = false): Promise<void> {
     if (!this.connected || !this.hostCaps?.serverTools || document.hidden || this.busyAction || this.switchReading) return;
@@ -1494,14 +1495,16 @@ class FamilyControlUiController {
       this.render(true);
       return;
     }
-    if (!onReturn && (!intent || complete || this.switchPollCount >= 8 || now < this.switchNextPoll)) return;
+    if (complete || (!onReturn && (!intent || now < this.switchNextPoll))) return;
+    if (onReturn && now - this.switchLastProbe < 1500) return;
     if (onReturn && !intent && this.activeTab !== "switch") return;
     const tab = this.activeTab;
     this.switchReading = true;
-    this.switchNextPoll = now + Math.min(15000, 1000 * 2 ** this.switchPollCount++);
+    this.switchNextPoll = now + Math.min(30000, 1000 * 2 ** Math.min(5, this.switchPollCount++));
     try {
-      // Read cached state only. Never initiate a new login, pulse or chat read here.
-      const result = await this.app.callServerTool({ name: "ui_get_state", arguments: { tab } });
+      // Refresh the local identity only. Never initiate login, family sync or chat reads on focus.
+      this.switchLastProbe = now;
+      const result = await this.app.callServerTool({ name: "ui_get_state", arguments: { tab, probeIdentity:true } });
       if (result.isError || !result.structuredContent || this.busyAction || this.activeTab !== tab ||
           this.view.switchIntent?.startedAtMs !== intent?.startedAtMs) return;
       this.ingestServerState(result.structuredContent as Record<string, unknown>);
@@ -1511,14 +1514,19 @@ class FamilyControlUiController {
 
   private startCountdownTicker(): void {
     let lastRosterCheck = Date.now(), lastIdentityRead = 0;
+    let readingIdentity = false, identityDue = false;
     const checkIdentity = async () => {
-      if (document.hidden || this.busyAction || !this.connected || !this.hostCaps?.serverTools || this.switchReading) return;
+      if (document.hidden || !this.connected || !this.hostCaps?.serverTools) return;
+      if (this.busyAction || this.switchReading || readingIdentity) { identityDue = true; return; }
+      readingIdentity = true;
+      identityDue = false;
       lastIdentityRead = Date.now();
       const tab = this.activeTab;
       try {
         const result = await this.app.callServerTool({name:"ui_get_state",arguments:{identityOnly:true}});
         const local = result.structuredContent, snap = this.view.snapshot;
-        if (!local || local.generation === undefined || this.busyAction || tab !== this.activeTab) return;
+        if (this.busyAction || tab !== this.activeTab) { identityDue = true; return; }
+        if (!local || local.generation === undefined) return;
         // Reuse the lightweight identity poll to surface a verified release in an open panel.
         if (local.availableVersion && local.availableVersion !== this.update.version) void this.readUpdate();
         const changed = local.generation !== (snap.identityGeneration ?? 0) ||
@@ -1527,13 +1535,14 @@ class FamilyControlUiController {
         await this.callUiTool("ui_get_state", { tab }, true);
         if (changed && this.activeTab === "family" && !this.view.snapshot.pendingSwitch) void this.autoLoadRoster(true);
       } catch { /* The plugin may be reloading. */ }
+      finally { readingIdentity = false; }
     };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkIdentity(); });
     window.addEventListener("focus", () => { void this.readSwitchProgress(true); void this.readUpdate(); });
     document.addEventListener("visibilitychange", () => { void this.readSwitchProgress(true); });
     setInterval(() => {
       if (document.hidden && !this.reminders.size) return;
-      if (Date.now() - lastIdentityRead >= 15000) void checkIdentity();
+      if (identityDue || Date.now() - lastIdentityRead >= 15000) void checkIdentity();
       if (!document.hidden && Date.now() >= this.updateNext && !this.busyAction) void this.readUpdate();
       if (this.view.switchIntent) void this.readSwitchProgress();
       const nowMs = Date.now();
@@ -1839,7 +1848,7 @@ class FamilyControlUiController {
         candidateState.accountProfiles !== undefined &&
         candidateState.accountProfiles !== null
           ? candidateState.accountProfiles
-          : this.view.accountProfiles ?? null;
+          : resetDrafts ? null : this.view.accountProfiles ?? null;
 
       if (
         incomingProfiles &&

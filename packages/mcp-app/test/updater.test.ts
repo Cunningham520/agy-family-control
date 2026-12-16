@@ -120,3 +120,45 @@ test("checks and downloads use the configured proxy without storing credentials 
   assert.deepEqual(seen,[proxyUrl,proxyUrl,proxyUrl]);
   assert.doesNotMatch(fs.readFileSync(path.join(dir,"release-check.json"),"utf8"), /demo|pw%40/);
 });
+
+test("a stale MCP session verifies and reloads the newer disk build without reinstalling or downgrading", async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fc-stale-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,"plugin.json"),JSON.stringify({name:"agy-family-control",version:"1.2.3"}));
+  let reloads=0, downloads=0, verified=true;
+  const updater=new PluginUpdater(dir,dir,{
+    verifyPluginIntegrity:async()=>({status:verified?"verified":"mismatch",version:"1.2.3",manifestHash:"c".repeat(64)} as any),
+    downloadRelease:async()=>{downloads++;throw Error("unexpected download");},
+    latestVersion:async()=>"1.1.0",safeToSwitch:async()=>true,sleep:async()=>{},
+    reloadPlugin:async()=>{if (++reloads<=3) throw Error("host busy");},
+  },dir);
+  assert.deepEqual(await updater.check(true),{phase:"reload_pending",version:"1.2.3"});
+  assert.equal(reloads,0);
+  assert.deepEqual(await updater.check(),{phase:"reload_pending",version:"1.2.3"});
+  assert.equal(reloads,3);
+  assert.equal(fs.existsSync(path.join(dir,"sidecar-reload.json")), false);
+  await updater.check();
+  assert.equal(reloads,3);
+  updater.install("1.2.3");
+  await new Promise(r=>setImmediate(r));
+  assert.deepEqual([updater.get().phase,reloads,downloads],["installed",4,0]);
+  verified=false;
+  assert.equal((await updater.check(true)).reason,"integrity");
+});
+
+test("background recovery waits for two idle observations and rechecks disk before reloading", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"fc-auto-"));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,"plugin.json"), JSON.stringify({name:"agy-family-control",version:"1.2.3"}));
+  const events: string[] = [];
+  const updater = new PluginUpdater(dir,dir,{
+    verifyPluginIntegrity:async()=>{events.push("verify"); return {status:"verified",version:"1.2.3",manifestHash:"c".repeat(64)} as any;},
+    safeToSwitch:async()=>{events.push("idle?"); return events.length > 2;},
+    sleep:async()=>{}, reloadPlugin:async()=>{events.push("reload");},
+  },dir);
+  assert.deepEqual(await updater.check(),{phase:"installed",version:"1.2.3"});
+  await updater.check();
+  const signal = JSON.parse(fs.readFileSync(path.join(dir,"sidecar-reload.json"),"utf8"));
+  assert.deepEqual([signal.version,signal.build],["1.2.3","c".repeat(64)]);
+  assert.deepEqual(events,["verify","idle?","idle?","idle?","verify","reload"]);
+});

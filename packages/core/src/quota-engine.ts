@@ -266,7 +266,6 @@ export function normalizeOfficialQuotaBuckets(
 ): LocalQuotaBucketState[] {
   const groups = raw.response?.groups ?? raw.command?.data?.groups ?? [];
   const results: LocalQuotaBucketState[] = [];
-  const seenIds = new Set<string>();
 
   for (const grp of groups) {
     const groupName =
@@ -284,7 +283,7 @@ export function normalizeOfficialQuotaBuckets(
       if (typeof rawId !== "string") continue;
       const bucketId = sanitizeBucketId(rawId);
       // Strictly tracks Antigravity model quota pools only — ignore any Flow credit buckets
-      if (bucketId.length < 2 || seenIds.has(bucketId) || isFlowBucket(bucketId)) {
+      if (bucketId.length < 2 || isFlowBucket(bucketId)) {
         continue;
       }
 
@@ -317,9 +316,16 @@ export function normalizeOfficialQuotaBuckets(
         (b as { name?: string }).name ??
         bucketId;
       const windowStr =
-        b.window ?? (bucketId.includes("weekly") ? "7d" : "5h");
+        b.window ?? (/-(weekly|7d)$/i.test(bucketId) ? "7d" : "5h");
 
-      seenIds.add(bucketId);
+      // Prefer a current reading, then the lower balance on duplicate provider rows.
+      const prior = results.findIndex(row => row.bucketId === bucketId);
+      if (prior !== -1) {
+        const prev = results[prior];
+        if (prev.likelyReset !== likelyReset ? likelyReset : prev.remainingPpm < remainingPpm ||
+          (prev.remainingPpm === remainingPpm && (prev.resetAtMs ?? 0) >= (resetAtMs ?? 0))) continue;
+        results.splice(prior, 1);
+      }
       results.push({
         bucketId,
         displayName,

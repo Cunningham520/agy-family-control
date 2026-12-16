@@ -534,14 +534,16 @@ export async function sendStatelessSyncPulse(params: {
   let lastResponse: SyncPulseResponse | null = null;
   let proxyUsed = false;
 
+  let batchLimit = 100;
+  let deferOptional = false;
   for (let chunkIdx = 0; chunkIdx < MAX_PULSE_DRAIN_CHUNKS; chunkIdx++) {
-    const isFirstChunk = chunkIdx === 0;
+    const isFirstChunk = chunksSent === 0;
     const rawCandidates = params.reportingPaused
       ? []
       : params.stateDb.dequeuePendingOutboundEvents({
           accountBlindId: params.activeAccountBlindId,
           nowMs,
-          limit: 100,
+          limit: batchLimit,
         });
 
     if (!isFirstChunk && rawCandidates.length === 0) {
@@ -589,19 +591,24 @@ export async function sendStatelessSyncPulse(params: {
         : {}),
     };
 
-    // Quarantine any single oversized row (`> 63.5 KiB`) so healthy queued events keep draining cleanly!
+    // Optional reports are regenerated from local state. Prioritize meter, lease and events.
+    if (deferOptional || Buffer.byteLength(JSON.stringify(baseEnvelope)) > maxChunkBytes) {
+      delete baseEnvelope.ownerSealedModelBlobs;
+      delete baseEnvelope.calibrationSamples;
+      delete baseEnvelope.sessionWatermarks;
+    }
+    // First-pulse metadata must not cause otherwise valid events to be quarantined.
+    const envelopeOnly = isFirstChunk && rawCandidates.length > 0 &&
+      packEventsBatchWithinByteCap(baseEnvelope, rawCandidates, maxChunkBytes).length === 0;
     const workingCandidates = [...rawCandidates];
     let packedBatch = packEventsBatchWithinByteCap(
       baseEnvelope,
       workingCandidates,
       maxChunkBytes,
     );
-    while (packedBatch.length === 0 && workingCandidates.length > 0) {
+    while (!isFirstChunk && packedBatch.length === 0 && workingCandidates.length > 0) {
       const poisoned = workingCandidates.shift()!;
-      params.stateDb.markEventIdsDeadLetter(
-        [poisoned.eventId],
-        "oversized_payload",
-      );
+      if (!params.dryRun) params.stateDb.markEventIdsDeadLetter([poisoned.eventId], "oversized_payload");
       totalDeadLettered += 1;
       packedBatch = packEventsBatchWithinByteCap(
         baseEnvelope,
@@ -627,7 +634,7 @@ export async function sendStatelessSyncPulse(params: {
         payload: pulseBody,
         schema: SyncPulseRequestSchema,
         dryRun: params.dryRun,
-        nowMs: isFirstChunk ? nowMs : Date.now(),
+        nowMs: chunkIdx === 0 ? nowMs : Date.now(),
         timeoutMs: params.ctx.timeoutMs ?? 6_000,
       });
       if (fetchRes.proxyUsed) proxyUsed = true;
@@ -707,24 +714,25 @@ export async function sendStatelessSyncPulse(params: {
         }
       }
 
-      // Stop draining if all remaining candidates were packed or no progress possible
-      if (workingCandidates.length <= packedBatch.length || packedBatch.length === 0) {
+      if (envelopeOnly) continue;
+      if ((workingCandidates.length < batchLimit && workingCandidates.length <= packedBatch.length) || packedBatch.length === 0) {
         break;
       }
     } catch (err) {
+      if (err instanceof SyncHttpError && err.statusCode === 413 && !deferOptional &&
+          (baseEnvelope.ownerSealedModelBlobs || baseEnvelope.calibrationSamples || baseEnvelope.sessionWatermarks) &&
+          chunkIdx + 1 < MAX_PULSE_DRAIN_CHUNKS) {
+        deferOptional = true;
+        continue;
+      }
       if (packedBatch.length > 0 && !params.dryRun) {
         if (err instanceof SyncHttpError && err.permanentAuthRevoked) {
           // Permanent 401/403 device revocation: DO NOT spin retry backoff; caller halts sync!
-        } else if (
-          err instanceof SyncHttpError &&
-          (err.statusCode === 400 || err.statusCode === 413)
-        ) {
-          // Permanent payload/size rejection: dead-letter poisoned batch so future events drain cleanly!
-          params.stateDb.markEventIdsDeadLetter(
-            packedBatch.map((r) => r.eventId),
-            err.errorCode || `http_${err.statusCode}`,
-          );
-          totalDeadLettered += packedBatch.length;
+        } else if (err instanceof SyncHttpError && [400, 413].includes(err.statusCode) &&
+                   packedBatch.length > 1 && chunkIdx + 1 < MAX_PULSE_DRAIN_CHUNKS) {
+          // A gateway can reject the whole request. Keep the rows and try a smaller batch.
+          batchLimit = Math.ceil(packedBatch.length / 2);
+          continue;
         } else {
           // Transient error or HTTP 426 upgrade required: single backoff write (zero duplicate backoff!)
           params.stateDb.markBatchRetryBackoff(packedBatch, nowMs);

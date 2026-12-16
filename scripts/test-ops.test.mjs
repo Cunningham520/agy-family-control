@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.7.6', 'Root package.json must be version 0.7.6');
-  assert.equal(pluginManifest.version, '0.7.6', 'plugin.json must be version 0.7.6');
-  assert.equal(cliPkg.version, '0.7.6', 'packages/cli/package.json must be version 0.7.6');
+  assert.equal(rootPkg.version, '0.7.8', 'Root package.json must be version 0.7.8');
+  assert.equal(pluginManifest.version, '0.7.8', 'plugin.json must be version 0.7.8');
+  assert.equal(cliPkg.version, '0.7.8', 'packages/cli/package.json must be version 0.7.8');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.7.6');
+  assert.equal(manifest.version, '0.7.8');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.7.6"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.7.8"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -711,7 +711,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.6'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.8'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -1447,6 +1447,16 @@ test('2.41 workbench requires a verified desktop origin and matching debugger ta
   const {isAllowedAntigravityCdpTarget, desktopWorkbenchOrigin} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
   const item = {type:'page', id:'ABC123', url:'http://127.0.0.1:10946/',webSocketDebuggerUrl:'ws://127.0.0.1:9222/devtools/page/ABC123'};
   const origin = desktopWorkbenchOrigin(item);
+  const projected = {...item, url:item.url+'?project=fixture-no-project'};
+  assert.equal(desktopWorkbenchOrigin(projected), origin);
+  assert.equal(isAllowedAntigravityCdpTarget(projected,9222), false);
+  assert.equal(isAllowedAntigravityCdpTarget(projected,9222,origin), true);
+  for (const path of ['?project=', '?project=x&project=y', '?project=x&redirect=y',
+      '?project=x#page', '?project=%2F', '?project='+'a'.repeat(129), 'view/mcp-app%2Ffixture',
+      '?project=x/other','?redirect=x','?project=abc?x=1']) {
+    assert.equal(desktopWorkbenchOrigin({...item,url:item.url+path}),null);
+    assert.equal(isAllowedAntigravityCdpTarget({...item,url:item.url+path},9222,origin),false);
+  }
   assert.equal(isAllowedAntigravityCdpTarget(item,9222), false);
   assert.equal(isAllowedAntigravityCdpTarget(item,9222,origin), true);
   for (const change of [{url:item.url+'webview'},{url:item.url+'?redirect=x'},{id:'DEF'},{url:'http://127.0.0.1:9001/'},{type:'iframe'}]) {
@@ -1515,4 +1525,27 @@ test('personal sidebar uses the allocated share but never mistakes its exhaustio
   assert.equal(read(250_000).buckets[0].poolRemainingPercent,60);
   assert.equal(read(250_000,250_000).primaryPercent,50);
   assert.equal(read(250_000,250_000,true).primaryPercent,100);
+});
+
+test('a verified newer installation hands the HUD back to the host once, stale or mismatched signals do not', async t => {
+  const {verifiedSidecarUpgrade, watchSidecarUpgrade} = await import('../sidecars/monitor/main.mjs');
+  const dir = makeTempDir('agy-sidecar-release-');
+  const manifest = JSON.parse(readFileSync(join(REPO_ROOT,'integrity-manifest.json'),'utf8'));
+  const signal = {at:Date.now(),version:manifest.version,build:manifest.clientBuildHash};
+  assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal),false);
+  assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal,'99.0.0'),false);
+  for (const patch of [{build:'0'.repeat(64)},{at:Date.now()-70000},{version:'1.0.0-beta'}]) {
+    assert.equal(verifiedSidecarUpgrade(REPO_ROOT,{...signal,...patch},'0.0.1'),false);
+  }
+  assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal,'0.0.1'),true);
+  let count=0;
+  const stop = watchSidecarUpgrade(REPO_ROOT,dir,()=>{count++;},'0.0.1');
+  t.after(()=>{stop();rmSync(dir,{recursive:true,force:true});});
+  await new Promise(resolve=>setImmediate(resolve));
+  const file=join(dir,'sidecar-reload.json');
+  writeFileSync(file, JSON.stringify(signal));
+  for(let i=0;!count && i<50;i++)await new Promise(resolve=>setTimeout(resolve,40));
+  writeFileSync(file, JSON.stringify(signal));
+  await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal(count,1);
 });

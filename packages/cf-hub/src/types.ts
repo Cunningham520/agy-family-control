@@ -51,8 +51,9 @@ export const DO_FLUSH_INTERVAL_MS = 5 * 60_000; // 5-minute D1 batch flush
 export const DEVICE_FLUSH_TOUCH_INTERVAL_MS = 15 * 60_000; // 15-minute low-write-amp touch
 export const INGESTED_RETENTION_MS = 90 * 24 * 60 * 60_000; // 90-day dedup baseline
 export const D1_PRUNE_INTERVAL_MS = 24 * 60 * 60_000; // 24h low-freq D1 TTL pruning
-export const RESET_BUCKET_MS = 300_000; // 5-minute resetAtMs normalization bucket
-export const RESET_ROLLOVER_HYSTERESIS_MS = 120_000; // > prev + 120s required for new window
+// Accept previous clients' rounded windows, but preserve the provider timestamp going forward.
+export const RESET_BUCKET_MS = 300_000;
+export const RESET_ROLLOVER_HYSTERESIS_MS = 150_000;
 export const MAX_FUTURE_RESET_MS = 8 * 24 * 60 * 60_000; // +8d upper bound anti-poisoning
 export const RECONCILIATION_GRACE_MS = 10 * 60_000; // 10-minute backfill grace
 export const RECONCILIATION_GRACE_PULSES = 2; // 2-pulse backfill grace
@@ -73,7 +74,7 @@ export function normalizeWindowResetAtMs(
   ) {
     return 0;
   }
-  return Math.round(rawMs / RESET_BUCKET_MS) * RESET_BUCKET_MS;
+  return Math.round(rawMs);
 }
 
 export function isNewQuotaWindow(

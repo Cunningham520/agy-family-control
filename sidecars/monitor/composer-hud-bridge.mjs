@@ -217,11 +217,16 @@ function sanitizeSummaryForCdp(summary) {
  */
 // 2.41 serves its desktop UI from a random port owned by the bundled LS.
 // A page title or a localhost URL is never sufficient proof of ownership.
+// A new conversation can open at the same root with a single project selector.
+// Keep MCP panels, redirects and arbitrary nested URLs outside the workbench.
+const desktopSearch = /^(?:\?project=[A-Za-z0-9_-]{1,128})?$/;
 export function desktopWorkbenchOrigin(item) {
-  if (item?.type !== 'page' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/$/.test(item.url)) return null;
+  if (item?.type !== 'page' || typeof item.url !== 'string' || item.url.length > 180) return null;
   try {
     const url = new URL(item.url);
-    return url.port && url.href === item.url ? url.origin : null;
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
+        !desktopSearch.test(url.search) || item.url !== `${url.origin}/${url.search}`) return null;
+    return url.origin;
   } catch { return null; }
 }
 
@@ -744,7 +749,7 @@ class PassiveCdpTargetClient {
     if (!this.ws || !this.ready) return Promise.reject(new Error('not_connected'));
     if (method === 'Runtime.evaluate' && this.verifiedOrigin) {
       // Also guard every evaluation against navigation after discovery.
-      params = { ...params, expression: `location.origin === ${JSON.stringify(this.verifiedOrigin)} && location.pathname === '/' && (${params.expression.replace(/;$/, '')})` };
+      params = { ...params, expression: `location.origin === ${JSON.stringify(this.verifiedOrigin)} && location.pathname === '/' && !location.hash && ${desktopSearch}.test(location.search) && (${params.expression.replace(/;$/, '')})` };
     }
     const id = this.nextId++;
     return new Promise((resolveSend, rejectSend) => {

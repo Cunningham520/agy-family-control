@@ -41,7 +41,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.7.6';
+export const SIDECAR_VERSION = '0.7.8';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -1425,7 +1425,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.6' : '配额简栏 · v0.7.6'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.8' : '配额简栏 · v0.7.8'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1538,7 +1538,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.7.6',
+          subTag: '配额简栏 · v0.7.8',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1630,7 +1630,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.7.6',
+          subTag: 'Quota Mini · v0.7.8',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -2563,6 +2563,54 @@ export function startLightweightIdentityWatcher({
  * Starts the monitor sidecar using `sidecar_sdk` when available inside Antigravity Desktop,
  * or falls back cleanly to a loopback-only `node:http` server (or no-op if no port is set).
  */
+// Only the current sidecar may release itself. The desktop supervisor owns
+// process startup. No PID or executable path is accepted from the signal.
+export function verifiedSidecarUpgrade(root, signal, current = SIDECAR_VERSION) {
+  try {
+    if (!signal || !Number.isSafeInteger(signal.at) || Math.abs(Date.now() - signal.at) > 60000 ||
+        typeof signal.version !== 'string' || !/^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/.test(signal.version) ||
+        typeof signal.build !== 'string' || !/^[a-f0-9]{64}$/.test(signal.build)) return false;
+    const next = signal.version.split('.').map(Number), prior = current.split('.').map(Number);
+    const changed = next.findIndex((n, i) => n !== prior[i]);
+    if (changed < 0 || next[changed] <= prior[changed]) return false;
+    const plugin = readLocalJsonSafe(join(root, 'plugin.json'));
+    const manifest = readLocalJsonSafe(join(root, 'integrity-manifest.json'));
+    if (plugin?.name !== 'agy-family-control' || plugin.version !== signal.version ||
+        manifest?.version !== signal.version || manifest.clientBuildHash !== signal.build) return false;
+    const files = manifest.files;
+    const canonical = Object.keys(files).sort().map(name => `${name}:${files[name]}\n`).join('');
+    if (createHash('sha256').update(canonical).digest('hex') !== signal.build) return false;
+    const dir = 'sidecars/monitor/';
+    for (const name of ['plugin.json', ...['main.mjs','sidecar.json','composer-hud-bridge.mjs',
+          'composer-hud-client.js','win32-toast.mjs','win32-vote-popup.mjs'].map(file => dir + file)]) {
+      const file = join(root, name);
+      if (realpathSync(file) !== join(realpathSync(root), name) ||
+          createHash('sha256').update(readFileSync(file)).digest('hex') !== files[name]) return false;
+    }
+    return readLocalJsonSafe(join(root,dir,'sidecar.json'))?.restart_policy === 'always';
+  } catch { return false; }
+}
+
+export function watchSidecarUpgrade(root, dataDir, release, current = SIDECAR_VERSION) {
+  let watcher, stopped = false;
+  const stop = () => { stopped = true; watcher?.close(); };
+  const check = () => {
+    if (stopped) return;
+    const signal = readLocalJsonSafe(join(dataDir,'sidecar-reload.json'));
+    if (!verifiedSidecarUpgrade(root, signal, current)) return;
+    stop();
+    release();
+  };
+  try {
+    watcher = fsWatch(dataDir, {persistent:false}, (_, name) => {
+      if (!name || String(name) === 'sidecar-reload.json') check();
+    });
+    watcher.on('error', stop);
+    queueMicrotask(check);
+  } catch { stop(); }
+  return stop;
+}
+
 export async function startMonitorSidecar({
   argv = process.argv.slice(2),
   env = process.env,
@@ -2581,7 +2629,7 @@ export async function startMonitorSidecar({
   let runtimeLocaleOverride = null;
   let hudBridge = null;
   let identityWatcher = null;
-  let heartbeatTimer = null;
+  let stopUpgradeWatcher = null;
   let heartbeatCleaned = false;
   let sidecarPrefs = readSidecarPrefs(pluginDataDir);
 
@@ -2628,10 +2676,8 @@ export async function startMonitorSidecar({
     heartbeatCleaned = true;
     identityWatcher?.stop();
     identityWatcher = null;
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
+    stopUpgradeWatcher?.();
+    stopUpgradeWatcher = null;
     for (const filePath of [heartbeatPath, legacyStatusPath]) {
       try {
         if (!existsSync(filePath)) continue;
@@ -2650,6 +2696,14 @@ export async function startMonitorSidecar({
     // Event-driven liveness: write PID + timestamp once on startup (and on HUD attach/detach);
     // consumers verify live PID via `process.kill(pid, 0)` without needing any polling timer.
     writeSidecarHeartbeat();
+    if (isDirectRun && !hasExplicitListenPort && env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
+      const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+      stopUpgradeWatcher = watchSidecarUpgrade(root, pluginDataDir, () => {
+        hudBridge?.stop();
+        cleanupSidecarHeartbeat();
+        process.exit(0);
+      });
+    }
     process.once('exit', cleanupSidecarHeartbeat);
     process.once('SIGINT', () => {
       cleanupSidecarHeartbeat();
@@ -2867,6 +2921,7 @@ export async function startMonitorSidecar({
   const preloadJs = findPreloadJs(env);
   const cleanToken = typeof env.ANTIGRAVITY_SIDECAR_UI_TOKEN === 'string' ? env.ANTIGRAVITY_SIDECAR_UI_TOKEN.trim() : '';
 
+  const privateJsonHeaders = Object.freeze({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${BIND_HOST}:${port}`);
     if (req.method === 'GET' && url.pathname === '/preload.js') {
@@ -2883,24 +2938,24 @@ export async function startMonitorSidecar({
     }
     if (req.method === 'GET' && url.pathname === '/api/quota-status') {
       if (!verifySidecarToken(req, cleanToken)) {
-        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(401, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
       const reqLang = normalizeLocale(url.searchParams.get('lang'));
       const summary = readCurrentSummary(reqLang);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.writeHead(200, privateJsonHeaders);
       res.end(JSON.stringify(summary));
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/lang') {
       if (!verifyLoopbackPostOrigin(req)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(403, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'origin_forbidden' }));
         return;
       }
       if (!verifySidecarToken(req, cleanToken)) {
-        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(401, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
@@ -2911,22 +2966,22 @@ export async function startMonitorSidecar({
         persistLocalePreference(statePath, next);
         const summary = readCurrentSummary(next);
         hudBridge?.pushNow();
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, privateJsonHeaders);
         res.end(JSON.stringify({ ok: true, locale: summary.locale, tabTitle: summary.tabTitle }));
       } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(400, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'invalid_request' }));
       }
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/settings') {
       if (!verifyLoopbackPostOrigin(req)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(403, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'origin_forbidden' }));
         return;
       }
       if (!verifySidecarToken(req, cleanToken)) {
-        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(401, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
@@ -2935,22 +2990,22 @@ export async function startMonitorSidecar({
         persistSettingsPatch(statePath, body);
         const summary = readCurrentSummary();
         hudBridge?.pushNow();
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, privateJsonHeaders);
         res.end(JSON.stringify({ ok: true, settings: summary.settings }));
       } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(400, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'invalid_request' }));
       }
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/refresh') {
       if (!verifyLoopbackPostOrigin(req)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(403, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'origin_forbidden' }));
         return;
       }
       if (!verifySidecarToken(req, cleanToken)) {
-        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(401, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
@@ -2959,22 +3014,22 @@ export async function startMonitorSidecar({
         const result = hudBridge
           ? await hudBridge.triggerManualRefresh(cur.locale, false)
           : { ok: true, message: 'ok' };
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, privateJsonHeaders);
         res.end(JSON.stringify({ ok: Boolean(result?.ok), message: result?.message || 'ok', summary: readCurrentSummary() }));
       } catch {
-        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(500, privateJsonHeaders);
         res.end(JSON.stringify({ ok: false, error: 'refresh_failed' }));
       }
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/dnd') {
       if (!verifyLoopbackPostOrigin(req)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(403, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'origin_forbidden' }));
         return;
       }
       if (!verifySidecarToken(req, cleanToken)) {
-        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(401, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
@@ -2983,22 +3038,22 @@ export async function startMonitorSidecar({
         const mins = Math.max(0, Math.min(480, Number(body?.minutes) || 0));
         updateDnd(mins > 0 ? Date.now() + mins * 60_000 : null);
         hudBridge?.pushNow();
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, privateJsonHeaders);
         res.end(JSON.stringify({ ok: true, dndUntilMs: sidecarPrefs.dndUntilMs }));
       } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(400, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'invalid_request' }));
       }
       return;
     }
     if (req.method === 'POST' && url.pathname === '/api/reminders') {
       if (!verifyLoopbackPostOrigin(req)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(403, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'origin_forbidden' }));
         return;
       }
       if (!verifySidecarToken(req, cleanToken)) {
-        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(401, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'unauthorized' }));
         return;
       }
@@ -3021,10 +3076,10 @@ export async function startMonitorSidecar({
               updateReminders(list);
               return list;
             })();
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(200, privateJsonHeaders);
         res.end(JSON.stringify({ ok: true, reminders: next }));
       } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.writeHead(400, privateJsonHeaders);
         res.end(JSON.stringify({ error: 'invalid_request' }));
       }
       return;

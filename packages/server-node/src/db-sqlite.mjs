@@ -187,7 +187,9 @@ class NodeD1PreparedStatement {
     return firstRow;
   }
 
-  async all() {
+  async all() { return this.allSync(); }
+
+  allSync() {
     const stmt = this.sqlite.prepare(this.sqlText);
     const rows =
       this.boundValues.length > 0
@@ -208,7 +210,9 @@ class NodeD1PreparedStatement {
     };
   }
 
-  async run() {
+  async run() { return this.runSync(); }
+
+  runSync() {
     const stmt = this.sqlite.prepare(this.sqlText);
     const res =
       this.boundValues.length > 0
@@ -266,9 +270,9 @@ export async function createD1SqliteAdapter({
         for (const st of statements) {
           const trimmed = String(st.sqlText || "").trim().toUpperCase();
           if (trimmed.startsWith("SELECT") || /\bRETURNING\b/i.test(trimmed)) {
-            out.push(await st.all());
+            out.push(st.allSync());
           } else {
-            out.push(await st.run());
+            out.push(st.runSync());
           }
         }
         sqlite.exec("RELEASE SAVEPOINT d1_node_batch");

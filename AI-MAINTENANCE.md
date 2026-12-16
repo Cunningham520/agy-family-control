@@ -1,6 +1,6 @@
 # agy-family-control 仓库接手说明
 
-从 `package.json`、`plugin.json` 和 [CHANGELOG.md](./CHANGELOG.md) 确认源码版本。核实对外发布时另查 GitHub 最新稳定标签、安装目录和实际服务响应。三个版本可能不同。当前维护基线为 **v0.7.6**。
+从 `package.json`、`plugin.json` 和 [CHANGELOG.md](./CHANGELOG.md) 确认源码版本。核实对外发布时另查 GitHub 最新稳定标签、安装目录和实际服务响应。三个版本可能不同。当前正式版为 **v0.7.8**，包含 v0.7.7 候选版的改动。升级回归应覆盖空闲检查、旧会话发现磁盘新版、重载失败后重试及手动恢复。切号分别检查本机身份、家庭席位与 HUD。
 
 ## 按任务找文件
 

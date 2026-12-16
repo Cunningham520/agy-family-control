@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = resolve(__dirname, '..');
 
-export const INTEGRITY_VERSION = '0.7.6';
+export const INTEGRITY_VERSION = '0.7.8';
 
 export const TRACKED_INTEGRITY_FILES = [
   'plugin.json',

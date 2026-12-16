@@ -8,10 +8,10 @@ import {
   utf8Bytes,
 } from "./types.ts";
 
-export const HUB_VERSION = "0.7.6";
+export const HUB_VERSION = "0.7.8";
 
 export const DASHBOARD_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 const HSTS_HEADER_VALUE = "max-age=63072000; includeSubDomains; preload";
 const STATIC_CACHE_CONTROL = "private, max-age=300, must-revalidate";

@@ -917,10 +917,12 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
   }
 
   public refreshNow(opts?: {
+    identityOnly?: boolean;
     dryRunSync?: boolean;
     leaseAction?: RuntimeLeaseActionInput;
   }): Promise<QuotaStateSnapshot> {
     return this.inner.refreshNow({
+      identityOnly: opts?.identityOnly,
       dryRunSync: opts?.dryRunSync,
       leaseAction: opts?.leaseAction,
     });
@@ -1229,6 +1231,7 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   }
 
   public async refreshNow(opts?: {
+    identityOnly?: boolean;
     dryRunSync?: boolean;
     leaseAction?: RuntimeLeaseActionInput;
   }): Promise<QuotaStateSnapshot> {
@@ -1558,7 +1561,11 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
     const grantId = randomUUID();
     const nowMs = Date.now();
     const targetBucket = snap.buckets.find((b) => b.bucketId === input.bucketId);
-    const windowResetAtMs = targetBucket?.resetAtMs ?? nowMs + 5 * 3_600_000;
+    const windowResetAtMs = targetBucket?.resetAtMs;
+    if (!windowResetAtMs || windowResetAtMs <= nowMs) {
+      return {requested:false, message:isZh ? "请先刷新配额，确认当前窗口的重置时间后再申请。" :
+        "Refresh quota to confirm the current reset time before requesting a grant."};
+    }
 
     if (!config.familyId || !config.hubApiBaseUrl) {
       return {

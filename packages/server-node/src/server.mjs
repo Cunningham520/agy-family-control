@@ -20,6 +20,7 @@ const PROXY_HEADERS_ALL = new Set([
   "x-forwarded-proto",
 ]);
 const SAFE_HOST_RE = /^[A-Za-z0-9.\-:\[\]]{1,255}$/;
+const ERROR_HEADERS = Object.freeze({"Content-Type":"application/json; charset=utf-8", "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff"});
 const MAX_HTTP_BODY_BYTES = 256 * 1024;
 
 function randomHexSecret(bytes = 24) {
@@ -113,10 +114,10 @@ export async function startNodeServer({
       const rawPath = req.url || "/";
       if (
         !rawPath.startsWith("/") ||
-        rawPath.startsWith("//") ||
+        rawPath.startsWith("//") || rawPath.includes("\\") ||
         /[\r\n\0]/.test(rawPath)
       ) {
-        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.writeHead(400, ERROR_HEADERS);
         res.end(JSON.stringify({ error: "invalid_request_url" }));
         return;
       }
@@ -135,10 +136,13 @@ export async function startNodeServer({
       )
         .split(",")[0]
         .trim();
-      const reqHost = SAFE_HOST_RE.test(candidateHost)
-        ? candidateHost
-        : `127.0.0.1:${port}`;
-      const url = new URL(rawPath, `${proto}://${reqHost}`);
+      const base = `${proto}://${candidateHost}`;
+      if (!SAFE_HOST_RE.test(candidateHost) || !URL.canParse(base) || !URL.canParse(rawPath, base)) {
+        res.writeHead(400, ERROR_HEADERS);
+        res.end(JSON.stringify({ error: "invalid_request_url" }));
+        return;
+      }
+      const url = new URL(rawPath, base);
 
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {
@@ -156,7 +160,7 @@ export async function startNodeServer({
         for await (const chunk of req) {
           total += chunk.length;
           if (total > MAX_HTTP_BODY_BYTES) {
-            res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+            res.writeHead(413, ERROR_HEADERS);
             res.end(JSON.stringify({ error: "payload_too_large" }));
             return;
           }
@@ -196,7 +200,7 @@ export async function startNodeServer({
         res.end(buf);
       }
     } catch {
-      res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      res.writeHead(500, ERROR_HEADERS);
       res.end(JSON.stringify({ error: "internal_error" }));
     }
   });
@@ -291,7 +295,7 @@ if (isMain) {
       );
       if (inst.generatedAdminToken) {
         console.log(
-          `[agy-family-control] Generated temporary DASHBOARD_ADMIN_TOKEN (set env var in production): ${inst.dashboardAdminToken}`,
+          "[agy-family-control] No persistent dashboard credential configured. Set DASHBOARD_ADMIN_TOKEN and restart for admin access.",
         );
       }
       const shutdown = async () => {

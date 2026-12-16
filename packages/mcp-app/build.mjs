@@ -30,10 +30,9 @@ const NODE_EXTERNALS = Array.from(
 
 async function buildUiSingleFileHtml() {
   const uiEntry = path.join(__dirname, "src", "ui", "app.ts");
-  const stylesEntry = path.join(__dirname, "src", "ui", "styles.ts");
+  const { APP_CSS } = await import("./src/ui/styles.ts");
 
-  const [uiBundle, cssBundle] = await Promise.all([
-    esbuild.build({
+  const uiBundle = await esbuild.build({
       entryPoints: [uiEntry],
       bundle: true,
       platform: "browser",
@@ -47,31 +46,14 @@ async function buildUiSingleFileHtml() {
       define: {
         "process.env.NODE_ENV": '"production"',
       },
-    }),
-    esbuild.build({
-      entryPoints: [stylesEntry],
-      bundle: true,
-      platform: "neutral",
-      format: "cjs",
-      target: ["es2022"],
-      write: false,
-    }),
-  ]);
+    });
 
   const rawJs = uiBundle.outputFiles[0].text;
   // Escape any "</script" sequence inside JS literals so HTML parser never terminates <script> early
   const safeInlineJs = rawJs.replace(/<\/script/gi, "<\\/script");
 
   // Extract APP_CSS from styles module for zero-flash <head> injection
-  let inlineCss = "";
-  try {
-    const mod = { exports: {} };
-    const fn = new Function("module", "exports", cssBundle.outputFiles[0].text);
-    fn(mod, mod.exports);
-    inlineCss = typeof mod.exports.APP_CSS === "string" ? mod.exports.APP_CSS : "";
-  } catch {
-    inlineCss = "";
-  }
+  let inlineCss = APP_CSS;
 
   // Remove source-only annotations and indentation while keeping the inline sheet readable.
   inlineCss = inlineCss.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^[ \t]+/gm, "").replace(/\n{2,}/g, "\n");

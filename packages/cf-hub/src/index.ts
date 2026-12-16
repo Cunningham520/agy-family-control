@@ -361,21 +361,16 @@ function viewDigest(env: Env, familyId: string, code: string) {
 }
 
 async function usagePreview(env: Env, familyId: string, nowMs: number): Promise<Response> {
-    const [summary, live] = await Promise.all([
-      queryDashboardSummary(env.DB,familyId,nowMs),
-      getFamilyHubStub(env,familyId).fetch("https://do.internal/internal/live-state"),
-    ]);
-    const state = live.ok ? await live.json() as {recentConversationIds?:string[];
-      liveLedger?:{bucketId:string;officialSampledAtMs:number;officialRemPpm:number|null;windowResetAtMs:number}[]} : null;
-    const latest = new Map<string,{bucketId:string;updatedAtMs:number;remainingPpm:number;resetAtMs:number}>();
-    for (const row of state?.liveLedger ?? []) {
-      if (row.windowResetAtMs <= nowMs || row.officialRemPpm == null || !row.officialSampledAtMs || row.officialSampledAtMs <= (latest.get(row.bucketId)?.updatedAtMs ?? 0)) continue;
-      latest.set(row.bucketId,{bucketId:row.bucketId,updatedAtMs:row.officialSampledAtMs,remainingPpm:row.officialRemPpm,resetAtMs:row.windowResetAtMs});
-    }
-    return dashboardJson({familyId:familyId,serverTimeMs:nowMs,todayKey:summary.todayKey,
-      steps:summary.todayTotals.stepsCount, tokens:summary.todayTotals.totalTokens,
-      online:state?.recentConversationIds?.length ?? null,
-      buckets:[...latest.values()]});
+  const todayKey = new Date(nowMs).toISOString().slice(0,10);
+  const [totals, live] = await Promise.all([
+    env.DB.prepare(`SELECT SUM(steps_count) AS steps, SUM(total_tokens) AS tokens
+      FROM usage_rollups_daily WHERE family_id=? AND day_key=?`).bind(familyId,todayKey)
+      .first<{steps:number|null; tokens:number|null}>(),
+    getFamilyHubStub(env,familyId).fetch("https://do.internal/internal/usage-preview"),
+  ]);
+  const state = live.ok ? await live.json() as {online:number; buckets:unknown[]} : null;
+  return dashboardJson({familyId,serverTimeMs:nowMs,todayKey,steps:totals?.steps ?? 0,
+    tokens:totals?.tokens ?? 0,online:state?.online ?? null,buckets:state?.buckets ?? []});
   }
 
 async function enforceAgentNonce(

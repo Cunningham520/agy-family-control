@@ -1035,7 +1035,7 @@ export class LocalStateDatabase {
     try {
       for (const item of sentBatch) {
         const nextCount = item.retryCount + 1;
-        const delaySec = Math.min(1800, 30 * Math.pow(2, item.retryCount));
+        const delaySec = Math.min(1800, 30 * Math.pow(2, item.retryCount)) * (0.85 + 0.15 * Math.random());
         stmt.run(nextCount, Math.trunc(nowMs + delaySec * 1000), item.eventId);
       }
       this.db.exec("COMMIT");
@@ -1766,7 +1766,10 @@ async function scanTranscriptIncrementalAttempt(
       inheritedModel = existingCp.current_inherited_model || "unknown";
     }
 
-    const bytesToRead = Math.max(0, fileLen - readStartOffset);
+    // An unchanged partial JSON line cannot yield a new event. Never checkpoint past it.
+    const unchangedTail = !fullRescanned && existingCp && existingCp.file_len === fileLen &&
+      existingCp.mtime_ms === mtimeMs && readStartOffset < fileLen;
+    const bytesToRead = unchangedTail ? 0 : Math.max(0, fileLen - readStartOffset);
     tailBuffer = Buffer.allocUnsafe(bytesToRead);
     let totalRead = 0;
     while (totalRead < bytesToRead) {

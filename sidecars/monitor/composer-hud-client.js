@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.7.6';
+  var HUD_VERSION = '0.7.8';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken
@@ -80,6 +80,8 @@
   ];
   var SETTINGS_BUTTON_CANDIDATES = [
     '[data-testid="settings-button"]',
+    '[data-testid="sidebar-settings-button"]',
+    'button[aria-label="账号"]',
     '[data-testid="account-button"]',
     'button[aria-label*="Settings" i]',
     'button[aria-label*="设置"]',
@@ -1386,8 +1388,12 @@
 
   function findSettingsButton() {
     for (var i = 0; i < SETTINGS_BUTTON_CANDIDATES.length; i++) {
-      var hit = findFirstBySelector(document, SETTINGS_BUTTON_CANDIDATES[i], 0);
-      if (hit) return hit;
+      var hits = [];
+      collectBySelector(document, SETTINGS_BUTTON_CANDIDATES[i], hits, 0);
+      for (var j = 0; j < hits.length; j++) {
+        var hit = hits[j];
+        if (!hit.disabled && !hit.closest('[data-agy-ext-root], [data-agy-powertools-root]') && hit.getClientRects().length) return hit;
+      }
     }
     return null;
   }
@@ -3101,17 +3107,23 @@
   function triggerOfficialAccountMenu(t) {
     var clicked = false;
     try {
+      var nav = '[data-testid="settings-nav-item-Account" i], [role="dialog"] [role="tab"][aria-label="Account" i], [role="dialog"] [role="tab"][aria-label="账号"], [role="dialog"] [role="tab"][aria-label="账户"]';
+      var existing = findFirstBySelector(document, nav, 0);
+      if (existing && existing.getClientRects().length) { if (existing.getAttribute('aria-selected') !== 'true') existing.click(); return; }
       var settingsBtn = findSettingsButton();
       if (settingsBtn && typeof settingsBtn.click === 'function') {
         settingsBtn.click();
         clicked = true;
+        if (settingsBtn.getAttribute('data-testid') === 'account-button') return;
         // Navigate only to the official Account tab. The user chooses the login there.
         var tries = 0;
         function openAccountTab() {
           if (disposed) return;
-          var tab = document.querySelector('[role="dialog"] button[data-testid="settings-nav-item-Account"]');
-          if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
-          else if (!tab && ++tries < 6) setTimeout(openAccountTab, 100);
+          var tab = findFirstBySelector(document, nav, 0);
+          if (tab && tab.getClientRects().length && !tab.disabled) {
+            if (tab.getAttribute('aria-selected') !== 'true') tab.click();
+          } else if (++tries < 20) setTimeout(openAccountTab, 100);
+          else showToast({ message: t.switchOpenMenuFallbackMsg, tone: 'warn', durationMs: 5000 });
         }
         setTimeout(openAccountTab, 60);
       }

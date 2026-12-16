@@ -1562,7 +1562,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.6 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.7.8 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5930,7 +5930,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.6 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.7.8 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6788,7 +6788,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.6 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.7.8 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -7335,6 +7335,8 @@ let appState = {
 let lastMemberNameMap = new Map();
 let lastMemberProfileMap = new Map();
 let dashboardGeneration = 0;
+let chatRequest = 0;
+let lastVisibleRefresh = 0;
 let lastActivityMs = Date.now();
 let activeModalCloseCb = null;
 let modalInvokingElement = null;
@@ -8905,7 +8907,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.7.6 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.7.8 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -9225,15 +9227,13 @@ function syncGrantResetFieldFromBucket(bucketId) {
   const byBucket = getBucketMapFromSummary();
   const row = byBucket.get(bucketId);
   const nowMs = Date.now();
-  const fallbackMs = isWeeklyBucket(bucketId)
-    ? nowMs + 7 * 86_400_000
-    : nowMs + 5 * 3_600_000;
+  const fallbackMs = 0;
   const resolvedMs =
     row && Number(row.windowResetAtMs || 0) > nowMs
       ? Number(row.windowResetAtMs)
       : fallbackMs;
   if (resetInput) resetInput.value = String(resolvedMs);
-  if (resetDisplay) resetDisplay.textContent = formatResetCombined(resolvedMs, nowMs);
+  if (resetDisplay) resetDisplay.textContent = resolvedMs ? formatResetCombined(resolvedMs, nowMs) : "—";
 }
 
 function applyKeyringDrawerState() {
@@ -12901,7 +12901,10 @@ async function renderChatSection(familyId, memberNameMap) {
 
           if (!appState.isDemo) {
             try {
+              const request = ++chatRequest;
+              const epoch = dashboardGeneration;
               const res = await apiFetch("/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(rm.roomId));
+              if (epoch !== dashboardGeneration || request !== chatRequest) return;
               appState.chatMessages = res.messages || [];
             } catch (err) { showBanner(err.message, "warn"); return; }
           }
@@ -13630,6 +13633,7 @@ function clearFamilyViews() {
   if (status) status.textContent = "";
 }
 async function updateFamilyView(id, record) {
+  if (document.hidden || document.visibilityState === "hidden") return;
   const zh = appState.locale === "zh-CN";
   const status = document.getElementById("family-view-status");
   record.abort?.abort();
@@ -13660,7 +13664,8 @@ async function updateFamilyView(id, record) {
     remove.onclick=()=>{ familyViews.delete(id); clearTimeout(record.timer); record.abort?.abort(); card.remove(); };
     card.append(refresh,remove);
     clearTimeout(record.timer);
-    record.timer=setTimeout(()=>{if(current()) void updateFamilyView(id,record);},60000);
+    record.card.hidden = false;
+    record.timer=setTimeout(()=>{if(current() && document.visibilityState !== "hidden") void updateFamilyView(id,record);},60000);
     status.textContent="";
   } catch {
     if (!current()) return;
@@ -13907,14 +13912,24 @@ async function loadLiveDashboard(quiet = false) {
       appState.expectedClientHashes = [];
     }
 
+    if (generation !== dashboardGeneration) return;
     if (appState.chatRooms.length > 0) {
       if (!appState.activeChatRoomId || !appState.chatRooms.some((r) => r.roomId === appState.activeChatRoomId)) {
         appState.activeChatRoomId = appState.chatRooms[0].roomId;
       }
+      const request = ++chatRequest;
+      const room = appState.activeChatRoomId;
+      const messageCount = appState.chatMessages.length;
       const msgRes = await apiFetch(
         "/api/v1/dashboard/chat/messages?roomId=" + encodeURIComponent(appState.activeChatRoomId),
       );
-      appState.chatMessages = msgRes.messages || [];
+      if (generation !== dashboardGeneration || request !== chatRequest || room !== appState.activeChatRoomId) return;
+      const received = msgRes.messages || [];
+      const incoming = appState.chatMessages.slice(messageCount).filter(m => m.roomId === room && !received.some(r => r.msgId === m.msgId));
+      appState.chatMessages = received.concat(incoming);
+    } else {
+      appState.activeChatRoomId = null;
+      appState.chatMessages = [];
     }
 
     if (!quiet || !appState.ws) connectDashboardWebSocket();
@@ -14871,11 +14886,23 @@ function wireEvents() {
 
   // Wake refresh & WS reconnect on tab visibility return (\`B-07\`)
   document.addEventListener("visibilitychange", () => {
+    for (const [id, record] of familyViews) {
+      clearTimeout(record.timer);
+      if (document.visibilityState === "hidden") {
+        record.card.hidden = true;
+        const abort = record.abort;
+        record.abort = null;
+        abort?.abort();
+      } else if (record.card.hidden) void updateFamilyView(id, record);
+    }
     if (document.visibilityState === "visible" && !appState.isDemo && !appState.needsAdminAuth && !appState.needsBootstrap) {
       if (!appState.ws || appState.ws.readyState !== WebSocket.OPEN) {
         connectDashboardWebSocket();
       }
-      loadLiveDashboard(true);
+      if (Date.now() - lastVisibleRefresh > 3000) {
+        lastVisibleRefresh = Date.now();
+        void loadLiveDashboard(true);
+      }
     }
   });
 
@@ -15651,7 +15678,11 @@ function wireEvents() {
     e.preventDefault();
     const accountBlindId = document.getElementById("grant-blind-id")?.value?.trim() || "";
     const bucketId = document.getElementById("grant-bucket-id")?.value?.trim() || "3p-5h";
-    const windowResetAtMs = Number(document.getElementById("grant-reset-ms")?.value || Date.now() + 3_600_000);
+    const windowResetAtMs = Number(document.getElementById("grant-reset-ms")?.value);
+    if (!(windowResetAtMs > Date.now())) {
+      showBanner(appState.locale === "zh-CN" ? "请先刷新配额并确认重置时间。" : "Refresh quota to confirm the reset time.", "warn");
+      return;
+    }
     const extraPct = Number(document.getElementById("grant-extra-pct")?.value || 15);
     const noteText = document.getElementById("grant-reason-note")?.value?.trim() || "";
     const extraPpm = Math.min(1_000_000, Math.max(10_000, Math.round(extraPct * 10_000)));

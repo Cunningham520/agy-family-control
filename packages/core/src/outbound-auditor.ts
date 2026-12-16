@@ -549,26 +549,31 @@ export function recordOutboundAudit(
     options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath(),
   );
   const maxBytes = options?.maxFileBytes ?? DEFAULT_AUDIT_MAX_FILE_BYTES;
-  ensureDirSync(path.dirname(auditPath));
+  try {
+    ensureDirSync(path.dirname(auditPath));
 
-  const line = `${JSON.stringify(validatedEntry)}\n`;
-  const lineBytes = Buffer.byteLength(line, "utf8");
+    const line = `${JSON.stringify(validatedEntry)}\n`;
+    const lineBytes = Buffer.byteLength(line, "utf8");
 
-  withWindowsFsRetrySync(() => {
-    let currentSize = 0;
-    if (fs.existsSync(auditPath)) {
-      currentSize = fs.statSync(auditPath).size;
-    }
+    withWindowsFsRetrySync(() => {
+      let currentSize = 0;
+      if (fs.existsSync(auditPath)) {
+        currentSize = fs.statSync(auditPath).size;
+      }
 
-    if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
-      const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
-      safeUnlinkSync(backupPath);
-      fs.renameSync(auditPath, backupPath);
-    }
+      if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
+        const backupPath = `${auditPath.replace(/\.jsonl$/i, "")}.1.jsonl`;
+        safeUnlinkSync(backupPath);
+        fs.renameSync(auditPath, backupPath);
+      }
 
-    fs.appendFileSync(auditPath, line, { encoding: "utf8", mode: 0o600 });
-  });
+      fs.appendFileSync(auditPath, line, { encoding: "utf8", mode: 0o600 });
+    });
 
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error)) throw error;
+    console.warn("[family-control] Local audit write failed. Check disk space and file access.");
+  }
   return validatedEntry;
 }
 

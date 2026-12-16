@@ -367,6 +367,12 @@ export class FamilyHubDO implements DurableObject {
         PRIMARY KEY (device_id, event_id)
       )
     `);
+    // Record superseded payloads only on amendment. A lost acknowledgement must not
+    // turn a known older payload into a new correction. Novel lower values remain valid.
+    sql.exec(`CREATE TABLE IF NOT EXISTS superseded_payloads (
+      device_id TEXT NOT NULL, event_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
+      superseded_at_ms INTEGER NOT NULL, PRIMARY KEY (device_id,event_id,payload_hash))`);
+    sql.exec(`CREATE INDEX IF NOT EXISTS superseded_time ON superseded_payloads(superseded_at_ms)`);
 
     // 4. 5-minute batch D1 flush net-delta buffer
     sql.exec(`
@@ -714,9 +720,11 @@ export class FamilyHubDO implements DurableObject {
       this.env.DB.prepare(
         `SELECT grant_id, voter_account_blind_id, vote
          FROM quota_grant_votes
-         WHERE family_id = ?`,
+         WHERE family_id = ? AND grant_id IN (
+           SELECT grant_id FROM quota_override_grants WHERE family_id=? AND status='pending'
+         )`,
       )
-        .bind(familyId)
+        .bind(familyId, familyId)
         .all<{
           grant_id: string;
           voter_account_blind_id: string;
@@ -1782,12 +1790,14 @@ export class FamilyHubDO implements DurableObject {
           nowMs,
         );
         changed = true;
-        const affectedBuckets = new Set(expiring.map((e) => e.bucket_id));
-        for (const bucketId of affectedBuckets) {
-          const promoted = this.promoteNextWaitingSlotInner(bucketId, nowMs);
-          if (promoted) {
-            promotedBuckets.push({ bucketId, queueDepth: promoted.queueDepth });
-          }
+      }
+      // A lease can expire or be removed without any reservation expiring.
+      for (const {bucket_id} of sql.exec<{bucket_id:string}>(
+        `SELECT DISTINCT bucket_id FROM slot_queue WHERE status='waiting' AND reserved_until_ms > ?`, nowMs).toArray()) {
+        const promoted = this.promoteNextWaitingSlotInner(bucket_id, nowMs);
+        if (promoted) {
+          changed = true;
+          promotedBuckets.push({ bucketId: bucket_id, queueDepth: promoted.queueDepth });
         }
       }
       // Cleanup old released/expired rows > 24h
@@ -1818,15 +1828,18 @@ export class FamilyHubDO implements DurableObject {
     if (activeCnt > 0) return null;
 
     const nextWaiting = sql
-      .exec<{ queue_id: string }>(
-        `SELECT queue_id FROM slot_queue
+      .exec<{ queue_id: string; account_blind_id:string }>(
+        `SELECT queue_id, account_blind_id FROM slot_queue
          WHERE bucket_id = ? AND status = 'waiting' AND reserved_until_ms > ?
-         ORDER BY created_at_ms ASC
+         ORDER BY created_at_ms ASC, rowid ASC
          LIMIT 1`,
         bucketId,
         nowMs,
       )
       .toArray()[0];
+    if (nextWaiting && sql.exec(`SELECT 1 FROM active_leases WHERE bucket_id=? AND expires_at_ms>?
+      AND workload_kind IN ('heavy_goal','heavy_swarm') AND account_blind_id != ? LIMIT 1`,
+      bucketId, nowMs, nextWaiting.account_blind_id).toArray().length) return null;
 
     if (!nextWaiting) return null;
 
@@ -2437,7 +2450,7 @@ export class FamilyHubDO implements DurableObject {
             sql.exec(`UPDATE window_ledger_live SET used_cost_micro_usd=0, used_estimated_ppm=0,
               official_rem_ppm=1000000, official_sampled_at_ms=?, window_reset_at_ms=0, updated_at_ms=?
               WHERE bucket_id=? AND window_reset_at_ms <= ? AND official_sampled_at_ms <= ?`,
-              sampledAtMs, nowMs, b.bucketId, nowMs + 150_000, sampledAtMs);
+            sampledAtMs, nowMs, b.bucketId, Math.min(nowMs, sampledAtMs), sampledAtMs);
             if (existing) continue;
           }
           if (!existing) {
@@ -2715,7 +2728,9 @@ export class FamilyHubDO implements DurableObject {
           prevTb.deltaCost += ev.costMicroUsd;
           prevTb.deltaTokens += ev.totalTokens;
           touchedWindowBuckets.set(tbKey, prevTb);
-        } else if (existingIngested.payload_hash === ev.payloadHash) {
+        } else if (existingIngested.payload_hash === ev.payloadHash || sql.exec(
+          `SELECT 1 FROM superseded_payloads WHERE device_id=? AND event_id=? AND payload_hash=?`,
+          envelope.deviceId, ev.eventId, ev.payloadHash).toArray().length) {
           ack.unchanged += 1;
         } else {
           // Case 3: Step amendment or pricing calibration (`updated`, exact new - old delta!)
@@ -2729,12 +2744,15 @@ export class FamilyHubDO implements DurableObject {
               incomingTokens: ev.totalTokens,
             });
           }
+          sql.exec(`INSERT OR IGNORE INTO superseded_payloads VALUES (?,?,?,?)`,
+            envelope.deviceId, ev.eventId, existingIngested.payload_hash, nowMs);
           const oldIsProv =
             existingIngested.pricing_status === "provisional_priced" ? 1 : 0;
           const rollupKeyChanged =
             existingIngested.day_key !== dayKey ||
             existingIngested.bucket_id !== ev.bucketId ||
-            existingIngested.account_blind_id !== ev.accountBlindId;
+            existingIngested.account_blind_id !== ev.accountBlindId ||
+            !isSameQuotaWindow(existingIngested.window_reset_at_ms, normEventResetMs);
 
           sql.exec(
             `UPDATE ingested_events
@@ -2779,66 +2797,7 @@ export class FamilyHubDO implements DurableObject {
               nowMs,
               policySnap,
             );
-
-            // P1-10 Fix: Check whether the event is still unflushed in `pending_d1_flush`
-            // BEFORE inserting a negative adjustment into `pending_d1_rollup_adjustments`!
-            const pendingOldRow = sql
-              .exec<{
-                delta_steps_count: number;
-                delta_total_tokens: number;
-                delta_cost_micro_usd: number;
-                delta_provisional: number;
-              }>(
-                `SELECT delta_steps_count, delta_total_tokens, delta_cost_micro_usd, delta_provisional
-                 FROM pending_d1_flush
-                 WHERE device_id = ? AND event_id = ?`,
-                envelope.deviceId,
-                ev.eventId,
-              )
-              .toArray()[0];
-
-            if (!pendingOldRow) {
-              // Full old event was already flushed to D1 -> reverse full old key in D1
-              sql.exec(
-                `INSERT INTO pending_d1_rollup_adjustments (
-                   adj_id, day_key, account_blind_id, bucket_id,
-                   delta_steps, delta_tokens, delta_cost, delta_prov, created_at_ms
-                 ) VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?)`,
-                `${envelope.deviceId}:${ev.eventId}:${nowMs}`,
-                existingIngested.day_key,
-                existingIngested.account_blind_id,
-                existingIngested.bucket_id,
-                -existingIngested.total_tokens,
-                -existingIngested.cost_micro_usd,
-                -oldIsProv,
-                nowMs,
-              );
-            } else if (pendingOldRow.delta_steps_count <= 0) {
-              // Earlier version was flushed to D1, plus an unflushed in-place amendment was queued:
-              // reverse ONLY the portion actually committed to D1 so we never double-deduct!
-              const flushedTokens =
-                existingIngested.total_tokens - pendingOldRow.delta_total_tokens;
-              const flushedCost =
-                existingIngested.cost_micro_usd - pendingOldRow.delta_cost_micro_usd;
-              const flushedProv = oldIsProv - pendingOldRow.delta_provisional;
-              sql.exec(
-                `INSERT INTO pending_d1_rollup_adjustments (
-                   adj_id, day_key, account_blind_id, bucket_id,
-                   delta_steps, delta_tokens, delta_cost, delta_prov, created_at_ms
-                 ) VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?)`,
-                `${envelope.deviceId}:${ev.eventId}:${nowMs}`,
-                existingIngested.day_key,
-                existingIngested.account_blind_id,
-                existingIngested.bucket_id,
-                -flushedTokens,
-                -flushedCost,
-                -flushedProv,
-                nowMs,
-              );
-            }
-            // Else (`pendingOldRow.delta_steps_count > 0`): old key was NEVER flushed to D1 yet,
-            // so overwriting `pending_d1_flush` below moves the entire pending insert cleanly with 0 negative adjustment!
-
+            // Rollups debit the actual persisted revision inside the main DB transaction.
             sql.exec(
               `INSERT INTO pending_d1_flush (
                  device_id, event_id, account_blind_id, bucket_id, day_key,
@@ -4132,6 +4091,7 @@ export class FamilyHubDO implements DurableObject {
 
       sql.exec(`DELETE FROM active_leases WHERE device_id = ?`, deviceId);
       sql.exec(`DELETE FROM pending_d1_flush WHERE device_id = ?`, deviceId);
+      sql.exec(`DELETE FROM superseded_payloads WHERE device_id=?`, deviceId);
       sql.exec(`DELETE FROM ingested_events WHERE device_id = ?`, deviceId);
       sql.exec(
         `DELETE FROM member_device_activity_live WHERE device_id = ?`,
@@ -4152,6 +4112,7 @@ export class FamilyHubDO implements DurableObject {
       );
     });
 
+    this.expireAndPromoteSlotQueueSync(nowMs);
     await this.ctx.storage.delete(`dev_touch:${deviceId}`);
 
     for (const ws of this.ctx.getWebSockets(`device:${deviceId}`)) {
@@ -4178,7 +4139,12 @@ export class FamilyHubDO implements DurableObject {
    * 5-minute atomic per-chunk D1 flush, slot queue expiry, and low-frequency D1 TTL pruning (`alarm()`).
    * Registers a follow-up alarm ONLY when pending work or active leases/slots remain.
    */
-  public async alarm(): Promise<void> {
+  private flushInFlight?: Promise<void>;
+  public alarm(): Promise<void> {
+    return this.flushInFlight ??= this.flushOnce().finally(() => { this.flushInFlight = undefined; });
+  }
+
+  private async flushOnce(): Promise<void> {
     this.ensureSchema();
     const nowMs = getNowMs(this.env);
     const sql = this.ctx.storage.sql;
@@ -4198,6 +4164,7 @@ export class FamilyHubDO implements DurableObject {
         expiredLeasesRemoved = true;
       }
       sql.exec(`DELETE FROM seen_nonces WHERE expires_at_ms <= ?`, nowMs);
+      sql.exec(`DELETE FROM superseded_payloads WHERE superseded_at_ms<=?`, nowMs-INGESTED_RETENTION_MS);
       sql.exec(
         `DELETE FROM ingested_events WHERE ingested_at_ms <= ?`,
         nowMs - INGESTED_RETENTION_MS,
@@ -4276,7 +4243,12 @@ export class FamilyHubDO implements DurableObject {
       );
       const touchedDevices = new Set<string>();
 
-      const EVENT_CHUNK_SIZE = 24;
+      const hourlyEnabled = pendingRows.length > 0 && await this.env.DB.prepare(
+        "SELECT 1 FROM usage_rollups_hourly LIMIT 1").first().then(() => true, err => {
+          if (!isMissingSchemaError(err)) throw err;
+          return false;
+        });
+      const EVENT_CHUNK_SIZE = 16;
       for (let i = 0; i < pendingRows.length; i += EVENT_CHUNK_SIZE) {
         const chunk = pendingRows.slice(i, i + EVENT_CHUNK_SIZE);
         const statements: D1PreparedStatement[] = [];
@@ -4297,6 +4269,20 @@ export class FamilyHubDO implements DurableObject {
 
         for (const row of chunk) {
           touchedDevices.add(row.device_id);
+          // Debit the stored revision first. Replaying a committed batch (lost ACK) nets zero,
+          // even when an amendment moved the event to a different account, hour or pool.
+          for (const hourly of hourlyEnabled ? [false, true] : [false]) {
+            const table = hourly ? "usage_rollups_hourly" : "usage_rollups_daily";
+            const timeKey = hourly ? "r.hour_ms=(e.occurred_minute_ms/3600000)*3600000"
+              : "r.day_key=date(e.occurred_minute_ms/1000,'unixepoch')";
+            statements.push(this.env.DB.prepare(`UPDATE ${table} AS r SET
+              steps_count=MAX(0,r.steps_count-1), total_tokens=MAX(0,r.total_tokens-e.total_tokens),
+              cost_micro_usd=MAX(0,r.cost_micro_usd-e.cost_micro_usd), updated_at_ms=?
+              ${hourly ? '' : ", provisional_count=MAX(0,r.provisional_count-(e.pricing_status='provisional_priced'))"}
+              FROM usage_events AS e WHERE e.device_id=? AND e.event_id=? AND e.family_id=?
+              AND r.family_id=e.family_id AND r.account_blind_id=e.account_blind_id
+              AND r.bucket_id=e.bucket_id AND ${timeKey}`).bind(nowMs, row.device_id, row.event_id, familyId));
+          }
           statements.push(
             this.env.DB.prepare(
               `INSERT INTO usage_events (
@@ -4342,10 +4328,10 @@ export class FamilyHubDO implements DurableObject {
             deltaProv: 0,
             e2eeBreakdown: bd?.e2ee_model_breakdown ?? null,
           };
-          cur.deltaSteps += row.delta_steps_count;
-          cur.deltaTokens += row.delta_total_tokens;
-          cur.deltaCost += row.delta_cost_micro_usd;
-          cur.deltaProv += row.delta_provisional;
+          cur.deltaSteps++;
+          cur.deltaTokens += row.latest_total_tokens;
+          cur.deltaCost += row.latest_cost_micro_usd;
+          if (row.latest_pricing_status === "provisional_priced") cur.deltaProv++;
           rollupAgg.set(rKey, cur);
           if (bd) {
             consumedBreakdownKeys.push(rKey);
@@ -4396,12 +4382,7 @@ export class FamilyHubDO implements DurableObject {
           );
         }
 
-        // Commit THIS self-contained chunk atomically, then immediately delete ONLY its rows!
-        if (statements.length > 0) {
-          await this.env.DB.batch(statements);
-        }
-
-        // Best-effort update of pre-aggregated hourly rollups (`0006+` Member Detail Drill-Down)
+        // Commit events and both rollups together, before acknowledging any buffered rows.
         const hourlyAgg = new Map<
           string,
           {
@@ -4424,12 +4405,12 @@ export class FamilyHubDO implements DurableObject {
             deltaTokens: 0,
             deltaCost: 0,
           };
-          cur.deltaSteps += row.delta_steps_count;
-          cur.deltaTokens += row.delta_total_tokens;
-          cur.deltaCost += row.delta_cost_micro_usd;
+          cur.deltaSteps++;
+          cur.deltaTokens += row.latest_total_tokens;
+          cur.deltaCost += row.latest_cost_micro_usd;
           hourlyAgg.set(hk, cur);
         }
-        if (hourlyAgg.size > 0) {
+        if (hourlyEnabled && hourlyAgg.size > 0) {
           const hourlyStmts = Array.from(hourlyAgg.values()).map((h) =>
             this.env.DB.prepare(
               `INSERT INTO usage_rollups_hourly (
@@ -4455,18 +4436,14 @@ export class FamilyHubDO implements DurableObject {
               h.deltaCost,
             ),
           );
-          try {
-            await this.env.DB.batch(hourlyStmts);
-          } catch (err) {
-            if (!isMissingSchemaError(err)) throw err;
-          }
+          statements.push(...hourlyStmts);
         }
+        await this.env.DB.batch(statements);
         this.ctx.storage.transactionSync(() => {
           for (const row of chunk) {
             sql.exec(
-              `DELETE FROM pending_d1_flush WHERE device_id = ? AND event_id = ?`,
-              row.device_id,
-              row.event_id,
+              `DELETE FROM pending_d1_flush WHERE device_id = ? AND event_id = ? AND payload_hash = ?`,
+              row.device_id, row.event_id, row.payload_hash,
             );
           }
           for (const bk of consumedBreakdownKeys) {
@@ -4476,6 +4453,11 @@ export class FamilyHubDO implements DurableObject {
             );
           }
         });
+        // Node SQLite runs synchronously. Give other requests a turn during a backlog.
+        if (i + EVENT_CHUNK_SIZE < pendingRows.length) {
+          const yieldTurn = (globalThis as {setImmediate?: (fn: () => void) => void}).setImmediate;
+          if (yieldTurn) await new Promise<void>(resolve => yieldTurn(resolve));
+        }
       }
 
       // Flush any remaining breakdown-only rows (not attached to an event chunk)
@@ -4677,6 +4659,11 @@ export class FamilyHubDO implements DurableObject {
         const budget = this.computeMyBucketBudgets(accountBlindId, "authorized", policy).find(b => b.bucketId === bucketId);
         if (!budget || budget.poolOfficialRemainingPpm === null || budget.windowResetAtMs <= nowMs ||
             !isSameQuotaWindow(budget.windowResetAtMs, windowResetAtMs)) return "window_changed";
+        if (budget.poolOfficialRemainingPpm === 0) return "boost_unavailable";
+        const sample = this.ctx.storage.sql.exec<{ts:number}>(`SELECT MAX(official_sampled_at_ms) AS ts
+          FROM window_ledger_live WHERE bucket_id=? AND official_rem_ppm IS NOT NULL AND ABS(window_reset_at_ms-?)<=150000`,
+          bucketId,budget.windowResetAtMs).toArray()[0];
+        if (!sample?.ts || nowMs-sample.ts > 900_000) return "window_changed";
         if (budget.allocatedPpm <= 0 || memberCeilingPpm(budget) >= 500_000) return "boost_unavailable";
         const sql = this.ctx.storage.sql;
         const prior = sql.exec<{window_reset_at_ms:number}>(
@@ -5007,6 +4994,21 @@ export class FamilyHubDO implements DurableObject {
       return Response.json({ ok: true, serverTimeMs: nowMs }, { status: 200 });
     }
 
+    if (request.method === "GET" && url.pathname === "/internal/usage-preview") {
+      const sql = this.ctx.storage.sql;
+      const online = sql.exec<{n:number}>(`SELECT COUNT(DISTINCT account_blind_id) AS n
+        FROM member_device_activity_live WHERE last_conversation_ms>?`, nowMs-MEMBER_ONLINE_WINDOW_MS).toArray()[0]?.n ?? 0;
+      const rows = sql.exec<{[K in keyof LedgerUsage]: LedgerUsage[K]} & {bucket_id:string}>(`SELECT account_blind_id,bucket_id,window_reset_at_ms,
+        used_estimated_ppm,official_rem_ppm,official_sampled_at_ms,updated_at_ms
+        FROM window_ledger_live WHERE window_reset_at_ms>?`, nowMs).toArray();
+      const buckets = [];
+      for (const bucketId of new Set(rows.map(row => row.bucket_id))) {
+        const meter = reconcileWindowUsage(rows.filter(row => row.bucket_id === bucketId));
+        if (meter.remaining !== null && meter.sampledAt > 0) buckets.push({bucketId,
+          updatedAtMs:meter.sampledAt,remainingPpm:meter.remaining,resetAtMs:meter.reset});
+      }
+      return Response.json({online,buckets});
+    }
     if (request.method === "GET" && url.pathname === "/internal/live-state") {
       const sql = this.ctx.storage.sql;
       sql.exec(`DELETE FROM active_leases WHERE expires_at_ms <= ?`, nowMs);

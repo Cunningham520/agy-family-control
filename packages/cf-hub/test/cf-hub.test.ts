@@ -927,7 +927,7 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     assert.equal(noJwt.status, 401);
     assert.equal(
       noJwt.headers.get("Content-Security-Policy"),
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
 
     const badAudJwt = await h.signAccessJwt({
@@ -2336,7 +2336,7 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     };
 
     const expectedCsp =
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
     // 1. Static SPA shell routes MUST serve 200 OK with strict CSP without token
     for (const staticPath of ["/", "/index.html", "/app.css", "/app.js", "/favicon.ico"]) {

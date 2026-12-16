@@ -2,7 +2,7 @@
 // Zero external dependencies: wraps `node:sqlite` (`DatabaseSync`) with atomic
 // `transactionSync` savepoints, persistent KV metadata, WebSocket tracking, and alarm runner.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadNodeSqlite } from "./db-sqlite.mjs";
 
@@ -34,6 +34,12 @@ class NodeDurableObjectEntry {
         v TEXT NOT NULL
       )
     `);
+    this.scheduledAlarmMs = this.sqlite.prepare("SELECT CAST(v AS INTEGER) AS due FROM _agy_do_kv WHERE k='alarm:due'").get()?.due ?? null;
+    this.runningAlarm = false;
+    // An older installation may have pending writes but no persisted alarm.
+    if (this.scheduledAlarmMs === null && this.sqlite.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_d1_flush'"
+    ).get()) this.scheduledAlarmMs = 0;
 
     this.id = {
       name,
@@ -99,6 +105,7 @@ class NodeDurableObjectEntry {
           typeof scheduledTime === "number"
             ? scheduledTime
             : scheduledTime.getTime();
+        await storage.put("alarm:due", this.scheduledAlarmMs);
       },
       getAlarm: async () => this.scheduledAlarmMs,
       transactionSync: (fn) => {
@@ -164,10 +171,21 @@ class NodeDurableObjectEntry {
     if (!force && (this.scheduledAlarmMs === null || this.scheduledAlarmMs > nowMs)) {
       return false;
     }
+    if (this.runningAlarm) return false;
+    this.runningAlarm = true;
     this.scheduledAlarmMs = null;
-    await this.instance.alarm();
-    await this.drainWaitUntils();
-    return true;
+    try {
+      await this.instance.alarm();
+      await this.drainWaitUntils();
+      if (this.scheduledAlarmMs === null) this.sqlite.exec("DELETE FROM _agy_do_kv WHERE k='alarm:due'");
+      return true;
+    } catch (error) {
+      this.scheduledAlarmMs = Math.min(this.scheduledAlarmMs ?? Infinity, nowMs + 30_000);
+      this.sqlite.prepare("INSERT OR REPLACE INTO _agy_do_kv(k,v) VALUES('alarm:due',?)").run(String(this.scheduledAlarmMs));
+      throw error;
+    } finally {
+      this.runningAlarm = false;
+    }
   }
 
   close() {
@@ -228,6 +246,19 @@ export async function createNodeFamilyHubNamespace({
     entries,
     bindEnv(env) {
       boundEnv = env;
+      if (dataDir !== ":memory:") {
+        for (const file of readdirSync(dataDir, {withFileTypes:true})) {
+          if (!file.isFile() || !/^do-[a-z0-9_-]+\.db$/.test(file.name)) continue;
+          const saved = new DatabaseSync(join(dataDir, file.name), {readOnly:true});
+          try {
+            if (!saved.prepare("SELECT 1 FROM sqlite_master WHERE name='_agy_do_kv'").get()) continue;
+            const value = saved.prepare("SELECT v FROM _agy_do_kv WHERE k='meta:family_id'").get()?.v;
+            if (!value) continue;
+            const name = JSON.parse(value);
+            if (typeof name === 'string' && `do-${sanitizeFamilyFilename(name)}.db` === file.name) getOrCreateEntry(name);
+          } finally { saved.close(); }
+        }
+      }
     },
     idFromName(name) {
       return {
@@ -251,11 +282,13 @@ export async function createNodeFamilyHubNamespace({
     },
     async runDueAlarms(nowMs = Date.now(), force = false) {
       let ran = 0;
+      let firstError;
       for (const entry of entries.values()) {
-        if (await entry.triggerAlarmIfDue(nowMs, force)) {
-          ran += 1;
-        }
+        try {
+          if (await entry.triggerAlarmIfDue(nowMs, force)) ran++;
+        } catch (error) { firstError ??= error; }
       }
+      if (firstError) throw firstError;
       return ran;
     },
     async drainAllWaitUntils() {

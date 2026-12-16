@@ -726,7 +726,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.7.6，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.7.8，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -1422,6 +1422,7 @@ export async function createFamilyControlMcpServer(
       description: "Load current Family Control UI view state.",
       inputSchema: {
         identityOnly: z.boolean().optional(),
+        probeIdentity: z.boolean().optional(),
         tab: PanelTabSchema.optional(),
         locale: UiLocaleParamSchema.optional(),
       },
@@ -1436,6 +1437,7 @@ export async function createFamilyControlMcpServer(
             availableVersion: update.phase === "available" ? update.version : undefined,
             mode:snap.mode, pending:Boolean(snap.pendingSwitch), quotaAt:snap.quotaUpdatedAtMs ?? 0 });
         }
+        if (args?.probeIdentity) await runtime.refreshNow({identityOnly:true});
         const view = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,

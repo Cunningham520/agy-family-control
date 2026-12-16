@@ -155,7 +155,7 @@ async function notify(root: string, state: string, version: string) {
 }
 
 const defaults = {
-  latestVersion, downloadRelease, prepareRelease, applyRelease, safeToSwitch, reloadPlugin, notify,
+  latestVersion, downloadRelease, prepareRelease, applyRelease, safeToSwitch, reloadPlugin, notify, verifyPluginIntegrity,
   sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
 };
 
@@ -165,6 +165,8 @@ export class PluginUpdater {
   private readonly lock: string;
   private readonly ops: typeof defaults;
   private running = false;
+  private autoReloadTried?: string;
+  private verifiedBuild?: string;
   private readonly supported: boolean;
   private readonly root: string;
   private readonly state: string;
@@ -218,10 +220,35 @@ export class PluginUpdater {
     return () => clearInterval(timer);
   }
   get() { return this.status; }
+  private async diskVersion() {
+    if (fs.lstatSync(this.root).isSymbolicLink()) throw Error("Invalid location");
+    const current = readJson(path.join(this.root,"plugin.json"));
+    if (current.name !== "agy-family-control" || !stable.test(current.version)) throw Error("Invalid plugin");
+    if (current.version !== APP_VERSION) {
+      const disk = await this.ops.verifyPluginIntegrity(this.root);
+      if (disk.status !== "verified" || disk.version !== current.version || !newer(disk.version, APP_VERSION))
+        throw Error("Unexpected installed build");
+      this.verifiedBuild = disk.manifestHash;
+    }
+    return current.version as string;
+  }
   async check(force = false) {
     if (!this.supported) return this.status = {phase:"failed",reason:"location"};
-    if (this.status.phase === "installed" || this.status.phase === "reload_pending") return this.status;
+    if (!force && (this.status.phase === "installed" ||
+        (this.status.phase === "reload_pending" && this.autoReloadTried === this.status.version))) return this.status;
     await this.task(async () => {
+      // A previous installer may have finished while this MCP process stayed alive.
+      if (fs.existsSync(path.join(this.root,"plugin.json"))) {
+        try {
+          const disk = await this.diskVersion();
+          if (newer(disk, APP_VERSION)) {
+            // A manual check must return promptly. A background check can wait for idle.
+            if (force) this.status = {phase:"reload_pending",version:disk};
+            else await this.reloadWhenIdle(disk);
+            return;
+          }
+        } catch { this.status = {phase:"failed",reason:"integrity"}; return; }
+      }
       const c = this.cache(), now = Date.now();
       // Hints can only shorten the cache interval. The source, stable tag and
       // notification still come exclusively from the pinned GitHub repository.
@@ -253,6 +280,10 @@ export class PluginUpdater {
     return this.status;
   }
   install(version: string) {
+    if (this.supported && this.status.phase === "reload_pending" && this.status.version === version) {
+      void this.task(() => this.reloadWhenIdle(version));
+      return this.status;
+    }
     if (!this.supported || this.status.phase !== "available" || version !== this.status.version || !newer(version,APP_VERSION))
       return this.status;
     void this.task(async () => {
@@ -266,24 +297,46 @@ export class PluginUpdater {
         reason = "install";
         this.status = {phase:"waiting",version};
         await this.waitUntilIdle();
-        const current = readJson(path.join(this.root,"plugin.json"));
-        if (current.version !== APP_VERSION || current.name !== "agy-family-control" || fs.lstatSync(this.root).isSymbolicLink())
-          throw Error("Installation changed");
+        reason = "integrity";
+        const current = await this.diskVersion();
+        if (current !== APP_VERSION) {
+          await this.reloadWhenIdle(current);
+          return;
+        }
         reason = "install";
         this.status = {phase:"installing",version};
         await this.ops.applyRelease(stage,this.root,this.state);
-        try { fs.rmSync(stage,{recursive:true,force:true}); } catch { /* Retry in finally */ }
-        const installed = await verifyPluginIntegrity(this.root);
-        if (installed.status !== "verified" || installed.version !== version) throw Error("Invalid installed version");
-        this.status = {phase:"installed",version};
-        try {
-          await this.waitUntilIdle();
-          await this.ops.reloadPlugin();
-        } catch { this.status = {phase:"reload_pending",version}; }
+        reason = "integrity";
+        if (await this.diskVersion() !== version) throw Error("Invalid installed version");
+        await this.reloadWhenIdle(version);
       } catch (error) { this.status = {phase:"failed",reason:error instanceof ProxyAuthenticationError ? "proxy" : reason,version}; }
       finally { try { fs.rmSync(stage,{recursive:true,force:true}); } catch {} }
     });
     return this.status;
+  }
+  private async reloadWhenIdle(version: string) {
+    this.autoReloadTried = version;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      this.status = {phase:"waiting",version};
+      try { await this.waitUntilIdle(); } catch { break; }
+      try {
+        if (await this.diskVersion() !== version || !newer(version, APP_VERSION)) throw Error("Changed");
+      } catch { this.status = {phase:"failed",reason:"integrity"}; return; }
+      try {
+        await this.ops.reloadPlugin();
+        // Keep the existing HUD alive when the host rejects the reload.
+        if (this.verifiedBuild && /^[a-f0-9]{64}$/.test(this.verifiedBuild)) {
+          try {
+            atomicWriteFileSync(path.join(this.state, "sidecar-reload.json"),
+              JSON.stringify({ version, build: this.verifiedBuild, at: Date.now() }));
+          } catch { /* Desktop plugin manager can still re-enable a stale sidecar. */ }
+        }
+        this.status = {phase:"installed",version};
+        return;
+      }
+      catch { if (attempt < 2) await this.ops.sleep(2000 * (attempt + 1)); }
+    }
+    this.status = {phase:"reload_pending",version};
   }
   private async waitUntilIdle() {
     for (let i = 0; i < 720; i++) {

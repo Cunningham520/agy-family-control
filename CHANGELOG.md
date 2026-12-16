@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.8] - 2026-12-16
+
+[Release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.8) · [Verification and remaining scenarios](./docs/07-问题记录与排查.md#v078-核查结果)
+
+- Split rejected uploads, defer large optional reports and retain events after HTTP 400/413. Preserve confirmations for missing pools and handle duplicate readings and the 7d alias consistently.
+- Apply event changes, daily totals and hourly totals together. Retain superseded payload hashes to ignore old retries while allowing new downward corrections. Resume pending Node SQLite work on restart and retry failed alarms independently.
+- Require a real reset time for grant requests. Serialize concurrent pending requests, enforce exclusive expiry, recount pending votes after member removal and check active heavy leases before advancing reservations.
+- Fetch aggregate-only previews, pause hidden views, discard superseded chat replies and limit vote reads to pending proposals.
+- Upgrade self-hosted services separately after backing up both databases. Existing historical discrepancies are not automatically rewritten.
+
+### Included from the v0.7.7 candidate
+
+- Verify a newer installed build and refresh a stale MCP session after two idle checks. Retry up to three times, then offer **Reload** without downloading the package again.
+- Request a supervised sidecar restart after validating the installed build and confirming the host is idle. The resident sidecar checks the version and its own files before releasing the HUD.
+- Recognize verified desktop workbenches with a single project selector. The composer HUD and account shortcut were checked on 2.41.1.
+- Refresh the local identity when the window becomes visible and clear stale account data. Sign-in stays in the host account menu.
+- Tighten dashboard and adapter response headers, stop printing temporary credentials, and remove dynamic style evaluation from the build.
+
 ## [0.7.6] - 2026-12-16
 
 [Release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6) · [Current guides](./docs/README.md) · [Reported issues and regression cases](./docs/07-问题记录与排查.md)

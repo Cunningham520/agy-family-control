@@ -42,7 +42,7 @@ import {
   type ZeroPiiWebhookEvent,
   bytesToBase64Url,
   formatZeroPiiWebhookPayload,
-  isSameQuotaWindow,
+  RESET_ROLLOVER_HYSTERESIS_MS,
   maskWebhookTargetUrl,
   normalizeWindowResetAtMs,
   sha256Hex,
@@ -1145,7 +1145,18 @@ export async function eraseDeviceFromD1(
   }
 
   const batchStmts: D1PreparedStatement[] = [];
-
+  // Remove only this device's contribution, preserving other devices in the same hour.
+  const hourlyEnabled = await db.prepare("SELECT 1 FROM usage_rollups_hourly LIMIT 1").first()
+    .then(() => true, err => { if (!isMissingSchemaError(err)) throw err; return false; });
+  if (hourlyEnabled)
+  batchStmts.push(db.prepare(`UPDATE usage_rollups_hourly AS h SET
+    steps_count=MAX(0,h.steps_count-x.steps), total_tokens=MAX(0,h.total_tokens-x.tokens),
+    cost_micro_usd=MAX(0,h.cost_micro_usd-x.cost), updated_at_ms=?
+    FROM (SELECT account_blind_id,bucket_id,(occurred_minute_ms/3600000)*3600000 AS hour,
+      COUNT(*) AS steps,SUM(total_tokens) AS tokens,SUM(cost_micro_usd) AS cost
+      FROM usage_events WHERE family_id=? AND device_id=? GROUP BY account_blind_id,bucket_id,hour) AS x
+    WHERE h.family_id=? AND h.account_blind_id=x.account_blind_id AND h.bucket_id=x.bucket_id AND h.hour_ms=x.hour`)
+    .bind(nowMs,familyId,deviceId,familyId));
   for (const sub of rollupSubtractions.values()) {
     batchStmts.push(
       db
@@ -1819,6 +1830,13 @@ export async function removeFamilyMember(
            WHERE family_id = ? AND status = 'pending'
          )`,
       [params.familyId, params.accountBlindId, params.familyId],
+    ],
+    [
+      `UPDATE quota_grant_meta SET
+        approve_count=(SELECT COUNT(*) FROM quota_grant_votes v WHERE v.grant_id=quota_grant_meta.grant_id AND vote='approve'),
+        reject_count=(SELECT COUNT(*) FROM quota_grant_votes v WHERE v.grant_id=quota_grant_meta.grant_id AND vote='reject')
+       WHERE family_id=? AND grant_id IN (SELECT grant_id FROM quota_override_grants WHERE family_id=? AND status='pending')`,
+      [params.familyId, params.familyId],
     ],
   ];
   for (const [sql, binds] of cleanupTables) {
@@ -4013,41 +4031,8 @@ export async function createMajorityGrant(
   | { ok: false; status: 409; errorCode: string }
 > {
   const normalizedResetMs = normalizeWindowResetAtMs(params.windowResetAtMs);
-
-  // Max 1 unexpired pending grant per `(accountBlindId, bucketId, windowResetAtMs)` (`B-23`)
-  const existingPendingRes = await db
-    .prepare(
-      `SELECT g.grant_id, g.window_reset_at_ms, g.created_at_ms
-       FROM quota_override_grants g
-       WHERE g.family_id = ? AND g.account_blind_id = ? AND g.bucket_id = ? AND g.status = 'pending'`,
-    )
-    .bind(params.familyId, params.accountBlindId, params.bucketId)
-    .all<{
-      grant_id: string;
-      window_reset_at_ms: number;
-      created_at_ms: number;
-    }>();
-
-  for (const row of existingPendingRes.results ?? []) {
-    if (isSameQuotaWindow(row.window_reset_at_ms, normalizedResetMs)) {
-      const meta = await db
-        .prepare(
-          `SELECT expires_at_ms FROM quota_grant_meta WHERE family_id = ? AND grant_id = ?`,
-        )
-        .bind(params.familyId, row.grant_id)
-        .first<{ expires_at_ms: number }>()
-        .catch(() => null);
-      const exp = meta?.expires_at_ms ?? row.created_at_ms + GRANT_VOTE_TIMEOUT_MS;
-      if (exp > params.nowMs) {
-        return {
-          ok: false,
-          status: 409,
-          errorCode: "pending_grant_already_exists",
-        };
-      }
-    }
-  }
-
+  // The write below checks pending proposals in the same transaction as its first vote.
+  if (normalizedResetMs <= params.nowMs) return {ok:false, status:409, errorCode:"grant_expired"};
   const votingCfg = await getFamilyVotingSettings(db, params.familyId);
   const ttlMs = votingCfg.votingTtlMinutes * 60_000;
 
@@ -4128,13 +4113,19 @@ export async function createMajorityGrant(
     : "pending";
   const initialDecidedAt = autoApproved ? params.nowMs : null;
 
+  const hasVotes = await db.prepare("SELECT 1 FROM quota_grant_meta LIMIT 1").first()
+    .then(() => true, err => { if (!isMissingSchemaError(err)) throw err; return false; });
   const insertStmts: D1PreparedStatement[] = [
     db
       .prepare(
         `INSERT INTO quota_override_grants (
            grant_id, family_id, account_blind_id, bucket_id, window_reset_at_ms,
            extra_ppm, status, e2ee_reason_blob, created_at_ms, decided_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+           SELECT 1 FROM quota_override_grants g ${hasVotes ? "LEFT JOIN quota_grant_meta m ON m.grant_id=g.grant_id" : ""}
+           WHERE g.family_id=? AND g.account_blind_id=? AND g.bucket_id=? AND g.status='pending'
+             AND ABS(g.window_reset_at_ms-?)<=? AND COALESCE(${hasVotes ? "m.expires_at_ms" : "NULL"},g.created_at_ms+?)>?
+         )`,
       )
       .bind(
         params.grantId,
@@ -4147,6 +4138,8 @@ export async function createMajorityGrant(
         params.e2eeReasonBlob,
         params.nowMs,
         initialDecidedAt,
+        params.familyId, params.accountBlindId, params.bucketId, normalizedResetMs,
+        RESET_ROLLOVER_HYSTERESIS_MS, GRANT_VOTE_TIMEOUT_MS, params.nowMs,
       ),
   ];
 
@@ -4160,60 +4153,17 @@ export async function createMajorityGrant(
     );
   }
 
-  await db.batch(insertStmts);
-
-  try {
-    await db
-      .prepare(
-        `INSERT INTO quota_grant_meta (
-           grant_id, family_id, eligible_voter_count, required_approvals,
-           expires_at_ms, approve_count, reject_count, quorum_mode, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)`,
-      )
-      .bind(
-        params.grantId,
-        params.familyId,
-        eligibleVoterCount,
-        requiredApprovals,
-        expiresAtMs,
-        votingCfg.votingQuorumMode,
-        params.nowMs,
-      )
-      .run();
-  } catch {
-    await db
-      .prepare(
-        `INSERT INTO quota_grant_meta (
-           grant_id, family_id, eligible_voter_count, required_approvals,
-           expires_at_ms, approve_count, reject_count, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, 1, 0, ?)`,
-      )
-      .bind(
-        params.grantId,
-        params.familyId,
-        eligibleVoterCount,
-        requiredApprovals,
-        expiresAtMs,
-        params.nowMs,
-      )
-      .run()
-      .catch(() => {});
-  }
-
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO quota_grant_votes (
-         grant_id, family_id, voter_account_blind_id, vote, voted_at_ms
-       ) VALUES (?, ?, ?, 'approve', ?)`,
-    )
-    .bind(
-      params.grantId,
-      params.familyId,
-      params.accountBlindId,
-      params.nowMs,
-    )
-    .run()
-    .catch(() => {});
+  if (hasVotes) insertStmts.push(
+    db.prepare(`INSERT INTO quota_grant_meta (grant_id,family_id,eligible_voter_count,required_approvals,
+      expires_at_ms,approve_count,reject_count,quorum_mode,updated_at_ms)
+      SELECT grant_id,family_id,?,?,?,1,0,?,? FROM quota_override_grants WHERE family_id=? AND grant_id=?`)
+      .bind(eligibleVoterCount,requiredApprovals,expiresAtMs,votingCfg.votingQuorumMode,params.nowMs,params.familyId,params.grantId),
+    db.prepare(`INSERT INTO quota_grant_votes (grant_id,family_id,voter_account_blind_id,vote,voted_at_ms)
+      SELECT grant_id,family_id,account_blind_id,'approve',? FROM quota_override_grants WHERE family_id=? AND grant_id=?`)
+      .bind(params.nowMs,params.familyId,params.grantId),
+  );
+  const [inserted] = await db.batch(insertStmts);
+  if (!inserted.meta.changes) return {ok:false,status:409,errorCode:"pending_grant_already_exists"};
 
   let policyRevision: number | null = null;
   if (autoApproved) {
@@ -4312,6 +4262,8 @@ export async function listGrantsWithVotes(
   const grants = grantsRes.results ?? [];
   if (grants.length === 0) return [];
 
+  const pendingFilter = params.pendingOnly
+    ? " AND grant_id IN (SELECT grant_id FROM quota_override_grants WHERE family_id=quota_grant_meta.family_id AND status='pending')" : "";
   const fetchMeta = async () => {
     try {
       return await db
@@ -4319,7 +4271,7 @@ export async function listGrantsWithVotes(
           `SELECT grant_id, eligible_voter_count, required_approvals, expires_at_ms,
                   approve_count, reject_count, quorum_mode
            FROM quota_grant_meta
-           WHERE family_id = ?`,
+           WHERE family_id = ?${pendingFilter}`,
         )
         .bind(params.familyId)
         .all<{
@@ -4337,7 +4289,7 @@ export async function listGrantsWithVotes(
           `SELECT grant_id, eligible_voter_count, required_approvals, expires_at_ms,
                   approve_count, reject_count
            FROM quota_grant_meta
-           WHERE family_id = ?`,
+           WHERE family_id = ?${pendingFilter}`,
         )
         .bind(params.familyId)
         .all<{
@@ -4360,7 +4312,7 @@ export async function listGrantsWithVotes(
           .prepare(
             `SELECT grant_id, vote
              FROM quota_grant_votes
-             WHERE family_id = ? AND voter_account_blind_id = ?`,
+             WHERE family_id = ? AND voter_account_blind_id = ?${pendingFilter.replace("quota_grant_meta.","quota_grant_votes.")}`,
           )
           .bind(params.familyId, params.viewerAccountBlindId)
           .all<{ grant_id: string; vote: "approve" | "reject" }>()
@@ -4380,7 +4332,7 @@ export async function listGrantsWithVotes(
     const meta = metaMap.get(g.grant_id);
     const expiresAtMs =
       meta?.expires_at_ms ?? g.created_at_ms + GRANT_VOTE_TIMEOUT_MS;
-    const expired = g.status === "pending" && params.nowMs > expiresAtMs;
+    const expired = g.status === "pending" && params.nowMs >= expiresAtMs;
     if (params.pendingOnly && expired) continue;
     const effectiveStatus: PendingGrantSummary["status"] =
       g.withdrawn_at_ms != null
@@ -4536,7 +4488,7 @@ export async function castMajorityGrantVote(
       .run();
   }
 
-  if (params.nowMs > metaRow.expires_at_ms) {
+  if (params.nowMs >= metaRow.expires_at_ms) {
     await db
       .prepare(
         `UPDATE quota_override_grants
@@ -4737,6 +4689,12 @@ export async function withdrawMajorityGrant(
     return { ok: false, status: 409, errorCode: "grant_already_decided" };
   }
 
+  const deadline = await db.prepare(`SELECT expires_at_ms FROM quota_grant_meta WHERE family_id=? AND grant_id=?`)
+    .bind(params.familyId,grantRow.grant_id).first<{expires_at_ms:number}>()
+    .catch(err => { if (!isMissingSchemaError(err)) throw err; return null; });
+  if (params.nowMs >= (deadline?.expires_at_ms ?? grantRow.created_at_ms + GRANT_VOTE_TIMEOUT_MS)) {
+    return {ok:false,status:409,errorCode:"grant_expired"};
+  }
   let changes = 0;
   try {
     const res = await db
@@ -4834,6 +4792,12 @@ export async function adminDecideGrant(
     return { ok: false, status: 409, errorCode: "grant_already_decided" };
   }
 
+  const deadline = await db.prepare(`SELECT expires_at_ms FROM quota_grant_meta WHERE family_id=? AND grant_id=?`)
+    .bind(params.familyId,grantRow.grant_id).first<{expires_at_ms:number}>()
+    .catch(err => { if (!isMissingSchemaError(err)) throw err; return null; });
+  if (params.nowMs >= (deadline?.expires_at_ms ?? grantRow.created_at_ms + GRANT_VOTE_TIMEOUT_MS)) {
+    return {ok:false,status:409,errorCode:"grant_expired"};
+  }
   if (params.decision === "approved" && /-(weekly|7d)$/i.test(grantRow.bucket_id)) {
     return {ok:false, status:409, errorCode:"weekly_vote_required"};
   }
