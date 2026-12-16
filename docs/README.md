@@ -1,8 +1,8 @@
 # 文档导航
 
-**v0.7.9**　[更新与切号验证](./07-问题记录与排查.md) · [切换登录](./05-切号与多家庭只读查询.md)。成员图解沿用前版，新增行为见[版本核查](./07-问题记录与排查.md#v079-修复与验证)。
+**v0.8.0**　[更新与切号验证](./07-问题记录与排查.md) · [切换登录](./05-切号与多家庭只读查询.md)。成员图解沿用前版，新增行为见[版本核查](./07-问题记录与排查.md#v080-同版本更新)。
 
-**v0.7.9**　[下载最新正式版](https://github.com/Cunningham520/agy-family-control/releases/latest) · [版本变更](../CHANGELOG.md) · [维护接续](../AI-MAINTENANCE.md)
+**v0.8.0**　[下载最新正式版](https://github.com/Cunningham520/agy-family-control/releases/latest) · [版本变更](../CHANGELOG.md) · [维护接续](../AI-MAINTENANCE.md)
 
 | 要做什么 | 文档 |
 | --- | --- |

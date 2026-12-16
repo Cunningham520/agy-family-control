@@ -165,7 +165,7 @@ test("v0.5.0 L2 DPAPI-HMAC seal check (<0.3ms), tamper escalation & signed monot
   const hb = JSON.parse(
     fs.readFileSync(path.join(dataDir, HOOK_HEARTBEAT_FILENAME), "utf8"),
   ) as { version: string; hookSeq: number; sealMac?: string };
-  assert.equal(hb.version, "0.7.9");
+  assert.equal(hb.version, "0.8.0");
   assert.equal(hb.hookSeq, 2, "hookSeq must increment monotonically across hook calls");
   assert.ok(hb.sealMac && /^[0-9a-f]{64}$/.test(hb.sealMac), "hook-heartbeat.json must be HMAC-sealed");
 
@@ -572,4 +572,35 @@ test("v0.5.0 sync-detached: report-violation mode, L3 precedence in identityProb
   assert.equal(reportRes.status, "violation_reported");
   assert.equal(receivedViolation?.["violationKind"], "restricted_usage_attempt");
   assert.equal(receivedViolation?.["accountBlindId"], familyBlindId);
+});
+
+test("Hook retries enrollment rotation once and ignores a late report only after recovery",async t=>{
+  const dir=makeTempDir("agy-fc-key-rotate-");
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const oldKey=Buffer.alloc(32,3),newKey=Buffer.alloc(32,4);
+  const file=path.join(dir,"local-seal.key"), stamp=new Date(1730000000000);
+  writeLocalSealKeySync(dir,oldKey);
+  fs.utimesSync(file,stamp,stamp);
+  const old=makeSignedSnapshot(oldKey,{identityGeneration:1});
+  assert.ok(verifyQuotaStateSealFast(old,dir).valid);
+  writeLocalSealKeySync(dir,newKey);
+  fs.utimesSync(file,stamp,stamp);
+  const fresh=makeSignedSnapshot(newKey,{identityGeneration:2});
+  assert.ok(verifyQuotaStateSealFast(fresh,dir).valid);
+  let reads=0;
+  const spawned:DetachedSpawnRequest[]=[];
+  await executeHookEvent({
+    eventName:"PreInvocation",pluginDataDir:dir,nowMs:NOW_MS,
+    input:{conversationId:"fixture",invocationNum:0},
+    readStateFileAsync:async()=>JSON.stringify(++reads===1?old:fresh),
+    onSpawnDetached:req=>spawned.push(req),
+  });
+  assert.equal(reads,2);
+  assert.equal(readLocalTamperStateSync(dir).stateTamperCount,0);
+  assert.ok(!spawned.some(s=>s.reason==="state_tamper_violation"));
+  const result=await executeDetachedSyncWorker({
+    pluginDataDir:dir,mode:"report-violation",violationKind:"state_tamper_detected",
+    env:{AGY_FC_SYNC_REASON:"state_tamper_violation"},
+  });
+  assert.equal(result.status,"violation_skipped");
 });

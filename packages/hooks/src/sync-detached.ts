@@ -32,6 +32,7 @@ import {
   readLocalAccountProfiles,
   retrieveUserQuotaSummary,
   runDetachedSync,
+  readLocalTamperStateSync,
   sanitizeViolationDetailCode,
   saveLocalSessionTelemetry,
   setLocalAccountAlias,
@@ -73,7 +74,7 @@ const UUID_RE =
 const BUCKET_ID_RE = /^[a-z0-9][a-z0-9._-]{1,47}$/;
 
 function resolveWorkerUserHomeDir(env: NodeJS.ProcessEnv): string {
-  return (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim()) || os.homedir();
+  return (process.platform !== "win32" && env.HOME?.trim()) || env.USERPROFILE?.trim() || os.homedir();
 }
 
 function readExistingSnapshotFast(pluginDataDir: string): QuotaStateSnapshot | null {
@@ -548,6 +549,7 @@ export interface DetachedWorkerOptions {
   readonly triggerSyncOnRecover?: boolean;
   readonly coreRuntimeLoader?: () => Promise<{
     runDetachedSync?: (opts: {
+      env?: NodeJS.ProcessEnv;
       pluginDataDir: string;
       pluginRootDir?: string;
       localAppDataDir?: string;
@@ -560,99 +562,9 @@ export interface DetachedWorkerOptions {
   } | null>;
 }
 
-interface DiscoveredLocalLs {
-  readonly baseUrl: string;
-  readonly csrfToken: string;
-  readonly lsVersion: string | null;
-}
-
-async function discoverLocalLanguageServer(
-  env: NodeJS.ProcessEnv,
-): Promise<DiscoveredLocalLs | null> {
-  const envAddr = env.ANTIGRAVITY_LS_ADDRESS?.trim();
-  const envCsrf = env.ANTIGRAVITY_CSRF_TOKEN?.trim();
-  if (envAddr && envCsrf) {
-    const baseUrl = /^https?:\/\//i.test(envAddr) ? envAddr : `http://${envAddr}`;
-    return {
-      baseUrl: baseUrl.replace(/\/+$/, ""),
-      csrfToken: envCsrf,
-      lsVersion: null,
-    };
-  }
-
-  const home =
-    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim()) || os.homedir();
-  const daemonDir = path.join(home, ".gemini", "antigravity", "daemon");
-  if (!fs.existsSync(daemonDir)) {
-    return null;
-  }
-
-  const entries: Array<{ fullPath: string; mtimeMs: number }> = [];
-  try {
-    for (const name of fs.readdirSync(daemonDir)) {
-      if (!/^hub_\d+\.json$/i.test(name)) continue;
-      const fullPath = path.join(daemonDir, name);
-      try {
-        const st = fs.statSync(fullPath);
-        if (st.isFile() && st.size <= 16 * 1024) {
-          entries.push({ fullPath, mtimeMs: st.mtimeMs });
-        }
-      } catch {
-        // Ignore racing hub file deletion
-      }
-    }
-  } catch {
-    return null;
-  }
-
-  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-  for (const item of entries) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(item.fullPath, "utf8")) as {
-        pid?: number;
-        httpPort?: number;
-        lsVersion?: string;
-        csrfToken?: string;
-      };
-      if (
-        typeof parsed.pid !== "number" ||
-        typeof parsed.httpPort !== "number" ||
-        parsed.httpPort <= 0 ||
-        parsed.httpPort > 65535 ||
-        typeof parsed.csrfToken !== "string" ||
-        !parsed.csrfToken.trim()
-      ) {
-        continue;
-      }
-      if (!isProcessAlive(parsed.pid)) {
-        continue;
-      }
-
-      const baseUrl = `http://127.0.0.1:${parsed.httpPort}`;
-      const healthRes = await fetch(`${baseUrl}/healthz`, {
-        method: "GET",
-        redirect: "error",
-        signal: AbortSignal.timeout(200),
-      }).catch(() => null);
-
-      if (healthRes && healthRes.ok) {
-        return {
-          baseUrl,
-          csrfToken: parsed.csrfToken.trim(),
-          lsVersion: typeof parsed.lsVersion === "string" ? parsed.lsVersion : null,
-        };
-      }
-    } catch {
-      // Continue scanning next candidate
-    }
-  }
-
-  return null;
-}
-
 async function defaultLoadCoreRuntime(): Promise<{
   runDetachedSync?: (opts: {
+    env?: NodeJS.ProcessEnv;
     pluginDataDir: string;
     pluginRootDir?: string;
     localAppDataDir?: string;
@@ -669,6 +581,7 @@ async function defaultLoadCoreRuntime(): Promise<{
 async function runFallbackLocalQuotaRefresh(
   pluginDataDir: string,
   env: NodeJS.ProcessEnv,
+  userHomeDir: string,
   conversationId?: string,
 ): Promise<{ mode: "fallback_bypass_skip" | "fallback_ls_updated" | "fallback_noop" }> {
   const statePath = path.join(pluginDataDir, "quota-state.json");
@@ -679,7 +592,11 @@ async function runFallbackLocalQuotaRefresh(
     return { mode: "fallback_bypass_skip" };
   }
 
-  const ls = await discoverLocalLanguageServer(env);
+  // Only the core runtime can verify and replace a sealed snapshot.
+  const sealed = () => fs.existsSync(path.join(pluginDataDir, "local-seal.key")) ||
+    Boolean(readExistingSnapshotFast(pluginDataDir)?.sealMac);
+  if (sealed()) return {mode:"fallback_noop"};
+  const ls = await discoverCoreLocalLanguageServer(buildWorkerLsOptions(env, { userHomeDir }));
   if (!ls) {
     return { mode: "fallback_noop" };
   }
@@ -750,6 +667,7 @@ async function runFallbackLocalQuotaRefresh(
         peerActiveLeases: [],
       };
 
+  if (sealed()) return {mode:"fallback_noop"};
   atomicWriteFileSync(statePath, JSON.stringify(nextSnapshot, null, 2));
 
   // Best-effort strictly local-only telemetry (including `byConversation`) and account profile cache refresh
@@ -848,6 +766,12 @@ export async function executeDetachedSyncWorker(
 
     // Mode 2b: Policy Violation / Anti-Tamper Report (`v0.5.0` Option A Fairness & L2)
     if (mode === "report-violation") {
+      // A concurrent full sync may have already verified and retired this alert.
+      if (env.AGY_FC_SYNC_REASON === "state_tamper_violation" &&
+          options.violationKind === "state_tamper_detected" &&
+          readLocalTamperStateSync(pluginDataDir).stateTamperCount === 0) {
+        return {delegatedToCore:false, status:"violation_skipped"};
+      }
       const runtime = new FamilyControlRuntime({
         pluginDataDir,
         pluginRootDir,
@@ -887,6 +811,7 @@ export async function executeDetachedSyncWorker(
     const coreMod = await loader();
     if (coreMod && typeof coreMod.runDetachedSync === "function") {
       await coreMod.runDetachedSync({
+        ...(options.env ? { env } : {}),
         pluginDataDir,
         ...(pluginRootDir ? { pluginRootDir } : {}),
         ...(localAppDataDir ? { localAppDataDir } : {}),
@@ -899,7 +824,7 @@ export async function executeDetachedSyncWorker(
       return { delegatedToCore: true, status: "core_sync_completed" };
     }
 
-    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env, options.conversationId);
+    const fb = await runFallbackLocalQuotaRefresh(pluginDataDir, env, userHomeDir, options.conversationId);
     return { delegatedToCore: false, status: fb.mode };
   } catch {
     return { delegatedToCore: false, status: "swallowed_error" };

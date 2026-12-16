@@ -7,6 +7,7 @@ import {
   listPolicyViolationAlerts,
   markMemberPluginInstalled,
   MEMBER_ONLINE_WINDOW_MS,
+  MEMBER_IDLE_WINDOW_MS,
   pickWorstIntegrityStatus,
   pruneExpiredD1Records,
   recordPolicyViolationAlert,
@@ -1219,7 +1220,8 @@ export class FamilyHubDO implements DurableObject {
 
     const integrityRows = sql
       .exec<{ account_blind_id: string; integrity_status: IntegrityStatus }>(
-        `SELECT account_blind_id, integrity_status FROM device_integrity_state`,
+        `SELECT account_blind_id, integrity_status FROM device_integrity_state WHERE updated_at_ms >= ?`,
+        nowMs - MEMBER_IDLE_WINDOW_MS,
       )
       .toArray();
     const integrityListByMember = new Map<string, IntegrityStatus[]>();
@@ -3195,14 +3197,15 @@ export class FamilyHubDO implements DurableObject {
 
       // 3) Trusted clientBuildHash whitelist check (distinguish old version vs modified files)
       if (
-        policySnap.expectedClientHashes.length > 0 &&
-        (!normalizedManifest ||
-          !policySnap.expectedClientHashes.includes(normalizedManifest))
+        (ci.integrityUnavailable && normalizedManifest) ||
+        (policySnap.expectedClientHashes.length > 0 &&
+          (!normalizedManifest || !policySnap.expectedClientHashes.includes(normalizedManifest)))
       ) {
         if (nextStatus === "verified") {
           nextStatus = "mismatch";
         }
         const detailCode =
+          ci.integrityUnavailable && normalizedManifest ? "local_manifest_mismatch" :
           ci.clientVersion && ci.clientVersion !== HUB_VERSION
             ? `old_version:${ci.clientVersion.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 24)}`
             : "manifest_hash_mismatch";
@@ -3303,6 +3306,7 @@ export class FamilyHubDO implements DurableObject {
         nextStagnantStreak = 0;
       }
 
+      if (nextStatus === "verified" && (!normalizedManifest || ci.integrityUnavailable)) nextStatus = "unknown";
       sql.exec(
         `INSERT INTO device_integrity_state (
            device_id, account_blind_id, integrity_status, client_version,
@@ -3344,7 +3348,8 @@ export class FamilyHubDO implements DurableObject {
         prevDevInt.client_version !== ci.clientVersion ||
         prevDevInt.last_manifest_hash !== normalizedManifest ||
         nextStatus !== "verified" ||
-        nowMs - prevDevInt.updated_at_ms >= DEVICE_FLUSH_TOUCH_INTERVAL_MS;
+        Math.floor(nowMs / DEVICE_FLUSH_TOUCH_INTERVAL_MS) !==
+          Math.floor(prevDevInt.updated_at_ms / DEVICE_FLUSH_TOUCH_INTERVAL_MS);
 
       if (shouldPersistIntegrityToD1) {
         await updateDeviceIntegrityTelemetry(this.env.DB, {

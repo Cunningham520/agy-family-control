@@ -209,7 +209,10 @@ jobs:
           $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
           $winInstHash = (Get-FileHash -LiteralPath $winInstallerOut -Algorithm SHA256).Hash.ToLowerInvariant()
           $unixInstHash = (Get-FileHash -LiteralPath $unixInstallerOut -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $releaseBuild = Get-Content -Raw (Join-Path $bundleDir 'integrity-manifest.json') | ConvertFrom-Json
           $checksumLines = @(
+            "# agy-build $($releaseBuild.generatedAtMs) $($releaseBuild.clientBuildHash)",
             "$zipHash  agy-family-control-win-x64.zip",
             "$winInstHash  install-from-release.ps1",
             "$unixInstHash  install.sh"

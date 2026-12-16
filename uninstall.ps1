@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.7.9).
+  Clean zero-privilege uninstaller for the agy-family-control Antigravity plugin (v0.8.0).
 
 .DESCRIPTION
   Removes the installed agy-family-control plugin bundle while preserving user

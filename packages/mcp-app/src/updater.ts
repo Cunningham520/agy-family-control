@@ -24,7 +24,30 @@ export interface UpdateState {
   version?: string;
   reason?: "network" | "proxy" | "integrity" | "install" | "location" | "busy";
 }
-interface Cache { checked: number; version?: string; notified?: string; retryAfter?: number; hintChecked?: number }
+interface Build { generatedAtMs: number; clientBuildHash: string }
+function buildOf(value: Partial<Build> | undefined): Build | undefined {
+  const {generatedAtMs, clientBuildHash} = value ?? {};
+  if (typeof generatedAtMs === "number" && Number.isSafeInteger(generatedAtMs) && generatedAtMs > 0 &&
+      typeof clientBuildHash === "string" && /^[a-f0-9]{64}$/.test(clientBuildHash))
+    return {generatedAtMs, clientBuildHash};
+}
+function localBuild(root: string) {
+  const m = readJson(path.join(root,"integrity-manifest.json"));
+  return m.version === APP_VERSION ? buildOf(m) : undefined;
+}
+function laterBuild(next?: Build, current?: Build): next is Build {
+  return !!next && !!current && next.generatedAtMs > current.generatedAtMs && next.clientBuildHash !== current.clientBuildHash;
+}
+export function releaseBuild(checks: string) {
+  const lines = checks.split(/\r?\n/).filter(line => line.startsWith("# agy-build "));
+  if (lines.length !== 1) return;
+  const [, , time, hash, ...extra] = lines[0].trim().split(/\s+/);
+  if (!extra.length && /^\d+$/.test(time)) return buildOf({generatedAtMs:Number(time),clientBuildHash:hash});
+}
+async function latestBuild(version: string, proxyUrl?: string) {
+  return releaseBuild((await asset(version, "SHA256SUMS.txt", 16384, proxyUrl)).toString("utf8"));
+}
+interface Cache { build?: Build; checked: number; version?: string; notified?: string; retryAfter?: number; hintChecked?: number }
 export function newer(candidate: string, current: string) {
   if (!stable.test(candidate) || !stable.test(current)) return false;
   const a = candidate.split(".").map(Number), b = current.split(".").map(Number);
@@ -155,7 +178,7 @@ async function notify(root: string, state: string, version: string) {
 }
 
 const defaults = {
-  latestVersion, downloadRelease, prepareRelease, applyRelease, safeToSwitch, reloadPlugin, notify, verifyPluginIntegrity,
+  latestVersion, latestBuild, downloadRelease, prepareRelease, applyRelease, safeToSwitch, reloadPlugin, notify, verifyPluginIntegrity,
   sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
 };
 
@@ -166,6 +189,8 @@ export class PluginUpdater {
   private readonly ops: typeof defaults;
   private running = false;
   private autoReloadTried?: string;
+  private readonly runningBuild?: Build;
+  private pendingBuild?: Build;
   private verifiedBuild?: string;
   private readonly supported: boolean;
   private readonly root: string;
@@ -173,6 +198,7 @@ export class PluginUpdater {
   constructor(root: string, state: string,
               overrides: Partial<typeof defaults> = {}, installRoot = path.join(os.homedir(),".gemini/config/plugins/agy-family-control")) {
     this.root = root;
+    this.runningBuild = localBuild(root);
     this.state = state;
     this.ops = { ...defaults, ...overrides };
     this.cacheFile = path.join(state,"release-check.json");
@@ -186,7 +212,7 @@ export class PluginUpdater {
   private cache(): Cache {
     const c = readJson(this.cacheFile);
     return { checked: Number(c.checked) || 0, version: typeof c.version === "string" && stable.test(c.version) ? c.version : undefined,
-      notified: c.notified, retryAfter: Number(c.retryAfter) || 0, hintChecked: Number(c.hintChecked) || 0 };
+      build: buildOf(c.build), notified: c.notified, retryAfter: Number(c.retryAfter) || 0, hintChecked: Number(c.hintChecked) || 0 };
   }
   private claim() {
     fs.mkdirSync(this.state, {recursive:true});
@@ -224,9 +250,13 @@ export class PluginUpdater {
     if (fs.lstatSync(this.root).isSymbolicLink()) throw Error("Invalid location");
     const current = readJson(path.join(this.root,"plugin.json"));
     if (current.name !== "agy-family-control" || !stable.test(current.version)) throw Error("Invalid plugin");
-    if (current.version !== APP_VERSION) {
+    this.verifiedBuild = undefined;
+    const build = localBuild(this.root);
+    const revision = current.version === APP_VERSION && laterBuild(build, this.runningBuild);
+    if (current.version !== APP_VERSION || revision) {
       const disk = await this.ops.verifyPluginIntegrity(this.root);
-      if (disk.status !== "verified" || disk.version !== current.version || !newer(disk.version, APP_VERSION))
+      if (disk.status !== "verified" || disk.version !== current.version ||
+          (revision ? disk.manifestHash !== build.clientBuildHash : !newer(disk.version, APP_VERSION)))
         throw Error("Unexpected installed build");
       this.verifiedBuild = disk.manifestHash;
     }
@@ -241,7 +271,7 @@ export class PluginUpdater {
       if (fs.existsSync(path.join(this.root,"plugin.json"))) {
         try {
           const disk = await this.diskVersion();
-          if (newer(disk, APP_VERSION)) {
+          if (this.verifiedBuild) {
             // A manual check must return promptly. A background check can wait for idle.
             if (force) this.status = {phase:"reload_pending",version:disk};
             else await this.reloadWhenIdle(disk);
@@ -260,7 +290,9 @@ export class PluginUpdater {
         if (hinted) c.hintChecked = now;
         this.status = {phase:"checking"};
         try {
-          c.version = await this.ops.latestVersion(this.proxyUrl());
+          const version = await this.ops.latestVersion(this.proxyUrl());
+          c.build = version === APP_VERSION && this.runningBuild ? await this.ops.latestBuild(version, this.proxyUrl()) : undefined;
+          c.version = version;
           c.checked = now;
           c.retryAfter = 0;
         } catch (error) {
@@ -271,9 +303,11 @@ export class PluginUpdater {
         }
       }
       const version = c.version;
-      const available = newer(version, APP_VERSION);
-      if (available && version !== c.notified && await this.ops.notify(this.root,this.state,version).catch(()=>false))
-        c.notified = version;
+      this.pendingBuild = version === APP_VERSION && laterBuild(c.build,this.runningBuild) ? c.build : undefined;
+      const available = newer(version, APP_VERSION) || !!this.pendingBuild;
+      const notice = this.pendingBuild ? version + ":" + this.pendingBuild.clientBuildHash : version;
+      if (available && notice !== c.notified && await this.ops.notify(this.root,this.state,version).catch(()=>false))
+        c.notified = notice;
       atomicWriteFileSync(this.cacheFile, JSON.stringify(c));
       this.status = {phase:available ? "available" : "current",version};
     });
@@ -284,7 +318,8 @@ export class PluginUpdater {
       void this.task(() => this.reloadWhenIdle(version));
       return this.status;
     }
-    if (!this.supported || this.status.phase !== "available" || version !== this.status.version || !newer(version,APP_VERSION))
+    if (!this.supported || this.status.phase !== "available" || version !== this.status.version ||
+        (!newer(version,APP_VERSION) && !(version === APP_VERSION && this.pendingBuild)))
       return this.status;
     void this.task(async () => {
       this.status = { phase:"downloading",version };
@@ -294,12 +329,20 @@ export class PluginUpdater {
         const release = await this.ops.downloadRelease(version, this.proxyUrl());
         reason = "integrity";
         await this.ops.prepareRelease(stage,version,release.checks,release.bytes);
+        const expected = this.pendingBuild;
+        if (version === APP_VERSION) {
+          // Revalidate the pinned remote descriptor and the verified archive, never trust the cache alone.
+          for (const build of [releaseBuild(release.checks), localBuild(stage)]) {
+            if (!expected || !laterBuild(build,this.runningBuild) || build.generatedAtMs !== expected.generatedAtMs ||
+                build.clientBuildHash !== expected.clientBuildHash) throw Error("Release changed");
+          }
+        }
         reason = "install";
         this.status = {phase:"waiting",version};
         await this.waitUntilIdle();
         reason = "integrity";
         const current = await this.diskVersion();
-        if (current !== APP_VERSION) {
+        if (this.verifiedBuild) {
           await this.reloadWhenIdle(current);
           return;
         }
@@ -307,7 +350,7 @@ export class PluginUpdater {
         this.status = {phase:"installing",version};
         await this.ops.applyRelease(stage,this.root,this.state);
         reason = "integrity";
-        if (await this.diskVersion() !== version) throw Error("Invalid installed version");
+        if (await this.diskVersion() !== version || (expected && this.verifiedBuild !== expected.clientBuildHash)) throw Error("Invalid installed version");
         await this.reloadWhenIdle(version);
       } catch (error) { this.status = {phase:"failed",reason:error instanceof ProxyAuthenticationError ? "proxy" : reason,version}; }
       finally { try { fs.rmSync(stage,{recursive:true,force:true}); } catch {} }
@@ -320,7 +363,7 @@ export class PluginUpdater {
       this.status = {phase:"waiting",version};
       try { await this.waitUntilIdle(); } catch { break; }
       try {
-        if (await this.diskVersion() !== version || !newer(version, APP_VERSION)) throw Error("Changed");
+        if (await this.diskVersion() !== version || !this.verifiedBuild) throw Error("Changed");
       } catch { this.status = {phase:"failed",reason:"integrity"}; return; }
       try {
         await this.ops.reloadPlugin();

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LocalStateDatabase, normalizeOfficialQuotaBuckets, FamilyControlRuntime,
-  computeAccountBlindId, deriveFamilyKeys, generateDeviceEd25519KeyPair,
+  isRemoteHost, runHealthDoctor, computeAccountBlindId, deriveFamilyKeys, generateDeviceEd25519KeyPair,
   InMemoryVaultProvider, LocalConfigSchema, PERSONAL_BYPASS_ACCOUNT } from '../src/index.ts';
 
 function sandbox(t: TestContext) {
@@ -50,8 +50,9 @@ async function fixture(t: TestContext, remote=false, authenticated=true) {
     fs.writeFileSync(path.join(dir,'Antigravity','app_storage.json'),JSON.stringify({'agy.onboarding.lastLoginUsername':emails[index]}));
   }
   if (!remote) login(0);
+  const env:NodeJS.ProcessEnv={ANTIGRAVITY_LS_ADDRESS:'127.0.0.1:48888', ...(authenticated ? {ANTIGRAVITY_CSRF_TOKEN:'fixture'} : {}), ...(remote ? {SSH_CONNECTION:'test'} : {})};
   const rt = new FamilyControlRuntime({pluginDataDir:dir,userHomeDir:dir,appDataDir:dir,localAppDataDir:dir,vaultProvider:vault,
-    env:{ANTIGRAVITY_LS_ADDRESS:'127.0.0.1:48888', ...(authenticated ? {ANTIGRAVITY_CSRF_TOKEN:'fixture'} : {}), ...(remote ? {SSH_CONNECTION:'test'} : {})},
+    env,
     fetchImpl: async (input,init)=>{
       const url = new URL(String(input));
       if (url.hostname==='127.0.0.1') {
@@ -77,7 +78,7 @@ async function fixture(t: TestContext, remote=false, authenticated=true) {
       return Response.json({error:'unavailable'},{status:state.pulseStatus});
     }});
   t.after(()=>{rt.close();fs.rmSync(dir,{recursive:true,force:true});});
-  return {rt, state, login, ids, dir, config, vault};
+  return {rt, state, login, ids, dir, config, vault, env};
 }
 
 for (const status of [401,403,404,429,503]) test(`unconfirmed ${status} only sends identity probes`,async t=>{
@@ -233,5 +234,88 @@ test('address-only remote session cannot claim an identity or publish usage',asy
   const snap=await rt.refreshNow();
   assert.equal(snap.identityError,'remote_ls_auth_missing');
   assert.equal(snap.pendingSwitch,true);
+  assert.equal(state.calls.length,0);
+});
+
+test('Remote-SSH without an advertised address stays isolated and explains the missing connection',async t=>{
+  const {rt,state,env,dir}=await fixture(t,true,false);
+  delete env.ANTIGRAVITY_LS_ADDRESS;
+  for (const signal of ['SSH_CONNECTION','ANTIGRAVITY_LS_VERSION','SSH_CLIENT']) {
+    for (const key of Object.keys(env)) delete env[key];
+    env[signal]=signal==='ANTIGRAVITY_LS_VERSION'?'hub-2.41.1':'fixture';
+    const snap=await rt.refreshNow();
+    assert.equal(snap.identityError,'remote_ls_auth_missing');
+    assert.equal(snap.pendingSwitch,true);
+    assert.equal(snap.quotaUpdatedAtMs,0);
+    assert.equal(snap.activeAccountBlindId,null);
+    assert.deepEqual(snap.buckets,[]);
+    const report=await rt.checkSwitchSafety({locale:'en'});
+    assert.equal(report.status,'unknown');
+    assert.match(report.blockers.join(' '),/remote_ls_auth_missing/);
+  }
+  const doctor=await runHealthDoctor({pluginDataDir:dir,userHomeDir:dir,env,
+    checkCloudConnectivity:false,checkSafetyLogs:false});
+  assert.match(doctor.redactedDiagnosticsJson,/remote_ls_auth_missing/);
+  assert.ok(!doctor.redactedDiagnosticsJson.includes('fixture'));
+  assert.equal(state.calls.length,0);
+});
+
+test('a headless Linux Hub directory is a remote signal only on Linux without a display',t=>{
+  const home=sandbox(t);
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const opts={env:{},userHomeDir:home};
+  assert.equal(isRemoteHost(opts,'linux'),false);
+  fs.mkdirSync(path.join(home,'.antigravity-hub-server'));
+  assert.equal(isRemoteHost(opts,'linux'),true);
+  assert.equal(isRemoteHost(opts,'win32'),false);
+  for (const env of [{DISPLAY:':0'},{WAYLAND_DISPLAY:'wayland-0'}]) {
+    assert.equal(isRemoteHost({...opts,env},'linux'),false);
+  }
+});
+
+test('a private Linux launcher handoff works without LS variables and fails closed on expiry or mismatch',
+  {skip:process.platform!=='linux'},async t=>{
+  const {rt,state,env,dir,ids}=await fixture(t,true,false);
+  for(const key of Object.keys(env)) delete env[key];
+  fs.mkdirSync(path.join(dir,'.antigravity-hub-server'));
+  env.XDG_RUNTIME_DIR=dir;
+  const parent=path.join(dir,'agy-family-control');
+  fs.mkdirSync(parent,{mode:0o700});
+  const file=path.join(parent,'remote-ls.json');
+  const valid={pid:process.pid,lsVersion:'hub-2.41.1',address:'127.0.0.1:48888',csrfToken:'fixture',expiresAtMs:Date.now()+60000};
+  const write=(overrides={})=>fs.writeFileSync(file,JSON.stringify({...valid,...overrides}),{mode:0o600});
+  write();
+  const snap=await rt.refreshNow();
+  assert.equal(snap.mode,'authorized_family');
+  assert.equal(snap.activeAccountBlindId,ids[0]);
+  assert.equal(snap.buckets[0]?.remainingPpm,920000);
+  assert.equal(state.pulses.length,1);
+  assert.ok(!fs.readFileSync(path.join(dir,'quota-state.json'),'utf8').includes('fixture'));
+  const reject=async ()=>{
+    const result=await rt.refreshNow();
+    assert.equal(result.identityError,'remote_ls_auth_missing');
+    assert.equal(result.pendingSwitch,true);
+    assert.equal(state.pulses.length,1);
+  };
+  env.ANTIGRAVITY_LS_ADDRESS='127.0.0.1:49999';
+  await reject();
+  delete env.ANTIGRAVITY_LS_ADDRESS;
+  for (const invalid of [{address:'https://example.test:443'}, {expiresAtMs:1}, {pid:0}, {csrfToken:''}]) {
+    write(invalid);
+    await reject();
+  }
+  write();
+  fs.chmodSync(file,0o644);
+  await reject();
+  fs.chmodSync(file,0o600);
+  fs.renameSync(file,file+'.target');
+  fs.symlinkSync(file+'.target',file);
+  await reject();
+});
+
+test('an unreachable remote LS with both fields is distinct from missing authentication',async t=>{
+  const {rt,state,env}=await fixture(t,true);
+  env.ANTIGRAVITY_LS_ADDRESS='https://example.test:443';
+  assert.equal((await rt.refreshNow()).identityError,'ls_unavailable');
   assert.equal(state.calls.length,0);
 });

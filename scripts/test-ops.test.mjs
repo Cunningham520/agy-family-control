@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.7.9', 'Root package.json must be version 0.7.9');
-  assert.equal(pluginManifest.version, '0.7.9', 'plugin.json must be version 0.7.9');
-  assert.equal(cliPkg.version, '0.7.9', 'packages/cli/package.json must be version 0.7.9');
+  assert.equal(rootPkg.version, '0.8.0', 'Root package.json must be version 0.8.0');
+  assert.equal(pluginManifest.version, '0.8.0', 'plugin.json must be version 0.8.0');
+  assert.equal(cliPkg.version, '0.8.0', 'packages/cli/package.json must be version 0.8.0');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.7.9');
+  assert.equal(manifest.version, '0.8.0');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,8 +568,32 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.7.9"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.8.0"'));
   assert.ok(installShText.includes('Sync & Safety'));
+});
+
+test('install.sh accepts LF and CRLF digests and rejects corrupt or unrelated entries', t => {
+  const bash = IS_WIN ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : 'bash';
+  if (IS_WIN && !existsSync(bash)) return t.skip('Git Bash unavailable');
+  const dir = makeTempDir('agy-fc-sh-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // Use an unsupported archive so successful verification stops before installing anything.
+  const name = 'fixture.bin';
+  writeFileSync(join(dir, name), 'fixture');
+  const hash = createHash('sha256').update('fixture').digest('hex');
+  function check(line, expected) {
+    writeFileSync(join(dir, 'SHA256SUMS.txt'), line);
+    const result = spawnSync(bash, ['--noprofile', '--norc', INSTALL_SH, '--archive', name,
+      '--checksums', 'SHA256SUMS.txt', '--target', 'plugin', '--data-dir', 'state'],
+      { cwd: dir, encoding: 'utf8', timeout: 15000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout + result.stderr, expected);
+  }
+  check(hash + '  ' + name + '\n', /SHA-256 verified OK/);
+  check(hash.toUpperCase() + ' *release/' + name + '\r\n', /SHA-256 verified OK/);
+  check('0'.repeat(64) + '  ' + name + '\r\n', /SHA-256 mismatch/);
+  check([hash.slice(1), hash + '0', 'z' + hash.slice(1)].map(h => h + '  ' + name + '\r\n').join('') +
+    hash + '  other-' + name + '\r\n', /Could not find SHA-256 entry/);
 });
 
 test('P0-6 CDP bridge security, email masking, closure token schema, safe Node resolver & HUD client invariants', async () => {
@@ -711,7 +735,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.9'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.0'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -1667,6 +1691,10 @@ test('a verified newer installation hands the HUD back to the host once, stale o
   const manifest = JSON.parse(readFileSync(join(REPO_ROOT,'integrity-manifest.json'),'utf8'));
   const signal = {at:Date.now(),version:manifest.version,build:manifest.clientBuildHash};
   assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal),false);
+  const prior = {...manifest,generatedAtMs:manifest.generatedAtMs-1,clientBuildHash:'a'.repeat(64)};
+  assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal,manifest.version,prior),true);
+  assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal,manifest.version,manifest),false);
+  assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal,manifest.version,{...prior,generatedAtMs:manifest.generatedAtMs+1}),false);
   assert.equal(verifiedSidecarUpgrade(REPO_ROOT,signal,'99.0.0'),false);
   for (const patch of [{build:'0'.repeat(64)},{at:Date.now()-70000},{version:'1.0.0-beta'}]) {
     assert.equal(verifiedSidecarUpgrade(REPO_ROOT,{...signal,...patch},'0.0.1'),false);

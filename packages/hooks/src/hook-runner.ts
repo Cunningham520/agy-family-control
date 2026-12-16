@@ -68,7 +68,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.7.9";
+export const HOOK_CLIENT_VERSION = "0.8.0";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -264,12 +264,8 @@ export function resolveCanonicalHookDataDir(
   if (override) {
     return path.resolve(override);
   }
-  const home =
-    (typeof env.USERPROFILE === "string" && env.USERPROFILE.trim().length > 0
-      ? env.USERPROFILE.trim()
-      : typeof env.HOME === "string" && env.HOME.trim().length > 0
-        ? env.HOME.trim()
-        : "") || os.homedir();
+  const home = (platform === "win32" ? env.USERPROFILE?.trim() : env.HOME?.trim()) ||
+    env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir();
   if (platform === "win32") {
     const localAppData =
       (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim().length > 0
@@ -287,7 +283,7 @@ export function resolveCanonicalHookDataDir(
     );
   }
   const xdgState =
-    typeof env.XDG_STATE_HOME === "string" && env.XDG_STATE_HOME.trim().length > 0
+    typeof env.XDG_STATE_HOME === "string" && path.isAbsolute(env.XDG_STATE_HOME.trim())
       ? env.XDG_STATE_HOME.trim()
       : path.join(home, ".local", "state");
   return path.join(xdgState, "agy-family-control");
@@ -305,7 +301,7 @@ export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): 
   if (override) {
     return path.resolve(override);
   }
-  const candidates = [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA];
+  const candidates = [env.AGY_FC_PLUGIN_DATA, env.PLUGIN_DATA];
   for (const c of candidates) {
     if (typeof c === "string" && c.trim().length > 0) {
       const trimmed = c.trim();
@@ -339,13 +335,14 @@ export function resolveHookPluginDataDir(env: NodeJS.ProcessEnv = process.env): 
 }
 
 export function resolveHookPluginRootDir(env: NodeJS.ProcessEnv = process.env): string {
-  const candidates = [env.PLUGIN_ROOT, env.AGY_FC_PLUGIN_ROOT];
+  const candidates = [env.AGY_FC_PLUGIN_ROOT, env.PLUGIN_ROOT];
   for (const c of candidates) {
     if (typeof c === "string" && c.trim().length > 0) {
       return c.trim();
     }
   }
-  return process.cwd();
+  // Detached workers may run in a project directory outside the plugin.
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 }
 
 /**
@@ -398,37 +395,17 @@ export function isSidecarHeartbeatFresh(
   }
 }
 
-const sealKeyReadCache = new Map<
-  string,
-  { mtimeMs: number; size: number; key: Buffer }
->();
-
-/**
- * Zero-dep `<0.1ms` reader for `${PLUGIN_DATA}/local-seal.key` (`mtime + size` cached).
- * Keeps `hook-runner.mjs` completely free of `zod`, `node:net`, and `node:sqlite`.
- */
+// Re-read this small key on every check, including after a same-size replacement.
 function readLocalSealKeyFastSync(pluginDataDir: string): Buffer | null {
   const keyPath = path.join(pluginDataDir, LOCAL_SEAL_KEY_FILENAME);
   try {
-    if (!fs.existsSync(keyPath)) {
-      sealKeyReadCache.delete(keyPath);
-      return null;
-    }
     const st = fs.statSync(keyPath);
-    if (!st.isFile() || st.size > 256) {
-      return null;
-    }
-    const cached = sealKeyReadCache.get(keyPath);
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-      return cached.key;
-    }
+    if (!st.isFile() || st.size > 256) return null;
     const raw = fs.readFileSync(keyPath, "utf8").trim().toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(raw)) {
       return null;
     }
-    const key = Buffer.from(raw, "hex");
-    sealKeyReadCache.set(keyPath, { mtimeMs: st.mtimeMs, size: st.size, key });
-    return key;
+    return Buffer.from(raw, "hex");
   } catch {
     return null;
   }
@@ -1438,6 +1415,8 @@ function spawnDetachedSyncWorker(
       windowsHide: true,
       env: {
         ...env,
+        AGY_FC_PLUGIN_DATA: req.pluginDataDir,
+        AGY_FC_PLUGIN_ROOT: req.pluginRootDir,
         PLUGIN_DATA: req.pluginDataDir,
         PLUGIN_ROOT: req.pluginRootDir,
         AGY_FC_SYNC_REASON: req.reason,
@@ -2223,8 +2202,15 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
   }
 
   const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
-  const { identity: activeIdentity, tampered: identityTampered } =
-    readActiveIdentityFastSync(pluginDataDir, sealKey);
+  let checked = readActiveIdentityFastSync(pluginDataDir, sealKey);
+  if (checked.tampered) {
+    const currentKey = readLocalSealKeyFastSync(pluginDataDir);
+    if (currentKey) {
+      const fresh = readActiveIdentityFastSync(pluginDataDir, currentKey);
+      if (fresh.identity && !fresh.tampered) checked = fresh;
+    }
+  }
+  const { identity: activeIdentity, tampered: identityTampered } = checked;
   if (identityTampered) {
     recordLocalTamperEventFastSync(
       pluginDataDir,
@@ -3274,13 +3260,27 @@ export async function executeHookEvent(
 
   const evaluationTask = (async (): Promise<HookProtoJsonOutput> => {
     const rawStateText = await reader(stateFilePath);
-    const state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
+    let state = rawStateText ? parseQuotaStateSnapshotFast(rawStateText) : null;
     const eventName = (options.eventName || options.input.hookEventName || "").trim();
-    const sealKey = readLocalSealKeyFastSync(pluginDataDir);
+    let sealKey = readLocalSealKeyFastSync(pluginDataDir);
 
     // v0.7.0 L2: `<0.3ms` synchronous DPAPI-HMAC seal verification on `quota-state.json` (with v0.4->v0.5/v0.7 migration grace)
     if (state) {
-      const sealCheck = verifyQuotaStateSealFast(state, pluginDataDir);
+      let sealCheck = verifyQuotaStateSealFast(state, pluginDataDir);
+      if (!sealCheck.valid) {
+        // A first enrollment publishes several individually atomic files. Retry
+        // the pair once and use the new snapshot only if its MAC is valid.
+        await new Promise(resolve => setTimeout(resolve, process.platform === "win32" ? 15 : 5));
+        const freshText = await reader(stateFilePath);
+        const fresh = freshText ? parseQuotaStateSnapshotFast(freshText) : null;
+        const freshKey = readLocalSealKeyFastSync(pluginDataDir);
+        if (fresh?.sealMac && freshKey &&
+            verifyStateSealMac(freshKey, "quota-state", extractQuotaStateSecurityFields(fresh), fresh.sealMac)) {
+          state = fresh;
+          sealKey = freshKey;
+          sealCheck = {valid:true, detailCode:null};
+        }
+      }
       if (!sealCheck.valid) {
         const detailCode = sealCheck.detailCode ?? "quota_state_seal_mismatch";
         recordLocalTamperEventFastSync(pluginDataDir, detailCode, nowMs);

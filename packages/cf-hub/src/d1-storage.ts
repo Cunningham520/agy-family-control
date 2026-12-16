@@ -203,6 +203,22 @@ export function pickWorstIntegrityStatus(
   return worst;
 }
 
+// A member can have several installations. Pair the status with its own
+// version, and retain older findings in the device detail and audit trail.
+export function summarizeMemberIntegrity(devices: readonly {
+  integrityStatus: IntegrityStatus;
+  lastIntegrityAtMs: number | null;
+  clientVersion: string | null;
+  status: string;
+}[], nowMs: number): {integrityStatus: IntegrityStatus; clientVersion: string | null} {
+  const active = devices.filter(d => d.status === "active")
+    .sort((a,b) => (b.lastIntegrityAtMs ?? 0) - (a.lastIntegrityAtMs ?? 0));
+  const current = active.filter(d => d.lastIntegrityAtMs !== null && d.lastIntegrityAtMs >= nowMs - MEMBER_IDLE_WINDOW_MS);
+  const integrityStatus = pickWorstIntegrityStatus(current.map(d => d.integrityStatus));
+  const source = current.find(d => d.integrityStatus === integrityStatus) ?? active[0];
+  return { integrityStatus, clientVersion: source?.clientVersion ?? null };
+}
+
 export function parseExpectedClientHashesJson(
   raw: string | null | undefined,
 ): string[] {
@@ -444,7 +460,7 @@ export async function updateDeviceIntegrityTelemetry(
                ELSE last_hook_seq
              END,
              last_integrity_at_ms = ?
-         WHERE family_id = ? AND device_id = ?`,
+         WHERE family_id = ? AND device_id = ? AND COALESCE(last_integrity_at_ms, 0) <= ?`,
       )
       .bind(
         params.integrityStatus,
@@ -455,6 +471,7 @@ export async function updateDeviceIntegrityTelemetry(
         params.lastIntegrityAtMs,
         params.familyId,
         params.deviceId,
+        params.lastIntegrityAtMs,
       )
       .run();
   } catch {
@@ -2596,12 +2613,7 @@ export async function queryDashboardMembers(
       );
       if (lastDev) boundDevs.push(lastDev);
     }
-    const integrityStatus = pickWorstIntegrityStatus(
-      boundDevs.map((d) => d.integrityStatus),
-    );
-    const latestVersionDev = [...boundDevs].sort(
-      (x, y) => (y.lastIntegrityAtMs ?? 0) - (x.lastIntegrityAtMs ?? 0),
-    )[0];
+    const {integrityStatus, clientVersion} = summarizeMemberIntegrity(boundDevs, nowMs);
     return {
       accountBlindId: a.account_blind_id,
       role: a.role,
@@ -2615,7 +2627,7 @@ export async function queryDashboardMembers(
       activeStatus: ident?.activeStatus ?? ("not_installed" as PluginInstallLiveStatus),
       lastSeenMs: ident?.lastSeenMs ?? null,
       integrityStatus,
-      clientVersion: latestVersionDev?.clientVersion ?? null,
+      clientVersion,
       memberEcdhPublicJwk: ident?.memberEcdhPublicJwk ?? null,
       e2eeProfileBlob: a.e2ee_profile_blob,
       updatedAtMs: a.updated_at_ms,
@@ -6439,6 +6451,7 @@ export async function queryMemberDetailFromD1(
     clientVersion: string | null;
     lastManifestHash: string | null;
     lastHookSeq: number;
+    lastIntegrityAtMs: number | null;
     lastFlushedAtMs: number;
   }>;
   violations: PolicyViolationAlert[];
@@ -6626,6 +6639,7 @@ export async function queryMemberDetailFromD1(
     clientVersion: string | null;
     lastManifestHash: string | null;
     lastHookSeq: number;
+    lastIntegrityAtMs: number | null;
     lastFlushedAtMs: number;
   }> = [];
   try {
@@ -6633,7 +6647,7 @@ export async function queryMemberDetailFromD1(
       .prepare(
         `SELECT DISTINCT d.device_id, d.status, d.e2ee_device_label,
                 d.integrity_status, d.client_version, d.last_manifest_hash,
-                d.last_hook_seq, d.last_flushed_at_ms
+                d.last_hook_seq, d.last_integrity_at_ms, d.last_flushed_at_ms
          FROM devices d
          LEFT JOIN device_bound_accounts dba
            ON dba.device_id = d.device_id AND dba.family_id = d.family_id
@@ -6650,6 +6664,7 @@ export async function queryMemberDetailFromD1(
         client_version: string | null;
         last_manifest_hash: string | null;
         last_hook_seq: number;
+        last_integrity_at_ms: number | null;
         last_flushed_at_ms: number;
       }>();
     devices = (devRes.results ?? []).map((d) => ({
@@ -6660,6 +6675,7 @@ export async function queryMemberDetailFromD1(
       clientVersion: d.client_version ?? null,
       lastManifestHash: d.last_manifest_hash ?? null,
       lastHookSeq: Number(d.last_hook_seq ?? 0),
+      lastIntegrityAtMs: d.last_integrity_at_ms ?? null,
       lastFlushedAtMs: d.last_flushed_at_ms,
     }));
   } catch (err) {

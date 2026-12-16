@@ -1450,7 +1450,7 @@ class FamilyControlUiController {
     const messages = {
       checking: ["正在检查更新…","Checking for updates…"],
       current: ["已是最新版本","Up to date"],
-      available: ["发现新版本 " + v, "Update available · " + v],
+      available: version === APP_VERSION ? ["发现同版本修订 " + v, "New build available · " + v] : ["发现新版本 " + v, "Update available · " + v],
       downloading: ["正在下载并校验 " + v, "Downloading and verifying " + v],
       waiting: ["已校验，等待对话空闲后自动安装","Verified. Waiting for conversations to finish."],
       installing: ["正在安装 " + v, "Installing " + v],
@@ -1530,7 +1530,7 @@ class FamilyControlUiController {
         if (this.busyAction || tab !== this.activeTab) { identityDue = true; return; }
         if (!local || local.generation === undefined) return;
         // Reuse the lightweight identity poll to surface a verified release in an open panel.
-        if (local.availableVersion && local.availableVersion !== this.update.version) void this.readUpdate();
+        if (local.availableVersion && (local.availableVersion !== this.update.version || this.update.phase === "current")) void this.readUpdate();
         const changed = local.generation !== (snap.identityGeneration ?? 0) ||
           local.mode !== snap.mode || local.pending !== Boolean(snap.pendingSwitch);
         if (!changed && (tab !== "quota" || local.quotaAt === (snap.quotaUpdatedAtMs ?? 0))) return;
@@ -4270,7 +4270,7 @@ class FamilyControlUiController {
 
     return `
       ${this.renderOfflineEnrollBanner()}
-      ${this.view.snapshot.identityError === "remote_ls_auth_missing" ? `<div class="fc-card" role="status">${this.locale === "en" ? "Remote session detected. Reconnect Remote-SSH from the signed-in Antigravity window so the host can authenticate its local language service. Reporting is paused until verified." : "已识别远程会话，宿主未提供本机语言服务认证。请从已登录的 Antigravity 窗口重新连接 Remote-SSH。身份验证通过后将自动同步。"}</div>` : ""}
+      ${this.view.snapshot.identityError === "remote_ls_auth_missing" ? `<div class="fc-card" role="status">${this.locale === "en" ? "Remote-SSH needs an authenticated language server connection. Reconnect from the signed-in window and run /fc doctor on the remote host." : "Remote-SSH 缺少可用的语言服务连接或认证。请从已登录的窗口重连，在远端运行 /fc doctor。身份与配额尚未核实。"}</div>` : ""}
       ${this.renderReconciliationBanner()}
       ${this.renderSpikeAndFallbackBanners()}
       ${this.renderPeerLeaseAlertBanner()}

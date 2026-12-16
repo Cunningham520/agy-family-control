@@ -1,7 +1,7 @@
 /**
  * v0.5.0 Plugin Integrity Verification, Fast Local Seal Key Store & Tamper State Helpers.
  *
- * Implements L1 (build-time `integrity-manifest.json` verification with `mtime + size` caching)
+ * Implements L1 (build-time `integrity-manifest.json` verification with `file identity and timestamp` caching)
  * and L2/L4 local seal/tamper persistence designed for `<0.3ms` synchronous Hook verification
  * without spawning PowerShell on hot paths.
  */
@@ -24,9 +24,9 @@ import {
   type LocalConfig,
   type QuotaStateSnapshot,
 } from "./schemas.ts";
-import { atomicWriteFileSync } from "./win32-fs-safe.ts";
+import { atomicWriteFileSync, withWindowsFsRetry, withWindowsFsRetrySync } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.7.9";
+export const CORE_CLIENT_VERSION = "0.8.0";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",
@@ -86,23 +86,15 @@ export interface PersistedHookHeartbeat {
 }
 
 interface CachedFileDigest {
-  readonly mtimeMs: number;
-  readonly size: number;
+  readonly stamp: string;
+  readonly expected?: string;
   readonly sha256: string;
 }
 
 const fileDigestCache = new Map<string, CachedFileDigest>();
-const sealKeyReadCache = new Map<
-  string,
-  { mtimeMs: number; size: number; key: Buffer }
->();
 
-/**
- * Clears in-memory `mtime + size` SHA-256 and seal-key caches (primarily for unit tests).
- */
 export function clearIntegrityCache(): void {
   fileDigestCache.clear();
-  sealKeyReadCache.clear();
 }
 
 /**
@@ -119,33 +111,49 @@ export function computeClientBuildHashFromMap(
   return createHash("sha256").update(canonicalLines, "utf8").digest("hex");
 }
 
-async function computeFileSha256Cached(absPath: string): Promise<string | null> {
-  try {
-    const st = await fsp.stat(absPath);
-    if (!st.isFile()) {
-      return null;
-    }
+// Release checksums stay byte-exact. A working tree may have converted line
+// endings. Accept a text variant only if it reproduces the manifest digest.
+function runtimeDigest(content: Buffer, expected?: string): string {
+  const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+  const actual = sha(content);
+  if (!expected || actual === expected) return actual;
+  const text = content.toString("utf8");
+  if (!Buffer.from(text).equals(content)) return actual;
+  const lf = text.replace(/\r\n/g, "\n");
+  return sha(lf) === expected || sha(lf.replace(/\n/g, "\r\n")) === expected ? expected : actual;
+}
+
+async function computeFileSha256Cached(absPath: string, expected: string | undefined,
+  platform: NodeJS.Platform): Promise<string | null> {
+  const stamp = async () => {
+    const st = await fsp.stat(absPath, {bigint:true});
+    if (!st.isFile()) throw Object.assign(new Error("Not a runtime file"), {code:"ENOENT"});
+    // Replacement files can have identical sizes and restored mtimes. Include
+    // inode/file ID and nanosecond change time (including on APFS and Linux).
+    return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs, st.birthtimeNs].join(":");
+  };
+  const check = async () => {
+    const before = await stamp();
     const cached = fileDigestCache.get(absPath);
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-      return cached.sha256;
-    }
+    if (cached?.stamp === before && cached.expected === expected) return cached.sha256;
     const content = await fsp.readFile(absPath);
-    const sha256 = createHash("sha256").update(content).digest("hex");
-    fileDigestCache.set(absPath, {
-      mtimeMs: st.mtimeMs,
-      size: st.size,
-      sha256,
-    });
+    if (before !== await stamp()) throw Object.assign(new Error("File changed during check"), {code:"EBUSY"});
+    const sha256 = runtimeDigest(content, expected);
+    fileDigestCache.set(absPath, {stamp: before, expected, sha256});
     return sha256;
-  } catch {
+  };
+  try {
+    return await withWindowsFsRetry(check, platform === "win32" ? [15, 30, 60] : [10]);
+  } catch (err) {
     fileDigestCache.delete(absPath);
-    return null;
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
   }
 }
 
 /**
  * Asynchronously verifies plugin core runtime files against `<pluginRootDir>/integrity-manifest.json`
- * with `mtime + size` caching (`<2ms` warm, `0ms` on synchronous hook hot path).
+ * with `file identity and timestamp` caching (`<2ms` warm, `0ms` on synchronous hook hot path).
  *
  * - Always computes the live `manifestHash` over tracked files and `hooksConfigHash` over `hooks.json`.
  * - If any file differs from `integrity-manifest.json` or is missing -> `localMatchesManifest = false`, `status = "mismatch"`.
@@ -153,6 +161,7 @@ async function computeFileSha256Cached(absPath: string): Promise<string | null> 
  */
 export async function verifyPluginIntegrity(
   pluginRootDir: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<PluginIntegrityResult> {
   const checkedAtMs = Date.now();
   const rootDir = path.resolve(pluginRootDir);
@@ -161,7 +170,8 @@ export async function verifyPluginIntegrity(
   let manifest: IntegrityManifest | null = null;
   try {
     if (fs.existsSync(manifestPath)) {
-      const parsed = JSON.parse(await fsp.readFile(manifestPath, "utf8")) as unknown;
+      const text = await withWindowsFsRetry(() => fsp.readFile(manifestPath, "utf8"), platform === "win32" ? [15,30,60] : [10]);
+      const parsed = JSON.parse(text.replace(/^\uFEFF/, "")) as unknown;
       const validated = IntegrityManifestSchema.safeParse(parsed);
       if (validated.success) {
         manifest = validated.data;
@@ -173,6 +183,7 @@ export async function verifyPluginIntegrity(
 
   const filesToHash = TRACKED_INTEGRITY_FILES;
 
+  let unreadable = false;
   const actualFileHashes: Record<string, string> = {};
   const modifiedFiles: string[] = [];
   const missingFiles: string[] = [];
@@ -180,14 +191,20 @@ export async function verifyPluginIntegrity(
   await Promise.all(
     filesToHash.map(async (relPath) => {
       const absPath = path.resolve(rootDir, ...relPath.split("/"));
-      const actual = await computeFileSha256Cached(absPath);
+      const expected = manifest?.files[relPath]?.toLowerCase();
+      let actual: string | null;
+      try {
+        actual = await computeFileSha256Cached(absPath, expected, platform);
+      } catch {
+        unreadable = true;
+        return;
+      }
       if (!actual) {
         missingFiles.push(relPath);
         return;
       }
       actualFileHashes[relPath] = actual;
       if (manifest) {
-        const expected = manifest.files[relPath];
         if (!expected || expected.toLowerCase() !== actual.toLowerCase()) {
           modifiedFiles.push(relPath);
         }
@@ -198,16 +215,14 @@ export async function verifyPluginIntegrity(
   modifiedFiles.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   missingFiles.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-  const hooksConfigHash =
-    actualFileHashes["hooks.json"] ??
-    (await computeFileSha256Cached(path.join(rootDir, "hooks.json")));
+  const hooksConfigHash = actualFileHashes["hooks.json"] ?? null;
 
   const manifestHash =
     Object.keys(actualFileHashes).length > 0
       ? computeClientBuildHashFromMap(actualFileHashes)
       : createHash("sha256").update("agy-fc-empty-integrity-set", "utf8").digest("hex");
 
-  if (!manifest) {
+  if (!manifest || (unreadable && !missingFiles.length && !modifiedFiles.length)) {
     return {
       version: CORE_CLIENT_VERSION,
       manifestHash,
@@ -225,6 +240,7 @@ export async function verifyPluginIntegrity(
   const localMatchesManifest =
     modifiedFiles.length === 0 &&
     missingFiles.length === 0 &&
+    computeClientBuildHashFromMap(manifest.files) === expectedBuildHash &&
     manifestHash === expectedBuildHash;
 
   return {
@@ -268,44 +284,20 @@ export function writeLocalSealKeySync(
   } catch {
     // Best-effort POSIX permission tightening (Windows relies on per-user ACL)
   }
-  try {
-    const st = fs.statSync(keyPath);
-    sealKeyReadCache.set(keyPath, {
-      mtimeMs: st.mtimeMs,
-      size: st.size,
-      key: Buffer.from(sealKey),
-    });
-  } catch {
-    sealKeyReadCache.delete(keyPath);
-  }
 }
 
-/**
- * Synchronously reads `${PLUGIN_DATA}/local-seal.key` (`<0.1ms`, `mtime + size` cached).
- * Returns `null` when missing or malformed.
- */
+// Seal keys are tiny and may be rotated by another process without changing
+// size or mtime. Never cache them or return a shared mutable Buffer.
 export function readLocalSealKeySync(pluginDataDir: string): Buffer | null {
   const keyPath = resolveLocalSealKeyPath(pluginDataDir);
   try {
-    if (!fs.existsSync(keyPath)) {
-      sealKeyReadCache.delete(keyPath);
-      return null;
-    }
-    const st = fs.statSync(keyPath);
-    if (!st.isFile() || st.size > 256) {
-      return null;
-    }
-    const cached = sealKeyReadCache.get(keyPath);
-    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-      return cached.key;
-    }
-    const raw = fs.readFileSync(keyPath, "utf8").trim().toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(raw)) {
-      return null;
-    }
-    const key = Buffer.from(raw, "hex");
-    sealKeyReadCache.set(keyPath, { mtimeMs: st.mtimeMs, size: st.size, key });
-    return key;
+    const read = () => {
+      const st = fs.statSync(keyPath);
+      if (!st.isFile() || st.size > 256) return null;
+      return fs.readFileSync(keyPath, "utf8").trim().toLowerCase();
+    };
+    const raw = process.platform === "win32" ? withWindowsFsRetrySync(read, [5, 10]) : read();
+    return raw && /^[0-9a-f]{64}$/.test(raw) ? Buffer.from(raw, "hex") : null;
   } catch {
     return null;
   }
@@ -394,18 +386,43 @@ export function sealUnsignedLegacyStateFilesSync(
  */
 export function ensureLocalSealKeySync(pluginDataDir: string): Buffer {
   const existing = readLocalSealKeySync(pluginDataDir);
-  if (existing) {
-    return existing;
+  if (existing) return existing;
+  // Hook workers and MCP can initialize the same installation concurrently.
+  // Serialize the unsigned migration and publication of its key as a single operation.
+  fs.mkdirSync(pluginDataDir, {recursive:true, mode:0o700});
+  const keyPath = resolveLocalSealKeyPath(pluginDataDir);
+  const lock = keyPath + ".init";
+  const sleep = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; attempt < 50; attempt++) {
+    try {
+      fs.mkdirSync(lock, {mode:0o700});
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const winner = readLocalSealKeySync(pluginDataDir);
+      if (winner) return winner;
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > 60_000) fs.rmdirSync(lock);
+      } catch { /* another worker released it */ }
+      Atomics.wait(sleep, 0, 0, 5);
+      continue;
+    }
+    try {
+      const winner = readLocalSealKeySync(pluginDataDir);
+      if (winner) return winner;
+      if (fs.existsSync(keyPath)) throw new Error("Existing local seal key unreadable");
+      const generated = randomBytes(32);
+      sealUnsignedLegacyStateFilesSync(pluginDataDir, generated);
+      writeLocalSealKeySync(pluginDataDir, generated);
+      return generated;
+    } finally {
+      try { fs.rmdirSync(lock); } catch { /* stale lock expires */ }
+    }
   }
-  const generated = randomBytes(32);
-  sealUnsignedLegacyStateFilesSync(pluginDataDir, generated);
-  writeLocalSealKeySync(pluginDataDir, generated);
-  return generated;
+  throw new Error("Local seal initialization busy");
 }
 
 export function deleteLocalSealKeySync(pluginDataDir: string): void {
   const keyPath = resolveLocalSealKeyPath(pluginDataDir);
-  sealKeyReadCache.delete(keyPath);
   try {
     if (fs.existsSync(keyPath)) {
       fs.unlinkSync(keyPath);

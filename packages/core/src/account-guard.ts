@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   inspectActiveConversationsAndSwarmTree,
+  missingRemoteLsAuth,
+  remoteLsAuthHint,
   type LocalLsConnection,
   type LsClientOptions,
 } from "./ls-client.ts";
@@ -75,7 +77,9 @@ export async function checkWindowsAccountSwitchSafety(params?: {
   }
   if (!activity.lsReachable) {
     blockers.push(
-      isEn
+      !params?.conn && missingRemoteLsAuth(params?.lsOptions)
+        ? "remote_ls_auth_missing · " + remoteLsAuthHint(isEn)
+        : isEn
         ? "Local Antigravity Language Server is offline or unreachable (status: unknown)."
         : "本机 Antigravity Language Server 当前离线或不可达（状态：未知）。",
     );

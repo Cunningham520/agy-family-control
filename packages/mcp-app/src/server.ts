@@ -27,6 +27,7 @@ import {
   defaultFiveHourBucketForGroup,
   defaultWeeklyBucketForGroup,
   discoverLocalLanguageServer,
+  remoteLsAuthHint,
   ERROR_CODE_DICTIONARY,
   evaluateTurnGuardrail,
   formatUsdAndCny,
@@ -225,6 +226,7 @@ function summarizeQuotaText(params: {
   enrolled: boolean;
   zeroCreditBurnEnabled: boolean;
   reportingPaused?: boolean;
+  remoteAuthMissing: boolean;
   buckets: UiAppViewState["snapshot"]["buckets"];
   weeklyPace: UiAppViewState["weeklyPace"];
   activePeerLeases: UiAppViewState["activePeerLeases"];
@@ -235,6 +237,7 @@ function summarizeQuotaText(params: {
   const isZh = locale === "zh-CN";
   const lines: string[] = [];
 
+  if (params.remoteAuthMissing) lines.push("remote_ls_auth_missing · " + remoteLsAuthHint(!isZh));
   const modeLabel =
     mode === "personal_bypass"
       ? isZh
@@ -726,7 +729,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.7.9，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.8.0，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -778,6 +781,7 @@ export async function createFamilyControlMcpServer(
             locale: view.locale,
             serverTimeMs: view.serverTimeMs,
             mode: view.snapshot.mode,
+            remoteAuthMissing: view.snapshot.identityError === "remote_ls_auth_missing",
             enrolled: view.hub.enrolled,
             zeroCreditBurnEnabled: view.policy.zeroCreditBurnEnabled,
             reportingPaused: Boolean(
@@ -849,6 +853,7 @@ export async function createFamilyControlMcpServer(
           locale,
           serverTimeMs: nowMs,
           mode: snapshot.mode,
+          remoteAuthMissing: snapshot.identityError === "remote_ls_auth_missing",
           enrolled,
           zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
           reportingPaused: Boolean(snapshot.reportingPaused ?? config.reportingPaused),
@@ -864,6 +869,7 @@ export async function createFamilyControlMcpServer(
           serverTimeMs: nowMs,
           locale,
           mode: snapshot.mode,
+          ...(snapshot.identityError === "remote_ls_auth_missing" ? { identityError: snapshot.identityError } : {}),
           reportingPaused: Boolean(snapshot.reportingPaused ?? config.reportingPaused),
           zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
           longTaskGuardEnabled: snapshot.swarmPreflightMinRemainingPpm > 0,
@@ -922,22 +928,24 @@ export async function createFamilyControlMcpServer(
           refreshHubLeases: args?.refreshHubLeases,
         });
 
-        const headline = isZh
+        const headline = !report.safeToSwitch
+          ? (isZh ? "切号检查未通过，请先核对以下状态" : "Switch check incomplete. Review the following status.")
+          : isZh
           ? "随时可切换账号（换号实时隔离已就绪，支持对话中途自由切换）"
           : "READY TO SWITCH (Live switch isolation active; mid-conversation switching supported)";
 
         const detailLines = isZh
           ? [
               headline,
-              `- 实时隔离状态: 正常 | LS 可达: ${report.lsReachable ? "是" : "否"}`,
+              `- LS 可达: ${report.lsReachable ? "是" : "否"}`,
               `- 家庭共享池同伴重型租约: ${report.peerActiveLeases}`,
-              ...report.steps.map((s) => `  ${s}`),
+              ...(report.safeToSwitch ? report.steps : report.blockers).map((s) => `  ${s}`),
             ]
           : [
               headline,
-              `- Live Isolation: Active | LS Reachable: ${report.lsReachable ? "Yes" : "No"}`,
+              `- LS Reachable: ${report.lsReachable ? "Yes" : "No"}`,
               `- Peer Shared Pool Leases: ${report.peerActiveLeases}`,
-              ...report.steps.map((s) => `  ${s}`),
+              ...(report.safeToSwitch ? report.steps : report.blockers).map((s) => `  ${s}`),
             ];
 
         return toStructuredToolResult(detailLines.join("\n"), {

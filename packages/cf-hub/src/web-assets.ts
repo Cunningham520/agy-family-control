@@ -1562,7 +1562,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.7.9 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.0 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5717,6 +5717,8 @@ export const I18N = {
     integrityVerified: "完整性正常",
     integrityMismatch: "插件被修改",
     integrityStateTampered: "本地状态校验异常",
+    integrityTime: "上次完整性检查 ",
+    integrityStateHelp: "设备报告本地状态签名异常。请在该设备的绑定与安全中重新核验，再刷新配额。",
     integrityHookSuspect: "Hook 异常",
     integrityUnknown: "待校验",
     integrityOldVersion: "版本过旧",
@@ -5930,7 +5932,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.7.9 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.8.0 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6575,6 +6577,8 @@ export const I18N = {
     integrityVerified: "Verified",
     integrityMismatch: "Files Modified",
     integrityStateTampered: "Local state check failed",
+    integrityTime: "Last integrity check ",
+    integrityStateHelp: "The device reported a local signature failure. Recheck integrity in Sync & Safety on that device, then refresh quota.",
     integrityHookSuspect: "Hook Anomaly",
     integrityUnknown: "Unverified",
     integrityOldVersion: "Old Version",
@@ -6788,7 +6792,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.7.9 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.8.0 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -8907,7 +8911,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.7.9 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.8.0 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -10970,7 +10974,9 @@ function buildIntegrityPill(integrityStatus, clientVersion) {
     return makeDotPill("pill--danger", "status-dot--danger", t("integrityMismatch") + verSuffix);
   }
   if (integrityStatus === "state_tampered") {
-    return makeDotPill("pill--danger", "status-dot--danger", t("integrityStateTampered") + verSuffix);
+    const pill = makeDotPill("pill--danger", "status-dot--danger", t("integrityStateTampered") + verSuffix);
+    pill.setAttribute("title", t("integrityStateHelp"));
+    return pill;
   }
   if (integrityStatus === "hook_suspect") {
     return makeDotPill("pill--danger", "status-dot--danger", t("integrityHookSuspect") + verSuffix);
@@ -12285,6 +12291,7 @@ async function renderAll() {
         );
         if (d.integrityStatus || d.clientVersion) {
           chip.appendChild(buildIntegrityPill(d.integrityStatus || "unknown", d.clientVersion || null));
+          if (d.lastIntegrityAtMs) chip.appendChild(el("span", "meta-note mono", t("integrityTime") + formatLocalDateTime(d.lastIntegrityAtMs)));
         }
         const boundIds = Array.from(
           new Set([...(d.boundAccountBlindIds || []), ...(d.boundAccountBlindId ? [d.boundAccountBlindId] : [])]),
@@ -12707,6 +12714,7 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
       dh.appendChild(el("strong", "privacy-sensitive", devLabel));
       dh.appendChild(buildIntegrityPill(d.integrityStatus || "unknown", d.clientVersion || null));
       dCard.appendChild(dh);
+      if (d.lastIntegrityAtMs) dCard.appendChild(el("span", "meta-note mono", t("integrityTime") + formatLocalDateTime(d.lastIntegrityAtMs)));
       if (d.lastFlushedAtMs || d.lastSeenMs) {
         dCard.appendChild(el("span", "meta-note mono", t("deviceLastSeenPrefix") + formatLocalDateTime(d.lastFlushedAtMs || d.lastSeenMs)));
       }

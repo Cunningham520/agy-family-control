@@ -17,9 +17,9 @@
   <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载最新正式版</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
 
-**[v0.7.9 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9)**　对话执行工具时，输入框会显示「进行中」。切号卡随读数刷新，重置后等待官方采样。恢复插件时，身份存疑的时段会留在本机待核。
+**[v0.8.0 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.0)**　点击版本号检查更新。从本版起可识别同版本的新构建，校验通过且对话空闲后重载。成员页区分过期上报和核心文件异常，Linux 远端会提示宿主认证是否可用。
 
-**12 月 16 日同版补丁**　切换对话或调整窗口大小后，插件会重新检查统计栏和侧栏切号入口。长任务期间，打开的统计卡会跟随本机会话更新，并标出最近读取时间。点击速度可分别查看当前对话和子代理，合计显示 Token 与 API 参考费用。已安装早期 v0.7.9 的用户请从[正式发布页](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9)重新下载并覆盖安装，再在插件管理器中重新启用。无需解绑。
+**12 月 16 日同版补丁**　切换对话或调整窗口大小后，插件会重新检查统计栏和侧栏切号入口。长任务期间，打开的统计卡会跟随本机会话更新，并标出最近读取时间。点击速度可分别查看当前对话和子代理，合计显示 Token 与 API 参考费用。旧版用户可从插件面板更新到 v0.8.0，无需解绑。
 
 **自托管用户**　同步升级家庭服务后，同一设备重发相同事件不会重复增加日用量，改池会同时校正小时统计，同一窗口的并发周申请只保留一单。服务升级前请备份主库与家庭账本。[v0.7.8 服务核查](./docs/07-问题记录与排查.md#v078-核查结果)
 
@@ -334,6 +334,10 @@ curl -fsSLO "$BASE/install.sh" && curl -fsSLO "$BASE/SHA256SUMS.txt"
 grep "install.sh" SHA256SUMS.txt && (sha256sum install.sh 2>/dev/null || shasum -a 256 install.sh)
 bash ./install.sh --from-release --force
 ```
+
+**完整性**　已安装设备出现状态告警时，先按设备核对版本与校验时间，再在“绑定与安全”中重新核验。[排查步骤](./docs/07-问题记录与排查.md#已安装与本地状态校验)
+
+**Linux Remote-SSH**　远端显示待采样时，在远端运行 `/fc doctor`。若出现 `remote_ls_auth_missing`，请从已登录的窗口重连并核对宿主提供的连接。安装时找不到 SHA-256 条目，请核对安装脚本与清单是否配套。见[远端连接与安装校验](./docs/07-问题记录与排查.md#linux-remote-ssh-与安装校验)。
 
 ### 4.2 聊天框 0-Token `/fc` 指令与统一 CLI
 

@@ -31,7 +31,7 @@ export interface LocalLsConnection {
   readonly csrfToken: string;
   readonly lsVersion: string | null;
   readonly pid: number | null;
-  readonly source: "env" | "daemon_hub";
+  readonly source: "env" | "daemon_hub" | "remote_handoff";
 }
 
 export interface LsClientOptions {
@@ -267,12 +267,80 @@ async function checkLsEndpointReachable(
   return checkLsGetUserStatusReachable(baseUrl, csrfToken, fetchImpl, timeoutMs);
 }
 
-/**
- * Discovers the running local Antigravity Language Server in `<5ms` (`docs/03` §3.1(1)):
- * 1) `ANTIGRAVITY_LS_ADDRESS` + `ANTIGRAVITY_CSRF_TOKEN` environment variables;
- * 2) `%USERPROFILE%\.gemini\antigravity\daemon\hub_*.json` (`mtime` desc, `process.kill(pid, 0)`,
- *    `/healthz` or `GetUserStatus` reachability, checking `httpPort` first and `httpsPort` fallback).
- */
+/** Only a remote host may substitute an authenticated LS identity for desktop storage. */
+export function isRemoteHost(opts?: LsClientOptions, platform = process.platform): boolean {
+  const env = opts?.env ?? process.env;
+  if (env.SSH_CONNECTION?.trim() || env.SSH_CLIENT?.trim() || env.SSH_TTY?.trim() ||
+      /^hub-/i.test(env.ANTIGRAVITY_LS_VERSION?.trim() ?? "")) return true;
+  if (platform !== "linux" || env.DISPLAY?.trim() || env.WAYLAND_DISPLAY?.trim()) return false;
+  if (env.ANTIGRAVITY_LS_ADDRESS?.trim()) return true;
+  const root = path.join(opts?.userHomeDir ?? os.homedir(), ".antigravity-hub-server");
+  try {
+    return fs.statSync(root).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function missingRemoteLsAuth(opts?: LsClientOptions): boolean {
+  const env = opts?.env ?? process.env;
+  return isRemoteHost(opts) && (!env.ANTIGRAVITY_LS_ADDRESS?.trim() || !env.ANTIGRAVITY_CSRF_TOKEN?.trim());
+}
+
+export function remoteLsAuthHint(en: boolean): string {
+  return en
+    ? "Remote-SSH has no usable authenticated language server connection. Reconnect from the signed-in window and run /fc doctor on the remote host. Identity and quota remain unverified."
+    : "Remote-SSH 缺少可用的语言服务连接或认证。请从已登录的窗口重连，在远端运行 /fc doctor。身份与配额尚未核实。";
+}
+
+// Optional, short-lived handoff from a trusted launcher. Never search logs or
+// process arguments. An explicit but invalid handoff must not select another login.
+function remoteLsHandoff(env: NodeJS.ProcessEnv): LocalLsConnection | null | undefined {
+  if (process.platform !== "linux" || !process.getuid) return undefined;
+  const uid = process.getuid();
+  const runtime = env.XDG_RUNTIME_DIR?.trim() || path.join("/run/user", String(uid));
+  if (!path.isAbsolute(runtime)) return undefined;
+  const dir = path.join(runtime, "agy-family-control");
+  const file = path.join(dir, "remote-ls.json");
+  let fd: number | undefined;
+  try {
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!entry) return undefined;
+    const parent = fs.lstatSync(dir);
+    if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o077) || !entry.isFile()) return null;
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.uid !== uid || (st.mode & 0o077) || st.nlink !== 1 || st.size > 8192) return null;
+    const { pid, address, csrfToken, expiresAtMs, lsVersion } = JSON.parse(fs.readFileSync(fd, "utf8"));
+    const now = Date.now();
+    if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now || expiresAtMs > now + 3600000 ||
+        typeof address !== "string" || typeof csrfToken !== "string" || !/^[!-~]{1,4096}$/.test(csrfToken) ||
+        !isPidAlive(pid)) return null;
+    const baseUrl = normalizeLsBaseUrl(address);
+    if (!validLsEndpoint(baseUrl) || !matchesAdvertisedSession(baseUrl, csrfToken, env)) return null;
+    const version = typeof lsVersion === "string" && /^hub-[\w.-]{1,64}$/.test(lsVersion) ? lsVersion : null;
+    if (version && env.ANTIGRAVITY_LS_VERSION?.trim() && version !== env.ANTIGRAVITY_LS_VERSION.trim()) return null;
+    return { baseUrl, csrfToken, pid, lsVersion: version, source: "remote_handoff" };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function validLsEndpoint(baseUrl: string): boolean {
+  const match = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):([1-9]\d{0,4})$/i.exec(baseUrl);
+  return !!match && Number(match[1]) <= 65535;
+}
+
+function matchesAdvertisedSession(baseUrl: string, csrfToken: string, env: NodeJS.ProcessEnv): boolean {
+  const address = env.ANTIGRAVITY_LS_ADDRESS?.trim();
+  const token = env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+  const canonical = (url: string) => normalizeLsBaseUrl(url).toLowerCase().replace("//localhost:", "//127.0.0.1:");
+  return (!address || canonical(address) === canonical(baseUrl)) && (!token || token === csrfToken);
+}
+
+/** Try the advertised session, a private Linux handoff, then authenticated daemon files. */
 export async function discoverLocalLanguageServer(
   opts?: LsClientOptions,
 ): Promise<LocalLsConnection | null> {
@@ -283,7 +351,7 @@ export async function discoverLocalLanguageServer(
   if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
     const baseUrl = normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS);
     const csrfToken = env.ANTIGRAVITY_CSRF_TOKEN.trim();
-    if (csrfToken && /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/i.test(baseUrl) &&
+    if (csrfToken && validLsEndpoint(baseUrl) &&
         await checkLsEndpointReachable(baseUrl, csrfToken, fetchImpl, healthTimeoutMs)) {
       return {
         baseUrl,
@@ -292,6 +360,15 @@ export async function discoverLocalLanguageServer(
         pid: null,
         source: "env",
       };
+    }
+  }
+
+  if (isRemoteHost(opts)) {
+    const handoff = remoteLsHandoff(env);
+    if (handoff !== undefined) {
+      return handoff && await checkLsGetUserStatusReachable(
+        handoff.baseUrl, handoff.csrfToken, fetchImpl, healthTimeoutMs,
+      ) ? handoff : null;
     }
   }
 
@@ -352,8 +429,7 @@ export async function discoverLocalLanguageServer(
       }
       for (const baseUrl of candidateUrls) {
         // An explicitly advertised Remote-SSH session must never attach to a different login.
-        if (env.ANTIGRAVITY_LS_ADDRESS && !env.ANTIGRAVITY_CSRF_TOKEN &&
-            normalizeLsBaseUrl(env.ANTIGRAVITY_LS_ADDRESS).replace("//localhost:", "//127.0.0.1:") !== baseUrl) continue;
+        if (!matchesAdvertisedSession(baseUrl, parsed.csrfToken, env)) continue;
         if (
           await checkLsEndpointReachable(
             baseUrl,

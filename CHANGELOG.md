@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.0] - 2026-12-16
+
+- Detect newer builds of the same stable release, verify their checksums and core files, then request an idle MCP and monitor reload. Older version-only clients need a one-time reinstall for equal tags.
+- Separate stale member reports and local state issues from modified core files across Windows, macOS and Linux. Keep the reported device and version together.
+- Diagnose missing authenticated Linux Remote SSH connections and fix portable installer checksum parsing.
+
 ## [0.7.9] - 2026-12-16
 
 ### 本次更新

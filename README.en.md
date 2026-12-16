@@ -17,11 +17,11 @@
   <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download latest release</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
 
-**[v0.7.9 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9)** · See when a conversation is running, even before speed data arrives. Account cards refresh in place and wait for an official reading after a reset. Recovery keeps uncertain steps out of family totals.
+**[v0.8.0 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.0)** · Check for updates from the version button. The updater now detects newer builds of the same release, verifies the download and waits for idle conversations before reloading. Member status distinguishes stale reports from core file changes. Remote SSH diagnostics explain missing host authentication.
 
 [Client fixes and remaining checks](./docs/07-问题记录与排查.md#v079-修复与验证) · Hide a reconciliation alert in the current panel without changing other devices or the ledger.
 
-**December 16 patch for v0.7.9** · The stats bar and sidebar account switcher recover after switching conversations or resizing a window. During long tasks, the stats card follows local session writes and shows the last read time. Steps can advance before new token counts and speed are available. Select the current conversation or a linked subagent to inspect its own metrics. Combined tokens and estimated API cost appear separately. If you already have an earlier v0.7.9 build, reinstall the [current release package](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9) and re-enable the plugin. Keep your existing enrollment.
+**December 16 patch for v0.7.9** · The stats bar and sidebar account switcher recover after switching conversations or resizing a window. During long tasks, the stats card follows local session writes and shows the last read time. Steps can advance before new token counts and speed are available. Select the current conversation or a linked subagent to inspect its own metrics. Combined tokens and estimated API cost appear separately. Use the panel to upgrade to v0.8.0 and retain your enrollment.
 
 **Self-hosting** · Upgrade the family service to get retry-safe daily counts for the same event on the same device, corrected hourly totals after pool changes and one pending weekly request per member, pool and window. Back up the main database and family ledger together first. [v0.7.8 server checks](./docs/07-问题记录与排查.md#v078-核查结果)
 
@@ -337,6 +337,10 @@ curl -fsSLO "$BASE/install.sh" && curl -fsSLO "$BASE/SHA256SUMS.txt"
 grep "install.sh" SHA256SUMS.txt && (sha256sum install.sh 2>/dev/null || shasum -a 256 install.sh)
 bash ./install.sh --from-release --force
 ```
+
+**Integrity**  Installation and local signature checks are separate. If a warning appears, check the device and version, then recheck integrity under Sync & Safety and refresh quota. [Troubleshooting (Chinese)](./docs/07-问题记录与排查.md#已安装与本地状态校验).
+
+**Linux Remote-SSH**　Run `/fc doctor` on the remote host. If you see `remote_ls_auth_missing`, reconnect from the signed-in window. The host must provide an authenticated loopback connection. Quota sampling stays pending until identity is verified. If the installer cannot find a SHA-256 entry, use the matching script, archive and manifest. [Remote troubleshooting and installer checks (Chinese)](./docs/07-问题记录与排查.md#linux-remote-ssh-与安装校验).
 
 ### 4.2 0-Token `/fc` Chat Command & Unified CLI
 

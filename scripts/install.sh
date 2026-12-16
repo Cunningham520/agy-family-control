@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.7.9).
+# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.0).
 #
 # Supports:
 #   - Local repository install:
@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSION_LABEL="0.7.9"
+VERSION_LABEL="0.8.0"
 REPO="Cunningham520/agy-family-control"
 RELEASE_VERSION="latest"
 FROM_RELEASE=0
@@ -35,14 +35,17 @@ if [ "${OS_NAME}" = "Darwin" ]; then
   DEFAULT_DATA_DIR="${HOME}/Library/Application Support/agy-family-control/state"
   DEFAULT_AUDIT_DIR="${HOME}/Library/Application Support/agy-family-control/audit"
 else
-  DEFAULT_DATA_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/agy-family-control"
-  DEFAULT_AUDIT_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/agy-family-control/audit"
+  case "${XDG_STATE_HOME:-}" in
+    /*) DEFAULT_DATA_DIR="${XDG_STATE_HOME}/agy-family-control" ;;
+    *) DEFAULT_DATA_DIR="${HOME}/.local/state/agy-family-control" ;;
+  esac
+  DEFAULT_AUDIT_DIR="${DEFAULT_DATA_DIR}/audit"
 fi
 DATA_DIR="${DEFAULT_DATA_DIR}"
 
 usage() {
   cat <<'EOF'
-agy-family-control macOS / Linux Installer & Uninstaller (v0.7.9)
+agy-family-control macOS / Linux Installer & Uninstaller (v0.8.0)
 
 Usage:
   ./scripts/install.sh [options]
@@ -295,8 +298,10 @@ if [ "${FROM_RELEASE}" -eq 1 ] || [ -n "${ARCHIVE_PATH}" ]; then
     curl -fsSL "${BASE_URL}/${ASSET_NAME}" -o "${LOCAL_ARCHIVE}"
   fi
 
-  EXPECTED_HASH="$(awk -v name="${ASSET_NAME}" '
-    $0 ~ /^[0-9a-fA-F]{64}[[:space:]]+/ {
+  # Older mawk lacks interval expressions. Strip only the terminal CR from CRLF manifests.
+  EXPECTED_HASH="$(LC_ALL=C awk -v name="${ASSET_NAME}" '
+    { sub(/\r$/, "") }
+    NF == 2 && length($1) == 64 && $1 ~ /^[0-9a-fA-F]+$/ {
       fname = $2;
       sub(/^\*/, "", fname);
       n = split(fname, parts, "/");

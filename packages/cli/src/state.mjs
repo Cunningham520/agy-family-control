@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-export const CLI_VERSION = '0.7.9';
+export const CLI_VERSION = '0.8.0';
 export const JOIN_PACKAGE_PREFIX = 'agy-join://v1/';
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -21,7 +21,7 @@ export function getUserHome(env = process.env) {
  * Resolves the canonical surface-agnostic state directory shared across Antigravity Desktop, IDE, and CLI.
  */
 export function resolveCanonicalStateDir(env = process.env, platform = process.platform) {
-  const home = getUserHome(env);
+  const home = (platform !== 'win32' && env.HOME?.trim()) || getUserHome(env);
   if (platform === 'win32') {
     const localAppData =
       (typeof env.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim()) ||
@@ -32,7 +32,7 @@ export function resolveCanonicalStateDir(env = process.env, platform = process.p
     return join(home, 'Library', 'Application Support', 'agy-family-control', 'state');
   }
   const xdgState =
-    (typeof env.XDG_STATE_HOME === 'string' && env.XDG_STATE_HOME.trim()) ||
+    (typeof env.XDG_STATE_HOME === 'string' && isAbsolute(env.XDG_STATE_HOME.trim()) && env.XDG_STATE_HOME.trim()) ||
     join(home, '.local', 'state');
   return join(xdgState, 'agy-family-control');
 }
@@ -57,7 +57,7 @@ export function resolveStateDir({ dataDir = '', env = process.env, platform = pr
     '';
   if (override) return resolve(override);
 
-  for (const candidate of [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA]) {
+  for (const candidate of [env.AGY_FC_PLUGIN_DATA, env.PLUGIN_DATA]) {
     if (typeof candidate === 'string' && candidate.trim()) {
       const trimmed = candidate.trim();
       if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
@@ -95,7 +95,7 @@ export function resolveAuditLogPath(env = process.env, platform = process.platfo
     return join(home, 'Library', 'Application Support', 'agy-family-control', 'audit', 'outbound-audit.jsonl');
   }
   const xdgState =
-    (typeof env.XDG_STATE_HOME === 'string' && env.XDG_STATE_HOME.trim()) ||
+    (typeof env.XDG_STATE_HOME === 'string' && isAbsolute(env.XDG_STATE_HOME.trim()) && env.XDG_STATE_HOME.trim()) ||
     join(home, '.local', 'state');
   return join(xdgState, 'agy-family-control', 'audit', 'outbound-audit.jsonl');
 }

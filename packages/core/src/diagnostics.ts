@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CORE_CLIENT_VERSION } from "./integrity.ts";
-import { discoverLocalLanguageServer, type LsClientOptions } from "./ls-client.ts";
+import { discoverLocalLanguageServer, missingRemoteLsAuth, remoteLsAuthHint, type LsClientOptions } from "./ls-client.ts";
 import { resolveOutboundProxyUrl } from "./outbound-auditor.ts";
 import { getGlobalLsSchemaHealth } from "./protobuf-lite.ts";
 import { parseSafetyClassifierLogs } from "./safety-logs.ts";
@@ -211,6 +211,7 @@ export async function runHealthDoctor(
   };
   const lsStartMs = Date.now();
   const lsConn = await discoverLocalLanguageServer(lsOpts);
+  const missingAuth = !lsConn && missingRemoteLsAuth(lsOpts);
   const lsLatencyMs = Math.max(0, Date.now() - lsStartMs);
   checks.push({
     id: "ls_connectivity",
@@ -219,14 +220,15 @@ export async function runHealthDoctor(
       ? isEn
         ? `Local Language Server online (${lsLatencyMs}ms)`
         : `本地 Language Server 在线（${lsLatencyMs}ms）`
-      : isEn
+      : missingAuth ? "remote_ls_auth_missing" : isEn
         ? "Local Language Server offline"
         : "未检测到运行中的本地 Language Server",
-    detail: isEn
+    detail: missingAuth ? remoteLsAuthHint(isEn) : isEn
       ? "Discovers local Antigravity Language Server via loopback health check."
       : "通过本机回环健康检查探测 Antigravity Language Server 连接状态。",
     metrics: {
       online: lsConn !== null,
+      ...(missingAuth ? { reason: "remote_ls_auth_missing" } : {}),
       latencyMs: lsLatencyMs,
       source: lsConn?.source ?? "none",
       hasLsVersion: Boolean(lsConn?.lsVersion),

@@ -6,7 +6,7 @@ import os from "node:os";
 import {createHash} from "node:crypto";
 import {zipSync} from "fflate";
 import {APP_VERSION} from "../src/types.ts";
-import {newer, prepareRelease, PluginUpdater} from "../src/updater.ts";
+import {newer, prepareRelease, PluginUpdater, releaseBuild} from "../src/updater.ts";
 
 test("stable releases are compared numerically; no downgrade or prerelease",()=>{
   assert.ok(newer("0.10.0","0.9.9"));
@@ -161,4 +161,44 @@ test("background recovery waits for two idle observations and rechecks disk befo
   const signal = JSON.parse(fs.readFileSync(path.join(dir,"sidecar-reload.json"),"utf8"));
   assert.deepEqual([signal.version,signal.build],["1.2.3","c".repeat(64)]);
   assert.deepEqual(events,["verify","idle?","idle?","idle?","verify","reload"]);
+});
+
+test("same-tag revisions require a newer distinct build and pinned release metadata, then reload once",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"fc-revision-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const write=(root:string,ms:number,hash:string)=>fs.writeFileSync(path.join(root,"integrity-manifest.json"),
+    JSON.stringify({version:APP_VERSION,generatedAtMs:ms,clientBuildHash:hash}));
+  fs.writeFileSync(path.join(dir,"plugin.json"),JSON.stringify({name:"agy-family-control",version:APP_VERSION}));
+  const a="a".repeat(64), b="b".repeat(64);
+  write(dir,10,a);
+  let checks="# agy-build 9 "+b, notices=0, installs=0, reloads=0, mismatch=true;
+  assert.equal(releaseBuild(checks+"\n"+checks),undefined);
+  const ops={
+    latestVersion:async()=>APP_VERSION,latestBuild:async()=>releaseBuild(checks),
+    notify:async()=>{notices++;return true;},
+    downloadRelease:async()=>({checks,bytes:Buffer.alloc(0)}),
+    prepareRelease:async(stage:string)=>write(stage,11,mismatch?a:b),
+    applyRelease:async()=>{installs++;write(dir,11,b);},
+    verifyPluginIntegrity:async()=>({status:"verified",version:APP_VERSION,manifestHash:b} as any),
+    safeToSwitch:async()=>true,sleep:async()=>{},reloadPlugin:async()=>{reloads++;},
+  };
+  const updater=new PluginUpdater(dir,dir,ops,dir);
+  assert.equal((await updater.check(true)).phase,"current");
+  checks="# agy-build 11 "+a;
+  assert.equal((await updater.check(true)).phase,"current");
+  checks="# agy-build 11 "+b;
+  assert.equal((await updater.check(true)).phase,"available");
+  const second=new PluginUpdater(dir,dir,ops,dir);
+  assert.equal((await second.check()).phase,"available");
+  updater.install(APP_VERSION);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(updater.get().reason,"integrity");
+  assert.equal(installs,0);
+  mismatch=false;
+  second.install(APP_VERSION);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(second.get().phase,"installed");
+  assert.equal((await updater.check(true)).phase,"reload_pending");
+  assert.equal((await new PluginUpdater(dir,dir,ops,dir).check(true)).phase,"current");
+  assert.deepEqual([notices,installs,reloads],[1,1,1]);
 });

@@ -42,7 +42,7 @@ import {
   listPolicyViolationAlerts,
   lookupEnrolledDevice,
   patchFamilyMember,
-  pickWorstIntegrityStatus,
+  summarizeMemberIntegrity,
   queryAdminAuditEvents,
   queryDashboardEventsPage,
   queryDashboardMembers,
@@ -553,10 +553,7 @@ function mergeMembersWithLiveState(
     if (!doInfo || doInfo.updatedAtMs < (d.lastIntegrityAtMs ?? 0)) return d;
     return {
       ...d,
-      integrityStatus:
-        doInfo.integrityStatus !== "unknown"
-          ? doInfo.integrityStatus
-          : d.integrityStatus,
+      integrityStatus: doInfo.integrityStatus,
       clientVersion: doInfo.clientVersion ?? d.clientVersion,
       lastManifestHash: doInfo.lastManifestHash ?? d.lastManifestHash,
       lastHookSeq: Math.max(d.lastHookSeq, doInfo.lastHookSeq),
@@ -583,10 +580,8 @@ function mergeMembersWithLiveState(
 
     const reportingDevices = devices.filter(d => d.status === "active" &&
       (d.boundAccountBlindIds.includes(m.accountBlindId) || devIntByDev[d.deviceId]?.accountBlindId === m.accountBlindId));
-    const integrityStatus = reportingDevices.length
-      ? pickWorstIntegrityStatus(reportingDevices.map(d => d.integrityStatus)) : m.integrityStatus;
-    const clientVersion = reportingDevices.filter(d => d.clientVersion)
-      .sort((a, b) => (b.lastIntegrityAtMs ?? 0) - (a.lastIntegrityAtMs ?? 0))[0]?.clientVersion ?? m.clientVersion;
+    const {integrityStatus, clientVersion} = reportingDevices.length
+      ? summarizeMemberIntegrity(reportingDevices, nowMs) : m;
     const liveWindowUsedPct = liveUsedPctByMember.get(m.accountBlindId) ?? 0;
 
     return {
@@ -3391,13 +3386,12 @@ async function handleDashboardHost(
       };
     });
     const devices = d1Detail.devices.map((d) => {
-      const doInfo = devIntByDev[d.deviceId];
+      const live = devIntByDev[d.deviceId];
+      const doInfo = live && live.updatedAtMs >= (d.lastIntegrityAtMs ?? 0) ? live : null;
       return {
         ...d,
-        integrityStatus:
-          doInfo && doInfo.integrityStatus !== "unknown"
-            ? doInfo.integrityStatus
-            : d.integrityStatus,
+        integrityStatus: doInfo?.integrityStatus ?? d.integrityStatus,
+        lastIntegrityAtMs: doInfo?.updatedAtMs ?? d.lastIntegrityAtMs,
         clientVersion: doInfo?.clientVersion ?? d.clientVersion,
         lastManifestHash: doInfo?.lastManifestHash ?? d.lastManifestHash,
         lastHookSeq: Math.max(d.lastHookSeq, doInfo?.lastHookSeq ?? 0),

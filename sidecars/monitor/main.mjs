@@ -33,7 +33,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { personalMeter, resolveSafeNodeExecutable, startComposerHudBridge } from './composer-hud-bridge.mjs';
@@ -41,7 +41,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.7.9';
+export const SIDECAR_VERSION = '0.8.0';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -132,6 +132,7 @@ export function parseSidecarArgs(argv = process.argv.slice(2)) {
  */
 export function resolveCanonicalStateDir(env = process.env, platform = process.platform) {
   const userHome =
+    (platform !== 'win32' && env.HOME?.trim()) ||
     (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) ||
     (typeof env.HOME === 'string' && env.HOME.trim()) ||
     homedir();
@@ -145,7 +146,7 @@ export function resolveCanonicalStateDir(env = process.env, platform = process.p
     return join(userHome, 'Library', 'Application Support', 'agy-family-control', 'state');
   }
   const xdgState =
-    (typeof env.XDG_STATE_HOME === 'string' && env.XDG_STATE_HOME.trim()) ||
+    (typeof env.XDG_STATE_HOME === 'string' && isAbsolute(env.XDG_STATE_HOME.trim()) && env.XDG_STATE_HOME.trim()) ||
     join(userHome, '.local', 'state');
   return join(xdgState, 'agy-family-control');
 }
@@ -173,7 +174,7 @@ export function resolvePluginDataDir({ dataDir = '', env = process.env, platform
   if (override) {
     return resolve(override);
   }
-  for (const candidate of [env.PLUGIN_DATA, env.AGY_FC_PLUGIN_DATA]) {
+  for (const candidate of [env.AGY_FC_PLUGIN_DATA, env.PLUGIN_DATA]) {
     if (typeof candidate === 'string' && candidate.trim()) {
       const trimmed = candidate.trim();
       if (!SURFACE_SCOPED_PLUGIN_DATA_RE.test(trimmed)) {
@@ -1420,7 +1421,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.9' : '配额简栏 · v0.7.9'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.0' : '配额简栏 · v0.8.0'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1533,7 +1534,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.7.9',
+          subTag: '配额简栏 · v0.8.0',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1625,7 +1626,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.7.9',
+          subTag: 'Quota Mini · v0.8.0',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -2561,23 +2562,28 @@ export function startLightweightIdentityWatcher({
  */
 // Only the current sidecar may release itself. The desktop supervisor owns
 // process startup. No PID or executable path is accepted from the signal.
-export function verifiedSidecarUpgrade(root, signal, current = SIDECAR_VERSION) {
+export function verifiedSidecarUpgrade(root, signal, current = SIDECAR_VERSION, running) {
   try {
     if (!signal || !Number.isSafeInteger(signal.at) || Math.abs(Date.now() - signal.at) > 60000 ||
         typeof signal.version !== 'string' || !/^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/.test(signal.version) ||
         typeof signal.build !== 'string' || !/^[a-f0-9]{64}$/.test(signal.build)) return false;
     const next = signal.version.split('.').map(Number), prior = current.split('.').map(Number);
     const changed = next.findIndex((n, i) => n !== prior[i]);
-    if (changed < 0 || next[changed] <= prior[changed]) return false;
+    if (changed >= 0 && next[changed] <= prior[changed]) return false;
     const plugin = readLocalJsonSafe(join(root, 'plugin.json'));
     const manifest = readLocalJsonSafe(join(root, 'integrity-manifest.json'));
     if (plugin?.name !== 'agy-family-control' || plugin.version !== signal.version ||
         manifest?.version !== signal.version || manifest.clientBuildHash !== signal.build) return false;
+    if (changed < 0 && (running?.version !== current || !/^[a-f0-9]{64}$/.test(running.clientBuildHash) ||
+        running.clientBuildHash === signal.build || !Number.isSafeInteger(running.generatedAtMs) ||
+        !Number.isSafeInteger(manifest.generatedAtMs) || running.generatedAtMs <= 0 ||
+        manifest.generatedAtMs <= running.generatedAtMs)) return false;
     const files = manifest.files;
     const canonical = Object.keys(files).sort().map(name => `${name}:${files[name]}\n`).join('');
     if (createHash('sha256').update(canonical).digest('hex') !== signal.build) return false;
     const dir = 'sidecars/monitor/';
-    for (const name of ['plugin.json', ...['main.mjs','sidecar.json','composer-hud-bridge.mjs',
+    for (const name of ['plugin.json', 'hooks.json', 'mcp_config.json', 'dist/hooks/hook-runner.mjs',
+          'dist/hooks/sync-detached.mjs', 'dist/mcp-app/server.mjs', 'dist/mcp-app/app.html', ...['main.mjs','sidecar.json','composer-hud-bridge.mjs',
           'composer-hud-client.js','win32-toast.mjs','win32-vote-popup.mjs'].map(file => dir + file)]) {
       const file = join(root, name);
       if (realpathSync(file) !== join(realpathSync(root), name) ||
@@ -2588,12 +2594,13 @@ export function verifiedSidecarUpgrade(root, signal, current = SIDECAR_VERSION) 
 }
 
 export function watchSidecarUpgrade(root, dataDir, release, current = SIDECAR_VERSION) {
+  const running = readLocalJsonSafe(join(root, 'integrity-manifest.json'));
   let watcher, stopped = false;
   const stop = () => { stopped = true; watcher?.close(); };
   const check = () => {
     if (stopped) return;
     const signal = readLocalJsonSafe(join(dataDir,'sidecar-reload.json'));
-    if (!verifiedSidecarUpgrade(root, signal, current)) return;
+    if (!verifiedSidecarUpgrade(root, signal, current, running)) return;
     stop();
     release();
   };

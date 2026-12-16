@@ -1055,6 +1055,15 @@ test("SessionStart, PostInvocation runaway fuse, Stop detached trigger, and sync
     fs.readFileSync(path.join(fallbackDir, "quota-state.json"), "utf8"),
   ) as QuotaStateSnapshot;
   assert.equal(writtenSnapshot.buckets[0]?.remainingPpm, 770_000);
+  const signedPath = path.join(fallbackDir, "quota-state.json");
+  const sealed = JSON.stringify({...writtenSnapshot, sealMac:"a".repeat(64)});
+  fs.writeFileSync(signedPath, sealed);
+  const guarded = await executeDetachedSyncWorker({
+    pluginDataDir:fallbackDir, coreRuntimeLoader:async()=>null,
+    env:{ANTIGRAVITY_LS_ADDRESS:"127.0.0.1:"+port, ANTIGRAVITY_CSRF_TOKEN:"mock-csrf-123"},
+  });
+  assert.equal(guarded.status, "fallback_noop");
+  assert.equal(fs.readFileSync(signedPath,"utf8"),sealed);
 
   // Real CLI subprocess execution of bundled dist/hooks/sync-detached.mjs
   const cliSyncDir = path.join(dataDir, "cli-sync-subproc");

@@ -1229,7 +1229,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.9",
+          clientVersion: "0.8.0",
           manifestHash: trustedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1245,7 +1245,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
       .prepare(`SELECT integrity_status, client_version FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string; client_version: string };
     assert.equal(devRow1.integrity_status, "verified");
-    assert.equal(devRow1.client_version, "0.7.9");
+    assert.equal(devRow1.client_version, "0.8.0");
 
     // 2) Old version (0.4.0) with non-whitelisted hash -> mismatch with detailCode "old_version:0.4.0"
     h.advanceTimeMs(60_000);
@@ -1272,7 +1272,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
     const p2Json = (await p2.json()) as { nextAttestNonce?: string };
     await doEntry.drainWaitUntils();
 
-    // 3) Current version (0.7.9) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
+    // 3) Current version (0.8.0) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
     h.advanceTimeMs(60_000);
     const p3 = await dev.signedFetch({
       method: "POST",
@@ -1286,7 +1286,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.9",
+          clientVersion: "0.8.0",
           manifestHash: tamperedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1311,7 +1311,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.9",
+          clientVersion: "0.8.0",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 2,
@@ -1329,7 +1329,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
 
     // 5) Official pool drops >= 5% (900_000 -> 800_000 = 10% drop) while hookSeq stays at 11 and eventsBatch = [] -> hook_suspect!
     h.advanceTimeMs(60_000);
-    await dev.signedFetch({
+    const p5 = await dev.signedFetch({
       method: "POST",
       pathAndQuery: "/api/v1/sync/pulse",
       bodyObj: {
@@ -1344,7 +1344,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.9",
+          clientVersion: "0.8.0",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 0,
@@ -1358,6 +1358,28 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
       .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string };
     assert.equal(devRow5.integrity_status, "hook_suspect");
+
+    let nonce = ((await p5.json()) as {nextAttestNonce:string}).nextAttestNonce;
+    for (const [hookSeq, mismatch] of [[12,true],[13,false]] as const) {
+      h.advanceTimeMs(60_000);
+      const result = await dev.signedFetch({
+        method:"POST", pathAndQuery:"/api/v1/sync/pulse",
+        bodyObj:{
+          schemaVersion:2, familyId, activeAccountBlindId:adminBlind, knownPolicyRevision:0,
+          quotaSample:{sampledAtMinuteMs:Math.floor(h.getNowMs()/60_000)*60_000,
+            buckets:[{bucketId:"3p-5h",remainingPpm:800_000,resetAtMs:resetMs}]},
+          leaseAction:{op:"none"},eventsBatch:[],
+          clientIntegrity:{clientVersion:"0.8.0",manifestHash:trustedHash,hookSeq,
+            integrityUnavailable:mismatch,stateTamperCount:0,attestReplyNonce:nonce},
+        },
+      });
+      assert.equal(result.status,200);
+      nonce=((await result.json()) as {nextAttestNonce:string}).nextAttestNonce;
+      await doEntry.drainWaitUntils();
+      const row=h.d1.sqlite.prepare("SELECT integrity_status FROM devices WHERE device_id = ?")
+        .get(dev.deviceId) as {integrity_status:string};
+      assert.equal(row.integrity_status,mismatch?"mismatch":"verified");
+    }
 
     const alerts = h.d1.sqlite
       .prepare(

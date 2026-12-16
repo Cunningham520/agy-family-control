@@ -57,6 +57,8 @@ import {
 } from "./local-session-telemetry.ts";
 import {
   discoverLocalLanguageServer,
+  isRemoteHost,
+  missingRemoteLsAuth,
   getUserStatusAndBlindIdentity,
   inspectActiveConversationsAndSwarmTree,
   probeQuotaViaAgyCli,
@@ -217,11 +219,11 @@ export function resolveCanonicalPluginDataDir(
     return path.resolve(override);
   }
   const platform = opts?.platform ?? process.platform;
-  const home = opts?.userHomeDir ?? os.homedir();
+  const home = opts?.userHomeDir || (platform === "win32" ? env.USERPROFILE?.trim() : env.HOME?.trim()) || os.homedir();
   if (platform === "win32") {
     const localAppData =
-      opts?.localAppDataDir ??
-      env.LOCALAPPDATA ??
+      opts?.localAppDataDir ||
+      env.LOCALAPPDATA?.trim() ||
       path.join(home, "AppData", "Local");
     return path.join(localAppData, "agy-family-control", "state");
   }
@@ -229,7 +231,7 @@ export function resolveCanonicalPluginDataDir(
     return path.join(home, "Library", "Application Support", "agy-family-control", "state");
   }
   const xdgState =
-    env.XDG_STATE_HOME && env.XDG_STATE_HOME.trim().length > 0
+    env.XDG_STATE_HOME && path.isAbsolute(env.XDG_STATE_HOME.trim())
       ? env.XDG_STATE_HOME.trim()
       : path.join(home, ".local", "state");
   return path.join(xdgState, "agy-family-control");
@@ -616,7 +618,7 @@ export class FamilyControlRuntime {
   private resolvePluginRootDir(): string | null {
     const env = this.opts.env ?? process.env;
     const cand =
-      this.opts.pluginRootDir ?? env.PLUGIN_ROOT ?? env.AGY_FC_PLUGIN_ROOT ?? null;
+      this.opts.pluginRootDir ?? env.AGY_FC_PLUGIN_ROOT ?? env.PLUGIN_ROOT ?? null;
     if (typeof cand === "string" && cand.trim().length > 0) {
       return path.resolve(cand.trim());
     }
@@ -640,17 +642,11 @@ export class FamilyControlRuntime {
     }
   }
 
-  private isRemoteHost(): boolean {
-    const env = this.opts.env ?? process.env;
-    return Boolean(env.SSH_CONNECTION || env.SSH_TTY || /^hub-/i.test(env.ANTIGRAVITY_LS_VERSION ?? "") ||
-      (process.platform === "linux" && env.ANTIGRAVITY_LS_ADDRESS && !env.DISPLAY && !env.WAYLAND_DISPLAY));
-  }
-
   // Headless sessions have no app_storage.json. Always obtain a fresh authenticated
   // login before a signed operation. A previous snapshot alone cannot confirm it.
   private async remoteFingerprint(): Promise<string | null> {
-    if (!this.isRemoteHost()) return null;
     const lsOptions = this.getLsOptions();
+    if (!isRemoteHost(lsOptions)) return null;
     const conn = await discoverLocalLanguageServer(lsOptions);
     if (!conn) return null;
     const status = await getUserStatusAndBlindIdentity(conn, {lsOptions}).catch(() => null);
@@ -832,7 +828,7 @@ export class FamilyControlRuntime {
     return this.readSnapshotSync();
   }
 
-  private readSnapshotSync(): QuotaStateSnapshot {
+  private readStoredSnapshot(): QuotaStateSnapshot | null {
     if (fs.existsSync(this.snapshotPath)) {
       try {
         const raw = JSON.parse(fs.readFileSync(this.snapshotPath, "utf8")) as Record<
@@ -845,9 +841,15 @@ export class FamilyControlRuntime {
         }
         return QuotaStateSnapshotSchema.parse(raw);
       } catch {
-        // Rebuild clean snapshot below
+        // Verification callers must be able to inspect without rebuilding.
       }
     }
+    return null;
+  }
+
+  private readSnapshotSync(): QuotaStateSnapshot {
+    const stored = this.readStoredSnapshot();
+    if (stored) return stored;
     const config = this.loadOrCreateConfig();
     const initial = createInitialQuotaSnapshot(config);
     return this.saveSnapshot(initial);
@@ -1429,7 +1431,7 @@ export class FamilyControlRuntime {
       config = this.loadOrCreateConfig();
     }
     const desktopFp = readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint;
-    const remoteHost = !desktopFp && this.isRemoteHost();
+    const remoteHost = !desktopFp && isRemoteHost(lsOpts);
     const remoteFp = remoteHost ? await this.remoteFingerprint() : null;
     const fp = desktopFp ?? remoteFp;
     const route = fp && config.familyLinks?.find(link => link.accounts.some(a => a.fingerprint === fp));
@@ -1441,6 +1443,7 @@ export class FamilyControlRuntime {
       this.saveConfig(config);
       config = this.loadOrCreateConfig();
     }
+    const initialTamper = readLocalTamperStateSync(this.pluginDataDir);
     const cryptoMat = await this.loadCryptoMaterial(config);
     const stateDb = this.getStateDb();
     const nowMs = Date.now();
@@ -1448,7 +1451,6 @@ export class FamilyControlRuntime {
     const isEnrolled = Boolean(config.familyId && config.hubApiBaseUrl);
 
     // Use the input files for recovery. A refresh may replace the snapshot or identity below.
-    const initialTamper = readLocalTamperStateSync(this.pluginDataDir);
     const recoveryCandidate = initialTamper.stateTamperCount > 0 &&
       (initialTamper.lastTamperAtMs ?? 0) < nowMs && this.currentSealsValid(config, prevSnapshot, cryptoMat.kSeal);
     // Verify the original state, including stripped signatures once a binding is established.
@@ -1571,8 +1573,8 @@ export class FamilyControlRuntime {
     const sameRestricted = prevSnapshot.mode === "restricted_family" && !changed &&
       (prevSnapshot.activeAccountBlindId === blind || (!userStatus && storedFp && storedFp === previousFp));
     if (!userStatus) {
-      if (isEnrolled || storedFp || remoteHost) identityError = remoteHost && !conn && lsOpts.env?.ANTIGRAVITY_LS_ADDRESS &&
-          !lsOpts.env.ANTIGRAVITY_CSRF_TOKEN ? "remote_ls_auth_missing" : "ls_unavailable";
+      if (isEnrolled || storedFp || remoteHost) identityError = remoteHost && !conn && missingRemoteLsAuth(lsOpts)
+          ? "remote_ls_auth_missing" : "ls_unavailable";
     } else if (conflict || (isEnrolled && userStatus.signedIn && !storedFp)) {
       identityError = "identity_mismatch";
     } else if (userStatus.signedIn && blind) {
@@ -1919,7 +1921,7 @@ export class FamilyControlRuntime {
       : null;
     if (integrityResult) {
       localIntegrityStatus = integrityResult.status;
-      localIntegrityModifiedFiles = integrityResult.modifiedFiles;
+      localIntegrityModifiedFiles = [...integrityResult.modifiedFiles, ...integrityResult.missingFiles];
     }
     const hookHb = readHookHeartbeatSync(this.pluginDataDir);
     let tamperState = readLocalTamperStateSync(this.pluginDataDir);
@@ -1929,7 +1931,7 @@ export class FamilyControlRuntime {
         !configSealBroken && !snapshotSealBroken &&
         tamperState.lastTamperAtMs === initialTamper.lastTamperAtMs &&
         tamperState.stateTamperCount === initialTamper.stateTamperCount &&
-        this.currentSealsValid(this.loadOrCreateConfig(), this.readSnapshotSync(), cryptoMat.kSeal)) {
+        this.currentSealsValid(this.loadOrCreateConfig(), this.readStoredSnapshot(), cryptoMat.kSeal)) {
       clearRecoveredTamperStateFile(this.pluginDataDir);
       tamperState = readLocalTamperStateSync(this.pluginDataDir);
     }
@@ -1938,10 +1940,12 @@ export class FamilyControlRuntime {
       snapshotSealBroken ||
       tamperState.stateTamperCount > 0;
 
-    if (integrityResult) {
+    if (integrityResult && integrityResult.status !== "unknown") {
       clientIntegrityPayload = {
         clientVersion: CORE_CLIENT_VERSION,
         manifestHash: integrityResult.manifestHash,
+        // Keep the observed digest for comparison, but never attest to a failed local check.
+        ...(integrityResult.status === "mismatch" ? { integrityUnavailable: true } : {}),
         ...(integrityResult.hooksConfigHash
           ? { hooksConfigHash: integrityResult.hooksConfigHash }
           : {}),
@@ -1954,7 +1958,7 @@ export class FamilyControlRuntime {
           ? { attestReplyNonce: prevSnapshot.nextAttestNonce }
           : {}),
       };
-    } else if (hookHb || tamperState.stateTamperCount > 0 || prevSnapshot.nextAttestNonce) {
+    } else if (integrityResult || hookHb || tamperState.stateTamperCount > 0 || prevSnapshot.nextAttestNonce) {
       // v0.7.0 (P0-8): Omit manifestHash and flag `integrityUnavailable: true` instead of bogus `"0".repeat(64)`!
       clientIntegrityPayload = {
         clientVersion: CORE_CLIENT_VERSION,
@@ -3002,16 +3006,20 @@ export class FamilyControlRuntime {
       return null;
     }
     const res = await verifyPluginIntegrity(rootDir);
-    const snap = await this.getSnapshot();
-    this.saveSnapshot({
-      ...snap,
-      localIntegrityStatus: res.status,
-      localIntegrityModifiedFiles: res.modifiedFiles,
-    });
+    // Checking binaries must never bless a modified quota snapshot.
+    const snap = this.readStoredSnapshot();
+    const key = readLocalSealKeySync(this.pluginDataDir);
+    if (snap && key && verifyStateSealMac(key, "quota-state", extractQuotaStateSecurityFields(snap), snap.sealMac)) {
+      this.saveSnapshot({
+        ...snap, localIntegrityStatus: res.status,
+        localIntegrityModifiedFiles: [...res.modifiedFiles, ...res.missingFiles],
+      }, key);
+    }
     return res;
   }
 
-  private currentSealsValid(config: LocalConfig, snap: QuotaStateSnapshot, key: Buffer): boolean {
+  private currentSealsValid(config: LocalConfig, snap: QuotaStateSnapshot | null, key: Buffer): boolean {
+    if (!snap) return false;
     const active = this.readActiveIdentitySnapshot();
     return Boolean(readLocalSealKeySync(this.pluginDataDir)?.equals(key) &&
       verifyStateSealMac(key, "config", extractConfigSecurityFields(config), config.sealMac) &&
@@ -3028,14 +3036,18 @@ export class FamilyControlRuntime {
     cleared: boolean;
     stateTamperDetected: boolean;
   }> {
-    const config = this.loadOrCreateConfig();
-    const snap = await this.getSnapshot();
-    const cryptoMat = await this.loadCryptoMaterial(config, snap);
     const rootDir = this.resolvePluginRootDir();
     const buildCheck = rootDir
       ? await verifyPluginIntegrity(rootDir).catch(() => null)
       : null;
 
+    const initialConfig = this.loadOrCreateConfig();
+    const cryptoMat = await this.loadCryptoMaterial(initialConfig);
+    const config = this.loadOrCreateConfig();
+    if (initialConfig.familyId !== config.familyId || initialConfig.deviceId !== config.deviceId)
+      return { cleared:false, stateTamperDetected:true };
+    const snap = this.readStoredSnapshot();
+    if (!snap) return { cleared:false, stateTamperDetected:true };
     const enrolled = Boolean(config.familyId && config.hubApiBaseUrl);
     const configOk =
       (!enrolled && !config.sealMac) ||
@@ -3712,6 +3724,7 @@ export class FamilyControlRuntime {
  * Accepts explicit `leaseAction` (defaults to `{ op: "none" }`, NO LONGER hardcoded `release` — `B-09`)!
  */
 export async function runDetachedSync(opts: {
+  env?: NodeJS.ProcessEnv;
   pluginDataDir?: string;
   pluginRootDir?: string;
   localAppDataDir?: string;
@@ -3726,6 +3739,7 @@ export async function runDetachedSync(opts: {
   allowLocalhostHttp?: boolean;
 }): Promise<QuotaStateSnapshot> {
   const runtime = new FamilyControlRuntime({
+    env: opts.env,
     pluginDataDir: opts.pluginDataDir,
     pluginRootDir: opts.pluginRootDir,
     localAppDataDir: opts.localAppDataDir,
