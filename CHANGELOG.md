@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.7.9] - 2026-12-16
+
+### 本次更新
+
+- 输入框能提示对话正在运行。个人直通和家庭模式都可查看本地上下文与速度。宿主尚未写出数据时显示等待状态。
+- 切号卡随余额和重置时间更新。设置页和模型列表不再重复挂载配额栏。账号切换仍需本人在 Antigravity 中完成。
+- 配额重置后等待官方采样。整池剩余和个人份额分开显示。差额提示可在当前面板收起或恢复，账本与其他设备保持不变。
+- 恢复时隔离长时间中断且身份存疑的步骤，按发生时间分别计算 5 小时与周窗口。保留旧设备的本机记录，避免清库重绑。
+
+已有用户可打开「家庭配额控制」→「检查更新」→「一键更新」。如工作台仍显示旧版，等对话结束后在插件管理器重新启用插件。[修复证据与待验收项目](https://github.com/Cunningham520/agy-family-control/blob/main/docs/07-问题记录与排查.md#v079-修复与验证)
+
+### English
+
+See when a conversation is running, refresh account cards in place and wait for an official reading after a reset. Recovery isolates uncertain identity gaps and calculates weekly and five-hour windows independently. Hiding an alert affects only the current panel. Family-wide dismissal and per-device disable confirmations are not included.
+
+---
+
 ## [0.7.8] - 2026-12-16
 
 [Release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.8) · [Verification and remaining scenarios](./docs/07-问题记录与排查.md#v078-核查结果)

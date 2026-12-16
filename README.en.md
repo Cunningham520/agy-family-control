@@ -17,13 +17,15 @@
   <p><a href="./README.md">简体中文（默认）</a> · <strong>English</strong> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">Operations Manual (ZH)</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">Download latest release</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="./PRIVACY.md">Privacy Whitepaper</a> · <a href="./SECURITY.md">Security Policy</a></p>
 </div>
 
-**[v0.7.8 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.8)** · The plugin retries oversized uploads in smaller batches, reloads a verified update when idle and checks the active account on return. Weekly requests now require a confirmed reset time.
+**[v0.7.9 release](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9)** · See when a conversation is running, even before speed data arrives. Account cards refresh in place and wait for an official reading after a reset. Recovery keeps uncertain steps out of family totals.
 
-**Self-hosting** · Upgrade the family service to get retry-safe daily counts, corrected hourly totals after pool changes and one pending weekly request per member, pool and window. Back up the main database and family ledger together first. [Review and verification](./docs/07-问题记录与排查.md#v078-核查结果)
+[Client fixes and remaining checks](./docs/07-问题记录与排查.md#v079-修复与验证) · Hide a reconciliation alert in the current panel without changing other devices or the ledger.
+
+**Self-hosting** · Upgrade the family service to get retry-safe daily counts, corrected hourly totals after pool changes and one pending weekly request per member, pool and window. Back up the main database and family ledger together first. [v0.7.8 server checks](./docs/07-问题记录与排查.md#v078-核查结果)
 
 **Already installed?** Open **Family Control → Check → Update now**. The plugin waits for idle conversations and keeps your existing enrollment and settings.
 
-**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [Current household checks (Chinese)](./docs/07-问题记录与排查.md#现行设计专项)  [Performance and network checks (Chinese)](./docs/07-问题记录与排查.md#修复前后验收)  [Documentation index](./docs/README.md)
+**[Troubleshooting and incident history (Chinese)](./docs/07-问题记录与排查.md)**  [Disabled plugins, missing usage and live conversation stats (Chinese)](./docs/07-问题记录与排查.md#停用与重装问题清单)  [Current household checks (Chinese)](./docs/07-问题记录与排查.md#现行设计专项)  [Performance and network checks (Chinese)](./docs/07-问题记录与排查.md#修复前后验收)  [Documentation index](./docs/README.md)
 
 **Illustrated guides**  [中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 

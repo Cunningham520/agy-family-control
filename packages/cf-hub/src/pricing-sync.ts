@@ -398,7 +398,7 @@ export async function syncPricingCatalogWithD1(
     try {
       const headers: Record<string, string> = {
         Accept: "application/json",
-        "User-Agent": "agy-family-control-pricing-sync/0.7.8",
+        "User-Agent": "agy-family-control-pricing-sync/0.7.9",
       };
       if (etag) {
         headers["If-None-Match"] = etag;

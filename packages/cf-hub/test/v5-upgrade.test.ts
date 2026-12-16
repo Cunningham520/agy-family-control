@@ -1229,7 +1229,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.8",
+          clientVersion: "0.7.9",
           manifestHash: trustedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1245,7 +1245,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
       .prepare(`SELECT integrity_status, client_version FROM devices WHERE device_id = ?`)
       .get(dev.deviceId) as { integrity_status: string; client_version: string };
     assert.equal(devRow1.integrity_status, "verified");
-    assert.equal(devRow1.client_version, "0.7.8");
+    assert.equal(devRow1.client_version, "0.7.9");
 
     // 2) Old version (0.4.0) with non-whitelisted hash -> mismatch with detailCode "old_version:0.4.0"
     h.advanceTimeMs(60_000);
@@ -1272,7 +1272,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
     const p2Json = (await p2.json()) as { nextAttestNonce?: string };
     await doEntry.drainWaitUntils();
 
-    // 3) Current version (0.7.0) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
+    // 3) Current version (0.7.9) with tampered hash -> mismatch with detailCode "manifest_hash_mismatch"
     h.advanceTimeMs(60_000);
     const p3 = await dev.signedFetch({
       method: "POST",
@@ -1286,7 +1286,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.8",
+          clientVersion: "0.7.9",
           manifestHash: tamperedHash,
           hookSeq: 10,
           stateTamperCount: 0,
@@ -1311,7 +1311,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.8",
+          clientVersion: "0.7.9",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 2,
@@ -1344,7 +1344,7 @@ describe("packages/cf-hub v0.5.0 Roster, Fair Admin & Anti-Tamper Integrity Suit
         leaseAction: { op: "none" },
         eventsBatch: [],
         clientIntegrity: {
-          clientVersion: "0.7.8",
+          clientVersion: "0.7.9",
           manifestHash: trustedHash,
           hookSeq: 11,
           stateTamperCount: 0,

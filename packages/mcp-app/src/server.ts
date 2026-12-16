@@ -726,7 +726,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.7.8，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.7.9，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",

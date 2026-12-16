@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.7.8';
+  var HUD_VERSION = '0.7.9';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken
@@ -103,7 +103,6 @@
     'zh-CN': {
       quotaTitle: 'Antigravity 家庭配额',
       quotaSub: '不含 Flow 积分 / 绝不自动降档',
-      localOnlyBadge: '仅本地 · 绝不上传',
       localOnlyEnrollBadge: '本地离线 · 绑定家庭组',
       localOnlyEnrollTitle: '当前为纯本地离线模式',
       localOnlyEnrollDesc: '本机配额监测与防扣硬锁已就绪。绑定自托管家庭中枢后可实时同步成员名册、提额投票与 180s 并发租约。',
@@ -145,7 +144,13 @@
       ctxRemaining: '剩余空间',
       ctxCacheReuse: '缓存复用上下文',
       ctxNewInput: '本步新增输入',
-      ctxWaiting: '等待首轮对话 — 发送首条消息后将自动显示本对话上下文明细（绝不上传）',
+      ctxWaiting: '等待宿主写入上下文',
+      running: '对话进行中，等待读数',
+      connecting: '正在连接当前对话',
+      waitingOutput: '等待输出',
+      pendingQuota: '预计已重置，等待读数',
+      chooseLogin: '账户页已打开，请在 Antigravity 中选择登录账号。',
+      disconnected: '连接已断开，等待重新连接',
       statsTitle: '会话统计',
       turnsSteps: '轮次 / 步数',
       actualModel: '实际模型',
@@ -164,7 +169,7 @@
       modelTime: '模型用时',
       toolTime: '工具用时',
       ttft: '首 Token 延迟',
-      statsWaiting: '等待首轮对话 — 暂无当前对话本地速率统计（仅留存本机，绝不上传）',
+      statsWaiting: '等待宿主写入生成统计',
       driftWarn: '检测到未上报用量差额 / 疑似拼车消耗，请在网页端核对 6 席矩阵',
       pendingVotesHeader: '待处理提额表决',
       ownGrantTag: '我发起的申请',
@@ -289,7 +294,6 @@
     en: {
       quotaTitle: 'Antigravity Family Quota',
       quotaSub: 'Excludes Flow credits / Never auto-downgrades',
-      localOnlyBadge: 'Local-Only · Never Uploaded',
       localOnlyEnrollBadge: 'Local Only · Connect Hub',
       localOnlyEnrollTitle: 'Running in Local-Only Mode',
       localOnlyEnrollDesc: 'Local quota tracking and Zero-Credit hard-lock are active. Connect your self-hosted Family Hub to sync roster, override votes, and 180s leases.',
@@ -331,7 +335,13 @@
       ctxRemaining: 'Remaining',
       ctxCacheReuse: 'Cache Reused Context',
       ctxNewInput: 'New Input This Step',
-      ctxWaiting: 'Waiting for first turn — context breakdown appears after your first message (never uploaded)',
+      ctxWaiting: 'Waiting for context data from Antigravity',
+      running: 'Conversation in progress, waiting for data',
+      connecting: 'Connecting to this conversation',
+      waitingOutput: 'Waiting for output',
+      pendingQuota: 'Reset expected, awaiting a reading',
+      chooseLogin: 'Account is open. Select your login in Antigravity.',
+      disconnected: 'Connection lost. Reconnecting…',
       statsTitle: 'Session Stats',
       turnsSteps: 'Turns / Steps',
       actualModel: 'Actual Model',
@@ -350,7 +360,7 @@
       modelTime: 'Model Time',
       toolTime: 'Tool Time',
       ttft: 'TTFT Latency',
-      statsWaiting: 'Waiting for first turn — no local speed stats for this conversation yet',
+      statsWaiting: 'Waiting for generation data from Antigravity',
       driftWarn: 'Unattributed pool drop detected — inspect the 6-seat matrix on Web',
       pendingVotesHeader: 'Pending Override Votes',
       ownGrantTag: 'Your Request',
@@ -625,7 +635,7 @@
 
   function clampPct(n) {
     if (typeof n !== 'number' || !isFinite(n)) return 0;
-    return Math.max(0, Math.min(100, Math.round(n)));
+    return Math.max(0, Math.min(100, Math.round(n * 10) / 10));
   }
 
   // Unified 6-tier classifier (`U14`): `<=1%` stays `L5` unless `hardLocked === true || remainingPct <= 0`
@@ -1124,13 +1134,15 @@
       '@keyframes agyfcSpin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}',
       '.agyfc-ico{display:inline-block;flex-shrink:0;vertical-align:middle;}',
       '.agyfc-is-spinning .agyfc-ico{animation:agyfcSpin 0.8s linear infinite;}',
-      '.agyfc-hud-bar{display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap;flex-shrink:0;margin-left:4px;vertical-align:middle;font-family:var(--agyfc-font);font-size:12px;line-height:1;user-select:none;z-index:10;}',
+      '.agyfc-hud-bar{container-type:inline-size;contain-intrinsic-inline-size:335px;flex:0 1 335px;width:335px;min-width:0;overflow:hidden;display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap;margin-left:4px;vertical-align:middle;font-family:var(--agyfc-font);font-size:12px;line-height:1;user-select:none;z-index:10;}',
       '.agyfc-inline-btn{appearance:none;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;margin:0;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-inline-ink);font-family:var(--agyfc-font);font-size:12px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,color 130ms ease;}',
       '.agyfc-inline-btn:hover{background:var(--agyfc-inline-hover);}',
       '.agyfc-inline-btn[aria-expanded="true"]{background:var(--agyfc-inline-active);border-color:var(--agyfc-border);}',
       '.agyfc-inline-btn:focus-visible,.agyfc-icon-btn:focus-visible,.agyfc-btn:focus-visible,.agyfc-acct-trigger:focus-visible,.agyfc-acct-card:focus-visible,.agyfc-acct-foot-btn:focus-visible{outline:2px solid var(--agyfc-accent);outline-offset:1px;}',
       '.agyfc-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block;}',
       '.agyfc-speed-btn{color:var(--agyfc-inline-speed);}',
+      '@container (max-width: 260px){.agyfc-speed-btn .agyfc-speed-val{display:none}}',
+      '@container (max-width: 190px){.agyfc-hud-bar .agyfc-inline-btn:not(:first-child) span{display:none}}',
       '.agyfc-speed-val{font-weight:600;font-variant-numeric:tabular-nums;}',
       '.agyfc-vote-badge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:#BE123C;color:#FFF1F2;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;}',
       '.agyfc-lease-pill{display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background:rgba(249,115,22,0.18);border:1px solid rgba(249,115,22,0.46);color:var(--agyfc-tier-l4-ink);font-size:11px;font-weight:600;line-height:1;}',
@@ -1381,7 +1393,7 @@
     var out = [];
     for (var i = 0; i < MODEL_SELECTOR_CANDIDATES.length; i++) {
       collectBySelector(document, MODEL_SELECTOR_CANDIDATES[i], out, 0);
-      if (out.length > 0) break;
+      if (out.some(function (btn) { return btn.closest('.surface-composer-card,[data-testid="composer-card"],[data-testid="chat-composer"]'); })) break;
     }
     return out;
   }
@@ -1507,9 +1519,18 @@
 
   /**
    * `U17`: When `cid` is non-empty and `byConversation` exists, NEVER fall back to stale `root` telemetry!
-   * Return `null` so fresh blank conversations honestly display "等待首轮对话".
+   * Unknown conversation IDs must never inherit another window’s metrics.
    */
+  var runningTurns = new Map();
+  var lastActivity = '';
+  var stopSelector = '[aria-label="Stop" i],[aria-label^="Stop generating" i],[aria-label^="停止"],[data-testid="stop-button"],[data-testid="stop-generation-button"]';
+  function waitingMessage(cid, t, speed) {
+    if (runningTurns.has(cid)) return speed ? t.waitingOutput : t.running;
+    if (!cid) return t.connecting;
+    return speed ? t.statsWaiting : t.ctxWaiting;
+  }
   function resolveTelemetryForConversation(cid) {
+    if (!cid || state.settings.composerLocalStatsEnabled === false) return null;
     var root = state.localTelemetry;
     if (!root || typeof root !== 'object') return null;
     var map = root.byConversation;
@@ -1526,7 +1547,7 @@
         }
         return null;
       }
-      if (root.conversationId && String(root.conversationId).toLowerCase() !== cid.toLowerCase()) {
+      if (!root.conversationId || String(root.conversationId).toLowerCase() !== cid.toLowerCase()) {
         return null;
       }
     }
@@ -1591,18 +1612,18 @@
   function personalCaption(b) {
     if (b.poolRemainingPercent == null) return '';
     return state.locale === 'en'
-      ? ' · My share (est.) · Limit ' + b.personalCapPercent + '% of pool · Pool ' + b.poolRemainingPercent + '% left'
-      : ' · 个人（估算）· 上限占总池 ' + b.personalCapPercent + '% · 总池余 ' + b.poolRemainingPercent + '%';
+      ? ' · My share left (est.) ' + b.personalRemainingPercent + '% · Pool left ' + b.poolRemainingPercent + '%'
+      : ' · 本人份额剩余（估算）' + b.personalRemainingPercent + '% · 全家剩余 ' + b.poolRemainingPercent + '%';
   }
 
   function effectiveSummaryBucket(b) {
     var estimated = Boolean(b.likelyReset || (typeof b.resetAtMs === 'number' && b.resetAtMs > 0 && b.resetAtMs <= Date.now()));
-    var rem = estimated ? 100 : clampPct(typeof b.remainingPercent === 'number' ? b.remainingPercent : 100);
+    var rem = clampPct(typeof b.remainingPercent === 'number' ? b.remainingPercent : 100);
     return {
       bucketId: b.bucketId,
       window: b.window,
       remainingPercent: rem,
-      usedPercent: Math.max(0, 100 - rem),
+      usedPercent: clampPct(100 - rem),
       resetAtMs: typeof b.resetAtMs === 'number' ? b.resetAtMs : null,
       estimatedReset: estimated,
     };
@@ -1621,7 +1642,7 @@
     return {
       bucketId: String(slot.bucketId || ''),
       window: slot.window || (isWeeklyBucket(slot.bucketId, '') ? 'weekly' : '5h'),
-      pct: estimated ? 100 : clampPct(rawPct),
+      pct: clampPct(rawPct),
       resetAtMs: resetAtMs,
       estimatedReset: estimated,
     };
@@ -1661,7 +1682,7 @@
       var rawBuckets = Array.isArray(p.buckets)
         ? p.buckets.filter(function (slot) { return slot && !isFlowBucket(slot.bucketId); })
         : [];
-      var fusedBuckets = isAct && liveSlots.length > 0 ? liveSlots : rawBuckets;
+      var fusedBuckets = isAct && summary && !summary.personalBypass ? liveSlots : rawBuckets;
       list.push({
         profileKey: key,
         synthetic: false,
@@ -1673,7 +1694,7 @@
         isFamilyAccount: p.isFamilyAccount !== false && p.mode !== 'personal_bypass',
         mode: isAct && summary && summary.mode ? summary.mode : String(p.mode || 'local_only'),
         needsRelogin: Boolean(p.needsRelogin),
-        syncedAtMs: isAct && summary && typeof summary.updatedAtMs === 'number' ? summary.updatedAtMs : Number(p.syncedAtMs) || 0,
+        syncedAtMs: isAct && summary && !summary.personalBypass ? Number(summary.quotaUpdatedAtMs) || 0 : Number(p.syncedAtMs) || 0,
         buckets: fusedBuckets,
       });
     }
@@ -1692,7 +1713,7 @@
         isFamilyAccount: sMode === 'personal_bypass' ? false : isFam || sMode === 'local_standby' || sMode === 'local_only',
         mode: sMode,
         needsRelogin: false,
-        syncedAtMs: summary && typeof summary.updatedAtMs === 'number' ? summary.updatedAtMs : 0,
+        syncedAtMs: Number(summary && summary.quotaUpdatedAtMs) || 0,
         buckets: liveSlots,
       });
     } else {
@@ -1735,7 +1756,7 @@
       for (var i = 0; i < profile.buckets.length; i++) {
         var eff = effectiveProfileSlot(profile.buckets[i]);
         if (!eff || isFlowBucket(eff.bucketId)) continue;
-        poolLines.push(formatBucketTitle(eff.bucketId, 'short') + ': ' + (eff.estimatedReset ? '≈' : '') + eff.pct + '%' + personalCaption(findBucketById(summary?.buckets || [],eff.bucketId) || {}));
+        poolLines.push(formatBucketTitle(eff.bucketId, 'short') + ': ' + (eff.estimatedReset ? t.pendingQuota : eff.pct + '%') + personalCaption(findBucketById(summary?.buckets || [],eff.bucketId) || {}));
         if (!isWeeklyBucket(eff.bucketId, eff.window)) {
           if (!minSlot || eff.pct < minSlot.pct) minSlot = eff;
         }
@@ -1746,7 +1767,7 @@
         return {
           color: minTier.color,
           ink: minTier.ink,
-          pctText: abbr + ' ' + (minSlot.estimatedReset ? '≈' : '') + minSlot.pct + '%',
+          pctText: abbr + ' ' + (minSlot.estimatedReset ? '—' : minSlot.pct + '%'),
           poolTooltip: poolLines.join(' | '),
         };
       }
@@ -1967,7 +1988,7 @@
         ? clampPct(summary.primaryPercent)
         : 100;
     var primaryTier = tierForRemainingPct(primaryPct, Boolean(summary && summary.zeroCreditBurnLocked));
-    var syncAge = formatRelativeSync((summary && (summary.quotaUpdatedAtMs || summary.updatedAtMs)) || 0);
+    var syncAge = formatRelativeSync((summary && (summary.quotaUpdatedAtMs)) || 0);
 
     var head = el('div', 'agyfc-pop-head');
     var titleCol = el('div', 'agyfc-pop-title-col');
@@ -1977,6 +1998,9 @@
     if (syncAge.text) {
       subLine.appendChild(el('span', '', '·'));
       subLine.appendChild(el('span', syncAge.stale ? 'agyfc-stale' : '', syncAge.text));
+    }
+    if (summary && summary.lastSyncAtMs) {
+      subLine.appendChild(el('span', '', (state.locale === 'en' ? 'Sync ' : '同步 ') + new Date(summary.lastSyncAtMs).toLocaleTimeString()));
     }
     titleCol.appendChild(subLine);
     head.appendChild(titleCol);
@@ -2134,7 +2158,7 @@
           var bTier = el('span', 'agyfc-tag-sm', tier.id + ' ' + (state.locale === 'en' ? tier.en : tier.zh));
           bTier.style.color = tier.ink;
           bTier.style.borderColor = tier.color;
-          bRight.appendChild(bTier);
+          if (!eff.estimatedReset) bRight.appendChild(bTier);
 
           // `U29`: Bucket reset reminder bell on non-full active buckets
           if (!eff.estimatedReset && eff.remainingPercent < 100 && eff.resetAtMs && eff.resetAtMs > Date.now()) {
@@ -2161,7 +2185,7 @@
           bHead.appendChild(bRight);
           card.appendChild(bHead);
 
-          card.appendChild(makeTickBar(eff.remainingPercent, tier.color, 16));
+          if (!eff.estimatedReset) card.appendChild(makeTickBar(eff.remainingPercent, tier.color, 16));
 
           var bFoot = el('div', 'agyfc-bucket-foot');
           var usage = el('span', 'agyfc-bucket-usage');
@@ -2169,8 +2193,8 @@
             'span',
             '',
             state.locale === 'en'
-              ? (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '% left'
-              : '余 ' + (eff.estimatedReset ? '≈' : '') + eff.remainingPercent + '%'
+              ? (eff.estimatedReset ? t.pendingQuota : eff.remainingPercent + '% left')
+              : (eff.estimatedReset ? t.pendingQuota : '余 ' + eff.remainingPercent + '%')
           );
           remSpan.style.color = tier.ink;
           var usedExtra =
@@ -2183,7 +2207,7 @@
             (state.locale === 'en' ? ' / ' + eff.usedPercent + '% used' : ' / 用 ' + eff.usedPercent + '%') + usedExtra
           );
           usage.appendChild(remSpan);
-          usage.appendChild(usedSpan);
+          if (!eff.estimatedReset) usage.appendChild(usedSpan);
 
           var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
           var resetEl = el('span', 'agyfc-bucket-reset', resetInfo.full);
@@ -2427,14 +2451,13 @@
     var t = getCopy();
     var head = el('div', 'agyfc-pop-head');
     head.appendChild(el('span', 'agyfc-pop-title', t.ctxTitle));
-    head.appendChild(el('span', 'agyfc-chip agyfc-chip-teal', t.localOnlyBadge));
     pop.appendChild(head);
 
     var body = el('div', 'agyfc-pop-body');
     var tel = resolveTelemetryForConversation(activeConversationId);
     var ctx = tel && tel.contextWindow;
     if (!ctx) {
-      body.appendChild(el('div', 'agyfc-empty-note', t.ctxWaiting));
+      body.appendChild(el('div', 'agyfc-empty-note', waitingMessage(activeConversationId, t, false)));
       pop.appendChild(body);
       return;
     }
@@ -2518,13 +2541,12 @@
     var t = getCopy();
     var head = el('div', 'agyfc-pop-head');
     head.appendChild(el('span', 'agyfc-pop-title', t.statsTitle));
-    head.appendChild(el('span', 'agyfc-chip agyfc-chip-teal', t.localOnlyBadge));
     pop.appendChild(head);
 
     var body = el('div', 'agyfc-pop-body');
     var tel = resolveTelemetryForConversation(activeConversationId);
-    if (!tel) {
-      body.appendChild(el('div', 'agyfc-empty-note', t.statsWaiting));
+    if (!tel || tel.generationCount === 0 || (runningTurns.has(activeConversationId) && runningTurns.get(activeConversationId) === tel.generationCount)) {
+      body.appendChild(el('div', 'agyfc-empty-note', waitingMessage(activeConversationId, t, true)));
       pop.appendChild(body);
       return;
     }
@@ -2745,9 +2767,8 @@
 
         var activateCard = function () {
           if (editingAliasKey && editingAliasKey === profile.profileKey) return;
-          if (profile.isActive) {
-            closePopover();
-            return;
+          if (!profile.isActive && !profile.synthetic) {
+            sendToHost({action: 'select_target', profileKey:profile.profileKey});
           }
           closePopover();
           triggerOfficialAccountMenu(t);
@@ -2767,6 +2788,7 @@
         var planLabel = formatPlanLabel(profile.planTier);
         var modeBadge = modeBadgeInfo(profile);
         var relSync = formatRelativeSync(profile.syncedAtMs);
+        if (relSync.text) relSync.text = (state.locale === 'en' ? 'Sample · ' : '采样 · ') + relSync.text;
 
         var top = el('div', 'agyfc-acct-top');
         var idWrap = el('div', 'agyfc-acct-id');
@@ -2880,7 +2902,7 @@
             var cell = el('div', slots.length === 1 ? 'agyfc-acct-slot is-full' : 'agyfc-acct-slot');
             var sHead = el('div', 'agyfc-acct-slot-head');
             sHead.appendChild(el('span', 'agyfc-acct-slot-lbl', formatBucketTitle(sl.bucketId, 'short')));
-            var pctEl = el('span', 'agyfc-acct-slot-pct', (sl.estimatedReset ? '≈' : '') + sl.pct + '%');
+            var pctEl = el('span', 'agyfc-acct-slot-pct', sl.estimatedReset ? '—' : sl.pct + '%');
             pctEl.style.color = tier.ink;
             sHead.appendChild(pctEl);
 
@@ -2891,14 +2913,19 @@
             track.appendChild(fill);
 
             var rInfo = formatDualReset(sl.resetAtMs, sl.estimatedReset);
+            if (sl.estimatedReset) rInfo.full = rInfo.compact = t.pendingQuota;
             var rLine = el('div', 'agyfc-acct-slot-reset');
             rLine.title = rInfo.full;
             rLine.appendChild(iconClock(11));
             rLine.appendChild(el('span', '', rInfo.compact));
 
             cell.appendChild(sHead);
-            cell.appendChild(track);
+            if (!sl.estimatedReset) cell.appendChild(track);
             cell.appendChild(rLine);
+            var current = profile.isActive && findBucketById(getSummaryBuckets(), sl.bucketId);
+            if (current && !sl.estimatedReset && current.personalRemainingPercent != null) {
+              cell.appendChild(el('div', 'agyfc-acct-slot-reset', (state.locale === 'en' ? 'My share left ' : '本人份额剩余 ') + current.personalRemainingPercent + '%'));
+            }
             grid.appendChild(cell);
           }
         } else if (profile.isFamilyAccount && profile.mode !== 'personal_bypass') {
@@ -2976,7 +3003,7 @@
         s.creditHardLockActive ? 1 : 0,
         s.peerLeaseCount || 0,
         s.bindingBucketId || '',
-        Math.floor(((s.quotaUpdatedAtMs || s.updatedAtMs || 0)) / 30000),
+        Math.floor(((s.quotaUpdatedAtMs || 0)) / 30000),
         state.settings.composerLocalStatsEnabled ? 1 : 0,
         state.settings.composerCoexistCompact ? 1 : 0,
         activeCardOtherPluginPresent ? 1 : 0,
@@ -2994,7 +3021,8 @@
         hostTheme,
         state.locale,
         activeConversationId,
-        tel ? tel.updatedAtMs : 'null',
+        runningTurns.has(activeConversationId),
+        tel ? JSON.stringify([tel.updatedAtMs, tel.contextWindow, tel.generationCount]) : 'null',
         tel ? tel.stepsCount : 0,
         tel ? tel.latestSpeedTps : '',
       ].join('|');
@@ -3002,7 +3030,7 @@
     if (kind === 'account') {
       var profs = resolveAccountProfilesList();
       var pSig = profs
-        .map(function (p) { return p.profileKey + ':' + p.alias + ':' + p.mode + ':' + p.syncedAtMs; })
+        .map(function (p) { return JSON.stringify([p.profileKey, p.isActive, p.alias, p.mode, p.syncedAtMs, p.buckets.map(effectiveProfileSlot)]); })
         .join(',');
       return [
         hostTheme,
@@ -3105,32 +3133,29 @@
   }
 
   function triggerOfficialAccountMenu(t) {
-    var clicked = false;
-    try {
-      var nav = '[data-testid="settings-nav-item-Account" i], [role="dialog"] [role="tab"][aria-label="Account" i], [role="dialog"] [role="tab"][aria-label="账号"], [role="dialog"] [role="tab"][aria-label="账户"]';
-      var existing = findFirstBySelector(document, nav, 0);
-      if (existing && existing.getClientRects().length) { if (existing.getAttribute('aria-selected') !== 'true') existing.click(); return; }
-      var settingsBtn = findSettingsButton();
-      if (settingsBtn && typeof settingsBtn.click === 'function') {
-        settingsBtn.click();
-        clicked = true;
-        if (settingsBtn.getAttribute('data-testid') === 'account-button') return;
-        // Navigate only to the official Account tab. The user chooses the login there.
-        var tries = 0;
-        function openAccountTab() {
-          if (disposed) return;
-          var tab = findFirstBySelector(document, nav, 0);
-          if (tab && tab.getClientRects().length && !tab.disabled) {
-            if (tab.getAttribute('aria-selected') !== 'true') tab.click();
-          } else if (++tries < 20) setTimeout(openAccountTab, 100);
-          else showToast({ message: t.switchOpenMenuFallbackMsg, tone: 'warn', durationMs: 5000 });
-        }
-        setTimeout(openAccountTab, 60);
+    var nav = '[data-testid="settings-nav-item-Account" i], [role="dialog"] [role="tab"][aria-label="Account" i], [role="dialog"] [role="tab"][aria-label="账号"], [role="dialog"] [role="tab"][aria-label="账户"]';
+    var clicked = null;
+    function check(attempt) {
+      if (disposed) return;
+      var hits = [];
+      collectBySelector(document, nav, hits, 0);
+      var tab = hits.find(function (item) {
+        return !item.disabled && item.getAttribute('aria-disabled') !== 'true' &&
+          item.getClientRects().length && getComputedStyle(item).visibility !== 'hidden';
+      });
+      if (tab && (tab.getAttribute('aria-selected') === 'true' || tab.getAttribute('data-state') === 'active')) {
+        showToast({message:t.chooseLogin, tone:'ok', durationMs:4000});
+        return;
       }
-    } catch (_) {}
-    if (!clicked) {
-      showToast({ message: t.switchOpenMenuFallbackMsg, tone: 'warn', durationMs: 5000 });
+      if (tab && !clicked) { clicked = tab; tab.click(); }
+      if (!tab && !attempt) {
+        var settings = findSettingsButton();
+        if (settings) settings.click();
+      }
+      if (attempt < 20) setTimeout(function () { check(attempt + 1); }, 100);
+      else showToast({message:t.switchOpenMenuFallbackMsg, tone:'warn', durationMs:5000});
     }
+    check(0);
   }
 
   function renderQuickSwitchModal(modal, profile) {
@@ -3571,9 +3596,9 @@
       ctxBtn.type = 'button';
       ctxBtn.setAttribute('data-agyfc-trigger-key', cKey);
       ctxBtn.setAttribute('aria-expanded', activePopover === 'context' && activeTriggerKey === cKey ? 'true' : 'false');
-      ctxBtn.title = t.ctxTitle + ' · ' + t.localOnlyBadge;
+      ctxBtn.title = t.ctxTitle;
       ctxBtn.appendChild(makeRingSvg(opts.ctxPct != null ? opts.ctxPct : 0));
-      ctxBtn.appendChild(el('span', '', opts.ctxPct != null ? opts.ctxPct.toFixed(1) + '%' : '--%'));
+      ctxBtn.appendChild(el('span', '', opts.ctxPct != null ? opts.ctxPct.toFixed(1) + '%' : opts.busy ? (state.locale === 'en' ? 'Running' : '进行中') : '--%'));
       ctxBtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         openOrTogglePopover('context', ctxBtn, cKey, {
@@ -3589,9 +3614,9 @@
       spdBtn.type = 'button';
       spdBtn.setAttribute('data-agyfc-trigger-key', sKey);
       spdBtn.setAttribute('aria-expanded', activePopover === 'stats' && activeTriggerKey === sKey ? 'true' : 'false');
-      spdBtn.title = t.statsTitle + ' · ' + t.localOnlyBadge;
+      spdBtn.title = t.statsTitle;
       spdBtn.appendChild(makeSpeedSvg());
-      spdBtn.appendChild(el('span', 'agyfc-speed-val', opts.tps != null ? Number(opts.tps).toFixed(1) + ' tok/s' : '-- tok/s'));
+      spdBtn.appendChild(el('span', 'agyfc-speed-val', opts.tps != null ? Number(opts.tps).toFixed(1) + ' tok/s' : opts.busy ? t.waitingOutput : '-- tok/s'));
       spdBtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         openOrTogglePopover('stats', spdBtn, sKey, {
@@ -3653,6 +3678,10 @@
     }
 
     var triggers = collectModelTriggers();
+    var visibleIds = [];
+    var running = new Map();
+    var hostDialog = document.querySelector('[role="dialog"]:not([data-agyfc-root]),dialog[open]');
+    if (hostDialog && hostDialog.getClientRects().length && ['stats','context','quota'].includes(activePopover)) closePopover();
     var seenCards = [];
     var keptBars = [];
     var t = getCopy();
@@ -3664,7 +3693,9 @@
 
     for (var i = 0; i < triggers.length; i++) {
       var modelBtn = triggers[i];
-      var card = (modelBtn.closest && modelBtn.closest('.surface-composer-card')) || modelBtn.parentElement;
+      if (!modelBtn.getClientRects().length) continue;
+      if (!modelBtn.closest || modelBtn.closest('[role="dialog"],dialog,[role="listbox"],[role="option"],[role="menu"],[role="menuitem"],[data-testid="settings-page"], [inert]')) continue;
+      var card = modelBtn.closest('.surface-composer-card,[data-testid="composer-card"],[data-testid="chat-composer"]');
       if (!card || seenCards.indexOf(card) !== -1) continue;
       seenCards.push(card);
 
@@ -3679,10 +3710,18 @@
       var modelLabel = (modelBtn.textContent || '').trim();
       var cid = resolveConversationId(modelBtn, card);
       var tel = showLocalStats ? resolveTelemetryForConversation(cid) : null;
+      var stop = card.querySelector(stopSelector);
+      var busy = Boolean(stop && stop.getClientRects().length && !stop.disabled);
+      if (showLocalStats && cid) visibleIds.push(cid);
+      if (busy && showLocalStats) running.set(cid, runningTurns.has(cid) ? runningTurns.get(cid) : tel ? tel.generationCount : 0);
       var ctx = tel && tel.contextWindow;
       var ctxPct = ctx && typeof ctx.usedPct === 'number' && isFinite(ctx.usedPct) ? ctx.usedPct : null;
       var tps = tel && typeof tel.latestSpeedTps === 'number' && isFinite(tel.latestSpeedTps) ? tel.latestSpeedTps : null;
 
+      if (busy && tel && tel.generationCount != null && running.get(cid) === tel.generationCount) tps = null;
+      if (activeTriggerKey === 'stats-' + cardIndex || activeTriggerKey === 'context-' + cardIndex) {
+        if (!showLocalStats || activeConversationId !== cid) closePopover();
+      }
       var picked = pickBucketForModel(modelLabel, buckets);
       var modelBucketId = picked ? String(picked.bucketId || '') : (summary && summary.primaryBucketId) || '';
       var tierColor = '#64748B';
@@ -3701,14 +3740,14 @@
         var eff = effectiveSummaryBucket(picked);
         var tier = tierForRemainingPct(eff.remainingPercent, eff.remainingPercent <= 0);
         tierColor = tier.color;
-        quotaText = isWeeklyBucket(eff.bucketId, eff.window)
+        quotaText = eff.estimatedReset ? (state.locale === 'en' ? 'Awaiting data' : '等待读数') : isWeeklyBucket(eff.bucketId, eff.window)
           ? t.inlineWeeklyFmt(eff.remainingPercent, eff.estimatedReset)
           : t.inline5hFmt(eff.remainingPercent, eff.estimatedReset);
         var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
         quotaTooltip =
           formatBucketTitle(eff.bucketId, 'full') + personalCaption(picked) +
           ' · ' +
-          t.usagePairFmt(eff.remainingPercent, eff.usedPercent, eff.estimatedReset) +
+          (eff.estimatedReset ? t.pendingQuota : t.usagePairFmt(eff.remainingPercent, eff.usedPercent, false)) +
           ' · ' +
           resetInfo.full;
       } else if (summary && typeof summary.primaryPercent === 'number') {
@@ -3727,7 +3766,7 @@
         cid,
         modelBucketId,
         tierColor,
-        quotaText,
+        quotaText, quotaTooltip, busy,
         peerLeaseCount,
         pendingCount,
         ctxPct != null ? ctxPct.toFixed(1) : '',
@@ -3756,6 +3795,7 @@
         quotaTooltip: quotaTooltip,
         peerLeaseCount: peerLeaseCount,
         pendingCount: pendingCount,
+        busy: busy,
         ctxPct: ctxPct,
         tps: tps,
         sig: sig,
@@ -3764,6 +3804,12 @@
       keptBars.push(nextBar);
     }
 
+    runningTurns = running;
+    var activity = JSON.stringify([visibleIds, running.size > 0]);
+    if (activity !== lastActivity) {
+      lastActivity = activity;
+      sendToHost({action:'conversation_activity', ids:visibleIds.slice(0, 12), running:running.size > 0});
+    }
     var allBars = [];
     collectBySelector(document, '[data-agyfc-root="hud-bar"]', allBars, 0);
     for (var r = 0; r < allBars.length; r++) {
@@ -4016,7 +4062,7 @@
   window.addEventListener('resize', handleResize);
 
   var mountSelector = MODEL_SELECTOR_CANDIDATES.concat(SETTINGS_BUTTON_CANDIDATES,
-    ['[data-testid="agy-account-switcher-trigger"]', '[data-agyfc-root="hud-bar"]', '[data-agyfc-root="acct-trigger-wrap"]']).join(',');
+    [stopSelector, '[role="dialog"]', '[data-testid="agy-account-switcher-trigger"]', '[data-agyfc-root="hud-bar"]', '[data-agyfc-root="acct-trigger-wrap"]']).join(',');
   function touchesMount(nodes) {
     for (var i = 0; i < nodes.length; i++) {
       var node = nodes[i];
@@ -4042,10 +4088,23 @@
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
+  // Each attached window receives a lease. A dead bridge cannot leave stale controls behind.
+  var leaseTimer = null;
   var hudApi = {
     version: HUD_VERSION,
     update: function (payload) {
-      if (!payload || typeof payload !== 'object') return;
+      if (disposed || !payload || typeof payload !== 'object') return;
+      clearTimeout(leaseTimer);
+      if (_hostSendFn) leaseTimer = setTimeout(function () {
+        hudApi.destroy();
+        if (window.__agyFcHud === hudApi) delete window.__agyFcHud;
+        var note = el('div', 'agyfc-toast', getCopy().disconnected);
+        note.setAttribute(ROOT_ATTR, 'disconnected');
+        note.setAttribute('role','status');
+        note.style.cssText = 'position:fixed;bottom:12px;left:12px;pointer-events:none;z-index:9999';
+        document.body.appendChild(note);
+        setTimeout(function () { note.remove(); }, 5000);
+      }, 75000);
       if (payload.locale === 'en' || payload.locale === 'zh-CN') state.locale = payload.locale;
       if (payload.settings && typeof payload.settings === 'object') {
         state.settings = Object.assign({}, state.settings, payload.settings);
@@ -4060,6 +4119,10 @@
       if (Array.isArray(payload.reconciliation)) state.reconciliation = payload.reconciliation;
       if (Array.isArray(payload.reminders)) state.reminders = payload.reminders;
       if ('dndUntilMs' in payload) state.dndUntilMs = payload.dndUntilMs;
+      if (state.settings.composerLocalStatsEnabled === false) {
+        state.localTelemetry = null;
+        if (activePopover === 'context' || activePopover === 'stats') closePopover();
+      }
       syncDom();
     },
     // `U17`: Real completion & error feedback from `composer-hud-bridge.mjs`!
@@ -4082,6 +4145,7 @@
       }
     },
     destroy: function () {
+      clearTimeout(leaseTimer);
       disposed = true;
       document.removeEventListener('click', handleDocClick, true);
       document.removeEventListener('keydown', handleKeyDown, true);

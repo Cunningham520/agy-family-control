@@ -2434,7 +2434,7 @@ export async function buildUiAppViewState(params: {
           `3) Respect Zero-Credit-Burn (${snapshot.zeroCreditBurnEnabled ? "ON" : "OFF"}) and 6-tier color usage alerts.`,
         ].join(" ");
 
-  const localTelemetry =
+  const localTelemetry = snapshot.composerLocalStatsEnabled === false ? null :
     params.runtime.getLocalSessionTelemetry() ??
     readLocalSessionTelemetry(params.pluginDataDir);
   let switchIntent: UiAppViewState["switchIntent"] = null;

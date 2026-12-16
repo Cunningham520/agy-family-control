@@ -29,6 +29,7 @@ import {
   getUserStatusAndBlindIdentity,
   readAppStorageAccountInfoSync,
   removeLocalAccountProfile,
+  readLocalAccountProfiles,
   retrieveUserQuotaSummary,
   runDetachedSync,
   sanitizeViolationDetailCode,
@@ -753,7 +754,7 @@ async function runFallbackLocalQuotaRefresh(
 
   // Best-effort strictly local-only telemetry (including `byConversation`) and account profile cache refresh
   try {
-    const telemetry = collectLocalSessionTelemetry({
+    const telemetry = nextSnapshot.composerLocalStatsEnabled !== false && collectLocalSessionTelemetry({
       conversationId: conversationId ?? null,
       userHomeDir: resolveWorkerUserHomeDir(env),
       nowMs,
@@ -926,10 +927,15 @@ export async function executeDetachedAction(
   const profilesPath = path.join(pluginDataDir, "account-profiles.json");
 
   if (action === "refresh-telemetry") {
-    const conversationId = (actionArgs[1] ?? "").trim() || null;
+    if (readExistingSnapshotFast(pluginDataDir)?.composerLocalStatsEnabled === false) {
+      return {ok:false, conversationCount:0, profileUpdated:false};
+    }
+    const visibleConversationIds = actionArgs.slice(1, 13).filter(id => /^[a-z0-9_-]{8,128}$/i.test(id));
+    const conversationId = visibleConversationIds[0] ?? null;
     const nowMs = Date.now();
     const telemetry = collectLocalSessionTelemetry({
       conversationId,
+      visibleConversationIds,
       userHomeDir,
       nowMs,
     });
@@ -966,6 +972,18 @@ export async function executeDetachedAction(
       JSON.stringify(payload, null, 2),
     );
     return { ok: true, ...payload };
+  }
+
+  if (action === "select-target") {
+    const target = (actionArgs[1] ?? "").toLowerCase();
+    const store = readLocalAccountProfiles(profilesPath);
+    if (!/^[a-f0-9]{16}$/.test(target) || !store.profiles.some(p => p.profileKey === target)) {
+      return {ok:false, error:"unknown_profile"};
+    }
+    atomicWriteFileSync(path.join(pluginDataDir, "switch-intent.json"), JSON.stringify({
+      target, from:store.activeProfileKey, startedAtMs:Date.now(),
+    }));
+    return {ok:true};
   }
 
   if (action === "set-account-alias") {

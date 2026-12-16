@@ -74,10 +74,8 @@ export function isFamilyAccountAttribution(raw: string): boolean {
 }
 
 /**
- * Stamps `activeResetAtMs` ONLY when the step belongs to the active quota window
- * (`(occurredMinuteMs > activeResetAtMs - windowDurationMs || stepCreatedAtMs > activeResetAtMs - windowDurationMs) && occurredMinuteMs <= activeResetAtMs`).
- * Historical steps from earlier windows receive an aligned historical window boundary so old steps
- * never corrupt active 5h or weekly budgets!
+ * The aligned windows are half-open. Use the actual instant for membership,
+ * never the privacy-rounded minute sent to the hub.
  */
 export function resolveStepWindowResetAtMs(
   occurredMinuteMs: number,
@@ -92,28 +90,10 @@ export function resolveStepWindowResetAtMs(
   ) {
     return occurredMinuteMs + windowDurationMs;
   }
-  const activeStartMs = activeResetAtMs - windowDurationMs;
-  if (
-    (occurredMinuteMs > activeStartMs || stepCreatedAtMs > activeStartMs) &&
-    occurredMinuteMs <= activeResetAtMs
-  ) {
-    return activeResetAtMs;
-  }
-  if (occurredMinuteMs <= activeStartMs) {
-    const periodsBehind = Math.max(
-      1,
-      Math.floor((activeResetAtMs - occurredMinuteMs) / windowDurationMs),
-    );
-    const historicalReset = activeResetAtMs - periodsBehind * windowDurationMs;
-    return historicalReset >= occurredMinuteMs
-      ? historicalReset
-      : historicalReset + windowDurationMs;
-  }
-  const periodsAhead = Math.max(
-    1,
-    Math.ceil((occurredMinuteMs - activeResetAtMs) / windowDurationMs),
-  );
-  return activeResetAtMs + periodsAhead * windowDurationMs;
+  const instant = Number.isFinite(stepCreatedAtMs) && stepCreatedAtMs > 0
+    ? stepCreatedAtMs : occurredMinuteMs;
+  const offset = Math.floor((instant - activeResetAtMs) / windowDurationMs) + 1;
+  return activeResetAtMs + offset * windowDurationMs;
 }
 
 export interface StepDigestSnapshot {
@@ -511,6 +491,16 @@ export class LocalStateDatabase {
       CREATE INDEX IF NOT EXISTS idx_account_timeline_since
         ON account_timeline (since_ms DESC, id DESC);
 
+      CREATE TABLE IF NOT EXISTS identity_observations (
+        transition_id INTEGER PRIMARY KEY,
+        confirmed_ms INTEGER NOT NULL,
+        storage_ms INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS identity_gaps (
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER PRIMARY KEY
+      );
+
       CREATE TABLE IF NOT EXISTS outbound_events_queue (
         event_id                 TEXT PRIMARY KEY,
         account_blind_id         TEXT NOT NULL,
@@ -706,26 +696,37 @@ export class LocalStateDatabase {
   public recordAccountTimelineTransition(
     accountBlindIdOrBypass: string,
     sinceMs: number = Date.now(),
+    storageMtimeMs?: number | null,
   ): void {
-    const normalizedNext = normalizeAttributionAccount(accountBlindIdOrBypass);
-    const latest = this.db
-      .prepare(
-        "SELECT account_blind_id, since_ms FROM account_timeline ORDER BY since_ms DESC, id DESC LIMIT 1",
-      )
-      .get() as { account_blind_id?: string; since_ms?: number } | undefined;
-
-    if (
-      latest?.account_blind_id &&
-      Number(latest.since_ms ?? 0) > 0 &&
-      normalizeAttributionAccount(latest.account_blind_id) === normalizedNext
-    ) {
-      return;
+    const next = normalizeAttributionAccount(accountBlindIdOrBypass);
+    const at = Math.trunc(sinceMs);
+    const storage = Math.max(0, Math.trunc(storageMtimeMs || 0));
+    const latest = this.db.prepare(`SELECT t.id, t.account_blind_id, t.since_ms,
+      o.confirmed_ms, o.storage_ms FROM account_timeline t
+      LEFT JOIN identity_observations o ON t.id=o.transition_id
+      ORDER BY t.since_ms DESC, t.id DESC LIMIT 1`).get() as
+      {id:number; account_blind_id:string; since_ms:number; confirmed_ms:number|null; storage_ms:number|null} | undefined;
+    const prior = latest && normalizeAttributionAccount(latest.account_blind_id);
+    const same = latest && latest.since_ms > 0 && prior === next;
+    const confirmed = latest?.confirmed_ms ?? latest?.since_ms ?? 0;
+    // When the host identity source changed while observation was interrupted,
+    // there is no proof that intervening steps belong to either family seat.
+    // Keep only the interval locally, never send its contents or move prior charges.
+    const uncertain = latest && prior && isFamilyAccountAttribution(prior) && confirmed > 0 &&
+      at - confirmed > 10 * 60_000 && (!same || (storageMtimeMs !== undefined &&
+        (storage === 0 || (storage !== latest.storage_ms && storage > confirmed))));
+    if (uncertain) {
+      this.db.prepare("INSERT OR IGNORE INTO identity_gaps(start_ms,end_ms) VALUES (?,?)")
+        .run(confirmed + 1, at);
+      this.db.prepare("INSERT INTO account_timeline(account_blind_id,since_ms) VALUES (?,?)")
+        .run(PERSONAL_BYPASS_ACCOUNT, confirmed + 1);
     }
-    this.db
-      .prepare(
-        "INSERT INTO account_timeline (account_blind_id, since_ms) VALUES (?, ?)",
-      )
-      .run(accountBlindIdOrBypass, Math.trunc(sinceMs));
+    if (same && at <= confirmed) return;
+    const id = same && !uncertain ? latest.id : this.db.prepare(
+      "INSERT INTO account_timeline (account_blind_id, since_ms) VALUES (?, ?)",
+    ).run(next, at).lastInsertRowid;
+    this.db.prepare(`INSERT OR REPLACE INTO identity_observations
+      (transition_id,confirmed_ms,storage_ms) VALUES (?,?,?)`).run(id, at, storage);
   }
 
   /**

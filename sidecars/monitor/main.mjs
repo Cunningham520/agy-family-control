@@ -41,7 +41,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.7.8';
+export const SIDECAR_VERSION = '0.7.9';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -410,7 +410,7 @@ function persistLocalePreference(statePath, nextLocale) {
 
 function clampPercent(pct) {
   if (!Number.isFinite(pct)) return 0;
-  return Math.max(0, Math.min(100, Math.round(pct)));
+  return Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
 }
 
 function extractPercent(bucket) {
@@ -477,7 +477,7 @@ function normalizeBuckets(rawState, nowMs) {
       bucketId,
       displayName: typeof item.displayName === 'string' && item.displayName.trim() ? item.displayName.trim() : bucketId,
       window: windowLabel,
-      remainingPercent: meter?.remaining ?? remainingPercent,
+      remainingPercent,
       ...(meter ? {personalMeter: meter, personalRemainingPercent: meter.remaining, poolRemainingPercent: remainingPercent,
         personalCapPercent: meter.cap / 10_000} : {}),
       resetAtMs,
@@ -694,13 +694,14 @@ export function readQuotaStateSummary({
     }
 
     const buckets = normalizeBuckets(parsed, nowMs);
+    const currentBuckets = buckets.filter(b => !b.likelyReset);
     const preferred5h =
-      buckets.find((b) => b.bucketId === '3p-5h') ||
-      buckets.find((b) => b.window === '5h') ||
-      buckets[0] ||
+      currentBuckets.find((b) => b.bucketId === '3p-5h') ||
+      currentBuckets.find((b) => b.window === '5h') ||
+      currentBuckets[0] ||
       null;
 
-    const fiveHourBuckets = buckets.filter((b) => b.window === '5h');
+    const fiveHourBuckets = currentBuckets.filter((b) => b.window === '5h');
     const primaryBucket =
       fiveHourBuckets.length > 0
         ? fiveHourBuckets.reduce((min, cur) => (cur.remainingPercent < min.remainingPercent ? cur : min), fiveHourBuckets[0])
@@ -736,14 +737,7 @@ export function readQuotaStateSummary({
       ? parsed.reconciliation.some((r) => r && (r.status === 'alert_unattributed' || r.status === 'alert_ghost_drop'))
       : false;
 
-    const quotaUpdatedAtMs =
-      typeof parsed?.quotaUpdatedAtMs === 'number'
-        ? parsed.quotaUpdatedAtMs
-        : typeof parsed?.updatedAtMs === 'number'
-          ? parsed.updatedAtMs
-          : typeof parsed?.sampledAtMs === 'number'
-            ? parsed.sampledAtMs
-            : null;
+    const quotaUpdatedAtMs = parsed?.quotaUpdatedAtMs ?? parsed?.sampledAtMs ?? null;
     const updatedAtMs =
       typeof parsed?.updatedAtMs === 'number' ? parsed.updatedAtMs : quotaUpdatedAtMs;
 
@@ -797,6 +791,7 @@ export function readQuotaStateSummary({
       settings,
       updatedAtMs,
       quotaUpdatedAtMs,
+      lastSyncAtMs: parsed?.syncHealth?.lastSuccessAtMs ?? null,
       buckets,
       ...extraBase,
     };
@@ -1425,7 +1420,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.8' : '配额简栏 · v0.7.8'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.7.9' : '配额简栏 · v0.7.9'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1538,7 +1533,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.7.8',
+          subTag: '配额简栏 · v0.7.9',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1630,7 +1625,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.7.8',
+          subTag: 'Quota Mini · v0.7.9',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -1880,8 +1875,8 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
       function renderBucketRow(bucket, data, t) {
         const estimated = Boolean(bucket.likelyReset || (typeof bucket.resetAtMs === 'number' && bucket.resetAtMs > 0 && bucket.resetAtMs <= Date.now()));
-        const rem = estimated ? 100 : Math.max(0, Math.min(100, Math.round(bucket.remainingPercent)));
-        const used = Math.max(0, 100 - rem);
+        const rem = bucket.remainingPercent;
+        const used = Math.round((100 - rem) * 10) / 10;
         const level = levelForPercent(rem, rem <= 0);
         const tier = TIER_META[level];
         const isBinding = Boolean(data.bindingBucketId && String(data.bindingBucketId).toLowerCase() === String(bucket.bucketId).toLowerCase());
@@ -1899,8 +1894,8 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         nameSpan.className = 'bucket-name';
         nameSpan.textContent = formatBucketLabel(bucket.bucketId, t, false);
         if (bucket.poolRemainingPercent != null) nameSpan.textContent += currentLang === 'en'
-          ? ' · My share (est.) · Pool ' + bucket.poolRemainingPercent + '% left'
-          : ' · 个人（估算）· 总池余 ' + bucket.poolRemainingPercent + '%';
+          ? ' · My share left (est.) ' + bucket.personalRemainingPercent + '% · Pool left ' + bucket.poolRemainingPercent + '%'
+          : ' · 本人份额剩余（估算）' + bucket.personalRemainingPercent + '% · 全家剩余 ' + bucket.poolRemainingPercent + '%';
         nameWrap.appendChild(nameSpan);
 
         const rightWrap = document.createElement('div');
@@ -1948,8 +1943,9 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         foot.className = 'bucket-foot';
         const usageSpan = document.createElement('span');
         usageSpan.className = 'bucket-usage';
-        let usageText = t.usageFmt(rem, used, estimated);
-        if (burnInfo && typeof burnInfo.minutesToExhaust === 'number' && burnInfo.minutesToExhaust > 0 && burnInfo.willExhaustBeforeReset) {
+        tierSpan.hidden = track.hidden = estimated;
+        let usageText = estimated ? (currentLang === 'en' ? 'Awaiting a reading' : '等待读数') : t.usageFmt(rem, used, false);
+        if (!estimated && burnInfo && typeof burnInfo.minutesToExhaust === 'number' && burnInfo.minutesToExhaust > 0 && burnInfo.willExhaustBeforeReset) {
           usageText += ' · ' + t.etaFmt(burnInfo.minutesToExhaust);
         }
         usageSpan.textContent = usageText;
@@ -2032,7 +2028,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
 
         if (!data) return;
 
-        renderUpdatedAge(data.quotaUpdatedAtMs ?? data.updatedAtMs, t);
+        renderUpdatedAge(data.quotaUpdatedAtMs, t);
 
         if (data.settings) {
           chkHudEl.checked = data.settings.composerHudEnabled !== false;
@@ -2738,7 +2734,7 @@ export async function startMonitorSidecar({
     const summary = readCurrentSummary();
     const rawState = readLocalJsonSafe(statePath) || {};
     const cfg = readStoredConfig(statePath);
-    const localTelemetry = readLocalJsonSafe(join(pluginDataDir, 'local-session-telemetry.json'));
+    const localTelemetry = summary.settings?.composerLocalStatsEnabled === false ? null : readLocalJsonSafe(join(pluginDataDir, 'local-session-telemetry.json'));
     const accountProfiles = readLocalJsonSafe(join(pluginDataDir, 'account-profiles.json'));
     const switchPreflight = readLocalJsonSafe(join(pluginDataDir, 'switch-preflight.json'));
     const grantsView = readLocalJsonSafe(join(pluginDataDir, 'local-grants-view.json'));

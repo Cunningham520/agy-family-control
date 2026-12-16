@@ -54,6 +54,8 @@ const ALLOWED_CLIENT_ACTIONS = new Set([
   'refresh',
   'identity_probe',
   'switch_preflight',
+  'select_target',
+  'conversation_activity',
   'set_account_alias',
   'remove_account_profile',
   'vote_grant',
@@ -424,6 +426,13 @@ export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
       if (typeof msg.alias !== 'string') return null;
       return { action, profileKey, alias: stripBridgeControlChars(msg.alias, 32) };
     }
+    case 'conversation_activity': {
+      if (!hasOnlyKeys(msg, new Set(['action','ids','running'])) || typeof msg.running !== 'boolean' ||
+          !Array.isArray(msg.ids) || msg.ids.length > 12 ||
+          !msg.ids.every(id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))) return null;
+      return {action, ids:msg.ids, running:msg.running};
+    }
+    case 'select_target':
     case 'remove_account_profile': {
       if (!hasOnlyKeys(msg, new Set(['action', 'profileKey']))) return null;
       const profileKey = typeof msg.profileKey === 'string' ? msg.profileKey.trim().toLowerCase() : '';
@@ -914,7 +923,7 @@ export function personalMeter(b, nowMs, live, state) {
     if (last) used = Math.min(used, last.usedPpm);
   }
   const percent = Math.floor(used * 1000 / cap) / 10;
-  return {cap, percent, remaining: Math.max(0, Math.ceil(100 - percent))};
+  return {cap, percent, remaining: Math.max(0, Math.round((100 - percent) * 10) / 10)};
 }
 
 export function nextPersonalWarning(b, previous, nowMs, live) {
@@ -1018,6 +1027,39 @@ export function startComposerHudBridge({
   let activeWin32PopupGrantId = '';
   let activeWin32PopupAbort = null;
   let telemetryRefreshInFlight = false;
+  let activityTimer = null;
+  let leaseTimer = null;
+  let activityDirty = false;
+  function telemetryArgs() {
+    const visible = [...targets.values()].flatMap(client => client.visibleIds || []);
+    return ['--action', 'refresh-telemetry', ...[...new Set(visible)].slice(0, 12)];
+  }
+  function checkLiveTurns() {
+    if (stopped || activityTimer) return;
+    const delay = Math.max(250, TELEMETRY_ACTIVE_MIN_INTERVAL_MS - (Date.now() - lastTelemetryRefreshMs));
+    activityTimer = setTimeout(async () => {
+      activityTimer = null;
+      if (stopped || !targets.size || buildFullPayload().settings?.composerLocalStatsEnabled === false) return;
+      await pushStateToAllTargets(false);
+      if (activityDirty || [...targets.values()].some(client => client.running)) checkLiveTurns();
+    }, delay);
+    activityTimer.unref?.();
+  }
+  // A periodic full snapshot renews each renderer's lease independently of file writes.
+  // Also look for a second workbench while a first one remains open.
+  function renewLeases() {
+    if (stopped) return;
+    leaseTimer = setTimeout(async () => {
+      try {
+        if (stopped || !targets.size) return;
+        await discoverAndAttachTargets();
+        if (stopped) return;
+        const json = JSON.stringify(buildFullPayload());
+        await Promise.all([...targets.values()].map(client => ensureInjectedAndPush(client, json)));
+      } catch { scheduleCdpDiscover(); } finally { renewLeases(); }
+    }, 30000);
+    leaseTimer.unref?.();
+  }
   let grantsSyncInFlight = false;
   let lastDevToolsPort = null;
   let lastAttachedCount = 0;
@@ -1088,7 +1130,7 @@ export function startComposerHudBridge({
         ...(base.settings && typeof base.settings === 'object' ? base.settings : {}),
       },
       summary: sanitizedSummary,
-      localTelemetry: base.localTelemetry ?? null,
+      localTelemetry: base.settings?.composerLocalStatsEnabled === false ? null : base.localTelemetry ?? null,
       accountProfiles,
       switchPreflight,
       pendingGrants: enrichedGrants,
@@ -1299,6 +1341,12 @@ export function startComposerHudBridge({
 
     if (isBypass) {
       // Lightweight zero-telemetry identity probe to allow personal_bypass -> family recovery (`B-08`)
+      if (payload.settings?.composerLocalStatsEnabled !== false && !telemetryRefreshInFlight) {
+        telemetryRefreshInFlight = true;
+        lastTelemetryRefreshMs = Date.now();
+        void runDetachedAction(telemetryArgs(), {action:'refresh_telemetry', locale, notifyClient:false})
+          .finally(() => { telemetryRefreshInFlight = false; });
+      }
       const probeRes = await runDetachedAction(['--action', 'identity-probe'], {
         action: 'refresh',
         locale,
@@ -1320,7 +1368,7 @@ export function startComposerHudBridge({
       telemetryRefreshInFlight = true;
       lastTelemetryRefreshMs = Date.now();
       tasks.push(
-        runDetachedAction(['--action', 'refresh-telemetry'], {
+        runDetachedAction(telemetryArgs(), {
           action: 'refresh_telemetry',
           locale,
           notifyClient: false,
@@ -1365,6 +1413,22 @@ export function startComposerHudBridge({
     const locale = curPayload.locale || 'zh-CN';
     const isEn = locale === 'en';
 
+    if (msg.action === 'conversation_activity') {
+      const client = [...targets.values()].find(item => item.sessionToken === expectedSessionToken);
+      if (!client) return;
+      client.visibleIds = msg.ids;
+      client.running = msg.running;
+      activityDirty = true;
+      checkLiveTurns();
+      return;
+    }
+    if (msg.action === 'select_target') {
+      void runDetachedAction(['--action','select-target',msg.profileKey], {
+        action:'select_target', locale, notifyClient:true,
+        successMessage:isEn ? 'Target saved. Complete login in Antigravity.' : '已记录切换目标，请在宿主完成登录。',
+      });
+      return;
+    }
     if (msg.action === 'set_settings' && typeof onSettingsPatch === 'function') {
       if (Object.keys(msg.patch).length > 0) {
         onSettingsPatch(msg.patch);
@@ -1506,6 +1570,7 @@ export function startComposerHudBridge({
       if (!['background', 'visible'].includes(updated?.result?.value)) throw new Error('hud_not_mounted');
     } catch (err) {
       client.injected = false;
+      scheduleCdpDiscover(1500);
       // Report only an allowlisted phase code, never renderer exceptions or payload data.
       hudReason = ['hud_unavailable', 'workbench_navigated', 'hud_update_failed', 'hud_not_mounted',
         'cdp_closed', 'cdp_timeout', 'not_connected'].includes(err?.message) ? err.message : 'bridge_push_failed';
@@ -1883,7 +1948,6 @@ export function startComposerHudBridge({
     // with adaptive idle backoff (>= 45s -> 90s -> 180s) instead of an unconditional 8s spawn loop.
     if (
       targets.size > 0 &&
-      !payload?.summary?.personalBypass &&
       payload?.settings?.composerLocalStatsEnabled !== false &&
       !telemetryRefreshInFlight
     ) {
@@ -1891,17 +1955,18 @@ export function startComposerHudBridge({
       const activityStamp = probeConversationActivityStamp({ env, pluginDataDir });
       const activityChanged = Boolean(activityStamp && activityStamp !== lastTelemetryActivityStamp);
       const shouldRefresh =
-        (activityChanged && elapsed >= TELEMETRY_ACTIVE_MIN_INTERVAL_MS) ||
+        ((activityChanged || activityDirty || [...targets.values()].some(client => client.running)) && elapsed >= TELEMETRY_ACTIVE_MIN_INTERVAL_MS) ||
         elapsed >= telemetryIdleIntervalMs;
 
       if (shouldRefresh) {
         lastTelemetryRefreshMs = now;
         lastTelemetryActivityStamp = activityStamp;
+        activityDirty = false;
         telemetryIdleIntervalMs = activityChanged
           ? TELEMETRY_IDLE_INITIAL_INTERVAL_MS
           : Math.min(TELEMETRY_IDLE_MAX_INTERVAL_MS, telemetryIdleIntervalMs * 2);
         telemetryRefreshInFlight = true;
-        void runDetachedAction(['--action', 'refresh-telemetry'], {
+        void runDetachedAction(telemetryArgs(), {
           action: 'refresh_telemetry',
           locale: payload.locale,
           notifyClient: false,
@@ -1964,6 +2029,7 @@ export function startComposerHudBridge({
     stateWatchDebounce.unref?.();
   };
 
+  renewLeases();
   let attempts = 0;
   async function refreshTargets() {
     await discoverAndAttachTargets();
@@ -2033,6 +2099,8 @@ export function startComposerHudBridge({
     },
     stop: () => {
       stopped = true;
+      clearTimeout(leaseTimer);
+      clearTimeout(activityTimer);
       if (stateWatchDebounce) {
         clearTimeout(stateWatchDebounce);
         stateWatchDebounce = null;

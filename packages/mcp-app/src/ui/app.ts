@@ -1270,6 +1270,8 @@ class FamilyControlUiController {
   private diskScan: DiskScanState | null = null;
   private reminders = new Map<string, ActiveReminder>();
   private offlineBannerDismissed = false;
+  private readonly collapsedGaps = new Set<string>();
+  private readonly gapKeys = new Map<string, string>();
   private isComposing = false;
   private deferredRenderPending: { preserveFormDrafts: boolean } | null = null;
 
@@ -1823,6 +1825,8 @@ class FamilyControlUiController {
           candidateState.hub.airGapped !== this.view.hub.airGapped) {
         resetDrafts = true;
         this.loadedRoster = null;
+        this.collapsedGaps.clear();
+        this.gapKeys.clear();
         this.loadedGrants = [];
         this.chatMessages = [];
         this.chatRooms = [];
@@ -2337,6 +2341,15 @@ class FamilyControlUiController {
           focusEl.scrollIntoView?.({ block: "center" });
           focusEl.focus();
         }
+        return;
+      }
+
+      if (action === "toggle-local-gap") {
+        const key = this.gapKeys.get(target.getAttribute("data-bucket") ?? "");
+        if (!key) return;
+        if (this.collapsedGaps.has(key)) this.collapsedGaps.delete(key);
+        else this.collapsedGaps.add(key);
+        this.render(true);
         return;
       }
 
@@ -3603,33 +3616,39 @@ class FamilyControlUiController {
   }
 
   private renderReconciliationBanner(): string {
-    const alerts = (this.view.reconciliation || []).filter(
-      (r) =>
-        !isFlowBucketId(r.bucketId) &&
-        (r.status === "alert_unattributed" || r.status === "alert_ghost_drop"),
-    );
-    if (alerts.length === 0) return "";
-    return `
-      <div class="fc-banner fc-banner-danger" role="alert">
-        <div class="fc-banner-top">
-          <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "recon_alert_title"))}</span>
-        </div>
-        <div class="fc-banner-body">
-          ${alerts
-            .map((r) =>
-              escapeHtml(
-                t(this.locale, "recon_alert_body", {
-                  bucket: formatBucketLabel(r.bucketId, this.locale),
-                  official: r.officialUsedPct.toFixed(1),
-                  reported: r.reportedTotalUsedPct.toFixed(1),
-                  gap: r.unattributedGapPct.toFixed(1),
-                }),
-              ),
-            )
-            .join("<br/>")}
-        </div>
-      </div>
-    `;
+    const zh = this.locale === "zh-CN";
+    const snap = this.view.snapshot;
+    const time = (ms?: number | null) => ms ? formatClockHm(ms) : "—";
+    const pct = (value:number) => value > 0 && value < 0.05 ? "<0.1" : value.toFixed(1);
+    const rows: string[] = [];
+    this.gapKeys.clear();
+    for (const r of this.view.reconciliation || []) {
+      if (isFlowBucketId(r.bucketId) || !["alert_unattributed", "alert_ghost_drop"].includes(r.status)) continue;
+      const bucket = snap.buckets.find(b => b.bucketId === r.bucketId);
+      const reset = bucket?.resetAtMs;
+      if (bucket?.likelyReset || (reset && reset <= Date.now())) continue;
+      // Older hubs do not acknowledge dismissals. Scope the UI preference to this panel only.
+      const key = JSON.stringify([this.view.hub.familyIdMasked, snap.identityGeneration,
+        snap.activeAccountBlindId, r.bucketId, reset, r.status, r.analysisSeverity]);
+      this.gapKeys.set(r.bucketId, key);
+      const hidden = this.collapsedGaps.has(key);
+      const bucketName = formatBucketLabel(r.bucketId, this.locale);
+      const summary = t(this.locale, "recon_alert_body", {bucket:bucketName,
+        official:pct(r.officialUsedPct), reported:pct(r.reportedTotalUsedPct), gap:pct(r.unattributedGapPct)});
+      const action = hidden ? (zh ? "恢复提示" : "Show alert") : (zh ? "仅本面板收起" : "Hide in this panel");
+      const sample = time(snap.quotaUpdatedAtMs);
+      const synced = time(snap.syncHealth?.lastSuccessAtMs);
+      const pending = !snap.syncHealth?.lastSuccessAtMs || snap.syncHealth.lastSuccessAtMs < (snap.quotaUpdatedAtMs ?? 0);
+      const status = zh ? `配额采样 ${sample} · 最近同步 ${synced}${pending ? " · 家庭同步待确认" : ""} · 本机待传 ${snap.syncHealth?.pendingQueueCount ?? "—"}`
+        : `Sample ${sample} · Last sync ${synced}${pending ? " · Sync pending" : ""} · Queued ${snap.syncHealth?.pendingQueueCount ?? "—"}`;
+      rows.push(`<div class="fc-banner ${hidden ? "" : "fc-banner-danger"}" role="${hidden ? "status" : "alert"}">
+        <div class="fc-banner-top"><span class="fc-banner-title">${escapeHtml(hidden ? bucketName : t(this.locale,"recon_alert_title"))}</span>
+        <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="toggle-local-gap" data-bucket="${escapeHtml(r.bucketId)}">${action}</button></div>
+        ${hidden ? "" : `<div class="fc-banner-body">${escapeHtml(summary)}<br/>${escapeHtml(status)}</div>`}</div>`);
+    }
+    const active = new Set(this.gapKeys.values());
+    for (const key of this.collapsedGaps) if (!active.has(key)) this.collapsedGaps.delete(key);
+    return rows.join("");
   }
 
   private renderSpikeAndFallbackBanners(): string {
@@ -3765,10 +3784,10 @@ class FamilyControlUiController {
     const is7dBinding = Boolean(params.weekly && bindingId === params.weekly.bucketId);
     const isCardBinding = is5hBinding || is7dBinding;
 
-    const pct5h = params.fiveHour
+    const pct5h = params.fiveHour && !params.fiveHour.likelyReset && (!params.fiveHour.resetAtMs || params.fiveHour.resetAtMs > nowMs)
       ? Math.min(100, Math.max(0, params.fiveHour.remainingPpm / 10_000))
       : null;
-    const pct7d = params.weekly
+    const pct7d = params.weekly && !params.weekly.likelyReset && (!params.weekly.resetAtMs || params.weekly.resetAtMs > nowMs)
       ? Math.min(100, Math.max(0, params.weekly.remainingPpm / 10_000))
       : null;
 
@@ -4600,8 +4619,11 @@ class FamilyControlUiController {
           </div>
           ${this.renderPluginStatusBadge(m.activeStatus)}
         </div>
+        <div class="fc-meta-note">${this.locale === "zh-CN" ? "插件运行状态待确认 · 今日步骤" : "Plugin status unconfirmed · Steps today"} ${m.todayUsage?.stepsCount ?? "—"}
+        </div>
 
         <div class="fc-acct-badges">
+          <span class="fc-meta-note">${this.locale === "zh-CN" ? "最近联系" : "Last contact"} ${m.lastSeenMs ? escapeHtml(new Date(m.lastSeenMs).toLocaleString(this.locale)) : "—"}</span>
           ${this.renderIntegrityBadge(m.integrityStatus)}
           ${m.clientVersion ? `<span class="fc-badge fc-badge-neutral fc-mono">v${escapeHtml(m.clientVersion)}</span>` : ""}
         </div>
@@ -4781,7 +4803,7 @@ class FamilyControlUiController {
               : `<span class="fc-mono" style="color:var(--ink);font-weight:600;">${escapeHtml(remStr)}%</span>`
           }
         </div>
-        ${renderTickBar(remPct, tier.color, `${label} ${remStr}%`, true)}
+        ${estimatedReset ? "" : renderTickBar(remPct, tier.color, `${label} ${remStr}%`, true)}
         ${
           !estimatedReset
             ? `<div class="fc-reset-line">
@@ -4878,7 +4900,7 @@ class FamilyControlUiController {
         ${matchingSlots.map((slot) => this.renderAccountSlotRow(slot, nowMs)).join("")}
 
         <div class="fc-row-between" style="padding-top:4px;border-top:1px solid var(--border);margin-top:auto;">
-          <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "accounts_synced_at", { time: formatLocalDateTime(profile.syncedAtMs) }))}</span>
+          <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "accounts_synced_at", { time: profile.syncedAtMs ? formatLocalDateTime(profile.syncedAtMs) : "—" }))}</span>
           ${
             allowEdit && !isActive
               ? isRemoveArmed
@@ -4927,10 +4949,7 @@ class FamilyControlUiController {
           ? t(this.locale, "acct_badge_restricted")
           : t(this.locale, "acct_badge_family");
 
-    const profiles: LocalAccountProfile[] = hasSaved
-      ? [...store!.profiles]
-      : [
-          {
+    const live: LocalAccountProfile = {
             profileKey: "active-session",
             displayName:
               this.locale === "zh-CN" ? "当前活跃会话" : "Current Active Session",
@@ -4954,8 +4973,11 @@ class FamilyControlUiController {
                 remainingPpm: b.remainingPpm,
                 resetAtMs: b.resetAtMs,
               })),
-          },
-        ];
+          };
+    const profiles: LocalAccountProfile[] = hasSaved
+      ? store!.profiles.map(profile => profile.profileKey === store!.activeProfileKey && mode !== "personal_bypass"
+        ? {...profile, buckets:live.buckets, syncedAtMs:live.syncedAtMs} : profile)
+      : [live];
     const activeKey = hasSaved ? store!.activeProfileKey : "active-session";
     const intent = this.view.switchIntent;
     const target = store?.profiles.find(p=>p.profileKey===intent?.target);
@@ -6077,7 +6099,7 @@ class FamilyControlUiController {
       ? Array.from(this.rootEl.querySelectorAll<HTMLDetailsElement>("details[open][id]"), el => el.id) : [];
     const drafts = preserveFormDrafts ? this.captureFormDrafts() : null;
     const savedFocusScroll = preserveFormDrafts ? this.captureFocusAndScroll() : null;
-    const sampleTime = this.view.snapshot.quotaUpdatedAtMs ?? this.view.snapshot.updatedAtMs;
+    const sampleTime = this.view.snapshot.quotaUpdatedAtMs;
     const updatedClock = (sampleTime ? formatClockHm(sampleTime) : "—") +
       (this.view.snapshot.quotaSource === "cli" ? " · CLI" : "") +
       (this.view.snapshot.quotaError || (sampleTime && Date.now() - sampleTime > 900000) ? (this.locale === "zh-CN" ? " · 待刷新" : " · stale") : "");

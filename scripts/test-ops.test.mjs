@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.7.8', 'Root package.json must be version 0.7.8');
-  assert.equal(pluginManifest.version, '0.7.8', 'plugin.json must be version 0.7.8');
-  assert.equal(cliPkg.version, '0.7.8', 'packages/cli/package.json must be version 0.7.8');
+  assert.equal(rootPkg.version, '0.7.9', 'Root package.json must be version 0.7.9');
+  assert.equal(pluginManifest.version, '0.7.9', 'plugin.json must be version 0.7.9');
+  assert.equal(cliPkg.version, '0.7.9', 'packages/cli/package.json must be version 0.7.9');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.7.8');
+  assert.equal(manifest.version, '0.7.9');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.7.8"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.7.9"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -711,7 +711,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.8'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.7.9'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -950,7 +950,8 @@ test('sidecars/monitor/main.mjs defaults to zh-CN, supports instant zh-CN <-> en
     }),
     'utf8'
   );
-  const liveSummary = readQuotaStateSummary({ statePath });
+  const liveSummary = readQuotaStateSummary({ statePath, nowMs: 1765272000000 });
+  assert.equal(readQuotaStateSummary({ statePath, nowMs:1765288200001 }).primaryPercent,null);
   assert.equal(liveSummary.status, 'ok');
   assert.equal(liveSummary.locale, 'zh-CN');
   assert.equal(liveSummary.primaryPercent, 68);
@@ -1502,7 +1503,7 @@ test('upgrading sidecar automatically resumes when the previous live owner relea
 });
 
 
-test('personal sidebar uses the allocated share but never mistakes its exhaustion for an empty family pool', async t => {
+test('sidebar shows the pool separately from personal exhaustion and a reset invalidates the old share', async t => {
   const {readQuotaStateSummary} = await import('../sidecars/monitor/main.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'agy-personal-hud-'));
   t.after(() => rmSync(dir,{recursive:true,force:true}));
@@ -1518,12 +1519,13 @@ test('personal sidebar uses the allocated share but never mistakes its exhaustio
     return readQuotaStateSummary({statePath,nowMs});
   }
   assert.equal(read(100_000).primaryPercent,60);
-  assert.equal(read(200_000).primaryPercent,20);
-  assert.equal(read(249_999).primaryPercent,1);
-  assert.equal(read(250_000).primaryPercent,0);
+  assert.equal(read(200_000).primaryPercent,60);
+  assert.equal(read(200_000).buckets[0].personalRemainingPercent,20);
+  assert.equal(read(249_999).buckets[0].personalRemainingPercent,0.1);
+  assert.equal(read(250_000).buckets[0].personalRemainingPercent,0);
   assert.equal(read(250_000).zeroCreditBurnLocked,false);
   assert.equal(read(250_000).buckets[0].poolRemainingPercent,60);
-  assert.equal(read(250_000,250_000).primaryPercent,50);
+  assert.equal(read(250_000,250_000).buckets[0].personalRemainingPercent,50);
   assert.equal(read(250_000,250_000,true).primaryPercent,100);
 });
 
@@ -1548,4 +1550,30 @@ test('a verified newer installation hands the HUD back to the host once, stale o
   writeFileSync(file, JSON.stringify(signal));
   await new Promise(resolve=>setTimeout(resolve,50));
   assert.equal(count,1);
+});
+
+test('HUD activity only accepts bounded conversation IDs and known action fields', async () => {
+  const {validateClientBridgeEnvelope} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const key = 'a'.repeat(64);
+  const parse = payload => validateClientBridgeEnvelope(JSON.stringify({__agyFcToken:key, payload}), key);
+  const activity = {action:'conversation_activity', ids:['11111111-1111-4111-8111-111111111111'],running:true};
+  assert.deepEqual(parse(activity),activity);
+  assert.equal(parse({...activity,ids:['../sample']}),null);
+  assert.equal(parse({...activity,ids:Array(13).fill(activity.ids[0])}),null);
+  assert.equal(parse({...activity,text:'extra'}),null);
+  const selection = {action:'select_target', profileKey:'a'.repeat(16)};
+  assert.deepEqual(parse(selection), selection);
+  assert.equal(parse({...selection,profileKey:'../sample'}),null);
+});
+
+test('HUD preserves tenths and does not turn a state write into an official reading', async t => {
+  const {readQuotaStateSummary} = await import('../sidecars/monitor/main.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sample-'));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const statePath = join(dir,'quota-state.json');
+  writeFileSync(statePath,JSON.stringify({mode:'authorized_family',updatedAtMs:Date.now(),buckets:[
+    {bucketId:'gemini-weekly',remainingPpm:816033},{bucketId:'gemini-5h',remainingPpm:889935}]}));
+  const summary = readQuotaStateSummary({statePath});
+  assert.equal(summary.quotaUpdatedAtMs,null);
+  assert.deepEqual(summary.buckets.map(b => b.remainingPercent),[81.6,89]);
 });

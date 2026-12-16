@@ -1652,6 +1652,7 @@ export class FamilyControlRuntime {
         familyConfirmed && activeAccountBlindId ? activeAccountBlindId :
           isEnrolled ? PERSONAL_BYPASS_ACCOUNT : LOCAL_ONLY_ACCOUNT,
         familyConfirmed ? opts?.enrollmentAtMs ?? nowMs : changed ? boundaryMs : nowMs,
+        appStorageInfo.mtimeMs ?? null,
       );
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
@@ -1981,7 +1982,7 @@ export class FamilyControlRuntime {
 
     // Refresh STRICTLY LOCAL-ONLY Context Window & Session Speed telemetry (NEVER uploaded!)
     try {
-      const localTel = collectLocalSessionTelemetry({
+      const localTel = config.composerLocalStatsEnabled !== false && collectLocalSessionTelemetry({
         conversationId: opts?.conversationId ?? null,
         userHomeDir: this.opts.userHomeDir,
         nowMs,
@@ -2819,6 +2820,7 @@ export class FamilyControlRuntime {
   }
 
   public getLocalSessionTelemetry(conversationId?: string | null): LocalSessionTelemetrySnapshot | null {
+    if (this.loadOrCreateConfig().composerLocalStatsEnabled === false) return null;
     const fresh = collectLocalSessionTelemetry({
       conversationId: conversationId ?? null,
       userHomeDir: this.opts.userHomeDir,

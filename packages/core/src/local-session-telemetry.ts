@@ -49,6 +49,7 @@ export interface LocalSessionTelemetrySnapshot {
   readonly actualModel: string;
   readonly turnsCount: number;
   readonly stepsCount: number;
+  readonly generationCount?: number;
   readonly cumulativeTokens: number;
   readonly apiReferenceCostUsd: number;
   readonly avgSpeedTps: number | null;
@@ -141,13 +142,11 @@ function toUint8Array(val: unknown): Uint8Array | null {
 
 function listRecentConversationDbs(
   conversationsDir: string,
-  preferredConversationId?: string | null,
 ): Array<{ conversationId: string; dbPath: string; mtimeMs: number }> {
   if (!fs.existsSync(conversationsDir)) {
     return [];
   }
   const candidates: Array<{ conversationId: string; dbPath: string; mtimeMs: number }> = [];
-  const seen = new Set<string>();
   try {
     for (const ent of fs.readdirSync(conversationsDir, { withFileTypes: true })) {
       if (!ent.isFile() || !ent.name.endsWith(".db")) continue;
@@ -166,34 +165,10 @@ function listRecentConversationDbs(
       } catch {
         continue;
       }
-      seen.add(conversationId);
       candidates.push({ conversationId, dbPath: fullPath, mtimeMs });
     }
   } catch {
     return [];
-  }
-
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-  if (preferredConversationId && /^[A-Za-z0-9_-]{8,128}$/.test(preferredConversationId)) {
-    const existingIdx = candidates.findIndex(
-      (c) => c.conversationId === preferredConversationId,
-    );
-    if (existingIdx > 0) {
-      const [preferred] = candidates.splice(existingIdx, 1);
-      if (preferred) {
-        candidates.unshift(preferred);
-      }
-    } else if (existingIdx === -1 && !seen.has(preferredConversationId)) {
-      const direct = path.join(conversationsDir, `${preferredConversationId}.db`);
-      if (fs.existsSync(direct)) {
-        candidates.unshift({
-          conversationId: preferredConversationId,
-          dbPath: direct,
-          mtimeMs: Date.now(),
-        });
-      }
-    }
   }
 
   return candidates;
@@ -229,17 +204,11 @@ function collectSingleConversationTelemetry(
         }
       }
 
-      if (!tables.has("gen_metadata")) {
-        return null;
-      }
-
-      const genRows = db
+      const genRows = tables.has("gen_metadata") ? db
         .prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC")
-        .all() as Array<{ idx?: number; data?: unknown }>;
-
-      if (genRows.length === 0) {
-        return null;
-      }
+        .all() as Array<{ idx?: number; data?: unknown }> : [];
+      // A turn can run tools long before the first generation is persisted.
+      if (!genRows.length && !stepsCount) return null;
 
       let actualModel = "unknown";
       let cumulativeTokens = 0;
@@ -311,7 +280,8 @@ function collectSingleConversationTelemetry(
         }
 
         const effectiveOut = Math.max(outTok, m.responseTokens);
-        const speedDur = streamMs && streamMs > 100 ? streamMs : durMs;
+        const speedDur = streamMs ?? 0;
+        latestSpeedTps = null;
         let tps = 0;
         if (effectiveOut > 0 && speedDur > 50) {
           tps = Number(((effectiveOut * 1000) / speedDur).toFixed(1));
@@ -393,7 +363,8 @@ function collectSingleConversationTelemetry(
         updatedAtMs: nowMs,
         conversationId: target.conversationId,
         actualModel,
-        turnsCount: Math.max(1, turnsCount),
+        turnsCount: Math.max(genRows.length ? 1 : 0, turnsCount),
+        generationCount: genRows.length,
         stepsCount: Math.max(stepsCount, genRows.length),
         cumulativeTokens,
         apiReferenceCostUsd: Number((totalCostMicroUsd / 1_000_000).toFixed(2)),
@@ -427,6 +398,7 @@ export function collectLocalSessionTelemetry(opts?: {
   userHomeDir?: string;
   nowMs?: number;
   maxConversations?: number;
+  visibleConversationIds?: readonly string[];
 }): LocalSessionTelemetrySnapshot | null {
   const nowMs = opts?.nowMs ?? Date.now();
   const home = opts?.userHomeDir ?? os.homedir();
@@ -437,8 +409,12 @@ export function collectLocalSessionTelemetry(opts?: {
       Math.floor(opts?.maxConversations ?? MAX_TELEMETRY_CONVERSATIONS),
     ),
   );
-  const conversationsDir = path.join(home, ".gemini", "antigravity", "conversations");
-  const candidates = listRecentConversationDbs(conversationsDir, opts?.conversationId);
+  const preferred = new Set([opts?.conversationId, ...(opts?.visibleConversationIds ?? [])]
+    .filter(Boolean).map(id => id!.toLowerCase()));
+  const candidates = ["antigravity", "antigravity-ide", "antigravity-cli"]
+    .flatMap(dir => listRecentConversationDbs(path.join(home, ".gemini", dir, "conversations")))
+    .sort((a, b) => Number(preferred.has(b.conversationId.toLowerCase())) -
+      Number(preferred.has(a.conversationId.toLowerCase())) || b.mtimeMs - a.mtimeMs);
   if (candidates.length === 0) {
     return null;
   }
@@ -446,12 +422,13 @@ export function collectLocalSessionTelemetry(opts?: {
   const maxScan = Math.max(limit * 2, 24);
   // Share a single WAL snapshot budget across all inspected DBs (`B-31`)
   const batchBudget: SqliteScanBatchBudget = { bytesCopiedSoFar: 0 };
-  const byConversation: Record<string, LocalConversationTelemetrySnapshot> = {};
+  const byConversation: Record<string, LocalConversationTelemetrySnapshot> = Object.create(null);
   let primary: LocalConversationTelemetrySnapshot | null = null;
   let collectedCount = 0;
 
   for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
     const candidate = candidates[i]!;
+    if (Object.hasOwn(byConversation, candidate.conversationId)) continue;
     const item = collectSingleConversationTelemetry(candidate, nowMs, batchBudget);
     if (!item) {
       continue;
