@@ -1569,13 +1569,18 @@ test('2.41 workbench requires a verified desktop origin and matching debugger ta
   assert.equal(isAllowedAntigravityCdpTarget(projected,9222), false);
   assert.equal(isAllowedAntigravityCdpTarget(projected,9222,origin), true);
   const chat = 'c/11111111-1111-4111-8111-111111111111';
-  for (const suffix of ['', '?project=demo', '?tab=tab-1', '?project=demo&tab=tab-1']) {
+  const taskTab = 'detail__'+chat.slice(2)+'%2Ftask-123';
+  const preview = 'file__file%3A%2F%2F%2FC%253A%2Fsample%2F' + '%25E6%2596%2587'.repeat(18) + '%2520example.md';
+  for (const suffix of ['', '?project=demo', '?tab=tab-1', '?project=demo&tab=tab-1', '?project=demo&tab='+preview, '?project=demo&tab='+taskTab]) {
     const conversation = {...item,url:item.url+chat+suffix};
     assert.equal(desktopWorkbenchOrigin(conversation),origin);
     assert.equal(isAllowedAntigravityCdpTarget(conversation,9222),false);
     assert.equal(isAllowedAntigravityCdpTarget(conversation,9222,origin),true);
   }
   for (const path of ['c/not-a-uuid', chat+'/view',chat+'#page',chat+'?tab=x&tab=y',
+      chat+'?project=demo&tab='+taskTab.replace('1111','2222'),chat+'?tab='+taskTab+'%2Fmore',
+      chat+'?project=demo&tab='+preview+'&redirect=x',chat+'?tab='+preview.replace('file__file','file__https'),
+      chat+'?tab='+preview+'%2F..%2Fnext',chat+'?tab='+preview+'%250A',chat+'?tab='+preview+'a'.repeat(2048),
       chat+'?project=demo&redirect=x',chat+'?project=demo&tab=x%2Fy','?tab=abc','x/../'+chat]) {
     assert.equal(desktopWorkbenchOrigin({...item,url:item.url+path}),null);
   }

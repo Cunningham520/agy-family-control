@@ -224,9 +224,14 @@ function sanitizeSummaryForCdp(summary) {
 // A page title or a localhost URL is never sufficient proof of ownership.
 // 2.41 uses /c/<uuid> when an existing conversation opens. Apply the
 // same narrow route grammar during discovery and before every renderer push.
-const desktopRoute = /^(?:\/(?:\?project=[A-Za-z0-9_-]{1,128})?|\/c\/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?:\?(?:project=[A-Za-z0-9_-]{1,128}(?:&tab=[A-Za-z0-9_-]{1,64})?|tab=[A-Za-z0-9_-]{1,64}))?)$/;
+// In a saved chat the desktop can put a local file preview in the tab key.
+// Match the encoded Windows form in place. Never decode, open or log the path.
+const previewSegment = String.raw`(?!\.{1,2}(?:%2F|$))(?:[a-zA-Z0-9_.~-]|%25(?:20|28|29|[89A-Fa-f][0-9A-Fa-f]))+`;
+// A task tab must reference the conversation captured by the enclosing route.
+const desktopTab = String.raw`(?:[A-Za-z0-9_-]{1,64}|[A-Za-z]{6}__\1%2Ftask-[A-Za-z0-9_-]{1,64}|file__file%3A%2F%2F%2F[A-Za-z]%253A(?:%2F${previewSegment})+)`;
+const desktopRoute = new RegExp(String.raw`^(?=.{1,2048}$)(?:/(?:\?project=[A-Za-z0-9_-]{1,128})?|/c/([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})(?:\?(?:project=[A-Za-z0-9_-]{1,128}(?:&tab=${desktopTab})?|tab=${desktopTab}))?)$`);
 export function desktopWorkbenchOrigin(item) {
-  if (item?.type !== 'page' || typeof item.url !== 'string' || item.url.length > 280) return null;
+  if (item?.type !== 'page' || typeof item.url !== 'string' || item.url.length > 2080) return null;
   try {
     const url = new URL(item.url);
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
