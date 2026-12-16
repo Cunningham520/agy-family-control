@@ -1,6 +1,6 @@
 {
   "version": "0.7.9",
-  "generatedAtMs": 1797415099151,
+  "generatedAtMs": 1797415967637,
   "files": {
     "plugin.json": "63bc62b7f9814ca2a530244d6c0c6cf1b8b21f666d7ce6beaa4b5dc3e523ac27",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
@@ -10,11 +10,11 @@
     "dist/mcp-app/server.mjs": "cad9a13899ace36e2b9152d789f1ba559ec9c9d0db980f2e0bf802a501bdd9ba",
     "dist/mcp-app/app.html": "bb55c5d826e0ec59028b23f703b468399257b7de885f5cbc1fe7dc63604d9f55",
     "sidecars/monitor/main.mjs": "1568be888c98b3c0da97a32273f1bbfa1ef49d0915cb6a47f2eb32e1a6a97738",
-    "sidecars/monitor/composer-hud-bridge.mjs": "bfb987c81c71268f125e3ae7c8e9c63ac078218518b83ce4af20f564db73214a",
-    "sidecars/monitor/composer-hud-client.js": "5bd9507a2c82ffcdefceb254144afb64feb9cb4293a9505fadd9ae65ad5bf0c8",
+    "sidecars/monitor/composer-hud-bridge.mjs": "8280062e7b2b08ef41e917913d105cd44f75c9394c9e51fe5c097d9adfb58ce2",
+    "sidecars/monitor/composer-hud-client.js": "17d7ca1529973b7e85706adb7528db04fccb1f16c6f037b0da5b66fe99ef9d6e",
     "sidecars/monitor/win32-toast.mjs": "e183377ee2430dc0ede0599cc71e8df11db8e08412faa95501c42f719fb4f79c",
     "sidecars/monitor/win32-vote-popup.mjs": "9b8d98725162720617ac85478a4336d60437bbfffc877be67a887f8ea1749670",
     "sidecars/monitor/sidecar.json": "b2cec24699ddf02fb15a4ee2806c28fd54b90868bc298b96f22fa46db62c1885"
   },
-  "clientBuildHash": "dcb37b2c9ca1f861600c9844fcff4629ac9415c26a388b8a96c640437321cd3f"
+  "clientBuildHash": "2cddfbf5a41ae0f587e231093a76f1f09fe0186db06e5a916d55bdf505f2e87e"
 }

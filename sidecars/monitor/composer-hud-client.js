@@ -1508,7 +1508,8 @@
     var fromFiber = readFiberCascadeId(modelBtn) || (card && card !== modelBtn ? readFiberCascadeId(card) : '');
     if (fromFiber) return fromFiber;
     try {
-      var locSources = [window.location.pathname || '', window.location.hash || '', window.location.search || ''];
+      // A project UUID is not a conversation. Never bind an empty composer to it.
+      var locSources = [window.location.pathname || '', window.location.hash || ''];
       for (var k = 0; k < locSources.length; k++) {
         var hit = locSources[k].match(UUID_RE);
         if (hit) return hit[0];

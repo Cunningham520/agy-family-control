@@ -1452,6 +1452,17 @@ test('2.41 workbench requires a verified desktop origin and matching debugger ta
   assert.equal(desktopWorkbenchOrigin(projected), origin);
   assert.equal(isAllowedAntigravityCdpTarget(projected,9222), false);
   assert.equal(isAllowedAntigravityCdpTarget(projected,9222,origin), true);
+  const chat = 'c/11111111-1111-4111-8111-111111111111';
+  for (const suffix of ['', '?project=demo', '?tab=tab-1', '?project=demo&tab=tab-1']) {
+    const conversation = {...item,url:item.url+chat+suffix};
+    assert.equal(desktopWorkbenchOrigin(conversation),origin);
+    assert.equal(isAllowedAntigravityCdpTarget(conversation,9222),false);
+    assert.equal(isAllowedAntigravityCdpTarget(conversation,9222,origin),true);
+  }
+  for (const path of ['c/not-a-uuid', chat+'/view',chat+'#page',chat+'?tab=x&tab=y',
+      chat+'?project=demo&redirect=x',chat+'?project=demo&tab=x%2Fy','?tab=abc','x/../'+chat]) {
+    assert.equal(desktopWorkbenchOrigin({...item,url:item.url+path}),null);
+  }
   for (const path of ['?project=', '?project=x&project=y', '?project=x&redirect=y',
       '?project=x#page', '?project=%2F', '?project='+'a'.repeat(129), 'view/mcp-app%2Ffixture',
       '?project=x/other','?redirect=x','?project=abc?x=1']) {
