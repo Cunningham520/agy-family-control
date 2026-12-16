@@ -1152,6 +1152,7 @@ test("v0.3.0 hooks emit readable bucket titles + dual reset times and expose syn
   const baseEnv = {
     ...process.env,
     PLUGIN_DATA: dataDir,
+    HOME: homeDir,
     USERPROFILE: homeDir,
     APPDATA: appDataDir,
     ANTIGRAVITY_LS_ADDRESS: "",

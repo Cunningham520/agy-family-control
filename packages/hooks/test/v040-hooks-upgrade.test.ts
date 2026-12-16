@@ -1128,6 +1128,7 @@ test("B-08, B-18 & sync-detached upgrades: CLI flag parsing, per-mode 60s mutex 
 
   const probeEnv = {
     ...process.env,
+    HOME: homeDir,
     USERPROFILE: homeDir,
     APPDATA: appDataDir,
     LOCALAPPDATA: path.join(sandbox, "localappdata"),
