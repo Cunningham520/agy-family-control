@@ -437,6 +437,16 @@ function decodeProtoTimestampMs(bytes: Uint8Array | undefined): number | null {
   return seconds !== null ? Math.round(seconds * 1000 + nanos / 1e6) : null;
 }
 
+/** Tool execution starts after dispatch, not at the planner's creation timestamp. */
+export function decodeToolExecutionMs(blob: Uint8Array): number | null {
+  const fields = scanProtoFields(blob);
+  const start = decodeProtoTimestampMs(fields?.find(f => f.tag === 32)?.bytesValue);
+  const finish = decodeProtoTimestampMs(fields?.find(f => f.tag === 8)?.bytesValue);
+  if (start === null || finish === null || !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(finish) || finish < start) return null;
+  return finish - start;
+}
+
 /**
  * Decodes direct numeric usage embedded in `steps (step_type = 15)` `metadata` blobs
  * (field 9 -> usage: tag 1 modelEnum, tag 2 input, tag 3 output, tag 5 cacheRead, tag 9/10 thinking;

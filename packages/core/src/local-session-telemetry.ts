@@ -12,12 +12,14 @@
  */
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { priceTokenUsage } from "./pricing-catalog.ts";
-import { decodeFullGenerationMetrics } from "./protobuf-lite.ts";
+import { decodeFullGenerationMetrics, decodeStepDirectUsageMetadata, decodeToolExecutionMs } from "./protobuf-lite.ts";
 import {
   openReadOnlyDatabase,
+  readConversationSummariesIndex,
   type SqliteScanBatchBudget,
 } from "./sqlite-calibrator.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
@@ -38,6 +40,7 @@ export interface LocalThroughputPoint {
   readonly outputTokens: number;
   readonly ttftMs: number | null;
   readonly streaming: boolean;
+  readonly streamingMs?: number;
 }
 
 export const MAX_TELEMETRY_CONVERSATIONS = 12;
@@ -57,9 +60,25 @@ export interface LocalSessionTelemetrySnapshot {
   readonly latestSpeedTps: number | null;
   readonly cacheHitPct: number;
   readonly modelTimeMs: number;
-  readonly toolTimeMs: number;
+  readonly toolTimeMs: number | null;
+  readonly toolCount?: number;
+  readonly timedToolCount?: number;
+  readonly recentAvgSpeedTps?: number | null;
+  readonly peakStreamMs?: number | null;
+  readonly checkpointTokens?: number;
+  readonly costMicroUsd?: number;
+  readonly cacheReadTokens?: number;
+  readonly promptTokens?: number;
+  readonly outputTokens?: number;
+  readonly incomplete?: boolean;
+  readonly agentStats?: {
+    readonly linked: number;
+    readonly missing: number;
+    readonly available: boolean;
+    readonly agents: readonly AgentTelemetry[];
+  };
   readonly firstTokenLatencyMs: number | null;
-  readonly latestOutputTokens: number;
+  readonly latestOutputTokens: number | null;
   readonly latestTtftMs: number | null;
   readonly recentSeries: readonly LocalThroughputPoint[];
   readonly contextWindow: {
@@ -85,6 +104,7 @@ export type LocalConversationTelemetrySnapshot = Omit<
   "byConversation"
 >;
 export type LocalSessionTelemetry = LocalSessionTelemetrySnapshot;
+type AgentTelemetry = Omit<LocalConversationTelemetrySnapshot, "agentStats" | "contextWindow" | "conversationId"> & {readonly scopeKey: string};
 
 const CATEGORY_MAP: ReadonlyArray<{
   match: RegExp;
@@ -193,15 +213,30 @@ function collectSingleConversationTelemetry(
 
       let turnsCount = 0;
       let stepsCount = 0;
+      let toolCount = 0, timedToolCount = 0, toolMs = 0;
+      const checkpoints: NonNullable<ReturnType<typeof decodeStepDirectUsageMetadata>>[] = [];
       if (tables.has("steps")) {
-        const stepRows = db
-          .prepare("SELECT step_type FROM steps")
-          .all() as Array<{ step_type?: number }>;
-        stepsCount = stepRows.length;
-        for (const r of stepRows) {
-          // step_type === 1 is USER_INPUT in Antigravity trajectories
-          if (r.step_type === 1) turnsCount += 1;
+        const columns = db.prepare("PRAGMA table_info(steps)").all() as Array<{ name: string }>;
+        const meta = columns.some(c => c.name === "metadata")
+          ? "CASE WHEN step_type IN (23,132) THEN metadata END" : "NULL";
+        const stepRows = db.prepare(`SELECT step_type, ${meta} AS meta FROM steps`).iterate();
+        let legacyTurns = 0;
+        for (const row of stepRows) {
+          stepsCount++;
+          if (row.step_type === 14) turnsCount++; // desktop USER_INPUT
+          if (row.step_type === 1) legacyTurns++;
+          if (row.step_type !== 132 && row.step_type !== 23) continue;
+          const bytes = toUint8Array(row.meta);
+          if (row.step_type === 23) {
+            const usage = bytes && decodeStepDirectUsageMetadata(bytes);
+            if (usage) checkpoints.push(usage);
+          } else {
+            toolCount++;
+            const duration = bytes && decodeToolExecutionMs(bytes);
+            if (duration !== null) { timedToolCount++; toolMs += duration; }
+          }
         }
+        if (!turnsCount) turnsCount = legacyTurns;
       }
 
       const genRows = tables.has("gen_metadata") ? db
@@ -219,8 +254,14 @@ function collectSingleConversationTelemetry(
       let streamOutSum = 0;
       let streamDurSum = 0;
       let peakSpeedTps = 0;
+      let peakStreamMs: number | null = null;
+      let checkpointTokens = 0, outputTokens = 0;
+      let incomplete = false;
+      const usageKey = (m: {inputTokens:number; cacheReadTokens:number; outputTokens:number}) =>
+        `${m.inputTokens}/${m.cacheReadTokens}/${m.outputTokens}`;
+      const generationUsage = new Set<string>();
       let latestSpeedTps: number | null = null;
-      let latestOutputTokens = 0;
+      let latestOutputTokens: number | null = null;
       let latestTtftMs: number | null = null;
       let firstTokenLatencyMs: number | null = null;
 
@@ -232,13 +273,19 @@ function collectSingleConversationTelemetry(
 
       for (let i = 0; i < genRows.length; i++) {
         const bytes = toUint8Array(genRows[i]?.data);
-        if (!bytes) continue;
-        const m = decodeFullGenerationMetrics(bytes);
-        if (!m) continue;
-
-        if (m.modelName && m.modelName !== "unknown") {
-          actualModel = m.responseModel || m.modelName;
+        const m = bytes && decodeFullGenerationMetrics(bytes);
+        if (!m) {
+          incomplete = true;
+          if (i === genRows.length - 1) {
+            latestContext = null;
+            latestTtftMs = latestSpeedTps = null;
+            latestOutputTokens = null;
+            actualModel = "unknown";
+          }
+          continue;
         }
+        generationUsage.add(usageKey(m));
+        actualModel = m.responseModel || m.modelName || "unknown";
 
         const inTok = m.inputTokens;
         const crTok = m.cacheReadTokens;
@@ -250,13 +297,11 @@ function collectSingleConversationTelemetry(
 
         latestInputTokens = inTok;
         latestCacheReadTokens = crTok;
-        latestOutputTokens = outTok;
-        if (m.context) {
-          latestContext = m.context;
-        }
+        outputTokens += outTok;
+        latestContext = m.context;
 
         const priced = priceTokenUsage({
-          model: m.modelName,
+          model: actualModel,
           usage: {
             inputTokens: inTok,
             outputTokens: outTok,
@@ -270,22 +315,24 @@ function collectSingleConversationTelemetry(
 
         const ttft = m.ttftMs;
         const streamMs = m.streamingMs;
-        if (ttft !== null) {
-          if (firstTokenLatencyMs === null) firstTokenLatencyMs = ttft;
-          latestTtftMs = ttft;
-        }
+        if (i === 0) firstTokenLatencyMs = ttft;
+        latestTtftMs = ttft;
         const durMs = (ttft ?? 0) + (streamMs ?? 0);
         if (durMs > 0) {
           modelTimeMs += durMs;
         }
 
-        const effectiveOut = Math.max(outTok, m.responseTokens);
+        // Stream duration excludes the pre-response reasoning phase. Billing
+        // counts the full output once, but throughput counts response tokens.
+        const effectiveOut = m.responseTokens > 0 && m.responseTokens <= outTok
+          ? m.responseTokens : Math.max(0, outTok - m.thinkingTokens);
+        latestOutputTokens = effectiveOut;
         const speedDur = streamMs ?? 0;
         latestSpeedTps = null;
         let tps = 0;
         if (effectiveOut > 0 && speedDur > 50) {
           tps = Number(((effectiveOut * 1000) / speedDur).toFixed(1));
-          if (tps > peakSpeedTps) peakSpeedTps = tps;
+          if (tps > peakSpeedTps) { peakSpeedTps = tps; peakStreamMs = speedDur; }
           latestSpeedTps = tps;
           streamOutSum += effectiveOut;
           streamDurSum += speedDur;
@@ -302,9 +349,28 @@ function collectSingleConversationTelemetry(
           outputTokens: effectiveOut,
           ttftMs: ttft,
           streaming: Boolean(streamMs && streamMs > 0),
+          streamingMs: speedDur,
         });
       }
 
+      // Only independently metered CHECKPOINT usage is additive. Planner steps
+      // already mirror gen_metadata and must never be charged twice.
+      for (const cp of checkpoints) {
+        if (generationUsage.has(usageKey(cp))) { incomplete = true; continue; }
+        const priced = priceTokenUsage({model: cp.modelName, usage: {...cp, thinkingAlreadyInOutput:true},
+          occurredAtMs: cp.timestampMs ?? nowMs});
+        checkpointTokens += priced.totalTokens;
+        totalCostMicroUsd += priced.costMicroUsd;
+        totalInputAll += cp.inputTokens + cp.cacheReadTokens;
+        totalCacheReadAll += cp.cacheReadTokens;
+        outputTokens += cp.outputTokens;
+      }
+      cumulativeTokens += checkpointTokens;
+      const recentSeries = seriesAll.slice(-16);
+      const timed = recentSeries.filter(p => p.tps > 0 && p.streamingMs);
+      const recentMs = timed.reduce((n, p) => n + (p.streamingMs ?? 0), 0);
+      const recentAvgSpeedTps = recentMs > 0
+        ? Number((timed.reduce((n, p) => n + p.outputTokens, 0) * 1000 / recentMs).toFixed(1)) : null;
       const avgSpeedTps =
         streamDurSum > 0
           ? Number(((streamOutSum * 1000) / streamDurSum).toFixed(1))
@@ -363,9 +429,9 @@ function collectSingleConversationTelemetry(
         updatedAtMs: nowMs,
         conversationId: target.conversationId,
         actualModel,
-        turnsCount: Math.max(genRows.length ? 1 : 0, turnsCount),
+        turnsCount,
         generationCount: genRows.length,
-        stepsCount: Math.max(stepsCount, genRows.length),
+        stepsCount,
         cumulativeTokens,
         apiReferenceCostUsd: Number((totalCostMicroUsd / 1_000_000).toFixed(2)),
         avgSpeedTps,
@@ -373,11 +439,14 @@ function collectSingleConversationTelemetry(
         latestSpeedTps,
         cacheHitPct,
         modelTimeMs,
-        toolTimeMs: 0,
+        toolTimeMs: timedToolCount ? toolMs : null,
+        toolCount, timedToolCount, checkpointTokens, costMicroUsd: totalCostMicroUsd,
+        promptTokens: totalInputAll, cacheReadTokens: totalCacheReadAll, outputTokens,
+        recentAvgSpeedTps, peakStreamMs, incomplete,
         firstTokenLatencyMs,
         latestOutputTokens,
         latestTtftMs,
-        recentSeries: seriesAll.slice(-16),
+        recentSeries,
         contextWindow,
       };
     },
@@ -438,15 +507,60 @@ export function collectLocalSessionTelemetry(opts?: {
   const batchBudget: SqliteScanBatchBudget = { bytesCopiedSoFar: 0 };
   const byConversation: Record<string, LocalConversationTelemetrySnapshot> = Object.create(null);
   let primary: LocalConversationTelemetrySnapshot | null = null;
+  // Cache raw snapshots only for this collection. A child viewed in a separate
+  // window remains an independent scope and never inherits its parent's totals.
+  const raw = new Map<string, LocalConversationTelemetrySnapshot | null>();
+  function readOne(target: {conversationId: string; dbPath: string}) {
+    if (!raw.has(target.dbPath)) raw.set(target.dbPath, collectSingleConversationTelemetry(target, nowMs, batchBudget));
+    return raw.get(target.dbPath) ?? null;
+  }
+  const indexes = new Map<string, ReturnType<typeof readConversationSummariesIndex>>();
+  function addAgents(item: LocalConversationTelemetrySnapshot, folder: string): LocalConversationTelemetrySnapshot {
+    if (!item.conversationId) return item;
+    if (!indexes.has(folder)) indexes.set(folder, readConversationSummariesIndex(
+      path.join(path.dirname(folder), "conversation_summaries.db"), batchBudget));
+    const index = indexes.get(folder)!;
+    const agents: AgentTelemetry[] = [];
+    const root = item.conversationId.toLowerCase();
+    const ids = new Set([root]);
+    const children = new Map<string, string[]>();
+    for (const [child, parent] of index.parentByConversationId) {
+      if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(child)) continue;
+      const p = parent.toLowerCase();
+      if (!children.has(p)) children.set(p, []);
+      children.get(p)!.push(child.toLowerCase());
+    }
+    let available = !!index.hasParentIndex;
+    for (const parent of ids) {
+      for (const id of children.get(parent) ?? []) {
+        if (id === root) available = false;
+        ids.add(id);
+      }
+    }
+    ids.delete(root);
+    const selected = available ? [...ids].sort().slice(0, 64) : [];
+    for (const conversationId of selected) {
+      const dbPath = path.join(folder, conversationId + ".db");
+      try {
+        if (!fs.lstatSync(dbPath, {throwIfNoEntry:false})?.isFile()) continue;
+        const agent = readOne({conversationId, dbPath});
+        if (agent) {
+          const {conversationId: _id, contextWindow: _context, agentStats: _nested, ...stats} = agent;
+          const scopeKey = createHash("sha256").update(root + "/" + conversationId).digest("hex").slice(0, 16);
+          agents.push({...stats, scopeKey});
+        }
+      } catch { /* Missing or busy agent is reported as incomplete below. */ }
+    }
+    return {...item, agentStats:{linked:ids.size, missing:ids.size-agents.length, agents, available}};
+  }
   let collectedCount = 0;
 
   for (let i = 0; i < candidates.length && i < maxScan && collectedCount < limit; i++) {
     const candidate = candidates[i]!;
     if (Object.hasOwn(byConversation, candidate.conversationId)) continue;
-    const item = collectSingleConversationTelemetry(candidate, nowMs, batchBudget);
-    if (!item) {
-      continue;
-    }
+    const single = readOne(candidate);
+    if (!single) continue;
+    const item = addAgents(single, path.dirname(candidate.dbPath));
     byConversation[candidate.conversationId] = item;
     if (!primary) {
       primary = item;
@@ -469,7 +583,21 @@ export function saveLocalSessionTelemetry(
   telemetry: LocalSessionTelemetrySnapshot,
 ): void {
   const outPath = path.join(pluginDataDir, "local-session-telemetry.json");
-  atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
+  const existing = readLocalSessionTelemetry(pluginDataDir)?.byConversation;
+  if (!existing || !telemetry.byConversation) {
+    atomicWriteFileSync(outPath, JSON.stringify(telemetry, null, 2));
+    return;
+  }
+  // Slow background scans can finish after a live read. Keep each conversation's
+  // newest snapshot, and preserve other open windows within the shared limit.
+  const merged = {...telemetry.byConversation};
+  for (const [id, item] of Object.entries(existing)) {
+    if (!/^[a-z0-9_-]{8,128}$/i.test(id) || item?.conversationId !== id) continue;
+    if (Object.hasOwn(merged, id) ? item.updatedAtMs > merged[id]!.updatedAtMs :
+        Object.keys(merged).length < MAX_TELEMETRY_CONVERSATIONS) merged[id] = item;
+  }
+  const primary = merged[telemetry.conversationId ?? ""] ?? telemetry;
+  atomicWriteFileSync(outPath, JSON.stringify({...primary, byConversation:merged}, null, 2));
 }
 
 export function readLocalSessionTelemetry(

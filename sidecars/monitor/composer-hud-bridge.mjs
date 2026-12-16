@@ -490,6 +490,17 @@ export function visibleDatabaseStamp(ids, env = process.env) {
       }
     }
   }
+  // Child creation and progress are reflected in the per-surface summary index.
+  // Only its file stamp is probed here. The worker follows explicit parent links.
+  if (parts.length) for (const surface of ['antigravity', 'antigravity-cli', 'antigravity-ide']) {
+    const summary = join(home, '.gemini', surface, 'conversation_summaries.db');
+    for (const file of [summary, summary + '-wal']) {
+      try {
+        const st = statSync(file, {throwIfNoEntry: false});
+        parts.push(st ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}` : '-');
+      } catch { parts.push('-'); }
+    }
+  }
   return parts.join('|');
 }
 

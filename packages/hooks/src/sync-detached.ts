@@ -30,8 +30,6 @@ import {
   readAppStorageAccountInfoSync,
   removeLocalAccountProfile,
   readLocalAccountProfiles,
-  readLocalSessionTelemetry,
-  MAX_TELEMETRY_CONVERSATIONS,
   retrieveUserQuotaSummary,
   runDetachedSync,
   sanitizeViolationDetailCode,
@@ -950,13 +948,7 @@ export async function executeDetachedAction(
       if (!telemetry || readExistingSnapshotFast(pluginDataDir)?.composerLocalStatsEnabled === false) {
         return {ok:false, conversationCount:0, profileUpdated:false};
       }
-      const cached = readLocalSessionTelemetry(pluginDataDir)?.byConversation ?? {};
-      const merged = {...telemetry.byConversation};
-      for (const [id, item] of Object.entries(cached)) {
-        if (Object.keys(merged).length >= MAX_TELEMETRY_CONVERSATIONS) break;
-        if (!Object.hasOwn(merged, id)) merged[id] = item;
-      }
-      saveLocalSessionTelemetry(pluginDataDir, {...telemetry, byConversation: merged});
+      saveLocalSessionTelemetry(pluginDataDir, telemetry);
       return {ok:true, conversationCount:Object.keys(telemetry.byConversation ?? {}).length, profileUpdated:false};
     }
     if (telemetry) {

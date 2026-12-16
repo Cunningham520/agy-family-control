@@ -164,12 +164,12 @@
       recentAvgFmt: function (n, avg) { return '近 ' + n + ' 次 · 均值 ' + avg + ' tok/s'; },
       legendSpeed: '速度 (tok/s)',
       legendCache: '缓存命中率 (%)',
-      outputLbl: '输出',
+      outputLbl: '最近响应',
       streaming: '流式',
       cacheHit: '缓存命中',
-      modelTime: '模型用时',
-      toolTime: '工具用时',
-      ttft: '首 Token 延迟',
+      modelTime: '模型累计用时',
+      toolTime: '工具累计用时',
+      ttft: '首次生成 TTFT',
       statsWaiting: '等待宿主写入生成统计',
       driftWarn: '检测到未上报用量差额 / 疑似拼车消耗，请在网页端核对 6 席矩阵',
       pendingVotesHeader: '待处理提额表决',
@@ -356,12 +356,12 @@
       recentAvgFmt: function (n, avg) { return 'Last ' + n + ' · Avg ' + avg + ' tok/s'; },
       legendSpeed: 'Speed (tok/s)',
       legendCache: 'Cache Hit (%)',
-      outputLbl: 'Out',
+      outputLbl: 'Last response',
       streaming: 'Stream',
       cacheHit: 'Cache Hit',
       modelTime: 'Model Time',
       toolTime: 'Tool Time',
-      ttft: 'TTFT Latency',
+      ttft: 'First generation TTFT',
       statsWaiting: 'Waiting for generation data from Antigravity',
       driftWarn: 'Unattributed pool drop detected — inspect the 6-seat matrix on Web',
       pendingVotesHeader: 'Pending Override Votes',
@@ -507,6 +507,7 @@
 
   var activePopover = null; // 'quota' | 'context' | 'stats' | 'account' | null
   var activeAnchorEl = null;
+  var statsScope = '';
   var activeTriggerKey = '';
   var activeConversationId = '';
   var activeModelBucketId = '';
@@ -741,8 +742,8 @@
     if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return t.secFmt(0);
     var totalSec = ms / 1000;
     if (totalSec < 60) return totalSec < 10 ? t.secFmt(totalSec) : Math.round(totalSec) + (state.locale === 'en' ? 's' : '秒');
-    var mins = Math.floor(totalSec / 60);
-    var secs = Math.round(totalSec % 60);
+    var mins = Math.floor(Math.round(totalSec) / 60);
+    var secs = Math.round(totalSec) % 60;
     return t.minSecFmt(mins, secs);
   }
 
@@ -1239,6 +1240,7 @@
       '.agyfc-kpi-cell{background:var(--agyfc-well);border:1px solid var(--agyfc-border);border-radius:6px;padding:7px 9px;display:flex;flex-direction:column;gap:2px;font-variant-numeric:tabular-nums;}',
       '.agyfc-kpi-lbl{font-size:11.5px;color:var(--agyfc-ink-meta);}',
       '.agyfc-kpi-val{font-size:13.5px;font-weight:600;color:var(--agyfc-ink);}',
+      '.agyfc-scope{width:100%;min-width:0;padding:5px 8px;border:1px solid var(--agyfc-border);border-radius:6px;background:var(--agyfc-well);color:var(--agyfc-ink);font:inherit;}',
       '.agyfc-speed-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;}',
       '.agyfc-seg-bar{display:flex;width:100%;height:9px;border-radius:4px;overflow:hidden;background:var(--agyfc-surface);border:1px solid var(--agyfc-border);padding:1.5px;gap:1.5px;margin:7px 0 8px;}',
       '.agyfc-seg-part{height:100%;min-width:2px;border-radius:2px;}',
@@ -1557,14 +1559,18 @@
     var root = state.localTelemetry;
     if (!root || typeof root !== 'object') return null;
     var map = root.byConversation;
+    function matches(item) {
+      return item && typeof item === 'object' && (!item.conversationId ||
+        String(item.conversationId).toLowerCase() === cid.toLowerCase());
+    }
     if (cid) {
       if (map && typeof map === 'object') {
-        if (map[cid] && typeof map[cid] === 'object') return map[cid];
+        if (matches(map[cid])) return map[cid];
         var lower = cid.toLowerCase();
-        if (map[lower] && typeof map[lower] === 'object') return map[lower];
+        if (matches(map[lower])) return map[lower];
         var keys = Object.keys(map);
         for (var i = 0; i < keys.length; i++) {
-          if (keys[i].toLowerCase() === lower && map[keys[i]] && typeof map[keys[i]] === 'object') {
+          if (keys[i].toLowerCase() === lower && matches(map[keys[i]])) {
             return map[keys[i]];
           }
         }
@@ -1943,6 +1949,7 @@
   function closePopover() {
     if (!disposed && (activePopover === 'stats' || activePopover === 'context')) scheduleSync();
     activePopover = null;
+    statsScope = '';
     activeAnchorEl = null;
     activeTriggerKey = '';
     editingAliasKey = null;
@@ -2579,6 +2586,42 @@
       return;
     }
 
+    var en = state.locale === 'en';
+    var related = tel.agentStats;
+    var agents = related && Array.isArray(related.agents) ? related.agents : [];
+    function exact(n) { return Number(n).toLocaleString(en ? 'en-US' : 'zh-CN'); }
+    if (related && !related.available) {
+      statsScope = '';
+      body.appendChild(el('div','agyfc-meta',en ? 'Subagent links unavailable' : '子代理关联暂不可用'));
+    } else if (related && related.linked) {
+      var scopes = [tel].concat(agents);
+      var picker = el('select', 'agyfc-scope');
+      picker.setAttribute('aria-label', en ? 'Statistics scope' : '统计范围');
+      scopes.forEach(function (item, i) {
+        var label = i ? (en ? 'Subagent ' : '子代理 ') + i : (en ? 'Current conversation' : '当前对话');
+        var opt = el('option', '', label + ' · ' + (item.actualModel || '--') + ' · ' + fmtTokens(item.cumulativeTokens) + ' Token');
+        opt.value = item.scopeKey || '';
+        picker.appendChild(opt);
+      });
+      if (!agents.some(function (item) { return item.scopeKey === statsScope; })) statsScope = '';
+      picker.value = statsScope;
+      picker.addEventListener('change', function () {
+        statsScope = picker.value;
+        rerenderActivePopover(true);
+      });
+      body.appendChild(picker);
+      var partial = related.missing || scopes.some(function (item) { return item.incomplete; });
+      var total = scopes.reduce(function (sum, item) { return sum + item.cumulativeTokens; }, 0);
+      var cost = scopes.reduce(function (sum, item) { return sum + item.costMicroUsd; }, 0);
+      var caption = partial ? (en ? 'Partial total' : '已读取小计') : (en ? 'Combined' : '合计');
+      var note = el('div','agyfc-meta',caption + ' · ' + (en ? 'Subagents ' : '子代理 ') + agents.length + '/' + related.linked +
+        ' · ' + fmtTokens(total) + ' Token · ~$' + (cost / 1000000).toFixed(2));
+      note.title = exact(total) + ' Token';
+      body.appendChild(note);
+      tel = agents.find(function (item) { return item.scopeKey === statsScope; }) || tel;
+    } else { statsScope = ''; }
+    if (tel.incomplete) body.appendChild(el('div','agyfc-meta',en ? 'Some usage records are unavailable' : '存在未确认记录，仅显示已核对数据'));
+
     function makeKpi(label, value, color) {
       var cell = el('div', 'agyfc-kpi-cell');
       cell.appendChild(el('span', 'agyfc-kpi-lbl', label));
@@ -2590,19 +2633,21 @@
 
     var kpiGrid = el('div', 'agyfc-kpi-grid');
     kpiGrid.appendChild(makeKpi(t.turnsSteps, String(tel.turnsCount || 0) + ' / ' + String(tel.stepsCount || 0)));
-    if (tel.generationCount === 0) {
+    if (tel.generationCount === 0 && !tel.checkpointTokens) {
       body.appendChild(kpiGrid);
       body.appendChild(el('div', 'agyfc-empty-note', t.waitingOutput));
       pop.appendChild(body);
       return;
     }
     // Keep accumulated totals visible while the next output is pending.
-    if (runningTurns.has(activeConversationId) && runningTurns.get(activeConversationId) === tel.generationCount) {
+    if (!statsScope && runningTurns.has(activeConversationId) && runningTurns.get(activeConversationId) === tel.generationCount) {
       body.appendChild(el('div', 'agyfc-empty-note', t.running));
     }
-    kpiGrid.appendChild(makeKpi(t.cumTokens, fmtTokens(tel.cumulativeTokens || 0)));
+    var tokensCell = makeKpi(t.cumTokens, fmtTokens(tel.cumulativeTokens || 0));
+    tokensCell.title = exact(tel.cumulativeTokens || 0) + ' Token';
+    kpiGrid.appendChild(tokensCell);
     kpiGrid.appendChild(makeKpi(t.apiCost, '$' + Number(tel.apiReferenceCostUsd || 0).toFixed(2)));
-    kpiGrid.appendChild(makeKpi(t.cacheHit, Number(tel.cacheHitPct || 0).toFixed(1) + '%', '#38BDF8'));
+    kpiGrid.appendChild(makeKpi(t.cacheHit, tel.promptTokens === 0 ? '--' : Number(tel.cacheHitPct || 0).toFixed(1) + '%', '#38BDF8'));
     body.appendChild(kpiGrid);
 
     var spdGrid = el('div', 'agyfc-speed-grid');
@@ -2616,7 +2661,7 @@
       var box = el('div', 'agyfc-well');
       var cHead = el('div', 'agyfc-chart-head');
       cHead.appendChild(el('span', '', t.recentChartTitle));
-      var avgStr = tel.avgSpeedTps != null ? Number(tel.avgSpeedTps).toFixed(1) : '0.0';
+      var avgStr = tel.recentAvgSpeedTps != null ? Number(tel.recentAvgSpeedTps).toFixed(1) : '--';
       cHead.appendChild(el('span', '', t.recentAvgFmt(series.length, avgStr)));
       box.appendChild(cHead);
 
@@ -2664,10 +2709,10 @@
 
       var foot = el('div', 'agyfc-chart-foot');
       var ttftStr = tel.latestTtftMs != null ? t.secFmt(tel.latestTtftMs / 1000) : '--';
-      foot.appendChild(el('span', '', t.outputLbl + ' ' + fmtTokens(tel.latestOutputTokens || 0) + ' · TTFT ' + ttftStr));
+      foot.appendChild(el('span', '', t.outputLbl + ' ' + (tel.latestOutputTokens == null ? '--' : fmtTokens(tel.latestOutputTokens)) + (en ? ' · Last TTFT ' : ' · 最近 TTFT ') + ttftStr));
       // `U33`: Show "流式" badge ONLY when genuinely streaming!
       var lastPoint = series[series.length - 1];
-      if (lastPoint && lastPoint.streaming === true) {
+      if (tel.latestOutputTokens != null && lastPoint && lastPoint.streaming === true) {
         foot.appendChild(el('span', 'agyfc-stream-tag', t.streaming));
       }
       box.appendChild(foot);
@@ -2682,9 +2727,16 @@
       metaWell.appendChild(row);
     }
     addKv(t.actualModel, tel.actualModel || '--');
-    addKv(t.modelTime, fmtDuration(tel.modelTimeMs || 0, t));
-    addKv(t.toolTime, fmtDuration(tel.toolTimeMs || 0, t));
-    addKv(t.ttft, tel.firstTokenLatencyMs != null ? fmtDuration(tel.firstTokenLatencyMs, t) : '--');
+    addKv(t.modelTime, tel.modelTimeMs > 0 ? fmtDuration(tel.modelTimeMs, t) : '--');
+    var coverage = tel.toolCount ? ' (' + tel.timedToolCount + '/' + tel.toolCount + ')' : '';
+    addKv(t.toolTime + coverage, tel.toolTimeMs != null ? fmtDuration(tel.toolTimeMs, t) : '--');
+    addKv(t.ttft, tel.firstTokenLatencyMs != null ? t.secFmt(tel.firstTokenLatencyMs / 1000) : '--');
+    if (tel.peakStreamMs) addKv(en ? 'Peak sample duration' : '峰值样本时长', exact(tel.peakStreamMs) + ' ms');
+    if (tel.promptTokens != null) {
+      addKv(en ? 'New input / Cache read' : '新输入 / 缓存读取', exact(tel.promptTokens - tel.cacheReadTokens) + ' / ' + exact(tel.cacheReadTokens));
+      addKv(en ? 'Output incl. reasoning' : '输出（含推理）', exact(tel.outputTokens));
+      if (tel.checkpointTokens) addKv(en ? 'Including checkpoints' : '其中压缩用量', exact(tel.checkpointTokens));
+    }
     body.appendChild(metaWell);
 
     pop.appendChild(body);
@@ -3060,9 +3112,8 @@
         state.locale,
         activeConversationId,
         runningTurns.has(activeConversationId),
-        tel ? JSON.stringify([tel.updatedAtMs, tel.contextWindow, tel.generationCount, tel.turnsCount, tel.cumulativeTokens, tel.apiReferenceCostUsd, tel.cacheHitPct, tel.modelTimeMs, tel.toolTimeMs]) : 'null',
-        tel ? tel.stepsCount : 0,
-        tel ? tel.latestSpeedTps : '',
+        statsScope,
+        tel ? JSON.stringify(tel) : 'null',
       ].join('|');
     }
     if (kind === 'account') {

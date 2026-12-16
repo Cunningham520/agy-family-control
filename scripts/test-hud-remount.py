@@ -100,6 +100,26 @@ def run():
         page.evaluate('report(192,54,16616092,131.8)')
         assert '1 / 192' in pop.inner_text() and '16.6M' in pop.inner_text() and '131.8' in pop.inner_text()
         assert '131.8' in page.locator('.agyfc-speed-val').inner_text()
+        page.evaluate('''() => {
+          const id = document.querySelector('main:not([hidden])').getAttribute('data-conversation-id');
+          const agent = {scopeKey:'two',actualModel:'child',stepsCount:8,turnsCount:0,toolTimeMs:3500,
+            cumulativeTokens:1500,generationCount:1,latestSpeedTps:47.2,costMicroUsd:30000,latestTtftMs:1250,
+            firstTokenLatencyMs:2100,recentSeries:[{tps:47.2,cacheHitPct:50,streaming:true}],recentAvgSpeedTps:21};
+          window.agents=(more)=>window.__agyFcHud.update({localTelemetry:{byConversation:{[id]:{
+            actualModel:'main',turnsCount:2,stepsCount:310,cumulativeTokens:5000,costMicroUsd:50000,
+            generationCount:12,agentStats:{available:true,linked:more?2:1,missing:0,
+              agents:more?[{...agent,scopeKey:'one',actualModel:'sibling'},agent]:[agent]}}}}});
+          agents(false);
+        }''')
+        assert '2 / 310' in pop.inner_text() and '$0.08' in pop.inner_text()
+        page.locator('.agyfc-scope').select_option(value='two')
+        assert '0 / 8' in pop.inner_text() and '3.5秒' in pop.inner_text() and '21.0 tok/s' in pop.inner_text()
+        assert '首次生成 TTFT' in pop.inner_text() and '2.1秒' in pop.inner_text()
+        page.evaluate('agents(true)')
+        assert page.locator('.agyfc-scope').input_value() == 'two' and '$0.11' in pop.inner_text()
+        page.locator('.agyfc-scope').select_option(value='')
+        assert '2 / 310' in pop.inner_text() and '0 / 8' not in pop.inner_text()
+        print('subagent selection, stable scope, combined price, separate TTFT and recent average passed',flush=True)
         page.evaluate('report(3,0,0,null)')
         assert '1 / 3' in pop.inner_text() and '等待输出' in pop.inner_text() and '131.8' not in pop.inner_text()
         status = page.evaluate('window.__agyFcHud.update({settings:{composerLocalStatsEnabled:false}})')

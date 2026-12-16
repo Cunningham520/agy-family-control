@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
+import {encodeGenMetadataBlob,encodeStepDirectUsageMetadataBlob} from '../src/protobuf-lite.ts';
+import {saveLocalSessionTelemetry,readLocalSessionTelemetry} from '../src/local-session-telemetry.ts';
 import {LocalStateDatabase, PERSONAL_BYPASS_ACCOUNT, resolveStepWindowResetAtMs, collectLocalSessionTelemetry} from '../src/index.ts';
 
 test('recovery keeps proven history, isolates gaps across accounts and a return to the same seat', t => {
@@ -60,4 +62,60 @@ test('visible CLI and IDE turns survive the twelve conversation cap before first
     assert.equal(turn?.latestSpeedTps,null);
     assert.equal(turn?.contextWindow,null);
   }
+});
+
+
+test('desktop turns, timed tools, checkpoints, weighted stream rates and scoped descendants', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-agents-'));
+  t.after(() => fs.rmSync(home, {recursive:true,force:true}));
+  const root = path.join(home,'.gemini','antigravity');
+  const folder = path.join(root,'conversations');
+  fs.mkdirSync(folder,{recursive:true});
+  const [main,child,nested,unrelated,missing] = ['1','2','3','4','5'].map(d => d.repeat(8)+'-1111-4111-8111-111111111111');
+  const summaries = new DatabaseSync(path.join(root,'conversation_summaries.db'));
+  summaries.exec('CREATE TABLE conversation_summaries(conversation_id TEXT,parent_conversation_id TEXT); CREATE TABLE conversation_parents(conversation_id TEXT,parent_id TEXT)');
+  const link = summaries.prepare('INSERT INTO conversation_summaries VALUES(?,?)');
+  link.run(child,main);link.run(nested,child);link.run(missing,main);link.run(unrelated,null);
+  summaries.prepare('INSERT INTO conversation_parents VALUES(?,?)').run(child,main);
+  summaries.close();
+  for (const [i,id] of [main,child,nested,unrelated].entries()) {
+    const db = new DatabaseSync(path.join(folder,id+'.db'));
+    db.exec('CREATE TABLE steps(step_type INTEGER,metadata BLOB); CREATE TABLE gen_metadata(idx INTEGER,data BLOB)');
+    const step = db.prepare('INSERT INTO steps VALUES (?,?)');
+    const gen = db.prepare('INSERT INTO gen_metadata VALUES (?,?)');
+    if (id === main) {
+      step.run(14,null);step.run(14,null);
+      step.run(132,Buffer.from([130,2,2,8,10,66,2,8,13])); // execution 10s to 13s
+      step.run(132,Buffer.from([66,2,8,11])); // no start time
+      step.run(23,encodeStepDirectUsageMetadataBlob({inputTokens:2,cacheReadTokens:10,outputTokens:3}));
+    }
+    for (let j=0;j<(i===0?17:1);j++) {
+      const count = j===0 ? 80 : 20;
+      const usage = {inputTokens:10+i,cacheReadTokens:30,outputTokens:count+10};
+      step.run(15,encodeStepDirectUsageMetadataBlob(usage));
+      const raw = encodeGenMetadataBlob({...usage,baseModel:'gemini-4-carbon',thinkingTokens:10,responseTokens:count});
+      const times = [90,2,8,j===0?3:1,98,2,8,j===0?1:2];
+      gen.run(j,Buffer.from([10,raw[1]+times.length,...raw.slice(2),...times]));
+    }
+    db.close();
+  }
+  const read = (conversationId:string, nowMs=100) => collectLocalSessionTelemetry({userHomeDir:home,conversationId,visibleOnly:true,nowMs})!;
+  const tel = read(main);
+  assert.equal(tel.turnsCount,2);assert.equal(tel.stepsCount,22);
+  assert.equal(tel.toolTimeMs,3000);assert.equal(tel.timedToolCount,1);assert.equal(tel.toolCount,2);
+  assert.equal(tel.cumulativeTokens,130+16*70+15);assert.equal(tel.checkpointTokens,15);
+  assert.equal(tel.promptTokens,692);assert.equal(tel.cacheReadTokens,520);assert.equal(tel.cacheHitPct,75.1);
+  assert.equal(tel.latestOutputTokens,20);assert.equal(tel.latestSpeedTps,10);assert.equal(tel.peakSpeedTps,80);
+  assert.equal(tel.avgSpeedTps,12.1);assert.equal(tel.recentAvgSpeedTps,10);assert.equal(tel.recentSeries.length,16);
+  assert.equal(tel.firstTokenLatencyMs,3000);assert.equal(tel.latestTtftMs,1000);assert.equal(tel.modelTimeMs,52000);
+  assert.equal(tel.agentStats?.linked,3);assert.equal(tel.agentStats?.missing,1);
+  assert.deepEqual(tel.agentStats?.agents.map(a=>a.cumulativeTokens),[131,132]);
+  assert.equal(tel.agentStats?.agents[0].turnsCount,0);
+  assert.equal(JSON.stringify(tel).includes(unrelated),false);
+  const sub = read(child);assert.equal(sub.agentStats?.linked,1);assert.equal(sub.agentStats?.agents[0].cumulativeTokens,132);
+  assert.equal(sub.toolTimeMs,null);assert.equal(Object.keys(sub.byConversation!).length,1);
+  saveLocalSessionTelemetry(home,tel);saveLocalSessionTelemetry(home,sub);
+  saveLocalSessionTelemetry(home,read(main,50));
+  const saved=readLocalSessionTelemetry(home)!;
+  assert.equal(saved.updatedAtMs,100);assert.equal(saved.byConversation![child].cumulativeTokens,131);
 });

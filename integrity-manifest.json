@@ -1,20 +1,20 @@
 {
   "version": "0.7.9",
-  "generatedAtMs": 1797419238655,
+  "generatedAtMs": 1797420150792,
   "files": {
     "plugin.json": "63bc62b7f9814ca2a530244d6c0c6cf1b8b21f666d7ce6beaa4b5dc3e523ac27",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
     "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
     "dist/hooks/hook-runner.mjs": "7b3327558a7ece8921714f36186f25ca1729292f90260d6a7b6e99de054584c3",
-    "dist/hooks/sync-detached.mjs": "c3349b541057285efb8f2f220329fc2c514e1bb1773e7c990ead7369e2ef9ec0",
-    "dist/mcp-app/server.mjs": "026f090eb5d995f0dfebd83e8007f53d0c6b15ab537474783797414702bb1e10",
+    "dist/hooks/sync-detached.mjs": "4b57a4b22f605b2775d3266414a354fd30494e8df9c4c423968e66dd36d5863c",
+    "dist/mcp-app/server.mjs": "eabf015f9eb27f0560ff27bb05d8b0f63b7e51c01d02622a70085e94e7ed8d00",
     "dist/mcp-app/app.html": "bb55c5d826e0ec59028b23f703b468399257b7de885f5cbc1fe7dc63604d9f55",
     "sidecars/monitor/main.mjs": "1568be888c98b3c0da97a32273f1bbfa1ef49d0915cb6a47f2eb32e1a6a97738",
-    "sidecars/monitor/composer-hud-bridge.mjs": "98feb3f12414d08d4b1f153231aa7c91c05abb4e72890634b173dd18e8676c23",
-    "sidecars/monitor/composer-hud-client.js": "66b9f67e9293fd1475040fef96b5521129dc9e4fbea0be9c2b83f52ffa0264cb",
+    "sidecars/monitor/composer-hud-bridge.mjs": "090469a45cfa7552af366d9e3e1757b1135a844e3f1bc7b8f7d490207f5c2224",
+    "sidecars/monitor/composer-hud-client.js": "dc5d763682a82f73d09a3983c6af6760aae876f4e2e02e153374ae76fafa5bf3",
     "sidecars/monitor/win32-toast.mjs": "e183377ee2430dc0ede0599cc71e8df11db8e08412faa95501c42f719fb4f79c",
     "sidecars/monitor/win32-vote-popup.mjs": "9b8d98725162720617ac85478a4336d60437bbfffc877be67a887f8ea1749670",
     "sidecars/monitor/sidecar.json": "b2cec24699ddf02fb15a4ee2806c28fd54b90868bc298b96f22fa46db62c1885"
   },
-  "clientBuildHash": "2a61849bb88ec5b1ed5dc14aa147528fe5ab1e21285e5a382cbf289d8eb54a22"
+  "clientBuildHash": "ac949835d47e2ad4a58e9739e52da2f1d962ee82ecae780dc003a3e694120523"
 }

@@ -373,6 +373,7 @@ export function calibrateSessionFromSqlite(
 }
 
 export interface ConversationSummaryIndexSnapshot {
+  readonly hasParentIndex?: boolean;
   readonly parentByConversationId: ReadonlyMap<string, string>;
   readonly rootByConversationId: ReadonlyMap<string, string>;
   readonly notFullyIdleConversationIds: ReadonlySet<string>;
@@ -386,6 +387,7 @@ export function readConversationSummariesIndex(
   summariesDbPath: string,
   batchBudget?: SqliteScanBatchBudget,
 ): ConversationSummaryIndexSnapshot {
+  let hasParentIndex = false;
   const parentMap = new Map<string, string>();
   const rootMap = new Map<string, string>();
   const notIdleSet = new Set<string>();
@@ -411,6 +413,7 @@ export function readConversationSummariesIndex(
         );
 
         if (tables.has("conversation_parents")) {
+          hasParentIndex = true;
           const rows = db
             .prepare(
               "SELECT conversation_id, parent_id FROM conversation_parents",
@@ -433,6 +436,7 @@ export function readConversationSummariesIndex(
           );
 
           const hasParentCol = cols.has("parent_conversation_id");
+          if (hasParentCol) hasParentIndex = true;
           const hasNotIdleCol = cols.has("not_fully_idle");
           const selectCols = [
             "conversation_id",
@@ -479,10 +483,12 @@ export function readConversationSummariesIndex(
       rootMap.set(childId, curr);
     }
   } catch {
+    hasParentIndex = false;
     // Non-fatal fallback
   }
 
   return {
+    hasParentIndex,
     parentByConversationId: parentMap,
     rootByConversationId: rootMap,
     notFullyIdleConversationIds: notIdleSet,
