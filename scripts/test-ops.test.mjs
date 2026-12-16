@@ -880,6 +880,84 @@ test('HUD retries when a lease refresh loses its last page, even without file or
   assert.equal(injections, 2);
 });
 
+test('HUD follows visible WAL writes without a Stop button or binding event and pauses when disabled', {skip: !IS_WIN}, async t => {
+  const {startComposerHudBridge} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const {DatabaseSync} = await import('node:sqlite');
+  const {setTimeout: sleep} = await import('node:timers/promises');
+  const dir = makeTempDir('agy-hud-live-');
+  const id = '11111111-1111-4111-8111-111111111111';
+  const other = '22222222-2222-4222-8222-222222222222';
+  const folder = join(dir, '.gemini', 'antigravity', 'conversations');
+  mkdirSync(folder, {recursive:true});
+  mkdirSync(join(dir, 'Antigravity'));
+  writeFileSync(join(dir, 'Antigravity', 'DevToolsActivePort'), '9222');
+  const db = new DatabaseSync(join(folder,id+'.db'));
+  db.exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+    CREATE TABLE steps(step_type INTEGER); INSERT INTO steps VALUES(1),(2);
+    CREATE TABLE gen_metadata(idx INTEGER, data BLOB)`);
+  const unrelated = new DatabaseSync(join(folder,other+'.db'));
+  unrelated.exec('CREATE TABLE steps(step_type INTEGER); INSERT INTO steps VALUES(1)');
+  unrelated.close();
+  const cache = join(dir,'local-session-telemetry.json');
+  const read = () => existsSync(cache) ? JSON.parse(readFileSync(cache,'utf8')) : null;
+  const item = {type:'page',id:'ac01',url:'antigravity://workbench/index.html',
+    webSocketDebuggerUrl:'ws://127.0.0.1:9222/devtools/page/ac01'};
+  const WS = globalThis.WebSocket;
+  let enabled = true, watching = false, pushedSteps = 0;
+  t.mock.timers.enable({apis:['setTimeout','Date'], now:Date.now()});
+  t.mock.method(globalThis,'fetch', async () => ({ok:true,json:async () => [item]}));
+  globalThis.WebSocket = class extends EventTarget {
+    constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('open'))); }
+    send(json) {
+      const {id:seq,method,params} = JSON.parse(json);
+      if (method === 'Runtime.evaluate' && params.returnByValue) {
+        pushedSteps = Number(params.expression.match(/"stepsCount":(\d+)/)?.[1] ?? 0);
+      }
+      const value = {visibility:'visible',ids:enabled ? [id] : [],running:false,watching};
+      const data = JSON.stringify({id:seq,result:{result:{value}}});
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message',{data})));
+    }
+    close() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
+  };
+  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:REPO_ROOT,
+    env:{...process.env,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,AGY_FC_STATE_DIR:dir,AGY_FC_DATA_DIR_OVERRIDE:dir},
+    getHudPayload:()=>({summary:{personalBypass:true},settings:{composerLocalStatsEnabled:enabled},localTelemetry:read()})});
+  t.after(() => {bridge.stop();globalThis.WebSocket = WS;db.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});});
+  async function waitForStep(n) {
+    for (let i=0;i<120 && pushedSteps!==n;i++) await sleep(50);
+    assert.equal(pushedSteps,n);
+    assert.deepEqual(Object.keys(read().byConversation),[id]);
+  }
+  const tick = async ms => {t.mock.timers.tick(ms);await new Promise(resolve => setImmediate(resolve));};
+  await tick(0);
+  await waitForStep(2);
+  db.exec('INSERT INTO steps VALUES (2),(3)');
+  await tick(2000);await tick(2000);
+  await waitForStep(4);
+  db.exec("INSERT INTO steps VALUES (3); INSERT INTO gen_metadata VALUES(1,X'00')");
+  await tick(2000);await tick(2000);
+  await waitForStep(5);
+  assert.equal(read().generationCount,1);
+  const previous = read().updatedAtMs;
+  await tick(12000);await sleep(350);
+  assert.equal(read().updatedAtMs,previous,'idle page did not launch another read');
+  watching = true;
+  await tick(10000); // 30s lease acknowledges the open card
+  await tick(2000);
+  for (let i=0;i<120 && read().updatedAtMs===previous;i++) await sleep(50);
+  assert.notEqual(read().updatedAtMs,previous);
+  await sleep(150);
+  const opened = read().updatedAtMs;
+  await tick(12000);
+  for (let i=0;i<120 && read().updatedAtMs===opened;i++) await sleep(50);
+  assert.notEqual(read().updatedAtMs,opened,'open card verifies activity even with unchanged metadata');
+  enabled = false;
+  await sleep(150);
+  db.exec('INSERT INTO steps VALUES (4)');
+  await tick(6000);await tick(6000);await sleep(450);
+  assert.equal(read().stepsCount,5);
+});
+
 test('monitor follows the Core fingerprint through login, no-op rewrites and logout without repeated probes', async t => {
   const { startLightweightIdentityWatcher } = await import('../sidecars/monitor/main.mjs');
   const dir = makeTempDir('agy-sidecar-switch-');
@@ -1607,6 +1685,7 @@ test('HUD activity only accepts bounded conversation IDs and known action fields
   const parse = payload => validateClientBridgeEnvelope(JSON.stringify({__agyFcToken:key, payload}), key);
   const activity = {action:'conversation_activity', ids:['11111111-1111-4111-8111-111111111111'],running:true};
   assert.deepEqual(parse(activity),activity);
+  assert.equal(parse({...activity,watching:1}),null);
   assert.equal(parse({...activity,ids:['../sample']}),null);
   assert.equal(parse({...activity,ids:Array(13).fill(activity.ids[0])}),null);
   assert.equal(parse({...activity,text:'extra'}),null);

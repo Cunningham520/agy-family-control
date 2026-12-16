@@ -32,7 +32,10 @@ const PROFILE_KEY_RE = /^[a-f0-9]{8,64}$/i;
 const GRANT_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 const BUCKET_ID_RE = /^(?:\*|[a-z0-9][a-z0-9._-]{0,47})$/i;
 const MAX_CLIENT_BRIDGE_MSG_BYTES = 4096;
-const TELEMETRY_ACTIVE_MIN_INTERVAL_MS = 8_000;
+const TELEMETRY_ACTIVE_MIN_INTERVAL_MS = 4_000;
+const VISIBLE_DB_CHECK_MS = 2_000;
+const OPEN_CARD_RECHECK_MS = 12_000;
+const CONVERSATION_UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const TELEMETRY_IDLE_INITIAL_INTERVAL_MS = 45_000;
 const TELEMETRY_IDLE_MAX_INTERVAL_MS = 180_000;
 
@@ -427,10 +430,8 @@ export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
       return { action, profileKey, alias: stripBridgeControlChars(msg.alias, 32) };
     }
     case 'conversation_activity': {
-      if (!hasOnlyKeys(msg, new Set(['action','ids','running'])) || typeof msg.running !== 'boolean' ||
-          !Array.isArray(msg.ids) || msg.ids.length > 12 ||
-          !msg.ids.every(id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))) return null;
-      return {action, ids:msg.ids, running:msg.running};
+      if (!hasOnlyKeys(msg, new Set(['action','ids','running','watching'])) || !validActivity(msg)) return null;
+      return {action, ids:msg.ids, running:msg.running, ...(msg.watching === undefined ? {} : {watching:msg.watching})};
     }
     case 'select_target':
     case 'remove_account_profile': {
@@ -462,9 +463,34 @@ export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
   }
 }
 
+function validActivity(msg) {
+  return typeof msg?.running === 'boolean' && (msg.watching === undefined || typeof msg.watching === 'boolean') &&
+    Array.isArray(msg.ids) && msg.ids.length <= 12 && msg.ids.every(id => typeof id === 'string' && CONVERSATION_UUID.test(id));
+}
+
+// Inspect only the visible conversations, including writes that have not yet
+// been checkpointed from SQLite's WAL. Do not enumerate other conversations.
+export function visibleDatabaseStamp(ids, env = process.env) {
+  const home = env.USERPROFILE || homedir();
+  const parts = [];
+  for (const id of ids.slice(0, 12)) {
+    if (typeof id !== 'string' || !CONVERSATION_UUID.test(id)) continue;
+    for (const surface of ['antigravity', 'antigravity-cli', 'antigravity-ide']) {
+      const db = join(home, '.gemini', surface, 'conversations', id + '.db');
+      for (const file of [db, db + '-wal']) {
+        try {
+          const st = statSync(file, {throwIfNoEntry: false});
+          parts.push(st ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}` : '-');
+        } catch { parts.push('-'); }
+      }
+    }
+  }
+  return parts.join('|');
+}
+
 /**
  * Lightweight mtime probe for conversation/transcript/hook activity (zero child spawns).
- * Used to gate `refresh-telemetry` so idle hosts back off to >= 45s instead of spawning every 8s.
+ * Gate background refreshes on hosts with no known visible conversation.
  */
 export function probeConversationActivityStamp({ env = process.env, pluginDataDir = '' } = {}) {
   const userHome = (typeof env.USERPROFILE === 'string' && env.USERPROFILE.trim()) || homedir();
@@ -1030,18 +1056,33 @@ export function startComposerHudBridge({
   let activityTimer = null;
   let leaseTimer = null;
   let activityDirty = false;
-  function telemetryArgs() {
-    const visible = [...targets.values()].flatMap(client => client.visibleIds || []);
-    return ['--action', 'refresh-telemetry', ...[...new Set(visible)].slice(0, 12)];
+  let lastVisibleStamp = '';
+  let lastRetryStamp = null;
+  function visibleIds() {
+    const ids = [...targets.values()].flatMap(client => client.visibleIds || []);
+    return [...new Set(ids)].slice(0, 12);
+  }
+  function telemetryArgs(live = false) {
+    const ids = visibleIds();
+    return ['--action', live && ids.length ? 'refresh-live-telemetry' : 'refresh-telemetry', ...ids];
   }
   function checkLiveTurns() {
     if (stopped || activityTimer) return;
-    const delay = Math.max(250, TELEMETRY_ACTIVE_MIN_INTERVAL_MS - (Date.now() - lastTelemetryRefreshMs));
+    // Tool calls and long thoughts need not expose a recognizable Stop button.
+    // No database reads or worker launches on an unchanged idle view.
+    const delay = activityDirty && !telemetryRefreshInFlight ? Math.max(100, TELEMETRY_ACTIVE_MIN_INTERVAL_MS - (Date.now() - lastTelemetryRefreshMs)) : VISIBLE_DB_CHECK_MS;
     activityTimer = setTimeout(async () => {
       activityTimer = null;
-      if (stopped || !targets.size || buildFullPayload().settings?.composerLocalStatsEnabled === false) return;
-      await pushStateToAllTargets(false);
-      if (activityDirty || [...targets.values()].some(client => client.running)) checkLiveTurns();
+      if (stopped || !targets.size) return;
+      const ids = visibleIds();
+      const running = [...targets.values()].some(client => client.running);
+      if (!ids.length) return;
+      // Some file systems defer metadata changes while the host keeps a WAL open.
+      const watching = [...targets.values()].some(client => client.watching);
+      if (visibleDatabaseStamp(ids, env) !== lastVisibleStamp ||
+          (watching && Date.now() - lastTelemetryRefreshMs >= OPEN_CARD_RECHECK_MS)) activityDirty = true;
+      if ((activityDirty || running) && !telemetryRefreshInFlight) await pushStateToAllTargets(false);
+      if (visibleIds().length) checkLiveTurns();
     }, delay);
     activityTimer.unref?.();
   }
@@ -1414,6 +1455,25 @@ export function startComposerHudBridge({
     return finalNotice;
   }
 
+  function trackActivity(client, msg) {
+    const ids = [...new Set(msg.ids.map(id => id.toLowerCase()))];
+    const running = ids.length > 0 && msg.running;
+    const watching = ids.length > 0 && msg.watching === true;
+    if (client.running === running && client.watching === watching && client.visibleIds?.join() === ids.join()) return;
+    client.visibleIds = ids;
+    client.running = running;
+    client.watching = watching;
+    if (!visibleIds().length) {
+      activityDirty = false;
+      clearTimeout(activityTimer);
+      activityTimer = null;
+      return;
+    }
+    // An open card, a changed conversation, or the final Stop transition needs a fresh read.
+    activityDirty = true;
+    checkLiveTurns();
+  }
+
   function handleClientMessage(rawJson, expectedSessionToken) {
     const msg = validateClientBridgeEnvelope(rawJson, expectedSessionToken);
     if (!msg) return;
@@ -1423,11 +1483,9 @@ export function startComposerHudBridge({
 
     if (msg.action === 'conversation_activity') {
       const client = [...targets.values()].find(item => item.sessionToken === expectedSessionToken);
-      if (!client) return;
-      client.visibleIds = msg.ids;
-      client.running = msg.running;
-      activityDirty = true;
-      checkLiveTurns();
+      if (client && curPayload.settings.composerLocalStatsEnabled && curPayload.settings.composerHudEnabled) {
+        trackActivity(client, msg);
+      }
       return;
     }
     if (msg.action === 'select_target') {
@@ -1571,11 +1629,16 @@ export function startComposerHudBridge({
         client.injectedScriptMtimeMs = clientScriptMtimeMs;
       }
       const updated = await client.send('Runtime.evaluate', {
-        expression: `window.__agyFcHud && (window.__agyFcHud.update(${payloadJson}), document.hidden ? 'background' : 'visible')`,
+        expression: `window.__agyFcHud && window.__agyFcHud.update(${payloadJson})`,
         returnByValue: true,
       });
       if (updated?.exceptionDetails) throw new Error('hud_update_failed');
-      if (!['background', 'visible'].includes(updated?.result?.value)) throw new Error('hud_not_mounted');
+      const status = updated?.result?.value;
+      const visibility = status?.visibility ?? status;
+      if (!['background', 'visible'].includes(visibility)) throw new Error('hud_not_mounted');
+      // A recreated renderer can miss its initial binding event. Recover the same
+      // bounded set of visible IDs from the update acknowledgement on every lease.
+      if (validActivity(status)) trackActivity(client, visibility === 'visible' ? status : {ids: [], running: false});
     } catch (err) {
       client.injected = false;
       scheduleCdpDiscover(1500);
@@ -1959,16 +2022,25 @@ export function startComposerHudBridge({
     if (stopped) return;
     const now = Date.now();
     const payload = buildFullPayload();
+    const statsEnabled = payload.settings.composerLocalStatsEnabled && payload.settings.composerHudEnabled;
+    if (!statsEnabled) {
+      clearTimeout(activityTimer);
+      activityTimer = null;
+      activityDirty = false;
+      lastVisibleStamp = '';
+      for (const client of targets.values()) { client.visibleIds = []; client.running = false; client.watching = false; }
+    }
 
     // `U18` / `P1-L5`: Gate `refresh-telemetry` on actual conversation/transcript/hook mtime changes
-    // with adaptive idle backoff (>= 45s -> 90s -> 180s) instead of an unconditional 8s spawn loop.
+    // with adaptive idle backoff (45s -> 90s -> 180s).
     if (
       targets.size > 0 &&
-      payload?.settings?.composerLocalStatsEnabled !== false &&
+      statsEnabled &&
       !telemetryRefreshInFlight
     ) {
       const elapsed = now - lastTelemetryRefreshMs;
-      const activityStamp = probeConversationActivityStamp({ env, pluginDataDir });
+      const ids = visibleIds();
+      const activityStamp = ids.length ? visibleDatabaseStamp(ids, env) : probeConversationActivityStamp({ env, pluginDataDir });
       const activityChanged = Boolean(activityStamp && activityStamp !== lastTelemetryActivityStamp);
       const shouldRefresh =
         ((activityChanged || activityDirty || [...targets.values()].some(client => client.running)) && elapsed >= TELEMETRY_ACTIVE_MIN_INTERVAL_MS) ||
@@ -1977,18 +2049,31 @@ export function startComposerHudBridge({
       if (shouldRefresh) {
         lastTelemetryRefreshMs = now;
         lastTelemetryActivityStamp = activityStamp;
+        lastVisibleStamp = ids.length ? activityStamp : '';
         activityDirty = false;
         telemetryIdleIntervalMs = activityChanged
           ? TELEMETRY_IDLE_INITIAL_INTERVAL_MS
           : Math.min(TELEMETRY_IDLE_MAX_INTERVAL_MS, telemetryIdleIntervalMs * 2);
         telemetryRefreshInFlight = true;
-        void runDetachedAction(telemetryArgs(), {
+        void runDetachedAction(telemetryArgs(true), {
           action: 'refresh_telemetry',
           locale: payload.locale,
           notifyClient: false,
           timeoutMs: 10_000,
-        }).finally(() => {
+        }).then(async result => {
+          // Atomic file replacement can lose fs.watch events. Deliver the
+          // completed snapshot even when the host writes nothing else.
+          if (result.ok && !stopped) {
+            lastRetryStamp = null;
+            await pushStateToAllTargets(false);
+          } else if (!stopped && ids.length && visibleIds().length && !activityDirty && lastRetryStamp !== activityStamp) {
+            // Retry a busy file once. An empty conversation must not spin up workers forever.
+            lastRetryStamp = activityStamp;
+            activityDirty = true;
+          }
+        }).catch(() => {}).finally(() => {
           telemetryRefreshInFlight = false;
+          if (activityDirty || visibleIds().length) checkLiveTurns();
         });
       }
     }
@@ -2017,7 +2102,7 @@ export function startComposerHudBridge({
     await maybeNotifyOrShowWin32VoteFallback(payload);
   }
 
-  // Event-driven architecture (ZERO continuous `setInterval` polling loops):
+  // State and workbench events complement the bounded visible-file checks above.
   // 1. Initial attach + push once on startup
   // 2. `fs.watch` on `pluginDataDir` pushes updates immediately when hooks/runtime write state files
   // 3. `fs.watch` on Antigravity user-data dir re-attaches when `DevToolsActivePort` changes

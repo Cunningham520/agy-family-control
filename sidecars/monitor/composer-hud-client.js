@@ -152,6 +152,7 @@
       chooseLogin: '账户页已打开，请在 Antigravity 中选择登录账号。',
       disconnected: '连接已断开，等待重新连接',
       statsTitle: '会话统计',
+      statsRead: '本机读取',
       turnsSteps: '轮次 / 步数',
       actualModel: '实际模型',
       cumTokens: '累计 Token',
@@ -343,6 +344,7 @@
       chooseLogin: 'Account is open. Select your login in Antigravity.',
       disconnected: 'Connection lost. Reconnecting…',
       statsTitle: 'Session Stats',
+      statsRead: 'Local read',
       turnsSteps: 'Turns / Steps',
       actualModel: 'Actual Model',
       cumTokens: 'Cumulative Tokens',
@@ -1939,6 +1941,7 @@
   }
 
   function closePopover() {
+    if (!disposed && (activePopover === 'stats' || activePopover === 'context')) scheduleSync();
     activePopover = null;
     activeAnchorEl = null;
     activeTriggerKey = '';
@@ -2566,7 +2569,11 @@
 
     var body = el('div', 'agyfc-pop-body');
     var tel = resolveTelemetryForConversation(activeConversationId);
-    if (!tel || tel.generationCount === 0 || (runningTurns.has(activeConversationId) && runningTurns.get(activeConversationId) === tel.generationCount)) {
+    if (tel && Number.isFinite(tel.updatedAtMs)) {
+      var time = new Date(tel.updatedAtMs).toTimeString().slice(0, 8);
+      head.appendChild(el('span', 'agyfc-meta', t.statsRead + ' ' + time));
+    }
+    if (!tel) {
       body.appendChild(el('div', 'agyfc-empty-note', waitingMessage(activeConversationId, t, true)));
       pop.appendChild(body);
       return;
@@ -2583,6 +2590,16 @@
 
     var kpiGrid = el('div', 'agyfc-kpi-grid');
     kpiGrid.appendChild(makeKpi(t.turnsSteps, String(tel.turnsCount || 0) + ' / ' + String(tel.stepsCount || 0)));
+    if (tel.generationCount === 0) {
+      body.appendChild(kpiGrid);
+      body.appendChild(el('div', 'agyfc-empty-note', t.waitingOutput));
+      pop.appendChild(body);
+      return;
+    }
+    // Keep accumulated totals visible while the next output is pending.
+    if (runningTurns.has(activeConversationId) && runningTurns.get(activeConversationId) === tel.generationCount) {
+      body.appendChild(el('div', 'agyfc-empty-note', t.running));
+    }
     kpiGrid.appendChild(makeKpi(t.cumTokens, fmtTokens(tel.cumulativeTokens || 0)));
     kpiGrid.appendChild(makeKpi(t.apiCost, '$' + Number(tel.apiReferenceCostUsd || 0).toFixed(2)));
     kpiGrid.appendChild(makeKpi(t.cacheHit, Number(tel.cacheHitPct || 0).toFixed(1) + '%', '#38BDF8'));
@@ -3043,7 +3060,7 @@
         state.locale,
         activeConversationId,
         runningTurns.has(activeConversationId),
-        tel ? JSON.stringify([tel.updatedAtMs, tel.contextWindow, tel.generationCount]) : 'null',
+        tel ? JSON.stringify([tel.updatedAtMs, tel.contextWindow, tel.generationCount, tel.turnsCount, tel.cumulativeTokens, tel.apiReferenceCostUsd, tel.cacheHitPct, tel.modelTimeMs, tel.toolTimeMs]) : 'null',
         tel ? tel.stepsCount : 0,
         tel ? tel.latestSpeedTps : '',
       ].join('|');
@@ -3115,6 +3132,10 @@
       activeConversationId = meta.conversationId || '';
       activeModelBucketId = meta.modelBucketId || '';
       activeCardOtherPluginPresent = Boolean(meta.otherPluginPresent);
+    }
+    if ((kind === 'stats' || kind === 'context') && state.settings.composerLocalStatsEnabled !== false) {
+      // A user opening the card should not have to wait for the next hook.
+      scheduleSync();
     }
     if (kind === 'quota') {
       draftGrantBucket = activeModelBucketId || '';
@@ -3691,6 +3712,7 @@
 
   function syncComposerHudBars() {
     if (state.settings.composerHudEnabled === false) {
+      clearVisibleActivity();
       if (activePopover === 'quota' || activePopover === 'context' || activePopover === 'stats') {
         closePopover();
       }
@@ -3826,10 +3848,15 @@
     }
 
     runningTurns = running;
-    var activity = JSON.stringify([visibleIds, running.size > 0]);
+    var ids = document.hidden ? [] : visibleIds.filter(function (id) {
+      return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
+    }).slice(0, 12);
+    var report = {action:'conversation_activity', ids:ids, running:ids.length > 0 && running.size > 0,
+      watching:ids.length > 0 && (activePopover === 'stats' || activePopover === 'context')};
+    var activity = JSON.stringify(report);
     if (activity !== lastActivity) {
       lastActivity = activity;
-      sendToHost({action:'conversation_activity', ids:visibleIds.slice(0, 12), running:running.size > 0});
+      sendToHost(report);
     }
     var allBars = [];
     collectBySelector(document, '[data-agyfc-root="hud-bar"]', allBars, 0);
@@ -4110,7 +4137,16 @@
     }
     return false;
   }
-  document.addEventListener('visibilitychange', syncDom);
+  function clearVisibleActivity() {
+    if (lastActivity) sendToHost({action:'conversation_activity', ids:[], running:false});
+    lastActivity = '';
+    runningTurns.clear();
+  }
+  function handleVisibility() {
+    if (document.hidden) clearVisibleActivity();
+    else syncDom();
+  }
+  document.addEventListener('visibilitychange', handleVisibility);
   var navigation = window.navigation;
   var viewport = window.visualViewport;
   window.addEventListener('focus', scheduleSync);
@@ -4187,6 +4223,8 @@
         if (activePopover === 'context' || activePopover === 'stats') closePopover();
       }
       syncDom();
+      var report = !document.hidden && lastActivity ? JSON.parse(lastActivity) : {ids:[], running:false};
+      return {visibility:document.hidden ? 'background' : 'visible', ids:report.ids, running:report.running, watching:!!report.watching};
     },
     // `U17`: Real completion & error feedback from `composer-hud-bridge.mjs`!
     notify: function (event) {
@@ -4212,7 +4250,7 @@
       disposed = true;
       document.removeEventListener('click', handleDocClick, true);
       document.removeEventListener('keydown', handleKeyDown, true);
-      document.removeEventListener('visibilitychange', syncDom);
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('focus', scheduleSync);
       window.removeEventListener('pageshow', scheduleSync);

@@ -21,7 +21,7 @@
 
 [Client fixes and remaining checks](./docs/07-问题记录与排查.md#v079-修复与验证) · Hide a reconciliation alert in the current panel without changing other devices or the ledger.
 
-**December 16 patch for v0.7.9** · The stats bar and sidebar account switcher recover after switching conversations or resizing a window. If you already have an earlier v0.7.9 build, reinstall the [current release package](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9) and re-enable the plugin. Keep your existing enrollment.
+**December 16 patch for v0.7.9** · The stats bar and sidebar account switcher recover after switching conversations or resizing a window. During long tasks, the stats card follows local session writes and shows the last read time. Steps can advance before new token counts and speed are available. If you already have an earlier v0.7.9 build, reinstall the [current release package](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.9) and re-enable the plugin. Keep your existing enrollment.
 
 **Self-hosting** · Upgrade the family service to get retry-safe daily counts for the same event on the same device, corrected hourly totals after pool changes and one pending weekly request per member, pool and window. Back up the main database and family ledger together first. [v0.7.8 server checks](./docs/07-问题记录与排查.md#v078-核查结果)
 

@@ -399,6 +399,7 @@ export function collectLocalSessionTelemetry(opts?: {
   nowMs?: number;
   maxConversations?: number;
   visibleConversationIds?: readonly string[];
+  visibleOnly?: boolean;
 }): LocalSessionTelemetrySnapshot | null {
   const nowMs = opts?.nowMs ?? Date.now();
   const home = opts?.userHomeDir ?? os.homedir();
@@ -412,7 +413,20 @@ export function collectLocalSessionTelemetry(opts?: {
   const preferred = new Set([opts?.conversationId, ...(opts?.visibleConversationIds ?? [])]
     .filter(Boolean).map(id => id!.toLowerCase()));
   const candidates = ["antigravity", "antigravity-ide", "antigravity-cli"]
-    .flatMap(dir => listRecentConversationDbs(path.join(home, ".gemini", dir, "conversations")))
+    .flatMap(dir => {
+      const folder = path.join(home, ".gemini", dir, "conversations");
+      if (!opts?.visibleOnly) return listRecentConversationDbs(folder);
+      return [...preferred].slice(0, MAX_TELEMETRY_CONVERSATIONS).flatMap(conversationId => {
+        if (!/^[a-z0-9_-]{8,128}$/i.test(conversationId)) return [];
+        const dbPath = path.join(folder, conversationId + ".db");
+        try {
+          const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+          if (!st?.isFile()) return [];
+          const wal = fs.statSync(dbPath + "-wal", { throwIfNoEntry: false });
+          return [{ conversationId, dbPath, mtimeMs: Math.max(st.mtimeMs, wal?.mtimeMs ?? 0) }];
+        } catch { return []; }
+      });
+    })
     .sort((a, b) => Number(preferred.has(b.conversationId.toLowerCase())) -
       Number(preferred.has(a.conversationId.toLowerCase())) || b.mtimeMs - a.mtimeMs);
   if (candidates.length === 0) {

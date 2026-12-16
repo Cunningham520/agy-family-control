@@ -16,6 +16,7 @@ def run():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         page = browser.new_page(viewport={'width': 1200, 'height': 760})
+        page.set_default_timeout(2400)
         page.route('**/*', lambda route: route.abort())
         errors = []
         page.on('pageerror', lambda exc: errors.append(str(exc)))
@@ -70,6 +71,40 @@ def run():
             page.set_viewport_size({'width': width, 'height': 620})
         page.wait_for_timeout(500)
         check('rapid resizes')
+        # Keep one card open across tool-only writes and completed generations.
+        page.evaluate('''() => {
+          document.querySelector('section[role=dialog]').remove();
+          const id='11111111-1111-4111-8111-111111111111';
+          const card=document.querySelector('main:not([hidden])');
+          card.setAttribute('data-conversation-id',id);
+          window.report=(steps,generations,tokens,speed) => window.__agyFcHud.update({
+            locale:'zh-CN',settings:{composerLocalStatsEnabled:true},
+            localTelemetry:{byConversation:{[id]:{turnsCount:1,stepsCount:steps,updatedAtMs:10000+steps*1000,
+              generationCount:generations,cumulativeTokens:tokens,latestSpeedTps:speed}}}
+          });
+          report(180,50,14700000,101.1);
+        }''')
+        page.locator(BAR+' .agyfc-speed-btn').click()
+        pop = page.locator('.agyfc-popover')
+        assert not errors, errors
+        assert '1 / 180' in pop.inner_text() and '本机读取' in pop.inner_text()
+        status = page.evaluate('report(188,50,14700000,101.1)')
+        assert status['watching'] and not status['running'] and len(status['ids']) == 1
+        assert '1 / 188' in pop.inner_text() and '14.7M' in pop.inner_text()
+        page.evaluate('''() => {
+          const stop=document.createElement('button');stop.setAttribute('aria-label','Stop');
+          document.querySelector('main:not([hidden])').appendChild(stop);
+          report(189,50,14700000,101.1);
+        }''')
+        assert '1 / 189' in pop.inner_text() and '14.7M' in pop.inner_text()
+        page.evaluate('report(192,54,16616092,131.8)')
+        assert '1 / 192' in pop.inner_text() and '16.6M' in pop.inner_text() and '131.8' in pop.inner_text()
+        assert '131.8' in page.locator('.agyfc-speed-val').inner_text()
+        page.evaluate('report(3,0,0,null)')
+        assert '1 / 3' in pop.inner_text() and '等待输出' in pop.inner_text() and '131.8' not in pop.inner_text()
+        status = page.evaluate('window.__agyFcHud.update({settings:{composerLocalStatsEnabled:false}})')
+        assert status['ids'] == [] and not status['watching'] and not pop.count()
+        print('open stats: steps, waiting for output, token/speed update and opt-out passed',flush=True)
         page.locator(ACCOUNT+' button').first.click()
         assert page.locator('.agyfc-popover').is_visible()
         page.evaluate('window.__agyFcHud.destroy(); window.dispatchEvent(new Event("focus"))')

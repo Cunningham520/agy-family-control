@@ -30,6 +30,8 @@ import {
   readAppStorageAccountInfoSync,
   removeLocalAccountProfile,
   readLocalAccountProfiles,
+  readLocalSessionTelemetry,
+  MAX_TELEMETRY_CONVERSATIONS,
   retrieveUserQuotaSummary,
   runDetachedSync,
   sanitizeViolationDetailCode,
@@ -926,19 +928,37 @@ export async function executeDetachedAction(
       : undefined;
   const profilesPath = path.join(pluginDataDir, "account-profiles.json");
 
-  if (action === "refresh-telemetry") {
+  if (action === "refresh-telemetry" || action === "refresh-live-telemetry") {
+    const live = action === "refresh-live-telemetry";
     if (readExistingSnapshotFast(pluginDataDir)?.composerLocalStatsEnabled === false) {
       return {ok:false, conversationCount:0, profileUpdated:false};
     }
     const visibleConversationIds = actionArgs.slice(1, 13).filter(id => /^[a-z0-9_-]{8,128}$/i.test(id));
+    if (live && (!visibleConversationIds.length || visibleConversationIds.some(id => !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)))) {
+      return {ok:false, conversationCount:0, profileUpdated:false};
+    }
     const conversationId = visibleConversationIds[0] ?? null;
     const nowMs = Date.now();
     const telemetry = collectLocalSessionTelemetry({
       conversationId,
       visibleConversationIds,
+      visibleOnly: live,
       userHomeDir,
       nowMs,
     });
+    if (live) {
+      if (!telemetry || readExistingSnapshotFast(pluginDataDir)?.composerLocalStatsEnabled === false) {
+        return {ok:false, conversationCount:0, profileUpdated:false};
+      }
+      const cached = readLocalSessionTelemetry(pluginDataDir)?.byConversation ?? {};
+      const merged = {...telemetry.byConversation};
+      for (const [id, item] of Object.entries(cached)) {
+        if (Object.keys(merged).length >= MAX_TELEMETRY_CONVERSATIONS) break;
+        if (!Object.hasOwn(merged, id)) merged[id] = item;
+      }
+      saveLocalSessionTelemetry(pluginDataDir, {...telemetry, byConversation: merged});
+      return {ok:true, conversationCount:Object.keys(telemetry.byConversation ?? {}).length, profileUpdated:false};
+    }
     if (telemetry) {
       saveLocalSessionTelemetry(pluginDataDir, telemetry);
     }
