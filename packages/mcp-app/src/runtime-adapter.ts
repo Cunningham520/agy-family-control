@@ -197,20 +197,28 @@ export function resolveRuntimeDirectories(
   };
 }
 
+const SYNC_READ_WAIT_BUF = new Int32Array(new SharedArrayBuffer(4));
+
 function readRawJsonObject(filePath: string): Record<string, unknown> | null {
-  if (!fs.existsSync(filePath)) {
-    return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const parsed = JSON.parse(
+        withWindowsFsRetrySync(() => fs.readFileSync(filePath, "utf8")),
+      );
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      if (attempt < 2) {
+        try {
+          Atomics.wait(SYNC_READ_WAIT_BUF, 0, 0, 4);
+        } catch {
+          // Ignore if Atomics.wait is restricted
+        }
+      }
+    }
   }
-  try {
-    const parsed = JSON.parse(
-      withWindowsFsRetrySync(() => fs.readFileSync(filePath, "utf8")),
-    );
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 function readPersistedLocaleFallback(pluginDataDir: string): UiLocale | null {

@@ -631,7 +631,32 @@ export function readQuotaStateSummary({
     reminders: prefs.reminders,
   };
 
-  if (!existsSync(statePath)) {
+  let parsed = null;
+  let stateMissing = false;
+  const stateWaitBuf = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const rawText = readFileSync(statePath, 'utf8');
+      parsed = JSON.parse(rawText);
+      stateMissing = false;
+      break;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        stateMissing = true;
+      } else {
+        stateMissing = false;
+      }
+      if (attempt < 2) {
+        try {
+          Atomics.wait(stateWaitBuf, 0, 0, 4);
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  if (!parsed && stateMissing && !existsSync(statePath)) {
     const resolvedLocale = normalizeLocale(locale) || configLocale || DEFAULT_LOCALE;
     const standby = {
       status: 'standby',
@@ -661,8 +686,7 @@ export function readQuotaStateSummary({
   }
 
   try {
-    const rawText = readFileSync(statePath, 'utf8');
-    const parsed = JSON.parse(rawText);
+    if (!parsed) throw new Error('unparseable_quota_state');
     const resolvedLocale =
       normalizeLocale(locale) || normalizeLocale(parsed?.locale) || configLocale || DEFAULT_LOCALE;
     const settings = readHudSettings(statePath, parsed);

@@ -817,7 +817,7 @@ test('composer diagnostics distinguish an unavailable host from a host with only
       url: 'https://127.0.0.1:4443/view/mcp-app%2Fpanel',
       webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/fixture' }]);
   };
-  const bridge = startComposerHudBridge({ pluginDataDir: dir, pluginRootDir: dir, disableBackgroundSync: true,
+  const bridge = startComposerHudBridge({ pluginDataDir: dir, pluginRootDir: dir, userDataDir: host, disableBackgroundSync: true,
     env: { APPDATA: dir }, getHudPayload: () => ({ summary: { personalBypass: true } }) });
   t.after(() => { bridge.stop(); globalThis.fetch = originalFetch; rmSync(dir, { recursive: true, force: true }); });
   await new Promise(resolve => setImmediate(resolve));
@@ -844,7 +844,7 @@ test('HUD keeps looking for a late workbench on the same port with bounded backo
     calls++;
     return {ok: true, json: async () => []};
   });
-  const bridge = startComposerHudBridge({pluginDataDir: dir, pluginRootDir: dir, disableBackgroundSync: true,
+  const bridge = startComposerHudBridge({pluginDataDir: dir, pluginRootDir: dir, userDataDir: host, disableBackgroundSync: true,
     env: {APPDATA: dir}, getHudPayload: () => ({summary: {personalBypass: true}})});
   t.after(() => {bridge.stop(); rmSync(dir, {recursive: true, force: true});});
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -887,7 +887,7 @@ test('HUD retries when a lease refresh loses its last page, even without file or
     }
     close() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
   };
-  const bridge = startComposerHudBridge({pluginDataDir:dir, pluginRootDir:dir, env:{APPDATA:dir}, disableBackgroundSync:true,
+  const bridge = startComposerHudBridge({pluginDataDir:dir, pluginRootDir:dir, userDataDir:join(dir,'Antigravity'), env:{APPDATA:dir}, disableBackgroundSync:true,
     getHudPayload:()=>({summary:{personalBypass:true}, settings:{composerLocalStatsEnabled:false}})});
   t.after(() => {bridge.stop(); globalThis.WebSocket = WS; rmSync(dir,{recursive:true,force:true});});
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -943,7 +943,7 @@ test('HUD follows visible WAL writes without a Stop button or binding event and 
     }
     close() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
   };
-  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:REPO_ROOT,disableBackgroundSync:true,
+  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:REPO_ROOT,userDataDir:join(dir,'Antigravity'),disableBackgroundSync:true,
     env:{...process.env,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,AGY_FC_STATE_DIR:dir,AGY_FC_DATA_DIR_OVERRIDE:dir},
     getHudPayload:()=>({summary:{personalBypass:true},settings:{composerLocalStatsEnabled:enabled},localTelemetry:read()})});
   t.after(() => {bridge.stop();globalThis.WebSocket = WS;db.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
@@ -1648,7 +1648,7 @@ test('upgrading sidecar automatically resumes when the previous live owner relea
   const dir = makeTempDir('agy-hud-handoff-');
   const file = join(dir,'composer-hud.lock');
   writeFileSync(file,JSON.stringify({pid:process.ppid}));
-  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:dir,env:{APPDATA:dir},disableBackgroundSync:true,
+  const bridge = startComposerHudBridge({pluginDataDir:dir,pluginRootDir:dir,userDataDir:join(dir,'Antigravity'),env:{APPDATA:dir},disableBackgroundSync:true,
     getHudPayload:()=>({summary:{personalBypass:true}})});
   t.after(()=>{bridge.stop();rmSync(dir,{recursive:true,force:true});});
   assert.equal(bridge.getStatus().hudReason,'waiting_for_previous_sidecar');
@@ -1848,4 +1848,41 @@ test('v0.8.1 Cross-OS Antigravity user-data dir resolution & dynamic elastic/tai
   assert.equal(summary.buckets[0].personalBurstPercent, 48);
   assert.equal(summary.buckets[0].personalRemainingPercent, 50);
   assert.equal(summary.buckets[0].personalElasticFrozen, false);
+});
+
+test('v0.8.1 HUD bridge blocks temp-sandbox / test-context CDP attachment to real user data dir & prevents local_only [家庭共享] flicker', async (t) => {
+  const { startComposerHudBridge } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const dir = makeTempDir('agy-fc-hud-isolation-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // 1) Explicit AGY_FC_DISABLE_HUD_BRIDGE=1 disables attachment cleanly
+  const bDisabled = startComposerHudBridge({
+    pluginDataDir: dir,
+    pluginRootDir: REPO_ROOT,
+    env: { AGY_FC_DISABLE_HUD_BRIDGE: '1' },
+  });
+  assert.equal(bDisabled.isAttached(), false);
+  assert.equal(bDisabled.getStatus().hudReason, 'disabled');
+  bDisabled.stop();
+
+  // 2) NODE_TEST_CONTEXT without explicit userDataDir isolates from real DevToolsActivePort
+  const bTestCtx = startComposerHudBridge({
+    pluginDataDir: dir,
+    pluginRootDir: REPO_ROOT,
+    env: { NODE_TEST_CONTEXT: 'child-v8' },
+  });
+  assert.equal(bTestCtx.isAttached(), false);
+  assert.equal(bTestCtx.getStatus().hudReason, 'test_context_isolated');
+  bTestCtx.stop();
+
+  // 3) Temp pluginDataDir paired with non-temp userDataDir refuses to attach to real desktop Antigravity
+  const nonTempAppData = process.platform === 'win32' ? 'C:\\NonTempRealProfile\\Roaming' : '/opt/non-temp-profile';
+  const bTempMismatch = startComposerHudBridge({
+    pluginDataDir: dir,
+    pluginRootDir: REPO_ROOT,
+    env: { APPDATA: nonTempAppData, ANTIGRAVITY_USER_DATA_DIR: join(nonTempAppData, 'Antigravity') },
+  });
+  assert.equal(bTempMismatch.isAttached(), false);
+  assert.equal(bTempMismatch.getStatus().hudReason, 'temp_sandbox_isolated');
+  bTempMismatch.stop();
 });

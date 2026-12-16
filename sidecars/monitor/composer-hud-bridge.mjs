@@ -18,9 +18,9 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, posix as posixPath, resolve, win32 as win32Path } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, posix as posixPath, resolve, sep as pathSep, win32 as win32Path } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isInQuietHoursOrDnd, showWin32Toast } from './win32-toast.mjs';
@@ -649,14 +649,48 @@ const ERROR_COPY = {
   },
 };
 
+const SYNC_JSON_WAIT_BUF = new Int32Array(new SharedArrayBuffer(4));
+
 function readLocalJsonSafe(filePath) {
-  if (!filePath || !existsSync(filePath)) return null;
-  try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
+  if (!filePath) return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      if (attempt < 2) {
+        try {
+          Atomics.wait(SYNC_JSON_WAIT_BUF, 0, 0, 4);
+        } catch {
+          // Ignore
+        }
+      }
+    }
   }
+  return null;
+}
+
+function canonicalPathForTmpCheck(rawPath) {
+  const resolved = resolve(String(rawPath));
+  try {
+    return realpathSync.native(resolved);
+  } catch {
+    try {
+      return join(realpathSync.native(dirname(resolved)), (process.platform === 'win32' ? win32Path : posixPath).basename(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
+export function isPathInsideSystemTmpDir(targetPath) {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) return false;
+  const base = canonicalPathForTmpCheck(tmpdir());
+  const cand = canonicalPathForTmpCheck(targetPath);
+  const caseFold = process.platform === 'win32' || process.platform === 'darwin';
+  const normBase = (caseFold ? base.toLowerCase() : base).replace(/[\\/]+$/, '') + pathSep;
+  const normCand = (caseFold ? cand.toLowerCase() : cand).replace(/[\\/]+$/, '') + pathSep;
+  return normCand.startsWith(normBase);
 }
 
 export function formatBucketLabel(bucketId, locale = 'zh-CN') {
@@ -738,8 +772,8 @@ export function resolveAntigravityUserDataDir(
   return join(xdgConfig, 'Antigravity');
 }
 
-function readDevToolsPort(env = process.env, platform = process.platform) {
-  const agyDir = resolveAntigravityUserDataDir(env, platform);
+function readDevToolsPort(env = process.env, platform = process.platform, explicitUserDataDir = '') {
+  const agyDir = explicitUserDataDir ? resolve(explicitUserDataDir) : resolveAntigravityUserDataDir(env, platform);
   const parentDir = dirname(agyDir);
   const candidates = [
     join(agyDir, 'DevToolsActivePort'),
@@ -1104,6 +1138,7 @@ export function startComposerHudBridge({
   pluginDataDir,
   pluginRootDir = resolve(__dirname, '..', '..'),
   env = process.env,
+  userDataDir = '',
   getHudPayload,
   onSettingsPatch,
   onAttachmentChange,
@@ -1112,6 +1147,35 @@ export function startComposerHudBridge({
   getReminders,
   disableBackgroundSync = false,
 } = {}) {
+  const resolvedUserDataDir =
+    typeof userDataDir === 'string' && userDataDir.trim()
+      ? resolve(userDataDir.trim())
+      : resolveAntigravityUserDataDir(env);
+  const explicitUserDataDirProvided = Boolean(typeof userDataDir === 'string' && userDataDir.trim());
+  const disabledByEnv =
+    env?.AGY_FC_DISABLE_HUD_BRIDGE === '1' || process.env.AGY_FC_DISABLE_HUD_BRIDGE === '1';
+  const disabledByTestContext =
+    Boolean(env?.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) && !explicitUserDataDirProvided;
+  const disabledByTempSandboxMismatch =
+    Boolean(pluginDataDir) &&
+    isPathInsideSystemTmpDir(pluginDataDir) &&
+    !isPathInsideSystemTmpDir(resolvedUserDataDir);
+  if (disabledByEnv || disabledByTestContext || disabledByTempSandboxMismatch) {
+    const reason = disabledByEnv
+      ? 'disabled'
+      : disabledByTestContext
+        ? 'test_context_isolated'
+        : 'temp_sandbox_isolated';
+    return {
+      stop: () => {},
+      pushNow: () => {},
+      isAttached: () => false,
+      getAttachedTargetCount: () => 0,
+      getStatus: () => ({ hudAttached: false, hudReason: reason, activeTargets: 0, devToolsPort: null }),
+      triggerManualRefresh: () => Promise.resolve({ ok: false, message: reason }),
+      toggleReminder: () => [],
+    };
+  }
   let stopped = false;
   let clientScript = '';
   let clientScriptMtimeMs = 0;
@@ -1157,7 +1221,7 @@ export function startComposerHudBridge({
         retry.unref?.();
         return;
       }
-      active = startComposerHudBridge({pluginDataDir, pluginRootDir, env, getHudPayload,
+      active = startComposerHudBridge({pluginDataDir, pluginRootDir, env, userDataDir, getHudPayload,
         onSettingsPatch, onAttachmentChange, onDndChange, onRemindersChange, getReminders, disableBackgroundSync});
       onAttachmentChange?.(active.getStatus());
     }
@@ -1261,6 +1325,18 @@ export function startComposerHudBridge({
   let lastGrantsSyncMs = 0;
   let lastPolicySyncMs = 0;
   let lastRawGrantsSig = '';
+  let lastGoodSummary = null;
+  let lastGoodAccountProfiles = null;
+  let profileRemovalPendingUntilMs = 0;
+
+  function fileHasSubstantialBytes(filePath) {
+    if (!filePath) return false;
+    try {
+      return statSync(filePath).size > 32;
+    } catch {
+      return false;
+    }
+  }
 
   function attachmentStatus() {
     const activeTargets = [...targets.values()].filter(client => client.ready && client.injected).length;
@@ -1292,12 +1368,36 @@ export function startComposerHudBridge({
   function buildFullPayload() {
     const raw = typeof getHudPayload === 'function' ? getHudPayload() : {};
     const base = raw && typeof raw === 'object' ? raw : {};
+    const profilesDiskPath = pluginDataDir ? join(pluginDataDir, 'account-profiles.json') : '';
+    const stateDiskPath = pluginDataDir ? join(pluginDataDir, 'quota-state.json') : '';
     const rawAccountProfiles =
       'accountProfiles' in base
         ? base.accountProfiles ?? null
-        : readLocalJsonSafe(pluginDataDir ? join(pluginDataDir, 'account-profiles.json') : '');
-    const accountProfiles = sanitizeAccountProfilesForCdp(rawAccountProfiles);
-    const sanitizedSummary = sanitizeSummaryForCdp(base.summary ?? null);
+        : readLocalJsonSafe(profilesDiskPath);
+    let accountProfiles = sanitizeAccountProfilesForCdp(rawAccountProfiles);
+    const hasIncomingProfiles =
+      Array.isArray(accountProfiles?.profiles) && accountProfiles.profiles.length > 0;
+    if (hasIncomingProfiles) {
+      lastGoodAccountProfiles = accountProfiles;
+    } else if (
+      Array.isArray(lastGoodAccountProfiles?.profiles) &&
+      lastGoodAccountProfiles.profiles.length > 0 &&
+      Date.now() > profileRemovalPendingUntilMs &&
+      fileHasSubstantialBytes(profilesDiskPath)
+    ) {
+      accountProfiles = lastGoodAccountProfiles;
+    }
+
+    let sanitizedSummary = sanitizeSummaryForCdp(base.summary ?? null);
+    if (sanitizedSummary && sanitizedSummary.mode && sanitizedSummary.mode !== 'local_standby') {
+      lastGoodSummary = sanitizedSummary;
+    } else if (
+      lastGoodSummary &&
+      (!sanitizedSummary || sanitizedSummary.mode === 'local_standby') &&
+      fileHasSubstantialBytes(stateDiskPath)
+    ) {
+      sanitizedSummary = lastGoodSummary;
+    }
     personalBudgets = Array.isArray(base.personalBudgets) ? base.personalBudgets : [];
     const switchPreflight =
       'switchPreflight' in base
@@ -1822,6 +1922,8 @@ export function startComposerHudBridge({
         successMessage: isEn ? 'Local account alias saved' : '本地账号别名已保存',
       }).then(() => triggerForcedPush());
     } else if (msg.action === 'remove_account_profile') {
+      profileRemovalPendingUntilMs = Date.now() + 8_000;
+      lastGoodAccountProfiles = null;
       void runDetachedAction(['--action', 'remove-account-profile', msg.profileKey], {
         action: 'remove_account_profile',
         locale,
@@ -1909,7 +2011,7 @@ export function startComposerHudBridge({
 
   async function scanTargets() {
     if (stopped) return;
-    const port = readDevToolsPort(env);
+    const port = readDevToolsPort(env, process.platform, resolvedUserDataDir);
     lastDevToolsPort = port;
     if (!port) {
       hudReason = 'host_not_exposed';
@@ -1947,7 +2049,7 @@ export function startComposerHudBridge({
         hudReason = 'unverified_workbench';
         continue;
       }
-      if (stopped || port !== readDevToolsPort(env)) return;
+      if (stopped || port !== readDevToolsPort(env, process.platform, resolvedUserDataDir)) return;
       if (prior && (prior.verifiedOrigin !== origin || prior.wsUrl !== item.webSocketDebuggerUrl)) {
         targets.delete(item.id);
         prior.close();
@@ -2430,7 +2532,7 @@ export function startComposerHudBridge({
   }
 
   try {
-    const agyUserDataDir = resolveAntigravityUserDataDir(env);
+    const agyUserDataDir = resolvedUserDataDir;
     if (existsSync(agyUserDataDir)) {
       cdpDirWatcher = fsWatch(agyUserDataDir, { persistent: false }, (_eventType, filename) => {
         if (stopped) return;

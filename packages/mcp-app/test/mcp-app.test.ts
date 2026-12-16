@@ -1304,7 +1304,11 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
         SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
         AGY_FC_PLUGIN_ROOT: repoRoot,
         AGY_FC_PLUGIN_DATA: stdioDataDir,
+        AGY_FC_DISABLE_HUD_BRIDGE: "1",
         LOCALAPPDATA: stdioAppDataDir,
+        APPDATA: stdioAppDataDir,
+        USERPROFILE: tempRootDir,
+        HOME: tempRootDir,
       },
       stderr: "pipe",
     });

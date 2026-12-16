@@ -525,6 +525,7 @@
     summary: null,
     localTelemetry: null,
     accountProfiles: null,
+    recentProfileRemovalAtMs: 0,
     pendingGrants: [],
     reconciliation: [],
     reminders: [],
@@ -1835,7 +1836,7 @@
         alias: '',
         avatarDataUrl: '',
         hasCredential: true,
-        isFamilyAccount: sMode === 'personal_bypass' ? false : isFam || sMode === 'local_standby' || sMode === 'local_only',
+        isFamilyAccount: sMode === 'personal_bypass' ? false : isFam,
         mode: sMode,
         needsRelogin: false,
         syncedAtMs: Number(summary && summary.quotaUpdatedAtMs) || 0,
@@ -1853,6 +1854,9 @@
 
   function modeBadgeInfo(profile) {
     var t = getCopy();
+    if (profile.mode === 'local_only' || profile.mode === 'local_standby') {
+      return { text: t.acctModeLocal, cls: 'agyfc-tag-sm', kind: 'local' };
+    }
     if (!profile.isFamilyAccount || profile.mode === 'personal_bypass') {
       return { text: t.acctModeBypass, cls: 'agyfc-tag-sm agyfc-tag-green', kind: 'personal' };
     }
@@ -3793,6 +3797,7 @@
               return;
             }
             pendingRemoveConfirmKey = null;
+            state.recentProfileRemovalAtMs = Date.now();
             sendToHost({ action: 'remove_account_profile', profileKey: item.profileKey });
             if (state.accountProfiles && Array.isArray(state.accountProfiles.profiles)) {
               state.accountProfiles.profiles = state.accountProfiles.profiles.filter(function (p) {
@@ -4344,12 +4349,17 @@
     var planLabel = formatPlanLabel(active.planTier);
     var badge5h = getActivePrimary5hSummary(active);
     var initChar = avatarInitial(active.displayName, active.email);
-    var poolIdentityLabel =
-      !active.isFamilyAccount || active.mode === 'personal_bypass'
+    var isLocalUnenrolled =
+      !active.isFamilyAccount &&
+      (active.mode === 'local_only' || active.mode === 'local_standby');
+    var poolIdentityLabel = isLocalUnenrolled
+      ? t.acctModeLocal
+      : !active.isFamilyAccount || active.mode === 'personal_bypass'
         ? t.acctPoolPersonal
         : t.acctPoolFamily;
-    var poolIdentityCls =
-      !active.isFamilyAccount || active.mode === 'personal_bypass'
+    var poolIdentityCls = isLocalUnenrolled
+      ? 'agyfc-acct-trig-badge'
+      : !active.isFamilyAccount || active.mode === 'personal_bypass'
         ? 'agyfc-acct-trig-badge is-personal'
         : 'agyfc-acct-trig-badge is-family';
 
@@ -4649,7 +4659,30 @@
       }
       if ('summary' in payload) state.summary = payload.summary;
       if ('localTelemetry' in payload) state.localTelemetry = payload.localTelemetry;
-      if ('accountProfiles' in payload) state.accountProfiles = payload.accountProfiles;
+      if ('accountProfiles' in payload) {
+        var prevList =
+          state.accountProfiles && Array.isArray(state.accountProfiles.profiles)
+            ? state.accountProfiles.profiles
+            : [];
+        var nextList =
+          payload.accountProfiles && Array.isArray(payload.accountProfiles.profiles)
+            ? payload.accountProfiles.profiles
+            : [];
+        var incomingMode =
+          payload.summary && payload.summary.mode ? payload.summary.mode : '';
+        var recentlyRemoved =
+          Date.now() - (Number(state.recentProfileRemovalAtMs) || 0) <= 8000;
+        var shouldRetainCachedProfiles =
+          prevList.length > 0 &&
+          nextList.length === 0 &&
+          !recentlyRemoved &&
+          (!payload.summary ||
+            incomingMode === 'local_only' ||
+            incomingMode === 'local_standby');
+        if (!shouldRetainCachedProfiles) {
+          state.accountProfiles = payload.accountProfiles;
+        }
+      }
       if (Array.isArray(payload.pendingGrants)) state.pendingGrants = payload.pendingGrants;
       if (Array.isArray(payload.reconciliation)) state.reconciliation = payload.reconciliation;
       if (Array.isArray(payload.reminders)) state.reminders = payload.reminders;

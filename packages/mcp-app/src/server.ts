@@ -2948,6 +2948,45 @@ export async function startStdioMcpServer(
           process.env.AGY_FC_PLUGIN_ROOT ||
           path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".."),
       );
+      if (
+        process.env.AGY_FC_DISABLE_HUD_BRIDGE === "1" ||
+        Boolean(process.env.NODE_TEST_CONTEXT)
+      ) {
+        return;
+      }
+      const canonicalPrefix = (dirPath: string): string => {
+        const resolved = path.resolve(dirPath);
+        try {
+          return fs.realpathSync.native(resolved);
+        } catch {
+          return resolved;
+        }
+      };
+      const isInsideTmp = (targetPath: string): boolean => {
+        if (!targetPath) return false;
+        const base = canonicalPrefix(os.tmpdir());
+        const cand = canonicalPrefix(targetPath);
+        const normBase =
+          (process.platform === "win32" || process.platform === "darwin"
+            ? base.toLowerCase()
+            : base
+          ).replace(/[\\/]+$/, "") + path.sep;
+        const normCand =
+          (process.platform === "win32" || process.platform === "darwin"
+            ? cand.toLowerCase()
+            : cand
+          ).replace(/[\\/]+$/, "") + path.sep;
+        return normCand.startsWith(normBase);
+      };
+      const hostAppData =
+        process.env.ANTIGRAVITY_USER_DATA_DIR ||
+        process.env.APPDATA ||
+        (process.platform === "darwin"
+          ? path.join(os.homedir(), "Library", "Application Support")
+          : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"));
+      if (isInsideTmp(pluginDataDir) && !isInsideTmp(hostAppData)) {
+        return;
+      }
       const bridgePath = path.join(pluginRoot, "sidecars", "monitor", "composer-hud-bridge.mjs");
       const sidecarMainPath = path.join(pluginRoot, "sidecars", "monitor", "main.mjs");
       if (!fs.existsSync(bridgePath) || !fs.existsSync(sidecarMainPath)) {
@@ -2969,20 +3008,59 @@ export async function startStdioMcpServer(
       ]);
       if (typeof bridgeMod.startComposerHudBridge === "function") {
         const statePath = path.join(pluginDataDir, "quota-state.json");
-        const readJsonSafe = (p: string): unknown => {
-          if (!fs.existsSync(p)) return null;
+        const profilesPath = path.join(pluginDataDir, "account-profiles.json");
+        const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+        const hasDiskBytes = (p: string): boolean => {
           try {
-            return JSON.parse(fs.readFileSync(p, "utf8"));
+            return fs.statSync(p).size > 32;
           } catch {
-            return null;
+            return false;
           }
         };
+        const readJsonSafe = (p: string): unknown => {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              return JSON.parse(fs.readFileSync(p, "utf8"));
+            } catch {
+              if (attempt < 2) {
+                try {
+                  Atomics.wait(waitBuf, 0, 0, 4);
+                } catch {
+                  // Ignore
+                }
+              }
+            }
+          }
+          return null;
+        };
+        let lastGoodSummary: Record<string, unknown> | null = null;
+        let lastGoodRawState: Record<string, unknown> = {};
+        let lastGoodProfiles: ReturnType<typeof readLocalAccountProfilesSafe> = null;
         hudBridge = bridgeMod.startComposerHudBridge({
           pluginDataDir,
           pluginRootDir: pluginRoot,
           getHudPayload: () => {
-            const summary = sidecarMod.readQuotaStateSummary?.({ statePath }) ?? null;
-            const rawState = (readJsonSafe(statePath) as Record<string, unknown> | null) ?? {};
+            let summary = sidecarMod.readQuotaStateSummary?.({ statePath }) ?? null;
+            if (
+              summary &&
+              summary.mode &&
+              summary.mode !== "local_standby"
+            ) {
+              lastGoodSummary = summary;
+            } else if (
+              lastGoodSummary &&
+              (!summary || summary.mode === "local_standby") &&
+              hasDiskBytes(statePath)
+            ) {
+              summary = lastGoodSummary;
+            }
+            const parsedRawState = readJsonSafe(statePath) as Record<string, unknown> | null;
+            if (parsedRawState && Object.keys(parsedRawState).length > 0) {
+              lastGoodRawState = parsedRawState;
+            }
+            const rawState =
+              parsedRawState ??
+              (hasDiskBytes(statePath) ? lastGoodRawState : {});
             const localTelemetry = readJsonSafe(
               path.join(pluginDataDir, "local-session-telemetry.json"),
             );
@@ -2999,7 +3077,16 @@ export async function startStdioMcpServer(
               : [];
             const baseSettings =
               (summary?.settings as Record<string, unknown> | undefined) ?? {};
-            const accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
+            let accountProfiles = readLocalAccountProfilesSafe(pluginDataDir);
+            if (accountProfiles && accountProfiles.profiles.length > 0) {
+              lastGoodProfiles = accountProfiles;
+            } else if (
+              lastGoodProfiles &&
+              lastGoodProfiles.profiles.length > 0 &&
+              hasDiskBytes(profilesPath)
+            ) {
+              accountProfiles = lastGoodProfiles;
+            }
             return {
               locale: (summary?.locale as string | undefined) ?? "zh-CN",
               settings: {
