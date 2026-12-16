@@ -527,7 +527,11 @@
   var mutedSessionGrantIds = Object.create(null);
   var hostTheme = 'dark';
   var observer = null;
-  var syncScheduled = false;
+  var syncTimer = null;
+  var syncDue = 0;
+  var resizeObserver = null;
+  var anchorVisibility = new Map();
+  var nextAnchors = null;
   var refreshFallbackTimers = [];
   var toastTimer = null;
   var disposed = false;
@@ -1389,11 +1393,27 @@
     return null;
   }
 
+  // Track host controls, including temporary zero-layout nodes. A workspace can
+  // become visible again without adding a single DOM node or writing a snapshot.
+  function anchorVisible(node) {
+    return !!node.getClientRects().length && !node.closest('[inert]');
+  }
+  function trackAnchor(node) {
+    var visible = anchorVisible(node);
+    if (nextAnchors) nextAnchors.set(node, visible);
+    return visible;
+  }
   function collectModelTriggers() {
     var out = [];
+    // A cached, hidden composer can match the first selector while the active
+    // one uses another. Preserve selector priority separately for each card.
+    var matches = [];
+    collectBySelector(document, MODEL_SELECTOR_CANDIDATES.join(','), matches, 0);
     for (var i = 0; i < MODEL_SELECTOR_CANDIDATES.length; i++) {
-      collectBySelector(document, MODEL_SELECTOR_CANDIDATES[i], out, 0);
-      if (out.some(function (btn) { return btn.closest('.surface-composer-card,[data-testid="composer-card"],[data-testid="chat-composer"]'); })) break;
+      for (var j = 0; j < matches.length; j++) {
+        var node = matches[j];
+        if (node.matches(MODEL_SELECTOR_CANDIDATES[i]) && out.indexOf(node) < 0) out.push(node);
+      }
     }
     return out;
   }
@@ -1404,7 +1424,7 @@
       collectBySelector(document, SETTINGS_BUTTON_CANDIDATES[i], hits, 0);
       for (var j = 0; j < hits.length; j++) {
         var hit = hits[j];
-        if (!hit.disabled && !hit.closest('[data-agy-ext-root], [data-agy-powertools-root]') && hit.getClientRects().length) return hit;
+        if (!hit.closest('[data-agy-ext-root], [data-agy-powertools-root], [role="dialog"], dialog') && trackAnchor(hit) && !hit.disabled) return hit;
       }
     }
     return null;
@@ -3694,7 +3714,7 @@
 
     for (var i = 0; i < triggers.length; i++) {
       var modelBtn = triggers[i];
-      if (!modelBtn.getClientRects().length) continue;
+      if (!trackAnchor(modelBtn)) continue;
       if (!modelBtn.closest || modelBtn.closest('[role="dialog"],dialog,[role="listbox"],[role="option"],[role="menu"],[role="menuitem"],[data-testid="settings-page"], [inert]')) continue;
       var card = modelBtn.closest('.surface-composer-card,[data-testid="composer-card"],[data-testid="chat-composer"]');
       if (!card || seenCards.indexOf(card) !== -1) continue;
@@ -3829,7 +3849,7 @@
 
     var ptTrigger = findFirstBySelector(document, '[data-testid="agy-account-switcher-trigger"]', 0);
     var settingsBtn = findSettingsButton();
-    var isCompact = Boolean(ptTrigger && ptTrigger.parentElement);
+    var isCompact = Boolean(ptTrigger && ptTrigger.parentElement && trackAnchor(ptTrigger));
     var refNode = null;
 
     if (isCompact) {
@@ -3969,7 +3989,20 @@
     if (disposed || (document.hidden && mountedOnce)) return;
     mountedOnce = true;
     shadowCache = new WeakMap();
-    try { syncVisibleDom(); } finally { shadowCache = null; }
+    nextAnchors = new Map();
+    try { syncVisibleDom(); } finally {
+      shadowCache = null;
+      if (resizeObserver) {
+        anchorVisibility.forEach(function (_, node) {
+          if (!nextAnchors.has(node)) resizeObserver.unobserve(node);
+        });
+        nextAnchors.forEach(function (_, node) {
+          if (!anchorVisibility.has(node)) resizeObserver.observe(node);
+        });
+      }
+      anchorVisibility = nextAnchors;
+      nextAnchors = null;
+    }
   }
 
   function syncVisibleDom() {
@@ -3990,14 +4023,18 @@
     updateExpandedAttrs();
   }
 
-  // `U06`: Throttled >= 350ms (`380ms`)!
-  function scheduleSync() {
-    if (disposed || syncScheduled) return;
-    syncScheduled = true;
-    setTimeout(function () {
-      syncScheduled = false;
+  // Coalesce host redraws. Later resize events must never postpone a repair.
+  function scheduleSync(delay) {
+    if (disposed || document.hidden) return;
+    delay = typeof delay === 'number' ? delay : 60;
+    var due = Date.now() + delay;
+    if (syncTimer !== null && syncDue <= due) return;
+    clearTimeout(syncTimer);
+    syncDue = due;
+    syncTimer = setTimeout(function () {
+      syncTimer = null;
       syncDom();
-    }, 380);
+    }, delay);
   }
 
   function handleDocClick(ev) {
@@ -4053,6 +4090,7 @@
   }
 
   function handleResize() {
+    scheduleSync();
     if (!activePopover) return;
     var existingPop = document.querySelector('[data-agyfc-root="popover"]');
     if (existingPop) positionPopover(existingPop, activeAnchorEl, activePopover);
@@ -4073,20 +4111,44 @@
     return false;
   }
   document.addEventListener('visibilitychange', syncDom);
+  var navigation = window.navigation;
+  var viewport = window.visualViewport;
+  window.addEventListener('focus', scheduleSync);
+  window.addEventListener('pageshow', scheduleSync);
+  window.addEventListener('popstate', scheduleSync);
+  if (navigation) navigation.addEventListener('currententrychange', scheduleSync);
+  if (viewport) viewport.addEventListener('resize', handleResize);
+  if (typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(function (entries) {
+      for (var i = 0; i < entries.length; i++) {
+        var node = entries[i].target;
+        if (anchorVisibility.has(node) && anchorVisibility.get(node) !== anchorVisible(node)) {
+          scheduleSync();
+          break;
+        }
+      }
+    });
+  }
 
-  // `U06`: Observe `childList` ONLY (no character-level text watching) so streaming text never spams observer!
+  // Ignore streaming text and style/class churn. Hosts may reuse the composer across turns.
   if (typeof MutationObserver === 'function' && document.body) {
     observer = new MutationObserver(function (mutations) {
       for (var i = 0; i < mutations.length; i++) {
         var rawTarget = mutations[i].target;
         var target = rawTarget && rawTarget.nodeType === 3 ? rawTarget.parentElement : rawTarget;
         if (target && target.closest && target.closest('[data-agyfc-root]')) continue;
-        if (document.hidden || (!touchesMount(mutations[i].addedNodes) && !touchesMount(mutations[i].removedNodes))) continue;
+        if (document.hidden) continue;
+        if (mutations[i].type === 'attributes') {
+          if (anchorVisibility.has(target) || touchesMount([target])) scheduleSync();
+          continue;
+        }
+        if (!touchesMount(mutations[i].addedNodes) && !touchesMount(mutations[i].removedNodes)) continue;
         scheduleSync();
         break;
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(document.documentElement, {childList: true, subtree: true, attributes: true,
+      attributeFilter: CONV_ATTRS.concat(['hidden', 'inert', 'data-testid'])});
   }
 
   // Each attached window receives a lease. A dead bridge cannot leave stale controls behind.
@@ -4152,6 +4214,14 @@
       document.removeEventListener('keydown', handleKeyDown, true);
       document.removeEventListener('visibilitychange', syncDom);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('focus', scheduleSync);
+      window.removeEventListener('pageshow', scheduleSync);
+      window.removeEventListener('popstate', scheduleSync);
+      if (navigation) navigation.removeEventListener('currententrychange', scheduleSync);
+      if (viewport) viewport.removeEventListener('resize', handleResize);
+      clearTimeout(syncTimer);
+      if (resizeObserver) resizeObserver.disconnect();
+      anchorVisibility.clear();
       clearRefreshFallbackTimers();
       if (toastTimer) {
         clearTimeout(toastTimer);

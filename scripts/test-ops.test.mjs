@@ -826,7 +826,7 @@ test('HUD keeps looking for a late workbench on the same port with bounded backo
   const flush = () => new Promise(resolve => setImmediate(resolve));
   await flush();
   assert.equal(calls, 1);
-  for (const delay of [1000, 2000, 3000, 4000, 15000, 30000, 60000, 60000]) {
+  for (const delay of [500, 1000, 2000, 3000, 3000, 3000, 3000, 3000]) {
     const before = calls;
     t.mock.timers.tick(delay - 1);
     await flush();
@@ -840,6 +840,44 @@ test('HUD keeps looking for a late workbench on the same port with bounded backo
   t.mock.timers.tick(120_000);
   await flush();
   assert.equal(calls, 9);
+});
+
+test('HUD retries when a lease refresh loses its last page, even without file or port events', {skip: !IS_WIN}, async t => {
+  const {startComposerHudBridge} = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const dir = makeTempDir('agy-hud-lease-');
+  mkdirSync(join(dir, 'Antigravity'));
+  writeFileSync(join(dir, 'Antigravity', 'DevToolsActivePort'), '9222');
+  const item = {type: 'page', id: 'ac01', url: 'antigravity://workbench/index.html',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ac01'};
+  let present = true, injections = 0;
+  t.mock.timers.enable({apis: ['setTimeout', 'Date']});
+  t.mock.method(globalThis, 'fetch', async () => ({ok: true, json: async () => present ? [item] : []}));
+  const WS = globalThis.WebSocket;
+  globalThis.WebSocket = class extends EventTarget {
+    constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event('open'))); }
+    send(json) {
+      const {id, method, params} = JSON.parse(json);
+      if (method === 'Runtime.evaluate' && !params.returnByValue) injections++;
+      const data = JSON.stringify({id, result:{result:{value:'visible'}}});
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message',{data})));
+    }
+    close() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
+  };
+  const bridge = startComposerHudBridge({pluginDataDir:dir, pluginRootDir:dir, env:{APPDATA:dir},
+    getHudPayload:()=>({summary:{personalBypass:true}, settings:{composerLocalStatsEnabled:false}})});
+  t.after(() => {bridge.stop(); globalThis.WebSocket = WS; rmSync(dir,{recursive:true,force:true});});
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  assert.equal(bridge.isAttached(), true);
+  present = false;
+  t.mock.timers.tick(30000);
+  await flush();
+  assert.equal(bridge.isAttached(), false);
+  present = true;
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(bridge.getAttachedTargetCount(), 1);
+  assert.equal(injections, 2);
 });
 
 test('monitor follows the Core fingerprint through login, no-op rewrites and logout without repeated probes', async t => {

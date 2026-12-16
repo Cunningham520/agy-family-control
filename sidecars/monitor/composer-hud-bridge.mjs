@@ -1051,9 +1051,17 @@ export function startComposerHudBridge({
     if (stopped) return;
     leaseTimer = setTimeout(async () => {
       try {
-        if (stopped || !targets.size) return;
+        if (stopped) return;
+        // A transient empty target list can remove the last page before its
+        // socket closes. That close no longer owns the map entry, so the lease
+        // must restart discovery itself, without waiting for a port-file write.
+        if (!targets.size && cdpWatchDebounce) return;
         await discoverAndAttachTargets();
         if (stopped) return;
+        if (!targets.size) {
+          if (lastDevToolsPort) scheduleCdpDiscover(350);
+          return;
+        }
         const json = JSON.stringify(buildFullPayload());
         await Promise.all([...targets.values()].map(client => ensureInjectedAndPush(client, json)));
       } catch { scheduleCdpDiscover(); } finally { renewLeases(); }
@@ -1578,7 +1586,15 @@ export function startComposerHudBridge({
     notifyAttachmentIfChanged();
   }
 
-  async function discoverAndAttachTargets() {
+  // Reload, lease and port notifications can overlap while Windows verifies
+  // the host. Never let an older target list tear down a newer connection.
+  let discovery = null;
+  function discoverAndAttachTargets() {
+    if (!discovery) discovery = scanTargets().finally(() => { discovery = null; });
+    return discovery;
+  }
+
+  async function scanTargets() {
     if (stopped) return;
     const port = readDevToolsPort(env);
     lastDevToolsPort = port;
@@ -2007,6 +2023,7 @@ export function startComposerHudBridge({
   // 3. `fs.watch` on Antigravity user-data dir re-attaches when `DevToolsActivePort` changes
   let stateWatchDebounce = null;
   let cdpWatchDebounce = null;
+  let discoveryDue = 0;
   let stateDirWatcher = null;
   let cdpDirWatcher = null;
 
@@ -2038,14 +2055,20 @@ export function startComposerHudBridge({
     else if (lastDevToolsPort) {
       // A workbench may reopen long after the last page closes on the same port.
       // No port-file event occurs in that case. Stop retries as soon as attached.
-      attempts = Math.min(7, attempts + 1);
-      scheduleCdpDiscover(attempts <= 4 ? attempts * 1000 : 15_000 * 2 ** (attempts - 5));
+      attempts = Math.min(6, attempts + 1);
+      // A live host can switch pages at any moment. Only back off further
+      // for an unreachable endpoint or a failed ownership check.
+      const live = hudReason === 'no_eligible_workbench' || hudReason === 'disconnected';
+      scheduleCdpDiscover(Math.min(live ? 3000 : 15000, 500 * 2 ** (attempts - 1)));
     }
     await pushStateToAllTargets(false);
   }
   const scheduleCdpDiscover = (delay = 500) => {
     if (stopped) return;
+    const due = Date.now() + delay;
+    if (cdpWatchDebounce && discoveryDue <= due) return;
     if (cdpWatchDebounce) clearTimeout(cdpWatchDebounce);
+    discoveryDue = due;
     cdpWatchDebounce = setTimeout(() => {
       cdpWatchDebounce = null;
       if (!stopped) void refreshTargets();
