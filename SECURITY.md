@@ -1,5 +1,9 @@
 # Security Policy
 
+## Optional direct LAN HTTP
+
+The [self-hosted LAN option](./docs/lan-http.md) gives up server authentication, transport confidentiality and response integrity. IP filtering cannot identify a user. A modified page can capture keys and plaintext. Enrollment codes, administrative tokens and login proofs may be intercepted. Restrict this option to isolated tests with disposable credentials. Use HTTPS for production, DNS names or reverse proxies.
+
 ## 1. Supported Versions & Platform Scope
 
 The current documentation covers [v0.7.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6). Use the [latest stable release](https://github.com/Cunningham520/agy-family-control/releases/latest) for new installations.

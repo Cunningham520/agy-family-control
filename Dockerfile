@@ -12,6 +12,10 @@ COPY packages/cf-hub/src ./packages/cf-hub/src
 COPY packages/cf-hub/web ./packages/cf-hub/web
 COPY packages/server-node/package.json ./packages/server-node/package.json
 COPY packages/server-node/src ./packages/server-node/src
+COPY packages/core/src/lan-http.ts ./packages/core/src/lan-http.ts
+COPY packages/server-node/lan-http/package*.json packages/server-node/lan-http/crypto.mjs packages/server-node/lan-http/dashboard.mjs ./packages/server-node/lan-http/
+ARG INSTALL_LAN_HTTP=false
+RUN if [ "$INSTALL_LAN_HTTP" = true ]; then npm ci --prefix packages/server-node/lan-http --omit=dev --ignore-scripts; fi
 
 RUN mkdir -p /data && chown -R node:node /app /data
 

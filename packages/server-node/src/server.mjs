@@ -55,6 +55,8 @@ export async function startNodeServer({
   disableBackgroundJobs = dbPath === ":memory:",
   pricingFetchFn = undefined,
   webhookFetchFn = undefined,
+  lanHttpOrigin = process.env.LAN_HTTP_ORIGIN?.trim() || "",
+  lanHttpClients = process.env.LAN_HTTP_CLIENTS?.trim() || "",
 } = {}) {
   const cfHubMod = await import("../../cf-hub/src/index.ts");
   const worker = cfHubMod.default;
@@ -71,7 +73,21 @@ export async function startNodeServer({
   const trustProxyEnabled = ["1", "true", "yes", "cloudflare"].includes(
     trustProxyMode,
   );
-  const allowInsecureFlag =
+  let acceptLanRequest;
+  let lanDashboard;
+  if (lanHttpOrigin || lanHttpClients) {
+    if (trustProxyEnabled || dashboardHost || agentApiHost || publicHost ||
+        ["0", "false", "no"].includes(singleOriginMode.toLowerCase()) ||
+        ["1", "true", "yes"].includes(allowInsecureHttp.toLowerCase())) {
+      throw new Error("LAN HTTP needs direct single-origin access without proxy, host or legacy HTTP overrides");
+    }
+    const { lanPolicy } = await import("./lan-policy.mjs");
+    acceptLanRequest = lanPolicy(lanHttpOrigin, lanHttpClients);
+    const { buildLanDashboard } = await import("../lan-http/dashboard.mjs");
+    lanDashboard = await buildLanDashboard();
+    console.warn("Insecure LAN HTTP enabled. Credentials can be intercepted and pages modified.");
+  }
+  const allowInsecureFlag = Boolean(acceptLanRequest) ||
     ["1", "true", "yes"].includes(allowInsecureHttp.toLowerCase()) ||
     dbPath === ":memory:";
 
@@ -172,6 +188,11 @@ export async function startNodeServer({
         return;
       }
       const url = new URL(rawPath, base);
+      if (acceptLanRequest && !acceptLanRequest(req, url)) {
+        res.writeHead(403, ERROR_HEADERS);
+        res.end();
+        return;
+      }
 
       const headers = new Headers();
       for (const [k, v] of Object.entries(req.headers)) {
@@ -215,7 +236,15 @@ export async function startNodeServer({
         passThroughOnException() {},
       };
 
-      const webRes = await worker.fetch(webReq, env, ctx);
+      // Keep shell authentication, CSP and rate limits. Never reuse a native JS ETag.
+      const lanScript = lanDashboard && proto === "http" && method === "GET" && url.pathname === "/app.js";
+      if (lanScript) webReq.headers.delete("if-none-match");
+      let webRes = await worker.fetch(webReq, env, ctx);
+      if (lanScript && webRes.status === 200) {
+        webRes = new Response(lanDashboard(await webRes.text()), { headers: webRes.headers });
+        webRes.headers.delete("etag");
+        webRes.headers.set("cache-control", "no-store");
+      }
       if (pendingWaitUntils.length > 0) {
         await Promise.allSettled(pendingWaitUntils);
       }

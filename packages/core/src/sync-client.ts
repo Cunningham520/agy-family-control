@@ -1,5 +1,6 @@
 import type { webcrypto } from "node:crypto";
 import type { z } from "zod";
+import { approvedLanOrigin } from "./lan-http.ts";
 import {
   encryptE2eeBlob,
   signCanonicalRequest,
@@ -86,6 +87,7 @@ export interface SyncTransportContext {
   readonly kE2ee?: webcrypto.CryptoKey | null;
   readonly auditFilePath?: string;
   readonly allowLocalhostHttp?: boolean;
+  readonly lanHttpDataDir?: string;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly timeoutMs?: number;
   readonly clockOffsetMs?: number;
@@ -219,6 +221,9 @@ async function signedAuditedFetch<TPayload = undefined>(params: {
         dryRun: params.dryRun,
         auditFilePath: params.ctx.auditFilePath,
         allowLocalhostHttp: params.ctx.allowLocalhostHttp,
+        // Recheck the family permission on each chunk and retry, including after revocation.
+        lanHttpOrigin: params.ctx.lanHttpDataDir
+          ? approvedLanOrigin(params.ctx.lanHttpDataDir, params.ctx.familyId, params.ctx.hubApiBaseUrl) : undefined,
         fetchImpl: params.ctx.fetchImpl,
         timeoutMs: params.timeoutMs ?? params.ctx.timeoutMs ?? 8_000,
         proxyUrl: params.ctx.proxyUrl,
@@ -351,6 +356,7 @@ export async function enrollDeviceWithFamilyHub(params: {
   dryRun?: boolean;
   auditFilePath?: string;
   allowLocalhostHttp?: boolean;
+  lanHttpDataDir?: string;
   fetchImpl?: typeof globalThis.fetch;
   proxyUrl?: string | null;
   detectSystemProxy?: boolean;
@@ -388,6 +394,8 @@ export async function enrollDeviceWithFamilyHub(params: {
     dryRun: params.dryRun,
     auditFilePath: params.auditFilePath,
     allowLocalhostHttp: params.allowLocalhostHttp,
+    lanHttpOrigin: params.lanHttpDataDir
+      ? approvedLanOrigin(params.lanHttpDataDir, params.familyId, params.hubApiBaseUrl) : undefined,
     fetchImpl: params.fetchImpl,
     proxyUrl: params.proxyUrl,
     detectSystemProxy: params.detectSystemProxy,

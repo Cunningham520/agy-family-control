@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { isLanAgentPath, isLanOrigin } from "./lan-http.ts";
 import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
@@ -488,12 +489,12 @@ async function fetchThroughHttpProxy(params: {
 }
 
 /**
- * Enforces HTTPS-only transport (except explicit localhost in dev/test), zero embedded URL credentials,
+ * Enforces HTTPS by default (exceptions for opt-in loopback and approved LAN routes), zero embedded URL credentials,
  * and zero query-string PII leakage before opening any socket.
  */
 export function validateOutboundTargetUrl(
   rawUrl: string,
-  options?: { allowLocalhostHttp?: boolean },
+  options?: { allowLocalhostHttp?: boolean; lanHttpOrigin?: string },
 ): { sanitizedOriginAndPath: string; endpointPath: string; parsedUrl: URL } {
   let parsedUrl: URL;
   try {
@@ -510,7 +511,18 @@ export function validateOutboundTargetUrl(
   const allowedSecureProtocols = new Set(["https:", "wss:"]);
   const allowedLocalProtocols = new Set(["http:", "ws:", "https:", "wss:"]);
 
-  if (options?.allowLocalhostHttp && isLocal) {
+  // Pin all plaintext requests, including connection checks and identity recovery.
+  if (options?.lanHttpOrigin !== undefined) {
+    if (process.env.NODE_USE_ENV_PROXY === "1" ||
+        process.execArgv.includes("--use-env-proxy") || process.env.NODE_OPTIONS?.includes("--use-env-proxy")) {
+      throw new Error("Disable Node environment proxies for LAN HTTP");
+    }
+
+    if (!isLanOrigin(options.lanHttpOrigin) || parsedUrl.origin !== options.lanHttpOrigin ||
+        parsedUrl.hash || (parsedUrl.pathname !== "/health" && !isLanAgentPath(parsedUrl.pathname))) {
+      throw new Error("Unapproved LAN HTTP target");
+    }
+  } else if (options?.allowLocalhostHttp && isLocal) {
     if (!allowedLocalProtocols.has(parsedUrl.protocol)) {
       throw new Error(`Disallowed local protocol: ${parsedUrl.protocol}`);
     }
@@ -543,7 +555,9 @@ export function recordOutboundAudit(
   },
 ): OutboundAuditEntry {
   assertZeroForbiddenOutboundData(entryInput.payload, "$.audit.payload");
-  const validatedEntry = OutboundAuditEntrySchema.parse(entryInput);
+  // Never persist a one-time invitation, including when enrollment failed.
+  const validatedEntry = OutboundAuditEntrySchema.parse(entryInput.endpointPath === "/api/v1/agent/enroll"
+    ? { ...entryInput, payload: null } : entryInput);
 
   const auditPath = path.resolve(
     options?.auditFilePath ?? resolveDefaultOutboundAuditLogPath(),
@@ -628,6 +642,7 @@ export interface AuditedFetchParams<TPayload> {
   readonly auditFilePath?: string;
   readonly maxAuditFileBytes?: number;
   readonly allowLocalhostHttp?: boolean;
+  readonly lanHttpOrigin?: string;
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly proxyUrl?: string | null;
@@ -655,7 +670,7 @@ export async function auditedFetch<TPayload = undefined>(
 ): Promise<AuditedFetchResult> {
   const { sanitizedOriginAndPath, endpointPath } = validateOutboundTargetUrl(
     params.url,
-    { allowLocalhostHttp: params.allowLocalhostHttp },
+    { allowLocalhostHttp: params.allowLocalhostHttp, lanHttpOrigin: params.lanHttpOrigin },
   );
 
   // Inspect custom headers for accidental secret/email/IP leakage
@@ -734,7 +749,7 @@ export async function auditedFetch<TPayload = undefined>(
     }
     let response: Response;
     let proxyUsed = false;
-    const resolvedProxy = !params.fetchImpl
+    const resolvedProxy = !params.fetchImpl && !params.lanHttpOrigin
       ? await resolveOutboundProxyUrl({
           targetUrl: sanitizedOriginAndPath,
           proxyUrl: params.proxyUrl,

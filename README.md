@@ -32,6 +32,8 @@
 
 第 2 页图解 Antigravity「插件 → 已安装」和启用状态，第 3 页开始绑定设备。网页和插件顶部都有「使用教程」。管理员用主号登录看板后，可下载中英文完整版。
 
+**[可选局域网 HTTP](./docs/lan-http.md)**　默认使用 HTTPS。仅在隔离网络中按服务端客户端名单和设备上的家庭授权启用。HTTP 会泄露元数据，页面可被篡改。
+
 ### Antigravity 插件配置
 
 [下载插件](https://github.com/Cunningham520/agy-family-control/releases/latest) 并按成员指南第 1 页安装。打开 **插件 → 已安装**，找到 **家庭配额与护栏控制（Family Control）**，点右侧三个点。看到「禁用」说明已启用，只有看到「启用」时才需要点击。
