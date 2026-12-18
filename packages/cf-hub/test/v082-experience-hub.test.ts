@@ -1,0 +1,1412 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { DatabaseSync } from "node:sqlite";
+
+import {
+  EMPTY_BODY_SHA256_HEX,
+  buildCanonicalSignatureString,
+} from "../src/auth-ed25519.ts";
+import {
+  queryDashboardSummary,
+  summarizeMemberIntegrity,
+  MEMBER_IDLE_WINDOW_MS,
+} from "../src/d1-storage.ts";
+import { FamilyHubDO } from "../src/family-hub-do.ts";
+import {
+  classifySessionWipeSeverity,
+  upsertBucketHighWaterMonotonic,
+} from "../src/forensics.ts";
+import worker from "../src/index.ts";
+import { HUB_VERSION } from "../src/security.ts";
+import {
+  resolveDefaultUnconfiguredAllocatedPpm,
+  resolveSeatAllocationsPpm,
+} from "../src/seat-allocation.ts";
+import {
+  type Env,
+  bytesToBase64Url,
+  sha256Hex,
+  toArrayBuffer,
+  utf8Bytes,
+} from "../src/types.ts";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const MIGRATIONS_DIR = resolve(__dirname, "..", "migrations");
+const ALL_MIGRATIONS = [
+  "0001_init.sql",
+  "0002_v2_family_upgrade.sql",
+  "0003_v4_family_upgrade.sql",
+  "0004_v5_roster_integrity_fairness.sql",
+  "0005_key_continuity.sql",
+  "0006_v7_hardening_forensics.sql",
+  "0007_v8_dynamic_elastic_quota_calibration.sql",
+  "0008_v082_experience_reliability.sql",
+];
+
+function createD1Sqlite(migrations: string[] = ALL_MIGRATIONS) {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const fn of migrations) {
+    sqlite.exec(readFileSync(resolve(MIGRATIONS_DIR, fn), "utf8"));
+  }
+  const makeStmt = (query: string, bound: unknown[] = []) => ({
+    query,
+    bound,
+    bind(...values: unknown[]) {
+      return makeStmt(
+        query,
+        values.map((v) =>
+          v === undefined ? null : typeof v === "boolean" ? (v ? 1 : 0) : v,
+        ),
+      );
+    },
+    async first<T = Record<string, unknown>>(col?: string): Promise<T | null> {
+      const stmt = sqlite.prepare(query);
+      const row = (bound.length > 0 ? stmt.get(...(bound as never[])) : stmt.get()) as
+        | Record<string, unknown>
+        | undefined;
+      if (!row) return null;
+      return (col ? row[col] : { ...row }) as T;
+    },
+    async all<T = Record<string, unknown>>() {
+      const stmt = sqlite.prepare(query);
+      const rows = (bound.length > 0 ? stmt.all(...(bound as never[])) : stmt.all()) as Array<
+        Record<string, unknown>
+      >;
+      return { success: true, results: rows.map((r) => ({ ...r }) as T), meta: {} };
+    },
+    async run() {
+      const stmt = sqlite.prepare(query);
+      const res = bound.length > 0 ? stmt.run(...(bound as never[])) : stmt.run();
+      return {
+        success: true,
+        results: [],
+        meta: { changes: Number(res.changes ?? 0) },
+      };
+    },
+  });
+  const db = {
+    sqlite,
+    prepare(query: string) {
+      return makeStmt(query, []);
+    },
+    async batch(stmts: Array<ReturnType<typeof makeStmt>>) {
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const out = [];
+        for (const s of stmts) {
+          out.push(await s.run());
+        }
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (err) {
+        try {
+          sqlite.exec("ROLLBACK");
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
+    },
+    async exec(sql: string) {
+      sqlite.exec(sql);
+      return { count: 1, duration: 0 };
+    },
+  };
+  return db as unknown as D1Database & { sqlite: DatabaseSync };
+}
+
+function createDoNamespace() {
+  const entries = new Map<string, { instance: FamilyHubDO; sqlite: DatabaseSync }>();
+  let boundEnv: Env | null = null;
+  const ns = {
+    bindEnv(env: Env) {
+      boundEnv = env;
+    },
+    getEntry(familyId: string) {
+      return entries.get(familyId);
+    },
+    idFromName(name: string) {
+      return { toString: () => name } as unknown as DurableObjectId;
+    },
+    get(id: DurableObjectId) {
+      const key = id.toString();
+      let entry = entries.get(key);
+      if (!entry) {
+        const sqlite = new DatabaseSync(":memory:");
+        const kv = new Map<string, unknown>();
+        const state = {
+          id: { name: key, toString: () => key },
+          storage: {
+            sql: {
+              exec<T = Record<string, unknown>>(query: string, ...params: unknown[]) {
+                const norm = params.map((v) =>
+                  v === undefined ? null : typeof v === "boolean" ? (v ? 1 : 0) : v,
+                );
+                const upper = query.trim().toUpperCase();
+                const stmt = sqlite.prepare(query);
+                if (upper.startsWith("SELECT") || upper.startsWith("WITH") || upper.startsWith("PRAGMA")) {
+                  const rows = (norm.length > 0 ? stmt.all(...(norm as never[])) : stmt.all()) as T[];
+                  return { toArray: () => rows.map((r) => ({ ...r })) };
+                }
+                if (norm.length > 0) stmt.run(...(norm as never[]));
+                else stmt.run();
+                return { toArray: () => [] as T[] };
+              },
+            },
+            transactionSync<T>(fn: () => T): T {
+              sqlite.exec("SAVEPOINT do_tx");
+              try {
+                const r = fn();
+                sqlite.exec("RELEASE SAVEPOINT do_tx");
+                return r;
+              } catch (err) {
+                try {
+                  sqlite.exec("ROLLBACK TO SAVEPOINT do_tx");
+                  sqlite.exec("RELEASE SAVEPOINT do_tx");
+                } catch {
+                  // ignore
+                }
+                throw err;
+              }
+            },
+            async get<T>(k: string): Promise<T | undefined> {
+              return kv.get(k) as T | undefined;
+            },
+            async put(k: string, v: unknown): Promise<void> {
+              kv.set(k, v);
+            },
+            async delete(k: string): Promise<boolean> {
+              return kv.delete(k);
+            },
+            async getAlarm(): Promise<number | null> {
+              return null;
+            },
+            async setAlarm(): Promise<void> {},
+          },
+          getWebSockets() {
+            return [];
+          },
+          getTags() {
+            return [];
+          },
+          acceptWebSocket() {},
+          waitUntil(p: Promise<unknown>) {
+            void p;
+          },
+        } as unknown as DurableObjectState;
+        entry = { instance: new FamilyHubDO(state, boundEnv!), sqlite };
+        entries.set(key, entry);
+      }
+      return {
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          entry!.instance.fetch(input instanceof Request ? input : new Request(input, init)),
+      } as unknown as DurableObjectStub;
+    },
+  };
+  return ns as unknown as DurableObjectNamespace & {
+    bindEnv(env: Env): void;
+    getEntry(familyId: string): { instance: FamilyHubDO; sqlite: DatabaseSync } | undefined;
+  };
+}
+
+async function createV082Harness(opts?: {
+  singleOrigin?: boolean;
+  realtimeDisabled?: boolean;
+}) {
+  let nowMs = 1_798_100_000_000;
+  const d1 = createD1Sqlite();
+  const doNs = createDoNamespace();
+  const adminToken = "v082-test-admin-token-32bytes-secret";
+  const env: Env = {
+    DB: d1,
+    FAMILY_HUB: doNs,
+    DASHBOARD_HOST: "dash.v082.test",
+    AGENT_API_HOST: "api.v082.test",
+    SERVER_ACCESS_PEPPER: "v082-test-pepper-32bytes-secret-key",
+    DASHBOARD_ADMIN_TOKEN: adminToken,
+    SINGLE_ORIGIN_MODE: opts?.singleOrigin ? "true" : "false",
+    REALTIME_DISABLED: opts?.realtimeDisabled ? "true" : "false",
+    __TEST_NOW_MS: () => nowMs,
+  };
+  doNs.bindEnv(env);
+  const adminHdr = { "X-Agy-Admin-Token": adminToken };
+
+  const dashFetch = (
+    method: string,
+    path: string,
+    init?: { headers?: Record<string, string>; body?: unknown },
+  ) => {
+    const isMut = method !== "GET" && method !== "HEAD";
+    return worker.fetch(
+      new Request(`https://dash.v082.test${path}`, {
+        method,
+        headers: {
+          Host: "dash.v082.test",
+          ...(isMut
+            ? {
+                "X-Requested-With": "agy-fc-dashboard",
+                "Content-Type": "application/json",
+                Origin: "https://dash.v082.test",
+              }
+            : {}),
+          ...(init?.headers ?? {}),
+        },
+        ...(isMut && init?.body !== undefined
+          ? { body: JSON.stringify(init.body) }
+          : {}),
+      }),
+      env,
+    );
+  };
+
+  const enrollDevice = async (params: {
+    deviceId: string;
+    boundAccountBlindId?: string;
+  }) => {
+    const codeResp = await dashFetch("POST", "/api/v1/dashboard/enroll-code", {
+      headers: adminHdr,
+      body: {
+        ttlSeconds: 900,
+        ...(params.boundAccountBlindId
+          ? { boundAccountBlindId: params.boundAccountBlindId }
+          : {}),
+      },
+    });
+    assert.equal(codeResp.status, 200);
+    const { enrollmentCode } = (await codeResp.json()) as {
+      enrollmentCode: string;
+    };
+    const keyPair = (await crypto.subtle.generateKey(
+      "Ed25519",
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const spki = Buffer.from(
+      await crypto.subtle.exportKey("spki", keyPair.publicKey),
+    ).toString("base64");
+
+    const enrollResp = await worker.fetch(
+      new Request("https://api.v082.test/api/v1/agent/enroll", {
+        method: "POST",
+        headers: {
+          Host: "api.v082.test",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          enrollmentCode,
+          deviceId: params.deviceId,
+          publicKeySpkiB64: spki,
+        }),
+      }),
+      env,
+    );
+    assert.equal(enrollResp.status, 200);
+
+    let nonceSeq = 0;
+    const signedFetch = async (req: {
+      method: string;
+      path: string;
+      body?: unknown;
+    }) => {
+      nonceSeq += 1;
+      const bodyStr = req.body !== undefined ? JSON.stringify(req.body) : "";
+      const bodyBytes = utf8Bytes(bodyStr);
+      const bodySha =
+        bodyBytes.byteLength > 0
+          ? await sha256Hex(bodyBytes)
+          : EMPTY_BODY_SHA256_HEX;
+      const ts = String(nowMs);
+      const nonce = `v082-${params.deviceId.slice(0, 8)}-${nonceSeq}-${nowMs}`;
+      const canonical = buildCanonicalSignatureString({
+        method: req.method,
+        pathAndQuery: req.path,
+        deviceId: params.deviceId,
+        timestampMs: ts,
+        nonce,
+        bodySha256Hex: bodySha,
+      });
+      const sig = new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          keyPair.privateKey,
+          toArrayBuffer(utf8Bytes(canonical)),
+        ),
+      );
+      return worker.fetch(
+        new Request(`https://api.v082.test${req.path}`, {
+          method: req.method,
+          headers: {
+            Host: "api.v082.test",
+            "Content-Type": "application/json",
+            "X-Agy-Device-Id": params.deviceId,
+            "X-Agy-Timestamp": ts,
+            "X-Agy-Nonce": nonce,
+            "X-Agy-Signature": bytesToBase64Url(sig),
+          },
+          ...(req.method === "GET" || req.method === "DELETE"
+            ? {}
+            : { body: bodyStr }),
+        }),
+        env,
+      );
+    };
+
+    return { deviceId: params.deviceId, signedFetch };
+  };
+
+  return {
+    env,
+    d1,
+    doNs,
+    adminHdr,
+    dashFetch,
+    enrollDevice,
+    getNowMs: () => nowMs,
+    advanceMs: (ms: number) => {
+      nowMs += ms;
+    },
+  };
+}
+
+describe("packages/cf-hub v0.8.2 Experience, Reliability & Live-Bug Regression Suite", () => {
+  it("1. solves Q38 5–6 seat integer ppm exactly to 1,000,000, previews over-limit risk, stages next_window, and reports synced X/Y devices", async () => {
+    // Pure solver unit verification
+    const ids6 = ["1", "2", "3", "4", "5", "6"].map((c) => c.repeat(64));
+    const sol6 = resolveSeatAllocationsPpm({
+      bucketId: "gemini-weekly",
+      seats: ids6.map((id) => ({
+        accountBlindId: id,
+        mode: "auto",
+        isActiveEligible: true,
+      })),
+    });
+    assert.deepEqual(
+      sol6.items.map((x) => x.allocatedPpm),
+      [166_667, 166_667, 166_667, 166_667, 166_666, 166_666],
+    );
+    assert.equal(sol6.totalAllocatedPpm, 1_000_000);
+
+    // 5 seats: 1 fixed 30% + 1 excluded 0% + 3 auto -> exact 1,000,000 ppm
+    const sol5Mix = resolveSeatAllocationsPpm({
+      bucketId: "gemini-weekly",
+      seats: [
+        { accountBlindId: ids6[0]!, mode: "fixed", requestedAllocatedPpm: 300_000, isActiveEligible: true },
+        { accountBlindId: ids6[1]!, mode: "excluded", requestedAllocatedPpm: 0, isActiveEligible: true },
+        { accountBlindId: ids6[2]!, mode: "auto", isActiveEligible: true },
+        { accountBlindId: ids6[3]!, mode: "auto", isActiveEligible: true },
+        { accountBlindId: ids6[4]!, mode: "auto", isActiveEligible: true },
+      ],
+    });
+    assert.deepEqual(
+      sol5Mix.items.map((x) => x.allocatedPpm),
+      [300_000, 0, 233_334, 233_333, 233_333],
+    );
+    assert.equal(sol5Mix.totalAllocatedPpm, 1_000_000);
+
+    // Unconfigured 6-seat default helper sums to exact 1,000,000 (not 150%!)
+    const unconfSum6 = ids6.reduce(
+      (sum, id) =>
+        sum +
+        resolveDefaultUnconfiguredAllocatedPpm({
+          bucketId: "gemini-weekly",
+          accountBlindId: id,
+          activeAuthorizedBlindIds: ids6,
+        }),
+      0,
+    );
+    assert.equal(unconfSum6, 1_000_000);
+
+    // End-to-end 6-seat family preview + next_window staging + X/Y device sync receipt
+    const h = await createV082Harness();
+    const familyId = "00000000-0000-4000-8000-000000008201";
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId, adminAccountBlindId: ids6[0]!, privacyMode: "e2ee_strict" },
+    });
+    for (const id of ids6.slice(1)) {
+      await h.dashFetch("POST", "/api/v1/dashboard/members", {
+        headers: h.adminHdr,
+        body: { accountBlindId: id, role: "member", accessPolicy: "authorized" },
+      });
+    }
+
+    const dev1 = await h.enrollDevice({
+      deviceId: "11111111-1111-4111-8111-000000008201",
+      boundAccountBlindId: ids6[0]!,
+    });
+    const dev2 = await h.enrollDevice({
+      deviceId: "22222222-2222-4222-8222-000000008202",
+      boundAccountBlindId: ids6[0]!, // Same member, 2nd device -> tests device count != member count!
+    });
+
+    const weekReset = h.getNowMs() + 6 * 86_400_000;
+    // Member 0 spends $200 (25% of $800) on gemini-weekly while unconfigured (auto 16.6667% base, 35% elastic)
+    const pInit = await dev1.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: ids6[0]!,
+        knownPolicyRevision: 0,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 700_000, resetAtMs: weekReset }],
+        },
+        eventsBatch: [
+          {
+            eventId: "a".repeat(64),
+            accountBlindId: ids6[0]!,
+            bucketId: "gemini-weekly",
+            occurredMinuteMs: h.getNowMs(),
+            windowResetAtMs: weekReset,
+            totalTokens: 100_000,
+            costMicroUsd: 200_000_000, // 25% of $800
+            pricingStatus: "priced",
+            payloadHash: "b".repeat(64),
+          },
+        ],
+      },
+    });
+    assert.equal(pInit.status, 200);
+    const pInitJson = (await pInit.json()) as {
+      policyRevision: number;
+      myBucketBudgets: Array<{ bucketId: string; allocatedPpm: number }>;
+    };
+    // Unconfigured 6-seat member gets 166_667 ppm (NOT 250_000!)
+    assert.equal(
+      pInitJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")?.allocatedPpm,
+      166_667,
+    );
+
+    // Save initial 300k fixed for seat 0, 0% excluded for seat 1, auto for seats 2..5
+    const saveInitial = await h.dashFetch("POST", "/api/v1/dashboard/policies", {
+      headers: h.adminHdr,
+      body: {
+        effectiveMode: "immediate",
+        policies: [
+          { accountBlindId: ids6[0]!, bucketId: "gemini-weekly", allocatedPpm: 300_000, allocationMode: "fixed", burstMaxPpm: 350_000 },
+          { accountBlindId: ids6[1]!, bucketId: "gemini-weekly", allocatedPpm: 0, allocationMode: "excluded", burstMaxPpm: 0 },
+          { accountBlindId: ids6[2]!, bucketId: "gemini-weekly", allocatedPpm: 1, allocationMode: "auto", burstMaxPpm: 350_000 },
+          { accountBlindId: ids6[3]!, bucketId: "gemini-weekly", allocatedPpm: 1, allocationMode: "auto", burstMaxPpm: 350_000 },
+          { accountBlindId: ids6[4]!, bucketId: "gemini-weekly", allocatedPpm: 1, allocationMode: "auto", burstMaxPpm: 350_000 },
+          { accountBlindId: ids6[5]!, bucketId: "gemini-weekly", allocatedPpm: 1, allocationMode: "auto", burstMaxPpm: 350_000 },
+        ],
+      },
+    });
+    assert.equal(saveInitial.status, 200);
+    const saveInitJson = (await saveInitial.json()) as {
+      policyRevision: number;
+      syncReceipt: { syncedDevices: number; totalActiveDevices: number };
+    };
+    assert.equal(saveInitJson.syncReceipt.totalActiveDevices, 2);
+    assert.equal(saveInitJson.syncReceipt.syncedDevices, 0);
+
+    // Preview reducing seat 0 down to 150k/150k (below current 250k spend!) -> warns immediate_over_limit + recommends next_window!
+    const previewResp = await h.dashFetch("POST", "/api/v1/dashboard/policies/preview", {
+      headers: h.adminHdr,
+      body: {
+        policies: [
+          { accountBlindId: ids6[0]!, bucketId: "gemini-weekly", allocatedPpm: 150_000, allocationMode: "fixed", burstMaxPpm: 150_000 },
+        ],
+      },
+    });
+    assert.equal(previewResp.status, 200);
+    const previewJson = (await previewResp.json()) as {
+      ok: boolean;
+      recommendedEffectiveMode: string;
+      warnings: Array<{ reason: string; accountBlindId?: string }>;
+      bucketTotalsPpm: Record<string, number>;
+    };
+    assert.equal(previewJson.ok, true);
+    assert.equal(previewJson.recommendedEffectiveMode, "next_window");
+    assert.ok(
+      previewJson.warnings.some(
+        (w) => w.reason === "immediate_over_limit" && w.accountBlindId === ids6[0],
+      ),
+    );
+    assert.equal(previewJson.bucketTotalsPpm["gemini-weekly"], 1_000_000);
+
+    // Save reduction with `effectiveMode: "next_window"` -> active allocatedPpm stays 300k until window rollover!
+    const saveStaged = await h.dashFetch("POST", "/api/v1/dashboard/policies", {
+      headers: h.adminHdr,
+      body: {
+        effectiveMode: "next_window",
+        policies: [
+          { accountBlindId: ids6[0]!, bucketId: "gemini-weekly", allocatedPpm: 150_000, allocationMode: "fixed", burstMaxPpm: 150_000 },
+        ],
+      },
+    });
+    assert.equal(saveStaged.status, 200);
+    const stagedRev = ((await saveStaged.json()) as { policyRevision: number }).policyRevision;
+
+    // Dev1 confirms new policyRevision -> syncReceipt becomes 1/2 devices (NOT 1/1 members!)
+    h.advanceMs(60_000);
+    const pMid = await dev1.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: ids6[0]!,
+        knownPolicyRevision: stagedRev,
+        confirmedPolicyRevision: stagedRev,
+        eventsBatch: [],
+      },
+    });
+    const pMidJson = (await pMid.json()) as {
+      myBucketBudgets: Array<{ bucketId: string; allocatedPpm: number; pendingAllocatedPpm?: number | null }>;
+    };
+    const midWeekly = pMidJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")!;
+    assert.equal(midWeekly.allocatedPpm, 300_000); // Still 300k mid-window!
+    assert.equal(midWeekly.pendingAllocatedPpm, 150_000);
+
+    const sum1 = await queryDashboardSummary(h.env.DB, familyId, h.getNowMs());
+    assert.equal(sum1.policySyncReceipt?.syncedDevices, 1);
+    assert.equal(sum1.policySyncReceipt?.totalActiveDevices, 2);
+
+    // Dev2 confirms -> 2/2 devices synced!
+    const pDev2 = await dev2.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: ids6[0]!,
+        knownPolicyRevision: stagedRev,
+        confirmedPolicyRevision: stagedRev,
+        eventsBatch: [],
+      },
+    });
+    assert.equal(pDev2.status, 200);
+    const sum2 = await queryDashboardSummary(h.env.DB, familyId, h.getNowMs());
+    assert.equal(sum2.policySyncReceipt?.syncedDevices, 2);
+    assert.equal(sum2.policySyncReceipt?.totalActiveDevices, 2);
+
+    // Advance past weekly reset -> staged 150k promotes cleanly!
+    h.advanceMs(7 * 86_400_000);
+    const nextWeekReset = h.getNowMs() + 7 * 86_400_000;
+    const pNextWin = await dev1.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: ids6[0]!,
+        knownPolicyRevision: stagedRev,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 1_000_000, resetAtMs: nextWeekReset }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const pNextJson = (await pNextWin.json()) as {
+      myBucketBudgets: Array<{ bucketId: string; allocatedPpm: number }>;
+    };
+    assert.equal(
+      pNextJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")?.allocatedPpm,
+      150_000,
+    );
+  });
+
+  it("2. prevents Q37 concurrent calibration poisoning ($800 -> $400) and learns exact baseline via full-family verified coverage watermarks", async () => {
+    const h = await createV082Harness();
+    const familyId = "00000000-0000-4000-8000-000000008202";
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId, adminAccountBlindId: alice, privacyMode: "e2ee_strict" },
+    });
+    await h.dashFetch("POST", "/api/v1/dashboard/members", {
+      headers: h.adminHdr,
+      body: { accountBlindId: bob, role: "member", accessPolicy: "authorized" },
+    });
+    const devA = await h.enrollDevice({ deviceId: "11111111-1111-4111-8111-000000008211", boundAccountBlindId: alice });
+    const devB = await h.enrollDevice({ deviceId: "22222222-2222-4222-8222-000000008212", boundAccountBlindId: bob });
+    const weekReset = h.getNowMs() + 6 * 86_400_000;
+
+    // Baseline 100% full-coverage watermark (both A & B scanCompleted + batchComplete)
+    await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        quotaSample: { sampledAtMinuteMs: h.getNowMs(), buckets: [{ bucketId: "gemini-weekly", remainingPpm: 1_000_000, resetAtMs: weekReset }] },
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        eventsBatch: [],
+      },
+    });
+    await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        quotaSample: { sampledAtMinuteMs: h.getNowMs(), buckets: [{ bucketId: "gemini-weekly", remainingPpm: 1_000_000, resetAtMs: weekReset }] },
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        eventsBatch: [],
+      },
+    });
+
+    // Two concurrent rounds: A & B each spend $4 during a 1% drop ($8 total / 1% -> true $800 pool),
+    // and BOTH maliciously/naively submit local calibrationSamples implying $400!
+    for (let round = 1; round <= 2; round++) {
+      h.advanceMs(120_000);
+      const rem = 1_000_000 - round * 10_000;
+      await devA.signedFetch({
+        method: "POST",
+        path: "/api/v1/sync/pulse",
+        body: {
+          schemaVersion: 2,
+          familyId,
+          activeAccountBlindId: alice,
+          knownPolicyRevision: 1,
+          quotaSample: { sampledAtMinuteMs: h.getNowMs(), buckets: [{ bucketId: "gemini-weekly", remainingPpm: rem, resetAtMs: weekReset }] },
+          syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+          calibrationSamples: [
+            { bucketId: "gemini-weekly", windowResetAtMs: weekReset, deltaRemainingPpm: 10_000, deltaCostMicroUsd: 4_000_000, sampledAtMinuteMs: h.getNowMs() },
+            { bucketId: "gemini-weekly", windowResetAtMs: weekReset, deltaRemainingPpm: 10_000, deltaCostMicroUsd: 4_000_000, sampledAtMinuteMs: h.getNowMs() - 1000 },
+          ],
+          eventsBatch: [
+            {
+              eventId: `a${round}`.padEnd(64, "0"),
+              accountBlindId: alice,
+              bucketId: "gemini-weekly",
+              occurredMinuteMs: h.getNowMs(),
+              windowResetAtMs: weekReset,
+              totalTokens: 100_000,
+              costMicroUsd: 4_000_000,
+              pricingStatus: "priced",
+              payloadHash: `1${round}`.padEnd(64, "1"),
+            },
+          ],
+        },
+      });
+      await devB.signedFetch({
+        method: "POST",
+        path: "/api/v1/sync/pulse",
+        body: {
+          schemaVersion: 2,
+          familyId,
+          activeAccountBlindId: bob,
+          knownPolicyRevision: 1,
+          quotaSample: { sampledAtMinuteMs: h.getNowMs(), buckets: [{ bucketId: "gemini-weekly", remainingPpm: rem, resetAtMs: weekReset }] },
+          syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+          calibrationSamples: [
+            { bucketId: "gemini-weekly", windowResetAtMs: weekReset, deltaRemainingPpm: 10_000, deltaCostMicroUsd: 4_000_000, sampledAtMinuteMs: h.getNowMs() },
+            { bucketId: "gemini-weekly", windowResetAtMs: weekReset, deltaRemainingPpm: 10_000, deltaCostMicroUsd: 4_000_000, sampledAtMinuteMs: h.getNowMs() - 1000 },
+          ],
+          eventsBatch: [
+            {
+              eventId: `b${round}`.padEnd(64, "0"),
+              accountBlindId: bob,
+              bucketId: "gemini-weekly",
+              occurredMinuteMs: h.getNowMs(),
+              windowResetAtMs: weekReset,
+              totalTokens: 100_000,
+              costMicroUsd: 4_000_000,
+              pricingStatus: "priced",
+              payloadHash: `2${round}`.padEnd(64, "2"),
+            },
+          ],
+        },
+      });
+    }
+
+    const calSummary = await queryDashboardSummary(h.env.DB, familyId, h.getNowMs());
+    const gemCal = calSummary.calibrations.find((c) => c.bucketId === "gemini-weekly")!;
+    // Must stay at true $800 ($800_000_000 microUSD) via full_coverage_verified — NEVER poisoned to $400!
+    assert.equal(gemCal.medianFullPoolMicroUsd, 800_000_000);
+    assert.equal(gemCal.calibrationMode, "full_coverage_verified");
+  });
+
+  it("3. defers provisional personal lock when peer sync is pending (per-pool), keeps hard guards intact, and supports manual device retire without ledger wipe", async () => {
+    const h = await createV082Harness();
+    const familyId = "00000000-0000-4000-8000-000000008203";
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId, adminAccountBlindId: alice, privacyMode: "e2ee_strict" },
+    });
+    await h.dashFetch("POST", "/api/v1/dashboard/members", {
+      headers: h.adminHdr,
+      body: { accountBlindId: bob, role: "member", accessPolicy: "authorized" },
+    });
+    const devA = await h.enrollDevice({ deviceId: "11111111-1111-4111-8111-000000008221", boundAccountBlindId: alice });
+    const devB = await h.enrollDevice({ deviceId: "22222222-2222-4222-8222-000000008222", boundAccountBlindId: bob });
+    const weekReset = h.getNowMs() + 6 * 86_400_000;
+
+    // Alice establishes initial watermark, then stops scanning (stale coverage)
+    await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [
+            { bucketId: "gemini-weekly", remainingPpm: 1_000_000, resetAtMs: weekReset },
+            { bucketId: "3p-weekly", remainingPpm: 1_000_000, resetAtMs: weekReset },
+          ],
+        },
+        eventsBatch: [],
+      },
+    });
+    // Advance 10m: Alice sends heartbeat ONLY (`scanCompleted: false`) -> MUST NOT advance usage_through_at_ms!
+    h.advanceMs(10 * 60_000);
+    await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: false, usageThroughAtMs: h.getNowMs(), batchComplete: false },
+        eventsBatch: [],
+      },
+    });
+
+    // Bob reports $290 (36.25% > 35% elastic cap) on gemini-weekly while official pool is 55% remaining (45% used)
+    // Because Alice's device is unverified (`pending_peer_sync`), Bob's provisional personal lock MUST be deferred!
+    const pBob = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 550_000, resetAtMs: weekReset }],
+        },
+        eventsBatch: [
+          {
+            eventId: "c".repeat(64),
+            accountBlindId: bob,
+            bucketId: "gemini-weekly",
+            occurredMinuteMs: h.getNowMs(),
+            windowResetAtMs: weekReset,
+            totalTokens: 500_000,
+            costMicroUsd: 290_000_000,
+            pricingStatus: "priced",
+            payloadHash: "d".repeat(64),
+          },
+        ],
+      },
+    });
+    assert.equal(pBob.status, 200);
+    const pBobJson = (await pBob.json()) as {
+      myBucketBudgets: Array<{
+        bucketId: string;
+        provisionalUsage?: boolean;
+        deferredPersonalLock?: boolean;
+        verificationState?: string;
+      }>;
+      lockedBuckets?: string[];
+    };
+    const gemB = pBobJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")!;
+    assert.equal(gemB.verificationState, "pending_peer_sync");
+    assert.equal(gemB.provisionalUsage, true);
+    assert.equal(gemB.deferredPersonalLock, true);
+    assert.ok(!(pBobJson.lockedBuckets ?? []).includes("gemini-weekly"));
+
+    // Hard guard: when official pool drops to 0% remaining, lock is NEVER deferred even with pending peer sync!
+    h.advanceMs(60_000);
+    const pZeroPool = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 0, resetAtMs: weekReset }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const pZeroJson = (await pZeroPool.json()) as {
+      myBucketBudgets: Array<{ bucketId: string; deferredPersonalLock?: boolean }>;
+      lockedBuckets?: string[];
+    };
+    assert.equal(
+      pZeroJson.myBucketBudgets.find((b) => b.bucketId === "gemini-weekly")?.deferredPersonalLock,
+      false,
+    );
+    assert.ok((pZeroJson.lockedBuckets ?? []).includes("gemini-weekly"));
+
+    // Manual device retire removes Alice's offline device from expected pool coverage WITHOUT wiping ledger!
+    const retireResp = await h.dashFetch("POST", "/api/v1/dashboard/devices", {
+      headers: h.adminHdr,
+      body: { deviceId: devA.deviceId, action: "retire" },
+    });
+    assert.equal(retireResp.status, 200);
+    h.advanceMs(60_000);
+    const pAfterRetire = await devB.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: bob,
+        knownPolicyRevision: 1,
+        syncCoverage: { scanCompleted: true, usageThroughAtMs: h.getNowMs(), batchComplete: true },
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [{ bucketId: "gemini-weekly", remainingPpm: 600_000, resetAtMs: weekReset }],
+        },
+        eventsBatch: [],
+      },
+    });
+    const pRetireJson = (await pAfterRetire.json()) as {
+      poolVerification?: Array<{ bucketId: string; state: string; expectedDeviceCount: number; coveredDeviceCount: number }>;
+    };
+    const pv = pRetireJson.poolVerification?.find((x) => x.bucketId === "gemini-weekly");
+    assert.equal(pv?.state, "verified");
+    assert.equal(pv?.expectedDeviceCount, 1);
+    assert.equal(pv?.coveredDeviceCount, 1);
+  });
+
+  it("4. returns rich Section 1 SelfBoostReceipt (25/35/40% + weekly_exhausted) and non-consuming 409 sample_stale on >15m sample", async () => {
+    const h = await createV082Harness();
+    const familyId = "00000000-0000-4000-8000-000000008204";
+    const alice = "a".repeat(64);
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId, adminAccountBlindId: alice, privacyMode: "e2ee_strict" },
+    });
+    const devA = await h.enrollDevice({ deviceId: "11111111-1111-4111-8111-000000008231", boundAccountBlindId: alice });
+    const reset5h = h.getNowMs() + 4 * 3_600_000;
+    const resetWeek = h.getNowMs() + 6 * 86_400_000;
+
+    // Seed 5h sample (pool 65% -> 35% elastic ceiling) + weekly sample (healthy)
+    await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [
+            { bucketId: "gemini-5h", remainingPpm: 650_000, resetAtMs: reset5h },
+            { bucketId: "gemini-weekly", remainingPpm: 900_000, resetAtMs: resetWeek },
+          ],
+        },
+        eventsBatch: [],
+      },
+    });
+
+    // Advance 16 minutes -> sample becomes stale (>15m) -> 409 sample_stale with boostConsumed: false!
+    h.advanceMs(16 * 60_000);
+    const staleBoost = await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/agent/grant-request",
+      body: {
+        grantId: crypto.randomUUID(),
+        familyId,
+        accountBlindId: alice,
+        bucketId: "gemini-5h",
+        windowResetAtMs: reset5h,
+        requestedExtraPpm: 150_000,
+        selfBoost: true,
+        e2eeReasonBlob: null,
+      },
+    });
+    assert.equal(staleBoost.status, 409);
+    const staleJson = (await staleBoost.json()) as {
+      error: string;
+      boostConsumed: boolean;
+      sampleAgeMs: number;
+    };
+    assert.equal(staleJson.error, "sample_stale");
+    assert.equal(staleJson.boostConsumed, false);
+    assert.ok(staleJson.sampleAgeMs > 900_000);
+
+    // Refresh official sample AND exhaust weekly personal share (36% > 35% elastic) -> boost succeeds,
+    // proving stale attempt did NOT consume boost, AND receipt flags `usableNow: false, blockingReason: "weekly_exhausted"`!
+    await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        quotaSample: {
+          sampledAtMinuteMs: h.getNowMs(),
+          buckets: [
+            { bucketId: "gemini-5h", remainingPpm: 650_000, resetAtMs: reset5h },
+            { bucketId: "gemini-weekly", remainingPpm: 600_000, resetAtMs: resetWeek },
+          ],
+        },
+        eventsBatch: [
+          {
+            eventId: "e".repeat(64),
+            accountBlindId: alice,
+            bucketId: "gemini-weekly",
+            occurredMinuteMs: h.getNowMs(),
+            windowResetAtMs: resetWeek,
+            totalTokens: 500_000,
+            costMicroUsd: 290_000_000, // 36.25% of $800 > 35% elastic
+            pricingStatus: "priced",
+            payloadHash: "f".repeat(64),
+          },
+        ],
+      },
+    });
+
+    const grantId = crypto.randomUUID();
+    const okBoost = await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/agent/grant-request",
+      body: {
+        grantId,
+        familyId,
+        accountBlindId: alice,
+        bucketId: "gemini-5h",
+        windowResetAtMs: reset5h,
+        requestedExtraPpm: 150_000,
+        selfBoost: true,
+        e2eeReasonBlob: null,
+      },
+    });
+    assert.equal(okBoost.status, 200);
+    const receipt = (await okBoost.json()) as {
+      ok: boolean;
+      grantId: string;
+      selfBoosted: boolean;
+      previousCeilingPpm: number;
+      effectiveCeilingPpm: number;
+      approvedExtraPpm: number;
+      usableNow: boolean;
+      blockingReason: string;
+      pairedWeeklyBucketId: string;
+    };
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.grantId, grantId);
+    assert.equal(receipt.selfBoosted, true);
+    assert.equal(receipt.previousCeilingPpm, 350_000);
+    assert.equal(receipt.effectiveCeilingPpm, 500_000);
+    assert.equal(receipt.approvedExtraPpm, 150_000);
+    assert.equal(receipt.usableNow, false);
+    assert.equal(receipt.blockingReason, "weekly_exhausted");
+    assert.equal(receipt.pairedWeeklyBucketId, "gemini-weekly");
+  });
+
+  it("5. previews historical adjustments dry-run and applies idempotently without double-deduction", async () => {
+    const h = await createV082Harness();
+    const familyId = "00000000-0000-4000-8000-000000008205";
+    const alice = "a".repeat(64);
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId, adminAccountBlindId: alice, privacyMode: "e2ee_strict" },
+    });
+    const resetMs = h.getNowMs() + 5 * 3_600_000;
+    const dayKey = new Date(h.getNowMs()).toISOString().slice(0, 10);
+
+    // Seed 2 duplicate-payload events ($10 each) + 1 provisional Gemini event ($10 -> revalues to $8)
+    const dupHash = "1".repeat(64);
+    h.d1.sqlite
+      .prepare(
+        `INSERT INTO usage_events (family_id, device_id, event_id, account_blind_id, bucket_id, occurred_minute_ms, window_reset_at_ms, total_tokens, cost_micro_usd, pricing_status, payload_hash)
+         VALUES (?, 'dev1', ?, ?, 'gemini-5h', ?, ?, 1000, 10000000, 'priced', ?),
+                (?, 'dev2', ?, ?, 'gemini-5h', ?, ?, 1000, 10000000, 'priced', ?),
+                (?, 'dev1', ?, ?, 'gemini-5h', ?, ?, 1000, 10000000, 'provisional_priced', ?)`,
+      )
+      .run(
+        familyId, "a".repeat(64), alice, h.getNowMs(), resetMs, dupHash,
+        familyId, "b".repeat(64), alice, h.getNowMs() + 1000, resetMs, dupHash,
+        familyId, "c".repeat(64), alice, h.getNowMs() + 2000, resetMs, "2".repeat(64),
+      );
+    h.d1.sqlite
+      .prepare(
+        `INSERT INTO usage_rollups_daily (family_id, day_key, account_blind_id, bucket_id, steps_count, total_tokens, cost_micro_usd, provisional_count, updated_at_ms)
+         VALUES (?, ?, ?, 'gemini-5h', 3, 3000, 30000000, 1, ?)`,
+      )
+      .run(familyId, dayKey, alice, h.getNowMs());
+
+    const prevResp = await h.dashFetch("POST", "/api/v1/dashboard/adjustments/preview", {
+      headers: h.adminHdr,
+      body: { reasonKind: "fork_dedup_and_pricing" },
+    });
+    assert.equal(prevResp.status, 200);
+    const prev = (await prevResp.json()) as {
+      ok: boolean;
+      previewHash: string;
+      totalBeforeCostMicroUsd: number;
+      totalAfterCostMicroUsd: number;
+      totalNetDeltaMicroUsd: number;
+      affectedWindows: Array<{ forkDedupDeltaMicroUsd: number; pricingRevaluationDeltaMicroUsd: number }>;
+    };
+    assert.equal(prev.totalBeforeCostMicroUsd, 30_000_000);
+    assert.equal(prev.totalAfterCostMicroUsd, 18_000_000);
+    assert.equal(prev.totalNetDeltaMicroUsd, -12_000_000);
+    assert.equal(prev.affectedWindows[0]?.forkDedupDeltaMicroUsd, -10_000_000);
+    assert.equal(prev.affectedWindows[0]?.pricingRevaluationDeltaMicroUsd, -2_000_000);
+
+    // Wrong previewHash rejected (409)
+    const badApply = await h.dashFetch("POST", "/api/v1/dashboard/adjustments/apply", {
+      headers: h.adminHdr,
+      body: {
+        adjustmentBatchId: crypto.randomUUID(),
+        previewHash: "0".repeat(64),
+        reasonKind: "fork_dedup_and_pricing",
+      },
+    });
+    assert.equal(badApply.status, 409);
+
+    // Valid apply + duplicate idempotent apply (NEVER deducts twice!)
+    const batchId = crypto.randomUUID();
+    const apply1 = await h.dashFetch("POST", "/api/v1/dashboard/adjustments/apply", {
+      headers: h.adminHdr,
+      body: {
+        adjustmentBatchId: batchId,
+        previewHash: prev.previewHash,
+        reasonKind: "fork_dedup_and_pricing",
+      },
+    });
+    assert.equal(apply1.status, 200);
+    const a1Json = (await apply1.json()) as { alreadyApplied: boolean; totalNetDeltaMicroUsd: number };
+    assert.equal(a1Json.alreadyApplied, false);
+    assert.equal(a1Json.totalNetDeltaMicroUsd, -12_000_000);
+
+    const apply2 = await h.dashFetch("POST", "/api/v1/dashboard/adjustments/apply", {
+      headers: h.adminHdr,
+      body: {
+        adjustmentBatchId: batchId,
+        previewHash: prev.previewHash,
+        reasonKind: "fork_dedup_and_pricing",
+      },
+    });
+    assert.equal(apply2.status, 200);
+    const a2Json = (await apply2.json()) as { alreadyApplied: boolean; totalNetDeltaMicroUsd: number };
+    assert.equal(a2Json.alreadyApplied, true);
+
+    const rollup = h.d1.sqlite
+      .prepare(`SELECT cost_micro_usd, provisional_count FROM usage_rollups_daily WHERE family_id = ?`)
+      .get(familyId) as { cost_micro_usd: number; provisional_count: number };
+    assert.equal(rollup.cost_micro_usd, 18_000_000);
+    assert.equal(rollup.provisional_count, 0);
+  });
+
+  it("6. fixes live VPS #10 anomalies: /healthz 200, OPTIONS 204, 54s high-water dedup, rapid-overlap nonce grace, routine chat-delete info, and >24h verified integrity consistency", async () => {
+    const h = await createV082Harness({ singleOrigin: false });
+
+    // Dual-domain /healthz & /health return 200 + X-Agy-Release; OPTIONS returns 204 null body
+    for (const host of ["api.v082.test", "dash.v082.test"]) {
+      for (const path of ["/health", "/healthz"]) {
+        const res = await worker.fetch(new Request(`https://${host}${path}`), h.env);
+        assert.equal(res.status, 200);
+        const body = (await res.json()) as { ok: boolean; status: string };
+        assert.equal(body.ok, true);
+        assert.equal(body.status, "ok");
+      }
+    }
+    const optRes = await worker.fetch(
+      new Request("https://api.v082.test/api/v1/sync/pulse", { method: "OPTIONS" }),
+      h.env,
+    );
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers.get("content-type"), null);
+    assert.equal(await optRes.text(), "");
+
+    // 54s jitter in usage_bucket_high_water reuses 1 canonical row (no duplicate split!)
+    const famId = "00000000-0000-4000-8000-000000008206";
+    const alice = "a".repeat(64);
+    const resetBase = h.getNowMs() + 7 * 86_400_000;
+    await upsertBucketHighWaterMonotonic(h.env.DB, {
+      familyId: famId,
+      accountBlindId: alice,
+      bucketId: "gemini-weekly",
+      windowResetAtMs: resetBase,
+      totalTokens: 100_000,
+      costMicroUsd: 5_000_000,
+      stepsCount: 10,
+      nowMs: h.getNowMs(),
+    });
+    await upsertBucketHighWaterMonotonic(h.env.DB, {
+      familyId: famId,
+      accountBlindId: alice,
+      bucketId: "gemini-weekly",
+      windowResetAtMs: resetBase + 54_000, // 54s provider jitter!
+      totalTokens: 150_000,
+      costMicroUsd: 7_500_000,
+      stepsCount: 15,
+      nowMs: h.getNowMs() + 60_000,
+    });
+    const hwCount = h.d1.sqlite
+      .prepare(`SELECT COUNT(*) AS cnt, MAX(max_total_tokens) AS max_t FROM usage_bucket_high_water WHERE family_id = ?`)
+      .get(famId) as { cnt: number; max_t: number };
+    assert.equal(hwCount.cnt, 1);
+    assert.equal(hwCount.max_t, 150_000);
+
+    // Routine single-small-chat sidebar deletion -> "info"; in-place shrinkage -> "high"
+    assert.equal(
+      classifySessionWipeSeverity(
+        [{ priorTokens: 40_000, incomingTokens: 0 }],
+        { priorTokens: 40_000, incomingTokens: 0 },
+      ),
+      "info",
+    );
+    assert.equal(
+      classifySessionWipeSeverity(
+        [{ priorTokens: 50_000, incomingTokens: 1_000 }],
+        { priorTokens: 50_000, incomingTokens: 1_000 },
+      ),
+      "high",
+    );
+
+    // summarizeMemberIntegrity preserves >24h verified & accurate issueOnOtherDevice
+    const now = h.getNowMs();
+    const idleVerified = {
+      status: "active",
+      integrityStatus: "verified" as const,
+      clientVersion: HUB_VERSION,
+      lastIntegrityAtMs: now - MEMBER_IDLE_WINDOW_MS - 3_600_000,
+    };
+    const activeMismatch = {
+      status: "active",
+      integrityStatus: "mismatch" as const,
+      clientVersion: HUB_VERSION,
+      lastIntegrityAtMs: now - 10_000,
+    };
+    assert.equal(summarizeMemberIntegrity([idleVerified], now).integrityStatus, "verified");
+    const multi = summarizeMemberIntegrity([idleVerified, activeMismatch], now);
+    assert.equal(multi.integrityStatus, "mismatch");
+    assert.equal(multi.issueOnOtherDevice, true);
+
+    // Rapid overlapping pulse (694ms apart) with missing nonce on official-hash verified device
+    // stays verified and preserves pending expected_attest_nonce!
+    await h.dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: h.adminHdr,
+      body: { familyId: famId, adminAccountBlindId: alice, privacyMode: "e2ee_strict" },
+    });
+    const officialHash = "c".repeat(64);
+    await h.dashFetch("PUT", "/api/v1/dashboard/integrity-hashes", {
+      headers: h.adminHdr,
+      body: { expectedClientHashes: [officialHash] },
+    });
+    const devA = await h.enrollDevice({ deviceId: "11111111-1111-4111-8111-000000008241", boundAccountBlindId: alice });
+    const p1 = await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId: famId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        clientIntegrity: { clientVersion: HUB_VERSION, manifestHash: officialHash, hookSeq: 10 },
+        eventsBatch: [],
+      },
+    });
+    const p1Json = (await p1.json()) as { nextAttestNonce: string };
+    assert.ok(p1Json.nextAttestNonce);
+
+    // 694ms later: concurrent overlapping pulse omits attestReplyNonce -> stays verified & preserves nonce!
+    h.advanceMs(694);
+    const pOverlap = await devA.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId: famId,
+        activeAccountBlindId: alice,
+        knownPolicyRevision: 1,
+        clientIntegrity: { clientVersion: HUB_VERSION, manifestHash: officialHash, hookSeq: 10 },
+        eventsBatch: [],
+      },
+    });
+    const pOverlapJson = (await pOverlap.json()) as { nextAttestNonce: string };
+    assert.equal(pOverlapJson.nextAttestNonce, p1Json.nextAttestNonce);
+    const devRow = h.d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(devA.deviceId) as { integrity_status: string };
+    assert.equal(devRow.integrity_status, "verified");
+  });
+
+  it("7. backfills 0001..0007 -> 0008 existing 0%/0% seats to allocation_mode='excluded' and preserves 4x25% paying members on policies/preview", async () => {
+    // Reproduce exact live production upgrade shape: 1 admin at 0%/0% + 4 authorized members at 25% each
+    const d1 = createD1Sqlite(ALL_MIGRATIONS.slice(0, 7)); // Apply 0001..0007 ONLY first!
+    const familyId = "00000000-0000-4000-8000-000000008207";
+    const admin = "a".repeat(64);
+    const members4 = ["1", "2", "3", "4"].map((c) => c.repeat(64));
+    const nowMs = 1_798_300_000_000;
+
+    d1.sqlite
+      .prepare(
+        `INSERT INTO families (family_id, privacy_mode, policy_revision, created_at_ms, owner_account_blind_id)
+         VALUES (?, 'e2ee_strict', 3, ?, ?)`,
+      )
+      .run(familyId, nowMs, admin);
+    d1.sqlite
+      .prepare(
+        `INSERT INTO family_accounts (account_blind_id, family_id, role, access_policy, status, updated_at_ms)
+         VALUES (?, ?, 'admin', 'authorized', 'active', ?)`,
+      )
+      .run(admin, familyId, nowMs);
+    for (const mId of members4) {
+      d1.sqlite
+        .prepare(
+          `INSERT INTO family_accounts (account_blind_id, family_id, role, access_policy, status, updated_at_ms)
+           VALUES (?, ?, 'member', 'authorized', 'active', ?)`,
+        )
+        .run(mId, familyId, nowMs);
+    }
+
+    const insPol = d1.sqlite.prepare(
+      `INSERT INTO member_quota_policies (
+         family_id, account_blind_id, bucket_id, allocated_ppm,
+         burst_max_ppm, elastic_freeze_floor_ppm,
+         tail_burst_max_ppm, tail_pool_floor_ppm, tail_window_minutes,
+         hard_block_enabled, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, 600000, ?, 500000, 60, 1, ?)`,
+    );
+    for (const bId of ["3p-5h", "3p-weekly", "gemini-5h", "gemini-weekly"]) {
+      // Admin seat at 0% / 0% (non-participating observer/owner)
+      insPol.run(familyId, admin, bId, 0, 0, 0, nowMs);
+      // 4 paying members at 25% each (total = 1,000,000 ppm)
+      for (const mId of members4) {
+        insPol.run(familyId, mId, bId, 250_000, 350_000, 400_000, nowMs);
+      }
+    }
+
+    // Apply 0008 migration on top of populated v0.8.1 database!
+    d1.sqlite.exec(
+      readFileSync(resolve(MIGRATIONS_DIR, "0008_v082_experience_reliability.sql"), "utf8"),
+    );
+
+    // 1. Verify SQLite migration backfilled admin 0%/0% rows to 'excluded' and kept members at 'auto'
+    const adminModes = d1.sqlite
+      .prepare(
+        `SELECT bucket_id, allocation_mode FROM member_quota_policies
+         WHERE family_id = ? AND account_blind_id = ?`,
+      )
+      .all(familyId, admin) as Array<{ bucket_id: string; allocation_mode: string }>;
+    assert.equal(adminModes.length, 4);
+    for (const row of adminModes) {
+      assert.equal(row.allocation_mode, "excluded", `Expected ${row.bucket_id} backfilled to excluded`);
+    }
+
+    // 2. Wire upgraded DB into Worker and verify POST /api/v1/dashboard/policies/preview
+    //    preserves admin=0% (excluded) and all 4 paying members=250,000 ppm (25%)!
+    const doNs = createDoNamespace();
+    const adminToken = "v082-upgrade-admin-token-32bytes-sec";
+    const env: Env = {
+      DB: d1,
+      FAMILY_HUB: doNs,
+      DASHBOARD_HOST: "dash.v082.test",
+      AGENT_API_HOST: "api.v082.test",
+      SERVER_ACCESS_PEPPER: "v082-upgrade-pepper-32bytes-secret!",
+      DASHBOARD_ADMIN_TOKEN: adminToken,
+      __TEST_NOW_MS: () => nowMs,
+    };
+    doNs.bindEnv(env);
+
+    const previewReq = (body: unknown) =>
+      worker.fetch(
+        new Request("https://dash.v082.test/api/v1/dashboard/policies/preview", {
+          method: "POST",
+          headers: {
+            Host: "dash.v082.test",
+            "X-Agy-Admin-Token": adminToken,
+            "X-Requested-With": "agy-fc-dashboard",
+            Origin: "https://dash.v082.test",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+        env,
+      );
+
+    // Case A: applyToAllAuthorized auto-rebalance preview -> admin stays 0%, 4 members stay 250,000!
+    const prevAll = await previewReq({
+      applyToAllAuthorized: true,
+      policies: [
+        {
+          accountBlindId: members4[0]!,
+          bucketId: "gemini-weekly",
+          allocatedPpm: 250_000,
+          allocationMode: "auto",
+          burstMaxPpm: 350_000,
+        },
+      ],
+    });
+    assert.equal(prevAll.status, 200);
+    const prevAllJson = (await prevAll.json()) as {
+      bucketTotalsPpm: Record<string, number>;
+      items: Array<{ accountBlindId: string; allocationMode: string; proposedAllocatedPpm: number }>;
+    };
+    assert.equal(prevAllJson.bucketTotalsPpm["gemini-weekly"], 1_000_000);
+    const adminItemAll = prevAllJson.items.find((x) => x.accountBlindId === admin)!;
+    assert.equal(adminItemAll.allocationMode, "excluded");
+    assert.equal(adminItemAll.proposedAllocatedPpm, 0);
+    for (const mId of members4) {
+      const mItem = prevAllJson.items.find((x) => x.accountBlindId === mId)!;
+      assert.equal(mItem.proposedAllocatedPpm, 250_000);
+    }
+
+    // Case B: Defense-in-depth — even if an un-backfilled legacy row somehow had allocation_mode='auto'
+    // with allocated_ppm=0 AND burst_max_ppm=0, preview STILL keeps it 0% excluded!
+    d1.sqlite
+      .prepare(
+        `UPDATE member_quota_policies SET allocation_mode = 'auto'
+         WHERE family_id = ? AND account_blind_id = ? AND bucket_id = '3p-weekly'`,
+      )
+      .run(familyId, admin);
+    const prevDef = await previewReq({
+      applyToAllAuthorized: true,
+      policies: [
+        {
+          accountBlindId: members4[0]!,
+          bucketId: "3p-weekly",
+          allocatedPpm: 250_000,
+          allocationMode: "auto",
+          burstMaxPpm: 350_000,
+        },
+      ],
+    });
+    assert.equal(prevDef.status, 200);
+    const prevDefJson = (await prevDef.json()) as {
+      items: Array<{ accountBlindId: string; allocationMode: string; proposedAllocatedPpm: number }>;
+    };
+    assert.equal(
+      prevDefJson.items.find((x) => x.accountBlindId === admin)?.proposedAllocatedPpm,
+      0,
+    );
+    assert.equal(
+      prevDefJson.items.find((x) => x.accountBlindId === admin)?.allocationMode,
+      "excluded",
+    );
+    for (const mId of members4) {
+      assert.equal(
+        prevDefJson.items.find((x) => x.accountBlindId === mId)?.proposedAllocatedPpm,
+        250_000,
+      );
+    }
+  });
+});

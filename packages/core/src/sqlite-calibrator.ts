@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +21,60 @@ import {
 
 export const MAX_SINGLE_DB_SNAPSHOT_BYTES = 64 * 1024 * 1024; // 64 MiB per DB (`docs/03` §3.2(3))
 export const MAX_BATCH_SNAPSHOT_BYTES = 128 * 1024 * 1024; // 128 MiB per scan batch
+export const SQLITE_READ_BUSY_TIMEOUT_MS = 5_000;
+
+/**
+ * Computes deterministic 22-char base64url SHA-256 digest of a raw SQLite metadata blob
+ * (matches reference `sha256(rawMetadataBlob).base64url.slice(0, 22)`).
+ */
+export function computeMetadataBlobDigest(blob: Uint8Array): string {
+  return createHash("sha256").update(blob).digest("base64url").slice(0, 22);
+}
+
+/**
+ * Combines a 22-char base blob digest with its per-session occurrence ordinal (`:0`, `:1`, ...)
+ * so genuinely repeated identical turns within one conversation are NEVER dropped.
+ */
+export function formatStepFingerprint(
+  baseDigest: string,
+  ordinal: number,
+): string {
+  const safeOrd =
+    Number.isInteger(ordinal) && ordinal >= 0 ? ordinal : 0;
+  return `${baseDigest}:${safeOrd}`;
+}
+
+function computeSqliteStepBlobDigest(
+  metaBytes: Uint8Array | null,
+  genBytes: Uint8Array | null,
+  hasDirectUsageInMeta: boolean,
+): string | null {
+  if (metaBytes && metaBytes.byteLength > 0) {
+    if (hasDirectUsageInMeta || !genBytes || genBytes.byteLength === 0) {
+      return computeMetadataBlobDigest(metaBytes);
+    }
+    // When `steps.metadata` is only a tiny `gen_metadata` index pointer without embedded usage,
+    // combine both blobs so two independent sessions with identical idx=1 never falsely collide,
+    // while forks/copies carrying both blobs still produce the exact same deterministic digest.
+    const combined = new Uint8Array(metaBytes.byteLength + 1 + genBytes.byteLength);
+    combined.set(metaBytes, 0);
+    combined[metaBytes.byteLength] = 0x00;
+    combined.set(genBytes, metaBytes.byteLength + 1);
+    return computeMetadataBlobDigest(combined);
+  }
+  if (genBytes && genBytes.byteLength > 0) {
+    return computeMetadataBlobDigest(genBytes);
+  }
+  return null;
+}
+
+function applyBusyTimeoutPragma(db: DatabaseSync): void {
+  try {
+    db.exec(`PRAGMA busy_timeout = ${SQLITE_READ_BUSY_TIMEOUT_MS};`);
+  } catch {
+    // Immutable / read-only connections already receive the constructor `timeout` option
+  }
+}
 
 export interface SqliteScanBatchBudget {
   bytesCopiedSoFar: number;
@@ -87,7 +141,11 @@ function copyHotDbSnapshotAndQuery<T>(
 
     // Open isolated snapshot copy in `%TEMP%` so WAL merges locally with 0 locks on the live IDE session DB!
     const { DatabaseSync: SqliteDatabaseSync } = loadSqliteSync();
-    db = new SqliteDatabaseSync(snapDbPath, { open: true });
+    db = new SqliteDatabaseSync(snapDbPath, {
+      open: true,
+      timeout: SQLITE_READ_BUSY_TIMEOUT_MS,
+    });
+    applyBusyTimeoutPragma(db);
     return queryFn(db);
   } finally {
     try {
@@ -133,7 +191,9 @@ export function openReadOnlyDatabase<T>(
       roDb = new SqliteDatabaseSync(toImmutableSqliteUri(resolvedDbPath), {
         open: true,
         readOnly: true,
+        timeout: SQLITE_READ_BUSY_TIMEOUT_MS,
       });
+      applyBusyTimeoutPragma(roDb);
       const result = queryFn(roDb);
       roDb.close();
       roDb = null;
@@ -186,6 +246,10 @@ export interface SessionSqliteCalibrationResult {
   readonly stepThinkingAlreadyInOutput: ReadonlyMap<number, boolean>;
   /** Map of `stepIndex -> fallback modelName` extracted from `gen_metadata` (`field 1 -> 21 / 19`). */
   readonly stepModels: ReadonlyMap<number, string>;
+  /** Map of `stepIndex -> deterministic stepFingerprint` (`sha256(rawMetadataBlob).base64url.slice(0,22):ordinal`). */
+  readonly stepFingerprints?: ReadonlyMap<number, string>;
+  /** Map of `stepIndex -> base 22-char metadata blob digest` without repeat ordinal. */
+  readonly stepBlobDigests?: ReadonlyMap<number, string>;
   /** Sum of hidden background compaction tokens (`steps` `step_type = 23`). */
   readonly compactionTokensTotal: number;
   /** Latest Protobuf wire schema drift health snapshot (`D-10`). */
@@ -216,6 +280,8 @@ export function calibrateSessionFromSqlite(
     stepThinkingTokens: new Map(),
     stepThinkingAlreadyInOutput: new Map(),
     stepModels: new Map(),
+    stepFingerprints: new Map(),
+    stepBlobDigests: new Map(),
     compactionTokensTotal: 0,
     schemaHealth: getGlobalLsSchemaHealth(),
   };
@@ -241,12 +307,13 @@ export function calibrateSessionFromSqlite(
             modelName: string | null;
             thinkingTokens: number | null;
             thinkingAlreadyInOutput: boolean;
+            rawBytes: Uint8Array;
           }
         >();
 
         if (tableNames.has("gen_metadata")) {
           const genRows = db
-            .prepare("SELECT idx, data FROM gen_metadata")
+            .prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC")
             .all() as Array<{ idx?: number; data?: unknown }>;
           for (const row of genRows) {
             if (typeof row.idx !== "number") {
@@ -269,6 +336,7 @@ export function calibrateSessionFromSqlite(
               modelName: decoded.modelName,
               thinkingTokens: decoded.thinkingTokens,
               thinkingAlreadyInOutput,
+              rawBytes: bytes,
             });
           }
         }
@@ -276,7 +344,18 @@ export function calibrateSessionFromSqlite(
         const stepThinkingTokens = new Map<number, number>();
         const stepThinkingAlreadyInOutput = new Map<number, boolean>();
         const stepModels = new Map<number, string>();
+        const stepFingerprints = new Map<number, string>();
+        const stepBlobDigests = new Map<number, string>();
+        const digestRepeatCounts = new Map<string, number>();
         let compactionTokensTotal = 0;
+
+        const recordStepFingerprint = (stepIdx: number, baseDigest: string | null) => {
+          if (!baseDigest) return;
+          const ordinal = digestRepeatCounts.get(baseDigest) ?? 0;
+          digestRepeatCounts.set(baseDigest, ordinal + 1);
+          stepBlobDigests.set(stepIdx, baseDigest);
+          stepFingerprints.set(stepIdx, formatStepFingerprint(baseDigest, ordinal));
+        };
 
         if (tableNames.has("steps")) {
           const stepCols = new Set(
@@ -290,8 +369,8 @@ export function calibrateSessionFromSqlite(
           const stepRows = db
             .prepare(
               hasStatusCol
-                ? "SELECT idx, step_type, status, metadata FROM steps WHERE step_type IN (15, 23)"
-                : "SELECT idx, step_type, metadata FROM steps WHERE step_type IN (15, 23)",
+                ? "SELECT idx, step_type, status, metadata FROM steps WHERE step_type IN (15, 23) ORDER BY idx ASC"
+                : "SELECT idx, step_type, metadata FROM steps WHERE step_type IN (15, 23) ORDER BY idx ASC",
             )
             .all() as Array<{
             idx?: number;
@@ -304,20 +383,64 @@ export function calibrateSessionFromSqlite(
             const stepIdx = typeof sRow.idx === "number" ? sRow.idx : -1;
             const metaBytes = toUint8Array(sRow.metadata);
 
-            if (sRow.step_type === 23 && metaBytes) {
-              compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+            if (sRow.step_type === 23) {
+              if (metaBytes) {
+                compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+              }
+              if (
+                stepIdx >= 0 &&
+                (!hasStatusCol ||
+                  typeof sRow.status !== "number" ||
+                  BILLED_STEP_STATUSES.has(sRow.status))
+              ) {
+                const direct = metaBytes
+                  ? decodeStepDirectUsageMetadata(metaBytes)
+                  : null;
+                const explicitGenIdx = metaBytes
+                  ? decodeStepGenMetadataIndex(metaBytes)
+                  : null;
+                const gen =
+                  explicitGenIdx !== null ? genByIdx.get(explicitGenIdx) : undefined;
+                if (direct || gen) {
+                  if (gen) {
+                    if (
+                      typeof gen.thinkingTokens === "number" &&
+                      gen.thinkingTokens > 0
+                    ) {
+                      stepThinkingTokens.set(stepIdx, gen.thinkingTokens);
+                      stepThinkingAlreadyInOutput.set(
+                        stepIdx,
+                        gen.thinkingAlreadyInOutput,
+                      );
+                    }
+                    if (gen.modelName) {
+                      stepModels.set(stepIdx, gen.modelName);
+                    }
+                  } else if (direct?.modelName) {
+                    stepModels.set(stepIdx, direct.modelName);
+                  }
+                  recordStepFingerprint(
+                    stepIdx,
+                    computeSqliteStepBlobDigest(
+                      metaBytes,
+                      gen?.rawBytes ?? null,
+                      Boolean(direct),
+                    ),
+                  );
+                }
+              }
             } else if (sRow.step_type === 15 && stepIdx >= 0) {
               // Retain `status = 5` (compacted billed steps) along with completed/terminal statuses (3, 6, 7) or null.
               if (
                 hasStatusCol &&
                 typeof sRow.status === "number" &&
-                sRow.status !== 3 &&
-                sRow.status !== 5 &&
-                sRow.status !== 6 &&
-                sRow.status !== 7
+                !BILLED_STEP_STATUSES.has(sRow.status)
               ) {
                 continue;
               }
+              const direct = metaBytes
+                ? decodeStepDirectUsageMetadata(metaBytes)
+                : null;
               const linkedGenIdx = metaBytes
                 ? (decodeStepGenMetadataIndex(metaBytes) ?? stepIdx)
                 : stepIdx;
@@ -336,7 +459,17 @@ export function calibrateSessionFromSqlite(
                 if (gen.modelName) {
                   stepModels.set(stepIdx, gen.modelName);
                 }
+              } else if (direct?.modelName) {
+                stepModels.set(stepIdx, direct.modelName);
               }
+              recordStepFingerprint(
+                stepIdx,
+                computeSqliteStepBlobDigest(
+                  metaBytes,
+                  gen?.rawBytes ?? null,
+                  Boolean(direct),
+                ),
+              );
             }
           }
         }
@@ -354,6 +487,12 @@ export function calibrateSessionFromSqlite(
           if (!stepModels.has(gIdx) && gen.modelName) {
             stepModels.set(gIdx, gen.modelName);
           }
+          if (!stepFingerprints.has(gIdx)) {
+            recordStepFingerprint(
+              gIdx,
+              computeSqliteStepBlobDigest(null, gen.rawBytes, false),
+            );
+          }
         }
 
         return {
@@ -361,6 +500,8 @@ export function calibrateSessionFromSqlite(
           stepThinkingTokens,
           stepThinkingAlreadyInOutput,
           stepModels,
+          stepFingerprints,
+          stepBlobDigests,
           compactionTokensTotal,
           schemaHealth: getGlobalLsSchemaHealth(),
         };
@@ -497,6 +638,8 @@ export function readConversationSummariesIndex(
 
 export interface ExtractedConversationDbStep {
   readonly stepIndex: number;
+  /** SQLite step_type: `15` for model planner turns, `23` for billed compaction LLM turns. */
+  readonly stepType?: number;
   readonly model: string;
   readonly createdAtMs: number;
   readonly status: number | null;
@@ -505,6 +648,10 @@ export interface ExtractedConversationDbStep {
   readonly cacheReadTokens: number;
   readonly thinkingTokens: number;
   readonly thinkingAlreadyInOutput: boolean;
+  /** Raw 22-char base64url SHA-256 digest of the step metadata blob (without ordinal). */
+  readonly stepBlobDigest?: string;
+  /** Deterministic step fingerprint: `<baseDigest>:<perSessionOrdinal>` (`:0`, `:1`, ...). */
+  readonly stepFingerprint?: string;
 }
 
 export interface ExtractedConversationDbResult {
@@ -588,6 +735,7 @@ export function extractStepsFromConversationSqlite(
             cacheReadTokens: number;
             thinkingTokens: number;
             thinkingAlreadyInOutput: boolean;
+            rawBytes: Uint8Array;
           }
         >();
 
@@ -616,13 +764,32 @@ export function extractStepsFromConversationSqlite(
               cacheReadTokens: decoded.cacheReadTokens ?? 0,
               thinkingTokens: think,
               thinkingAlreadyInOutput,
+              rawBytes: bytes,
             });
           }
         }
 
         const extractedSteps: ExtractedConversationDbStep[] = [];
         const consumedGenIndices = new Set<number>();
+        const digestRepeatCounts = new Map<string, number>();
         let compactionTokensTotal = 0;
+
+        const nextStepFingerprint = (
+          metaBytes: Uint8Array | null,
+          genBytes: Uint8Array | null,
+          hasDirectUsageInMeta: boolean,
+          fallbackKey: string,
+        ): { stepBlobDigest: string; stepFingerprint: string } => {
+          const baseDigest =
+            computeSqliteStepBlobDigest(metaBytes, genBytes, hasDirectUsageInMeta) ??
+            createHash("sha256").update(fallbackKey).digest("base64url").slice(0, 22);
+          const ordinal = digestRepeatCounts.get(baseDigest) ?? 0;
+          digestRepeatCounts.set(baseDigest, ordinal + 1);
+          return {
+            stepBlobDigest: baseDigest,
+            stepFingerprint: formatStepFingerprint(baseDigest, ordinal),
+          };
+        };
 
         if (tableNames.has("steps")) {
           const stepCols = new Set(
@@ -668,8 +835,97 @@ export function extractStepsFromConversationSqlite(
             const stepIdx = typeof sRow.idx === "number" ? sRow.idx : -1;
             const metaBytes = toUint8Array(sRow.metadata);
 
-            if (sRow.step_type === 23 && metaBytes) {
-              compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+            if (sRow.step_type === 23) {
+              if (metaBytes) {
+                compactionTokensTotal += decodeCompactionCheckpointTokens(metaBytes);
+              }
+              // Handle billed step_type = 23 compaction/summarization LLM calls cleanly where present!
+              if (stepIdx < 0) {
+                continue;
+              }
+              if (
+                hasStatus &&
+                typeof sRow.status === "number" &&
+                !BILLED_STEP_STATUSES.has(sRow.status)
+              ) {
+                continue;
+              }
+              const direct = metaBytes
+                ? decodeStepDirectUsageMetadata(metaBytes)
+                : null;
+              const explicitGenIdx = metaBytes
+                ? decodeStepGenMetadataIndex(metaBytes)
+                : null;
+              const gen =
+                explicitGenIdx !== null ? genByIdx.get(explicitGenIdx) : undefined;
+              if (!direct && !gen) {
+                continue;
+              }
+              if (gen && explicitGenIdx !== null) {
+                consumedGenIndices.add(explicitGenIdx);
+              }
+              const inputTokens = Math.max(
+                0,
+                gen?.inputTokens && gen.inputTokens > 0
+                  ? gen.inputTokens
+                  : (direct?.inputTokens ?? 0),
+              );
+              const outputTokens = Math.max(
+                0,
+                gen?.outputTokens && gen.outputTokens > 0
+                  ? gen.outputTokens
+                  : (direct?.outputTokens ?? 0),
+              );
+              const cacheReadTokens = Math.max(
+                0,
+                gen?.cacheReadTokens && gen.cacheReadTokens > 0
+                  ? gen.cacheReadTokens
+                  : (direct?.cacheReadTokens ?? 0),
+              );
+              const thinkingTokens = Math.max(
+                0,
+                gen?.thinkingTokens && gen.thinkingTokens > 0
+                  ? gen.thinkingTokens
+                  : (direct?.thinkingTokens ?? 0),
+              );
+              const thinkingAlreadyInOutput = gen
+                ? gen.thinkingAlreadyInOutput
+                : false;
+
+              if (
+                inputTokens === 0 &&
+                outputTokens === 0 &&
+                cacheReadTokens === 0 &&
+                thinkingTokens === 0
+              ) {
+                continue;
+              }
+
+              const model = gen?.modelName ?? direct?.modelName ?? "unknown";
+              const createdAtMs = normalizeDbTimestampMs(
+                sRow.ts_val ?? direct?.timestampMs,
+                fallbackTimeMs,
+              );
+              const { stepBlobDigest, stepFingerprint } = nextStepFingerprint(
+                metaBytes,
+                gen?.rawBytes ?? null,
+                Boolean(direct),
+                `23:${stepIdx}:${model}:${createdAtMs}:${inputTokens}:${outputTokens}:${cacheReadTokens}:${thinkingTokens}`,
+              );
+              extractedSteps.push({
+                stepIndex: stepIdx,
+                stepType: 23,
+                model,
+                createdAtMs,
+                status: typeof sRow.status === "number" ? sRow.status : null,
+                inputTokens,
+                outputTokens,
+                cacheReadTokens,
+                thinkingTokens,
+                thinkingAlreadyInOutput,
+                stepBlobDigest,
+                stepFingerprint,
+              });
               continue;
             }
             if (sRow.step_type !== 15 || stepIdx < 0) {
@@ -739,8 +995,15 @@ export function extractStepsFromConversationSqlite(
               sRow.ts_val ?? direct?.timestampMs,
               fallbackTimeMs,
             );
+            const { stepBlobDigest, stepFingerprint } = nextStepFingerprint(
+              metaBytes,
+              gen?.rawBytes ?? null,
+              Boolean(direct),
+              `15:${stepIdx}:${model}:${createdAtMs}:${inputTokens}:${outputTokens}:${cacheReadTokens}:${thinkingTokens}`,
+            );
             extractedSteps.push({
               stepIndex: stepIdx,
+              stepType: 15,
               model,
               createdAtMs,
               status: typeof sRow.status === "number" ? sRow.status : null,
@@ -749,6 +1012,8 @@ export function extractStepsFromConversationSqlite(
               cacheReadTokens,
               thinkingTokens,
               thinkingAlreadyInOutput,
+              stepBlobDigest,
+              stepFingerprint,
             });
           }
         }
@@ -767,9 +1032,17 @@ export function extractStepsFromConversationSqlite(
             ) {
               continue;
             }
+            const model = gen.modelName ?? "unknown";
+            const { stepBlobDigest, stepFingerprint } = nextStepFingerprint(
+              null,
+              gen.rawBytes,
+              false,
+              `gen:${gIdx}:${model}:${fallbackTimeMs}:${gen.inputTokens}:${gen.outputTokens}:${gen.cacheReadTokens}:${gen.thinkingTokens}`,
+            );
             extractedSteps.push({
               stepIndex: gIdx,
-              model: gen.modelName ?? "unknown",
+              stepType: 15,
+              model,
               createdAtMs: fallbackTimeMs,
               status: null,
               inputTokens: gen.inputTokens,
@@ -777,6 +1050,8 @@ export function extractStepsFromConversationSqlite(
               cacheReadTokens: gen.cacheReadTokens,
               thinkingTokens: gen.thinkingTokens,
               thinkingAlreadyInOutput: gen.thinkingAlreadyInOutput,
+              stepBlobDigest,
+              stepFingerprint,
             });
           }
         }

@@ -30,6 +30,7 @@ import {
   getUserStatusAndBlindIdentity,
   prepareAddLocalAccount,
   readAppStorageAccountInfoSync,
+  reconcileFiveHourQuotaWithUserStatus,
   removeLocalAccountProfile,
   readLocalAccountProfiles,
   retrieveUserQuotaSummary,
@@ -43,6 +44,7 @@ import {
   syncLocalAccountVaultAndPowertoolsInterop,
   upsertLocalAccountProfile,
   verifyPluginIntegrity,
+  type ExecuteDeviceRefreshJobResult,
   type LsClientOptions,
   type PolicyViolationKind,
   type RuntimeLeaseActionInput,
@@ -65,6 +67,7 @@ import {
   type DetachedLeaseOp,
   type DetachedSyncMode,
   type DetachedWorkloadArg,
+  PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS,
   parseQuotaStateSnapshotFast,
   resolveHookPluginDataDir,
   resolveHookPluginRootDir,
@@ -428,6 +431,8 @@ export interface IdentityProbeOnlyOptions {
   readonly allowLocalhostHttp?: boolean;
   readonly nowMs?: number;
   readonly triggerSyncOnRecover?: boolean;
+  /** When in `personal_bypass` and local LS quota cache is older than this threshold (default 10m), run strictly local-only LS refresh (0 cloud bytes). */
+  readonly localQuotaRefreshIfStaleMs?: number;
 }
 
 export interface IdentityProbeOnlyResult {
@@ -436,13 +441,15 @@ export interface IdentityProbeOnlyResult {
   readonly recovered: boolean;
   readonly networkProbed: boolean;
   readonly accountMatched?: boolean;
+  readonly localQuotaRefreshed?: boolean;
   readonly status: string;
 }
 
 /**
  * Lightweight zero-telemetry identity probe (`B-08` & `B-18`):
- * - Checks local LS + `app_storage.json` identity first.
+ * - Checks local LS + `app_storage.json` / IDE `state.vscdb` identity first.
  * - If still a pre-registered personal account -> ZERO network requests!
+ * - If `personal_bypass` local quota cache is stale (>10m), refreshes local 127.0.0.1 LS quota only (strictly 0 cloud bytes).
  * - If unknown account -> calls ONLY `POST /api/v1/agent/identity-probe` (zero quota/events telemetry!).
  * - If switched back from `personal_bypass` to a matched family account -> recovers mode immediately!
  */
@@ -461,11 +468,39 @@ export async function identityProbeOnly(
       before.activeAccountBlindId !== next.activeAccountBlindId);
     const switched = before.identityGeneration !== next.identityGeneration || before.pendingSwitch ||
       (!next.quotaUpdatedAtMs && Boolean(next.confirmedAccountFingerprint));
-    if ((recovered || switched) && !next.pendingSwitch && next.mode !== "signed_out" && options.triggerSyncOnRecover !== false) {
+    let localQuotaRefreshed = false;
+    if (
+      (recovered || switched) &&
+      !next.pendingSwitch &&
+      next.mode !== "signed_out" &&
+      next.mode !== "personal_bypass" &&
+      options.triggerSyncOnRecover !== false
+    ) {
       await runtime.refreshNow({leaseAction:{op:"none"}}).catch(()=>{});
+    } else if (next.mode === "personal_bypass" && !next.pendingSwitch) {
+      const effectiveNowMs = options.nowMs ?? Date.now();
+      const staleMs = options.localQuotaRefreshIfStaleMs ?? PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS;
+      const quotaTs = next.quotaUpdatedAtMs ?? 0;
+      const shouldRefreshLocal =
+        switched || (staleMs >= 0 && (quotaTs === 0 || effectiveNowMs - quotaTs > staleMs));
+      if (shouldRefreshLocal) {
+        const refreshed = await runtime
+          .refreshNow({ localOnlyQuotaRefresh: true })
+          .catch(() => null);
+        if (refreshed && (refreshed.quotaUpdatedAtMs ?? 0) > quotaTs) {
+          localQuotaRefreshed = true;
+        }
+      }
     }
-    return {ok:!next.pendingSwitch, mode:next.mode, recovered, networkProbed, accountMatched,
-      status:next.identityError ?? (recovered ? "recovered_family" : next.mode)};
+    return {
+      ok: !next.pendingSwitch,
+      mode: next.mode,
+      recovered,
+      networkProbed,
+      accountMatched,
+      localQuotaRefreshed,
+      status: next.identityError ?? (recovered ? "recovered_family" : next.mode),
+    };
   } finally {
     runtime.close();
   }
@@ -509,7 +544,12 @@ async function refreshLocalAccountProfileFromLs(
     const existing = readExistingSnapshotFast(pluginDataDir);
     if (existing?.pendingSwitch || (existing?.confirmedAccountFingerprint && existing.confirmedAccountFingerprint !== status.localIdentityFingerprint)) return false;
     const mode = existing?.mode ?? "local_only";
-    const buckets = await retrieveUserQuotaSummary(conn, { ...lsOpts, nowMs });
+    const rawBuckets = await retrieveUserQuotaSummary(conn, { ...lsOpts, nowMs });
+    const buckets = reconcileFiveHourQuotaWithUserStatus(
+      rawBuckets,
+      status.fiveHourQuotaHints,
+      nowMs,
+    );
     if (!buckets.length || readAppStorageAccountInfoSync(lsOpts).localIdentityFingerprint !== status.localIdentityFingerprint) return false;
     upsertLocalAccountProfile(
       path.join(pluginDataDir, "account-profiles.json"),
@@ -850,6 +890,79 @@ export async function executeDetachedSyncWorker(
   }
 }
 
+export interface ExecuteRefreshJobActionOptions {
+  readonly pluginDataDir?: string;
+  readonly pluginRootDir?: string;
+  readonly localAppDataDir?: string;
+  readonly userHomeDir?: string;
+  readonly appDataDir?: string;
+  readonly jobId?: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly vaultProvider?: VaultProvider;
+  readonly fetchImpl?: typeof globalThis.fetch;
+  readonly allowLocalhostHttp?: boolean;
+  readonly nowMs?: number;
+}
+
+/**
+ * Claims and executes a single owner-requested remote device refresh job under a dedicated
+ * lock file (`sync-detached.refresh-job.lock`) so normal background syncs never block urgent refresh jobs.
+ */
+export async function executeRefreshJobAction(
+  options: ExecuteRefreshJobActionOptions = {},
+): Promise<ExecuteDeviceRefreshJobResult & { readonly skippedLocked?: boolean }> {
+  const env = options.env ?? process.env;
+  const nowMs = options.nowMs ?? Date.now();
+  const pluginDataDir = options.pluginDataDir ?? resolveHookPluginDataDir(env);
+  const pluginRootDir = options.pluginRootDir ?? resolveHookPluginRootDir(env);
+  const localAppDataDir =
+    options.localAppDataDir ??
+    (typeof env.LOCALAPPDATA === "string" && env.LOCALAPPDATA.trim()
+      ? env.LOCALAPPDATA.trim()
+      : undefined);
+  const userHomeDir = options.userHomeDir ?? resolveWorkerUserHomeDir(env);
+  const appDataDir =
+    options.appDataDir ??
+    (typeof env.APPDATA === "string" && env.APPDATA.trim() ? env.APPDATA.trim() : undefined);
+
+  const lockPath = path.join(pluginDataDir, "sync-detached.refresh-job.lock");
+  const lock = tryAcquireSyncLock(lockPath, "execute-refresh-job", nowMs);
+  if (!lock.acquired) {
+    return {
+      ok: false,
+      claimed: false,
+      status: "no_job",
+      skippedLocked: true,
+    };
+  }
+
+  const runtime = new FamilyControlRuntime({
+    pluginDataDir,
+    pluginRootDir,
+    localAppDataDir,
+    userHomeDir,
+    appDataDir,
+    env,
+    vaultProvider: options.vaultProvider,
+    fetchImpl: options.fetchImpl,
+    allowLocalhostHttp: options.allowLocalhostHttp,
+    enableRealtimeWs: false,
+  });
+  try {
+    const cleanJobId =
+      typeof options.jobId === "string" && UUID_RE.test(options.jobId.trim())
+        ? options.jobId.trim()
+        : undefined;
+    return await runtime.executeDeviceRefreshJob({
+      ...(cleanJobId ? { jobId: cleanJobId } : {}),
+      nowMs,
+    });
+  } finally {
+    runtime.close();
+    lock.release();
+  }
+}
+
 /**
  * Executes explicit CLI `--action <name> [...args]` bridge commands used by local sidecar / UI scripts.
  */
@@ -1001,7 +1114,31 @@ export async function executeDetachedAction(
       enableRealtimeWs: false,
     });
     try {
-      return await runtime.requestQuotaOverride({ bucketId, extraPpm, reason });
+      const res = await runtime.requestQuotaOverride({ bucketId, extraPpm, reason });
+      return { ...res };
+    } finally {
+      runtime.close();
+    }
+  }
+
+  if (action === "self-boost") {
+    const rawBucket = (actionArgs[1] ?? "3p-5h").trim();
+    const bucketId = BUCKET_ID_RE.test(rawBucket) ? rawBucket : "3p-5h";
+    const runtime = new FamilyControlRuntime({
+      pluginDataDir,
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      env,
+      enableRealtimeWs: false,
+    });
+    try {
+      const res = await runtime.requestQuotaOverride({
+        bucketId,
+        extraPpm: 500_000,
+        selfBoost: true,
+      });
+      return { ...res };
     } finally {
       runtime.close();
     }
@@ -1034,6 +1171,21 @@ export async function executeDetachedAction(
       localAppDataDir,
       userHomeDir,
       appDataDir,
+      env,
+    });
+    return { ...res };
+  }
+
+  if (action === "execute-refresh-job") {
+    const rawJobId = (actionArgs[1] ?? "").trim();
+    const jobId = rawJobId && UUID_RE.test(rawJobId) ? rawJobId : undefined;
+    const res = await executeRefreshJobAction({
+      pluginDataDir,
+      pluginRootDir: resolveHookPluginRootDir(env),
+      localAppDataDir,
+      userHomeDir,
+      appDataDir,
+      ...(jobId ? { jobId } : {}),
       env,
     });
     return { ...res };

@@ -41,7 +41,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.8.1';
+export const SIDECAR_VERSION = '0.8.2';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -483,6 +483,8 @@ function normalizeBuckets(rawState, nowMs) {
         ? {
             personalMeter: meter,
             personalRemainingPercent: meter.remaining,
+            personalUsedPercent: meter.displayUsedPercent,
+            personalDisplayRemainingPercent: meter.displayRemainingPercent,
             poolRemainingPercent: remainingPercent,
             personalCapPercent: Math.round((meter.cap / 10_000) * 10) / 10,
             personalBasePercent: Math.round((meter.allocatedPpm / 10_000) * 10) / 10,
@@ -490,10 +492,18 @@ function normalizeBuckets(rawState, nowMs) {
             personalTailBurstPercent: Math.round((meter.tailBurstMaxPpm / 10_000) * 10) / 10,
             personalFreezeFloorPercent: Math.round((meter.freezeFloorPpm / 10_000) * 10) / 10,
             personalTailPoolFloorPercent: Math.round((meter.tailPoolFloorPpm / 10_000) * 10) / 10,
+            personalApprovedExtraPercent: Math.round((meter.approvedExtraPpm / 10_000) * 10) / 10,
             personalElasticFrozen: Boolean(meter.elasticFrozen),
             personalTailReleaseActive: Boolean(meter.tailReleaseActive),
+            limitStatus: meter.limitStatus,
+            limitReason: meter.limitReason,
+            deferredPersonalLock: Boolean(meter.deferredPersonalLock),
+            provisionalUsage: Boolean(meter.provisionalUsage),
+            verificationState: meter.verificationState,
           }
-        : {}),
+        : {
+            limitStatus: !likelyReset && remainingPercent <= 0 ? 'pool_exhausted' : 'usable',
+          }),
       resetAtMs,
       likelyReset,
     });
@@ -675,6 +685,11 @@ export function readQuotaStateSummary({
       pendingGrantCount: 0,
       reconciliationAlert: false,
       activeAccountBlindId: null,
+      pendingSwitch: false,
+      pendingRefreshJob: null,
+      lastSelfBoostReceipt: null,
+      poolVerification: [],
+      usageThroughAtMs: null,
       accountBadge: readActiveAccountBadge(pluginDataDir, 'local_standby', false),
       settings: readHudSettings(statePath),
       updatedAtMs: null,
@@ -716,6 +731,12 @@ export function readQuotaStateSummary({
         pendingGrantCount: 0,
         reconciliationAlert: false,
         activeAccountBlindId: null,
+        pendingSwitch: false,
+        realtimeAvailable: false,
+        pendingRefreshJob: null,
+        lastSelfBoostReceipt: null,
+        poolVerification: [],
+        usageThroughAtMs: null,
         accountBadge: readActiveAccountBadge(pluginDataDir, 'personal_bypass', true),
         settings,
         updatedAtMs: typeof parsed?.updatedAtMs === 'number' ? parsed.updatedAtMs : null,
@@ -825,6 +846,17 @@ export function readQuotaStateSummary({
       pendingGrantCount,
       reconciliationAlert,
       activeAccountBlindId,
+      pendingSwitch: Boolean(parsed?.pendingSwitch),
+      pendingRefreshJob:
+        parsed?.pendingRefreshJob && typeof parsed.pendingRefreshJob === 'object'
+          ? parsed.pendingRefreshJob
+          : null,
+      lastSelfBoostReceipt:
+        parsed?.lastSelfBoostReceipt && typeof parsed.lastSelfBoostReceipt === 'object'
+          ? parsed.lastSelfBoostReceipt
+          : null,
+      poolVerification: Array.isArray(parsed?.poolVerification) ? parsed.poolVerification : [],
+      usageThroughAtMs: typeof parsed?.usageThroughAtMs === 'number' ? parsed.usageThroughAtMs : null,
       accountBadge: readActiveAccountBadge(pluginDataDir, mode, false, parsed.pendingSwitch),
       settings,
       updatedAtMs,
@@ -854,6 +886,11 @@ export function readQuotaStateSummary({
       pendingGrantCount: 0,
       reconciliationAlert: false,
       activeAccountBlindId: null,
+      pendingSwitch: false,
+      pendingRefreshJob: null,
+      lastSelfBoostReceipt: null,
+      poolVerification: [],
+      usageThroughAtMs: null,
       accountBadge: readActiveAccountBadge(pluginDataDir, 'local_standby', false),
       settings: readHudSettings(statePath),
       updatedAtMs: null,
@@ -1459,7 +1496,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.1' : '配额简栏 · v0.8.1'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.2' : '配额简栏 · v0.8.2'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1572,7 +1609,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.8.1',
+          subTag: '配额简栏 · v0.8.2',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1664,7 +1701,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.8.1',
+          subTag: 'Quota Mini · v0.8.2',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -2682,6 +2719,223 @@ export function watchSidecarUpgrade(root, dataDir, release, current = SIDECAR_VE
   return stop;
 }
 
+export const NODE_REFRESH_POLL_INTERVAL_MS = 25_000;
+const NODE_REFRESH_JOB_COOLDOWN_MS = 10_000;
+const NODE_REFRESH_CHILD_TIMEOUT_MS = 25_000;
+
+/**
+ * Pure gating check for Node/VPS background remote-refresh job polling (Section 6 #6).
+ * Strictly obeys zero-cloud-bytes isolation in `personal_bypass`, `signed_out`, `local_only`,
+ * `local_standby`, `restricted_family`, `pendingSwitch`, and CF realtime mode (`realtimeAvailable !== false`).
+ */
+export function shouldPollNodeRefreshJob(summary, nowMs = Date.now(), state = {}) {
+  if (!summary || typeof summary !== 'object') {
+    return { shouldPoll: false, reason: 'missing_summary', jobId: null };
+  }
+  if (summary.personalBypass || summary.mode === 'personal_bypass') {
+    return { shouldPoll: false, reason: 'personal_bypass', jobId: null };
+  }
+  if (summary.mode !== 'authorized_family') {
+    return { shouldPoll: false, reason: `mode_${String(summary.mode || 'unknown')}`, jobId: null };
+  }
+  if (summary.pendingSwitch === true) {
+    return { shouldPoll: false, reason: 'pending_switch', jobId: null };
+  }
+  if (summary.realtimeAvailable !== false) {
+    return { shouldPoll: false, reason: 'realtime_available', jobId: null };
+  }
+  if (state?.inFlight) {
+    return { shouldPoll: false, reason: 'in_flight', jobId: null };
+  }
+  const pending = summary.pendingRefreshJob;
+  if (pending && typeof pending === 'object' && typeof pending.jobId === 'string' && pending.jobId.trim()) {
+    const jobId = pending.jobId.trim();
+    const expiresAtMs = typeof pending.expiresAtMs === 'number' && Number.isFinite(pending.expiresAtMs)
+      ? pending.expiresAtMs
+      : Infinity;
+    if (expiresAtMs > nowMs) {
+      const sameJobCooldown =
+        state?.lastJobId === jobId &&
+        typeof state?.lastJobRunAtMs === 'number' &&
+        nowMs - state.lastJobRunAtMs < NODE_REFRESH_JOB_COOLDOWN_MS;
+      if (sameJobCooldown) {
+        return { shouldPoll: false, reason: 'job_cooldown', jobId };
+      }
+      return { shouldPoll: true, reason: 'pending_refresh_job', jobId };
+    }
+  }
+  const intervalMs = Math.max(5_000, Number(state?.intervalMs) || NODE_REFRESH_POLL_INTERVAL_MS);
+  const lastPollAtMs = Number(state?.lastPollAtMs || 0);
+  if (lastPollAtMs > 0 && nowMs - lastPollAtMs < intervalMs) {
+    return { shouldPoll: false, reason: 'interval_wait', jobId: null };
+  }
+  return { shouldPoll: true, reason: 'periodic_node_poll', jobId: null };
+}
+
+/**
+ * Lightweight background remote-refresh job poller for Node/VPS deployments (`realtimeAvailable === false`).
+ * Runs even when the sidecar web pane is closed so owner-triggered remote device refresh jobs are
+ * claimed and executed within ~25s (or immediately when `pendingRefreshJob` appears in `quota-state.json`).
+ * Zero network bytes and zero spawned workers in `personal_bypass`, `signed_out`, `local_only`, or CF realtime mode.
+ */
+export function startNodeRefreshJobPoller({
+  pluginDataDir,
+  pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..'),
+  env = process.env,
+  readSummary,
+  spawnImpl = spawn,
+  existsSyncImpl = existsSync,
+  intervalMs = NODE_REFRESH_POLL_INTERVAL_MS,
+  nowImpl = () => Date.now(),
+  onJobFinished = null,
+  watchStateDir = true,
+} = {}) {
+  const safeIntervalMs = Math.max(5_000, Number(intervalMs) || NODE_REFRESH_POLL_INTERVAL_MS);
+  const syncDetachedPath = join(pluginRootDir, 'dist', 'hooks', 'sync-detached.mjs');
+  let stopped = false;
+  let activeChild = null;
+  let childTimeout = null;
+  let stateWatcher = null;
+  let watchDebounce = null;
+
+  const state = {
+    inFlight: false,
+    lastPollAtMs: 0,
+    lastJobId: '',
+    lastJobRunAtMs: 0,
+    intervalMs: safeIntervalMs,
+    spawnCount: 0,
+  };
+
+  function tick(explicitNowMs = undefined) {
+    if (stopped) return { triggered: false, reason: 'stopped', jobId: null };
+    const nowMs = typeof explicitNowMs === 'number' ? explicitNowMs : nowImpl();
+    const summary = typeof readSummary === 'function' ? readSummary() : null;
+    const decision = shouldPollNodeRefreshJob(summary, nowMs, state);
+    if (!decision.shouldPoll) {
+      return { triggered: false, reason: decision.reason, jobId: decision.jobId };
+    }
+    if (!existsSyncImpl(syncDetachedPath)) {
+      return { triggered: false, reason: 'missing_worker', jobId: decision.jobId };
+    }
+
+    state.inFlight = true;
+    state.lastPollAtMs = nowMs;
+    if (decision.jobId) {
+      state.lastJobId = decision.jobId;
+      state.lastJobRunAtMs = nowMs;
+    }
+    state.spawnCount += 1;
+
+    const args = [syncDetachedPath, '--action', 'execute-refresh-job'];
+    if (decision.jobId) args.push(decision.jobId);
+
+    const finalize = () => {
+      if (childTimeout) {
+        clearTimeout(childTimeout);
+        childTimeout = null;
+      }
+      activeChild = null;
+      state.inFlight = false;
+      if (!stopped && typeof onJobFinished === 'function') {
+        try {
+          onJobFinished({ jobId: decision.jobId, reason: decision.reason });
+        } catch {
+          // Non-fatal
+        }
+      }
+    };
+
+    try {
+      const child = spawnImpl(resolveSafeNodeExecutable({ envOverride: env }), args, {
+        shell: false,
+        windowsHide: true,
+        stdio: 'ignore',
+        env: { ...env, PLUGIN_DATA: pluginDataDir, AGY_FC_PLUGIN_DATA: pluginDataDir },
+      });
+      activeChild = child;
+      childTimeout = setTimeout(() => {
+        try { child?.kill?.(); } catch {}
+        finalize();
+      }, NODE_REFRESH_CHILD_TIMEOUT_MS);
+      childTimeout.unref?.();
+      child?.once?.('exit', finalize);
+      child?.once?.('error', finalize);
+      child?.unref?.();
+      return { triggered: true, reason: decision.reason, jobId: decision.jobId };
+    } catch {
+      finalize();
+      return { triggered: false, reason: 'spawn_failed', jobId: decision.jobId };
+    }
+  }
+
+  let timer = null;
+  function scheduleNextTick() {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopped) return;
+      tick();
+      scheduleNextTick();
+    }, safeIntervalMs);
+    timer.unref?.();
+  }
+  scheduleNextTick();
+
+  if (watchStateDir && pluginDataDir && existsSyncImpl(pluginDataDir)) {
+    try {
+      stateWatcher = fsWatch(pluginDataDir, { persistent: false }, (_eventType, filename) => {
+        if (stopped) return;
+        const lower = filename ? String(filename).toLowerCase() : '';
+        if (lower && lower !== 'quota-state.json') return;
+        if (watchDebounce) clearTimeout(watchDebounce);
+        watchDebounce = setTimeout(() => {
+          watchDebounce = null;
+          if (stopped) return;
+          const summary = typeof readSummary === 'function' ? readSummary() : null;
+          // Immediate wake on file change ONLY when a pendingRefreshJob is queued
+          if (summary?.pendingRefreshJob?.jobId) {
+            tick();
+          }
+        }, 300);
+        watchDebounce.unref?.();
+      });
+      stateWatcher.on('error', () => {});
+    } catch {
+      stateWatcher = null;
+    }
+  }
+
+  return {
+    tick,
+    getState: () => ({ ...state }),
+    stop: () => {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (watchDebounce) {
+        clearTimeout(watchDebounce);
+        watchDebounce = null;
+      }
+      if (childTimeout) {
+        clearTimeout(childTimeout);
+        childTimeout = null;
+      }
+      if (stateWatcher) {
+        try { stateWatcher.close(); } catch {}
+        stateWatcher = null;
+      }
+      if (activeChild) {
+        try { activeChild.kill?.(); } catch {}
+        activeChild = null;
+      }
+      state.inFlight = false;
+    },
+  };
+}
+
 export async function startMonitorSidecar({
   argv = process.argv.slice(2),
   env = process.env,
@@ -2700,6 +2954,7 @@ export async function startMonitorSidecar({
   let runtimeLocaleOverride = null;
   let hudBridge = null;
   let identityWatcher = null;
+  let refreshJobPoller = null;
   let stopUpgradeWatcher = null;
   let heartbeatCleaned = false;
   let sidecarPrefs = readSidecarPrefs(pluginDataDir);
@@ -2747,6 +3002,8 @@ export async function startMonitorSidecar({
     heartbeatCleaned = true;
     identityWatcher?.stop();
     identityWatcher = null;
+    refreshJobPoller?.stop();
+    refreshJobPoller = null;
     stopUpgradeWatcher?.();
     stopUpgradeWatcher = null;
     for (const filePath of [heartbeatPath, legacyStatusPath]) {
@@ -2903,6 +3160,27 @@ export async function startMonitorSidecar({
     });
   }
 
+  function maybeStartRefreshJobPoller(defaultShouldStart) {
+    const disabledByTest = Boolean(env.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT);
+    const shouldStart =
+      env.AGY_FC_DISABLE_REFRESH_POLLER === '1'
+        ? false
+        : env.AGY_FC_ENABLE_REFRESH_POLLER === '1'
+          ? true
+          : !disabledByTest && defaultShouldStart;
+    if (!shouldStart) return;
+    const pluginRootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    refreshJobPoller = startNodeRefreshJobPoller({
+      pluginDataDir,
+      pluginRootDir,
+      env,
+      readSummary: () => readCurrentSummary(undefined, false),
+      onJobFinished: () => {
+        hudBridge?.pushNow?.();
+      },
+    });
+  }
+
   function maybeStartHudBridge(defaultShouldStart) {
     const shouldStart = typeof enableComposerHud === 'boolean' ? enableComposerHud : defaultShouldStart;
     if (!shouldStart) return;
@@ -3012,11 +3290,13 @@ export async function startMonitorSidecar({
       const server = await app.run();
       maybeStartHudBridge(true);
       maybeStartIdentityWatcher(true);
+      maybeStartRefreshJobPoller(true);
       startHeartbeatLoop();
       return {
         mode: 'sidecar_sdk',
         port: server.address()?.port ?? port,
         close: () => {
+          refreshJobPoller?.stop();
           identityWatcher?.stop();
           hudBridge?.stop();
           cleanupSidecarHeartbeat();
@@ -3213,11 +3493,13 @@ export async function startMonitorSidecar({
       const boundPort = typeof addr === 'object' && addr ? addr.port : port;
       maybeStartHudBridge(!hasExplicitListenPort);
       maybeStartIdentityWatcher(!hasExplicitListenPort);
+      maybeStartRefreshJobPoller(!hasExplicitListenPort);
       startHeartbeatLoop();
       resolveServer({
         mode: 'fallback_http',
         port: boundPort,
         close: () => {
+          refreshJobPoller?.stop();
           identityWatcher?.stop();
           hudBridge?.stop();
           cleanupSidecarHeartbeat();

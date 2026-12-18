@@ -490,21 +490,36 @@ export async function runHealthDoctor(
       },
     });
   } else {
-    const healthPath = lanHttpOrigin ? "/health" : "/healthz";
+    let healthPath = lanHttpOrigin ? "/health" : "/healthz";
     const cloudStart = Date.now();
     let httpStatus: number | null = null;
     let reachable = false;
     try {
-      const target = hubUrl.replace(/\/+$/, "") + healthPath;
+      const hubBase = hubUrl.replace(/\/+$/, "");
+      const target = hubBase + healthPath;
       validateOutboundTargetUrl(target, { lanHttpOrigin, allowLocalhostHttp: opts.allowLocalhostHttp });
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3000);
       try {
-        const res = await fetchFn(target, {
+        let res = await fetchFn(target, {
           method: "GET",
           redirect: "error",
           signal: ctrl.signal,
         });
+        // Fallback to `/health` ONLY when an older HTTPS single-origin hub lacks `/healthz` (HTTP 404).
+        if (!lanHttpOrigin && res.status === 404) {
+          const fallbackTarget = `${hubBase}/health`;
+          validateOutboundTargetUrl(fallbackTarget, { allowLocalhostHttp: opts.allowLocalhostHttp });
+          const fallbackRes = await fetchFn(fallbackTarget, {
+            method: "GET",
+            redirect: "error",
+            signal: ctrl.signal,
+          });
+          if (fallbackRes.ok) {
+            res = fallbackRes;
+            healthPath = "/health";
+          }
+        }
         httpStatus = res.status;
         reachable = res.ok;
       } finally {
@@ -530,6 +545,7 @@ export async function runHealthDoctor(
       metrics: {
         reachable,
         httpStatus,
+        healthPath,
         latencyMs: cloudLatencyMs,
       },
     });

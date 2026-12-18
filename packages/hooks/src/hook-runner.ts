@@ -68,7 +68,7 @@ import {
   resolveSafeNodeExecutable,
 } from "@agy-family-control/core/src/win32-fs-safe.ts";
 
-export const HOOK_CLIENT_VERSION = "0.8.1";
+export const HOOK_CLIENT_VERSION = "0.8.2";
 export const HOOK_INTERNAL_TIMEOUT_MS = 280;
 export const HOOK_HEARTBEAT_THROTTLE_MS = 5_000;
 export const SIDECAR_HEARTBEAT_STALE_MS = 90_000;
@@ -83,6 +83,7 @@ const MAX_HEARTBEAT_FILE_BYTES = 8 * 1024;
 const MAX_STDIN_BYTES = 256 * 1024;
 const SESSION_WARMUP_STALE_MS = 60_000;
 const POST_INVOCATION_REFRESH_STALE_MS = 30_000;
+export const PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS = 10 * 60_000;
 const RUNAWAY_LOOP_MIN_INVOCATIONS = 10;
 
 const HEAVY_INTENT_RE = /(?:^|\s)\/(?:swarm|goal)\b/i;
@@ -175,6 +176,7 @@ export interface DetachedSpawnRequest {
     | "session_start"
     | "session_start_identity_probe"
     | "account_switch_identity_probe"
+    | "personal_bypass_local_quota_refresh"
     | "pre_invocation_refresh"
     | "pre_invocation_lease"
     | "post_tool_use_lease"
@@ -951,6 +953,42 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
         : {}),
       elasticFrozen: Boolean(mb.elasticFrozen),
       hardBlockEnabled: mb.hardBlockEnabled !== false,
+      ...(typeof mb.provisionalUsage === "boolean"
+        ? { provisionalUsage: mb.provisionalUsage }
+        : {}),
+      ...(typeof mb.deferredPersonalLock === "boolean"
+        ? { deferredPersonalLock: mb.deferredPersonalLock }
+        : {}),
+      ...(mb.verificationState === "verified" ||
+      mb.verificationState === "pending_peer_sync" ||
+      mb.verificationState === "stale_official"
+        ? { verificationState: mb.verificationState }
+        : {}),
+      ...(typeof mb.verifiedThroughAtMs === "number" && Number.isFinite(mb.verifiedThroughAtMs)
+        ? { verifiedThroughAtMs: Math.max(0, Math.trunc(mb.verifiedThroughAtMs)) }
+        : mb.verifiedThroughAtMs === null
+          ? { verifiedThroughAtMs: null }
+          : {}),
+      ...(typeof mb.pendingAllocatedPpm === "number" && Number.isFinite(mb.pendingAllocatedPpm)
+        ? { pendingAllocatedPpm: Math.max(0, Math.min(PPM_SCALE, Math.round(mb.pendingAllocatedPpm))) }
+        : mb.pendingAllocatedPpm === null
+          ? { pendingAllocatedPpm: null }
+          : {}),
+      ...(typeof mb.pendingEffectiveAfterResetMs === "number" &&
+      Number.isFinite(mb.pendingEffectiveAfterResetMs)
+        ? { pendingEffectiveAfterResetMs: Math.max(0, Math.trunc(mb.pendingEffectiveAfterResetMs)) }
+        : mb.pendingEffectiveAfterResetMs === null
+          ? { pendingEffectiveAfterResetMs: null }
+          : {}),
+      ...(mb.limitStatus === "usable" ||
+      mb.limitStatus === "near_limit" ||
+      mb.limitStatus === "at_exact_limit" ||
+      mb.limitStatus === "exceeded" ||
+      mb.limitStatus === "elastic_frozen" ||
+      mb.limitStatus === "pool_exhausted" ||
+      mb.limitStatus === "restricted"
+        ? { limitStatus: mb.limitStatus }
+        : {}),
     });
   }
 
@@ -1170,6 +1208,31 @@ export function parseQuotaStateSnapshotFast(rawText: string): QuotaStateSnapshot
             .filter((f): f is string => typeof f === "string")
             .slice(0, 32),
         }
+      : {}),
+    ...(Array.isArray(obj.poolVerification)
+      ? { poolVerification: obj.poolVerification as QuotaStateSnapshot["poolVerification"] }
+      : {}),
+    ...(Array.isArray(obj.usageChangeBreakdowns)
+      ? { usageChangeBreakdowns: obj.usageChangeBreakdowns as QuotaStateSnapshot["usageChangeBreakdowns"] }
+      : {}),
+    ...(obj.lastSelfBoostReceipt && typeof obj.lastSelfBoostReceipt === "object"
+      ? { lastSelfBoostReceipt: obj.lastSelfBoostReceipt as QuotaStateSnapshot["lastSelfBoostReceipt"] }
+      : obj.lastSelfBoostReceipt === null
+        ? { lastSelfBoostReceipt: null }
+        : {}),
+    ...(obj.pendingRefreshJob && typeof obj.pendingRefreshJob === "object"
+      ? { pendingRefreshJob: obj.pendingRefreshJob as QuotaStateSnapshot["pendingRefreshJob"] }
+      : obj.pendingRefreshJob === null
+        ? { pendingRefreshJob: null }
+        : {}),
+    ...(obj.activeSurface === "desktop" || obj.activeSurface === "ide" || obj.activeSurface === "cli"
+      ? { activeSurface: obj.activeSurface }
+      : {}),
+    ...(typeof obj.usageThroughAtMs === "number" && Number.isFinite(obj.usageThroughAtMs)
+      ? { usageThroughAtMs: Math.max(0, Math.trunc(obj.usageThroughAtMs)) }
+      : {}),
+    ...(typeof obj.confirmedPolicyRevision === "number" && Number.isFinite(obj.confirmedPolicyRevision)
+      ? { confirmedPolicyRevision: Math.max(0, Math.trunc(obj.confirmedPolicyRevision)) }
       : {}),
     ...(typeof obj.sealMac === "string" ? { sealMac: obj.sealMac } : {}),
   };
@@ -2208,6 +2271,7 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
 }): {
   effectiveState: QuotaStateSnapshot | null;
   switchedAwayFromStaleFamily: boolean;
+  spawnedIdentityProbe: boolean;
 } {
   const {
     input,
@@ -2220,7 +2284,7 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     onSpawnDetached,
   } = params;
   if (!state) {
-    return { effectiveState: null, switchedAwayFromStaleFamily: false };
+    return { effectiveState: null, switchedAwayFromStaleFamily: false, spawnedIdentityProbe: false };
   }
 
   const stateTs = state.quotaUpdatedAtMs ?? state.updatedAtMs;
@@ -2313,7 +2377,7 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     }
   }
 
-  // 2. Check `%APPDATA%\Antigravity\app_storage.json` mtime & local fingerprint directly (`<0.2ms`, zero-dep)
+  // 2. Check `%APPDATA%\Antigravity\app_storage.json` AND standalone IDE `state.vscdb` mtime (`<0.2ms`, zero-SQLite)
   const appStorageInfo = readAppStorageAccountInfoFastSync({ env });
   const latestKnownStorageTs = Math.max(
     stateTs,
@@ -2323,8 +2387,12 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     appStorageInfo.mtimeMs !== null &&
     appStorageInfo.mtimeMs > latestKnownStorageTs &&
     appStorageInfo.mtimeMs <= nowMs + 60_000;
+  const ideMtimeAdvanced =
+    typeof appStorageInfo.ideMtimeMs === "number" &&
+    appStorageInfo.ideMtimeMs > latestKnownStorageTs &&
+    appStorageInfo.ideMtimeMs <= nowMs + 60_000;
 
-  if (storageMtimeAdvanced) {
+  if (storageMtimeAdvanced || ideMtimeAdvanced) {
     if (effectiveState.mode === "personal_bypass") {
       shouldSpawnIdentityProbe = true;
     } else if (
@@ -2344,6 +2412,9 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
           activeAccountBlindId: null,
         };
       }
+    } else if (ideMtimeAdvanced) {
+      // Standalone IDE `state.vscdb` advanced; trigger detached SQLite/LS identity-probe without disabling guardrails.
+      shouldSpawnIdentityProbe = true;
     }
   }
 
@@ -2366,7 +2437,7 @@ function resolveLiveHookStateWithAccountSwitchCheck(params: {
     );
   }
 
-  return { effectiveState, switchedAwayFromStaleFamily };
+  return { effectiveState, switchedAwayFromStaleFamily, spawnedIdentityProbe: shouldSpawnIdentityProbe };
 }
 
 function repeatedQuotaStop(input: HookStdinPayload, pluginDataDir: string, state: QuotaStateSnapshot,
@@ -3072,7 +3143,7 @@ function handlePostInvocation(params: {
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
-  const { effectiveState: state, switchedAwayFromStaleFamily } =
+  const { effectiveState: state, switchedAwayFromStaleFamily, spawnedIdentityProbe } =
     resolveLiveHookStateWithAccountSwitchCheck({
       eventName: "PostInvocation",
       input,
@@ -3084,6 +3155,29 @@ function handlePostInvocation(params: {
       sealKey,
       onSpawnDetached,
     });
+  // Personal bypass strictly sends 0 cloud bytes, but when the local quota cache is stale (>10m),
+  // schedule a local-only identity-probe worker so the user's own local LS quota stays current.
+  if (
+    state?.mode === "personal_bypass" &&
+    !switchedAwayFromStaleFamily &&
+    !spawnedIdentityProbe &&
+    nowMs - (state.quotaUpdatedAtMs ?? state.updatedAtMs) > PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS &&
+    claimQuotaRefresh(pluginDataDir, nowMs)
+  ) {
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "personal_bypass_local_quota_refresh",
+        mode: "identity-probe",
+        leaseOp: "none",
+      },
+      env,
+      onSpawnDetached,
+    );
+  }
   // Strict family-bound enforcement ONLY: never terminate or spawn continuous refreshes for unenrolled / personal accounts!
   if (
     !state ||
@@ -3213,7 +3307,7 @@ function handleStop(params: {
   onSpawnDetached?: (req: DetachedSpawnRequest) => void;
 }): HookProtoJsonOutput {
   const { input, pluginDataDir, pluginRootDir, nowMs, env, sealKey, onSpawnDetached } = params;
-  const { effectiveState: state, switchedAwayFromStaleFamily } =
+  const { effectiveState: state, switchedAwayFromStaleFamily, spawnedIdentityProbe } =
     resolveLiveHookStateWithAccountSwitchCheck({
       eventName: "Stop",
       input,
@@ -3246,6 +3340,28 @@ function handleStop(params: {
         leaseOp: "release",
         ...(activeLease?.leaseId ? { leaseId: activeLease.leaseId } : {}),
         ...(activeLease?.bucketId ? { bucketId: activeLease.bucketId } : {}),
+      },
+      env,
+      onSpawnDetached,
+    );
+  } else if (
+    input.fullyIdle === true &&
+    !switchedAwayFromStaleFamily &&
+    !spawnedIdentityProbe &&
+    state?.mode === "personal_bypass" &&
+    nowMs - (state.quotaUpdatedAtMs ?? state.updatedAtMs) > PERSONAL_BYPASS_LOCAL_QUOTA_STALE_MS &&
+    claimQuotaRefresh(pluginDataDir, nowMs)
+  ) {
+    // Strictly local-only 127.0.0.1 LS quota refresh (0 cloud bytes) when personal_bypass cache is >10m stale.
+    spawnDetachedSyncWorker(
+      {
+        transcriptPath: input.transcriptPath ?? "",
+        conversationId: input.conversationId ?? "",
+        pluginDataDir,
+        pluginRootDir,
+        reason: "personal_bypass_local_quota_refresh",
+        mode: "identity-probe",
+        leaseOp: "none",
       },
       env,
       onSpawnDetached,

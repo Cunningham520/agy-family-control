@@ -1,6 +1,6 @@
 {
   "name": "agy-family-control-monorepo",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "type": "module",
   "description": "Cross-OS zero-knowledge Antigravity family quota control, real-time account switch isolation, pre-enrolled E2EE family roster & permissions, fair restricted-admin enforcement, Zero-PII forensics, unified CLI, and Cloudflare/Docker self-hosting.",

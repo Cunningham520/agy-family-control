@@ -8,6 +8,7 @@ import {
   atomicWriteFileSync,
   auditedFetch,
   buildSoftDiplomacyNotice,
+  classifyBucketLimitStatus,
   clearRecoveredTamperState as clearRecoveredTamperStateFile,
   computeEffectiveMemberBudget,
   currentMemberBudget,
@@ -61,6 +62,8 @@ import {
   type SwarmTreeBillingSummary,
   type SwitchTargetMode,
   type SyncPulseRequest,
+  type UsageChangeExplanation,
+  type UsageChangeExplanationFactor,
   type VaultProvider,
 } from "@agy-family-control/core";
 import {
@@ -1016,6 +1019,13 @@ export class CoreRuntimeAdapter implements RuntimeAdapter {
     });
   }
 
+  public explainUsageChange(
+    bucketId?: string | null,
+    locale?: UiLocale,
+  ): Promise<UsageChangeExplanation> {
+    return this.inner.explainUsageChange(bucketId, locale);
+  }
+
   public readOutboundAuditLog(limit?: number): Promise<OutboundAuditLogReport> {
     return this.inner.readOutboundAuditLog(limit);
   }
@@ -1580,7 +1590,15 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
   public async requestQuotaOverride(
     input: RequestQuotaOverrideInput,
   ): Promise<RequestQuotaOverrideResult> {
-    if (input.selfBoost) return {requested:false, message:"需要连接家庭服务 / Connect to the family hub"};
+    if (input.selfBoost) {
+      return {
+        requested: false,
+        boostStatus: "unavailable",
+        usableNow: false,
+        boostConsumed: false,
+        message: "需要连接家庭服务 / Connect to the family hub",
+      };
+    }
     const config = loadOrCreateLocalConfig(this.pluginDataDir);
     const snap = await this.getSnapshot();
     const isZh =
@@ -1723,6 +1741,85 @@ export class FallbackLocalRuntimeAdapter implements RuntimeAdapter {
       entries,
       totalBytes,
       auditFilePath: this.auditFilePath,
+    };
+  }
+
+  public async explainUsageChange(
+    bucketId?: string | null,
+    _locale?: UiLocale,
+  ): Promise<UsageChangeExplanation> {
+    const snap = await this.getSnapshot();
+    const allBreakdowns = [...(snap.usageChangeBreakdowns ?? [])];
+    const targetId =
+      (typeof bucketId === "string" && bucketId.trim().length > 0
+        ? bucketId.trim()
+        : null) ??
+      snap.bindingBucketId ??
+      allBreakdowns[0]?.bucketId ??
+      null;
+    const breakdown =
+      (targetId ? allBreakdowns.find((b) => b.bucketId === targetId) : null) ??
+      allBreakdowns[0] ??
+      null;
+    if (!breakdown) {
+      return {
+        ok: true,
+        bucketId: targetId,
+        breakdown: null,
+        allBreakdowns,
+        factors: [],
+        summaryZh: "本窗口暂未检测到额度变化明细。",
+        summaryEn: "No usage change breakdown recorded for this window yet.",
+      };
+    }
+    const fmtPct = (ppm: number) => `${ppm >= 0 ? "+" : ""}${(ppm / 10_000).toFixed(1)}%`;
+    const factors: UsageChangeExplanationFactor[] = [];
+    if (breakdown.newScannedStepsPpm !== 0) {
+      factors.push({
+        kind: "new_steps",
+        deltaPpm: breakdown.newScannedStepsPpm,
+        labelZh: `本地新扫描步骤：${fmtPct(breakdown.newScannedStepsPpm)}`,
+        labelEn: `Newly scanned local steps: ${fmtPct(breakdown.newScannedStepsPpm)}`,
+      });
+    }
+    if (breakdown.lateBackfillPpm !== 0) {
+      factors.push({
+        kind: "late_backfill",
+        deltaPpm: breakdown.lateBackfillPpm,
+        labelZh: `延迟补传 / 历史回填：${fmtPct(breakdown.lateBackfillPpm)}`,
+        labelEn: `Late sync / historical backfill: ${fmtPct(breakdown.lateBackfillPpm)}`,
+      });
+    }
+    if (breakdown.pricingOrValuationDeltaPpm !== 0) {
+      factors.push({
+        kind: "pricing_revaluation",
+        deltaPpm: breakdown.pricingOrValuationDeltaPpm,
+        labelZh: `价格表或估算基准重算：${fmtPct(breakdown.pricingOrValuationDeltaPpm)}`,
+        labelEn: `Pricing catalog / valuation recalculation: ${fmtPct(breakdown.pricingOrValuationDeltaPpm)}`,
+      });
+    }
+    if (breakdown.ceilingChangeDeltaPpm !== 0) {
+      factors.push({
+        kind: "ceiling_change",
+        deltaPpm: breakdown.ceilingChangeDeltaPpm,
+        labelZh: `本轮上限变动（弹性/策略/提额）：${fmtPct(breakdown.ceilingChangeDeltaPpm)}`,
+        labelEn: `Effective ceiling change (elastic/policy/boost): ${fmtPct(breakdown.ceilingChangeDeltaPpm)}`,
+      });
+    }
+    return {
+      ok: true,
+      bucketId: breakdown.bucketId,
+      breakdown,
+      allBreakdowns,
+      factors,
+      summaryZh:
+        factors.length > 0
+          ? factors.map((f) => f.labelZh).join("；")
+          : "本窗口暂无显著额度变化。",
+      summaryEn:
+        factors.length > 0
+          ? factors.map((f) => f.labelEn).join("; ")
+          : "No material usage change recorded in this window.",
     };
   }
 
@@ -2254,6 +2351,22 @@ export function computeWeeklyPaceAndMemberBars(params: {
         elasticFreezeFloorPpm: mb.elasticFreezeFloorPpm,
         serverElasticFrozen: mb.elasticFrozen,
       });
+      const limitInfo = classifyBucketLimitStatus({
+        myUsedPpm: used,
+        effectiveCeilingPpm: eff.effectiveCeilingPpm,
+        allocatedPpm: mb.allocatedPpm,
+        burstMaxPpm: mb.burstMaxPpm,
+        approvedExtraPpm: mb.approvedExtraPpm,
+        poolOfficialRemainingPpm: poolRem,
+        elasticFrozen: eff.elasticFrozen,
+        restricted: snapshot.mode === "restricted_family",
+        zeroCreditBurnEnabled: snapshot.zeroCreditBurnEnabled,
+        promptCreditsUnexpectedDrop: Boolean(snapshot.promptCreditsUnexpectedDrop),
+        hardBlockEnabled: mb.hardBlockEnabled,
+        deferredPersonalLock: Boolean(mb.deferredPersonalLock),
+        decimals: 1,
+      });
+      const resolvedLimitStatus = mb.limitStatus ?? limitInfo.status;
       return {
         bucketId: mb.bucketId,
         allocatedPct: Number((mb.allocatedPpm / 10_000).toFixed(1)),
@@ -2266,12 +2379,30 @@ export function computeWeeklyPaceAndMemberBars(params: {
         approvedExtraPct: Number((mb.approvedExtraPpm / 10_000).toFixed(1)),
         effectiveCeilingPct: Number((eff.effectiveCeilingPpm / 10_000).toFixed(1)),
         myUsedOfPoolPct: Math.floor(used / 100) / 100,
-        utilizationOfCeilingPct: Math.floor(eff.utilizationPpm / 1000) / 10,
+        utilizationOfCeilingPct: limitInfo.displayUsedPct,
         poolOfficialRemainingPct:
           poolRem !== null ? Number((poolRem / 10_000).toFixed(1)) : null,
         elasticFrozen: eff.elasticFrozen,
         hardBlockEnabled: mb.hardBlockEnabled,
         windowResetAtMs: mb.windowResetAtMs,
+        myUsedPpm: used,
+        effectiveCeilingPpm: eff.effectiveCeilingPpm,
+        limitStatus: resolvedLimitStatus,
+        displayUsedPctText: limitInfo.displayUsedPctText,
+        limitLabelZh: limitInfo.labelZh,
+        limitLabelEn: limitInfo.labelEn,
+        provisionalUsage: Boolean(mb.provisionalUsage),
+        deferredPersonalLock: Boolean(mb.deferredPersonalLock),
+        ...(mb.verificationState ? { verificationState: mb.verificationState } : {}),
+        ...(mb.verifiedThroughAtMs !== undefined
+          ? { verifiedThroughAtMs: mb.verifiedThroughAtMs }
+          : {}),
+        ...(typeof mb.pendingAllocatedPpm === "number"
+          ? { pendingAllocatedPct: Number((mb.pendingAllocatedPpm / 10_000).toFixed(1)) }
+          : {}),
+        ...(mb.pendingEffectiveAfterResetMs !== undefined
+          ? { pendingEffectiveAfterResetMs: mb.pendingEffectiveAfterResetMs }
+          : {}),
       };
     });
 

@@ -55,8 +55,14 @@ async function buildUiSingleFileHtml() {
   // Extract APP_CSS from styles module for zero-flash <head> injection
   let inlineCss = APP_CSS;
 
-  // Remove source-only annotations and indentation while keeping the inline sheet readable.
-  inlineCss = inlineCss.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/^[ \t]+/gm, "").replace(/\n{2,}/g, "\n");
+  // Compact source-only comments and redundant CSS whitespace while preserving exact property tokens (`prefers-color-scheme: light`, `prefers-reduced-motion: reduce`, `overflow-x: auto`).
+  inlineCss = inlineCss
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\r?\n+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s*([{};,])\s*/g, "$1")
+    .replace(/;}/g, "}")
+    .trim();
 
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">

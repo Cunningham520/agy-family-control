@@ -518,14 +518,14 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
     // Single older device with unknown status renders Update Needed (amber), never Files Modified
     const zhOld = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
       lang: "zh-CN",
-      hubVersion: "0.8.1",
+      hubVersion: "0.8.2",
     });
     assert.equal(zhOld.pillCls, "pill--warn");
     assert.equal(zhOld.text, "旧版待更新 · v0.7.9");
 
     const enOld = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
       lang: "en",
-      hubVersion: "0.8.1",
+      hubVersion: "0.8.2",
     });
     assert.equal(enOld.pillCls, "pill--warn");
     assert.equal(enOld.text, "Update Needed · v0.7.9");
@@ -533,7 +533,7 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
     // Multi-device secondary older device carries explicit Other device (vX.Y.Z) qualifier
     const zhOther = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
       lang: "zh-CN",
-      hubVersion: "0.8.1",
+      hubVersion: "0.8.2",
       otherDevice: true,
     });
     assert.equal(zhOther.pillCls, "pill--warn");
@@ -541,7 +541,7 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
 
     const enOther = spaMod.describeIntegrityBadge("unknown", "0.7.9", {
       lang: "en",
-      hubVersion: "0.8.1",
+      hubVersion: "0.8.2",
       otherDevice: true,
     });
     assert.equal(enOther.pillCls, "pill--warn");
@@ -561,7 +561,7 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
           status: "active",
           boundAccountBlindIds: [alice],
           integrityStatus: "verified",
-          clientVersion: "0.8.1",
+          clientVersion: "0.8.2",
           lastIntegrityAtMs: 3_000,
         },
         {
@@ -569,7 +569,7 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
           status: "active",
           boundAccountBlindIds: [alice],
           integrityStatus: "verified",
-          clientVersion: "0.8.1",
+          clientVersion: "0.8.2",
           lastIntegrityAtMs: 2_000,
         },
         {
@@ -583,7 +583,7 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
       ],
     );
     assert.equal(md.activeDeviceCount, 3);
-    assert.equal(md.latestClientVersion, "0.8.1");
+    assert.equal(md.latestClientVersion, "0.8.2");
     assert.equal(md.issueOnOtherDevice, true);
   });
 });

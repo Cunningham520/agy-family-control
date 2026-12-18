@@ -62,6 +62,9 @@ export const PIN_MAX_FAILED_ATTEMPTS = 5;
 export const PIN_LOCKOUT_MS = 15 * 60_000; // 15 minutes
 export const PIN_PBKDF2_ITERATIONS = 100_000;
 export const MAX_WEBHOOKS_PER_FAMILY = 10;
+export const DEVICE_REFRESH_JOB_TTL_MS = 180_000; // 3-minute total remote refresh job window (supports Node pull/claim)
+export const DEVICE_REFRESH_CLAIM_LEASE_MS = 90_000; // 90-second running claim lease
+export const SELF_BOOST_MAX_SAMPLE_AGE_MS = 15 * 60_000; // 15-minute official sample freshness gate
 
 export const DEFAULT_ALLOCATED_PPM = 250_000; // 25% guaranteed base share
 export const DEFAULT_BURST_MAX_PPM = 350_000; // 35% normal elastic burst ceiling (when pool >= 60%)
@@ -171,6 +174,64 @@ export const WEB_HANDOFF_TTL_MS = 5 * 60_000;
 export const WEB_MEMBER_SESSION_TTL_MS = 12 * 60 * 60_000;
 
 export const PricingStatusSchema = z.enum(["priced", "provisional_priced"]);
+export const PricingSourceSchema = z.enum([
+  "official_table",
+  "hub_catalog",
+  "provisional_fallback",
+]);
+export const SeatAllocationModeSchema = z.enum(["auto", "fixed", "excluded"]);
+export const PolicyEffectiveModeSchema = z.enum(["next_window", "immediate"]);
+export const BucketLimitStatusSchema = z.enum([
+  "usable",
+  "near_limit",
+  "at_exact_limit",
+  "exceeded",
+  "elastic_frozen",
+  "pool_exhausted",
+  "restricted",
+]);
+export const PoolVerificationStateSchema = z.enum([
+  "verified",
+  "pending_peer_sync",
+  "stale_official",
+]);
+export const CalibrationModeSchema = z.enum([
+  "solo_verified",
+  "full_coverage_verified",
+  "prior_cycle_baseline",
+  "manual_override",
+  "provisional_default",
+]);
+export const ScannedSurfaceSchema = z.enum(["desktop", "ide", "cli"]);
+export const DeviceRefreshJobStatusSchema = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "expired",
+]);
+export const DeviceRefreshFailureReasonSchema = z.enum([
+  "account_switched",
+  "device_revoked",
+  "ls_unavailable",
+  "quota_unavailable",
+  "sync_failed",
+  "stale_sample",
+  "lease_expired",
+  "unknown",
+]);
+export const SelfBoostBlockingReasonSchema = z.enum([
+  "none",
+  "weekly_exhausted",
+  "pool_exhausted",
+  "restricted",
+]);
+export const HistoricalAdjustmentReasonKindSchema = z.enum([
+  "fork_dedup",
+  "pricing_revaluation",
+  "fork_dedup_and_pricing",
+  "manual_backfill",
+]);
 export const WorkloadKindSchema = z.enum([
   "interactive",
   "heavy_goal",
@@ -240,6 +301,23 @@ export type PluginInstallLiveStatus = z.infer<typeof PluginInstallLiveStatusSche
 export type ViolationKind = z.infer<typeof ViolationKindSchema>;
 export type AnalysisSeverity = z.infer<typeof AnalysisSeveritySchema>;
 export type VotingQuorumMode = z.infer<typeof VotingQuorumModeSchema>;
+export type PricingSource = z.infer<typeof PricingSourceSchema>;
+export type SeatAllocationMode = z.infer<typeof SeatAllocationModeSchema>;
+export type PolicyEffectiveMode = z.infer<typeof PolicyEffectiveModeSchema>;
+export type BucketLimitStatus = z.infer<typeof BucketLimitStatusSchema>;
+export type PoolVerificationState = z.infer<typeof PoolVerificationStateSchema>;
+export type CalibrationMode = z.infer<typeof CalibrationModeSchema>;
+export type ScannedSurface = z.infer<typeof ScannedSurfaceSchema>;
+export type DeviceRefreshJobStatus = z.infer<typeof DeviceRefreshJobStatusSchema>;
+export type DeviceRefreshFailureReason = z.infer<
+  typeof DeviceRefreshFailureReasonSchema
+>;
+export type SelfBoostBlockingReason = z.infer<
+  typeof SelfBoostBlockingReasonSchema
+>;
+export type HistoricalAdjustmentReasonKind = z.infer<
+  typeof HistoricalAdjustmentReasonKindSchema
+>;
 
 // ============================================================================
 // 12-Category Forbidden-Key Runtime Sanitizer / Guard (docs/03 §4.3)
@@ -654,12 +732,123 @@ export interface AgentRosterResponse {
   recentViolations: PolicyViolationAlert[];
 }
 
+export const SyncCoverageReportSchema = z
+  .object({
+    scanCompleted: z.boolean(),
+    usageThroughAtMs: z.number().int().min(0),
+    batchComplete: z.boolean(),
+    scannedSurfaces: z.array(ScannedSurfaceSchema).max(4).optional(),
+  })
+  .strict();
+
+export type SyncCoverageReport = z.infer<typeof SyncCoverageReportSchema>;
+
+export const AgentRefreshJobClaimRequestSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    activeAccountBlindId: Hex64Schema.nullable().optional(),
+    jobId: UuidLikeSchema.optional(),
+  })
+  .strict();
+
+export type AgentRefreshJobClaimRequest = z.infer<
+  typeof AgentRefreshJobClaimRequestSchema
+>;
+
+export const AgentRefreshJobFinishRequestSchema = z
+  .object({
+    familyId: UuidLikeSchema,
+    jobId: UuidLikeSchema,
+    claimId: UuidLikeSchema,
+    outcome: z.enum(["completed", "failed"]),
+    activeAccountBlindId: Hex64Schema.nullable().optional(),
+    sampleObservedAtMs: z.number().int().min(0).nullable().optional(),
+    syncedAtMs: z.number().int().min(0).nullable().optional(),
+    failureReason: DeviceRefreshFailureReasonSchema.nullable().optional(),
+  })
+  .strict();
+
+export type AgentRefreshJobFinishRequest = z.infer<
+  typeof AgentRefreshJobFinishRequestSchema
+>;
+
+export interface DeviceRefreshJob {
+  jobId: string;
+  familyId: string;
+  deviceId: string;
+  requestedByBlindId: string | null;
+  targetBucketId: string | null;
+  status: DeviceRefreshJobStatus;
+  claimId: string | null;
+  requestedAtMs: number;
+  claimedAtMs: number | null;
+  leaseExpiresAtMs: number | null;
+  expiresAtMs: number;
+  completedAtMs: number | null;
+  sampleObservedAtMs: number | null;
+  failureReason: DeviceRefreshFailureReason | null;
+  updatedAtMs: number;
+}
+
+export interface PendingRefreshJobHint {
+  jobId: string;
+  requestedAtMs: number;
+  expiresAtMs: number;
+  targetBucketId?: string | null;
+}
+
+export interface PoolVerificationSummary {
+  bucketId: string;
+  state: PoolVerificationState;
+  coveredDeviceCount: number;
+  expectedDeviceCount: number;
+  unverifiedDeviceCount: number;
+  verifiedThroughAtMs: number | null;
+  officialSampleAtMs: number | null;
+  lastUploadAtMs: number | null;
+  calibrationMode: CalibrationMode;
+}
+
+export interface SelfBoostReceipt {
+  ok: true;
+  grantId: string;
+  selfBoosted: true;
+  accountBlindId: string;
+  bucketId: string;
+  windowResetAtMs: number;
+  previousCeilingPpm: number;
+  effectiveCeilingPpm: number;
+  approvedExtraPpm: number;
+  usableNow: boolean;
+  blockingReason: SelfBoostBlockingReason;
+  pairedWeeklyBucketId?: string | null;
+  pairedWeeklyUsedPpm?: number | null;
+  pairedWeeklyCeilingPpm?: number | null;
+  serverTimeMs?: number;
+}
+
+export interface SelfBoostSampleStaleError {
+  error: "sample_stale";
+  sampleAgeMs: number;
+  boostConsumed: false;
+  maxSampleAgeMs?: number;
+  serverTimeMs?: number;
+}
+
+export interface PolicySyncReceiptSummary {
+  policyRevision: number;
+  syncedDevices: number;
+  totalActiveDevices: number;
+  pendingDeviceIds?: string[];
+}
+
 export const SyncPulseRequestSchema = z
   .object({
     schemaVersion: z.literal(2),
     familyId: z.string().min(1).max(64),
     activeAccountBlindId: Hex64Schema,
     knownPolicyRevision: z.number().int().min(0),
+    confirmedPolicyRevision: z.number().int().min(0).optional(),
     quotaSample: QuotaSampleSchema.nullable().optional(),
     leaseAction: LeaseActionSchema.optional(),
     eventsBatch: z.array(OutboundUsageEventSchema).max(200).default([]),
@@ -671,6 +860,7 @@ export const SyncPulseRequestSchema = z
     reportingPaused: z.boolean().optional(),
     clientIntegrity: ClientIntegrityPayloadSchema.nullable().optional(),
     sessionWatermarks: z.array(SessionWatermarkItemSchema).max(64).optional(),
+    syncCoverage: SyncCoverageReportSchema.optional(),
   })
   .strict();
 
@@ -692,6 +882,13 @@ export interface ReconciliationBucketStatus {
   authorizedOfflineOrSuspectBlindIds?: string[];
   restrictedViolationBlindIds?: string[];
   analysisSeverity?: AnalysisSeverity;
+  officialSampleAtMs?: number | null;
+  lastUploadAtMs?: number | null;
+  verifiedThroughAtMs?: number | null;
+  coveredDeviceCount?: number;
+  expectedDeviceCount?: number;
+  verificationState?: PoolVerificationState;
+  calibrationMode?: CalibrationMode;
 }
 
 export interface PendingGrantSummary {
@@ -764,6 +961,7 @@ export interface MyBucketBudgetView {
   bucketId: string;
   windowResetAtMs: number;
   allocatedPpm: number;
+  allocationMode?: SeatAllocationMode;
   burstMaxPpm: number;
   elasticFreezeFloorPpm: number;
   tailBurstMaxPpm?: number;
@@ -776,6 +974,13 @@ export interface MyBucketBudgetView {
   poolOfficialRemainingPpm: number | null;
   elasticFrozen: boolean;
   hardBlockEnabled: boolean;
+  provisionalUsage?: boolean;
+  deferredPersonalLock?: boolean;
+  verificationState?: PoolVerificationState;
+  verifiedThroughAtMs?: number | null;
+  pendingAllocatedPpm?: number | null;
+  pendingEffectiveAfterResetMs?: number | null;
+  limitStatus?: BucketLimitStatus;
 }
 
 /**
@@ -822,6 +1027,8 @@ export type SyncPulseResponse =
       unmonitoredAnalysis?: UnmonitoredUsageAnalysis;
       recentViolations?: PolicyViolationAlert[];
       lockedBuckets?: string[];
+      pendingRefreshJob?: PendingRefreshJobHint | null;
+      poolVerification?: PoolVerificationSummary[];
     };
 
 // ============================================================================
@@ -884,8 +1091,17 @@ export const DashboardOwnerTransferSchema = z
 export const DashboardDeviceActionSchema = z
   .object({
     deviceId: UuidLikeSchema,
-    action: z.enum(["revoke", "update_label", "bind_account", "unbind_account", "request_refresh", "refresh_status"]),
+    action: z.enum([
+      "revoke",
+      "retire",
+      "update_label",
+      "bind_account",
+      "unbind_account",
+      "request_refresh",
+      "refresh_status",
+    ]),
     requestId: UuidLikeSchema.optional(),
+    targetBucketId: BucketIdSchema.optional(),
     e2eeDeviceLabel: E2eeCiphertextSchema.nullable().optional(),
     accountBlindId: Hex64Schema.optional(),
   })
@@ -909,6 +1125,7 @@ export const DashboardPolicyItemSchema = z
     accountBlindId: Hex64Schema,
     bucketId: BucketIdSchema,
     allocatedPpm: z.number().int().min(0).max(1_000_000),
+    allocationMode: SeatAllocationModeSchema.optional(),
     burstMaxPpm: z.number().int().min(0).max(1_000_000),
     elasticFreezeFloorPpm: z
       .number()
@@ -927,8 +1144,119 @@ export const DashboardPoliciesUpsertSchema = z
   .object({
     policies: z.array(DashboardPolicyItemSchema).min(1).max(64),
     applyToAllAuthorized: z.boolean().optional(),
+    effectiveMode: PolicyEffectiveModeSchema.optional(),
   })
   .strict();
+
+export const DashboardPoliciesPreviewRequestSchema = z
+  .object({
+    policies: z.array(DashboardPolicyItemSchema).min(1).max(64),
+    applyToAllAuthorized: z.boolean().optional(),
+    effectiveMode: PolicyEffectiveModeSchema.optional(),
+  })
+  .strict();
+
+export type DashboardPoliciesPreviewRequest = z.infer<
+  typeof DashboardPoliciesPreviewRequestSchema
+>;
+
+export interface DashboardPolicyPreviewDiffItem {
+  accountBlindId: string;
+  bucketId: string;
+  allocationMode: SeatAllocationMode;
+  currentAllocatedPpm: number;
+  proposedAllocatedPpm: number;
+  currentEffectiveCeilingPpm: number;
+  proposedEffectiveCeilingPpm: number;
+  currentUsedPpm: number;
+  wouldImmediatelyRestrict: boolean;
+}
+
+export interface DashboardPoliciesPreviewResponse {
+  ok: boolean;
+  effectiveMode: PolicyEffectiveMode;
+  recommendedEffectiveMode: PolicyEffectiveMode;
+  bucketTotalsPpm: Record<string, number>;
+  items: DashboardPolicyPreviewDiffItem[];
+  warnings: Array<{
+    bucketId: string;
+    accountBlindId?: string;
+    reason:
+      | "fixed_sum_exceeds_pool"
+      | "no_auto_headroom"
+      | "immediate_over_limit"
+      | "fixed_share_reduced";
+  }>;
+  syncReceipt: PolicySyncReceiptSummary;
+  serverTimeMs: number;
+}
+
+export const HistoricalAdjustmentPreviewRequestSchema = z
+  .object({
+    reasonKind: HistoricalAdjustmentReasonKindSchema.default(
+      "fork_dedup_and_pricing",
+    ),
+    bucketIds: z.array(BucketIdSchema).max(16).optional(),
+    fromMs: z.number().int().min(0).optional(),
+    toMs: z.number().int().min(0).optional(),
+  })
+  .strict();
+
+export type HistoricalAdjustmentPreviewRequest = z.infer<
+  typeof HistoricalAdjustmentPreviewRequestSchema
+>;
+
+export interface HistoricalAdjustmentWindowDelta {
+  accountBlindId: string;
+  bucketId: string;
+  windowResetAtMs: number;
+  beforeCostMicroUsd: number;
+  afterCostMicroUsd: number;
+  beforeUsedPpm: number;
+  afterUsedPpm: number;
+  forkDedupDeltaMicroUsd: number;
+  pricingRevaluationDeltaMicroUsd: number;
+  affectedEventsCount: number;
+}
+
+export interface HistoricalAdjustmentPreviewResponse {
+  ok: boolean;
+  previewHash: string;
+  reasonKind: HistoricalAdjustmentReasonKind;
+  affectedWindows: HistoricalAdjustmentWindowDelta[];
+  totalBeforeCostMicroUsd: number;
+  totalAfterCostMicroUsd: number;
+  totalNetDeltaMicroUsd: number;
+  serverTimeMs: number;
+}
+
+export const HistoricalAdjustmentApplyRequestSchema = z
+  .object({
+    adjustmentBatchId: UuidLikeSchema,
+    previewHash: Hex64Schema,
+    reasonKind: HistoricalAdjustmentReasonKindSchema.default(
+      "fork_dedup_and_pricing",
+    ),
+    bucketIds: z.array(BucketIdSchema).max(16).optional(),
+    fromMs: z.number().int().min(0).optional(),
+    toMs: z.number().int().min(0).optional(),
+  })
+  .strict();
+
+export type HistoricalAdjustmentApplyRequest = z.infer<
+  typeof HistoricalAdjustmentApplyRequestSchema
+>;
+
+export interface HistoricalAdjustmentApplyResponse {
+  ok: boolean;
+  adjustmentBatchId: string;
+  previewHash: string;
+  alreadyApplied: boolean;
+  affectedWindowsCount: number;
+  totalNetDeltaMicroUsd: number;
+  appliedAtMs: number;
+  serverTimeMs: number;
+}
 
 export const DashboardPoolCalibrationSchema = z
   .object({

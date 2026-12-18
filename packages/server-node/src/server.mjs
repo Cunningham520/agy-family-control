@@ -254,7 +254,7 @@ export async function startNodeServer({
         outHeaders[k] = v;
       });
       res.writeHead(webRes.status, outHeaders);
-      if (webRes.status === 204 || webRes.status === 304 || method === "HEAD") {
+      if (webRes.status === 204 || webRes.status === 205 || webRes.status === 304 || method === "HEAD") {
         res.end();
       } else {
         const buf = Buffer.from(await webRes.arrayBuffer());

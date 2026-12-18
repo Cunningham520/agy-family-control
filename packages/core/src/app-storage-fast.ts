@@ -13,17 +13,33 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+export type AppStorageSurface = "desktop" | "ide" | "cli";
+
+export type IdeStateRowReader = (
+  dbPath: string,
+) => ReadonlyArray<{ readonly key: string; readonly value: unknown }>;
+
 export interface AppStorageFastOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly userHomeDir?: string;
   readonly appDataDir?: string;
   readonly platform?: NodeJS.Platform;
+  readonly ideStateDbPath?: string;
+  /** Optional injected SQLite reader (supplied by `ls-client.ts`, omitted in zero-SQLite `hook-runner.ts`). */
+  readonly ideStateReader?: IdeStateRowReader;
 }
 
 export interface AppStorageAccountInfo {
   readonly localIdentityFingerprint: string | null;
   readonly mtimeMs: number | null;
   readonly storagePath: string;
+  readonly activeSurface?: AppStorageSurface;
+  readonly ideStatePath?: string | null;
+  readonly ideMtimeMs?: number | null;
+  readonly surfaceFingerprints?: {
+    readonly desktop: string | null;
+    readonly ide: string | null;
+  };
 }
 
 export type FastAccountRuntimeMode =
@@ -134,53 +150,333 @@ export function resolveAntigravityAppStoragePathFast(
   return path.join(xdgConfig, "Antigravity", "app_storage.json");
 }
 
+const IDE_USER_DATA_DIR_NAMES = ["Antigravity IDE", "Antigravity"] as const;
+const BASIC_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function normalizeEmailFast(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim().toLowerCase();
+  return BASIC_EMAIL_RE.test(clean) ? clean : null;
+}
+
 /**
- * Synchronously reads Antigravity `app_storage.json` (`<0.2ms`) and returns ONLY
- * its salted local SHA-256 fingerprint + `mtimeMs`, immediately zeroing transient buffers.
+ * Computes the salted local SHA-256 identity fingerprint for a normalized email
+ * and immediately zeroes transient UTF-8 buffers.
+ */
+export function hashLocalIdentityFingerprintSync(rawEmail: unknown): string | null {
+  const email = normalizeEmailFast(rawEmail);
+  if (!email) return null;
+  const buf = Buffer.from(`agy-fc-local-fp-v1:${email}`, "utf8");
+  try {
+    return createHash("sha256").update(buf).digest("hex");
+  } finally {
+    buf.fill(0);
+  }
+}
+
+function safeFileMtimeMs(filePath: string): number | null {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return null;
+    return Number.isFinite(stat.mtimeMs) ? Math.trunc(stat.mtimeMs) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSqliteWithWalMtimeMs(dbPath: string): number | null {
+  const baseMtime = safeFileMtimeMs(dbPath);
+  if (baseMtime === null) return null;
+  const walMtime = safeFileMtimeMs(`${dbPath}-wal`);
+  return walMtime !== null && walMtime > baseMtime ? walMtime : baseMtime;
+}
+
+/**
+ * Resolves platform-canonical Antigravity 2.x standalone IDE & 1.x VS Code fork
+ * `User/globalStorage/state.vscdb` candidate paths (Windows, macOS, Linux).
+ */
+export function resolveIdeStateDbPathsFast(
+  opts?: AppStorageFastOptions,
+): string[] {
+  const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
+  const envHome =
+    platform === "win32"
+      ? (env.USERPROFILE?.trim() || env.HOME?.trim())
+      : (env.HOME?.trim() || env.USERPROFILE?.trim());
+  const home = opts?.userHomeDir ?? envHome ?? os.homedir();
+
+  const out: string[] = [];
+  const pushUnique = (p: string | undefined) => {
+    if (!p) return;
+    const trimmed = p.trim();
+    if (!trimmed) return;
+    const key = platform === "win32" ? trimmed.toLowerCase() : trimmed;
+    if (!out.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      out.push(trimmed);
+    }
+  };
+
+  pushUnique(opts?.ideStateDbPath);
+  pushUnique(env.AGY_FC_IDE_STATE_DB_PATH);
+
+  if (opts?.appDataDir) {
+    for (const dir of IDE_USER_DATA_DIR_NAMES) {
+      pushUnique(path.join(opts.appDataDir, dir, "User", "globalStorage", "state.vscdb"));
+    }
+    return out;
+  }
+
+  if (platform === "win32") {
+    const appData = env.APPDATA?.trim() || path.join(home, "AppData", "Roaming");
+    for (const dir of IDE_USER_DATA_DIR_NAMES) {
+      pushUnique(path.join(appData, dir, "User", "globalStorage", "state.vscdb"));
+    }
+    return out;
+  }
+
+  if (platform === "darwin") {
+    for (const dir of IDE_USER_DATA_DIR_NAMES) {
+      pushUnique(
+        path.join(home, "Library", "Application Support", dir, "User", "globalStorage", "state.vscdb"),
+      );
+    }
+    return out;
+  }
+
+  const xdgConfig = env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config");
+  for (const dir of IDE_USER_DATA_DIR_NAMES) {
+    pushUnique(path.join(xdgConfig, dir, "User", "globalStorage", "state.vscdb"));
+  }
+  return out;
+}
+
+function decodeIdeValueString(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  if (typeof raw === "string") return raw;
+  if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) {
+    return Buffer.from(raw).toString("utf8");
+  }
+  return String(raw);
+}
+
+/**
+ * Extracts normalized active email from Antigravity 2.x standalone IDE `state.vscdb`
+ * `ItemTable` keys (`google.google-antigravity` & `antigravityAuthStatus`).
+ * Callers must immediately hash and discard the returned string.
+ */
+export function extractEmailFromIdeStateValues(
+  readValue: (key: string) => unknown,
+): string | null {
+  const parseJsonObj = (key: string): Record<string, unknown> | null => {
+    const raw = decodeIdeValueString(readValue(key));
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const extState = parseJsonObj("google.google-antigravity");
+  if (extState) {
+    let storage: Record<string, unknown> | null = null;
+    const rawStorage = extState["antigravity-storage"];
+    if (typeof rawStorage === "string") {
+      try {
+        const parsed = JSON.parse(rawStorage) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          storage = parsed as Record<string, unknown>;
+        }
+      } catch {
+        storage = null;
+      }
+    } else if (rawStorage && typeof rawStorage === "object" && !Array.isArray(rawStorage)) {
+      storage = rawStorage as Record<string, unknown>;
+    }
+
+    const storageAccount =
+      storage?.account && typeof storage.account === "object" && !Array.isArray(storage.account)
+        ? (storage.account as Record<string, unknown>)
+        : null;
+    const extAccount =
+      extState.account && typeof extState.account === "object" && !Array.isArray(extState.account)
+        ? (extState.account as Record<string, unknown>)
+        : null;
+
+    const email = normalizeEmailFast(
+      storage?.["agy.onboarding.lastLoginUsername"] ??
+        storage?.["jetski.onboarding.lastLoginUsername"] ??
+        storage?.["agy.auth.email"] ??
+        storage?.email ??
+        storage?.userEmail ??
+        storageAccount?.email ??
+        extState["agy.onboarding.lastLoginUsername"] ??
+        extState["jetski.onboarding.lastLoginUsername"] ??
+        extState["agy.auth.email"] ??
+        extState.email ??
+        extAccount?.email,
+    );
+    if (email) return email;
+  }
+
+  const authStatus = parseJsonObj("antigravityAuthStatus");
+  if (authStatus) {
+    const acc =
+      authStatus.account && typeof authStatus.account === "object" && !Array.isArray(authStatus.account)
+        ? (authStatus.account as Record<string, unknown>)
+        : null;
+    const email = normalizeEmailFast(authStatus.email ?? acc?.email);
+    if (email) return email;
+  }
+
+  return null;
+}
+
+/**
+ * Infers active Antigravity surface (`desktop | ide | cli`) synchronously from env hints and local files.
+ */
+export function detectActiveSurfaceFastSync(
+  opts?: AppStorageFastOptions,
+): AppStorageSurface {
+  const env = opts?.env ?? process.env;
+  const explicitSurface = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
+  if (explicitSurface === "ide" || explicitSurface === "cli" || explicitSurface === "desktop") {
+    return explicitSurface;
+  }
+  if (env.ANTIGRAVITY_CLI === "1" || env.AGY_CLI === "1") {
+    return "cli";
+  }
+  const desktopMtime = safeFileMtimeMs(resolveAntigravityAppStoragePathFast(opts)) ?? 0;
+  let ideMtime = 0;
+  for (const p of resolveIdeStateDbPathsFast(opts)) {
+    const mt = safeSqliteWithWalMtimeMs(p) ?? 0;
+    if (mt > ideMtime) ideMtime = mt;
+  }
+  if (ideMtime > desktopMtime && ideMtime > 0) {
+    return "ide";
+  }
+  if (desktopMtime > 0) {
+    return "desktop";
+  }
+  const home = opts?.userHomeDir ?? env.USERPROFILE?.trim() ?? env.HOME?.trim() ?? os.homedir();
+  const cliTok = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+  if (safeFileMtimeMs(cliTok) !== null) {
+    return "cli";
+  }
+  return "desktop";
+}
+
+/**
+ * Synchronously reads Antigravity Desktop `app_storage.json` (`<0.2ms`) and optional
+ * Antigravity 2.x standalone IDE `state.vscdb` (via injected read-only reader), returning ONLY
+ * salted local SHA-256 fingerprints + `mtimeMs` + `activeSurface`, immediately zeroing transient buffers.
  */
 export function readAppStorageAccountInfoFastSync(
   opts?: AppStorageFastOptions,
 ): AppStorageAccountInfo {
+  const env = opts?.env ?? process.env;
+  const explicitStoragePath =
+    typeof env.AGY_FC_APP_STORAGE_PATH === "string" && env.AGY_FC_APP_STORAGE_PATH.trim().length > 0;
   const storagePath = resolveAntigravityAppStoragePathFast(opts);
-  if (!fs.existsSync(storagePath)) {
-    return { localIdentityFingerprint: null, mtimeMs: null, storagePath };
-  }
 
-  try {
-    const stat = fs.statSync(storagePath);
-    const mtimeMs = Number.isFinite(stat.mtimeMs)
-      ? Math.trunc(stat.mtimeMs)
-      : null;
-    const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    const rawUser =
-      (typeof parsed["agy.onboarding.lastLoginUsername"] === "string"
-        ? parsed["agy.onboarding.lastLoginUsername"]
-        : null) ??
-      (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string"
-        ? parsed["jetski.onboarding.lastLoginUsername"]
-        : null);
-
-    if (!rawUser || !rawUser.includes("@")) {
-      return { localIdentityFingerprint: null, mtimeMs, storagePath };
-    }
-    const buf = Buffer.from(
-      `agy-fc-local-fp-v1:${rawUser.trim().toLowerCase()}`,
-      "utf8",
-    );
+  let desktopFp: string | null = null;
+  let desktopMtimeMs: number | null = null;
+  if (fs.existsSync(storagePath)) {
     try {
-      const localIdentityFingerprint = createHash("sha256")
-        .update(buf)
-        .digest("hex");
-      return { localIdentityFingerprint, mtimeMs, storagePath };
-    } finally {
-      buf.fill(0);
+      const stat = fs.statSync(storagePath);
+      desktopMtimeMs = Number.isFinite(stat.mtimeMs) ? Math.trunc(stat.mtimeMs) : null;
+      const parsed = JSON.parse(fs.readFileSync(storagePath, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      const rawUser =
+        (typeof parsed["agy.onboarding.lastLoginUsername"] === "string"
+          ? parsed["agy.onboarding.lastLoginUsername"]
+          : null) ??
+        (typeof parsed["jetski.onboarding.lastLoginUsername"] === "string"
+          ? parsed["jetski.onboarding.lastLoginUsername"]
+          : null) ??
+        (typeof parsed["agy.auth.email"] === "string" ? parsed["agy.auth.email"] : null);
+      desktopFp = hashLocalIdentityFingerprintSync(rawUser);
+    } catch {
+      desktopFp = null;
+      desktopMtimeMs = null;
     }
-  } catch {
-    return { localIdentityFingerprint: null, mtimeMs: null, storagePath };
   }
+
+  let ideFp: string | null = null;
+  let ideMtimeMs: number | null = null;
+  let ideStatePath: string | null = null;
+  if (!explicitStoragePath || !desktopFp) {
+    for (const candidate of resolveIdeStateDbPathsFast(opts)) {
+      const mt = safeSqliteWithWalMtimeMs(candidate);
+      if (mt === null) continue;
+      if (ideStatePath === null || (ideMtimeMs ?? 0) < mt) {
+        if (!opts?.ideStateReader) {
+          ideStatePath = candidate;
+          ideMtimeMs = mt;
+          continue;
+        }
+      }
+      if (opts?.ideStateReader) {
+        try {
+          const rows = opts.ideStateReader(candidate);
+          const byKey = new Map<string, unknown>(rows.map((r) => [r.key, r.value]));
+          const email = extractEmailFromIdeStateValues((k) => byKey.get(k));
+          const fp = hashLocalIdentityFingerprintSync(email);
+          if (fp && (ideFp === null || mt > (ideMtimeMs ?? 0))) {
+            ideFp = fp;
+            ideMtimeMs = mt;
+            ideStatePath = candidate;
+          }
+        } catch {
+          // Ignore unreadable/locked candidate DB and try next
+        }
+      }
+    }
+  }
+
+  const explicitSurface = (env.ANTIGRAVITY_SURFACE ?? env.AGY_SURFACE ?? "").trim().toLowerCase();
+  const preferIde =
+    Boolean(ideFp) &&
+    (!desktopFp ||
+      explicitSurface === "ide" ||
+      ((ideMtimeMs ?? 0) > (desktopMtimeMs ?? 0) && !explicitStoragePath));
+
+  if (preferIde && ideFp) {
+    return {
+      localIdentityFingerprint: ideFp,
+      mtimeMs: ideMtimeMs,
+      storagePath: ideStatePath ?? storagePath,
+      activeSurface: "ide",
+      ideStatePath,
+      ideMtimeMs,
+      surfaceFingerprints: { desktop: desktopFp, ide: ideFp },
+    };
+  }
+
+  const surface: AppStorageSurface =
+    explicitSurface === "cli" || env.ANTIGRAVITY_CLI === "1" || env.AGY_CLI === "1"
+      ? "cli"
+      : desktopFp
+        ? "desktop"
+        : ideMtimeMs !== null && (desktopMtimeMs === null || ideMtimeMs > desktopMtimeMs)
+          ? "ide"
+          : "desktop";
+
+  return {
+    localIdentityFingerprint: desktopFp,
+    mtimeMs: desktopMtimeMs,
+    storagePath,
+    activeSurface: surface,
+    ideStatePath,
+    ideMtimeMs,
+    surfaceFingerprints: { desktop: desktopFp, ide: ideFp },
+  };
 }
 
 /**

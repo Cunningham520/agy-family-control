@@ -15,6 +15,8 @@ import {
   DEFAULT_TAIL_POOL_FLOOR_PPM,
   DEFAULT_TAIL_WINDOW_MINUTES_5H,
   DEFAULT_TAIL_WINDOW_MINUTES_WEEKLY,
+  RESET_ROLLOVER_HYSTERESIS_MS,
+  type BucketLimitStatus,
   type MyBucketBudgetView,
   type OutboundUsageEvent,
 } from "./types.ts";
@@ -361,9 +363,36 @@ export function memberCeilingPpm(b: MyBucketBudgetView): number {
   return Math.min(1_000_000, base + b.approvedExtraPpm);
 }
 
+export function classifyHubBucketLimitStatus(params: {
+  accessPolicy: "authorized" | "restricted";
+  myUsedPpm: number;
+  effectiveCeilingPpm: number;
+  elasticFrozen: boolean;
+  poolOfficialRemainingPpm: number | null;
+  deferredPersonalLock?: boolean;
+}): BucketLimitStatus {
+  if (params.accessPolicy === "restricted") return "restricted";
+  if (params.poolOfficialRemainingPpm === 0) return "pool_exhausted";
+  if (params.deferredPersonalLock) return "usable";
+  const cap = Math.max(0, Math.floor(params.effectiveCeilingPpm));
+  const used = Math.max(0, Math.floor(params.myUsedPpm));
+  if (cap === 0) return "at_exact_limit";
+  if (used > cap) {
+    return params.elasticFrozen ? "elastic_frozen" : "exceeded";
+  }
+  if (used === cap) {
+    return params.elasticFrozen ? "elastic_frozen" : "at_exact_limit";
+  }
+  const pct = (used * 100) / cap;
+  if (pct >= 99.5) return "near_limit";
+  return "usable";
+}
+
 /**
  * Computes per-pool `lockedBuckets` for a member based on their accessPolicy and
  * live bucket budgets (`myUsedPpm >= effectiveCap` with `hardBlockEnabled`).
+ * Respects `deferredPersonalLock` ONLY for provisional personal-share limits while
+ * ALWAYS preserving restricted-member locks and explicit 0%-remaining official pool locks.
  */
 export function computeMemberLockedBuckets(
   accessPolicy: "authorized" | "restricted",
@@ -377,6 +406,12 @@ export function computeMemberLockedBuckets(
       continue;
     }
     if (!b.hardBlockEnabled) continue;
+    // Pool officially exhausted is NEVER deferred by peer sync coverage!
+    if (b.poolOfficialRemainingPpm === 0) {
+      locked.add(b.bucketId);
+      continue;
+    }
+    if (b.deferredPersonalLock) continue;
     const effectiveCap = memberCeilingPpm(b);
     if (effectiveCap > 0 && (b.windowResetAtMs <= nowMs || b.poolOfficialRemainingPpm === null)) continue;
     if (b.myUsedPpm >= effectiveCap) {
@@ -384,6 +419,27 @@ export function computeMemberLockedBuckets(
     }
   }
   return Array.from(locked).sort();
+}
+
+/**
+ * Distinguishes routine single-small-chat sidebar deletion (1 deleted chat with 0 residual tokens
+ * and < ~120 steps / 500k tokens, without shrinkage or dummy padding) from suspicious multi-chat
+ * wipes or in-place token shrinkage tampering.
+ */
+export const ROUTINE_SINGLE_CHAT_DELETE_MAX_TOKENS = 500_000;
+
+export function classifySessionWipeSeverity(
+  wipes: ReadonlyArray<{ priorTokens: number; incomingTokens: number }>,
+  wipe: { priorTokens: number; incomingTokens: number },
+): ForensicsSeverity {
+  if (
+    wipes.length === 1 &&
+    wipe.incomingTokens === 0 &&
+    wipe.priorTokens < ROUTINE_SINGLE_CHAT_DELETE_MAX_TOKENS
+  ) {
+    return "info";
+  }
+  return "high";
 }
 
 /**
@@ -716,23 +772,34 @@ export async function upsertBucketHighWaterMonotonic(
   },
 ): Promise<{ rolledBack: boolean; priorTokens: number; priorCost: number }> {
   try {
+    // Match within RESET_ROLLOVER_HYSTERESIS_MS (±150s) so 54s provider reset jitter
+    // reuses the canonical window key instead of splitting into duplicate rows (#10 Anomaly #5b).
     const existing = await db
       .prepare(
-        `SELECT max_total_tokens, max_cost_micro_usd, max_steps_count
+        `SELECT window_reset_at_ms, max_total_tokens, max_cost_micro_usd, max_steps_count
          FROM usage_bucket_high_water
-         WHERE family_id = ? AND account_blind_id = ? AND bucket_id = ? AND window_reset_at_ms = ?`,
+         WHERE family_id = ? AND account_blind_id = ? AND bucket_id = ?
+           AND ABS(window_reset_at_ms - ?) <= ?
+         ORDER BY updated_at_ms DESC
+         LIMIT 1`,
       )
       .bind(
         params.familyId,
         params.accountBlindId,
         params.bucketId,
         params.windowResetAtMs,
+        RESET_ROLLOVER_HYSTERESIS_MS,
       )
       .first<{
+        window_reset_at_ms: number;
         max_total_tokens: number;
         max_cost_micro_usd: number;
         max_steps_count: number;
       }>();
+
+    const canonicalResetAtMs = existing
+      ? existing.window_reset_at_ms
+      : params.windowResetAtMs;
 
     const rolledBack = Boolean(
       existing &&
@@ -756,7 +823,7 @@ export async function upsertBucketHighWaterMonotonic(
         params.familyId,
         params.accountBlindId,
         params.bucketId,
-        params.windowResetAtMs,
+        canonicalResetAtMs,
         Math.max(0, params.totalTokens),
         Math.max(0, params.costMicroUsd),
         Math.max(0, params.stepsCount),

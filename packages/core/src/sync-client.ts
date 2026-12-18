@@ -20,6 +20,10 @@ import {
   AgentGrantWithdrawRequestSchema,
   AgentIdentityProbeRequestSchema,
   AgentIdentityProbeResponseSchema,
+  AgentRefreshJobClaimRequestSchema,
+  AgentRefreshJobClaimResponseSchema,
+  AgentRefreshJobFinishRequestSchema,
+  AgentRefreshJobFinishResponseSchema,
   AgentRosterResponseSchema,
   AgentSlotQueueActionRequestSchema,
   AgentViolationReportRequestSchema,
@@ -33,6 +37,8 @@ import {
   QuotaOverrideRequestOutboundSchema,
   ReconciliationBucketStatusSchema,
   sanitizeViolationDetailCode,
+  SelfBoostReceiptSchema,
+  SelfBoostSampleStaleErrorSchema,
   SlotQueueItemSchema,
   SyncPulseRequestSchema,
   SyncPulseResponseSchema,
@@ -44,6 +50,10 @@ import {
   type AgentGrantWithdrawRequest,
   type AgentIdentityProbeRequest,
   type AgentIdentityProbeResponse,
+  type AgentRefreshJobClaimRequest,
+  type AgentRefreshJobClaimResponse,
+  type AgentRefreshJobFinishRequest,
+  type AgentRefreshJobFinishResponse,
   type AgentRosterResponse,
   type AgentSlotQueueActionRequest,
   type AgentViolationReportRequest,
@@ -52,6 +62,7 @@ import {
   type CalibrationSample,
   type ClientIntegrityPayload,
   type DeviceEnrollRequest,
+  type DeviceRefreshFailureReason,
   type LeaseAction,
   type LocalQuotaBucketState,
   type MemberBucketBudgetView,
@@ -62,8 +73,10 @@ import {
   type PromptCreditsSample,
   type QuotaOverrideRequestOutbound,
   type ReconciliationBucketStatus,
+  type SelfBoostReceipt,
   type SessionWatermarkItem,
   type SlotQueueItem,
+  type SyncCoverageReport,
   type SyncPulseRequest,
   type SyncPulseResponse,
   type WorkloadKind,
@@ -103,6 +116,9 @@ export class SyncHttpError extends Error {
   public readonly errorCode: string;
   public readonly minClientVersion: string | null;
   public readonly permanentAuthRevoked: boolean;
+  public readonly sampleAgeMs: number | null;
+  public readonly boostConsumed: boolean | null;
+  public readonly maxSampleAgeMs: number | null;
 
   constructor(
     message: string,
@@ -111,6 +127,9 @@ export class SyncHttpError extends Error {
     opts?: {
       minClientVersion?: string | null;
       permanentAuthRevoked?: boolean;
+      sampleAgeMs?: number | null;
+      boostConsumed?: boolean | null;
+      maxSampleAgeMs?: number | null;
     },
   ) {
     super(message);
@@ -121,6 +140,16 @@ export class SyncHttpError extends Error {
     this.permanentAuthRevoked =
       opts?.permanentAuthRevoked ??
       ((statusCode === 401 || statusCode === 403) && errorCode !== "clock_skew");
+    this.sampleAgeMs =
+      typeof opts?.sampleAgeMs === "number" && Number.isFinite(opts.sampleAgeMs)
+        ? Math.max(0, Math.round(opts.sampleAgeMs))
+        : null;
+    this.boostConsumed =
+      typeof opts?.boostConsumed === "boolean" ? opts.boostConsumed : null;
+    this.maxSampleAgeMs =
+      typeof opts?.maxSampleAgeMs === "number" && Number.isFinite(opts.maxSampleAgeMs)
+        ? Math.max(0, Math.round(opts.maxSampleAgeMs))
+        : null;
   }
 }
 
@@ -142,6 +171,9 @@ async function tryParseErrorPayload(
   error?: string;
   serverTimeMs?: number;
   minClientVersion?: string;
+  sampleAgeMs?: number;
+  boostConsumed?: boolean;
+  maxSampleAgeMs?: number;
 } | null> {
   try {
     const text = await response.clone().text();
@@ -150,7 +182,11 @@ async function tryParseErrorPayload(
       error?: unknown;
       serverTimeMs?: unknown;
       minClientVersion?: unknown;
+      sampleAgeMs?: unknown;
+      boostConsumed?: unknown;
+      maxSampleAgeMs?: unknown;
     };
+    const staleParsed = SelfBoostSampleStaleErrorSchema.safeParse(parsed);
     return {
       error: typeof parsed.error === "string" ? parsed.error : undefined,
       serverTimeMs:
@@ -162,6 +198,21 @@ async function tryParseErrorPayload(
         typeof parsed.minClientVersion === "string" &&
         parsed.minClientVersion.trim().length > 0
           ? parsed.minClientVersion.trim()
+          : undefined,
+      sampleAgeMs: staleParsed.success
+        ? staleParsed.data.sampleAgeMs
+        : typeof parsed.sampleAgeMs === "number" && Number.isFinite(parsed.sampleAgeMs)
+          ? Math.max(0, Math.round(parsed.sampleAgeMs))
+          : undefined,
+      boostConsumed: staleParsed.success
+        ? staleParsed.data.boostConsumed
+        : typeof parsed.boostConsumed === "boolean"
+          ? parsed.boostConsumed
+          : undefined,
+      maxSampleAgeMs: staleParsed.success
+        ? staleParsed.data.maxSampleAgeMs
+        : typeof parsed.maxSampleAgeMs === "number" && Number.isFinite(parsed.maxSampleAgeMs)
+          ? Math.max(0, Math.round(parsed.maxSampleAgeMs))
           : undefined,
     };
   } catch {
@@ -439,6 +490,7 @@ export interface SendSyncPulseResult {
   readonly deadLetteredCount?: number;
   readonly chunksSent?: number;
   readonly proxyUsed?: boolean;
+  readonly batchComplete?: boolean;
 }
 
 /**
@@ -484,6 +536,7 @@ export async function sendStatelessSyncPulse(params: {
   mode: AccountRuntimeMode;
   activeAccountBlindId: string | null;
   knownPolicyRevision: number;
+  confirmedPolicyRevision?: number;
   buckets: readonly LocalQuotaBucketState[];
   leaseAction?: LeaseAction;
   ownerSealedModelBlobs?: readonly OwnerSealedModelItem[];
@@ -494,6 +547,10 @@ export async function sendStatelessSyncPulse(params: {
   clientIntegrity?: ClientIntegrityPayload;
   /** `K_blind`-salted session watermarks (`{ sessionDigest, totalTokens }`) for `session.wipe` detection. */
   sessionWatermarks?: readonly SessionWatermarkItem[];
+  /** Per-device verified transcript scan coverage watermark (`Section 4`). */
+  syncCoverage?: SyncCoverageReport;
+  /** Immediate nonce persistence hook so overlapping callers never reuse a consumed nonce. */
+  onAttestNonceUpdated?: (nextNonce: string | null) => void;
   stateDb: LocalStateDatabase;
   dryRun?: boolean;
   nowMs?: number;
@@ -563,6 +620,12 @@ export async function sendStatelessSyncPulse(params: {
       familyId: params.ctx.familyId,
       activeAccountBlindId: params.activeAccountBlindId,
       knownPolicyRevision: params.knownPolicyRevision,
+      ...(isFirstChunk &&
+      typeof params.confirmedPolicyRevision === "number" &&
+      Number.isInteger(params.confirmedPolicyRevision) &&
+      params.confirmedPolicyRevision >= 0
+        ? { confirmedPolicyRevision: params.confirmedPolicyRevision }
+        : {}),
       quotaSample: isFirstChunk ? firstQuotaSample : null,
       leaseAction: isFirstChunk
         ? (params.leaseAction ?? { op: "none" })
@@ -597,6 +660,9 @@ export async function sendStatelessSyncPulse(params: {
       !params.reportingPaused
         ? { sessionWatermarks: [...params.sessionWatermarks].slice(0, 64) }
         : {}),
+      ...(params.syncCoverage && !params.reportingPaused
+        ? { syncCoverage: { ...params.syncCoverage, batchComplete: false } }
+        : {}),
     };
 
     // Optional reports are regenerated from local state. Prioritize meter, lease and events.
@@ -627,6 +693,21 @@ export async function sendStatelessSyncPulse(params: {
 
     if (!isFirstChunk && packedBatch.length === 0) {
       break;
+    }
+
+    const willCompleteDrain =
+      !envelopeOnly &&
+      workingCandidates.length < batchLimit &&
+      workingCandidates.length <= packedBatch.length;
+    if (baseEnvelope.syncCoverage) {
+      baseEnvelope.syncCoverage = {
+        ...baseEnvelope.syncCoverage,
+        batchComplete: Boolean(
+          params.syncCoverage?.scanCompleted &&
+            params.syncCoverage?.batchComplete &&
+            willCompleteDrain,
+        ),
+      };
     }
 
     const pulseBody: SyncPulseRequest = SyncPulseRequestSchema.parse({
@@ -675,6 +756,13 @@ export async function sendStatelessSyncPulse(params: {
       const pulseRes = SyncPulseResponseSchema.parse(parsedJson);
       lastResponse = pulseRes;
       chunksSent += 1;
+      if (pulseRes.accountMatched && pulseRes.nextAttestNonce !== undefined) {
+        try {
+          params.onAttestNonceUpdated?.(pulseRes.nextAttestNonce);
+        } catch {
+          // Non-fatal nonce callback error
+        }
+      }
 
       if (!pulseRes.accountMatched) {
         // Unmatched blind ID -> non-family personal account! Purge any queued events for this blind ID immediately.
@@ -750,6 +838,13 @@ export async function sendStatelessSyncPulse(params: {
     }
   }
 
+  const remainingPendingAfterDrain =
+    lastResponse?.accountMatched && !params.dryRun
+      ? typeof params.stateDb.countPendingOutboundEvents === "function"
+        ? params.stateDb.countPendingOutboundEvents(params.activeAccountBlindId)
+        : 0
+      : -1;
+
   return {
     skippedPhysicalSilent: false,
     dryRun: false,
@@ -759,6 +854,11 @@ export async function sendStatelessSyncPulse(params: {
     deadLetteredCount: totalDeadLettered,
     chunksSent,
     proxyUsed,
+    batchComplete: Boolean(
+      lastResponse?.accountMatched &&
+        chunksSent > 0 &&
+        remainingPendingAfterDrain === 0,
+    ),
   };
 }
 
@@ -971,7 +1071,7 @@ export async function sendQuotaOverrideRequest(params: {
   reason?: string;
   dryRun?: boolean;
   nowMs?: number;
-}): Promise<{ requested: boolean; grantId: string }> {
+}): Promise<{ requested: boolean; grantId: string; receipt?: SelfBoostReceipt | null }> {
   const nowMs = params.nowMs ?? Date.now();
   const e2eeReasonBlob =
     params.reason && params.reason.trim().length > 0 && params.ctx.kE2ee
@@ -1020,9 +1120,129 @@ export async function sendQuotaOverrideRequest(params: {
       `Quota override request failed (HTTP ${status})`,
       status,
       errBody?.error ?? `http_${status}`,
+      {
+        sampleAgeMs: errBody?.sampleAgeMs,
+        boostConsumed: errBody?.boostConsumed,
+        maxSampleAgeMs: errBody?.maxSampleAgeMs,
+      },
     );
   }
-  return { requested: true, grantId: params.grantId };
+  let receipt: SelfBoostReceipt | null = null;
+  if (params.selfBoost) {
+    try {
+      const body = (await res.response.clone().json()) as unknown;
+      const parsedReceipt = SelfBoostReceiptSchema.safeParse(body);
+      if (parsedReceipt.success) {
+        receipt = parsedReceipt.data;
+      }
+    } catch {
+      receipt = null;
+    }
+  }
+  return {
+    requested: true,
+    grantId: params.grantId,
+    ...(receipt ? { receipt } : {}),
+  };
+}
+
+/**
+ * Claims a queued durable remote-refresh job for this device (`POST /api/v1/agent/refresh-jobs/claim`).
+ * Works on both Cloudflare Workers and Node/VPS hubs (`REALTIME_DISABLED="true"`).
+ */
+export async function claimDeviceRefreshJob(params: {
+  ctx: SyncTransportContext;
+  activeAccountBlindId?: string | null;
+  jobId?: string;
+  nowMs?: number;
+}): Promise<AgentRefreshJobClaimResponse> {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload: AgentRefreshJobClaimRequest =
+    AgentRefreshJobClaimRequestSchema.parse({
+      familyId: params.ctx.familyId,
+      ...(params.activeAccountBlindId !== undefined
+        ? { activeAccountBlindId: params.activeAccountBlindId }
+        : {}),
+      ...(params.jobId ? { jobId: params.jobId } : {}),
+    });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/refresh-jobs/claim",
+    payload,
+    schema: AgentRefreshJobClaimRequestSchema,
+    nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 6_000,
+  });
+  const status = res.response?.status ?? 0;
+  if (status === 404) {
+    return { ok: false, job: null, serverTimeMs: nowMs };
+  }
+  if (!res.response || !res.response.ok) {
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    const code = errBody?.error ?? `http_${status}`;
+    throw new SyncHttpError(
+      `Claim refresh job failed (HTTP ${status}: ${code})`,
+      status,
+      code,
+    );
+  }
+  return AgentRefreshJobClaimResponseSchema.parse(await res.response.json());
+}
+
+/**
+ * Reports completion or failure of a claimed durable remote-refresh job (`POST /api/v1/agent/refresh-jobs/finish`).
+ * Hub enforces `(jobId, claimId, deviceId)` matching and `sampleObservedAtMs >= job.requestedAtMs`.
+ */
+export async function finishDeviceRefreshJob(params: {
+  ctx: SyncTransportContext;
+  jobId: string;
+  claimId: string;
+  outcome: "completed" | "failed";
+  activeAccountBlindId?: string | null;
+  sampleObservedAtMs?: number | null;
+  syncedAtMs?: number | null;
+  failureReason?: DeviceRefreshFailureReason | null;
+  nowMs?: number;
+}): Promise<AgentRefreshJobFinishResponse> {
+  const nowMs = params.nowMs ?? Date.now();
+  const payload: AgentRefreshJobFinishRequest =
+    AgentRefreshJobFinishRequestSchema.parse({
+      familyId: params.ctx.familyId,
+      jobId: params.jobId,
+      claimId: params.claimId,
+      outcome: params.outcome,
+      ...(params.activeAccountBlindId !== undefined
+        ? { activeAccountBlindId: params.activeAccountBlindId }
+        : {}),
+      ...(params.sampleObservedAtMs !== undefined
+        ? { sampleObservedAtMs: params.sampleObservedAtMs }
+        : {}),
+      ...(params.syncedAtMs !== undefined ? { syncedAtMs: params.syncedAtMs } : {}),
+      ...(params.failureReason !== undefined
+        ? { failureReason: params.failureReason }
+        : {}),
+    });
+  const res = await signedAuditedFetch({
+    ctx: params.ctx,
+    method: "POST",
+    apiPath: "/api/v1/agent/refresh-jobs/finish",
+    payload,
+    schema: AgentRefreshJobFinishRequestSchema,
+    nowMs,
+    timeoutMs: params.ctx.timeoutMs ?? 6_000,
+  });
+  const status = res.response?.status ?? 0;
+  if (!res.response || !res.response.ok) {
+    const errBody = res.response ? await tryParseErrorPayload(res.response) : null;
+    const code = errBody?.error ?? `http_${status}`;
+    throw new SyncHttpError(
+      `Finish refresh job failed (HTTP ${status}: ${code})`,
+      status,
+      code,
+    );
+  }
+  return AgentRefreshJobFinishResponseSchema.parse(await res.response.json());
 }
 
 /**

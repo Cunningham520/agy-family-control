@@ -17,10 +17,14 @@ import {
   OutboundUsageEventSchema,
   type OutboundUsageEvent,
   type PrivacyMode,
+  type ScannedSurface,
 } from "./schemas.ts";
 import {
   calibrateSessionFromSqlite,
+  computeMetadataBlobDigest,
   extractStepsFromConversationSqlite,
+  formatStepFingerprint,
+  type ExtractedConversationDbResult,
   type SqliteScanBatchBudget,
 } from "./sqlite-calibrator.ts";
 import { ensureDirSync } from "./win32-fs-safe.ts";
@@ -30,7 +34,17 @@ export const SYNCED_QUEUE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // 14 days fo
 export const FIVE_HOUR_WINDOW_MS = 5 * 3_600_000;
 export const WEEKLY_WINDOW_MS = 7 * 86_400_000;
 export const PRE_TIMELINE_GRACE_MS = 0;
+export const MAX_JSONL_LINE_BYTES = 1 * 1024 * 1024; // 1 MiB per JSONL line (P17 OOM/stall guard)
+export const MAX_JSONL_TAIL_BYTES = 32 * 1024 * 1024; // 32 MiB bounded streaming read per scan pass
+const JSONL_READ_CHUNK_BYTES = 64 * 1024;
 const HEAD_HASH_BYTES = 4096;
+const CANONICAL_SURFACE_ORDER: readonly ScannedSurface[] = [
+  "desktop",
+  "ide",
+  "cli",
+];
+
+export type StepFingerprintKind = "blob" | "strong" | "coarse";
 
 /**
  * 3-Way Attribution Targets (v0.7.0 P0-11 / BS-4):
@@ -116,6 +130,21 @@ export interface StepDigestSnapshot {
   readonly weeklyWindowResetAtMs?: number | null;
   readonly eventId: string;
   readonly weeklyEventId?: string | null;
+  readonly stepBlobDigest?: string;
+  readonly stepFingerprint?: string;
+  readonly stepFingerprintKind?: StepFingerprintKind;
+  readonly stepFingerprintStorageKey?: string;
+}
+
+export interface StepFingerprintOwnerRecord {
+  readonly fingerprint: string;
+  readonly ownerPathHash: string;
+  readonly ownerSessionId: string;
+  readonly ownerStepIndex: number;
+  readonly ownerSurface: ScannedSurface;
+  readonly fingerprintKind: StepFingerprintKind;
+  readonly accountBlindId: string;
+  readonly createdAtMs: number;
 }
 
 export interface LocalQuotaCheckpointRecord {
@@ -174,6 +203,17 @@ export interface SingleFileScanSummary {
   /** `null` when no context window has been observed yet or fast-skipped without cached value (never clobbers live UI with misleading 0!). */
   readonly activeContextTokens: number | null;
   readonly activeCacheHitRatio: number;
+  /** Additive v0.8.2 scan coverage & dedup telemetry (`SyncCoverageReport` & `"核对这次变化"`). */
+  readonly scanCompleted: boolean;
+  readonly usageThroughAtMs: number;
+  readonly scannedSurfaces: readonly ScannedSurface[];
+  readonly newScannedStepsCount: number;
+  readonly newScannedCostMicroUsd: number;
+  readonly deduplicatedStepsCount: number;
+  readonly oversizedLinesSkipped?: number;
+  readonly newScannedStepsByBucket?: Readonly<
+    Record<string, { readonly stepsCount: number; readonly costMicroUsd: number }>
+  >;
 }
 
 export type AntigravityUsageSource =
@@ -186,10 +226,91 @@ export type AntigravityUsageSource =
 
 export interface AntigravityUsageRoot {
   readonly source: AntigravityUsageSource;
+  readonly surface?: ScannedSurface;
   readonly rootId: string;
   readonly baseDir: string;
   readonly brainDir: string;
   readonly conversationsDir: string;
+}
+
+/**
+ * Maps a usage source and/or filesystem path onto one of the 3 canonical native surfaces
+ * (`"desktop" | "ide" | "cli"`), including Antigravity 2.x standalone IDE directories.
+ */
+export function inferScannedSurfaceFromSourceAndPath(
+  source?: AntigravityUsageSource | null,
+  targetPath?: string | null,
+): ScannedSurface {
+  if (source === "desktop") return "desktop";
+  if (source === "ide") return "ide";
+  if (source === "cli") return "cli";
+  if (source === "orca" || source === "t3code" || source === "acp") {
+    return "cli";
+  }
+  const norm = String(targetPath ?? "").replace(/\\/g, "/").toLowerCase();
+  if (
+    /(?:^|\/)antigravity-(?:ide|remote)(?:\/|$)/.test(norm) ||
+    /(?:^|\/)antigravity\s+ide(?:\/|$)/.test(norm)
+  ) {
+    return "ide";
+  }
+  if (/(?:^|\/)antigravity-(?:cli|acp)(?:\/|$)/.test(norm)) {
+    return "cli";
+  }
+  return "desktop";
+}
+
+export interface CandidateSessionSortKey {
+  readonly alreadyKnownOwner: boolean;
+  readonly birthtimeMs: number;
+  readonly earliestStepTsMs: number;
+  readonly stepCount: number;
+  readonly mtimeMs: number;
+  readonly canonicalKey: string;
+}
+
+/**
+ * Deterministic, OS-independent parent-first ordering across surfaces (`desktop | ide | cli`),
+ * safely handling Linux filesystems where `birthtimeMs === 0`:
+ * `(alreadyKnownOwnerFirst, birthtimeMs > 0 ? birthtimeMs : Infinity, earliestStepTsMs, stepCountAsc, mtimeMs, canonicalKey)`.
+ */
+export function compareCandidateSessionSources(
+  a: CandidateSessionSortKey,
+  b: CandidateSessionSortKey,
+): number {
+  const aKnown = a.alreadyKnownOwner ? 0 : 1;
+  const bKnown = b.alreadyKnownOwner ? 0 : 1;
+  if (aKnown !== bKnown) return aKnown - bKnown;
+
+  const aBirth =
+    Number.isFinite(a.birthtimeMs) && a.birthtimeMs > 0
+      ? a.birthtimeMs
+      : Number.POSITIVE_INFINITY;
+  const bBirth =
+    Number.isFinite(b.birthtimeMs) && b.birthtimeMs > 0
+      ? b.birthtimeMs
+      : Number.POSITIVE_INFINITY;
+  if (aBirth !== bBirth) return aBirth - bBirth;
+
+  const aFirst =
+    Number.isFinite(a.earliestStepTsMs) && a.earliestStepTsMs > 0
+      ? a.earliestStepTsMs
+      : Number.POSITIVE_INFINITY;
+  const bFirst =
+    Number.isFinite(b.earliestStepTsMs) && b.earliestStepTsMs > 0
+      ? b.earliestStepTsMs
+      : Number.POSITIVE_INFINITY;
+  if (aFirst !== bFirst) return aFirst - bFirst;
+
+  if (a.stepCount !== b.stepCount) return a.stepCount - b.stepCount;
+
+  const aMtime = Number.isFinite(a.mtimeMs) ? a.mtimeMs : 0;
+  const bMtime = Number.isFinite(b.mtimeMs) ? b.mtimeMs : 0;
+  if (aMtime !== bMtime) return aMtime - bMtime;
+
+  if (a.canonicalKey < b.canonicalKey) return -1;
+  if (a.canonicalKey > b.canonicalKey) return 1;
+  return 0;
 }
 
 function getFileInodeKey(filePath: string): string | null {
@@ -333,8 +454,11 @@ export function discoverAntigravityUsageRoots(opts?: {
   }
   for (const base of geminiBases) {
     if (base !== defaultGemini && path.isAbsolute(base)) {
-      candidates.push({source:"desktop",rootId:"configured",baseDir:path.join(base,"antigravity")},
-        {source:"ide",rootId:"configured",baseDir:path.join(base,"antigravity-ide")});
+      candidates.push(
+        { source: "desktop", rootId: "configured", baseDir: path.join(base, "antigravity") },
+        { source: "ide", rootId: "configured", baseDir: path.join(base, "antigravity-ide") },
+        { source: "cli", rootId: "configured", baseDir: path.join(base, "antigravity-cli") },
+      );
     }
     if (platform === "linux" && path.isAbsolute(base)) {
       candidates.push({source:"ide",rootId:base === defaultGemini ? "remote" : "configured-remote",
@@ -363,6 +487,7 @@ export function discoverAntigravityUsageRoots(opts?: {
     seenKeys.add(dedupKey);
     deduped.push({
       source: cand.source,
+      surface: inferScannedSurfaceFromSourceAndPath(cand.source, resolvedBase),
       rootId: cand.rootId,
       baseDir: resolvedBase,
       brainDir,
@@ -424,6 +549,153 @@ interface RawParsedStep {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  readonly baseDigest: string;
+  readonly fingerprintKind: StepFingerprintKind;
+}
+
+const STRONG_JSONL_IDENTITY_KEYS = [
+  "step_fingerprint",
+  "stepFingerprint",
+  "metadata_hash",
+  "metadataHash",
+  "blob_digest",
+  "blobDigest",
+  "request_id",
+  "requestId",
+  "message_id",
+  "messageId",
+  "step_id",
+  "stepId",
+  "turn_id",
+  "turnId",
+  "trace_id",
+  "traceId",
+  "invocation_id",
+  "invocationId",
+  "response_id",
+  "responseId",
+  "generation_id",
+  "generationId",
+  "uuid",
+  "id",
+] as const;
+
+const STRONG_JSONL_CONTENT_KEYS = [
+  "metadata",
+  "content",
+  "text",
+  "response",
+  "output_text",
+  "outputText",
+  "thinking",
+  "tool_calls",
+  "toolCalls",
+] as const;
+
+function stableSerializeValue(val: unknown, depth = 0): unknown {
+  if (val === null || val === undefined) return null;
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+    return val;
+  }
+  if (depth >= 4) return String(val).slice(0, 256);
+  if (Array.isArray(val)) {
+    return val.slice(0, 64).map((item) => stableSerializeValue(item, depth + 1));
+  }
+  if (typeof val === "object") {
+    const entries = Object.entries(val as Record<string, unknown>)
+      .sort(([ka], [kb]) => (ka < kb ? -1 : ka > kb ? 1 : 0))
+      .slice(0, 64);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of entries) {
+      out[k] = stableSerializeValue(v, depth + 1);
+    }
+    return out;
+  }
+  return String(val);
+}
+
+function hasNonEmptyIdentityVal(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "string") return val.trim().length > 0;
+  if (typeof val === "number") return Number.isFinite(val);
+  if (typeof val === "boolean") return true;
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === "object") return Object.keys(val as Record<string, unknown>).length > 0;
+  return false;
+}
+
+/**
+ * Computes a deterministic base digest and strength class (`"strong" | "coarse"`) for a JSONL
+ * `PLANNER_RESPONSE` row. Rows carrying explicit request/step/message IDs, metadata, or content
+ * produce `"strong"` fingerprints (supporting cross-session fork deduplication); rows with ONLY
+ * coarse `(stepIndex, model, createdAt, tokens)` produce `"coarse"` fingerprints that NEVER
+ * falsely merge unrelated sessions with distinct `sessionId`s (Case 4 protection!).
+ */
+export function computeJsonlStepBaseFingerprint(input: {
+  readonly row: Record<string, unknown>;
+  readonly stepIndex: number;
+  readonly modelHint: string;
+  readonly createdAtMs: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly cacheWriteTokens: number;
+}): { readonly baseDigest: string; readonly kind: StepFingerprintKind } {
+  const strongPairs: Array<[string, unknown]> = [];
+  for (const key of STRONG_JSONL_IDENTITY_KEYS) {
+    const v = input.row[key];
+    if (hasNonEmptyIdentityVal(v)) {
+      strongPairs.push([key, stableSerializeValue(v)]);
+    }
+  }
+  for (const key of STRONG_JSONL_CONTENT_KEYS) {
+    const v = input.row[key];
+    if (hasNonEmptyIdentityVal(v)) {
+      strongPairs.push([key, stableSerializeValue(v)]);
+    }
+  }
+
+  if (strongPairs.length > 0) {
+    const payload = JSON.stringify([
+      "jsonl:v1",
+      input.modelHint,
+      input.createdAtMs,
+      input.inputTokens,
+      input.outputTokens,
+      input.cacheReadTokens,
+      input.cacheWriteTokens,
+      strongPairs,
+    ]);
+    return {
+      baseDigest: computeMetadataBlobDigest(Buffer.from(payload, "utf8")),
+      kind: "strong",
+    };
+  }
+
+  const coarsePayload = JSON.stringify([
+    "coarse:v1",
+    input.stepIndex,
+    input.modelHint,
+    input.createdAtMs,
+    input.inputTokens,
+    input.outputTokens,
+    input.cacheReadTokens,
+    input.cacheWriteTokens,
+  ]);
+  return {
+    baseDigest: computeMetadataBlobDigest(Buffer.from(coarsePayload, "utf8")),
+    kind: "coarse",
+  };
+}
+
+function buildStepFingerprintStorageKey(
+  kind: StepFingerprintKind,
+  sessionId: string,
+  stepFingerprint: string,
+): string {
+  if (kind === "blob") return `blob:${stepFingerprint}`;
+  if (kind === "strong") return `jsonl:${stepFingerprint}`;
+  return `coarse:${sessionId}:${stepFingerprint}`;
 }
 
 function toNonNegInt(v: unknown): number {
@@ -465,7 +737,7 @@ export class LocalStateDatabase {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
-      PRAGMA busy_timeout = 2500;
+      PRAGMA busy_timeout = 5000;
 
       CREATE TABLE IF NOT EXISTS identity_generation (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), generation INTEGER NOT NULL, scope TEXT NOT NULL
@@ -552,9 +824,24 @@ export class LocalStateDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_local_quota_samples_bucket_time
         ON local_quota_samples (bucket_id, sampled_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS step_fingerprint_owners (
+        fingerprint              TEXT PRIMARY KEY,
+        owner_path_hash          TEXT NOT NULL,
+        owner_session_id         TEXT NOT NULL,
+        owner_step_index         INTEGER NOT NULL,
+        owner_surface            TEXT NOT NULL DEFAULT 'desktop',
+        fingerprint_kind         TEXT NOT NULL DEFAULT 'blob',
+        account_blind_id         TEXT NOT NULL,
+        created_at_ms            INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_step_fp_owner_path
+        ON step_fingerprint_owners (owner_path_hash);
+      CREATE INDEX IF NOT EXISTS idx_step_fp_owner_session
+        ON step_fingerprint_owners (owner_session_id);
     `);
 
-    // Additive columns for compaction delta, WAL cache keys, preserved context window, and dead-letter queue
+    // Additive columns for compaction delta, WAL cache keys, preserved context window, surface/dedup metadata, and dead-letter queue
     try {
       const cols = new Set(
         (
@@ -586,6 +873,26 @@ export class LocalStateDatabase {
       if (!cols.has("last_cache_hit_ratio")) {
         this.db.exec(
           "ALTER TABLE scanner_checkpoints ADD COLUMN last_cache_hit_ratio REAL NOT NULL DEFAULT 1;",
+        );
+      }
+      if (!cols.has("surface")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN surface TEXT NOT NULL DEFAULT 'desktop';",
+        );
+      }
+      if (!cols.has("root_id")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN root_id TEXT NOT NULL DEFAULT '';",
+        );
+      }
+      if (!cols.has("event_id_seed")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN event_id_seed TEXT NOT NULL DEFAULT '';",
+        );
+      }
+      if (!cols.has("step_repeat_counts_json")) {
+        this.db.exec(
+          "ALTER TABLE scanner_checkpoints ADD COLUMN step_repeat_counts_json TEXT NOT NULL DEFAULT '{}';",
         );
       }
     } catch {
@@ -741,6 +1048,17 @@ export class LocalStateDatabase {
     fallbackAccountOrBypass: string,
   ): AccountAttributionTarget {
     const ts = Math.trunc(occurredAtMs);
+    // Strict cross-account isolation: any step inside an uncertain `identity_gaps` interval
+    // `[start_ms, end_ms)` MUST NEVER attribute to a family account even if forked or copied!
+    const inGap = this.db
+      .prepare(
+        "SELECT 1 FROM identity_gaps WHERE start_ms <= ? AND end_ms > ? LIMIT 1",
+      )
+      .get(ts, ts);
+    if (inGap) {
+      return PERSONAL_BYPASS_ACCOUNT;
+    }
+
     const row = this.db
       .prepare(
         "SELECT account_blind_id, since_ms FROM account_timeline WHERE since_ms <= ? ORDER BY since_ms DESC, id DESC LIMIT 1",
@@ -775,6 +1093,72 @@ export class LocalStateDatabase {
       return LOCAL_ONLY_ACCOUNT;
     }
     return PERSONAL_BYPASS_ACCOUNT;
+  }
+
+  public queryStepFingerprintOwners(
+    fingerprints?: readonly string[],
+  ): Map<string, StepFingerprintOwnerRecord> {
+    const map = new Map<string, StepFingerprintOwnerRecord>();
+    let rows: Array<{
+      fingerprint: string;
+      owner_path_hash: string;
+      owner_session_id: string;
+      owner_step_index: number;
+      owner_surface: string;
+      fingerprint_kind: string;
+      account_blind_id: string;
+      created_at_ms: number;
+    }>;
+
+    if (fingerprints && fingerprints.length > 0) {
+      const stmt = this.db.prepare(
+        `SELECT fingerprint, owner_path_hash, owner_session_id, owner_step_index,
+                owner_surface, fingerprint_kind, account_blind_id, created_at_ms
+         FROM step_fingerprint_owners WHERE fingerprint = ?`,
+      );
+      rows = [];
+      for (const fp of fingerprints) {
+        const r = stmt.get(fp) as (typeof rows)[number] | undefined;
+        if (r) rows.push(r);
+      }
+    } else {
+      rows = this.db
+        .prepare(
+          `SELECT fingerprint, owner_path_hash, owner_session_id, owner_step_index,
+                  owner_surface, fingerprint_kind, account_blind_id, created_at_ms
+           FROM step_fingerprint_owners`,
+        )
+        .all() as typeof rows;
+    }
+
+    for (const r of rows) {
+      const surface: ScannedSurface =
+        r.owner_surface === "ide" || r.owner_surface === "cli"
+          ? r.owner_surface
+          : "desktop";
+      const kind: StepFingerprintKind =
+        r.fingerprint_kind === "strong" || r.fingerprint_kind === "coarse"
+          ? r.fingerprint_kind
+          : "blob";
+      map.set(r.fingerprint, {
+        fingerprint: r.fingerprint,
+        ownerPathHash: r.owner_path_hash,
+        ownerSessionId: r.owner_session_id,
+        ownerStepIndex: Number(r.owner_step_index),
+        ownerSurface: surface,
+        fingerprintKind: kind,
+        accountBlindId: r.account_blind_id,
+        createdAtMs: Number(r.created_at_ms ?? 0),
+      });
+    }
+    return map;
+  }
+
+  public countStepFingerprintOwners(): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM step_fingerprint_owners")
+      .get() as { cnt?: number } | undefined;
+    return Number(row?.cnt ?? 0);
   }
 
   public preloadCheckpointFastIndex(): Map<string, FastCheckpointEntry> {
@@ -1573,169 +1957,69 @@ export class LocalStateDatabase {
   }
 }
 
-export interface ScanTranscriptParams {
-  readonly stateDb: LocalStateDatabase;
-  readonly transcriptPath: string;
-  readonly sessionId?: string;
-  readonly rootSessionId?: string;
-  readonly rootByConversationId?: ReadonlyMap<string, string>;
-  /** Optional sibling `conversations/<session>.db` path for Tier-B lock-free calibration. */
-  readonly sessionSqliteDbPath?: string | null;
-  readonly sqliteBatchBudget?: SqliteScanBatchBudget;
-  /** Current fallback account blind ID (`64-hex`) or `'local_bypass'` if personal account / local-only mode. */
-  readonly fallbackAccountOrBypass: string;
-  /** Required when queuing encrypted family sync events (`familyId` + `devicePseudonymKey`). */
-  readonly familyId?: string | null;
-  readonly privacyMode?: PrivacyMode;
-  readonly devicePseudonymKey: webcrypto.CryptoKey;
-  readonly kE2ee?: webcrypto.CryptoKey | null;
-  /** Map of `bucketId -> official windowResetAtMs` so events attach to the active official quota window. */
-  readonly windowResetByBucketId?: ReadonlyMap<string, number>;
-  /** Optional set of active official bucketIds discovered from LS (enables dual 5h + weekly emission even when weekly is untouched). */
-  readonly activeBucketIds?: ReadonlySet<string>;
-  /** Force dual 5h + weekly outbound event emission even without `windowResetByBucketId` weekly keys. */
-  readonly emitWeeklyBucket?: boolean;
-  readonly priceCatalog?: readonly PriceCatalogEntry[];
-  readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
-  readonly nowMs?: number;
+interface PreParsedJsonlBatch {
+  readonly fileLen: number;
+  readonly mtimeMs: number;
+  readonly fullRescanned: boolean;
+  readonly checkpointHeadSha256: string;
+  readonly newSafeNewlineOffset: number;
+  readonly inheritedModel: string;
+  readonly parsedStepsInBatch: ReadonlyMap<number, RawParsedStep>;
+  readonly oversizedLinesSkipped: number;
+  readonly tailCapped: boolean;
 }
 
-/**
- * Incremental JSONL + Optional Tier-B SQLite Dual-Track Scanner (`docs/03` §3.2):
- * - `O(1)` skip when `file_len` & `mtime_ms` match and no trailing partial line is pending;
- * - Safe `0x0A` (`\n`) boundary holding half-flushed streaming JSON without advancing `safe_newline_offset`;
- * - Persistent `current_inherited_model` across incremental offsets;
- * - `step_index` last-row-wins deduplication & net `(new - old)` amendment deltas;
- * - Automatic full single-file rescan + delta reconciliation on file truncation/rewrite (`file_len < safe_newline_offset` or 4KB `head_sha256` change);
- * - Zero outbound queuing for `'local_bypass'` personal non-family timeline intervals!
- */
-export async function scanTranscriptIncremental(
-  params: ScanTranscriptParams,
-): Promise<SingleFileScanSummary> {
-  return scanTranscriptIncrementalAttempt(params, 3);
-}
-
-async function scanTranscriptIncrementalAttempt(
-  params: ScanTranscriptParams, retries: number,
-): Promise<SingleFileScanSummary> {
-  const resolvedPath = path.resolve(params.transcriptPath);
-  if (!fs.existsSync(resolvedPath)) {
-    return {
-      skippedO1: true,
-      fullRescanned: false,
-      safeNewlineOffset: 0,
-      inheritedModel: "unknown",
-      bypassDroppedSteps: 0,
-      upsertedQueueEvents: 0,
-      activeContextTokens: null,
-      activeCacheHitRatio: 1,
-    };
-  }
-
-  const stat = fs.statSync(resolvedPath);
-  const fileLen = stat.size;
-  const mtimeMs = Math.trunc(stat.mtimeMs);
-  const pHash = canonicalPathHash(resolvedPath);
-
-  // Fast O(1) pre-indexed skip (preserves cached context tokens / model instead of clobbering with misleading 0!)
-  const fastCp = params.fastCheckpointIndex?.get(pHash);
-  if (
-    fastCp &&
-    fastCp.fileLen === fileLen &&
-    fastCp.safeNewlineOffset === fileLen &&
-    fastCp.mtimeMs === mtimeMs
-  ) {
-    return {
-      skippedO1: true,
-      fullRescanned: false,
-      safeNewlineOffset: fastCp.safeNewlineOffset,
-      inheritedModel: fastCp.inheritedModel ?? "unknown",
-      bypassDroppedSteps: 0,
-      upsertedQueueEvents: 0,
-      activeContextTokens:
-        typeof fastCp.lastContextTokens === "number" &&
-        fastCp.lastContextTokens > 0
-          ? fastCp.lastContextTokens
-          : null,
-      activeCacheHitRatio: fastCp.lastCacheHitRatio ?? 1,
-    };
-  }
-
-  const readCheckpoint = () => params.stateDb.db
-    .prepare(
-      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model,
-              step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio
-       FROM scanner_checkpoints WHERE path_hash = ?`,
-    )
-    .get(pHash) as
-    | {
-        file_len: number;
-        mtime_ms: number;
-        head_sha256: string;
-        safe_newline_offset: number;
-        current_inherited_model: string;
-        step_digests_json: string;
-        compaction_tokens_recorded?: number;
-        last_context_tokens?: number | null;
-        last_cache_hit_ratio?: number;
-      }
-    | undefined;
-
-  const existingCp = readCheckpoint();
-
-  if (
-    existingCp &&
-    existingCp.file_len === fileLen &&
-    existingCp.safe_newline_offset === fileLen &&
-    existingCp.mtime_ms === mtimeMs
-  ) {
-    return {
-      skippedO1: true,
-      fullRescanned: false,
-      safeNewlineOffset: existingCp.safe_newline_offset,
-      inheritedModel: existingCp.current_inherited_model,
-      bypassDroppedSteps: 0,
-      upsertedQueueEvents: 0,
-      activeContextTokens:
-        typeof existingCp.last_context_tokens === "number" &&
-        existingCp.last_context_tokens > 0
-          ? existingCp.last_context_tokens
-          : null,
-      activeCacheHitRatio:
-        typeof existingCp.last_cache_hit_ratio === "number"
-          ? existingCp.last_cache_hit_ratio
-          : 1,
-    };
-  }
-
-  const sessionId =
-    params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
-  const rootSessionId =
-    params.rootSessionId ??
-    params.rootByConversationId?.get(sessionId) ??
-    sessionId;
-
-  const oldStepDigests: Record<string, StepDigestSnapshot> = existingCp
-    ? (JSON.parse(existingCp.step_digests_json) as Record<
-        string,
-        StepDigestSnapshot
-      >)
-    : {};
-
-  // Read file head (<= 4096 bytes) & incremental tail safely via file descriptor
+function readJsonlBatchBounded(params: {
+  readonly resolvedPath: string;
+  readonly fileLen: number;
+  readonly mtimeMs: number;
+  readonly nowMs: number;
+  readonly existingCp?: {
+    readonly file_len: number;
+    readonly mtime_ms: number;
+    readonly head_sha256: string;
+    readonly safe_newline_offset: number;
+    readonly current_inherited_model: string;
+  };
+  readonly maxLineBytes: number;
+  readonly maxTailBytes: number;
+}): PreParsedJsonlBatch {
+  const {
+    resolvedPath,
+    fileLen,
+    mtimeMs,
+    nowMs,
+    existingCp,
+    maxLineBytes,
+    maxTailBytes,
+  } = params;
   const fd = fs.openSync(resolvedPath, "r");
   let headSha256 = "";
+  let headBuf = Buffer.alloc(0);
   let fullRescanned = false;
   let readStartOffset = 0;
   let inheritedModel = "unknown";
-  let tailBuffer: Buffer;
+  let safeOffsetInRead = 0;
+  let oversizedLinesSkipped = 0;
+  let tailCapped = false;
+  const parsedStepsInBatch = new Map<number, RawParsedStep>();
 
   try {
     const headLen = Math.min(HEAD_HASH_BYTES, fileLen);
-    const headBuf = Buffer.allocUnsafe(headLen);
+    headBuf = Buffer.allocUnsafe(headLen);
     if (headLen > 0) {
-      fs.readSync(fd, headBuf, 0, headLen, 0);
-      headSha256 = fastSha256Hex(headBuf);
+      let headRead = 0;
+      while (headRead < headLen) {
+        const n = fs.readSync(fd, headBuf, headRead, headLen - headRead, headRead);
+        if (n <= 0) break;
+        headRead += n;
+      }
+      if (headRead < headLen) {
+        headBuf = headBuf.subarray(0, headRead);
+      }
+      if (headBuf.length > 0) {
+        headSha256 = fastSha256Hex(headBuf);
+      }
     }
 
     const prevSafeOffset = existingCp?.safe_newline_offset ?? 0;
@@ -1768,170 +2052,480 @@ async function scanTranscriptIncrementalAttempt(
     }
 
     // An unchanged partial JSON line cannot yield a new event. Never checkpoint past it.
-    const unchangedTail = !fullRescanned && existingCp && existingCp.file_len === fileLen &&
-      existingCp.mtime_ms === mtimeMs && readStartOffset < fileLen;
-    const bytesToRead = unchangedTail ? 0 : Math.max(0, fileLen - readStartOffset);
-    tailBuffer = Buffer.allocUnsafe(bytesToRead);
-    let totalRead = 0;
-    while (totalRead < bytesToRead) {
-      const n = fs.readSync(
-        fd,
-        tailBuffer,
-        totalRead,
-        bytesToRead - totalRead,
-        readStartOffset + totalRead,
-      );
-      if (n <= 0) {
-        break;
-      }
-      totalRead += n;
+    const unchangedTail =
+      !fullRescanned &&
+      existingCp !== undefined &&
+      existingCp.file_len === fileLen &&
+      existingCp.mtime_ms === mtimeMs &&
+      readStartOffset < fileLen;
+
+    const availableBytes = unchangedTail
+      ? 0
+      : Math.max(0, fileLen - readStartOffset);
+    const bytesToRead = Math.min(availableBytes, maxTailBytes);
+    if (availableBytes > maxTailBytes) {
+      tailCapped = true;
     }
-    if (totalRead < bytesToRead) {
-      tailBuffer = tailBuffer.subarray(0, totalRead);
+
+    if (bytesToRead > 0) {
+      const chunkBuf = Buffer.allocUnsafe(
+        Math.min(JSONL_READ_CHUNK_BYTES, bytesToRead),
+      );
+      let currentLineChunks: Buffer[] = [];
+      let currentLineBytes = 0;
+      let currentLineOversized = false;
+      let totalRead = 0;
+
+      const processLineBuffer = (lineBuf: Buffer) => {
+        const lineText = lineBuf.toString("utf8").trim();
+        if (lineText.length === 0) return;
+
+        let parsedRow: Record<string, unknown>;
+        try {
+          const val = JSON.parse(lineText);
+          if (!val || typeof val !== "object" || Array.isArray(val)) {
+            return;
+          }
+          parsedRow = val as Record<string, unknown>;
+        } catch {
+          // Malformed JSON on a newline-terminated line: advance cursor past bad line so scanner never deadlocks
+          return;
+        }
+
+        const rowType =
+          typeof parsedRow.type === "string" ? parsedRow.type : "";
+
+        if (rowType === "USER_INPUT") {
+          const switchedModel = extractModelSelectionFromUserInput(parsedRow);
+          if (switchedModel) {
+            inheritedModel = switchedModel;
+          }
+          return;
+        }
+
+        if (rowType === "PLANNER_RESPONSE") {
+          // Only bill finalized `DONE` steps (`audit/01` M-01)
+          if (
+            typeof parsedRow.status === "string" &&
+            parsedRow.status.toUpperCase() !== "DONE"
+          ) {
+            return;
+          }
+
+          const rawStepIdx = parsedRow.step_index ?? parsedRow.stepIndex;
+          if (
+            typeof rawStepIdx !== "number" ||
+            !Number.isInteger(rawStepIdx) ||
+            rawStepIdx < 0
+          ) {
+            return;
+          }
+
+          const usageNode =
+            parsedRow.usage && typeof parsedRow.usage === "object"
+              ? (parsedRow.usage as Record<string, unknown>)
+              : null;
+
+          const inputTokens = toNonNegInt(
+            parsedRow.input_tokens ??
+              parsedRow.inputTokens ??
+              usageNode?.input_tokens ??
+              usageNode?.inputTokens,
+          );
+          const outputTokens = toNonNegInt(
+            parsedRow.output_tokens ??
+              parsedRow.outputTokens ??
+              usageNode?.output_tokens ??
+              usageNode?.outputTokens,
+          );
+          const cacheReadTokens = toNonNegInt(
+            parsedRow.cache_read_tokens ??
+              parsedRow.cacheReadTokens ??
+              usageNode?.cache_read_tokens ??
+              usageNode?.cacheReadTokens,
+          );
+          const cacheWriteTokens = toNonNegInt(
+            parsedRow.cache_write_tokens ??
+              parsedRow.cacheWriteTokens ??
+              usageNode?.cache_write_tokens ??
+              usageNode?.cacheWriteTokens,
+          );
+
+          const explicitModel =
+            typeof parsedRow.model === "string" &&
+            parsedRow.model.trim().length > 0 &&
+            parsedRow.model.trim().toLowerCase() !== "auto" &&
+            parsedRow.model.trim().toLowerCase() !== "unknown"
+              ? parsedRow.model.trim()
+              : null;
+
+          const createdAtMs = parseTimestampMs(
+            parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp,
+            mtimeMs || nowMs,
+          );
+
+          const fpInfo = computeJsonlStepBaseFingerprint({
+            row: parsedRow,
+            stepIndex: rawStepIdx,
+            modelHint: explicitModel ?? inheritedModel,
+            createdAtMs,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+          });
+
+          // Same `step_index` appearing multiple times -> last row overwrites earlier rows!
+          parsedStepsInBatch.set(rawStepIdx, {
+            stepIndex: rawStepIdx,
+            explicitModel,
+            inheritedModelAtStep: inheritedModel,
+            createdAtMs,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            baseDigest: fpInfo.baseDigest,
+            fingerprintKind: fpInfo.kind,
+          });
+        }
+      };
+
+      while (totalRead < bytesToRead) {
+        const want = Math.min(chunkBuf.length, bytesToRead - totalRead);
+        const n = fs.readSync(
+          fd,
+          chunkBuf,
+          0,
+          want,
+          readStartOffset + totalRead,
+        );
+        if (n <= 0) {
+          break;
+        }
+        let segStart = 0;
+        for (let i = 0; i < n; i++) {
+          if (chunkBuf[i] !== 0x0a) {
+            continue;
+          }
+          const segLen = i - segStart;
+          if (!currentLineOversized) {
+            if (currentLineBytes + segLen > maxLineBytes) {
+              currentLineOversized = true;
+              currentLineChunks = [];
+            } else if (segLen > 0) {
+              if (currentLineChunks.length === 0) {
+                processLineBuffer(chunkBuf.subarray(segStart, i));
+              } else {
+                currentLineChunks.push(Buffer.from(chunkBuf.subarray(segStart, i)));
+                processLineBuffer(Buffer.concat(currentLineChunks));
+              }
+            } else if (currentLineChunks.length > 0) {
+              processLineBuffer(Buffer.concat(currentLineChunks));
+            }
+          }
+          if (currentLineOversized) {
+            oversizedLinesSkipped++;
+          }
+          safeOffsetInRead = totalRead + i + 1;
+          currentLineChunks = [];
+          currentLineBytes = 0;
+          currentLineOversized = false;
+          segStart = i + 1;
+        }
+
+        if (segStart < n) {
+          const remLen = n - segStart;
+          if (!currentLineOversized) {
+            if (currentLineBytes + remLen > maxLineBytes) {
+              currentLineOversized = true;
+              currentLineChunks = [];
+            } else {
+              currentLineChunks.push(Buffer.from(chunkBuf.subarray(segStart, n)));
+            }
+          }
+          currentLineBytes += remLen;
+        }
+        totalRead += n;
+      }
+
+      if (currentLineOversized && currentLineBytes > 0) {
+        // Unterminated line already exceeded `maxLineBytes`: never buffer unbounded tail bytes.
+        tailCapped = true;
+      }
     }
   } finally {
     fs.closeSync(fd);
   }
 
-  // Parse ONLY complete `\n` (0x0A)-terminated valid JSON lines!
-  const parsedStepsInBatch = new Map<number, RawParsedStep>();
-  let safeOffsetInBuf = 0;
-  let lineStart = 0;
-  const nowMs = params.nowMs ?? Date.now();
-
-  for (let i = 0; i < tailBuffer.length; i++) {
-    if (tailBuffer[i] !== 0x0a) {
-      continue;
-    }
-
-    const lineSlice = tailBuffer.subarray(lineStart, i);
-    const lineText = lineSlice.toString("utf8").trim();
-    lineStart = i + 1;
-
-    if (lineText.length === 0) {
-      safeOffsetInBuf = i + 1;
-      continue;
-    }
-
-    let parsedRow: Record<string, unknown>;
-    try {
-      const val = JSON.parse(lineText);
-      if (!val || typeof val !== "object" || Array.isArray(val)) {
-        safeOffsetInBuf = i + 1;
-        continue;
-      }
-      parsedRow = val as Record<string, unknown>;
-    } catch {
-      // Malformed JSON on a newline-terminated line: advance cursor past bad line so scanner never deadlocks
-      safeOffsetInBuf = i + 1;
-      continue;
-    }
-
-    safeOffsetInBuf = i + 1;
-    const rowType =
-      typeof parsedRow.type === "string" ? parsedRow.type : "";
-
-    if (rowType === "USER_INPUT") {
-      const switchedModel = extractModelSelectionFromUserInput(parsedRow);
-      if (switchedModel) {
-        inheritedModel = switchedModel;
-      }
-      continue;
-    }
-
-    if (rowType === "PLANNER_RESPONSE") {
-      // Only bill finalized `DONE` steps (`audit/01` M-01)
-      if (
-        typeof parsedRow.status === "string" &&
-        parsedRow.status.toUpperCase() !== "DONE"
-      ) {
-        continue;
-      }
-
-      const rawStepIdx = parsedRow.step_index ?? parsedRow.stepIndex;
-      if (
-        typeof rawStepIdx !== "number" ||
-        !Number.isInteger(rawStepIdx) ||
-        rawStepIdx < 0
-      ) {
-        continue;
-      }
-
-      const usageNode =
-        parsedRow.usage && typeof parsedRow.usage === "object"
-          ? (parsedRow.usage as Record<string, unknown>)
-          : null;
-
-      const inputTokens = toNonNegInt(
-        parsedRow.input_tokens ??
-          parsedRow.inputTokens ??
-          usageNode?.input_tokens ??
-          usageNode?.inputTokens,
-      );
-      const outputTokens = toNonNegInt(
-        parsedRow.output_tokens ??
-          parsedRow.outputTokens ??
-          usageNode?.output_tokens ??
-          usageNode?.outputTokens,
-      );
-      const cacheReadTokens = toNonNegInt(
-        parsedRow.cache_read_tokens ??
-          parsedRow.cacheReadTokens ??
-          usageNode?.cache_read_tokens ??
-          usageNode?.cacheReadTokens,
-      );
-      const cacheWriteTokens = toNonNegInt(
-        parsedRow.cache_write_tokens ??
-          parsedRow.cacheWriteTokens ??
-          usageNode?.cache_write_tokens ??
-          usageNode?.cacheWriteTokens,
-      );
-
-      const explicitModel =
-        typeof parsedRow.model === "string" &&
-        parsedRow.model.trim().length > 0 &&
-        parsedRow.model.trim().toLowerCase() !== "auto" &&
-        parsedRow.model.trim().toLowerCase() !== "unknown"
-          ? parsedRow.model.trim()
-          : null;
-
-      const createdAtMs = parseTimestampMs(
-        parsedRow.created_at ?? parsedRow.createdAt ?? parsedRow.timestamp,
-        mtimeMs || nowMs,
-      );
-
-      // Same `step_index` appearing multiple times -> last row overwrites earlier rows!
-      parsedStepsInBatch.set(rawStepIdx, {
-        stepIndex: rawStepIdx,
-        explicitModel,
-        inheritedModelAtStep: inheritedModel,
-        createdAtMs,
-        inputTokens,
-        outputTokens,
-        cacheReadTokens,
-        cacheWriteTokens,
-      });
-    }
-  }
-
-  const newSafeNewlineOffset = readStartOffset + safeOffsetInBuf;
+  const newSafeNewlineOffset = readStartOffset + safeOffsetInRead;
   // Recompute headSha256 restricted to `min(4096, newSafeNewlineOffset)` so partial unparsed bytes < 4KB never trigger false rewrite rescans!
-  let checkpointHeadSha256 = headSha256;
-  if (newSafeNewlineOffset < HEAD_HASH_BYTES) {
-    const fdHead = fs.openSync(resolvedPath, "r");
-    try {
-      const hLen = Math.min(HEAD_HASH_BYTES, newSafeNewlineOffset);
-      const hBuf = Buffer.allocUnsafe(hLen);
-      if (hLen > 0) {
-        fs.readSync(fdHead, hBuf, 0, hLen, 0);
-        checkpointHeadSha256 = fastSha256Hex(hBuf);
-      } else {
-        checkpointHeadSha256 = "";
-      }
-    } finally {
-      fs.closeSync(fdHead);
-    }
+  const checkpointHeadSha256 =
+    newSafeNewlineOffset < HEAD_HASH_BYTES
+      ? newSafeNewlineOffset > 0
+        ? fastSha256Hex(headBuf.subarray(0, Math.min(headBuf.length, newSafeNewlineOffset)))
+        : ""
+      : headSha256;
+
+  return {
+    fileLen,
+    mtimeMs,
+    fullRescanned,
+    checkpointHeadSha256,
+    newSafeNewlineOffset,
+    inheritedModel,
+    parsedStepsInBatch,
+    oversizedLinesSkipped,
+    tailCapped,
+  };
+}
+
+function resolveImmutableEventIdSeed(params: {
+  readonly stateDb: LocalStateDatabase;
+  readonly existingSeed?: string;
+  readonly sessionId: string;
+  readonly pathHash: string;
+  readonly surface: ScannedSurface;
+  readonly rootId: string;
+}): string {
+  if (params.existingSeed && params.existingSeed.length > 0) {
+    return params.existingSeed;
   }
+  const otherCopy = params.stateDb.db
+    .prepare(
+      "SELECT path_hash FROM scanner_checkpoints WHERE session_id = ? AND path_hash != ? LIMIT 1",
+    )
+    .get(params.sessionId, params.pathHash) as { path_hash?: string } | undefined;
+  if (otherCopy?.path_hash) {
+    const scopeTag = params.rootId || params.pathHash.slice(0, 8);
+    return `${params.sessionId}#copy:${params.surface}:${scopeTag}`;
+  }
+  return params.sessionId;
+}
+
+export interface ScanTranscriptParams {
+  readonly stateDb: LocalStateDatabase;
+  readonly transcriptPath: string;
+  readonly sessionId?: string;
+  readonly rootSessionId?: string;
+  readonly rootByConversationId?: ReadonlyMap<string, string>;
+  /** Optional sibling `conversations/<session>.db` path for Tier-B lock-free calibration. */
+  readonly sessionSqliteDbPath?: string | null;
+  readonly sqliteBatchBudget?: SqliteScanBatchBudget;
+  /** Current fallback account blind ID (`64-hex`) or `'local_bypass'` if personal account / local-only mode. */
+  readonly fallbackAccountOrBypass: string;
+  /** Required when queuing encrypted family sync events (`familyId` + `devicePseudonymKey`). */
+  readonly familyId?: string | null;
+  readonly privacyMode?: PrivacyMode;
+  readonly devicePseudonymKey: webcrypto.CryptoKey;
+  readonly kE2ee?: webcrypto.CryptoKey | null;
+  /** Map of `bucketId -> official windowResetAtMs` so events attach to the active official quota window. */
+  readonly windowResetByBucketId?: ReadonlyMap<string, number>;
+  /** Optional set of active official bucketIds discovered from LS (enables dual 5h + weekly emission even when weekly is untouched). */
+  readonly activeBucketIds?: ReadonlySet<string>;
+  /** Force dual 5h + weekly outbound event emission even without `windowResetByBucketId` weekly keys. */
+  readonly emitWeeklyBucket?: boolean;
+  readonly priceCatalog?: readonly PriceCatalogEntry[];
+  readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
+  readonly nowMs?: number;
+  readonly surface?: ScannedSurface;
+  readonly rootId?: string;
+  readonly maxLineBytes?: number;
+  readonly maxTailBytes?: number;
+  /** Internal pre-parsed batch passed from `scanBrainDirectoryIncremental` to avoid reading a file twice. */
+  readonly preParsedBatch?: PreParsedJsonlBatch;
+}
+
+/**
+ * Incremental JSONL + Optional Tier-B SQLite Dual-Track Scanner (`docs/03` §3.2):
+ * - `O(1)` skip when `file_len` & `mtime_ms` match and no trailing partial line is pending;
+ * - Safe `0x0A` (`\n`) boundary holding half-flushed streaming JSON without advancing `safe_newline_offset`;
+ * - Bounded streaming line/tail cap (P17) preventing OOM or stalls on giant base64 JSONL lines;
+ * - Persistent `current_inherited_model` across incremental offsets;
+ * - `step_index` last-row-wins deduplication & net `(new - old)` amendment deltas;
+ * - Canonical `stepFingerprint` + cross-surface fork & same-origin cross-endpoint copy deduplication;
+ * - Automatic full single-file rescan + delta reconciliation on file truncation/rewrite (`file_len < safe_newline_offset` or 4KB `head_sha256` change);
+ * - Zero outbound queuing for `'local_bypass'` / `'personal_bypass'` / `identity_gaps` intervals!
+ */
+export async function scanTranscriptIncremental(
+  params: ScanTranscriptParams,
+): Promise<SingleFileScanSummary> {
+  return scanTranscriptIncrementalAttempt(params, 3);
+}
+
+async function scanTranscriptIncrementalAttempt(
+  params: ScanTranscriptParams,
+  retries: number,
+): Promise<SingleFileScanSummary> {
+  const resolvedPath = path.resolve(params.transcriptPath);
+  const surface =
+    params.surface ?? inferScannedSurfaceFromSourceAndPath(null, resolvedPath);
+  const rootId = params.rootId ?? "";
+  const nowMs = Math.trunc(params.nowMs ?? Date.now());
+
+  if (!fs.existsSync(resolvedPath)) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: 0,
+      inheritedModel: "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens: null,
+      activeCacheHitRatio: 1,
+      scanCompleted: true,
+      usageThroughAtMs: nowMs,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      oversizedLinesSkipped: 0,
+      newScannedStepsByBucket: {},
+    };
+  }
+
+  const stat = fs.statSync(resolvedPath);
+  const fileLen = stat.size;
+  const mtimeMs = Math.trunc(stat.mtimeMs);
+  const pHash = canonicalPathHash(resolvedPath);
+
+  // Fast O(1) pre-indexed skip (preserves cached context tokens / model instead of clobbering with misleading 0!)
+  const fastCp = params.fastCheckpointIndex?.get(pHash);
+  if (
+    fastCp &&
+    fastCp.fileLen === fileLen &&
+    fastCp.safeNewlineOffset === fileLen &&
+    fastCp.mtimeMs === mtimeMs
+  ) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: fastCp.safeNewlineOffset,
+      inheritedModel: fastCp.inheritedModel ?? "unknown",
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens:
+        typeof fastCp.lastContextTokens === "number" &&
+        fastCp.lastContextTokens > 0
+          ? fastCp.lastContextTokens
+          : null,
+      activeCacheHitRatio: fastCp.lastCacheHitRatio ?? 1,
+      scanCompleted: true,
+      usageThroughAtMs: nowMs,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      oversizedLinesSkipped: 0,
+      newScannedStepsByBucket: {},
+    };
+  }
+
+  const readCheckpoint = () => params.stateDb.db
+    .prepare(
+      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model,
+              step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio,
+              event_id_seed, step_repeat_counts_json
+       FROM scanner_checkpoints WHERE path_hash = ?`,
+    )
+    .get(pHash) as
+    | {
+        file_len: number;
+        mtime_ms: number;
+        head_sha256: string;
+        safe_newline_offset: number;
+        current_inherited_model: string;
+        step_digests_json: string;
+        compaction_tokens_recorded?: number;
+        last_context_tokens?: number | null;
+        last_cache_hit_ratio?: number;
+        event_id_seed?: string;
+        step_repeat_counts_json?: string;
+      }
+    | undefined;
+
+  const existingCp = readCheckpoint();
+
+  if (
+    existingCp &&
+    existingCp.file_len === fileLen &&
+    existingCp.safe_newline_offset === fileLen &&
+    existingCp.mtime_ms === mtimeMs
+  ) {
+    return {
+      skippedO1: true,
+      fullRescanned: false,
+      safeNewlineOffset: existingCp.safe_newline_offset,
+      inheritedModel: existingCp.current_inherited_model,
+      bypassDroppedSteps: 0,
+      upsertedQueueEvents: 0,
+      activeContextTokens:
+        typeof existingCp.last_context_tokens === "number" &&
+        existingCp.last_context_tokens > 0
+          ? existingCp.last_context_tokens
+          : null,
+      activeCacheHitRatio:
+        typeof existingCp.last_cache_hit_ratio === "number"
+          ? existingCp.last_cache_hit_ratio
+          : 1,
+      scanCompleted: true,
+      usageThroughAtMs: nowMs,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      oversizedLinesSkipped: 0,
+      newScannedStepsByBucket: {},
+    };
+  }
+
+  const sessionId =
+    params.sessionId ?? inferSessionIdFromTranscriptPath(resolvedPath);
+  const rootSessionId =
+    params.rootSessionId ??
+    params.rootByConversationId?.get(sessionId) ??
+    sessionId;
+
+  const oldStepDigests: Record<string, StepDigestSnapshot> = existingCp
+    ? (JSON.parse(existingCp.step_digests_json) as Record<
+        string,
+        StepDigestSnapshot
+      >)
+    : {};
+
+  const maxLineBytes = Math.max(
+    1024,
+    Math.trunc(params.maxLineBytes ?? MAX_JSONL_LINE_BYTES),
+  );
+  const maxTailBytes = Math.max(
+    maxLineBytes,
+    Math.trunc(params.maxTailBytes ?? MAX_JSONL_TAIL_BYTES),
+  );
+
+  const batch =
+    params.preParsedBatch &&
+    params.preParsedBatch.fileLen === fileLen &&
+    params.preParsedBatch.mtimeMs === mtimeMs
+      ? params.preParsedBatch
+      : readJsonlBatchBounded({
+          resolvedPath,
+          fileLen,
+          mtimeMs,
+          nowMs,
+          existingCp,
+          maxLineBytes,
+          maxTailBytes,
+        });
+
+  const {
+    fullRescanned,
+    checkpointHeadSha256,
+    newSafeNewlineOffset,
+    inheritedModel,
+    parsedStepsInBatch,
+    oversizedLinesSkipped,
+    tailCapped,
+  } = batch;
 
   // Optional Tier-B lock-free SQLite calibration (runs only when steps changed or fullRescanned)
   const sqliteCal =
@@ -1946,13 +2540,79 @@ async function scanTranscriptIncrementalAttempt(
     params.devicePseudonymKey,
     rootSessionId,
   );
+  const eventIdSessionSeed = resolveImmutableEventIdSeed({
+    stateDb: params.stateDb,
+    existingSeed: existingCp?.event_id_seed,
+    sessionId,
+    pathHash: pHash,
+    surface,
+    rootId,
+  });
 
   const nextStepDigests: Record<string, StepDigestSnapshot> = fullRescanned
     ? {}
     : { ...oldStepDigests };
 
+  // Seed per-session digest repeat counters from prior checkpoint so incremental tail scans
+  // produce the exact same `:0, :1, ...` ordinals as a cold full scan!
+  const repeatCounts = new Map<string, number>();
+  if (!fullRescanned) {
+    let parsedRepeatCounts: Record<string, number> | null = null;
+    if (existingCp?.step_repeat_counts_json) {
+      try {
+        const raw = JSON.parse(existingCp.step_repeat_counts_json) as Record<
+          string,
+          unknown
+        >;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          parsedRepeatCounts = {};
+          for (const [k, v] of Object.entries(raw)) {
+            if (typeof v === "number" && Number.isInteger(v) && v > 0) {
+              parsedRepeatCounts[k] = v;
+            }
+          }
+        }
+      } catch {
+        parsedRepeatCounts = null;
+      }
+    }
+    if (parsedRepeatCounts && Object.keys(parsedRepeatCounts).length > 0) {
+      for (const [k, v] of Object.entries(parsedRepeatCounts)) {
+        repeatCounts.set(k, v);
+      }
+    } else {
+      for (const dig of Object.values(oldStepDigests)) {
+        const base =
+          dig.stepBlobDigest ??
+          (dig.stepFingerprint ? dig.stepFingerprint.split(":")[0] : undefined);
+        if (base) {
+          repeatCounts.set(base, (repeatCounts.get(base) ?? 0) + 1);
+        }
+      }
+    }
+    // Decrement counts for any `stepIdx` being overwritten/amended in this batch so amendments keep their ordinal!
+    for (const stepIdx of parsedStepsInBatch.keys()) {
+      const prevDig = oldStepDigests[String(stepIdx)];
+      const prevBase =
+        prevDig?.stepBlobDigest ??
+        (prevDig?.stepFingerprint ? prevDig.stepFingerprint.split(":")[0] : undefined);
+      if (prevBase) {
+        const cur = repeatCounts.get(prevBase) ?? 0;
+        if (cur <= 1) repeatCounts.delete(prevBase);
+        else repeatCounts.set(prevBase, cur - 1);
+      }
+    }
+  }
+
   let bypassDroppedSteps = 0;
+  let deduplicatedStepsCount = 0;
   let upsertedQueueEvents = 0;
+  let newScannedStepsCount = 0;
+  let newScannedCostMicroUsd = 0;
+  const newScannedStepsByBucket: Record<
+    string,
+    { stepsCount: number; costMicroUsd: number }
+  > = {};
   let activeContextTokens: number | null =
     !fullRescanned &&
     typeof existingCp?.last_context_tokens === "number" &&
@@ -1986,9 +2646,20 @@ async function scanTranscriptIncrementalAttempt(
     dProv: number;
   }> = [];
   const deletedQueueEventIds: string[] = [];
+  const releasedOwnedStepIndices: number[] = [];
+  const claimedFingerprints: Array<{
+    storageKey: string;
+    stepIdx: number;
+    kind: StepFingerprintKind;
+    accountBlindId: string;
+    createdAtMs: number;
+  }> = [];
 
   const checkSyncedStmt = params.stateDb.db.prepare(
     "SELECT synced_hash FROM outbound_events_queue WHERE event_id = ?",
+  );
+  const selectOwnerStmt = params.stateDb.db.prepare(
+    "SELECT owner_path_hash, owner_session_id, owner_step_index FROM step_fingerprint_owners WHERE fingerprint = ?",
   );
 
   // If fullRescanned, check if any previously recorded step_index disappeared due to truncation!
@@ -1996,6 +2667,7 @@ async function scanTranscriptIncrementalAttempt(
     for (const [oldIdxStr, oldDig] of Object.entries(oldStepDigests)) {
       const oldIdx = Number(oldIdxStr);
       if (!parsedStepsInBatch.has(oldIdx)) {
+        releasedOwnedStepIndices.push(oldIdx);
         rollupDeltas.push({
           hourKeyMs: oldDig.hourKeyMs,
           accountBlindId: oldDig.accountBlindId,
@@ -2084,12 +2756,41 @@ async function scanTranscriptIncrementalAttempt(
     currCompactionTotal - prevCompactionRecorded,
   );
 
-  for (const [stepIdx, step] of parsedStepsInBatch.entries()) {
+  // Iterate in deterministic ascending `stepIndex` order so per-session repeat ordinals (`:0`, `:1`) are stable
+  const orderedBatchEntries = [...parsedStepsInBatch.entries()].sort(
+    (a, b) => a[0] - b[0],
+  );
+
+  for (const [stepIdx, step] of orderedBatchEntries) {
     const promptWindow = step.inputTokens + step.cacheReadTokens;
     if (promptWindow > 0) {
       activeContextTokens = promptWindow;
       activeCacheHitRatio = step.cacheReadTokens / promptWindow;
     }
+
+    // Resolve canonical stepFingerprint (preferring calibrated SQLite raw metadata blob digest when available!)
+    const sqliteFp = sqliteCal?.stepFingerprints?.get(stepIdx);
+    const sqliteBlobDigest = sqliteCal?.stepBlobDigests?.get(stepIdx);
+    let stepBlobDigest: string;
+    let stepFingerprint: string;
+    let stepFingerprintKind: StepFingerprintKind;
+    if (sqliteFp) {
+      stepBlobDigest = sqliteBlobDigest ?? sqliteFp.split(":")[0] ?? step.baseDigest;
+      stepFingerprint = sqliteFp;
+      stepFingerprintKind = "blob";
+      repeatCounts.set(stepBlobDigest, (repeatCounts.get(stepBlobDigest) ?? 0) + 1);
+    } else {
+      stepBlobDigest = step.baseDigest;
+      const ordinal = repeatCounts.get(stepBlobDigest) ?? 0;
+      repeatCounts.set(stepBlobDigest, ordinal + 1);
+      stepFingerprint = formatStepFingerprint(stepBlobDigest, ordinal);
+      stepFingerprintKind = step.fingerprintKind;
+    }
+    const storageKey = buildStepFingerprintStorageKey(
+      stepFingerprintKind,
+      sessionId,
+      stepFingerprint,
+    );
 
     const resolvedAccount = params.stateDb.resolveAccountAtTimestamp(
       step.createdAtMs,
@@ -2098,6 +2799,20 @@ async function scanTranscriptIncrementalAttempt(
 
     if (isPersonalBypassAttribution(resolvedAccount)) {
       bypassDroppedSteps++;
+      continue;
+    }
+
+    // Cross-surface fork + verified same-origin cross-endpoint copy dedup check
+    const existingOwner = selectOwnerStmt.get(storageKey) as
+      | {
+          owner_path_hash: string;
+          owner_session_id: string;
+          owner_step_index: number;
+        }
+      | undefined;
+    if (existingOwner && existingOwner.owner_path_hash !== pHash) {
+      deduplicatedStepsCount++;
+      delete nextStepDigests[String(stepIdx)];
       continue;
     }
 
@@ -2158,17 +2873,20 @@ async function scanTranscriptIncrementalAttempt(
         )
       : null;
 
-    const eventId = await computeIdempotentEventId(
-      params.devicePseudonymKey,
-      sessionId,
-      stepIdx,
-    );
+    const eventId =
+      oldDig?.eventId ??
+      (await computeIdempotentEventId(
+        params.devicePseudonymKey,
+        eventIdSessionSeed,
+        stepIdx,
+      ));
     const weeklyEventId = weeklyBucketId
-      ? await computeIdempotentEventId(
+      ? (oldDig?.weeklyEventId ??
+        (await computeIdempotentEventId(
           params.devicePseudonymKey,
-          `${sessionId}#bucket:${weeklyBucketId}`,
+          `${eventIdSessionSeed}#bucket:${weeklyBucketId}`,
           stepIdx,
-        )
+        )))
       : null;
 
     const stepHash = await computePayloadHash({
@@ -2208,11 +2926,52 @@ async function scanTranscriptIncrementalAttempt(
       weeklyWindowResetAtMs,
       eventId,
       weeklyEventId,
+      stepBlobDigest,
+      stepFingerprint,
+      stepFingerprintKind,
+      stepFingerprintStorageKey: storageKey,
     };
     nextStepDigests[String(stepIdx)] = newDig;
 
+    if (
+      oldDig?.stepFingerprintStorageKey &&
+      oldDig.stepFingerprintStorageKey !== storageKey
+    ) {
+      releasedOwnedStepIndices.push(stepIdx);
+    }
+    claimedFingerprints.push({
+      storageKey,
+      stepIdx,
+      kind: stepFingerprintKind,
+      accountBlindId: resolvedAccount,
+      createdAtMs: step.createdAtMs,
+    });
+
     if (oldDig && oldDig.hash === newDig.hash) {
       continue;
+    }
+
+    if (!oldDig) {
+      newScannedStepsCount += 1;
+      newScannedCostMicroUsd += newDig.costMicroUsd;
+      const bkt = newScannedStepsByBucket[newDig.bucketId] ?? {
+        stepsCount: 0,
+        costMicroUsd: 0,
+      };
+      bkt.stepsCount += 1;
+      bkt.costMicroUsd += newDig.costMicroUsd;
+      newScannedStepsByBucket[newDig.bucketId] = bkt;
+    } else {
+      const dCost = newDig.costMicroUsd - oldDig.costMicroUsd;
+      if (dCost > 0) {
+        newScannedCostMicroUsd += dCost;
+        const bkt = newScannedStepsByBucket[newDig.bucketId] ?? {
+          stepsCount: 0,
+          costMicroUsd: 0,
+        };
+        bkt.costMicroUsd += dCost;
+        newScannedStepsByBucket[newDig.bucketId] = bkt;
+      }
     }
 
     // Apply net delta to local 90-day hourly rollups (single 5h row per step so local totals never double-count)
@@ -2332,7 +3091,11 @@ async function scanTranscriptIncrementalAttempt(
   // v0.5.0: Attribute compaction token deltas strictly via `account_timeline` at `nowMs`
   // (NEVER `Object.values(nextStepDigests)[0]`!). If active account is `local_bypass`, drop
   // compaction tokens cleanly so zero non-family tokens ever spill onto a prior family account.
-  if (remainingCompactionDelta > 0) {
+  // Also skip if every single step in this file was deduplicated from another copy!
+  if (
+    remainingCompactionDelta > 0 &&
+    (deduplicatedStepsCount === 0 || Object.keys(nextStepDigests).length > 0)
+  ) {
     const compactionAccount = params.stateDb.resolveAccountAtTimestamp(
       nowMs,
       params.fallbackAccountOrBypass,
@@ -2366,14 +3129,20 @@ async function scanTranscriptIncrementalAttempt(
     remainingCompactionDelta = 0;
   }
 
-  // Commit checkpoint, rollup deltas, and outbound queue atomically in a single SQLite transaction
+  const nextRepeatCountsObj: Record<string, number> = {};
+  for (const [k, v] of repeatCounts.entries()) {
+    if (v > 0) nextRepeatCountsObj[k] = v;
+  }
+
+  // Commit checkpoint, fingerprint owners, rollup deltas, and outbound queue atomically in a single SQLite transaction
   const upsertCpStmt = params.stateDb.db.prepare(`
     INSERT INTO scanner_checkpoints (
       path_hash, transcript_path, session_id, root_session_id,
       file_len, mtime_ms, head_sha256, safe_newline_offset,
       current_inherited_model, step_digests_json, compaction_tokens_recorded,
-      last_context_tokens, last_cache_hit_ratio
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      last_context_tokens, last_cache_hit_ratio,
+      surface, root_id, event_id_seed, step_repeat_counts_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
@@ -2386,7 +3155,11 @@ async function scanTranscriptIncrementalAttempt(
       step_digests_json = excluded.step_digests_json,
       compaction_tokens_recorded = excluded.compaction_tokens_recorded,
       last_context_tokens = excluded.last_context_tokens,
-      last_cache_hit_ratio = excluded.last_cache_hit_ratio
+      last_cache_hit_ratio = excluded.last_cache_hit_ratio,
+      surface = excluded.surface,
+      root_id = excluded.root_id,
+      event_id_seed = excluded.event_id_seed,
+      step_repeat_counts_json = excluded.step_repeat_counts_json
   `);
 
   const upsertRollupStmt = params.stateDb.db.prepare(`
@@ -2432,16 +3205,66 @@ async function scanTranscriptIncrementalAttempt(
   const deleteQueueStmt = params.stateDb.db.prepare(
     "DELETE FROM outbound_events_queue WHERE event_id = ? AND synced_hash IS NULL",
   );
+  const deleteOwnerByStepStmt = params.stateDb.db.prepare(
+    "DELETE FROM step_fingerprint_owners WHERE owner_path_hash = ? AND owner_step_index = ?",
+  );
+  const upsertOwnerStmt = params.stateDb.db.prepare(`
+    INSERT INTO step_fingerprint_owners (
+      fingerprint, owner_path_hash, owner_session_id, owner_step_index,
+      owner_surface, fingerprint_kind, account_blind_id, created_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(fingerprint) DO UPDATE SET
+      owner_session_id = excluded.owner_session_id,
+      owner_step_index = excluded.owner_step_index,
+      owner_surface = excluded.owner_surface,
+      fingerprint_kind = excluded.fingerprint_kind,
+      account_blind_id = excluded.account_blind_id,
+      created_at_ms = excluded.created_at_ms
+    WHERE step_fingerprint_owners.owner_path_hash = excluded.owner_path_hash
+  `);
 
   params.stateDb.db.exec("BEGIN IMMEDIATE");
   try {
     // Parsing and encryption await outside the write transaction. Another
-    // hook may have committed these exact deltas, even on a different connection.
+    // hook may have committed these exact deltas or claimed a shared fingerprint!
     if (!isDeepStrictEqual(existingCp, readCheckpoint())) {
       params.stateDb.db.exec("ROLLBACK");
       if (retries === 0) return Promise.reject(new Error("scanner_checkpoint_busy"));
-      return scanTranscriptIncrementalAttempt({...params, fastCheckpointIndex: undefined}, retries - 1);
+      return scanTranscriptIncrementalAttempt(
+        { ...params, fastCheckpointIndex: undefined, preParsedBatch: undefined },
+        retries - 1,
+      );
     }
+    for (const c of claimedFingerprints) {
+      const liveOwner = selectOwnerStmt.get(c.storageKey) as
+        | { owner_path_hash: string }
+        | undefined;
+      if (liveOwner && liveOwner.owner_path_hash !== pHash) {
+        params.stateDb.db.exec("ROLLBACK");
+        if (retries === 0) return Promise.reject(new Error("scanner_fingerprint_owner_race"));
+        return scanTranscriptIncrementalAttempt(
+          { ...params, fastCheckpointIndex: undefined, preParsedBatch: undefined },
+          retries - 1,
+        );
+      }
+    }
+
+    for (const relIdx of releasedOwnedStepIndices) {
+      deleteOwnerByStepStmt.run(pHash, relIdx);
+    }
+    for (const c of claimedFingerprints) {
+      upsertOwnerStmt.run(
+        c.storageKey,
+        pHash,
+        sessionId,
+        c.stepIdx,
+        surface,
+        c.kind,
+        c.accountBlindId,
+        c.createdAtMs,
+      );
+    }
+
     upsertCpStmt.run(
       pHash,
       resolvedPath,
@@ -2456,6 +3279,10 @@ async function scanTranscriptIncrementalAttempt(
       Math.max(prevCompactionRecorded, currCompactionTotal),
       activeContextTokens,
       activeCacheHitRatio,
+      surface,
+      rootId,
+      eventIdSessionSeed,
+      JSON.stringify(nextRepeatCountsObj),
     );
 
     for (const d of rollupDeltas) {
@@ -2500,6 +3327,7 @@ async function scanTranscriptIncrementalAttempt(
     throw err;
   }
 
+  const scanCompleted = !tailCapped;
   return {
     skippedO1: false,
     fullRescanned,
@@ -2509,6 +3337,14 @@ async function scanTranscriptIncrementalAttempt(
     upsertedQueueEvents,
     activeContextTokens,
     activeCacheHitRatio,
+    scanCompleted,
+    usageThroughAtMs: scanCompleted ? nowMs : 0,
+    scannedSurfaces: [surface],
+    newScannedStepsCount,
+    newScannedCostMicroUsd,
+    deduplicatedStepsCount,
+    oversizedLinesSkipped,
+    newScannedStepsByBucket,
   };
 }
 
@@ -2530,13 +3366,18 @@ export interface ScanConversationDbParams {
   readonly priceCatalog?: readonly PriceCatalogEntry[];
   readonly fastCheckpointIndex?: ReadonlyMap<string, FastCheckpointEntry>;
   readonly nowMs?: number;
+  readonly surface?: ScannedSurface;
+  readonly rootId?: string;
+  /** Internal pre-extracted SQLite result passed from `scanBrainDirectoryIncremental` to avoid reading a DB twice. */
+  readonly preExtractedDb?: ExtractedConversationDbResult;
 }
 
 /**
- * Direct `conversations/*.db` fallback incremental scanner (v0.7.0 P0-12 / 01-P0-3):
+ * Direct `conversations/*.db` fallback incremental scanner (v0.7.0 P0-12 / 01-P0-3, upgraded v0.8.2):
  * Scans Antigravity conversation SQLite files directly when a session has no `transcript*.jsonl`,
- * preserving lock-free Windows `%TEMP%` snapshot copy, retaining `status = 5` compacted billed steps,
- * and incorporating `-wal` mtime + size into O(1) incremental cache keys.
+ * preserving lock-free Windows `%TEMP%` snapshot copy, retaining `status = 5` compacted billed steps
+ * and `step_type = 23` billed compaction turns, deduplicating forks & cross-endpoint copies via
+ * raw metadata blob SHA-256 `stepFingerprint`s, and incorporating `-wal` mtime + size into O(1) cache keys.
  */
 export async function scanConversationDbIncremental(
   params: ScanConversationDbParams,
@@ -2545,9 +3386,15 @@ export async function scanConversationDbIncremental(
 }
 
 async function scanConversationDbIncrementalAttempt(
-  params: ScanConversationDbParams, retries: number,
+  params: ScanConversationDbParams,
+  retries: number,
 ): Promise<SingleFileScanSummary> {
   const resolvedPath = path.resolve(params.sessionDbPath);
+  const surface =
+    params.surface ?? inferScannedSurfaceFromSourceAndPath(null, resolvedPath);
+  const rootId = params.rootId ?? "";
+  const nowMs = Math.trunc(params.nowMs ?? Date.now());
+
   if (!fs.existsSync(resolvedPath)) {
     return {
       skippedO1: true,
@@ -2558,6 +3405,13 @@ async function scanConversationDbIncrementalAttempt(
       upsertedQueueEvents: 0,
       activeContextTokens: null,
       activeCacheHitRatio: 1,
+      scanCompleted: true,
+      usageThroughAtMs: nowMs,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      newScannedStepsByBucket: {},
     };
   }
 
@@ -2588,13 +3442,21 @@ async function scanConversationDbIncrementalAttempt(
           ? fastCp.lastContextTokens
           : null,
       activeCacheHitRatio: fastCp.lastCacheHitRatio ?? 1,
+      scanCompleted: true,
+      usageThroughAtMs: nowMs,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      newScannedStepsByBucket: {},
     };
   }
 
   const readCheckpoint = () => params.stateDb.db
     .prepare(
       `SELECT file_len, mtime_ms, wal_mtime_ms, wal_size, current_inherited_model,
-              step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio
+              step_digests_json, compaction_tokens_recorded, last_context_tokens, last_cache_hit_ratio,
+              event_id_seed
        FROM scanner_checkpoints WHERE path_hash = ?`,
     )
     .get(pHash) as
@@ -2608,6 +3470,7 @@ async function scanConversationDbIncrementalAttempt(
         compaction_tokens_recorded?: number;
         last_context_tokens?: number | null;
         last_cache_hit_ratio?: number;
+        event_id_seed?: string;
       }
     | undefined;
 
@@ -2636,6 +3499,13 @@ async function scanConversationDbIncrementalAttempt(
         typeof existingCp.last_cache_hit_ratio === "number"
           ? existingCp.last_cache_hit_ratio
           : 1,
+      scanCompleted: true,
+      usageThroughAtMs: nowMs,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      newScannedStepsByBucket: {},
     };
   }
 
@@ -2646,10 +3516,9 @@ async function scanConversationDbIncrementalAttempt(
     params.rootByConversationId?.get(sessionId) ??
     sessionId;
 
-  const extracted = extractStepsFromConversationSqlite(
-    resolvedPath,
-    params.sqliteBatchBudget,
-  );
+  const extracted =
+    params.preExtractedDb ??
+    extractStepsFromConversationSqlite(resolvedPath, params.sqliteBatchBudget);
   if (!extracted.ok) {
     return {
       skippedO1: false,
@@ -2667,6 +3536,13 @@ async function scanConversationDbIncrementalAttempt(
         typeof existingCp?.last_cache_hit_ratio === "number"
           ? existingCp.last_cache_hit_ratio
           : 1,
+      scanCompleted: false,
+      usageThroughAtMs: 0,
+      scannedSurfaces: [surface],
+      newScannedStepsCount: 0,
+      newScannedCostMicroUsd: 0,
+      deduplicatedStepsCount: 0,
+      newScannedStepsByBucket: {},
     };
   }
 
@@ -2681,10 +3557,24 @@ async function scanConversationDbIncrementalAttempt(
     params.devicePseudonymKey,
     rootSessionId,
   );
+  const eventIdSessionSeed = resolveImmutableEventIdSeed({
+    stateDb: params.stateDb,
+    existingSeed: existingCp?.event_id_seed,
+    sessionId,
+    pathHash: pHash,
+    surface,
+    rootId,
+  });
 
-  const nowMs = params.nowMs ?? Date.now();
   let bypassDroppedSteps = 0;
+  let deduplicatedStepsCount = 0;
   let upsertedQueueEvents = 0;
+  let newScannedStepsCount = 0;
+  let newScannedCostMicroUsd = 0;
+  const newScannedStepsByBucket: Record<
+    string,
+    { stepsCount: number; costMicroUsd: number }
+  > = {};
   let inheritedModel = existingCp?.current_inherited_model ?? "unknown";
   let activeContextTokens: number | null =
     typeof existingCp?.last_context_tokens === "number" &&
@@ -2717,6 +3607,18 @@ async function scanConversationDbIncrementalAttempt(
     dCost: number;
     dProv: number;
   }> = [];
+  const releasedOwnedStepIndices: number[] = [];
+  const claimedFingerprints: Array<{
+    storageKey: string;
+    stepIdx: number;
+    kind: StepFingerprintKind;
+    accountBlindId: string;
+    createdAtMs: number;
+  }> = [];
+
+  const selectOwnerStmt = params.stateDb.db.prepare(
+    "SELECT owner_path_hash, owner_session_id, owner_step_index FROM step_fingerprint_owners WHERE fingerprint = ?",
+  );
 
   for (const step of extracted.steps) {
     const promptWindow = step.inputTokens + step.cacheReadTokens;
@@ -2734,6 +3636,37 @@ async function scanConversationDbIncrementalAttempt(
     );
     if (isPersonalBypassAttribution(resolvedAccount)) {
       bypassDroppedSteps++;
+      continue;
+    }
+
+    const stepBlobDigest =
+      step.stepBlobDigest ??
+      (step.stepFingerprint ? step.stepFingerprint.split(":")[0] : undefined) ??
+      computeMetadataBlobDigest(
+        Buffer.from(
+          `sqlite:${step.stepIndex}:${step.model}:${step.createdAtMs}:${step.inputTokens}:${step.outputTokens}:${step.cacheReadTokens}:${step.thinkingTokens}`,
+          "utf8",
+        ),
+      );
+    const stepFingerprint =
+      step.stepFingerprint ?? formatStepFingerprint(stepBlobDigest, 0);
+    const stepFingerprintKind: StepFingerprintKind = "blob";
+    const storageKey = buildStepFingerprintStorageKey(
+      stepFingerprintKind,
+      sessionId,
+      stepFingerprint,
+    );
+
+    const existingOwner = selectOwnerStmt.get(storageKey) as
+      | {
+          owner_path_hash: string;
+          owner_session_id: string;
+          owner_step_index: number;
+        }
+      | undefined;
+    if (existingOwner && existingOwner.owner_path_hash !== pHash) {
+      deduplicatedStepsCount++;
+      delete nextStepDigests[String(step.stepIndex)];
       continue;
     }
 
@@ -2789,17 +3722,20 @@ async function scanConversationDbIncrementalAttempt(
         )
       : null;
 
-    const eventId = await computeIdempotentEventId(
-      params.devicePseudonymKey,
-      sessionId,
-      step.stepIndex,
-    );
+    const eventId =
+      oldDig?.eventId ??
+      (await computeIdempotentEventId(
+        params.devicePseudonymKey,
+        eventIdSessionSeed,
+        step.stepIndex,
+      ));
     const weeklyEventId = weeklyBucketId
-      ? await computeIdempotentEventId(
+      ? (oldDig?.weeklyEventId ??
+        (await computeIdempotentEventId(
           params.devicePseudonymKey,
-          `${sessionId}#bucket:${weeklyBucketId}`,
+          `${eventIdSessionSeed}#bucket:${weeklyBucketId}`,
           step.stepIndex,
-        )
+        )))
       : null;
 
     const stepHash = await computePayloadHash({
@@ -2839,11 +3775,52 @@ async function scanConversationDbIncrementalAttempt(
       weeklyWindowResetAtMs,
       eventId,
       weeklyEventId,
+      stepBlobDigest,
+      stepFingerprint,
+      stepFingerprintKind,
+      stepFingerprintStorageKey: storageKey,
     };
     nextStepDigests[String(step.stepIndex)] = newDig;
 
+    if (
+      oldDig?.stepFingerprintStorageKey &&
+      oldDig.stepFingerprintStorageKey !== storageKey
+    ) {
+      releasedOwnedStepIndices.push(step.stepIndex);
+    }
+    claimedFingerprints.push({
+      storageKey,
+      stepIdx: step.stepIndex,
+      kind: stepFingerprintKind,
+      accountBlindId: resolvedAccount,
+      createdAtMs: step.createdAtMs,
+    });
+
     if (oldDig && oldDig.hash === newDig.hash) {
       continue;
+    }
+
+    if (!oldDig) {
+      newScannedStepsCount += 1;
+      newScannedCostMicroUsd += newDig.costMicroUsd;
+      const bkt = newScannedStepsByBucket[newDig.bucketId] ?? {
+        stepsCount: 0,
+        costMicroUsd: 0,
+      };
+      bkt.stepsCount += 1;
+      bkt.costMicroUsd += newDig.costMicroUsd;
+      newScannedStepsByBucket[newDig.bucketId] = bkt;
+    } else {
+      const dCost = newDig.costMicroUsd - oldDig.costMicroUsd;
+      if (dCost > 0) {
+        newScannedCostMicroUsd += dCost;
+        const bkt = newScannedStepsByBucket[newDig.bucketId] ?? {
+          stepsCount: 0,
+          costMicroUsd: 0,
+        };
+        bkt.costMicroUsd += dCost;
+        newScannedStepsByBucket[newDig.bucketId] = bkt;
+      }
     }
 
     if (oldDig) {
@@ -2953,7 +3930,10 @@ async function scanConversationDbIncrementalAttempt(
   );
   const currCompactionTotal = extracted.compactionTokensTotal;
   const compactionDelta = Math.max(0, currCompactionTotal - prevCompactionRecorded);
-  if (compactionDelta > 0) {
+  if (
+    compactionDelta > 0 &&
+    (deduplicatedStepsCount === 0 || Object.keys(nextStepDigests).length > 0)
+  ) {
     const compactionAccount = params.stateDb.resolveAccountAtTimestamp(
       nowMs,
       params.fallbackAccountOrBypass,
@@ -2991,8 +3971,9 @@ async function scanConversationDbIncrementalAttempt(
       path_hash, transcript_path, session_id, root_session_id,
       file_len, mtime_ms, head_sha256, safe_newline_offset,
       current_inherited_model, step_digests_json, compaction_tokens_recorded,
-      wal_mtime_ms, wal_size, last_context_tokens, last_cache_hit_ratio
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      wal_mtime_ms, wal_size, last_context_tokens, last_cache_hit_ratio,
+      surface, root_id, event_id_seed
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(path_hash) DO UPDATE SET
       transcript_path = excluded.transcript_path,
       session_id = excluded.session_id,
@@ -3007,7 +3988,10 @@ async function scanConversationDbIncrementalAttempt(
       wal_mtime_ms = excluded.wal_mtime_ms,
       wal_size = excluded.wal_size,
       last_context_tokens = excluded.last_context_tokens,
-      last_cache_hit_ratio = excluded.last_cache_hit_ratio
+      last_cache_hit_ratio = excluded.last_cache_hit_ratio,
+      surface = excluded.surface,
+      root_id = excluded.root_id,
+      event_id_seed = excluded.event_id_seed
   `);
   const upsertRollupStmt = params.stateDb.db.prepare(`
     INSERT INTO local_hourly_rollups (
@@ -3047,16 +4031,66 @@ async function scanConversationDbIncrementalAttempt(
         ELSE outbound_events_queue.next_retry_at_ms
       END
   `);
+  const deleteOwnerByStepStmt = params.stateDb.db.prepare(
+    "DELETE FROM step_fingerprint_owners WHERE owner_path_hash = ? AND owner_step_index = ?",
+  );
+  const upsertOwnerStmt = params.stateDb.db.prepare(`
+    INSERT INTO step_fingerprint_owners (
+      fingerprint, owner_path_hash, owner_session_id, owner_step_index,
+      owner_surface, fingerprint_kind, account_blind_id, created_at_ms
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(fingerprint) DO UPDATE SET
+      owner_session_id = excluded.owner_session_id,
+      owner_step_index = excluded.owner_step_index,
+      owner_surface = excluded.owner_surface,
+      fingerprint_kind = excluded.fingerprint_kind,
+      account_blind_id = excluded.account_blind_id,
+      created_at_ms = excluded.created_at_ms
+    WHERE step_fingerprint_owners.owner_path_hash = excluded.owner_path_hash
+  `);
 
   params.stateDb.db.exec("BEGIN IMMEDIATE");
   try {
     // Parsing and encryption await outside the write transaction. Another
-    // hook may have committed these exact deltas, even on a different connection.
+    // hook may have committed these exact deltas or claimed a shared fingerprint!
     if (!isDeepStrictEqual(existingCp, readCheckpoint())) {
       params.stateDb.db.exec("ROLLBACK");
       if (retries === 0) return Promise.reject(new Error("scanner_checkpoint_busy"));
-      return scanConversationDbIncrementalAttempt({...params, fastCheckpointIndex: undefined}, retries - 1);
+      return scanConversationDbIncrementalAttempt(
+        { ...params, fastCheckpointIndex: undefined, preExtractedDb: undefined },
+        retries - 1,
+      );
     }
+    for (const c of claimedFingerprints) {
+      const liveOwner = selectOwnerStmt.get(c.storageKey) as
+        | { owner_path_hash: string }
+        | undefined;
+      if (liveOwner && liveOwner.owner_path_hash !== pHash) {
+        params.stateDb.db.exec("ROLLBACK");
+        if (retries === 0) return Promise.reject(new Error("scanner_fingerprint_owner_race"));
+        return scanConversationDbIncrementalAttempt(
+          { ...params, fastCheckpointIndex: undefined, preExtractedDb: undefined },
+          retries - 1,
+        );
+      }
+    }
+
+    for (const relIdx of releasedOwnedStepIndices) {
+      deleteOwnerByStepStmt.run(pHash, relIdx);
+    }
+    for (const c of claimedFingerprints) {
+      upsertOwnerStmt.run(
+        c.storageKey,
+        pHash,
+        sessionId,
+        c.stepIdx,
+        surface,
+        c.kind,
+        c.accountBlindId,
+        c.createdAtMs,
+      );
+    }
+
     upsertCpStmt.run(
       pHash,
       resolvedPath,
@@ -3073,6 +4107,9 @@ async function scanConversationDbIncrementalAttempt(
       walSize,
       activeContextTokens,
       activeCacheHitRatio,
+      surface,
+      rootId,
+      eventIdSessionSeed,
     );
     for (const d of rollupDeltas) {
       upsertRollupStmt.run(
@@ -3119,6 +4156,13 @@ async function scanConversationDbIncrementalAttempt(
     upsertedQueueEvents,
     activeContextTokens,
     activeCacheHitRatio,
+    scanCompleted: true,
+    usageThroughAtMs: nowMs,
+    scannedSurfaces: [surface],
+    newScannedStepsCount,
+    newScannedCostMicroUsd,
+    deduplicatedStepsCount,
+    newScannedStepsByBucket,
   };
 }
 
@@ -3130,12 +4174,48 @@ export interface BrainDirectoryScanSummary {
   readonly bypassDroppedSteps: number;
   readonly latestContextTokens: number;
   readonly latestCacheHitRatio: number;
+  /** Additive v0.8.2 scan coverage & breakdown fields for verified sync watermarks and `"核对这次变化"`. */
+  readonly scanCompleted: boolean;
+  readonly usageThroughAtMs: number;
+  readonly scannedSurfaces: readonly ScannedSurface[];
+  readonly newScannedStepsCount: number;
+  readonly newScannedCostMicroUsd: number;
+  readonly deduplicatedStepsCount: number;
+  readonly oversizedLinesSkipped?: number;
+  readonly newScannedStepsByBucket?: Readonly<
+    Record<string, { readonly stepsCount: number; readonly costMicroUsd: number }>
+  >;
+}
+
+interface DiscoveredSessionCandidate {
+  readonly kind: "jsonl" | "sqlite";
+  readonly surface: ScannedSurface;
+  readonly rootId: string;
+  readonly sessionId: string;
+  readonly filePath: string;
+  readonly pathHash: string;
+  readonly pairedDbPath: string | null;
+  readonly fileLen: number;
+  readonly mtimeMs: number;
+  readonly birthtimeMs: number;
+  readonly alreadyKnownOwner: boolean;
+  readonly isUnchanged: boolean;
+  readonly fastCp?: FastCheckpointEntry;
+  readonly canonicalKey: string;
+  earliestStepTsMs: number;
+  stepCount: number;
+  preExtractedDb?: ExtractedConversationDbResult;
+  preParsedBatch?: PreParsedJsonlBatch;
 }
 
 /**
- * Scans all paired Antigravity usage roots (`brain/` + per-root `conversations/`), using a single
- * preloaded checkpoint index so 1,000 unchanged historical sessions skip in `<15ms` (`O(1)` per session!).
- * Falls back to direct `conversations/*.db` scanning whenever a session lacks `transcript*.jsonl`.
+ * Scans all paired Antigravity usage roots (`brain/` + per-root `conversations/` across Desktop,
+ * Antigravity 2.x standalone IDE, CLI, and hosted roots), using a single preloaded checkpoint index
+ * so 1,000 unchanged historical sessions skip in `<15ms` (`O(1)` per session!).
+ *
+ * All dirty/new session sources across ALL surfaces are sorted deterministically and OS-independently
+ * (safely handling Linux `birthtimeMs === 0`), then scanned with unified step-fingerprint fork
+ * deduplication and verified same-origin cross-endpoint copy protection (`7 / 3 / 5 / 5`, order-invariant!).
  */
 export async function scanBrainDirectoryIncremental(params: {
   stateDb: LocalStateDatabase;
@@ -3154,53 +4234,82 @@ export async function scanBrainDirectoryIncremental(params: {
   emitWeeklyBucket?: boolean;
   priceCatalog?: readonly PriceCatalogEntry[];
   nowMs?: number;
+  maxLineBytes?: number;
+  maxTailBytes?: number;
+  /** Test hook simulating Linux filesystems where `stat.birthtimeMs === 0`. */
+  simulateZeroBirthtime?: boolean;
 }): Promise<BrainDirectoryScanSummary> {
+  const nowMs = Math.trunc(params.nowMs ?? Date.now());
   const fastCheckpointIndex = params.stateDb.preloadCheckpointFastIndex();
   const sqliteBatchBudget: SqliteScanBatchBudget = { bytesCopiedSoFar: 0 };
-  const seenSessions = new Set<string>();
-  const seenDbInodes = new Set<string>();
+  const seenFileInodes = new Set<string>();
+  const scannedSurfacesSet = new Set<ScannedSurface>();
 
+  let scanCompleted = true;
   let totalSessionsChecked = 0;
   let skippedO1Count = 0;
   let scannedCount = 0;
   let upsertedQueueEvents = 0;
   let bypassDroppedSteps = 0;
+  let newScannedStepsCount = 0;
+  let newScannedCostMicroUsd = 0;
+  let deduplicatedStepsCount = 0;
+  let oversizedLinesSkipped = 0;
   let scannedContextTokens = 0;
   let scannedCacheHitRatio = 1;
   let cachedContextTokens = 0;
   let cachedCacheHitRatio = 1;
+  const newScannedStepsByBucket: Record<
+    string,
+    { stepsCount: number; costMicroUsd: number }
+  > = {};
 
-  // Build deduplicated `(brainDir, conversationsDir)` root pairs
+  // Build deduplicated `(brainDir, conversationsDir)` root pairs with canonical surface tags
   const rootPairs: Array<{
+    surface: ScannedSurface;
+    rootId: string;
     brainDir: string;
     conversationsDir: string | null;
   }> = [];
-  const seenBrainKeys = new Set<string>();
+  const seenRootKeys = new Set<string>();
 
   if (params.usageRoots && params.usageRoots.length > 0) {
     for (const root of params.usageRoots) {
+      const resolvedBrain = path.resolve(root.brainDir);
+      const resolvedConv = root.conversationsDir
+        ? path.resolve(root.conversationsDir)
+        : null;
       const bKey =
-        (fs.existsSync(root.brainDir) ? getFileInodeKey(root.brainDir) : null) ??
-        path.resolve(root.brainDir).toLowerCase();
-      if (seenBrainKeys.has(bKey)) continue;
-      seenBrainKeys.add(bKey);
+        (fs.existsSync(resolvedBrain) ? getFileInodeKey(resolvedBrain) : null) ??
+        resolvedBrain.toLowerCase();
+      const cKey = resolvedConv
+        ? ((fs.existsSync(resolvedConv) ? getFileInodeKey(resolvedConv) : null) ??
+          resolvedConv.toLowerCase())
+        : "";
+      const rootKey = `${bKey}|${cKey}`;
+      if (seenRootKeys.has(rootKey)) continue;
+      seenRootKeys.add(rootKey);
       rootPairs.push({
-        brainDir: root.brainDir,
-        conversationsDir: root.conversationsDir,
+        surface:
+          root.surface ??
+          inferScannedSurfaceFromSourceAndPath(root.source, root.baseDir),
+        rootId: root.rootId,
+        brainDir: resolvedBrain,
+        conversationsDir: resolvedConv,
       });
     }
   } else {
     const singleRootLegacyConv =
       params.brainRootDirs.length === 1 && params.conversationsDbDir
-        ? params.conversationsDbDir
+        ? path.resolve(params.conversationsDbDir)
         : null;
     for (const brainDir of params.brainRootDirs) {
       const resolvedBrain = path.resolve(brainDir);
       const bKey =
         (fs.existsSync(resolvedBrain) ? getFileInodeKey(resolvedBrain) : null) ??
         resolvedBrain.toLowerCase();
-      if (seenBrainKeys.has(bKey)) continue;
-      seenBrainKeys.add(bKey);
+      if (seenRootKeys.has(bKey)) continue;
+      seenRootKeys.add(bKey);
       const siblingConvDir = path.join(
         path.dirname(resolvedBrain),
         "conversations",
@@ -3209,24 +4318,43 @@ export async function scanBrainDirectoryIncremental(params: {
         singleRootLegacyConv ??
         (fs.existsSync(siblingConvDir)
           ? siblingConvDir
-          : (params.conversationsDbDir ?? null));
+          : params.conversationsDbDir
+            ? path.resolve(params.conversationsDbDir)
+            : null);
       rootPairs.push({
+        surface: inferScannedSurfaceFromSourceAndPath(
+          null,
+          path.dirname(resolvedBrain),
+        ),
+        rootId: "",
         brainDir: resolvedBrain,
         conversationsDir,
       });
     }
   }
 
+  // Phase 1: Discover ALL candidate session sources across ALL surfaces (fast stat-only metadata collection!)
+  const dirtyCandidates: DiscoveredSessionCandidate[] = [];
+
   for (const pair of rootPairs) {
+    const brainDirExists = fs.existsSync(pair.brainDir);
     const rootConvDir = pair.conversationsDir;
     const convDirExists = Boolean(rootConvDir && fs.existsSync(rootConvDir));
+    if (brainDirExists || convDirExists) {
+      scannedSurfacesSet.add(pair.surface);
+    }
 
-    // Pass 1: Tier-A `brain/<session>/.system_generated/logs/transcript*.jsonl` paired with THIS root's `conversations/<session>.db`
-    if (fs.existsSync(pair.brainDir)) {
+    // Track JSONL sessions discovered within THIS root so Pass 2 only pairs/skips `<sid>.db`
+    // in the same root, while STILL discovering same-`sessionId` DB copies in OTHER roots!
+    const rootJsonlSessions = new Set<string>();
+
+    // Pass 1: Tier-A `brain/<session>/.system_generated/logs/transcript*.jsonl`
+    if (brainDirExists) {
       let dirEntries: fs.Dirent[];
       try {
         dirEntries = fs.readdirSync(pair.brainDir, { withFileTypes: true });
       } catch {
+        scanCompleted = false;
         dirEntries = [];
       }
 
@@ -3235,10 +4363,6 @@ export async function scanBrainDirectoryIncremental(params: {
           continue;
         }
         const sessionId = ent.name;
-        if (seenSessions.has(sessionId)) {
-          continue;
-        }
-
         const logsDir = path.join(
           pair.brainDir,
           sessionId,
@@ -3257,62 +4381,88 @@ export async function scanBrainDirectoryIncremental(params: {
           continue;
         }
 
-        seenSessions.add(sessionId);
+        const resolvedTp = path.resolve(transcriptPath);
+        const inodeKey = getFileInodeKey(resolvedTp);
+        if (inodeKey) {
+          if (seenFileInodes.has(inodeKey)) {
+            continue;
+          }
+          seenFileInodes.add(inodeKey);
+        }
+
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(resolvedTp);
+        } catch {
+          scanCompleted = false;
+          continue;
+        }
+
+        rootJsonlSessions.add(sessionId);
         totalSessionsChecked++;
+
+        const fileLen = stat.size;
+        const mtimeMs = Math.trunc(stat.mtimeMs);
+        const birthtimeMs = params.simulateZeroBirthtime
+          ? 0
+          : Number.isFinite(stat.birthtimeMs) && stat.birthtimeMs > 0
+            ? Math.trunc(stat.birthtimeMs)
+            : 0;
+        const pHash = canonicalPathHash(resolvedTp);
+        const fastCp = fastCheckpointIndex.get(pHash);
+        const isUnchanged = Boolean(
+          fastCp &&
+            fastCp.fileLen === fileLen &&
+            fastCp.safeNewlineOffset === fileLen &&
+            fastCp.mtimeMs === mtimeMs,
+        );
+
+        if (isUnchanged && fastCp) {
+          skippedO1Count++;
+          if (
+            typeof fastCp.lastContextTokens === "number" &&
+            fastCp.lastContextTokens > 0 &&
+            cachedContextTokens === 0
+          ) {
+            cachedContextTokens = fastCp.lastContextTokens;
+            cachedCacheHitRatio = fastCp.lastCacheHitRatio ?? 1;
+          }
+          continue;
+        }
 
         const sessionSqliteDbPath =
           convDirExists && rootConvDir
             ? path.join(rootConvDir, `${sessionId}.db`)
             : null;
 
-        const res = await scanTranscriptIncremental({
-          stateDb: params.stateDb,
-          transcriptPath,
+        dirtyCandidates.push({
+          kind: "jsonl",
+          surface: pair.surface,
+          rootId: pair.rootId,
           sessionId,
-          rootByConversationId: params.rootByConversationId,
-          sessionSqliteDbPath,
-          sqliteBatchBudget,
-          fallbackAccountOrBypass: params.fallbackAccountOrBypass,
-          familyId: params.familyId,
-          privacyMode: params.privacyMode,
-          devicePseudonymKey: params.devicePseudonymKey,
-          kE2ee: params.kE2ee,
-          windowResetByBucketId: params.windowResetByBucketId,
-          activeBucketIds: params.activeBucketIds,
-          emitWeeklyBucket: params.emitWeeklyBucket,
-          priceCatalog: params.priceCatalog,
-          fastCheckpointIndex,
-          nowMs: params.nowMs,
+          filePath: resolvedTp,
+          pathHash: pHash,
+          pairedDbPath: sessionSqliteDbPath,
+          fileLen,
+          mtimeMs,
+          birthtimeMs,
+          alreadyKnownOwner: Boolean(fastCp),
+          isUnchanged: false,
+          fastCp,
+          canonicalKey: `${pair.surface}:${pair.rootId}:${sessionId}:jsonl:${pHash.slice(0, 12)}`,
+          earliestStepTsMs: Number.POSITIVE_INFINITY,
+          stepCount: 0,
         });
-
-        if (res.skippedO1) {
-          skippedO1Count++;
-          if (
-            res.activeContextTokens !== null &&
-            res.activeContextTokens > 0 &&
-            cachedContextTokens === 0
-          ) {
-            cachedContextTokens = res.activeContextTokens;
-            cachedCacheHitRatio = res.activeCacheHitRatio;
-          }
-        } else {
-          scannedCount++;
-          upsertedQueueEvents += res.upsertedQueueEvents;
-          bypassDroppedSteps += res.bypassDroppedSteps;
-          if (res.activeContextTokens !== null && res.activeContextTokens > 0) {
-            scannedContextTokens = res.activeContextTokens;
-            scannedCacheHitRatio = res.activeCacheHitRatio;
-          }
-        }
       }
     }
 
-    // Pass 2: Direct `conversations/*.db` fallback for sessions lacking `transcript*.jsonl`
+    // Pass 2: Direct `conversations/*.db` fallback for sessions lacking `transcript*.jsonl` in THIS root
     if (convDirExists && rootConvDir) {
       let dbFiles: fs.Dirent[];
       try {
         dbFiles = fs.readdirSync(rootConvDir, { withFileTypes: true });
       } catch {
+        scanCompleted = false;
         dbFiles = [];
       }
 
@@ -3329,63 +4479,271 @@ export async function scanBrainDirectoryIncremental(params: {
           continue;
         }
         const sessionId = dbEnt.name.slice(0, -3);
-        if (!sessionId || seenSessions.has(sessionId)) {
+        if (!sessionId || rootJsonlSessions.has(sessionId)) {
           continue;
         }
 
-        const fullDbPath = path.join(rootConvDir, dbEnt.name);
+        const fullDbPath = path.resolve(path.join(rootConvDir, dbEnt.name));
         const inodeKey = getFileInodeKey(fullDbPath);
         if (inodeKey) {
-          if (seenDbInodes.has(inodeKey)) {
+          if (seenFileInodes.has(inodeKey)) {
             continue;
           }
-          seenDbInodes.add(inodeKey);
+          seenFileInodes.add(inodeKey);
         }
 
-        seenSessions.add(sessionId);
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(fullDbPath);
+        } catch {
+          scanCompleted = false;
+          continue;
+        }
+
         totalSessionsChecked++;
 
-        const res = await scanConversationDbIncremental({
-          stateDb: params.stateDb,
-          sessionDbPath: fullDbPath,
-          sessionId,
-          rootByConversationId: params.rootByConversationId,
-          sqliteBatchBudget,
-          fallbackAccountOrBypass: params.fallbackAccountOrBypass,
-          familyId: params.familyId,
-          privacyMode: params.privacyMode,
-          devicePseudonymKey: params.devicePseudonymKey,
-          kE2ee: params.kE2ee,
-          windowResetByBucketId: params.windowResetByBucketId,
-          activeBucketIds: params.activeBucketIds,
-          emitWeeklyBucket: params.emitWeeklyBucket,
-          priceCatalog: params.priceCatalog,
-          fastCheckpointIndex,
-          nowMs: params.nowMs,
-        });
+        const fileLen = stat.size;
+        const mtimeMs = Math.trunc(stat.mtimeMs);
+        const birthtimeMs = params.simulateZeroBirthtime
+          ? 0
+          : Number.isFinite(stat.birthtimeMs) && stat.birthtimeMs > 0
+            ? Math.trunc(stat.birthtimeMs)
+            : 0;
+        const { walMtimeMs, walSize } = getWalMeta(fullDbPath);
+        const pHash = canonicalPathHash(fullDbPath);
+        const fastCp = fastCheckpointIndex.get(pHash);
+        const isUnchanged = Boolean(
+          fastCp &&
+            fastCp.fileLen === fileLen &&
+            fastCp.mtimeMs === mtimeMs &&
+            (fastCp.walMtimeMs ?? 0) === walMtimeMs &&
+            (fastCp.walSize ?? 0) === walSize,
+        );
 
-        if (res.skippedO1) {
+        if (isUnchanged && fastCp) {
           skippedO1Count++;
           if (
-            res.activeContextTokens !== null &&
-            res.activeContextTokens > 0 &&
+            typeof fastCp.lastContextTokens === "number" &&
+            fastCp.lastContextTokens > 0 &&
             cachedContextTokens === 0
           ) {
-            cachedContextTokens = res.activeContextTokens;
-            cachedCacheHitRatio = res.activeCacheHitRatio;
+            cachedContextTokens = fastCp.lastContextTokens;
+            cachedCacheHitRatio = fastCp.lastCacheHitRatio ?? 1;
           }
-        } else {
-          scannedCount++;
-          upsertedQueueEvents += res.upsertedQueueEvents;
-          bypassDroppedSteps += res.bypassDroppedSteps;
-          if (res.activeContextTokens !== null && res.activeContextTokens > 0) {
-            scannedContextTokens = res.activeContextTokens;
-            scannedCacheHitRatio = res.activeCacheHitRatio;
-          }
+          continue;
         }
+
+        dirtyCandidates.push({
+          kind: "sqlite",
+          surface: pair.surface,
+          rootId: pair.rootId,
+          sessionId,
+          filePath: fullDbPath,
+          pathHash: pHash,
+          pairedDbPath: null,
+          fileLen,
+          mtimeMs,
+          birthtimeMs,
+          alreadyKnownOwner: Boolean(fastCp),
+          isUnchanged: false,
+          fastCp,
+          canonicalKey: `${pair.surface}:${pair.rootId}:${sessionId}:sqlite:${pHash.slice(0, 12)}`,
+          earliestStepTsMs: Number.POSITIVE_INFINITY,
+          stepCount: 0,
+        });
       }
     }
   }
+
+  // Phase 2: Pre-extract metadata for dirty candidates (once per file!) and sort deterministically
+  // across ALL surfaces so parent sessions ALWAYS precede forks/copies regardless of root order or OS birthtime!
+  if (dirtyCandidates.length >= 2) {
+    const maxLineBytes = Math.max(
+      1024,
+      Math.trunc(params.maxLineBytes ?? MAX_JSONL_LINE_BYTES),
+    );
+    const maxTailBytes = Math.max(
+      maxLineBytes,
+      Math.trunc(params.maxTailBytes ?? MAX_JSONL_TAIL_BYTES),
+    );
+    const readCpMetaStmt = params.stateDb.db.prepare(
+      `SELECT file_len, mtime_ms, head_sha256, safe_newline_offset, current_inherited_model, step_digests_json
+       FROM scanner_checkpoints WHERE path_hash = ?`,
+    );
+
+    for (const cand of dirtyCandidates) {
+      if (cand.kind === "sqlite") {
+        const extracted = extractStepsFromConversationSqlite(
+          cand.filePath,
+          sqliteBatchBudget,
+        );
+        cand.preExtractedDb = extracted;
+        if (extracted.ok) {
+          cand.stepCount = extracted.steps.length;
+          let minTs = Number.POSITIVE_INFINITY;
+          for (const st of extracted.steps) {
+            if (Number.isFinite(st.createdAtMs) && st.createdAtMs > 0 && st.createdAtMs < minTs) {
+              minTs = st.createdAtMs;
+            }
+          }
+          cand.earliestStepTsMs = minTs;
+        }
+      } else {
+        try {
+          const cpRow = readCpMetaStmt.get(cand.pathHash) as
+            | {
+                file_len: number;
+                mtime_ms: number;
+                head_sha256: string;
+                safe_newline_offset: number;
+                current_inherited_model: string;
+                step_digests_json: string;
+              }
+            | undefined;
+          const batch = readJsonlBatchBounded({
+            resolvedPath: cand.filePath,
+            fileLen: cand.fileLen,
+            mtimeMs: cand.mtimeMs,
+            nowMs,
+            existingCp: cpRow,
+            maxLineBytes,
+            maxTailBytes,
+          });
+          cand.preParsedBatch = batch;
+
+          let minTs = Number.POSITIVE_INFINITY;
+          const stepIndices = new Set<number>();
+          if (cpRow && !batch.fullRescanned) {
+            try {
+              const oldDigests = JSON.parse(cpRow.step_digests_json) as Record<
+                string,
+                StepDigestSnapshot
+              >;
+              for (const [k, d] of Object.entries(oldDigests)) {
+                stepIndices.add(Number(k));
+                if (
+                  Number.isFinite(d.occurredMinuteMs) &&
+                  d.occurredMinuteMs > 0 &&
+                  d.occurredMinuteMs < minTs
+                ) {
+                  minTs = d.occurredMinuteMs;
+                }
+              }
+            } catch {
+              // Ignore malformed legacy checkpoint
+            }
+          }
+          for (const [idx, st] of batch.parsedStepsInBatch.entries()) {
+            stepIndices.add(idx);
+            if (Number.isFinite(st.createdAtMs) && st.createdAtMs > 0 && st.createdAtMs < minTs) {
+              minTs = st.createdAtMs;
+            }
+          }
+          cand.stepCount = stepIndices.size;
+          cand.earliestStepTsMs = minTs;
+        } catch {
+          scanCompleted = false;
+        }
+      }
+    }
+
+    dirtyCandidates.sort(compareCandidateSessionSources);
+  }
+
+  // Phase 3: Scan sorted candidates with unified cross-surface fork + cross-endpoint copy dedup
+  for (const cand of dirtyCandidates) {
+    const res =
+      cand.kind === "jsonl"
+        ? await scanTranscriptIncremental({
+            stateDb: params.stateDb,
+            transcriptPath: cand.filePath,
+            sessionId: cand.sessionId,
+            rootByConversationId: params.rootByConversationId,
+            sessionSqliteDbPath: cand.pairedDbPath,
+            sqliteBatchBudget,
+            fallbackAccountOrBypass: params.fallbackAccountOrBypass,
+            familyId: params.familyId,
+            privacyMode: params.privacyMode,
+            devicePseudonymKey: params.devicePseudonymKey,
+            kE2ee: params.kE2ee,
+            windowResetByBucketId: params.windowResetByBucketId,
+            activeBucketIds: params.activeBucketIds,
+            emitWeeklyBucket: params.emitWeeklyBucket,
+            priceCatalog: params.priceCatalog,
+            fastCheckpointIndex,
+            nowMs,
+            surface: cand.surface,
+            rootId: cand.rootId,
+            maxLineBytes: params.maxLineBytes,
+            maxTailBytes: params.maxTailBytes,
+            preParsedBatch: cand.preParsedBatch,
+          })
+        : await scanConversationDbIncremental({
+            stateDb: params.stateDb,
+            sessionDbPath: cand.filePath,
+            sessionId: cand.sessionId,
+            rootByConversationId: params.rootByConversationId,
+            sqliteBatchBudget,
+            fallbackAccountOrBypass: params.fallbackAccountOrBypass,
+            familyId: params.familyId,
+            privacyMode: params.privacyMode,
+            devicePseudonymKey: params.devicePseudonymKey,
+            kE2ee: params.kE2ee,
+            windowResetByBucketId: params.windowResetByBucketId,
+            activeBucketIds: params.activeBucketIds,
+            emitWeeklyBucket: params.emitWeeklyBucket,
+            priceCatalog: params.priceCatalog,
+            fastCheckpointIndex,
+            nowMs,
+            surface: cand.surface,
+            rootId: cand.rootId,
+            preExtractedDb: cand.preExtractedDb,
+          });
+
+    if (!res.scanCompleted) {
+      scanCompleted = false;
+    }
+    if (res.skippedO1) {
+      skippedO1Count++;
+      if (
+        res.activeContextTokens !== null &&
+        res.activeContextTokens > 0 &&
+        cachedContextTokens === 0
+      ) {
+        cachedContextTokens = res.activeContextTokens;
+        cachedCacheHitRatio = res.activeCacheHitRatio;
+      }
+    } else {
+      scannedCount++;
+      upsertedQueueEvents += res.upsertedQueueEvents;
+      bypassDroppedSteps += res.bypassDroppedSteps;
+      newScannedStepsCount += res.newScannedStepsCount;
+      newScannedCostMicroUsd += res.newScannedCostMicroUsd;
+      deduplicatedStepsCount += res.deduplicatedStepsCount;
+      oversizedLinesSkipped += res.oversizedLinesSkipped ?? 0;
+      if (res.newScannedStepsByBucket) {
+        for (const [bucketId, delta] of Object.entries(
+          res.newScannedStepsByBucket,
+        )) {
+          const acc = newScannedStepsByBucket[bucketId] ?? {
+            stepsCount: 0,
+            costMicroUsd: 0,
+          };
+          acc.stepsCount += delta.stepsCount;
+          acc.costMicroUsd += delta.costMicroUsd;
+          newScannedStepsByBucket[bucketId] = acc;
+        }
+      }
+      if (res.activeContextTokens !== null && res.activeContextTokens > 0) {
+        scannedContextTokens = res.activeContextTokens;
+        scannedCacheHitRatio = res.activeCacheHitRatio;
+      }
+    }
+  }
+
+  const scannedSurfaces = CANONICAL_SURFACE_ORDER.filter((s) =>
+    scannedSurfacesSet.has(s),
+  );
 
   return {
     totalSessionsChecked,
@@ -3397,5 +4755,13 @@ export async function scanBrainDirectoryIncremental(params: {
       scannedContextTokens > 0 ? scannedContextTokens : cachedContextTokens,
     latestCacheHitRatio:
       scannedContextTokens > 0 ? scannedCacheHitRatio : cachedCacheHitRatio,
+    scanCompleted,
+    usageThroughAtMs: scanCompleted ? nowMs : 0,
+    scannedSurfaces,
+    newScannedStepsCount,
+    newScannedCostMicroUsd,
+    deduplicatedStepsCount,
+    oversizedLinesSkipped,
+    newScannedStepsByBucket,
   };
 }

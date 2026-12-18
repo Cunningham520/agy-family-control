@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.8.1', 'Root package.json must be version 0.8.1');
-  assert.equal(pluginManifest.version, '0.8.1', 'plugin.json must be version 0.8.1');
-  assert.equal(cliPkg.version, '0.8.1', 'packages/cli/package.json must be version 0.8.1');
+  assert.equal(rootPkg.version, '0.8.2', 'Root package.json must be version 0.8.2');
+  assert.equal(pluginManifest.version, '0.8.2', 'plugin.json must be version 0.8.2');
+  assert.equal(cliPkg.version, '0.8.2', 'packages/cli/package.json must be version 0.8.2');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.8.1');
+  assert.equal(manifest.version, '0.8.2');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.8.1"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.8.2"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -735,7 +735,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.1'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.2'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -1885,4 +1885,749 @@ test('v0.8.1 HUD bridge blocks temp-sandbox / test-context CDP attachment to rea
   assert.equal(bTempMismatch.isAttached(), false);
   assert.equal(bTempMismatch.getStatus().hudReason, 'temp_sandbox_isolated');
   bTempMismatch.stop();
+});
+
+test('v0.8.2 monotonic 80/95/100% alert state machine, Q24 persist-only-after-delivery, elastic limitReason notice & account-scoped dedupe', async (t) => {
+  const {
+    buildPersonalAlertStateKey,
+    buildPoolWarnDedupeKey,
+    dispatchPersonalAlertWithPersist,
+    evaluatePersonalAlertTransition,
+    nextPersonalWarning,
+    personalMeter,
+    validateClientBridgeEnvelope,
+  } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-v082-alerts-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const warningsPath = join(dir, 'personal-warnings.json');
+  const nowMs = 1_782_000_000_000;
+  const resetAtMs = nowMs + 3_600_000;
+
+  // 1) Near-limit rounding (<100%), exact-limit (never "exceeded"), and true exceeded
+  const nearMeter = personalMeter(
+    {
+      bucketId: 'gemini-5h',
+      allocatedPpm: 250_000,
+      myUsedPpm: 249_999,
+      poolOfficialRemainingPpm: 700_000,
+      windowResetAtMs: resetAtMs,
+    },
+    nowMs,
+  );
+  assert.equal(nearMeter.limitStatus, 'near_limit');
+  assert.equal(nearMeter.displayUsedPercent, 99.9);
+  assert.equal(nearMeter.displayRemainingPercent, 0.1);
+
+  const exactMeter = personalMeter(
+    {
+      bucketId: 'gemini-5h',
+      allocatedPpm: 250_000,
+      myUsedPpm: 250_000,
+      poolOfficialRemainingPpm: 700_000,
+      windowResetAtMs: resetAtMs,
+    },
+    nowMs,
+  );
+  assert.equal(exactMeter.limitStatus, 'at_exact_limit');
+  assert.equal(exactMeter.displayRemainingPercent, 0);
+
+  const overMeter = personalMeter(
+    {
+      bucketId: 'gemini-5h',
+      allocatedPpm: 250_000,
+      myUsedPpm: 275_000,
+      poolOfficialRemainingPpm: 700_000,
+      windowResetAtMs: resetAtMs,
+    },
+    nowMs,
+  );
+  assert.equal(overMeter.limitStatus, 'exceeded');
+
+  // 2) Monotonic upward 80 -> 95 -> 100 and NO downward-crossing warning after 35% -> 50% boost (100% -> 82%)
+  const elasticBucket = {
+    bucketId: 'gemini-5h',
+    allocatedPpm: 250_000,
+    burstMaxPpm: 350_000,
+    elasticFreezeFloorPpm: 600_000,
+    approvedExtraPpm: 0,
+    poolOfficialRemainingPpm: 650_000,
+    windowResetAtMs: resetAtMs,
+  };
+  const w80 = nextPersonalWarning({ ...elasticBucket, myUsedPpm: 280_000 }, null, nowMs);
+  assert.equal(w80.tier, 80);
+  assert.equal(w80.highestNotifiedTier, 80);
+  assert.equal(nextPersonalWarning({ ...elasticBucket, myUsedPpm: 295_000 }, w80, nowMs + 1000), null);
+
+  const w95 = nextPersonalWarning({ ...elasticBucket, myUsedPpm: 332_500 }, w80, nowMs + 2000);
+  assert.equal(w95.tier, 95);
+  assert.equal(w95.highestNotifiedTier, 95);
+
+  const w100 = nextPersonalWarning({ ...elasticBucket, myUsedPpm: 350_000 }, w95, nowMs + 3000);
+  assert.equal(w100.tier, 100);
+  assert.equal(w100.limitStatus, 'at_exact_limit');
+  assert.equal(w100.blocked, true);
+
+  // Boost raises ceiling 35% -> 50% (+150k extra); user now at 410k/500k = 82% -> MUST recover cleanly, NEVER fire downward 80% warning!
+  const boosted = {
+    ...elasticBucket,
+    approvedExtraPpm: 150_000,
+    myUsedPpm: 410_000,
+    poolOfficialRemainingPpm: 590_000,
+    // Pool >= freezeFloor or tail still gives 50% if freezeFloor is lower; keep pool at 650k for 35% + 15% = 50%
+    elasticFreezeFloorPpm: 500_000,
+  };
+  const boostedTransition = evaluatePersonalAlertTransition(boosted, w100, nowMs + 4000);
+  assert.equal(boostedTransition.kind, 'recovered');
+  assert.equal(boostedTransition.reason, 'cap_raised');
+  assert.equal(boostedTransition.nextState.blocked, false);
+  assert.equal(boostedTransition.nextState.highestNotifiedTier, 100);
+  assert.equal(nextPersonalWarning(boosted, w100, nowMs + 4000), null);
+  // Subsequent tick at 82% after recovery stays completely silent (neither duplicate recovery nor downward 80% alert!)
+  assert.equal(evaluatePersonalAlertTransition(boosted, boostedTransition.nextState, nowMs + 5000).kind, 'none');
+
+  // 3) Material limitReason change (normal -> elastic_frozen) fires ONE concise notice, then stays silent
+  const frozenBucket = {
+    ...elasticBucket,
+    poolOfficialRemainingPpm: 550_000, // below 600k freezeFloor -> elastic reclaimed!
+    myUsedPpm: 205_000, // 82% of 250k base
+  };
+  const elasticNotice = evaluatePersonalAlertTransition(frozenBucket, w80, nowMs + 6000);
+  assert.equal(elasticNotice.kind, 'alert');
+  assert.equal(elasticNotice.warning.limitReason, 'elastic_frozen');
+  assert.equal(elasticNotice.warning.reasonChanged, true);
+  assert.equal(evaluatePersonalAlertTransition(frozenBucket, elasticNotice.nextState, nowMs + 7000).kind, 'none');
+
+  // 4) Deferred personal lock suppresses red 100% hard-block alert
+  const deferredTransition = evaluatePersonalAlertTransition(
+    {
+      bucketId: 'gemini-5h',
+      allocatedPpm: 250_000,
+      myUsedPpm: 250_000,
+      poolOfficialRemainingPpm: 700_000,
+      windowResetAtMs: resetAtMs,
+      deferredPersonalLock: true,
+    },
+    null,
+    nowMs,
+  );
+  assert.equal(deferredTransition.kind, 'alert');
+  assert.equal(deferredTransition.warning.tier, 95);
+  assert.equal(deferredTransition.warning.blocked, false);
+
+  // 5) Q24: Persist warning state ONLY AFTER HUD or OS delivery confirms success
+  const store = {};
+  const alertKey = buildPersonalAlertStateKey('acct-alpha', 'gemini-5h', resetAtMs);
+  const failedDelivery = await dispatchPersonalAlertWithPersist({
+    warning: w80,
+    key: alertKey,
+    personalWarnings: store,
+    warningsPath,
+    nowMs,
+    deliverHud: async () => false,
+    deliverOs: async () => ({ shown: false, reason: 'disabled' }),
+  });
+  assert.equal(failedDelivery.delivered, false);
+  assert.equal(failedDelivery.persisted, false);
+  assert.equal(alertKey in store, false);
+  assert.equal(existsSync(warningsPath), false);
+
+  const okDelivery = await dispatchPersonalAlertWithPersist({
+    warning: w80,
+    key: alertKey,
+    personalWarnings: store,
+    warningsPath,
+    nowMs,
+    deliverHud: async () => true,
+    deliverOs: async () => {
+      throw new Error('OS toast should not be called when HUD delivered');
+    },
+  });
+  assert.equal(okDelivery.delivered, true);
+  assert.equal(okDelivery.channel, 'hud');
+  assert.equal(okDelivery.persisted, true);
+  assert.equal(store[alertKey].tier, 80);
+  assert.equal(JSON.parse(readFileSync(warningsPath, 'utf8'))[alertKey].tier, 80);
+
+  // 6) Account-scoped pool dedupe key isolates Account A from Account B
+  assert.notEqual(
+    buildPoolWarnDedupeKey('acct-a', 'gemini-5h', 'L5', resetAtMs),
+    buildPoolWarnDedupeKey('acct-b', 'gemini-5h', 'L5', resetAtMs),
+  );
+
+  // 7) Closed-schema `self_boost` client bridge action validation
+  const tok = 'b'.repeat(64);
+  const parseMsg = (payload) => validateClientBridgeEnvelope(JSON.stringify({ __agyFcToken: tok, payload }), tok);
+  assert.deepEqual(parseMsg({ action: 'self_boost', bucketId: 'gemini-5h' }), { action: 'self_boost', bucketId: 'gemini-5h' });
+  assert.deepEqual(parseMsg({ action: 'self_boost', bucketId: '3P-5H' }), { action: 'self_boost', bucketId: '3p-5h' });
+  assert.equal(parseMsg({ action: 'self_boost', bucketId: 'gemini-weekly' }), null);
+  assert.equal(parseMsg({ action: 'self_boost', bucketId: '*' }), null);
+  assert.equal(parseMsg({ action: 'self_boost', bucketId: 'gemini-5h', extra: 1 }), null);
+});
+
+test('v0.8.2 Composer HUD 1-line status answers, prioritized popover, safe fallback hint, recovery dismissal & account-switch purge', async () => {
+  const vm = await import('node:vm');
+  const { computeHudModelStatus, prioritizePopoverBuckets } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+
+  const nowMs = 1_782_100_000_000;
+  const reset5h = nowMs + 3_600_000;
+  const reset7d = nowMs + 5 * 86_400_000;
+  const baseSummary = {
+    mode: 'authorized_family',
+    personalBypass: false,
+    zeroCreditBurnLocked: false,
+    activeAccountBlindId: 'acct-1',
+    quotaUpdatedAtMs: nowMs - 60_000,
+    geminiFallbackHint: null,
+    lastSelfBoostReceipt: null,
+  };
+
+  // 1) Pure canonical 1-line status checks across all required states
+  const usableBuckets = [
+    { bucketId: 'gemini-5h', window: '5h', remainingPercent: 80, poolRemainingPercent: 80, personalRemainingPercent: 60, personalDisplayRemainingPercent: 60, personalCapPercent: 35, limitStatus: 'usable', resetAtMs: reset5h },
+    { bucketId: 'gemini-weekly', window: '7d', remainingPercent: 85, poolRemainingPercent: 85, personalRemainingPercent: 70, personalDisplayRemainingPercent: 70, personalCapPercent: 25, limitStatus: 'usable', resetAtMs: reset7d },
+  ];
+  assert.equal(
+    computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: usableBuckets, summary: baseSummary, locale: 'zh-CN', nowMs }).line,
+    'Gemini 可用，个人额度还剩 60%',
+  );
+  assert.equal(
+    computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: usableBuckets, summary: baseSummary, locale: 'en', nowMs }).line,
+    'Gemini ready · 60% left',
+  );
+
+  // Elastic reclaimed
+  const frozenBuckets = [
+    { ...usableBuckets[0], personalRemainingPercent: 0, personalDisplayRemainingPercent: 0, personalElasticFrozen: true, limitStatus: 'elastic_frozen' },
+    usableBuckets[1],
+  ];
+  const frozenSt = computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: frozenBuckets, summary: baseSummary, locale: 'zh-CN', nowMs });
+  assert.equal(frozenSt.line, 'Gemini 暂停，弹性额度已收回');
+  assert.equal(frozenSt.primaryCta?.action, 'self_boost');
+
+  // Boosted / recovered receipt
+  const boostedSummary = {
+    ...baseSummary,
+    lastSelfBoostReceipt: {
+      ok: true,
+      grantId: 'g-boost-1',
+      selfBoosted: true,
+      accountBlindId: 'acct-1',
+      bucketId: 'gemini-5h',
+      windowResetAtMs: reset5h,
+      previousCeilingPpm: 350_000,
+      effectiveCeilingPpm: 500_000,
+      approvedExtraPpm: 150_000,
+      usableNow: true,
+      blockingReason: 'none',
+    },
+  };
+  const boostedBuckets = [
+    { ...usableBuckets[0], personalRemainingPercent: 30, personalDisplayRemainingPercent: 30, personalCapPercent: 50, limitStatus: 'usable' },
+    usableBuckets[1],
+  ];
+  assert.equal(
+    computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: boostedBuckets, summary: boostedSummary, locale: 'zh-CN', nowMs }).line,
+    'Gemini 已恢复，个人额度还剩 30%',
+  );
+
+  // Peer-sync deferred (neutral wording, ZERO teammate names)
+  const deferredBuckets = [
+    { ...usableBuckets[0], personalRemainingPercent: 0, personalDisplayRemainingPercent: 0, limitStatus: 'at_exact_limit', deferredPersonalLock: true },
+    usableBuckets[1],
+  ];
+  const deferredSt = computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: deferredBuckets, summary: baseSummary, locale: 'zh-CN', nowMs });
+  assert.equal(deferredSt.usable, true);
+  assert.equal(deferredSt.line, 'Gemini 可用（部分设备待同步，暂估）');
+
+  // Exact-limit -> NEVER "已超用"
+  const exactBuckets = [
+    { ...usableBuckets[0], personalRemainingPercent: 0, personalDisplayRemainingPercent: 0, limitStatus: 'at_exact_limit' },
+    usableBuckets[1],
+  ];
+  const exactSt = computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: exactBuckets, summary: baseSummary, locale: 'zh-CN', nowMs });
+  assert.equal(exactSt.line, 'Gemini 暂停，本轮份额已用完');
+  assert.equal(exactSt.line.includes('已超用'), false);
+
+  // Near-limit -> usable, clamped < 100%, "接近用完"
+  const nearBuckets = [
+    { ...usableBuckets[0], personalRemainingPercent: 0.1, personalDisplayRemainingPercent: 0.1, personalUsedPercent: 99.9, limitStatus: 'near_limit' },
+    usableBuckets[1],
+  ];
+  const nearSt = computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: nearBuckets, summary: baseSummary, locale: 'zh-CN', nowMs });
+  assert.equal(nearSt.usable, true);
+  assert.equal(nearSt.line, 'Gemini 可用，接近用完（余 0.1%）');
+
+  // Exceeded
+  const exceededBuckets = [
+    { ...usableBuckets[0], personalRemainingPercent: 0, personalDisplayRemainingPercent: 0, limitStatus: 'exceeded' },
+    usableBuckets[1],
+  ];
+  assert.equal(
+    computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: exceededBuckets, summary: baseSummary, locale: 'zh-CN', nowMs }).line,
+    'Gemini 暂停，已超出本轮份额',
+  );
+
+  // Paired weekly exhausted -> prioritizes weekly window FIRST and CTA `[申请周提额]`, NEVER wastes 5h boost!
+  const weeklyBlockedBuckets = [
+    { bucketId: '3p-5h', window: '5h', remainingPercent: 90, poolRemainingPercent: 90, personalRemainingPercent: 90, personalCapPercent: 35, limitStatus: 'usable', resetAtMs: reset5h },
+    { bucketId: 'gemini-5h', window: '5h', remainingPercent: 75, poolRemainingPercent: 75, personalRemainingPercent: 0, personalCapPercent: 35, limitStatus: 'at_exact_limit', resetAtMs: reset5h },
+    { bucketId: 'gemini-weekly', window: '7d', remainingPercent: 70, poolRemainingPercent: 70, personalRemainingPercent: 0, personalCapPercent: 25, limitStatus: 'at_exact_limit', resetAtMs: reset7d },
+  ];
+  const weeklySt = computeHudModelStatus({ modelLabel: 'Gemini 2.5 Pro', buckets: weeklyBlockedBuckets, summary: baseSummary, locale: 'zh-CN', nowMs });
+  assert.equal(weeklySt.limitingWindow, 'weekly');
+  assert.equal(weeklySt.primaryCta?.action, 'focus_weekly_grant');
+  assert.equal(weeklySt.primaryCta?.label, '申请周提额');
+  const ordered = prioritizePopoverBuckets({ modelLabel: 'Gemini 2.5 Pro', buckets: weeklyBlockedBuckets, summary: baseSummary, nowMs });
+  assert.deepEqual(ordered.map((b) => b.bucketId), ['gemini-weekly', 'gemini-5h', '3p-5h']);
+
+  // 2) End-to-end VM DOM harness test on the actual injected `composer-hud-client.js`
+  function makeMockDom() {
+    class MockEl {
+      constructor(tag) {
+        this.tagName = String(tag || 'DIV').toUpperCase();
+        this.nodeType = 1;
+        this.children = [];
+        this.parentNode = null;
+        this.attributes = Object.create(null);
+        this.style = {};
+        this.className = '';
+        this.id = '';
+        this.textContent = '';
+        this.value = '';
+        this.title = '';
+        this.type = '';
+        this.disabled = false;
+        this.listeners = Object.create(null);
+        this.scrollTop = 0;
+        this.offsetWidth = 360;
+        this.offsetParent = {};
+      }
+      get parentElement() { return this.parentNode; }
+      get nextElementSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+      }
+      get previousElementSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return idx > 0 ? this.parentNode.children[idx - 1] : null;
+      }
+      get firstElementChild() { return this.children[0] || null; }
+      get isConnected() {
+        let cur = this;
+        while (cur) {
+          if (cur === doc.documentElement || cur === doc.body || cur === doc.head) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      }
+      getRootNode() { return doc; }
+      getClientRects() { return [{ width: 120, height: 28 }]; }
+      getBoundingClientRect() { return { left: 20, top: 400, right: 140, bottom: 428, width: 120, height: 28 }; }
+      setAttribute(k, v) {
+        this.attributes[k] = String(v);
+        if (k === 'class') this.className = String(v);
+        if (k === 'id') this.id = String(v);
+      }
+      getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
+      hasAttribute(k) { return k in this.attributes; }
+      appendChild(child) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      }
+      insertBefore(child, ref) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx === -1) this.children.push(child);
+        else this.children.splice(idx, 0, child);
+        return child;
+      }
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx !== -1) {
+          this.children.splice(idx, 1);
+          child.parentNode = null;
+        }
+        return child;
+      }
+      replaceChildren(...nodes) {
+        for (const c of this.children) c.parentNode = null;
+        this.children = [];
+        for (const n of nodes) {
+          if (n && typeof n === 'object') this.appendChild(n);
+        }
+      }
+      remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+      addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+      removeEventListener(ev, fn) {
+        if (!this.listeners[ev]) return;
+        this.listeners[ev] = this.listeners[ev].filter((f) => f !== fn);
+      }
+      click() {
+        for (const fn of (this.listeners.click || []).slice()) {
+          fn({ stopPropagation: () => {}, preventDefault: () => {}, target: this });
+        }
+      }
+      focus() { doc.activeElement = this; }
+      matches(sel) {
+        return String(sel).split(',').some((part) => {
+          const s = part.trim();
+          if (!s) return false;
+          if (s === '*') return true;
+          if (s.startsWith('#')) return this.id === s.slice(1);
+          if (s.startsWith('.')) {
+            return s.slice(1).split('.').every((cls) => this.className.split(/\s+/).includes(cls));
+          }
+          const m = s.match(/^\[([a-z0-9_-]+)(?:="([^"]*)")?\]$/i);
+          if (m) return m[2] !== undefined ? this.getAttribute(m[1]) === m[2] : this.hasAttribute(m[1]);
+          return false;
+        });
+      }
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (cur.matches(sel)) return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      }
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (c.matches(sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      contains(node) {
+        let cur = node;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      }
+    }
+    const doc = {
+      hidden: false,
+      activeElement: null,
+      head: new MockEl('HEAD'),
+      body: new MockEl('BODY'),
+      documentElement: new MockEl('HTML'),
+      createElement: (tag) => new MockEl(tag),
+      createElementNS: (_ns, tag) => new MockEl(tag),
+      getElementById: (id) => doc.documentElement.querySelector('#' + id),
+      querySelector: (sel) => doc.documentElement.querySelector(sel),
+      querySelectorAll: (sel) => doc.documentElement.querySelectorAll(sel),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    doc.documentElement.appendChild(doc.head);
+    doc.documentElement.appendChild(doc.body);
+    return { doc, MockEl };
+  }
+
+  const { doc } = makeMockDom();
+  const card = doc.createElement('div');
+  card.setAttribute('data-testid', 'composer-card');
+  const toolbar = doc.createElement('div');
+  toolbar.style.display = 'flex';
+  const modelBtn = doc.createElement('button');
+  modelBtn.setAttribute('data-testid', 'model-selector-trigger');
+  modelBtn.textContent = 'Gemini 2.5 Pro';
+  toolbar.appendChild(modelBtn);
+  card.appendChild(toolbar);
+  doc.body.appendChild(card);
+
+  const sentToHost = [];
+  const win = {
+    document: doc,
+    innerWidth: 1280,
+    innerHeight: 800,
+    location: { pathname: '/', hash: '' },
+    getComputedStyle: (el) => ({ display: el?.style?.display || 'flex', flexDirection: 'row', backgroundColor: 'rgb(12, 14, 18)' }),
+    matchMedia: () => ({ matches: true }),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    setTimeout,
+    clearTimeout,
+    __testBinding: (raw) => sentToHost.push(JSON.parse(raw)),
+  };
+  win.window = win;
+
+  const clientSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
+  const bootstrap = JSON.stringify({ bindingName: '__testBinding', sessionToken: 't'.repeat(32) });
+  vm.runInNewContext(`(function(__agyFcBootstrap){\n${clientSrc}\n})(${bootstrap});`, win);
+  assert.ok(win.__agyFcHud && typeof win.__agyFcHud.update === 'function');
+
+  try {
+    const collectText = (node) =>
+      (node.textContent || '') + (node.children || []).map(collectText).join(' ');
+
+    // Step A: Blocked exact-limit on Gemini 5h + stale fallback hint -> pill shows "本轮份额已用完" (NEVER "已超用"), popover shows "另一池待刷新"
+    win.__agyFcHud.update({
+      locale: 'zh-CN',
+      settings: { composerHudEnabled: true, composerLocalStatsEnabled: false, sidebarAccountSwitcherEnabled: false },
+      summary: {
+        ...baseSummary,
+        quotaUpdatedAtMs: Date.now() - 30_000,
+        geminiFallbackHint: { recommended: false, needsRefresh: true, targetFresh: false, reasonZh: 'should not show', reasonEn: 'should not show' },
+        buckets: exactBuckets.map((b) => ({ ...b, resetAtMs: Date.now() + 3_600_000 })),
+      },
+      pendingGrants: [],
+      reconciliation: [],
+      reminders: [],
+    });
+    const quotaBtn = doc.querySelector('[data-agyfc-trigger-key="quota-0"]');
+    assert.ok(quotaBtn, 'HUD quota button must mount');
+    assert.equal(collectText(quotaBtn).includes('Gemini 暂停，本轮份额已用完'), true);
+    assert.equal(collectText(quotaBtn).includes('已超用'), false);
+
+    // Open popover -> verify hero card + [一键提额 50%] CTA + neutral "另一池待刷新"
+    quotaBtn.click();
+    const pop = doc.querySelector('[data-agyfc-root="popover"]');
+    assert.ok(pop, 'Quota popover must open on click');
+    const popText = collectText(pop);
+    assert.equal(popText.includes('另一池待刷新'), true);
+    assert.equal(popText.includes('一键提额 50%'), true);
+    assert.equal(popText.includes('should not show'), false);
+
+    // Step B: Trigger red quota_alert toast, then recover bucket -> alert toast immediately dismissed & pill shows "已恢复"!
+    win.__agyFcHud.notify({
+      ok: true,
+      action: 'quota_alert',
+      bucketId: 'gemini-5h',
+      tier: 100,
+      limitStatus: 'at_exact_limit',
+      message: 'Gemini 5小时 · 本轮份额已用完',
+    });
+    assert.ok(doc.querySelector('[data-agyfc-root="toast"]'), 'Quota alert toast should appear');
+
+    win.__agyFcHud.update({
+      locale: 'zh-CN',
+      settings: { composerHudEnabled: true, composerLocalStatsEnabled: false, sidebarAccountSwitcherEnabled: false },
+      summary: {
+        ...baseSummary,
+        quotaUpdatedAtMs: Date.now() - 10_000,
+        buckets: boostedBuckets.map((b) => ({ ...b, resetAtMs: Date.now() + 3_600_000 })),
+      },
+      pendingGrants: [],
+      reconciliation: [],
+      reminders: [],
+    });
+    assert.equal(doc.querySelector('[data-agyfc-root="toast"]'), null, 'Expired red alert toast MUST be dismissed immediately on recovery');
+    const recoveredBtn = doc.querySelector('[data-agyfc-trigger-key="quota-0"]');
+    assert.equal(collectText(recoveredBtn).includes('Gemini 已恢复，个人额度还剩 30%'), true);
+
+    // Step C: Open popover + show toast, then switch account -> MUST purge popover AND toast immediately!
+    win.__agyFcHud.notify({ ok: true, action: 'quota_alert', bucketId: 'gemini-5h', tier: 95, message: 'Account 1 alert' });
+    assert.ok(doc.querySelector('[data-agyfc-root="toast"]'));
+    assert.ok(doc.querySelector('[data-agyfc-root="popover"]'));
+
+    win.__agyFcHud.update({
+      locale: 'zh-CN',
+      settings: { composerHudEnabled: true, composerLocalStatsEnabled: false, sidebarAccountSwitcherEnabled: false },
+      summary: {
+        ...baseSummary,
+        activeAccountBlindId: null,
+        mode: 'personal_bypass',
+        personalBypass: true,
+        buckets: [],
+      },
+      pendingGrants: [],
+      reconciliation: [],
+      reminders: [],
+    });
+    assert.equal(doc.querySelector('[data-agyfc-root="toast"]'), null, 'Account switch MUST purge prior account toast');
+    assert.equal(doc.querySelector('[data-agyfc-root="popover"]'), null, 'Account switch MUST close prior account popover');
+  } finally {
+    win.__agyFcHud.destroy();
+  }
+});
+
+test('v0.8.2 Node background remote-refresh poller gating & zero-cloud personal_bypass isolation', async (t) => {
+  const {
+    NODE_REFRESH_POLL_INTERVAL_MS,
+    readQuotaStateSummary,
+    shouldPollNodeRefreshJob,
+    startNodeRefreshJobPoller,
+  } = await import('../sidecars/monitor/main.mjs');
+
+  const nowMs = 1_782_200_000_000;
+  const jobId = '11111111-2222-4333-8444-555555555555';
+
+  // 1) Pure gating rules
+  assert.equal(shouldPollNodeRefreshJob(null, nowMs).shouldPoll, false);
+  assert.equal(
+    shouldPollNodeRefreshJob({ mode: 'personal_bypass', personalBypass: true, realtimeAvailable: false }, nowMs).reason,
+    'personal_bypass',
+  );
+  assert.equal(
+    shouldPollNodeRefreshJob({ mode: 'signed_out', personalBypass: false, realtimeAvailable: false }, nowMs).shouldPoll,
+    false,
+  );
+  assert.equal(
+    shouldPollNodeRefreshJob({ mode: 'local_only', personalBypass: false, realtimeAvailable: false }, nowMs).shouldPoll,
+    false,
+  );
+  assert.equal(
+    shouldPollNodeRefreshJob({ mode: 'authorized_family', personalBypass: false, pendingSwitch: true, realtimeAvailable: false }, nowMs).reason,
+    'pending_switch',
+  );
+  assert.equal(
+    shouldPollNodeRefreshJob({ mode: 'authorized_family', personalBypass: false, realtimeAvailable: true }, nowMs).reason,
+    'realtime_available',
+  );
+
+  // Authorized family + Node mode (realtimeAvailable === false) -> polls periodically AND immediately on pendingRefreshJob
+  const periodic = shouldPollNodeRefreshJob(
+    { mode: 'authorized_family', personalBypass: false, pendingSwitch: false, realtimeAvailable: false, pendingRefreshJob: null },
+    nowMs,
+    { lastPollAtMs: 0 },
+  );
+  assert.deepEqual(periodic, { shouldPoll: true, reason: 'periodic_node_poll', jobId: null });
+
+  const waiting = shouldPollNodeRefreshJob(
+    { mode: 'authorized_family', personalBypass: false, pendingSwitch: false, realtimeAvailable: false, pendingRefreshJob: null },
+    nowMs + 5_000,
+    { lastPollAtMs: nowMs, intervalMs: NODE_REFRESH_POLL_INTERVAL_MS },
+  );
+  assert.equal(waiting.shouldPoll, false);
+  assert.equal(waiting.reason, 'interval_wait');
+
+  const urgentJob = shouldPollNodeRefreshJob(
+    {
+      mode: 'authorized_family',
+      personalBypass: false,
+      pendingSwitch: false,
+      realtimeAvailable: false,
+      pendingRefreshJob: { jobId, requestedAtMs: nowMs - 1000, expiresAtMs: nowMs + 60_000 },
+    },
+    nowMs + 5_000,
+    { lastPollAtMs: nowMs, intervalMs: NODE_REFRESH_POLL_INTERVAL_MS },
+  );
+  assert.deepEqual(urgentJob, { shouldPoll: true, reason: 'pending_refresh_job', jobId });
+
+  // 2) Live poller spawn isolation (mock spawn, zero real processes)
+  const spawnedCalls = [];
+  let currentSummary = {
+    mode: 'personal_bypass',
+    personalBypass: true,
+    realtimeAvailable: false,
+    pendingRefreshJob: { jobId, requestedAtMs: nowMs, expiresAtMs: nowMs + 60_000 },
+  };
+  let fakeNow = nowMs;
+  let exitHandlers = [];
+  const poller = startNodeRefreshJobPoller({
+    pluginDataDir: tmpdir(),
+    pluginRootDir: REPO_ROOT,
+    readSummary: () => currentSummary,
+    existsSyncImpl: () => true,
+    nowImpl: () => fakeNow,
+    watchStateDir: false,
+    spawnImpl: (exe, args) => {
+      spawnedCalls.push({ exe, args });
+      return {
+        once: (ev, fn) => {
+          if (ev === 'exit') exitHandlers.push(fn);
+        },
+        kill: () => {},
+        unref: () => {},
+      };
+    },
+  });
+  t.after(() => poller.stop());
+
+  // Personal bypass MUST produce 0 spawns even if stale pendingRefreshJob object was present
+  assert.equal(poller.tick(fakeNow).triggered, false);
+  assert.equal(spawnedCalls.length, 0);
+
+  // Switch to authorized_family + realtimeAvailable: false with pendingRefreshJob -> spawns execute-refresh-job <jobId>
+  currentSummary = {
+    mode: 'authorized_family',
+    personalBypass: false,
+    pendingSwitch: false,
+    realtimeAvailable: false,
+    pendingRefreshJob: { jobId, requestedAtMs: fakeNow, expiresAtMs: fakeNow + 60_000 },
+  };
+  const r1 = poller.tick(fakeNow);
+  assert.equal(r1.triggered, true);
+  assert.equal(r1.jobId, jobId);
+  assert.equal(spawnedCalls.length, 1);
+  assert.deepEqual(spawnedCalls[0].args.slice(-3), ['--action', 'execute-refresh-job', jobId]);
+
+  // While inFlight -> zero duplicate spawns
+  assert.equal(poller.tick(fakeNow + 1000).reason, 'in_flight');
+  assert.equal(spawnedCalls.length, 1);
+
+  // Finish child -> 25s later without pendingRefreshJob spawns periodic claim without jobId
+  exitHandlers.forEach((fn) => fn());
+  exitHandlers = [];
+  currentSummary = {
+    mode: 'authorized_family',
+    personalBypass: false,
+    pendingSwitch: false,
+    realtimeAvailable: false,
+    pendingRefreshJob: null,
+  };
+  fakeNow += NODE_REFRESH_POLL_INTERVAL_MS + 1000;
+  const r2 = poller.tick(fakeNow);
+  assert.equal(r2.triggered, true);
+  assert.equal(r2.jobId, null);
+  assert.equal(spawnedCalls.length, 2);
+  assert.deepEqual(spawnedCalls[1].args.slice(-2), ['--action', 'execute-refresh-job']);
+  exitHandlers.forEach((fn) => fn());
+
+  // 3) readQuotaStateSummary exposes additive Wave 0 fields cleanly & zeroes them in personal_bypass
+  const dir = mkdtempSync(join(tmpdir(), 'agy-v082-summary-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const statePath = join(dir, 'quota-state.json');
+  writeFileSync(
+    statePath,
+    JSON.stringify({
+      mode: 'authorized_family',
+      realtimeAvailable: false,
+      activeAccountBlindId: 'acct-node-1',
+      pendingRefreshJob: { jobId, requestedAtMs: nowMs, expiresAtMs: nowMs + 60_000 },
+      buckets: [{ bucketId: 'gemini-5h', remainingPpm: 700_000, resetAtMs: nowMs + 3_600_000 }],
+      myBucketBudgets: [
+        {
+          bucketId: 'gemini-5h',
+          allocatedPpm: 250_000,
+          myUsedPpm: 250_000,
+          poolOfficialRemainingPpm: 700_000,
+          windowResetAtMs: nowMs + 3_600_000,
+          deferredPersonalLock: true,
+        },
+      ],
+    }),
+    'utf8',
+  );
+  const famSummary = readQuotaStateSummary({ statePath, nowMs });
+  assert.equal(famSummary.pendingRefreshJob?.jobId, jobId);
+  assert.equal(famSummary.buckets[0].limitStatus, 'at_exact_limit');
+  assert.equal(famSummary.buckets[0].deferredPersonalLock, true);
+
+  writeFileSync(
+    statePath,
+    JSON.stringify({
+      mode: 'personal_bypass',
+      personalBypass: true,
+      pendingRefreshJob: { jobId, requestedAtMs: nowMs, expiresAtMs: nowMs + 60_000 },
+    }),
+    'utf8',
+  );
+  const bypassSummary = readQuotaStateSummary({ statePath, nowMs });
+  assert.equal(bypassSummary.personalBypass, true);
+  assert.equal(bypassSummary.pendingRefreshJob, null);
+  assert.equal(bypassSummary.realtimeAvailable, false);
 });

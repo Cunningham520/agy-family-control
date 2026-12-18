@@ -8,6 +8,8 @@ import {
   readAppStorageAccountInfoFastSync,
   resolveAntigravityAppStoragePathFast,
   type AppStorageAccountInfo,
+  type AppStorageSurface,
+  type IdeStateRowReader,
 } from "./app-storage-fast.ts";
 import {
   computeAccountBlindId,
@@ -15,16 +17,22 @@ import {
   zeroizeBytes,
 } from "./crypto-e2ee.ts";
 import {
+  classifyModelBucketGroup,
+  defaultFiveHourBucketForGroup,
+} from "./pricing-catalog.ts";
+import {
   normalizeOfficialQuotaBuckets,
+  PPM_SCALE,
   type RawLsQuotaSummaryLike,
 } from "./quota-engine.ts";
+import { loadSqliteSync } from "./quiet-sqlite-warning.ts";
 import type {
   AiCreditsSnapshot,
   LocalQuotaBucketState,
 } from "./schemas.ts";
 import { readConversationSummariesIndex } from "./sqlite-calibrator.ts";
 
-export type { AppStorageAccountInfo };
+export type { AppStorageAccountInfo, AppStorageSurface };
 
 export interface LocalLsConnection {
   readonly baseUrl: string;
@@ -39,6 +47,8 @@ export interface LsClientOptions {
   readonly userHomeDir?: string;
   readonly appDataDir?: string;
   readonly localAppDataDir?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly ideStateDbPath?: string;
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly healthTimeoutMs?: number;
   readonly rpcTimeoutMs?: number;
@@ -456,38 +466,134 @@ export async function discoverLocalLanguageServer(
   return null;
 }
 
+export const AGY_CLI_MIN_VERSION = "1.5.28";
+
+export interface ParsedAgyCliVersion {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly version: string;
+}
+
 /**
- * Resolves `agy.exe` following exact Windows 11 installation priority (`docs/03` §3.1(1)):
- * 1) `PATH` (`agy.exe`) -> 2) `%LOCALAPPDATA%\agy\bin\agy.exe` -> 3) `%USERPROFILE%\.gemini\antigravity-cli\agy.exe`.
+ * Parses `agy --version` output (`agy 1.5.28`, `Antigravity CLI version 1.5.30`, `v1.6.0`, etc.).
+ */
+export function parseAgyCliVersion(raw: string): ParsedAgyCliVersion | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = /^(?:(?:agy|Antigravity CLI)\s+(?:version\s+)?)?v?(\d+)\.(\d+)\.(\d+)\b/im.exec(
+    trimmed,
+  );
+  if (!match) return null;
+  const major = Number.parseInt(match[1]!, 10);
+  const minor = Number.parseInt(match[2]!, 10);
+  const patch = Number.parseInt(match[3]!, 10);
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) {
+    return null;
+  }
+  return { major, minor, patch, version: `${major}.${minor}.${patch}` };
+}
+
+/**
+ * Enforces strict `agy --version >= 1.5.28` guard before invoking `agy usage --json`,
+ * preventing older CLI builds from hanging or returning non-JSON prompts.
+ */
+export function isSupportedAgyCliVersion(raw: string): boolean {
+  const parsed = parseAgyCliVersion(raw);
+  if (!parsed) return false;
+  if (parsed.major > 1) return true;
+  if (parsed.major < 1) return false;
+  if (parsed.minor > 5) return true;
+  if (parsed.minor < 5) return false;
+  return parsed.patch >= 28;
+}
+
+/**
+ * Resolves `agy` / `agy.exe` across explicit `AGY_BIN`, `PATH`, user install dirs,
+ * and Antigravity 2.x IDE-managed binary locations on Windows, macOS, and Linux.
  */
 export function resolveAgyCliExecutable(opts?: LsClientOptions): string | null {
   const env = opts?.env ?? process.env;
+  const platform = opts?.platform ?? process.platform;
   const home = opts?.userHomeDir ?? os.homedir();
   const localAppData =
     opts?.localAppDataDir ??
     env.LOCALAPPDATA ??
     path.join(home, "AppData", "Local");
-  const binName = process.platform === "win32" ? "agy.exe" : "agy";
+  const binName = platform === "win32" ? "agy.exe" : "agy";
+  const pathSep = platform === "win32" ? ";" : ":";
+  const joinPath = platform === "win32" ? path.win32.join : path.posix.join;
+
+  const isExistingFile = (cand: string): boolean => {
+    try {
+      return fs.existsSync(cand) && fs.statSync(cand).isFile();
+    } catch {
+      return false;
+    }
+  };
+
+  const explicitBin = env.AGY_BIN?.trim();
+  if (explicitBin) {
+    return isExistingFile(explicitBin) ? explicitBin : null;
+  }
 
   const candidates: string[] = [];
+  const pushUnique = (cand: string) => {
+    const key = platform === "win32" ? cand.toLowerCase() : cand;
+    if (!candidates.some((x) => (platform === "win32" ? x.toLowerCase() : x) === key)) {
+      candidates.push(cand);
+    }
+  };
+
   if (env.PATH) {
-    for (const dir of env.PATH.split(path.delimiter)) {
-      const trimmed = dir.trim();
+    for (const dir of env.PATH.split(pathSep)) {
+      const trimmed = dir.trim().replace(/^"|"$/g, "");
       if (trimmed) {
-        candidates.push(path.join(trimmed, binName));
+        pushUnique(joinPath(trimmed, binName));
       }
     }
   }
-  candidates.push(path.join(localAppData, "agy", "bin", binName));
-  candidates.push(path.join(home, ".gemini", "antigravity-cli", binName));
+
+  if (platform === "win32") {
+    pushUnique(joinPath(localAppData, "agy", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "antigravity-cli", binName));
+    pushUnique(joinPath(home, ".gemini", "antigravity-cli", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "bin", binName));
+    pushUnique(joinPath(home, ".local", "bin", binName));
+    // IDE-managed Antigravity 2.x standalone IDE & Desktop App CLI paths
+    pushUnique(joinPath(localAppData, "Programs", "Antigravity IDE", "resources", "app", "bin", binName));
+    pushUnique(joinPath(localAppData, "Programs", "Antigravity IDE", "bin", binName));
+    pushUnique(joinPath(localAppData, "Programs", "Antigravity", "resources", "app", "bin", binName));
+    pushUnique(joinPath(localAppData, "Programs", "Antigravity", "bin", binName));
+    pushUnique(joinPath(localAppData, "Programs", "Antigravity", binName));
+    pushUnique(joinPath(localAppData, "Programs", "antigravity", binName));
+    pushUnique(joinPath(localAppData, "antigravity-cli", binName));
+    pushUnique(joinPath(localAppData, "Google", "Antigravity", binName));
+  } else if (platform === "darwin") {
+    pushUnique(joinPath(home, ".local", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "antigravity-cli", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "antigravity-cli", binName));
+    pushUnique(joinPath(home, "Library", "Application Support", "Antigravity IDE", "bin", binName));
+    pushUnique("/Applications/Antigravity IDE.app/Contents/Resources/app/bin/agy");
+    pushUnique("/Applications/Antigravity.app/Contents/Resources/app/bin/agy");
+    pushUnique("/opt/homebrew/bin/agy");
+    pushUnique("/usr/local/bin/agy");
+  } else {
+    pushUnique(joinPath(home, ".local", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "antigravity-cli", "bin", binName));
+    pushUnique(joinPath(home, ".gemini", "antigravity-cli", binName));
+    pushUnique("/opt/Antigravity IDE/resources/app/bin/agy");
+    pushUnique("/opt/Antigravity/resources/app/bin/agy");
+    pushUnique("/usr/local/bin/agy");
+    pushUnique("/usr/bin/agy");
+  }
 
   for (const cand of candidates) {
-    try {
-      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-        return cand;
-      }
-    } catch {
-      // Ignore inaccessible PATH entry
+    if (isExistingFile(cand)) {
+      return cand;
     }
   }
   return null;
@@ -495,35 +601,38 @@ export function resolveAgyCliExecutable(opts?: LsClientOptions): string | null {
 
 export const AGY_CLI_MAX_OUTPUT_BYTES = 256 * 1024; // 256 KiB cap
 
-/**
- * Secondary offline CLI fallback (`agy.exe usage --json`):
- * Runs with `windowsHide: true`, `shell: false`, `GEMINI_API_KEY` & `GOOGLE_GEMINI_BASE_URL` stripped, and 256 KiB cap.
- */
-export async function probeQuotaViaAgyCli(
-  opts?: LsClientOptions & { cliExecutableOverride?: string; timeoutMs?: number },
-): Promise<LocalQuotaBucketState[] | null> {
-  const exe = opts?.cliExecutableOverride ?? resolveAgyCliExecutable(opts);
-  if (!exe) {
-    return null;
-  }
-
-  const sanitizedEnv: NodeJS.ProcessEnv = { ...(opts?.env ?? process.env) };
-  delete sanitizedEnv.GEMINI_API_KEY;
-  delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
-
+function runAgyCliSubprocess(
+  exe: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  maxBytes: number,
+): Promise<{ code: number | null; stdout: string; stderr: string } | null> {
   return new Promise((resolve) => {
-    const child = spawn(exe, ["usage", "--json"], {
-      shell: false,
-      windowsHide: true,
-      env: sanitizedEnv,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const isWinCmdScript = process.platform === "win32" && /\.(cmd|bat)$/i.test(exe);
+    const spawnCmd = isWinCmdScript
+      ? (env.COMSPEC?.trim() || process.env.COMSPEC?.trim() || "cmd.exe")
+      : exe;
+    const spawnArgs = isWinCmdScript ? ["/d", "/s", "/c", exe, ...args] : [...args];
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(spawnCmd, spawnArgs, {
+        shell: false,
+        windowsHide: true,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
 
-    const chunks: Buffer[] = [];
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
     let totalBytes = 0;
     let settled = false;
 
-    const finish = (val: LocalQuotaBucketState[] | null) => {
+    const finish = (val: { code: number | null; stdout: string; stderr: string } | null) => {
       if (!settled) {
         settled = true;
         clearTimeout(timer);
@@ -538,11 +647,11 @@ export async function probeQuotaViaAgyCli(
         // Ignore
       }
       finish(null);
-    }, opts?.timeoutMs ?? 12_000);
+    }, timeoutMs);
 
-    child.stdout?.on("data", (chunk: Buffer) => {
+    const onChunk = (target: Buffer[], chunk: Buffer) => {
       totalBytes += chunk.byteLength;
-      if (totalBytes > AGY_CLI_MAX_OUTPUT_BYTES) {
+      if (totalBytes > maxBytes) {
         try {
           child.kill();
         } catch {
@@ -551,24 +660,78 @@ export async function probeQuotaViaAgyCli(
         finish(null);
         return;
       }
-      chunks.push(chunk);
-    });
+      target.push(chunk);
+    };
 
+    child.stdout?.on("data", (chunk: Buffer) => onChunk(outChunks, chunk));
+    child.stderr?.on("data", (chunk: Buffer) => onChunk(errChunks, chunk));
     child.on("error", () => finish(null));
     child.on("close", (code) => {
-      if (code !== 0 || settled) {
-        finish(null);
-        return;
-      }
-      try {
-        const text = Buffer.concat(chunks).toString("utf8");
-        const parsed = JSON.parse(text) as RawLsQuotaSummaryLike;
-        finish(normalizeOfficialQuotaBuckets(parsed));
-      } catch {
-        finish(null);
-      }
+      if (settled) return;
+      finish({
+        code,
+        stdout: Buffer.concat(outChunks).toString("utf8"),
+        stderr: Buffer.concat(errChunks).toString("utf8"),
+      });
     });
   });
+}
+
+/**
+ * Secondary offline CLI fallback (`agy.exe usage --json`):
+ * Verifies `agy --version >= 1.5.28` first, then runs with `windowsHide: true`, `shell: false`,
+ * `GEMINI_API_KEY` & `GOOGLE_GEMINI_BASE_URL` stripped, and 256 KiB cap.
+ */
+export async function probeQuotaViaAgyCli(
+  opts?: LsClientOptions & {
+    cliExecutableOverride?: string;
+    timeoutMs?: number;
+    skipVersionCheck?: boolean;
+  },
+): Promise<LocalQuotaBucketState[] | null> {
+  const exe = opts?.cliExecutableOverride ?? resolveAgyCliExecutable(opts);
+  if (!exe) {
+    return null;
+  }
+
+  const sanitizedEnv: NodeJS.ProcessEnv = { ...(opts?.env ?? process.env) };
+  delete sanitizedEnv.GEMINI_API_KEY;
+  delete sanitizedEnv.GOOGLE_GEMINI_BASE_URL;
+
+  const totalTimeoutMs = opts?.timeoutMs ?? 12_000;
+  if (!opts?.skipVersionCheck) {
+    const versionRes = await runAgyCliSubprocess(
+      exe,
+      ["--version"],
+      sanitizedEnv,
+      Math.min(totalTimeoutMs, 5_000),
+      16 * 1024,
+    );
+    if (!versionRes || versionRes.code !== 0) {
+      return null;
+    }
+    const combinedVersion = `${versionRes.stdout}\n${versionRes.stderr}`.trim();
+    if (!isSupportedAgyCliVersion(combinedVersion)) {
+      return null;
+    }
+  }
+
+  const usageRes = await runAgyCliSubprocess(
+    exe,
+    ["usage", "--json"],
+    sanitizedEnv,
+    totalTimeoutMs,
+    AGY_CLI_MAX_OUTPUT_BYTES,
+  );
+  if (!usageRes || usageRes.code !== 0) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(usageRes.stdout) as RawLsQuotaSummaryLike;
+    return normalizeOfficialQuotaBuckets(parsed);
+  } catch {
+    return null;
+  }
 }
 
 export async function callConnectJsonRpc<TRes>(params: {
@@ -728,18 +891,37 @@ export interface BlindedUserStatusResult {
   readonly signedIn: boolean;
   /** `HMAC-SHA256(K_blind, email)` when `kBlind` is configured, else local-only `SHA-256` fingerprint. NEVER raw email! */
   readonly accountBlindId: string | null;
-  /** Local SHA-256 fingerprint of LS email for `canRecordQuota` cross-checking against `app_storage.json`. */
+  /** Local SHA-256 fingerprint of LS email for `canRecordQuota` cross-checking against `app_storage.json` / `state.vscdb`. */
   readonly localIdentityFingerprint: string | null;
-  /** Real SHA-256 fingerprint read from `app_storage.json` (`null` when missing/unreadable, `B-24`). */
+  /** Real SHA-256 fingerprint read from `app_storage.json` or IDE `state.vscdb` (`null` when missing/unreadable, `B-24`). */
   readonly storageConfirmedFingerprint: string | null;
-  /** True when `app_storage.json` is missing or lacks `lastLoginUsername` (`B-24`). */
+  /** True when neither `app_storage.json` nor IDE `state.vscdb` yielded a verified local fingerprint (`B-24`). */
   readonly storageUnverified: boolean;
   readonly isPreRegisteredPersonalBypass: boolean;
   readonly credits: AiCreditsSnapshot;
   readonly modelCount: number;
+  /** Detected active Antigravity surface (`desktop | ide | cli`). */
+  readonly activeSurface?: AppStorageSurface;
+  /** Per-pool 5h quota hints extracted from `GetUserStatus.cascadeModelConfigData.clientModelConfigs` for dual-RPC drift reconciliation. */
+  readonly fiveHourQuotaHints?: readonly LocalQuotaBucketState[];
 }
 
-interface RawGetUserStatusResponse {
+export interface RawClientModelConfigLike {
+  readonly label?: string;
+  readonly modelId?: string;
+  readonly modelOrAlias?: {
+    readonly model?: string;
+    readonly alias?: string;
+  };
+  readonly quotaInfo?: {
+    readonly remainingFraction?: number;
+    readonly remaining_fraction?: number;
+    readonly resetTime?: string;
+    readonly reset_time?: string;
+  };
+}
+
+export interface RawGetUserStatusResponse {
   userStatus?: {
     name?: string;
     email?: string;
@@ -760,9 +942,218 @@ interface RawGetUserStatusResponse {
       availableFlowCredits?: number;
     };
     cascadeModelConfigData?: {
-      clientModelConfigs?: unknown[];
+      clientModelConfigs?: readonly RawClientModelConfigLike[];
     };
   };
+}
+
+const IDE_STATE_AUTH_SQL =
+  "SELECT key, value FROM ItemTable WHERE key IN ('google.google-antigravity', 'antigravityAuthStatus')";
+
+const readIdeStateItemTableRowsSync: IdeStateRowReader = (dbPath: string) => {
+  if (!dbPath || !fs.existsSync(dbPath)) return [];
+  let db: { prepare: (sql: string) => { all: () => unknown[] }; close: () => void } | null = null;
+  try {
+    const { DatabaseSync } = loadSqliteSync();
+    db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1500 });
+    const rows = db.prepare(IDE_STATE_AUTH_SQL).all() as Array<{ key?: unknown; value?: unknown }>;
+    return rows
+      .filter((r) => typeof r?.key === "string")
+      .map((r) => ({ key: r.key as string, value: r.value }));
+  } catch {
+    return [];
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close error
+    }
+  }
+};
+
+function classifyClientModelConfigFiveHourBucket(cfg: RawClientModelConfigLike): string | null {
+  const combined = [
+    cfg.label ?? "",
+    cfg.modelId ?? "",
+    cfg.modelOrAlias?.model ?? "",
+    cfg.modelOrAlias?.alias ?? "",
+  ]
+    .filter((s) => typeof s === "string" && s.trim().length > 0)
+    .join(" ");
+  if (!combined) return null;
+  if (/\bargon\b/i.test(combined)) return "argon-5h";
+  if (/\b(?:claude|opus|sonnet|haiku|fable|gpt|openai|o[134](?:[-_\s]|$))\b/i.test(combined)) {
+    return "3p-5h";
+  }
+  if (
+    /\b(?:gemini|orchestrator|neon|carbon|hydrogen)\b/i.test(combined) ||
+    /\bMODEL_PLACEHOLDER_M(?:427|437|438|525|526|527|528|532|533|534|535|537|667)\b/i.test(combined)
+  ) {
+    return "gemini-5h";
+  }
+  return defaultFiveHourBucketForGroup(classifyModelBucketGroup(combined));
+}
+
+/**
+ * Extracts per-pool 5-hour quota hints from `GetUserStatus.cascadeModelConfigData.clientModelConfigs`.
+ * Used to reconcile fresher `GetUserStatus` readings when `RetrieveUserQuotaSummary` lags or omits 5h reset timestamps.
+ */
+export function extractFiveHourQuotaHintsFromUserStatus(
+  raw: RawGetUserStatusResponse,
+  nowMs: number = Date.now(),
+): LocalQuotaBucketState[] {
+  const cfgs = raw.userStatus?.cascadeModelConfigData?.clientModelConfigs;
+  if (!Array.isArray(cfgs) || cfgs.length === 0) return [];
+
+  const byBucket = new Map<string, LocalQuotaBucketState>();
+  for (const cfg of cfgs) {
+    if (!cfg || typeof cfg !== "object") continue;
+    const qi = cfg.quotaInfo;
+    if (!qi || typeof qi !== "object") continue;
+    const rawFrac = qi.remainingFraction ?? qi.remaining_fraction;
+    if (typeof rawFrac !== "number" || !Number.isFinite(rawFrac)) continue;
+
+    const bucketId = classifyClientModelConfigFiveHourBucket(cfg);
+    if (!bucketId) continue;
+
+    const remainingFraction = Math.min(1, Math.max(0, rawFrac));
+    const remainingPpm = Math.round(remainingFraction * PPM_SCALE);
+    const rawReset = qi.resetTime ?? qi.reset_time ?? null;
+    const parsedResetMs =
+      typeof rawReset === "string" && rawReset.trim().length > 0
+        ? Date.parse(rawReset)
+        : Number.NaN;
+    const resetAtMs = Number.isFinite(parsedResetMs) ? parsedResetMs : null;
+    const resetTimeIso = resetAtMs !== null ? new Date(resetAtMs).toISOString() : null;
+    const likelyReset = resetAtMs !== null && resetAtMs <= nowMs;
+    const untouched = remainingPpm === PPM_SCALE && resetAtMs === null;
+
+    const candidate: LocalQuotaBucketState = {
+      bucketId,
+      displayName:
+        bucketId === "gemini-5h"
+          ? "Gemini 5h"
+          : bucketId === "argon-5h"
+            ? "Argon 5h"
+            : "Claude & GPT 5h",
+      groupName:
+        bucketId === "gemini-5h"
+          ? "Gemini"
+          : bucketId === "argon-5h"
+            ? "Argon"
+            : "Claude & GPT",
+      window: "5h",
+      remainingFraction,
+      remainingPpm,
+      resetTimeIso,
+      resetAtMs,
+      untouched,
+      likelyReset,
+    };
+
+    const existing = byBucket.get(bucketId);
+    if (!existing) {
+      byBucket.set(bucketId, candidate);
+      continue;
+    }
+    // Prefer active (non-expired) over expired, then lower remaining fraction, then non-null later reset time
+    if (existing.likelyReset !== candidate.likelyReset) {
+      if (!candidate.likelyReset) byBucket.set(bucketId, candidate);
+      continue;
+    }
+    if (candidate.remainingPpm < existing.remainingPpm) {
+      byBucket.set(bucketId, candidate);
+      continue;
+    }
+    if (
+      candidate.remainingPpm === existing.remainingPpm &&
+      candidate.resetAtMs !== null &&
+      (existing.resetAtMs === null || candidate.resetAtMs > existing.resetAtMs)
+    ) {
+      byBucket.set(bucketId, candidate);
+    }
+  }
+
+  return [...byBucket.values()];
+}
+
+const DUAL_RPC_RESET_MATCH_TOLERANCE_MS = 10 * 60_000; // 10 minutes
+
+/**
+ * Reconciles `RetrieveUserQuotaSummary` buckets against fresher 5h hints from `GetUserStatus`:
+ * - Uses `Math.min` on `remainingFraction` within the same 5h window so fresher `GetUserStatus` drops
+ *   are not masked by a lagging `1.0` reading from `RetrieveUserQuotaSummary`.
+ * - Adopts non-null 5h `resetAtMs` / `resetTimeIso` from `GetUserStatus` when `RetrieveUserQuotaSummary` omits it.
+ * - Adopts a newer active `GetUserStatus` 5h window when `RetrieveUserQuotaSummary` is still stuck on an expired reset.
+ */
+export function reconcileFiveHourQuotaWithUserStatus(
+  summaryBuckets: readonly LocalQuotaBucketState[],
+  userStatusHints: readonly LocalQuotaBucketState[] | null | undefined,
+  nowMs: number = Date.now(),
+): LocalQuotaBucketState[] {
+  if (!userStatusHints || userStatusHints.length === 0 || summaryBuckets.length === 0) {
+    return [...summaryBuckets];
+  }
+  const hintById = new Map<string, LocalQuotaBucketState>();
+  for (const h of userStatusHints) {
+    hintById.set(h.bucketId, h);
+  }
+
+  return summaryBuckets.map((b) => {
+    const isFiveHour = b.window === "5h" || b.bucketId.endsWith("-5h");
+    if (!isFiveHour) return b;
+    const hint = hintById.get(b.bucketId);
+    if (!hint) return b;
+
+    const summaryExpired = b.resetAtMs !== null && b.resetAtMs <= nowMs;
+    const hintActive = hint.resetAtMs !== null && hint.resetAtMs > nowMs;
+    if (summaryExpired && hintActive) {
+      return {
+        ...b,
+        remainingFraction: hint.remainingFraction,
+        remainingPpm: hint.remainingPpm,
+        resetAtMs: hint.resetAtMs,
+        resetTimeIso: hint.resetTimeIso,
+        untouched: hint.untouched,
+        likelyReset: false,
+      };
+    }
+
+    const sameOrMissingReset =
+      b.resetAtMs === null ||
+      hint.resetAtMs === null ||
+      Math.abs(b.resetAtMs - hint.resetAtMs) <= DUAL_RPC_RESET_MATCH_TOLERANCE_MS;
+    if (!sameOrMissingReset) return b;
+
+    const minFraction = Math.min(b.remainingFraction, hint.remainingFraction);
+    const minPpm = Math.round(minFraction * PPM_SCALE);
+    const mergedResetAtMs = b.resetAtMs ?? (hintActive ? hint.resetAtMs : hint.resetAtMs);
+    const mergedResetIso =
+      mergedResetAtMs !== null
+        ? (b.resetAtMs !== null ? b.resetTimeIso : hint.resetTimeIso) ?? new Date(mergedResetAtMs).toISOString()
+        : null;
+    const untouched = minPpm === PPM_SCALE && mergedResetAtMs === null;
+    const likelyReset = mergedResetAtMs !== null && mergedResetAtMs <= nowMs;
+
+    if (
+      minPpm === b.remainingPpm &&
+      mergedResetAtMs === b.resetAtMs &&
+      untouched === b.untouched &&
+      likelyReset === b.likelyReset
+    ) {
+      return b;
+    }
+
+    return {
+      ...b,
+      remainingFraction: minFraction,
+      remainingPpm: minPpm,
+      resetAtMs: mergedResetAtMs,
+      resetTimeIso: mergedResetIso,
+      untouched,
+      likelyReset,
+    };
+  });
 }
 
 export function resolveAntigravityAppStoragePath(opts?: LsClientOptions): string {
@@ -770,12 +1161,14 @@ export function resolveAntigravityAppStoragePath(opts?: LsClientOptions): string
     env: opts?.env,
     userHomeDir: opts?.userHomeDir,
     appDataDir: opts?.appDataDir,
+    platform: opts?.platform,
+    ideStateDbPath: opts?.ideStateDbPath,
   });
 }
 
 /**
- * Synchronously reads `%APPDATA%\Antigravity\app_storage.json` (`<0.2ms`) and returns ONLY
- * its local SHA-256 fingerprint + `mtimeMs` (immediately zeroing any temporary buffer).
+ * Synchronously reads Antigravity Desktop `app_storage.json` AND Antigravity 2.x standalone IDE
+ * `state.vscdb` (strictly read-only SQLite) and returns ONLY its local SHA-256 fingerprint + `mtimeMs` + `activeSurface`.
  */
 export function readAppStorageAccountInfoSync(
   opts?: LsClientOptions,
@@ -784,6 +1177,9 @@ export function readAppStorageAccountInfoSync(
     env: opts?.env,
     userHomeDir: opts?.userHomeDir,
     appDataDir: opts?.appDataDir,
+    platform: opts?.platform,
+    ideStateDbPath: opts?.ideStateDbPath,
+    ideStateReader: readIdeStateItemTableRowsSync,
   });
 }
 
@@ -853,9 +1249,10 @@ export async function getUserStatusAndBlindIdentity(
     ? us.cascadeModelConfigData.clientModelConfigs.length
     : 0;
 
-  const storageConfirmedFingerprint = await readAppStorageAccountFingerprint(
-    params?.lsOptions,
-  );
+  const fiveHourQuotaHints = extractFiveHourQuotaHintsFromUserStatus(raw);
+  const storageInfo = readAppStorageAccountInfoSync(params?.lsOptions);
+  const storageConfirmedFingerprint = storageInfo.localIdentityFingerprint;
+  const activeSurface: AppStorageSurface = storageInfo.activeSurface ?? "desktop";
 
   if (!us?.email || typeof us.email !== "string" || !us.email.includes("@")) {
     return {
@@ -867,6 +1264,8 @@ export async function getUserStatusAndBlindIdentity(
       isPreRegisteredPersonalBypass: false,
       credits,
       modelCount,
+      activeSurface,
+      ...(fiveHourQuotaHints.length > 0 ? { fiveHourQuotaHints } : {}),
     };
   }
 
@@ -928,6 +1327,8 @@ export async function getUserStatusAndBlindIdentity(
     isPreRegisteredPersonalBypass,
     credits,
     modelCount,
+    activeSurface,
+    ...(fiveHourQuotaHints.length > 0 ? { fiveHourQuotaHints } : {}),
   };
 }
 

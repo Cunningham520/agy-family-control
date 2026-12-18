@@ -1,10 +1,10 @@
 ---
 name: family-control
 description: >-
-  查询家庭组与小团队 Antigravity v0.8.1 实时配额余量（支持 0-Token `/fc` 快捷指令、6 档统一告警、绝不自动降档、仅统计 Antigravity 配额与 Prompt Credits 防扣硬锁、不统计 Flow 额度、结合用量的有权限未装插件精准警醒）、查看管理员预录入家庭成员脱敏邮箱（前 3 位+后缀）/多服务权限与自定义标签及实时插件在线/防篡改完整性与零隐私服务端反作弊取证状态、执行重型 `/swarm`/`/goal` 事前预检与 180s 排麦租约管理、发起或参与过半民主临时提额表决、使用 6 人端到端加密家庭群聊与公平违规台账（管理员无权限同样拦截公示）、零阻塞自由切号与 <2s 实时防串账隔离、运行一键 Health Doctor 健康体检及外发隐私审计。支持跨平台（Windows/macOS/Linux）与中英双语（默认简体中文，可一键自由切换中文 / EN）。Use when the user asks in Chinese or English about Antigravity quota, `/fc` command, 6-tier alerts, Prompt Credits protection, pre-enrolled family roster & permissions/tags, uninstalled-plugin usage alerts, restricted-admin fairness, anti-tamper integrity & forensics, preflight checks, swarm costs, slot queue, majority-vote overrides, E2EE family chat, Health Doctor diagnostics, seamless account switching isolation, or outbound privacy audits.
+  查询家庭组与小团队 Antigravity v0.8.2 实时配额余量（支持 0-Token `/fc` 快捷指令、6 档统一告警、绝不自动降档、仅统计 Antigravity 配额与 Prompt Credits 防扣硬锁、不统计 Flow 额度、结合用量的有权限未装插件精准警醒）、查看管理员预录入家庭成员脱敏邮箱（前 3 位+后缀）/多服务权限与自定义标签及实时插件在线/防篡改完整性与零隐私服务端反作弊取证状态、执行重型 `/swarm`/`/goal` 事前预检与 180s 排麦租约管理、发起或参与过半民主临时提额表决、使用 6 人端到端加密家庭群聊与公平违规台账（管理员无权限同样拦截公示）、零阻塞自由切号与 <2s 实时防串账隔离、运行一键 Health Doctor 健康体检及外发隐私审计。支持跨平台（Windows/macOS/Linux）与中英双语（默认简体中文，可一键自由切换中文 / EN）。Use when the user asks in Chinese or English about Antigravity quota, `/fc` command, 6-tier alerts, Prompt Credits protection, pre-enrolled family roster & permissions/tags, uninstalled-plugin usage alerts, restricted-admin fairness, anti-tamper integrity & forensics, preflight checks, swarm costs, slot queue, majority-vote overrides, E2EE family chat, Health Doctor diagnostics, seamless account switching isolation, or outbound privacy audits.
 ---
 
-# 家庭配额与护栏控制 (`family-control` · `v0.8.1` · 默认中文 / Bilingual `zh-CN` & `EN`)
+# 家庭配额与护栏控制 (`family-control` · `v0.8.2` · 默认中文 / Bilingual `zh-CN` & `EN`)
 
 Use this skill to answer natural-language family or team quota questions (defaulting to Simplified Chinese unless the user asks in English), explain the 0-token `/fc` chat command & unified `agy-family-control` CLI, inspect real-time family roster permissions/tags & uninstalled-plugin usage alerts, run preflight checks before heavy `/swarm`/`/goal` work, route users to the streamlined 5-tab MCP App (`配额` · `家庭成员` · `账号` · `群聊投票` · `绑定与安全`), verify seamless real-time account switch isolation & anti-tamper integrity, run Health Doctor diagnostics, inspect local outbound privacy logs, and guide reviewable weekly report automations.
 
@@ -27,7 +27,8 @@ When the user asks about remaining 5-hour or 7-day quota, burn pace, Prompt Cred
    - `mcp_agy-family-control_fc_lease_manage`: check or coordinate 180s collision leases (`status | acquire | renew | release`) and the family **Slot Queue (排麦 / 预约)** (`reserve | request_grace` with polite `graceSeconds` handoff; clearly reports offline status when unenrolled).
 2. Summarize operational signals concisely in the user's language (defaulting to Simplified Chinese):
    - **双轨窗口与瓶颈桶 (5h & 7d + Binding Constraint)**: Always use human-readable bilingual labels (`Gemini 模型`、`Claude / GPT 第三方模型`、`前沿实验模型` — never display raw internal bucket IDs). Highlight whichever window (5h vs. 7d) is the true binding bottleneck, plus relative countdown and exact local reset time.
-   - **6 档统一告警刻度（绝不自动降档模型）**：严格遵循核心单一事实源 `L1 充裕 (0–49% 绿) → L2 正常 (50–69% 蓝) → L3 注意 (70–84% 黄) → L4 预警 (85–94% 橙) → L5 危急 (95–99% 红，免费池 ≤1% 时附「防扣硬锁激活」徽章) → L6 已锁定 (100% 玫红)`；支持按池精准锁（`lockedBuckets`），例如 3P 池超额时仍允许正常使用充裕的 Gemini 池。
+   - **动态三段式弹性份额与 4 态单步提额**：个人份额按网页管理员实时下发的 `保底 / 常规弹性 / 尾盘放宽` 动态计算；5 小时自助提额明确区分 `可以继续`、`周额度也耗尽`（优先引导周提额）、`已接受，待回读` 与 `样本过旧`（不扣次数）；面板支持零隐私 4 因子「核对这次变化」（`ui_explain_usage_change`），输入框 1 行直答当前模型可用性（区分精确满额 `本轮份额已用完` 与 `<100%` 的 `接近用完`）。
+   - **6 档统一告警刻度（绝不自动降档模型）**：严格遵循核心单一事实源 `L1 充裕 (0–49% 绿) → L2 正常 (50–69% 蓝) → L3 注意 (70–84% 黄) → L4 预警 (85–94% 橙) → L5 危急 (95–99% 红，免费池 ≤1% 时附「防扣硬锁激活」徽章) → L6 已锁定 (100% 玫红)`；个人阈值按 `80% -> 95% -> 100%` 单调提醒（提额不重弹，恢复自动消条）；支持按池精准锁（`lockedBuckets`），仅在备选池新鲜且有余量时给出双向切换建议。
    - **付费 AI Credits (Prompt Credits) 硬锁与绝对公平原则**：仅统计 Antigravity 配额与共享 `availablePromptCredits`（**绝不统计或展示 Flow 积分**）。免费池 `≤1%`、检测到 Prompt Credits 非预期下跌、或任意无 Antigravity 权限账号（**含将自己设为 `restricted` 的管理员，绝无特权豁免**）会在**任意 `invocationNum >= 0`** 立即触发 0-Token 硬锁拦截并向全组公开记录公平告警。
    - **家庭成员名册与结合用量的未装插件警醒**：管理员可在成员装插件前预录入邮箱，端到端加密存储前 3 位脱敏邮箱（`ale***@example.com`）、多服务权限（Antigravity AI / Google One / YouTube Premium / Gemini Pro / Play 家庭）与自定义标签，全员均可在网页端与插件「家庭成员」页实时查看在线/安装/防篡改完整性状态；当官方共享池出现未归因下跌时，自动量化对比并精准高亮**有 Antigravity 权限却未装插件的脱敏成员**。
    - **6 层防篡改完整性 + 零隐私服务端取证 & 输入框 HUD 诚实说明**：结合构建期 `integrity-manifest.json`、本地状态印章（诚实定位防误改，服务端通过 `attestReplyNonce` / `hooksConfigHash` / 单调 `MAX()` 水位 / `session.wipe` / `solo.underreport` / 14 天掉额交集与 `minClientVersion` HTTP `426` 兜底反作弊）。原生 Hooks、MCP App（`家庭配额控制`）、Sidecar（`配额简栏`）与网页控制台 100% 零 CDP；可选输入框 HUD 仅严格附着经校验的 Antigravity Workbench 页面（拒绝 `localhost` 与标题通配）、强制前 3 位脱敏邮箱，并使用每会话闭包令牌鉴权。
@@ -50,18 +51,18 @@ Use `mcp_agy-family-control_fc_panel({ tab })` to open the streamlined, button-f
   [家庭配额面板](sidecar://agy-family-control/monitor/)
   ```
 
-## 3. 无阻塞自由切号与实时防串账隔离 (Seamless Account Switching & Real-Time Isolation)
+## 3. 跨平台一键切号、2.x IDE 共存与实时防串账隔离 (OS-Keyring Switching, 2.x IDE & Isolation)
 
-Antigravity natively allows switching accounts mid-conversation (active conversations seamlessly continue under the newly signed-in account's quota). **Do NOT tell the user to close running conversations or warn about `presence/*.lock` files.**
+Desktop platforms (`Windows` Credential Manager / `macOS` Keychain / `Linux` Secret Service) support **one-click account switching and `+ Add Account`** (draining `Antigravity` and `language_server` processes cleanly before swapping credentials locally, with zero plaintext emails or tokens written to disk), and headless Linux / Remote-SSH environments degrade cleanly to native host account-menu sign-in. Antigravity 2.x standalone IDE (`state.vscdb`) coexists read-only alongside Desktop & CLI (`agy >= 1.5.28`), and switching immediately purges stale previous-account alerts, boost cards, and drafts.
 
-Security red lines that still apply: never attempt runtime OAuth credential hot-swapping, `.lnk` shortcut tampering, or same-OS-user `--user-data-dir` concurrent logins (which collide on the OS-user-scoped `gemini:antigravity` credential slot).
+Security red lines that still apply: never attempt mid-process runtime OAuth hot-swapping, external token export, `.lnk` shortcut tampering, or same-OS-user `--user-data-dir` concurrent logins (which collide on the OS-user-scoped `gemini:antigravity` credential slot).
 
 When the user asks to switch accounts or check current isolation status:
 
 1. Call `mcp_agy-family-control_fc_switch_check` to inspect live Language Server reachability (`lsReachable`), current masked account identity, mode (`authorized` / `restricted` / `personal_bypass`), and peer active leases.
 2. Guide them concisely:
-   - **官方原生自由切号**：直接通过 Antigravity 官方右上角账户菜单（或 Sidecar 悬浮切号器的「打开账户菜单」按键）随时切号，无需关闭正在进行的对话。
-   - **实时 `<2s` 防串账隔离**：插件通过 `app_storage.json` 文件监听 + 本机回环 `GetUserStatus` 双探针在切换瞬间先结清旧家庭账号已完成 Step，再立即为非家庭个人号写入 `personal_bypass` 时间轴边界并断开家庭 WS（**0 字节外发、零跨号串账、压缩增量不回灌**）；受限账号需经认证的 LS 身份探针核验后才解除拦截。
+   - **桌面一键切号或原生账户菜单**：在左下角切号浮窗或插件「账号」页点击已保存账号一键切换（或点击「+ 添加账号」录入新账号），也可直接通过 Antigravity 官方账户菜单手动切号。
+   - **实时 `<2s` 防串账隔离与瞬态清场**：插件通过 `app_storage.json` / 2.x IDE `state.vscdb` 监听 + 本机回环 `GetUserStatus` 双探针在切换瞬间结清旧家庭账号已完成 Step、清空旧提示与草稿，并立即为非家庭个人号写入 `personal_bypass` 时间轴边界并断开家庭 WS（**0 字节外发、零跨号串账、压缩增量不回灌**，陈旧 `>10m` 仅做本机离线刷新）；受限账号需经认证的 LS 身份探针核验后才解除拦截。
    - **同机真并发双开**：如需同时运行两个不同账号，使用独立的本地系统用户或独立容器/WSL2 实例。
 
 ## 4. 隐私审计、防篡改自检与一键 Health Doctor (Privacy Audit, Anti-Tamper & Health Doctor)

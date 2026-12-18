@@ -23,7 +23,94 @@ export const PRICING_SOURCES: Record<"models.dev" | "litellm", string> = {
 
 const SKIP_MODEL_RE =
   /(?:audio|tts|embedding|live-translate|live-preview|computer-use|vision-only|customtools|20\d{6})/i;
-const KEEP_MODEL_RE = /(?:gemini|claude|gpt-oss|gpt-5|gpt-4|o3|o4)/i;
+const KEEP_MODEL_RE =
+  /(?:gemini|claude|gpt-oss|gpt-5|gpt-4|o3|o4|orchestrator|m537|m667|m668|m669|fable|neon|carbon|hydrogen|argon)/i;
+
+/**
+ * Canonical model-pattern aliases for Q39 & live LS model identifiers
+ * (e.g. `Gemini 3.1 Pro` / `gemini-3-1-pro`, `Orchestrator (Neon)` / `M537` -> `gemini-4-neon`).
+ */
+export const PRICING_MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  "gemini-3-1-pro": "gemini-3.1-pro",
+  "gemini-3-1-pro-preview": "gemini-3.1-pro-preview",
+  "gemini-3-1-flash-lite": "gemini-3.1-flash-lite",
+  "gemini-3-1-flash-image": "gemini-3.1-flash-image",
+  "gemini-3-5-flash": "gemini-3.5-flash",
+  "gemini-3-5-flash-lite": "gemini-3.5-flash-lite",
+  "gemini-3-6-flash": "gemini-3.6-flash",
+  "gemini-3-7-flash": "gemini-3.7-flash",
+  "gemini-3-8-flash": "gemini-3.8-flash",
+  "gemini-2-5-pro": "gemini-2.5-pro",
+  "gemini-2-5-flash": "gemini-2.5-flash",
+  "gemini-2-5-flash-lite": "gemini-2.5-flash-lite",
+  "orchestrator-neon": "gemini-4-neon",
+  "orchestrator-carbon": "gemini-4-carbon",
+  "orchestrator-argon": "gemini-4-argon",
+  "orchestrator-hydrogen": "gemini-4-hydrogen",
+  m537: "gemini-4-neon",
+  m667: "gemini-4-carbon",
+  m668: "gemini-4-argon",
+  m669: "gemini-4-hydrogen",
+});
+
+/**
+ * Calibrated Q39 + live-LS built-in micro-USD fallback catalog (USD per 1M tokens * 1,000,000).
+ * Aligns Gemini 2.5/3/3.1 cache-read rates (0.1x input), Claude 4.5-5.5 / Fable, GPT-OSS 120B,
+ * and Antigravity Orchestrator (Neon/Carbon/Argon/Hydrogen) identifiers.
+ */
+export const BUILTIN_FALLBACK_PRICING_RATES: readonly ExtractedPricingRate[] = Object.freeze([
+  // Gemini 3.1 / 3.x / 2.5 pool
+  { modelPattern: "gemini-3.1-pro", bucketGroup: "gemini", inMicroPer1M: 2_000_000, outMicroPer1M: 12_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 2_000_000 },
+  { modelPattern: "gemini-3-1-pro", bucketGroup: "gemini", inMicroPer1M: 2_000_000, outMicroPer1M: 12_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 2_000_000 },
+  { modelPattern: "gemini-3.1-pro-preview", bucketGroup: "gemini", inMicroPer1M: 2_000_000, outMicroPer1M: 12_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 2_000_000 },
+  { modelPattern: "gemini-3.1-flash-lite", bucketGroup: "gemini", inMicroPer1M: 250_000, outMicroPer1M: 1_500_000, cacheReadMicroPer1M: 25_000, cacheWriteMicroPer1M: 250_000 },
+  { modelPattern: "gemini-3.1-flash-image", bucketGroup: "gemini", inMicroPer1M: 300_000, outMicroPer1M: 2_500_000, cacheReadMicroPer1M: 30_000, cacheWriteMicroPer1M: 300_000 },
+  { modelPattern: "gemini-3.5-flash", bucketGroup: "gemini", inMicroPer1M: 1_500_000, outMicroPer1M: 9_000_000, cacheReadMicroPer1M: 150_000, cacheWriteMicroPer1M: 1_500_000 },
+  { modelPattern: "gemini-3.5-flash-lite", bucketGroup: "gemini", inMicroPer1M: 300_000, outMicroPer1M: 2_500_000, cacheReadMicroPer1M: 30_000, cacheWriteMicroPer1M: 300_000 },
+  { modelPattern: "gemini-3.6-flash", bucketGroup: "gemini", inMicroPer1M: 750_000, outMicroPer1M: 3_750_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 750_000 },
+  { modelPattern: "gemini-3.7-flash", bucketGroup: "gemini", inMicroPer1M: 750_000, outMicroPer1M: 3_750_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 750_000 },
+  { modelPattern: "gemini-3.8-flash", bucketGroup: "gemini", inMicroPer1M: 750_000, outMicroPer1M: 3_750_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 750_000 },
+  { modelPattern: "gemini-3-8-flash", bucketGroup: "gemini", inMicroPer1M: 750_000, outMicroPer1M: 3_750_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 750_000 },
+  { modelPattern: "gemini-3-pro", bucketGroup: "gemini", inMicroPer1M: 2_000_000, outMicroPer1M: 12_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 2_000_000 },
+  { modelPattern: "gemini-3-flash", bucketGroup: "gemini", inMicroPer1M: 500_000, outMicroPer1M: 3_000_000, cacheReadMicroPer1M: 50_000, cacheWriteMicroPer1M: 500_000 },
+  { modelPattern: "gemini-3-flash-preview", bucketGroup: "gemini", inMicroPer1M: 500_000, outMicroPer1M: 3_000_000, cacheReadMicroPer1M: 50_000, cacheWriteMicroPer1M: 500_000 },
+  { modelPattern: "gemini-2.5-pro", bucketGroup: "gemini", inMicroPer1M: 1_250_000, outMicroPer1M: 10_000_000, cacheReadMicroPer1M: 125_000, cacheWriteMicroPer1M: 1_250_000 },
+  { modelPattern: "gemini-2.5-flash", bucketGroup: "gemini", inMicroPer1M: 300_000, outMicroPer1M: 2_500_000, cacheReadMicroPer1M: 30_000, cacheWriteMicroPer1M: 300_000 },
+  { modelPattern: "gemini-2.5-flash-lite", bucketGroup: "gemini", inMicroPer1M: 100_000, outMicroPer1M: 400_000, cacheReadMicroPer1M: 10_000, cacheWriteMicroPer1M: 100_000 },
+  // Gemini 4 / Antigravity Orchestrator (Neon M537 / Carbon M667 / Argon M668 / Hydrogen M669)
+  { modelPattern: "gemini-4-neon", bucketGroup: "gemini", inMicroPer1M: 3_000_000, outMicroPer1M: 15_000_000, cacheReadMicroPer1M: 150_000, cacheWriteMicroPer1M: 3_000_000 },
+  { modelPattern: "orchestrator-neon", bucketGroup: "gemini", inMicroPer1M: 3_000_000, outMicroPer1M: 15_000_000, cacheReadMicroPer1M: 150_000, cacheWriteMicroPer1M: 3_000_000 },
+  { modelPattern: "m537", bucketGroup: "gemini", inMicroPer1M: 3_000_000, outMicroPer1M: 15_000_000, cacheReadMicroPer1M: 150_000, cacheWriteMicroPer1M: 3_000_000 },
+  { modelPattern: "gemini-4-carbon", bucketGroup: "gemini", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
+  { modelPattern: "orchestrator-carbon", bucketGroup: "gemini", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
+  { modelPattern: "m667", bucketGroup: "gemini", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
+  { modelPattern: "gemini-4-hydrogen", bucketGroup: "gemini", inMicroPer1M: 1_500_000, outMicroPer1M: 7_500_000, cacheReadMicroPer1M: 75_000, cacheWriteMicroPer1M: 1_500_000 },
+  { modelPattern: "gemini-4-argon", bucketGroup: "argon", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
+  { modelPattern: "orchestrator-argon", bucketGroup: "argon", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 4_000_000 },
+  // 3P Claude & GPT frontier pool
+  { modelPattern: "claude-opus-5-5", bucketGroup: "3p", inMicroPer1M: 4_000_000, outMicroPer1M: 20_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 5_000_000 },
+  { modelPattern: "claude-opus-5", bucketGroup: "3p", inMicroPer1M: 5_000_000, outMicroPer1M: 25_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 6_250_000 },
+  { modelPattern: "claude-opus-4-8", bucketGroup: "3p", inMicroPer1M: 5_000_000, outMicroPer1M: 25_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 6_250_000 },
+  { modelPattern: "claude-opus-4-7", bucketGroup: "3p", inMicroPer1M: 5_000_000, outMicroPer1M: 25_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 6_250_000 },
+  { modelPattern: "claude-opus-4-6", bucketGroup: "3p", inMicroPer1M: 5_000_000, outMicroPer1M: 25_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 6_250_000 },
+  { modelPattern: "claude-opus-4-5", bucketGroup: "3p", inMicroPer1M: 5_000_000, outMicroPer1M: 25_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 6_250_000 },
+  { modelPattern: "claude-sonnet-5-5", bucketGroup: "3p", inMicroPer1M: 2_000_000, outMicroPer1M: 10_000_000, cacheReadMicroPer1M: 100_000, cacheWriteMicroPer1M: 2_500_000 },
+  { modelPattern: "claude-sonnet-5", bucketGroup: "3p", inMicroPer1M: 2_000_000, outMicroPer1M: 10_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 2_500_000 },
+  { modelPattern: "claude-sonnet-4-6", bucketGroup: "3p", inMicroPer1M: 3_000_000, outMicroPer1M: 15_000_000, cacheReadMicroPer1M: 300_000, cacheWriteMicroPer1M: 3_750_000 },
+  { modelPattern: "claude-sonnet-4-5", bucketGroup: "3p", inMicroPer1M: 3_000_000, outMicroPer1M: 15_000_000, cacheReadMicroPer1M: 300_000, cacheWriteMicroPer1M: 3_750_000 },
+  { modelPattern: "claude-haiku-5-5", bucketGroup: "3p", inMicroPer1M: 100_000, outMicroPer1M: 500_000, cacheReadMicroPer1M: 10_000, cacheWriteMicroPer1M: 125_000 },
+  { modelPattern: "claude-haiku-4-5", bucketGroup: "3p", inMicroPer1M: 1_000_000, outMicroPer1M: 5_000_000, cacheReadMicroPer1M: 100_000, cacheWriteMicroPer1M: 1_250_000 },
+  { modelPattern: "claude-fable-5-2", bucketGroup: "3p", inMicroPer1M: 8_000_000, outMicroPer1M: 40_000_000, cacheReadMicroPer1M: 200_000, cacheWriteMicroPer1M: 10_000_000 },
+  { modelPattern: "claude-fable-5-1", bucketGroup: "3p", inMicroPer1M: 10_000_000, outMicroPer1M: 50_000_000, cacheReadMicroPer1M: 250_000, cacheWriteMicroPer1M: 12_500_000 },
+  { modelPattern: "claude-fable-5", bucketGroup: "3p", inMicroPer1M: 10_000_000, outMicroPer1M: 50_000_000, cacheReadMicroPer1M: 1_000_000, cacheWriteMicroPer1M: 12_500_000 },
+  { modelPattern: "gpt-oss-120b", bucketGroup: "3p", inMicroPer1M: 150_000, outMicroPer1M: 600_000, cacheReadMicroPer1M: 15_000, cacheWriteMicroPer1M: 150_000 },
+  { modelPattern: "gpt-5", bucketGroup: "3p", inMicroPer1M: 1_250_000, outMicroPer1M: 10_000_000, cacheReadMicroPer1M: 125_000, cacheWriteMicroPer1M: 1_250_000 },
+  { modelPattern: "gpt-5-mini", bucketGroup: "3p", inMicroPer1M: 250_000, outMicroPer1M: 2_000_000, cacheReadMicroPer1M: 25_000, cacheWriteMicroPer1M: 250_000 },
+  { modelPattern: "gpt-4.1", bucketGroup: "3p", inMicroPer1M: 2_000_000, outMicroPer1M: 8_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 2_000_000 },
+  { modelPattern: "gpt-4o", bucketGroup: "3p", inMicroPer1M: 2_500_000, outMicroPer1M: 10_000_000, cacheReadMicroPer1M: 1_250_000, cacheWriteMicroPer1M: 2_500_000 },
+  { modelPattern: "o3", bucketGroup: "3p", inMicroPer1M: 2_000_000, outMicroPer1M: 8_000_000, cacheReadMicroPer1M: 500_000, cacheWriteMicroPer1M: 2_000_000 },
+  { modelPattern: "o4-mini", bucketGroup: "3p", inMicroPer1M: 1_100_000, outMicroPer1M: 4_400_000, cacheReadMicroPer1M: 275_000, cacheWriteMicroPer1M: 1_100_000 },
+]);
 
 export interface ExtractedPricingRate {
   modelPattern: string;
@@ -47,9 +134,12 @@ export interface PricingSyncResult {
 }
 
 function normalizeModelPattern(raw: string): string {
-  return String(raw || "")
-    .trim()
-    .toLowerCase()
+  const lower = String(raw || "").trim().toLowerCase();
+  if (/^orchestrator\s*\(\s*neon\s*\)$/.test(lower)) return "orchestrator-neon";
+  if (/^orchestrator\s*\(\s*carbon\s*\)$/.test(lower)) return "orchestrator-carbon";
+  if (/^orchestrator\s*\(\s*argon\s*\)$/.test(lower)) return "orchestrator-argon";
+  if (/^orchestrator\s*\(\s*hydrogen\s*\)$/.test(lower)) return "orchestrator-hydrogen";
+  return lower
     .replace(/\s*\((?:low|medium|high|xhigh|max|latest|thinking|orchestrator)\)\s*/gi, "")
     .replace(/-(?:low|medium|high|xhigh|max|latest)$/i, "")
     .replace(/[^a-z0-9._-]+/g, "-")
@@ -57,9 +147,16 @@ function normalizeModelPattern(raw: string): string {
     .slice(0, 64);
 }
 
+export function resolveCanonicalPricingPattern(raw: string): string {
+  const norm = normalizeModelPattern(raw);
+  return PRICING_MODEL_ALIASES[norm] ?? norm;
+}
+
 function inferBucketGroup(modelPattern: string): "gemini" | "3p" | "argon" {
-  if (/argon/i.test(modelPattern)) return "argon";
-  if (/gemini/i.test(modelPattern)) return "gemini";
+  if (/argon|m668/i.test(modelPattern)) return "argon";
+  if (/(?:gemini|orchestrator|neon|carbon|hydrogen|m537|m667|m669)/i.test(modelPattern)) {
+    return "gemini";
+  }
   return "3p";
 }
 
@@ -398,7 +495,7 @@ export async function syncPricingCatalogWithD1(
     try {
       const headers: Record<string, string> = {
         Accept: "application/json",
-        "User-Agent": "agy-family-control-pricing-sync/0.8.1",
+        "User-Agent": "agy-family-control-pricing-sync/0.8.2",
       };
       if (etag) {
         headers["If-None-Match"] = etag;
@@ -549,4 +646,57 @@ export async function syncPricingCatalogWithD1(
     error: combinedErr,
     syncedAtMs: existing?.last_synced_at_ms ?? 0,
   };
+}
+
+/**
+ * Non-destructively seeds any missing built-in fallback rates into D1 `price_catalog`
+ * (honoring `manual_overrides_json`, never overwriting existing rows).
+ */
+export async function seedMissingBuiltinPricingCatalog(
+  db: D1Database,
+  opts?: { effectiveFromMs?: number },
+): Promise<{ insertedCount: number }> {
+  const effectiveFromMs = opts?.effectiveFromMs ?? 1735689600000;
+  const existingMeta = await readSyncMeta(db);
+  let manualSet = new Set<string>();
+  try {
+    const parsed = JSON.parse(existingMeta?.manual_overrides_json ?? "[]");
+    if (Array.isArray(parsed)) {
+      manualSet = new Set(parsed.map((x) => String(x).trim().toLowerCase()));
+    }
+  } catch {
+    manualSet = new Set();
+  }
+
+  const candidates = BUILTIN_FALLBACK_PRICING_RATES.filter(
+    (r) => !manualSet.has(r.modelPattern),
+  );
+  let insertedCount = 0;
+  const CHUNK_SIZE = 40;
+  for (let i = 0; i < candidates.length; i += CHUNK_SIZE) {
+    const chunk = candidates.slice(i, i + CHUNK_SIZE);
+    const stmts = chunk.map((r) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO price_catalog (
+             model_pattern, effective_from_ms, bucket_group, is_flagship_fallback,
+             in_micro_per_1m, out_micro_per_1m, cache_read_micro_per_1m, cache_write_micro_per_1m
+           ) VALUES (?, ?, ?, 0, ?, ?, ?, ?)`,
+        )
+        .bind(
+          r.modelPattern,
+          effectiveFromMs,
+          r.bucketGroup,
+          r.inMicroPer1M,
+          r.outMicroPer1M,
+          r.cacheReadMicroPer1M,
+          r.cacheWriteMicroPer1M,
+        ),
+    );
+    const results = await db.batch(stmts);
+    for (const res of results) {
+      insertedCount += Number(res?.meta?.changes ?? 0);
+    }
+  }
+  return { insertedCount };
 }

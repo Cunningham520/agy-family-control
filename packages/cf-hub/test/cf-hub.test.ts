@@ -1650,7 +1650,7 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
     assert.equal(bobPostErase.status, 401);
   });
 
-  it("6. passes §6.2 Test 5 D1 Row-Read Budget (< 1,000 rows_read with 30,000 historical usage_events) and setup-cloudflare.ps1 -DryRun", async () => {
+  it("6. passes §6.2 Test 5 D1 Row-Read Budget (< 1,000 rows_read with 30,000 historical usage_events) and setup-cloudflare.ps1 -DryRun", async (t) => {
     const h = await createTestHarness();
     const adminJwt = await h.signAccessJwt({ email: "admin@example.com" });
     const familyId = "00000000-0000-4000-8000-000000000000";
@@ -1824,6 +1824,13 @@ describe("packages/cf-hub Zero-Knowledge Cloudflare Hub Suite", () => {
       ],
       { encoding: "utf8", shell: false, windowsHide: true },
     );
+    if (
+      psResult.error &&
+      (psResult.error as NodeJS.ErrnoException).code === "ENOENT"
+    ) {
+      t.skip("pwsh not installed in minimal container environment");
+      return;
+    }
     assert.equal(
       psResult.status,
       0,

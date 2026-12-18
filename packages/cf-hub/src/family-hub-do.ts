@@ -3,6 +3,7 @@ import {
   dispatchZeroPiiWebhooks,
   getFamilyExpectedClientHashes,
   getFamilyV2Keys,
+  getPendingRefreshJobForDevice,
   getPriceCatalogForFamily,
   listGrantsWithVotes,
   listPolicyViolationAlerts,
@@ -14,6 +15,7 @@ import {
   recordAdminAuditEvent,
   recordPolicyViolationAlert,
   resolvePolicyTailFields,
+  updateDeviceCoverageAndPolicyReceipt,
   updateDeviceIntegrityTelemetry,
   upsertOwnerSealedModelBlobs,
   upsertPoolCalibration,
@@ -24,6 +26,8 @@ import {
   type DynamicBucketBurstParams,
   type DynamicBucketBurstResult,
   checkAndUpdateSessionWatermarks,
+  classifyHubBucketLimitStatus,
+  classifySessionWipeSeverity,
   computeDynamicBucketBurstPpm,
   computeMemberLockedBuckets,
   defaultFullPoolMicroUsd,
@@ -43,9 +47,14 @@ import {
   recordSoloWindowSample,
   upsertBucketHighWaterMonotonic,
 } from "./forensics.ts";
+import {
+  inferSeatAllocationMode,
+  resolveDefaultUnconfiguredAllocatedPpm,
+} from "./seat-allocation.ts";
 import { HUB_VERSION, compareSemver } from "./security.ts";
 import {
   type AnalysisSeverity,
+  type CalibrationMode,
   D1_PRUNE_INTERVAL_MS,
   DEFAULT_ALLOCATED_PPM,
   DEFAULT_BURST_MAX_PPM,
@@ -64,12 +73,18 @@ import {
   NONCE_TTL_MS,
   type PeerActiveLeaseView,
   type PendingGrantSummary,
+  type PendingRefreshJobHint,
   type PolicyViolationAlert,
+  type PoolVerificationSummary,
   type PriceCatalogWireItem,
   RECONCILIATION_ALERT_COOLDOWN_MS,
   RECONCILIATION_GRACE_MS,
   RECONCILIATION_GRACE_PULSES,
   type ReconciliationBucketStatus,
+  SELF_BOOST_MAX_SAMPLE_AGE_MS,
+  type SeatAllocationMode,
+  type SelfBoostBlockingReason,
+  type SelfBoostReceipt,
   type SlotQueueAction,
   type SlotQueueItemView,
   type SyncPulseRequest,
@@ -186,12 +201,34 @@ interface CachedMemberMeta {
 
 interface CachedBucketPolicy {
   allocatedPpm: number;
+  allocationMode: SeatAllocationMode;
   burstMaxPpm: number;
   elasticFreezeFloorPpm: number;
   tailBurstMaxPpm: number;
   tailPoolFloorPpm: number;
   tailWindowMinutes: number;
+  pendingAllocatedPpm: number | null;
+  pendingBurstMaxPpm: number | null;
+  pendingAllocationMode: SeatAllocationMode | null;
+  pendingEffectiveAfterResetMs: number | null;
   hardBlockEnabled: boolean;
+}
+
+interface CachedPoolCalibrationMeta {
+  fullPoolMicroUsd: number;
+  manualOverride: boolean;
+  calibrationMode: CalibrationMode;
+  priorCycleUsdPerPct: number | null;
+  lastVerifiedThroughAtMs: number;
+  priceCatalogVersion: number;
+}
+
+interface CachedActiveDeviceMeta {
+  deviceId: string;
+  accountBlindIds: string[];
+  usageThroughAtMs: number;
+  syncedPolicyRevision: number;
+  retiredAtMs: number | null;
 }
 
 interface CachedGrant {
@@ -213,7 +250,9 @@ interface CachedFamilyPolicySnapshot {
   pendingGrants: PendingGrantSummary[];
   pendingGrantVotes: Map<string, Map<string, "approve" | "reject">>; // grantId -> (voterBlindId -> vote)
   poolFullMicroUsd: Map<string, number>; // key: "<bucketId>"
+  poolCalibrationMeta: Map<string, CachedPoolCalibrationMeta>;
   manualPoolCalibrations: Set<string>; // buckets with manual_override = 1
+  activeDevices: CachedActiveDeviceMeta[];
   adminPublicKeySpkiB64: string | null;
   expectedClientHashes: string[];
   expectedHooksHashes: string[];
@@ -550,6 +589,15 @@ export class FamilyHubDO implements DurableObject {
     this.execAlterSafe(
       `ALTER TABLE member_device_activity_live ADD COLUMN last_conversation_ms INTEGER NOT NULL DEFAULT 0`,
     );
+    this.execAlterSafe(
+      `ALTER TABLE member_device_activity_live ADD COLUMN usage_through_at_ms INTEGER NOT NULL DEFAULT 0`,
+    );
+    this.execAlterSafe(
+      `ALTER TABLE member_device_activity_live ADD COLUMN retired_at_ms INTEGER NOT NULL DEFAULT 0`,
+    );
+    this.execAlterSafe(
+      `ALTER TABLE member_device_activity_live ADD COLUMN scan_incomplete INTEGER NOT NULL DEFAULT 0`,
+    );
 
     // 8. Durable encrypted daily rollup breakdowns (survives DO eviction/hibernation, B-26)
     sql.exec(`
@@ -578,7 +626,7 @@ export class FamilyHubDO implements DurableObject {
       )
     `);
 
-    // 10. Calibration sample rolling buffer (6-30 samples per bucket, B-12)
+    // 10. Calibration sample rolling buffer (6-30 samples per bucket, B-12 + v0.8.2 solo/full-coverage tagging)
     sql.exec(`
       CREATE TABLE IF NOT EXISTS calibration_samples_buffer (
         sample_id              TEXT PRIMARY KEY,
@@ -586,6 +634,25 @@ export class FamilyHubDO implements DurableObject {
         device_id              TEXT NOT NULL,
         implied_full_micro_usd INTEGER NOT NULL,
         sampled_at_ms          INTEGER NOT NULL
+      )
+    `);
+    this.execAlterSafe(
+      `ALTER TABLE calibration_samples_buffer ADD COLUMN sample_source TEXT NOT NULL DEFAULT 'legacy'`,
+    );
+    this.execAlterSafe(
+      `ALTER TABLE calibration_samples_buffer ADD COLUMN price_catalog_version INTEGER NOT NULL DEFAULT 0`,
+    );
+
+    // 10b. Full-family verified coverage watermarks for multi-device Q37 calibration learning
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS pool_coverage_watermarks (
+        bucket_id                    TEXT PRIMARY KEY,
+        window_reset_at_ms           INTEGER NOT NULL DEFAULT 0,
+        covered_total_cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+        official_rem_ppm             INTEGER NOT NULL DEFAULT 1000000,
+        verified_through_at_ms       INTEGER NOT NULL DEFAULT 0,
+        price_catalog_version        INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms                INTEGER NOT NULL DEFAULT 0
       )
     `);
 
@@ -765,6 +832,8 @@ export class FamilyHubDO implements DurableObject {
       minClientVersion,
       installedD1Res,
       recentViolations,
+      activeDevicesD1Res,
+      deviceBindingsD1Res,
     ] = await Promise.all([
       this.env.DB.prepare(
         `SELECT family_id, policy_revision FROM families WHERE family_id = ?`,
@@ -775,9 +844,12 @@ export class FamilyHubDO implements DurableObject {
       (async () => {
         try {
           return await this.env.DB.prepare(
-            `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                    elastic_freeze_floor_ppm, tail_burst_max_ppm, tail_pool_floor_ppm,
-                    tail_window_minutes, hard_block_enabled
+            `SELECT account_blind_id, bucket_id, allocated_ppm, allocation_mode,
+                    burst_max_ppm, elastic_freeze_floor_ppm, tail_burst_max_ppm,
+                    tail_pool_floor_ppm, tail_window_minutes,
+                    pending_allocated_ppm, pending_burst_max_ppm,
+                    pending_allocation_mode, pending_effective_after_reset_ms,
+                    hard_block_enabled
              FROM member_quota_policies
              WHERE family_id = ?`,
           )
@@ -786,33 +858,71 @@ export class FamilyHubDO implements DurableObject {
               account_blind_id: string;
               bucket_id: string;
               allocated_ppm: number;
+              allocation_mode?: SeatAllocationMode | null;
               burst_max_ppm: number;
               elastic_freeze_floor_ppm: number;
               tail_burst_max_ppm?: number | null;
               tail_pool_floor_ppm?: number | null;
               tail_window_minutes?: number | null;
+              pending_allocated_ppm?: number | null;
+              pending_burst_max_ppm?: number | null;
+              pending_allocation_mode?: SeatAllocationMode | null;
+              pending_effective_after_reset_ms?: number | null;
               hard_block_enabled: number;
             }>();
         } catch (err) {
           if (!isMissingSchemaError(err)) throw err;
-          return await this.env.DB.prepare(
-            `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                    elastic_freeze_floor_ppm, hard_block_enabled
-             FROM member_quota_policies
-             WHERE family_id = ?`,
-          )
-            .bind(familyId)
-            .all<{
-              account_blind_id: string;
-              bucket_id: string;
-              allocated_ppm: number;
-              burst_max_ppm: number;
-              elastic_freeze_floor_ppm: number;
-              tail_burst_max_ppm?: number | null;
-              tail_pool_floor_ppm?: number | null;
-              tail_window_minutes?: number | null;
-              hard_block_enabled: number;
-            }>();
+          try {
+            return await this.env.DB.prepare(
+              `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                      elastic_freeze_floor_ppm, tail_burst_max_ppm, tail_pool_floor_ppm,
+                      tail_window_minutes, hard_block_enabled
+               FROM member_quota_policies
+               WHERE family_id = ?`,
+            )
+              .bind(familyId)
+              .all<{
+                account_blind_id: string;
+                bucket_id: string;
+                allocated_ppm: number;
+                allocation_mode?: SeatAllocationMode | null;
+                burst_max_ppm: number;
+                elastic_freeze_floor_ppm: number;
+                tail_burst_max_ppm?: number | null;
+                tail_pool_floor_ppm?: number | null;
+                tail_window_minutes?: number | null;
+                pending_allocated_ppm?: number | null;
+                pending_burst_max_ppm?: number | null;
+                pending_allocation_mode?: SeatAllocationMode | null;
+                pending_effective_after_reset_ms?: number | null;
+                hard_block_enabled: number;
+              }>();
+          } catch (err2) {
+            if (!isMissingSchemaError(err2)) throw err2;
+            return await this.env.DB.prepare(
+              `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                      elastic_freeze_floor_ppm, hard_block_enabled
+               FROM member_quota_policies
+               WHERE family_id = ?`,
+            )
+              .bind(familyId)
+              .all<{
+                account_blind_id: string;
+                bucket_id: string;
+                allocated_ppm: number;
+                allocation_mode?: SeatAllocationMode | null;
+                burst_max_ppm: number;
+                elastic_freeze_floor_ppm: number;
+                tail_burst_max_ppm?: number | null;
+                tail_pool_floor_ppm?: number | null;
+                tail_window_minutes?: number | null;
+                pending_allocated_ppm?: number | null;
+                pending_burst_max_ppm?: number | null;
+                pending_allocation_mode?: SeatAllocationMode | null;
+                pending_effective_after_reset_ms?: number | null;
+                hard_block_enabled: number;
+              }>();
+          }
         }
       })(),
       this.env.DB.prepare(
@@ -831,7 +941,9 @@ export class FamilyHubDO implements DurableObject {
       (async () => {
         try {
           return await this.env.DB.prepare(
-            `SELECT bucket_id, median_full_pool_micro_usd, manual_override
+            `SELECT bucket_id, median_full_pool_micro_usd, manual_override,
+                    prior_cycle_usd_per_pct, calibration_mode,
+                    last_verified_through_at_ms, price_catalog_version
              FROM pool_calibrations
              WHERE family_id = ?`,
           )
@@ -840,20 +952,47 @@ export class FamilyHubDO implements DurableObject {
               bucket_id: string;
               median_full_pool_micro_usd: number;
               manual_override?: number;
+              prior_cycle_usd_per_pct?: number | null;
+              calibration_mode?: CalibrationMode | null;
+              last_verified_through_at_ms?: number | null;
+              price_catalog_version?: number | null;
             }>();
         } catch (err) {
           if (!isMissingSchemaError(err)) throw err;
-          return await this.env.DB.prepare(
-            `SELECT bucket_id, median_full_pool_micro_usd
-             FROM pool_calibrations
-             WHERE family_id = ?`,
-          )
-            .bind(familyId)
-            .all<{
-              bucket_id: string;
-              median_full_pool_micro_usd: number;
-              manual_override?: number;
-            }>();
+          try {
+            return await this.env.DB.prepare(
+              `SELECT bucket_id, median_full_pool_micro_usd, manual_override
+               FROM pool_calibrations
+               WHERE family_id = ?`,
+            )
+              .bind(familyId)
+              .all<{
+                bucket_id: string;
+                median_full_pool_micro_usd: number;
+                manual_override?: number;
+                prior_cycle_usd_per_pct?: number | null;
+                calibration_mode?: CalibrationMode | null;
+                last_verified_through_at_ms?: number | null;
+                price_catalog_version?: number | null;
+              }>();
+          } catch (err2) {
+            if (!isMissingSchemaError(err2)) throw err2;
+            return await this.env.DB.prepare(
+              `SELECT bucket_id, median_full_pool_micro_usd
+               FROM pool_calibrations
+               WHERE family_id = ?`,
+            )
+              .bind(familyId)
+              .all<{
+                bucket_id: string;
+                median_full_pool_micro_usd: number;
+                manual_override?: number;
+                prior_cycle_usd_per_pct?: number | null;
+                calibration_mode?: CalibrationMode | null;
+                last_verified_through_at_ms?: number | null;
+                price_catalog_version?: number | null;
+              }>();
+          }
         }
       })(),
       getFamilyV2Keys(this.env.DB, familyId),
@@ -892,6 +1031,45 @@ export class FamilyHubDO implements DurableObject {
         .all<{ account_blind_id: string }>()
         .catch(() => ({ results: [] })),
       listPolicyViolationAlerts(this.env.DB, { familyId, limit: 30 }),
+      (async () => {
+        try {
+          return await this.env.DB.prepare(
+            `SELECT device_id, bound_account_blind_id, usage_through_at_ms,
+                    synced_policy_revision, retired_at_ms
+             FROM devices
+             WHERE family_id = ? AND status = 'active'`,
+          )
+            .bind(familyId)
+            .all<{
+              device_id: string;
+              bound_account_blind_id?: string | null;
+              usage_through_at_ms?: number;
+              synced_policy_revision?: number;
+              retired_at_ms?: number | null;
+            }>();
+        } catch {
+          return await this.env.DB.prepare(
+            `SELECT device_id, bound_account_blind_id
+             FROM devices
+             WHERE family_id = ? AND status = 'active'`,
+          )
+            .bind(familyId)
+            .all<{
+              device_id: string;
+              bound_account_blind_id?: string | null;
+              usage_through_at_ms?: number;
+              synced_policy_revision?: number;
+              retired_at_ms?: number | null;
+            }>()
+            .catch(() => ({ results: [] }));
+        }
+      })(),
+      this.env.DB.prepare(
+        `SELECT device_id, account_blind_id FROM device_bound_accounts WHERE family_id = ?`,
+      )
+        .bind(familyId)
+        .all<{ device_id: string; account_blind_id: string }>()
+        .catch(() => ({ results: [] })),
     ]);
 
     const members = new Map<string, CachedMemberMeta>();
@@ -917,9 +1095,17 @@ export class FamilyHubDO implements DurableObject {
       const tailFields = resolvePolicyTailFields(p);
       policies.set(`${p.account_blind_id}|${p.bucket_id}`, {
         allocatedPpm: p.allocated_ppm,
+        allocationMode:
+          p.allocated_ppm <= 0 && p.burst_max_ppm <= 0
+            ? "excluded"
+            : inferSeatAllocationMode(p.allocated_ppm, p.allocation_mode),
         burstMaxPpm: p.burst_max_ppm,
         elasticFreezeFloorPpm: p.elastic_freeze_floor_ppm,
         ...tailFields,
+        pendingAllocatedPpm: p.pending_allocated_ppm ?? null,
+        pendingBurstMaxPpm: p.pending_burst_max_ppm ?? null,
+        pendingAllocationMode: p.pending_allocation_mode ?? null,
+        pendingEffectiveAfterResetMs: p.pending_effective_after_reset_ms ?? null,
         hardBlockEnabled: p.hard_block_enabled === 1,
       });
     }
@@ -947,15 +1133,48 @@ export class FamilyHubDO implements DurableObject {
     }
 
     const poolFullMicroUsd = new Map<string, number>();
+    const poolCalibrationMeta = new Map<string, CachedPoolCalibrationMeta>();
     const manualPoolCalibrations = new Set<string>();
     for (const c of calibrationsRes.results ?? []) {
+      const isManual = (c.manual_override ?? 0) === 1;
+      const mode: CalibrationMode =
+        c.calibration_mode ??
+        (isManual ? "manual_override" : "provisional_default");
       if (c.median_full_pool_micro_usd > 0) {
         poolFullMicroUsd.set(c.bucket_id, c.median_full_pool_micro_usd);
+        poolCalibrationMeta.set(c.bucket_id, {
+          fullPoolMicroUsd: c.median_full_pool_micro_usd,
+          manualOverride: isManual,
+          calibrationMode: mode,
+          priorCycleUsdPerPct: c.prior_cycle_usd_per_pct ?? null,
+          lastVerifiedThroughAtMs: c.last_verified_through_at_ms ?? 0,
+          priceCatalogVersion: c.price_catalog_version ?? 0,
+        });
       }
-      if ((c.manual_override ?? 0) === 1) {
+      if (isManual) {
         manualPoolCalibrations.add(c.bucket_id);
       }
     }
+
+    const deviceBindsMap = new Map<string, Set<string>>();
+    for (const b of deviceBindingsD1Res.results ?? []) {
+      const s = deviceBindsMap.get(b.device_id) ?? new Set<string>();
+      s.add(b.account_blind_id);
+      deviceBindsMap.set(b.device_id, s);
+    }
+    const activeDevices: CachedActiveDeviceMeta[] = (
+      activeDevicesD1Res.results ?? []
+    ).map((d) => {
+      const accts = new Set<string>(deviceBindsMap.get(d.device_id) ?? []);
+      if (d.bound_account_blind_id) accts.add(d.bound_account_blind_id);
+      return {
+        deviceId: d.device_id,
+        accountBlindIds: Array.from(accts),
+        usageThroughAtMs: Number(d.usage_through_at_ms ?? 0),
+        syncedPolicyRevision: Number(d.synced_policy_revision ?? 0),
+        retiredAtMs: d.retired_at_ms ?? null,
+      };
+    });
 
     const installedAccountsFromD1 = new Set<string>(
       (installedD1Res.results ?? []).map((r) => r.account_blind_id),
@@ -972,7 +1191,9 @@ export class FamilyHubDO implements DurableObject {
       pendingGrants: pendingGrantsList,
       pendingGrantVotes,
       poolFullMicroUsd,
+      poolCalibrationMeta,
       manualPoolCalibrations,
+      activeDevices,
       adminPublicKeySpkiB64: v2KeysRow?.admin_public_key_spki_b64 ?? null,
       expectedClientHashes,
       expectedHooksHashes,
@@ -1018,6 +1239,291 @@ export class FamilyHubDO implements DurableObject {
       return this.estimatePpm(cost, row.bucket_id, policySnap);
     }
     return Math.max(0, row.used_estimated_ppm);
+  }
+
+  private healLiveWindowEstimatedPpmForBucketSync(
+    bucketId: string,
+    fullPoolMicroUsd: number,
+  ): void {
+    if (!Number.isFinite(fullPoolMicroUsd) || fullPoolMicroUsd <= 0) return;
+    this.ctx.storage.sql.exec(
+      `UPDATE window_ledger_live
+       SET used_estimated_ppm = MIN(1000000, MAX(0, CAST(ROUND((used_cost_micro_usd * 1000000.0) / ?) AS INTEGER)))
+       WHERE bucket_id = ? AND used_cost_micro_usd > 0`,
+      fullPoolMicroUsd,
+      bucketId,
+    );
+  }
+
+  /**
+   * Computes independent per-pool sync verification coverage (`Section 4`) across active
+   * non-retired devices participating in each pool (`gemini` vs `3p` isolated independently).
+   * - Excludes `0%`-share non-participants with 0 usage in the current window.
+   * - Excludes retired devices (`retired_at_ms > 0`) and devices never active in the current cycle.
+   * - Tracks `unverifiedPeerAccountIdsByBucket` so deferred personal locking triggers ONLY
+   *   when a different peer in the same pool has unverified coverage.
+   */
+  private computePoolVerificationSummaries(
+    nowMs: number,
+    policySnap: CachedFamilyPolicySnapshot | null,
+    allLiveRows: ReadonlyArray<
+      LedgerUsage & { bucket_id: string }
+    >,
+  ): {
+    summaries: PoolVerificationSummary[];
+    byBucket: Map<string, PoolVerificationSummary>;
+    unverifiedAccountsByBucket: Map<string, Set<string>>;
+  } {
+    const sql = this.ctx.storage.sql;
+    const devActRows = sql
+      .exec<{
+        account_blind_id: string;
+        device_id: string;
+        last_pulse_at_ms: number;
+        usage_through_at_ms: number;
+        retired_at_ms: number;
+        scan_incomplete: number;
+      }>(
+        `SELECT account_blind_id, device_id, last_pulse_at_ms,
+                COALESCE(usage_through_at_ms, 0) AS usage_through_at_ms,
+                COALESCE(retired_at_ms, 0) AS retired_at_ms,
+                COALESCE(scan_incomplete, 0) AS scan_incomplete
+         FROM member_device_activity_live`,
+      )
+      .toArray();
+
+    const doDevById = new Map<
+      string,
+      {
+        accountBlindIds: Set<string>;
+        lastPulseAtMs: number;
+        usageThroughAtMs: number;
+        retiredAtMs: number;
+        scanIncomplete: boolean;
+      }
+    >();
+    for (const r of devActRows) {
+      const cur = doDevById.get(r.device_id) ?? {
+        accountBlindIds: new Set<string>(),
+        lastPulseAtMs: 0,
+        usageThroughAtMs: 0,
+        retiredAtMs: 0,
+        scanIncomplete: false,
+      };
+      cur.accountBlindIds.add(r.account_blind_id);
+      cur.lastPulseAtMs = Math.max(cur.lastPulseAtMs, r.last_pulse_at_ms);
+      cur.usageThroughAtMs = Math.max(cur.usageThroughAtMs, r.usage_through_at_ms);
+      cur.retiredAtMs = Math.max(cur.retiredAtMs, r.retired_at_ms);
+      cur.scanIncomplete = cur.scanIncomplete || r.scan_incomplete === 1;
+      doDevById.set(r.device_id, cur);
+    }
+
+    // Merge D1 active devices with DO live device state
+    const mergedDevices = new Map<
+      string,
+      {
+        deviceId: string;
+        accountBlindIds: Set<string>;
+        lastPulseAtMs: number;
+        usageThroughAtMs: number;
+        retired: boolean;
+        scanIncomplete: boolean;
+      }
+    >();
+    for (const d of policySnap?.activeDevices ?? []) {
+      const live = doDevById.get(d.deviceId);
+      const retired =
+        (d.retiredAtMs != null && d.retiredAtMs > 0) ||
+        (live?.retiredAtMs ?? 0) > 0;
+      const accts = new Set<string>(d.accountBlindIds);
+      for (const a of live?.accountBlindIds ?? []) accts.add(a);
+      mergedDevices.set(d.deviceId, {
+        deviceId: d.deviceId,
+        accountBlindIds: accts,
+        lastPulseAtMs: live?.lastPulseAtMs ?? 0,
+        usageThroughAtMs: Math.max(d.usageThroughAtMs, live?.usageThroughAtMs ?? 0),
+        retired,
+        scanIncomplete: live?.scanIncomplete ?? false,
+      });
+    }
+    for (const [deviceId, live] of doDevById.entries()) {
+      if (mergedDevices.has(deviceId)) continue;
+      mergedDevices.set(deviceId, {
+        deviceId,
+        accountBlindIds: new Set(live.accountBlindIds),
+        lastPulseAtMs: live.lastPulseAtMs,
+        usageThroughAtMs: live.usageThroughAtMs,
+        retired: live.retiredAtMs > 0,
+        scanIncomplete: live.scanIncomplete,
+      });
+    }
+
+    const rowsByBucket = new Map<string, Array<LedgerUsage & { bucket_id: string }>>();
+    for (const r of allLiveRows) {
+      if (r.bucket_id.toLowerCase().includes("flow")) continue;
+      const list = rowsByBucket.get(r.bucket_id) ?? [];
+      list.push(r);
+      rowsByBucket.set(r.bucket_id, list);
+    }
+
+    const summaries: PoolVerificationSummary[] = [];
+    const byBucket = new Map<string, PoolVerificationSummary>();
+    const unverifiedAccountsByBucket = new Map<string, Set<string>>();
+
+    for (const [bucketId, bRows] of Array.from(rowsByBucket.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0]),
+    )) {
+      const meter = reconcileWindowUsage(bRows, 0);
+      const officialSampleAtMs = meter.sampledAt > 0 ? meter.sampledAt : null;
+      const currentRows = bRows.filter((r) =>
+        isSameQuotaWindow(r.window_reset_at_ms, meter.reset),
+      );
+      const windowDurationMs = bucketId.endsWith("-5h")
+        ? 5 * 3_600_000
+        : 7 * 86_400_000;
+      const windowStartMs =
+        meter.reset > windowDurationMs ? meter.reset - windowDurationMs : 0;
+
+      const memberHasUsageInWindow = new Set<string>();
+      let lastUploadAtMs: number | null = null;
+      for (const r of currentRows) {
+        if ((r.used_cost_micro_usd ?? 0) > 0 || r.used_estimated_ppm > 0) {
+          memberHasUsageInWindow.add(r.account_blind_id);
+        }
+        if (r.updated_at_ms > 0) {
+          lastUploadAtMs =
+            lastUploadAtMs === null
+              ? r.updated_at_ms
+              : Math.max(lastUploadAtMs, r.updated_at_ms);
+        }
+      }
+
+      const activeAuthorizedIds = policySnap
+        ? Array.from(policySnap.members.values())
+            .filter((m) => m.status === "active" && m.accessPolicy === "authorized")
+            .map((m) => m.accountBlindId)
+        : [];
+      const configuredForBucket = new Map<
+        string,
+        { allocatedPpm: number; allocationMode?: SeatAllocationMode }
+      >();
+      if (policySnap) {
+        for (const acctId of activeAuthorizedIds) {
+          const p = policySnap.policies.get(`${acctId}|${bucketId}`);
+          if (p) {
+            configuredForBucket.set(acctId, {
+              allocatedPpm: p.allocatedPpm,
+              allocationMode: p.allocationMode,
+            });
+          }
+        }
+      }
+
+      const participatingMembers = new Set<string>();
+      for (const acctId of activeAuthorizedIds) {
+        const cfg = configuredForBucket.get(acctId);
+        const alloc = cfg
+          ? cfg.allocatedPpm
+          : resolveDefaultUnconfiguredAllocatedPpm({
+              bucketId,
+              accountBlindId: acctId,
+              activeAuthorizedBlindIds: activeAuthorizedIds,
+              configuredPolicies: configuredForBucket,
+            });
+        // Exclude 0%-share non-participating seats with 0 usage in this pool!
+        if (alloc > 0 || memberHasUsageInWindow.has(acctId)) {
+          participatingMembers.add(acctId);
+        }
+      }
+
+      // Expected devices for this pool: active non-retired devices bound to participating members
+      // that have been active since the prior cycle (avoiding permanently abandoned devices).
+      let expectedDeviceCount = 0;
+      let coveredDeviceCount = 0;
+      let minCoveredThroughAtMs: number | null = null;
+      const unverifiedAccounts = new Set<string>();
+      const activeHorizonMs = Math.max(0, windowStartMs - windowDurationMs);
+
+      for (const dev of mergedDevices.values()) {
+        if (dev.retired) continue;
+        const matchedParticipants = Array.from(dev.accountBlindIds).filter((id) =>
+          participatingMembers.has(id),
+        );
+        if (matchedParticipants.length === 0) continue;
+        // Skip devices that have never pulsed AND have no recorded coverage (e.g. freshly paired idle spare)
+        const devLastActivity = Math.max(dev.lastPulseAtMs, dev.usageThroughAtMs);
+        if (devLastActivity <= 0 || devLastActivity < activeHorizonMs) {
+          continue;
+        }
+        expectedDeviceCount += 1;
+
+        let isCovered = false;
+        let effectiveThrough = 0;
+        if (officialSampleAtMs === null) {
+          isCovered = false;
+        } else if (dev.scanIncomplete) {
+          isCovered = false;
+        } else if (dev.usageThroughAtMs > 0) {
+          effectiveThrough = dev.usageThroughAtMs;
+          // `sampledAtMinuteMs` is minute-floored; require coverage within the same minute (<=60s lag)
+          isCovered = dev.usageThroughAtMs >= officialSampleAtMs - 60_000;
+        } else {
+          // Legacy pre-0.8.2 device without explicit syncCoverage: covered only if pulsed near sample
+          effectiveThrough = dev.lastPulseAtMs;
+          isCovered = dev.lastPulseAtMs >= officialSampleAtMs - 5 * 60_000;
+        }
+
+        if (isCovered) {
+          coveredDeviceCount += 1;
+          minCoveredThroughAtMs =
+            minCoveredThroughAtMs === null
+              ? effectiveThrough
+              : Math.min(minCoveredThroughAtMs, effectiveThrough);
+        } else {
+          for (const id of matchedParticipants) {
+            unverifiedAccounts.add(id);
+          }
+        }
+      }
+
+      const unverifiedDeviceCount = Math.max(
+        0,
+        expectedDeviceCount - coveredDeviceCount,
+      );
+      const isOfficialStale =
+        officialSampleAtMs === null ||
+        nowMs - officialSampleAtMs > SELF_BOOST_MAX_SAMPLE_AGE_MS;
+      const state: PoolVerificationSummary["state"] = isOfficialStale
+        ? "stale_official"
+        : unverifiedDeviceCount > 0
+          ? "pending_peer_sync"
+          : "verified";
+
+      const calMeta = policySnap?.poolCalibrationMeta.get(bucketId);
+      const calibrationMode: CalibrationMode =
+        calMeta?.calibrationMode ??
+        (policySnap?.manualPoolCalibrations.has(bucketId)
+          ? "manual_override"
+          : "provisional_default");
+
+      const summary: PoolVerificationSummary = {
+        bucketId,
+        state,
+        coveredDeviceCount,
+        expectedDeviceCount,
+        unverifiedDeviceCount,
+        verifiedThroughAtMs:
+          unverifiedDeviceCount === 0 ? minCoveredThroughAtMs : null,
+        officialSampleAtMs,
+        lastUploadAtMs,
+        calibrationMode,
+      };
+      summaries.push(summary);
+      byBucket.set(bucketId, summary);
+      unverifiedAccountsByBucket.set(bucketId, unverifiedAccounts);
+    }
+
+    return { summaries, byBucket, unverifiedAccountsByBucket };
   }
 
   private getStoredUnattributedBaselinePpm(
@@ -1997,16 +2503,32 @@ export class FamilyHubDO implements DurableObject {
    * - Pauses update only if cross-device medians diverge by >40%
    * - Respects manual Admin overrides (`pool_calibrations.manual_override = 1`) until reset to Auto
    */
+  /**
+   * Q37-Hardened Calibration Ingestion:
+   * - NEVER accepts single-device `localCost / sharedDeltaPpm` samples when `otherActiveAuthorizedCount > 0`
+   *   (eliminates the symmetric multi-device concurrent bias that halved `$800 -> $400`!).
+   * - Filters out legacy concurrent-poisoned outliers (`sample_source = 'legacy'` mixed with verified samples
+   *   or pre-catalog-change rows) and requires >= 4 clean samples.
+   * - Respects manual Admin overrides (`pool_calibrations.manual_override = 1`) until reset to Auto.
+   * - Immediately heals `window_ledger_live.used_estimated_ppm` on baseline update (#10 Anomaly #5a).
+   */
   private async ingestCalibrationSamples(
     familyId: string,
     deviceId: string,
     samples: NonNullable<SyncPulseRequest["calibrationSamples"]>,
     policySnap: CachedFamilyPolicySnapshot,
     nowMs: number,
+    otherActiveAuthorizedCount = 0,
   ): Promise<void> {
     if (samples.length === 0) return;
+    // Q37 Core Fix: When multiple authorized members are concurrently active, a single device's
+    // `deltaCost / sharedOfficialDelta` is systematically biased downward. Reject it here;
+    // multi-device pools learn via `maybeLearnFullCoverageCalibration` (total family USD / official drop)!
+    if (otherActiveAuthorizedCount > 0) return;
+
     const sql = this.ctx.storage.sql;
     const touchedBuckets = new Set<string>();
+    const catalogVer = policySnap.priceCatalogVersion ?? 1;
 
     this.ctx.storage.transactionSync(() => {
       for (const s of samples) {
@@ -2018,18 +2540,38 @@ export class FamilyHubDO implements DurableObject {
         const impliedFull = Math.round(
           (s.deltaCostMicroUsd * 1_000_000) / s.deltaRemainingPpm,
         );
-        if (impliedFull < 500_000 || impliedFull > 5_000_000_000) continue;
+        // Guard against wildly unrealistic micro-outliers (e.g. $1.66 live VPS poisoned sample)
+        // while preserving legitimate Pro-tier 5h pools ($10-$20) and Ultra weekly pools ($800+).
+        const defFull = defaultFullPoolMicroUsd(s.bucketId);
+        const minReasonableFull = isWeeklyOr7dBucket(s.bucketId)
+          ? 20_000_000
+          : 5_000_000;
+        const maxReasonableFull = Math.min(20_000_000_000, Math.round(defFull * 15));
+        if (impliedFull < minReasonableFull || impliedFull > maxReasonableFull) {
+          continue;
+        }
+
+        // Purge legacy unverified/catalog-mismatched buffer rows before mixing clean solo samples
+        sql.exec(
+          `DELETE FROM calibration_samples_buffer
+           WHERE bucket_id = ?
+             AND (sample_source = 'legacy' OR (price_catalog_version > 0 AND price_catalog_version != ?))`,
+          s.bucketId,
+          catalogVer,
+        );
 
         const sampleId = `${deviceId}:${s.bucketId}:${s.sampledAtMinuteMs}:${s.deltaRemainingPpm}`;
         sql.exec(
           `INSERT OR REPLACE INTO calibration_samples_buffer (
-             sample_id, bucket_id, device_id, implied_full_micro_usd, sampled_at_ms
-           ) VALUES (?, ?, ?, ?, ?)`,
+             sample_id, bucket_id, device_id, implied_full_micro_usd,
+             sampled_at_ms, sample_source, price_catalog_version
+           ) VALUES (?, ?, ?, ?, ?, 'solo_verified', ?)`,
           sampleId,
           s.bucketId,
           deviceId,
           impliedFull,
           s.sampledAtMinuteMs,
+          catalogVer,
         );
         // Retain newest 30 samples per bucket
         sql.exec(
@@ -2049,24 +2591,248 @@ export class FamilyHubDO implements DurableObject {
 
     for (const bucketId of touchedBuckets) {
       if (policySnap.manualPoolCalibrations.has(bucketId)) {
-        // Admin pinned this bucket's full-pool USD baseline manually; keep buffer warm without overwriting.
+        continue;
+      }
+      await this.recomputePoolCalibrationFromBuffer(
+        familyId,
+        bucketId,
+        policySnap,
+        "solo_verified",
+        nowMs,
+      );
+    }
+  }
+
+  /**
+   * Learns full-pool USD/1% from **full-family verified coverage watermarks** (Q37 + Section 4):
+   * Whenever ALL expected active devices in a pool are verified-covered (`coveredDeviceCount === expectedDeviceCount`),
+   * divides TOTAL family USD growth across the covered interval by the shared official pool drop.
+   * Also preserves `prior_cycle_usd_per_pct` across window rollovers and invalidates on quota rebound
+   * or price-catalog version changes.
+   */
+  private async maybeLearnFullCoverageCalibration(
+    familyId: string,
+    policySnap: CachedFamilyPolicySnapshot,
+    poolVerifByBucket: ReadonlyMap<string, PoolVerificationSummary>,
+    allLiveRows: ReadonlyArray<LedgerUsage & { bucket_id: string }>,
+    nowMs: number,
+  ): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    const catalogVer = policySnap.priceCatalogVersion ?? 1;
+
+    for (const [bucketId, verif] of poolVerifByBucket.entries()) {
+      if (bucketId.toLowerCase().includes("flow")) continue;
+      if (verif.expectedDeviceCount <= 0) continue;
+
+      const bRows = allLiveRows.filter((r) => r.bucket_id === bucketId);
+      const meter = reconcileWindowUsage(bRows, 0);
+      if (meter.remaining === null || meter.reset <= 0) continue;
+      const currentRows = bRows.filter((r) =>
+        isSameQuotaWindow(r.window_reset_at_ms, meter.reset),
+      );
+      const totalFamilyCostMicroUsd = currentRows.reduce(
+        (sum, r) => sum + Math.max(0, r.used_cost_micro_usd ?? 0),
+        0,
+      );
+
+      const prevWm = sql
+        .exec<{
+          window_reset_at_ms: number;
+          covered_total_cost_micro_usd: number;
+          official_rem_ppm: number;
+          verified_through_at_ms: number;
+          price_catalog_version: number;
+        }>(
+          `SELECT window_reset_at_ms, covered_total_cost_micro_usd, official_rem_ppm,
+                  verified_through_at_ms, price_catalog_version
+           FROM pool_coverage_watermarks
+           WHERE bucket_id = ?`,
+          bucketId,
+        )
+        .toArray()[0];
+
+      // Window rolled over -> retain prior-cycle verified baseline (`prior_cycle_usd_per_pct`)
+      if (prevWm && isNewQuotaWindow(meter.reset, prevWm.window_reset_at_ms)) {
+        const prevFull = policySnap.poolFullMicroUsd.get(bucketId);
+        const prevMeta = policySnap.poolCalibrationMeta.get(bucketId);
+        if (
+          prevFull &&
+          prevFull > 0 &&
+          !policySnap.manualPoolCalibrations.has(bucketId) &&
+          (prevMeta?.calibrationMode === "solo_verified" ||
+            prevMeta?.calibrationMode === "full_coverage_verified")
+        ) {
+          const priorUsdPerPct = prevFull / 100 / 1_000_000;
+          policySnap.poolCalibrationMeta.set(bucketId, {
+            fullPoolMicroUsd: prevFull,
+            manualOverride: false,
+            calibrationMode: "prior_cycle_baseline",
+            priorCycleUsdPerPct: priorUsdPerPct,
+            lastVerifiedThroughAtMs: prevMeta.lastVerifiedThroughAtMs,
+            priceCatalogVersion: catalogVer,
+          });
+          await upsertPoolCalibration(this.env.DB, {
+            familyId,
+            bucketId,
+            medianFullPoolMicroUsd: prevFull,
+            sampleCount: 4,
+            calibrationMode: "prior_cycle_baseline",
+            priorCycleUsdPerPct: priorUsdPerPct,
+            lastVerifiedThroughAtMs: prevMeta.lastVerifiedThroughAtMs,
+            priceCatalogVersion: catalogVer,
+            nowMs,
+          });
+        }
+      }
+
+      // Only advance or learn from STRICT full-family verified coverage watermarks where
+      // every expected device's `usageThroughAtMs` covers the official sample timestamp!
+      if (
+        verif.state !== "verified" ||
+        verif.coveredDeviceCount !== verif.expectedDeviceCount ||
+        verif.verifiedThroughAtMs === null ||
+        verif.officialSampleAtMs === null ||
+        verif.verifiedThroughAtMs < verif.officialSampleAtMs
+      ) {
         continue;
       }
 
-      const rows = sql
-        .exec<{ device_id: string; implied_full_micro_usd: number }>(
-          `SELECT device_id, implied_full_micro_usd
-           FROM calibration_samples_buffer
-           WHERE bucket_id = ?
-           ORDER BY sampled_at_ms DESC
-           LIMIT 30`,
+      // Invalidate watermark cleanly on window rollover, price catalog bump, or official quota rebound
+      const sameWindow =
+        prevWm !== undefined &&
+        isSameQuotaWindow(meter.reset, prevWm.window_reset_at_ms);
+      const sameCatalog =
+        prevWm !== undefined && prevWm.price_catalog_version === catalogVer;
+      const rebounded =
+        prevWm !== undefined && meter.remaining > prevWm.official_rem_ppm + 20_000;
+
+      if (!prevWm || !sameWindow || !sameCatalog || rebounded) {
+        if (rebounded || (prevWm && !sameCatalog)) {
+          sql.exec(
+            `DELETE FROM calibration_samples_buffer
+             WHERE bucket_id = ? AND price_catalog_version != ?`,
+            bucketId,
+            catalogVer,
+          );
+        }
+        sql.exec(
+          `INSERT OR REPLACE INTO pool_coverage_watermarks (
+             bucket_id, window_reset_at_ms, covered_total_cost_micro_usd,
+             official_rem_ppm, verified_through_at_ms, price_catalog_version, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
           bucketId,
-        )
-        .toArray();
+          meter.reset,
+          totalFamilyCostMicroUsd,
+          meter.remaining,
+          verif.verifiedThroughAtMs,
+          catalogVer,
+          nowMs,
+        );
+        continue;
+      }
 
-      if (rows.length < 4) continue;
+      const deltaDropPpm = prevWm.official_rem_ppm - meter.remaining;
+      const deltaFamilyCost =
+        totalFamilyCostMicroUsd - prevWm.covered_total_cost_micro_usd;
+      const minDeltaPpm = isWeeklyOr7dBucket(bucketId) ? 5_000 : 15_000;
 
-      // Cross-device >40% conflict pause check (widened from 10% for cache-hit ratio variance across devices)
+      if (
+        verif.verifiedThroughAtMs > prevWm.verified_through_at_ms &&
+        deltaDropPpm >= minDeltaPpm &&
+        deltaFamilyCost > 0
+      ) {
+        const impliedFull = Math.round(
+          (deltaFamilyCost * 1_000_000) / deltaDropPpm,
+        );
+        const defFull = defaultFullPoolMicroUsd(bucketId);
+        const minReasonableFull = isWeeklyOr7dBucket(bucketId)
+          ? 20_000_000
+          : 5_000_000;
+        const maxReasonableFull = Math.min(20_000_000_000, Math.round(defFull * 15));
+
+        if (impliedFull >= minReasonableFull && impliedFull <= maxReasonableFull) {
+          this.ctx.storage.transactionSync(() => {
+            sql.exec(
+              `DELETE FROM calibration_samples_buffer
+               WHERE bucket_id = ? AND sample_source = 'legacy'`,
+              bucketId,
+            );
+            const sampleId = `fullcov:${bucketId}:${verif.verifiedThroughAtMs}:${deltaDropPpm}`;
+            sql.exec(
+              `INSERT OR REPLACE INTO calibration_samples_buffer (
+                 sample_id, bucket_id, device_id, implied_full_micro_usd,
+                 sampled_at_ms, sample_source, price_catalog_version
+               ) VALUES (?, ?, 'full_family', ?, ?, 'full_coverage_verified', ?)`,
+              sampleId,
+              bucketId,
+              impliedFull,
+              nowMs,
+              catalogVer,
+            );
+            sql.exec(
+              `INSERT OR REPLACE INTO pool_coverage_watermarks (
+                 bucket_id, window_reset_at_ms, covered_total_cost_micro_usd,
+                 official_rem_ppm, verified_through_at_ms, price_catalog_version, updated_at_ms
+               ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              bucketId,
+              meter.reset,
+              totalFamilyCostMicroUsd,
+              meter.remaining,
+              verif.verifiedThroughAtMs,
+              catalogVer,
+              nowMs,
+            );
+          });
+
+          if (!policySnap.manualPoolCalibrations.has(bucketId)) {
+            await this.recomputePoolCalibrationFromBuffer(
+              familyId,
+              bucketId,
+              policySnap,
+              "full_coverage_verified",
+              nowMs,
+              verif.verifiedThroughAtMs,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  private async recomputePoolCalibrationFromBuffer(
+    familyId: string,
+    bucketId: string,
+    policySnap: CachedFamilyPolicySnapshot,
+    sourceMode: "solo_verified" | "full_coverage_verified",
+    nowMs: number,
+    verifiedThroughAtMs = 0,
+  ): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    const catalogVer = policySnap.priceCatalogVersion ?? 1;
+    const rows = sql
+      .exec<{
+        device_id: string;
+        implied_full_micro_usd: number;
+        sample_source: string;
+      }>(
+        `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source
+         FROM calibration_samples_buffer
+         WHERE bucket_id = ?
+           AND COALESCE(sample_source, 'legacy') != 'legacy'
+           AND (price_catalog_version = 0 OR price_catalog_version = ?)
+         ORDER BY sampled_at_ms DESC
+         LIMIT 30`,
+        bucketId,
+        catalogVer,
+      )
+      .toArray();
+
+    // Full-coverage family samples represent complete verified intervals (even 1–2 intervals are clean
+    // when multi-device); solo samples keep >= 4 minimum for statistical stability.
+    const minSamples = sourceMode === "full_coverage_verified" ? 2 : 4;
+    if (rows.length < minSamples) return;
+
+    if (sourceMode === "solo_verified") {
       const byDevice = new Map<string, number[]>();
       for (const r of rows) {
         const list = byDevice.get(r.device_id) ?? [];
@@ -2083,32 +2849,52 @@ export class FamilyHubDO implements DurableObject {
         const minM = Math.min(...devMedians);
         const maxM = Math.max(...devMedians);
         if (minM > 0 && (maxM - minM) / minM > 0.4) {
-          // Cross-device conflict > 40% -> pause calibration update
-          continue;
+          return;
         }
       }
-
-      // Outlier rejection (>35% deviation from raw median)
-      const allValues = rows.map((r) => r.implied_full_micro_usd);
-      const rawMedian = computeNumericMedian(allValues);
-      if (rawMedian <= 0) continue;
-
-      const cleanValues = allValues.filter(
-        (v) => Math.abs(v - rawMedian) / rawMedian <= 0.35,
-      );
-      if (cleanValues.length < 4) continue;
-
-      const finalMedian = computeNumericMedian(cleanValues);
-      policySnap.poolFullMicroUsd.set(bucketId, finalMedian);
-
-      await upsertPoolCalibration(this.env.DB, {
-        familyId,
-        bucketId,
-        medianFullPoolMicroUsd: finalMedian,
-        sampleCount: cleanValues.length,
-        nowMs,
-      });
     }
+
+    const allValues = rows.map((r) => r.implied_full_micro_usd);
+    const rawMedian = computeNumericMedian(allValues);
+    if (rawMedian <= 0) return;
+
+    const cleanValues = allValues.filter(
+      (v) => Math.abs(v - rawMedian) / rawMedian <= 0.35,
+    );
+    if (cleanValues.length < minSamples) return;
+
+    const finalMedian = computeNumericMedian(cleanValues);
+    policySnap.poolFullMicroUsd.set(bucketId, finalMedian);
+    const prevMeta = policySnap.poolCalibrationMeta.get(bucketId);
+    policySnap.poolCalibrationMeta.set(bucketId, {
+      fullPoolMicroUsd: finalMedian,
+      manualOverride: false,
+      calibrationMode: sourceMode,
+      priorCycleUsdPerPct: prevMeta?.priorCycleUsdPerPct ?? null,
+      lastVerifiedThroughAtMs: Math.max(
+        prevMeta?.lastVerifiedThroughAtMs ?? 0,
+        verifiedThroughAtMs,
+      ),
+      priceCatalogVersion: catalogVer,
+    });
+
+    // Immediately heal raw `window_ledger_live.used_estimated_ppm` (#10 Anomaly #5a)
+    this.healLiveWindowEstimatedPpmForBucketSync(bucketId, finalMedian);
+
+    await upsertPoolCalibration(this.env.DB, {
+      familyId,
+      bucketId,
+      medianFullPoolMicroUsd: finalMedian,
+      sampleCount: cleanValues.length,
+      calibrationMode: sourceMode,
+      priorCycleUsdPerPct: prevMeta?.priorCycleUsdPerPct ?? null,
+      lastVerifiedThroughAtMs: Math.max(
+        prevMeta?.lastVerifiedThroughAtMs ?? 0,
+        verifiedThroughAtMs,
+      ),
+      priceCatalogVersion: catalogVer,
+      nowMs,
+    });
   }
 
   // ============================================================================
@@ -2757,16 +3543,45 @@ export class FamilyHubDO implements DurableObject {
       const lastConversation = pulse.eventsBatch.reduce((latest, event) =>
         event.accountBlindId === pulse.activeAccountBlindId && event.occurredMinuteMs <= nowMs
           ? Math.max(latest, event.occurredMinuteMs) : latest, 0);
+      // Section 4: `usage_through_at_ms` advances ONLY when explicit scanCompleted && batchComplete!
+      // Heartbeat alone NEVER advances verified usage coverage.
+      const verifiedCoverageThroughMs =
+        pulse.syncCoverage &&
+        pulse.syncCoverage.scanCompleted &&
+        pulse.syncCoverage.batchComplete &&
+        pulse.syncCoverage.usageThroughAtMs > 0
+          ? Math.min(nowMs + 60_000, pulse.syncCoverage.usageThroughAtMs)
+          : 0;
+      const scanIncompleteFlag =
+        pulse.syncCoverage &&
+        (!pulse.syncCoverage.scanCompleted || !pulse.syncCoverage.batchComplete)
+          ? 1
+          : 0;
       sql.exec(
-        `INSERT INTO member_device_activity_live (account_blind_id, device_id, last_pulse_at_ms, last_conversation_ms)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO member_device_activity_live (
+           account_blind_id, device_id, last_pulse_at_ms, last_conversation_ms,
+           usage_through_at_ms, retired_at_ms, scan_incomplete
+         )
+         VALUES (?, ?, ?, ?, ?, 0, ?)
          ON CONFLICT(account_blind_id, device_id) DO UPDATE SET
            last_pulse_at_ms = excluded.last_pulse_at_ms,
-           last_conversation_ms = MAX(last_conversation_ms, excluded.last_conversation_ms)`,
+           last_conversation_ms = MAX(last_conversation_ms, excluded.last_conversation_ms),
+           usage_through_at_ms = CASE
+             WHEN excluded.usage_through_at_ms > 0
+               THEN MAX(COALESCE(usage_through_at_ms, 0), excluded.usage_through_at_ms)
+             ELSE COALESCE(usage_through_at_ms, 0)
+           END,
+           retired_at_ms = 0,
+           scan_incomplete = CASE
+             WHEN excluded.usage_through_at_ms > 0 THEN 0
+             ELSE excluded.scan_incomplete
+           END`,
         pulse.activeAccountBlindId,
         envelope.deviceId,
         nowMs,
         lastConversation,
+        verifiedCoverageThroughMs,
+        scanIncompleteFlag,
       );
 
       // 1. Reclaim expired leases first
@@ -3372,7 +4187,74 @@ export class FamilyHubDO implements DurableObject {
       }
     }
 
-    // Process real calibration samples into `pool_calibrations` (`B-12`)
+    // Count other recently active authorized members early so Q37 calibration gate,
+    // P1-5 multi-member hook_bypass_suspect, and 30d solo-rate share the exact same count!
+    const recentOtherMembersRows = sql
+      .exec<{ account_blind_id: string }>(
+        `SELECT DISTINCT account_blind_id
+         FROM (
+           SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
+           WHERE COALESCE(retired_at_ms, 0) = 0
+           UNION ALL
+           SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
+         )
+         WHERE account_blind_id != ? AND last_pulse_at_ms >= ?`,
+        pulse.activeAccountBlindId,
+        nowMs - 30 * 60_000,
+      )
+      .toArray();
+    const otherActiveAuthorizedCount = recentOtherMembersRows.filter((r) => {
+      const m = policySnap.members.get(r.account_blind_id);
+      return Boolean(m && m.status === "active" && m.accessPolicy === "authorized");
+    }).length;
+
+    // Persist verified usage_through_at_ms (ONLY when scanCompleted && batchComplete!)
+    // and per-device policy revision receipt (`已同步 X/Y 台设备`) into D1.
+    const verifiedCoverageForD1 =
+      pulse.syncCoverage &&
+      pulse.syncCoverage.scanCompleted &&
+      pulse.syncCoverage.batchComplete &&
+      pulse.syncCoverage.usageThroughAtMs > 0
+        ? Math.min(nowMs + 60_000, pulse.syncCoverage.usageThroughAtMs)
+        : undefined;
+    const confirmedRevForD1 =
+      typeof pulse.confirmedPolicyRevision === "number" &&
+      pulse.confirmedPolicyRevision > 0
+        ? pulse.confirmedPolicyRevision
+        : pulse.knownPolicyRevision > 0
+          ? pulse.knownPolicyRevision
+          : undefined;
+    if (verifiedCoverageForD1 !== undefined || confirmedRevForD1 !== undefined) {
+      await updateDeviceCoverageAndPolicyReceipt(this.env.DB, {
+        familyId: envelope.familyId,
+        deviceId: envelope.deviceId,
+        ...(verifiedCoverageForD1 !== undefined
+          ? { usageThroughAtMs: verifiedCoverageForD1 }
+          : {}),
+        ...(confirmedRevForD1 !== undefined
+          ? { syncedPolicyRevision: confirmedRevForD1 }
+          : {}),
+      });
+      const devMeta = policySnap.activeDevices.find(
+        (d) => d.deviceId === envelope.deviceId,
+      );
+      if (devMeta) {
+        if (verifiedCoverageForD1 !== undefined) {
+          devMeta.usageThroughAtMs = Math.max(
+            devMeta.usageThroughAtMs,
+            verifiedCoverageForD1,
+          );
+        }
+        if (confirmedRevForD1 !== undefined) {
+          devMeta.syncedPolicyRevision = Math.max(
+            devMeta.syncedPolicyRevision,
+            confirmedRevForD1,
+          );
+        }
+      }
+    }
+
+    // Process solo-verified calibration samples into `pool_calibrations` (Q37: rejects concurrent single-device samples!)
     if (
       pulse.calibrationSamples &&
       pulse.calibrationSamples.length > 0 &&
@@ -3384,6 +4266,7 @@ export class FamilyHubDO implements DurableObject {
         pulse.calibrationSamples,
         policySnap,
         nowMs,
+        otherActiveAuthorizedCount,
       );
     }
 
@@ -3461,6 +4344,38 @@ export class FamilyHubDO implements DurableObject {
 
     await this.scheduleNextAlarmIfNeeded(nowMs);
 
+    // Compute per-pool sync verification state & learn full-family covered watermarks (Q37 + Section 4)
+    const liveRowsForVerif = sql
+      .exec<{
+        account_blind_id: string;
+        bucket_id: string;
+        window_reset_at_ms: number;
+        used_cost_micro_usd: number;
+        used_estimated_ppm: number;
+        official_rem_ppm: number | null;
+        official_sampled_at_ms: number;
+        updated_at_ms: number;
+      }>(
+        `SELECT account_blind_id, bucket_id, window_reset_at_ms, used_cost_micro_usd,
+                used_estimated_ppm, official_rem_ppm, official_sampled_at_ms, updated_at_ms
+         FROM window_ledger_live`,
+      )
+      .toArray();
+    const poolVerif = this.computePoolVerificationSummaries(
+      nowMs,
+      policySnap,
+      liveRowsForVerif,
+    );
+    if (activeMember.accessPolicy === "authorized" && !pulse.reportingPaused) {
+      await this.maybeLearnFullCoverageCalibration(
+        envelope.familyId,
+        policySnap,
+        poolVerif.byBucket,
+        liveRowsForVerif,
+        nowMs,
+      );
+    }
+
     const backfillByBucketPpm = new Map<string, number>();
     for (const [bId, bCost] of backfillCostByBucket.entries()) {
       backfillByBucketPpm.set(bId, this.estimatePpm(bCost, bId, policySnap));
@@ -3478,12 +4393,35 @@ export class FamilyHubDO implements DurableObject {
         backfillByBucketPpm,
       },
     );
+    reconOutcome = {
+      ...reconOutcome,
+      statuses: reconOutcome.statuses.map((st) => {
+        const pv = poolVerif.byBucket.get(st.bucketId);
+        return pv
+          ? {
+              ...st,
+              officialSampleAtMs: pv.officialSampleAtMs,
+              lastUploadAtMs: pv.lastUploadAtMs,
+              verifiedThroughAtMs: pv.verifiedThroughAtMs,
+              coveredDeviceCount: pv.coveredDeviceCount,
+              expectedDeviceCount: pv.expectedDeviceCount,
+              verificationState: pv.state,
+              calibrationMode: pv.calibrationMode,
+            }
+          : st;
+      }),
+    };
     const myBucketBudgets = this.computeMyBucketBudgets(
       pulse.activeAccountBlindId,
       activeMember.accessPolicy,
       policySnap,
       undefined,
-      { nowMs, prevLockSinceByBucket },
+      {
+        nowMs,
+        prevLockSinceByBucket,
+        poolVerifByBucket: poolVerif.byBucket,
+        unverifiedAccountsByBucket: poolVerif.unverifiedAccountsByBucket,
+      },
     );
     const peerActiveLeases = this.listPeerLeasesForDevice(
       envelope.deviceId,
@@ -3492,7 +4430,7 @@ export class FamilyHubDO implements DurableObject {
     );
 
     // v0.5.0/v0.7.0/v0.8.1 Anti-Tamper Integrity Verification & Per-Device Challenge Nonce (`nextAttestNonce` + 60s dual-nonce grace)
-    const nextAttestNonce = generateAttestNonce();
+    let nextAttestNonce = generateAttestNonce();
     const prevDevInt = sql
       .exec<{
         integrity_status: IntegrityStatus;
@@ -3516,25 +4454,6 @@ export class FamilyHubDO implements DurableObject {
         envelope.deviceId,
       )
       .toArray()[0];
-
-    // Count other recently active authorized members (for P1-5 multi-member hook_bypass_suspect & 30d solo-rate!)
-    const recentOtherMembersRows = sql
-      .exec<{ account_blind_id: string }>(
-        `SELECT DISTINCT account_blind_id
-         FROM (
-           SELECT account_blind_id, last_pulse_at_ms FROM member_device_activity_live
-           UNION ALL
-           SELECT account_blind_id, last_pulse_at_ms FROM member_activity_live
-         )
-         WHERE account_blind_id != ? AND last_pulse_at_ms >= ?`,
-        pulse.activeAccountBlindId,
-        nowMs - 30 * 60_000,
-      )
-      .toArray();
-    const otherActiveAuthorizedCount = recentOtherMembersRows.filter((r) => {
-      const m = policySnap.members.get(r.account_blind_id);
-      return Boolean(m && m.status === "active" && m.accessPolicy === "authorized");
-    }).length;
 
     if (pulse.clientIntegrity) {
       const ci = pulse.clientIntegrity;
@@ -3561,7 +4480,8 @@ export class FamilyHubDO implements DurableObject {
         }
       }
 
-      // 2) Verify per-device challenge-response `attestReplyNonce` (`P0-5` + v0.8.1 60s dual-nonce grace for concurrent same-device pulses!)
+      // 2) Verify per-device challenge-response `attestReplyNonce` (`P0-5` + 60s dual-nonce grace
+      //    + #10 Anomaly #3 rapid-overlapping pulse grace <=5s on already-verified official-hash devices!)
       const matchesExpectedNonce =
         !prevDevInt?.expected_attest_nonce ||
         ci.attestReplyNonce === prevDevInt.expected_attest_nonce;
@@ -3570,7 +4490,25 @@ export class FamilyHubDO implements DurableObject {
           ci.attestReplyNonce === prevDevInt.prev_attest_nonce &&
           nowMs - (prevDevInt.last_attest_issued_ms ?? 0) <= 60_000,
       );
-      if (
+      const manifestMatchesTrustedPrev = Boolean(
+        normalizedManifest &&
+          !ci.integrityUnavailable &&
+          prevDevInt?.last_manifest_hash === normalizedManifest &&
+          (policySnap.expectedClientHashes.length === 0 ||
+            policySnap.expectedClientHashes.includes(normalizedManifest)),
+      );
+      const isBenignRapidOverlapMissingNonce = Boolean(
+        prevDevInt?.expected_attest_nonce &&
+          !ci.attestReplyNonce &&
+          prevDevInt.integrity_status === "verified" &&
+          stateTamperCount === 0 &&
+          manifestMatchesTrustedPrev &&
+          nowMs - (prevDevInt.last_attest_issued_ms ?? 0) <= 5_000,
+      );
+      if (isBenignRapidOverlapMissingNonce && prevDevInt?.expected_attest_nonce) {
+        // Keep the just-issued challenge nonce intact so the concurrent in-flight client doesn't desync!
+        nextAttestNonce = prevDevInt.expected_attest_nonce;
+      } else if (
         prevDevInt?.expected_attest_nonce &&
         !matchesExpectedNonce &&
         !matchesPrevGraceNonce
@@ -4045,7 +4983,7 @@ export class FamilyHubDO implements DurableObject {
           accountBlindId: pulse.activeAccountBlindId,
           deviceId: envelope.deviceId,
           kind: "session.wipe",
-          severity: "high",
+          severity: classifySessionWipeSeverity(wipes, w),
           detailCode: `digest:${w.sessionDigest.slice(0, 12)}`,
           metricNum: Math.max(0, w.priorTokens - w.incomingTokens),
           occurredAtMs: nowMs,
@@ -4218,8 +5156,8 @@ export class FamilyHubDO implements DurableObject {
       pulse.knownPriceCatalogVersion !== undefined &&
       pulse.knownPriceCatalogVersion < policySnap.priceCatalogVersion;
 
-    // Preserve strictObject compatibility for legacy < 0.8.1 deployed plugins while
-    // delivering all 5 dynamic v0.8.1 tail-window fields to v0.8.1+ clients.
+    // Preserve strictObject compatibility for legacy < 0.8.1 deployed plugins (and for deployed 0.8.1
+    // plugins that don't send v0.8.2 capability fields once HUB_VERSION >= 0.8.2).
     const clientVer = pulse.clientIntegrity?.clientVersion ?? null;
     const clientIsPreV081 =
       clientVer !== null &&
@@ -4227,6 +5165,15 @@ export class FamilyHubDO implements DurableObject {
         const cmp = compareSemver(clientVer, "0.8.1");
         return cmp !== null && cmp < 0;
       })();
+    const hubIsV082Plus = (compareSemver(HUB_VERSION, "0.8.2") ?? -1) >= 0;
+    const clientSupportsV082Fields =
+      !clientIsPreV081 &&
+      (!hubIsV082Plus ||
+        clientVer === null ||
+        (compareSemver(clientVer, "0.8.2") ?? -1) >= 0 ||
+        pulse.syncCoverage !== undefined ||
+        pulse.confirmedPolicyRevision !== undefined);
+
     const wireBucketBudgets: MyBucketBudgetView[] = clientIsPreV081
       ? myBucketBudgets.map(
           ({
@@ -4235,10 +5182,57 @@ export class FamilyHubDO implements DurableObject {
             tailWindowMinutes: _tw,
             tailReleaseActive: _tr,
             effectiveCeilingPpm: _ec,
+            allocationMode: _am,
+            provisionalUsage: _pu,
+            deferredPersonalLock: _dl,
+            verificationState: _vs,
+            verifiedThroughAtMs: _vt,
+            pendingAllocatedPpm: _pa,
+            pendingEffectiveAfterResetMs: _pe,
+            limitStatus: _ls,
             ...legacyView
           }) => legacyView,
         )
-      : myBucketBudgets;
+      : !clientSupportsV082Fields
+        ? myBucketBudgets.map(
+            ({
+              allocationMode: _am,
+              provisionalUsage: _pu,
+              deferredPersonalLock: _dl,
+              verificationState: _vs,
+              verifiedThroughAtMs: _vt,
+              pendingAllocatedPpm: _pa,
+              pendingEffectiveAfterResetMs: _pe,
+              limitStatus: _ls,
+              ...v081View
+            }) => v081View,
+          )
+        : myBucketBudgets;
+
+    const wireReconciliation: ReconciliationBucketStatus[] =
+      clientSupportsV082Fields
+        ? reconOutcome.statuses
+        : reconOutcome.statuses.map(
+            ({
+              officialSampleAtMs: _os,
+              lastUploadAtMs: _lu,
+              verifiedThroughAtMs: _vt,
+              coveredDeviceCount: _cd,
+              expectedDeviceCount: _ed,
+              verificationState: _vs,
+              calibrationMode: _cm,
+              ...legacyRecon
+            }) => legacyRecon,
+          );
+
+    const pendingRefreshJob: PendingRefreshJobHint | null =
+      clientSupportsV082Fields
+        ? await getPendingRefreshJobForDevice(this.env.DB, {
+            familyId: envelope.familyId,
+            deviceId: envelope.deviceId,
+            nowMs,
+          })
+        : null;
 
     return {
       status: 200,
@@ -4252,7 +5246,7 @@ export class FamilyHubDO implements DurableObject {
         myBucketBudgets: wireBucketBudgets,
         peerActiveLeases,
         adminPublicKeySpkiB64: policySnap.adminPublicKeySpkiB64,
-        reconciliation: reconOutcome.statuses,
+        reconciliation: wireReconciliation,
         pendingGrants: activePendingGrants,
         ...(shouldDeliverPriceCatalog
           ? {
@@ -4266,6 +5260,12 @@ export class FamilyHubDO implements DurableObject {
         unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,
         recentViolations: policySnap.recentViolations,
         ...(lockedBuckets.length > 0 ? { lockedBuckets } : {}),
+        ...(clientSupportsV082Fields && pendingRefreshJob
+          ? { pendingRefreshJob }
+          : {}),
+        ...(clientSupportsV082Fields && poolVerif.summaries.length > 0
+          ? { poolVerification: poolVerif.summaries }
+          : {}),
       },
     };
   }
@@ -4360,7 +5360,12 @@ export class FamilyHubDO implements DurableObject {
     accessPolicy: "authorized" | "restricted",
     policySnap: CachedFamilyPolicySnapshot,
     ledger?: Array<LedgerUsage & {bucket_id: string}>,
-    pulse?: {nowMs: number; prevLockSinceByBucket: ReadonlyMap<string, number>},
+    pulse?: {
+      nowMs: number;
+      prevLockSinceByBucket: ReadonlyMap<string, number>;
+      poolVerifByBucket?: ReadonlyMap<string, PoolVerificationSummary>;
+      unverifiedAccountsByBucket?: ReadonlyMap<string, ReadonlySet<string>>;
+    },
   ): MyBucketBudgetView[] {
     const sql = this.ctx.storage.sql;
     const allLiveRows = ledger ?? sql
@@ -4398,6 +5403,9 @@ export class FamilyHubDO implements DurableObject {
     }
 
     const effectiveNowMs = pulse?.nowMs ?? getNowMs(this.env);
+    const activeAuthorizedIds = Array.from(policySnap.members.values())
+      .filter((m) => m.status === "active" && m.accessPolicy === "authorized")
+      .map((m) => m.accountBlindId);
     const out: MyBucketBudgetView[] = [];
     for (const bucketId of Array.from(bucketIds).sort()) {
       const bucketRows = allLiveRows
@@ -4418,12 +5426,14 @@ export class FamilyHubDO implements DurableObject {
         sampledAt,
       } = reconcileWindowUsage(bucketRows, unattributedBaselinePpm);
       const myUsedPpm = used.get(accountBlindId) ?? 0;
+      const pv = pulse?.poolVerifByBucket?.get(bucketId);
 
       if (accessPolicy === "restricted") {
         out.push({
           bucketId,
           windowResetAtMs: currentWindowResetAtMs,
           allocatedPpm: 0,
+          allocationMode: "excluded",
           burstMaxPpm: 0,
           elasticFreezeFloorPpm: 1_000_000,
           tailBurstMaxPpm: 0,
@@ -4436,23 +5446,98 @@ export class FamilyHubDO implements DurableObject {
           poolOfficialRemainingPpm,
           elasticFrozen: true,
           hardBlockEnabled: true,
+          provisionalUsage: false,
+          deferredPersonalLock: false,
+          ...(pv
+            ? {
+                verificationState: pv.state,
+                verifiedThroughAtMs: pv.verifiedThroughAtMs,
+              }
+            : {}),
+          limitStatus: "restricted",
         });
         continue;
       }
 
-      const configuredPolicy = policySnap.policies.get(
+      const configuredByAcct = new Map<
+        string,
+        { allocatedPpm: number; allocationMode?: SeatAllocationMode }
+      >();
+      for (const acctId of activeAuthorizedIds) {
+        const p = policySnap.policies.get(`${acctId}|${bucketId}`);
+        if (p) {
+          configuredByAcct.set(acctId, {
+            allocatedPpm: p.allocatedPpm,
+            allocationMode: p.allocationMode,
+          });
+        }
+      }
+
+      const rawConfigured = policySnap.policies.get(
         `${accountBlindId}|${bucketId}`,
-      ) ?? {
-        allocatedPpm: DEFAULT_allocatedPpm,
-        burstMaxPpm: DEFAULT_burstMaxPpm,
-        elasticFreezeFloorPpm: DEFAULT_elasticFreezeFloorPpm,
-        tailBurstMaxPpm: Math.max(
-          DEFAULT_burstMaxPpm,
-          DEFAULT_TAIL_BURST_MAX_PPM,
-        ),
-        tailPoolFloorPpm: DEFAULT_TAIL_POOL_FLOOR_PPM,
-        tailWindowMinutes: defaultTailWindowMinutes(bucketId),
-        hardBlockEnabled: true,
+      );
+      const shouldAutoRebalanceUnconfiguredPool =
+        activeAuthorizedIds.length > 4 &&
+        configuredByAcct.size < activeAuthorizedIds.length &&
+        (!rawConfigured || rawConfigured.allocationMode === "auto");
+      const defaultAllocPpm =
+        rawConfigured && !shouldAutoRebalanceUnconfiguredPool
+          ? rawConfigured.allocatedPpm
+          : resolveDefaultUnconfiguredAllocatedPpm({
+              bucketId,
+              accountBlindId,
+              activeAuthorizedBlindIds: activeAuthorizedIds,
+              configuredPolicies: configuredByAcct,
+            });
+
+      // Section 3: Promote `next_window` staged policy automatically once the bucket rolls over!
+      let activeAllocatedPpm = defaultAllocPpm;
+      let activeBurstMaxPpm = rawConfigured
+        ? rawConfigured.burstMaxPpm
+        : Math.max(defaultAllocPpm, DEFAULT_burstMaxPpm);
+      let activeAllocationMode: SeatAllocationMode = rawConfigured
+        ? rawConfigured.allocationMode
+        : inferSeatAllocationMode(defaultAllocPpm);
+      let pendingAllocatedPpm = rawConfigured?.pendingAllocatedPpm ?? null;
+      let pendingEffectiveAfterResetMs =
+        rawConfigured?.pendingEffectiveAfterResetMs ?? null;
+
+      if (
+        rawConfigured &&
+        rawConfigured.pendingAllocatedPpm !== null &&
+        rawConfigured.pendingEffectiveAfterResetMs !== null &&
+        currentWindowResetAtMs > 0 &&
+        isNewQuotaWindow(
+          currentWindowResetAtMs,
+          rawConfigured.pendingEffectiveAfterResetMs,
+        )
+      ) {
+        activeAllocatedPpm = rawConfigured.pendingAllocatedPpm;
+        activeBurstMaxPpm =
+          rawConfigured.pendingBurstMaxPpm !== null
+            ? Math.max(activeAllocatedPpm, rawConfigured.pendingBurstMaxPpm)
+            : Math.max(activeAllocatedPpm, rawConfigured.burstMaxPpm);
+        activeAllocationMode =
+          rawConfigured.pendingAllocationMode ??
+          inferSeatAllocationMode(activeAllocatedPpm);
+        pendingAllocatedPpm = null;
+        pendingEffectiveAfterResetMs = null;
+      }
+
+      const configuredPolicy = {
+        allocatedPpm: activeAllocatedPpm,
+        allocationMode: activeAllocationMode,
+        burstMaxPpm: activeBurstMaxPpm,
+        elasticFreezeFloorPpm:
+          rawConfigured?.elasticFreezeFloorPpm ?? DEFAULT_elasticFreezeFloorPpm,
+        tailBurstMaxPpm:
+          rawConfigured?.tailBurstMaxPpm ??
+          Math.max(activeBurstMaxPpm, DEFAULT_TAIL_BURST_MAX_PPM),
+        tailPoolFloorPpm:
+          rawConfigured?.tailPoolFloorPpm ?? DEFAULT_TAIL_POOL_FLOOR_PPM,
+        tailWindowMinutes:
+          rawConfigured?.tailWindowMinutes ?? defaultTailWindowMinutes(bucketId),
+        hardBlockEnabled: rawConfigured?.hardBlockEnabled ?? true,
       };
 
       let approvedExtraPpm = 0;
@@ -4513,10 +5598,51 @@ export class FamilyHubDO implements DurableObject {
         activeBaseCeiling + approvedExtraPpm,
       );
 
+      // Section 4: Unverified-peer deferred provisional personal lock!
+      // Trigger ONLY when another peer in THIS pool has pending sync coverage, AND
+      // NEVER relax: (a) already-confirmed personal lock, (b) official pool <= 1% / 0%,
+      // (c) 0%-excluded seats, (d) restricted access!
+      const unverifiedSet = pulse?.unverifiedAccountsByBucket?.get(bucketId);
+      const hasUnverifiedOtherPeer = Boolean(
+        pv?.state === "pending_peer_sync" &&
+          unverifiedSet &&
+          Array.from(unverifiedSet).some((id) => id !== accountBlindId),
+      );
+      const prevLockSince = pulse?.prevLockSinceByBucket.get(bucketId);
+      const windowDurationMs = bucketId.endsWith("-5h")
+        ? 5 * 3_600_000
+        : 7 * 86_400_000;
+      const alreadyConfirmedLockedInWindow = Boolean(
+        prevLockSince != null &&
+          currentWindowResetAtMs > 0 &&
+          prevLockSince >= currentWindowResetAtMs - windowDurationMs - 150_000 &&
+          prevLockSince < currentWindowResetAtMs,
+      );
+      const officialPoolHardFloor =
+        poolOfficialRemainingPpm !== null && poolOfficialRemainingPpm <= 10_000;
+      const provisionalUsage = hasUnverifiedOtherPeer;
+      const deferredPersonalLock = Boolean(
+        hasUnverifiedOtherPeer &&
+          configuredPolicy.allocatedPpm > 0 &&
+          !alreadyConfirmedLockedInWindow &&
+          !officialPoolHardFloor &&
+          myUsedPpm >= effectiveCeilingPpm,
+      );
+
+      const limitStatus = classifyHubBucketLimitStatus({
+        accessPolicy,
+        myUsedPpm,
+        effectiveCeilingPpm,
+        elasticFrozen: dynBase.elasticFrozen,
+        poolOfficialRemainingPpm,
+        deferredPersonalLock,
+      });
+
       out.push({
         bucketId,
         windowResetAtMs: currentWindowResetAtMs,
         allocatedPpm: dynBase.allocatedPpm,
+        allocationMode: configuredPolicy.allocationMode,
         burstMaxPpm: dynBase.burstMaxPpm,
         elasticFreezeFloorPpm: dynBase.elasticFreezeFloorPpm,
         tailBurstMaxPpm: dynBase.tailBurstMaxPpm,
@@ -4539,6 +5665,21 @@ export class FamilyHubDO implements DurableObject {
               pulse.nowMs,
               pulse.prevLockSinceByBucket.get(bucketId),
             )),
+        provisionalUsage,
+        deferredPersonalLock,
+        ...(pv
+          ? {
+              verificationState: pv.state,
+              verifiedThroughAtMs: pv.verifiedThroughAtMs,
+            }
+          : {}),
+        ...(pendingAllocatedPpm !== null
+          ? {
+              pendingAllocatedPpm,
+              pendingEffectiveAfterResetMs,
+            }
+          : {}),
+        limitStatus,
       });
     }
 
@@ -5182,38 +6323,174 @@ export class FamilyHubDO implements DurableObject {
     }
 
     if (request.method === "POST" && url.pathname === "/internal/self-boost") {
-      const {familyId, accountBlindId, bucketId, windowResetAtMs} = await request.json() as {
-        familyId:string; accountBlindId:string; bucketId:string; windowResetAtMs:number;
-      };
+      const { familyId, accountBlindId, bucketId, windowResetAtMs, grantId } =
+        (await request.json()) as {
+          familyId: string;
+          accountBlindId: string;
+          bucketId: string;
+          windowResetAtMs: number;
+          grantId?: string;
+        };
       if (!/^(gemini|3p|argon)-5h$/.test(bucketId)) {
-        return Response.json({error:"five_hour_only"}, {status:400});
+        return Response.json({ error: "five_hour_only" }, { status: 400 });
       }
       const policy = await this.loadPolicySnapshot(familyId, true);
       const member = policy.members.get(accountBlindId);
-      if (member?.accessPolicy !== "authorized" || member.status !== "active" ||
-          (member.expiresAtMs !== null && member.expiresAtMs <= nowMs)) {
-        return Response.json({error:"account_not_authorized"}, {status:403});
+      if (
+        member?.accessPolicy !== "authorized" ||
+        member.status !== "active" ||
+        (member.expiresAtMs !== null && member.expiresAtMs <= nowMs)
+      ) {
+        return Response.json({ error: "account_not_authorized" }, { status: 403 });
       }
-      const error = this.ctx.storage.transactionSync(() => {
-        const budget = this.computeMyBucketBudgets(accountBlindId, "authorized", policy).find(b => b.bucketId === bucketId);
-        if (!budget || budget.poolOfficialRemainingPpm === null || budget.windowResetAtMs <= nowMs ||
-            !isSameQuotaWindow(budget.windowResetAtMs, windowResetAtMs)) return "window_changed";
-        if (budget.poolOfficialRemainingPpm === 0) return "boost_unavailable";
-        const sample = this.ctx.storage.sql.exec<{ts:number}>(`SELECT MAX(official_sampled_at_ms) AS ts
-          FROM window_ledger_live WHERE bucket_id=? AND official_rem_ppm IS NOT NULL AND ABS(window_reset_at_ms-?)<=150000`,
-          bucketId,budget.windowResetAtMs).toArray()[0];
-        if (!sample?.ts || nowMs-sample.ts > 900_000) return "window_changed";
-        if (budget.allocatedPpm <= 0 || memberCeilingPpm(budget) >= 500_000) return "boost_unavailable";
+      const outcome = this.ctx.storage.transactionSync(():
+        | { ok: false; error: string; sampleAgeMs?: number }
+        | { ok: true; receipt: SelfBoostReceipt } => {
+        const budgetsBefore = this.computeMyBucketBudgets(
+          accountBlindId,
+          "authorized",
+          policy,
+        );
+        const budget = budgetsBefore.find((b) => b.bucketId === bucketId);
+        if (
+          !budget ||
+          budget.poolOfficialRemainingPpm === null ||
+          budget.windowResetAtMs <= nowMs ||
+          !isSameQuotaWindow(budget.windowResetAtMs, windowResetAtMs)
+        ) {
+          return { ok: false, error: "window_changed" };
+        }
+        if (budget.poolOfficialRemainingPpm === 0) {
+          return { ok: false, error: "boost_unavailable" };
+        }
+        const sample = this.ctx.storage.sql
+          .exec<{ ts: number }>(
+            `SELECT MAX(official_sampled_at_ms) AS ts
+             FROM window_ledger_live
+             WHERE bucket_id = ? AND official_rem_ppm IS NOT NULL AND ABS(window_reset_at_ms - ?) <= 150000`,
+            bucketId,
+            budget.windowResetAtMs,
+          )
+          .toArray()[0];
+        const sampleAgeMs = sample?.ts
+          ? Math.max(0, nowMs - sample.ts)
+          : SELF_BOOST_MAX_SAMPLE_AGE_MS + 1;
+        if (!sample?.ts || sampleAgeMs > SELF_BOOST_MAX_SAMPLE_AGE_MS) {
+          // Section 1: Distinct `sample_stale` error — one-shot boost opportunity is NOT consumed!
+          return { ok: false, error: "sample_stale", sampleAgeMs };
+        }
+        const previousCeilingPpm = memberCeilingPpm(budget);
+        if (budget.allocatedPpm <= 0 || previousCeilingPpm >= 500_000) {
+          return { ok: false, error: "boost_unavailable" };
+        }
         const sql = this.ctx.storage.sql;
-        const prior = sql.exec<{window_reset_at_ms:number}>(
-          `SELECT window_reset_at_ms FROM member_self_boost WHERE account_blind_id=? AND bucket_id=?`,
-          accountBlindId, bucketId).toArray()[0];
-        if (prior && !isNewQuotaWindow(budget.windowResetAtMs, prior.window_reset_at_ms)) return "boost_unavailable";
-        sql.exec(`INSERT OR REPLACE INTO member_self_boost(account_blind_id,bucket_id,window_reset_at_ms) VALUES(?,?,?)`,
-          accountBlindId, bucketId, budget.windowResetAtMs);
-        return null;
+        const prior = sql
+          .exec<{ window_reset_at_ms: number }>(
+            `SELECT window_reset_at_ms FROM member_self_boost WHERE account_blind_id = ? AND bucket_id = ?`,
+            accountBlindId,
+            bucketId,
+          )
+          .toArray()[0];
+        if (prior && !isNewQuotaWindow(budget.windowResetAtMs, prior.window_reset_at_ms)) {
+          return { ok: false, error: "boost_unavailable" };
+        }
+        sql.exec(
+          `INSERT OR REPLACE INTO member_self_boost(account_blind_id, bucket_id, window_reset_at_ms) VALUES(?, ?, ?)`,
+          accountBlindId,
+          bucketId,
+          budget.windowResetAtMs,
+        );
+
+        const budgetsAfter = this.computeMyBucketBudgets(
+          accountBlindId,
+          "authorized",
+          policy,
+        );
+        const boosted5h = budgetsAfter.find((b) => b.bucketId === bucketId) ?? budget;
+        const effectiveCeilingPpm = memberCeilingPpm(boosted5h);
+        const pairedWeeklyBucketId = bucketId.replace(/-5h$/, "-weekly");
+        const pairedWeekly = budgetsAfter.find(
+          (b) => b.bucketId === pairedWeeklyBucketId,
+        );
+        const pairedWeeklyCeilingPpm = pairedWeekly
+          ? memberCeilingPpm(pairedWeekly)
+          : null;
+        const pairedWeeklyUsedPpm = pairedWeekly ? pairedWeekly.myUsedPpm : null;
+
+        let blockingReason: SelfBoostBlockingReason = "none";
+        if (boosted5h.poolOfficialRemainingPpm === 0) {
+          blockingReason = "pool_exhausted";
+        } else if (pairedWeekly) {
+          if (pairedWeekly.poolOfficialRemainingPpm === 0) {
+            blockingReason = "pool_exhausted";
+          } else if (
+            pairedWeekly.hardBlockEnabled &&
+            !pairedWeekly.deferredPersonalLock &&
+            pairedWeeklyCeilingPpm !== null &&
+            pairedWeekly.myUsedPpm >= pairedWeeklyCeilingPpm
+          ) {
+            blockingReason = "weekly_exhausted";
+          }
+        }
+
+        return {
+          ok: true,
+          receipt: {
+            ok: true,
+            grantId: grantId ?? crypto.randomUUID(),
+            selfBoosted: true,
+            accountBlindId,
+            bucketId,
+            windowResetAtMs: boosted5h.windowResetAtMs,
+            previousCeilingPpm,
+            effectiveCeilingPpm,
+            approvedExtraPpm: boosted5h.approvedExtraPpm,
+            usableNow: blockingReason === "none",
+            blockingReason,
+            pairedWeeklyBucketId,
+            pairedWeeklyUsedPpm,
+            pairedWeeklyCeilingPpm,
+            serverTimeMs: nowMs,
+          },
+        };
       });
-      return error ? Response.json({error}, {status:409}) : Response.json({ok:true, ceilingPpm:500_000});
+
+      if (!outcome.ok) {
+        if (outcome.error === "sample_stale") {
+          return Response.json(
+            {
+              error: "sample_stale",
+              sampleAgeMs: outcome.sampleAgeMs ?? SELF_BOOST_MAX_SAMPLE_AGE_MS + 1,
+              boostConsumed: false,
+              maxSampleAgeMs: SELF_BOOST_MAX_SAMPLE_AGE_MS,
+              serverTimeMs: nowMs,
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json({ error: outcome.error }, { status: 409 });
+      }
+      return Response.json({
+        ...outcome.receipt,
+        ceilingPpm: outcome.receipt.effectiveCeilingPpm,
+      });
+    }
+
+    if (request.method === "POST" && url.pathname === "/internal/retire-device") {
+      const { familyId, deviceId } = (await request.json()) as {
+        familyId: string;
+        deviceId: string;
+      };
+      if (!familyId || !deviceId) {
+        return Response.json({ error: "invalid_retire_request" }, { status: 400 });
+      }
+      this.ctx.storage.sql.exec(
+        `UPDATE member_device_activity_live SET retired_at_ms = ? WHERE device_id = ?`,
+        nowMs,
+        deviceId,
+      );
+      await this.loadPolicySnapshot(familyId, true);
+      return Response.json({ ok: true, deviceId, retiredAtMs: nowMs, serverTimeMs: nowMs });
     }
 
     if (request.method === "POST" && url.pathname === "/internal/pulse") {
@@ -5582,11 +6859,17 @@ export class FamilyHubDO implements DurableObject {
           medianFullPoolMicroUsd: effectiveMicroUsd,
           sampleCount: bufCnt,
           manualOverride: true,
+          calibrationMode: "manual_override",
           nowMs,
         });
+        this.healLiveWindowEstimatedPpmForBucketSync(bucketId, effectiveMicroUsd);
       } else {
         this.ctx.storage.sql.exec(
           `DELETE FROM calibration_samples_buffer WHERE bucket_id = ?`,
+          bucketId,
+        );
+        this.ctx.storage.sql.exec(
+          `DELETE FROM pool_coverage_watermarks WHERE bucket_id = ?`,
           bucketId,
         );
         await clearPoolCalibrationOverride(this.env.DB, {
@@ -5594,6 +6877,7 @@ export class FamilyHubDO implements DurableObject {
           bucketId,
           nowMs,
         });
+        this.healLiveWindowEstimatedPpmForBucketSync(bucketId, defMicroUsd);
       }
 
       await this.env.DB.prepare(
@@ -5773,12 +7057,37 @@ export class FamilyHubDO implements DurableObject {
         policySnap,
         false,
       );
+      const poolVerif = this.computePoolVerificationSummaries(
+        nowMs,
+        policySnap,
+        liveLedger,
+      );
+      const enrichedRecon = reconOutcome.statuses.map((st) => {
+        const pv = poolVerif.byBucket.get(st.bucketId);
+        return pv
+          ? {
+              ...st,
+              officialSampleAtMs: pv.officialSampleAtMs,
+              lastUploadAtMs: pv.lastUploadAtMs,
+              verifiedThroughAtMs: pv.verifiedThroughAtMs,
+              coveredDeviceCount: pv.coveredDeviceCount,
+              expectedDeviceCount: pv.expectedDeviceCount,
+              verificationState: pv.state,
+              calibrationMode: pv.calibrationMode,
+            }
+          : st;
+      });
       const slotQueue = this.listActiveSlotQueue(nowMs, null);
       const budgets = new Map<string, MyBucketBudgetView>();
       if (policySnap) {
         for (const id of new Set(liveLedger.map(r => r.account_blind_id))) {
           const access = policySnap.members.get(id)?.accessPolicy ?? "restricted";
-          for (const budget of this.computeMyBucketBudgets(id, access, policySnap, liveLedger)) {
+          for (const budget of this.computeMyBucketBudgets(id, access, policySnap, liveLedger, {
+            nowMs,
+            prevLockSinceByBucket: new Map(),
+            poolVerifByBucket: poolVerif.byBucket,
+            unverifiedAccountsByBucket: poolVerif.unverifiedAccountsByBucket,
+          })) {
             budgets.set(`${id}|${budget.bucketId}`, budget);
           }
         }
@@ -5803,7 +7112,8 @@ export class FamilyHubDO implements DurableObject {
             }];
           }),
           activeLeases,
-          reconciliation: reconOutcome.statuses,
+          reconciliation: enrichedRecon,
+          poolVerification: poolVerif.summaries,
           unmonitoredAnalysis: reconOutcome.unmonitoredAnalysis,
           slotQueue,
           installedMemberBlindIds: memberActivityLive.map(

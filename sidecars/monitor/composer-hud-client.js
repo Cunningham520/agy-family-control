@@ -18,7 +18,7 @@
 (function (bridgeBootstrap) {
   'use strict';
 
-  var HUD_VERSION = '0.8.1';
+  var HUD_VERSION = '0.8.2';
   var _sessionToken =
     bridgeBootstrap && typeof bridgeBootstrap.sessionToken === 'string'
       ? bridgeBootstrap.sessionToken
@@ -139,6 +139,35 @@
       inline5hFmt: function (pct, est) { return '5小时余 ' + (est ? '≈' : '') + pct + '%'; },
       inlineWeeklyFmt: function (pct, est) { return '周余 ' + (est ? '≈' : '') + pct + '%'; },
       usagePairFmt: function (rem, used, est) { return '余 ' + (est ? '≈' : '') + rem + '% / 用 ' + used + '%'; },
+      statusReadyPersonalFmt: function (name, rem) { return name + ' 可用，个人额度还剩 ' + rem + '%'; },
+      statusReadyLocalFmt: function (name, rem) { return name + ' 可用，余 ' + rem + '%'; },
+      statusResumedFmt: function (name, rem) { return name + ' 已恢复，个人额度还剩 ' + rem + '%'; },
+      statusNearLimitFmt: function (name, rem) { return name + ' 可用，接近用完（余 ' + rem + '%）'; },
+      statusDeferredFmt: function (name) { return name + ' 可用（部分设备待同步，暂估）'; },
+      statusElasticFrozenFmt: function (name) { return name + ' 暂停，弹性额度已收回'; },
+      statusExactLimitFmt: function (name) { return name + ' 暂停，本轮份额已用完'; },
+      statusExceededFmt: function (name) { return name + ' 暂停，已超出本轮份额'; },
+      statusPoolExhaustedFmt: function (name) { return name + ' 暂停，家庭共享池已耗尽'; },
+      statusRestrictedFmt: function (name) { return name + ' 暂停，当前席位受限'; },
+      statusResetExpectedFmt: function (name) { return name + ' 预计已重置，等待读数'; },
+      limitingWin5hTag: '当前受限于 5 小时窗口',
+      limitingWinWeeklyTag: '当前受限于周窗口',
+      limitingActiveWin5hTag: '当前关注：5 小时窗口',
+      limitingActiveWinWeeklyTag: '当前关注：周窗口',
+      ctaSelfBoost50: '一键提额 50%',
+      ctaSelfBoosting: '正在提额…',
+      ctaRequestWeekly: '申请周提额',
+      ctaRequestGrant: '申请临时提额',
+      ctaRefreshQuota: '刷新配额',
+      fallbackNeedsRefreshNote: '另一池待刷新，刷新后再确认是否可切池',
+      exactLimitLabel: '本轮份额已用完',
+      exceededLabel: '已超出本轮份额',
+      nearLimitLabel: '接近用完',
+      deferredSyncLabel: '部分设备待同步，暂估',
+      elasticReclaimedLabel: '弹性额度已收回',
+      heroCauseFmt: function (used, cap, poolRem, extra) { return '本轮个人已用 ' + used + '%（当前上限 ' + cap + '%）· 家庭池余 ' + poolRem + '%' + (extra ? ' · ' + extra : ''); },
+      heroLocalCauseFmt: function (poolRem) { return '当前池余 ' + poolRem + '%（本机读数）'; },
+      heroWeeklyPriorityHint: '周额度已达上限，请先申请周提额，避免浪费本轮 5 小时一键提额机会。',
       ctxTitle: '上下文窗口',
       ctxUsed: '已使用',
       ctxRemaining: '剩余空间',
@@ -344,6 +373,35 @@
       inline5hFmt: function (pct, est) { return '5h ' + (est ? '≈' : '') + pct + '%'; },
       inlineWeeklyFmt: function (pct, est) { return '7d ' + (est ? '≈' : '') + pct + '%'; },
       usagePairFmt: function (rem, used, est) { return (est ? '≈' : '') + rem + '% left / ' + used + '% used'; },
+      statusReadyPersonalFmt: function (name, rem) { return name + ' ready · ' + rem + '% left'; },
+      statusReadyLocalFmt: function (name, rem) { return name + ' ready · ' + rem + '% left'; },
+      statusResumedFmt: function (name, rem) { return name + ' resumed · ' + rem + '% left'; },
+      statusNearLimitFmt: function (name, rem) { return name + ' ready · near limit (' + rem + '% left)'; },
+      statusDeferredFmt: function (name) { return name + ' ready (sync pending, est.)'; },
+      statusElasticFrozenFmt: function (name) { return name + ' paused · elastic reclaimed'; },
+      statusExactLimitFmt: function (name) { return name + ' paused · share reached'; },
+      statusExceededFmt: function (name) { return name + ' paused · over share'; },
+      statusPoolExhaustedFmt: function (name) { return name + ' paused · pool exhausted'; },
+      statusRestrictedFmt: function (name) { return name + ' paused · seat restricted'; },
+      statusResetExpectedFmt: function (name) { return name + ' reset expected'; },
+      limitingWin5hTag: 'Limited by 5h window',
+      limitingWinWeeklyTag: 'Limited by weekly window',
+      limitingActiveWin5hTag: 'Active: 5h window',
+      limitingActiveWinWeeklyTag: 'Active: weekly window',
+      ctaSelfBoost50: 'One-Click Boost 50%',
+      ctaSelfBoosting: 'Boosting…',
+      ctaRequestWeekly: 'Request Weekly Override',
+      ctaRequestGrant: 'Request Override',
+      ctaRefreshQuota: 'Refresh Quota',
+      fallbackNeedsRefreshNote: 'Other pool needs refresh before switching',
+      exactLimitLabel: 'Share reached',
+      exceededLabel: 'Over share',
+      nearLimitLabel: 'Near limit',
+      deferredSyncLabel: 'Sync pending, est.',
+      elasticReclaimedLabel: 'Elastic reclaimed',
+      heroCauseFmt: function (used, cap, poolRem, extra) { return 'Used ' + used + '% of ' + cap + '% ceiling · Pool ' + poolRem + '% left' + (extra ? ' · ' + extra : ''); },
+      heroLocalCauseFmt: function (poolRem) { return 'Pool ' + poolRem + '% left (local reading)'; },
+      heroWeeklyPriorityHint: 'Weekly share is exhausted — request a weekly override first instead of spending your 5h boost.',
       ctxTitle: 'Context Window',
       ctxUsed: 'Used',
       ctxRemaining: 'Remaining',
@@ -538,6 +596,7 @@
   var activeTriggerKey = '';
   var activeConversationId = '';
   var activeModelBucketId = '';
+  var activeModelLabel = '';
   var activeCardOtherPluginPresent = false;
   var activeModal = null; // { kind: 'switch', profile: obj | null } | { kind: 'add-account', alias?: string } | { kind: 'add-guide' } | null
   var previousFocusEl = null;
@@ -549,6 +608,7 @@
   var addAccountWaiting = false;
   var pendingAddAliasDraft = '';
   var quotaRefreshing = false;
+  var selfBoosting = false;
   var editingAliasKey = null;
   var pendingRemoveConfirmKey = null;
   var draftGrantBucket = '';
@@ -558,6 +618,11 @@
   // Split snooze vs session mute (`U03`) — NEVER removes pending vote red badge!
   var snoozedGrantUntilMs = Object.create(null);
   var mutedSessionGrantIds = Object.create(null);
+  // Account-switch & recovery state tracking
+  var lastAccountIdentityKey = '';
+  var activeToastMeta = null;
+  var bucketBlockedByKey = Object.create(null);
+  var recoveredAtByKey = Object.create(null);
   var hostTheme = 'dark';
   var observer = null;
   var syncTimer = null;
@@ -1067,21 +1132,33 @@
     }
   }
 
+  function clearToast() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    activeToastMeta = null;
+    var old = document.querySelector('[data-agyfc-root="toast"]');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  }
+
   /**
    * Shows a non-intrusive floating Toast (`U16` undo hide, `U17` real action feedback, `U28` copy status).
    */
   function showToast(opts) {
     if (disposed) return;
-    if (toastTimer) {
-      clearTimeout(toastTimer);
-      toastTimer = null;
-    }
-    var old = document.querySelector('[data-agyfc-root="toast"]');
-    if (old && old.parentNode) old.parentNode.removeChild(old);
+    clearToast();
+    activeToastMeta = {
+      isAlert: Boolean(opts && opts.isAlert),
+      bucketId: String((opts && opts.bucketId) || '').toLowerCase(),
+      action: String((opts && opts.action) || ''),
+    };
 
     var toast = el('div', 'agyfc-toast' + (opts && opts.tone === 'error' ? ' is-error' : opts && opts.tone === 'warn' ? ' is-warn' : ''));
     toast.setAttribute(EXT_ATTR, EXT_VAL);
     toast.setAttribute(ROOT_ATTR, 'toast');
+    if (activeToastMeta.isAlert) toast.setAttribute('data-agyfc-alert', 'true');
+    if (activeToastMeta.bucketId) toast.setAttribute('data-agyfc-bucket', activeToastMeta.bucketId);
     toast.setAttribute('role', 'status');
     toast.setAttribute('translate', 'no');
     applyThemeAttr(toast);
@@ -1093,11 +1170,7 @@
       var actBtn = el('button', 'agyfc-btn agyfc-btn-primary agyfc-btn-sm', opts.actionLabel);
       actBtn.type = 'button';
       actBtn.addEventListener('click', function () {
-        if (toast.parentNode) toast.parentNode.removeChild(toast);
-        if (toastTimer) {
-          clearTimeout(toastTimer);
-          toastTimer = null;
-        }
+        clearToast();
         opts.onAction();
       });
       toast.appendChild(actBtn);
@@ -1107,15 +1180,14 @@
     closeX.type = 'button';
     closeX.appendChild(iconClose(12));
     closeX.addEventListener('click', function () {
-      if (toast.parentNode) toast.parentNode.removeChild(toast);
+      clearToast();
     });
     toast.appendChild(closeX);
 
     document.body.appendChild(toast);
     var dur = (opts && opts.durationMs) || 4500;
     toastTimer = setTimeout(function () {
-      toastTimer = null;
-      if (toast.parentNode) toast.parentNode.removeChild(toast);
+      clearToast();
     }, dur);
   }
 
@@ -1205,8 +1277,10 @@
       '@keyframes agyfcSpin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}',
       '.agyfc-ico{display:inline-block;flex-shrink:0;vertical-align:middle;}',
       '.agyfc-is-spinning .agyfc-ico{animation:agyfcSpin 0.8s linear infinite;}',
-      '.agyfc-hud-bar{container-type:inline-size;contain-intrinsic-inline-size:335px;flex:0 1 335px;width:335px;min-width:0;overflow:hidden;display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap;margin-left:4px;vertical-align:middle;font-family:var(--agyfc-font);font-size:12px;line-height:1;user-select:none;z-index:10;}',
+      '.agyfc-hud-bar{container-type:inline-size;contain-intrinsic-inline-size:420px;flex:0 1 420px;width:420px;max-width:100%;min-width:0;overflow:hidden;display:inline-flex;align-items:center;gap:2px;flex-wrap:nowrap;margin-left:4px;vertical-align:middle;font-family:var(--agyfc-font);font-size:12px;line-height:1;user-select:none;z-index:10;}',
       '.agyfc-inline-btn{appearance:none;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 7px;margin:0;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--agyfc-inline-ink);font-family:var(--agyfc-font);font-size:12px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;transition:background 130ms ease,border-color 130ms ease,color 130ms ease;}',
+      '.agyfc-quota-btn{min-width:0;max-width:100%;flex:0 1 auto;}',
+      '.agyfc-quota-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}',
       '.agyfc-inline-btn:hover{background:var(--agyfc-inline-hover);}',
       '.agyfc-inline-btn[aria-expanded="true"]{background:var(--agyfc-inline-active);border-color:var(--agyfc-border);}',
       '.agyfc-inline-btn:focus-visible,.agyfc-icon-btn:focus-visible,.agyfc-btn:focus-visible,.agyfc-acct-trigger:focus-visible,.agyfc-acct-card:focus-visible,.agyfc-acct-foot-btn:focus-visible{outline:2px solid var(--agyfc-accent);outline-offset:1px;}',
@@ -1242,6 +1316,15 @@
       '.agyfc-tag-green{border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.12);color:var(--agyfc-tier-l1-ink);}',
       '.agyfc-tag-warn{border-color:rgba(249,115,22,0.42);background:rgba(249,115,22,0.13);color:var(--agyfc-tier-l4-ink);}',
       '.agyfc-tag-danger{border-color:rgba(239,68,68,0.44);background:rgba(239,68,68,0.13);color:var(--agyfc-tier-l5-ink);}',
+      /* Prioritized limiting-window hero card inside quota popover */
+      '.agyfc-hero-card{padding:9px 10px;border-radius:7px;background:var(--agyfc-well);border:1px solid var(--agyfc-border-strong);display:flex;flex-direction:column;gap:5px;}',
+      '.agyfc-hero-card.is-blocked{border-color:rgba(239,68,68,0.48);background:rgba(239,68,68,0.08);}',
+      '.agyfc-hero-card.is-warn{border-color:rgba(249,115,22,0.46);background:rgba(249,115,22,0.08);}',
+      '.agyfc-hero-card.is-ok{border-color:var(--agyfc-accent-border);background:var(--agyfc-accent-dim);}',
+      '.agyfc-hero-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;}',
+      '.agyfc-hero-line{font-size:13px;font-weight:600;color:var(--agyfc-ink);line-height:1.35;}',
+      '.agyfc-hero-cause{font-size:11.5px;color:var(--agyfc-ink-2);line-height:1.4;font-variant-numeric:tabular-nums;}',
+      '.agyfc-hero-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;}',
       /* Pending vote inline card inside quota popover */
       '.agyfc-vote-card{padding:8px 10px;border-radius:7px;background:rgba(190,18,60,0.09);border:1px solid rgba(239,68,68,0.38);display:flex;flex-direction:column;gap:5px;}',
       '.agyfc-vote-card-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:600;}',
@@ -1704,8 +1787,338 @@
     return buckets[0] || null;
   }
 
+  function formatCleanPct(val) {
+    if (typeof val !== 'number' || !isFinite(val)) return '0';
+    var rounded = Math.round(val * 10) / 10;
+    return Math.floor(rounded) === rounded ? String(rounded) : rounded.toFixed(1);
+  }
+
+  function resolvePoolFamilyForModel(modelLabel, buckets, summary) {
+    var low = String(modelLabel || '').trim().toLowerCase();
+    var family = '';
+    if (low.indexOf('argon') !== -1 || low.indexOf('frontier') !== -1) {
+      family = 'argon';
+    } else if (
+      low.indexOf('gemini') !== -1 ||
+      low.indexOf('neon') !== -1 ||
+      low.indexOf('carbon') !== -1 ||
+      low.indexOf('hydrogen') !== -1
+    ) {
+      family = 'gemini';
+    } else if (
+      low.indexOf('claude') !== -1 ||
+      low.indexOf('gpt') !== -1 ||
+      low.indexOf('opus') !== -1 ||
+      low.indexOf('sonnet') !== -1 ||
+      low.indexOf('haiku') !== -1 ||
+      /(^|[^a-z0-9])o[134]([^a-z0-9]|$)/.test(low) ||
+      low.indexOf('3p') === 0
+    ) {
+      family = '3p';
+    } else {
+      var primary = String((summary && summary.primaryBucketId) || (buckets && buckets[0] && buckets[0].bucketId) || '').toLowerCase();
+      if (primary.indexOf('argon') === 0) family = 'argon';
+      else if (primary.indexOf('gemini') === 0) family = 'gemini';
+      else if (primary.indexOf('3p') === 0) family = '3p';
+      else family = 'gemini';
+    }
+    var en = state.locale === 'en';
+    var name =
+      family === '3p'
+        ? 'Claude/GPT'
+        : family === 'argon'
+          ? (en ? 'Frontier' : '实验模型')
+          : 'Gemini';
+    return {
+      family: family,
+      name: name,
+      b5h: findBucketById(buckets, family + '-5h'),
+      bWeekly: findBucketById(buckets, family + '-weekly'),
+    };
+  }
+
+  function classifyBucketHudState(b, summary) {
+    if (!b) return null;
+    var eff = effectiveSummaryBucket(b);
+    var hasPersonal = b.personalRemainingPercent != null && b.poolRemainingPercent != null;
+    var poolRem = hasPersonal ? Number(b.poolRemainingPercent) : eff.remainingPercent;
+    var personalRem = hasPersonal
+      ? Number(
+          typeof b.personalDisplayRemainingPercent === 'number'
+            ? b.personalDisplayRemainingPercent
+            : b.personalRemainingPercent
+        )
+      : null;
+    var limitStatus = typeof b.limitStatus === 'string' && b.limitStatus ? b.limitStatus : '';
+    if (!limitStatus) {
+      if (summary && summary.mode === 'restricted_family') limitStatus = 'restricted';
+      else if ((summary && summary.zeroCreditBurnLocked) || (!eff.estimatedReset && poolRem <= 0)) limitStatus = 'pool_exhausted';
+      else if (hasPersonal && b.personalElasticFrozen && personalRem <= 0) limitStatus = 'elastic_frozen';
+      else if (hasPersonal && personalRem <= 0) limitStatus = 'at_exact_limit';
+      else if (hasPersonal && personalRem > 0 && personalRem <= 5) limitStatus = 'near_limit';
+      else limitStatus = 'usable';
+    }
+    var deferred = Boolean(b.deferredPersonalLock && limitStatus !== 'pool_exhausted' && limitStatus !== 'restricted');
+    var isBlocked =
+      !deferred &&
+      !eff.estimatedReset &&
+      (limitStatus === 'restricted' ||
+        limitStatus === 'pool_exhausted' ||
+        limitStatus === 'elastic_frozen' ||
+        limitStatus === 'at_exact_limit' ||
+        limitStatus === 'exceeded');
+    var effectiveRem = hasPersonal ? personalRem : poolRem;
+    var weekly = isWeeklyBucket(b.bucketId, b.window);
+    return {
+      bucket: b,
+      eff: eff,
+      bucketId: String(b.bucketId || ''),
+      isWeekly: weekly,
+      estimatedReset: eff.estimatedReset,
+      hasPersonal: hasPersonal,
+      poolRem: poolRem,
+      personalRem: personalRem,
+      effectiveRem: effectiveRem,
+      limitStatus: limitStatus,
+      deferredPersonalLock: deferred,
+      isBlocked: isBlocked,
+    };
+  }
+
+  function computeModelHudStatus(modelLabel, buckets, summary) {
+    var t = getCopy();
+    if (summary && summary.personalBypass) {
+      return {
+        family: 'personal',
+        name: t.bypass,
+        limiting: null,
+        limitingBucket: null,
+        limitingWindow: null,
+        s5h: null,
+        sWeekly: null,
+        statusCode: 'personal_bypass',
+        usable: true,
+        dotColor: 'var(--agyfc-tier-l1)',
+        line: t.bypass,
+        primaryCta: null,
+      };
+    }
+    var fam = resolvePoolFamilyForModel(modelLabel, buckets, summary);
+    var s5h = classifyBucketHudState(fam.b5h, summary);
+    var sWeekly = classifyBucketHudState(fam.bWeekly, summary);
+    var chosen = null;
+    if (sWeekly && sWeekly.isBlocked) {
+      chosen = sWeekly;
+    } else if (s5h && s5h.isBlocked) {
+      chosen = s5h;
+    } else if (s5h && sWeekly) {
+      if (sWeekly.deferredPersonalLock && !s5h.deferredPersonalLock) {
+        chosen = sWeekly;
+      } else if (s5h.deferredPersonalLock && !sWeekly.deferredPersonalLock) {
+        chosen = s5h;
+      } else {
+        chosen = sWeekly.effectiveRem < s5h.effectiveRem ? sWeekly : s5h;
+      }
+    } else {
+      chosen = s5h || sWeekly || (buckets && buckets[0] ? classifyBucketHudState(buckets[0], summary) : null);
+    }
+
+    if (!chosen) {
+      return {
+        family: fam.family,
+        name: fam.name,
+        limiting: null,
+        limitingBucket: null,
+        limitingWindow: null,
+        s5h: s5h,
+        sWeekly: sWeekly,
+        statusCode: 'standby',
+        usable: true,
+        dotColor: '#64748B',
+        line: t.noData,
+        primaryCta: { action: 'refresh', label: t.ctaRefreshQuota, bucketId: '' },
+      };
+    }
+
+    var nowMs = Date.now();
+    var receipt = summary && summary.lastSelfBoostReceipt ? summary.lastSelfBoostReceipt : null;
+    var receiptMatches = Boolean(
+      receipt &&
+        receipt.usableNow === true &&
+        receipt.bucketId &&
+        String(receipt.bucketId).toLowerCase() === chosen.bucketId.toLowerCase() &&
+        (!summary.activeAccountBlindId || !receipt.accountBlindId || receipt.accountBlindId === summary.activeAccountBlindId) &&
+        (!chosen.bucket.resetAtMs || !receipt.windowResetAtMs || Math.abs(receipt.windowResetAtMs - chosen.bucket.resetAtMs) <= 150000)
+    );
+    var recTs = Number(recoveredAtByKey[chosen.bucketId.toLowerCase()] || 0);
+    var recentlyRecovered = Boolean(!chosen.isBlocked && (receiptMatches || (recTs > 0 && nowMs - recTs < 300000)));
+    var remStr = formatCleanPct(chosen.hasPersonal ? chosen.personalRem : chosen.poolRem);
+
+    var statusCode = chosen.limitStatus;
+    var usable = !chosen.isBlocked;
+    var line = '';
+    var dotColor = tierForRemainingPct(chosen.effectiveRem, chosen.isBlocked).color;
+
+    if (chosen.limitStatus === 'restricted') {
+      dotColor = 'var(--agyfc-tier-l6)';
+      line = t.statusRestrictedFmt(fam.name);
+    } else if (chosen.limitStatus === 'pool_exhausted' || (summary && summary.zeroCreditBurnLocked)) {
+      statusCode = 'pool_exhausted';
+      usable = false;
+      dotColor = 'var(--agyfc-tier-l6)';
+      line = t.statusPoolExhaustedFmt(fam.name);
+    } else if (chosen.deferredPersonalLock) {
+      statusCode = 'deferred_personal_lock';
+      usable = true;
+      dotColor = 'var(--agyfc-tier-l3)';
+      line = t.statusDeferredFmt(fam.name);
+    } else if (chosen.limitStatus === 'elastic_frozen') {
+      dotColor = 'var(--agyfc-tier-l5)';
+      line = t.statusElasticFrozenFmt(fam.name);
+    } else if (chosen.limitStatus === 'at_exact_limit') {
+      dotColor = 'var(--agyfc-tier-l5)';
+      line = t.statusExactLimitFmt(fam.name);
+    } else if (chosen.limitStatus === 'exceeded') {
+      dotColor = 'var(--agyfc-tier-l6)';
+      line = t.statusExceededFmt(fam.name);
+    } else if (chosen.estimatedReset) {
+      statusCode = 'estimated_reset';
+      usable = true;
+      dotColor = 'var(--agyfc-tier-l2)';
+      line = t.statusResetExpectedFmt(fam.name);
+    } else if (chosen.hasPersonal) {
+      if (recentlyRecovered) {
+        statusCode = 'recovered';
+        dotColor = 'var(--agyfc-tier-l1)';
+        line = t.statusResumedFmt(fam.name, remStr);
+      } else if (chosen.limitStatus === 'near_limit') {
+        dotColor = 'var(--agyfc-tier-l4)';
+        line = t.statusNearLimitFmt(fam.name, remStr);
+      } else {
+        line = t.statusReadyPersonalFmt(fam.name, remStr);
+      }
+    } else {
+      line = t.statusReadyLocalFmt(fam.name, remStr);
+    }
+
+    // Compute ONE clear primary CTA for the prioritized popover
+    var sampleTime = Number((summary && summary.quotaUpdatedAtMs) || 0);
+    var sampleStale = !sampleTime || nowMs - sampleTime > 900000;
+    var hint = summary && summary.geminiFallbackHint ? summary.geminiFallbackHint : null;
+    var fallbackNeedsRefresh = Boolean(hint && (hint.needsRefresh === true || hint.targetFresh === false));
+    var primaryCta = null;
+    if (summary && summary.mode === 'authorized_family') {
+      if (sampleStale) {
+        primaryCta = { action: 'refresh', label: t.ctaRefreshQuota, bucketId: chosen.bucketId };
+      } else if (sWeekly && sWeekly.isBlocked && sWeekly.limitStatus !== 'pool_exhausted' && sWeekly.limitStatus !== 'restricted') {
+        primaryCta = { action: 'focus_weekly_grant', label: t.ctaRequestWeekly, bucketId: sWeekly.bucketId };
+      } else if (
+        !chosen.isWeekly &&
+        (chosen.isBlocked || chosen.limitStatus === 'near_limit') &&
+        chosen.limitStatus !== 'pool_exhausted' &&
+        chosen.limitStatus !== 'restricted' &&
+        Number(chosen.bucket.personalCapPercent || 0) < 50 &&
+        chosen.poolRem > 1
+      ) {
+        primaryCta = { action: 'self_boost', label: t.ctaSelfBoost50, bucketId: chosen.bucketId };
+      } else if (chosen.isBlocked && chosen.limitStatus !== 'pool_exhausted' && chosen.limitStatus !== 'restricted') {
+        primaryCta = {
+          action: chosen.isWeekly ? 'focus_weekly_grant' : 'focus_grant',
+          label: chosen.isWeekly ? t.ctaRequestWeekly : t.ctaRequestGrant,
+          bucketId: chosen.bucketId,
+        };
+      } else if (fallbackNeedsRefresh) {
+        primaryCta = { action: 'refresh', label: t.ctaRefreshQuota, bucketId: chosen.bucketId };
+      }
+    }
+
+    return {
+      family: fam.family,
+      name: fam.name,
+      limiting: chosen,
+      limitingBucket: chosen.bucket,
+      limitingWindow: chosen.isWeekly ? 'weekly' : '5h',
+      s5h: s5h,
+      sWeekly: sWeekly,
+      statusCode: statusCode,
+      usable: usable,
+      dotColor: dotColor,
+      line: line,
+      primaryCta: primaryCta,
+    };
+  }
+
+  function prioritizeBucketsForPopover(modelLabel, buckets, summary) {
+    if (!Array.isArray(buckets) || buckets.length <= 1) return buckets || [];
+    var status = computeModelHudStatus(modelLabel, buckets, summary);
+    var limitingId = status.limitingBucket ? String(status.limitingBucket.bucketId || '').toLowerCase() : '';
+    var famPrefix = (status.family || 'gemini') + '-';
+    var copy = buckets.slice();
+    copy.sort(function (a, b) {
+      var idA = String(a.bucketId || '').toLowerCase();
+      var idB = String(b.bucketId || '').toLowerCase();
+      function rank(id) {
+        if (limitingId && id === limitingId) return 0;
+        if (id.indexOf(famPrefix) === 0) return 1;
+        var idx = DEFAULT_BUCKET_ORDER.indexOf(id);
+        return 2 + (idx === -1 ? 99 : idx);
+      }
+      return rank(idA) - rank(idB);
+    });
+    return copy;
+  }
+
+  function computeAccountIdentityKey(summary) {
+    if (!summary || typeof summary !== 'object') return '';
+    return String(summary.activeAccountBlindId || '') + '|' + String(summary.mode || '') + '|' + (summary.personalBypass ? '1' : '0');
+  }
+
+  function purgeTransientAccountState() {
+    clearToast();
+    closePopover();
+    closeModal();
+    removeBySelectorEverywhere('[data-agyfc-root="vote-modal"]');
+    removeBySelectorEverywhere('[data-agyfc-root="alert-banner"]');
+    draftGrantBucket = '';
+    draftGrantExtraPct = 20;
+    draftGrantReason = '';
+    editingAliasKey = null;
+    pendingRemoveConfirmKey = null;
+    localEnrollGuideOpen = false;
+    quotaRefreshing = false;
+    selfBoosting = false;
+    acctRefreshing = false;
+    acctSwitchingKey = '';
+    addAccountWaiting = false;
+    pendingAddAliasDraft = '';
+    snoozedGrantUntilMs = Object.create(null);
+    mutedSessionGrantIds = Object.create(null);
+    bucketBlockedByKey = Object.create(null);
+    recoveredAtByKey = Object.create(null);
+  }
+
+  function reconcileBucketRecovery(summary) {
+    if (!summary || !Array.isArray(summary.buckets)) return;
+    var nowMs = Date.now();
+    for (var i = 0; i < summary.buckets.length; i++) {
+      var b = summary.buckets[i];
+      if (!b || !b.bucketId || isFlowBucket(b.bucketId)) continue;
+      var cls = classifyBucketHudState(b, summary);
+      if (!cls) continue;
+      var bKey = cls.bucketId.toLowerCase();
+      if (bucketBlockedByKey[bKey] === true && !cls.isBlocked) {
+        recoveredAtByKey[bKey] = nowMs;
+        if (activeToastMeta && activeToastMeta.isAlert && (!activeToastMeta.bucketId || activeToastMeta.bucketId === bKey)) {
+          clearToast();
+        }
+      }
+      bucketBlockedByKey[bKey] = cls.isBlocked;
+    }
+  }
+
   function personalCaption(b) {
     if (b.poolRemainingPercent == null) return '';
+    var t = getCopy();
     var en = state.locale === 'en';
     var hasElastic =
       typeof b.personalBurstPercent === 'number' &&
@@ -1724,9 +2137,25 @@
             ? ' (Elastic ' + b.personalCapPercent + '%)'
             : '（弹性 ' + b.personalCapPercent + '%）'
           : '';
+    var remShown =
+      typeof b.personalDisplayRemainingPercent === 'number'
+        ? formatCleanPct(b.personalDisplayRemainingPercent)
+        : formatCleanPct(b.personalRemainingPercent);
+    var statusTag = '';
+    if (b.deferredPersonalLock) {
+      statusTag = ' · ' + t.deferredSyncLabel;
+    } else if (b.limitStatus === 'at_exact_limit') {
+      statusTag = ' · ' + t.exactLimitLabel;
+    } else if (b.limitStatus === 'exceeded') {
+      statusTag = ' · ' + t.exceededLabel;
+    } else if (b.limitStatus === 'elastic_frozen') {
+      statusTag = ' · ' + t.elasticReclaimedLabel;
+    } else if (b.limitStatus === 'near_limit') {
+      statusTag = ' · ' + t.nearLimitLabel;
+    }
     return en
-      ? ' · My share left (est.) ' + b.personalRemainingPercent + '%' + capTag + ' · Pool left ' + b.poolRemainingPercent + '%'
-      : ' · 本人份额剩余（估算）' + b.personalRemainingPercent + '%' + capTag + ' · 全家剩余 ' + b.poolRemainingPercent + '%';
+      ? ' · My share left ' + remShown + '%' + capTag + statusTag + ' · Pool left ' + b.poolRemainingPercent + '%'
+      : ' · 本人份额剩余 ' + remShown + '%' + capTag + statusTag + ' · 全家剩余 ' + b.poolRemainingPercent + '%';
   }
 
   function effectiveSummaryBucket(b) {
@@ -2003,7 +2432,13 @@
           : '• 当前瓶颈池：' + formatBucketTitle(summary.bindingBucketId, 'short')
       );
     }
-    if (summary && summary.geminiFallbackHint && summary.geminiFallbackHint.recommended) {
+    if (
+      summary &&
+      summary.geminiFallbackHint &&
+      summary.geminiFallbackHint.recommended &&
+      summary.geminiFallbackHint.targetFresh !== false &&
+      !summary.geminiFallbackHint.needsRefresh
+    ) {
       lines.push(
         isEn
           ? '• Tip: ' + summary.geminiFallbackHint.reasonEn
@@ -2163,6 +2598,98 @@
     }
     body.appendChild(statusRow);
 
+    // Prioritized active-model limiting-window hero card with ONE clear primary CTA
+    var modelStatus = computeModelHudStatus(activeModelLabel || activeModelBucketId, buckets, summary);
+    if (summary && !summary.personalBypass && modelStatus.limiting) {
+      var lim = modelStatus.limiting;
+      var heroCls = !modelStatus.usable
+        ? 'agyfc-hero-card is-blocked'
+        : modelStatus.statusCode === 'near_limit' || modelStatus.statusCode === 'deferred_personal_lock'
+          ? 'agyfc-hero-card is-warn'
+          : 'agyfc-hero-card is-ok';
+      var heroCard = el('div', heroCls);
+      heroCard.setAttribute('data-agyfc-hero-bucket', lim.bucketId);
+
+      var heroHead = el('div', 'agyfc-hero-head');
+      heroHead.appendChild(el('span', 'agyfc-hero-line', modelStatus.line));
+      var winTagText = !modelStatus.usable
+        ? (lim.isWeekly ? t.limitingWinWeeklyTag : t.limitingWin5hTag)
+        : (lim.isWeekly ? t.limitingActiveWinWeeklyTag : t.limitingActiveWin5hTag);
+      heroHead.appendChild(el('span', !modelStatus.usable ? 'agyfc-tag-sm agyfc-tag-danger' : 'agyfc-tag-sm agyfc-tag-teal', winTagText));
+      heroCard.appendChild(heroHead);
+
+      var causeText = '';
+      if (lim.hasPersonal) {
+        var usedPctNum =
+          typeof lim.bucket.personalUsedPercent === 'number'
+            ? lim.bucket.personalUsedPercent
+            : Math.max(0, Math.round((100 - lim.personalRem) * 10) / 10);
+        if (lim.limitStatus === 'near_limit' && usedPctNum >= 100) usedPctNum = 99.9;
+        var extraNote = '';
+        if (lim.deferredPersonalLock) extraNote = t.deferredSyncLabel;
+        else if (lim.limitStatus === 'elastic_frozen') extraNote = t.elasticReclaimedLabel;
+        else if (lim.limitStatus === 'at_exact_limit') extraNote = t.exactLimitLabel;
+        else if (lim.limitStatus === 'exceeded') extraNote = t.exceededLabel;
+        else if (lim.limitStatus === 'near_limit') extraNote = t.nearLimitLabel;
+        causeText = t.heroCauseFmt(
+          formatCleanPct(usedPctNum),
+          formatCleanPct(Number(lim.bucket.personalCapPercent || 0)),
+          formatCleanPct(lim.poolRem),
+          extraNote
+        );
+      } else {
+        causeText = t.heroLocalCauseFmt(formatCleanPct(lim.poolRem));
+      }
+      heroCard.appendChild(el('div', 'agyfc-hero-cause', causeText));
+
+      if (modelStatus.primaryCta && modelStatus.primaryCta.action === 'focus_weekly_grant' && modelStatus.sWeekly && modelStatus.sWeekly.isBlocked) {
+        heroCard.appendChild(el('div', 'agyfc-hero-cause', t.heroWeeklyPriorityHint));
+      }
+
+      if (modelStatus.primaryCta) {
+        (function (cta) {
+          var heroActs = el('div', 'agyfc-hero-actions');
+          var ctaBtn = el('button', 'agyfc-btn agyfc-btn-primary agyfc-btn-sm', cta.action === 'self_boost' && selfBoosting ? t.ctaSelfBoosting : cta.label);
+          ctaBtn.type = 'button';
+          ctaBtn.setAttribute('data-agyfc-primary-cta', cta.action);
+          ctaBtn.disabled = (cta.action === 'self_boost' && selfBoosting) || (cta.action === 'refresh' && quotaRefreshing);
+          ctaBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            if (cta.action === 'self_boost' && cta.bucketId) {
+              selfBoosting = true;
+              rerenderActivePopover(true);
+              sendToHost({ action: 'self_boost', bucketId: cta.bucketId });
+              scheduleRefreshFallback(function () {
+                selfBoosting = false;
+                if (activePopover === 'quota') rerenderActivePopover(true);
+              });
+            } else if (cta.action === 'focus_weekly_grant' || cta.action === 'focus_grant') {
+              draftGrantBucket = cta.bucketId || draftGrantBucket;
+              rerenderActivePopover(true);
+              setTimeout(function () {
+                var inp = document.querySelector('[data-agyfc-grant-reason="1"]');
+                if (inp && typeof inp.focus === 'function') {
+                  try { inp.focus(); } catch (_) {}
+                }
+              }, 0);
+            } else if (cta.action === 'refresh') {
+              quotaRefreshing = true;
+              rerenderActivePopover(true);
+              sendToHost({ action: 'refresh' });
+              scheduleRefreshFallback(function () {
+                quotaRefreshing = false;
+                if (activePopover === 'quota') rerenderActivePopover(true);
+              });
+            }
+          });
+          heroActs.appendChild(ctaBtn);
+          heroCard.appendChild(heroActs);
+        })(modelStatus.primaryCta);
+      }
+
+      body.appendChild(heroCard);
+    }
+
     // `U03` & `U08`: List ALL pending votes at the top of the `quota` popover!
     var allPending = getAllPendingGrants();
     if (allPending.length > 0) {
@@ -2238,15 +2765,20 @@
       body.appendChild(leaseAlert);
     }
 
-    // Gemini fallback advisory hint
-    if (summary && summary.geminiFallbackHint && summary.geminiFallbackHint.recommended) {
-      body.appendChild(
-        el(
-          'div',
-          'agyfc-info-note is-teal',
-          state.locale === 'en' ? summary.geminiFallbackHint.reasonEn : summary.geminiFallbackHint.reasonZh
-        )
-      );
+    // Safe bidirectional alternative-pool hint (never promises availability if target pool is stale!)
+    if (summary && summary.geminiFallbackHint) {
+      var fbHint = summary.geminiFallbackHint;
+      if (fbHint.needsRefresh === true || fbHint.targetFresh === false) {
+        body.appendChild(el('div', 'agyfc-info-note is-warn', t.fallbackNeedsRefreshNote));
+      } else if (fbHint.recommended === true) {
+        body.appendChild(
+          el(
+            'div',
+            'agyfc-info-note is-teal',
+            state.locale === 'en' ? fbHint.reasonEn : fbHint.reasonZh
+          )
+        );
+      }
     }
 
     var hasDrift = Array.isArray(state.reconciliation) && state.reconciliation.some(function (r) {
@@ -2266,12 +2798,16 @@
     } else if (!buckets.length) {
       body.appendChild(el('div', 'agyfc-empty-note', t.noData));
     } else {
-      for (var i = 0; i < buckets.length; i++) {
+      var orderedBuckets = prioritizeBucketsForPopover(activeModelLabel || activeModelBucketId, buckets, summary);
+      for (var i = 0; i < orderedBuckets.length; i++) {
         (function (rawBucket) {
           var eff = effectiveSummaryBucket(rawBucket);
           // `U14`: `<= 1%` stays `L5` unless `0%`!
           var tier = tierForRemainingPct(eff.remainingPercent, eff.remainingPercent <= 0);
-          var isFollowed = Boolean(activeModelBucketId && String(eff.bucketId).toLowerCase() === activeModelBucketId.toLowerCase());
+          var isFollowed = Boolean(
+            (modelStatus.limitingBucket && String(eff.bucketId).toLowerCase() === String(modelStatus.limitingBucket.bucketId || '').toLowerCase()) ||
+              (!modelStatus.limitingBucket && activeModelBucketId && String(eff.bucketId).toLowerCase() === activeModelBucketId.toLowerCase())
+          );
           var isBinding = Boolean(summary && summary.bindingBucketId && String(summary.bindingBucketId).toLowerCase() === String(eff.bucketId).toLowerCase());
           var burnInfo = summary && summary.burnRateByBucket && summary.burnRateByBucket[eff.bucketId];
 
@@ -2350,7 +2886,7 @@
             card.appendChild(el('div', 'agyfc-bucket-used-muted', personalCaption(rawBucket).slice(3)));
           }
           body.appendChild(card);
-        })(buckets[i]);
+        })(orderedBuckets[i]);
       }
     }
 
@@ -2461,6 +2997,7 @@
       var reasonInput = el('input', 'agyfc-input');
       reasonInput.type = 'text';
       reasonInput.maxLength = 160;
+      reasonInput.setAttribute('data-agyfc-grant-reason', '1');
       reasonInput.placeholder = t.reqGrantPlaceholder;
       reasonInput.value = draftGrantReason;
       reasonInput.addEventListener('input', function () {
@@ -3202,7 +3739,23 @@
     if (kind === 'quota') {
       var s = state.summary || {};
       var bSig = getSummaryBuckets()
-        .map(function (b) { return b.bucketId + ':' + b.remainingPercent + ':' + (b.resetAtMs || 0); })
+        .map(function (b) {
+          return (
+            b.bucketId +
+            ':' +
+            b.remainingPercent +
+            ':' +
+            (b.personalRemainingPercent != null ? b.personalRemainingPercent : '') +
+            ':' +
+            (b.personalCapPercent != null ? b.personalCapPercent : '') +
+            ':' +
+            (b.limitStatus || '') +
+            ':' +
+            (b.deferredPersonalLock ? 1 : 0) +
+            ':' +
+            (b.resetAtMs || 0)
+          );
+        })
         .join(',');
       var gSig = getAllPendingGrants()
         .map(function (g) { return g.grantId + ':' + g.approveCount + ':' + g.rejectCount + ':' + (g.myVote || ''); })
@@ -3212,6 +3765,7 @@
         hostTheme,
         state.locale,
         s.mode,
+        s.activeAccountBlindId || '',
         s.zeroCreditBurnLocked ? 1 : 0,
         s.creditHardLockActive ? 1 : 0,
         s.peerLeaseCount || 0,
@@ -3221,6 +3775,14 @@
         state.settings.composerCoexistCompact ? 1 : 0,
         activeCardOtherPluginPresent ? 1 : 0,
         quotaRefreshing ? 1 : 0,
+        selfBoosting ? 1 : 0,
+        activeModelLabel,
+        (s.lastSelfBoostReceipt && s.lastSelfBoostReceipt.grantId) || '',
+        s.geminiFallbackHint
+          ? (s.geminiFallbackHint.recommended ? '1' : '0') +
+            (s.geminiFallbackHint.needsRefresh ? '1' : '0') +
+            (s.geminiFallbackHint.targetFresh === false ? '0' : '1')
+          : '',
         draftGrantBucket,
         draftGrantExtraPct,
         bSig,
@@ -3318,6 +3880,7 @@
     if (meta) {
       activeConversationId = meta.conversationId || '';
       activeModelBucketId = meta.modelBucketId || '';
+      activeModelLabel = meta.modelLabel || '';
       activeCardOtherPluginPresent = Boolean(meta.otherPluginPresent);
     }
     if ((kind === 'stats' || kind === 'context') && state.settings.composerLocalStatsEnabled !== false) {
@@ -4044,7 +4607,7 @@
     applyThemeAttr(bar);
 
     var qKey = 'quota-' + opts.cardIndex;
-    var quotaBtn = el('button', 'agyfc-inline-btn');
+    var quotaBtn = el('button', 'agyfc-inline-btn agyfc-quota-btn');
     quotaBtn.type = 'button';
     quotaBtn.setAttribute('data-agyfc-trigger-key', qKey);
     quotaBtn.setAttribute('aria-expanded', activePopover === 'quota' && activeTriggerKey === qKey ? 'true' : 'false');
@@ -4053,7 +4616,7 @@
     var dot = el('span', 'agyfc-dot');
     dot.style.background = opts.tierColor;
     quotaBtn.appendChild(dot);
-    quotaBtn.appendChild(el('span', '', opts.quotaText));
+    quotaBtn.appendChild(el('span', 'agyfc-quota-label', opts.quotaText));
     if (opts.peerLeaseCount > 0) {
       var lPill = el('span', 'agyfc-lease-pill', 'L:' + opts.peerLeaseCount);
       lPill.title = t.peerLeaseHudTipFmt(opts.peerLeaseCount);
@@ -4067,6 +4630,7 @@
       openOrTogglePopover('quota', quotaBtn, qKey, {
         conversationId: opts.conversationId,
         modelBucketId: opts.modelBucketId,
+        modelLabel: opts.modelLabel,
         otherPluginPresent: opts.otherPluginPresent,
       });
     });
@@ -4205,34 +4769,31 @@
       if (activeTriggerKey === 'stats-' + cardIndex || activeTriggerKey === 'context-' + cardIndex) {
         if (!showLocalStats || activeConversationId !== cid) closePopover();
       }
-      var picked = pickBucketForModel(modelLabel, buckets);
+      var modelStatus = computeModelHudStatus(modelLabel, buckets, summary);
+      var picked = modelStatus.limitingBucket || pickBucketForModel(modelLabel, buckets);
       var modelBucketId = picked ? String(picked.bucketId || '') : (summary && summary.primaryBucketId) || '';
-      var tierColor = '#64748B';
-      var quotaText = t.noData;
+      var tierColor = modelStatus.dotColor || '#64748B';
+      var quotaText = modelStatus.line || t.noData;
       var quotaTooltip = t.quotaTitle;
 
       if (summary && summary.personalBypass) {
         tierColor = '#10B981';
         quotaText = t.bypass;
         quotaTooltip = t.switchTargetPersonalNote;
+      } else if (picked) {
+        var eff = effectiveSummaryBucket(picked);
+        var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
+        quotaTooltip =
+          modelStatus.line +
+          ' · ' +
+          formatBucketTitle(eff.bucketId, 'full') +
+          personalCaption(picked) +
+          ' · ' +
+          resetInfo.full;
       } else if (summary && summary.zeroCreditBurnLocked) {
         tierColor = '#BE123C';
         quotaText = t.locked;
         quotaTooltip = t.quotaTitle + ' · ' + t.hardLockActive;
-      } else if (picked) {
-        var eff = effectiveSummaryBucket(picked);
-        var tier = tierForRemainingPct(eff.remainingPercent, eff.remainingPercent <= 0);
-        tierColor = tier.color;
-        quotaText = eff.estimatedReset ? (state.locale === 'en' ? 'Awaiting data' : '等待读数') : isWeeklyBucket(eff.bucketId, eff.window)
-          ? t.inlineWeeklyFmt(eff.remainingPercent, eff.estimatedReset)
-          : t.inline5hFmt(eff.remainingPercent, eff.estimatedReset);
-        var resetInfo = formatDualReset(eff.resetAtMs, eff.estimatedReset);
-        quotaTooltip =
-          formatBucketTitle(eff.bucketId, 'full') + personalCaption(picked) +
-          ' · ' +
-          (eff.estimatedReset ? t.pendingQuota : t.usagePairFmt(eff.remainingPercent, eff.usedPercent, false)) +
-          ' · ' +
-          resetInfo.full;
       } else if (summary && typeof summary.primaryPercent === 'number') {
         var pct = clampPct(summary.primaryPercent);
         tierColor = tierForRemainingPct(pct, pct <= 0).color;
@@ -4247,6 +4808,7 @@
         compactCoexist ? '1' : '0',
         showLocalStats ? '1' : '0',
         cid,
+        modelLabel,
         modelBucketId,
         tierColor,
         quotaText, quotaTooltip, busy,
@@ -4273,6 +4835,7 @@
         showLocalStats: showLocalStats,
         conversationId: cid,
         modelBucketId: modelBucketId,
+        modelLabel: modelLabel,
         tierColor: tierColor,
         quotaText: quotaText,
         quotaTooltip: quotaTooltip,
@@ -4657,7 +5220,15 @@
           acctPrivacyMode = payload.settings.privacyBlurEnabled;
         }
       }
-      if ('summary' in payload) state.summary = payload.summary;
+      if ('summary' in payload) {
+        var nextAcctKey = computeAccountIdentityKey(payload.summary);
+        if (lastAccountIdentityKey && nextAcctKey && nextAcctKey !== lastAccountIdentityKey) {
+          purgeTransientAccountState();
+        }
+        if (nextAcctKey) lastAccountIdentityKey = nextAcctKey;
+        state.summary = payload.summary;
+        reconcileBucketRecovery(state.summary);
+      }
       if ('localTelemetry' in payload) state.localTelemetry = payload.localTelemetry;
       if ('accountProfiles' in payload) {
         var prevList =
@@ -4698,7 +5269,52 @@
     // `U17`: Real completion & error feedback from `composer-hud-bridge.mjs`!
     notify: function (event) {
       if (disposed || !event || typeof event !== 'object') return;
-      if (event.action === 'refresh') {
+      if (event.action === 'account_switched') {
+        purgeTransientAccountState();
+        syncDom();
+        return;
+      }
+      if (event.action === 'clear_alert_banner') {
+        var recKey = String(event.bucketId || '').toLowerCase();
+        if (recKey) recoveredAtByKey[recKey] = Date.now();
+        if (activeToastMeta && activeToastMeta.isAlert && (!recKey || !activeToastMeta.bucketId || activeToastMeta.bucketId === recKey)) {
+          clearToast();
+        }
+        syncDom();
+        return;
+      }
+      if (event.action === 'quota_alert') {
+        if (event.message) {
+          var isSevere = (typeof event.tier === 'number' && event.tier >= 100) || event.limitReason === 'elastic_frozen';
+          showToast({
+            message: String(event.message),
+            tone: isSevere ? 'error' : 'warn',
+            durationMs: isSevere ? 5600 : 4500,
+            isAlert: true,
+            bucketId: String(event.bucketId || ''),
+            action: 'quota_alert',
+          });
+        }
+        return;
+      }
+      if (event.action === 'self_boost') {
+        selfBoosting = false;
+        quotaRefreshing = false;
+        clearRefreshFallbackTimers();
+        var boostedKey = String(event.bucketId || '').toLowerCase();
+        if (event.ok && event.usableNow !== false && boostedKey) {
+          recoveredAtByKey[boostedKey] = Date.now();
+          if (activeToastMeta && activeToastMeta.isAlert && (!activeToastMeta.bucketId || activeToastMeta.bucketId === boostedKey)) {
+            clearToast();
+          }
+        }
+        if ((event.blockingReason === 'weekly_exhausted' || event.boostStatus === 'weekly_exhausted') && boostedKey) {
+          draftGrantBucket = boostedKey.replace(/-5h$/, '-weekly');
+        }
+        if (activePopover === 'quota') {
+          rerenderActivePopover(true);
+        }
+      } else if (event.action === 'refresh') {
         quotaRefreshing = false;
         acctRefreshing = false;
         clearRefreshFallbackTimers();

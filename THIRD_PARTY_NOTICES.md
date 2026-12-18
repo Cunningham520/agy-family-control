@@ -49,9 +49,9 @@ copies or substantial portions of the Software.
 
 ---
 
-### 1.3 `agy-powertools` (v2.20.0 Pure Algorithmic Patterns)
+### 1.3 `agy-powertools` (v2.20.0–v2.20.8 Pure Algorithmic Patterns & Local Interop)
 - **License**: MIT License
-- **Scope of Adaptation**: Pure mathematical and file-safety design concepts—specifically `hasRemoteGap` remote peer consumption isolation, `likelyReset` immutable pre-reset quota snapshot handling, `weeklyPaceSummary` 7-day linear burn pace calculation, `canRecordQuota` account-transition guard semantics, Windows SQLite `immutable=1` / `%TEMP%` read-only WAL snapshot isolation, and Windows non-ASCII filesystem retry primitives—re-implemented natively in TypeScript (`packages/core`). No CDP remote-debugging, `.lnk` shortcut modification, or DOM injection code is used.
+- **Scope of Adaptation**: Pure mathematical and file-safety design concepts—specifically `hasRemoteGap` remote peer consumption isolation, `likelyReset` immutable pre-reset quota snapshot handling, `weeklyPaceSummary` 7-day linear burn pace calculation, `canRecordQuota` account-transition guard semantics, Windows SQLite `immutable=1` / `%TEMP%` read-only WAL snapshot isolation, Windows non-ASCII filesystem retry primitives, and optional one-way local snapshot interop—re-implemented natively in TypeScript (`packages/core`). `packages/core` uses zero CDP remote-debugging or `.lnk` shortcut modification (the strictly optional Composer HUD in `sidecars/monitor` uses a hardened passive loopback CDP observer disclosed in `SECURITY.md` and `PRIVACY.md`).
 
 ```text
 MIT License

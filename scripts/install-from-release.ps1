@@ -16,7 +16,7 @@
   powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Force
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.8.1 -Force
+  powershell -ExecutionPolicy Bypass -File .\install-from-release.ps1 -Version v0.8.2 -Force
 #>
 [CmdletBinding()]
 param(
@@ -218,6 +218,54 @@ function Remove-TempDirQuietly {
     }
 }
 
+function Remove-StaleEmptyStageDirsBestEffort {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$SearchRoots,
+        [Parameter()][string[]]$ExcludePaths = @()
+    )
+    $excludeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ex in $ExcludePaths) {
+        if (-not [string]::IsNullOrWhiteSpace($ex)) {
+            try {
+                [void]$excludeSet.Add([System.IO.Path]::GetFullPath($ex).TrimEnd('\', '/'))
+            } catch {}
+        }
+    }
+    $seenRoots = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($root in $SearchRoots) {
+        if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+        $normRoot = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/')
+        if (-not $seenRoots.Add($normRoot)) {
+            continue
+        }
+        $stageDirs = @(Get-ChildItem -LiteralPath $normRoot -Directory -Force -Filter '.agy-stage-*' -ErrorAction SilentlyContinue)
+        foreach ($sd in $stageDirs) {
+            try {
+                $fullSd = [System.IO.Path]::GetFullPath($sd.FullName).TrimEnd('\', '/')
+                if ($excludeSet.Contains($fullSd)) { continue }
+                if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                $descendants = @(Get-ChildItem -LiteralPath $fullSd -Force -Recurse -ErrorAction SilentlyContinue)
+                $hasFileOrReparse = $false
+                foreach ($d in $descendants) {
+                    if ((-not $d.PSIsContainer) -or (($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                        $hasFileOrReparse = $true
+                        break
+                    }
+                }
+                if ($hasFileOrReparse) { continue }
+                foreach ($sub in @($descendants | Sort-Object { $_.FullName.Length } -Descending)) {
+                    try { [System.IO.Directory]::Delete($sub.FullName, $false) } catch {}
+                }
+                [System.IO.Directory]::Delete($fullSd, $false)
+            } catch {
+                # Best-effort only: never fail if a stale stage directory is locked
+            }
+        }
+    }
+}
+
 # Validate Repo slug format strictly (owner/repo)
 if ($Repo -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
     throw "Invalid GitHub repository slug '$Repo'. Expected '<owner>/<repo>'."
@@ -231,7 +279,7 @@ if ($Version -ieq 'latest') {
 } else {
     $normalizedTag = if ($Version.StartsWith('v')) { $Version } else { "v$Version" }
     if ($normalizedTag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9_.-]+)?$') {
-        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.8.1'."
+        throw "Invalid release version tag '$Version'. Expected 'latest' or semver tag like 'v0.8.2'."
     }
     $baseReleaseUrl = "https://github.com/$Repo/releases/download/$normalizedTag"
 }
@@ -240,7 +288,7 @@ $zipUrl = "$baseReleaseUrl/$assetName"
 $checksumsUrl = "$baseReleaseUrl/$checksumFileName"
 
 Write-Host "==================================================================" -ForegroundColor DarkCyan
-Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.8.1)" -ForegroundColor White
+Write-Host " agy-family-control · Windows Zero-Build Release Installer (v0.8.2)" -ForegroundColor White
 Write-Host " Windows 免编译发行包安装器（SHA-256 严格校验 · 零管理员权限）" -ForegroundColor Gray
 Write-Host "==================================================================" -ForegroundColor DarkCyan
 
@@ -353,6 +401,15 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Bundled install.ps1 exited with code $LASTEXITCODE."
     }
+
+    $targetParent = Split-Path -Parent $resolvedTarget
+    $targetGrandParent = Split-Path -Parent $targetParent
+    $cleanupRoots = if (((Split-Path -Leaf $targetParent) -ieq 'plugins') -and (-not [string]::IsNullOrWhiteSpace($targetGrandParent))) {
+        @($targetParent, $targetGrandParent)
+    } else {
+        @($targetParent)
+    }
+    Remove-StaleEmptyStageDirsBestEffort -SearchRoots $cleanupRoots -ExcludePaths @($resolvedTarget)
 
     Write-Host ""
     Write-Host "==================================================================" -ForegroundColor Green

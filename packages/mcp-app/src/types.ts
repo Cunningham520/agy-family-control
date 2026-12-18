@@ -5,6 +5,7 @@ import type {
   AnalysisSeverity,
   ArchiveOldConversationsResult,
   BucketBurnRateSummary,
+  BucketLimitStatus,
   ConversationsDiskUsageReport,
   DecodedJoinPackage,
   FamilyCovenantPayload,
@@ -24,11 +25,15 @@ import type {
   PluginInstallLiveStatus,
   PolicyViolationAlert,
   PolicyViolationKind,
+  PoolVerificationState,
+  PoolVerificationSummary,
   QuietHoursConfig,
   QuotaStateSnapshot,
   ReconciliationBucketStatus,
   RuntimeLeaseActionInput,
   SafetyClassifierLogSummary,
+  SelfBoostBlockingReason,
+  SelfBoostReceipt,
   SlotQueueItem,
   SpikeAlertState,
   SwarmTreeBillingSummary,
@@ -38,13 +43,16 @@ import type {
   SwitchTargetMode,
   SyncPulseRequest,
   UnmonitoredUsageAnalysis,
+  UsageChangeBreakdown,
+  UsageChangeExplanation,
+  UsageChangeExplanationFactor,
   WorkloadKind,
 } from "@agy-family-control/core";
 import type { UiLocale } from "./ui/i18n.ts";
 
 export type { UiLocale };
 
-export const APP_VERSION = "0.8.1";
+export const APP_VERSION = "0.8.2";
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
@@ -159,10 +167,26 @@ export interface RequestQuotaOverrideInput {
   reason?: string;
 }
 
+export type SelfBoostUiStatus =
+  | "usable_now"
+  | "weekly_exhausted"
+  | "pool_exhausted"
+  | "restricted"
+  | "pending_readback"
+  | "sample_stale"
+  | "unavailable";
+
 export interface RequestQuotaOverrideResult {
   requested: boolean;
   grantId?: string;
   message: string;
+  boostStatus?: SelfBoostUiStatus;
+  usableNow?: boolean;
+  blockingReason?: SelfBoostBlockingReason;
+  sampleStale?: boolean;
+  boostConsumed?: boolean;
+  sampleAgeMs?: number;
+  receipt?: SelfBoostReceipt | null;
 }
 
 export interface OutboundAuditLogReport {
@@ -318,6 +342,10 @@ export interface RuntimeAdapter {
   requestQuotaOverride(
     input: RequestQuotaOverrideInput,
   ): Promise<RequestQuotaOverrideResult>;
+  explainUsageChange?(
+    bucketId?: string | null,
+    locale?: UiLocale,
+  ): Promise<UsageChangeExplanation>;
   readOutboundAuditLog(limit?: number): Promise<OutboundAuditLogReport>;
   selfEraseAndLeaveFamily(opts?: {
     forceLocalOnly?: boolean;
@@ -398,6 +426,18 @@ export interface UiBudgetFloorBarView {
   elasticFrozen: boolean;
   hardBlockEnabled: boolean;
   windowResetAtMs: number;
+  myUsedPpm?: number;
+  effectiveCeilingPpm?: number;
+  limitStatus?: BucketLimitStatus;
+  displayUsedPctText?: string;
+  limitLabelZh?: string;
+  limitLabelEn?: string;
+  provisionalUsage?: boolean;
+  deferredPersonalLock?: boolean;
+  verificationState?: PoolVerificationState;
+  verifiedThroughAtMs?: number | null;
+  pendingAllocatedPct?: number | null;
+  pendingEffectiveAfterResetMs?: number | null;
 }
 
 export interface UiPolicyStateView {
@@ -519,6 +559,7 @@ export type {
   AnalysisSeverity,
   ArchiveOldConversationsResult,
   BucketBurnRateSummary,
+  BucketLimitStatus,
   ConversationsDiskUsageReport,
   DecodedJoinPackage,
   FamilyCovenantPayload,
@@ -538,11 +579,15 @@ export type {
   PluginInstallLiveStatus,
   PolicyViolationAlert,
   PolicyViolationKind,
+  PoolVerificationState,
+  PoolVerificationSummary,
   QuietHoursConfig,
   QuotaStateSnapshot,
   ReconciliationBucketStatus,
   RuntimeLeaseActionInput,
   SafetyClassifierLogSummary,
+  SelfBoostBlockingReason,
+  SelfBoostReceipt,
   SlotQueueItem,
   SpikeAlertState,
   SwarmTreeBillingSummary,
@@ -552,5 +597,8 @@ export type {
   SwitchTargetMode,
   SyncPulseRequest,
   UnmonitoredUsageAnalysis,
+  UsageChangeBreakdown,
+  UsageChangeExplanation,
+  UsageChangeExplanationFactor,
   WorkloadKind,
 };

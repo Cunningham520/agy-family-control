@@ -577,6 +577,7 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
       },
     });
     assert.equal(priced.pricingStatus, "priced");
+    assert.equal(priced.pricingSource, "official_table");
     assert.equal(priced.normalizedModel, "claude-sonnet-4-6");
     assert.equal(priced.totalTokens, 360_000);
     assert.equal(priced.costMicroUsd, 810_000);
@@ -587,6 +588,7 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
       usage: { inputTokens: 1_000_000, outputTokens: 100_000 },
     });
     assert.equal(unknown3p.pricingStatus, "provisional_priced");
+    assert.equal(unknown3p.pricingSource, "provisional_fallback");
     assert.equal(unknown3p.bucketGroup, "3p");
     assert.equal(unknown3p.costMicroUsd, 15_000_000 + 7_500_000);
 
@@ -595,6 +597,7 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
       usage: { inputTokens: 1_000_000, outputTokens: 0 },
     });
     assert.equal(unknownGemini.pricingStatus, "provisional_priced");
+    assert.equal(unknownGemini.pricingSource, "provisional_fallback");
     assert.equal(unknownGemini.bucketGroup, "gemini");
     assert.equal(unknownGemini.costMicroUsd, 2_500_000);
 
@@ -625,7 +628,9 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
       usage: { inputTokens: 1_000_000, outputTokens: 0 },
     });
     assert.equal(oldRate.costMicroUsd, 1_250_000);
+    assert.equal(oldRate.pricingSource, "official_table");
     assert.equal(newRate.costMicroUsd, 900_000);
+    assert.equal(newRate.pricingSource, "hub_catalog");
   });
 
   it("evaluates dynamic buckets, hasRemoteGap, weeklyPaceSummary, <20% elastic freeze, and Zero-Credit-Burn lock", () => {
@@ -738,6 +743,7 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
     });
     assert.equal(unfrozen.elasticFrozen, false);
     assert.equal(unfrozen.effectiveCeilingPpm, 350_000);
+    assert.equal(unfrozen.limitStatus, "usable");
 
     const frozen = computeEffectiveMemberBudget({
       allocatedPpm: 250_000,
@@ -748,6 +754,7 @@ describe("4. BigInt Micro-Dollar Pricing, Quota Engine & Outbound Auditor Rotati
     assert.equal(frozen.elasticFrozen, true);
     assert.equal(frozen.effectiveCeilingPpm, 250_000);
     assert.equal(frozen.utilizationPpm, 1_000_000);
+    assert.equal(frozen.limitStatus, "elastic_frozen");
 
     // Guardrail state machine: Zero-Credit-Burn, /swarm preflight, Turn-start 100%, Mid-turn finish, 105% fuse
     const baseState: QuotaStateSnapshot = QuotaStateSnapshotSchema.parse({

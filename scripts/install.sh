@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.1).
+# Zero-privilege macOS & Linux installer / uninstaller for agy-family-control (v0.8.2).
 #
 # Supports:
 #   - Local repository install:
@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-VERSION_LABEL="0.8.1"
+VERSION_LABEL="0.8.2"
 REPO="Cunningham520/agy-family-control"
 RELEASE_VERSION="latest"
 FROM_RELEASE=0
@@ -46,7 +46,7 @@ DATA_DIR="${DEFAULT_DATA_DIR}"
 
 usage() {
   cat <<'EOF'
-agy-family-control macOS / Linux Installer & Uninstaller (v0.8.1)
+agy-family-control macOS / Linux Installer & Uninstaller (v0.8.2)
 
 Usage:
   ./scripts/install.sh [options]
@@ -110,8 +110,15 @@ resolve_node_bin() {
     NODE_BIN="$(command -v node)"
     return 0
   fi
-  for cand in /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
-    if [ -x "${cand}" ]; then
+  for cand in \
+    "${NVM_BIN:+${NVM_BIN}/node}" \
+    "${HOME}/.volta/bin/node" \
+    "${HOME}/.local/bin/node" \
+    /opt/homebrew/bin/node \
+    /usr/local/bin/node \
+    /usr/bin/node
+  do
+    if [ -n "${cand}" ] && [ -x "${cand}" ]; then
       NODE_BIN="${cand}"
       return 0
     fi
@@ -158,8 +165,21 @@ extract_archive() {
     *.zip)
       if command -v unzip >/dev/null 2>&1; then
         unzip -oq "${archive}" -d "${dest}"
+      elif command -v bsdtar >/dev/null 2>&1; then
+        bsdtar -xf "${archive}" -C "${dest}"
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -c '
+import os, sys, zipfile
+archive_path, dest_dir = sys.argv[1], os.path.realpath(sys.argv[2])
+with zipfile.ZipFile(archive_path) as zf:
+    for info in zf.infolist():
+        target = os.path.realpath(os.path.join(dest_dir, info.filename))
+        if target != dest_dir and not target.startswith(dest_dir + os.sep):
+            raise SystemExit("Unsafe zip entry (path traversal): " + info.filename)
+    zf.extractall(dest_dir)
+' "${archive}" "${dest}"
       else
-        echo "[Error] 'unzip' command not found to extract ${archive}." >&2
+        echo "[Error] 'unzip' (or bsdtar/python3) command not found to extract ${archive}." >&2
         exit 1
       fi
       ;;
@@ -216,6 +236,8 @@ run_uninstall() {
       secret-tool clear service "agy-family-control-account" >/dev/null 2>&1 || true
       secret-tool clear service "agy-family-control" >/dev/null 2>&1 || true
       echo "[Uninstall] Purged scoped Linux Secret Service entries."
+    else
+      echo "[Uninstall] Skipped OS keyring purge (headless Linux / Remote-SSH or keyring tool unavailable)."
     fi
   fi
 
@@ -286,7 +308,7 @@ if [ "${FROM_RELEASE}" -eq 1 ] || [ -n "${ARCHIVE_PATH}" ]; then
     exit 0
   fi
 
-  TMP_STAGE="$(mktemp -d)"
+  TMP_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/agy-fc-release.XXXXXX")"
   LOCAL_ARCHIVE=""
   LOCAL_SHA=""
   ASSET_NAME=""
@@ -460,15 +482,43 @@ if [ "${DRY_RUN}" -eq 1 ]; then
   exit 0
 fi
 
-# Stage into sibling temp directory, then swap atomically
+cleanup_stale_empty_stage_dirs() {
+  local exclude_a="${1:-}"
+  local exclude_b="${2:-}"
+  shift 2 || true
+  local root cand
+  for root in "$@"; do
+    [ -n "${root}" ] && [ -d "${root}" ] || continue
+    for cand in "${root}"/.agy-stage-*; do
+      [ -d "${cand}" ] && [ ! -L "${cand}" ] || continue
+      if [ "${cand}" = "${exclude_a}" ] || [ "${cand}" = "${exclude_b}" ]; then
+        continue
+      fi
+      # Remove only if zero files and zero symlinks remain inside
+      if [ -z "$(find "${cand}" \( -type f -o -type l \) 2>/dev/null | head -n 1 || true)" ]; then
+        rm -rf "${cand}" 2>/dev/null || true
+      fi
+    done
+  done
+}
+
+# Stage outside `.../plugins/` when possible so live plugin watchers never scan `.agy-stage-*`
 PARENT_DIR="$(dirname "${TARGET_DIR}")"
 mkdir -p "${PARENT_DIR}"
-STAGE_DIR="$(mktemp -d "${PARENT_DIR}/.agy-stage-XXXXXX")"
+STAGE_PARENT_DIR="${PARENT_DIR}"
+if [ "$(basename "${PARENT_DIR}")" = "plugins" ]; then
+  GRAND_PARENT_DIR="$(dirname "${PARENT_DIR}")"
+  if [ -n "${GRAND_PARENT_DIR}" ] && [ -d "${GRAND_PARENT_DIR}" ] && [ -w "${GRAND_PARENT_DIR}" ]; then
+    STAGE_PARENT_DIR="${GRAND_PARENT_DIR}"
+  fi
+fi
+STAGE_DIR="$(mktemp -d "${STAGE_PARENT_DIR}/.agy-stage-XXXXXX")"
 cleanup_all() {
   cleanup_tmp
   if [ -n "${STAGE_DIR:-}" ] && [ -d "${STAGE_DIR}" ]; then
-    rm -rf "${STAGE_DIR}"
+    rm -rf "${STAGE_DIR}" 2>/dev/null || true
   fi
+  cleanup_stale_empty_stage_dirs "${TARGET_DIR}" "" "${PARENT_DIR}" "${STAGE_PARENT_DIR}"
 }
 trap cleanup_all EXIT
 
@@ -506,11 +556,11 @@ if command -v agy >/dev/null 2>&1; then
 fi
 
 if [ -d "${TARGET_DIR}" ]; then
-  BACKUP_DIR="$(mktemp -d "${PARENT_DIR}/.agy-prev-XXXXXX")"
+  BACKUP_DIR="$(mktemp -d "${STAGE_PARENT_DIR}/.agy-prev-XXXXXX")"
   rm -rf "${BACKUP_DIR}"
   mv "${TARGET_DIR}" "${BACKUP_DIR}"
   if mv "${STAGE_DIR}" "${TARGET_DIR}"; then
-    rm -rf "${BACKUP_DIR}"
+    rm -rf "${BACKUP_DIR}" 2>/dev/null || true
   else
     mv "${BACKUP_DIR}" "${TARGET_DIR}" || true
     echo "[Error] Failed to swap upgraded plugin directory." >&2
@@ -543,6 +593,9 @@ fi
 
 echo ""
 echo "[Install] Successfully installed agy-family-control v${VERSION_LABEL} to '${TARGET_DIR}'."
+if [ "${OS_NAME}" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  echo "[Install] Headless Linux / Remote-SSH detected: hooks, MCP App, and CLI sync work natively without GUI/D-Bus; Composer HUD and OS keyring switching stay safely disabled."
+fi
 echo "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
 echo "[Next]    2. Offline local-only mode works immediately! To connect a Family Hub, open MCP App"
 echo "             'Family Quota Control' ('家庭配额控制') -> 'Sync & Safety' ('绑定与安全') tab,"

@@ -1693,7 +1693,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.8.1 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.2 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -5402,6 +5402,186 @@ body.privacy-blur #models-breakdown-host {
   color: var(--ink-2);
 }
 
+/* v0.8.2 Seat Allocation, Sync Verification, Node Refresh & Historical Adjustment */
+.policy-v082-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  border: 1px solid var(--border);
+}
+
+.policy-v082-bar__field {
+  min-width: 220px;
+  flex: 1 1 240px;
+}
+
+.policy-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.policy-mode-select {
+  max-width: 190px;
+}
+
+.policy-ppm-readout {
+  font-size: 11px;
+  color: var(--ink-meta);
+}
+
+.policy-preview-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.policy-preview-warns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.policy-preview-warn {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.policy-preview-warn--danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.policy-preview-table-wrap {
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+
+.policy-confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.enroll-seat-hint {
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pool-verif-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  background: var(--recess);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--ink-meta);
+}
+
+.pool-verif-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pricing-valuation-note {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  color: var(--info-ink);
+  font-size: 12px;
+}
+
+.price-rate-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.device-chip--retired {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.device-refresh-status {
+  font-size: 11.5px;
+}
+
+.adj-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.adj-metric-card {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--recess);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.adj-metric-card__k {
+  font-size: 11px;
+  color: var(--ink-meta);
+}
+
+.adj-metric-card__v {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.adj-reval-note {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  color: var(--info-ink);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+
 /* Reduced Motion Accessibility */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -6186,7 +6366,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.8.1 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.8.2 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -6379,6 +6559,81 @@ export const I18N = {
     dropIntersectLabel: "14天掉额交集命中：",
     detailBucketPeakPrefix: "峰值窗口：",
     weeklyPolicyShort: "周 ",
+    policyModeLabel: "分配方式",
+    policyModeAuto: "自动均分剩余",
+    policyModeFixed: "固定保底份额",
+    policyModeExcluded: "不参与分配 (0%)",
+    policyEffectiveModeLabel: "生效时机",
+    policyEffectiveNextWindow: "下个重置窗口生效（推荐）",
+    policyEffectiveImmediate: "立即生效",
+    policyEffectiveForcedImmediate: "受限/停用将强制立即生效",
+    btnAutoSplitSeats: "按当前人数精确均分",
+    btnPreviewPolicyDiff: "预览份额变化",
+    policyPreviewTitle: "份额调整预览",
+    policyPreviewDesc: "核对各成员调整前后的精确份额（总和不超过 1,000,000 ppm），默认在下个重置窗口生效，避免窗口中途误锁。",
+    policyPreviewLoading: "正在计算调整预览…",
+    policyPreviewEmpty: "本次未检测到份额变更。",
+    policyPreviewThMember: "成员",
+    policyPreviewThBucket: "窗口",
+    policyPreviewThMode: "方式",
+    policyPreviewThDiff: "份额变化",
+    policyPreviewThUsage: "当前已用",
+    policyPreviewThImpact: "影响评估",
+    policyPreviewImpactOk: "安全",
+    policyPreviewImpactRestrict: "立即生效将触发超限",
+    policyPreviewConfirmReduce: "我已确认上述提醒（包括固定份额变动或立即生效可能导致的限制），仍要保存。",
+    policyPreviewBtnApply: "确认并保存策略",
+    policyPreviewWarnFixedExceeds: "固定份额总和超过 100%（1,000,000 ppm），请先调低部分固定份额。",
+    policyPreviewWarnNoAutoHeadroom: "固定份额已占满 100%，自动均分席位剩余可分配额度为 0%。",
+    policyPreviewWarnImmediateOver: "存在成员当前已用量高于新上限，若选择立即生效将马上触发限额拦截；建议保持“下个重置窗口生效”。",
+    policyPreviewWarnFixedReduced: "本次调整会下调部分固定保底份额，请核对后再保存。",
+    policyPreviewFail: "生成份额预览失败：",
+    policyTagFixed: "固定",
+    policyTagExcluded: "0%不参与",
+    policyTagNextWindowPrefix: "下窗口→",
+    policyErrFixedExceedsPool: "固定份额之和超过 100%（1,000,000 ppm），请调低后再保存。",
+    enrollSeatHintPrefix: "当前活跃授权席位：",
+    enrollSeatHintSplit: "自动均分预估：",
+    enrollSeatHintPreserved: "已设定的固定份额与 0% 不参与席位不会被自动缩减；精确底层合计 1,000,000 ppm。",
+    verifDevicesLabel: "设备同步覆盖：",
+    verifOfficialSampleLabel: "官方样本：",
+    verifLastUploadLabel: "最近上报：",
+    verifThroughLabel: "核实截止：",
+    verifPendingSelfNotice: "你的设备有近期数据待同步，当前池用量为暂估，同步完成后将自动核实。",
+    verifPendingNeutralNote: "部分设备待同步，当前用量为暂估，不影响已核实记录。",
+    pricingValuationOwnerNote: "仅主号可见：以下参考单价与来源标签仅用于家庭内部配额权重估算，不代表实际账单费用。",
+    btnRetireDevice: "退役设备",
+    deviceStatusRetired: "已退役（保留历史账本）",
+    modalRetireDeviceTitle: "确认退役离线设备",
+    modalRetireDeviceDesc: "退役后，该离线设备不再计入池同步覆盖率要求，也不会阻塞校准核实；所有历史用量账本均会完整保留，不会被清空。",
+    msgDeviceRetired: "设备已标记退役，历史账本已完整保留。",
+    btnHistoricalAdjustment: "历史用量修正",
+    modalAdjTitle: "历史用量修正（预览与幂等应用）",
+    modalAdjDesc: "按所选原因对历史窗口执行只读预演，分项展示分叉去重与价目重估差额；确认后按唯一批次 ID 幂等写入，不会重复扣减。",
+    adjReasonLabel: "修正范围",
+    adjReasonBoth: "分叉去重 + 单价重估（推荐）",
+    adjReasonForkDedup: "仅分叉/跨端重复去重",
+    adjReasonPricing: "仅价目表重估",
+    adjReasonBackfill: "补传回算校准",
+    btnAdjPreview: "生成修正预览",
+    btnAdjApply: "确认应用修正",
+    adjLoadingPreview: "正在生成只读修正预览…",
+    adjEmpty: "当前没有需要修正的历史窗口。",
+    adjSummaryWindows: "受影响窗口",
+    adjSummaryBeforeAfter: "修正前后估值",
+    adjSummaryForkDelta: "分叉去重差额",
+    adjSummaryPricingDelta: "价目重估差额",
+    adjRevalNotNewSpendNote: "说明：价目重估差额仅反映参考单价口径修正，不计作新增消费；应用时系统会保留修正前快照。",
+    adjThMember: "成员",
+    adjThBucket: "窗口",
+    adjThWindow: "重置周期",
+    adjThPpmDiff: "占比变化",
+    adjThForkDelta: "去重差额",
+    adjThPricingDelta: "重估差额",
+    adjThEvents: "事件数",
+    adjAppliedOk: "历史用量修正已应用（保留快照），受影响窗口数：",
+    adjAlreadyApplied: "该修正批次此前已应用，已自动跳过，未重复扣减。",
+    adjFail: "历史用量修正失败：",
   },
 
   en: {
@@ -7089,7 +7344,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.8.1 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.8.2 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -7282,6 +7537,81 @@ export const I18N = {
     dropIntersectLabel: "14d Drop Intersection Hits: ",
     detailBucketPeakPrefix: "Peak: ",
     weeklyPolicyShort: "7d ",
+    policyModeLabel: "Allocation mode",
+    policyModeAuto: "Auto-split remainder",
+    policyModeFixed: "Fixed guaranteed share",
+    policyModeExcluded: "Excluded (0%)",
+    policyEffectiveModeLabel: "Effective timing",
+    policyEffectiveNextWindow: "Next reset window (recommended)",
+    policyEffectiveImmediate: "Apply immediately",
+    policyEffectiveForcedImmediate: "Restricted seats always apply immediately",
+    btnAutoSplitSeats: "Auto-split by active seats",
+    btnPreviewPolicyDiff: "Preview allocation",
+    policyPreviewTitle: "Share Allocation Preview",
+    policyPreviewDesc: "Review exact before/after shares (total <= 1,000,000 ppm). Ordinary reductions default to next reset window to avoid mid-window lockouts.",
+    policyPreviewLoading: "Computing allocation preview…",
+    policyPreviewEmpty: "No allocation changes detected.",
+    policyPreviewThMember: "Member",
+    policyPreviewThBucket: "Bucket",
+    policyPreviewThMode: "Mode",
+    policyPreviewThDiff: "Share diff",
+    policyPreviewThUsage: "Current used",
+    policyPreviewThImpact: "Impact",
+    policyPreviewImpactOk: "Safe",
+    policyPreviewImpactRestrict: "Would restrict immediately",
+    policyPreviewConfirmReduce: "I have reviewed the warnings above (fixed share change or immediate restriction) and confirm saving.",
+    policyPreviewBtnApply: "Confirm & save policy",
+    policyPreviewWarnFixedExceeds: "Sum of fixed shares exceeds 100% (1,000,000 ppm). Lower fixed shares before saving.",
+    policyPreviewWarnNoAutoHeadroom: "Fixed shares consume 100%; auto-split seats have 0% remaining headroom.",
+    policyPreviewWarnImmediateOver: "One or more members already exceed the proposed ceiling. Immediate mode will block them now; next reset window is recommended.",
+    policyPreviewWarnFixedReduced: "This change reduces one or more fixed shares. Confirm before applying.",
+    policyPreviewFail: "Allocation preview failed: ",
+    policyTagFixed: "Fixed",
+    policyTagExcluded: "0% excl",
+    policyTagNextWindowPrefix: "Next→",
+    policyErrFixedExceedsPool: "Fixed shares exceed 100% (1,000,000 ppm). Lower fixed shares before saving.",
+    enrollSeatHintPrefix: "Active authorized seats: ",
+    enrollSeatHintSplit: "Auto-split preview: ",
+    enrollSeatHintPreserved: "Explicit fixed shares and 0% excluded seats are preserved; exact integer total is 1,000,000 ppm.",
+    verifDevicesLabel: "Device coverage: ",
+    verifOfficialSampleLabel: "Official sample: ",
+    verifLastUploadLabel: "Last upload: ",
+    verifThroughLabel: "Verified through: ",
+    verifPendingSelfNotice: "Your device has pending usage sync; current pool usage is provisional until upload completes.",
+    verifPendingNeutralNote: "Some devices have pending sync; current pool usage is provisional.",
+    pricingValuationOwnerNote: "Owner-only: reference rates & valuation source badges are internal weight estimates only, not actual billing charges.",
+    btnRetireDevice: "Retire device",
+    deviceStatusRetired: "Retired (ledger preserved)",
+    modalRetireDeviceTitle: "Retire Offline Device",
+    modalRetireDeviceDesc: "Retiring removes this offline device from pool sync verification expectations while keeping all historical usage ledger records intact.",
+    msgDeviceRetired: "Device marked as retired; historical usage ledger preserved.",
+    btnHistoricalAdjustment: "Historical Adjustment",
+    modalAdjTitle: "Historical Usage Adjustment (Preview & Apply)",
+    modalAdjDesc: "Preview affected windows read-only with fork-dedup vs pricing-revaluation deltas separated. Applying uses a single idempotent batch ID so duplicates never deduct twice.",
+    adjReasonLabel: "Adjustment reason",
+    adjReasonBoth: "Fork dedup + pricing revaluation (recommended)",
+    adjReasonForkDedup: "Fork / cross-endpoint dedup only",
+    adjReasonPricing: "Pricing revaluation only",
+    adjReasonBackfill: "Manual backfill reconciliation",
+    btnAdjPreview: "Preview adjustment",
+    btnAdjApply: "Apply adjustment",
+    adjLoadingPreview: "Generating read-only adjustment preview…",
+    adjEmpty: "No historical windows require adjustment.",
+    adjSummaryWindows: "Affected windows",
+    adjSummaryBeforeAfter: "Before → After",
+    adjSummaryForkDelta: "Fork dedup delta",
+    adjSummaryPricingDelta: "Pricing reval delta",
+    adjRevalNotNewSpendNote: "Note: pricing revaluation reflects reference rate updates only and is never counted as new spend. A pre-correction snapshot is preserved.",
+    adjThMember: "Member",
+    adjThBucket: "Bucket",
+    adjThWindow: "Reset window",
+    adjThPpmDiff: "Share delta",
+    adjThForkDelta: "Fork dedup",
+    adjThPricingDelta: "Pricing reval",
+    adjThEvents: "Events",
+    adjAppliedOk: "Historical adjustment applied (snapshot preserved). Affected windows: ",
+    adjAlreadyApplied: "This adjustment batch was already applied — skipped without duplicate deduction.",
+    adjFail: "Historical adjustment failed: ",
   },
 };
 
@@ -7328,6 +7658,11 @@ const ERROR_CODE_DICTIONARY = {
   invalid_timestamp_drift: { zh: "本机系统时钟与服务端偏差超过 60 秒，请校准 Windows 系统时间。", en: "Local clock drift exceeds 60 seconds. Please sync system time." },
   member_not_found: { zh: "未找到指定的家庭成员席位。", en: "Family member seat not found." },
   enroll_code_not_found: { zh: "未找到该绑定码或已被消费。", en: "Enrollment code not found or already consumed." },
+  preview_hash_mismatch: { zh: "预览摘要已过期或内容发生变化，请重新生成预览后再应用。", en: "Preview hash mismatch — please refresh the preview before applying." },
+  adjustment_already_applied: { zh: "该历史修正批次已应用过，未重复扣减。", en: "Adjustment batch was already applied." },
+  sample_stale: { zh: "本池官方余额样本过旧，请先刷新配额后再试。", en: "Official pool sample is stale. Refresh quota first." },
+  device_retired: { zh: "该设备已标记退役，无法执行远程刷新。", en: "This device is retired and cannot run remote refresh." },
+  policy_fixed_exceeds_pool: { zh: "固定保底份额之和超过 100%（1,000,000 ppm）。", en: "Sum of fixed guaranteed shares exceeds 100% (1,000,000 ppm)." },
 };
 
 export function localizeErrorCode(codeOrMessage, lang = appState.locale, extra = null) {
@@ -7369,6 +7704,8 @@ const AUDIT_ACTION_LABELS = {
   member_pin_updated: { zh: "更新成员 6 位 PIN", en: "Member 6-PIN Updated" },
   pool_calibration_updated: { zh: "手动设定满池美元基准", en: "Pool USD Baseline Pinned" },
   pool_calibration_reset: { zh: "恢复满池自动校准", en: "Pool Auto-Calibration Restored" },
+  device_retired: { zh: "退役离线设备（保留历史账本）", en: "Offline Device Retired" },
+  historical_adjustment_applied: { zh: "应用历史用量修正批次", en: "Historical Usage Adjustment Applied" },
 };
 
 function formatAuditAction(actionEnum) {
@@ -7630,6 +7967,7 @@ let appState = {
   editingMemberBlindId: "",
   editingMemberPrevEmailMasked: "",
   batchPolicyOnly: false,
+  lastPolicySyncReceipt: null,
   violations: [],
   expectedClientHashes: [],
   privacyBlur: readBoolPref(PRIVACY_BLUR_STORAGE_KEY, false),
@@ -9317,7 +9655,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.8.1 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.8.2 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -10388,10 +10726,10 @@ async function buildOfflineDemoDataset() {
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: makeDemoPols(300_000, 400_000, 450_000), todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: makeDemoPols(250_000, 350_000, 400_000), todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: makeDemoPols(200_000, 350_000, 400_000), todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.8.1", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: makeDemoPols(150_000, 300_000, 350_000), todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: makeDemoPols(300_000, 400_000, 450_000), todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: makeDemoPols(250_000, 350_000, 400_000), todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: makeDemoPols(200_000, 350_000, 400_000), todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: makeDemoPols(150_000, 300_000, 350_000), todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
       { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: makeDemoPols(100_000, 250_000, 300_000), todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
       { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
@@ -10789,6 +11127,55 @@ function renderEnrollmentPanel(familyId, memberNameMap) {
     }
   }
 
+  // v0.8.2 Unified 5-6 Seat Allocation Hint inside Invite / Enroll panel
+  const enrollBtn = document.getElementById("btn-issue-enroll");
+  if (enrollBtn && enrollBtn.parentElement) {
+    let hintEl = document.getElementById("enroll-seat-allocation-hint");
+    if (!hintEl) {
+      hintEl = el("div", "enroll-seat-hint");
+      hintEl.id = "enroll-seat-allocation-hint";
+      enrollBtn.parentElement.insertBefore(hintEl, enrollBtn);
+    }
+    clearChildren(hintEl);
+    const allMembers = appState.membersData?.members || [];
+    const activeAuth = allMembers.filter(
+      (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
+    );
+    const seatInputs = activeAuth.map((m) => {
+      const p = (m.policies || []).find((x) => x.bucketId === "3p-5h");
+      const mode = p?.allocationMode || (p && Number(p.allocatedPpm || 0) <= 0 ? "excluded" : "auto");
+      return {
+        accountBlindId: m.accountBlindId,
+        mode,
+        requestedAllocatedPpm: p ? Number(p.allocatedPpm || 0) : undefined,
+        isActiveEligible: true,
+      };
+    });
+    const solvedNow = solveSeatAllocationsPpm(seatInputs);
+    const nextSeatInputs =
+      activeAuth.length < 6
+        ? [...seatInputs, { accountBlindId: "next-seat-preview", mode: "auto", isActiveEligible: true }]
+        : seatInputs;
+    const solvedNext = solveSeatAllocationsPpm(nextSeatInputs);
+    const sampleAutoNow = solvedNow.items.find((x) => x.mode === "auto");
+    const sampleAutoNext = solvedNext.items.find((x) => x.mode === "auto");
+    const line1 = el("div", "mono");
+    line1.textContent =
+      t("enrollSeatHintPrefix") +
+      activeAuth.length +
+      "/6" +
+      (sampleAutoNow
+        ? " · " +
+          t("enrollSeatHintSplit") +
+          formatSeatSharePct(sampleAutoNow.allocatedPpm) +
+          (activeAuth.length < 6 && sampleAutoNext
+            ? " → (" + (activeAuth.length + 1) + ") " + formatSeatSharePct(sampleAutoNext.allocatedPpm)
+            : "")
+        : "");
+    hintEl.appendChild(line1);
+    hintEl.appendChild(el("div", "meta-note", t("enrollSeatHintPreserved")));
+  }
+
   refreshJoinUriAndQr(familyId);
 }
 
@@ -10817,9 +11204,276 @@ function refreshJoinUriAndQr(familyId) {
   qrHost.appendChild(renderQrSvg(joinUri));
 }
 
+// ============================================================================
+// v0.8.2 Pure Helpers: Seat Solver (Q38), Policy Receipt, Verification & Refresh
+// ============================================================================
+export const POOL_TOTAL_PPM = 1_000_000;
+
+export function solveSeatAllocationsPpm(seats, poolTotalPpm = POOL_TOTAL_PPM) {
+  const poolTotal = Math.max(0, Math.min(POOL_TOTAL_PPM, Math.round(Number(poolTotalPpm) || POOL_TOTAL_PPM)));
+  const deduped = new Map();
+  for (const s of Array.isArray(seats) ? seats : []) {
+    if (!s || !s.accountBlindId) continue;
+    deduped.set(String(s.accountBlindId), s);
+  }
+  const ordered = Array.from(deduped.values());
+  let fixedSumPpm = 0;
+  const autoIds = [];
+  const prelim = new Map();
+
+  for (const seat of ordered) {
+    const id = String(seat.accountBlindId);
+    const eligible = seat.isActiveEligible !== false;
+    const mode = seat.mode === "fixed" || seat.mode === "excluded" ? seat.mode : "auto";
+    if (!eligible || mode === "excluded") {
+      prelim.set(id, { mode: "excluded", ppm: 0 });
+      continue;
+    }
+    if (mode === "fixed") {
+      const pinned = Math.max(0, Math.min(poolTotal, Math.round(Number(seat.requestedAllocatedPpm) || 0)));
+      fixedSumPpm += pinned;
+      prelim.set(id, { mode: "fixed", ppm: pinned });
+      continue;
+    }
+    autoIds.push(id);
+    prelim.set(id, { mode: "auto", ppm: 0 });
+  }
+
+  const fixedExceedsPool = fixedSumPpm > poolTotal;
+  const remainingPpm = Math.max(0, poolTotal - fixedSumPpm);
+  const autoCount = autoIds.length;
+  const noAutoHeadroom = autoCount > 0 && remainingPpm === 0;
+
+  const autoBonusByAccount = new Map();
+  if (autoCount > 0 && remainingPpm > 0) {
+    const baseShare = Math.floor(remainingPpm / autoCount);
+    const remainder = remainingPpm - baseShare * autoCount;
+    const sortedAuto = [...autoIds].sort((a, b) => a.localeCompare(b));
+    for (let i = 0; i < sortedAuto.length; i++) {
+      const id = sortedAuto[i];
+      const bonus = i < remainder ? 1 : 0;
+      autoBonusByAccount.set(id, bonus);
+      prelim.set(id, { mode: "auto", ppm: baseShare + bonus });
+    }
+  }
+
+  const items = [];
+  const byAccount = new Map();
+  let totalAllocatedPpm = 0;
+  for (const seat of ordered) {
+    const id = String(seat.accountBlindId);
+    const p = prelim.get(id) || { mode: "excluded", ppm: 0 };
+    const item = {
+      accountBlindId: id,
+      mode: p.mode,
+      allocatedPpm: p.ppm,
+      autoRemainderBonus: autoBonusByAccount.get(id) || 0,
+    };
+    items.push(item);
+    byAccount.set(id, item);
+    totalAllocatedPpm += item.allocatedPpm;
+  }
+
+  return {
+    items,
+    byAccount,
+    totalAllocatedPpm,
+    fixedSumPpm,
+    autoCount,
+    fixedExceedsPool,
+    noAutoHeadroom,
+  };
+}
+
+export function formatSeatSharePct(ppm) {
+  const n = Math.max(0, Math.round(Number(ppm) || 0));
+  if (n % 10_000 === 0) return String(n / 10_000) + "%";
+  if (n % 100 === 0) return (n / 10_000).toFixed(n % 1_000 === 0 ? 1 : 2) + "%";
+  return "~" + (n / 10_000).toFixed(2) + "%";
+}
+
+export function formatPolicySyncReceipt(receipt, lang = appState.locale) {
+  const synced = Math.max(0, Math.round(Number(receipt?.syncedDevices ?? 0)));
+  const total = Math.max(synced, Math.round(Number(receipt?.totalActiveDevices ?? 0)));
+  if (lang === "en") {
+    return "Policy saved · synced to " + synced + "/" + total + " devices";
+  }
+  return "策略已保存，已同步 " + synced + "/" + total + " 台设备";
+}
+
+export function formatVerificationStateBadge(state, lang = appState.locale) {
+  const zh = lang !== "en";
+  if (state === "verified") {
+    return { state: "verified", text: zh ? "已核实" : "Verified", pillCls: "pill--ok", dotCls: "status-dot--ok" };
+  }
+  if (state === "pending_peer_sync") {
+    return {
+      state: "pending_peer_sync",
+      text: zh ? "部分设备待同步" : "Peer sync pending",
+      pillCls: "pill--warn",
+      dotCls: "status-dot--L3",
+    };
+  }
+  if (state === "stale_official") {
+    return {
+      state: "stale_official",
+      text: zh ? "官方样本过旧" : "Official sample stale",
+      pillCls: "pill--danger",
+      dotCls: "status-dot--L4",
+    };
+  }
+  return { state: "unknown", text: zh ? "待采样" : "Unsampled", pillCls: "pill--muted", dotCls: "status-dot--muted" };
+}
+
+export function formatCalibrationModeBadge(mode, lang = appState.locale) {
+  const zh = lang !== "en";
+  switch (mode) {
+    case "solo_verified":
+      return { mode, text: zh ? "单人实测校准" : "Solo verified", pillCls: "pill--ok" };
+    case "full_coverage_verified":
+      return { mode, text: zh ? "全员覆盖校准" : "Full-coverage verified", pillCls: "pill--ok" };
+    case "prior_cycle_baseline":
+      return { mode, text: zh ? "上轮基线延续" : "Prior-cycle baseline", pillCls: "pill--accent" };
+    case "manual_override":
+      return { mode, text: zh ? "手动锁定基准" : "Manual override", pillCls: "pill--accent" };
+    default:
+      return { mode: "provisional_default", text: zh ? "默认暂估基准" : "Provisional default", pillCls: "pill--muted" };
+  }
+}
+
+export function formatPricingSourceBadge(sourceOrEntry, lang = appState.locale) {
+  const zh = lang !== "en";
+  let source = "";
+  if (typeof sourceOrEntry === "string") {
+    source = sourceOrEntry.trim();
+  } else if (sourceOrEntry && typeof sourceOrEntry === "object") {
+    if (sourceOrEntry.pricingSource) {
+      source = String(sourceOrEntry.pricingSource);
+    } else if (sourceOrEntry.isFlagshipFallback || sourceOrEntry.pricingStatus === "provisional_priced") {
+      source = "provisional_fallback";
+    } else if (sourceOrEntry.source === "official_table" || sourceOrEntry.source === "official" || sourceOrEntry.source === "synced") {
+      source = "official_table";
+    } else if (sourceOrEntry.source === "provisional_fallback") {
+      source = "provisional_fallback";
+    } else {
+      source = "hub_catalog";
+    }
+  }
+  if (source === "official_table") {
+    return { source: "official_table", text: zh ? "官方价目表" : "Official table", pillCls: "pill--ok" };
+  }
+  if (source === "provisional_fallback") {
+    return { source: "provisional_fallback", text: zh ? "暂估兜底单价" : "Provisional fallback", pillCls: "pill--warn" };
+  }
+  return { source: "hub_catalog", text: zh ? "家庭自定义价目" : "Hub catalog", pillCls: "pill--accent" };
+}
+
+export function localizeRefreshFailureReason(reason, lang = appState.locale) {
+  const zh = lang !== "en";
+  const r = String(reason || "unknown").trim();
+  const map = {
+    account_switched: zh ? "账号已切换" : "Account switched",
+    device_revoked: zh ? "设备已吊销" : "Device revoked",
+    device_retired: zh ? "设备已退役" : "Device retired",
+    ls_unavailable: zh ? "本地语言服务不可用" : "Local LS unavailable",
+    quota_unavailable: zh ? "官方配额不可读取" : "Official quota unavailable",
+    sync_failed: zh ? "同步上报失败" : "Sync upload failed",
+    stale_sample: zh ? "未获取到新官方样本" : "Fresh sample not obtained",
+    lease_expired: zh ? "任务租约已过期" : "Job lease expired",
+    offline: zh ? "设备未在线" : "Device offline",
+    cooldown: zh ? "冷却期内请稍后再试" : "In cooldown — retry later",
+    unknown: zh ? "未知原因" : "Unknown error",
+  };
+  return map[r] || r || (zh ? "未知原因" : "Unknown error");
+}
+
+export function formatDeviceRefreshState(status, failureReason = null, sampleObservedAtMs = null, lang = appState.locale) {
+  const zh = lang !== "en";
+  const st = String(status || "unavailable").trim();
+  if (st === "sending") {
+    return { status: st, label: zh ? "正在发送…" : "Sending…", terminal: false, disabled: true, pillCls: "pill--muted" };
+  }
+  if (st === "queued" || st === "pending") {
+    return { status: "queued", label: zh ? "等待领取" : "Queued", terminal: false, disabled: true, pillCls: "pill--warn" };
+  }
+  if (st === "running") {
+    return { status: "running", label: zh ? "执行中" : "Running", terminal: false, disabled: true, pillCls: "pill--accent" };
+  }
+  if (st === "completed") {
+    const timeStr = sampleObservedAtMs ? formatShortTime(Number(sampleObservedAtMs)) : "";
+    return {
+      status: "completed",
+      label: (zh ? "已完成" : "Completed") + (timeStr ? " · " + timeStr : ""),
+      terminal: true,
+      disabled: false,
+      pillCls: "pill--ok",
+    };
+  }
+  if (st === "failed") {
+    return {
+      status: "failed",
+      label: (zh ? "失败：" : "Failed: ") + localizeRefreshFailureReason(failureReason, lang),
+      terminal: true,
+      disabled: false,
+      pillCls: "pill--danger",
+    };
+  }
+  if (st === "expired") {
+    return { status: "expired", label: zh ? "已超时" : "Expired", terminal: true, disabled: false, pillCls: "pill--danger" };
+  }
+  if (st === "cooldown") {
+    return { status: st, label: zh ? "稍后重试" : "Try later", terminal: true, disabled: false, pillCls: "pill--warn" };
+  }
+  if (st === "offline") {
+    return { status: st, label: zh ? "设备未连接" : "Device offline", terminal: true, disabled: false, pillCls: "pill--muted" };
+  }
+  return {
+    status: "unavailable",
+    label: (zh ? "失败：" : "Failed: ") + localizeRefreshFailureReason(failureReason || st, lang),
+    terminal: true,
+    disabled: false,
+    pillCls: "pill--danger",
+  };
+}
+
+function formatSignedUsdFromMicro(micro) {
+  const n = Number(micro || 0);
+  const absStr = "$" + (Math.abs(n) / 1_000_000).toFixed(2);
+  if (n > 0) return "+" + absStr;
+  if (n < 0) return "-" + absStr;
+  return absStr;
+}
+
+function getPoolVerificationByBucket() {
+  const map = new Map();
+  const pvList = appState.summary?.liveState?.poolVerification || [];
+  for (const pv of pvList) {
+    if (pv && pv.bucketId) map.set(pv.bucketId, pv);
+  }
+  const recons = appState.summary?.liveState?.reconciliation || [];
+  for (const r of recons) {
+    if (!r || !r.bucketId) continue;
+    if (!map.has(r.bucketId) && (r.verificationState || r.coveredDeviceCount != null || r.officialSampleAtMs != null)) {
+      map.set(r.bucketId, {
+        bucketId: r.bucketId,
+        state: r.verificationState || "unknown",
+        coveredDeviceCount: r.coveredDeviceCount ?? 0,
+        expectedDeviceCount: r.expectedDeviceCount ?? 0,
+        officialSampleAtMs: r.officialSampleAtMs ?? null,
+        lastUploadAtMs: r.lastUploadAtMs ?? null,
+        verifiedThroughAtMs: r.verifiedThroughAtMs ?? null,
+        calibrationMode: r.calibrationMode ?? null,
+      });
+    }
+  }
+  return map;
+}
+
 const BUCKET_POLICY_DOM_SPEC = [
   {
     bucketId: "3p-5h",
+    modeId: "member-mode-3p-5h",
+    ppmReadoutId: "member-ppm-3p-5h",
     allocId: "member-alloc-pct",
     burstId: "member-burst-pct",
     freezeId: "member-freeze-3p-5h",
@@ -10832,6 +11486,8 @@ const BUCKET_POLICY_DOM_SPEC = [
   },
   {
     bucketId: "3p-weekly",
+    modeId: "member-mode-3p-weekly",
+    ppmReadoutId: "member-ppm-3p-weekly",
     allocId: "member-alloc-3p-weekly",
     burstId: "member-burst-3p-weekly",
     freezeId: "member-freeze-3p-weekly",
@@ -10844,6 +11500,8 @@ const BUCKET_POLICY_DOM_SPEC = [
   },
   {
     bucketId: "gemini-5h",
+    modeId: "member-mode-gemini-5h",
+    ppmReadoutId: "member-ppm-gemini-5h",
     allocId: "member-alloc-gemini-5h",
     burstId: "member-burst-gemini-5h",
     freezeId: "member-freeze-gemini-5h",
@@ -10856,6 +11514,8 @@ const BUCKET_POLICY_DOM_SPEC = [
   },
   {
     bucketId: "gemini-weekly",
+    modeId: "member-mode-gemini-weekly",
+    ppmReadoutId: "member-ppm-gemini-weekly",
     allocId: "member-alloc-gemini-weekly",
     burstId: "member-burst-gemini-weekly",
     freezeId: "member-freeze-gemini-weekly",
@@ -10868,55 +11528,242 @@ const BUCKET_POLICY_DOM_SPEC = [
   },
 ];
 
-function update4BucketPolicySums() {
+function ensureV082PolicyFormControls() {
+  const wrap = document.getElementById("member-4bucket-wrap");
+  if (!wrap) return;
+
+  // Inject per-bucket allocationMode selector + exact ppm readout inside each policy-bucket-card
+  for (const spec of BUCKET_POLICY_DOM_SPEC) {
+    const allocIn = document.getElementById(spec.allocId);
+    if (allocIn) allocIn.step = "0.01";
+    const card = allocIn ? allocIn.closest(".policy-bucket-card") : null;
+    if (card && !document.getElementById(spec.modeId)) {
+      const head = card.querySelector(".policy-bucket-card__head");
+      const modeRow = el("div", "policy-mode-row");
+      const sel = el("select", "input input--sm policy-mode-select");
+      sel.id = spec.modeId;
+      sel.setAttribute("aria-label", formatBucketShortLabel(spec.bucketId) + " " + t("policyModeLabel"));
+      const optAuto = el("option", "", t("policyModeAuto"));
+      optAuto.value = "auto";
+      const optFixed = el("option", "", t("policyModeFixed"));
+      optFixed.value = "fixed";
+      const optExcl = el("option", "", t("policyModeExcluded"));
+      optExcl.value = "excluded";
+      sel.append(optAuto, optFixed, optExcl);
+      sel.addEventListener("change", () => {
+        if (sel.value === "excluded" && allocIn) allocIn.value = "0";
+        update4BucketPolicySums();
+      });
+      const readout = el("span", "policy-ppm-readout mono");
+      readout.id = spec.ppmReadoutId;
+      modeRow.append(sel, readout);
+      if (head && head.nextSibling) {
+        card.insertBefore(modeRow, head.nextSibling);
+      } else {
+        card.appendChild(modeRow);
+      }
+    } else if (document.getElementById(spec.modeId)) {
+      const sel = document.getElementById(spec.modeId);
+      const opts = sel.querySelectorAll("option");
+      if (opts[0]) opts[0].textContent = t("policyModeAuto");
+      if (opts[1]) opts[1].textContent = t("policyModeFixed");
+      if (opts[2]) opts[2].textContent = t("policyModeExcluded");
+    }
+  }
+
+  // Inject effectiveMode selector + auto-split + preview button bar above #policy-validation-msg
+  let bar = document.getElementById("policy-v082-bar");
+  const valMsg = document.getElementById("policy-validation-msg");
+  if (!bar) {
+    bar = el("div", "policy-v082-bar");
+    bar.id = "policy-v082-bar";
+    const effField = el("label", "field policy-v082-bar__field");
+    const effLbl = el("span", "field__label", t("policyEffectiveModeLabel"));
+    effLbl.id = "member-effective-mode-lbl";
+    const effSel = el("select", "input input--sm");
+    effSel.id = "member-policy-effective-mode";
+    const optNext = el("option", "", t("policyEffectiveNextWindow"));
+    optNext.value = "next_window";
+    const optImm = el("option", "", t("policyEffectiveImmediate"));
+    optImm.value = "immediate";
+    effSel.append(optNext, optImm);
+    effField.append(effLbl, effSel);
+
+    const actions = el("div", "btn-row");
+    const splitBtn = el("button", "btn btn--ghost btn--sm", t("btnAutoSplitSeats"));
+    splitBtn.id = "btn-auto-split-seats";
+    splitBtn.type = "button";
+    splitBtn.addEventListener("click", () => {
+      for (const spec of BUCKET_POLICY_DOM_SPEC) {
+        const modeSel = document.getElementById(spec.modeId);
+        if (modeSel) modeSel.value = "auto";
+      }
+      update4BucketPolicySums(true);
+    });
+
+    const previewBtn = el("button", "btn btn--secondary btn--sm", t("btnPreviewPolicyDiff"));
+    previewBtn.id = "btn-preview-policy-diff";
+    previewBtn.type = "button";
+    previewBtn.addEventListener("click", () => void openPolicyPreviewModal());
+
+    actions.append(splitBtn, previewBtn);
+    bar.append(effField, actions);
+    if (valMsg && valMsg.parentElement === wrap) {
+      wrap.insertBefore(bar, valMsg);
+    } else {
+      wrap.appendChild(bar);
+    }
+  } else {
+    const effLbl = document.getElementById("member-effective-mode-lbl");
+    if (effLbl) effLbl.textContent = t("policyEffectiveModeLabel");
+    const effSel = document.getElementById("member-policy-effective-mode");
+    if (effSel) {
+      const opts = effSel.querySelectorAll("option");
+      if (opts[0]) opts[0].textContent = t("policyEffectiveNextWindow");
+      if (opts[1]) opts[1].textContent = t("policyEffectiveImmediate");
+    }
+    const splitBtn = document.getElementById("btn-auto-split-seats");
+    if (splitBtn) splitBtn.textContent = t("btnAutoSplitSeats");
+    const previewBtn = document.getElementById("btn-preview-policy-diff");
+    if (previewBtn) previewBtn.textContent = t("btnPreviewPolicyDiff");
+  }
+}
+
+function solveBucketStateFromForm(spec, editingId, applyToAll, isRestricted) {
   const members = appState.membersData?.members || [];
-  const editingId = (document.getElementById("member-blind-id")?.value?.trim() || appState.editingMemberBlindId || "").toLowerCase();
-  const applyToAll = Boolean(appState.batchPolicyOnly || document.getElementById("member-policy-apply-all")?.checked);
-  const isRestricted = !applyToAll && document.getElementById("member-access-policy")?.value === "restricted";
   const activeAuthMembers = members.filter(
     (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
   );
+  const modeSel = document.getElementById(spec.modeId);
+  const formMode = isRestricted
+    ? "excluded"
+    : modeSel && (modeSel.value === "fixed" || modeSel.value === "excluded" || modeSel.value === "auto")
+      ? modeSel.value
+      : "fixed";
+  const rawPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.allocId)?.value || 0)));
+  const requestedPpm = formMode === "excluded" ? 0 : Math.round(rawPct * 10_000);
+
+  const seats = [];
+  if (applyToAll) {
+    const targets = activeAuthMembers.length > 0 ? activeAuthMembers : [{ accountBlindId: editingId || "seat-0" }];
+    for (const m of targets) {
+      seats.push({
+        accountBlindId: m.accountBlindId,
+        mode: formMode,
+        requestedAllocatedPpm: requestedPpm,
+        isActiveEligible: true,
+      });
+    }
+  } else {
+    let sawEditing = false;
+    for (const m of members) {
+      const id = m.accountBlindId;
+      const isTarget = Boolean(editingId) && id.toLowerCase() === editingId;
+      if (isTarget) {
+        sawEditing = true;
+        seats.push({
+          accountBlindId: id,
+          mode: formMode,
+          requestedAllocatedPpm: requestedPpm,
+          isActiveEligible: !isRestricted && (document.getElementById("member-status")?.value || "active") === "active",
+        });
+        continue;
+      }
+      const eligible = m.accessPolicy === "authorized" && (m.status || "active") === "active";
+      const p = (m.policies || []).find((x) => x.bucketId === spec.bucketId);
+      const otherMode = !eligible
+        ? "excluded"
+        : p?.allocationMode || (p ? (Number(p.allocatedPpm || 0) <= 0 ? "excluded" : "fixed") : "auto");
+      seats.push({
+        accountBlindId: id,
+        mode: otherMode,
+        requestedAllocatedPpm: p ? Number(p.allocatedPpm || 0) : undefined,
+        isActiveEligible: eligible,
+      });
+    }
+    if (!sawEditing) {
+      const targetId = editingId || "new-seat-draft";
+      seats.push({
+        accountBlindId: targetId,
+        mode: formMode,
+        requestedAllocatedPpm: requestedPpm,
+        isActiveEligible: !isRestricted && (document.getElementById("member-status")?.value || "active") === "active",
+      });
+    }
+  }
+  const solved = solveSeatAllocationsPpm(seats);
+  const effectiveTargetId = applyToAll
+    ? (activeAuthMembers[0]?.accountBlindId || editingId || "seat-0")
+    : (editingId || "new-seat-draft");
+  const targetItem = solved.byAccount.get(effectiveTargetId) || solved.items.find((x) => x.accountBlindId.toLowerCase() === effectiveTargetId) || null;
+  return { solved, formMode, targetItem, requestedPpm };
+}
+
+function update4BucketPolicySums(syncAutoInputs = false) {
+  const shouldSyncAuto = syncAutoInputs === true;
+  ensureV082PolicyFormControls();
+  const editingId = (document.getElementById("member-blind-id")?.value?.trim() || appState.editingMemberBlindId || "").toLowerCase();
+  const applyToAll = Boolean(appState.batchPolicyOnly || document.getElementById("member-policy-apply-all")?.checked);
+  const isRestricted = !applyToAll && document.getElementById("member-access-policy")?.value === "restricted";
+
+  const effSel = document.getElementById("member-policy-effective-mode");
+  if (effSel) {
+    if (isRestricted) {
+      effSel.value = "immediate";
+      effSel.disabled = true;
+    } else {
+      effSel.disabled = false;
+    }
+  }
 
   let sumError = false;
+  let fixedExceedsError = false;
   let burstBelowFloorError = false;
   let tailBelowBurstError = false;
 
   for (const spec of BUCKET_POLICY_DOM_SPEC) {
-    const floorPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.allocId)?.value || 0)));
-    const burstPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.burstId)?.value || 0)));
-    const tailBurstPct = isRestricted ? 0 : Math.max(0, Math.min(100, Number(document.getElementById(spec.tailBurstId)?.value || 0)));
+    const { solved, formMode, targetItem } = solveBucketStateFromForm(spec, editingId, applyToAll, isRestricted);
+    const allocIn = document.getElementById(spec.allocId);
+    const resolvedPpm = isRestricted ? 0 : (targetItem ? targetItem.allocatedPpm : 0);
+    if (allocIn) {
+      allocIn.disabled = isRestricted || formMode === "excluded";
+      if (formMode === "excluded" || isRestricted) {
+        allocIn.value = "0";
+      } else if (formMode === "auto" && shouldSyncAuto) {
+        allocIn.value = String(Math.round((resolvedPpm / 10_000) * 100) / 100);
+      }
+    }
+    const readout = document.getElementById(spec.ppmReadoutId);
+    if (readout) {
+      readout.textContent =
+        formatSeatSharePct(resolvedPpm) + " (" + resolvedPpm.toLocaleString("en-US") + " ppm)";
+    }
+
+    const floorPpm = resolvedPpm;
+    const burstPpm = isRestricted ? 0 : Math.round(Math.max(0, Math.min(100, Number(document.getElementById(spec.burstId)?.value || 0))) * 10_000);
+    const tailBurstPpm = isRestricted ? 0 : Math.round(Math.max(0, Math.min(100, Number(document.getElementById(spec.tailBurstId)?.value || 0))) * 10_000);
     const tailMins = Math.max(0, Math.min(10080, Number(document.getElementById(spec.tailMinsId)?.value ?? spec.defTailMins)));
 
-    if (!isRestricted) {
-      if (burstPct + 1e-6 < floorPct) burstBelowFloorError = true;
-      if (tailBurstPct + 1e-6 < floorPct || (tailMins > 0 && tailBurstPct + 1e-6 < burstPct)) {
+    if (!isRestricted && formMode !== "excluded") {
+      if (burstPpm + 100 < floorPpm) burstBelowFloorError = true;
+      if (tailBurstPpm + 100 < floorPpm || (tailMins > 0 && tailBurstPpm + 100 < burstPpm)) {
         tailBelowBurstError = true;
       }
     }
 
-    let totalPct = 0;
-    if (applyToAll) {
-      const seatCount = Math.max(1, activeAuthMembers.length);
-      totalPct = Math.round(floorPct * seatCount * 10) / 10;
-    } else {
-      let othersPct = 0;
-      for (const m of members) {
-        if (m.accountBlindId.toLowerCase() === editingId) continue;
-        if (m.accessPolicy === "restricted" || (m.status && m.status !== "active")) continue;
-        const p = (m.policies || []).find((x) => x.bucketId === spec.bucketId);
-        if (p) othersPct += Number(p.allocatedPpm || 0) / 10_000;
-      }
-      totalPct = Math.round((othersPct + floorPct) * 10) / 10;
-    }
-    if (totalPct > 100) sumError = true;
+    if (solved.fixedExceedsPool) fixedExceedsError = true;
+    const totalPpm = solved.totalAllocatedPpm;
+    if (totalPpm > POOL_TOTAL_PPM) sumError = true;
+
     const pill = document.getElementById(spec.sumPillId);
     if (pill) {
-      pill.textContent = totalPct.toFixed(0) + "% / 100%";
-      pill.className = totalPct > 100 ? "pill pill--danger mono" : "pill pill--muted mono";
+      const pctDisp = (totalPpm / 10_000).toFixed(totalPpm % 10_000 === 0 ? 0 : 2);
+      pill.textContent = pctDisp + "% / 100% (" + totalPpm.toLocaleString("en-US") + " ppm)";
+      pill.className = totalPpm > POOL_TOTAL_PPM || solved.fixedExceedsPool ? "pill pill--danger mono" : "pill pill--muted mono";
     }
   }
 
-  const hasError = burstBelowFloorError || tailBelowBurstError || sumError;
+  const hasError = burstBelowFloorError || tailBelowBurstError || sumError || fixedExceedsError;
   const msgEl = document.getElementById("policy-validation-msg");
   const saveBtn = document.getElementById("btn-save-member");
   if (msgEl) {
@@ -10926,6 +11773,9 @@ function update4BucketPolicySums() {
     } else if (tailBelowBurstError) {
       msgEl.textContent = t("policyErrTailBelowBurst");
       msgEl.classList.remove("is-hidden");
+    } else if (fixedExceedsError) {
+      msgEl.textContent = t("policyErrFixedExceedsPool");
+      msgEl.classList.remove("is-hidden");
     } else if (sumError) {
       msgEl.textContent = t("policyErrSumExceeds100");
       msgEl.classList.remove("is-hidden");
@@ -10934,6 +11784,520 @@ function update4BucketPolicySums() {
     }
   }
   if (saveBtn) saveBtn.disabled = hasError;
+}
+
+function buildPolicyFormSubmissionContext() {
+  const isBatchOnly = Boolean(appState.batchPolicyOnly);
+  const applyToAllAuthorized = Boolean(
+    isBatchOnly || document.getElementById("member-policy-apply-all")?.checked,
+  );
+  const authMembers = (appState.membersData?.members || []).filter(
+    (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
+  );
+  const accessPolicy = isBatchOnly
+    ? "authorized"
+    : document.getElementById("member-access-policy")?.value || "authorized";
+  const rawEffectiveMode = document.getElementById("member-policy-effective-mode")?.value || "next_window";
+  const effectiveMode = accessPolicy === "restricted" ? "immediate" : (rawEffectiveMode === "immediate" ? "immediate" : "next_window");
+  return { isBatchOnly, applyToAllAuthorized, authMembers, accessPolicy, effectiveMode };
+}
+
+function buildPoliciesFromForm(accountBlindId, accessPolicy, applyToAllAuthorized) {
+  const isRestricted = accessPolicy === "restricted";
+  return BUCKET_POLICY_DOM_SPEC.map((spec) => {
+    if (isRestricted) {
+      return {
+        accountBlindId,
+        bucketId: spec.bucketId,
+        allocationMode: "excluded",
+        allocatedPpm: 0,
+        burstMaxPpm: 0,
+        elasticFreezeFloorPpm: 1_000_000,
+        tailBurstMaxPpm: 0,
+        tailPoolFloorPpm: 1_000_000,
+        tailWindowMinutes: spec.defTailMins,
+        hardBlockEnabled: true,
+      };
+    }
+    const { formMode, targetItem } = solveBucketStateFromForm(spec, accountBlindId.toLowerCase(), applyToAllAuthorized, false);
+    const allocatedPpm = targetItem ? targetItem.allocatedPpm : 0;
+    const bPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.burstId)?.value || 0)));
+    const frPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.freezeId)?.value ?? 60)));
+    const tbPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.tailBurstId)?.value ?? 40)));
+    const tfPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.tailFloorId)?.value ?? 50)));
+    const tMins = Math.max(0, Math.min(10080, Math.round(Number(document.getElementById(spec.tailMinsId)?.value ?? spec.defTailMins))));
+    const hb = document.getElementById(spec.hardBlockId) ? Boolean(document.getElementById(spec.hardBlockId).checked) : true;
+    const burstMaxPpm = formMode === "excluded" ? 0 : Math.max(allocatedPpm, Math.round(bPct * 10_000));
+    const tailBurstMaxPpm = formMode === "excluded" ? 0 : Math.max(burstMaxPpm, Math.round(tbPct * 10_000));
+    return {
+      accountBlindId,
+      bucketId: spec.bucketId,
+      allocationMode: formMode,
+      allocatedPpm,
+      burstMaxPpm,
+      elasticFreezeFloorPpm: Math.round(frPct * 10_000),
+      tailBurstMaxPpm,
+      tailPoolFloorPpm: Math.round(tfPct * 10_000),
+      tailWindowMinutes: tMins,
+      hardBlockEnabled: hb,
+    };
+  });
+}
+
+function buildDemoPolicyPreviewResponse(policies, applyToAllAuthorized, effectiveMode) {
+  const members = appState.membersData?.members || [];
+  const liveLedger = appState.summary?.liveState?.liveLedger || [];
+  const items = [];
+  const warnings = [];
+  const bucketTotalsPpm = {};
+  for (const spec of BUCKET_POLICY_DOM_SPEC) {
+    const pSubmitted = policies.find((x) => x.bucketId === spec.bucketId);
+    const editId = pSubmitted?.accountBlindId || "";
+    const { solved } = solveBucketStateFromForm(spec, editId.toLowerCase(), applyToAllAuthorized, false);
+    bucketTotalsPpm[spec.bucketId] = solved.totalAllocatedPpm;
+    if (solved.fixedExceedsPool) warnings.push({ bucketId: spec.bucketId, reason: "fixed_sum_exceeds_pool" });
+    if (solved.noAutoHeadroom) warnings.push({ bucketId: spec.bucketId, reason: "no_auto_headroom" });
+    for (const solvedItem of solved.items) {
+      const m = members.find((x) => x.accountBlindId === solvedItem.accountBlindId);
+      const curPol = (m?.policies || []).find((x) => x.bucketId === spec.bucketId);
+      const curAlloc = curPol ? Number(curPol.allocatedPpm || 0) : 250_000;
+      const curCeil = curPol ? Number(curPol.burstMaxPpm || curAlloc) : curAlloc;
+      const liveRow = liveLedger.find((l) => l.accountBlindId === solvedItem.accountBlindId && l.bucketId === spec.bucketId);
+      const curUsed = Number(liveRow?.usedEstimatedPpm || 0);
+      const propCeil = solvedItem.allocatedPpm;
+      const wouldRestrict = effectiveMode === "immediate" && curUsed >= propCeil && propCeil < curCeil;
+      if (wouldRestrict) {
+        warnings.push({ bucketId: spec.bucketId, accountBlindId: solvedItem.accountBlindId, reason: "immediate_over_limit" });
+      }
+      if (curPol?.allocationMode === "fixed" && solvedItem.allocatedPpm < curAlloc) {
+        warnings.push({ bucketId: spec.bucketId, accountBlindId: solvedItem.accountBlindId, reason: "fixed_share_reduced" });
+      }
+      items.push({
+        accountBlindId: solvedItem.accountBlindId,
+        bucketId: spec.bucketId,
+        allocationMode: solvedItem.mode,
+        currentAllocatedPpm: curAlloc,
+        proposedAllocatedPpm: solvedItem.allocatedPpm,
+        currentEffectiveCeilingPpm: curCeil,
+        proposedEffectiveCeilingPpm: propCeil,
+        currentUsedPpm: curUsed,
+        wouldImmediatelyRestrict: wouldRestrict,
+      });
+    }
+  }
+  const activeDevices = (appState.membersData?.devices || []).filter((d) => d.status === "active" && !(d.retiredAtMs > 0));
+  return {
+    ok: true,
+    effectiveMode,
+    recommendedEffectiveMode: warnings.some((w) => w.reason === "immediate_over_limit") ? "next_window" : effectiveMode,
+    bucketTotalsPpm,
+    items,
+    warnings,
+    syncReceipt: {
+      policyRevision: Number(appState.summary?.family?.policyRevision || 1),
+      syncedDevices: activeDevices.length,
+      totalActiveDevices: activeDevices.length,
+    },
+    serverTimeMs: Date.now(),
+  };
+}
+
+async function openPolicyPreviewModal() {
+  const ctx = buildPolicyFormSubmissionContext();
+  let accountBlindId = document.getElementById("member-blind-id")?.value?.trim().toLowerCase() || "";
+  if (ctx.isBatchOnly) {
+    accountBlindId = ctx.authMembers[0]?.accountBlindId || "";
+  } else if (!accountBlindId) {
+    const email = document.getElementById("member-email-local")?.value?.trim() || "";
+    if (email && vaultState.unlocked) {
+      accountBlindId = await computeAccountBlindId(vaultState.kBlind, email);
+    }
+  }
+  if (!/^[0-9a-f]{64}$/.test(accountBlindId)) {
+    showBanner(ctx.isBatchOnly ? t("msgBatchPolicyNoAuth") : t("msgNeedValidBlindId"), "warn");
+    return;
+  }
+  const policies = buildPoliciesFromForm(accountBlindId, ctx.accessPolicy, ctx.applyToAllAuthorized);
+
+  let chosenMode = ctx.effectiveMode;
+  let applyBtnRef = null;
+  let confirmRequired = false;
+  let confirmChecked = false;
+
+  openModal({
+    title: t("policyPreviewTitle"),
+    buildBody: (body) => {
+      body.appendChild(el("p", "muted-small", t("policyPreviewDesc")));
+      const modeRow = el("label", "field");
+      modeRow.appendChild(el("span", "field__label", t("policyEffectiveModeLabel")));
+      const modeSel = el("select", "input input--sm");
+      const oNext = el("option", "", t("policyEffectiveNextWindow"));
+      oNext.value = "next_window";
+      const oImm = el("option", "", t("policyEffectiveImmediate"));
+      oImm.value = "immediate";
+      modeSel.append(oNext, oImm);
+      modeSel.value = chosenMode;
+      modeSel.disabled = ctx.accessPolicy === "restricted";
+      modeRow.appendChild(modeSel);
+      body.appendChild(modeRow);
+
+      const contentHost = el("div", "stack-list");
+      contentHost.appendChild(el("div", "meta-note", t("policyPreviewLoading")));
+      body.appendChild(contentHost);
+
+      const refreshPreview = async () => {
+        clearChildren(contentHost);
+        contentHost.appendChild(el("div", "meta-note", t("policyPreviewLoading")));
+        if (applyBtnRef) applyBtnRef.disabled = true;
+        try {
+          const preview = appState.isDemo
+            ? buildDemoPolicyPreviewResponse(policies, ctx.applyToAllAuthorized, chosenMode)
+            : await apiFetch("/api/v1/dashboard/policies/preview", {
+                method: "POST",
+                body: JSON.stringify({
+                  policies,
+                  ...(ctx.applyToAllAuthorized && ctx.accessPolicy !== "restricted" ? { applyToAllAuthorized: true } : {}),
+                  effectiveMode: chosenMode,
+                }),
+              });
+          clearChildren(contentHost);
+
+          // Bucket exact ppm totals strip
+          const totalsWrap = el("div", "policy-preview-summary");
+          for (const [bid, totalPpm] of Object.entries(preview.bucketTotalsPpm || {})) {
+            const over = Number(totalPpm) > POOL_TOTAL_PPM;
+            totalsWrap.appendChild(
+              el(
+                "span",
+                over ? "pill pill--danger mono" : "pill pill--ok mono",
+                formatBucketShortLabel(bid) + ": " + Number(totalPpm).toLocaleString("en-US") + " / 1,000,000 ppm",
+              ),
+            );
+          }
+          contentHost.appendChild(totalsWrap);
+
+          const warns = Array.isArray(preview.warnings) ? preview.warnings : [];
+          const hasFatal = warns.some((w) => w.reason === "fixed_sum_exceeds_pool");
+          confirmRequired = warns.some(
+            (w) => w.reason === "fixed_share_reduced" || (chosenMode === "immediate" && w.reason === "immediate_over_limit"),
+          );
+          confirmChecked = !confirmRequired;
+
+          if (warns.length > 0) {
+            const warnBox = el("div", "policy-preview-warns");
+            const seenReasons = new Set();
+            for (const w of warns) {
+              if (seenReasons.has(w.reason)) continue;
+              seenReasons.add(w.reason);
+              const txt =
+                w.reason === "fixed_sum_exceeds_pool"
+                  ? t("policyPreviewWarnFixedExceeds")
+                  : w.reason === "no_auto_headroom"
+                    ? t("policyPreviewWarnNoAutoHeadroom")
+                    : w.reason === "immediate_over_limit"
+                      ? t("policyPreviewWarnImmediateOver")
+                      : t("policyPreviewWarnFixedReduced");
+              warnBox.appendChild(
+                el(
+                  "div",
+                  w.reason === "fixed_sum_exceeds_pool" || w.reason === "immediate_over_limit"
+                    ? "policy-preview-warn policy-preview-warn--danger"
+                    : "policy-preview-warn",
+                  txt,
+                ),
+              );
+            }
+            contentHost.appendChild(warnBox);
+          }
+
+          const items = Array.isArray(preview.items) ? preview.items : [];
+          if (items.length === 0) {
+            contentHost.appendChild(el("div", "empty-hint", t("policyPreviewEmpty")));
+          } else {
+            const tw = el("div", "policy-preview-table-wrap");
+            const tbl = el("table", "data-table data-table--dense");
+            const thead = el("thead");
+            const hr = el("tr");
+            for (const key of [
+              "policyPreviewThMember",
+              "policyPreviewThBucket",
+              "policyPreviewThMode",
+              "policyPreviewThDiff",
+              "policyPreviewThUsage",
+              "policyPreviewThImpact",
+            ]) {
+              hr.appendChild(el("th", "", t(key)));
+            }
+            thead.appendChild(hr);
+            tbl.appendChild(thead);
+
+            const tb = el("tbody");
+            for (const item of items) {
+              const tr = el("tr");
+              const nm = lastMemberNameMap.get(item.accountBlindId) || shortHex(item.accountBlindId);
+              tr.appendChild(el("td", "privacy-sensitive", nm));
+              tr.appendChild(el("td", "", formatBucketShortLabel(item.bucketId)));
+              const modeTxt =
+                item.allocationMode === "fixed"
+                  ? t("policyTagFixed")
+                  : item.allocationMode === "excluded"
+                    ? t("policyTagExcluded")
+                    : "auto";
+              tr.appendChild(el("td", "mono", modeTxt));
+              tr.appendChild(
+                el(
+                  "td",
+                  "mono",
+                  formatSeatSharePct(item.currentAllocatedPpm) + " → " + formatSeatSharePct(item.proposedAllocatedPpm),
+                ),
+              );
+              tr.appendChild(el("td", "mono", formatPctFromPpm(item.currentUsedPpm)));
+              const tdImp = el("td");
+              tdImp.appendChild(
+                el(
+                  "span",
+                  item.wouldImmediatelyRestrict ? "pill pill--danger" : "pill pill--ok",
+                  item.wouldImmediatelyRestrict ? t("policyPreviewImpactRestrict") : t("policyPreviewImpactOk"),
+                ),
+              );
+              tr.appendChild(tdImp);
+              tb.appendChild(tr);
+            }
+            tbl.appendChild(tb);
+            tw.appendChild(tbl);
+            contentHost.appendChild(tw);
+          }
+
+          if (confirmRequired && !hasFatal) {
+            const chkLbl = el("label", "policy-confirm-check");
+            const chk = el("input");
+            chk.type = "checkbox";
+            chk.addEventListener("change", () => {
+              confirmChecked = chk.checked;
+              if (applyBtnRef) applyBtnRef.disabled = hasFatal || !confirmChecked;
+            });
+            chkLbl.append(chk, el("span", "", t("policyPreviewConfirmReduce")));
+            contentHost.appendChild(chkLbl);
+          }
+          if (applyBtnRef) applyBtnRef.disabled = hasFatal || !confirmChecked;
+        } catch (err) {
+          clearChildren(contentHost);
+          contentHost.appendChild(el("div", "policy-preview-warn policy-preview-warn--danger", t("policyPreviewFail") + err.message));
+          if (applyBtnRef) applyBtnRef.disabled = true;
+        }
+      };
+
+      modeSel.addEventListener("change", () => {
+        chosenMode = modeSel.value === "immediate" ? "immediate" : "next_window";
+        const formEff = document.getElementById("member-policy-effective-mode");
+        if (formEff && !formEff.disabled) formEff.value = chosenMode;
+        void refreshPreview();
+      });
+      void refreshPreview();
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const applyBtn = el("button", "btn btn--primary", t("policyPreviewBtnApply"));
+      applyBtn.type = "button";
+      applyBtn.disabled = true;
+      applyBtnRef = applyBtn;
+      applyBtn.addEventListener("click", () => {
+        const formEff = document.getElementById("member-policy-effective-mode");
+        if (formEff && !formEff.disabled) formEff.value = chosenMode;
+        closeModal();
+        const form = document.getElementById("form-add-member");
+        if (form) form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event("submit", { cancelable: true }));
+      });
+      foot.append(cancelBtn, applyBtn);
+    },
+  });
+}
+
+function openHistoricalAdjustmentModal() {
+  let activePreview = null;
+  let activeBatchId = "";
+  let activeReasonKind = "fork_dedup_and_pricing";
+  let appliedBatches = new Set();
+  let applyBtnRef = null;
+
+  openModal({
+    title: t("modalAdjTitle"),
+    buildBody: (body) => {
+      body.appendChild(el("p", "muted-small", t("modalAdjDesc")));
+      const controls = el("div", "inline-pair");
+      const rField = el("label", "field");
+      rField.appendChild(el("span", "field__label", t("adjReasonLabel")));
+      const rSel = el("select", "input input--sm");
+      rSel.id = "adj-reason-kind";
+      const opts = [
+        ["fork_dedup_and_pricing", t("adjReasonBoth")],
+        ["fork_dedup", t("adjReasonForkDedup")],
+        ["pricing_revaluation", t("adjReasonPricing")],
+        ["manual_backfill", t("adjReasonBackfill")],
+      ];
+      for (const [val, txt] of opts) {
+        const o = el("option", "", txt);
+        o.value = val;
+        rSel.appendChild(o);
+      }
+      rField.appendChild(rSel);
+
+      const pBtnWrap = el("div", "field field--end");
+      const prevBtn = el("button", "btn btn--secondary btn--sm", t("btnAdjPreview"));
+      prevBtn.id = "btn-run-adj-preview";
+      prevBtn.type = "button";
+      pBtnWrap.appendChild(prevBtn);
+      controls.append(rField, pBtnWrap);
+      body.appendChild(controls);
+
+      body.appendChild(el("div", "adj-reval-note", t("adjRevalNotNewSpendNote")));
+
+      const host = el("div", "stack-list");
+      host.id = "adj-preview-host";
+      body.appendChild(host);
+
+      const renderPreviewResult = (res) => {
+        clearChildren(host);
+        const windows = Array.isArray(res?.affectedWindows) ? res.affectedWindows : [];
+        const totalForkDelta = windows.reduce((s, w) => s + Number(w.forkDedupDeltaMicroUsd || 0), 0);
+        const totalPricingDelta = windows.reduce((s, w) => s + Number(w.pricingRevaluationDeltaMicroUsd || 0), 0);
+
+        const grid = el("div", "adj-summary-grid");
+        const addMetric = (k, v) => {
+          const mc = el("div", "adj-metric-card");
+          mc.appendChild(el("span", "adj-metric-card__k", k));
+          mc.appendChild(el("span", "adj-metric-card__v mono", v));
+          grid.appendChild(mc);
+        };
+        addMetric(t("adjSummaryWindows"), String(windows.length));
+        addMetric(
+          t("adjSummaryBeforeAfter"),
+          formatUsdFromMicro(res?.totalBeforeCostMicroUsd || 0) + " → " + formatUsdFromMicro(res?.totalAfterCostMicroUsd || 0),
+        );
+        addMetric(t("adjSummaryForkDelta"), formatSignedUsdFromMicro(totalForkDelta));
+        addMetric(t("adjSummaryPricingDelta"), formatSignedUsdFromMicro(totalPricingDelta));
+        host.appendChild(grid);
+
+        if (windows.length === 0) {
+          host.appendChild(el("div", "empty-hint", t("adjEmpty")));
+          if (applyBtnRef) applyBtnRef.disabled = true;
+          return;
+        }
+
+        const tw = el("div", "policy-preview-table-wrap");
+        const tbl = el("table", "data-table data-table--dense");
+        const thead = el("thead");
+        const hr = el("tr");
+        for (const key of [
+          "adjThMember",
+          "adjThBucket",
+          "adjThWindow",
+          "adjThPpmDiff",
+          "adjThForkDelta",
+          "adjThPricingDelta",
+          "adjThEvents",
+        ]) {
+          hr.appendChild(el("th", "", t(key)));
+        }
+        thead.appendChild(hr);
+        tbl.appendChild(thead);
+
+        const tb = el("tbody");
+        for (const w of windows) {
+          const tr = el("tr");
+          const nm = lastMemberNameMap.get(w.accountBlindId) || shortHex(w.accountBlindId);
+          tr.appendChild(el("td", "privacy-sensitive", nm));
+          tr.appendChild(el("td", "", formatBucketShortLabel(w.bucketId)));
+          tr.appendChild(el("td", "mono", formatLocalDateTime(w.windowResetAtMs)));
+          tr.appendChild(el("td", "mono", formatPctFromPpm(w.beforeUsedPpm) + " → " + formatPctFromPpm(w.afterUsedPpm)));
+          tr.appendChild(el("td", "mono", formatSignedUsdFromMicro(w.forkDedupDeltaMicroUsd)));
+          tr.appendChild(el("td", "mono", formatSignedUsdFromMicro(w.pricingRevaluationDeltaMicroUsd)));
+          tr.appendChild(el("td", "mono", String(w.affectedEventsCount || 0)));
+          tb.appendChild(tr);
+        }
+        tbl.appendChild(tb);
+        tw.appendChild(tbl);
+        host.appendChild(tw);
+
+        if (applyBtnRef) applyBtnRef.disabled = appliedBatches.has(activeBatchId);
+      };
+
+      const runPreview = async () => {
+        activeReasonKind = rSel.value || "fork_dedup_and_pricing";
+        activePreview = null;
+        if (applyBtnRef) applyBtnRef.disabled = true;
+        clearChildren(host);
+        host.appendChild(el("div", "meta-note", t("adjLoadingPreview")));
+        try {
+          const res = appState.isDemo
+            ? {
+                ok: true,
+                previewHash: "0".repeat(64),
+                reasonKind: activeReasonKind,
+                affectedWindows: [],
+                totalBeforeCostMicroUsd: 0,
+                totalAfterCostMicroUsd: 0,
+                totalNetDeltaMicroUsd: 0,
+                serverTimeMs: Date.now(),
+              }
+            : await apiFetch("/api/v1/dashboard/adjustments/preview", {
+                method: "POST",
+                body: JSON.stringify({ reasonKind: activeReasonKind }),
+              });
+          activePreview = res;
+          // One deterministic UUID per preview so double-clicks / retries remain idempotent
+          activeBatchId = crypto.randomUUID();
+          renderPreviewResult(res);
+        } catch (err) {
+          clearChildren(host);
+          host.appendChild(el("div", "policy-preview-warn policy-preview-warn--danger", t("adjFail") + err.message));
+        }
+      };
+
+      prevBtn.addEventListener("click", () => void runPreview());
+      void runPreview();
+    },
+    buildFooter: (foot) => {
+      const cancelBtn = el("button", "btn btn--ghost", t("btnCancel"));
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", closeModal);
+      const applyBtn = el("button", "btn btn--primary", t("btnAdjApply"));
+      applyBtn.id = "btn-apply-adj-batch";
+      applyBtn.type = "button";
+      applyBtn.disabled = true;
+      applyBtnRef = applyBtn;
+      applyBtn.addEventListener("click", async () => {
+        if (!activePreview || !activeBatchId || appliedBatches.has(activeBatchId)) return;
+        applyBtn.disabled = true;
+        try {
+          const res = appState.isDemo
+            ? { ok: true, alreadyApplied: false, affectedWindowsCount: 0, totalNetDeltaMicroUsd: 0 }
+            : await apiFetch("/api/v1/dashboard/adjustments/apply", {
+                method: "POST",
+                body: JSON.stringify({
+                  adjustmentBatchId: activeBatchId,
+                  previewHash: activePreview.previewHash,
+                  reasonKind: activeReasonKind,
+                }),
+              });
+          appliedBatches.add(activeBatchId);
+          closeModal();
+          if (res.alreadyApplied) {
+            showBanner(t("adjAlreadyApplied"), "ok");
+          } else {
+            showBanner(t("adjAppliedOk") + String(res.affectedWindowsCount ?? 0), "ok");
+            if (!appState.isDemo) await loadLiveDashboard(true);
+          }
+        } catch (err) {
+          showBanner(t("adjFail") + err.message, "danger");
+          applyBtn.disabled = false;
+        }
+      });
+      foot.append(cancelBtn, applyBtn);
+    },
+  });
 }
 
 function renderGovernanceModule(isAdmin, memberNameMap) {
@@ -11312,27 +12676,65 @@ function renderOwnerOpsPanels(memberNameMap) {
     syncMetaEl.classList.toggle("is-hidden", !appState.pricingSyncStatusText);
   }
 
+  // Owner-only Historical Usage Adjustment button (Section 5)
+  const priceCardHeadBtns = document.querySelector("#price-catalog-card .panel__head .btn-row");
+  if (priceCardHeadBtns) {
+    let adjBtn = document.getElementById("btn-open-historical-adjustment");
+    if (!adjBtn) {
+      adjBtn = el("button", "btn btn--ghost btn--sm", t("btnHistoricalAdjustment"));
+      adjBtn.id = "btn-open-historical-adjustment";
+      adjBtn.type = "button";
+      adjBtn.addEventListener("click", () => openHistoricalAdjustmentModal());
+      priceCardHeadBtns.appendChild(adjBtn);
+    } else {
+      adjBtn.textContent = t("btnHistoricalAdjustment");
+    }
+  }
+
+  // Owner-only pricing valuation disclaimer (never shown on member cards)
+  const priceCardBody = document.querySelector("#price-catalog-card .panel__body");
+  if (priceCardBody) {
+    let valNote = document.getElementById("pricing-valuation-owner-note");
+    if (!valNote) {
+      valNote = el("div", "pricing-valuation-note", t("pricingValuationOwnerNote"));
+      valNote.id = "pricing-valuation-owner-note";
+      const tableWrap = priceCardBody.querySelector(".table-wrap");
+      if (tableWrap) priceCardBody.insertBefore(valNote, tableWrap);
+      else priceCardBody.appendChild(valNote);
+    } else {
+      valNote.textContent = t("pricingValuationOwnerNote");
+    }
+  }
+
   const calHost = document.getElementById("pool-calibrations-host");
   const calibs = getNormalizedCalibrationsList();
+  const verifByBucket = getPoolVerificationByBucket();
   if (calHost) {
     clearChildren(calHost);
     for (const c of calibs) {
       const isManual = Boolean(c.manualOverride);
       const isCalib = Boolean(c.calibrated);
-      const statusTxt = isManual
-        ? t("calibStatusManual")
-        : isCalib
-          ? t("calibStatusCalibrated") + " · " + (c.sampleCount || 0) + t("calibSampleUnit")
-          : (c.sampleCount || 0) > 0
-            ? t("calibStatusLearning") + " · " + (c.sampleCount || 0) + t("calibSampleUnit")
-            : t("calibStatusDefault");
-      const pillCls = isManual ? "pill--accent" : isCalib ? "pill--ok" : "pill--muted";
+      const calModeKey = c.calibrationMode || (isManual ? "manual_override" : isCalib ? "solo_verified" : "provisional_default");
+      const calBadge = formatCalibrationModeBadge(calModeKey);
       const dotCls = isManual ? "status-dot--L2" : isCalib ? "status-dot--ok" : "status-dot--muted";
 
       const card = el("div", "calib-bucket-card");
       const head = el("div", "calib-bucket-card__head");
       head.appendChild(el("strong", "", formatBucketShortLabel(c.bucketId)));
-      head.appendChild(makeDotPill(pillCls, dotCls, statusTxt));
+      const headBadges = el("div", "btn-row");
+      headBadges.appendChild(
+        makeDotPill(
+          calBadge.pillCls,
+          dotCls,
+          calBadge.text + ((c.sampleCount || 0) > 0 && !isManual ? " · " + c.sampleCount + t("calibSampleUnit") : ""),
+        ),
+      );
+      const pv = verifByBucket.get(c.bucketId);
+      if (pv) {
+        const vb = formatVerificationStateBadge(pv.state);
+        headBadges.appendChild(makeDotPill(vb.pillCls, vb.dotCls, vb.text));
+      }
+      head.appendChild(headBadges);
       card.appendChild(head);
 
       const valRow = el("div", "calib-bucket-card__head");
@@ -11345,6 +12747,27 @@ function renderOwnerOpsPanels(memberNameMap) {
         ),
       );
       card.appendChild(valRow);
+
+      // Per-pool sync verification diagnostics (official sample, last upload, verified-through, covered/expected devices)
+      if (pv) {
+        const verifMeta = el("div", "pool-verif-meta mono");
+        const r1 = el("div", "pool-verif-row");
+        r1.appendChild(
+          el("span", "", t("verifDevicesLabel") + (pv.coveredDeviceCount ?? 0) + "/" + (pv.expectedDeviceCount ?? 0)),
+        );
+        r1.appendChild(
+          el("span", "", t("verifOfficialSampleLabel") + (pv.officialSampleAtMs ? formatLocalDateTime(pv.officialSampleAtMs) : "-")),
+        );
+        const r2 = el("div", "pool-verif-row");
+        r2.appendChild(
+          el("span", "", t("verifLastUploadLabel") + (pv.lastUploadAtMs ? formatLocalDateTime(pv.lastUploadAtMs) : "-")),
+        );
+        r2.appendChild(
+          el("span", "", t("verifThroughLabel") + (pv.verifiedThroughAtMs ? formatLocalDateTime(pv.verifiedThroughAtMs) : "-")),
+        );
+        verifMeta.append(r1, r2);
+        card.appendChild(verifMeta);
+      }
 
       const ctrlRow = el("div", "calib-input-row");
       const usdIn = el("input", "input input--sm mono calib-usd-input");
@@ -11391,7 +12814,13 @@ function renderOwnerOpsPanels(memberNameMap) {
         const inR = e.inputPerM != null ? e.inputPerM : (Number(e.inMicroPer1M || 0) / 1_000_000);
         const outR = e.outputPerM != null ? e.outputPerM : (Number(e.outMicroPer1M || 0) / 1_000_000);
         const crR = e.cacheReadPerM != null ? e.cacheReadPerM : (Number(e.cacheReadMicroPer1M || 0) / 1_000_000);
-        tr.appendChild(el("td", "mono", "$" + inR + " / $" + outR + " / $" + crR));
+        const tdRate = el("td");
+        const rateWrap = el("div", "price-rate-cell");
+        rateWrap.appendChild(el("span", "mono", "$" + inR + " / $" + outR + " / $" + crR));
+        const srcBadge = formatPricingSourceBadge(e);
+        rateWrap.appendChild(el("span", "pill " + srcBadge.pillCls, srcBadge.text));
+        tdRate.appendChild(rateWrap);
+        tr.appendChild(tdRate);
         priceTbody.appendChild(tr);
       }
     }
@@ -12257,7 +13686,24 @@ async function renderAll() {
   }
 
   const revPill = document.getElementById("policy-rev-pill");
-  if (revPill) revPill.textContent = t("policyRevPrefix") + (summary?.family?.policyRevision ?? 1);
+  if (revPill) {
+    revPill.textContent = t("policyRevPrefix") + (summary?.family?.policyRevision ?? 1);
+    const activeSyncReceipt = appState.lastPolicySyncReceipt || summary?.policySyncReceipt || null;
+    let receiptPill = document.getElementById("policy-sync-receipt-pill");
+    if (activeSyncReceipt && activeSyncReceipt.totalActiveDevices != null && revPill.parentElement) {
+      if (!receiptPill) {
+        receiptPill = el("span", "pill pill--ok mono");
+        receiptPill.id = "policy-sync-receipt-pill";
+        revPill.parentElement.insertBefore(receiptPill, revPill.nextSibling);
+      }
+      receiptPill.textContent = formatPolicySyncReceipt(activeSyncReceipt, appState.locale);
+      const allSynced = Number(activeSyncReceipt.syncedDevices || 0) >= Number(activeSyncReceipt.totalActiveDevices || 0);
+      receiptPill.className = allSynced ? "pill pill--ok mono" : "pill pill--warn mono";
+      receiptPill.classList.remove("is-hidden");
+    } else if (receiptPill) {
+      receiptPill.classList.add("is-hidden");
+    }
+  }
 
   const calibs = summary?.calibrations || [];
   const calibPill = document.getElementById("calibration-status-pill");
@@ -12412,6 +13858,7 @@ async function renderAll() {
     const prof = memberProfileMap.get(blindId);
     return prof?.emailMasked ? nm + " (" + prof.emailMasked + ")" : nm;
   };
+  const viewerBlindId = summary?.viewer?.accountBlindId || "";
   const hasAlertRecon =
     showWorkspace &&
     (recons.some((r) => r.status === "alert_unattributed" || r.status === "alert_ghost_drop") ||
@@ -12421,9 +13868,14 @@ async function renderAll() {
   const driftDetailEl = document.getElementById("drift-banner-detail");
   if (driftDetailEl) {
     const notInstIds = analysis?.authorizedNotInstalledBlindIds || [];
-    if (hasAlertRecon && notInstIds.length > 0) {
+    if (hasAlertRecon && isAdmin && notInstIds.length > 0) {
       driftDetailEl.textContent =
         t("reconActiveUnmonitoredDesc") + notInstIds.map(formatSeatWithMask).join(" / ");
+    } else if (hasAlertRecon && !isAdmin) {
+      driftDetailEl.textContent =
+        viewerBlindId && notInstIds.includes(viewerBlindId)
+          ? t("verifPendingSelfNotice")
+          : t("verifPendingNeutralNote");
     } else {
       driftDetailEl.textContent = t("driftDesc");
     }
@@ -12434,49 +13886,70 @@ async function renderAll() {
     clearChildren(reconAnalysisHost);
     if (analysis && analysis.analysisSeverity && analysis.analysisSeverity !== "ok") {
       const sev = analysis.analysisSeverity;
-      const stripCls =
-        sev === "info_pending_install"
-          ? "recon-analysis-strip recon-analysis-strip--info"
-          : sev === "warn_unattributed"
-            ? "recon-analysis-strip recon-analysis-strip--warn"
-            : "recon-analysis-strip recon-analysis-strip--danger";
-      const strip = el("div", stripCls);
-      strip.appendChild(makeIconSvg("alert", sev === "info_pending_install" ? "icon icon--muted" : "icon icon--warn"));
-      const body = el("div", "stack-list");
-      body.appendChild(
-        el(
-          "strong",
-          "",
-          sev === "info_pending_install" ? t("reconPendingInstallTitle") : t("reconActiveUnmonitoredTitle"),
-        ),
-      );
-      const notInst = (analysis.authorizedNotInstalledBlindIds || []).map(formatSeatWithMask);
-      if (notInst.length > 0) {
-        const line = el("div");
-        line.appendChild(
-          document.createTextNode(
-            sev === "info_pending_install" ? t("reconPendingInstallDesc") + " " : t("reconActiveUnmonitoredDesc"),
+      const notInstIds = analysis.authorizedNotInstalledBlindIds || [];
+      const offSuspectIds = analysis.authorizedOfflineOrSuspectBlindIds || [];
+      const restViolIds = analysis.restrictedViolationBlindIds || [];
+      const viewerInGap =
+        Boolean(viewerBlindId) &&
+        (notInstIds.includes(viewerBlindId) || offSuspectIds.includes(viewerBlindId));
+
+      if (!isAdmin && restViolIds.length === 0) {
+        // Avoid public family-wide shaming for unsynced/offline devices: notify gap owner or show neutral provisional notice
+        const strip = el("div", "recon-analysis-strip recon-analysis-strip--info");
+        strip.appendChild(makeIconSvg("alert", "icon icon--muted"));
+        const body = el("div", "stack-list");
+        body.appendChild(el("div", "", viewerInGap ? t("verifPendingSelfNotice") : t("verifPendingNeutralNote")));
+        strip.appendChild(body);
+        reconAnalysisHost.appendChild(strip);
+      } else {
+        const stripCls =
+          sev === "info_pending_install"
+            ? "recon-analysis-strip recon-analysis-strip--info"
+            : sev === "warn_unattributed"
+              ? "recon-analysis-strip recon-analysis-strip--warn"
+              : "recon-analysis-strip recon-analysis-strip--danger";
+        const strip = el("div", stripCls);
+        strip.appendChild(makeIconSvg("alert", sev === "info_pending_install" ? "icon icon--muted" : "icon icon--warn"));
+        const body = el("div", "stack-list");
+        body.appendChild(
+          el(
+            "strong",
+            "",
+            sev === "info_pending_install" ? t("reconPendingInstallTitle") : t("reconActiveUnmonitoredTitle"),
           ),
         );
-        line.appendChild(el("strong", "privacy-sensitive", notInst.join(" / ")));
-        body.appendChild(line);
+        if (isAdmin) {
+          const notInst = notInstIds.map(formatSeatWithMask);
+          if (notInst.length > 0) {
+            const line = el("div");
+            line.appendChild(
+              document.createTextNode(
+                sev === "info_pending_install" ? t("reconPendingInstallDesc") + " " : t("reconActiveUnmonitoredDesc"),
+              ),
+            );
+            line.appendChild(el("strong", "privacy-sensitive", notInst.join(" / ")));
+            body.appendChild(line);
+          }
+          const offSuspect = offSuspectIds.map(formatSeatWithMask);
+          if (offSuspect.length > 0 && sev !== "info_pending_install") {
+            const line = el("div");
+            line.appendChild(document.createTextNode(t("reconOfflineSuspectPrefix")));
+            line.appendChild(el("strong", "privacy-sensitive", offSuspect.join(" / ")));
+            body.appendChild(line);
+          }
+        } else if (viewerInGap) {
+          body.appendChild(el("div", "", t("verifPendingSelfNotice")));
+        }
+        const restViol = restViolIds.map(formatSeatWithMask);
+        if (restViol.length > 0) {
+          const line = el("div");
+          line.appendChild(document.createTextNode(t("reconRestrictedViolationPrefix")));
+          line.appendChild(el("strong", "privacy-sensitive", restViol.join(" / ")));
+          body.appendChild(line);
+        }
+        strip.appendChild(body);
+        reconAnalysisHost.appendChild(strip);
       }
-      const offSuspect = (analysis.authorizedOfflineOrSuspectBlindIds || []).map(formatSeatWithMask);
-      if (offSuspect.length > 0 && sev !== "info_pending_install") {
-        const line = el("div");
-        line.appendChild(document.createTextNode(t("reconOfflineSuspectPrefix")));
-        line.appendChild(el("strong", "privacy-sensitive", offSuspect.join(" / ")));
-        body.appendChild(line);
-      }
-      const restViol = (analysis.restrictedViolationBlindIds || []).map(formatSeatWithMask);
-      if (restViol.length > 0) {
-        const line = el("div");
-        line.appendChild(document.createTextNode(t("reconRestrictedViolationPrefix")));
-        line.appendChild(el("strong", "privacy-sensitive", restViol.join(" / ")));
-        body.appendChild(line);
-      }
-      strip.appendChild(body);
-      reconAnalysisHost.appendChild(strip);
     }
   }
 
@@ -12525,19 +13998,22 @@ async function renderAll() {
         hdr.appendChild(el("strong", "recon-header__title", formatBucketFullLabel(r.bucketId)));
         const hdrBadges = el("div", "btn-row");
         const calibEntry = getNormalizedCalibrationsList().find((c) => c.bucketId === r.bucketId);
+        const pvEntry = getPoolVerificationByBucket().get(r.bucketId) || null;
         if (calibEntry) {
-          const modeLbl = calibEntry.manualOverride
-            ? t("reconBaselineManualTag")
-            : calibEntry.calibrated
-              ? t("reconBaselineAutoTag")
-              : t("reconBaselineDefaultTag");
+          const calMode = r.calibrationMode || pvEntry?.calibrationMode || calibEntry.calibrationMode || (calibEntry.manualOverride ? "manual_override" : calibEntry.calibrated ? "solo_verified" : "provisional_default");
+          const calBadge = formatCalibrationModeBadge(calMode);
           hdrBadges.appendChild(
             el(
               "span",
-              "pill pill--muted mono",
-              t("reconBaselineBadgePrefix") + formatUsdFromMicro(calibEntry.medianFullPoolMicroUsd) + " · " + modeLbl,
+              "pill " + calBadge.pillCls + " mono",
+              (isAdmin ? t("reconBaselineBadgePrefix") + formatUsdFromMicro(calibEntry.medianFullPoolMicroUsd) + " · " : "") + calBadge.text,
             ),
           );
+        }
+        const verifState = r.verificationState || pvEntry?.state || null;
+        if (verifState) {
+          const vb = formatVerificationStateBadge(verifState);
+          hdrBadges.appendChild(makeDotPill(vb.pillCls, vb.dotCls, vb.text));
         }
         const badgeCls = isAlert ? "pill--danger" : isMinor ? "pill--warn" : "pill--ok";
         const dotCls = isAlert ? "status-dot--L4" : isMinor ? "status-dot--L3" : "status-dot--L1";
@@ -12628,7 +14104,24 @@ async function renderAll() {
           card.appendChild(legend);
         }
 
-        if (isAlert && suspectNames.length > 0) {
+        if (isAdmin && (pvEntry || r.officialSampleAtMs != null || r.coveredDeviceCount != null)) {
+          const covCnt = r.coveredDeviceCount ?? pvEntry?.coveredDeviceCount ?? 0;
+          const expCnt = r.expectedDeviceCount ?? pvEntry?.expectedDeviceCount ?? 0;
+          const offTs = r.officialSampleAtMs ?? pvEntry?.officialSampleAtMs ?? null;
+          const upTs = r.lastUploadAtMs ?? pvEntry?.lastUploadAtMs ?? null;
+          const verTs = r.verifiedThroughAtMs ?? pvEntry?.verifiedThroughAtMs ?? null;
+          const verifMeta = el("div", "pool-verif-meta mono");
+          const vr1 = el("div", "pool-verif-row");
+          vr1.appendChild(el("span", "", t("verifDevicesLabel") + covCnt + "/" + expCnt));
+          vr1.appendChild(el("span", "", t("verifOfficialSampleLabel") + (offTs ? formatLocalDateTime(offTs) : "-")));
+          const vr2 = el("div", "pool-verif-row");
+          vr2.appendChild(el("span", "", t("verifLastUploadLabel") + (upTs ? formatLocalDateTime(upTs) : "-")));
+          vr2.appendChild(el("span", "", t("verifThroughLabel") + (verTs ? formatLocalDateTime(verTs) : "-")));
+          verifMeta.append(vr1, vr2);
+          card.appendChild(verifMeta);
+        }
+
+        if (isAlert && isAdmin && suspectNames.length > 0) {
           const strip = el("div", "alert-strip");
           strip.appendChild(makeIconSvg("alert", "icon icon--warn"));
           const msg = el("div");
@@ -12693,8 +14186,11 @@ async function renderAll() {
   }
   renderSlotQueue();
 
-  // 4. Enrollment Panel (Admin Only)
-  if (isAdmin) renderEnrollmentPanel(familyId, memberNameMap);
+  // 4. Enrollment Panel & v0.8.2 Policy Controls (Admin Only)
+  if (isAdmin) {
+    renderEnrollmentPanel(familyId, memberNameMap);
+    ensureV082PolicyFormControls();
+  }
 
   // 5. Democratic Majority-Vote Grants (\`U08\` + \`B-23\`)
   const grantsHost = document.getElementById("grants-list");
@@ -12980,7 +14476,7 @@ async function renderAll() {
           if (!rowObj) return;
           const r = el("div", isPrimary ? "policy-matrix__row policy-matrix__row--main" : "policy-matrix__row");
           r.appendChild(el("span", "policy-matrix__k", tagTxt));
-          const allocTxt = formatPctFromPpm(rowObj.allocatedPpm);
+          const allocTxt = formatSeatSharePct(rowObj.allocatedPpm);
           const burstPpm = Math.max(Number(rowObj.allocatedPpm || 0), Number(rowObj.burstMaxPpm ?? 350_000));
           const freezePct = Math.round(Number(rowObj.elasticFreezeFloorPpm ?? 600_000) / 10_000);
           const tailPpm = Math.max(burstPpm, Number(rowObj.tailBurstMaxPpm ?? 400_000));
@@ -12989,11 +14485,19 @@ async function renderAll() {
               ? Number(rowObj.tailWindowMinutes)
               : defaultBucketTailWindowMinutes(rowObj.bucketId);
           let summaryTxt = allocTxt;
-          if (burstPpm > Number(rowObj.allocatedPpm || 0)) {
+          if (rowObj.allocationMode === "fixed") {
+            summaryTxt += " [" + t("policyTagFixed") + "]";
+          } else if (rowObj.allocationMode === "excluded") {
+            summaryTxt = "0% [" + t("policyTagExcluded") + "]";
+          }
+          if (burstPpm > Number(rowObj.allocatedPpm || 0) && rowObj.allocationMode !== "excluded") {
             summaryTxt += " → " + formatPctFromPpm(burstPpm) + " (≥" + freezePct + "%)";
           }
-          if (tailMins > 0 && tailPpm > burstPpm) {
+          if (tailMins > 0 && tailPpm > burstPpm && rowObj.allocationMode !== "excluded") {
             summaryTxt += t("tailLabelShort") + formatPctFromPpm(tailPpm);
+          }
+          if (rowObj.pendingAllocatedPpm != null && Number(rowObj.pendingEffectiveAfterResetMs || 0) > Date.now()) {
+            summaryTxt += " · " + t("policyTagNextWindowPrefix") + formatSeatSharePct(rowObj.pendingAllocatedPpm);
           }
           r.appendChild(el("span", "policy-matrix__v", summaryTxt));
           pm.appendChild(r);
@@ -13102,7 +14606,8 @@ async function renderAll() {
       devicesHost.appendChild(el("div", "empty-hint", t("devicesEmpty")));
     } else {
       for (const d of devices) {
-        const chip = el("div", "device-chip");
+        const isRetired = Boolean(d.retiredAtMs && Number(d.retiredAtMs) > 0) || d.status === "retired";
+        const chip = el("div", isRetired ? "device-chip device-chip--retired" : "device-chip");
         let label = t("devicePrefix") + d.deviceId.slice(0, 8);
         if (vaultState.unlocked && vaultState.familyId === familyId && d.e2eeDeviceLabel) {
           const decDev = await decryptE2eeObject(
@@ -13115,9 +14620,9 @@ async function renderAll() {
         chip.appendChild(el("strong", "privacy-sensitive", label));
         chip.appendChild(
           makeDotPill(
-            d.status === "active" ? "pill--ok" : "pill--danger",
-            d.status === "active" ? "status-dot--ok" : "status-dot--danger",
-            d.status === "active" ? t("deviceStatusActive") : t("deviceStatusRevoked"),
+            isRetired ? "pill--muted" : d.status === "active" ? "pill--ok" : "pill--danger",
+            isRetired ? "status-dot--muted" : d.status === "active" ? "status-dot--ok" : "status-dot--danger",
+            isRetired ? t("deviceStatusRetired") : d.status === "active" ? t("deviceStatusActive") : t("deviceStatusRevoked"),
           ),
         );
         if (d.integrityStatus || d.clientVersion) {
@@ -13136,19 +14641,19 @@ async function renderAll() {
           ls.setAttribute("title", new Date(d.lastFlushedAtMs).toISOString());
           chip.appendChild(ls);
         }
-        if (d.status === "active") {
+        if (d.status === "active" && !isRetired) {
           const zh = appState.locale === "zh-CN";
           const seen = d.lastSeenMs || d.lastFlushedAtMs;
-          const age = seen ? Math.max(0,Math.floor(((appState.summary?.serverTimeMs||Date.now())-seen)/60000)) : null;
-          chip.appendChild(el("span","meta-note",age===null?(zh?"暂无设备回执":"No receipt"):
-            (zh?"最近回执 ":"Last receipt ")+age+(zh?" 分钟前":" min ago")+(age>15?(zh?" · 数据可能过期":" · possibly stale"):"")));
-          if (!appState.isDemo && appState.familyInfo?.realtimeAvailable !== false && boundIds.length) {
+          const age = seen ? Math.max(0, Math.floor(((appState.summary?.serverTimeMs || Date.now()) - seen) / 60000)) : null;
+          chip.appendChild(el("span", "meta-note", age === null ? (zh ? "暂无设备回执" : "No receipt") :
+            (zh ? "最近回执 " : "Last receipt ") + age + (zh ? " 分钟前" : " min ago") + (age > 15 ? (zh ? " · 数据可能过期" : " · possibly stale") : "")));
+          if (!appState.isDemo && boundIds.length) {
             const refresh = el("button", "btn btn--ghost btn--sm", zh ? "请求更新" : "Request refresh");
             refresh.type = "button";
-            attachDeviceRefresh(refresh, familyId, d.deviceId);
+            const statusPill = el("span", "device-refresh-status meta-note mono is-hidden");
+            attachDeviceRefresh(refresh, familyId, d.deviceId, statusPill);
             chip.appendChild(refresh);
-          } else if (appState.familyInfo?.realtimeAvailable === false) {
-            chip.appendChild(el("span","meta-note",zh?"此服务使用手动刷新":"Manual refresh only"));
+            chip.appendChild(statusPill);
           }
           const bindBtn = el("button", "btn btn--ghost btn--sm", t("deviceBindSeatBtn"));
           bindBtn.type = "button";
@@ -13162,6 +14667,19 @@ async function renderAll() {
             unbindBtn.addEventListener("click", () => handleDeviceAction(d.deviceId, "unbind_account", extraId));
             chip.appendChild(unbindBtn);
           }
+
+          const retireBtn = el("button", "btn btn--ghost btn--sm", t("btnRetireDevice"));
+          retireBtn.type = "button";
+          retireBtn.addEventListener("click", () =>
+            openConfirmModal({
+              title: t("modalRetireDeviceTitle") + " · " + label,
+              desc: t("modalRetireDeviceDesc"),
+              danger: false,
+              confirmLabel: t("btnRetireDevice"),
+              onConfirm: () => handleDeviceAction(d.deviceId, "retire"),
+            }),
+          );
+          chip.appendChild(retireBtn);
 
           const revBtn = el("button", "btn btn--danger btn--sm", t("deviceRevokeBtn"));
           revBtn.type = "button";
@@ -14415,8 +15933,11 @@ async function renderEventsTable(familyId, memberNameMap) {
 
     const tdDet = el("td");
     tdDet.setAttribute("data-label", t("thEvDetail"));
+    const srcBadge = formatPricingSourceBadge(
+      ev.pricingSource || (ev.pricingStatus === "provisional_priced" ? "provisional_fallback" : "official_table"),
+    );
     const priceTag = ev.pricingStatus === "provisional_priced" ? t("pricingProvisional") : t("pricingPriced");
-    let detailStr = priceTag;
+    let detailStr = priceTag + " · " + srcBadge.text;
     if (ev.e2eeDetailBlob) {
       if (vaultState.unlocked && vaultState.familyId === familyId) {
         const decEv = await decryptE2eeObject(
@@ -14424,9 +15945,9 @@ async function renderEventsTable(familyId, memberNameMap) {
           AAD_BUILDERS.eventDetail(familyId, ev.accountBlindId, ev.eventId, ev.occurredMinuteMs),
           ev.e2eeDetailBlob,
         );
-        if (decEv && decEv.model) detailStr = decEv.model + " (" + priceTag + ")";
+        if (decEv && decEv.model) detailStr = decEv.model + " (" + priceTag + " · " + srcBadge.text + ")";
       } else {
-        detailStr = priceTag + " · " + t("eventBlobLocked");
+        detailStr = priceTag + " · " + srcBadge.text + " · " + t("eventBlobLocked");
       }
     }
     tdDet.textContent = detailStr;
@@ -14447,47 +15968,82 @@ function clearDeviceRefreshes() {
   for (const op of deviceRefreshes.values()) clearTimeout(op.timer);
   deviceRefreshes.clear();
 }
-function attachDeviceRefresh(button, familyId, deviceId) {
+function attachDeviceRefresh(button, familyId, deviceId, statusEl = null) {
   const key = familyId + "/" + deviceId;
-  const labels = {
-    sending: ["正在发送", "Sending"], pending: ["已发送，等待回执", "Awaiting receipt"],
-    completed: ["设备已刷新并同步", "Updated and synced"], failed: ["设备刷新失败", "Refresh failed"],
-    expired: ["回执超时", "Receipt timed out"], offline: ["设备未连接", "Device offline"],
-    cooldown: ["稍后重试", "Try later"], unavailable: ["无法确认回执", "Receipt unavailable"],
-  };
   function paint(op) {
-    op.button.disabled = op.status === "sending" || op.status === "pending";
-    op.button.textContent = (labels[op.status] || labels.unavailable)[appState.locale === "zh-CN" ? 0 : 1];
+    const view = formatDeviceRefreshState(op.status, op.failureReason, op.sampleObservedAtMs, appState.locale);
+    op.button.disabled = view.disabled;
+    op.button.textContent = view.label;
+    if (op.statusEl) {
+      op.statusEl.textContent = view.label;
+      op.statusEl.className = "pill " + view.pillCls + " device-refresh-status mono";
+      op.statusEl.classList.remove("is-hidden");
+    }
   }
   const last = deviceRefreshes.get(key);
-  if (last) { last.button = button; paint(last); }
+  if (last) {
+    last.button = button;
+    last.statusEl = statusEl;
+    paint(last);
+  }
   button.onclick = async () => {
-    const op = { button, status: "sending", timer: null };
+    const op = { button, statusEl, status: "sending", failureReason: null, sampleObservedAtMs: null, timer: null };
     deviceRefreshes.set(key, op);
     paint(op);
-    const current = () => deviceRefreshes.get(key) === op && appState.summary?.family?.familyId === familyId &&
-      appState.summary?.viewer?.role === "admin" && !appState.isDemo;
-    const send = body => apiFetch("/api/v1/dashboard/devices", {
-      method: "POST", body: JSON.stringify({ deviceId, ...body }), signal: AbortSignal.timeout(8000),
-    });
+    const current = () =>
+      deviceRefreshes.get(key) === op &&
+      appState.summary?.family?.familyId === familyId &&
+      appState.summary?.viewer?.role === "admin" &&
+      !appState.isDemo;
+    const send = (body) =>
+      apiFetch("/api/v1/dashboard/devices", {
+        method: "POST",
+        body: JSON.stringify({ deviceId, ...body }),
+        signal: AbortSignal.timeout(8000),
+      });
     try {
       const result = await send({ action: "request_refresh" });
       if (!current()) return;
-      op.status = result.delivered ? "pending" : result.reason;
+      if (!result.delivered) {
+        op.status = result.status || result.reason || "unavailable";
+        op.failureReason = result.failureReason || result.reason || null;
+        paint(op);
+        return;
+      }
+      op.status = result.status || "queued";
       paint(op);
-      if (!result.delivered) return;
-      if (!result.requestId) { op.status = "unavailable"; paint(op); return; }
-      for (const delay of [2000, 4000, 8000, 16000, 31000]) {
-        await new Promise(resolve => { op.timer = setTimeout(resolve, delay); });
+      if (!result.requestId) {
+        op.status = "unavailable";
+        paint(op);
+        return;
+      }
+      // Poll until terminal state (queued -> running -> completed | failed | expired)
+      const pollDelays = [2000, 3000, 5000, 6000, 8000, 10000, 12000, 15000, 15000, 20000, 24000];
+      for (const delay of pollDelays) {
+        await new Promise((resolve) => {
+          op.timer = setTimeout(resolve, delay);
+        });
         if (!current()) return;
         const receipt = await send({ action: "refresh_status", requestId: result.requestId });
         if (!current()) return;
-        op.status = receipt.requestId === result.requestId ? receipt.status : "unavailable";
+        const matched = !receipt.requestId || receipt.requestId === result.requestId;
+        op.status = matched ? (receipt.status || "unavailable") : "unavailable";
+        op.failureReason = receipt.failureReason || null;
+        op.sampleObservedAtMs = receipt.sampleObservedAtMs || receipt.completedAtMs || null;
         paint(op);
-        if (op.status !== "pending") return;
+        if (op.status === "completed") {
+          void loadLiveDashboard(true);
+          return;
+        }
+        if (op.status !== "queued" && op.status !== "pending" && op.status !== "running") {
+          return;
+        }
       }
       op.status = "expired";
-    } catch { op.status = "unavailable"; }
+    } catch {
+      op.status = "unavailable";
+      op.failureReason = "sync_failed";
+    }
     if (current()) paint(op);
   };
 }
@@ -14669,6 +16225,9 @@ async function loadLiveDashboard(quiet = false) {
       return;
     }
     appState.summary = summary;
+    if (summary?.policySyncReceipt) {
+      appState.lastPolicySyncReceipt = summary.policySyncReceipt;
+    }
     appState.slotQueue = summary?.liveState?.slotQueue || [];
     appState.minClientVersion = summary?.minClientVersion ?? null;
     appState.forensicsSummary = summary?.forensicsSummary ?? null;
@@ -14973,37 +16532,49 @@ async function handleRevokeEnrollCode(codeHash) {
 }
 
 function populate4BucketPolicyInputs(policiesList) {
+  ensureV082PolicyFormControls();
   const polMap = new Map((policiesList || []).map((p) => [p.bucketId, p]));
+  const activeAuthCount = (appState.membersData?.members || []).filter(
+    (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
+  ).length;
+  const fallbackPct = activeAuthCount > 4 ? Math.round((100 / activeAuthCount) * 100) / 100 : 25;
   for (const spec of BUCKET_POLICY_DOM_SPEC) {
     const p = polMap.get(spec.bucketId);
-    const allocPct = p ? Math.round(Number(p.allocatedPpm ?? 250_000) / 10_000) : 25;
-    const burstPct = p ? Math.round(Number(p.burstMaxPpm ?? 350_000) / 10_000) : 35;
+    const allocPpm = p ? Number(p.allocatedPpm ?? 250_000) : Math.round(fallbackPct * 10_000);
+    const allocMode = p?.allocationMode || (p ? (allocPpm <= 0 ? "excluded" : "fixed") : "auto");
+    const allocPct = Math.round((allocPpm / 10_000) * 100) / 100;
+    const burstPct = p ? Math.round((Number(p.burstMaxPpm ?? 350_000) / 10_000) * 100) / 100 : Math.max(allocPct, 35);
     const freezePct = p ? Math.round(Number(p.elasticFreezeFloorPpm ?? 600_000) / 10_000) : 60;
     const tailBurstPct = p
-      ? Math.round(Number(p.tailBurstMaxPpm ?? Math.max(Number(p.burstMaxPpm ?? 350_000), 400_000)) / 10_000)
-      : 40;
+      ? Math.round((Number(p.tailBurstMaxPpm ?? Math.max(Number(p.burstMaxPpm ?? 350_000), 400_000)) / 10_000) * 100) / 100
+      : Math.max(burstPct, 40);
     const tailFloorPct = p ? Math.round(Number(p.tailPoolFloorPpm ?? 500_000) / 10_000) : 50;
     const tailMins = p && p.tailWindowMinutes != null ? Number(p.tailWindowMinutes) : spec.defTailMins;
     const hardBlock = p && p.hardBlockEnabled != null ? Boolean(p.hardBlockEnabled) : true;
+
+    const modeSel = document.getElementById(spec.modeId);
+    if (modeSel) modeSel.value = allocMode;
 
     const setVal = (id, v) => {
       const n = document.getElementById(id);
       if (n) n.value = String(v);
     };
-    setVal(spec.allocId, allocPct);
-    setVal(spec.burstId, Math.max(allocPct, burstPct));
+    setVal(spec.allocId, allocMode === "excluded" ? 0 : allocPct);
+    setVal(spec.burstId, allocMode === "excluded" ? 0 : Math.max(allocPct, burstPct));
     setVal(spec.freezeId, freezePct);
-    setVal(spec.tailBurstId, Math.max(allocPct, tailBurstPct));
+    setVal(spec.tailBurstId, allocMode === "excluded" ? 0 : Math.max(allocPct, tailBurstPct));
     setVal(spec.tailFloorId, tailFloorPct);
     setVal(spec.tailMinsId, tailMins);
     const hbEl = document.getElementById(spec.hardBlockId);
     if (hbEl) hbEl.checked = hardBlock;
   }
+  const effSel = document.getElementById("member-policy-effective-mode");
+  if (effSel) effSel.value = "next_window";
 }
 
 function fillRecommendedElasticDefaults() {
   populate4BucketPolicyInputs([]);
-  update4BucketPolicySums();
+  update4BucketPolicySums(true);
   showBanner(t("msgRecommendedPolicyFilled"), "ok");
 }
 
@@ -15162,12 +16733,14 @@ async function handleRestrictMember(accountBlindId) {
       method: "PATCH",
       body: JSON.stringify({ accessPolicy: "restricted" }),
     });
-    await apiFetch("/api/v1/dashboard/policies", {
+    const res = await apiFetch("/api/v1/dashboard/policies", {
       method: "PUT",
       body: JSON.stringify({
+        effectiveMode: "immediate",
         policies: CANONICAL_4_BUCKETS.map((bucketId) => ({
           accountBlindId,
           bucketId,
+          allocationMode: "excluded",
           allocatedPpm: 0,
           burstMaxPpm: 0,
           elasticFreezeFloorPpm: 1_000_000,
@@ -15178,7 +16751,12 @@ async function handleRestrictMember(accountBlindId) {
         })),
       }),
     });
-    showBanner(t("msgPolicyLiveOk"), "ok");
+    if (res?.syncReceipt) {
+      appState.lastPolicySyncReceipt = res.syncReceipt;
+      showBanner(formatPolicySyncReceipt(res.syncReceipt, appState.locale), "ok");
+    } else {
+      showBanner(t("msgPolicyLiveOk"), "ok");
+    }
     await loadLiveDashboard(true);
   } catch (err) {
     showBanner(t("msgPolicyFail") + err.message, "danger");
@@ -15225,13 +16803,14 @@ async function handleDeviceAction(deviceId, action, accountBlindId) {
     const dev = appState.membersData?.devices?.find((d) => d.deviceId === deviceId);
     if (dev) {
       if (action === "revoke") dev.status = "revoked";
+      else if (action === "retire") dev.retiredAtMs = Date.now();
       else if (action === "bind_account" && accountBlindId) {
         dev.boundAccountBlindIds = Array.from(new Set([...(dev.boundAccountBlindIds || []), accountBlindId]));
       } else if (action === "unbind_account" && accountBlindId) {
         dev.boundAccountBlindIds = (dev.boundAccountBlindIds || []).filter((x) => x !== accountBlindId);
       }
     }
-    showBanner(t("msgDeviceUpdated"), "ok");
+    showBanner(action === "retire" ? t("msgDeviceRetired") : t("msgDeviceUpdated"), "ok");
     await renderAll();
     return;
   }
@@ -15240,7 +16819,7 @@ async function handleDeviceAction(deviceId, action, accountBlindId) {
       method: "POST",
       body: JSON.stringify({ deviceId, action, ...(accountBlindId ? { accountBlindId } : {}) }),
     });
-    showBanner(t("msgDeviceUpdated"), "ok");
+    showBanner(action === "retire" ? t("msgDeviceRetired") : t("msgDeviceUpdated"), "ok");
     await loadLiveDashboard(true);
   } catch (err) {
     showBanner(t("msgMemberFail") + err.message, "danger");
@@ -16843,7 +18422,7 @@ function wireEvents() {
   document.getElementById("btn-fill-recommended-policy")?.addEventListener("click", () => {
     fillRecommendedElasticDefaults();
   });
-  document.getElementById("member-policy-apply-all")?.addEventListener("change", update4BucketPolicySums);
+  document.getElementById("member-policy-apply-all")?.addEventListener("change", () => update4BucketPolicySums(false));
   document.getElementById("btn-toggle-add-member")?.addEventListener("click", () => {
     const form = document.getElementById("form-add-member");
     if (!form) return;
@@ -16887,8 +18466,16 @@ function wireEvents() {
   document.getElementById("member-role")?.addEventListener("change", syncRestrictedAdminHint);
   document.getElementById("member-tags-input")?.addEventListener("input", renderMemberTagsPreview);
   for (const spec of BUCKET_POLICY_DOM_SPEC) {
+    const onAllocManualEdit = () => {
+      const modeSel = document.getElementById(spec.modeId);
+      if (modeSel && modeSel.value === "auto") {
+        modeSel.value = "fixed";
+      }
+      update4BucketPolicySums(false);
+    };
+    document.getElementById(spec.allocId)?.addEventListener("input", onAllocManualEdit);
+    document.getElementById(spec.allocId)?.addEventListener("change", onAllocManualEdit);
     for (const id of [
-      spec.allocId,
       spec.burstId,
       spec.freezeId,
       spec.tailBurstId,
@@ -16896,8 +18483,8 @@ function wireEvents() {
       spec.tailMinsId,
       spec.hardBlockId,
     ]) {
-      document.getElementById(id)?.addEventListener("input", update4BucketPolicySums);
-      document.getElementById(id)?.addEventListener("change", update4BucketPolicySums);
+      document.getElementById(id)?.addEventListener("input", () => update4BucketPolicySums(false));
+      document.getElementById(id)?.addEventListener("change", () => update4BucketPolicySums(false));
     }
   }
 
@@ -16947,41 +18534,10 @@ function wireEvents() {
     };
     const tags = parseCustomTagsInput(document.getElementById("member-tags-input")?.value || "");
 
-    const readBucketPolicy = (spec) => {
-      if (accessPolicy === "restricted") {
-        return {
-          accountBlindId,
-          bucketId: spec.bucketId,
-          allocatedPpm: 0,
-          burstMaxPpm: 0,
-          elasticFreezeFloorPpm: 1_000_000,
-          tailBurstMaxPpm: 0,
-          tailPoolFloorPpm: 1_000_000,
-          tailWindowMinutes: spec.defTailMins,
-          hardBlockEnabled: true,
-        };
-      }
-      const fPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.allocId)?.value || 0)));
-      const bPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.burstId)?.value || 0)));
-      const frPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.freezeId)?.value ?? 60)));
-      const tbPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.tailBurstId)?.value ?? 40)));
-      const tfPct = Math.max(0, Math.min(100, Number(document.getElementById(spec.tailFloorId)?.value ?? 50)));
-      const tMins = Math.max(0, Math.min(10080, Math.round(Number(document.getElementById(spec.tailMinsId)?.value ?? spec.defTailMins))));
-      const hb = document.getElementById(spec.hardBlockId) ? Boolean(document.getElementById(spec.hardBlockId).checked) : true;
-      return {
-        accountBlindId,
-        bucketId: spec.bucketId,
-        allocatedPpm: Math.round(fPct * 10_000),
-        burstMaxPpm: Math.round(bPct * 10_000),
-        elasticFreezeFloorPpm: Math.round(frPct * 10_000),
-        tailBurstMaxPpm: Math.round(tbPct * 10_000),
-        tailPoolFloorPpm: Math.round(tfPct * 10_000),
-        tailWindowMinutes: tMins,
-        hardBlockEnabled: hb,
-      };
-    };
-
-    const policies = BUCKET_POLICY_DOM_SPEC.map(readBucketPolicy);
+    const rawEffectiveMode = document.getElementById("member-policy-effective-mode")?.value || "next_window";
+    const effectiveMode =
+      accessPolicy === "restricted" ? "immediate" : (rawEffectiveMode === "immediate" ? "immediate" : "next_window");
+    const policies = buildPoliciesFromForm(accountBlindId, accessPolicy, applyToAllAuthorized);
     for (const p of policies) {
       if (p.burstMaxPpm < p.allocatedPpm) {
         showBanner(t("policyErrBurstBelowFloor"), "warn");
@@ -17024,15 +18580,27 @@ function wireEvents() {
         }
       }
       if (applyToAllAuthorized && accessPolicy !== "restricted") {
-        for (const m of appState.membersData?.members || []) {
-          if (m.accessPolicy === "authorized" && (m.status || "active") === "active") {
-            m.policies = policies.map((p) => ({ ...p, accountBlindId: m.accountBlindId }));
+        for (const spec of BUCKET_POLICY_DOM_SPEC) {
+          const { solved } = solveBucketStateFromForm(spec, accountBlindId, true, false);
+          const tmpl = policies.find((x) => x.bucketId === spec.bucketId);
+          for (const m of appState.membersData?.members || []) {
+            if (m.accessPolicy === "authorized" && (m.status || "active") === "active") {
+              const sItem = solved.byAccount.get(m.accountBlindId);
+              const nextP = { ...(tmpl || {}), accountBlindId: m.accountBlindId, allocatedPpm: sItem ? sItem.allocatedPpm : (tmpl?.allocatedPpm || 0) };
+              m.policies = [...(m.policies || []).filter((x) => x.bucketId !== spec.bucketId), nextP];
+            }
           }
         }
       }
+      const activeDevs = (appState.membersData?.devices || []).filter((d) => d.status === "active" && !(d.retiredAtMs > 0));
+      appState.lastPolicySyncReceipt = {
+        policyRevision: Number(appState.summary?.family?.policyRevision || 1) + 1,
+        syncedDevices: activeDevs.length,
+        totalActiveDevices: activeDevs.length,
+      };
       resetMemberFormDrawer();
       document.getElementById("form-add-member")?.classList.add("is-hidden");
-      showBanner(t("msgPolicyDemoOk"), "ok");
+      showBanner(formatPolicySyncReceipt(appState.lastPolicySyncReceipt, appState.locale), "ok");
       await renderAll();
       return;
     }
@@ -17047,16 +18615,23 @@ function wireEvents() {
           }),
         });
       }
-      await apiFetch("/api/v1/dashboard/policies", {
+      const polRes = await apiFetch("/api/v1/dashboard/policies", {
         method: "PUT",
         body: JSON.stringify({
           policies,
+          effectiveMode,
           ...(applyToAllAuthorized && accessPolicy !== "restricted" ? { applyToAllAuthorized: true } : {}),
         }),
       });
+      if (polRes?.syncReceipt) {
+        appState.lastPolicySyncReceipt = polRes.syncReceipt;
+      }
       resetMemberFormDrawer();
       document.getElementById("form-add-member")?.classList.add("is-hidden");
-      showBanner(t("msgPolicyLiveOk"), "ok");
+      showBanner(
+        polRes?.syncReceipt ? formatPolicySyncReceipt(polRes.syncReceipt, appState.locale) : t("msgPolicyLiveOk"),
+        "ok",
+      );
       await loadLiveDashboard(true);
     } catch (err) {
       showBanner(t("msgMemberFail") + err.message, "danger");

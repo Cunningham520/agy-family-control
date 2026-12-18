@@ -132,6 +132,7 @@ export const UI_ONLY_TOOL_NAMES = [
   "ui_swarm_tree_rollups",
   "ui_safety_stats",
   "ui_clear_tamper_state",
+  "ui_explain_usage_change",
   "ui_plugin_update",
 ] as const;
 
@@ -739,7 +740,7 @@ export async function createFamilyControlMcpServer(
     {
       title: "家庭配额控制面板 (Family Quota Control)",
       description:
-        "打开家庭配额与护栏控制面板（v0.8.1，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
+        "打开家庭配额与护栏控制面板（v0.8.2，支持中英切换与暗/亮主题，查看配额、家庭成员权限、账号隔离、提额投票与群聊）。",
       inputSchema: {
         tab: PanelTabSchema.optional().describe(
           "初始打开标签页: quota (配额), family (家庭成员与权限), switch (账号), chat (群聊投票), privacy (绑定与安全)",
@@ -1866,17 +1867,20 @@ export async function createFamilyControlMcpServer(
       inputSchema: {
         bucketId: BucketIdSchema,
         selfBoost: z.boolean().optional(),
-        extraPpm: z.number().int().min(10_000).max(1_000_000),
+        extraPpm: z.number().int().min(10_000).max(1_000_000).optional(),
         reason: z.string().max(240).optional(),
       },
       _meta: APP_ONLY_META,
     },
     async (args) => {
       try {
+        const effectiveExtraPpm = args.selfBoost
+          ? (args.extraPpm ?? 500_000)
+          : (args.extraPpm ?? 200_000);
         const grantResult = await runtime.requestQuotaOverride({
-          selfBoost:args.selfBoost,
+          selfBoost: args.selfBoost,
           bucketId: args.bucketId,
-          extraPpm: args.extraPpm,
+          extraPpm: effectiveExtraPpm,
           reason: args.reason,
         });
         const state = await buildUiAppViewState({
@@ -2598,6 +2602,65 @@ export async function createFamilyControlMcpServer(
           locale: loc,
           text,
         });
+      } catch (err) {
+        return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "ui_explain_usage_change",
+    {
+      title: "UI Explain Usage Change (Zero-PII)",
+      description:
+        "Generate a scrubbed, zero-PII 4-factor breakdown explaining why the member's quota percentage changed in the current window.",
+      inputSchema: {
+        bucketId: BucketIdSchema.optional(),
+        locale: UiLocaleParamSchema.optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      try {
+        const loc = await currentLocale(args?.locale);
+        const explanation = runtime.explainUsageChange
+          ? await runtime.explainUsageChange(args?.bucketId ?? null, loc)
+          : {
+              ok: true as const,
+              bucketId: args?.bucketId ?? null,
+              breakdown: null,
+              allBreakdowns: [],
+              factors: [],
+              summaryZh: "本窗口暂未检测到额度变化明细。",
+              summaryEn: "No usage change breakdown recorded for this window yet.",
+            };
+        const bucketTitle = explanation.bucketId
+          ? formatBucketLabel(explanation.bucketId, loc, true)
+          : loc === "zh-CN"
+            ? "当前配额窗口"
+            : "Current Quota Window";
+        const factorLines = explanation.factors.map((f) =>
+          `- ${loc === "zh-CN" ? f.labelZh : f.labelEn}`,
+        );
+        const summary = loc === "zh-CN" ? explanation.summaryZh : explanation.summaryEn;
+        const copyableText = [
+          loc === "zh-CN"
+            ? `[脱敏用量核对] ${bucketTitle}`
+            : `[Scrubbed Usage Check] ${bucketTitle}`,
+          ...(factorLines.length > 0 ? factorLines : [`- ${summary}`]),
+          loc === "zh-CN"
+            ? "（仅含本窗口脱敏变化因子，不含邮箱、设备号、文件路径或对话内容）"
+            : "(Redacted factors only; zero email, device ID, file paths, or chat content)",
+        ].join("\n");
+        const scrubbedPayload = stripForbiddenKeysRecursive({
+          ok: true,
+          locale: loc,
+          explanation,
+          copyableText,
+        }) as Record<string, unknown>;
+        assertZeroForbiddenOutboundData(scrubbedPayload, "$.uiExplainUsageChange");
+        return toAppViewToolResult(summary, scrubbedPayload);
       } catch (err) {
         return toErrorToolResult(err, await currentLocale(args?.locale).catch(() => "zh-CN" as const));
       }

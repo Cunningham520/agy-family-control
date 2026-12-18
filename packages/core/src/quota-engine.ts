@@ -4,10 +4,12 @@ import {
   defaultFiveHourBucketForGroup,
   defaultWeeklyBucketForGroup,
   resolveEffectiveContextWindow,
+  type ModelBucketGroup,
 } from "./pricing-catalog.ts";
 import type {
   ActiveLease,
   BucketBurnRateSummary,
+  BucketLimitStatus,
   GeminiFallbackHint,
   LocalQuotaBucketState,
   MemberBucketBudgetView,
@@ -21,6 +23,55 @@ import type {
 export const PPM_SCALE = 1_000_000;
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 export const HARD_LOCK_CLOCK_GRACE_MS = 5 * 60 * 1000; // 5m grace so fast local clocks never unlock hard locks before fresh RPC
+export const RESET_ROLLOVER_HYSTERESIS_MS = 150_000; // ±2.5m provider jitter tolerance without modulo-5m boundary splits (Q12)
+
+/**
+ * Normalizes a quota window reset timestamp without arbitrary modulo-5m rounding (Q12).
+ * Matches `packages/cf-hub/src/types.ts`.
+ */
+export function normalizeWindowResetAtMs(
+  rawMs: number | null | undefined,
+): number {
+  if (
+    rawMs === null ||
+    rawMs === undefined ||
+    !Number.isFinite(rawMs) ||
+    rawMs <= 0
+  ) {
+    return 0;
+  }
+  return Math.round(rawMs);
+}
+
+/**
+ * Returns `true` only when `candidateMs` advances past `existingMs` by more than
+ * `RESET_ROLLOVER_HYSTERESIS_MS` (`150_000` ms), preventing provider clock jitter across
+ * 5-minute boundaries from falsely splitting a single quota window (Q12).
+ */
+export function isNewQuotaWindow(
+  candidateMs: number | null | undefined,
+  existingMs: number | null | undefined,
+): boolean {
+  const normCandidate = normalizeWindowResetAtMs(candidateMs);
+  const normExisting = normalizeWindowResetAtMs(existingMs);
+  if (normCandidate <= 0) return false;
+  if (normExisting <= 0) return true;
+  return normCandidate > normExisting + RESET_ROLLOVER_HYSTERESIS_MS;
+}
+
+/**
+ * Returns `true` when two reset timestamps represent the same quota window within
+ * `RESET_ROLLOVER_HYSTERESIS_MS` (`±150_000` ms), matching `packages/cf-hub/src/types.ts`.
+ */
+export function isSameQuotaWindow(
+  aMs: number | null | undefined,
+  bMs: number | null | undefined,
+): boolean {
+  const normA = normalizeWindowResetAtMs(aMs);
+  const normB = normalizeWindowResetAtMs(bMs);
+  if (normA === 0 || normB === 0) return normA === normB;
+  return Math.abs(normA - normB) <= RESET_ROLLOVER_HYSTERESIS_MS;
+}
 
 // ============================================================================
 // 0. Unified 6-Tier Quota Alert Single Source of Truth (v0.4.0)
@@ -380,16 +431,20 @@ export interface QuotaSegmentAnalysis {
   readonly windowResetJump: boolean;
   /** True when shared pool dropped `>= 1%` (`10,000 PPM`) while local machine recorded `0` steps (consumed by another family member!). */
   readonly hasRemoteGap: boolean;
+  /** True when concurrent peer activity or unverified solo state blocks local single-device calibration (Q37). */
+  readonly soloGateBlocked: boolean;
   readonly eligibleForLocalCalibration: boolean;
   readonly estimatedFullPoolMicroUsd: number | null;
 }
 
 /**
- * Analyzes two consecutive quota checkpoints for a bucket (`audit/02` §1.2(2)2 & v0.8.1 calibration rules):
+ * Analyzes two consecutive quota checkpoints for a bucket (`audit/02` §1.2(2)2, Q12 hysteresis & Q37 solo gating):
+ * - Uses `isNewQuotaWindow` (`RESET_ROLLOVER_HYSTERESIS_MS = 150_000` ms) so minor provider jitter across
+ *   5-minute boundaries never falsely splits a calibration segment (Q12).
+ * - Supports explicit solo-active gating flags (`otherActiveAuthorizedCount`, `hasActivePeerLeases`,
+ *   `soloActiveVerified`, `requireVerifiedSolo`) so concurrent multi-device spend never poisons local calibration (Q37).
  * - Weekly/7d buckets qualify at `>= 5,000 PPM` (`0.5%`) drop; 5h/other buckets qualify at `>= 15,000 PPM` (`1.5%`) drop.
- * - Enforces `$0.50 .. $5,000.00` (`500_000 .. 5_000_000_000` micro-USD) `impliedFull` sanity bounds so Google AI Ultra 20x
- *   (`$1,500–$2,100` weekly) segments calibrate cleanly instead of being discarded.
- * - Isolates remote family consumption (`hasRemoteGap`) so another member's usage never inflates local capacity estimates.
+ * - Enforces `$0.50 .. $5,000.00` (`500_000 .. 5_000_000_000` micro-USD) `impliedFull` sanity bounds.
  */
 export function analyzeQuotaCheckpointSegment(params: {
   bucketId?: string;
@@ -400,20 +455,29 @@ export function analyzeQuotaCheckpointSegment(params: {
   currResetAtMs: number | null;
   localSegmentStepsCount: number;
   localSegmentCostMicroUsd: number;
+  /** Q37 solo-active gate: number of other active authorized members/devices (if > 0, blocks local calibration). */
+  otherActiveAuthorizedCount?: number;
+  /** Q37 solo-active gate: true when another member's active lease overlaps this pool/window. */
+  hasActivePeerLeases?: boolean;
+  /** Q37 solo-active gate: explicit solo verification flag (`false` blocks local calibration). */
+  soloActiveVerified?: boolean;
+  /** Q37 strict gate: when `true`, requires `soloActiveVerified === true` before allowing local calibration. */
+  requireVerifiedSolo?: boolean;
 }): QuotaSegmentAnalysis {
   const jumpPpm = params.currRemainingPpm - params.prevRemainingPpm;
   const resetAdvanced =
     params.prevResetAtMs !== null &&
     params.currResetAtMs !== null &&
-    params.currResetAtMs > params.prevResetAtMs + 60_000;
+    isNewQuotaWindow(params.currResetAtMs, params.prevResetAtMs);
 
-  // >= +15% upward jump or new reset timestamp indicates window reset
+  // >= +15% upward jump or hysteresis-confirmed new reset timestamp indicates window reset
   const windowResetJump = jumpPpm >= 150_000 || resetAdvanced;
   if (windowResetJump) {
     return {
       deltaPpm: 0,
       windowResetJump: true,
       hasRemoteGap: false,
+      soloGateBlocked: false,
       eligibleForLocalCalibration: false,
       estimatedFullPoolMicroUsd: null,
     };
@@ -423,6 +487,14 @@ export function analyzeQuotaCheckpointSegment(params: {
   const hasRemoteGap =
     deltaPpm >= REMOTE_GAP_DETECTION_DELTA_PPM &&
     params.localSegmentStepsCount === 0;
+
+  const soloGateBlocked =
+    (typeof params.otherActiveAuthorizedCount === "number" &&
+      Number.isFinite(params.otherActiveAuthorizedCount) &&
+      params.otherActiveAuthorizedCount > 0) ||
+    params.hasActivePeerLeases === true ||
+    params.soloActiveVerified === false ||
+    (params.requireVerifiedSolo === true && params.soloActiveVerified !== true);
 
   const isWeekly =
     params.window === "7d" ||
@@ -435,6 +507,7 @@ export function analyzeQuotaCheckpointSegment(params: {
   const rawEstimatedFullPoolMicroUsd =
     deltaPpm >= minCalibrationDeltaPpm &&
     !hasRemoteGap &&
+    !soloGateBlocked &&
     params.localSegmentStepsCount >= 3 &&
     params.localSegmentCostMicroUsd > 0
       ? Math.round((params.localSegmentCostMicroUsd * PPM_SCALE) / deltaPpm)
@@ -454,6 +527,7 @@ export function analyzeQuotaCheckpointSegment(params: {
     deltaPpm,
     windowResetJump: false,
     hasRemoteGap,
+    soloGateBlocked,
     eligibleForLocalCalibration,
     estimatedFullPoolMicroUsd,
   };
@@ -616,11 +690,11 @@ export function computeBucketBurnRateEwma(params: {
     const curr = recent[i]!;
     const dtMin = (curr.sampledAtMs - prev.sampledAtMs) / 60_000;
     if (dtMin < 0.25) continue;
-    // Detect window reset via EITHER >=10% remaining jump OR resetAtMs shift (>60_000 ms)!
+    // Detect window reset via EITHER >=10% remaining jump OR resetAtMs shift beyond Q12 hysteresis (>150s)!
     const resetShifted =
       prev.resetAtMs !== null &&
       curr.resetAtMs !== null &&
-      Math.abs(curr.resetAtMs - prev.resetAtMs) > 60_000;
+      !isSameQuotaWindow(prev.resetAtMs, curr.resetAtMs);
     if (curr.remainingPpm - prev.remainingPpm >= 100_000 || resetShifted) {
       ewmaPpmPerMin = 0;
       validIntervals = 0;
@@ -643,7 +717,7 @@ export function computeBucketBurnRateEwma(params: {
     lastSample &&
     lastSample.resetAtMs !== null &&
     params.resetAtMs !== null &&
-    Math.abs(params.resetAtMs - lastSample.resetAtMs) > 60_000
+    !isSameQuotaWindow(params.resetAtMs, lastSample.resetAtMs)
   ) {
     ewmaPpmPerMin = 0;
   } else if (lastValidSampleAtMs !== null && nowMs > lastValidSampleAtMs) {
@@ -730,19 +804,205 @@ export function detectShortWindowSpike(params: {
   };
 }
 
+export const FALLBACK_HINT_MAX_SAMPLE_AGE_MS = 15 * 60_000; // 15-minute official sample freshness gate
+export const FALLBACK_SOURCE_LOW_PCT = 25;
+export const FALLBACK_TARGET_ADVISORY_MIN_PPM = 600_000; // >= 60% target remaining for proactive low-pool advisory
+export const FALLBACK_TARGET_SAFETY_FLOOR_PPM = 150_000; // > 15% target remaining when source pool is personally exhausted/locked
+
+export interface FallbackHintOptions {
+  /** Member's personal budgets (5h and weekly) used to verify BOTH windows on the alternative pool. */
+  readonly myBucketBudgets?: readonly MemberBucketBudgetView[];
+  /** Official sample observation timestamp (ms); stale (>15m) or null marks target as `needsRefresh`. */
+  readonly quotaUpdatedAtMs?: number | null;
+  /** Optional per-pool sample observation timestamps (`{ gemini?: number | null; "3p"?: number | null }`). */
+  readonly poolSampleUpdatedAtMs?: Partial<Record<"gemini" | "3p", number | null>>;
+  /** Maximum official sample age (ms) considered fresh. Defaults to 15 minutes (`900_000`). */
+  readonly maxSampleAgeMs?: number;
+  /** Current active model's pool group (`"3p"` or `"gemini"`). If omitted, evaluates whichever pool is strained. */
+  readonly sourcePoolGroup?: ModelBucketGroup | null;
+  /** Active runtime mode; `"restricted_family"` is account-wide and never suggests switching. */
+  readonly mode?: QuotaStateSnapshot["mode"];
+  /** Paid Prompt Credits unexpected drop lock (account-wide -> never suggest switching). */
+  readonly promptCreditsUnexpectedDrop?: boolean;
+  /** Zero-Credit-Burn protection enabled (default `true` -> target must stay above 1% / `10_000` PPM). */
+  readonly zeroCreditBurnEnabled?: boolean;
+  /** Explicit account/pool Zero-Credit-Burn lock state -> never suggest switching when active. */
+  readonly zeroCreditBurnLocked?: boolean;
+  /** Explicit server-issued locked buckets (a locked target pool is never suggested). */
+  readonly lockedBuckets?: readonly string[];
+  /** Optional clock offset (ms) for aligning local `nowMs` with server `windowResetAtMs`. */
+  readonly clockOffsetMs?: number;
+  /** Optional full snapshot context (used for `currentMemberBudget` freshness bounds when provided). */
+  readonly snapshot?: QuotaStateSnapshot;
+  /** Optional custom official safety floor in PPM for the alternative pool. */
+  readonly targetSafetyFloorPpm?: number;
+}
+
+type FallbackPoolKind = "3p" | "gemini";
+
+function pickTightestBucket(
+  candidates: readonly LocalQuotaBucketState[],
+): LocalQuotaBucketState | undefined {
+  if (candidates.length === 0) return undefined;
+  return [...candidates].sort((a, b) => {
+    if (a.remainingPpm !== b.remainingPpm) {
+      return a.remainingPpm - b.remainingPpm;
+    }
+    const aWeekly = a.window === "7d" || a.bucketId.includes("weekly") ? 0 : 1;
+    const bWeekly = b.window === "7d" || b.bucketId.includes("weekly") ? 0 : 1;
+    return aWeekly - bWeekly;
+  })[0];
+}
+
+function getPoolPersonalBudgets(
+  pool: FallbackPoolKind,
+  allBudgets: readonly MemberBucketBudgetView[] | undefined,
+  poolBuckets: readonly LocalQuotaBucketState[],
+  evalNowMs: number,
+  localNowMs: number,
+  snapshot: QuotaStateSnapshot | undefined,
+): {
+  readonly budgets: MemberBucketBudgetView[];
+  readonly anyBlocked: boolean;
+  readonly anyRestricted: boolean;
+  readonly minHeadroomPpm: number | null;
+} {
+  if (!allBudgets || allBudgets.length === 0) {
+    return {
+      budgets: [],
+      anyBlocked: false,
+      anyRestricted: false,
+      minHeadroomPpm: null,
+    };
+  }
+  const prefix = `${pool}-`;
+  const matching = allBudgets.filter(
+    (b) => b.bucketId === pool || b.bucketId.startsWith(prefix),
+  );
+  const resolved: MemberBucketBudgetView[] = [];
+  let anyBlocked = false;
+  let anyRestricted = false;
+  let minHeadroomPpm: number | null = null;
+
+  for (const raw of matching) {
+    const matchedBucket = poolBuckets.find((b) => b.bucketId === raw.bucketId);
+    const effectiveBudget = snapshot
+      ? currentMemberBudget(raw, matchedBucket, evalNowMs, snapshot, localNowMs)
+      : raw;
+    if (!effectiveBudget) {
+      continue;
+    }
+    // Skip clearly expired windows when snapshot wasn't supplied
+    if (
+      !snapshot &&
+      effectiveBudget.windowResetAtMs > 0 &&
+      effectiveBudget.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS <= evalNowMs
+    ) {
+      continue;
+    }
+    resolved.push(effectiveBudget);
+    const eff = computeEffectiveMemberBudget({
+      ...effectiveBudget,
+      nowMs: evalNowMs,
+      serverElasticFrozen: effectiveBudget.elasticFrozen,
+    });
+    const isRestricted =
+      effectiveBudget.limitStatus === "restricted" ||
+      (effectiveBudget.allocatedPpm <= 0 &&
+        (effectiveBudget.approvedExtraPpm ?? 0) <= 0) ||
+      eff.effectiveCeilingPpm <= 0;
+    if (isRestricted) {
+      anyRestricted = true;
+      anyBlocked = true;
+      minHeadroomPpm = 0;
+      continue;
+    }
+    const isExhausted =
+      effectiveBudget.myUsedPpm >= eff.effectiveCeilingPpm ||
+      eff.remainingMemberPpm <= 0 ||
+      effectiveBudget.limitStatus === "at_exact_limit" ||
+      effectiveBudget.limitStatus === "exceeded" ||
+      effectiveBudget.limitStatus === "elastic_frozen" ||
+      effectiveBudget.limitStatus === "pool_exhausted";
+    if (isExhausted && !effectiveBudget.deferredPersonalLock) {
+      anyBlocked = true;
+      minHeadroomPpm = 0;
+    } else {
+      minHeadroomPpm =
+        minHeadroomPpm === null
+          ? eff.remainingMemberPpm
+          : Math.min(minHeadroomPpm, eff.remainingMemberPpm);
+    }
+  }
+
+  return {
+    budgets: resolved,
+    anyBlocked,
+    anyRestricted,
+    minHeadroomPpm,
+  };
+}
+
+function isPoolOfficialSampleFresh(
+  pool: FallbackPoolKind,
+  poolBuckets: readonly LocalQuotaBucketState[],
+  nowMs: number,
+  options: FallbackHintOptions | undefined,
+): boolean {
+  if (poolBuckets.length === 0) {
+    return false;
+  }
+  // Any bucket with elapsed resetAtMs / likelyReset needs a fresh official RPC before promising availability
+  for (const b of poolBuckets) {
+    if (b.likelyReset || (b.resetAtMs !== null && b.resetAtMs <= nowMs)) {
+      return false;
+    }
+  }
+  const maxAgeMs = options?.maxSampleAgeMs ?? FALLBACK_HINT_MAX_SAMPLE_AGE_MS;
+  let sampleTs: number | null | undefined;
+  if (options?.poolSampleUpdatedAtMs && pool in options.poolSampleUpdatedAtMs) {
+    sampleTs = options.poolSampleUpdatedAtMs[pool];
+  } else if (options && "quotaUpdatedAtMs" in options) {
+    sampleTs = options.quotaUpdatedAtMs;
+  } else if (options?.snapshot) {
+    sampleTs = options.snapshot.quotaUpdatedAtMs ?? options.snapshot.updatedAtMs;
+  } else {
+    // Legacy 2-argument call without explicit timestamps assumes freshly observed buckets
+    return true;
+  }
+  if (typeof sampleTs !== "number" || !Number.isFinite(sampleTs) || sampleTs <= 0) {
+    return false;
+  }
+  if (sampleTs > nowMs + RESET_ROLLOVER_HYSTERESIS_MS) {
+    return false;
+  }
+  return nowMs - sampleTs <= maxAgeMs;
+}
+
 /**
- * Identifies the true binding bottleneck bucket (5h vs weekly) and produces a pure advisory
- * Gemini fallback hint when Claude/GPT 3P bucket is low (`<25%`) while Gemini is healthy (`>=60%`).
+ * Identifies the true binding bottleneck bucket (5h vs weekly) and produces a safe, bidirectional,
+ * purely advisory alternative-pool hint (`3p <-> gemini`):
+ * - Evaluates BOTH `3p -> gemini` AND `gemini -> 3p`.
+ * - Never promises availability when the target pool's official sample is stale/missing (`>15m` -> `needsRefresh: true`, `targetFresh: false`).
+ * - Requires target pool official remaining > safety floor, no paid-credit / zero-credit-burn lock,
+ *   no target bucket lock, AND usable personal headroom on BOTH target 5h AND weekly budgets.
  */
 export function computeBindingBucketAndFallbackHint(
   buckets: readonly LocalQuotaBucketState[],
   nowMs: number = Date.now(),
+  options?: FallbackHintOptions,
 ): {
   readonly bindingBucketId: string | null;
   readonly geminiFallbackHint: GeminiFallbackHint | null;
 } {
-  const active = buckets.filter(
-    (b) => !isFlowBucket(b.bucketId) && !(b.resetAtMs !== null && b.resetAtMs + HARD_LOCK_CLOCK_GRACE_MS < nowMs && b.remainingPpm > 10_000),
+  const nonFlow = buckets.filter((b) => !isFlowBucket(b.bucketId));
+  const active = nonFlow.filter(
+    (b) =>
+      !(
+        b.resetAtMs !== null &&
+        b.resetAtMs + HARD_LOCK_CLOCK_GRACE_MS < nowMs &&
+        b.remainingPpm > 10_000
+      ),
   );
   if (active.length === 0) {
     return { bindingBucketId: null, geminiFallbackHint: null };
@@ -759,33 +1019,218 @@ export function computeBindingBucketAndFallbackHint(
   });
   const bindingBucketId = sorted[0]?.bucketId ?? null;
 
-  const thirdPartyCandidates = active.filter(
-    (b) => b.bucketId.startsWith("3p"),
+  // Account-wide restriction, paid-credit drop lock, or active Zero-Credit-Burn lock -> NEVER suggest switching!
+  if (
+    options?.mode === "restricted_family" ||
+    options?.promptCreditsUnexpectedDrop === true ||
+    options?.zeroCreditBurnLocked === true
+  ) {
+    return { bindingBucketId, geminiFallbackHint: null };
+  }
+
+  const evalNowMs =
+    nowMs + (options?.clockOffsetMs ?? options?.snapshot?.syncHealth?.clockOffsetMs ?? 0);
+  const zeroBurnEnabled = options?.zeroCreditBurnEnabled !== false;
+  const zeroBurnFloorPpm = zeroBurnEnabled ? 10_000 : 0;
+
+  const thirdPartyAll = nonFlow.filter((b) => b.bucketId.startsWith("3p"));
+  const geminiAll = nonFlow.filter((b) => b.bucketId.startsWith("gemini"));
+  const thirdPartyActive = active.filter((b) => b.bucketId.startsWith("3p"));
+  const geminiActive = active.filter((b) => b.bucketId.startsWith("gemini"));
+
+  const tightest3p = pickTightestBucket(thirdPartyActive) ?? pickTightestBucket(thirdPartyAll);
+  const tightestGemini = pickTightestBucket(geminiActive) ?? pickTightestBucket(geminiAll);
+
+  const personal3p = getPoolPersonalBudgets(
+    "3p",
+    options?.myBucketBudgets,
+    thirdPartyAll,
+    evalNowMs,
+    nowMs,
+    options?.snapshot,
   );
-  const geminiCandidates = active.filter(
-    (b) => b.bucketId.startsWith("gemini"),
+  const personalGemini = getPoolPersonalBudgets(
+    "gemini",
+    options?.myBucketBudgets,
+    geminiAll,
+    evalNowMs,
+    nowMs,
+    options?.snapshot,
   );
 
-  let geminiFallbackHint: GeminiFallbackHint | null = null;
-  if (thirdPartyCandidates.length > 0 && geminiCandidates.length > 0) {
-    const tightest3p = [...thirdPartyCandidates].sort(
-      (a, b) => a.remainingPpm - b.remainingPpm,
-    )[0]!;
-    const tightestGemini = [...geminiCandidates].sort(
-      (a, b) => a.remainingPpm - b.remainingPpm,
-    )[0]!;
-    const tpPct = Number((tightest3p.remainingPpm / 10_000).toFixed(1));
-    const gemPct = Number((tightestGemini.remainingPpm / 10_000).toFixed(1));
-    if (tpPct < 25 && gemPct >= 60) {
-      geminiFallbackHint = {
-        recommended: true,
-        thirdPartyBucketId: tightest3p.bucketId,
-        geminiBucketId: tightestGemini.bucketId,
+  const locked3p =
+    doesBucketLockApply(options?.lockedBuckets, ["3p-5h", "3p-weekly"]) !== null;
+  const lockedGemini =
+    doesBucketLockApply(options?.lockedBuckets, ["gemini-5h", "gemini-weekly"]) !== null;
+
+  const evaluateDirection = (
+    sourcePool: FallbackPoolKind,
+  ): GeminiFallbackHint | null => {
+    const targetPool: FallbackPoolKind = sourcePool === "3p" ? "gemini" : "3p";
+    const sourceTightest = sourcePool === "3p" ? tightest3p : tightestGemini;
+    const targetTightest = targetPool === "3p" ? tightest3p : tightestGemini;
+    const targetBuckets = targetPool === "3p" ? thirdPartyAll : geminiAll;
+    const sourcePersonal = sourcePool === "3p" ? personal3p : personalGemini;
+    const targetPersonal = targetPool === "3p" ? personal3p : personalGemini;
+    const sourceLocked = sourcePool === "3p" ? locked3p : lockedGemini;
+    const targetLocked = targetPool === "3p" ? locked3p : lockedGemini;
+
+    const sourceOfficialPct =
+      sourceTightest !== undefined
+        ? Number((sourceTightest.remainingPpm / 10_000).toFixed(1))
+        : 100;
+    const sourceOfficialLow =
+      sourceTightest !== undefined && sourceOfficialPct < FALLBACK_SOURCE_LOW_PCT;
+    const sourcePersonallyConstrained = sourcePersonal.anyBlocked || sourceLocked;
+
+    // Only suggest switching when the source pool is actually strained (low official remaining or personally blocked/locked)
+    if (!sourceOfficialLow && !sourcePersonallyConstrained) {
+      return null;
+    }
+
+    // Never suggest a target pool that is explicitly locked or personally exhausted/restricted (5h OR weekly)
+    if (targetLocked || targetPersonal.anyRestricted || targetPersonal.anyBlocked) {
+      return null;
+    }
+
+    const direction: "3p_to_gemini" | "gemini_to_3p" =
+      sourcePool === "3p" ? "3p_to_gemini" : "gemini_to_3p";
+    const resolved3pId = tightest3p?.bucketId ?? "3p-5h";
+    const resolvedGeminiId = tightestGemini?.bucketId ?? "gemini-5h";
+    const targetBucketId =
+      targetTightest?.bucketId ?? (targetPool === "gemini" ? "gemini-5h" : "3p-5h");
+    const tpPct =
+      tightest3p !== undefined
+        ? Number((tightest3p.remainingPpm / 10_000).toFixed(1))
+        : 0;
+    const gemPct =
+      tightestGemini !== undefined
+        ? Number((tightestGemini.remainingPpm / 10_000).toFixed(1))
+        : 0;
+
+    // 1. Freshness gate (<= 15m): stale or missing target official sample -> `needsRefresh: true`, NEVER promise availability!
+    const targetFresh = isPoolOfficialSampleFresh(
+      targetPool,
+      targetBuckets,
+      nowMs,
+      options,
+    );
+    if (!targetFresh) {
+      // For legacy 2-arg calls where target pool wasn't present in `buckets`, preserve `null`
+      if (!options && targetBuckets.length === 0) {
+        return null;
+      }
+      return {
+        recommended: false,
+        direction,
+        targetBucketId,
+        thirdPartyBucketId: resolved3pId,
+        geminiBucketId: resolvedGeminiId,
         thirdPartyRemainingPct: tpPct,
         geminiRemainingPct: gemPct,
-        reasonZh: `Claude/GPT 池（${tightest3p.bucketId}）仅剩 ${tpPct}%，而 Gemini 池仍余 ${gemPct}%，可手动切至 Gemini 模型继续工作（绝不自动降档）。`,
-        reasonEn: `Claude/GPT pool (${tightest3p.bucketId}) is low at ${tpPct}% while Gemini has ${gemPct}% left—you may switch manually to a Gemini model (never auto-downgraded).`,
+        targetFresh: false,
+        needsRefresh: true,
+        targetPersonalHeadroomPpm: null,
+        reasonZh:
+          targetPool === "gemini"
+            ? "另一池（Gemini 池）官方状态待刷新，请先刷新配额后再确认是否可手动切换。"
+            : "另一池（Claude/GPT 池）官方状态待刷新，请先刷新配额后再确认是否可手动切换。",
+        reasonEn:
+          targetPool === "gemini"
+            ? "Alternative pool (Gemini) status needs refresh; refresh quota first before deciding to switch."
+            : "Alternative pool (Claude/GPT) status needs refresh; refresh quota first before deciding to switch.",
       };
+    }
+
+    if (!targetTightest) {
+      return null;
+    }
+
+    // 2. Official target pool safety floor + Zero-Credit-Burn guard
+    if (targetTightest.remainingPpm <= zeroBurnFloorPpm) {
+      return null;
+    }
+    if (options?.targetSafetyFloorPpm !== undefined) {
+      const explicitFloor = Math.max(zeroBurnFloorPpm, options.targetSafetyFloorPpm);
+      if (targetTightest.remainingPpm <= explicitFloor) {
+        return null;
+      }
+    } else if (sourcePersonallyConstrained) {
+      const safetyFloor = Math.max(zeroBurnFloorPpm, FALLBACK_TARGET_SAFETY_FLOOR_PPM);
+      if (targetTightest.remainingPpm <= safetyFloor) {
+        return null;
+      }
+    } else if (targetTightest.remainingPpm < FALLBACK_TARGET_ADVISORY_MIN_PPM) {
+      return null;
+    }
+
+    // 3. Target pool personal headroom confirmed on BOTH 5h & weekly (if personal budgets provided)
+    const targetPersonalHeadroomPpm = targetPersonal.minHeadroomPpm;
+    if (targetPersonalHeadroomPpm !== null && targetPersonalHeadroomPpm <= 0) {
+      return null;
+    }
+
+    const sourceLabelZh =
+      sourcePool === "3p"
+        ? `Claude/GPT 池（${resolved3pId}）`
+        : `Gemini 池（${resolvedGeminiId}）`;
+    const sourceLabelEn =
+      sourcePool === "3p"
+        ? `Claude/GPT pool (${resolved3pId})`
+        : `Gemini pool (${resolvedGeminiId})`;
+    const targetPct = targetPool === "gemini" ? gemPct : tpPct;
+    const sourceStateZh = sourcePersonallyConstrained
+      ? "本轮可用份额已受限"
+      : `仅剩 ${sourceOfficialPct}%`;
+    const sourceStateEn = sourcePersonallyConstrained
+      ? "has reached your current share limit"
+      : `is low at ${sourceOfficialPct}%`;
+
+    return {
+      recommended: true,
+      direction,
+      targetBucketId,
+      thirdPartyBucketId: resolved3pId,
+      geminiBucketId: resolvedGeminiId,
+      thirdPartyRemainingPct: tpPct,
+      geminiRemainingPct: gemPct,
+      targetFresh: true,
+      needsRefresh: false,
+      targetPersonalHeadroomPpm,
+      reasonZh:
+        targetPool === "gemini"
+          ? `${sourceLabelZh}${sourceStateZh}，Gemini 池当前余量 ${targetPct}% 且个人 5h/周均未见顶，可考虑手动切至 Gemini 模型（绝不自动切换）。`
+          : `${sourceLabelZh}${sourceStateZh}，Claude/GPT 池当前余量 ${targetPct}% 且个人 5h/周均未见顶，可考虑手动切至 Claude/GPT 模型（绝不自动切换）。`,
+      reasonEn:
+        targetPool === "gemini"
+          ? `${sourceLabelEn} ${sourceStateEn} while Gemini has ${targetPct}% left with personal headroom—you may consider manually switching to Gemini (never auto-switched).`
+          : `${sourceLabelEn} ${sourceStateEn} while Claude/GPT has ${targetPct}% left with personal headroom—you may consider manually switching to Claude/GPT (never auto-switched).`,
+    };
+  };
+
+  let geminiFallbackHint: GeminiFallbackHint | null = null;
+  if (options?.sourcePoolGroup === "3p") {
+    geminiFallbackHint = evaluateDirection("3p");
+  } else if (options?.sourcePoolGroup === "gemini") {
+    geminiFallbackHint = evaluateDirection("gemini");
+  } else {
+    // Auto-pick whichever pool is tighter / constrained; try the more constrained source first
+    const tpRem = tightest3p?.remainingPpm ?? PPM_SCALE;
+    const gemRem = tightestGemini?.remainingPpm ?? PPM_SCALE;
+    const order: readonly FallbackPoolKind[] =
+      personalGemini.anyBlocked && !personal3p.anyBlocked
+        ? ["gemini", "3p"]
+        : personal3p.anyBlocked && !personalGemini.anyBlocked
+          ? ["3p", "gemini"]
+          : gemRem < tpRem
+            ? ["gemini", "3p"]
+            : ["3p", "gemini"];
+    for (const src of order) {
+      const candidate = evaluateDirection(src);
+      if (candidate) {
+        geminiFallbackHint = candidate;
+        break;
+      }
     }
   }
 
@@ -817,6 +1262,267 @@ export function defaultTailWindowMinutesForBucket(bucketId?: string): number {
   return 0;
 }
 
+export interface SafePersonalUsedPctResult {
+  readonly pctValue: number;
+  readonly pctText: string;
+  readonly clampedBelow100: boolean;
+}
+
+/**
+ * Formats a member's personal budget utilization percentage without rounding a still-usable
+ * share (`myUsedPpm < effectiveCeilingPpm`) up to `100%` (`99.9%` for 1 decimal, `99%` for 0 decimals).
+ */
+export function formatSafePersonalUsedPct(params: {
+  myUsedPpm: number;
+  effectiveCeilingPpm: number;
+  decimals?: 0 | 1;
+}): SafePersonalUsedPctResult {
+  const decimals = params.decimals ?? 1;
+  const used = Number.isFinite(params.myUsedPpm) ? Math.max(0, params.myUsedPpm) : 0;
+  const ceiling = Number.isFinite(params.effectiveCeilingPpm)
+    ? Math.max(0, params.effectiveCeilingPpm)
+    : 0;
+
+  if (ceiling <= 0) {
+    const pctValue = used > 0 ? 100 : 0;
+    return {
+      pctValue,
+      pctText: decimals === 0 ? `${pctValue}%` : `${pctValue.toFixed(1)}%`,
+      clampedBelow100: false,
+    };
+  }
+
+  if (used < ceiling) {
+    const rawPct = (used / ceiling) * 100;
+    if (decimals === 0) {
+      const rounded = Math.round(rawPct);
+      if (rounded >= 100) {
+        return { pctValue: 99, pctText: "99%", clampedBelow100: true };
+      }
+      return { pctValue: rounded, pctText: `${rounded}%`, clampedBelow100: false };
+    }
+    const rounded = Number(rawPct.toFixed(1));
+    if (rounded >= 100) {
+      return { pctValue: 99.9, pctText: "99.9%", clampedBelow100: true };
+    }
+    return {
+      pctValue: rounded,
+      pctText: `${rounded.toFixed(1)}%`,
+      clampedBelow100: false,
+    };
+  }
+
+  if (used === ceiling) {
+    return {
+      pctValue: 100,
+      pctText: decimals === 0 ? "100%" : "100.0%",
+      clampedBelow100: false,
+    };
+  }
+
+  const rawPct = (used / ceiling) * 100;
+  if (decimals === 0) {
+    const rounded = Math.max(100, Math.round(rawPct));
+    return { pctValue: rounded, pctText: `${rounded}%`, clampedBelow100: false };
+  }
+  const rounded = Math.max(100, Number(rawPct.toFixed(1)));
+  return {
+    pctValue: rounded,
+    pctText: `${rounded.toFixed(1)}%`,
+    clampedBelow100: false,
+  };
+}
+
+export interface BucketLimitClassification {
+  readonly status: BucketLimitStatus;
+  readonly blocked: boolean;
+  readonly usable: boolean;
+  readonly isExactLimit: boolean;
+  readonly isExceeded: boolean;
+  readonly clampedBelow100: boolean;
+  readonly displayUsedPct: number;
+  readonly displayUsedPctText: string;
+  readonly displayUsedPctInt: number;
+  readonly labelZh: string;
+  readonly labelEn: string;
+}
+
+/**
+ * Classifies a member's bucket budget state while preserving "用完即停" (`myUsedPpm >= effectiveCeilingPpm` blocks):
+ * - `"usable"`: `myUsedPpm < effectiveCeilingPpm` and display % does not round to 100%.
+ * - `"near_limit"`: `myUsedPpm < effectiveCeilingPpm` (still usable!) but display % would round to 100% -> clamped `< 100%` (`"接近用完"`).
+ * - `"at_exact_limit"`: `myUsedPpm === effectiveCeilingPpm` -> blocked, labeled `"本轮份额已用完"` (NEVER `"已超用"`).
+ * - `"exceeded"`: `myUsedPpm > effectiveCeilingPpm` -> blocked, labeled `"已超出本轮份额"`.
+ * - `"elastic_frozen"`, `"pool_exhausted"`, `"restricted"` when those conditions cause unavailability.
+ */
+export function classifyBucketLimitStatus(params: {
+  myUsedPpm: number;
+  effectiveCeilingPpm: number;
+  allocatedPpm?: number;
+  burstMaxPpm?: number;
+  approvedExtraPpm?: number;
+  poolOfficialRemainingPpm?: number | null;
+  elasticFrozen?: boolean;
+  restricted?: boolean;
+  zeroCreditBurnEnabled?: boolean;
+  promptCreditsUnexpectedDrop?: boolean;
+  hardBlockEnabled?: boolean;
+  deferredPersonalLock?: boolean;
+  decimals?: 0 | 1;
+}): BucketLimitClassification {
+  const used = Number.isFinite(params.myUsedPpm) ? Math.max(0, params.myUsedPpm) : 0;
+  const ceiling = Number.isFinite(params.effectiveCeilingPpm)
+    ? Math.max(0, params.effectiveCeilingPpm)
+    : 0;
+  const safePct = formatSafePersonalUsedPct({
+    myUsedPpm: used,
+    effectiveCeilingPpm: ceiling,
+    decimals: params.decimals ?? 1,
+  });
+  const safeInt = formatSafePersonalUsedPct({
+    myUsedPpm: used,
+    effectiveCeilingPpm: ceiling,
+    decimals: 0,
+  });
+
+  const isZeroPolicy =
+    params.allocatedPpm !== undefined &&
+    params.allocatedPpm <= 0 &&
+    ceiling <= 0;
+  if (params.restricted === true || isZeroPolicy) {
+    return {
+      status: "restricted",
+      blocked: true,
+      usable: false,
+      isExactLimit: false,
+      isExceeded: used > ceiling,
+      clampedBelow100: false,
+      displayUsedPct: safePct.pctValue,
+      displayUsedPctText: safePct.pctText,
+      displayUsedPctInt: safeInt.pctValue,
+      labelZh: "无此池权限",
+      labelEn: "Restricted",
+    };
+  }
+
+  const poolExhaustFloor = params.zeroCreditBurnEnabled === false ? 0 : 10_000;
+  const isPoolExhausted =
+    Boolean(params.promptCreditsUnexpectedDrop) ||
+    (typeof params.poolOfficialRemainingPpm === "number" &&
+      Number.isFinite(params.poolOfficialRemainingPpm) &&
+      params.poolOfficialRemainingPpm <= poolExhaustFloor);
+  if (isPoolExhausted) {
+    return {
+      status: "pool_exhausted",
+      blocked: true,
+      usable: false,
+      isExactLimit: false,
+      isExceeded: used > ceiling,
+      clampedBelow100: false,
+      displayUsedPct: safePct.pctValue,
+      displayUsedPctText: safePct.pctText,
+      displayUsedPctInt: safeInt.pctValue,
+      labelZh: "共享池已见底",
+      labelEn: "Pool exhausted",
+    };
+  }
+
+  if (used >= ceiling) {
+    const hardBlock =
+      params.hardBlockEnabled !== false && !params.deferredPersonalLock;
+    let elasticFreezeCausedBlock = false;
+    if (params.elasticFrozen === true) {
+      if (params.burstMaxPpm !== undefined && params.allocatedPpm !== undefined) {
+        const preFreezeCeiling = Math.min(
+          PPM_SCALE,
+          Math.max(params.allocatedPpm, params.burstMaxPpm) +
+            Math.max(0, params.approvedExtraPpm ?? 0),
+        );
+        elasticFreezeCausedBlock =
+          preFreezeCeiling > ceiling && used < preFreezeCeiling;
+      } else {
+        elasticFreezeCausedBlock = true;
+      }
+    }
+
+    if (elasticFreezeCausedBlock) {
+      return {
+        status: "elastic_frozen",
+        blocked: hardBlock,
+        usable: !hardBlock,
+        isExactLimit: used === ceiling,
+        isExceeded: used > ceiling,
+        clampedBelow100: false,
+        displayUsedPct: safePct.pctValue,
+        displayUsedPctText: safePct.pctText,
+        displayUsedPctInt: safeInt.pctValue,
+        labelZh: "弹性额度已收回",
+        labelEn: "Elastic burst paused",
+      };
+    }
+
+    if (used === ceiling) {
+      return {
+        status: "at_exact_limit",
+        blocked: hardBlock,
+        usable: !hardBlock,
+        isExactLimit: true,
+        isExceeded: false,
+        clampedBelow100: false,
+        displayUsedPct: safePct.pctValue,
+        displayUsedPctText: safePct.pctText,
+        displayUsedPctInt: safeInt.pctValue,
+        labelZh: "本轮份额已用完",
+        labelEn: "Window share reached",
+      };
+    }
+
+    return {
+      status: "exceeded",
+      blocked: hardBlock,
+      usable: !hardBlock,
+      isExactLimit: false,
+      isExceeded: true,
+      clampedBelow100: false,
+      displayUsedPct: safePct.pctValue,
+      displayUsedPctText: safePct.pctText,
+      displayUsedPctInt: safeInt.pctValue,
+      labelZh: "已超出本轮份额",
+      labelEn: "Over window share",
+    };
+  }
+
+  if (safePct.clampedBelow100) {
+    return {
+      status: "near_limit",
+      blocked: false,
+      usable: true,
+      isExactLimit: false,
+      isExceeded: false,
+      clampedBelow100: true,
+      displayUsedPct: safePct.pctValue,
+      displayUsedPctText: safePct.pctText,
+      displayUsedPctInt: safeInt.pctValue,
+      labelZh: "接近用完",
+      labelEn: "Nearly used up",
+    };
+  }
+
+  return {
+    status: "usable",
+    blocked: false,
+    usable: true,
+    isExactLimit: false,
+    isExceeded: false,
+    clampedBelow100: false,
+    displayUsedPct: safePct.pctValue,
+    displayUsedPctText: safePct.pctText,
+    displayUsedPctInt: safeInt.pctValue,
+    labelZh: "可用",
+    labelEn: "Available",
+  };
+}
+
 export interface EffectiveBudgetCalculation {
   readonly elasticFrozen: boolean;
   readonly tailReleaseActive: boolean;
@@ -829,6 +1535,12 @@ export interface EffectiveBudgetCalculation {
   readonly remainingMemberPpm: number;
   /** Member's consumption relative to their effective ceiling (`1_000_000` = `100%` of member budget). */
   readonly utilizationPpm: number;
+  readonly limitStatus: BucketLimitStatus;
+  readonly displayUsedPct: number;
+  readonly displayUsedPctText: string;
+  readonly displayUsedPctInt: number;
+  readonly limitLabelZh: string;
+  readonly limitLabelEn: string;
 }
 
 export function computeEffectiveMemberBudget(params: {
@@ -847,6 +1559,11 @@ export function computeEffectiveMemberBudget(params: {
   elasticFreezeFloorPpm?: number;
   /** Respect server-computed `elasticFrozen` flag alongside local floor threshold (`B-21`). */
   serverElasticFrozen?: boolean;
+  restricted?: boolean;
+  zeroCreditBurnEnabled?: boolean;
+  promptCreditsUnexpectedDrop?: boolean;
+  hardBlockEnabled?: boolean;
+  deferredPersonalLock?: boolean;
 }): EffectiveBudgetCalculation {
   const freezeFloor =
     params.elasticFreezeFloorPpm ?? DEFAULT_ELASTIC_FREEZE_FLOOR_PPM;
@@ -920,12 +1637,31 @@ export function computeEffectiveMemberBudget(params: {
 
   const effectiveCeilingPpm = Math.min(PPM_SCALE, baseCeiling + approvedExtra);
   const remainingMemberPpm = Math.max(0, effectiveCeilingPpm - params.myUsedPpm);
-  const utilizationPpm =
+  const rawUtilizationPpm =
     effectiveCeilingPpm <= 0
       ? params.myUsedPpm > 0
         ? 2_000_000
         : PPM_SCALE
       : Math.round((params.myUsedPpm * PPM_SCALE) / effectiveCeilingPpm);
+  const utilizationPpm =
+    effectiveCeilingPpm > 0 && params.myUsedPpm < effectiveCeilingPpm
+      ? Math.min(PPM_SCALE - 1, rawUtilizationPpm)
+      : rawUtilizationPpm;
+
+  const limitInfo = classifyBucketLimitStatus({
+    myUsedPpm: params.myUsedPpm,
+    effectiveCeilingPpm,
+    allocatedPpm: params.allocatedPpm,
+    burstMaxPpm: configuredBurst,
+    approvedExtraPpm: approvedExtra,
+    poolOfficialRemainingPpm: params.poolOfficialRemainingPpm,
+    elasticFrozen,
+    restricted: params.restricted,
+    zeroCreditBurnEnabled: params.zeroCreditBurnEnabled,
+    promptCreditsUnexpectedDrop: params.promptCreditsUnexpectedDrop,
+    hardBlockEnabled: params.hardBlockEnabled,
+    deferredPersonalLock: params.deferredPersonalLock,
+  });
 
   return {
     elasticFrozen,
@@ -938,6 +1674,12 @@ export function computeEffectiveMemberBudget(params: {
     effectiveCeilingPpm,
     remainingMemberPpm,
     utilizationPpm,
+    limitStatus: limitInfo.status,
+    displayUsedPct: limitInfo.displayUsedPct,
+    displayUsedPctText: limitInfo.displayUsedPctText,
+    displayUsedPctInt: limitInfo.displayUsedPctInt,
+    limitLabelZh: limitInfo.labelZh,
+    limitLabelEn: limitInfo.labelEn,
   };
 }
 
@@ -1093,7 +1835,7 @@ export function doesBucketLockApply(
 }
 
 export const MEMBER_SAMPLE_MAX_AGE_MS = 15 * 60_000;
-const WINDOW_SKEW_MS = 150_000; // Hub rounds provider reset times to five minutes.
+const WINDOW_SKEW_MS = RESET_ROLLOVER_HYSTERESIS_MS; // ±2.5m provider jitter / legacy hub tolerance (Q12)
 
 // Old snapshots may contain a raw cost estimate larger than all observed
 // family usage. Never carry that estimate (or its derived lock) into a new window.
@@ -1108,12 +1850,12 @@ export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
     return {...b, myUsedPpm:0, poolOfficialRemainingPpm:PPM_SCALE, approvedExtraPpm:0, windowResetAtMs:0};
   }
   if (b.windowResetAtMs + HARD_LOCK_CLOCK_GRACE_MS <= nowMs ||
-      (reset && reset > b.windowResetAtMs + WINDOW_SKEW_MS)) return undefined;
+      (reset != null && isNewQuotaWindow(reset, b.windowResetAtMs))) return undefined;
   if (b.poolOfficialRemainingPpm === null) return {...b, myUsedPpm: 0};
   // Without a per-bucket Hub timestamp, use the smaller of both observed
   // consumption bounds. Never borrow a reading from the previous window.
   const sameWindow = bucket?.bucketId === b.bucketId && reset != null &&
-    Math.abs(reset - b.windowResetAtMs) <= WINDOW_SKEW_MS;
+    isSameQuotaWindow(reset, b.windowResetAtMs);
   const rem = sameWindow ? Math.max(b.poolOfficialRemainingPpm, bucket.remainingPpm)
     : b.poolOfficialRemainingPpm;
   let myUsedPpm = Math.min(b.myUsedPpm, PPM_SCALE - rem);
@@ -1122,7 +1864,7 @@ export function currentMemberBudget(b: MemberBucketBudgetView | undefined,
     const at = snapshot.quotaUpdatedAtMs ?? snapshot.updatedAtMs;
     if (!at || localNowMs - at > MEMBER_SAMPLE_MAX_AGE_MS || at > localNowMs + WINDOW_SKEW_MS) {
       const last = snapshot.confirmedMemberUsage?.find(row => row.bucketId === b.bucketId &&
-        row.windowResetAtMs === b.windowResetAtMs);
+        isSameQuotaWindow(row.windowResetAtMs, b.windowResetAtMs));
       // Keep a previously confirmed exhausted share, but never create a new
       // lock from costs arriving while the official meter is unavailable.
       if (last) myUsedPpm = Math.min(myUsedPpm, last.usedPpm);
@@ -1239,6 +1981,19 @@ export function evaluateTurnGuardrail(params: {
   const { geminiFallbackHint } = computeBindingBucketAndFallbackHint(
     state.buckets,
     nowMs,
+    {
+      myBucketBudgets: state.myBucketBudgets,
+      quotaUpdatedAtMs: state.quotaUpdatedAtMs ?? state.updatedAtMs,
+      sourcePoolGroup: classifyModelBucketGroup(params.modelName),
+      mode: state.mode,
+      promptCreditsUnexpectedDrop: Boolean(state.promptCreditsUnexpectedDrop),
+      zeroCreditBurnEnabled: state.zeroCreditBurnEnabled,
+      zeroCreditBurnLocked: Boolean(state.zeroCreditBurnLocked),
+      lockedBuckets: params.lockedBuckets ?? currentBucketLocks(state, nowMs),
+      clockOffsetMs:
+        params.clockOffsetMs ?? state.syncHealth?.clockOffsetMs ?? 0,
+      snapshot: state,
+    },
   );
 
   // Exclude user's own other device leases (`isOwnOtherDevice`) from peer collision warnings (`B-27`)
@@ -1460,9 +2215,33 @@ export function evaluateTurnGuardrail(params: {
     };
   }
 
-  // 4. L6 100% Soft/Hard Dual-Gate Circuit Breaker
+  // 4. L6 100% Soft/Hard Dual-Gate Circuit Breaker ("用完即停": >= effectiveCeilingPpm blocks next turn)
+  const bindingMemberBudget = weeklyIsBinding
+    ? weeklyMemberBudget
+    : fiveHourMemberBudget;
+  const bindingEff = bindingMemberBudget
+    ? computeEffectiveMemberBudget({
+        ...bindingMemberBudget,
+        nowMs: effectiveNowMs,
+        serverElasticFrozen: bindingMemberBudget.elasticFrozen,
+        zeroCreditBurnEnabled: state.zeroCreditBurnEnabled,
+        promptCreditsUnexpectedDrop: state.promptCreditsUnexpectedDrop,
+      })
+    : null;
   if (hardBlockEnabled && utilizationPpm >= PPM_SCALE) {
     if (invocationNum === 0) {
+      const limitPhraseZh =
+        bindingEff?.limitStatus === "elastic_frozen"
+          ? "弹性额度已收回"
+          : bindingEff?.limitStatus === "exceeded"
+            ? "已超出本轮份额"
+            : "本轮份额已用完";
+      const limitPhraseEn =
+        bindingEff?.limitStatus === "elastic_frozen"
+          ? "elastic burst is currently paused"
+          : bindingEff?.limitStatus === "exceeded"
+            ? "exceeded your allocation for this window"
+            : "reached your allocation for this window";
       return {
         action: "block_terminate",
         reasonCode: "BUDGET_100_TURN_START",
@@ -1478,8 +2257,8 @@ export function evaluateTurnGuardrail(params: {
         geminiFallbackHint,
         shouldInjectEconomySteering: false,
         userMessage: isEn
-          ? `🟣 [Family Quota Locked · 0-Token Block] Your allocation for ${bindingLabel} has reached 100%. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.`
-          : `🟣 [家庭配额已锁定 · 0-Token 拦截] 当前 ${bindingLabel} 的个人限额已达 100%。您可通过以下出路立即恢复：① 一键发起「单窗口临时提额申请」（超过半数有权限家庭成员同意即秒级开放限额）；② 合规切换至个人非家庭账号（0 秒直通）；③ 等待本窗口自动重置。`,
+          ? `🟣 [Family Quota Locked · 0-Token Block] ${bindingLabel} has ${limitPhraseEn}. Options to continue: (1) request a single-window temporary override vote (>50% approval unlocks immediately); (2) switch cleanly to a personal non-family account (instant bypass); (3) wait for the window to reset.`
+          : `🟣 [家庭配额已锁定 · 0-Token 拦截] 当前 ${bindingLabel} ${limitPhraseZh}。您可通过以下出路立即恢复：① 一键发起「单窗口临时提额申请」（超过半数有权限家庭成员同意即秒级开放限额）；② 合规切换至个人非家庭账号（0 秒直通）；③ 等待本窗口自动重置。`,
       };
     }
 
@@ -1525,12 +2304,20 @@ export function evaluateTurnGuardrail(params: {
 
   // 5. L5 Critical Alert (>= 95% used or >= sprintWarn95Ppm)
   if (alertTier.tier === "L5_CRITICAL" || utilizationPpm >= state.sprintWarn95Ppm) {
-    const usedPct = (utilizationPpm / 10_000).toFixed(1);
-    const fallbackNote = geminiFallbackHint
-      ? isEn
-        ? ` ${geminiFallbackHint.reasonEn}`
-        : ` ${geminiFallbackHint.reasonZh}`
-      : "";
+    const safeUsed = bindingEff
+      ? bindingEff.displayUsedPctText.replace(/%$/, "")
+      : formatSafePersonalUsedPct({
+          myUsedPpm: utilizationPpm,
+          effectiveCeilingPpm: PPM_SCALE,
+          decimals: 1,
+        }).pctText.replace(/%$/, "");
+    const fallbackNote =
+      geminiFallbackHint &&
+      (geminiFallbackHint.recommended || geminiFallbackHint.needsRefresh)
+        ? isEn
+          ? ` ${geminiFallbackHint.reasonEn}`
+          : ` ${geminiFallbackHint.reasonZh}`
+        : "";
     return {
       action: "warn_95_sprint",
       reasonCode: "BUDGET_95_SPRINT",
@@ -1546,8 +2333,8 @@ export function evaluateTurnGuardrail(params: {
       geminiFallbackHint,
       shouldInjectEconomySteering: false,
       userMessage: isEn
-        ? `🔴 **[L5 Critical · ${bindingLabel} ${usedPct}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the panel or coordinate in family chat before launching heavy work.${fallbackNote}`
-        : `🔴 **[L5 危急警醒 · ${bindingLabel} 已用 ${usedPct}%]**：Antigravity 本窗口限额即将触顶！如需继续大任务，建议提前在家庭配额面板发起「临时提额投票」或在家庭群聊协商错峰。${fallbackNote}`,
+        ? `🔴 **[L5 Critical · ${bindingLabel} ${safeUsed}% used]**: Antigravity quota for this window is nearly exhausted. Request a temporary override vote in the panel or coordinate in family chat before launching heavy work.${fallbackNote}`
+        : `🔴 **[L5 危急警醒 · ${bindingLabel} 已用 ${safeUsed}%]**：Antigravity 本窗口限额接近用完！如需继续大任务，建议提前在家庭配额面板发起「临时提额投票」或在家庭群聊协商错峰。${fallbackNote}`,
     };
   }
 
@@ -1559,11 +2346,13 @@ export function evaluateTurnGuardrail(params: {
         ? ` (Local telemetry detected >${Math.round(ctxWindow.bloatThresholdTokens / 1000)}k step context with low cache hit ratio; consider \`/compact\`.)`
         : `（本地检测到当前会话单步上下文超过 ${Math.round(ctxWindow.bloatThresholdTokens / 1000)}k 且缓存命中偏低，可考虑 \`/compact\`）`
       : "";
-    const fallbackNote = geminiFallbackHint
-      ? isEn
-        ? ` ${geminiFallbackHint.reasonEn}`
-        : ` ${geminiFallbackHint.reasonZh}`
-      : "";
+    const fallbackNote =
+      geminiFallbackHint &&
+      (geminiFallbackHint.recommended || geminiFallbackHint.needsRefresh)
+        ? isEn
+          ? ` ${geminiFallbackHint.reasonEn}`
+          : ` ${geminiFallbackHint.reasonZh}`
+        : "";
     return {
       action: "warn_80_advisory",
       reasonCode: "BUDGET_80_ADVISORY",

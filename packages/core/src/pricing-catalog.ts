@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { DynamicPriceCatalogItem, PricingStatus } from "./schemas.ts";
+import type {
+  DynamicPriceCatalogItem,
+  PricingSource,
+  PricingStatus,
+} from "./schemas.ts";
 import { atomicWriteFileSync } from "./win32-fs-safe.ts";
 
 export type ModelBucketGroup = "gemini" | "3p" | "argon";
@@ -20,6 +24,8 @@ export interface PriceCatalogEntry {
   readonly cacheWriteMicroPer1M: number;
   /** Optional distinct rate for standalone thinking tokens; defaults to `outMicroPer1M`. */
   readonly thinkingMicroPer1M?: number;
+  /** Optional provenance tag (`official_table` | `hub_catalog` | `provisional_fallback`). */
+  readonly pricingSource?: PricingSource;
 }
 
 export interface TokenUsageInput {
@@ -42,6 +48,7 @@ export interface PricedUsageResult {
   readonly defaultFiveHourBucketId: string;
   readonly defaultWeeklyBucketId: string;
   readonly pricingStatus: PricingStatus;
+  readonly pricingSource: PricingSource;
   readonly totalTokens: number;
   readonly costMicroUsd: number;
 }
@@ -51,11 +58,39 @@ const HALF_MILLION_BIG = 500_000n;
 const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
 
 /**
+ * Canonical model-pattern aliases for Q39 & Antigravity 2.41+ live LS model identifiers
+ * (aligned with `packages/cf-hub/src/pricing-sync.ts`).
+ */
+export const PRICING_MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+  "gemini-3-1-pro": "gemini-3.1-pro",
+  "gemini-3-1-pro-preview": "gemini-3.1-pro-preview",
+  "gemini-3-1-flash-lite": "gemini-3.1-flash-lite",
+  "gemini-3-1-flash-image": "gemini-3.1-flash-image",
+  "gemini-3-5-flash": "gemini-3.5-flash",
+  "gemini-3-5-flash-lite": "gemini-3.5-flash-lite",
+  "gemini-3-6-flash": "gemini-3.6-flash",
+  "gemini-3-7-flash": "gemini-3.7-flash",
+  "gemini-3-8-flash": "gemini-3.8-flash",
+  "gemini-2-5-pro": "gemini-2.5-pro",
+  "gemini-2-5-flash": "gemini-2.5-flash",
+  "gemini-2-5-flash-lite": "gemini-2.5-flash-lite",
+  "orchestrator-neon": "gemini-4-neon",
+  "orchestrator-carbon": "gemini-4-carbon",
+  "orchestrator-argon": "gemini-4-argon",
+  "orchestrator-hydrogen": "gemini-4-hydrogen",
+  m537: "gemini-4-neon",
+  m667: "gemini-4-carbon",
+  m668: "gemini-4-argon",
+  m669: "gemini-4-hydrogen",
+});
+
+/**
  * Default built-in versioned pricing catalog (micro-USD per 1M tokens) including
- * conservative flagship fallback rows (`isFlagshipFallback: true`) for every bucket group (`docs/03` §5.2).
+ * calibrated Q39 + live-LS official API rates and conservative flagship fallback rows
+ * (`isFlagshipFallback: true`) for every bucket group (`docs/03` §5.2).
  */
 export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
-  // ---- Gemini Pool ----
+  // ---- Gemini Pool (verified official API cache-read rates) ----
   {
     modelPattern: "gemini-2.5-flash-lite",
     effectiveFromMs: 0,
@@ -63,8 +98,8 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: false,
     inMicroPer1M: 100_000,
     outMicroPer1M: 400_000,
-    cacheReadMicroPer1M: 25_000,
-    cacheWriteMicroPer1M: 125_000,
+    cacheReadMicroPer1M: 10_000,
+    cacheWriteMicroPer1M: 100_000,
   },
   {
     modelPattern: "gemini-2.5-flash",
@@ -73,8 +108,8 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: false,
     inMicroPer1M: 300_000,
     outMicroPer1M: 2_500_000,
-    cacheReadMicroPer1M: 75_000,
-    cacheWriteMicroPer1M: 375_000,
+    cacheReadMicroPer1M: 30_000,
+    cacheWriteMicroPer1M: 300_000,
   },
   {
     modelPattern: "gemini-2.5-pro",
@@ -83,18 +118,28 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: false,
     inMicroPer1M: 1_250_000,
     outMicroPer1M: 10_000_000,
-    cacheReadMicroPer1M: 312_500,
-    cacheWriteMicroPer1M: 1_562_500,
+    cacheReadMicroPer1M: 125_000,
+    cacheWriteMicroPer1M: 1_250_000,
   },
   {
     modelPattern: "gemini-3-flash",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
-    inMicroPer1M: 350_000,
-    outMicroPer1M: 2_800_000,
-    cacheReadMicroPer1M: 87_500,
-    cacheWriteMicroPer1M: 437_500,
+    inMicroPer1M: 500_000,
+    outMicroPer1M: 3_000_000,
+    cacheReadMicroPer1M: 50_000,
+    cacheWriteMicroPer1M: 500_000,
+  },
+  {
+    modelPattern: "gemini-3-flash-preview",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 500_000,
+    outMicroPer1M: 3_000_000,
+    cacheReadMicroPer1M: 50_000,
+    cacheWriteMicroPer1M: 500_000,
   },
   {
     modelPattern: "gemini-3-pro",
@@ -103,8 +148,88 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: false,
     inMicroPer1M: 2_000_000,
     outMicroPer1M: 12_000_000,
-    cacheReadMicroPer1M: 500_000,
-    cacheWriteMicroPer1M: 2_500_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 2_000_000,
+  },
+  {
+    modelPattern: "gemini-3.1-pro",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2_000_000,
+    outMicroPer1M: 12_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 2_000_000,
+  },
+  {
+    modelPattern: "gemini-3.1-pro-preview",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2_000_000,
+    outMicroPer1M: 12_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 2_000_000,
+  },
+  {
+    modelPattern: "gemini-3.1-flash-lite",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 250_000,
+    outMicroPer1M: 1_500_000,
+    cacheReadMicroPer1M: 25_000,
+    cacheWriteMicroPer1M: 250_000,
+  },
+  {
+    modelPattern: "gemini-3.1-flash-image",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 300_000,
+    outMicroPer1M: 2_500_000,
+    cacheReadMicroPer1M: 30_000,
+    cacheWriteMicroPer1M: 300_000,
+  },
+  {
+    modelPattern: "gemini-3.5-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 9_000_000,
+    cacheReadMicroPer1M: 150_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "gemini-3.5-flash-lite",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 300_000,
+    outMicroPer1M: 2_500_000,
+    cacheReadMicroPer1M: 30_000,
+    cacheWriteMicroPer1M: 300_000,
+  },
+  {
+    modelPattern: "gemini-3.6-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 750_000,
+    outMicroPer1M: 3_750_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 750_000,
+  },
+  {
+    modelPattern: "gemini-3.7-flash",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 750_000,
+    outMicroPer1M: 3_750_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 750_000,
   },
   {
     modelPattern: "gemini-3-8-flash",
@@ -153,11 +278,31 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: false,
     inMicroPer1M: 400_000,
     outMicroPer1M: 3_000_000,
-    cacheReadMicroPer1M: 100_000,
-    cacheWriteMicroPer1M: 500_000,
+    cacheReadMicroPer1M: 40_000,
+    cacheWriteMicroPer1M: 400_000,
   },
   {
     modelPattern: "gemini-4-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "orchestrator-hydrogen",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 1_500_000,
+    outMicroPer1M: 7_500_000,
+    cacheReadMicroPer1M: 75_000,
+    cacheWriteMicroPer1M: 1_500_000,
+  },
+  {
+    modelPattern: "m669",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
@@ -177,17 +322,57 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     cacheWriteMicroPer1M: 4_000_000,
   },
   {
+    modelPattern: "orchestrator-carbon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
+  },
+  {
+    modelPattern: "m667",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
+  },
+  {
     modelPattern: "gemini-4-pro",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
     inMicroPer1M: 2_000_000,
     outMicroPer1M: 12_000_000,
-    cacheReadMicroPer1M: 500_000,
-    cacheWriteMicroPer1M: 2_500_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 2_000_000,
   },
   {
     modelPattern: "gemini-4-neon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 3_000_000,
+    outMicroPer1M: 15_000_000,
+    cacheReadMicroPer1M: 150_000,
+    cacheWriteMicroPer1M: 3_000_000,
+  },
+  {
+    modelPattern: "orchestrator-neon",
+    effectiveFromMs: 0,
+    bucketGroup: "gemini",
+    isFlagshipFallback: false,
+    inMicroPer1M: 3_000_000,
+    outMicroPer1M: 15_000_000,
+    cacheReadMicroPer1M: 150_000,
+    cacheWriteMicroPer1M: 3_000_000,
+  },
+  {
+    modelPattern: "m537",
     effectiveFromMs: 0,
     bucketGroup: "gemini",
     isFlagshipFallback: false,
@@ -203,8 +388,8 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: false,
     inMicroPer1M: 1_250_000,
     outMicroPer1M: 10_000_000,
-    cacheReadMicroPer1M: 312_500,
-    cacheWriteMicroPer1M: 1_562_500,
+    cacheReadMicroPer1M: 125_000,
+    cacheWriteMicroPer1M: 1_250_000,
   },
   {
     modelPattern: "gemini-flagship-fallback",
@@ -213,13 +398,33 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     isFlagshipFallback: true,
     inMicroPer1M: 2_500_000,
     outMicroPer1M: 15_000_000,
-    cacheReadMicroPer1M: 625_000,
-    cacheWriteMicroPer1M: 3_125_000,
+    cacheReadMicroPer1M: 250_000,
+    cacheWriteMicroPer1M: 2_500_000,
   },
 
   // ---- Argon Experimental / Frontier Pool (2026-12 verified: $4/$20/$0.20/$4) ----
   {
     modelPattern: "gemini-4-argon",
+    effectiveFromMs: 0,
+    bucketGroup: "argon",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
+  },
+  {
+    modelPattern: "orchestrator-argon",
+    effectiveFromMs: 0,
+    bucketGroup: "argon",
+    isFlagshipFallback: false,
+    inMicroPer1M: 4_000_000,
+    outMicroPer1M: 20_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 4_000_000,
+  },
+  {
+    modelPattern: "m668",
     effectiveFromMs: 0,
     bucketGroup: "argon",
     isFlagshipFallback: false,
@@ -239,7 +444,7 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     cacheWriteMicroPer1M: 4_000_000,
   },
 
-  // ---- Third-Party Frontier Pool (Claude & GPT — 2026-12 verified) ----
+  // ---- Third-Party Frontier Pool (Claude 4.x/5.x 0.1x cache-read & GPT — 2026-12 verified) ----
   {
     modelPattern: "claude-opus-5-5",
     effectiveFromMs: 0,
@@ -251,6 +456,36 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     cacheWriteMicroPer1M: 5_000_000,
   },
   {
+    modelPattern: "claude-opus-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 5_000_000,
+    outMicroPer1M: 25_000_000,
+    cacheReadMicroPer1M: 500_000,
+    cacheWriteMicroPer1M: 6_250_000,
+  },
+  {
+    modelPattern: "claude-opus-4-8",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 5_000_000,
+    outMicroPer1M: 25_000_000,
+    cacheReadMicroPer1M: 500_000,
+    cacheWriteMicroPer1M: 6_250_000,
+  },
+  {
+    modelPattern: "claude-opus-4-7",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 5_000_000,
+    outMicroPer1M: 25_000_000,
+    cacheReadMicroPer1M: 500_000,
+    cacheWriteMicroPer1M: 6_250_000,
+  },
+  {
     modelPattern: "claude-sonnet-5-5",
     effectiveFromMs: 0,
     bucketGroup: "3p",
@@ -259,6 +494,26 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     outMicroPer1M: 10_000_000,
     cacheReadMicroPer1M: 200_000,
     cacheWriteMicroPer1M: 2_500_000,
+  },
+  {
+    modelPattern: "claude-sonnet-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 2_000_000,
+    outMicroPer1M: 10_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 2_500_000,
+  },
+  {
+    modelPattern: "claude-haiku-5-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 100_000,
+    outMicroPer1M: 500_000,
+    cacheReadMicroPer1M: 10_000,
+    cacheWriteMicroPer1M: 125_000,
   },
   {
     modelPattern: "claude-haiku-4-5",
@@ -319,6 +574,36 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     outMicroPer1M: 25_000_000,
     cacheReadMicroPer1M: 500_000,
     cacheWriteMicroPer1M: 6_250_000,
+  },
+  {
+    modelPattern: "claude-fable-5-2",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 8_000_000,
+    outMicroPer1M: 40_000_000,
+    cacheReadMicroPer1M: 200_000,
+    cacheWriteMicroPer1M: 10_000_000,
+  },
+  {
+    modelPattern: "claude-fable-5-1",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 10_000_000,
+    outMicroPer1M: 50_000_000,
+    cacheReadMicroPer1M: 250_000,
+    cacheWriteMicroPer1M: 12_500_000,
+  },
+  {
+    modelPattern: "claude-fable-5",
+    effectiveFromMs: 0,
+    bucketGroup: "3p",
+    isFlagshipFallback: false,
+    inMicroPer1M: 10_000_000,
+    outMicroPer1M: 50_000_000,
+    cacheReadMicroPer1M: 1_000_000,
+    cacheWriteMicroPer1M: 12_500_000,
   },
   {
     modelPattern: "gpt-4.1",
@@ -385,10 +670,10 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
     effectiveFromMs: 0,
     bucketGroup: "3p",
     isFlagshipFallback: false,
-    inMicroPer1M: 1_000_000,
-    outMicroPer1M: 4_000_000,
-    cacheReadMicroPer1M: 250_000,
-    cacheWriteMicroPer1M: 1_000_000,
+    inMicroPer1M: 150_000,
+    outMicroPer1M: 600_000,
+    cacheReadMicroPer1M: 15_000,
+    cacheWriteMicroPer1M: 150_000,
   },
   {
     modelPattern: "3p-flagship-fallback",
@@ -402,24 +687,60 @@ export const DEFAULT_PRICE_CATALOG: readonly PriceCatalogEntry[] = [
   },
 ];
 
+const DEFAULT_CATALOG_ENTRY_SET = new Set<PriceCatalogEntry>(DEFAULT_PRICE_CATALOG);
+const DEFAULT_CATALOG_BY_KEY = new Map<string, PriceCatalogEntry>(
+  DEFAULT_PRICE_CATALOG.map((e) => [`${e.modelPattern}@${e.effectiveFromMs}`, e]),
+);
+
 const TIER_SUFFIX_RE =
-  /(?:-(?:high|medium|low|xhigh|thinking|tiered|preview|experimental|latest|exp|\d{8}))+$/i;
-const PAREN_TIER_SUFFIX_RE = /\s*\([^)]*\)\s*$/;
+  /(?:-(?:high|medium|low|xhigh|max|thinking|tiered|preview|experimental|latest|exp|\d{8}))+$/i;
+const PAREN_TIER_SUFFIX_RE = /(?:\s*\([^)]*\))+\s*$/;
+const ORCHESTRATOR_CODENAME_RE =
+  /^orchestrator\s*\(\s*(neon|carbon|argon|hydrogen)\s*\)(?:\s*\([^)]*\))*(?:-(?:high|medium|low|xhigh|max|thinking|tiered|preview|experimental|latest|exp|\d{8}))*$/i;
+const PROVIDER_PREFIX_RE = /^(?:google|anthropic|openai|vertex_ai|models)\//i;
 
 /**
  * Strips tier/date suffixes (e.g. `claude-sonnet-4-6-thinking-high` -> `claude-sonnet-4-6`,
- * `"Claude Opus 4.5"` -> `claude-opus-4-5`, `"Claude Opus 4.6 (Thinking)"` -> `claude-opus-4-6`)
- * while preserving base version numbers (`audit/01` §1.2 `pricing.ts`).
+ * `"Claude Opus 4.5"` -> `claude-opus-4.5`, `"Gemini 3.1 Pro (High)"` -> `gemini-3.1-pro`,
+ * `"Orchestrator (Neon)"` -> `orchestrator-neon`, `"MODEL_M537"` -> `m537`)
+ * while preserving base version numbers and Orchestrator codenames (`audit/01` §1.2 `pricing.ts`).
  */
 export function normalizeModelIdentifier(rawModel: string | null | undefined): string {
-  const cleaned = (rawModel ?? "").trim().toLowerCase();
+  const cleaned = (rawModel ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(PROVIDER_PREFIX_RE, "");
   if (!cleaned || cleaned === "unknown" || cleaned === "auto") {
     return "unknown";
   }
+  const orchMatch = ORCHESTRATOR_CODENAME_RE.exec(cleaned);
+  if (orchMatch) {
+    return `orchestrator-${orchMatch[1]!.toLowerCase()}`;
+  }
   const withoutParens = cleaned.replace(PAREN_TIER_SUFFIX_RE, "").trim();
-  const hyphenated = withoutParens.replace(/\s+/g, "-");
-  const stripped = hyphenated.replace(TIER_SUFFIX_RE, "");
-  return stripped || hyphenated || cleaned;
+  const hyphenated = withoutParens
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const withoutModelPrefix = hyphenated.replace(/^model-(?=m\d+\b)/i, "");
+  const stripped = withoutModelPrefix.replace(TIER_SUFFIX_RE, "");
+  const base = stripped || withoutModelPrefix || hyphenated || cleaned;
+  // Canonicalize hyphenated Gemini minor-version aliases (e.g. `gemini-3-1-pro` -> `gemini-3.1-pro`)
+  if (base.startsWith("gemini-") && PRICING_MODEL_ALIASES[base]) {
+    return PRICING_MODEL_ALIASES[base]!;
+  }
+  return base;
+}
+
+/**
+ * Resolves a raw model identifier to its canonical catalog pattern (e.g. `M537` / `Orchestrator (Neon)` -> `gemini-4-neon`,
+ * `gemini-3-1-pro` -> `gemini-3.1-pro`), matching `packages/cf-hub/src/pricing-sync.ts`.
+ */
+export function resolveCanonicalPricingPattern(
+  rawModel: string | null | undefined,
+): string {
+  const norm = normalizeModelIdentifier(rawModel);
+  return PRICING_MODEL_ALIASES[norm] ?? norm;
 }
 
 /**
@@ -430,16 +751,18 @@ export function classifyModelBucketGroup(
   rawModel: string | null | undefined,
 ): ModelBucketGroup {
   const norm = (rawModel ?? "").trim().toLowerCase();
-  if (norm.includes("argon")) {
+  if (norm.includes("argon") || /(?:^|[^a-z0-9])m668(?:$|[^a-z0-9])/.test(norm)) {
     return "argon";
   }
   if (
     norm.startsWith("gemini") ||
+    norm.includes("/gemini") ||
     norm.includes("orchestrator") ||
     norm.includes("hydrogen") ||
     norm.includes("carbon") ||
     norm.includes("neon") ||
-    norm.includes("flash")
+    norm.includes("flash") ||
+    /(?:^|[^a-z0-9])m(?:537|667|669)(?:$|[^a-z0-9])/.test(norm)
   ) {
     return "gemini";
   }
@@ -484,11 +807,49 @@ function assertValidTokenCount(name: string, val: number): bigint {
   return BigInt(val);
 }
 
+function inferEntryPricingSource(
+  entry: PriceCatalogEntry,
+  matchedViaFallback: boolean,
+): PricingSource {
+  if (matchedViaFallback || entry.isFlagshipFallback) {
+    return "provisional_fallback";
+  }
+  if (entry.pricingSource) {
+    return entry.pricingSource;
+  }
+  if (DEFAULT_CATALOG_ENTRY_SET.has(entry)) {
+    return "official_table";
+  }
+  const defaultMatch = DEFAULT_CATALOG_BY_KEY.get(
+    `${entry.modelPattern}@${entry.effectiveFromMs}`,
+  );
+  if (
+    defaultMatch &&
+    defaultMatch.bucketGroup === entry.bucketGroup &&
+    defaultMatch.inMicroPer1M === entry.inMicroPer1M &&
+    defaultMatch.outMicroPer1M === entry.outMicroPer1M &&
+    defaultMatch.cacheReadMicroPer1M === entry.cacheReadMicroPer1M &&
+    defaultMatch.cacheWriteMicroPer1M === entry.cacheWriteMicroPer1M
+  ) {
+    return "official_table";
+  }
+  return "hub_catalog";
+}
+
+function matchesPrefixWithBoundary(candidate: string, pattern: string): boolean {
+  if (!candidate || !pattern) return false;
+  if (candidate === pattern) return true;
+  if (!candidate.startsWith(pattern)) return false;
+  const next = candidate.charAt(pattern.length);
+  return next === "-" || next === "." || next === "_";
+}
+
 /**
  * Selects the best matching price entry at `occurredAtMs`:
- * 1) Exact match on `normalizedModel` or `rawLower` with highest `effectiveFromMs <= occurredAtMs` (excluding fallback rows unless named);
- * 2) Longest prefix match (`rawLower.startsWith(entry.modelPattern)`) with highest `effectiveFromMs <= occurredAtMs`;
- * 3) Conservative Flagship Fallback entry (`isFlagshipFallback: true`) for the model's `bucketGroup` -> `provisional_priced`!
+ * 1) Exact match on `normalizedModel`, `canonicalModel`, `dottedToHyphen`, or `rawLower`
+ *    with highest `effectiveFromMs <= occurredAtMs` (preferring Hub/custom overrides over built-in defaults at equal timestamps);
+ * 2) Longest boundary-respecting prefix match with highest `effectiveFromMs <= occurredAtMs`;
+ * 3) Conservative Flagship Fallback entry (`isFlagshipFallback: true`) for the model's `bucketGroup` -> `provisional_priced` + `provisional_fallback`!
  */
 export function resolvePriceCatalogEntry(
   rawModel: string | null | undefined,
@@ -497,53 +858,90 @@ export function resolvePriceCatalogEntry(
 ): {
   entry: PriceCatalogEntry;
   pricingStatus: PricingStatus;
+  pricingSource: PricingSource;
   normalizedModel: string;
 } {
-  const rawLower = (rawModel ?? "").trim().toLowerCase();
+  const rawLower = (rawModel ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(PROVIDER_PREFIX_RE, "");
   const normalizedModel = normalizeModelIdentifier(rawLower);
+  const canonicalModel = PRICING_MODEL_ALIASES[normalizedModel] ?? normalizedModel;
   const eligible = catalog.filter((c) => c.effectiveFromMs <= occurredAtMs);
 
   if (normalizedModel !== "unknown") {
     const dottedToHyphen = normalizedModel.replace(/\./g, "-");
-    // 1. Exact match
+    const canonicalDottedToHyphen = canonicalModel.replace(/\./g, "-");
+    const exactCandidates = new Set([
+      rawLower,
+      normalizedModel,
+      canonicalModel,
+      dottedToHyphen,
+      canonicalDottedToHyphen,
+    ]);
+
+    // 1. Exact match (with Hub/override priority at equal `effectiveFromMs`)
     const exactMatches = eligible
       .filter(
         (c) =>
           (!c.isFlagshipFallback || c.modelPattern === normalizedModel) &&
-          (c.modelPattern === normalizedModel ||
-            c.modelPattern === dottedToHyphen ||
-            c.modelPattern === rawLower),
+          exactCandidates.has(c.modelPattern),
       )
-      .sort((a, b) => b.effectiveFromMs - a.effectiveFromMs);
+      .sort((a, b) => {
+        if (b.effectiveFromMs !== a.effectiveFromMs) {
+          return b.effectiveFromMs - a.effectiveFromMs;
+        }
+        const aIsHub = inferEntryPricingSource(a, false) === "hub_catalog" ? 1 : 0;
+        const bIsHub = inferEntryPricingSource(b, false) === "hub_catalog" ? 1 : 0;
+        if (bIsHub !== aIsHub) {
+          return bIsHub - aIsHub;
+        }
+        const aDirect =
+          a.modelPattern === normalizedModel || a.modelPattern === rawLower ? 1 : 0;
+        const bDirect =
+          b.modelPattern === normalizedModel || b.modelPattern === rawLower ? 1 : 0;
+        return bDirect - aDirect;
+      });
 
     if (exactMatches.length > 0) {
+      const winner = exactMatches[0]!;
       return {
-        entry: exactMatches[0]!,
+        entry: winner,
         pricingStatus: "priced",
+        pricingSource: inferEntryPricingSource(winner, false),
         normalizedModel,
       };
     }
 
-    // 2. Longest prefix match on non-fallback entries
+    // 2. Longest boundary-respecting prefix match on non-fallback entries
     const prefixMatches = eligible
       .filter(
         (c) =>
           !c.isFlagshipFallback &&
-          (normalizedModel.startsWith(c.modelPattern) ||
-            dottedToHyphen.startsWith(c.modelPattern) ||
-            rawLower.startsWith(c.modelPattern)),
+          (matchesPrefixWithBoundary(normalizedModel, c.modelPattern) ||
+            matchesPrefixWithBoundary(canonicalModel, c.modelPattern) ||
+            matchesPrefixWithBoundary(dottedToHyphen, c.modelPattern) ||
+            matchesPrefixWithBoundary(canonicalDottedToHyphen, c.modelPattern) ||
+            matchesPrefixWithBoundary(rawLower, c.modelPattern)),
       )
       .sort((a, b) => {
         if (b.modelPattern.length !== a.modelPattern.length) {
           return b.modelPattern.length - a.modelPattern.length;
         }
-        return b.effectiveFromMs - a.effectiveFromMs;
+        if (b.effectiveFromMs !== a.effectiveFromMs) {
+          return b.effectiveFromMs - a.effectiveFromMs;
+        }
+        const aIsHub = inferEntryPricingSource(a, false) === "hub_catalog" ? 1 : 0;
+        const bIsHub = inferEntryPricingSource(b, false) === "hub_catalog" ? 1 : 0;
+        return bIsHub - aIsHub;
       });
 
     if (prefixMatches.length > 0) {
+      const winner = prefixMatches[0]!;
       return {
-        entry: prefixMatches[0]!,
+        entry: winner,
         pricingStatus: "priced",
+        pricingSource: inferEntryPricingSource(winner, false),
         normalizedModel,
       };
     }
@@ -569,6 +967,7 @@ export function resolvePriceCatalogEntry(
   return {
     entry: fallbackEntry,
     pricingStatus: "provisional_priced",
+    pricingSource: "provisional_fallback",
     normalizedModel,
   };
 }
@@ -584,11 +983,8 @@ export function priceTokenUsage(params: {
 }): PricedUsageResult {
   const occurredAtMs = params.occurredAtMs ?? Date.now();
   const catalog = params.catalog ?? DEFAULT_PRICE_CATALOG;
-  const { entry, pricingStatus, normalizedModel } = resolvePriceCatalogEntry(
-    params.model,
-    occurredAtMs,
-    catalog,
-  );
+  const { entry, pricingStatus, pricingSource, normalizedModel } =
+    resolvePriceCatalogEntry(params.model, occurredAtMs, catalog);
 
   const inTok = assertValidTokenCount("inputTokens", params.usage.inputTokens);
   const outTok = assertValidTokenCount("outputTokens", params.usage.outputTokens);
@@ -629,6 +1025,7 @@ export function priceTokenUsage(params: {
     defaultFiveHourBucketId: defaultFiveHourBucketForGroup(entry.bucketGroup),
     defaultWeeklyBucketId: defaultWeeklyBucketForGroup(entry.bucketGroup),
     pricingStatus,
+    pricingSource,
     totalTokens: Number(totalTokensBig),
     costMicroUsd: Number(costMicroBig),
   };
@@ -674,7 +1071,15 @@ export function mergeLiveSyncedPriceCatalog(
   const convertedLive = params.liveItems
     ? convertWirePriceCatalogItems(params.liveItems)
     : [];
-  const combinedLive = [...convertedLive, ...(params.liveEntries ?? [])];
+  const combinedLive = [
+    ...convertedLive,
+    ...(params.liveEntries ?? []).map((e) => ({
+      ...e,
+      pricingSource:
+        e.pricingSource ??
+        (e.isFlagshipFallback ? ("provisional_fallback" as const) : ("hub_catalog" as const)),
+    })),
+  ];
 
   const baseByKey = new Map<string, PriceCatalogEntry>();
   for (const entry of baseCatalog) {
@@ -703,14 +1108,19 @@ export function mergeLiveSyncedPriceCatalog(
   for (const entry of combinedLive) {
     applyEntry(entry);
   }
-  for (const override of params.manualOverrides ?? []) {
+  const normalizedOverrides = (params.manualOverrides ?? []).map((override) => ({
+    ...override,
+    pricingSource:
+      override.pricingSource ??
+      (override.isFlagshipFallback
+        ? ("provisional_fallback" as const)
+        : ("hub_catalog" as const)),
+  }));
+  for (const override of normalizedOverrides) {
     applyEntry(override);
   }
 
-  const dynamicEntries = [
-    ...combinedLive,
-    ...(params.manualOverrides ?? []),
-  ];
+  const dynamicEntries = [...combinedLive, ...normalizedOverrides];
   const dedupDynamic = new Map<string, PriceCatalogEntry>();
   for (const entry of dynamicEntries) {
     dedupDynamic.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
@@ -749,15 +1159,17 @@ export function convertWirePriceCatalogItems(
     const bucketGroup = normalizeFamilyBucketToGroup(item.familyBucket);
     const toMicro = (usd: number) =>
       Math.max(0, Math.round((Number.isFinite(usd) ? usd : 0) * 1_000_000));
+    const isFallback = modelPattern.endsWith("fallback");
     out.push({
       modelPattern,
       effectiveFromMs: item.effectiveFromMs ?? 0,
       bucketGroup,
-      isFlagshipFallback: modelPattern.endsWith("fallback"),
+      isFlagshipFallback: isFallback,
       inMicroPer1M: toMicro(item.inputPerM),
       outMicroPer1M: toMicro(item.outputPerM),
       cacheReadMicroPer1M: toMicro(item.cacheReadPerM),
       cacheWriteMicroPer1M: toMicro(item.cacheWritePerM),
+      pricingSource: isFallback ? "provisional_fallback" : "hub_catalog",
     });
   }
   return out;
@@ -772,7 +1184,12 @@ export function mergePriceCatalog(
     byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
   }
   for (const entry of dynamicEntries) {
-    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, entry);
+    byKey.set(`${entry.modelPattern}@${entry.effectiveFromMs}`, {
+      ...entry,
+      pricingSource:
+        entry.pricingSource ??
+        (entry.isFlagshipFallback ? "provisional_fallback" : "hub_catalog"),
+    });
   }
   return [...byKey.values()];
 }
@@ -802,15 +1219,27 @@ export function loadDynamicPriceCatalog(
     ) {
       return null;
     }
-    const validEntries = parsed.entries.filter(
-      (e): e is PriceCatalogEntry =>
-        Boolean(e) &&
-        typeof e.modelPattern === "string" &&
-        typeof e.inMicroPer1M === "number" &&
-        typeof e.outMicroPer1M === "number" &&
-        typeof e.cacheReadMicroPer1M === "number" &&
-        typeof e.cacheWriteMicroPer1M === "number",
-    );
+    const validEntries = parsed.entries
+      .filter(
+        (e): e is PriceCatalogEntry =>
+          Boolean(e) &&
+          typeof e.modelPattern === "string" &&
+          typeof e.inMicroPer1M === "number" &&
+          typeof e.outMicroPer1M === "number" &&
+          typeof e.cacheReadMicroPer1M === "number" &&
+          typeof e.cacheWriteMicroPer1M === "number",
+      )
+      .map((e) => ({
+        ...e,
+        pricingSource:
+          e.pricingSource === "official_table" ||
+          e.pricingSource === "hub_catalog" ||
+          e.pricingSource === "provisional_fallback"
+            ? e.pricingSource
+            : e.isFlagshipFallback
+              ? ("provisional_fallback" as const)
+              : ("hub_catalog" as const),
+      }));
     return {
       version: parsed.version,
       updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : 0,
@@ -943,7 +1372,12 @@ export function resolveEffectiveContextWindow(
 
   let maxTokens = 200_000;
   let source: "model_spec" | "default" = "default";
-  if (/^(?:gpt-6|gpt-5\.4|gpt-4\.1|gemini)(?=$|[-_.:])/.test(clean) || clean.includes("gemini")) {
+  if (
+    /^(?:gpt-6|gpt-5\.4|gpt-4\.1|gemini)(?=$|[-_.:])/.test(clean) ||
+    clean.includes("gemini") ||
+    clean.includes("orchestrator") ||
+    /(?:^|[^a-z0-9])m(?:537|667|668|669)(?:$|[^a-z0-9])/.test(clean)
+  ) {
     maxTokens = 1_000_000;
     source = "model_spec";
   } else if (/^gpt-5(?=$|[-_.:])/.test(clean)) {

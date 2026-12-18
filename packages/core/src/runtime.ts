@@ -65,6 +65,7 @@ import {
   inspectActiveConversationsAndSwarmTree,
   probeQuotaViaAgyCli,
   readAppStorageAccountInfoSync,
+  reconcileFiveHourQuotaWithUserStatus,
   resolveAntigravityAppStoragePath,
   retrieveUserQuotaSummary,
   type LsClientOptions,
@@ -86,6 +87,7 @@ import {
   analyzeQuotaCheckpointSegment,
   computeBindingBucketAndFallbackHint,
   computeBucketBurnRateEwma,
+  computeEffectiveMemberBudget,
   currentMemberBudget,
   detectShortWindowSpike,
 } from "./quota-engine.ts";
@@ -94,7 +96,9 @@ import {
   LocalConfigSchema,
   parseMemberProfileCompat,
   QuotaStateSnapshotSchema,
+  SelfBoostReceiptSchema,
   UiLocaleSchema,
+  UsageChangeBreakdownSchema,
   type AccountRuntimeMode,
   type ActiveIdentitySnapshot,
   type AgentRosterMember,
@@ -102,30 +106,41 @@ import {
   type BucketBurnRateSummary,
   type CalibrationSample,
   type ClientIntegrityPayload,
+  type DeviceRefreshFailureReason,
   type IntegrityStatus,
   type LeaseAction,
   type LocalConfig,
   type FamilyLink,
   type LocalSyncHealth,
+  type MemberBucketBudgetView,
   type MemberProfileV2,
   type MemberServicePermissions,
   type OutboundAuditEntry,
   type OwnerSealedModelItem,
   type PendingGrantSummary,
+  type PendingRefreshJobHint,
   type PolicyViolationAlert,
   type PolicyViolationKind,
+  type PoolVerificationSummary,
+  type PricingSource,
   type PromptCreditsSample,
   type QuietHoursConfig,
   type QuotaStateSnapshot,
   type ReconciliationBucketStatus,
+  type ScannedSurface,
+  type SelfBoostBlockingReason,
+  type SelfBoostReceipt,
   type SessionWatermarkItem,
   type SlotQueueItem,
   type SpikeAlertState,
+  type SyncCoverageReport,
   type UiLocale,
   type UnmonitoredUsageAnalysis,
+  type UsageChangeBreakdown,
   type WorkloadKind,
 } from "./schemas.ts";
 import {
+  claimDeviceRefreshJob,
   createAgentChatRoom,
   enrollDeviceWithFamilyHub,
   FamilyHibernatingWsClient,
@@ -134,6 +149,7 @@ import {
   fetchAgentGrants,
   fetchAgentRoster,
   fetchAgentSlotQueue,
+  finishDeviceRefreshJob,
   issueAgentWebHandoff,
   sendAgentChatMessage,
   sendAgentGrantVote,
@@ -549,6 +565,116 @@ function createInitialQuotaSnapshot(config: LocalConfig): QuotaStateSnapshot {
   });
 }
 
+const RESET_WINDOW_HYSTERESIS_MS = 5 * 60_000;
+const ATTEST_NONCE_FILENAME = "attest-nonce.json";
+const SYNC_PULSE_LOCK_FILENAME = ".sync-pulse.lock";
+const SYNC_PULSE_LOCK_STALE_MS = 15_000;
+const SYNC_PULSE_LOCK_MAX_WAIT_MS = 4_000;
+
+/** Module-level in-process pulse mutex keyed by canonical `pluginDataDir` so concurrent runtime instances never collide on attestation nonces. */
+const inProcessPulseLocks = new Map<string, Promise<void>>();
+
+function isSameResetWindowMs(
+  aMs: number | null | undefined,
+  bMs: number | null | undefined,
+): boolean {
+  if (
+    typeof aMs !== "number" ||
+    typeof bMs !== "number" ||
+    !Number.isFinite(aMs) ||
+    !Number.isFinite(bMs)
+  ) {
+    return false;
+  }
+  return Math.abs(aMs - bMs) <= RESET_WINDOW_HYSTERESIS_MS;
+}
+
+function resolveMemberEffectiveCeilingPpm(
+  budget: MemberBucketBudgetView,
+  nowMs: number,
+): number {
+  if (
+    typeof budget.effectiveCeilingPpm === "number" &&
+    Number.isFinite(budget.effectiveCeilingPpm)
+  ) {
+    return Math.max(0, Math.min(1_000_000, Math.round(budget.effectiveCeilingPpm)));
+  }
+  return computeEffectiveMemberBudget({
+    bucketId: budget.bucketId,
+    windowResetAtMs: budget.windowResetAtMs,
+    nowMs,
+    allocatedPpm: budget.allocatedPpm,
+    burstMaxPpm: budget.burstMaxPpm,
+    tailBurstMaxPpm: budget.tailBurstMaxPpm,
+    tailPoolFloorPpm: budget.tailPoolFloorPpm,
+    tailWindowMinutes: budget.tailWindowMinutes,
+    tailReleaseActive: budget.tailReleaseActive,
+    approvedExtraPpm: budget.approvedExtraPpm,
+    myUsedPpm: budget.myUsedPpm,
+    poolOfficialRemainingPpm: budget.poolOfficialRemainingPpm,
+    elasticFreezeFloorPpm: budget.elasticFreezeFloorPpm,
+    serverElasticFrozen: budget.elasticFrozen,
+  }).effectiveCeilingPpm;
+}
+
+function isProcessAliveRuntime(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+export interface UsageChangeExplanationFactor {
+  readonly kind: "new_steps" | "late_backfill" | "pricing_revaluation" | "ceiling_change";
+  readonly deltaPpm: number;
+  readonly labelZh: string;
+  readonly labelEn: string;
+}
+
+export interface UsageChangeExplanation {
+  readonly ok: boolean;
+  readonly bucketId: string | null;
+  readonly breakdown: UsageChangeBreakdown | null;
+  readonly allBreakdowns: UsageChangeBreakdown[];
+  readonly factors: UsageChangeExplanationFactor[];
+  readonly summaryZh: string;
+  readonly summaryEn: string;
+}
+
+export interface RequestQuotaOverrideResult {
+  readonly requested: boolean;
+  readonly grantId?: string;
+  readonly message: string;
+  readonly boostStatus?:
+    | "usable_now"
+    | "weekly_exhausted"
+    | "pool_exhausted"
+    | "restricted"
+    | "pending_readback"
+    | "sample_stale"
+    | "unavailable";
+  readonly usableNow?: boolean;
+  readonly blockingReason?: SelfBoostBlockingReason;
+  readonly sampleStale?: boolean;
+  readonly boostConsumed?: boolean;
+  readonly sampleAgeMs?: number;
+  readonly receipt?: SelfBoostReceipt | null;
+}
+
+export interface ExecuteDeviceRefreshJobResult {
+  readonly ok: boolean;
+  readonly claimed: boolean;
+  readonly status: "completed" | "failed" | "expired" | "no_job" | "not_enrolled" | "unsupported";
+  readonly jobId?: string;
+  readonly claimId?: string;
+  readonly failureReason?: DeviceRefreshFailureReason;
+  readonly sampleObservedAtMs?: number | null;
+  readonly syncedAtMs?: number | null;
+}
+
 interface CachedCryptoMaterial {
   readonly cacheKey: string;
   readonly kBlind: webcrypto.CryptoKey | null;
@@ -570,6 +696,8 @@ export class FamilyControlRuntime {
   public readonly activeIdentityPath: string;
   public readonly accountProfilesPath: string;
   public readonly auditFilePath: string;
+  private readonly attestNoncePath: string;
+  private readonly syncPulseLockPath: string;
   private readonly opts: FamilyControlRuntimeOptions;
   private readonly vault: VaultProvider;
   private stateDbInstance: LocalStateDatabase | null = null;
@@ -614,8 +742,188 @@ export class FamilyControlRuntime {
     this.snapshotPath = path.join(this.pluginDataDir, "quota-state.json");
     this.activeIdentityPath = path.join(this.pluginDataDir, ACTIVE_IDENTITY_FILENAME);
     this.accountProfilesPath = path.join(this.pluginDataDir, "account-profiles.json");
+    this.attestNoncePath = path.join(this.pluginDataDir, ATTEST_NONCE_FILENAME);
+    this.syncPulseLockPath = path.join(this.pluginDataDir, SYNC_PULSE_LOCK_FILENAME);
     this.auditFilePath = dirs.auditFilePath;
     this.vault = options.vaultProvider ?? getDefaultVaultProvider();
+  }
+
+  private readLatestAttestNonce(
+    familyId: string | null,
+    deviceId: string,
+    fallbackNonce: string | null,
+  ): string | null {
+    if (familyId && fs.existsSync(this.attestNoncePath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(this.attestNoncePath, "utf8")) as {
+          familyId?: unknown;
+          deviceId?: unknown;
+          nonce?: unknown;
+        } | null;
+        if (
+          parsed &&
+          parsed.familyId === familyId &&
+          parsed.deviceId === deviceId &&
+          typeof parsed.nonce === "string" &&
+          parsed.nonce.length > 0 &&
+          parsed.nonce.length <= 128
+        ) {
+          return parsed.nonce;
+        }
+      } catch {
+        // Fall through to stored snapshot fallback
+      }
+    }
+    const storedNonce = this.readStoredSnapshot()?.nextAttestNonce;
+    if (typeof storedNonce === "string" && storedNonce.length > 0 && storedNonce.length <= 128) {
+      return storedNonce;
+    }
+    return fallbackNonce;
+  }
+
+  private writeLatestAttestNonce(
+    familyId: string | null,
+    deviceId: string,
+    nonce: string | null,
+  ): void {
+    if (!familyId) return;
+    try {
+      if (!nonce) {
+        if (fs.existsSync(this.attestNoncePath)) {
+          fs.unlinkSync(this.attestNoncePath);
+        }
+        return;
+      }
+      atomicWriteFileSync(
+        this.attestNoncePath,
+        JSON.stringify({
+          familyId,
+          deviceId,
+          nonce,
+          updatedAtMs: Date.now(),
+        }),
+      );
+    } catch {
+      // Non-fatal nonce cache write
+    }
+  }
+
+  private clearLatestAttestNonce(): void {
+    try {
+      if (fs.existsSync(this.attestNoncePath)) {
+        fs.unlinkSync(this.attestNoncePath);
+      }
+    } catch {
+      // Ignore missing file
+    }
+  }
+
+  /**
+   * Serializes `/api/v1/sync/pulse` both in-process AND across processes (MCP + Sidecar + Hook)
+   * so overlapping pulses never race on `attestReplyNonce` (`nonce_missing` / `nonce_wrong`).
+   */
+  private async withSerializedSyncPulse<T>(fn: () => Promise<T>): Promise<T> {
+    const dirKey = path.resolve(this.pluginDataDir).toLowerCase();
+    const prevChain = inProcessPulseLocks.get(dirKey) ?? Promise.resolve();
+    let releaseInProcess!: () => void;
+    const currentGate = new Promise<void>((resolve) => {
+      releaseInProcess = resolve;
+    });
+    const nextChain = prevChain.catch(() => {}).then(() => currentGate);
+    inProcessPulseLocks.set(dirKey, nextChain);
+
+    await prevChain.catch(() => {});
+
+    const lockPath = this.syncPulseLockPath;
+    const token = `${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}`;
+    const deadlineMs = Date.now() + SYNC_PULSE_LOCK_MAX_WAIT_MS;
+    let fileLockAcquired = false;
+
+    const tryCreateLock = (): boolean => {
+      try {
+        ensureDirSync(path.dirname(lockPath));
+        const fd = fs.openSync(lockPath, "wx");
+        try {
+          fs.writeSync(
+            fd,
+            JSON.stringify({ pid: process.pid, acquiredAtMs: Date.now(), token }),
+            0,
+            "utf8",
+          );
+        } finally {
+          fs.closeSync(fd);
+        }
+        return true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "EEXIST") return false;
+        // Directory unwritable -> fail-open with in-process serialization only
+        return true;
+      }
+    };
+
+    while (Date.now() < deadlineMs) {
+      if (tryCreateLock()) {
+        fileLockAcquired = true;
+        break;
+      }
+      // Reclaim stale lock (>15s or dead PID)
+      let stale = false;
+      try {
+        const raw = fs.readFileSync(lockPath, "utf8");
+        const parsed = JSON.parse(raw) as { pid?: unknown; acquiredAtMs?: unknown } | null;
+        const acquiredAt =
+          typeof parsed?.acquiredAtMs === "number" && Number.isFinite(parsed.acquiredAtMs)
+            ? parsed.acquiredAtMs
+            : fs.statSync(lockPath).mtimeMs;
+        const pid =
+          typeof parsed?.pid === "number" && Number.isInteger(parsed.pid) ? parsed.pid : null;
+        if (
+          Date.now() - acquiredAt > SYNC_PULSE_LOCK_STALE_MS ||
+          (pid !== null && pid !== process.pid && !isProcessAliveRuntime(pid))
+        ) {
+          stale = true;
+        }
+      } catch {
+        try {
+          if (Date.now() - fs.statSync(lockPath).mtimeMs > SYNC_PULSE_LOCK_STALE_MS) {
+            stale = true;
+          }
+        } catch {
+          stale = true;
+        }
+      }
+      if (stale) {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // Ignore racing unlink
+        }
+        continue;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 35)));
+    }
+
+    try {
+      return await fn();
+    } finally {
+      if (fileLockAcquired) {
+        try {
+          if (fs.existsSync(lockPath)) {
+            const currentContent = fs.readFileSync(lockPath, "utf8");
+            if (currentContent.includes(token)) {
+              fs.unlinkSync(lockPath);
+            }
+          }
+        } catch {
+          // Already cleaned up
+        }
+      }
+      releaseInProcess();
+      if (inProcessPulseLocks.get(dirKey) === nextChain) {
+        inProcessPulseLocks.delete(dirKey);
+      }
+    }
   }
 
   private resolvePluginRootDir(): string | null {
@@ -1419,6 +1727,8 @@ export class FamilyControlRuntime {
   public async refreshNow(opts?: {
     dryRunSync?: boolean;
     identityOnly?: boolean;
+    /** Strictly local-only 127.0.0.1 LS quota refresh (0 cloud bytes — used by `personal_bypass` staleness refresh). */
+    localOnlyQuotaRefresh?: boolean;
     onIdentityProbe?: () => void;
     transcriptPath?: string;
     conversationId?: string;
@@ -1597,12 +1907,19 @@ export class FamilyControlRuntime {
         identityError = "binding_key_missing";
       } else if (userStatus.isPreRegisteredPersonalBypass && !opts?.enrollmentAtMs) {
         mode = "personal_bypass";
+      } else if (
+        opts?.localOnlyQuotaRefresh &&
+        !changed &&
+        (prevSnapshot.mode === "personal_bypass" || prevSnapshot.mode === "local_only")
+      ) {
+        mode = prevSnapshot.mode;
+        activeAccountBlindId = prevSnapshot.mode === "local_only" ? blind : null;
       } else if ((opts?.identityOnly || opts?.dryRunSync) && !prevSnapshot.pendingSwitch &&
           prevSnapshot.activeAccountBlindId === blind && !changed && !snapshotSealBroken &&
           (sameRestricted || (prevSnapshot.mode === "authorized_family" && prevSnapshot.identityGeneration === identityGeneration))) {
         mode = prevSnapshot.mode;
         activeAccountBlindId = blind;
-      } else if (opts?.dryRunSync) {
+      } else if (opts?.dryRunSync || opts?.localOnlyQuotaRefresh) {
         identityError = "identity_pending";
       } else {
         try {
@@ -1671,7 +1988,8 @@ export class FamilyControlRuntime {
       );
       this.writeActiveIdentityAtomic({
         localFingerprint: localIdentityFp, accountBlindId: activeAccountBlindId,
-        mode, detectedAtMs: nowMs, appStorageMtimeMs: appStorageInfo.mtimeMs,
+        mode, detectedAtMs: nowMs,
+        appStorageMtimeMs: Math.max(appStorageInfo.mtimeMs ?? 0, appStorageInfo.ideMtimeMs ?? 0) || null,
       });
       if (opts?.identityOnly || mode !== prevSnapshot.mode || pendingSwitch || changed ||
           prevSnapshot.pendingSwitch || !prevSnapshot.identityGeneration) {
@@ -1690,7 +2008,11 @@ export class FamilyControlRuntime {
     if (conn && userStatus?.signedIn && !conflict) {
       const fresh = await retrieveUserQuotaSummary(conn, {...lsOpts,nowMs}).catch(()=>null);
       if (fresh?.length) {
-        buckets = fresh;
+        buckets = reconcileFiveHourQuotaWithUserStatus(
+          fresh,
+          userStatus.fiveHourQuotaHints,
+          nowMs,
+        );
         sampled = true;
         quotaSource = "desktop";
         quotaError = undefined;
@@ -1760,8 +2082,30 @@ export class FamilyControlRuntime {
 
     let activeLocalContextTokens = prevSnapshot.activeLocalContextTokens;
     let activeLocalCacheHitRatio = prevSnapshot.activeLocalCacheHitRatio;
+    const activeSurface: ScannedSurface =
+      userStatus?.activeSurface ??
+      appStorageInfo.activeSurface ??
+      (quotaSource === "cli" ? "cli" : "desktop");
+    let scanCompleted = false;
+    let scanUsageThroughAtMs = nowMs;
+    let scannedSurfaces: ScannedSurface[] = [activeSurface];
+    const prevLocalCostByBucket = new Map<string, number>();
+    for (const b of buckets) {
+      if (isFlowBucket(b.bucketId)) continue;
+      prevLocalCostByBucket.set(
+        b.bucketId,
+        stateDb.queryBucketLocalCumulativeTotals(
+          b.bucketId,
+          activeAccountBlindId ?? undefined,
+        ).costMicroUsd,
+      );
+    }
 
-    if (opts?.transcriptPath && fs.existsSync(opts.transcriptPath)) {
+    if (opts?.localOnlyQuotaRefresh) {
+      // Strictly local-only LS quota refresh (used by personal_bypass staleness refresh):
+      // skip transcript scanning completely for zero overhead and strict personal privacy.
+      scanCompleted = false;
+    } else if (opts?.transcriptPath && fs.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
       // Pair single transcript path with its own root's `conversations/<sid>.db`
       const resolvedTp = path.resolve(opts.transcriptPath);
@@ -1789,6 +2133,8 @@ export class FamilyControlRuntime {
         priceCatalog: effectiveCatalog.entries,
         nowMs,
       });
+      // Single-transcript scan is partial and MUST NOT mark full-device coverage complete.
+      scanCompleted = false;
       if (singleRes.activeContextTokens !== null && singleRes.activeContextTokens > 0) {
         activeLocalContextTokens = singleRes.activeContextTokens;
         activeLocalCacheHitRatio = singleRes.activeCacheHitRatio;
@@ -1809,10 +2155,39 @@ export class FamilyControlRuntime {
         priceCatalog: effectiveCatalog.entries,
         nowMs,
       });
+      const dirMeta = dirRes as {
+        scanCompleted?: boolean;
+        usageThroughAtMs?: number;
+        scannedSurfaces?: readonly ScannedSurface[];
+      };
+      scanCompleted = typeof dirMeta.scanCompleted === "boolean" ? dirMeta.scanCompleted : true;
+      scanUsageThroughAtMs =
+        typeof dirMeta.usageThroughAtMs === "number" && Number.isFinite(dirMeta.usageThroughAtMs)
+          ? Math.trunc(dirMeta.usageThroughAtMs)
+          : nowMs;
+      if (Array.isArray(dirMeta.scannedSurfaces) && dirMeta.scannedSurfaces.length > 0) {
+        const filtered = dirMeta.scannedSurfaces.filter(
+          (s): s is ScannedSurface => s === "desktop" || s === "ide" || s === "cli",
+        );
+        if (filtered.length > 0) {
+          scannedSurfaces = Array.from(new Set(filtered)).slice(0, 4);
+        }
+      }
       if (dirRes.latestContextTokens > 0) {
         activeLocalContextTokens = dirRes.latestContextTokens;
         activeLocalCacheHitRatio = dirRes.latestCacheHitRatio;
       }
+    }
+
+    const localCostDeltaByBucket = new Map<string, number>();
+    for (const b of buckets) {
+      if (isFlowBucket(b.bucketId)) continue;
+      const afterCost = stateDb.queryBucketLocalCumulativeTotals(
+        b.bucketId,
+        activeAccountBlindId ?? undefined,
+      ).costMicroUsd;
+      const beforeCost = prevLocalCostByBucket.get(b.bucketId) ?? afterCost;
+      localCostDeltaByBucket.set(b.bucketId, Math.max(0, afterCost - beforeCost));
     }
 
     // Record quota checkpoints, build clean single-member `calibrationSamples` (`B-12`), EWMA burn rate (`B-42`), & 10m spike (`B-34`)
@@ -1872,6 +2247,19 @@ export class FamilyControlRuntime {
             0,
             cumTotals.costMicroUsd - prevCp.cumulativeCostMicroUsd,
           );
+          const activePeerConflictForBucket = (prevSnapshot.peerActiveLeases ?? []).some(
+            (l) =>
+              !l.isOwnOtherDevice &&
+              l.expiresAtMs > nowMs &&
+              (l.bucketId === b.bucketId ||
+                l.bucketId.replace(/-(?:5h|weekly|7d)$/i, "") ===
+                  b.bucketId.replace(/-(?:5h|weekly|7d)$/i, "")),
+          );
+          const unverifiedPeerForBucket = (prevSnapshot.poolVerification ?? []).some(
+            (v) =>
+              v.bucketId === b.bucketId &&
+              (v.state === "pending_peer_sync" || v.unverifiedDeviceCount > 0),
+          );
           const seg = analyzeQuotaCheckpointSegment({
             bucketId: b.bucketId,
             window: b.window,
@@ -1881,8 +2269,16 @@ export class FamilyControlRuntime {
             currResetAtMs: b.resetAtMs,
             localSegmentStepsCount: segSteps,
             localSegmentCostMicroUsd: segCost,
+            hasActivePeerLeases: activePeerConflictForBucket,
+            ...(unverifiedPeerForBucket ? { soloActiveVerified: false } : {}),
           });
-          if (seg.eligibleForLocalCalibration && !seg.hasRemoteGap && seg.deltaPpm > 0) {
+          if (
+            seg.eligibleForLocalCalibration &&
+            !seg.hasRemoteGap &&
+            seg.deltaPpm > 0 &&
+            !activePeerConflictForBucket &&
+            !unverifiedPeerForBucket
+          ) {
             calibrationSamples.push({
               bucketId: b.bucketId,
               windowResetAtMs: b.resetAtMs,
@@ -1951,6 +2347,31 @@ export class FamilyControlRuntime {
       prevSnapshot.localIntegrityStatus ?? "unknown";
     let localIntegrityModifiedFiles: string[] =
       prevSnapshot.localIntegrityModifiedFiles ?? [];
+    let poolVerification: PoolVerificationSummary[] | undefined =
+      activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+        ? prevSnapshot.poolVerification
+        : undefined;
+    let pendingRefreshJob: PendingRefreshJobHint | null =
+      activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+        ? (prevSnapshot.pendingRefreshJob ?? null)
+        : null;
+    let usageThroughAtMs: number | undefined =
+      activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+        ? prevSnapshot.usageThroughAtMs
+        : undefined;
+    let confirmedPolicyRevision: number | undefined =
+      activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+        ? prevSnapshot.confirmedPolicyRevision
+        : undefined;
+    let usageChangeBreakdowns: UsageChangeBreakdown[] =
+      activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+        ? [...(prevSnapshot.usageChangeBreakdowns ?? [])]
+        : [];
+    let lastSelfBoostReceipt: SelfBoostReceipt | null =
+      activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+        ? (prevSnapshot.lastSelfBoostReceipt ?? null)
+        : null;
+    let priceCatalogRepricedThisRefresh = false;
     let shouldRefreshRosterAfterSave = false;
 
     // Async cached plugin file integrity check (L1) — zero hot-path overhead
@@ -2038,8 +2459,9 @@ export class FamilyControlRuntime {
       // Non-fatal local UI enhancement
     }
 
-    // Cloud Sync Pulse (strictly skipped with 0 network calls in personal_bypass / local_only / signed_out!)
+    // Cloud Sync Pulse (strictly skipped with 0 network calls in personal_bypass / local_only / signed_out / localOnlyQuotaRefresh!)
     if (
+      !opts?.localOnlyQuotaRefresh &&
       cryptoMat.syncCtx &&
       (mode === "authorized_family" || mode === "restricted_family") &&
       activeAccountBlindId &&
@@ -2117,29 +2539,75 @@ export class FamilyControlRuntime {
           return this.getSnapshot();
         }
         if (!current()) return this.getSnapshot();
-        const pulseOut = await sendStatelessSyncPulse({
-          ctx: {...cryptoMat.syncCtx, isCurrent:current},
-          mode,
-          activeAccountBlindId,
-          knownPolicyRevision: this.knownPolicyRevision,
-          buckets: sampled ? buckets : [],
-          leaseAction: wireLeaseAction,
-          ownerSealedModelBlobs,
-          promptCredits: promptCreditsPayload,
-          calibrationSamples:
-            calibrationSamples.length > 0 ? calibrationSamples : undefined,
-          knownPriceCatalogVersion: Math.max(
-            config.knownPriceCatalogVersion,
-            effectiveCatalog.version,
-          ),
-          reportingPaused: false,
-          ...(clientIntegrityPayload
-            ? { clientIntegrity: clientIntegrityPayload }
-            : {}),
-          ...(sessionWatermarks ? { sessionWatermarks } : {}),
-          stateDb,
-          dryRun: opts?.dryRunSync,
-          nowMs,
+
+        const syncCoveragePayload: SyncCoverageReport | undefined =
+          mode === "authorized_family" && !config.reportingPaused
+            ? {
+                scanCompleted,
+                usageThroughAtMs: scanUsageThroughAtMs,
+                batchComplete: scanCompleted,
+                scannedSurfaces,
+              }
+            : undefined;
+
+        const effectiveKnownRevision = Math.max(
+          this.knownPolicyRevision,
+          config.knownPolicyRevision,
+          prevSnapshot.confirmedPolicyRevision ?? 0,
+        );
+        const pulseOut = await this.withSerializedSyncPulse(async () => {
+          const freshNonce = this.readLatestAttestNonce(
+            config.familyId,
+            config.deviceId,
+            prevSnapshot.nextAttestNonce ?? null,
+          );
+          let pulseClientIntegrity = clientIntegrityPayload;
+          if (freshNonce) {
+            pulseClientIntegrity = pulseClientIntegrity
+              ? { ...pulseClientIntegrity, attestReplyNonce: freshNonce }
+              : {
+                  clientVersion: CORE_CLIENT_VERSION,
+                  integrityUnavailable: true,
+                  hookSeq: hookHb?.hookSeq ?? 0,
+                  ...(hookHb?.lastTriggeredAtMs
+                    ? { hookLastAtMs: hookHb.lastTriggeredAtMs }
+                    : {}),
+                  stateTamperCount: tamperState.stateTamperCount,
+                  attestReplyNonce: freshNonce,
+                };
+          }
+          return sendStatelessSyncPulse({
+            ctx: { ...cryptoMat.syncCtx!, isCurrent: current },
+            mode,
+            activeAccountBlindId,
+            knownPolicyRevision: effectiveKnownRevision,
+            ...(effectiveKnownRevision > 0
+              ? { confirmedPolicyRevision: effectiveKnownRevision }
+              : {}),
+            buckets: sampled ? buckets : [],
+            leaseAction: wireLeaseAction,
+            ownerSealedModelBlobs,
+            promptCredits: promptCreditsPayload,
+            calibrationSamples:
+              calibrationSamples.length > 0 ? calibrationSamples : undefined,
+            knownPriceCatalogVersion: Math.max(
+              config.knownPriceCatalogVersion,
+              effectiveCatalog.version,
+            ),
+            reportingPaused: false,
+            ...(pulseClientIntegrity
+              ? { clientIntegrity: pulseClientIntegrity }
+              : {}),
+            ...(sessionWatermarks ? { sessionWatermarks } : {}),
+            ...(syncCoveragePayload ? { syncCoverage: syncCoveragePayload } : {}),
+            onAttestNonceUpdated: (updatedNonce) => {
+              nextAttestNonce = updatedNonce;
+              this.writeLatestAttestNonce(config.familyId, config.deviceId, updatedNonce);
+            },
+            stateDb,
+            dryRun: opts?.dryRunSync,
+            nowMs,
+          });
         });
 
         if (!current()) return this.getSnapshot();
@@ -2175,6 +2643,12 @@ export class FamilyControlRuntime {
             pendingGrants = [];
             slotQueue = [];
             unreadChatCount = 0;
+            poolVerification = undefined;
+            pendingRefreshJob = null;
+            usageThroughAtMs = undefined;
+            confirmedPolicyRevision = undefined;
+            usageChangeBreakdowns = [];
+            lastSelfBoostReceipt = null;
             this.clearChatCryptoCache();
             this.stopRealtimeWs();
             stateDb.recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT, nowMs);
@@ -2188,6 +2662,7 @@ export class FamilyControlRuntime {
             this.saveConfig(config);
           } else {
             this.knownPolicyRevision = pulseOut.response.policyRevision;
+            confirmedPolicyRevision = pulseOut.response.policyRevision;
             mode =
               pulseOut.response.accessPolicy === "restricted"
                 ? "restricted_family"
@@ -2195,11 +2670,32 @@ export class FamilyControlRuntime {
             if (mode === "restricted_family") {
               this.clearChatCryptoCache();
             }
-            myBucketBudgets = pulseOut.response.myBucketBudgets;
+            // Q23: Preserve unrelated still-active buckets (e.g. weekly) when hub returns a partial `myBucketBudgets` set
+            const incomingBudgets = pulseOut.response.myBucketBudgets;
+            const prevSameAccountBudgets =
+              activeAccountBlindId === prevSnapshot.activeAccountBlindId && !changed
+                ? prevSnapshot.myBucketBudgets
+                : [];
+            if (prevSameAccountBudgets.length > 0 && incomingBudgets.length > 0) {
+              const incomingIds = new Set(incomingBudgets.map((b) => b.bucketId));
+              const preservedUnrelated = prevSameAccountBudgets.filter(
+                (prevB) =>
+                  !incomingIds.has(prevB.bucketId) &&
+                  prevB.windowResetAtMs > nowMs + config.clockOffsetMs,
+              );
+              myBucketBudgets = [...incomingBudgets, ...preservedUnrelated];
+            } else {
+              myBucketBudgets = incomingBudgets;
+            }
             if (sampled && quotaSource === "desktop" && mode === "authorized_family") {
-              const stillConfirmed = confirmedMemberUsage.filter(row => row.windowResetAtMs > nowMs + config.clockOffsetMs &&
-                !buckets.some(b => b.bucketId === row.bucketId));
-              confirmedMemberUsage = stillConfirmed.concat(myBucketBudgets.flatMap(raw => {
+              const incomingIds = new Set(incomingBudgets.map((mb) => mb.bucketId));
+              const stillConfirmed = confirmedMemberUsage.filter(
+                (row) =>
+                  row.windowResetAtMs > nowMs + config.clockOffsetMs &&
+                  (!buckets.some((b) => b.bucketId === row.bucketId) ||
+                    !incomingIds.has(row.bucketId)),
+              );
+              confirmedMemberUsage = stillConfirmed.concat(incomingBudgets.flatMap(raw => {
                 const live = buckets.find(item => item.bucketId === raw.bucketId);
                 if (live?.resetAtMs == null || Math.abs(live.resetAtMs - raw.windowResetAtMs) > 150_000 ||
                     raw.poolOfficialRemainingPpm === null) return [];
@@ -2225,6 +2721,14 @@ export class FamilyControlRuntime {
             }
             if (pulseOut.response.nextAttestNonce !== undefined) {
               nextAttestNonce = pulseOut.response.nextAttestNonce;
+              this.writeLatestAttestNonce(config.familyId, config.deviceId, nextAttestNonce);
+            }
+            if (Array.isArray(pulseOut.response.poolVerification)) {
+              poolVerification = pulseOut.response.poolVerification;
+            }
+            pendingRefreshJob = pulseOut.response.pendingRefreshJob ?? null;
+            if (scanCompleted && pulseOut.batchComplete === true) {
+              usageThroughAtMs = Math.max(usageThroughAtMs ?? 0, scanUsageThroughAtMs);
             }
             if (typeof pulseOut.response.rosterRevision === "number") {
               if (
@@ -2291,6 +2795,7 @@ export class FamilyControlRuntime {
                 knownPriceCatalogVersion: pulseOut.response.priceCatalogVersion,
               };
               configChanged = true;
+              priceCatalogRepricedThisRefresh = true;
 
               try {
                 const mergedCatalog = mergePriceCatalog(
@@ -2311,6 +2816,106 @@ export class FamilyControlRuntime {
 
             if (configChanged) {
               this.saveConfig(config);
+            }
+
+            // Compute redacted, zero-PII `"核对这次变化"` attribution deltas per bucket
+            const effectiveNowForBreakdown = nowMs + config.clockOffsetMs;
+            const prevBreakdownMap = new Map<string, UsageChangeBreakdown>();
+            for (const item of usageChangeBreakdowns) {
+              prevBreakdownMap.set(item.bucketId, item);
+            }
+            const nextBreakdowns: UsageChangeBreakdown[] = [];
+            const activePricingSource: PricingSource =
+              effectiveCatalog.version > 0 ? "hub_catalog" : "official_table";
+            for (const currB of myBucketBudgets) {
+              const prevB = prevSameAccountBudgets.find(
+                (p) =>
+                  p.bucketId === currB.bucketId &&
+                  isSameResetWindowMs(p.windowResetAtMs, currB.windowResetAtMs),
+              );
+              const currCeiling = resolveMemberEffectiveCeilingPpm(
+                currB,
+                effectiveNowForBreakdown,
+              );
+              const prevCeiling = prevB
+                ? resolveMemberEffectiveCeilingPpm(prevB, effectiveNowForBreakdown)
+                : currCeiling;
+              const ceilingChangeDeltaPpm = Math.max(
+                -2_000_000,
+                Math.min(2_000_000, Math.round(currCeiling - prevCeiling)),
+              );
+              const totalUsedDeltaPpm = prevB
+                ? Math.round(currB.myUsedPpm - prevB.myUsedPpm)
+                : Math.round(currB.myUsedPpm);
+
+              const localDeltaCost = localCostDeltaByBucket.get(currB.bucketId) ?? 0;
+              const isWeeklyB = /-(weekly|7d)$/i.test(currB.bucketId);
+              const fallbackFullMicroUsd = isWeeklyB ? 800_000_000 : 200_000_000;
+              let estNewStepsPpm =
+                localDeltaCost > 0
+                  ? Math.round((localDeltaCost * 1_000_000) / fallbackFullMicroUsd)
+                  : 0;
+              if (totalUsedDeltaPpm > 0 && estNewStepsPpm > totalUsedDeltaPpm) {
+                estNewStepsPpm = totalUsedDeltaPpm;
+              }
+              const pricingOrValuationDeltaPpm =
+                priceCatalogRepricedThisRefresh && totalUsedDeltaPpm !== estNewStepsPpm
+                  ? Math.max(
+                      -2_000_000,
+                      Math.min(2_000_000, totalUsedDeltaPpm - estNewStepsPpm),
+                    )
+                  : 0;
+              const lateBackfillPpm = Math.max(
+                -2_000_000,
+                Math.min(
+                  2_000_000,
+                  totalUsedDeltaPpm - estNewStepsPpm - pricingOrValuationDeltaPpm,
+                ),
+              );
+              const hasDelta =
+                estNewStepsPpm !== 0 ||
+                lateBackfillPpm !== 0 ||
+                pricingOrValuationDeltaPpm !== 0 ||
+                ceilingChangeDeltaPpm !== 0;
+              const prevStored = prevBreakdownMap.get(currB.bucketId);
+              if (
+                !hasDelta &&
+                prevStored &&
+                isSameResetWindowMs(prevStored.windowResetAtMs, currB.windowResetAtMs)
+              ) {
+                nextBreakdowns.push(prevStored);
+              } else {
+                nextBreakdowns.push(
+                  UsageChangeBreakdownSchema.parse({
+                    bucketId: currB.bucketId,
+                    windowResetAtMs: currB.windowResetAtMs,
+                    updatedAtMs: nowMs,
+                    newScannedStepsPpm: Math.max(-2_000_000, Math.min(2_000_000, estNewStepsPpm)),
+                    lateBackfillPpm,
+                    pricingOrValuationDeltaPpm,
+                    ceilingChangeDeltaPpm,
+                    pricingSource: activePricingSource,
+                  }),
+                );
+              }
+            }
+            usageChangeBreakdowns = nextBreakdowns.slice(0, 16);
+
+            // Clear stale `lastSelfBoostReceipt` once its window has rolled over
+            if (lastSelfBoostReceipt) {
+              const matchingBoostBucket = myBucketBudgets.find(
+                (b) => b.bucketId === lastSelfBoostReceipt!.bucketId,
+              );
+              if (
+                lastSelfBoostReceipt.accountBlindId !== activeAccountBlindId ||
+                (matchingBoostBucket &&
+                  !isSameResetWindowMs(
+                    matchingBoostBucket.windowResetAtMs,
+                    lastSelfBoostReceipt.windowResetAtMs,
+                  ))
+              ) {
+                lastSelfBoostReceipt = null;
+              }
             }
           }
         }
@@ -2373,6 +2978,10 @@ export class FamilyControlRuntime {
       unreadChatCount = 0;
       unmonitoredAnalysis = null;
       recentViolations = [];
+      poolVerification = undefined;
+      pendingRefreshJob = null;
+      usageChangeBreakdowns = [];
+      lastSelfBoostReceipt = null;
       this.stopRealtimeWs();
     }
 
@@ -2423,12 +3032,26 @@ export class FamilyControlRuntime {
         buckets.some(
           (b) => !isFlowBucket(b.bucketId) && b.remainingPpm <= 10_000,
         ));
+    const finalQuotaUpdatedAtMs = sampled ? nowMs : prevSnapshot.quotaUpdatedAtMs ?? 0;
+    const {
+      bindingBucketId: finalBindingBucketId,
+      geminiFallbackHint: finalGeminiFallbackHint,
+    } = computeBindingBucketAndFallbackHint(buckets, nowMs, {
+      myBucketBudgets,
+      quotaUpdatedAtMs: finalQuotaUpdatedAtMs,
+      mode,
+      promptCreditsUnexpectedDrop,
+      zeroCreditBurnEnabled: config.zeroCreditBurnEnabled,
+      zeroCreditBurnLocked,
+      lockedBuckets,
+      clockOffsetMs: syncHealth.clockOffsetMs,
+    });
 
     const updatedSnapshot: QuotaStateSnapshot = {
       schemaVersion: 2,
       locale: config.locale,
       updatedAtMs: nowMs,
-      quotaUpdatedAtMs: sampled ? nowMs : prevSnapshot.quotaUpdatedAtMs ?? 0,
+      quotaUpdatedAtMs: finalQuotaUpdatedAtMs,
       confirmedMemberUsage: mode === "authorized_family" && !pendingSwitch ? confirmedMemberUsage : [],
       quotaSource, quotaError, identityGeneration, identityError, realtimeAvailable,
       grantsUpdatedAtMs: prevSnapshot.grantsUpdatedAtMs ?? null,
@@ -2478,8 +3101,8 @@ export class FamilyControlRuntime {
       syncHealth,
       lsSchemaHealth: getGlobalLsSchemaHealth(),
       ...(Object.keys(burnRateByBucket).length > 0 ? { burnRateByBucket } : {}),
-      bindingBucketId,
-      geminiFallbackHint,
+      bindingBucketId: finalBindingBucketId ?? bindingBucketId,
+      geminiFallbackHint: finalGeminiFallbackHint,
       spikeAlert,
       swarmTreeRollups,
       configWarning: config.lastConfigSalvageWarning ?? null,
@@ -2490,6 +3113,13 @@ export class FamilyControlRuntime {
       localIntegrityStatus,
       localIntegrityModifiedFiles,
       stateTamperDetected,
+      ...(poolVerification ? { poolVerification } : {}),
+      ...(usageChangeBreakdowns.length > 0 ? { usageChangeBreakdowns } : {}),
+      ...(lastSelfBoostReceipt !== null ? { lastSelfBoostReceipt } : {}),
+      ...(pendingRefreshJob !== null ? { pendingRefreshJob } : {}),
+      activeSurface,
+      ...(typeof usageThroughAtMs === "number" ? { usageThroughAtMs } : {}),
+      ...(typeof confirmedPolicyRevision === "number" ? { confirmedPolicyRevision } : {}),
     };
 
     if (!current()) return this.getSnapshot();
@@ -2500,7 +3130,8 @@ export class FamilyControlRuntime {
         accountBlindId: result.activeAccountBlindId,
         mode: result.mode,
         detectedAtMs: nowMs,
-        appStorageMtimeMs: appStorageInfo.mtimeMs,
+        appStorageMtimeMs:
+          Math.max(appStorageInfo.mtimeMs ?? 0, appStorageInfo.ideMtimeMs ?? 0) || null,
       });
       return result;
     });
@@ -2653,8 +3284,9 @@ export class FamilyControlRuntime {
     let config = this.loadOrCreateConfig();
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
+    const normalizedDashboardUrl = input.dashboardUrl?.trim().replace(/\/+$/, "") || undefined;
     const lanHttpOrigin = approvedLanOrigin(this.pluginDataDir, familyId, endpointUrl);
-    if (lanHttpOrigin && input.dashboardUrl && input.dashboardUrl !== endpointUrl) {
+    if (lanHttpOrigin && normalizedDashboardUrl && normalizedDashboardUrl !== endpointUrl) {
       throw new Error("LAN dashboard origin mismatch");
     }
     const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
@@ -2716,7 +3348,7 @@ export class FamilyControlRuntime {
             fp !== readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint)
           throw Error("Account changed during enrollment");
         const next: FamilyLink = {familyId,deviceId,hubApiBaseUrl:endpointUrl,
-          dashboardBaseUrl:input.dashboardUrl?.trim() || null,accounts:[]};
+          dashboardBaseUrl: lanHttpOrigin ?? normalizedDashboardUrl ?? null,accounts:[]};
         config = this.selectLink({...latest,familyLinks:[...(latest.familyLinks ?? []),next]},next);
         this.stopRealtimeWs();
         this.knownPolicyRevision = 0;
@@ -2767,7 +3399,7 @@ export class FamilyControlRuntime {
         ...config,
         familyId,
         hubApiBaseUrl: endpointUrl,
-        dashboardBaseUrl: lanHttpOrigin ?? input.dashboardUrl?.trim() ?? config.dashboardBaseUrl,
+        dashboardBaseUrl: lanHttpOrigin ?? normalizedDashboardUrl ?? config.dashboardBaseUrl,
         lastConfigSalvageWarning: null,
       });
 
@@ -2811,7 +3443,7 @@ export class FamilyControlRuntime {
     reason?: string;
     dryRun?: boolean;
     locale?: UiLocale;
-  }): Promise<{ requested: boolean; grantId?: string; message: string }> {
+  }): Promise<RequestQuotaOverrideResult> {
     const config = this.loadOrCreateConfig();
     const snap = await this.getSnapshot();
     const isEn = (input.locale ?? snap.locale ?? config.locale ?? "zh-CN") === "en";
@@ -2825,47 +3457,259 @@ export class FamilyControlRuntime {
     ) {
       return {
         requested: false,
+        boostStatus: "unavailable",
+        usableNow: false,
         message: isEn
           ? "Currently in Air-Gapped Local Mode or Personal Non-Family Bypass; no family pool override is needed."
           : "当前处于纯本地离线模式或个人非家庭号直通态，无需申请家庭池提额。",
       };
     }
 
+    const nowMs = Date.now();
+    const effectiveNowMs = nowMs + config.clockOffsetMs;
     const targetBucket = snap.buckets.find(
       (b) => b.bucketId === input.bucketId,
     );
     const targetBudget = snap.myBucketBudgets.find(
       (b) => b.bucketId === input.bucketId,
     );
+    // V12 fix: weekly fallback reset duration MUST be 7d, not 5h!
+    const isWeeklyBucket = /-(weekly|7d)$/i.test(input.bucketId);
+    const fallbackResetMs = isWeeklyBucket ? 7 * 86_400_000 : 5 * 3_600_000;
     const windowResetAtMs =
       targetBudget?.windowResetAtMs ??
       targetBucket?.resetAtMs ??
-      Date.now() + 5 * 3_600_000;
+      nowMs + fallbackResetMs;
 
-    if (input.selfBoost && (snap.mode !== "authorized_family" || !/^(gemini|3p|argon)-5h$/.test(input.bucketId) ||
-        !targetBudget || targetBudget.windowResetAtMs <= Date.now() || targetBudget.poolOfficialRemainingPpm === null ||
-        targetBudget.allocatedPpm <= 0 || targetBudget.allocatedPpm + targetBudget.approvedExtraPpm >= 500_000)) {
-      return {requested:false,message:isEn ? "5h boost unavailable for this window." : "本窗口无法再次破限，请刷新配额。"};
+    const currentEffectiveCeiling = targetBudget
+      ? resolveMemberEffectiveCeilingPpm(targetBudget, effectiveNowMs)
+      : 0;
+    if (
+      input.selfBoost &&
+      (snap.mode !== "authorized_family" ||
+        !/^(gemini|3p|argon)-5h$/.test(input.bucketId) ||
+        !targetBudget ||
+        targetBudget.windowResetAtMs <= effectiveNowMs ||
+        targetBudget.poolOfficialRemainingPpm === null ||
+        targetBudget.allocatedPpm <= 0 ||
+        currentEffectiveCeiling >= 500_000)
+    ) {
+      return {
+        requested: false,
+        boostStatus: "unavailable",
+        usableNow: false,
+        boostConsumed: false,
+        message: isEn
+          ? "5h boost unavailable for this window."
+          : "本窗口无法再次破限，请刷新配额。",
+      };
     }
     const grantId = randomUUID();
-    const res = await sendQuotaOverrideRequest({
-      ctx: cryptoMat.syncCtx,
-      grantId,
-      accountBlindId: snap.activeAccountBlindId,
-      bucketId: input.bucketId,
-      windowResetAtMs,
-      requestedExtraPpm: input.selfBoost ? 500_000 : input.extraPpm,
-      selfBoost:input.selfBoost,
-      reason: input.reason,
-      dryRun: input.dryRun,
-    });
+    let res: { requested: boolean; grantId: string; receipt?: SelfBoostReceipt | null };
+    try {
+      res = await sendQuotaOverrideRequest({
+        ctx: cryptoMat.syncCtx,
+        grantId,
+        accountBlindId: snap.activeAccountBlindId,
+        bucketId: input.bucketId,
+        windowResetAtMs,
+        requestedExtraPpm: input.selfBoost ? 500_000 : input.extraPpm,
+        selfBoost: input.selfBoost,
+        reason: input.reason,
+        dryRun: input.dryRun,
+      });
+    } catch (err) {
+      if (
+        input.selfBoost &&
+        err instanceof SyncHttpError &&
+        err.statusCode === 409 &&
+        err.errorCode === "sample_stale"
+      ) {
+        return {
+          requested: false,
+          boostStatus: "sample_stale",
+          usableNow: false,
+          sampleStale: true,
+          boostConsumed: false,
+          ...(err.sampleAgeMs !== null ? { sampleAgeMs: err.sampleAgeMs } : {}),
+          message: isEn
+            ? "Official quota sample for this pool is stale (>15m). Refresh quota first; your one-shot 5h boost was NOT used."
+            : "本池官方余额样本过旧，需先刷新余额；本轮一键提额机会尚未使用。",
+        };
+      }
+      throw err;
+    }
 
     if (input.selfBoost && res.requested) {
+      const serverReceipt = res.receipt ?? null;
+      const expectedResetAtMs = serverReceipt?.windowResetAtMs ?? windowResetAtMs;
       const refreshed = await this.refreshNow();
-      const applied = refreshed.activeAccountBlindId === snap.activeAccountBlindId && refreshed.myBucketBudgets.some(b =>
-        b.bucketId === input.bucketId && b.windowResetAtMs === windowResetAtMs && b.allocatedPpm+b.approvedExtraPpm >= 500_000);
-      return {requested:applied,message:applied ? (isEn ? "5h share raised to 50%. Weekly limit unchanged." : "本轮 5 小时上限已提高到总池的 50%，周限额不变。") :
-        (isEn ? "Boost accepted. Refresh to confirm." : "服务端已接受破限，请刷新确认当前窗口额度。")};
+      const refreshedClockNow = Date.now() + this.loadOrCreateConfig().clockOffsetMs;
+      const matchedBudget =
+        refreshed.activeAccountBlindId === snap.activeAccountBlindId
+          ? refreshed.myBucketBudgets.find(
+              (b) =>
+                b.bucketId === input.bucketId &&
+                isSameResetWindowMs(b.windowResetAtMs, expectedResetAtMs),
+            )
+          : undefined;
+      const refreshedCeiling = matchedBudget
+        ? resolveMemberEffectiveCeilingPpm(matchedBudget, refreshedClockNow)
+        : 0;
+      const applied = Boolean(matchedBudget && refreshedCeiling >= 500_000);
+
+      // Cross-check paired weekly bucket & official pool locally in addition to server receipt
+      const pairedWeeklyBucketId =
+        serverReceipt?.pairedWeeklyBucketId ??
+        input.bucketId.replace(/-5h$/i, "-weekly");
+      const pairedWeeklyBudget = refreshed.myBucketBudgets.find(
+        (b) => b.bucketId === pairedWeeklyBucketId,
+      );
+      const pairedWeeklyCeilingPpm =
+        serverReceipt?.pairedWeeklyCeilingPpm ??
+        (pairedWeeklyBudget
+          ? resolveMemberEffectiveCeilingPpm(pairedWeeklyBudget, refreshedClockNow)
+          : null);
+      const pairedWeeklyUsedPpm =
+        serverReceipt?.pairedWeeklyUsedPpm ??
+        pairedWeeklyBudget?.myUsedPpm ??
+        null;
+      const weeklyExhaustedLocal = Boolean(
+        pairedWeeklyCeilingPpm !== null &&
+          pairedWeeklyUsedPpm !== null &&
+          pairedWeeklyUsedPpm >= pairedWeeklyCeilingPpm,
+      );
+      const refreshedOfficialBucket = refreshed.buckets.find(
+        (b) => b.bucketId === input.bucketId,
+      );
+      const poolExhaustedLocal = Boolean(
+        refreshed.zeroCreditBurnEnabled &&
+          (refreshed.promptCreditsUnexpectedDrop ||
+            (refreshedOfficialBucket && refreshedOfficialBucket.remainingPpm <= 10_000) ||
+            (matchedBudget?.poolOfficialRemainingPpm !== null &&
+              matchedBudget?.poolOfficialRemainingPpm !== undefined &&
+              matchedBudget.poolOfficialRemainingPpm <= 10_000)),
+      );
+      const restrictedLocal = refreshed.mode === "restricted_family";
+
+      let blockingReason: SelfBoostBlockingReason =
+        serverReceipt?.blockingReason && serverReceipt.blockingReason !== "none"
+          ? serverReceipt.blockingReason
+          : restrictedLocal
+            ? "restricted"
+            : poolExhaustedLocal
+              ? "pool_exhausted"
+              : weeklyExhaustedLocal
+                ? "weekly_exhausted"
+                : "none";
+
+      const usableNow =
+        applied &&
+        blockingReason === "none" &&
+        (serverReceipt ? serverReceipt.usableNow : true);
+
+      let persistedReceipt: SelfBoostReceipt | null = null;
+      if (applied) {
+        persistedReceipt = SelfBoostReceiptSchema.parse({
+          ok: true,
+          grantId: serverReceipt?.grantId ?? res.grantId,
+          selfBoosted: true,
+          accountBlindId: snap.activeAccountBlindId,
+          bucketId: input.bucketId,
+          windowResetAtMs: matchedBudget?.windowResetAtMs ?? expectedResetAtMs,
+          previousCeilingPpm:
+            serverReceipt?.previousCeilingPpm ?? currentEffectiveCeiling,
+          effectiveCeilingPpm: Math.max(
+            500_000,
+            serverReceipt?.effectiveCeilingPpm ?? refreshedCeiling,
+          ),
+          approvedExtraPpm:
+            serverReceipt?.approvedExtraPpm ??
+            matchedBudget?.approvedExtraPpm ??
+            Math.max(0, 500_000 - currentEffectiveCeiling),
+          usableNow,
+          blockingReason,
+          pairedWeeklyBucketId: pairedWeeklyBucketId ?? null,
+          pairedWeeklyUsedPpm,
+          pairedWeeklyCeilingPpm,
+          ...(serverReceipt?.serverTimeMs !== undefined
+            ? { serverTimeMs: serverReceipt.serverTimeMs }
+            : {}),
+        });
+        this.saveSnapshot({
+          ...refreshed,
+          lastSelfBoostReceipt: persistedReceipt,
+        });
+      }
+
+      if (!applied) {
+        return {
+          requested: false,
+          grantId: res.grantId,
+          boostStatus: "pending_readback",
+          usableNow: false,
+          blockingReason,
+          boostConsumed: true,
+          receipt: serverReceipt,
+          message: isEn
+            ? "Server accepted the 5h boost; waiting for local readback confirmation."
+            : "服务端已接受提额，正在等待本地回读确认。",
+        };
+      }
+      if (blockingReason === "weekly_exhausted") {
+        return {
+          requested: true,
+          grantId: persistedReceipt!.grantId,
+          boostStatus: "weekly_exhausted",
+          usableNow: false,
+          blockingReason: "weekly_exhausted",
+          boostConsumed: true,
+          receipt: persistedReceipt,
+          message: isEn
+            ? "5h limit raised to 50%, but your weekly personal quota is also exhausted. Request a weekly increase first."
+            : "5小时上限已提升到 50%，但本周个人额度也已用完，需先申请周提额。",
+        };
+      }
+      if (blockingReason === "pool_exhausted") {
+        return {
+          requested: true,
+          grantId: persistedReceipt!.grantId,
+          boostStatus: "pool_exhausted",
+          usableNow: false,
+          blockingReason: "pool_exhausted",
+          boostConsumed: true,
+          receipt: persistedReceipt,
+          message: isEn
+            ? "5h limit raised to 50%, but the shared pool official balance is exhausted."
+            : "5小时上限已提升到 50%，但当前共享池官方余额已耗尽，暂不可继续使用。",
+        };
+      }
+      if (blockingReason === "restricted") {
+        return {
+          requested: true,
+          grantId: persistedReceipt!.grantId,
+          boostStatus: "restricted",
+          usableNow: false,
+          blockingReason: "restricted",
+          boostConsumed: true,
+          receipt: persistedReceipt,
+          message: isEn
+            ? "5h limit raised to 50%, but this account is currently restricted."
+            : "5小时上限已提升到 50%，但当前账号处于受限状态。",
+        };
+      }
+      return {
+        requested: true,
+        grantId: persistedReceipt!.grantId,
+        boostStatus: "usable_now",
+        usableNow: true,
+        blockingReason: "none",
+        boostConsumed: true,
+        receipt: persistedReceipt,
+        message: isEn
+          ? "5h limit raised to 50%. You can continue using this pool now."
+          : "5小时上限已提升到 50%，现在可以继续使用。",
+      };
     }
     return {
       requested: res.requested,
@@ -2877,6 +3721,265 @@ export class FamilyControlRuntime {
         : isEn
           ? "Generated Dry-Run override packet preview (0 bytes sent over network)."
           : "已生成 Dry-Run 提额报文预览（未发送至网络）。",
+    };
+  }
+
+  /**
+   * Produces a strictly redacted, zero-PII `"核对这次变化"` ("Explain this change") summary
+   * breaking down newly scanned steps, late backfill, pricing/valuation updates, and ceiling changes.
+   */
+  public async explainUsageChange(
+    bucketId?: string | null,
+    locale?: UiLocale,
+  ): Promise<UsageChangeExplanation> {
+    const snap = await this.getSnapshot();
+    const loc: UiLocale = locale ?? snap.locale ?? "zh-CN";
+    const allBreakdowns = [...(snap.usageChangeBreakdowns ?? [])];
+    const targetId =
+      (typeof bucketId === "string" && bucketId.trim().length > 0
+        ? bucketId.trim()
+        : null) ??
+      snap.bindingBucketId ??
+      allBreakdowns[0]?.bucketId ??
+      null;
+    const breakdown =
+      (targetId ? allBreakdowns.find((b) => b.bucketId === targetId) : null) ??
+      allBreakdowns[0] ??
+      null;
+
+    if (!breakdown) {
+      return {
+        ok: true,
+        bucketId: targetId,
+        breakdown: null,
+        allBreakdowns,
+        factors: [],
+        summaryZh: "本窗口暂未检测到额度变化明细。",
+        summaryEn: "No usage change breakdown recorded for this window yet.",
+      };
+    }
+
+    const fmtPct = (ppm: number) => `${ppm >= 0 ? "+" : ""}${(ppm / 10_000).toFixed(1)}%`;
+    const factors: UsageChangeExplanationFactor[] = [];
+    if (breakdown.newScannedStepsPpm !== 0) {
+      factors.push({
+        kind: "new_steps",
+        deltaPpm: breakdown.newScannedStepsPpm,
+        labelZh: `本地新扫描步骤：${fmtPct(breakdown.newScannedStepsPpm)}`,
+        labelEn: `Newly scanned local steps: ${fmtPct(breakdown.newScannedStepsPpm)}`,
+      });
+    }
+    if (breakdown.lateBackfillPpm !== 0) {
+      factors.push({
+        kind: "late_backfill",
+        deltaPpm: breakdown.lateBackfillPpm,
+        labelZh: `延迟补传 / 历史回填：${fmtPct(breakdown.lateBackfillPpm)}`,
+        labelEn: `Late sync / historical backfill: ${fmtPct(breakdown.lateBackfillPpm)}`,
+      });
+    }
+    if (breakdown.pricingOrValuationDeltaPpm !== 0) {
+      factors.push({
+        kind: "pricing_revaluation",
+        deltaPpm: breakdown.pricingOrValuationDeltaPpm,
+        labelZh: `价格表或估算基准重算：${fmtPct(breakdown.pricingOrValuationDeltaPpm)}`,
+        labelEn: `Pricing catalog / valuation recalculation: ${fmtPct(breakdown.pricingOrValuationDeltaPpm)}`,
+      });
+    }
+    if (breakdown.ceilingChangeDeltaPpm !== 0) {
+      factors.push({
+        kind: "ceiling_change",
+        deltaPpm: breakdown.ceilingChangeDeltaPpm,
+        labelZh: `本轮上限变动（弹性/策略/提额）：${fmtPct(breakdown.ceilingChangeDeltaPpm)}`,
+        labelEn: `Effective ceiling change (elastic/policy/boost): ${fmtPct(breakdown.ceilingChangeDeltaPpm)}`,
+      });
+    }
+
+    const summaryZh =
+      factors.length > 0
+        ? factors.map((f) => f.labelZh).join("；")
+        : "本窗口额度与上限均保持稳定，暂无显著变化。";
+    const summaryEn =
+      factors.length > 0
+        ? factors.map((f) => f.labelEn).join("; ")
+        : "Usage and ceiling are stable for this window with no notable delta.";
+    void loc;
+
+    return {
+      ok: true,
+      bucketId: breakdown.bucketId,
+      breakdown,
+      allBreakdowns,
+      factors,
+      summaryZh,
+      summaryEn,
+    };
+  }
+
+  /**
+   * Executes one durable remote-refresh job lifecycle on Node & CF deployments (`Section 6 #6`):
+   * 1) Claims queued job via `POST /api/v1/agent/refresh-jobs/claim`;
+   * 2) Verifies active account matches bound family account (else fails with `account_switched`);
+   * 3) Performs fresh official LS quota probe + hub sync;
+   * 4) Verifies `sampleObservedAtMs >= job.requestedAtMs` and matching account, then calls `finish`.
+   */
+  public async executeDeviceRefreshJob(opts?: {
+    jobId?: string;
+    nowMs?: number;
+  }): Promise<ExecuteDeviceRefreshJobResult> {
+    const config = this.loadOrCreateConfig();
+    if (!config.familyId || !config.hubApiBaseUrl) {
+      return { ok: false, claimed: false, status: "not_enrolled" };
+    }
+    const cryptoMat = await this.loadCryptoMaterial(config);
+    if (!cryptoMat.syncCtx) {
+      return { ok: false, claimed: false, status: "not_enrolled" };
+    }
+
+    const identitySnap = await this.refreshNow({ identityOnly: true });
+    let claimRes;
+    try {
+      claimRes = await claimDeviceRefreshJob({
+        ctx: cryptoMat.syncCtx,
+        activeAccountBlindId: identitySnap.activeAccountBlindId,
+        jobId: opts?.jobId,
+        nowMs: opts?.nowMs,
+      });
+    } catch (err) {
+      if (err instanceof SyncHttpError && err.permanentAuthRevoked) {
+        return {
+          ok: false,
+          claimed: false,
+          status: "failed",
+          failureReason: "device_revoked",
+        };
+      }
+      throw err;
+    }
+
+    if (!claimRes.ok && !claimRes.job) {
+      return { ok: false, claimed: false, status: "unsupported" };
+    }
+    if (!claimRes.job) {
+      return { ok: true, claimed: false, status: "no_job" };
+    }
+
+    const job = claimRes.job;
+    const finishWithFailure = async (
+      failureReason: DeviceRefreshFailureReason,
+      accountBlindId: string | null,
+      sampleObservedAtMs: number | null = null,
+    ): Promise<ExecuteDeviceRefreshJobResult> => {
+      try {
+        const res = await finishDeviceRefreshJob({
+          ctx: cryptoMat.syncCtx!,
+          jobId: job.jobId,
+          claimId: job.claimId,
+          outcome: "failed",
+          activeAccountBlindId: accountBlindId,
+          sampleObservedAtMs,
+          failureReason,
+        });
+        return {
+          ok: false,
+          claimed: true,
+          status: res.status === "expired" ? "expired" : "failed",
+          jobId: job.jobId,
+          claimId: job.claimId,
+          failureReason,
+          sampleObservedAtMs,
+        };
+      } catch {
+        return {
+          ok: false,
+          claimed: true,
+          status: "failed",
+          jobId: job.jobId,
+          claimId: job.claimId,
+          failureReason,
+          sampleObservedAtMs,
+        };
+      }
+    };
+
+    if (
+      identitySnap.syncHealth?.authRevoked ||
+      identitySnap.identityError === "auth_revoked"
+    ) {
+      return finishWithFailure("device_revoked", identitySnap.activeAccountBlindId);
+    }
+    if (identitySnap.identityError === "ls_unavailable") {
+      return finishWithFailure("ls_unavailable", identitySnap.activeAccountBlindId);
+    }
+    if (
+      identitySnap.pendingSwitch ||
+      !identitySnap.activeAccountBlindId ||
+      (identitySnap.mode !== "authorized_family" &&
+        identitySnap.mode !== "restricted_family")
+    ) {
+      return finishWithFailure("account_switched", identitySnap.activeAccountBlindId);
+    }
+
+    const probeStartedAtMs = Date.now();
+    const refreshed = await this.refreshNow({ leaseAction: { op: "none" } });
+
+    if (refreshed.syncHealth?.authRevoked) {
+      return finishWithFailure("device_revoked", refreshed.activeAccountBlindId);
+    }
+    if (
+      refreshed.pendingSwitch ||
+      refreshed.activeAccountBlindId !== identitySnap.activeAccountBlindId ||
+      (refreshed.mode !== "authorized_family" &&
+        refreshed.mode !== "restricted_family")
+    ) {
+      return finishWithFailure("account_switched", refreshed.activeAccountBlindId);
+    }
+    if (refreshed.quotaError === "ls_unavailable") {
+      return finishWithFailure("ls_unavailable", refreshed.activeAccountBlindId);
+    }
+    if (refreshed.quotaError === "quota_unavailable" || refreshed.buckets.length === 0) {
+      return finishWithFailure("quota_unavailable", refreshed.activeAccountBlindId);
+    }
+
+    const sampleObservedAtMs = refreshed.quotaUpdatedAtMs ?? 0;
+    if (sampleObservedAtMs < job.requestedAtMs) {
+      return finishWithFailure(
+        "stale_sample",
+        refreshed.activeAccountBlindId,
+        sampleObservedAtMs,
+      );
+    }
+
+    const syncedAtMs = refreshed.syncHealth?.lastSuccessAtMs ?? null;
+    if (!syncedAtMs || syncedAtMs < probeStartedAtMs) {
+      return finishWithFailure(
+        "sync_failed",
+        refreshed.activeAccountBlindId,
+        sampleObservedAtMs,
+      );
+    }
+
+    const finishRes = await finishDeviceRefreshJob({
+      ctx: cryptoMat.syncCtx,
+      jobId: job.jobId,
+      claimId: job.claimId,
+      outcome: "completed",
+      activeAccountBlindId: refreshed.activeAccountBlindId,
+      sampleObservedAtMs,
+      syncedAtMs,
+    });
+    return {
+      ok: finishRes.ok && finishRes.accepted && finishRes.status === "completed",
+      claimed: true,
+      status:
+        finishRes.status === "completed" ||
+        finishRes.status === "failed" ||
+        finishRes.status === "expired"
+          ? finishRes.status
+          : "failed",
+      jobId: job.jobId,
+      claimId: job.claimId,
+      sampleObservedAtMs,
+      syncedAtMs,
     };
   }
 
@@ -3726,7 +4829,7 @@ export class FamilyControlRuntime {
       writeLocalSealKeySync(this.pluginDataDir,seal);
       this.saveConfig(next);
       this.saveSnapshot(createInitialQuotaSnapshot(next),seal);
-      for (const name of ["active-identity.json","hook-heartbeat.json","active-lease-state.json","local-grants-view.json"]) {
+      for (const name of ["active-identity.json","hook-heartbeat.json","active-lease-state.json","local-grants-view.json",ATTEST_NONCE_FILENAME]) {
         try { fs.unlinkSync(path.join(this.pluginDataDir,name)); } catch { /* absent */ }
       }
       this.getStateDb().recordAccountTimelineTransition(PERSONAL_BYPASS_ACCOUNT,Date.now());
@@ -3739,6 +4842,7 @@ export class FamilyControlRuntime {
       localVaultCleared = this.vault.deleteFamilyVault(config.familyId);
     }
     deleteLocalSealKeySync(this.pluginDataDir);
+    this.clearLatestAttestNonce();
     try {
       if (fs.existsSync(this.activeIdentityPath)) {
         fs.unlinkSync(this.activeIdentityPath);

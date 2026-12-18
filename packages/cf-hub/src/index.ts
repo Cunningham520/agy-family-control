@@ -11,8 +11,10 @@ import {
 } from "./auth-ed25519.ts";
 import {
   adminDecideGrant,
+  applyHistoricalAdjustments,
   bindDeviceToAccount,
   castMajorityGrantVote,
+  claimDeviceRefreshJob,
   claimWebMemberSessionWithPin,
   classifyMemberLiveActiveStatus,
   consumeEnrollmentCodeAndRegisterDevice,
@@ -22,8 +24,12 @@ import {
   createMajorityGrant,
   deleteFamilyWebhook,
   dispatchZeroPiiWebhooks,
+  enqueueDeviceRefreshJob,
   eraseDeviceFromD1,
+  failOpenRefreshJobsForDevice,
+  finishDeviceRefreshJob,
   getDeviceBoundAccounts,
+  getDeviceRefreshJob,
   getFamilyExpectedClientHashes,
   getFamilyLedgerBlobs,
   getFamilyV2Keys,
@@ -42,6 +48,7 @@ import {
   listPolicyViolationAlerts,
   lookupEnrolledDevice,
   patchFamilyMember,
+  previewHistoricalAdjustments,
   summarizeMemberIntegrity,
   queryAdminAuditEvents,
   queryDashboardEventsPage,
@@ -50,11 +57,13 @@ import {
   queryDashboardTrends30d,
   queryMemberDetailFromD1,
   queryOwnerSealedModels,
+  queryPolicySyncReceipt,
   recordAdminAuditEvent,
   recordPolicyViolationAlert,
   redeemWebHandoffToken,
   rekeyChatRoomInD1,
   removeFamilyMember,
+  retireDeviceInD1,
   revokeEnrollmentCode,
   revokeFamilySessions,
   revokeWebSessionByToken,
@@ -96,6 +105,11 @@ import {
 } from "./forensics.ts";
 import { syncPricingCatalogWithD1 } from "./pricing-sync.ts";
 import {
+  inferSeatAllocationMode,
+  resolveSeatAllocationsPpm,
+  type SeatAllocationInput,
+} from "./seat-allocation.ts";
+import {
   HUB_VERSION,
   buildAgentHeaders,
   buildDashboardSecurityHeaders,
@@ -114,6 +128,8 @@ import {
   AgentGrantVoteRequestSchema,
   AgentGrantWithdrawRequestSchema,
   AgentIdentityProbeRequestSchema,
+  AgentRefreshJobClaimRequestSchema,
+  AgentRefreshJobFinishRequestSchema,
   type AgentRosterMember,
   type AgentRosterResponse,
   AgentViolationReportRequestSchema,
@@ -144,6 +160,8 @@ import {
   DashboardMemberUpsertSchema,
   DashboardMinClientVersionSchema,
   DashboardOwnerTransferSchema,
+  DashboardPoliciesPreviewRequestSchema,
+  type DashboardPolicyPreviewDiffItem,
   DashboardPoliciesUpsertSchema,
   DashboardPoolCalibrationSchema,
   DashboardPriceCatalogUpdateSchema,
@@ -155,6 +173,8 @@ import {
   DashboardWebhookCreateSchema,
   DashboardWebhookRenewalNotifySchema,
   DashboardWebhookUpdateSchema,
+  HistoricalAdjustmentApplyRequestSchema,
+  HistoricalAdjustmentPreviewRequestSchema,
   UuidLikeSchema,
   type Env,
   type IntegrityStatus,
@@ -1304,6 +1324,7 @@ async function handleAgentApiHost(
     if (validated.data.selfBoost) {
       const result = await getFamilyHubStub(env, auth.device.family_id).fetch("https://do.internal/internal/self-boost", {
         method:"POST", body:JSON.stringify({familyId:auth.device.family_id,
+          grantId: validated.data.grantId.trim().toLowerCase(),
           accountBlindId:validated.data.accountBlindId, bucketId:validated.data.bucketId,
           windowResetAtMs:validated.data.windowResetAtMs}),
       });
@@ -2634,6 +2655,188 @@ async function handleAgentApiHost(
         serverTimeMs: nowMs,
       },
       200,
+    );
+  }
+
+  // 15. Durable Cross-Transport Remote Refresh Job Claim (Section 6 #6):
+  //     `POST /api/v1/agent/refresh-jobs/claim`
+  if (method === "POST" && path === "/api/v1/agent/refresh-jobs/claim") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(env, auth.device.device_id, nowMs))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentRefreshJobClaimRequestSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson(
+        { error: "invalid_refresh_claim_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    if (validated.data.activeAccountBlindId) {
+      const binding = await checkDevicePrincipalBinding(
+        env.DB,
+        auth.device,
+        validated.data.activeAccountBlindId,
+        { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+      );
+      if (!binding.ok || binding.accessPolicy !== "authorized") {
+        await failOpenRefreshJobsForDevice(env.DB, {
+          familyId: auth.device.family_id,
+          deviceId: auth.device.device_id,
+          failureReason: "account_switched",
+          nowMs,
+        });
+        return agentJson({
+          ok: true,
+          job: null,
+          reason: "account_switched",
+          serverTimeMs: nowMs,
+        });
+      }
+    }
+
+    const claimed = await claimDeviceRefreshJob(env.DB, {
+      familyId: auth.device.family_id,
+      deviceId: auth.device.device_id,
+      jobId: validated.data.jobId,
+      nowMs,
+    });
+    return agentJson({
+      ok: true,
+      job: claimed
+        ? {
+            jobId: claimed.jobId,
+            claimId: claimed.claimId!,
+            requestedAtMs: claimed.requestedAtMs,
+            claimedAtMs: claimed.claimedAtMs!,
+            leaseExpiresAtMs: claimed.leaseExpiresAtMs!,
+            expiresAtMs: claimed.expiresAtMs,
+            targetBucketId: claimed.targetBucketId,
+          }
+        : null,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 16. Durable Cross-Transport Remote Refresh Job Finish (Section 6 #6):
+  //     `POST /api/v1/agent/refresh-jobs/finish`
+  if (method === "POST" && path === "/api/v1/agent/refresh-jobs/finish") {
+    const bodyRead = await readBoundedBodyBytes(request, MAX_AGENT_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return agentJson({ error: "payload_too_large", serverTimeMs: nowMs }, 413);
+    }
+    const auth = await verifyAgentEd25519Request({
+      request,
+      rawBodyBytes: bodyRead.bytes,
+      nowMs,
+      lookupDevice: (devId) => lookupEnrolledDevice(env.DB, devId),
+    });
+    if (!auth.ok) {
+      return agentJson(
+        { error: auth.errorCode, serverTimeMs: auth.serverTimeMs },
+        auth.status,
+      );
+    }
+    if (
+      !(await checkAuthenticatedDeviceRateLimit(env, auth.device.device_id, nowMs))
+    ) {
+      return agentJson({ error: "rate_limited", serverTimeMs: nowMs }, 429);
+    }
+    const parsedJson = parseStrictJsonBody(bodyRead.bytes);
+    if (!parsedJson.ok) {
+      return agentJson({ error: parsedJson.error, serverTimeMs: nowMs }, 400);
+    }
+    const validated = AgentRefreshJobFinishRequestSchema.safeParse(parsedJson.data);
+    if (!validated.success) {
+      return agentJson(
+        { error: "invalid_refresh_finish_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    if (
+      validated.data.familyId.trim().toLowerCase() !==
+      auth.device.family_id.toLowerCase()
+    ) {
+      return agentJson({ error: "family_mismatch", serverTimeMs: nowMs }, 403);
+    }
+    const nonceErr = await enforceAgentNonce(
+      env,
+      auth.device.family_id,
+      auth.device.device_id,
+      auth.nonce,
+    );
+    if (nonceErr) return nonceErr;
+
+    let effOutcome = validated.data.outcome;
+    let effFailureReason = validated.data.failureReason ?? null;
+    if (effOutcome === "completed" && validated.data.activeAccountBlindId) {
+      const binding = await checkDevicePrincipalBinding(
+        env.DB,
+        auth.device,
+        validated.data.activeAccountBlindId,
+        { allowLazyBind: false, allowUnmatchedFamilyAccount: false, nowMs },
+      );
+      if (!binding.ok || binding.accessPolicy !== "authorized") {
+        effOutcome = "failed";
+        effFailureReason = "account_switched";
+      }
+    }
+
+    const finished = await finishDeviceRefreshJob(env.DB, {
+      familyId: auth.device.family_id,
+      deviceId: auth.device.device_id,
+      jobId: validated.data.jobId,
+      claimId: validated.data.claimId,
+      outcome: effOutcome,
+      sampleObservedAtMs: validated.data.sampleObservedAtMs ?? null,
+      syncedAtMs: validated.data.syncedAtMs ?? nowMs,
+      failureReason: effFailureReason,
+      nowMs,
+    });
+    return agentJson(
+      {
+        ok: finished.accepted,
+        status: finished.status,
+        accepted: finished.accepted,
+        ...(finished.reason ? { reason: finished.reason } : {}),
+        serverTimeMs: nowMs,
+      },
+      finished.accepted ? 200 : 409,
     );
   }
 
@@ -3981,11 +4184,92 @@ async function handleDashboardHost(
       const statusOnly = parsed.data.action === "refresh_status";
       if (statusOnly && !parsed.data.requestId) return dashboardJson({ error: "request_id_required" }, 400);
       const device = await lookupEnrolledDevice(env.DB, devId);
-      if (!device || device.family_id !== member.familyId || device.status !== "active") {
+      if (
+        !device ||
+        device.family_id !== member.familyId ||
+        (!statusOnly && device.status !== "active")
+      ) {
         return dashboardJson({error:"active_device_required",serverTimeMs:nowMs},404);
       }
-      if (env.REALTIME_DISABLED === "true") return dashboardJson({delivered:false,reason:"realtime_unavailable",serverTimeMs:nowMs});
       const bound = await getDeviceBoundAccounts(env.DB,devId,device.bound_account_blind_id);
+      // Section 6 #6: On Node / non-WS deployments (`REALTIME_DISABLED="true"`), run the full durable
+      // `device_refresh_jobs` pull/claim/finish lifecycle instead of short-circuiting with `realtime_unavailable`!
+      if (env.REALTIME_DISABLED === "true") {
+        if (statusOnly) {
+          const job = await getDeviceRefreshJob(env.DB, {
+            familyId: member.familyId,
+            jobId: parsed.data.requestId!,
+            deviceId: devId,
+            nowMs,
+          });
+          if (!job) {
+            return dashboardJson({ error: "refresh_not_found", serverTimeMs: nowMs }, 404);
+          }
+          return dashboardJson({
+            requestId: job.jobId,
+            jobId: job.jobId,
+            status: job.status,
+            claimId: job.claimId,
+            failureReason: job.failureReason,
+            completedAtMs: job.completedAtMs,
+            sampleObservedAtMs: job.sampleObservedAtMs,
+            expiresAtMs: job.expiresAtMs,
+            serverTimeMs: nowMs,
+          });
+        }
+        // Verify at least one bound account is active & authorized before enqueueing a refresh job
+        if (bound.length > 0) {
+          const authAcct = await env.DB.prepare(
+            `SELECT account_blind_id FROM family_accounts
+             WHERE family_id = ? AND access_policy = 'authorized' AND status = 'active'
+               AND (expires_at_ms IS NULL OR expires_at_ms > ?)
+               AND account_blind_id IN (${bound.map(() => "?").join(",")})
+             LIMIT 1`,
+          )
+            .bind(member.familyId, nowMs, ...bound)
+            .first<{ account_blind_id: string }>()
+            .catch(() => null);
+          if (!authAcct) {
+            return dashboardJson(
+              { delivered: false, reason: "account_not_authorized", serverTimeMs: nowMs },
+              403,
+            );
+          }
+        }
+        const enq = await enqueueDeviceRefreshJob(env.DB, {
+          jobId: crypto.randomUUID(),
+          familyId: member.familyId,
+          deviceId: devId,
+          requestedByBlindId: member.accountBlindId || null,
+          targetBucketId: parsed.data.targetBucketId ?? null,
+          nowMs,
+        });
+        if (!enq.ok) {
+          return dashboardJson({
+            delivered: false,
+            transport: "pull_job",
+            reason: enq.reason,
+            ...(enq.existingJob
+              ? {
+                  requestId: enq.existingJob.jobId,
+                  jobId: enq.existingJob.jobId,
+                  status: enq.existingJob.status,
+                  expiresAtMs: enq.existingJob.expiresAtMs,
+                }
+              : {}),
+            serverTimeMs: nowMs,
+          });
+        }
+        return dashboardJson({
+          delivered: true,
+          transport: "pull_job",
+          requestId: enq.job.jobId,
+          jobId: enq.job.jobId,
+          status: enq.job.status,
+          expiresAtMs: enq.job.expiresAtMs,
+          serverTimeMs: nowMs,
+        });
+      }
       const result = await getFamilyHubStub(env,member.familyId).fetch("https://do.internal/internal/request-refresh",{
         method: "POST", body: JSON.stringify({
           familyId: member.familyId, deviceId: devId, bound,
@@ -4000,6 +4284,12 @@ async function handleDashboardHost(
       )
         .bind(member.familyId, devId)
         .run();
+      await failOpenRefreshJobsForDevice(env.DB, {
+        familyId: member.familyId,
+        deviceId: devId,
+        failureReason: "device_revoked",
+        nowMs,
+      });
       const stub = getFamilyHubStub(env, member.familyId);
       await stub.fetch("https://do.internal/internal/erase-device", {
         method: "POST",
@@ -4013,6 +4303,35 @@ async function handleDashboardHost(
         familyId: member.familyId,
         actorBlindId: member.accountBlindId || null,
         actionEnum: "device_revoked",
+        targetId: devId,
+        occurredAtMs: nowMs,
+      });
+    } else if (parsed.data.action === "retire") {
+      // Section 4: Manual offline-device retire excludes the device from pool sync verification
+      // expectations WITHOUT auto-wiping historical usage ledger!
+      await retireDeviceInD1(env.DB, {
+        familyId: member.familyId,
+        deviceId: devId,
+        nowMs,
+      });
+      await failOpenRefreshJobsForDevice(env.DB, {
+        familyId: member.familyId,
+        deviceId: devId,
+        failureReason: "device_revoked",
+        nowMs,
+      });
+      await getFamilyHubStub(env, member.familyId).fetch(
+        "https://do.internal/internal/retire-device",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ familyId: member.familyId, deviceId: devId }),
+        },
+      );
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "device_retired",
         targetId: devId,
         occurredAtMs: nowMs,
       });
@@ -4076,7 +4395,291 @@ async function handleDashboardHost(
     return dashboardJson({ ok: true, serverTimeMs: nowMs });
   }
 
-  // 6. `POST|PUT /api/v1/dashboard/policies` (Admin updates 6-choose-N quota policies with B-34 validation!)
+  // 5b. `POST /api/v1/dashboard/policies/preview` (Q38 + Section 3: dry-run 5-6 seat integer ppm preview)
+  if (method === "POST" && path === "/api/v1/dashboard/policies/preview") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = DashboardPoliciesPreviewRequestSchema.safeParse(parsedMutationData);
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_policies_preview_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+
+    const [membersPayload, doLiveResp, famRow] = await Promise.all([
+      queryDashboardMembers(env.DB, member.familyId, nowMs),
+      getFamilyHubStub(env, member.familyId).fetch("https://do.internal/internal/live-state", {
+        method: "GET",
+      }),
+      env.DB.prepare(`SELECT policy_revision FROM families WHERE family_id = ?`)
+        .bind(member.familyId)
+        .first<{ policy_revision: number }>(),
+    ]);
+    const liveState = (doLiveResp.ok ? await doLiveResp.json() : null) as {
+      liveLedger?: Array<{
+        accountBlindId: string;
+        bucketId: string;
+        usedEstimatedPpm: number;
+        effectiveCeilingPpm: number;
+        officialRemPpm: number | null;
+        windowResetAtMs: number;
+      }>;
+    } | null;
+
+    const liveByKey = new Map<
+      string,
+      { usedPpm: number; ceilingPpm: number; officialRemPpm: number | null; windowResetAtMs: number }
+    >();
+    const officialByBucket = new Map<string, { remPpm: number | null; resetAtMs: number }>();
+    for (const r of liveState?.liveLedger ?? []) {
+      liveByKey.set(`${r.accountBlindId}|${r.bucketId}`, {
+        usedPpm: r.usedEstimatedPpm,
+        ceilingPpm: r.effectiveCeilingPpm,
+        officialRemPpm: r.officialRemPpm,
+        windowResetAtMs: r.windowResetAtMs,
+      });
+      if (r.officialRemPpm !== null) {
+        officialByBucket.set(r.bucketId, {
+          remPpm: r.officialRemPpm,
+          resetAtMs: r.windowResetAtMs,
+        });
+      }
+    }
+
+    const activeEligibleIds = membersPayload.members
+      .filter((m) => m.status === "active" && m.accessPolicy === "authorized")
+      .map((m) => m.accountBlindId);
+    const activeSet = new Set(activeEligibleIds);
+
+    const existingPolByKey = new Map<
+      string,
+      {
+        allocatedPpm: number;
+        allocationMode: "auto" | "fixed" | "excluded";
+        burstMaxPpm: number;
+        elasticFreezeFloorPpm: number;
+        tailBurstMaxPpm: number;
+        tailPoolFloorPpm: number;
+        tailWindowMinutes: number;
+      }
+    >();
+    for (const m of membersPayload.members) {
+      for (const p of m.policies) {
+        existingPolByKey.set(`${m.accountBlindId}|${p.bucketId}`, {
+          allocatedPpm: p.allocatedPpm,
+          allocationMode:
+            p.allocatedPpm <= 0 && p.burstMaxPpm <= 0
+              ? "excluded"
+              : p.allocationMode,
+          burstMaxPpm: p.burstMaxPpm,
+          elasticFreezeFloorPpm: p.elasticFreezeFloorPpm,
+          tailBurstMaxPpm: p.tailBurstMaxPpm,
+          tailPoolFloorPpm: p.tailPoolFloorPpm,
+          tailWindowMinutes: p.tailWindowMinutes,
+        });
+      }
+    }
+
+    const bucketsTouched = Array.from(
+      new Set(parsed.data.policies.map((p) => p.bucketId)),
+    ).sort();
+    const submittedByKey = new Map<string, (typeof parsed.data.policies)[number]>();
+    for (const p of parsed.data.policies) {
+      submittedByKey.set(`${p.accountBlindId}|${p.bucketId}`, p);
+    }
+
+    const bucketTotalsPpm: Record<string, number> = {};
+    const items: DashboardPolicyPreviewDiffItem[] = [];
+    const warnings: Array<{
+      bucketId: string;
+      accountBlindId?: string;
+      reason:
+        | "fixed_sum_exceeds_pool"
+        | "no_auto_headroom"
+        | "immediate_over_limit"
+        | "fixed_share_reduced";
+    }> = [];
+    let hasReductionOrRisk = false;
+
+    for (const bucketId of bucketsTouched) {
+      const tpl = parsed.data.applyToAllAuthorized
+        ? parsed.data.policies.find((p) => p.bucketId === bucketId)
+        : undefined;
+      const seats: SeatAllocationInput[] = activeEligibleIds.map((acctId) => {
+        const sub = submittedByKey.get(`${acctId}|${bucketId}`) ?? tpl;
+        const ex = existingPolByKey.get(`${acctId}|${bucketId}`);
+        if (parsed.data.applyToAllAuthorized && tpl) {
+          const directSub = submittedByKey.get(`${acctId}|${bucketId}`);
+          if (directSub && directSub.allocationMode) {
+            return {
+              accountBlindId: acctId,
+              mode: directSub.allocationMode,
+              requestedAllocatedPpm: directSub.allocatedPpm,
+              isActiveEligible: true,
+            };
+          }
+          if (ex && (ex.allocationMode === "fixed" || ex.allocationMode === "excluded")) {
+            return {
+              accountBlindId: acctId,
+              mode: ex.allocationMode,
+              requestedAllocatedPpm: ex.allocatedPpm,
+              isActiveEligible: true,
+            };
+          }
+          return {
+            accountBlindId: acctId,
+            mode: tpl.allocationMode ?? "auto",
+            requestedAllocatedPpm: tpl.allocatedPpm,
+            isActiveEligible: true,
+          };
+        }
+        if (sub) {
+          const mode =
+            sub.allocationMode ??
+            (sub.allocatedPpm === 0 ? "excluded" : "fixed");
+          return {
+            accountBlindId: acctId,
+            mode,
+            requestedAllocatedPpm: sub.allocatedPpm,
+            isActiveEligible: activeSet.has(acctId),
+          };
+        }
+        if (ex) {
+          return {
+            accountBlindId: acctId,
+            mode: ex.allocationMode === "excluded" ? "excluded" : ex.allocationMode === "fixed" ? "fixed" : "auto",
+            requestedAllocatedPpm: ex.allocatedPpm,
+            isActiveEligible: true,
+          };
+        }
+        return {
+          accountBlindId: acctId,
+          mode: "auto",
+          isActiveEligible: true,
+        };
+      });
+
+      const solved = resolveSeatAllocationsPpm({ bucketId, seats });
+      bucketTotalsPpm[bucketId] = solved.totalAllocatedPpm;
+      if (solved.fixedExceedsPool) {
+        warnings.push({ bucketId, reason: "fixed_sum_exceeds_pool" });
+      }
+      if (solved.noAutoHeadroom) {
+        warnings.push({ bucketId, reason: "no_auto_headroom" });
+      }
+
+      const official = officialByBucket.get(bucketId);
+      for (const solvedSeat of solved.items) {
+        const acctId = solvedSeat.accountBlindId;
+        const ex = existingPolByKey.get(`${acctId}|${bucketId}`);
+        const sub = submittedByKey.get(`${acctId}|${bucketId}`) ?? tpl;
+        const curAlloc = ex?.allocatedPpm ?? Math.floor(1_000_000 / Math.max(4, activeEligibleIds.length));
+        const curBurst = ex?.burstMaxPpm ?? Math.max(curAlloc, 350_000);
+        const propAlloc = solvedSeat.allocatedPpm;
+        const propBurst = Math.max(
+          propAlloc,
+          sub?.burstMaxPpm ?? ex?.burstMaxPpm ?? Math.max(propAlloc, 350_000),
+        );
+        const propFreeze = sub?.elasticFreezeFloorPpm ?? ex?.elasticFreezeFloorPpm ?? 600_000;
+        const propTailBurst =
+          sub?.tailBurstMaxPpm ??
+          ex?.tailBurstMaxPpm ??
+          (propAlloc <= 0 ? 0 : Math.max(propBurst, DEFAULT_TAIL_BURST_MAX_PPM));
+        const propTailFloor =
+          sub?.tailPoolFloorPpm ?? ex?.tailPoolFloorPpm ?? DEFAULT_TAIL_POOL_FLOOR_PPM;
+        const propTailMins =
+          sub?.tailWindowMinutes ?? ex?.tailWindowMinutes ?? defaultTailWindowMinutes(bucketId);
+
+        const dynBefore = computeDynamicBucketBurstPpm({
+          bucketId,
+          allocatedPpm: curAlloc,
+          burstMaxPpm: curBurst,
+          elasticFreezeFloorPpm: ex?.elasticFreezeFloorPpm ?? 600_000,
+          tailBurstMaxPpm: ex?.tailBurstMaxPpm ?? Math.max(curBurst, DEFAULT_TAIL_BURST_MAX_PPM),
+          tailPoolFloorPpm: ex?.tailPoolFloorPpm ?? DEFAULT_TAIL_POOL_FLOOR_PPM,
+          tailWindowMinutes: ex?.tailWindowMinutes ?? defaultTailWindowMinutes(bucketId),
+          poolOfficialRemainingPpm: official?.remPpm ?? null,
+          windowResetAtMs: official?.resetAtMs ?? 0,
+          nowMs,
+          approvedExtraPpm: 0,
+          accessPolicy: "authorized",
+        });
+        const dynAfter = computeDynamicBucketBurstPpm({
+          bucketId,
+          allocatedPpm: propAlloc,
+          burstMaxPpm: propBurst,
+          elasticFreezeFloorPpm: propFreeze,
+          tailBurstMaxPpm: propTailBurst,
+          tailPoolFloorPpm: propTailFloor,
+          tailWindowMinutes: propTailMins,
+          poolOfficialRemainingPpm: official?.remPpm ?? null,
+          windowResetAtMs: official?.resetAtMs ?? 0,
+          nowMs,
+          approvedExtraPpm: 0,
+          accessPolicy: "authorized",
+        });
+
+        const live = liveByKey.get(`${acctId}|${bucketId}`);
+        const curUsedPpm = live?.usedPpm ?? 0;
+        const wouldImmediatelyRestrict =
+          curUsedPpm > 0 && curUsedPpm >= dynAfter.effectiveCeilingPpm;
+        if (wouldImmediatelyRestrict) {
+          hasReductionOrRisk = true;
+          warnings.push({
+            bucketId,
+            accountBlindId: acctId,
+            reason: "immediate_over_limit",
+          });
+        }
+        if (ex?.allocationMode === "fixed" && propAlloc < ex.allocatedPpm) {
+          hasReductionOrRisk = true;
+          warnings.push({
+            bucketId,
+            accountBlindId: acctId,
+            reason: "fixed_share_reduced",
+          });
+        }
+        if (propAlloc < curAlloc) {
+          hasReductionOrRisk = true;
+        }
+
+        items.push({
+          accountBlindId: acctId,
+          bucketId,
+          allocationMode: solvedSeat.mode,
+          currentAllocatedPpm: curAlloc,
+          proposedAllocatedPpm: propAlloc,
+          currentEffectiveCeilingPpm: dynBefore.effectiveCeilingPpm,
+          proposedEffectiveCeilingPpm: dynAfter.effectiveCeilingPpm,
+          currentUsedPpm: curUsedPpm,
+          wouldImmediatelyRestrict,
+        });
+      }
+    }
+
+    const recommendedEffectiveMode = hasReductionOrRisk ? "next_window" : "immediate";
+    const effectiveMode = parsed.data.effectiveMode ?? recommendedEffectiveMode;
+    const syncReceipt = await queryPolicySyncReceipt(
+      env.DB,
+      member.familyId,
+      famRow?.policy_revision ?? 1,
+    );
+
+    return dashboardJson({
+      ok: !warnings.some((w) => w.reason === "fixed_sum_exceeds_pool"),
+      effectiveMode,
+      recommendedEffectiveMode,
+      bucketTotalsPpm,
+      items,
+      warnings,
+      syncReceipt,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 6. `POST|PUT /api/v1/dashboard/policies` (Admin updates 6-choose-N quota policies with B-34 + Q38 integer ppm & effectiveMode!)
   if (
     (method === "POST" || method === "PUT") &&
     path === "/api/v1/dashboard/policies"
@@ -4092,39 +4695,89 @@ async function handleDashboardHost(
       );
     }
 
-    let effectivePolicies = parsed.data.policies;
-    if (parsed.data.applyToAllAuthorized) {
-      let authBlindIds: string[] = [];
+    let authBlindIds: string[] = [];
+    try {
+      const authRes = await env.DB.prepare(
+        `SELECT account_blind_id, status, expires_at_ms
+         FROM family_accounts
+         WHERE family_id = ? AND access_policy = 'authorized'`,
+      )
+        .bind(member.familyId)
+        .all<{
+          account_blind_id: string;
+          status?: string;
+          expires_at_ms?: number | null;
+        }>();
+      authBlindIds = (authRes.results ?? [])
+        .filter(
+          (r) =>
+            (!r.status || r.status === "active") &&
+            (r.expires_at_ms == null || r.expires_at_ms > nowMs),
+        )
+        .map((r) => r.account_blind_id);
+    } catch (err) {
+      if (!isMissingSchemaError(err)) throw err;
+      const authRes = await env.DB.prepare(
+        `SELECT account_blind_id
+         FROM family_accounts
+         WHERE family_id = ? AND access_policy = 'authorized'`,
+      )
+        .bind(member.familyId)
+        .all<{ account_blind_id: string }>();
+      authBlindIds = (authRes.results ?? []).map((r) => r.account_blind_id);
+    }
+    const activeAuthSet = new Set(authBlindIds);
+
+    const existingPolRows = await (async () => {
       try {
-        const authRes = await env.DB.prepare(
-          `SELECT account_blind_id, status, expires_at_ms
-           FROM family_accounts
-           WHERE family_id = ? AND access_policy = 'authorized'`,
+        return await env.DB.prepare(
+          `SELECT account_blind_id, bucket_id, allocated_ppm, allocation_mode, burst_max_ppm
+           FROM member_quota_policies
+           WHERE family_id = ?`,
         )
           .bind(member.familyId)
           .all<{
             account_blind_id: string;
-            status?: string;
-            expires_at_ms?: number | null;
+            bucket_id: string;
+            allocated_ppm: number;
+            allocation_mode?: "auto" | "fixed" | "excluded" | null;
+            burst_max_ppm?: number;
           }>();
-        authBlindIds = (authRes.results ?? [])
-          .filter(
-            (r) =>
-              (!r.status || r.status === "active") &&
-              (r.expires_at_ms == null || r.expires_at_ms > nowMs),
-          )
-          .map((r) => r.account_blind_id);
       } catch (err) {
         if (!isMissingSchemaError(err)) throw err;
-        const authRes = await env.DB.prepare(
-          `SELECT account_blind_id
-           FROM family_accounts
-           WHERE family_id = ? AND access_policy = 'authorized'`,
+        return await env.DB.prepare(
+          `SELECT account_blind_id, bucket_id, allocated_ppm, burst_max_ppm
+           FROM member_quota_policies
+           WHERE family_id = ?`,
         )
           .bind(member.familyId)
-          .all<{ account_blind_id: string }>();
-        authBlindIds = (authRes.results ?? []).map((r) => r.account_blind_id);
+          .all<{
+            account_blind_id: string;
+            bucket_id: string;
+            allocated_ppm: number;
+            allocation_mode?: "auto" | "fixed" | "excluded" | null;
+            burst_max_ppm?: number;
+          }>();
       }
+    })();
+    const existingByAcctBucket = new Map<
+      string,
+      { allocatedPpm: number; allocationMode: "auto" | "fixed" | "excluded"; burstMaxPpm: number }
+    >();
+    for (const r of existingPolRows.results ?? []) {
+      const burstPpm = r.burst_max_ppm ?? r.allocated_ppm;
+      existingByAcctBucket.set(`${r.account_blind_id}|${r.bucket_id}`, {
+        allocatedPpm: r.allocated_ppm,
+        allocationMode:
+          r.allocated_ppm <= 0 && burstPpm <= 0
+            ? "excluded"
+            : inferSeatAllocationMode(r.allocated_ppm, r.allocation_mode),
+        burstMaxPpm: burstPpm,
+      });
+    }
+
+    let effectivePolicies = parsed.data.policies.map((p) => ({ ...p }));
+    if (parsed.data.applyToAllAuthorized) {
       if (authBlindIds.length === 0) {
         return dashboardJson(
           { error: "no_authorized_members", serverTimeMs: nowMs },
@@ -4136,11 +4789,137 @@ async function handleDashboardHost(
         templateByBucket.set(p.bucketId, p);
       }
       effectivePolicies = [];
-      for (const blindId of authBlindIds) {
-        for (const tpl of templateByBucket.values()) {
-          effectivePolicies.push({ ...tpl, accountBlindId: blindId });
+      for (const [bucketId, tpl] of templateByBucket.entries()) {
+        if (tpl.allocationMode === "auto") {
+          const seats: SeatAllocationInput[] = authBlindIds.map((blindId) => {
+            const ex = existingByAcctBucket.get(`${blindId}|${bucketId}`);
+            if (ex && (ex.allocationMode === "fixed" || ex.allocationMode === "excluded")) {
+              return {
+                accountBlindId: blindId,
+                mode: ex.allocationMode,
+                requestedAllocatedPpm: ex.allocatedPpm,
+                isActiveEligible: true,
+              };
+            }
+            return {
+              accountBlindId: blindId,
+              mode: "auto",
+              requestedAllocatedPpm: tpl.allocatedPpm,
+              isActiveEligible: true,
+            };
+          });
+          const solved = resolveSeatAllocationsPpm({ bucketId, seats });
+          if (solved.fixedExceedsPool) {
+            return dashboardJson(
+              {
+                error: "allocated_sum_exceeds_pool",
+                bucketId,
+                totalAllocatedPpm: solved.fixedSumPpm,
+                serverTimeMs: nowMs,
+              },
+              400,
+            );
+          }
+          for (const blindId of authBlindIds) {
+            const seatRes = solved.byAccount.get(blindId)!;
+            const allocPpm = seatRes.allocatedPpm;
+            effectivePolicies.push({
+              ...tpl,
+              accountBlindId: blindId,
+              allocatedPpm: allocPpm,
+              allocationMode: seatRes.mode,
+              burstMaxPpm:
+                seatRes.mode === "excluded"
+                  ? 0
+                  : Math.max(allocPpm, tpl.burstMaxPpm),
+              ...(tpl.tailBurstMaxPpm !== undefined
+                ? {
+                    tailBurstMaxPpm:
+                      seatRes.mode === "excluded"
+                        ? 0
+                        : Math.max(allocPpm, tpl.tailBurstMaxPpm),
+                  }
+                : {}),
+            });
+          }
+        } else {
+          for (const blindId of authBlindIds) {
+            effectivePolicies.push({ ...tpl, accountBlindId: blindId });
+          }
         }
       }
+    } else if (effectivePolicies.some((p) => p.allocationMode === "auto")) {
+      const byBucket = new Map<string, typeof effectivePolicies>();
+      for (const p of effectivePolicies) {
+        const list = byBucket.get(p.bucketId) ?? [];
+        list.push(p);
+        byBucket.set(p.bucketId, list);
+      }
+      const resolvedList: typeof effectivePolicies = [];
+      for (const [bucketId, bucketPolicies] of byBucket.entries()) {
+        if (!bucketPolicies.some((p) => p.allocationMode === "auto")) {
+          resolvedList.push(...bucketPolicies);
+          continue;
+        }
+        const byAcct = new Map(bucketPolicies.map((p) => [p.accountBlindId, p]));
+        const allSeatIds = Array.from(
+          new Set([...authBlindIds, ...byAcct.keys()]),
+        );
+        const seats: SeatAllocationInput[] = allSeatIds.map((acctId) => {
+          const sub = byAcct.get(acctId);
+          const ex = existingByAcctBucket.get(`${acctId}|${bucketId}`);
+          const isElig = activeAuthSet.has(acctId);
+          if (sub) {
+            return {
+              accountBlindId: acctId,
+              mode:
+                sub.allocationMode ??
+                (sub.allocatedPpm === 0 ? "excluded" : "fixed"),
+              requestedAllocatedPpm: sub.allocatedPpm,
+              isActiveEligible: isElig,
+            };
+          }
+          if (ex) {
+            return {
+              accountBlindId: acctId,
+              mode: ex.allocationMode,
+              requestedAllocatedPpm: ex.allocatedPpm,
+              isActiveEligible: isElig,
+            };
+          }
+          return {
+            accountBlindId: acctId,
+            mode: "auto",
+            isActiveEligible: isElig,
+          };
+        });
+        const solved = resolveSeatAllocationsPpm({ bucketId, seats });
+        if (solved.fixedExceedsPool) {
+          return dashboardJson(
+            {
+              error: "allocated_sum_exceeds_pool",
+              bucketId,
+              totalAllocatedPpm: solved.fixedSumPpm,
+              serverTimeMs: nowMs,
+            },
+            400,
+          );
+        }
+        for (const p of bucketPolicies) {
+          const s = solved.byAccount.get(p.accountBlindId);
+          const allocPpm = s ? s.allocatedPpm : p.allocatedPpm;
+          resolvedList.push({
+            ...p,
+            allocatedPpm: allocPpm,
+            allocationMode: s?.mode ?? p.allocationMode,
+            burstMaxPpm:
+              allocPpm === 0 && (s?.mode === "excluded" || p.allocationMode === "excluded")
+                ? 0
+                : Math.max(allocPpm, p.burstMaxPpm),
+          });
+        }
+      }
+      effectivePolicies = resolvedList;
     }
 
     // B-34 + v0.8.1 Validation 1: `burstMaxPpm >= allocatedPpm` & dynamic tail bounds
@@ -4181,27 +4960,21 @@ async function handleDashboardHost(
       }
     }
 
-    // B-34 Validation 2: `SUM(allocatedPpm) <= 1_000_000` per bucket across family members
-    const existingPolsRes = await env.DB.prepare(
-      `SELECT account_blind_id, bucket_id, allocated_ppm
-       FROM member_quota_policies
-       WHERE family_id = ?`,
-    )
-      .bind(member.familyId)
-      .all<{
-        account_blind_id: string;
-        bucket_id: string;
-        allocated_ppm: number;
-      }>();
-
+    // B-34 + Q38 Validation 2: `SUM(allocatedPpm) <= 1_000_000` per bucket across ACTIVE authorized members
     const mergedByBucket = new Map<string, Map<string, number>>();
-    for (const row of existingPolsRes.results ?? []) {
+    for (const row of existingPolRows.results ?? []) {
+      if (activeAuthSet.size > 0 && !activeAuthSet.has(row.account_blind_id)) {
+        continue;
+      }
       const m = mergedByBucket.get(row.bucket_id) ?? new Map<string, number>();
       m.set(row.account_blind_id, row.allocated_ppm);
       mergedByBucket.set(row.bucket_id, m);
     }
     const touchedBuckets = new Set<string>();
     for (const p of effectivePolicies) {
+      if (activeAuthSet.size > 0 && !activeAuthSet.has(p.accountBlindId)) {
+        continue;
+      }
       const m = mergedByBucket.get(p.bucketId) ?? new Map<string, number>();
       m.set(p.accountBlindId, p.allocatedPpm);
       mergedByBucket.set(p.bucketId, m);
@@ -4226,6 +4999,117 @@ async function handleDashboardHost(
         );
       }
     }
+
+    const effectiveMode = parsed.data.effectiveMode ?? "immediate";
+    const currentResetByBucket = new Map<string, number>();
+    if (effectiveMode === "next_window") {
+      const doLiveResp = await getFamilyHubStub(env, member.familyId)
+        .fetch("https://do.internal/internal/live-state", { method: "GET" })
+        .catch(() => null);
+      if (doLiveResp?.ok) {
+        const live = (await doLiveResp.json()) as {
+          liveLedger?: Array<{ bucketId: string; windowResetAtMs: number }>;
+        };
+        for (const r of live.liveLedger ?? []) {
+          const prev = currentResetByBucket.get(r.bucketId) ?? 0;
+          if (r.windowResetAtMs > prev) {
+            currentResetByBucket.set(r.bucketId, r.windowResetAtMs);
+          }
+        }
+      }
+    }
+
+    const buildV82PolicyStmts = (): D1PreparedStatement[] => {
+      const stmts: D1PreparedStatement[] = effectivePolicies.map((p) => {
+        const effTailBurst =
+          p.tailBurstMaxPpm !== undefined
+            ? p.tailBurstMaxPpm
+            : p.allocatedPpm <= 0
+              ? 0
+              : Math.max(p.burstMaxPpm, DEFAULT_TAIL_BURST_MAX_PPM);
+        const effTailFloor =
+          p.tailPoolFloorPpm !== undefined
+            ? p.tailPoolFloorPpm
+            : DEFAULT_TAIL_POOL_FLOOR_PPM;
+        const effTailMins =
+          p.tailWindowMinutes !== undefined
+            ? p.tailWindowMinutes
+            : defaultTailWindowMinutes(p.bucketId);
+        const mode = inferSeatAllocationMode(p.allocatedPpm, p.allocationMode);
+        const ex = existingByAcctBucket.get(`${p.accountBlindId}|${p.bucketId}`);
+        const bucketResetMs = currentResetByBucket.get(p.bucketId) ?? 0;
+        const shouldStageNextWindow =
+          effectiveMode === "next_window" &&
+          ex !== undefined &&
+          p.allocatedPpm < ex.allocatedPpm &&
+          bucketResetMs > nowMs;
+
+        if (shouldStageNextWindow) {
+          return env.DB.prepare(
+            `UPDATE member_quota_policies
+             SET pending_allocated_ppm = ?,
+                 pending_burst_max_ppm = ?,
+                 pending_allocation_mode = ?,
+                 pending_effective_after_reset_ms = ?,
+                 updated_at_ms = ?
+             WHERE family_id = ? AND account_blind_id = ? AND bucket_id = ?`,
+          ).bind(
+            p.allocatedPpm,
+            p.burstMaxPpm,
+            mode,
+            bucketResetMs,
+            nowMs,
+            member.familyId,
+            p.accountBlindId,
+            p.bucketId,
+          );
+        }
+
+        return env.DB.prepare(
+          `INSERT INTO member_quota_policies (
+             family_id, account_blind_id, bucket_id, allocated_ppm, allocation_mode,
+             burst_max_ppm, elastic_freeze_floor_ppm,
+             tail_burst_max_ppm, tail_pool_floor_ppm, tail_window_minutes,
+             pending_allocated_ppm, pending_burst_max_ppm,
+             pending_allocation_mode, pending_effective_after_reset_ms,
+             hard_block_enabled, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+           ON CONFLICT(family_id, account_blind_id, bucket_id) DO UPDATE SET
+             allocated_ppm = excluded.allocated_ppm,
+             allocation_mode = excluded.allocation_mode,
+             burst_max_ppm = excluded.burst_max_ppm,
+             elastic_freeze_floor_ppm = excluded.elastic_freeze_floor_ppm,
+             tail_burst_max_ppm = excluded.tail_burst_max_ppm,
+             tail_pool_floor_ppm = excluded.tail_pool_floor_ppm,
+             tail_window_minutes = excluded.tail_window_minutes,
+             pending_allocated_ppm = NULL,
+             pending_burst_max_ppm = NULL,
+             pending_allocation_mode = NULL,
+             pending_effective_after_reset_ms = NULL,
+             hard_block_enabled = excluded.hard_block_enabled,
+             updated_at_ms = excluded.updated_at_ms`,
+        ).bind(
+          member.familyId,
+          p.accountBlindId,
+          p.bucketId,
+          p.allocatedPpm,
+          mode,
+          p.burstMaxPpm,
+          p.elasticFreezeFloorPpm,
+          effTailBurst,
+          effTailFloor,
+          effTailMins,
+          p.hardBlockEnabled ? 1 : 0,
+          nowMs,
+        );
+      });
+      stmts.push(
+        env.DB.prepare(
+          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+        ).bind(member.familyId),
+      );
+      return stmts;
+    };
 
     const buildV8PolicyStmts = (): D1PreparedStatement[] => {
       const stmts: D1PreparedStatement[] = effectivePolicies.map((p) => {
@@ -4282,63 +5166,150 @@ async function handleDashboardHost(
     };
 
     try {
-      await env.DB.batch(buildV8PolicyStmts());
-    } catch (err) {
-      if (!isMissingSchemaError(err)) throw err;
-      const legacyStmts: D1PreparedStatement[] = effectivePolicies.map((p) =>
-        env.DB.prepare(
-          `INSERT INTO member_quota_policies (
-             family_id, account_blind_id, bucket_id, allocated_ppm,
-             burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(family_id, account_blind_id, bucket_id) DO UPDATE SET
-             allocated_ppm = excluded.allocated_ppm,
-             burst_max_ppm = excluded.burst_max_ppm,
-             elastic_freeze_floor_ppm = excluded.elastic_freeze_floor_ppm,
-             hard_block_enabled = excluded.hard_block_enabled,
-             updated_at_ms = excluded.updated_at_ms`,
-        ).bind(
-          member.familyId,
-          p.accountBlindId,
-          p.bucketId,
-          p.allocatedPpm,
-          p.burstMaxPpm,
-          p.elasticFreezeFloorPpm,
-          p.hardBlockEnabled ? 1 : 0,
-          nowMs,
-        ),
-      );
-      legacyStmts.push(
-        env.DB.prepare(
-          `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
-        ).bind(member.familyId),
-      );
-      await env.DB.batch(legacyStmts);
+      await env.DB.batch(buildV82PolicyStmts());
+    } catch (err0) {
+      if (!isMissingSchemaError(err0)) throw err0;
+      try {
+        await env.DB.batch(buildV8PolicyStmts());
+      } catch (err) {
+        if (!isMissingSchemaError(err)) throw err;
+        const legacyStmts: D1PreparedStatement[] = effectivePolicies.map((p) =>
+          env.DB.prepare(
+            `INSERT INTO member_quota_policies (
+               family_id, account_blind_id, bucket_id, allocated_ppm,
+               burst_max_ppm, elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(family_id, account_blind_id, bucket_id) DO UPDATE SET
+               allocated_ppm = excluded.allocated_ppm,
+               burst_max_ppm = excluded.burst_max_ppm,
+               elastic_freeze_floor_ppm = excluded.elastic_freeze_floor_ppm,
+               hard_block_enabled = excluded.hard_block_enabled,
+               updated_at_ms = excluded.updated_at_ms`,
+          ).bind(
+            member.familyId,
+            p.accountBlindId,
+            p.bucketId,
+            p.allocatedPpm,
+            p.burstMaxPpm,
+            p.elasticFreezeFloorPpm,
+            p.hardBlockEnabled ? 1 : 0,
+            nowMs,
+          ),
+        );
+        legacyStmts.push(
+          env.DB.prepare(
+            `UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`,
+          ).bind(member.familyId),
+        );
+        await env.DB.batch(legacyStmts);
+      }
     }
     const revRow = await env.DB.prepare(
       `SELECT policy_revision FROM families WHERE family_id = ?`,
     )
       .bind(member.familyId)
       .first<{ policy_revision: number }>();
+    const newRevision = revRow?.policy_revision ?? 1;
 
     await recordAdminAuditEvent(env.DB, {
       familyId: member.familyId,
       actorBlindId: member.accountBlindId || null,
       actionEnum: "policies_updated",
       targetId: Array.from(touchedBuckets).join(","),
-      policyRevision: revRow?.policy_revision ?? 1,
+      policyRevision: newRevision,
       occurredAtMs: nowMs,
     });
 
     await notifyDoPolicyUpdated(env, {
       familyId: member.familyId,
-      policyRevision: revRow?.policy_revision ?? 1,
+      policyRevision: newRevision,
       reason: "policy_updated",
     });
 
+    const syncReceipt = await queryPolicySyncReceipt(
+      env.DB,
+      member.familyId,
+      newRevision,
+    );
+
     return dashboardJson({
       ok: true,
-      policyRevision: revRow?.policy_revision ?? 1,
+      policyRevision: newRevision,
+      effectiveMode,
+      syncReceipt,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  // 6b. Historical Adjustment Dry-Run Preview & Idempotent Batch Apply (Section 5)
+  if (method === "POST" && path === "/api/v1/dashboard/adjustments/preview") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = HistoricalAdjustmentPreviewRequestSchema.safeParse(
+      parsedMutationData ?? {},
+    );
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_adjustment_preview_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const preview = await previewHistoricalAdjustments(env.DB, {
+      familyId: member.familyId,
+      reasonKind: parsed.data.reasonKind,
+      bucketIds: parsed.data.bucketIds,
+      fromMs: parsed.data.fromMs,
+      toMs: parsed.data.toMs,
+    });
+    return dashboardJson({
+      ok: true,
+      ...preview,
+      serverTimeMs: nowMs,
+    });
+  }
+
+  if (method === "POST" && path === "/api/v1/dashboard/adjustments/apply") {
+    if (member.role !== "admin") {
+      return dashboardJson({ error: "admin_required", serverTimeMs: nowMs }, 403);
+    }
+    const parsed = HistoricalAdjustmentApplyRequestSchema.safeParse(
+      parsedMutationData,
+    );
+    if (!parsed.success) {
+      return dashboardJson(
+        { error: "invalid_adjustment_apply_payload", serverTimeMs: nowMs },
+        400,
+      );
+    }
+    const applied = await applyHistoricalAdjustments(env.DB, {
+      familyId: member.familyId,
+      actorBlindId: member.accountBlindId || null,
+      adjustmentBatchId: parsed.data.adjustmentBatchId.trim().toLowerCase(),
+      previewHash: parsed.data.previewHash.trim().toLowerCase(),
+      reasonKind: parsed.data.reasonKind,
+      bucketIds: parsed.data.bucketIds,
+      fromMs: parsed.data.fromMs,
+      toMs: parsed.data.toMs,
+      nowMs,
+    });
+    if (!applied.ok) {
+      return dashboardJson(
+        { error: applied.error, serverTimeMs: nowMs },
+        applied.status,
+      );
+    }
+    if (!applied.alreadyApplied) {
+      await recordAdminAuditEvent(env.DB, {
+        familyId: member.familyId,
+        actorBlindId: member.accountBlindId || null,
+        actionEnum: "historical_adjustment_applied",
+        targetId: applied.adjustmentBatchId,
+        occurredAtMs: nowMs,
+      });
+    }
+    return dashboardJson({
+      ...applied,
       serverTimeMs: nowMs,
     });
   }
@@ -6050,10 +7021,55 @@ export default {
   ): Promise<Response> {
     try {
       const url = new URL(request.url);
+      const method = request.method.toUpperCase();
+      const path = url.pathname;
+
+      // CF Workers Free Tier #28: Handle OPTIONS preflight ahead of `env.DB` with strict null body (204)
+      if (method === "OPTIONS") {
+        const headers = new Headers({
+          "Cache-Control": "no-store",
+          "X-Agy-Release": HUB_VERSION,
+          "X-Content-Type-Options": "nosniff",
+        });
+        return new Response(null, { status: 204, headers });
+      }
+
       const hostname = extractNormalizedHostname(request);
       const agentHost = (env.AGENT_API_HOST ?? "").trim().toLowerCase();
       const dashboardHost = (env.DASHBOARD_HOST ?? "").trim().toLowerCase();
       const singleOrigin = isSingleOriginMode(env);
+
+      const isHealthPath = path === "/health" || path === "/healthz";
+      const buildHealthResponse = (mode: string) => {
+        const headers = buildAgentHeaders();
+        headers.set("X-Agy-Release", HUB_VERSION);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            status: "ok",
+            version: HUB_VERSION,
+            mode,
+            serverTimeMs: getNowMs(env),
+          }),
+          { status: 200, headers },
+        );
+      };
+
+      const sanitizeNullBodyResponse = (resp: Response): Response => {
+        if (
+          resp.status === 101 ||
+          resp.status === 204 ||
+          resp.status === 205 ||
+          resp.status === 304
+        ) {
+          if (resp.status === 101) return resp;
+          const headers = new Headers(resp.headers);
+          headers.delete("Content-Type");
+          headers.delete("Content-Length");
+          return new Response(null, { status: resp.status, headers });
+        }
+        return resp;
+      };
 
       // Optional single-origin mode (`workers.dev` quick-deploy & Node 22 self-hosting)
       if (singleOrigin) {
@@ -6064,14 +7080,8 @@ export default {
             headers: buildAgentHeaders(),
           });
         }
-        const path = url.pathname;
-        if (request.method.toUpperCase() === "GET" && path === "/health") {
-          return dashboardJson({
-            ok: true,
-            version: HUB_VERSION,
-            mode: "single_origin",
-            serverTimeMs: getNowMs(env),
-          });
+        if (method === "GET" && isHealthPath) {
+          return buildHealthResponse("single_origin");
         }
         const isAgentPath =
           path.startsWith("/api/v1/agent/") || path.startsWith("/api/v1/sync/");
@@ -6082,29 +7092,57 @@ export default {
         );
         if (httpsBlock) return httpsBlock;
         if (isAgentPath) {
-          return await handleAgentApiHost(request, url, env, ctx);
+          return sanitizeNullBodyResponse(
+            await handleAgentApiHost(request, url, env, ctx),
+          );
         }
-        return await handleDashboardHost(request, url, env, ctx);
+        return sanitizeNullBodyResponse(
+          await handleDashboardHost(request, url, env, ctx),
+        );
       }
 
       // Default production mode: Strict two-subdomain physical Host isolation
       if (agentHost && hostname === agentHost) {
+        // #10 Anomaly #2: Unauthenticated `/health` & `/healthz` on AGENT_API_HOST so `ui_health_doctor` passes!
+        if (method === "GET" && isHealthPath) {
+          return buildHealthResponse("agent_api");
+        }
         const httpsBlock = enforceHttpsTransport(url, env, "agent");
         if (httpsBlock) return httpsBlock;
-        return await handleAgentApiHost(request, url, env, ctx);
+        return sanitizeNullBodyResponse(
+          await handleAgentApiHost(request, url, env, ctx),
+        );
       }
 
       if (dashboardHost && hostname === dashboardHost) {
+        if (method === "GET" && isHealthPath) {
+          return buildHealthResponse("dashboard");
+        }
         const httpsBlock = enforceHttpsTransport(url, env, "dashboard");
         if (httpsBlock) return httpsBlock;
-        return await handleDashboardHost(request, url, env, ctx);
+        return sanitizeNullBodyResponse(
+          await handleDashboardHost(request, url, env, ctx),
+        );
       }
 
       return new Response(JSON.stringify({ error: "not_found" }), {
         status: 404,
         headers: buildAgentHeaders(),
       });
-    } catch {
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransientDbInit =
+        /D1_|SQLITE_BUSY|database is locked|overloaded|internal error.*d1|storage.*temporarily/i.test(
+          msg,
+        );
+      if (isTransientDbInit) {
+        const headers = buildAgentHeaders();
+        headers.set("Retry-After", "5");
+        return new Response(
+          JSON.stringify({ error: "service_temporarily_unavailable" }),
+          { status: 503, headers },
+        );
+      }
       return new Response(JSON.stringify({ error: "internal_error" }), {
         status: 500,
         headers: buildAgentHeaders(),

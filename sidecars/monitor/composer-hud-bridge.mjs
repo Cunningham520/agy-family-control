@@ -66,6 +66,7 @@ const ALLOWED_CLIENT_ACTIONS = new Set([
   'remove_account_profile',
   'vote_grant',
   'request_grant',
+  'self_boost',
 ]);
 
 const SAFE_AVATAR_DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
@@ -486,6 +487,12 @@ export function validateClientBridgeEnvelope(rawJson, expectedSessionToken) {
       if (msg.reason !== undefined && typeof msg.reason !== 'string') return null;
       const reason = typeof msg.reason === 'string' ? stripBridgeControlChars(msg.reason, 160) : '';
       return { action, bucketId, extraPpm: rounded, reason };
+    }
+    case 'self_boost': {
+      if (!hasOnlyKeys(msg, new Set(['action', 'bucketId']))) return null;
+      const bucketId = typeof msg.bucketId === 'string' ? msg.bucketId.trim().toLowerCase() : '';
+      if (!/^(?:gemini|3p|argon)-5h$/.test(bucketId)) return null;
+      return { action, bucketId };
     }
     default:
       return null;
@@ -1098,7 +1105,14 @@ export function personalMeter(b, nowMs, live, state) {
     : elasticFrozen || configuredBurst <= b.allocatedPpm
       ? b.allocatedPpm
       : configuredBurst;
-  const cap = Math.min(1_000_000, baseCeiling + (b.approvedExtraPpm || 0));
+  const computedCap = Math.min(1_000_000, baseCeiling + (b.approvedExtraPpm || 0));
+  const cap =
+    !hasDynamicElasticFields &&
+    !(b.approvedExtraPpm > 0) &&
+    Number.isFinite(b.effectiveCeilingPpm) &&
+    b.effectiveCeilingPpm > 0
+      ? Math.min(1_000_000, b.effectiveCeilingPpm)
+      : computedCap;
 
   let used = Math.min(b.myUsedPpm, 1_000_000 - b.poolOfficialRemainingPpm);
   if (sameWindowLive) {
@@ -1109,10 +1123,60 @@ export function personalMeter(b, nowMs, live, state) {
     if (last) used = Math.min(used, last.usedPpm);
   }
   const percent = Math.floor(used * 1000 / cap) / 10;
+  const remaining = Math.max(0, Math.round((100 - percent) * 10) / 10);
+  const displayUsedPercent = used < cap ? Math.min(99.9, percent) : Math.round((used * 1000) / cap) / 10;
+  const displayRemainingPercent =
+    used < cap ? Math.max(0.1, Math.round((100 - displayUsedPercent) * 10) / 10) : 0;
+
+  const elasticReclaimed = Boolean(elasticFrozen && configuredBurst > b.allocatedPpm);
+  const deferredPersonalLock = Boolean(b.deferredPersonalLock);
+  const provisionalUsage = Boolean(b.provisionalUsage);
+  const verificationState = typeof b.verificationState === 'string' && b.verificationState ? b.verificationState : null;
+
+  let limitStatus = 'usable';
+  if (state?.mode === 'restricted_family' || b.limitStatus === 'restricted') {
+    limitStatus = 'restricted';
+  } else if (effectivePoolRem <= 0 || b.limitStatus === 'pool_exhausted') {
+    limitStatus = 'pool_exhausted';
+  } else if (used > cap) {
+    if (elasticReclaimed && used <= configuredBurst + (b.approvedExtraPpm || 0)) {
+      limitStatus = 'elastic_frozen';
+    } else {
+      limitStatus = 'exceeded';
+    }
+  } else if (used === cap) {
+    limitStatus =
+      b.limitStatus === 'elastic_frozen' && elasticReclaimed ? 'elastic_frozen' : 'at_exact_limit';
+  } else if (b.limitStatus === 'elastic_frozen' && elasticReclaimed && used >= b.allocatedPpm) {
+    limitStatus = 'elastic_frozen';
+  } else if (percent >= 95 || Math.round((used / cap) * 100) >= 100 || b.limitStatus === 'near_limit') {
+    limitStatus = 'near_limit';
+  }
+
+  let limitReason = 'normal';
+  if (limitStatus === 'restricted') {
+    limitReason = 'restricted';
+  } else if (limitStatus === 'pool_exhausted') {
+    limitReason = 'pool_exhausted';
+  } else if (limitStatus === 'elastic_frozen' || elasticReclaimed) {
+    limitReason = 'elastic_frozen';
+  }
+
   return {
     cap,
     percent,
-    remaining: Math.max(0, Math.round((100 - percent) * 10) / 10),
+    remaining,
+    usedPpm: used,
+    effectiveCeilingPpm: cap,
+    approvedExtraPpm: Number(b.approvedExtraPpm || 0),
+    displayUsedPercent,
+    displayRemainingPercent,
+    limitStatus,
+    limitReason,
+    elasticReclaimed,
+    deferredPersonalLock,
+    provisionalUsage,
+    verificationState,
     allocatedPpm: b.allocatedPpm,
     burstMaxPpm: configuredBurst,
     tailBurstMaxPpm: configuredTailBurst,
@@ -1123,15 +1187,509 @@ export function personalMeter(b, nowMs, live, state) {
   };
 }
 
+export function buildPersonalAlertStateKey(accountBlindId, bucketId, windowResetAtMs = 0) {
+  const acct = typeof accountBlindId === 'string' && accountBlindId.trim() ? accountBlindId.trim() : 'anon';
+  const bucket = typeof bucketId === 'string' && bucketId.trim() ? bucketId.trim().toLowerCase() : 'unknown';
+  const reset = Number.isFinite(windowResetAtMs) && windowResetAtMs > 0 ? Math.round(windowResetAtMs) : 0;
+  return `${acct}:${bucket}:${reset}`;
+}
+
+export function buildPoolWarnDedupeKey(accountBlindId, bucketId, tierKey, windowResetAtMs = 0) {
+  const acct = typeof accountBlindId === 'string' && accountBlindId.trim() ? accountBlindId.trim() : 'anon';
+  const bucket = typeof bucketId === 'string' && bucketId.trim() ? bucketId.trim().toLowerCase() : 'unknown';
+  const reset = Number.isFinite(windowResetAtMs) && windowResetAtMs > 0 ? Math.round(windowResetAtMs) : 0;
+  return `${acct}:${bucket}:${reset}:${String(tierKey || '')}`;
+}
+
+function isBlockingPersonalState(limitStatus, tier, limitReason, deferredPersonalLock = false) {
+  if (limitStatus === 'restricted' || limitStatus === 'pool_exhausted') return true;
+  if (deferredPersonalLock) return false;
+  if (limitStatus === 'elastic_frozen' || limitStatus === 'at_exact_limit' || limitStatus === 'exceeded') return true;
+  if (tier >= 100) return true;
+  if (limitReason === 'pool_exhausted' || limitReason === 'restricted') return true;
+  return false;
+}
+
+/**
+ * Monotonic per-(account, bucket, windowResetAtMs) alert state machine:
+ * - Fires 80 -> 95 -> 100 at most once moving upward per window.
+ * - NEVER fires a downward-crossing alert after a boost/cap raise lowers utilization (e.g. 100% -> 82%).
+ * - Emits a single concise notice when `limitReason` materially changes (e.g. `normal` -> `elastic_frozen`).
+ * - Detects blocked -> usable transitions (`kind: 'recovered'`) so HUD immediately removes stale red banners.
+ */
+export function evaluatePersonalAlertTransition(b, previous, nowMs, live, state) {
+  const meter = live?.personalMeter ?? personalMeter(b, nowMs, live, state);
+  const prevHighestRaw = previous
+    ? Math.max(Number(previous.highestNotifiedTier || 0), Number(previous.tier || 0))
+    : 0;
+  const prevReasonRaw = typeof previous?.lastLimitReason === 'string' ? previous.lastLimitReason : 'normal';
+  const prevWasBlocked = Boolean(
+    previous &&
+      (typeof previous.blocked === 'boolean'
+        ? previous.blocked
+        : prevHighestRaw >= 100 ||
+          previous.limitStatus === 'at_exact_limit' ||
+          previous.limitStatus === 'exceeded' ||
+          previous.limitStatus === 'elastic_frozen' ||
+          previous.limitStatus === 'pool_exhausted' ||
+          previous.limitStatus === 'restricted' ||
+          prevReasonRaw === 'pool_exhausted' ||
+          prevReasonRaw === 'restricted')
+  );
+
+  if (!meter) {
+    const windowResetObserved = Boolean(
+      previous &&
+        live &&
+        (live.likelyReset ||
+          (typeof live.resetAtMs === 'number' && typeof previous.reset === 'number' && live.resetAtMs > previous.reset + 150_000) ||
+          (live.resetAtMs == null && live.remainingPpm === 1_000_000))
+    );
+    if (prevWasBlocked && windowResetObserved) {
+      return {
+        kind: 'recovered',
+        reason: 'window_reset',
+        bucketId: b?.bucketId || live?.bucketId || '',
+        nextState: null,
+      };
+    }
+    return { kind: 'none', warning: null, nextState: null };
+  }
+
+  const reset = b.windowResetAtMs;
+  const cap = meter.cap;
+  const percent = meter.percent;
+  const limitStatus = meter.limitStatus || 'usable';
+  const limitReason = meter.limitReason || 'normal';
+  const deferred = Boolean(meter.deferredPersonalLock);
+  const nowBlocked = isBlockingPersonalState(limitStatus, percent >= 100 ? 100 : 0, limitReason, deferred);
+
+  const rawTier = nowBlocked
+    ? 100
+    : percent >= 95
+      ? 95
+      : percent >= 80
+        ? 80
+        : 0;
+
+  const sameWindow = Boolean(previous && previous.reset === reset);
+  const prevHighest = sameWindow ? prevHighestRaw : 0;
+  const prevCap = sameWindow ? Number(previous.lastCapPpm ?? previous.cap ?? 0) : 0;
+  const prevReason = sameWindow ? prevReasonRaw : 'normal';
+  const prevBlockedSameWindow = sameWindow && prevWasBlocked;
+
+  // Blocked -> usable recovery (boost, cap raise, backfill reconciliation, or window reset)
+  if ((prevBlockedSameWindow || (!sameWindow && prevWasBlocked)) && !nowBlocked) {
+    const preservedHighest = sameWindow ? Math.max(prevHighest, rawTier) : rawTier;
+    const recoveredState = {
+      reset,
+      cap,
+      tier: preservedHighest,
+      highestNotifiedTier: preservedHighest,
+      lastCapPpm: cap,
+      lastLimitReason: limitReason,
+      limitReason,
+      limitStatus,
+      blocked: false,
+      percent,
+      lastAlertedAtMs: sameWindow ? Number(previous.lastAlertedAtMs || nowMs) : 0,
+    };
+    return {
+      kind: 'recovered',
+      reason: !sameWindow ? 'window_reset' : cap > prevCap ? 'cap_raised' : 'usage_reconciled',
+      bucketId: b?.bucketId || live?.bucketId || '',
+      warning: null,
+      nextState: recoveredState,
+    };
+  }
+
+  const materialReasonChange =
+    sameWindow &&
+    limitReason !== prevReason &&
+    (limitReason === 'elastic_frozen' || limitReason === 'pool_exhausted' || limitReason === 'restricted');
+
+  // Monotonic upward tier crossing (NEVER fires downward crossing after boost!)
+  const upwardTierCrossed = rawTier > 0 && rawTier > prevHighest;
+
+  // If cap increased in the same window and we moved downward (rawTier <= prevHighest) without a material restrictive reason change, stay quiet!
+  if (!upwardTierCrossed && !materialReasonChange) {
+    return { kind: 'none', warning: null, nextState: null };
+  }
+
+  const nextHighest = Math.max(prevHighest, rawTier);
+  const warning = {
+    reset,
+    cap,
+    tier: upwardTierCrossed ? rawTier : nextHighest,
+    highestNotifiedTier: nextHighest,
+    lastCapPpm: cap,
+    lastLimitReason: limitReason,
+    limitReason,
+    limitStatus,
+    blocked: nowBlocked,
+    reasonChanged: Boolean(materialReasonChange && !upwardTierCrossed),
+    percent,
+    displayUsedPercent: meter.displayUsedPercent,
+    lastAlertedAtMs: nowMs,
+  };
+  return {
+    kind: 'alert',
+    warning,
+    nextState: warning,
+  };
+}
+
 export function nextPersonalWarning(b, previous, nowMs, live) {
   // The summary is already reconciled with the raw desktop sample. Never
   // recalculate warnings from the uncorrected server value or a rounded bar.
-  const meter = live?.personalMeter ?? personalMeter(b, nowMs, live);
-  if (!meter) return null;
-  const {cap, percent} = meter;
-  const tier = percent >= 100 ? 100 : percent >= 95 ? 95 : percent >= 80 ? 80 : 0;
-  if (!tier || (previous?.reset === b.windowResetAtMs && previous.cap === cap && previous.tier >= tier)) return null;
-  return {reset:b.windowResetAtMs, cap, tier, percent};
+  const transition = evaluatePersonalAlertTransition(b, previous, nowMs, live);
+  return transition.kind === 'alert' ? transition.warning : null;
+}
+
+/**
+ * Q24: Persists personal warning state ONLY AFTER HUD toast or native OS notification confirms delivery.
+ */
+export async function dispatchPersonalAlertWithPersist({
+  warning,
+  key,
+  legacyKey = null,
+  personalWarnings,
+  warningsPath = null,
+  nowMs = Date.now(),
+  deliverHud,
+  deliverOs,
+  writeWarnings = null,
+}) {
+  if (!warning || !key || !personalWarnings || typeof personalWarnings !== 'object') {
+    return { delivered: false, channel: 'none', persisted: false };
+  }
+  let hudDelivered = false;
+  if (typeof deliverHud === 'function') {
+    try {
+      hudDelivered = Boolean(await deliverHud(warning));
+    } catch {
+      hudDelivered = false;
+    }
+  }
+  let osDelivered = false;
+  if (!hudDelivered && typeof deliverOs === 'function') {
+    try {
+      const osRes = await deliverOs(warning);
+      osDelivered = Boolean(osRes === true || osRes?.shown === true);
+    } catch {
+      osDelivered = false;
+    }
+  }
+  const delivered = hudDelivered || osDelivered;
+  if (!delivered) {
+    return { delivered: false, channel: 'none', persisted: false };
+  }
+  personalWarnings[key] = warning;
+  if (legacyKey && legacyKey !== key && legacyKey in personalWarnings) {
+    delete personalWarnings[legacyKey];
+  }
+  for (const k of Object.keys(personalWarnings)) {
+    if (personalWarnings[k]?.reset && personalWarnings[k].reset <= nowMs) {
+      delete personalWarnings[k];
+    }
+  }
+  let persisted = false;
+  try {
+    if (typeof writeWarnings === 'function') {
+      writeWarnings(personalWarnings);
+      persisted = true;
+    } else if (warningsPath) {
+      writeFileSync(warningsPath, JSON.stringify(personalWarnings), { mode: 0o600 });
+      persisted = true;
+    }
+  } catch {
+    persisted = false;
+  }
+  return {
+    delivered: true,
+    channel: hudDelivered ? 'hud' : 'os',
+    persisted,
+  };
+}
+
+function resolveModelPoolFamily(modelLabel, buckets, summary) {
+  const low = String(modelLabel || '').trim().toLowerCase();
+  const find = (id) => (Array.isArray(buckets) ? buckets.find((b) => String(b?.bucketId || '').toLowerCase() === id) || null : null);
+  let family = '';
+  if (low.includes('argon') || low.includes('frontier')) {
+    family = 'argon';
+  } else if (low.includes('gemini') || low.includes('neon') || low.includes('carbon') || low.includes('hydrogen')) {
+    family = 'gemini';
+  } else if (
+    low.includes('claude') ||
+    low.includes('gpt') ||
+    low.includes('opus') ||
+    low.includes('sonnet') ||
+    low.includes('haiku') ||
+    /(^|[^a-z0-9])o[134]([^a-z0-9]|$)/.test(low)
+  ) {
+    family = '3p';
+  } else {
+    const primary = String(summary?.primaryBucketId || buckets?.[0]?.bucketId || '').toLowerCase();
+    if (primary.startsWith('argon')) family = 'argon';
+    else if (primary.startsWith('gemini')) family = 'gemini';
+    else if (primary.startsWith('3p')) family = '3p';
+    else family = 'gemini';
+  }
+  const labels = {
+    gemini: { zh: 'Gemini', en: 'Gemini' },
+    '3p': { zh: 'Claude/GPT', en: 'Claude/GPT' },
+    argon: { zh: '实验模型', en: 'Frontier' },
+  };
+  return {
+    family,
+    labelZh: labels[family]?.zh || 'Gemini',
+    labelEn: labels[family]?.en || 'Gemini',
+    b5h: find(`${family}-5h`),
+    bWeekly: find(`${family}-weekly`),
+  };
+}
+
+function formatCleanPercent(val) {
+  if (!Number.isFinite(val)) return '0';
+  const rounded = Math.round(val * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+function classifyBucketHudState(bucket, summary, nowMs) {
+  if (!bucket) return null;
+  const estimatedReset = Boolean(
+    bucket.likelyReset || (typeof bucket.resetAtMs === 'number' && bucket.resetAtMs > 0 && bucket.resetAtMs <= nowMs)
+  );
+  const hasPersonal = bucket.personalRemainingPercent != null && bucket.poolRemainingPercent != null;
+  const poolRem = hasPersonal
+    ? Number(bucket.poolRemainingPercent)
+    : Number.isFinite(bucket.remainingPercent)
+      ? Number(bucket.remainingPercent)
+      : 100;
+  const personalRem = hasPersonal
+    ? Number(
+        typeof bucket.personalDisplayRemainingPercent === 'number'
+          ? bucket.personalDisplayRemainingPercent
+          : bucket.personalRemainingPercent
+      )
+    : null;
+  let limitStatus = typeof bucket.limitStatus === 'string' && bucket.limitStatus ? bucket.limitStatus : '';
+  if (!limitStatus) {
+    if (summary?.mode === 'restricted_family') limitStatus = 'restricted';
+    else if (summary?.zeroCreditBurnLocked || (!estimatedReset && poolRem <= 0)) limitStatus = 'pool_exhausted';
+    else if (hasPersonal && bucket.personalElasticFrozen && personalRem <= 0) limitStatus = 'elastic_frozen';
+    else if (hasPersonal && personalRem <= 0) limitStatus = 'at_exact_limit';
+    else if (hasPersonal && personalRem > 0 && personalRem <= 5) limitStatus = 'near_limit';
+    else limitStatus = 'usable';
+  }
+  const deferredPersonalLock = Boolean(
+    bucket.deferredPersonalLock && limitStatus !== 'pool_exhausted' && limitStatus !== 'restricted'
+  );
+  const isBlocked =
+    !deferredPersonalLock &&
+    !estimatedReset &&
+    (limitStatus === 'restricted' ||
+      limitStatus === 'pool_exhausted' ||
+      limitStatus === 'elastic_frozen' ||
+      limitStatus === 'at_exact_limit' ||
+      limitStatus === 'exceeded');
+  const effectiveRem = hasPersonal ? personalRem : poolRem;
+  const isWeekly = String(bucket.window || '').toLowerCase() === '7d' || /-(weekly|7d)$/i.test(String(bucket.bucketId || ''));
+  return {
+    bucket,
+    bucketId: String(bucket.bucketId || ''),
+    isWeekly,
+    estimatedReset,
+    hasPersonal,
+    poolRem,
+    personalRem,
+    effectiveRem,
+    limitStatus,
+    deferredPersonalLock,
+    isBlocked,
+  };
+}
+
+/**
+ * Canonical 1-line current-model HUD status & prioritized popover primary CTA solver.
+ * Shared semantics with `composer-hud-client.js` for deterministic unit testing.
+ */
+export function computeHudModelStatus({
+  modelLabel = '',
+  buckets = [],
+  summary = null,
+  locale = 'zh-CN',
+  recoveredAtByKey = null,
+  nowMs = Date.now(),
+} = {}) {
+  const isEn = locale === 'en';
+  if (summary?.personalBypass) {
+    return {
+      family: 'personal',
+      limitingBucket: null,
+      limitingWindow: null,
+      statusCode: 'personal_bypass',
+      usable: true,
+      line: isEn ? 'Personal' : '个人直通',
+      primaryCta: null,
+    };
+  }
+  const fam = resolveModelPoolFamily(modelLabel, buckets, summary);
+  const name = isEn ? fam.labelEn : fam.labelZh;
+  const s5h = classifyBucketHudState(fam.b5h, summary, nowMs);
+  const sWeekly = classifyBucketHudState(fam.bWeekly, summary, nowMs);
+
+  let chosen = null;
+  if (sWeekly?.isBlocked) {
+    chosen = sWeekly;
+  } else if (s5h?.isBlocked) {
+    chosen = s5h;
+  } else if (s5h && sWeekly) {
+    if (sWeekly.deferredPersonalLock && !s5h.deferredPersonalLock) {
+      chosen = sWeekly;
+    } else if (s5h.deferredPersonalLock && !sWeekly.deferredPersonalLock) {
+      chosen = s5h;
+    } else {
+      chosen = sWeekly.effectiveRem < s5h.effectiveRem ? sWeekly : s5h;
+    }
+  } else {
+    chosen = s5h || sWeekly || (Array.isArray(buckets) && buckets[0] ? classifyBucketHudState(buckets[0], summary, nowMs) : null);
+  }
+
+  if (!chosen) {
+    return {
+      family: fam.family,
+      limitingBucket: null,
+      limitingWindow: null,
+      statusCode: 'standby',
+      usable: true,
+      line: isEn ? 'Standby' : '待机中',
+      primaryCta: { action: 'refresh', label: isEn ? 'Refresh Quota' : '刷新配额', bucketId: null },
+    };
+  }
+
+  const receipt = summary?.lastSelfBoostReceipt || null;
+  const receiptMatches = Boolean(
+    receipt &&
+      receipt.usableNow === true &&
+      receipt.bucketId &&
+      String(receipt.bucketId).toLowerCase() === chosen.bucketId.toLowerCase() &&
+      (!summary?.activeAccountBlindId || !receipt.accountBlindId || receipt.accountBlindId === summary.activeAccountBlindId) &&
+      (!chosen.bucket.resetAtMs || !receipt.windowResetAtMs || Math.abs(receipt.windowResetAtMs - chosen.bucket.resetAtMs) <= 150_000)
+  );
+  const recoveredTs =
+    recoveredAtByKey && typeof recoveredAtByKey === 'object'
+      ? Number(recoveredAtByKey[chosen.bucketId.toLowerCase()] || 0)
+      : 0;
+  const recentlyRecovered = Boolean(!chosen.isBlocked && (receiptMatches || (recoveredTs > 0 && nowMs - recoveredTs < 300_000)));
+
+  let statusCode = chosen.limitStatus;
+  let usable = !chosen.isBlocked;
+  let line = '';
+  const remStr = formatCleanPercent(chosen.hasPersonal ? chosen.personalRem : chosen.poolRem);
+
+  if (chosen.limitStatus === 'restricted') {
+    line = isEn ? `${name} paused · seat restricted` : `${name} 暂停，当前席位受限`;
+  } else if (chosen.limitStatus === 'pool_exhausted' || summary?.zeroCreditBurnLocked) {
+    statusCode = 'pool_exhausted';
+    usable = false;
+    line = isEn ? `${name} paused · pool exhausted` : `${name} 暂停，家庭共享池已耗尽`;
+  } else if (chosen.deferredPersonalLock) {
+    statusCode = 'deferred_personal_lock';
+    usable = true;
+    line = isEn ? `${name} ready (sync pending, est.)` : `${name} 可用（部分设备待同步，暂估）`;
+  } else if (chosen.limitStatus === 'elastic_frozen') {
+    line = isEn ? `${name} paused · elastic reclaimed` : `${name} 暂停，弹性额度已收回`;
+  } else if (chosen.limitStatus === 'at_exact_limit') {
+    line = isEn ? `${name} paused · share reached` : `${name} 暂停，本轮份额已用完`;
+  } else if (chosen.limitStatus === 'exceeded') {
+    line = isEn ? `${name} paused · over share` : `${name} 暂停，已超出本轮份额`;
+  } else if (chosen.estimatedReset) {
+    statusCode = 'estimated_reset';
+    usable = true;
+    line = isEn ? `${name} reset expected` : `${name} 预计已重置，等待读数`;
+  } else if (chosen.hasPersonal) {
+    if (recentlyRecovered) {
+      statusCode = 'recovered';
+      line = isEn ? `${name} resumed · ${remStr}% left` : `${name} 已恢复，个人额度还剩 ${remStr}%`;
+    } else if (chosen.limitStatus === 'near_limit') {
+      line = isEn ? `${name} ready · near limit (${remStr}% left)` : `${name} 可用，接近用完（余 ${remStr}%）`;
+    } else {
+      line = isEn ? `${name} ready · ${remStr}% left` : `${name} 可用，个人额度还剩 ${remStr}%`;
+    }
+  } else {
+    line = isEn ? `${name} ready · ${remStr}% left` : `${name} 可用，余 ${remStr}%`;
+  }
+
+  // Compute ONE clear primary CTA for the popover
+  const sampleTime = Number(summary?.quotaUpdatedAtMs || 0);
+  const sampleStale = !sampleTime || nowMs - sampleTime > 900_000;
+  const fallbackNeedsRefresh = Boolean(
+    summary?.geminiFallbackHint &&
+      (summary.geminiFallbackHint.needsRefresh === true || summary.geminiFallbackHint.targetFresh === false)
+  );
+  let primaryCta = null;
+  if (summary?.mode === 'authorized_family') {
+    if (sampleStale) {
+      primaryCta = { action: 'refresh', label: isEn ? 'Refresh Quota' : '刷新配额', bucketId: chosen.bucketId };
+    } else if (sWeekly?.isBlocked && sWeekly.limitStatus !== 'pool_exhausted' && sWeekly.limitStatus !== 'restricted') {
+      // Paired weekly already exhausted -> prioritize weekly vote so user never wastes 5h self-boost!
+      primaryCta = { action: 'focus_weekly_grant', label: isEn ? 'Request Weekly Override' : '申请周提额', bucketId: sWeekly.bucketId };
+    } else if (
+      !chosen.isWeekly &&
+      (chosen.isBlocked || chosen.limitStatus === 'near_limit') &&
+      chosen.limitStatus !== 'pool_exhausted' &&
+      chosen.limitStatus !== 'restricted' &&
+      Number(chosen.bucket.personalCapPercent || 0) < 50 &&
+      chosen.poolRem > 1
+    ) {
+      primaryCta = { action: 'self_boost', label: isEn ? 'One-Click Boost 50%' : '一键提额 50%', bucketId: chosen.bucketId };
+    } else if (chosen.isBlocked && chosen.limitStatus !== 'pool_exhausted' && chosen.limitStatus !== 'restricted') {
+      primaryCta = {
+        action: chosen.isWeekly ? 'focus_weekly_grant' : 'focus_grant',
+        label: chosen.isWeekly ? (isEn ? 'Request Weekly Override' : '申请周提额') : (isEn ? 'Request Override' : '申请临时提额'),
+        bucketId: chosen.bucketId,
+      };
+    } else if (fallbackNeedsRefresh) {
+      primaryCta = { action: 'refresh', label: isEn ? 'Refresh Quota' : '刷新配额', bucketId: chosen.bucketId };
+    }
+  }
+
+  return {
+    family: fam.family,
+    limitingBucket: chosen.bucket,
+    limitingWindow: chosen.isWeekly ? 'weekly' : '5h',
+    statusCode,
+    usable,
+    line,
+    primaryCta,
+  };
+}
+
+/**
+ * Orders popover bucket cards so the active model's actual limiting window appears FIRST,
+ * followed by its sibling window in the same pool family, then remaining buckets.
+ */
+export function prioritizePopoverBuckets({ modelLabel = '', buckets = [], summary = null, nowMs = Date.now() } = {}) {
+  const list = Array.isArray(buckets) ? buckets.filter(Boolean) : [];
+  if (list.length <= 1) return list;
+  const status = computeHudModelStatus({ modelLabel, buckets: list, summary, nowMs });
+  const limitingId = String(status.limitingBucket?.bucketId || '').toLowerCase();
+  const fam = resolveModelPoolFamily(modelLabel, list, summary).family;
+  const familyPrefix = `${fam}-`;
+  const defaultOrder = ['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly', 'argon-5h', 'argon-weekly'];
+  return [...list].sort((a, b) => {
+    const idA = String(a.bucketId || '').toLowerCase();
+    const idB = String(b.bucketId || '').toLowerCase();
+    const rank = (id) => {
+      if (limitingId && id === limitingId) return 0;
+      if (id.startsWith(familyPrefix)) return 1;
+      const idx = defaultOrder.indexOf(id);
+      return 2 + (idx === -1 ? 99 : idx);
+    };
+    return rank(idA) - rank(idB);
+  });
 }
 
 export function startComposerHudBridge({
@@ -1154,6 +1712,7 @@ export function startComposerHudBridge({
   const explicitUserDataDirProvided = Boolean(typeof userDataDir === 'string' && userDataDir.trim());
   const disabledByEnv =
     env?.AGY_FC_DISABLE_HUD_BRIDGE === '1' || process.env.AGY_FC_DISABLE_HUD_BRIDGE === '1';
+  const explicitTestContext = Boolean(env?.NODE_TEST_CONTEXT) && !explicitUserDataDirProvided;
   const disabledByTestContext =
     Boolean(env?.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) && !explicitUserDataDirProvided;
   const disabledByTempSandboxMismatch =
@@ -1163,9 +1722,11 @@ export function startComposerHudBridge({
   if (disabledByEnv || disabledByTestContext || disabledByTempSandboxMismatch) {
     const reason = disabledByEnv
       ? 'disabled'
-      : disabledByTestContext
+      : explicitTestContext
         ? 'test_context_isolated'
-        : 'temp_sandbox_isolated';
+        : disabledByTempSandboxMismatch
+          ? 'temp_sandbox_isolated'
+          : 'test_context_isolated';
     return {
       stop: () => {},
       pushNow: () => {},
@@ -1328,6 +1889,7 @@ export function startComposerHudBridge({
   let lastGoodSummary = null;
   let lastGoodAccountProfiles = null;
   let profileRemovalPendingUntilMs = 0;
+  let lastAccountIdentityKey = '';
 
   function fileHasSubstantialBytes(filePath) {
     if (!filePath) return false;
@@ -1444,6 +2006,18 @@ export function startComposerHudBridge({
       action: String(notification?.action || ''),
       message: String(notification?.message || ''),
       errorCode: notification?.errorCode ? String(notification.errorCode) : null,
+      bucketId:
+        typeof notification?.bucketId === 'string'
+          ? notification.bucketId
+          : typeof rawData?.bucketId === 'string'
+            ? rawData.bucketId
+            : '',
+      tier: typeof notification?.tier === 'number' ? notification.tier : null,
+      limitStatus: typeof notification?.limitStatus === 'string' ? notification.limitStatus : null,
+      limitReason: typeof notification?.limitReason === 'string' ? notification.limitReason : null,
+      boostStatus: typeof rawData?.boostStatus === 'string' ? rawData.boostStatus : null,
+      usableNow: typeof rawData?.usableNow === 'boolean' ? rawData.usableNow : null,
+      blockingReason: typeof rawData?.blockingReason === 'string' ? rawData.blockingReason : null,
       relaunching: Boolean(rawData?.relaunching),
       needsRelogin: Boolean(rawData?.needsRelogin),
       unchanged: Boolean(rawData?.unchanged),
@@ -1520,6 +2094,10 @@ export function startComposerHudBridge({
           ok = false;
           errorCode = 'request_not_submitted';
           message = String(parsed.message || (locale === 'en' ? 'Override request was not submitted' : '未能提交提额申请'));
+        } else if (actionName === 'self_boost' && parsed && parsed.requested === false) {
+          ok = false;
+          errorCode = typeof parsed.boostStatus === 'string' ? parsed.boostStatus : 'boost_unavailable';
+          message = String(parsed.message || (locale === 'en' ? '5h self-boost unavailable for this window' : '当前窗口无法一键提额'));
         } else if (code !== 0) {
           const rawErr = parsed?.error || stderr.trim().split(/\r?\n/).pop() || `exit_${code}`;
           const loc = localizeActionError(rawErr, locale);
@@ -1958,6 +2536,16 @@ export function startComposerHudBridge({
           ? `Submitted +${Math.round(safeExtra / 10_000)}% E2EE override vote`
           : `已发起 +${Math.round(safeExtra / 10_000)}% 加密提额表决`,
       }).then(() => refreshGrantsListIfEligible(buildFullPayload(), true));
+    } else if (msg.action === 'self_boost') {
+      void runDetachedAction(['--action', 'self-boost', msg.bucketId], {
+        action: 'self_boost',
+        locale,
+        notifyClient: true,
+        timeoutMs: 22_000,
+        successMessage: isEn
+          ? '5h personal share boosted to 50% for this window'
+          : '已将本轮 5 小时个人额度提升至 50%',
+      }).then(() => triggerForcedPush());
     }
   }
 
@@ -2110,73 +2698,158 @@ export function startComposerHudBridge({
     });
     const buckets = Array.isArray(payload?.summary?.buckets) ? payload.summary.buckets : [];
 
-    // 1. Non-focus-stealing Windows Toast for L4/L5 & Zero-Credit-Burn alerts (30m cooldown per bucket/tier)
-    if (!dndSuppressed && payload?.summary?.status === 'ok') {
+    // 1. Non-focus-stealing HUD & OS Toast for personal 80/95/100% monotonic alerts (Q24 persist-after-delivery)
+    if (payload?.summary?.status === 'ok') {
+      const accountKey = payload.summary.activeAccountBlindId || 'anon';
       const personalIds = new Set();
       for (const b of personalBudgets) {
         if (!b?.bucketId) continue;
         personalIds.add(b.bucketId);
-        const key = `${payload.summary.activeAccountBlindId}:${b.bucketId}`;
+        const key = buildPersonalAlertStateKey(accountKey, b.bucketId, b.windowResetAtMs);
+        const legacyKey = `${accountKey}:${b.bucketId}`;
+        const prevState = personalWarnings[key] ?? personalWarnings[legacyKey] ?? null;
         const live = buckets.find(row => row.bucketId === b.bucketId);
         const sampleTime = payload.summary.quotaUpdatedAtMs ?? payload.summary.updatedAtMs ?? 0;
-        if (!live || live.personalRemainingPercent == null || !sampleTime || now - sampleTime > 900_000) continue;
-        const warning = nextPersonalWarning(b, personalWarnings[key], now, live);
-        if (!warning) continue;
-        personalWarnings[key] = warning;
-        for (const k of Object.keys(personalWarnings)) if (personalWarnings[k]?.reset <= now) delete personalWarnings[k];
-        try { if (warningsPath) writeFileSync(warningsPath,JSON.stringify(personalWarnings),{mode:0o600}); } catch {}
-        const label = formatBucketLabel(b.bucketId, payload.locale);
-        const title = isEn ? `${label} · ${warning.percent}% of personal quota used` : `${label} · 个人额度已用 ${warning.percent}%`;
-        const boost = b.bucketId.endsWith('-5h') && warning.cap < 500_000;
-        const body = boost ? (isEn ? 'One boost to 50% is available in the quota panel. Weekly quota stays fixed.' : '可在配额面板主动破限一次至总池的 50%，周限额不变。') :
-          (isEn ? 'Request a temporary increase by vote or wait for reset.' : '需要更多额度可申请提额投票，或等待本窗口刷新。');
-        const delivered = await broadcastHudNotify({ok:true, action:'reminder',message:`${title} · ${body}`}, true);
-        if (!delivered) void showWin32Toast({title,body,tag:`personal-${b.bucketId}`,silent:warning.tier===80,quietHours:payload.quietHours,dndUntilMs:payload.dndUntilMs,nowMs:now});
-      }
-      for (const row of buckets) {
-        const b = row?.poolRemainingPercent == null ? row : {...row, remainingPercent:row.poolRemainingPercent};
-        if (!b || b.likelyReset || typeof b.remainingPercent !== 'number') continue;
-        if (personalIds.has(b.bucketId) && b.remainingPercent > 1) continue;
-        const used = Math.max(0, 100 - Math.round(b.remainingPercent));
-        const tierKey =
-          payload.summary.zeroCreditBurnLocked || b.remainingPercent <= 0
-            ? 'L6'
-            : used >= 95
-              ? 'L5'
-              : used >= 85
-                ? 'L4'
-                : null;
-        if (!tierKey) continue;
-        const dedupeKey = `${b.bucketId}:${tierKey}`;
-        const prevMs = quotaWarnToastedAtMs.get(dedupeKey) || 0;
-        if (now - prevMs < 30 * 60_000) continue;
-        quotaWarnToastedAtMs.set(dedupeKey, now);
+        if (!live || (!live.likelyReset && live.personalRemainingPercent == null) || !sampleTime || now - sampleTime > 900_000) continue;
 
+        const transition = evaluatePersonalAlertTransition(b, prevState, now, live, payload.summary);
+        if (transition.kind === 'recovered') {
+          if (transition.nextState) {
+            personalWarnings[key] = transition.nextState;
+          } else {
+            delete personalWarnings[key];
+          }
+          if (legacyKey in personalWarnings) delete personalWarnings[legacyKey];
+          for (const k of Object.keys(personalWarnings)) {
+            if (personalWarnings[k]?.reset && personalWarnings[k].reset <= now) delete personalWarnings[k];
+          }
+          try { if (warningsPath) writeFileSync(warningsPath, JSON.stringify(personalWarnings), { mode: 0o600 }); } catch {}
+          // Immediately remove expired red alert banners/toasts in HUD without popping stale notices
+          void broadcastHudNotify({ ok: true, action: 'clear_alert_banner', bucketId: b.bucketId, message: '' });
+          continue;
+        }
+        if (transition.kind !== 'alert' || !transition.warning || dndSuppressed) continue;
+
+        const warning = transition.warning;
         const label = formatBucketLabel(b.bucketId, payload.locale);
-        const title =
-          tierKey === 'L6'
+        const usedShown = typeof warning.displayUsedPercent === 'number' ? warning.displayUsedPercent : warning.percent;
+        let title = '';
+        let body = '';
+        if (warning.limitReason === 'elastic_frozen' && (warning.reasonChanged || warning.limitStatus === 'elastic_frozen')) {
+          title = isEn ? `${label} · Elastic headroom reclaimed` : `${label} · 弹性额度已收回`;
+          body = isEn
+            ? 'Family pool fell below the elastic floor; personal ceiling returned to base share.'
+            : '家庭池低于弹性警戒线，个人上限已收紧回保底份额。';
+        } else if (warning.limitStatus === 'at_exact_limit') {
+          title = isEn ? `${label} · Personal share reached (100%)` : `${label} · 本轮份额已用完`;
+          const boost = b.bucketId.endsWith('-5h') && warning.cap < 500_000;
+          body = boost
             ? isEn
-              ? 'Quota Locked · Zero-Credit Guard Active'
-              : '配额已达上限 · 防扣硬锁保护中'
-            : tierKey === 'L5'
-              ? isEn
-                ? `Critical Quota Warning (${b.remainingPercent}% left)`
-                : `配额危急告警（剩余 ${b.remainingPercent}%）`
-              : isEn
-                ? `Quota Warning (${b.remainingPercent}% left)`
-                : `配额预警提醒（剩余 ${b.remainingPercent}%）`;
-        const body = isEn
-          ? `${label} has ${b.remainingPercent}% remaining. Pace heavy tasks or request a family override vote.`
-          : `${label} 当前仅余 ${b.remainingPercent}%，建议错峰并发或提前发起家庭临时提额表决。`;
-        void showWin32Toast({
-          title,
-          body,
-          tag: dedupeKey,
-          silent: tierKey === 'L4',
-          quietHours: payload.quietHours,
-          dndUntilMs: payload.dndUntilMs,
+              ? 'One boost to 50% is available in the quota panel. Weekly quota stays fixed.'
+              : '可在配额面板一键提额一次至总池的 50%，周限额不变。'
+            : isEn
+              ? 'Request a temporary increase by vote or wait for reset.'
+              : '需要更多额度可申请提额投票，或等待本窗口刷新。';
+        } else if (warning.limitStatus === 'exceeded') {
+          title = isEn ? `${label} · Over personal share` : `${label} · 已超出本轮份额`;
+          body = isEn
+            ? 'Request a temporary override vote or wait for the next window reset.'
+            : '请发起临时提额投票，或等待本窗口重置后再使用。';
+        } else {
+          title = isEn
+            ? `${label} · ${usedShown}% of personal quota used`
+            : `${label} · 个人额度已用 ${usedShown}%`;
+          const boost = b.bucketId.endsWith('-5h') && warning.cap < 500_000;
+          body = boost
+            ? isEn
+              ? 'One boost to 50% is available in the quota panel. Weekly quota stays fixed.'
+              : '可在配额面板一键提额一次至总池的 50%，周限额不变。'
+            : isEn
+              ? 'Request a temporary increase by vote or wait for reset.'
+              : '需要更多额度可申请提额投票，或等待本窗口刷新。';
+        }
+
+        await dispatchPersonalAlertWithPersist({
+          warning,
+          key,
+          legacyKey,
+          personalWarnings,
+          warningsPath,
           nowMs: now,
+          deliverHud: () =>
+            broadcastHudNotify(
+              {
+                ok: true,
+                action: 'quota_alert',
+                bucketId: b.bucketId,
+                tier: warning.tier,
+                limitStatus: warning.limitStatus,
+                limitReason: warning.limitReason,
+                message: `${title} · ${body}`,
+              },
+              true
+            ),
+          deliverOs: () =>
+            showWin32Toast({
+              title,
+              body,
+              tag: `personal-${accountKey.slice(0, 8)}-${b.bucketId}`,
+              silent: warning.tier === 80 && !warning.reasonChanged,
+              quietHours: payload.quietHours,
+              dndUntilMs: payload.dndUntilMs,
+              nowMs: now,
+            }),
         });
+      }
+
+      if (!dndSuppressed) {
+        for (const row of buckets) {
+          const b = row?.poolRemainingPercent == null ? row : { ...row, remainingPercent: row.poolRemainingPercent };
+          if (!b || b.likelyReset || typeof b.remainingPercent !== 'number') continue;
+          if (personalIds.has(b.bucketId) && b.remainingPercent > 1) continue;
+          const used = Math.max(0, 100 - Math.round(b.remainingPercent));
+          const tierKey =
+            payload.summary.zeroCreditBurnLocked || b.remainingPercent <= 0
+              ? 'L6'
+              : used >= 95
+                ? 'L5'
+                : used >= 85
+                  ? 'L4'
+                  : null;
+          if (!tierKey) continue;
+          const dedupeKey = buildPoolWarnDedupeKey(accountKey, b.bucketId, tierKey, b.resetAtMs || 0);
+          const prevMs = quotaWarnToastedAtMs.get(dedupeKey) || 0;
+          if (now - prevMs < 30 * 60_000) continue;
+
+          const label = formatBucketLabel(b.bucketId, payload.locale);
+          const title =
+            tierKey === 'L6'
+              ? isEn
+                ? 'Quota Locked · Zero-Credit Guard Active'
+                : '配额已达上限 · 防扣硬锁保护中'
+              : tierKey === 'L5'
+                ? isEn
+                  ? `Critical Quota Warning (${b.remainingPercent}% left)`
+                  : `配额危急告警（剩余 ${b.remainingPercent}%）`
+                : isEn
+                  ? `Quota Warning (${b.remainingPercent}% left)`
+                  : `配额预警提醒（剩余 ${b.remainingPercent}%）`;
+          const body = isEn
+            ? `${label} has ${b.remainingPercent}% remaining. Pace heavy tasks or request a family override vote.`
+            : `${label} 当前仅余 ${b.remainingPercent}%，建议错峰并发或提前发起家庭临时提额表决。`;
+          const toastRes = await showWin32Toast({
+            title,
+            body,
+            tag: dedupeKey,
+            silent: tierKey === 'L4',
+            quietHours: payload.quietHours,
+            dndUntilMs: payload.dndUntilMs,
+            nowMs: now,
+          });
+          if (toastRes?.shown === true) {
+            quotaWarnToastedAtMs.set(dedupeKey, now);
+          }
+        }
       }
     }
 
@@ -2374,6 +3047,17 @@ export function startComposerHudBridge({
     if (stopped) return;
     const now = Date.now();
     const payload = buildFullPayload();
+    const nextAccountIdentityKey = `${payload?.summary?.activeAccountBlindId || ''}|${payload?.summary?.mode || ''}`;
+    if (lastAccountIdentityKey && nextAccountIdentityKey !== lastAccountIdentityKey) {
+      grantSnoozeUntilMs.clear();
+      grantMutedSessionIds.clear();
+      grantToastedAtMs.clear();
+      if (activeWin32PopupAbort) {
+        try { activeWin32PopupAbort.abort(); } catch {}
+      }
+      void broadcastHudNotify({ ok: true, action: 'account_switched', message: '' });
+    }
+    lastAccountIdentityKey = nextAccountIdentityKey;
     const statsEnabled = payload.settings.composerLocalStatsEnabled && payload.settings.composerHudEnabled;
     if (!statsEnabled) {
       clearTimeout(activityTimer);

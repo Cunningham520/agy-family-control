@@ -2,19 +2,20 @@
 
 ## Optional direct LAN HTTP
 
-The [self-hosted LAN option](./docs/lan-http.md) gives up server authentication, transport confidentiality and response integrity. IP filtering cannot identify a user. A modified page can capture keys and plaintext. Enrollment codes, administrative tokens and login proofs may be intercepted. Restrict this option to isolated tests with disposable credentials. Use HTTPS for production, DNS names or reverse proxies.
+The [self-hosted LAN option](./docs/lan-http.md) gives up server authentication, transport confidentiality and response integrity. IP filtering cannot identify a user. A modified page can capture keys and plaintext. Enrollment codes, administrative tokens and login proofs may be intercepted. In `v0.8.2`, `lan-policy.mjs` also blocks TLS-only dashboard routes (chat, grants, web handoff, device actions) over cleartext HTTP, and `lan-http/crypto.mjs` uses full RFC 5958/5915 ASN.1 DER parsing for cross-browser P-256 keys. Restrict this option to isolated tests with disposable credentials. Use HTTPS for production, DNS names or reverse proxies.
 
 ## 1. Supported Versions & Platform Scope
 
-The current documentation covers [v0.7.6](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.7.6). Use the [latest stable release](https://github.com/Cunningham520/agy-family-control/releases/latest) for new installations.
+The current documentation covers [v0.8.2](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.2). Use the [latest stable release](https://github.com/Cunningham520/agy-family-control/releases/latest) for new installations.
 
-`agy-family-control` is a **cross-platform** Antigravity plugin targeting **Windows 10 (21H2+) / Windows 11**, **macOS**, and **Linux** running **Node.js 22.5+** and **Antigravity 2.38+**, paired with an optional self-hosted **Cloudflare Workers + SQLite Durable Objects + D1** hub or **Docker / Node 22 SQLite** self-hosted server (`packages/server-node`).
+`agy-family-control` is a **cross-platform** Antigravity plugin targeting **Windows 10 (21H2+) / Windows 11**, **macOS**, and **Linux** running **Node.js 22.5+** and **Antigravity 2.38+** (CLI `>= 1.5.28`), paired with an optional self-hosted **Cloudflare Workers + SQLite Durable Objects + D1** hub or **Docker / Node 22 SQLite** self-hosted server (`packages/server-node`).
 
 | Version | Supported | Security Updates |
 | :--- | :---: | :--- |
-| `0.7.x` | Yes | Active (CDP hardening, auth-gated key envelope, WS CSWSH defense, Epoch forward secrecy, Zero-PII forensics) |
-| `0.5.x` | No | Upgrade to `0.7.x` |
-| `0.4.x` | No | Upgrade to `0.7.x` |
+| `0.8.x` | Yes | Active (OS-keyring local switch isolation, dynamic elastic shares, concurrent calibration guard, LAN HTTP dashboard enforcement, durable Node refresh jobs, `0001`–`0008` migrations) |
+| `0.7.x` | No | Upgrade to `0.8.x` |
+| `0.5.x` | No | Upgrade to `0.8.x` |
+| `0.4.x` | No | Upgrade to `0.8.x` |
 | `< 0.4.0` | No | Unsupported |
 
 ---
@@ -37,7 +38,7 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
 ## 3. Threat Model & Trust Boundaries
 
 ### 3.1 User-Space Cooperative Guardrail & Hardened Passive-CDP Disclosure
-- **100% Native Zero-CDP Core Plugin**: The core plugin (`MCP App`, `Monitor Sidecar`, `6 Lifecycle Hooks`, `Unified CLI`, and `local LS Connect RPC`) runs strictly under the interactive logged-in user account (`LeastPrivilege`). It installs zero privileged OS services, zero network filter drivers, zero `.lnk` shortcut patches, zero V8 debuggers, zero TLS interception certificates, and never reads or handles Google OAuth tokens or browser cookies.
+- **100% Native Zero-CDP Core Plugin**: The core plugin (`MCP App`, `Monitor Sidecar`, `6 Lifecycle Hooks`, `Unified CLI`, and `local LS Connect RPC`) runs strictly under the interactive logged-in user account (`LeastPrivilege`). It installs zero privileged OS services, zero network filter drivers, zero `.lnk` shortcut patches, zero V8 debuggers, and zero TLS interception certificates. It never reads browser cookies and never exports, proxies, transmits over any network, or writes plaintext Google OAuth tokens to disk; optional local multi-account switching (`v0.8.1+`) stores per-account backups strictly inside the native OS Keyring (Windows Credential Manager / macOS Keychain / Linux Secret Service) and swaps credentials locally only after draining `Antigravity` and `language_server` processes.
 - **Hardened Optional Passive Loopback CDP Enhancement (`sidecars/monitor/composer-hud-bridge.mjs`)**:
   - Strictly optional UI enhancement layer that attaches **ONLY** to verified Antigravity workbench targets (`vscode-file://vscode-app/...` workbench HTML or `antigravity://workbench|app|jetski`) over a verified loopback debugger WebSocket (`127.0.0.1` / `[::1]`). `http(s)://localhost:*`, `http(s)://127.0.0.1:*`, `vscode-webview://`, external web origins, and title-substring wildcards are **strictly rejected**.
   - All `accountProfiles[].email` fields are masked with prefix-3 redaction (`abc***@domain`) **before** entering CDP payloads — raw plaintext emails never enter the renderer DOM.
@@ -45,7 +46,7 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
   - Sidecar fallback HTTP mode strictly requires the `X-Sidecar-Token` header (never `?token=` query parameters) and enforces loopback `Origin` / `Sec-Fetch-Site` CSRF validation on all `POST` endpoints.
 
 ### 3.2 6-Layer Anti-Tamper Integrity & Honest Local Seal Scope
-`agy-family-control` combines client-side defense-in-depth with server-side statistical forensics (`0004` + `0006`):
+`agy-family-control` combines client-side defense-in-depth with server-side statistical forensics (`0004`, `0006`–`0008`):
 
 - **L1 — Build Integrity Manifest (`integrity-manifest.json`)**: `pnpm build` computes per-file SHA-256 hashes and a canonical `clientBuildHash` across all 13 runtime files (minified, zero `.map` sourcemaps).
 - **L2 — Local State HMAC Seals (`K_seal`) — Honest Scope Disclosure**: `quota-state.json` (including `mode`, `activeAccountBlindId`, `buckets`, `aiCredits.unexpectedPromptCreditDrop`, `zeroCreditBurnEnabled`, `zeroCreditBurnLocked`, and `myBucketBudgets`), `active-identity.json`, and `config.json` are HMAC-SHA256 sealed and verified in `<0.3ms` on hook invocation. **Honest threat-model boundary**: because hooks run under the same OS user account as the developer, a local OS-user-level attacker with full shell access could read local seal material or bypass local hooks; therefore, local L2 seals defend against accidental corruption and casual edits, while intentional client tampering or hook bypass is caught **server-side** by Layers L4–L6 and Zero-PII forensics.
@@ -64,8 +65,8 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
   - **Epoch Forward Secrecy (`family_key_epochs`, `POST /api/v1/dashboard/keys/rotate-epoch`)**: On member revocation, admins can mint a fresh cryptographic epoch key (wrapping the previous epoch key for retained history while preventing revoked members from decrypting any future ciphertexts).
 - **Per-Member ECDH Chat Rooms & Rekey Recovery**:
   - Private chat rooms wrap random AES-256-GCM keys per member (`chat_room_key_wraps`) and expose `POST /api/v1/dashboard/chat/rooms/:roomId/rekey` (`op: "rekey"`) so membership removals or device replacements cleanly distribute the next `key_version` without stranding rooms.
-- **Transport Security, CSWSH Defense & Session Revocation**:
-  - Worker `fetch()` enforces HTTPS (redirecting/rejecting cleartext HTTP on non-loopback hosts) and emits `Strict-Transport-Security` on both Dashboard and Agent API responses.
+- **Transport Security, CSWSH Defense, Health Probes & Session Revocation**:
+  - Worker `fetch()` enforces HTTPS (redirecting/rejecting cleartext HTTP on non-loopback hosts unless explicitly approved for isolated LAN test mode) and emits `Strict-Transport-Security` on both Dashboard and Agent API responses. Unauthenticated `GET /health` and `GET /healthz` return strictly minimal liveness metadata (`ok`, `status`, `version`, `mode`, `serverTimeMs`) with zero family, member, or private state.
   - WebSocket upgrade on `/api/v1/dashboard/ws` enforces **exact `Origin` validation** (defending against Cross-Site WebSocket Hijacking under Cloudflare Access Edge).
   - `FamilyHubDO` tags sockets with `acct:<blindId>`, `policy:`, and expiry, revokes hibernating **Agent WebSockets** immediately upon restrict/pause/expire, and excludes `dashboard:` WebSockets from `pluginInstalled` liveness status.
   - `families` enforces a database-level singleton guard (`idx_families_singleton`); Member PIN lockout counters increment atomically in SQL (`pin_lockouts`) to prevent TOCTOU races; `POST /api/v1/dashboard/member-pin` logs to `admin_audit_events` and revokes active sessions.
@@ -74,9 +75,9 @@ Please **DO NOT** report security vulnerabilities through public GitHub Issues, 
   - The MCP App single-file bundle embeds a defense-in-depth `<meta http-equiv="Content-Security-Policy">` header alongside empty host CSP domains.
 - **SSRF-Guarded Zero-PII Webhooks (6 Channels)**:
   - Supports `generic`, `telegram`, `feishu`, `dingtalk`, `wecom`, and `discord` with HTTPS-only URLs, strict IPv4/IPv6 SSRF blocking (including NAT64 `64:ff9b::`, 6to4 `2002::`, loopback, RFC1918, metadata, and self-host targets), masked webhook URLs/tokens in list APIs, explicit `AbortSignal.timeout`, JSON response error-code verification, and an 8 KiB response read cap.
-- **LLM Data Isolation & Complete Self-Erase (`0001`–`0006`)**:
-  - Model-visible MCP tools strip local account aliases/emails completely so remote LLMs never receive local account profiles.
-  - `DELETE /api/v1/agent/self-erase` atomically purges device/member contributions across all `0001`–`0006` D1 tables and `FamilyHubDO` live state; local vault keys are preserved if remote erasure fails unless explicitly forced (`forceLocalOnly`).
+- **LLM Data Isolation & Complete Self-Erase (`0001`–`0008`)**:
+  - Model-visible MCP tools strip local account aliases/emails and approved LAN HTTP origins completely so remote LLMs never receive local account profiles or private network endpoints. App-only `ui_explain_usage_change` runs strict zero-PII key scrubbing before returning breakdown cards.
+  - `DELETE /api/v1/agent/self-erase` atomically purges device/member contributions across all `0001`–`0008` D1/SQLite tables (including `device_refresh_jobs`) and `FamilyHubDO` live state; local vault keys are preserved if remote erasure fails unless explicitly forced (`forceLocalOnly`).
 
 ---
 

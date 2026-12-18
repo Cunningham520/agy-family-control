@@ -11,6 +11,7 @@ import {
   type DecryptedGrantItem,
   type DecryptedRosterMember,
   type FamilyRosterViewResult,
+  type GeminiFallbackHint,
   type HealthDoctorReport,
   type IntegrityStatus,
   type LocalAccountProfile,
@@ -22,14 +23,18 @@ import {
   type PluginInstallLiveStatus,
   type PolicyViolationAlert,
   type PolicyViolationKind,
+  type QuotaStateSnapshot,
+  type RequestQuotaOverrideResult,
   type SlotQueueItem,
   type SwarmTreeRollupView,
   type UiAppViewState,
   type UiBudgetFloorBarView,
+  type UiCacheSavingsView,
   type UiLocale,
   type UiThemeOverride,
   type UiWeeklyPaceView,
   type UnmonitoredUsageAnalysis,
+  type UsageChangeExplanation,
 } from "../types.ts";
 import { crest, drawCover, drawSurf } from "./tide/engraving.ts";
 import {
@@ -149,6 +154,438 @@ function formatPctCompact(val: number): string {
   const clamped = Math.min(100, Math.max(0, val));
   const rounded = Math.round(clamped * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
+// ============================================================================
+// v0.8.2 Pure UI Presenters (Boost 4-State, Exact-Limit, Peer-Sync, Cleanup)
+// ============================================================================
+
+export type BoostCardAction =
+  | "boost-return-chat"
+  | "boost-request-weekly"
+  | "boost-recheck"
+  | "boost-refresh";
+
+export interface SelfBoostCardPresentation {
+  readonly state:
+    | "usable_now"
+    | "weekly_exhausted"
+    | "pending_readback"
+    | "sample_stale"
+    | "pool_exhausted";
+  readonly tone: "success" | "warning" | "info" | "danger";
+  readonly title: string;
+  readonly body: string;
+  readonly ctaLabel: string;
+  readonly ctaAction: BoostCardAction;
+  readonly bucketId: string;
+  readonly weeklyBucketId: string;
+  readonly boostConsumed: boolean;
+}
+
+export function resolveSelfBoostCardPresentation(
+  bucketId: string,
+  result: RequestQuotaOverrideResult | null,
+  locale: UiLocale,
+  previousCeilingPctFallback = 35,
+): SelfBoostCardPresentation | null {
+  if (!result) return null;
+  const weeklyBucketId = bucketId.replace(/-5h$/i, "-weekly");
+  const prevPctRaw =
+    typeof result.receipt?.previousCeilingPpm === "number"
+      ? result.receipt.previousCeilingPpm / 10_000
+      : previousCeilingPctFallback;
+  const prevPct = formatPctCompact(prevPctRaw > 0 ? prevPctRaw : previousCeilingPctFallback);
+  const status = result.boostStatus;
+
+  if (status === "sample_stale" || result.sampleStale === true) {
+    return {
+      state: "sample_stale",
+      tone: "warning",
+      title: t(locale, "boost_state_stale_title"),
+      body: t(locale, "boost_state_stale_body"),
+      ctaLabel: t(locale, "boost_cta_refresh"),
+      ctaAction: "boost-refresh",
+      bucketId,
+      weeklyBucketId,
+      boostConsumed: false,
+    };
+  }
+  if (status === "weekly_exhausted" || result.blockingReason === "weekly_exhausted") {
+    return {
+      state: "weekly_exhausted",
+      tone: "warning",
+      title: t(locale, "boost_state_weekly_title"),
+      body: t(locale, "boost_state_weekly_body"),
+      ctaLabel: t(locale, "boost_cta_request_weekly"),
+      ctaAction: "boost-request-weekly",
+      bucketId,
+      weeklyBucketId,
+      boostConsumed: result.boostConsumed ?? true,
+    };
+  }
+  if (status === "pending_readback") {
+    return {
+      state: "pending_readback",
+      tone: "info",
+      title: t(locale, "boost_state_pending_title"),
+      body: t(locale, "boost_state_pending_body"),
+      ctaLabel: t(locale, "boost_cta_recheck"),
+      ctaAction: "boost-recheck",
+      bucketId,
+      weeklyBucketId,
+      boostConsumed: result.boostConsumed ?? true,
+    };
+  }
+  if (status === "pool_exhausted" || result.blockingReason === "pool_exhausted") {
+    return {
+      state: "pool_exhausted",
+      tone: "danger",
+      title: t(locale, "boost_state_pool_exhausted_title"),
+      body: t(locale, "boost_state_pool_exhausted_body"),
+      ctaLabel: t(locale, "boost_cta_refresh"),
+      ctaAction: "boost-refresh",
+      bucketId,
+      weeklyBucketId,
+      boostConsumed: result.boostConsumed ?? true,
+    };
+  }
+  if (status === "usable_now" || (result.requested && result.usableNow !== false)) {
+    return {
+      state: "usable_now",
+      tone: "success",
+      title: t(locale, "boost_state_usable_title"),
+      body: t(locale, "boost_state_usable_body", { prev: prevPct }),
+      ctaLabel: t(locale, "boost_cta_return_chat"),
+      ctaAction: "boost-return-chat",
+      bucketId,
+      weeklyBucketId,
+      boostConsumed: true,
+    };
+  }
+  return null;
+}
+
+export function isMemberBarBlocked(bar: UiBudgetFloorBarView): boolean {
+  if (bar.deferredPersonalLock) return false;
+  if (
+    bar.limitStatus === "at_exact_limit" ||
+    bar.limitStatus === "exceeded" ||
+    bar.limitStatus === "elastic_frozen" ||
+    bar.limitStatus === "pool_exhausted" ||
+    bar.limitStatus === "restricted"
+  ) {
+    return true;
+  }
+  if (
+    typeof bar.myUsedPpm === "number" &&
+    typeof bar.effectiveCeilingPpm === "number" &&
+    bar.effectiveCeilingPpm > 0
+  ) {
+    return bar.myUsedPpm >= bar.effectiveCeilingPpm;
+  }
+  return bar.effectiveCeilingPct > 0 && bar.utilizationOfCeilingPct >= 100;
+}
+
+export function isPairedWeeklyExhausted(
+  bar: UiBudgetFloorBarView,
+  allBars: readonly UiBudgetFloorBarView[],
+  nowMs: number = Date.now(),
+): boolean {
+  if (!/^(gemini|3p|argon)-5h$/i.test(bar.bucketId)) {
+    return false;
+  }
+  const weeklyId = bar.bucketId.replace(/-5h$/i, "-weekly");
+  const weeklyBar = allBars.find((b) => b.bucketId === weeklyId);
+  if (!weeklyBar) return false;
+  if (weeklyBar.windowResetAtMs > 0 && weeklyBar.windowResetAtMs <= nowMs) {
+    return false;
+  }
+  if (weeklyBar.deferredPersonalLock) {
+    return false;
+  }
+  if (
+    weeklyBar.limitStatus === "at_exact_limit" ||
+    weeklyBar.limitStatus === "exceeded" ||
+    weeklyBar.limitStatus === "pool_exhausted" ||
+    weeklyBar.limitStatus === "restricted"
+  ) {
+    return true;
+  }
+  if (
+    typeof weeklyBar.myUsedPpm === "number" &&
+    typeof weeklyBar.effectiveCeilingPpm === "number" &&
+    weeklyBar.effectiveCeilingPpm > 0
+  ) {
+    return weeklyBar.myUsedPpm >= weeklyBar.effectiveCeilingPpm;
+  }
+  return weeklyBar.effectiveCeilingPct > 0 && weeklyBar.utilizationOfCeilingPct >= 100;
+}
+
+export interface MemberFloorBarStatusDisplay {
+  readonly pctText: string;
+  readonly barFillPct: number;
+  readonly statusBadgeText: string | null;
+  readonly statusBadgeClass: string;
+  readonly isBlocked: boolean;
+}
+
+export function formatMemberFloorBarStatus(
+  bar: UiBudgetFloorBarView,
+  locale: UiLocale,
+): MemberFloorBarStatusDisplay {
+  const status = bar.limitStatus;
+  let pctNum = Number.isFinite(bar.utilizationOfCeilingPct)
+    ? Math.max(0, bar.utilizationOfCeilingPct)
+    : 0;
+  // Never round a still-usable near-limit share up to 100%!
+  if (status === "near_limit" && pctNum >= 100) {
+    pctNum = 99.9;
+  }
+  const pctText =
+    bar.displayUsedPctText ??
+    (status === "near_limit" && pctNum >= 99.9
+      ? "99.9%"
+      : `${pctNum.toFixed(1)}%`);
+
+  if (bar.deferredPersonalLock) {
+    return {
+      pctText,
+      barFillPct: Math.min(99.5, pctNum),
+      statusBadgeText: t(locale, "deferred_peer_sync_badge"),
+      statusBadgeClass: "fc-badge-info",
+      isBlocked: false,
+    };
+  }
+  if (status === "restricted") {
+    return {
+      pctText,
+      barFillPct: 100,
+      statusBadgeText: t(locale, "limit_status_restricted"),
+      statusBadgeClass: "fc-badge-danger",
+      isBlocked: true,
+    };
+  }
+  if (status === "pool_exhausted") {
+    return {
+      pctText,
+      barFillPct: 100,
+      statusBadgeText: t(locale, "limit_status_pool_exhausted"),
+      statusBadgeClass: "fc-badge-danger",
+      isBlocked: true,
+    };
+  }
+  if (status === "elastic_frozen") {
+    return {
+      pctText,
+      barFillPct: Math.min(100, pctNum),
+      statusBadgeText: t(locale, "limit_status_elastic_frozen"),
+      statusBadgeClass: "fc-badge-warning",
+      isBlocked: true,
+    };
+  }
+  if (status === "at_exact_limit") {
+    return {
+      pctText,
+      barFillPct: 100,
+      statusBadgeText: t(locale, "limit_status_at_exact"),
+      statusBadgeClass: "fc-badge-danger",
+      isBlocked: true,
+    };
+  }
+  if (status === "exceeded") {
+    return {
+      pctText,
+      barFillPct: 100,
+      statusBadgeText: t(locale, "limit_status_exceeded"),
+      statusBadgeClass: "fc-badge-danger",
+      isBlocked: true,
+    };
+  }
+  if (status === "near_limit") {
+    return {
+      pctText,
+      barFillPct: Math.min(99.9, pctNum),
+      statusBadgeText: t(locale, "limit_status_near"),
+      statusBadgeClass: "fc-badge-warning",
+      isBlocked: false,
+    };
+  }
+  return {
+    pctText,
+    barFillPct: Math.min(100, pctNum),
+    statusBadgeText: null,
+    statusBadgeClass: "fc-badge-info",
+    isBlocked: false,
+  };
+}
+
+export function shouldShowDeferredPeerSyncBanner(
+  snapshot: QuotaStateSnapshot,
+  memberBars: readonly UiBudgetFloorBarView[],
+  nowMs: number = Date.now(),
+): boolean {
+  if (snapshot.mode !== "authorized_family") return false;
+  if (snapshot.promptCreditsUnexpectedDrop || snapshot.zeroCreditBurnLocked) {
+    return false;
+  }
+  const lockedSet = new Set(snapshot.lockedBuckets ?? []);
+  return memberBars.some((bar) => {
+    if (!bar.deferredPersonalLock) return false;
+    if (bar.windowResetAtMs > 0 && bar.windowResetAtMs <= nowMs) return false;
+    if (bar.limitStatus === "pool_exhausted" || bar.limitStatus === "restricted") {
+      return false;
+    }
+    if (bar.poolOfficialRemainingPct !== null && bar.poolOfficialRemainingPct <= 1) {
+      return false;
+    }
+    if (lockedSet.has(bar.bucketId)) return false;
+    return true;
+  });
+}
+
+export interface FallbackBannerPresentation {
+  readonly kind: "recommended" | "needs_refresh";
+  readonly title: string;
+  readonly body: string;
+  readonly badgeBucketId: string;
+}
+
+export function resolveFallbackBannerPresentation(
+  hint: GeminiFallbackHint | null | undefined,
+  locale: UiLocale,
+): FallbackBannerPresentation | null {
+  if (!hint) return null;
+  const targetBucketId = hint.targetBucketId ?? hint.geminiBucketId;
+  if (hint.needsRefresh) {
+    const customReason = locale === "zh-CN" ? hint.reasonZh : hint.reasonEn;
+    return {
+      kind: "needs_refresh",
+      title: t(locale, "fallback_needs_refresh_title"),
+      body: customReason || t(locale, "fallback_needs_refresh_body"),
+      badgeBucketId: targetBucketId,
+    };
+  }
+  if (hint.recommended && hint.targetFresh !== false) {
+    const isGeminiTarget = targetBucketId.startsWith("gemini");
+    return {
+      kind: "recommended",
+      title: isGeminiTarget
+        ? t(locale, "gemini_fallback_title")
+        : t(locale, "fallback_alt_pool_title"),
+      body: locale === "zh-CN" ? hint.reasonZh : hint.reasonEn,
+      badgeBucketId: targetBucketId,
+    };
+  }
+  return null;
+}
+
+export function scrubUsageChangeExplanationText(
+  explanation: UsageChangeExplanation,
+  locale: UiLocale,
+): string {
+  const bucketTitle = explanation.bucketId
+    ? formatBucketLabel(explanation.bucketId, locale, true)
+    : locale === "zh-CN"
+      ? "当前配额窗口"
+      : "Current Quota Window";
+  const lines = explanation.factors.map(
+    (f) => `- ${locale === "zh-CN" ? f.labelZh : f.labelEn}`,
+  );
+  const summary = locale === "zh-CN" ? explanation.summaryZh : explanation.summaryEn;
+  const raw = [
+    locale === "zh-CN"
+      ? `[脱敏用量核对] ${bucketTitle}`
+      : `[Scrubbed Usage Check] ${bucketTitle}`,
+    ...(lines.length > 0 ? lines : [`- ${summary}`]),
+    locale === "zh-CN"
+      ? "（不含邮箱、设备号、文件路径或对话内容）"
+      : "(Zero email, device ID, file paths, or chat content)",
+  ].join("\n");
+  // Defense-in-depth scrub against accidental PII patterns
+  return raw
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[redacted]")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi, "[redacted]")
+    .replace(/[A-Za-z]:\\[^\s]+/g, "[redacted]");
+}
+
+export function formatMemberCacheTokensDisplay(
+  cacheSavings: UiCacheSavingsView | null | undefined,
+  locale: UiLocale,
+): string {
+  const tokens = cacheSavings?.cacheReadTokens ?? 0;
+  if (!Number.isFinite(tokens) || tokens <= 0) {
+    return t(locale, "swarm_ctx_not_sampled");
+  }
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(2)}M tokens`;
+  }
+  return `${(tokens / 1_000).toFixed(1)}k tokens`;
+}
+
+export interface AccountAndRecoveryTransitionResult {
+  readonly accountChanged: boolean;
+  readonly recoveredBuckets: string[];
+  readonly nextBlockedBuckets: Set<string>;
+  readonly clearTransientUi: boolean;
+  readonly clearBlockingToast: boolean;
+  readonly clearStaleBoostBucket: boolean;
+}
+
+export function computeAccountAndRecoveryTransition(params: {
+  prevSnapshot: QuotaStateSnapshot;
+  nextSnapshot: QuotaStateSnapshot;
+  prevAirGapped: boolean;
+  nextAirGapped: boolean;
+  prevBlockedBuckets: ReadonlySet<string>;
+  nextMemberBars: readonly UiBudgetFloorBarView[];
+  activeBoostBucketId: string | null;
+}): AccountAndRecoveryTransitionResult {
+  const { prevSnapshot: prev, nextSnapshot: next } = params;
+  const accountChanged =
+    next.identityGeneration !== prev.identityGeneration ||
+    next.activeAccountBlindId !== prev.activeAccountBlindId ||
+    next.confirmedAccountFingerprint !== prev.confirmedAccountFingerprint ||
+    next.mode !== prev.mode ||
+    next.pendingSwitch !== prev.pendingSwitch ||
+    params.nextAirGapped !== params.prevAirGapped;
+
+  const nextBlockedBuckets = new Set<string>();
+  for (const bar of params.nextMemberBars) {
+    if (isMemberBarBlocked(bar)) {
+      nextBlockedBuckets.add(bar.bucketId);
+    }
+  }
+
+  if (accountChanged) {
+    return {
+      accountChanged: true,
+      recoveredBuckets: [],
+      nextBlockedBuckets,
+      clearTransientUi: true,
+      clearBlockingToast: true,
+      clearStaleBoostBucket: true,
+    };
+  }
+
+  const recoveredBuckets: string[] = [];
+  for (const bucketId of params.prevBlockedBuckets) {
+    if (!nextBlockedBuckets.has(bucketId)) {
+      recoveredBuckets.push(bucketId);
+    }
+  }
+  const clearStaleBoostBucket = Boolean(
+    params.activeBoostBucketId &&
+      recoveredBuckets.includes(params.activeBoostBucketId),
+  );
+  return {
+    accountChanged: false,
+    recoveredBuckets,
+    nextBlockedBuckets,
+    clearTransientUi: false,
+    clearBlockingToast: recoveredBuckets.length > 0,
+    clearStaleBoostBucket,
+  };
 }
 
 /**
@@ -1293,6 +1730,14 @@ class FamilyControlUiController {
   private offlineBannerDismissed = false;
   private readonly collapsedGaps = new Set<string>();
   private readonly gapKeys = new Map<string, string>();
+  private activeBoostResult: {
+    bucketId: string;
+    previousCeilingPct: number;
+    result: RequestQuotaOverrideResult;
+  } | null = null;
+  private usageChangeExplanation: UsageChangeExplanation | null = null;
+  private usageChangeCopyText: string | null = null;
+  private blockedBucketKeys = new Set<string>();
   private isComposing = false;
   private deferredRenderPending: { preserveFormDrafts: boolean } | null = null;
 
@@ -1841,10 +2286,34 @@ class FamilyControlUiController {
       const next = candidateState.snapshot;
       const prev = this.view.snapshot;
       if (next.identityGeneration && prev.identityGeneration && next.identityGeneration < prev.identityGeneration) return;
-      if (next.identityGeneration !== prev.identityGeneration || next.activeAccountBlindId !== prev.activeAccountBlindId ||
-          next.mode !== prev.mode || next.pendingSwitch !== prev.pendingSwitch ||
-          candidateState.hub.airGapped !== this.view.hub.airGapped) {
+      const transition = computeAccountAndRecoveryTransition({
+        prevSnapshot: prev,
+        nextSnapshot: next,
+        prevAirGapped: this.view.hub.airGapped,
+        nextAirGapped: candidateState.hub.airGapped,
+        prevBlockedBuckets: this.blockedBucketKeys,
+        nextMemberBars: candidateState.memberBars ?? [],
+        activeBoostBucketId:
+          this.activeBoostResult &&
+          this.activeBoostResult.result.boostStatus !== "usable_now"
+            ? this.activeBoostResult.bucketId
+            : null,
+      });
+      this.blockedBucketKeys = transition.nextBlockedBuckets;
+      if (transition.accountChanged) {
         resetDrafts = true;
+        this.statusToast = null;
+        this.copyFallbackText = null;
+        this.activeBoostResult = null;
+        this.usageChangeExplanation = null;
+        this.usageChangeCopyText = null;
+        this.selfEraseArmed = false;
+        this.editingAliasKey = null;
+        this.removeProfileArmedKey = null;
+        this.joinPackageWarning = null;
+        this.connectionTestSummary = null;
+        this.lastHandoffUrl = null;
+        this.lastHandoffExpiresAtMs = null;
         this.loadedRoster = null;
         this.collapsedGaps.clear();
         this.gapKeys.clear();
@@ -1854,6 +2323,43 @@ class FamilyControlUiController {
         this.chatFamilyMembers = [];
         this.activeChatRoomId = "";
         this.chatDraftLength = 0;
+      } else {
+        if (
+          transition.clearBlockingToast &&
+          this.statusToast &&
+          (this.statusToast.kind === "danger" || this.statusToast.kind === "warning")
+        ) {
+          this.statusToast = null;
+        }
+        if (transition.clearStaleBoostBucket) {
+          this.activeBoostResult = null;
+        }
+        // If user was in pending_readback and hub now confirms >= 50%, promote smoothly
+        if (
+          this.activeBoostResult &&
+          this.activeBoostResult.result.boostStatus === "pending_readback"
+        ) {
+          const confirmedBar = (candidateState.memberBars ?? []).find(
+            (b) => b.bucketId === this.activeBoostResult?.bucketId,
+          );
+          if (confirmedBar && confirmedBar.effectiveCeilingPct >= 50) {
+            const weeklyBlocked = isPairedWeeklyExhausted(
+              confirmedBar,
+              candidateState.memberBars ?? [],
+              Date.now(),
+            );
+            this.activeBoostResult = {
+              ...this.activeBoostResult,
+              result: {
+                ...this.activeBoostResult.result,
+                requested: true,
+                boostStatus: weeklyBlocked ? "weekly_exhausted" : "usable_now",
+                usableNow: !weeklyBlocked,
+                blockingReason: weeklyBlocked ? "weekly_exhausted" : "none",
+              },
+            };
+          }
+        }
       }
       const serverLocale = normalizeUiLocale(
         candidateState.locale ??
@@ -2280,11 +2786,115 @@ class FamilyControlUiController {
       if (action === "self-boost") {
         const bucketId = target.getAttribute("data-bucket");
         if (!bucketId || this.busyAction || !this.connected) return;
-        void this.callUiTool("ui_request_grant", {bucketId, extraPpm:500_000, selfBoost:true}).then(res => {
-          const result = res?.grantResult as {requested:boolean; message:string} | undefined;
-          if (result) this.setToast(result.requested ? "success" : "warning", result.message);
+        const barBefore = this.view.memberBars.find((b) => b.bucketId === bucketId);
+        const prevCeilingPct = barBefore?.effectiveCeilingPct ?? 35;
+        void this.callUiTool("ui_request_grant", { bucketId, extraPpm: 500_000, selfBoost: true }).then((res) => {
+          const result = res?.grantResult as RequestQuotaOverrideResult | undefined;
+          if (result) {
+            this.activeBoostResult = {
+              bucketId,
+              previousCeilingPct: prevCeilingPct,
+              result,
+            };
+            if (result.boostStatus === "usable_now" || (result.requested && result.usableNow !== false)) {
+              this.statusToast = null;
+            } else if (!resolveSelfBoostCardPresentation(bucketId, result, this.locale, prevCeilingPct)) {
+              this.setToast("warning", result.message);
+            }
+          }
           this.render(false);
         });
+        return;
+      }
+
+      if (action === "boost-return-chat" || action === "dismiss-boost-result") {
+        this.activeBoostResult = null;
+        if (action === "boost-return-chat") {
+          this.statusToast = null;
+        }
+        this.render(true);
+        return;
+      }
+
+      if (action === "boost-request-weekly") {
+        const weeklyBucket =
+          target.getAttribute("data-bucket") ||
+          this.activeBoostResult?.bucketId.replace(/-5h$/i, "-weekly") ||
+          "3p-weekly";
+        this.activeTab = "chat";
+        this.render(false);
+        const bucketSelect = this.rootEl.querySelector<HTMLSelectElement>("#fc-grant-bucket");
+        if (bucketSelect) {
+          bucketSelect.value = weeklyBucket;
+          bucketSelect.focus();
+        }
+        return;
+      }
+
+      if (action === "boost-recheck" || action === "boost-refresh") {
+        if (this.busyAction || !this.connected) return;
+        void this.callUiTool("ui_refresh", { tab: "quota" }).then(() => {
+          if (action === "boost-refresh" && this.activeBoostResult?.result.boostStatus === "sample_stale") {
+            this.activeBoostResult = null;
+          }
+          this.render(false);
+        });
+        return;
+      }
+
+      if (action === "explain-usage-change") {
+        const bucketId = target.getAttribute("data-bucket") || undefined;
+        if (this.busyAction) return;
+        if (!this.connected) {
+          const localBreakdown =
+            (bucketId
+              ? this.view.snapshot.usageChangeBreakdowns?.find((b) => b.bucketId === bucketId)
+              : null) ?? this.view.snapshot.usageChangeBreakdowns?.[0] ?? null;
+          const fallbackExp: UsageChangeExplanation = {
+            ok: true,
+            bucketId: bucketId ?? localBreakdown?.bucketId ?? null,
+            breakdown: localBreakdown,
+            allBreakdowns: this.view.snapshot.usageChangeBreakdowns ?? [],
+            factors: [],
+            summaryZh: t("zh-CN", "explain_change_empty"),
+            summaryEn: t("en", "explain_change_empty"),
+          };
+          this.usageChangeExplanation = fallbackExp;
+          this.usageChangeCopyText = scrubUsageChangeExplanationText(fallbackExp, this.locale);
+          this.render(true);
+          return;
+        }
+        void this.callUiTool("ui_explain_usage_change", {
+          ...(bucketId ? { bucketId } : {}),
+          locale: this.locale,
+        }).then((res) => {
+          const exp = res?.explanation as UsageChangeExplanation | undefined;
+          if (exp) {
+            this.usageChangeExplanation = exp;
+            this.usageChangeCopyText =
+              typeof res?.copyableText === "string"
+                ? res.copyableText
+                : scrubUsageChangeExplanationText(exp, this.locale);
+            this.render(true);
+          }
+        });
+        return;
+      }
+
+      if (action === "copy-explain-change") {
+        if (this.usageChangeExplanation) {
+          const text =
+            this.usageChangeCopyText ??
+            scrubUsageChangeExplanationText(this.usageChangeExplanation, this.locale);
+          void this.copyTextWithFallback(text, t(this.locale, "toast_explain_copied"));
+        }
+        return;
+      }
+
+      if (action === "dismiss-explain-change") {
+        this.usageChangeExplanation = null;
+        this.usageChangeCopyText = null;
+        this.render(true);
         return;
       }
 
@@ -3617,45 +4227,30 @@ class FamilyControlUiController {
     ) {
       return "";
     }
-    return `
-      <div class="fc-offline-callout" role="region" aria-label="${escapeHtml(t(this.locale, "offline_banner_title"))}">
-        <div class="fc-offline-callout-head">
-          <span class="fc-offline-callout-title">${fcIcon("link", 14)}${escapeHtml(t(this.locale, "offline_banner_title"))}</span>
-          <div class="fc-row-actions">
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
-              ${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}
-            </button>
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-offline-banner" aria-label="${escapeHtml(t(this.locale, "btn_dismiss"))}">
-              ${escapeHtml(t(this.locale, "btn_dismiss"))}
-            </button>
-          </div>
-        </div>
-        <p class="fc-offline-callout-body">${escapeHtml(t(this.locale, "offline_banner_body"))}</p>
-      </div>
+    return `<div class="fc-offline-callout" role="region" aria-label="${escapeHtml(t(this.locale, "offline_banner_title"))}"><div class="fc-offline-callout-head">
+          <span class="fc-offline-callout-title">${fcIcon("link", 14)}${escapeHtml(t(this.locale, "offline_banner_title"))}</span><div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
+              ${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}</button><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-offline-banner" aria-label="${escapeHtml(t(this.locale, "btn_dismiss"))}">
+              ${escapeHtml(t(this.locale, "btn_dismiss"))}</button></div></div><p class="fc-offline-callout-body">${escapeHtml(t(this.locale, "offline_banner_body"))}</p></div>
     `;
   }
 
   private renderLanguageTogglePill(): string {
     const isZh = this.locale === "zh-CN";
-    return `
-      <div class="fc-seg" role="group" aria-label="${escapeHtml(t(this.locale, "lang_switch_aria"))}">
-        <button
+    return `<div class="fc-seg" role="group" aria-label="${escapeHtml(t(this.locale, "lang_switch_aria"))}"><button
           type="button"
           class="fc-seg-btn"
           data-action="set-locale"
           data-locale="zh-CN"
           aria-pressed="${isZh ? "true" : "false"}"
           title="${escapeHtml(t(this.locale, "lang_zh_title"))}"
-        >中文</button>
-        <button
+        >中文</button><button
           type="button"
           class="fc-seg-btn"
           data-action="set-locale"
           data-locale="en"
           aria-pressed="${!isZh ? "true" : "false"}"
           title="${escapeHtml(t(this.locale, "lang_en_title"))}"
-        >EN</button>
-      </div>
+        >EN</button></div>
     `;
   }
 
@@ -3685,9 +4280,7 @@ class FamilyControlUiController {
       const pending = !snap.syncHealth?.lastSuccessAtMs || snap.syncHealth.lastSuccessAtMs < (snap.quotaUpdatedAtMs ?? 0);
       const status = zh ? `配额采样 ${sample} · 最近同步 ${synced}${pending ? " · 家庭同步待确认" : ""} · 本机待传 ${snap.syncHealth?.pendingQueueCount ?? "—"}`
         : `Sample ${sample} · Last sync ${synced}${pending ? " · Sync pending" : ""} · Queued ${snap.syncHealth?.pendingQueueCount ?? "—"}`;
-      rows.push(`<div class="fc-banner ${hidden ? "" : "fc-banner-danger"}" role="${hidden ? "status" : "alert"}">
-        <div class="fc-banner-top"><span class="fc-banner-title">${escapeHtml(hidden ? bucketName : t(this.locale,"recon_alert_title"))}</span>
-        <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="toggle-local-gap" data-bucket="${escapeHtml(r.bucketId)}">${action}</button></div>
+      rows.push(`<div class="fc-banner ${hidden ? "" : "fc-banner-danger"}" role="${hidden ? "status" : "alert"}"><div class="fc-banner-top"><span class="fc-banner-title">${escapeHtml(hidden ? bucketName : t(this.locale,"recon_alert_title"))}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="toggle-local-gap" data-bucket="${escapeHtml(r.bucketId)}">${action}</button></div>
         ${hidden ? "" : `<div class="fc-banner-body">${escapeHtml(summary)}<br/>${escapeHtml(status)}</div>`}</div>`);
     }
     const active = new Set(this.gapKeys.values());
@@ -3695,36 +4288,82 @@ class FamilyControlUiController {
     return rows.join("");
   }
 
+  private renderSelfBoostResultCard(): string {
+    if (!this.activeBoostResult) return "";
+    const card = resolveSelfBoostCardPresentation(
+      this.activeBoostResult.bucketId,
+      this.activeBoostResult.result,
+      this.locale,
+      this.activeBoostResult.previousCeilingPct,
+    );
+    if (!card) return "";
+    const bannerToneCls =
+      card.tone === "success"
+        ? "fc-banner-info"
+        : card.tone === "danger"
+          ? "fc-banner-danger"
+          : card.tone === "warning"
+            ? "fc-banner-warning"
+            : "fc-banner-info";
+    const bucketParam =
+      card.ctaAction === "boost-request-weekly" ? card.weeklyBucketId : card.bucketId;
+    return `<div class="fc-banner ${bannerToneCls}" data-boost-state="${escapeHtml(card.state)}" role="status"><div class="fc-banner-top">
+          <span class="fc-banner-title">${fcIcon(card.tone === "success" ? "check" : "alert", 15)}${escapeHtml(card.title)}</span><div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="${escapeHtml(card.ctaAction)}" data-bucket="${escapeHtml(bucketParam)}">${escapeHtml(card.ctaLabel)}</button><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-boost-result" aria-label="${escapeHtml(t(this.locale, "btn_dismiss"))}">${fcIcon("x", 12)}</button></div></div><div class="fc-banner-body">${escapeHtml(card.body)}</div></div>
+    `;
+  }
+
+  private renderDeferredPeerSyncBanner(): string {
+    if (!shouldShowDeferredPeerSyncBanner(this.view.snapshot, this.view.memberBars, Date.now())) {
+      return "";
+    }
+    return `<div class="fc-banner fc-banner-info" data-banner="deferred-peer-sync" role="status"><div class="fc-banner-top">
+          <span class="fc-banner-title">${fcIcon("clock", 15)}${escapeHtml(t(this.locale, "deferred_peer_sync_title"))}</span>
+          <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "deferred_peer_sync_badge"))}</span></div><div class="fc-banner-body">${escapeHtml(t(this.locale, "deferred_peer_sync_banner"))}</div></div>
+    `;
+  }
+
+  private renderUsageChangeExplanationCard(): string {
+    if (!this.usageChangeExplanation) return "";
+    const exp = this.usageChangeExplanation;
+    const isZh = this.locale === "zh-CN";
+    const bucketLabel = exp.bucketId
+      ? formatBucketLabel(exp.bucketId, this.locale, true)
+      : "";
+    const itemsHtml =
+      exp.factors.length > 0
+        ? exp.factors
+            .map(
+              (f) =>
+                `<li>${escapeHtml(isZh ? f.labelZh : f.labelEn)}</li>`,
+            )
+            .join("")
+        : `<li>${escapeHtml(isZh ? exp.summaryZh : exp.summaryEn)}</li>`;
+    return `<div class="fc-banner fc-banner-info" data-banner="usage-change-explanation" role="region"><div class="fc-banner-top">
+          <span class="fc-banner-title">${fcIcon("activity", 15)}${escapeHtml(t(this.locale, "explain_change_title"))}${bucketLabel ? ` · ${escapeHtml(bucketLabel)}` : ""}</span><div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-sm" data-action="copy-explain-change">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy_explain_change"))}</button><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-explain-change" aria-label="${escapeHtml(t(this.locale, "btn_dismiss"))}">${fcIcon("x", 12)}</button></div></div><ul class="fc-banner-body" style="margin:6px 0 0 18px;padding:0;">${itemsHtml}</ul></div>
+    `;
+  }
+
   private renderSpikeAndFallbackBanners(): string {
     const parts: string[] = [];
     const spike = this.view.snapshot.spikeAlert;
     if (spike?.active && spike.bucketId) {
-      parts.push(`
-        <div class="fc-banner fc-banner-warning" role="alert">
-          <div class="fc-banner-top">
-            <span class="fc-banner-title">${fcIcon("activity", 15)}${escapeHtml(t(this.locale, "spike_alert_title"))}</span>
-          </div>
-          <div class="fc-banner-body">${escapeHtml(
+      parts.push(`<div class="fc-banner fc-banner-warning" role="alert"><div class="fc-banner-top">
+            <span class="fc-banner-title">${fcIcon("activity", 15)}${escapeHtml(t(this.locale, "spike_alert_title"))}</span></div><div class="fc-banner-body">${escapeHtml(
             t(this.locale, "spike_alert_body", {
               bucket: formatBucketLabel(spike.bucketId, this.locale, true),
               pct: (spike.deltaPpm / 10_000).toFixed(1),
             }),
-          )}</div>
-        </div>
+          )}</div></div>
       `);
     }
-    const hint = this.view.snapshot.geminiFallbackHint;
-    if (hint?.recommended) {
-      parts.push(`
-        <div class="fc-banner fc-banner-info" role="status">
-          <div class="fc-banner-top">
-            <span class="fc-banner-title">${fcIcon("layers", 15)}${escapeHtml(t(this.locale, "gemini_fallback_title"))}</span>
-            <span class="fc-badge fc-badge-info fc-mono">${escapeHtml(formatBucketLabel(hint.geminiBucketId, this.locale, true))}</span>
-          </div>
-          <div class="fc-banner-body">${escapeHtml(
-            this.locale === "zh-CN" ? hint.reasonZh : hint.reasonEn,
-          )}</div>
-        </div>
+    const fallbackBanner = resolveFallbackBannerPresentation(
+      this.view.snapshot.geminiFallbackHint,
+      this.locale,
+    );
+    if (fallbackBanner) {
+      parts.push(`<div class="fc-banner ${fallbackBanner.kind === "needs_refresh" ? "fc-banner-warning" : "fc-banner-info"}" data-fallback-kind="${escapeHtml(fallbackBanner.kind)}" role="status"><div class="fc-banner-top">
+            <span class="fc-banner-title">${fcIcon(fallbackBanner.kind === "needs_refresh" ? "refresh" : "layers", 15)}${escapeHtml(fallbackBanner.title)}</span>
+            <span class="fc-badge ${fallbackBanner.kind === "needs_refresh" ? "fc-badge-warning" : "fc-badge-info"} fc-mono">${escapeHtml(formatBucketLabel(fallbackBanner.badgeBucketId, this.locale, true))}</span></div><div class="fc-banner-body">${escapeHtml(fallbackBanner.body)}</div></div>
       `);
     }
     return parts.join("");
@@ -3749,37 +4388,23 @@ class FamilyControlUiController {
         const bucketLabel = formatBucketLabel(l.bucketId, this.locale);
         const remKey = `lease:${l.leaseId}`;
         const armed = this.reminders.has(remKey);
-        return `
-          <div class="fc-lease-row">
-            <span><strong>${escapeHtml(bucketLabel)}</strong> (${escapeHtml(kindLabel)})</span>
-            <div class="fc-row-actions">
+        return `<div class="fc-lease-row">
+            <span><strong>${escapeHtml(bucketLabel)}</strong> (${escapeHtml(kindLabel)})</span><div class="fc-row-actions">
               <span class="fc-badge fc-badge-warning fc-mono">
                 ${fcIcon("clock", 12)}~${escapeHtml(burnPctMin)}%${escapeHtml(t(this.locale, "lease_burn_per_min"))} / <span data-reset-ms="${l.expiresAtMs}">${escapeHtml(expText)}</span>
-              </span>
-              <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="arm-reminder" data-rem-key="${escapeHtml(remKey)}" data-rem-label="${escapeHtml(bucketLabel)}" data-rem-ms="${l.expiresAtMs}">
-                ${fcIcon("bell", 12)}${escapeHtml(armed ? t(this.locale, "btn_remind_armed") : t(this.locale, "btn_remind_lease"))}
-              </button>
-              <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="request-grace" data-bucket-id="${escapeHtml(l.bucketId)}" data-lease-id="${escapeHtml(l.leaseId)}">
-                ${escapeHtml(t(this.locale, "btn_request_grace"))}
-              </button>
-            </div>
-          </div>
+              </span><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="arm-reminder" data-rem-key="${escapeHtml(remKey)}" data-rem-label="${escapeHtml(bucketLabel)}" data-rem-ms="${l.expiresAtMs}">
+                ${fcIcon("bell", 12)}${escapeHtml(armed ? t(this.locale, "btn_remind_armed") : t(this.locale, "btn_remind_lease"))}</button><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="request-grace" data-bucket-id="${escapeHtml(l.bucketId)}" data-lease-id="${escapeHtml(l.leaseId)}">
+                ${escapeHtml(t(this.locale, "btn_request_grace"))}</button></div></div>
         `;
       })
       .join("");
 
-    return `
-      <div class="fc-banner fc-banner-info" role="alert">
-        <div class="fc-banner-top">
+    return `<div class="fc-banner fc-banner-info" role="alert"><div class="fc-banner-top">
           <span class="fc-banner-title">
             <span class="fc-dot" style="color:var(--l2);"></span>
             ${escapeHtml(t(this.locale, "lease_alert_title"))} (${leases.length})
           </span>
-          <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "lease_alert_badge"))}</span>
-        </div>
-        <div class="fc-lease-list">${rows}</div>
-        <div class="fc-banner-body">${escapeHtml(t(this.locale, "lease_alert_hint"))}</div>
-      </div>
+          <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "lease_alert_badge"))}</span></div><div class="fc-lease-list">${rows}</div><div class="fc-banner-body">${escapeHtml(t(this.locale, "lease_alert_hint"))}</div></div>
     `;
   }
 
@@ -3806,11 +4431,9 @@ class FamilyControlUiController {
               m: Math.max(1, Math.round(burn.minutesToExhaust)),
             });
     }
-    return `
-      <div class="fc-burn-strip fc-mono">
+    return `<div class="fc-burn-strip fc-mono">
         <span>${escapeHtml(t(this.locale, "burn_rate_prefix"))}: <strong>${escapeHtml(rateText)}</strong></span>
-        <span>${escapeHtml(t(this.locale, "burn_eta_prefix"))}: <strong>${escapeHtml(etaText)}</strong></span>
-      </div>
+        <span>${escapeHtml(t(this.locale, "burn_eta_prefix"))}: <strong>${escapeHtml(etaText)}</strong></span></div>
     `;
   }
 
@@ -3886,31 +4509,22 @@ class FamilyControlUiController {
 
     const floorHtml = params.floorBars.map(b => this.renderFloorBarBlock(b)).join("");
 
-    return `
-      <section class="fc-card${isCardBinding ? " fc-card-binding" : ""}">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">
+    return `<section class="fc-card${isCardBinding ? " fc-card-binding" : ""}"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">
               ${escapeHtml(params.poolTitle)}
               ${isCardBinding ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}
-            </h3>
-            <p class="fc-meta-note">${escapeHtml(params.poolDesc)}</p>
-          </div>
+            </h3><p class="fc-meta-note">${escapeHtml(params.poolDesc)}</p></div>
           ${
             worstTier
               ? `<span class="fc-tier-badge"><span class="fc-dot" style="color:${escapeHtml(worstTier.color)};"></span>${escapeHtml(worstTier.label)}</span>`
               : `<span class="fc-badge fc-badge-neutral">${escapeHtml(t(this.locale, "unsampled_pct_label"))}</span>`
-          }
-        </div>
+          }</div>
 
-        <div class="fc-window-block">
-          <div class="fc-line-split">
+        <div class="fc-window-block"><div class="fc-line-split">
             <span class="fc-window-name">
               ${escapeHtml(t(this.locale, "window_5h_label"))}
               ${is5hBinding ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}
             </span>
-            ${renderReadout(pct5h)}
-          </div>
+            ${renderReadout(pct5h)}</div>
           ${renderTickBar(
             pct5h,
             tier5h?.color ?? "var(--tick-off)",
@@ -3924,20 +4538,15 @@ class FamilyControlUiController {
             }
             <div class="fc-row-actions">
               <span class="fc-mono" data-reset-exact-ms="${reset5hMs ?? ""}">${exact5h ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact5h}`) : ""}</span>
-              ${renderRemindBtn(params.fiveHour, reset5hMs)}
-            </div>
-          </div>
-          ${this.renderBurnStrip(params.fiveHour?.bucketId)}
-        </div>
+              ${renderRemindBtn(params.fiveHour, reset5hMs)}</div></div>
+          ${this.renderBurnStrip(params.fiveHour?.bucketId)}</div>
 
-        <div class="fc-window-block fc-window-divider">
-          <div class="fc-line-split">
+        <div class="fc-window-block fc-window-divider"><div class="fc-line-split">
             <span class="fc-window-name">
               ${escapeHtml(t(this.locale, "window_7d_label"))}
               ${is7dBinding ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}
             </span>
-            ${renderReadout(pct7d)}
-          </div>
+            ${renderReadout(pct7d)}</div>
           ${renderTickBar(
             pct7d,
             tier7d?.color ?? "var(--tick-off)",
@@ -3951,21 +4560,16 @@ class FamilyControlUiController {
             }
             <div class="fc-row-actions">
               <span class="fc-mono" data-reset-exact-ms="${reset7dMs ?? ""}">${exact7d ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact7d}`) : ""}</span>
-              ${renderRemindBtn(params.weekly, reset7dMs)}
-            </div>
-          </div>
+              ${renderRemindBtn(params.weekly, reset7dMs)}</div></div>
           ${
             params.pace
               ? `<div class="fc-pace-strip" style="${paceStyle}" title="${escapeHtml(paceTip)}">
                    <span>${escapeHtml(t(this.locale, "pace_prefix"))}：<strong>${escapeHtml(paceLabel)}</strong></span>
-                   <span class="fc-mono">${escapeHtml(t(this.locale, "daily_allowance_label"))} <strong>${escapeHtml(dailyPct)}%${escapeHtml(t(this.locale, "per_day_suffix"))}</strong></span>
-                 </div>`
+                   <span class="fc-mono">${escapeHtml(t(this.locale, "daily_allowance_label"))} <strong>${escapeHtml(dailyPct)}%${escapeHtml(t(this.locale, "per_day_suffix"))}</strong></span></div>`
               : ""
-          }
-        </div>
+          }</div>
 
-        ${floorHtml}
-      </section>
+        ${floorHtml}</section>
     `;
   }
 
@@ -3985,58 +4589,38 @@ class FamilyControlUiController {
         : null;
     const tier = pct !== null ? getAlertTierMeta(pct, this.locale, dropAlert) : null;
 
-    return `
-      <section class="fc-card${dropAlert ? " fc-card-danger" : ""}">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "credits_card_title"))}</h3>
-            <p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_card_desc"))}</p>
-          </div>
+    return `<section class="fc-card${dropAlert ? " fc-card-danger" : ""}"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "credits_card_title"))}</h3><p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_card_desc"))}</p></div>
           ${
             credits?.userTierName
               ? `<span class="fc-badge fc-badge-info">${escapeHtml(credits.userTierName)}</span>`
               : ""
-          }
-        </div>
+          }</div>
 
         ${
           dropAlert
-            ? `<div class="fc-banner fc-banner-danger" role="alert">
-                 <div class="fc-banner-top">
-                   <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "credits_drop_alert_title"))}</span>
-                 </div>
-                 <div class="fc-banner-body">${escapeHtml(t(this.locale, "credits_drop_alert_body"))}</div>
-               </div>`
+            ? `<div class="fc-banner fc-banner-danger" role="alert"><div class="fc-banner-top">
+                   <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "credits_drop_alert_title"))}</span></div><div class="fc-banner-body">${escapeHtml(t(this.locale, "credits_drop_alert_body"))}</div></div>`
             : ""
         }
 
         ${
           hasPromptCredits
-            ? `<div class="fc-grid-3">
-                 <div class="fc-stat-cell">
+            ? `<div class="fc-grid-3"><div class="fc-stat-cell">
                    <span class="fc-stat-label">${escapeHtml(t(this.locale, "credits_available_label"))}</span>
-                   <span class="fc-stat-val fc-mono">${avail !== null && avail !== undefined ? escapeHtml(String(avail)) : "--"}</span>
-                 </div>
-                 <div class="fc-stat-cell">
+                   <span class="fc-stat-val fc-mono">${avail !== null && avail !== undefined ? escapeHtml(String(avail)) : "--"}</span></div><div class="fc-stat-cell">
                    <span class="fc-stat-label">${escapeHtml(t(this.locale, "credits_monthly_label"))}</span>
-                   <span class="fc-stat-val fc-mono">${monthly !== null && monthly !== undefined ? escapeHtml(String(monthly)) : "--"}</span>
-                 </div>
-                 <div class="fc-stat-cell">
+                   <span class="fc-stat-val fc-mono">${monthly !== null && monthly !== undefined ? escapeHtml(String(monthly)) : "--"}</span></div><div class="fc-stat-cell">
                    <span class="fc-stat-label">${escapeHtml(t(this.locale, "credits_tier_label"))}</span>
-                   <span class="fc-stat-val">${escapeHtml(credits?.userTierName ?? credits?.userTierId ?? "--")}</span>
-                 </div>
-               </div>
+                   <span class="fc-stat-val">${escapeHtml(credits?.userTierName ?? credits?.userTierId ?? "--")}</span></div></div>
                ${pct !== null ? renderTickBar(pct, tier?.color ?? "var(--l2)", "Prompt Credits", true) : ""}`
             : `<p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_not_available"))}</p>`
         }
-        <p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_flow_excluded_note"))}</p>
-      </section>
+        <p class="fc-meta-note">${escapeHtml(t(this.locale, "credits_flow_excluded_note"))}</p></section>
     `;
   }
 
   private renderSwarmTreeSvgCard(): string {
     const rollups = this.view.swarmTreeRollups ?? [];
-    const cnyRate = this.view.policy.cnyRate ?? 7.25;
     const maxTokens = Math.max(1, ...rollups.map((r) => r.totalTokens));
     const barW = 280;
     const rowH = 34;
@@ -4056,41 +4640,23 @@ class FamilyControlUiController {
           Math.round((r.compactionTokens / Math.max(1, r.totalTokens)) * totalW),
         );
         const baseW = Math.max(0, totalW - thinkW - compactW);
-        const usd = r.costMicroUsd / 1_000_000;
-        const cny = usd * cnyRate;
         const label = `${r.rootSessionKey.slice(0, 10)} · ${t(this.locale, "swarm_tree_steps", { n: r.stepsCount })}`;
-        const rightMeta = `${(r.totalTokens / 1000).toFixed(1)}k · $${usd.toFixed(2)} / ¥${cny.toFixed(2)}`;
-        return `
-          <g transform="translate(0, ${y})">
-            <text x="0" y="10" fill="var(--ink-2)" font-size="11" font-family="var(--fc-font-mono)">${escapeHtml(label)}</text>
-            <text x="460" y="10" text-anchor="end" fill="var(--ink)" font-size="11" font-family="var(--fc-font-mono)">${escapeHtml(rightMeta)}</text>
-            <rect x="0" y="15" width="${barW}" height="10" rx="3" fill="var(--tick-off)" />
-            <rect x="0" y="15" width="${baseW}" height="10" rx="3" fill="var(--accent)" />
+        const rightMeta = `${(r.totalTokens / 1000).toFixed(1)}k tokens`;
+        return `<g transform="translate(0, ${y})"><text x="0" y="10" fill="var(--ink-2)" font-size="11" font-family="var(--fc-font-mono)">${escapeHtml(label)}</text><text x="460" y="10" text-anchor="end" fill="var(--ink)" font-size="11" font-family="var(--fc-font-mono)">${escapeHtml(rightMeta)}</text><rect x="0" y="15" width="${barW}" height="10" rx="3" fill="var(--tick-off)" /><rect x="0" y="15" width="${baseW}" height="10" rx="3" fill="var(--accent)" />
             ${thinkW > 0 ? `<rect x="${baseW}" y="15" width="${thinkW}" height="10" rx="2" fill="var(--l2)" />` : ""}
             ${compactW > 0 ? `<rect x="${baseW + thinkW}" y="15" width="${compactW}" height="10" rx="2" fill="var(--l4)" />` : ""}
-            <text x="${barW + 8}" y="23" fill="var(--ink-meta)" font-size="10" font-family="var(--fc-font-mono)">${escapeHtml(t(this.locale, "swarm_tree_thinking", { k: (r.thinkingTokens / 1000).toFixed(1) }))} · ${escapeHtml(t(this.locale, "swarm_tree_compaction", { k: (r.compactionTokens / 1000).toFixed(1) }))}</text>
-          </g>
+            <text x="${barW + 8}" y="23" fill="var(--ink-meta)" font-size="10" font-family="var(--fc-font-mono)">${escapeHtml(t(this.locale, "swarm_tree_thinking", { k: (r.thinkingTokens / 1000).toFixed(1) }))} · ${escapeHtml(t(this.locale, "swarm_tree_compaction", { k: (r.compactionTokens / 1000).toFixed(1) }))}</text></g>
         `;
       })
       .join("");
 
-    return `
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_tree_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "swarm_tree_card_desc"))}</p>
-          </div>
-          <button type="button" class="fc-btn fc-btn-sm" data-action="reload-swarm-trees">
-            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_swarm_trees"))}
-          </button>
-        </div>
+    return `<section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_tree_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "swarm_tree_card_desc"))}</p></div><button type="button" class="fc-btn fc-btn-sm" data-action="reload-swarm-trees">
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_swarm_trees"))}</button></div>
         ${
           rollups.length === 0
             ? `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "swarm_tree_empty"))}</span></div>`
             : `<svg class="fc-svg-chart" viewBox="0 0 465 ${svgH}" role="img" aria-label="${escapeHtml(t(this.locale, "swarm_tree_card_title"))}">${svgRows}</svg>`
-        }
-      </section>
+        }</section>
     `;
   }
 
@@ -4099,36 +4665,17 @@ class FamilyControlUiController {
     const nowMs = Date.now();
     const bucketOptions = ["3p-5h", "gemini-5h", "3p-weekly", "gemini-weekly"];
 
-    return `
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "slot_queue_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "slot_queue_card_desc"))}</p>
-          </div>
-          <button type="button" class="fc-btn fc-btn-sm" data-action="reload-slot-queue">
-            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_slot_reload"))}
-          </button>
-        </div>
+    return `<section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "slot_queue_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "slot_queue_card_desc"))}</p></div><button type="button" class="fc-btn fc-btn-sm" data-action="reload-slot-queue">
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_slot_reload"))}</button></div>
 
-        <form id="fc-slot-reserve-form" class="fc-row-actions">
-          <select id="fc-slot-bucket" class="fc-select fc-input-sm" style="width:auto;min-width:150px;" aria-label="${escapeHtml(t(this.locale, "slot_queue_bucket_label"))}">
+        <form id="fc-slot-reserve-form" class="fc-row-actions"><select id="fc-slot-bucket" class="fc-select fc-input-sm" style="width:auto;min-width:150px;" aria-label="${escapeHtml(t(this.locale, "slot_queue_bucket_label"))}">
             ${bucketOptions
               .map(
                 (id) =>
                   `<option value="${escapeHtml(id)}">${escapeHtml(formatBucketLabel(id, this.locale, true))}</option>`,
               )
-              .join("")}
-          </select>
-          <select id="fc-slot-duration" class="fc-select fc-input-sm" style="width:auto;min-width:105px;" aria-label="${escapeHtml(t(this.locale, "slot_queue_duration_label"))}">
-            <option value="15">${escapeHtml(t(this.locale, "slot_queue_dur_15"))}</option>
-            <option value="30" selected>${escapeHtml(t(this.locale, "slot_queue_dur_30"))}</option>
-            <option value="60">${escapeHtml(t(this.locale, "slot_queue_dur_60"))}</option>
-          </select>
-          <button type="submit" class="fc-btn fc-btn-primary fc-btn-sm">
-            ${fcIcon("clock", 13)}${escapeHtml(t(this.locale, "btn_slot_reserve"))}
-          </button>
-        </form>
+              .join("")}</select><select id="fc-slot-duration" class="fc-select fc-input-sm" style="width:auto;min-width:105px;" aria-label="${escapeHtml(t(this.locale, "slot_queue_duration_label"))}"><option value="15">${escapeHtml(t(this.locale, "slot_queue_dur_15"))}</option><option value="30" selected>${escapeHtml(t(this.locale, "slot_queue_dur_30"))}</option><option value="60">${escapeHtml(t(this.locale, "slot_queue_dur_60"))}</option></select><button type="submit" class="fc-btn fc-btn-primary fc-btn-sm">
+            ${fcIcon("clock", 13)}${escapeHtml(t(this.locale, "btn_slot_reserve"))}</button></form>
 
         ${
           queue.length === 0
@@ -4136,40 +4683,34 @@ class FamilyControlUiController {
             : `<div class="fc-switch-list">
                  ${queue
                    .map(
-                     (item) => `
-                     <div class="fc-check-item">
-                       <div style="min-width:0;">
-                         <div class="fc-check-title">
+                     (item) => `<div class="fc-check-item"><div style="min-width:0;"><div class="fc-check-title">
                            ${escapeHtml(formatBucketLabel(item.bucketId, this.locale, true))}
-                           ${item.isOwn ? `<span class="fc-badge fc-badge-accent">${escapeHtml(t(this.locale, "slot_queue_own_badge"))}</span>` : ""}
-                         </div>
-                         <div class="fc-check-detail fc-mono">
-                           <span data-reset-ms="${item.reservedUntilMs}">${escapeHtml(formatCountdownLocalized(item.reservedUntilMs, nowMs, this.locale))}</span>
-                         </div>
-                       </div>
+                           ${item.isOwn ? `<span class="fc-badge fc-badge-accent">${escapeHtml(t(this.locale, "slot_queue_own_badge"))}</span>` : ""}</div><div class="fc-check-detail fc-mono">
+                           <span data-reset-ms="${item.reservedUntilMs}">${escapeHtml(formatCountdownLocalized(item.reservedUntilMs, nowMs, this.locale))}</span></div></div>
                        ${
                          item.isOwn
                            ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="release-slot" data-bucket-id="${escapeHtml(item.bucketId)}">${escapeHtml(t(this.locale, "btn_slot_release"))}</button>`
                            : `<span class="fc-badge fc-badge-neutral">${escapeHtml(item.workloadKind)}</span>`
-                       }
-                     </div>
+                       }</div>
                    `,
                    )
-                   .join("")}
-               </div>`
-        }
-      </section>
+                   .join("")}</div>`
+        }</section>
     `;
   }
 
   private renderFloorBarBlock(bar: UiBudgetFloorBarView): string {
     const label = formatBucketLabel(bar.bucketId, this.locale, true);
     const en = this.locale === "en";
+    const nowMs = Date.now();
     const full = this.findBucket(bar.bucketId)?.untouched && bar.poolOfficialRemainingPct === 100;
-    const pending = !full && (bar.poolOfficialRemainingPct === null || bar.windowResetAtMs <= Date.now());
-    const pct = bar.utilizationOfCeilingPct;
-    const caption = pending ? (en ? "Awaiting sample" : "待采样") : bar.effectiveCeilingPct <= 0 ?
-      (en ? "No allocation" : "无配额") : `${pct.toFixed(1)}%`;
+    const pending = !full && (bar.poolOfficialRemainingPct === null || bar.windowResetAtMs <= nowMs);
+    const floorStatus = formatMemberFloorBarStatus(bar, this.locale);
+    const caption = pending
+      ? (en ? "Awaiting sample" : "待采样")
+      : bar.effectiveCeilingPct <= 0
+        ? (en ? "No allocation" : "无配额")
+        : floorStatus.pctText;
     const freezeFloorPct = bar.elasticFreezeFloorPct ?? 60;
     const tailPoolFloorPct = bar.tailPoolFloorPct ?? 50;
     const tailBurstPct = bar.tailBurstMaxPct ?? bar.burstMaxPct;
@@ -4200,19 +4741,55 @@ class FamilyControlUiController {
       : bar.elasticFrozen && hasElasticPolicy
         ? "fc-badge-warning"
         : "fc-badge-info";
-    const boostAvailable = !full && !pending && this.view.snapshot.mode === "authorized_family" &&
-      /^(gemini|3p|argon)-5h$/.test(bar.bucketId) && bar.effectiveCeilingPct > 0 && bar.effectiveCeilingPct < 50;
-    return `<div class="fc-floor-box">
-      <div class="fc-row-between"><span>${escapeHtml(label)} · ${en ? "My usage (est.)" : "个人已用（估算）"}</span><strong class="fc-mono">${caption}</strong></div>
-      ${pending ? "" : `<div class="fc-elastic-track" role="img" aria-label="${escapeHtml(label)} ${caption}">
-        <div class="fc-elastic-fill" style="width:${Math.min(100,pct)}%;background:var(--l${pct >= 95 ? 5 : pct >= 80 ? 4 : 1});"></div></div>
-        <div class="fc-legend-row" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+    const boostAvailable =
+      !full &&
+      !pending &&
+      this.view.snapshot.mode === "authorized_family" &&
+      /^(gemini|3p|argon)-5h$/.test(bar.bucketId) &&
+      bar.effectiveCeilingPct > 0 &&
+      bar.effectiveCeilingPct < 50;
+    const weeklyBlocked =
+      boostAvailable &&
+      isPairedWeeklyExhausted(bar, this.view.memberBars, nowMs);
+    const pairedWeeklyId = bar.bucketId.replace(/-5h$/i, "-weekly");
+    const fillColorVar = floorStatus.isBlocked
+      ? "var(--l5)"
+      : floorStatus.barFillPct >= 95
+        ? "var(--l5)"
+        : floorStatus.barFillPct >= 80
+          ? "var(--l4)"
+          : "var(--l1)";
+    const actionBtns: string[] = [];
+    if (boostAvailable) {
+      if (weeklyBlocked) {
+        actionBtns.push(
+          `<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="boost-request-weekly" data-bucket="${escapeHtml(pairedWeeklyId)}">${escapeHtml(t(this.locale, "boost_cta_request_weekly"))}</button>`,
+        );
+      } else {
+        actionBtns.push(
+          `<button type="button" class="fc-btn fc-btn-sm" data-action="self-boost" data-bucket="${escapeHtml(bar.bucketId)}" ${!this.connected || this.busyAction ? "disabled" : ""}>${en ? "Raise to 50% · once this 5h window" : "本轮破限至 50% · 仅限 5 小时，限一次"}</button>`,
+        );
+      }
+    }
+    if (!pending && bar.bucketId.endsWith("-weekly") && bar.utilizationOfCeilingPct >= 80) {
+      actionBtns.push(
+        `<button type="button" class="fc-btn fc-btn-sm" data-action="boost-request-weekly" data-bucket="${escapeHtml(bar.bucketId)}">${escapeHtml(t(this.locale, "boost_cta_request_weekly"))}</button>`,
+      );
+    }
+    if (!pending) {
+      actionBtns.push(
+        `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="explain-usage-change" data-bucket="${escapeHtml(bar.bucketId)}">${fcIcon("activity", 12)}${escapeHtml(t(this.locale, "btn_explain_change"))}</button>`,
+      );
+    }
+    return `<div class="fc-floor-box"><div class="fc-row-between">
+        <span>${escapeHtml(label)} · ${en ? "My usage (est.)" : "个人已用（估算）"}</span><div class="fc-row-actions">
+          ${!pending && floorStatus.statusBadgeText ? `<span class="fc-badge ${floorStatus.statusBadgeClass}" style="font-size:11px;">${escapeHtml(floorStatus.statusBadgeText)}</span>` : ""}
+          <strong class="fc-mono">${escapeHtml(caption)}</strong></div></div>
+      ${pending ? "" : `<div class="fc-elastic-track" role="img" aria-label="${escapeHtml(label)} ${escapeHtml(caption)}"><div class="fc-elastic-fill" style="width:${Math.min(100, floorStatus.barFillPct)}%;background:${fillColorVar};"></div></div><div class="fc-legend-row" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
           <span>${en ? "Share of family pool · used / limit" : "占家庭总池 · 已用 / 上限"} ${bar.myUsedOfPoolPct}% / ${bar.effectiveCeilingPct}%${bar.approvedExtraPct ? ` (+${bar.approvedExtraPct}%)` : ""}</span>
-          ${stateBadgeText ? `<span class="fc-badge ${stateBadgeCls}" style="font-size:11px;">${escapeHtml(stateBadgeText)}</span>` : ""}
-        </div>`}
-      ${boostAvailable ? `<button type="button" class="fc-btn fc-btn-sm" data-action="self-boost" data-bucket="${escapeHtml(bar.bucketId)}" ${!this.connected || this.busyAction ? "disabled" : ""}>${en ? "Raise to 50% · once this 5h window" : "本轮破限至 50% · 仅限 5 小时，限一次"}</button>` : ""}
-      ${!pending && bar.bucketId.endsWith("-weekly") && pct >= 80 ? `<button type="button" class="fc-btn fc-btn-sm" data-action="switch-tab" data-tab="chat">${en ? "Request a weekly increase by vote" : "申请周提额投票"}</button>` : ""}
-    </div>`;
+          ${stateBadgeText ? `<span class="fc-badge ${stateBadgeCls}" style="font-size:11px;">${escapeHtml(stateBadgeText)}</span>` : ""}</div>`}
+      ${weeklyBlocked ? `<p class="fc-meta-note" style="margin:6px 0 0;">${escapeHtml(t(this.locale, "boost_weekly_guard_note"))}</p>` : ""}
+      ${actionBtns.length > 0 ? `<div class="fc-row-actions" style="margin-top:6px;flex-wrap:wrap;">${actionBtns.join("")}</div>` : ""}</div>`;
   }
 
   // ==========================================================================
@@ -4289,8 +4866,10 @@ class FamilyControlUiController {
       (l) => !isFlowBucketId(l.bucketId),
     ).length;
 
-    const savingsText =
-      this.view.cacheSavings?.combined ?? t(this.locale, "swarm_ctx_not_sampled");
+    const savingsText = formatMemberCacheTokensDisplay(
+      this.view.cacheSavings,
+      this.locale,
+    );
     const ss = this.view.safetyStats;
     const totalSafetyEvents =
       (ss?.sirFlashLiteCount ?? 0) +
@@ -4307,12 +4886,7 @@ class FamilyControlUiController {
 
     const extraBucketsHtml =
       extraBuckets.length > 0
-        ? `
-        <section class="fc-card">
-          <div class="fc-card-head">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "pool_extra_title"))} (${extraBuckets.length})</h3>
-          </div>
-          <div class="fc-grid-2">
+        ? `<section class="fc-card"><div class="fc-card-head"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "pool_extra_title"))} (${extraBuckets.length})</h3></div><div class="fc-grid-2">
             ${extraBuckets
               .map((b) => {
                 const rem = Math.min(100, Math.max(0, b.remainingPpm / 10_000));
@@ -4321,23 +4895,16 @@ class FamilyControlUiController {
                 const tier = getAlertTierMeta(rem, this.locale);
                 const label = formatBucketLabel(b.bucketId, this.locale);
                 const exact = formatExactResetLocalized(b.resetAtMs, nowMs, this.locale);
-                return `
-                  <div class="fc-well-row">
-                    <div class="fc-line-split">
+                return `<div class="fc-well-row"><div class="fc-line-split">
                       <span class="fc-window-name">${escapeHtml(label)}</span>
-                      <span class="fc-mono" style="font-size:12.5px;"><strong>${escapeHtml(remStr)}%</strong> / ${escapeHtml(usedStr)}%</span>
-                    </div>
+                      <span class="fc-mono" style="font-size:12.5px;"><strong>${escapeHtml(remStr)}%</strong> / ${escapeHtml(usedStr)}%</span></div>
                     ${renderTickBar(rem, tier.color, `${label} ${remStr}%`, true)}
                     <div class="fc-reset-line">
                       <span data-reset-short-ms="${b.resetAtMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(b.resetAtMs, nowMs, this.locale))}</span>
-                      <span class="fc-mono" data-reset-exact-ms="${b.resetAtMs ?? ""}">${exact ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact}`) : ""}</span>
-                    </div>
-                  </div>
+                      <span class="fc-mono" data-reset-exact-ms="${b.resetAtMs ?? ""}">${exact ? escapeHtml(`${t(this.locale, "exact_reset_label")} ${exact}`) : ""}</span></div></div>
                 `;
               })
-              .join("")}
-          </div>
-        </section>
+              .join("")}</div></section>
       `
         : "";
 
@@ -4348,16 +4915,16 @@ class FamilyControlUiController {
     return `
       ${this.renderOfflineEnrollBanner()}
       ${this.view.snapshot.identityError === "remote_ls_auth_missing" ? `<div class="fc-card" role="status">${this.locale === "en" ? "Remote-SSH needs an authenticated language server connection. Reconnect from the signed-in window and run /fc doctor on the remote host." : "Remote-SSH 缺少可用的语言服务连接或认证。请从已登录的窗口重连，在远端运行 /fc doctor。身份与配额尚未核实。"}</div>` : ""}
+      ${this.renderSelfBoostResultCard()}
+      ${this.renderDeferredPeerSyncBanner()}
+      ${this.renderUsageChangeExplanationCard()}
       ${this.renderReconciliationBanner()}
       ${this.renderSpikeAndFallbackBanners()}
       ${this.renderPeerLeaseAlertBanner()}
 
       <div class="fc-row-between">
-        <span class="fc-meta-note">${escapeHtml(t(this.locale, "no_flow_note"))}</span>
-        <button type="button" class="fc-btn fc-btn-sm" data-action="copy-status-card" title="${escapeHtml(t(this.locale, "btn_copy_status_card_title"))}">
-          ${fcIcon("copy", 13)}${escapeHtml(t(this.locale, "btn_copy_status_card"))}
-        </button>
-      </div>
+        <span class="fc-meta-note">${escapeHtml(t(this.locale, "no_flow_note"))}</span><button type="button" class="fc-btn fc-btn-sm" data-action="copy-status-card" title="${escapeHtml(t(this.locale, "btn_copy_status_card_title"))}">
+          ${fcIcon("copy", 13)}${escapeHtml(t(this.locale, "btn_copy_status_card"))}</button></div>
 
       <div class="fc-grid-2">
         ${this.renderPoolCard({
@@ -4375,62 +4942,35 @@ class FamilyControlUiController {
           weekly: claude7d,
           pace: claudePace,
           floorBars: claudeBar,
-        })}
-      </div>
+        })}</div>
 
       ${extraBucketsHtml}
       ${this.view.memberBars.filter(b => !/^(3p|gemini)-/.test(b.bucketId)).map(b => this.renderFloorBarBlock(b)).join("")}
 
       ${this.renderPromptCreditsCard()}
 
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_ctx_card_title"))}</h3>
-          <div class="fc-row-actions">
-            <span class="fc-badge fc-badge-neutral">${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "swarm_ctx_local_badge"))}</span>
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="reload-safety-stats" title="${escapeHtml(t(this.locale, "btn_refresh"))}">
-              ${fcIcon("refresh", 12)}
-            </button>
-          </div>
-        </div>
-        <div class="fc-grid-5">
-          <div class="fc-stat-cell">
+      <section class="fc-card"><div class="fc-card-head"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "swarm_ctx_card_title"))}</h3><div class="fc-row-actions">
+            <span class="fc-badge fc-badge-neutral">${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "swarm_ctx_local_badge"))}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="reload-safety-stats" title="${escapeHtml(t(this.locale, "btn_refresh"))}">
+              ${fcIcon("refresh", 12)}</button></div></div><div class="fc-grid-5"><div class="fc-stat-cell">
             <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_tokens_label"))}</span>
-            <span class="fc-stat-val fc-mono">${escapeHtml(ctxTokensText)}</span>
-          </div>
-          <div class="fc-stat-cell">
+            <span class="fc-stat-val fc-mono">${escapeHtml(ctxTokensText)}</span></div><div class="fc-stat-cell">
             <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_cache_label"))}</span>
-            <span class="fc-stat-val fc-mono">${escapeHtml(cacheRatioText)}</span>
-          </div>
-          <div class="fc-stat-cell">
+            <span class="fc-stat-val fc-mono">${escapeHtml(cacheRatioText)}</span></div><div class="fc-stat-cell">
             <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_leases_label"))}</span>
-            <span class="fc-stat-val fc-mono">${leaseCount > 0 ? String(leaseCount) : escapeHtml(t(this.locale, "swarm_ctx_idle_val"))}</span>
-          </div>
-          <div class="fc-stat-cell">
-            <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_savings_label"))}</span>
-            <span class="fc-stat-val fc-mono">${escapeHtml(savingsText)}</span>
-          </div>
-          <div class="fc-stat-cell">
+            <span class="fc-stat-val fc-mono">${leaseCount > 0 ? String(leaseCount) : escapeHtml(t(this.locale, "swarm_ctx_idle_val"))}</span></div><div class="fc-stat-cell">
+            <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_cache_tokens_label"))}</span>
+            <span class="fc-stat-val fc-mono">${escapeHtml(savingsText)}</span></div><div class="fc-stat-cell">
             <span class="fc-stat-label">${escapeHtml(t(this.locale, "swarm_ctx_safety_label"))}</span>
-            <span class="fc-stat-val fc-mono" style="font-size:13px;">${escapeHtml(safetyText)}</span>
-          </div>
-        </div>
-      </section>
+            <span class="fc-stat-val fc-mono" style="font-size:13px;">${escapeHtml(safetyText)}</span></div></div></section>
 
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "autopilot_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "autopilot_card_desc"))}</p>
-          </div>
+      <section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "autopilot_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "autopilot_card_desc"))}</p></div>
           <span class="fc-badge ${canAttachContextPill ? "fc-badge-success" : "fc-badge-neutral"}">
             ${escapeHtml(
               canAttachContextPill
                 ? t(this.locale, "surface_chat_active")
                 : t(this.locale, "surface_global_inactive"),
             )}
-          </span>
-        </div>
+          </span></div>
 
         ${
           visiblePace.length > 0
@@ -4461,27 +5001,18 @@ class FamilyControlUiController {
                             days: p.projectedDaysLeft.toFixed(1),
                           })
                         : t(this.locale, "pace_steady_label");
-                    return `
-                      <div class="fc-well-row" title="${escapeHtml(paceTip)}">
-                        <div class="fc-row-between">
+                    return `<div class="fc-well-row" title="${escapeHtml(paceTip)}"><div class="fc-row-between">
                           <span class="fc-window-name">${escapeHtml(formatBucketLabel(p.bucketId, this.locale, true))}</span>
-                          <span class="fc-badge ${badgeCls}">${escapeHtml(localizePaceBadge(p.badge, this.locale))}</span>
-                        </div>
-                        <div class="fc-reset-line">
+                          <span class="fc-badge ${badgeCls}">${escapeHtml(localizePaceBadge(p.badge, this.locale))}</span></div><div class="fc-reset-line">
                           <span>${escapeHtml(statsLine)}</span>
-                          <span class="fc-mono">${escapeHtml(projLine)}</span>
-                        </div>
-                      </div>
+                          <span class="fc-mono">${escapeHtml(projLine)}</span></div></div>
                     `;
                   })
-                  .join("")}
-              </div>`
+                  .join("")}</div>`
             : ""
         }
 
-        <div class="fc-row-between">
-          <div class="fc-row-actions">
-            <button
+        <div class="fc-row-between"><div class="fc-row-actions"><button
               type="button"
               class="fc-btn fc-btn-primary"
               data-action="inject-pill"
@@ -4493,8 +5024,7 @@ class FamilyControlUiController {
                 this.pillAttached
                   ? t(this.locale, "btn_update_pill")
                   : t(this.locale, "btn_inject_pill"),
-              )}
-            </button>
+              )}</button>
             ${
               canAttachContextPill && this.pillAttached
                 ? `<button type="button" class="fc-btn fc-btn-sm" data-action="clear-pill">${escapeHtml(t(this.locale, "btn_clear_pill"))}</button>`
@@ -4503,23 +5033,17 @@ class FamilyControlUiController {
             ${
               canSendMessage
                 ? `<button type="button" class="fc-btn ${isHeavyContext ? "fc-btn-primary" : ""}" data-action="send-compact">
-                     ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_compact"))}
-                   </button>
-                   <button type="button" class="fc-btn" data-action="send-weekly-report">
-                     ${fcIcon("activity", 13)}${escapeHtml(t(this.locale, "btn_send_weekly_report"))}
-                   </button>`
+                     ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_compact"))}</button><button type="button" class="fc-btn" data-action="send-weekly-report">
+                     ${fcIcon("activity", 13)}${escapeHtml(t(this.locale, "btn_send_weekly_report"))}</button>`
                 : ""
-            }
-          </div>
+            }</div>
           <span class="fc-meta-note">
             ${escapeHtml(
               canAttachContextPill
                 ? t(this.locale, "pill_helper_enabled")
                 : t(this.locale, "pill_helper_disabled"),
             )}
-          </span>
-        </div>
-      </section>
+          </span></div></section>
 
       ${isGlobalLikeSurface ? `<div class="fc-grid-2">${this.renderSwarmTreeSvgCard()}${this.renderSlotQueueCard()}</div>` : this.renderSlotQueueCard()}
     `;
@@ -4561,8 +5085,7 @@ class FamilyControlUiController {
     const valText = granted
       ? t(this.locale, "family_perm_yes")
       : t(this.locale, "family_perm_no");
-    return `
-      <span class="fc-perm-chip ${granted ? "fc-perm-yes" : "fc-perm-no"}">
+    return `<span class="fc-perm-chip ${granted ? "fc-perm-yes" : "fc-perm-no"}">
         ${fcIcon(granted ? "check" : "x", 11)}
         <span>${escapeHtml(label)}</span>
         <strong>${escapeHtml(valText)}</strong>
@@ -4641,18 +5164,12 @@ class FamilyControlUiController {
       );
     }
 
-    return `
-      <div class="fc-banner ${bannerCls}" role="alert">
-        <div class="fc-banner-top">
+    return `<div class="fc-banner ${bannerCls}" role="alert"><div class="fc-banner-top">
           <span class="fc-banner-title">
             ${fcIcon(sev === "ok" ? "shield" : "alert", 15)}
             ${escapeHtml(t(this.locale, titleKey))}
-          </span>
-        </div>
-        <div class="fc-banner-body" style="display:flex;flex-direction:column;gap:4px;">
-          ${lines.join("")}
-        </div>
-      </div>
+          </span></div><div class="fc-banner-body" style="display:flex;flex-direction:column;gap:4px;">
+          ${lines.join("")}</div></div>
     `;
   }
 
@@ -4694,22 +5211,12 @@ class FamilyControlUiController {
         ? `${m.liveWindowUsedPct.toFixed(1)}%`
         : "--";
 
-    return `
-      <article class="fc-roster-card${pres.cardExtraCls}">
-        <div class="fc-acct-top">
-          <div class="fc-acct-ident">
-            <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(m.nickname))}</span>
-            <div class="fc-brand-titles">
-              <div class="fc-acct-name-row">
+    return `<article class="fc-roster-card${pres.cardExtraCls}"><div class="fc-acct-top"><div class="fc-acct-ident">
+            <span class="fc-monogram" aria-hidden="true">${escapeHtml(initialMonogram(m.nickname))}</span><div class="fc-brand-titles"><div class="fc-acct-name-row">
                 <span class="fc-acct-name fc-blur-target">${escapeHtml(m.nickname)}</span>
-                <span class="fc-badge ${m.role === "admin" ? "fc-badge-accent" : "fc-badge-neutral"}">${escapeHtml(roleLabel)}</span>
-              </div>
-              <span class="fc-acct-email fc-mono fc-blur-target">${escapeHtml(maskedEmail)}</span>
-            </div>
-          </div>
-          ${this.renderPluginStatusBadge(m.activeStatus)}
-        </div>
-        <div class="fc-meta-note">${escapeHtml(pres.runtimeStatusLine)}</div>
+                <span class="fc-badge ${m.role === "admin" ? "fc-badge-accent" : "fc-badge-neutral"}">${escapeHtml(roleLabel)}</span></div>
+              <span class="fc-acct-email fc-mono fc-blur-target">${escapeHtml(maskedEmail)}</span></div></div>
+          ${this.renderPluginStatusBadge(m.activeStatus)}</div><div class="fc-meta-note">${escapeHtml(pres.runtimeStatusLine)}</div>
         ${
           pres.multiDeviceNote
             ? `<div class="fc-meta-note" style="color:var(--l3);font-weight:500;">${fcIcon("shield", 12)} ${escapeHtml(pres.multiDeviceNote)}</div>`
@@ -4719,16 +5226,14 @@ class FamilyControlUiController {
         <div class="fc-acct-badges">
           <span class="fc-meta-note">${escapeHtml(t(this.locale, "family_last_contact"))} ${m.lastSeenMs ? escapeHtml(new Date(m.lastSeenMs).toLocaleString(this.locale)) : "—"}</span>
           <span class="fc-badge fc-badge-${pres.badgeVariant}">${fcIcon(pres.badgeIcon, 12)}${escapeHtml(pres.badgeLabel)}</span>
-          ${pres.displayVersion ? `<span class="fc-badge fc-badge-neutral fc-mono">v${escapeHtml(pres.displayVersion)}</span>` : ""}
-        </div>
+          ${pres.displayVersion ? `<span class="fc-badge fc-badge-neutral fc-mono">v${escapeHtml(pres.displayVersion)}</span>` : ""}</div>
 
         <div class="fc-perm-grid">
           ${this.renderPermissionChip(t(this.locale, "family_perm_antigravity"), m.permissions.antigravity)}
           ${this.renderPermissionChip(t(this.locale, "family_perm_google_one"), m.permissions.googleOne)}
           ${this.renderPermissionChip(t(this.locale, "family_perm_youtube"), m.permissions.youtubePremium)}
           ${this.renderPermissionChip(t(this.locale, "family_perm_gemini"), m.permissions.geminiPro)}
-          ${this.renderPermissionChip(t(this.locale, "family_perm_play"), m.permissions.playFamily)}
-        </div>
+          ${this.renderPermissionChip(t(this.locale, "family_perm_play"), m.permissions.playFamily)}</div>
 
         <div class="fc-tag-rail">
           ${
@@ -4737,14 +5242,11 @@ class FamilyControlUiController {
                   .map((tag) => `<span class="fc-tag-chip fc-blur-target">${escapeHtml(tag)}</span>`)
                   .join("")
               : `<span class="fc-meta-note">${escapeHtml(t(this.locale, "family_no_tags"))}</span>`
-          }
-        </div>
+          }</div>
 
         <div class="fc-row-between" style="padding-top:4px;border-top:1px solid var(--border);margin-top:auto;">
           ${this.renderMemberUsage(m.accountBlindId) || `<span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_window_label"))}: <strong>${escapeHtml(windowPctStr)}</strong></span>`}
-          <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_today_label"))}: <strong style="color:var(--ink);">${m.todayUsage.stepsCount}</strong></span>
-        </div>
-      </article>
+          <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_today_label"))}: <strong style="color:var(--ink);">${m.todayUsage.stepsCount}</strong></span></div></article>
     `;
   }
 
@@ -4752,17 +5254,10 @@ class FamilyControlUiController {
     violations: PolicyViolationAlert[],
     memberMap: Map<string, DecryptedRosterMember>,
   ): string {
-    return `
-      <section class="fc-card${violations.length > 0 ? " fc-card-danger" : ""}">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "family_violations_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "family_violations_desc"))}</p>
-          </div>
+    return `<section class="fc-card${violations.length > 0 ? " fc-card-danger" : ""}"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "family_violations_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "family_violations_desc"))}</p></div>
           <span class="fc-badge ${violations.length > 0 ? "fc-badge-danger" : "fc-badge-success"} fc-mono">
             ${violations.length}
-          </span>
-        </div>
+          </span></div>
         ${
           violations.length === 0
             ? `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "family_violations_empty"))}</span></div>`
@@ -4779,25 +5274,15 @@ class FamilyControlUiController {
                      const bucketText = v.bucketId
                        ? formatBucketLabel(v.bucketId, this.locale, true)
                        : "";
-                     return `
-                       <div class="fc-violation-row">
-                         <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
-                           <div class="fc-row-actions">
+                     return `<div class="fc-violation-row"><div style="min-width:0;display:flex;flex-direction:column;gap:3px;"><div class="fc-row-actions">
                              <span class="fc-badge ${v.actorRole === "admin" ? "fc-badge-danger" : "fc-badge-warning"}">${escapeHtml(roleLabel)}</span>
-                             <strong class="fc-blur-target" style="font-size:12.5px;">${escapeHtml(actorLabel)}</strong>
-                           </div>
-                           <div style="font-size:12px;color:var(--ink-2);">
-                             ${escapeHtml(kindText)}${bucketText ? ` · <span class="fc-mono">${escapeHtml(bucketText)}</span>` : ""}
-                           </div>
-                         </div>
-                         <span class="fc-meta-note fc-mono">${escapeHtml(formatLocalDateTime(v.occurredAtMs))}</span>
-                       </div>
+                             <strong class="fc-blur-target" style="font-size:12.5px;">${escapeHtml(actorLabel)}</strong></div><div style="font-size:12px;color:var(--ink-2);">
+                             ${escapeHtml(kindText)}${bucketText ? ` · <span class="fc-mono">${escapeHtml(bucketText)}</span>` : ""}</div></div>
+                         <span class="fc-meta-note fc-mono">${escapeHtml(formatLocalDateTime(v.occurredAtMs))}</span></div>
                      `;
                    })
-                   .join("")}
-               </div>`
-        }
-      </section>
+                   .join("")}</div>`
+        }</section>
     `;
   }
 
@@ -4818,52 +5303,34 @@ class FamilyControlUiController {
       : t(this.locale, "family_card_title") + (roster?.familyId && !this.view.hub.airGapped
         ? (zh ? " · 当前家庭 " : " · Active family ") + roster.familyId.slice(0,8) : "");
     const otherCards = (roster?.readOnlyFamilies ?? []).map(f =>
-      `<section class="fc-card"><div class="fc-card-head">
-         <div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("users",15)}${zh?"已加入的家庭":"Saved family"} · ${escapeHtml(f.familyId.slice(0,8))}</h3>
-         <p class="fc-card-desc">${zh?"仅查看成员用量，不参与当前账号的配额和限制。":"Usage only. Does not affect the current account."}</p></div>
+      `<section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("users",15)}${zh?"已加入的家庭":"Saved family"} · ${escapeHtml(f.familyId.slice(0,8))}</h3><p class="fc-card-desc">${zh?"仅查看成员用量，不参与当前账号的配额和限制。":"Usage only. Does not affect the current account."}</p></div>
          <span class="fc-badge fc-badge-neutral">${zh?"只读":"Read only"}</span></div>
          ${f.unavailable ? '<div class="fc-meta-note">'+(zh?"暂时无法查看，请检查连接或成员权限。":"Unavailable. Check connection or access.")+'</div>'
-           : '<div class="fc-roster-grid">' + f.members.map(m=>this.renderRosterMemberCard(m)).join("") + '</div>'}
-       </section>`).join("");
+           : '<div class="fc-roster-grid">' + f.members.map(m=>this.renderRosterMemberCard(m)).join("") + '</div>'}</section>`).join("");
 
     return `
       ${this.renderOfflineEnrollBanner()}
       ${this.renderUnmonitoredBanner(analysis, memberMap)}
 
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${fcIcon("users", 15)}${escapeHtml(currentLabel)}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "family_card_desc"))}</p>
-          </div>
-          <button
+      <section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("users", 15)}${escapeHtml(currentLabel)}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "family_card_desc"))}</p></div><button
             type="button"
             class="fc-btn fc-btn-sm"
             data-action="reload-roster"
             ${this.busyAction === "ui_get_roster" ? "disabled" : ""}
             title="${escapeHtml(t(this.locale, "btn_reload_roster_title"))}"
           >
-            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_roster"))}
-          </button>
-        </div>
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_roster"))}</button></div>
 
         ${
           !enrolled || personal
-            ? `<div class="fc-well-row">
-                 <div class="fc-row-between">
-                   <span class="fc-meta-note">${escapeHtml(personal ? (zh ? "此账号不向旧家庭上报用量，也不受旧家庭限制。" : "No usage reporting or limits from your previous family.") : t(this.locale, "family_empty_unenrolled"))}</span>
-                   <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
-                     ${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}
-                   </button>
-                 </div>
-               </div>`
+            ? `<div class="fc-well-row"><div class="fc-row-between">
+                   <span class="fc-meta-note">${escapeHtml(personal ? (zh ? "此账号不向旧家庭上报用量，也不受旧家庭限制。" : "No usage reporting or limits from your previous family.") : t(this.locale, "family_empty_unenrolled"))}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
+                     ${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}</button></div></div>`
             : members.length === 0
               ? `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "family_empty_members"))}</span></div>`
               : `<div class="fc-roster-grid">
-                   ${members.map((m) => this.renderRosterMemberCard(m)).join("")}
-                 </div>`
-        }
-      </section>
+                   ${members.map((m) => this.renderRosterMemberCard(m)).join("")}</div>`
+        }</section>
 
       ${personal ? "" : this.renderViolationsCard(violations, memberMap)}
       ${otherCards}
@@ -4911,26 +5378,21 @@ class FamilyControlUiController {
       ? ""
       : formatExactResetLocalized(slot.resetAtMs, nowMs, this.locale);
 
-    return `
-      <div class="fc-acct-slot">
-        <div class="fc-row-between" style="font-size:12.5px;">
+    return `<div class="fc-acct-slot"><div class="fc-row-between" style="font-size:12.5px;">
           <span style="color:var(--ink-2);">${escapeHtml(label)}</span>
           ${
             activePending
               ? `<span class="fc-badge fc-badge-success fc-mono">${escapeHtml(t(this.locale, "accounts_est_reset"))}</span>`
               : `<span class="fc-mono" style="color:var(--ink);font-weight:600;">${inactivePromoted ? "&approx;" : ""}${escapeHtml(remStr)}%</span>`
-          }
-        </div>
+          }</div>
         ${activePending ? "" : renderTickBar(remPct, tier.color, `${label} ${remStr}%`, true)}
         ${
           hasFutureReset
             ? `<div class="fc-reset-line">
                  <span data-reset-short-ms="${slot.resetAtMs ?? ""}">${escapeHtml(formatCountdownShortLocalized(slot.resetAtMs, nowMs, this.locale))}</span>
-                 <span class="fc-mono">${escapeHtml(exact)}</span>
-               </div>`
+                 <span class="fc-mono">${escapeHtml(exact)}</span></div>`
             : ""
-        }
-      </div>
+        }</div>
     `;
   }
 
@@ -4977,33 +5439,21 @@ class FamilyControlUiController {
           ? t(this.locale, "accounts_badge_family")
           : t(this.locale, "accounts_badge_bypass");
 
-    return `
-      <article class="fc-acct-card${isActive ? " fc-acct-card-active" : ""}">
-        <div class="fc-acct-top">
-          <div class="fc-acct-ident">
+    return `<article class="fc-acct-card${isActive ? " fc-acct-card-active" : ""}"><div class="fc-acct-top"><div class="fc-acct-ident">
             ${this.renderAccountAvatarBadge(profile.avatarDataUrl, primaryTitle)}
-            <div class="fc-brand-titles">
-              <div class="fc-acct-name-row">
+            <div class="fc-brand-titles"><div class="fc-acct-name-row">
                 <span class="fc-acct-name fc-blur-target">${escapeHtml(primaryTitle)}</span>
                 ${
                   allowEdit && !isEditing
                     ? `<button type="button" class="fc-btn fc-btn-ghost fc-btn-icon" data-action="start-edit-alias" data-profile-key="${escapeHtml(profile.profileKey)}" title="${escapeHtml(t(this.locale, "accounts_alias_edit"))}" aria-label="${escapeHtml(t(this.locale, "accounts_alias_edit"))}">${fcIcon("edit", 12)}</button>`
                     : ""
-                }
-              </div>
-              <span class="fc-acct-email fc-mono fc-blur-target">${escapeHtml(emailShown)}</span>
-            </div>
-          </div>
-          ${profile.planTier ? `<span class="fc-badge fc-badge-neutral">${escapeHtml(profile.planTier)}</span>` : ""}
-        </div>
+                }</div>
+              <span class="fc-acct-email fc-mono fc-blur-target">${escapeHtml(emailShown)}</span></div></div>
+          ${profile.planTier ? `<span class="fc-badge fc-badge-neutral">${escapeHtml(profile.planTier)}</span>` : ""}</div>
 
         ${
           isEditing
-            ? `<form id="fc-alias-form" class="fc-alias-form" data-profile-key="${escapeHtml(profile.profileKey)}">
-                 <input id="fc-alias-input" type="text" maxlength="32" class="fc-input fc-input-sm" value="${escapeHtml(profile.alias)}" placeholder="${escapeHtml(t(this.locale, "accounts_alias_placeholder"))}" />
-                 <button type="submit" class="fc-btn fc-btn-primary fc-btn-sm">${escapeHtml(t(this.locale, "accounts_alias_save"))}</button>
-                 <button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="cancel-edit-alias">${escapeHtml(t(this.locale, "accounts_alias_cancel"))}</button>
-               </form>`
+            ? `<form id="fc-alias-form" class="fc-alias-form" data-profile-key="${escapeHtml(profile.profileKey)}"><input id="fc-alias-input" type="text" maxlength="32" class="fc-input fc-input-sm" value="${escapeHtml(profile.alias)}" placeholder="${escapeHtml(t(this.locale, "accounts_alias_placeholder"))}" /><button type="submit" class="fc-btn fc-btn-primary fc-btn-sm">${escapeHtml(t(this.locale, "accounts_alias_save"))}</button><button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="cancel-edit-alias">${escapeHtml(t(this.locale, "accounts_alias_cancel"))}</button></form>`
             : ""
         }
 
@@ -5012,8 +5462,7 @@ class FamilyControlUiController {
           <span class="fc-badge ${modeBadgeCls}">
             ${escapeHtml(modeBadgeText)}
           </span>
-          ${profile.needsRelogin ? `<span class="fc-badge fc-badge-danger">${escapeHtml(t(this.locale, "accounts_badge_relogin"))}</span>` : ""}
-        </div>
+          ${profile.needsRelogin ? `<span class="fc-badge fc-badge-danger">${escapeHtml(t(this.locale, "accounts_badge_relogin"))}</span>` : ""}</div>
 
         ${matchingSlots.map((slot) => this.renderAccountSlotRow(slot, nowMs, isActive, profile.syncedAtMs)).join("")}
 
@@ -5022,14 +5471,10 @@ class FamilyControlUiController {
           ${
             allowEdit && !isActive
               ? isRemoveArmed
-                ? `<div class="fc-row-actions">
-                     <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="confirm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${escapeHtml(t(this.locale, "accounts_remove_confirm"))}</button>
-                     <button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="arm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${escapeHtml(t(this.locale, "btn_cancel"))}</button>
-                   </div>`
+                ? `<div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="confirm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${escapeHtml(t(this.locale, "accounts_remove_confirm"))}</button><button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="arm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${escapeHtml(t(this.locale, "btn_cancel"))}</button></div>`
                 : `<button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="arm-remove-profile" data-profile-key="${escapeHtml(profile.profileKey)}">${fcIcon("trash", 12)}${escapeHtml(t(this.locale, "accounts_remove_btn"))}</button>`
               : ""
-          }
-        </div>
+          }</div>
         ${
           allowEdit && !isActive
             ? `<div class="fc-row-actions">
@@ -5038,11 +5483,9 @@ class FamilyControlUiController {
                      ? `<button type="button" class="fc-btn fc-btn-primary fc-btn-sm" data-action="switch-account-direct" data-profile-key="${escapeHtml(profile.profileKey)}" ${this.busyAction === "ui_switch_account" ? "disabled" : ""}>${this.locale === "zh-CN" ? "一键切换账号" : "Switch Now"}</button>`
                      : ""
                  }
-                 <button type="button" class="fc-btn fc-btn-sm" data-action="switch-target" data-profile-key="${escapeHtml(profile.profileKey)}">${this.locale === "zh-CN" ? "设为切换目标" : "Select target"}</button>
-               </div>`
+                 <button type="button" class="fc-btn fc-btn-sm" data-action="switch-target" data-profile-key="${escapeHtml(profile.profileKey)}">${this.locale === "zh-CN" ? "设为切换目标" : "Select target"}</button></div>`
             : ""
-        }
-      </article>
+        }</article>
     `;
   }
 
@@ -5126,86 +5569,55 @@ class FamilyControlUiController {
       !activeKey || activeKey === intent.from ? t(this.locale,"toast_account_menu_guide") : (zh?"当前登录与目标不符":"Different account detected");
 
     return `
-      ${intent && target ? `<section class="fc-card"><strong>${zh?"切换目标":"Target"} · ${escapeHtml(target.alias || target.displayName || maskEmailAddress(target.email))}</strong>
-        <p>${escapeHtml(subStatus)}</p><p>${zh?"本机任务 / 家庭占用":"Local tasks / family leases"} · ${safety?.activeLocalConversations ?? "—"} / ${this.view.hub.airGapped ? "—" : safety?.peerActiveLeases ?? "—"}</p>
-        <button type="button" class="fc-btn fc-btn-sm" data-action="refresh">${zh?"重新检测":"Check again"}</button>
-        <button type="button" class="fc-btn fc-btn-sm" data-action="cancel-switch">${zh?"结束核对":"Dismiss"}</button></section>` : ""}
-      <section class="fc-acct-live-bar">
-        <div class="fc-acct-live-meta">
+      ${intent && target ? `<section class="fc-card"><strong>${zh?"切换目标":"Target"} · ${escapeHtml(target.alias || target.displayName || maskEmailAddress(target.email))}</strong><p>${escapeHtml(subStatus)}</p><p>${zh?"本机任务 / 家庭占用":"Local tasks / family leases"} · ${safety?.activeLocalConversations ?? "—"} / ${this.view.hub.airGapped ? "—" : safety?.peerActiveLeases ?? "—"}</p><button type="button" class="fc-btn fc-btn-sm" data-action="refresh">${zh?"重新检测":"Check again"}</button><button type="button" class="fc-btn fc-btn-sm" data-action="cancel-switch">${zh?"结束核对":"Dismiss"}</button></section>` : ""}
+      <section class="fc-acct-live-bar"><div class="fc-acct-live-meta">
           ${this.renderAccountAvatarBadge(activeProfile?.avatarDataUrl, activeName)}
-          <div class="fc-brand-titles">
-            <div class="fc-row-actions">
+          <div class="fc-brand-titles"><div class="fc-row-actions">
               <strong class="fc-acct-name fc-blur-target">${escapeHtml(activeName)}</strong>
               <span class="fc-mono fc-blur-target" style="font-size:12px;color:var(--ink-2);">${escapeHtml(activeEmailMasked)}</span>
               <span class="fc-badge ${modeCls}">${escapeHtml(modeText)}</span>
-              <span class="fc-badge fc-badge-success"><span class="fc-dot" style="color:var(--l1);"></span>${escapeHtml(t(this.locale, "accounts_live_isolation_badge"))}</span>
-            </div>
-            <span class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_live_hint"))}</span>
-          </div>
-        </div>
-        <div class="fc-row-actions">
-          <button
+              <span class="fc-badge fc-badge-success"><span class="fc-dot" style="color:var(--l1);"></span>${escapeHtml(t(this.locale, "accounts_live_isolation_badge"))}</span></div>
+            <span class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_live_hint"))}</span></div></div><div class="fc-row-actions"><button
             type="button"
             class="fc-btn fc-btn-sm fc-btn-primary"
             data-action="refresh"
             ${this.busyAction === "ui_refresh" ? "disabled" : ""}
             title="${escapeHtml(t(this.locale, "btn_refresh_account_title"))}"
           >
-            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_refresh_account"))}
-          </button>
-          <button
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_refresh_account"))}</button><button
             type="button"
             class="fc-btn fc-btn-sm"
             data-action="open-menu-guide"
             title="${escapeHtml(t(this.locale, "btn_open_menu_guide_title"))}"
           >
-            ${fcIcon("external", 13)}${escapeHtml(t(this.locale, "btn_open_menu_guide"))}
-          </button>
-        </div>
-      </section>
+            ${fcIcon("external", 13)}${escapeHtml(t(this.locale, "btn_open_menu_guide"))}</button></div></section>
 
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "accounts_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "accounts_card_desc"))}</p>
-          </div>
-          <div class="fc-row-actions">
-            <button
+      <section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "accounts_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "accounts_card_desc"))}</p></div><div class="fc-row-actions"><button
               type="button"
               class="fc-btn fc-btn-sm ${this.accountGeminiOnly ? "fc-btn-primary" : "fc-btn-ghost"}"
               data-action="toggle-acct-gemini-only"
               aria-pressed="${this.accountGeminiOnly ? "true" : "false"}"
             >
-              ${escapeHtml(t(this.locale, this.accountGeminiOnly ? "accounts_gemini_only" : "accounts_all_pools"))}
-            </button>
-            <button
+              ${escapeHtml(t(this.locale, this.accountGeminiOnly ? "accounts_gemini_only" : "accounts_all_pools"))}</button><button
               type="button"
               class="fc-btn fc-btn-sm fc-btn-ghost"
               data-action="toggle-email-mask"
               aria-pressed="${this.maskEmails ? "true" : "false"}"
             >
               ${fcIcon(this.maskEmails ? "eye" : "eyeOff", 13)}
-              ${escapeHtml(t(this.locale, this.maskEmails ? "accounts_show_emails" : "accounts_mask_emails"))}
-            </button>
-            <div class="fc-seg" role="group">
-              <button
+              ${escapeHtml(t(this.locale, this.maskEmails ? "accounts_show_emails" : "accounts_mask_emails"))}</button><div class="fc-seg" role="group"><button
                 type="button"
                 class="fc-seg-btn"
                 data-action="set-acct-window"
                 data-win="5h"
                 aria-pressed="${this.accountWindow === "5h" ? "true" : "false"}"
-              >${escapeHtml(t(this.locale, "accounts_win_5h"))}</button>
-              <button
+              >${escapeHtml(t(this.locale, "accounts_win_5h"))}</button><button
                 type="button"
                 class="fc-seg-btn"
                 data-action="set-acct-window"
                 data-win="weekly"
                 aria-pressed="${this.accountWindow === "weekly" ? "true" : "false"}"
-              >${escapeHtml(t(this.locale, "accounts_win_weekly"))}</button>
-            </div>
-          </div>
-        </div>
+              >${escapeHtml(t(this.locale, "accounts_win_weekly"))}</button></div></div></div>
 
         <div class="fc-grid-2">
           ${profiles
@@ -5217,10 +5629,8 @@ class FamilyControlUiController {
                 hasSaved,
               ),
             )
-            .join("")}
-        </div>
-        ${!hasSaved ? `<p class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_empty_hint"))}</p>` : ""}
-      </section>
+            .join("")}</div>
+        ${!hasSaved ? `<p class="fc-meta-note">${escapeHtml(t(this.locale, "accounts_empty_hint"))}</p>` : ""}</section>
     `;
   }
 
@@ -5233,17 +5643,8 @@ class FamilyControlUiController {
     if (!enrolled) {
       return `
         ${this.renderOfflineEnrollBanner()}
-        <section class="fc-card">
-          <div class="fc-card-head">
-            <div class="fc-card-titles">
-              <h3 class="fc-card-title">${fcIcon("lock", 15)}${escapeHtml(t(this.locale, "chat_offline_title"))}</h3>
-              <p class="fc-card-desc">${escapeHtml(t(this.locale, "chat_offline_body"))}</p>
-            </div>
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
-              ${fcIcon("link", 13)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}
-            </button>
-          </div>
-        </section>
+        <section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("lock", 15)}${escapeHtml(t(this.locale, "chat_offline_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "chat_offline_body"))}</p></div><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">
+              ${fcIcon("link", 13)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}</button></div></section>
       `;
     }
 
@@ -5276,17 +5677,8 @@ class FamilyControlUiController {
     return `
       ${this.renderReconciliationBanner()}
 
-      <div class="fc-grid-2">
-        <section class="fc-card">
-          <div class="fc-card-head">
-            <div class="fc-card-titles">
-              <h3 class="fc-card-title">${escapeHtml(t(this.locale, "votes_card_title"))}</h3>
-              <p class="fc-card-desc">${escapeHtml(t(this.locale, "votes_card_desc"))}</p>
-            </div>
-            <button type="button" class="fc-btn fc-btn-sm" data-action="reload-votes">
-              ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_votes"))}
-            </button>
-          </div>
+      <div class="fc-grid-2"><section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "votes_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "votes_card_desc"))}</p></div><button type="button" class="fc-btn fc-btn-sm" data-action="reload-votes">
+              ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_votes"))}</button></div>
 
           ${
             grantsToShow.length === 0
@@ -5319,16 +5711,11 @@ class FamilyControlUiController {
                     const reasonText = g.reasonText ?? g.decryptedReason ?? null;
                     const voted = g.myVote === "approve" || g.myVote === "reject";
 
-                    return `
-                      <div class="fc-well-row">
-                        <div class="fc-row-between">
+                    return `<div class="fc-well-row"><div class="fc-row-between">
                           <span class="fc-window-name">${escapeHtml(formatBucketLabel(g.bucketId, this.locale))} <strong class="fc-mono" style="color:var(--accent-text);">+${(g.extraPpm / 10_000).toFixed(0)}%</strong></span>
-                          <span class="fc-badge ${statusCls}">${escapeHtml(this.localizeVoteStatus(g.status))}</span>
-                        </div>
-                        <div class="fc-reset-line">
+                          <span class="fc-badge ${statusCls}">${escapeHtml(this.localizeVoteStatus(g.status))}</span></div><div class="fc-reset-line">
                           <span>${escapeHtml(t(this.locale, "vote_requester_label"))}: <strong class="fc-blur-target">${escapeHtml(requesterName)}</strong></span>
-                          <span class="fc-mono">${escapeHtml(t(this.locale, "vote_pool_rem_label"))}: <strong>${escapeHtml(poolRemText)}</strong></span>
-                        </div>
+                          <span class="fc-mono">${escapeHtml(t(this.locale, "vote_pool_rem_label"))}: <strong>${escapeHtml(poolRemText)}</strong></span></div>
                         ${this.renderMemberUsage(reqBlind, g.bucketId)}
                         <div class="fc-reset-line">
                           <span>${escapeHtml(t(this.locale, "vote_quorum_label"))}: ${escapeHtml(this.localizeQuorumMode(g.quorumMode))}</span>
@@ -5336,124 +5723,74 @@ class FamilyControlUiController {
                             typeof g.expiresAtMs === "number"
                               ? `<span class="fc-mono">${escapeHtml(t(this.locale, "vote_expires_prefix"))}: <span data-reset-short-ms="${g.expiresAtMs}">${escapeHtml(formatCountdownShortLocalized(g.expiresAtMs, nowMs, this.locale))}</span></span>`
                               : ""
-                          }
-                        </div>
+                          }</div>
                         ${reasonText ? `<p class="fc-card-desc fc-blur-target">${escapeHtml(reasonText)}</p>` : ""}
-                        <div class="fc-vote-bar"><div class="fc-vote-bar-fill" style="width:${pct}%;"></div></div>
-                        <div class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "vote_progress_label", { approve: g.approveCount, req, reject: g.rejectCount, total: g.eligibleVoterCount }))}</div>
+                        <div class="fc-vote-bar"><div class="fc-vote-bar-fill" style="width:${pct}%;"></div></div><div class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "vote_progress_label", { approve: g.approveCount, req, reject: g.rejectCount, total: g.eligibleVoterCount }))}</div>
                         ${
                           g.status === "pending"
                             ? `<div class="fc-row-actions" style="padding-top:4px;">
                                  ${
                                    voted
                                      ? `<span class="fc-badge ${g.myVote === "approve" ? "fc-badge-success" : "fc-badge-danger"}">${fcIcon("lock", 12)}${escapeHtml(g.myVote === "approve" ? t(this.locale, "vote_already_voted_approve") : t(this.locale, "vote_already_voted_reject"))}</span>`
-                                     : `<button type="button" class="fc-btn fc-btn-primary fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="approve">${fcIcon("check", 13)}${escapeHtml(t(this.locale, "btn_vote_approve"))}</button>
-                                        <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="reject">${fcIcon("x", 13)}${escapeHtml(t(this.locale, "btn_vote_reject"))}</button>`
+                                     : `<button type="button" class="fc-btn fc-btn-primary fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="approve">${fcIcon("check", 13)}${escapeHtml(t(this.locale, "btn_vote_approve"))}</button><button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="vote-grant" data-grant-id="${escapeHtml(g.grantId)}" data-vote="reject">${fcIcon("x", 13)}${escapeHtml(t(this.locale, "btn_vote_reject"))}</button>`
                                  }
                                  ${
                                    isMine
                                      ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="withdraw-grant" data-grant-id="${escapeHtml(g.grantId)}">${escapeHtml(t(this.locale, "btn_vote_withdraw"))}</button>`
                                      : ""
-                                 }
-                               </div>`
+                                 }</div>`
                             : ""
-                        }
-                      </div>
+                        }</div>
                     `;
                   })
                   .join("")
           }
 
-          <div class="fc-well-row" style="margin-top:auto;">
-            <div class="fc-row-between">
-              <span class="fc-meta-note">${escapeHtml(t(this.locale, "handoff_hint"))}</span>
-              <button type="button" class="fc-btn fc-btn-sm" data-action="issue-web-handoff">
-                ${fcIcon("link", 13)}${escapeHtml(t(this.locale, "btn_open_web_handoff"))}
-              </button>
-            </div>
+          <div class="fc-well-row" style="margin-top:auto;"><div class="fc-row-between">
+              <span class="fc-meta-note">${escapeHtml(t(this.locale, "handoff_hint"))}</span><button type="button" class="fc-btn fc-btn-sm" data-action="issue-web-handoff">
+                ${fcIcon("link", 13)}${escapeHtml(t(this.locale, "btn_open_web_handoff"))}</button></div>
             ${
               this.lastHandoffUrl
                 ? `<div class="fc-handoff-bay">
-                     <a class="fc-handoff-link fc-blur-target" href="${escapeHtml(this.lastHandoffUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t(this.locale, "handoff_link_title"))}">${escapeHtml(this.lastHandoffUrl)}</a>
-                     <div class="fc-row-actions">
+                     <a class="fc-handoff-link fc-blur-target" href="${escapeHtml(this.lastHandoffUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t(this.locale, "handoff_link_title"))}">${escapeHtml(this.lastHandoffUrl)}</a><div class="fc-row-actions">
                        ${
                          canOpenLinks
                            ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="open-handoff">${fcIcon("external", 12)}${escapeHtml(t(this.locale, "btn_open"))}</button>`
                            : ""
                        }
-                       <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="copy-handoff">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy"))}</button>
-                     </div>
-                   </div>`
+                       <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="copy-handoff">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy"))}</button></div></div>`
                 : ""
-            }
-          </div>
-        </section>
+            }</div></section>
 
-        <section class="fc-card">
-          <div class="fc-card-head">
-            <div class="fc-card-titles">
-              <h3 class="fc-card-title">${escapeHtml(t(this.locale, "grant_card_title"))}</h3>
-              <p class="fc-card-desc">${escapeHtml(t(this.locale, "grant_card_desc"))}</p>
-            </div>
-          </div>
+        <section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "grant_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "grant_card_desc"))}</p></div></div>
 
-          <form id="fc-grant-form" class="fc-form-grid">
-            <div class="fc-field fc-field-full">
-              <label class="fc-label" for="fc-grant-bucket">${escapeHtml(t(this.locale, "grant_bucket_label"))}</label>
-              <select id="fc-grant-bucket" class="fc-select">
+          <form id="fc-grant-form" class="fc-form-grid"><div class="fc-field fc-field-full"><label class="fc-label" for="fc-grant-bucket">${escapeHtml(t(this.locale, "grant_bucket_label"))}</label><select id="fc-grant-bucket" class="fc-select">
                 ${bucketOptions
                   .map(
                     (id) =>
                       `<option value="${escapeHtml(id)}" ${id === "3p-5h" ? "selected" : ""}>${escapeHtml(formatBucketLabel(id, this.locale))}</option>`,
                   )
-                  .join("")}
-              </select>
-            </div>
+                  .join("")}</select></div>
 
-            <div class="fc-field fc-field-full">
-              <label class="fc-label" for="fc-grant-ppm">${escapeHtml(t(this.locale, "grant_ppm_label"))}</label>
-              <select id="fc-grant-ppm" class="fc-select">
-                <option value="100000">${escapeHtml(t(this.locale, "grant_opt_10"))}</option>
-                <option value="200000" selected>${escapeHtml(t(this.locale, "grant_opt_20"))}</option>
-                <option value="350000">${escapeHtml(t(this.locale, "grant_opt_35"))}</option>
-                <option value="500000">${escapeHtml(t(this.locale, "grant_opt_50"))}</option>
-              </select>
-            </div>
+            <div class="fc-field fc-field-full"><label class="fc-label" for="fc-grant-ppm">${escapeHtml(t(this.locale, "grant_ppm_label"))}</label><select id="fc-grant-ppm" class="fc-select"><option value="100000">${escapeHtml(t(this.locale, "grant_opt_10"))}</option><option value="200000" selected>${escapeHtml(t(this.locale, "grant_opt_20"))}</option><option value="350000">${escapeHtml(t(this.locale, "grant_opt_35"))}</option><option value="500000">${escapeHtml(t(this.locale, "grant_opt_50"))}</option></select></div>
 
-            <div class="fc-field fc-field-full">
-              <label class="fc-label" for="fc-grant-reason">${escapeHtml(t(this.locale, "grant_reason_label"))}</label>
-              <input
+            <div class="fc-field fc-field-full"><label class="fc-label" for="fc-grant-reason">${escapeHtml(t(this.locale, "grant_reason_label"))}</label><input
                 id="fc-grant-reason"
                 type="text"
                 maxlength="240"
                 class="fc-input"
                 placeholder="${escapeHtml(t(this.locale, "grant_reason_placeholder"))}"
-              />
-            </div>
+              /></div>
 
-            <div class="fc-field fc-field-full" style="align-items:flex-end;">
-              <button
+            <div class="fc-field fc-field-full" style="align-items:flex-end;"><button
                 type="submit"
                 class="fc-btn fc-btn-primary"
                 ${this.busyAction === "ui_request_grant" ? "disabled" : ""}
               >
-                ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_submit_grant"))}
-              </button>
-            </div>
-          </form>
-        </section>
-      </div>
+                ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_submit_grant"))}</button></div></form></section></div>
 
-      <section class="fc-card">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "chat_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "chat_card_desc"))}</p>
-          </div>
-          <button type="button" class="fc-btn fc-btn-sm" data-action="reload-chat">
-            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_chat"))}
-          </button>
-        </div>
+      <section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "chat_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "chat_card_desc"))}</p></div><button type="button" class="fc-btn fc-btn-sm" data-action="reload-chat">
+            ${fcIcon("refresh", 13)}${escapeHtml(t(this.locale, "btn_reload_chat"))}</button></div>
 
         <div class="fc-room-rail">
           ${
@@ -5461,35 +5798,27 @@ class FamilyControlUiController {
               ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "chat_empty_rooms"))}</span>`
               : this.chatRooms
                   .map(
-                    (rm) => `
-                    <button
+                    (rm) => `<button
                       type="button"
                       class="fc-btn fc-btn-sm ${rm.roomId === this.activeChatRoomId ? "fc-btn-primary" : "fc-btn-ghost"}"
                       data-action="select-chat-room"
                       data-room-id="${escapeHtml(rm.roomId)}"
                     >
                       <span class="fc-blur-target">${escapeHtml(rm.roomName)}</span> (${escapeHtml(t(this.locale, "chat_member_count", { n: rm.memberAccountBlindIds.length }))})
-                      ${rm.unreadCount && rm.unreadCount > 0 ? `<span class="fc-count-chip fc-count-chip-info">${rm.unreadCount}</span>` : ""}
-                    </button>
+                      ${rm.unreadCount && rm.unreadCount > 0 ? `<span class="fc-count-chip fc-count-chip-info">${rm.unreadCount}</span>` : ""}</button>
                   `,
                   )
                   .join("")
-          }
-        </div>
+          }</div>
 
-        <form id="fc-chat-create-form" class="fc-well-row">
-          <div class="fc-chat-compose">
-            <input
+        <form id="fc-chat-create-form" class="fc-well-row"><div class="fc-chat-compose"><input
               id="fc-chat-room-name"
               type="text"
               maxlength="48"
               class="fc-input fc-input-sm"
               placeholder="${escapeHtml(t(this.locale, "chat_new_room_placeholder"))}"
-            />
-            <button type="submit" class="fc-btn fc-btn-sm">
-              ${fcIcon("plus", 13)}${escapeHtml(t(this.locale, "btn_create_room"))}
-            </button>
-          </div>
+            /><button type="submit" class="fc-btn fc-btn-sm">
+              ${fcIcon("plus", 13)}${escapeHtml(t(this.locale, "btn_create_room"))}</button></div>
           ${
             this.chatFamilyMembers.length > 0
               ? `<div class="fc-member-checks">
@@ -5497,26 +5826,18 @@ class FamilyControlUiController {
                     .slice(0, 6)
                     .map(
                       (fm) => `
-                      <label class="fc-member-check">
-                        <input type="checkbox" class="fc-chat-cb" value="${escapeHtml(fm.accountBlindId)}" checked />
-                        <span class="fc-blur-target">${escapeHtml(fm.nickname)}</span>
-                      </label>
+                      <label class="fc-member-check"><input type="checkbox" class="fc-chat-cb" value="${escapeHtml(fm.accountBlindId)}" checked />
+                        <span class="fc-blur-target">${escapeHtml(fm.nickname)}</span></label>
                     `,
                     )
-                    .join("")}
-                </div>`
+                    .join("")}</div>`
               : ""
-          }
-        </form>
+          }</form>
 
         ${
           activeRoomNeedsRekey
-            ? `<div class="fc-banner fc-banner-warning" role="alert">
-                 <div class="fc-banner-top">
-                   <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "chat_room_rekey_title"))}</span>
-                 </div>
-                 <div class="fc-banner-body">${escapeHtml(t(this.locale, "chat_room_rekey_body"))}</div>
-               </div>`
+            ? `<div class="fc-banner fc-banner-warning" role="alert"><div class="fc-banner-top">
+                   <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "chat_room_rekey_title"))}</span></div><div class="fc-banner-body">${escapeHtml(t(this.locale, "chat_room_rekey_body"))}</div></div>`
             : ""
         }
 
@@ -5531,64 +5852,42 @@ class FamilyControlUiController {
                       memberNickMap.get(m.senderAccountBlindId) ??
                       m.senderAccountBlindId.slice(0, 8);
                     const isCard = m.msgKind === "quota_card";
-                    return `
-                      <div class="fc-chat-msg${isCard ? " fc-chat-msg-card" : ""}">
-                        <div class="fc-chat-meta">
+                    return `<div class="fc-chat-msg${isCard ? " fc-chat-msg-card" : ""}"><div class="fc-chat-meta">
                           <strong class="fc-blur-target" style="color:var(--ink);">${escapeHtml(sender)}</strong>
-                          <span class="fc-mono">${escapeHtml(formatClockHm(m.sentAtMs))}</span>
-                        </div>
-                        <div class="fc-chat-text fc-blur-target">${escapeHtml(m.text)}</div>
-                      </div>
+                          <span class="fc-mono">${escapeHtml(formatClockHm(m.sentAtMs))}</span></div><div class="fc-chat-text fc-blur-target">${escapeHtml(m.text)}</div></div>
                     `;
                   })
                   .join("")
-          }
-        </div>
+          }</div>
 
         ${
           this.view.softDiplomacyTemplates.length > 0
             ? `<div class="fc-well-row" style="gap:6px;">
-                 <span class="fc-meta-note">${escapeHtml(t(this.locale, "chat_diplomacy_title"))}</span>
-                 <div class="fc-diplomacy-rail">
+                 <span class="fc-meta-note">${escapeHtml(t(this.locale, "chat_diplomacy_title"))}</span><div class="fc-diplomacy-rail">
                    ${this.view.softDiplomacyTemplates
                      .map(
-                       (tpl, idx) => `
-                       <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="insert-diplomacy" data-tpl-idx="${idx}" title="${escapeHtml(tpl.body)}">
+                       (tpl, idx) => `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="insert-diplomacy" data-tpl-idx="${idx}" title="${escapeHtml(tpl.body)}">
                          <span class="fc-badge ${tpl.channelScope === "private_first" ? "fc-badge-info" : "fc-badge-accent"}">${escapeHtml(tpl.channelScope === "private_first" ? t(this.locale, "chat_diplomacy_private") : t(this.locale, "chat_diplomacy_group"))}</span>
-                         ${escapeHtml(tpl.title)}
-                       </button>
+                         ${escapeHtml(tpl.title)}</button>
                      `,
                      )
-                     .join("")}
-                 </div>
-               </div>`
+                     .join("")}</div></div>`
             : ""
         }
 
-        <form id="fc-chat-send-form" style="display:flex;flex-direction:column;gap:6px;">
-          <div class="fc-chat-compose">
-            <input
+        <form id="fc-chat-send-form" style="display:flex;flex-direction:column;gap:6px;"><div class="fc-chat-compose"><input
               id="fc-chat-msg-input"
               type="text"
               maxlength="${MAX_CHAT_CHARS}"
               class="fc-input"
               placeholder="${escapeHtml(t(this.locale, "chat_msg_placeholder"))}"
-            />
-            <button type="button" class="fc-btn fc-btn-sm" data-action="chat-share-quota">
-              ${fcIcon("layers", 13)}${escapeHtml(t(this.locale, "btn_send_quota_card"))}
-            </button>
-            <button type="submit" class="fc-btn fc-btn-primary fc-btn-sm" ${this.busyAction === "ui_chat_send" || activeRoomNeedsRekey ? "disabled" : ""}>
-              ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_chat"))}
-            </button>
-          </div>
-          <div class="fc-row-between">
+            /><button type="button" class="fc-btn fc-btn-sm" data-action="chat-share-quota">
+              ${fcIcon("layers", 13)}${escapeHtml(t(this.locale, "btn_send_quota_card"))}</button><button type="submit" class="fc-btn fc-btn-primary fc-btn-sm" ${this.busyAction === "ui_chat_send" || activeRoomNeedsRekey ? "disabled" : ""}>
+              ${fcIcon("send", 13)}${escapeHtml(t(this.locale, "btn_send_chat"))}</button></div><div class="fc-row-between">
             <span class="fc-meta-note">AES-256-GCM E2EE</span>
             <span id="fc-chat-char-counter" class="fc-char-counter${this.chatDraftLength >= 900 ? " fc-char-counter-warn" : ""}">
               ${escapeHtml(t(this.locale, "chat_char_count", { used: this.chatDraftLength, max: MAX_CHAT_CHARS }))}
-            </span>
-          </div>
-        </form>
-      </section>
+            </span></div></form></section>
     `;
   }
 
@@ -5602,13 +5901,9 @@ class FamilyControlUiController {
     label: string,
     hint: string,
   ): string {
-    return `
-      <div class="fc-switch-row">
-        <div class="fc-switch-info">
+    return `<div class="fc-switch-row"><div class="fc-switch-info">
           <span class="fc-switch-label">${escapeHtml(label)}</span>
-          <span class="fc-switch-hint">${escapeHtml(hint)}</span>
-        </div>
-        <button
+          <span class="fc-switch-hint">${escapeHtml(hint)}</span></div><button
           type="button"
           role="switch"
           class="fc-toggle"
@@ -5616,8 +5911,7 @@ class FamilyControlUiController {
           aria-label="${escapeHtml(label)}"
           data-action="toggle-policy"
           data-policy-key="${escapeHtml(policyKey)}"
-        ></button>
-      </div>
+        ></button></div>
     `;
   }
 
@@ -5669,124 +5963,73 @@ class FamilyControlUiController {
       ...(integrity?.missingFiles ?? []),
     ];
 
-    const enrollmentCardHtml = `
-      <section class="fc-card${!hub.enrolled ? " fc-card-accent" : ""}">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "enroll_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "enroll_card_desc"))}</p>
-            <p class="fc-card-desc">${this.locale === "en" ? "HTTPS by default. LAN HTTP requires local approval. Codes can be intercepted and pages altered." : "默认 HTTPS。局域网 HTTP 需另行在本机授权，绑定码可能被截获，页面可能被篡改。"}</p>
-          </div>
-        </div>
+    const enrollmentCardHtml = `<section class="fc-card${!hub.enrolled ? " fc-card-accent" : ""}"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "enroll_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "enroll_card_desc"))}</p><p class="fc-card-desc">${this.locale === "en" ? "HTTPS by default. LAN HTTP requires local approval. Codes can be intercepted and pages altered." : "默认 HTTPS。局域网 HTTP 需另行在本机授权，绑定码可能被截获，页面可能被篡改。"}</p></div></div>
 
         <form id="fc-enroll-form" class="fc-form-grid" autocomplete="off">
-          ${this.manualEnrollment ? `
-          <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-endpoint">${escapeHtml(t(this.locale, "enroll_endpoint_label"))}</label>
-            <input
+          ${this.manualEnrollment ? `<div class="fc-field"><label class="fc-label" for="fc-enroll-endpoint">${escapeHtml(t(this.locale, "enroll_endpoint_label"))}</label><input
               id="fc-enroll-endpoint"
               type="url"
               required
               class="fc-input fc-mono"
               placeholder="https://agy-api.example.com"
               value="${escapeHtml(hub.endpointOrigin ?? "")}"
-            />
-          </div>
+            /></div>
 
-          <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-family">${escapeHtml(t(this.locale, "enroll_family_label"))}</label>
-            <input
+          <div class="fc-field"><label class="fc-label" for="fc-enroll-family">${escapeHtml(t(this.locale, "enroll_family_label"))}</label><input
               id="fc-enroll-family"
               type="text"
               required
               class="fc-input fc-mono"
               placeholder="00000000-0000-4000-8000-000000000000"
-            />
-          </div>
+            /></div>
 
-          <div class="fc-field">
-            <label class="fc-label" for="fc-enroll-code">${escapeHtml(t(this.locale, "enroll_code_label"))}</label>
-            <input
+          <div class="fc-field"><label class="fc-label" for="fc-enroll-code">${escapeHtml(t(this.locale, "enroll_code_label"))}</label><input
               id="fc-enroll-code"
               type="text"
               required
               minlength="12"
               class="fc-input fc-mono"
               placeholder="${escapeHtml(t(this.locale, "enroll_code_placeholder"))}"
-            />
-          </div>
+            /></div>
 
-          ` : `
-          <div class="fc-field fc-field-full">
-            <label class="fc-label" for="fc-join-pkg-input">${escapeHtml(t(this.locale, "join_pkg_label"))}</label>
-            <input id="fc-join-pkg-input" type="text" class="fc-input fc-mono" required spellcheck="false"
-              maxlength="4096" pattern="agy-join://v1/.+" placeholder="${escapeHtml(t(this.locale, "join_pkg_placeholder"))}" />
-          </div>`}
-          <div class="fc-field fc-field-full">
-            <label class="fc-label" for="fc-enroll-passkey">${escapeHtml(t(this.locale, "enroll_passkey_label"))}</label>
-            <div class="fc-alias-form">
-              <input
+          ` : `<div class="fc-field fc-field-full"><label class="fc-label" for="fc-join-pkg-input">${escapeHtml(t(this.locale, "join_pkg_label"))}</label><input id="fc-join-pkg-input" type="text" class="fc-input fc-mono" required spellcheck="false"
+              maxlength="4096" pattern="agy-join://v1/.+" placeholder="${escapeHtml(t(this.locale, "join_pkg_placeholder"))}" /></div>`}
+          <div class="fc-field fc-field-full"><label class="fc-label" for="fc-enroll-passkey">${escapeHtml(t(this.locale, "enroll_passkey_label"))}</label><div class="fc-alias-form"><input
                 id="fc-enroll-passkey"
                 type="${this.showPasskeyPlain ? "text" : "password"}"
                 required
                 minlength="12"
                 class="fc-input fc-mono"
                 placeholder="agy-fam-v1-..."
-              />
-              <button type="button" class="fc-btn fc-btn-sm" data-action="toggle-passkey-vis">${escapeHtml(this.showPasskeyPlain ? t(this.locale, "btn_hide") : t(this.locale, "btn_show"))}</button>
-            </div>
-          </div>
+              /><button type="button" class="fc-btn fc-btn-sm" data-action="toggle-passkey-vis">${escapeHtml(this.showPasskeyPlain ? t(this.locale, "btn_hide") : t(this.locale, "btn_show"))}</button></div></div>
 
-          <details class="fc-field-full" id="fc-enroll-advanced">
-            <summary>${this.locale === "en" ? "Device name and connection test" : "设备名称和连接测试"}</summary>
-          <div class="fc-field fc-field-full">
-            <label class="fc-label" for="fc-enroll-label">${escapeHtml(t(this.locale, "enroll_device_label"))}</label>
-            <input
+          <details class="fc-field-full" id="fc-enroll-advanced"><summary>${this.locale === "en" ? "Device name and connection test" : "设备名称和连接测试"}</summary><div class="fc-field fc-field-full"><label class="fc-label" for="fc-enroll-label">${escapeHtml(t(this.locale, "enroll_device_label"))}</label><input
               id="fc-enroll-label"
               type="text"
               maxlength="64"
               class="fc-input"
               placeholder="${escapeHtml(t(this.locale, "enroll_device_placeholder"))}"
-            />
-          </div>
+            /></div>
 
-            <button type="button" class="fc-btn fc-btn-sm" data-action="test-hub-connection">${escapeHtml(t(this.locale, "btn_test_connection"))}</button>
-          </details>
+            <button type="button" class="fc-btn fc-btn-sm" data-action="test-hub-connection">${escapeHtml(t(this.locale, "btn_test_connection"))}</button></details>
           ${this.joinPackageWarning ? `<p class="fc-field-full">${escapeHtml(this.joinPackageWarning)}</p>` : ""}
           ${this.connectionTestSummary ? `<p class="fc-field-full">${escapeHtml(this.connectionTestSummary.message)}</p>` : ""}
-          <div class="fc-field fc-field-full">
-            <button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="toggle-enroll-mode">
-              ${this.manualEnrollment ? (this.locale === "en" ? "Use an invitation" : "使用设备邀请") : (this.locale === "en" ? "Enter a legacy code manually" : "手动填写旧版绑定码")}
-            </button>
-          </div>
-          <div class="fc-field fc-field-full" style="align-items:flex-end;">
-            <button
+          <div class="fc-field fc-field-full"><button type="button" class="fc-btn fc-btn-ghost fc-btn-sm" data-action="toggle-enroll-mode">
+              ${this.manualEnrollment ? (this.locale === "en" ? "Use an invitation" : "使用设备邀请") : (this.locale === "en" ? "Enter a legacy code manually" : "手动填写旧版绑定码")}</button></div><div class="fc-field fc-field-full" style="align-items:flex-end;"><button
               type="submit"
               class="fc-btn fc-btn-primary"
               ${this.busyAction === "ui_enroll_hub" ? "disabled" : ""}
             >
-              ${fcIcon("lock", 13)}${escapeHtml(t(this.locale, "btn_enroll_submit"))}
-            </button>
-          </div>
-        </form>
-      </section>
+              ${fcIcon("lock", 13)}${escapeHtml(t(this.locale, "btn_enroll_submit"))}</button></div></form></section>
     `;
 
     return `
       ${hub.lanHttpOrigin ? `<section class="fc-card fc-card-danger" role="alert">
         <strong>${this.locale === "en" ? "Insecure LAN HTTP" : "局域网 HTTP 明文传输"}</strong>
-        <code>${escapeHtml(hub.lanHttpOrigin)}</code>
-        <p>${this.locale === "en" ? "Plaintext transport. Codes and metadata can be intercepted, responses altered. Use disposable test accounts only." : "明文传输，绑定码和元数据可能被截获，响应可能被篡改。仅使用一次性测试账号和密钥。"}</p>
-      </section>` : ""}
+        <code>${escapeHtml(hub.lanHttpOrigin)}</code><p>${this.locale === "en" ? "Plaintext transport. Codes and metadata can be intercepted, responses altered. Use disposable test accounts only." : "明文传输，绑定码和元数据可能被截获，响应可能被篡改。仅使用一次性测试账号和密钥。"}</p></section>` : ""}
       ${!hub.enrolled ? enrollmentCardHtml : ""}
 
-      <section class="fc-card ${integrityTampered ? "fc-card-danger" : integrityVerified ? "fc-card-ok" : ""}">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "integrity_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "integrity_card_desc"))}</p>
-          </div>
-          <div class="fc-row-actions">
+      <section class="fc-card ${integrityTampered ? "fc-card-danger" : integrityVerified ? "fc-card-ok" : ""}"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "integrity_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "integrity_card_desc"))}</p></div><div class="fc-row-actions">
             <span class="fc-badge ${integrityBadgeCls}">
               ${fcIcon(integrityTampered ? "alert" : "shield", 13)}
               ${escapeHtml(integrityLabel)}
@@ -5798,17 +6041,13 @@ class FamilyControlUiController {
                   ? t(this.locale, "guard_credits_locked")
                   : t(this.locale, "guard_credits_unlocked"),
               )}
-            </span>
-          </div>
-        </div>
+            </span></div></div>
 
         ${
           integrity && (integrity.manifestHash || integrityFiles.length > 0 || integrityTampered)
-            ? `<div class="fc-well-row">
-                 <div class="fc-reset-line">
+            ? `<div class="fc-well-row"><div class="fc-reset-line">
                    <span>${escapeHtml(t(this.locale, "integrity_hash_label"))}: <code class="fc-mono">${escapeHtml(integrity.manifestHash ? `${integrity.manifestHash.slice(0, 12)}…` : "--")}</code></span>
-                   <span class="fc-mono">v${escapeHtml(integrity.version)}</span>
-                 </div>
+                   <span class="fc-mono">v${escapeHtml(integrity.version)}</span></div>
                  ${
                    integrityFiles.length > 0
                      ? `<div class="fc-meta-note" style="color:var(--danger-ink);">${escapeHtml(t(this.locale, "integrity_modified_label"))}: <code>${escapeHtml(integrityFiles.join(", "))}</code></div>`
@@ -5816,14 +6055,10 @@ class FamilyControlUiController {
                  }
                  ${
                    integrityTampered
-                     ? `<div class="fc-row-actions" style="padding-top:4px;">
-                          <button type="button" class="fc-btn fc-btn-sm" data-action="clear-tamper-state" ${this.busyAction === "ui_clear_tamper_state" ? "disabled" : ""}>
-                            ${fcIcon("shield", 12)}${escapeHtml(t(this.locale, "btn_clear_tamper_state"))}
-                          </button>
-                        </div>`
+                     ? `<div class="fc-row-actions" style="padding-top:4px;"><button type="button" class="fc-btn fc-btn-sm" data-action="clear-tamper-state" ${this.busyAction === "ui_clear_tamper_state" ? "disabled" : ""}>
+                            ${fcIcon("shield", 12)}${escapeHtml(t(this.locale, "btn_clear_tamper_state"))}</button></div>`
                      : ""
-                 }
-               </div>`
+                 }</div>`
             : ""
         }
 
@@ -5869,16 +6104,9 @@ class FamilyControlUiController {
             p.votePopupEnabled,
             t(this.locale, "guard_sw_vote_popup_title"),
             t(this.locale, "guard_sw_vote_popup_hint"),
-          )}
-        </div>
-      </section>
+          )}</div></section>
 
-      <section class="fc-card ${audit.zeroPiiVerified ? "fc-card-ok" : "fc-card-danger"}">
-        <div class="fc-card-head">
-          <div class="fc-card-titles">
-            <h3 class="fc-card-title">${escapeHtml(t(this.locale, "privacy_card_title"))}</h3>
-            <p class="fc-card-desc">${escapeHtml(t(this.locale, "privacy_card_desc"))}</p>
-          </div>
+      <section class="fc-card ${audit.zeroPiiVerified ? "fc-card-ok" : "fc-card-danger"}"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${escapeHtml(t(this.locale, "privacy_card_title"))}</h3><p class="fc-card-desc">${escapeHtml(t(this.locale, "privacy_card_desc"))}</p></div>
           <span class="fc-badge ${audit.zeroPiiVerified ? "fc-badge-success" : "fc-badge-danger"}">
             ${fcIcon(audit.zeroPiiVerified ? "shield" : "alert", 13)}
             ${escapeHtml(
@@ -5886,102 +6114,40 @@ class FamilyControlUiController {
                 ? t(this.locale, "privacy_zero_pii_ok")
                 : t(this.locale, "privacy_zero_pii_fail"),
             )}
-          </span>
-        </div>
+          </span></div>
 
-        <div class="fc-grid-2">
-          <div class="fc-well-row">
-            <div class="fc-row-between">
+        <div class="fc-grid-2"><div class="fc-well-row"><div class="fc-row-between">
               <span class="fc-meta-note">${escapeHtml(t(this.locale, "privacy_sync_mode_label"))}</span>
               <strong style="font-size:13px;">${escapeHtml(
                 hub.enrolled
                   ? t(this.locale, "privacy_sync_mode_cloud")
                   : t(this.locale, "privacy_sync_mode_local"),
-              )}</strong>
-            </div>
-            <div class="fc-reset-line">
+              )}</strong></div><div class="fc-reset-line">
               <span>${escapeHtml(t(this.locale, "privacy_hub_origin_label"))} <code class="fc-blur-target">${escapeHtml(hub.endpointOrigin ?? t(this.locale, "privacy_hub_none"))}</code></span>
-              <span>${escapeHtml(t(this.locale, "privacy_family_label"))} <code class="fc-blur-target">${escapeHtml(hub.familyIdMasked ?? t(this.locale, "privacy_not_enrolled"))}</code></span>
-            </div>
-          </div>
+              <span>${escapeHtml(t(this.locale, "privacy_family_label"))} <code class="fc-blur-target">${escapeHtml(hub.familyIdMasked ?? t(this.locale, "privacy_not_enrolled"))}</code></span></div></div>
 
-          <div class="fc-well-row">
-            <div class="fc-row-between">
+          <div class="fc-well-row"><div class="fc-row-between">
               <span class="fc-meta-note">${escapeHtml(t(this.locale, "privacy_blind_id_label"))}</span>
-              <code class="fc-blur-target">${escapeHtml(hub.accountBlindShort ?? t(this.locale, "privacy_local_only_val"))}</code>
-            </div>
-            <div class="fc-reset-line">
+              <code class="fc-blur-target">${escapeHtml(hub.accountBlindShort ?? t(this.locale, "privacy_local_only_val"))}</code></div><div class="fc-reset-line">
               <span>${escapeHtml(t(this.locale, "privacy_device_label"))} <code class="fc-blur-target">${escapeHtml(hub.deviceIdMasked)}</code></span>
-              <code>${escapeHtml(hub.privacyMode)}</code>
-            </div>
-          </div>
-        </div>
-      </section>
+              <code>${escapeHtml(hub.privacyMode)}</code></div></div></div></section>
 
       ${hub.enrolled ? `<details id="fc-add-family"><summary>${this.locale === "en" ? "Join another family" : "加入其他家庭"}</summary>${enrollmentCardHtml}</details>` : ""}
 
-      <details class="fc-more-ops">
-        <summary class="fc-more-ops-summary">
+      <details class="fc-more-ops"><summary class="fc-more-ops-summary">
           <span class="fc-row-actions">
             ${fcIcon("chevron", 14)}
             <span>${escapeHtml(t(this.locale, "more_ops_title"))}</span>
           </span>
-          <span class="fc-badge fc-badge-neutral">${escapeHtml(t(this.locale, "more_ops_badge"))}</span>
-        </summary>
+          <span class="fc-badge fc-badge-neutral">${escapeHtml(t(this.locale, "more_ops_badge"))}</span></summary>
 
-        <div class="fc-more-ops-body">
-          <form id="fc-thresholds-form" class="fc-well-row" style="gap:10px;">
-            <div class="fc-row-between">
-              <strong style="font-size:13px;">${escapeHtml(t(this.locale, "guard_thresholds_title"))}</strong>
-              <label class="fc-member-check">
-                <input id="fc-quiet-enabled" type="checkbox" ${p.quietHours?.enabled ? "checked" : ""} />
-                <span>${escapeHtml(t(this.locale, "guard_quiet_enabled_label"))}</span>
-              </label>
-            </div>
-            <div class="fc-form-grid">
-              <div class="fc-field">
-                <label class="fc-label" for="fc-preflight-pct">${escapeHtml(t(this.locale, "guard_preflight_pct_label"))}</label>
-                <input id="fc-preflight-pct" type="number" min="0" max="50" step="1" class="fc-input fc-input-sm fc-mono" value="${preflightPct}" />
-              </div>
-              <div class="fc-field">
-                <label class="fc-label" for="fc-quiet-cap">${escapeHtml(t(this.locale, "guard_quiet_cap_label"))}</label>
-                <input id="fc-quiet-cap" type="number" min="10" max="100" step="5" class="fc-input fc-input-sm fc-mono" value="${Math.round((p.quietHours?.maxUtilizationPpm ?? 600_000) / 10_000)}" />
-              </div>
-              <div class="fc-field">
-                <label class="fc-label" for="fc-quiet-start">${escapeHtml(t(this.locale, "guard_quiet_start_label"))}</label>
-                <input id="fc-quiet-start" type="number" min="0" max="23" step="1" class="fc-input fc-input-sm fc-mono" value="${p.quietHours?.startHour ?? 23}" />
-              </div>
-              <div class="fc-field">
-                <label class="fc-label" for="fc-quiet-end">${escapeHtml(t(this.locale, "guard_quiet_end_label"))}</label>
-                <input id="fc-quiet-end" type="number" min="0" max="23" step="1" class="fc-input fc-input-sm fc-mono" value="${p.quietHours?.endHour ?? 7}" />
-              </div>
-            </div>
-            <div class="fc-row-actions" style="justify-content:flex-end;">
-              <button type="submit" class="fc-btn fc-btn-sm fc-btn-primary">${escapeHtml(t(this.locale, "btn_save_thresholds"))}</button>
-            </div>
-          </form>
+        <div class="fc-more-ops-body"><form id="fc-thresholds-form" class="fc-well-row" style="gap:10px;"><div class="fc-row-between">
+              <strong style="font-size:13px;">${escapeHtml(t(this.locale, "guard_thresholds_title"))}</strong><label class="fc-member-check"><input id="fc-quiet-enabled" type="checkbox" ${p.quietHours?.enabled ? "checked" : ""} />
+                <span>${escapeHtml(t(this.locale, "guard_quiet_enabled_label"))}</span></label></div><div class="fc-form-grid"><div class="fc-field"><label class="fc-label" for="fc-preflight-pct">${escapeHtml(t(this.locale, "guard_preflight_pct_label"))}</label><input id="fc-preflight-pct" type="number" min="0" max="50" step="1" class="fc-input fc-input-sm fc-mono" value="${preflightPct}" /></div><div class="fc-field"><label class="fc-label" for="fc-quiet-cap">${escapeHtml(t(this.locale, "guard_quiet_cap_label"))}</label><input id="fc-quiet-cap" type="number" min="10" max="100" step="5" class="fc-input fc-input-sm fc-mono" value="${Math.round((p.quietHours?.maxUtilizationPpm ?? 600_000) / 10_000)}" /></div><div class="fc-field"><label class="fc-label" for="fc-quiet-start">${escapeHtml(t(this.locale, "guard_quiet_start_label"))}</label><input id="fc-quiet-start" type="number" min="0" max="23" step="1" class="fc-input fc-input-sm fc-mono" value="${p.quietHours?.startHour ?? 23}" /></div><div class="fc-field"><label class="fc-label" for="fc-quiet-end">${escapeHtml(t(this.locale, "guard_quiet_end_label"))}</label><input id="fc-quiet-end" type="number" min="0" max="23" step="1" class="fc-input fc-input-sm fc-mono" value="${p.quietHours?.endHour ?? 7}" /></div></div><div class="fc-row-actions" style="justify-content:flex-end;"><button type="submit" class="fc-btn fc-btn-sm fc-btn-primary">${escapeHtml(t(this.locale, "btn_save_thresholds"))}</button></div></form>
 
-          <form id="fc-lifecycle-form" class="fc-well-row" style="gap:10px;">
-            <div class="fc-row-between">
+          <form id="fc-lifecycle-form" class="fc-well-row" style="gap:10px;"><div class="fc-row-between">
               <strong style="font-size:13px;">${escapeHtml(t(this.locale, "covenant_card_title"))}</strong>
-              <span class="fc-badge fc-badge-accent">Overages: ${escapeHtml(this.view.covenant.suggestedOverageSetting)}</span>
-            </div>
-            <div class="fc-grid-3">
-              <div class="fc-field">
-                <label class="fc-label" for="fc-join-date">${escapeHtml(t(this.locale, "covenant_join_date_label"))}</label>
-                <input id="fc-join-date" type="date" class="fc-input fc-input-sm fc-mono" value="${escapeHtml(this.view.lifecyclePrefs.joinDateIso ?? "")}" />
-              </div>
-              <div class="fc-field">
-                <label class="fc-label" for="fc-paid-through">${escapeHtml(t(this.locale, "covenant_paid_through_label"))}</label>
-                <input id="fc-paid-through" type="date" class="fc-input fc-input-sm fc-mono" value="${escapeHtml(this.view.lifecyclePrefs.paidThroughIso ?? "")}" />
-              </div>
-              <div class="fc-field">
-                <label class="fc-label" for="fc-cost-share">${escapeHtml(t(this.locale, "covenant_cost_share_label"))} (${escapeHtml(this.view.lifecyclePrefs.currency || "CNY")})</label>
-                <input id="fc-cost-share" type="number" min="0" step="0.5" class="fc-input fc-input-sm fc-mono" value="${this.view.lifecyclePrefs.costShareAmount ?? ""}" placeholder="35" />
-              </div>
-            </div>
-            <div class="fc-row-between">
-              <div class="fc-row-actions">
+              <span class="fc-badge fc-badge-accent">Overages: ${escapeHtml(this.view.covenant.suggestedOverageSetting)}</span></div><div class="fc-grid-3"><div class="fc-field"><label class="fc-label" for="fc-join-date">${escapeHtml(t(this.locale, "covenant_join_date_label"))}</label><input id="fc-join-date" type="date" class="fc-input fc-input-sm fc-mono" value="${escapeHtml(this.view.lifecyclePrefs.joinDateIso ?? "")}" /></div><div class="fc-field"><label class="fc-label" for="fc-paid-through">${escapeHtml(t(this.locale, "covenant_paid_through_label"))}</label><input id="fc-paid-through" type="date" class="fc-input fc-input-sm fc-mono" value="${escapeHtml(this.view.lifecyclePrefs.paidThroughIso ?? "")}" /></div><div class="fc-field"><label class="fc-label" for="fc-cost-share">${escapeHtml(t(this.locale, "covenant_cost_share_label"))} (${escapeHtml(this.view.lifecyclePrefs.currency || "CNY")})</label><input id="fc-cost-share" type="number" min="0" step="0.5" class="fc-input fc-input-sm fc-mono" value="${this.view.lifecyclePrefs.costShareAmount ?? ""}" placeholder="35" /></div></div><div class="fc-row-between"><div class="fc-row-actions">
                 ${
                   lifecycleStatus.cooldownMsg
                     ? `<span class="fc-badge fc-badge-info">${escapeHtml(lifecycleStatus.cooldownMsg)}</span>`
@@ -5996,49 +6162,29 @@ class FamilyControlUiController {
                   !lifecycleStatus.cooldownMsg && !lifecycleStatus.renewalMsg
                     ? `<span class="fc-meta-note">${escapeHtml(t(this.locale, "covenant_empty_dates"))}</span>`
                     : ""
-                }
-              </div>
-              <button type="submit" class="fc-btn fc-btn-sm">${escapeHtml(t(this.locale, "btn_save_lifecycle"))}</button>
-            </div>
-          </form>
+                }</div><button type="submit" class="fc-btn fc-btn-sm">${escapeHtml(t(this.locale, "btn_save_lifecycle"))}</button></div></form>
 
-          <div class="fc-well-row">
-            <div class="fc-row-between">
-              <div class="fc-card-titles">
+          <div class="fc-well-row"><div class="fc-row-between"><div class="fc-card-titles">
                 <strong style="font-size:13px;">${escapeHtml(t(this.locale, "notify_card_title"))}</strong>
-                <span class="fc-meta-note">${escapeHtml(t(this.locale, "notify_card_desc"))}</span>
-              </div>
-              <div class="fc-row-actions">
+                <span class="fc-meta-note">${escapeHtml(t(this.locale, "notify_card_desc"))}</span></div><div class="fc-row-actions">
                 <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "notify_webhook_badge"))}</span>
-                <span class="fc-badge fc-badge-accent">${escapeHtml(t(this.locale, "notify_telegram_badge"))}</span>
-              </div>
-            </div>
-          </div>
+                <span class="fc-badge fc-badge-accent">${escapeHtml(t(this.locale, "notify_telegram_badge"))}</span></div></div></div>
 
-          <div class="fc-grid-2">
-            <div class="fc-well-row" style="gap:8px;">
-              <div class="fc-row-between">
-                <strong style="font-size:13px;">${escapeHtml(t(this.locale, "doctor_card_title"))}</strong>
-                <div class="fc-row-actions">
-                  <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="run-health-doctor" ${this.busyAction === "ui_health_doctor" ? "disabled" : ""}>
-                    ${fcIcon("activity", 12)}${escapeHtml(t(this.locale, "btn_run_doctor"))}
-                  </button>
+          <div class="fc-grid-2"><div class="fc-well-row" style="gap:8px;"><div class="fc-row-between">
+                <strong style="font-size:13px;">${escapeHtml(t(this.locale, "doctor_card_title"))}</strong><div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="run-health-doctor" ${this.busyAction === "ui_health_doctor" ? "disabled" : ""}>
+                    ${fcIcon("activity", 12)}${escapeHtml(t(this.locale, "btn_run_doctor"))}</button>
                   ${
                     doctor?.redactedDiagnosticsJson
                       ? `<button type="button" class="fc-btn fc-btn-sm" data-action="copy-diag-json">${fcIcon("copy", 12)}${escapeHtml(t(this.locale, "btn_copy_diag_json"))}</button>`
                       : ""
-                  }
-                </div>
-              </div>
-              <div class="fc-row-actions">
+                  }</div></div><div class="fc-row-actions">
                 <span class="fc-badge ${sidecarHud?.sidecarAlive ? "fc-badge-success" : "fc-badge-neutral"}">
                   <span class="fc-dot"></span>
                   ${escapeHtml(sidecarHud?.sidecarAlive ? t(this.locale, "doctor_sidecar_alive") : t(this.locale, "doctor_sidecar_offline"))}
                 </span>
                 <span class="fc-badge ${sidecarHud?.hudAttached ? "fc-badge-info" : "fc-badge-neutral"}">
                   ${escapeHtml(sidecarHud?.hudAttached ? t(this.locale, "doctor_hud_attached", { n: sidecarHud.activeTargets }) : t(this.locale, "doctor_hud_detached"))}
-                </span>
-              </div>
+                </span></div>
               ${
                 doctor
                   ? `<div class="fc-switch-list">
@@ -6050,69 +6196,40 @@ class FamilyControlUiController {
                                : chk.status === "warning"
                                  ? "fc-badge-warning"
                                  : "fc-badge-danger";
-                           return `
-                             <div class="fc-check-item">
-                               <div style="min-width:0;">
-                                 <div class="fc-check-title">${escapeHtml(chk.summary)}</div>
-                                 <div class="fc-check-detail">${escapeHtml(chk.detail)}</div>
-                               </div>
-                               <span class="fc-badge ${cls} fc-mono">${escapeHtml(chk.status.toUpperCase())}</span>
-                             </div>
+                           return `<div class="fc-check-item"><div style="min-width:0;"><div class="fc-check-title">${escapeHtml(chk.summary)}</div><div class="fc-check-detail">${escapeHtml(chk.detail)}</div></div>
+                               <span class="fc-badge ${cls} fc-mono">${escapeHtml(chk.status.toUpperCase())}</span></div>
                            `;
                          })
-                         .join("")}
-                     </div>`
+                         .join("")}</div>`
                   : `<span class="fc-meta-note">${escapeHtml(t(this.locale, "doctor_empty_hint"))}</span>`
-              }
-            </div>
+              }</div>
 
-            <div class="fc-well-row" style="gap:8px;">
-              <div class="fc-row-between">
-                <strong style="font-size:13px;">${escapeHtml(t(this.locale, "cleanup_card_title"))}</strong>
-                <div class="fc-row-actions">
-                  <button type="button" class="fc-btn fc-btn-sm" data-action="scan-disk-cleanup" ${this.busyAction === "ui_disk_cleanup_scan" ? "disabled" : ""}>
-                    ${fcIcon("refresh", 12)}${escapeHtml(t(this.locale, "btn_scan_disk"))}
-                  </button>
-                  <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="archive-stale-convs" ${!disk || disk.staleCount === 0 || this.busyAction === "ui_archive_old_conversations" ? "disabled" : ""}>
-                    ${fcIcon("archive", 12)}${escapeHtml(t(this.locale, "btn_archive_stale"))}
-                  </button>
-                </div>
-              </div>
+            <div class="fc-well-row" style="gap:8px;"><div class="fc-row-between">
+                <strong style="font-size:13px;">${escapeHtml(t(this.locale, "cleanup_card_title"))}</strong><div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-sm" data-action="scan-disk-cleanup" ${this.busyAction === "ui_disk_cleanup_scan" ? "disabled" : ""}>
+                    ${fcIcon("refresh", 12)}${escapeHtml(t(this.locale, "btn_scan_disk"))}</button><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="archive-stale-convs" ${!disk || disk.staleCount === 0 || this.busyAction === "ui_archive_old_conversations" ? "disabled" : ""}>
+                    ${fcIcon("archive", 12)}${escapeHtml(t(this.locale, "btn_archive_stale"))}</button></div></div>
               ${
                 disk
-                  ? `<div class="fc-grid-2">
-                       <div class="fc-stat-cell">
+                  ? `<div class="fc-grid-2"><div class="fc-stat-cell">
                          <span class="fc-stat-label">${escapeHtml(t(this.locale, "cleanup_total_label"))}</span>
-                         <span class="fc-stat-val fc-mono">${escapeHtml(formatBytesHuman(disk.totalBytes))}</span>
-                       </div>
-                       <div class="fc-stat-cell">
+                         <span class="fc-stat-val fc-mono">${escapeHtml(formatBytesHuman(disk.totalBytes))}</span></div><div class="fc-stat-cell">
                          <span class="fc-stat-label">${escapeHtml(t(this.locale, "cleanup_stale_label"))}</span>
-                         <span class="fc-stat-val fc-mono">${disk.staleCount} (${escapeHtml(formatBytesHuman(disk.staleTotalBytes))})</span>
-                       </div>
-                     </div>
+                         <span class="fc-stat-val fc-mono">${disk.staleCount} (${escapeHtml(formatBytesHuman(disk.staleTotalBytes))})</span></div></div>
                      <span class="fc-badge ${disk.exceedsThreshold ? "fc-badge-warning" : "fc-badge-success"}">
                        ${escapeHtml(disk.exceedsThreshold ? t(this.locale, "cleanup_over_limit_badge") : t(this.locale, "cleanup_ok_badge"))}
                      </span>`
                   : `<span class="fc-meta-note">${escapeHtml(t(this.locale, "cleanup_empty_hint"))}</span>`
-              }
-            </div>
-          </div>
+              }</div></div>
 
-          <div class="fc-well-row" style="gap:8px;">
-            <div class="fc-row-between">
-              <div class="fc-card-titles">
+          <div class="fc-well-row" style="gap:8px;"><div class="fc-row-between"><div class="fc-card-titles">
                 <strong style="font-size:13px;">${escapeHtml(t(this.locale, "audit_card_title"))}</strong>
-                <span class="fc-meta-note">${escapeHtml(t(this.locale, "audit_card_desc", { bytes: audit.totalBytes }))}</span>
-              </div>
-              <div class="fc-row-actions">
-                <button
+                <span class="fc-meta-note">${escapeHtml(t(this.locale, "audit_card_desc", { bytes: audit.totalBytes }))}</span></div><div class="fc-row-actions"><button
                   type="button"
                   class="fc-btn fc-btn-sm"
                   data-action="dry-run-pulse"
                   ${this.busyAction === "ui_dry_run_pulse" ? "disabled" : ""}
                 >
-                  ${escapeHtml(t(this.locale, "btn_dry_run"))}
-                </button>
+                  ${escapeHtml(t(this.locale, "btn_dry_run"))}</button>
                 ${
                   this.view.auditFileUri && this.connected
                     ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="open-audit-pane">${fcIcon("external", 12)}${escapeHtml(t(this.locale, "btn_open_audit_pane"))}</button>`
@@ -6129,25 +6246,19 @@ class FamilyControlUiController {
                   data-action="refresh-audit"
                   ${this.busyAction === "ui_audit_log" ? "disabled" : ""}
                 >
-                  ${fcIcon("refresh", 12)}${escapeHtml(t(this.locale, "btn_reload_audit"))}
-                </button>
-              </div>
-            </div>
+                  ${fcIcon("refresh", 12)}${escapeHtml(t(this.locale, "btn_reload_audit"))}</button></div></div>
 
             ${
               dryRun
-                ? `<div class="fc-window-block">
-                     <div class="fc-row-between">
+                ? `<div class="fc-window-block"><div class="fc-row-between">
                        <span class="fc-meta-note fc-mono">${escapeHtml(
                          t(this.locale, "dry_run_title", {
                            path: dryRun.endpointPath,
                            bytes: dryRun.byteLength,
                          }),
                        )}</span>
-                       <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "dry_run_badge"))}</span>
-                     </div>
-                     <pre class="fc-code-box">${escapeHtml(JSON.stringify(dryRun.envelope, null, 2))}</pre>
-                   </div>`
+                       <span class="fc-badge fc-badge-info">${escapeHtml(t(this.locale, "dry_run_badge"))}</span></div>
+                     <pre class="fc-code-box">${escapeHtml(JSON.stringify(dryRun.envelope, null, 2))}</pre></div>`
                 : ""
             }
 
@@ -6172,57 +6283,36 @@ class FamilyControlUiController {
                           ? t(this.locale, "audit_tag_dry_run")
                           : `HTTP ${entry.statusCode ?? "ERR"}`;
                         return `
-                          <details class="fc-audit-item">
-                            <summary class="fc-audit-summary">
+                          <details class="fc-audit-item"><summary class="fc-audit-summary">
                               <span><code>${escapeHtml(entry.method)} ${escapeHtml(entry.endpointPath)}</code> ${entry.byteLength} B</span>
                               <span class="fc-badge ${badgeCls} fc-mono" title="${escapeHtml(utcIso)}">
                                 ${escapeHtml(statusLabel)} · ${escapeHtml(localTs)}
-                              </span>
-                            </summary>
-                            <pre class="fc-code-box" style="margin-top:8px;">${escapeHtml(JSON.stringify(entry.payload, null, 2))}</pre>
-                          </details>
+                              </span></summary>
+                            <pre class="fc-code-box" style="margin-top:8px;">${escapeHtml(JSON.stringify(entry.payload, null, 2))}</pre></details>
                         `;
                       })
-                      .join("")}
-                  </div>`
-            }
-          </div>
+                      .join("")}</div>`
+            }</div>
 
-          <div class="fc-well-row" style="border-color:var(--danger-border);gap:8px;">
-            <div class="fc-row-between">
-              <div class="fc-card-titles">
+          <div class="fc-well-row" style="border-color:var(--danger-border);gap:8px;"><div class="fc-row-between"><div class="fc-card-titles">
                 <strong style="font-size:13px;color:var(--danger-ink);">${escapeHtml(t(this.locale, "erase_card_title"))}</strong>
-                <span class="fc-meta-note">${escapeHtml(t(this.locale, "erase_card_desc"))}</span>
-              </div>
+                <span class="fc-meta-note">${escapeHtml(t(this.locale, "erase_card_desc"))}</span></div>
               ${
                 !this.selfEraseArmed
                   ? `<button type="button" class="fc-btn fc-btn-sm fc-btn-danger" data-action="arm-self-erase">${escapeHtml(t(this.locale, "btn_arm_erase"))}</button>`
-                  : `<div class="fc-row-actions">
-                       <button
+                  : `<div class="fc-row-actions"><button
                          type="button"
                          class="fc-btn fc-btn-sm fc-btn-danger"
                          data-action="confirm-self-erase"
                          ${this.busyAction === "ui_self_erase" ? "disabled" : ""}
                        >
-                         ${escapeHtml(t(this.locale, "btn_confirm_erase"))}
-                       </button>
-                       <button type="button" class="fc-btn fc-btn-sm" data-action="arm-self-erase">${escapeHtml(t(this.locale, "btn_cancel"))}</button>
-                     </div>`
-              }
-            </div>
+                         ${escapeHtml(t(this.locale, "btn_confirm_erase"))}</button><button type="button" class="fc-btn fc-btn-sm" data-action="arm-self-erase">${escapeHtml(t(this.locale, "btn_cancel"))}</button></div>`
+              }</div>
             ${
               this.selfEraseRetainedForRetry
-                ? `<div class="fc-banner fc-banner-warning">
-                     <div class="fc-banner-body">${escapeHtml(t(this.locale, "erase_retry_warning"))}</div>
-                     <div class="fc-row-actions">
-                       <button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="force-local-erase">${escapeHtml(t(this.locale, "btn_force_local_erase"))}</button>
-                     </div>
-                   </div>`
+                ? `<div class="fc-banner fc-banner-warning"><div class="fc-banner-body">${escapeHtml(t(this.locale, "erase_retry_warning"))}</div><div class="fc-row-actions"><button type="button" class="fc-btn fc-btn-danger fc-btn-sm" data-action="force-local-erase">${escapeHtml(t(this.locale, "btn_force_local_erase"))}</button></div></div>`
                 : ""
-            }
-          </div>
-        </div>
-      </details>
+            }</div></div></details>
     `;
   }
 
@@ -6281,79 +6371,47 @@ class FamilyControlUiController {
 
     const disconnectedHtml =
       !this.connected && !this.isStandalone
-        ? `
-          <div class="fc-banner fc-banner-warning" role="alert">
-            <div class="fc-banner-top">
-              <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "disconnected_banner_title"))}</span>
-              <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="retry-connect">${escapeHtml(t(this.locale, "btn_retry_connect"))}</button>
-            </div>
-            <div class="fc-banner-body">${escapeHtml(t(this.locale, "disconnected_banner_body"))}</div>
-          </div>
+        ? `<div class="fc-banner fc-banner-warning" role="alert"><div class="fc-banner-top">
+              <span class="fc-banner-title">${fcIcon("alert", 15)}${escapeHtml(t(this.locale, "disconnected_banner_title"))}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="retry-connect">${escapeHtml(t(this.locale, "btn_retry_connect"))}</button></div><div class="fc-banner-body">${escapeHtml(t(this.locale, "disconnected_banner_body"))}</div></div>
         `
         : "";
 
     const syncHealth = this.view.snapshot.syncHealth;
     const upgradeBannerHtml = syncHealth?.upgradeRequired
-      ? `
-          <div class="fc-banner fc-banner-warning" role="alert">
-            <div class="fc-banner-top">
+      ? `<div class="fc-banner fc-banner-warning" role="alert"><div class="fc-banner-top">
               <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "upgrade_required_title"))}</span>
-              <span class="fc-badge fc-badge-warning fc-mono">&gt;= v${escapeHtml(syncHealth.minClientVersion ?? "latest")}</span>
-            </div>
-            <div class="fc-banner-body">${escapeHtml(
+              <span class="fc-badge fc-badge-warning fc-mono">&gt;= v${escapeHtml(syncHealth.minClientVersion ?? "latest")}</span></div><div class="fc-banner-body">${escapeHtml(
               t(this.locale, "upgrade_required_body", {
                 minVer: syncHealth.minClientVersion ?? "latest",
                 curVer: this.view.appVersion || APP_VERSION,
               }),
-            )}</div>
-          </div>
+            )}</div></div>
         `
       : "";
 
     const authRevokedBannerHtml = syncHealth?.authRevoked
-      ? `
-          <div class="fc-banner fc-banner-danger" role="alert">
-            <div class="fc-banner-top">
-              <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "auth_revoked_title"))}</span>
-              <button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">${escapeHtml(t(this.locale, "btn_go_to_enroll"))}</button>
-            </div>
-            <div class="fc-banner-body">${escapeHtml(t(this.locale, "auth_revoked_body"))}</div>
-          </div>
+      ? `<div class="fc-banner fc-banner-danger" role="alert"><div class="fc-banner-top">
+              <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "auth_revoked_title"))}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-primary" data-action="go-to-enroll">${escapeHtml(t(this.locale, "btn_go_to_enroll"))}</button></div><div class="fc-banner-body">${escapeHtml(t(this.locale, "auth_revoked_body"))}</div></div>
         `
       : "";
 
     const syncErrorHtml = this.view.syncErrorLocalized
-      ? `
-          <div class="fc-banner fc-banner-warning" role="status">
-            <div class="fc-banner-top">
+      ? `<div class="fc-banner fc-banner-warning" role="status"><div class="fc-banner-top">
               <span class="fc-banner-title">${fcIcon("alert", 14)}${escapeHtml(t(this.locale, "sync_error_title"))}: ${escapeHtml(this.view.syncErrorLocalized.title)}</span>
-              <span class="fc-badge fc-badge-warning fc-mono">${escapeHtml(this.view.syncErrorLocalized.code)}</span>
-            </div>
-            <div class="fc-banner-body">${escapeHtml(this.view.syncErrorLocalized.detail)} ${escapeHtml(this.view.syncErrorLocalized.recoveryHint)}</div>
-          </div>
+              <span class="fc-badge fc-badge-warning fc-mono">${escapeHtml(this.view.syncErrorLocalized.code)}</span></div><div class="fc-banner-body">${escapeHtml(this.view.syncErrorLocalized.detail)} ${escapeHtml(this.view.syncErrorLocalized.recoveryHint)}</div></div>
         `
       : "";
 
     const toastHtml = this.statusToast
-      ? `
-        <div class="fc-banner fc-banner-${this.statusToast.kind}" role="status">
-          <div class="fc-banner-top">
-            <span class="fc-banner-title">${escapeHtml(this.statusToast.text)}</span>
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-toast">${escapeHtml(t(this.locale, "btn_dismiss"))}</button>
-          </div>
-        </div>
+      ? `<div class="fc-banner fc-banner-${this.statusToast.kind}" role="status"><div class="fc-banner-top">
+            <span class="fc-banner-title">${escapeHtml(this.statusToast.text)}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-toast">${escapeHtml(t(this.locale, "btn_dismiss"))}</button></div></div>
       `
       : "";
 
     const copyFallbackHtml = this.copyFallbackText
-      ? `
-        <div class="fc-banner fc-banner-info" role="region">
-          <div class="fc-banner-top">
-            <span class="fc-banner-title">${fcIcon("copy", 14)}${escapeHtml(t(this.locale, "toast_copy_failed"))}</span>
-            <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-copy-fallback">${escapeHtml(t(this.locale, "btn_dismiss"))}</button>
-          </div>
-          <textarea class="fc-copy-fallback-box" readonly>${escapeHtml(this.copyFallbackText)}</textarea>
-        </div>
+      ? `<div class="fc-banner fc-banner-info" role="region"><div class="fc-banner-top">
+            <span class="fc-banner-title">${fcIcon("copy", 14)}${escapeHtml(t(this.locale, "toast_copy_failed"))}</span><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="dismiss-copy-fallback">${escapeHtml(t(this.locale, "btn_dismiss"))}</button></div>
+          <textarea class="fc-copy-fallback-box" readonly>${escapeHtml(this.copyFallbackText)}</textarea></div>
       `
       : "";
 
@@ -6409,24 +6467,12 @@ class FamilyControlUiController {
     const cover = this.activeTab === "quota"
       ? '<div class="fc-atlas"><div class="th-scene"><div class="th-surf"></div></div><div id="fc-astrolabe"></div></div>'
       : `<div class="fc-gallery fc-gallery-${this.activeTab}">${escapeHtml(t(this.locale, tabs.find(tab => tab.id === this.activeTab)!.longKey))}</div>`;
-    this.rootEl.innerHTML = `
-      <div class="fc-viewport${isBlurOn ? " fc-privacy-blur" : ""}">
-        <div class="fc-shell">
-          <header class="fc-header">
-            <div class="fc-brand">
-              <svg class="fc-emblem" fill="none" aria-hidden="true"></svg>
-              <div class="fc-brand-titles">
-                <div class="fc-title-row">
-                  <h1 class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</h1>
-                  <button type="button" class="fc-ver-pill" data-action="check-update" title="${this.locale === "en" ? "Check for updates" : "检查更新"}" ${!this.connected ? "disabled" : ""}>v${escapeHtml(this.view.appVersion || APP_VERSION)} · ${this.locale === "en" ? "Check" : "检查更新"}</button>
-                </div>
+    this.rootEl.innerHTML = `<div class="fc-viewport${isBlurOn ? " fc-privacy-blur" : ""}"><div class="fc-shell"><header class="fc-header"><div class="fc-brand"><svg class="fc-emblem" fill="none" aria-hidden="true"></svg><div class="fc-brand-titles"><div class="fc-title-row"><h1 class="fc-title">${escapeHtml(t(this.locale, "app_title"))}</h1><button type="button" class="fc-ver-pill" data-action="check-update" title="${this.locale === "en" ? "Check for updates" : "检查更新"}" ${!this.connected ? "disabled" : ""}>v${escapeHtml(this.view.appVersion || APP_VERSION)} · ${this.locale === "en" ? "Check" : "检查更新"}</button></div>
                 <span class="fc-subtitle">
                   <span>${escapeHtml(t(this.locale, "updated_prefix"))} ${escapeHtml(updatedClock)}</span>
                   ${this.view.snapshot.lsVersion ? `<span>LS v${escapeHtml(this.view.snapshot.lsVersion)}</span>` : ""}
                   ${this.resolveActiveAccountBadge()}
-                </span>
-              </div>
-            </div>
+                </span></div></div>
 
             <div class="fc-header-actions">
               ${this.renderModeBadge()}
@@ -6438,20 +6484,15 @@ class FamilyControlUiController {
                 title="${escapeHtml(t(this.locale, "btn_privacy_blur_title"))}"
               >
                 ${fcIcon(isBlurOn ? "eyeOff" : "eye", 13)}
-                <span>${escapeHtml(isBlurOn ? t(this.locale, "btn_privacy_blur_on") : t(this.locale, "btn_privacy_blur_off"))}</span>
-              </button>
-              <button
+                <span>${escapeHtml(isBlurOn ? t(this.locale, "btn_privacy_blur_on") : t(this.locale, "btn_privacy_blur_off"))}</span></button><button
                 type="button"
                 class="fc-btn fc-btn-sm fc-btn-ghost"
                 data-action="cycle-theme"
                 title="${escapeHtml(t(this.locale, "theme_toggle_title"))}"
               >
                 ${fcIcon(themeOverride === "light" ? "sun" : "moon", 13)}
-                <span>${escapeHtml(themeLabel)}</span>
-              </button>
-              <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="user-guide">
-                ${fcIcon("external", 13)}${this.locale === "en" ? "User guide" : "使用教程"}
-              </button>
+                <span>${escapeHtml(themeLabel)}</span></button><button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-action="user-guide">
+                ${fcIcon("external", 13)}${this.locale === "en" ? "User guide" : "使用教程"}</button>
               ${this.renderLanguageTogglePill()}
               <button
                 type="button"
@@ -6466,16 +6507,12 @@ class FamilyControlUiController {
                   this.busyAction === "ui_refresh"
                     ? t(this.locale, "btn_refreshing")
                     : t(this.locale, "btn_refresh"),
-                )}</span>
-              </button>
-            </div>
-          </header>
+                )}</span></button></div></header>
 
           <nav class="fc-tabs" role="tablist" aria-label="Family Control Sections">
             ${tabs
               .map(
-                (tab) => `
-                <button
+                (tab) => `<button
                   type="button"
                   role="tab"
                   class="fc-tab-btn"
@@ -6485,12 +6522,10 @@ class FamilyControlUiController {
                 >
                   <span class="fc-tab-label-long">${escapeHtml(t(this.locale, tab.longKey))}</span>
                   <span class="fc-tab-label-short">${escapeHtml(t(this.locale, tab.shortKey))}</span>
-                  ${tab.count && tab.count > 0 ? `<span class="fc-count-chip${tab.countInfo ? " fc-count-chip-info" : ""}">${tab.count}</span>` : ""}
-                </button>
+                  ${tab.count && tab.count > 0 ? `<span class="fc-count-chip${tab.countInfo ? " fc-count-chip-info" : ""}">${tab.count}</span>` : ""}</button>
               `,
               )
-              .join("")}
-          </nav>
+              .join("")}</nav>
 
           <main class="fc-main">
             ${disconnectedHtml}
@@ -6501,10 +6536,7 @@ class FamilyControlUiController {
             ${toastHtml}
             ${copyFallbackHtml}
             ${cover}
-            ${bodyHtml}
-          </main>
-        </div>
-      </div>
+            ${bodyHtml}</main></div></div>
     `;
     for (const id of expanded) {
       const details = document.getElementById(id);
@@ -6552,8 +6584,10 @@ function boot(): void {
   void controller.init();
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", boot, { once: true });
-} else {
-  boot();
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot, { once: true });
+  } else {
+    boot();
+  }
 }

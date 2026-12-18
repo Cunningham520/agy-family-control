@@ -937,6 +937,7 @@ describe("3. End-to-End FamilyControlRuntime, Mock LS Connect, PersonalBypass Ph
         localAppDataDir,
         userHomeDir: homeDir,
         appDataDir,
+        env: {},
         vaultProvider: vault,
         fetchImpl: mockFetch,
       });
@@ -988,6 +989,7 @@ describe("4. Bilingual Locale (zh-CN Default + zh-CN/en Toggle & Wire Isolation)
       localAppDataDir: path.join(tmpRoot, "localappdata"),
       userHomeDir: homeDir,
       appDataDir: path.join(tmpRoot, "appdata"),
+      env: {},
       vaultProvider: new InMemoryVaultProvider(),
       fetchImpl: async () => new Response("not_found", { status: 404 }),
     });

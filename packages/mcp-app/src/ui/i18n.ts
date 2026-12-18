@@ -760,6 +760,40 @@ const ZH_CN_MESSAGES = {
   toast_tamper_still_invalid: "核验未通过：仍存在文件修改或封签不匹配，无法清除。",
   toast_doctor_done: "健康体检完成。",
   toast_disk_scanned: "磁盘扫描完成。",
+  // v0.8.2 Boost 4-state, Exact-Limit, Peer-Sync & Explain Change
+  boost_state_usable_title: "可以继续",
+  boost_state_usable_body: "上限已从 {prev}% 提至 50%。本轮机会已用。",
+  boost_cta_return_chat: "返回对话",
+  boost_state_weekly_title: "周额度也耗尽",
+  boost_state_weekly_body: "短窗已提额，周份额仍已用完。可申请周提额或等重置。",
+  boost_cta_request_weekly: "申请周提额",
+  boost_state_pending_title: "已接受，待回读",
+  boost_state_pending_body: "申请已接受，正在核对。无需重复申请。",
+  boost_cta_recheck: "重新核对",
+  boost_state_stale_title: "样本过旧",
+  boost_state_stale_body: "需要先刷新本池余额，本轮机会尚未使用。",
+  boost_cta_refresh: "刷新配额",
+  boost_state_pool_exhausted_title: "共享池余额耗尽",
+  boost_state_pool_exhausted_body: "短窗已提额，但共享池官方余额已耗尽，请等待重置。",
+  boost_weekly_guard_note: "本周个人份额已用完，建议先申请周提额，避免浪费 5 小时破限机会。",
+  limit_status_at_exact: "本轮份额已用完",
+  limit_status_near: "接近用完",
+  limit_status_exceeded: "已超出本轮份额",
+  limit_status_elastic_frozen: "弹性额度已收回",
+  limit_status_pool_exhausted: "共享池已耗尽",
+  limit_status_restricted: "受限账号（0 配额）",
+  deferred_peer_sync_title: "用量暂估提示",
+  deferred_peer_sync_banner: "部分设备待同步，当前用量为暂估，可以继续使用",
+  deferred_peer_sync_badge: "暂估 · 可继续",
+  btn_explain_change: "核对这次变化",
+  explain_change_title: "用量变化核对（脱敏）",
+  explain_change_empty: "本窗口暂未检测到额度变化明细。",
+  btn_copy_explain_change: "复制脱敏说明",
+  toast_explain_copied: "已复制脱敏用量说明（不含邮箱、设备号或对话内容）。",
+  swarm_ctx_cache_tokens_label: "缓存复用",
+  fallback_alt_pool_title: "另一模型池参考",
+  fallback_needs_refresh_title: "另一模型池状态待刷新",
+  fallback_needs_refresh_body: "另一模型池样本已过期，请刷新配额后再确认是否可用。",
 } as const;
 
 export type I18nKey = keyof typeof ZH_CN_MESSAGES;
@@ -1266,6 +1300,40 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   toast_tamper_still_invalid: "Verification failed: modified files or seal mismatches still remain.",
   toast_doctor_done: "Health Doctor completed.",
   toast_disk_scanned: "Disk scan completed.",
+  // v0.8.2 Boost 4-state, Exact-Limit, Peer-Sync & Explain Change
+  boost_state_usable_title: "Ready to Continue",
+  boost_state_usable_body: "Limit raised from {prev}% to 50%. One-time 5h boost used.",
+  boost_cta_return_chat: "Return to Chat",
+  boost_state_weekly_title: "Weekly Quota Exhausted",
+  boost_state_weekly_body: "5h cap raised, but your weekly share is still exhausted. Request a weekly boost or wait for reset.",
+  boost_cta_request_weekly: "Request Weekly Boost",
+  boost_state_pending_title: "Accepted · Confirming",
+  boost_state_pending_body: "Request accepted and syncing back. No need to submit again.",
+  boost_cta_recheck: "Recheck Status",
+  boost_state_stale_title: "Quota Sample Stale",
+  boost_state_stale_body: "Refresh this pool balance first; your one-time 5h boost was not used.",
+  boost_cta_refresh: "Refresh Quota",
+  boost_state_pool_exhausted_title: "Shared Pool Exhausted",
+  boost_state_pool_exhausted_body: "5h cap raised, but the shared pool balance is exhausted. Wait for reset.",
+  boost_weekly_guard_note: "Weekly share is exhausted. Request a weekly boost first so your 5h boost is not wasted.",
+  limit_status_at_exact: "Window share reached",
+  limit_status_near: "Nearly used up",
+  limit_status_exceeded: "Over window share",
+  limit_status_elastic_frozen: "Elastic burst paused",
+  limit_status_pool_exhausted: "Shared pool exhausted",
+  limit_status_restricted: "Restricted (0 quota)",
+  deferred_peer_sync_title: "Provisional Usage Notice",
+  deferred_peer_sync_banner: "Some devices are still syncing; current usage is provisional and you can continue.",
+  deferred_peer_sync_badge: "Provisional · Ready",
+  btn_explain_change: "Explain this change",
+  explain_change_title: "Usage Change Breakdown (Scrubbed)",
+  explain_change_empty: "No usage change breakdown recorded for this window yet.",
+  btn_copy_explain_change: "Copy Scrubbed Note",
+  toast_explain_copied: "Copied scrubbed usage explanation (zero email, device ID, or chat text).",
+  swarm_ctx_cache_tokens_label: "Cache Reused",
+  fallback_alt_pool_title: "Alternative Pool Advisory",
+  fallback_needs_refresh_title: "Other Pool Needs Refresh",
+  fallback_needs_refresh_body: "The other pool's sample is stale. Refresh quota before relying on its availability.",
 };
 
 export const I18N_DICTIONARIES: Readonly<
@@ -1415,7 +1483,7 @@ export function evaluateRosterMemberCardPresentation(
     return trimmed.length > 0 ? trimmed : null;
   };
 
-  const curAppVer = cleanVer(params.appVersion) ?? "0.8.1";
+  const curAppVer = cleanVer(params.appVersion) ?? "0.8.2";
   const reportedVer = cleanVer(m.clientVersion);
   const isOwnSeat = Boolean(
     params.activeAccountBlindId &&

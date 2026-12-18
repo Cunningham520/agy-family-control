@@ -73,6 +73,82 @@ export const NonNegativeSafeIntSchema = z
 export const PricingStatusSchema = z.enum(["priced", "provisional_priced"]);
 export type PricingStatus = z.infer<typeof PricingStatusSchema>;
 
+export const PricingSourceSchema = z.enum([
+  "official_table",
+  "hub_catalog",
+  "provisional_fallback",
+]);
+export type PricingSource = z.infer<typeof PricingSourceSchema>;
+
+export const SeatAllocationModeSchema = z.enum(["auto", "fixed", "excluded"]);
+export type SeatAllocationMode = z.infer<typeof SeatAllocationModeSchema>;
+
+export const PolicyEffectiveModeSchema = z.enum(["next_window", "immediate"]);
+export type PolicyEffectiveMode = z.infer<typeof PolicyEffectiveModeSchema>;
+
+export const BucketLimitStatusSchema = z.enum([
+  "usable",
+  "near_limit",
+  "at_exact_limit",
+  "exceeded",
+  "elastic_frozen",
+  "pool_exhausted",
+  "restricted",
+]);
+export type BucketLimitStatus = z.infer<typeof BucketLimitStatusSchema>;
+
+export const PoolVerificationStateSchema = z.enum([
+  "verified",
+  "pending_peer_sync",
+  "stale_official",
+]);
+export type PoolVerificationState = z.infer<typeof PoolVerificationStateSchema>;
+
+export const CalibrationModeSchema = z.enum([
+  "solo_verified",
+  "full_coverage_verified",
+  "prior_cycle_baseline",
+  "manual_override",
+  "provisional_default",
+]);
+export type CalibrationMode = z.infer<typeof CalibrationModeSchema>;
+
+export const ScannedSurfaceSchema = z.enum(["desktop", "ide", "cli"]);
+export type ScannedSurface = z.infer<typeof ScannedSurfaceSchema>;
+
+export const DeviceRefreshJobStatusSchema = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "expired",
+]);
+export type DeviceRefreshJobStatus = z.infer<typeof DeviceRefreshJobStatusSchema>;
+
+export const DeviceRefreshFailureReasonSchema = z.enum([
+  "account_switched",
+  "device_revoked",
+  "ls_unavailable",
+  "quota_unavailable",
+  "sync_failed",
+  "stale_sample",
+  "lease_expired",
+  "unknown",
+]);
+export type DeviceRefreshFailureReason = z.infer<
+  typeof DeviceRefreshFailureReasonSchema
+>;
+
+export const SelfBoostBlockingReasonSchema = z.enum([
+  "none",
+  "weekly_exhausted",
+  "pool_exhausted",
+  "restricted",
+]);
+export type SelfBoostBlockingReason = z.infer<
+  typeof SelfBoostBlockingReasonSchema
+>;
+
 export const WorkloadKindSchema = z.enum([
   "interactive",
   "heavy_goal",
@@ -499,11 +575,20 @@ export const SessionWatermarkItemSchema = strictObject({
 });
 export type SessionWatermarkItem = z.infer<typeof SessionWatermarkItemSchema>;
 
+export const SyncCoverageReportSchema = strictObject({
+  scanCompleted: z.boolean(),
+  usageThroughAtMs: NonNegativeSafeIntSchema,
+  batchComplete: z.boolean(),
+  scannedSurfaces: z.array(ScannedSurfaceSchema).max(4).optional(),
+});
+export type SyncCoverageReport = z.infer<typeof SyncCoverageReportSchema>;
+
 export const SyncPulseRequestSchema = strictObject({
   schemaVersion: z.literal(2),
   familyId: UuidV4Schema,
   activeAccountBlindId: Hex64Schema,
   knownPolicyRevision: NonNegativeSafeIntSchema,
+  confirmedPolicyRevision: NonNegativeSafeIntSchema.optional(),
   quotaSample: QuotaSampleEnvelopeSchema.nullable(),
   leaseAction: LeaseActionSchema,
   eventsBatch: z.array(OutboundUsageEventSchema).max(100),
@@ -514,6 +599,7 @@ export const SyncPulseRequestSchema = strictObject({
   reportingPaused: z.boolean().optional(),
   clientIntegrity: ClientIntegrityPayloadSchema.optional(),
   sessionWatermarks: z.array(SessionWatermarkItemSchema).max(64).optional(),
+  syncCoverage: SyncCoverageReportSchema.optional(),
 });
 export type SyncPulseRequest = z.infer<typeof SyncPulseRequestSchema>;
 
@@ -521,6 +607,7 @@ export const MemberBucketBudgetViewSchema = strictObject({
   bucketId: BucketIdSchema,
   windowResetAtMs: NonNegativeSafeIntSchema,
   allocatedPpm: PpmIntSchema,
+  allocationMode: SeatAllocationModeSchema.optional(),
   burstMaxPpm: PpmIntSchema,
   tailBurstMaxPpm: PpmIntSchema.optional(),
   tailPoolFloorPpm: PpmIntSchema.optional(),
@@ -533,9 +620,137 @@ export const MemberBucketBudgetViewSchema = strictObject({
   elasticFreezeFloorPpm: PpmIntSchema.optional(),
   elasticFrozen: z.boolean(),
   hardBlockEnabled: z.boolean(),
+  provisionalUsage: z.boolean().optional(),
+  deferredPersonalLock: z.boolean().optional(),
+  verificationState: PoolVerificationStateSchema.optional(),
+  verifiedThroughAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  pendingAllocatedPpm: PpmIntSchema.nullable().optional(),
+  pendingEffectiveAfterResetMs: NonNegativeSafeIntSchema.nullable().optional(),
+  limitStatus: BucketLimitStatusSchema.optional(),
 });
 export type MemberBucketBudgetView = z.infer<
   typeof MemberBucketBudgetViewSchema
+>;
+
+export const PoolVerificationSummarySchema = strictObject({
+  bucketId: BucketIdSchema,
+  state: PoolVerificationStateSchema,
+  coveredDeviceCount: NonNegativeSafeIntSchema,
+  expectedDeviceCount: NonNegativeSafeIntSchema,
+  unverifiedDeviceCount: NonNegativeSafeIntSchema,
+  verifiedThroughAtMs: NonNegativeSafeIntSchema.nullable(),
+  officialSampleAtMs: NonNegativeSafeIntSchema.nullable(),
+  lastUploadAtMs: NonNegativeSafeIntSchema.nullable(),
+  calibrationMode: CalibrationModeSchema,
+});
+export type PoolVerificationSummary = z.infer<
+  typeof PoolVerificationSummarySchema
+>;
+
+export const PendingRefreshJobHintSchema = strictObject({
+  jobId: UuidV4Schema,
+  requestedAtMs: NonNegativeSafeIntSchema,
+  expiresAtMs: NonNegativeSafeIntSchema,
+  targetBucketId: BucketIdSchema.nullable().optional(),
+});
+export type PendingRefreshJobHint = z.infer<typeof PendingRefreshJobHintSchema>;
+
+export const SelfBoostReceiptSchema = strictObject({
+  ok: z.literal(true),
+  grantId: UuidV4Schema,
+  selfBoosted: z.literal(true),
+  accountBlindId: Hex64Schema,
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  previousCeilingPpm: PpmIntSchema,
+  effectiveCeilingPpm: PpmIntSchema,
+  approvedExtraPpm: PpmIntSchema,
+  usableNow: z.boolean(),
+  blockingReason: SelfBoostBlockingReasonSchema,
+  pairedWeeklyBucketId: BucketIdSchema.nullable().optional(),
+  pairedWeeklyUsedPpm: ExtendedPpmIntSchema.nullable().optional(),
+  pairedWeeklyCeilingPpm: PpmIntSchema.nullable().optional(),
+  serverTimeMs: NonNegativeSafeIntSchema.optional(),
+});
+export type SelfBoostReceipt = z.infer<typeof SelfBoostReceiptSchema>;
+
+export const SelfBoostSampleStaleErrorSchema = strictObject({
+  error: z.literal("sample_stale"),
+  sampleAgeMs: NonNegativeSafeIntSchema,
+  boostConsumed: z.literal(false),
+  maxSampleAgeMs: NonNegativeSafeIntSchema.optional(),
+  serverTimeMs: NonNegativeSafeIntSchema.optional(),
+});
+export type SelfBoostSampleStaleError = z.infer<
+  typeof SelfBoostSampleStaleErrorSchema
+>;
+
+export const UsageChangeBreakdownSchema = strictObject({
+  bucketId: BucketIdSchema,
+  windowResetAtMs: NonNegativeSafeIntSchema,
+  updatedAtMs: NonNegativeSafeIntSchema,
+  newScannedStepsPpm: z.number().int().min(-2_000_000).max(2_000_000),
+  lateBackfillPpm: z.number().int().min(-2_000_000).max(2_000_000),
+  pricingOrValuationDeltaPpm: z.number().int().min(-2_000_000).max(2_000_000),
+  ceilingChangeDeltaPpm: z.number().int().min(-2_000_000).max(2_000_000),
+  pricingSource: PricingSourceSchema.optional(),
+});
+export type UsageChangeBreakdown = z.infer<typeof UsageChangeBreakdownSchema>;
+
+export const AgentRefreshJobClaimRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  activeAccountBlindId: Hex64Schema.nullable().optional(),
+  jobId: UuidV4Schema.optional(),
+});
+export type AgentRefreshJobClaimRequest = z.infer<
+  typeof AgentRefreshJobClaimRequestSchema
+>;
+
+export const AgentRefreshJobClaimItemSchema = strictObject({
+  jobId: UuidV4Schema,
+  claimId: UuidV4Schema,
+  requestedAtMs: NonNegativeSafeIntSchema,
+  claimedAtMs: NonNegativeSafeIntSchema,
+  leaseExpiresAtMs: NonNegativeSafeIntSchema,
+  expiresAtMs: NonNegativeSafeIntSchema,
+  targetBucketId: BucketIdSchema.nullable().optional(),
+});
+export type AgentRefreshJobClaimItem = z.infer<
+  typeof AgentRefreshJobClaimItemSchema
+>;
+
+export const AgentRefreshJobClaimResponseSchema = strictObject({
+  ok: z.boolean(),
+  job: AgentRefreshJobClaimItemSchema.nullable(),
+  serverTimeMs: NonNegativeSafeIntSchema,
+});
+export type AgentRefreshJobClaimResponse = z.infer<
+  typeof AgentRefreshJobClaimResponseSchema
+>;
+
+export const AgentRefreshJobFinishRequestSchema = strictObject({
+  familyId: UuidV4Schema,
+  jobId: UuidV4Schema,
+  claimId: UuidV4Schema,
+  outcome: z.enum(["completed", "failed"]),
+  activeAccountBlindId: Hex64Schema.nullable().optional(),
+  sampleObservedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  syncedAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  failureReason: DeviceRefreshFailureReasonSchema.nullable().optional(),
+});
+export type AgentRefreshJobFinishRequest = z.infer<
+  typeof AgentRefreshJobFinishRequestSchema
+>;
+
+export const AgentRefreshJobFinishResponseSchema = strictObject({
+  ok: z.boolean(),
+  status: DeviceRefreshJobStatusSchema,
+  accepted: z.boolean(),
+  reason: z.string().max(64).optional(),
+  serverTimeMs: NonNegativeSafeIntSchema,
+});
+export type AgentRefreshJobFinishResponse = z.infer<
+  typeof AgentRefreshJobFinishResponseSchema
 >;
 
 export const SyncPulseAckSchema = strictObject({
@@ -562,6 +777,13 @@ export const ReconciliationBucketStatusSchema = strictObject({
   authorizedOfflineOrSuspectBlindIds: z.array(Hex64Schema).optional(),
   restrictedViolationBlindIds: z.array(Hex64Schema).optional(),
   analysisSeverity: AnalysisSeveritySchema.optional(),
+  officialSampleAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  lastUploadAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  verifiedThroughAtMs: NonNegativeSafeIntSchema.nullable().optional(),
+  coveredDeviceCount: NonNegativeSafeIntSchema.optional(),
+  expectedDeviceCount: NonNegativeSafeIntSchema.optional(),
+  verificationState: PoolVerificationStateSchema.optional(),
+  calibrationMode: CalibrationModeSchema.optional(),
 });
 export type ReconciliationBucketStatus = z.infer<
   typeof ReconciliationBucketStatusSchema
@@ -624,6 +846,8 @@ export const SyncPulseMatchedResponseSchema = strictObject({
   recentViolations: z.array(PolicyViolationAlertSchema).optional(),
   lockedBuckets: z.array(BucketIdSchema).max(32).optional(),
   wrappedDataKeyBlob: E2eeCipherBlobSchema.nullable().optional(),
+  pendingRefreshJob: PendingRefreshJobHintSchema.nullable().optional(),
+  poolVerification: z.array(PoolVerificationSummarySchema).max(16).optional(),
 });
 
 export const SyncPulseUnmatchedResponseSchema = strictObject({
@@ -789,6 +1013,11 @@ export const GeminiFallbackHintSchema = strictObject({
   geminiRemainingPct: z.number().min(0).max(100),
   reasonZh: z.string().max(240),
   reasonEn: z.string().max(240),
+  direction: z.enum(["3p_to_gemini", "gemini_to_3p"]).optional(),
+  targetBucketId: BucketIdSchema.optional(),
+  targetFresh: z.boolean().optional(),
+  needsRefresh: z.boolean().optional(),
+  targetPersonalHeadroomPpm: ExtendedPpmIntSchema.nullable().optional(),
 });
 export type GeminiFallbackHint = z.infer<typeof GeminiFallbackHintSchema>;
 
@@ -914,6 +1143,13 @@ export const QuotaStateSnapshotSchema = strictObject({
   localIntegrityStatus: IntegrityStatusSchema.optional(),
   localIntegrityModifiedFiles: z.array(z.string().max(128)).max(32).optional(),
   stateTamperDetected: z.boolean().optional(),
+  poolVerification: z.array(PoolVerificationSummarySchema).max(16).optional(),
+  usageChangeBreakdowns: z.array(UsageChangeBreakdownSchema).max(16).optional(),
+  lastSelfBoostReceipt: SelfBoostReceiptSchema.nullable().optional(),
+  pendingRefreshJob: PendingRefreshJobHintSchema.nullable().optional(),
+  activeSurface: ScannedSurfaceSchema.optional(),
+  usageThroughAtMs: NonNegativeSafeIntSchema.optional(),
+  confirmedPolicyRevision: NonNegativeSafeIntSchema.optional(),
   sealMac: Hex64Schema.optional(),
 });
 export type QuotaStateSnapshot = z.infer<typeof QuotaStateSnapshotSchema>;

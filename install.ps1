@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.1).
+  Zero-privilege Windows 10/11 installer for the agy-family-control Antigravity plugin (v0.8.2).
 
 .DESCRIPTION
   Installs agy-family-control as a standard user-space Antigravity plugin without
@@ -85,6 +85,62 @@ function Copy-FileSafe {
     }
     Invoke-FsWithRetry -OperationName "copy '$SourcePath' -> '$DestinationPath'" -Action {
         [System.IO.File]::Copy($SourcePath, $DestinationPath, $true)
+    }
+}
+
+function Remove-StaleEmptyStageDirsBestEffort {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$SearchRoots,
+        [Parameter()][string[]]$ExcludePaths = @()
+    )
+    $excludeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($ex in $ExcludePaths) {
+        if (-not [string]::IsNullOrWhiteSpace($ex)) {
+            try {
+                [void]$excludeSet.Add([System.IO.Path]::GetFullPath($ex).TrimEnd('\', '/'))
+            } catch {
+                # Ignore malformed exclusion path
+            }
+        }
+    }
+    $seenRoots = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($root in $SearchRoots) {
+        if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
+            continue
+        }
+        $normRoot = [System.IO.Path]::GetFullPath($root).TrimEnd('\', '/')
+        if (-not $seenRoots.Add($normRoot)) {
+            continue
+        }
+        $stageDirs = @(Get-ChildItem -LiteralPath $normRoot -Directory -Force -Filter '.agy-stage-*' -ErrorAction SilentlyContinue)
+        foreach ($sd in $stageDirs) {
+            try {
+                $fullSd = [System.IO.Path]::GetFullPath($sd.FullName).TrimEnd('\', '/')
+                if ($excludeSet.Contains($fullSd)) {
+                    continue
+                }
+                if (($sd.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    continue
+                }
+                $descendants = @(Get-ChildItem -LiteralPath $fullSd -Force -Recurse -ErrorAction SilentlyContinue)
+                $hasFileOrReparse = $false
+                foreach ($d in $descendants) {
+                    if ((-not $d.PSIsContainer) -or (($d.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                        $hasFileOrReparse = $true
+                        break
+                    }
+                }
+                if ($hasFileOrReparse) {
+                    continue
+                }
+                foreach ($sub in @($descendants | Sort-Object { $_.FullName.Length } -Descending)) {
+                    try { [System.IO.Directory]::Delete($sub.FullName, $false) } catch {}
+                }
+                [System.IO.Directory]::Delete($fullSd, $false)
+            } catch {
+                # Best-effort only: never fail installation if a stale stage dir is temporarily locked
+            }
+        }
     }
 }
 
@@ -337,9 +393,15 @@ function Resolve-AgyCliExecutable {
         return $pathAgy.Source
     }
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-        $defaultAgy = Join-Path -Path $env:LOCALAPPDATA -ChildPath 'agy\bin\agy.exe'
-        if (Test-Path -LiteralPath $defaultAgy -PathType Leaf) {
-            return $defaultAgy
+        foreach ($relCandidate in @(
+            'agy\bin\agy.exe',
+            'Programs\Antigravity IDE\resources\app\bin\agy.exe',
+            'Programs\Antigravity\resources\app\bin\agy.exe'
+        )) {
+            $cand = Join-Path -Path $env:LOCALAPPDATA -ChildPath $relCandidate
+            if (Test-Path -LiteralPath $cand -PathType Leaf) {
+                return $cand
+            }
         }
     }
     return $null
@@ -696,11 +758,11 @@ function Write-NextEnrollmentInstructions {
     )
     Write-Host ""
     if ($IsUpgrade) {
-        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.1 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已安全升级至 agy-family-control v0.8.1（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Validated upgrade to agy-family-control v0.8.2 installed in '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已安全升级至 agy-family-control v0.8.2（Node.js v$NodeVer）。" -ForegroundColor Green
     } else {
-        Write-Host "[Install] Successfully installed agy-family-control v0.8.1 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
-        Write-Host "          已成功安装 agy-family-control v0.8.1（Node.js v$NodeVer）。" -ForegroundColor Green
+        Write-Host "[Install] Successfully installed agy-family-control v0.8.2 to '$InstalledTarget' (Node.js v$NodeVer)." -ForegroundColor Green
+        Write-Host "          已成功安装 agy-family-control v0.8.2（Node.js v$NodeVer）。" -ForegroundColor Green
     }
     Write-Host "[Next]    1. Open Antigravity -> Plugins Manager -> verify 'agy-family-control' is enabled."
     Write-Host "             打开 Antigravity -> Plugins Manager 确认已启用插件；如需卸载可运行目录内 uninstall.ps1。"
@@ -856,6 +918,7 @@ if ($targetHasEntries -and $Force) {
                 Start-Sleep -Milliseconds (120 * $rmTry)
             }
         }
+        Remove-StaleEmptyStageDirsBestEffort -SearchRoots @($parentDir, $stageParentDir) -ExcludePaths @($resolvedTarget)
     }
     Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
     if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {
@@ -902,6 +965,15 @@ if ($null -ne $agyExe) {
 }
 
 Save-StagedJoinHint -StateDir $resolvedData -JoinInfo $parsedJoinPackage
+
+$freshParentDir = Split-Path -Parent $resolvedTarget
+$freshGrandParentDir = Split-Path -Parent $freshParentDir
+$freshCleanupRoots = if (((Split-Path -Leaf $freshParentDir) -ieq 'plugins') -and (-not [string]::IsNullOrWhiteSpace($freshGrandParentDir))) {
+    @($freshParentDir, $freshGrandParentDir)
+} else {
+    @($freshParentDir)
+}
+Remove-StaleEmptyStageDirsBestEffort -SearchRoots $freshCleanupRoots -ExcludePaths @($resolvedTarget)
 
 # 9. Best-effort MCP Server hot-reload (only for live user plugin directory unless skipped)
 if ((-not $SkipHotReload) -and ($resolvedTarget -ieq $defaultLiveTarget)) {

@@ -205,7 +205,7 @@ test("v0.7.0 (b): dist/hooks/hook-runner.mjs has ZERO node:sqlite, ZERO node:net
       `hook-runner.mjs MUST ONLY import node:* built-ins, found '${spec}'`,
     );
   }
-  assert.equal(HOOK_CLIENT_VERSION, "0.8.1");
+  assert.equal(HOOK_CLIENT_VERSION, "0.8.2");
 });
 
 test("v0.7.0 (a): ZERO hook output ever emits non-empty systemMessage.metadata across SessionStart & PreInvocation", async (t) => {
@@ -422,7 +422,7 @@ test("v0.7.0 (d): 0-Token /fc and /fc [status|leases|doctor|open|help] terminate
           clockOffsetMs: 0,
           proxyActive: false,
           upgradeRequired: true,
-          minClientVersion: "0.8.1",
+          minClientVersion: "0.8.2",
         },
       }),
     ),
@@ -449,7 +449,7 @@ test("v0.7.0 (d): 0-Token /fc and /fc [status|leases|doctor|open|help] terminate
     assert.ok(msg.includes("0 LLM tokens") || msg.includes("0-token"), `${cmd} should mention 0-token reply`);
     if (cmd === "/fc" || cmd === "/fc status") {
       assert.ok(msg.includes("Claude") && msg.includes("Gemini"));
-      assert.ok(msg.includes("0.8.1"), "Status should surface upgradeRequired minClientVersion");
+      assert.ok(msg.includes("0.8.2"), "Status should surface upgradeRequired minClientVersion");
     }
     if (cmd === "/fc leases") {
       assert.ok(msg.toLowerCase().includes("blind") || msg.toLowerCase().includes("offline"));
@@ -621,7 +621,7 @@ test("v0.7.0 (f, g, h): v0.4->v0.7 seal migration grace, heartbeat throttling, c
     onSpawnDetached: () => {},
   });
   const hb1 = JSON.parse(fs.readFileSync(hbPath, "utf8")) as { hookSeq: number; version: string };
-  assert.equal(hb1.version, "0.8.1");
+  assert.equal(hb1.version, "0.8.2");
   assert.equal(hb1.hookSeq, 1);
 
   // Rapid non-blocking PreToolUse calls within 5s are throttled (hookSeq stays 1, always emits decision:"allow")

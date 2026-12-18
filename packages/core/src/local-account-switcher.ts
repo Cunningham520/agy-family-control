@@ -32,6 +32,7 @@ import {
 import {
   resolveAntigravityAppStoragePathFast,
 } from "./app-storage-fast.ts";
+import { isLanOrigin } from "./lan-http.ts";
 import {
   discoverLocalLanguageServer,
   getUserStatusAndBlindIdentity,
@@ -53,7 +54,9 @@ const PT_ACCOUNT_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const SHORT_CRED_HASH_RE = /^[0-9A-F]{12}$/;
 const SAFE_CRED_EMAIL_RE = /^[^\s@"'`\\;|$<>]{1,120}@[^\s@"'`\\;|$<>]{1,120}\.[^\s@"'`\\;|$<>]{1,63}$/;
 const GO_KEYRING_B64_PREFIX = "go-keyring-base64:";
+const GO_KEYRING_HEX_PREFIX = "go-keyring-encoded:";
 const BASE64_BODY_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const HEX_EVEN_BODY_RE = /^(?:[0-9a-f]{2})+$/i;
 const NONCE_RE = /^[a-f0-9-]{16,64}$/i;
 const JOB_TTL_MS = 60_000;
 const ALLOWED_RELAUNCH_ARG_RE = /^--remote-debugging-port=0$/;
@@ -252,6 +255,21 @@ function extractCredentialMetaInternal(
       if (!decoded) {
         return { email: "", profileKey: "", refreshHash: "", emailConflict: false };
       }
+      try {
+        return extractCredentialMetaInternal(decoded, depth + 1, outerEmail);
+      } finally {
+        decoded.fill(0);
+      }
+    }
+    if (trimmed.startsWith(GO_KEYRING_HEX_PREFIX)) {
+      if (depth >= 2) {
+        return { email: "", profileKey: "", refreshHash: "", emailConflict: false };
+      }
+      const hexPayload = trimmed.slice(GO_KEYRING_HEX_PREFIX.length).trim();
+      if (!hexPayload || !HEX_EVEN_BODY_RE.test(hexPayload)) {
+        return { email: "", profileKey: "", refreshHash: "", emailConflict: false };
+      }
+      const decoded = Buffer.from(hexPayload, "hex");
       try {
         return extractCredentialMetaInternal(decoded, depth + 1, outerEmail);
       } finally {
@@ -654,8 +672,8 @@ if ($op -eq 'read_many') {
 `;
 
 function resolveWindowsPowerShellExe(env: NodeJS.ProcessEnv): string {
-  const sysRoot = env.SystemRoot || "C:\\Windows";
-  const candidate = path.join(
+  const sysRoot = env.SystemRoot || env.SYSTEMROOT || "C:\\Windows";
+  const candidate = path.win32.join(
     sysRoot,
     "System32",
     "WindowsPowerShell",
@@ -668,18 +686,26 @@ function resolveWindowsPowerShellExe(env: NodeJS.ProcessEnv): string {
 class Win32CredManAccountVault implements AccountCredentialVault {
   readonly backend = "win32-credman" as const;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly runSpawn: typeof spawnSync;
+  private readonly platform: NodeJS.Platform;
 
-  constructor(env: NodeJS.ProcessEnv = process.env) {
+  constructor(
+    env: NodeJS.ProcessEnv = process.env,
+    runSpawn: typeof spawnSync = spawnSync,
+    platform: NodeJS.Platform = "win32",
+  ) {
     this.env = env;
+    this.runSpawn = runSpawn;
+    this.platform = platform;
   }
 
   isSupported(): boolean {
-    return process.platform === "win32";
+    return this.platform === "win32";
   }
 
   private invokePs(payload: Record<string, unknown>): Record<string, unknown> | null {
     const ps = resolveWindowsPowerShellExe(this.env);
-    const res = spawnSync(
+    const res = this.runSpawn(
       ps,
       ["-NoProfile", "-NonInteractive", "-Command", WIN32_ACCOUNT_CRED_PS_SCRIPT],
       {
@@ -1007,7 +1033,7 @@ class PosixKeyringAccountVault implements AccountCredentialVault {
         return { ok: true, exists: Boolean(trimmed), buf: trimmed ? Buffer.from(trimmed, "utf8") : null };
       }
       const stderr = `${String(res.stderr ?? "")} ${String(res.stdout ?? "")}`;
-      if (MAC_KEYCHAIN_UNAVAILABLE_RE.test(stderr)) {
+      if (res.status === 36 || MAC_KEYCHAIN_UNAVAILABLE_RE.test(stderr)) {
         return { ok: false, exists: false, buf: null, error: "keychain_locked" };
       }
       // Fall back to JXA `SecItemCopyMatching` in case item was written with JXA ACLs (e.g. >3.8KB payload in agy-powertools)
@@ -1186,9 +1212,469 @@ export function createAccountCredentialVault(opts?: {
   const platform = opts?.platform ?? process.platform;
   const env = opts?.env ?? process.env;
   if (platform === "win32") {
-    return new Win32CredManAccountVault(env);
+    return new Win32CredManAccountVault(env, opts?.runSpawn, platform);
   }
   return new PosixKeyringAccountVault(platform, env, opts?.runSpawn);
+}
+
+// ============================================================================
+// Read-Only CLI Keyring Credential Fallback & Hook-Safe Cross-OS URL Launcher
+// ============================================================================
+
+export interface CliSystemCredentialReadResult {
+  readonly ok: boolean;
+  readonly exists: boolean;
+  readonly unavailable: boolean;
+  readonly backend: AccountCredentialVault["backend"];
+  readonly target:
+    | typeof ACTIVE_ANTIGRAVITY_CRED_TARGET
+    | typeof ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET
+    | null;
+  readonly email: string;
+  readonly profileKey: string;
+  readonly credHash: string;
+  readonly refreshHash: string;
+  readonly emailConflict: boolean;
+  readonly emailSource?: "direct" | "unverified-jwt";
+  readonly degradedReason?: string;
+  readonly guidance?: string;
+}
+
+/**
+ * Strictly read-only OS keyring fallback for CLI-only / Remote-SSH environments where
+ * Desktop `app_storage.json` is absent. Inspects `gemini:antigravity-unified` and
+ * `gemini:antigravity` across Windows CredMan, macOS Keychain, and Linux Secret Service,
+ * returning ONLY non-secret identity metadata (never raw tokens) and degrading gracefully
+ * on locked macOS keychains (`-25308/-25293`) or headless Linux without `secret-tool`/D-Bus.
+ */
+export function readCliSystemCredentialReadOnly(opts?: {
+  readonly vault?: AccountCredentialVault;
+  readonly preferredProfileKey?: string | null;
+  readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly runSpawn?: typeof spawnSync;
+  readonly locale?: "zh-CN" | "en";
+}): CliSystemCredentialReadResult {
+  const locale = opts?.locale ?? "zh-CN";
+  const vault =
+    opts?.vault ??
+    createAccountCredentialVault({
+      platform: opts?.platform,
+      env: opts?.env,
+      runSpawn: opts?.runSpawn,
+    });
+
+  if (!vault.isSupported()) {
+    return {
+      ok: false,
+      exists: false,
+      unavailable: true,
+      backend: vault.backend,
+      target: null,
+      email: "",
+      profileKey: "",
+      credHash: "",
+      refreshHash: "",
+      emailConflict: false,
+      degradedReason: vault.unsupportedReasonCode ?? "keyring_unsupported",
+      guidance: vault.getUnsupportedGuidance?.(locale),
+    };
+  }
+
+  let inspected: Map<string, InspectedCredentialSlot>;
+  try {
+    inspected = vault.inspectMany([
+      ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET,
+      ACTIVE_ANTIGRAVITY_CRED_TARGET,
+    ]);
+  } catch (err) {
+    return {
+      ok: false,
+      exists: false,
+      unavailable: true,
+      backend: vault.backend,
+      target: null,
+      email: "",
+      profileKey: "",
+      credHash: "",
+      refreshHash: "",
+      emailConflict: false,
+      degradedReason:
+        err instanceof Error && err.message ? err.message.slice(0, 64) : "keyring_read_error",
+    };
+  }
+
+  const unified = inspected.get(ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET);
+  const legacy = inspected.get(ACTIVE_ANTIGRAVITY_CRED_TARGET);
+  const picked = pickActiveAntigravityCredential(inspected, opts?.preferredProfileKey);
+  const slot = picked.slot;
+
+  if (slot?.exists) {
+    if (slot.emailConflict) {
+      return {
+        ok: false,
+        exists: true,
+        unavailable: false,
+        backend: vault.backend,
+        target:
+          picked.target === ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET
+            ? ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET
+            : ACTIVE_ANTIGRAVITY_CRED_TARGET,
+        email: "",
+        profileKey: "",
+        credHash: slot.hash,
+        refreshHash: slot.refreshHash,
+        emailConflict: true,
+        degradedReason: "email_conflict",
+      };
+    }
+    return {
+      ok: true,
+      exists: true,
+      unavailable: false,
+      backend: vault.backend,
+      target:
+        picked.target === ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET
+          ? ACTIVE_UNIFIED_ANTIGRAVITY_CRED_TARGET
+          : ACTIVE_ANTIGRAVITY_CRED_TARGET,
+      email: slot.email,
+      profileKey: slot.profileKey,
+      credHash: slot.hash,
+      refreshHash: slot.refreshHash,
+      emailConflict: false,
+      ...(slot.emailSource ? { emailSource: slot.emailSource } : {}),
+    };
+  }
+
+  const unavailableSlot = [unified, legacy].find(
+    (s) => s && (!s.ok || s.unavailable),
+  );
+  if (unavailableSlot) {
+    const reason = unavailableSlot.error ?? "keyring_unavailable";
+    const en = locale === "en";
+    const guidance =
+      reason === "keychain_locked"
+        ? en
+          ? "macOS Keychain is locked (-25308/-25293); unlock the login keychain to read CLI credentials."
+          : "macOS 钥匙串已锁定（-25308/-25293），请先解锁登录钥匙串后再读取 CLI 凭据。"
+        : reason === "secret_service_unavailable"
+          ? en
+            ? "Linux Secret Service D-Bus keyring is unavailable in this session."
+            : "当前会话无法访问 Linux Secret Service D-Bus 密钥环。"
+          : vault.getUnsupportedGuidance?.(locale);
+    return {
+      ok: false,
+      exists: false,
+      unavailable: true,
+      backend: vault.backend,
+      target: null,
+      email: "",
+      profileKey: "",
+      credHash: "",
+      refreshHash: "",
+      emailConflict: false,
+      degradedReason: reason,
+      ...(guidance ? { guidance } : {}),
+    };
+  }
+
+  return {
+    ok: true,
+    exists: false,
+    unavailable: false,
+    backend: vault.backend,
+    target: null,
+    email: "",
+    profileKey: "",
+    credHash: "",
+    refreshHash: "",
+    emailConflict: false,
+  };
+}
+
+const UNSAFE_LAUNCH_URL_CHARS_RE = /[\x00-\x1f\x7f\s"'`<>|^&;$\\]/;
+const MAX_EXTERNAL_URL_LEN = 2048;
+
+export interface ExternalUrlValidationOptions {
+  /** Allow explicit canonical RFC1918 / IPv6 ULA literal `http:` LAN URLs (never hostnames or loopback). */
+  readonly allowLanHttp?: boolean;
+  /** Optional allowlist of exact canonical origins (`https://...` or approved LAN `http://...`). */
+  readonly allowedOrigins?: readonly string[];
+}
+
+export interface ExternalUrlValidationResult {
+  readonly ok: boolean;
+  readonly url: string | null;
+  readonly reasonCode?:
+    | "invalid_url"
+    | "unsafe_characters"
+    | "unsupported_protocol"
+    | "lan_http_not_allowed"
+    | "origin_not_allowed";
+  readonly error?: string;
+}
+
+/**
+ * Strictly validates an external URL before passing it to any OS browser launcher:
+ * - Rejects control chars, whitespace, quotes, and shell metacharacters (`"`, `'`, `` ` ``, `<`, `>`, `|`, `^`, `&`, `;`, `$`, `\`).
+ * - Allows `https:` by default; allows `http:` ONLY when `allowLanHttp === true` AND the raw origin is a
+ *   canonical RFC 1918 IPv4 or IPv6 ULA literal (`isLanOrigin`, rejecting hostnames, loopback, link-local, hex/octal IPs).
+ * - Rejects `javascript:`, `file:`, `data:`, embedded credentials, and non-allowlisted origins.
+ */
+export function validateExternalLaunchUrl(
+  rawUrl: string | null | undefined,
+  opts?: ExternalUrlValidationOptions,
+): ExternalUrlValidationResult {
+  if (typeof rawUrl !== "string") {
+    return { ok: false, url: null, reasonCode: "invalid_url", error: "URL must be a string" };
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > MAX_EXTERNAL_URL_LEN) {
+    return { ok: false, url: null, reasonCode: "invalid_url", error: "URL is empty or exceeds maximum length" };
+  }
+  if (UNSAFE_LAUNCH_URL_CHARS_RE.test(trimmed)) {
+    return {
+      ok: false,
+      url: null,
+      reasonCode: "unsafe_characters",
+      error: "Refusing URL containing shell metacharacters, quotes, or whitespace",
+    };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, url: null, reasonCode: "invalid_url", error: "Malformed URL" };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, url: null, reasonCode: "invalid_url", error: "Refusing URL with embedded credentials" };
+  }
+
+  if (parsed.protocol === "https:") {
+    // Allowed
+  } else if (parsed.protocol === "http:") {
+    if (!opts?.allowLanHttp) {
+      return {
+        ok: false,
+        url: null,
+        reasonCode: "lan_http_not_allowed",
+        error: "Plain HTTP URLs require explicit allowLanHttp for canonical private LAN IP literals",
+      };
+    }
+    const afterScheme = trimmed.slice("http://".length);
+    const rawOriginBoundary = afterScheme.search(/[/?#]/);
+    const rawOrigin =
+      rawOriginBoundary === -1
+        ? trimmed
+        : `http://${afterScheme.slice(0, rawOriginBoundary)}`;
+    if (!isLanOrigin(rawOrigin) || !isLanOrigin(parsed.origin)) {
+      return {
+        ok: false,
+        url: null,
+        reasonCode: "lan_http_not_allowed",
+        error: "Plain HTTP launch is restricted strictly to canonical RFC1918/ULA literal origins",
+      };
+    }
+  } else {
+    return {
+      ok: false,
+      url: null,
+      reasonCode: "unsupported_protocol",
+      error: `Refusing unsupported URL protocol: ${parsed.protocol}`,
+    };
+  }
+
+  if (opts?.allowedOrigins && opts.allowedOrigins.length > 0) {
+    const normalizedAllowed = new Set(opts.allowedOrigins.map((o) => o.trim()));
+    if (!normalizedAllowed.has(parsed.origin)) {
+      return {
+        ok: false,
+        url: null,
+        reasonCode: "origin_not_allowed",
+        error: `Origin ${parsed.origin} is not in allowedOrigins`,
+      };
+    }
+  }
+
+  return { ok: true, url: parsed.toString() };
+}
+
+export interface LaunchExternalUrlOptions extends ExternalUrlValidationOptions {
+  readonly platform?: NodeJS.Platform;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly spawnSyncFn?: typeof spawnSync;
+  readonly timeoutMs?: number;
+}
+
+export interface LaunchExternalUrlResult {
+  readonly ok: boolean;
+  readonly url: string | null;
+  readonly method:
+    | "win32-rundll32"
+    | "win32-powershell"
+    | "darwin-open"
+    | "linux-xdg-open"
+    | "none";
+  readonly reasonCode?:
+    | "invalid_url"
+    | "unsafe_characters"
+    | "unsupported_protocol"
+    | "lan_http_not_allowed"
+    | "origin_not_allowed"
+    | "headless_no_display"
+    | "spawn_failed";
+  readonly error?: string;
+}
+
+function didSyncSpawnSucceed(res: ReturnType<typeof spawnSync> | null | undefined): boolean {
+  return Boolean(res && !res.error && !res.signal && res.status === 0);
+}
+
+/**
+ * Hook-safe synchronous cross-platform URL launcher:
+ * - Windows: invokes `rundll32.exe url.dll,FileProtocolHandler <url>` synchronously (~40ms, zero shell)
+ *   with PowerShell `Start-Process -FilePath $env:AGY_FC_OPEN_URL` fallback so short-lived Windows hook
+ *   Job Objects do not kill async browser launches before handoff completes.
+ * - macOS: `/usr/bin/open <url>` synchronously.
+ * - Linux: `xdg-open <url>` synchronously (returns `headless_no_display` cleanly when neither DISPLAY nor WAYLAND_DISPLAY is set).
+ */
+export function launchExternalUrlSync(
+  rawUrl: string,
+  opts?: LaunchExternalUrlOptions,
+): LaunchExternalUrlResult {
+  const validated = validateExternalLaunchUrl(rawUrl, opts);
+  if (!validated.ok || !validated.url) {
+    return {
+      ok: false,
+      url: null,
+      method: "none",
+      reasonCode: validated.reasonCode ?? "invalid_url",
+      error: validated.error,
+    };
+  }
+  const safeUrl = validated.url;
+  const platform = opts?.platform ?? process.platform;
+  const env = opts?.env ?? process.env;
+  const runSpawn = opts?.spawnSyncFn ?? spawnSync;
+  const timeoutMs =
+    typeof opts?.timeoutMs === "number" && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
+      ? Math.min(30_000, Math.round(opts.timeoutMs))
+      : 5_000;
+
+  try {
+    if (platform === "win32") {
+      const sysRoot = env.SystemRoot || env.SYSTEMROOT || "C:\\Windows";
+      const rundllExe = path.win32.join(sysRoot, "System32", "rundll32.exe");
+      const rundllRes = runSpawn(
+        rundllExe,
+        ["url.dll,FileProtocolHandler", safeUrl],
+        {
+          stdio: "ignore",
+          shell: false,
+          windowsHide: true,
+          timeout: timeoutMs,
+          env,
+        },
+      );
+      if (didSyncSpawnSucceed(rundllRes)) {
+        return { ok: true, url: safeUrl, method: "win32-rundll32" };
+      }
+
+      const psExe = resolveWindowsPowerShellExe(env);
+      const psRes = runSpawn(
+        psExe,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-Command",
+          "Start-Process -FilePath $env:AGY_FC_OPEN_URL",
+        ],
+        {
+          stdio: "ignore",
+          shell: false,
+          windowsHide: true,
+          timeout: Math.max(timeoutMs, 8_000),
+          env: { ...env, AGY_FC_OPEN_URL: safeUrl },
+        },
+      );
+      if (didSyncSpawnSucceed(psRes)) {
+        return { ok: true, url: safeUrl, method: "win32-powershell" };
+      }
+
+      return {
+        ok: false,
+        url: safeUrl,
+        method: "none",
+        reasonCode: "spawn_failed",
+        error: "Failed to launch URL via rundll32.exe and PowerShell Start-Process",
+      };
+    }
+
+    if (platform === "darwin") {
+      const macRes = runSpawn("/usr/bin/open", [safeUrl], {
+        stdio: "ignore",
+        shell: false,
+        timeout: timeoutMs,
+        env,
+      });
+      if (didSyncSpawnSucceed(macRes)) {
+        return { ok: true, url: safeUrl, method: "darwin-open" };
+      }
+      return {
+        ok: false,
+        url: safeUrl,
+        method: "none",
+        reasonCode: "spawn_failed",
+        error: "Failed to launch URL via /usr/bin/open",
+      };
+    }
+
+    if (platform === "linux") {
+      if (!env.DISPLAY && !env.WAYLAND_DISPLAY) {
+        return {
+          ok: false,
+          url: safeUrl,
+          method: "none",
+          reasonCode: "headless_no_display",
+          error: "No GUI display detected in headless Linux / Remote-SSH session",
+        };
+      }
+      const linuxRes = runSpawn("xdg-open", [safeUrl], {
+        stdio: "ignore",
+        shell: false,
+        timeout: timeoutMs,
+        env,
+      });
+      if (didSyncSpawnSucceed(linuxRes)) {
+        return { ok: true, url: safeUrl, method: "linux-xdg-open" };
+      }
+      return {
+        ok: false,
+        url: safeUrl,
+        method: "none",
+        reasonCode: "spawn_failed",
+        error: "Failed to launch URL via xdg-open",
+      };
+    }
+
+    return {
+      ok: false,
+      url: safeUrl,
+      method: "none",
+      reasonCode: "spawn_failed",
+      error: `Unsupported platform for browser launch: ${platform}`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      url: safeUrl,
+      method: "none",
+      reasonCode: "spawn_failed",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 export function clearStandaloneDictationTokenSafe(userHomeDir = os.homedir()): void {

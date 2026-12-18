@@ -21,15 +21,23 @@ import {
 import {
   type AgentEnrollRequest,
   CANONICAL_QUOTA_BUCKETS,
+  type CalibrationMode,
   CHAT_RETENTION_MS,
   type ChatRoomKeyWrapItem,
   DEFAULT_TAIL_BURST_MAX_PPM,
   DEFAULT_TAIL_POOL_FLOOR_PPM,
+  DEVICE_REFRESH_CLAIM_LEASE_MS,
+  DEVICE_REFRESH_JOB_TTL_MS,
+  type DeviceRefreshFailureReason,
+  type DeviceRefreshJob,
+  type DeviceRefreshJobStatus,
   ENROLL_CODE_MAX_TTL_SEC,
   ENROLL_CODE_MIN_TTL_SEC,
   ENROLL_CODE_TTL_MS,
   type Env,
   GRANT_VOTE_TIMEOUT_MS,
+  type HistoricalAdjustmentReasonKind,
+  type HistoricalAdjustmentWindowDelta,
   INGESTED_RETENTION_MS,
   type IntegrityStatus,
   MAX_CHAT_MESSAGES_PER_ROOM,
@@ -40,9 +48,12 @@ import {
   PIN_LOCKOUT_MS,
   PIN_MAX_FAILED_ATTEMPTS,
   type PendingGrantSummary,
+  type PendingRefreshJobHint,
   type PluginInstallLiveStatus,
+  type PolicySyncReceiptSummary,
   type PolicyViolationAlert,
   type PriceCatalogWireItem,
+  type SeatAllocationMode,
   type ViolationKind,
   type VotingQuorumMode,
   WEBHOOK_FETCH_TIMEOUT_MS,
@@ -93,11 +104,16 @@ export interface MemberPolicyRow {
   account_blind_id: string;
   bucket_id: string;
   allocated_ppm: number;
+  allocation_mode?: SeatAllocationMode | null;
   burst_max_ppm: number;
   elastic_freeze_floor_ppm: number;
   tail_burst_max_ppm?: number | null;
   tail_pool_floor_ppm?: number | null;
   tail_window_minutes?: number | null;
+  pending_allocated_ppm?: number | null;
+  pending_burst_max_ppm?: number | null;
+  pending_allocation_mode?: SeatAllocationMode | null;
+  pending_effective_after_reset_ms?: number | null;
   hard_block_enabled: number;
   updated_at_ms: number;
 }
@@ -123,6 +139,10 @@ export interface PoolCalibrationRow {
   sample_count: number;
   unattributed_drift_streak: number;
   manual_override?: number;
+  prior_cycle_usd_per_pct?: number | null;
+  calibration_mode?: CalibrationMode | null;
+  last_verified_through_at_ms?: number | null;
+  price_catalog_version?: number | null;
   updated_at_ms: number;
 }
 
@@ -262,6 +282,7 @@ export function summarizeMemberIntegrity(
     lastIntegrityAtMs: number | null;
     clientVersion: string | null;
     status: string;
+    retiredAtMs?: number | null;
   }[],
   nowMs: number,
 ): {
@@ -272,18 +293,30 @@ export function summarizeMemberIntegrity(
   issueOnOtherDevice: boolean;
 } {
   const active = devices
-    .filter((d) => d.status === "active")
+    .filter((d) => d.status === "active" && !(d.retiredAtMs != null && d.retiredAtMs > 0))
     .sort((a, b) => (b.lastIntegrityAtMs ?? 0) - (a.lastIntegrityAtMs ?? 0));
   const current = active.filter(
     (d) =>
       d.lastIntegrityAtMs !== null &&
       d.lastIntegrityAtMs >= nowMs - MEMBER_IDLE_WINDOW_MS,
   );
-  const integrityStatus = pickWorstIntegrityStatus(
-    current.map((d) => d.integrityStatus),
-  );
+  let integrityStatus: IntegrityStatus;
+  if (current.length > 0) {
+    integrityStatus = pickWorstIntegrityStatus(
+      current.map((d) => d.integrityStatus),
+    );
+  } else if (active.some((d) => d.integrityStatus === "verified")) {
+    // Preserve last-verified status when an active device simply crossed >24h idle
+    // (avoiding contradiction with `summary.liveState.deviceIntegrityByDeviceId`, #10 Anomaly #5c),
+    // while stale tamper/mismatch rows still decay to `"unknown"` after 24h.
+    integrityStatus = "verified";
+  } else {
+    integrityStatus = "unknown";
+  }
   const source =
-    current.find((d) => d.integrityStatus === integrityStatus) ?? active[0];
+    current.find((d) => d.integrityStatus === integrityStatus) ??
+    active.find((d) => d.integrityStatus === integrityStatus) ??
+    active[0];
   const versionPool = current.length > 0 ? current : active;
   let latestClientVersion: string | null = active[0]?.clientVersion ?? null;
   for (const d of versionPool) {
@@ -297,12 +330,12 @@ export function summarizeMemberIntegrity(
       latestClientVersion = d.clientVersion;
     }
   }
-  const hasVerifiedCurrentDevice = current.some(
-    (d) => d.integrityStatus === "verified",
+  const hasVerifiedActiveDevice = active.some(
+    (d) => d.integrityStatus === "verified" && d !== source,
   );
   const issueOnOtherDevice = Boolean(
     active.length > 1 &&
-      hasVerifiedCurrentDevice &&
+      hasVerifiedActiveDevice &&
       integrityStatus !== "verified" &&
       source !== undefined,
   );
@@ -2187,7 +2220,9 @@ export async function queryDashboardSummary(
           return await db
             .prepare(
               `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
-                      unattributed_drift_streak, manual_override, updated_at_ms
+                      unattributed_drift_streak, manual_override, prior_cycle_usd_per_pct,
+                      calibration_mode, last_verified_through_at_ms, price_catalog_version,
+                      updated_at_ms
                FROM pool_calibrations
                WHERE family_id = ?`,
             )
@@ -2195,15 +2230,28 @@ export async function queryDashboardSummary(
             .all<PoolCalibrationRow>();
         } catch (err) {
           if (!isMissingSchemaError(err)) throw err;
-          return await db
-            .prepare(
-              `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
-                      unattributed_drift_streak, updated_at_ms
-               FROM pool_calibrations
-               WHERE family_id = ?`,
-            )
-            .bind(familyId)
-            .all<PoolCalibrationRow>();
+          try {
+            return await db
+              .prepare(
+                `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+                        unattributed_drift_streak, manual_override, updated_at_ms
+                 FROM pool_calibrations
+                 WHERE family_id = ?`,
+              )
+              .bind(familyId)
+              .all<PoolCalibrationRow>();
+          } catch (err2) {
+            if (!isMissingSchemaError(err2)) throw err2;
+            return await db
+              .prepare(
+                `SELECT family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+                        unattributed_drift_streak, updated_at_ms
+                 FROM pool_calibrations
+                 WHERE family_id = ?`,
+              )
+              .bind(familyId)
+              .all<PoolCalibrationRow>();
+          }
         }
       })(),
       db
@@ -2266,7 +2314,19 @@ export async function queryDashboardSummary(
     const defMicroUsd = defaultFullPoolMicroUsd(bucketId);
     const manualOverride = (c?.manual_override ?? 0) === 1;
     const sampleCount = c?.sample_count ?? 0;
-    const calibrated = manualOverride || sampleCount >= 4;
+    const calibrationMode: CalibrationMode =
+      c?.calibration_mode ??
+      (manualOverride
+        ? "manual_override"
+        : sampleCount >= 4
+          ? "solo_verified"
+          : "provisional_default");
+    const calibrated =
+      manualOverride ||
+      calibrationMode === "solo_verified" ||
+      calibrationMode === "full_coverage_verified" ||
+      calibrationMode === "prior_cycle_baseline" ||
+      sampleCount >= 4;
     const medianFullPoolMicroUsd =
       c && c.median_full_pool_micro_usd > 0
         ? c.median_full_pool_micro_usd
@@ -2278,11 +2338,19 @@ export async function queryDashboardSummary(
       sampleCount,
       calibrated,
       manualOverride,
+      calibrationMode,
+      priorCycleUsdPerPct: c?.prior_cycle_usd_per_pct ?? null,
+      lastVerifiedThroughAtMs: c?.last_verified_through_at_ms ?? 0,
+      priceCatalogVersion: c?.price_catalog_version ?? 0,
       unattributedDriftStreak: c?.unattributed_drift_streak ?? 0,
       unattributedDriftAlert: (c?.unattributed_drift_streak ?? 0) >= 2,
       updatedAtMs: c?.updated_at_ms ?? 0,
     };
   });
+
+  const policySyncReceipt = family
+    ? await queryPolicySyncReceipt(db, familyId, family.policy_revision)
+    : null;
 
   return {
     family: family
@@ -2307,6 +2375,7 @@ export async function queryDashboardSummary(
       family?.expected_client_hashes_json,
     ),
     todayKey,
+    ...(policySyncReceipt ? { policySyncReceipt } : {}),
     todayTotals: {
       stepsCount: todayTotalSteps,
       totalTokens: todayTotalTokens,
@@ -2515,6 +2584,9 @@ export async function queryDashboardMembers(
       last_manifest_hash?: string | null;
       last_hook_seq?: number;
       last_integrity_at_ms?: number | null;
+      usage_through_at_ms?: number;
+      synced_policy_revision?: number;
+      retired_at_ms?: number | null;
     };
     try {
       return await db
@@ -2522,7 +2594,8 @@ export async function queryDashboardMembers(
           `SELECT device_id, e2ee_device_label, status, created_at_ms,
                   last_flushed_at_ms, bound_account_blind_id,
                   integrity_status, client_version, last_manifest_hash,
-                  last_hook_seq, last_integrity_at_ms
+                  last_hook_seq, last_integrity_at_ms,
+                  usage_through_at_ms, synced_policy_revision, retired_at_ms
            FROM devices
            WHERE family_id = ?
            ORDER BY created_at_ms DESC`,
@@ -2534,7 +2607,9 @@ export async function queryDashboardMembers(
         return await db
           .prepare(
             `SELECT device_id, e2ee_device_label, status, created_at_ms,
-                    last_flushed_at_ms, bound_account_blind_id
+                    last_flushed_at_ms, bound_account_blind_id,
+                    integrity_status, client_version, last_manifest_hash,
+                    last_hook_seq, last_integrity_at_ms
              FROM devices
              WHERE family_id = ?
              ORDER BY created_at_ms DESC`,
@@ -2542,15 +2617,28 @@ export async function queryDashboardMembers(
           .bind(familyId)
           .all<DevRow>();
       } catch {
-        return await db
-          .prepare(
-            `SELECT device_id, e2ee_device_label, status, created_at_ms, last_flushed_at_ms
-             FROM devices
-             WHERE family_id = ?
-             ORDER BY created_at_ms DESC`,
-          )
-          .bind(familyId)
-          .all<DevRow>();
+        try {
+          return await db
+            .prepare(
+              `SELECT device_id, e2ee_device_label, status, created_at_ms,
+                      last_flushed_at_ms, bound_account_blind_id
+               FROM devices
+               WHERE family_id = ?
+               ORDER BY created_at_ms DESC`,
+            )
+            .bind(familyId)
+            .all<DevRow>();
+        } catch {
+          return await db
+            .prepare(
+              `SELECT device_id, e2ee_device_label, status, created_at_ms, last_flushed_at_ms
+               FROM devices
+               WHERE family_id = ?
+               ORDER BY created_at_ms DESC`,
+            )
+            .bind(familyId)
+            .all<DevRow>();
+        }
       }
     }
   };
@@ -2607,9 +2695,12 @@ export async function queryDashboardMembers(
       try {
         return await db
           .prepare(
-            `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                    elastic_freeze_floor_ppm, tail_burst_max_ppm, tail_pool_floor_ppm,
-                    tail_window_minutes, hard_block_enabled, updated_at_ms
+            `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, allocation_mode,
+                    burst_max_ppm, elastic_freeze_floor_ppm, tail_burst_max_ppm,
+                    tail_pool_floor_ppm, tail_window_minutes,
+                    pending_allocated_ppm, pending_burst_max_ppm,
+                    pending_allocation_mode, pending_effective_after_reset_ms,
+                    hard_block_enabled, updated_at_ms
              FROM member_quota_policies
              WHERE family_id = ?`,
           )
@@ -2617,15 +2708,29 @@ export async function queryDashboardMembers(
           .all<MemberPolicyRow>();
       } catch (err) {
         if (!isMissingSchemaError(err)) throw err;
-        return await db
-          .prepare(
-            `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
-                    elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
-             FROM member_quota_policies
-             WHERE family_id = ?`,
-          )
-          .bind(familyId)
-          .all<MemberPolicyRow>();
+        try {
+          return await db
+            .prepare(
+              `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                      elastic_freeze_floor_ppm, tail_burst_max_ppm, tail_pool_floor_ppm,
+                      tail_window_minutes, hard_block_enabled, updated_at_ms
+               FROM member_quota_policies
+               WHERE family_id = ?`,
+            )
+            .bind(familyId)
+            .all<MemberPolicyRow>();
+        } catch (err2) {
+          if (!isMissingSchemaError(err2)) throw err2;
+          return await db
+            .prepare(
+              `SELECT family_id, account_blind_id, bucket_id, allocated_ppm, burst_max_ppm,
+                      elastic_freeze_floor_ppm, hard_block_enabled, updated_at_ms
+               FROM member_quota_policies
+               WHERE family_id = ?`,
+            )
+            .bind(familyId)
+            .all<MemberPolicyRow>();
+        }
       }
     })(),
     db
@@ -2652,11 +2757,14 @@ export async function queryDashboardMembers(
     Array<{
       bucketId: string;
       allocatedPpm: number;
+      allocationMode: SeatAllocationMode;
       burstMaxPpm: number;
       elasticFreezeFloorPpm: number;
       tailBurstMaxPpm: number;
       tailPoolFloorPpm: number;
       tailWindowMinutes: number;
+      pendingAllocatedPpm: number | null;
+      pendingEffectiveAfterResetMs: number | null;
       hardBlockEnabled: boolean;
       updatedAtMs: number;
     }>
@@ -2668,9 +2776,15 @@ export async function queryDashboardMembers(
     list.push({
       bucketId: p.bucket_id,
       allocatedPpm: p.allocated_ppm,
+      allocationMode:
+        p.allocated_ppm <= 0 && p.burst_max_ppm <= 0
+          ? "excluded"
+          : (p.allocation_mode ?? (p.allocated_ppm <= 0 ? "excluded" : "auto")),
       burstMaxPpm: p.burst_max_ppm,
       elasticFreezeFloorPpm: p.elastic_freeze_floor_ppm,
       ...tailFields,
+      pendingAllocatedPpm: p.pending_allocated_ppm ?? null,
+      pendingEffectiveAfterResetMs: p.pending_effective_after_reset_ms ?? null,
       hardBlockEnabled: p.hard_block_enabled === 1,
       updatedAtMs: p.updated_at_ms,
     });
@@ -2744,6 +2858,9 @@ export async function queryDashboardMembers(
       lastManifestHash: d.last_manifest_hash ?? null,
       lastHookSeq: Number(d.last_hook_seq ?? 0),
       lastIntegrityAtMs: d.last_integrity_at_ms ?? null,
+      usageThroughAtMs: Number(d.usage_through_at_ms ?? 0),
+      syncedPolicyRevision: Number(d.synced_policy_revision ?? 0),
+      retiredAtMs: d.retired_at_ms ?? null,
       createdAtMs: d.created_at_ms,
       lastFlushedAtMs: d.last_flushed_at_ms,
     };
@@ -6119,10 +6236,96 @@ export async function upsertPoolCalibration(
     sampleCount: number;
     unattributedDriftStreak?: number;
     manualOverride?: boolean;
+    calibrationMode?: CalibrationMode;
+    priorCycleUsdPerPct?: number | null;
+    lastVerifiedThroughAtMs?: number;
+    priceCatalogVersion?: number;
     nowMs: number;
   },
 ): Promise<void> {
   const isManual = params.manualOverride === true ? 1 : 0;
+  const calMode: CalibrationMode =
+    params.calibrationMode ??
+    (isManual === 1
+      ? "manual_override"
+      : params.sampleCount >= 4
+        ? "solo_verified"
+        : "provisional_default");
+  try {
+    if (isManual === 1) {
+      await db
+        .prepare(
+          `INSERT INTO pool_calibrations (
+             family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+             unattributed_drift_streak, manual_override, prior_cycle_usd_per_pct,
+             calibration_mode, last_verified_through_at_ms, price_catalog_version,
+             updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+             median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+             sample_count = excluded.sample_count,
+             unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
+             manual_override = 1,
+             prior_cycle_usd_per_pct = COALESCE(excluded.prior_cycle_usd_per_pct, pool_calibrations.prior_cycle_usd_per_pct),
+             calibration_mode = 'manual_override',
+             last_verified_through_at_ms = MAX(pool_calibrations.last_verified_through_at_ms, excluded.last_verified_through_at_ms),
+             price_catalog_version = CASE WHEN excluded.price_catalog_version > 0 THEN excluded.price_catalog_version ELSE pool_calibrations.price_catalog_version END,
+             updated_at_ms = excluded.updated_at_ms`,
+        )
+        .bind(
+          params.familyId,
+          params.bucketId,
+          params.medianFullPoolMicroUsd,
+          params.sampleCount,
+          params.unattributedDriftStreak ?? 0,
+          params.priorCycleUsdPerPct ?? null,
+          calMode,
+          params.lastVerifiedThroughAtMs ?? 0,
+          params.priceCatalogVersion ?? 0,
+          params.nowMs,
+          params.unattributedDriftStreak ?? null,
+        )
+        .run();
+      return;
+    } else {
+      await db
+        .prepare(
+          `INSERT INTO pool_calibrations (
+             family_id, bucket_id, median_full_pool_micro_usd, sample_count,
+             unattributed_drift_streak, manual_override, prior_cycle_usd_per_pct,
+             calibration_mode, last_verified_through_at_ms, price_catalog_version,
+             updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
+           ON CONFLICT(family_id, bucket_id) DO UPDATE SET
+             median_full_pool_micro_usd = excluded.median_full_pool_micro_usd,
+             sample_count = excluded.sample_count,
+             unattributed_drift_streak = COALESCE(?, pool_calibrations.unattributed_drift_streak),
+             prior_cycle_usd_per_pct = COALESCE(excluded.prior_cycle_usd_per_pct, pool_calibrations.prior_cycle_usd_per_pct),
+             calibration_mode = excluded.calibration_mode,
+             last_verified_through_at_ms = MAX(pool_calibrations.last_verified_through_at_ms, excluded.last_verified_through_at_ms),
+             price_catalog_version = CASE WHEN excluded.price_catalog_version > 0 THEN excluded.price_catalog_version ELSE pool_calibrations.price_catalog_version END,
+             updated_at_ms = excluded.updated_at_ms
+           WHERE COALESCE(pool_calibrations.manual_override, 0) = 0`,
+        )
+        .bind(
+          params.familyId,
+          params.bucketId,
+          params.medianFullPoolMicroUsd,
+          params.sampleCount,
+          params.unattributedDriftStreak ?? 0,
+          params.priorCycleUsdPerPct ?? null,
+          calMode,
+          params.lastVerifiedThroughAtMs ?? 0,
+          params.priceCatalogVersion ?? 0,
+          params.nowMs,
+          params.unattributedDriftStreak ?? null,
+        )
+        .run();
+      return;
+    }
+  } catch (err) {
+    if (!isMissingSchemaError(err)) return;
+  }
   try {
     if (isManual === 1) {
       await db
@@ -7083,4 +7286,1117 @@ export async function queryMemberDetailFromD1(
     })),
     ownerSealedModelBlobs,
   };
+}
+
+// ============================================================================
+// v0.8.2 Device Sync Coverage Watermark, Policy Rollout Receipts, Manual Retire,
+// Durable Cross-Transport Refresh Jobs & Idempotent Historical Adjustments
+// ============================================================================
+
+export async function updateDeviceCoverageAndPolicyReceipt(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    usageThroughAtMs?: number;
+    syncedPolicyRevision?: number;
+  },
+): Promise<void> {
+  const hasUsage =
+    typeof params.usageThroughAtMs === "number" &&
+    Number.isFinite(params.usageThroughAtMs) &&
+    params.usageThroughAtMs > 0;
+  const hasRev =
+    typeof params.syncedPolicyRevision === "number" &&
+    Number.isFinite(params.syncedPolicyRevision) &&
+    params.syncedPolicyRevision > 0;
+  if (!hasUsage && !hasRev) return;
+
+  try {
+    await db
+      .prepare(
+        `UPDATE devices
+         SET usage_through_at_ms = CASE
+               WHEN ? > 0 THEN MAX(usage_through_at_ms, ?)
+               ELSE usage_through_at_ms
+             END,
+             synced_policy_revision = CASE
+               WHEN ? > 0 THEN MAX(synced_policy_revision, ?)
+               ELSE synced_policy_revision
+             END
+         WHERE family_id = ? AND device_id = ?`,
+      )
+      .bind(
+        hasUsage ? Math.floor(params.usageThroughAtMs!) : 0,
+        hasUsage ? Math.floor(params.usageThroughAtMs!) : 0,
+        hasRev ? Math.floor(params.syncedPolicyRevision!) : 0,
+        hasRev ? Math.floor(params.syncedPolicyRevision!) : 0,
+        params.familyId,
+        params.deviceId,
+      )
+      .run();
+  } catch (err) {
+    if (isMissingSchemaError(err)) return;
+    throw err;
+  }
+}
+
+export async function retireDeviceInD1(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    nowMs: number;
+  },
+): Promise<boolean> {
+  try {
+    const res = await db
+      .prepare(
+        `UPDATE devices
+         SET retired_at_ms = ?
+         WHERE family_id = ? AND device_id = ? AND status = 'active'`,
+      )
+      .bind(params.nowMs, params.familyId, params.deviceId)
+      .run();
+    return Number(res.meta?.changes ?? 0) > 0;
+  } catch (err) {
+    if (isMissingSchemaError(err)) return false;
+    throw err;
+  }
+}
+
+export async function queryPolicySyncReceipt(
+  db: D1Database,
+  familyId: string,
+  policyRevision: number,
+): Promise<
+  PolicySyncReceiptSummary & {
+    syncedMembers: number;
+    totalActiveMembers: number;
+  }
+> {
+  try {
+    const [devsRes, bindsRes] = await Promise.all([
+      db
+        .prepare(
+          `SELECT device_id, bound_account_blind_id, synced_policy_revision, retired_at_ms
+           FROM devices
+           WHERE family_id = ? AND status = 'active'`,
+        )
+        .bind(familyId)
+        .all<{
+          device_id: string;
+          bound_account_blind_id: string | null;
+          synced_policy_revision: number;
+          retired_at_ms: number | null;
+        }>(),
+      db
+        .prepare(
+          `SELECT device_id, account_blind_id
+           FROM device_bound_accounts
+           WHERE family_id = ?`,
+        )
+        .bind(familyId)
+        .all<{ device_id: string; account_blind_id: string }>()
+        .catch(() => ({ results: [] })),
+    ]);
+
+    const activeDevices = (devsRes.results ?? []).filter(
+      (d) => !(d.retired_at_ms != null && d.retired_at_ms > 0),
+    );
+    const bindsByDev = new Map<string, Set<string>>();
+    for (const b of bindsRes.results ?? []) {
+      const s = bindsByDev.get(b.device_id) ?? new Set<string>();
+      s.add(b.account_blind_id);
+      bindsByDev.set(b.device_id, s);
+    }
+
+    let syncedDevices = 0;
+    const pendingDeviceIds: string[] = [];
+    const memberSynced = new Map<string, boolean>();
+
+    for (const d of activeDevices) {
+      const isSynced = Number(d.synced_policy_revision ?? 0) >= policyRevision;
+      if (isSynced) {
+        syncedDevices += 1;
+      } else {
+        pendingDeviceIds.push(d.device_id);
+      }
+      const accts = new Set<string>(bindsByDev.get(d.device_id) ?? []);
+      if (d.bound_account_blind_id) accts.add(d.bound_account_blind_id);
+      for (const acctId of accts) {
+        const prev = memberSynced.get(acctId);
+        memberSynced.set(acctId, prev === undefined ? isSynced : prev && isSynced);
+      }
+    }
+
+    let syncedMembers = 0;
+    for (const ok of memberSynced.values()) {
+      if (ok) syncedMembers += 1;
+    }
+
+    return {
+      policyRevision,
+      syncedDevices,
+      totalActiveDevices: activeDevices.length,
+      syncedMembers,
+      totalActiveMembers: memberSynced.size,
+      pendingDeviceIds,
+    };
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return {
+        policyRevision,
+        syncedDevices: 0,
+        totalActiveDevices: 0,
+        syncedMembers: 0,
+        totalActiveMembers: 0,
+        pendingDeviceIds: [],
+      };
+    }
+    throw err;
+  }
+}
+
+interface RefreshJobRow {
+  job_id: string;
+  family_id: string;
+  device_id: string;
+  requested_by_blind_id: string | null;
+  target_bucket_id: string | null;
+  status: DeviceRefreshJobStatus;
+  claim_id: string | null;
+  requested_at_ms: number;
+  claimed_at_ms: number | null;
+  lease_expires_at_ms: number | null;
+  expires_at_ms: number;
+  completed_at_ms: number | null;
+  sample_observed_at_ms: number | null;
+  failure_reason: DeviceRefreshFailureReason | null;
+  updated_at_ms: number;
+}
+
+function mapRefreshJobRow(r: RefreshJobRow): DeviceRefreshJob {
+  return {
+    jobId: r.job_id,
+    familyId: r.family_id,
+    deviceId: r.device_id,
+    requestedByBlindId: r.requested_by_blind_id,
+    targetBucketId: r.target_bucket_id,
+    status: r.status,
+    claimId: r.claim_id,
+    requestedAtMs: r.requested_at_ms,
+    claimedAtMs: r.claimed_at_ms,
+    leaseExpiresAtMs: r.lease_expires_at_ms,
+    expiresAtMs: r.expires_at_ms,
+    completedAtMs: r.completed_at_ms,
+    sampleObservedAtMs: r.sample_observed_at_ms,
+    failureReason: r.failure_reason,
+    updatedAtMs: r.updated_at_ms,
+  };
+}
+
+async function expireStaleRefreshJobs(
+  db: D1Database,
+  familyId: string,
+  deviceId: string,
+  nowMs: number,
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `UPDATE device_refresh_jobs
+         SET status = 'expired',
+             failure_reason = COALESCE(failure_reason, 'lease_expired'),
+             updated_at_ms = ?
+         WHERE family_id = ? AND device_id = ?
+           AND status IN ('queued', 'running')
+           AND (expires_at_ms <= ? OR (status = 'running' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?))`,
+      )
+      .bind(nowMs, familyId, deviceId, nowMs, nowMs)
+      .run();
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+}
+
+export async function enqueueDeviceRefreshJob(
+  db: D1Database,
+  params: {
+    jobId: string;
+    familyId: string;
+    deviceId: string;
+    requestedByBlindId?: string | null;
+    targetBucketId?: string | null;
+    nowMs: number;
+    ttlMs?: number;
+    cooldownMs?: number;
+  },
+): Promise<
+  | { ok: true; job: DeviceRefreshJob }
+  | { ok: false; reason: "cooldown" | "already_queued" | "schema_unavailable"; existingJob?: DeviceRefreshJob }
+> {
+  const ttlMs = params.ttlMs ?? DEVICE_REFRESH_JOB_TTL_MS;
+  const cooldownMs = params.cooldownMs ?? 30_000;
+  try {
+    await expireStaleRefreshJobs(db, params.familyId, params.deviceId, params.nowMs);
+    const recent = await db
+      .prepare(
+        `SELECT * FROM device_refresh_jobs
+         WHERE family_id = ? AND device_id = ?
+         ORDER BY requested_at_ms DESC
+         LIMIT 1`,
+      )
+      .bind(params.familyId, params.deviceId)
+      .first<RefreshJobRow>();
+
+    if (recent) {
+      if (recent.status === "queued" || recent.status === "running") {
+        return {
+          ok: false,
+          reason: "already_queued",
+          existingJob: mapRefreshJobRow(recent),
+        };
+      }
+      if (params.nowMs - recent.requested_at_ms < cooldownMs) {
+        return {
+          ok: false,
+          reason: "cooldown",
+          existingJob: mapRefreshJobRow(recent),
+        };
+      }
+    }
+
+    const expiresAtMs = params.nowMs + ttlMs;
+    await db
+      .prepare(
+        `INSERT INTO device_refresh_jobs (
+           job_id, family_id, device_id, requested_by_blind_id, target_bucket_id,
+           status, claim_id, requested_at_ms, claimed_at_ms, lease_expires_at_ms,
+           expires_at_ms, completed_at_ms, sample_observed_at_ms, failure_reason, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, 'queued', NULL, ?, NULL, NULL, ?, NULL, NULL, NULL, ?)`,
+      )
+      .bind(
+        params.jobId,
+        params.familyId,
+        params.deviceId,
+        params.requestedByBlindId ?? null,
+        params.targetBucketId ?? null,
+        params.nowMs,
+        expiresAtMs,
+        params.nowMs,
+      )
+      .run();
+
+    return {
+      ok: true,
+      job: {
+        jobId: params.jobId,
+        familyId: params.familyId,
+        deviceId: params.deviceId,
+        requestedByBlindId: params.requestedByBlindId ?? null,
+        targetBucketId: params.targetBucketId ?? null,
+        status: "queued",
+        claimId: null,
+        requestedAtMs: params.nowMs,
+        claimedAtMs: null,
+        leaseExpiresAtMs: null,
+        expiresAtMs,
+        completedAtMs: null,
+        sampleObservedAtMs: null,
+        failureReason: null,
+        updatedAtMs: params.nowMs,
+      },
+    };
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { ok: false, reason: "schema_unavailable" };
+    }
+    throw err;
+  }
+}
+
+export async function getDeviceRefreshJob(
+  db: D1Database,
+  params: {
+    familyId: string;
+    jobId: string;
+    deviceId?: string;
+    nowMs: number;
+  },
+): Promise<DeviceRefreshJob | null> {
+  try {
+    const row = await db
+      .prepare(
+        `SELECT * FROM device_refresh_jobs
+         WHERE family_id = ? AND job_id = ?`,
+      )
+      .bind(params.familyId, params.jobId)
+      .first<RefreshJobRow>();
+    if (!row) return null;
+    if (params.deviceId && row.device_id !== params.deviceId) return null;
+    if (
+      (row.status === "queued" || row.status === "running") &&
+      (row.expires_at_ms <= params.nowMs ||
+        (row.status === "running" &&
+          row.lease_expires_at_ms !== null &&
+          row.lease_expires_at_ms <= params.nowMs))
+    ) {
+      await db
+        .prepare(
+          `UPDATE device_refresh_jobs
+           SET status = 'expired',
+               failure_reason = COALESCE(failure_reason, 'lease_expired'),
+               updated_at_ms = ?
+           WHERE job_id = ? AND status IN ('queued', 'running')`,
+        )
+        .bind(params.nowMs, row.job_id)
+        .run();
+      return mapRefreshJobRow({
+        ...row,
+        status: "expired",
+        failure_reason: row.failure_reason ?? "lease_expired",
+        updated_at_ms: params.nowMs,
+      });
+    }
+    return mapRefreshJobRow(row);
+  } catch (err) {
+    if (isMissingSchemaError(err)) return null;
+    throw err;
+  }
+}
+
+export async function getPendingRefreshJobForDevice(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    nowMs: number;
+  },
+): Promise<PendingRefreshJobHint | null> {
+  try {
+    await expireStaleRefreshJobs(db, params.familyId, params.deviceId, params.nowMs);
+    const row = await db
+      .prepare(
+        `SELECT job_id, requested_at_ms, expires_at_ms, target_bucket_id
+         FROM device_refresh_jobs
+         WHERE family_id = ? AND device_id = ? AND status = 'queued' AND expires_at_ms > ?
+         ORDER BY requested_at_ms ASC
+         LIMIT 1`,
+      )
+      .bind(params.familyId, params.deviceId, params.nowMs)
+      .first<{
+        job_id: string;
+        requested_at_ms: number;
+        expires_at_ms: number;
+        target_bucket_id: string | null;
+      }>();
+    if (!row) return null;
+    return {
+      jobId: row.job_id,
+      requestedAtMs: row.requested_at_ms,
+      expiresAtMs: row.expires_at_ms,
+      targetBucketId: row.target_bucket_id,
+    };
+  } catch (err) {
+    if (isMissingSchemaError(err)) return null;
+    throw err;
+  }
+}
+
+export async function claimDeviceRefreshJob(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    jobId?: string;
+    nowMs: number;
+  },
+): Promise<DeviceRefreshJob | null> {
+  try {
+    await expireStaleRefreshJobs(db, params.familyId, params.deviceId, params.nowMs);
+    const candidate = params.jobId
+      ? await db
+          .prepare(
+            `SELECT * FROM device_refresh_jobs
+             WHERE family_id = ? AND device_id = ? AND job_id = ?
+               AND status = 'queued' AND expires_at_ms > ?`,
+          )
+          .bind(params.familyId, params.deviceId, params.jobId, params.nowMs)
+          .first<RefreshJobRow>()
+      : await db
+          .prepare(
+            `SELECT * FROM device_refresh_jobs
+             WHERE family_id = ? AND device_id = ?
+               AND status = 'queued' AND expires_at_ms > ?
+             ORDER BY requested_at_ms ASC
+             LIMIT 1`,
+          )
+          .bind(params.familyId, params.deviceId, params.nowMs)
+          .first<RefreshJobRow>();
+
+    if (!candidate) return null;
+
+    const claimId = crypto.randomUUID();
+    const leaseExpiresAtMs = Math.min(
+      candidate.expires_at_ms,
+      params.nowMs + DEVICE_REFRESH_CLAIM_LEASE_MS,
+    );
+    const upd = await db
+      .prepare(
+        `UPDATE device_refresh_jobs
+         SET status = 'running',
+             claim_id = ?,
+             claimed_at_ms = ?,
+             lease_expires_at_ms = ?,
+             updated_at_ms = ?
+         WHERE job_id = ? AND family_id = ? AND device_id = ? AND status = 'queued'`,
+      )
+      .bind(
+        claimId,
+        params.nowMs,
+        leaseExpiresAtMs,
+        params.nowMs,
+        candidate.job_id,
+        params.familyId,
+        params.deviceId,
+      )
+      .run();
+    if (Number(upd.meta?.changes ?? 0) === 0) {
+      return null;
+    }
+
+    return mapRefreshJobRow({
+      ...candidate,
+      status: "running",
+      claim_id: claimId,
+      claimed_at_ms: params.nowMs,
+      lease_expires_at_ms: leaseExpiresAtMs,
+      updated_at_ms: params.nowMs,
+    });
+  } catch (err) {
+    if (isMissingSchemaError(err)) return null;
+    throw err;
+  }
+}
+
+export async function finishDeviceRefreshJob(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    jobId: string;
+    claimId: string;
+    outcome: "completed" | "failed";
+    sampleObservedAtMs?: number | null;
+    syncedAtMs?: number | null;
+    failureReason?: DeviceRefreshFailureReason | null;
+    nowMs: number;
+  },
+): Promise<{
+  accepted: boolean;
+  status: DeviceRefreshJobStatus;
+  reason?: string;
+}> {
+  try {
+    const existing = await getDeviceRefreshJob(db, {
+      familyId: params.familyId,
+      jobId: params.jobId,
+      nowMs: params.nowMs,
+    });
+    if (!existing || existing.deviceId !== params.deviceId) {
+      return { accepted: false, status: "expired", reason: "job_not_found" };
+    }
+    if (existing.status !== "running") {
+      return {
+        accepted: false,
+        status: existing.status,
+        reason: `job_not_running_${existing.status}`,
+      };
+    }
+    if (!existing.claimId || existing.claimId !== params.claimId) {
+      return {
+        accepted: false,
+        status: existing.status,
+        reason: "claim_id_mismatch",
+      };
+    }
+
+    if (params.outcome === "completed") {
+      const sampleTs = params.sampleObservedAtMs ?? 0;
+      const syncedTs = params.syncedAtMs ?? params.nowMs;
+      if (
+        !Number.isFinite(sampleTs) ||
+        sampleTs < existing.requestedAtMs ||
+        syncedTs < existing.requestedAtMs
+      ) {
+        return {
+          accepted: false,
+          status: existing.status,
+          reason: "stale_sample",
+        };
+      }
+      const res = await db
+        .prepare(
+          `UPDATE device_refresh_jobs
+           SET status = 'completed',
+               completed_at_ms = ?,
+               sample_observed_at_ms = ?,
+               failure_reason = NULL,
+               updated_at_ms = ?
+           WHERE job_id = ? AND claim_id = ? AND device_id = ? AND status = 'running'`,
+        )
+        .bind(
+          params.nowMs,
+          Math.floor(sampleTs),
+          params.nowMs,
+          params.jobId,
+          params.claimId,
+          params.deviceId,
+        )
+        .run();
+      if (Number(res.meta?.changes ?? 0) === 0) {
+        return { accepted: false, status: existing.status, reason: "race_lost" };
+      }
+      return { accepted: true, status: "completed" };
+    }
+
+    const reason: DeviceRefreshFailureReason = params.failureReason ?? "unknown";
+    const res = await db
+      .prepare(
+        `UPDATE device_refresh_jobs
+         SET status = 'failed',
+             failure_reason = ?,
+             completed_at_ms = ?,
+             updated_at_ms = ?
+         WHERE job_id = ? AND claim_id = ? AND device_id = ? AND status = 'running'`,
+      )
+      .bind(
+        reason,
+        params.nowMs,
+        params.nowMs,
+        params.jobId,
+        params.claimId,
+        params.deviceId,
+      )
+      .run();
+    if (Number(res.meta?.changes ?? 0) === 0) {
+      return { accepted: false, status: existing.status, reason: "race_lost" };
+    }
+    return { accepted: true, status: "failed", reason };
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { accepted: false, status: "failed", reason: "schema_unavailable" };
+    }
+    throw err;
+  }
+}
+
+export async function failOpenRefreshJobsForDevice(
+  db: D1Database,
+  params: {
+    familyId: string;
+    deviceId: string;
+    failureReason: DeviceRefreshFailureReason;
+    nowMs: number;
+  },
+): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `UPDATE device_refresh_jobs
+         SET status = 'failed',
+             failure_reason = ?,
+             completed_at_ms = ?,
+             updated_at_ms = ?
+         WHERE family_id = ? AND device_id = ? AND status IN ('queued', 'running')`,
+      )
+      .bind(
+        params.failureReason,
+        params.nowMs,
+        params.nowMs,
+        params.familyId,
+        params.deviceId,
+      )
+      .run();
+  } catch (err) {
+    if (!isMissingSchemaError(err)) throw err;
+  }
+}
+
+interface HistoricalAdjustmentCandidate {
+  accountBlindId: string;
+  bucketId: string;
+  windowResetAtMs: number;
+  eventIdsToZero: string[];
+  provisionalEventIdsToRevalue: Array<{
+    deviceId: string;
+    eventId: string;
+    oldCostMicroUsd: number;
+    newCostMicroUsd: number;
+    dayKey: string;
+    hourMs: number;
+  }>;
+  beforeCostMicroUsd: number;
+  afterCostMicroUsd: number;
+  forkDedupDeltaMicroUsd: number;
+  pricingRevaluationDeltaMicroUsd: number;
+  affectedEventsCount: number;
+}
+
+async function computeHistoricalAdjustmentPlan(
+  db: D1Database,
+  params: {
+    familyId: string;
+    reasonKind: HistoricalAdjustmentReasonKind;
+    bucketIds?: string[];
+    fromMs?: number;
+    toMs?: number;
+  },
+): Promise<{
+  previewHash: string;
+  affectedWindows: HistoricalAdjustmentWindowDelta[];
+  candidates: HistoricalAdjustmentCandidate[];
+  totalBeforeCostMicroUsd: number;
+  totalAfterCostMicroUsd: number;
+  totalNetDeltaMicroUsd: number;
+}> {
+  const whereClauses = ["family_id = ?"];
+  const binds: unknown[] = [params.familyId];
+  if (params.bucketIds && params.bucketIds.length > 0) {
+    whereClauses.push(
+      `bucket_id IN (${params.bucketIds.map(() => "?").join(",")})`,
+    );
+    binds.push(...params.bucketIds);
+  }
+  if (typeof params.fromMs === "number") {
+    whereClauses.push("occurred_minute_ms >= ?");
+    binds.push(params.fromMs);
+  }
+  if (typeof params.toMs === "number") {
+    whereClauses.push("occurred_minute_ms <= ?");
+    binds.push(params.toMs);
+  }
+
+  const [eventsRes, calsRes] = await Promise.all([
+    db
+      .prepare(
+        `SELECT device_id, event_id, account_blind_id, bucket_id, occurred_minute_ms,
+                window_reset_at_ms, total_tokens, cost_micro_usd, pricing_status, payload_hash
+         FROM usage_events
+         WHERE ${whereClauses.join(" AND ")}
+         ORDER BY occurred_minute_ms ASC, event_id ASC
+         LIMIT 5000`,
+      )
+      .bind(...binds)
+      .all<{
+        device_id: string;
+        event_id: string;
+        account_blind_id: string;
+        bucket_id: string;
+        occurred_minute_ms: number;
+        window_reset_at_ms: number;
+        total_tokens: number;
+        cost_micro_usd: number;
+        pricing_status: string;
+        payload_hash: string;
+      }>(),
+    db
+      .prepare(
+        `SELECT bucket_id, median_full_pool_micro_usd
+         FROM pool_calibrations
+         WHERE family_id = ?`,
+      )
+      .bind(params.familyId)
+      .all<{ bucket_id: string; median_full_pool_micro_usd: number }>(),
+  ]);
+
+  const fullPoolByBucket = new Map<string, number>();
+  for (const c of calsRes.results ?? []) {
+    if (c.median_full_pool_micro_usd > 0) {
+      fullPoolByBucket.set(c.bucket_id, c.median_full_pool_micro_usd);
+    }
+  }
+
+  const includeForkDedup =
+    params.reasonKind === "fork_dedup" ||
+    params.reasonKind === "fork_dedup_and_pricing";
+  const includePricing =
+    params.reasonKind === "pricing_revaluation" ||
+    params.reasonKind === "fork_dedup_and_pricing";
+
+  const byWindow = new Map<string, HistoricalAdjustmentCandidate>();
+  // Track seen (account, bucket, window, payload_hash) to detect cross-device/fork duplicate payloads
+  const seenPayloadByWindow = new Set<string>();
+
+  for (const ev of eventsRes.results ?? []) {
+    const winKey = `${ev.account_blind_id}|${ev.bucket_id}|${ev.window_reset_at_ms}`;
+    let cand = byWindow.get(winKey);
+    if (!cand) {
+      cand = {
+        accountBlindId: ev.account_blind_id,
+        bucketId: ev.bucket_id,
+        windowResetAtMs: ev.window_reset_at_ms,
+        eventIdsToZero: [],
+        provisionalEventIdsToRevalue: [],
+        beforeCostMicroUsd: 0,
+        afterCostMicroUsd: 0,
+        forkDedupDeltaMicroUsd: 0,
+        pricingRevaluationDeltaMicroUsd: 0,
+        affectedEventsCount: 0,
+      };
+      byWindow.set(winKey, cand);
+    }
+    cand.beforeCostMicroUsd += ev.cost_micro_usd;
+
+    const dupKey = `${winKey}|${ev.payload_hash}`;
+    if (includeForkDedup && ev.cost_micro_usd > 0 && seenPayloadByWindow.has(dupKey)) {
+      cand.eventIdsToZero.push(`${ev.device_id}|${ev.event_id}|${ev.cost_micro_usd}|${utcDayKeyFromMs(ev.occurred_minute_ms)}|${Math.floor(ev.occurred_minute_ms / 3_600_000) * 3_600_000}`);
+      cand.forkDedupDeltaMicroUsd -= ev.cost_micro_usd;
+      cand.affectedEventsCount += 1;
+      continue;
+    }
+    seenPayloadByWindow.add(dupKey);
+
+    // Provisional Gemini fallback revaluation (`$2.50/$15` -> `$2.00/$12`, 0.8x conservative normalization)
+    if (
+      includePricing &&
+      ev.pricing_status === "provisional_priced" &&
+      ev.bucket_id.startsWith("gemini-") &&
+      ev.cost_micro_usd > 0
+    ) {
+      const revalued = Math.round(ev.cost_micro_usd * 0.8);
+      const delta = revalued - ev.cost_micro_usd;
+      cand.afterCostMicroUsd += revalued;
+      if (delta !== 0) {
+        cand.pricingRevaluationDeltaMicroUsd += delta;
+        cand.affectedEventsCount += 1;
+        cand.provisionalEventIdsToRevalue.push({
+          deviceId: ev.device_id,
+          eventId: ev.event_id,
+          oldCostMicroUsd: ev.cost_micro_usd,
+          newCostMicroUsd: revalued,
+          dayKey: utcDayKeyFromMs(ev.occurred_minute_ms),
+          hourMs: Math.floor(ev.occurred_minute_ms / 3_600_000) * 3_600_000,
+        });
+      }
+      continue;
+    }
+
+    cand.afterCostMicroUsd += ev.cost_micro_usd;
+  }
+
+  const affectedCandidates = Array.from(byWindow.values())
+    .filter((c) => c.affectedEventsCount > 0)
+    .sort((a, b) =>
+      `${a.accountBlindId}|${a.bucketId}|${a.windowResetAtMs}`.localeCompare(
+        `${b.accountBlindId}|${b.bucketId}|${b.windowResetAtMs}`,
+      ),
+    );
+
+  let totalBeforeCostMicroUsd = 0;
+  let totalAfterCostMicroUsd = 0;
+  const affectedWindows: HistoricalAdjustmentWindowDelta[] = affectedCandidates.map((c) => {
+    totalBeforeCostMicroUsd += c.beforeCostMicroUsd;
+    totalAfterCostMicroUsd += c.afterCostMicroUsd;
+    const fullMicro =
+      fullPoolByBucket.get(c.bucketId) ?? defaultFullPoolMicroUsd(c.bucketId);
+    const toPpm = (cost: number) =>
+      cost <= 0
+        ? 0
+        : Math.min(1_000_000, Math.round((cost * 1_000_000) / fullMicro));
+    return {
+      accountBlindId: c.accountBlindId,
+      bucketId: c.bucketId,
+      windowResetAtMs: c.windowResetAtMs,
+      beforeCostMicroUsd: c.beforeCostMicroUsd,
+      afterCostMicroUsd: c.afterCostMicroUsd,
+      beforeUsedPpm: toPpm(c.beforeCostMicroUsd),
+      afterUsedPpm: toPpm(c.afterCostMicroUsd),
+      forkDedupDeltaMicroUsd: c.forkDedupDeltaMicroUsd,
+      pricingRevaluationDeltaMicroUsd: c.pricingRevaluationDeltaMicroUsd,
+      affectedEventsCount: c.affectedEventsCount,
+    };
+  });
+
+  const canonicalMaterial = JSON.stringify({
+    familyId: params.familyId,
+    reasonKind: params.reasonKind,
+    windows: affectedWindows,
+  });
+  const previewHash = await sha256Hex(canonicalMaterial);
+
+  return {
+    previewHash,
+    affectedWindows,
+    candidates: affectedCandidates,
+    totalBeforeCostMicroUsd,
+    totalAfterCostMicroUsd,
+    totalNetDeltaMicroUsd: totalAfterCostMicroUsd - totalBeforeCostMicroUsd,
+  };
+}
+
+export async function previewHistoricalAdjustments(
+  db: D1Database,
+  params: {
+    familyId: string;
+    reasonKind: HistoricalAdjustmentReasonKind;
+    bucketIds?: string[];
+    fromMs?: number;
+    toMs?: number;
+  },
+) {
+  const plan = await computeHistoricalAdjustmentPlan(db, params);
+  return {
+    previewHash: plan.previewHash,
+    reasonKind: params.reasonKind,
+    affectedWindows: plan.affectedWindows,
+    totalBeforeCostMicroUsd: plan.totalBeforeCostMicroUsd,
+    totalAfterCostMicroUsd: plan.totalAfterCostMicroUsd,
+    totalNetDeltaMicroUsd: plan.totalNetDeltaMicroUsd,
+  };
+}
+
+export async function applyHistoricalAdjustments(
+  db: D1Database,
+  params: {
+    familyId: string;
+    actorBlindId: string | null;
+    adjustmentBatchId: string;
+    previewHash: string;
+    reasonKind: HistoricalAdjustmentReasonKind;
+    bucketIds?: string[];
+    fromMs?: number;
+    toMs?: number;
+    nowMs: number;
+  },
+): Promise<
+  | {
+      ok: true;
+      alreadyApplied: boolean;
+      adjustmentBatchId: string;
+      previewHash: string;
+      affectedWindowsCount: number;
+      totalNetDeltaMicroUsd: number;
+      appliedAtMs: number;
+    }
+  | { ok: false; error: "preview_hash_mismatch" | "schema_unavailable"; status: number }
+> {
+  try {
+    // Idempotency check FIRST: duplicate batch submission NEVER deducts twice!
+    const existing = await db
+      .prepare(
+        `SELECT batch_id, preview_hash, affected_windows_count, post_summary_json, applied_at_ms
+         FROM historical_adjustment_batches
+         WHERE batch_id = ? AND family_id = ?`,
+      )
+      .bind(params.adjustmentBatchId, params.familyId)
+      .first<{
+        batch_id: string;
+        preview_hash: string;
+        affected_windows_count: number;
+        post_summary_json: string;
+        applied_at_ms: number;
+      }>();
+    if (existing) {
+      let netDelta = 0;
+      try {
+        const parsed = JSON.parse(existing.post_summary_json) as {
+          totalNetDeltaMicroUsd?: number;
+        };
+        netDelta = Number(parsed.totalNetDeltaMicroUsd ?? 0);
+      } catch {
+        netDelta = 0;
+      }
+      return {
+        ok: true,
+        alreadyApplied: true,
+        adjustmentBatchId: existing.batch_id,
+        previewHash: existing.preview_hash,
+        affectedWindowsCount: existing.affected_windows_count,
+        totalNetDeltaMicroUsd: netDelta,
+        appliedAtMs: existing.applied_at_ms,
+      };
+    }
+
+    const plan = await computeHistoricalAdjustmentPlan(db, {
+      familyId: params.familyId,
+      reasonKind: params.reasonKind,
+      bucketIds: params.bucketIds,
+      fromMs: params.fromMs,
+      toMs: params.toMs,
+    });
+    if (plan.previewHash !== params.previewHash) {
+      return { ok: false, error: "preview_hash_mismatch", status: 409 };
+    }
+
+    const preSnapshotJson = JSON.stringify({
+      affectedWindows: plan.affectedWindows,
+      totalBeforeCostMicroUsd: plan.totalBeforeCostMicroUsd,
+    });
+    const postSummaryJson = JSON.stringify({
+      totalAfterCostMicroUsd: plan.totalAfterCostMicroUsd,
+      totalNetDeltaMicroUsd: plan.totalNetDeltaMicroUsd,
+    });
+
+    const stmts: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `INSERT INTO historical_adjustment_batches (
+             batch_id, family_id, actor_blind_id, preview_hash, reason_kind,
+             affected_windows_count, pre_snapshot_json, post_summary_json, applied_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .bind(
+          params.adjustmentBatchId,
+          params.familyId,
+          params.actorBlindId,
+          plan.previewHash,
+          params.reasonKind,
+          plan.affectedWindows.length,
+          preSnapshotJson,
+          postSummaryJson,
+          params.nowMs,
+        ),
+    ];
+
+    const dailyDeltaByKey = new Map<
+      string,
+      { dayKey: string; accountBlindId: string; bucketId: string; deltaCost: number; deltaProv: number }
+    >();
+    const hourlyDeltaByKey = new Map<
+      string,
+      { hourMs: number; accountBlindId: string; bucketId: string; deltaCost: number }
+    >();
+
+    for (const cand of plan.candidates) {
+      for (const spec of cand.eventIdsToZero) {
+        const [deviceId, eventId, oldCostStr, dayKey, hourMsStr] = spec.split("|");
+        const oldCost = Number(oldCostStr ?? 0);
+        const hourMs = Number(hourMsStr ?? 0);
+        if (!deviceId || !eventId) continue;
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE usage_events
+               SET cost_micro_usd = 0, pricing_status = 'priced'
+               WHERE family_id = ? AND device_id = ? AND event_id = ?`,
+            )
+            .bind(params.familyId, deviceId, eventId),
+        );
+        const dKey = `${dayKey}|${cand.accountBlindId}|${cand.bucketId}`;
+        const curD = dailyDeltaByKey.get(dKey) ?? {
+          dayKey: dayKey!,
+          accountBlindId: cand.accountBlindId,
+          bucketId: cand.bucketId,
+          deltaCost: 0,
+          deltaProv: 0,
+        };
+        curD.deltaCost -= oldCost;
+        dailyDeltaByKey.set(dKey, curD);
+
+        const hKey = `${hourMs}|${cand.accountBlindId}|${cand.bucketId}`;
+        const curH = hourlyDeltaByKey.get(hKey) ?? {
+          hourMs,
+          accountBlindId: cand.accountBlindId,
+          bucketId: cand.bucketId,
+          deltaCost: 0,
+        };
+        curH.deltaCost -= oldCost;
+        hourlyDeltaByKey.set(hKey, curH);
+      }
+
+      for (const rev of cand.provisionalEventIdsToRevalue) {
+        const delta = rev.newCostMicroUsd - rev.oldCostMicroUsd;
+        stmts.push(
+          db
+            .prepare(
+              `UPDATE usage_events
+               SET cost_micro_usd = ?, pricing_status = 'priced'
+               WHERE family_id = ? AND device_id = ? AND event_id = ?`,
+            )
+            .bind(rev.newCostMicroUsd, params.familyId, rev.deviceId, rev.eventId),
+        );
+        const dKey = `${rev.dayKey}|${cand.accountBlindId}|${cand.bucketId}`;
+        const curD = dailyDeltaByKey.get(dKey) ?? {
+          dayKey: rev.dayKey,
+          accountBlindId: cand.accountBlindId,
+          bucketId: cand.bucketId,
+          deltaCost: 0,
+          deltaProv: 0,
+        };
+        curD.deltaCost += delta;
+        curD.deltaProv -= 1;
+        dailyDeltaByKey.set(dKey, curD);
+
+        const hKey = `${rev.hourMs}|${cand.accountBlindId}|${cand.bucketId}`;
+        const curH = hourlyDeltaByKey.get(hKey) ?? {
+          hourMs: rev.hourMs,
+          accountBlindId: cand.accountBlindId,
+          bucketId: cand.bucketId,
+          deltaCost: 0,
+        };
+        curH.deltaCost += delta;
+        hourlyDeltaByKey.set(hKey, curH);
+      }
+    }
+
+    for (const d of dailyDeltaByKey.values()) {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE usage_rollups_daily
+             SET cost_micro_usd = MAX(0, cost_micro_usd + ?),
+                 provisional_count = MAX(0, provisional_count + ?),
+                 updated_at_ms = ?
+             WHERE family_id = ? AND day_key = ? AND account_blind_id = ? AND bucket_id = ?`,
+          )
+          .bind(
+            d.deltaCost,
+            d.deltaProv,
+            params.nowMs,
+            params.familyId,
+            d.dayKey,
+            d.accountBlindId,
+            d.bucketId,
+          ),
+      );
+    }
+
+    for (const h of hourlyDeltaByKey.values()) {
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE usage_rollups_hourly
+             SET cost_micro_usd = MAX(0, cost_micro_usd + ?),
+                 updated_at_ms = ?
+             WHERE family_id = ? AND hour_ms = ? AND account_blind_id = ? AND bucket_id = ?`,
+          )
+          .bind(
+            h.deltaCost,
+            params.nowMs,
+            params.familyId,
+            h.hourMs,
+            h.accountBlindId,
+            h.bucketId,
+          ),
+      );
+    }
+
+    await db.batch(stmts);
+    return {
+      ok: true,
+      alreadyApplied: false,
+      adjustmentBatchId: params.adjustmentBatchId,
+      previewHash: plan.previewHash,
+      affectedWindowsCount: plan.affectedWindows.length,
+      totalNetDeltaMicroUsd: plan.totalNetDeltaMicroUsd,
+      appliedAtMs: params.nowMs,
+    };
+  } catch (err) {
+    if (isMissingSchemaError(err)) {
+      return { ok: false, error: "schema_unavailable", status: 503 };
+    }
+    throw err;
+  }
 }
