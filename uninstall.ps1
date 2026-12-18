@@ -314,11 +314,35 @@ public static class AgyFcCredManCleaner
 
 $resolvedTarget = [System.IO.Path]::GetFullPath($TargetDir)
 $resolvedData = [System.IO.Path]::GetFullPath($DataDir)
-$resolvedAuditRoot = [System.IO.Path]::GetFullPath($AuditRootDir)
+$hasCustomDataDir = $PSBoundParameters.ContainsKey('DataDir')
+$hasCustomAuditRoot = $PSBoundParameters.ContainsKey('AuditRootDir')
+if ($hasCustomDataDir -and (-not $hasCustomAuditRoot)) {
+    $derivedAuditParent = Split-Path -Path $resolvedData -Parent
+    $useDerivedParent = $false
+    if (-not [string]::IsNullOrWhiteSpace($derivedAuditParent)) {
+        try {
+            Assert-SafeRemovalPath -CandidatePath $derivedAuditParent -Label 'AuditRootDir'
+            $useDerivedParent = $true
+        } catch {
+            $useDerivedParent = $false
+        }
+    }
+    $resolvedAuditRoot = if ($useDerivedParent) {
+        [System.IO.Path]::GetFullPath($derivedAuditParent)
+    } else {
+        $resolvedData
+    }
+} else {
+    $resolvedAuditRoot = [System.IO.Path]::GetFullPath($AuditRootDir)
+}
 $resolvedAuditSubdir = Join-Path -Path $resolvedAuditRoot -ChildPath 'audit'
-$resolvedUnifiedStateSubdir = Join-Path -Path $resolvedAuditRoot -ChildPath 'state'
+$resolvedUnifiedStateSubdir = if ($hasCustomDataDir -and (-not $hasCustomAuditRoot)) {
+    $resolvedData
+} else {
+    Join-Path -Path $resolvedAuditRoot -ChildPath 'state'
+}
 $defaultLiveTarget = [System.IO.Path]::GetFullPath((Join-Path -Path $env:USERPROFILE -ChildPath '.gemini\config\plugins\agy-family-control'))
-$isDefaultLiveUninstall = ($resolvedTarget -ieq $defaultLiveTarget) -and (-not $PSBoundParameters.ContainsKey('DataDir')) -and (-not $PSBoundParameters.ContainsKey('AuditRootDir'))
+$isDefaultLiveUninstall = ($resolvedTarget -ieq $defaultLiveTarget) -and (-not $hasCustomDataDir) -and (-not $hasCustomAuditRoot)
 
 $dataDirsToInspect = [System.Collections.Generic.List[string]]::new()
 $seenDataDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)

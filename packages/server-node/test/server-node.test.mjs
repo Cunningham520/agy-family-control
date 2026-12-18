@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -585,5 +586,78 @@ describe("packages/server-node Zero-Dep Node 22 SQLite & HTTP Self-Hosting Suite
     assert.equal(md.activeDeviceCount, 3);
     assert.equal(md.latestClientVersion, "0.8.2");
     assert.equal(md.issueOnOtherDevice, true);
+  });
+
+  it("7. prefers matched Host header over outer relay X-Forwarded-Host behind Caddy while preserving upstream X-Forwarded-Host fallback", async () => {
+    const inst = await startNodeServer({
+      port: 0,
+      host: "127.0.0.1",
+      dbPath: ":memory:",
+      dashboardHost: "agy.example.com",
+      agentApiHost: "agy-api.example.com",
+      trustProxy: "true",
+      allowInsecureHttp: "true",
+      dashboardAdminToken: "node-server-relay-admin-token-32bytes",
+      serverAccessPepper: "node-server-relay-pepper-32bytes-secret",
+      disableBackgroundJobs: true,
+    });
+
+    const rawHttpGet = (path, headers) =>
+      new Promise((resolveReq, rejectReq) => {
+        const req = http.request(
+          { host: "127.0.0.1", port: inst.port, method: "GET", path, headers },
+          (res) => {
+            const chunks = [];
+            res.on("data", (c) => chunks.push(c));
+            res.on("end", () =>
+              resolveReq({
+                status: res.statusCode,
+                body: Buffer.concat(chunks).toString("utf8"),
+              }),
+            );
+          },
+        );
+        req.on("error", rejectReq);
+        req.end();
+      });
+
+    try {
+      // 1) Caddy relay sets `header_up Host agy.example.com` while carrying outer `X-Forwarded-Host: outer-relay.example.net`
+      const dashRelay = await rawHttpGet("/", {
+        Host: "agy.example.com",
+        "X-Forwarded-Host": "outer-relay.example.net",
+        "X-Forwarded-Proto": "https",
+      });
+      assert.equal(dashRelay.status, 200);
+      assert.ok(dashRelay.body.includes("agy-family-control"));
+
+      // 2) Caddy relay sets `header_up Host agy-api.example.com` with outer `X-Forwarded-Host` -> `/healthz` returns 200
+      const apiRelay = await rawHttpGet("/healthz", {
+        Host: "agy-api.example.com",
+        "X-Forwarded-Host": "outer-relay.example.net",
+        "X-Forwarded-Proto": "https",
+      });
+      assert.equal(apiRelay.status, 200);
+      assert.equal(JSON.parse(apiRelay.body).ok, true);
+
+      // 3) Nginx / upstream proxy sends internal loopback `Host` + configured `X-Forwarded-Host: agy.example.com` -> still routes 200
+      const nginxUpstream = await rawHttpGet("/", {
+        Host: `127.0.0.1:${inst.port}`,
+        "X-Forwarded-Host": "agy.example.com",
+        "X-Forwarded-Proto": "https",
+      });
+      assert.equal(nginxUpstream.status, 200);
+      assert.ok(nginxUpstream.body.includes("agy-family-control"));
+
+      // 4) Unconfigured `Host` + unconfigured `X-Forwarded-Host` still rejected (404)
+      const unknownBoth = await rawHttpGet("/", {
+        Host: "evil.example.net",
+        "X-Forwarded-Host": "outer-relay.example.net",
+        "X-Forwarded-Proto": "https",
+      });
+      assert.equal(unknownBoth.status, 404);
+    } finally {
+      await inst.close();
+    }
   });
 });

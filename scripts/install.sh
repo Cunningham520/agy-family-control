@@ -25,6 +25,8 @@ PURGE_DATA=0
 PURGE_CREDENTIALS=0
 FORCE=0
 DRY_RUN=0
+CUSTOM_TARGET_DIR=0
+CUSTOM_DATA_DIR=0
 SOURCE_DIR=""
 ARCHIVE_PATH=""
 CHECKSUMS_PATH=""
@@ -78,8 +80,8 @@ while [ "$#" -gt 0 ]; do
     --source) SOURCE_DIR="${2:-}"; shift 2 ;;
     --archive) ARCHIVE_PATH="${2:-}"; shift 2 ;;
     --checksums) CHECKSUMS_PATH="${2:-}"; shift 2 ;;
-    --target) TARGET_DIR="${2:-}"; shift 2 ;;
-    --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
+    --target) TARGET_DIR="${2:-}"; CUSTOM_TARGET_DIR=1; shift 2 ;;
+    --data-dir) DATA_DIR="${2:-}"; CUSTOM_DATA_DIR=1; shift 2 ;;
     --join) JOIN_PACKAGE="${2:-}"; shift 2 ;;
     --force) FORCE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
@@ -242,13 +244,25 @@ run_uninstall() {
   fi
 
   if [ "${PURGE_DATA}" -eq 1 ]; then
-    local dirs=(
-      "${DATA_DIR}"
-      "${DEFAULT_AUDIT_DIR}"
-      "${HOME}/.gemini/antigravity/plugin_data/agy-family-control"
-      "${HOME}/.gemini/antigravity-cli/plugin_data/agy-family-control"
-      "${HOME}/.gemini/antigravity-ide/plugin_data/agy-family-control"
-    )
+    local dirs=("${DATA_DIR}")
+    if [ "${CUSTOM_DATA_DIR}" -eq 0 ] && [ "${CUSTOM_TARGET_DIR}" -eq 0 ]; then
+      dirs+=(
+        "${DEFAULT_AUDIT_DIR}"
+        "${HOME}/.gemini/antigravity/plugin_data/agy-family-control"
+        "${HOME}/.gemini/antigravity-cli/plugin_data/agy-family-control"
+        "${HOME}/.gemini/antigravity-ide/plugin_data/agy-family-control"
+      )
+    elif [ "${CUSTOM_DATA_DIR}" -eq 1 ]; then
+      local custom_audit_dir
+      if [ "$(basename "${DATA_DIR}")" = "state" ]; then
+        custom_audit_dir="$(dirname "${DATA_DIR}")/audit"
+      else
+        custom_audit_dir="${DATA_DIR}/audit"
+      fi
+      if [ "${custom_audit_dir}" != "${DATA_DIR}" ] && [ -e "${custom_audit_dir}" ]; then
+        dirs+=("${custom_audit_dir}")
+      fi
+    fi
     for d in "${dirs[@]}"; do
       assert_safe_dir "${d}" "data directory"
       if [ -e "${d}" ]; then

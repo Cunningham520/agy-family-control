@@ -2631,3 +2631,113 @@ test('v0.8.2 Node background remote-refresh poller gating & zero-cloud personal_
   assert.equal(bypassSummary.pendingRefreshJob, null);
   assert.equal(bypassSummary.realtimeAvailable, false);
 });
+
+test('uninstall.ps1 and scripts/install.sh --uninstall --purge-data isolate custom DataDir and never touch default live user state', (t) => {
+  const rootTmp = makeTempDir('agy-fc-uninstall-iso-');
+  t.after(() => rmSync(rootTmp, { recursive: true, force: true }));
+
+  if (IS_WIN) {
+    // 1) Windows: decoy live %LOCALAPPDATA%\agy-family-control\state MUST survive custom -DataDir -PurgeData!
+    const fakeLocalAppData = join(rootTmp, 'fake-local');
+    const fakeUserProfile = join(rootTmp, 'fake-home');
+    const decoyLiveState = join(fakeLocalAppData, 'agy-family-control', 'state');
+    const decoyLiveConfig = join(decoyLiveState, 'config.json');
+    const decoyLiveAudit = join(fakeLocalAppData, 'agy-family-control', 'audit', 'outbound.jsonl');
+    const customTarget = join(rootTmp, 'custom-target', 'agy-family-control');
+    const customData = join(rootTmp, 'custom-data', 'state');
+    const customAudit = join(rootTmp, 'custom-data', 'audit');
+
+    mkdirSync(decoyLiveState, { recursive: true });
+    mkdirSync(join(fakeLocalAppData, 'agy-family-control', 'audit'), { recursive: true });
+    mkdirSync(customTarget, { recursive: true });
+    mkdirSync(customData, { recursive: true });
+    mkdirSync(customAudit, { recursive: true });
+    writeFileSync(decoyLiveConfig, '{"familyId":"decoy-keep-me"}', 'utf8');
+    writeFileSync(decoyLiveAudit, '{"keep":true}\n', 'utf8');
+    writeFileSync(join(customTarget, 'plugin.json'), '{"name":"agy-family-control"}', 'utf8');
+    writeFileSync(join(customData, 'config.json'), '{"temp":true}', 'utf8');
+    writeFileSync(join(customAudit, 'outbound.jsonl'), '{"temp":true}\n', 'utf8');
+
+    const res = spawnSync(
+      'powershell',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        join(REPO_ROOT, 'uninstall.ps1'),
+        '-TargetDir',
+        customTarget,
+        '-DataDir',
+        customData,
+        '-PurgeData',
+      ],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          LOCALAPPDATA: fakeLocalAppData,
+          USERPROFILE: fakeUserProfile,
+        },
+      },
+    );
+    assert.equal(res.status, 0, `uninstall.ps1 failed: ${res.stderr || res.stdout}`);
+    assert.equal(existsSync(customTarget), false, 'Custom TargetDir must be removed');
+    assert.equal(existsSync(customData), false, 'Custom DataDir must be purged');
+    assert.equal(existsSync(customAudit), false, 'Derived custom audit dir must be purged');
+    assert.equal(existsSync(decoyLiveConfig), true, 'Live %LOCALAPPDATA%\\agy-family-control\\state\\config.json MUST remain untouched!');
+    assert.equal(existsSync(decoyLiveAudit), true, 'Live %LOCALAPPDATA%\\agy-family-control\\audit MUST remain untouched!');
+  }
+
+  // 2) Unix / Git Bash: install.sh --uninstall --purge-data with custom --data-dir MUST leave decoy $HOME state untouched!
+  const bashBin = IS_WIN ? join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : 'bash';
+  if (!IS_WIN || existsSync(bashBin)) {
+    const fakeHome = join(rootTmp, 'unix-home');
+    const decoyState = join(fakeHome, '.local', 'state', 'agy-family-control');
+    const decoyMacState = join(fakeHome, 'Library', 'Application Support', 'agy-family-control', 'state');
+    const decoyLegacy = join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'agy-family-control');
+    const customTarget = join(rootTmp, 'unix-custom-target', 'agy-family-control');
+    const customData = join(rootTmp, 'unix-custom-data', 'state');
+
+    mkdirSync(decoyState, { recursive: true });
+    mkdirSync(decoyMacState, { recursive: true });
+    mkdirSync(decoyLegacy, { recursive: true });
+    mkdirSync(customTarget, { recursive: true });
+    mkdirSync(customData, { recursive: true });
+    writeFileSync(join(decoyState, 'keep.txt'), 'keep', 'utf8');
+    writeFileSync(join(decoyMacState, 'keep.txt'), 'keep', 'utf8');
+    writeFileSync(join(decoyLegacy, 'keep.txt'), 'keep', 'utf8');
+    writeFileSync(join(customTarget, 'plugin.json'), '{}', 'utf8');
+    writeFileSync(join(customData, 'temp.txt'), 'temp', 'utf8');
+
+    const toPosix = (p) => (IS_WIN ? p.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`) : p);
+    const shRes = spawnSync(
+      bashBin,
+      [
+        toPosix(INSTALL_SH),
+        '--uninstall',
+        '--purge-data',
+        '--target',
+        toPosix(customTarget),
+        '--data-dir',
+        toPosix(customData),
+      ],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          HOME: toPosix(fakeHome),
+          XDG_STATE_HOME: toPosix(join(fakeHome, '.local', 'state')),
+        },
+      },
+    );
+    assert.equal(shRes.status, 0, `install.sh --uninstall failed: ${shRes.stderr || shRes.stdout}`);
+    assert.equal(existsSync(customTarget), false, 'Unix custom target must be removed');
+    assert.equal(existsSync(customData), false, 'Unix custom data must be purged');
+    assert.equal(existsSync(join(decoyState, 'keep.txt')), true, 'Decoy ~/.local/state MUST remain untouched');
+    assert.equal(existsSync(join(decoyMacState, 'keep.txt')), true, 'Decoy macOS Application Support state MUST remain untouched');
+    assert.equal(existsSync(join(decoyLegacy, 'keep.txt')), true, 'Decoy ~/.gemini legacy plugin_data MUST remain untouched');
+  }
+});

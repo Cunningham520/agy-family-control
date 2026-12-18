@@ -154,6 +154,21 @@ export async function startNodeServer({
   };
   doNs.bindEnv(env);
 
+  const configuredHostSet = new Set(
+    [resolvedDashboardHost, resolvedAgentApiHost]
+      .map((h) => String(h || "").trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const stripPortLower = (h) => {
+    const s = String(h || "").trim().toLowerCase();
+    if (!s) return "";
+    if (s.startsWith("[")) {
+      const end = s.indexOf("]");
+      return end > 0 ? s.slice(0, end + 1) : s;
+    }
+    return s.replace(/:\d+$/, "");
+  };
+
   const server = createServer(async (req, res) => {
     try {
       const rawPath = req.url || "/";
@@ -174,13 +189,26 @@ export async function startNodeServer({
             .toLowerCase()
         : "";
       const proto = rawProto === "https" || rawProto === "http" ? rawProto : "http";
-      const candidateHost = String(
-        (trustProxyEnabled ? req.headers["x-forwarded-host"] : "") ||
-          req.headers.host ||
-          "",
-      )
+      const rawReqHost = String(req.headers.host || "")
         .split(",")[0]
         .trim();
+      const rawFwdHost = trustProxyEnabled
+        ? String(req.headers["x-forwarded-host"] || "")
+            .split(",")[0]
+            .trim()
+        : "";
+      const reqHostMatchesConfigured =
+        rawReqHost.length > 0 && configuredHostSet.has(stripPortLower(rawReqHost));
+      const fwdHostMatchesConfigured =
+        rawFwdHost.length > 0 && configuredHostSet.has(stripPortLower(rawFwdHost));
+      // Prefer explicit `Host` whenever it matches a configured dashboard/agent host (supports
+      // Caddy/reverse-proxy relays setting `header_up Host` while forwarding an outer `X-Forwarded-Host`),
+      // then matched `X-Forwarded-Host` (Nginx/upstream proxies), else `rawFwdHost || rawReqHost`.
+      const candidateHost = reqHostMatchesConfigured
+        ? rawReqHost
+        : fwdHostMatchesConfigured
+          ? rawFwdHost
+          : rawFwdHost || rawReqHost;
       const base = `${proto}://${candidateHost}`;
       if (!SAFE_HOST_RE.test(candidateHost) || !URL.canParse(base) || !URL.canParse(rawPath, base)) {
         res.writeHead(400, ERROR_HEADERS);
