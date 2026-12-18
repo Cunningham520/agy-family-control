@@ -2796,6 +2796,8 @@ class FamilyControlUiController {
         void this.callUiTool("ui_parse_join_package", {
           raw: rawJoin || undefined,
           endpointUrl: !rawJoin && endpointInput ? endpointInput : undefined,
+          familyId: !rawJoin && endpointInput.startsWith("http://")
+            ? this.rootEl.querySelector<HTMLInputElement>("#fc-enroll-family")?.value.trim() || undefined : undefined,
           testConnection,
           locale: this.locale,
         }).then((res) => {
@@ -5673,6 +5675,7 @@ class FamilyControlUiController {
           <div class="fc-card-titles">
             <h3 class="fc-card-title">${escapeHtml(t(this.locale, "enroll_card_title"))}</h3>
             <p class="fc-card-desc">${escapeHtml(t(this.locale, "enroll_card_desc"))}</p>
+            <p class="fc-card-desc">${this.locale === "en" ? "HTTPS by default. LAN HTTP requires local approval. Codes can be intercepted and pages altered." : "默认 HTTPS。局域网 HTTP 需另行在本机授权，绑定码可能被截获，页面可能被篡改。"}</p>
           </div>
         </div>
 
@@ -5770,6 +5773,11 @@ class FamilyControlUiController {
     `;
 
     return `
+      ${hub.lanHttpOrigin ? `<section class="fc-card fc-card-danger" role="alert">
+        <strong>${this.locale === "en" ? "Insecure LAN HTTP" : "局域网 HTTP 明文传输"}</strong>
+        <code>${escapeHtml(hub.lanHttpOrigin)}</code>
+        <p>${this.locale === "en" ? "Plaintext transport. Codes and metadata can be intercepted, responses altered. Use disposable test accounts only." : "明文传输，绑定码和元数据可能被截获，响应可能被篡改。仅使用一次性测试账号和密钥。"}</p>
+      </section>` : ""}
       ${!hub.enrolled ? enrollmentCardHtml : ""}
 
       <section class="fc-card ${integrityTampered ? "fc-card-danger" : integrityVerified ? "fc-card-ok" : ""}">

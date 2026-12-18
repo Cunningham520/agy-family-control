@@ -82,6 +82,10 @@ copies or substantial portions of the Software.
 | `@cloudflare/workers-types` | MIT / BSD-3-Clause | Build-time type definitions for Cloudflare Workers, Durable Objects, and D1 |
 | fflate | MIT | Read verified plugin update archives |
 
+### Optional LAN dashboard
+
+The optional browser module uses `@noble/hashes`, `@noble/ciphers` and `@noble/curves` (MIT), bundled locally by esbuild (MIT). The generated script includes the license notices from all three Noble packages. Versions and integrity hashes are pinned in [the optional lockfile](./packages/server-node/lan-http/package-lock.json).
+
 ### fflate
 
 MIT License

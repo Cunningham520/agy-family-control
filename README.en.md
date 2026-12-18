@@ -32,6 +32,8 @@
 
 See page 2 for Antigravity → Plugins → Installed and page 3 for enrollment. Open **User guide** in the plugin or **User guides** on the dashboard. Sign in as an administrator on your dashboard to download the full handbook in either language.
 
+**[Optional direct LAN HTTP](./docs/lan-http.md)** requires a server peer list and per-family client approval. HTTPS remains the default. HTTP exposes metadata and cannot prevent page tampering.
+
 ### Configure Antigravity
 
 [Download the plugin](https://github.com/Cunningham520/agy-family-control/releases/latest) and follow the installation steps on page 1. Open **Plugins → Installed**, find **Family Control**, then open its three-dot menu. If it says **Disable**, the plugin is already on. Click **Enable** only if that option appears.

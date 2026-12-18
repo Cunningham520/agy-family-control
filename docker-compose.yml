@@ -1,6 +1,9 @@
 services:
   agy-family-control-hub:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_LAN_HTTP: "${INSTALL_LAN_HTTP:-false}"
     container_name: agy-family-control-hub
     restart: unless-stopped
     security_opt:
@@ -14,6 +17,8 @@ services:
       SERVER_ACCESS_PEPPER: "${SERVER_ACCESS_PEPPER:?Set a 32-byte random SERVER_ACCESS_PEPPER in .env}"
       EPHEMERAL_RL_SECRET: "${EPHEMERAL_RL_SECRET:-}"
       WEBHOOK_ENCRYPTION_KEY: "${WEBHOOK_ENCRYPTION_KEY:-}"
+      LAN_HTTP_ORIGIN: "${LAN_HTTP_ORIGIN:-}"
+      LAN_HTTP_CLIENTS: "${LAN_HTTP_CLIENTS:-}"
       PUBLIC_HOST: "${PUBLIC_HOST:-}"
       TRUST_PROXY: "${TRUST_PROXY:-true}"
       ALLOW_INSECURE_HTTP: "${ALLOW_INSECURE_HTTP:-false}"

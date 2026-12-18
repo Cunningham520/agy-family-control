@@ -28,3 +28,4 @@ export * from "./join-package.ts";
 export * from "./conversation-archive.ts";
 export * from "./error-i18n.ts";
 export * from "./diagnostics.ts";
+export * from "./lan-http.ts";

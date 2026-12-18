@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+- [Direct LAN HTTP](./docs/lan-http.md) for explicitly approved private-address Node and Docker deployments, with per-family desktop enrollment, signed sync and reconnection. HTTPS remains the default.
+
 ## [0.8.1] - 2026-12-16
 
 ### Added

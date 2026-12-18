@@ -9,6 +9,7 @@ import {
 } from "./account-guard.ts";
 import { upsertLocalAccountProfile } from "./account-profiles.ts";
 import { syncLocalAccountVaultAndPowertoolsInterop } from "./local-account-switcher.ts";
+import { approvedLanOrigin } from "./lan-http.ts";
 import { isFlowBucket } from "./bucket-labels.ts";
 import {
   computeSessionWatermarkDigest,
@@ -1057,6 +1058,7 @@ export class FamilyControlRuntime {
             kE2ee: mat.kE2ee,
             auditFilePath: this.auditFilePath,
             allowLocalhostHttp: this.opts.allowLocalhostHttp,
+            lanHttpDataDir: this.pluginDataDir,
             fetchImpl: this.opts.fetchImpl,
             clockOffsetMs: config.clockOffsetMs,
             proxyUrl: config.proxyUrl,
@@ -1092,7 +1094,7 @@ export class FamilyControlRuntime {
     const snap = await this.getSnapshot();
     const cryptoMat = await this.loadCryptoMaterial(config, snap);
     if (
-      !cryptoMat.syncCtx ||
+      !cryptoMat.syncCtx || approvedLanOrigin(this.pluginDataDir, config.familyId, config.hubApiBaseUrl) ||
       !snap.activeAccountBlindId ||
       snap.mode !== "authorized_family" ||
       snap.pendingSwitch || snap.realtimeAvailable === false
@@ -2651,6 +2653,10 @@ export class FamilyControlRuntime {
     let config = this.loadOrCreateConfig();
     const familyId = input.familyId.trim().toLowerCase();
     const endpointUrl = input.endpointUrl.trim().replace(/\/+$/, "");
+    const lanHttpOrigin = approvedLanOrigin(this.pluginDataDir, familyId, endpointUrl);
+    if (lanHttpOrigin && input.dashboardUrl && input.dashboardUrl !== endpointUrl) {
+      throw new Error("LAN dashboard origin mismatch");
+    }
     const extra = Boolean(!input.dryRun && config.familyId && config.familyId !== familyId);
     const fp = readAppStorageAccountInfoSync(this.getLsOptions()).localIdentityFingerprint;
     if (!input.dryRun && config.familyId === familyId && config.hubApiBaseUrl &&
@@ -2684,6 +2690,7 @@ export class FamilyControlRuntime {
         dryRun: input.dryRun,
         auditFilePath: this.auditFilePath,
         allowLocalhostHttp: this.opts.allowLocalhostHttp,
+        lanHttpDataDir: this.pluginDataDir,
         fetchImpl: this.opts.fetchImpl,
         proxyUrl: config.proxyUrl,
       });
@@ -2760,7 +2767,7 @@ export class FamilyControlRuntime {
         ...config,
         familyId,
         hubApiBaseUrl: endpointUrl,
-        dashboardBaseUrl: input.dashboardUrl?.trim() ?? config.dashboardBaseUrl,
+        dashboardBaseUrl: lanHttpOrigin ?? input.dashboardUrl?.trim() ?? config.dashboardBaseUrl,
         lastConfigSalvageWarning: null,
       });
 
@@ -2958,6 +2965,7 @@ export class FamilyControlRuntime {
             const ed25519PrivateKey = await importEd25519PrivateKeyFromPkcs8(secrets.ed25519PrivateKeyPkcs8);
             const roster = await fetchAgentRoster({accountBlindId,ctx:{
               familyId,deviceId:link.deviceId,hubApiBaseUrl:link.hubApiBaseUrl,
+              lanHttpDataDir: this.pluginDataDir,
               ed25519PrivateKey,kE2ee:keys.kE2ee,isCurrent:current,fetchImpl:this.opts.fetchImpl,
               auditFilePath:this.auditFilePath,allowLocalhostHttp:this.opts.allowLocalhostHttp,proxyUrl:config.proxyUrl,
             }});

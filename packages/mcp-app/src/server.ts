@@ -34,6 +34,7 @@ import {
   formatUsdAndCny,
   formatZeroPiiStatusCard,
   isLoopbackHost,
+  approvedLanOrigin,
   localizeErrorCode,
   MAX_CHAT_PLAINTEXT_CHARS,
   QuietHoursConfigSchema,
@@ -158,6 +159,7 @@ export interface CreateFamilyControlMcpServerOptions
   appHtmlPath?: string;
   pluginRootDir?: string;
   onPolicyUpdated?: () => void;
+  onLanEnrollment?: () => void;
   liveHudBridgeProvider?: () => LiveHudBridgeStatusProvider | null;
 }
 
@@ -421,6 +423,12 @@ export function buildModelSafePanelView(
   delete copy.switchIntent;
   delete copy.localTelemetry;
   delete copy.auditFileUri;
+  if (view.hub?.lanHttpOrigin || view.hub?.endpointOrigin?.startsWith("http://")) {
+    const { lanHttpOrigin, ...hub } = view.hub;
+    if (hub.endpointOrigin?.startsWith("http://")) hub.endpointOrigin = null;
+    if (hub.dashboardOrigin?.startsWith("http://")) hub.dashboardOrigin = null;
+    copy.hub = hub;
+  }
   return copy;
 }
 
@@ -1719,7 +1727,7 @@ export async function createFamilyControlMcpServer(
     async (args) => {
       try {
         const invitation = args.joinPackage
-          ? decodeJoinPackage(args.joinPackage, { allowLocalhostHttp: options?.allowLocalhostHttp })
+          ? decodeJoinPackage(args.joinPackage, { allowLocalhostHttp: options?.allowLocalhostHttp, lanHttpDataDir: dirs.pluginDataDir })
           : args;
         const { endpointUrl, familyId, enrollmentCode, dashboardUrl } = invitation;
         if (!endpointUrl || !familyId || !enrollmentCode || enrollmentCode.length < 12) {
@@ -1730,6 +1738,7 @@ export async function createFamilyControlMcpServer(
           familyPasskey: args.familyPasskey,
           deviceLabel: args.deviceLabel,
         });
+        if (enrollment.enrolled && endpointUrl.startsWith("http://")) options?.onLanEnrollment?.();
         const state = await buildUiAppViewState({
           runtime,
           pluginDataDir: dirs.pluginDataDir,
@@ -2454,6 +2463,7 @@ export async function createFamilyControlMcpServer(
       inputSchema: {
         raw: z.string().max(4096).optional(),
         endpointUrl: z.string().url().max(256).optional(),
+        familyId: UuidV4Schema.optional(),
         testConnection: z.boolean().optional(),
         locale: UiLocaleParamSchema.optional(),
       },
@@ -2466,6 +2476,7 @@ export async function createFamilyControlMcpServer(
         let parsed: ReturnType<typeof decodeJoinPackage> | null = null;
         if (args.raw && args.raw.trim().length > 0) {
           parsed = decodeJoinPackage(args.raw, {
+            lanHttpDataDir: dirs.pluginDataDir,
             allowLocalhostHttp: options?.allowLocalhostHttp,
           });
         }
@@ -2501,18 +2512,20 @@ export async function createFamilyControlMcpServer(
             Boolean(options?.allowLocalhostHttp) &&
             parsedUrl.protocol === "http:" &&
             isLoopbackHost(parsedUrl.hostname);
-          if (!isHttps && !isLocalAllowed) {
+          const lanHttpOrigin = approvedLanOrigin(dirs.pluginDataDir, parsed?.familyId ?? args.familyId, targetEndpoint);
+          if (!isHttps && !isLocalAllowed && !lanHttpOrigin) {
             throw new Error(
               isZh ? "同步接口地址必须使用 https://" : "Endpoint URL must use https://",
             );
           }
 
+          const healthPath = lanHttpOrigin ? "/health" : "/healthz";
           const startMs = Date.now();
           let statusCode: number | null = null;
           let reachable = false;
           try {
             const { response } = await auditedFetch({
-              method: "GET", url: `${targetEndpoint}/healthz`, timeoutMs: 4000,
+              method: "GET", url: `${targetEndpoint}${healthPath}`, timeoutMs: 4000, lanHttpOrigin,
               auditFilePath: dirs.auditFilePath, allowLocalhostHttp: options?.allowLocalhostHttp,
               proxyUrl: loadOrCreateLocalConfig(dirs.pluginDataDir).proxyUrl,
               fetchImpl: options?.fetchImpl,
@@ -2538,8 +2551,8 @@ export async function createFamilyControlMcpServer(
                   ? "连接异常：该地址似乎是网页看板域名，请改填 Agent API 同步域名（如 agy-api.*）。"
                   : "Connection failed: this looks like a Web Dashboard domain; use the Agent API endpoint (e.g. agy-api.*)."
                 : isZh
-                  ? `无法连通 /healthz（HTTP ${statusCode ?? "离线"}，耗时 ${latencyMs}ms），请检查网络或代理设置。`
-                  : `Unable to reach /healthz (HTTP ${statusCode ?? "offline"}, ${latencyMs}ms). Check network or proxy.`,
+                  ? `无法连通 ${healthPath}（HTTP ${statusCode ?? "离线"}，耗时 ${latencyMs}ms），请检查网络或代理设置。`
+                  : `Unable to reach ${healthPath} (HTTP ${statusCode ?? "offline"}, ${latencyMs}ms). Check network or proxy.`,
           };
         }
 
@@ -2897,6 +2910,7 @@ export async function startStdioMcpServer(
 
   const created = await createFamilyControlMcpServer({
     ...options,
+    onLanEnrollment: () => scheduleLanHeartbeat(),
     enableRealtimeWs: options?.enableRealtimeWs ?? true,
     liveHudBridgeProvider: () => hudBridge,
     onPolicyUpdated: () => {
@@ -3190,6 +3204,7 @@ export async function startStdioMcpServer(
             void created.updater.check().catch(() => {});
             return;
           }
+          if (lower === "config.json") scheduleLanHeartbeat();
           if (!lower || lower === "quota-state.json") {
             if (realtimeDebounce) clearTimeout(realtimeDebounce);
             realtimeDebounce = setTimeout(() => { void reconcileRealtime().catch(() => {}); }, 300);
@@ -3212,9 +3227,46 @@ export async function startStdioMcpServer(
 
   const stopUpdates = !isTempTest ? created.updater.start() : undefined;
   let shutdownDone = false;
+  let heartbeat: ReturnType<typeof setTimeout> | undefined;
+  // LAN deployments do not negotiate ws://. Re-arm only after a completed refresh,
+  // and stop when the binding, permission or device authorization is removed.
+  function currentLanBinding() {
+    if (!fs.existsSync(path.join(pluginDataDir, "lan-http"))) return null;
+    try {
+      const { familyId, hubApiBaseUrl } = JSON.parse(fs.readFileSync(path.join(pluginDataDir, "config.json"), "utf8"));
+      return approvedLanOrigin(pluginDataDir, familyId, hubApiBaseUrl) ? { familyId, hubApiBaseUrl } : null;
+    } catch {
+      return null;
+    }
+  }
+  function scheduleLanHeartbeat() {
+    if (shutdownDone || heartbeat) return;
+    const config = currentLanBinding();
+    if (!config) return;
+    heartbeat = setTimeout(async () => {
+      let revoked = false;
+      try {
+        const current = currentLanBinding();
+        if (!current || current.familyId !== config.familyId || current.hubApiBaseUrl !== config.hubApiBaseUrl) return;
+        const snapshot = await runtime.getSnapshot();
+        revoked = Boolean(snapshot.syncHealth?.authRevoked);
+        if (!revoked && !shutdownDone && Date.now() - (snapshot.syncHealth?.lastAttemptAtMs ?? 0) >= 25000) {
+          await runtime.refreshNow();
+        }
+      } catch {
+        // Re-enter the identity gate on the next deadline after a transient outage.
+      } finally {
+        heartbeat = undefined;
+        if (!revoked) scheduleLanHeartbeat();
+      }
+    }, 30000);
+    heartbeat.unref();
+  }
+  scheduleLanHeartbeat();
   const cleanupAll = (): void => {
     if (shutdownDone) return;
     shutdownDone = true;
+    if (heartbeat) clearTimeout(heartbeat);
     stopUpdates?.();
     if (realtimeDebounce) clearTimeout(realtimeDebounce);
     if (sidecarHbDebounce !== null) {

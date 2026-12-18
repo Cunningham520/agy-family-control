@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { CORE_CLIENT_VERSION } from "./integrity.ts";
 import { discoverLocalLanguageServer, missingRemoteLsAuth, remoteLsAuthHint, type LsClientOptions } from "./ls-client.ts";
-import { resolveOutboundProxyUrl } from "./outbound-auditor.ts";
+import { approvedLanOrigin } from "./lan-http.ts";
+import { resolveOutboundProxyUrl, validateOutboundTargetUrl } from "./outbound-auditor.ts";
 import { getGlobalLsSchemaHealth } from "./protobuf-lite.ts";
 import { parseSafetyClassifierLogs } from "./safety-logs.ts";
 import {
@@ -443,7 +444,8 @@ export async function runHealthDoctor(
 
   // 8. Proxy resolution (never expose private URLs or proxy credentials)
   const hubUrl = parsedConfig?.hubApiBaseUrl ?? null;
-  const resolvedProxy = hubUrl
+  const lanHttpOrigin = approvedLanOrigin(opts.pluginDataDir, parsedConfig?.familyId, hubUrl);
+  const resolvedProxy = hubUrl && !lanHttpOrigin
     ? await resolveOutboundProxyUrl({
         targetUrl: hubUrl,
         proxyUrl: parsedConfig?.proxyUrl ?? null,
@@ -488,11 +490,13 @@ export async function runHealthDoctor(
       },
     });
   } else {
+    const healthPath = lanHttpOrigin ? "/health" : "/healthz";
     const cloudStart = Date.now();
     let httpStatus: number | null = null;
     let reachable = false;
     try {
-      const target = `${hubUrl.replace(/\/+$/, "")}/healthz`;
+      const target = hubUrl.replace(/\/+$/, "") + healthPath;
+      validateOutboundTargetUrl(target, { lanHttpOrigin, allowLocalhostHttp: opts.allowLocalhostHttp });
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3000);
       try {
@@ -521,8 +525,8 @@ export async function runHealthDoctor(
           ? "Family Hub unreachable"
           : "无法连通家庭云端中心",
       detail: isEn
-        ? "Performs a lightweight GET /healthz check without disclosing the Hub domain."
-        : "执行轻量 /healthz 连通性检测（诊断输出已自动脱敏隐藏域名）。",
+        ? `Performs a lightweight GET ${healthPath} check without disclosing the Hub domain.`
+        : `执行轻量 ${healthPath} 连通性检测（诊断输出已自动脱敏隐藏域名）。`,
       metrics: {
         reachable,
         httpStatus,
