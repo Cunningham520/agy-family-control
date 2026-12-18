@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import type { webcrypto } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
@@ -80,6 +81,19 @@ function normalizeLsBaseUrl(rawAddr: string): string {
   return `http://${trimmed}`;
 }
 
+function isLoopbackHttpTarget(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:") {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return host === "127.0.0.1" || host === "::1" || host === "localhost";
+  } catch {
+    return false;
+  }
+}
+
 function isLoopbackHttpsTarget(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -87,17 +101,18 @@ function isLoopbackHttpsTarget(rawUrl: string): boolean {
       return false;
     }
     const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return host === "127.0.0.1" || host === "::1";
+    return host === "127.0.0.1" || host === "::1" || host === "localhost";
   } catch {
     return false;
   }
 }
 
 /**
- * Loopback-scoped HTTPS transport for Antigravity Language Server self-signed TLS certs (`P2-3`).
- * `rejectUnauthorized: false` is STRICTLY scoped to `127.0.0.1` / `::1` and NEVER touches any remote host.
+ * Direct loopback HTTP/HTTPS transport (`agent: false`) for local Antigravity Language Server RPC.
+ * Bypasses leaked `NODE_USE_ENV_PROXY=1` / `NODE_OPTIONS=--use-env-proxy` + `HTTP_PROXY` env vars
+ * and scopes `rejectUnauthorized: false` STRICTLY to loopback `127.0.0.1` / `::1` / `localhost` (`P2-3`).
  */
-async function fetchLoopbackSelfSignedHttps(
+async function fetchLoopbackDirect(
   url: string,
   init: {
     method: string;
@@ -106,12 +121,13 @@ async function fetchLoopbackSelfSignedHttps(
     signal?: AbortSignal;
   },
 ): Promise<Response> {
-  if (!isLoopbackHttpsTarget(url)) {
-    throw new Error(`Refusing self-signed TLS on non-loopback URL: ${url}`);
+  const secure = isLoopbackHttpsTarget(url);
+  if (!secure && !isLoopbackHttpTarget(url)) {
+    throw new Error(`Refusing direct loopback request on non-loopback URL: ${url}`);
   }
   const parsed = new URL(url);
   const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  const port = parsed.port ? Number(parsed.port) : 443;
+  const port = parsed.port ? Number(parsed.port) : secure ? 443 : 80;
 
   return new Promise<Response>((resolve, reject) => {
     let settled = false;
@@ -127,50 +143,65 @@ async function fetchLoopbackSelfSignedHttps(
       reqHeaders["Content-Length"] = String(Buffer.byteLength(init.body, "utf8"));
     }
 
-    const req = https.request(
-      {
-        host,
-        port,
-        path: `${parsed.pathname}${parsed.search}`,
-        method: init.method,
-        headers: reqHeaders,
-        rejectUnauthorized: false,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (c: Buffer) => chunks.push(c));
-        res.once("end", () => {
-          cleanup();
-          if (!settled) {
-            settled = true;
-            const respHeaders = new Headers();
-            for (const [k, v] of Object.entries(res.headers)) {
-              if (Array.isArray(v)) {
-                respHeaders.set(k, v.join(", "));
-              } else if (typeof v === "string") {
-                respHeaders.set(k, v);
-              }
+    const req = secure
+      ? https.request(
+          {
+            host,
+            port,
+            path: `${parsed.pathname}${parsed.search}`,
+            method: init.method,
+            headers: reqHeaders,
+            agent: false,
+            rejectUnauthorized: false,
+          },
+          onResponse,
+        )
+      : http.request(
+          {
+            host,
+            port,
+            path: `${parsed.pathname}${parsed.search}`,
+            method: init.method,
+            headers: reqHeaders,
+            agent: false,
+          },
+          onResponse,
+        );
+
+    function onResponse(res: http.IncomingMessage) {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.once("end", () => {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          const respHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) {
+              respHeaders.set(k, v.join(", "));
+            } else if (typeof v === "string") {
+              respHeaders.set(k, v);
             }
-            const status = res.statusCode ?? 0;
-            const buf = Buffer.concat(chunks);
-            resolve(
-              new Response(status === 204 || status === 304 ? null : buf, {
-                status,
-                headers: respHeaders,
-              }),
-            );
           }
-        });
-        res.once("error", (err) => {
-          cleanup();
-          finishErr(err);
-        });
-      },
-    );
+          const status = res.statusCode ?? 0;
+          const buf = Buffer.concat(chunks);
+          resolve(
+            new Response(status === 204 || status === 304 ? null : buf, {
+              status,
+              headers: respHeaders,
+            }),
+          );
+        }
+      });
+      res.once("error", (err) => {
+        cleanup();
+        finishErr(err);
+      });
+    }
 
     const onAbort = () => {
-      req.destroy(new Error("Loopback HTTPS request aborted"));
-      finishErr(new Error("Loopback HTTPS request aborted"));
+      req.destroy(new Error("Loopback request aborted"));
+      finishErr(new Error("Loopback request aborted"));
     };
     const cleanup = () => {
       init.signal?.removeEventListener("abort", onAbort);
@@ -203,8 +234,8 @@ async function dispatchLsHttpRequest(
   },
   fetchImpl?: typeof globalThis.fetch,
 ): Promise<Response> {
-  if (!fetchImpl && isLoopbackHttpsTarget(url)) {
-    return fetchLoopbackSelfSignedHttps(url, init);
+  if (!fetchImpl && (isLoopbackHttpsTarget(url) || isLoopbackHttpTarget(url))) {
+    return fetchLoopbackDirect(url, init);
   }
   const fetchFn = fetchImpl ?? globalThis.fetch;
   return fetchFn(url, {...init, redirect:"error"});
@@ -585,6 +616,17 @@ export function resolveAgyCliExecutable(opts?: LsClientOptions): string | null {
     pushUnique(joinPath(home, ".gemini", "bin", binName));
     pushUnique(joinPath(home, ".gemini", "antigravity-cli", "bin", binName));
     pushUnique(joinPath(home, ".gemini", "antigravity-cli", binName));
+    const agentExe = typeof env.ANTIGRAVITY_AGENTAPI_EXE === "string" ? env.ANTIGRAVITY_AGENTAPI_EXE.trim() : "";
+    if (agentExe && agentExe.startsWith("/")) {
+      for (let cur = path.posix.dirname(agentExe), depth = 0; depth < 5 && cur && cur !== path.posix.dirname(cur); cur = path.posix.dirname(cur), depth++) {
+        pushUnique(joinPath(cur, "resources", "app", "bin", binName));
+        pushUnique(joinPath(cur, "resources", "bin", binName));
+        pushUnique(joinPath(cur, "bin", binName));
+      }
+    }
+    pushUnique("/usr/share/antigravity/resources/app/bin/agy");
+    pushUnique("/usr/share/antigravity/resources/bin/agy");
+    pushUnique("/usr/share/antigravity/bin/agy");
     pushUnique("/opt/Antigravity IDE/resources/app/bin/agy");
     pushUnique("/opt/Antigravity/resources/app/bin/agy");
     pushUnique("/usr/local/bin/agy");

@@ -18,7 +18,8 @@
 
 import { spawn, execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, watch as fsWatch, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, posix as posixPath, resolve, sep as pathSep, win32 as win32Path } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -242,10 +243,10 @@ function sanitizeSummaryForCdp(summary) {
 // 2.41 uses /c/<uuid> when an existing conversation opens. Apply the
 // same narrow route grammar during discovery and before every renderer push.
 // In a saved chat the desktop can put a local file preview in the tab key.
-// Match the encoded Windows form in place. Never decode, open or log the path.
+// Match the encoded Windows or POSIX file preview path in place. Never decode, open or log the path.
 const previewSegment = String.raw`(?!\.{1,2}(?:%2F|$))(?:[a-zA-Z0-9_.~-]|%25(?:20|28|29|[89A-Fa-f][0-9A-Fa-f]))+`;
 // A task tab must reference the conversation captured by the enclosing route.
-const desktopTab = String.raw`(?:[A-Za-z0-9_-]{1,64}|[A-Za-z]{6}__\1%2Ftask-[A-Za-z0-9_-]{1,64}|file__file%3A%2F%2F%2F[A-Za-z]%253A(?:%2F${previewSegment})+)`;
+const desktopTab = String.raw`(?:[A-Za-z0-9_-]{1,64}|[A-Za-z]{6}__\1%2Ftask-[A-Za-z0-9_-]{1,64}|file__file%3A%2F%2F%2F(?:[A-Za-z]%253A(?:%2F${previewSegment})+|${previewSegment}(?:%2F${previewSegment})*))`;
 const desktopRoute = new RegExp(String.raw`^(?=.{1,2048}$)(?:/(?:\?project=[A-Za-z0-9_-]{1,128})?|/c/([0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})(?:\?(?:project=[A-Za-z0-9_-]{1,128}(?:&tab=${desktopTab})?|tab=${desktopTab}))?)$`);
 export function desktopWorkbenchOrigin(item) {
   if (item?.type !== 'page' || typeof item.url !== 'string' || item.url.length > 2080) return null;
@@ -257,11 +258,260 @@ export function desktopWorkbenchOrigin(item) {
   } catch { return null; }
 }
 
+/**
+ * Detects leaked Node.js env-proxy flags (`NODE_USE_ENV_PROXY=1` or `NODE_OPTIONS=--use-env-proxy`)
+ * that can cause `globalThis.fetch` to route `127.0.0.1` loopback requests through `HTTP_PROXY`.
+ */
+export function detectLeakedEnvProxyConfig(env = process.env, execArgv = process.execArgv) {
+  const reasons = [];
+  const nodeOptions = typeof env?.NODE_OPTIONS === 'string' ? env.NODE_OPTIONS : '';
+  if (/(?:^|\s)--use-env-proxy(?:=[^\s]*)?(?=\s|$)/.test(nodeOptions)) {
+    reasons.push('NODE_OPTIONS=--use-env-proxy');
+  }
+  if (String(env?.NODE_USE_ENV_PROXY ?? '').trim() === '1') {
+    reasons.push('NODE_USE_ENV_PROXY=1');
+  }
+  if (Array.isArray(execArgv) && execArgv.some((arg) => arg === '--use-env-proxy' || String(arg).startsWith('--use-env-proxy='))) {
+    reasons.push('execArgv=--use-env-proxy');
+  }
+  return reasons;
+}
+
+/**
+ * Direct loopback-only HTTP JSON fetch (`agent: false`) that is immune to leaked
+ * `NODE_USE_ENV_PROXY=1` / `NODE_OPTIONS=--use-env-proxy` + `HTTP_PROXY` environment variables.
+ */
+export function fetchLoopbackJsonDirect(rawUrl, timeoutMs = 1500) {
+  return new Promise((resolveJson, rejectJson) => {
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      rejectJson(new Error('invalid_loopback_url'));
+      return;
+    }
+    if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1') {
+      rejectJson(new Error('non_loopback_url'));
+      return;
+    }
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      rejectJson(new Error('invalid_loopback_port'));
+      return;
+    }
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) rejectJson(err);
+      else resolveJson(value);
+    };
+    const req = httpGet(
+      {
+        host: '127.0.0.1',
+        port,
+        path: `${parsed.pathname}${parsed.search}`,
+        agent: false,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status < 200 || status >= 300) {
+          res.resume();
+          finish(new Error('host_unreachable'));
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        const maxBytes = 4 * 1024 * 1024;
+        res.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > maxBytes) {
+            res.destroy();
+            finish(new Error('invalid_targets'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.once('end', () => {
+          try {
+            finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          } catch {
+            finish(new Error('invalid_targets'));
+          }
+        });
+        res.once('error', () => finish(new Error('host_unreachable')));
+      },
+    );
+    const timer = setTimeout(() => {
+      req.destroy();
+      finish(new Error('host_unreachable'));
+    }, Math.max(100, Number(timeoutMs) || 1500));
+    req.once('error', () => finish(new Error('host_unreachable')));
+  });
+}
+
+/**
+ * Pure ownership verifier for Linux (`antigravity-app` / `antigravity`) and macOS (`Antigravity.app`)
+ * desktop workbench processes: requires `lsPpid === hostPid` and `lsExe` inside the same app tree.
+ */
+export function verifyPosixWorkbenchOwnership({ platform, hostExe, hostPid, lsExe, lsPid, lsPpid }) {
+  if (!Number.isInteger(hostPid) || hostPid <= 0 || !Number.isInteger(lsPid) || lsPid <= 0) return false;
+  if (lsPpid !== hostPid) return false;
+  if (typeof hostExe !== 'string' || typeof lsExe !== 'string') return false;
+  const cleanHost = hostExe.trim().replace(/ \(deleted\)$/i, '');
+  const cleanLs = lsExe.trim().replace(/ \(deleted\)$/i, '');
+  if (!cleanHost.startsWith('/') || !cleanLs.startsWith('/')) return false;
+  const lsBase = posixPath.basename(cleanLs);
+  if (!/^language_server(?:_[a-z0-9._-]+)?$/i.test(lsBase)) return false;
+
+  if (platform === 'linux') {
+    const hostBase = posixPath.basename(cleanHost);
+    if (!/^antigravity(?:-app)?$/i.test(hostBase)) return false;
+    const hostDir = posixPath.dirname(cleanHost);
+    const lsDir = posixPath.dirname(cleanLs);
+    return (
+      lsDir === posixPath.join(hostDir, 'resources', 'bin') ||
+      lsDir === posixPath.join(hostDir, 'resources', 'app', 'bin')
+    );
+  }
+
+  if (platform === 'darwin') {
+    const match = /^(.*\/Antigravity[^/]*\.app)\/Contents\/MacOS\/[^/]+$/i.exec(cleanHost);
+    if (!match) return false;
+    const bundleRoot = match[1];
+    if (/\bhelper(?:\s*\([^)]*\))?\.app$/i.test(posixPath.basename(bundleRoot))) return false;
+    const lsDir = posixPath.dirname(cleanLs);
+    return (
+      lsDir === posixPath.join(bundleRoot, 'Contents', 'Resources', 'bin') ||
+      lsDir === posixPath.join(bundleRoot, 'Contents', 'Resources', 'app', 'bin')
+    );
+  }
+
+  return false;
+}
+
+function findLinuxLoopbackListenerInodes(targetPorts) {
+  const portToInodes = new Map();
+  for (const p of targetPorts) portToInodes.set(p, new Set());
+  for (const [procFile, loopbackHexSet] of [
+    ['/proc/net/tcp', new Set(['0100007F'])],
+    ['/proc/net/tcp6', new Set(['0000000000000000FFFF00000100007F', '00000000000000000000000001000000'])],
+  ]) {
+    let text = '';
+    try { text = readFileSync(procFile, 'utf8'); } catch { continue; }
+    const lines = text.split(/\r?\n/);
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].trim().split(/\s+/);
+      if (cols.length < 10) continue;
+      if (cols[3] !== '0A') continue; // TCP_LISTEN
+      const [addrHex, portHex] = (cols[1] || '').split(':');
+      if (!addrHex || !portHex || !loopbackHexSet.has(addrHex.toUpperCase())) continue;
+      const port = Number.parseInt(portHex, 16);
+      const bucket = portToInodes.get(port);
+      if (bucket && /^\d+$/.test(cols[9]) && cols[9] !== '0') bucket.add(cols[9]);
+    }
+  }
+  return portToInodes;
+}
+
+function verifyLinuxDesktopWorkbenchSync(debugPort, uiPort) {
+  try {
+    const inodeMap = findLinuxLoopbackListenerInodes([debugPort, uiPort]);
+    const debugInodes = inodeMap.get(debugPort);
+    const uiInodes = inodeMap.get(uiPort);
+    if (!debugInodes?.size || !uiInodes?.size) return false;
+    const ownUid = typeof process.getuid === 'function' ? process.getuid() : null;
+    let hostPid = null;
+    let lsPid = null;
+    for (const entry of readdirSync('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      const pid = Number.parseInt(entry, 10);
+      if (ownUid !== null) {
+        try {
+          if (statSync(`/proc/${pid}`).uid !== ownUid) continue;
+        } catch { continue; }
+      }
+      let fds;
+      try { fds = readdirSync(`/proc/${pid}/fd`); } catch { continue; }
+      for (const fd of fds) {
+        let link;
+        try { link = readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { continue; }
+        const m = /^socket:\[(\d+)\]$/.exec(link);
+        if (!m) continue;
+        const inode = m[1];
+        if (hostPid === null && debugInodes.has(inode)) hostPid = pid;
+        if (lsPid === null && uiInodes.has(inode)) lsPid = pid;
+      }
+      if (hostPid !== null && lsPid !== null) break;
+    }
+    if (hostPid === null || lsPid === null) return false;
+    const hostExe = readlinkSync(`/proc/${hostPid}/exe`);
+    const lsExe = readlinkSync(`/proc/${lsPid}/exe`);
+    const lsStat = readFileSync(`/proc/${lsPid}/stat`, 'utf8');
+    const closeParen = lsStat.lastIndexOf(')');
+    if (closeParen < 0) return false;
+    const rest = lsStat.slice(closeParen + 1).trim().split(/\s+/);
+    const lsPpid = Number.parseInt(rest[1] || '', 10);
+    return verifyPosixWorkbenchOwnership({ platform: 'linux', hostExe, hostPid, lsExe, lsPid, lsPpid });
+  } catch {
+    return false;
+  }
+}
+
+function execFileStdout(bin, args, timeoutMs = 4000) {
+  return new Promise((resolveOut) => {
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) => {
+      resolveOut(err ? '' : String(stdout || ''));
+    });
+  });
+}
+
+async function verifyMacDesktopWorkbench(debugPort, uiPort) {
+  try {
+    const parseLsofPid = (out) => {
+      const m = /^p(\d+)$/m.exec(out);
+      return m ? Number.parseInt(m[1], 10) : null;
+    };
+    const [debugOut, uiOut] = await Promise.all([
+      execFileStdout('/usr/sbin/lsof', ['-nP', `-iTCP:${debugPort}`, '-sTCP:LISTEN', '-F', 'p']),
+      execFileStdout('/usr/sbin/lsof', ['-nP', `-iTCP:${uiPort}`, '-sTCP:LISTEN', '-F', 'p']),
+    ]);
+    const hostPid = parseLsofPid(debugOut);
+    const lsPid = parseLsofPid(uiOut);
+    if (!hostPid || !lsPid) return false;
+    const [hostCmd, lsInfo] = await Promise.all([
+      execFileStdout('/bin/ps', ['-o', 'comm=', '-p', String(hostPid)]),
+      execFileStdout('/bin/ps', ['-o', 'ppid=,comm=', '-p', String(lsPid)]),
+    ]);
+    const hostExe = hostCmd.trim();
+    const lsMatch = /^\s*(\d+)\s+(.+?)\s*$/.exec(lsInfo);
+    if (!hostExe || !lsMatch) return false;
+    return verifyPosixWorkbenchOwnership({
+      platform: 'darwin',
+      hostExe,
+      hostPid,
+      lsExe: lsMatch[2],
+      lsPid,
+      lsPpid: Number.parseInt(lsMatch[1], 10),
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyDesktopWorkbench(origin, debugPort) {
-  if (process.platform !== 'win32' || !Number.isInteger(debugPort) || debugPort <= 0 || debugPort > 65535 ||
+  if (!Number.isInteger(debugPort) || debugPort <= 0 || debugPort > 65535 ||
       !origin || desktopWorkbenchOrigin({ type: 'page', url: origin + '/' }) !== origin) return false;
   const uiPort = Number(new URL(origin).port);
   if (uiPort === debugPort) return false;
+  if (process.platform === 'linux') {
+    return verifyLinuxDesktopWorkbenchSync(debugPort, uiPort);
+  }
+  if (process.platform === 'darwin') {
+    return verifyMacDesktopWorkbench(debugPort, uiPort);
+  }
+  if (process.platform !== 'win32') return false;
   // Only validated integer ports enter this command. No command lines or session data leave the process.
   const check = String.raw`
     $ErrorActionPreference = 'Stop'
@@ -2612,17 +2862,29 @@ export function startComposerHudBridge({
     }
 
     let list = [];
+    const targetsUrl = `http://127.0.0.1:${port}/json/list`;
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
+      const res = await fetch(targetsUrl, {
         signal: AbortSignal.timeout(1500), redirect: 'error',
       });
       if (!res.ok) throw new Error('host_unreachable');
       list = await res.json();
       if (!Array.isArray(list)) throw new Error('invalid_targets');
     } catch {
-      hudReason = 'host_unreachable';
-      notifyAttachmentIfChanged();
-      return;
+      if (detectLeakedEnvProxyConfig(env).length > 0) {
+        try {
+          list = await fetchLoopbackJsonDirect(targetsUrl, 1500);
+          if (!Array.isArray(list)) throw new Error('invalid_targets');
+        } catch {
+          hudReason = 'host_unreachable';
+          notifyAttachmentIfChanged();
+          return;
+        }
+      } else {
+        hudReason = 'host_unreachable';
+        notifyAttachmentIfChanged();
+        return;
+      }
     }
     if (stopped) return;
     hudReason = 'no_eligible_workbench';

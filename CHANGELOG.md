@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.3] - 2026-12-18
+
+### Fixed & Adapted (Antigravity 2.42.0 & Cross-OS Hardening)
+- **Linux Antigravity 2.42.0 `antigravity-app` Adaptation**: Updated `resolveAntigravityExecutable`, `validateRelaunchWorkerJob`, `buildPosixProcessMatchers`, and `resolveAgyCliExecutable` to discover, verify, drain, and relaunch Linux Antigravity 2.42.0's renamed `antigravity-app` binary (as well as versioned `Antigravity-*.AppImage` and `ANTIGRAVITY_AGENTAPI_EXE` across 3-level `resources/bin/` and 4-level `resources/app/bin/` layouts) while keeping legacy `antigravity` fallbacks. (Because `agy-family-control` never patches `.desktop` / `.lnk` launchers and runs hooks via standalone `node`, it is natively unaffected by the `.desktop` entry rename and stale Electron hook paths.)
+- **Cross-Platform Desktop Workbench Verification & POSIX File Previews**: Extended optional passive HUD `verifyDesktopWorkbench` beyond Windows to support Linux (`antigravity-app` / `antigravity` via pure `/proc` loopback socket-inode ownership verification, zero shell) and macOS (`Antigravity.app` via `lsof`/`ps` ownership verification), and allowed POSIX encoded local file preview tabs (`file:///...`) alongside Windows drive paths while keeping strict traversal and scheme guards.
+- **Invalid Semver Comparison Guards (Update & Dashboard)**: Hardened version comparisons across Web Console SPA (`compareSemverBasic` / `isSemverLessThan` + fixed template-literal regex escaping in `resolveCurrentHubReleaseVersion`), backend `parseSemverTuple` (rejecting leading-zero components like `01.2.3`), monitor sidecar (`compareStrictSemver` in `verifiedSidecarUpgrade`, closing the `0 <= NaN` bypass on non-semver current versions), and MCP App updater (`compareStableVersions`) so invalid version strings return `null` / fail closed and never invert ordering.
+- **Linux Secret Service Charset Fallback**: Added locale-independent (`LC_MESSAGES=C`) `secret-tool` lookup and automatic PyGObject (`gi.repository.Secret`) raw-byte fallback when `secret-tool` fails on non-UTF-8 / charset decoding errors while keeping D-Bus unavailability errors fast-fail.
+- **Loopback Env-Proxy Immunity & Proxy Rule Hardening**: Switched local loopback HTTP LS RPC (`packages/core/src/ls-client.ts`) and passive CDP `/json/list` discovery (`sidecars/monitor/composer-hud-bridge.mjs`) to direct `node:http` (`agent: false`) so leaked `NODE_USE_ENV_PROXY=1` / `NODE_OPTIONS=--use-env-proxy` + `HTTP_PROXY` cannot hijack `127.0.0.1`; upgraded `isBypassedByNoProxy` to support multi-wildcard `*.`, leading-dot `.example.*`, `:port`, and `[ipv6]` bypass rules; hardened HTTP CONNECT `tls.connect` abort/error cleanup in `outbound-auditor.ts`.
+- **Included Post-v0.8.2 Ops Hardening**: Ships custom `-DataDir` / `--data-dir` isolation for `uninstall.ps1` and `scripts/install.sh --uninstall --purge-data` (never touching default user state when targeting a custom path) and matched `Host` header preference over `X-Forwarded-Host` in `packages/server-node/src/server.mjs` behind reverse proxies.
+
+---
+
 ## [0.8.2] - 2026-12-18
 
 ### Added

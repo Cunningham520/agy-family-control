@@ -6,12 +6,20 @@ import os from "node:os";
 import {createHash} from "node:crypto";
 import {zipSync} from "fflate";
 import {APP_VERSION} from "../src/types.ts";
-import {newer, prepareRelease, PluginUpdater, releaseBuild} from "../src/updater.ts";
+import {compareStableVersions, newer, prepareRelease, PluginUpdater, releaseBuild} from "../src/updater.ts";
 
-test("stable releases are compared numerically; no downgrade or prerelease",()=>{
+test("stable releases are compared numerically; no downgrade, prerelease, or invalid-version coercion",()=>{
   assert.ok(newer("0.10.0","0.9.9"));
-  for(const version of ["0.7.1","0.7.2","1.0.0-beta","01.0.0","../9.0.0"])
+  assert.equal(compareStableVersions("0.10.0","0.9.9"),1);
+  assert.equal(compareStableVersions("0.8.3","0.8.3"),0);
+  assert.equal(compareStableVersions("0.8.2","0.8.3"),-1);
+  for(const version of ["0.7.1","0.7.2","1.0.0-beta","01.0.0","../9.0.0","dev",""])
     assert.equal(newer(version,"0.7.2"),false);
+  for(const invalid of ["dev","1.0.0-beta","01.0.0","../9.0.0",""]) {
+    assert.equal(compareStableVersions(invalid,"0.8.3"),null);
+    assert.equal(compareStableVersions("0.8.3",invalid),null);
+    assert.equal(newer("0.8.3",invalid),false);
+  }
 });
 
 test("rejects modified archives and escaping archive paths",async t=>{

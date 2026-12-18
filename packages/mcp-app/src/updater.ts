@@ -48,11 +48,17 @@ async function latestBuild(version: string, proxyUrl?: string) {
   return releaseBuild((await asset(version, "SHA256SUMS.txt", 16384, proxyUrl)).toString("utf8"));
 }
 interface Cache { build?: Build; checked: number; version?: string; notified?: string; retryAfter?: number; hintChecked?: number }
+export function compareStableVersions(a: unknown, b: unknown): -1 | 0 | 1 | null {
+  if (typeof a !== "string" || typeof b !== "string") return null;
+  if (!stable.test(a) || !stable.test(b)) return null;
+  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
 export function newer(candidate: string, current: string) {
-  if (!stable.test(candidate) || !stable.test(current)) return false;
-  const a = candidate.split(".").map(Number), b = current.split(".").map(Number);
-  const i = a.findIndex((n, j) => n !== b[j]);
-  return i >= 0 && a[i] > b[i];
+  return compareStableVersions(candidate, current) === 1;
 }
 const request = (targetUrl: string, ms: number, maxBytes: number, proxyUrl?: string) =>
   fetchReleaseResource({ targetUrl, signal: AbortSignal.timeout(ms), maxBytes, proxyUrl });

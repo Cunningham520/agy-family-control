@@ -60,7 +60,7 @@ const HEX_EVEN_BODY_RE = /^(?:[0-9a-f]{2})+$/i;
 const NONCE_RE = /^[a-f0-9-]{16,64}$/i;
 const JOB_TTL_MS = 60_000;
 const ALLOWED_RELAUNCH_ARG_RE = /^--remote-debugging-port=0$/;
-const TARGET_EXE_BASENAME_RE = /^antigravity(?:\.exe|\.app)?$/i;
+const TARGET_EXE_BASENAME_RE = /^antigravity(?:-app|\.exe|\.app|(?:[._-][0-9A-Za-z._-]+)?\.appimage)?$/i;
 const CREDENTIAL_WRITER_IMAGE_RE = /^(?:antigravity|language_server(?:[\w.-]*)?|agy)\.exe$/i;
 const LANGUAGE_SERVER_IMAGE_RE = /^language_server(?:[\w.-]*)?\.exe$/i;
 const SAFE_WINDOWS_USERNAME_RE = /^[\p{L}\p{N}_ .@()（）-]{1,64}$/u;
@@ -863,6 +863,78 @@ const MAC_KEYCHAIN_UNAVAILABLE_RE = /-25308|-25293|interaction not allowed|keych
 const LINUX_KEYRING_UNAVAILABLE_RE =
   /cannot autolaunch d-bus|org\.freedesktop\.secrets|no such interface|cannot connect to|dbus|keyring.*locked|serviceunknown/i;
 
+const LINUX_PYGOBJECT_SECRET_LOOKUP_SCRIPT = `import sys
+
+try:
+    import gi
+    gi.require_version("Secret", "1")
+    from gi.repository import Secret
+except Exception:
+    sys.exit(4)
+
+service = sys.argv[1]
+account = sys.argv[2]
+
+def read_secret(item):
+    try:
+        sec = item.get_secret()
+        if sec is None:
+            item.load_secret_sync(None)
+            sec = item.get_secret()
+        return sec
+    except Exception:
+        return None
+
+sec = None
+found = False
+try:
+    svc = Secret.Service.get_sync(Secret.ServiceFlags.OPEN_SESSION, None)
+    sec = svc.lookup_sync(None, {"service": service, "username": account}, None)
+    if sec is not None:
+        found = True
+except Exception:
+    sec = None
+
+if sec is None:
+    collection_found = False
+    try:
+        svc = Secret.Service.get_sync(Secret.ServiceFlags.OPEN_SESSION | Secret.ServiceFlags.LOAD_COLLECTIONS, None)
+    except Exception:
+        sys.exit(4 if found else 3)
+    for coll in svc.get_collections():
+        try:
+            if coll.get_locked():
+                continue
+            for candidate in coll.get_items():
+                attrs = candidate.get_attributes() or {}
+                if attrs.get("service") == service and attrs.get("username") == account:
+                    found = True
+                    collection_found = True
+                    sec = read_secret(candidate)
+                    break
+        except Exception:
+            continue
+        if collection_found:
+            break
+
+if not found:
+    sys.exit(3)
+if sec is None:
+    sys.exit(4)
+
+try:
+    val = sec.get()
+    if val is None:
+        sys.exit(4)
+    raw = val.encode("utf-8") if isinstance(val, str) else bytes(val)
+except Exception:
+    sys.exit(4)
+
+if not raw:
+    sys.exit(4)
+sys.stdout.buffer.write(raw)
+`;
+
 function buildMacKeychainReadJxaScript(service: string, account: string): string {
   return [
     "ObjC.import('Foundation');",
@@ -1047,10 +1119,15 @@ class PosixKeyringAccountVault implements AccountCredentialVault {
       return { ok: false, exists: false, buf: null, error: "keychain_read_failed" };
     }
 
+    const lookupEnv: NodeJS.ProcessEnv = {
+      ...this.env,
+      LC_MESSAGES: "C",
+      LANGUAGE: "C",
+    };
     const res = this.runSpawn(
       "secret-tool",
       ["lookup", "service", service, "username", account],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 8000, env: this.env },
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 8000, env: lookupEnv },
     );
     if (res.status === 0 && typeof res.stdout === "string" && res.stdout.length > 0) {
       return { ok: true, exists: true, buf: Buffer.from(res.stdout, "utf8") };
@@ -1061,6 +1138,42 @@ class PosixKeyringAccountVault implements AccountCredentialVault {
     }
     if (res.status === 1 && !stderr.trim()) {
       return { ok: true, exists: false, buf: null };
+    }
+    // Fall back to PyGObject libsecret raw-byte lookup when `secret-tool` fails on charset/UTF-8 decoding (PR #705)
+    if (res.status === 1 && !res.signal && stderr.trim()) {
+      const pyArgs = ["-I", "-c", LINUX_PYGOBJECT_SECRET_LOOKUP_SCRIPT, service, account];
+      for (const pyBin of ["python3", "/usr/bin/python3"]) {
+        const pyRes = this.runSpawn(pyBin, pyArgs, {
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 8000,
+          env: lookupEnv,
+        });
+        const pyOut: unknown = pyRes?.stdout;
+        if (
+          pyRes &&
+          !pyRes.error &&
+          !pyRes.signal &&
+          pyRes.status === 0 &&
+          ((Buffer.isBuffer(pyOut) && pyOut.length > 0) ||
+            (typeof pyOut === "string" && pyOut.length > 0))
+        ) {
+          const copied = Buffer.isBuffer(pyOut)
+            ? Buffer.from(pyOut)
+            : Buffer.from(pyOut, "utf8");
+          if (Buffer.isBuffer(pyOut)) pyOut.fill(0);
+          return { ok: true, exists: true, buf: copied };
+        }
+        if (Buffer.isBuffer(pyOut)) pyOut.fill(0);
+        if (pyRes && !pyRes.error && !pyRes.signal && pyRes.status === 3) {
+          return { ok: true, exists: false, buf: null };
+        }
+        const retrySysPython =
+          pyBin !== "/usr/bin/python3" &&
+          Boolean(pyRes) &&
+          ((pyRes.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ||
+            (!pyRes.error && !pyRes.signal && pyRes.status === 4));
+        if (!retrySysPython) break;
+      }
     }
     return { ok: false, exists: false, buf: null, error: "secret_service_read_failed" };
   }
@@ -2295,54 +2408,111 @@ export function syncLocalAccountVaultAndPowertoolsInterop(
   };
 }
 
+function isMacHelperAppBundleName(bundlePath: string): boolean {
+  return /\bhelper(?:\s*\([^)]*\))?\.app$/i.test(path.posix.basename(bundlePath));
+}
+
 export function resolveAntigravityExecutable(opts?: {
   readonly platform?: NodeJS.Platform;
   readonly env?: NodeJS.ProcessEnv;
   readonly userHomeDir?: string;
+  readonly execPath?: string;
+  readonly exists?: (candidate: string) => boolean;
 }): string | null {
   const platform = opts?.platform ?? process.platform;
   const env = opts?.env ?? process.env;
   const home = opts?.userHomeDir ?? os.homedir();
+  const execPath = typeof opts?.execPath === "string" ? opts.execPath.trim() : process.execPath;
+  const exists = opts?.exists ?? fs.existsSync;
+  const agentExe = typeof env.ANTIGRAVITY_AGENTAPI_EXE === "string" ? env.ANTIGRAVITY_AGENTAPI_EXE.trim() : "";
 
   if (platform === "win32") {
+    const winPath = path.win32;
+    if (agentExe) {
+      for (let dir = winPath.dirname(agentExe); winPath.isAbsolute(dir) && dir !== winPath.dirname(dir); dir = winPath.dirname(dir)) {
+        const candidate = winPath.join(dir, "Antigravity.exe");
+        if (exists(candidate)) return candidate;
+      }
+    }
+    if (execPath && /^antigravity\.exe$/i.test(winPath.basename(execPath)) && exists(execPath)) {
+      return execPath;
+    }
     const candidates = [
       env.LOCALAPPDATA
-        ? path.join(env.LOCALAPPDATA, "Programs", "antigravity", "Antigravity.exe")
-        : path.join(home, "AppData", "Local", "Programs", "antigravity", "Antigravity.exe"),
-      env.ProgramFiles ? path.join(env.ProgramFiles, "Antigravity", "Antigravity.exe") : "",
+        ? winPath.join(env.LOCALAPPDATA, "Programs", "antigravity", "Antigravity.exe")
+        : winPath.join(home, "AppData", "Local", "Programs", "antigravity", "Antigravity.exe"),
+      env.ProgramFiles ? winPath.join(env.ProgramFiles, "Antigravity", "Antigravity.exe") : "",
       env["ProgramFiles(x86)"]
-        ? path.join(env["ProgramFiles(x86)"], "Antigravity", "Antigravity.exe")
+        ? winPath.join(env["ProgramFiles(x86)"], "Antigravity", "Antigravity.exe")
         : "",
     ].filter(Boolean);
     for (const cand of candidates) {
-      if (fs.existsSync(cand)) return cand;
+      if (exists(cand)) return cand;
     }
     return null;
   }
 
   if (platform === "darwin") {
+    const posixPath = path.posix;
+    for (const seed of [agentExe, execPath].filter(Boolean)) {
+      const seedPathMod = seed.startsWith("/") && !seed.includes("\\") ? posixPath : path;
+      for (let cur = seedPathMod.dirname(seed); cur && cur !== seedPathMod.dirname(cur); cur = seedPathMod.dirname(cur)) {
+        if (/^Antigravity.*\.app$/i.test(seedPathMod.basename(cur)) && !isMacHelperAppBundleName(cur) && exists(cur)) {
+          return cur;
+        }
+      }
+    }
+    const macHomePathMod = home.startsWith("/") && !home.includes("\\") ? posixPath : path;
     const candidates = [
       "/Applications/Antigravity.app",
-      path.join(home, "Applications", "Antigravity.app"),
+      macHomePathMod.join(home, "Applications", "Antigravity.app"),
     ];
     for (const cand of candidates) {
-      if (fs.existsSync(cand)) return cand;
+      if (exists(cand)) return cand;
     }
     return null;
   }
 
-  if (typeof env.APPIMAGE === "string" && env.APPIMAGE.trim() && fs.existsSync(env.APPIMAGE.trim())) {
+  if (typeof env.APPIMAGE === "string" && env.APPIMAGE.trim() && exists(env.APPIMAGE.trim())) {
     return env.APPIMAGE.trim();
   }
+  const posixPath = path.posix;
+  if (agentExe) {
+    const pathMod = agentExe.startsWith("/") && !agentExe.includes("\\") ? posixPath : path;
+    const ancestorDirs: string[] = [];
+    for (let cur = pathMod.dirname(agentExe), depth = 0; depth < 5 && cur && cur !== pathMod.dirname(cur); cur = pathMod.dirname(cur), depth++) {
+      ancestorDirs.push(cur);
+    }
+    for (const name of ["antigravity-app", "antigravity"]) {
+      for (const dir of ancestorDirs) {
+        const candidate = pathMod.join(dir, name);
+        if (exists(candidate)) return candidate;
+      }
+    }
+  }
+  if (execPath) {
+    const base = execPath.startsWith("/") && !execPath.includes("\\")
+      ? posixPath.basename(execPath)
+      : path.basename(execPath);
+    if (/^antigravity(?:-app)?$/i.test(base) && exists(execPath)) {
+      return execPath;
+    }
+  }
+  const homePathMod = home.startsWith("/") && !home.includes("\\") ? posixPath : path;
   const linuxCandidates = [
+    "/usr/share/antigravity/antigravity-app",
+    "/opt/Antigravity/antigravity-app",
+    "/usr/bin/antigravity-app",
+    "/usr/local/bin/antigravity-app",
+    homePathMod.join(home, ".local", "bin", "antigravity-app"),
     "/usr/share/antigravity/antigravity",
     "/opt/Antigravity/antigravity",
     "/usr/bin/antigravity",
     "/usr/local/bin/antigravity",
-    path.join(home, ".local", "bin", "antigravity"),
+    homePathMod.join(home, ".local", "bin", "antigravity"),
   ];
   for (const cand of linuxCandidates) {
-    if (fs.existsSync(cand)) return cand;
+    if (exists(cand)) return cand;
   }
   return null;
 }
@@ -2611,7 +2781,7 @@ export function buildPosixProcessMatchers(
         return true;
       }
     }
-    return /(?:^|\s)(?:\/[\w./-]*\/)?antigravity(?:\.appimage)?(?:\s|$)/.test(lower);
+    return /(?:^|\s)(?:\/[\w./-]*\/)?antigravity(?:-app|(?:[._-][\w.-]+)?\.appimage)?(?:\s|$)/.test(lower);
   };
 
   const isCredentialWriter = (cmd: string): boolean =>

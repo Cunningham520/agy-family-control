@@ -41,7 +41,7 @@ import { isInQuietHoursOrDnd } from './win32-toast.mjs';
 
 const BIND_HOST = '127.0.0.1';
 const PPM_SCALE = 1_000_000;
-export const SIDECAR_VERSION = '0.8.2';
+export const SIDECAR_VERSION = '0.8.3';
 export const DEFAULT_LOCALE = 'zh-CN';
 const WIN32_FS_RETRY_DELAYS_MS = [15, 30, 60, 120];
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
@@ -1496,7 +1496,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
           <h1 id="panel-title">${isEn ? 'Family Quota Monitor' : '家庭配额监控'}</h1>
         </div>
         <div class="sub-meta">
-          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.2' : '配额简栏 · v0.8.2'}</span>
+          <span id="sub-tag">${isEn ? 'Quota Mini · v0.8.3' : '配额简栏 · v0.8.3'}</span>
           <span>·</span>
           <span id="updated-at">${isEn ? 'Not synced yet' : '等待首次更新'}</span>
         </div>
@@ -1609,7 +1609,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'zh-CN': {
           docTitle: '配额简栏',
           panelTitle: '家庭配额监控',
-          subTag: '配额简栏 · v0.8.2',
+          subTag: '配额简栏 · v0.8.3',
           toggleBtn: 'EN',
           toggleTitle: 'Switch to English (切换为英文)',
           refreshBtn: '刷新',
@@ -1701,7 +1701,7 @@ export function renderMonitorHtml({ locale = DEFAULT_LOCALE } = {}) {
         'en': {
           docTitle: 'Quota Mini',
           panelTitle: 'Family Quota Monitor',
-          subTag: 'Quota Mini · v0.8.2',
+          subTag: 'Quota Mini · v0.8.3',
           toggleBtn: '中文',
           toggleTitle: '切换为简体中文 (Switch to Chinese)',
           refreshBtn: 'Refresh',
@@ -2667,19 +2667,31 @@ export function startLightweightIdentityWatcher({
  */
 // Only the current sidecar may release itself. The desktop supervisor owns
 // process startup. No PID or executable path is accepted from the signal.
+const STRICT_SEMVER_RE = /^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/;
+
+export function compareStrictSemver(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return null;
+  if (!STRICT_SEMVER_RE.test(a) || !STRICT_SEMVER_RE.test(b)) return null;
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
 export function verifiedSidecarUpgrade(root, signal, current = SIDECAR_VERSION, running) {
   try {
     if (!signal || !Number.isSafeInteger(signal.at) || Math.abs(Date.now() - signal.at) > 60000 ||
-        typeof signal.version !== 'string' || !/^(?:0|[1-9]\d{0,6})(?:\.(?:0|[1-9]\d{0,6})){2}$/.test(signal.version) ||
+        typeof signal.version !== 'string' || !STRICT_SEMVER_RE.test(signal.version) ||
         typeof signal.build !== 'string' || !/^[a-f0-9]{64}$/.test(signal.build)) return false;
-    const next = signal.version.split('.').map(Number), prior = current.split('.').map(Number);
-    const changed = next.findIndex((n, i) => n !== prior[i]);
-    if (changed >= 0 && next[changed] <= prior[changed]) return false;
+    const versionCmp = compareStrictSemver(signal.version, current);
+    if (versionCmp === null || versionCmp < 0) return false;
     const plugin = readLocalJsonSafe(join(root, 'plugin.json'));
     const manifest = readLocalJsonSafe(join(root, 'integrity-manifest.json'));
     if (plugin?.name !== 'agy-family-control' || plugin.version !== signal.version ||
         manifest?.version !== signal.version || manifest.clientBuildHash !== signal.build) return false;
-    if (changed < 0 && (running?.version !== current || !/^[a-f0-9]{64}$/.test(running.clientBuildHash) ||
+    if (versionCmp === 0 && (running?.version !== current || !/^[a-f0-9]{64}$/.test(running.clientBuildHash) ||
         running.clientBuildHash === signal.build || !Number.isSafeInteger(running.generatedAtMs) ||
         !Number.isSafeInteger(manifest.generatedAtMs) || running.generatedAtMs <= 0 ||
         manifest.generatedAtMs <= running.generatedAtMs)) return false;

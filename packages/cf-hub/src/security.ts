@@ -8,7 +8,7 @@ import {
   utf8Bytes,
 } from "./types.ts";
 
-export const HUB_VERSION = "0.8.2";
+export const HUB_VERSION = "0.8.3";
 
 export const DASHBOARD_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
@@ -278,7 +278,7 @@ export async function serveStaticAssetWithEtag(
 export function parseSemverTuple(raw: string | null | undefined): [number, number, number] | null {
   if (!raw || typeof raw !== "string") return null;
   const clean = raw.trim().replace(/^v/i, "");
-  const m = clean.match(/^(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:[-+][0-9A-Za-z.-]+)?$/);
+  const m = clean.match(/^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})(?:[-+][0-9A-Za-z.-]+)?$/);
   if (!m) return null;
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }

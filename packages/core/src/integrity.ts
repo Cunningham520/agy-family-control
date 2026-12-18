@@ -26,7 +26,7 @@ import {
 } from "./schemas.ts";
 import { atomicWriteFileSync, withWindowsFsRetry, withWindowsFsRetrySync } from "./win32-fs-safe.ts";
 
-export const CORE_CLIENT_VERSION = "0.8.2";
+export const CORE_CLIENT_VERSION = "0.8.3";
 
 export const TRACKED_INTEGRITY_FILES = [
   "plugin.json",

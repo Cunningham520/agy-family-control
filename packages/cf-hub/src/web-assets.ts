@@ -1693,7 +1693,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.8.2 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.3 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -6366,7 +6366,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.8.2 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.8.3 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -7344,7 +7344,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.8.2 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.8.3 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -9655,7 +9655,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.8.2 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.8.3 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -10726,10 +10726,10 @@ async function buildOfflineDemoDataset() {
   appState.membersData = {
     todayKey: appState.summary.todayKey,
     members: [
-      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: makeDemoPols(300_000, 400_000, 450_000), todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
-      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: makeDemoPols(250_000, 350_000, 400_000), todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
-      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: makeDemoPols(200_000, 350_000, 400_000), todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
-      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.8.2", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: makeDemoPols(150_000, 300_000, 350_000), todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
+      { accountBlindId: s1Id, role: "admin", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 45_000, integrityStatus: "verified", clientVersion: "0.8.3", liveWindowUsedPct: 24.0, hasPin: true, e2eeProfileBlob: profBlobs[0], policies: makeDemoPols(300_000, 400_000, 450_000), todayUsage: { stepsCount: 44, totalTokens: 920_000, costMicroUsd: 1_260_000 } },
+      { accountBlindId: s2Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 120_000, integrityStatus: "verified", clientVersion: "0.8.3", liveWindowUsedPct: 20.0, hasPin: true, e2eeProfileBlob: profBlobs[1], policies: makeDemoPols(250_000, 350_000, 400_000), todayUsage: { stepsCount: 33, totalTokens: 710_000, costMicroUsd: 1_040_000 } },
+      { accountBlindId: s3Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_online", lastSeenMs: nowMs - 240_000, integrityStatus: "verified", clientVersion: "0.8.3", liveWindowUsedPct: 15.0, hasPin: true, e2eeProfileBlob: profBlobs[2], policies: makeDemoPols(200_000, 350_000, 400_000), todayUsage: { stepsCount: 22, totalTokens: 430_000, costMicroUsd: 560_000 } },
+      { accountBlindId: s4Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: true, activeStatus: "installed_idle", lastSeenMs: nowMs - 3_900_000, integrityStatus: "verified", clientVersion: "0.8.3", liveWindowUsedPct: 9.0, hasPin: true, e2eeProfileBlob: profBlobs[3], policies: makeDemoPols(150_000, 300_000, 350_000), todayUsage: { stepsCount: 13, totalTokens: 250_000, costMicroUsd: 320_000 } },
       { accountBlindId: s5Id, role: "member", accessPolicy: "authorized", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[4], policies: makeDemoPols(100_000, 250_000, 300_000), todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
       { accountBlindId: s6Id, role: "member", accessPolicy: "restricted", status: "active", pluginInstalled: false, activeStatus: "not_installed", lastSeenMs: null, integrityStatus: "unknown", clientVersion: null, liveWindowUsedPct: 0, hasPin: false, e2eeProfileBlob: profBlobs[5], policies: [], todayUsage: { stepsCount: 0, totalTokens: 0, costMicroUsd: 0 } },
     ],
@@ -12975,7 +12975,7 @@ function resolveCurrentHubReleaseVersion(refVersion = null) {
   if (refVersion) return String(refVersion).replace(/^v/i, "").trim();
   const fromApi = appState.summary?.version || appState.familyInfo?.version || "";
   if (fromApi) return String(fromApi).replace(/^v/i, "").trim();
-  const match = String(I18N.en?.footerNote || "").match(/v(\d+\.\d+\.\d+(?:-[A-Za-z0-9_.-]+)?)/);
+  const match = String(I18N.en?.footerNote || "").match(/v((?:0|[1-9][0-9]{0,5})[.](?:0|[1-9][0-9]{0,5})[.](?:0|[1-9][0-9]{0,5})(?:[-+][0-9A-Za-z.-]+)?)/);
   return match ? match[1] : "";
 }
 
@@ -12984,8 +12984,8 @@ export function isOlderClientVersion(clientVersion, refVersion = null) {
   const clean = String(clientVersion).replace(/^v/i, "").trim();
   if (!clean) return false;
   const target = resolveCurrentHubReleaseVersion(refVersion);
-  if (target && compareSemverBasic(clean, target) < 0) return true;
-  if (appState.minClientVersion && compareSemverBasic(clean, appState.minClientVersion) < 0) {
+  if (target && isSemverLessThan(clean, target)) return true;
+  if (appState.minClientVersion && isSemverLessThan(clean, appState.minClientVersion)) {
     return true;
   }
   return false;
@@ -13014,7 +13014,7 @@ export function resolveMemberMultiDeviceIntegrity(m, allDevices = null) {
     latestDev?.integrityStatus === "verified" &&
     Boolean(
       (m?.integrityStatus && m.integrityStatus !== "verified") ||
-        (m?.clientVersion && latestClientVersion && compareSemverBasic(m.clientVersion, latestClientVersion) < 0),
+        (m?.clientVersion && latestClientVersion && isSemverLessThan(m.clientVersion, latestClientVersion)),
     );
   const issueOnOtherDevice = Boolean(m?.issueOnOtherDevice || inferredOtherDevice);
   return {
@@ -14725,13 +14725,24 @@ function roomNeedsRekey(roomObj) {
   return false;
 }
 
-function compareSemverBasic(a, b) {
-  const pa = String(a || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || "").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+const SEMVER_BASIC_RE = /^v?(0|[1-9][0-9]{0,5})[.](0|[1-9][0-9]{0,5})[.](0|[1-9][0-9]{0,5})(?:[-+][0-9A-Za-z.-]+)?$/;
+
+export function compareSemverBasic(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return null;
+  const ma = a.trim().match(SEMVER_BASIC_RE);
+  const mb = b.trim().match(SEMVER_BASIC_RE);
+  if (!ma || !mb) return null;
+  for (let i = 1; i <= 3; i++) {
+    const na = Number(ma[i]);
+    const nb = Number(mb[i]);
+    if (na !== nb) return na > nb ? 1 : -1;
   }
   return 0;
+}
+
+export function isSemverLessThan(a, b) {
+  const cmp = compareSemverBasic(a, b);
+  return cmp !== null && cmp < 0;
 }
 
 export function aggregateCadenceSeries(rows, mode = "7d") {
@@ -15106,7 +15117,7 @@ async function buildMemberDetailRow(member, isAdmin, familyId, memberNameMap, co
       const needsUpgrade =
         vrBlocked ||
         Boolean(d.versionBlocked || d.recoveryRequired || d.upgradeRequired) ||
-        Boolean(requiredVer && d.clientVersion && compareSemverBasic(d.clientVersion, requiredVer) < 0);
+        Boolean(requiredVer && d.clientVersion && isSemverLessThan(d.clientVersion, requiredVer));
       if (needsUpgrade) {
         const rec = el("div", "version-recovery-card");
         const verSuffix = requiredVer ? " (>= v" + String(requiredVer).replace(/^v/i, "") + ")" : "";

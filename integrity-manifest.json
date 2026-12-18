@@ -1,20 +1,20 @@
 {
-  "version": "0.8.2",
-  "generatedAtMs": 1797599827267,
+  "version": "0.8.3",
+  "generatedAtMs": 1797605761034,
   "files": {
-    "plugin.json": "253c902766aaa32d84656e19a3ca618d955e51a34c285f3267d4832a6f182028",
+    "plugin.json": "edd1faa8b689ea04ec02254297eae9de1f7f5c09329ce5ec6fbe2b2ffd850643",
     "hooks.json": "d20a524d8badc253ee8ef4dac39aaf06be369fd7da0556f794ab6f6bcfa0cc33",
     "mcp_config.json": "ef7f1be7a3575c0bf3390c92fe46eba4eaed50570a70a6b15472229fcf5ea114",
-    "dist/hooks/hook-runner.mjs": "baa622276c84895f62dfa0ef2e0860c6e3ecdc0884ba49db4b32d9adf0e23a6f",
-    "dist/hooks/sync-detached.mjs": "c59297f4a8e04bfce4df2c44e04ec68e176eeb3a26db3227bcc2c33a1c3b92af",
-    "dist/mcp-app/server.mjs": "719fae4e84b36971a98be63478ce8ab4eacecf201d906bd4e2b0f6f471c6bba1",
-    "dist/mcp-app/app.html": "29ef75bd394ffb295abe745567b274db4bd1eabb3b876de16e534b6ade9ea92b",
-    "sidecars/monitor/main.mjs": "872fcfd89e174d2e5f40d841b5d1ca6850c87636a0e909658b51bfe6441387a9",
-    "sidecars/monitor/composer-hud-bridge.mjs": "9db60c208a1bddc27bae4eef13568d3cc3ca840fee868f471ebf66591720f8bb",
-    "sidecars/monitor/composer-hud-client.js": "a9832eb7e23c36b2cf8c24a621f0b13d9a61eb9bd6159100521eb2fdbd60eef2",
+    "dist/hooks/hook-runner.mjs": "637011171292a4e811b7db895fb9b478de07b5afc8dc5cb807d50782464b7661",
+    "dist/hooks/sync-detached.mjs": "78ee3fb1266f98f345623ddfc257e6b57926bbf164fb5175d7bec924c145a06d",
+    "dist/mcp-app/server.mjs": "4652a6a6742b92871adc55c0735ee415c0b6bd4583777688a86d6c5e8d15b99c",
+    "dist/mcp-app/app.html": "4bd64754f03a1c7d4f29cd019527826a79aaa7de33bb890bb88c5430ebb06f0b",
+    "sidecars/monitor/main.mjs": "bf08bcc8a83e4f0d43e1da900745df737d8d691fbb230e91f54b1187fdf2ce96",
+    "sidecars/monitor/composer-hud-bridge.mjs": "92755e370516f9060f2a28819f6cbf76d3ae279c51b879c256359943718eea70",
+    "sidecars/monitor/composer-hud-client.js": "b478116157a47920d03038b5f308c71844b46f7d904aefd46081a08f6944ac78",
     "sidecars/monitor/win32-toast.mjs": "e183377ee2430dc0ede0599cc71e8df11db8e08412faa95501c42f719fb4f79c",
     "sidecars/monitor/win32-vote-popup.mjs": "9b8d98725162720617ac85478a4336d60437bbfffc877be67a887f8ea1749670",
-    "sidecars/monitor/sidecar.json": "fec7d008963a8f2711b3443bde5d607ab8b485e2a14aa03c062147fbeb1b7418"
+    "sidecars/monitor/sidecar.json": "a67011297084d45b999d6843cb5855058f25cfe2a5c9a1926d600a51f6cba3b5"
   },
-  "clientBuildHash": "4038f197054dc19de41dfee4ca682c6bea7d234909c99ca12c41ef2dbd0f7228"
+  "clientBuildHash": "ed4ae4f0036faaf64dd986ed5b735b4a5a61f26293b0d67b872408a852b6cd77"
 }

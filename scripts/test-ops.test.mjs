@@ -190,9 +190,9 @@ test('version consistency (0.7.0) and scripts/sync-version.mjs check + sync logi
   const pluginManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'plugin.json'), 'utf8'));
   const cliPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8'));
 
-  assert.equal(rootPkg.version, '0.8.2', 'Root package.json must be version 0.8.2');
-  assert.equal(pluginManifest.version, '0.8.2', 'plugin.json must be version 0.8.2');
-  assert.equal(cliPkg.version, '0.8.2', 'packages/cli/package.json must be version 0.8.2');
+  assert.equal(rootPkg.version, '0.8.3', 'Root package.json must be version 0.8.3');
+  assert.equal(pluginManifest.version, '0.8.3', 'plugin.json must be version 0.8.3');
+  assert.equal(cliPkg.version, '0.8.3', 'packages/cli/package.json must be version 0.8.3');
   assert.equal(rootPkg.engines?.node, '>=22.5.0', 'Root package.json must enforce Node >=22.5.0');
   assert.equal(typeof rootPkg.scripts?.['version:check'], 'string');
   assert.equal(typeof rootPkg.scripts?.['version:sync'], 'string');
@@ -440,7 +440,7 @@ test('root integrity-manifest.json is present (v0.7.0) and matches actual SHA-25
   const manifestPath = join(REPO_ROOT, 'integrity-manifest.json');
   assert.equal(existsSync(manifestPath), true, 'integrity-manifest.json must exist after pnpm build');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  assert.equal(manifest.version, '0.8.2');
+  assert.equal(manifest.version, '0.8.3');
   assert.match(manifest.clientBuildHash, /^[0-9a-f]{64}$/);
   const entries = Object.entries(manifest.files || {});
   assert.ok(entries.length >= 13, `Expected >= 13 tracked integrity files, got ${entries.length}`);
@@ -568,7 +568,7 @@ test('ci.yml runs cross-OS matrix, pnpm version:check, dry-runs wrangler, and pu
   assert.ok(ciText.includes('uninstall.ps1'), 'ci.yml must verify uninstall.ps1 inclusion');
   assert.equal(existsSync(INSTALL_SH), true, 'scripts/install.sh must exist');
   const installShText = readFileSync(INSTALL_SH, 'utf8');
-  assert.ok(installShText.includes('VERSION_LABEL="0.8.2"'));
+  assert.ok(installShText.includes('VERSION_LABEL="0.8.3"'));
   assert.ok(installShText.includes('Sync & Safety'));
 });
 
@@ -735,7 +735,7 @@ test('P0-6 CDP bridge security, email masking, closure token schema, safe Node r
 
   // 5. Composer HUD client invariants: ZERO innerHTML/eval, ZERO window.__agyFcSend, WCAG AA light tokens, reduced motion, Local-Only banner, 100% zh-CN/en parity
   const hudSrc = readFileSync(join(REPO_ROOT, 'sidecars', 'monitor', 'composer-hud-client.js'), 'utf8');
-  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.2'"), true);
+  assert.equal(hudSrc.includes("HUD_VERSION = '0.8.3'"), true);
   assert.equal(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/.test(hudSrc), false, 'HUD must have zero innerHTML/DOM XSS sinks');
   assert.equal(/\beval\s*\(/.test(hudSrc), false, 'HUD must have zero eval() calls');
   assert.equal(hudSrc.includes('window.__agyFcSend'), false, 'HUD must not reference global window.__agyFcSend');
@@ -2739,5 +2739,154 @@ test('uninstall.ps1 and scripts/install.sh --uninstall --purge-data isolate cust
     assert.equal(existsSync(join(decoyState, 'keep.txt')), true, 'Decoy ~/.local/state MUST remain untouched');
     assert.equal(existsSync(join(decoyMacState, 'keep.txt')), true, 'Decoy macOS Application Support state MUST remain untouched');
     assert.equal(existsSync(join(decoyLegacy, 'keep.txt')), true, 'Decoy ~/.gemini legacy plugin_data MUST remain untouched');
+  }
+});
+
+test('v0.8.3 guards sidecar semver comparison against invalid current versions and supports POSIX 2.42 workbench & loopback fetch', async () => {
+  const { compareStrictSemver, verifiedSidecarUpgrade } = await import('../sidecars/monitor/main.mjs');
+  const {
+    desktopWorkbenchOrigin,
+    detectLeakedEnvProxyConfig,
+    fetchLoopbackJsonDirect,
+    verifyPosixWorkbenchOwnership,
+  } = await import('../sidecars/monitor/composer-hud-bridge.mjs');
+  const http = await import('node:http');
+
+  assert.deepEqual(detectLeakedEnvProxyConfig({}, []), []);
+  assert.deepEqual(
+    detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '1', NODE_OPTIONS: '--use-env-proxy --max-old-space-size=4096' }, []),
+    ['NODE_OPTIONS=--use-env-proxy', 'NODE_USE_ENV_PROXY=1'],
+  );
+
+  // 1. Strict semver comparison never treats invalid/non-semver versions as ordered
+  assert.equal(compareStrictSemver('0.8.3', '0.8.2'), 1);
+  assert.equal(compareStrictSemver('0.8.3', '0.8.3'), 0);
+  assert.equal(compareStrictSemver('0.8.2', '0.8.3'), -1);
+  for (const invalid of ['dev', '01.2.3', '0.8.3-beta', '', null, undefined]) {
+    assert.equal(compareStrictSemver(invalid, '0.8.3'), null);
+    assert.equal(compareStrictSemver('0.8.3', invalid), null);
+  }
+
+  const manifest = JSON.parse(readFileSync(join(REPO_ROOT, 'integrity-manifest.json'), 'utf8'));
+  const signal = { at: Date.now(), version: manifest.version, build: manifest.clientBuildHash };
+  for (const invalidCurrent of ['dev', '01.0.0', '0.8.2-rc.1', '']) {
+    assert.equal(
+      verifiedSidecarUpgrade(REPO_ROOT, signal, invalidCurrent),
+      false,
+      `verifiedSidecarUpgrade must fail closed for invalid current=${invalidCurrent}`,
+    );
+  }
+
+  // 2. POSIX local file preview routes are accepted while traversal stays blocked
+  const baseItem = {
+    type: 'page',
+    id: 'ABC123',
+    url: 'http://127.0.0.1:10946/',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/ABC123',
+  };
+  const chat = 'c/11111111-1111-4111-8111-111111111111';
+  const posixPreview = 'file__file%3A%2F%2F%2Fhome%2Fdev%2Fproject%2FREADME.md';
+  assert.equal(
+    desktopWorkbenchOrigin({ ...baseItem, url: `${baseItem.url}${chat}?project=demo&tab=${posixPreview}` }),
+    'http://127.0.0.1:10946',
+  );
+  assert.equal(
+    desktopWorkbenchOrigin({
+      ...baseItem,
+      url: `${baseItem.url}${chat}?tab=file__file%3A%2F%2F%2Fhome%2F..%2Fetc%2Fpasswd`,
+    }),
+    null,
+  );
+
+  // 3. Linux 2.42.0 antigravity-app, legacy antigravity, and macOS Antigravity.app workbench ownership verifier
+  assert.equal(
+    verifyPosixWorkbenchOwnership({
+      platform: 'linux',
+      hostExe: '/usr/share/antigravity/antigravity-app',
+      hostPid: 1001,
+      lsExe: '/usr/share/antigravity/resources/bin/language_server_linux_x64',
+      lsPid: 1002,
+      lsPpid: 1001,
+    }),
+    true,
+  );
+  assert.equal(
+    verifyPosixWorkbenchOwnership({
+      platform: 'linux',
+      hostExe: '/opt/Antigravity/antigravity (deleted)',
+      hostPid: 1001,
+      lsExe: '/opt/Antigravity/resources/app/bin/language_server_linux_arm64',
+      lsPid: 1002,
+      lsPpid: 1001,
+    }),
+    true,
+  );
+  assert.equal(
+    verifyPosixWorkbenchOwnership({
+      platform: 'linux',
+      hostExe: '/usr/share/antigravity/antigravity-app',
+      hostPid: 1001,
+      lsExe: '/tmp/spoofed/language_server_linux_x64',
+      lsPid: 1002,
+      lsPpid: 1001,
+    }),
+    false,
+  );
+  assert.equal(
+    verifyPosixWorkbenchOwnership({
+      platform: 'linux',
+      hostExe: '/usr/share/antigravity/antigravity-app',
+      hostPid: 1001,
+      lsExe: '/usr/share/antigravity/resources/bin/language_server_linux_x64',
+      lsPid: 1002,
+      lsPpid: 9999,
+    }),
+    false,
+  );
+  assert.equal(
+    verifyPosixWorkbenchOwnership({
+      platform: 'darwin',
+      hostExe: '/Applications/Antigravity.app/Contents/MacOS/Antigravity',
+      hostPid: 2001,
+      lsExe: '/Applications/Antigravity.app/Contents/Resources/bin/language_server_macos_arm64',
+      lsPid: 2002,
+      lsPpid: 2001,
+    }),
+    true,
+  );
+  assert.equal(
+    verifyPosixWorkbenchOwnership({
+      platform: 'darwin',
+      hostExe: '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper',
+      hostPid: 2001,
+      lsExe: '/Applications/Antigravity.app/Contents/Resources/bin/language_server_macos_arm64',
+      lsPid: 2002,
+      lsPpid: 2001,
+    }),
+    false,
+  );
+
+  // 4. Direct loopback JSON fetcher bypasses globalThis.fetch proxy hijacks
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify([{ id: 't1', type: 'page' }]));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error('simulated env proxy intercept');
+  };
+  try {
+    const targets = await fetchLoopbackJsonDirect(`http://127.0.0.1:${port}/json/list`, 1500);
+    assert.deepEqual(targets, [{ id: 't1', type: 'page' }]);
+    await assert.rejects(fetchLoopbackJsonDirect('http://example.com:80/json/list', 500), /non_loopback_url/);
+  } finally {
+    globalThis.fetch = origFetch;
+    await new Promise((r) => srv.close(r));
   }
 });

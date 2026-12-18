@@ -82,7 +82,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
   });
 
   it("1. verifies single-file dist/mcp-app/app.html (<512 KiB), v0.5.0 roster UI, zero Tier 3/blocker/reportingPaused bloat, maskEmailPrefix3 & Sidecar/HUD v0.5.0", () => {
-    assert.equal(APP_VERSION, "0.8.2");
+    assert.equal(APP_VERSION, "0.8.3");
     assert.equal(DEFAULT_UI_LOCALE, "zh-CN");
 
     // v0.5.0 uniform first-3-char email masking
@@ -185,7 +185,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     assert.ok(html.includes("overflow-x: auto"));
     assert.ok(html.includes("fc-emblem"));
     assert.equal(html.includes("data:image/jpeg;base64,"), false);
-    assert.ok(html.includes("0.8.2"));
+    assert.ok(html.includes("0.8.3"));
     assert.ok(html.includes("family-control://quota/current"));
     assert.ok(html.includes("Zero-Credit-Burn"));
     assert.ok(html.includes("Generic Webhook"));
@@ -252,7 +252,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(repoRoot, "sidecars", "monitor", "composer-hud-client.js"),
       "utf8",
     );
-    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.8.2'"));
+    assert.ok(hudClientSrc.includes("HUD_VERSION = '0.8.3'"));
     assert.equal(hudClientSrc.includes("renderSwitchPreflightModal"), false);
     assert.equal(hudClientSrc.includes("pfCheckLocks"), false);
     assert.ok(hudClientSrc.includes("triggerOfficialAccountMenu"));
@@ -261,7 +261,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
       path.join(repoRoot, "sidecars", "monitor", "main.mjs"),
       "utf8",
     );
-    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.8.2'"));
+    assert.ok(sidecarMainSrc.includes("SIDECAR_VERSION = '0.8.3'"));
     assert.ok(sidecarMainSrc.includes("startLightweightIdentityWatcher"));
   });
 
@@ -289,7 +289,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
 
     try {
       // Version check
-      assert.equal(client.getServerVersion()?.version, "0.8.2");
+      assert.equal(client.getServerVersion()?.version, "0.8.3");
 
       const { tools } = await client.listTools();
       assert.equal(
@@ -1316,7 +1316,7 @@ describe("@agy-family-control/mcp-app v0.5.0 Full Contract, Roster, Isolation & 
     const client = new Client({ name: "stdio-smoke-test", version: "1.0.0" });
     await client.connect(transport);
     try {
-      assert.equal(client.getServerVersion()?.version, "0.8.2");
+      assert.equal(client.getServerVersion()?.version, "0.8.3");
       const { tools } = await client.listTools();
       assert.equal(
         tools.length,

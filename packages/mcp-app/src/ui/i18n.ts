@@ -1483,7 +1483,7 @@ export function evaluateRosterMemberCardPresentation(
     return trimmed.length > 0 ? trimmed : null;
   };
 
-  const curAppVer = cleanVer(params.appVersion) ?? "0.8.2";
+  const curAppVer = cleanVer(params.appVersion) ?? "0.8.3";
   const reportedVer = cleanVer(m.clientVersion);
   const isOwnSeat = Boolean(
     params.activeAccountBlindId &&

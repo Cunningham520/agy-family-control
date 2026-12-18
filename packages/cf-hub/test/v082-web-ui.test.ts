@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DASHBOARD_CSS, DASHBOARD_HTML, DASHBOARD_JS } from "../src/web-assets.ts";
 import { resolveSeatAllocationsPpm } from "../src/seat-allocation.ts";
+import { compareSemver, HUB_VERSION, parseSemverTuple } from "../src/security.ts";
 
 async function importSpaModule() {
   const appModuleUrl = `data:text/javascript;base64,${Buffer.from(DASHBOARD_JS, "utf8").toString("base64")}`;
@@ -57,6 +58,9 @@ async function importSpaModule() {
       lang?: string,
     ) => { source: string; text: string; pillCls: string };
     localizeRefreshFailureReason: (reason: string, lang?: string) => string;
+    compareSemverBasic: (a: unknown, b: unknown) => -1 | 0 | 1 | null;
+    isSemverLessThan: (a: unknown, b: unknown) => boolean;
+    isOlderClientVersion: (clientVersion: string, refVersion?: string | null) => boolean;
     formatDeviceRefreshState: (
       status: string,
       failureReason?: string | null,
@@ -310,7 +314,7 @@ describe("v0.8.2 Web Dashboard UI — Seat Solver, Policy Rollout, Verification,
     // Strict CSP & version freeze invariants
     assert.equal(/\binnerHTML\b/.test(DASHBOARD_JS), false);
     assert.equal(/\.style\./.test(DASHBOARD_JS), false);
-    assert.match(DASHBOARD_HTML, /agy-family-control v0\.8\.2/);
+    assert.ok(DASHBOARD_HTML.includes(`agy-family-control v${HUB_VERSION}`));
 
     // Verify all newly introduced CSS classes exist in DASHBOARD_CSS with zero undefined vars
     for (const cls of [
@@ -323,5 +327,37 @@ describe("v0.8.2 Web Dashboard UI — Seat Solver, Policy Rollout, Verification,
     ]) {
       assert.ok(DASHBOARD_CSS.includes(cls), `Missing CSS class ${cls}`);
     }
+  });
+
+  it("5. guards compareSemverBasic / isOlderClientVersion / parseSemverTuple against invalid non-semver strings (PR #736)", async () => {
+    const spa = await importSpaModule();
+
+    // Valid semver ordering
+    assert.equal(spa.compareSemverBasic("0.8.2", "0.8.3"), -1);
+    assert.equal(spa.compareSemverBasic("0.8.3", "0.8.2"), 1);
+    assert.equal(spa.compareSemverBasic("v0.8.3", "0.8.3"), 0);
+    assert.equal(spa.compareSemverBasic("0.10.0", "0.9.9"), 1);
+
+    // Invalid / non-semver / leading-zero strings must return null (NEVER coerce to [0,0,0])
+    for (const bad of ["dev", "unknown", "", "01.2.3", "0.08.3", "1.2", null, undefined]) {
+      assert.equal(spa.compareSemverBasic(bad, "0.8.3"), null, `compareSemverBasic(${String(bad)}, 0.8.3) must be null`);
+      assert.equal(spa.compareSemverBasic("0.8.3", bad), null, `compareSemverBasic(0.8.3, ${String(bad)}) must be null`);
+      assert.equal(spa.isSemverLessThan(bad, "0.8.3"), false, `isSemverLessThan(${String(bad)}, 0.8.3) must be false`);
+      assert.equal(spa.isSemverLessThan("0.8.3", bad), false, `isSemverLessThan(0.8.3, ${String(bad)}) must be false`);
+    }
+
+    assert.equal(spa.isOlderClientVersion("dev", "0.8.3"), false);
+    assert.equal(spa.isOlderClientVersion("invalid", "0.8.3"), false);
+    assert.equal(spa.isOlderClientVersion("0.8.2", "0.8.3"), true);
+    assert.equal(spa.isOlderClientVersion("0.8.3", "0.8.3"), false);
+    // Footer fallback regex inside DASHBOARD_JS must extract the current HUB_VERSION cleanly
+    assert.equal(spa.isOlderClientVersion("0.8.0"), true);
+    assert.equal(spa.isOlderClientVersion(HUB_VERSION), false);
+
+    // Backend security.ts semver parser also rejects leading zeros & invalid strings
+    assert.equal(parseSemverTuple("01.2.3"), null);
+    assert.equal(parseSemverTuple("dev"), null);
+    assert.equal(compareSemver("dev", "0.8.3"), null);
+    assert.equal(compareSemver("0.8.2", "0.8.3"), -1);
   });
 });

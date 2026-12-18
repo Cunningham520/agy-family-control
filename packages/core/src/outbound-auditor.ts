@@ -173,16 +173,63 @@ export function parseWindowsRegistryProxy(regOutput: string): string | null {
   );
 }
 
-function isBypassedByNoProxy(hostname: string, env: NodeJS.ProcessEnv): boolean {
+function globMatchesHost(pattern: string, host: string): boolean {
+  const collapsed = pattern.replace(/\*+/g, "*");
+  if ((collapsed.match(/\*/g)?.length ?? 0) > 8) return false;
+  const escaped = collapsed
+    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*");
+  return new RegExp(`^${escaped}$`, "i").test(host);
+}
+
+export function isBypassedByNoProxy(hostname: string, env: NodeJS.ProcessEnv): boolean {
   const raw = env.NO_PROXY ?? env.no_proxy ?? "";
   if (!raw.trim()) return false;
-  const lowerHost = hostname.toLowerCase();
+  const lowerHost = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!lowerHost) return false;
   for (const part of raw.split(",")) {
-    const rule = part.trim().toLowerCase();
+    let rule = part.trim().toLowerCase();
     if (!rule) continue;
     if (rule === "*") return true;
-    const clean = rule.startsWith(".") ? rule.slice(1) : rule;
-    if (lowerHost === clean || lowerHost.endsWith(`.${clean}`)) {
+    // Strip optional scheme and trailing :port (preserving bracketed IPv6)
+    rule = rule.replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/.*$/, "");
+    if (rule.startsWith("[")) {
+      const endBracket = rule.indexOf("]");
+      if (endBracket > 0) rule = rule.slice(1, endBracket);
+    } else {
+      const lastColon = rule.lastIndexOf(":");
+      if (lastColon > 0 && /^\d+$/.test(rule.slice(lastColon + 1))) {
+        rule = rule.slice(0, lastColon);
+      }
+    }
+    if (!rule) continue;
+    if (rule.startsWith("*.")) {
+      const suffix = rule.slice(2);
+      if (!suffix) continue;
+      if (!suffix.includes("*")) {
+        if (lowerHost.endsWith(`.${suffix}`)) return true;
+        continue;
+      }
+      if (globMatchesHost(rule, lowerHost)) return true;
+      continue;
+    }
+    if (rule.startsWith(".")) {
+      const suffix = rule.slice(1);
+      if (!suffix) continue;
+      if (suffix.includes("*")) {
+        if (globMatchesHost(suffix, lowerHost) || globMatchesHost(`*.${suffix}`, lowerHost)) {
+          return true;
+        }
+      } else if (lowerHost === suffix || lowerHost.endsWith(`.${suffix}`)) {
+        return true;
+      }
+      continue;
+    }
+    if (rule.includes("*")) {
+      if (globMatchesHost(rule, lowerHost)) return true;
+      continue;
+    }
+    if (lowerHost === rule || lowerHost.endsWith(`.${rule}`)) {
       return true;
     }
   }
@@ -381,7 +428,12 @@ async function fetchThroughHttpProxy(params: {
 
     connectReq.once("connect", (proxyRes, socket) => {
       tunnel = socket;
-      if (settled) { socket.destroy(); return; }
+      if (settled || params.signal.aborted) {
+        socket.destroy();
+        cleanup();
+        fail(new Error("Proxy request aborted"));
+        return;
+      }
       if (proxyRes.statusCode !== 200) {
         socket.destroy();
         cleanup();
@@ -400,6 +452,11 @@ async function fetchThroughHttpProxy(params: {
               servername: target.hostname,
             })
           : socket;
+      tunnel = tlsSocket;
+      tlsSocket.once("error", (err) => {
+        cleanup();
+        fail(err);
+      });
 
       const reqModule = target.protocol === "https:" ? https : http;
       const innerReq = pending = reqModule.request(
