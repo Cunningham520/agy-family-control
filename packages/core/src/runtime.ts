@@ -1731,6 +1731,8 @@ export class FamilyControlRuntime {
     localOnlyQuotaRefresh?: boolean;
     onIdentityProbe?: () => void;
     transcriptPath?: string;
+    /** When true (used by detached hook syncs), run full O(1) incremental directory scan after single-transcript fast scan so `scanCompleted` & `usageThroughAtMs` keep advancing. */
+    includeFullDirectoryScan?: boolean;
     conversationId?: string;
     leaseAction?: RuntimeLeaseActionInput | LeaseAction;
     inFlightReservedPpm?: number;
@@ -2107,8 +2109,17 @@ export class FamilyControlRuntime {
       scanCompleted = false;
     } else if (opts?.transcriptPath && fs.existsSync(opts.transcriptPath)) {
       const sid = opts.conversationId;
+      // Canonicalize compact `transcript.jsonl` to sibling `transcript_full.jsonl` when present so
+      // single-file hook scans and full directory scans always share one pathHash & fingerprint stream
+      // (prevents transient 2x counting if SQLite hasn't flushed `tool_calls` blob fingerprints yet).
+      let resolvedTp = path.resolve(opts.transcriptPath);
+      if (path.basename(resolvedTp).toLowerCase() === "transcript.jsonl") {
+        const siblingFull = path.join(path.dirname(resolvedTp), "transcript_full.jsonl");
+        if (fs.existsSync(siblingFull)) {
+          resolvedTp = siblingFull;
+        }
+      }
       // Pair single transcript path with its own root's `conversations/<sid>.db`
-      const resolvedTp = path.resolve(opts.transcriptPath);
       const normTp = resolvedTp.replace(/\\/g, "/");
       const brainMarker = normTp.toLowerCase().lastIndexOf("/brain/");
       const siblingRootBase =
@@ -2117,7 +2128,7 @@ export class FamilyControlRuntime {
 
       const singleRes = await scanTranscriptIncremental({
         stateDb,
-        transcriptPath: opts.transcriptPath,
+        transcriptPath: resolvedTp,
         sessionId: sid,
         rootByConversationId: swarmTopo.rootByConversationId,
         sessionSqliteDbPath: sid
@@ -2133,11 +2144,51 @@ export class FamilyControlRuntime {
         priceCatalog: effectiveCatalog.entries,
         nowMs,
       });
-      // Single-transcript scan is partial and MUST NOT mark full-device coverage complete.
+      // Single-transcript scan is partial and MUST NOT mark full-device coverage complete
+      // unless full directory scan also runs right after (detached hook syncs).
       scanCompleted = false;
       if (singleRes.activeContextTokens !== null && singleRes.activeContextTokens > 0) {
         activeLocalContextTokens = singleRes.activeContextTokens;
         activeLocalCacheHitRatio = singleRes.activeCacheHitRatio;
+      }
+      if (opts?.includeFullDirectoryScan) {
+        const dirRes = await scanBrainDirectoryIncremental({
+          stateDb,
+          brainRootDirs: usageRoots.map((r) => r.brainDir),
+          usageRoots,
+          rootByConversationId: swarmTopo.rootByConversationId,
+          fallbackAccountOrBypass,
+          familyId: config.familyId,
+          privacyMode: config.privacyMode,
+          devicePseudonymKey: cryptoMat.devicePseudonymKey,
+          kE2ee: cryptoMat.kE2ee,
+          windowResetByBucketId,
+          activeBucketIds,
+          priceCatalog: effectiveCatalog.entries,
+          nowMs,
+        });
+        const dirMeta = dirRes as {
+          scanCompleted?: boolean;
+          usageThroughAtMs?: number;
+          scannedSurfaces?: readonly ScannedSurface[];
+        };
+        scanCompleted = typeof dirMeta.scanCompleted === "boolean" ? dirMeta.scanCompleted : true;
+        scanUsageThroughAtMs =
+          typeof dirMeta.usageThroughAtMs === "number" && Number.isFinite(dirMeta.usageThroughAtMs)
+            ? Math.trunc(dirMeta.usageThroughAtMs)
+            : nowMs;
+        if (Array.isArray(dirMeta.scannedSurfaces) && dirMeta.scannedSurfaces.length > 0) {
+          const filtered = dirMeta.scannedSurfaces.filter(
+            (s): s is ScannedSurface => s === "desktop" || s === "ide" || s === "cli",
+          );
+          if (filtered.length > 0) {
+            scannedSurfaces = Array.from(new Set(filtered)).slice(0, 4);
+          }
+        }
+        if (dirRes.latestContextTokens > 0 && activeLocalContextTokens === prevSnapshot.activeLocalContextTokens) {
+          activeLocalContextTokens = dirRes.latestContextTokens;
+          activeLocalCacheHitRatio = dirRes.latestCacheHitRatio;
+        }
       }
     } else {
       const dirRes = await scanBrainDirectoryIncremental({
@@ -4041,8 +4092,21 @@ export class FamilyControlRuntime {
   }
 
   // The inactive binding may only sign a roster GET. Never substitute it in the
-  // reporting context or publish its leases, limits, chat or reconciliation.
-  public async getReadOnlyFamilies(): Promise<{familyId:string; members:DecryptedRosterMember[]; unavailable:boolean}[]> {
+  // reporting context or publish its leases, limits, chat or reconciliation into the active snapshot.
+  public async getReadOnlyFamilies(): Promise<{
+    familyId: string;
+    members: DecryptedRosterMember[];
+    poolQuotas?: Array<{
+      bucketId: string;
+      windowResetAtMs: number;
+      officialUsedPct: number;
+      officialRemainingPct: number;
+      reportedTotalUsedPct: number;
+      unattributedGapPct: number;
+      status: string;
+    }>;
+    unavailable: boolean;
+  }[]> {
     const config = this.loadOrCreateConfig();
     const snapshot = this.readSnapshotSync();
     const fp = snapshot.confirmedAccountFingerprint;
@@ -4074,10 +4138,31 @@ export class FamilyControlRuntime {
             }});
             if (roster.familyId !== familyId || !roster.members.some(m =>
                 m.accountBlindId === accountBlindId && m.accessPolicy === "authorized")) throw Error("No seat");
-            return {familyId,members:await this.decryptRosterMembers(roster,keys.kE2ee),unavailable:false};
+            const resetByBucket = new Map<string, number>();
+            for (const m of roster.members) {
+              for (const w of m.usageWindows ?? []) {
+                const prev = resetByBucket.get(w.bucketId) ?? 0;
+                if (w.windowResetAtMs > prev) resetByBucket.set(w.bucketId, w.windowResetAtMs);
+              }
+            }
+            const poolQuotas = (roster.reconciliation ?? [])
+              .filter((r) => !isFlowBucket(r.bucketId))
+              .map((r) => {
+                const usedPct = Math.min(100, Math.max(0, Number(r.officialUsedPct) || 0));
+                return {
+                  bucketId: r.bucketId,
+                  windowResetAtMs: resetByBucket.get(r.bucketId) ?? 0,
+                  officialUsedPct: usedPct,
+                  officialRemainingPct: Math.round((100 - usedPct) * 10) / 10,
+                  reportedTotalUsedPct: Math.min(100, Math.max(0, Number(r.reportedTotalUsedPct) || 0)),
+                  unattributedGapPct: Math.min(100, Math.max(0, Number(r.unattributedGapPct) || 0)),
+                  status: String(r.status || "reconciled"),
+                };
+              });
+            return {familyId,members:await this.decryptRosterMembers(roster,keys.kE2ee),poolQuotas,unavailable:false};
           } finally { keys.zeroizeMasterKey(); }
         } finally { secrets.kMasterRaw.fill(0); secrets.ed25519PrivateKeyPkcs8.fill(0); }
-      } catch { return {familyId,members:[],unavailable:true}; }
+      } catch { return {familyId,members:[],poolQuotas:[],unavailable:true}; }
     }));
     const latest = this.loadOrCreateConfig();
     return current() && this.validLinks(latest) && JSON.stringify(latest.familyLinks) === JSON.stringify(config.familyLinks)
@@ -4915,6 +5000,7 @@ export async function runDetachedSync(opts: {
   try {
     return await runtime.refreshNow({
       transcriptPath: opts.transcriptPath,
+      includeFullDirectoryScan: true,
       conversationId: opts.conversationId,
       leaseAction: opts.leaseAction ?? { op: "none" },
       inFlightReservedPpm: opts.inFlightReservedPpm,

@@ -405,6 +405,7 @@ export class FamilyHubDO implements DurableObject {
   private schemaReady = false;
   private familyIdHint: string | null = null;
   private cachedPolicy: CachedFamilyPolicySnapshot | null = null;
+  private cachedPolicyAtMs = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -775,15 +776,35 @@ export class FamilyHubDO implements DurableObject {
     familyId: string,
     forceReload = false,
   ): Promise<CachedFamilyPolicySnapshot> {
+    const nowMs = getNowMs(this.env);
     if (
       !forceReload &&
       this.cachedPolicy &&
       this.cachedPolicy.familyId === familyId
     ) {
-      return this.cachedPolicy;
+      // Self-heal if an out-of-band D1 write (e.g. price-catalog sync cron) bumped `policy_revision`
+      // without invoking `/internal/notify-policy-updated`. Check at most once per 60s.
+      if (nowMs - this.cachedPolicyAtMs < 60_000) {
+        return this.cachedPolicy;
+      }
+      try {
+        const revCheck = await this.env.DB.prepare(
+          `SELECT policy_revision FROM families WHERE family_id = ?`,
+        )
+          .bind(familyId)
+          .first<{ policy_revision: number }>();
+        if (
+          revCheck &&
+          Number(revCheck.policy_revision) === this.cachedPolicy.policyRevision
+        ) {
+          this.cachedPolicyAtMs = nowMs;
+          return this.cachedPolicy;
+        }
+      } catch {
+        this.cachedPolicyAtMs = nowMs;
+        return this.cachedPolicy;
+      }
     }
-
-    const nowMs = getNowMs(this.env);
 
     const fetchMembers = async () => {
       try {
@@ -1202,6 +1223,7 @@ export class FamilyHubDO implements DurableObject {
       recentViolations,
     };
     this.cachedPolicy = snapshot;
+    this.cachedPolicyAtMs = nowMs;
     return snapshot;
   }
 
@@ -2815,13 +2837,21 @@ export class FamilyHubDO implements DurableObject {
         implied_full_micro_usd: number;
         sample_source: string;
       }>(
-        `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source
-         FROM calibration_samples_buffer
-         WHERE bucket_id = ?
-           AND COALESCE(sample_source, 'legacy') != 'legacy'
-           AND (price_catalog_version = 0 OR price_catalog_version = ?)
-         ORDER BY sampled_at_ms DESC
-         LIMIT 30`,
+        sourceMode === "full_coverage_verified"
+          ? `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source
+             FROM calibration_samples_buffer
+             WHERE bucket_id = ?
+               AND COALESCE(sample_source, 'legacy') = 'full_coverage_verified'
+               AND (price_catalog_version = 0 OR price_catalog_version = ?)
+             ORDER BY sampled_at_ms DESC
+             LIMIT 30`
+          : `SELECT device_id, implied_full_micro_usd, COALESCE(sample_source, 'legacy') AS sample_source
+             FROM calibration_samples_buffer
+             WHERE bucket_id = ?
+               AND COALESCE(sample_source, 'legacy') != 'legacy'
+               AND (price_catalog_version = 0 OR price_catalog_version = ?)
+             ORDER BY sampled_at_ms DESC
+             LIMIT 30`,
         bucketId,
         catalogVer,
       )
@@ -2848,7 +2878,7 @@ export class FamilyHubDO implements DurableObject {
       if (devMedians.length >= 2) {
         const minM = Math.min(...devMedians);
         const maxM = Math.max(...devMedians);
-        if (minM > 0 && (maxM - minM) / minM > 0.4) {
+        if (minM > 0 && (maxM - minM) / minM > 0.55) {
           return;
         }
       }
@@ -2858,8 +2888,10 @@ export class FamilyHubDO implements DurableObject {
     const rawMedian = computeNumericMedian(allValues);
     if (rawMedian <= 0) return;
 
+    // Allow up to 55% dispersion around the median to accommodate real cache-hit variance
+    // across sessions (e.g. 90% cache-read vs 30% fresh input on Gemini/Claude).
     const cleanValues = allValues.filter(
-      (v) => Math.abs(v - rawMedian) / rawMedian <= 0.35,
+      (v) => Math.abs(v - rawMedian) / rawMedian <= 0.55,
     );
     if (cleanValues.length < minSamples) return;
 
@@ -3552,6 +3584,7 @@ export class FamilyHubDO implements DurableObject {
         pulse.syncCoverage.usageThroughAtMs > 0
           ? Math.min(nowMs + 60_000, pulse.syncCoverage.usageThroughAtMs)
           : 0;
+      const hasExplicitCoverage = Boolean(pulse.syncCoverage);
       const scanIncompleteFlag =
         pulse.syncCoverage &&
         (!pulse.syncCoverage.scanCompleted || !pulse.syncCoverage.batchComplete)
@@ -3574,7 +3607,8 @@ export class FamilyHubDO implements DurableObject {
            retired_at_ms = 0,
            scan_incomplete = CASE
              WHEN excluded.usage_through_at_ms > 0 THEN 0
-             ELSE excluded.scan_incomplete
+             WHEN ? = 1 THEN excluded.scan_incomplete
+             ELSE COALESCE(scan_incomplete, 0)
            END`,
         pulse.activeAccountBlindId,
         envelope.deviceId,
@@ -3582,6 +3616,7 @@ export class FamilyHubDO implements DurableObject {
         lastConversation,
         verifiedCoverageThroughMs,
         scanIncompleteFlag,
+        hasExplicitCoverage ? 1 : 0,
       );
 
       // 1. Reclaim expired leases first
@@ -4437,6 +4472,7 @@ export class FamilyHubDO implements DurableObject {
         client_version: string | null;
         last_manifest_hash: string | null;
         last_hook_seq: number;
+        last_hook_at_ms: number | null;
         state_tamper_count: number;
         expected_attest_nonce: string | null;
         last_attest_issued_ms: number;
@@ -4446,7 +4482,7 @@ export class FamilyHubDO implements DurableObject {
         updated_at_ms: number;
       }>(
         `SELECT integrity_status, client_version, last_manifest_hash,
-                last_hook_seq, state_tamper_count, expected_attest_nonce,
+                last_hook_seq, last_hook_at_ms, state_tamper_count, expected_attest_nonce,
                 last_attest_issued_ms, prev_attest_nonce, prev_attest_issued_ms,
                 stagnant_drop_streak, updated_at_ms
          FROM device_integrity_state
@@ -4633,33 +4669,58 @@ export class FamilyHubDO implements DurableObject {
         }
       }
 
-      // 6) Hook liveness check (`P1-5` fix):
-      //    NEVER falsely accuse an innocent idle peer in a multi-member family!
-      //    Evaluate against UNATTRIBUTED gap (after subtracting peers' reported usage) AND
-      //    only when this member is the sole active authorized device OR reports local events
-      //    without `hookSeq` advancing (or `hookSeq` rolls back).
+      // 6) Hook liveness check (`P1-5` + v0.8.4 false-positive elimination):
+      //    NEVER falsely accuse legitimate multi-step agent turns, batched queue drains, trailing
+      //    SQLite WAL flushes, or idle installed members when an unmonitored authorized seat exists!
+      //    - `hook_seq_rollback`: immediate alert if `hookSeq` ever moves backwards.
+      //    - `events_without_hook_advance`: ONLY when local usage events are genuinely newer than
+      //      the last recorded hook heartbeat by >15m (or `hookSeq === 0` after prior pulse with
+      //      fresh usage) across sustained pulses (`streak >= 3`, or `hookSeq === 0` with `streak >= 2`).
+      //    - `hook_seq_stagnant_on_drop`: ONLY when NO other authorized device is active AND NO
+      //      authorized family seat lacks the plugin (otherwise an unmonitored seat's drop falsely
+      //      blames an idle installed member!).
       const hookSeqRolledBack =
         Boolean(prevDevInt) && ci.hookSeq < prevDevInt!.last_hook_seq;
       const hasUnattributedPoolDrop =
         reconOutcome.unmonitoredAnalysis.unattributedGapPct >= 5 ||
         reconOutcome.unmonitoredAnalysis.ghostDropPct >= 5;
-      const localEventsWithoutHookAdvance =
+      const unmonitoredAuthorizedCount =
+        reconOutcome.unmonitoredAnalysis.authorizedNotInstalledBlindIds.length;
+      const latestBatchEventMs = pulse.eventsBatch.reduce(
+        (max, ev) =>
+          ev.accountBlindId === pulse.activeAccountBlindId &&
+          ev.occurredMinuteMs <= nowMs + 60_000
+            ? Math.max(max, ev.occurredMinuteMs)
+            : max,
+        0,
+      );
+      const effectiveLastHookAtMs = Math.max(
+        prevDevInt?.last_hook_at_ms ?? 0,
+        ci.hookLastAtMs ?? 0,
+      );
+      const hookNeverFiredWithFreshUsage =
+        Boolean(prevDevInt) &&
+        ci.hookSeq === 0 &&
+        latestBatchEventMs > 0 &&
+        latestBatchEventMs > (prevDevInt!.updated_at_ms ?? 0);
+      const sustainedSilentUsagePastHookGrace =
         Boolean(prevDevInt) &&
         pulse.eventsBatch.length > 0 &&
-        ci.hookSeq <= prevDevInt!.last_hook_seq;
+        ci.hookSeq <= prevDevInt!.last_hook_seq &&
+        latestBatchEventMs > 0 &&
+        (hookNeverFiredWithFreshUsage ||
+          (effectiveLastHookAtMs > 0 &&
+            latestBatchEventMs > effectiveLastHookAtMs + 15 * 60_000));
       const soleActiveOfficialDropSilentHooks =
         Boolean(prevDevInt) &&
         otherActiveAuthorizedCount === 0 &&
+        unmonitoredAuthorizedCount === 0 &&
         hasUnattributedPoolDrop &&
         reconOutcome.maxOfficialDropThisPulsePpm >= 50_000 &&
         pulse.eventsBatch.length === 0 &&
         ci.hookSeq <= prevDevInt!.last_hook_seq;
 
-      if (
-        hookSeqRolledBack ||
-        localEventsWithoutHookAdvance ||
-        soleActiveOfficialDropSilentHooks
-      ) {
+      if (hookSeqRolledBack || soleActiveOfficialDropSilentHooks) {
         nextStagnantStreak += 1;
         if (nextStatus === "verified" || nextStatus === "unknown") {
           nextStatus = "hook_suspect";
@@ -4669,10 +4730,22 @@ export class FamilyHubDO implements DurableObject {
             kind: "hook_bypass_suspect",
             detailCode: hookSeqRolledBack
               ? "hook_seq_rollback"
-              : localEventsWithoutHookAdvance
-                ? "events_without_hook_advance"
-                : "hook_seq_stagnant_on_drop",
+              : "hook_seq_stagnant_on_drop",
           });
+        }
+      } else if (sustainedSilentUsagePastHookGrace) {
+        nextStagnantStreak += 1;
+        const requiredStreak = hookNeverFiredWithFreshUsage ? 2 : 3;
+        if (nextStagnantStreak >= requiredStreak) {
+          if (nextStatus === "verified" || nextStatus === "unknown") {
+            nextStatus = "hook_suspect";
+          }
+          if (prevDevInt?.integrity_status !== "hook_suspect") {
+            integrityViolationsToRecord.push({
+              kind: "hook_bypass_suspect",
+              detailCode: "events_without_hook_advance",
+            });
+          }
         }
       } else if (prevDevInt && ci.hookSeq > prevDevInt.last_hook_seq) {
         nextStagnantStreak = 0;
@@ -7097,7 +7170,18 @@ export class FamilyHubDO implements DurableObject {
           serverTimeMs: nowMs,
           liveLedger: liveLedger.flatMap(r => {
             const b = budgets.get(`${r.account_blind_id}|${r.bucket_id}`);
-            if (!b || b.windowResetAtMs <= nowMs || !isSameQuotaWindow(r.window_reset_at_ms, b.windowResetAtMs)) return [];
+            if (!b) return [];
+            const isUntouchedFull =
+              b.windowResetAtMs === 0 &&
+              r.window_reset_at_ms === 0 &&
+              b.poolOfficialRemainingPpm === 1_000_000 &&
+              r.official_sampled_at_ms > 0;
+            if (
+              !isUntouchedFull &&
+              (b.windowResetAtMs <= nowMs || !isSameQuotaWindow(r.window_reset_at_ms, b.windowResetAtMs))
+            ) {
+              return [];
+            }
             return [{
               accountBlindId: r.account_blind_id,
               bucketId: r.bucket_id,
@@ -7109,6 +7193,7 @@ export class FamilyHubDO implements DurableObject {
               officialRemPpm: b.poolOfficialRemainingPpm,
               officialSampledAtMs: r.official_sampled_at_ms,
               updatedAtMs: r.updated_at_ms,
+              ...(isUntouchedFull ? { untouched: true } : {}),
             }];
           }),
           activeLeases,

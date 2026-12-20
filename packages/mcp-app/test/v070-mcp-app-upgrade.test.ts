@@ -123,6 +123,10 @@ describe("@agy-family-control/mcp-app v0.7.0 Offline Correctness, CSP, Bundle We
       "Sync & Safety",
       "HTTP 426",
       "Rekey",
+      "overall-quota-matrix",
+      "family-pool-overview",
+      "fc-violation-explain",
+      "events_without_hook_advance",
     ]) {
       assert.ok(html.includes(marker), `app.html missing v0.7.0 marker '${marker}'`);
     }

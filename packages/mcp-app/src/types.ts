@@ -52,7 +52,7 @@ import type { UiLocale } from "./ui/i18n.ts";
 
 export type { UiLocale };
 
-export const APP_VERSION = "0.8.3";
+export const APP_VERSION = "0.8.4";
 export const APP_RESOURCE_URI = "ui://family-control/app.html";
 export const QUOTA_CURRENT_RESOURCE_URI = "family-control://quota/current";
 export const MCP_PLUGIN_TOOL_PREFIX = "mcp_agy-family-control_fc_";
@@ -298,8 +298,23 @@ export interface DecryptedRosterMember {
   liveWindowUsedPct: number | null;
 }
 
+export interface ReadOnlyFamilyPoolQuotaView {
+  bucketId: string;
+  windowResetAtMs: number;
+  officialUsedPct: number;
+  officialRemainingPct: number;
+  reportedTotalUsedPct: number;
+  unattributedGapPct: number;
+  status: string;
+}
+
 export interface FamilyRosterViewResult {
-  readOnlyFamilies?: { familyId:string; members:DecryptedRosterMember[]; unavailable:boolean }[];
+  readOnlyFamilies?: {
+    familyId: string;
+    members: DecryptedRosterMember[];
+    poolQuotas?: ReadOnlyFamilyPoolQuotaView[];
+    unavailable: boolean;
+  }[];
   serverTimeMs: number;
   familyId: string | null;
   policyRevision: number;

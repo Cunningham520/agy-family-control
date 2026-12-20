@@ -63,10 +63,14 @@ async function fixture(t: TestContext, remote=false, authenticated=true) {
       state.calls.push(url.pathname);
       if(url.pathname.endsWith("/enroll")) return Response.json({ok:true});
       if(url.pathname.endsWith("/roster") && url.hostname === "hub.example.test") {
-        return Response.json({familyId,serverTimeMs:Date.now(),policyRevision:1,reconciliation:[],recentViolations:[],
+        const futureReset = Date.now() + 3_600_000;
+        return Response.json({familyId,serverTimeMs:Date.now(),policyRevision:1,
+          reconciliation:[{bucketId:"gemini-weekly",officialUsedPct:51.6,reportedTotalUsedPct:18,unattributedGapPct:33.6,ghostDropPct:0,status:"alert_unattributed",suspectCount:0}],
+          recentViolations:[],
           unmonitoredAnalysis:null,members:[{accountBlindId:ids[0],role:"admin",accessPolicy:"authorized",status:"active",
           pluginInstalled:true,activeStatus:"installed_online",e2eeProfileBlob:null,lastSeenMs:Date.now(),integrityStatus:"verified",
-          clientVersion:null,todayUsage:{stepsCount:7,totalTokens:700,costMicroUsd:10},liveWindowUsedPct:12}]});
+          clientVersion:null,todayUsage:{stepsCount:7,totalTokens:700,costMicroUsd:10},liveWindowUsedPct:12,
+          usageWindows:[{bucketId:"gemini-weekly",windowResetAtMs:futureReset,usedPpm:180_000,ceilingPpm:250_000}]}]});
       }
       const body = JSON.parse(String(init?.body||'{}'));
       if(url.pathname.endsWith('/identity-probe')) {
@@ -116,6 +120,10 @@ test('personal and second-family logins keep the original authorized roster read
   state.calls=[];
   const saved=await rt.getReadOnlyFamilies();
   assert.equal(saved[0]?.members[0]?.todayUsage.stepsCount,7);
+  assert.equal(saved[0]?.poolQuotas?.[0]?.bucketId,"gemini-weekly");
+  assert.equal(saved[0]?.poolQuotas?.[0]?.officialUsedPct,51.6);
+  assert.equal(saved[0]?.poolQuotas?.[0]?.officialRemainingPct,48.4);
+  assert.ok((saved[0]?.poolQuotas?.[0]?.windowResetAtMs ?? 0) > Date.now());
   assert.deepEqual(state.calls, ['/api/v1/agent/roster']);
   assert.equal((await rt.getSnapshot()).activeAccountBlindId,null);
   const second=await rt.enrollFamilyHub(next);

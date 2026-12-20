@@ -2157,6 +2157,73 @@ export async function revokeFamilySessions(
 // Dashboard Read Queries — 100% Pre-Aggregated Rollup Reads (<1,000 rows_read)
 // ============================================================================
 
+/**
+ * Normalizes dual-window twin bucket IDs (`gemini-5h` + `gemini-weekly`, `3p-5h` + `3p-weekly`)
+ * into a single model-pool group key so aggregate totals NEVER double-count the same steps
+ * across 5-hour and weekly rollups while keeping single-bucket datasets 100% intact.
+ */
+export function rollupPoolGroupKey(bucketId: string): string {
+  return bucketId.toLowerCase().replace(/-(?:5h|weekly|7d)$/i, "") || bucketId.toLowerCase();
+}
+
+export function dedupeRollupWindowTwins<
+  T extends {
+    readonly bucketId: string;
+    readonly stepsCount: number;
+    readonly totalTokens: number;
+    readonly costMicroUsd: number;
+    readonly provisionalCount?: number;
+  },
+>(
+  rows: readonly T[],
+  scopeKey: (row: T) => string,
+): Array<{
+  scope: string;
+  poolGroup: string;
+  stepsCount: number;
+  totalTokens: number;
+  costMicroUsd: number;
+  provisionalCount: number;
+}> {
+  const byTwin = new Map<
+    string,
+    {
+      scope: string;
+      poolGroup: string;
+      stepsCount: number;
+      totalTokens: number;
+      costMicroUsd: number;
+      provisionalCount: number;
+    }
+  >();
+  for (const row of rows) {
+    const scope = scopeKey(row);
+    const poolGroup = rollupPoolGroupKey(row.bucketId);
+    const key = `${scope}|${poolGroup}`;
+    const prev = byTwin.get(key);
+    const steps = Math.max(0, Number(row.stepsCount) || 0);
+    const tokens = Math.max(0, Number(row.totalTokens) || 0);
+    const cost = Math.max(0, Number(row.costMicroUsd) || 0);
+    const prov = Math.max(0, Number(row.provisionalCount) || 0);
+    if (!prev) {
+      byTwin.set(key, {
+        scope,
+        poolGroup,
+        stepsCount: steps,
+        totalTokens: tokens,
+        costMicroUsd: cost,
+        provisionalCount: prov,
+      });
+    } else {
+      prev.stepsCount = Math.max(prev.stepsCount, steps);
+      prev.totalTokens = Math.max(prev.totalTokens, tokens);
+      prev.costMicroUsd = Math.max(prev.costMicroUsd, cost);
+      prev.provisionalCount = Math.max(prev.provisionalCount, prov);
+    }
+  }
+  return Array.from(byTwin.values());
+}
+
 export async function queryDashboardSummary(
   db: D1Database,
   familyId: string,
@@ -2285,9 +2352,6 @@ export async function queryDashboardSummary(
   let todayTotalCostMicroUsd = 0;
 
   for (const row of todayRows) {
-    todayTotalSteps += row.steps_count;
-    todayTotalTokens += row.total_tokens;
-    todayTotalCostMicroUsd += row.cost_micro_usd;
     const b = todayByBucket.get(row.bucket_id) ?? {
       bucketId: row.bucket_id,
       stepsCount: 0,
@@ -2300,6 +2364,21 @@ export async function queryDashboardSummary(
     b.costMicroUsd += row.cost_micro_usd;
     b.provisionalCount += row.provisional_count;
     todayByBucket.set(row.bucket_id, b);
+  }
+  for (const dedup of dedupeRollupWindowTwins(
+    todayRows.map((r) => ({
+      accountBlindId: r.account_blind_id,
+      bucketId: r.bucket_id,
+      stepsCount: r.steps_count,
+      totalTokens: r.total_tokens,
+      costMicroUsd: r.cost_micro_usd,
+      provisionalCount: r.provisional_count,
+    })),
+    (r) => r.accountBlindId,
+  )) {
+    todayTotalSteps += dedup.stepsCount;
+    todayTotalTokens += dedup.totalTokens;
+    todayTotalCostMicroUsd += dedup.costMicroUsd;
   }
 
   const calByBucket = new Map<string, PoolCalibrationRow>();
@@ -2459,10 +2538,6 @@ export async function queryDashboardTrends30d(
       provisionalCount: 0,
       byBucket: {},
     };
-    dayEntry.stepsCount += r.steps_count;
-    dayEntry.totalTokens += r.total_tokens;
-    dayEntry.costMicroUsd += r.cost_micro_usd;
-    dayEntry.provisionalCount += r.provisional_count;
     const b = dayEntry.byBucket[r.bucket_id] ?? {
       stepsCount: 0,
       totalTokens: 0,
@@ -2473,19 +2548,6 @@ export async function queryDashboardTrends30d(
     b.costMicroUsd += r.cost_micro_usd;
     dayEntry.byBucket[r.bucket_id] = b;
     dailyByKey.set(r.day_key, dayEntry);
-
-    const mEntry = memberTotals.get(r.account_blind_id) ?? {
-      accountBlindId: r.account_blind_id,
-      stepsCount: 0,
-      totalTokens: 0,
-      costMicroUsd: 0,
-      provisionalCount: 0,
-    };
-    mEntry.stepsCount += r.steps_count;
-    mEntry.totalTokens += r.total_tokens;
-    mEntry.costMicroUsd += r.cost_micro_usd;
-    mEntry.provisionalCount += r.provisional_count;
-    memberTotals.set(r.account_blind_id, mEntry);
 
     return {
       dayKey: r.day_key,
@@ -2498,6 +2560,46 @@ export async function queryDashboardTrends30d(
       e2eeModelBreakdown: r.e2ee_model_breakdown,
     };
   });
+
+  // Deduplicate dual-window (`*-5h` & `*-weekly`) twins per (dayKey, accountBlindId, poolGroup)
+  // so 7d/30d totals, peaks, daily averages, and member rankings reflect 1x real consumption.
+  for (const dedup of dedupeRollupWindowTwins(
+    rows.map((r) => ({
+      dayKey: r.day_key,
+      accountBlindId: r.account_blind_id,
+      bucketId: r.bucket_id,
+      stepsCount: r.steps_count,
+      totalTokens: r.total_tokens,
+      costMicroUsd: r.cost_micro_usd,
+      provisionalCount: r.provisional_count,
+    })),
+    (r) => `${r.dayKey}|${r.accountBlindId}`,
+  )) {
+    const sepIdx = dedup.scope.indexOf("|");
+    const dayKey = sepIdx >= 0 ? dedup.scope.slice(0, sepIdx) : dedup.scope;
+    const accountBlindId = sepIdx >= 0 ? dedup.scope.slice(sepIdx + 1) : "";
+    const dayEntry = dailyByKey.get(dayKey);
+    if (dayEntry) {
+      dayEntry.stepsCount += dedup.stepsCount;
+      dayEntry.totalTokens += dedup.totalTokens;
+      dayEntry.costMicroUsd += dedup.costMicroUsd;
+      dayEntry.provisionalCount += dedup.provisionalCount;
+    }
+    if (accountBlindId) {
+      const mEntry = memberTotals.get(accountBlindId) ?? {
+        accountBlindId,
+        stepsCount: 0,
+        totalTokens: 0,
+        costMicroUsd: 0,
+        provisionalCount: 0,
+      };
+      mEntry.stepsCount += dedup.stepsCount;
+      mEntry.totalTokens += dedup.totalTokens;
+      mEntry.costMicroUsd += dedup.costMicroUsd;
+      mEntry.provisionalCount += dedup.provisionalCount;
+      memberTotals.set(accountBlindId, mEntry);
+    }
+  }
 
   const memberRankings = Array.from(memberTotals.values()).sort(
     (a, b) => b.costMicroUsd - a.costMicroUsd,
@@ -2795,16 +2897,25 @@ export async function queryDashboardMembers(
     string,
     { stepsCount: number; totalTokens: number; costMicroUsd: number }
   >();
-  for (const r of todayRollupsRes.results ?? []) {
-    const cur = todayUsageByMember.get(r.account_blind_id) ?? {
+  for (const dedup of dedupeRollupWindowTwins(
+    (todayRollupsRes.results ?? []).map((r) => ({
+      accountBlindId: r.account_blind_id,
+      bucketId: r.bucket_id,
+      stepsCount: r.steps_count,
+      totalTokens: r.total_tokens,
+      costMicroUsd: r.cost_micro_usd,
+    })),
+    (r) => r.accountBlindId,
+  )) {
+    const cur = todayUsageByMember.get(dedup.scope) ?? {
       stepsCount: 0,
       totalTokens: 0,
       costMicroUsd: 0,
     };
-    cur.stepsCount += r.steps_count;
-    cur.totalTokens += r.total_tokens;
-    cur.costMicroUsd += r.cost_micro_usd;
-    todayUsageByMember.set(r.account_blind_id, cur);
+    cur.stepsCount += dedup.stepsCount;
+    cur.totalTokens += dedup.totalTokens;
+    cur.costMicroUsd += dedup.costMicroUsd;
+    todayUsageByMember.set(dedup.scope, cur);
   }
 
   const identityByMember = new Map<

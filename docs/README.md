@@ -1,6 +1,6 @@
 # 文档导航
 
-**v0.8.3**　[Antigravity 2.42.0 适配与加固](./07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [拼车体验、并发校准与稳定性修复](./07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复) · [跨平台切号与 Node 远程刷新](./05-切号与多家庭只读查询.md) · [操作手册](./04-操作手册-功能介绍与已知限制.md) · [下载最新正式版](https://github.com/Cunningham520/agy-family-control/releases/latest) · [版本变更](../CHANGELOG.md) · [维护接续](../AI-MAINTENANCE.md)
+**v0.8.4**　[误报消除、精准计量与双端整体限额优化](./07-问题记录与排查.md#v084-误报消除精准计量与双端整体限额优化) · [Antigravity 2.42.0 适配与加固](./07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [拼车体验、并发校准与稳定性修复](./07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复) · [操作手册](./04-操作手册-功能介绍与已知限制.md) · [下载最新正式版](https://github.com/Cunningham520/agy-family-control/releases/latest) · [版本变更](../CHANGELOG.md) · [维护接续](../AI-MAINTENANCE.md)
 
 | 要做什么 | 文档 |
 | --- | --- |

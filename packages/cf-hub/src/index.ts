@@ -52,6 +52,7 @@ import {
   summarizeMemberIntegrity,
   queryAdminAuditEvents,
   queryDashboardEventsPage,
+  dedupeRollupWindowTwins,
   queryDashboardMembers,
   queryDashboardSummary,
   queryDashboardTrends30d,
@@ -393,15 +394,30 @@ function viewDigest(env: Env, familyId: string, code: string) {
 
 async function usagePreview(env: Env, familyId: string, nowMs: number): Promise<Response> {
   const todayKey = new Date(nowMs).toISOString().slice(0,10);
-  const [totals, live] = await Promise.all([
-    env.DB.prepare(`SELECT SUM(steps_count) AS steps, SUM(total_tokens) AS tokens
+  const [rollupRes, live] = await Promise.all([
+    env.DB.prepare(`SELECT account_blind_id, bucket_id, steps_count, total_tokens, cost_micro_usd
       FROM usage_rollups_daily WHERE family_id=? AND day_key=?`).bind(familyId,todayKey)
-      .first<{steps:number|null; tokens:number|null}>(),
+      .all<{account_blind_id:string; bucket_id:string; steps_count:number; total_tokens:number; cost_micro_usd:number}>(),
     getFamilyHubStub(env,familyId).fetch("https://do.internal/internal/usage-preview"),
   ]);
+  let steps = 0;
+  let tokens = 0;
+  for (const dedup of dedupeRollupWindowTwins(
+    (rollupRes.results ?? []).map((r) => ({
+      accountBlindId: r.account_blind_id,
+      bucketId: r.bucket_id,
+      stepsCount: r.steps_count,
+      totalTokens: r.total_tokens,
+      costMicroUsd: r.cost_micro_usd,
+    })),
+    (r) => r.accountBlindId,
+  )) {
+    steps += dedup.stepsCount;
+    tokens += dedup.totalTokens;
+  }
   const state = live.ok ? await live.json() as {online:number; buckets:unknown[]} : null;
-  return dashboardJson({familyId,serverTimeMs:nowMs,todayKey,steps:totals?.steps ?? 0,
-    tokens:totals?.tokens ?? 0,online:state?.online ?? null,buckets:state?.buckets ?? []});
+  return dashboardJson({familyId,serverTimeMs:nowMs,todayKey,steps,
+    tokens,online:state?.online ?? null,buckets:state?.buckets ?? []});
   }
 
 async function enforceAgentNonce(
@@ -2425,7 +2441,8 @@ async function handleAgentApiHost(
       liveWindowUsedPct: m.liveWindowUsedPct,
       ...(url.searchParams.get("windows") === "1" ? {
         usageWindows: (liveState?.liveLedger ?? []).filter(r => r.accountBlindId === m.accountBlindId &&
-          r.windowResetAtMs > nowMs && r.officialRemPpm != null && r.effectiveCeilingPpm != null)
+          (r.windowResetAtMs > nowMs || (r.windowResetAtMs === 0 && r.officialRemPpm === 1_000_000)) &&
+          r.officialRemPpm != null && r.effectiveCeilingPpm != null)
           .slice(0, 64).map(r => ({bucketId: r.bucketId, windowResetAtMs: r.windowResetAtMs,
             usedPpm: r.usedEstimatedPpm, ceilingPpm: r.effectiveCeilingPpm!})),
       } : {}),
@@ -3387,6 +3404,7 @@ async function handleDashboardHost(
               usedEstimatedPpm: r.usedEstimatedPpm,
               effectiveCeilingPpm: r.effectiveCeilingPpm,
               officialRemPpm: r.officialRemPpm,
+              ...(r.untouched ? { untouched: true } : {}),
             }),
           )
         : [];
@@ -7155,7 +7173,23 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    const task = syncPricingCatalogWithD1(env, { force: false }).catch(() => {});
+    const task = (async () => {
+      const syncRes = await syncPricingCatalogWithD1(env, { force: false });
+      if (syncRes.updated) {
+        const famRows = await env.DB.prepare(
+          `SELECT family_id, policy_revision FROM families`,
+        )
+          .all<{ family_id: string; policy_revision: number }>()
+          .catch(() => ({ results: [] as Array<{ family_id: string; policy_revision: number }> }));
+        for (const fam of famRows.results ?? []) {
+          await notifyDoPolicyUpdated(env, {
+            familyId: fam.family_id,
+            policyRevision: fam.policy_revision ?? 1,
+            reason: "price_catalog_updated",
+          }).catch(() => {});
+        }
+      }
+    })().catch(() => {});
     if (ctx && typeof ctx.waitUntil === "function") {
       ctx.waitUntil(task);
     } else {

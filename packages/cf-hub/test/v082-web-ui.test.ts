@@ -67,6 +67,11 @@ async function importSpaModule() {
       sampleObservedAtMs?: number | null,
       lang?: string,
     ) => { status: string; label: string; terminal: boolean; disabled: boolean; pillCls: string };
+    formatViolationDetailExplain: (detail?: string, lang?: string) => string;
+    aggregateCadenceSeries: (
+      rows: Array<{ dayKey?: string; hourKey?: string; hourMs?: number; bucketId?: string; totalTokens?: number; stepsCount?: number; costMicroUsd?: number }>,
+      mode?: string,
+    ) => Array<{ dayKey?: string; hourKey?: string; totalTokens: number; stepsCount: number; costMicroUsd: number }>;
   };
 }
 
@@ -359,5 +364,68 @@ describe("v0.8.2 Web Dashboard UI — Seat Solver, Policy Rollout, Verification,
     assert.equal(parseSemverTuple("dev"), null);
     assert.equal(compareSemver("dev", "0.8.3"), null);
     assert.equal(compareSemver("0.8.2", "0.8.3"), -1);
+  });
+
+  it("6. explains violation detail codes, deduplicates cadence twins, renders untouched 100% windows & keeps strict CSP", async () => {
+    const spa = await importSpaModule();
+
+    // Violation explanation copy (zh-CN & en)
+    for (const code of [
+      "events_without_hook_advance",
+      "hook_seq_stagnant_on_drop",
+      "hook_seq_rollback",
+      "manifest_hash_mismatch",
+      "attest_nonce_mismatch",
+    ]) {
+      assert.ok(spa.formatViolationDetailExplain(code, "zh-CN").length > 8, `Missing zh-CN explain for ${code}`);
+      assert.ok(spa.formatViolationDetailExplain(code, "en").length > 8, `Missing en explain for ${code}`);
+    }
+    assert.equal(spa.formatViolationDetailExplain("", "zh-CN"), "");
+
+    // Cadence series twin bucket deduplication (5h + weekly -> 1x, NOT 2x)
+    const series = spa.aggregateCadenceSeries(
+      [
+        { dayKey: "2026-12-19", bucketId: "gemini-5h", totalTokens: 100_000_000, stepsCount: 50, costMicroUsd: 25_000_000 },
+        { dayKey: "2026-12-19", bucketId: "gemini-weekly", totalTokens: 100_000_000, stepsCount: 50, costMicroUsd: 25_000_000 },
+        { dayKey: "2026-12-19", bucketId: "3p-5h", totalTokens: 15_000_000, stepsCount: 8, costMicroUsd: 6_000_000 },
+        { dayKey: "2026-12-19", bucketId: "3p-weekly", totalTokens: 15_000_000, stepsCount: 8, costMicroUsd: 6_000_000 },
+      ],
+      "7d",
+    );
+    assert.equal(series.length, 1);
+    assert.equal(series[0]?.totalTokens, 115_000_000);
+    assert.equal(series[0]?.stepsCount, 58);
+
+    // Untouched 100%-full window displays cleanly as untouched instead of unknown/blank
+    const compMod = (await import(new URL("../web/comparison.mjs", import.meta.url).href)) as {
+      compareWindow: (
+        id: string,
+        row: Record<string, unknown>,
+        rec: Record<string, unknown> | null,
+        nowMs: number,
+      ) => { untouched?: boolean; rem: number | null; used: number | null };
+    };
+    const cmpUntouched = compMod.compareWindow(
+      "3p-weekly",
+      {
+        bucketId: "3p-weekly",
+        windowResetAtMs: 0,
+        officialRemPpm: 1_000_000,
+        untouched: true,
+        officialSampledAtMs: Date.now(),
+      },
+      null,
+      Date.now(),
+    );
+    assert.equal(cmpUntouched.untouched, true);
+    assert.equal(cmpUntouched.rem, 100);
+    assert.equal(cmpUntouched.used, 0);
+
+    // New clarity CSS classes exist and strict CSP remains intact
+    for (const cls of [".qc-pool-summary", ".qc-share-stack", ".qc-excluded-tag", ".th-entry--recon"]) {
+      assert.ok(DASHBOARD_CSS.includes(cls), `Missing clarity CSS class ${cls}`);
+    }
+    assert.equal(/\binnerHTML\b/.test(DASHBOARD_JS), false);
+    assert.equal(/\.style\./.test(DASHBOARD_JS), false);
   });
 });

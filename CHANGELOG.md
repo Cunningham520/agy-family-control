@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.8.4] - 2026-12-20
+
+### Fixed (Alerts, Accuracy, Calibration, Sync & CLI Dedup)
+- **Hook Bypass False-Positive Elimination (`A21`)**: Eliminated repeated false `events_without_hook_advance` alarms during legitimate multi-step agent turns, batched queue drains, and trailing WAL flushes (now requires fresh usage >15m past last hook heartbeat across >=3 consecutive pulses, or `hookSeq === 0` across >=2 pulses) and stopped `hook_seq_stagnant_on_drop` from blaming idle installed devices when an authorized family seat has not installed the plugin; `hook_seq_rollback` remains immediate and real bypasses continue to be flagged.
+- **2× Daily/Trend Rollup Double-Counting Fix (`Q40`)**: Added `dedupeRollupWindowTwins` in `d1-storage.ts`, `usagePreview`, and frontend `aggregateCadenceSeries` so `5h` and `weekly` twin buckets of the same model pool are deduplicated (`Math.max`) instead of summed twice across summary, 7d/30d trends, member usage, and overview cards.
+- **Detached Hook Scan Coverage & Calibration Convergence (`Q41`)**: Enabled full incremental brain-directory scan (`includeFullDirectoryScan: true`) in `runDetachedSync` so hook-triggered syncs report `scanCompleted: true` and continuously advance `usageThroughAtMs` (resolving permanent `scan_incomplete = 1` that deferred provisional locks and blocked `full_coverage_verified` pool calibration); preserved prior `scan_incomplete` when `syncCoverage` is omitted and widened full-coverage calibration outlier tolerance to `±55%` for real cache-hit variance.
+- **CLI Compact vs. Full Transcript Path Dedup (`Q41`)**: Canonicalized single-file hook scans targeting `transcript.jsonl` to sibling `transcript_full.jsonl` when present so differing `tool_calls` payloads never transiently double-count un-flushed steps before SQLite blob fingerprints commit.
+- **Policy Sync Receipt Self-Healing (`Q42`)**: Added a 60s lightweight `policy_revision` freshness check in `FamilyHubDO.loadPolicySnapshot` and notified all family DOs after scheduled pricing-catalog updates so `策略已保存，已同步 X/Y 台设备` converges cleanly instead of sticking at `0/N`.
+- **Untouched 100%-Full Window Preservation (`U15`)**: Preserved untouched 100%-full windows (`window_reset_at_ms = 0, official_rem_ppm = 1,000,000`) in `/internal/live-state`, `/api/v1/dashboard/summary` (admin & non-admin), and `/api/v1/agent/roster?windows=1` with `untouched: true` so untouched pools render as `未使用（满额）` / `Unused (Full)` instead of blank `—` dashes.
+
+### Changed (Overall Quota Clarity — Web Console & Plugin Panel)
+- **Web Dashboard Clarity**: Added an Overall Pool Allocation & Calibration Baseline summary strip (`整体分配 · 弹性/尾盘上限 · 核算基数` + quick jump) inside `家庭成员`, replaced ambiguous mixed-denominator percentages with explicit dual-metric stacks (`总池 X%` + `个人 Y% (限Z%)`, plus `不占份额 0%` for excluded seats), added an explicit reconciliation equation row (`账实核对：成员回传合计 X% + 未归因 Y% = 官方整池已用 Z%`), fixed chamber card seat fallback away from `0%` admins, and added plain-language zh-CN/en explanations on violation alerts.
+- **Plugin MCP Panel Clarity**: Added a unified 4-window **Overall Quotas Matrix** (`整体限额总览`) at the top of the Quota tab (official whole-pool remaining/used/gap vs. personal share of pool & reset times), added a 4-window **Family Pool Overview** grid at the top of the Family tab for both active and read-only saved families (`getReadOnlyFamilies().poolQuotas`), and added plain-language violation explanations while keeping single-file `dist/mcp-app/app.html` lean (`293.0 KiB < 300 KiB`).
+
+### Compatibility
+- Zero new database migrations (reuses `v0.8.2` migration `0008`); 100% wire-compatible with `v0.8.2`/`v0.8.3`. Recommended to upgrade both the self-hosted Hub and client plugins together to eliminate Hook false alarms and `scan_incomplete` calibration stalls.
+
+---
+
 ## [0.8.3] - 2026-12-18
 
 ### Fixed & Adapted (Antigravity 2.42.0 & Cross-OS Hardening)

@@ -4796,14 +4796,159 @@ class FamilyControlUiController {
   // Tab 1: Quota Overview
   // ==========================================================================
 
-  private renderMemberUsage(id: string, bucketId?: string): string {
-    const windows = this.loadedRoster?.members.find(m => m.accountBlindId === id)?.usageWindows;
+  private localizeViolationDetail(detailCode?: string | null): string {
+    const code = (detailCode ?? "").trim();
+    if (!code) return "";
+    const en = this.locale === "en";
+    const map: Record<string, [string, string]> = {
+      events_without_hook_advance: [
+        "有本地用量上报但 Hook 序号未推进（多步任务或旧版规则可能误报）",
+        "Usage reported without Hook seq advance (possible false alarm on older rules)",
+      ],
+      hook_seq_stagnant_on_drop: [
+        "整池下降但 Hook 序号未变（若有未装插件成员，多为他人消耗）",
+        "Pool dropped while Hook seq stayed flat (often an unmonitored member)",
+      ],
+      hook_seq_rollback: [
+        "Hook 序号回退（疑似本地状态被重置或重放）",
+        "Hook seq rolled back (possible state reset/replay)",
+      ],
+      local_manifest_mismatch: [
+        "核心文件摘要与官方清单不一致（请核对版本或重装）",
+        "File digest differs from official manifest",
+      ],
+      manifest_hash_mismatch: [
+        "核心文件摘要与官方清单不一致（请核对版本或重装）",
+        "File digest differs from official manifest",
+      ],
+      attest_nonce_mismatch: [
+        "并发同步随机数不匹配（升级最新版可消除）",
+        "Concurrent sync nonce mismatch (upgrade client)",
+      ],
+      nonce_missing: [
+        "并发同步随机数缺失（升级最新版可消除）",
+        "Concurrent sync nonce missing (upgrade client)",
+      ],
+      nonce_wrong: [
+        "并发同步随机数不匹配（升级最新版可消除）",
+        "Concurrent sync nonce mismatch (upgrade client)",
+      ],
+    };
+    const hit = map[code];
+    return hit ? hit[en ? 1 : 0] : "";
+  }
+
+  private renderPoolBarHtml(repW: number, gapW: number, color: string): string {
+    return `<div class="fc-matrix-bar" aria-hidden="true"><div class="fc-matrix-bar-fill" style="width:${Math.min(100, repW)}%;background:${color};"></div>${gapW > 0 ? `<div class="fc-matrix-bar-gap" style="width:${gapW}%;"></div>` : ""}</div>`;
+  }
+
+  private renderOverallQuotaMatrix(): string {
+    const nowMs = Date.now(), en = this.locale === "en";
+    const isFamily = this.view.snapshot.mode === "authorized_family" || this.view.snapshot.mode === "restricted_family";
+    const bindingId = this.view.snapshot.bindingBucketId ?? null;
+    const reconById = new Map((this.view.reconciliation || []).map((r) => [r.bucketId, r]));
+    const barById = new Map((this.view.memberBars || []).map((b) => [b.bucketId, b]));
+    const rosterReset = new Map<string, number>();
+    for (const m of this.loadedRoster?.members ?? []) {
+      for (const w of m.usageWindows ?? []) {
+        if (w.windowResetAtMs > (rosterReset.get(w.bucketId) ?? 0)) rosterReset.set(w.bucketId, w.windowResetAtMs);
+      }
+    }
+    const rowsHtml = (["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"] as const).map((id) => {
+      const b = this.findBucket(id), rec = reconById.get(id), bar = barById.get(id), isB = bindingId === id;
+      const resetMs = b?.resetAtMs ?? (rosterReset.get(id) || null);
+      const expired = Boolean(resetMs && resetMs > 0 && resetMs <= nowMs);
+      const rem = b && !b.likelyReset && !expired ? Math.min(100, Math.max(0, b.remainingPpm / 10_000))
+        : rec && !expired ? Math.min(100, Math.max(0, 100 - Number(rec.officialUsedPct || 0))) : null;
+      const used = rem !== null ? Math.max(0, 100 - rem) : null;
+      const untouched = Boolean((b?.untouched && rem === 100) || (rem === 100 && (!resetMs || resetMs <= 0)));
+      const tier = rem !== null ? getAlertTierMeta(rem, this.locale) : null;
+      const gap = isFamily && rec && !untouched && Number(rec.unattributedGapPct || 0) >= 0.5 ? Math.min(100, Number(rec.unattributedGapPct)) : 0;
+      const rep = isFamily && rec && !untouched ? Math.min(100, Math.max(0, Number(rec.reportedTotalUsedPct || 0))) : null;
+      let poolMain = `<span class="fc-meta-note">${escapeHtml(t(this.locale, "unsampled_pct_label"))}</span>`, poolSub = "", barHtml = "";
+      if (rem !== null && used !== null) {
+        poolMain = `<span class="fc-mono"><strong>${en ? "Left " : "剩余 "}${escapeHtml(formatPctCompact(rem))}%</strong> · ${en ? "Used " : "已用 "}${escapeHtml(formatPctCompact(used))}%</span>`;
+        poolSub = untouched ? (en ? "Unused (100%)" : "未使用（满额）")
+          : rep !== null && gap >= 0.5 ? (en ? `Rep ${rep.toFixed(1)}% + Gap ${gap.toFixed(1)}%` : `回传 ${rep.toFixed(1)}% + 未归因 ${gap.toFixed(1)}%`)
+          : rep !== null ? (en ? `Rep ${rep.toFixed(1)}% · OK` : `回传 ${rep.toFixed(1)}% · 已核对`) : "";
+        const repW = rep !== null ? Math.min(used, rep) : used;
+        barHtml = this.renderPoolBarHtml(repW, Math.max(0, Math.min(100 - repW, gap)), tier?.color ?? "var(--accent)");
+      }
+      let selfHtml = "";
+      if (!isFamily) selfHtml = `<span class="fc-badge fc-badge-info" style="align-self:flex-start;">${en ? "Personal 100%" : "个人直通 100%"}</span>`;
+      else if (!bar) selfHtml = `<span class="fc-meta-note">${en ? "Pending policy" : "待策略同步"}</span>`;
+      else if (bar.effectiveCeilingPct <= 0) selfHtml = `<span class="fc-badge fc-badge-neutral" style="align-self:flex-start;">${en ? "Excluded 0%" : "不占份额 0%"}</span>`;
+      else {
+        const st = formatMemberFloorBarStatus(bar, this.locale);
+        const tag = bar.tailReleaseActive ? (en ? " · Tail" : " · 尾盘") : bar.elasticFrozen ? (en ? " · Base" : " · 保底") : bar.burstMaxPct > bar.allocatedPct ? (en ? " · Elastic" : " · 弹性") : "";
+        selfHtml = `<span class="fc-mono"><strong>${en ? "Pool " : "总池 "}${bar.myUsedOfPoolPct}%</strong>/${bar.effectiveCeilingPct}%</span><span class="fc-matrix-sub">${en ? "Self " : "个人 "}${escapeHtml(st.pctText)}${tag}</span>`;
+      }
+      const resetHtml = untouched ? `<span class="fc-badge fc-badge-success">${en ? "Full" : "满额"}</span>`
+        : expired ? `<span class="fc-meta-note">${en ? "Refresh" : "待刷新"}</span>`
+        : resetMs && resetMs > nowMs ? (() => {
+            const ex = formatExactResetLocalized(resetMs, nowMs, this.locale);
+            return `<span class="fc-mono" data-reset-short-ms="${resetMs}">${escapeHtml(formatCountdownShortLocalized(resetMs, nowMs, this.locale))}</span>${ex ? `<span class="fc-matrix-sub fc-mono" data-reset-exact-ms="${resetMs}">${escapeHtml(ex)}</span>` : ""}`;
+          })()
+        : `<span class="fc-meta-note">—</span>`;
+      return `<div class="fc-matrix-row${isB ? " is-binding" : ""}"><div class="fc-matrix-cell-title"><span>${escapeHtml(formatBucketLabel(id, this.locale, true))}</span>${isB ? `<span class="fc-badge fc-badge-warning">${escapeHtml(t(this.locale, "binding_bucket_badge"))}</span>` : ""}</div><div class="fc-matrix-cell-pool">${poolMain}${barHtml}${poolSub ? `<span class="fc-matrix-sub">${escapeHtml(poolSub)}</span>` : ""}</div><div class="fc-matrix-cell-self">${selfHtml}</div><div class="fc-matrix-reset">${resetHtml}</div></div>`;
+    }).join("");
+    return `<section class="fc-card" data-section="overall-quota-matrix"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("activity", 15)}${en ? "Overall Quotas (4 Windows)" : "整体限额总览（四窗口）"}</h3><p class="fc-card-desc">${en ? "Official whole-pool remaining vs. your personal share." : "一屏对照官方整池余量与个人所占份额。"}</p></div><span class="fc-badge ${isFamily ? "fc-badge-accent" : "fc-badge-info"}">${isFamily ? (en ? "Family Pool" : "家庭共享池") : (en ? "Personal" : "个人独立池")}</span></div><div class="fc-overview-matrix"><div class="fc-matrix-head"><span>${en ? "Window" : "周期"}</span><span>${en ? "Whole Pool" : "整池（官方）"}</span><span>${en ? "My Share" : "我的份额"}</span><span style="text-align:right;">${en ? "Resets" : "重置"}</span></div>${rowsHtml}</div></section>`;
+  }
+
+  private renderFamilyPoolOverviewGrid(
+    items: Array<{
+      bucketId: string;
+      windowResetAtMs?: number;
+      officialUsedPct: number;
+      reportedTotalUsedPct: number;
+      unattributedGapPct: number;
+      status?: string;
+    }>,
+    fallbackResetByBucket?: ReadonlyMap<string, number>,
+  ): string {
+    const en = this.locale === "en", nowMs = Date.now();
+    const byId = new Map((items || []).filter((x) => !isFlowBucketId(x.bucketId)).map((x) => [x.bucketId, x]));
+    const ids = ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"] as const;
+    if (!ids.some((id) => byId.has(id))) return "";
+    const tiles = ids.map((id) => {
+      const item = byId.get(id), label = formatBucketLabel(id, this.locale, true);
+      if (!item) return `<div class="fc-family-pool-tile"><div class="fc-row-between"><strong style="font-size:12.5px;">${escapeHtml(label)}</strong><span class="fc-badge fc-badge-neutral">${en ? "No sample" : "待采样"}</span></div></div>`;
+      const used = Math.min(100, Math.max(0, Number(item.officialUsedPct) || 0));
+      const rem = Math.max(0, Math.round((100 - used) * 10) / 10);
+      const rep = Math.min(100, Math.max(0, Number(item.reportedTotalUsedPct) || 0));
+      const gap = Math.min(100, Math.max(0, Number(item.unattributedGapPct) || 0));
+      const resetMs = Number(item.windowResetAtMs ?? fallbackResetByBucket?.get(id) ?? 0);
+      const untouched = rem === 100 && resetMs <= 0, expired = resetMs > 0 && resetMs <= nowMs;
+      const tier = getAlertTierMeta(rem, this.locale);
+      const isAlert = !untouched && (item.status === "alert_ghost_drop" || item.status === "alert_unattributed");
+      const resetText = untouched ? (en ? "Unused (Full)" : "未使用（满额）") : expired ? (en ? "Refresh" : "待刷新") : formatCountdownShortLocalized(resetMs, nowMs, this.locale);
+      const repW = Math.min(used, rep);
+      return `<div class="fc-family-pool-tile${isAlert ? " is-alert" : ""}"><div class="fc-row-between"><strong style="font-size:12.5px;">${escapeHtml(label)}</strong><span class="fc-mono" style="font-size:12.5px;"><strong>${en ? "Left " : "剩 "}${escapeHtml(formatPctCompact(rem))}%</strong> / ${en ? "Used " : "用 "}${escapeHtml(formatPctCompact(used))}%</span></div>${this.renderPoolBarHtml(repW, Math.max(0, Math.min(100 - repW, gap)), tier.color)}<div class="fc-row-between" style="font-size:11px;color:var(--ink-meta);"><span>${untouched ? (en ? "100% full" : "满额可用") : en ? `Rep ${rep.toFixed(1)}% · Gap ${gap.toFixed(1)}%` : `回传 ${rep.toFixed(1)}% · 未归因 ${gap.toFixed(1)}%`}</span><span class="fc-mono">${escapeHtml(resetText)}</span></div></div>`;
+    }).join("");
+    return `<div class="fc-family-pools-grid" data-section="family-pool-overview">${tiles}</div>`;
+  }
+
+  private renderMemberUsage(
+    id: string,
+    bucketId?: string,
+    explicitWindows?: DecryptedRosterMember["usageWindows"],
+  ): string {
+    const windows =
+      explicitWindows ??
+      this.loadedRoster?.members.find((m) => m.accountBlindId === id)?.usageWindows;
     if (!windows) return "";
-    const rows = windows.filter(w => (!bucketId || w.bucketId === bucketId) && w.windowResetAtMs > Date.now());
+    const nowMs = Date.now();
+    const rows = windows.filter(
+      (w) =>
+        (!bucketId || w.bucketId === bucketId) &&
+        (w.windowResetAtMs > nowMs || w.windowResetAtMs === 0),
+    );
     if (!rows.length) return this.locale === "en" ? "Awaiting sample" : "待采样";
     return rows.map(w => {
-      const pct = w.ceilingPpm ? `${Math.floor(w.usedPpm * 1000 / w.ceilingPpm) / 10}%` : "—";
-      return `<div class="fc-reset-line"><span>${escapeHtml(formatBucketLabel(w.bucketId, this.locale, true))} · ${this.locale === "en" ? "Personal (est.)" : "个人已用（估算）"}</span><strong>${pct}</strong><span>${Math.floor(w.usedPpm / 100) / 100}% / ${w.ceilingPpm / 10000}% ${this.locale === "en" ? "of pool" : "总池"}</span></div>`;
+      const poolUsed = Math.round(w.usedPpm / 1000) / 10;
+      const poolCeil = Math.round(w.ceilingPpm / 1000) / 10;
+      const pct = w.ceilingPpm ? `${Math.floor(w.usedPpm * 1000 / w.ceilingPpm) / 10}%` : "0%";
+      return `<div class="fc-reset-line"><span>${escapeHtml(formatBucketLabel(w.bucketId, this.locale, true))}</span><strong>${this.locale === "en" ? `Pool ${poolUsed}% / ${poolCeil}%` : `总池 ${poolUsed}% / 上限 ${poolCeil}%`}</strong><span class="fc-mono">${this.locale === "en" ? `Self ${pct}` : `个人 ${pct}`}</span></div>`;
     }).join("");
   }
 
@@ -4925,6 +5070,8 @@ class FamilyControlUiController {
       <div class="fc-row-between">
         <span class="fc-meta-note">${escapeHtml(t(this.locale, "no_flow_note"))}</span><button type="button" class="fc-btn fc-btn-sm" data-action="copy-status-card" title="${escapeHtml(t(this.locale, "btn_copy_status_card_title"))}">
           ${fcIcon("copy", 13)}${escapeHtml(t(this.locale, "btn_copy_status_card"))}</button></div>
+
+      ${this.renderOverallQuotaMatrix()}
 
       <div class="fc-grid-2">
         ${this.renderPoolCard({
@@ -5245,7 +5392,7 @@ class FamilyControlUiController {
           }</div>
 
         <div class="fc-row-between" style="padding-top:4px;border-top:1px solid var(--border);margin-top:auto;">
-          ${this.renderMemberUsage(m.accountBlindId) || `<span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_window_label"))}: <strong>${escapeHtml(windowPctStr)}</strong></span>`}
+          ${this.renderMemberUsage(m.accountBlindId, undefined, m.usageWindows) || `<span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_window_label"))}: <strong>${escapeHtml(windowPctStr)}</strong></span>`}
           <span class="fc-meta-note fc-mono">${escapeHtml(t(this.locale, "family_usage_today_label"))}: <strong style="color:var(--ink);">${m.todayUsage.stepsCount}</strong></span></div></article>
     `;
   }
@@ -5274,10 +5421,12 @@ class FamilyControlUiController {
                      const bucketText = v.bucketId
                        ? formatBucketLabel(v.bucketId, this.locale, true)
                        : "";
+                     const detailExplain = this.localizeViolationDetail(v.detailCode);
                      return `<div class="fc-violation-row"><div style="min-width:0;display:flex;flex-direction:column;gap:3px;"><div class="fc-row-actions">
                              <span class="fc-badge ${v.actorRole === "admin" ? "fc-badge-danger" : "fc-badge-warning"}">${escapeHtml(roleLabel)}</span>
                              <strong class="fc-blur-target" style="font-size:12.5px;">${escapeHtml(actorLabel)}</strong></div><div style="font-size:12px;color:var(--ink-2);">
-                             ${escapeHtml(kindText)}${bucketText ? ` · <span class="fc-mono">${escapeHtml(bucketText)}</span>` : ""}</div></div>
+                             ${escapeHtml(kindText)}${bucketText ? ` · <span class="fc-mono">${escapeHtml(bucketText)}</span>` : ""}${v.detailCode ? ` · <span class="fc-mono">${escapeHtml(v.detailCode)}</span>` : ""}</div>
+                             ${detailExplain ? `<div class="fc-violation-explain">${escapeHtml(detailExplain)}</div>` : ""}</div>
                          <span class="fc-meta-note fc-mono">${escapeHtml(formatLocalDateTime(v.occurredAtMs))}</span></div>
                      `;
                    })
@@ -5302,11 +5451,22 @@ class FamilyControlUiController {
     const currentLabel = personal ? (zh ? "当前账号 · 未加入家庭" : "Current account · Personal")
       : t(this.locale, "family_card_title") + (roster?.familyId && !this.view.hub.airGapped
         ? (zh ? " · 当前家庭 " : " · Active family ") + roster.familyId.slice(0,8) : "");
+    const activeFamilyRecon = roster?.reconciliation ?? this.view.reconciliation ?? [];
+    const activeResetByBucket = new Map<string, number>();
+    for (const b of this.view.snapshot.buckets ?? []) {
+      if (b.resetAtMs && b.resetAtMs > 0) activeResetByBucket.set(b.bucketId, b.resetAtMs);
+    }
+    for (const m of members) {
+      for (const w of m.usageWindows ?? []) {
+        const prev = activeResetByBucket.get(w.bucketId) ?? 0;
+        if (w.windowResetAtMs > prev) activeResetByBucket.set(w.bucketId, w.windowResetAtMs);
+      }
+    }
     const otherCards = (roster?.readOnlyFamilies ?? []).map(f =>
-      `<section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("users",15)}${zh?"已加入的家庭":"Saved family"} · ${escapeHtml(f.familyId.slice(0,8))}</h3><p class="fc-card-desc">${zh?"仅查看成员用量，不参与当前账号的配额和限制。":"Usage only. Does not affect the current account."}</p></div>
+      `<section class="fc-card"><div class="fc-card-head"><div class="fc-card-titles"><h3 class="fc-card-title">${fcIcon("users",15)}${zh?"已加入的家庭":"Saved family"} · ${escapeHtml(f.familyId.slice(0,8))}</h3><p class="fc-card-desc">${zh?"可查看整池限额与成员用量，不参与当前账号的配额限制。":"View whole-pool quotas and member usage. Does not affect the current account."}</p></div>
          <span class="fc-badge fc-badge-neutral">${zh?"只读":"Read only"}</span></div>
          ${f.unavailable ? '<div class="fc-meta-note">'+(zh?"暂时无法查看，请检查连接或成员权限。":"Unavailable. Check connection or access.")+'</div>'
-           : '<div class="fc-roster-grid">' + f.members.map(m=>this.renderRosterMemberCard(m)).join("") + '</div>'}</section>`).join("");
+           : this.renderFamilyPoolOverviewGrid(f.poolQuotas ?? []) + '<div class="fc-roster-grid">' + f.members.map(m=>this.renderRosterMemberCard(m)).join("") + '</div>'}</section>`).join("");
 
     return `
       ${this.renderOfflineEnrollBanner()}
@@ -5328,7 +5488,7 @@ class FamilyControlUiController {
                      ${fcIcon("lock", 12)}${escapeHtml(t(this.locale, "btn_go_to_enroll"))}</button></div></div>`
             : members.length === 0
               ? `<div class="fc-well-row"><span class="fc-meta-note">${escapeHtml(t(this.locale, "family_empty_members"))}</span></div>`
-              : `<div class="fc-roster-grid">
+              : `${this.renderFamilyPoolOverviewGrid(activeFamilyRecon, activeResetByBucket)}<div class="fc-roster-grid">
                    ${members.map((m) => this.renderRosterMemberCard(m)).join("")}</div>`
         }</section>
 

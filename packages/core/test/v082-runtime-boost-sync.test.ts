@@ -768,6 +768,16 @@ test("Q23 partial myBucketBudgets preservation, syncCoverage/confirmedPolicyRevi
   );
   assert.equal(snap2.confirmedPolicyRevision, 8);
 
+  // Pulse 3: detached sync mode (includeFullDirectoryScan: true) completes full directory scan (scanCompleted: true)
+  // so hook-triggered detached syncs never leave scan_incomplete=1 stuck on the server!
+  await h.runtime.refreshNow({ transcriptPath: fakeTranscript, includeFullDirectoryScan: true });
+  const thirdCoverage = receivedPulses[2]?.syncCoverage as Record<string, unknown>;
+  assert.equal(
+    thirdCoverage?.scanCompleted,
+    true,
+    "refreshNow({ transcriptPath, includeFullDirectoryScan: true }) must complete full brain directory scan",
+  );
+
   // Redacted usage change explanation & zero-PII audit
   assert.ok((snap2.usageChangeBreakdowns ?? []).length > 0);
   const explain = await h.runtime.explainUsageChange("3p-5h");
@@ -1407,4 +1417,144 @@ test("Beyond-Docx: Antigravity 2.x IDE state.vscdb read-only detection, strict a
     dryRun: true,
   });
   assert.equal(dryEnroll.enrolled, false, "Trailing slash on LAN dashboardUrl must NOT throw origin mismatch");
+});
+
+test("v0.8.4 CLI dedup: refreshNow canonicalizes transcript.jsonl to sibling transcript_full.jsonl so differing tool_calls never 2x-count", async (t) => {
+  const nowMs = Date.now();
+  const reset5hMs = nowMs + 3 * 3_600_000;
+  const receivedEvents: Array<Record<string, unknown>> = [];
+
+  const h = await setupEnrolledHarness(t, {
+    lsHandler: (req, _body, res) => {
+      if (req.url?.endsWith("/GetUserStatus")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            userStatus: {
+              name: "Alice",
+              email: "alice.v082@example.com",
+              userTier: { id: "pro", name: "Pro" },
+            },
+          }),
+        );
+        return;
+      }
+      if (req.url?.endsWith("/RetrieveUserQuotaSummary")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            response: {
+              groups: [
+                {
+                  groupName: "Gemini models",
+                  buckets: [
+                    {
+                      bucketId: "gemini-5h",
+                      displayName: "Gemini 5h",
+                      remainingFraction: 0.9,
+                      resetTime: new Date(reset5hMs).toISOString(),
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    },
+    hubHandler: (req, body, res) => {
+      if (req.url?.includes("/identity-probe")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            accountMatched: true,
+            accessPolicy: "authorized",
+            serverTimeMs: Date.now(),
+          }),
+        );
+        return;
+      }
+      const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+      const batch = Array.isArray(parsed.eventsBatch) ? parsed.eventsBatch : [];
+      for (const ev of batch) {
+        receivedEvents.push(ev as Record<string, unknown>);
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          serverTimeMs: Date.now(),
+          accountMatched: true,
+          accessPolicy: "authorized",
+          policyRevision: 1,
+          ack: { inserted: batch.length, updated: 0, unchanged: 0 },
+          myBucketBudgets: [],
+          reconciliation: [],
+          peerActiveLeases: [],
+        }),
+      );
+    },
+  });
+
+  const logsDir = path.join(
+    h.sandbox,
+    ".gemini",
+    "antigravity-cli",
+    "brain",
+    "cli-dedup-sess-001",
+    ".system_generated",
+    "logs",
+  );
+  fs.mkdirSync(logsDir, { recursive: true });
+  // Establish post-enrollment timeline before writing the CLI step
+  await h.runtime.refreshNow();
+  const compactPath = path.join(logsDir, "transcript.jsonl");
+  const fullPath = path.join(logsDir, "transcript_full.jsonl");
+  const createdIso = new Date(Date.now() + 1_000).toISOString();
+
+  // Simulate real CLI behavior: compact transcript.jsonl & transcript_full.jsonl differ slightly in `tool_calls`
+  fs.writeFileSync(
+    compactPath,
+    JSON.stringify({
+      step_index: 2,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: createdIso,
+      model: "gemini-4-neon-high",
+      input_tokens: 3000,
+      cache_read_tokens: 28000,
+      output_tokens: 250,
+      tool_calls: [{ name: "read_file", truncated: true }],
+    }) + "\n",
+    "utf8",
+  );
+  fs.writeFileSync(
+    fullPath,
+    JSON.stringify({
+      step_index: 2,
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: createdIso,
+      model: "gemini-4-neon-high",
+      input_tokens: 3000,
+      cache_read_tokens: 28000,
+      output_tokens: 250,
+      tool_calls: [{ name: "read_file", args: { Path: "/tmp/example" } }],
+    }) + "\n",
+    "utf8",
+  );
+
+  // Hook-triggered detached sync passes compact transcript.jsonl + includeFullDirectoryScan: true
+  await h.runtime.refreshNow({
+    transcriptPath: compactPath,
+    conversationId: "cli-dedup-sess-001",
+    includeFullDirectoryScan: true,
+  });
+
+  // Must emit exact 1 event for gemini-5h (NEVER 2 duplicate events from compact vs full!)
+  const gem5hEvents = receivedEvents.filter((e) => e.bucketId === "gemini-5h");
+  assert.equal(gem5hEvents.length, 1, `Expected 1 gemini-5h event, got ${gem5hEvents.length}`);
 });

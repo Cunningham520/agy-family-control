@@ -315,9 +315,9 @@ export function compareCandidateSessionSources(
 
 function getFileInodeKey(filePath: string): string | null {
   try {
-    const stat = fs.statSync(filePath);
-    if (typeof stat.ino === "number" && stat.ino > 0) {
-      return `${stat.dev}:${stat.ino}`;
+    const stat = fs.statSync(filePath, { bigint: true });
+    if (typeof stat.ino === "bigint" && stat.ino > 0n) {
+      return `${stat.dev.toString()}:${stat.ino.toString()}`;
     }
     return fs.realpathSync(filePath).toLowerCase();
   } catch {

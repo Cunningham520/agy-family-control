@@ -1693,7 +1693,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       </main>
 
       <footer class="footer">
-        <span data-i18n="footerNote">agy-family-control v0.8.3 · 家庭 AI 配额协同控制台</span>
+        <span data-i18n="footerNote">agy-family-control v0.8.4 · 家庭 AI 配额协同控制台</span>
       </footer>
     </div>
   </div>
@@ -6366,7 +6366,7 @@ export const I18N = {
     btnClearMinVersion: "清除限制",
     btnSaveMinVersion: "保存最低版本",
 
-    footerNote: "agy-family-control v0.8.3 · 家庭 AI 配额协同控制台",
+    footerNote: "agy-family-control v0.8.4 · 家庭 AI 配额协同控制台",
 
     relResettingSoon: "即将重置",
     relInMinutesPrefix: "",
@@ -7344,7 +7344,7 @@ export const I18N = {
     btnClearMinVersion: "Clear Gate",
     btnSaveMinVersion: "Save Min Version",
 
-    footerNote: "agy-family-control v0.8.3 · Family AI Quota Console",
+    footerNote: "agy-family-control v0.8.4 · Family AI Quota Console",
 
     relResettingSoon: "resetting soon",
     relInMinutesPrefix: "in ",
@@ -9655,7 +9655,7 @@ function openMandatoryBackupModal({ familyId, familyKey, ownerKey = "", keyVersi
       expBtn.addEventListener("click", () => {
         const host = typeof window !== "undefined" ? window.location.origin : "https://agy.example.com";
         const content = [
-          "agy-family-control v0.8.3 Offline Zero-Knowledge Key Backup Card",
+          "agy-family-control v0.8.4 Offline Zero-Knowledge Key Backup Card",
           "Created (Local): " + formatLocalDateTime(Date.now()),
           "Dashboard URL: " + host,
           "Family ID: " + familyId,
@@ -10955,9 +10955,14 @@ function buildChamberCard(bucketId, info, nowMs, isBinding = false) {
 
   // Dynamic elastic freeze / tail-window release badge derived from live member policy
   if (remPct > 1) {
-    const refMember = (appState.membersData?.members || []).find(
+    const authActiveMembers = (appState.membersData?.members || []).filter(
       (m) => m.accessPolicy === "authorized" && (m.status || "active") === "active",
     );
+    const refMember =
+      authActiveMembers.find((m) => {
+        const p = (m.policies || []).find((x) => x.bucketId === bucketId);
+        return p && Number(p.allocatedPpm || 0) > 0;
+      }) || authActiveMembers[0];
     const refPol = (refMember?.policies || []).find((p) => p.bucketId === bucketId);
     const dyn = evaluateWebDynamicBucketPolicy({
       bucketId,
@@ -12946,6 +12951,53 @@ export function formatViolationKindLabel(kind, detail = "") {
   return { text: t("violationRestrictedAttempt"), cls: "pill--danger" };
 }
 
+export function formatViolationDetailExplain(detail = "", lang = appState.locale) {
+  const code = String(detail || "").trim();
+  if (!code) return "";
+  const zh = lang !== "en";
+  if (code === "events_without_hook_advance") {
+    return zh
+      ? "本地有新用量上报但 Hook 序号未推进（多步长任务或旧规则可能误报，已优化判定）"
+      : "Local events reported without Hook sequence advancing (may be false-positive on multi-step turns under older rules)";
+  }
+  if (code === "hook_seq_stagnant_on_drop") {
+    return zh
+      ? "官方整池大幅下降但 Hook 序号未变（若存在未装插件成员，通常为他人消耗）"
+      : "Official pool dropped while Hook sequence was unchanged (often another unmonitored seat)";
+  }
+  if (code === "hook_seq_rollback") {
+    return zh
+      ? "Hook 序号发生回退（疑似本地状态被重置或重放）"
+      : "Hook sequence rolled back (possible local state reset or replay)";
+  }
+  if (code === "local_manifest_mismatch" || code === "manifest_hash_mismatch") {
+    return zh
+      ? "插件核心文件摘要与官方清单不一致（请核对版本或覆盖重装）"
+      : "Plugin core file digest differs from official manifest (check version or reinstall)";
+  }
+  if (code === "hooks_config_hash_mismatch" || code === "hooks_hash_wrong" || code === "hooks_hash_missing") {
+    return zh
+      ? "hooks.json 摘要与家庭白名单不匹配"
+      : "hooks.json digest does not match family allowlist";
+  }
+  if (code === "attest_nonce_mismatch" || code === "nonce_missing" || code === "nonce_wrong") {
+    return zh
+      ? "并发同步随机数不匹配（多设备或并发脉冲常见，升级至最新版可消除）"
+      : "Sync attestation nonce mismatch (often concurrent pulses on older versions)";
+  }
+  if (code === "monotonic_floor_breach") {
+    return zh
+      ? "窗口累计用量回退（疑似本地记录被删改或跨窗漂移）"
+      : "Window cumulative usage decreased (possible local deletion or window drift)";
+  }
+  if (code.startsWith("old_version:")) {
+    return zh
+      ? "设备仍在运行旧版插件（待升级至最新版本）"
+      : "Device is running an older plugin release (pending upgrade)";
+  }
+  return "";
+}
+
 function renderForensicsSummaryStrip() {
   const host = document.getElementById("forensics-summary-host");
   if (!host) return;
@@ -13276,7 +13328,9 @@ function renderViolationsFeed(memberNameMap, memberProfileMap) {
       meta.appendChild(el("span", "", formatBucketShortLabel(v.bucketId)));
     }
     if (detail) {
-      meta.appendChild(el("span", "", detail));
+      const explain = formatViolationDetailExplain(detail, appState.locale);
+      const detSpan = el("span", "", explain ? explain + " (" + detail + ")" : detail);
+      meta.appendChild(detSpan);
     }
     if (v.occurredAtMs) {
       const ts = el("span", "", formatLocalDateTime(v.occurredAtMs));
@@ -13721,6 +13775,7 @@ async function renderAll() {
     TideConsole.renderOverview({
       records: byBucket, locale: appState.locale, admin: isAdmin, members, recons,
       ledger: summary?.liveState?.liveLedger || [],
+      calibs,
       name: (!appState.anonymizedShareView && appState.decryptedFamilyName) || t("brandTitle"),
       names: appState.anonymizedShareView ? anonIndexMap : memberNameMap,
       last: appState.lastSyncedAtMs, time: formatShortTime,
@@ -14748,9 +14803,41 @@ export function isSemverLessThan(a, b) {
 export function aggregateCadenceSeries(rows, mode = "7d") {
   const list = Array.isArray(rows) ? rows : [];
   if (list.length === 0) return [];
+  const poolGroupOf = (bucketId) =>
+    bucketId ? String(bucketId).toLowerCase().replace(/-(?:5h|weekly|7d)$/i, "") : "";
+  const dedupeTwins = (items, keyOf) => {
+    const byTwin = new Map();
+    for (const r of items) {
+      const k = keyOf(r);
+      const pg = poolGroupOf(r?.bucketId);
+      const twinKey = pg ? k + "|" + pg : k + "|row:" + byTwin.size;
+      const prev = byTwin.get(twinKey);
+      const steps = Math.max(0, Number(r?.stepsCount || 0));
+      const tokens = Math.max(0, Number(r?.totalTokens || 0));
+      const cost = Math.max(0, Number(r?.costMicroUsd || 0));
+      if (!prev) {
+        byTwin.set(twinKey, { ...r, stepsCount: steps, totalTokens: tokens, costMicroUsd: cost });
+      } else {
+        prev.stepsCount = Math.max(prev.stepsCount, steps);
+        prev.totalTokens = Math.max(prev.totalTokens, tokens);
+        prev.costMicroUsd = Math.max(prev.costMicroUsd, cost);
+      }
+    }
+    return Array.from(byTwin.values());
+  };
   const byKey = new Map();
   if (mode === "24h") {
-    for (const r of list) {
+    const deduped = dedupeTwins(list, (r) => {
+      const ts = Number(r?.hourMs ?? r?.hourStartMs ?? 0);
+      const formattedKey =
+        typeof r?.hourKey === "string" && r.hourKey
+          ? r.hourKey
+          : ts > 0
+            ? pad2(new Date(ts).getHours()) + ":00"
+            : "";
+      return ts > 0 ? "ms:" + ts : "k:" + (formattedKey || "unknown");
+    });
+    for (const r of deduped) {
       const ts = Number(r?.hourMs ?? r?.hourStartMs ?? 0);
       const formattedKey =
         typeof r?.hourKey === "string" && r.hourKey
@@ -14775,7 +14862,8 @@ export function aggregateCadenceSeries(rows, mode = "7d") {
       (a, b) => (a.hourMs - b.hourMs) || String(a.hourKey).localeCompare(String(b.hourKey)),
     );
   }
-  for (const r of list) {
+  const dedupedDays = dedupeTwins(list, (r) => String(r?.dayKey || ""));
+  for (const r of dedupedDays) {
     const dk = String(r?.dayKey || "");
     if (!dk) continue;
     const prev = byKey.get(dk) || {

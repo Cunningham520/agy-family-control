@@ -49,8 +49,13 @@ async function buildUiSingleFileHtml() {
     });
 
   const rawJs = uiBundle.outputFiles[0].text;
+  // Compact multi-line HTML template indentation inside esbuild-minified JS while preserving attribute spacing
+  const compactedJs = rawJs
+    .replace(/>\n[ \t]+</g, "><")
+    .replace(/\n[ \t]+>/g, ">")
+    .replace(/\n[ \t]{2,}/g, " ");
   // Escape any "</script" sequence inside JS literals so HTML parser never terminates <script> early
-  const safeInlineJs = rawJs.replace(/<\/script/gi, "<\\/script");
+  const safeInlineJs = compactedJs.replace(/<\/script/gi, "<\\/script");
 
   // Extract APP_CSS from styles module for zero-flash <head> injection
   let inlineCss = APP_CSS;

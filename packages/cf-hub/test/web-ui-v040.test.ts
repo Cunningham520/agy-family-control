@@ -376,11 +376,11 @@ describe("v0.7.0 Web Console Upgrade Invariants & Core Crypto Interop", () => {
     const missingJs = jsTKeys.filter((k) => !zhKeys.has(k) || !enKeys.has(k));
     assert.deepEqual(missingJs, [], `Missing JS t() keys: ${missingJs.join(", ")}`);
 
-    // v0.8.3 version sync across HTML footer, zh/en i18n footers, and key backup card
-    assert.match(DASHBOARD_HTML, /agy-family-control v0\.8\.3/);
-    assert.match(spa.I18N["zh-CN"].footerNote!, /v0\.8\.3/);
-    assert.match(spa.I18N.en.footerNote!, /v0\.8\.3/);
-    assert.match(DASHBOARD_JS, /agy-family-control v0\.8\.3 Offline Zero-Knowledge Key Backup Card/);
+    // v0.8.4 version sync across HTML footer, zh/en i18n footers, and key backup card
+    assert.match(DASHBOARD_HTML, /agy-family-control v0\.8\.4/);
+    assert.match(spa.I18N["zh-CN"].footerNote!, /v0\.8\.4/);
+    assert.match(spa.I18N.en.footerNote!, /v0\.8\.4/);
+    assert.match(DASHBOARD_JS, /agy-family-control v0\.8\.4 Offline Zero-Knowledge Key Backup Card/);
   });
 
   it("7. verifies CSV DDE formula neutralization, post-auth wrappedDataKeyBlob unlock flow, and v0.7.0 dashboard contract", async () => {

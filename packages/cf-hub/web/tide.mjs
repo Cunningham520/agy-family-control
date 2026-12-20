@@ -424,6 +424,7 @@ export function renderOverview({
   daily,
   recons = [],
   ledger = [],
+  calibs = [],
 }) {
   const zh = locale === "zh-CN";
 
@@ -440,54 +441,170 @@ export function renderOverview({
   feed.replaceChildren();
   function showMembers(sample, title) {
     const usage = new Map();
+    const poolUsedMap = new Map();
+    const limitPoolMap = new Map();
+    const allocPoolMap = new Map();
     const shares = new Map();
     const policyMap = new Map();
-    if (sample.rem != null && sample.reset) {
+    const fmtPct = (v) =>
+      v == null ? "—" : (v > 0 && v < 0.1 ? "<0.1" : +v.toFixed(1)) + "%";
+    const fmtCompactPct = (ppm) => {
+      const p = Number(ppm || 0) / 10000;
+      return (+p.toFixed(1)) + "%";
+    };
+
+    // Collect configured seat policies for this window to compute overall allocation summary
+    let allocSumPpm = 0;
+    let sharingSeats = 0;
+    let excludedSeats = 0;
+    let maxBurstPpm = 0;
+    let maxTailPpm = 0;
+    for (const { m } of order) {
+      if (m.accessPolicy !== "authorized") continue;
+      const pol = m.policies?.find((p) => p.bucketId === sample.id);
+      const alloc = pol ? Number(pol.allocatedPpm || 0) : 0;
+      allocPoolMap.set(m.accountBlindId, alloc);
+      if (alloc > 0) {
+        allocSumPpm += alloc;
+        sharingSeats += 1;
+        if (pol?.burstMaxPpm) maxBurstPpm = Math.max(maxBurstPpm, Number(pol.burstMaxPpm));
+        if (pol?.tailBurstMaxPpm) maxTailPpm = Math.max(maxTailPpm, Number(pol.tailBurstMaxPpm));
+      } else if (pol) {
+        excludedSeats += 1;
+      }
+    }
+
+    if (sample.rem != null && (sample.reset || sample.untouched)) {
       for (const entry of ledger) {
-        if (entry.bucketId !== sample.id || entry.windowResetAtMs !== sample.reset ||
-            !Number.isFinite(entry.usedEstimatedPpm) || entry.usedEstimatedPpm < 0) continue;
+        const sameReset = sample.untouched
+          ? Number(entry.windowResetAtMs || 0) === 0
+          : entry.windowResetAtMs === sample.reset;
+        if (
+          entry.bucketId !== sample.id ||
+          !sameReset ||
+          !Number.isFinite(entry.usedEstimatedPpm) ||
+          entry.usedEstimatedPpm < 0
+        ) continue;
         const cap = entry.effectiveCeilingPpm;
-        const policy = members.find(m => m.accountBlindId === entry.accountBlindId)?.policies?.find(p => p.bucketId === sample.id);
+        const policy = members
+          .find((m) => m.accountBlindId === entry.accountBlindId)
+          ?.policies?.find((p) => p.bucketId === sample.id);
         const limit = cap ?? policy?.allocatedPpm;
-        if (!Number.isFinite(limit) || limit <= 0) continue;
-        usage.set(entry.accountBlindId, Math.floor(entry.usedEstimatedPpm * 1000 / limit) / 10);
-        shares.set(entry.accountBlindId, `${entry.usedEstimatedPpm / 10000}% / ${limit / 10000}%`);
-        if (policy?.allocatedPpm > 0 && limit > policy.allocatedPpm) policyMap.set(entry.accountBlindId, {
-          floor: Math.min(100, policy.allocatedPpm * 100 / limit), cap: 100,
-        });
+        const usedPoolPct = entry.usedEstimatedPpm / 10000;
+        poolUsedMap.set(entry.accountBlindId, usedPoolPct);
+        if (Number.isFinite(limit) && limit > 0) {
+          limitPoolMap.set(entry.accountBlindId, limit / 10000);
+          usage.set(
+            entry.accountBlindId,
+            Math.floor((entry.usedEstimatedPpm * 1000) / limit) / 10,
+          );
+          shares.set(
+            entry.accountBlindId,
+            `${+usedPoolPct.toFixed(1)}% / ${+(limit / 10000).toFixed(1)}%`,
+          );
+          if (policy?.allocatedPpm > 0 && limit > policy.allocatedPpm) {
+            policyMap.set(entry.accountBlindId, {
+              floor: Math.min(100, (policy.allocatedPpm * 100) / limit),
+              cap: 100,
+            });
+          }
+        }
       }
     }
     const showUsage = admin || shares.size > 0;
     feed.replaceChildren();
+
+    // Overall family quota allocation & calibration baseline strip for the selected window
+    if (showUsage && (sharingSeats > 0 || (admin && calibs.length > 0))) {
+      const strip = html("div", "qc-pool-summary");
+      const ruleBits = [];
+      if (sharingSeats > 0) {
+        ruleBits.push(
+          zh
+            ? `整体分配：${sharingSeats} 席共 ${fmtCompactPct(allocSumPpm)}` +
+              (maxBurstPpm > 0 ? ` · 弹性上限 ${fmtCompactPct(maxBurstPpm)}` : "") +
+              (maxTailPpm > maxBurstPpm ? ` · 尾盘 ${fmtCompactPct(maxTailPpm)}` : "") +
+              (excludedSeats > 0 ? ` · ${excludedSeats} 席不占份额` : "")
+            : `Pool split: ${sharingSeats} seats = ${fmtCompactPct(allocSumPpm)}` +
+              (maxBurstPpm > 0 ? ` · burst ${fmtCompactPct(maxBurstPpm)}` : "") +
+              (excludedSeats > 0 ? ` · ${excludedSeats} excluded` : ""),
+        );
+      }
+      if (admin) {
+        const cal = calibs.find((c) => c.bucketId === sample.id);
+        if (cal && Number(cal.medianFullPoolMicroUsd) > 0) {
+          const usd = (Number(cal.medianFullPoolMicroUsd) / 1_000_000).toFixed(0);
+          const calTag = cal.manualOverride
+            ? (zh ? "手动锁定" : "pinned")
+            : cal.calibrated
+            ? (zh ? "已校准" : "calibrated")
+            : (zh ? "默认估算·待校准" : "default · calibrating");
+          ruleBits.push(
+            zh
+              ? `核算基数：$${usd}（${calTag}）`
+              : `Baseline: $${usd} (${calTag})`,
+          );
+        }
+      }
+      if (ruleBits.length > 0) {
+        strip.append(html("span", "qc-pool-summary__text", ruleBits.join("  ·  ")));
+        if (admin) {
+          const calBtn = html("button", "qc-pool-summary__btn", zh ? "校准 / 配额 ↗" : "Calibrate ↗");
+          calBtn.type = "button";
+          calBtn.onclick = () => {
+            const target = get("reconciliation-card") || get("qc-windows");
+            target?.scrollIntoView({ block: "start", behavior: "smooth" });
+          };
+          strip.append(calBtn);
+        }
+        feed.append(strip);
+      }
+    }
+
     const intro = html("div", "qc-members-title");
     if (showUsage) {
       const leftHead = html(
         "span",
         "",
-        title + (zh ? " · 个人额度已用（估算）" : " · personal usage (est.)")
+        title + (zh ? " · 成员占总池 / 个人份额" : " · Pool % / Personal %"),
       );
       const rightHead = html("span", "qc-members-legend");
       if (policyMap.size > 0) {
         rightHead.append(
-          html("span", "qc-floor-key", zh ? "基础份额 / 当前上限" : "Base / limit")
+          html("span", "qc-floor-key", zh ? "保底 / 弹性上限" : "Base / limit"),
         );
       }
       rightHead.append(html("span", "", zh ? "最近在线" : "Last seen"));
       intro.append(leftHead, rightHead);
       feed.append(intro);
     }
+    let memberPoolSum = 0;
     for (const { m, i } of order) {
       const row = html("div", "th-entry");
-      const state = html("span", m.activeStatus === "installed_online" ? "th-online" : "", statusLabel(m, zh));
+      const state = html(
+        "span",
+        m.activeStatus === "installed_online" ? "th-online" : "",
+        statusLabel(m, zh),
+      );
       state.dataset.memberPresence = m.accountBlindId;
       const memberLabel = names.get(m.accountBlindId);
       row.append(
         avatar(i),
         html("b", "privacy-sensitive", memberLabel),
-        state
+        state,
       );
       if (showUsage) {
         const n = usage.get(m.accountBlindId);
+        const poolPct = poolUsedMap.get(m.accountBlindId);
+        const limPct = limitPoolMap.get(m.accountBlindId);
+        const allocPpm = allocPoolMap.get(m.accountBlindId);
+        const isExcluded =
+          m.accessPolicy === "authorized" &&
+          allocPpm === 0 &&
+          !(poolPct > 0);
+        if (typeof poolPct === "number" && Number.isFinite(poolPct)) {
+          memberPoolSum += poolPct;
+        }
         const pol = policyMap.get(m.accountBlindId);
         const scale = svg("svg", {
           class: "qc-member-bar",
@@ -503,7 +620,7 @@ export function renderOverview({
             rx: 1,
             fill: "var(--th-line)",
             opacity: 0.55,
-          })
+          }),
         );
         if (pol && pol.cap > 0) {
           scale.append(
@@ -513,7 +630,7 @@ export function renderOverview({
               y: 2,
               rx: 1,
               class: "qc-policy-cap",
-            })
+            }),
           );
         }
         if (n != null) {
@@ -524,8 +641,10 @@ export function renderOverview({
               height: 6,
               y: 3,
               rx: 1,
-              class: overFloor ? "qc-member-fill qc-member-fill--over" : "qc-member-fill",
-            })
+              class: overFloor
+                ? "qc-member-fill qc-member-fill--over"
+                : "qc-member-fill",
+            }),
           );
         }
         if (pol && pol.floor > 0) {
@@ -537,7 +656,7 @@ export function renderOverview({
               y1: 0,
               y2: 12,
               class: "qc-policy-floor",
-            })
+            }),
           );
         }
         if (pol && pol.cap > 0 && pol.cap < 100) {
@@ -549,17 +668,42 @@ export function renderOverview({
               y1: 1,
               y2: 11,
               class: "qc-policy-burst",
-            })
+            }),
           );
         }
-        const pctTxt =
-          n == null ? "—" : (n > 0 && n < 0.1 ? "<0.1" : +n.toFixed(1)) + "%";
+        const shareStack = html("span", "qc-share-stack");
+        if (isExcluded) {
+          shareStack.append(
+            html("span", "qc-excluded-tag", zh ? "不占份额 0%" : "0% seat"),
+          );
+        } else if (poolPct != null && n != null) {
+          const poolTxt = fmtPct(poolPct);
+          const personalTxt = fmtPct(n);
+          const limTxt = limPct != null ? (+limPct.toFixed(0)) + "%" : "";
+          const personalLine = html("span", "qc-personal-pct");
+          personalLine.append(
+            zh ? "个人 " : "Self ",
+            html("span", "qc-share", personalTxt),
+            limTxt ? (zh ? ` (限${limTxt})` : ` / ${limTxt}`) : "",
+          );
+          shareStack.append(
+            html(
+              "strong",
+              "qc-pool-pct",
+              (zh ? "总池 " : "Pool ") + poolTxt,
+            ),
+            personalLine,
+          );
+        } else {
+          shareStack.append(html("span", "qc-share-empty", "—"));
+        }
         const share = shares.get(m.accountBlindId);
-        if (share) row.title = `${memberLabel} · ${pctTxt} · ${zh ? "占总池用量 / 上限" : "Pool usage / limit"} ${share}`;
-        const number = html("strong", "qc-share", pctTxt);
+        if (share) {
+          row.title = `${memberLabel} · ${zh ? "占总池用量 / 当前上限" : "Pool usage / limit"} ${share} · ${zh ? "个人额度进度" : "Personal"} ${fmtPct(n)}`;
+        }
         row.append(
           scale,
-          number,
+          shareStack,
           html(
             "time",
             "",
@@ -571,11 +715,26 @@ export function renderOverview({
               : new Date(m.lastSeenMs).toLocaleDateString(locale, {
                   day: "numeric",
                   month: "short",
-                })
-          )
+                }),
+          ),
         );
       }
       feed.append(row);
+    }
+    if (admin && sample.used != null && !sample.untouched && (sample.reported != null || sample.gap != null)) {
+      const repVal = sample.reported ?? Math.round(memberPoolSum * 10) / 10;
+      const gapVal = sample.gap ?? Math.max(0, +(sample.used - repVal).toFixed(1));
+      const reconRow = html("div", "th-entry th-entry--recon");
+      reconRow.append(
+        html(
+          "span",
+          "qc-recon-eq",
+          zh
+            ? `账实核对：成员回传合计 ${fmtPct(repVal)} + 未归因 ${fmtPct(gapVal)} = 官方整池已用 ${fmtPct(sample.used)}`
+            : `Reconcile: Reported ${fmtPct(repVal)} + Gap ${fmtPct(gapVal)} = Official ${fmtPct(sample.used)}`,
+        ),
+      );
+      feed.append(reconRow);
     }
     if (admin && sample.gap != null && sample.gap > 0.051) {
       const gapRow = html("div", "th-entry th-entry--gap");
@@ -596,7 +755,7 @@ export function renderOverview({
       });
       pat.append(
         svg("rect", { width: 6, height: 6, fill: "#bd4629" }),
-        svg("rect", { width: 2, height: 6, fill: "#ffa579" })
+        svg("rect", { width: 2, height: 6, fill: "#ffa579" }),
       );
       gapBar.append(
         pat,
@@ -614,15 +773,13 @@ export function renderOverview({
           y: 2,
           rx: 1,
           fill: "url(#qc-feed-gap-hatch)",
-        })
+        }),
       );
-      const gapPct =
-        (sample.gap > 0 && sample.gap < 0.1 ? "<0.1" : +sample.gap.toFixed(1)) +
-        "%";
+      const gapPct = fmtPct(sample.gap);
       gapRow.append(
         gapBadge,
         html("b", "", zh ? "未归因差额" : "Unattributed gap"),
-        html("span", "qc-gap-tag", zh ? "账实差额" : "Gap"),
+        html("span", "qc-gap-tag", zh ? "占总池" : "of pool"),
         gapBar,
         html("strong", "qc-gap-share", gapPct),
         html(
@@ -630,8 +787,8 @@ export function renderOverview({
           "qc-gap-total",
           zh
             ? `官方 ${+sample.used.toFixed(1)}%`
-            : `${+sample.used.toFixed(1)}% tot`
-        )
+            : `${+sample.used.toFixed(1)}% tot`,
+        ),
       );
       feed.append(gapRow);
     }

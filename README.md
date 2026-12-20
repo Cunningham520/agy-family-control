@@ -17,16 +17,16 @@
   <p><strong>简体中文（默认）</strong> · <a href="./README.en.md">English</a> · <a href="./docs/04-操作手册-功能介绍与已知限制.md">操作手册与已知限制</a> · <a href="https://github.com/Cunningham520/agy-family-control/releases/latest">下载最新正式版</a> · <a href="./CHANGELOG.md">更新日志</a> · <a href="./PRIVACY.md">隐私白皮书</a> · <a href="./SECURITY.md">安全策略</a></p>
 </div>
 
-**[v0.8.3 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.3)**（适配 Antigravity 2.42.0 · 跨平台与版本比较加固）
-- **Linux Antigravity 2.42.0 (`antigravity-app`) 全链路适配**　适配 Antigravity 2.42.0 在 Linux 上将主程序更名为 `antigravity-app` 的变更，同步更新可执行文件发现、重启作业校验、进程排空、`agy` CLI 路径与 Linux/macOS 桌面工作台核验（同时兼容旧版 `antigravity` 与带版本号 `.AppImage`）；本插件零 `.desktop`/`.lnk` 改动且 Hooks 走独立 `node`，天然不受桌面入口与旧路径影响。
-- **版本号比较无效值防护与跨平台密钥环/代理加固**　修复网页看板、侧车交接与更新器遇到非标准/无效版本号字符串时的误判风险；新增 Linux `secret-tool` 字符集异常时的 PyGObject 原始字节回退；本机回环 LS RPC 与 CDP 探测改走直连 `node:http`（免疫泄漏的 `NODE_USE_ENV_PROXY` / `HTTP_PROXY`），并升级 `NO_PROXY` 多通配符与前导点匹配及 HTTP CONNECT TLS 清理。
-- **包含 v0.8.2 全部拼车体验优化与发版后运维加固**　完整包含 4 态单步提额回执、1 行输入框状态、`80/95/100%` 单调提醒、5–6 席整数 PPM 预览（`0008` 迁移）、Q37 并发校准防偏、跨端 `7/3/5/5` 分叉去重、Node 5 态远程刷新、Antigravity 2.x 独立 IDE 只读共存、[可选局域网 HTTP](./docs/lan-http.md)，以及自定义 `-DataDir`/`--data-dir` 卸载隔离与反代 `Host` 优先匹配。
+**[v0.8.4 正式版](https://github.com/Cunningham520/agy-family-control/releases/tag/v0.8.4)**（消除 Hook 误报 · 修复双倍趋势与校准卡死 · 双端整体限额重构）
+- **消除 Hook 误报与真实覆盖/去重修复**　修复多步长任务与存在未装插件成员时 `events_without_hook_advance` / `hook_seq_stagnant_on_drop` 反复刷屏误报（保留 `hook_seq_rollback` 立即告警与真绕过检测）；修复 `5h + weekly` 孪生行导致趋势图/今日汇总翻倍 2× 的统计偏差；修复挂钩异步同步导致 `scan_incomplete = 1` 永久卡死满池校准与暂缓个人锁的问题，并统一规范 CLI `transcript.jsonl → transcript_full.jsonl` 防重与 `DO cachedPolicy` 60 秒自愈（修复策略同步长期显示 `0/N`）。
+- **网页控制台与插件面板整体限额清晰化**　满额未用窗口明确标注「未使用（满额 100%）」而非空白 `—`；网页成员区顶部新增整体分配与核算基数摘要条，成员列拆清「**总池 X% / 个人 Y% (限Z%)**」与显式账实核对等式；插件配额页顶部新增四窗口「整体限额总览」矩阵，家庭页（含只读家庭）顶部新增整池四窗概览，双端异常告警均附白话原因说明。
+- **完整保留 v0.8.3 / v0.8.2 全部能力**　含 Antigravity 2.42.0 Linux `antigravity-app` 适配、版本号比较防护、回环防代理劫持、4 态单步提额、1 行输入框状态、5–6 席整数 PPM 预览（`0008` 迁移）、Node 5 态远程刷新与[可选局域网 HTTP](./docs/lan-http.md)。
 
-**自托管用户**　v0.8.3 无新增数据库迁移（沿用 v0.8.2 非破坏性 `0008` 迁移），v0.8.3 客户端与 v0.8.2 服务端完全兼容；若从 v0.8.1 及更早版本升级服务端，请先一致备份主库与 `do-state` 家庭账本。[v0.8.3 Antigravity 2.42.0 适配与加固](./docs/07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [v0.8.2 拼车体验与稳定性修复](./docs/07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复) · [v0.8.1 弹性配额与满池校准](./docs/07-问题记录与排查.md#v081-弹性配额满池校准与未归因隔离)
+**自托管用户**　v0.8.4 无新增数据库迁移（沿用 v0.8.2 非破坏性 `0008` 迁移），与 v0.8.2/v0.8.3 协议完全兼容；建议同时升级服务端与客户端插件以彻底消除 Hook 误报、2× 趋势偏差与 `scan_incomplete` 校准停滞。升级前请先一致备份主库与 `do-state` 家庭账本。[v0.8.4 误报消除、精准计量与双端清晰化](./docs/07-问题记录与排查.md#v084-误报消除精准计量与双端整体限额优化) · [v0.8.3 Antigravity 2.42.0 适配与加固](./docs/07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [v0.8.2 拼车体验与稳定性修复](./docs/07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复)
 
 **已安装插件？** 打开「家庭配额控制」→「检查更新」→「一键更新」。插件会在对话空闲后安装，保留绑定、设置与系统凭据库中的多账号备份。
 
-**[问题记录与排查](./docs/07-问题记录与排查.md)**　[v0.8.3 Antigravity 2.42.0 适配与加固](./docs/07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [v0.8.2 拼车体验、并发校准与稳定性修复](./docs/07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复) · [v0.8.1 弹性配额、满池校准与差额隔离](./docs/07-问题记录与排查.md#v081-弹性配额满池校准与未归因隔离) · [v0.7.9 修复和待验收项](./docs/07-问题记录与排查.md#v079-修复与验证) · [停用、补记与对话浮窗排查](./docs/07-问题记录与排查.md#停用与重装问题清单) · [文档导航](./docs/README.md)
+**[问题记录与排查](./docs/07-问题记录与排查.md)**　[v0.8.4 误报消除与双端清晰化](./docs/07-问题记录与排查.md#v084-误报消除精准计量与双端整体限额优化) · [v0.8.3 Antigravity 2.42.0 适配与加固](./docs/07-问题记录与排查.md#v083-antigravity-2420-适配与跨平台加固) · [v0.8.2 拼车体验、并发校准与稳定性修复](./docs/07-问题记录与排查.md#v082-拼车体验优化并发校准与稳定性修复) · [v0.8.1 弹性配额、满池校准与差额隔离](./docs/07-问题记录与排查.md#v081-弹性配额满池校准与未归因隔离) · [v0.7.9 修复和待验收项](./docs/07-问题记录与排查.md#v079-修复与验证) · [文档导航](./docs/README.md)
 
 **使用教程**　[中文成员指南 PDF](./docs/guides/member-zh-CN.pdf) · [English member guide PDF](./docs/guides/member-en.pdf)
 

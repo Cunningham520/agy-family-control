@@ -1409,4 +1409,371 @@ describe("packages/cf-hub v0.8.2 Experience, Reliability & Live-Bug Regression S
       );
     }
   });
+
+  it("13. eliminates hook false positives (multi-step turns & unmonitored seats) while keeping real bypass detection", async () => {
+    const h = await createV082Harness();
+    const { d1, dashFetch, adminHdr, enrollDevice } = h;
+    const admin = "a".repeat(64);
+    const installedMem = "b".repeat(64);
+    const unmonitoredMem = "c".repeat(64);
+
+    const familyId = "00000000-0000-4000-8000-000000008401";
+    const boot = await dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: adminHdr,
+      body: {
+        familyId,
+        adminAccountBlindId: admin,
+        privacyMode: "e2ee_strict",
+      },
+    });
+    assert.equal(boot.status, 201);
+
+    for (const blind of [installedMem, unmonitoredMem]) {
+      const addResp = await dashFetch("POST", "/api/v1/dashboard/members", {
+        headers: adminHdr,
+        body: {
+          accountBlindId: blind,
+          role: "member",
+          accessPolicy: "authorized",
+        },
+      });
+      assert.equal(addResp.status, 200);
+    }
+
+    const dev = await enrollDevice({
+      deviceId: "00000000-0000-4000-8000-00000000d401",
+      boundAccountBlindId: installedMem,
+    });
+    const resetWeekly = h.getNowMs() + 5 * 24 * 3_600_000;
+    const manifestHash = "e".repeat(64);
+    let nonce: string | undefined;
+
+    const sendPulse = async (opts: {
+      remainingPpm: number;
+      hookSeq: number;
+      hookLastAtMs: number;
+      events?: Array<{ id: string; minuteMs: number }>;
+    }) => {
+      const resp = await dev.signedFetch({
+        method: "POST",
+        path: "/api/v1/sync/pulse",
+        body: {
+          schemaVersion: 2,
+          familyId,
+          activeAccountBlindId: installedMem,
+          knownPolicyRevision: 1,
+          quotaSample: {
+            sampledAtMinuteMs: Math.floor(h.getNowMs() / 60_000) * 60_000,
+            buckets: [
+              {
+                bucketId: "gemini-weekly",
+                remainingPpm: opts.remainingPpm,
+                resetAtMs: resetWeekly,
+              },
+            ],
+          },
+          leaseAction: { op: "none" },
+          eventsBatch: (opts.events ?? []).map((e) => ({
+            eventId: e.id,
+            accountBlindId: installedMem,
+            bucketId: "gemini-weekly",
+            occurredMinuteMs: e.minuteMs,
+            windowResetAtMs: resetWeekly,
+            totalTokens: 55_000,
+            costMicroUsd: 250_000,
+            pricingStatus: "priced",
+            payloadHash: e.id,
+          })),
+          clientIntegrity: {
+            clientVersion: HUB_VERSION,
+            manifestHash,
+            hookSeq: opts.hookSeq,
+            hookLastAtMs: opts.hookLastAtMs,
+            stateTamperCount: 0,
+            ...(nonce ? { attestReplyNonce: nonce } : {}),
+          },
+        },
+      });
+      assert.equal(resp.status, 200);
+      const data = (await resp.json()) as { nextAttestNonce?: string };
+      nonce = data.nextAttestNonce;
+      return data;
+    };
+
+    // Baseline pulse: hookSeq=100, hookLastAtMs=now
+    const t0 = h.getNowMs();
+    await sendPulse({ remainingPpm: 900_000, hookSeq: 100, hookLastAtMs: t0 });
+
+    // A) 4 consecutive pulses within 15m with fresh events and unchanged hookSeq=100
+    //    (multi-step agent turn where hooks only fire on turn boundaries) -> MUST stay verified!
+    for (let i = 1; i <= 4; i++) {
+      h.advanceMs(2 * 60_000);
+      await sendPulse({
+        remainingPpm: 900_000 - i * 1_000,
+        hookSeq: 100,
+        hookLastAtMs: t0,
+        events: [{ id: `1${String(i).padStart(63, "0")}`, minuteMs: Math.floor(h.getNowMs() / 60_000) * 60_000 }],
+      });
+    }
+    const statusAfterMultiStep = d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(dev.deviceId) as { integrity_status: string };
+    assert.equal(statusAfterMultiStep.integrity_status, "verified");
+
+    // B) Official pool drops 10% while installed member is idle and an unmonitored seat exists
+    //    -> MUST NOT falsely trigger hook_seq_stagnant_on_drop!
+    h.advanceMs(60_000);
+    await sendPulse({ remainingPpm: 780_000, hookSeq: 100, hookLastAtMs: t0, events: [] });
+    const statusAfterOtherDrop = d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(dev.deviceId) as { integrity_status: string };
+    assert.equal(statusAfterOtherDrop.integrity_status, "verified");
+
+    const alertsBeforeBypass = d1.sqlite
+      .prepare(`SELECT detail_code FROM policy_violation_alerts WHERE family_id = ?`)
+      .all(familyId) as Array<{ detail_code: string | null }>;
+    assert.equal(alertsBeforeBypass.length, 0);
+
+    // C) Sustained silent usage >15m past hookLastAtMs across 3 consecutive pulses -> MUST trigger!
+    h.advanceMs(20 * 60_000);
+    for (let i = 1; i <= 3; i++) {
+      h.advanceMs(60_000);
+      await sendPulse({
+        remainingPpm: 775_000 - i * 1_000,
+        hookSeq: 100,
+        hookLastAtMs: t0,
+        events: [{ id: `2${String(i).padStart(63, "0")}`, minuteMs: Math.floor(h.getNowMs() / 60_000) * 60_000 }],
+      });
+    }
+    const statusAfterSustained = d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(dev.deviceId) as { integrity_status: string };
+    assert.equal(statusAfterSustained.integrity_status, "hook_suspect");
+    const alertsAfterSustained = d1.sqlite
+      .prepare(`SELECT detail_code FROM policy_violation_alerts WHERE family_id = ?`)
+      .all(familyId) as Array<{ detail_code: string | null }>;
+    assert.equal(
+      alertsAfterSustained.some((a) => a.detail_code === "events_without_hook_advance"),
+      true,
+    );
+
+    // D) Recover hookSeq -> 105, then roll back hookSeq -> 50 -> immediate hook_seq_rollback!
+    h.advanceMs(60_000);
+    await sendPulse({ remainingPpm: 770_000, hookSeq: 105, hookLastAtMs: h.getNowMs() });
+    const statusRecovered = d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(dev.deviceId) as { integrity_status: string };
+    assert.equal(statusRecovered.integrity_status, "verified");
+
+    h.advanceMs(60_000);
+    await sendPulse({ remainingPpm: 770_000, hookSeq: 50, hookLastAtMs: h.getNowMs() });
+    const statusRollback = d1.sqlite
+      .prepare(`SELECT integrity_status FROM devices WHERE device_id = ?`)
+      .get(dev.deviceId) as { integrity_status: string };
+    assert.equal(statusRollback.integrity_status, "hook_suspect");
+    const alertsAfterRollback = d1.sqlite
+      .prepare(`SELECT detail_code FROM policy_violation_alerts WHERE family_id = ?`)
+      .all(familyId) as Array<{ detail_code: string | null }>;
+    assert.equal(
+      alertsAfterRollback.some((a) => a.detail_code === "hook_seq_rollback"),
+      true,
+    );
+  });
+
+  it("14. deduplicates 5h/weekly twin rollups (1x totals) across summary, trends-30d, members & usage-preview", async () => {
+    const h = await createV082Harness();
+    const { d1, dashFetch, adminHdr } = h;
+    const admin = "a".repeat(64);
+    const memberA = "b".repeat(64);
+
+    const familyId = "00000000-0000-4000-8000-000000008402";
+    const boot = await dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: adminHdr,
+      body: {
+        familyId,
+        adminAccountBlindId: admin,
+        privacyMode: "e2ee_strict",
+      },
+    });
+    assert.equal(boot.status, 201);
+    await dashFetch("POST", "/api/v1/dashboard/members", {
+      headers: adminHdr,
+      body: { accountBlindId: memberA, role: "member", accessPolicy: "authorized" },
+    });
+
+    const todayUtc = new Date(h.getNowMs()).toISOString().slice(0, 10);
+    const insertRollup = d1.sqlite.prepare(
+      `INSERT INTO usage_rollups_daily
+         (family_id, day_key, account_blind_id, bucket_id, steps_count, total_tokens, cost_micro_usd, provisional_count, updated_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+    );
+    // Identical twin rows for gemini-5h and gemini-weekly (100M tokens, 50 steps, $25)
+    for (const b of ["gemini-5h", "gemini-weekly"]) {
+      insertRollup.run(familyId, todayUtc, memberA, b, 50, 100_000_000, 25_000_000, h.getNowMs());
+    }
+    // Identical twin rows for 3p-5h and 3p-weekly (20M tokens, 10 steps, $8)
+    for (const b of ["3p-5h", "3p-weekly"]) {
+      insertRollup.run(familyId, todayUtc, memberA, b, 10, 20_000_000, 8_000_000, h.getNowMs());
+    }
+
+    const sumResp = await dashFetch("GET", "/api/v1/dashboard/summary", { headers: adminHdr });
+    assert.equal(sumResp.status, 200);
+    const sum = (await sumResp.json()) as {
+      todayTotals: { totalTokens: number; stepsCount: number; costMicroUsd: number };
+    };
+    assert.equal(sum.todayTotals.totalTokens, 120_000_000);
+    assert.equal(sum.todayTotals.stepsCount, 60);
+    assert.equal(sum.todayTotals.costMicroUsd, 33_000_000);
+
+    const trendsResp = await dashFetch("GET", "/api/v1/dashboard/trends", { headers: adminHdr });
+    assert.equal(trendsResp.status, 200);
+    const trends = (await trendsResp.json()) as {
+      dailySeries: Array<{ dayKey: string; totalTokens: number; stepsCount: number; costMicroUsd: number }>;
+      memberRankings: Array<{ accountBlindId: string; totalTokens: number; stepsCount: number; costMicroUsd: number }>;
+    };
+    const todayPoint = trends.dailySeries.find((p) => p.dayKey === todayUtc)!;
+    assert.equal(todayPoint.totalTokens, 120_000_000);
+    assert.equal(todayPoint.stepsCount, 60);
+    assert.equal(todayPoint.costMicroUsd, 33_000_000);
+    const rankA = trends.memberRankings.find((r) => r.accountBlindId === memberA)!;
+    assert.equal(rankA.totalTokens, 120_000_000);
+    assert.equal(rankA.stepsCount, 60);
+
+    const memResp = await dashFetch("GET", "/api/v1/dashboard/members", { headers: adminHdr });
+    assert.equal(memResp.status, 200);
+    const memJson = (await memResp.json()) as {
+      members: Array<{ accountBlindId: string; todayUsage: { totalTokens: number; stepsCount: number; costMicroUsd: number } }>;
+    };
+    const mA = memJson.members.find((m) => m.accountBlindId === memberA)!;
+    assert.equal(mA.todayUsage.totalTokens, 120_000_000);
+    assert.equal(mA.todayUsage.stepsCount, 60);
+    assert.equal(mA.todayUsage.costMicroUsd, 33_000_000);
+  });
+
+  it("15. self-heals stale DO cachedPolicy after out-of-band D1 revision bump & preserves untouched 100% 3p-weekly windows", async () => {
+    const h = await createV082Harness();
+    const { d1, dashFetch, adminHdr, enrollDevice } = h;
+    const admin = "a".repeat(64);
+    const memberA = "b".repeat(64);
+
+    const familyId = "00000000-0000-4000-8000-000000008403";
+    const boot = await dashFetch("POST", "/api/v1/dashboard/bootstrap", {
+      headers: adminHdr,
+      body: {
+        familyId,
+        adminAccountBlindId: admin,
+        privacyMode: "e2ee_strict",
+      },
+    });
+    assert.equal(boot.status, 201);
+    await dashFetch("POST", "/api/v1/dashboard/members", {
+      headers: adminHdr,
+      body: { accountBlindId: memberA, role: "member", accessPolicy: "authorized" },
+    });
+    const dev = await enrollDevice({
+      deviceId: "00000000-0000-4000-8000-00000000d403",
+      boundAccountBlindId: memberA,
+    });
+
+    const reset5h = h.getNowMs() + 4 * 3_600_000;
+    // Pulse 1: syncs initial policyRevision=1 + untouched 100%-full 3p-weekly (resetAtMs: 0)
+    const p1 = await dev.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: memberA,
+        knownPolicyRevision: 0,
+        confirmedPolicyRevision: 0,
+        quotaSample: {
+          sampledAtMinuteMs: Math.floor(h.getNowMs() / 60_000) * 60_000,
+          buckets: [
+            { bucketId: "gemini-5h", remainingPpm: 950_000, resetAtMs: reset5h },
+            { bucketId: "3p-weekly", remainingPpm: 1_000_000, resetAtMs: 0 },
+          ],
+        },
+        leaseAction: { op: "none" },
+        eventsBatch: [],
+      },
+    });
+    assert.equal(p1.status, 200);
+    const p1Json = (await p1.json()) as { policyRevision: number };
+    const rev1 = p1Json.policyRevision;
+
+    // Out-of-band D1 policy_revision bump (e.g. scheduled cron pricing refresh) WITHOUT /internal/policy-updated
+    d1.sqlite
+      .prepare(`UPDATE families SET policy_revision = policy_revision + 1 WHERE family_id = ?`)
+      .run(familyId);
+
+    // Advance 65s so DO 60s policy freshness check triggers automatically
+    h.advanceMs(65_000);
+    const p2 = await dev.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: memberA,
+        knownPolicyRevision: rev1,
+        confirmedPolicyRevision: rev1,
+        quotaSample: null,
+        leaseAction: { op: "none" },
+        eventsBatch: [],
+      },
+    });
+    assert.equal(p2.status, 200);
+    const p2Json = (await p2.json()) as { policyRevision: number };
+    assert.equal(p2Json.policyRevision, rev1 + 1, "DO must pick up out-of-band D1 policy_revision after 60s");
+
+    // Device confirms new revision -> policySyncReceipt reaches 1/1
+    h.advanceMs(5_000);
+    const p3 = await dev.signedFetch({
+      method: "POST",
+      path: "/api/v1/sync/pulse",
+      body: {
+        schemaVersion: 2,
+        familyId,
+        activeAccountBlindId: memberA,
+        knownPolicyRevision: rev1 + 1,
+        confirmedPolicyRevision: rev1 + 1,
+        quotaSample: null,
+        leaseAction: { op: "none" },
+        eventsBatch: [],
+      },
+    });
+    assert.equal(p3.status, 200);
+
+    // Verify summary liveLedger & policySyncReceipt & roster usageWindows include untouched 100%-full 3p-weekly!
+    const sumResp = await dashFetch("GET", "/api/v1/dashboard/summary", { headers: adminHdr });
+    assert.equal(sumResp.status, 200);
+    const sumJson = (await sumResp.json()) as {
+      policySyncReceipt: { syncedDevices: number; totalActiveDevices: number; policyRevision: number };
+      liveState: {
+        liveLedger: Array<{ bucketId: string; windowResetAtMs: number; officialRemPpm: number | null; untouched?: boolean }>;
+      };
+    };
+    assert.equal(sumJson.policySyncReceipt.policyRevision, rev1 + 1);
+    assert.equal(sumJson.policySyncReceipt.syncedDevices, 1);
+    assert.equal(sumJson.policySyncReceipt.totalActiveDevices, 1);
+    const untouchedRow = sumJson.liveState.liveLedger.find((r) => r.bucketId === "3p-weekly");
+    assert.ok(untouchedRow, "liveLedger must include untouched 100%-full 3p-weekly row");
+    assert.equal(untouchedRow.officialRemPpm, 1_000_000);
+    assert.equal(untouchedRow.untouched, true);
+
+    const rosterResp = await dev.signedFetch({
+      method: "GET",
+      path: `/api/v1/agent/roster?accountBlindId=${memberA}&windows=1`,
+    });
+    assert.equal(rosterResp.status, 200);
+    const rosterJson = (await rosterResp.json()) as {
+      members: Array<{ accountBlindId: string; usageWindows?: Array<{ bucketId: string; windowResetAtMs: number }> }>;
+    };
+    const memberWindows = rosterJson.members.find((m) => m.accountBlindId === memberA)?.usageWindows ?? [];
+    assert.equal(
+      memberWindows.some((w) => w.bucketId === "3p-weekly" && w.windowResetAtMs === 0),
+      true,
+      "Agent roster windows=1 must include untouched 100%-full 3p-weekly window",
+    );
+  });
 });

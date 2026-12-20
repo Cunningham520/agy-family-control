@@ -180,6 +180,7 @@ export function mountTide(host: HTMLElement, opts: Options) {
           hour12: false,
         })
       : "";
+    const untouched = n === 100 && !validDate && !estimated;
     const status = expired
       ? zh
         ? "待重新采样"
@@ -188,6 +189,10 @@ export function mountTide(host: HTMLElement, opts: Options) {
       ? zh
         ? "暂无采样"
         : "No sample"
+      : untouched
+      ? zh
+        ? "未使用（满额）"
+        : "Unused (Full)"
       : !time
       ? zh
         ? "重置时间未知"

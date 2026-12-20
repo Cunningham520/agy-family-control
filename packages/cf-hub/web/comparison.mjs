@@ -57,12 +57,16 @@ export function compareWindow(id, row, rec, now) {
       Math.max(0, rec.officialUsedPct - rec.reportedTotalUsedPct) -
         rec.unattributedGapPct
     ) < 0.11;
+  const untouched = Boolean(
+    row?.untouched || (!timed && !estimated && ppm === 1e6),
+  );
   return {
     id,
     reset: timed ? reset : null,
     ppm,
     estimated,
     expired,
+    untouched,
     rem,
     used,
     elapsed,
@@ -247,6 +251,10 @@ function buildRows(container, samples, zh, now) {
       ? zh
         ? "待采样"
         : "Expired"
+      : s.untouched
+      ? zh
+        ? "未使用（满额）"
+        : "Unused (Full)"
       : countdown(s.reset - now, zh);
     const delta = reference(s, zh);
     const label = text("qc-label");
@@ -347,29 +355,44 @@ function selection(samples, i, zh, insight, now) {
         : "No sample",
     ]);
   else {
-    parts.push(["", (zh ? "已用 " : "Used ") + used]);
-    if (s.elapsed != null)
-      parts.push(["", (zh ? "时间已过 " : "Elapsed ") + percent(s.elapsed)]);
-    if (other.rem != null && !s.estimated && !other.estimated) {
-      const delta = +(s.rem - other.rem).toFixed(1);
+    if (s.untouched) {
       parts.push([
-        "",
-        zh
-          ? `余量比 ${model(i ^ 2)} ${
-              delta === 0
-                ? "相同"
-                : (delta > 0 ? "多 " : "少 ") + Math.abs(delta) + " 个百分点"
-            }`
-          : `Remaining vs ${model(i ^ 2)} ${delta > 0 ? "+" : ""}${delta} pp`,
+        "qc-burn",
+        zh ? "未使用（满额 100%）· 首次调用后开始计时" : "Unused (100% full) · timer starts on first use",
       ]);
+    } else {
+      parts.push(["", (zh ? "官方已用 " : "Official used ") + used]);
+      if (s.reported != null && s.gap != null) {
+        parts.push([
+          "",
+          zh
+            ? `成员回传 ${percent(s.reported)} + 未归因 ${percent(s.gap)}`
+            : `Reported ${percent(s.reported)} + Gap ${percent(s.gap)}`,
+        ]);
+      }
+      if (s.elapsed != null)
+        parts.push(["", (zh ? "时间已过 " : "Elapsed ") + percent(s.elapsed)]);
+      if (other.rem != null && !s.estimated && !other.estimated) {
+        const delta = +(s.rem - other.rem).toFixed(1);
+        parts.push([
+          "",
+          zh
+            ? `余量比 ${model(i ^ 2)} ${
+                delta === 0
+                  ? "相同"
+                  : (delta > 0 ? "多 " : "少 ") + Math.abs(delta) + " 个百分点"
+              }`
+            : `Remaining vs ${model(i ^ 2)} ${delta > 0 ? "+" : ""}${delta} pp`,
+        ]);
+      }
+      const forecast = burnNote(s, now, zh);
+      if (forecast) parts.push(["qc-burn", forecast]);
+      if (s.gap != null && s.gap > 0.051)
+        parts.push([
+          "qc-gap-note",
+          (zh ? "未归因 " : "Gap ") + percent(s.gap),
+        ]);
     }
-    const forecast = burnNote(s, now, zh);
-    if (forecast) parts.push(["qc-burn", forecast]);
-    if (s.gap != null && s.gap > 0.051)
-      parts.push([
-        "qc-gap-note",
-        (zh ? "未归因 " : "Gap ") + percent(s.gap),
-      ]);
   }
   insight.replaceChildren(
     text("qc-selected", selected),

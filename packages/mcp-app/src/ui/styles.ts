@@ -1862,6 +1862,125 @@ a.fc-handoff-link:focus-visible {
   margin: 0;
 }
 
+/* Overall Quota Matrix & Family Pool Overview (v0.8.4 Clarity Upgrade) */
+.fc-overview-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fc-matrix-head,
+.fc-matrix-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 1.1fr) minmax(130px, 1.35fr) minmax(120px, 1.2fr) minmax(88px, 0.85fr);
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+}
+.fc-matrix-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-meta);
+  padding-block: 3px;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.fc-matrix-row {
+  background: var(--well);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.fc-matrix-row.is-binding {
+  border-color: var(--warn-border);
+  background: color-mix(in srgb, var(--warn-bg) 45%, var(--well));
+}
+.fc-matrix-cell-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--ink);
+  flex-wrap: wrap;
+}
+.fc-matrix-cell-pool,
+.fc-matrix-cell-self {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.fc-matrix-bar {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--tick-off);
+  overflow: hidden;
+  display: flex;
+}
+.fc-matrix-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.fc-matrix-bar-gap {
+  height: 100%;
+  background: repeating-linear-gradient(125deg, #ffa579 0 2px, #bd4629 2px 5px);
+}
+.fc-matrix-sub {
+  font-size: 11px;
+  color: var(--ink-meta);
+}
+.fc-matrix-reset {
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.fc-family-pools-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.fc-family-pool-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--well);
+}
+.fc-family-pool-tile.is-alert {
+  border-color: var(--danger-border);
+  background: color-mix(in srgb, var(--danger-bg) 35%, var(--well));
+}
+.fc-violation-explain {
+  font-size: 11.5px;
+  color: var(--ink-meta);
+  line-height: 1.4;
+}
+@media (max-width: 620px) {
+  .fc-matrix-head {
+    display: none;
+  }
+  .fc-matrix-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .fc-matrix-cell-self,
+  .fc-matrix-reset {
+    grid-column: 1 / -1;
+    align-items: flex-start;
+    text-align: left;
+  }
+  .fc-family-pools-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Accessibility: Respect OS Reduced Motion Preference */
 @media (prefers-reduced-motion: reduce) {
   *,
